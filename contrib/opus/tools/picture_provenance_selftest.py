@@ -115,7 +115,9 @@ def publish_outputs(folder, original):
     expected = {name + '.jpg': [layout / (name + '.png')] for name in views}
     expected.update({name: [layout / name] for name in copies})
     expected['outline_check.jpg'] = [fixture / 'overlay.jpg']
-    for name in ('beauty_vs_blockout.jpg', 'weapon_review.jpg'):
+    # issue 3095 (R556): the full-size blockout crop beside the 720 px pair carries the pair's own two inputs; the fixture's
+    # overlay is too small for a closer crop, so outline_check has none
+    for name in ('beauty_vs_blockout.jpg', 'beauty_vs_blockout_full_blockout.jpg', 'weapon_review.jpg'):
         expected[name] = [repo / 'concept.png', renders / 'beauty_cam.png']
     for weapon in ('ion', 'rail'):
         expected['weapon_' + weapon + '.jpg'] = [renders / ('weapon_' + weapon + '.png')]

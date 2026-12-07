@@ -38,6 +38,28 @@ function Set-PayloadReadOnly($file) {
   Set-Acl -LiteralPath $file -AclObject $acl
 }
 
+function Open-PayloadLock($pool, $waitSeconds = 600) {
+  # Issue 3157 (Dec 7): with three GPU lines, two slot checkouts can reach the shared pool together. Wait for the
+  # other job's lock instead of failing the second job, as the GPU turn locks do. Only a Windows sharing or lock
+  # violation (32, 33) is retried; any other I/O error is thrown at once.
+  $path = Assert-PayloadPath $pool '.lock'
+  $deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
+  while ($true) {
+    try { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] {
+      $io = $_.Exception
+      while ($null -ne $io -and -not ($io -is [IO.IOException])) { $io = $io.InnerException }
+      $code = if ($null -ne $io) { $io.HResult -band 0xFFFF } else { 0 }
+      if ($code -ne 32 -and $code -ne 33) { throw }
+      if ([DateTime]::UtcNow -ge $deadline) {
+        Write-Warning ("slot payloads: gave up after {0} s waiting for {1}" -f $waitSeconds, $path)
+        throw (New-Object IO.IOException ("timed out after {0} s waiting for the shared payload lock {1}" -f $waitSeconds, $path), $io)
+      }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+}
+
 function Get-PayloadReceipt($slot) {
   $path = Assert-PayloadPath $slot 'shared_payloads.txt'
   $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -140,7 +162,7 @@ function Initialize-SlotTrackedTree($slot, $repo, $pin) {
   if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   if (-not [IO.Directory]::Exists($pool)) { return }
-  try { $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+  try { $lock = Open-PayloadLock $pool 120 }
   catch [IO.IOException] { return } # Fall back to the ordinary clone.
   try {
     $lines = @(Read-PayloadIndex $pool 'tracked.tsv' $pin)
@@ -345,7 +367,7 @@ function Add-SlotImportSidecars($repo, $index) {
 function Seed-SlotImports($slot, $repo, $key) {
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   if (-not [IO.Directory]::Exists($pool)) { return }
-  try { $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+  try { $lock = Open-PayloadLock $pool 120 }
   catch [IO.IOException] { return }
   try {
     $receipt = Get-PayloadReceipt $slot
@@ -369,7 +391,7 @@ function Seed-SlotImports($slot, $repo, $key) {
 function Seed-SlotShipPayloads($slot, $repo, $source, $fleet = $null) {
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   if (-not [IO.Directory]::Exists($pool)) { return }
-  $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+  $lock = Open-PayloadLock $pool
   try {
     $receipt = Get-PayloadReceipt $slot
     $bytes = 0L
@@ -399,7 +421,7 @@ function Share-SlotPayloads($slot, $repo, $group, $importKey = '') {
   Initialize-SlotPayloadNative
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   $null = [IO.Directory]::CreateDirectory($pool)
-  $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+  $lock = Open-PayloadLock $pool
   try {
     $receipt = Get-PayloadReceipt $slot
     $shared = 0L

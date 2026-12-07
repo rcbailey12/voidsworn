@@ -35,15 +35,18 @@ for p in ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 'C:/Windows/Fonts/a
         f = ImageFont.truetype(p, 17); g = ImageFont.truetype(p, 13); break
 sheet = Image.new('RGB', (W, H), (14, 15, 18)); dr = ImageDraw.Draw(sheet)
 dr.text((12, 8), TITLE, fill=(230, 230, 232), font=f)
+full = []  # issue 3095 (R556): each ship's close cutaway at full size beside the sheet
 for k, (code, sec, clo) in enumerate(cells):
     x0 = (k % cols) * cw; y0 = top + (k // cols) * ch
     dr.text((x0 + 8, y0 + 2), code, fill=(200, 204, 210), font=g)
-    s_im = R.open(sec); c_im = R.open(clo)
+    s_im = R.open(sec); c_im = R.open(clo); full.append((code + '_close', c_im))
     s_im = s_im.resize((cw - 8, max(1, int(s_im.height * (cw - 8) / s_im.width))))
     room = ch - 22 - s_im.height - 4
     c_im = c_im.resize((cw - 8, max(1, int(c_im.height * (cw - 8) / c_im.width))))
     if c_im.height > room:
         c_im = c_im.crop((0, (c_im.height - room) // 2, c_im.width, (c_im.height - room) // 2 + room))
     sheet.paste(s_im, (x0 + 4, y0 + 20)); sheet.paste(c_im, (x0 + 4, y0 + 22 + s_im.height))
-R.save(sheet, os.path.join(OUT, 'interior_lineup.jpg'), quality=92)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from full_crops import save_with_crops
+save_with_crops(R, sheet, os.path.join(OUT, 'interior_lineup.jpg'), full, quality=92)
 print('[lineup] wrote', os.path.join(OUT, 'interior_lineup.jpg'))

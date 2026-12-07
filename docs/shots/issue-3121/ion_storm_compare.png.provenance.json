@@ -1,0 +1,110 @@
+{
+  "source_commit": "27eb7e2deb2ee5a7a860d4e2112d9a348c419d5c",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "ion_storm_compare.png",
+  "date": "2026-12-06T21:16:32Z",
+  "sources": [
+    {
+      "source_commit": "27eb7e2deb2ee5a7a860d4e2112d9a348c419d5c",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "e89d378b015bba6bacf3b2c634e40e6f2341411ba7b96ed560f684e668bcb19c"
+  ],
+  "stamp_template_sha256": "e89d378b015bba6bacf3b2c634e40e6f2341411ba7b96ed560f684e668bcb19c",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABg0lEQVR4nO3XoREAIBADwQeLwdJ/o3RxareByJusc98AQGVnSwAgPADUPB4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4ApfTvSAPgSF8HdAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "5c419a2b6730c61348139798177f2f9a92ffd9b585219c22fa89126adc079784",
+  "issue": 3121,
+  "concept_source": {
+    "method": "Built-in Codex image generation for local cloud textures, with editorial compositing and locked board and hull registration",
+    "design_report_commit": "908f3c43",
+    "reference": {
+      "relay": "pc-out-3068r1",
+      "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/1_plan__c170.png",
+      "local_filename": "sun_1_plan__c170.png",
+      "image_sha256": "4c3fb7f1259ba519d78768a42212ac6228ec6b58e8129f38e83d00ad25ee0b5b",
+      "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+      "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+      "capture_overlay": ""
+    },
+    "references": [
+      {
+        "relay": "pc-out-3068r1",
+        "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/1_plan__c170.png",
+        "local_filename": "sun_1_plan__c170.png",
+        "image_sha256": "4c3fb7f1259ba519d78768a42212ac6228ec6b58e8129f38e83d00ad25ee0b5b",
+        "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+        "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-neon2035gas5",
+        "path": "out_20261128_230819_29799/out_new/gas2035_storm_c170_calm.png",
+        "local_filename": "gas2035_storm_c170_calm.png",
+        "image_sha256": "a7dfab1daa28cfc088bdcb8b37c8d454dd0eb52007a3904c7e6102a42f1b35ac",
+        "relay_commit": "8e85ff9d5596dd0e0f506f07cdfce2380b8ac6b3",
+        "capture_revision": "025a9efae6a3e335ce211dba6041e989ae1b8fc9",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-neon2035gas5",
+        "path": "out_20261128_230819_29799/out_new/gas2035_storm_c170_flash.png",
+        "local_filename": "gas2035_storm_c170_flash.png",
+        "image_sha256": "adb6231cef9d58947e37917bf974f2484bd09361ccf76ff156f1d8c232ff957b",
+        "relay_commit": "8e85ff9d5596dd0e0f506f07cdfce2380b8ac6b3",
+        "capture_revision": "025a9efae6a3e335ce211dba6041e989ae1b8fc9",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-opus1360storm2",
+        "path": "out_20261124_202241_9547/out_new/afterrf_c170/still_400_wide.png",
+        "local_filename": "storm_still_400_wide.png",
+        "image_sha256": "51d0c811180e43621b9379d7d20674547e581d789bebabac893c05f492388350",
+        "relay_commit": "cf9a8fe9621b37b44da14e52a93ed9a2eee5f22d",
+        "capture_revision": "89b0e3428999483a130989fe2fe39f05be00a9ae",
+        "capture_overlay": "3f994e9c20c13c796df1fc910af32ce748147af616e1f8bf178bc61b793f390e"
+      },
+      {
+        "relay": "pc-out-2964r8",
+        "path": "proof_20261206_r8_c6fe3599/cam170/I15_11_battle__c170.png",
+        "local_filename": "prism170.png",
+        "image_sha256": "0f6fac4d906704950990cdb4c316a97b68dad857611825bffadb036f1f08dc6b",
+        "relay_commit": "d30423b5163fb3a444423ff70cba4cec7ca93bc0",
+        "capture_revision": "c6fe3599b904c685fd8e6bb9fc2ef9c16a207d09",
+        "capture_overlay": "0fc50d0a564a93b13a3bd34a5eeb95e37caf8978ca412737a1e634b7e2cdd867"
+      }
+    ],
+    "directions": [
+      "TODAY",
+      "S1",
+      "S2",
+      "S3"
+    ],
+    "today_note": "Reference-based reconstruction at matched framing. Not a fresh in-game capture.",
+    "direction": "S1/S2/S3",
+    "generated_sha256": "be5017805330aa88fb57a253ce90cb1a100ef760a6f762ebd7a6c3021cf546a8",
+    "prompt_summary": "Isolated local AAA space cloud effects on black: stacked crimson hydrogen shelves, sculpted rose billows, continuous rose volume, buried cyan sheet pulses, braided indigo plasma, and twin turbulent vortices. No ships, boards, planets, or text generated."
+  },
+  "ship": "I15_11"
+}

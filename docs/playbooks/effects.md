@@ -22,8 +22,8 @@ effect: a weapon hit, a shield response, a trail, a death.
   it is a comfort rule for every player, not only under reduce flashing.
 - **Hits must read at camera 170 (R208 (1)).** Ryan picked "Merge, then push harder" on the first hits build; subtle is a
   fail. Light on neighbouring hulls stays faint for now (R208 (3)).
-- Shields (R246, Ryan, Nov 14): the resting look is Rim and Gap: a faint rim in the faction edge colour on live sides, a dark
-  gap where a side is open, nothing else at rest; shields keep faction colours (R163), with Glacier pale blue only for screen
+- Shields (R554, Ryan, Dec 6 2026, replacing R246 Rim and Gap): clear at rest, a smoothed cage further out than the hull, a hit lights only the
+  struck side and the break runs toward the killing blow; shields keep faction colours (R163), with Glacier pale blue only for screen
   readouts (R210). The rules are one pool per ship with per-side coverage and lossy routing (issue 371); the look is issue
   372. A shield hit makes no smoke, only an energy crackle (R271, issue 815). Settled: do not reopen the options sheet.
 - Ryan, Nov 18 (issue 1045): the R303 fitted skin replaces the R297 egg default.
@@ -118,6 +118,7 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   (death_spawn_check.gd, PR 404).
 - Frame time on the bench is reported against the baseline. Costs are reported; a regression is the Board's call.
 - The standing checks pass, and any new script under godot/**/test/ has its line in godot/tools/ci/godot_checks.txt.
+  Never add or change a line in godot_check_times.txt; the Board refreshes it from measured runs (RULEBOOK 12.3).
 - The reduce-flashing variant keeps the same sizes with the softer rise and fall the table gives per row.
 - An approved look is live only when the game plays it with no switch set and battle.gd calls it (Ryan, Nov 21 2026:
   "make sure all of the damage, death, hit effects, etc are being appropriately brought in and used").
@@ -158,7 +159,7 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 ## 7. Job template (one effect to its row)
 
 ```
-Owner: codex (GPU bakes and bench runs) or opus/deepseek for code-only changes
+Owner: codex (GPU bakes and bench runs) or opus for builds and code changes (R557); deepseek for small exact fixes until its API credit runs out (R557)
 Brief: docs/playbooks/effects.md; contrib/muse/design/hit_staging_2026_11/synthesis.md (the row: EVENT); FINDINGS R170
 Deliver to: godot/fx/ (the effect), godot/bench/look_moments.json (if a moment is added), docs/shots/look_bench/EFFECT/ (before and after strips)
 Branch: codex/issue-<number>
@@ -172,10 +173,10 @@ One effect is one or two Codex runs (a rebake is the long step) plus one Ryan lo
 
 1. Issue 419: the up-to-date routes sheet, committed. 2. Issue 365: rebake every explosion by route B with the hot core, to
 the table. 3. Issue 370: the attach point service (after the hard point contract, issue 363). 4. Issue 366: deaths in three
-beats. 5. Shields: Ryan picked Rim and Gap (R246); issues 371 (rules) and 372 (look), smoke off shield hits in 815. 6. Trails,
+beats. 5. Shields: Ryan picked Rim and Gap (R246), replaced Dec 6 2026 by the clear cage (R554, issue 3061); issues 371 (rules) and 372 (look), smoke off shield hits in 815. 6. Trails,
 beams and flares: issue 367, then rounds 2 and 3 (800, 815). 7. Issue 362: every faction readable at the played camera.
 
 ## 9. Seat
 
-Codex bakes, benches and builds effects from a row. DeepSeek does code-only parts (services, checks, tables). Muse researches
+Codex bakes and benches effects from a row on the PC. An Opus worker builds them (R557); DeepSeek does small code-only parts (services, checks, tables) until its API credit runs out (R557). Muse researches
 and checks from outside. The Board makes the options sheets, looks at every strip and brings Ryan one image.

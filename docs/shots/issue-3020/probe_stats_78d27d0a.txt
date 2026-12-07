@@ -1,0 +1,55 @@
+SHADOW FLOOR PROBE (issue 3020, cloud direction check, lavapipe Forward+)
+before view 0: ambient 0.0250 fill 0.0470 key 6.90 blur 1.00 nbias 0.22 ssao 1.60/0.50 shade (0.0, 0.0, 0.0)
+before v0 | O1_37 station (sphere stand-in) | pixels 8601 | pure black 0.0% | darkest third mean 52.2 | top tenth mean 191.5 | whole mean 128.9
+before v0 | H10 Meridian turret well | pixels 5641 | pure black 0.0% | darkest third mean 14.8 | top tenth mean 147.5 | whole mean 62.0
+before v0 | C14s Corsair stern slots | pixels 5352 | pure black 0.6% | darkest third mean 3.2 | top tenth mean 100.3 | whole mean 32.9
+before v0 | C14s nozzle bell (inside) | pixels 223 | pure black 0.0% | darkest third mean 4.8 | top tenth mean 65.9 | whole mean 17.6
+before v0 | I15 Glasswright pearl | pixels 7422 | pure black 0.0% | darkest third mean 96.0 | top tenth mean 196.8 | whole mean 153.1
+run1 view 0: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60 nbias 0.22 ssao 1.60/0.50 shade (0.0, 0.0, 0.0)
+run1 v0 | O1_37 station (sphere stand-in) | pixels 8601 | pure black 0.0% | darkest third mean 77.8 | top tenth mean 192.8 | whole mean 139.1
+run1 v0 | H10 Meridian turret well | pixels 5641 | pure black 0.0% | darkest third mean 37.9 | top tenth mean 150.1 | whole mean 75.1
+run1 v0 | C14s Corsair stern slots | pixels 5352 | pure black 0.0% | darkest third mean 15.3 | top tenth mean 102.7 | whole mean 41.7
+run1 v0 | C14s nozzle bell (inside) | pixels 223 | pure black 0.0% | darkest third mean 12.8 | top tenth mean 71.5 | whole mean 28.6
+run1 v0 | I15 Glasswright pearl | pixels 7422 | pure black 0.0% | darkest third mean 112.8 | top tenth mean 198.3 | whole mean 160.2
+after view 0: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60 nbias 0.40 ssao 1.00/0.20 shade (0.1, 0.13, 0.17)
+after v0 | O1_37 station (sphere stand-in) | pixels 8601 | pure black 0.0% | darkest third mean 82.5 | top tenth mean 192.8 | whole mean 140.9
+after v0 | H10 Meridian turret well | pixels 5641 | pure black 0.0% | darkest third mean 41.1 | top tenth mean 150.3 | whole mean 79.1
+after v0 | C14s Corsair stern slots | pixels 5352 | pure black 0.0% | darkest third mean 19.1 | top tenth mean 102.8 | whole mean 45.8
+after v0 | C14s nozzle bell (inside) | pixels 223 | pure black 0.0% | darkest third mean 29.2 | top tenth mean 78.9 | whole mean 42.5
+after v0 | I15 Glasswright pearl | pixels 7422 | pure black 0.0% | darkest third mean 117.2 | top tenth mean 198.4 | whole mean 161.7
+before view 1: ambient 0.0250 fill 0.0470 key 6.90 blur 1.00 nbias 0.22 ssao 1.60/0.50 shade (0.0, 0.0, 0.0)
+before v1 | O1_37 station (sphere stand-in) | pixels 17333 | pure black 0.0% | darkest third mean 5.3 | top tenth mean 151.4 | whole mean 25.0
+before v1 | H10 Meridian turret well | pixels 7843 | pure black 0.0% | darkest third mean 4.4 | top tenth mean 147.0 | whole mean 59.7
+before v1 | C14s Corsair stern slots | pixels 5229 | pure black 0.0% | darkest third mean 1.3 | top tenth mean 143.8 | whole mean 37.1
+before v1 | C14s nozzle bell (inside) | pixels 263 | pure black 41.1% | darkest third mean 0.7 | top tenth mean 88.2 | whole mean 11.9
+before v1 | I15 Glasswright pearl | pixels 4175 | pure black 0.0% | darkest third mean 7.4 | top tenth mean 92.7 | whole mean 16.9
+run1 view 1: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60 nbias 0.22 ssao 1.60/0.50 shade (0.0, 0.0, 0.0)
+run1 v1 | O1_37 station (sphere stand-in) | pixels 17333 | pure black 0.0% | darkest third mean 39.9 | top tenth mean 156.6 | whole mean 57.0
+run1 v1 | H10 Meridian turret well | pixels 7843 | pure black 0.0% | darkest third mean 31.4 | top tenth mean 150.3 | whole mean 75.9
+run1 v1 | C14s Corsair stern slots | pixels 5229 | pure black 0.0% | darkest third mean 13.0 | top tenth mean 146.7 | whole mean 46.5
+run1 v1 | C14s nozzle bell (inside) | pixels 263 | pure black 0.0% | darkest third mean 5.3 | top tenth mean 93.4 | whole mean 17.6
+run1 v1 | I15 Glasswright pearl | pixels 4175 | pure black 0.0% | darkest third mean 49.7 | top tenth mean 109.6 | whole mean 57.1
+after view 1: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60 nbias 0.40 ssao 1.00/0.20 shade (0.1, 0.13, 0.17)
+after v1 | O1_37 station (sphere stand-in) | pixels 17333 | pure black 0.0% | darkest third mean 41.9 | top tenth mean 159.6 | whole mean 61.0
+after v1 | H10 Meridian turret well | pixels 7843 | pure black 0.0% | darkest third mean 36.2 | top tenth mean 154.6 | whole mean 80.5
+after v1 | C14s Corsair stern slots | pixels 5229 | pure black 0.0% | darkest third mean 18.1 | top tenth mean 151.3 | whole mean 51.2
+after v1 | C14s nozzle bell (inside) | pixels 263 | pure black 0.0% | darkest third mean 7.0 | top tenth mean 95.5 | whole mean 22.9
+after v1 | I15 Glasswright pearl | pixels 4175 | pure black 0.0% | darkest third mean 49.9 | top tenth mean 113.9 | whole mean 58.2
+before view 2: ambient 0.0250 fill 0.0470 key 6.90 blur 1.00 nbias 0.22 ssao 1.60/0.50 shade (0.0, 0.0, 0.0)
+before v2 | O1_37 station (sphere stand-in) | pixels 0 | pure black 0.0% | darkest third mean 0.0 | top tenth mean 0.0 | whole mean 0.0
+before v2 | H10 Meridian turret well | pixels 11604 | pure black 0.0% | darkest third mean 22.7 | top tenth mean 147.4 | whole mean 99.7
+before v2 | C14s Corsair stern slots | pixels 48485 | pure black 1.6% | darkest third mean 1.8 | top tenth mean 112.7 | whole mean 36.8
+before v2 | C14s nozzle bell (inside) | pixels 584 | pure black 0.0% | darkest third mean 19.4 | top tenth mean 36.1 | whole mean 24.6
+before v2 | I15 Glasswright pearl | pixels 0 | pure black 0.0% | darkest third mean 0.0 | top tenth mean 0.0 | whole mean 0.0
+run1 view 2: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60 nbias 0.22 ssao 1.60/0.50 shade (0.0, 0.0, 0.0)
+run1 v2 | O1_37 station (sphere stand-in) | pixels 0 | pure black 0.0% | darkest third mean 0.0 | top tenth mean 0.0 | whole mean 0.0
+run1 v2 | H10 Meridian turret well | pixels 11604 | pure black 0.0% | darkest third mean 44.5 | top tenth mean 149.8 | whole mean 109.3
+run1 v2 | C14s Corsair stern slots | pixels 48485 | pure black 0.0% | darkest third mean 11.8 | top tenth mean 115.1 | whole mean 45.3
+run1 v2 | C14s nozzle bell (inside) | pixels 584 | pure black 0.0% | darkest third mean 27.3 | top tenth mean 49.2 | whole mean 34.1
+run1 v2 | I15 Glasswright pearl | pixels 0 | pure black 0.0% | darkest third mean 0.0 | top tenth mean 0.0 | whole mean 0.0
+after view 2: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60 nbias 0.40 ssao 1.00/0.20 shade (0.1, 0.13, 0.17)
+after v2 | O1_37 station (sphere stand-in) | pixels 0 | pure black 0.0% | darkest third mean 0.0 | top tenth mean 0.0 | whole mean 0.0
+after v2 | H10 Meridian turret well | pixels 11604 | pure black 0.0% | darkest third mean 52.1 | top tenth mean 150.5 | whole mean 112.9
+after v2 | C14s Corsair stern slots | pixels 48485 | pure black 0.0% | darkest third mean 14.4 | top tenth mean 115.2 | whole mean 49.4
+after v2 | C14s nozzle bell (inside) | pixels 584 | pure black 0.0% | darkest third mean 46.0 | top tenth mean 65.5 | whole mean 52.2
+after v2 | I15 Glasswright pearl | pixels 0 | pure black 0.0% | darkest third mean 0.0 | top tenth mean 0.0 | whole mean 0.0

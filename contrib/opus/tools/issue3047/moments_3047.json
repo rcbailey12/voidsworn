@@ -1,0 +1,243 @@
+{
+ "about": "LOOK3047R1: scorched plating round a break, no blocky orange ember cells (issue 3047, PR 3051). Same rows as LOOK2908R11 (moments_2908.json) at + 0.3, + 0.6 and + 1.2 s, plus a Hullbreaker control (C15s_23) because the fix also removes the plating embers on Hullbreakers. Before main, after the PR head, same installed ship cache bytes. A missing split falls back to the death + 1.0 s (look_bench).",
+ "cameras": [
+  26
+ ],
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "26": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "d3047_V16_37_t03",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "V16_37 Sunward Vigil: death (big), break moment + 0.3 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     0.3,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_V16_37_t06",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "V16_37 Sunward Vigil: death (big), break moment + 0.6 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     0.6,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_V16_37_t12",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "V16_37 Sunward Vigil: death (big), break moment + 1.2 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     1.2,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_V17_37_t03",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "V17_37 Sunward Hammer: death (big), break moment + 0.3 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Battleship"
+   ],
+   "expect_code": "V17_37",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     0.3,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_V17_37_t06",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "V17_37 Sunward Hammer: death (big), break moment + 0.6 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Battleship"
+   ],
+   "expect_code": "V17_37",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     0.6,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_V17_37_t12",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "V17_37 Sunward Hammer: death (big), break moment + 1.2 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Battleship"
+   ],
+   "expect_code": "V17_37",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     1.2,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_C15s_23_t03",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "C15s_23 Hullbreaker cruiser (control, Artoo on PR 3051): death (big), break moment + 0.3 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "expect_code": "C15s_23",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     0.3,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_C15s_23_t06",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "C15s_23 Hullbreaker cruiser (control, Artoo on PR 3051): death (big), break moment + 0.6 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "expect_code": "C15s_23",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     0.6,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "d3047_C15s_23_t12",
+   "group": "3047 r1: scorched plating after a break",
+   "label": "C15s_23 Hullbreaker cruiser (control, Artoo on PR 3051): death (big), break moment + 1.2 s",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "expect_code": "C15s_23",
+   "strict": true,
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "windows": [
+    [
+     "split",
+     1.2,
+     1
+    ]
+   ]
+  }
+ ]
+}
