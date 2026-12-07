@@ -1746,7 +1746,7 @@ function Set-SlotHold($dir, $why, $u, $attempt, $details) {
   }
   throw "slot held: $why"
 }
-function Exit-Slot($attempt, $expect = $null) {
+function Exit-Slot($attempt, $expect = $null, [switch]$BeforeRelay) {
   $f = Join-Path $attempt 'slot.txt'
   if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
     # a caller that was given a lease (the PC daemon) never takes a missing receipt as a release (Artoo on 7fd738f2)
@@ -1773,6 +1773,12 @@ function Exit-Slot($attempt, $expect = $null) {
     Write-Output "slot $($parts[0]) already let go (owner.txt names another attempt or token; it was left alone)"; return
   }
   if ($txt -notmatch '(?m)^released') {
+    if ($BeforeRelay -and (Read-SlotNote (Join-Path $attempt 'done.txt')) -ceq 'PASS') {
+      try {
+        $held = Get-HeldSlot $attempt
+        if ($held) { Save-SlotBeforeRelay $held.Dir $attempt }
+      } catch { Write-Output "slot work could not be saved before relay; normal slot reset still checks it: $($_.Exception.Message)" }
+    }
     if ((Split-Path -Parent $parts[0]) -ieq $slotsRoot -and (Split-Path -Leaf $parts[0]) -cin (Get-SlotNames gpu)) {
       $done = Join-Path $attempt 'done.txt'
       if ((Read-SlotNote $done) -match '^FAILED\b') { Set-FailedWarmSlot $parts[0] $attempt $parts[1] }
@@ -1852,6 +1858,46 @@ function Get-SlotResultRoot($use) {
   }
   Assert-NoLinks $use.attempt
   return (Join-Path $use.attempt "out_$($use.name)")
+}
+function Save-SlotBeforeRelay($dir, $attempt) {
+  Assert-SlotDir $dir
+  $use = Get-SlotLastUse $dir
+  if ($use.attempt -ine $attempt) { return }
+  $results = Get-SlotResultRoot $use
+  if (-not $results) { return }
+  $dest = Join-Path $results 'slot_leftovers'
+  Assert-NoLinks $dest
+  if (Test-Path -LiteralPath $dest) { return }
+  $repo = Join-Path $dir 'repo'
+  $work = @(Get-SlotWork $repo (Get-WarmFleet (Join-Path $vt 'build/godot')))
+  if ($work.Count) {
+    $patches = @()
+    Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches) -Stage7Rollback)
+  } else {
+    $null = [IO.Directory]::CreateDirectory($dest)
+    [IO.File]::WriteAllText((Join-Path $dest 'leftovers.txt'), "slot had no work to save before relay`r`n")
+  }
+}
+function Test-SameSlotLeftovers($first, $second) {
+  Assert-NoLinks $first
+  Assert-NoLinks $second
+  if (-not (Test-Path -LiteralPath (Join-Path $first 'leftovers.txt') -PathType Leaf)) { return $false }
+  $files = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+  $pending.Push((Get-Item -LiteralPath $first -Force))
+  while ($pending.Count) {
+    foreach ($f in $pending.Pop().EnumerateFileSystemInfos()) {
+      if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+      if ($f -is [IO.DirectoryInfo]) { $pending.Push($f) }
+      else { $files.Add($f.FullName.Substring($first.Length + 1), (Hash $f.FullName)) }
+    }
+  }
+  foreach ($f in @(Get-ChildItem -LiteralPath $second -File -Recurse -Force)) {
+    $rel = $f.FullName.Substring($second.Length + 1)
+    if ($files[$rel] -cne (Hash $f.FullName)) { return $false }
+    $null = $files.Remove($rel)
+  }
+  return $files.Count -eq 0
 }
 function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
   $ledger = Read-SlotLedger $dir
@@ -2146,18 +2192,35 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
     }
     if ($exists -and $work.Count) {
       $patches = @()
+      $resultLease = $null
       try {
         $results = Get-SlotResultRoot $u
-        $dest = if ($results) { Join-Path $results 'slot_leftovers' }
-          else { Join-Path $dir ('leftovers_' + [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')) }
-        if (Test-Path -LiteralPath $dest) { $dest = $dest + '_' + [DateTime]::UtcNow.ToString('HHmmssfff') }
-        Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches) -Stage7Rollback:([bool]$results))
+        $previous = if ($results) { Join-Path $results 'slot_leftovers' }
+        if ($results) {
+          $guard = Split-Path -Parent $u.attempt
+          $leasePath = Join-Path $guard '.voidsworn-run-active'
+          try {
+            Assert-NoLinks $leasePath
+            $resultLease = [IO.File]::Open($leasePath, 'OpenOrCreate', 'ReadWrite', 'None')
+          }
+          catch [IO.IOException] { $results = $null }
+          if (-not (Test-Path -LiteralPath $u.attempt -PathType Container)) { $results = $null }
+        }
+        # If a pre-relay save exists, keep any later changes in slot-owned recovery, not in the finished relay tree.
+        $alreadySaved = $results -and (Test-Path -LiteralPath $previous)
+        $dest = if ($results -and -not $alreadySaved) { $previous }
+          else { Join-Path $dir ('leftovers_' + [guid]::NewGuid().ToString('N')) }
+        $saved = Save-Leftovers $repo $work $dest ([ref]$patches) -Stage7Rollback:([bool]$results)
+        if ($alreadySaved -and -not (Test-Paused) -and (Test-SameSlotLeftovers $previous $dest)) {
+          $null = Remove-LinkSafeTree $dest
+          Write-Output "slot work already saved before relay: $previous"
+        } else { Write-Output $saved }
       }
       catch {
         $saved = if ($patches.Count) { "; saved patches: $($patches -join ', ')" }
         if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)$saved); the slot is kept as it is" $u $attempt $details }
         $exists = $false
-      }
+      } finally { if ($resultLease) { $resultLease.Dispose() } }
     }
   }
   if ($prepare) {
@@ -2576,7 +2639,7 @@ switch ($Action) {
     # The tail: lets this attempt's slot go (the holder ends) and waits up to 30 s for the lease to be free. The PC daemon
     # passes the lease it was given as OJ_SLOT_EXPECT (<slot>|<token>); a receipt that no longer matches keeps the slot.
     $expect = $env:OJ_SLOT_EXPECT; $env:OJ_SLOT_EXPECT = $null
-    Exit-Slot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $expect
+    Exit-Slot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $expect -BeforeRelay:($B -ceq 'relay')
   }
   'worldcache' {
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')

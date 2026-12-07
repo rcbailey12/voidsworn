@@ -7,6 +7,7 @@
 # removes a checkout (relay_receipt.txt "relay2/pc-out-<job> <attempt folder name>").
 #   relay_push.bat <job> <attempt folder> [dry | leftovers | results]
 # results includes top-level media and result subfolders for the janitor's exact-file proof.
+# For GPU attempts, -TreePath can name a renamed tree folder and -RebuildableList can name exact disposable files.
 # timing sends only timing.jsonl to the private board_logs relay branch.
 # leftovers adds only checkout_leftovers to an existing private relay. It checks that all other
 # attempt results are already there. For a custom location, pass the branch suffix as <job> and -TreePath to the ps1.
@@ -17,7 +18,7 @@
 # attempt-relative paths in relay_manifest/skipped_cache_folders.txt. dry lists what would go and changes nothing. It deletes nothing,
 # on the PC or on GitHub. Prints the branch link and the picture and video links for the PR comment.
 param([Parameter(Mandatory)][string]$Job, [Parameter(Mandatory)][string]$Attempt, [string]$Mode = '',
-      [string]$TreePath = '', [string]$ProvenTip = '', [switch]$RequireAllFiles)
+      [string]$TreePath = '', [string]$ProvenTip = '', [switch]$RequireAllFiles, [string]$RebuildableList = '')
 $ErrorActionPreference = 'Stop'
 $test = [bool]$env:PC_TEST_HELPER
 $unix = $PSVersionTable.Platform -eq 'Unix'
@@ -32,6 +33,7 @@ $web = 'https://github.com/rcbailey12/voidsworn-relay-2'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
 $gitExe = 'git.exe'; if ($unix) { $gitExe = @(Get-Command git -CommandType Application)[0].Source }
 . (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
+. (Join-Path $PSScriptRoot 'relay_cleanup_manifest.ps1')
 Set-PCGitNonInteractive
 $gitLongPaths = @('-c', 'core.longpaths=true') + @(PCGitNetworkOptions)
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -121,7 +123,8 @@ $dry = $Mode -eq 'dry'
 $leftovers = $Mode -eq 'leftovers'
 $allResults = $Mode -eq 'results'
 $timing = $Mode -eq 'timing'
-if (($TreePath -or $ProvenTip) -and -not $leftovers) { throw 'TreePath and ProvenTip require leftovers mode' }
+if ($TreePath -and -not ($leftovers -or $allResults)) { throw 'TreePath requires results or leftovers mode' }
+if ($ProvenTip -and -not $leftovers) { throw 'ProvenTip requires leftovers mode' }
 if ($ProvenTip -and $ProvenTip -cnotmatch '\A[0-9a-f]{40}\z') { throw 'invalid proven relay tip' }
 if ($Job -notmatch '\A[A-Za-z0-9._-]{1,80}\z' -or $Job.Contains('..')) { throw "not a job name: $Job" }
 $at = Get-Item -LiteralPath $Attempt -Force
@@ -144,6 +147,16 @@ if ($TreePath) {
   $leaf = $TreePath
 }
 $branch = "pc-out-$Job"
+$gpuAttempt = $allResults -and $at.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' -and $at.Parent.Name -match '\Aopus[1-9]\d*[a-z0-9_-]*\z' -and $at.Parent.Parent.FullName -ieq $vt
+if ($RebuildableList -and (-not $gpuAttempt -or $RequireAllFiles)) { throw 'rebuildable exclusions require a GPU attempt results relay' }
+$rebuildable = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+if ($RebuildableList) {
+  # Optional JSON array of {"path":"clips/preview.mp4","kind":"mp4"} entries from the job producer.
+  foreach ($entry in (Get-Content -LiteralPath $RebuildableList -Raw | ConvertFrom-Json)) {
+    if ($entry.path -isnot [string] -or $entry.kind -isnot [string] -or -not (Test-RelayRebuildableKind $entry.path $entry.kind)) { throw 'invalid rebuildable relay exclusion' }
+    $rebuildable.Add($entry.path, $entry.kind)
+  }
+}
 # one push stays well under GitHub's 2 GiB push limit (Artoo on PR 1672); tests set a tiny limit
 $batchBytes = 512MB
 if ($test -and $env:PC_TEST_RELAY_BATCH_BYTES) { $batchBytes = [long]$env:PC_TEST_RELAY_BATCH_BYTES }
@@ -209,12 +222,13 @@ foreach ($d in $roots) {
     }
     $relDir = $dir.FullName.Substring($full.Length + 1).Replace('\', '/')
     $savedFiles = $relDir -match '\Aout_[^/]+/checkout_leftovers(?:/|\z)'
+    $preserveSaved = $savedFiles -or $relDir -match '(?:^|/)slot_leftovers[^/]*(?:/|$)'
     if ($leftovers -and -not $savedFiles -and (Test-Path -LiteralPath (Join-Path $dir.FullName '.git') -PathType Container)) { continue }
     foreach ($e in @($dir.EnumerateFileSystemInfos())) {
       if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a link in the results: $($e.FullName)" }
       if ($e -is [IO.DirectoryInfo]) {
         # Issue 1830: prune the subtree before enumeration. Profile shader cache paths can exceed MAX_PATH.
-        if (-not $savedFiles -and $e.Name -in $cacheNames) { $skippedCaches.Add($e.FullName.Substring($full.Length + 1).Replace('\', '/')) }
+        if (-not $preserveSaved -and $e.Name -in $cacheNames) { $skippedCaches.Add($e.FullName.Substring($full.Length + 1).Replace('\', '/')) }
         else { $pending.Push($e) }
       }
       elseif (-not $leftovers -or $savedFiles) { $files.Add($e) }
@@ -225,17 +239,28 @@ foreach ($d in $roots) {
 if ($leftovers -and -not $files.Count) { Write-Output "no checkout leftovers in $full"; exit 0 }
 if (-not $files.Count -and -not $skippedCaches.Count) { throw "nothing to relay in $full (no result files)" }
 $send = @(); $skipped = @()
+$excluded = [Collections.Generic.List[object]]::new()
 foreach ($f in $files) {
   $rel = $f.FullName.Substring($full.Length + 1)
+  $key = $rel.Replace('\', '/')
+  if ($gpuAttempt -and $key -ieq 'relay_manifest/cleanup-v1.json') { throw "reserved relay manifest path in the results: $key" }
+  if ($rebuildable.ContainsKey($key)) {
+    $excluded.Add(@{ path = $key; kind = $rebuildable[$key]; bytes = $f.Length; sha256 = (Get-FileHash -LiteralPath $f.FullName).Hash.ToLowerInvariant() })
+    continue
+  }
   if ($leftovers -and $f.Length -gt 10MB) { throw "checkout leftovers exceed the relay's 10 MB file limit: $rel" }
   if ($f.Length -gt 10MB) { $skipped += ('{0} {1} MB' -f $rel.Replace('/', '\'), ($f.Length / 1MB).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)); continue }
   $send += @{ Path = $f.FullName; Key = "$leaf/" + $rel.Replace('\', '/') }
 }
+if ($excluded.Count -ne $rebuildable.Count) { throw 'a declared rebuildable relay exclusion is not in the result files' }
 # batches go in path order, so a relay that stops partway always stops at the same file
 if ($RequireAllFiles -and (-not $allResults -or -not $send.Count -or $skipped.Count -or $skippedCaches.Count)) {
   throw 'complete relay proof required, but files or cache folders would be skipped'
 }
 $send = @($send | Sort-Object -CaseSensitive { $_.Key })
+$cleanupManifest = if ($gpuAttempt -and $send.Count) {
+  @{ version = 1; complete = $true; source = "$($at.Parent.Name)/$($at.Name)"; included = @($send | ForEach-Object { $_.Key.Substring($leaf.Length + 1) }); excluded = $excluded.ToArray() }
+}
 $mb = (($files | Measure-Object -Property Length -Sum).Sum / 1MB)
 Write-Output ("relay: {0} file(s) to {1} branch {2} under {3}/ ({4:N1} MB in all), {5} over 10 MB kept on the PC" -f $send.Count, $web, $branch, $leaf, $mb, $skipped.Count)
 if ($dry) {
@@ -264,7 +289,7 @@ try {
   $env:GIT_INDEX_FILE = $index
   $env:GIT_AUTHOR_NAME = 'voidsworn PC relay'; $env:GIT_AUTHOR_EMAIL = 'relay@voidsworn.invalid'
   $env:GIT_COMMITTER_NAME = $env:GIT_AUTHOR_NAME; $env:GIT_COMMITTER_EMAIL = $env:GIT_AUTHOR_EMAIL
-  if ($ProvenTip) {
+  if ($ProvenTip -or ($gpuAttempt -and $TreePath)) {
     $existing = Get-Item -LiteralPath $receipt -Force -ErrorAction SilentlyContinue
     if ($existing) {
       if ($existing -isnot [IO.FileInfo] -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -276,7 +301,9 @@ try {
       $receiptBlob = $receiptDraft
     }
     # The janitor counts the local receipt too. Put those exact bytes on the branch before creating it locally.
-    $send += @{ Path = $receiptBlob; Key = "$leaf/relay_receipt.txt" }
+    if (-not @($send | Where-Object { $_.Key -ceq "$leaf/relay_receipt.txt" }).Count) {
+      $send += @{ Path = $receiptBlob; Key = "$leaf/relay_receipt.txt" }
+    }
   }
   # Artoo on PR 1672: GitHub refuses a push over 2 GiB, so the files go in batches of at most $batchBytes, one commit and one
   # push each, each built on the branch tip the last one left. The proof (opus_job_head.ps1) needs every file in the final
@@ -319,12 +346,16 @@ try {
       $shas = @(Run-GitChunks @('--git-dir', $relayMirror, 'hash-object', '-w', '--no-filters', '--') @($part | ForEach-Object { $_.Path }))
       if ($shas.Count -ne $part.Count) { throw "hashed $($shas.Count) of $($part.Count) files" }
       $info = @(for ($i = 0; $i -lt $part.Count; $i++) { "100644,$($shas[$i]),$($part[$i].Key)" })
-      if ($last -and -not $leftovers -and ($skipped.Count -or $skippedCaches.Count)) {
+      if (-not $leftovers -and (($last -and ($skipped.Count -or $skippedCaches.Count)) -or ($cleanupManifest -and ($b -eq 0 -or $last)))) {
         $tmpList = Join-Path ([IO.Path]::GetTempPath()) ("voidsworn-relay-skipped-" + [guid]::NewGuid().ToString('N') + '.txt')
-        $manifests = @(
+        $manifests = if ($last) { @(
           @{ Key = 'skipped_over_10MB.txt'; Lines = $skipped }
           @{ Key = 'relay_manifest/skipped_cache_folders.txt'; Lines = @($skippedCaches | Sort-Object -CaseSensitive) }
-        )
+        ) } else { @() }
+        if ($cleanupManifest) {
+          $manifest = if ($last) { $cleanupManifest } else { @{ version = 1; complete = $false; source = $cleanupManifest.source } }
+          $manifests = @($manifests | Where-Object { $_ }) + @(@{ Key = 'relay_manifest/cleanup-v1.json'; Lines = @($manifest | ConvertTo-Json -Depth 5 -Compress) })
+        }
         try {
           foreach ($manifest in $manifests) {
             if (-not $manifest.Lines.Count) { continue }

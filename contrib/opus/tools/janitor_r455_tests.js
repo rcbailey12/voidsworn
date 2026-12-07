@@ -39,7 +39,7 @@ const old = '2026-11-23T09:29:00Z';
 const recent = '2026-11-25T08:30:00Z';
 const sha = '0123456789abcdef';
 const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: mirror,
-  PC_RUN_TEMP: temp, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: now, PC_TEST_COMMAND_LINES: 'fixture',
+  PC_RUN_TEMP: temp, PC_TEST_JANITOR_TEMP_BASE: fixture, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: now, PC_TEST_COMMAND_LINES: 'fixture',
   PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relay, PC_TEST_RELAY2_SOURCE: relay2, PC_TEST_GIT: '',
   GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@example.invalid',
   GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'f@example.invalid' };
@@ -291,6 +291,7 @@ try {
   assert.match(log, /ElevenLabs take folder is kept/);
 
   const resetAttempt = attempt(469, 1);
+  const nextAttempt = attempt(469, 2);
   const slotHead = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(tools, 'jobs/opus_job_head.ps1')];
   const pin = git('--git-dir', mirror, 'rev-parse', 'HEAD');
   const slotEnv = { PC_TEST_SLOT_OWNER_PID: String(process.pid), OJ_SLOT_WAIT_MINUTES: '0' };
@@ -322,17 +323,24 @@ try {
     for (const [name, bytes] of Object.entries(unproved)) put(path.join(slotGodot, 'gen', name), bytes);
     // The verified ship copy must not be counted. The three loose files together fit the exact byte cap.
     const cap = Object.values(unproved).reduce((sum, bytes) => sum + Buffer.byteLength(bytes), 0);
-    const reset = run(shell, [...slotHead, 'slot', resetAttempt, 'next', pin], undefined,
+    const preRelay = run(shell, [...slotHead, 'slotrelease', resetAttempt, 'relay'], undefined,
+      { ...slotEnv, PC_TEST_LEFTOVER_CAP: String(cap) });
+    assert.match(preRelay, /saved 0 changed and 3 new file/);
+    const leftovers = path.join(out, 'slot_leftovers', 'files', 'godot');
+    for (const [name, bytes] of Object.entries(unproved)) assert.equal(fs.readFileSync(path.join(leftovers, 'gen', name), 'utf8'), bytes);
+    const reset = run(shell, [...slotHead, 'slot', nextAttempt, 'next', pin], undefined,
       { ...slotEnv, PC_TEST_LEFTOVER_CAP: String(cap) });
     assert.match(reset, /slot repo reused/);
-    const leftovers = path.join(out, 'slot_leftovers', 'files', 'godot');
+    assert.match(reset, /slot work already saved before relay/);
     assert(!fs.existsSync(installed), 'the saved ledger proves the old copy after the source changes');
     assert(!fs.existsSync(path.join(leftovers, newGlb)), 'the verified output is not saved again');
     for (const [name, bytes] of Object.entries(unproved)) {
       assert(!fs.existsSync(path.join(slotGodot, 'gen', name)), 'the slot is reusable once its unproved file is saved');
       assert.equal(fs.readFileSync(path.join(leftovers, 'gen', name), 'utf8'), bytes, reset);
     }
+    console.log('PASS slot leftovers saved before relay and not rewritten on the next slot reset');
   } finally {
+    if (fs.existsSync(path.join(nextAttempt, 'slot.txt'))) run(shell, [...slotHead, 'slotrelease', nextAttempt]);
     if (fs.existsSync(path.join(resetAttempt, 'slot.txt'))) run(shell, [...slotHead, 'slotrelease', resetAttempt]);
   }
 

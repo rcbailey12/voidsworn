@@ -328,6 +328,14 @@ function Get-ShipCloneReason($jobDir, $checkout) {
   if ($first -match '\Astart \S+ \S+ \S+') { return 'a ship clone waits for its publish (publish_ship.bat removes it; the janitor never does)' }
   return ''
 }
+function Assert-HelperCheckout($dir, $checkout, $mirror) {
+  $ship = Get-ShipCloneReason $dir $checkout
+  if ($ship) { throw "checkout $($checkout.FullName): $ship" }
+  try { Assert-NoGitLocalState $checkout.FullName; Assert-NoLiveWorktree $checkout.FullName; $state = Get-RepoCleanupState $checkout.FullName $mirror '' $false $true }
+  catch { throw "checkout $($checkout.FullName) is not rebuildable: $($_.Exception.Message)" }
+  # Superseded ship or gen files are only candidates; this path has no checked archive.
+  if ($state.Superseded.Count) { throw "checkout $($checkout.FullName) holds $($state.Superseded.Count) ship or gen files that differ from the shared build" }
+}
 function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
   # A helper folder goes only when (1) every file in its out folders is a blob committed on a board/pc-out relay branch
   # and (2) everything else in it is a checkout Git shows as rebuildable with all history pushed. Anything else keeps the
@@ -401,12 +409,7 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
   foreach ($file in ($other | Select-Object -First 20)) { Log "helper file outside out and outside a checkout: $($file.FullName) ($($file.Length) bytes)" }
   if ($other.Count) { throw "$($other.Count) files outside out are not in a rebuildable checkout" }
   foreach ($checkout in $checkouts) {
-    $ship = Get-ShipCloneReason $dir $checkout
-    if ($ship) { throw "checkout $($checkout.FullName): $ship" }
-    try { Assert-NoGitLocalState $checkout.FullName; Assert-NoLiveWorktree $checkout.FullName; $state = Get-RepoCleanupState $checkout.FullName $mirror '' $false $true }
-    catch { throw "checkout $($checkout.FullName) is not rebuildable: $($_.Exception.Message)" }
-    # Superseded ship or gen files are only candidates; this path has no checked archive, so they keep the folder (Artoo).
-    if ($state.Superseded.Count) { throw "checkout $($checkout.FullName) holds $($state.Superseded.Count) ship or gen files that differ from the shared build" }
+    Assert-HelperCheckout $dir $checkout $mirror
   }
 }
 function Assert-HelperScratchInactive($dir) {
@@ -757,8 +760,17 @@ function Get-JanitorTemp {
   # which the job's own cleanup had just removed, and the whole run stopped on it. The scan root is always the shared TEMP
   # that holds those run folders.
   $temp = [IO.Path]::GetFullPath((Runner-Temp)).TrimEnd('\','/')
+  # A fixture can itself live inside a runner-owned TEMP path. Never walk above its fixture root.
+  $first = 1
+  if ($test -and $env:PC_TEST_JANITOR_TEMP_BASE) {
+    $base = [IO.Path]::GetFullPath($env:PC_TEST_JANITOR_TEMP_BASE).TrimEnd('\','/')
+    if (-not $temp.StartsWith($base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -and $temp -ine $base) {
+      throw 'janitor test TEMP is outside the fixture'
+    }
+    $first = ($base -split '[\\/]').Count
+  }
   $parts = $temp -split '[\\/]'
-  for ($i = 1; $i -lt $parts.Count; $i++) {
+  for ($i = $first; $i -lt $parts.Count; $i++) {
     if ($parts[$i] -match '\Avoidsworn-run-') { return ($parts[0..($i - 1)] -join [IO.Path]::DirectorySeparatorChar) }
   }
   return $temp
@@ -1835,15 +1847,18 @@ try {
       $since = $script:clock.Elapsed.TotalSeconds
       Step-JanitorGpu
       $script:helperGone = $false
-      Clear-ScratchFolder $dir $issue 'helper folder with its results relayed' 24 $temp $now $dryRun $activeLegacy -Helper -Mirror $mirror
-      if (-not $script:helperGone) {
-        Invoke-JobRelayCleanup $dir $issue $temp $dryRun $activeLegacy
-        if ($issue) {
-          foreach ($attempt in $dir.EnumerateDirectories('out_*')) {
-            if ($attempt.Name -notmatch '\Aout_\d{8}_\d{6}_\d+\z') { continue }
-            Clear-DirectRelayResult $attempt $dir $dir.Name '\APASS\z' $issue $dryRun $activeLegacy $temp
-          }
+      $attempts = if ($issue) { @($dir.EnumerateDirectories('out_*') | Where-Object { $_.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' }) }
+      if ($attempts) {
+        # One failed or partial attempt must not block a sibling. Keep the job wrapper and its own files.
+        foreach ($attempt in $attempts) {
+          if (Test-DeepTarget) { break }
+          Clear-DirectRelayResult $attempt $dir $dir.Name '\APASS\z' $issue $dryRun $activeLegacy $temp -CodeMirror $mirror
         }
+      } else {
+        Clear-ScratchFolder $dir $issue 'helper folder with its results relayed' 24 $temp $now $dryRun $activeLegacy -Helper -Mirror $mirror
+      }
+      if (-not $script:helperGone) {
+        if (-not (Test-DeepTarget)) { Invoke-JobRelayCleanup $dir $issue $temp $dryRun $activeLegacy }
         $script:cleanupKind = 'other existing cleanup'
         Clear-JobCheckouts $dir $issue $temp $now $dryRun $activeLegacy $mirror
         $script:cleanupKind = 'relayed jobs and pictures'
