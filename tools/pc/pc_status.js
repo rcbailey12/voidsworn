@@ -449,6 +449,7 @@ function idleAlarm(samples) {
   const low = s => typeof s?.gpu_pct === 'number' && s.gpu_pct >= 0 && s.gpu_pct < 50;
   if (!low(latest)) return null;
   const gates = new Map();
+  let checks = 0;
   for (const wait of latest.ready) {
     let first = Date.parse(latest.at);
     let n = 1;
@@ -460,9 +461,13 @@ function idleAlarm(samples) {
       first = at; n++;
     }
     const elapsed = Date.parse(latest.at) - first;
-    if (n >= 3 && elapsed >= 20 * MIN) gates.set(wait.gate, Math.max(elapsed, gates.get(wait.gate) || 0));
+    if (n >= 3 && elapsed >= 20 * MIN) {
+      gates.set(wait.gate, Math.max(elapsed, gates.get(wait.gate) || 0));
+      checks = Math.max(checks, n);
+    }
   }
-  return gates.size ? { minutes: minutes(Math.max(...gates.values())), gates: [...gates.keys()] } : null;
+  // Point readings, one per check: a render can run between them, so this is "low in N checks", not measured idle (Artoo, PR 3251).
+  return gates.size ? { minutes: minutes(Math.max(...gates.values())), checks, gates: [...gates.keys()] } : null;
 }
 
 function readGpu(root, now, previous, load, rollout, lookup) {

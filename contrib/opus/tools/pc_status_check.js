@@ -99,7 +99,8 @@ function analyzePc(status, now, error = '') {
   const idle = gpu.idle_alarm;
   const gates = Array.isArray(idle?.gates) ? [...new Set(idle.gates.map(g => label(GATE, g)).filter(Boolean))] : [];
   if (go.state === 'cleared' && measure(idle?.minutes) >= 20 && gates.length) {
-    add(`GPU idle under 50% for ${idle.minutes} min with GPU-ready work waiting (${gates.join(', ')})`, idle.minutes / 60, true);
+    const checks = measure(idle?.checks) >= 3 ? idle.checks : 3;
+    add(`GPU under 50% in ${checks} consecutive checks over ${idle.minutes} min while GPU-ready work was waiting (${gates.join(', ')}; point readings, not measured idle)`, idle.minutes / 60, true);
   }
   if (go.state === 'paused') add(`GPU queue paused (${code(go.code)}, since ${hrs(age(now, go.since))})`, age(now, go.since));
   if (go.state === 'missing') add('GPU queue has no gpu_go.txt, so nothing is admitted', null);

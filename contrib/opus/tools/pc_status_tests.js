@@ -150,8 +150,9 @@ for (let i = 1; i <= 7; i++) {
 }
 assert.strictEqual(previous.gpu.samples.length, 6);
 assert.deepStrictEqual(previous.gpu.idle_alarm.gates, ['warm_slots']);
+assert.strictEqual(previous.gpu.idle_alarm.checks, 6, "count the low checks behind the span (Artoo, PR 3251)");
 const liveReport = reportPc(analyzePc(previous, NOW + 4200e3));
-assert.match(liveReport, /GPU idle under 50% for 50 min.*warm slot count.*\*\*OVER 2 H\*\*/);
+assert.match(liveReport, /GPU under 50% in 6 consecutive checks over 50 min while GPU-ready work was waiting.*warm slot count.*\*\*OVER 2 H\*\*/);
 assert.match(liveReport, /GPU time lost passed 60 min.*\*\*OVER 2 H\*\*/);
 assert.match(liveReport, /Load: GPU 12%, VRAM 2700\/16384 MiB, CPU 23%/);
 assert.match(liveReport, /GPU time lost in the last 24 h: 135 min \(top 3: a job \(name withheld\) \(75 min, ceiling\)/);
