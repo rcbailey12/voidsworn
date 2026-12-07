@@ -41,11 +41,16 @@ put('janitor_20261207-0900-' + 'c'.repeat(32) + '.txt', `janitor --after-job at 
 put('janitor_20261207-0800-' + 'd'.repeat(32) + '.txt', `janitor --after-job at ${ago(4)}\r\nfree space before: 1 bytes\r\n`, 4);
 put('janitor_20261207-1130-' + 'e'.repeat(32) + '.txt', `janitor --after-job at ${ago(0.2)}\r\nfree space before: 1 bytes\r\n`, 0.2);
 
-const s = pcs.collect(root, NOW);
+const LOAD = { gpu_pct: 12, vram_mib: 2700, vram_total_mib: 16384, cpu_pct: 23 };
+const s = pcs.collect(root, NOW, { load: LOAD });
 assert.strictEqual(s.schema, 1);
 assert.strictEqual(s.tools_version, '533290c9abcd');
 assert.strictEqual(s.gpu.go.state, 'cleared');
 assert.deepStrictEqual(s.gpu.queued.map(q => q.name), ['LOOK3136.bat', 'SLICE3068.bat'], 'oldest queued first');
+assert.strictEqual(s.gpu.queued[0].since, '2026-12-07T17:59:00.000Z', 'use the first watcher record, not the bat mtime');
+assert.strictEqual(s.gpu.queued[0].waits_on, 'gpu');
+assert.strictEqual(s.gpu.queued[1].since, ago(0), 'with no receipt, age starts at first observation');
+assert.strictEqual(s.gpu.queued[1].waits_on, null, 'no invented gate for work the watcher has not reached');
 assert.strictEqual(s.gpu.running[0].name, 'PILOT3124.bat');
 assert.strictEqual(s.gpu.running[0].since, ago(5), 'running since = its start record, not the moved batch time');
 assert.deepStrictEqual(s.gpu.recent.map(r => r.name + ':' + r.result), ['TRIM3065.bat:failed', 'CAGE3061R3.bat:done']);
@@ -66,6 +71,153 @@ put('gpu_go.txt', 'GPU not cleared: paused by the Board\r\n', 3);
 assert.strictEqual(pcs.readGpuGo(root).state, 'paused');
 assert.strictEqual(pcs.readGpuGo(root).code, 'board_pause');
 put('gpu_go.txt', 'GPU cleared\r\n', 5);
+
+// Real writer shapes: the watcher moves a batch without changing its mtime, appends a verdict
+// per attempt, and staged watchdogs can redirect their output to the attempt folder.
+const attempt = (name, evidence, { end = 1, mode = 'staged', outcome = 'failed', extra = '', exit = 1 } = {}) => {
+  const source = `rem PC_GPU_QUEUE=${mode}\r\n${extra}`;
+  put(`queue/${outcome}/${name}.bat`, source, 500);
+  put(`queue/logs/${name}.bat.status.json`, JSON.stringify({ status: outcome, exit }), end);
+  put(`queue/logs/${name}.bat.log`, `[${ago(end + 2)}] started, build tools=x tools_live=y\n${evidence}\n[${ago(end)}] finished, exit ${exit}; moved running/${name}.bat to ${outcome}/${name}.bat\n`, end);
+};
+attempt('CEIL3201', `[${ago(2.25)}] GPU: acquired shared cap\nrun_timeout: TIMEOUT CEILING after 4500 s`);
+attempt('STOP3202', `[${ago(1.5)}] GPU: acquired shared stop\nstopped by operator`);
+attempt('PREF3203', 'done FAILED: capture preflight');
+attempt('CHECK3204', 'FAILED: checks not green');
+attempt('MISC3205', 'preflight OK\nstep import: cold import, full (ceiling 7200 s)\ndone FAILED: texture missing');
+attempt('OLD3206', 'stopped by operator', { end: 25 });
+attempt('TIMING3207', `step import: cold import, full (ceiling 7200 s)\n[${ago(2.5)}] GPU: waiting for solo claim\n[${ago(2.25)}] GPU: acquired solo good\n[${ago(2)}] GPU: released solo good`,
+  { end: 2, outcome: 'done', exit: 0, extra: 'rem frametime capture' });
+const idleb = 'IDLE3157R6';
+const target = key => `call "${path.join(root, key, 'run.bat')}"`;
+attempt(idleb, 'staged job started without a GPU booking', { end: 0.5, extra: target(idleb) });
+put(`${idleb}/out_20261207_150000_1/status.txt`, `[${ago(2.4)}] job start\n[${ago(0.6)}] step idle clips end gpu=shared booking=released exit=124\n`, 0.6);
+put(`${idleb}/out_20261207_150000_1/clip.txt`, 'GPU: acquired shared cap-from-step\nrun_timeout: TIMEOUT idle clip: CEILING at 1800.009 s\nGPU: released shared cap-from-step', 0.6);
+put('queue/running/WRAP3208.bat', target('WRAP3208'), 99);
+put('queue/logs/WRAP3208.bat.status.json', '{"status":"running"}', 2);
+put('queue/logs/WRAP3208.bat.log', 'fresh watcher line (not job progress)', 0.01);
+put('WRAP3208/out_20261207_160000_1/status.txt', `[${ago(0.6)}] step capture start`, 0.01);
+put('queue/running/PILOT3209.bat', target('PILOT3209/src'), 99);
+put('queue/logs/PILOT3209.bat.status.json', '{"status":"running"}', 2);
+put('PILOT3209/src/run.bat', '@echo off');
+put('PILOT3209/pc-out/result.txt', `[${ago(0.9)}] start`);
+put('PILOT3209/pc-out/A12/ship_job_result.txt', `[${ago(0.55)}] new hull`);
+put('queue/held_1207/PICK3210.bat', 'rem pending pick', 500);
+put('queue/LOCK3211.bat', 'rem PC_GPU_QUEUE=staged', 500);
+put('queue/CHK3212.bat', 'rem PC_GPU_QUEUE=staged', 500);
+const admission = (t, name, why) => `[${new Date(t).toISOString()}] GPU hold ${name}.bat: ${why}\n`;
+const pin = 'f'.repeat(40);
+put('queue/IDLE3213.bat', `rem PC_GPU_QUEUE=staged\ncall run.bat ${pin}`, 500);
+const gpuLog = (now, why = 'every warm slot taken') => {
+  put('queue/logs/gpu_admission.log',
+    admission(NOW - 60e3, 'PILOT3209', 'still waiting for GPU slot') +
+    admission(NOW - 60e3, 'LOCK3211', 'dead slot lease') +
+    admission(NOW - 60e3, 'CHK3212', 'pin checks not green') +
+    admission(now - 1000, 'IDLE3213', why));
+};
+gpuLog(NOW);
+const option = { load: LOAD, lookup: sha => sha === pin ? 'green' : null };
+const full = pcs.collect(root, NOW, option);
+const losses = Object.fromEntries(full.gpu.lost_24h.jobs.map(j => [j.name, j]));
+assert.deepStrictEqual(Object.fromEntries(['CEIL3201', 'STOP3202', 'PREF3203', 'CHECK3204', 'MISC3205', idleb].map(n =>
+  [n, [losses[n + '.bat'].reason, losses[n + '.bat'].minutes]])), {
+  CEIL3201: ['ceiling', 75], STOP3202: ['stopped', 30], PREF3203: ['failed_preflight', 0],
+  CHECK3204: ['failed_check', null], MISC3205: ['other', null], [idleb]: ['ceiling', 30],
+});
+assert.strictEqual(losses[idleb + '.bat'].lower_bound, true, 'old watchdog elapsed time excludes its admission wait');
+assert.ok(!losses['OLD3206.bat']);
+assert.strictEqual(full.gpu.lost_24h.total_minutes, 135);
+assert.strictEqual(full.gpu.running.find(j => j.name === 'WRAP3208.bat').stalled, true);
+const pilot = full.gpu.running.find(j => j.name === 'PILOT3209.bat');
+assert.strictEqual(pilot.last_progress, ago(0.55));
+assert.strictEqual(pilot.stalled, false, 'admission activity for this job suppresses its stall');
+const byWait = name => full.gpu.waiting.find(j => j.name === name + '.bat');
+assert.strictEqual(byWait('PICK3210').waits_on, 'hold');
+assert.strictEqual(byWait('LOCK3211').gate, 'dead_slot_lease');
+assert.strictEqual(byWait('CHK3212').waits_on, 'checks');
+assert.strictEqual(full.gpu.comparison_3249.before.capture_count, 1);
+assert.strictEqual(full.gpu.comparison_3249.before.timing_wait_minutes, 15);
+assert.strictEqual(full.gpu.comparison_3249.after, null);
+assert.strictEqual(full.gpu.idle_alarm, null);
+const save = status => put('pc_status.json', JSON.stringify(status));
+let previous = full;
+for (let i = 1; i <= 7; i++) {
+  save(previous);
+  const now = NOW + i * 600e3;
+  gpuLog(now);
+  previous = pcs.collect(root, now, option);
+  assert.strictEqual(previous.gpu.idle_alarm?.minutes ?? null, i < 2 ? null : Math.min(i, 5) * 10);
+}
+assert.strictEqual(previous.gpu.samples.length, 6);
+assert.deepStrictEqual(previous.gpu.idle_alarm.gates, ['warm_slots']);
+const liveReport = reportPc(analyzePc(previous, NOW + 4200e3));
+assert.match(liveReport, /GPU idle under 50% for 50 min.*warm slot count.*\*\*OVER 2 H\*\*/);
+assert.match(liveReport, /GPU time lost passed 60 min.*\*\*OVER 2 H\*\*/);
+assert.match(liveReport, /Load: GPU 12%, VRAM 2700\/16384 MiB, CPU 23%/);
+assert.match(liveReport, /GPU time lost in the last 24 h: 135 min \(top 3: CEIL3201\.bat \(75 min, ceiling\)/);
+assert.match(liveReport, /Other failed or stopped attempts:.*PREF3203\.bat \(0 min, failed_preflight\)/);
+assert.match(liveReport, /GPU wait: PICK3210.bat waiting on hold/);
+assert.match(liveReport, /GPU queue: WRAP3208.bat stalled/);
+assert.match(liveReport, /#3249 GPU before\/after .*before 1 finished captures, 15 min timing-step wait/);
+
+save(previous);
+for (const [offset, why, opts] of [
+  [80, 'every warm slot taken', { load: { ...LOAD, gpu_pct: 50 } }],
+  [80, 'every warm slot taken', { load: { ...LOAD, gpu_pct: null } }],
+  [80, 'pin checks not green', {}],
+  [80, 'open pick', {}],
+  [80, 'GPU go blocked by gpu_go.txt', {}],
+  [100, 'every warm slot taken', {}],
+]) {
+  const now = NOW + offset * 60e3;
+  gpuLog(now, why);
+  assert.strictEqual(pcs.collect(root, now, { ...option, ...opts }).gpu.idle_alarm, null, 'break idle streak on a busy/unknown/missing sample or non-ready gate');
+}
+const next = NOW + 80 * 60e3;
+gpuLog(next, 'waiting to run solo');
+const changed = pcs.collect(root, next, { ...option, rollout: ago(0.75) });
+assert.deepStrictEqual(changed.gpu.idle_alarm, null, 'new gate does not inherit the old idle duration');
+const wait = changed.gpu.queued.find(q => q.name === 'IDLE3213.bat');
+assert.strictEqual(wait.waits_on, 'solo');
+assert.deepStrictEqual(wait.gate_changes.map(g => g.gate), ['warm_slots', 'solo']);
+assert.strictEqual(changed.gpu.comparison_3249.before.capture_count, 1);
+assert.strictEqual(changed.gpu.comparison_3249.after.failed_count, 1);
+save(changed);
+put('queue/logs/IDLE3213.bat.status.json', '{"status":"queued","attempt":1}', -1.35);
+const retry = pcs.collect(root, NOW + 90 * 60e3, option).gpu.queued.find(q => q.name === 'IDLE3213.bat');
+assert.strictEqual(retry.attempt, 2);
+assert.strictEqual(retry.waits_on, null);
+assert.strictEqual(retry.gate_changes.length, 1);
+assert.notStrictEqual(retry.since, wait.since);
+assert.deepStrictEqual(pcs.sampleLoad((cmd, args) => {
+  if (cmd === 'nvidia-smi') return 'other device, 2, 40, 16000\nNVIDIA GeForce RTX 5080, 12, 2700, 16384';
+  assert.match(args.at(-1), /Get-Counter/);
+  return '23';
+}), LOAD);
+assert.deepStrictEqual(pcs.sampleLoad(() => { throw Error('unavailable'); }),
+  { gpu_pct: null, vram_mib: null, vram_total_mib: null, cpu_pct: null });
+const fakeChecks = (head = pin, conclusion = 'success') => {
+  const calls = [];
+  const check = pcs.pinChecks((cmd, args) => {
+    assert.strictEqual(cmd, 'gh');
+    const url = args[1]; calls.push(url);
+    if (url.includes('/runs?')) return JSON.stringify({ workflow_runs: [1, 2].map(i => ({
+      path: '.github/workflows/checks.yml', head_sha: pin, head_branch: 'codex/issue-3213',
+      run_attempt: i, run_number: 9, id: 123, status: 'completed', conclusion: 'success',
+    })) });
+    if (url.includes('/commits/')) return JSON.stringify({ sha: head });
+    assert.match(url, /\/runs\/123\/attempts\/2\/jobs/);
+    return JSON.stringify({ jobs: [{ name: 'All checks', head_sha: pin, status: 'completed', conclusion }] });
+  });
+  return { check, calls };
+};
+const green = fakeChecks();
+assert.strictEqual(green.check(pin), 'green');
+assert.strictEqual(green.check(pin), 'green');
+assert.strictEqual(green.calls.length, 3, 'only check a pin once per sample');
+assert.strictEqual(fakeChecks('a'.repeat(40)).check(pin), 'checks', 'green checks on a stale pin do not count');
+assert.strictEqual(fakeChecks(pin, 'failure').check(pin), 'checks');
+assert.strictEqual(pcs.pinChecks(() => { throw Error('offline'); })(pin), null);
 
 // ---- PC side: the push is one parentless commit on pc-status, replaced each time.
 const bare = path.join(root, 'remote.git'); const mirror = path.join(root, 'mirror.git');
@@ -139,6 +291,10 @@ assert.deepStrictEqual(texts(t), ['Janitor has not finished a real run for 30 h 
 const CANARY = 'C:\\Users\\rcbai\\SECRET_canary';
 t = base(); t.gpu.running[0].since = ago(5); t.gpu.running.push({ name: CANARY + '.bat', since: ago(6), last_write: ago(0.1) });
 t.gpu.go = { state: 'paused', code: CANARY, text: CANARY, since: ago(3) };
+t.gpu.waiting = [{ name: CANARY, waits_on: CANARY, gate: CANARY, wait_since: ago(1) }];
+t.gpu.lost_24h = { total_minutes: 99, jobs: [{ name: CANARY, reason: CANARY, minutes: CANARY }] };
+t.gpu.samples = [{ gpu_pct: CANARY, cpu_pct: CANARY, vram_mib: CANARY }];
+t.gpu.comparison_3249 = { before: { capture_count: CANARY, timing_wait_minutes: CANARY, failed_count: CANARY }, after: null };
 t.cpu.queued = [{ name: 'x ' + CANARY + '.bat', since: ago(4) }];
 t.codex.lanes = [{ lane: CANARY, issue: CANARY, since: ago(2), last_write: ago(3) }];
 t.codex.waiting_rows = [CANARY]; t.codex.waiting_count = CANARY; t.tools_version = CANARY; t.ram_free_gb = CANARY;
@@ -148,7 +304,11 @@ const pub = reportPc(analyzePc(t, NOW));
 assert.ok(!/SECRET_canary|rcbai/.test(pub), 'canary leaked:\n' + pub);
 assert.match(pub, /a job \(name withheld\) running 6 h/);
 assert.match(pub, /GPU queue paused \(other/);
-const canaryFile = path.join(os.tmpdir(), 'pc_status_canary.json');
+assert.match(pub, /GPU time lost in the last 24 h: 99 min \(top 3: a job \(name withheld\) \(unknown minutes, other\)\)/);
+const boundary = base();
+boundary.gpu.lost_24h = { total_minutes: 60, jobs: [] };
+assert.deepStrictEqual(texts(boundary), [], 'exactly 60 minutes is not over the loss threshold');
+const canaryFile = path.join(root, 'pc_status_canary.json');
 fs.writeFileSync(canaryFile, JSON.stringify({ branches: [], pulls: [], issues: [], comments: [], pcStatus: t }));
 const canaryOut = execFileSync('node', [path.join(__dirname, 'stale_work.js'), '--data', canaryFile, '--now', new Date(NOW).toISOString()], { encoding: 'utf8' });
 assert.ok(!/SECRET_canary|rcbai/.test(canaryOut), 'canary leaked into stale_work output');
@@ -178,12 +338,15 @@ const rep = reportPc(analyzePc(t, NOW));
 assert.match(rep, /^## PC queue, from the PC's own status file \(1\)/);
 assert.match(rep, /- GPU queue: PILOT3124.bat running 5 h \*\*OVER 2 H\*\*/);
 
-// stale_work.js --data runs the section when the data carries pcStatus.
+// stale_work.js --data runs the full section when the data carries pcStatus.
 const dataFile = path.join(root, 'data.json');
 fs.writeFileSync(dataFile, JSON.stringify({ branches: [], pulls: [], issues: [], comments: [], pcStatus: t }));
 const out = execFileSync('node', [path.join(__dirname, 'stale_work.js'), '--data', dataFile, '--now', new Date(NOW).toISOString()], { encoding: 'utf8' });
 assert.match(out, /## PC queue, from the PC's own status file \(1\)/);
 assert.match(out, /# Done but not moving/);
+fs.writeFileSync(dataFile, JSON.stringify({ branches: [], pulls: [], issues: [], comments: [], pcStatus: previous }));
+const sweep = execFileSync('node', [path.join(__dirname, 'stale_work.js'), '--data', dataFile, '--now', previous.generated_at], { encoding: 'utf8' });
+assert.ok(sweep.includes(liveReport), 'the hourly sweep shows the load, wait reasons, stall, idle alarm and loss line together');
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log('pc_status_tests: all passed');
