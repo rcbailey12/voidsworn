@@ -456,14 +456,19 @@ function weightFor(exe, requested = '', mode = 'shared') {
   return /^blender(?:\.exe)?$/i.test(path.win32.basename(exe)) ? 2 : 1;
 }
 
+function sharedOverride(requested, reason) {
+  return requested === 'shared' && typeof reason === 'string' ? reason.trim() : '';
+}
+
 // Benchmarks take solo themselves, including direct tmo launches. Follow scene
 // and script resources, so a scene's script cannot hide timing behind a .tscn.
-function modeFor(exe, args, cwd = process.cwd(), requested = '') {
+function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '') {
   const godot = /^(?:Godot|Voidsworn).*\.exe$/i.test(path.win32.basename(exe)) || /^godot(?:[34])?$/i.test(path.basename(exe));
   const blender = /^blender(?:\.exe)?$/i.test(path.win32.basename(exe));
   if (!godot && !blender) return requested === 'solo' || requested === 'shared' ? requested : '';
   if (godot && /(?:^|\s)--headless(?:\s|$)/i.test(args)) return '';
   if (requested === 'solo') return 'solo';
+  if (sharedOverride(requested, sharedWhy)) return 'shared';
   // Only explicitly marked CPU-only Blender steps can skip a Blender claim.
   // Godot still detects GPU work and takes solo for timing scripts.
   if (blender) return requested === 'none' ? '' : 'shared';
@@ -532,7 +537,7 @@ async function main() {
   }
   if (action === 'classify') {
     const input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
-    const mode = modeFor(input.exe, input.args, input.cwd, input.requested);
+    const mode = modeFor(input.exe, input.args, input.cwd, input.requested, process.env.PC_GPU_SHARED_WHY);
     console.log(JSON.stringify({ mode, weight: weightFor(input.exe, input.weight, mode),
       label: claimLabel(input.issue, input.jobDir, input.exe, input.args) }));
     return;
@@ -557,6 +562,13 @@ async function main() {
     needs: needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || '') };
   const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   if (waitSeconds > MAX_WAIT_SECONDS) throw new Error(`PC_GPU_WAIT_SECONDS must be at most ${MAX_WAIT_SECONDS}`);
+  const sharedWhy = mode === 'shared' && sharedOverride(process.env.PC_GPU_MODE, process.env.PC_GPU_SHARED_WHY);
+  if (sharedWhy) {
+    const logDir = path.join(root, 'queue', 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.appendFileSync(path.join(logDir, 'gpu_admission.log'),
+      `[${new Date().toISOString()}] GPU shared override ${JSON.stringify(label)}: ${JSON.stringify(sharedWhy)}\r\n`);
+  }
   let cancelled = false;
   const cancel = () => { cancelled = true; };
   process.on('SIGINT', cancel);

@@ -106,7 +106,11 @@ set "PC_GPU_MODE=solo"
 set "JW_STEP=sky_timing_%~1"
 set "JW_EXPECT=%RAW%\timing_%~1.json"
 set "TIMING_LOG=%OJ_OUT%\log_timing_%~1.txt"
-call "%JW%" run 1800 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %~1 --script res://world/stop_sky_shots.gd -- --mode r512_lookdev --part timing --res %~1 --quality max --out "%RAW%" > "%TIMING_LOG%" 2>&1
+rem Older capture pins have the stop timer but still keep the look-dev timing part in the picture script.
+set "TIMING_SCRIPT=res://world/stop_sky_timing.gd"
+findstr /l /b /c:"func _part_timing()" "%OJ_REPO%\godot\world\stop_sky_timing.gd" > nul 2>&1
+if errorlevel 1 set "TIMING_SCRIPT=res://world/stop_sky_shots.gd"
+call "%JW%" run 1800 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %~1 --script %TIMING_SCRIPT% -- --mode r512_lookdev --part timing --res %~1 --quality max --out "%RAW%" > "%TIMING_LOG%" 2>&1
 if errorlevel 1 exit /b %ERRORLEVEL%
 call :check_log "SKY_R512_DONE" "%TIMING_LOG%"
 exit /b %ERRORLEVEL%
