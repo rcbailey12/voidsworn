@@ -151,8 +151,11 @@ func _mark(n) -> void:
 
 
 # The metas that mark a solid board prop: station_T2, a hole's one station or hulk (blocker_visuals.gd one_piece), a hulk
-# prop (a4_props.gd hulk), a stand-in derelict (hulk_fallback), a hole's wreck scatter, the debris field's wreck kit.
-const FRONT_PROP_METAS := ["station_T2", "hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece"]
+# prop (a4_props.gd hulk), a stand-in derelict (hulk_fallback), a hole's wreck scatter, the debris field's wreck kit, a hulk
+# hex's torn bits (board.gd _wreck_bits), a station's dock (blocker_visuals.gd station_dock) and an unwired hulk's
+# fallback (blocker_visuals.gd, wreck_fallback_faction). The last three missed the front fill in Neon's r2 look.
+const FRONT_PROP_METAS := ["station_T2", "hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece",
+	"wreck_bit", "station_dock", "wreck_fallback_faction"]
 
 
 static func _board_prop(n: Node) -> bool:

@@ -107,7 +107,13 @@ func _planet_fill_ok(fill: Light3D, key: Light3D, to_planet: Vector3) -> bool:
 	var k := _toward(key)
 	var p := to_planet.normalized()
 	var far := p - 2.0 * p.dot(k) * k if p.dot(k) > 0.0 else p
-	return f.dot(k) < -0.5 and f.dot(far.normalized()) >= (-k).dot(far.normalized()) - 0.001
+	# compared flat (Neon r2: the fill keeps the planet's bearing but never comes from under the board, so a planet below
+	# the horizon no longer pulls it down; its lean toward the planet is in the bearing)
+	var flat := func(v: Vector3) -> Vector3: return Vector3(v.x, 0.0, v.z).normalized()
+	var ff: Vector3 = flat.call(f)
+	var fk: Vector3 = flat.call(-k)
+	var fp: Vector3 = flat.call(far)
+	return f.dot(k) < -0.5 and ff.dot(fp) >= fk.dot(fp) - 0.001
 
 
 func _report(name: String, w, st: Dictionary) -> Dictionary:
@@ -256,6 +262,8 @@ func _run() -> void:
 	check(env.sky != null and env.sky.sky_material == sky_mat, "the new board's sky is the reflection source")
 	var pdir: Vector3 = sky_mat.get_shader_parameter("refl_planet_dir")
 	check(_planet_fill_ok(fill, st["key"], pdir), "the fill comes from the planet's side, away from the key (3020's floor)")
+	check(_toward(fill).y >= -LOOK.FILL_DIR.normalized().y - 1e-4,
+		"the planet's fill comes from at least the calibrated fill's angle above the board, never from below (Neon r2)")
 	# the front fill (issue 3020's last black pockets): above and behind the camera, hull layers only, planet-tinted
 	var front := (st["parent"] as Node).get_node_or_null("LookFront") as DirectionalLight3D
 	check(front != null, "the front fill exists beside the rim lights")
@@ -284,7 +292,8 @@ func _run() -> void:
 		st_root.queue_free()
 		# Neon r1 blocker 1: the board's hulks and wreck pieces crushed to pure black; each prop kind takes the front fill
 		var props_ok := true
-		for m in ["hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece"]:
+		for m in ["hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece", "wreck_bit", "station_dock",
+				"wreck_fallback_faction"]:
 			var pr := Node3D.new()
 			pr.set_meta(m, true)
 			var mid := Node3D.new()
@@ -325,6 +334,8 @@ func _run() -> void:
 	info = _report("open map (backdrop planet)", w, st)
 	check(info.get("kind") == "planet" and w._planet_dir != Vector3.ZERO, "an open map's backdrop planet gives the fill")
 	check(_planet_fill_ok(fill, st["key"], w._planet_dir), "the fill comes from the backdrop planet's side, away from the key")
+	check(_toward(fill).y >= -LOOK.FILL_DIR.normalized().y - 1e-4,
+		"the backdrop planet's fill comes from above the board, never from below (Neon r2)")
 	check(absf(fill.light_energy - (st["key"] as DirectionalLight3D).light_energy * float(LOOK.v2_of("fill"))) < 1e-4,
 		"the fill keeps its calibrated share")
 	# with no planet at all the calibrated rig is untouched

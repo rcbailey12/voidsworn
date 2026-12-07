@@ -140,6 +140,31 @@ func _run() -> void:
 	var surface := TerrainScorch.surface_hit(BoxMesh.new(), pose)
 	_check(not surface.is_empty() and is_equal_approx(surface["position"].y, 6.5) and surface["normal"].is_equal_approx(Vector3.UP),
 		"a mark attaches on the real transformed surface")
+	# Neon r2 note 3: a station mark lands on a face a camera above can see, never under a covering part
+	var st := Node3D.new()
+	root.add_child(st)
+	var base := MeshInstance3D.new()
+	base.mesh = BoxMesh.new()
+	base.scale = Vector3(20, 2, 20)
+	st.add_child(base)
+	var deck := MeshInstance3D.new()
+	deck.mesh = BoxMesh.new()
+	deck.scale = Vector3(8, 1, 8)
+	deck.position = Vector3(0, 1.5, 0)
+	st.add_child(deck)
+	var hidden := MeshInstance3D.new()
+	hidden.mesh = BoxMesh.new()
+	hidden.scale = Vector3(4, 0.2, 4)
+	hidden.position = Vector3(0, -0.5, 0)
+	st.add_child(hidden)
+	TerrainScorch.station(st)
+	var marks := st.find_children("*", "Decal", true, false)
+	var marks_ok := marks.size() >= 2 and hidden.find_children("*", "Decal", true, false).is_empty()
+	for m in marks:
+		var d := m as Decal
+		marks_ok = marks_ok and d.global_basis.y.normalized().y > 0.3 and d.global_position.y >= 0.99
+	_check(marks_ok, "station marks sit on top faces a camera above can see, none on a covered part (%d marks)" % marks.size())
+	st.queue_free()
 
 	var b = Battle.instantiate()
 	b.external = true

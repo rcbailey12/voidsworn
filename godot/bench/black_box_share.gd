@@ -4,6 +4,8 @@ extends SceneTree
 #   godot --headless --script res://bench/black_box_share.gd -- <frame.png> <name>:<x0>:<y0>:<x1>:<y1> [...]
 # Prints one line per box: "BLACK_BOX <name> <percent> <black px>/<box px>" (the box is x0..x1-1, y0..y1-1, clipped to the
 # frame), or "BLACK_BOX <name> MISSING" when the frame cannot be read. Exit 0 when every box was measured, else 1.
+# An optional "max:<n>" right after the frame counts a pixel as black when its brightest channel is at most n (Neon's
+# "max RGB <= 4" for the r2 hulk rows) instead of exactly #000000.
 
 
 func _init() -> void:
@@ -16,7 +18,12 @@ func _init() -> void:
 	var ok := img != null and not img.is_empty()
 	if ok:
 		img.convert(Image.FORMAT_RGBA8)
-	for i in range(1, a.size()):
+	var first := 1
+	var limit := 0
+	if a.size() > 2 and a[1].begins_with("max:"):
+		limit = clampi(int(a[1].substr(4)), 0, 255)
+		first = 2
+	for i in range(first, a.size()):
 		# colons, not "=" or ",": cmd splits batch arguments on those
 		var parts := a[i].split(":")
 		var name := parts[0]
@@ -33,7 +40,7 @@ func _init() -> void:
 		for y in range(y0, y1):
 			for x in range(x0, x1):
 				var c := img.get_pixel(x, y)
-				if c.r8 == 0 and c.g8 == 0 and c.b8 == 0:
+				if maxi(c.r8, maxi(c.g8, c.b8)) <= limit:
 					black += 1
 		var total := maxi((x1 - x0) * (y1 - y0), 1)
 		print("BLACK_BOX %s %.2f %d/%d" % [name, 100.0 * black / total, black, total])

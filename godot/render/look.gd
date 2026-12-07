@@ -93,11 +93,13 @@ const RIM_SCRIPT := "res://render/look_rim.gd"
 # no diffuse (albedo x (1 - metallic)), so a recess that faces the camera but neither the key nor the fill (the Corsair
 # nozzle cone, O1_37's bays) only shows through specular, and only a light near the camera puts a specular lobe back into
 # the camera there; a dark rock pocket in the same place takes its diffuse. share is its energy as a share of the key
-# (0.06, raised from 0.045 after Neon r1: the C14s_23 fluted core sat at 4.3 percent; a lit face gains about 6 percent);
-# spec (1.4) is its Light3D light_specular;
+# (0.06, raised from 0.045 after Neon r1: the C14s_23 fluted core sat at 4.3 percent; a lit face gains about 6 percent;
+# 0.08 after Neon r2: the Hullbreaker and Sunward hulks' matte soot and the wreck field still crushed 2 to 4 times
+# control); spec is its Light3D light_specular (1.4 in r2, 1.05 now, so energy x spec stays 0.084 and the hulls'
+# highlights do not change: only the diffuse rises);
 # alpha tips it up from the camera's line of sight (degrees); tint mixes the landmark's light into the cool fill colour.
 # Tuning values for the PC look (black-box share under about 3 percent), RULEBOOK 0.4.
-const FRONT := {"share": 0.06, "spec": 1.4, "alpha": 20.0, "tint": 0.5}
+const FRONT := {"share": 0.08, "spec": 1.05, "alpha": 20.0, "tint": 0.5}
 # Bench probes only (contrib/opus/reviews/readability_362/): numbers laid over READ and RIM for one run, never saved. The game
 # never sets this.
 static var tune := {}   # not GPU: look numbers read from json
@@ -443,6 +445,18 @@ static func graze_up() -> float:
 	return absf(V2_KEY_DIR.normalized().y)
 
 
+# Issue 3062 (Neon r2 blocker 2): a fill source direction raised to at least the calibrated fill's elevation (FILL_DIR,
+# about 11.8 degrees above the board plane), keeping its flat bearing. A source already higher is left alone.
+static func fill_up(src: Vector3) -> Vector3:
+	var floor_y := -FILL_DIR.normalized().y
+	var s := src.normalized()
+	if s.y >= floor_y:
+		return s
+	var h := Vector3(s.x, 0.0, s.z)
+	h = h.normalized() if h.length() > 0.001 else Vector3(-FILL_DIR.x, 0.0, -FILL_DIR.z).normalized()
+	return (h * sqrt(1.0 - floor_y * floor_y) + Vector3.UP * floor_y).normalized()
+
+
 static func graze_dir(flat: Vector3) -> Vector3:
 	var h := Vector3(flat.x, 0.0, flat.z)
 	h = h.normalized() if h.length() > 0.001 else -Vector3(V2_KEY_DIR.x, 0.0, V2_KEY_DIR.z).normalized()
@@ -480,6 +494,9 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 			if to_planet.dot(to_key) > 0.0:
 				far = to_planet - 2.0 * to_planet.dot(to_key) * to_key
 			var src := (far.normalized() - to_key).normalized() if (far.normalized() - to_key).length() > 0.001 else -to_key
+			# Neon r2 blocker 2: a planet under the horizon put the source 15 degrees below the board, so the fill lit
+			# undersides and the hulks' upper flanks crushed. Keep its bearing; never lower than the calibrated fill.
+			src = fill_up(src)
 			fdir = -src   # the fill shines from the planet's side, away from the key, toward the board
 			fcol = planet_fill_colour(ctx.get("planet_col", FILL_COL))
 		var up := Vector3.RIGHT if absf(fdir.y) > 0.999 else Vector3.UP

@@ -63,6 +63,14 @@ static func stamp(parent: Node3D, hit: Dictionary, width: float, plasma: bool) -
 	return mark
 
 
+# Issue 3062 (Neon r2 note 3: the station sheet showed no mark). The old pick cast down through each big mesh alone and
+# flipped any hit's normal to face up, so a mark could land on a face hidden under another part or on a face's back side
+# (culled, and faded out by normal_fade). Now each sample casts down through every station mesh, keeps the first surface
+# it meets, and takes it only when that face itself looks up (outward normal y over 0.3): a face a camera above sees.
+const STATION_SAMPLES := [Vector2.ZERO, Vector2(0.18, 0.1), Vector2(-0.2, -0.12), Vector2(0.1, -0.24), Vector2(-0.12, 0.26),
+	Vector2(0.3, -0.04), Vector2(-0.32, 0.06), Vector2(0.04, 0.34), Vector2(-0.02, -0.36)]
+
+
 static func station(root: Node3D) -> void:
 	var meshes: Array[MeshInstance3D] = []
 	for child in root.find_children("*", "MeshInstance3D", true, false):
@@ -71,17 +79,53 @@ static func station(root: Node3D) -> void:
 			meshes.append(receiver)
 	meshes.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool:
 		return (a.global_transform * a.get_aabb()).size.length_squared() > (b.global_transform * b.get_aabb()).size.length_squared())
+	var tris := {}
+	for m in meshes:
+		var t := m.mesh.generate_triangle_mesh()
+		if t != null:
+			tris[m] = t
 	var marked := 0
+	var used := {}
 	for receiver in meshes:
-		var hit := surface_hit(receiver.mesh, receiver.global_transform)
-		if hit.is_empty():
-			continue
-		var width := clampf((receiver.global_transform * receiver.get_aabb()).size.length() * 0.22, 2.0, 5.0)
-		receiver.layers |= RECEIVER
-		stamp(receiver, hit, width, marked % 2 == 1)
-		marked += 1
 		if marked == 3:
 			break
+		var bounds := receiver.global_transform * receiver.get_aabb()
+		for offset in STATION_SAMPLES:
+			if marked == 3:
+				break
+			var from := bounds.get_center() + Vector3(offset.x * bounds.size.x, 0.0, offset.y * bounds.size.z)
+			var hit := top_hit(meshes, tris, from)
+			if hit.is_empty() or used.has(hit["mesh"]) or (hit["normal"] as Vector3).y <= 0.3:
+				continue
+			var on: MeshInstance3D = hit["mesh"]
+			var width := clampf((on.global_transform * on.get_aabb()).size.length() * 0.22, 2.0, 5.0)
+			on.layers |= RECEIVER
+			stamp(on, hit, width, marked % 2 == 1)
+			used[on] = true
+			marked += 1
+
+
+# The first station surface straight down through `at` (x, z), over every mesh: {position, normal (outward), mesh}.
+static func top_hit(meshes: Array[MeshInstance3D], tris: Dictionary, at: Vector3) -> Dictionary:
+	var best := {}
+	var best_y := -INF
+	for m in meshes:
+		if not tris.has(m):
+			continue
+		var b := m.global_transform * m.get_aabb()
+		if at.x < b.position.x or at.x > b.end.x or at.z < b.position.z or at.z > b.end.z:
+			continue
+		var inv := m.global_transform.affine_inverse()
+		var top := Vector3(at.x, b.end.y + 0.5, at.z)
+		var hit: Dictionary = (tris[m] as TriangleMesh).intersect_segment(inv * top, inv * Vector3(at.x, b.position.y - 0.5, at.z))
+		if hit.is_empty():
+			continue
+		var p := m.global_transform * (hit["position"] as Vector3)
+		if p.y > best_y:
+			best_y = p.y
+			best = {"position": p, "normal": (m.global_transform.basis.inverse().transposed() * (hit["normal"] as Vector3)).normalized(),
+				"mesh": m}
+	return best
 
 
 static func _make_textures() -> void:
