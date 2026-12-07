@@ -413,6 +413,16 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(shared_disc_soft), "podium/dead-star shared_disc_shader(WS.disc_soft()) compiles with 0 shader errors")
 	_check(_compiles(shared_haze), "podium/dead-star shared_haze_shader(WS.DISC_HAZE) compiles with 0 shader errors")
 	_check(_compiles(shared_lens), "podium/dead-star shared_lens_shader(WS.LENS) compiles with 0 shader errors")
+	# issue 3217 (Neon, look_3068r2): no radial seam where the angle wraps, and no lens border on screen
+	for pair in [["DISC", shared_disc], ["DISC_SOFT", shared_disc_soft], ["DISC_HAZE", shared_haze], ["LENS", shared_lens]]:
+		var code: String = pair[1]
+		_check(code.contains("ring_fbm(") and not code.contains("wfbm(vec2("),
+			"%s draws its swirl with ring_fbm (noise on a circle), never flat noise fed the wrapping angle" % pair[0])
+	_check(shared_lens.contains("ALPHA = smoothstep(1.0, 0.7, r);"), "the dead-star lens fades out well inside its quad")
+	_check(shared_lens.contains("smoothstep(-0.04, 0.0, max(out_uv.x, out_uv.y))"),
+		"the dead-star lens eases back to the plain view before a bent pixel leaves the screen (no clamped edge smear)")
+	_check(shared_lens.contains("1.0 - smoothstep(disc_r_solid, disc_reach, rho)") and shared_lens.contains("float plain_w"),
+		"the dead-star lens finds the disc from its plane and blends pictures, not sample points (no dotted edge or streaks)")
 	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_apply_doppler(c,", "hs_blackbody_color(temp_u)", "hs_photon_ring_profile(b -"])
 		and _uses_shared(MAP_SH.BH_DISC, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"])
 		and _uses_shared(MAP_SH.BH_LENSED, ["hs_photon_ring_profile(th -", "0.011 / rw", "hs_ring_structure("])

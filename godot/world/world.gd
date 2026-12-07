@@ -1148,6 +1148,7 @@ func dead_star(c: Vector3, s: float) -> void:
 		lm.set_shader_parameter("disc_basis", tilt.global_transform.basis.orthonormalized() if tilt.is_inside_tree() else Basis.from_euler(tilt.rotation))
 		lm.set_shader_parameter("disc_r_mid", Rsh * 2.2)
 		lm.set_shader_parameter("disc_reach", Rsh * 4.2)
+		lm.set_shader_parameter("disc_r_solid", Rsh * (1.2 + 0.64 * 2.6))   # issue 3217: the inner disc's opaque edge (u 0.64)
 		lm.set_shader_parameter("spin", 0.35)
 		# F4: the lensed far side of the disc over the shadow a little stronger (it read faint and smeared in r1)
 		lm.set_shader_parameter("arc_gain", 1.15)
