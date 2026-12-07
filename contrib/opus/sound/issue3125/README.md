@@ -23,3 +23,10 @@ Neon's zero-credit recipes.
 
 Caveat: the shield breaks now borrow each faction's death keepers, so a shield break shares a little of that faction's
 death voice. A dedicated paid take per faction is the permanent fix if Ryan wants one.
+
+## Run 2 (Dec 7 2026, Neon, R563): keep two, stage re-roll for three
+
+Ryan's picks (17:43 UTC, board/1207/sound_picks_ryan/picks_1743.txt):
+- Keep `shield_break_hullbreaker_r2` (`shield_break.variants.corsair`) and `death_vent_hullbreaker_r2` (`death_vent.variants.corsair`). Both stay wired in `godot/audio/cues.json`.
+- Redo `shield_break_sunward`, `shield_break_meridian` ("almost sound like toilets flushing": no watery gurgle, swirl or drain character; crisp energy collapse in the family of the passed shield sounds) and `evt_asteroid_scrape`. The rejected r2 Sunward and Meridian shield-break mixes are removed from `godot/audio/cues.json` so both factions fall back to base `shd_break_energy` until Ryan picks from run 2.
+- Staged re-roll (no paid calls run here): `contrib/opus/sound/elevenlabs_3125_r2.json` and `contrib/opus/sound/sound_3125_r2.bat` (4 takes each for `shield_break_sunward_3125r2`, `shield_break_meridian_3125r2`, `evt_asteroid_scrape_3125r2`; 12 takes, 17.6 s; dry run estimate 704 credits at 40/s, expected real charge about 195 credits at 11/s, hard stop 780). Dry run by default; `--live <output-folder>` runs ElevenLabs and relays to `voidsworn-relay-2` branch `pc-out-3125r2`.

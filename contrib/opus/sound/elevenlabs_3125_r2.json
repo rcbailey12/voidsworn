@@ -1,0 +1,59 @@
+{
+ "batch": "elevenlabs_3125_r2",
+ "gate": 3,
+ "made_for": "issue 3125 run 2, re-roll of shield_break_sunward, shield_break_meridian and evt_asteroid_scrape (Ryan picks Dec 7 2026 17:43 UTC)",
+ "note": "Stage only (no paid calls). 4 takes each (12 takes, 17.6 s; dry run estimate 704 credits at 40/s, expected real charge about 195 credits at 11/s, hard stop 780). Hullbreaker shield_break r2 and death_vent r2 stay wired in cues.json; Sunward and Meridian use base shd_break_energy until Ryan picks. Run sound_3125_r2.bat --live <output-folder> on the PC once Ryan says go; on PASS it relays to voidsworn-relay-2 branch pc-out-3125r2.",
+ "sfx_model": "eleven_text_to_sound_v3",
+ "max_credits": 780,
+ "waves": {
+  "issue_3125_r2": [
+   "shield_break_sunward_3125r2",
+   "shield_break_meridian_3125r2",
+   "evt_asteroid_scrape_3125r2"
+  ]
+ },
+ "items": [
+  {
+   "id": "shield_break_sunward_3125r2",
+   "kind": "sfx",
+   "cue": "shield_break variant voidsworn",
+   "today": "shield_break (base shd_break_energy)",
+   "group": "issue_3125_r2",
+   "material": "iron",
+   "seconds": 1.5,
+   "influence": 0.7,
+   "prompt": "Heavy Sunward starship energy forcefield collapsing, heard close: an immediate crisp electrical arc crack with a warm low bronze overtone, straight into a weighty descending generator tone dropping cleanly from 380 to 90 Hz into silence. Dry, forceful, tonal warship collapse. No water, no gurgle, no swirl, no drain wash, no hiss, no static, no crackle, no sputter, no shrill highs.",
+   "takes": 4,
+   "reroll_of": "shield_break_sunward_r2",
+   "ryan_note": "Ryan Dec 7 17:43 UTC: r2 shield_break_sunward and shield_break_meridian almost sound like toilets flushing. No watery gurgle, swirl or drain character; keep them in the family of the passed shield sounds, a crisp energy collapse."
+  },
+  {
+   "id": "shield_break_meridian_3125r2",
+   "kind": "sfx",
+   "cue": "shield_break variant hegemony",
+   "today": "shield_break (base shd_break_energy)",
+   "group": "issue_3125_r2",
+   "material": "machined",
+   "seconds": 1.5,
+   "influence": 0.7,
+   "prompt": "Meridian starship energy forcefield collapsing, heard close: an immediate sharp capacitor discharge crack, straight into a cold, disciplined descending harmonic shutoff dropping cleanly from 650 to 180 Hz and ending neatly in silence. Dry, surgical, tonal energy collapse. No water, no gurgle, no swirl, no drain wash, no 50 Hz hum, no hiss, no static, no crackle, no sputter, no shrill highs.",
+   "takes": 4,
+   "reroll_of": "shield_break_meridian_r2",
+   "ryan_note": "Ryan Dec 7 17:43 UTC: r2 shield_break_sunward and shield_break_meridian almost sound like toilets flushing. No watery gurgle, swirl or drain character; keep them in the family of the passed shield sounds, a crisp energy collapse."
+  },
+  {
+   "id": "evt_asteroid_scrape_3125r2",
+   "kind": "sfx",
+   "cue": "evt_asteroid_scrape",
+   "today": "evt_asteroid_scrape (Gate 3 evt_asteroid_scrape_0/1)",
+   "group": "issue_3125_r2",
+   "material": "rock",
+   "seconds": 1.4,
+   "influence": 0.7,
+   "prompt": "An armored starship hull grazing a massive solid asteroid in space, heard through the hull itself. A heavy, deep structure-borne grinding shear of dense rock dragging across thick armor (90 to 600 Hz) with a damped hull shudder, starting at once and fading smoothly to silence. Serious, weighty, close. No screech, no pebbles or gravel, no wood knocks, no pipe clang, no hiss, no static, no crackle, no shrill highs.",
+   "takes": 4,
+   "reroll_of": "evt_asteroid_scrape",
+   "ryan_note": "Ryan Dec 7 17:43 UTC: redo evt_asteroid_scrape. Structure-borne armored hull grazing massive solid rock, no dry gravel clacks or shrill screech."
+  }
+ ]
+}

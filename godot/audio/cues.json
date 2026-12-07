@@ -2762,62 +2762,6 @@
     ],
     "synth": []
    },
-   "voidsworn": {
-    "replace": true,
-    "layers": [
-     {
-      "s": "shd_break_energy",
-      "g": 0.9,
-      "r": 0.72,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "death_powerdown_sunward_waveh",
-      "g": 2.5,
-      "r": 1,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "death_crack_sunward_waveh",
-      "g": 1.35,
-      "r": 1,
-      "d": 0,
-      "pj": null
-     }
-    ],
-    "synth": [],
-    "duration": 1.5
-   },
-   "hegemony": {
-    "replace": true,
-    "layers": [
-     {
-      "s": "shd_break_energy",
-      "g": 1.1,
-      "r": 0.9,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "death_crack_directorate_waveh",
-      "g": 2.0,
-      "r": 1,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "death_tail_directorate_waveh",
-      "g": 2.6,
-      "r": 1,
-      "d": 0.15,
-      "pj": null
-     }
-    ],
-    "synth": [],
-    "duration": 1.5
-   },
    "corsair": {
     "replace": true,
     "layers": [
@@ -2863,22 +2807,6 @@
     "3": { "weapon_body_crystal_waveh": [3.83, 4.01, 4.09, 3.94] },
     "4": { "weapon_body_crystal_waveh": [3.98, 4.17, 4.24, 4.04] },
     "5": { "weapon_body_crystal_waveh": [3.9, 4.06, 4.15, 3.88] }
-   },
-   "voidsworn": {
-    "0": [-0.39, -0.38, -0.25, -0.51],
-    "1": [-0.09, -0.08, 0.05, -0.21],
-    "2": { "boom_small_metal": [0.21, 0.22, 0.34, 0.09] },
-    "3": { "boom_small_metal": [0.44, 0.49, 0.58, 0.39] },
-    "4": { "boom_small_metal": [0.5, 0.7, 0.67, 0.62] },
-    "5": { "boom_small_metal": [0.35, 0.78, 0.53, 0.75] }
-   },
-   "hegemony": {
-    "0": [-0.67, -0.28, -0.59, -0.09],
-    "1": [-0.37, 0.02, -0.29, 0.21],
-    "2": { "boom_small_metal": [-0.07, 0.32, 0.01, 0.51] },
-    "3": { "boom_small_metal": [0.21, 0.62, 0.3, 0.83] },
-    "4": { "boom_small_metal": [0.38, 0.84, 0.45, 1.09] },
-    "5": { "boom_small_metal": [0.16, 0.95, 0.24, 1.21] }
    },
    "corsair": {
     "0": [2.26, 2.02, 2.37, 1.83],
