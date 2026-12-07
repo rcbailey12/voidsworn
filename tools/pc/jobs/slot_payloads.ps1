@@ -40,13 +40,21 @@ function Set-PayloadReadOnly($file) {
 
 function Open-PayloadLock($pool, $waitSeconds = 600) {
   # Issue 3157 (Dec 7): with three GPU lines, two slot checkouts can reach the shared pool together. Wait for the
-  # other job's lock instead of failing the second job, as the GPU turn locks do.
+  # other job's lock instead of failing the second job, as the GPU turn locks do. Only a Windows sharing or lock
+  # violation (32, 33) is retried; any other I/O error is thrown at once.
   $path = Assert-PayloadPath $pool '.lock'
   $deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
   while ($true) {
     try { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
     catch [IO.IOException] {
-      if ([DateTime]::UtcNow -ge $deadline) { throw }
+      $io = $_.Exception
+      while ($null -ne $io -and -not ($io -is [IO.IOException])) { $io = $io.InnerException }
+      $code = if ($null -ne $io) { $io.HResult -band 0xFFFF } else { 0 }
+      if ($code -ne 32 -and $code -ne 33) { throw }
+      if ([DateTime]::UtcNow -ge $deadline) {
+        Write-Warning ("slot payloads: gave up after {0} s waiting for {1}" -f $waitSeconds, $path)
+        throw (New-Object IO.IOException ("timed out after {0} s waiting for the shared payload lock {1}" -f $waitSeconds, $path), $io)
+      }
       Start-Sleep -Milliseconds 500
     }
   }
