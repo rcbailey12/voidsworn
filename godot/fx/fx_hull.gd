@@ -605,7 +605,9 @@ float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where 
 	float fx_ax = dot(normalize(fx_hull_n), fx_axes[i].xyz);
 	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
 			&& fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75
-			&& edge > -R * 0.12;
+			&& edge > -R * 0.12 && edge < -R * 0.035;
+	// Run 12 (Neon look r11: dark stripes on the intact back above B16_23 wound 3): only skin the cut would otherwise take
+	// is kept; healthy skin outside the outline never gets the kept lip's dark matte.
 	if (fx_keep_skin) { fx_kept = 1.0; }
 	if (fx_bowl && !fx_keep_skin && h > -R * 0.5 && h < R * 0.5) {
 		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
