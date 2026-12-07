@@ -64,6 +64,29 @@ func _load(folder: String, code: String, faction: String) -> Node3D:
 	return ship
 
 
+# Every worker job (the ship's death cut, hull damage rebuilds) finished before the effect clock moves, as the look bench's
+# _settle does. Without it a fast PC reached the death before the precomputed cut was ready, so no wreck piece carried
+# the trim at +2.0 s (TRIM3065R4 on e939a111: I15_11 surfaces_wreck 0); a slow cloud renderer hid that by its long frames.
+func _settle(fx) -> int:
+	var waited := 0
+	for id in fx.ships:
+		var sh = fx.ships[id]
+		var tasks := []
+		if int(sh._dmg_task) >= 0:
+			tasks.append(int(sh._dmg_task))
+		if sh.has_meta("cut_task"):
+			tasks.append(int(sh.get_meta("cut_task")))
+		for task in tasks:
+			var t0 := Time.get_ticks_msec()
+			while not WorkerThreadPool.is_task_completed(task):
+				OS.delay_usec(300)
+				if Time.get_ticks_msec() - t0 > 120000:
+					push_error("trim_relief_probe: %s worker job still running after 120 s" % str(id))
+					return waited
+			waited += Time.get_ticks_msec() - t0
+	return waited
+
+
 static func _is_trim(mat: Material) -> bool:
 	return mat is ShaderMaterial and (mat as ShaderMaterial).shader != null and (mat as ShaderMaterial).shader.code.contains("vec3 tm_dye(")
 
@@ -97,6 +120,7 @@ func _measure(world: Node, label: String, out: String, code: String, only: Strin
 	var mats := []
 	var seen := {}
 	var scales := {"hull": [], "wreck": []}
+	var skipped_trim := 0   # trim surfaces of the other kind left out of this moment (a hull still drawn at the wreck moment)
 	for n in world.find_children("*", "", true, false):
 		if n is Light3D and n != key and n != fill and (n as Light3D).visible:
 			(n as Light3D).visible = false
@@ -115,6 +139,8 @@ func _measure(world: Node, label: String, out: String, code: String, only: Strin
 			if keep:
 				var is_wreck: bool = (mat as ShaderMaterial).get_shader_parameter("wreck_part_space") == true
 				keep = is_wreck == (only == "wreck")
+			if _is_trim(mat) and not keep:
+				skipped_trim += 1
 			if keep:
 				any = true
 				var sm := mat as ShaderMaterial
@@ -171,7 +197,7 @@ func _measure(world: Node, label: String, out: String, code: String, only: Strin
 		return t / maxf(a.size(), 1)
 	var r := {"pixels": px, "trim_materials": mats.size(), "relief": sum_d / maxf(sum_on, 1.0), "noise": sum_n / maxf(sum_on, 1.0),
 		"mean_abs_luma": sum_d / maxf(px, 1), "tilt_scale_hull": mean.call(scales["hull"]), "tilt_scale_wreck": mean.call(scales["wreck"]),
-		"surfaces_hull": scales["hull"].size(), "surfaces_wreck": scales["wreck"].size()}
+		"surfaces_hull": scales["hull"].size(), "surfaces_wreck": scales["wreck"].size(), "trim_left_out": skipped_trim}
 	# a tilt signal at the noise floor proves nothing either way: the moment is inconclusive (Artoo, PR 3092)
 	r["signal_ok"] = float(r["relief"]) > 3.0 * float(r["noise"]) and float(r["mean_abs_luma"]) >= MIN_SIGNAL and px > 0
 	var stage: String = load("res://tools/picture_provenance.gd").capture_stage()
@@ -234,10 +260,22 @@ func _run() -> void:
 	cam.look_at_from_position(centre + Vector3(cos(yaw) * sin(b), cos(b), -sin(yaw) * sin(b)) * dist, centre, Vector3.UP)
 	for k in 6:
 		await process_frame
+	# let the arrival cut start (fx.add_ship schedules it 0.1 s on the effect clock) and finish before the ship dies, the way
+	# a battle or the look bench has it ready
+	var settle_ms := 0
+	for k in 30:
+		settle_ms += _settle(fx)
+		fx.step(1.0 / 60.0)
+		if k % 10 == 9:
+			await process_frame
+	settle_ms += _settle(fx)
+	fx.step(1.0 / 60.0)
+	await process_frame
 	var intact: Dictionary = await _measure(world, "intact", out, code, "hull")
 	fx.death("p", "big")
 	var t := 0.0
 	while t < at - 1e-4:
+		settle_ms += _settle(fx)
 		fx.step(1.0 / 60.0)
 		t += 1.0 / 60.0
 		if int(round(t * 60.0)) % 10 == 0:
@@ -251,7 +289,7 @@ func _run() -> void:
 		verdict = "PASS" if share >= MIN_SHARE else "FAIL"
 	var ok := verdict == "PASS"
 	var rep := {"code": code, "issue": 3065, "renderer": RenderingServer.get_video_adapter_name(), "at": at, "dist": dist,
-		"intact": intact, "wreck": wreck, "wreck_share": share, "min_share": MIN_SHARE, "verdict": verdict, "ok": ok,
+		"intact": intact, "wreck": wreck, "wreck_share": share, "min_share": MIN_SHARE, "verdict": verdict, "ok": ok, "settle_ms": settle_ms,
 		"note": "pooled over the wreck trim surfaces in view (not per chunk); the native crops stay the deciding look"}
 	var f := FileAccess.open(out.path_join(code + "_relief.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(rep, " "))
