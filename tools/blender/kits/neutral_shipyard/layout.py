@@ -22,6 +22,13 @@ class Yard:
         self.wreck = wreck
         self.anchors = []
         self.motion = {}
+        # Wreck breaks in prop space: (point, burn strength, reach or None). prop_finish paints the wound contract's scorch
+        # around each one (godot/fx/faction_looks.json "_neutral" wound), the same fields the ships' wreck shaders read.
+        self.breaks = []
+
+    def burn(self, point, strength=1.0, reach=None):
+        if self.wreck:
+            self.breaks.append((tuple(self.p.matrix @ Vector(point)), strength, reach))
 
     @contextmanager
     def local(self, pos, axis='Z', angle=0):
@@ -120,6 +127,7 @@ class Yard:
             verts.extend(center + basis @ Vector((dx, y*factor*width/2, z*factor*width/2))
                          for ((y, z), dx) in zip(outline, shape))
         faces = [(i,(i+1)%4,(i+1)%4+4,i+4) for i in range(4)]
+        self.burn(b, .9, 3.2)
         for i, zone in enumerate(('heated_steel','scorch','bare_metal','recess')):
             self.p.mesh('torn_chord',verts[i*4:i*4+8],faces,zone,i==3)
         self.p.mesh('closed_depth', verts[16:], [(0,1,2,3)], 'recess', True)
@@ -175,23 +183,30 @@ class Yard:
                 y = SIDE*side
                 self.plate((x,y,SOLE), 3.2, 3, .46, 'plate2', 3)
                 shorter = self.wreck and i == 2 and side == NEAR
-                if corner:
+                buckled = self.wreck and i == 0 and side == -NEAR
+                if buckled:
+                    # Run 7: the far west leg folds outward at mid height and its top is gone with the west crown.
+                    knee = (x-.9,y+1.7,5.6)
+                    self.lattice((x,y,SOLE+.2),knee,3,burnt=True)
+                    self.lattice(knee,(x+.5,y+.6,11.2),2,shear=True,burnt=True)
+                    self.burn(knee,1.0,5.5)
+                elif corner:
                     knee = (-33.65,-16.8,7.4)
                     self.lattice((x,y,SOLE+.2),knee,3)
                     self.lattice(knee,(-31.15,-19.25,13.8),2,shear=True,burnt=True,
                                  anchor='anchor_shear_corner')
                     with self.local((-32.8,-16.9,9.8),'Y',-.61):
-                        self.p.torn_plate(2.6,1.38,.24,'scorch',fold=.36)
+                        self.torn_plate(2.6,1.38,.24,'scorch',fold=.36)
                 elif shorter:
                     knee = (-.55,y+.68,-1.6)
                     self.lattice((x,y,SOLE+.2),knee,2,burnt=True)
                     self.lattice(knee,(-3.4,y+3.9,5.4),2,shear=True,burnt=True)
                 else:
                     self.lattice((x,y,SOLE+.2), (x,y,ROOF), 5)
-                for z in ((-6.8,) if shorter else (-6.8, 0.0) if corner else (-6.8, 0.0, 7.4, 14.9)):
+                for z in ((-6.8,) if shorter else (-6.8, 0.0) if corner or buckled else (-6.8, 0.0, 7.4, 14.9)):
                     with self.local((x,y+side*1.05,z), 'X', -side*math.pi/2):
                         self.access_skin((0,0,0), 1.9, .64)
-                if not shorter and not corner:
+                if not shorter and not corner and not buckled:
                     for dx in (-.48,-.16):
                         self.conduit([(x+dx,y-side*.50,SOLE+.40),(x+dx,y-side*1.24,SOLE+1.4),
                                       (x+dx,y-side*1.24,ROOF-1.8),(x+.65,y-side*1.24,ROOF-.92)], .108)
@@ -199,9 +214,14 @@ class Yard:
             self.group(f'portal_{i}', 'sheared_bay' if pulled else 'cross_truss', 'transverse upper roof frame')
             cut = self.wreck and i == 2
             if pulled:
-                knee = (x,-1.6,ROOF)
-                self.lattice((x,SIDE,ROOF),knee,4)
-                self.lattice(knee,(-33.65,-9.4,ROOF-1.7),2,shear=True,burnt=True)
+                # Run 7: the west crown came down with its far leg. The truss hangs from the sagging far rail end and
+                # its near half is torn off over the bay.
+                top = (-30.6,SIDE+.35,ROOF-5.6)
+                knee = (-32.2,5.2,ROOF-8.9)
+                self.lattice(top,knee,3,burnt=True)
+                self.lattice(knee,(-33.65,-6.4,ROOF-11.4),2,shear=True,burnt=True)
+                self.burn(top,1.0,6.0)
+                self.burn(knee,.9,5.0)
             elif cut:
                 knee = (1.1,1.8,ROOF-2.7)
                 self.lattice((x,SIDE,ROOF),knee,3,burnt=True)
@@ -219,9 +239,16 @@ class Yard:
                                   (b-1.0,y-side*dy,SOLE+dz),(b,y-side*.79,SOLE+dz)],.105)
                 bowed = self.wreck and side == NEAR and i == 0
                 broken = self.wreck and side == NEAR and i in (1,2)
-                self.group(f'rail_{i}_{side:+d}', 'sheared_bay' if broken or bowed else 'rail',
+                sagged = self.wreck and side == -NEAR and i == 0
+                self.group(f'rail_{i}_{side:+d}', 'sheared_bay' if broken or bowed or sagged else 'rail',
                            'top chord and trolley roller track')
-                if bowed:
+                if sagged:
+                    knee = (-24.5,y+.25,ROOF-1.6)
+                    self.lattice((b,y,ROOF),knee,2,burnt=True)
+                    self.lattice(knee,(-30.6,y+.35,ROOF-5.6),2,shear=True,burnt=True)
+                    self.brace((b,y,ROOF+1.02),(-23.0,y+.2,ROOF-.2),.49,'heated_steel')
+                    self.burn(knee,.8,4.5)
+                elif bowed:
                     knee = (-22.2,-19.1,ROOF-1.5)
                     self.lattice((b,y,ROOF),knee,2)
                     self.lattice(knee,(-27,-20.7,ROOF-4.3),2,shear=True,burnt=True)
@@ -235,7 +262,7 @@ class Yard:
                     self.lattice((start,y,ROOF),end,2,shear=True,burnt=True,
                                  anchor='anchor_shear_rail' if i==1 else None)
                     with self.local((end[0],end[1],end[2]+.45), 'Y', .48 if i==1 else 2.65):
-                        self.p.torn_plate(2.6, 1.44, .21, 'heated_steel', fold=-.24)
+                        self.torn_plate(2.6, 1.44, .21, 'heated_steel', fold=-.24)
                 else:
                     left = (a,y,ROOF)
                     right = (b,y,ROOF)
@@ -258,12 +285,19 @@ class Yard:
                 cut = self.wreck and i == 1
                 if cut and y <= 0:
                     continue
+                if self.wreck and i == 0 and y < 5:
+                    continue
                 joint = PORTALS[i+1] if i != 2 else PORTALS[3]
                 drop = max(0,(16-y)/14.2)*2.7 if cut else 0
                 self.brace((joint,y,ROOF+.72-drop), (x+2.8,y,ROOF+1.23-drop), .38, 'edge')
                 self.access_skin((x,y,ROOF+1.38-drop), 5.7, 4.7)
 
+    def torn_plate(self, length, width, thickness, zone, fold):
+        self.burn((length*.5,0,0), .85, max(length,width)*1.2)
+        self.p.torn_plate(length, width, thickness, zone, fold=fold)
+
     def torn_sheet(self, length, width, thick, fold):
+        self.burn((0,0,0), .8, max(length,width)*1.1)
         torn_skin(self.p,length,width,thick,fold)
 
     def torn_deck_tile(self, x, y, length, width, angle):
@@ -313,6 +347,7 @@ class Yard:
         if self.wreck:
             self.group('deck_fracture','torn_deck','jagged seams through plate and liner expose stacked ribs and broken supply lines',
                        'cutaway ladder frame, ribs and conduits')
+            self.burn((-4.5,-4.6,DECK+.2),1.0,7.0)
             with self.p.detail('open_deck_ribs','charred underdeck and open ended trunk drops'):
                 for x in (-7.3,-5.4,-2.8,-1.05):
                     self.brace((x,-6.55,DECK-.54),(x+.33,-3.25,DECK-.76),.31,'heated_steel')
@@ -345,10 +380,16 @@ class Yard:
                    'visible deck between tapered hoops and long stringers')
         rings = [(-20,1.0,1.65),(-16,2.4,2.9),(-11.8,3.1,3.45),(-4,3.6,4.3),
                  (4,3.58,4.25),(11.8,3.05,3.45),(16,2.35,2.7),(20,1.30,2.25)]
+        if self.wreck:
+            # Run 7: the blast took the half-built hull's bow hoop and slumped the next one onto the keel
+            rings = rings[1:]
         hoops = []
         for x,w,h in rings:
-            points = [Vector((x,y*w, .87+z*h)) for y,z in
-                      ((-.53,0),(.53,0),(1,.30),(1,.69),(.57,1),(-.57,1),(-1,.69),(-1,.30))]
+            slump = self.wreck and x == -16
+            points = [Vector((x+(.9*z if slump else 0),y*w*(1.18 if slump else 1), .87+z*h*(.62 if slump else 1)))
+                      for y,z in ((-.53,0),(.53,0),(1,.30),(1,.69),(.57,1),(-.57,1),(-1,.69),(-1,.30))]
+            if slump:
+                self.burn((x,0,2.4),.9,4.5)
             hoops.append(points)
             for a,b in zip(points, points[1:]+points[:1]):
                 self.brace(a,b,.30,'frame')
@@ -379,16 +420,47 @@ class Yard:
         x,y=side*37.3,-SIDE
         self.group('tower_west' if side<0 else 'tower_east','control_tower',
                    'end control room with mullioned windows, deck, and pressure access')
-        for dz,w,d,h in [(-4.35,3.8,4.5,7.3),(6.45,3.05,3.68,15),(16.4,4.08,4.55,4.75),
-                         (20.85,5.03,5.30,4.25),(23.13,4.74,4.95,.44)]:
-            self.p.box((x,y,dz),(w,d,h),'plate')
+        snapped = self.wreck and side<0
+        # Run 7: on the wreck the west tower's shaft broke at the deck tie level and the whole control cab leans out,
+        # away from the bay, on its outer skin, a torn gap open on the inner face. HINGE is that outer skin's last whole
+        # frame. Leaning out keeps the cab inside the 19-hex board (leaning in over the bay put it past the edge).
+        hinge = (x,y-1.84,10.9)
+        lean = .34
+
+        @contextmanager
+        def upper(z):
+            if snapped and z > hinge[2]-.5:
+                with self.local(hinge,'X',lean):
+                    with self.local((-hinge[0],-hinge[1],-hinge[2])):
+                        yield
+            else:
+                yield
+        boxes = [(-4.35,3.8,4.5,7.3),(6.45,3.05,3.68,15),(16.4,4.08,4.55,4.75),
+                 (20.85,5.03,5.30,4.25),(23.13,4.74,4.95,.44)]
+        for dz,w,d,h in boxes:
+            if snapped and dz == 6.45:
+                # the shaft stub below the break and the broken shaft top above it, each its own height
+                self.p.box((x,y,4.65),(w,d,11.4),'plate')
+                with upper(20):
+                    self.p.box((x,y,12.65),(w,d,2.6),'plate')
+                continue
+            with upper(dz):
+                self.p.box((x,y,dz),(w,d,h),'plate')
         for z in (-5,0,5,10,15):
-            self.p.box((x,y,z),(3.45,4.03,.31),'trim')
+            with upper(z):
+                self.p.box((x,y,z),(3.45,4.03,.31),'trim')
+        if snapped:
+            for face in (-1,1):
+                with self.local((x,y-1.2*face,10.6),'Z',math.pi/2*(1-face)):
+                    self.torn_sheet(3.0,3.4,.26,.55)
+            with upper(20):
+                with self.local((x,y,11.35),'Y',math.pi):
+                    self.torn_sheet(3.0,3.6,.24,.40)
+            self.burn((x,y,10.9),1.0,6.5)
         for yy in (-1.32,1.32):
             self.brace((x,y+yy,SOLE), (side*34,y+yy,SOLE+.15), .64,'edge')
             self.brace((x,y+yy,-4.7), (side*34,y+yy,4.15), .46)
         tower = self.p.group
-        snapped = self.wreck and side<0
         self.group('tower_ties_west' if side<0 else 'tower_ties_east','sheared_bay' if snapped else 'tower_ties',
                    'upper frame ties seated on the control tower')
         for yy in (-1.32,1.32):
@@ -398,24 +470,30 @@ class Yard:
                 self.brace((x,y+yy,ROOF), (side*34,y+yy,ROOF), .60,'edge')
         self.p.group = tower
         for k in range(4):
+            if snapped:
+                with self.local((x,y+(k-1.5)*.91,5.2),'Y',side*math.pi/2):
+                    self.plate((0,0,0), 9.9,.78,.21,'plate2',5)
+                continue
             with self.local((x,y+(k-1.5)*.91,6.15),'Y',side*math.pi/2):
                 self.plate((0,0,0), 11.9,.78,.21,'plate2',6)
-        with self.local((x,y+2.01,10.95),'X',-math.pi/2):
-            self.p.airlock(1.04)
-        for face in (-1,1):
-            with self.local((x,y+face*2.66,20.98),'X',-face*math.pi/2):
-                self.p.box((0,0,0),(4.56,1.40,.22),'edge')
-                self.p.box((0,0,.12),(4.37,1.11,.12),'recess')
-                for pane in range(7):
-                    px=(pane-3)*.604
-                    self.p.box((px,0,.188),(.53,.93,.03),
-                               'glass_dark' if self.wreck or pane in (1,5) else 'glass_warm')
-                self.p.box((0,-.63,.26),(4.63,.17,.34),'trim')
-                self.p.box((0,.63,.25),(4.63,.16,.40),'trim')
-        self.p.rod((x-1.55,y,23.3),(x-1.55,y,25.3),.075,'trim')
-        self.p.rod((x-1.92,y,24.77),(x-1.18,y,24.77),.064,'edge')
-        self.lamp('red_w' if side < 0 else 'red_e', (x+.7,y,23.35), 'red',
-                  'dark' if self.wreck and side<0 else 'flicker' if self.wreck else 'blink')
+        if not snapped:
+            with self.local((x,y+2.01,10.95),'X',-math.pi/2):
+                self.p.airlock(1.04)
+        with upper(20.98):
+            for face in (-1,1):
+                with self.local((x,y+face*2.66,20.98),'X',-face*math.pi/2):
+                    self.p.box((0,0,0),(4.56,1.40,.22),'edge')
+                    self.p.box((0,0,.12),(4.37,1.11,.12),'recess')
+                    for pane in range(7):
+                        px=(pane-3)*.604
+                        self.p.box((px,0,.188),(.53,.93,.03),
+                                   'glass_dark' if self.wreck or pane in (1,5) else 'glass_warm')
+                    self.p.box((0,-.63,.26),(4.63,.17,.34),'trim')
+                    self.p.box((0,.63,.25),(4.63,.16,.40),'trim')
+            self.p.rod((x-1.55,y,23.3),(x-1.55,y,25.3),.075,'trim')
+            self.p.rod((x-1.92,y,24.77),(x-1.18,y,24.77),.064,'edge')
+            self.lamp('red_w' if side < 0 else 'red_e', (x+.7,y,23.35), 'red',
+                      'dark' if self.wreck and side<0 else 'flicker' if self.wreck else 'blink')
 
     def service(self):
         y=SIDE+1.8
@@ -424,8 +502,35 @@ class Yard:
         for x in (-17,0,17):
             self.p.box((x,SIDE,4.25),(2.4,2.35,1.7),'frame')
         for x in (-15.4,-7.7,0,7.7,15.4):
-            self.p.box((x,y,8.25),(7.48,3.2,3.25),'plate')
-            self.access_skin((x,y,10),7.35,3.45)
+            if self.wreck and x == -15.4:
+                # Run 7: the west pressure module blew out. Its floor, back wall and ribs stay; the roof and outer wall
+                # are torn open with curled lips, the bay inside burnt.
+                self.p.box((x,y,6.80),(7.48,3.2,.32),'plate')
+                self.p.box((x,y-1.45,8.25),(7.48,.30,3.25),'plate')
+                for k in range(-3,4):
+                    xx = x+k*1.05
+                    self.p.box((xx,y,9.80),(.22,3.1,.26),'heated_steel')
+                    self.p.box((xx,y+1.45,8.25),(.24,.26,3.0),'frame')
+                    self.p.box((xx,y-1.2,8.25),(.20,.30,2.9),'frame',True)
+                for j,(dx,ang) in enumerate(((-2.4,0),(1.2,math.pi*.92),(2.9,math.pi*.35))):
+                    with self.local((x+dx,y+.2,9.95),'Z',ang):
+                        self.torn_sheet(2.6,2.3,.20,.62 if j%2 else -.50)
+                with self.local((x+.4,y+1.62,8.0),'Z',math.pi/2):
+                    with self.local((0,0,0),'X',math.pi/2):
+                        self.torn_sheet(2.4,2.0,.20,.45)
+                for i in range(3):
+                    self.conduit([(x-3.4,y-1.1+i*.3,7.2),(x-1.0,y-1.0+i*.32,7.35),(x+.6,y-.2+i*.4,8.9+i*.3)],.11,'scorch')
+                self.burn((x,y,8.4),1.0,6.5)
+                self.p.box((x,y+2,6.4),(7.48,1.59,.22),'heated_steel')
+                self.brace((x,y,6.55),(x,SIDE,4.25),.65)
+                continue
+            if self.wreck and x == -7.7:
+                # the next module's skins were stripped by the blast; its pressure shell is scorched
+                self.p.box((x,y,8.25),(7.48,3.2,3.25),'scorch')
+                self.burn((x-3.6,y,8.6),.8,4.0)
+            else:
+                self.p.box((x,y,8.25),(7.48,3.2,3.25),'plate')
+                self.access_skin((x,y,10),7.35,3.45)
             self.p.box((x,y,6.56),(7.62,3.7,.38),'edge')
             self.brace((x,y,6.55),(x,SIDE,4.25),.65)
             with self.local((x+1.0,y+1.6,8.0),'X',-math.pi/2):
@@ -437,8 +542,8 @@ class Yard:
             self.plate((x,y+2,6.4),7.48,1.59,.22,'deck')
             with self.local((x-3.74,y+2.14,6.52)):
                 self.p.handrail(7.48,.9)
-        with self.local((-19,y-.9,10.22)):
-            self.p.pipe_pair(38,.45)
+        with self.local((-11.2 if self.wreck else -19,y-.9,10.22)):
+            self.p.pipe_pair(30.2 if self.wreck else 38,.45)
 
     def catwalks(self):
         for side in (-1,1):
@@ -500,10 +605,11 @@ class Yard:
         if self.wreck:
             self.group('crane_fold','folded_crane','outboard trolley wing twisted down at the winch hinge')
             knee = (x-2.0,-3.8,18.2)
+            self.burn(knee,.9,5.0)
             self.lattice((x,1.2,ROOF+2.33),knee,2,1.68,burnt=True)
             self.lattice(knee,(x+2.7,-9.5,7.0),3,1.68,True,'anchor_fold',True)
             with self.local((x-.95,-3.65,18.5),'Y',.54):
-                self.p.torn_plate(3.9,1.65,.21,'heated_steel',fold=-.28)
+                self.torn_plate(3.9,1.65,.21,'heated_steel',fold=-.28)
         else:
             self.group('rigged_plate','lifted_panel','winch spreader and slung plate over exposed hull hoops')
             self.p.box((x,0,8.59),(1.16,1.96,.30),'trim')

@@ -11,8 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/'recipe'))
 sys.path.insert(0,str(HERE.parent/'shared'))
 from check_export import accessor, read_glb, world_matrices
-import neutral_stack_check as N
-from prop_check import inspect
+from prop_check import PAINTED, SCORCH, inspect
 
 
 def load(scratch, code):
@@ -40,7 +39,13 @@ def lift_anchor(g):
 
 
 def no_normal(g):
-    next(m for m in g['materials'] if m['name']=='S2_neutral_steel').pop('normalTexture')
+    next(m for m in g['materials'] if PAINTED.fullmatch(m['name'])).pop('normalTexture')
+
+
+def no_scorch(g):
+    for mesh in g['meshes']:
+        for prim in mesh['primitives']:
+            prim['attributes'].pop(SCORCH,None)
 
 
 def no_motion(g):
@@ -81,25 +86,14 @@ def relight_work_lens(g):
     next(m for m in g['materials'] if m['name']=='glass_dark')['emissiveFactor'] = [1,1,1]
 
 
-def check_finish(code, g, blob):
-    """Guard against paint-only seams, blotches and grain on the exported metal."""
-    steel = next(m for m in g['materials'] if m['name']=='S2_neutral_steel')
-    pbr = steel['pbrMetallicRoughness']
-    slots = dict(albedo=pbr['baseColorTexture'], orm=pbr['metallicRoughnessTexture'], normal=steel['normalTexture'])
-    failures = N.paint_problems(g,blob,steel['name'],slots)
-    if failures:
-        raise AssertionError((code,failures))
-    print(f'PASS {code} quiet albedo, roughness and normal fields')
-
-
 def test(scratch):
     codes = {code:load(scratch,code) for code in ('S2','S2w')}
     for spec,folder,g,blob in codes.values():
         errors = inspect(spec,folder,g,blob)['problems']
         if errors:
             raise AssertionError((spec['ship'],errors))
-        check_finish(spec['ship'],g,blob)
-    for mod in ('partial_frame','tower_west','tower_east','service_module','rail_3_-1','post_0_+1',
+    # Run 7: the west end (tower, partial frame, service module, far post) breaks too; the east end and clamps survive.
+    for mod in ('tower_east','rail_3_-1','portal_3','portal_4','post_4_-1','jib_-1','jib_+1',
                 'clamp_-11.8_-1','clamp_-11.8_+1','clamp_+11.8_-1','clamp_+11.8_+1'):
         a,b=(geometry(g,blob,mod) for _,_,g,blob in codes.values())
         if a is None or b is None or not np.array_equal(a,b):
@@ -113,7 +107,8 @@ def test(scratch):
             ('S2w',no_lods,'common fit/import contract is missing'),
             ('S2w',restore_crown_height,'camera-side collapse'),
             ('S2w',restore_outer_corner,'west outer corner did not snap'),
-            ('S2w',relight_work_lens,'live work lights or windows')):
+            ('S2w',relight_work_lens,'live work lights or windows'),
+            ('S2w',no_scorch,'no baked scorch to measure')):
         spec,folder,g,blob = codes[code]
         fake = deepcopy(g)
         mutate(fake)
@@ -121,7 +116,7 @@ def test(scratch):
         if not any(reason in line for line in problems):
             raise AssertionError(f'{mutate.__name__} was not detected: {problems}')
         print('PASS rejects', mutate.__name__, flush=True)
-    print('PASS S2 kit selftest: intact and wreck, same fitted core, nine broken exports rejected')
+    print('PASS S2 kit selftest: intact and wreck, same fitted core, ten broken exports rejected')
 
 
 if __name__=='__main__':

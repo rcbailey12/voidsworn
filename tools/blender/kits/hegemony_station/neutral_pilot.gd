@@ -95,12 +95,12 @@ func load_station(path: String, is_pilot: bool) -> Node3D:
 				if is_pilot:
 					adjusted.set_meta("extras", finish)
 				var painted := LOOK.hull(adjusted, "station_neutral" if is_pilot else "hegemony")
-				if is_pilot and (src.resource_name == "station_neutral_skin" or src.resource_name.begins_with("station_in_")):
+				if is_pilot and (_skin(src) or src.resource_name.begins_with("station_in_")):
 					if not mip_finish(painted as BaseMaterial3D, maps):
 						printerr("Could not prepare mipmapped finish for " + src.resource_name)
 						station.free()
 						return null
-					skin_mipped = skin_mipped or src.resource_name == "station_neutral_skin"
+					skin_mipped = skin_mipped or _skin(src)
 				materials[src] = painted
 			mi.set_surface_override_material(i, materials[src])
 	if is_pilot and not skin_mipped:
@@ -145,7 +145,7 @@ func scan(station: Node3D, code: String) -> Dictionary:
 			var src: Material = mi.mesh.surface_get_material(i)
 			if HULL.interior_material(src):
 				rooms += 1
-			elif src != null and src.resource_name == "station_neutral_skin":
+			elif src != null and _skin(src):
 				skin_ao = (mi.get_active_material(i) as BaseMaterial3D).ao_light_affect
 	var size := AABB()
 	if not faces.is_empty():
@@ -267,7 +267,7 @@ func death_cut(station: Node3D, info: Dictionary) -> Node3D:
 			var is_inside := HULL.interior_material(src)
 			surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": station.global_transform.affine_inverse() * mi.global_transform,
 				"mat": src if is_inside else mi.get_active_material(i), "interior": is_inside,
-				"fmt": 0, "skin": src.resource_name == "station_neutral_skin"})
+				"fmt": 0, "skin": _skin(src)})
 	var pieces := DEATH._cut({"seeds": plan.seeds, "surfs": surfaces, "cause": "blast", "organic": false,
 		"faction": s.faction, "L": h.L, "cap_kind": DEATH.CAP_METAL, "plan": plan, "authored": true,
 		"ragged": true, "sites": true, "sp": h.sp, "sn": h.sn})
@@ -395,3 +395,11 @@ func _run() -> void:
 		candidate.free()
 	print("STATION PILOT PASS")
 	quit(0)
+
+
+# Run 7 (issue 2924): the outside metal is the ships' paint stack, one material per atlas group (<code>_g<i>_hull_mat or _parts_mat).
+static func _skin(src: Material) -> bool:
+	if src == null:
+		return false
+	var re := RegEx.create_from_string("^station_(T2(_broken)?|outpost)_g[0-9]+_(hull|parts)_mat$")
+	return re.search(src.resource_name) != null

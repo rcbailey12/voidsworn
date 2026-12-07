@@ -448,8 +448,9 @@ sheet's battle camera, a module band close and the port flank) and `pictures.py`
 ### Neutral station and yard adapter (issue 2924 run 6)
 
 `tools/recipe/station_paint.bat` now runs scratch checks and does not install. The approved kit supplies the surfaces and
-modeled interior. Stage 5 uses the ships' `shared/paint_stack.py` and the neutral profile in `shared/neutral_stack.py`.
-Plate values, seam lips and grime follow fitted geometry. The neutral detail floor is the Meridian floor. T2 and the
+modeled interior. Stage 5 paints the outside with the ships' `shared/paint_stack.run` through `shared/prop_finish.py` and the
+neutral faction stack `kits/neutral/stack.py` (run 7): the ship layers at ship scale, in atlas groups, with wreck scorch from
+the shared wound contract only. Plate values, seam lips and grime follow fitted geometry. The neutral detail floor is the Meridian floor. T2 and the
 outpost retain the higher station floor. The export checks read back the actual baked maps, fitted anchors and ports.
 The issue 975 adapter and its painted tiles are the installed baseline, not a route for the new bake. A future production
 install must still pass the station-map 12.5 ms gate. Captures use the GPU watchdog and do not install the reviewed asset.

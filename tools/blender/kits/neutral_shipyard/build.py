@@ -20,7 +20,7 @@ for path in (HERE, HERE.parent, HERE.parent/'shared', REPO/'tools/blender/r209',
 import detail_check
 import hardpoints
 import joint_check
-import neutral_stack
+import prop_finish
 from hegemony_station.parts import Parts
 from layout import Yard
 import stack
@@ -30,6 +30,9 @@ SPEC = {
     'S2w': dict(asset_kind='neutral_shipyard', ship='S2w', faction='neutral', length_world=72, variant='wreck'),
 }
 FIT_SCALE = .90
+# The yard is two battleship lengths and mostly frame: it bakes in several atlas groups, each at the battleship texel density.
+ATLAS_GROUPS = int(os.environ.get('SHIPYARD_ATLAS_GROUPS', '4'))
+SAMPLES = int(os.environ.get('SHIPYARD_BAKE_SAMPLES', '8'))
 
 
 def write(path, value):
@@ -112,7 +115,10 @@ def build(code, scratch, revision, run):
     root['source_revision'] = revision
     root['generate_lods'] = True
     res = hardpoints.map_size('Battleship', spec['length_world'])
-    materials = stack.materials(neutral_stack.maps(scratch/'neutral_trim',res,code))
+    # A cloud preview may bake smaller (SHIPYARD_MAP_RES); the PC pilot always bakes at the battleship band or larger (R411, R555).
+    res = int(os.environ.get('SHIPYARD_MAP_RES', res))
+    S = prop_finish.neutral_stack()
+    materials = stack.materials(S.KIT_ZONES)
     parts = Parts(materials)
     parts.matrix = Matrix.Scale(FIT_SCALE,4)
     yard = Yard(parts, spec['variant']=='wreck')
@@ -129,9 +135,15 @@ def build(code, scratch, revision, run):
               'exposed_interior' if ob['inside'] else 'structure')
         if spec['variant']=='wreck' and ob['module'] in ('portal_2','post_2_-1'):
             ob['damage_role'] = 'fracture'
-    joint_faces,profiles = stack.finish(geometry,materials['plate'])
-    if detail_check.main(str(out),code,str(recipe),weights_out=out/'detail_skin.npz'):
-        raise ValueError(code+' detail check failed')
+    joint_faces = stack.finish(geometry)
+    if yard.breaks:
+        prop_finish.set_scorch(geometry, yard.breaks, S.wound()['scorch_reach']*S.REF_LENGTH)
+    metal_h, metal_p, lights = prop_finish.assign(geometry, S, lambda ob: ob['zone'], lambda ob: ob['zone'] in stack.GLASS)
+    groups = prop_finish.spatial_groups(metal_h+metal_p, ATLAS_GROUPS)
+    for ob in lights:
+        min(groups, key=lambda g: min((o.location-ob.location).length for o in g)).append(ob)
+    reports = prop_finish.paint(groups, root, str(out/'paint'), code, res, res, SAMPLES, S)
+    detail = prop_finish.detail(code, len(groups), out, recipe)
     geometry = batch_modules(geometry)
     pivots = {}
     for i,(name,row) in enumerate(yard.motion.items()):
@@ -152,16 +164,18 @@ def build(code, scratch, revision, run):
     bpy.ops.export_scene.gltf(filepath=str(out/(code+'.glb')), export_format='GLB', export_extras=True,
                              export_animations=True, export_animation_mode='SCENE', export_anim_scene_split_object=False,
                              export_texcoords=True, export_normals=True, export_tangents=True,
-                             export_image_format='AUTO', export_vertex_color='NAME',
-                             export_vertex_color_name='Yard_wear', export_all_vertex_colors=False)
+                             export_image_format='AUTO', export_vertex_color='NONE', export_attributes=True)
     for row in parts.details:
         row.pop('anchors')
     write(out/'manifest.json',dict(code=code, stage='pilot bake, not installed', revision=revision, run=run,
                                   build_sheet='docs/ship_pipeline/build_sheets/neutral_shipyard/README.md',
-                                  source_maps=res, ao_light_affect=neutral_stack.AO_LIGHT,
-                                  painted_joint_faces=joint_faces, paint_profiles=profiles,
+                                  source_maps=res, ao_light_affect=S.AUTHORED_EXTRAS['ao_light'], atlas_groups=len(groups),
+                                  paint_stack='kits/neutral/stack.py through shared/paint_stack.run (prop_finish)',
+                                  painted_joint_faces=joint_faces, detail_check=detail, paint_reports=reports,
                                   modules=parts.rows, fittings=parts.details, anchors=yard.anchors,
                                   movement=pivots))
+    if detail['verdict'] == 'FAIL':
+        raise ValueError(code+' detail check failed: '+detail['line'])
     return out
 
 

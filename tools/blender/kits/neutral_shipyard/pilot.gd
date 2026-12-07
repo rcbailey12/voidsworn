@@ -100,7 +100,11 @@ func _run() -> void:
 	_put(canvas, await _grab(), Vector2i(0, 48), BATTLE_YARD, Vector2i(0, 29))
 	# Keep both station views on the lit bearing where the ring snaps.
 	# The yard eye stays below the roof so an unlit chord cannot fill the crop.
-	_place_at(Vector3(-8.0, 1.0, -29.0) if station else Vector3(-6.2, 0.2, 1.8), 26.0)
+	# Run 7: the station crop target comes from its build (the lit outer face of the bearing ring, issue 2924 item 3).
+	var crop: Variant = manifest.get("crop")
+	var close := Vector3(float(crop[0]), float(crop[1]), float(crop[2])) if crop is Array and crop.size() == 3 \
+		else (Vector3(-8.0, 1.0, -29.0) if station else Vector3(-6.2, 0.2, 1.8))
+	_place_at(close, 26.0)
 	_put(canvas, await _grab(), Vector2i(1220, 81), CLOSE_YARD)
 	yard.hide()
 	for i in ships.size():
@@ -126,8 +130,10 @@ func _run() -> void:
 
 
 func _paint(verify: bool, compressed: Dictionary, station: bool) -> bool:
+	# Run 7: the metal is the neutral stack's baked atlases (shared paint_stack.run through prop_finish), one material per
+	# atlas group, named <code>_g<n>_hull_mat or <code>_g<n>_parts_mat. No vertex wear colours any more.
+	var painted_name := RegEx.create_from_string("^(S2w?|station_T2(_broken)?|station_outpost)_g[0-9]+_(hull|parts)_mat")
 	var materials := {}
-	var skin_name := "station_neutral_skin" if station else "S2_neutral_steel"
 	for piece: MeshInstance3D in yard.find_children("*", "MeshInstance3D", true, false):
 		for surface in piece.mesh.get_surface_count():
 			var mat := piece.get_active_material(surface) as BaseMaterial3D
@@ -136,21 +142,16 @@ func _paint(verify: bool, compressed: Dictionary, station: bool) -> bool:
 					_compress_maps(mat, compressed)
 				materials[mat] = false
 				continue
-			if mat == null or not mat.resource_name.begins_with(skin_name):
+			if mat == null or painted_name.search(mat.resource_name) == null:
 				continue
-			var colors: Variant = piece.mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]
-			if not colors is PackedColorArray or colors.is_empty():
-				printerr("Yard steel surface lost its geometry wear: " + str(piece.name))
-				return false
 			if materials.has(mat):
 				continue
 			var painted := LOOK.hull(mat, "neutral") as BaseMaterial3D
-			painted.vertex_color_use_as_albedo = true
 			if not (absf(painted.ao_light_affect - 0.45) < 0.001 and painted.albedo_texture != null
 					and painted.ao_texture != null and painted.normal_texture != null):
 				print("Steel import: AO ", painted.ao_light_affect, ", base ", painted.albedo_texture != null,
 					", occlusion ", painted.ao_texture != null, ", normal ", painted.normal_texture != null,
-					", colour mask ", painted.vertex_color_use_as_albedo, ", extras ", painted.get_meta("extras", {}))
+					", extras ", painted.get_meta("extras", {}))
 				return false
 			if not verify:
 				_compress_maps(painted, compressed)

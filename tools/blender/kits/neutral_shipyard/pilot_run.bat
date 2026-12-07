@@ -19,11 +19,12 @@ exit /b 2
 
 :go
 set "PYTHONDONTWRITEBYTECODE=1"
-set "PC_GPU_MODE=none"
+rem Run 7: the yard and station bake the ships' paint stack in Cycles (GPU when admitted), 4 atlas groups each at 4096.
+set "PC_GPU_MODE=shared"
 echo S2 scratch: "%WORK%"
-call "%TMO%" 1200 "%BL%\blender.exe" -b -t 5 --python-exit-code 1 -P "%KIT%build.py" -- --out "%WORK%"
+call "%TMO%" 3600 "%BL%\blender.exe" -b -t 5 --python-exit-code 1 -P "%KIT%build.py" -- --out "%WORK%"
 if errorlevel 1 goto :bad
-call "%TMO%" 1200 "%BL%\blender.exe" -b -t 5 --python-exit-code 1 -P "%KIT%..\hegemony_station\neutral_bake.py" -- --out "%WORK%"
+call "%TMO%" 3600 "%BL%\blender.exe" -b -t 5 --python-exit-code 1 -P "%KIT%..\hegemony_station\neutral_bake.py" -- --out "%WORK%"
 if errorlevel 1 goto :bad
 for %%C in (station_T2 station_outpost station_T2_broken) do (
   "%PY%" "%REPO%\tools\recipe\detail_check.py" --station "%WORK%\%%C"

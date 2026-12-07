@@ -1,8 +1,11 @@
-"""Shipyard lenses and the geometry fit for the shared neutral ship stack."""
+"""Shipyard lenses, the R549 geometry check and the hand-off to the ships' paint machinery (issue 2924 run 7).
+
+The metal is painted by tools/blender/kits/shared/prop_finish.py with the neutral stack (tools/blender/kits/neutral/stack.py),
+through shared/paint_stack.run(), the same bake every sheet ship's stage 5 makes. Lenses and lamps keep their own lights.
+"""
 import bpy
 
 from joint_check import check_mesh
-import neutral_stack as steel
 
 GLASS = {
     'glass_dark': ((.045,.061,.069), 0),
@@ -13,9 +16,9 @@ GLASS = {
 }
 
 
-def materials(images):
-    metal = steel.material('S2_neutral_steel', images, wear='Yard_wear')
-    result = dict.fromkeys(steel.COATS, metal)
+def materials(zones):
+    """one placeholder per kit zone (prop_finish swaps in the stack zone) and the lens and lamp lights"""
+    result = {zone: bpy.data.materials.get('kit_'+zone) or bpy.data.materials.new('kit_'+zone) for zone in zones}
     for zone, (colour, strength) in GLASS.items():
         m = bpy.data.materials.new(zone)
         m.use_nodes = True
@@ -25,13 +28,13 @@ def materials(images):
         shader.inputs['Roughness'].default_value = .36
         shader.inputs['Emission Color'].default_value = (*colour,1)
         shader.inputs['Emission Strength'].default_value = strength
+        m['rim_soft'] = 1
         result[zone] = m
     return result
 
 
-def finish(objects, metal):
-    # Let the actual bevel modifier mark the machined faces. This temporary
-    # slot is checked, then folds back into the one steel draw.
+def finish(objects):
+    """Apply the machined bevels, prove each bevel face sits on a real crease (R549), triangulate for the normal bake."""
     marker = bpy.data.materials.new('Yard_joint_marker')
     bpy.ops.object.select_all(action='DESELECT')
     for ob in objects:
@@ -48,22 +51,14 @@ def finish(objects, metal):
         if slot != -1:
             painted = [p.index for p in ob.data.polygons if p.material_index == slot]
             joint_faces += check_mesh(ob, painted)
+            for p in ob.data.polygons:
+                p.material_index = 0
+            ob.data.materials.pop(index=slot)
     if not joint_faces:
         raise ValueError('joint check found no machined faces')
-    profiles = dict.fromkeys((*steel.PROFILES,'markings'),0)
-    for ob in objects:
-        zone = ob['zone']
-        if zone not in steel.COATS:
-            ob['emissive_zone'] = True
-            continue
-        if ob['inside']:
-            ob['role'] = 'interior'
-        report = steel.paint(ob,zone,metal,'Yard_wear',joint_slot=ob.data.materials.find(marker.name))
-        for key,count in report.items():
-            profiles[key] += count
     bpy.data.materials.remove(marker)
     for ob in objects:
         ob.modifiers.new('triangulate_for_normal_maps','TRIANGULATE')
     bpy.ops.object.convert(target='MESH')
-    print(f'PASS joint check: {joint_faces:,} painted chamfer faces backed by mesh creases')
-    return joint_faces,profiles
+    print(f'PASS joint check: {joint_faces:,} machined chamfer faces backed by mesh creases')
+    return joint_faces

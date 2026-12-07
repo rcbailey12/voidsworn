@@ -10,7 +10,8 @@ import numpy as np
 from check_export import accessor, read_glb, seg_dist, tri_dist, world_matrices
 from hardpoints import map_size
 from lossless_maps import glb_problems, image_head
-from neutral_stack_check import uv_problems
+import os
+import re
 
 ANCHORS = dict(lamp=21, clamp=4, service=1, hoist=None, damage=None)
 SEAT_TOL = .38
@@ -22,11 +23,32 @@ SOOT_SITES = ('post_0_-1','portal_0','rail_0_-1','tower_ties_west','post_2_-1','
               'rail_1_-1','rail_2_-1','deck_fracture','crane_fold','fallen_truss')
 
 
+PAINTED = re.compile(r'S2w?_g\d+_(hull|parts)_mat')
+SCORCH = '_PS_SCORCH'
+_LUM = {}
+
+
+def _albedo_lum(g, blob, out, image, uv):
+    """sRGB luminance of the embedded albedo PNG at these UVs (nearest texel)"""
+    if image not in _LUM:
+        from io import BytesIO
+        from PIL import Image
+        view = g['bufferViews'][g['images'][image]['bufferView']]
+        start = view.get('byteOffset',0)
+        with Image.open(BytesIO(blob[start:start+view['byteLength']])) as im:
+            a = np.asarray(im.convert('RGB'),np.float32)/255
+        _LUM[image] = a @ np.array([.2126,.7152,.0722],np.float32)
+    lum = _LUM[image]
+    h,w = lum.shape
+    x = np.clip((uv[:,0]*w).astype(int),0,w-1); y = np.clip((uv[:,1]*h).astype(int),0,h-1)
+    return lum[y,x]
+
+
 def blueprint(wreck):
     groups = {f'post_{i}_{s:+d}' for i in range(5) for s in (-1,1)}
     groups |= {f'portal_{i}' for i in range(5)}
     groups |= {f'{level}_{i}_{s:+d}' for level in ('rail','sole') for i in range(4) for s in (-1,1)}
-    groups |= {f'race_{i}_{s:+d}' for i in range(4) for s in (-1,1) if not (wreck and s==-1 and i<3)}
+    groups |= {f'race_{i}_{s:+d}' for i in range(4) for s in (-1,1) if not (wreck and s==-1 and i<3) and not (wreck and s==1 and i==0)}
     groups |= {f'roof_cover_{i}' for i in range(3)}
     groups |= {f'clamp_{x:+g}_{s:+d}' for x in (-11.8,11.8) for s in (-1,1)}
     groups |= {f'catwalk_{i}_{s:+d}' for i in range(2) for s in (-1,1)} | {'jib_-1','jib_+1'}
@@ -74,7 +96,7 @@ def work_bay_problems(groups, wreck, soot_area):
             problems.append('west outer corner did not snap and bow away from the yard')
         for module in SOOT_SITES:
             if soot_area[module] < (.45 if module=='tower_ties_west' else .80):
-                problems.append(f'{module} lost its modeled scorched break surfaces')
+                problems.append(f'{module} lost the scorch around its break')
         for i in range(6):
             if sum(len(t) for t in groups[f'debris_{i}']) < 90:
                 problems.append(f'debris_{i} lost its thick edges, torn ribs or hollow mouth')
@@ -116,7 +138,7 @@ def inspect(spec, out, g, blob):
     wreck = spec['variant']=='wreck'
     nodes = g['nodes']
     problems, notes, formats = glb_problems(g,blob,out,code)
-    width = map_size('Battleship',spec['length_world'])
+    width = int(os.environ.get('SHIPYARD_MAP_RES') or map_size('Battleship',spec['length_world']))
     world, parent = world_matrices(g)
     root_ids = g['scenes'][g.get('scene',0)]['nodes']
     root = nodes[root_ids[0]]
@@ -134,6 +156,7 @@ def inspect(spec, out, g, blob):
     installed_roles = Counter()
     rows = defaultdict(set)
     soot_area = defaultdict(float)
+    burnt_lum, clean_lum = [0.,0.], [0.,0.]
     static_points = []
     for i,node in enumerate(nodes):
         if 'mesh' not in node:
@@ -148,8 +171,9 @@ def inspect(spec, out, g, blob):
         for prim in g['meshes'][node['mesh']]['primitives']:
             attrs=prim['attributes']
             mat=materials[prim['material']]
-            if mat['name']=='S2_neutral_steel' and not {'NORMAL','TANGENT','COLOR_0','TEXCOORD_0'}<=attrs.keys():
-                problems.append(f'{node["name"]} lost normals, tangents, wear or trim UVs')
+            painted = bool(PAINTED.fullmatch(mat['name']))
+            if painted and not {'NORMAL','TANGENT','TEXCOORD_0'}<=attrs.keys():
+                problems.append(f'{node["name"]} lost normals, tangents or atlas UVs')
             if prim.get('mode',4)!=4:
                 problems.append(f'{node["name"]} is not a triangle mesh')
                 continue
@@ -160,18 +184,29 @@ def inspect(spec, out, g, blob):
                 continue
             indices=accessor(g,blob,prim['indices']).ravel() if 'indices'in prim else np.arange(len(pos))
             indices = indices.reshape(-1,3)
-            if mat['name']=='S2_neutral_steel' and 'TEXCOORD_0' in attrs:
-                problems.extend(uv_problems(accessor(g,blob,attrs['TEXCOORD_0']),indices))
+            if painted and 'TEXCOORD_0' in attrs:
+                uv = accessor(g,blob,attrs['TEXCOORD_0'])
+                if not np.isfinite(uv).all() or uv.min() < -.001 or uv.max() > 1.001:
+                    problems.append(f'{node["name"]} reads outside its baked atlas')
             triangles = pos[indices]
             groups[mod].append(triangles)
-            if wreck and mod in SOOT_SITES and 'COLOR_0' in attrs:
-                rgb = accessor(g,blob,attrs['COLOR_0'])[:,:3]
-                if np.issubdtype(rgb.dtype,np.integer):
-                    rgb = rgb / np.iinfo(rgb.dtype).max
-                # Scorch is the warm graphite coat, not shadow on grey steel.
-                char = (rgb[:,0] < .20) & (rgb[:,0]>1.12*rgb[:,1])
-                a,b,c = triangles[char[indices].all(axis=1)].transpose(1,0,2)
-                soot_area[mod] += .5*np.linalg.norm(np.cross(b-a,c-a),axis=1).sum()
+            if wreck and painted and SCORCH in attrs and 'TEXCOORD_0' in attrs:
+                # Run 7: the burn is the wound contract's scorch (godot/fx/faction_looks.json "_neutral"), baked into the atlas
+                # by the paint stack. Measure the burnt area per site, and sample the baked albedo to prove it is dark there.
+                burn = accessor(g,blob,attrs[SCORCH]).ravel()[indices].mean(axis=1)
+                a,b,c = triangles.transpose(1,0,2)
+                area = .5*np.linalg.norm(np.cross(b-a,c-a),axis=1)
+                hot = burn >= .35
+                if mod in SOOT_SITES:
+                    soot_area[mod] += float(area[hot].sum())
+                img = mat.get('pbrMetallicRoughness',{}).get('baseColorTexture',{}).get('index')
+                if img is not None:
+                    lum = _albedo_lum(g,blob,out,g['textures'][img]['source'],accessor(g,blob,attrs['TEXCOORD_0'])[indices].mean(axis=1))
+                    # like for like: only pieces that are partly burnt, so dark recesses and pale plates elsewhere do not
+                    # move the clean reference
+                    if (burn >= .6).any() and (burn <= .01).any():
+                        burnt_lum[0] += float((lum[burn >= .6]*area[burn >= .6]).sum()); burnt_lum[1] += float(area[burn >= .6].sum())
+                        clean_lum[0] += float((lum[burn <= .01]*area[burn <= .01]).sum()); clean_lum[1] += float(area[burn <= .01].sum())
         if mod.startswith('debris_'):
             if parent.get(i) is None or nodes[parent[i]].get('extras',{}).get('kind')!='drift':
                 problems.append(f'{mod} is not attached to a drift pivot')
@@ -189,20 +224,28 @@ def inspect(spec, out, g, blob):
     if wreck and any(any(m.get('emissiveFactor',[])) and m['name']!='lamp_red' for m in materials):
         problems.append('wreck carries live work lights or windows')
 
-    steel = next((m for m in materials if m.get('name')=='S2_neutral_steel'),{})
-    finish = steel.get('extras',{})
-    pbr = steel.get('pbrMetallicRoughness',{})
-    refs = (pbr.get('baseColorTexture'),pbr.get('metallicRoughnessTexture'),steel.get('occlusionTexture'),steel.get('normalTexture'))
-    if finish.get('authored_look')!=1 or finish.get('ao_light')!=.45 or None in refs:
-        problems.append('authored steel or complete base/normal/ORM stack missing')
-    images = {g['textures'][ref['index']]['source'] for ref in refs if ref is not None}
-    if len(images)!=3 or refs[1]!=refs[2]:
-        problems.append('expected three unique maps with shared occlusion and metallic-roughness')
-    for i in images:
-        label, head, _ = image_head(g,blob,out,i)
-        if png_size(head)!=(width,width) or 'bufferView' not in g['images'][i]:
-            problems.append(f'{label} is not an embedded {width}x{width} PNG')
-
+    painted = [m for m in materials if PAINTED.fullmatch(m.get('name',''))]
+    if not painted:
+        problems.append('no material painted by the neutral stack (shared paint_stack atlases)')
+    for steel in painted:
+        finish = steel.get('extras',{})
+        pbr = steel.get('pbrMetallicRoughness',{})
+        refs = (pbr.get('baseColorTexture'),pbr.get('metallicRoughnessTexture'),steel.get('occlusionTexture'),steel.get('normalTexture'))
+        if finish.get('authored_look')!=1 or abs(float(finish.get('ao_light',0))-.45)>1e-6 or None in refs:
+            problems.append(f'{steel["name"]}: authored finish or complete base/normal/ORM stack missing')
+            continue
+        images = {g['textures'][ref['index']]['source'] for ref in refs}
+        if len(images)!=3 or refs[1]['index']!=refs[2]['index'] and g['textures'][refs[1]['index']]['source']!=g['textures'][refs[2]['index']]['source']:
+            problems.append(f'{steel["name"]}: expected three unique maps with shared occlusion and metallic-roughness')
+        for i in images:
+            label, head, _ = image_head(g,blob,out,i)
+            if png_size(head)!=(width,width) or 'bufferView' not in g['images'][i]:
+                problems.append(f'{label} is not an embedded {width}x{width} PNG')
+    if wreck:
+        if not burnt_lum[1] or not clean_lum[1]:
+            problems.append('wreck has no baked scorch to measure')
+        elif burnt_lum[0]/burnt_lum[1] > .70*clean_lum[0]/clean_lum[1]:
+            problems.append('the baked scorch is not darker than the clean metal')
     anchor_rows = []
     counts = Counter()
     dead_lamps = 0
@@ -283,11 +326,14 @@ def inspect(spec, out, g, blob):
     # Mipped BC textures use one byte per pixel per 4x4 block at BC7/BC5 density.
     gpu_geom=sum(bv['byteLength'] for bv in g['bufferViews'] if bv.get('target') in (34962,34963))
     report=dict(problems=problems,notes=notes,triangles=len(all_tri),mesh_nodes=mesh_nodes,
+                scorch=dict(burnt_albedo=round(burnt_lum[0]/max(burnt_lum[1],1e-9),4),clean_albedo=round(clean_lum[0]/max(clean_lum[1],1e-9),4),
+                            sites={k:round(v,2) for k,v in soot_area.items()}) if wreck else None,
                 bounds=[lo.tolist(),hi.tolist()],length=float(hi[0]-lo[0]), clearance=round(margin,3),
                 bearing_deg=BEARING,draw_materials=len(materials),maps=formats,anchors=anchor_rows,
                 off_hull=sum(r['off'] for r in anchor_rows),drifters=len(drift),animated_beacons=len(blinking),
-                estimated_vram_bc_mib=round((3*width*width*4/3+gpu_geom)/2**20,2),
-                estimated_vram_decoded_mib=round((3*width*width*16/3+gpu_geom)/2**20,2))
+                atlases=len(painted),
+                estimated_vram_bc_mib=round((len(painted)*3*width*width*4/3+gpu_geom)/2**20,2),
+                estimated_vram_decoded_mib=round((len(painted)*3*width*width*16/3+gpu_geom)/2**20,2))
     return report
 
 

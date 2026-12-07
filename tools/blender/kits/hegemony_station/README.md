@@ -31,7 +31,7 @@ Review evidence and measured placement: `docs/shots/look_bench/station/debris_RE
 
 The issue 975 export is the installed comparison baseline. Its five repeating Meridian tiles and private station finish are retired. `tools/recipe/station_paint.bat` now runs the neutral scratch check and does not install. The original report and pictures are under `docs/shots/look_bench/station/`.
 
-The station and yard now bake local metal profiles through `kits/shared/paint_stack.py` and `kits/shared/neutral_stack.py`. A profile fits a real plate, machined edge, or recess. The stage 5 check measures the visible steel, and the export check reads back the same maps and fitted anchors. Run 6 in issue 2924 uses the joint Board capture described in the [neutral build sheet](NEUTRAL_BUILD.md).
+The station and yard outside metal is painted by the ships' stage 5 bake (`kits/shared/paint_stack.py` through `kits/shared/prop_finish.py`, neutral stack `kits/neutral/stack.py`, issue 2924 run 7). The modelled insides keep the interior kit trim. The stage 5 check measures the visible steel, and the export check reads back the same maps and fitted anchors. Run 6 in issue 2924 uses the joint Board capture described in the [neutral build sheet](NEUTRAL_BUILD.md).
 
 ## PR 700 shape review route
 

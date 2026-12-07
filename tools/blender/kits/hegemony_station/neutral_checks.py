@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -17,7 +18,7 @@ sys.path.insert(0,str(REPO/'tools/recipe'))
 sys.path.insert(0,str(HERE.parent/'shared'))
 import check_export as X
 import detail_check as D
-import neutral_stack_check as N
+import re
 from neutral_surface import DETAIL_FLOOR
 
 ASSETS = ('station_T2','station_outpost','station_T2_broken')
@@ -42,14 +43,23 @@ def pbr(mat):
     return dict(albedo=p.get('baseColorTexture'),normal=mat.get('normalTexture'),orm=p.get('metallicRoughnessTexture'))
 
 
-def skin_material(g):
-    return next(m for m in g['materials'] if m['name']=='station_neutral_skin')
+# Run 7 (issue 2924): the outside metal is the ships' own paint stack, baked per atlas group as
+# <code>_g<i>_(hull|parts)_mat by shared/prop_finish.py. The old quiet-field check (no grain, mottle or
+# seam in a flat swatch) is gone with the flat swatch: wear, grain and rivets are the point now.
+SCORCH = '_PS_SCORCH'
 
 
-def weather_problems(g, blob):
-    skin = skin_material(g)
-    inner = next(m for m in g['materials'] if m['name'].startswith('station_in_'))
-    return N.paint_problems(g,blob,skin['name'],pbr(skin))+N.paint_problems(g,blob,inner['name'],pbr(inner))
+def painted(code):
+    return re.compile(re.escape(code)+r'_g(\d+)_(hull|parts)_mat')
+
+
+def skin_names(g, code):
+    return [m['name'] for m in g['materials'] if painted(code).fullmatch(m['name'])]
+
+
+def skin_material(g, code=None):
+    code = code or next(n['name'] for n in g['nodes'] if n['name'] in ASSETS)
+    return next(m for m in g['materials'] if painted(code).fullmatch(m['name']))
 
 
 def joint_shells(points, faces):
@@ -85,7 +95,7 @@ def joint_geometry(code, g, blob, lap_count):
     problems = []
     for prim in g['meshes'][node['mesh']]['primitives']:
         attrs = prim['attributes']
-        if 'COLOR_0' not in attrs or g['materials'][prim['material']]['name']!='station_neutral_skin':
+        if not painted(code).fullmatch(g['materials'][prim['material']]['name']):
             problems.append('joint mesh lost its fitted metal paint')
         points = X.accessor(g,blob,attrs['POSITION']) @ W[i][:3,:3].T + W[i][:3,3]
         faces = X.accessor(g,blob,prim['indices']).reshape(-1,3)
@@ -127,7 +137,7 @@ def port_geometry(code, g):
     for prim in g['meshes'][ports[0]['mesh']]['primitives']:
         name = g['materials'][prim['material']]['name']
         tri = g['accessors'][prim['indices']]['count']//3
-        if name=='station_neutral_skin':
+        if painted(code).fullmatch(name):
             frame_tri += tri
         else:
             if name not in peaks or tri%12:
@@ -150,15 +160,33 @@ def detail(folder):
     g,blob = glb(folder)
     # Use the visible-UV weights from the stage 5 scene, with the exact
     # embedded export pixels. An unused atlas swatch cannot pass the check.
-    maps = pbr(skin_material(g))
-    for role,slot in maps.items():
-        if slot is None:
-            raise ValueError('missing exported skin '+role)
-        (folder/f'{folder.name}_hull_{role}.png').write_bytes(image(g,blob,slot))
-    cfg = folder/'station_detail_config.json'
-    cfg.write_text(json.dumps(dict(faction='neutral',surface_detail=DETAIL_FLOOR))+'\n',encoding='utf-8')
-    with np.load(folder/'detail_skin.npz') as weights:
-        return D.main(folder,folder.name,cfg,masks={k:weights[k] for k in weights.files})
+    # Each atlas group is measured on its exported maps, weighted by the visible texels the bake saved.
+    # The station keeps its higher run 5 floor over the shared neutral (Meridian) floor.
+    code = folder.name; floors,_,_ = D.floors_for(dict(faction='neutral')); rows = []
+    floors = {k: max(floors[k], DETAIL_FLOOR[k]) for k in D.KEYS}
+    for m in g['materials']:
+        hit = painted(code).fullmatch(m['name'])
+        if not hit:
+            continue
+        cell = f'{code}_g{hit.group(1)}'
+        for role,slot in pbr(m).items():
+            if slot is None:
+                raise ValueError(f'missing exported {m["name"]} {role}')
+            (folder/f'{cell}_{hit.group(2)}_{role}.png').write_bytes(image(g,blob,slot))
+    for w in sorted(folder.glob(code+'_g*_weights.npz')):
+        with np.load(w) as weights:
+            r = D.measure(str(folder),w.name[:-len('_weights.npz')],masks={k:weights[k] for k in weights.files})
+        if r:
+            rows.append(r)
+    if not rows:
+        print('FAIL',code,'detail check: no measured atlas group'); return 1
+    t = sum(r['texels'] for r in rows); got = {k: sum(r[k]*r['texels'] for r in rows)/t for k in D.KEYS}
+    low = [k for k in D.KEYS if got[k] < floors[k]]
+    line = ', '.join('%s %.3f (floor %.3f)' % (k,got[k],floors[k]) for k in D.KEYS)
+    (folder/'detail_check.json').write_text(json.dumps(dict(verdict='FAIL' if low else 'PASS',floors=floors,measured=got,
+        groups=len(rows),texels=t),indent=1)+'\n',encoding='utf-8')
+    print(('FAIL' if low else 'PASS'),code,'detail check:',line,f'over {len(rows)} atlas groups')
+    return 1 if low else 0
 
 
 def cost(g,blob):
@@ -224,32 +252,33 @@ def verify(code,g,blob):
                 drift.append(points)
             else:
                 structural.append(points)
-            if name in inside or name == 'station_neutral_skin':
-                require('TEXCOORD_0' in a and 'NORMAL' in a,'missing UVs or normals on '+name)
-            if name == 'station_neutral_skin':
-                require('COLOR_0' in a,'the station skin lost its authored wear and material value layout')
-                if 'TEXCOORD_0' in a:
-                    probs.extend(N.uv_problems(X.accessor(g,blob,a['TEXCOORD_0']),indices))
-                if code==ASSETS[2] and 'COLOR_0' in a and n['name'].endswith('_structure'):
-                    rgb = X.accessor(g,blob,a['COLOR_0'])[:,:3]
-                    if np.issubdtype(rgb.dtype,np.integer):
-                        rgb = rgb/np.iinfo(rgb.dtype).max
-                    char = (rgb[:,0]<.20)&(rgb[:,0]>1.12*rgb[:,1])
-                    tris = points[indices[char[indices].all(axis=1)]]
-                    aa,bb,cc = tris.transpose(1,0,2)
-                    # The two attached ring mouths are on opposite sides of
-                    # the GLB Z axis. Prove both carry a wide charred shoulder.
-                    sides = tris[:,:,2].mean(1)>0
-                    areas = .5*np.linalg.norm(np.cross(bb-aa,cc-aa),axis=1)
-                    scorch_areas += np.bincount(sides,weights=areas,minlength=2)
+            skin_mat = bool(painted(code).fullmatch(name))
+            if skin_mat:
+                name = 'skin'
+                seen[name] += len(indices)
+            if name in inside or skin_mat:
+                require('TEXCOORD_0' in a and 'NORMAL' in a,'missing UVs or normals on '+m['name'])
+            if skin_mat and 'TEXCOORD_0' in a:
+                uv = X.accessor(g,blob,a['TEXCOORD_0'])
+                require(np.isfinite(uv).all() and uv.min()>=-.001 and uv.max()<=1.001,m['name']+' reads outside its baked atlas')
+            if skin_mat and code==ASSETS[2] and SCORCH in a and not n['name'].endswith(('_drifting_fragments','_displaced_ring')):
+                # Run 7: the wound contract's scorch (faction_looks.json "_neutral"), exported as the burn the paint stack
+                # baked. The two attached ring mouths are on opposite sides of the GLB Z axis: both need a wide shoulder.
+                burn = X.accessor(g,blob,a[SCORCH]).ravel()[indices].mean(axis=1)
+                tris = points[indices[burn>=.35]]
+                aa,bb,cc = tris.transpose(1,0,2)
+                sides = tris[:,:,2].mean(1)>0
+                areas = .5*np.linalg.norm(np.cross(bb-aa,cc-aa),axis=1)
+                scorch_areas += np.bincount(sides,weights=areas,minlength=2)
             if name not in inside and not n['name'].endswith(('_drifting_fragments','_displaced_ring')):
                 skin.append(points[indices])
     require(bool(meshes) and all(seen[k]>100 for k in inside),'missing modeled inside faces')
-    require(seen['station_neutral_skin']>1000,'no neutral exterior')
+    require(seen['skin']>1000,'no neutral exterior painted by the ships\' paint stack')
     if not structural or not skin:
         return probs+['missing fixed structure or anchor surface'],{}
     b = np.concatenate(structural); span = np.ptp(b,axis=0)
     expected_band = 4096 if max(span)>=21 else 2048 if max(span)>=6.5 else 1024
+    expected_band = int(os.environ.get('STATION_MAP_RES', expected_band))  # cloud preview bakes only
     require(pilot.get('map_band')==expected_band,'map band does not match the exported station span')
     if code != 'station_outpost':
         installed = json.loads((REPO/'docs/shots/look_bench/station/production_checks.json').read_text(encoding='utf-8'))
@@ -258,7 +287,7 @@ def verify(code,g,blob):
         require(20<max(span)<40,'outpost no longer matches the compact fitting scale')
     for m in g['materials']:
         name = m['name']
-        if name not in inside and name != 'station_neutral_skin':
+        if name not in inside and not painted(code).fullmatch(name):
             require(name.startswith('station_lamp_'),'non-neutral material '+name)
             continue
         for role,slot in pbr(m).items():
@@ -319,7 +348,6 @@ def export(folder, baseline=None, selftest=False):
     manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
     joint_problems, joint_counts = joint_geometry(code,g,blob,manifest.get('lap_joints',0))
     probs.extend(joint_problems)
-    probs.extend(weather_problems(g,blob))
     port_problems, report['window_ports'] = port_geometry(code,g)
     probs.extend(port_problems)
     report['joint_components'] = joint_counts
@@ -342,14 +370,14 @@ def export(folder, baseline=None, selftest=False):
                 next(n for n in bad['nodes'] if n['name']==code)['scale'] = [.1]*3
             elif name == 'missing wear':
                 pi = next(p for m in bad['meshes'] for p in m['primitives']
-                          if bad['materials'][p['material']]['name']=='station_neutral_skin')
-                pi['attributes'].pop('COLOR_0')
+                          if painted(code).fullmatch(bad['materials'][p['material']]['name']))
+                pi['attributes'].pop('TEXCOORD_0')
             else:
-                skin_material(bad).pop('normalTexture')
+                skin_material(bad,code).pop('normalTexture')
             findings,_ = verify(code,bad,blob)
             wanted = {'anchor off hull':'is off the exterior','missing interior labels':'interior material roles',
                       'wrong scale':'span' if code!=ASSETS[1] else 'compact fitting scale',
-                      'missing normal map':'missing normal','missing wear':'lost its authored wear'}[name]
+                      'missing normal map':'missing normal','missing wear':'missing UVs'}[name]
             if not any(wanted in s for s in findings):
                 probs.append('selftest failed to reject '+name)
             else:
@@ -361,20 +389,15 @@ def export(folder, baseline=None, selftest=False):
             probs.append('selftest accepted joint paint on flattened geometry')
         else:
             rejected.append('flattened painted joints')
-        bad = copy.deepcopy(g)
-        slot = pbr(skin_material(bad))['albedo']
-        with Image.open(io.BytesIO(image(bad,blob,slot))) as im:
-            y = int(im.height*.875)
-            im.paste((12,12,12),(24,y,im.width-24,y+7))
-            fake = io.BytesIO()
-            im.save(fake,format='PNG')
-        source = bad['textures'][slot['index']]['source']
-        bad['images'][source]['bufferView'] = len(bad['bufferViews'])
-        bad['bufferViews'].append(dict(byteOffset=len(blob),byteLength=fake.getbuffer().nbytes))
-        if not weather_problems(bad,blob+fake.getvalue()):
-            probs.append('selftest accepted a texture-only seam')
-        else:
-            rejected.append('texture-only seam')
+        if code == ASSETS[2]:
+            bad = copy.deepcopy(g)
+            for m in bad['meshes']:
+                for p in m['primitives']:
+                    p['attributes'].pop(SCORCH,None)
+            if not any('broad surface scorch' in p for p in verify(code,bad,blob)[0]):
+                probs.append('selftest accepted a wreck with no scorch')
+            else:
+                rejected.append('wreck without scorch')
         bad = copy.deepcopy(g)
         lamp = next(m for m in bad['materials'] if emission_peak(m)>0)
         lamp['emissiveFactor'] = [1,1,1]
@@ -385,7 +408,7 @@ def export(folder, baseline=None, selftest=False):
         bad = copy.deepcopy(g)
         port = next(n for n in bad['nodes'] if n['name']==code+'_ports')
         prims = bad['meshes'][port['mesh']]['primitives']
-        prims[:] = [p for p in prims if bad['materials'][p['material']]['name']!='station_neutral_skin']
+        prims[:] = [p for p in prims if not painted(code).fullmatch(bad['materials'][p['material']]['name'])]
         if not any('modeled metal bezels' in p for p in port_geometry(code,bad)[0]):
             probs.append('selftest accepted ports without metal frames')
         else:

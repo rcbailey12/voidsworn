@@ -21,10 +21,11 @@ mkdir "%SCRATCH%"
 if errorlevel 1 exit /b 1
 echo Station pilot scratch: "%SCRATCH%"
 set "PYTHONDONTWRITEBYTECODE=1"
-set "PC_GPU_MODE=none"
+rem Run 7 (issue 2924): the ships' paint stack bakes in Cycles (GPU when admitted), 4 atlas groups per asset.
+set "PC_GPU_MODE=shared"
 set "PC_GPU_ISSUE=2486"
 set "TMO_STEP=2486 station pilot bake"
-call "%REPO%\tools\pc\tmo.bat" 600 "%B%" -b -t 6 --python-exit-code 1 -P "%KIT%neutral_bake.py" -- --out "%SCRATCH%"
+call "%REPO%\tools\pc\tmo.bat" 3600 "%B%" -b -t 6 --python-exit-code 1 -P "%KIT%neutral_bake.py" -- --out "%SCRATCH%"
 if errorlevel 1 exit /b 1
 for %%A in (station_T2 station_outpost station_T2_broken) do (
   "%PY%" "%REPO%\tools\recipe\detail_check.py" --station "%SCRATCH%\%%A"

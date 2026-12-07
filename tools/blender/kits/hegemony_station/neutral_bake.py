@@ -18,7 +18,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent/'shared'), str(HERE.parent/'../build_
 sys.path.insert(0,str(REPO/'tools/recipe'))
 import detail_check
 import interior_kit as IK
-import neutral_stack as steel
+import prop_finish
 from wreck_kit import torn_skin
 import outpost
 from parts import Parts
@@ -27,6 +27,8 @@ from scale import contract
 import neutral_surface as S
 
 CODES = ('station_T2','station_outpost','station_T2_broken')
+STATION_GROUPS = int(os.environ.get('STATION_ATLAS_GROUPS', '4'))
+BAKE_SAMPLES = int(os.environ.get('STATION_BAKE_SAMPLES', '8'))
 LOST = (6,7,8,9)
 R0 = 290
 
@@ -203,6 +205,27 @@ def wreckage(root):
     return cloud,fixed,loose,p.rows
 
 
+def wreck_breaks(root):
+    """the station wreck's breaks in world space (point, burn, reach): both snapped ring ends, the displaced corridor's torn
+    ends and the drums' hull breaches. prop_finish paints the wound contract's scorch around each"""
+    r = review.D.RING
+    rad = (r['inner']+r['outer'])/2
+    M = root.matrix_world
+    scale = root.matrix_world.to_scale()[0]
+    out = []
+    for side,slot in ((1,LOST[0]),(-1,LOST[-1]+1)):
+        a = ring_angle(slot)-side*.025
+        out.append((M @ Vector((rad*math.cos(a),rad*math.sin(a),r['bottom']+1.2)), 1.0, 4.6*scale))
+    a = ring_angle(7.6)
+    centre = Vector((12.1*math.cos(a),12.1*math.sin(a),r['bottom']-.65))
+    out.append((M @ centre, .9, 4.0*scale))
+    for i,(deg,width) in review.D.BREACHES.items():
+        d = review.D.DRUMS[i]
+        t = math.radians(deg)
+        out.append((M @ Vector((d['radius']*math.cos(t),d['radius']*math.sin(t),d['bottom']+d['height']*.5)), .85, 2.6*scale))
+    return out
+
+
 def surface_tree(objects):
     deps = bpy.context.evaluated_depsgraph_get()
     verts,faces = [],[]
@@ -299,27 +322,50 @@ def build(code, folder):
     bpy.context.view_layer.update()
     bounds = review.bounds(obs)
     band = 4096 if max(bounds['size']) >= 21 else 2048 if max(bounds['size']) >= 6.5 else 1024
-    maps = steel.maps(folder.parent/'neutral_trim',band,code)
-    skin = steel.material('station_neutral_skin',maps,'station_wear')
+    # Run 7 (issue 2924): the outside metal is painted by the ships' own bake (shared/paint_stack.run through prop_finish,
+    # kits/neutral/stack.py): masks from the station's geometry, per-plate tones, rivet rows on real plate edges, grime and
+    # runoff in real recesses, edge wear, decals. The modelled insides keep the interior kit trim (neutral_surface).
+    band = int(os.environ.get('STATION_MAP_RES', band))
+    P = prop_finish.neutral_stack()
     interior = S.inside_materials(folder.parent/'neutral_trim')
     lamps = S.lamps(wreck)
     anchors(root,obs,small,scale)
-    profiles = dict.fromkeys((*steel.PROFILES,'markings'),0)
+    profiles = {}
+    outside = []
     for ob in obs+obs_add+free:
-        report = S.paint(ob,skin,interior,lamps)
-        if not ob['inside']:
-            for key,count in report.items():
-                profiles[key] += count
-        # One UV/tangent surface carries the fine highlight. Tiny old trim bevels
-        # are replaced by the fitted weld and rivet geo, not doubled with it.
         if ob['zone']=='trim':
             for mod in list(ob.modifiers):
                 ob.modifiers.remove(mod)
+        if ob['inside']:
+            S.paint(ob,None,interior,lamps)
+            continue
+        if ob['zone'] in lamps:
+            S.paint(ob,None,interior,lamps)
+            ob['role'] = 'part'
+            continue
+        outside.append(ob)
+    bpy.ops.object.select_all(action='DESELECT')
+    for ob in outside:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = outside[0]
+    bpy.ops.object.convert(target='MESH')
+    for ob in outside:
+        ob.modifiers.new('triangulate_for_normal_maps','TRIANGULATE')
+    bpy.ops.object.convert(target='MESH')
+    if wreck:
+        prop_finish.set_scorch(outside, wreck_breaks(root), P.wound()['scorch_reach']*P.REF_LENGTH)
+    metal_h, metal_p, _ = prop_finish.assign(outside, P, lambda ob: ob['zone'], lambda ob: False)
+    groups = prop_finish.spatial_groups(metal_h+metal_p, STATION_GROUPS, axis=2)
     folder.mkdir(parents=True,exist_ok=True)
     recipe = folder/'recipe.json'
-    recipe.write_text(json.dumps(dict(faction='neutral', surface_detail=S.DETAIL_FLOOR))+'\n',encoding='utf-8')
-    if detail_check.main(str(folder),code,str(recipe),weights_out=folder/'detail_skin.npz'):
-        raise ValueError(code+' stage 5 detail check failed')
+    recipe.write_text(json.dumps(dict(faction='neutral'))+'\n',encoding='utf-8')
+    reports = prop_finish.paint(groups, root, str(folder/'paint'), code, band, band, BAKE_SAMPLES, P)
+    for rep in reports:
+        for k in ('decals', 'texel_density'):
+            profiles.setdefault(k, []).append(rep.get(k))
+    detail = prop_finish.detail(code, len(groups), folder, recipe)
+    if detail['verdict'] == 'FAIL':
+        raise ValueError(code+' stage 5 detail check failed: '+detail['line'])
     # The ship damage reader uses a root-space contract in GLB coordinates.
     drums = outpost.DRUMS if small else review.D.DRUMS
     seams = [dict(p=[0,d['bottom'],0],n=[0,1,0],span=[-d['radius'],d['radius']]) for d in drums[2::2]]
@@ -328,9 +374,10 @@ def build(code, folder):
         interior_materials=[m.name for m in interior.values()],
         interior_roles={m.name:k for k,m in interior.items()})
     root['station_pilot'] = dict(issue=2486,status='pilot bake, not installed',map_band=band,
-        finish=S.FINISH,removed_ring_slots=list(LOST) if wreck else [],world_fit=scale,
+        finish=dict(paint_stack='kits/neutral/stack.py through shared/paint_stack.run (prop_finish)',atlas_groups=len(groups),
+                    ao_light=P.AUTHORED_EXTRAS['ao_light'],authored_look=1),removed_ring_slots=list(LOST) if wreck else [],world_fit=scale,
         generate_lods=True,origin='original kit axes and origin')
-    joints = [o for o in obs_add if not o['inside'] and o['zone'] in S.JOINT_ZONES]
+    joints = [o for o in obs_add if not o['inside'] and o.get('kit_zone', o['zone']) in S.JOINT_ZONES]
     body = [o for o in obs+obs_add if o not in joints]
     fixed = [o for o in body if o.parent != move]
     moving = [o for o in body if o.parent == move]
@@ -352,15 +399,26 @@ def build(code, folder):
     bpy.ops.export_scene.gltf(filepath=str(destination),export_format='GLB',use_selection=True,
         export_extras=True,export_yup=True,export_animations=True,export_frame_range=True,
         export_animation_mode='ACTIONS',export_force_sampling=False,export_tangents=False,
-        export_vertex_color='NAME',export_vertex_color_name='station_wear',export_all_vertex_colors=False)
+        export_vertex_color='NONE',export_attributes=True)  # the wreck's _ps_scorch burn (run 7)
     source = [HERE/name for name in ('neutral_bake.py','neutral_surface.py','design.py','review.py','outpost.py','parts.py','scale.py')]
-    source += [HERE.parent/'shared'/name for name in ('neutral_stack.py','paint_stack.py','wreck_kit.py')]
+    source += [HERE.parent/'shared'/name for name in ('neutral_stack.py','paint_stack.py','prop_finish.py','wreck_kit.py')]
+    source += [HERE.parent/'neutral'/'stack.py']
     source += [REPO/'tools/blender/build_sheets/interior_kit.py']
     yard_manifest = folder.parent/'S2'/'manifest.json'
     board_run = os.environ.get('SHIPYARD_BOARD_RUN')
     if not board_run and yard_manifest.is_file():
         board_run = json.loads(yard_manifest.read_text(encoding='utf-8'))['run']
-    manifest = dict(asset=code,stage='pilot bake, not installed',run=int(board_run or 0),
+    # Run 7 item 3: the camera 26 ring crop looks at the outer bearing ring where the battle key (look.gd V2_KEY_DIR, low and
+    # from +x +z in Godot) lights its outer face and the pilot camera (a -1.94) sees it. On the wreck it sits just past the
+    # snapped end at slot 10, so the torn end is in frame. Godot coordinates: (x, z, -y) of the Blender world.
+    if small:
+        crop = None
+    else:
+        a = ring_angle(10.55 if wreck else .6)
+        w = root.matrix_world @ Vector((review.D.RING['outer']*math.cos(a),review.D.RING['outer']*math.sin(a),
+                                        review.D.RING['bottom']+review.D.RING['height']*.5))
+        crop = [round(w.x,4),round(w.z,4),round(-w.y,4)]
+    manifest = dict(asset=code,stage='pilot bake, not installed',run=int(board_run or 0),crop=crop,
         bounds=bounds,scale=scale,band=band,
         lap_joints=lap_count,paint_profiles=profiles,
         modules=rows+new_rows,glb_sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),
