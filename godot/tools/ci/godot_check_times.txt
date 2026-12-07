@@ -256,6 +256,7 @@ sfx_parse_once_2161_check 1
 shadow_xp_test 1
 shared_spark_check 1
 shield_cache_check 8
+shield_cage_3061_check 60
 shield_flash_booking 1
 shield_handoff_check 39
 shield_overlap_check 61
