@@ -237,10 +237,12 @@ void fragment() {
 	edge *= smoothstep(3.6 * r_sh_w, 5.0 * r_sh_w, cam_d);
 	float b = mix(th, beta, edge);
 	vec2 suv = cs + dir * b * k;
-	// issue 3136 r2: a hole off screen bends toward pixels that do not exist; ease back to the plain view before the
-	// borrowed pixel leaves the screen, so the edge row is never smeared down the sky
+	// issue 3136 r2 / 3217 r2: a hole off screen bends toward pixels that do not exist. The bent picture fades to the plain
+	// one before its borrowed pixel leaves the screen (in plain_w below), so the edge row is never smeared down the sky.
+	// Sliding the sample point back instead (r1) crushed a band of sky into a vertical curtain with squeezed rocks (Neon).
 	vec2 out_uv = max(-suv, suv - 1.0);
-	suv = mix(suv, SCREEN_UV, smoothstep(-0.04, 0.0, max(out_uv.x, out_uv.y)));
+	float off_screen = smoothstep(-0.08, 0.0, max(out_uv.x, out_uv.y));
+	suv = clamp(suv, vec2(0.0), vec2(1.0));
 	// only the far background is bent: a source pixel nearer than the far edge of the disc (a ship, the disc itself) is
 	// not used, so nothing in front of the hole moves and the disc is never folded into fragments (r6: r4's g01 showed
 	// torn copies of the disc round the shadow); its lensed image is drawn below instead, as arcs over and under the shadow
@@ -266,9 +268,14 @@ void fragment() {
 	float t_hit = abs(rdn) > 1e-4 ? dot(H - CAMERA_POSITION_WORLD, Nd) / rdn : -1.0;
 	float rho = t_hit > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_hit - H) : 1e9;
 	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
-	bool near_src = src_z < hole_z + disc_reach && rho > disc_r_solid * 1.03;
+	// 3217 r2: the black core sphere the same way, from the ray's closest pass to the hole (a depth flip at its limb drew a
+	// sharp circular step and a curved fin in the sky at c170, Neon)
+	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
+	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
+	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
+	bool near_src = src_z < hole_z + disc_reach && rho > disc_r_solid * 1.03 && d_core > r_sh_w * 1.35;
 	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
-	float plain_w = (near_src || near_px) ? 1.0 : on_disc;
+	float plain_w = (near_src || near_px) ? 1.0 : max(max(on_disc, on_core), off_screen);
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)
 	float front = 1.0 - smoothstep(hole_z - r_sh_w * 1.6, hole_z - r_sh_w * 1.1, cur_z);
 	vec3 col = mix(textureLod(screen_tex, suv, 0.0).rgb, textureLod(screen_tex, SCREEN_UV, 0.0).rgb, plain_w);

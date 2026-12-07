@@ -3,6 +3,7 @@ extends SceneTree
 # lens borders and the disc seam can be checked before and after. Cloud: lavapipe Forward+ under xvfb.
 #   godot --rendering-driver vulkan --path godot --resolution 1280x720 --script <abs>/lens_shot.gd -- <abs out prefix> [t]
 const WORLD := preload("res://world/world.gd")
+const Stamp := preload("res://tools/picture_provenance.gd")
 
 # label, camera eye, look-at point (the hole sits at HOLE); a battle board's dead star is about 100-200 units off centre
 const HOLE := Vector3(110.0, -10.0, -150.0)
@@ -16,6 +17,8 @@ const VIEWS := [
 	["c170_hole_corner", Vector3(-60.0, 95.0, 60.0), Vector3(-20.0, 0.0, -60.0)],
 	["c170_hole_bottom", Vector3(110.0, 160.0, -20.0), Vector3(100.0, 80.0, -150.0)],
 	["seam_top_down", Vector3(110.0, 240.0, -60.0), Vector3(110.0, -10.0, -150.0)],
+	["c26_hole_just_off_right", Vector3(-10.0, 14.0, -60.0), Vector3(-45.0, 0.0, -150.0)],
+	["c170_hole_just_off_right", Vector3(-140.0, 95.0, 60.0), Vector3(-60.0, 0.0, -110.0)],
 ]
 
 func _init() -> void:
@@ -40,6 +43,14 @@ func _init() -> void:
 	box.mesh = bm
 	box.position = Vector3(-35.0, 0.0, -150.0)
 	root.add_child(box)
+	for p in [Vector3(30.0, 5.0, -200.0), Vector3(60.0, 20.0, -260.0), Vector3(-10.0, -5.0, -240.0)]:
+		var rk := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 5.0
+		sm.height = 10.0
+		rk.mesh = sm
+		rk.position = p
+		root.add_child(rk)
 	var sun := DirectionalLight3D.new()
 	sun.rotation = Vector3(-0.8, 0.6, 0.0)
 	root.add_child(sun)
@@ -58,6 +69,6 @@ func _init() -> void:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		var img := root.get_texture().get_image()
-		img.save_png("%s_%s.png" % [out, v[0]])
+		Stamp.save_png(img, "%s_%s.png" % [out, v[0]], "cloud direction check")
 		print("lens3217: saved ", v[0])
 	quit(0)

@@ -426,8 +426,11 @@ func _check_shaders_and_assets() -> void:
 		if float(m.get_string(1)) >= float(m.get_string(2)):
 			desc_found.append(m.get_string(0))
 	_check(desc_found.is_empty(), "the dead-star lens has no smoothstep with a falling edge pair %s" % str(desc_found))
-	_check(shared_lens.contains("smoothstep(-0.04, 0.0, max(out_uv.x, out_uv.y))"),
-		"the dead-star lens eases back to the plain view before a bent pixel leaves the screen (no clamped edge smear)")
+	_check(shared_lens.contains("float off_screen = smoothstep(-0.08, 0.0, max(out_uv.x, out_uv.y));")
+		and shared_lens.contains("max(max(on_disc, on_core), off_screen)") and not shared_lens.contains("suv = mix(suv, SCREEN_UV"),
+		"the dead-star lens fades the bent picture to the plain one before a bent pixel leaves the screen, never sliding the sample point")
+	_check(shared_lens.contains("float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);"),
+		"the dead-star lens finds its black core by the ray's closest pass, not a depth flip at the limb")
 	_check(shared_lens.contains("1.0 - smoothstep(disc_r_solid, disc_reach, rho)") and shared_lens.contains("float plain_w"),
 		"the dead-star lens finds the disc from its plane and blends pictures, not sample points (no dotted edge or streaks)")
 	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_apply_doppler(c,", "hs_blackbody_color(temp_u)", "hs_photon_ring_profile(b -"])
