@@ -449,7 +449,10 @@ relay proofs fetch only their own branch, and the janitor's last step (nightly, 
 drops local branches the relay tools no longer need and compacts the mirror under the relay writers' lock. A branch goes
 only when GitHub shows it at the same commit, its newest commit is 14 days old or more, and nothing on the PC names it
 (rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt` keeps any branch).
-It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
+It checks the solo claim, the pause and free space (floor plus every kept object) before any branch changes, anchors
+older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the immediate prune removes only
+what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` makes a stopped compaction run
+again next time (Artoo on PR 3193). It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
 Ryan's yes; every run logs `relay mirror trim <mode>: N local branches, M would go, kept: ...`.
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).

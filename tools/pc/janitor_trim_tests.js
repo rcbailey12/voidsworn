@@ -45,6 +45,13 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
     'pc-out-oldqueued': branch('pc-out-oldqueued'),
     'board-logs-old': branch('board-logs-old'),
   };
+  // Artoo on PR 3193: recovery history no branch selected for removal reaches stays through the immediate prune: a
+  // commit only a reflog reaches, and a commit nothing reaches at all.
+  git(['config', 'core.logAllRefUpdates', 'always']);
+  const reflogOnly = branch('pc-out-scratch-a', { local: false, origin: false });
+  git(['update-ref', 'refs/heads/pc-out-scratch', reflogOnly]);
+  kept['pc-out-scratch'] = branch('pc-out-scratch', { origin: false });
+  const dangling = branch('pc-out-dangling', { local: false, origin: false });
   put(path.join(root, 'relay_mirror_keep.txt'), '# Board keep\nrelay/pc-out-oldkept\n');
   fs.mkdirSync(path.join(root, 'trimjob'), { recursive: true });
   put(path.join(root, 'opus3192', 'out_20261201_000000_1', 'relay_branch.txt'), 'relay/pc-out-oldnamed out_20261201_000000_1\r\n');
@@ -53,19 +60,36 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
     "Log 'fixture: dry'", 'Invoke-RelayMirrorTrim $true',
     "Log 'fixture: off'", 'Invoke-RelayMirrorTrim $false',
     "[IO.File]::WriteAllText((Join-Path $root 'relay_mirror_trim_on.txt'), 'Board fixture')",
+    // Low space: admission fails before any branch changes.
+    "$env:PC_TEST_SPACE_FREE_MB = '1'",
+    "Log 'fixture: low'", 'Invoke-RelayMirrorTrim $false',
+    // Git stops at once: the branches are gone, the receipt stays, the next run with nothing to drop compacts.
+    "$env:PC_TEST_SPACE_FREE_MB = '100000'; $env:PC_TEST_RELAY_GC_SECONDS = '0'",
+    "Log 'fixture: stopped'", 'try { Invoke-RelayMirrorTrim $false } catch { Log "trim error: $($_.Exception.Message)" }',
+    "Log ('pending receipt: ' + (Test-Path (Join-Path $root 'relay_mirror_trim_pending.txt')))",
+    "Remove-Item Env:PC_TEST_RELAY_GC_SECONDS",
     "Log 'fixture: live'", 'Invoke-RelayMirrorTrim $false',
+    "Log ('pending receipt: ' + (Test-Path (Join-Path $root 'relay_mirror_trim_pending.txt')))",
   ].join('\n'));
   const log = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], undefined,
     { R455_TOOLS: tools, PC_TEST_SPACE_FREE_MB: '100000' });
-  const [, dry, off, live] = log.split(/^fixture: .*\r?\n/m);
+  const [, dry, off, low, stopped, live] = log.split(/^fixture: .*\r?\n/m);
   assert.match(dry, /^relay mirror trim preview \(dry run\): \d+ local branches, 1 would go, kept: .*not on GitHub at the same commit [2-9]/m, log);
   assert.match(dry, /^relay mirror trim would drop: pc-out-oldsaved /m, log);
   assert.equal((dry.match(/would drop: /g) || []).length, 1, log);
   assert.match(off, /preview \(switched off until relay_mirror_trim_on\.txt exists\)/, log);
   assert.doesNotMatch(off, /dropped/, log);
-  assert.match(live, /^relay mirror trim live: .*1 would go/m, log);
-  assert.match(live, /^relay mirror trim dropped 1 local branches/m, log);
+  assert.match(low, /^relay mirror trim deferred: .* GB free, need more than .*; no branch changed/m, log);
+  assert.doesNotMatch(low, /dropped|compaction done/, log);
+  assert.match(stopped, /^relay mirror trim live: .*1 would go/m, log);
+  assert.match(stopped, /^relay mirror trim kept [1-9][0-9]* groups of objects no branch reached .* under refs\/relay-recovery\//m, log);
+  assert.match(stopped, /^relay mirror trim dropped 1 local branches/m, log);
+  assert.match(stopped, /^trim error: git gc exit 124, compaction stays pending/m, log);
+  assert.match(stopped, /^pending receipt: True/m, log);
+  assert.match(live, /^relay mirror trim live: .*0 would go.*an earlier compaction is still pending/m, log);
+  assert.doesNotMatch(live, /objects no branch reached/, 'the dropped branch is not saved as recovery history');
   assert.match(live, /^relay mirror compaction done: /m, log);
+  assert.match(live, /^pending receipt: False/m, log);
   const local = run('git', ['--git-dir', relayMirror, 'for-each-ref', '--format=%(refname:lstrip=2) %(objectname)']);
   assert.doesNotMatch(local, /^pc-out-oldsaved /m, 'the saved old branch left the PC mirror');
   for (const [name, sha] of Object.entries(kept)) assert.match(local, new RegExp(`^${name} ${sha}$`, 'm'), `${name} kept\n${log}`);
@@ -74,6 +98,10 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
   assert(remote.startsWith(gone), 'GitHub (the fixture origin) still has the dropped branch');
   const probe = require('node:child_process').spawnSync('git', ['--git-dir', relayMirror, 'cat-file', '-e', gone]);
   assert.notEqual(probe.status, 0, 'compaction removed the dropped commit from the PC mirror');
+  for (const [what, sha] of [['reflog-only', reflogOnly], ['unreachable', dangling]]) {
+    const r = require('node:child_process').spawnSync('git', ['--git-dir', relayMirror, 'cat-file', '-e', sha]);
+    assert.equal(r.status, 0, `the ${what} recovery commit survived the immediate prune\n${log}`);
+  }
   for (const f of ['relay_mirror_trim_on.txt', 'relay_mirror_keep.txt']) fs.rmSync(path.join(root, f));
   fs.rmSync(path.join(root, 'queue_trim3192'), { recursive: true });
   console.log('PASS janitor_trim_tests: the relay mirror trim previews when off, drops only old branches GitHub holds at the same commit that nothing on the PC names, and compacts');
