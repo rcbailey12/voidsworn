@@ -49,7 +49,6 @@ call :one control %PIN_CONTROL% CONTROL
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
 set "PC_GPU_MODE="
 call :report
-call :keep_frames
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
 
@@ -95,28 +94,4 @@ rem ---- summary.md, side-by-side clips and stills. Exit 1 = INCOMPLETE.
 if not exist "%OJ_OUT%\turns_3066_report.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no report script: the head side never got that far" & exit /b 1)
 set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 1800 "%JW_NODE%" "%OJ_OUT%\turns_3066_report.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% "%JW_FFMPEG%" > "%OJ_OUT%\summary_console.txt" 2>&1
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: INCOMPLETE, see summary.md")
-exit /b 0
-
-rem ---- Artoo on PR 3073 (r4: 41 min to relay 438 MB of raw frames; then on ed06169a: keep them inside the attempt, tracked).
-rem Each side's clips\ folder is packed into <side>\clips.tar inside the same attempt. The relay already keeps any file over
-rem 10 MB on the PC and lists it in skipped_over_10MB.txt (relay_push.ps1), so the tar stays with the attempt the janitor
-rem proves and retains, while compare\ (mp4s and stills), the summary, identity records and status logs relay. The
-rem folder is removed only after the tar lists exactly as many files as it holds; any failure keeps the folder (it then
-rem relays as before) and says so in status.txt.
-:keep_frames
-for %%S in (head control) do if exist "%OJ_OUT%\%%S\clips" call :pack_side %%S
-exit /b 0
-
-:pack_side
-set "PK_D=%OJ_OUT%\%1"
-set "PK_TAR=%SystemRoot%\System32\tar.exe"
-if not exist "%PK_TAR%" (call "%JW%" note "%1 raw frames not packed: no Windows tar; they relay as before" & exit /b 0)
-set "JW_STEP=%1 pack raw frames" & set "JW_OPTIONAL=1" & call "%JW%" run 1800 "%PK_TAR%" -cf "%PK_D%\clips.tar" -C "%PK_D%" clips
-if errorlevel 1 (call "%JW%" note "%1 raw frames not packed; they relay as before" & exit /b 0)
-powershell -NoProfile -Command "$n = @(Get-ChildItem -LiteralPath (Join-Path $env:PK_D 'clips') -Recurse -File).Count; $t = @(& $env:PK_TAR -tf (Join-Path $env:PK_D 'clips.tar') | Where-Object { $_ -notmatch '/$' }).Count; if ($n -eq 0 -or $n -ne $t) { exit 1 }; Write-Output $n" > "%PK_D%\clips_tar_count.txt" 2>&1
-if errorlevel 1 (call "%JW%" note "%1 raw frames: clips.tar does not list every file; the folder stays and relays as before" & exit /b 0)
-rd /s /q "%PK_D%\clips"
-if exist "%PK_D%\clips" (call "%JW%" note "%1 raw frames packed in %1\clips.tar, but the folder could not be removed; it relays as before" & exit /b 0)
-set /p PK_N=<"%PK_D%\clips_tar_count.txt"
-call "%JW%" note "%1 raw frames: %PK_N% files packed in %1\clips.tar, kept on the PC with this attempt (the relay lists it as over 10 MB)"
 exit /b 0
