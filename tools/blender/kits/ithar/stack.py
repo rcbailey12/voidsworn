@@ -396,6 +396,11 @@ def mosaic(name='gw_mosaic'):
     lead = N.new('ShaderNodeMapRange'); lead.inputs['From Min'].default_value = L['lead'] * 0.5
     lead.inputs['From Max'].default_value = L['lead']
     Ln.new(edges.outputs['Distance'], lead.inputs['Value'])  # 0 on the leading, 1 inside a cell
+    # issue 2964 run 13: a blown gather's core (gw_blown 1) has no leading (molten marbled glass, not cells)
+    blown = N.new('ShaderNodeAttribute'); blown.attribute_name = 'gw_blown'
+    lead_open = N.new('ShaderNodeMath'); lead_open.operation = 'MAXIMUM'
+    Ln.new(lead.outputs['Result'], lead_open.inputs[0]); Ln.new(blown.outputs['Fac'], lead_open.inputs[1])
+    lead = type('L', (), {'outputs': {'Result': lead_open.outputs[0]}})()
     k = N.new('ShaderNodeMath'); k.operation = 'MULTIPLY'
     Ln.new(cr.outputs['Result'], k.inputs[0]); Ln.new(lead.outputs['Result'], k.inputs[1])
     k2 = N.new('ShaderNodeMath'); k2.operation = 'MULTIPLY'
@@ -775,11 +780,15 @@ def surface_layers(c, zone, tiles):
         lead = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(edges.outputs['Distance'], lead.inputs[0])
         lead_w = L['lead'] * (1.15 if contrast else 1.0)
         lead.inputs[1].default_value = lead_w * 0.5; lead.inputs[2].default_value = lead_w
-        inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], lead.outputs[0]), glow)
+        # Issue 2964 run 13 (Neon 3037: the Voronoi leading read as cracked gravel): a blown gather's core (gw_blown 1) is
+        # molten marbled glass in a cove, with no leading and no per-cell tilt; its colour currents come from gw_tint.
+        blown = _attr(nt, 'gw_blown').outputs['Fac']
+        open_glass = math_(nt, 'MAXIMUM', lead.outputs[0], blown)
+        inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], open_glass), glow)
         if variant:
             # No per-cell emission noise or sparkle. Bounded smooth light through the leaf.
             transmit = {'G1': .85, 'G2': .31, 'G3': .90, 'G4': .045, 'G5': .43}[variant]
-            energy = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', glow, lead.outputs[0]), transmit / EMISSIVE_STRENGTH)
+            energy = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', glow, open_glass), transmit / EMISSIVE_STRENGTH)
             if satin and variant == 'G3' and _os.path.basename(_os.environ.get('R209_SHIP', '')) == 'ithar_GP1.json':
                 # ORM already carries geometry AO. Keep stored light from filling the same contact shadow.
                 # Only the low-AO joins dim; the tint, saturation and open glass stay on G3s.
@@ -799,20 +808,21 @@ def surface_layers(c, zone, tiles):
             # Dark reflective glass, with most colour in the reflected rim, not its emission.
             # A view-vector mask would bake the UV camera into the texture.
             body = mixc(nt, (.012, .013, .016), body, .68)
-        col = mixc(nt, L['lead_rgb'], body, lead.outputs[0])      # dark leading between the cells
-        metal = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
+        col = mixc(nt, L['lead_rgb'], body, open_glass)      # dark leading between the cells
+        metal = math_(nt, 'SUBTRACT', 1.0, open_glass)
         # Surface relief (issue 1517 floors, Nov 21): raised leading between the stones, each stone tilted its own way, and
         # hammered glass in every stone, so the panels catch the light like real stained glass, never a flat print
         ham = node(nt, 'ShaderNodeTexNoise'); ham.inputs['Scale'].default_value = cells_per_length() * RELIEF['hammer_scale']
         ham.inputs['Detail'].default_value = 3.0; ham.inputs['Roughness'].default_value = 0.55
         nt.links.new(c.pos, ham.inputs['Vector'])
-        came = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
+        came = math_(nt, 'SUBTRACT', 1.0, open_glass)
         relief_k = 1.28 if contrast else 1.0
         tilt = RELIEF['tilt'] * (.50 if variant in ('G1', 'G2', 'G4') else 1.0)
-        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', sep.outputs[1], tilt * relief_k),
+        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', sep.outputs[1], tilt * relief_k),
+                                   math_(nt, 'SUBTRACT', 1.0, blown)),
                   math_(nt, 'MULTIPLY', came, RELIEF['came'] * (1.35 if contrast else 1.0)))
         hammer = RELIEF['hammer'] * (.48 if variant in ('G1', 'G2', 'G4') else 1.0)
-        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], lead.outputs[0]), hammer * relief_k))
+        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], open_glass), hammer * relief_k))
         # the leading is matte; each stone keeps its own sheen, some glossier, some frosted (roughness spread, issue 1517)
         glass_base = 0.075 if contrast else L['roughness']
         if variant:
@@ -822,7 +832,7 @@ def surface_layers(c, zone, tiles):
         rough = math_(nt, 'ADD', glass_base, math_(nt, 'ADD', math_(nt, 'MULTIPLY', came, lead_r),
                                                    math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), glass_spread)))
         if variant == 'G4':
-            metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', lead.outputs[0], .52))
+            metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', open_glass, .52))
         return col, h, rough, metal, emission
     # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass (issue 2409: glass is not metal, was 0.2)
     return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0

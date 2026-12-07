@@ -627,6 +627,50 @@ def ribbon_bridge(ob, light, sway, seat=False):
         light.data.update()
 
 
+def blown_crown(K, fid, pivot, scale):
+    """Issue 2964 run 13: O1's crown is the top of the blown gather, cut level at its waist round the yaw axis (a surface
+    of revolution there), so it turns about the pivot with the rim sliding on itself: no gap or twist at any aim. The rim
+    ring is the fixed row of the flexing-root rig and the rest turns whole (a blend through the waist would pinch it)."""
+    ob = K.coll.objects[f'{K.code}_{fid}_crown']
+    cx, cy, zw, _ = ob['gw_waist']
+    zw *= scale
+    world = ob.matrix_world.copy()
+    ob.parent = pivot
+    ob.matrix_world = world
+    w = [0. if abs((world @ v.co).z - zw) < 1e-5 else 1. for v in ob.data.vertices]
+    ob.data.attributes.new('gw_flex', 'FLOAT', 'POINT').data.foreach_set('value', w)
+    ob['machine'], ob['part_kind'], ob['grp'], ob['role'] = 1, 'gun', fid, 'mount'
+    pivot['gw_flex_mount'] = 'R1B'
+    top = max((world @ v.co for v in ob.data.vertices), key=lambda v: v.z)
+    pivot['gw_skin_contact'] = list(top)
+
+
+def blown_mouth(K, fid, scale):
+    """Issue 2964 run 13: the bow canes draw into the lance and its rolled mouth in the gather itself; only the Iris (seven
+    pearl leaves that part to fire) and its moulded well sit in the mouth, on the gather's own bevel."""
+    mx, my, mz, rake, _, seat = K.gw_mouths[fid]
+    p = Vector((mx, my, mz)) * scale
+    r = seat * scale
+    host = f'{K.code}_{"port" if my > 0 else "stbd"}_pane_hull'
+
+    def pos(rad, angle, depth):
+        z = rad * math.sin(angle)
+        return p + r * Vector((depth - rake * z, rad * math.cos(angle), z))
+    verts, opened, faces, rows, cols = iris_leaves(pos)
+    blades = mesh(K, fid, 'iris_blades', verts, faces)
+    strands(blades, rows, cols)
+    blades['gw_iris'] = fid
+    delta = [b - a for a, b in zip(verts, opened)]
+    blades.data.attributes.new('gw_iris_open', 'FLOAT_VECTOR', 'POINT').data.foreach_set(
+        'vector', [c for v in delta for c in v])
+    blades['gw_iris_exit'] = list(p)
+    blades['contact_hosts'] = host
+    angles = [TAU * j / 72 for j in range(72)]
+    verts = [pos(rad, a, d) for rad, d in ((.98, -.40), (.86, -.83), (.44, -1.14), (.01, -1.21)) for a in angles]
+    well = mesh(K, fid, 'iris_well', verts, grid(4, len(angles), True), 'gw_silver')
+    well['contact_hosts'] = host
+
+
 def fit(K, scene):
     if K.code not in FITS:
         return
@@ -650,6 +694,13 @@ def fit(K, scene):
     for ob in list(K.coll.objects):
         if ob.type == 'MESH' and (ob.get('grp') in sockets or ob.name in brackets):
             bpy.data.objects.remove(ob, do_unlink=True)
+    if getattr(K, 'gw_blown', False):
+        bpy.context.view_layer.update()
+        for fid in tracking_fits:
+            blown_crown(K, fid, K.coll.objects[f'{fid}_turret'], scale)
+        for fid in iris_fits:
+            blown_mouth(K, fid, scale)
+        return
     if K.code == 'ithar_GP1':
         # Run 9 (Neon r8 look, one-model rule): no pylons between the pods.
         for end, sway in (('aft', -1.), ('fwd', 1.)):

@@ -815,13 +815,14 @@ def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
     # R431 (Ryan Nov 23 on the Prism: "i also don't know what the random purple thing" is): the I8_37 optic again, a small
     # cut stone on the flush pearl seat, a glint among the ribbons; the Nov 21 tall dome, halo and silver ring are gone.
     prism = K.code == 'ithar_GP1'
-    if prism:
+    if prism and not getattr(K, 'gw_blown', False):     # issue 2964 run 13: the blown bridges are already the finished glass
         from room_skin_check import BridgeSkin
         for end in ('aft', 'fwd'):
             name = f'{K.code}_bridge_{end}'
             bridge = K.coll.objects[name]
             _prism_crossbar(bridge)
             K.gw_bridges[name] = BridgeSkin(bridge, K.gw_bridges[name].centre)
+    if prism:
         mount = _prism_optic_collar(s)
     else:
         mount = ellipsoid((0, 0, -0.28 * s), (0.42 * s, 0.42 * s, 0.20 * s), 48, 16)
