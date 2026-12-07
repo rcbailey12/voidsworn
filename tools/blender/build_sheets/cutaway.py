@@ -174,5 +174,8 @@ dr.text((12, y), 'plan section at mid height', fill=(165, 170, 178), font=g); y 
 sheet.paste(pla, (0, min(y, H - pla.height - 26)))
 dr.text((W // 2 + 12, top), 'close cutaway, midships, three-quarter from port', fill=(165, 170, 178), font=g)
 sheet.paste(clo, (W // 2, top + 20))
-R.save(sheet, os.path.join(OUT, code + '_cutaway.jpg'), quality=92)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from full_crops import save_with_crops  # issue 3095 (R556): full-size close crops beside the sheet
+save_with_crops(R, sheet, os.path.join(OUT, code + '_cutaway.jpg'),
+                [('section', ims[0]), ('plan', ims[1]), ('close', ims[2])], quality=92)
 print('[cutaway] wrote', os.path.join(OUT, code + '_cutaway.jpg'))

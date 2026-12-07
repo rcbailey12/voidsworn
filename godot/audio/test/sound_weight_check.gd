@@ -151,8 +151,8 @@ func _run() -> void:
 	_ok(heard.has("bass_drop"), "the sub-bass lands with the core flash")
 	var duck := _bus_db("battle_sfx")
 	var death_db := _bus_db("death")
-	_ok(duck <= -6.0, "the rest of the mix ducks under the core flash (%.1f dB)" % duck)
-	_ok(is_zero_approx(death_db), "the death itself is not ducked under the core flash (%.1f dB)" % death_db)
+	_ok(duck - Sfx.EFFECTS_LIFT_DB <= -6.0, "the rest of the mix ducks under the core flash (%.1f dB)" % (duck - Sfx.EFFECTS_LIFT_DB))
+	_ok(is_equal_approx(death_db, Sfx.EFFECTS_LIFT_DB), "the death itself is not ducked under the core flash (%.1f dB)" % (death_db - Sfx.EFFECTS_LIFT_DB))
 	fx.now = float(tl.cut) + 0.4
 	d._process(0.0)
 	await create_timer(0.03).timeout

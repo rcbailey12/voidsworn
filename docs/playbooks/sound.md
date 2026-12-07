@@ -28,6 +28,12 @@ What that means for every sound:
   docs/playbooks/deaths_and_hits.md beat for beat (the tell, the break, the wreck).
 - **Variation.** Four takes is the starting count for anything heard often, never the same one twice in a row (RULEBOOK 8.4).
 - **A quiet bed.** Ambience and music sit low under the fight; menus click softly; nothing competes with a torpedo.
+- **Effects over the music, measured (issue 3118).** At default settings the battle effects sit about 3 to 6 LU over the
+  music (integrated, effects only against music only, a 60 s bot battle). One constant holds that balance:
+  `EFFECTS_LIFT_DB` in godot/audio/sfx.gd, on the Effects channel after the battle compressor; the weight ladder
+  (weapon_mix.gd, trimmed by audio/test/weapon_loudness.js) only places cues against each other. Measure with
+  tools/pc/mix_capture.bat (tools/audio/mix_loudness.js) before moving the lift or the music levels. The master Volume
+  slider scales the music too (music_player.gd `set_master`).
 - **Faction voices.** Each faction's guns and engines share a family of sound (iron and fire for the Crusade, clean
   electrical hum for the Hegemony, rattling junk for the Hullbreakers, glass and tone for the Glasswrights, a low held note
   for Eclipse, wet and breathing for the Chorus).
@@ -74,5 +80,5 @@ What that means for every sound:
 
 ## 3. Seat
 
-Muse researches and sources. Codex or DeepSeek wires sounds into the game and builds the listening page. The Board writes the
+Muse researches and sources. An Opus worker (or DeepSeek for small exact fixes, until its API credit runs out, R557) wires sounds into the game and builds the listening page. The Board writes the
 ladder and judges with Ryan's picks. Ryan's ear decides.

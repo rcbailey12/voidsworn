@@ -241,3 +241,36 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   map 3 t1. Lessons from mastering them: every take had a drums stem, but takes open with up to 1.9 s of silence and
   end on a final chord one to three bars before the requested length, then fade. Loop from the first note to the final
   downbeat, not on the requested bar grid from zero. Listening page: https://claude.ai/artifact/GRfmHrGXjGq4qZ2XCCkBpz.
+
+## Victory, boss victory and defeat stings (issue 3115)
+
+- `elevenlabs_stings_3115.json`: four takes each of victory (10 s raw), boss victory (12 s raw) and defeat (8 s raw), about
+  1,800 credits, orchestral in D like the 2485 boss and map music. `stings_3115.bat --live <folder>` runs it on the PC
+  (R457); relay the mp3s to voidsworn-relay `pc-out-stings3115`.
+- `../tools/sound/sting_master.py <relay folder> <out>`: cuts the lead silence, keeps the final chord's natural ring to
+  45 dB down (no fade cut), levels to -16 LUFS and true peak under -1 dBFS, writes game Oggs, page MP3s and `report.json`
+  with flags against the issue's target lengths. `--end <take>=<s>` cuts a take that runs on past its final chord.
+- `../tools/sound/sting_page.py <out> <page>`: the listening page (today's fanfares dashed, new takes, pick chips; up to two
+  victory picks because the game plays one victory slot at random). Wire only Ryan's picks into `godot/music/tracks/`,
+  `music.json` `stings` and `CREDITS.md` (ElevenLabs paid plan terms, as in the 2485 rows).
+- Run 1 mastered (relay `pc-out-stings3115` 84cfab1a): `stings_3115_r1_report.json`; game Oggs and page in project files
+  `board/stings_3115/`; listening page https://claude.ai/artifact/UrNJME9gZxHKtgThZEoFi3. Every take runs 1 to 2 s past its
+  target length because the music plays loud to the final chord (about 9 s victory, 10 s boss, 5 s defeat); none were cut.
+  Defeat takes 2 to 4 sit at -18 to -20 LUFS: they are peak bound (sharp first hit), so they stay under -16.
+- Run 1 remaster (Neon ear review, `contrib/neon/reviews/ear_3115_stings_1206.md` on neon/issue-3115-ear): `sting_master.py`
+  now cuts rumble under 32 Hz on every take and, when one short peak holds the level down, lets a gentle limiter (ceiling
+  -1.2 dBFS, at most 6 dB) take it. Victory and boss takes never reach the limiter and keep their level within 0.1 LU;
+  defeat t2 goes from -18.7 to -16.1 LUFS (its horn body after 1 s from -24.4 to -20.6). Cloud result:
+  `stings_3115_r2_report.json`, page mp3s in project files `board/stings_3115/r2/`. The PC remaster is
+  `stings_3115_remaster.bat <raw folder>` (no credits; writes only under voidsworn_test, default `stings_3115_r2`).
+- Length is still Ryan's call: victory takes run 9.8 to 10.5 s (target 4 to 8), boss 10.6 to 11.2 s (target 10), defeat
+  6.95 to 8.05 s (target 6), because each plays loud to its final chord. Natural ends are kept, never cut mid chord.
+
+## Sound J1: old sounds out (issue 3147, staged Dec 6 2026)
+
+- `elevenlabs_wavei.json` is now J1: Wave I's rows with Neon's 2652 preflight (no stone wording on Eclipse rows, the
+  no-static and soft-top line on every prompt) plus `acid_sizzle`, `shield_sputter` and `hit_heavy.deathless`. The two
+  sting rows moved to issue 3115; `engine_pack` was dropped because every faction and craft engine already plays a keeper.
+  23 rows, 4 takes each, 92 takes, 120.8 s. Dry run estimate 4,832 credits; real cost about 1,350 at the measured 11 a second.
+- `sound_j1.bat` runs the dry run by default; `sound_j1.bat --live <folder>` is the paid run, started by the Board only on
+  Ryan's own words in the Board thread. `wiring_wavei.json` holds the J1 wiring, which waits for 3118 and 3125 to merge.

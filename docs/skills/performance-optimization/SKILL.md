@@ -52,8 +52,8 @@ editor and debug builds lie (editor overhead, no compiler optimization).
    (pooling, batching, allocation removal).
 5. **Re-measure on the same scene/hardware.** Confirm the number moved. Keep or revert based on
    data, not intuition.
-6. **Set budgets so it stays fixed.** Per-frame ms budgets per subsystem, plus asset budgets
-   (texture sizes, triangle counts, draw-call ceilings); add a perf check to verification.
+6. **Measure so it stays fixed.** Per-frame ms budgets per subsystem; texture sizes, triangle counts
+   and draw calls are reported, never capped (R553, R555); add a perf check to verification.
 7. **Report measured numbers.** State before/after frame time, the bottleneck found, and the fix
    — never "should be faster". If you could only measure in-editor, say so.
 

@@ -247,11 +247,20 @@ dup=$(uniq -d "$T/listed.txt")
 miss=$(comm -13 "$T/listed.txt" "$T/found.txt")
 gone=$(comm -23 "$T/listed.txt" "$T/found.txt")
 bad=$(grep -v '^#' "$LIST" | grep -v '^$' | awk -F'|' 'NF != 5 || ($1 != "headless" && $1 != "gpu" && $1 != "retired") {print}')
-if [ -n "$dup$miss$gone$bad" ]; then
+# The times file (issue 3138): written by contrib/opus/tools/check_times.js, one "name N" line per check. Two branches that
+# both change a check's time union-merge into two lines for one name, and the plan would quietly take the last one.
+tdup=; tbad=
+if [ -f "$TIMES" ]; then
+  tdup=$(grep -v '^#' "$TIMES" | grep -v '^$' | awk '{print $1}' | sort | uniq -d)
+  tbad=$(grep -v '^#' "$TIMES" | grep -v '^$' | awk 'NF != 2 || $2 !~ /^[0-9]+$/ {print}')
+fi
+if [ -n "$dup$miss$gone$bad$tdup$tbad" ]; then
   [ -n "$miss" ] && echo "  list: FAIL, test scripts not in godot_checks.txt:" && echo "$miss" | sed 's/^/    /'
   [ -n "$gone" ] && echo "  list: FAIL, listed but missing:" && echo "$gone" | sed 's/^/    /'
   [ -n "$dup" ] && echo "  list: FAIL, listed twice:" && echo "$dup" | sed 's/^/    /'
   [ -n "$bad" ] && echo "  list: FAIL, lines that are not class|script|setup|args|reason:" && echo "$bad" | sed 's/^/    /'
+  [ -n "$tdup" ] && echo "  list: FAIL, godot_check_times.txt names a check twice (keep one line; refresh with contrib/opus/tools/check_times.js):" && echo "$tdup" | sed 's/^/    /'
+  [ -n "$tbad" ] && echo "  list: FAIL, godot_check_times.txt lines that are not \"name N\":" && echo "$tbad" | sed 's/^/    /'
   F=$((F+1))
 else
   echo "  list: PASS ($(wc -l < "$T/found.txt") test scripts: $(grep -c '^headless|' "$LIST") headless, $(grep -c '^gpu|' "$LIST") gpu, $(grep -c '^retired|' "$LIST") retired)"

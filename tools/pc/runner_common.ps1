@@ -1102,19 +1102,42 @@ function Get-QueueGpuMode($job) {
     return $Matches[1].ToLowerInvariant()
   }
 }
+function Get-QueueSoloHold($root) {
+  # Issue 3182: a solo GPU step that is waiting or running holds new dispatch, so jobs started now cannot keep it
+  # waiting (RULEBOOK 3.4). Use the helper the watcher dispatches with; with no GPU helper installed there is no claim.
+  $helper = @($env:GPU_JS, (Join-Path $PSScriptRoot 'gpu_queue.js'), (Join-Path (Split-Path -Parent $root) 'build\tools\pc\gpu_queue.js')) |
+    Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path -Parent $_) 'gpu_slots.js' } |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+  if (-not $helper) { return }
+  $node = if ($env:GPU_NODE) { $env:GPU_NODE }
+    else { (Get-Command -Name 'node.exe','node' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+  if (-not $node) { return 'solo GPU claim unreadable (no node)' }
+  $ea = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $claim = (& $node $helper solo-busy (Split-Path -Parent $root) 2>&1 | ForEach-Object { [string]$_ }) -join ' '
+    $code = $LASTEXITCODE
+  } catch { $claim = $_.Exception.Message; $code = -1 }
+  finally { $ErrorActionPreference = $ea }
+  if ($code -ne 0 -or $claim -notin @('busy', 'clear')) { return "solo GPU claim unreadable ($claim)" }
+  if ($claim -eq 'busy') { return 'a solo GPU step is waiting or running' }
+}
 function Get-QueueDispatchHold($root, $job) {
   $running = @(Get-RunningQueueJobs $root)
-  if (-not $running.Count) { return }
-  $cap = [int](Get-PcGpuFacts).maxJobs
-  if ($cap -lt 1) { throw 'facts.json has an invalid GPU job ceiling' }
+  if (-not $running.Count) { return (Get-QueueSoloHold $root) }
+  # Issue 3095 (R556): no separate job-count ceiling; a queue job needs its own warm checkout, so the warm slots bound it
+  # (each seeded only when disk allows), and gpu_slots.js admits by declared RAM, VRAM and disk.
+  $cap = @((Get-PcGpuFacts).warmSlots).Count
+  if ($cap -lt 1) { throw 'facts.json lists no GPU warm slots' }
   $mode = Get-QueueGpuMode $job
   if ($mode -eq 'solo') { return 'waiting to run solo' }
   if ($mode -notin @('shared','staged')) { return 'waiting to run serially' }
-  if ($running.Count -ge $cap) { return 'queue job ceiling' }
+  if ($running.Count -ge $cap) { return 'every warm slot taken' }
   foreach ($active in $running) {
     if ((Get-QueueGpuMode $active) -notin @('shared','staged') -and
         (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }
   }
+  Get-QueueSoloHold $root
 }
 function Test-QueueWorker($state) {
   if ($state.status -ne 'running' -or -not $state.worker) { return $false }
@@ -1215,7 +1238,7 @@ function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
       'repo-mirror-e.git','repo-mirror-f.git','repo-mirror-g.git','repo-mirror-h.git',
-      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git')) {
+      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git','relay2-mirror.git')) {
     $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     if (-not $dir) { continue }
     try {
@@ -3245,7 +3268,7 @@ function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
 function Runner-HashFiles {
   @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
     'run_timeout.ps1','tmo.bat','gpu_slots.js','facts.json','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
-    'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
+    'janitor_neon.ps1','janitor_relay.ps1','janitor_export.ps1','janitor_relay_trim.ps1','janitor_relay2_retention.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
 function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
   $g = $s.github

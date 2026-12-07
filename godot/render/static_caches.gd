@@ -15,6 +15,7 @@ const SCRIPTS := [
 	"res://render/sky_read.gd",
 	"res://scenes/battle/fx_stub.gd",
 	"res://fx/fx.gd",
+	"res://fx/fx_death.gd",   # issue 3038: the session's kept load-cover cuts (their pieces hold the seam tell mesh)
 	"res://fx/fx_hull.gd",
 	"res://fx/terrain_scorch.gd",
 	"res://fx/fx_destruct_proxy.gd",   # issue 3080: the session's destruct stand-ins
