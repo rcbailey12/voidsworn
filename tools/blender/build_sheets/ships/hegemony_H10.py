@@ -525,7 +525,8 @@ def build(K):
     # ---------------- FS-hegemony (issue 2916 run 3): window groups and blue-steel seam inlay ----------------
     # Ryan, Dec 5 2026 01:52 UTC: build "blue-white window rows, thin blue-steel seam inlay, no badge" as real hull detail. The
     # kit (tools/blender/kits/hegemony/identity.py) draws them; this sheet says where: one window cluster centred in each module
-    # of the flank band's upper tier and the rails' lower tier, on the lines the crew windows W1 to W6 already set, and the inlay
+    # of the flank band's upper tier (at most one a 0.6 panel module) and of the rails' lower tier (at most one a band-delimited rail
+    # module, nearest its centre), on the lines the crew windows W1 to W6 already set, and the inlay
     # in the seams the hull already has (the flank band's two edges, the deck-edge chamfer, the rails' top chamfer).
     import importlib.util as _ilu, os as _os
     _sp = _ilu.spec_from_file_location('hegemony_identity', _os.path.join(_os.path.dirname(_os.path.abspath(HP.__file__)), 'identity.py'))
@@ -552,10 +553,13 @@ def build(K):
         anchors = [(x, 1.2) for x, s_ in ((-3.0, -1), (-5.6, 1), (-8.2, -1)) if s_ == side]
         FS.window_groups(K, 'FW%s' % sn, FS.group_stations(0.2, XB - 0.1, BANDS_W, wedge_stops, per_group=1),
                          flank_at(side, lambda h: h[5][1] - 0.13, out=0.035, steep=0.04), inv='fs_windows',
-                         note='FS-hegemony: crew windows along the flank band\'s upper tier, one cluster a module (issue 2916 run 3)')
-        FS.window_groups(K, 'FR%s' % sn, FS.group_stations(RX1 + 0.2, RX0, BANDS_R, rail_stops + anchors, per_group=1),
+                         note='FS-hegemony: crew windows along the flank band\'s upper tier, at most one cluster a 0.6 panel module (issue 2916 run 3)')
+        rail_modules = []
+        FS.window_groups(K, 'FR%s' % sn, FS.group_stations(RX1 + 0.2, RX0, BANDS_R, rail_stops + anchors, per_group=1, per_band=True,
+                                                           report=rail_modules),
                          lambda x, side=side: (Vector((x, side * (RY + RHW + 0.004), -0.55)), Vector((0, side, 0))), inv='fs_windows',
-                         note='FS-hegemony: crew windows along the rail\'s lower tier, one cluster a module (issue 2916 run 3)')
+                         note='FS-hegemony: crew windows along the rail\'s lower tier, at most one cluster a rail module (issue 2916 run 3)')
+        print('[2916] FS-hegemony rail %s modules (lo, hi, window x or None when blocked):' % sn, rail_modules, flush=True)
         # the inlay: the flank band's top and bottom edges on the wedge
         FS.seam_inlay(K, 'H10_fs_inlay_kt%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[5][1] - 0.03, out=0.001, steep=None))
         FS.seam_inlay(K, 'H10_fs_inlay_kb%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[6][1] + 0.03, out=0.001, steep=None))

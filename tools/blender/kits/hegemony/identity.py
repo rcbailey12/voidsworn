@@ -5,8 +5,8 @@
 # flush panels and engraved seams), never a motif, never paint (one-model rule, Dec 4 20:12 UTC).
 # What this kit file gives a Meridian sheet:
 #   window_groups(K, ...)  short orderly groups of the kit's own lit window clusters (parts.slit: a machined frame, thin
-#                          mullions, a visor lip, blue-white panes), one group centred in a hull module, the same group repeated
-#                          module after module. Never one long porthole line down the side (RULEBOOK 4.1): each group is a
+#                          mullions, a visor lip, blue-white panes): at most one group in each panel module of the grid, or with
+#                          per_band at most one in each band-delimited hull module, the same group repeated along the hull. Never one long porthole line down the side (RULEBOOK 4.1): each group is a
 #                          crew block's windows, a module wide at most, broken at every module band and every fitting.
 #   seam_inlay(K, ...)     a thin polished blue-steel inlay strip (zone hinlay, stack.py) laid in a seam the hull already has
 #                          (the flank band's edges, the deck-edge chamfer), broken where the module bands cross it.
@@ -29,19 +29,34 @@ def _clear(x, bands, stops, half):
     return not any(abs(x - s) < r + half for s, r in stops)
 
 
-def group_stations(x0, x1, bands, stops, per_group=2, every=1, pitch=0.6, phase=0.0):
-    """the x stations of each cluster: one group per module (pitch along x from x0 aft to x1), every `every` module, each
-    group `per_group` clusters wide, the whole group kept clear of bands and stops; returns [[x, ...], ...] one list per group"""
+def group_stations(x0, x1, bands, stops, per_group=1, pitch=0.6, phase=0.0, per_band=False, report=None):
+    """the x stations of each cluster, [[x, ...], ...] one list per group. Candidates step a `pitch` grid from x1 - pitch / 2
+    aft to x0 (H10's panel module grid), each group `per_group` clusters wide and kept clear of bands and stops, so a grid cell
+    holds at most one group. per_band: at most one group in each band-delimited hull module (between two module bands, or a band
+    and x0 / x1), the clear candidate nearest that module's centre (Artoo on PR 3235: the grid alone put two groups in one rail
+    module). report, a list: gets (module x lo, module x hi, chosen x or None) for each module, so a blocked one is on record."""
     span = per_group * WINDOW['w'] + (per_group - 1) * GROUP_GAP + 2 * WINDOW['fr']
-    out = []
-    k = 0
+    cands = []
     x = x1 - pitch / 2 - phase
     while x > x0 + pitch / 2 - 1e-6:
-        if k % every == 0 and _clear(x, bands, stops, span / 2):
-            first = x + (per_group - 1) * (WINDOW['w'] + GROUP_GAP) / 2
-            out.append([first - i * (WINDOW['w'] + GROUP_GAP) for i in range(per_group)])
+        if _clear(x, bands, stops, span / 2):
+            cands.append(x)
         x -= pitch
-        k += 1
+    if per_band:
+        edges = sorted({x0, x1} | {b for b in bands if x0 < b < x1})
+        picked = []
+        for lo, hi in zip(edges, edges[1:]):
+            inside = [c for c in cands if lo < c < hi]
+            best = min(inside, key=lambda c: abs(c - (lo + hi) / 2)) if inside else None
+            if report is not None:
+                report.append((round(lo, 3), round(hi, 3), None if best is None else round(best, 3)))
+            if best is not None:
+                picked.append(best)
+        cands = sorted(picked, reverse=True)
+    out = []
+    for x in cands:
+        first = x + (per_group - 1) * (WINDOW['w'] + GROUP_GAP) / 2
+        out.append([first - i * (WINDOW['w'] + GROUP_GAP) for i in range(per_group)])
     return out
 
 
