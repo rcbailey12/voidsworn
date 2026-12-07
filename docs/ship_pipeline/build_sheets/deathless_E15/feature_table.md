@@ -67,8 +67,10 @@ No gun rests facing aft: every gun row above points forward or out to the side (
 | P bow sole | 0.0 to 33.3 | 0.22 to 2.34 | -0.86 to -0.03 | machined armour |  |
 | S bow shade | 0.0 to 33.3 | -2.34 to -0.22 | 0.03 to 0.86 | machined armour |  |
 | S bow sole | 0.0 to 33.3 | -2.34 to -0.22 | -0.86 to -0.03 | machined armour |  |
-| Guard hoop | 27.9 to 73.2 | -2.50 to 2.50 | -1.58 to 2.34 | machined shade metal |  |
-| Drive collar | 82.8 to 91.7 | -2.16 to 2.16 | -1.25 to 1.25 | machined shade metal |  |
+| Guard hoop | 27.9 to 73.2 | -2.50 to 2.50 | -1.58 to 2.34 | stepped satin and dusk violet plates | run 17: eight canted breaks, mirrored, a middle port channel |
+| Drive collar | 82.8 to 91.7 | -2.16 to 2.16 | -1.25 to 1.25 | stepped satin and dusk violet plates | run 17: six real breaks, every second plate a step down |
+| Archive pod | 55.7 to 72.4 | upper half of the spine | to 0.12 over it | satin violet, dusk violet cap | run 17: recessed slit groove each flank, two transverse breaks |
+| Spine collars | 44.1 to 45.4, 77.5 to 78.7 | round the spine | 0.10 proud | dusk violet | run 17: bevelled frame collars clear of B-1, B-2 and the pod |
 
 ## Hard points and fit
 
@@ -117,6 +119,28 @@ only the cut floor darkened; a machined border groove runs inset along every pla
 shallower. E15 bakes its own clearcoat (none) into its material extras, so the game's faction coat no longer draws a grey
 crown cap and white bevel dashes over the baked roughness. The 24-sided nacelle plates are real slabs standing proud of
 the drum, not skins 0.0004 over it. Settings: `eclipse_finish` in tools/recipe/ships/deathless_E15.json.
+
+Run 17 (issue 1423, from Neon's review #3162, contrib/neon/reviews/gatehouse_exterior_material_1207.md on neon/issue-3162; Ryan
+Dec 7: it looks unfinished next to the concept). The value ladder is carried by real plates, each change of tier at a real cut:
+- Spine: a lighter dusk violet deck between the deck-edge courses, satin violet flanks, a near-black heat-shield belly below the
+  waterline courses (now real recessed courses). Two bevelled dusk violet frame collars (s 9.4 and 16.4).
+- Mandibles: three transverse armour breaks (s 1.6, 3.8, 5.6) and a stepped cheek ledge each side of the crown cap; the crown cap
+  alternates dusk violet and satin violet plate by plate, the inner jaw is the heat shield; two service covers over the capacitor
+  banks. Every cover now sits in a 0.036 groove and a 0.016 step (the old 0.009 dents vanished at cam 26).
+- Guard hoop: eight canted armour breaks lean across the band (a twentieth of a turn edge to edge), mirrored port to starboard;
+  every second plate is a 0.012 step down; a recessed middle channel holds a row of four violet ports on each flank (#2916
+  FS-deathless port rows). Drive collar: six real breaks, stepped plates.
+- Archive pod (the concept's aft focal point): a chamfered armoured fairing over the upper spine from s 11.7 to 15.2 with a
+  dusk violet cap and a recessed groove down each flank holding a thin violet-white slit (corona gain 0.85).
+- An armoured violet blister under the port hoop gun, tilted to the band; the starboard gun keeps its flared saddle, since any
+  blister there blocks its barrel's sweep down the hoop's slope. A stepped violet blister under the spire.
+- Finish: no engraved hairlines (no corduroy). The chalk outline on every crease came from the metal frames' own edge wear in
+  the frame coat (gunv 1.42, steel 1.40); it drops to 0.35, the plates' to 0.28, bare edges satin (0.28). The colour's fine
+  detail is a satin brushing in short fine dashes along each part (a quarter as strong on the dusk violet plates, where it read
+  as woodgrain), a sub-texel peen with almost no relief and a dark machined border groove along every crease. Zones: shade
+  rough 0.38 metal 0.18, shade2 0.30 and 0.32, violet 0.28 and 0.42, gunv 0.31 and 0.84, no clearcoat; the bells take the
+  near-black shade. Lights are the kit's own corona strips (the hoop rims, engine exits, lens lips, the port rows and the
+  Archive slits); the Eclipse stack declares no painted running lamps (stack.py RUNNING_LIGHTS).
 
 ## Counts and review (R553: reported, never a budget)
 

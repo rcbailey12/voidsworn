@@ -222,6 +222,9 @@ _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lil
 # A sheet ship's own zone overrides (recipe json "eclipse_finish": {"zones": {...}}); none for every other ship.
 for _k, _o in SHIP_FINISH.get('zones', {}).items():
     ZONES[_k] = {**ZONES[_k], **_o}
+    # issue 1423 run 17: a zone override may name another concept colour (E15's bells take the near-black shade, not gunv)
+    if 'base' in _o:
+        _BASE[_k] = _o['base']
 for _k, _z in ZONES.items():
     _z['lo'], _z['hi'] = pair(_BASE[_k])
 FALLBACK = 'shade'

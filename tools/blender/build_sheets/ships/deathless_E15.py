@@ -14,7 +14,7 @@ BEAUTY = 'docs/shots/issue-1423-codex/E15-E_full.png'
 CONCEPT_SHEET = BEAUTY
 CONCEPT_VIEWS = dict(top=dict(box=(235, 87, 1300, 445), flip=True),
                      side=dict(box=(235, 455, 1300, 654), flip=True))
-SHEET = dict(version=7, round='Gatehouse pilot r15', date='2026-12-06', blend='recipe stage 4')
+SHEET = dict(version=7, round='Gatehouse pilot r17', date='2026-12-07', blend='recipe stage 4')
 
 TAU = 2 * math.pi
 CANT = math.radians(24)
@@ -151,6 +151,9 @@ def ring_frame(rings, along, mirror=None):
 SHOULDER = False
 ETCH = .020        # a thin etched seam: shallow, two texels wide on the 1024 atlas
 BAND = .045        # a recessed machined band: the darker course between plates
+# Run 17 (Neon #3162: the 0.009 covers vanished at cam 26): a service cover sits in a real groove and a step below its band
+COVER_GROOVE = .036
+COVER_FACE = .016
 
 
 def guard(theta, across, inset=0):
@@ -172,12 +175,16 @@ def drive(theta, across, inset=0):
     return x(18.35 + .50*z + .325*across), y, z
 
 
-def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120, bevel=0.0, across_scale=1.32):
+def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120, bevel=0.0, across_scale=1.32, shear=0.0,
+         step=0.0):
     """A closed machined band (guard hoop, drive collar): long plates around the loop, crossed by a few named
     seams, with etched lines and recessed edge courses running along it. Its back face is the plain liner.
     bevel (run 13): a rounded chamfer of that size on the band's four long corners (both side walls, face and liner),
     four stations a quarter turn apart, so the key light rolls round the edge instead of filling a flat side wall
-    (the white tab behind TS on the hoop). across_scale converts a ship-scale size to the band's across."""
+    (the white tab behind TS on the hoop). across_scale converts a ship-scale size to the band's across.
+    shear (run 17, Neon #3162: the concept's hoop has canted armour breaks across the band, not seams square to it): the cross
+    seams lean by this share of a turn from one edge of the band to the other, so each plate break runs diagonally across it.
+    step (run 17): every second plate sits this far below its neighbours, a real armour step at each break."""
     wrap = courses(cross_seams, wrap_base, closed=True)
     rails = courses(along_seams, 10)
     # the band's cross-section: (across 0..1, inset, on a course floor, cut depth); face first, then the liner back
@@ -197,8 +204,8 @@ def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120, b
     nf, npf = len(face), len(profile)
     segments = []
     for t, cut_t, _ in wrap:
-        theta = TAU * t
-        segments.append([point(theta, 2*u-1, max(cut_t, ins) if k < nf else ins)
+        low = step if region(t, cross_seams) % 2 else 0.0
+        segments.append([point(TAU * (t + shear * (u - .5)), 2*u-1, max(cut_t, ins, low) if k < nf else ins)
                          for k, (u, ins, _, _) in enumerate(profile)])
     ob = closed_loft(K, name, segments, mats[0])
     # along the band = round its own loop; around = across the band
@@ -274,6 +281,146 @@ BOW = [(0, .03, .05, .86, .004), (.45, .24, .15, .92, .004), (1.3, .58, .25, 1.0
        (5.9, .75, .32, 1.30, .03), (7, .36, .20, 1.19, .025)]
 
 
+# Run 17 (Neon #3162, gatehouse_exterior_material_1207.md): the value ladder is carried by the plates themselves. Each change of
+# coat sits at a real cut, so the tiers read as separate machined plates, never as paint laid over one shape.
+def spine_tier(u, t):
+    """('shade2', 'shade', 'violet'): the deck between the deck-edge courses is the lighter dusk violet, the flanks above the
+    waterline courses deep satin violet, the belly below them the near-black heat shield (mirrored t to 0.5 - t)."""
+    if .16 < t < .34:
+        return 2
+    return 0 if t < .5 else 1
+
+
+def blade_tier(u, t):
+    """('shade2', 'violet', 'shade') on an upper blade: the crown cap between the cheek ledges alternates dusk violet and deep
+    satin violet across the three transverse breaks (tip, emitter bay, root shroud); the outer cheeks are satin violet and the
+    inner jaw face the near-black heat shield."""
+    if .12 < t < .38:
+        k = sum(1 for c in (1.6, 3.8, 5.6) if c / 7.0 < u)
+        return 1 if k % 2 == 0 else 0
+    return 0 if t < .5 else 2
+
+
+def sole_tier(u, t):
+    return 2
+
+
+# Eight canted breaks round the hoop, mirrored port to starboard (t to 0.5 - t), none on the mirror line, so the plates pair.
+HOOP_BREAKS = (.05, .17, .33, .45, .55, .67, .83, .95)
+HOOP_SHEAR = .05       # a break leans this share of a turn from one edge of the band to the other
+HOOP_STEP = .012       # every second plate a real step below its neighbours
+HOOP_CHANNEL = .016    # half width (band across, 0..1) of the recessed middle channel holding the flank ports
+PORT_GAIN = .50
+SLIT_GAIN = .85
+
+
+def _out_normal(point, *args):
+    """The outward normal of a skin at a point given by point(..., inset): the inset direction reversed."""
+    import mathutils
+    a = mathutils.Vector(point(*args, 0.0))
+    b = mathutils.Vector(point(*args, .01))
+    return tuple((a - b).normalized())
+
+
+def disc_frame(ob, p0, p1):
+    """ps_frame on a turned part (a blister): along its axis and round it, so it takes the part-frame finish, not the
+    world-X lattice."""
+    import mathutils
+    a, b = mathutils.Vector(p0), mathutils.Vector(p1)
+    ax = (b - a).normalized()
+    u = ax.orthogonal().normalized()
+    w = ax.cross(u)
+    along, around = [], []
+    for v in ob.data.vertices:
+        d = ob.matrix_world @ v.co - a
+        r = (d - ax * d.dot(ax)).length
+        along.append(d.dot(ax) + 10.0)
+        around.append(abs(math.atan2(d.dot(w), d.dot(u))) * max(r, .05))
+    frame(ob, along, around)
+
+
+def hoop_ports(K):
+    """Run 17 (#2916 FS-deathless violet port rows, Neon's placement 4.3 item 2): a row of four short recessed violet ports on
+    the floor of the hoop's middle channel on each flank, each a corona pane seated in the cut, its lit top below the plates."""
+    for side, t0 in ((0, 0.0), (1, .5)):
+        for k, dt in enumerate((-.030, -.010, .010, .030)):
+            pts, nrm = [], []
+            for e in (-.0055, .0055):
+                th = TAU * (t0 + dt + e)
+                pts.append(guard(th, 0.0, BAND - .002))
+                nrm.append(_out_normal(lambda i, th=th: guard(th, 0.0, BAND + i)))
+            ob = K.strip('E15_hoop_port%d_%d' % (side, k), pts, w=.036, t=.012, normals=nrm)
+            ob['corona_gain'] = PORT_GAIN
+
+
+def spine_collars(K):
+    """Run 17 (Neon #3162 rank 3: the bare 17-unit spine had no structural collars): proud machined frame collars, bevelled,
+    clear of the break lines B-1 (6.1 to 6.7) and B-2 (15.55 to 16.0) and of the Archive pod."""
+    profile = ((-.13, .02), (-.09, -.10), (.09, -.10), (.13, .02))
+    for k, sc in enumerate((9.4, 16.4)):
+        rings, along = [], []
+        for ds, cut in profile:
+            data = blend(SPINE, sc + ds)
+            rings.append([spine_skin(sc + ds, data, TAU * j / 64, cut) for j in range(64)])
+            along.append(sc + ds)
+        ob = closed_loft(K, 'Spine collar %d' % k, rings, 'violet')
+        fa, fr = ring_frame(rings, along, mirror=.25)
+        frame(ob, fa, fr)
+        crisp(ob)
+        K.mass('Spine collar %d' % k, ob, 'dusk violet machined frame collar, bevelled')
+
+
+ARCHIVE_POD = (11.7, 15.2, .12, .45)     # from, to, height above the spine, taper length
+
+
+def archive_pod(K):
+    """Run 17 (Neon #3162 rank 3, the concept's aft focal point): the Archive Vault pod, a chamfered armoured fairing over the
+    upper spine inside the aft hoop window, with a recessed groove down each flank holding a thin baffled violet-white slit
+    (the light of the archive vault room under it), a dusk violet cap between two cut seams, and two transverse breaks."""
+    s0, s1, H, T = ARCHIVE_POD
+    a0, a1 = .0, .5          # the upper half only, clear of the Archive baffles low on the flanks
+    pod_around = [(.20, .03, .035), (.80, .03, .035), (.38, .012, BAND), (.62, .012, BAND)]
+    pod_along = [(.30, .006, BAND), (.70, .006, BAND)]
+    along = courses(pod_along, 28)
+    around = courses(pod_around, 40)
+
+    def height(sv):
+        k = min(1.0, max(0.0, min(sv - s0, s1 - sv) / T))
+        return max(.006, H * k * k * (3 - 2 * k))
+
+    rings, frame_along = [], []
+    for u, cut_u, _ in along:
+        sv = s0 + (s1 - s0) * u
+        data, h = blend(SPINE, sv), height(sv)
+        outer = [spine_skin(sv, data, TAU * (a0 + (a1 - a0) * v), -(h - min(max(cut_u, cut_v), .6 * h)))
+                 for v, cut_v, _ in around]
+        inner = [spine_skin(sv, data, TAU * (a0 + (a1 - a0) * v), .03) for v, _, _ in reversed(around)]
+        rings.append(outer + inner)
+        frame_along.append(sv)
+    ob = K.loft_rings('Archive pod', rings, 'shade2')
+    fa, fr = ring_frame(rings, frame_along)
+    frame(ob, fa, fr)
+    na = len(around)
+    cols = list(range(2 * na))
+    finish_faces(ob, along, cols, ('shade2', 'violet'), [f for _, _, f in along],
+                 [f for _, _, f in around] + [False] * na,
+                 lambda i, j: 1 if j < na - 1 and .38 < around[j][0] < .62 else 0)
+    crisp(ob)
+    K.mass('Archive pod', ob, 'chamfered armoured fairing, dusk violet cap, slit grooves')
+    # the slits, on the groove floors where the pod has its full height
+    for i, v in enumerate((.20, .80)):
+        t = a0 + (a1 - a0) * v
+        pts, nrm = [], []
+        for k in range(13):
+            sv = s0 + T + .10 + (s1 - s0 - 2 * T - .20) * k / 12
+            data = blend(SPINE, sv)
+            off = H - .035 + .002
+            pts.append(spine_skin(sv, data, TAU * t, -off))
+            nrm.append(_out_normal(lambda c, sv=sv, data=data: spine_skin(sv, data, TAU * t, -off + c)))
+        ob = K.strip('E15_archive_slit%d' % i, pts, w=.055, t=.014, normals=nrm)
+        ob['corona_gain'] = SLIT_GAIN
+
+
 def cover_cut(u, t, covers):
     """An inset service cover: a rectangle sunk a little below its band, outlined by an etched groove.
     covers: (u0, u1, t0, t1, hw_u, hw_t). Returns (depth, on the groove floor)."""
@@ -288,16 +435,16 @@ def cover_cut(u, t, covers):
             d = min((u - u0) / hu, (u1 - u) / hu, (t - t0) / ht, (t1 - t) / ht)
             inside = True
         k = min(1.0, max(0.0, (1 - d) / .45))
-        depth = ETCH * 1.2 * k
+        depth = COVER_GROOVE * k
         if inside and d >= 1:
-            depth = ETCH * .45          # the cover's own face, a step below the band
+            depth = COVER_FACE          # the cover's own face, a step below the band
         if depth > best:
             best = depth
         floor = floor or k >= .999
     return best, floor
 
 
-def skin(K, name, stations, layout, seams, shell, mats, cheek=False, base=(64, 64), covers=(), mirror=None):
+def skin(K, name, stations, layout, seams, shell, mats, cheek=False, base=(64, 64), covers=(), mirror=None, band_of=None):
     """Long machined plates that follow the hull's length and curves: a few transverse seams, longitudinal
     band courses around it, thin etched lines and a few inset covers. seams = (along, around), each
     [(centre, half width, depth)]; covers as cover_cut."""
@@ -320,8 +467,11 @@ def skin(K, name, stations, layout, seams, shell, mats, cheek=False, base=(64, 6
     ob = K.loft_rings(name, rings, mats[0])
     fa, fr = ring_frame(rings, [a + (b - a) * u for u, _, _ in along], mirror=mirror)
     frame(ob, fa, fr)
+    # run 17: a skin may choose each plate's coat by both directions (band_of(along u, around t)), so a blade's transverse
+    # breaks separate its tip, emitter bay and root shroud into plates of different tiers
+    pick = (lambda i, j: band_of(along[i][0], around[j][0])) if band_of else (lambda i, j: region(around[j][0], seams[1]))
     finish_faces(ob, along, around, mats, [f for _, _, f in along], [f for _, _, f in around],
-                 lambda i, j: region(around[j][0], seams[1]), cut_rows=[d for _, d, _ in along],
+                 pick, cut_rows=[d for _, d, _ in along],
                  cut_cols=[d for _, d, _ in around], floor_at=lambda i, j: floors[i][j])
     crisp(ob)
     if cheek:
@@ -392,34 +542,54 @@ def build(K):
     # Run 11 (Neon look on pc-out-1423r10): a few broad machined bands, not a ribbed grid. Three recessed courses (the
     # two deck edges and the keel) and three etched lines (the crest and the two waterlines) run the spine's length;
     # three frame seams cross it. No deburring etches beside the courses.
+    # Run 17 (Neon #3162: the spine used two near-identical dark tones, a blank purple pipe): the waterlines are real recessed
+    # courses too, so the spine reads in three tiers, a lighter dusk violet deck between the deck-edge courses, deep satin
+    # violet flanks and a near-black heat-shield belly, each change of tier at a real cut.
     spine_around = [(.16, .020, B), (.34, .020, B), (.75, .018, B),
-                    (.25, .005, E), (0, .006, E), (.5, .006, E)]
+                    (.25, .005, E), (0, .010, B), (.5, .010, B)]
     spine_along = [(.36, .0028, E), (.55, .0045, B), (.74, .0028, E)]
     hu, ht = .03 / 17.2, .03 / 6.0
     spine_covers = [(u0, u1, t0, t1, hu, ht) for u0, u1, t0, t1 in (
         (.40, .50, .44, .48), (.40, .50, .02, .06),            # archive access, port and starboard flanks
         (.60, .70, .19, .23), (.60, .70, .27, .31))]           # drive feed covers either side of the crest etch
-    skin(K, 'Hull pressure spine', SPINE, spine_skin, (spine_along, spine_around), .18, ('shade2', 'shade'),
-         base=(34, 40), covers=spine_covers, mirror=.25)
+    skin(K, 'Hull pressure spine', SPINE, spine_skin, (spine_along, spine_around), .18, ('shade2', 'shade', 'violet'),
+         base=(34, 40), covers=spine_covers, mirror=.25, band_of=spine_tier)
     # Two smooth blades: each jaw's upper and lower halves meet in one parting line forward of the root (the BOW gap
     # closes to a hair), and part only at the root, round the Corona lens. One crest etch, no ribbing.
-    blade_around = [(.25, .006, E)]
+    # Run 17 (Neon #3162: the blades were one coat with no panel architecture, a third of the ship): three transverse armour
+    # breaks (s 1.6, 3.8, 5.6) part the tip, the emitter bay and the root shroud; a stepped cheek ledge runs each side of the
+    # crown cap; two service covers sit over the capacitor banks. The crown cap alternates dusk violet and deep satin violet
+    # plate by plate, the cheeks and the inner jaw are the near-black heat shield.
+    blade_along = [(s_ / 7.0, .006, B) for s_ in (1.6, 3.8, 5.6)]
+    blade_around = [(.25, .006, E), (.12, .010, B), (.38, .010, B)]
+    ht_b = .03 / 3.0
+    blade_covers = [(.585, .655, .18, .32, .03 / 7.0, ht_b), (.68, .76, .18, .32, .03 / 7.0, ht_b)]
     for side, letter in ((1, 'P'), (-1, 'S')):
         for upper, label in ((1, 'shade'), (-1, 'sole')):
-            skin(K, letter + ' bow ' + label, BOW, bow_skin(side, upper), ((), blade_around if upper > 0 else ()), .22,
-                 ('shade2',), cheek=True, base=(30, 36))
+            skin(K, letter + ' bow ' + label, BOW, bow_skin(side, upper),
+                 (blade_along, blade_around if upper > 0 else ()), .22,
+                 ('shade2', 'violet', 'shade'), cheek=True, base=(30, 36),
+                 covers=blade_covers if upper > 0 else (), band_of=blade_tier if upper > 0 else sole_tier)
     # The guard: dark gunmetal, one value step off the spine, standing free of it. Thin corona lines run in its two
     # recessed edge courses, as on the concept and the installed Eclipse rims.
-    hoop_seams = [(i / 6 + .03, .003, E) for i in range(6)]
+    # Run 17 (Neon #3162: one flat matte coat round the whole hoop, its 2.64 wide band unarticulated): eight canted armour
+    # breaks lean across the band like the concept's facets, each a real recessed cut, and the plates step: dusk violet and deep
+    # satin violet in turn, the odd ones a real step below. A recessed channel runs down the middle of the band and holds the
+    # flank port rows. The breaks are mirrored port to starboard (t to 0.5 - t), so the plates pair up across the ship.
+    hoop_seams = [(t_, .006, B) for t_ in HOOP_BREAKS]
     band(K, 'Guard hoop', guard, hoop_seams,
-         [(.07, CORONA_COURSE, B), (.93, CORONA_COURSE, B), (.50, .02, E)], .28, ('gunv',), wrap_base=88,
-         bevel=HOOP_BEVEL)
+         [(.07, CORONA_COURSE, B), (.93, CORONA_COURSE, B), (.50, HOOP_CHANNEL, B)], .28, ('shade2', 'violet'), wrap_base=88,
+         bevel=HOOP_BEVEL, shear=HOOP_SHEAR, step=HOOP_STEP)
     # Run 12 (Neon look on pc-out-1423r11: white tape clipping through the guard, a white tab behind TS): each corona line is
     # seated on the floor of its recessed edge course, built on the hoop's own stations and its own (across, inset) frame,
     # so it can never cut a plate. A closed ring (no end caps to stack into a tab), narrow, its lit top below the plate face.
     seated_corona(K, hoop_seams)
-    band(K, 'Drive collar', drive, [(i / 6, .004, E) for i in range(6)],
-         [(.12, .05, B), (.88, .05, B)], .16, ('shade',), wrap_base=64)
+    # Run 17 (Neon #3162: a one-coat donut traced in chalk): six real breaks and stepped plates, deep satin and dusk violet
+    band(K, 'Drive collar', drive, [(i / 6, .006, B) for i in range(6)],
+         [(.12, .05, B), (.88, .05, B), (.50, .012, E)], .16, ('shade2', 'violet'), wrap_base=64, step=.010)
+    hoop_ports(K)
+    spine_collars(K)
+    archive_pod(K)
 
     for side, letter in ((1, 'P'), (-1, 'S')):
         # The four truss ends ride the belt's underside and the enclosed pressure spine.
@@ -438,6 +608,12 @@ def build(K):
         # Run 11: no tall pedestals stacked into a spire. Both guns ride the hoop's crown a quarter turn apart: the starboard
         # gun on a low saddle, the port gun on a short slim neck that just clears the rising hoop through its traverse.
         base = p + Vector((0, 0, .32 if letter == 'P' else .16))
+        # Run 17 (Neon #3162 rank 5: bare posts poking out of the band): an armoured blister faired into the hoop under the port
+        # gun, tilted to the band's own normal. The starboard gun sits low on its saddle and its barrel sweeps down the hoop's
+        # slope, so any blister there blocks its arc (fit check SWEEP); its flared saddle stays the seat.
+        if letter == 'P':
+            nb = Vector(_out_normal(lambda i, th=theta: guard(th, -.29, i)))
+            disc_frame(K.cyl('Turret blister P', p - nb * .07, p + nb * .07, .62, 'violet', r1=.40, n=40), p - nb * .07, p + nb * .07)
         K.cyl('Faired bearing ' + letter, p - Vector((0, 0, .17)), base,
               .24 if letter == 'P' else .34, 'gunv', r1=.30 if letter == 'P' else .29, n=36)
         K.gun('T' + letter, base, 0, barrels=1, cal=.087, blen=1.26, size=.72,
@@ -452,6 +628,9 @@ def build(K):
            ['breech0_plate_mauve'])
     K.cyl('Spire footing', (x(7.50), 0, .83), (x(7.50), 0, 1.03),
           .32, 'gunv', r1=.24, n=32)
+    # Run 17 (Neon #3162: a single plain cylinder on the spine): a stepped dusk violet blister under the spire's bearing
+    disc_frame(K.cyl('Spire blister', (x(7.50), 0, .70), (x(7.50), 0, .93), .66, 'violet', r1=.40, n=40),
+               (x(7.50), 0, .70), (x(7.50), 0, .93))
     K.gun('G1', (x(7.50), 0, 1.03), 0, barrels=2, cal=.047, blen=.64, size=.57,
           slot='T', weapon='gsentry', inv='null_spire')
 
