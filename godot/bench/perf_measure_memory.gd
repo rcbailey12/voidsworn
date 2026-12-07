@@ -8,6 +8,7 @@ const WORLD := preload("res://world/world.gd")
 const MAPS := ["planet", "storm", "belt"]
 const STAGES := ["map", "battle_1", "leave_1", "battle_2", "leave_2"]
 const CAMPAIGN_SEED := 2691
+const PERF := preload("res://bench/performance_1780.gd")
 
 
 class Fixture extends GATE:
@@ -73,7 +74,7 @@ func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node, shown: SubViewp
 		if preload("res://tools/picture_provenance.gd").save_png(shown.get_texture().get_image(), shot, stamp.capture_stage()) != OK:
 			fail("Cannot save " + shot)
 			return {}
-	var snapshot := {"stage": stage, "frame_time": timing, "bake_trial": OS.get_environment("VS_PLANET_BAKE_TRIAL"), "video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
+	var snapshot := {"stage": stage, "frame_time": timing, "video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
 		"texture_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED),
 		"buffer_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED),
 		"map_visible": map_ui.visible}
@@ -113,8 +114,9 @@ func _run() -> void:
 	if not ready_for_gpu():
 		return
 	var map := argument("--map")
-	if map not in MAPS:
-		fail("Pass --map planet, storm, or belt.")
+	var look := argument("--board-look", "rocky")
+	if map not in MAPS or not PERF.BOARD_LOOK_SEEDS.has(look):
+		fail("Pass --map planet, storm, or belt, and --board-look rocky, terran, ice or volcanic.")
 		return
 	GATE.BL.set_look("cine", false)
 	var view := viewport_4k()
@@ -149,7 +151,7 @@ func _run() -> void:
 	# Keep the map priming and in-process battle reload used by stop_sky_timing
 	# and load_1434, while leaving the actual campaign map resident between fights.
 	var rows := [await _snapshot("map", ui, null, map_view)]
-	var seed_for_map := 4210 if map == "planet" else 4207
+	var seed_for_map: int = PERF.BOARD_LOOK_SEEDS[look][0] if map == "planet" else 4207
 	var scene_checks := []
 	for turn in [1, 2]:
 		# Match the campaign host: the map stays resident but hidden for the battle.
@@ -173,7 +175,7 @@ func _run() -> void:
 		if is_instance_valid(b.board.planet_node):
 			planet = str(b.board.planet_node.get_meta("planet_code", ""))
 		if b.world.pending_bakes > 0 or view.size != SIZE_4K or not is_equal_approx(view.scaling_3d_scale, 1.0) \
-				or (map == "planet" and planet != "R01") or (map == "storm" and fogs.is_empty()) \
+				or (map == "planet" and planet != PERF.BOARD_LOOK_SEEDS[look][1]) or (map == "storm" and fogs.is_empty()) \
 				or (map == "belt" and (not fogs.is_empty() or b.env.volumetric_fog_enabled)):
 			fail("Unexpected world, bake state or resolution for " + map)
 			return
@@ -189,5 +191,5 @@ func _run() -> void:
 	view.queue_free()
 	await process_frame
 	STATIC_CACHES.clear_all()
-	finish("memory", {"map": map, "quality": "max", "resolution": [SIZE_4K.x, SIZE_4K.y],
+	finish("memory", {"map": map, "board_look": look if map == "planet" else "", "quality": "max", "resolution": [SIZE_4K.x, SIZE_4K.y],
 		"campaign_seed": CAMPAIGN_SEED, "battle_seed": seed_for_map, "scene_checks": scene_checks, "snapshots": rows})

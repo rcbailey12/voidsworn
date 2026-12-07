@@ -13,6 +13,10 @@ const SIZE_1080P := Vector2i(1920, 1080)
 const WARM_FRAMES := 160
 const DEATH_FRAME := 360
 const DEATH_TRACE_USEC := 12_000_000
+# Issue 3096 (Neon r1 on PR 3099): --board-look picks the planet map's board world. board.gd takes the look from the battle
+# seed (PLANET_LOOKS[seed mod 5]), so each look is one seed; rocky draws the authored R01 maps, the rest bake through
+# world_planet.gd board_job(). Value: [battle seed, the planet_code the board must report].
+const BOARD_LOOK_SEEDS := {"rocky": [4210, "R01"], "terran": [4211, "BAKE2"], "ice": [4212, "BAKE5"], "volcanic": [4213, "BAKE3"]}
 
 
 class Fixture extends GATE:
@@ -73,8 +77,9 @@ func _run() -> void:
 	var aa := _argument("--aa", "default")
 	var resolution := _argument("--resolution", "1080")
 	var map := _argument("--map", "storm")
-	if aa not in MODES or resolution not in ["1080", "2160"] or map not in ["storm", "belt", "planet"]:
-		_fail("Unknown AA mode, resolution or map.")
+	var look := _argument("--board-look", "rocky")
+	if aa not in MODES or resolution not in ["1080", "2160"] or map not in ["storm", "belt", "planet"] or not BOARD_LOOK_SEEDS.has(look):
+		_fail("Unknown AA mode, resolution, map or board look.")
 		return
 	var expected_size := SIZE_4K if resolution == "2160" else SIZE_1080P
 	OS.low_processor_usage_mode = false
@@ -96,7 +101,7 @@ func _run() -> void:
 	view.add_child(fixture)
 	process_frame.connect(_sample_memory)
 	fixture.rng.seed = 2070
-	var seed := 4210 if map == "planet" else 4207   # seed 4210 selects the rocky R01 surface
+	var seed: int = BOARD_LOOK_SEEDS[look][0] if map == "planet" else 4207
 	if not await fixture._build("base", seed) or GATE.PG.stop_if_any():
 		return
 	var b = fixture.b
@@ -180,11 +185,18 @@ func _run() -> void:
 	var planet_code := ""
 	if is_instance_valid(b.board.planet_node):
 		planet_code = str(b.board.planet_node.get_meta("planet_code", ""))
+	# Issue 3096 (Neon r1: one warm row rebaked a moon): saves wait for the loading cover and then go one at a time, so a
+	# cold row can quit with bakes still unsaved. Let them reach disk (after timing, so frames are not affected).
+	var saver: Node = BAKES._find_service(self)
+	var save_deadline := Time.get_ticks_msec() + 120_000
+	while saver != null and bool(saver.busy_status()["busy"]) and Time.get_ticks_msec() < save_deadline:
+		await process_frame
+	var unsaved_at_exit: int = saver.busy_status()["unsaved"] if saver != null else -1
 	var bake_stats := _world_bakes()
 	var result := {
 		"engine": Engine.get_version_info(), "gpu": RenderingServer.get_video_adapter_name(),
 		"driver": OS.get_video_adapter_driver_info(), "resolution": [actual_size.x, actual_size.y],
-		"aa": aa, "msaa": view.msaa_3d, "scale": view.scaling_3d_scale, "map": map,
+		"aa": aa, "msaa": view.msaa_3d, "scale": view.scaling_3d_scale, "map": map, "board_look": look if map == "planet" else "", "unsaved_bakes_at_exit": unsaved_at_exit,
 		"ship_manifest_sha256": FileAccess.get_sha256(GATE.SV.manifest_path),
 		"battle_load_ms": fixture.build_ms, "frame_ms": _summary(frames), "gpu_ms": _summary(gpu_frames),
 		"peak_vram_bytes": peak_vram, "peak_texture_bytes": peak_texture, "world_bakes": bake_stats,
@@ -198,7 +210,7 @@ func _run() -> void:
 		return
 	file.store_string(JSON.stringify(result, "\t") + "\n")
 	file.close()
-	if (map == "planet" and planet_code != "R01") or (map == "belt" and not fogs.is_empty()) \
+	if (map == "planet" and planet_code != BOARD_LOOK_SEEDS[look][1]) or (map == "belt" and not fogs.is_empty()) \
 			or (map == "storm" and (fogs.is_empty() or not b.env.volumetric_fog_enabled)):
 		_fail("The fixture did not draw its expected terrain. See timing.json.")
 		return

@@ -7,26 +7,16 @@ const CACHE_MAX := 24
 const CACHE_DIR := "user://world_bakes/v3"
 # R79: the sector map primes the same 4K surface the backdrop planet uses.
 # Size and shader source are part of cache_key, so older bakes cannot be reused.
-# Issue 3096 measure (Dec 6 2026, computed from the stored formats; PC bake and frame times: OPUS3096_BAKES.bat receipts,
-# recorded in PR for issue 3096): one 4096x2048 planet is 10.7 MB of graphics memory as BC7 with mips (42.7 MB if the BC7
-# encoder is missing); a baked board planet's three maps (BC7 colour, RGBA8, R32F) are 96 MB. Both are well inside 16 GB.
+# Issue 3096 (PC run OPUS3096_BAKES r1, relay pc-out-3096r1 10f9d2c5, RTX 5080 at 4K): bakes are stored as RGBA8
+# (bc7_enabled is off), so one 4096x2048 planet is 44,739,244 bytes (42.7 MB) with mips, and a baked board planet's three
+# maps (RGBA8, RGBA8, R32F, BOARD_FORMATS) about 134 MB. Single backdrop bakes took 20 to 335 ms on the worker; peak graphics
+# memory 4.2 to 5.5 GB per battle; GPU frame 3.9 to 4.2 ms median. An 8192x4096 trial added 384 MB of held bakes with no
+# visible gain (sharpness 8K/4K 0.98 to 1.00): the softness was the sphere shader's mip choice and bump step (world_planet.gd
+# SPHERE), not the bake size. Stays at 4K for that reason (R556); raise it only with a picture that shows a gain.
 const PLANET_SIZE := Vector2i(4096, 2048)
 # Issue 1765: moons bake at 2K so craters and rays stay crisp when a moon sits large in the frame.
-# Issue 3096 measure: one 2048x1024 moon is 2.7 MB as BC7 with mips (10.7 MB as RGBA8).
+# Issue 3096: one 2048x1024 moon is 11,184,812 bytes (10.7 MB) as RGBA8 with mips; the 4096x2048 trial showed no gain.
 const MOON_SIZE := Vector2i(2048, 1024)
-# Issue 3096: VS_PLANET_BAKE_TRIAL=8k doubles planet, board planet and moon bakes (8192x4096 and 4096x2048) for the PC
-# measurement only, so the next raise is judged on real bake time, memory and frame time. Players never set it.
-static func trial_scale() -> int:
-	return 2 if OS.get_environment("VS_PLANET_BAKE_TRIAL") == "8k" else 1
-
-
-static func planet_size() -> Vector2i:
-	return PLANET_SIZE * trial_scale()
-
-
-static func moon_size() -> Vector2i:
-	return MOON_SIZE * trial_scale()
-
 # Issue 1265: the disk cache on C: is capped. A sector bakes about three 4096 by 2048 maps (sky, planet a and b) plus
 # moons, so 500 MB holds the last several sectors (Neon audit P6). After a bake is saved, least recently used maps go
 # first; maps the running battle holds never go; a stray .tmp older than a day goes. Only rebuildable bakes are removed.
@@ -852,7 +842,7 @@ static func _save(key: String, maps: Variant, keep: Dictionary, stages: Dictiona
 	if ok:
 		work_stage = 4
 		t = Time.get_ticks_usec()
-		prune(folder, CACHE_CAP_BYTES * trial_scale() * trial_scale(), keep, key)   # issue 3096: the 8K trial keeps its warm row cached
+		prune(folder, CACHE_CAP_BYTES, keep, key)
 		stages["prune"] = (Time.get_ticks_usec() - t) / 1000
 	work_stage = 0
 	return ok
