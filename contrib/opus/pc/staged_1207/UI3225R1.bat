@@ -46,9 +46,9 @@ if errorlevel 1 exit /b 1
 set "O=%OJ_OUT%\out_%1"
 if not exist "%O%" mkdir "%O%"
 set "SHOTS=%OJ_OUT%\ui_bugs_3225_shots.gd"
-if "%1"=="new" copy /y "%OJ_REPO%\godot\bench\ui_bugs_3225_shots.gd" "%SHOTS%" > nul || (echo FAILED: capture script copy failed in the %1 checkout & exit /b 1)
-if "%1"=="old" copy /y "%SHOTS%" "%OJ_REPO%\godot\bench\ui_bugs_3225_shots.gd" > nul || (echo FAILED: capture script copy failed in the %1 checkout & exit /b 1)
-if not exist "%OJ_REPO%\godot\bench\ui_bugs_3225_shots.gd" (echo FAILED: no capture script in the %1 checkout & exit /b 1)
+if "%1"=="new" copy /y "%OJ_REPO%\godot\bench\ui_bugs_3225_shots.gd" "%SHOTS%" > nul || (call "%JW%" fail "%1 capture script copy failed" & exit /b 1)
+if "%1"=="old" copy /y "%SHOTS%" "%OJ_REPO%\godot\bench\ui_bugs_3225_shots.gd" > nul || (call "%JW%" fail "%1 capture script copy failed" & exit /b 1)
+if not exist "%OJ_REPO%\godot\bench\ui_bugs_3225_shots.gd" (call "%JW%" fail "%1 capture script missing" & exit /b 1)
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 set "JW_STEP=%1 ui shots" & set "JW_EXPECT=%O%\ui3225_shipyard.png" & call "%JW%" run 600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --rendering-driver vulkan --windowed --resolution 2560x1440 --script res://bench/ui_bugs_3225_shots.gd -- "%O%\ui3225_" > "%O%\shots.log" 2>&1
