@@ -78,8 +78,12 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
     "$env:PC_TEST_SPACE_FREE_MB = '1'",
     "Log 'fixture: low'", 'Invoke-RelayMirrorTrim $false',
     // Git stops at once: the branches are gone, the receipt stays, the next run with nothing to drop compacts.
+    // A live gc.pid (this shell's own process) makes git gc refuse before it touches anything. A zero-second limit alone
+    // raced: on a fast runner a tiny mirror's repack and prune could finish before the kill (PR 3196 CI).
     "$env:PC_TEST_SPACE_FREE_MB = '100000'; $env:PC_TEST_RELAY_GC_SECONDS = '0'",
+    "$gcPid = Join-Path $root 'relay-mirror.git/gc.pid'; [IO.File]::WriteAllText($gcPid, \"$PID $([Environment]::MachineName)\")",
     "Log 'fixture: stopped'", 'try { Invoke-RelayMirrorTrim $false } catch { Log "trim error: $($_.Exception.Message)" }',
+    "[IO.File]::Delete($gcPid)",
     "Log ('pending receipt: ' + (Test-Path (Join-Path $root 'relay_mirror_trim_pending.txt')))",
     "Remove-Item Env:PC_TEST_RELAY_GC_SECONDS",
     "& (Get-Command git -CommandType Application | Select-Object -First 1).Source --git-dir $env:PC_TEST_RELAY_SOURCE update-ref -d refs/heads/pc-out-oldlastcopy",
@@ -100,7 +104,7 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
   assert.match(stopped, /^relay mirror trim live: .*2 would go/m, log);
   assert.match(stopped, /^relay mirror trim kept [1-9][0-9]* groups of objects no branch reached .* under refs\/relay-recovery\//m, log);
   assert.match(stopped, /^relay mirror trim dropped 2 local branches/m, log);
-  assert.match(stopped, /^trim error: git gc exit 124, compaction stays pending/m, log);
+  assert.match(stopped, /^trim error: git gc exit (?:124|128), compaction stays pending/m, log);
   assert.match(stopped, /^pending receipt: True/m, log);
   assert.match(live, /^relay mirror trim live: .*0 would go.*an earlier compaction is still pending/m, log);
   assert.match(live, /^relay mirror trim keeps pc-out-oldlastcopy [0-9a-f]{40}: GitHub no longer shows that branch/m, log);
