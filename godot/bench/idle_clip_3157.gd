@@ -291,7 +291,10 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 			trace.append(snappedf(xf.basis.z.y, 0.0001))
 		if drawn and n >= pre:
 			label.text = "%s   %s   %s   idle motion %s   cam %d   t = %.2f s" % [tag, ship.show, ship.code, "ON" if on else "OFF", int(r_cam), t - PRE_S]
-			await RenderingServer.frame_post_draw
+			if not await _drawn():
+				frame_errors += 1
+				printerr("IDLE3157 FAIL %s %s c%d: no frame drawn for %d s at frame %d, clip stopped" % [fac, "on" if on else "off", int(r_cam), DRAW_WAIT_S, frames])
+				break
 			if (n - pre) % 2 == 1:
 				var img := vp.get_texture().get_image()
 				var err := ERR_CANT_ACQUIRE_RESOURCE
@@ -320,7 +323,7 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 		fx.remove_ship(u.id)
 		world.remove_child(fx)
 		fx.queue_free()
-		await RenderingServer.frame_post_draw
+		await _drawn()
 	battle.views.clear()
 	battle.VU.clear()
 	sv.queue_free()
@@ -404,7 +407,10 @@ func _control(r_cam: float, out: String) -> Dictionary:
 				cam.t.y = 0.0
 				cam.snap()
 			label.text = "%s   Eclipse   %s   control: turn and sidestep, idle motion OFF   cam %d   t = %.2f s" % [tag, CONTROL.code, int(r_cam), t]
-			await RenderingServer.frame_post_draw
+			if not await _drawn():
+				frame_errors += 1
+				printerr("IDLE3157 FAIL control c%d: no frame drawn for %d s at frame %d, clip stopped" % [int(r_cam), DRAW_WAIT_S, frames])
+				break
 			if n % 2 == 1:
 				var img := vp.get_texture().get_image()
 				var err := ERR_CANT_ACQUIRE_RESOURCE
@@ -418,10 +424,38 @@ func _control(r_cam: float, out: String) -> Dictionary:
 		fx.remove_ship(u.id)
 		world.remove_child(fx)
 		fx.queue_free()
-		await RenderingServer.frame_post_draw
+		await _drawn()
 	battle.views.clear()
 	battle.VU.clear()
 	sv.queue_free()
 	if not drawn:
 		holder.queue_free()
 	return {"done": finished_at >= 0.0, "frames": frames, "frame_errors": frame_errors}
+
+
+# One drawn frame, or false after DRAW_WAIT_S. Godot draws no frame at all while its window cannot draw (minimized, or the
+# display asleep or locked), so a bare await on frame_post_draw waited for ever (IDLE3157R6, Dec 7 2026: the Sunward
+# off c26 clip stopped at frame 97 with the GPU idle and no error until the step's 1800 s cap). Here the window is put back
+# (windowed, in front) and noted once, and a frame that never comes fails the clip instead of hanging the step.
+const DRAW_WAIT_S := 30
+var _draw_noted := false
+
+
+func _drawn() -> bool:
+	var drew := [false]
+	var mark := func() -> void: drew[0] = true
+	RenderingServer.frame_post_draw.connect(mark, CONNECT_ONE_SHOT)
+	var t0 := Time.get_ticks_msec()
+	while not drew[0]:
+		if not DisplayServer.window_can_draw():
+			if not _draw_noted:
+				_draw_noted = true
+				printerr("IDLE3157 NOTE the window could not draw (minimized or display off); putting it back")
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			DisplayServer.window_move_to_foreground()
+		if Time.get_ticks_msec() - t0 > DRAW_WAIT_S * 1000:
+			if RenderingServer.frame_post_draw.is_connected(mark):
+				RenderingServer.frame_post_draw.disconnect(mark)
+			return false
+		await process_frame
+	return true
