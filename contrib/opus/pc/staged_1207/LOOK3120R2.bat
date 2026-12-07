@@ -8,7 +8,7 @@ setlocal EnableExtensions
 set "JOB=3120r2"
 set "LABEL=3120"
 set "TOOLS=godot"
-set "PIN_NEW=fee0a5fcf5b2980357bb522eae008d05f657a6ff"
+set "PIN_NEW=6747b64be5ff58f94fc753dd4a9605029b3f1985"
 set "PIN_OLD=24545aea488fdfe1e06b891de77837ac28382d21"
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
