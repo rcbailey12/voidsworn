@@ -4,7 +4,8 @@ rem launch speed curve. The Board queues it with reviewed 40-character commits:
 rem   OPUS3112_LAUNCH.bat <head commit> <control commit>
 rem   head:    the PR's head (has godot/fx/test/launch_speed_curve_check.gd and godot/bench/look_moments_3112.json)
 rem   control: main before the PR
-rem Head first, every Godot start under the watchdog, its throwaway profile and the solo GPU claim:
+rem Head first, every Godot start under the watchdog and its throwaway profile (shared GPU claims: nothing here is timed,
+rem issue 3182):
 rem   probe     launch_speed_curve_check.gd: a torpedo, rockets and a star round traced per frame, speed only rises
 rem             (pass lines "LAUNCH_SPEED_CURVE mode=off failures=0" and "mode=all failures=0")
 rem   look      look_bench rows bench/look_moments_3112.json: a Sunward torpedo and a Hullbreaker rocket volley, each held
@@ -41,12 +42,10 @@ call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 rem A side that stops early is recorded as a failure, and the other side still runs (Artoo on PR 3083).
-set "PC_GPU_MODE=solo"
 call :one head %PIN_HEAD%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% stopped early, see status.txt")
 call :one control %PIN_CONTROL%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
-set "PC_GPU_MODE="
 call :report
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
