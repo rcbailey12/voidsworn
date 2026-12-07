@@ -191,7 +191,7 @@ def build(K):
     # a three-tube cluster are two different mounts on one slot)
     face_launcher(K, 'R2', (4.06, -0.3, -0.01), 3, 0.074, 0.13, 0.24, 1, 'bow_launchers',
                   'starboard casemate: three short fat tubes banded together (the short and fat one)')
-    K.tube('I1', (3.98, 0.0, -0.58), 0.11, 0.4, grille=True, bands=2, inv='scoop', what='wake-sniffer scoop with a grille',
+    K.tube('I1', (3.98, 0.0, -0.54), 0.11, 0.4, grille=True, bands=2, inv='scoop', what='wake-sniffer scoop with a grille',
            note='chin scoop under the face (designs.md)')
     # ---------------- grabbers: a pair under the chin, a pair under the forefoot ----------------
     for side, fa, fb in ((1, 'J1', 'J3'), (-1, 'J2', 'J4')):

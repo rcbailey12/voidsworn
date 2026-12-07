@@ -17,7 +17,7 @@ INVENTORY = [
          what='a dark glossy glass inlay between violet-metal lips along each arc\'s outer wall, a hairline violet edge light on its upper lip', count=1,
          cells=['bow/side', 'mid/side', 'stern/side'], reads='a glass band between two lips', src='designed'),
     dict(id='fs_ports', job='FS-deathless: violet port rows seen through the smoked glass, so the ring reads crewed and gives scale (Ryan Dec 5 2026)', type='lamp',
-         what='small round violet ports in a bezel, two under each clamp of the arcs\' outer walls', count=1,
+         what='small round violet ports in a bezel, two under each clamp of the arcs\' outer walls, none near a breach anchor', count=1,
          cells=['bow/side', 'mid/side', 'stern/side'], reads='a bezel and a violet lens', src='designed'),
     dict(id='struts', job='carry the arcs to the spine (R207: every arc structurally joined)', type='strut', what='truss struts from the spine to the arcs (four in the picture; every arc gets its own, R207)', count=8,
          cells=['bow/top', 'mid/top', 'stern/top'], reads='two rails, a zigzag web, end lugs', src='picture',

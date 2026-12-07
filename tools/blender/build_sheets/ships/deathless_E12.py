@@ -136,6 +136,12 @@ def build(K):
     _sp = _ilu.spec_from_file_location('eclipse_identity', _os.path.join(_os.path.dirname(_os.path.abspath(_k.HP.__file__)), 'identity.py'))
     FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
     zg = zb + 0.012 + FS.GLASS['lip'] + FS.GLASS['h'] / 2
+    # The ports are lens glow, a part surface in the baked export, so none may sit near a breach anchor (export check: at
+    # least 0.03 of the ship's length from every part). PILOT2916R3 measured 0.026 to 0.028 with every port kept, and a 0.05
+    # skip radius still left 0.0295 (the model runs longer than LENGTH and a lens has a radius): skip each port whose centre
+    # is within 0.075 of LENGTH of an anchor (the same four anchors as below, on the arc tops).
+    BREACH_AT = [Vector((*ring_pt(t, 0.3), zt + 0.01)) for t in (40.0, -85.0, 95.0, -135.0)]
+    PORT_CLEAR = 0.075 * LENGTH
     for side in (1, -1):
         for nm, t0, t1 in ARCS_T:
             n = max(4, int((t1 - t0) / 4.5))
@@ -153,7 +159,8 @@ def build(K):
             # two ports a wall face, at its thirds (a row of small lights, under each clamp's two shoulders)
             mids = [tuple(Vector(a).lerp(Vector(b), f)) for a, b in zip(pts, pts[1:]) for f in (1 / 3, 2 / 3)]
             mn = [tuple(Vector(a).lerp(Vector(b), f).normalized()) for a, b in zip(nrms, nrms[1:]) for f in (1 / 3, 2 / 3)]
-            FS.ports(K, tag + '_port', mids, mn)
+            keep = [k for k, m in enumerate(mids) if min((Vector(m) - b).length for b in BREACH_AT) >= PORT_CLEAR]
+            FS.ports(K, tag + '_port', [mids[k] for k in keep], [mn[k] for k in keep])
     K.mark('fs_glass', 'belt', ['band', 'plate'], fid='fs_glass')
     K.mark('fs_ports', 'lamp', ['housing', 'lens'], fid='fs_ports')
 
@@ -267,6 +274,7 @@ def build(K):
     K.inside.append(dict(kind='note', name='insides', note='Eclipse breaks in layers (factions.md): the ring arcs peel away first, band by band, as their struts snap, their open bays spilling frames and machinery; then the bare spine parts at the core and the block tears away. Full interiors throughout (R215), hidden until a piece breaks.'))
     K.point('core', 'hp_core', (XC, 0, ZS))
     # four breach anchors on the shade arcs (Cruiser base 4, Eclipse +0): prow 1, mid 2, engine 1, alternating sides
+    # (the FS-deathless ports above keep clear of these four angles: change both together)
     for i, (t, sec, side) in enumerate(((40.0, 'prow', 'port'), (-85.0, 'mid', 'stbd'), (95.0, 'mid', 'port'), (-135.0, 'eng', 'stbd'))):
         x, y = ring_pt(t, 0.3)
         K.point('breach', 'hp_breach_%d' % i, (x, y, zt + 0.01), side=side, section=sec, note='on a shade arc')
