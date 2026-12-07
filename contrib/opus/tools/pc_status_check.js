@@ -20,10 +20,10 @@ const age = (now, t) => (t && Number.isFinite(Date.parse(t)) ? (now - Date.parse
 const hrs = h => (h == null ? 'unknown age' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
 
 // The report goes to a public issue and the public Actions log, so nothing free-form from the PC reaches it (Artoo on
-// PR 3231): job names only in the Board's plain job-name characters (letters, digits, _ . -; no spaces, slashes or
-// colons, so no paths or messages), Codex rows only as
+// PR 3231): job names only in the Board's queue-label shape q_<gpu|cpu><issue><run>_<kind>_<sha8>_<mmdd>.bat, plus the
+// named D2 pilot (q_gpud2_...); any other name is withheld (Artoo on PR 3248). Codex rows only as
 // "<issue> r<run> <model>", pause and janitor reasons only as fixed codes, numbers only as numbers.
-const JOB_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.bat$/; // q_gpu3212r1_smoke_e627464c_1207.bat, PILOTD2.bat
+const JOB_NAME = /^q_(?:gpu|cpu)(?:\d{3,5}[a-z0-9]{0,6}|d2)_[a-z]{2,12}_[0-9a-f]{8}_\d{4}\.bat$/; // q_gpu3212r1_smoke_e627464c_1207.bat
 const job = n => (JOB_NAME.test(String(n)) ? String(n) : 'a job (name withheld)');
 const ROW = /^\d{2,5} r\d{1,3} gpt-[a-z0-9.-]{1,24}$/;
 const CODES = new Set(['nightly_window', 'at_target', 'allowance_used', 'pc_pause', 'lock_in_use', 'stopped', 'other',
