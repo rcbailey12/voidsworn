@@ -570,6 +570,25 @@ async function soloStarvation3182() {
   }
   pass('3249: short picture stream, a late long clip on either side of the deadline, FIFO timing cohort and solo exclusivity');
 
+  // Artoo on PR 3254 (7ee56e69): a due timing step that cannot fit even with the card drained keeps its place but never
+  // closes the GPU to pictures that do fit. Nothing running, 20 GiB RAM, 16 GiB VRAM; the measurement needs 30 GiB RAM.
+  now = 0;
+  const big = setup('3254-solo-cannot-fit');
+  put(path.join(big.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 20, vram: 16 }));
+  const huge = job(90, 'huge timing', { mode: 'solo', needs: { ram: 30, vram: 4 } });
+  assert.equal(await big.step(huge, undefined, { tx }), null, 'the measurement is held for RAM');
+  now = wait + 60000;
+  assert.equal(await big.step(huge, undefined, { tx }), null, 'still held for RAM after its deadline');
+  assert.equal(await big.windowOpen(), false, 'a due solo that cannot fit does not open the window');
+  const fitting = job(91, 'picture that fits');
+  assert(await big.step(fitting, undefined, { tx }), 'a picture that fits runs while the measurement cannot');
+  await big.release(fitting.token, { tx });
+  put(path.join(big.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 64, vram: 16 }));
+  assert(await big.step(huge, undefined, { tx }), 'the measurement runs first once RAM recovers');
+  assert.equal(await big.step(job(92, 'picture during timing'), undefined, { tx }), null, 'no shared work during a measurement');
+  await big.release(huge.token, { tx });
+  pass('3254: a due timing step that cannot fit keeps its place without blocking pictures that fit');
+
   // Artoo on PR 3186: a live batch that is between steps reserves nothing. With VRAM for one step, both jobs finish.
   now = 0;
   const tight = setup('3186-one-demand');

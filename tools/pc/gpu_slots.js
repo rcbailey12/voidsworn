@@ -282,10 +282,19 @@ class Slots {
       const measuring = [...live].some(([name, item]) => /^gpu_slot_\d+$/.test(name) && item.mode === 'solo');
       if (measuringOnly || measuring) return measuring;
       const tokens = this.windowTokens();
-      return this.timingWaiters(live).some(item => !tokens || tokens.includes(item.token) ||
-        (this.cleared() && this.now() - item.heldAt >= this.timingWaitMs));
+      const fits = this.drainFit(this.activeSteps(live), await this.measure(this.root));
+      return this.timingWaiters(live).some(item => fits(item) && (!tokens || tokens.includes(item.token) ||
+        (this.cleared() && this.now() - item.heldAt >= this.timingWaitMs)));
     }
     throw new Error('could not verify GPU timing state');
+  }
+  drainFit(steps, resources) {
+    const drained = { ...resources };
+    for (const item of steps) {
+      const needs = item.needs ?? needsFor(item.issue || '', item.weight || 1);
+      drained.ram += needs.ram; drained.vram += needs.vram;
+    }
+    return item => decision(item, drained, 0, '', { ram: 0, vram: 0 }, this.limits).ok;
   }
   windowTokens() {
     const raw = this.readText('gpu_timing_window');
@@ -349,15 +358,20 @@ class Slots {
     const stored = this.windowTokens();
     const old = stored || [];
     if (!stored) this.archive('gpu_timing_window');
-    const holdingWindow = timings.some(item => old.includes(item.token)) ||
+    // A solo step reserves the window only if it can run once the current GPU steps drain (Artoo, PR 3254): a due
+    // benchmark that needs more RAM/VRAM than the PC has keeps its place in line but never closes the GPU to pictures
+    // that fit. Drained = measured free plus what the running steps declared.
+    const fits = this.drainFit(steps, resources);
+    const holdingWindow = timings.some(item => old.includes(item.token) && fits(item)) ||
       steps.some(item => item.mode === 'solo');
     // Lock the cohort at opening. A running solo step keeps the window open even after its own wait record is gone.
     // If the next cohort is already due when this one ends, open it before admitting any more shared steps.
-    const due = timings.length && this.now() - timings[0].heldAt >= this.timingWaitMs;
-    const tokens = holdingWindow && stored ? old : this.cleared() && timings.length && (!stored || due || (pictureIdle && !pictureReady))
-      ? timings.map(item => item.token) : [];
+    const ready = timings.filter(fits);
+    const due = ready.length && this.now() - ready[0].heldAt >= this.timingWaitMs;
+    const tokens = holdingWindow && stored ? old : this.cleared() && ready.length && (!stored || due || (pictureIdle && !pictureReady))
+      ? ready.map(item => item.token) : [];
     if (old.join() !== tokens.join()) this.write('gpu_timing_window', tokens.length ? { tokens } : null);
-    return { steps, reserved, timings, next: timings.find(item => tokens.includes(item.token)), open: holdingWindow || tokens.length > 0 };
+    return { steps, reserved, timings, ready, next: timings.find(item => tokens.includes(item.token)), open: holdingWindow || tokens.length > 0 };
   }
   async pictureQueueIdle() {
     // The watcher calls this only after a complete scan found no admissible picture batch. A watchdog's waiting
@@ -428,7 +442,7 @@ class Slots {
       this.write(name, entry);
       held.set(name, entry);
     }
-    const { steps, reserved, timings, next, open } = this.schedule(held, resources, identities,
+    const { steps, reserved, timings, ready, next, open } = this.schedule(held, resources, identities,
       this.pictureQueueEmpty(), holder.mode === 'shared' ? holder : null);
     const own = steps.filter(item => holder.jobKey && item.jobKey === holder.jobKey);
     const activeTiming = steps.filter(item => item.mode === 'solo');
@@ -441,7 +455,10 @@ class Slots {
       blocked = 'timing window'; scheduled = true;
       ahead = [...activeTiming, ...(next ? [next] : [])];
     } else if (holder.mode === 'solo') {
-      if (activeTiming.length || next?.token !== holder.token) {
+      if (!activeTiming.length && !open && !ready.some(item => item.token === holder.token)) {
+        // Cannot fit even on a drained card: only the resource shortfall holds it, and that time counts (R293, #3199).
+        blocked = '';
+      } else if (activeTiming.length || next?.token !== holder.token) {
         blocked = open ? 'timing window' : 'waiting for timing window'; scheduled = true;
         ahead = activeTiming.length ? activeTiming : (next ? [next] : timings.slice(0, 1));
       } else if (steps.length) {
