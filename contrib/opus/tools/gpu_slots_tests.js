@@ -547,6 +547,23 @@ async function soloStarvation3182() {
   assert(await queued.step(nextStage, undefined, { tx }), 'the queue job resumes after the solo step');
   pass('issue 3182: a solo step waits for live stages only, and a shared queue job\'s next stage waits behind it');
 
+  // Artoo on PR 3186: with room for one demand only, the idle booking's declared need must not keep the solo out while
+  // that job's next stage is held behind the solo, or both wait until the solo times out.
+  const tight = setup('3182-tight-vram');
+  capacity(tight.root, 1);
+  assert(await tight.step(job(60, 'BAKE queue', { queue: true }), undefined, { tx }));
+  assert(await tight.step(job(61, 'BAKE stage 1', { queueToken: '60' }), undefined, { tx }));
+  const tightSolo = job(62, 'timing probe', { mode: 'solo' });
+  assert.equal(await tight.step(tightSolo, undefined, { tx }), null);
+  await tight.release('61');
+  const tightNext = job(63, 'BAKE stage 2', { queueToken: '60' });
+  assert.equal(await tight.step(tightNext, undefined, { tx }), null, 'the next stage waits behind the pending solo');
+  assert(await tight.step(tightSolo, undefined, { tx }), 'the solo starts with room for its own demand');
+  assert.equal(await tight.step(tightNext, undefined, { tx }), null, 'no overlap while solo measures');
+  await tight.release('62');
+  assert(await tight.step(tightNext, undefined, { tx }), 'the queue job resumes after the solo step');
+  pass('issue 3182: under room for one demand, a solo step and a shared job\'s next stage both complete, without overlap');
+
   // A solo queue job keeps its own gpu_solo booking while its timing stage runs and after that stage ends.
   const soloQueue = setup('3182-solo-queue');
   const soloJob = job(50, 'SPEED queue', { queue: true, mode: 'solo' });

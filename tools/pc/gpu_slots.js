@@ -352,7 +352,10 @@ class Slots {
     // A solo queue job books its whole batch, so it still waits for every other booking.
     const busy = holder.queue ? others : others.filter(items => items.some(item => !item.queue || item.mode === 'solo'));
     const reserved = { ram: 0, vram: 0 };
-    for (const items of others) {
+    // A booking with no live step cannot start one while this solo waits or runs, so a solo step does not reserve its
+    // declared demand (Artoo on PR 3186: under tight VRAM that reservation kept the solo and the job's next stage both
+    // waiting). The live readings still count what that job really uses.
+    for (const items of holder.mode === 'solo' ? busy : others) {
       // The live reading accounts for running children. Reserve declared demand during preparation
       // and for a short time after the watchdog registers a child, before it has allocated memory.
       const stages = items.filter(item => !item.queue);
