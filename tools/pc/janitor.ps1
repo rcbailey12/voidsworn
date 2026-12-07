@@ -3,6 +3,7 @@
 . (Join-Path $PSScriptRoot 'janitor_salvage.ps1')
 . (Join-Path $PSScriptRoot 'janitor_neon.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay.ps1')
+. (Join-Path $PSScriptRoot 'janitor_export.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -719,6 +720,26 @@ function Test-JanitorCap($kind, $name, $limit) {
   Log "time cap: stopped the $kind folders at $name after $([int]$script:clock.Elapsed.TotalSeconds) s (cap $limit s); the next run starts there"
   $script:resume[$kind] = $name
   return $true
+}
+function Get-JanitorTemp {
+  # Issue 3076 (Dec 6, 15:20 UTC): an after-job janitor inherits the finished job's private TEMP (Temp\voidsworn-run-<id>),
+  # which the job's own cleanup had just removed, and the whole run stopped on it. The scan root is always the shared TEMP
+  # that holds those run folders.
+  $temp = [IO.Path]::GetFullPath((Runner-Temp)).TrimEnd('\','/')
+  $parts = $temp -split '[\\/]'
+  for ($i = 1; $i -lt $parts.Count; $i++) {
+    if ($parts[$i] -match '\Avoidsworn-run-') { return ($parts[0..($i - 1)] -join [IO.Path]::DirectorySeparatorChar) }
+  }
+  return $temp
+}
+function Test-VanishedFolder($record, $dir) {
+  $e = $record.Exception
+  while ($e) {
+    if ($e -is [Management.Automation.ItemNotFoundException] -or $e -is [IO.DirectoryNotFoundException] -or
+        $e -is [IO.FileNotFoundException]) { return $true }
+    $e = $e.InnerException
+  }
+  return -not (Test-Path -LiteralPath $dir.FullName)
 }
 function Write-FolderTime($dir, $since) {
   $s = [int]($script:clock.Elapsed.TotalSeconds - $since)
@@ -1562,16 +1583,42 @@ if ($trigger -eq '--install-task') {
   catch { Write-Host "janitor task setup failed: $($_.Exception.Message)"; exit 1 }
   exit 0
 }
+if ($trigger -eq '--after-export') {
+  # Issue 3076: g2_export.bat calls this right after a successful promote. Old export folders only; it never fails the build.
+  $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+  $exitCode = 0
+  try {
+    $build = if ($args.Count -eq 3) { [IO.Path]::GetFullPath($args[1]).TrimEnd('\','/') }
+    if (-not $build -or $args[2] -cnotmatch '\Aexport-candidate-[0-9a-f-]{36}\z' -or -not [string]::Equals($build,
+        [IO.Path]::GetFullPath((Join-Path $root 'build')).TrimEnd('\','/'), [StringComparison]::OrdinalIgnoreCase)) {
+      throw 'usage: janitor.bat --after-export <the PC build folder> <export-candidate-id just built>'
+    }
+    Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
+    $script:log = Open-JanitorLog $root
+    $now = [DateTime]::UtcNow
+    if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+    Log "janitor --after-export at $($now.ToString('o'))"
+    if (Cleanup-Paused) { Log 'janitor skipped during the PC pause'; exit 0 }
+    $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0; $script:freedByKind = @{}
+    $script:cleanupKind = 'other existing cleanup'
+    Clear-ExportFolders $build $args[2] $false $now
+    Log ("space freed: $($script:wouldFreeBytes) bytes ({0:N1} GB) by $($script:wouldFreeCount) removals" -f ($script:wouldFreeBytes / 1GB))
+  } catch {
+    $exitCode = 1
+    Log "old exports skipped: $($_.Exception.Message)"
+  } finally { if ($script:log) { $script:log.Dispose() } }
+  exit $exitCode
+}
 $automatic = $trigger -in @('--nightly','--low-space','--after-job')
 if ($args.Count -gt 1 -or (-not $automatic -and $trigger -notin @($null,'--dry-run','--live'))) {
-  Write-Host 'usage: janitor.bat [--dry-run | --live | --nightly | --low-space | --after-job]'
+  Write-Host 'usage: janitor.bat [--dry-run | --live | --nightly | --low-space | --after-job | --after-export <build> <candidate>]'
   exit 2
 }
 $dryRun = -not ($automatic -or $trigger -eq '--live')
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GCM_INTERACTIVE = 'never'
 $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
-$temp = [IO.Path]::GetFullPath((Runner-Temp)).TrimEnd('\','/')
+$temp = Get-JanitorTemp
 $now = [DateTime]::UtcNow
 $salvageRoot = Join-Path $root 'salvage'
 $soloClaim = $false
@@ -1696,31 +1743,42 @@ try {
     catch { Log "kept lane $board (scan unavailable: $($_.Exception.Message))" }
   }
   Log "time: lanes and runner records done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  # Issue 3076: the export job's own cleanup, again here as a backstop (keeps the newest candidate).
+  $script:cleanupKind = 'other existing cleanup'
+  if (-not (Test-DeepTarget)) { Clear-ExportFolders (Join-Path $root 'build') '' $dryRun $now }
+  # Issue 3076: T3 worktrees are the biggest single leftover (about 3 GB each), so they come before TEMP.
+  $script:cleanupKind = 'Neon T3'
+  if (-not (Test-DeepTarget)) { Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.45)) }
+  Log "time: Neon worktrees done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   foreach ($dir in (Get-RotatedFolders $temp $resumeAt.temp)) {
-    if (Test-DeepTarget) { break }
-    if (Test-JanitorCap 'temp' $dir.Name ([int]($capSeconds / 2))) { break }
-    $since = $script:clock.Elapsed.TotalSeconds
-    Assert-GpuQuiet -SoloOnly
-    $records = $recordedScratch[$dir.FullName]
-    $script:cleanupKind = if (@($records | Where-Object { $_ -and $_.Lane -ne 'work217' }).Count -or
-      (-not $records -and $dir.Name -match '^voidsworn-run-[1-9][0-9]*-')) { 'Codex sandbox' } else { 'other existing cleanup' }
-    $hasOwner = -not ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-      (Test-Path -LiteralPath (Join-Path $dir.FullName $scratchOwnerFile))
-    if (-not $hasOwner -and -not ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $dir.Name -match $legacyScratch) {
-      # Older scratch from before ownership tokens: our exact tool names, a day untouched, no process naming it.
-      Clear-ScratchFolder $dir $Matches['issue'] 'scratch named by our tools' 24 $temp $now $dryRun $activeLegacy -Legacy
+    try {
+      if (Test-DeepTarget) { break }
+      if (Test-JanitorCap 'temp' $dir.Name ([int]($capSeconds * 0.6))) { break }
+      $since = $script:clock.Elapsed.TotalSeconds
+      Assert-GpuQuiet -SoloOnly
+      $records = $recordedScratch[$dir.FullName]
+      $script:cleanupKind = if (@($records | Where-Object { $_ -and $_.Lane -ne 'work217' }).Count -or
+        (-not $records -and $dir.Name -match '^voidsworn-run-[1-9][0-9]*-')) { 'Codex sandbox' } else { 'other existing cleanup' }
+      $hasOwner = -not ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        (Test-Path -LiteralPath (Join-Path $dir.FullName $scratchOwnerFile))
+      if (-not $hasOwner -and -not ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $dir.Name -match $legacyScratch) {
+        # Older scratch from before ownership tokens: our exact tool names, a day untouched, no process naming it.
+        Clear-ScratchFolder $dir $Matches['issue'] 'scratch named by our tools' 24 $temp $now $dryRun $activeLegacy -Legacy
+        Write-FolderTime $dir $since
+        continue
+      }
+      if (-not $records -and -not $hasOwner -and $dir.Name -notmatch '^(voidsworn|issue|tune2-|stage7-checked-)') { continue }
+      $issue = if ($records) { $records[0].Issue } elseif ($hasOwner -and
+          $dir.Name -match '\Avoidsworn-run-([1-9][0-9]*)-[0-9a-f]{32}\z') { $Matches[1] }
+      Clear-ScratchFolder $dir $issue 'owned TEMP scratch' 3 $temp $now $dryRun $activeLegacy -TempScratch -Records $records -HasOwner $hasOwner
       Write-FolderTime $dir $since
-      continue
+    } catch {
+      # Issue 3076: a folder that vanishes mid-scan (a runner removed its own scratch) is skipped, never fatal.
+      if (Test-VanishedFolder $_ $dir) { Log "skipped $($dir.FullName): it vanished during the scan ($($_.Exception.Message))"; continue }
+      throw
     }
-    if (-not $records -and -not $hasOwner -and $dir.Name -notmatch '^(voidsworn|issue|tune2-|stage7-checked-)') { continue }
-    $issue = if ($records) { $records[0].Issue } elseif ($hasOwner -and
-        $dir.Name -match '\Avoidsworn-run-([1-9][0-9]*)-[0-9a-f]{32}\z') { $Matches[1] }
-    Clear-ScratchFolder $dir $issue 'owned TEMP scratch' 3 $temp $now $dryRun $activeLegacy -TempScratch -Records $records -HasOwner $hasOwner
-    Write-FolderTime $dir $since
   }
   Log "time: TEMP folders done at $([int]$script:clock.Elapsed.TotalSeconds) s"
-  $script:cleanupKind = 'Neon T3'
-  if (-not (Test-DeepTarget)) { Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.7)) }
   $script:cleanupKind = 'relayed jobs and pictures'
   if (-not $deferJobs -and -not (Test-DeepTarget)) {
     Clear-BenchResults $now $dryRun $temp ([int]($capSeconds * 0.78))
@@ -1732,36 +1790,42 @@ try {
   $jobFolders = if (-not $deferJobs) { Get-RotatedFolders $root $resumeAt.root }
   if ($deferJobs) { $script:resume.root = $resumeAt.root }
   foreach ($dir in $jobFolders) {
-    if (Test-DeepTarget) { break }
-    # Issue 1396: suffixed job folders (opus1369b, opus1211_run6, opus1373probe2) and playtest folders (pt1120c) too.
-    $issue = ''
-    if ($dir.Name -match $helperJobName) { $issue = $Matches['issue'] }
-    elseif ($dir.Name -notmatch $playtestJobName) { continue }
-    # A linked job folder is never entered: no lease or file inside it is opened (review of PR 1592).
-    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($dir.FullName) (a linked job folder is never entered)"; continue }
-    if (Test-JanitorCap 'root' $dir.Name $capSeconds) { break }
-    $since = $script:clock.Elapsed.TotalSeconds
-    if (Test-JanitorGpuClaim) {
-      Log "deferred $($trigger.Substring(2)) job-folder pass: a GPU claim is active"
-      $deferJobs = $true
-      $script:resume.root = $dir.Name
-      break
-    }
-    $script:helperGone = $false
-    Clear-ScratchFolder $dir $issue 'helper folder with its results relayed' 24 $temp $now $dryRun $activeLegacy -Helper -Mirror $mirror
-    if (-not $script:helperGone) {
-      Invoke-JobRelayCleanup $dir $issue $temp $dryRun $activeLegacy
-      if ($issue) {
-        foreach ($attempt in $dir.EnumerateDirectories('out_*')) {
-          if ($attempt.Name -notmatch '\Aout_\d{8}_\d{6}_\d+\z') { continue }
-          Clear-DirectRelayResult $attempt $dir $dir.Name '\APASS\z' $issue $dryRun $activeLegacy $temp
-        }
+    try {
+      if (Test-DeepTarget) { break }
+      # Issue 1396: suffixed job folders (opus1369b, opus1211_run6, opus1373probe2) and playtest folders (pt1120c) too.
+      $issue = ''
+      if ($dir.Name -match $helperJobName) { $issue = $Matches['issue'] }
+      elseif ($dir.Name -notmatch $playtestJobName) { continue }
+      # A linked job folder is never entered: no lease or file inside it is opened (review of PR 1592).
+      if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($dir.FullName) (a linked job folder is never entered)"; continue }
+      if (Test-JanitorCap 'root' $dir.Name $capSeconds) { break }
+      $since = $script:clock.Elapsed.TotalSeconds
+      if (Test-JanitorGpuClaim) {
+        Log "deferred $($trigger.Substring(2)) job-folder pass: a GPU claim is active"
+        $deferJobs = $true
+        $script:resume.root = $dir.Name
+        break
       }
-      $script:cleanupKind = 'other existing cleanup'
-      Clear-JobCheckouts $dir $issue $temp $now $dryRun $activeLegacy $mirror
-      $script:cleanupKind = 'relayed jobs and pictures'
+      $script:helperGone = $false
+      Clear-ScratchFolder $dir $issue 'helper folder with its results relayed' 24 $temp $now $dryRun $activeLegacy -Helper -Mirror $mirror
+      if (-not $script:helperGone) {
+        Invoke-JobRelayCleanup $dir $issue $temp $dryRun $activeLegacy
+        if ($issue) {
+          foreach ($attempt in $dir.EnumerateDirectories('out_*')) {
+            if ($attempt.Name -notmatch '\Aout_\d{8}_\d{6}_\d+\z') { continue }
+            Clear-DirectRelayResult $attempt $dir $dir.Name '\APASS\z' $issue $dryRun $activeLegacy $temp
+          }
+        }
+        $script:cleanupKind = 'other existing cleanup'
+        Clear-JobCheckouts $dir $issue $temp $now $dryRun $activeLegacy $mirror
+        $script:cleanupKind = 'relayed jobs and pictures'
+      }
+      Write-FolderTime $dir $since
+    } catch {
+      # Issue 3076: a folder that vanishes mid-scan (a runner removed its own scratch) is skipped, never fatal.
+      if (Test-VanishedFolder $_ $dir) { Log "skipped $($dir.FullName): it vanished during the scan ($($_.Exception.Message))"; continue }
+      throw
     }
-    Write-FolderTime $dir $since
   }
   if (-not $deferJobs) { Log "time: job folders done at $([int]$script:clock.Elapsed.TotalSeconds) s" }
   if (-not $dryRun) {
