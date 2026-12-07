@@ -18,6 +18,7 @@ extends RefCounted
 
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const WOUND := preload("res://fx/layers/wound_mesh.gd")
 
 static var _patched := {}   # not GPU: patched shader text by source hash
 
@@ -62,6 +63,13 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	var seed_v := fposmod(local.dot(Vector3(1.73, 3.11, 2.37)) + float(hit_id) * 2.39996, TAU)
 	var variant := wound_variant(local, hit_id)
 	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE * float(variant.size), seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
+	# Run 9 (Neon look r8: B16_23 wound 1 peaked north over the dorsal rib to the tentacle root): the mouth turns so its
+	# big lobes lie where the skin round the hit stays level, and draws in a little where a rib or a fall-away is still
+	# under a lobe. Its shape is unchanged; the skin cut turns with it (it reads the same frame).
+	var fit := _settle_mouth(target.hull if target is Object else null, local, n, x, y, mouth, size)
+	x = fit[0]
+	y = n.cross(x)
+	mouth.x *= float(fit[1])
 	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth, "variant": variant}
 	# Run 8 (Neon look r7: two heavy wounds on B21_11's pod made a flat slab cut by slits): wounds that overlap are one
 	# cavity. This wound's shell, skirt and rim give way inside an older wound's mouth (wound_mesh.gd), and each older
@@ -121,6 +129,48 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	return wound
 
 
+# How badly the skin round the hit leaves the hit's plane at each of 24 angles (a step up or down, a turn, a miss), and the
+# turn of the mouth about the hit normal that keeps its lobes off those angles. Returns [x axis, radius scale].
+static func _settle_mouth(hull, local: Vector3, n: Vector3, x: Vector3, y: Vector3, mouth: Vector4, size: float) -> Array:
+	if hull == null or not hull.has_method("ray"):
+		return [x, 1.0]
+	const M := 24
+	var reach := size * 0.38
+	var bad := []
+	for j in M:
+		var a := float(j) / M * TAU
+		var b := 0.0
+		# Out along each angle, past the mouth's biggest lobe: the worst of three steps.
+		for r in [0.75, 1.0, 1.3]:
+			var at := local + (x * cos(a) + y * sin(a)) * mouth.x * float(r)
+			var hit: Dictionary = hull.ray(at + n * reach, -n)
+			var br := 2.0
+			if not hit.is_empty():
+				var off := n.dot((hit.p as Vector3) - at)
+				if absf(off) < reach:
+					br = clampf(absf(off) / (0.22 * mouth.x), 0.0, 1.5) + clampf((0.97 - n.dot(hit.n)) * 3.0, 0.0, 1.5)
+			b = maxf(b, br)
+		bad.append(b)
+	var best := 0.0
+	var best_cost := INF
+	for k in 32:
+		var phi := float(k) / 32.0 * TAU
+		var cost := 0.0
+		for j in M:
+			var a := float(j) / M * TAU
+			cost += float(bad[j]) * maxf(WOUND.mouth_f(mouth, a - phi) - 0.97, 0.0)
+		# Keep the hit's own turn when nothing is gained.
+		cost += 0.002 * minf(phi, TAU - phi)
+		if cost < best_cost:
+			best_cost = cost
+			best = phi
+	var worst := 0.0
+	for j in M:
+		var a := float(j) / M * TAU
+		worst = maxf(worst, float(bad[j]) * clampf((WOUND.mouth_f(mouth, a - best) - 0.97) / 0.30, 0.0, 1.0))
+	return [(x * cos(best) + y * sin(best)).normalized(), 1.0 - 0.10 * clampf(worst, 0.0, 1.0)]
+
+
 # Issue 3019 run 6: no two heavy wounds alike (Ryan Dec 6). Seeded by the hit id and its place on the hull, so a replay matches:
 # the mouth's size, the bowl's depth, how far the torn lip curls, the muscle bundles, the sacs and the torn sinew strands.
 # The outline keeps run 5's shape (Ryan: "the wound shape is right"); its lobes already turn with the hit's phases.
@@ -135,6 +185,19 @@ static func wound_variant(local: Vector3, hit_id := 0) -> Dictionary:
 		var snapped := k >= intact
 		strands.append([turn + k * TAU / (intact + torn) + rng.randf_range(-0.4, 0.4), rng.randf_range(-0.7, 0.7),
 			rng.randf_range(0.10, 0.32), rng.randf_range(0.016, 0.055), snapped, rng.randf()])
+	# Issue 3019 run 9 (Neon look r8: the strands crowded each wound and hid its inside): at most two whole strands and
+	# one snapped. The draws above are kept, so every other seeded choice of each wound stays as run 8 had it.
+	var kept := []
+	var n_whole := 0
+	var n_snapped := 0
+	for st: Array in strands:
+		if bool(st[4]) and n_snapped < 1:
+			kept.append(st)
+			n_snapped += 1
+		elif not bool(st[4]) and n_whole < 2:
+			kept.append(st)
+			n_whole += 1
+	strands = kept
 	var out := {"size": rng.randf_range(0.90, 1.10), "depth": rng.randf_range(0.80, 1.30), "curl": rng.randf_range(0.55, 1.6),
 		"fibres": rng.randi_range(12, 20), "sacs": rng.randi_range(2, 5), "strands": strands}
 	# Issue 3019 run 7: the broken shell (wound_mesh.gd, fx_hull fx_armour): how many plates its outline broke into, how

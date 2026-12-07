@@ -207,6 +207,10 @@ uniform vec3 paint_tint = vec3(1.0);
 uniform vec2 paint_uv;
 uniform vec2 paint_u;
 uniform vec2 paint_v;
+// Run 9 (Neon look r8: flat untextured pebbles): a shard's top is the hull's own carapace, its roughness and normal maps too.
+uniform bool carapace_maps = false;
+uniform sampler2D hull_orm : hint_default_white, filter_linear_mipmap;
+uniform sampler2D hull_normal : hint_normal, filter_linear_mipmap;
 varying vec4 wound_layers;         // bowl: fibre, muscle, membrane weights and the bundle crest; sinew: slack, along
 varying float pocket_depth;
 varying float wound_kind;
@@ -229,10 +233,12 @@ void vertex() {
 		VERTEX.z -= CUSTOM0.x * mouth_shape.x * 0.018 * (1.0 + sin(scene_t * 2.1 + COLOR.a * 6.2831853));
 		// Run 8 (Neon look r7: B21_11's strands broke into dotted 1 px hairlines at cam 26): a strand is never thinner
 		// than about 1.6 px on screen. The ring radius rides in CUSTOM0.z; the vertex moves out along its own normal.
+		// Run 9 (Neon look r8: run 8 held a 1.6 px radius, so every strand was 3.2 px or more and read as a stick): the
+		// floor is a 1.6 px diameter, and it never adds more than a hair (1.5% of the mouth).
 		float dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 		float per_px = 2.0 * dist / max(PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y, 1.0);
 		float scale = max(length(MODEL_MATRIX[0].xyz), 1e-5);
-		VERTEX += normalize(NORMAL) * clamp(1.6 * per_px / scale - CUSTOM0.z, 0.0, mouth_shape.x * 0.04);
+		VERTEX += normalize(NORMAL) * clamp(0.8 * per_px / scale - CUSTOM0.z, 0.0, mouth_shape.x * 0.015);
 	}
 #endif
 #ifndef LIP
@@ -366,10 +372,19 @@ void fragment() {
 		// A pried shard's top: the hull's own paint, a little darker where it broke loose.
 		// Run 8: the band under the skin cut (0.50) is the hull exactly, so the cut's pixel steps read as hull, not seam.
 		float loose = wound_kind < 0.48 ? 0.82 : 1.0;
-		col = painted ? texture(hull_paint, paint_uv + UV2.x * mouth_shape.x * paint_u + UV2.y * mouth_shape.x * paint_v).rgb
-			* paint_tint * loose : scute * mix(0.75, 1.1, g) * loose;
+		vec2 puv = paint_uv + UV2.x * mouth_shape.x * paint_u + UV2.y * mouth_shape.x * paint_v;
+		col = painted ? texture(hull_paint, puv).rgb * paint_tint * loose : scute * mix(0.75, 1.1, g) * loose;
 		rough = 0.58;
 		spec = 0.30 * smoothstep(0.10, 0.40, ndv);
+		if (wound_kind < 0.48) {
+			// Run 9: a shard wears the carapace it broke from: the hull's roughness and ribbed normal map,
+			// and grime in its grain.
+			if (carapace_maps) {
+				rough = texture(hull_orm, puv).g;
+				NORMAL_MAP = texture(hull_normal, puv).rgb;
+			}
+			col *= mix(0.72, 1.0, g);
+		}
 	} else if (wound_kind > 0.15) {
 		// The shell's broken cross-section: laminated horn, its outer finish a thin dark line on top, the laminae in
 		// bands through the plate's depth, wandering per broken plate.
@@ -420,7 +435,8 @@ void fragment() {
 	AO = occl;
 	// Run 8: stronger cavity shadow and fibre relief (r7's 0.6 and 0.22 left the tissue smooth, Neon look r7).
 	AO_LIGHT_AFFECT = 0.85;
-	NORMAL_MAP_DEPTH = wound_kind < 0.15 ? 0.45 * body.a * (1.0 - 0.5 * smoothstep(0.5, 0.97, pocket_depth)) : 0.0;
+	NORMAL_MAP_DEPTH = wound_kind < 0.15 ? 0.45 * body.a * (1.0 - 0.5 * smoothstep(0.5, 0.97, pocket_depth))
+		: (carapace_maps && wound_kind > 0.38 && wound_kind < 0.48 ? 1.0 : 0.0);
 #endif
 #ifndef GASH
 #ifdef LIP
@@ -680,6 +696,11 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 			m.set_shader_parameter("paint_uv", paint.get("uv", Vector2.ZERO))
 			m.set_shader_parameter("paint_u", paint.get("u", Vector2.ZERO))
 			m.set_shader_parameter("paint_v", paint.get("v", Vector2.ZERO))
+			# Run 9: the hull's own roughness and normal maps, when its finish has them, so a shard is carapace.
+			if maps.size() >= 3 and maps[1] is Texture2D and maps[2] is Texture2D:
+				m.set_shader_parameter("carapace_maps", true)
+				m.set_shader_parameter("hull_orm", maps[1])
+				m.set_shader_parameter("hull_normal", maps[2])
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
 	if gash:

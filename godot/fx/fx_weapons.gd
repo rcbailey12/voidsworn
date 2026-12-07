@@ -546,7 +546,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
 				hp = aimed
 	if not exact:
-		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero)
+		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero, hd.has("quad"))
 	if rhythm != null:
 		clusters[sec] = hp
 	if on_shield:

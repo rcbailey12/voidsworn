@@ -286,12 +286,14 @@ void fx_crack_run(vec2 p, vec2 a, vec2 b, float s0, float len, float stop, float
 	float s = s0 + d.y * len;
 	if (s > stop) { return; }
 	float w = scale * fx_crack_w(s, stop, R);
-	if (d.x < w - px * 0.75) { gone = true; }
-	float band = 1.0 - smoothstep(max(w - px, 0.0), w * 2.6 + px * 1.5, d.x);
+	// Run 9 (Neon look r8: the cracks nearly vanished at cam 26): about halfway back to run 7. The split opens from
+	// under half a pixel wide (r7 0, r8 0.75 px), its shaded bevel is wider and leans more, and it is darker (below).
+	if (d.x < w - px * 0.4) { gone = true; }
+	float band = 1.0 - smoothstep(max(w - px, 0.0), w * 3.0 + px * 1.8, d.x);
 	crack = max(crack, band * 0.45);
 	vec2 e = normalize(b - a);
 	vec2 across = vec2(-e.y, e.x);
-	tilt -= across * sign(dot(p - a, across)) * 0.16 * band;
+	tilt -= across * sign(dot(p - a, across)) * 0.22 * band;
 }
 // Returns the signed distance to the broken outline less the cut margin (the skin is cut where it is under -0.035 R).
 float fx_armour(int i, float x, float y, float R, float px, inout float crack, inout vec2 tilt, out bool gone) {
@@ -626,8 +628,9 @@ if (fx_wound_back > 0.0) {
 // Run 6: the broken armour round it: dark open seams, and each loose plate leaning its own way, so the shell catches the
 // light as broken fragments. The skin's own normal is bent, nothing is painted on.
 if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
-	// Run 8: a shaded chipped bevel, not ink (r7's 0.85 made every crack a pitch-black line).
-	fx_surface_tone *= 1.0 - 0.55 * fx_crack;
+	// Run 8: a shaded chipped bevel, not ink (r7's 0.85 made every crack a pitch-black line). Run 9: 0.72, about halfway
+	// back (r8's 0.55 left the cracks near invisible at cam 26, Neon look r8); still a bevel, never a 1 px black line.
+	fx_surface_tone *= 1.0 - 0.72 * fx_crack;
 	// A seam is a shadowed gap: no sheen in it (a rough seam spread the light and read as a pale outline).
 	SPECULAR *= 1.0 - 0.9 * fx_crack;
 	vec3 fx_lean_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * (inverse(mat3(fx_hull_frame)) * fx_tilt));
@@ -2111,8 +2114,11 @@ func hit_point(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO) ->
 
 # Routine fire chooses real plating from the cached section. Prefer points first seen
 # from the approach side and keep close shots in the same patch of plating.
+# Issue 3019 run 9 (Neon look r8: B21_11's broadside row still put two of three heavy hits on its aft ventral pod):
+# side_aim is a look bench row that names the flank (hd "quad"). Then the facing leads, not the line to the shooter,
+# and the hit keeps to the flank's middle band rather than a pod that bulges toward the shooter. Battle never sets it.
 func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, near := Vector3.INF,
-		volley_aim := false, hero := false) -> Dictionary:
+		volley_aim := false, hero := false, side_aim := false) -> Dictionary:
 	if sp.is_empty():
 		return {"p": c, "n": (from - c).normalized()}
 	var section := PackedInt32Array()
@@ -2143,6 +2149,9 @@ func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, 
 			# to the closest rim can put the full flash behind the ship.
 			if sec >= 0 and ssec[i] != sec:
 				s -= 2.0
+		elif side_aim and quad >= 0:
+			s += n.dot(want) * 0.8 + (p - c).dot(want) / maxf(box.size.dot(want.abs()) * 0.5, 0.001) * 0.5 \
+				+ entry.dot(approach) * 0.4 - absf((p - core).y) / maxf(H * 0.5, 0.001) * 1.2
 		else:
 			s += n.dot(incoming) * 0.65 + (p - c).dot(incoming) / reach + entry.dot(approach) * 0.8
 		if clustered:
