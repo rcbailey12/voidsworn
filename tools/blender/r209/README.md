@@ -8,7 +8,7 @@ Report and sheets: `docs/shots/ship_pipeline/route209/README.md`. Design note: `
 | `armA.py` | Arm A: the hand build on the AI massing underlay (station table, hard-point parts, modest detail). |
 | `armB.py` | Arm B cells B0 to B3: imports the TRELLIS.2 generations, fits them into the same slots and hard points, adds the shared structure. |
 | `armB_fix.json` | Per-generation turn fixes found by eye in the assembly check (the cleanup cost of Arm B). |
-| `render.py` | Same lights, exposure and cameras for every cell: hero (paint, clay), top / side / below orthographic (paint, clay), battle crop, break pieces from two quarters. |
+| `render.py` | Same lights, exposure and cameras for every cell: hero (paint, clay), top / side / below orthographic (paint, clay), battle crop, break pieces from two quarters. Since issue 3078 the battle crop is the game's battle camera and V2 light from `build_sheets/battle_view.py`, the same view as `paint_sheet.py` cam170 (the 55 degree orthographic studio shot is retired). |
 | `sheets.py` | Phone-width comparison sheets from the renders (PIL, runs outside Blender). |
 | `report_table.py` | The per-cell numbers table for the report. |
 

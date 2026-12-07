@@ -289,6 +289,7 @@ func _finish_launch(prefetch := false) -> void:
 		music.name = "Music"
 		add_child(music)
 		music.set_volume(float(settings.get("music_volume", 0.7)))
+		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 		music.set_on(bool(settings.get("music", true)))
 	if not args.has("bot-runs"):
 		ui_sound = Sfx.new()
@@ -494,6 +495,7 @@ func _apply_settings() -> void:
 		_settings_to_battle(battle)
 	if music != null:
 		music.set_volume(float(settings.get("music_volume", 0.7)))
+		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 		music.set_on(bool(settings.get("music", true)))
 	_settings_to_ui_sound()
 
@@ -520,6 +522,7 @@ func _apply_display() -> void:
 func apply_volumes() -> void:
 	if music != null:
 		music.set_volume(float(settings.get("music_volume", 0.7)))
+		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 	if battle != null and is_instance_valid(battle) and battle.sfx != null:
 		battle.sfx.set_volume(float(settings["volume"]))
 		battle.sfx.set_effects_volume(float(settings.get("effects_volume", 1.0)))
