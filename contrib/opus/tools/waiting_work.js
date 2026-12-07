@@ -13,7 +13,7 @@
 //     3 days whose target issue is still open, not labelled ryan or running, and whose open PR has no new push since.
 //     A PASS clears when the Board sends it to Ryan and puts the ryan label on the issue; a FIX FIRST clears when the fix
 //     is pushed or a run starts.
-//   D open pull requests that stall: green with no review or comment for over an hour after the last push, no checks run
+//   D open pull requests that stall: green with no review of the current head for over an hour after the push, no checks run
 //     at all for over an hour, or a conflict with main.
 const HOUR = 3600e3;
 const FLAG_HOURS = 2;
@@ -59,13 +59,17 @@ function holdDeps(section) {
   return deps.size ? [...deps] : null;
 }
 
-// When a dependency finished: a merged PR's merge time, a closed issue's close time, or the newest merged PR naming it.
+// When a dependency finished. A PR: its merge. An issue: closed as done, or a merged PR from that issue's own job branch
+// (<seat>/issue-N, issues stay open after merges here). A Neon review branch or a PR that only says "Refs #N" does not
+// count: a review or audit of N is not N's work landing (Artoo on PR 3226).
+const BUILD_BRANCH = /^(codex|opus|work|muse|deepseek|sonnet)\/issue-(\d{2,5})$/;
 function doneAt(n, ctx) {
   const pr = ctx.pullByNumber.get(n);
   if (pr) return pr.merged_at || null;
   const iss = ctx.issueByNumber.get(n);
   if (iss && iss.state === 'closed' && iss.state_reason !== 'not_planned') return iss.closed_at;
-  const merged = ctx.pulls.filter(p => p.merged_at && prIssues(p).has(n)).map(p => p.merged_at).sort();
+  const merged = ctx.pulls.filter(p => p.merged_at && Number((BUILD_BRANCH.exec(p.head || '') || [])[2]) === n)
+    .map(p => p.merged_at).sort();
   return merged.length ? merged[merged.length - 1] : null;
 }
 
@@ -80,7 +84,7 @@ function verdictOf(text) {
 // data: { openIssues: [{number, title, labels, body, created_at, updated_at}],
 //         issues: closed issues [{number, state:'closed', state_reason, closed_at}],
 //         pulls: [{number, state, merged_at, updated_at, created_at, head, head_sha, title, body, checks,
-//                  mergeable_state, head_date, last_review_at, draft}],
+//                  mergeable_state, head_date, head_reviewed, draft}],
 //         reviews: [{pr, file, at, verdict, target}] }   (Neon reviews)
 function analyzeWaiting(data, now) {
   const pulls = data.pulls || [];
@@ -137,7 +141,7 @@ function analyzeWaiting(data, now) {
     if (!since) continue;
     if (p.checks === 'none' && age(now, since) > 1) out.noChecks.push({ pr: p.number, title: p.title, age: age(now, since) });
     if (p.checks === 'success' && !p.draft && age(now, since) > 1 &&
-        !(p.last_review_at && Date.parse(p.last_review_at) > Date.parse(since))) {
+        !p.head_reviewed) {
       out.unreviewed.push({ pr: p.number, title: p.title, age: age(now, since) });
     }
   }
@@ -156,11 +160,17 @@ function reportWaiting(w) {
   sec('Holds that lifted but nothing started', w.lifted, x => `#${x.issue} ${x.title} (waited on ${x.deps.map(n => '#' + n).join(', ')}, done ${hrs(x.age)} ago)${flag(x.age)}`);
   sec('Neon reviews with no next step (send PASS to Ryan and label the issue ryan; push or run the fix for FIX FIRST)', w.neon,
     x => `#${x.target} ${x.verdict}: ${x.file} (review PR #${x.pr}, ${hrs(x.age)} ago${x.prs.length ? ', work PR ' + x.prs.map(n => '#' + n).join(', ') : ''})${flag(x.age)}`);
-  sec('Green pull requests nobody has reviewed since the last push', w.unreviewed, x => `#${x.pr} ${x.title} (green, ${hrs(x.age)} since push)${flag(x.age)}`);
+  sec('Green pull requests with no review of the current head (a review or comment naming its sha)', w.unreviewed, x => `#${x.pr} ${x.title} (green, ${hrs(x.age)} since push)${flag(x.age)}`);
   sec('Pull requests with no checks run', w.noChecks, x => `#${x.pr} ${x.title} (${hrs(x.age)} since push)${flag(x.age)}`);
   sec('Pull requests that conflict with main', w.conflict, x => `#${x.pr} ${x.title} (last push ${hrs(x.age)} ago)${flag(x.age)}`);
   L.push(`Held and still waiting (not counted): ${w.held.length ? w.held.map(x => '#' + x.issue + ' on ' + x.deps.map(n => '#' + n).join('+')).join(', ') : 'none'}.`, '');
   return L.join('\n');
+}
+
+function headReviewed(sha, reviews, comments) {
+  if (reviews.some(r => r.commit_id === sha && !BOTS.test(r.user || ''))) return true;
+  const short = (sha || '').slice(0, 8);
+  return short.length === 8 && comments.some(c => (c.body || '').includes(short));
 }
 
 // ---- live data, REST only (RULEBOOK 2.5). `request(args)` runs gh and returns stdout.
@@ -174,10 +184,11 @@ function fetchWaiting(repo, now, base, request) {
     Object.assign(p, d);
     p.head_date = request(['api', `repos/${repo}/commits/${p.head_sha}`, '--jq', '.commit.committer.date']).trim();
     if (p.checks === 'success') {
-      const rv = jsonLines(request(['api', `repos/${repo}/pulls/${p.number}/reviews?per_page=100`, '--jq', '.[] | {at: .submitted_at, user: .user.login}']));
-      const cm = base.comments.filter(c => Number(c.issue) === p.number).map(c => ({ at: c.created_at, user: c.user }));
-      const times = [...rv, ...cm].filter(x => x.at && !BOTS.test(x.user || '')).map(x => x.at).sort();
-      p.last_review_at = times.length ? times[times.length - 1] : null;
+      // Reviewed = a review of this exact head: a GitHub review on the head commit, or a comment that names the head's
+      // sha (reviews are pinned to the commit read). A status note like "GPU queued" is not a review (Artoo, PR 3226).
+      const rv = jsonLines(request(['api', `repos/${repo}/pulls/${p.number}/reviews?per_page=100`, '--jq', '.[] | {commit_id, user: .user.login}']));
+      const cm = base.comments.filter(c => Number(c.issue) === p.number && !BOTS.test(c.user || ''));
+      p.head_reviewed = headReviewed(p.head_sha, rv, cm);
     }
   }
   // Neon reviews: neon/ pull requests from the last 3 days that add or change contrib/neon/reviews/*.md.
@@ -203,4 +214,4 @@ function fetchWaiting(repo, now, base, request) {
   return { openIssues, issues: base.issues, pulls: base.pulls, reviews };
 }
 
-module.exports = { analyzeWaiting, reportWaiting, fetchWaiting, holdDeps, currentSection, verdictOf, prIssues, FLAG_HOURS };
+module.exports = { headReviewed, analyzeWaiting, reportWaiting, fetchWaiting, holdDeps, currentSection, verdictOf, prIssues, FLAG_HOURS };

@@ -1,7 +1,7 @@
 'use strict';
 // Tests for waiting_work.js. Each case is one of the Dec 7 misses in Neon's audit 3214 (planted), plus its quiet twin.
 const assert = require('node:assert/strict');
-const { analyzeWaiting, reportWaiting, holdDeps, currentSection, verdictOf } = require('./waiting_work.js');
+const { analyzeWaiting, reportWaiting, holdDeps, currentSection, verdictOf, headReviewed } = require('./waiting_work.js');
 
 const now = Date.parse('2026-12-07T16:00:00Z');
 const t = h => new Date(now - h * 3600e3).toISOString();
@@ -29,6 +29,8 @@ const data = {
     job(2964, ['codex'], '## THIS IS THE JOB NOW (run 13)\nBuild.\nHOLD: start only when Muse issue 3043 lands.\n'), // lifted (item 6)
     job(2916, ['codex'], '## Waiting (run 3, not started; queue after PR 2881 (2851) merges)\n'),                  // lifted (item 6)
     job(2925, ['codex'], '## Waiting (run 1; queue after PR 3400 merges)\n'),                                       // still held
+    job(3221, ['opus'], '## THIS IS THE JOB NOW (run 1)\nHOLD: start only when issue 3080 lands.\n'), // 3080 open; only a Neon audit merged
+    job(3080, ['opus'], 'impl', 1),
     job(2968, ['codex'], '## THIS IS THE JOB NOW (run 2)\nHOLD: start only when issue 2967 lands.\n'),            // lifted, and the PR moved since
     job(3125, ['opus'], '## THIS IS THE JOB NOW (run 3)\n'),
     job(3120, ['opus'], '## THIS IS THE JOB NOW (run 1)\n'),
@@ -46,14 +48,16 @@ const data = {
     { number: 2969, state: 'open', head: 'codex/issue-2968', title: 'Issue 2968: y', head_sha: 'r', head_date: t(2), checks: 'pending', created_at: t(40) },
     // Work PRs.
     { number: 3131, state: 'open', head: 'claude/project-thread-qlopi0', title: 'Wire pilots', body: 'Refs #3125', head_sha: 'a', head_date: t(12), checks: 'success', draft: true, created_at: t(30) },
-    { number: 3126, state: 'open', head: 'claude/project-thread-g1', title: 'Galaxy fix', body: 'Refs #3120', head_sha: 'b', head_date: t(5), checks: 'success', last_review_at: t(4), created_at: t(30) },
+    { number: 3126, state: 'open', head: 'claude/project-thread-g1', title: 'Galaxy fix', body: 'Refs #3120', head_sha: 'b', head_date: t(5), checks: 'success', head_reviewed: true, created_at: t(30) },
     { number: 3092, state: 'open', head: 'claude/project-thread-g2', title: 'Trim', body: 'Refs #3065', head_sha: 'c', head_date: t(0.5), checks: 'success', created_at: t(30) },
     { number: 3105, state: 'open', head: 'claude/project-thread-g3', title: 'Quit log fix', body: 'Refs #3102', head_sha: 'd', head_date: t(21), checks: 'success', created_at: t(25) }, // item 11
     { number: 3087, state: 'open', head: 'claude/project-thread-g4', title: 'Slice', body: 'Refs #3068', head_sha: 'e', head_date: t(3), checks: 'none', mergeable_state: 'dirty', created_at: t(30) }, // item 3
     { number: 3500, state: 'open', head: 'claude/project-thread-g5', title: 'Fresh', body: '', head_sha: 'f', head_date: t(0.3), checks: 'none', created_at: t(0.3) },
     // Neon review PRs.
+    { number: 3216, state: 'closed', merged_at: t(3), head: 'neon/issue-3214', title: 'Issue 3214: audit', body: 'Refs #3214 Refs #3080' },
+    { number: 3240, state: 'closed', merged_at: t(3), head: 'claude/project-thread-z', title: 'Board notes', body: 'Refs #3080' },
     { number: 3177, state: 'closed', merged_at: t(3), head: 'neon/issue-3125-ear-r3', title: 'Issue 3125: ear r3', body: 'Refs #3125', created_at: t(4) },
-    { number: 3210, state: 'open', head: 'neon/issue-3120-galaxy-look', title: 'Issue 3120: look', body: 'Refs #3120', head_sha: 'n2', head_date: t(1), checks: 'success', created_at: t(1), last_review_at: t(0.5) },
+    { number: 3210, state: 'open', head: 'neon/issue-3120-galaxy-look', title: 'Issue 3120: look', body: 'Refs #3120', head_sha: 'n2', head_date: t(1), checks: 'success', created_at: t(1), head_reviewed: true },
     { number: 3207, state: 'closed', merged_at: t(2), head: 'neon/issue-3065-look-r3', title: 'Issue 3065: look r3', body: '', created_at: t(2) },
   ],
   reviews: [
@@ -68,7 +72,7 @@ const data = {
 const w = analyzeWaiting(data, now);
 assert.deepEqual(w.idle.map(x => x.issue), [3137]);
 assert.deepEqual(w.lifted.map(x => x.issue).sort(), [2916, 2964]);
-assert.deepEqual(w.held.map(x => x.issue), [2925]);
+assert.deepEqual(w.held.map(x => x.issue).sort(), [2925, 3221]); // a Neon audit or a Refs line does not lift a hold
 assert.deepEqual(w.neon.map(x => x.target).sort(), [3120, 3125]);
 assert.deepEqual(w.neon.find(x => x.target === 3125).prs, [3131]);
 assert.deepEqual(w.unreviewed.map(x => x.pr), [3105]);       // 3131 is a draft, 3126 reviewed since, 3092 pushed 30 min ago
@@ -81,7 +85,15 @@ assert.match(md, /#3137 job 3137 \(quiet 19 h\) \*\*OVER 2 H\*\*/);
 assert.match(md, /#2964 job 2964 \(waited on #3043, done 16 h ago\) \*\*OVER 2 H\*\*/);
 assert.match(md, /#3125 PASS: ear_3125_r3\.md \(review PR #3177, 4 h ago, work PR #3131\)/);
 assert.match(md, /#3120 PASS: look_3120_galaxy_r1\.md \(review PR #3210, 1 h ago, work PR #3126\)$/m); // under 2 h: no flag
-assert.match(md, /Held and still waiting \(not counted\): #2925 on #3400\./);
+assert.match(md, /Held and still waiting \(not counted\): #2925 on #3400, #3221 on #3080\./);
+
+// Artoo case 2: only a review of the current head counts; a status note or an old review does not.
+const sha = 'abcdef1234567890';
+assert.equal(headReviewed(sha, [], [{ user: 'board', body: 'GPU queued for this PR' }]), false);
+assert.equal(headReviewed(sha, [{ commit_id: 'old0000000000000', user: 'board' }], []), false);
+assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'github-actions[bot]' }], []), false);
+assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'board' }], []), true);
+assert.equal(headReviewed(sha, [], [{ user: 'artoo', body: 'Artoo (technical review) at abcdef12: no blockers' }]), true);
 
 // An empty board says so.
 const quiet = reportWaiting(analyzeWaiting({ openIssues: [], issues: [], pulls: [], reviews: [] }, now));
