@@ -10,7 +10,7 @@ const WeaponMix := preload("res://audio/weapon_mix.gd")
 # synth take when listed, exactly as SFX._layers and SFX.play do, with the voice caps, gaps, salvo thinning and buses.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
-const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.5, "engines": 0.8}
+const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
 # Issue 3118: where the battle effects sit against the music. The weight ladder (weapon_mix.gd FIRE_RMS_DB, trimmed by
 # audio/test/weapon_loudness.js) places cues against each other and was never set against the score, so at the default
 # settings a 60 s battle measured effects about 4 LU under the music (bench/mix_capture.gd). This lift is the one place
