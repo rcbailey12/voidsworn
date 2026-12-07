@@ -521,9 +521,13 @@ janitor keeps for one day. While their tools run, both put `tools/pc/pysite` on 
 Python's `tempfile.mkdtemp` folders with a plain mkdir that inherits the TEMP folder's access (only inside the job's own `voidsworn-run-*` scratch; any other folder keeps Python's private one, Artoo after PR 1537), and the picture
 provenance self-test removes its own folder after a PASS (issue 1535: Python 3.12.4+ on Windows gives mkdtemp folders a
 private access list, and 31 such folders, about 49 GB, could not be removed by cleanup 4 on Nov 21; the PC proof board/pc-out-1535 showed that private list alone is the cause, with no elevation involved). When a job_wrap job ends, the janitor runs once more with `--after-job` in a
-hidden window. That run shares the hourly allowance with the low-space trigger, skips without a word while another
-janitor holds its lock, any `gpu_slot_N` or `gpu_solo` claim file is non-empty or the Board's pause is on, and stops
-between folders if a GPU claim starts, so a solo measurement is never timed alongside it. The watchdog and scratch_done.ps1 check the
+hidden window. That run shares the hourly allowance with the low-space trigger and skips without a word while another
+janitor holds its lock or the Board's pause is on. A GPU claim, shared or solo, never stops or defers a janitor run or
+pass: removing files does not need the GPU. While a `gpu_solo` claim is live the janitor runs at idle CPU priority and
+leaves its heavy Git work (nightly repack and GC, the relay mirror trim) for the next night. A folder that vanishes while
+the janitor scans it is logged and skipped, never a reason to stop the run (issue 3192, Board Dec 7 2026: the last full run
+crashed on a vanished TEMP folder on Dec 6 and every run after it was skipped behind solo claims while 198 GB of idle Neon
+worktrees piled up). The watchdog and scratch_done.ps1 check the
 Board's pause right before each removal and keep the folder for a later pass. Why: these four leftovers
 refilled C: by about 120 GB a day between nightly runs (issue 1180 dry run 2).
 The log gives each candidate's size, decision and reason, along with free space before and after. The Board reads the dry
