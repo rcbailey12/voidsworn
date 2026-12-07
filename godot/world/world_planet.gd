@@ -821,9 +821,11 @@ void fragment() {
 		float ray = 0.0;
 		float cr = craters_r(d, 5.0, 0.5, ray) + craters_r(d, 13.0, 0.6, ray) * 0.6 + craters(d, 34.0, 0.65) * 0.35 + craters(d, 90.0, 0.7) * 0.18;
 		alb = mix(ca, cb, m * 0.85) * (0.8 + 0.35 * fb(q * 12.0, 4));
-		alb *= 1.0 + cr * 0.35;
+		// Issue 3096 r3 (Neon r2: moon craters read soft at backdrop size): firmer rims. A moon is under 200 px on screen,
+		// so the shading the sun throws off each rim, not more texels, is what reads as sharp.
+		alb *= 1.0 + cr * 0.45;
 		alb = mix(alb, cc * 1.05, clamp(ray, 0.0, 1.0) * 0.45);
-		relief = 0.5 + cr * 0.3 - m * 0.05;
+		relief = 0.5 + cr * 0.42 - m * 0.05;
 	} else {
 		// ice world (issue 1765): bright glacial plains with faint wide bands of older ice, blue-grey chaos terrain of broken blocks, fine fractures, a few craters, and a glossy
 		// sheen for the sun to catch
@@ -939,11 +941,12 @@ void fragment() {
 	vec3 up_o = abs(n0.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
 	vec3 t_o = normalize(cross(up_o, n0));
 	vec3 b_o = cross(n0, t_o);
-	// Issue 3096: the step is one texel of the bake, or one screen pixel when the disc is smaller than the map (the old
-	// fixed 0.003 rad was two texels of a 4K map and blurred every crater rim). Heights divide by the step, so a broad
-	// slope lights the same as before and only the fine relief the old step skipped over comes through.
+	// Issue 3096: the step is one texel of the bake, never wider than the old fixed 0.003 rad (two texels of a 4K map,
+	// which blurred every crater rim; one texel of a 2K moon, unchanged). Heights divide by the step, so a broad slope
+	// lights the same as before and only the fine relief the old step skipped over comes through. Run 2 widened it to a
+	// screen pixel on small discs, which averaged moon crater rims away (Neon r2: moons 2 to 11 percent softer).
 	float texel = 6.28318530718 / float(textureSize(tex_b, 0).x);
-	float hs = max(texel, min(length(ds_x), length(ds_y)));
+	float hs = min(texel, 0.003);
 	vec3 dsx = spun(normalize(n0 + t_o * hs), TIME * spin);
 	vec3 dsy = spun(normalize(n0 + b_o * hs), TIME * spin);
 	float slope = 0.003 / hs;
