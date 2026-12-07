@@ -468,12 +468,13 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
   if (!godot && !blender) return requested === 'solo' || requested === 'shared' ? requested : '';
   if (godot && /(?:^|\s)--headless(?:\s|$)/i.test(args)) return '';
   if (requested === 'solo') return 'solo';
-  if (sharedOverride(requested, sharedWhy)) return 'shared';
   // Only explicitly marked CPU-only Blender steps can skip a Blender claim.
   // Godot still detects GPU work and takes solo for timing scripts.
   if (blender) return requested === 'none' ? '' : 'shared';
   // Known benches remain solo even if their checkout has not been prepared yet.
   if (/--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
+  // A stated reason overrides only the source-text scan below, never an explicit bench flag or entry point (Artoo on PR 3252).
+  if (sharedOverride(requested, sharedWhy)) return 'shared';
   const project = /--path\s+(?:"([^"]+)"|(\S+))/.exec(args);
   const base = project ? path.resolve(cwd, project[1] || project[2]) : cwd;
   const visited = new Set();

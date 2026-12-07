@@ -273,6 +273,9 @@ async function main() {
   const reason = 'picture probe shares a script with timing';
   const override = classify(timingArgs, 'shared', reason);
   assert.equal(override.mode, 'shared');
+  // Artoo on PR 3252: a reason never shares an explicit bench flag or known bench entry point.
+  for (const bench of [timingArgs + ' --measure', timingArgs + ' --bench', '--script res://scene_gate.gd -- --measure', 'res://bench/scene_gate.tscn'])
+    assert.equal(classify(bench, 'shared', reason).mode, 'solo', bench);
   const overrideRoot = path.join(root, 'shared-override');
   put(path.join(overrideRoot, 'gpu_go.txt'), 'GPU cleared');
   const acquire = ['acquire', overrideRoot, override.label, String(process.pid)];
