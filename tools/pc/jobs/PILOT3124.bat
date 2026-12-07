@@ -58,9 +58,13 @@ echo start PILOT3124 %PIN_ARG% branch %BR% before %BEFORE% %DATE% %TIME% > "%RES
 set "LIST=%J%\overlay_list.txt"
 rem the pilot's stage 6 numbers are never read; no solo timing claim for them (6_lod.bat RECIPE_LOD_TIMING)
 set "RECIPE_LOD_TIMING=off"
+rem a detail-floor FAIL is reported, not a stop, so Ryan sees every hull at cam 26/170 (5_paint_bake.bat RECIPE_DETAIL_PILOT;
+rem the floor still binds publishing, R555). Each such hull is named in result.txt.
+set "RECIPE_DETAIL_PILOT=1"
 if exist "%LIST%" del /q "%LIST%"
 set "FAILED="
 set "HULL_FAILS="
+set "DETAIL_FAILS="
 
 rem tools_live first (the installed main tools), else this file's own folder
 set "TLV="
@@ -118,6 +122,7 @@ if exist "%LB_HOME%\runs\%LB_RUN_NAME%\pre_run.txt" copy /y "%LB_HOME%\runs\%LB_
 echo 3 bench sheets in pc-out\sheets >> "%RES%"
 
 :done
+if defined DETAIL_FAILS echo detail floor FAIL (shown for Ryan, not publishable, R555):%DETAIL_FAILS% >> "%RES%"
 if defined HULL_FAILS if not defined FAILED set "FAILED=hulls:%HULL_FAILS%"
 if defined FAILED (echo done FAILED: %FAILED% >> "%RES%") else (echo done PASS >> "%RES%")
 rem ---- 4. relay to voidsworn-relay-2, on a pass or a fail, so the Board sees either. tools_live first, else this file's own
@@ -159,6 +164,8 @@ if not exist "%H_SHIPDIR%\%H_CODE%.glb" (echo 1 %H_CODE% FAILED: no saved instal
 if not exist "%H_ENTRY%" (echo 1 %H_CODE% FAILED: no manifest entry at %H_ENTRY% >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
 if exist "%VT%\%H_DIR%\out\recipe\shots" robocopy "%VT%\%H_DIR%\out\recipe\shots" "%D%\shots\%H_CODE%" *.png *.jpg *.json /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
 echo 1 %H_CODE% ship job PASS >> "%RES%"
+set "H_LOGD=%VT%\%H_DIR%\out\recipe\log_detail.txt"
+if exist "%H_LOGD%" findstr /b /c:"detail check FAIL" "%H_LOGD%" > nul && (echo 1 %H_CODE% detail check FAIL ^(pilot report only, not publishable^) >> "%RES%" & set "DETAIL_FAILS=%DETAIL_FAILS% %H_CODE%")
 rem 2. the receipt: the default build, clean environment, from the receipt checkout at the same commit
 setlocal
 for /f "delims==" %%V in ('set VS_ 2^>nul') do set "%%V="

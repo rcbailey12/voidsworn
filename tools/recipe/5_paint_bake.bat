@@ -74,8 +74,15 @@ rem and publish sheets (offer_sheet.py) and the publish (publish_ship.py) refuse
 set "TMO_STEP=recipe 5 detail check"
 if /i not "%BAKE%"=="bake_sheet.py" (echo detail check NOT RUN: bake %BAKE% is not the paint stack, so this ship cannot be offered or published> "%JOB%\log_detail.txt" & type "%JOB%\log_detail.txt")
 if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 "%JOB%\%CELL%.blend" -P "%RC%\detail_check.py" -- "%JOB%" %CELL% "%R209_SHIP%" > "%JOB%\log_detail.txt" 2>&1
-if /i "%BAKE%"=="bake_sheet.py" if not "%ERRORLEVEL%"=="0" (findstr /c:"detail check" "%JOB%\log_detail.txt" & echo Stage 5 FAILED: the surface-detail check failed: a flat clay surface. See %JOB%\log_detail.txt & goto bad)
+set "DETAIL_ERR=%ERRORLEVEL%"
+rem RECIPE_DETAIL_PILOT=1 (a pilot for Ryan's cam 26/170 look, R547; issue 3124 run 2): a clean "detail check FAIL" verdict
+rem is reported and the pilot goes on, so he sees the pictures. The floor still binds (R555: detail floors stay fails): the
+rem FAIL line stays in log_detail.txt, so offer_sheet.py and publish_ship.py refuse the ship. A check that wrote no verdict
+rem still stops the stage.
+if /i "%BAKE%"=="bake_sheet.py" if not "%DETAIL_ERR%"=="0" if "%RECIPE_DETAIL_PILOT%"=="1" findstr /b /c:"detail check FAIL" "%JOB%\log_detail.txt" > nul && (findstr /b /c:"detail check FAIL" "%JOB%\log_detail.txt" & echo Stage 5: detail check FAIL kept for a pilot ^(RECIPE_DETAIL_PILOT=1^): this ship cannot be offered or published & goto detail_done)
+if /i "%BAKE%"=="bake_sheet.py" if not "%DETAIL_ERR%"=="0" (findstr /c:"detail check" "%JOB%\log_detail.txt" & echo Stage 5 FAILED: the surface-detail check failed: a flat clay surface. See %JOB%\log_detail.txt & goto bad)
 if /i "%BAKE%"=="bake_sheet.py" (findstr /b /c:"PASS detail check" /c:"OPT-OUT detail check" "%JOB%\log_detail.txt" || (echo Stage 5 FAILED: the surface-detail check wrote no PASS line. See %JOB%\log_detail.txt & goto bad))
+:detail_done
 if /i "%BAKE%"=="bake_sheet.py" if exist "%JOB%\density.json" "%BPY%" -c "import json,sys;d=json.load(open(sys.argv[1]))['summary'];print('Stage 5 R224 density (reported, not a pass bar): paint flags',len(d['paint_flags']),'mesh flags',len(d['mesh_flags']));[print('  ',f) for f in d['paint_flags']+d['mesh_flags']]" "%JOB%\density.json"
 :baked
 rem the ship's own fitted concept camera (stage 3), so the concept side still belongs to this ship and not to C15s_23

@@ -33,6 +33,15 @@ which are lower.
 | Glasswrights (`ithar`) | 0.47 | 0.02 | 0.01 | CD5, GV2, GW4: least 0.59 / 0.030 / 0.013 (smooth pearl glass by design) |
 | any other | 1.34 | 0.13 | 0.14 | the Navy floor |
 
+**R540 surfaces against these floors (issue 3124 run 2, Dec 7 2026).** The Eclipse and Meridian albedo floors were set from
+the paint R540 replaced (Eclipse from the old E11 paint, 0.502). On the R540 machined register PILOT3124 measured D9_23 0.324,
+D20_23 0.352, D22_23 0.297, d_scythe_s 0.326, d_jackal_h 0.353 (floor 0.400) and O3_11 0.093 (floor 0.130); cloud 2048 bakes
+read the same. Plate value steps and texel grain move the number by 0.00 to 0.03; only denser engraving does, and twice the
+register (E13 0.406, E11 0.332) busies Ryan's "smooth machined bands" pick. The floors stay fails (R555): a pilot may set
+RECIPE_DETAIL_PILOT=1 (tools/recipe/5_paint_bake.bat) to report a FAIL and go on to Ryan's cam 26/170 views (R547), and
+publish_ship.py and offer_sheet.py still refuse the ship. Follow-up: once Ryan has judged those views, recalibrate the
+Eclipse and Meridian floors by this file's method on the R540 ships he accepts, with his dated words.
+
 **What tells clay from finished.** On the Navy, colour contrast is the number that separates. O2 and O3, the ships Ryan
 caught looking like clay, measure 0.095 and 0.070. The accepted Dominion and Iron Mandate measure 0.174 and 0.222. O2 and O3
 have as much relief (1.80, 1.71) as the accepted ships (1.68, 1.71).
