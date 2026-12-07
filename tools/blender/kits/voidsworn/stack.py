@@ -330,8 +330,11 @@ def for_ship(code):
 
     # run 22 (Neon's r21 look: the relief floor passed by 0.004 deg): a deeper, broader hammered and rolled breakup in the
     # Vigil's iron (the grain layer's normal only; no colour, no seams), so grazing light breaks up on the broad plates
+    # issue 3155 run 2: a hammered tone in the iron itself at the hammer-blow scale (colour_grain, the Navy's 1413 layer, at
+    # a scale the 1024 detail check resolves; the finer 320 grain stays the relief), so a broad forged plate is never one
+    # flat value. Real forging variation, no painted seams or rivets.
     layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
-                  parts_patchwork=1.0)
+                  parts_patchwork=1.0, colour_grain=.14, colour_grain_scale=70.)
     return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': vigil_panel_nodes,
                               'hull_bump_distance': lambda _: .0014,
                               'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
@@ -365,8 +368,9 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None):
     plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
                   attribute_name='ps_authored_panels').outputs['Fac']
     island = c.geo.outputs['Random Per Island']
-    # A small value change per real plate, not alternating blocks of paint.
-    span = .08
+    # A small value change per real plate, not alternating blocks of paint (issue 3155 run 2: .08 to .16, so the light and
+    # dark plates interlock as clearly on the rolled-out hulls as on the Vigil's narrower courses)
+    span = .16
     step = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', island, .5), span)
     col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
     # Darken occluded seats and expose a little bare iron on the actual cut
@@ -376,7 +380,7 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None):
     cavity = ramp(nt, c.ao, .97, .82)
     lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .30, .75), math_(nt, 'SUBTRACT', 1, cavity))
     col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .12 * amount))
-    cavity = math_(nt, 'MULTIPLY', cavity, .58 * amount)
+    cavity = math_(nt, 'MULTIPLY', cavity, .75 * amount)   # issue 3155 run 2: .58 to .75, deeper seats under each lap
     col = mixc(nt, col, GRIME, cavity)
     return col, None
 

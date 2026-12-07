@@ -357,7 +357,7 @@ def build(K):
     # from this sheet's rings, cut round every fitting and round the trunk footing and ridge spike zones
     for nm_, rs_, spec in plate_jobs:
         acc, (RV, RF), laid = HP.forged_scale(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'],
-                                              closed=spec.get('closed', True), unit=UNIT, clear=list(K.keepouts) + [zones])
+                                              closed=spec.get('closed', True), unit=UNIT, clear=K.plate_clear() + [zones])
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S9O_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')

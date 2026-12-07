@@ -2297,7 +2297,8 @@ def scale_lames(rings, faces, pitch, mats, *, bays=None, angle=26., closed=True,
 
 
 def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clear=(), margin=.02, min_piece=.10,
-            seed=0, audit=None, rivets=True, stations=None, merge_lips=False, vrange=None, splits=None, skip=()):
+            seed=0, audit=None, rivets=True, stations=None, merge_lips=False, vrange=None, splits=None, skip=(),
+            sub_courses=1):
     """Lapped forged courses along the ship over the given facets: `courses` per facet, each tucked under the one above
     with its lower edge standing proud over the one below, cut into strakes about `length` long with butt joints staggered
     course by course. stations: x positions where every course breaks (frames); a strake never runs across one. clear: true
@@ -2362,6 +2363,35 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                         while e <= steps and free[e] == free[s]:
                             e += 1
                         a, b = xx[s], xx[e - 1]
+                        if not free[s] and sub_courses > 1 and abs(vlip - vback) * w >= 2 * .055:
+                            # issue 3155 run 2: a fitting no longer blanks the whole course height over its run. The course
+                            # splits into narrower lapped courses there, and each one is cut round the fitting in x, so the
+                            # cladding steps round a hatch the way the lames already do in v (the bare shell beside small
+                            # fittings read as clay: V15_37 bare shell 22 percent of the visible skin, the Vigil 7)
+                            m_ = max(2, min(sub_courses, int(abs(vlip - vback) * w / .055)))
+                            for q in range(m_):
+                                qa = vback + (vlip - vback) * q / m_
+                                qb = vback + (vlip - vback) * (q + 1) / m_
+                                f2 = [not _blocked(ch, x, x, qa, qb, clear, margin) for x in xx[s:e]]
+                                t = 0
+                                while t < len(f2):
+                                    u = t
+                                    while u < len(f2) and f2[u] == f2[t]:
+                                        u += 1
+                                    a2, b2 = xx[s + t], xx[s + u - 1]
+                                    if f2[t] and a2 - b2 >= min_piece:
+                                        k2 = max(1, int(math.ceil((a2 - b2) / .6)))
+                                        _lame_mesh(ch, [((a2 - (a2 - b2) * i / k2, qa), (a2 - (a2 - b2) * i / k2, qb))
+                                                        for i in range(k2 + 1)], spec, body[mat],
+                                                   body[mat] if merge_lips else lip, studs, rivets)
+                                        laid += 1
+                                        if audit:
+                                            audit(j, (b2, a2), a2 - b2, abs(qb - qa) * w, 'plate')
+                                    elif audit:
+                                        audit(j, (b2, a2), a2 - b2, abs(qb - qa) * w, 'fitting' if not f2[t] else 'filler')
+                                    t = u
+                            s = e
+                            continue
                         # a facet tapering to nothing (a ramp's end) keeps its own forged face: no strake thinner than .055 (R551 sliver)
                         if not free[s] or a - b < min_piece or abs(vlip - vback) * w < .055:
                             if audit:
@@ -2642,8 +2672,39 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
             for j in side:
                 ch = _Chart(sub, j, (j + 1) % n)
                 wmax = max(ch.width(cf - (cf - ca) * q / 8) for q in range(9))
-                courses = max(1, min(3, round(wmax / (.34 * s))))
-                emit(clinker(sub, [j], 1.1 * s, courses, names, spec=lap, stations=edges, skip=skip, **common))
+                # issue 3155 run 2: up to six courses, so a wide capital deck keeps the Vigil's course width (about .34 a unit);
+                # at three a 51-length deck took courses three times as wide, broad flat strakes the detail check reads as clay
+                courses = max(1, min(6, round(wmax / (.34 * s))))
+                emit(clinker(sub, [j], 1.1 * s, courses, names, spec=lap, stations=edges, skip=skip, sub_courses=3, **common))
+    # issue 3155 run 2: the Vigil's riveted steel rail (voidsworn_S10.py: edge_rail down the deck edge and the chine chamfers)
+    # on every narrow chamfer that follows a clad face, so the rolled-out hulls carry it too (their chamfers were bare shell
+    # strips: V18_51's long chines read as the flat clay the detail check flags). Each chamfer is railed once (by the job
+    # that clads the face before it); the rail breaks round fittings and at the clean bands, like the cladding.
+    railed = 0
+    for j in range(n if closed else n - 1):
+        if j in faces or (j - 1) % n not in faces:
+            continue
+        ch = _Chart(rings, j, (j + 1) % n)
+        wmax = max(ch.width(x0 - L * q / 8) for q in range(9))
+        if wmax >= .1 * s or wmax < .02:
+            continue
+        stepsr = max(8, int(L / .05))
+        xx = [x0 - L * q / stepsr for q in range(stepsr + 1)]
+        free = [not _blocked(ch, x, x, .15, .85, clear, margin) and not any(lo_ <= x <= hi_ for hi_, lo_ in skip)
+                for x in xx]
+        q = 0
+        while q <= stepsr:
+            e = q
+            while e <= stepsr and free[e] == free[q]:
+                e += 1
+            a, b = xx[q], xx[e - 1]
+            if free[q] and a - b >= .3 * s:
+                rail, rv = edge_rail(rings, j, a - .02, b + .02, rivet_r=.02 * s, rivet_pitch=.34 * s, closed=closed, dome=True)
+                save('sworn', rail)
+                if rv[1]:
+                    studs.append(rv)
+                railed += 1
+            q = e
     section = _ring_section(rings)
     for b in bands:
         for run in _face_runs(faces, n, closed):

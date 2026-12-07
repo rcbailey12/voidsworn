@@ -178,6 +178,7 @@ class Kit:
         self.built = []         # every part built: id, kind, inv ids, shaped, detailed (the inventory ticks)
         self.fitdata = []       # arcs, exhaust cones and apertures for the fit check
         self.keepouts = []      # (centre, radius): no hull plate under a mount
+        self.keepout_fit = {}   # keepouts index: a mount's fitted box (centre, 0, half length, half reach), plate_clear
         self.xunits = {}        # object name -> (face's piece index, piece names, piece ties, piece paints): clash.py CROSS units
         self.seats = {}         # part id -> the point the part was placed at: clash.py CROSS exempts only the hull piece there
         self.extra_seats = {}   # part id -> hull objects a through-mount is also seated in (K.seat)
@@ -267,7 +268,7 @@ class Kit:
             out, (rv, rf), count = HP.forged_scale(
                 rings, spec.get('faces', range(len(rings[0]))), spec.get('size', (.3, .5)),
                 spec.get('thick', (.02, .03)), spec.get('mats', {'siron': 1, 'siron2': 1}),
-                seed=spec.get('seed', 1), unit=spec.get('unit', HP.SCALE_UNIT), clear=list(self.keepouts))
+                seed=spec.get('seed', 1), unit=spec.get('unit', HP.SCALE_UNIT), clear=self.plate_clear())
             for mat, (v, f) in out.items():
                 if f:
                     self._obj(f'{name}_plates_{mat}', v, f, mat, grp='hull')
@@ -705,6 +706,11 @@ class Kit:
         return yo + side * hw
 
     # ---------- parts from the faction kit ----------
+    def plate_clear(self):
+        """the keep-outs for the Sunward forged cladding (issue 3155 run 2): each mount's fitted box where emit recorded one,
+        the plain (centre, radius) otherwise. Other users of keepouts keep the round form."""
+        return [self.keepout_fit.get(i, k) for i, k in enumerate(self.keepouts)]
+
     def emit(self, fid, part, M, inv=(), keep=True, keep_r=None, pivot=None):
         """place a kit part: transform it, write one object per (role, material), register it for the inventory ticks
         and its mount footprint as a plate keep-out"""
@@ -772,6 +778,16 @@ class Kit:
                 o = M.translation
                 r = keep_r or min(2.5, max((v - o).length for v in mv) * 1.05)
                 self.keepouts.append((Vector(o), r))
+                if not keep_r:
+                    # issue 3155 run 2: the mount's own footprint for the forged cladding (plate_clear): a box along the ship
+                    # (half length) by the reach across it, so a long low mount (S11's torpedo casemate: a 1.1 sphere over the
+                    # whole bow) no longer leaves the deck and facets round it bare
+                    wv = [Vector(v) for v in mv]   # part.transform(M) already placed them
+                    lo = Vector([min(v[i] for v in wv) for i in range(3)])
+                    hi = Vector([max(v[i] for v in wv) for i in range(3)])
+                    c = (lo + hi) / 2
+                    hv = max(Vector((0, v.y - c.y, v.z - c.z)).length for v in wv)
+                    self.keepout_fit[len(self.keepouts) - 1] = (c, 0., (hi.x - lo.x) / 2 * 1.05, hv * 1.05)
         inv = [inv] if isinstance(inv, str) else list(inv)
         typ = getattr(part, 'type', part.kind)   # a kit may name a part's own type (Eclipse weapons, R221); default its kind
         self.built.append(dict(id=fid, kind=part.kind, type=typ, inv=inv, shaped=True, detailed=HP.detail_ok(typ, names),

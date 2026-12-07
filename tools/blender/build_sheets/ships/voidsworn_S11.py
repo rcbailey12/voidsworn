@@ -487,7 +487,7 @@ def build(K):
         # issue 3155: the Sunward kit default is forged scale (2851 r22, Ryan's R547 OK Dec 6): lames on the level facets,
         # lapped clinker courses on the sides, clean bands on a long run, cut round every fitting (keepouts)
         acc, (RV, RF), laid = HP.forged_scale(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'],
-                                              closed=spec.get('closed', True), unit=UNIT, clear=list(K.keepouts))
+                                              closed=spec.get('closed', True), unit=UNIT, clear=K.plate_clear())
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S11_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')

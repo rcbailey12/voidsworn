@@ -82,7 +82,7 @@ class Capital:
         # their own rings at unit 0.78, cut round every fitting (keepouts)
         acc, (rv, rf), laid = self.HP.forged_scale(
             rings, faces, pitch, (0.018, 0.040), {'siron': 4, 'siron2': 3},
-            seed=seed, closed=closed, unit=0.78, clear=list(K.keepouts), bands=bands,
+            seed=seed, closed=closed, unit=0.78, clear=K.plate_clear(), bands=bands,
         )
         for mat, (v, f) in acc.items():
             if v:
