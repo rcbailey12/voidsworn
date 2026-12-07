@@ -552,24 +552,10 @@ func reset_encounter() -> void:
 			if c.has_meta("pic_key") and bool(c.get_meta("pic_live", false)):
 				pics.give(c)
 		pics.live = 0
-	# the debris plates stay as stock, but none of the last battle's: hidden and parked far off the board (a hull must not
-	# knock one awake), the neutral plate material back, and no hold on the last battle's hull pieces or their textures
-	# (combat proof on the kept stage: plates from battle 1 still floated in battle 2). PR 3083's DEATH.park_debris takes
-	# this over once both have landed.
-	for body in dstate.get("debris", []):
-		if is_instance_valid(body) and body is RigidBody3D:
-			var rb := body as RigidBody3D
-			rb.linear_velocity = Vector3.ZERO
-			rb.angular_velocity = Vector3.ZERO
-			rb.visible = false
-			rb.global_position = Vector3(0.0, -100000.0, 0.0)
-			rb.sleeping = true
-			rb.remove_meta("debris_piece")
-			rb.remove_meta("leash_born")
-			var mesh := rb.get_node_or_null("mesh") as MeshInstance3D
-			if mesh != null:
-				mesh.material_override = dstate.get("debris_mat")
-				mesh.remove_meta("pilot_plate_finish")
+	# the debris plates stay as stock, but none of the last battle's: hidden and parked off the board, the neutral plate
+	# material back, no hold on the last battle's hull pieces or their textures (combat proof on the kept stage: plates
+	# from battle 1 still floated in battle 2). One parking for every caller: fx_death.gd park_debris (PR 3083).
+	DEATH.park_debris(self)
 	_set_physics_awake(true)
 
 

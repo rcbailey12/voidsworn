@@ -282,7 +282,6 @@ func _fight(b: Node, name: String) -> void:
 	print("[loadclock] combat %s: %s" % [name, "hit, breach, death and wreck smoke reached" if missing.is_empty() else "NOT reached: " + ", ".join(missing)])
 
 
-# Issue 3055: debris plates of the kept stage still visible on the title (a parked stage must show none)
 # Issue 3055 (Board watch on COMBAT3055 r2): the pooled debris stock grows up to fx DEBRIS_CAP over a session; the soak
 # row counts it so stage_nodes growth can be told apart from a leak.
 func _debris_stock(stage) -> int:
@@ -298,6 +297,7 @@ func _debris_stock(stage) -> int:
 	return n
 
 
+# Issue 3055: debris plates of the kept stage still visible on the title (a parked stage must show none)
 func _plates_shown(stage) -> int:
 	if stage == null or not is_instance_valid(stage) or stage.get("gfx") == null or not is_instance_valid(stage.gfx):
 		return 0
