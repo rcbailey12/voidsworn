@@ -2,6 +2,7 @@ extends SceneTree
 
 const API := preload("res://rules/battle_api.gd")
 const FX := preload("res://fx/fx.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SFX := preload("res://audio/sfx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
@@ -289,8 +290,14 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 				var flight := Vector3(bright.pending[offset + 12], bright.pending[offset + 13], bright.pending[offset + 14])
 				glob_ok = glob_ok or _same_hue(flight, Vector3(green.r, green.g, green.b))
 		check(glob_ok, "Chorus retains its green flight glob toward " + ship.faction)
-		check(drops == 8 and (fumes > 0 if allow_vapour else fumes == 0) and colours_ok,
-			"bioplasma droplets keep the contact palette and only allowed hulls carry fume on " + ship.faction)
+		# Issue 3212: with the layered Chorus rupture on (the default) a Chorus hull takes the rupture contact (wet lip,
+		# olive-amber spill, no glob, no cavity flash palette); chorus_rupture_check owns that look.
+		var rupture_target: bool = ship.faction == "chorus" and RUPTURE.enabled()
+		if rupture_target:
+			check(drops == 0 and fumes == 0, "bioplasma on a rupture Chorus hull throws no contact glob or fume (R506)")
+		else:
+			check(drops == 8 and (fumes > 0 if allow_vapour else fumes == 0) and colours_ok,
+				"bioplasma droplets keep the contact palette and only allowed hulls carry fume on " + ship.faction)
 		check(dim and short_lived, "contact droplets and fume are dim and gone within two seconds on " + ship.faction)
 		var contact_streaks := 0
 		for offset in range(0, streaks.pending.size(), POOLS.STRIDE * streaks.vpp):
@@ -298,7 +305,7 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 				contact_streaks += 1
 		check(not fx.spr_kinds.has(19) and contact_streaks == 0, "bioplasma contact emits no warm vent sparks on " + ship.faction)
 		var light: Color = fx._lev.back()[4]
-		check(_same_hue(Vector3(light.r, light.g, light.b), flash_rgb), "bioplasma impact light uses the hull's flash palette on " + ship.faction)
+		check(rupture_target or _same_hue(Vector3(light.r, light.g, light.b), flash_rgb), "bioplasma impact light uses the hull's flash palette on " + ship.faction)
 		fx.step(0.16)
 		var heat_pools: Dictionary = fx.dstate.get("heat_pools", {})
 		check(not heat_pools.has(ship.id) and not fx.spr_kinds.has(21), "bioplasma leaves no orange heat spot on " + ship.faction)
@@ -316,7 +323,7 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 			if node is MeshInstance3D and str(node.name).begins_with("fx_weapon_flash") and node.material_override is ShaderMaterial \
 					and absf(float(node.material_override.get_shader_parameter("born")) - impact_at) < 0.001:
 				splash = node
-		check(splash != null and _same_hue(splash.material_override.get_shader_parameter("weapon_tint"), flash_rgb),
+		check(rupture_target or (splash != null and _same_hue(splash.material_override.get_shader_parameter("weapon_tint"), flash_rgb)),
 			"bioplasma splash uses the hull's flash palette on " + ship.faction)
 		var puffs := 0
 		var puff_colour := true

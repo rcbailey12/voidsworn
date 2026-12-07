@@ -386,7 +386,17 @@ void fragment() {
 
 static func enabled() -> bool:
 	# The whole recipe replaces the legacy contact and death. A partial switch must leave that fallback in place.
-	return SWITCH.on("core") and SWITCH.on("debris") and SWITCH.on("scorch")
+	# Issue 3212: the recipe no longer waits on the scorch switch. Scorch stays out of the default and of "all" (PR 3051,
+	# Neon blocker on issue 3146) because of its broad shader patches; the rupture's own wound lips and pockets ride on
+	# this recipe instead, through wound_parts().
+	return SWITCH.on("core") and SWITCH.on("debris")
+
+
+# Issue 3212: the Chorus wound lip and pocket (fx/layers/scorch.gd rupture_lip, rupture_pocket, warm_mats) whenever the
+# rupture recipe runs, with or without the scorch layer's broad hull, slag and wound shader patches. Null when the
+# recipe is off. load(), not preload: scorch.gd preloads this file.
+static func wound_parts():
+	return load("res://fx/layers/scorch.gd") if enabled() else null
 
 
 const INTERIOR_FACTIONS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]

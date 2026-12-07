@@ -3395,7 +3395,7 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 			if sac >= 0:
 				contact["sac"] = sac
 			target.set_meta("rupture_contact", contact)
-		var scorch = LAYERS.mod("scorch")
+		var scorch = DEATH.RUPTURE.wound_parts()   # issue 3212: the rupture's own lips, not the broad scorch switch
 		if scorch != null and severity > WW.Severity.GRAZE:
 			# Issue 3019: the pocket is a bowl under a skin cut, which needs the Forward+ damage surface. Safe mode
 			# (fx.compat) cannot open the skin, so it keeps the visible surface lip instead of a hidden floor.

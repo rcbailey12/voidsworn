@@ -382,7 +382,11 @@ func _run() -> void:
 		var l_ok := ls.size() >= 1 and ls.size() <= BREACH.INSIDE_LIGHTS
 		for src in ls:
 			l_ok = l_ok and (src["col"] as Color).is_equal_approx(acc) and float(src["reach"]) > 0.0 and not src["local_only"]
-		check(l_ok, "%s: the open cutout lights its inside softly in the faction accent (%d lights)" % [faction, ls.size()])
+		if faction == "chorus" and RUPTURE.enabled():
+			# Issue 3212: the layered Chorus wound takes its wet catches from scene light, no cavity lamp (fx_breach).
+			check(ls.is_empty(), "chorus: the layered rupture cutout has no cavity lamp (%d lights)" % ls.size())
+		else:
+			check(l_ok, "%s: the open cutout lights its inside softly in the faction accent (%d lights)" % [faction, ls.size()])
 		var int_ok := false
 		for m in s.meshes:
 			var mi1 := m as MeshInstance3D

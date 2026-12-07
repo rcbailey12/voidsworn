@@ -330,6 +330,7 @@ static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float,
 			m.set_shader_parameter("colour_sheath", MIST_TONE)
 			m.set_shader_parameter("split_wisp_tint", MIST_TONE)
 			m.set_shader_parameter("fade_in_s", MIST_FADE_IN)
+			mist.set_meta("rupture_mist", true)   # issue 3212: the R506 ichor spray, not faction smoke, for the checks
 			puffs.append(mist)
 	return puffs
 

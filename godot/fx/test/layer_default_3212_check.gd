@@ -8,6 +8,8 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 var failures := 0
 
 
@@ -38,6 +40,12 @@ func _run() -> void:
 		_check(LAYERS.on(l) and LAYERS.mod(l) != null, "plain run: layer %s is on and its script loads" % l)
 	_check(not LAYERS.on("scorch"), "plain run: scorch stays off (PR 3051, Neon blocker on issue 3146)")
 	_check(LAYERS.DEFAULT == want, "DEFAULT names the same set as \"all\"")
+	# Artoo on PR 3215: the layered Chorus death (R506) is the rupture recipe. A plain run must take it, with its own
+	# wound lips and pockets, while the broad scorch shader patches (PR 3051) stay off.
+	_check(RUPTURE.enabled(), "plain run: the Chorus rupture recipe is on")
+	_check(RUPTURE.wound_parts() != null, "plain run: the rupture's wound lips and pockets load without the scorch switch")
+	_check(LAYERS.mod("scorch") == null, "plain run: the broad scorch shader patches stay unloaded")
+	_check(not DEATH.rupture_palette(null, "chorus").is_empty(), "plain run: a Chorus death gets the rupture palette, not the legacy path")
 	# The project setting is the second way to change the default; the shipped project must not write it.
 	var ps := str(ProjectSettings.get_setting("rendering/effects/layer_split", "")).strip_edges()
 	_check(ps.is_empty(), "project.godot leaves rendering/effects/layer_split unset (got \"%s\")" % ps)
@@ -58,6 +66,7 @@ func _run() -> void:
 	OS.set_environment("VS_LAYER_SPLIT", "off")
 	LAYERS.reset()
 	_check(LAYERS.resolved().is_empty() and not LAYERS.any(), "VS_LAYER_SPLIT=off still runs the legacy path")
+	_check(not RUPTURE.enabled() and RUPTURE.wound_parts() == null, "VS_LAYER_SPLIT=off keeps the legacy Chorus death")
 	if old.is_empty():
 		OS.unset_environment("VS_LAYER_SPLIT")
 	else:

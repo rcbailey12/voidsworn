@@ -65,7 +65,9 @@ effect: a weapon hit, a shield response, a trail, a death.
   layers 2436, deaths and hits since 2419) was captured that way. So unset, the shipped exe and an editor run all mean
   `all`; `weapons` keeps the weapon-only set for comparisons; `off` is the old single-pass look and is the only valid
   control arm for a before/after run (never empty). fx/test/layer_default_3212_check.gd fails if a plain run loses a
-  layer or if project.godot, the export presets or a root launcher sets the switch. Scorch is never in `all` (it undoes PR 3051's
+  layer or if project.godot, the export presets or a root launcher sets the switch, and that a plain run takes the
+  layered Chorus rupture (R506). The rupture recipe needs only core and debris: its wound lips and pockets load through
+  `rupture.gd wound_parts()`, never through the scorch switch. Scorch is never in `all` (it undoes PR 3051's
   fix) and a run names it only on purpose (`all,scorch`, the Chorus rupture recipe). Receipts log the resolved list (`fx_layers.gd resolved()`).
   Frame-time job: contrib/opus/pc/3123/OPUS3123_FRAMETIME.bat (off, default and all arms). Method and costs:
   contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types

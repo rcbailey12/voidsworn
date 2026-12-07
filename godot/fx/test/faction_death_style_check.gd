@@ -336,6 +336,8 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true
 			var m := (n as MeshInstance3D).material_override as ShaderMaterial
 			if m == null: continue
+			if gas and n.has_meta("rupture_mist"):
+				continue   # issue 3212: the Chorus rupture's ichor spray (R506), owned by chorus_rupture_check
 			if gas:
 				res["smoke"] += 1
 				if float(m.get_shader_parameter("life_s")) == 1.0:

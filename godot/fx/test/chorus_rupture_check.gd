@@ -527,13 +527,16 @@ func _run() -> void:
 	await _contact("", "", "voidsworn", "chorus", {"shield": 4, "hull": 30, "killed": true, "breaking": true},
 		heavy_parts, "all", "low")
 	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris,scorch")
+	# Issue 3212: the recipe needs only core and debris; its own wound lip no longer waits on the scorch switch.
+	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris")
+	await _contact("", "", "voidsworn", "chorus", solid, ["wound_lip", "tissue", "ichor"], "core,debris")
 	await _check_skin_cut()
 	await _check_pocket_weight()
 	await _check_pocket_budget()
 	await _check_heavy_cut_guard()
 	await _contact("bioplasma", "bio", "chorus", "voidsworn", solid, [])
 	await _contact("", "", "voidsworn", "chorus", solid, [], "off")
-	for mode in ["sparks", "core,debris", "core,scorch", "debris,scorch"]:
+	for mode in ["sparks", "core,scorch", "debris,scorch", "weapons"]:
 		await _contact("", "", "voidsworn", "chorus", solid, [], mode)
 	await _id_only()
 	await _kill("Frigate", "blast", 0.35)

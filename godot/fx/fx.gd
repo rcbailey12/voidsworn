@@ -2765,6 +2765,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	for lname in FX_LAYERS.LAYERS:
 		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
+		if LW == null and lname == "scorch": LW = DEATH.RUPTURE.wound_parts()   # issue 3212: the Chorus wound lip
 		if LW != null and LW.has_method("warm_mats"): mats.append_array(LW.warm_mats(self))
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
 	# shader: their first launch or hit compiled them mid-fight (a 53 ms frame with 3 surface pipelines at the gate scene)

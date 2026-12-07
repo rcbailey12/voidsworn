@@ -169,7 +169,7 @@ func _kill(faction: String, cls: String, cause: String, acid_age := 0.0) -> Dict
 			if seen.has(key) or (before.has(mi.get_instance_id()) and is_equal_approx(float(before[mi.get_instance_id()]), born)): continue
 			seen[key] = true
 			var kind := str(mi.get_meta("fx_picture_kind", ""))
-			if kind in HAZE or kind == "gas":
+			if (kind in HAZE or kind == "gas") and not mi.has_meta("rupture_mist"):   # issue 3212: R506 ichor spray
 				res["haze"] += 1
 			if kind == "split_gas":
 				res["split_gas"] += 1

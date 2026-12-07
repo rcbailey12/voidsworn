@@ -6701,7 +6701,7 @@ static func _has_rupture_face(piece: Dictionary) -> bool:
 static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: Vector3, faces: Array) -> void:
 	var core = LAYERS.mod("core")
 	var debris = LAYERS.mod("debris")
-	var scorch = LAYERS.mod("scorch")
+	var scorch = RUPTURE.wound_parts()   # issue 3212: the rupture's own lips, not the broad scorch switch
 	var L: float = s.hull.L
 	var paint: Dictionary = _debris_spec(s).get("surface_finish", {})
 	for i in faces.size():

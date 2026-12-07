@@ -85,6 +85,10 @@ func _check_fire(fx: FX, s) -> void:
 	fx._lev.clear()
 	s._anchors["a1"] = {"p": Vector3(0, 2.5, 0), "n": Vector3.UP, "t": {}}
 	var emitter := {"kind": "fire", "sec": 1, "st": 4, "id": "check"}
+	if not DEATH.rupture_palette(s).is_empty():
+		# Issue 3212: with the layered Chorus rupture on (the default), the wet lip replaces the generic haze (R506).
+		_check(not s._build_damage_emitter(fx, emitter), s.faction + " rupture breach draws no damage plume (R506)")
+		return
 	_check(s._build_damage_emitter(fx, emitter) and emitter.has("mat"), s.faction + " breach keeps the attached damage plume")
 	if emitter.has("mat"):
 		var core: Vector3 = emitter.mat.get_shader_parameter("colour_core")

@@ -3,6 +3,7 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
@@ -69,6 +70,13 @@ func _check_wounds(faction: String) -> void:
 	# Allocator entry is the same one sync_ship reaches, independent of geometry rebuild timing.
 	s.stage = [0, 1, 0]
 	s._refresh_damage_emitters(fx)
+	if not DEATH.rupture_palette(s).is_empty():
+		# Issue 3212: the layered Chorus rupture (the default) keeps its wet lip and draws no plume over it (R506).
+		s.stage = [4, 4, 4]
+		s._refresh_damage_emitters(fx)
+		_check(s._damage_emitters.all(func(e): return not is_instance_valid(e.get("node"))), faction + " rupture wounds draw no damage plume")
+		await _end()
+		return
 	var scorch: Dictionary = s._damage_emitters[0]
 	var m := _material(scorch)
 	_check(scorch.form == PLUME.Form.SCORCH and m.get_shader_parameter("core_power") == 0.0, "stage 1 is cold")
