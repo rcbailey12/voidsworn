@@ -1,5 +1,5 @@
 @echo off
-rem Issue 3124 run 1 (PILOT3124): pilot rebakes of every Meridian and Eclipse hull still on the old finish, so Ryan sees
+rem Issue 3124 run 2 (PILOT3124; run 1 was 9f5b68c6): pilot rebakes of every Meridian and Eclipse hull still on the old finish, so Ryan sees
 rem them at cameras 26 and 170 before any final bake (R547; R526 all or nothing per faction; R540 surfaces).
 rem NOTHING IS INSTALLED: each ship job installs only into its own slot clone, and the bench lays the pilots over its own
 rem checkout (PILOT3124_overlay.bat). Queue it with the full commit of the branch it builds:
@@ -16,7 +16,12 @@ rem      every passed pilot laid over the bench's own checkout (LB_PRE_RUN = PIL
 rem      The fleet part draws the AI hulls (H4_11, H8_23, D9_23, D20_23, D22_23, O2_37, O3_11); the three variants
 rem      (d_scythe_s, d_jackal_h, d_harvester_t) are not AI hulls, so their pictures are the ship job's own battle and
 rem      close shots in pc-out\shots\<code>.
-rem   4. relays pilot3124\pc-out to voidsworn-relay branch pc-out-3124r1 (results mode), on a pass or a fail.
+rem   4. relays pilot3124\pc-out to voidsworn-relay-2 branch pc-out-3124r2 (results mode), on a pass or a fail (R561: the old
+rem      voidsworn-relay is over GitHub's quota; a relay_push.ps1 that still names it is never used).
+rem Run 2 fixes (Board brief, Dec 7): the commit check reads result.txt with PowerShell, because git writes its commit= line
+rem with a bare LF and findstr /x never matches such a line (run 1 rejected O2_37's real pass); stage 6 skips its LOD bench
+rem (RECIPE_LOD_TIMING=off, 6_lod.bat), because its frame times are reported, never gated (R111), and the
+rem timing claim made H8_23 and d_harvester_t wait out the 3600 s admission ceiling (the most facts.json allows).
 rem Writes only Downloads\voidsworn_test\pilot3124 and pilot3124_<code> (plus the bench's own slot through look_bench.bat).
 setlocal EnableExtensions
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
@@ -51,6 +56,8 @@ mkdir "%D%\receipts" "%D%\shots" "%D%\ship_jobs"
 set "RES=%D%\result.txt"
 echo start PILOT3124 %PIN_ARG% branch %BR% before %BEFORE% %DATE% %TIME% > "%RES%"
 set "LIST=%J%\overlay_list.txt"
+rem the pilot's stage 6 numbers are never read; no solo timing claim for them (6_lod.bat RECIPE_LOD_TIMING)
+set "RECIPE_LOD_TIMING=off"
 if exist "%LIST%" del /q "%LIST%"
 set "FAILED="
 set "HULL_FAILS="
@@ -113,9 +120,14 @@ echo 3 bench sheets in pc-out\sheets >> "%RES%"
 :done
 if defined HULL_FAILS if not defined FAILED set "FAILED=hulls:%HULL_FAILS%"
 if defined FAILED (echo done FAILED: %FAILED% >> "%RES%") else (echo done PASS >> "%RES%")
-rem ---- 4. relay, on a pass or a fail, so the Board sees either
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\relay_push.ps1" 3124r1 "%D%" results > "%J%\log_relay.txt" 2>&1
+rem ---- 4. relay to voidsworn-relay-2, on a pass or a fail, so the Board sees either. tools_live first, else this file's own
+rem tools, and only a relay_push.ps1 that sends to voidsworn-relay-2 (run 1's tools_live still named the full old repo).
+set "RP=%TL%\pc\relay_push.ps1"
+findstr /c:"rcbailey12/voidsworn-relay-2" "%RP%" > nul 2>&1 || set "RP=%~dp0..\relay_push.ps1"
+findstr /c:"rcbailey12/voidsworn-relay-2" "%RP%" > nul 2>&1 || (echo relay FAILED: no relay_push.ps1 that sends to voidsworn-relay-2 >> "%RES%" & goto relayed)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RP%" 3124r2 "%D%" results > "%J%\log_relay.txt" 2>&1
 if errorlevel 1 echo relay FAILED: see %J%\log_relay.txt >> "%RES%"
+:relayed
 if defined FAILED (echo all done FAILED: %FAILED% >> "%RES%" & type "%RES%" & exit /b 1)
 echo all done PASS >> "%RES%"
 type "%RES%"
@@ -136,7 +148,8 @@ rem Artoo on PR 3134 (same fix as PILOT3122): a ship job that fails before it re
 rem run's PASS and hull in place, so trust the folder only when this call exited 0 and its result names this exact commit.
 if not "%SJ_EXIT%"=="0" (echo 1 %H_CODE% FAILED: ship job exit %SJ_EXIT%, see %VT%\%H_DIR% >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
 if not exist "%SJ%" (echo 1 %H_CODE% FAILED: ship job wrote no result >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
-findstr /x /c:"commit=%PIN_ARG%" "%SJ%" > nul
+rem git writes "commit=<sha>" with a bare LF inside a CRLF file; findstr /x never matches that line, so read it in PowerShell
+powershell -NoProfile -Command "if (-not (Select-String -LiteralPath $env:SJ -CaseSensitive -Quiet -Pattern ('^commit=' + $env:PIN_ARG + '\s*$'))) { exit 1 }"
 if errorlevel 1 (echo 1 %H_CODE% FAILED: ship job result does not name commit=%PIN_ARG% ^(an older run's folder?^) >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
 findstr /b /c:"done PASS" "%SJ%" > nul
 if errorlevel 1 (echo 1 %H_CODE% FAILED: ship job, ship_jobs\%H_CODE%_result.txt >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
