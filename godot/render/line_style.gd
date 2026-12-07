@@ -11,7 +11,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 #   the grid and the target rings are core only (no glow), so the board stays quiet (RULEBOOK 10.1);
 # - breath: terrain and hazard edges shimmer slowly (BREATH deep), everything the player acts on stays steady;
 # - the quiet grid (issue 3067, R554): the plain hex grid of the normal view is thinner than the other lines (GRID_W up
-#   close, the same CORE_PX floor further out) and fainter (grid_holo), so the ships win the frame at camera 170; Z's
+#   close, the same CORE_PX floor further out, GRID_MAX_PX ceiling) and fainter (grid_holo), so the ships win the frame at camera 170; Z's
 #   tactical grid, the move hexes and the hovered hex keep the full width;
 # - the drop-line under a raised hull and its anchor dot show only while it is hovered, selected or in move planning,
 #   never at rest (drop_k; issue 3067, R554, RULEBOOK 7.10), unless the player turns on "Always show height lines".
@@ -30,6 +30,8 @@ const DOT_MAX_PX := 7.0
 # issue 3067 (R554): the plain grid's core width up close, half the other lines'; the CORE_PX floor still holds, so it
 # never breaks into dashes zoomed out
 const GRID_W := 0.16
+# issue 3067 (Neon look r1): the plain grid's pixel ceiling, half CORE_MAX_PX, so it stays the thinnest line up close too
+const GRID_MAX_PX := 3.0
 # issue 3067: below this eased hover strength the drop-line and its dot are hidden, not drawn at zero
 const DROP_SHOW := 0.002
 const GLOW_W := 1.9
@@ -156,7 +158,9 @@ float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_C
 float ls_dim(float w) { return mix(1.0, LS_CORE_W / max(w, LS_CORE_W), LS_WIDEN_DIM); }
 // issue 3067 (R554): the quiet plain grid, GRID_W up close with the same pixel floor and ceiling, dimmed by the same law
 const float LS_GRID_W = %s;
-float ls_grid_w(float fw) { return min(max(LS_GRID_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
+// (Neon look r1 on 3067) and a lower pixel ceiling, GRID_MAX_PX, so up close the plain grid is thinner than a move rim too
+const float LS_GRID_MAX_PX = %s;
+float ls_grid_w(float fw) { return min(max(LS_GRID_W, LS_CORE_PX * fw), max(LS_GRID_MAX_PX, LS_CORE_PX) * fw); }
 float ls_grid_dim(float w) { return mix(1.0, LS_GRID_W / max(w, LS_GRID_W), LS_WIDEN_DIM); }
 // issue 2464 (Codex sol round 3): a width is set from the true screen gradient (ls_px: world units per pixel across the
 // line, Euclidean), which fwidth overstates by up to 1.41 on a diagonal; fwidth stays for the antialiased edge only
@@ -176,7 +180,7 @@ const vec3 LS_THREAT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORE = vec3(%s, %s, %s);
 const vec3 LS_BOLT_SKIRT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORONA = vec3(%s, %s, %s);
-""" % [CORE_W, CORE_PX, CORE_MAX_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH, GRID_W,
+""" % [CORE_W, CORE_PX, CORE_MAX_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH, GRID_W, GRID_MAX_PX,
 	ROLE["move_rim"].r, ROLE["move_rim"].g, ROLE["move_rim"].b,
 	ROLE["move_rim_hot"].r, ROLE["move_rim_hot"].g, ROLE["move_rim_hot"].b,
 	ROLE["threat"].r, ROLE["threat"].g, ROLE["threat"].b,

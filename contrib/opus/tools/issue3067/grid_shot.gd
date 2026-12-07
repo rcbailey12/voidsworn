@@ -65,7 +65,8 @@ func _run() -> void:
 	cam.far = 4000.0
 	w.add_child(cam)
 	var tgt: Vector3 = b.hex_world(0, 0)
-	cam.position = tgt + Vector3(0, 170.0 * cos(0.98), 170.0 * sin(0.98))
+	var rr: float = float(OS.get_cmdline_user_args()[1]) if OS.get_cmdline_user_args().size() > 1 else 170.0   # camera distance (170 or 26)
+	cam.position = tgt + Vector3(0, rr * cos(0.98), rr * sin(0.98))
 	cam.look_at(tgt)
 	cam.current = true
 	for i in 6:

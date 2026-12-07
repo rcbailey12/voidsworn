@@ -174,7 +174,9 @@ void vertex() {
 	if (UV.y > 0.5) {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
-		float px = 2.0 * dist / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
+		// issue 3067 (Neon look r1): PROJECTION_MATRIX[1][1] is negative under Vulkan Forward+, which made px negative, pinned
+		// every width to the ceiling's negative value and drew each ring inside out (~14 px bars at cam 170); abs as fx does
+		float px = 2.0 * dist / (max(abs(PROJECTION_MATRIX[1][1]), 0.0001) * VIEWPORT_SIZE.y);
 		float w = ls_core_w(px);   // issue 2464: the shared width carries the pixel ceiling up close
 		thin = ls_dim(w);
 		// issue 3067 (R554): the plain grid outside Z's tactical view draws at the quiet grid width (render/line_style.gd)
@@ -182,8 +184,9 @@ void vertex() {
 			w = ls_grid_w(px);
 			thin = ls_grid_dim(w);
 		}
+		// the mesh builds the inner corner at rad - CORE_W along the corner; an edge w wide puts it at rad - w * 1.1547
 		vec2 dir = normalize(VERTEX.xz);
-		VERTEX.xz -= dir * (w - LS_CORE_W) * 1.1547;
+		VERTEX.xz -= dir * (w * 1.1547 - LS_CORE_W);
 	}
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (well.w > 0.0 && style < 0.5) {

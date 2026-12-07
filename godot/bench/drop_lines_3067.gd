@@ -2,21 +2,24 @@ extends SceneTree
 # Issue 3067 (R554, RULEBOOK 7.10): the PC look for hover-only drop-lines and the quieter hex grid, in the live test battle.
 # One launch per commit (tools/pc/jobs/OPUS3067_DROPLINES.bat runs this file from the head checkout against both the
 # control and the head project, so the control commit needs nothing new):
-#   --part shots --out <dir> --commit <sha>
-#     boots the real battle, waits for the player's turn, then shoots three states at the battle camera (170 out, 0.98
+#   --part shots --out <dir> --commit <sha> --seed <n> --no-tips
+#     boots the real battle on the given seed (the battle scene reads --seed and --no-tips itself; both commits get the
+#     same battle, fleets and sky; Neon look r1 caught two random battles), waits for the player's turn, then shoots four states at the battle camera (170 out, 0.98
 #     from vertical, fov 45) and the close camera (26 out), framed on the state's subject ship:
-#       plan   a raised player ship selected with a move planned on its ghost
-#       rest   nothing selected or hovered (the plan cleared)
-#       hover  the pointer on a raised enemy hull (or another raised ship) through the real pointer pick
+#       plan      the highest raised player ship selected with a move planned on its ghost (its drop-line shown)
+#       rest      nothing selected or hovered (the plan cleared)
+#       hover     the pointer on the highest other raised hull or wing (enemy first) through the real pointer pick
+#       tactical  rest with Z's full tactical grid on
 #     writes <state>_c170.png and <state>_c26.png, and summary.md / summary.json with the drop-lines drawn per state,
 #     what the pointer pick actually hovered and whether a move is really planned at each frame; a mismatch, or no move
 #     planned for the plan frames (INCOMPLETE), fails the run (Artoo on 1a2ea63b)
 #   --part compare --before <control dir> --after <head dir> --out <dir>
-#     control left, head right, one picture per state and camera (headless)
+#     control left, head right, one picture per state and camera (headless), scaled so the stamped picture stays under
+#     720 px tall (RULEBOOK 1)
 # Pictures save only through res://tools/picture_provenance.gd. A look only: no rules change.
 const BattleScene = preload("res://scenes/battle/battle.tscn")
 const PICTURE := preload("res://tools/picture_provenance.gd")
-const STATES := ["plan", "rest", "hover"]
+const STATES := ["plan", "rest", "hover", "tactical"]
 const CAMS := [170, 26]
 var b
 var args := {}
@@ -160,26 +163,38 @@ func _shots() -> bool:
 		_write(out)
 		return false
 	await _rules_free()
+	if b.has_method("_tip_dismiss"):
+		b._tip_dismiss("bench")   # Neon look r1: no tip card over the board
 	b._refresh_ui()
 	var raised := _raised()
+	# Neon look r1: stage clearly raised subjects (a short stem under a low cruiser hides behind its hull at cam 170)
 	var plan_id := ""
 	var hover_id := ""
+	var best := -INF
 	for id in raised:
 		var u: Dictionary = b.VU.get(id, {})
-		if plan_id == "" and str(u.get("side", "")) == "player" and not bool(u.get("squadron", false)) and b._usable(u):
+		var y: float = b.views[id].visual_position().y
+		if str(u.get("side", "")) == "player" and not bool(u.get("squadron", false)) and b._usable(u) and y > best:
 			plan_id = id
+			best = y
+	best = -INF
 	for id in raised:
-		if id != plan_id and str(b.VU.get(id, {}).get("side", "")) == "enemy":
+		var y: float = b.views[id].visual_position().y + (100.0 if str(b.VU.get(id, {}).get("side", "")) == "enemy" else 0.0)
+		if id != plan_id and y > best:
 			hover_id = id
-			break
-	if hover_id == "":
-		for id in raised:
-			if id != plan_id:
-				hover_id = id
-				break
+			best = y
 	data["commit"] = str(args.get("commit", ""))
+	data["seed"] = str(b.args.get("seed", ""))
 	data["raised"] = raised
-	lines.append("Raised hulls and wings with a drop-line built: %d %s" % [raised.size(), str(raised)])
+	if not b.args.has("seed"):
+		lines.append("- FAIL: no --seed given, so control and head would roll different battles")
+		_write(out)
+		return false
+	var heights: Array = []
+	for id in raised:
+		heights.append("%s %+.2f" % [id, b.views[id].visual_position().y])
+	lines.append("Seed %s, map %s, tips %s" % [str(b.args.get("seed")), str(b.api.world_info().get("biome", "")), "off" if b.tips_off else "ON"])
+	lines.append("Raised hulls and wings with a drop-line built: %d %s" % [raised.size(), ", ".join(heights)])
 	if plan_id == "" or hover_id == "":
 		lines.append("- no raised player ship to plan or no second raised ship to hover (plan %s, hover %s)" % [plan_id, hover_id])
 		_write(out)
@@ -219,6 +234,16 @@ func _shots() -> bool:
 	ok = await _shoot("rest", plan_id, "", out) and ok
 	# hover: the pointer on a raised hull through the real pick
 	ok = await _shoot("hover", hover_id, hover_id, out) and ok
+	# tactical: rest with Z's full grid (it keeps the full line width)
+	_away()
+	var bl = load("res://world/board_look.gd")
+	var was: bool = bl.tactical
+	if not was:
+		b.board.toggle_tactical_grid()
+	lines.append("Z tactical grid on for the tactical frames: %s" % ("yes" if bl.tactical else "NO (look is not cine)"))
+	ok = await _shoot("tactical", plan_id, "", out) and ok
+	if bl.tactical != was:
+		b.board.toggle_tactical_grid()
 	_write(out)
 	return ok
 
@@ -259,8 +284,8 @@ func _compare() -> bool:
 			pair.fill(Color(0.16, 0.16, 0.16))
 			pair.blit_rect(l, Rect2i(Vector2i.ZERO, l.get_size()), Vector2i.ZERO)
 			pair.blit_rect(r, Rect2i(Vector2i.ZERO, r.get_size()), Vector2i(l.get_width() + 8, 0))
-			# half size: one picture no taller than 720 px (RULEBOOK 1)
-			pair.resize(pair.get_width() / 2, pair.get_height() / 2, Image.INTERPOLATE_LANCZOS)
+			# 600 px tall, so with the provenance strips the picture stays under 720 px (RULEBOOK 1; Neon look r1: 835 at half)
+			pair.resize(int(round(pair.get_width() * 600.0 / pair.get_height())), 600, Image.INTERPOLATE_LANCZOS)
 			if preload("res://tools/picture_provenance.gd").save_png(pair, out.path_join("control_left_head_right_" + name), PICTURE.capture_stage(), true) != OK:
 				ok = false
 	return ok

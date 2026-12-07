@@ -69,7 +69,7 @@ if "%1"=="head" (
 if not exist "%BENCH%" (call "%JW%" fail "no bench copy at %BENCH%" & exit /b 1)
 set "R_%1=%OJ_REPO%"
 set "PC_GPU_MODE=solo"
-set "JW_STEP=%1 shots" & set "JW_EXPECT=%O%\shots\summary.md" & call "%JW%" run 1800 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script "%BENCH%" -- --part shots --out "%O%\shots" --commit %2 > "%O%\shots.txt" 2>&1
+set "JW_STEP=%1 shots" & set "JW_EXPECT=%O%\shots\summary.md" & call "%JW%" run 1800 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script "%BENCH%" -- --part shots --out "%O%\shots" --commit %2 --seed 1206 --no-tips > "%O%\shots.txt" 2>&1
 set "RC=%ERRORLEVEL%"
 set "JW_EXPECT="
 if not "%RC%"=="0" (set "PC_GPU_MODE=" & exit /b 1)

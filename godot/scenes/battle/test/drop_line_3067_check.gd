@@ -189,6 +189,10 @@ func _run() -> void:
 	_check(BL.tactical == was and int(rm.get_shader_parameter("mode")) == 1, "Z puts the normal view back")
 	_check(LS.GRID_W < LS.CORE_W and LS.col("grid_holo").a < 0.2, "the plain grid is thinner (%.2f) and fainter (%.2f) than before" % [LS.GRID_W, LS.col("grid_holo").a])
 	_check(b.board.RING_SHADER.contains("ls_grid_w(") and b.board.RING_SHADER.contains("mode != 3"), "the ring shader draws the plain grid at the quiet width outside the tactical view")
+	# Neon look r1 on 98b269fc: PROJECTION_MATRIX[1][1] is negative under Vulkan Forward+; without abs every ring width went
+	# negative and each ring drew inside out (~14 px bars at cam 170)
+	_check(b.board.RING_SHADER.contains("abs(PROJECTION_MATRIX[1][1])"), "the ring shader's pixel size ignores the projection's sign")
+	_check(LS.GRID_MAX_PX < LS.CORE_MAX_PX and LS.GLSL.contains("LS_GRID_MAX_PX"), "the plain grid has a lower pixel ceiling up close (%.1f px)" % LS.GRID_MAX_PX)
 
 	# 6. Neon on PR 3084: the "Always show height lines" setting (off by default) brings every resting line back
 	var title_rows: Array = []
