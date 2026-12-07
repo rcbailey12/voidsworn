@@ -280,3 +280,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   lance_charge nlance): 42 takes, 49.3 s, with the trap-free prompts (docs/playbooks/sound.md 2b). Dry run estimate 1,972
   credits; real about 545 at 11 a second. `sound_j1_reroll.bat` dry runs by default; `--live <folder>` is the
   paid run (standing OK, R457). The 14 passed rows keep their run 1 takes.
+- Run 3 re-roll (Dec 7 2026): Neon's r2 ear (`contrib/neon/reviews/ear_3147_sound_j1_r2.md`, PR 3191) passed 9 of 11.
+  `elevenlabs_j1_reroll3.json` re-rolls the other 2 with Neon's prompts: `hit_heavy_debris` 3 takes beside keeper
+  `hit_heavy_debris_j1r2_t2`, `shield_sputter` 4 takes. 7 takes, 4.8 s; dry run estimate 192 credits, real about 55.
+  `sound_j1_reroll3.bat --live <folder>` is the paid run (standing OK, R457).

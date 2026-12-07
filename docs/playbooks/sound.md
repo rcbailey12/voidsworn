@@ -73,7 +73,7 @@ What that means for every sound:
 ## 2b. ElevenLabs prompt traps (issue 3147, Neon ear review Dec 6 2026)
 
 Words that made the sound-effect model (eleven_text_to_sound_v3) give the wrong sound. Leave them out of every prompt, and
-check a new list against this before a paid run. Source: Neon's J1 ear review (ear_3147_sound_j1_1206.md on branch neon/issue-3147-ear, 9 of 23 rows failed).
+check a new list against this before a paid run. Source: Neon's J1 ear reviews (ear_3147_sound_j1_1206.md on branch neon/issue-3147-ear, 9 of 23 rows failed; contrib/neon/reviews/ear_3147_sound_j1_r2.md, 2 of 11).
 - **Vent, air or pressure wording makes hiss.** "Air pulse", "pressure escapes", "bleeds trapped pressure", "air release",
   "residual pressure", "narrow seam" gave 4 to 11 kHz aerosol or steam static. Describe the body instead: a low hollow hum,
   a damp groan or a settling rumble with its range in Hz, and say "no air, no hiss, no steam".
@@ -84,6 +84,12 @@ check a new list against this before a paid run. Source: Neon's J1 ear review (e
   vents). Use "settling groan" and add "no human voice".
 - **"Energy shield", "falters", "stutter" make radio static.** Describe smooth low-mid hum pulses fading in volume, with
   "zero buzz, zero interference".
+- **Steel plates, girders or iron on quiet debris make pipe clangs.** Even with "zero clinking", they gave ringing 1.1 to 3.1
+  kHz pipe and wrench partials that a low-pass cannot remove (J1 r2 hit_heavy_debris). Ask for "structural thuds and dull
+  rumbling debris, strictly under 450 Hz, no metal clang, no pipe ring, no bells".
+- **"Magnetic hum" or "field power" make mains buzz.** They gave a flat 50 Hz transformer buzz with a hiss floor and no
+  separate pulses (J1 r2 shield_sputter). Ask for short separate tonal pulses with clean gaps and add "no 50 Hz hum, no AC
+  transformer buzz, no electrical drone".
 - Smaller ones: "lock" or "seats" adds a gun-bolt latch click (J1 lance charge); hollow or tapping wording on stone gives wood
   or door knocks (Wave H re-roll 4).
 - What works: a named range in Hz for the body, "muffled", "warm dark top", and the closing line "No static, no crackle, no
