@@ -1,0 +1,427 @@
+{
+ "about": "Issue 3068 (R554, Neon moonshot gate 2): close-up parity rows for the graphics slice pair, Sunward Vigil V16_37 and Glasswright Prism I15_11, each intact, at a stage 2 wound, at a stage 4 breach and as a cooling wreck 2.0 s after the split, on the dead-star board, at the battle camera (170) and the closest camera (26). Read by godot/bench/look_bench.gd --moments res://bench/look_moments_slice_vigil_prism.json; the same commit pair as bench/slice_vigil_prism.gd's beats makes the control vs slice pictures. Run 1 review (Neon, Dec 6): full-size frames (1920 x 1080 at both cameras, never shrunk, R556), the pair moved to the dead star's low side clear of its disc and haze (target 140 units off it), and the attacker on the target's lit side (the key light runs toward -x, -z), so a wound faces the light and its close camera looks away from the disc.",
+ "cameras": [
+  170,
+  26
+ ],
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "170": [
+   1920,
+   1080
+  ],
+  "26": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "deadstar": true,
+   "focus": "target",
+   "strict": true,
+   "id": "sl_V16_37_intact",
+   "label": "V16_37 Sunward Vigil: intact, dead-star board",
+   "do": "hold",
+   "windows": [
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  },
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "deadstar": true,
+   "focus": "wound",
+   "strict": true,
+   "id": "sl_V16_37_stage2",
+   "label": "V16_37 Sunward Vigil: stage 2 wound (hull 55%, mid 55%)",
+   "do": "hold",
+   "pre": [
+    [
+     "lance",
+     "pulsar",
+     "mid"
+    ]
+   ],
+   "sync_t": {
+    "hp": 55.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 80,
+      "max": 100
+     },
+     "mid": {
+      "hp": 55,
+      "max": 100
+     },
+     "prow": {
+      "hp": 80,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  },
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "deadstar": true,
+   "focus": "wound",
+   "strict": true,
+   "id": "sl_V16_37_stage4",
+   "label": "V16_37 Sunward Vigil: stage 4 breach (hull 25%, mid 15%)",
+   "do": "hold",
+   "pre": [
+    [
+     "lance",
+     "pulsar",
+     "mid"
+    ],
+    [
+     "battery",
+     "shard",
+     "prow"
+    ]
+   ],
+   "sync_t": {
+    "hp": 25.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 15,
+      "max": 100
+     },
+     "prow": {
+      "hp": 35,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  },
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "deadstar": true,
+   "focus": "target",
+   "strict": true,
+   "id": "sl_V16_37_wreck",
+   "label": "V16_37 Sunward Vigil: cooling wreck 2.0 s after the split",
+   "do": "death",
+   "cause": "big",
+   "windows": [
+    [
+     "split",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  },
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "deadstar": true,
+   "focus": "target",
+   "strict": true,
+   "id": "sl_I15_11_intact",
+   "label": "I15_11 Glasswright Prism: intact, dead-star board",
+   "do": "hold",
+   "windows": [
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  },
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "deadstar": true,
+   "focus": "wound",
+   "strict": true,
+   "id": "sl_I15_11_stage2",
+   "label": "I15_11 Glasswright Prism: stage 2 wound (hull 55%, mid 55%)",
+   "do": "hold",
+   "pre": [
+    [
+     "lance",
+     "lance",
+     "mid"
+    ]
+   ],
+   "sync_t": {
+    "hp": 55.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 80,
+      "max": 100
+     },
+     "mid": {
+      "hp": 55,
+      "max": 100
+     },
+     "prow": {
+      "hp": 80,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  },
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "deadstar": true,
+   "focus": "wound",
+   "strict": true,
+   "id": "sl_I15_11_stage4",
+   "label": "I15_11 Glasswright Prism: stage 4 breach (hull 25%, mid 15%)",
+   "do": "hold",
+   "pre": [
+    [
+     "lance",
+     "lance",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ]
+   ],
+   "sync_t": {
+    "hp": 25.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 15,
+      "max": 100
+     },
+     "prow": {
+      "hp": 35,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  },
+  {
+   "group": "issue 3068 slice close-up parity (Neon gate 2)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "deadstar": true,
+   "focus": "target",
+   "strict": true,
+   "id": "sl_I15_11_wreck",
+   "label": "I15_11 Glasswright Prism: cooling wreck 2.0 s after the split",
+   "do": "death",
+   "cause": "big",
+   "windows": [
+    [
+     "split",
+     2.0,
+     1
+    ]
+   ],
+   "tgt_at": [
+    -140,
+    0
+   ],
+   "att_at": [
+    -72,
+    0
+   ]
+  }
+ ]
+}
