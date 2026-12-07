@@ -229,7 +229,9 @@ static func bolt(fx, src, a: Vector3, b: Vector3, at: float, life: float, power:
 		var p0: Vector3 = pts[i]
 		var p1: Vector3 = pts[i + 1]
 		var seg := p1 - p0
-		if gap_flash(fx, src, (p0 + p1) * 0.5, seg, at, seg.length() * 0.5, half_thick, life, power, soft, frame, name,
+		# src null: a bolt runs between pieces or off a pinned arc site, like the ribbon it replaces, so it books no
+		# spawn against the ship's undeformed plating (fx_smoke's stray guard)
+		if gap_flash(fx, null, (p0 + p1) * 0.5, seg, at, seg.length() * 0.5, half_thick, life, power, soft, frame, name,
 				0.0, look) != null:
 			n += 1
 	return n
