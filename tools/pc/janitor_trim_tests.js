@@ -29,12 +29,20 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
     const sha = git(['commit-tree', tree, '-m', name], oldDate);
     if (local) git(['update-ref', `refs/heads/${name}`, sha]);
     if (origin) {
-      const at = moved ? git(['commit-tree', tree, '-m', name + ' moved'], oldDate) : sha;
-      git(['push', '-q', relay, `${at}:refs/heads/${name}`]);
+      git(['push', '-q', relay, `${sha}:refs/heads/${name}`]);
+      if (moved) {
+        // Move the branch on the fixture origin itself, so the PC copy is behind it.
+        const otherTree = run('git', ['--git-dir', relay, 'mktree'], '');
+        const at = run('git', ['--git-dir', relay, 'commit-tree', otherTree, '-p', sha, '-m', name + ' moved'], undefined, oldDate);
+        run('git', ['--git-dir', relay, 'update-ref', `refs/heads/${name}`, at]);
+        assert.notEqual(run('git', ['ls-remote', relay, `refs/heads/${name}`]).slice(0, 40), sha);
+      }
     }
     return sha;
   };
   const gone = branch('pc-out-oldsaved');
+  // Artoo on 412c66e3: dropped here, then deleted on GitHub before the retry. Its commit must stay on the PC.
+  const lastCopy = branch('pc-out-oldlastcopy');
   const kept = {
     'pc-out-oldlocal': branch('pc-out-oldlocal', { origin: false }),
     'pc-out-oldmoved': branch('pc-out-oldmoved', { moved: true }),
@@ -68,26 +76,29 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
     "Log 'fixture: stopped'", 'try { Invoke-RelayMirrorTrim $false } catch { Log "trim error: $($_.Exception.Message)" }',
     "Log ('pending receipt: ' + (Test-Path (Join-Path $root 'relay_mirror_trim_pending.txt')))",
     "Remove-Item Env:PC_TEST_RELAY_GC_SECONDS",
+    "& (Get-Command git -CommandType Application | Select-Object -First 1).Source --git-dir $env:PC_TEST_RELAY_SOURCE update-ref -d refs/heads/pc-out-oldlastcopy",
     "Log 'fixture: live'", 'Invoke-RelayMirrorTrim $false',
     "Log ('pending receipt: ' + (Test-Path (Join-Path $root 'relay_mirror_trim_pending.txt')))",
   ].join('\n'));
   const log = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], undefined,
     { R455_TOOLS: tools, PC_TEST_SPACE_FREE_MB: '100000' });
   const [, dry, off, low, stopped, live] = log.split(/^fixture: .*\r?\n/m);
-  assert.match(dry, /^relay mirror trim preview \(dry run\): \d+ local branches, 1 would go, kept: .*not on GitHub at the same commit [2-9]/m, log);
+  assert.match(dry, /^relay mirror trim preview \(dry run\): \d+ local branches, 2 would go, kept: .*not on GitHub at the same commit [2-9]/m, log);
   assert.match(dry, /^relay mirror trim would drop: pc-out-oldsaved /m, log);
-  assert.equal((dry.match(/would drop: /g) || []).length, 1, log);
+  assert.match(dry, /^relay mirror trim would drop: pc-out-oldlastcopy /m, log);
+  assert.equal((dry.match(/would drop: /g) || []).length, 2, log);
   assert.match(off, /preview \(switched off until relay_mirror_trim_on\.txt exists\)/, log);
   assert.doesNotMatch(off, /dropped/, log);
   assert.match(low, /^relay mirror trim deferred: .* GB free, need more than .*; no branch changed/m, log);
   assert.doesNotMatch(low, /dropped|compaction done/, log);
-  assert.match(stopped, /^relay mirror trim live: .*1 would go/m, log);
+  assert.match(stopped, /^relay mirror trim live: .*2 would go/m, log);
   assert.match(stopped, /^relay mirror trim kept [1-9][0-9]* groups of objects no branch reached .* under refs\/relay-recovery\//m, log);
-  assert.match(stopped, /^relay mirror trim dropped 1 local branches/m, log);
+  assert.match(stopped, /^relay mirror trim dropped 2 local branches/m, log);
   assert.match(stopped, /^trim error: git gc exit 124, compaction stays pending/m, log);
   assert.match(stopped, /^pending receipt: True/m, log);
   assert.match(live, /^relay mirror trim live: .*0 would go.*an earlier compaction is still pending/m, log);
-  assert.doesNotMatch(live, /objects no branch reached/, 'the dropped branch is not saved as recovery history');
+  assert.match(live, /^relay mirror trim keeps pc-out-oldlastcopy [0-9a-f]{40}: GitHub no longer shows that branch/m, log);
+  assert.match(live, /^relay mirror trim kept 1 groups of objects no branch reached/m, 'only the branch GitHub lost is kept as recovery history');
   assert.match(live, /^relay mirror compaction done: /m, log);
   assert.match(live, /^pending receipt: False/m, log);
   const local = run('git', ['--git-dir', relayMirror, 'for-each-ref', '--format=%(refname:lstrip=2) %(objectname)']);
@@ -98,7 +109,7 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
   assert(remote.startsWith(gone), 'GitHub (the fixture origin) still has the dropped branch');
   const probe = require('node:child_process').spawnSync('git', ['--git-dir', relayMirror, 'cat-file', '-e', gone]);
   assert.notEqual(probe.status, 0, 'compaction removed the dropped commit from the PC mirror');
-  for (const [what, sha] of [['reflog-only', reflogOnly], ['unreachable', dangling]]) {
+  for (const [what, sha] of [['reflog-only', reflogOnly], ['unreachable', dangling], ['GitHub-deleted', lastCopy]]) {
     const r = require('node:child_process').spawnSync('git', ['--git-dir', relayMirror, 'cat-file', '-e', sha]);
     assert.equal(r.status, 0, `the ${what} recovery commit survived the immediate prune\n${log}`);
   }

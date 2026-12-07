@@ -186,8 +186,14 @@ function Invoke-RelayMirrorTrim($dryRun) {
       else { $plan.Kept['reflog holds commits outside the tip'] = 1 + [int]$plan.Kept['reflog holds commits outside the tip'] }
     })
     $pending = Test-Path -LiteralPath $pendingFile -PathType Leaf
+    # Artoo on PR 3193 (412c66e3): a tip from the receipt counts as saved only while GitHub still shows its branch at that
+    # commit now. A branch deleted or rewritten since leaves its objects as recovery history, anchored below.
     $pendingTips = @(if ($pending) {
-      foreach ($line in [IO.File]::ReadAllLines($pendingFile)) { if ($line -cmatch '\Adropped ([0-9a-f]{40}) ') { $Matches[1] } }
+      foreach ($line in [IO.File]::ReadAllLines($pendingFile)) {
+        if ($line -cnotmatch '\Adropped ([0-9a-f]{40}) (pc-out-[A-Za-z0-9._-]+)\z') { continue }
+        if ($origin["refs/heads/$($Matches[2])"] -ceq $Matches[1]) { $Matches[1] }
+        else { Log "relay mirror trim keeps $($Matches[2]) $($Matches[1]): GitHub no longer shows that branch at that commit" }
+      }
     })
     $kept = @($plan.Kept.Keys | Sort-Object | ForEach-Object { "$_ $($plan.Kept[$_])" }) -join '; '
     Log ("relay mirror trim ${mode}: {0} local branches, {1} would go, kept: {2}; packs {3:N1} GB ({4} kept by .keep files){5}" -f `
