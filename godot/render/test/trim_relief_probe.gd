@@ -8,7 +8,9 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # normal strength). Relief = sum |on - off| / sum on, over the drawn trim pixels (luma), so a darker or sooted chunk is not
 # counted as flatter. The noise floor is the same on frame drawn twice. Also logged per surface: the tilt scale the shader
 # applies (trim_mask_material.tilt_scale), intact against wreck.
-# Writes <out>/<code>_relief.json ("ok" false when a wreck's relief is under half the intact hull's) and the on/off frames.
+# Only confirmed wreck trim surfaces (wreck_part_space) count at the wreck moment. The verdict is INCONCLUSIVE when either
+# moment's tilt signal is at the noise floor (on/on difference) or under MIN_SIGNAL, never a PASS.
+# Writes <out>/<code>_relief.json (verdict PASS, FAIL or INCONCLUSIVE; "ok" only on PASS) and the stamped on/off frames.
 # Needs a window and a GPU (the PC, or lavapipe in a cloud thread). With no --pilot it says SKIP and exits 0.
 #   godot --path godot --script res://render/test/trim_relief_probe.gd -- --pilot <folder> --code V16_37 --out <folder>
 #       [--faction voidsworn] [--size 1280x720] [--dist 26] [--at 2.0]
@@ -20,7 +22,8 @@ const TM = preload("res://render/trim_mask_material.gd")
 const BA = preload("res://render/build_assets.gd")
 
 const SLOTS := ["tm_d1", "tm_d2", "tm_scuff", "tm_rivet", "tm_chip"]
-const MIN_SHARE := 0.5   # Neon r3 / the run 4 brief: a chunk under half the intact hull's relief fails
+const MIN_SHARE := 0.5   # Neon r3 / the run 4 brief: wreck chunks under half the intact hull's relief fail
+const MIN_SIGNAL := 0.25 # mean |on - off| luma (0..255) below this is under what an 8-bit frame can show: inconclusive
 
 var args := {}
 var key: DirectionalLight3D
@@ -86,7 +89,9 @@ func _tilt(mats: Array, on: bool) -> void:
 
 
 # One moment: draw only the trim surfaces, with and without their tilt, and compare.
-func _measure(world: Node, label: String, out: String, code: String) -> Dictionary:
+# only: "hull" draws the intact hull's trim surfaces, "wreck" only trim surfaces confirmed as wreck pieces (wreck_part_space);
+# every other trim surface is hidden for the shot like any other mesh (Artoo on PR 3092, 27d80173: no pooling)
+func _measure(world: Node, label: String, out: String, code: String, only: String) -> Dictionary:
 	var hidden := []
 	var overrides := []
 	var mats := []
@@ -106,7 +111,11 @@ func _measure(world: Node, label: String, out: String, code: String) -> Dictiona
 		var any := false
 		for si in (m.mesh.get_surface_count() if m.mesh != null else 0):
 			var mat := m.get_active_material(si)
-			if _is_trim(mat):
+			var keep := _is_trim(mat)
+			if keep:
+				var is_wreck: bool = (mat as ShaderMaterial).get_shader_parameter("wreck_part_space") == true
+				keep = is_wreck == (only == "wreck")
+			if keep:
 				any = true
 				var sm := mat as ShaderMaterial
 				if not seen.has(sm):
@@ -120,8 +129,6 @@ func _measure(world: Node, label: String, out: String, code: String) -> Dictiona
 					mats.append([sm, saved])
 				var wreck: bool = sm.get_shader_parameter("wreck_part_space") == true
 				scales["wreck" if wreck else "hull"].append(TM.tilt_scale(m, sm))
-				if not wreck and label != "intact" and scales["hull"].size() <= 4:
-					print("trim_relief_probe: %s non-wreck trim surface %s scale %.2f" % [label, m.get_path(), TM.tilt_scale(m, sm)])
 			else:
 				overrides.append([m, si, m.get_surface_override_material(si)])
 				m.set_surface_override_material(si, hide_mat)
@@ -142,8 +149,6 @@ func _measure(world: Node, label: String, out: String, code: String) -> Dictiona
 		h.visible = true
 	for o in overrides:
 		(o[0] as MeshInstance3D).set_surface_override_material(o[1], o[2])
-	on.save_png(out.path_join("%s_relief_%s_on.png" % [code, label]))
-	off.save_png(out.path_join("%s_relief_%s_off.png" % [code, label]))
 	var bgl := _luma(on.get_pixel(0, 0))   # the background as drawn (tonemapped), not the environment's linear colour
 	var sum_d := 0.0
 	var sum_n := 0.0
@@ -167,6 +172,11 @@ func _measure(world: Node, label: String, out: String, code: String) -> Dictiona
 	var r := {"pixels": px, "trim_materials": mats.size(), "relief": sum_d / maxf(sum_on, 1.0), "noise": sum_n / maxf(sum_on, 1.0),
 		"mean_abs_luma": sum_d / maxf(px, 1), "tilt_scale_hull": mean.call(scales["hull"]), "tilt_scale_wreck": mean.call(scales["wreck"]),
 		"surfaces_hull": scales["hull"].size(), "surfaces_wreck": scales["wreck"].size()}
+	# a tilt signal at the noise floor proves nothing either way: the moment is inconclusive (Artoo, PR 3092)
+	r["signal_ok"] = float(r["relief"]) > 3.0 * float(r["noise"]) and float(r["mean_abs_luma"]) >= MIN_SIGNAL and px > 0
+	var stage: String = load("res://tools/picture_provenance.gd").capture_stage()
+	load("res://tools/picture_provenance.gd").save_png(on, out.path_join("%s_relief_%s_on.png" % [code, label]), stage)
+	load("res://tools/picture_provenance.gd").save_png(off, out.path_join("%s_relief_%s_off.png" % [code, label]), stage)
 	print("trim_relief_probe: %s %s %s" % [code, label, JSON.stringify(r)])
 	return r
 
@@ -224,7 +234,7 @@ func _run() -> void:
 	cam.look_at_from_position(centre + Vector3(cos(yaw) * sin(b), cos(b), -sin(yaw) * sin(b)) * dist, centre, Vector3.UP)
 	for k in 6:
 		await process_frame
-	var intact: Dictionary = await _measure(world, "intact", out, code)
+	var intact: Dictionary = await _measure(world, "intact", out, code, "hull")
 	fx.death("p", "big")
 	var t := 0.0
 	while t < at - 1e-4:
@@ -232,13 +242,19 @@ func _run() -> void:
 		t += 1.0 / 60.0
 		if int(round(t * 60.0)) % 10 == 0:
 			await process_frame
-	var wreck: Dictionary = await _measure(world, "wreck_%.1fs" % at, out, code)
+	var wreck: Dictionary = await _measure(world, "wreck_%.1fs" % at, out, code, "wreck")
 	var share := float(wreck["relief"]) / maxf(float(intact["relief"]), 1e-6)
-	var ok := share >= MIN_SHARE and int(wreck["surfaces_wreck"]) > 0
+	var verdict := "INCONCLUSIVE"
+	if int(wreck["surfaces_wreck"]) == 0:
+		verdict = "FAIL"   # no wreck piece carries the trim at all
+	elif bool(intact["signal_ok"]) and (bool(wreck["signal_ok"]) or share < MIN_SHARE):
+		verdict = "PASS" if share >= MIN_SHARE else "FAIL"
+	var ok := verdict == "PASS"
 	var rep := {"code": code, "issue": 3065, "renderer": RenderingServer.get_video_adapter_name(), "at": at, "dist": dist,
-		"intact": intact, "wreck": wreck, "wreck_share": share, "min_share": MIN_SHARE, "ok": ok}
+		"intact": intact, "wreck": wreck, "wreck_share": share, "min_share": MIN_SHARE, "verdict": verdict, "ok": ok,
+		"note": "pooled over the wreck trim surfaces in view (not per chunk); the native crops stay the deciding look"}
 	var f := FileAccess.open(out.path_join(code + "_relief.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(rep, " "))
 	f.close()
-	print("trim_relief_probe: %s wreck relief %.4f vs intact %.4f (%.0f%%) %s" % [code, wreck["relief"], intact["relief"], share * 100.0, "PASS" if ok else "FAIL"])
+	print("trim_relief_probe: %s wreck relief %.4f vs intact %.4f (%.0f%%) %s" % [code, wreck["relief"], intact["relief"], share * 100.0, verdict])
 	quit(0 if ok else 1)
