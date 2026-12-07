@@ -2224,6 +2224,20 @@ function Open-SlotReviewLock($path, $dryRun) {
     if ($file) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
   } else { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
 }
+function Get-AutomaticSlotHold($text, $use, $owner) {
+  $lastUse = [regex]::Escape("last use: $($use.attempt) $($use.name)")
+  if ($text -cmatch ('\A(?<reason>Failed GPU attempt (?<token>[0-9a-f]{32})\.)\r?\n' + $lastUse + '\r?\n\z')) {
+    $reason = $Matches['reason']; $token = $Matches['token']
+    if ($owner -match '(?m)^released ' -and $owner -match "(?m)^token $token\r?$" -and (Get-SlotResultRoot $use)) {
+      return @{ reason = $reason; failed = $true; ledger = $false }
+    }
+    return
+  }
+  if ($text -cmatch ('\A(?<reason>[^\r\n]+)\r?\n' + $lastUse +
+      '\r?\n(?:unexplained: [^\r\n]+\r?\n)*(?<ledger>Write ledger hold\.\r?\n)?The Board removes this file once it has looked\.\r?\n\z')) {
+    return @{ reason = $Matches['reason']; failed = $false; ledger = $Matches.ContainsKey('ledger') }
+  }
+}
 function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
   if ($name -cnotin (Get-SlotNames gpu)) { throw 'not a warm GPU slot' }
   $dir = Join-Path $slotsRoot $name
@@ -2233,6 +2247,7 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     $lease = Open-SlotReviewLock (Join-Path $dir '.slot-lease') $dryRun
     $reset = Open-SlotReviewLock (Join-Path $dir '.slot-reset') $dryRun
     $owner = Get-Item -LiteralPath (Join-Path $dir 'owner.txt') -Force -ErrorAction SilentlyContinue
+    $txt = ''
     if ($owner) {
       if ($owner -isnot [IO.FileInfo] -or ($owner.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'slot owner record is not a plain file' }
       $txt = [IO.File]::ReadAllText($owner.FullName)
@@ -2245,10 +2260,8 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     $u = Get-SlotLastUse $dir
     $repo = Join-Path $dir 'repo'
     $text = [IO.File]::ReadAllText($hold.FullName)
-    $lastUse = [regex]::Escape("last use: $($u.attempt) $($u.name)")
-    if ($text -cnotmatch ('\A(?<reason>[^\r\n]+)\r?\n' + $lastUse +
-        '\r?\n(?:unexplained: [^\r\n]+\r?\n)*(?:Write ledger hold\.\r?\n)?The Board removes this file once it has looked\.\r?\n\z')) { throw 'not an automatic slot hold' }
-    $holdReason = $Matches['reason']
+    $automatic = Get-AutomaticSlotHold $text $u $txt
+    if (-not $automatic -or ($mergeRelease -and $automatic.failed)) { throw 'not an automatic slot hold' }
     $keep = Get-JobKeepReason $dir $dir
     if ($keep) { throw $keep }
     if (Test-Paused) { throw 'PC pause is active' }
@@ -2263,7 +2276,7 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
       if (-not (Test-Path -LiteralPath $mergeHead -PathType Leaf)) { throw 'no in-progress merge; the slot was left alone' }
       if (-not $dryRun) {
         # Explicit Board recovery for a conflict, never part of normal release.
-        $saved = Save-HeldSlotRecovery $dir $holdReason $u
+        $saved = Save-HeldSlotRecovery $dir $automatic.reason $u
         $info = Get-SlotHoldInfo $dir $hold
         $null = Write-SlotBoardEvent 'hold-saved' $info 'board-release' $saved
         Write-Output "GPU slot recovery ZIP: $saved"
@@ -2347,6 +2360,7 @@ function Repair-GpuWarmSlot($dir) {
       if ((Read-SlotNote $ready) -match '\Aheld ([0-9]+) ([0-9]+)\z' -and
           (Test-SameProcess ([int]$Matches[1]) ([long]$Matches[2]))) { return }
       [IO.File]::AppendAllText($ownerFile, "released $([DateTime]::UtcNow.ToString('o')) (owner and holder ended)`r`n")
+      $owner = Read-SlotNote $ownerFile
     }
     $file = Get-SlotHoldMarker $dir
     if (-not $file -or $file.Name -cne 'hold.txt' -or (Get-JobKeepReason $dir $dir)) { return }
@@ -2354,13 +2368,9 @@ function Repair-GpuWarmSlot($dir) {
     $hold = Get-SlotHoldInfo $dir $file
     if (-not $hold.old) { return }
     $use = Get-SlotLastUse $dir
-    if (-not (Get-SlotResultRoot $use)) { return }
     $text = [IO.File]::ReadAllText($file.FullName)
-    $last = [regex]::Escape("last use: $($use.attempt) $($use.name)")
-    $failed = $text -cmatch ("\AFailed GPU attempt (?<token>[0-9a-f]{32})\.\r?\n" + $last + '\r?\n\z')
-    if ($failed -and $owner -notmatch "(?m)^token $($Matches['token'])\r?$") { return }
-    if (-not $failed -and $text -cnotmatch ("\A[^\r\n]+\r?\n" + $last +
-        '\r?\n(?:unexplained: [^\r\n]+\r?\n)*Write ledger hold\.\r?\nThe Board removes this file once it has looked\.\r?\n\z')) { return }
+    $automatic = Get-AutomaticSlotHold $text $use $owner
+    if (-not $automatic -or (-not $automatic.failed -and (-not $automatic.ledger -or -not (Get-SlotResultRoot $use)))) { return }
     $key = (Split-Path -Leaf $dir) + '_' + $file.LastWriteTimeUtc.Ticks
     $dest = Join-Path $use.attempt "gpu_slot_recovery/$key"
     $repo = Join-Path $dir 'repo'
