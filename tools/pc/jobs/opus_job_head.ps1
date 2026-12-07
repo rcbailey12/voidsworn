@@ -96,34 +96,45 @@ if ($test) { $source = $env:PC_TEST_SOURCE }
 # Issue 1657 (Ryan, Nov 22 2026): PC results go to the private relay repo, not the main repo. Its own bare mirror (a
 # mirror fetch of one remote prunes every ref the other lacks, so the two cannot share one). A receipt names it as
 # relay/pc-out-<job>: branch pc-out-<job> of voidsworn-relay. Older board/pc-out-* receipts on the main repo still count.
+# Ryan, Dec 7 2026: voidsworn-relay hit GitHub's size quota, so new relays go to voidsworn-relay-2 and their receipts say
+# relay2/pc-out-<job> (its own mirror, relay2-mirror.git). Every relay/ receipt keeps proving against voidsworn-relay.
 $relayMirror = Join-Path $vt 'relay-mirror.git'
 $relaySource = 'https://github.com/rcbailey12/voidsworn-relay'
 if ($test) { $relaySource = $env:PC_TEST_RELAY_SOURCE }
-$relayPattern = '(?:board|relay)/pc-out-[A-Za-z0-9._-]+'
+$relay2Mirror = Join-Path $vt 'relay2-mirror.git'
+$relay2Source = 'https://github.com/rcbailey12/voidsworn-relay-2'
+if ($test) { $relay2Source = $env:PC_TEST_RELAY2_SOURCE }
+$relayPattern = '(?:board|relay2?)/pc-out-[A-Za-z0-9._-]+'
 function Get-RelayRepo($ref) {
   # Which repo and mirror hold a receipt's branch: @{ Mirror; Source; Ref (the branch name in that repo) }.
+  if ($ref -like 'relay2/*') { return @{ Mirror = $relay2Mirror; Source = $relay2Source; Ref = $ref.Substring(7); Lock = $relay2Mirror + '.lock'; Second = $true } }
   if ($ref -like 'relay/*') { return @{ Mirror = $relayMirror; Source = $relaySource; Ref = $ref.Substring(6); Lock = $relayMirror + '.lock' } }
   return @{ Mirror = $mirror; Source = $source; Ref = $ref; Lock = $mirror + '.lock' }
 }
-function Lock-RelayMirror {
+function Lock-RelayMirror([switch]$Second) {
   # The relay mirror's writers' lock, held with Lock-Mirror from a removal's proof through its delete (Artoo on PR 1592).
-  # A caller with its own end (the relay waiter, PR 1644) waits no longer than that.
+  # A caller with its own end (the relay waiter, PR 1644) waits no longer than that. -Second: voidsworn-relay-2's mirror.
   $lock = $null; $deadline = [DateTime]::UtcNow.AddMinutes(30)
   if ($script:waitUntil -and $script:waitUntil -lt $deadline) { $deadline = $script:waitUntil }
+  $path = $(if ($Second) { $relay2Mirror } else { $relayMirror }) + '.lock'
   while (-not $lock) {
-    try { $lock = [IO.File]::Open($relayMirror + '.lock', 'OpenOrCreate', 'ReadWrite', 'None') }
+    try { $lock = [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
     catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw 'relay repo copy stayed locked for 30 minutes' }; Start-Sleep -Milliseconds 500 }
   }
   return $lock
 }
-function Update-RelayMirror($branch) {
+function Update-RelayMirror($branch, [switch]$Second) {
   # The relay repo's own mirror: made on first use, fetched under its own lock. Never touches the shared repo mirror.
   # Issue 3192: only the one branch a proof needs (fetching every branch grew the PC's relay mirror to 121 GB).
+  # -Second: voidsworn-relay-2 and its own mirror and lock ($script:relay2Lock), the same way.
+  $relayMirror = if ($Second) { $relay2Mirror } else { $script:relayMirror }
+  $relaySource = if ($Second) { $relay2Source } else { $script:relaySource }
   if (-not $relaySource) { return }
   # A removal already holds the lock ($script:relayLock): make and fetch the mirror under it (the first relay proof of a
   # PC happens inside a removal, so the mirror must be made there too). Otherwise take the lock for this fetch only.
   $lock = $null
-  if (-not $script:relayLock) { $lock = Lock-RelayMirror }
+  $held = if ($Second) { $script:relay2Lock } else { $script:relayLock }
+  if (-not $held) { $lock = Lock-RelayMirror -Second:$Second }
   try {
     if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD'))) {
       Run-Git init -q --bare $relayMirror | Out-Null
@@ -535,14 +546,24 @@ function Get-RelayPlace($base, $job, $tree) {
   $r = Read-RelayReceipt $base 'relay_found.txt'
   if ($r) { return $r }
   $r = Read-RelayReceipt $base 'relay_branch.txt'
+  if ($r -and $r.Ref -like 'relay/*' -and (Test-Path -LiteralPath (Join-Path $relay2Mirror 'HEAD'))) {
+    # Dec 7 2026: an attempt started before the switch has the old init guess relay/pc-out-<job>, but relay_push.ps1 now
+    # sends it to voidsworn-relay-2. Use relay2/ when that mirror's branch holds this attempt's tree folder.
+    $ErrorActionPreference = 'Continue'
+    $hit = @(& $gitExe --git-dir $relay2Mirror ls-tree --name-only "refs/heads/$($r.Ref.Substring(6))" -- $r.Path 2>$null)
+    $ok = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
+    if ($ok -and $hit.Count) { $r.Ref = 'relay2/' + $r.Ref.Substring(6) }
+  }
   if ($r) { return $r }
   if ("board/pc-out-$job $tree" -notmatch '\Aboard/pc-out-[A-Za-z0-9._-]+ [A-Za-z0-9._-]+\z' -or "$job$tree".Contains('..')) { return $null }
   # Issue 1657: the relay repo first when its mirror holds pc-out-<job>, else the main repo's board/pc-out-<job>.
-  if (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD')) {
+  # Dec 7 2026: voidsworn-relay-2 (relay2/) before voidsworn-relay (relay/).
+  foreach ($r in @(@{ Mirror = $relay2Mirror; Prefix = 'relay2' }, @{ Mirror = $relayMirror; Prefix = 'relay' })) {
+    if (-not (Test-Path -LiteralPath (Join-Path $r.Mirror 'HEAD'))) { continue }
     $ErrorActionPreference = 'Continue'
-    $null = & $gitExe --git-dir $relayMirror rev-parse --verify -q "refs/heads/pc-out-$job^{commit}" 2>$null
+    $null = & $gitExe --git-dir $r.Mirror rev-parse --verify -q "refs/heads/pc-out-$job^{commit}" 2>$null
     $found = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
-    if ($found) { return @{ Ref = "relay/pc-out-$job"; Path = $tree; From = 'the job name' } }
+    if ($found) { return @{ Ref = "$($r.Prefix)/pc-out-$job"; Path = $tree; From = 'the job name' } }
   }
   return @{ Ref = "board/pc-out-$job"; Path = $tree; From = 'the job name' }
 }
@@ -662,7 +683,7 @@ function Assert-Relayed($base, [string[]]$dirs, $skip, $job = '', $tree = '', $r
   if (-not $receipt) { throw "results not relayed yet: no relay branch named for $base" }
   $bad = $null; $big = @()
   for ($try = 0; $try -lt 2; $try++) {
-    if ($try) { if ($script:dropDry) { break }; if ($receipt.Ref -like 'relay/*') { Update-RelayMirror $receipt.Ref.Substring(6) } else { Update-Mirror } }
+    if ($try) { if ($script:dropDry) { break }; if ($receipt.Ref -like 'relay2/*') { Update-RelayMirror $receipt.Ref.Substring(7) -Second } elseif ($receipt.Ref -like 'relay/*') { Update-RelayMirror $receipt.Ref.Substring(6) } else { Update-Mirror } }
     $r = Test-ReceiptTree $receipt $base $dirs $skip
     if ($null -eq $r) { $bad = @("branch $($receipt.Ref) (from $($receipt.From)) is not on origin at the shared mirror's commit"); continue }
     $want = $r.Got.Want
@@ -702,17 +723,20 @@ function Drop-Attempt($attempt, $place = $null) {
   if (-not @(Get-ListedLeft $attempt).Count) { Write-Output "no listed checkout left in $attempt"; return }
   $outs = @((Get-Item -LiteralPath $attempt -Force).EnumerateDirectories('out_*') | ForEach-Object { $_.FullName })
   if (-not $script:dropDry) {
-    try { $script:mirrorLock = Lock-Mirror; $script:relayLock = Lock-RelayMirror }
-    catch { if ($script:mirrorLock) { $script:mirrorLock.Dispose(); $script:mirrorLock = $null }; Write-Output "checkouts kept: $attempt ($($_.Exception.Message))"; return }
+    try { $script:mirrorLock = Lock-Mirror; $script:relayLock = Lock-RelayMirror; $script:relay2Lock = Lock-RelayMirror -Second }
+    catch {
+      if ($script:relayLock) { $script:relayLock.Dispose(); $script:relayLock = $null }
+      if ($script:mirrorLock) { $script:mirrorLock.Dispose(); $script:mirrorLock = $null }; Write-Output "checkouts kept: $attempt ($($_.Exception.Message))"; return }
   }
   $followUp = $null
   try { Drop-Proven $attempt $list $outs $pins $place ([ref]$followUp) } finally {
+    if ($script:relay2Lock) { $script:relay2Lock.Dispose(); $script:relay2Lock = $null }
     if ($script:relayLock) { $script:relayLock.Dispose(); $script:relayLock = $null }
     if ($script:mirrorLock) { $script:mirrorLock.Dispose(); $script:mirrorLock = $null } }
   if ($followUp) {
     $relayPush = Join-Path (Split-Path -Parent $PSScriptRoot) 'relay_push.ps1'
     $shell = if ($unix) { 'pwsh' } else { 'powershell.exe' }
-    $argsForRelay = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $relayPush, $followUp.Place.Ref.Substring('relay/pc-out-'.Length),
+    $argsForRelay = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $relayPush, $followUp.Place.Ref.Substring('relay2/pc-out-'.Length),
       $attempt, 'leftovers', '-TreePath', $followUp.Place.Path, '-ProvenTip', $followUp.Tip)
     $ErrorActionPreference = 'Continue'
     & $shell @argsForRelay 2>&1 | ForEach-Object { "$_" }
@@ -759,7 +783,10 @@ function Drop-Proven($attempt, $list, $outs, $pins, $place, [ref]$followUp) {
         try { Write-Output (Save-Leftovers $repo $work $dest) }
         catch { throw ("it holds {0} path(s) that are not rebuildable leftovers and could not be saved ({1}), e.g. {2}" -f $work.Count, $_.Exception.Message, (($work | Select-Object -First 5) -join '; ')) }
       }
-      if ($work.Count -and $proof.Place.Ref -like 'relay/*') { $followUp.Value = $proof }
+      # Only voidsworn-relay-2 takes new pushes (the old relay repo is over GitHub's size quota, Dec 7 2026). Leftovers
+      # of an attempt proven on relay/ stay saved in out_<name>\checkout_leftovers on the PC.
+      if ($work.Count -and $proof.Place.Ref -like 'relay2/*') { $followUp.Value = $proof }
+      elseif ($work.Count -and $proof.Place.Ref -like 'relay/*') { Write-Output "checkout leftovers kept locally in $attempt (old relay repo takes no new pushes)" }
       $gone = Remove-Owned $repo -Commit $pin
       $script:freed += $gone
       Write-Output ("checkout {0} removed after the job ({1:N1} GB): {2}" -f $name, ($gone / 1GB), $repo)
@@ -2542,7 +2569,7 @@ switch ($Action) {
     if ($problem) { Write-Output "checkouts kept: $problem"; break }
     $script:freed = [long]0
     $place = $null
-    if ($B -like 'relay/*') {
+    if ($B -like 'relay/*' -or $B -like 'relay2/*') {
       if ("$B $C" -notmatch ('\A' + $relayPattern + ' [A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\z') -or "$B $C".Contains('..')) {
         Write-Output "checkouts kept: relay receipt not accepted: $B $C"; break
       }
@@ -2613,6 +2640,9 @@ switch ($Action) {
         Write-Output "checkouts kept for now: $attempt (the Board PC pause is active); tried again at the next look"
         $nextTry = [DateTime]::MinValue
       } else {
+        # Dec 7 2026: look again each time, so an old relay/ init guess moves to relay2/ once the relay lands there.
+        $now2 = Get-RelayPlace $attempt (Split-Path -Leaf $jobDir) $leaf
+        if ($now2 -and $now2.Ref -cne $place.Ref) { Write-Output "relay place is now $($now2.Ref) (from $($now2.From))"; $place = $now2; $seen = '' }
         try { $tip = Invoke-LsRemote $place.Ref ([Math]::Min(120, [Math]::Ceiling($left))) }
         catch { Write-Output "relay check failed, tried again later: $($_.Exception.Message)" }
       }
@@ -2780,7 +2810,7 @@ switch ($Action) {
       $repo = Test-ShipClone $jobDir
       $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
       if ($head -ne $B) { throw "HEAD is $head, not the published commit $B" }
-      $script:mirrorLock = Lock-Mirror; $script:relayLock = Lock-RelayMirror
+      $script:mirrorLock = Lock-Mirror; $script:relayLock = Lock-RelayMirror; $script:relay2Lock = Lock-RelayMirror -Second
       Assert-Rebuildable $repo
       $export = Join-Path (Join-Path (Join-Path (Join-Path $jobDir 'out') 'recipe') 'export') $C
       if (-not (Test-Path -LiteralPath $export -PathType Container)) { throw "no collected export $export" }
@@ -2798,6 +2828,7 @@ switch ($Action) {
       Write-Free $gone
     } catch { Write-Output "ship clone kept: $($_.Exception.Message)" }
     finally {
+      if ($script:relay2Lock) { $script:relay2Lock.Dispose(); $script:relay2Lock = $null }
       if ($script:relayLock) { $script:relayLock.Dispose(); $script:relayLock = $null }
       if ($script:mirrorLock) { $script:mirrorLock.Dispose(); $script:mirrorLock = $null } }
   }

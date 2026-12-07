@@ -147,10 +147,12 @@ function Assert-Relayed {
   if (@(Run-Git --git-dir $mirror for-each-ref '--format=%(objectname)' 'refs/heads/board/pc-out-*').Count) {
     foreach ($line in @(Run-Git --git-dir $mirror rev-list --objects '--glob=refs/heads/board/pc-out-*')) { $null = $receipts.Add(($line -split ' ', 2)[0]) }
   }
-  # Issue 1657: blobs on the private relay repo (its own mirror, branches pc-out-*) count the same way.
-  $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
-  if ((Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD')) -and @(Run-Git --git-dir $relayMirror for-each-ref '--format=%(objectname)' 'refs/heads/pc-out-*').Count) {
-    foreach ($line in @(Run-Git --git-dir $relayMirror rev-list --objects '--glob=refs/heads/pc-out-*')) { $null = $receipts.Add(($line -split ' ', 2)[0]) }
+  # Issue 1657: blobs on the private relay repo (its own mirror, branches pc-out-*) count the same way, on both relay
+  # repos since Dec 7 2026 (voidsworn-relay and the new voidsworn-relay-2).
+  foreach ($relayMirror in @('relay-mirror.git', 'relay2-mirror.git' | ForEach-Object { Join-Path (Split-Path -Parent $mirror) $_ })) {
+    if ((Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD')) -and @(Run-Git --git-dir $relayMirror for-each-ref '--format=%(objectname)' 'refs/heads/pc-out-*').Count) {
+      foreach ($line in @(Run-Git --git-dir $relayMirror rev-list --objects '--glob=refs/heads/pc-out-*')) { $null = $receipts.Add(($line -split ' ', 2)[0]) }
+    }
   }
   $missing = @()
   foreach ($f in $files) { if (-not $receipts.Contains((Run-Git --git-dir $mirror hash-object --no-filters -- $f.FullName))) { $missing += $f.FullName } }

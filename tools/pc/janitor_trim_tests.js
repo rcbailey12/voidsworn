@@ -17,12 +17,18 @@ const prelude = [
 
 function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }) {
   const relayMirror = path.join(root, 'relay-mirror.git');
-  // A fresh relay makes the mirror and one branch under 14 days old.
-  const fresh = path.join(root, 'trimfresh');
-  put(path.join(fresh, 'done.txt'), 'PASS\n');
-  put(path.join(fresh, 'proof.png'), 'fresh relay picture');
-  publish('trimfresh-results', fresh);
+  // Dec 7 2026: relay_push.ps1 now sends to voidsworn-relay-2, so the old relay's PC mirror is set up here as the PC
+  // already has it, with one branch under 14 days old.
+  if (!fs.existsSync(path.join(relayMirror, 'HEAD'))) {
+    run('git', ['init', '-q', '--bare', relayMirror]);
+    run('git', ['--git-dir', relayMirror, 'remote', 'add', '--mirror=fetch', 'origin', relay]);
+  }
   const git = (args, extra = {}) => run('git', ['--git-dir', relayMirror, ...args], undefined, extra);
+  {
+    const freshSha = git(['commit-tree', run('git', ['--git-dir', relayMirror, 'mktree'], ''), '-m', 'fresh relay']);
+    git(['update-ref', 'refs/heads/pc-out-trimfresh-results', freshSha]);
+    git(['push', '-q', relay, `${freshSha}:refs/heads/pc-out-trimfresh-results`]);
+  }
   const tree = run('git', ['--git-dir', relayMirror, 'mktree'], '');
   const oldDate = { GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z', GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z' };
   const branch = (name, { local = true, origin = true, moved = false } = {}) => {

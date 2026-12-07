@@ -548,6 +548,18 @@ added after the dry run still keeps an unmoved branch. Why: the main repo was 22
 the plan: "Route binary PC outputs ... to a disposable private relay repo (`rcbailey12/voidsworn-relay`, wiped monthly) ...
 Ship a safe double-click Windows `.bat` script (dry-run default first) ... to prune the 447 stale `board/pc-out-*` and
 `board/pin-*` branches" (12:09 UTC). Set: Ryan, Nov 22 (R410).
+Since Dec 7 2026 every new relay goes to the private `rcbailey12/voidsworn-relay-2` instead (same branch and folder
+layout, PC mirror `relay2-mirror.git`, receipts and init guesses `relay2/pc-out-<job>`). Nothing is pushed to
+`voidsworn-relay` any more; a `relay/` receipt or one with no relay prefix still proves only against the repo it names, so
+old results stay valid there. The janitor logs voidsworn-relay-2's size on GitHub every run, warns from 40 GB and urgently
+from 80 GB, and plans a retention prune (`tools/pc/janitor_relay2_retention.ps1`): a pc-out branch goes only when it is
+14 or more days old, the PC mirror holds it at GitHub's commit, its name carries one issue number and that issue is
+closed, no open pull request names the issue, and neither `voidsworn_test\relay2_keep.txt` nor a queued or running job
+names it; the delete is a leased push on that exact commit. It only previews until the Board writes
+`voidsworn_test\relay2_prune_on.txt` after Ryan's own yes. Why: voidsworn-relay was refused by GitHub's size quota at
+about 117 GB (123,045,475 KB) after about three weeks, stopping every PC result push (about 12:17 UTC); Ryan picked "New
+relay repo now, ask GitHub too" (12:52 UTC) and then said the old repo need not be fixed, "just use" the new one (12:58
+UTC). Set: Ryan, Dec 7 (Board thread "Run the board Dec 7").
 
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by

@@ -123,8 +123,11 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   session writes a receipt by hand. Where to look is, in order, an older `relay_receipt.txt` (`<board/pc-out branch> <tree
   folder>`), the attempt's `relay_branch.txt` that init writes before any result exists (`relay/pc-out-<job> <attempt
   folder name>` since issue 1657: branch `pc-out-<job>` of the private relay repo `rcbailey12/voidsworn-relay`, held in
-  its own `relay-mirror.git`; older attempts name `board/pc-out-<job>` on the main repo, also printed in status.txt), or
-  else by the job name, the relay repo's `pc-out-<job>` when its mirror has it, else `board/pc-out-<job>`; `git ls-remote`
+  its own `relay-mirror.git`; since Dec 7 2026 `relay2/pc-out-<job>`, the same branch on `rcbailey12/voidsworn-relay-2`
+  in `relay2-mirror.git`, where every new relay goes (RULEBOOK 3.3a); an older `relay/` guess is read as `relay2/` once
+  that mirror's branch holds the attempt's folder; a `relay/` receipt still proves only on the old relay repo; older
+  attempts name `board/pc-out-<job>` on the main repo, also printed in status.txt), or else by the job name, the
+  relay-2 repo's `pc-out-<job>` when its mirror has it, then the old relay repo's, else `board/pc-out-<job>`; `git ls-remote`
   must show origin holding that branch at the commit checked in the shared mirror (the mirror is fetched once when it
   does not). The Board relays an attempt in that layout with `tools\pc\relay_push.bat <job> <attempt folder>` (the attempt
   folder at the tree's root on the relay repo's `pc-out-<job>`, adding to the branch for later attempts; RULEBOOK 3.3a) and then runs `dropcheckouts <attempt>`; a later tail of
@@ -454,6 +457,17 @@ older objects no branch reaches under `refs/relay-recovery/` and never expires r
 what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` makes a stopped compaction run
 again next time (Artoo on PR 3193). It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
 Ryan's yes; every run logs `relay mirror trim <mode>: N local branches, M would go, kept: ...`.
+The trim works on the old `relay-mirror.git` only; voidsworn-relay-2's `relay2-mirror.git` holds only the branches this PC
+pushed or proved.
+
+**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a).** Every janitor run logs `relay repo size: voidsworn-relay-2 is
+N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the old relay stopped at
+about 117 GB). Right after the trim, nightly, `--live` and `--dry-run` runs plan the retention prune and log `relay
+retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...` plus one `would delete` line per branch
+(rules in the header of `tools/pc/janitor_relay2_retention.ps1`). To keep a branch Ryan still has to see, add it to
+`voidsworn_test\relay2_keep.txt`. It only previews until the Board writes `voidsworn_test\relay2_prune_on.txt` after
+Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file and queues are read
+again just before it. A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).
