@@ -4,13 +4,21 @@ Measurement only. No tables or rules were changed.
 
 ## Answer
 
-The hit odds change keeps both difficulty means inside the target: Veteran 39.9% (target 40.8% +/- 3) and
-Standard 72.3% (target 70.8% +/- 3). It is not even across factions. On Veteran it lifts Sunward Crusade, the
-Hullbreakers and the Chorus by 7 to 8 points while Meridian, the Glasswrights and Eclipse stay flat or drop, so four
-factions leave the 3-point band. On Standard the shift is small except Eclipse (+7.1).
+The hit odds change brings the Veteran mean into the target (36.7% on main, 4.1 points under 40.8%, to 39.9%) and
+keeps Standard inside it (70.3% to 72.3%, target 70.8% +/- 3). It is not even across factions: on Veteran it lifts
+Sunward Crusade, the Hullbreakers and the Chorus by 7 to 8 points while Meridian, the Glasswrights and Eclipse stay
+flat or drop. On Standard the shift is small except Eclipse (+7.1).
 
-Main is already outside the band before this PR: the Glasswrights sit 14.5 points under the Standard mean on the
-control arm too, and four control factions miss the Veteran band. So most of the spread is not caused by PR 3161.
+Band check, each arm against its own six-faction mean (+/- 3 points):
+
+| Level | Outside on main (control) | Outside with PR 3161 (treatment) | Newly outside | Moved inside |
+|---|---|---|---|---|
+| Veteran | Crusade, Meridian, Chorus, Glasswrights, Eclipse (5) | Crusade, Hullbreakers, Glasswrights, Eclipse (4) | Hullbreakers | Meridian, Chorus |
+| Standard | Crusade, Hullbreakers, Chorus, Glasswrights (4) | Chorus, Glasswrights, Eclipse (3) | Eclipse | Crusade, Hullbreakers |
+
+So main is already well outside the band and PR 3161 newly pushes out one faction per difficulty (Hullbreakers on
+Veteran, Eclipse on Standard) while pulling two back in on each. The Glasswrights sit about 14 points under the
+Standard mean on both arms.
 
 The single-battle fmatrix reading (Crusade -5.8, others +4 to +9.5) is **not confirmed** in run mode. Crusade gains
 on Veteran (+6.7) and dips slightly on Standard (-2.5), and two factions lose on Veteran (Meridian -1.7,
