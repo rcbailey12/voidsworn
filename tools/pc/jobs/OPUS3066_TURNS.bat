@@ -61,7 +61,7 @@ if errorlevel 1 exit /b 1
 set "O=%OJ_OUT%\%1"
 if not exist "%O%" mkdir "%O%"
 if not exist "%O%" (call "%JW%" fail "could not make %O%" & exit /b 1)
-set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
+set "JW_STEP=%1 import" & set "JW_CONTINUE=1" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 if /i not "%1"=="head" goto one_script
@@ -79,7 +79,9 @@ if errorlevel 1 (call "%JW%" fail "could not copy the clip script into the contr
 :one_clip
 set "SHA=%2"
 set "TAG=%3 %SHA:~0,8%"
-set "JW_STEP=%1 turn clips" & set "JW_EXPECT=%O%\clips" & call "%JW%" run 7200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/turn_clip_3066.gd -- --out "%O%\clips" --tag "%TAG%" > "%O%\clip.txt" 2>&1
+rem Artoo on 8eff9685: a side whose clip run fails or times out fails the job (JW_CONTINUE records it without the stop
+rem latch), so the other side still checks out and runs and the summary still reports what each side left
+set "JW_STEP=%1 turn clips" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\clips" & call "%JW%" run 7200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/turn_clip_3066.gd -- --out "%O%\clips" --tag "%TAG%" > "%O%\clip.txt" 2>&1
 if errorlevel 1 exit /b 1
 findstr /l /c:"TURN3066_DONE" "%O%\clip.txt" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: the clip run did not finish, see %1\clip.txt")
