@@ -229,7 +229,7 @@ void fragment() {
 	float re2 = r_einstein * r_einstein;
 	float beta = th - re2 / max(th, 1e-3);
 	// fade the bending out toward the quad edge so there is no seam
-	float edge = smoothstep(1.0, 0.6, r);
+	float edge = 1.0 - smoothstep(0.6, 1.0, r);   // issue 3217: rising edges only (GLSL leaves edge0 >= edge1 undefined)
 	// F4 r8: and as the camera comes near the hole (zoomed in on a ship beside it): within about three shadow radii the
 	// bent picture sampled the disc itself and folded it into hard-edged slabs; up close the plain view is cleaner
 	float cam_d = length(CAMERA_POSITION_WORLD - (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz);
@@ -309,7 +309,7 @@ void fragment() {
 	c = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);
 	c = mix(c, c * vec3(1.1, 0.8, 0.65), clamp(-beam, 0.0, 1.0) * 0.35);
 	// the shadow and the photon ring: thin, sharp, hugging the shadow, a little brighter on the approaching side
-	float sh = smoothstep(1.02, 0.98, ts);
+	float sh = 1.0 - smoothstep(0.98, 1.02, ts);
 	float r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()
 	float r2 = (ts - 1.06) / 0.05;
 	float ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;
@@ -317,7 +317,7 @@ void fragment() {
 	col = mix(lensed, col, front);
 	ALBEDO = col;
 	// issue 3217: fade out well inside the quad (r = 1 is its inscribed circle) so no edge of it can show
-	ALPHA = smoothstep(1.0, 0.7, r);
+	ALPHA = 1.0 - smoothstep(0.7, 1.0, r);
 }
 """
 

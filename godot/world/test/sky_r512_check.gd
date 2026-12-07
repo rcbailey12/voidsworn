@@ -418,7 +418,14 @@ func _check_shaders_and_assets() -> void:
 		var code: String = pair[1]
 		_check(code.contains("ring_fbm(") and not code.contains("wfbm(vec2("),
 			"%s draws its swirl with ring_fbm (noise on a circle), never flat noise fed the wrapping angle" % pair[0])
-	_check(shared_lens.contains("ALPHA = smoothstep(1.0, 0.7, r);"), "the dead-star lens fades out well inside its quad")
+	_check(shared_lens.contains("ALPHA = 1.0 - smoothstep(0.7, 1.0, r);"), "the dead-star lens fades out well inside its quad")
+	# Artoo on PR 3227: GLSL leaves smoothstep undefined when edge0 >= edge1, so the lens uses rising edges only
+	var lens_desc := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var desc_found := []
+	for m in lens_desc.search_all(WS.LENS):
+		if float(m.get_string(1)) >= float(m.get_string(2)):
+			desc_found.append(m.get_string(0))
+	_check(desc_found.is_empty(), "the dead-star lens has no smoothstep with a falling edge pair %s" % str(desc_found))
 	_check(shared_lens.contains("smoothstep(-0.04, 0.0, max(out_uv.x, out_uv.y))"),
 		"the dead-star lens eases back to the plain view before a bent pixel leaves the screen (no clamped edge smear)")
 	_check(shared_lens.contains("1.0 - smoothstep(disc_r_solid, disc_reach, rho)") and shared_lens.contains("float plain_w"),
