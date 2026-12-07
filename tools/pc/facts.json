@@ -10,11 +10,12 @@
     "defaultVramGiB": 4,
     "warmSlotGiB": 12,
     "holdAlertSeconds": 900,
+    "timingWindowMaxWaitSeconds": 5400,
     "directWaitSeconds": 300,
     "agentWaitSeconds": 1500,
-    "maxWaitSeconds": 3600
+    "jobWaitSeconds": 3600
   },
-  "lanes": { "ids": "ABCDEFGHIJKL", "codeOnly": "CDEFGHIJKL", "waitForSolo": "GHIJKL", "defaultActive": 4 },
+  "lanes": { "ids": "ABCDEFGHIJKL", "codeOnly": "CDEFGHIJKL", "shareGpu": "AB", "waitForSolo": "GHIJKL", "defaultActive": 4 },
   "tools": { "hashed": ["tmo.bat", "run_timeout.ps1", "gpu_slots.js", "job_wrap.bat", "runner_common.ps1", "facts.json",
     "gpu_queue.js", "jobs\\opus_job_head.bat", "jobs\\opus_job_head.ps1", "jobs\\slot_payloads.ps1"] },
   "codexEffort": ["low", "medium", "high", "xhigh"],

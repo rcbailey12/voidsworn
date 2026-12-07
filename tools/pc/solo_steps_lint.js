@@ -5,6 +5,7 @@
 // This lint reads each watchdog step that runs while a bat has set PC_GPU_MODE=solo and asks the watchdog's own
 // classifier (gpu_slots.js modeFor) whether the step would take solo by itself. A step that would not is flagged,
 // unless the line right above the set says why: rem PC_GPU_SOLO_WHY=<reason>.
+// Issue 3242: a bat setting PC_GPU_MODE=shared must also set PC_GPU_SHARED_WHY to a nonempty reason.
 // Usage: node tools/pc/solo_steps_lint.js [file.bat ...]   (default: tools/pc/jobs and contrib/*/pc, every .bat)
 const fs = require('fs');
 const path = require('path');
@@ -36,6 +37,23 @@ function lintText(text, name = 'bat') {
     if (label) labels.set(label[1].toLowerCase(), index);
   });
   const problems = new Map();
+  const sharedSets = [];
+  let setsSharedWhy = false;
+  lines.forEach((line, index) => {
+    if (/^\s*@?(?:rem\b|::)/i.test(line)) return;
+    const assignment = /(?:^|[&|(])\s*@?(?:if\s+.*?\s+)?set\s+(?:"(PC_GPU_MODE|PC_GPU_SHARED_WHY)=([^"]*)"|(PC_GPU_MODE|PC_GPU_SHARED_WHY)=([^&|<>)]*))/gi;
+    for (const [, quotedName, quotedValue, bareName, bareValue] of line.matchAll(assignment)) {
+      const variable = (quotedName || bareName).toUpperCase();
+      const value = (quotedValue ?? bareValue).trim();
+      if (variable === 'PC_GPU_MODE' && value.toLowerCase() === 'shared') sharedSets.push(index);
+      if (variable === 'PC_GPU_SHARED_WHY' && value) setsSharedWhy = true;
+    }
+  });
+  if (!setsSharedWhy) {
+    for (const index of sharedSets) {
+      problems.set(index, `${name}:${index + 1}: PC_GPU_MODE=shared requires a nonempty PC_GPU_SHARED_WHY assignment`);
+    }
+  }
   const visited = new Set();
   // Walk from a line with the solo state the bat has there, following "call :label" into subroutines and goto jumps, so
   // a step in a subroutine called while solo is set counts as forced solo (LIGHT3062R3 set solo, then called :one).
@@ -109,8 +127,8 @@ if (require.main === module) {
   const files = process.argv.slice(2);
   const problems = lintFiles(files.length ? files.map(file => path.resolve(file)) : defaultFiles());
   for (const problem of problems) console.error(problem);
-  console.log(problems.length ? `FAIL solo steps lint: ${problems.length} forced solo step(s) measure no frame time`
-    : 'PASS solo steps lint: every forced solo step measures frame time or says why');
+  console.log(problems.length ? `FAIL GPU steps lint: ${problems.length} problem(s)`
+    : 'PASS GPU steps lint: forced solo steps measure frame time or say why, and shared overrides set a reason');
   process.exitCode = problems.length ? 1 : 0;
 }
 module.exports = { lintText, lintFiles, defaultFiles };

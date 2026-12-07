@@ -11,6 +11,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
+const CAGE := preload("res://fx/fx_shield_cage.gd")   # issue 3061 (R554): the shield cage
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
@@ -121,6 +122,10 @@ static var _session_shield_keys: Dictionary = {}   # not GPU: mesh set and frame
 var _hit_i = 0
 var _hits = PackedVector4Array()
 var _hitw = PackedVector4Array()
+var _hitk = PackedFloat32Array()   # issue 3061: shield left at each hit (the cage ripple tightens and heats as it drops)
+var _cage: bool = CAGE.on()        # issue 3061: this ship draws the cage (the game look); false: the old fitted shell
+var _rest_edge := false              # issue 3061: VS_SHIELD_REST=edge, read once when the shield is built
+var _rest_shown := 0.0              # issue 3061, dev only (VS_SHIELD_REST=edge): the hover or selection edge written
 var _shield_until = -1.0
 # Issue 1446 (R246): the sides the rules route shield power to (struck this round; they catch more and drain the pool
 # faster). While any side is routed and the pool holds, the bubble stays up with a quick rim pulse on that side only.
@@ -771,7 +776,32 @@ func update(fx, dt: float) -> void:
 		_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
 	_update_trails(fx, moved > 1e-4)
 	if _shield_mi != null:
-		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or (_route_on != Vector4.ZERO and not dead and not gone)
+		# Issue 3061 (R554, RULEBOOK 6.11): the cage is clear at rest; only the old fitted shell shows its routed sides
+		var resting := false
+		if not _cage:
+			resting = _route_on != Vector4.ZERO and not dead and not gone
+		elif _rest_edge:
+			resting = _rest_edge_step()
+		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or resting
+
+
+# Dev only (VS_SHIELD_REST=edge, Neon's mid option for the slice sheet): while the ship is hovered or selected, a thin
+# edge on its live sides (the routed ones, else every side while the shield holds). Clear otherwise.
+func _rest_edge_step() -> bool:
+	var view := root as SHIP_VIEW
+	var hot := 0.0
+	if view != null and not dead and not gone and _shield_fraction != 0.0:
+		hot = clampf(view.drop_hot, 0.0, 1.0)
+	if absf(hot - _rest_shown) > 0.004 or (hot == 0.0) != (_rest_shown == 0.0):
+		_rest_shown = hot
+		_shield_mat.set_shader_parameter("rest_edge", hot)
+		_shield_mat.set_shader_parameter("rest_sides", _route_on if _route_on != Vector4.ZERO else Vector4.ONE)
+	return hot > 0.004
+
+
+# Issue 3061: the material the battle warm-up builds for shields (fx.warmup), the one this setting draws.
+static func shield_warm_material(fx) -> ShaderMaterial:
+	return CAGE.material(fx) if CAGE.on() else fx.mat(SH.SHIELD, 2)
 
 
 func stop_dead_drive(clock) -> void:
@@ -946,10 +976,13 @@ func _build_shield(fx) -> void:
 	var shape := OS.get_environment("VS_SHIELD_SHAPE")
 	if shape.is_empty():
 		shape = str(ProjectSettings.get_setting("rendering/effects/shield_shape", "fitted"))
+	# Issue 3061 (R554): the cage replaces the tight fitted shell and its shader; VS_SHIELD_LOOK=fitted is the control.
+	_cage = CAGE.on()
+	_rest_edge = _cage and CAGE.rest_edge()
 	var skin: Mesh = _shield_skin(fx) if shape == "fitted" else sph
 	if skin == null:
 		skin = sph
-	_shield_mat = fx.mat(SH.SHIELD, 2)
+	_shield_mat = CAGE.material(fx) if _cage else fx.mat(SH.SHIELD, 2)
 	_shield_mat.set_shader_parameter("fitted_shape", _shield_tm != null)
 	_shield_mat.set_shader_parameter("col", Vector3(sc.r, sc.g, sc.b) * 2.2)
 	var contact := SH.shield_contact_color(faction, sc)
@@ -973,8 +1006,12 @@ func _build_shield(fx) -> void:
 		hw.append(Vector4(0, 1, 1, 0))
 	_hits = hits
 	_hitw = hw
+	_hitk = PackedFloat32Array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
 	_shield_mat.set_shader_parameter("hits", hits)
 	_shield_mat.set_shader_parameter("hitw", hw)
+	if _cage:
+		_shield_mat.set_shader_parameter("hitk", _hitk)
+		_shield_mat.set_shader_parameter("route_dirs", PackedVector3Array([hull.quad_dir(0), hull.quad_dir(1), hull.quad_dir(2), hull.quad_dir(3)]))
 	_shield_mi = MeshInstance3D.new()
 	_shield_mi.name = "fx_shield"
 	_shield_mi.mesh = skin
@@ -1021,6 +1058,8 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		for mi in frames:
 			parts.append("%d@%s" % [(mi as MeshInstance3D).mesh.get_instance_id(), str(frames[mi])])
 		fkey = "|".join(parts)
+		if _cage:
+			fkey = CAGE.shape_tag() + "|" + fkey   # issue 3061: a cage and a fitted shell of one mesh set never share a key
 	var key: String = (keys as Dictionary).get(fkey, "") if fkey != "" else ""
 	if key == "" and fkey != "":
 		key = _session_shield_keys.get(fkey, "")   # issue 3038: this mesh set's key from an earlier battle
@@ -1030,7 +1069,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		faces = HULL.faces_of(root, meshes, null, frames)
 		if faces.is_empty():
 			return null
-		key = SHIELD_CACHE.key_for(box, faces)
+		key = SHIELD_CACHE.key_for(box, faces, CAGE.shape_tag(_cage))
 		if fx != null: fx.pend("shield_key", t_f)
 		if fkey != "":
 			keys[fkey] = key
@@ -1048,7 +1087,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 			fx.queue_shield_skin(self, key, box, faces, bob)
 			return null
 		else:
-			arrays = _bake_shield_skin(box, faces)
+			arrays = _bake_shield_skin(box, faces, _cage)
 			if arrays.is_empty():
 				return null
 			save_shield_skin(key, arrays)
@@ -1110,14 +1149,18 @@ func _pose_shield_skin(arrays: Array, bob: Vector3) -> ArrayMesh:
 	return skin
 
 
-static func _bake_shield_skin(box: AABB, faces: PackedVector3Array) -> Array:
-	return finish_shield_geometry(bake_shield_geometry(box, faces))
+static func _bake_shield_skin(box: AABB, faces: PackedVector3Array, cage = null) -> Array:
+	return finish_shield_geometry(bake_shield_geometry(box, faces, null, cage))
 
 
-static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DEATH.CutAbort = null) -> Array:
+# cage: true bakes the issue 3061 cage, false the old fitted shell, null whichever the setting picks (CAGE.on()).
+static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DEATH.CutAbort = null, cage = null) -> Array:
 	# R303: offset sampled hull surfaces, rather than stretching a sphere from the
 	# core. Uniform cells along the whole hull preserve waists and open ring holes.
 	# Only the outside of the offset volume is meshed, never interior armour skins.
+	# Issue 3061 (R554): the cage is the same offset, further out (CAGE.CLEARANCE), on a coarser grid, with its distance
+	# field blurred so the offsets of separate parts merge into one rounded cage, then the mesh smoothed.
+	var is_cage: bool = CAGE.on() if cage == null else bool(cage)
 	if abort != null and abort.cancelled():
 		return []
 	var surface := TriangleMesh.new()
@@ -1127,6 +1170,10 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DE
 	var cross_span := maxf(minf(box.size.y, box.size.z), 0.05)
 	var step := maxf(length / 128.0, minf(length / 96.0, cross_span / 12.0))
 	var gap := maxf(cross_span * 0.08, step * 1.5)
+	if is_cage:
+		var g := CAGE.grid(box)
+		step = g.x
+		gap = g.y
 	var margin := gap + step * 3.0
 	var origin := box.position - Vector3.ONE * margin
 	var size := Vector3i((box.size + Vector3.ONE * margin * 2.0) / step) + Vector3i.ONE * 2
@@ -1161,9 +1208,18 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DE
 						sampled[sample_i] = 1
 						_shield_sample(field, size, stride, p, gap / step + 1.5)
 					start = at + direction * step * 0.04
+	var threshold := (gap / step) * (gap / step)
+	var raw := PackedFloat32Array()
+	if is_cage:
+		# masts, aerials and barrels the rays slipped between still push the cage out
+		for p in CAGE.corner_samples(faces, origin, step, size, stride, sampled):
+			_shield_sample(field, size, stride, p, gap / step + 1.5)
+		if abort != null and abort.cancelled():
+			return []
+		raw = CAGE.smooth_field(field, size, stride)
+		threshold = gap / step   # the field now holds smoothed linear distances
 	# Signed distance to the sampled surface. Flood from empty space, filling only
 	# sealed cavities. A ring's through-hole remains connected to outside space.
-	var threshold := (gap / step) * (gap / step)
 	for i in field.size():
 		if (i & 1023) == 0 and abort != null and abort.cancelled():
 			return []
@@ -1224,6 +1280,11 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DE
 						_shield_face(quad[0], quad[2], quad[3], polygon[1], vertices, indices)
 	if indices.is_empty():
 		return []
+	if is_cage:
+		if abort != null and abort.cancelled():
+			return []
+		vertices = CAGE.smooth_mesh(vertices, indices)
+		CAGE.push_out(vertices, raw, size, stride, origin, step, gap / step * CAGE.FLOOR)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -1501,6 +1562,9 @@ func shield_hit(fx, local_p: Vector3, T: float, strength: float, spread: float, 
 	var remaining := _shield_fraction if fraction < 0.0 else fraction
 	var strained := remaining > 0.0 and remaining < 0.25
 	_hitw[_hit_i] = Vector4(strength, life, spread * fx.unit, 1.0 if strained else 0.0)
+	if _cage:
+		_hitk[_hit_i] = clampf(remaining, 0.0, 1.0) if remaining >= 0.0 else 1.0
+		_shield_mat.set_shader_parameter("hitk", _hitk)
 	if strained:
 		fx.later(T, func l_shield_sputter() -> void:
 			if not dead and not gone and is_instance_valid(root) and fx.sound() != null:
@@ -1718,7 +1782,8 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_shield_mat.set_shader_parameter("brk_dir", qd)
 	_shield_mat.set_shader_parameter("brk_close", close)
 	_shield_mat.set_shader_parameter("brk_win", maxf(1.6, close + 0.9))
-	_shield_until = maxf(_shield_until, T + maxf(1.45, close + 0.75))
+	# Issue 3061 (Neon r1): the cage's break ends clean a few tenths after the close (the shader fades it by then)
+	_shield_until = maxf(_shield_until, T + (close + 0.4 if _cage else maxf(1.45, close + 0.75)))
 	_brk_until = maxf(_brk_until, T + close + COLLAPSE_TAIL)
 	var rad = hull.shield_radii()
 	var contact := shield_point(to_world(hull.shield_centre() + qd * rad.length() * 2.0))
@@ -1740,7 +1805,7 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	# the knot where the field closes, and its ring of sparks flat along the hull
 	var Tk: float = T + close
 	# the Glasswrights' pale field needs a bigger knot to read against their pale hulls (matches the shader's band)
-	var gk: float = 1.5 if int(fac["shield_style"]) == 3 and not fx.reduce_flashing else 1.0
+	var gk: float = 1.5 if int(fac["shield_style"]) == 3 and not fx.reduce_flashing and not _cage else 1.0
 	fx.later(Tk, func l_shield_knot() -> void:
 		WEAP._refresh_surface_contact(self, contact)
 		var p: Vector3 = contact["p"]
@@ -1753,6 +1818,56 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 			var a: float = TAU * (float(i) + fx.rng.randf() * 0.4) / 18.0
 			var v: Vector3 = (t1 * cos(a) + t2 * sin(a) + n * 0.15) * (10 + fx.rng.randf() * 6) * k
 			fx.spark(p, Tk, 0.25 + fx.rng.randf() * 0.1, faction, 5.0, 0.08, 0.12, v, 2.5, 0.0, 0.0, fx.SparkRole.SHIELD))
+	if _cage:
+		_cage_break_bits(fx, qd, T, close)
+
+
+# Issue 3061 (R554): each faction's break throws its own pieces as the closing band reaches them (the shader times the
+# same band: it reaches a point at facing f, dist (1 - f) / 2, at 0.08 + (1 - dist) * (close - 0.08) seconds).
+# Meridian hex cells pop off the lattice, Glasswright prism glints shed, Sunward gold veil sheets spark, Hullbreaker
+# patches sputter red. The ray to each point is cast once here, as the old breaks did.
+func _cage_break_bits(fx, qd: Vector3, T: float, close: float) -> void:
+	var st: int = int(fac["shield_style"])
+	var sc: Color = fac["shield"]
+	var k = scale_k()
+	var reach: float = hull.shield_radii().length() * 2.0
+	var count := 14
+	for i in count:
+		var d: Vector3 = (-qd + fx.rdir() * lerpf(0.4, 2.2, float(i) / float(count - 1))).normalized()
+		var dist := (1.0 - d.dot(qd)) * 0.5
+		if dist < 0.08:
+			continue   # the knot covers the breach itself
+		var at: float = T + 0.08 + (1.0 - dist) * (close - 0.08)
+		var pi := shield_point(to_world(hull.shield_centre() + d * reach))
+		fx.later(at, func l_cage_bit() -> void: _cage_bit(fx, st, sc, k, pi, at))
+
+
+func _cage_bit(fx, st: int, sc: Color, k: float, pi: Dictionary, at: float) -> void:
+	if gone:
+		return
+	WEAP._refresh_surface_contact(self, pi)
+	var p: Vector3 = pi["p"]
+	var n: Vector3 = pi["n"]
+	match st:
+		1:
+			for j in 3:
+				fx.spr(p + fx.rdir() * 1.2 * k, at, 0.35 + fx.rng.randf() * 0.2, sc.lerp(Color.WHITE, 0.35), 2.6,
+					0.45 * k, 0.25 * k, 16, fx.rcone(n, 0.8) * (5.0 + fx.rng.randf() * 6.0) * k, 0.8)
+		3:
+			# prism slivers: short needles in the cascade's three hues, flicked along the glass (Neon r1: no white dots)
+			for j in 3:
+				var tint: Color = [Color(1.0, 0.22, 0.3), Color(0.25, 1.0, 0.5), Color(0.3, 0.45, 1.0)][j]
+				fx.spark(p + fx.rdir() * 0.6 * k, at + j * 0.03, 0.22 + fx.rng.randf() * 0.12, faction, 2.4, 0.05, 0.06,
+					(fx.rcone(n, 1.2).slide(n) + n * 0.35) * (5.0 + fx.rng.randf() * 5.0) * k, 2.5, 0.0, 0.0,
+					fx.SparkRole.SHIELD, tint)
+		0:
+			for j in 4:
+				fx.spark(p, at, 0.25 + fx.rng.randf() * 0.15, faction, 4.0, 0.06, 0.1,
+					(fx.rcone(n, 1.4).slide(n) + n * 0.2) * (8.0 + fx.rng.randf() * 8.0) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
+		_:
+			for j in 3:
+				fx.spark(p, at + j * 0.05, 0.2 + fx.rng.randf() * 0.15, faction, 4.0, 0.05, 0.1,
+					fx.rcone(n, 1.0) * (6.0 + fx.rng.randf() * 8.0) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
 
 
 # Match pop's comfort booking and soft fallback, without its free-standing disc.
@@ -2358,6 +2473,8 @@ func _set_route(route, pool: float) -> void:
 		return
 	_route_on = on
 	_shield_mat.set_shader_parameter("route_on", on)
+	if _cage and _rest_shown > 0.0:
+		_shield_mat.set_shader_parameter("rest_sides", on if on != Vector4.ZERO else Vector4.ONE)
 	_shield_mat.set_shader_parameter("route_dirs", PackedVector3Array([hull.quad_dir(0), hull.quad_dir(1), hull.quad_dir(2), hull.quad_dir(3)]))
 
 
