@@ -3,7 +3,7 @@ rem Issue 3061 (R554 item 1): the shield cage. The Board queues it with reviewed
 rem   OPUS3061_CAGE.bat <head commit> <control commit>
 rem   head:    PR 3091's head (has godot/bench/look_moments_3061.json and tools/pc/jobs/cage_3061_report.js)
 rem   control: main before the PR
-rem Every Godot start runs under the watchdog, its throwaway profile and the solo GPU claim (PC_GPU_MODE=solo), on the
+rem Every Godot start runs under the watchdog and its throwaway profile (no solo claim: no step times frames, issue 3182), on the
 rem installed V16_37 and I15_11 (plus H9_23 Meridian and C15s_23 Hullbreakers for their collapse rows). Four sides, one rows file (copied from the head before the slot moves):
 rem   head         the cage (default): shape check on the installed glbs, then the look rows
 rem   head_fitted  the same checkout with VS_SHIELD_LOOK=fitted (today's fitted shell, the control row in the head)
@@ -45,7 +45,6 @@ rem The shield settings come only from this job's sides; clear any left in the s
 set "VS_SHIELD_LOOK="
 set "VS_SHIELD_REST="
 set "VS_SHIELD_QUALITY="
-set "PC_GPU_MODE=solo"
 rem A side that stops early is recorded as a failure, and the other sides still run.
 call :one head %PIN_HEAD%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% stopped early, see status.txt" & goto control)
@@ -62,7 +61,6 @@ set "VS_SHIELD_LOOK="
 set "VS_SHIELD_REST="
 call :one control %PIN_CONTROL%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
-set "PC_GPU_MODE="
 call :report
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
