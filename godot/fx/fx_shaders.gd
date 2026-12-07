@@ -3442,6 +3442,16 @@ void fragment() {
 	// a dark halo light grey on the PC frigate, so the darkening never showed
 	METALLIC = mix(0.35, 0.0, hs);
 	SPECULAR = mix(0.5, 0.1, hs);
+	if (wound_v2 == 0) {
+		// Issue 2966 r12b (PILOT2966R12, c478fafa: the last breach glints, 35 px over 220 on the apron below the mouth,
+		// were this overlay, not the plating): the Sunward slag skirt kept roughness 0.25 and metal 0.35, so the dark
+		// cooled crust mirrored the sky as a wet puddle. Burnt Sunward slag and soot are dull crust: rough, barely
+		// metallic, and specular antialiased where the overlay drapes over buckled plate.
+		vec3 mk_dn = fwidth(NORMAL);
+		ROUGHNESS = sqrt(clamp(max(rough, 0.8) * max(rough, 0.8) + min(2.0 * dot(mk_dn, mk_dn), 0.35), 0.0, 1.0));
+		METALLIC = min(METALLIC, 0.08);
+		SPECULAR = min(SPECULAR, 0.2);
+	}
 	EMISSION = em * fx_gain;
 }
 """

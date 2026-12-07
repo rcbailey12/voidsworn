@@ -14,6 +14,8 @@ Stage: code and cloud direction check only. Nothing installed; PILOT2966R12 (pc-
 
 Cloud pictures (project files board/1207/2966r12/): lavapipe Forward+, the unbaked cloud V16_37 export, one key and fill, before d995febd vs run 12; `contrib/opus/tools/issue2966/breach_shot.gd` holds the breach row's hull state (mid at 30 percent) and frames each mouth. The orange glossy facets in the mouth go dark and matte and the petals curl; the split's lower rim has fewer peeled plates. A thin bright sliver shows in the oblique breach view on run 12. The full look bench row replay did not finish under lavapipe (segfault at env quality max; at high it stalled past 45 minutes).
 
+**Run 12b (PILOT2966R12 on c478fafa).** The glare boxes failed at cam 26: mouth 5, apron 35, deck box 2 px over 220. The bevel streaks were gone; what was left was the scorch overlay (MARK) laid over the plating round the hole: its Sunward slag skirt kept roughness 0.25 and metal 0.35, so the cooled crust mirrored the sky as a wet puddle. Sunward marks (wound kind 0 only) are now rough 0.8 or more, metal 0.08 or less, specular 0.2 or less, with geometric specular antialiasing (`fx_shaders.gd` MARK). Lavapipe's black backdrop barely shows sky reflections, so the cloud cannot prove this; the PC re-run's glare boxes do.
+
 Checks in the cloud (Godot 4.7.2, fresh unbaked V16_37 export): death seam 0 failures (11 pieces, 0 inside triangles outside the hull); death_interiors, wounds_v2, damage_surface, destruction_staging, cut_rim_2425, death_authored, hull_wear, first_hit_scars, death_damage_2170 pass.
 
 ## Run 11
