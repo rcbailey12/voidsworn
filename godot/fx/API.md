@@ -106,7 +106,7 @@ parked torpedo and next-turn strike (`torp_lane`, `torp_launch`, `torp_strike`, 
 ## 4. Shields
 
 - Shield hits come with `volley` (`hits[i].shield > 0`). A fully absorbed hit transfers 0.12 of its impulse to the hull.
-- `fx.shield_break(id, quad, hit_lp)` handles the `shield_down` event. By default the fitted skin flashes once, then one band closes onto the breaking hit over 1.225 effect seconds. This also works with the optional egg shape. `hit_lp` is the hit point in the shield frame. Omit it to aim the collapse using the facing. The earlier faction-specific failures are selectable for dev comparisons with `VS_SHIELD_FAILURE=today`.
+- `fx.shield_break(id, quad, hit_lp)` handles the `shield_down` event. By default the shield cage (issue 3061, R554) flares at the breach, then one band closes onto the breaking hit over 1.225 effect seconds. This also works with the optional egg shape. `hit_lp` is the hit point in the shield frame. Omit it to aim the collapse using the facing. The earlier faction-specific failures are selectable for dev comparisons with `VS_SHIELD_FAILURE=today`.
 
 ## 5. Death and wrecks
 
