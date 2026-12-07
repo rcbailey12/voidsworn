@@ -926,7 +926,7 @@ func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) 
 		sky["refl_planet_col"] = Vector3(lit.r, lit.g, lit.b)
 		sky["refl_planet_k"] = float(R["planet_k"])
 	elif kind == "deadstar":
-		var to_well: Vector3 = _landmark.get("key_dir", Vector3.ZERO)
+		var to_well: Vector3 = _landmark.get("disc_dir", _landmark.get("key_dir", Vector3.ZERO))   # the true disc, not its lit angle
 		var wc: Color = R["well_col"]
 		sky["refl_well_dir"] = to_well
 		sky["refl_well_col"] = Vector3(wc.r, wc.g, wc.b)

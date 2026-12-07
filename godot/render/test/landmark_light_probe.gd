@@ -89,6 +89,13 @@ func _aim_camera(st: Dictionary, focus: Vector3) -> void:
 			r.call("_follow")
 
 
+# R512 with Neon r1: the reflection lobe stays on the true sky Sun; the key takes its bearing, from no lower than V2's angle
+func _lobe_with_key(lobe, key: DirectionalLight3D) -> bool:
+	var sun := (lobe as Vector3).normalized()
+	var want := sun if sun.y >= LOOK.graze_up() else LOOK.graze_dir(sun)
+	return _toward(key).dot(want) > 0.9999
+
+
 func _toward(l: Light3D) -> Vector3:
 	return l.global_transform.basis.z.normalized()   # a directional light shines along -Z: +Z points at its source
 
@@ -167,7 +174,24 @@ func _run() -> void:
 	var disc_ring := LOOK.omni_falloff(float(LOOK.LANDMARK["deadstar"]["ref_hexes"]) * LOOK.HEX_W, disc.omni_range, disc.omni_attenuation) * disc.light_energy
 	check(near > disc_ring and far < disc_ring and far > disc_ring * 0.5, "ships near the well read warmer, the far edge keeps most of the disc's light")
 	var kd: Vector3 = info.get("key_dir", Vector3.ZERO)
-	check(absf(kd.y) < 0.25, "the disc's light grazes the hulls (%.1f deg off the board plane): long shadows" % rad_to_deg(asin(kd.y)))
+	check(kd.y > 0.05 and kd.y < 0.25, "the disc's light grazes the hulls from just above the board plane (%.1f deg): lit decks, long shadows" % rad_to_deg(asin(kd.y)))
+	var disc_dir: Vector3 = info.get("disc_dir", Vector3.ZERO)
+	check(disc_dir.y < 0.0 and Vector2(kd.x, kd.z).normalized().dot(Vector2(disc_dir.x, disc_dir.z).normalized()) > 0.999,
+		"the disc's light keeps the disc's bearing (the well itself sits under the plane, %.1f deg)" % rad_to_deg(asin(disc_dir.y)))
+	# the well at the board centre: the disc's light keeps the sky key's bearing (Neon r1: the old +X fallback was 41 deg off)
+	var tmp_root := Node3D.new()
+	var tmp_key := DirectionalLight3D.new()
+	tmp_key.transform = dkey.transform
+	var tmp_disc := OmniLight3D.new()
+	tmp_root.add_child(tmp_key)
+	tmp_root.add_child(tmp_disc)
+	var c_info := LOOK.landmark_rig(tmp_key, {"kind": "deadstar", "disc": tmp_disc, "well": Vector3(0.0, -10.0, 0.0),
+		"board_c": Vector3.ZERO, "board_far": 200.0})
+	var c_kd: Vector3 = c_info.get("key_dir", Vector3.ZERO)
+	var sky_kd := _toward(dkey)
+	check(c_kd.y > 0.05 and Vector2(c_kd.x, c_kd.z).normalized().dot(Vector2(sky_kd.x, sky_kd.z).normalized()) > 0.999,
+		"with the well at the board centre the disc's light keeps the sky's Hollow Sun bearing, from above the plane")
+	tmp_root.free()
 	check(disc.light_color.r > disc.light_color.g and disc.light_color.g > disc.light_color.b, "the disc's light is amber")
 	var rim: DirectionalLight3D = (st["parent"] as Node3D).get_node("LookRim")
 	check(rim.light_color.r > rim.light_color.b + 0.1, "the rim takes the disc's amber")
@@ -199,10 +223,10 @@ func _run() -> void:
 			_v(sky_mat.get_shader_parameter("refl_well_dir")), _v(sky_mat.get_shader_parameter("reflection_sun_dir"))])
 		check(is_equal_approx(float(gain), float(LOOK.REFL["sky_gain"])) and float(sky_mat.get_shader_parameter("refl_well_k")) > 0.0,
 			"the disc is in the reflections and the real sky is lifted in them")
-		check((sky_mat.get_shader_parameter("refl_well_dir") as Vector3).is_equal_approx(kd),
+		check((sky_mat.get_shader_parameter("refl_well_dir") as Vector3).is_equal_approx(disc_dir),
 			"the disc's warm band sits in the reflections where the disc's light comes from")
-		check((sky_mat.get_shader_parameter("reflection_sun_dir") as Vector3).is_equal_approx(_toward(dkey)),
-			"the sun lobe stays with the sky key on the sky's Hollow Sun (R512)")
+		check(_lobe_with_key(sky_mat.get_shader_parameter("reflection_sun_dir"), dkey),
+			"the sun lobe stays on the sky's Hollow Sun, the sky key on its bearing (R512)")
 		check(is_equal_approx(float(sky_mat.get_shader_parameter("star_dim")), LOOK.STAR_DIM),
 			"the starfield is 1.5 stops dimmer (x%.3f)" % LOOK.STAR_DIM)
 	check(env.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR, "the ambient never samples the sky: dark in diffuse")
@@ -217,6 +241,13 @@ func _run() -> void:
 	check(info.get("kind") == "planet", "a planet map takes its planet as the landmark")
 	check(dkey.visible and dkey.shadow_enabled and is_equal_approx(dkey.light_energy, key_e),
 		"a kept stage brings the full directional key and its shadow back after a dead-star board")
+	# Neon r1: the sky's Hollow Sun sits under the plane; the key keeps its bearing but lights the decks from above
+	var sun_true: Vector3 = w._sky_landmarks.get("hs_world", Vector3.ZERO) if "_sky_landmarks" in w else Vector3.ZERO
+	var key_to := _toward(dkey)
+	print("  sky Sun toward %s, key toward %s" % [_v(sun_true), _v(key_to)])
+	check(key_to.y >= LOOK.graze_up() - 0.001 and (sun_true.is_zero_approx()
+		or Vector2(key_to.x, key_to.z).normalized().dot(Vector2(sun_true.x, sun_true.z).normalized()) > 0.999),
+		"the key keeps the sky Sun's bearing and comes from at least V2's grazing angle above the plane")
 	var dk_kept := (st["parent"] as Node).get_node_or_null("LookDiscKey") as DirectionalLight3D
 	check(dk_kept == null or (not dk_kept.visible and not dk_kept.shadow_enabled),
 		"and hides the dead-star board's disc light and its shadow")
@@ -237,7 +268,7 @@ func _run() -> void:
 			str(front.light_color), front.light_energy, front.light_specular])
 		check(src.dot(back) > 0.8 and src.y > back.y, "the front fill sits just above and behind the camera")
 		check(front.visible and not front.shadow_enabled and front.light_cull_mask == (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER),
-			"the front fill is shadowless and lights hulls and station_T2 only")
+			"the front fill is shadowless and lights hulls and solid board props only")
 		# a station_T2 mesh joins the front fill's layer, and never the rims'
 		var st_root := Node3D.new()
 		st_root.set_meta("station_T2", true)
@@ -251,6 +282,30 @@ func _run() -> void:
 		check(st_mesh.layers & LOOK.FRONT_LAYER and not (st_mesh.layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)),
 			"station_T2 takes the front fill (Ryan's shot 8) and no rim")
 		st_root.queue_free()
+		# Neon r1 blocker 1: the board's hulks and wreck pieces crushed to pure black; each prop kind takes the front fill
+		var props_ok := true
+		for m in ["hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece"]:
+			var pr := Node3D.new()
+			pr.set_meta(m, true)
+			var mid := Node3D.new()
+			pr.add_child(mid)
+			var pm := MeshInstance3D.new()
+			pm.mesh = BoxMesh.new()
+			mid.add_child(pm)
+			(st["parent"] as Node).add_child(pr)
+			front.call("_mark", pm)
+			rim_l.call("_mark", pm)
+			if not (pm.layers & LOOK.FRONT_LAYER) or (pm.layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)):
+				props_ok = false
+				print("  prop %s missed the front fill" % m)
+			pr.queue_free()
+		var plain_m := MeshInstance3D.new()
+		plain_m.mesh = BoxMesh.new()
+		(st["parent"] as Node).add_child(plain_m)
+		front.call("_mark", plain_m)
+		check(props_ok and not (plain_m.layers & LOOK.FRONT_LAYER),
+			"derelict hulks and wreck pieces take the front fill and no rim; a plain board mesh (rock, gas) does not")
+		plain_m.queue_free()
 		var fc: Color = fill.light_color
 		check(front.light_color.is_equal_approx(LOOK.FILL_COL.lerp(fc, float(LOOK.front_of()["tint"]))),
 			"the front fill takes the planet's tint")
@@ -258,8 +313,8 @@ func _run() -> void:
 		"the fill takes the planet's colour at the calibrated fill's brightness")
 	check(sky_mat != null and float(sky_mat.get_shader_parameter("refl_planet_k")) > 0.0
 		and float(sky_mat.get_shader_parameter("refl_well_k")) == 0.0, "the planet is in the reflections, the disc is not")
-	check((w._sky_mat.get_shader_parameter("reflection_sun_dir") as Vector3).is_equal_approx(_toward(dkey)),
-		"the sun lobe sits on the sky's Hollow Sun with the key")
+	check(_lobe_with_key(w._sky_mat.get_shader_parameter("reflection_sun_dir"), dkey),
+		"the sun lobe sits on the sky's Hollow Sun, the key on its bearing")
 
 	# 3. an open map: its backdrop planet fills
 	w.queue_free()
@@ -328,6 +383,8 @@ func _run() -> void:
 	else:
 		OS.set_environment("VS_GAS_WISPS", saved_w)
 	check(not off and on, "the wisps are off by default and VS_GAS_WISPS=1 turns them on")
-	check(float(LIV.HULL_WISP["gas"]) <= 0.18 and float(LIV.HULL_WISP["storm"]) <= 0.18, "a wisp over a hull stays at or under 0.18 alpha")
+	var stack := int(LIV.HULL_WISP_STACK)
+	var stacked := 1.0 - pow(1.0 - maxf(float(LIV.HULL_WISP["gas"]), float(LIV.HULL_WISP["storm"])), stack)
+	check(stacked <= 0.18, "%d stacked gas cards over a hull stay at or under 0.18 alpha (%.3f; Neon r1 saw 0.14 each stack to 0.53)" % [stack, stacked])
 	print("landmark light probe: ", "PASS" if failures == 0 else "FAIL", " (", failures, " failures)")
 	quit(0 if failures == 0 else 1)

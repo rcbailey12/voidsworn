@@ -86,17 +86,18 @@ const RIM := {"energy": 0.35, "spec": 8.0, "alpha": 20.0, "color": Color(0.85, 0
 # map uses layers 2 to 4 (ui/campaign/map3d.gd); nothing else sets layers.
 const RIM_LAYER := 1 << 15
 const RIM_SOFT_LAYER := 1 << 14      # issue 601: the stack-painted surfaces (RIM soft); nothing else uses layer 15
-const FRONT_LAYER := 1 << 13         # issue 3062: station_T2's meshes (Ryan's shot 8), lit by the front fill only
+const FRONT_LAYER := 1 << 13         # issue 3062: station_T2, hulks and wrecks (look_rim.gd FRONT_PROP_METAS), front fill only
 const RIM_SCRIPT := "res://render/look_rim.gd"
 # Issue 3062 (taking over issue 3020's last black pockets): the front fill. A shadowless light from just above and behind
 # the battle camera, on the hull layers only (look_rim.gd with front set), tinted by the board's landmark. Metal has almost
 # no diffuse (albedo x (1 - metallic)), so a recess that faces the camera but neither the key nor the fill (the Corsair
 # nozzle cone, O1_37's bays) only shows through specular, and only a light near the camera puts a specular lobe back into
 # the camera there; a dark rock pocket in the same place takes its diffuse. share is its energy as a share of the key
-# (0.045: about the 3020 fill's own strength, so a lit face gains under 5 percent); spec is its Light3D light_specular;
+# (0.06, raised from 0.045 after Neon r1: the C14s_23 fluted core sat at 4.3 percent; a lit face gains about 6 percent);
+# spec (1.4) is its Light3D light_specular;
 # alpha tips it up from the camera's line of sight (degrees); tint mixes the landmark's light into the cool fill colour.
 # Tuning values for the PC look (black-box share under about 3 percent), RULEBOOK 0.4.
-const FRONT := {"share": 0.045, "spec": 1.0, "alpha": 20.0, "tint": 0.5}
+const FRONT := {"share": 0.06, "spec": 1.4, "alpha": 20.0, "tint": 0.5}
 # Bench probes only (contrib/opus/reviews/readability_362/): numbers laid over READ and RIM for one run, never saved. The game
 # never sets this.
 static var tune := {}   # not GPU: look numbers read from json
@@ -279,8 +280,12 @@ static func shadow_reach(cam_r: float, board_far: float) -> float:
 
 
 # A capture can pin the Sun at zenith or nadir, where the usual up vector is parallel to the ray.
+# Issue 3062 (Neon r1, Dec 7): the sky's Hollow Sun sits about 6 degrees under the board plane (world_sky.gd
+# place_landmarks: the camera looks down, so a Sun in the frame is below the horizon), and a key aimed straight at it lit
+# every hull from below (dark decks). The key keeps the Sun's bearing, so shadows still fall away from the Sun on screen,
+# and never comes from lower than V2's grazing angle above the plane (R545). The reflection lobe keeps the true Sun.
 static func aim_key(key: DirectionalLight3D, landmark := Vector3.ZERO) -> void:
-	var ray := sun_direction(landmark)
+	var ray := key_toward(landmark)
 	var up := Vector3.RIGHT if absf(ray.y) > 0.999 else Vector3.UP
 	key.basis = Basis.looking_at(-ray, up)
 
@@ -321,8 +326,10 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 #             read warmer (Neon blocker 2, Dec 6: a cube shadow over the whole board was 15 times coarser than the
 #             cascades and took a slot of the positional atlas #3063's blast shadows share). The directional key (aimed at
 #             the sky's Hollow Sun) keeps "sky_share" of the key's strength with no shadow, so a hull's camera side,
-#             turned from the disc, still shows its shape. The well sits under the board plane, so the light grazes the
-#             hulls (long shadows), the same low angle R545 gave the V2 key.
+#             turned from the disc, still shows its shape. The well sits under the board plane, so LookDiscKey keeps the
+#             disc's bearing but comes from V2's grazing angle just above the plane (long shadows, the low angle R545 gave
+#             the V2 key): aimed from the well itself it lit the hulls from below (Neon r1 blocker 2, Dec 7). The true
+#             direction to the disc ("disc_dir") still places the disc's band in the reflections.
 #   planet    a planet fills part of the sky (the backdrop planet) or the board (a planet map): the fill and its bounce
 #             come from that planet, in its own colour ("fill_mix" of the way from the cool fill), at the same strength.
 #   open      neither: the calibrated key (aimed at the sky's Hollow Sun, world.gd _configure_sky) and fill, as before.
@@ -330,7 +337,7 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 # a hull's bright edge sits on the landmark's side when the landmark is behind the ships. Reflections: "refl" below.
 # Never an albedo change: hull materials are untouched. Probe: render/test/landmark_light_probe.gd.
 const LANDMARK := {
-	"deadstar": {"col": Color(1.0, 0.68, 0.40), "ref_hexes": 5.0, "decay": 0.5, "reach_k": 1.6, "sky_share": 0.15,
+	"deadstar": {"col": Color(1.0, 0.68, 0.40), "ref_hexes": 5.0, "decay": 0.5, "reach_k": 1.6, "sky_share": 0.22,
 		"dir_share": 0.8, "rim_col": Color(1.0, 0.66, 0.38), "rim_mix": 0.6, "rim_turn": 35.0},
 	"planet": {"fill_mix": 0.65, "rim_mix": 0.3, "rim_turn": 25.0},
 	"open": {"rim_mix": 0.0, "rim_turn": 0.0},
@@ -422,6 +429,27 @@ static func fill_of(key: DirectionalLight3D) -> DirectionalLight3D:
 	return null
 
 
+# Toward the key's source for a sky Sun direction (aim_key): the Sun itself when it is at least V2's grazing angle up,
+# else its bearing at that angle.
+static func key_toward(landmark := Vector3.ZERO) -> Vector3:
+	var ray := sun_direction(landmark)
+	return ray if ray.y >= graze_up() else graze_dir(ray)
+
+
+# Toward a light that grazes the board from just above it: the bearing of `flat` on the board plane, tipped up to V2's
+# grazing elevation (about 7.5 degrees), so the light falls on the decks (Neon r1 blocker 2: the dead-star disc and the
+# sky's Hollow Sun both sit under the plane, and aimed from there they lit hulls from below).
+static func graze_up() -> float:
+	return absf(V2_KEY_DIR.normalized().y)
+
+
+static func graze_dir(flat: Vector3) -> Vector3:
+	var h := Vector3(flat.x, 0.0, flat.z)
+	h = h.normalized() if h.length() > 0.001 else -Vector3(V2_KEY_DIR.x, 0.0, V2_KEY_DIR.z).normalized()
+	var up := graze_up()
+	return (h * sqrt(1.0 - up * up) + Vector3.UP * up).normalized()
+
+
 # Points the scene's lights at the board's landmark. `ctx`: kind, and for deadstar "disc" (the well's OmniLight3D),
 # "well" (its position), "board_c" (the board's centre) and "board_far" (the farthest board point from the well); for
 # planet "planet_dir" (toward the planet, from the board) and "planet_col". Safe to call again on a kept stage: every
@@ -475,11 +503,17 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 			disc.remove_from_group(CUBE_SHADOW_GROUP)
 		var well: Vector3 = ctx.get("well", disc.global_position if disc.is_inside_tree() else disc.position)
 		var bc: Vector3 = ctx.get("board_c", Vector3.ZERO)
-		# a point on the reference ring, on the board plane, on the board centre's side of the well
+		# a point on the reference ring, on the board plane, on the board centre's side of the well; with the well at the
+		# board centre, the ring point opposite the sky's Hollow Sun, so the disc's light keeps the sky key's bearing (one
+		# shadow direction on the board; the old fallback, +X, missed the bench ship by 41 degrees, Neon r1)
+		var sky_to: Vector3 = out.get("key_dir", -KEY_DIR)
 		var out_dir := Vector3(bc.x - well.x, 0.0, bc.z - well.z)
-		out_dir = out_dir.normalized() if out_dir.length() > 1.0 else Vector3.RIGHT
+		if out_dir.length() <= 1.0:
+			out_dir = Vector3(-sky_to.x, 0.0, -sky_to.z)
+		out_dir = out_dir.normalized() if out_dir.length() > 0.001 else Vector3.RIGHT
 		var ring := Vector3(well.x, 0.0, well.z) + out_dir * ref_d
-		out["key_dir"] = (well - ring).normalized()   # toward the disc, as seen from the reference ring
+		out["disc_dir"] = (well - ring).normalized()   # toward the disc, as seen from the reference ring (reflections)
+		out["key_dir"] = graze_dir(-out_dir)   # the disc's bearing at V2's grazing angle, from above the plane
 		var dk := disc_key(key)
 		if dk != null:
 			var kd: Vector3 = out["key_dir"]

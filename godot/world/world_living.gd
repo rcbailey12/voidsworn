@@ -790,12 +790,15 @@ func _patches(ps: Array) -> Array:
 
 
 # Issue 3062: the foreground wisp over hulls (a test, off by default until Ryan judges it against today's crisp cut;
-# RULEBOOK 10.4). The most alpha a wisp keeps over a hull, under Neon's 0.18 ceiling. On with VS_GAS_WISPS=1.
-const HULL_WISP := {"gas": 0.14, "storm": 0.12}
+# RULEBOOK 10.4). The most alpha ONE gas card's wisp keeps over a hull. At battle camera 170 up to five cards stack in
+# front of a hull (Neon r1: 0.14 each stacked to about 0.53), so each card keeps a fifth-root share: five stacked stay
+# under Neon's 0.18 ceiling (1 - (1 - 0.038)^5 = 0.176 at most, storm 0.159). On with VS_GAS_WISPS=1.
+const HULL_WISP := {"gas": 0.038, "storm": 0.034}
+const HULL_WISP_STACK := 5
 
 
 # Issue 3062 (Neon blocker 8): the gas is lit from the board's live landmark light (LOOK.landmark_rig's key_dir: the
-# dead-star disc as seen on its ring, else the key on the sky's Hollow Sun), not a fixed sun; world.gd SUN when the
+# dead-star disc's bearing from just above the plane, else the key on the sky's Hollow Sun), not a fixed sun; world.gd SUN when the
 # world has none (a bench without the landmark rig).
 func gas_sun() -> Vector3:
 	var d := Vector3.ZERO

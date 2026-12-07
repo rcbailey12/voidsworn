@@ -144,18 +144,25 @@ func _mark(n) -> void:
 				sl.call("configure")
 		else:
 			STAGE_IN.add_visible_layer(g, LOOK.RIM_LAYER)
-	elif front and _in_station(g) and not (STAGE_IN.visible_layers(g) & LOOK.FRONT_LAYER):
-		# issue 3062 (Neon blocker 8, Ryan's shot 8): station_T2's black pockets take the front fill, never the rims
+	elif front and _board_prop(g) and not (STAGE_IN.visible_layers(g) & LOOK.FRONT_LAYER):
+		# issue 3062 (Neon blocker 8, Ryan's shot 8): station_T2's black pockets take the front fill, never the rims; so do
+		# the board's derelict hulks and wreck pieces (Neon r1 blocker 1: they crushed to pure black under the grazing key)
 		STAGE_IN.add_visible_layer(g, LOOK.FRONT_LAYER)
 
 
-static func _in_station(n: Node) -> bool:
+# The metas that mark a solid board prop: station_T2, a hole's one station or hulk (blocker_visuals.gd one_piece), a hulk
+# prop (a4_props.gd hulk), a stand-in derelict (hulk_fallback), a hole's wreck scatter, the debris field's wreck kit.
+const FRONT_PROP_METAS := ["station_T2", "hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece"]
+
+
+static func _board_prop(n: Node) -> bool:
 	var p := n
 	for i in 12:
 		if p == null:
 			return false
-		if p.has_meta("station_T2"):
-			return true
+		for m in FRONT_PROP_METAS:
+			if p.has_meta(m):
+				return true
 		p = p.get_parent()
 	return false
 
