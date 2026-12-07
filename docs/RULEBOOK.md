@@ -602,7 +602,7 @@ GPU time is the playtest bottleneck, so the Board spends it on real work only (R
 failures (hangs, stale tools, wrong pins, minimized windows, deadlocks) and show the lost minutes in the hourly sweep (issue
 3241); (2) one final rebake per faction, only after every look for that faction is approved; (3) when the queue is backed up,
 CPU-only steps (geometry, exports, plain bakes, checks) run in cloud threads instead; (4) a low-resolution pilot before a
-full-quality bake where it saves a run. Low resolution is for Neon's early look rounds only, never for Ryan's views, an R547 sign-off or a final bake, and Neon's detail floors read as warnings on a low-res pilot (R567; it narrows R555's "sizes are minimums" for pilots only). No rented cloud GPU.
+full-quality bake where it saves a run. Low resolution is for Neon's early look rounds only, never for Ryan's views, an R547 sign-off or a final bake, and Neon's detail floors read as warnings on a low-res pilot, and its sheets and receipts are labelled "low-res pilot, Neon only" so they are never taken for an R547 view or a final (R567; it narrows R555's "sizes are minimums" for pilots only). No rented cloud GPU.
 
 Each wrapped step has a ceiling sized to its work. A solo claim follows that ceiling by default.
 `PC_GPU_SOLO_MAX_S` can set an earlier limit from acquisition. A job with several timed sessions claims the card once
