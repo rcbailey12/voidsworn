@@ -824,7 +824,7 @@ if ($Exe -match '(?i)powershell\.exe$' -and $argLine -match '(?i)[\\/]relay_push
 if ($argLine -match '(?:^|\s)--headless\s' -and
     $argLine -match '(?:^|\s)--script\s+(?:"[^"\r\n]*[\\/]capture_hulls\.gd"|[^\s"]*[\\/]capture_hulls\.gd)(?:\s|$)') { $noWait = $true }
 # R293: acquire only around the GPU command, never the whole model session.
-# A pending solo claim drains all shared slots and blocks new workers.
+# A due timing window drains live GPU steps and holds new shared steps.
 $gpuHelper = Join-Path $PSScriptRoot 'gpu_slots.js'
 $gpuNode = 'node.exe'
 $bundledNode = Join-Path $root 'node\node.exe'
@@ -865,6 +865,11 @@ if ($LASTEXITCODE -ne 0) { throw 'GPU command classification failed' }
 $gpuClass = $gpuClass | ConvertFrom-Json
 $gpuMode = $gpuClass.mode
 $jobGpu = if ($gpuMode) { $gpuMode } else { 'none' }
+# A multi-step caller must say which step ends its checkout use. Never infer it from an idle GPU.
+$lastWarmAttempt = if ($gpuMode -and $env:PC_GPU_LAST_STEP -eq '1') {
+  if ($env:TMO_SLOT_ATTEMPT) { $env:TMO_SLOT_ATTEMPT } else { $env:OJ_OUT }
+}
+$env:PC_GPU_LAST_STEP = ''
 $slotImportProject = $null
 if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
   $slotRoot = if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_HELPER_VT) { $env:PC_TEST_HELPER_VT } else { $root }
@@ -958,6 +963,7 @@ if (-not $watch -and $gateJs) {
 }
 # A forced claim applies to this command only, never a nested watchdog.
 $env:PC_GPU_MODE = ''
+$env:PC_GPU_SHARED_WHY = ''
 $env:PC_GPU_WEIGHT = ''
 if (-not $env:PC_GPU_QUEUE_TOKEN) { $env:PC_GPU_RAM_GB = ''; $env:PC_GPU_VRAM_GB = '' }
 $env:PC_GPU_SOLO_MAX_S = ''
@@ -1219,6 +1225,13 @@ exit 124
     else { Write-Output "GPU: released $gpuMode claim $gpuToken"; $jobBooking = 'released' }
   }
   $jobExit = if ($null -eq $script:pcStepRec.exit) { 'unknown' } else { $script:pcStepRec.exit }
+  if ($lastWarmAttempt -and $jobBooking -eq 'released') {
+    try {
+      $verdict = if ($jobExit -eq 0) { 'passed' } else { 'failed' }
+      & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotgpuend $lastWarmAttempt $verdict
+      if ($LASTEXITCODE -ne 0) { throw "slotgpuend exit $LASTEXITCODE" }
+    } catch { Write-Output "GPU: warm slot kept: $($_.Exception.Message)" }
+  }
   Write-JobStepEvidence "step $stepName end gpu=$jobGpu booking=$jobBooking exit=$jobExit$reimported"
   if ($script:stepRecord -and -not $watch) {
     try { Write-StepRecord } catch { Write-Output "run_timeout: step record not written: $($_.Exception.Message)" }

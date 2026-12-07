@@ -18,6 +18,8 @@ const RELAY2 = 'rcbailey12/voidsworn-relay-2';
 
 const age = (now, t) => (t && Number.isFinite(Date.parse(t)) ? (now - Date.parse(t)) / HOUR : null);
 const hrs = h => (h == null ? 'unknown age' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
+const lowerAge = h => h == null || h < 0 ? 'unknown age' : h < 1 / 60 ? 'less than 1 min observed'
+  : `at least ${h < 2 ? Math.floor(h * 60) + ' min' : Math.floor(h) + ' h'}`;
 
 // The report goes to a public issue and the public Actions log, so nothing free-form from the PC reaches it (Artoo on
 // PR 3231): job names only in the Board's queue-label shape q_<gpu|cpu><issue><run>_<kind>_<sha8>_<mmdd>.bat, plus the
@@ -34,13 +36,29 @@ const mode = m => (MODES.has(m) ? m : 'other');
 const RESULTS = new Set(['ran', 'skipped', 'failed', 'running', 'incomplete']);
 const num = v => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : '?');
 const count = a => (Array.isArray(a) ? a.length : 0);
+const rows = a => (Array.isArray(a) ? a.filter(r => r && typeof r === 'object') : []);
+const measure = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+const shown = v => measure(v) ?? 'unknown';
+const WAIT = { checks: 'checks', gpu: 'GPU slot', solo: 'solo', hold: 'hold' };
+const GATE = { solo: 'solo wait', warm_slots: 'warm slot count', lock: 'lock', dead_slot_lease: 'dead slot lease',
+  pause: 'gpu_go.txt pause', checks: 'checks', hold: 'held job or open pick', gpu_slot: 'GPU slot or resource floor', ram: 'RAM floor', vram: 'VRAM free', disk: 'disk floor' };
+const label = (dict, key) => typeof key === 'string' && Object.hasOwn(dict, key) ? dict[key] : null;
+const LOSS_REASONS = new Set(['ceiling', 'stopped', 'failed_preflight', 'failed_check', 'other']);
+const lossJob = j => {
+  const m = measure(j.minutes);
+  return job(j.name) + ' (' + (m == null ? 'unknown minutes' : (j.lower_bound === true ? 'at least ' : '') + m + ' min') +
+    ', ' + (LOSS_REASONS.has(j.reason) ? j.reason : 'other') + ')';
+};
+const metricWindow = v => !v ? 'not yet measured'
+  : `${shown(v.capture_count)} finished captures, ${shown(v.timing_wait_minutes)} min timing-step wait, ${shown(v.failed_count)} failed runs` +
+    (measure(v.window_minutes) != null && v.window_minutes < 1440 ? ` (first ${v.window_minutes} min)` : ' (24 h)');
 // Skips that mean the janitor had nothing to do.
 const BENIGN = new Set(['nightly_window', 'at_target', 'allowance_used']);
 const REAL_MODES = new Set(['--nightly', '--low-space', '--after-job', '--live', 'manual']);
 
 function analyzePc(status, now, error = '') {
   const items = [];
-  const add = (text, a) => items.push({ text, age: a });
+  const add = (text, a, flag = false) => items.push({ text, age: a, ...(flag ? { flag } : {}) });
   if (!status) {
     add(`PC status not readable: ${error || 'no file'}. The sweep cannot see the PC queue.`, null);
     return { items, summary: '', stale: true };
@@ -58,28 +76,58 @@ function analyzePc(status, now, error = '') {
     ` Codex ${count(codex.lanes)} lanes running, ${num(codex.waiting_count || 0)} rows waiting;` +
     ` janitor last ${last ? `${RESULTS.has(last.result) ? last.result : 'other'} ${hrs(age(now, last.at))} ago (${mode(last.mode)})` : 'unknown'};` +
     ` RAM ${num(status.ram_free_gb)} GB free, C: ${num(status.disk_free_gb)} GB free; tools ${tools}.`;
+  const details = [];
+  const load = rows(gpu.samples).at(-1);
+  if (load) details.push(`Load: GPU ${shown(load.gpu_pct)}%, VRAM ${shown(load.vram_mib)}/${shown(load.vram_total_mib)} MiB, CPU ${shown(load.cpu_pct)}%.`);
+  const losses = rows(gpu.lost_24h?.jobs).sort((a, b) => (measure(b.minutes) ?? -1) - (measure(a.minutes) ?? -1));
+  const total = measure(gpu.lost_24h?.total_minutes);
+  if (total != null) {
+    details.push(`GPU time lost in the last 24 h: ${total} min (top 3: ${losses.slice(0, 3).map(lossJob).join('; ') || 'none'})` +
+      (losses.some(j => j.lower_bound === true || measure(j.minutes) == null) ? ' [recorded time only]' : ''));
+    if (losses.length > 3) details.push(`Other failed or stopped attempts: ${losses.slice(3).map(lossJob).join('; ')}.`);
+  }
+  if (gpu.comparison_3249) details.push(`#3249 GPU before/after (up to 24 h each): before ${metricWindow(gpu.comparison_3249.before)}; after ${metricWindow(gpu.comparison_3249.after)}.`);
 
   // An old file says nothing about now: one stale warning and the last-seen summary, no job escalations (Artoo, PR 3231).
   const fileAge = age(now, status.generated_at);
   if (fileAge == null || fileAge > STALE_HOURS) {
     add(`PC status file not updated for ${hrs(fileAge)} (PC off or asleep, or the Voidsworn PC Status task stopped). Last seen below; nothing else is judged until it updates.`, fileAge);
-    return { items, summary: 'Last seen: ' + summary, stale: true };
+    return { items, summary: 'Last seen: ' + summary, details, stale: true };
   }
 
+  if (total > 60) add(`GPU time lost passed 60 min (${total} min recorded in the last 24 h)`, 0, true);
+  const idle = gpu.idle_alarm;
+  const gates = Array.isArray(idle?.gates) ? [...new Set(idle.gates.map(g => label(GATE, g)).filter(Boolean))] : [];
+  if (go.state === 'cleared' && measure(idle?.minutes) >= 20 && gates.length) {
+    const checks = measure(idle?.checks) >= 3 ? idle.checks : 3;
+    add(`GPU under 50% in ${checks} consecutive checks over ${idle.minutes} min while GPU-ready work was waiting (${gates.join(', ')}; point readings, not measured idle)`, idle.minutes / 60, true);
+  }
   if (go.state === 'paused') add(`GPU queue paused (${code(go.code)}, since ${hrs(age(now, go.since))})`, age(now, go.since));
   if (go.state === 'missing') add('GPU queue has no gpu_go.txt, so nothing is admitted', null);
+  for (const w of rows(gpu.waiting)) {
+    const a = age(now, w.wait_since);
+    const gate = label(GATE, w.gate);
+    const on = label(WAIT, w.waits_on);
+    const elapsed = a != null && a >= 0 ? ` for ${lowerAge(a)}` : '';
+    details.push(`GPU wait: ${job(w.name)} ${on ? 'waiting on ' + on + (gate && gate !== on ? ` (${gate})` : '') + elapsed : 'gate unknown'}` +
+      (w.since && w.running !== true ? `; in queue for ${lowerAge(age(now, w.since))}.` : '.'));
+  }
   const queueItems = (label, q, open) => {
     if (!q || !q.exists) return;
     const queued = q.queued || []; const running = q.running || [];
     if (open && queued.length && !running.length) {
       const oldest = queued[0];
-      add(`${label}: ${queued.length} queued, none running (oldest ${job(oldest.name)}, waiting ${hrs(age(now, oldest.since))})`, age(now, oldest.since));
+      const a = age(now, oldest.since);
+      const waited = label === 'GPU queue' && Array.isArray(q.waiting) ? lowerAge(a) : hrs(a);
+      add(`${label}: ${queued.length} queued, none running (oldest ${job(oldest.name)}, waiting ${waited})`, a);
     }
     // Long runs only. queue\logs\NAME.bat.log is not where a running job writes progress (the live sweep at 18:38 UTC
     // Dec 7 showed every running job "quiet" for its whole run), so it is no sign of a stall.
     for (const r of running) {
-      const ran = age(now, r.since);
-      if (ran != null && ran > LONG_RUN_HOURS) add(`${label}: ${job(r.name)} running ${hrs(ran)}`, ran);
+      // Stall from the job's own progress file (status.txt / result.txt), never the queue log (PR 3248).
+      const ran = age(now, r.since); const progress = age(now, r.last_progress);
+      if (label === 'GPU queue' && r.stalled === true && progress > 0.5) add(`${label}: ${job(r.name)} stalled, no job progress for ${hrs(progress)}`, progress);
+      else if (ran != null && ran > LONG_RUN_HOURS) add(`${label}: ${job(r.name)} running ${hrs(ran)}`, ran);
     }
   };
   queueItems('GPU queue', gpu, go.state === 'cleared');
@@ -116,13 +164,14 @@ function analyzePc(status, now, error = '') {
     }
   }
   items.sort((a, b) => (b.age ?? 99) - (a.age ?? 99));
-  return { items, summary, stale: false };
+  return { items, summary, details, stale: false };
 }
 
 function reportPc(r) {
   const L = [`## PC queue, from the PC's own status file (${r.items.length})`, ''];
   if (r.summary) L.push(r.summary, '');
-  for (const x of r.items) L.push(`- ${x.text}${x.age == null || x.age > FLAG_HOURS ? ' **OVER 2 H**' : ''}`);
+  if (r.details?.length) L.push(r.details.join('\n\n'), '');
+  for (const x of r.items) L.push(`- ${x.text}${x.flag || x.age == null || x.age > FLAG_HOURS ? ' **OVER 2 H**' : ''}`);
   if (!r.items.length) L.push('- none');
   L.push('');
   return L.join('\n');
