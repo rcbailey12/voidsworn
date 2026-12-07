@@ -129,15 +129,20 @@ function reportPc(r) {
 // Read the file with the relay token. Returns { status, error }.
 function fetchPc(token, run = execFileSync) {
   if (!token) return { status: null, error: 'no RELAY2_READ_TOKEN secret, so the workflow cannot read the private relay repo' };
+  // Fixed messages only: this text goes to the public issue and log (Artoo on PR 3231). An HTTP status code is the one
+  // detail kept, digits only.
+  let text;
   try {
-    const text = run('gh', ['api', `repos/${RELAY2}/contents/pc_status.json?ref=pc-status`, '-H', 'Accept: application/vnd.github.raw'],
+    text = run('gh', ['api', `repos/${RELAY2}/contents/pc_status.json?ref=pc-status`, '-H', 'Accept: application/vnd.github.raw'],
       { encoding: 'utf8', env: { ...process.env, GH_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const status = JSON.parse(text);
-    if (status.schema !== 1) return { status: null, error: `unknown status schema ${status.schema}` };
-    return { status, error: '' };
   } catch (e) {
-    return { status: null, error: `reading ${RELAY2} branch pc-status failed (${String(e.message || e).split('\n')[0].slice(0, 120)})` };
+    const http = /\bHTTP (\d{3})\b/.exec(`${e && e.message} ${e && e.stderr}`);
+    return { status: null, error: `relay read failed${http ? ' (HTTP ' + http[1] + ')' : ''}` };
   }
+  let status;
+  try { status = JSON.parse(text); } catch { return { status: null, error: 'status file is not valid JSON' }; }
+  if (!status || status.schema !== 1) return { status: null, error: 'unsupported status schema' };
+  return { status, error: '' };
 }
 
 module.exports = { analyzePc, reportPc, fetchPc, FLAG_HOURS, STALE_HOURS };

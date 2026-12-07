@@ -161,7 +161,14 @@ const r = analyzePc(none.status, NOW, none.error);
 assert.strictEqual(r.items.length, 1);
 assert.match(reportPc(r), /PC status not readable: no RELAY2_READ_TOKEN.*\*\*OVER 2 H\*\*/);
 const bad = fetchPc('tok', () => { throw new Error('HTTP 404'); });
-assert.match(bad.error, /pc-status failed \(HTTP 404\)/);
+assert.strictEqual(bad.error, 'relay read failed (HTTP 404)');
+// Failure-path canary (Artoo on PR 3231): no received value or exception text reaches the report.
+for (const f of [() => { throw new Error('boom ' + CANARY); }, () => JSON.stringify({ schema: CANARY }), () => CANARY]) {
+  const got = fetchPc('tok', f);
+  const out2 = reportPc(analyzePc(got.status, NOW, got.error));
+  assert.ok(!/SECRET_canary|rcbai/.test(out2), 'canary leaked on a failure path:\n' + out2);
+}
+assert.strictEqual(fetchPc('tok', () => JSON.stringify({ schema: 2 })).error, 'unsupported status schema');
 const good = fetchPc('tok', (cmd, args, o) => { assert.strictEqual(o.env.GH_TOKEN, 'tok'); assert.match(args[1], /voidsworn-relay-2\/contents\/pc_status.json\?ref=pc-status/); return JSON.stringify(base()); });
 assert.strictEqual(good.status.schema, 1);
 
