@@ -203,7 +203,9 @@ func _defender_flak(world: Node3D, fx) -> void:
 				continue
 			node.set_meta("seen_2249", true)
 			seen += 1
-			near = near and node.global_position.distance_to(muzzle) < 8.0
+			# Issue 3112: the cue sits on the defender's own hull, on the side facing where the round dies. The launch
+			# curve moved that point along the flight, so the check is "at the defender", not one fixed surface point.
+			near = near and node.global_position.distance_to(defender.root.global_position) < defender.hull.box.size.length() * 0.5 + 4.0
 		if seen >= 3:
 			break
 	_check(seen == 3 and near, "the PD-C puffs appear at the firing ship, away from the incoming target (%d seen, near: %s)" % [seen, near])

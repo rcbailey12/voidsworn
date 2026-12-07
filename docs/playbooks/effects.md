@@ -131,6 +131,7 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   (death_spawn_check.gd, PR 404).
 - Frame time on the bench is reported against the baseline. Costs are reported; a regression is the Board's call.
 - The standing checks pass, and any new script under godot/**/test/ has its line in godot/tools/ci/godot_checks.txt.
+  Never add or change a line in godot_check_times.txt; the Board refreshes it from measured runs (RULEBOOK 12.3).
 - The reduce-flashing variant keeps the same sizes with the softer rise and fall the table gives per row.
 - An approved look is live only when the game plays it with no switch set and battle.gd calls it (Ryan, Nov 21 2026:
   "make sure all of the damage, death, hit effects, etc are being appropriately brought in and used").

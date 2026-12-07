@@ -217,7 +217,8 @@ float fx_scorch_at(vec3 p) {
 		// The three wobble terms can move the stain out by at most 0.37 R.
 		if (dot(d, d) >= (1.38 * R) * (1.38 * R)) { continue; }
 		vec3 q = d / R;
-		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.10 * (burnt_hash(floor(q * 14.0)) - 0.5);
+		// Issue 3047: the third wobble is smooth (it was a hash of a 3D grid, which stepped the soot edge in blocks)
+		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.05 * sin(dot(q, vec3(11.3, -6.1, 15.7)) + 1.3);
 		s = max(s, 1.0 - smoothstep(0.2, 1.0, length(q) + wob));
 	}
 	return s;
@@ -517,11 +518,9 @@ if (fx_scorch_count > 0) {
 	float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);
 	ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.72, 0.70), smoothstep(0.0, 0.35, fx_sc) * fx_sw) * (1.0 - 0.9 * smoothstep(0.25, 0.75, fx_sc) * fx_sw);
 	ROUGHNESS = mix(ROUGHNESS, 1.0, fx_sc * fx_sw);
-	float fx_em = smoothstep(0.65, 1.0, fx_sc) * step(0.72, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 5.0)));
-	// issue 1741 (JOINT_B): a quarter of tiny cells lit read as glitter at camera 26 and 170; with V2, embers stay only
-	// on steel (Sunward, Hullbreakers), one cell in twenty, each cell two and a half times bigger
-	if (fx_v2 >= 0) { fx_em = (fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.65, 1.0, fx_sc) * step(0.95, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 2.0))) * 0.6 : 0.0; }
-	EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
+	// Issue 3047: the plating itself never glows. Its old embers lit whole cubes of a 3D hash grid in flat rim colour,
+	// cut by the hull into blocky orange patches (sin hash clusters on big coordinates). The heat lives on the real torn
+	// faces (fx_death SLAG lip), so the plating keeps only its soot and heat stain round the wound.
 }
 // Mirrored ship models reverse raster winding; keep their outside as the outside.
 if (fx_back_face) {
