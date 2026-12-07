@@ -4,7 +4,7 @@ rem it with reviewed 40-character commits:
 rem   OPUS3062_LIGHT.bat <head commit> <control commit>
 rem   head:    PR 3089's head (has godot/bench/look_moments_3062.json and render/test/landmark_light_probe.gd)
 rem   control: main before the PR
-rem Everything runs under PC_GPU_MODE=solo, every Godot start under the watchdog and its throwaway profile. Head first:
+rem Only the timing step runs under PC_GPU_MODE=solo (issue 3182 lint); every Godot start under the watchdog and its throwaway profile. Head first:
 rem   probe        render/test/landmark_light_probe.gd (key, fill and rim per board type; pass line "landmark light probe: PASS")
 rem   look_light   look_bench rows bench/look_moments_3062.json: V16_37 and I15_11 held on the dead-star and the planet
 rem                board, cameras 170 and 26
@@ -52,12 +52,10 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
-set "PC_GPU_MODE=solo"
 set "LB=--rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn"
 set "PFX=--rendering-method forward_plus --windowed --resolution 1920x1080 res://bench/battle_post_fx_bench.tscn"
 call :one head %PIN_HEAD%
 call :one control %PIN_CONTROL%
-set "PC_GPU_MODE="
 call :report
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
@@ -103,8 +101,11 @@ set "RC=%ERRORLEVEL%" & call :rc "head look gas wisps on"
 set "VS_GAS_WISPS="
 set "TMO_FATAL_PATTERN=\[scene_gate\] STALLED"
 for %%F in (LUT DOF SSR SHOCKWAVE LENSING DECALS WISPS) do call :postfx %%F %2
+rem issue 3182 lint: only the timing step claims the GPU solo (frame-time measurement, RULEBOOK 3.4)
+set "PC_GPU_MODE=solo"
 set "JW_STEP=head timing" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\timing\1779_timing.json" & call "%JW%" run 7200 "%JW_GODOT%" --path "%OJ_REPO%\godot" %PFX% -- --out "%O%\timing" --timing > "%O%\timing.txt" 2>&1
 set "RC=%ERRORLEVEL%" & call :rc "head timing"
+set "PC_GPU_MODE="
 set "TMO_FATAL_PATTERN="
 :one_errors
 findstr /l /c:"SCRIPT ERROR" "%O%\*.txt" > "%O%\script_errors.txt"

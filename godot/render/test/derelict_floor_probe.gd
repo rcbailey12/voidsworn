@@ -214,7 +214,8 @@ func _run() -> void:
 			img.convert(Image.FORMAT_RGB8)
 			if out_dir != "":
 				DirAccess.make_dir_recursive_absolute(out_dir)
-				img.save_png(out_dir.path_join("%s_%s.png" % [fac, mode]))
+				preload("res://tools/picture_provenance.gd").save_png(img, out_dir.path_join("%s_%s.png" % [fac, mode]),
+					preload("res://tools/picture_provenance.gd").capture_stage())
 			var s := _black_share(img, mask)
 			share[mode] = s.x / maxf(s.y, 1.0)
 			print("  %s %s: max RGB <= 4 on %d of %d hull pixels (%.2f%%)" % [fac, mode, int(s.x), int(s.y), 100.0 * share[mode]])
