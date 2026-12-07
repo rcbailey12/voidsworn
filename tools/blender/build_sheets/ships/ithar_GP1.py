@@ -224,7 +224,8 @@ def marble(x, a, cover, seed, gap):
     # hotter along it, so a big cove never reads as one flat lit colour
     heart = np.clip(1 - cover / 0.45, 0, 1) ** 0.8
     current = 0.5 + 0.5 * np.sin(0.55 * x + 2.0 * a + 1.4 * np.sin(0.3 * x + seed) + 0.9 * gap)
-    glow = 0.12 + 0.72 * heart * (0.30 + 0.70 * current)
+    # Ryan Dec 7 (run 13 pictures): the glass read flat and neon; keep run 12's deep jewel tones, hot only at the heart
+    glow = 0.08 + 0.50 * heart * (0.30 + 0.70 * current)
     g = (glow ** 1.5)[:, None]
 
     def colour(v):

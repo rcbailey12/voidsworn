@@ -781,7 +781,8 @@ def surface_layers(c, zone, tiles):
         lead_w = L['lead'] * (1.15 if contrast else 1.0)
         lead.inputs[1].default_value = lead_w * 0.5; lead.inputs[2].default_value = lead_w
         # Issue 2964 run 13 (Neon 3037: the Voronoi leading read as cracked gravel): a blown gather's core (gw_blown 1) is
-        # molten marbled glass in a cove, with no leading and no per-cell tilt; its colour currents come from gw_tint.
+        # molten marbled glass in a cove, with no leading and a third of the per-cell tilt (run 12's jewel glints, Ryan Dec 7);
+        # its colour currents come from gw_tint.
         blown = _attr(nt, 'gw_blown').outputs['Fac']
         open_glass = math_(nt, 'MAXIMUM', lead.outputs[0], blown)
         inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], open_glass), glow)
@@ -819,7 +820,7 @@ def surface_layers(c, zone, tiles):
         relief_k = 1.28 if contrast else 1.0
         tilt = RELIEF['tilt'] * (.50 if variant in ('G1', 'G2', 'G4') else 1.0)
         h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', sep.outputs[1], tilt * relief_k),
-                                   math_(nt, 'SUBTRACT', 1.0, blown)),
+                                   math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', blown, 0.65))),
                   math_(nt, 'MULTIPLY', came, RELIEF['came'] * (1.35 if contrast else 1.0)))
         hammer = RELIEF['hammer'] * (.48 if variant in ('G1', 'G2', 'G4') else 1.0)
         h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], open_glass), hammer * relief_k))
