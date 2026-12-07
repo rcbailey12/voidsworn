@@ -96,7 +96,7 @@ function launchBatch(batch, holder, log, root) {
   return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '""%PC_GPU_QUEUE_BAT%""'], {
     windowsVerbatimArguments: true, windowsHide: true, cwd: path.join(root, 'build'), stdio: ['ignore', log, log],
     env: { ...process.env, JW_NO_REFRESH: '1', PC_GPU_QUEUE_BAT: batch,
-      PC_GPU_QUEUE_TOKEN: holder.token, PC_GPU_QUEUE_JOB: path.basename(batch).toLowerCase(),
+      PC_GPU_QUEUE_TOKEN: holder.token, PC_GPU_QUEUE_MODE: holder.mode, PC_GPU_QUEUE_JOB: path.basename(batch).toLowerCase(),
       PC_GPU_RAM_GB: String(holder.needs.ram), PC_GPU_VRAM_GB: String(holder.needs.vram) }
   });
 }
