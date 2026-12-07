@@ -72,6 +72,7 @@ func _run() -> void:
 		await process_frame
 		waited += 1
 	if yard._podium.sky_pending(): printerr("SY-A bay shots: FAIL the bay sky never finished baking"); quit(1); return
+	if not yard._podium.sky_installed(): printerr("SY-A bay shots: FAIL the bay sky bake returned no nebula map"); quit(1); return
 	for i in 30: await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()

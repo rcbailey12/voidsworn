@@ -291,6 +291,16 @@ func _bay_sky(world, e: Environment, run: Dictionary) -> void:
 		(e.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(_camera.fov) / 1080.0)
 
 
+## Captures check this after the wait: the bay's sky nebula map is installed (a failed bake leaves the player-facing
+## fallback sky, which must not pass as a capture of the real one).
+func sky_installed() -> bool:
+	if _vp == null: return false
+	for child in _vp.get_children():
+		if child is World and child._sky_mat != null:
+			return float(child._sky_mat.get_shader_parameter("has_neb")) > 0.5
+	return false
+
+
 ## Captures wait on this: the bay's sky nebula is still baking.
 func sky_pending() -> bool:
 	if _vp == null: return false
