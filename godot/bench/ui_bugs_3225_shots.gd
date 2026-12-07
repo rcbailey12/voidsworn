@@ -15,6 +15,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const Picture := preload("res://tools/picture_provenance.gd")
 
 var out := ""
+var failed := 0
 
 
 func _initialize() -> void:
@@ -55,6 +56,8 @@ func snap(name: String) -> void:
 	var img := root.get_texture().get_image()
 	var err := Picture.save_png(img, out + name + ".png", Picture.capture_stage())
 	print(("saved " if err == OK else "FAILED to save ") + out + name + ".png " + str(img.get_size()))
+	if err != OK or not FileAccess.file_exists(out + name + ".png"):
+		failed += 1   # Artoo on PR 3229: every capture counts toward the exit code
 
 
 func _run() -> void:
@@ -133,4 +136,5 @@ func _run() -> void:
 	ui._rescale()
 	ui.render()
 	await snap("shipyard")
-	quit(1 if not FileAccess.file_exists(out + "shipyard.png") else 0)
+	print("%d of 3 captures failed" % failed)
+	quit(1 if failed > 0 else 0)

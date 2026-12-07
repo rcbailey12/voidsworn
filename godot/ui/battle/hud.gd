@@ -811,37 +811,37 @@ func _place_tip() -> void:
 	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
 	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
 		avoid.append_array(plates_root.visible_rects())
-	# Try the cursor's right side first, then its left; keep the first spot that clears everything,
-	# else the one that covers least.
-	var tries: Array = [p]
+	# Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots just above and
+	# just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered only when
+	# no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
+	var xs: Array = [p.x]
 	var left_x := clampf(_tip_at.x - w - s(18), col.x, maxf(col.x, col.y - w))
 	if absf(left_x - p.x) > 1.0:
-		tries.append(Vector2(left_x, p.y))
+		xs.append(left_x)
+	var hi := maxf(t, low)
+	var size := Vector2(w, h)
 	var best := p
-	var best_cover := INF
-	for start: Vector2 in tries:
-		var q := _tip_shift(start, Vector2(w, h), avoid, gap, t)
-		var cover := _tip_cover(Rect2(q, Vector2(w, h)), avoid)
-		if cover < best_cover:
-			best = q
-			best_cover = cover
-		if cover <= 0.0:
-			break
-	tip.position = best.round()
-
-
-# Moves the tip up (or down when no room) off whatever it covers; a few passes settle stacked blockers.
-func _tip_shift(p: Vector2, size: Vector2, avoid: Array, gap: float, top: float) -> Vector2:
-	for i in 6:
-		var moved := false
+	var best_cost := INF
+	var least := p
+	var least_cover := INF
+	for x: float in xs:
+		var ys: Array = [p.y]
 		for cr: Rect2 in avoid:
-			if Rect2(p, size).intersects(cr):
-				var up := cr.position.y - size.y - gap
-				p.y = up if up >= top else cr.end.y + gap
-				moved = true
-		if not moved:
-			break
-	return p
+			if cr.position.x < x + w and cr.end.x > x:
+				ys.append(cr.position.y - h - gap)
+				ys.append(cr.end.y + gap)
+		for y: float in ys:
+			var q := Vector2(x, clampf(y, t, hi))
+			var cover := _tip_cover(Rect2(q, size), avoid)
+			if cover <= 0.0:
+				var cost := q.distance_to(p)
+				if cost < best_cost:
+					best = q
+					best_cost = cost
+			elif cover < least_cover:
+				least = q
+				least_cover = cover
+	tip.position = (best if best_cost < INF else least).round()
 
 
 func _tip_cover(r: Rect2, avoid: Array) -> float:

@@ -149,11 +149,35 @@ func _tip_off_plates(h, tag: String) -> void:
 	await process_frame
 	var tip_rect: Rect2 = h.tip.get_global_rect()
 	check(not tip_rect.intersects(plate.get_global_rect()), "%s: the hover tip does not cover a visible ship plate (tip %s, plate %s)" % [tag, str(tip_rect), str(plate.get_global_rect())])
+	# Artoo on PR 3229: two plates stacked over the start, so one up-or-down pass bounces between them; the clear spot is
+	# below the lower plate. Both plates span the right and the left candidate, and the tip stays above the shelf.
+	h.plates_root.set_ship("p8", free_rect.get_center(), data, false, 40.0, h.k, 1)
+	var upper: Control = h.plates_root.plates["p8"]
+	upper.show()
+	var y0 := free_rect.position.y
+	var th := free_rect.size.y
+	var span_x := at.x - free_rect.size.x - 60.0
+	var span_w := free_rect.size.x * 2.0 + 120.0
+	plate.position = Vector2(span_x, y0 - 30.0)
+	plate.size = Vector2(span_w, 100.0)
+	# the upper plate runs from the top of the board down to just past where "above the lower plate" would sit
+	upper.position = Vector2(span_x, 10.0)
+	upper.size = Vector2(span_w, y0 - 30.0 - th + 40.0 - 10.0)
+	h.show_tip("[b]Hullbreaker raider[/b]\nHull 80/80   Shield pool 40/40\nA second line of words\nAnd a third", at)
+	await process_frame
+	tip_rect = h.tip.get_global_rect()
+	h.ledger.ensure_layout()
+	check(not tip_rect.intersects(plate.get_global_rect()) and not tip_rect.intersects(upper.get_global_rect()),
+		"%s: with two plates stacked over the start the tip finds the clear spot (tip %s)" % [tag, str(tip_rect)])
+	check(tip_rect.position.y >= 0.0 and tip_rect.end.y <= h.ledger.sheet_r.position.y,
+		"%s: the moved tip stays on the board above the shelf (tip end %d, shelf %d)" % [tag, tip_rect.end.y, h.ledger.sheet_r.position.y])
 	plate.hide()
+	upper.hide()
 	h.show_tip("x", at)
 	await process_frame
 	h.tip.visible = false
 	h.plates_root.remove_ship("p9")
+	h.plates_root.remove_ship("p8")
 
 
 # 2. the ship hover's shield line in words
