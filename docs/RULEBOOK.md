@@ -552,7 +552,13 @@ graphics memory. The queue and watchdog take and release claims through `tools/p
 RAM, VRAM and C: space against each job's declared RAM and VRAM; there is no job-count ceiling (issue 3095, R556), and queue
 jobs are bound only by the warm slots listed in `tools/pc/facts.json`, each seeded when disk allows (issue 2812).
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
-A solo claim waits until every other GPU job finishes and blocks new GPU work while it measures.
+A solo claim waits until every GPU step live now ends (a shared queue job's booking between its stages does not count; a
+solo queue job still waits for every booking) and blocks new GPU work, new queue dispatch included, from the moment it
+waits until it releases. Time a waiter spends behind a live solo claim does not count toward its admission wait; that
+solo step has its own watchdog ceiling. Only frame-time steps take solo: `tools/pc/solo_steps_lint.js` (in the GPU slot
+checks) fails a job bat that forces `PC_GPU_MODE=solo` on a step that times nothing, unless the line above the set says
+why (`rem PC_GPU_SOLO_WHY=<reason>`). Why: LIGHT3062R3 timed out twice behind other jobs' 34 to 123 minute solo steps that
+measured nothing (Board, Dec 7 2026, issue 3182).
 Slot files are replaced atomically. A slot or solo claim with damaged JSON
 is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Missing resource readings stop admission.
 Claims name the issue, job directory or script. The watchdog and its GPU child each have a recorded PID, start time and
