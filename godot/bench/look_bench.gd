@@ -1942,11 +1942,15 @@ func _sky_hdr_part() -> void:
 			var warm: Dictionary = await wld.rebake_sky_preview(half, tag)
 			if cold.is_empty() or warm.is_empty():
 				_warn("sky_hdr: %s %s bake returned no image" % [sky[0], arm])
+			elif not String(warm.get("source", "")).begins_with("loaded"):
+				_warn("sky_hdr: %s %s warm read was %s, not a disk load" % [sky[0], arm, warm.get("source", "")])
 			var row := {"sky": sky[0], "arm": arm, "region": str(wld.setting.get("region", "")),
 				"battle_bound_format": bound, "battle_bound_rgbah": bound == Image.FORMAT_RGBAH,
 				"format": cold.get("format", -1), "is_rgbah": cold.get("is_rgbah", false),
 				"size": [cold.get("width", 0), cold.get("height", 0)], "bytes": cold.get("bytes", 0), "mib": cold.get("mib", 0.0),
 				"cold_bake_ms": cold.get("elapsed_ms", -1.0), "warm_disk_load_ms": warm.get("elapsed_ms", -1.0),
+				# the baker's own word for each read: a cold "baked", a warm "loaded" (RGBA8) or "loaded RGBA16F"
+				"cold_source": cold.get("source", ""), "warm_source": warm.get("source", ""),
 				"texture_mem_mib_before": mib.call(tex0), "texture_mem_mib_after": mib.call(tex1),
 				"video_mem_mib_before": mib.call(vid0), "video_mem_mib_after": mib.call(vid1), "frames": {}}
 			_clear()
@@ -1967,9 +1971,9 @@ func _sky_hdr_part() -> void:
 				report["stills"].append({"part": "sky_hdr", "cam": cr, "sky": sky[0], "arm": arm, "file": "sky_hdr/" + name,
 					"length": float(sv.L) if sv != null else 0.0, "step": steps})
 			rows["%s_%s" % [sky[0], arm]] = row
-			_log("sky_hdr %s %s: %s %.2f MiB, cold %.1f ms, warm %.1f ms, battle bound format %d" % [sky[0], arm,
-				"RGBA16F" if bool(row["is_rgbah"]) else "RGBA8", float(row["mib"]), float(row["cold_bake_ms"]),
-				float(row["warm_disk_load_ms"]), bound])
+			_log("sky_hdr %s %s: %s %.2f MiB, cold %.1f ms (%s), warm %.1f ms (%s), battle bound format %d" % [sky[0], arm,
+				"RGBA16F" if bool(row["is_rgbah"]) else "RGBA8", float(row["mib"]), float(row["cold_bake_ms"]), row["cold_source"],
+				float(row["warm_disk_load_ms"]), row["warm_source"], bound])
 	if had: OS.set_environment("VS_SKY_HDR_BAKE", old)
 	else: OS.unset_environment("VS_SKY_HDR_BAKE")
 	_clear()

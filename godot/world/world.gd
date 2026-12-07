@@ -654,8 +654,11 @@ func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 	var inp := _sky_bake_inputs(_sky_lamps, key_tag)
 	var t0 := Time.get_ticks_usec()
 	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, true, half_float)
+	var from_memory := BAKER.in_memory(req_key)
 	var img: Image = await _baker.result(req_key)
 	var ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	# Issue 1502 run 2: "memory", or the worker's own word for this key ("baked", "loaded", "loaded RGBA16F").
+	var source := "memory" if from_memory else BAKER.last_source(req_key)
 	if img == null or not is_instance_valid(_sky_mat): return {}
 	var tex := BAKER.texture(img)
 	_sky_mat.set_shader_parameter("neb_tex", tex)
@@ -673,6 +676,7 @@ func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 		"bytes": img.get_data().size(),
 		"mib": snappedf(float(img.get_data().size()) / (1024.0 * 1024.0), 0.01),
 		"elapsed_ms": snappedf(ms, 0.1),
+		"source": source,
 		"image": img,
 	}
 

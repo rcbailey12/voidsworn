@@ -19,6 +19,9 @@ const TMP_MAX_AGE := 86400
 const USED_INDEX := "used.json"
 static var _cache := {}
 static var _textures := {}
+# Issue 1502 run 2: how each recent key's last worker job ended ("baked", "loaded", "loaded RGBA16F", ...), so a
+# timing receipt can prove a warm read came from disk and not from a second bake. Bounded; diagnostics only.
+static var _last_source := {}
 # Tickets, pins and the image/texture cache belong to the main thread.
 var _jobs := {}
 var _thread: Thread
@@ -191,6 +194,14 @@ static func evict_memory(key: String) -> void:
 		_textures.erase(img.get_instance_id())
 	_cache.erase(key)
 
+static func last_source(key: String) -> String:
+	return str(_last_source.get(key, ""))
+
+
+static func in_memory(key: String) -> bool:
+	return _cache.has(key)
+
+
 static func clear_static() -> void:
 	# Stop even if the service has not attached. Its deferred add will skip the freed node.
 	_stop_worker()
@@ -198,6 +209,7 @@ static func clear_static() -> void:
 	_bc7_encoder_available = null
 	_textures.clear()
 	_cache.clear()
+	_last_source.clear()
 	_pins.clear()
 	if is_instance_valid(_pending) and not _pending.is_inside_tree(): _pending.free()
 	_pending = null
@@ -542,6 +554,8 @@ func _process(_dt: float) -> void:
 		job.done = true
 		if job.maps != null:
 			remember(key, job.maps)
+			if _last_source.size() >= 256: _last_source.clear()
+			_last_source[key] = str(value.source)
 			handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
 			var now := Time.get_ticks_msec()
 			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, handed back at %d ms)" % [

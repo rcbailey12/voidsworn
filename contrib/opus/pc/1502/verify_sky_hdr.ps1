@@ -1,7 +1,8 @@
 # Refs #1502 run 2. Checks one fresh look bench sky_hdr run, then copies it to its own review folder.
 # Fails unless: the summary names this commit; both skies have both arms; the RGBA8 arm bound and baked RGBA8 and the
-# RGBA16F arm bound and baked RGBA16F; every cold bake and warm load time is above zero; all eight frames were written
-# after the job started. Never deletes anything.
+# RGBA16F arm bound and baked RGBA16F; each cold read was a real bake and each warm read a disk load (the baker's own
+# source word, not a second bake after a failed save); every time is above zero; all eight frames were written after
+# the job started. Never deletes anything.
 param([Parameter(Mandatory)][string]$Run, [Parameter(Mandatory)][string]$Commit,
   [Parameter(Mandatory)][string]$Since, [Parameter(Mandatory)][string]$Dest)
 $ErrorActionPreference = 'Stop'
@@ -23,6 +24,9 @@ foreach ($sky in 'nebula_storm', 'deep_storm') {
     if ([int]$row.format -ne $want[$arm]) { $bad += "$sky $arm baked format $($row.format), want $($want[$arm])" }
     if ([double]$row.cold_bake_ms -le 0) { $bad += "$sky $arm has no cold bake time" }
     if ([double]$row.warm_disk_load_ms -le 0) { $bad += "$sky $arm has no warm load time" }
+    $wantWarm = @{ rgba8 = 'loaded'; rgba16f = 'loaded RGBA16F' }[$arm]
+    if ($row.cold_source -ne 'baked') { $bad += "$sky $arm cold read was '$($row.cold_source)', not a bake" }
+    if ($row.warm_source -ne $wantWarm) { $bad += "$sky $arm warm read was '$($row.warm_source)', not '$wantWarm' from disk" }
     foreach ($cam in 26, 170) {
       $f = Join-Path $Run "$($sky)_$($arm)_c$cam.png"
       if (-not (Test-Path -LiteralPath $f)) { $bad += "missing $f"; continue }
