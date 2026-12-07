@@ -1,0 +1,145 @@
+'use strict';
+// Issue 3230: the PC status file (tools/pc/pc_status.js) and the sweep's PC section (pc_status_check.js).
+// Plants a fake PC root, reads it, pushes to a local bare repo, then plants each miss with a quiet twin.
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const repo = path.resolve(__dirname, '../../..');
+const pcs = require(path.join(repo, 'tools/pc/pc_status.js'));
+const { analyzePc, reportPc, fetchPc } = require('./pc_status_check.js');
+
+const NOW = Date.parse('2026-12-07T18:00:00Z');
+const ago = h => new Date(NOW - h * 3600e3).toISOString();
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc_status_'));
+const put = (rel, text, hoursAgo = 0) => {
+  const p = path.join(root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text);
+  const t = new Date(NOW - hoursAgo * 3600e3); fs.utimesSync(p, t, t);
+};
+
+// ---- PC side: read a planted root.
+put('gpu_go.txt', 'GPU cleared\r\n', 5);
+put('queue/LOOK3136.bat', 'rem PC_GPU_QUEUE=shared\r\n', 4);
+put('queue/SLICE3068.bat', 'rem PC_GPU_QUEUE=solo\r\n', 1);
+put('queue/running/PILOT3124.bat', 'x', 9);
+put('queue/logs/PILOT3124.bat.status.json', '{"status":"running"}', 5);
+put('queue/logs/PILOT3124.bat.log', 'line', 0.1);
+put('queue/done/CAGE3061R3.bat', 'x', 8);
+put('queue/logs/CAGE3061R3.bat.status.json', '{"status":"done"}', 2);
+put('queue/failed/TRIM3065.bat', 'x', 8);
+put('queue/logs/TRIM3065.bat.status.json', '{"status":"failed"}', 1);
+put('queue/logs/gpu_admission.log', '[2026-12-07T17:59:00Z] GPU hold LOOK3136: RAM\r\n');
+put('board/issue-3111/status.json', JSON.stringify({ status: 'running', started: ago(3) }), 0.2);
+put('board_c/issue-2533/status.json', JSON.stringify({ status: 'done' }), 1);
+put('board/queue_1202.txt', '3111 2 gpt-6.2-sol\r\n3066 3 gpt-6.2-sol\r\n# note\r\n');
+put('board/lane_dispatch_1201.txt', '2026-12-07T15:00:00Z STARTED 3111 r2 lane A [q1202 row 1 gpt-6.2-sol normal any]\r\n');
+put('tools_live/current.txt', '533290c9abcd\r\n');
+put('janitor_20261207-1100-' + 'a'.repeat(32) + '.txt', `janitor --after-job at ${ago(1)}\r\nfree space before: 1 bytes\r\nspace freed: 2147483648 bytes (2.0 GB) by 3 removals\r\n`, 1);
+put('janitor_20261207-1000-' + 'b'.repeat(32) + '.txt', `janitor --nightly at ${ago(2)}\r\njanitor skipped: outside the nightly window\r\n`, 2);
+
+const s = pcs.collect(root, NOW);
+assert.strictEqual(s.schema, 1);
+assert.strictEqual(s.tools_version, '533290c9abcd');
+assert.strictEqual(s.gpu.go.state, 'cleared');
+assert.deepStrictEqual(s.gpu.queued.map(q => q.name), ['LOOK3136.bat', 'SLICE3068.bat'], 'oldest queued first');
+assert.strictEqual(s.gpu.running[0].name, 'PILOT3124.bat');
+assert.strictEqual(s.gpu.running[0].since, ago(5), 'running since = its start record, not the moved batch time');
+assert.deepStrictEqual(s.gpu.recent.map(r => r.name + ':' + r.result), ['TRIM3065.bat:failed', 'CAGE3061R3.bat:done']);
+assert.match(s.gpu.last_admission, /GPU hold LOOK3136: RAM/);
+assert.strictEqual(s.cpu.exists, false);
+assert.deepStrictEqual(s.codex.lanes.map(l => `${l.lane}#${l.issue}`), ['A#3111'], 'only running lane jobs');
+assert.strictEqual(s.codex.lanes[0].since, ago(3));
+assert.strictEqual(s.codex.queue_rows, 2);
+assert.deepStrictEqual(s.codex.waiting_rows, ['3066 r3 gpt-6.2-sol'], 'a started row is not waiting');
+assert.deepStrictEqual(s.janitor.runs.map(r => r.result), ['ran', 'skipped']);
+assert.strictEqual(s.janitor.runs[0].freed_gb, 2);
+assert.strictEqual(s.janitor.runs[0].mode, '--after-job');
+assert.match(s.janitor.runs[1].reason, /outside the nightly window/);
+// paused GPU
+put('gpu_go.txt', 'GPU not cleared: paused by the Board\r\n', 3);
+assert.strictEqual(pcs.readGpuGo(root).state, 'paused');
+put('gpu_go.txt', 'GPU cleared\r\n', 5);
+
+// ---- PC side: the push is one parentless commit on pc-status, replaced each time.
+const bare = path.join(root, 'remote.git'); const mirror = path.join(root, 'mirror.git');
+execFileSync('git', ['init', '-q', '--bare', bare]); execFileSync('git', ['init', '-q', '--bare', mirror]);
+const c1 = pcs.push(s, { mirror, remote: bare });
+const c2 = pcs.push({ ...s, generated_at: ago(-0.1) }, { mirror, remote: bare });
+assert.notStrictEqual(c1, c2);
+const tip = execFileSync('git', ['--git-dir', bare, 'rev-parse', 'refs/heads/pc-status'], { encoding: 'utf8' }).trim();
+assert.strictEqual(tip, c2);
+assert.strictEqual(execFileSync('git', ['--git-dir', bare, 'rev-list', '--count', 'pc-status'], { encoding: 'utf8' }).trim(), '1');
+assert.strictEqual(execFileSync('git', ['--git-dir', bare, 'ls-tree', '--name-only', 'pc-status'], { encoding: 'utf8' }).trim(), 'pc_status.json');
+const pushed = JSON.parse(execFileSync('git', ['--git-dir', bare, 'show', 'pc-status:pc_status.json'], { encoding: 'utf8' }));
+assert.strictEqual(pushed.generated_at, ago(-0.1));
+assert.deepStrictEqual(execFileSync('git', ['--git-dir', bare, 'for-each-ref', '--format=%(refname)'], { encoding: 'utf8' }).trim(), 'refs/heads/pc-status');
+
+// ---- Sweep side: each miss is listed with its age; each quiet twin lists nothing.
+const base = () => JSON.parse(JSON.stringify({
+  schema: 1, generated_at: ago(0.1), tools_version: 'abc', ram_free_gb: 12, disk_free_gb: 77,
+  gpu: { go: { state: 'cleared', text: 'GPU cleared', since: ago(10) }, exists: true,
+    queued: [{ name: 'LOOK3136.bat', since: ago(0.5) }], running: [{ name: 'PILOT3124.bat', since: ago(1), last_write: ago(0.1) }], recent: [] },
+  cpu: { exists: true, queued: [], running: [], recent: [] },
+  codex: { lanes: [{ lane: 'A', issue: 3111, status: 'running', since: ago(2), last_write: ago(0.2) }], waiting_count: 1, waiting_rows: ['3066 r3 gpt-6.2-sol'], last_dispatch: '' },
+  janitor: { runs: [{ at: ago(1), mode: '--after-job', result: 'ran', reason: '' }, { at: ago(2), mode: '--nightly', result: 'skipped', reason: 'janitor skipped: outside the nightly window' }] },
+}));
+const texts = st => analyzePc(st, NOW).items.map(i => i.text);
+
+assert.deepStrictEqual(texts(base()), [], 'quiet twin: a busy healthy PC lists nothing');
+assert.match(analyzePc(base(), NOW).summary, /GPU 1 running, 1 queued \(cleared\).*Codex 1 lanes running, 1 rows waiting.*janitor last ran 1 h ago/);
+
+let t = base(); t.generated_at = ago(3);
+assert.match(texts(t)[0], /not updated for 3 h/, 'stale status file');
+
+t = base(); t.gpu.running = []; t.gpu.queued = [{ name: 'LOOK3136.bat', since: ago(4) }];
+assert.deepStrictEqual(texts(t), ['GPU queue: 1 queued, none running (oldest LOOK3136.bat, waiting 4 h)'], 'idle GPU queue');
+t.gpu.go = { state: 'paused', text: 'GPU not cleared: paused by the Board', since: ago(3) };
+assert.deepStrictEqual(texts(t), ['GPU queue paused: "GPU not cleared: paused by the Board" (since 3 h)'], 'paused queue is not also idle');
+
+t = base(); t.gpu.running[0].since = ago(5);
+assert.deepStrictEqual(texts(t), ['GPU queue: PILOT3124.bat running 5 h'], 'long run');
+t.gpu.running[0].last_write = ago(2);
+assert.deepStrictEqual(texts(t), ['GPU queue: PILOT3124.bat running 5 h, no log write for 2 h'], 'quiet run');
+
+t = base(); t.codex.lanes[0].last_write = ago(1.5);
+assert.deepStrictEqual(texts(t), ['Codex lane A: issue #3111 running 2 h, no write for 2 h'], 'quiet Codex lane');
+
+t = base(); t.codex.lanes = []; t.codex.last_dispatch = `${ago(5).replace('.000', '')} STARTED 3111 r2`;
+assert.match(texts(t)[0], /Codex queue: 1 rows not started \(3066 r3 gpt-6.2-sol\) and no lane running; last dispatcher line 5 h ago/);
+
+t = base(); t.janitor.runs = [1, 2, 3].map(h => ({ at: ago(h), mode: '--after-job', result: 'skipped', reason: 'janitor lock in use or unavailable: busy' }))
+  .concat([{ at: ago(4), mode: '--after-job', result: 'ran', reason: '' }]);
+assert.deepStrictEqual(texts(t), ['Janitor skipped its last 3 runs: "janitor lock in use or unavailable: busy" (first 3 h ago)'], 'janitor keeps skipping');
+t.janitor.runs[2] = { at: ago(3), mode: '--nightly', result: 'skipped', reason: 'janitor skipped: free space already meets target' };
+assert.deepStrictEqual(texts(t), [], 'quiet twin: two skips then a benign one');
+
+t = base(); t.janitor.runs = [{ at: ago(30), mode: '--nightly', result: 'ran', reason: '' }];
+assert.deepStrictEqual(texts(t), ['Janitor has not done a real run for 30 h (last: --nightly, ran)']);
+
+// Unreadable: no token, or a fetch failure, is one flagged item.
+const none = fetchPc('');
+assert.match(none.error, /no RELAY2_READ_TOKEN/);
+const r = analyzePc(none.status, NOW, none.error);
+assert.strictEqual(r.items.length, 1);
+assert.match(reportPc(r), /PC status not readable: no RELAY2_READ_TOKEN.*\*\*OVER 2 H\*\*/);
+const bad = fetchPc('tok', () => { throw new Error('HTTP 404'); });
+assert.match(bad.error, /pc-status failed \(HTTP 404\)/);
+const good = fetchPc('tok', (cmd, args, o) => { assert.strictEqual(o.env.GH_TOKEN, 'tok'); assert.match(args[1], /voidsworn-relay-2\/contents\/pc_status.json\?ref=pc-status/); return JSON.stringify(base()); });
+assert.strictEqual(good.status.schema, 1);
+
+// The report shape stale_work.js puts on the tracking issue.
+t = base(); t.gpu.running[0].since = ago(5);
+const rep = reportPc(analyzePc(t, NOW));
+assert.match(rep, /^## PC queue, from the PC's own status file \(1\)/);
+assert.match(rep, /- GPU queue: PILOT3124.bat running 5 h \*\*OVER 2 H\*\*/);
+
+// stale_work.js --data runs the section when the data carries pcStatus.
+const dataFile = path.join(root, 'data.json');
+fs.writeFileSync(dataFile, JSON.stringify({ branches: [], pulls: [], issues: [], comments: [], pcStatus: t }));
+const out = execFileSync('node', [path.join(__dirname, 'stale_work.js'), '--data', dataFile, '--now', new Date(NOW).toISOString()], { encoding: 'utf8' });
+assert.match(out, /## PC queue, from the PC's own status file \(1\)/);
+assert.match(out, /# Done but not moving/);
+
+fs.rmSync(root, { recursive: true, force: true });
+console.log('pc_status_tests: all passed');
