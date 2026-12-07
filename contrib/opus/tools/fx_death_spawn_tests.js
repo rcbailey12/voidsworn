@@ -1,5 +1,5 @@
 'use strict';
-// Issue 354: every baked picture fx_death spawns records its spawn with fx.record_spawn, and the death vent is rooted
+// Issue 354: every picture fx_death spawns records its spawn with fx.record_spawn, and the death vent is rooted
 // on the real plating by the hull ray used since PR 327.
 //
 // This is the always-runnable guard: it checks the wiring in godot/fx/fx_death.gd so a later edit cannot silently drop
@@ -16,31 +16,51 @@ const fails = [];
 const ok = (cond, msg) => { if (!cond) fails.push(msg); };
 
 const deathPath = path.join(ROOT, 'godot/fx/fx_death.gd');
+const corePath = path.join(ROOT, 'godot/fx/layers/core.gd');
 const checkPath = path.join(ROOT, 'godot/fx/test/death_spawn_check.gd');
 ok(fs.existsSync(deathPath), 'missing godot/fx/fx_death.gd');
+ok(fs.existsSync(corePath), 'missing godot/fx/layers/core.gd');
 ok(fs.existsSync(checkPath), 'missing godot/fx/test/death_spawn_check.gd');
 const src = fs.existsSync(deathPath) ? fs.readFileSync(deathPath, 'utf8') : '';
+const core = fs.existsSync(corePath) ? fs.readFileSync(corePath, 'utf8') : '';
 
-ok(/const VENT_ROOT_FRAC := 0\.40/.test(src), 'VENT_ROOT_FRAC is not the measured 0.40 of the vent picture');
-ok(/s\.hull\.ray\(lp \+ ln \* s\.hull\.L, -ln\)/.test(src), 'the death vent does not root on the hull with the PR 327 ray');
-ok(/fx\.record_spawn\(src, mi\.get_meta\("gas_root"\)\)/.test(src), 'flipbook does not record the gas root');
-
-const calls = src.split(/\r?\n/).filter(l => /flipbook\(/.test(l) && !/static func flipbook\(/.test(l));
-ok(calls.length >= 4, 'expected at least four fx_death flipbook calls, found ' + calls.length);
-for (const line of calls) {
-  ok(/,\s*(src|s)\b/.test(line), 'a flipbook call does not pass its source ship: ' + line.trim());
+function body(script, name) {
+  return (script.split(`\nstatic func ${name}(`)[1] || '').split(/\r?\n\S/)[0];
 }
-ok(calls.some(l => /,\s*s,\s*true\)/.test(l)) || /fx\.record_spawn\(s, p, false, pose\)/.test(src), 'the death vent is not rooted and recorded on the hull surface');
 
-// Issue 2737: atlas selection can use the ship class. Check the picture kind and source, not the atlas expression.
-function recordsPicture(fn, kind) {
-  const body = (src.split(`\nstatic func ${fn}(`)[1] || '').split(/\n\S/)[0];
-  return body.split(/\r?\n/).some(line => /^\s*(?:var \w+ := )?flipbook\(/.test(line)
-    && line.includes(`, "${kind}",`) && /,\s*src\)\s*$/.test(line));
+const flash = body(src, '_core_flash_inner');
+ok(/flipbook\(fx, p,[^\r\n]*"flash"[^\r\n]*band, src, false, true, frame/.test(flash), 'the authored flash does not pass its ship and frame');
+ok(/core\.death_body\(fx, src,[^\r\n]*band, soft, frame/.test(flash), 'the shared death flash does not pass its ship and frame');
+const flipbook = body(src, 'flipbook');
+ok(/const VENT_ROOT_FRAC := 0\.40/.test(src), 'the remaining flipbook vent no longer uses its measured root');
+ok(/fx\.record_spawn\(src, mi\.get_meta\("gas_root"\), false, frame\)/.test(flipbook)
+   && /fx\.record_spawn\(src, mi\.get_meta\("gas_root"\)\)/.test(flipbook),
+   'flipbook does not record the picture root with and without a source frame');
+ok(/hit_body\(fx, src,[\s\S]*false, 0\.0, frame/.test(body(core, 'death_body'))
+   && /_body\(fx, src,[^\r\n]*power, frame/.test(body(core, 'hit_body'))
+   && /if is_instance_valid\(src\): fx\.record_spawn\(src, p, false, frame\)/.test(body(core, '_body')),
+   'the shared core does not record its picture and source frame');
+
+const vent = body(src, '_split_vent');
+ok(/s\.hull\.ray\(lp \+ ln \* s\.hull\.L, -ln\)/.test(vent)
+   && /p: Vector3 = pose \* \(hit\["p"\] as Vector3\)/.test(vent)
+   && /gas_puff\(fx, s, p,[^\r\n]*inherited, pose\)/.test(vent),
+   'the death vent does not pass the real hull ray root and pose to the shared gas');
+ok(/gas_puff\(fx, src, node\.to_global\(node\.get_meta\("tear_site"[^\r\n]*, frame\)/.test(body(src, '_section_cooldown')),
+   'a released section does not pass the moving tear and source frame to the shared gas');
+ok(/DAMAGE_PLUME\.puff\(fx, faction, p,/.test(body(src, 'gas_puff'))
+   && /fx\.record_spawn\(src, p, false, frame\)/.test(body(src, 'gas_puff')),
+   'shared gas puffs do not record their root in the source frame');
+ok(/fx\.record_spawn\(s, plume\.global_position, false, frame\)/.test(body(src, '_vent_split_face')),
+   'the attached split gas does not record its root and moving wreck frame');
+ok(/fx\.record_spawn\(s, vent\.global_position, false, node\.global_transform\)/.test(body(src, '_hulk')),
+   'the cold hulk plume does not record its root and wreck frame');
+
+// Any remaining flipbook call in the death code must still carry the source ship.
+const flipbooks = src.split(/\r?\n/).filter(l => /flipbook\(/.test(l) && !/static func flipbook\(/.test(l));
+for (const line of flipbooks) {
+  ok(/,\s*(src|s)\b/.test(line), 'a death flipbook does not pass its source ship: ' + line.trim());
 }
-ok(recordsPicture('_core_flash_inner', 'flash') && recordsPicture('_core_flash_inner', 'cool'),
-  'the flash and cool core pictures do not both record');
-ok(recordsPicture('_section_cooldown', 'cool'), "a released section's cool picture does not record");   // issue 2698: one cooldown card per split
 
 function findGodot() {
   const candidates = [process.env.GODOT,
@@ -57,7 +77,7 @@ if (fails.length) {
 }
 console.log('PASS: every fx_death picture records its spawn and the vent uses the hull ray');
 
-const godot = findGodot();
+const godot = process.argv.includes('--wiring-only') ? null : findGodot();
 if (!godot) {
   console.log('NOTE: wiring only here. Run godot/fx/test/death_spawn_check.gd with Godot on the PC for behaviour.');
   process.exit(0);

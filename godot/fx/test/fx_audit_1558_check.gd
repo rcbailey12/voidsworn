@@ -107,20 +107,16 @@ func _veil() -> void:
 func _veils(fx) -> Array:
 	var out := []
 	for c in fx.find_children("*", "MeshInstance3D", true, false):
-		if String(c.get_meta("fx_picture_kind", "")) == "cool" and (c as MeshInstance3D).visible:
+		if String(c.get_meta("fx_picture_kind", "")) == "gas" and (c as MeshInstance3D).visible:
 			out.append(c)
 	return out
 
 
 func _fog() -> void:
 	_check(DEATH.SLAG.contains("fog_disabled"), "3: slag wreck seams ignore fog")
-	_check(DEATH.DEBRIS_BODY.contains("fog_disabled"), "3: debris plate rims ignore fog")
+	_check(preload("res://fx/layers/debris.gd").PLATE_SHADER.contains("fog_disabled"), "3: debris plate rims ignore fog")
 	_check(WING.TRAIL.contains("fog_disabled"), "3: strike craft trails ignore fog")
-	# The vent draw pass is GPU-only. The shared spark shader has its own fog rule.
-	var text := FileAccess.get_file_as_string("res://fx/fx_death.gd")
-	var at := text.find("static func tear_particles(")
-	var block := text.substr(at, text.find("\nstatic func ", at + 10) - at)
-	_check(block.contains("mat.disable_fog = true"), "3: tear vents ignore fog")
+	_check(preload("res://fx/fx_shaders.gd").DAMAGE_PLUME.contains("fog_disabled"), "3: tear vents ignore fog")
 	_check(preload("res://fx/fx_shaders.gd").STREAK.contains("fog_disabled"), "3: shared sparks ignore fog")
 
 

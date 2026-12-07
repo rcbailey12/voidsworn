@@ -10,6 +10,7 @@ extends RefCounted
 
 const CombatRecords = preload("res://rules/combat_records.gd")
 const CaptainData = preload("res://rules/captain_data.gd")
+const HullAvailability = preload("res://rules/hull_availability.gd")
 const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC10): display words only, never a result
 # The JS port keeps JS shapes (untyped Dictionaries, JS-style numbers), so the untyped-code warnings are silenced for this file only.
 # Of the six classes the project leaves on, three stay ON here and give 0 warnings (Oct 26, checked by turning them into errors):
@@ -129,7 +130,8 @@ func load_tables(path: String) -> String:
 	if sum != j["sha256"]: return "table checksum differs: " + sum + " vs " + str(j["sha256"])
 	TB = tables
 	WPN = TB.W; ARC_NAME = TB.ARC_NAME; FAC_WNAMES = TB.FAC_WNAMES; FAC_WTRAIT = TB.FAC_WTRAIT; HULLS = TB.HULLS; MOVE_RULES = TB.MOVE_RULES
-	FACTIONS = TB.FACTIONS; ABILITIES = TB.ABILITIES; ORDERS = TB.ORDERS; MODULES = TB.MODULES; PERKS = TB.PERKS; RANK_XP = TB.RANK_XP; RELICS = TB.RELICS
+	FACTIONS = HullAvailability.live_factions(TB.FACTIONS, HULLS)
+	ABILITIES = TB.ABILITIES; ORDERS = TB.ORDERS; MODULES = TB.MODULES; PERKS = TB.PERKS; RANK_XP = TB.RANK_XP; RELICS = TB.RELICS
 	ADMIRALS = TB.ADMIRALS; SHIP_NAMES = TB.SHIP_NAMES; CAPTAINS = TB.CAPTAINS; MORE_SHIP_NAMES = TB.MORE_SHIP_NAMES; SECTOR_CONDS = TB.SECTOR_CONDS
 	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; DIRS = TB.DIRS; PACE = TB.PACE; BLOCKING = TB.BLOCKING; SHAPES = TB.SHAPES; BEVENTS = TB.BEVENTS
 	ENC_ARENA = TB.ENC_ARENA; FAC_MAP = TB.FAC_MAP; ENCOUNTERS = TB.ENCOUNTERS; CREW_MULT = TB.CREW_MULT; BOARD_MULT = TB.BOARD_MULT; RAM_FAC = TB.RAM_FAC
@@ -3238,7 +3240,10 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 		m3Fx(t, "falseHulls", "the torpedoes chase a false image")   # issue 1650 Mastery III
 	foldMiss(t, shots)   # issue 1649: Fold skip
 	var shooter = real if real != null else gh
-	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad}); hook("fire", shooter)
+	# issue 3111: every torpedo that reached the target missed, so Spread Pattern bursts on it and its neighbours below;
+	# the volley reads "Near miss", not "Miss", since the burst still damages the target
+	var burst: bool = not shots.has(true) and shots.size() - int(z0(res.get("pd"))) > 0 and jt(g(gh.get("fx"), "spread"))
+	emit({"t": "fire", "unit": shooter["id"], "weapon": wi, "weapon_id": w["id"], "kind": w["k"], "arc": w["arc"], "name": w.get("n"), "target": t["id"], "shots": shots.duplicate(), "pd": z0(res.get("pd")), "pd_by_shot": res.get("pd_by_shot", {}), "quad": quad, "burst": burst}); hook("fire", shooter)
 	B["prog"] = z0(B.get("prog")) + 1
 	if not live.call():
 		if is_same(B, b0) and real != null:
@@ -3250,7 +3255,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	var per = func(rear, first_rear): return S["base"] + ((S["rearAdd"] if first_rear else S.get("rearAddSpent", S["rearAdd"])) if rear else 0.0)
 	var g0 = []
 	for k in TORP_GHOST_KEYS: g0.append(gh.get(k))
-	landVolley(gh, w, t, {"quad": quad, "shBefore": shBefore, "shots": shots, "called": called, "res": res, "torp": true, "per": per, "by": shooter})
+	landVolley(gh, w, t, {"quad": quad, "shBefore": shBefore, "shots": shots, "called": called, "res": res, "torp": true, "per": per, "by": shooter, "burst": burst})
 	if shooter != null and shooter.has("spillReady"): shooter.erase("spillReady")   # issue 1653: the surge is spent on this attack
 	torpGhostBack(gh, g0, real)
 	if not jt(res.get("hits")) and reached > 0 and jt(g(gh.get("fx"), "spread")) and not jt(t.get("dead")):
@@ -3433,6 +3438,74 @@ func _hitChance_raw(u, w, t) -> float:
 	if u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): return 75.0 if surge else 95.0
 	var h: float = clamp_(JSM.jsround(c), 5, 95)
 	return max(5, h - 20) if surge else h
+# Issue 3111 (Ryan, Dec 6 playtest: "sometimes the longest and furthest ship is easiest and it's not always clear why"):
+# the hit chance broken into the parts the player can see, in plain words, for the target hover. It reads the same
+# terms as _hitChance_raw above; whatever it does not name (lineage skills, commands, riders, a called shot) is one
+# "other effects" line, so the parts always add up to the number shown. shown: the number the hover prints (-1: hitChance).
+func hitWhy(u, w, t, shown: float = -1.0) -> Array:
+	var final_hc: float = hitChance(u, w, t) if shown < 0.0 else shown
+	var parts := []
+	var add = func(txt: String, v: float) -> void:
+		if absf(v) >= 0.5: parts.append({"txt": txt, "v": v})
+	add.call("Weapon accuracy", float(w["acc"]))
+	add.call("Crew aim", float(z0(u.get("aim"))))
+	if jt(u.get("lockOn")): add.call("Target lock", 15.0)
+	if jt(u.get("fullAhead")): add.call("Full ahead", -15.0)
+	var d = hdist(u, t); var best := float(w["opt"]) + float(z0(g(u.get("fx"), "longAim")))
+	var noFall = u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("sunTarget") == t.get("id") and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player"
+	if not noFall and d > best: add.call("Range %d (this gun's best is %d)" % [int(d), int(best)], -(d - best) * float(w["fall"]))
+	var evT = min(45, t["ev"] + z0(t.get("evBuff")) + treeScreenEv(t))
+	var cutT = riderEvCut(t)
+	if cutT > 0: evT = max(0.0, evT - cutT)
+	var em: float = float(w["evMult"]) if jt(w.get("evMult")) else 1.0
+	var cls_name := str(TB.CLS_NAME.get(t.get("cls"), t.get("cls", "ship"))).to_lower()
+	add.call(("Target evasion (%s, doubled against torpedoes)" if em == 2.0 else "Target evasion (%s)") % cls_name, -evT * em)
+	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): add.call("Dazzled", -float(riderN("sekhmar")))
+	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": add.call("Small craft", -15.0)
+	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]
+	if not noShadow:
+		var cov := _cover_penalty(t)
+		if cov > 0: add.call("Target in nebula" if cov == 15 else "Target in debris", -float(cov))
+		if _foot_has_terrain(u, "storm"): add.call("Firing from an ion storm", -10.0)
+	if jt(u.get("crewMax")):
+		var crew_cut := (10.0 if u["crew"] < u["crewMax"] * 0.5 else 0.0) + (10.0 if u["crew"] < u["crewMax"] * 0.25 else 0.0)
+		add.call("Crew losses", -crew_cut)
+	if jt(t.get("fx")) and jt(t["fx"].get("burnEv")) and z0(t.get("hexMoved")) >= 3: add.call("Target burning hard", -float(t["fx"]["burnEv"]))
+	var mh := motionHit(t)
+	add.call("Target has not moved" if mh > 0 else "Target moving fast", mh)
+	if syncOn(u, t): add.call("Synchronized fire", float(TB.SYNC_AIM))
+	if jt(u.get("nem")) and nemWeak("brawl") and d <= 2: add.call("Nemesis weak at close range", -10.0)
+	if jt(t.get("isSq")) and wingStance(t) == "hunt": add.call("Wing on the hunt", 10.0)
+	if B != null and B.get("mark") != null and B["mark"].get(u["side"]) != null and B["mark"][u["side"]]["r"] == B["round"] and B["mark"][u["side"]]["id"] == t.get("id"): add.call("Marked", float(B["mark"][u["side"]].get("aim", 10.0)))
+	# Artoo on PR 3132: every part shows as a whole number, so the parts are rounded here and any gap the rounding leaves
+	# is its own line; the sure-hit boon and relic name no number (Surge takes 20 off them too, shown on its own line).
+	var raw := 0.0
+	for p in parts: raw += float(p["v"])
+	for p in parts: p["v"] = float(JSM.jsround(float(p["v"])))
+	var known := 0.0
+	for p in parts: known += float(p["v"])
+	var surge = cmdActive(t["side"], "surge") or (t["side"] == "player" and t.get("burnCarry") != null)
+	var goal := final_hc
+	var sure := ""
+	if w.get("k") == "lance" and jt(g(u.get("fx"), "lanceSure")): sure = "One Clean Line: lances hit at a set chance"
+	elif u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): sure = "Founders' rangefinder: first attack hits at a set chance"
+	if surge and final_hc > 5.0: goal = final_hc + 20.0   # surge: max(5, chance - 20)
+	if sure != "": parts.append({"txt": sure, "v": goal - known})
+	elif goal >= 95.0 and known > 95.0: parts.append({"txt": "Capped at 95%", "v": 95.0 - known})
+	elif goal <= 5.0 and known < 5.0: parts.append({"txt": "Never below 5%", "v": 5.0 - known})
+	elif absf(goal - raw) < 0.5 and goal != known: parts.append({"txt": "Rounding", "v": goal - known})
+	elif goal != known: parts.append({"txt": "Other effects (skills, orders, called shot)", "v": goal - known})
+	if surge and final_hc > 5.0: parts.append({"txt": "Target's fleet on Surge", "v": -20.0})
+	return parts.filter(func(p): return float(p["v"]) != 0.0 or p == parts[0])
+# The same parts as one line for a tooltip: "Weapon accuracy 64, target evasion (frigate) -40, ... = 34%". Every part is a
+# whole number and they add up to the chance shown.
+func hitWhyText(u, w, t, shown: float = -1.0) -> String:
+	var final_hc: float = hitChance(u, w, t) if shown < 0.0 else shown
+	var bits := []
+	for p in hitWhy(u, w, t, final_hc):
+		var v := int(float(p["v"]))
+		bits.append("%s %s%d" % [p["txt"], "+" if v >= 0 and bits.size() > 0 else "", v] if bits.size() > 0 else "%s %d" % [p["txt"], v])
+	return ", ".join(bits) + " = %d%%" % int(final_hc)
 func boonFx(u, id, txt = null, dy = null) -> void:
 	if B != null:
 		if B.get("boonStats") == null: B["boonStats"] = {}
@@ -4595,7 +4668,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 						"shield_short": true, "float": false})
 				res.hull += ar; u["dealt"] = u["dealt"] + ar; boonFx(t, "s_arc", "−" + ns(ar), -56)
 	if res.hull > 0: flt(t, "−" + ns(res.hull) + " hull", "#ffd27a" if res.crits else "#ffae42", 0)
-	if res.hits == 0: flt(t, "Miss", "#9a9384", 0)
+	if res.hits == 0: flt(t, "Near miss" if jt(o.get("burst")) else "Miss", "#9a9384", 0)   # issue 3111: a torpedo burst still lands
 	if jt(res.crits): flt(t, "Critical", "#f0b35a", 18)
 	var parts = []
 	if jt(res.get("pd")): parts.append(ns(res.pd) + " shot down by point defense")

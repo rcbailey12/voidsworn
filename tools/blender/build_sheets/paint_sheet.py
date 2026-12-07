@@ -55,14 +55,10 @@ for nm, dg, col, e in (('key', (-.45, -.70, -.55), (1, .96, .90), 2.0), ('fill',
     d = Vector((dg[0], -dg[2], dg[1])).normalized()
     L = bpy.data.lights.new(nm, 'SUN'); L.energy = e * math.pi; L.color = col; L.angle = math.radians(1.5)
     o = bpy.data.objects.new(nm, L); sc.collection.objects.link(o); o.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
-# the faction's albedo lift, as the game applies it (linear multiply of the base colour)
-for m in bpy.data.materials:
-    if not m.get('p3_textured') or not m.use_nodes: continue
-    nt = m.node_tree; bs = nt.nodes.get('Principled BSDF')
-    if bs is None or not bs.inputs['Base Color'].links: continue
-    src = bs.inputs['Base Color'].links[0].from_socket
-    mul = nt.nodes.new('ShaderNodeMix'); mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'; mul.inputs[0].default_value = 1
-    nt.links.new(src, mul.inputs[6]); mul.inputs[7].default_value = (LIFT, LIFT, LIFT, 1); nt.links.new(mul.outputs[2], bs.inputs['Base Color'])
+# the faction's albedo lift, as the game applies it (linear multiply of the base colour); battle_view.lift_albedo owns the node
+# so the cam170 shot below can swap it for the game's faction lift (issue 3078)
+sys.path.insert(0, HERE); import battle_view
+battle_view.lift_albedo(sc, LIFT)
 for o in sc.objects:
     if o.type == 'MESH' and o.get('role') == 'interior': o.hide_render = True
 
@@ -178,11 +174,18 @@ if kw.get('cam170') == '1':
     # issue 642: the ship at the size the battle camera shows it (godot/render/camera_rig.gd fov 45 vertical; a4_shots.gd set cams:
     # distance 170, pitch 0.98, bow to screen right) on a 1920 x 1080 screen, the middle 640 x 360 of it, never scaled: a sandbox
     # preview of the pixel size, beside which the PC run's own CODE_cam170.jpg is the game's
-    Lw = float(sc.get('r209_length_world', 0) or 0) or 1.0; b_ = 0.98; dist = 170.0 / Lw
-    c = bpy.data.cameras.new('cam170'); o2 = bpy.data.objects.new('cam170', c); sc.collection.objects.link(o2)
-    # pitch b_ is measured from straight down, as camera_rig.gd's _cb (y = cos(_cb)): 0.98 rad is 34 degrees above the board
-    # (issue 756 found sin and cos swapped here, which put this camera 56 degrees up; previews before Nov 15 used that)
-    o2.location = Vector((0, -math.sin(b_) * dist, math.cos(b_) * dist)); o2.rotation_euler = (-o2.location).to_track_quat('-Z', 'Y').to_euler()
-    c.sensor_fit = 'VERTICAL'; c.angle_y = 2 * math.atan(math.tan(math.radians(22.5)) * 360 / 1080); c.clip_start = .01; c.clip_end = dist * 3
-    sc.render.resolution_x, sc.render.resolution_y = 640, 360; shots['cam170'] = shoot(o2, 'paint_cam170', 1.0)
+    # issue 3057: the recipe model is length one and the game draws it at its drawn length (hull_table.gd size law: SHIP_K 1.6 up
+    # to the knee, the curve past it, two hexes for the top tier; read by board_size.py, never copied), not its class length, so
+    # the camera stands 170 / drawn length model units off. Before this it used the class length and showed every ship smaller.
+    # issue 3078: the camera and the game's V2 battle light come from battle_view.py, the one Blender battle view, which
+    # tools/blender/r209/render.py's battle shot uses too (pitch b from straight down, as camera_rig.gd's _cb: 0.98 rad is 34
+    # degrees above the board; issue 756 found sin and cos swapped here once). Only this last shot changes light: the beauty
+    # and close views above keep the sheet light they were accepted under.
+    # Its albedo lift is the faction's V2 diffuse lift (look.gd read), as render.py's battle shot, not this sheet's lift= (Artoo
+    # on PR 3086: the two battle previews must not read brighter or darker for the same hull).
+    Lw, cls, fac = battle_view.scene_ship(sc); Lw = Lw or 1.0
+    o2 = battle_view.add_camera(sc, Lw, cls, 'cam170'); battle_view.add_light(sc, o2, fac)
+    print('cam170: faction %s, V2 diffuse lift %.2f (the sheet views used %.2f)' % (fac or 'unknown', battle_view.faction_lift(fac), LIFT))
+    battle_view.lift_albedo(sc, battle_view.faction_lift(fac))
+    shots['cam170'] = shoot(o2, 'paint_cam170', 1.0)
 json.dump(dict(shots=shots, windows=windows, lift=LIFT, samples=SAMP, camera=SHEET + '_camera.json'), open(os.path.join(OUT, 'paint_shots.json'), 'w'), indent=1)

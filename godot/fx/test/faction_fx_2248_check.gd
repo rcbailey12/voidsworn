@@ -1,8 +1,11 @@
 extends SceneTree
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const PLUME := preload("res://fx/fx_damage_plume.gd")
+const LOOK := preload("res://fx/faction_look.gd")
 const SPECIAL := preload("res://fx/fx_special.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -101,22 +104,22 @@ func _check_bay() -> void:
 	_end()
 
 
-func _matches_plume(node: MeshInstance3D, ship, cold: bool) -> bool:
+func _matches_wing(node: MeshInstance3D, ship) -> bool:
 	if node == null or not node.material_override is ShaderMaterial:
 		return false
 	var mat := node.material_override as ShaderMaterial
-	var glow := _rgb(BREACH.wound_col(ship.fac.wound, "interior_accent", ship.fac.damage_glow))
+	var glow := _rgb(RUPTURE.light_colour(ship.fac.interior))
 	var sheath: Vector3
-	var power := 0.0 if cold else 0.65
+	var power := 0.65
 	match ship.faction:
 		"chorus":
-			sheath = glow * (0.25 if cold else 0.17)
+			sheath = glow * 0.17
 			power *= 0.42
 		"hegemony":
 			sheath = glow * 0.18
 			power *= 0.38
 		"deathless":
-			sheath = glow * (0.20 if cold else 0.095)
+			sheath = glow * 0.095
 			power *= 0.35
 	return glow.is_equal_approx(mat.get_shader_parameter("colour_core")) \
 		and sheath.is_equal_approx(mat.get_shader_parameter("colour_sheath")) \
@@ -129,7 +132,20 @@ func _check_hulk(faction: String) -> void:
 	fx.death("T", "board" if faction == "chorus" else "dark")
 	fx.step(0.80)
 	var vent := (fx.phys_root.find_child("fx_hulk_vent", true, false) as MeshInstance3D)
-	_check(_matches_plume(vent, ship, true), faction + " hulk uses its wound tint and sheath but stays cold")
+	var wrecks: Array = fx.dstate.wrecks
+	_check(wrecks.size() == 1 and wrecks[0].lights.is_empty(), faction + " leaves an unlit hulk")
+	var share := LOOK.smoke(faction)
+	_check(is_instance_valid(vent) == (share > 0.0), faction + " hulk vents only when its shared smoke amount is positive")
+	if is_instance_valid(vent):
+		var mat := vent.material_override as ShaderMaterial
+		var length := maxf(ship.hull.L * 0.20, 0.12)
+		var reach := length * sqrt(share)
+		_check(mat != null and mat.get_shader_parameter("colour_sheath") == _rgb(LOOK.scorch(faction))
+			and mat.get_shader_parameter("colour_core") == _rgb(RUPTURE.light_colour(ship.fac.interior))
+			and is_zero_approx(float(mat.get_shader_parameter("core_power")))
+			and is_equal_approx(float(mat.get_shader_parameter("density")), PLUME.HULK_DENSITY * share)
+			and (mat.get_shader_parameter("dimensions") as Vector2).is_equal_approx(Vector2(reach * 0.43, reach)),
+			faction + " hulk uses the shared wound-coloured gas and stays cold")
 	_end()
 
 
@@ -138,7 +154,7 @@ func _check_wing(faction: String) -> void:
 	var ship = _ship(faction, "Squadron")
 	ship.sync(fx, {"hp": 49, "maxHp": 100})
 	fx.step(0.20)
-	_check(_matches_plume(ship._wing_smoke, ship, false), faction + " damaged wing uses its wound tint, sheath and core profile")
+	_check(_matches_wing(ship._wing_smoke, ship), faction + " damaged wing keeps its own live sheath and core profile")
 	_end()
 
 
@@ -219,7 +235,7 @@ func _check_cap(faction: String) -> void:
 						cold_count += 1
 					if mat.get_shader_parameter("cold_soot") == true:
 						soot_count += 1
-					var paint := _rgb(mat.get_shader_parameter("scorch_tint"))
+					var paint := (mat.get_shader_parameter("interior_cut") as Basis).z
 					var ratio := paint.dot(LUMA) / (MAIN_CAP[faction] as Vector3).dot(LUMA)
 					darkest_ratio = minf(darkest_ratio, ratio)
 					brightest_ratio = maxf(brightest_ratio, ratio)

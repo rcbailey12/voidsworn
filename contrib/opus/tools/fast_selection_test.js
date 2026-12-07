@@ -87,7 +87,8 @@ check('CLI: a skip outside the selection fails before any row runs', badProbe.st
 // This always runs in the standing suite, including when either the selector or the runner changes.
 const branch = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/codex/issue-2788' };
 const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
-  'janitor_r455_tests', 'runner_job_tests'];
+  'janitor_r455_tests', 'runner_job_tests', 'janitor_r505_tests', 'helper_clone_tests', 'relay_push_tests', 'mirror_lock_tests',
+  'lane_tools_refresh_selftest'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
 // This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
 const browserRows = [
@@ -107,7 +108,8 @@ try {
     ['docs only', 'docs/fixture.md', [...pcRows, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
     ['live plan', 'docs/plans/pc/guard.md', [...pcRows, 'r1_tests', 'naming_lint_game', ...browserRows]],
     ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, 'r1_tests', ...bookkeepingRows, ...browserRows]],
-    ['tools only', 'tools/pc/runner.ps1', ['naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['browser rules', 'battle.js', [...pcRows, ...bookkeepingRows]],
   ]) {
     fs.writeFileSync(changedFile, changed + '\n');

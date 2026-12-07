@@ -11,6 +11,9 @@ This page is how to write that bat so the Board accepts it first time (issue 130
    never a branch.
 3. Replace the example step with the job's own steps. Every Godot start is a job_wrap step:
    `set "JW_STEP=<name>" & set "JW_EXPECT=<output>" & call "%JW%" run <seconds> "%JW_GODOT%" ...`
+   Any capture script the job adds saves pictures only through the shared stamp, `res://tools/picture_provenance.gd`
+   (`save_png(image, path, stage)` or `save_jpg(image, path, quality, stage)`); a bare `Image.save_png` fails
+   `picture_provenance_tests` on GitHub (RULEBOOK 2.3, issue 3050).
 4. Send the path to the Board. Once the Board has queued a bat, it is never edited: a change ships under a new name.
 
 ## Capture preflight (issue 2386)
@@ -47,14 +50,36 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   gets the lease from a holder that died mid-reset waits for that reset, which then fails. A new holder also refuses a slot
   while owner.txt's job process still runs and its tail has not released it, so a dead holder never frees a busy slot.
   The tail writes that released line itself for its own token, so a dead holder under the long-lived watcher shell still
-  frees the slot when the job ends; a job that dies before its tail keeps its slot until the watcher exits. Before each reset, anything
-  the last job left there that is not proven rebuildable is saved into that job's `out_<name>\slot_leftovers`; when it
-  cannot be (over 200 MB, a staged change, a nested repo) the slot gets `hold.txt` and is skipped, and a job that just
-  took it moves on to the next free slot. GPU holds report to `board/ALERT_gpu_slots.jsonl` immediately and again when a
-  job starts waiting. Each event names the slot, reason and age in seconds. A hold counts as old at 15 minutes
-  (`gpu.holdAlertSeconds` in `facts.json`). The first queue check that sees an old hold reports it, even when another slot
-  is free. Retries do not repeat the same event unless the hold changes or crosses that age.
-  The runner saves a verified `leftovers.zip` under `board/gpu_slot_recovery/` and records its path in the event log.
+  frees the slot when the job ends. A job that dies before its tail keeps its slot until the watcher exits.
+  Each checkout records its pin, clean-state stamp and lease token in `write_ledger.json` beside the slot repo. The
+  reset records fleet copies by SHA-256. Writers such as stage 7 and the look-bench overlay call `slotwrite begin`
+  with their own paths and `slotwrite end` when the writer exits. These calls record changes and deletions within
+  those paths only. The bench pre-hook records changes across the checkout. Set `LB_PRE_SCOPE` before the run to a
+  semicolon-separated list of exact repo-relative input files, with forward slashes. Other hook writes are outputs
+  that must be saved or held. An empty list marks none of the hook's writes as rebuildable.
+  A writer saves its output outside the slot before release. `slotwrite saved` reads back the named copies and
+  records the source path, SHA-256 and saved location for each file. For example, the ship job verifies the checked
+  hull folder and installed manifest in `out` and marks the folder with the attempt's ledger stamp. When the next
+  ship run rotates `out`, reset finds the `out_before_*` folder with that stamp and checks each saved file there.
+  A receipt for one file says nothing about any other file.
+  Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
+  unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
+  check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
+  On the next reset, an output can be reset at any size only if its bytes still match the ledger and an intact copy
+  at the recorded location. The three generated scenes for the installed hull and declared hook inputs can reset
+  on a ledger hash match alone. A stage 7 rollback file also has to match the Git blob at its original path in the
+  ledger's checkout commit. Rollback files with no match, including sidecars in the backup tree, are saved or held.
+  Outside that tree, Git-ignored Godot and Python caches are covered by rule, and exact fleet input copies recorded
+  at checkout remain part of the baseline.
+  Unrecorded, unsealed or changed files, missing or changed saved copies, and unexplained index entries go to the
+  last run's `out_<name>\slot_leftovers` before reset. Loose files under `godot/.stage7-replaced-*` are
+  copied there and verified outside the 200 MB results cap. This also works for a per-hull ship attempt nested
+  one level inside a pilot job folder. The ordinary cap still applies to all other leftovers and to Git patches.
+  The rollback save cannot cross the PC disk floor. If leftovers cannot be saved, the slot is skipped. `hold.txt`
+  names the last job and lists the unexplained paths and sizes.
+  The runner tries to save a verified `leftovers.zip` under `board/gpu_slot_recovery/`. A new ledger hold emits one
+  event in `board/ALERT_gpu_slots.jsonl` with the ZIP path or the recovery error. Older and daemon holds still report
+  when a job waits, or when the hold reaches `gpu.holdAlertSeconds` in `facts.json`.
   It includes working changes and unproven files, plus the Git index, merge state and private objects. It reuses identical
   mirror objects and skips the warm import cache and proven copies. If the ZIP cannot be verified or would cross the disk
   floor, the event reports that failure and the original stays held.
@@ -69,9 +94,8 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   Every slot job uses this fleet. The pin owns tracked files. A byte-identical ship file and its local `.import`
   and `.uid` stay in place without changing their times. New copies retain install times and inherit missing import
   settings from the build. Changed assets keep their sidecars but invalidate their individual import stamps.
-  Non-ship `.import` sidecars stay warm too. A superseded scene or resource is only cleared after it is proved
-  rebuildable by the previous receipt or saved as a leftover. The receipt lives with the slot, so relaying an attempt
-  does not erase the proof. A publish after checkout changes nothing in that slot. A slot job has no
+  Non-ship `.import` sidecars stay warm too. The ledger lives with the slot, so relaying an attempt does not erase
+  its proof. A publish after checkout changes nothing in that slot. A slot job has no
   checkout of its own for the tail to remove. Codex A and B lease these GPU slots for their checkout, while C to L keep
   their code-only copies. Contrast pilots reuse the lane's live slot when run inside it, or lease a slot at the reviewed
   pin when run separately. A contrast import requires a warm cache and has a 120-second ceiling. Ship jobs lease a slot
@@ -99,8 +123,11 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   session writes a receipt by hand. Where to look is, in order, an older `relay_receipt.txt` (`<board/pc-out branch> <tree
   folder>`), the attempt's `relay_branch.txt` that init writes before any result exists (`relay/pc-out-<job> <attempt
   folder name>` since issue 1657: branch `pc-out-<job>` of the private relay repo `rcbailey12/voidsworn-relay`, held in
-  its own `relay-mirror.git`; older attempts name `board/pc-out-<job>` on the main repo, also printed in status.txt), or
-  else by the job name, the relay repo's `pc-out-<job>` when its mirror has it, else `board/pc-out-<job>`; `git ls-remote`
+  its own `relay-mirror.git`; since Dec 7 2026 `relay2/pc-out-<job>`, the same branch on `rcbailey12/voidsworn-relay-2`
+  in `relay2-mirror.git`, where every new relay goes (RULEBOOK 3.3a); an older `relay/` guess is read as `relay2/` once
+  that mirror's branch holds the attempt's folder; a `relay/` receipt still proves only on the old relay repo; older
+  attempts name `board/pc-out-<job>` on the main repo, also printed in status.txt), or else by the job name, the
+  relay-2 repo's `pc-out-<job>` when its mirror has it, then the old relay repo's, else `board/pc-out-<job>`; `git ls-remote`
   must show origin holding that branch at the commit checked in the shared mirror (the mirror is fetched once when it
   does not). The Board relays an attempt in that layout with `tools\pc\relay_push.bat <job> <attempt folder>` (the attempt
   folder at the tree's root on the relay repo's `pc-out-<job>`, adding to the branch for later attempts; RULEBOOK 3.3a) and then runs `dropcheckouts <attempt>`; a later tail of
@@ -163,6 +190,15 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   one-off. A second publish from the same job folder needs a new ship run; it also writes `manifest_patch_<CODE>.json`
   in its publish folder, which the Board applies with `publish_ship.py apply-patch` and commits with the publish so
   `godot/assets/ships/manifest.json` follows every publish (issue 1357).
+- `tools/pc/manifest_drift.bat` (issue 3056) keeps that from depending on memory: at the end of every `publish_ship.bat`,
+  after every stage 7 install whose `INSTALL_TO` is build\godot (`7_export.bat`), and once a night in the janitor, it
+  compares build\godot's `assets/ships/manifest.json` with main's (downloaded at main's commit) and writes
+  `manifest_patch_<CODE>.json` for every row that differs, plus `drift.txt`, under `voidsworn_test\manifest_drift\`. When
+  anything drifts, and the drift is not the one relayed last, it relays the folder to `pc-out-manifest-<yyyymmdd>`. The
+  Board applies the patches with `publish_ship.py apply-patch` on the PC (it rechecks the live row) in one PR; a row
+  listed "refused" or "wrong files" (installed files do not match the row; nightly and by-hand runs hash every hull) or
+  "direction unknown" needs a look first; a patch made against a main row that has since changed is refused. It is a report,
+  never a gate: no caller fails on it. Run by hand: `manifest_drift.bat` (reason defaults to by-hand).
 - `opus_job_head.ps1 survey` lists every job checkout and ship clone on the PC with its size and state, read only, for
   a Board one-off cleanup request to Ryan.
 
@@ -250,6 +286,13 @@ side, `docs/shots/look_bench` for the baseline.
 
 Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
 `rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
+A solo step (a timed step in a staged job, or a direct speed test) waits only for GPU steps live now, so it starts at the
+next step boundary; while it waits or runs, other jobs' next steps (a shared job's stages too) and new queue dispatch hold
+behind it (issue 3182). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
+before its wait began; the wait log marks that as draining time. A job admitted later, a dead claim, or a RAM, VRAM or disk
+shortfall alone still counts (issue 3195). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
+captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
+says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
@@ -268,7 +311,9 @@ timeout requeues the batch up to twice. A run that exits unverified goes to `fai
 unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
 headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
 Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
-checkout. For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
+checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. Only matching
+hook inputs are reset without a leftovers save. The bench keeps its results in `LB_HOME`, outside the checkout.
+For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
 that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
 
@@ -278,9 +323,10 @@ path and keeps the copy. The step boundaries and actual render claim and release
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
 A job preparing to use the GPU reserves its declared
 memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
-The four-job ceiling is set in `tools/pc/facts.json`. The old `gpu_slots.json` count is no longer read. Slots 3 and 4 are
-seeded only when first needed and disk clears the same threshold. The janitor follows the same list and hold rules
-for all four. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
+There is no job-count ceiling (issue 3095, R556): declared RAM and VRAM, the RAM floor, live free VRAM on the 16 GB card
+and disk decide. Six warm slots are listed in `tools/pc/facts.json`; a queue job needs its own, so they bound queue jobs.
+The old `gpu_slots.json` count is no longer read. Slots 3 and up are seeded only when first needed and disk clears the
+same threshold. The janitor follows the same list and hold rules for all of them. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
 `queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
 
 New capture bats from `tools/pc/jobs/opus_job_template.bat` use a warm checkout and a shared world bake cache.
@@ -399,10 +445,33 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
-Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. An admitted after-job run logs
-a deferral and skips the job-folder pass while shared GPU claims are active. It can still check lane and TEMP leftovers.
-A solo GPU claim defers after-job and low-space disk scans and leaves the hourly run available, since disk reads can skew
-frame-time measurements.
+Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
+janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
+priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
+
+**Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
+relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)
+drops local branches the relay tools no longer need and compacts the mirror under the relay writers' lock. A branch goes
+only when GitHub shows it at the same commit, its newest commit is 14 days old or more, and nothing on the PC names it
+(rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt` keeps any branch).
+It checks the solo claim, the pause and free space (floor plus every kept object) before any branch changes, anchors
+older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the immediate prune removes only
+what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` makes a stopped compaction run
+again next time (Artoo on PR 3193). It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
+Ryan's yes; every run logs `relay mirror trim <mode>: N local branches, M would go, kept: ...`.
+The trim works on the old `relay-mirror.git` only; voidsworn-relay-2's `relay2-mirror.git` holds only the branches this PC
+pushed or proved.
+
+**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a).** Every janitor run logs `relay repo size: voidsworn-relay-2 is
+N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the old relay stopped at
+about 117 GB). Right after the trim, nightly, `--live` and `--dry-run` runs plan the retention prune and log `relay
+retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...` plus one `would delete` line per branch
+(rules in the header of `tools/pc/janitor_relay2_retention.ps1`). To keep a branch Ryan still has to see, add it to
+`voidsworn_test\relay2_keep.txt`. It only previews until the Board writes `voidsworn_test\relay2_prune_on.txt` after
+Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
+open pull requests are read again just before it (Artoo on PR 3196). The PC keeps every deleted branch as
+`refs/relay2-deleted/<name>` in `relay2-mirror.git`; restore one with `git --git-dir relay2-mirror.git push origin
+refs/relay2-deleted/<name>:refs/heads/<name>`. A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).

@@ -1,0 +1,73 @@
+{
+  "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+  "source_commit_date": "2026-12-04T01:36:31Z",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I15_11-camera26-mount-check-r4.png",
+  "date": "2026-12-04T22:02:48Z",
+  "sources": [
+    {
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_commit_date": "2026-12-04T01:36:31Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "I15_11_lattice_c26.png",
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T20:25:58Z",
+      "image_sha256": "10ac630215feb23bacab5254b50b5b5ffedb3b4bb42b4cf6bfddbccec938b8b0",
+      "sources": [
+        {
+          "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+          "source_commit_date": "2026-12-04T01:36:31Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "installed in game"
+        }
+      ],
+      "source_commit_date": "2026-12-04T01:36:31Z"
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    540,
+    720
+  ],
+  "strip_size": [
+    540,
+    98
+  ],
+  "strip_sha256": [
+    "689bd4adab66e401639d4f95fefea2de934b132a0426da3d6605b1a2da8775ea"
+  ],
+  "stamp_template_sha256": "689bd4adab66e401639d4f95fefea2de934b132a0426da3d6605b1a2da8775ea",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAhwAAABiCAIAAACUK52zAAABhElEQVR4nO3XMREAIBADwQcFNLT4l4mJK3cFpL3JOvcNABR2sgIAogJAyVMBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAkBGVACYygd4dgEH/QglyAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "c8ac9d33d88a3f025c1b48d337724d72b2cce5aeb51ae37c2ac86051c42d9b98",
+  "concept_source": {
+    "method": "Codex image generation for two local bow patches. Approved capture retained everywhere else; callouts are review ink.",
+    "approved_frame": {
+      "relay": "pc-out-2914r4",
+      "path": "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+    },
+    "patch_sha256": "704fdaf867fe2b3d881af9277f70ac4af7c4f3370214ce4682c2036fbc9ee7fd",
+    "hard_point_sources": [
+      "godot/gen/ships/I15_11.scn",
+      "godot/rules/data/tables.json",
+      "docs/ship_pipeline/build_sheets/ithar_GP1/weapon_match.json"
+    ],
+    "coverage": "Camera 26 partial concept and verified mount check. No GW-R1 or GW-R2 shown at unauthored locations."
+  }
+}

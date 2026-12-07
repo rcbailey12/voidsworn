@@ -8,6 +8,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
@@ -16,6 +17,7 @@ const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
 
 const TRAIL_PTS := 96
 const SHIELD_CONTACT_GRID := 9
@@ -32,6 +34,7 @@ const SCALE_K_MAX := 2.5
 var id = ""
 var root: Node3D
 var hull_pivot: Node3D
+var last_displayed_contact_frame := Transform3D(Basis.IDENTITY, Vector3.INF)
 var meshes: Array = []
 var faction = "voidsworn"
 var fac: Dictionary
@@ -109,6 +112,12 @@ var _shield_pose := Transform3D.IDENTITY
 const SHIELD_SKIN_CACHE_LIMIT := 48
 static var _shield_skin_arrays: Dictionary = {}   # not GPU: mesh arrays on the CPU, size capped
 static var _warned_shield_factions := {}   # not GPU: faction ids already reported
+# Issue 3038 (load clock, Dec 6: the shields step of the hull prep cost every repeat battle again): each mesh set's
+# skin key (every hull triangle read, a third of a second for a quick battle's fleet in the cloud) is kept for the
+# session as well as the battle (fx.shield_keys), so the same hull in a later battle finds its cached skin at once.
+# The pose itself stays per battle: it follows the hull's bob at the moment it is built, which differs every battle.
+const SESSION_KEY_LIMIT := 128
+static var _session_shield_keys: Dictionary = {}   # not GPU: mesh set and frames -> skin key text
 var _hit_i = 0
 var _hits = PackedVector4Array()
 var _hitw = PackedVector4Array()
@@ -714,6 +723,8 @@ func update(fx, dt: float) -> void:
 	_step_rift_pose(fx.now)
 	if not dead:
 		if not hull.turrets.is_empty():
+			if not hull.flank_sacs.is_empty():
+				hull.step_flank_target(fx.now, xf().affine_inverse())
 			hull.turret_step(fx.now)    # issue 560: each turret's node at its pose for the effect clock
 		if not hull.doors.is_empty():
 			hull.door_step(fx.now)      # issue 1543: each launch mouth's door lobes at their pose for the effect clock
@@ -761,6 +772,14 @@ func update(fx, dt: float) -> void:
 	_update_trails(fx, moved > 1e-4)
 	if _shield_mi != null:
 		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or (_route_on != Vector4.ZERO and not dead and not gone)
+
+
+func stop_dead_drive(clock) -> void:
+	engine_level = 0.0
+	_eng_cur = 0.0
+	remove_meta("death_flare_until")
+	if clock != null:
+		_write_engine_gate(clock, 0.0)
 
 
 func _write_engine_gate(fx, gate: float) -> void:
@@ -1003,14 +1022,21 @@ func _shield_skin(fx = null) -> ArrayMesh:
 			parts.append("%d@%s" % [(mi as MeshInstance3D).mesh.get_instance_id(), str(frames[mi])])
 		fkey = "|".join(parts)
 	var key: String = (keys as Dictionary).get(fkey, "") if fkey != "" else ""
+	if key == "" and fkey != "":
+		key = _session_shield_keys.get(fkey, "")   # issue 3038: this mesh set's key from an earlier battle
 	var faces := PackedVector3Array()
 	if key == "":
+		var t_f := Time.get_ticks_usec()
 		faces = HULL.faces_of(root, meshes, null, frames)
 		if faces.is_empty():
 			return null
 		key = SHIELD_CACHE.key_for(box, faces)
+		if fx != null: fx.pend("shield_key", t_f)
 		if fkey != "":
 			keys[fkey] = key
+			if _session_shield_keys.size() >= SESSION_KEY_LIMIT:
+				_session_shield_keys.erase(_session_shield_keys.keys()[0])
+			_session_shield_keys[fkey] = key
 	var arrays: Array = _shield_skin_arrays.get(key, [])
 	if arrays.is_empty() and faces.is_empty():
 		faces = HULL.faces_of(root, meshes, null, frames)
@@ -1018,7 +1044,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		arrays = SHIELD_CACHE.read_skin(key)
 		if not arrays.is_empty():
 			_remember_shield_skin(key, arrays)
-		elif fx != null and fx.defer_initial_cuts:
+		elif fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
 			fx.queue_shield_skin(self, key, box, faces, bob)
 			return null
 		else:
@@ -1389,7 +1415,7 @@ func sampled_shield_point(from_world: Vector3, hp: Dictionary) -> Dictionary:
 		n = rim_n
 	if not lp.is_finite():
 		return shield_point(from_world, hp["p"], false)
-	return {"p": frame * (lp + centre), "n": (frame.basis * n).normalized(), "local": lp}
+	return _book_shield_contact(lp, n)
 
 
 # Where a shot from `from_world` meets the bubble (world point and outward normal).
@@ -1428,7 +1454,7 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 			var hp: Vector3 = hit["position"]
 			var hn: Vector3 = hit["normal"]
 			if hn.dot(d) > 0.0: hn = -hn
-			return {"p": xf() * (hp + hull.shield_centre()), "n": (xf().basis * hn).normalized(), "local": hp}
+			return _book_shield_contact(hp, hn)
 	# ray against the unit sphere in scaled space
 	var os = o / rad
 	var ds = (d / rad)
@@ -1437,13 +1463,21 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 	var cc = os.dot(os) - 1.0
 	var disc = b * b - 4.0 * a * cc
 	var lp: Vector3
-	if disc < 0.0:
-		lp = (-d) * rad
+	var near: float = (-b - sqrt(maxf(disc, 0.0))) / (2.0 * a) if a > 0.0 else -1.0
+	var far: float = (-b + sqrt(maxf(disc, 0.0))) / (2.0 * a) if a > 0.0 else -1.0
+	if disc < 0.0 or far < 0.0:
+		# Find the nearest point on the aim line in unit-sphere space, then project it to the shell.
+		var rim: Vector3 = os + ds * maxf(-b / (2.0 * a), 0.0) if a > 0.0 else os
+		lp = (Vector3.UP if rim.is_zero_approx() else rim.normalized()) * rad
 	else:
-		var tt = (-b - sqrt(disc)) / (2.0 * a)
-		lp = o + d * tt
-	var n = (lp / (rad * rad)).normalized()
-	return {"p": xf() * (lp + hull.shield_centre()), "n": (xf().basis * n).normalized(), "local": lp}
+		lp = o + d * (near if near >= 0.0 else far)
+	return _book_shield_contact(lp, (lp / (rad * rad)).normalized())
+
+
+func _book_shield_contact(lp: Vector3, ln: Vector3) -> Dictionary:
+	var contact := {"local": lp, "lp": lp + hull.shield_centre(), "ln": ln, "shield": true, "miss": false}
+	WEAP._set_surface_contact_frame(contact, WEAP._contact_frame(self))
+	return contact
 
 
 func shield_hit(fx, local_p: Vector3, T: float, strength: float, spread: float, life := 0.6, fraction := -1.0) -> void:
@@ -1494,8 +1528,7 @@ static func wounds_v2_setting() -> bool:
 func chorus_gas(glow: Color) -> Color:
 	if not wounds_v2:
 		return glow
-	var a = (fac.get("wound", {}) as Dictionary).get("interior_accent", [0.6, 0.52, 0.14]) if fac.get("wound") is Dictionary else [0.6, 0.52, 0.14]
-	return Color(float(a[0]), float(a[1]), float(a[2]))
+	return RUPTURE.light_colour(fac.get("interior", {}))
 
 
 static func fail_look_setting() -> int:
@@ -1554,34 +1587,48 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	fx.shake(T, 0.18, wp)
 	match st:
 		0:
-			# Voidsworn: the gold veil tears with crackling arcs running over the surface
-			for i in 40:
-				var tang = fx.rcone(wn, 1.4)
-				fx.spark(wp + fx.rdir() * 3.0 * k, T + fx.rng.randf() * 0.4, 0.3 + fx.rng.randf() * 0.4, faction, 6.0,
-					0.08, 0.14, tang * (8 + fx.rng.randf() * 16) * k, 1.8, 0.0, 0.0, fx.SparkRole.SHIELD)
-			for i in 24:
-				fx.spark(wp + fx.rdir() * 4.0 * k, T + fx.rng.randf() * 0.5, 0.9 + fx.rng.randf() * 0.6, faction,
-					2.0, 0.06, 0.05 * k, fx.rcone(wn, 1.0) * 3.0 * k, 0.5, 0.0, 0.0, fx.SparkRole.SHIELD)
-		1:
-			# Hegemony: the hex lattice shatters into cells that fly apart
-			for i in 36:
-				fx.spr(wp + fx.rdir() * 5.0 * k, T + fx.rng.randf() * 0.15, 0.6 + fx.rng.randf() * 0.5, sc, 3.0, 0.5 * k, 0.3 * k, 16,
-					fx.rcone(wn, 0.9) * (6 + fx.rng.randf() * 10) * k, 0.8)
+			# The gold veil cracks at the contact, then sparks move away from the live shield.
+			for i in 64:
+				var fine := i >= 40
+				var offset: Vector3 = fx.rdir() * (4.0 if fine else 3.0) * k
+				var at: float = T + fx.rng.randf() * (0.5 if fine else 0.4)
+				var life: float = (0.9 if fine else 0.3) + fx.rng.randf() * (0.6 if fine else 0.4)
+				fx.later(at, func l_veil_break() -> void:
+					WEAP._refresh_surface_contact(self, contact)
+					var speed: float = 3.0 if fine else 8.0 + fx.rng.randf() * 16.0
+					var v: Vector3 = fx.rcone(contact["n"], 1.0 if fine else 1.4) * speed * k
+					fx.spark((contact["p"] as Vector3) + offset, at, life, faction, 2.0 if fine else 6.0,
+						0.06 if fine else 0.08, 0.05 * k if fine else 0.14, v, 0.5 if fine else 1.8,
+						0.0, 0.0, fx.SparkRole.SHIELD))
 		2:
 			# Corsair: it sputters, flickers and dies in patches, with sparks only (R297).
 			for j in 5:
-				var tj = T + j * 0.12 + fx.rng.randf() * 0.05
-				var pj = wp + fx.rdir() * 4.0 * k
-				_shield_flash(fx, pj, tj, sc.lerp(Color(1, 0.6, 0.3), 0.4), 3.0 * k, 4.0, 0.1)
-				for i in 8:
-					fx.spark(pj, tj, 0.3 + fx.rng.randf() * 0.3, faction, 6.0, 0.05, 0.12, fx.rcone(wn, 1.0) * (8 + fx.rng.randf() * 12) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
+				var at: float = T + j * 0.12 + fx.rng.randf() * 0.05
+				var outward: Vector3 = (qd + fx.rdir() * 0.3).normalized()
+				var patch := shield_point(to_world(hull.shield_centre() + outward * rad.length() * 2.0))
+				fx.later(at, func l_patch_break() -> void:
+					WEAP._refresh_surface_contact(self, patch)
+					var p: Vector3 = patch["p"]
+					var n: Vector3 = patch["n"]
+					_shield_flash(fx, p, at, sc.lerp(Color(1, 0.6, 0.3), 0.4), 3.0 * k, 4.0, 0.1)
+					for i in 8:
+						fx.spark(p, at, 0.3 + fx.rng.randf() * 0.3, faction, 6.0, 0.05, 0.12,
+							fx.rcone(n, 1.0) * (8 + fx.rng.randf() * 12) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD))
 		_:
-			# Ithar: the mint veil folds and sheets away in prismatic glints
-			for i in 30:
-				fx.spr(wp + fx.rdir() * 5.0 * k, T + fx.rng.randf() * 0.5, 1.2 + fx.rng.randf() * 0.8, sc, 2.2, 0.7 * k, 0.2 * k, 16,
-					fx.rcone(wn, 1.2) * (2 + fx.rng.randf() * 4) * k, 0.4, 1.5)
-			fx.spr(wp, T, 1.0, sc, 1.6, 6.0 * k, 14.0 * k, 18)
-
+			# Meridian lattice cells and Glasswright glints travel freely only once shed.
+			var lattice := st == 1
+			for i in (36 if lattice else 30):
+				var offset: Vector3 = fx.rdir() * 5.0 * k
+				var at: float = T + fx.rng.randf() * (0.15 if lattice else 0.5)
+				var life: float = (0.6 if lattice else 1.2) + fx.rng.randf() * (0.5 if lattice else 0.8)
+				fx.later(at, func l_shield_shard() -> void:
+					WEAP._refresh_surface_contact(self, contact)
+					var speed: float = 6.0 + fx.rng.randf() * 10.0 if lattice else 2.0 + fx.rng.randf() * 4.0
+					var v: Vector3 = fx.rcone(contact["n"], 0.9 if lattice else 1.2) * speed * k
+					fx.spr((contact["p"] as Vector3) + offset, at, life, sc, 3.0 if lattice else 2.2,
+						(0.5 if lattice else 0.7) * k, (0.3 if lattice else 0.2) * k, 16, v,
+						0.8 if lattice else 0.4, 0.0 if lattice else 1.5))
+			if not lattice: fx.spr(wp, T, 1.0, sc, 1.6, 6.0 * k, 14.0 * k, 18)
 
 # Issue 1078, shear: one crack network runs from the struck side over the whole field (the shader draws it, timed by
 # how far each point is from the struck facing); sparks race along the surface with the front, so the failure reads as
@@ -1618,21 +1665,31 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		var d: Vector3 = (qd + fx.rdir() * spread).normalized()
 		var ti: float = T + (1.0 - d.dot(qd)) * 0.5 * SHEAR_FRONT
 		var pi := shield_point(to_world(hull.shield_centre() + d * reach))
-		var pw: Vector3 = pi["p"]
-		var nw: Vector3 = pi["n"]
-		var run: Vector3 = (pw - wp).slide(nw)
-		run = run.normalized() if run.length() > 1e-3 else fx.rcone(nw, 1.5).slide(nw).normalized()
 		var stut := 1.0 if st != 2 else (0.5 + 0.5 * float(i % 2))
 		for j in 3:
-			fx.spark(pw, ti + j * 0.03, 0.22 + fx.rng.randf() * 0.12, faction, 6.0 * stut, 0.1, 0.12,
-				(run + fx.rdir() * 0.25) * (14 + fx.rng.randf() * 10) * k, 2.2, 0.0, 0.0, fx.SparkRole.SHIELD)
-		if st == 1:
-			# Navy: a cell of the lattice comes loose where the crack passes
-			fx.spr(pw, ti, 0.6 + fx.rng.randf() * 0.4, sc, 2.6, 0.45 * k, 0.25 * k, 16, (nw + run * 0.5) * (4 + fx.rng.randf() * 4) * k, 0.8)
-		elif st == 3:
-			# Glasswrights: a prismatic glint rides the crack
-			fx.spr(pw, ti, 0.9 + fx.rng.randf() * 0.5, sc, 2.0, 0.6 * k, 0.2 * k, 16, nw * (1.5 + fx.rng.randf() * 2) * k, 0.4, 1.5)
-
+			var at: float = ti + j * 0.03
+			fx.later(at, func l_shear_spark() -> void:
+				WEAP._refresh_surface_contact(self, contact)
+				WEAP._refresh_surface_contact(self, pi)
+				var pw: Vector3 = pi["p"]
+				var nw: Vector3 = pi["n"]
+				var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
+				if run.is_zero_approx(): run = fx.rcone(nw, 1.5).slide(nw).normalized()
+				fx.spark(pw, at, 0.22 + fx.rng.randf() * 0.12, faction, 6.0 * stut, 0.1, 0.12,
+					(run + fx.rdir() * 0.25) * (14 + fx.rng.randf() * 10) * k, 2.2, 0.0, 0.0, fx.SparkRole.SHIELD))
+		if st in [1, 3]:
+			fx.later(ti, func l_shear_shard() -> void:
+				WEAP._refresh_surface_contact(self, contact)
+				WEAP._refresh_surface_contact(self, pi)
+				var pw: Vector3 = pi["p"]
+				var nw: Vector3 = pi["n"]
+				if st == 1:
+					var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
+					fx.spr(pw, ti, 0.6 + fx.rng.randf() * 0.4, sc, 2.6, 0.45 * k, 0.25 * k, 16,
+						(nw + run * 0.5) * (4 + fx.rng.randf() * 4) * k, 0.8)
+				else:
+					fx.spr(pw, ti, 0.9 + fx.rng.randf() * 0.5, sc, 2.0, 0.6 * k, 0.2 * k, 16,
+						nw * (1.5 + fx.rng.randf() * 2) * k, 0.4, 1.5))
 
 # Issue 1078, collapse: the cleaner failure. The field flashes once, evenly, then one bright band closes over it from the
 # far side into the breach and the field pinches out there in a small knot and a flat ring of sparks. No crackle, no
@@ -1666,12 +1723,13 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var rad = hull.shield_radii()
 	var contact := shield_point(to_world(hull.shield_centre() + qd * rad.length() * 2.0))
 	var lp: Vector3 = contact["local"]
-	var wp: Vector3 = contact["p"]
 	if hit_lp.is_finite() and hit_lp.length() > 1e-4:
 		# the knot and its sparks sit where the shot struck, not where the radial ray met the skin (a fitted skin is not
 		# convex, so the two can differ)
 		lp = hit_lp
-		wp = xf() * (hit_lp + hull.shield_centre())
+		contact["lp"] = hit_lp + hull.shield_centre()
+	WEAP._refresh_surface_contact(self, contact)
+	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
 	shield_hit(fx, lp, T, 0.7, rad.length() * 0.3 / fx.unit, 0.5, 0.0)
 	var sc: Color = fac["shield"]
@@ -1683,14 +1741,18 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var Tk: float = T + close
 	# the Glasswrights' pale field needs a bigger knot to read against their pale hulls (matches the shader's band)
 	var gk: float = 1.5 if int(fac["shield_style"]) == 3 and not fx.reduce_flashing else 1.0
-	_shield_flash(fx, wp, Tk, sc.lerp(Color.WHITE, 0.5), 5.0 * k * gk, 7.0, 0.14)
-	fx.light(wp + wn * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
-	var t1: Vector3 = wn.cross(Vector3.UP if absf(wn.y) < 0.9 else Vector3.RIGHT).normalized()
-	var t2: Vector3 = wn.cross(t1)
-	for i in 18:
-		var a: float = TAU * (float(i) + fx.rng.randf() * 0.4) / 18.0
-		var v: Vector3 = (t1 * cos(a) + t2 * sin(a) + wn * 0.15) * (10 + fx.rng.randf() * 6) * k
-		fx.spark(wp, Tk, 0.25 + fx.rng.randf() * 0.1, faction, 5.0, 0.08, 0.12, v, 2.5, 0.0, 0.0, fx.SparkRole.SHIELD)
+	fx.later(Tk, func l_shield_knot() -> void:
+		WEAP._refresh_surface_contact(self, contact)
+		var p: Vector3 = contact["p"]
+		var n: Vector3 = contact["n"]
+		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.5), 5.0 * k * gk, 7.0, 0.14)
+		fx.light(p + n * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
+		var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+		var t2 := n.cross(t1)
+		for i in 18:
+			var a: float = TAU * (float(i) + fx.rng.randf() * 0.4) / 18.0
+			var v: Vector3 = (t1 * cos(a) + t2 * sin(a) + n * 0.15) * (10 + fx.rng.randf() * 6) * k
+			fx.spark(p, Tk, 0.25 + fx.rng.randf() * 0.1, faction, 5.0, 0.08, 0.12, v, 2.5, 0.0, 0.0, fx.SparkRole.SHIELD))
 
 
 # Match pop's comfort booking and soft fallback, without its free-standing disc.
@@ -3139,7 +3201,7 @@ func _plume_glow() -> Color:
 	if faction == "chorus":
 		return chorus_gas(glow)
 	if wounds_v2 and faction in ["hegemony", "deathless"]:
-		return BREACH.wound_col(fac["wound"], "interior_accent", glow)
+		return RUPTURE.light_colour(fac.get("interior", {}))
 	return glow
 
 
@@ -3649,7 +3711,7 @@ func _blowout(fx, i: int) -> void:
 	var kind := 7
 	var eclipse_wound := wounds_v2 and faction == "deathless"
 	if eclipse_wound:
-		glow = BREACH.wound_col(fac["wound"], "interior_accent", glow)
+		glow = RUPTURE.light_colour(fac.get("interior", {}))
 		col = glow
 	if faction == "chorus":
 		col = chorus_gas(glow) * 0.6; kind = 20

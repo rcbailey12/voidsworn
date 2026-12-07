@@ -188,7 +188,7 @@ approved the pass 6 clip (Nov 20 2026, "Yep perfect"). Check: fx/test/death_stor
 Many deaths at once (issue 1237, Neon's destruction audit F7): thrown plates fly two seconds as before, then slow and come
 to rest by five and a half, where they stay until the plate ring reuses them; wreck sections keep drifting and turning,
 but on the effect clock after four seconds instead of in Jolt. Death pictures are reused from a pool, the power-down
-budget is one per frame for every dying ship, and only the two strongest event lights light the fog. Done when three
+budget is one per frame for every dying ship, and only the two strongest event lights light the fog; the one or two biggest blasts on screen also cast shadows inside the frame gate (R555, issue 3063). Done when three
 capitals at once keep p99 inside the 12.5 ms gate on the PC; check: fx/test/multi_death_check.gd (headless counts).
 
 ### Frigate, escort, destroyer
@@ -234,8 +234,8 @@ check. Board picks where section 11 left a choice open:
 - Hull classes map to sizes: carrier and battleship are capital; battle-barge, bio-titan, ark, tomb-ark, dreadnought and
   super-dreadnought are flagship; squadrons are a wing pop only.
 - Small-hull archetype by cause: blast and flay pop, dark roll, cut torch, big snap, melt and tidal none (their own looks).
-- The Chorus takes its rupture palette from the victim's `death` entry. The picker maps rim and fire mid to tissue,
-  spark and light to chitin, and fire to ichor. Those keys pick colours only. The rupture recipe does not run those emitters.
+- The big-death core uses the faction's shared `damage_glow`. The Chorus does not draw that core. Its table maps the slot to
+  `interior.roles.ichor`, rim to tissue, and spark and light to chitin. Those keys pick colours, not emitters.
   The table swaps shrapnel, glints, hot glow and melted flaps for chitin shards, flesh strands, seared tissue and torn veins.
   Glasswrights swap hot glow for a cold edge and shrapnel
   for pane shards; the Directorate swaps hot glow and melted flaps for its cold edge.
@@ -613,6 +613,17 @@ jobs 1690 (Wave 1A), 1691 (1B), 1692 (2A), 1693 (2B); the combat sound targets r
    pulse, the tendril an organic lash, and prism, star and nlance their own hull marks. salvo_check fails on any skipped volley.
 8. **Status shows on the board.** Acid leaves a light caustic mist while it burns, an ion lock flickers pale-blue arcs on the
    shield, and a hit on a shield quadrant under 25% strains and crackles. Healthy shields stay hidden at rest.
+9. **Layered ordnance (issue 2822).** With `VS_LAYER_SPLIT=all`, torpedoes and rockets keep their kit casings and leave
+   detached baked wakes. The Glasswright star uses its baked facets and glints for a pointed seam-glass core, with a short
+   attached prismatic wake after ignition. Its hull flash lets the plating show through by the second 60 Hz frame, before
+   the baked fracture. Its release and shield arc are unchanged. The baked flight layers use the round's carried weapon
+   force on the shared curve. Torpedoes still fly flat
+   and cap the drawn accent at `min(pulse, 1.12)` for the small casemate (R503, R504). With the impact layer on, torpedo
+   and rocket hull bursts and debris start at the live hull contact. The rocket is the smallest burst, the torpedo
+   is next, and the star has the largest footprint with visible fracture. The short flash keeps the hull visible
+   by the second frame. Conventional ordnance reuses the shared fireball. Its heat fades within a quarter second,
+   leaving a scorch, sparks and one ember-lit puff that cools to soot and clears within about two seconds.
+   A shield block ripples on the bubble and leaves no hull fire or scorch. The switch stays off by default.
 
 Order: 1A now; 1B after the held PRs 1646, 1631 and 1666 merge; 2A and 2B after 1A and 1B. Sizes and timings above are starting
 points judged by eye (R187).

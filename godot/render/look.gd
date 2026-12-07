@@ -113,8 +113,35 @@ static func ship_look_v2_enabled() -> bool:
 #   key, fill     a low, strong sun and a much weaker opposing fill, without increasing the key's specular budget
 #   ambient       flat ambient share of the key; the space reflections (world.gd, the #1679 sky lobes) carry shadow-side
 #                 readability, so the flat fill can drop and shadows deepen
-#   normal_bias   the key light's shadow normal bias (was 2.0, which floated every turret and rib shadow off its deck)
+#   shadow floor  issue 3020 (Neon sweep 2, FIX FIRST): R545's first numbers (ambient 0.00362, fill 0.00681: about 1 percent
+#                 of the key between them) crushed the shadow side to #000000 on the O1_37 station, Meridian turret wells,
+#                 the Corsair stern and charred the Glasswright pearl. The floor is now about 7 percent of the key (old
+#                 look: 35 percent), so the shade falls to a cool grey that still reads as shade. The cool fill comes from
+#                 almost straight opposite the key and lifts the turned-away hemisphere; the ambient is the only light in
+#                 a cast shadow on a sunward face (turret wells, slots), so it carries the larger share. Baked AO and SSAO
+#                 still darken it in the recesses, so they stay darker than the faces around them. Probe:
+#                 render/test/shadow_floor_probe.gd (docs/shots/issue-3020/README.md has its numbers).
+#   shadow_blur   the key's shadow filter radius (Godot default 1.0): softens the jagged grazing terminator on broad hulls
+#   normal_bias   the key light's shadow normal bias (was 2.0, which floated every turret and rib shadow off its deck;
+#                 R545's 0.22 left a sawtooth terminator on O1_37's sunlit ridge under the grazing key, so run 2 of issue
+#                 3020 takes 0.4: still a fifth of the old value, so contact shadows stay on the decks)
 #   bias          the key light's depth bias, raised a little with the lower normal bias to keep acne off the plated hulls
+#   ssao          issue 3020 r2: SSAO stacked on the baked AO (and the per-faction ao_light_affect) multiplied deep
+#                 recesses (the Corsair nozzle cone, O1_37's overhangs and bays) to #000000; intensity 1.6 drops to 1.0,
+#                 and the detail pass (Godot's default 0.5) to 0.2, which drew the wormy mottling on the station's
+#                 shadowed rock once the floor lifted. The baked AO still carries the recess depth.
+#   shade_spec    issue 3020 r2: metal has almost no diffuse (albedo x (1 - metallic)), so the flat ambient floor of run 1
+#                 left shadowed metal (the Corsair nozzle: 24 percent #000000) black. This cool radiance on the turned-away
+#                 side of the sky reflections lifts shadowed metal through its specular, and leaves the lit side alone.
+#                 Run 5: every direction keeps world_sky.gd's fleet_shade_min share of it (straight up included).
+#   ao_floor      issue 3020 r3: the lowest value a hull's baked AO texture can reach. In Godot 4 the AO texture scales the
+#                 ambient light and the sky reflections at full strength (ao_light_affect only sets its share of the direct
+#                 light), and O1_37's AO map bakes 0 in its deepest pockets, so those pockets and the Corsair nozzle cone
+#                 stayed #000000 under any ambient or specular floor. A floor of 0.3 keeps the recesses clearly darker than
+#                 the faces around them without ever reaching pure black. ao_floor() applies it. Run 5: 0.4, because the
+#                 PC look at 0.3 (pc-out-3020r4) still held black in O1_37's deepest non-metal pockets (the overhang fold,
+#                 the upper-right bay) and showed no washed-out recess on any faction; it only moves texels the map bakes
+#                 dark (AO 0 becomes 0.4, AO 0.5 becomes 0.7, open faces stay 1).
 #   rim_spec      the rim light's specular (was 8.0: the wet white streaks on beveled decks, S8, S9, S10)
 #   emit          per faction, multiplies the baked hull glow on top of READ emit, so the hot accents (Sunward ember spires,
 #                 engine bells, core slits, Directorate bays, Eclipse corona) clear the 0.8 glow threshold; Glasswrights
@@ -123,8 +150,12 @@ static func ship_look_v2_enabled() -> bool:
 #                 contrib/opus/tools/issue1777/make_detail_maps.py): normal relief plus a colour grain, on object-space
 #                 triplanar UVs so every hull gets the same grain size whatever its atlas; tiles is grain tiles per game unit
 const V2 := {
-	"key": 6.9, "key_spec": 0.28, "ambient": 0.00362, "fill": 0.00681,
-	"normal_bias": 0.22, "bias": 0.06, "rim_spec": 2.2,
+	"key": 6.9, "key_spec": 0.28, "ambient": 0.04, "fill": 0.032,
+	"normal_bias": 0.4, "bias": 0.08, "shadow_blur": 1.6, "rim_spec": 2.2,
+	# issue 3020 r2: [SSAO intensity, SSAO detail] (legacy 1.6 and Godot's 0.5) and the cool specular floor (linear sky
+	# radiance on the side turned away from the sun, world_sky.gd fleet_shade_floor)
+	"ssao": [1.0, 0.2], "shade_spec": [0.10, 0.13, 0.17],
+	"ao_floor": 0.4,   # issue 3020 r3 (0.3), r5 (0.4)
 	"rim_energy": 0.32, "rim_soft_energy": 0.75,
 	# R545: neutral runtime gains, including on authored atlases. No colour or texture change.
 	# [diffuse lift, material rim gain, specular gain, direct-light AO floor]
@@ -157,11 +188,77 @@ const V2 := {
 		"voidsworn": {"aniso": 0.0},
 		"hegemony": {"aniso": 0.0},
 		"corsair": {},
-		"chorus": {"coat": 0.35, "coat_rough": 0.35, "back": [0.30, 0.10, 0.08]},
+		# issue 3018 run 2: authored_coat 0 keeps the coat off hulls whose paint stack bakes its own roughness (Neon look
+		# r1b: the scalar coat ignored the satin ORM and drew wet-plastic streaks and blue-white latex on the shadow flank)
+		"chorus": {"coat": 0.35, "coat_rough": 0.35, "authored_coat": 0.0, "back": [0.30, 0.10, 0.08]},
 		"ithar": {"coat": 0.08, "coat_rough": 0.42, "metal_k": 0.60},
 		"deathless": {"coat": 0.25, "coat_rough": 0.2},
 	},
 }
+
+
+# Issue 3020 r2: the cool specular floor the sky reflections add on the side turned away from the sun (zero when V2 is
+# off, so the legacy look is unchanged).
+static func shade_spec_floor() -> Vector3:
+	if not ship_look_v2_enabled():
+		return Vector3.ZERO
+	var c: Array = v2_of("shade_spec")
+	return Vector3(float(c[0]), float(c[1]), float(c[2]))
+
+
+# Issue 3020 r3: a floor under the baked AO texture, so a deep pocket keeps some ambient and sky reflection (see V2
+# "ao_floor"). Godot's StandardMaterial3D reads AO as dot(texture, ao_texture_channel); the channel mask gets 1 - floor on
+# the AO channel and the floor on alpha (1 on these opaque RGB maps), so AO becomes floor + (1 - floor) x AO with no
+# texture copy. The mask lives on the material's RenderingServer copy, so a duplicate() of the result loses it while the
+# copied "look_ao_floor" meta still says floored (issue 3020 r4: LOOK.fitted() did exactly that on every ShipView hull, so
+# the PC never drew the floor): copy a hull material with hull_copy(), never a bare duplicate(). fx_hull.gd's damaged hull
+# reads the "look_ao_floor" meta instead. "look_ao_floor_id" holds the instance id of the material the mask was set on, so
+# ao_floor_held() can tell a floored material from a copy of one even on the dummy renderer. ORMMaterial3D reads AO without
+# a mask and is left as it is. A no-op when V2 is off, the floor is 0 or the material has no AO texture.
+static func ao_floor(m: BaseMaterial3D) -> void:
+	if m == null or m is ORMMaterial3D or not m.ao_enabled or m.ao_texture == null or not ship_look_v2_enabled():
+		return
+	if m.ao_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_ALPHA:
+		return   # AO in alpha: no constant channel left to carry the floor
+	var f := clampf(float(v2_of("ao_floor")), 0.0, 1.0)
+	if f <= 0.0:
+		return
+	RenderingServer.material_set_param(m.get_rid(), "ao_texture_channel", ao_floor_mask(m.ao_texture_channel, f))
+	m.set_meta("look_ao_floor", f)
+	m.set_meta("look_ao_floor_id", m.get_instance_id())
+
+
+# Issue 3020 r4: true when this very material carries the floored AO mask (not a copy that only kept the meta).
+static func ao_floor_held(m: Material) -> bool:
+	return m != null and m.has_meta("look_ao_floor") and m.get_meta("look_ao_floor_id", 0) == m.get_instance_id()
+
+
+# Issue 3020 r4: the one way to copy a hull material after hull() ran. A duplicate() keeps the meta but drops the AO floor's
+# RenderingServer mask, so the copy drops the stale floor metas and takes the floor again (only when its source had it).
+static func hull_copy(m: BaseMaterial3D) -> BaseMaterial3D:
+	if m == null:
+		return null
+	var c := m.duplicate() as BaseMaterial3D
+	for meta in m.get_meta_list():
+		c.set_meta(meta, m.get_meta(meta))
+	if c.has_meta("look_ao_floor"):
+		c.remove_meta("look_ao_floor")
+		c.remove_meta("look_ao_floor_id")
+		ao_floor(c)
+	return c
+
+
+# The AO channel mask with the floor folded in (also used by fx_hull.gd for the damaged hull shader).
+static func ao_floor_mask(channel: int, f: float) -> Vector4:
+	var w := Vector4.ZERO
+	if channel < 3:
+		w[channel] = 1.0 - f
+	elif channel == BaseMaterial3D.TEXTURE_CHANNEL_GRAYSCALE:
+		w = Vector4(1.0, 1.0, 1.0, 0.0) * ((1.0 - f) / 3.0)
+	else:
+		return Vector4(0.0, 0.0, 0.0, 1.0)   # AO in alpha: the plain mask (ao_floor skips it)
+	w.w = f
+	return w
 
 
 static func shadow_reach(cam_r: float, board_far: float) -> float:
@@ -201,15 +298,16 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 
 
 # Issue 1777: the faction's native Godot material channels (V2 "pbr").
-static func _pbr_channels(m: BaseMaterial3D, faction: String) -> void:
+static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
+	var coat := float(p.get("authored_coat", p.get("coat", 0.0))) if authored else float(p.get("coat", 0.0))
 	m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true
 		m.anisotropy = float(p["aniso"])
-	if float(p.get("coat", 0.0)) > 0.0:
+	if coat > 0.0:
 		m.clearcoat_enabled = true
-		m.clearcoat = float(p["coat"])
+		m.clearcoat = coat
 		m.clearcoat_roughness = float(p.get("coat_rough", 0.3))
 	if float(p.get("sss", 0.0)) > 0.0:
 		m.subsurf_scatter_enabled = true
@@ -315,9 +413,7 @@ static func fitted(m: Material, k: float) -> Material:
 		return m
 	var key := "%d|%.3f" % [m.get_instance_id(), absf(k)]
 	if not _fit_cache.has(key):
-		var c := b.duplicate() as BaseMaterial3D
-		for meta in b.get_meta_list():
-			c.set_meta(meta, b.get_meta(meta))
+		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)
 		detail_fit(c, k)
 		_fit_cache[key] = c
 	return _fit_cache[key]
@@ -384,7 +480,8 @@ const BATTLE_LUTS := {
 	"deep": "res://assets/luts/deep.png",
 	"deadstar": "res://assets/luts/deadstar.png",
 }
-const SSR_HULLS := ["ithar", "deathless", "chorus"]
+# issue 3018 run 2: Chorus left with its coat; a satin authored shell has nothing for SSR to mirror
+const SSR_HULLS := ["ithar", "deathless"]
 const MAX_SSR_STEPS := 32
 
 
@@ -453,7 +550,8 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 	env.ssil_enabled = q == "max" and perf_old("ssil")
 	if q == "max":
 		env.ssao_radius = 1.2
-		env.ssao_intensity = 1.6
+		env.ssao_intensity = float((v2_of("ssao") as Array)[0]) if v2 else 1.6
+		env.ssao_detail = float((v2_of("ssao") as Array)[1]) if v2 else 0.5
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 	if key != null:
@@ -468,10 +566,13 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		# Issue 1777 and R545: V2 tightens it so turrets, spires and ribs cast contact shadows onto the decks.
 		key.shadow_normal_bias = float(v2_of("normal_bias")) if v2 else 2.0
 		key.shadow_bias = float(v2_of("bias")) if v2 else 0.1
+		key.shadow_blur = float(v2_of("shadow_blur")) if v2 else 1.0
 		# issue 1437 (item 8): Low takes the cheaper soft filter and two splits; Max and High keep today's
 		var low := q == "low"
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW if low else RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
 		key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if low else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		# issue 3020 r2: blend across cascade edges, so a broad hull crossing a split keeps one shadow edge, not two
+		key.directional_shadow_blend_splits = v2
 	if fill != null:
 		fill.transform = Transform3D(Basis.looking_at(FILL_DIR.normalized(), Vector3.UP), Vector3.ZERO)
 		fill.light_color = FILL_COL
@@ -570,7 +671,8 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		m.ao_light_affect = ao_light
 	if v2:
 		_detail_layer(m, faction)
-		_pbr_channels(m, faction)
+		_pbr_channels(m, faction, authored)
+		ao_floor(m)   # issue 3020 r3
 	if authored:
 		m.rim_enabled = true
 		m.rim = float(ex.get("rim", 0.08))

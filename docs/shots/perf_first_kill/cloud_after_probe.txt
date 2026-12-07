@@ -1,0 +1,10 @@
+FIRST_KILL prepare_battle_hulls ok=false ms=27749 step=shield skins and pieces
+FIRST_KILL cuts ready ms=27749
+FIRST_KILL warmup ms=225689
+FIRST_KILL renderer=forward_plus adapter=llvmpipe (LLVM 20.1.2, 256 bits) headless=false
+FIRST_KILL steady max_ms=660.50 (60 frames before the first kill)
+FIRST_KILL frame kill=1 i=0 ms=731.36 fx={"death":5.15,"frame_cpu":2.14,"later":1.62,"lights_pools":0.12,"piece_wreck_paint":1.55,"power:assign":0.39,"power:copy":1.78,"power_down":2.43,"ships":0.22,"weap_death":0.14}
+FIRST_KILL kill=1 max_ms=1774.87 death_ms=5.14 power_down_ms=2.43 vapour_ms=1.63
+FIRST_KILL frame kill=2 i=0 ms=734.86 fx={"death":5.72,"frame_cpu":2.38,"later":1.89,"lights_pools":0.16,"piece_wreck_paint":1.83,"power:assign":0.29,"power:copy":2.12,"power:template":0.06,"power_down":2.74,"ships":0.11,"weap_death":0.19}
+FIRST_KILL kill=2 max_ms=900.00 death_ms=5.72 power_down_ms=2.73 vapour_ms=0.30
+FIRST_KILL summary first_max=1774.87 second_max=900.00 first_over_second=874.86 warm=true

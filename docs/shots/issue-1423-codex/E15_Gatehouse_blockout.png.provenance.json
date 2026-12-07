@@ -1,0 +1,124 @@
+{
+  "source_commit": "ed91a5fa010ec505df3ebe99e15d94b8fcf8c49b",
+  "source_dirty": true,
+  "source_diff_sha256": "c90e9c2ee21f2919f596a3150fabdb9ab75b806531bfa8302d537e1a4e111dfa",
+  "source_dirty_files": {
+    "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "067894ed81fa03745fbf18d8ffe6756cd18b4fd6"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15_Gatehouse_blockout.png",
+  "date": "2026-12-05T04:06:40Z",
+  "sources": [
+    {
+      "source_commit": "ed91a5fa010ec505df3ebe99e15d94b8fcf8c49b",
+      "source_dirty": true,
+      "source_diff_sha256": "c90e9c2ee21f2919f596a3150fabdb9ab75b806531bfa8302d537e1a4e111dfa",
+      "source_dirty_files": {
+        "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "067894ed81fa03745fbf18d8ffe6756cd18b4fd6"
+      },
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "f10060133208818cf07a94ffb99651b131fde530",
+      "source_dirty": true,
+      "source_diff_sha256": "5b4ac0984ad93323ef18353ace8a4e3d0167a7e44a2da23452d21d7b8597b6c2",
+      "source_dirty_files": {
+        "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "a916f79b3f0a417f7f2dc880da95d738799a9e7c"
+      },
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "e15_v3_orthographic_source.png",
+      "source_commit": "ed91a5fa010ec505df3ebe99e15d94b8fcf8c49b",
+      "source_dirty": true,
+      "source_diff_sha256": "c90e9c2ee21f2919f596a3150fabdb9ab75b806531bfa8302d537e1a4e111dfa",
+      "stage": "cloud direction check",
+      "date": "2026-12-05T04:06:40Z",
+      "image_sha256": "77cb6ac1cc5a6820b81fe0b9270377b1ce02764342792341485d7c4a693946f3",
+      "sources": [
+        {
+          "source_commit": "ed91a5fa010ec505df3ebe99e15d94b8fcf8c49b",
+          "source_dirty": true,
+          "source_diff_sha256": "c90e9c2ee21f2919f596a3150fabdb9ab75b806531bfa8302d537e1a4e111dfa",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "067894ed81fa03745fbf18d8ffe6756cd18b4fd6"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "E15_Gatehouse_blockout.png",
+      "source_commit": "f10060133208818cf07a94ffb99651b131fde530",
+      "source_dirty": true,
+      "source_diff_sha256": "5b4ac0984ad93323ef18353ace8a4e3d0167a7e44a2da23452d21d7b8597b6c2",
+      "stage": "cloud direction check",
+      "date": "2026-12-05T03:49:46Z",
+      "image_sha256": "507c45c3f509bcdeea3ec6430ea579745b6b3ea43930ee6165d0b4dde322eae4",
+      "sources": [
+        {
+          "source_commit": "f10060133208818cf07a94ffb99651b131fde530",
+          "source_dirty": true,
+          "source_diff_sha256": "5b4ac0984ad93323ef18353ace8a4e3d0167a7e44a2da23452d21d7b8597b6c2",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/deathless_E15/feature_table.md": "a916f79b3f0a417f7f2dc880da95d738799a9e7c"
+          },
+          "stage": "cloud direction check"
+        },
+        {
+          "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "E15-E_full.png",
+      "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-05T02:09:30Z",
+      "image_sha256": "f612e23b138c00e4f4e3ce63123604ebf3082acddee93fde6241fb34fed00e0a",
+      "sources": [
+        {
+          "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    570,
+    684,
+    720
+  ],
+  "strip_size": [
+    684,
+    150
+  ],
+  "strip_sha256": [
+    "b72c7d625f139dc6b9ec982f86d61c2267079783a7cc34b6f5bea15ab65f2adb"
+  ],
+  "stamp_template_sha256": "b72c7d625f139dc6b9ec982f86d61c2267079783a7cc34b6f5bea15ab65f2adb",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAACWCAIAAACU3k2FAAACu0lEQVR4nO3dIQ7CMBiA0UFQBLFM7QocAM39b4MgaC4wR5cA33uy4hdVX9omPSzzOo1zOc8Dp8Hnnq+HbQTYdNxeBgD+nQgAgCgRAABRIgAAokQAAESdxo7zEhsAfoWTAACIEgEAECUCACBKBABAlAgAgCgRAABRIgAAokQAAESJAACIEgEAECUCACBq8N8Bt+t97EAAYCeHZV73mg0AfDHXAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAYGp6A+7XCBrszg/+AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "90a4d6b0ff6709d4a4d8ccb0767517bd08fe50bb35468f5c347c811ae96319bb"
+}

@@ -23,7 +23,7 @@ clips may render in the cloud; the combined pass that accepts a family runs on t
 could not finish the 20-ship scene in 2419), so the handoff is: cloud close clips per agent, then the Board queues the PC
 combined pass. Each layer
 keeps the faction rules in deaths_and_hits.md. A layer is skipped only where those rules forbid it (no smoke on Glasswright),
-and each faction keeps its own cues (Eclipse violet-white fire, Chorus acid fume). Everything stays inside the flash counter
+and each faction keeps its own cues (Eclipse brief core flash and peel (no flame), Chorus acid fume). Everything stays inside the flash counter
 and the flame cap. No random straight-line sparks (Ryan, Nov 29).
 
 ## 3. The steps

@@ -195,6 +195,8 @@ func _shield_flares(weapon: String, faction: String) -> void:
 		if _position(row).is_equal_approx(muzzle) and _tint(row).normalized().is_equal_approx(firing):
 			muzzle_ok = true
 	_check(muzzle_ok, tag + " keeps the firing colour at the muzzle")
+	fx.now += float(result.done)
+	fx._run_later()
 	for kind in ([0] if thorn else [13, 18]):
 		var ends := _rows("spr", 18, kind).filter(func(row): return _position(row).is_equal_approx(p))
 		_check(not ends.is_empty() and ends.all(func(row): return _tint(row).is_equal_approx(expected)),
@@ -215,6 +217,8 @@ func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 	_check((result.get("impacts", []) as Array).size() == 1, "real null lance volley reaches the target")
 	var wet := not FX.DEATH.rupture_palette(target).is_empty()
 	if faction == "chorus" and not absorbed:
+		fx.now += float(result.impacts[0])
+		fx._run_later()
 		var flares := _rows("spr", 18, 13).filter(func(row): return _position(row).distance_to(TARGET) < target.hull.L)
 		_check(flares.is_empty() == wet and fx.pools["smk"].n_pending == 0,
 			"null lance hits tissue without mist, and rupture replaces the older flare")

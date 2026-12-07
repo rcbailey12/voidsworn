@@ -1,0 +1,67 @@
+{
+  "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "GW-combo-r2.png",
+  "date": "2026-12-04T21:29:12Z",
+  "sources": [
+    {
+      "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "ad367ab9290127efbb0bc473d55c27c49eab94263e9a27fa87868161f30fd740"
+  ],
+  "stamp_template_sha256": "ad367ab9290127efbb0bc473d55c27c49eab94263e9a27fa87868161f30fd740",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAYAAAB6USimAAAB0ElEQVR4nO3WoQHAIADAMMYBqNn9fyZ4HlhFckFln/V+ewAAhMy/AwAAbgYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAo+YAwQgCAnUkaZsAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "9dfa8e69001c5b24f87c846aa08a0a7a86df3d3dfbd2c8c3090d924dab102490",
+  "concept": {
+    "label": "concept, not in game",
+    "issue": 2959,
+    "run": 2,
+    "generator": "Codex built-in image generation",
+    "reference": {
+      "pull_request": 2921,
+      "relay": "pc-out-2914r4",
+      "path": "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+    },
+    "studies": [
+      {
+        "study": "contact",
+        "prompt": "Precise-object edit of exact attached approved I15_11 cam 26 game capture, for a fictional glass starship concept. Output a single landscape image with just ONE ship, keeping the source camera, exact scale, exact placement, framing and pixel registration (1920x1178 aspect if possible). Lock all pixels outside the weapons. Preserve every existing mixed color mosaic pane, solid pearl crossbars, nacre raised ribbons, starfield, planet, existing purple lens at (900,530) exactly. Ship's bow points lower left. Replace the two long cut-crystal spikes at the bow with smooth pearl end closures at their roots, retaining the two hull tips. In the existing negative space BETWEEN the two bow tips near (755,755), add one small short grown nacre bridge belonging only to the weapon, in comparable pearl with silver edges. Its lower-left-facing front face contains one tiny flush closed spiral iris, interleaved pearl blades, no raised housing or ring; it visually serves both original forward weapon nodes. At the raised original tracking hard point by the existing purple lens on the foremost crossbar, make two short subtle fluted emitters continuously flowing out of the pearl shoulder on either side of the lens, no seam or ring, aimed generally down-left and slightly outward from each other at rest. Keep the purple lens itself intact in its original position and color. Absolutely no other new features, recoloring, framing, labels or callouts. These additions must be small, like details of the existing lattice, not cannons laid on top. Leave every fixed area identical.",
+        "sha256": "934212ef75ed4806eabc23e2dd2a21d41c434aabc2968694ee3eb9c6035f3492"
+      },
+      {
+        "study": "forward",
+        "prompt": "Precise edit of ONLY the tracking pair of small nacre ribs beside the purple lens at center of the attached fictional glass spaceship. This source is a registered edit target. The exact same full ship, camera, placement, starfield, and position of everything, including the entire bow iris bridge and purple lens and all lattice and panes. The purple lens and crossbar remain fixed. Do not reframe, zoom, or add any text. There are two matching short fluted pearl muzzles fused on opposite shoulders of that same front crossbar just below and outboard of the existing purple lens, not two entire large ribs. Show a distinct bend in the terminal section under continuous pearl skin, same roots, no collars, pods, rings, gaps or seams. Only the terminal ends change shape. Both muzzles at their forward sector limit: the little outlets point straight along the bow axis, diagonally down-left on screen, and parallel to each other. This is the pose at which the port and starboard sectors meet at 0 degrees. Clearly show the two fluted pearl tips extending down-left from either side of the base of the lens (nothing on top of the lens).",
+        "sha256": "6389eb26c79e0bc2e3466613eb524825e5dd4b0733ab6549bb9ec799fd6b2ad8"
+      },
+      {
+        "study": "aft",
+        "prompt": "Precise edit of ONLY the tracking pair of small nacre ribs beside the purple lens at center of the attached fictional glass spaceship. This source is a registered edit target. The exact same full ship, camera, placement, starfield, and position of everything, including the entire bow iris bridge and purple lens and all lattice and panes. The purple lens and crossbar remain fixed. Do not reframe, zoom, or add any text. There are two matching short fluted pearl muzzles fused on opposite shoulders of that same front crossbar just below and outboard of the existing purple lens, not two entire large ribs. Show a distinct bend in the terminal section under continuous pearl skin, same roots, no collars, pods, rings, gaps or seams. Only the terminal ends change shape. Both muzzles at their AFT sector limit: curve the tips away from each other around the two opposite shoulders, then turn their short fluted terminal outlets straight AFT, diagonally up-right on screen, both parallel to each other. The tip of each bends from its own pearl shoulder, clear of the original purple lens. This is the opposite end of the motion, materially different from the source. No beam, no track markings.",
+        "sha256": "3b69bf35c6ff0d097dd00a6037e01f66ac408e2707dad06facbd57865d690c10"
+      }
+    ]
+  }
+}

@@ -1,10 +1,14 @@
 extends SceneTree
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const LOOK := preload("res://fx/faction_look.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const VIEW := preload("res://render/ship_view.gd")
 const FACTIONS := ["voidsworn", "corsair", "hegemony", "deathless", "chorus", "ithar"]
 
@@ -80,7 +84,7 @@ func _check_wounds(faction: String) -> void:
 	m = _material(dent)
 	_check(dent.form == PLUME.Form.DENT and m.get_shader_parameter("core_power") == 0.0, "stage 2 has a sheath, no flame")
 	var glow: Color = s.fac.damage_glow
-	var accent: Color = BREACH.wound_col(s.fac.wound, "interior_accent", glow)
+	var accent: Color = RUPTURE.light_colour(s.fac.interior)
 	var core_tint := accent if faction in ["hegemony", "deathless", "chorus"] else glow
 	for st in [3, 4]:
 		s.stage = [0, st, 0]
@@ -91,7 +95,7 @@ func _check_wounds(faction: String) -> void:
 		var sheath: Vector3 = m.get_shader_parameter("colour_sheath")
 		var power: float = m.get_shader_parameter("core_power")
 		_check(core.is_equal_approx(Vector3(core_tint.r, core_tint.g, core_tint.b)), faction + " uses its existing wound colour")
-		_check(power == 0.0 if faction == "ithar" else power > 0.0, faction + " only has its permitted core")
+		_check(power == 0.0 if faction in ["ithar", "deathless"] else power > 0.0, faction + " only has its permitted core")
 		_check(faction != "ithar" or sheath.x > 0.20 and sheath.z >= sheath.x, "glass sheath is pale, not soot")
 		_check(faction != "deathless" or (core.z > core.x and sheath.z > sheath.x), "Eclipse core and sheath stay violet")
 		_check(faction != "hegemony" or (core.z > core.y and core.y > core.x and sheath.z > sheath.x),
@@ -181,12 +185,21 @@ func _check_hulk(faction: String) -> void:
 		return
 	var wreck: Dictionary = fx.dstate.wrecks[0]
 	var hulk: Node3D = wreck.nodes[0]
-	var vent := hulk.get_node("fx_hulk_vent") as MeshInstance3D
+	var vent := hulk.get_node_or_null("fx_hulk_vent") as MeshInstance3D
+	var smoke_share := PLUME.LOOK.smoke(faction)
+	if smoke_share == 0.0:
+		_check(vent == null and wreck.lights.is_empty() and fx.flash_log.is_empty(), faction + " hulk stays dry and cold")
+		await _end()
+		return
+	_check(vent != null, faction + " hulk emits its shared gas")
+	if vent == null:
+		await _end()
+		return
 	var m := vent.material_override as ShaderMaterial
 	_check(vent.mesh is QuadMesh and m.get_shader_parameter("colour_atlas") is Texture2D, "hulk owns one baked vent")
 	_check(m.get_shader_parameter("core_power") == 0.0 and wreck.lights.is_empty() and fx.flash_log.is_empty(), "hulk is cold and unlit")
 	var start: float = m.get_shader_parameter("density")
-	_check(is_equal_approx(start, PLUME.HULK_DENSITY), "hulk starts at full density")
+	_check(is_equal_approx(start, PLUME.HULK_DENSITY * smoke_share), "hulk starts at full density")
 	var stem: Vector3 = vent.position
 	fx.remove_ship("T")
 	s.root.queue_free()
@@ -195,7 +208,7 @@ func _check_hulk(faction: String) -> void:
 	fx.step(28.0)
 	await process_frame
 	var middle: float = m.get_shader_parameter("density")
-	_check(is_instance_valid(vent) and middle < start and middle > PLUME.HULK_WISP_DENSITY,
+	_check(is_instance_valid(vent) and middle < start and middle > PLUME.HULK_WISP_DENSITY * smoke_share,
 		"cold vent is still attached and thinning at 30 seconds")
 	fx.step(31.0)
 	var settled: float = m.get_shader_parameter("density")
@@ -203,7 +216,7 @@ func _check_hulk(faction: String) -> void:
 	await process_frame
 	_check(is_instance_valid(vent) and vent.is_visible_in_tree() and vent.get_parent() == hulk
 		and fx.now - float(wreck.t0) >= 120.0, "hulk still emits after 120 seconds")
-	_check(settled == PLUME.HULK_WISP_DENSITY and m.get_shader_parameter("density") == settled
+	_check(settled == PLUME.HULK_WISP_DENSITY * smoke_share and m.get_shader_parameter("density") == settled
 		and m.get_shader_parameter("life_s") == 0.0,
 		"the thin lasting wisp settles after a minute without an expiry or further density updates")
 	fx.clear_wreck("T")
@@ -225,15 +238,74 @@ func _check_crits(faction: String, calm: bool) -> void:
 		faction + " crit draws a clean flash only, with no thermal body or warm vent")
 	if flash != null:
 		var m := flash.material_override as ShaderMaterial
-		var glow: Color = s.fac.damage_glow
+		var glow: Color = LOOK.ichor(faction) if faction == "chorus" else s.fac.damage_glow
 		var tint: Vector3 = m.get_shader_parameter("impact_tint")
 		_check(m.get_shader_parameter("impact_tinted") == 1.0 and m.get_shader_parameter("impact_clean") == 1.0
 			and tint.is_equal_approx(Vector3(glow.r, glow.g, glow.b)), faction + " crit takes the target palette, not orange or cream")
+		if faction == "chorus":
+			_check(maxf(tint.x, tint.y) < 0.55 and minf(tint.x, tint.y) > tint.z, "Chorus crit uses muted olive instead of lime")
 		_check((not calm or m.get_shader_parameter("soft_flash") == 1.0) and m.get_shader_parameter("lifetime") <= 0.70,
 			"the crit respects the flash controls")
 	if faction == "chorus":
 		_check(fx.pools.stk.emitted == before, "Chorus crit adds no metal sparks")
 	_check(not calm or fx.flash_log.is_empty() and fx.flash_area_log.is_empty(), "Reduce Flashing books no crit flashes")
+	await _end()
+
+
+func _check_ordnance(weapon: String) -> void:
+	_setup()
+	var target = _ship("voidsworn")
+	var point := Vector3(0, 2.5, 0)
+	var at: float = fx.now + 0.05
+	WEAP._impact(fx, WEAP.look_of("torp", weapon, "ithar"), 3, target,
+		{"p": point, "n": Vector3.UP}, at, Color.WHITE, Vector3.DOWN, {"hull": 18.0}, 1.0, 0.0, weapon != "torp")
+	fx.step(0.14)
+	var cards := world.find_children("*", "MeshInstance3D", true, false)
+	var flashes := cards.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("fx_picture_kind", "") == "flash")
+	var bodies := cards.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("fx_picture_kind", "") == "core")
+	var gas := cards.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("fx_picture_kind", "") == "gas")
+	_check(flashes.size() == 1 and bodies.size() == 1 and gas.size() == 1
+		and fx.dstate.get("impact_layer_log", []).all(func(beat: Array) -> bool: return beat[0] != "impact"),
+		"%s draws one flash, one shared core and one smoke card (found %d/%d/%d)" % [weapon, flashes.size(), bodies.size(), gas.size()])
+	if bodies.size() == 1:
+		var mat: ShaderMaterial = bodies[0].material_override
+		var glow := LOOK.core(target.faction)
+		_check(mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b), weapon + " uses the target hit core")
+	if gas.size() == 1:
+		var mat: ShaderMaterial = gas[0].material_override
+		var scorch := LOOK.scorch(target.faction)
+		_check(gas[0].get_meta("gas_root").is_equal_approx(point)
+			and mat.get_shader_parameter("colour_sheath") == Vector3(scorch.r, scorch.g, scorch.b)
+			and mat.get_shader_parameter("core_power") == 0.0, weapon + " uses rooted, unlit shared gas")
+	await _end()
+
+
+# Issue 2908 run 7 (Artoo on PR 2979): an unattached split puff goes back to the shared_gas pool with its wider curl
+# and short tip. The next ordinary vent from that pool must get the loop's own curl and tip back. (The pool's give()
+# also clears every uniform to the shader default; an unset value here counts as that default.)
+func _check_pool_reuse() -> void:
+	_setup()
+	var p := Vector3(1.0, 0.0, 2.0)
+	var split = PLUME.puff(fx, "voidsworn", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
+	_check(split != null, "pool reuse: the split puff draws")
+	if split != null:
+		var sm := split.material_override as ShaderMaterial
+		sm.set_shader_parameter("loop_curl", PILOT.SPLIT_GAS_CURL)
+		sm.set_shader_parameter("loop_tip", PILOT.SPLIT_GAS_TIP)
+		sm.set_shader_parameter("loop_tip_end", PILOT.SPLIT_GAS_TIP_END)
+		fx.free_picture(weakref(split), int(split.get_meta("pic_gen")))
+		var vent = PLUME.puff(fx, "voidsworn", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
+		_check(vent == split, "pool reuse: the vent takes the split puff's pooled card")
+		if vent != null:
+			var vm := vent.material_override as ShaderMaterial
+			var tip = vm.get_shader_parameter("loop_tip")
+			var curl = vm.get_shader_parameter("loop_curl")
+			var tip_end = vm.get_shader_parameter("loop_tip_end")
+			_check(is_equal_approx(PLUME.LOOP_TIP if tip == null else float(tip), PLUME.LOOP_TIP)
+				and is_equal_approx(PLUME.LOOP_TIP_END if tip_end == null else float(tip_end), PLUME.LOOP_TIP_END)
+				and is_equal_approx(PLUME.LOOP_CURL if curl == null else float(curl), PLUME.LOOP_CURL),
+				"pool reuse: a vent after a split puff gets the loop's own tip %.2f and curl %.2f back (tip %s, curl %s)"
+				% [PLUME.LOOP_TIP, PLUME.LOOP_CURL, str(vm.get_shader_parameter("loop_tip")), str(vm.get_shader_parameter("loop_curl"))])
 	await _end()
 
 
@@ -248,11 +320,19 @@ func _run() -> void:
 	for faction in FACTIONS:
 		await _check_wounds(faction)
 	await _check_wing()
+	await _check_pool_reuse()
 	for faction in ["hegemony", "deathless", "chorus", "ithar"]:
 		await _check_hulk(faction)
 	for faction in ["deathless", "chorus", "ithar"]:
 		for calm in [false, true]:
 			await _check_crits(faction, calm)
+	var saved_layers := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "impact")
+	LAYERS.reset()
+	for weapon in ["startorp", "torp", "htorp"]:
+		await _check_ordnance(weapon)
+	OS.set_environment("VS_LAYER_SPLIT", saved_layers)
+	LAYERS.reset()
 	FX.clear_static()
 	print("DAMAGE_PLUME failures=%d" % failures)
 	quit(1 if failures else 0)

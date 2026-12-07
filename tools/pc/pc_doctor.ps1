@@ -72,7 +72,7 @@ $go = Join-Path $Root 'gpu_go.txt'
 $goLine = if (Test-Path -LiteralPath $go) { ([IO.File]::ReadAllLines($go) | Select-Object -First 1) } else { '(no gpu_go.txt: no new GPU work starts)' }
 Say "GPU go: $goLine"
 $gpuFacts = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json')) | ConvertFrom-Json).gpu
-Say "GPU admission: RAM, VRAM and C: free; ceiling $($gpuFacts.maxJobs) jobs"
+Say "GPU admission: declared RAM and VRAM, C: free; $(@($gpuFacts.warmSlots).Count) warm slots (no job-count ceiling)"
 $slotFiles = @(Get-ChildItem -LiteralPath $Root -File -Force -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -match '^gpu_slot_[1-9][0-9]*$' -or $_.Name -eq 'gpu_solo' } | Sort-Object Name)
 $held = 0

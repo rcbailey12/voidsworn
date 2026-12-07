@@ -15,7 +15,7 @@ rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
 rem   LB_SHIPS     a built Godot folder for LB_FRESH only. Slots always start with build\godot.
-rem   LB_PRE_RUN   a .bat called with the game checkout's folder after checkout (bench proofs: change one number)
+rem   LB_PRE_RUN   a .bat called with the job-owned checkout to prepare temporary inputs (bench proofs: change one number)
 rem   LB_RUN_NAME  the run folder name for AFTER (use with LB_PRE_RUN). A different cached pin adds a revision suffix.
 rem   LB_QUIET     1: do not open the sheets folder at the end
 rem   LB_SHEETS    optional parent folder for the revision-labelled sheets
@@ -285,14 +285,15 @@ exit /b 0
 
 :relay
 echo [%date% %time%] relay start gpu=none "%~2" >> "%ST%"
+rem Artoo on PR 2969: the relay log lives in this run's locked LB_HOME, not a shared %%TEMP%% file another look can overwrite.
 set "LB_STRICT_RELAY="
 if "%LB_FRESH%"=="1" set "LB_STRICT_RELAY=-RequireAllFiles"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" "%~1" "%~2" results %LB_STRICT_RELAY% > "%TEMP%\look_bench_relay.txt" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" "%~1" "%~2" results %LB_STRICT_RELAY% > "%LB_HOME%\relay_log.txt" 2>&1
 set "LB_RC=%ERRORLEVEL%"
-type "%TEMP%\look_bench_relay.txt" >> "%ST%"
+type "%LB_HOME%\relay_log.txt" >> "%ST%"
 if not "%LB_RC%"=="0" set "LB_RELAY_MISSING=1"
 rem The relay helper confirms the origin tip after sending. A skip is not a copy.
-findstr /b /r /c:"relayed: [0-9][0-9]* file(s).*; 0 over 10 MB listed as skipped" "%TEMP%\look_bench_relay.txt" > nul
+findstr /b /r /c:"relayed: [0-9][0-9]* file(s).*; 0 over 10 MB listed as skipped" "%LB_HOME%\relay_log.txt" > nul
 if errorlevel 1 set "LB_RELAY_MISSING=1"
 echo [%date% %time%] relay end gpu=none exit=%LB_RC% "%~2" >> "%ST%"
 exit /b 0
@@ -382,7 +383,8 @@ call :bench_ready "%~4"
 set "LB_BENCH_RC=%ERRORLEVEL%"
 call :restore_tool
 if errorlevel 1 exit /b 1
-if defined PRE if /i not "%~4"=="check" (
+rem A warm checkout resets recorded hook inputs through the slot ledger.
+if not defined LB_LEASE if defined PRE if /i not "%~4"=="check" (
   git -C "%R%" checkout -f --detach "%REF%" >> "%ST%" 2>&1
   if errorlevel 1 (call "%JW%" fail "restore pinned worktree after bench hook" & exit /b 1)
 )
@@ -424,8 +426,17 @@ if not "%PRE%"=="" (
   if defined LB_BORROW (call "%JW%" fail "pre-run hooks need a job-owned checkout" & exit /b 1)
   if defined LB_LEASE if exist "%LB_LEASE%\look_bench_import.txt" del /q "%LB_LEASE%\look_bench_import.txt"
   if exist "%TEMP%\look_bench_import.txt" del /q "%TEMP%\look_bench_import.txt"
+  if defined LB_LEASE (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotwrite "%LB_LEASE%" begin bench-hook "." >> "%ST%" 2>&1
+    if errorlevel 1 (call "%JW%" fail "record bench pre-run start %SHA%" & exit /b 1)
+  )
   call "%PRE%" "%R%" > "%RUNDIR%\pre_run.txt" 2>&1
-  if errorlevel 1 (call "%JW%" fail "bench pre-run %SHA%" & exit /b 1)
+  set "LB_HOOK_RC=!ERRORLEVEL!"
+  if defined LB_LEASE (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotwrite "%LB_LEASE%" end bench-hook >> "%ST%" 2>&1
+    if errorlevel 1 (call "%JW%" fail "record bench pre-run writes %SHA%" & exit /b 1)
+  )
+  if not "!LB_HOOK_RC!"=="0" (call "%JW%" fail "bench pre-run %SHA%" & exit /b 1)
 )
 rem Godot can log a parse error and stay open. Let the installed watchdog stop the tree and keep the error in the log.
 set "LB_SAVED_FATAL_PATTERN=!TMO_FATAL_PATTERN!"

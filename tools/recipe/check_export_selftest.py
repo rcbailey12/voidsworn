@@ -33,15 +33,24 @@
 #                   taken off
 #   interior_no_trim (a painted V2 export) one room material's detail normal taken off must FAIL (the shared trim maps missing)
 #   interior_no_role (a painted V2 export, R420) a room material's interior_role off   must FAIL (a kit zone colour, no role)
-#   interior_bright the same, a wall's base colour factor four times over             must FAIL (over the wall ceiling)
+#   interior_bright the same, a wall's base colour factor four times over             must FAIL (off the faction table: the
+#                   export no longer carries the faction's colour), and show the wall value WARNING (R555: the value
+#                   itself is a look number, judged by eye; look_warnings_selftest.py plants a table that agrees at 0.2)
+#   interior_lit    the same, a lit room's trim light at emissive strength 400       must PASS with a WARNING (R555: emission guide)
 #   interior_glow   the same, a non-core room given a constant lime light              must FAIL (only the core may)
 #   interior_guard  (Chorus) a bone material given a light; (Eclipse) a green room     must FAIL (the faction guard)
 #   interior_wrong_role a lit non-core room relabelled core (Artoo on PR 1763)         must FAIL (the role does not match its zone)
 #   interior_role_contract the contract's interior_roles taken off (PR 1755 reads it)  must FAIL (the game would not see the roles)
 #   maps_undersized (a painted export, Artoo on PR 1724) stage 7's report asks for     must FAIL (maps under the target)
 #                   twice the size its maps were written at
-#   maps_oversized  (a painted export, strike craft too)   the report asks for half    must FAIL (maps over the target)
-#                   the smallest side its maps were written at
+#   maps_oversized  (a painted export, strike craft too)   the report asks for half    must PASS, reported (R555: the band
+#                   the smallest side its maps were written at                         is a floor, never a ceiling)
+#   trim_mask       (a painted export, issue 3065) the ship json marks a trim+mask     on V16_37 or I15_11 (R554): must PASS
+#                   pilot and the report names one map as the sheet, one as the mask  with its pilot notes, the floor raised
+#                                                                                      past every map; any other hull must
+#                                                                                      FAIL (pilots it on ... only)
+#   trim_mask_none  the same, the report names no mask maps                          must FAIL (no mask maps; another hull:
+#                                                                                      the pilot refusal)
 #   maps_unreadable (a painted export, Artoo on PR 1724)   one map's header zeroed     must FAIL (size could not be read)
 #   lossy_renamed   (a painted export, issue 2391) the hull normal map's bytes made   must FAIL (stored JPEG, read from its bytes)
 #                   a JPEG under its .png name
@@ -217,6 +226,10 @@ def interior_no_role(g):  # R420: a room material that names no role (a kit.py z
 def interior_bright(g):  # R420: a wall over the shared value ceiling (the chalk-white corridor)
     m = _room(g, lambda m: _role(m) not in ('bone', 'glass', 'glass_strut', None))
     m['pbrMetallicRoughness']['baseColorFactor'] = [min(1.0, 4 * c) for c in m['pbrMetallicRoughness']['baseColorFactor'][:3]] + [1]
+def _lit_room(m): return _role(m) not in ('core', None) and bool(m.get('emissiveTexture')) and max(m.get('emissiveFactor', [0])) > 0
+def interior_lit(g):  # R555: a lit room's trim light far over the emission guide is a warning, never a fail
+    m = _room(g, _lit_room)
+    m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = dict(emissiveStrength=400.0)
 def interior_glow(g):  # R420: a non-core room with a constant full-surface light (the neon vat)
     m = _room(g, lambda m: _role(m) not in ('core', None))
     m.pop('emissiveTexture', None); m['emissiveFactor'] = [0.55, 0.85, 0.1]
@@ -243,6 +256,13 @@ def turret_merged(g):   # issue 560: the turrets folded back into the ship mesh 
 def turret_no_mesh(g):
     for n in g['nodes']:
         if re.fullmatch(r'turret_\d+_turn', str(n.get('name', ''))): n['name'] += 'x'
+def flank_no_skin(g):
+    next(n for n in g['nodes'] if 'skin' in n).pop('skin')
+def flank_no_mouth(g):
+    pivot = next(n for n in g['nodes'] if n.get('extras', {}).get('skin_bone'))
+    mouth = next(i for i in pivot['children'] if g['nodes'][i]['name'].startswith('hp_w'))
+    pivot['children'].remove(mouth)
+    g['nodes'][mouth]['name'] = 'x_missing_mouth'
 _g0, _blob0 = CE.read_glb(os.path.join(src, code + '.glb'))
 def has(pre): return any(str(n.get('name', '')).startswith(pre) for n in _g0['nodes'])
 SKIPPED = []
@@ -284,7 +304,9 @@ if not wing:
           ('interior_role_contract', interior_role_contract, 1, 'missing from the contract interior_roles')))
     # the Glasswrights' rooms are all glass, which the wall ceiling does not bind
     want(['interior_bright'], PAINTED and bool(_roles0 - {'bone', 'glass', 'glass_strut', None}),
-         (('interior_bright', interior_bright, 1, 'wall ceiling'),))
+         (('interior_bright', interior_bright, 1, 'off the faction table'),))
+    want(['interior_lit'], PAINTED and any(_lit_room(m) and m.get('name') in _room_mats(_g0)[1] for m in _g0.get('materials', [])),
+         (('interior_lit', interior_lit, 0, ''),))
     if PAINTED and FAC in ('chorus', 'eclipse'):
         CASES += (('interior_guard', interior_guard, 1, 'Chorus bone' if FAC == 'chorus' else 'is green'),)
 
@@ -303,8 +325,14 @@ for kind in ('rcs', 'board'):
         CASES += ((f'same_side_{kind}', lambda g, kind=kind: same_side(g, kind), 1, f'hp_{kind} on each side'),)
 if not wing and BREACH and any((m.get('extras') or {}).get('hull_surface') for m in _g0.get('materials', [])):
     CASES += (('no_trim_marker', no_trim_marker, 1, 'from a part (at least'),)
-if any(re.fullmatch(r'turret_\d+', str(n.get('name', ''))) for n in _g0['nodes']):     # issue 560: only an export that has turrets
-    CASES += (('turret_merged', turret_merged, 1, 'merged it into the ship mesh'), ('turret_no_mesh', turret_no_mesh, 1, 'no turning mesh'))
+_turrets = [n for n in _g0['nodes'] if re.fullmatch(r'turret_\d+', str(n.get('name', '')))]
+if _turrets:     # issue 560: only an export that has turrets
+    CASES += (('turret_merged', turret_merged, 1, 'merged it into the ship mesh'),)
+if any(not n.get('extras', {}).get('skin_bone') for n in _turrets):
+    CASES += (('turret_no_mesh', turret_no_mesh, 1, 'no turning mesh'),)
+if any(n.get('extras', {}).get('skin_bone') for n in _turrets):
+    CASES += (('flank_no_skin', flank_no_skin, 1, 'expected one flank skin'),
+              ('flank_no_mouth', flank_no_mouth, 1, 'one fitted mouth'))
 # issue 2404: a destruct v2 export (voidsworn_destruct.v2, the ship json's destruct_v2 switch on) must fail when one surface
 # loses its segment labels and when a joint face loses its partner; a v1-only export is the pass case above, unchanged
 def v2_no_label(g): g['meshes'][next(n for n in g['nodes'] if n.get('name') == code)['mesh']]['primitives'][0]['attributes'].pop('TEXCOORD_2', None)
@@ -355,6 +383,7 @@ for name in RECTANGULAR_EXHAUSTS:
               (f'exhaust_height_{name}', lambda g, name=name: double_exhaust_size(g, name, 1), 1, error),
               (f'exhaust_plane_{name}', lambda g, name=name: bell_plane(g, name), 1, error))
 POST = {}      # cases that break a file beside the glb (the glb itself is copied as written)
+SHIPJ = {}     # cases that run the check with another ship json (the trim+mask pilot mark)
 def maps_undersized(d):
     rp = os.path.join(d, code + '_export.json'); r = json.load(open(rp))
     r['maps_target'] = 2 * max(CE.image_size(os.path.join(d, f)) and max(CE.image_size(os.path.join(d, f))) or 0
@@ -365,14 +394,25 @@ def maps_oversized(d):
     r['maps_target'] = min(min(CE.image_size(os.path.join(d, f)) or (2, 2)) for f in os.listdir(d)
                            if re.fullmatch(re.escape(code) + r'_(base|orm|normal)\.\w+', f)) // 2
     json.dump(r, open(rp, 'w'), indent=1)
+def trim_mask_mark(d, with_mask):     # issue 3065: a pilot ship's report names its trim sheet and mask; the floor is raised past
+    rp = os.path.join(d, code + '_export.json'); r = json.load(open(rp))      # every map, so only the pilot mode lets it pass
+    maps = sorted(f for f in os.listdir(d) if re.fullmatch(re.escape(code) + r'(_parts)?_(base|orm|normal|emission)\.\w+', f))
+    r['maps_target'] = 4 * max(max(CE.image_size(os.path.join(d, f)) or (1, 1)) for f in maps)
+    r['trim_mask'] = dict(sheet=maps[:1], mask=maps[1:2] if with_mask else [])
+    json.dump(r, open(rp, 'w'), indent=1)
+    sj = os.path.join(d, '_ship.json'); sh = dict(ship); sh['trim_mask'] = True; json.dump(sh, open(sj, 'w'), indent=1)
+    SHIPJ[os.path.basename(d)] = sj
 def maps_unreadable(d):
     f = sorted(f for f in os.listdir(d) if re.fullmatch(re.escape(code) + r'_(base|orm|normal)\.\w+', f))[0]
     b = open(os.path.join(d, f), 'rb').read(); open(os.path.join(d, f), 'wb').write(b'\x00' * 32 + b[32:])
 # strike craft too (Board audit on PR 1724): their maps are checked against the 1024 band like every other ship
 if 'unbaked=1' not in sys.argv[3:] and os.path.exists(os.path.join(src, code + '_export.json')):
-    CASES += (('maps_undersized', None, 1, 'maps under the'), ('maps_oversized', None, 1, 'maps over the'),
-              ('maps_unreadable', None, 1, 'size could not be read'))
+    CASES += (('maps_undersized', None, 1, 'maps under the'), ('maps_oversized', None, 0, ''),
+              ('maps_unreadable', None, 1, 'size could not be read'),
+              ('trim_mask', None, 0 if code in CE.TRIM_MASK_PILOTS else 1, '' if code in CE.TRIM_MASK_PILOTS else 'pilots it on'),
+              ('trim_mask_none', None, 1, 'no trim_mask mask maps' if code in CE.TRIM_MASK_PILOTS else 'pilots it on'))
     POST['maps_undersized'] = maps_undersized; POST['maps_oversized'] = maps_oversized; POST['maps_unreadable'] = maps_unreadable
+    POST['trim_mask'] = lambda d: trim_mask_mark(d, True); POST['trim_mask_none'] = lambda d: trim_mask_mark(d, False)
 # issue 2391: the lossless gate reads the maps' real bytes and roles. A JPEG under a normal map's .png name, a JPEG normal
 # embedded in the glb, and (with src=JOB) a stage 5 source ORM map turned JPEG must each fail; O1_37 is the kept exception
 import lossless_maps as LOSSLESS
@@ -404,6 +444,10 @@ if 'unbaked=1' not in sys.argv[3:] and _normal_uri(_g0):
         CASES += (('lossy_source', None, 0 if _kept else 1, '' if _kept else 'stage 5 source map'),); POST['lossy_source'] = lossy_source
     else: print('skip lossy_source: no src= stage 5 job folder with an ORM source map was given')
 if SKIPPED: print('skip', ', '.join(SKIPPED) + ': the export carries none of their points (the pass case proves the check accepts that)')
+# R555 (Ryan Dec 6 2026): these cases pass, and must say why on a WARNING or note line
+WARN_EXPECT = dict(interior_bright='WARNING: interior palette', interior_lit='WARNING: interior palette',
+                   maps_oversized='floor (allowed, R555')
+if code in CE.TRIM_MASK_PILOTS: WARN_EXPECT['trim_mask'] = 'trim+mask pilot (issue 3065)'
 bad = 0; base = os.path.join(src, '_selftest')
 for name, fn, want, why_must in CASES:
     d = os.path.join(base, name); os.makedirs(d, exist_ok=True)
@@ -421,9 +465,11 @@ for name, fn, want, why_must in CASES:
             if ex.get('kind') and str(n.get('name', '')).startswith('hp_'): c[ex['kind']] = c.get(ex['kind'], 0) + 1
         m = json.load(open(mp)); m['hardpoints'] = c; m['breaches'] = c.get('breach', 0)
         json.dump(m, open(mp, 'w'), indent=1)
-    r = subprocess.run([sys.executable, os.path.join(HERE, 'check_export.py'), shipj, d] + ARGS.get(name, sys.argv[3:]), capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, 'check_export.py'), SHIPJ.get(name, shipj), d] + ARGS.get(name, sys.argv[3:]), capture_output=True, text=True)
     probs = [l[17:] for l in r.stdout.splitlines() if 'PROBLEM' in l]; why = [l for l in probs if why_must and why_must in l][:1]
     ok = (r.returncode == want) and (not want or bool(why)); bad += not ok
+    if ok and name in WARN_EXPECT and WARN_EXPECT[name] not in r.stdout:      # R555: a look number shows as a line, never silent
+        ok = False; bad += 1; why = [f'no "{WARN_EXPECT[name]}" line in its output']
     print(('ok  ' if ok else 'WRONG'), f'{name}: the check ' + ('passed' if r.returncode == 0 else 'failed') + (' as it must' if ok else
           ', and it must not' if r.returncode != want else f', but not for the broken {name} (no "{why_must}" among its problems)'), '|', (why or probs or [''])[0])
 print('PASS the export check fails when it should' if not bad else 'FAIL the export check let a broken export through (or refused a good one)')

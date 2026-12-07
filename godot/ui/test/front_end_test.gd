@@ -736,11 +736,12 @@ func map_input_checks(C, ui, snd: FakeSound) -> void:
 	for down in [true, false]:
 		var space := InputEventKey.new(); space.keycode = KEY_SPACE; space.pressed = down
 		root.push_input(space)
-	check(chart.flown == chosen, "Space on a focused route jumps to the picked stop")
+	# issue 3000 (Astra UX03): Space or Enter on a focused route row picks and jumps to that route, not the earlier pick
+	check(chart.flown == first and ui.picked == first, "Space on a focused route jumps to the focused route (%s, wanted %s)" % [chart.flown, first])
 	var real_acts: Array = ui._acts
 	ui._acts = real_acts.duplicate(true)
 	for offer in ui._acts:
-		if offer[0] == "enterNode" and offer[1] == chosen: offer[2] = 0
+		if offer[0] == "enterNode" and offer[1] == ui.picked: offer[2] = 0
 	var disabled_jump: Button = ui._jump_button()
 	check(disabled_jump.disabled and disabled_jump.mouse_default_cursor_shape == Control.CURSOR_ARROW
 		and ui._jump_lbl.get_theme_color("font_color") == GS.TEXT3, "disabled Jump uses muted ink and the arrow cursor")

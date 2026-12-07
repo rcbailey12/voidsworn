@@ -3,7 +3,7 @@ extends SceneTree
 # 'lw_<layer>_<piece>') has its packed colour, flow and thickness atlas under fx/atlases/weapons/<kind>/, and every
 # kind a layer script draws through fx/layers/book.gd comes from a recipe. Run headless after an import.
 
-const DELIVERED := ["muzzle", "impact", "shield"]   # the layers this wave delivers; body and trail join after PR 2357
+const DELIVERED := ["muzzle", "impact", "shield", "body", "trail"]
 const PILOT_CHECKS := preload("res://fx/test/pilot_layer_checks.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 
@@ -47,13 +47,13 @@ func _run() -> void:
 		if layer in DELIVERED:
 			var own := kinds.keys().filter(func(k): return k.begins_with("lw_%s_" % layer))
 			if own.is_empty():
-				print("  FAIL layer %s has no recipe kinds (tools/blender/vfx/weapon_layers/%s.py)" % [layer, layer])
+				print("  FAIL layer %s has no recipe kinds in %s" % [layer, recipes])
 				fails += 1
 			if drawn == 0:
 				print("  FAIL layer %s draws no baked lw_ kind" % layer)
 				fails += 1
 	fails += _shield_lit()
-	fails += PILOT_CHECKS.new().run(root, "--pilot-unbound" in OS.get_cmdline_user_args())
+	fails += await PILOT_CHECKS.new().run(root, "--pilot-unbound" in OS.get_cmdline_user_args())
 	print("WEAPON_LAYER_ATLAS %s: %d kinds, %d failures" % ["PASS" if fails == 0 else "FAIL", kinds.size(), fails])
 	quit(0 if fails == 0 else 1)
 
@@ -65,7 +65,7 @@ func _run() -> void:
 func _shield_lit() -> int:
 	var SHIELD = load("res://fx/layers/shield.gd")
 	var fails := 0
-	for spec in [SHIELD.TORP, SHIELD.SHELL, SHIELD.GAUSS]:
+	for spec in [SHIELD.TORP, SHIELD.SHELL, SHIELD.GAUSS, SHIELD.STAR]:
 		var kind: String = spec["kind"]
 		var img := Image.load_from_file(ProjectSettings.globalize_path("res://fx/atlases/weapons/%s/%s_color.png" % [kind, kind]))
 		if img == null or img.is_empty():

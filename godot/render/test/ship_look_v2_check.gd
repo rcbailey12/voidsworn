@@ -3,7 +3,10 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1777 (Ship Exteriors V2, RULEBOOK 3.14 law 6; the global cohesion standard's exterior gate, section 6.2 item 2):
 #   1. Off (the default today): the hull material, the key light, the ambient and the rim light are exactly as before.
 #   2. On: the space reflections and per-faction ao_light_affect are on (graduating #1679), key.shadow_normal_bias <= 0.5,
-#      the ambient is lower, the rim light's specular is tamed, and the hot accents gain glow.
+#      the ambient is lower but keeps a shadow floor (issue 3020; run 2 adds a cool specular floor for metal, eases SSAO
+#      and blends the shadow cascades; run 3 floors the baked AO map, also on a damaged hull, and keeps every smoothstep
+#      in the sky reflections with its edges in order; run 5 keeps a share of the sky floor in every direction), the rim
+#      light's specular is tamed, and the hot accents gain glow.
 #   3. On: all six faction micro-detail maps load (normal map plus grain), import with mipmaps (normal maps as normal
 #      maps), tile with no seam, and every faction's hull material carries its own pair on object-space triplanar UVs.
 #   4. On: a damaged hull keeps the layer (fx_hull.gd damage material), and the fitted grain size follows the hull scale.
@@ -59,6 +62,15 @@ func _hull(faction: String) -> StandardMaterial3D:
 	m.emission_energy_multiplier = 4.0
 	m.metallic = 0.5
 	return LOOK.hull(m, faction, true) as StandardMaterial3D
+
+
+# issue 3020 r3: a hull material with a baked AO map in red, through the hull pass
+func _ao_hull() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.ao_enabled = true
+	m.ao_texture = ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_RGB8))
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	return LOOK.hull(m, "hegemony", true) as StandardMaterial3D
 
 
 func _import_param(path: String, key: String) -> String:
@@ -117,6 +129,13 @@ func _run() -> void:
 	check(not m0.detail_enabled and not m0.has_meta("look_detail"), "off: no detail layer")
 	check(is_equal_approx(m0.emission_energy_multiplier, 4.0 * float(LOOK.READ["voidsworn"]["emit"])), "off: glow unchanged")
 	check(LOOK.fleet_lighting_enabled() == (OS.get_environment("VS_FLEET_LIGHTING") != "0"), "off: fleet lighting follows its own option (on by default, R433)")
+	check(LOOK.shade_spec_floor() == Vector3.ZERO and is_equal_approx((off[1] as Environment).ssao_intensity, 1.6)
+		and not (off[2] as DirectionalLight3D).directional_shadow_blend_splits,
+		"off: no specular shade floor, SSAO and shadow splits as before (issue 3020 r2)")
+	var ao_off := _ao_hull()
+	var p_off = RenderingServer.material_get_param(ao_off.get_rid(), "ao_texture_channel")   # null on the dummy renderer
+	check((p_off == null or Vector4(p_off.x, p_off.y, p_off.z, p_off.w if p_off is Vector4 else p_off.d) == Vector4(1, 0, 0, 0)) and not ao_off.has_meta("look_ao_floor"),
+		"off: the baked AO map reads as before (issue 3020 r3)")
 	(off[0] as Node).queue_free()
 
 	# 2. on: lights
@@ -127,8 +146,64 @@ func _run() -> void:
 	check(key.shadow_normal_bias <= 0.5, "on: key.shadow_normal_bias <= 0.5 (is %.2f)" % key.shadow_normal_bias)
 	var amb := (on[1] as Environment).ambient_light_energy
 	var fill := on[3] as DirectionalLight3D
-	check(amb > 0.0 and amb < 0.15 and fill.light_energy < 0.25,
-		"on: preserve a low shadow floor without an opposing key (ambient %.3f, fill %.3f)" % [amb, fill.light_energy])
+	# issue 3020: the shade floor (ambient plus the opposing fill) is a real floor, so broad shadow sides and turret wells
+	# never crush to #000000, but stays far under the old flat look (35 percent of the key) so R545's contrast holds
+	var floor_share := (amb + fill.light_energy) / key.light_energy
+	check(floor_share >= 0.04 and floor_share <= 0.10 and fill.light_energy < 0.1 * key.light_energy,
+		"on: shadow floor between 4 and 10 percent of the key, fill under a tenth of it (ambient %.3f, fill %.3f, key %.2f)"
+		% [amb, fill.light_energy, key.light_energy])
+	check(fill.basis.z.dot(key.basis.z) < -0.8, "on: the fill lights the key's shadow side")
+	check(key.shadow_blur > 1.0, "on: the key's shadow edge is softened on broad hulls (blur %.2f)" % key.shadow_blur)
+	# issue 3020 r2: shadowed metal gets a cool specular floor from the sky reflections (metal takes almost no diffuse
+	# ambient), SSAO eases off the baked AO in deep recesses, and cascade edges blend
+	var ssf := LOOK.shade_spec_floor()
+	check(ssf.x > 0.0 and ssf.z > ssf.x and ssf.z < 0.3, "on: a cool, low specular shade floor (%s)" % str(ssf))
+	var env_on := on[1] as Environment
+	check(env_on.ssao_intensity < 1.6 and env_on.ssao_detail < 0.5,
+		"on: SSAO eased in recesses (intensity %.2f, detail %.2f)" % [env_on.ssao_intensity, env_on.ssao_detail])
+	check(key.directional_shadow_blend_splits, "on: the key's cascades blend at their edges")
+	# issue 3020 r3: Godot scales ambient and sky reflections by the baked AO map at full strength, and O1_37's and the
+	# Corsair's maps bake 0 in their deepest pockets (pure black under any floor). The hull pass folds a floor into the AO
+	# channel mask (AO = floor + (1 - floor) x map, alpha 1 on the RGB maps), and a damaged hull keeps it.
+	var aof := float(LOOK.v2_of("ao_floor"))
+	check(aof >= 0.15 and aof <= 0.45, "on: the baked AO floor keeps recesses dark but off black (%.2f)" % aof)
+	var ao_on := _ao_hull()
+	var want := Vector4(1.0 - aof, 0, 0, aof)
+	check(LOOK.ao_floor_mask(BaseMaterial3D.TEXTURE_CHANNEL_RED, aof) == want
+		and is_equal_approx(float(ao_on.get_meta("look_ao_floor", 0.0)), aof), "on: the hull's AO mask folds in the floor")
+	# the dummy renderer (headless) keeps no material params; a real renderer must hold the mask on the material
+	var p_on = RenderingServer.material_get_param(ao_on.get_rid(), "ao_texture_channel")
+	check(p_on == null or Vector4(p_on.x, p_on.y, p_on.z, p_on.w if p_on is Vector4 else p_on.d) == want, "on: the material holds the floored AO mask (%s)" % str(p_on))
+	# issue 3020 r4: ShipView draws LOOK.fitted()'s copy, not the hull() result, and a duplicate() drops the RenderingServer
+	# mask while it keeps the meta (the PC drew run 3 unfloored). The mask must sit on the fitted copy itself: the copy
+	# carries its own instance id in "look_ao_floor_id" (the dummy renderer keeps no params) and, on a real renderer, the mask.
+	var ao_fit := LOOK.fitted(ao_on, 2.0) as BaseMaterial3D
+	var p_fit = RenderingServer.material_get_param(ao_fit.get_rid(), "ao_texture_channel")
+	check(ao_fit != ao_on and ao_fit.detail_enabled and ao_fit.get_meta("look_ao_floor_id", 0) == ao_fit.get_instance_id()
+		and (p_fit == null or Vector4(p_fit.x, p_fit.y, p_fit.z, p_fit.w if p_fit is Vector4 else p_fit.d) == want),
+		"on: ShipView's fitted hull copy holds the AO floor itself (id %s, own %d, mask %s)"
+		% [str(ao_fit.get_meta("look_ao_floor_id", 0)), ao_fit.get_instance_id(), str(p_fit)])
+	var ao_dup := ao_on.duplicate() as BaseMaterial3D
+	check(ao_dup.get_meta("look_ao_floor_id", 0) != ao_dup.get_instance_id(), "on: a bare duplicate() is caught as unfloored")
+	var ao_cp: BaseMaterial3D = LOOK.hull_copy(ao_on)
+	check(ao_cp.get_meta("look_ao_floor_id", 0) == ao_cp.get_instance_id(), "on: LOOK.hull_copy() keeps the AO floor")
+	var ao_dmg := HULL.damage_material(ao_on, Transform3D.IDENTITY, {}, 10.0)
+	check(ao_dmg.get_shader_parameter("hull_ao_channel") == want,
+		"on: a damaged hull keeps the AO floor (%s)" % str(ao_dmg.get_shader_parameter("hull_ao_channel")))
+	var sky_src: String = load("res://world/world_sky.gd").FLEET_REFLECTIONS
+	var rx := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var reversed := []
+	for mt in rx.search_all(sky_src):
+		if float(mt.get_string(1)) >= float(mt.get_string(2)):
+			reversed.append(mt.get_string(0))
+	check(reversed.is_empty(), "on: sky reflection smoothsteps have edges in order (SPIR-V undefined otherwise) %s" % str(reversed))
+	# issue 3020 r5: the shade floor keeps a minimum share in every direction (straight up the V2 sun sits at +0.13, where the
+	# sun-side gate was 0: shadowed upward metal reflected black), and only the cubemap pass draws it
+	var rm := RegEx.create_from_string("uniform float fleet_shade_min = ([0-9.]+);")
+	var mm := rm.search(sky_src)
+	var shade_min := float(mm.get_string(1)) if mm != null else 0.0
+	check(shade_min >= 0.35 and shade_min <= 0.5 and sky_src.contains("max(fr_away, fleet_shade_min)"),
+		"on: the sky shade floor keeps 0.35 to 0.5 of itself in every direction, zenith included (%.2f)" % shade_min)
 	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
 		"on: key and sky reflection lobe share the grazing sun")
 	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())
@@ -213,6 +288,11 @@ func _run() -> void:
 	var seam := LOOK.hull(authored, "ithar", true) as BaseMaterial3D
 	check(is_equal_approx(seam.emission_energy_multiplier, authored.emission_energy_multiplier)
 		and seam.emission == authored.emission, "R545: seam-glass atlas keeps its authored emission")
+	# issue 3018 run 2: an authored Chorus shell keeps its baked satin roughness (no coat) but keeps the backlight
+	var shell := StandardMaterial3D.new()
+	shell.set_meta("extras", {"authored_look": 1})
+	var satin := LOOK.hull(shell, "chorus", true) as BaseMaterial3D
+	check(not satin.clearcoat_enabled and satin.backlight_enabled, "chorus authored shell: no coat, backlight kept")
 	authored.resource_name = "chorus_light_membrane"
 	var membrane := LOOK.hull(authored, "chorus", true) as BaseMaterial3D
 	authored.resource_name = "chorus_light_bile"

@@ -27,7 +27,8 @@ rem   7. reports, shots and export\CODE this run wrote copied into out\recipe, o
 rem      (1516: a failed mirror fetch once collected an earlier build's files and looked like a build of the new pin);
 rem      older reports go to out\recipe_from_earlier_runs, older pictures and exports stay behind, all listed
 rem   8. after a PASS, keeps the warm import cache unless disk space is below the floor. Publish reads the checked install
-rem      saved in out\installed, and can take its own slot at the reviewed pin later.
+rem      saved in out\installed, and can take its own slot at the reviewed pin later. Verify the saved install before
+rem      releasing the lease so reset can discard only writes whose hashes still match the ledger.
 rem The earlier out folder becomes out_before_<time>. Backups older than the newest two are listed for the janitor.
 if "%~1"=="ship" goto ship
 setlocal EnableExtensions
@@ -61,8 +62,8 @@ if not defined SETS set "SETS=battle,close"
 if not defined FACS for /f "delims=_" %%F in ("%SHIP%") do set "FACS=%%F"
 if not defined PC_GPU_WAIT_SECONDS set PC_GPU_WAIT_SECONDS=3600
 if not defined PC_GPU_ISSUE set "PC_GPU_ISSUE=%JOB_DIR%"
-rem The Nov 19 cold Godot imports on this PC took up to about 1150 s (opus1077\out\log_import.txt).
-set "SHIP_IMPORT_CAP=2400"
+rem The shared watchdog uses the cold budget unless this slot has a completed import for these inputs.
+set "SHIP_IMPORT_CAP=600"
 set "SHIP_CHECK_CAP=600"
 set "SHIP_SHOTS_CAP=600"
 set "C="
@@ -70,6 +71,7 @@ set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "TMO_COPY="
 set "PAINT_STAGED="
+set "STAGE7_WRITES="
 set "O=%J%\out"
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss_fffffff')"`) do set "STAMP=%%T"
@@ -197,13 +199,14 @@ if defined FAILED goto collect
 rem 3. import, then the stages, each in a fresh cmd so the variables the stages set end with them
 cd /d "%C%" || set "FAILED=could not enter the slot repo"
 if defined FAILED goto collect
-if exist "%C%\godot\.godot\global_script_class_cache.cfg" set "SHIP_IMPORT_CAP=120"
-echo import start %TIME% ceiling=%SHIP_IMPORT_CAP%s >> "%RES%"
+echo import start %TIME% >> "%RES%"
 set "TMO_STEP_OUT=%C%\godot\.godot"
 set "TMO_STEP=ship import"
 set "JW_ST=%RES%"
+set "TMO_SLOT_ATTEMPT=%SHIP_SLOT%"
 call "%TMO%" %SHIP_IMPORT_CAP% "%GD%" --headless --path "%C%\godot" --import > "%O%\log_import.txt" 2>&1
 set EL=%ERRORLEVEL%
+set "TMO_SLOT_ATTEMPT="
 echo import exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=import"
 if defined FAILED goto collect
@@ -319,6 +322,12 @@ if exist "%O%\recipe\export\%CODE%\%CODE%.glb" (
   if errorlevel 8 set "FAILED=could not keep the checked install for publish"
 )
 if defined FAILED goto finish_failed
+rem The checked install and manifest are now outside the checkout. Verify their bytes before sealing the writes.
+if exist "%O%\recipe\export\%CODE%\%CODE%.glb" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" saved stage7 "%O%" -Evidence "godot/assets/ships/%CODE%=installed/%CODE%;godot/assets/ships/manifest.json=installed_manifest.json" >> "%RES%" 2>&1
+  if errorlevel 1 set "FAILED=could not verify the saved install for slot cleanup"
+)
+if defined FAILED goto finish_failed
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-cache "%SHIP_SLOT%" "%C%" >> "%RES%" 2>&1
 if errorlevel 1 echo import cache kept: see the check above >> "%RES%"
 call :slot_cleanup
@@ -376,9 +385,23 @@ if defined FAILED (
   echo %1 SKIPPED: stage %FAILED% failed >> "%RES%"
   exit /b 0
 )
+if /i "%1"=="7_export" (
+  rem Bound the transaction to the installer's output and rollback paths, before calling the pinned writer.
+  set "STAGE7_WRITES=godot/assets/ships/%CODE%;godot/assets/ships/manifest.json;godot/gen/manifest.json;godot/gen/ships/%CODE%.scn;godot/gen/damage/%CODE%_damage.scn;godot/gen/wreck/%CODE%_wreck.scn;godot/.stage7.lock;godot/.stage7-replaced-*"
+  call :begin_slot_install
+  if errorlevel 1 (set "FAILED=stage 7 write ledger start" & exit /b 0)
+)
 echo %1 start %TIME% >> "%RES%"
 call "%C%\tools\recipe\%1.bat" > "%O%\log_%1.txt" 2>&1
 set EL=%ERRORLEVEL%
 echo %1 exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set FAILED=%1
+if /i "%1"=="7_export" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" end stage7 >> "%RES%" 2>&1
+  if errorlevel 1 if not defined FAILED set "FAILED=stage 7 write ledger record"
+)
 exit /b 0
+
+:begin_slot_install
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" begin stage7 "%STAGE7_WRITES%" >> "%RES%" 2>&1
+exit /b %ERRORLEVEL%

@@ -1,0 +1,116 @@
+{
+  "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I8_37-camera26-r5.png",
+  "date": "2026-12-04T22:17:53Z",
+  "sources": [
+    {
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "I8_37-c26.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:08Z",
+      "image_sha256": "4fca4e5d016b0a112accd089562c83fc7dfb5733b1b9728a2533e381b7d55331",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "53817cf7f5b0924254f737de53cf4ca7875afc014cce4834322a191ae27d493c"
+  ],
+  "stamp_template_sha256": "53817cf7f5b0924254f737de53cf4ca7875afc014cce4834322a191ae27d493c",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgFLMz4d/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2A+seAQi5u2qrAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "07db32ccf75d1dc34fedf99154c07c436625ebe41e486e55b4e1abcf5a92b31d",
+  "concept_source": {
+    "method": "Codex image generation for pearl weapon shapes, laid out against the projected Godot mounts. Callout rings are review ink.",
+    "art_plate_sha256": "8491ceb1b3a5a888f3be497f2c2097c0e2d79c322af88cce548853b6d14e2a8b",
+    "art_prompt": "Existing GW-R1 and GW-R2 sheet references. Isolated unlit pearl fluted rib tip, compact rib bud, closed spiral Iris and a silver edge sample on transparent background.",
+    "hard_point_sources": [
+      "godot/gen/ships/I8_37.scn",
+      "godot/rules/data/tables.json"
+    ],
+    "camera": 26,
+    "capture_sha256": "4fca4e5d016b0a112accd089562c83fc7dfb5733b1b9728a2533e381b7d55331",
+    "approved_prism_scene_sha256": null,
+    "mounts": [
+      {
+        "id": "L1",
+        "design": "GW-W1b",
+        "node": "hp_w0_pulsar_F_0",
+        "source_frame_xy": [
+          2126.263671875,
+          479.508361816406
+        ]
+      },
+      {
+        "id": "L2",
+        "design": "GW-W1b",
+        "node": "hp_w1_pulsar_F_0",
+        "source_frame_xy": [
+          2311.61352539063,
+          662.651489257813
+        ]
+      },
+      {
+        "id": "O1",
+        "design": "GW-R1",
+        "node": "hp_w2_pulsar_T_0",
+        "source_frame_xy": [
+          827.108276367188,
+          478.454833984375
+        ]
+      },
+      {
+        "id": "O2",
+        "design": "UNCHANGED",
+        "node": "hp_w3_turret_T_0",
+        "source_frame_xy": [
+          1275.43041992188,
+          443.246734619141
+        ]
+      },
+      {
+        "id": "O3",
+        "design": "GW-R2",
+        "node": "hp_w4_flak_T_0",
+        "source_frame_xy": [
+          1723.19201660156,
+          481.909271240234
+        ]
+      }
+    ]
+  }
+}

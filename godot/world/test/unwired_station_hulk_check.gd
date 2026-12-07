@@ -10,6 +10,7 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const BOARD := preload("res://render/board.gd")
 const STUB := "res://render/test/fixtures/beacon/beacon_stub.tscn"
 const SOOT := Color(0.32, 0.29, 0.27)
@@ -21,6 +22,12 @@ class StubRules extends RefCounted:
 		return v
 	func world_info() -> Dictionary:
 		return w
+
+class NoMeshBoard extends BOARD:
+	# Stand in for neither an A4 scene nor a legacy mesh being installed,
+	# even on a PC checkout that has both in its built cache.
+	func _make_hulk(_code: String, _faction := "") -> Node3D:
+		return null
 
 var failures := 0
 var _keep: Array = []
@@ -70,6 +77,8 @@ func _run() -> void:
 	A4P._man = {"ships": ships}
 	_hulk_table()
 	_board_wiring()
+	_fallback_map(ships)
+	_no_mesh_fallback()
 	_finishes()
 	_keep.clear()
 	quit(0 if failures == 0 else 1)
@@ -146,11 +155,72 @@ func _board_wiring() -> void:
 	b3.free()
 
 
+func _fallback_map(ships: Dictionary) -> void:
+	# Same terrain route but without an installed prebuilt hulk. Resource takeover
+	# keeps the fixture in memory and exercises the real old-mesh fallback.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 157
+	var code := A4P.pick_hulk(rng.randi(), [], "corsair")
+	var legacy_mesh := BoxMesh.new()
+	legacy_mesh.take_over_path("res://gen/hulls/%s.res" % code)
+	var installed = ships[code]
+	ships.erase(code)
+	var board := _board({}, [], {}, 2)
+	rng.seed = 157
+	board._hulk(board.hex_world(0, 0), rng, "corsair")
+	var nodes: Array = board.props.get_children().filter(func(n): return n.has_meta("wreck_fallback_faction"))
+	_report(nodes.size() == 1, "the board uses a legacy fallback when the prebuilt wreck is absent")
+	if nodes.size() == 1:
+		var material := (nodes[0] as MeshInstance3D).get_active_material(0) as BaseMaterial3D
+		_report(material != null and material.albedo_color.is_equal_approx(FRAGMENTS.fallback_paint("corsair")),
+			"an unpainted map hulk uses the selected faction palette")
+	var painted := BoxMesh.new()
+	var source := StandardMaterial3D.new()
+	source.albedo_color = Color(0.21, 0.31, 0.41)
+	source.emission_enabled = true
+	painted.material = source
+	var preserved := BOARD._fallback_hulk(painted, "corsair")
+	var cold := preserved.get_active_material(0) as BaseMaterial3D
+	_report(cold.albedo_color == source.albedo_color and not cold.emission_enabled and source.emission_enabled,
+		"the fallback retains authored paint and goes cold without changing the source")
+	preserved.free()
+	board.free()
+	ships[code] = installed
+
+
+func _no_mesh_fallback() -> void:
+	var board := NoMeshBoard.new()
+	root.add_child(board)
+	board.props = Node3D.new()
+	board.add_child(board.props)
+	var rng := RandomNumberGenerator.new()
+	for own in ["chorus", ""]:
+		rng.seed = 157
+		var picked := A4P.pick_hulk(rng.randi())
+		var expected: String = A4P.hulk_faction(picked) if own.is_empty() else own
+		_report(not expected.is_empty(), "no-mesh test has a known wreck faction")
+		rng.seed = 157
+		board._hulk(Vector3.ZERO, rng, own)
+		var cluster := board.props.get_node_or_null("SolidDerelict") as Node3D
+		_report(cluster != null, "the board builds a wreck without a prebuilt scene or legacy mesh")
+		if cluster == null: continue
+		var parts := cluster.get_children()
+		_report(cluster.has_meta("solid_derelict") and cluster.get_meta("wreck_fallback_faction", "") == expected
+			and parts.size() == 9 and parts.all(func(part: MeshInstance3D) -> bool:
+				var mat := part.material_override as ShaderMaterial
+				return mat != null and mat.get_shader_parameter("use_faction_paint") == true \
+					and mat.get_shader_parameter("faction_paint") == FRAGMENTS.fallback_paint(expected)),
+			"no-mesh wreck paints every piece from the %s faction (%s)" % ["picked map" if own.is_empty() else "live ship", expected])
+		cluster.free()
+	board.free()
+
+
 func _finishes() -> void:
 	# a bright, a mid and a near-black source paint per faction
 	var sources := [Color(0.95, 0.93, 0.9), Color(0.5, 0.62, 0.7), Color(0.05, 0.05, 0.06)]
 	for fac in A4P.HULKS:
 		var worst := ""
+		var bright := ""
 		for c in sources:
 			var src := StandardMaterial3D.new()
 			src.albedo_color = c
@@ -158,8 +228,12 @@ func _finishes() -> void:
 			var d := A4P.derelict(src, fac)
 			var y := A4P.linear_luma(d.albedo_color)
 			var band: Vector2 = A4P.CHORUS_HULK_BAND if fac == "chorus" else A4P.HULK_BAND   # R423: Chorus only, lower
-			if y < band.x - 1e-3 or y > band.y + 1e-3:
+			# issue 3095 (R556): the band's floor keeps a wreck readable on the dark board, so it fails; its ceiling is a look
+			# number judged by eye, so going over it prints a WARNING line with the value instead
+			if y < band.x - 1e-3:
 				worst = "luma %.3f from %s" % [y, str(c)]
+			elif y > band.y + 1e-3:
+				bright = "luma %.3f from %s over the %.3f ceiling" % [y, str(c), band.y]
 			var g := d.albedo_color
 			if fac == "deathless" and g.g > g.r * 1.15 and g.g > g.b * 1.15:
 				worst = "green %s" % str(g)
@@ -167,4 +241,6 @@ func _finishes() -> void:
 				worst = "the old shared soot"
 			if d.emission_enabled:
 				worst = "lights still on"
-		_report(worst == "", "%s derelicts stay in the dull band with their identity (%s)" % [fac, worst if worst != "" else "ok"])
+		if bright != "":
+			print("WARNING: %s derelict %s (a look guide, judge by eye)" % [fac, bright])
+		_report(worst == "", "%s derelicts stay over the band floor with their identity (%s)" % [fac, worst if worst != "" else "ok"])

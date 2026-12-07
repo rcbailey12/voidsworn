@@ -1,0 +1,250 @@
+{
+  "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I8_37-GW-R2-O3-close-r7.png",
+  "date": "2026-12-04T22:40:04Z",
+  "sources": [
+    {
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "proved-O3-0.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:40:04Z",
+      "image_sha256": "5090916b68579cc111460c5911862b63a4d77e074da3d74bbe0e35f538b1eb73",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "proved-O3-48.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:40:04Z",
+      "image_sha256": "d23542385e66b55b9be9606d6ba73933c26c61606f9ebc1c44b8ea3e5bee90d9",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "proved-O3--48.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:40:04Z",
+      "image_sha256": "c860cfbdda914e31fba8b51b1d07005dbbf8878e112ee0a4dcf8785d1be51dbe",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "57d193866c04597776e91ea796e4a960e27b9eb724938431ea0e393f87791278"
+  ],
+  "stamp_template_sha256": "57d193866c04597776e91ea796e4a960e27b9eb724938431ea0e393f87791278",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgHLMz4V/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2A7UXAQtaSlTwAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "eb8a14732dad415dd22fa434a229ac5c80210492a939fc0326f193aeafcf4c1d",
+  "concept_source": {
+    "method": "Native 468 px Cycles CPU concepts on the Ark GLB at the run 6 hard points, with fixed close framing reconstructed against run 6. The Glasswright pearl and silver materials use coordinates along the in-memory swept ribbon meshes.",
+    "socket": "O3",
+    "hard_point_sources": [
+      "godot/assets/ships/I8_37/I8_37.glb",
+      "godot/gen/ships/I8_37.scn"
+    ],
+    "source_hull_sha256": "03f30748469286baff18a4b0a48067aee12be39f54cf2e29800bad2bbe7624ba",
+    "train_deg": 360,
+    "ray_test_muzzle_to_hull": "each shown pose clear",
+    "poses": [
+      {
+        "sha256": "eacf9293cd21f8d218481b7d06ec34da27b27e5c99665b756a7d98b9c5720f06",
+        "width": 468,
+        "height": 468,
+        "angle": 0,
+        "axis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "mount": [
+          0.2318146973848343,
+          0.0,
+          0.06662783026695251
+        ],
+        "muzzle": [
+          0.2668147087097168,
+          0.0,
+          0.08662782609462738
+        ],
+        "direction": [
+          0.9950371384620667,
+          0.0,
+          0.09950371831655502
+        ],
+        "aim_start": [
+          0.6851522922515869,
+          0.4405249357223511
+        ],
+        "aim_end": [
+          0.8011686205863953,
+          0.4562072157859802
+        ],
+        "hull_hit": false,
+        "camera": [
+          [
+            0.3968375623226166,
+            -0.5823421478271484,
+            0.7327409386634827
+          ],
+          [
+            0.7308068871498108,
+            2.9748733140877448e-05,
+            0.26790934801101685
+          ],
+          0.1943618357181549
+        ]
+      },
+      {
+        "sha256": "3ab7aa9627e9241a36f73b7aa969e90f803a0dd091ebd2ddb6ab61538379b643",
+        "width": 468,
+        "height": 468,
+        "angle": 48,
+        "axis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "mount": [
+          0.2318146973848343,
+          0.0,
+          0.06662783026695251
+        ],
+        "muzzle": [
+          0.2552342712879181,
+          0.026010068133473396,
+          0.08662782609462738
+        ],
+        "direction": [
+          0.6658098101615906,
+          0.7394567131996155,
+          0.09950371831655502
+        ],
+        "aim_start": [
+          0.6584234833717346,
+          0.3096926808357239
+        ],
+        "aim_end": [
+          0.7597206830978394,
+          0.2533283233642578
+        ],
+        "hull_hit": false,
+        "camera": [
+          [
+            0.3968375623226166,
+            -0.5823421478271484,
+            0.7327409386634827
+          ],
+          [
+            0.7308068871498108,
+            2.9748733140877448e-05,
+            0.26790934801101685
+          ],
+          0.1943618357181549
+        ]
+      },
+      {
+        "sha256": "05511b170e93c6a742ef25a908c26955bc448a6ef5de81bcfc8ecd73d1ef851e",
+        "width": 468,
+        "height": 468,
+        "angle": -48,
+        "axis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "mount": [
+          0.2318146973848343,
+          0.0,
+          0.06662783026695251
+        ],
+        "muzzle": [
+          0.2552342712879181,
+          -0.026010068133473396,
+          0.08662782609462738
+        ],
+        "direction": [
+          0.6658098101615906,
+          -0.7394567131996155,
+          0.09950371831655502
+        ],
+        "aim_start": [
+          0.5724665522575378,
+          0.5428623855113983
+        ],
+        "aim_end": [
+          0.62642902135849,
+          0.6148997843265533
+        ],
+        "hull_hit": false,
+        "camera": [
+          [
+            0.3968375623226166,
+            -0.5823421478271484,
+            0.7327409386634827
+          ],
+          [
+            0.7308068871498108,
+            2.9748733140877448e-05,
+            0.26790934801101685
+          ],
+          0.1943618357181549
+        ]
+      }
+    ]
+  }
+}

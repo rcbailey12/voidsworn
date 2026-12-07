@@ -6,8 +6,8 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
-const { assess } = require('./pr_checks');
-const { select, checksForShard, a16InputChanged } = require('./select_checks');
+const { assess, carriesOnPurpose } = require('./pr_checks');
+const { select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
 
 const PLAN_ROOT = path.resolve(__dirname, '../..');
 const FACTS = 'tools/pc/facts.json';
@@ -37,6 +37,37 @@ function routes(branch = '') {
   const eligible = accepts(checks, branch);
   return { checks: eligible, auto_pr: eligible && accepts(autoPr, branch) };
 }
+// Issue 3050: a branch push runs the branch's own copy of these workflows. ci_plan_tests checks the list against the files.
+const BRANCH_WORKFLOWS = ['.github/workflows/checks.yml', '.github/workflows/auto_pr.yml'];
+function workflowLag(changed, own) {
+  const mine = new Set(own || []);
+  return BRANCH_WORKFLOWS.filter(file => changed.includes(file) && !mine.has(file));
+}
+const takeMainFirst = files => 'Take main first: main changed ' + files.join(', ') + ' after this branch was cut, and a ' +
+  'push runs the branch\'s own copy, so these checks would use old rules. Merge main into this branch and push again.';
+
+// Issue 3050: #2975 merged 18 unreviewed 2851 commits through its runner base. Hold a PR that carries a job branch whose
+// own PR is still open, unless the PR body says "Carries #N on purpose" (or names the branch).
+const RUNNER_BASE = /^Runner Base: origin\/(\S+)$/;
+const issueOf = branch => /(?:^|\/)issue-(\d+)/.exec(branch)?.[1] || '';
+function carriedBases(log, branch) {
+  const found = new Map();
+  for (const line of log.split('\n')) {
+    const [sha, subject = ''] = line.split('\0');
+    const base = RUNNER_BASE.exec(subject.trim())?.[1];
+    if (!base || base === 'main' || base === branch || (issueOf(base) && issueOf(base) === issueOf(branch))) continue;
+    if (!found.has(base)) found.set(base, sha);
+  }
+  return [...found].map(([base, sha]) => ({ base, sha }));
+}
+function stackedHolds(carried, body, openPrs) {
+  return carried.filter(({ base }) => !carriesOnPurpose(body, base, issueOf(base))).flatMap(({ base, sha }) => {
+    const open = openPrs(base);
+    return open.length ? ['Held: this branch carries ' + base + ' (runner base commit ' + sha.slice(0, 10) + ') while its PR #' +
+      open[0].number + ' is still open. Merge that PR first and rebuild this branch from main, or add the line "Carries ' +
+      (issueOf(base) ? '#' + issueOf(base) : base) + ' on purpose" to this PR\'s body and rerun checks.'] : [];
+  });
+}
 
 const JOBS = {
   'standing-checks': 'run_standing',
@@ -53,7 +84,7 @@ const areaEnabled = env => !['0', 'false', 'full'].includes(env.GODOT_CHANGED_AR
 const prepareEnabled = env => env.CI_PREPARE === '1';
 const GAME_SHARD_COUNT = select([]).gameShards.length;
 
-function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = true, ahead = true,
+function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prHead = '', eligible = true, ahead = true,
   forceFull = false, area = true, prepare = false, tree = '' }) {
   const selection = select(forceFull ? [] : paths, area && !forceFull);
   const docs = classify(paths);
@@ -65,6 +96,8 @@ function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = 
   const outputs = {
     eligible, main_sha: pin, pr_head_sha: prHead,
     run_standing: eligible, run_parity: rules, run_rules_safety: rules, run_game: game, run_a16: a16,
+    // An unreadable branch diff (branchPaths null) is unknown, not 'nothing changed': a stale record must fail (Artoo, PR 2993).
+    require_fresh_a16: a16 && !main && (branchPaths === null || a16HashedInputChanged(branchPaths)),
     run_campaign_reads: game && !rules,
     game_mode: game ? selection.gameMode : 'none',
     game_shards: JSON.stringify(game ? selection.gameShards : []),
@@ -165,23 +198,34 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   }
   const merged = diff(pin, tree);
   const attempts = event === 'push' ? 12 : 1;
-  let verdict;
+  let verdict, open;
   for (let i = 0; i < attempts; i++) {
-    verdict = assess(pulls(repo, branch), repo, branch, sha, merged);
+    open = pulls(repo, branch);
+    verdict = assess(open, repo, branch, sha, merged);
     if (verdict.prHeadSha) break;
     if (i + 1 < attempts) await wait();
   }
   // An orphan still needs to reach the named late-PR gate. The retry rechecks the saved-results note.
   if (verdict.prHeadSha && verdict.error) throw new Error(verdict.error);
-  let paths;
-  try { paths = [...new Set([...diff(`${pin}...${sha}`), ...merged])].sort(); } catch { paths = null; }
+  // Only the branch's own changes make a stale record blocking. Keep the broader union for job selection.
+  let branchPaths;
+  try { branchPaths = diff(`${pin}...${sha}`); } catch { branchPaths = null; }
+  const lag = workflowLag(diff(pin, sha), branchPaths);
+  const problems = lag.length ? [takeMainFirst(lag)] : [];
+  if (verdict.prHeadSha) {
+    const carried = carriedBases(git('log', '--format=%H%x00%s', `${pin}..${sha}`), branch);
+    const body = open.find(pr => pr.head?.sha === sha && pr.head?.ref === branch)?.body;
+    problems.push(...stackedHolds(carried, body, base => pulls(repo, base)));
+  }
+  if (problems.length) throw new Error(problems.join(' '));
+  const paths = branchPaths && [...new Set([...branchPaths, ...merged])].sort();
   const forceFull = !paths || (event === 'workflow_dispatch' && !base) || Boolean(base && base !== 'main');
   const ahead = forceFull || Boolean(git('rev-list', '-1', `${pin}..${sha}`).trim());
   if (prepare) {
     if (!SHA.test(tree)) throw new Error('Merge did not produce a tree.');
     packMerge(path.join(env.RUNNER_TEMP, 'ci-merge.pack'), tree, sha, pin);
   }
-  return makePlan({ paths: paths ?? [], pin, prHead: verdict.prHeadSha, ahead, forceFull, area, prepare, tree });
+  return makePlan({ paths: paths ?? [], branchPaths, pin, prHead: verdict.prHeadSha, ahead, forceFull, area, prepare, tree });
 }
 
 function verify(results, env, pin) {
@@ -234,4 +278,4 @@ if (require.main === module) cli(process.argv.slice(2), process.env).catch(error
   process.exitCode = 1;
 });
 
-module.exports = { JOBS, checkPlan, makePlan, routes, verify };
+module.exports = { JOBS, BRANCH_WORKFLOWS, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };

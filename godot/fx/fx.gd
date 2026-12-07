@@ -304,6 +304,11 @@ var _dark_interiors := {}
 var _wreck_interiors := {}
 const WRECK_SOOT := 0.33   # issue 1077: a strained wreck's insides, a third as bright
 var defer_initial_cuts := false
+# Issue 3197: a headless bot battle builds its ships in one main-thread call (no load slicing). An uncached fitted shield
+# skin baked there froze the game for 1.5 s a hull, up to 37 s on a busy machine, so the export's bot run overran and
+# battles softlocked in their load. With this on, the skin bakes on a worker like the sliced load's; the ship shows the
+# egg until step() installs the skin.
+var async_shield_skins := false
 var cut_abort := DEATH.CutAbort.new()   # shared by this battle's cuts and shield skins
 # issue 1434 (LOAD13: the title backdrop built hull damage and death piece shaders in one 7.7 s frame): the title backdrop
 # never fights, so a passive fx cuts no hull for a death and builds no damage surfaces
@@ -582,6 +587,7 @@ func setup(opts := {}) -> void:
 	pools["shd"] = POOLS.Pool.new(768 if big else 384, _mat(SH.SHARD, 0), self, "fx_chips", POOLS.shard_shape(srng), func() -> Array: return POOLS.shard_shape(srng))
 	var finish_slots := FRAGMENTS.COMPAT_FINISH_SLOTS if compat else FRAGMENTS.FINISH_SLOTS
 	var fragment_mat := _mat(SH.hit_fragment_code(finish_slots), 0, "", "hit fragments")
+	FRAGMENTS.bind_interiors(fragment_mat)
 	pools["plate"] = FRAGMENTS.Pool.new(384 if big else 192, fragment_mat, finish_slots, self, FRAGMENTS.templates()[0], FRAGMENTS.atlas())
 	if big:
 		pools["dst"] = POOLS.Pool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape())
@@ -673,6 +679,8 @@ func late_shader_names() -> Array:
 func _process(delta: float) -> void:
 	if not manual:
 		step(delta)
+		# ShipView can still bob, bank or move after the FX clock runs this frame.
+		_remember_displayed_contacts.call_deferred()
 
 
 var step_count := 0   # fx steps taken (issue 1237: the shared power-down budget is per step, manual tests included)
@@ -687,6 +695,8 @@ static func _eased(a: float, b: float, t: float) -> float:
 func step(delta: float) -> void:
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
+	if async_shield_skins and not defer_initial_cuts and not _shield_jobs.is_empty():
+		_finish_shield_skins()   # issue 3197: a bot battle's worker-baked skins install as they finish
 	# hit pause: the effect clock slows to a crawl for a few frames, then eases back (input is never blocked)
 	var base := 1.0
 	if _death_slow_left > 0.0:
@@ -733,7 +743,18 @@ func step(delta: float) -> void:
 		else:
 			(pools[k] as POOLS.Pool).flush()
 	pend("lights_pools", t0)
+	if manual:
+		_remember_displayed_contacts()
 	pend("frame_cpu", frame_start)
+
+
+func _remember_displayed_contacts() -> void:
+	for ship: SHIP in ships.values():
+		if not WEAP._surface_hull_present(ship) or not ship.root.is_visible_in_tree():
+			continue
+		var pose := WEAP._contact_frame(ship)
+		if pose.is_finite() and not is_zero_approx(pose.basis.determinant()):
+			ship.last_displayed_contact_frame = pose
 
 
 # Issue 1279: Jolt runs its step jobs on the shared worker lanes and keeps each job in a fixed table (2048) until a
@@ -1778,18 +1799,26 @@ func dark_interior(source: Material) -> Material:
 # R416 5.3 (issue 1741, Wounds V2 on): instead, the faction's own interior shader settled into its wreck look (sooted iron
 # for the metal factions, pale bone and wet tissue for the Chorus, frosted glass for the Glasswrights, cold obsidian for
 # Eclipse), the same shader the live breach used, so the inside reads the same from the live hole into the wreck.
-func wreck_interior(source: Material, faction := "", L := 1.0) -> Material:
-	if source == null: return source
+func wreck_interior(source: Material, faction := "", L := 1.0, finish := []) -> Material:
 	if faction != "" and BREACH.v2_on():
 		# Fable review M2: the wreck look settles in over WRECK_SETTLE seconds from the death, not in one step, so the
 		# material is kept per death moment (a tenth of a second) as well as per surface, faction and length
 		var t0 := snappedf(now, 0.1)
-		var key := [source, faction, snappedf(L, 0.01), t0]
+		var key := [source, faction, snappedf(L, 0.01), t0, finish]
 		if not _wreck_interiors.has(key):
 			var m := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, BREACH.wound_of(faction), L, 1.0)
+			# Legacy room geometry has a fresh chart but no trim of its own.
+			if not finish.is_empty():
+				if finish[0] != null:
+					m.set_shader_parameter("base_normal", finish[0])
+					m.set_shader_parameter("has_normal", true)
+				if finish[1] != null:
+					m.set_shader_parameter("base_orm", finish[1])
+					m.set_shader_parameter("has_orm", true)
 			m.set_shader_parameter("fx_wreck_t0", t0)
 			_wreck_interiors[key] = m
 		return _wreck_interiors[key]
+	if source == null: return source
 	if not _wreck_interiors.has(source):
 		var dark: Material = (dark_interior(source) as Material).duplicate()
 		if dark is BaseMaterial3D:
@@ -1957,6 +1986,23 @@ func _build_death_pieces(deadline := -1) -> void:
 
 # issue 1434 (LOAD15: one 3 to 6 s draw inside prepare_hulls, 83 pipelines): the step under way, read by the load bench
 var prep_step := ""
+# Issue 3038: prepare_battle_hulls' own clock, wall microseconds and frames per step (shields, pilot cards, surfaces, cuts,
+# pieces), read by battle.gd for its [load] line and the load clock
+var prep_clock := {}
+var _prep_on := ""
+var _prep_at := 0
+
+
+func _prep_to(step: String) -> void:
+	var t := Time.get_ticks_usec()
+	if _prep_on != "":
+		prep_clock[_prep_on] = int(prep_clock.get(_prep_on, 0)) + (t - _prep_at)
+	_prep_on = step
+	_prep_at = t
+
+
+func _prep_frame() -> void:
+	prep_clock["frames:" + _prep_on] = int(prep_clock.get("frames:" + _prep_on, 0)) + 1
 
 
 # issue 1519: a left battle stays in the tree, switched off (PROCESS_MODE_DISABLED), while main.gd frees it in slices
@@ -1966,10 +2012,24 @@ func _parked() -> bool:
 
 
 func prepare_battle_hulls() -> bool:
+	prep_running = true
+	var ok: bool = await _prepare_battle_hulls()
+	prep_running = false
+	cut_hold = false
+	if _late_watch_after_prep and not ok:
+		_late_watch_after_prep = false
+	return ok
+
+
+func _prepare_battle_hulls() -> bool:
 	if _parked():
 		return false
+	prep_clock = {}
+	_prep_on = ""
+	_prep_to("adapters")
 	HULL.pause_late_watch()
 	_warm_hull_adapters()
+	_prep_to("shields")
 	var pending: Array[SHIP] = []
 	var deadline := Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	# issue 1434: the shields the load put off (fx_ship.setup with defer_shields), one ship at a time between frames
@@ -1982,9 +2042,22 @@ func prepare_battle_hulls() -> bool:
 			count_install("shield built")
 			pend("prep:shield", t_s)
 			if Time.get_ticks_usec() >= deadline:
+				_prep_frame()
 				await get_tree().process_frame
 				if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 				deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
+	# Issue 3009: the baked pilot maps a kill draws (flash, core, vapour), loaded here, not on the first kill
+	prep_step = "pilot cards"
+	_prep_to("pilot_cards")
+	var t_p := Time.get_ticks_usec()
+	dstate["pilot_cards"] = PILOT.prepare_cards(self)
+	pend("prep:pilot_cards", t_p)
+	if Time.get_ticks_usec() >= deadline:
+		_prep_frame()
+		await get_tree().process_frame
+		if _parked(): return false   # issues 1434 and 1519: a left battle stops here
+		deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
+	_prep_to("surfaces")
 	for value in ships.values():
 		var ship: SHIP = value
 		prep_step = "surfaces " + str(ship.id)
@@ -2007,6 +2080,7 @@ func prepare_battle_hulls() -> bool:
 					ship.damage_surface(self, mi, si, source)
 		pending.append(ship)
 		if Time.get_ticks_usec() >= deadline:
+			_prep_frame()
 			await get_tree().process_frame
 			if _parked():
 				return false
@@ -2018,14 +2092,29 @@ func prepare_battle_hulls() -> bool:
 	var shared_cuts := {}
 	var worker_deadline := Time.get_ticks_msec() + LOAD_WORKER_LIMIT_MS
 	prep_step = "cuts"
-	while not pending.is_empty() or not active.is_empty():
-		if Time.get_ticks_msec() >= worker_deadline:
+	_prep_to("cuts")
+	# Issue 3038: while battle.gd holds the installs (cut_hold, during the effect and wreck warm-ups) a finished cut only
+	# frees its worker slot for the next ship; its pieces wait in done_held and install, one cut a frame, once released
+	var done_held: Array[SHIP] = []
+	var held := false
+	while not pending.is_empty() or not active.is_empty() or not done_held.is_empty():
+		if held and not cut_hold:
+			worker_deadline = Time.get_ticks_msec() + LOAD_WORKER_LIMIT_MS   # the hold's own time is not the workers'
+			active.append_array(done_held)
+			done_held.clear()
+		held = cut_hold
+		if Time.get_ticks_msec() >= worker_deadline and not held:
 			return false
 		while active.size() < cut_limit and not pending.is_empty():
 			var ship: SHIP = pending.pop_front()
 			DEATH.precompute(self, ship, "blast", true, shared_cuts)
 			active.append(ship)
 		for i in range(active.size() - 1, -1, -1):
+			if held:
+				if _cut_worker_done(active[i]):
+					done_held.append(active[i])
+					active.remove_at(i)
+				continue
 			if DEATH.finish_precompute(self, active[i]):
 				active.remove_at(i)
 				count_install("cut finished")
@@ -2034,21 +2123,43 @@ func prepare_battle_hulls() -> bool:
 				if warmup_batch > 0:
 					break
 		_finish_shield_skins()
+		_prep_frame()
 		await get_tree().process_frame
 		if _parked():
 			return false
 	shared_cuts.clear()
 	prep_step = "shield skins and pieces"
+	_prep_to("pieces")
 	while not _piece_builds.is_empty() or not _shield_jobs.is_empty():
 		if Time.get_ticks_msec() >= worker_deadline:
 			return false
 		_finish_shield_skins()
+		_prep_frame()
 		await get_tree().process_frame
 		if _parked():
 			return false
 	defer_initial_cuts = false
 	prep_step = ""
+	_prep_to("")
+	if _late_watch_after_prep:
+		_late_watch_after_prep = false
+		HULL.start_late_watch()   # issue 3038: the effect warm-up ended first; the late shader watch starts now
 	return true
+
+
+# Issue 3038: battle.gd lets the cut workers run on through the effect warm-up (fx_warmup, wreck hulks) and holds only
+# the piece installs, so the cuts no longer stand in line before it. prep_running is true from the start of
+# prepare_battle_hulls to its end.
+var cut_hold := false
+var prep_running := false
+var _late_watch_after_prep := false
+
+
+func _cut_worker_done(s: SHIP) -> bool:
+	if not s.has_meta("cut_task"):
+		return true
+	var tid := int(s.get_meta("cut_task"))
+	return not _death_cut_tasks.has(tid) or WorkerThreadPool.is_task_completed(tid)
 
 
 # A cut belongs to this session until joined, even after it loses its ship or its result is discarded.
@@ -2109,7 +2220,6 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
-	PILOT.cache_fallback_finish(self, s)
 	var t_col := Time.get_ticks_usec()
 	DEATH.add_collider(self, s)
 	if s.hull_pivot != null and s.has_meta("collider"):
@@ -2341,6 +2451,10 @@ func shield_break(id: String, quad: int, hit_lp := Vector3.INF) -> void:
 
 
 # kill carries the rules weapon and source unit ids, plus the hull-local contact if it was drawn.
+func station_fall(station: Node3D, faction: String) -> void:
+	DEATH.station_fall(self, station, faction)
+
+
 func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	var s: SHIP = ships.get(id)
 	if s == null or s.dead or s.gone:
@@ -2650,7 +2764,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
-	for lname in FX_LAYERS.LAYERS:   # issue 2419 r4: the layers' own picture and plate materials, when on
+	var shared_core = load("res://fx/layers/core.gd")
+	var shared_debris = load("res://fx/layers/debris.gd")
+	mats.append_array(shared_core.warm_mats(self))
+	mats.append_array(shared_debris.warm_mats(self))
+	for lname in FX_LAYERS.LAYERS:
+		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
 		if LW != null and LW.has_method("warm_mats"): mats.append_array(LW.warm_mats(self))
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
@@ -2697,7 +2816,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]):
+		if death_cards.has(mats[i]) or mats[i].shader.code == shared_core.CORE_BODY:
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
@@ -2848,7 +2967,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		return
 	warmed = true
 	tmp.queue_free()
-	HULL.start_late_watch()
+	if prep_running:
+		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
+	else:
+		HULL.start_late_watch()
 
 
 func _settle_warm_debris(rb_ref: WeakRef, below: float) -> void:

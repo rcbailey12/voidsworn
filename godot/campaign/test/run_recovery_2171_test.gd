@@ -1,6 +1,7 @@
 extends SceneTree
 # Issue 2171: exercise Continue and the save on disk, including both copies after abandoning.
 const Campaign := preload("res://campaign/campaign.gd")
+const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 var failures := 0
 
 
@@ -19,6 +20,40 @@ func campaign(path: String):
 
 
 func _init() -> void:
+	_run.call_deferred()
+
+
+func _press_button(host: Node, action: String) -> bool:
+	for node in host.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button.is_visible_in_tree() and not button.disabled and button.get_meta("press_act", "") == action:
+			button.pressed.emit()
+			return true
+	return false
+
+
+func _check_number_keys(c, screen: String) -> bool:
+	var save_text := FileAccess.get_file_as_string(c.save_path)
+	var checkpoint: Dictionary = c.SAVED_RUN.duplicate(true)
+	for first in [KEY_0, KEY_KP_0]:
+		for digit in range(10):
+			var key := InputEventKey.new()
+			key.keycode = first + digit
+			key.physical_keycode = key.keycode
+			key.pressed = true
+			root.push_input(key)
+			var release := key.duplicate() as InputEventKey
+			release.pressed = false
+			root.push_input(release)
+			await process_frame
+			if c.SAVED_RUN != checkpoint or FileAccess.get_file_as_string(c.save_path) != save_text:
+				check(false, "%s changed the save on %s" % [OS.get_keycode_string(key.keycode), screen])
+				return false
+	check(true, "all number row and keypad digits leave the save intact on %s" % screen)
+	return true
+
+
+func _run() -> void:
 	var path := "user://recovery_2171_%d.json" % OS.get_process_id()
 	var c = campaign(path)
 	c.ACT_newRunScreen()
@@ -42,7 +77,26 @@ func _init() -> void:
 	c.RUN["stats"]["battles"] = 2
 	c.saveRun()
 	c.titleScreen()
-	c.act("newRunScreen")
+	c.act("abandonRun")
+	check(c.SAVED_RUN != null and Campaign.has_saved_run(path), "Abandon without the confirmation does nothing")
+	if c.SAVED_RUN == null:
+		quit(1)
+		return
+	var ui := CampaignUI.new()
+	ui.use_3d_map = false
+	root.add_child(ui)
+	ui.bind(c)
+	for i in 3: await process_frame
+	if not await _check_number_keys(c, "the campaign title"):
+		quit(1)
+		return
+	var opened := _press_button(ui, "newRunScreen")
+	check(opened and c.modal_d is Dictionary and c.modal_d.get("kind") == "abandon",
+		"New run opens the Abandon confirmation without replacing the save")
+	for i in 3: await process_frame
+	if not await _check_number_keys(c, "the Abandon confirmation"):
+		quit(1)
+		return
 	var before: Dictionary = c.META.duplicate(true)
 	var save: String = c.save_path
 	c.save_path = save.path_join("no_such_folder/save.json")
@@ -50,9 +104,12 @@ func _init() -> void:
 	check(c.SAVED_RUN != null and c.META == before and c.modal_d is Dictionary and c.modal_d.get("kind") == "abandon",
 		"a failed abandon write keeps the checkpoint, the confirmation and the unchanged profile")
 	c.save_path = save
-	c.act("abandonRun")
+	for i in 3: await process_frame
+	check(_press_button(ui.modal_box, "abandonRun"), "the explicit Abandon button is available")
 	check(c.SAVED_RUN == null and c.page.get("kind") == "end" and c.META["renown"] == before["renown"] + 4,
 		"a successful abandon clears the run and pays its earned renown once")
+	check(not Campaign.has_saved_run(path), "confirming Abandon clears the primary save")
+	ui.queue_free()
 	var backup = campaign(path + ".bak")
 	backup.persist_load()
 	check(backup.SAVED_RUN == null and backup.META["renown"] == c.META["renown"],

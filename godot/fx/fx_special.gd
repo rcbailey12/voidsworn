@@ -255,23 +255,39 @@ static func pulse(fx, ship, command: bool) -> void:
 	fx.light(p, t, 0.64, 3.0, c, 1, size * 2.2)
 
 
-static func bay(fx, ship, mouth: Vector3, normal: Vector3, toward: Vector3, t: float) -> void:
+static func bay(fx, ship, mouth: Vector3, normal: Vector3, toward: Vector3, t: float, seat := {}) -> void:
 	var c := LOOK.engine(ship.faction)
 	var k: float = ship.scale_k()
 	var axis := _axis(toward, normal)
-	var side := _axis(axis.cross(Vector3.UP), Vector3.FORWARD)
+	var weapons := load("res://fx/fx_weapons.gd")
+	var frame: Transform3D = seat.get("surface_frame", Transform3D.IDENTITY)
+	var local_axis := frame.basis.inverse() * axis
 	fx.ring(mouth, normal, t, 0.65, c, 1.55, k * 1.0, k * 4.8, _shape(ship), 1.2, 1.0, 26.0)
-	fx.rib(mouth, axis, k * 6.2, t + 0.11, 0.52, c, 0.8, k * 2.0, k * 0.24, 1)
-	for rail in [-1.0, 1.0]:
-		var lip: Vector3 = mouth + normal * k * 0.14 + side * rail * 0.65 * k
-		fx.stk(lip, t + 0.18, 0.39, c, 1.3, k * 4.9, k * 0.42, 0, axis * 5.0, 0.0, 0.0, 3.0, 18.0)
-		var vel: Vector3 = axis * 3.1 + side * rail
-		if ship.faction == "ithar":
-			fx.spr(lip, t + 0.2, 0.65, ship.fac.damage_glow, 0.43, k * 0.45, k * 0.25, 16, vel, 1.8)
-		else:
-			fx.spr(lip, t + 0.2, 0.65, c, 0.43, k * 0.6, k * 3.2, 20 if ship.faction == "chorus" else 27, vel, 1.8)
+	var draw_rib := func l_bay_rib() -> void:
+		weapons._refresh_surface_contact(ship, seat)
+		var pose: Transform3D = seat.get("surface_frame", frame)
+		fx.rib(seat.get("p", mouth), (pose.basis * local_axis).normalized(), k * 6.2, t + 0.11, 0.52, c, 0.8, k * 2.0, k * 0.24, 1)
+	var draw_vent := func l_bay_vent() -> void:
+		weapons._refresh_surface_contact(ship, seat)
+		var pose: Transform3D = seat.get("surface_frame", frame)
+		var out := (pose.basis * local_axis).normalized()
+		var side := _axis(out.cross(Vector3.UP), Vector3.FORWARD)
+		var lip_n: Vector3 = seat.get("n", normal)
+		for rail in [-1.0, 1.0]:
+			var lip: Vector3 = seat.get("p", mouth) + lip_n * k * 0.14 + side * rail * 0.65 * k
+			fx.stk(lip, t + 0.18, 0.39, c, 1.3, k * 4.9, k * 0.42, 0, out * 5.0, 0.0, 0.0, 3.0, 18.0)
+			var vel: Vector3 = out * 3.1 + side * rail
+			if ship.faction == "ithar":
+				fx.spr(lip, t + 0.18, 0.65, ship.fac.damage_glow, 0.43, k * 0.45, k * 0.25, 16, vel, 1.8)
+			else:
+				fx.spr(lip, t + 0.18, 0.65, c, 0.43, k * 0.6, k * 3.2, 20 if ship.faction == "chorus" else 27, vel, 1.8)
+	if seat.has("surface_frame"):
+		fx.later(t + 0.11, draw_rib)
+		fx.later(t + 0.18, draw_vent)
+	else:
+		draw_rib.call()
+		draw_vent.call()
 	fx.light(mouth, t, 0.75, 2.8, c, 1, 9.0 * k)
-
 
 static func bay_ignite(fx, faction: String, p: Vector3, axis: Vector3, t: float, k: float) -> void:
 	var c := LOOK.engine(faction)
