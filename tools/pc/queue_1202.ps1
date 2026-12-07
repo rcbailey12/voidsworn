@@ -54,6 +54,19 @@ function Read-QueueFile($Path) {
 function Get-DispatcherRuns($Processes) {
   $Processes | Where-Object { $_.CommandLine -match '\\build_[b-m]\\tools\\pc\\codex_issue\.(ps1|bat)' }
 }
+function Get-GpuGuard($Root) {
+  foreach ($dir in @('queue', 'queue/running')) {
+    foreach ($job in (Get-ChildItem -LiteralPath (Join-Path $Root $dir) -Filter '*.bat' -File -ErrorAction SilentlyContinue)) {
+      if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      $marks = @((Read-QueueFile $job.FullName) -split '\r?\n' | Where-Object { $_ -match '^\s*rem\s+PC_GPU_QUEUE\b' })
+      if ($marks.Count -eq 1 -and $marks[0] -match '^\s*rem\s+PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?){0,2}\s*$') { return $true }
+    }
+  }
+  return $false
+}
+function Test-GpuGuardHold($Lane, $Facts, $GpuBusy) {
+  return $GpuBusy -and $Facts.lanes.shareGpu.Contains($Lane)
+}
 function Test-DispatchLane($Lane, $Processes, [switch]$ReadOnly) {
   $name, $build, $board = $Lane
   if ($Processes | Where-Object { $_.CommandLine -match "\\$build\\tools\\pc\\codex_issue\.(ps1|bat)|lane_tools_refresh.*\b$build\b" }) { return $false }
@@ -167,10 +180,12 @@ try {
     $busy = @($running | ForEach-Object {
       if ($_.CommandLine -match 'codex_issue\.(?:ps1|bat)"?\s+(?:run\s+)?"?(\d+)') { $Matches[1] }
     })
-    $job = $pending | Where-Object { $_.Issue -notin $busy } | Select-Object -First 1
+    $gpuBusy = Get-GpuGuard $PcRoot
+    $job = $pending | Where-Object { $_.Issue -notin $busy -and (-not $gpuBusy -or -not $_.AB) } | Select-Object -First 1
     if (-not $job) { continue }
     foreach ($lane in $lanes) {
       if ($job.AB -and $lane[0] -notin @('A','B')) { continue }
+      if (Test-GpuGuardHold $lane[0] $facts $gpuBusy) { continue }
       if ($recent[$lane[0]] -and (([DateTime]::UtcNow - $recent[$lane[0]]).TotalMinutes -lt 2)) { continue }
       if (Test-DispatchLane $lane $processes) {
         Start-CodexQueueJob $job $lane

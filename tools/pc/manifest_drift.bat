@@ -6,7 +6,7 @@ rem Called at the end of publish_ship.bat, after a stage 7 install into build\go
 rem janitor. Ryan never needs to run it; the PC seat may run it by hand for a dry look.
 rem   1. downloads godot/assets/ships/manifest.json from GitHub at main's current commit (into the run's in\ folder)
 rem   2. ..\recipe\manifest_drift.py beside this file (Blender python): drift.txt and manifest_patch_CODE.json per row
-rem   3. relays the run folder to voidsworn-relay branch pc-out-manifest-<yyyymmdd> (relay_push.ps1), only when something
+rem   3. relays the run folder to voidsworn-relay-2 branch pc-out-manifest-<yyyymmdd> (relay_push.ps1), only when something
 rem      drifts and the drift differs from the last one relayed (manifest_drift\last_relayed_key.txt)
 rem The Board applies the relayed patches with publish_ship.py apply-patch in one PR (docs/playbooks/pc.md).
 rem A report, never a gate: callers ignore its exit code. Writes only voidsworn_test\manifest_drift\ (and takes build\godot's
@@ -66,7 +66,7 @@ for %%F in ("%D%") do set "LEAF=%%~nxF"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0relay_push.ps1" manifest-%DAY% "%D%" >> "%D%\log_drift.txt" 2>&1
 if errorlevel 1 goto relay_failed
 copy /y "%D%\drift_key.txt" "%LAST%" > nul
-set "NOTE=; relayed to voidsworn-relay pc-out-manifest-%DAY%/%LEAF%"
+set "NOTE=; relayed to voidsworn-relay-2 pc-out-manifest-%DAY%/%LEAF%"
 :said
 echo manifest drift: %SUMMARY%%NOTE%
 exit /b 0

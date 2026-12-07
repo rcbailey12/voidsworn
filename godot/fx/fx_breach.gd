@@ -1962,7 +1962,8 @@ static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 			break
 		for k in 4:
 			out[["mouths", "axes", "tangents", "shapes"][k]].append(spec[k])
-		out["tears"].append(Vector4.ZERO)
+		# Run 7: a bowl's broken shell (outline plates, cracks and their stops) rides in the spare tear slot.
+		out["tears"].append(spec[4] if spec.size() > 4 else Vector4.ZERO)
 		out["count"] = int(out["count"]) + 1
 	# Issue 3019 run 2: the first `bowls` mouths are heavy-wound bowls. Inside them the hull cuts every face of its skin and
 	# its built interior down to the cut depth, so no rib, deck or frame stands across the bowl.

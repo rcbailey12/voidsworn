@@ -3557,7 +3557,8 @@ void fragment() {
 			float by = dot(d, cross(fx_axes[i].xyz, fx_tangents[i].xyz));
 			float ba = abs(bx) + abs(by) > 0.00001 ? atan(by, bx) : 0.0;
 			vec4 bs = fx_shapes[i];
-			if (length(vec2(bx, by)) < 1.2 * R * (1.0 + 0.16 * sin(3.0 * ba + bs.y) + 0.09 * sin(5.0 * ba + bs.z) + 0.05 * sin(9.0 * ba + bs.w))) { discard; }
+			// Run 7: out past the broken plate outline too (it chips up to 0.2 R beyond the round mouth).
+			if (length(vec2(bx, by)) < R * (0.2 + 1.2 * (1.0 + 0.16 * sin(3.0 * ba + bs.y) + 0.09 * sin(5.0 * ba + bs.z) + 0.05 * sin(9.0 * ba + bs.w)))) { discard; }
 		}
 		float o = (1.0 - smoothstep(R * 1.4, R * 5.5, dist)) * (1.0 - smoothstep(R * 0.2, R * 0.6, h));
 		if (o > open_f) { live_depth = clamp(-h / R, 0.0, 1.0); }

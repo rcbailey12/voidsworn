@@ -29,6 +29,13 @@ const HEAT_HOLD := 0.20         # full heat cap 0.25
 # The 140 px reference is the existing heavy torpedo staging read.
 const HEAVY_HIT_PX := 140.0
 const DEATH_SCALE := {"wing": 0.22, "small": 0.78, "destroyer": 1.05, "cruiser": 1.95, "capital": 2.8}
+# Issue 3064 run 2 (Neon look r1, cohesion fix (a)): a death core card is at most this share of the dying hull's length
+# (times the beat for a follow-on pop). A cruiser's 273 px core was 1.8 hull lengths across and buried the split at
+# camera 26 as one white disc; the pixel floor still keeps it readable at battle distance.
+const DEATH_BODY_MAX_L := 0.5
+# Run 3 (Neon look r2): the screen floor (min_pixels, 273 px for a cruiser) overrode the hull cap at camera 170, a card
+# 1.55 hull lengths across. The shader now clamps the floored size to the hull cap (max_extent), so the floor still
+# ranks the tiers (deaths above a heavy hit) but never draws a core wider than half its hull.
 
 const CORE_BODY := """
 shader_type spatial;
@@ -39,6 +46,7 @@ uniform float lifetime = 0.66;
 uniform float heat_hold = 0.20;
 uniform float extent = 1.0;
 uniform float min_pixels = 0.0;
+uniform float max_extent = 0.0;   // issue 3064 run 3: a death core's hull cap, which the pixel floor cannot pass (0: none)
 uniform float intensity = 3.8;
 uniform float punch = 1.0;   // follow-up r3: extra peak and size while at full heat (heavy hits)
 uniform float calm_intensity = 1.0;
@@ -61,6 +69,7 @@ void vertex() {
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * max(elapsed, 0.0);
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
+	if (max_extent > 0.0) { size = min(size, max_extent); }
 	vec3 pd = (VIEW_MATRIX * vec4(push_dir, 0.0)).xyz;
 	push2 = length(pd.xy) > 0.05 ? normalize(pd.xy) * min(length(pd.xy) / max(length(pd), 1e-3), 1.0) : vec2(0.0);
 	float sp = seed * 6.2831853;
@@ -76,6 +85,22 @@ vec3 ramp(float h, float calm) {
 	c = mix(c, hot_col, smoothstep(0.46, 0.78, h));
 	c = mix(c, vec3(1.0, 0.98, 0.95), smoothstep(0.80, 1.05, h) * (1.0 - 0.5 * calm));
 	return c;
+}
+// Issue 3064 run 3 (Neon look r2): the nearest cell's own hash in z, so a pane's brightness follows the Voronoi pane
+// it sits in (Cartesian, no polar seam).
+vec3 cell3(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	float d1 = 8.0; float d2 = 8.0; float id = 0.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec2 o = vec2(h21(i + g + seed * 7.0), h21(i + g + 3.1 + seed * 7.0));
+			float d = length(g + o - f);
+			if (d < d1) { d2 = d1; d1 = d; id = h21(i + g + 11.7 + seed * 3.0); } else if (d < d2) { d2 = d; }
+		}
+	}
+	return vec3(d1, d2, id);
 }
 vec2 cell2(vec2 p) {
 	// distance to the nearest and second nearest cell point: the facets of broken glass
@@ -141,14 +166,20 @@ void fragment() {
 		float rise = mix(0.05, 0.14, calm);
 		float grow = 1.0 - exp(-t / rise);
 		float fade = 1.0 - smoothstep(0.30, 1.0, age);
-		vec2 f = cell2(vec2(ang * 1.6, r * 3.2 - t * 1.2) + seed * 5.0);
+		// Issue 3064 run 3 (Neon look r2): the panes are Voronoi cells on the card itself, drifting slowly outward. Run 2 took
+		// them in (angle, radius), and atan's jump at the back of the card cut a straight seam through the light.
+		vec3 f = cell3(c * 3.2 * (1.0 - 0.18 * t) + seed * 5.0);
 		float facet = 0.75 + 0.25 * smoothstep(0.0, 0.06, f.y - f.x);   // faint seams between the panes
-		float pane = 0.65 + 0.35 * h21(floor(vec2(ang * 1.6, r * 3.2) + seed * 5.0));
+		float pane = 0.65 + 0.35 * f.z;
 		float cs = mix(0.05, 0.30, grow) * (1.0 - 0.45 * smoothstep(0.35, 1.0, age));
-		float core = exp(-(r * r) / (cs * cs));
+		// Issue 3064 run 2 (Neon look r1: a smooth white orb behind the Prism): the core is light in separate panes, not a disc
+		float core = exp(-(r * r) / (cs * cs)) * mix(0.35, 1.0, pane) * facet;
 		// each shard of the edge its own reach, with a short soft step between shards (no hard cut lines)
-		float sa = ang * 2.2 + seed * 9.0;
-		float jag = 0.90 + 0.20 * mix(h21(vec2(floor(sa), 0.0)), h21(vec2(floor(sa) + 1.0, 0.0)), smoothstep(0.75, 1.0, fract(sa)));
+		// fourteen shards around the edge, counted so the last wraps onto the first (no seam where atan jumps)
+		float sa = fract(ang / 6.2831853 + seed) * 14.0;
+		float s0 = floor(sa);
+		float s1 = mod(s0 + 1.0, 14.0);
+		float jag = 0.90 + 0.20 * mix(h21(vec2(s0, 0.0)), h21(vec2(s1, 0.0)), smoothstep(0.75, 1.0, fract(sa)));
 		float rr = (mix(0.10, 0.56, grow) + 0.06 * age) * jag;
 		float wdt = 0.04 + 0.04 * age;   // lead's combined pass (r2): a thinner fringe
 		// dispersion: each channel's ring sits at a slightly different radius
@@ -157,7 +188,7 @@ void fragment() {
 		vec3 bow = 0.55 + 0.45 * cos(6.2831853 * (ang / 6.2831853 + r * 0.8 + vec3(0.0, 0.33, 0.67)));
 		// lead's combined pass (r2): r1 read as a cartoon rainbow donut. The fringe now shows only on some shard edges,
 		// paler and dimmer, so it reads as light caught in broken glass rather than a drawn ring.
-		float lit = smoothstep(0.40, 0.70, h21(vec2(floor(sa) + 3.0, seed * 7.0)));
+		float lit = smoothstep(0.40, 0.70, h21(vec2(s0 + 3.0, seed * 7.0)));
 		vec3 fringe = ring * mix(vec3(1.0), bow, 0.5) * facet * pane * 0.45 * lit;
 		// r4 (Neon on issue 2443): the inner glow read as a soft white fog sphere late in the core. It is now light caught in
 		// separate panes (a few bright shards, the rest faint), with a tighter edge, and it goes out early
@@ -171,12 +202,21 @@ void fragment() {
 		float r = length(c);
 		float flick_v = flick(0.65 + 0.35 * vnoise(vec2(t * 38.0, seed * 9.0)), t, seed);
 		float sz = mix(0.10, 0.42, 1.0 - exp(-t / 0.06)) * (1.0 - 0.85 * smoothstep(0.25, 0.85, age));
-		float core = exp(-(r * r) / max(sz * sz, 1e-4));
-		float rd = (r - sz * 1.3) / max(sz * 0.5, 0.01);
-		float rim = exp(-rd * rd);
-		col = (vec3(1.0) * core * 2.4 + hot_col * core * 1.2 + mid_col * rim * 1.4) * flick_v * power * fx_gain;
+		// Issue 3064 run 2 (Neon look r1: a featureless opaque white disc over the split): a ragged, broken core whose
+		// edge reaches unevenly and which tears into holes as it gutters, so the split reads through it
+		// Run 3 (Neon look r2): Cartesian noise, as the flame branch uses; run 2's fbm of atan cut a knife-edge wedge
+		vec2 dir = c / max(r, 1e-3);
+		float brk = fbm(c * 2.6 + dir * 0.9 + seed * 13.0 + vec2(t * 2.2, -t * 1.7));
+		float rr = r / mix(0.62, 1.30, brk);
+		float core = exp(-(rr * rr) / max(sz * sz, 1e-4));
+		float holes = vnoise(c * 7.0 + seed * 5.0 + vec2(t * 5.0, -t * 3.0)) * 0.55 + brk * 0.55;
+		core *= smoothstep(0.15 + 0.55 * age, 0.40 + 0.55 * age, holes + 0.35 * exp(-(r * r) / max(sz * sz * 0.12, 1e-4)));
+		float rd = (rr - sz * 1.3) / max(sz * 0.5, 0.01);
+		// run 3: the rim is broken into the same tears as the core, and dimmer, so no ring frames the cloud
+		float rim = exp(-rd * rd) * smoothstep(0.45, 0.80, brk) * smoothstep(0.30, 0.70, holes);
+		col = (vec3(1.0) * core * 2.4 + hot_col * core * 1.2 + mid_col * rim * 0.6) * flick_v * power * fx_gain;
 		col *= 1.0 - smoothstep(0.85, 1.0, age);
-		alpha = clamp(max(max(col.r, col.g), col.b), 0.0, 1.0);
+		alpha = clamp(max(max(col.r, col.g), col.b) * 0.85, 0.0, 0.9);
 	}
 	// Keep the hull visible through the short ordnance body, as with the previous hit bake.
 	if (impact_star) {
@@ -393,6 +433,12 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	# r4 (Neon on issue 2443): the body stays inside the footprint its parent flash booked with fx.flash_at
 	var booked: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL if flash_px > 0.0 else INF
 	world = minf(world, booked)
+	if src != null and death_scale > 0.0:
+		world = minf(world, float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0))
+		# the hull cap is applied again in the shader, after the pixel floor (max_extent below)
+	var hull_cap := 0.0
+	if src != null and death_scale > 0.0:
+		hull_cap = float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
 	var mi := _body(fx, src, centre, at, life, world, body_px * (0.8 if layered else 1.0), "fx_death_core" if death_scale > 0.0 else "fx_staged_body", mode, n, hot, mid, soot, soft, power, frame, velocity, anchor)
 	if death_scale > 0.0:
 		mi.set_meta("death_core_tier", death_tier)
@@ -400,6 +446,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	# the checks read the clock and power the baked body would have had. The punch (below) only brightens a booked, bright
 	# hit: a soft or refused one runs calm in the shader, where punch has no effect
 	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("max_extent", hull_cap)   # pooled cards: a hit or stray death resets it to no cap
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
 	m.set_shader_parameter("impact_star", hit_profile == "star")
 	m.set_shader_parameter("impact_tight", hit_profile == "tight")
