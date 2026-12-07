@@ -530,6 +530,7 @@ func _run() -> void:
 		heavy_parts, "all", "low")
 	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris,scorch")
 	await _check_skin_cut()
+	await _check_heavy_aim_scope()
 	await _check_pocket_weight()
 	await _check_pocket_budget()
 	await _check_heavy_cut_guard()
@@ -1033,3 +1034,28 @@ class _RibHull:
 		var top := 0.5 if from.y > 0.45 else 0.0
 		var t := (top - from.z) / dir.z
 		return {"p": from + dir * t, "n": Vector3.BACK}
+
+
+# Issue 3019 run 9 (Artoo on PR 3045): heavy-hit spacing is the Chorus rupture path only. Through the live aim route
+# (fx_weapons _target), three crits on a non-Chorus control land exactly where three plain hits land on a fresh twin, and
+# keep no history; on a Chorus hull the crits keep their history and spread.
+func _check_heavy_aim_scope() -> void:
+	var lands := {}
+	for faction in ["voidsworn", "chorus"]:
+		for crit in [false, true]:
+			_mode("all")
+			_ship("T", faction, "Cruiser", Vector3.ZERO, false, StandardMaterial3D.new())
+			var tg = fx.ship("T")
+			var to_c: Vector3 = tg.xf().origin
+			var from := to_c + Vector3(2.0, 3.0, 40.0)
+			var pts := []
+			for k in 3:
+				var hd := {"shield": 0, "hull": 9, "section": "mid", "crit": crit}
+				var hit: Dictionary = WEAP._target(fx, tg, to_c, from, true, hd, 1, 1.0)
+				pts.append(hit.get("lp", Vector3.INF))
+			lands["%s %s" % [faction, crit]] = [pts, tg.has_meta("heavy_aims")]
+			await _close()
+	var plain: Array = lands["voidsworn false"]
+	var heavy: Array = lands["voidsworn true"]
+	_check(plain[0] == heavy[0] and not bool(heavy[1]) and bool(lands["chorus true"][1]),
+		"heavy-hit spacing only on the Chorus rupture path; a non-Chorus control's crits land unchanged (issue 3019 run 9)")

@@ -545,8 +545,10 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 			var aimed: Dictionary = Tg.hull.ray(local_from, near - local_from)
 			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
 				hp = aimed
-	# Issue 3019 run 9: a heavy (crit) hit on the hull keeps clear of this ship's last few heavy hits (fx_hull sampled_hit).
-	var heavy_aim := bool(hd.get("crit", false)) and not on_shield and Tg is Object
+	# Issue 3019 run 9: a heavy (crit) hit that tears a Chorus rupture wound keeps clear of that ship's last few heavy
+	# wounds (fx_hull sampled_hit). Only the Chorus rupture path (Artoo on PR 3045): every other ship's hits are unchanged.
+	var heavy_aim := bool(hd.get("crit", false)) and not on_shield and Tg is Object and not exact \
+		and not DEATH.rupture_palette(Tg).is_empty()
 	var avoid := PackedVector3Array(Tg.get_meta("heavy_aims", PackedVector3Array())) if heavy_aim else PackedVector3Array()
 	if not exact:
 		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero, avoid)
