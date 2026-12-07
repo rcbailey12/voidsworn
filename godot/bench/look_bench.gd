@@ -830,11 +830,14 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 		WEAP._old_casing = bool(row["fallback_casing"])
 	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)),
 		bool(row.get("crit_all", false)), row.get("sections", []))
-	if bool(row.get("broadside", false)) and A != null and T != null:
+	var fx_a = fx.ship("A")
+	var fx_t = fx.ship("T")
+	if bool(row.get("broadside", false)) and fx_a != null and fx_t != null:
 		# Issue 3019 run 8 (Neon look r7): B21_11's shots landed twice on its aft ventral pod. A broadside row aims every
-		# shot at the flank facing the attacker, so each section's hit lands on its own broadside plate.
-		var seen_from: Vector3 = T.xf().affine_inverse() * A.visual_position()
-		var side := 1 if seen_from.z * float(T.hull.stb_z) >= 0.0 else 3
+		# shot at the flank facing the attacker, so each section's hit lands on its own broadside plate. The frame and the
+		# starboard sign live on the effects ship (xf, hull.stb_z), not on the ShipView.
+		var seen_from: Vector3 = fx_t.xf().affine_inverse() * fx_a.xf().origin
+		var side := 1 if seen_from.z * float(fx_t.hull.stb_z) >= 0.0 else 3
 		for hit in hits:
 			hit["quad"] = side
 	if row.has("armor_fraction"):
