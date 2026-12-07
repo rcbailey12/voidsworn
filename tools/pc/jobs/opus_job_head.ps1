@@ -849,9 +849,9 @@ function Test-InMirror($sha, [switch]$Slot) {
     $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' refs/heads refs/tags refs/slot-published 2>$null)
     return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { $_ -cnotlike 'refs/heads/board/pc-out-*' }).Count -gt 0)
   }
-  # A checkout's own hold ref (issue 3180) goes with the checkout, so it never proves the commit rebuildable.
+  # A checkout's or helper clone's own hold ref (issue 3180) goes with it, so it never proves the commit rebuildable.
   $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' 2>$null)
-  return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { "$_".Trim() -and -not "$_".StartsWith('refs/voidsworn/checkouts/') }).Count -gt 0)
+  return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { "$_".Trim() -and -not "$_".StartsWith('refs/voidsworn/checkouts/') -and -not "$_".StartsWith('refs/voidsworn/helpers/') }).Count -gt 0)
 }
 function Get-CheckoutHoldRef($attempt, $name) {
   # Issue 3180 (Artoo on PR 3181): a fresh checkout borrows the mirror's objects, so the mirror keeps one ref per checkout
