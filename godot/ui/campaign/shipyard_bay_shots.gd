@@ -66,6 +66,12 @@ func _run() -> void:
 		if child is Yard: yard = child
 	if yard == null or yard._podium == null: printerr("no shipyard bay"); quit(1); return
 	yard._podium.spin = false
+	# the bay's sky nebula bakes after the page opens (issue 3136 r2); wait for it, as a player would see it a moment later
+	var waited := 0
+	while yard._podium.sky_pending() and waited < 3000:
+		await process_frame
+		waited += 1
+	if yard._podium.sky_pending(): printerr("SY-A bay shots: FAIL the bay sky never finished baking"); quit(1); return
 	for i in 30: await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()

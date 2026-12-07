@@ -180,7 +180,7 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabl
 global uniform float scene_t;
 """ + NOISE + """
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
-uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 uniform float r_shadow = 0.12;   // shadow radius as a fraction of the quad's half size
 uniform float r_einstein = 0.2;
 uniform float photon = 1.0;
@@ -224,6 +224,10 @@ void fragment() {
 	edge *= smoothstep(3.6 * r_sh_w, 5.0 * r_sh_w, cam_d);
 	float b = mix(th, beta, edge);
 	vec2 suv = cs + dir * b * k;
+	// issue 3136 r2: a hole off screen bends toward pixels that do not exist; ease back to the plain view before the
+	// borrowed pixel leaves the screen, so the edge row is never smeared down the sky
+	vec2 out_uv = max(-suv, suv - 1.0);
+	suv = mix(suv, SCREEN_UV, smoothstep(-0.04, 0.0, max(out_uv.x, out_uv.y)));
 	// only the far background is bent: a source pixel nearer than the far edge of the disc (a ship, the disc itself) is
 	// not used, so nothing in front of the hole moves and the disc is never folded into fragments (r6: r4's g01 showed
 	// torn copies of the disc round the shadow); its lensed image is drawn below instead, as arcs over and under the shadow
