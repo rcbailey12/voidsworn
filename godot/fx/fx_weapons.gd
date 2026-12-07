@@ -397,6 +397,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		tgt["tk"] = tk
 		if not hit and bool(opts.get("burst", false)):
 			tgt["burst"] = true   # issue 3111: the rules burst this volley on the target (fx/layers/miss.gd)
+		# issue 3123: a miss flies on past the target; moved here so the volley's points report the carried end
+		MISS.carry(fx, load("res://fx/fx_weapons.gd"), lk, tgt, from, Tg, hd)
 		shot_pts.append(tgt["p"])
 		if hk >= 0:
 			hit_pts.append(_shield_lp(tgt))
@@ -576,7 +578,6 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 	ka *= size
 	col = Color(col.r * power, col.g * power, col.b * power, col.a)
 	var beam_end_col := _shield_contact_color(Tg) if bool(tg.get("shield", false)) else col
-	MISS.carry(fx, load("res://fx/fx_weapons.gd"), lk, tg, from, Tg, hd)   # issue 3123: a miss flies on past the target
 	var to: Vector3 = tg["p"]
 	var dv = to - from
 	var dist = maxf(dv.length(), 0.01)
