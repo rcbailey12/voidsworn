@@ -1962,7 +1962,7 @@ func _sky_hdr_part() -> void:
 					_warn("sky_hdr: empty frame for %s %s c%d" % [sky[0], arm, cr])
 					continue
 				var name := "%s_%s_c%d.png" % [sky[0], arm, cr]
-				PICTURE.save_png(img, d.path_join(name), PICTURE.capture_stage())
+				preload("res://tools/picture_provenance.gd").save_png(img, d.path_join(name), PICTURE.capture_stage())
 				row["frames"]["c%d" % cr] = "sky_hdr/" + name
 				report["stills"].append({"part": "sky_hdr", "cam": cr, "sky": sky[0], "arm": arm, "file": "sky_hdr/" + name,
 					"length": float(sv.L) if sv != null else 0.0, "step": steps})
