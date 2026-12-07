@@ -156,6 +156,19 @@ func _run() -> void:
 	_ok(cut.size() == 2 and cut[0] == src.normal_texture and cut[1] != null,
 		"the death section's cut faces take the trimmed skin's normal and ORM")
 
+	# run 3 (Neon look r2): the death power-down of a trimmed hull keeps the Glasswright pane pigment and draws the fracture
+	# web from the pilot's own dye (no emission map), and a wreck piece's pose is undone before the trim's box projection
+	var power: ShaderMaterial = DEATH.power_material((wound as ShaderMaterial).duplicate())
+	var pcode := power.shader.code
+	_ok(pcode.contains("uniform bool death_glass_pigment") and pcode.contains("float stain = pane"),
+		"the trimmed hull's power-down keeps the glass pigment")
+	_ok(pcode.contains("uniform vec2 glass_web_span") and pcode.contains("vec3 dye = tm_dye(UV, dx, dy).rgb;")
+		and not pcode.contains("hull_emission,"), "its fracture web reads the pilot's dye, not a missing emission map")
+	_ok(is_equal_approx(float(pilot.get_shader_parameter("hull_emission_energy")), plain.emission_energy_multiplier),
+		"the pilot carries the plain look's glow gain, so EMISSION over it is the pane dye")
+	_ok(pcode.contains("uniform bool wreck_part_space") and pcode.contains("v = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;"),
+		"a wreck piece of the trimmed hull can take its part space back (fx_death _prepare_wreck_surface)")
+
 	fx.remove_ship("trimmed")
 	target.free()
 	fx.free()

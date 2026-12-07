@@ -54,13 +54,32 @@ uniform float tm_coat_rough = 0.5;
 uniform float tm_ao_light = 0.35;
 uniform float tm_rim = 0.0;
 uniform float tm_rim_tint = 0.0;
+// a death's wreck piece carries its vertices in the dying ship's pose (the death code's wreck surface step); these take them back to
+// the part's own space, so the box projection keeps its metres on every piece (the same three names as the hull damage shader's EXTERIOR)
+uniform mat4 wreck_to_part;
+uniform mat3 wreck_normal_to_part;
+uniform bool wreck_part_space = false;
+// the plain look's glow gain (look.gd emission_energy_multiplier): EMISSION / hull_emission_energy is the pane dye the death
+// power-down reads for the Glasswright pigment and fracture web (the death power-down material; tm_dye is its hull_emission)
+uniform float hull_emission_energy = 1.0;
 
 varying vec3 tm_p;
 varying vec3 tm_n;
 
 void vertex() {
-	tm_p = VERTEX * tm_length;
-	tm_n = NORMAL;
+	vec3 v = VERTEX;
+	vec3 n = NORMAL;
+	if (wreck_part_space) {
+		v = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;
+		n = normalize(wreck_normal_to_part * NORMAL);
+	}
+	tm_p = v * tm_length;
+	tm_n = n;
+}
+
+// the glow dye at uv (what the plain hull's emission map holds): tint x mask x kmax, in the plain look's units
+vec3 tm_dye(vec2 uv, vec2 dx, vec2 dy) {
+	return textureGrad(tm_tint, uv, dx, dy).rgb * textureGrad(tm_aux, uv, dx, dy).b * tm_emit / max(hull_emission_energy, 0.0001);
 }
 
 vec3 tm_weights(vec3 n) {
@@ -144,6 +163,10 @@ void fragment() {
 	}
 	// the macro normal (tangent space) with the trim's fine tilt laid over it
 	vec3 nm = texture(tm_normal, UV).xyz * 2.0 - 1.0;
+	if (wreck_part_space) {
+		// the tilt was worked in part space; turn it back into the piece's pose (rotation only)
+		grad = transpose(wreck_normal_to_part) * grad / max(length(wreck_normal_to_part[0]), 1e-5);
+	}
 	vec3 gv = mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) * grad;
 	nm.xy += vec2(dot(gv, TANGENT), dot(gv, BINORMAL));
 	NORMAL_MAP = normalize(nm) * 0.5 + 0.5;
@@ -411,6 +434,7 @@ static func material(src: Material, faction: String, _read := {}) -> Material:
 	m.set_shader_parameter("tm_coat", plain.clearcoat if plain.clearcoat_enabled else 0.0)
 	m.set_shader_parameter("tm_coat_rough", plain.clearcoat_roughness)
 	m.set_shader_parameter("tm_ao_light", plain.ao_light_affect)
+	m.set_shader_parameter("hull_emission_energy", plain.emission_energy_multiplier)
 	m.set_shader_parameter("tm_rim", plain.rim if plain.rim_enabled else 0.0)
 	m.set_shader_parameter("tm_rim_tint", plain.rim_tint)
 	m.set_meta("extras", ex)

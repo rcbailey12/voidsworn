@@ -4657,8 +4657,14 @@ static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMateri
 	if code.contains("uniform float hull_emission_energy") and code.contains(DEATH_LIGHTS_APPLY):
 		code = code.replace("uniform float death_age", "uniform bool death_glass_pigment = false;\nuniform float death_age")
 		code = code.replace(DEATH_LIGHTS_APPLY, DEATH_GLASS_PIGMENT + DEATH_LIGHTS_APPLY)
-		code = SH.patch(code, "void fragment() {", GLASS_WEB_FN + "\nvoid fragment() {")
-		code = HULL._inject(code, "fragment", "", GLASS_WEB_APPLY)
+		var web_fn := GLASS_WEB_FN
+		var web_apply := GLASS_WEB_APPLY
+		if code.contains("vec3 tm_dye("):
+			# issue 3065: a trim pilot surface has no emission map; its tm_dye (tint x mask x kmax) is the same pane dye
+			web_fn = web_fn.replace("textureGrad(hull_emission, ", "tm_dye(").replace("textureSize(hull_emission, 0)", "textureSize(tm_aux, 0)")
+			web_apply = web_apply.replace("textureGrad(hull_emission, ", "tm_dye(").replace("textureSize(hull_emission, 0)", "textureSize(tm_aux, 0)")
+		code = SH.patch(code, "void fragment() {", web_fn + "\nvoid fragment() {")
+		code = HULL._inject(code, "fragment", "", web_apply)
 	code = SH.patch(code, "clamp(fx_power, 0.0, 1.0)", "mix(1.0 - smoothstep(" + band + ", " + band + " + death_steps.z, death_age), clamp(fx_power, 0.0, 1.0), death_hold)")
 	mat.shader = HULL.shared_shader(code, "death power down " + str(code.hash()))
 	return mat
