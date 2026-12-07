@@ -33,8 +33,9 @@ for (const side of ['head', 'control']) {
     fs.mkdirSync(clips, { recursive: true });
     const mp4 = path.join(clips, `${want.key}.mp4`);
     if (!ffmpeg) { problems.push(`no ffmpeg given, so ${side}/clips/${want.key}.mp4 was not made`); continue; }
+    // libx264 needs even sides: the bench's c170 clip frames were 960x589 (DEATH3139R2).
     const r = spawnSync(ffmpeg, ['-y', '-loglevel', 'error', '-framerate', '30', '-i', path.join(frames, 'f%03d.png'),
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', mp4], { encoding: 'utf8' });
+      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', mp4], { encoding: 'utf8' });
     if (r.status !== 0) problems.push(`ffmpeg failed on ${side}/${want.key}: ${(r.stderr || r.error || '').toString().trim().slice(0, 300)}`);
     else encoded.push(`${side}/clips/${want.key}.mp4`);
   }
