@@ -249,7 +249,9 @@ class Pod:
 
     def polar(self, P):
         dy = P[:, 1] - self.yc
-        dz = (P[:, 2] - self.zc) / self.squash
+        # the drawn lance is a round barrel: the pod's squash eases out from lance_from, so the bore keeps a real wall
+        sq = self.squash + (1.0 - self.squash) * ease((P[:, 0] - self.lance_from) / 1.2)
+        dz = (P[:, 2] - self.zc) / sq
         return np.hypot(dy, dz), np.arctan2(dz, dy)
 
     def base_r(self, x):

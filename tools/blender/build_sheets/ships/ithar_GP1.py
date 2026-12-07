@@ -220,7 +220,11 @@ def marble(x, a, cover, seed, gap):
     m = len(st.PALETTE)
     # the cove's own colour: changes slowly along the pod (about two colours per cove) and differs cove to cove
     u = np.mod(0.381966 * gap + 0.085 * x + 0.17 * seed + 0.05 * np.sin(0.6 * x + 1.3 * gap), 1.0)
-    glow = 0.15 + 0.80 * np.clip(1 - cover / 0.45, 0, 1) ** 0.8
+    # depth: the glass is deep at the pearl lip and hot at the heart of the cove, and broad molten currents run deeper and
+    # hotter along it, so a big cove never reads as one flat lit colour
+    heart = np.clip(1 - cover / 0.45, 0, 1) ** 0.8
+    current = 0.5 + 0.5 * np.sin(0.55 * x + 2.0 * a + 1.4 * np.sin(0.3 * x + seed) + 0.9 * gap)
+    glow = 0.12 + 0.72 * heart * (0.30 + 0.70 * current)
     g = (glow ** 1.5)[:, None]
 
     def colour(v):
@@ -231,7 +235,7 @@ def marble(x, a, cover, seed, gap):
         return (deep[k] + (hot[k] - deep[k]) * g) * (1 - t) + (deep[k2] + (hot[k2] - deep[k2]) * g) * t
     # swirled veins of the colour half a cycle on, thin and sparse, drawn along the canes
     swirl = np.sin(1.1 * x + 6.0 * a + 1.9 * np.sin(0.45 * x + 2.0 * a + seed) + 0.7 * gap)
-    vein = (np.clip((np.abs(swirl) - 0.86) / 0.1, 0, 1) * 0.75)[:, None]
+    vein = (np.clip((np.abs(swirl) - 0.90) / 0.08, 0, 1) * 0.6)[:, None]
     rgb = colour(u) * (1 - vein) + colour(np.mod(u + 0.5, 1.0)) * vein
     return rgb, glow
 
