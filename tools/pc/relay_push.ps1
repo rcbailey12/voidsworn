@@ -170,7 +170,9 @@ else {
     if ($leftovers -and ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "a link in the results: $($d.FullName)" }
     $skippedCaches.Add($d.Name)
   }
-  $useSubfolders = $leftovers -or $allResults -or $at.Name -eq 'out' -or $at.Name -like 'out_*'
+  # Issue 3155 (Neon on PR 3142): a job bat's own results folder <job>\pc-out (FINAL2851 and later finals) holds its result
+  # subfolders (match, publish) directly, like an out attempt: send them, not only its top text files
+  $useSubfolders = $leftovers -or $allResults -or $at.Name -eq 'out' -or $at.Name -like 'out_*' -or $at.Name -eq 'pc-out'
   $roots = @($top | Where-Object { $_.Name -notin $cacheNames -and
     ($useSubfolders -or $_.Name -eq 'out' -or $_.Name -like 'out_*') })
 }
