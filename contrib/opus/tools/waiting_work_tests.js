@@ -94,6 +94,12 @@ assert.equal(headReviewed(sha, [{ commit_id: 'old0000000000000', user: 'board' }
 assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'github-actions[bot]' }], []), false);
 assert.equal(headReviewed(sha, [{ commit_id: sha, user: 'board' }], []), true);
 assert.equal(headReviewed(sha, [], [{ user: 'artoo', body: 'Artoo (technical review) at abcdef12: no blockers' }]), true);
+// A worker's status reply that names the new head (the real #3126 reply shape) is not a review.
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Reply to Artoo (https://github.com/x), fixed in abcdef12 (capture script only):\nlauncher pin abcdef12' }]), false);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: '**Issue 3120 run 2, pinned to abcdef12** (branch x)' }]), false);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: "Artoo\u2019s review (`abcdef1234567890`): two findings" }]), true);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'Board review at abcdef12: MERGE' }]), true);
+assert.equal(headReviewed(sha, [], [{ user: 'rcbailey12', body: 'FIX FIRST on abcdef12: the picture is stale' }]), true);
 
 // An empty board says so.
 const quiet = reportWaiting(analyzeWaiting({ openIssues: [], issues: [], pulls: [], reviews: [] }, now));

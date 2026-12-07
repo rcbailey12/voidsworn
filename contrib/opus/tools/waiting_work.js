@@ -160,17 +160,23 @@ function reportWaiting(w) {
   sec('Holds that lifted but nothing started', w.lifted, x => `#${x.issue} ${x.title} (waited on ${x.deps.map(n => '#' + n).join(', ')}, done ${hrs(x.age)} ago)${flag(x.age)}`);
   sec('Neon reviews with no next step (send PASS to Ryan and label the issue ryan; push or run the fix for FIX FIRST)', w.neon,
     x => `#${x.target} ${x.verdict}: ${x.file} (review PR #${x.pr}, ${hrs(x.age)} ago${x.prs.length ? ', work PR ' + x.prs.map(n => '#' + n).join(', ') : ''})${flag(x.age)}`);
-  sec('Green pull requests with no review of the current head (a review or comment naming its sha)', w.unreviewed, x => `#${x.pr} ${x.title} (green, ${hrs(x.age)} since push)${flag(x.age)}`);
+  sec('Green pull requests with no review of the current head (a GitHub review on it, or a review comment naming its sha)', w.unreviewed, x => `#${x.pr} ${x.title} (green, ${hrs(x.age)} since push)${flag(x.age)}`);
   sec('Pull requests with no checks run', w.noChecks, x => `#${x.pr} ${x.title} (${hrs(x.age)} since push)${flag(x.age)}`);
   sec('Pull requests that conflict with main', w.conflict, x => `#${x.pr} ${x.title} (last push ${hrs(x.age)} ago)${flag(x.age)}`);
   L.push(`Held and still waiting (not counted): ${w.held.length ? w.held.map(x => '#' + x.issue + ' on ' + x.deps.map(n => '#' + n).join('+')).join(', ') : 'none'}.`, '');
   return L.join('\n');
 }
 
+// A comment is a review when its first line opens like one (the reviewer's name and "review", or a verdict word) and
+// it names the head's sha. Worker replies and status notes name shas too, so the sha alone is not enough (Artoo, PR 3226).
+const REVIEW_OPENER = /^\s*(?:\*\*)?\s*(?:(?:Artoo|Neon|Board|Muse|Duet|Opus|Codex)\b[^\n]{0,20}?\b(?:review|follow-up)|Review\b|Verdict\b|MERGE\b|APPROVE\b|FIX FIRST\b|REQUEST CHANGES\b|BLOCKING\b)/i;
 function headReviewed(sha, reviews, comments) {
   if (reviews.some(r => r.commit_id === sha && !BOTS.test(r.user || ''))) return true;
   const short = (sha || '').slice(0, 8);
-  return short.length === 8 && comments.some(c => (c.body || '').includes(short));
+  return short.length === 8 && comments.some(c => {
+    const body = c.body || '';
+    return REVIEW_OPENER.test(body.split('\n')[0]) && body.includes(short);
+  });
 }
 
 // ---- live data, REST only (RULEBOOK 2.5). `request(args)` runs gh and returns stdout.
