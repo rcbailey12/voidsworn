@@ -2604,7 +2604,9 @@ func _watch_progress(now: float) -> bool:
 	if not bot and (hold or _battle_modal_open() or not (busy or opening or warming or thinking or _threat_busy or api.phase == "enemy")):
 		last_progress = now
 		return false
-	if last_progress <= 0.0 or now - last_progress <= softlock_s:
+	# Issue 3212: a battle still loading (warming) gets three times the limit. On a busy PC (a shared GPU slot) the
+	# hull builds and warm-ups took over 60 s and tripped this before the first turn (SMOKE3212R1 package shots).
+	if last_progress <= 0.0 or now - last_progress <= softlock_s * (3.0 if warming else 1.0):
 		return false
 	var why := "softlock: no progress for %d s (phase %s, busy %s, round %s)" % [int(softlock_s), str(api.phase), str(busy), str(V.get("round"))]
 	if not bot:
