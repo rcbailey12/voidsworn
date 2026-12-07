@@ -257,3 +257,12 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   `board/stings_3115/`; listening page https://claude.ai/artifact/UrNJME9gZxHKtgThZEoFi3. Every take runs 1 to 2 s past its
   target length because the music plays loud to the final chord (about 9 s victory, 10 s boss, 5 s defeat); none were cut.
   Defeat takes 2 to 4 sit at -18 to -20 LUFS: they are peak bound (sharp first hit), so they stay under -16.
+
+## Sound J1: old sounds out (issue 3147, staged Dec 6 2026)
+
+- `elevenlabs_wavei.json` is now J1: Wave I's rows with Neon's 2652 preflight (no stone wording on Eclipse rows, the
+  no-static and soft-top line on every prompt) plus `acid_sizzle`, `shield_sputter` and `hit_heavy.deathless`. The two
+  sting rows moved to issue 3115; `engine_pack` was dropped because every faction and craft engine already plays a keeper.
+  23 rows, 4 takes each, 92 takes, 120.8 s. Dry run estimate 4,832 credits; real cost about 1,350 at the measured 11 a second.
+- `sound_j1.bat` runs the dry run by default; `sound_j1.bat --live <folder>` is the paid run, started by the Board only on
+  Ryan's own words in the Board thread. `wiring_wavei.json` holds the J1 wiring, which waits for 3118 and 3125 to merge.

@@ -6,7 +6,9 @@
 # The issue 2336 cut lanes check uses a Windows headless timing until hosted timings exist.
 # The issue 2336 sky retry check uses a Windows headless timing until hosted timings exist.
 # Round 0 s up to 1 s. Individually managed step checks are not shard work.
-# To refresh, take the largest N from recent successful shard lines (name: PASS (N s)).
+# Issue 3138: never edit this file by hand, and never add a line in a pull request (a check with no line counts as 10 s).
+# The Board refreshes it from green main runs: node contrib/opus/tools/check_times.js --write. The list check fails on a
+# repeated name or a line that is not "name N".
 aaa_ui_data_test 5
 acid_thorn_check 4
 acid_thorns_name_2161_check 1
@@ -206,7 +208,6 @@ player_path_map_ready_check 2
 playtest_batch1_check 4
 playtest_batch3_check 3
 playtest_combined_check 255
-playtest_switch_test 1
 playtest_switch_test 2
 portraits_check 6
 post_win_modal_count_test 5
@@ -314,3 +315,4 @@ yard_repair_partial_2029_test 1
 plan_ghost_2464_check 3
 exit_after_leave_3107_check 20
 leave_mid_think_3107_check 5
+space_ends_up_ship_3141_check 8
