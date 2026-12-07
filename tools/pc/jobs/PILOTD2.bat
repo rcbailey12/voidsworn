@@ -17,7 +17,8 @@ rem      draws the new hull beside every other installed one. Sheets and the ful
 rem      into pc-out\<code>\.
 rem Then relays d2r1\pc-out to voidsworn-relay branch pc-out-d2r1 (relay_push.ps1, pass or fail).
 rem pc-out\result.txt has one "<code> PASS" or "<code> FAILED: <step>" line per ship and ends "all done PASS" or
-rem "all done FAILED". Known: V15_37 (Harrow) fails check_export on main too (two torpedo muzzle points 0.0122 off the mesh,
+rem "all done FAILED", written before the relay so the relay carries it; a relay failure adds "relay FAILED" and exits 3.
+rem Known: V15_37 (Harrow) fails check_export on main too (two torpedo muzzle points 0.0122 off the mesh,
 rem limit 0.0120 in the cloud), so its ship job may stop at stage 7; that is not this rollout's change.
 rem Writes only Downloads\voidsworn_test\d2r1 and d2r1_<code> (and the ship job's warm slot lease). Deletes nothing.
 setlocal EnableExtensions
@@ -53,8 +54,8 @@ if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
 if defined TLV if exist "%VT%\tools_live\%TLV%\pc\relay_push.ps1" set "TL=%VT%\tools_live\%TLV%"
 if not defined TL set "TL=%HERE%.."
 set "BL=%VT%\blender\blender-4.5.14-windows-x64\blender.exe"
-if not exist "%BL%" (echo all done FAILED: Blender not found at %BL% >> "%RES%" & goto relay)
 set "ANYFAIL="
+if not exist "%BL%" (echo Blender not found at %BL%: no ship was run >> "%RES%" & set "ANYFAIL=1" & goto relay)
 for %%C in (%LIST%) do (
   call :one %%C
   if errorlevel 2 goto relay_gate
@@ -64,12 +65,18 @@ goto relay
 :relay_gate
 echo Hammer (V17_37) failed its ship job: the other ships were not run >> "%RES%"
 set "ANYFAIL=1"
+rem The verdict is written before the relay so pc-out-d2r1 carries it. A relay failure is a separate outcome (exit 3):
+rem it does not change the pilots' verdict, it only means the relay branch is missing or stale.
 :relay
+if defined ANYFAIL (echo all done FAILED >> "%RES%") else (echo all done PASS >> "%RES%")
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\relay_push.ps1" d2r1 "%D%" results > "%J%\log_relay.txt" 2>&1
-if errorlevel 1 (echo relay FAILED: see %J%\log_relay.txt >> "%RES%" & set "ANYFAIL=1")
-if defined ANYFAIL (echo all done FAILED >> "%RES%" & type "%RES%" & exit /b 1)
-echo all done PASS >> "%RES%"
+if errorlevel 1 (
+  echo relay FAILED: pc-out-d2r1 not updated, see %J%\log_relay.txt >> "%RES%"
+  type "%RES%"
+  exit /b 3
+)
 type "%RES%"
+if defined ANYFAIL exit /b 1
 exit /b 0
 
 rem ---- one ship: exit 0 pass, 1 failed (the run goes on), 2 the Hammer gate failed
@@ -89,11 +96,16 @@ set "JD=%VT%\d2r1_%CODE%"
 echo %CODE% 1 ship job %SHEET% stages 1-7 at %PIN_ARG% >> "%RES%"
 set "SHIP=%SHEET%" & set "JOB_DIR=d2r1_%CODE%" & set "BRANCH=%D2_BRANCH%" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=3155"
 call "%VT%\ship_job\ship_job.bat"
+set "SJX=%ERRORLEVEL%"
 set "SHIP=" & set "JOB_DIR=" & set "BRANCH=" & set "PIN="
 set "SJ=%JD%\out\result.txt"
 if exist "%SJ%" copy /y "%SJ%" "%SD%\ship_job_result.txt" > nul
+rem ship_job moves an older out\ aside before it starts, so this result is this run's; it must also name this pin.
 set "STEP="
-if not exist "%SJ%" set "STEP=ship job wrote no result"
+if not "%SJX%"=="0" set "STEP=ship job exit %SJX%, see %CODE%\ship_job_result.txt"
+if not defined STEP if not exist "%SJ%" set "STEP=ship job wrote no result"
+if not defined STEP findstr /b /c:"pin %PIN_ARG% matches the checkout" "%SJ%" > nul || set "STEP=ship job result does not name pin %PIN_ARG%"
+if not defined STEP findstr /b /c:"commit=%PIN_ARG%" "%SJ%" > nul || set "STEP=ship job built a commit other than %PIN_ARG%"
 if not defined STEP findstr /b /c:"done PASS" "%SJ%" > nul || set "STEP=ship job, see %CODE%\ship_job_result.txt"
 if not defined STEP if not exist "%JD%\out\recipe\export\%CODE%\%CODE%.glb" set "STEP=no exported %CODE%.glb"
 if defined STEP (
