@@ -3,11 +3,14 @@ rem Issue 3123 run 1: frame-time and look evidence for switching the layered wea
 rem Built from tools/pc/jobs/opus_job_template.bat, steps from contrib/opus/pc/2419/OPUS2419_STEP1b.bat (timing, flash)
 rem and contrib/opus/pc/2436/OPUS2436_CLIPS9.bat (clips). Board: run it SOLO on the GPU (frame times claim the GPU, R293).
 rem
-rem Three arms on ONE pinned commit, the switch is the only difference (Artoo on issue 3123: never use an empty value as
-rem the control, because empty now means the new default):
-rem   off      VS_LAYER_SPLIT=off   the old flat weapon look (today on main)
+rem Three arms on ONE pinned commit (PIN_NEW), the switch is the only difference (Artoo on issue 3123: never use an empty
+rem value as the control, because empty now means the new default):
+rem   off      VS_LAYER_SPLIT=off   the old flat weapon layers, but with run 2's miss carry (it is not behind the switch)
 rem   default  VS_LAYER_SPLIT unset  what the player gets after this PR: muzzle,body,trail,impact,shield
 rem   all      VS_LAYER_SPLIT=all   every layer on but scorch (fx_layers NEVER_ALL; Neon blocker 3 on issue 3146)
+rem   main     PIN_OLD (main the branch was built on), switch unset: today's game exactly, timing and flash only
+rem off, default and all give the cost of the layer switch; main gives the total change of the PR against today's game
+rem (Artoo on PR 3153 at 93e824ac: the miss carry runs in every arm of PIN_NEW, so off is not main).
 rem Every receipt's layer_split must match its arm or the step fails, so a no-op comparison can never pass.
 rem
 rem Steps (each Godot start through job_wrap; a failed step is reported and later steps still run):
@@ -30,7 +33,7 @@ rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node
 set "TOOLS=godot pil"
 rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: claude/project-thread-644i4z run 2 (switch-on, miss path, miss rows).
 set "PIN_NEW=114d26d929edae5ed5164a0ef898146385a8d63f"
-set "PIN_OLD="
+set "PIN_OLD=621f7bc47e5ba1517277a70d7a4c739caa5cfa75"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
 set "OJ_SLOTS=1"
@@ -38,6 +41,7 @@ set "OJ_SLOT_KIND=gpu"
 set "FT_SELF=%~f0"
 rem the layer lists each arm's receipts must show (fx_layers.gd LAYERS order); always pass them quoted (cmd splits at commas)
 set "EXPECT_off=none"
+set "EXPECT_main=none"
 set "EXPECT_default=muzzle,body,trail,impact,shield"
 set "EXPECT_all=flash,core,debris,smoke,sparks,muzzle,body,trail,impact,shield"
 
@@ -59,6 +63,10 @@ call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 call :one new %PIN_NEW%
+call :main_arm old %PIN_OLD%
+rem ---- 5. summary (all arms, both pins)
+call :ps summary > "%O%\frame_time_summary.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "frame-time summary: a receipt is missing or wrong, see frame_time_summary.txt")
 set "VS_LAYER_SPLIT="
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
@@ -92,10 +100,19 @@ rem ---- 4. look clips, off then default, each in its own bench home with a run 
 call :clips %1 off ft3123_off_%RANDOM%%RANDOM%
 call :clips %1 default ft3123_def_%RANDOM%%RANDOM%
 
-rem ---- 5. summary
-call :ps summary > "%O%\frame_time_summary.txt" 2>&1
-if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 frame-time summary: a receipt is missing or wrong, see frame_time_summary.txt")
 set "VS_LAYER_SPLIT="
+exit /b 0
+
+rem ---- the main arm: <name> <sha>. Today's game at PIN_OLD, switch unset, timing and flash fixture only; its results go
+rem beside the others in out_new (gate_main, flash_main). O stays out_new; G moves to the old checkout.
+:main_arm
+call "%HEAD%" checkout %1 %2 || exit /b 1
+call "%HEAD%" ships || exit /b 1
+set "G=%OJ_REPO%\godot"
+set "LB_IMPORT_KEY=%~2"
+call "%LB_IMPORT%" "%G%" "%O%\import_main.txt" || exit /b 1
+call :gate %1 main
+call :flash %1 main
 exit /b 0
 
 rem ---- set the switch for an arm: off and all are explicit, default leaves it unset
@@ -244,13 +261,13 @@ function Med($rows, $key) {
 function Summary {
     $o = $env:O
     $gates = @{}
-    foreach ($arm in 'off', 'default', 'all') {
+    foreach ($arm in 'off', 'default', 'all', 'main') {
         $gates[$arm] = Assert-Layers (Join-Path $o "gate_$arm\scene_gate.json") $arm
     }
     $limit = 12.5
     $bad = 0
     Write-Output 'arm      mode       frame_med gpu_med  frame_p99 gpu_p99  late  (median of 3 sessions, ms)'
-    foreach ($arm in 'off', 'default', 'all') {
+    foreach ($arm in 'main', 'off', 'default', 'all') {
         foreach ($mode in 'base', 'deaths', 'res_2160') {
             $rows = @($gates[$arm].modes.$mode)
             if ($rows.Count -eq 0) { Write-Output "$arm $mode MISSING"; $bad++; continue }
@@ -284,7 +301,7 @@ function Summary {
     # scene_gate traces only base and deaths (scene_gate.gd: trace is for those modes); 4K keeps its GPU-median gate above
     Write-Output 'Hitches at 1080p (every traced frame, all sessions): worst frame and frames over 33 ms; a missing session is UNMEASURED'
     $over = @{}
-    foreach ($arm in 'off', 'default', 'all') {
+    foreach ($arm in 'main', 'off', 'default', 'all') {
         foreach ($mode in 'base', 'deaths') {
             $frames = @()
             $missing = 0
@@ -300,15 +317,23 @@ function Summary {
             Write-Output ('{0,-8} {1,-10} frames {2,6} worst {3,8:N2} ms  over 33 ms {4,4}  {5}' -f $arm, $mode, $frames.Count, $worst, $n33, $state)
         }
     }
-    foreach ($arm in 'default', 'all') {
+    foreach ($pair in @(@('default', 'off'), @('all', 'off'), @('default', 'main'), @('off', 'main'))) {
+        $arm = $pair[0]; $ref = $pair[1]
         foreach ($mode in 'base', 'deaths') {
-            $new = $over["$arm|$mode"] - $over["off|$mode"]
+            $new = $over["$arm|$mode"] - $over["$ref|$mode"]
             $ok = $new -le 0
             if (-not $ok) { $bad++ }
-            Write-Output ('{0} {1}: {2} more frames over 33 ms than off: {3}' -f $arm, $mode, [math]::Max(0, $new), $(if ($ok) { 'PASS' } else { 'OVER' }))
+            Write-Output ('{0} vs {1} {2}: {3} more frames over 33 ms: {4}' -f $arm, $ref, $mode, [math]::Max(0, $new), $(if ($ok) { 'PASS' } else { 'OVER' }))
         }
     }
-    foreach ($arm in 'off', 'default', 'all') {
+    # the whole PR against today's game: the default arm's 1080p p99 against main's
+    foreach ($mode in 'base', 'deaths') {
+        $dp = (Med @($gates['default'].modes.$mode) 'frame_p99') - (Med @($gates['main'].modes.$mode) 'frame_p99')
+        $ok = $dp -le 1.0
+        if (-not $ok) { $bad++ }
+        Write-Output ('default vs main {0} 1080p p99 {1:+0.00;-0.00} ms: {2}' -f $mode, $dp, $(if ($ok) { 'PASS' } else { 'OVER' }))
+    }
+    foreach ($arm in 'main', 'off', 'default', 'all') {
         $f = Assert-Layers (Join-Path $o "flash_$arm\flash.json") $arm
         Write-Output ("flash $arm verdict pass={0}" -f $f.verdict.pass)
     }
