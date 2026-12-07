@@ -3,7 +3,7 @@ rem Issue 3066 (R554 item 6): gentle turns flown as one curve, control vs head. 
 rem   OPUS3066_TURNS.bat <head commit> <control commit>
 rem   head:    PR 3073's head (has godot/bench/turn_clip_3066.gd and tools/pc/jobs/turns_3066_report.js)
 rem   control: main without the PR (the clip script is copied into the control checkout, which lacks it)
-rem Each side, on the installed hulls, under the watchdog with the solo GPU claim: one windowed Godot run of
+rem Each side, on the installed hulls, under the watchdog (no solo claim: the fixed 60 Hz clock makes no timing claim): one windowed Godot run of
 rem turn_clip_3066.gd, 1920x1080 at a fixed 60 Hz clock, on the battle board with the battle's world (Hollow Sun sky) and
 rem the effects on. Routes (Neon's spec on run 1): the Sunward cruiser V16_37 on start60, end60, both60, one_hex60 and
 rem bend90, the Sunward battleship V17_37 on bend60_mid_bb, and references that should match main (Board, Dec 6: the
@@ -42,7 +42,7 @@ call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 rem A side that stops early is recorded as a failure, and the other side still runs (the OPUS3064 pattern).
-set "PC_GPU_MODE=solo"
+set "PC_GPU_MODE="
 call :one head %PIN_HEAD% HEAD
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% stopped early, see status.txt")
 call :one control %PIN_CONTROL% CONTROL
@@ -79,7 +79,7 @@ if errorlevel 1 (call "%JW%" fail "could not copy the clip script into the contr
 :one_clip
 set "SHA=%2"
 set "TAG=%3 %SHA:~0,8%"
-set "JW_STEP=%1 turn clips" & set "JW_EXPECT=%O%\clips" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/turn_clip_3066.gd -- --out "%O%\clips" --tag "%TAG%" > "%O%\clip.txt" 2>&1
+set "JW_STEP=%1 turn clips" & set "JW_EXPECT=%O%\clips" & call "%JW%" run 7200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/turn_clip_3066.gd -- --out "%O%\clips" --tag "%TAG%" > "%O%\clip.txt" 2>&1
 if errorlevel 1 exit /b 1
 findstr /l /c:"TURN3066_DONE" "%O%\clip.txt" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: the clip run did not finish, see %1\clip.txt")
