@@ -101,6 +101,14 @@ Key findings from the timing numbers:
 - **Side, camera, picture, pixel boxes:** All 8 `head/look/moments/*.png` strips (`cams 170 and 26`) and `head/gate/scene_base.png`, `head_off/gate/scene_base.png`, `head_noshadow/gate/scene_base.png` (`1920x1080`).
 - **Findings:** Zero new code-drawn visible shapes (RULEBOOK 6.9a PASS), zero new shimmer, aliasing, black boxes, sprite-edge seams, or nebula wake clipping borders. The bright white flare on the top-right enemy ship in `head/gate/scene_base.png` `(1295..1365, 355..410)` and `head_noshadow/gate/scene_base.png` `(1260..1345, 355..430)` is an existing spinal/lance hit flash caught mid-impact on those wall-clock frames, not a new highlight artifact.
 
+## Ship Hull Check (Dec 8 06:20Z Board Rule)
+
+- **Scope and reference images:** Issue #3063 and PR #3085 (`0191a38d`) are an effects-only PR with zero ship mesh, hull texture, or hardpoint edits (`### Ships` stays `n/a` under Ryan's bar). Neither issue #3063 nor PR #3085 names any ship reference images (only `neon_visual_moonshot_1206.md` sections 3, 5, 7, 8, 9 and `fx_graphics_overlap_map_1206.md`; no concept art, Ryan picks, or forged ship sheets), so no reference-to-capture ship table applies.
+- **Cam 26 audit of the installed ship visible in this packet (`I15_11` Glasswright Prism):** All four `look_moments_3063.json` rows use `"focus": "target"`, framing `I15_11` at cam 26 (`V16_37` is the off-camera attacker). Checked on `head/look/moments/fx3063_death__c26.png` cell 0 (`384x216`, `t = 0.0`, undamaged hull; matches `control` `3187a41d` at `mean 0.000000, max 0`):
+  - **Turret / gun mount base:** Central bridge mount `turret_0 (O1)` `(158..188, 96..118)` seats on the solid curved cross-spar bridge `(148..196, 98..126)` with no vent, grate, or louvre field under the mount (PASS).
+  - **Bows and edges:** Port bow spire and collar `(64..104, 148..188)` and starboard bow spire and collar `(134..174, 176..215)` seat flush onto the tapered twin hulls with no stacked, overlapping, or jutting plate boxes (PASS).
+  - **Armour plates and courses:** Port hull lattice ribs `(86..234, 38..162)`, starboard hull lattice ribs `(152..288, 52..196)`, forward bridge spar `(148..196, 98..126)`, and aft bridge spar `(200..244, 58..82)` run continuously and meet the bow collars and stern caps flush with no short-stopping or disjointed plate courses (PASS).
+
 ## Ryan's bar
 
 ### All visuals
