@@ -45,6 +45,12 @@ call "%HEAD%" ships
 if errorlevel 1 exit /b 1
 set "O=%OJ_OUT%\exe"
 if not exist "%O%" mkdir "%O%"
+rem Board 14:32Z Dec 8: EXE3055R6 hit g2_export's 1800 s ceiling at 91 % of a cold import. Import the cold checkout first as its own
+rem step (CPU only, 5400 s ceiling, its own log), so g2_export's import finds it warm and keeps its 1800 s cap.
+set "PC_GPU_MODE=none"
+set "JW_STEP=cold import before export" & set "JW_EXPECT=%OJ_REPO%\godot\.godot\global_script_class_cache.cfg" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\cold_import_log.txt" 2>&1
+if errorlevel 1 (call "%JW%" fail "cold import, see exe\cold_import_log.txt" & exit /b 1)
+set "PC_GPU_MODE="
 set "X=%VT%\build\export-3055-%PIN_NEW:~0,8%"
 set "G2_EXPORT_TO=%X%"
 rem Artoo on PR 3079: this export writes its own log, never the shared shots\g2_export_log.txt another export may truncate.
