@@ -2377,7 +2377,7 @@ function Write-HoldKept($dir, $why) {
   Write-SlotHealLog "GPU warm slot kept: $(Split-Path -Leaf $dir) ($why)"
 }
 function Assert-NoSlotProcess($dir) {
-  $processes = if ($unix) { @(& (Get-Command ps -CommandType Application).Source -eo 'pid=,args=') } else {
+  $processes = if ($unix) { @(& (Get-Command ps -CommandType Application | Select-Object -First 1).Source -eo 'pid=,args=') } else {
     @(Get-CimInstance Win32_Process -OperationTimeoutSec 5 | Where-Object { $_.ProcessId -ne $PID } |
       ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" })
   }
