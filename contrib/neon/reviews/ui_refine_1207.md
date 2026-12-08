@@ -125,3 +125,62 @@ All panels and comparison sheets are delivered under `docs/shots/issue-3282-neon
 - **Image-gen micro-artifact notes (for real Godot UI implementation):**
   - Battle HUD H5 is pure untouched image generation at the compressed 18% deck height; minor micro-text drift remains at native `1376x768` (`42 / G0` for `42 / 60`, `+15% GRIT` for `+15% CRIT`, `Station Dlocks LOS` for `Station blocks LOS`, Bay 2's Port/Starboard glyphs read as stepped triangles rather than smooth pie wedges, and `Turn left` dropped its arrow icon in the final compact pass). In live Godot UI, all labels and directional arc icons render from crisp vector/font assets cleanly.
   - Shipyard R5 combines two aligned image-generated passes (Attempt 1's clean fleet cards, `ARMOR 30%`, and crisp armament rows with Attempt 2's pixel-aligned wide-lance/clean-label schematic well; zero hand-drawn pixels). A tiny micro-serif on `ENG` (`ENC`) and `+119 crealts` remain at native crop resolution; live Godot fonts will render them cleanly.
+
+---
+
+## 5. Run 3: Contextual Battle HUD Options (H6-A, H6-B, H6-C) and Rules-Exact Shipyard R6
+
+Refs #3282, #3224 (Ryan Dec 8 05:50 UTC feedback on H5 and R5).
+
+### Battle HUD H6: Moving Target Info onto the Clicked/Hovered Ship (Three Options Beside H5)
+
+All three H6 options preserve H5's warm iron-charcoal matte metal, real bevel depth, left `YOUR FLEET` rail, `ROUND 2 / YOUR TURN` and `ASHFALL HULLBREAKERS` headers, single orange `END SHIP`, and 6 icon orders, while **removing the permanent Target bay from the bottom bar** so both bottom corners open back up to the 3D space battlefield.
+
+| Option | Interaction pattern | Permanent bottom dock size (on 1376x768) | Permanent screen area vs H5 (`18.0%`) | Screen freed vs H5 at rest | Notes & trade-offs |
+|---|---|---|---|---|---|
+| **H5 (Baseline)** | Full-width 4-bay permanent bottom bar | `1376 x 138` (`100% w x 18.0% h`) | `18.0%` | Baseline | Always visible, but target bay occupies ~28% of the bottom bar even when no enemy is selected. |
+| **H6-A (Click Card)** | Bottom bar keeps only active ship paper-doll, move pips, compact weapon icons, and orders. Clicking an enemy opens a compact beveled Target Card anchored beside that ship with a thin leader line; click `PROW / MID / ENG` on the card's silhouette to call the shot. | `930 x 108` (`67.6% w x 14.1% h`, centered) | `9.5%` | **47.2% less deck area** (**+8.5% total screen** freed; still **+4.1%** more open screen even with the ~4.4% Target Card open) | Clean, familiar PC tactics pattern (closest to XCOM/BattleTech); zero hover pop-in noise while panning. |
+| **H6-B (Hover Then Pin)** | Ultra-compact centered dock. Hovering any ship floats a light 1-line Hover Pill (`CINDER VOW · 135/135 · SH 40/40 · Click to pin`); clicking pins the full Target Card (`[ESC]` + ember pin badge) beside the ship; `Esc` or empty click closes it. | `890 x 104` (`64.7% w x 13.5% h`, centered) | `8.8%` | **51.3% less deck area** (**+9.2% total screen** freed at rest) | **Recommended all-round default:** instant 1-line glance on hover across the whole fleet without clicking, plus rock-solid pinned called-shot controls when you commit. |
+| **H6-C (Radial Target Ring + Slim Mini-Deck)** | Slimmest centered mini-dock with 2x2 weapon icon tiles (`44%`, `ARC`, `54%`, `RNG`). Clicking an enemy opens a machined warm iron-charcoal **Radial Target Ring** directly around the target ship (ship stays visible in the open ring center!), with thickened Glacier prow-shield catch arc (`7`), curved clickable `PROW / MID / ENG` petals, and a docked `Flank 44% · Lance 54% · [!] Station blocks LOS` strip. | `880 x 100` (`64.0% w x 13.0% h`, centered) | `8.3%` | **53.7% less deck area** (**+9.7% total screen** freed at rest) | **Boldest diegetic option:** zero rectangular popup box covering nearby hexes; eye stays locked directly on the target ship in 3D space. |
+
+### Shipyard R6: Real `rules.gd` Arcs, `30-60 deg` Overlap, Shared `2 : 5 : 7` Scale, and Labelled Armament
+
+Fixes all three issues Ryan flagged on R5:
+1. **Real `_in_arc_angle` firing arcs with visible `30-60 deg` overlap (`godot/rules/rules.gd:362-368`):**
+   - `Oath lance` (Fore, `arc == "F"`): `abs(a) <= 60.5` -> **`-60` to `+60 deg`** off the bow (`120 deg` cone).
+   - `Heavy sear flank battery · Starboard` (`arc == "S"`): **`+30` to `+150 deg`** off the bow (`120 deg` cone).
+   - `Heavy sear flank battery · Port` (`arc == "P"`): **`-30` to `-150 deg`** off the bow (`120 deg` cone).
+   - Because Fore extends to `+/-60 deg` and each flank begins at `+/-30 deg`, **Oath lance and each Heavy sear broadside overlap between `30` and `60 deg` off the bow on both sides** out to 5 hexes. R6 highlights both 30-degree overlap wedges in a brighter warm-amber double layer, explicitly labelled `30-60 deg overlap`.
+2. **One shared hex-distance scale (`tables.json W`) with faint concentric rings (`2`, `5`, `7`) and a 2-hex Spark flak ring clearing the hull:**
+   - `Resolve of the Reach` (`HULLS.cathedral`, `size 0.95`) is a 1-hex ship (not in `TWO_HEX_CLS`), oriented bow-left into the Fore lance cone.
+   - Faint concentric hex rings show exact relative reach: **`Spark flak` = `2` hexes** (all-round dashed point-defence ring reaching past the hull), **`Heavy sear` flanks = `5` hexes** (dashed optimal arc at `3`), and **`Oath lance` = `7` hexes** (dashed optimal arc at `6`).
+3. **Plainly labelled armament rows (no unlabelled raw numbers):**
+   - Header micro-legend: `VOLLEY · RANGE · BASE HIT`.
+   - Every row labels each figure directly (`35 dmg · Range 5 (best 3) · 76% hit`, `20 dmg · 60% shield pierce · Range 7 · 82% hit`, `9 dmg (3x wings/torp) · Range 2 · 80% hit`), with full shot-count, falloff, and crit details on hover.
+
+### Verified Real Game Values Audit (`tables.json` and `rules.gd`)
+
+Every number drawn across H6-A, H6-B, H6-C, and R6 was verified directly against `godot/rules/data/tables.json` and `godot/rules/rules.gd`:
+
+| Entity / Stat | Value drawn | Exact rule / table source |
+|---|---|---|
+| `Resolve of the Reach` (`cathedral`, Mk I, `voidsworn`) | Hull `220` (`PROW 66`, `MID 99`, `ENG 55`; wounded battle state `136/220` = `66 + 70 + 0`), Shield `60` (`42/60` in battle), Armor `30%`, Speed `2` (battle `3`; `ENG` broken -> `1` move pip), Turns `1`, Command `5`, Ev `0` | `tables.json HULLS.cathedral`, `SHIELD_POOL_MULT = 2`; `rules.gd:646, 1544-1546, 2017, 4074` |
+| `Cinder Vow` (`penitent`, Hover Pill in H6-B) | Hull `135/135`, Shield `40/40` (`sh 20 * 2`), Command `3` | `tables.json HULLS.penitent`, `SHIELD_POOL_MULT = 2` |
+| `Cold Watch` (`harrow`) | Hull `85`, Shield `28` (`sh 14 * 2`), Command `2`; Fleet CP `5 + 3 + 2 = 10/10` | `tables.json HULLS.harrow` |
+| `Hullbreaker raider` (`c_raider`, `corsair`, Sector 1 scaled) | Hull `26/26`, Shield `9/9`, Prow catch `7` (`round(9 * (0.85 - 0.05))`), Armour `5%`, Evasion `28` | `tables.json HULLS.c_raider`, `SHIELD_COV.Frigate`, `SHIELD_COV_FAC.corsair`; `rules.gd:377-395` |
+| `Heavy sear flank battery` (Port / Starboard) | `5 shots x 7 dmg = 35 dmg`, `Range 5 (best 3)`, base hit `76%` (`acc 72 + 4 las`), falloff `4%/hex` (`ceil(8/2)`), crit `6%`, arcs `30-150 deg` / `-30 to -150 deg`; battle hit vs Raider at `d = 4`, still (`+10`), `MID` called shot (`-10`) = **`44%`** | `tables.json W.hbattery`, `FAC_WTRAIT.voidsworn`; `rules.gd:215, 366-367, 3360-3440` |
+| `Oath lance` (Fore) | `1 shot x 20 dmg = 20 dmg`, `60% shield pierce`, `Range 7 (best 6)`, base hit `82%`, falloff `6%/hex`, crit `10%`, arc `-60 to +60 deg`; battle hit vs Raider at `d = 4`, still (`+10`), `MID` called shot (`-10`) = **`54%`** | `tables.json W.lance`; `rules.gd:365, 3360-3440, 3737` |
+| `Spark flak` (All round, Point defence) | `3 shots x 3 dmg = 9 dmg`, `3x` vs fighters/torpedoes (`vsSq 3`), `0.6x` vs ships (`vsCap 0.6`), `Range 2`, base hit `80%`, `360 deg` all round | `tables.json W.flak`; `rules.gd:363` |
+| Called shot (`MID`) | `-10%` aim, `+15%` crit chance | `tables.json CALLED_SHOT`; `rules.gd:4277, 4389` |
+
+### Run 3 Delivered Files (`docs/shots/issue-3282-neon/`)
+- `battle_hud_H5_H6A_sheet.png` (`2608x792`, 720 px artwork row: H5 vs H6-A Click Card)
+- `battle_hud_H6A.png` (`1920x1080`), `battle_hud_H6A_card.png` (`535x242`), `battle_hud_H6A_dock.png` (`956x160`)
+- `battle_hud_H5_H6B_sheet.png` (`2608x792`, 720 px artwork row: H5 vs H6-B Hover Then Pin)
+- `battle_hud_H6B.png` (`1920x1080`), `battle_hud_H6B_hover_pin.png` (`765x269`)
+- `battle_hud_H5_H6C_sheet.png` (`2608x792`, 720 px artwork row: H5 vs H6-C Radial Target Ring)
+- `battle_hud_H6C.png` (`1920x1080`), `battle_hud_H6C_ring.png` (`455x466`), `battle_hud_H6C_dock.png` (`907x152`)
+- `shipyard_R5_R6_sheet.png` (`2608x792`, 720 px artwork row: R5 vs R6 Exact Rules Arcs & Labelled Armament)
+- `shipyard_R6.png` (`1920x1080`), `shipyard_R6_diagram.png` (`450x324`), `shipyard_R6_armament.png` (`450x308`)
+
+**RULEBOOK 6.9a & generation notes:** All four Run 3 panels keep authored/textured space lighting, gantry haze, thruster plumes, and machined iron-charcoal bevels (zero plain code-shape glow blobs or neon halos). R6 combines pixel-aligned image-generated passes (`shipyard_r6` base + left-pointing bow/flak pass + clean `Cruiser · Mark II` / `+119 credits` passes; zero hand-drawn pixels). Minor small-font generative softening inside the narrow bottom docks (`42 / G0` on H6-A, `Turn left` missing its arrow icon on H6-C, soft `+119 credits` letters on R6) will render crisply from native Godot vector/font assets in implementation.
