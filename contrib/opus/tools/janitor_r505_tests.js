@@ -1,6 +1,7 @@
 'use strict';
 // Run the real low-space pass and runner gate on isolated TEMP fixtures and a local Git origin.
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -967,7 +968,91 @@ function checkBoardRelayClones() {
   const unknownNewest = relayClone(unknown, 'unknown-issue');
   const result = put(checkout(open, 'shots/proof.png'), 'result outside the clone');
   const notDirect = relayClone(open, 'outer/inner-clone');
-  const removed = [ancestor, tip, closedNewest];
+
+  // Issue 3403: joined cloud pilot relay clones (pc-in-* on voidsworn-relay-2) whose only untracked files are
+  // JOIN*.bat outputs matching a tracked whole-file sha256 list and unchanged tracked split parts count as clean.
+  const relay2Origin = path.join(fixture, 'board-relay2-origin.git');
+  git('init', '-q', '--bare', relay2Origin);
+  const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
+  const blendP0 = Buffer.from([0x1f, 0x8b, 0x08, 0x00, ...Buffer.from('blend-gz-part-00-bytes')]);
+  const blendP1 = Buffer.from([0x00, 0xff, 0x10, 0x00, ...Buffer.from('blend-gz-part-01-bytes')]);
+  const blendWhole = Buffer.concat([blendP0, blendP1]);
+  const glbP0 = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00, ...Buffer.from('glb-part-00-payload-bytes')]);
+  const glbP1 = Buffer.from([0x00, 0x42, 0x49, 0x4e, 0x00, ...Buffer.from('glb-part-01-payload-bytes')]);
+  const glbWhole = Buffer.concat([glbP0, glbP1]);
+  const binP0 = Buffer.from([0x00, 0x01, 0x02, 0x03, ...Buffer.from('bin-part-00-bytes')]);
+  const binP1 = Buffer.from([0x04, 0x05, 0x06, 0x00, ...Buffer.from('bin-part-01-bytes')]);
+  const binWhole = Buffer.concat([binP0, binP1]);
+  const joinBatText = [
+    '@echo off',
+    'cd /d "%~dp0"',
+    'copy /b "I15_11\\GP1.blend.gz.part*" "I15_11\\GP1.blend.gz" > nul',
+    'copy /b "I15_11\\export\\I15_11.glb.part*" "I15_11\\export\\I15_11.glb" > nul',
+    'copy /b "I15_11\\export\\_gltf_source\\I15_11.bin.part*" "I15_11\\export\\_gltf_source\\I15_11.bin" > nul',
+    'echo Compare the hashes above with blend_gz_whole_sha256.txt and glb_whole_sha256.txt.',
+  ].join('\r\n') + '\r\n';
+  function seedRelayInputBranch(branchName, { includeShaList = true, omitGlbPart1 = false } = {}) {
+    const work = path.join(fixture, `relay2-seed-${branchName}`);
+    git('init', '-q', '-b', branchName, work);
+    const base = path.join(work, 'pilots-r13');
+    put(path.join(base, 'JOIN_BLENDS.bat'), joinBatText);
+    put(path.join(base, 'I15_11/GP1.blend.gz.part00'), blendP0);
+    put(path.join(base, 'I15_11/GP1.blend.gz.part01'), blendP1);
+    put(path.join(base, 'I15_11/export/I15_11.glb.part00'), glbP0);
+    if (!omitGlbPart1) put(path.join(base, 'I15_11/export/I15_11.glb.part01'), glbP1);
+    put(path.join(base, 'I15_11/export/_gltf_source/I15_11.bin.part00'), binP0);
+    put(path.join(base, 'I15_11/export/_gltf_source/I15_11.bin.part01'), binP1);
+    put(path.join(base, 'pilots_sha256.txt'), `${sha256(blendP0)}  ./I15_11/GP1.blend.gz.part00\n`);
+    if (includeShaList) {
+      put(path.join(base, 'blend_gz_whole_sha256.txt'), `${sha256(blendWhole)}  I15_11/GP1.blend.gz\n`);
+      put(path.join(base, 'glb_whole_sha256.txt'),
+        `${sha256(glbWhole)}  I15_11/export/I15_11.glb\n${sha256(binWhole)}  I15_11/export/_gltf_source/I15_11.bin\n`);
+    }
+    git('-C', work, 'add', '.');
+    git('-C', work, 'commit', '-qm', `seed ${branchName}`);
+    git('-C', work, 'push', '-q', relay2Origin, `HEAD:refs/heads/${branchName}`);
+  }
+  seedRelayInputBranch('pc-in-2964r13');
+  seedRelayInputBranch('pc-in-2964-nolist', { includeShaList: false });
+  seedRelayInputBranch('pc-in-2964-missingpart', { omitGlbPart1: true });
+  const joinedIssue = 'issue-2964';
+  function relay2Clone(branchName, dirName) {
+    const dir = checkout(joinedIssue, dirName);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    git('clone', '-q', '--no-hardlinks', '--branch', branchName, relay2Origin, dir);
+    return dir;
+  }
+  function writeJoinedOutputs(dir) {
+    put(path.join(dir, 'pilots-r13/I15_11/GP1.blend.gz'), blendWhole);
+    put(path.join(dir, 'pilots-r13/I15_11/export/I15_11.glb'), glbWhole);
+    put(path.join(dir, 'pilots-r13/I15_11/export/_gltf_source/I15_11.bin'), binWhole);
+  }
+  const joinedClean = relay2Clone('pc-in-2964r13', 'pc-in-2964r13');
+  writeJoinedOutputs(joinedClean);
+  const joinedBadByte = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-badbyte');
+  writeJoinedOutputs(joinedBadByte);
+  const flipped = Buffer.from(glbWhole);
+  flipped[0] ^= 1;
+  put(path.join(joinedBadByte, 'pilots-r13/I15_11/export/I15_11.glb'), flipped);
+  const joinedExtra = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-extra');
+  writeJoinedOutputs(joinedExtra);
+  put(path.join(joinedExtra, 'pilots-r13/I15_11/extra_notes.txt'), 'extra untracked file beside joined outputs\n');
+  const joinedNoList = relay2Clone('pc-in-2964-nolist', 'pc-in-2964-nolist');
+  writeJoinedOutputs(joinedNoList);
+  const joinedDirtyPart = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-dirtypart');
+  writeJoinedOutputs(joinedDirtyPart);
+  put(path.join(joinedDirtyPart, 'pilots-r13/I15_11/export/I15_11.glb.part00'), 'edited tracked split part\n');
+  const joinedMissingPart = relay2Clone('pc-in-2964-missingpart', 'pc-in-2964-missingpart');
+  writeJoinedOutputs(joinedMissingPart);
+  // Unpublished HEAD + corrupted joined file (same byte length): cheap GitHub check must reject before hashing.
+  const joinedUnpubCheap = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-unpub');
+  git('-C', joinedUnpubCheap, 'commit', '--allow-empty', '-qm', 'local unpublished relay commit');
+  writeJoinedOutputs(joinedUnpubCheap);
+  put(path.join(joinedUnpubCheap, 'pilots-r13/I15_11/export/I15_11.glb'), flipped);
+  const joinedNewest = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-newest');
+  writeJoinedOutputs(joinedNewest);
+
+  const removed = [ancestor, tip, closedNewest, joinedClean];
   const untouched = [result, notDirect, worktree];
   const holds = [
     [tracked, /uncommitted or untracked files/],
@@ -983,31 +1068,41 @@ function checkBoardRelayClones() {
     [linked, /has worktree links/],
     [linkedCheckout, /linked worktree or external Git directory/],
     [unknownNewest, /could not confirm the state of issue #3382/],
+    [joinedBadByte, /joined file sha256 mismatch: pilots-r13\/I15_11\/export\/I15_11\.glb/],
+    [joinedExtra, /uncommitted or untracked files .*extra_notes\.txt is not in a tracked whole-file sha256 list/],
+    [joinedNoList, /uncommitted or untracked files .*no tracked whole-file sha256 list/],
+    [joinedDirtyPart, /uncommitted or untracked files/],
+    [joinedMissingPart, /joined file size differs from tracked split parts: pilots-r13\/I15_11\/export\/I15_11\.glb/],
+    [joinedUnpubCheap, /HEAD .* not confirmed on GitHub/],
+    [joinedNewest, /newest clone of open issue #2964/],
   ];
-  const olderClones = [...removed, ...holds.map(([dir]) => dir)].filter(dir => dir !== newest);
+  const newestClones = [newest, joinedNewest];
+  const olderClones = [...removed, ...holds.map(([dir]) => dir)].filter(dir => !newestClones.includes(dir));
   for (const dir of olderClones) fs.utimesSync(dir, old, old);
-  fs.utimesSync(newest, recent, recent);
+  for (const dir of newestClones) fs.utimesSync(dir, recent, recent);
   if (process.platform === 'win32') {
-    run(shell, ['-NoProfile', '-Command', 'foreach ($p in ($env:OLD_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:OLD_STAMP).UtcDateTime) }; [IO.Directory]::SetCreationTimeUtc($env:NEW_CLONE, [DateTimeOffset]::Parse($env:NEW_STAMP).UtcDateTime)'],
-      { OLD_CLONES: olderClones.join('\n'), OLD_STAMP: old.toISOString(), NEW_CLONE: newest, NEW_STAMP: recent.toISOString() });
+    run(shell, ['-NoProfile', '-Command', 'foreach ($p in ($env:OLD_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:OLD_STAMP).UtcDateTime) }; foreach ($p in ($env:NEW_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:NEW_STAMP).UtcDateTime) }'],
+      { OLD_CLONES: olderClones.join('\n'), OLD_STAMP: old.toISOString(), NEW_CLONES: newestClones.join('\n'), NEW_STAMP: recent.toISOString() });
   }
   const { fixtureGitHub } = require(path.join(tools, 'janitor_neon_tests.js'));
   const apiDir = path.join(fixture, 'board-api');
   const github = fixtureGitHub(apiDir, put);
-  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({ 3380: 'open', 3381: 'closed' }));
+  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({ 3380: 'open', 3381: 'closed', 2964: 'open' }));
   const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: source,
-    PC_TEST_RELAY2_SOURCE: source, PC_TEST_GH: github.exe, PC_TEST_COMMAND_LINES: 'godot --path "' + processPath + '"' };
+    PC_TEST_RELAY2_SOURCE: relay2Origin, PC_TEST_GH: github.exe, PC_TEST_COMMAND_LINES: 'godot --path "' + processPath + '"' };
   const decision = (log, dir) => log.split(/\r?\n/).find(line => line.includes(dir + ' (')) || '';
   const preview = ps(janitor, ['--dry-run'], opts);
   for (const dir of removed) {
     assert(exists(dir), 'preview must not remove ' + dir);
     assert.match(decision(preview, dir), /^would remove .*relay clone: HEAD .* confirmed on GitHub/);
   }
+  assert.match(decision(preview, joinedClean), /3 joined outputs match tracked sha256 list/);
   const log = ps(janitor, ['--low-space'], opts);
   for (const dir of removed) {
     assert(!exists(dir), dir + ' should be removed\n' + log);
     assert.match(decision(log, dir), /^removed .*relay clone: HEAD .* confirmed on GitHub/);
   }
+  assert.match(decision(log, joinedClean), /3 joined outputs match tracked sha256 list/);
   for (const [dir, why] of holds) {
     assert(exists(dir), dir + ' should be kept\n' + log);
     assert.match(decision(log, dir), why, log);
@@ -1017,7 +1112,7 @@ function checkBoardRelayClones() {
     assert.equal(decision(log, dir), '');
   }
   assert.match(log, /cleanup freed - finished relay clone -/);
-  console.log('PASS #3380: finished Board relay clones removed and reported, with GitHub, Git state, rerun and process holds');
+  console.log('PASS #3380: finished Board relay clones (including #3403 joined outputs) removed and reported, with GitHub, Git state, sha256, rerun and process holds');
 }
 function checkIssue3395() {
   const facts = JSON.parse(fs.readFileSync(path.join(tools, 'facts.json'), 'utf8'));
