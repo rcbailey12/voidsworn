@@ -26,7 +26,10 @@ the breach damage review per ship, about 100 KB each), so a review can be matche
 | `<CODE>_normal.jpg` | tangent-space normal map (MikkTSpace, OpenGL +Y), 2048 |
 | `<CODE>_emissive.jpg` | windows, lenses, engine throats (sRGB), 2048; the material sets `KHR_materials_emissive_strength` 4 |
 
-Both glb files point at the same four images by relative URI, so the paint is stored once. The glb files carry no tangents: Godot's
+Both glb files point at the same four images by relative URI, so the paint is stored once. None of these files go into the game package (issue 3081): the
+generated scenes in `gen/` embed their own GPU-compressed copies of the maps, so `godot/export_presets.cfg` leaves out the glb
+files, the maps and `previews/`; only `detail/` (loaded by `render/look.gd`) ships. `main/export_ship_check.gd` and
+`godot/tools/ci/test/ship_pictures_export_check.gd` fail if a source map is packed again. The glb files carry no tangents: Godot's
 importer generates MikkTSpace tangents (the method the bake used). A 4096 set of the same files lives on Ryan's PC in
 `Downloads\voidsworn_test\a4\godot_hi\` for a max-detail option (too big for the repo).
 
