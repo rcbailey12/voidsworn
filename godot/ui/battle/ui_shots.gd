@@ -38,9 +38,16 @@ func _parts() -> Array:
 	var out: Array = []
 	var lg = h.ledger
 	if lg != null and lg.is_visible_in_tree() and lg.modulate.a > 0.05:
-		out.append(["KEEL shelf", Rect2(lg.get_global_position() + lg.sheet_r.position, lg.sheet_r.size)])
+		out.append(["H5 deck", Rect2(lg.get_global_position() + lg.sheet_r.position, lg.sheet_r.size)])
+		if lg.rail_r.has_area():
+			out.append(["fleet rail", lg.rail_r])
 		if lg.log_r.has_area() and not h.log_open:
 			out.append(["floating log", lg.log_r])
+	if h.target_card != null and h.target_card.is_visible_in_tree() and h.target_card.modulate.a > 0.05:
+		if h.target_card.is_pinned():
+			out.append(["H6-B pinned card", h.target_card.pinned_rect()])
+		if h.target_card.hover_pill != null and h.target_card.hover_pill.visible:
+			out.append(["H6-B hover readout", h.target_card.hover_rect()])
 	var named := [["battle log", h.log_panel], ["legend", h.legend], ["hover tip", h.tip], ["tip card", h.tipcard],
 		["enemy chip", h.aichip]]
 	for n in named:
@@ -194,10 +201,13 @@ func run(battle) -> void:
 		b.cam.glide(mid, 0.3)
 		await get_tree().create_timer(0.9).timeout
 		_hover_hex(int(b.VU[tgt]["q"]), int(b.VU[tgt]["r"]))
+		var hover_sp: Vector2 = b.cam.unproject_position(b.board.hex_world(int(b.VU[tgt]["q"]), int(b.VU[tgt]["r"])))
+		b._hover_uid = ""
+		b._on_hover(hover_sp)
+		await _shot("2b_hover_ship")
 		b._on_click()
 		await _idle()
-		_hover_hex(int(b.VU[tgt]["q"]), int(b.VU[tgt]["r"]))
-		_note(true, "3_enemy_clicked: %s (%s)" % [b._name(tgt), "in reach, odds shown" if b.target == tgt else ("attack-move preview" if b.atk != null else "out of reach")])
+		_note(b.hud.is_target_pinned(), "3_enemy_clicked: %s (%s)" % [b._name(tgt), "in reach, H6-B card pinned" if b.target == tgt else ("attack-move preview" if b.atk != null else "out of reach, pinned")])
 		await _shot("3_enemy_clicked")
 		b._on_key(KEY_ESCAPE)
 		await _idle()
@@ -258,9 +268,11 @@ func run(battle) -> void:
 			_hover_hex(int(b.VU[t2]["q"]), int(b.VU[t2]["r"]))
 			b._on_click()
 			await _idle()
-			_hover_hex(int(b.VU[t2]["q"]), int(b.VU[t2]["r"]))
-			_note(b.target == t2, "5_enemy_targeted: %s targeted after a move, %d guns bear" % [b._name(t2), b._firing_set(t2).size()])
+			_note(b.target == t2 and b.hud.is_target_pinned(), "5_enemy_targeted: %s targeted after a move, %d guns bear" % [b._name(t2), b._firing_set(t2).size()])
 			await _shot("5_enemy_targeted")
+			b._call_section("mid")
+			await _idle()
+			await _shot("5b_pinned_called_shot")
 			b._on_key(KEY_ESCAPE)
 			await _idle()
 	# 6. the enemy's turn: end the ship that is up

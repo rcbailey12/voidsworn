@@ -242,6 +242,7 @@ var softlock_s := 60.0
 var plan = null               # a rehearsed move: the reach state the ghost shows; nothing goes to the rules until it is confirmed
 var plan_k := ""              # its hex
 var target := ""              # the enemy the ship that is up has targeted: the odds show; a second click, Enter or Fire commits
+var _pinned_uid := ""         # H6-B (R570): the one ship whose floating target card is pinned beside it
 var atk = null                # a rehearsed attack-move on that target: {st, n, of} (the target is out of reach from here)
 # Issue 1589 (Ryan, Nov 22 2026): the whole turn is planned on the ghost, then one commit plays it as one event. aims are the
 # planned volleys from the ghost ({tid, guns}); plan_steps holds what the plan looked like before each step, so Backspace
@@ -5480,6 +5481,9 @@ func _end_flow() -> void:
 	inspect = ""
 	hud.set_panel({})
 	hud.set_target({})
+	_pinned_uid = ""
+	hud.unpin_target()
+	hud.clear_hover_ship()
 	if board != null:
 		board.set_process_unhandled_input(false)
 		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
@@ -7111,6 +7115,10 @@ func _on_key(k: int) -> void:
 				return
 			elif armed >= 0:
 				armed = -1
+			elif _pinned_uid != "" or hud.is_target_pinned():
+				_pinned_uid = ""
+				inspect = ""
+				hud.unpin_target()
 			elif inspect != "":
 				inspect = ""
 			else:
@@ -7485,13 +7493,23 @@ func _on_hover(p: Vector2) -> void:
 			if views.has(hid) and is_instance_valid(views[hid]):
 				views[hid].set_hot(true)
 			_hover_uid = hid
-			if api != null and api.phase == "player" and not busy and target == "" and sel != "":
+			if api != null and api.phase == "player" and not busy and sel != "":
 				if _api_free():
-					hud.set_panel(_panel_info())
-					hud.set_target(_target_info())
+					if target == "":
+						hud.set_panel(_panel_info())
+						hud.set_target(_target_info())
+					if hid != "":
+						hud.set_hover_ship(_hover_ship_info(hid), _ship_screen_pos(hid))
+					else:
+						hud.clear_hover_ship()
 				else:
 					_ptr_stale = true   # pending: the publish fills them
-	hud.show_tip(_tip(), p)
+			elif hid == "":
+				hud.clear_hover_ship()
+	if _hover_uid != "" and not hud.target_card.hover_data.is_empty():
+		hud.show_tip("", Vector2.ZERO)
+	else:
+		hud.show_tip(_tip(), p)
 	_ptr_depth -= 1
 
 
@@ -7565,14 +7583,28 @@ func _on_click() -> void:
 			return
 		var act := _active_id()
 		if act != "" and act != u["id"]:
-			# the rules keep the acting ship up until it ends: show the other ship, and say how to finish this one
-			inspect = u["id"]
-			plog.note("inspects")
-			hud.toast("The %s is mid-turn: finish it first (Space ends the ship)." % _name(act))
+			# the rules keep the acting ship up until it ends: toggle H6-B pin for the other ship
+			var uid := str(u["id"])
+			if _pinned_uid == uid:
+				_pinned_uid = ""
+				inspect = ""
+				hud.unpin_target()
+			else:
+				_pinned_uid = uid
+				inspect = uid
+				plog.note("inspects")
+				hud.toast("The %s is mid-turn: finish it first (Space ends the ship)." % _name(act))
 			_refresh_ui()
 			return
 		if not _usable(u):
-			inspect = u["id"]
+			var uid := str(u["id"])
+			if _pinned_uid == uid:
+				_pinned_uid = ""
+				inspect = ""
+				hud.unpin_target()
+			else:
+				_pinned_uid = uid
+				inspect = uid
 			_refresh_ui()
 			return
 		select(u["id"], "pick")
@@ -7580,16 +7612,30 @@ func _on_click() -> void:
 		handed_t = Time.get_ticks_msec() / 1000.0
 		return
 	if not u.is_empty() and u["side"] == "enemy":
-		# F1 (R63, Ryan Nov 1): clicking an enemy never fires. The first click targets it (or only inspects it when the
-		# ship that is up cannot reach it); a second click on the same enemy, Enter, or the card's Fire button commits.
+		# F1 + H6-B (R570): first click targets & pins the H6-B card; clicking an already-aimed enemy commits (and closes the card);
+		# clicking an un-aimed pinned enemy again toggles its card closed.
+		var uid := str(u["id"])
 		if _usable(s):
-			if (atk != null and target == u["id"]) or _aimed(str(u["id"])):
+			if (atk != null and target == uid) or _aimed(uid):
 				_confirm()
 				return
-			_target(u["id"])
+			if _pinned_uid == uid and target != uid:
+				_pinned_uid = ""
+				inspect = ""
+				hud.unpin_target()
+				_refresh_ui()
+				return
+			_pinned_uid = uid
+			_target(uid)
 			return
-		inspect = u["id"]
-		plog.note("inspects")
+		if _pinned_uid == uid:
+			_pinned_uid = ""
+			inspect = ""
+			hud.unpin_target()
+		else:
+			_pinned_uid = uid
+			inspect = uid
+			plog.note("inspects")
 		_refresh_ui()
 		return
 	var hk: String = board.key(hover.x, hover.y)
@@ -7612,8 +7658,10 @@ func _on_click() -> void:
 	if plan != null or target != "" or not aims.is_empty():
 		_cancel("click")
 		return
-	if inspect != "":
+	if _pinned_uid != "" or hud.is_target_pinned() or inspect != "":
+		_pinned_uid = ""
 		inspect = ""
+		hud.unpin_target()
 		_refresh_ui()
 
 
@@ -7733,9 +7781,12 @@ func _plan_clear() -> void:
 	plan = null
 	plan_k = ""
 	target = ""
+	_pinned_uid = ""
 	atk = null
 	aims = []
 	plan_steps = []
+	if is_instance_valid(hud):
+		hud.unpin_target()
 
 
 # after the ghost moves or turns: keep each pick's guns that still bear from it, and say which picks fell away
@@ -8417,6 +8468,12 @@ func _on_action(name: String, arg) -> void:
 			_arm(int(arg))
 		"called":
 			_call_section(str(arg))
+		"close_target":
+			_pinned_uid = ""
+			if inspect == str(arg):
+				inspect = ""
+			hud.unpin_target()
+			_refresh_ui()
 		"brace":
 			_order("brace")
 		"ability":
@@ -8887,6 +8944,11 @@ func _refresh_ui() -> void:
 	hud.set_roster(rows)
 	hud.set_panel(_panel_info(not mine))
 	hud.set_target(_target_info())
+	if mine and not ended and _pinned_uid != "" and VU.has(_pinned_uid) and not VU[_pinned_uid]["dead"]:
+		hud.pin_target(_ship_card_info(_pinned_uid), _ship_screen_pos(_pinned_uid))
+	else:
+		_pinned_uid = ""
+		hud.unpin_target()
 	# F1: the activation card (the ship that is up and how to finish it) and the phase strip
 	hud.set_card(_card_info() if mine and not busy and not bot and not showcase else {})
 	hud.set_playing(busy)   # The final volley keeps the sheet hidden until its batch finishes.
@@ -9229,9 +9291,13 @@ func _panel_info(player_only := false) -> Dictionary:
 	var info := {"id": id, "name": u["name"], "cls": _class_label(u["cls"]), "side": u["side"], "flag": u["flagship"], "code": view.code if is_instance_valid(view) else "", "hp": d["hp"], "maxHp": u["maxHp"], "sh": d["sh"], "shMax": u["shMax"], "shp": d.get("shp", _z0(u.get("shp"))),
 		"routed": _routed_sides(u)}
 	var parts: Array[Dictionary] = _plate_state[id]["sections"] if _plate_state.has(id) else ShipSections.read(u)
+	info["sections"] = parts
 	info["section_losses"] = ShipSections.losses(parts)
 	var mleft := int(u.get("moveLeft", u["mp"])) if u.get("moveLeft") != null else int(u["mp"])
-	var stats := "Hull [color=#ffad3b]%s/%s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, int(_z0(ru.get("speed"))), int(u["turnsLeft"])]
+	var base_sp := int(_z0(ru.get("speed")))
+	var eng_pen := int(_z0((ru.get("st") if ru.get("st") is Dictionary else {}).get("engine")))
+	var cur_max_sp := maxi(1, base_sp - eng_pen)
+	var stats := "Hull [color=#ffad3b]%s/%s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, base_sp, int(u["turnsLeft"])]
 	if u.get("fired", false) and mleft < int(u["mp"]):
 		stats += "\n[color=#7c8674]Fired.%s[/color]" % (" Movement left: %d." % mleft if mleft > 0 else "")
 	if u.get("crew") != null:
@@ -9307,7 +9373,8 @@ func _panel_info(player_only := false) -> Dictionary:
 	info["weapons"] = ws
 	# #271: the numbers the Up block and the Fire block head show
 	info["arm"] = int(round(float(ru.get("armor", 0)) * 100.0))
-	info["move"] = [mleft, int(_z0(ru.get("speed")))]
+	info["move"] = [mleft, cur_max_sp]
+	info["base_speed"] = base_sp
 	info["turns"] = int(u["turnsLeft"])
 	if u["side"] == "player":
 		info["tag"] = "ACTING" if u["active"] else ("UP" if mine_up and not ended else "FLEET")
@@ -9712,7 +9779,8 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			hud.plates_root.set_ship(str(id), Vector2.ZERO, {}, false, cam.r, hud.k, 0)
 			continue
 		var aimed: bool = _aimed(id) or id == aim.get("t", "")
-		var full: bool = in_cut or id == sel or id == hover_id or id == target or aimed
+		var pinned_here: bool = not cutting and hud.pinned_target_id() == str(id)
+		var full: bool = in_cut or (not pinned_here and (id == sel or id == hover_id or id == target or aimed))
 		var position_3d := sv.visual_position()
 		var behind := cam.is_position_behind(position_3d)
 		var ship_sp: Vector2 = cam.unproject_position(position_3d) if not behind else Vector2.INF
@@ -9743,6 +9811,10 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		if id == target and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box)
+	if not cutting and is_instance_valid(hud.target_card):
+		var pin_sp := _ship_screen_pos(hud.pinned_target_id()) if hud.is_target_pinned() else Vector2.INF
+		var hov_sp := _ship_screen_pos(_hover_uid) if _hover_uid != "" else Vector2.INF
+		hud.update_target_card_anchors(pin_sp, hov_sp)
 
 
 # Issue 3102: the hull's fitted box (length, beam and height, turrets included) on screen, so a full plate sits clear
@@ -10021,11 +10093,95 @@ func _nem_info() -> Dictionary:
 	return _nem_last
 
 
-# The enemy aimed at (or under the pointer) and what the bearing guns are expected to take from its shield pool and hull.
-func _target_info() -> Dictionary:
+func _ship_screen_pos(uid: String) -> Vector2:
+	if uid == "" or not views.has(uid) or not is_instance_valid(views[uid]) or cam == null:
+		return Vector2.ZERO
+	var sv: ShipView = views[uid]
+	var pos_3d := sv.visual_position()
+	if cam.is_position_behind(pos_3d):
+		return Vector2.ZERO
+	return cam.unproject_position(pos_3d)
+
+
+func _hover_ship_info(uid: String) -> Dictionary:
+	if uid == "" or not VU.has(uid) or VU[uid]["dead"] or not _api_join():
+		return {}
+	var u: Dictionary = VU[uid]
+	var d: Dictionary = disp.get(uid, {"hp": u["hp"], "sh": u["sh"], "shp": _z0(u.get("shp"))})
+	var best_hit := -1
+	var no_shot := ""
+	if u["side"] == "enemy" and sel != "" and VU.has(sel) and VU[sel]["side"] == "player" and api.phase == "player":
+		var set: Array = _shown_set(uid)
+		var shot = _shot_state(uid)
+		var volley := _volley_preview(sel, set, uid, shot, _aim_sec(uid))
+		for i in set:
+			best_hit = maxi(best_hit, int((volley.get(i, {}) as Dictionary).get("hit", -1)))
+		if best_hit < 0:
+			var reason := _cant_fire_reason(uid).to_lower()
+			if "block" in reason or "sight" in reason:
+				no_shot = "LOS BLOCKED"
+			elif "arc" in reason:
+				no_shot = "OUT OF ARC"
+			elif "range" in reason:
+				no_shot = "OUT OF RANGE"
+			else:
+				no_shot = "NO SHOT"
+	return {
+		"id": uid,
+		"name": str(u["name"]),
+		"side": str(u["side"]),
+		"nem": bool(u.get("nemesis", false)),
+		"hp": float(d["hp"]),
+		"maxHp": float(u["maxHp"]),
+		"shp": float(d.get("shp", _z0(u.get("shp")))),
+		"shMax": float(u["shMax"]),
+		"best_hit": best_hit,
+		"no_shot": no_shot,
+	}
+
+
+func _ship_card_info(uid: String) -> Dictionary:
+	if uid == "" or not VU.has(uid) or VU[uid]["dead"] or not _api_join():
+		return {}
+	if VU[uid]["side"] == "enemy":
+		return _target_info(uid)
+	var u: Dictionary = VU[uid]
+	var ru = api.unit(uid)
+	if ru == null:
+		return {}
+	var d: Dictionary = disp.get(uid, {"hp": u["hp"], "sh": u["sh"], "shp": _z0(u.get("shp"))})
+	var view: ShipView = views.get(uid)
+	var parts: Array[Dictionary] = _plate_state[uid]["sections"] if _plate_state.has(uid) else ShipSections.read(u)
+	return {
+		"id": uid,
+		"name": str(u["name"]),
+		"side": "player",
+		"cls": _class_label(u["cls"]),
+		"code": view.code if is_instance_valid(view) else "",
+		"flag": u["flagship"],
+		"nem": false,
+		"hp": float(d["hp"]),
+		"maxHp": float(u["maxHp"]),
+		"sh": d["sh"],
+		"shMax": float(u["shMax"]),
+		"shp": float(d.get("shp", _z0(u.get("shp")))),
+		"arm": int(round(float(ru.get("armor", 0)) * 100.0)),
+		"ev": int(_z0(ru.get("ev"))),
+		"sections": parts,
+		"defenses": _target_defenses(ru),
+		"routed": _routed_sides(u),
+		"called": {},
+		"weapon_odds": [],
+		"bearing": 0,
+		"can_call": false,
+	}
+
+
+# The enemy aimed at (or under the pointer, or explicitly pinned) and what the bearing guns are expected to take from its shield pool and hull.
+func _target_info(tid_override := "") -> Dictionary:
 	if api == null or api.phase != "player" or ended or bot or showcase or sel == "" or not VU.has(sel) or VU[sel]["side"] != "player":
 		return {}
-	var tid := target
+	var tid := tid_override if tid_override != "" else target
 	if tid == "":
 		var hu := _unit_at(hover.x, hover.y)
 		if not hu.is_empty() and hu["side"] == "enemy":
@@ -10037,6 +10193,7 @@ func _target_info() -> Dictionary:
 	var foe = api.unit(tid)
 	if ru == null or foe == null: return {}
 	var d: Dictionary = disp.get(tid, {"hp": tu["hp"], "sh": tu["sh"]})
+	var view: ShipView = views.get(tid)
 	# with a move planned, the odds are read as the ship would stand at the planned hex (the Fire block does the same)
 	var set: Array = _shown_set(tid)
 	var shot = _shot_state(tid)
@@ -10047,16 +10204,32 @@ func _target_info() -> Dictionary:
 	var best_index := -1
 	var gun := ""
 	var kind := ""
+	var weapon_odds: Array = []
 	for i in set:
 		var p: Dictionary = volley[i]
-		es += float(p.get("shield", 0))
-		eh += float(p.get("hull", 0))
+		var w_sh := float(p.get("shield", 0))
+		var w_hl := float(p.get("hull", 0))
+		es += w_sh
+		eh += w_hl
 		var weapon: Dictionary = VU[sel]["weapons"][i]
-		if int(p.get("hit", 0)) > best:
-			best = int(p.get("hit", 0))
+		var w_hit := int(p.get("hit", 0))
+		weapon_odds.append({
+			"i": int(i),
+			"name": str(weapon["name"]),
+			"arc": str(weapon["arc"]),
+			"hit": w_hit,
+			"dmg": int(round(w_sh + w_hl)),
+			"armed": int(i) == armed,
+			"best": false,
+		})
+		if w_hit > best:
+			best = w_hit
 			best_index = int(i)
 			gun = str(weapon["name"])
 			kind = str(weapon["kind"])
+	for wo in weapon_odds:
+		if int(wo["i"]) == best_index:
+			wo["best"] = true
 	var shields := int(round(es))
 	var hull := int(round(eh))
 	var total := shields + hull
@@ -10065,8 +10238,13 @@ func _target_info() -> Dictionary:
 	var routed := _routed_sides(tu)
 	var burn_line := _burn_summary() if atk != null and target == tid else ""
 	var line := ""
+	var los_blocked := false
+	var los_text := ""
 	if set.is_empty():
-		line = "[color=#a7b09d]%s[/color]" % ("No ready gun bears on it from the planned hex." if plan != null else _cant_fire_reason(tid))
+		var raw_reason := "No ready gun bears on it from the planned hex." if plan != null else _cant_fire_reason(tid)
+		line = "[color=#a7b09d]%s[/color]" % raw_reason
+		los_blocked = "block" in raw_reason.to_lower() or "sight" in raw_reason.to_lower()
+		los_text = raw_reason
 	else:
 		if burn_line != "":
 			line = "In reach after a " + burn_line + "."
@@ -10074,8 +10252,14 @@ func _target_info() -> Dictionary:
 			var who := ("Both bearing guns" if set.size() == 2 else ("%d bearing guns" % set.size() if set.size() > 2 else "The bearing gun"))
 			line = "%s%s: about %d damage" % [who, " from the planned hex" if plan != null else "", total]
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
-	return {"name": str(tu["name"]), "flag": tu["flagship"], "nem": bool(tu.get("nemesis", false)), "hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
-		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line, "bearing": set.size(), "hit": best, "gun_index": best_index, "gun": gun, "kind": kind,
+	var parts: Array[Dictionary] = _plate_state[tid]["sections"] if _plate_state.has(tid) else ShipSections.read(tu)
+	return {"id": tid, "side": "enemy", "cls": _class_label(tu["cls"]), "code": view.code if is_instance_valid(view) else "",
+		"name": str(tu["name"]), "flag": tu["flagship"], "nem": bool(tu.get("nemesis", false)),
+		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
+		"arm": int(round(float(foe.get("armor", 0)) * 100.0)), "ev": int(_z0(foe.get("ev"))), "sections": parts,
+		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
+		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds, "can_call": _aimed(tid) and _can_act(),
+		"bearing": set.size(), "hit": best, "gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid)}
 
 

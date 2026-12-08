@@ -1,0 +1,375 @@
+extends SceneTree
+## Issue 3350 (R570): headless check for the H5 battle HUD deck and H6-B hover-then-pin target card.
+## Opens the real HUD with rules-derived 6 vs 6 fleet data, verifies:
+##   1. H5 bottom deck (~190 px at 1080) + left fleet rail + real paper-doll & move pips;
+##   2. H6-B Stage 1 hover readout (hull, Glacier shield, best hit %);
+##   3. H6-B Stage 2 pinned target card (paper-doll, armour/evasion chips, per-weapon hit %,
+##      clickable PROW/MID/ENG called-shot picking, visible Close button, single-card switch);
+##   4. All four ways to close the pinned card (Close button, Esc, empty-space click, second click on same ship);
+##   5. Zero overlaps at 6 vs 6 (deck, rail, corners, pinned card, hover readout, and all 12 ship plates),
+##      plus 17 px text floor and 4.5:1 contrast.
+## Run: godot --headless --path godot --script res://ui/battle/test/h5_h6b_hud_check.gd
+
+const HUD := preload("res://ui/battle/hud.gd")
+const API := preload("res://rules/battle_api.gd")
+const Campaign := preload("res://campaign/campaign.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
+const H5 := preload("res://ui/theme/h5_theme.gd")
+const ShipSections := preload("res://ui/battle/ship_section_state.gd")
+const StaticCaches := preload("res://render/static_caches.gd")
+
+var fails := 0
+
+
+func _init() -> void:
+	_run.call_deferred()
+
+
+func check(ok: bool, what: String) -> void:
+	print(("PASS: " if ok else "FAIL: ") + what)
+	if not ok:
+		fails += 1
+
+
+static func _lum(c: Color) -> float:
+	var f := func(v: float) -> float: return v / 12.92 if v <= 0.03928 else pow((v + 0.055) / 1.055, 2.4)
+	return 0.2126 * f.call(c.r) + 0.7152 * f.call(c.g) + 0.722 * 0.0 + 0.0722 * f.call(c.b)
+
+
+static func _contrast(a: Color, b: Color) -> float:
+	var la := _lum(a)
+	var lb := _lum(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+func _make_6v6_api() -> API:
+	var camp := Campaign.new()
+	camp.persist_on = false
+	camp.fixed_clock = true
+	var cerr := camp.load_tables()
+	var api := API.new()
+	var err := api.load_rules()
+	check(cerr == "" and err == "", "loaded godot/rules and campaign tables cleanly (%s %s)" % [cerr, err])
+	camp.seed_rng(3350)
+	camp.newRun("vex", "voidsworn")
+	# Grow the starting 3-ship fleet to 6 real hulls through campaign rules.
+	var extra_hulls := [["cathedral", "Resolve of the Reach"], ["penitent", "Ash Vigil"], ["harrow", "Pale Ember"]]
+	for item in extra_hulls:
+		var s: Dictionary = camp.newShip(item[0])
+		s["name"] = item[1]
+		camp.RUN["fleet"].append(s)
+	# Put the cathedral battleship first so active ship matches H5's Bastion silhouette and rules speed.
+	var fleet: Array = camp.RUN["fleet"]
+	var cath_idx := -1
+	for i in fleet.size():
+		if str(fleet[i].get("tpl", "")) == "cathedral":
+			cath_idx = i
+			break
+	if cath_idx > 0:
+		var cath = fleet[cath_idx]
+		fleet.remove_at(cath_idx)
+		fleet.push_front(cath)
+	var enemy_fleet := [
+		{"tpl": "c_raider"},
+		{"tpl": "c_raider"},
+		{"tpl": "c_raider"},
+		{"tpl": "c_raider"},
+		{"tpl": "c_raider"},
+		{"tpl": "c_raider"},
+	]
+	api.new_battle(camp.RUN,
+		{"campaign": true, "seed": 3350, "kind": "battle", "obj": "rout", "col": 1, "map": "open", "shape": "open", "arena": "strip",
+			"fac": "corsair", "enemies": enemy_fleet})
+	return api
+
+
+func _click_event(p: Vector2, pressed := true) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.position = p
+	e.global_position = p
+	e.pressed = pressed
+	return e
+
+
+func _run() -> void:
+	var api := _make_6v6_api()
+	var view := api.view()
+	var players: Array = []
+	var enemies: Array = []
+	for u in view["units"]:
+		if u["squadron"] or u["dead"]:
+			continue
+		if u["side"] == "player":
+			players.append(u)
+		else:
+			enemies.append(u)
+	check(players.size() == 6 and enemies.size() == 6, "6 vs 6 rules battle created (%d vs %d)" % [players.size(), enemies.size()])
+
+	# Wound active ship's MID and break ENG in rules to verify paper-doll + crippled move pips from real rules values.
+	var p0_id := str(players[0]["id"])
+	var p0_ru: Dictionary = api.unit(p0_id)
+	p0_ru["sec"]["mid"]["hp"] = int(round(float(p0_ru["sec"]["mid"]["max"]) * 0.65))
+	p0_ru["sec"]["eng"]["hp"] = 0
+	p0_ru["sec"]["eng"]["broken"] = true
+	p0_ru["st"]["engine"] = maxi(0, int(p0_ru["speed"]) - 1)
+	p0_ru["mp"] = maxi(1, int(p0_ru["speed"]) - int(p0_ru["st"]["engine"]))
+	p0_ru["shp"] = int(round(float(p0_ru["shMax"]) * 0.7))
+
+	# Damage enemy 0's ENG to broken so called-shot testing verifies broken section cannot be called.
+	var e0_id := str(enemies[0]["id"])
+	var e1_id := str(enemies[1]["id"])
+	var e0_ru: Dictionary = api.unit(e0_id)
+	var e1_ru: Dictionary = api.unit(e1_id)
+	e0_ru["sec"]["eng"]["hp"] = 0
+	e0_ru["sec"]["eng"]["broken"] = true
+	view = api.view()
+	var by_id := {}
+	for u in view["units"]:
+		by_id[str(u["id"])] = u
+
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = Vector2i.ZERO
+	await process_frame
+
+	var h := HUD.new()
+	root.add_child(h)
+	await process_frame
+	await process_frame
+
+	# Feed H5 deck + left fleet rail from real rules values.
+	h.set_info({"foe_name": "Ashfall Hullbreakers", "foe_ships": enemies.size(), "heat": 2, "heat_tip": "Threat 2 of 9."})
+	h.set_command("Fire for Effect", true, true, false, "+15 aim this round.")
+	h.set_top(2, "Your turn (6 ready)", "Objective: break their fleet", "End ship (Space)", true, false, false)
+
+	var roster: Array = []
+	var ship_codes := ["V17_37", "V15_37", "V14_23", "V14_23", "V15_37", "V14_23"]
+	for i in players.size():
+		var pu: Dictionary = by_id[str(players[i]["id"])]
+		roster.append({
+			"id": str(pu["id"]), "name": str(pu["name"]), "cls": str(pu["cls"]), "code": ship_codes[i % ship_codes.size()],
+			"hp": float(pu["hp"]), "maxHp": float(pu["maxHp"]), "shMax": float(pu["shMax"]), "shp": float(pu["shp"]),
+			"status": "Acting" if i == 0 else "Ready", "sel": i == 0, "done": false, "flag": i == 0, "new": false, "danger": 0,
+		})
+	h.set_roster(roster)
+
+	var p0_v: Dictionary = by_id[p0_id]
+	var p0_secs := ShipSections.read(p0_v)
+	var p0_weapons: Array = []
+	for w in p0_v["weapons"]:
+		var wi := int(w["i"])
+		var rw: Dictionary = p0_ru["weapons"][wi]
+		p0_weapons.append({
+			"i": wi, "name": str(w["name"]), "kind": str(w["kind"]), "arc": str(w["arc"]),
+			"range": int(rw["r"]), "distance": 4, "hit": 44 if wi == 0 else (54 if wi == 2 else -1),
+			"why": "ready" if wi in [0, 2] else ("no enemy in arc" if wi == 1 else "out of range"),
+			"ready": true, "armed": false, "dmg": 12, "cost": "free", "desc": str(w["name"]),
+		})
+	h.set_panel({
+		"id": p0_id, "name": str(p0_v["name"]), "cls": str(p0_v["cls"]), "side": "player", "flag": true,
+		"code": "V17_37", "hp": float(p0_v["hp"]), "maxHp": float(p0_v["maxHp"]),
+		"sh": p0_v["sh"], "shMax": float(p0_v["shMax"]), "shp": float(p0_v["shp"]),
+		"sections": p0_secs, "section_losses": ShipSections.losses(p0_secs),
+		"move": [int(p0_ru["mp"]), maxi(1, int(p0_ru["speed"]) - int(p0_ru["st"]["engine"]))],
+		"base_speed": int(p0_ru["speed"]),
+		"arm": int(round(float(p0_ru["armor"]) * 100.0)), "turns": int(p0_v["turnsLeft"]),
+		"stats": "Hull %d/%d   Armor %d%%   Evasion %d" % [int(p0_v["hp"]), int(p0_v["maxHp"]), int(round(float(p0_ru["armor"]) * 100.0)), int(p0_ru["ev"])],
+		"captain": "Captain Vex", "weapons": p0_weapons,
+		"orders": [
+			{"text": "Brace (B)", "act": "brace", "on": true, "tip": "Brace."},
+			{"text": "Surge", "act": "ability", "ability": "surge", "on": true, "tip": "Surge shields."},
+			{"text": "Turn left (Q)", "act": "rotl", "on": true, "tip": "Turn left."},
+			{"text": "Turn right (E)", "act": "rotr", "on": true, "tip": "Turn right."},
+		],
+	})
+	h.set_card({
+		"name": str(p0_v["name"]), "say": "", "hint": "Pick a target or end ship.",
+		"buttons": [
+			{"text": "Undo (Backspace)", "act": "undo", "on": true},
+			{"text": "End ship (Space)", "act": "end", "on": true, "big": true},
+			{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true},
+		],
+	})
+	h.add_log("Contact: Ashfall Hullbreakers, 6 ships on scanners.", "e")
+	h.ledger.ensure_layout()
+	await process_frame
+
+	# 1. Verify H5 deck height (~190 px at 1080), left fleet rail, paper-doll, move pips, arc icons.
+	check(absf(h.ledger.sheet_r.size.y - 190.0) <= 4.0, "1080p: H5 bottom deck is ~190 px tall (%.0f)" % h.ledger.sheet_r.size.y)
+	check(h.ledger.sheet_r.position.x > 100.0 and h.ledger.sheet_r.end.x < 1820.0, "1080p: H5 deck is centered with open bottom corners")
+	check(h.ledger.rail_r.has_area() and h.ledger.rail_r.end.y < h.ledger.sheet_r.position.y, "1080p: left YOUR FLEET rail sits clear above bottom deck")
+	check(h.ledger.marks.any(func(m): return m.k == "paper_doll" and m.code == "V17_37"), "H5 Bay 1 draws real silhouette paper-doll")
+	var pip_marks: Array = h.ledger.marks.filter(func(m): return m.k == "tex" and m.tex in [H5.theme_tex("pip_move_lit"), H5.theme_tex("pip_move_empty"), H5.theme_tex("pip_move_crippled")])
+	check(pip_marks.size() == int(p0_ru["speed"]), "H5 Bay 1 draws %d FTL move pips matching rules speed (%d)" % [pip_marks.size(), int(p0_ru["speed"])])
+	check(h.ledger.marks.any(func(m): return m.k == "tex" and m.tex == H5.theme_tex("pip_move_crippled")), "Broken ENG displays crossed crippled move pips")
+	var arc_glyphs: Array = h.ledger.marks.filter(func(m): return m.k == "glyph" and str(m.id).begins_with("arc_"))
+	check(arc_glyphs.size() == p0_weapons.size(), "H5 Bay 2 renders authored directional arc glyph for every weapon (%d)" % arc_glyphs.size())
+
+	# 2. Build rules-derived H6-B hover & pinned payloads for enemies 0 and 1.
+	var e0_v: Dictionary = by_id[e0_id]
+	var e1_v: Dictionary = by_id[e1_id]
+	var e0_secs := ShipSections.read(e0_v)
+	var e1_secs := ShipSections.read(e1_v)
+	var aim_cost := int(api.R.calledAim())
+	var crit_bonus := int(api.R.calledCrit())
+	var e0_hover := {
+		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "nem": false,
+		"hp": float(e0_v["hp"]), "maxHp": float(e0_v["maxHp"]), "shp": float(e0_v["shp"]), "shMax": float(e0_v["shMax"]),
+		"best_hit": 54, "no_shot": "",
+	}
+	var e0_card := {
+		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "cls": str(e0_v["cls"]), "code": "C13s_23", "nem": false,
+		"hp": float(e0_v["hp"]), "maxHp": float(e0_v["maxHp"]), "sh": e0_v["sh"], "shp": float(e0_v["shp"]), "shMax": float(e0_v["shMax"]),
+		"arm": int(round(float(e0_ru["armor"]) * 100.0)), "ev": int(e0_ru["ev"]), "sections": e0_secs,
+		"called": {"sec": "", "aim": aim_cost, "crit": crit_bonus, "secs": [
+			{"id": "prow", "name": "Weapons", "ok": true},
+			{"id": "mid", "name": "Midship", "ok": true},
+			{"id": "eng", "name": "Engines", "ok": false},
+		]},
+		"weapon_odds": [
+			{"i": 0, "name": "Heavy sear flank battery", "arc": "P", "hit": 44, "dmg": 11, "armed": false, "best": false},
+			{"i": 2, "name": "Oath lance", "arc": "F", "hit": 54, "dmg": 14, "armed": false, "best": true},
+		],
+		"bearing": 2, "hit": 54, "exp_shields": 7, "exp_hull": 18, "can_call": true,
+		"los_blocked": false, "los_text": "", "line": "Both bearing guns: about 25 damage: 7 to shields, 18 to hull.",
+	}
+	var e1_card := {
+		"id": e1_id, "name": str(e1_v["name"]), "side": "enemy", "cls": str(e1_v["cls"]), "code": "C14s_23", "nem": false,
+		"hp": float(e1_v["hp"]), "maxHp": float(e1_v["maxHp"]), "sh": e1_v["sh"], "shp": float(e1_v["shp"]), "shMax": float(e1_v["shMax"]),
+		"arm": int(round(float(e1_ru["armor"]) * 100.0)), "ev": int(e1_ru["ev"]), "sections": e1_secs,
+		"called": {"sec": "", "aim": aim_cost, "crit": crit_bonus, "secs": [
+			{"id": "prow", "name": "Weapons", "ok": true},
+			{"id": "mid", "name": "Midship", "ok": true},
+			{"id": "eng", "name": "Engines", "ok": true},
+		]},
+		"weapon_odds": [], "bearing": 0, "hit": -1, "exp_shields": 0, "exp_hull": 0, "can_call": true,
+		"los_blocked": true, "los_text": "Station blocks LOS", "line": "Station blocks LOS",
+	}
+
+	# 3. Stage 1 Hover Readout check.
+	h.set_hover_ship(e0_hover, Vector2(960, 420))
+	await process_frame
+	check(h.target_card.hover_pill.visible and not h.is_target_pinned(), "H6-B Stage 1: hovering a ship shows floating hover readout without pinning")
+	check(h.target_card.hover_pill.mouse_filter == Control.MOUSE_FILTER_IGNORE, "H6-B Stage 1: hover readout never consumes board clicks")
+
+	# 4. Stage 2 Pin on Click + Called-Shot on Paper-Doll + Single-Card Switch.
+	var actions_seen: Array = []
+	h.action.connect(func(n: String, arg: Variant) -> void: actions_seen.append([n, arg]))
+
+	check(h.click_ship(e0_card, Vector2(1050, 420)), "H6-B Stage 2: clicking enemy 0 pins full target card")
+	await process_frame
+	check(h.is_target_pinned() and h.pinned_target_id() == e0_id and h.target_card.pinned_card.visible, "Pinned card is visible for enemy 0")
+	check(not h.target_card.hover_pill.visible, "Hover readout hides for the ship whose pinned card is already open")
+	check(h.target_card.close_rect.size.x >= 28.0 and h.target_card.close_rect.size.y >= 28.0, "Pinned card has a visible >= 28x28 close button")
+
+	# Click PROW, MID, and broken ENG on the pinned target paper-doll silhouette.
+	for sec in ["prow", "mid", "eng"]:
+		var sr: Rect2 = h.target_card.section_rects.get(sec, Rect2())
+		check(sr.has_area(), "Target paper-doll exposes clickable rect for %s" % sec.to_upper())
+		h.target_card._on_pinned_gui_input(_click_event(sr.get_center(), true))
+		h.target_card._on_pinned_gui_input(_click_event(sr.get_center(), false))
+	var called_emitted := actions_seen.filter(func(a): return a[0] == "called").map(func(a): return a[1])
+	check(called_emitted == ["prow", "mid"], "Clicking PROW and MID emits called shots; broken ENG cannot be called (%s)" % str(called_emitted))
+
+	# Verify pinned card text floor >= 17 px, contrast >= 4.5:1, and zero internal text overlap.
+	var card_items: Array = h.target_card.items
+	var card_overlaps := 0
+	var card_min_fs := 999.0
+	var card_min_c := 99.0
+	for i in card_items.size():
+		var it: Dictionary = card_items[i]
+		card_min_fs = minf(card_min_fs, float(it.size))
+		var r := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
+		var bg := H5.DECK_BASE
+		card_min_c = minf(card_min_c, _contrast(it.col, bg))
+		for j in range(i + 1, card_items.size()):
+			var r2 := Rect2(float(card_items[j].x), float(card_items[j].y), float(card_items[j].w), float(card_items[j].h))
+			if r.grow(-1.0).intersects(r2.grow(-1.0)):
+				card_overlaps += 1
+	check(card_min_fs >= 17.0, "Pinned card text meets 17 px floor (smallest %.0f)" % card_min_fs)
+	check(card_min_c >= 4.5, "Pinned card contrast >= 4.5:1 (lowest %.2f)" % card_min_c)
+	check(card_overlaps == 0, "Pinned card has zero text overlaps (%d)" % card_overlaps)
+
+	# Selecting another enemy moves the single pinned card to enemy 1.
+	check(h.click_ship(e1_card, Vector2(1280, 360)), "Selecting a second enemy moves the pinned card to enemy 1")
+	check(h.pinned_target_id() == e1_id and h.target_card.pinned_card.visible, "Only one card is pinned at a time, now showing enemy 1")
+
+	# 5. Test ALL FOUR ways to close the pinned card!
+	# Way 1: Visible Close button on the pinned card.
+	actions_seen.clear()
+	var close_pt := h.target_card.close_rect.get_center()
+	h.target_card._on_pinned_gui_input(_click_event(close_pt, true))
+	h.target_card._on_pinned_gui_input(_click_event(close_pt, false))
+	check(not h.is_target_pinned() and not h.target_card.pinned_card.visible and actions_seen.any(func(a): return a[0] == "close_target"),
+		"Close way 1: clicking visible Close button closes the pinned card")
+
+	# Way 2: Esc key.
+	h.click_ship(e0_card, Vector2(1050, 420))
+	check(h.is_target_pinned(), "Re-pinned enemy 0 for Esc close check")
+	check(h.handle_escape() and not h.is_target_pinned() and not h.target_card.pinned_card.visible,
+		"Close way 2: pressing Esc closes the pinned card")
+
+	# Way 3: Clicking empty space (outside HUD & outside card).
+	h.click_ship(e0_card, Vector2(1050, 420))
+	var inside_card := h.target_card.pinned_rect().get_center()
+	check(h.over_ui(inside_card) and not h.handle_empty_click(inside_card), "Clicking inside pinned card is caught by UI and does not treat as empty space")
+	var empty_spot := Vector2(600, 260)
+	if h.over_ui(empty_spot):
+		empty_spot = Vector2(960, 120)
+	check(not h.over_ui(empty_spot) and h.handle_empty_click(empty_spot) and not h.is_target_pinned(),
+		"Close way 3: clicking empty space closes the pinned card")
+
+	# Way 4: Clicking the same ship again.
+	h.click_ship(e0_card, Vector2(1050, 420))
+	check(h.is_target_pinned(), "Re-pinned enemy 0 for same-ship click close check")
+	check(not h.click_ship(e0_card, Vector2(1050, 420)) and not h.is_target_pinned() and not h.target_card.pinned_card.visible,
+		"Close way 4: clicking the same ship again closes the pinned card")
+
+	# 6. Full 6 vs 6 no-overlap check with pinned card + hover readout + all 12 ship plates active!
+	h.click_ship(e0_card, Vector2(1180, 420))
+	h.set_hover_ship({"id": str(players[1]["id"]), "name": str(players[1]["name"]), "side": "player", "nem": false,
+		"hp": float(players[1]["hp"]), "maxHp": float(players[1]["maxHp"]), "shp": float(players[1]["shp"]), "shMax": float(players[1]["shMax"]),
+		"best_hit": -1, "no_shot": ""}, Vector2(720, 380))
+	h.ledger.ensure_layout()
+	h._layout()
+
+	var vs := Vector2(1920, 1080)
+	var scr := Rect2(Vector2.ZERO, vs)
+	var pin_r := h.target_card.pinned_rect()
+	var hov_r := h.target_card.hover_rect()
+	check(scr.encloses(pin_r) and scr.encloses(hov_r), "6v6: pinned card and hover readout stay fully on screen")
+	check(not pin_r.intersects(hov_r), "6v6: hover readout and pinned target card do not overlap")
+	var card_hits_hud := false
+	for b: Rect2 in h._target_card_blockers():
+		if pin_r.grow(-1.0).intersects(b) or hov_r.grow(-1.0).intersects(b):
+			card_hits_hud = true
+			print("  overlap with HUD blocker: ", b)
+	check(not card_hits_hud, "6v6: pinned card and hover readout overlap no HUD deck, rail, corner or log")
+
+	# Place 12 ship plates (6 player + 6 enemy) across the 6v6 battlefield and verify zero overlaps with HUD or each other.
+	for i in 6:
+		var pu: Dictionary = by_id[str(players[i]["id"])]
+		var p_at := Vector2(540 + (i % 3) * 140, 260 + floori(float(i) / 3.0) * 180)
+		h.plates_root.set_ship(str(pu["id"]), p_at, {
+			"name": str(pu["name"]), "friend": true, "nemesis": false, "up": i == 0,
+			"shield": float(pu["shp"]), "shield_max": float(pu["shMax"]),
+			"hull_fraction": float(pu["hp"]) / maxf(1.0, float(pu["maxHp"])),
+			"sections": ShipSections.read(pu), "disabled": false, "crippled": false, "spent": false, "generator_lost": false,
+		}, i == 0, 120.0, h.k, 3 if i == 0 else 0)
+		var eu: Dictionary = by_id[str(enemies[i]["id"])]
+		var e_at := Vector2(1060 + (i % 3) * 160, 250 + floori(float(i) / 3.0) * 190)
+		h.plates_root.set_ship(str(eu["id"]), e_at, {
+			"name": str(eu["name"]), "friend": false, "nemesis": false, "up": false,
+			"shield": float(eu["shp"]), "shield_max": float(eu["shMax"]),
+			"hull_fraction": float(eu["hp"]) / maxf(1.0, float(eu["maxHp"])),
+			"sections": ShipSections.read(eu), "disabled": false, "crippled": false, "spent": false, "generator_lost": false,
+		}, false, 120.0, h.k, 0)
+	h.plates_root.place(h.hud_blockers(), vs, h.k)
+	check(h.plate_names_under_panels() == 0, "6v6: zero ship plates sit under the H5 deck, rail, corners, or H6-B cards")
+	check(h.plates_root.overlap_count() == 0, "6v6: zero ship plates overlap each other")
+
+	h.queue_free()
+	await process_frame
+	StaticCaches.clear_all()
+	print("%s: H5/H6-B battle HUD check: %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails])
+	quit(1 if fails > 0 else 0)

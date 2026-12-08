@@ -34,6 +34,7 @@ const SCRIPTS := [
 	"res://ui/battle/brand.gd",
 	"res://ui/battle/icons/keel_icons.gd",
 	"res://ui/theme/glass_shell.gd",
+	"res://ui/theme/h5_theme.gd",
 	"res://ui/theme/orders_kit.gd",
 	"res://ui/theme/modal_focus.gd",
 ]
