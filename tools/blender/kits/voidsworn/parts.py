@@ -2090,6 +2090,9 @@ def _rivet(spec):
     return _dome6 if spec.get('dome') else _stud3
 
 
+SWEEP_TOL = .002   # model units: a lame section within this of the line through its neighbours is dropped
+
+
 def _lame_mesh(chart, rows, spec, body, lip, rivets, rivet_mesh=True):
     """one lame or strake: rows are (back (x, v), lip (x, v)) chart pairs along its lip. Sweeps the forged profile from the
     tucked back edge up to the proud steel lip and adds it to body / lip meshes and the rivet list. The body is a wedge
@@ -2112,21 +2115,32 @@ def _lame_mesh(chart, rows, spec, body, lip, rivets, rivet_mesh=True):
         lips.append((pt(fb - spec['rivet_in'] / L, hi - (hi - lo) * spec['rivet_in'] / L / fb), chart.normal(
             xb + (xl - xb) * fb, min(1., max(0., vb + (vl - vb) * fb)))))
 
-    def sweep(secs, mesh):
+    def sweep(secs, mesh, sides):
+        # issue 3155 d2r4: no hidden or wasted faces (R553 trims only those). A section that lies on the straight line
+        # between its kept neighbours (within SWEEP_TOL) adds nothing to the shape and is dropped; sides lists the profile
+        # edges that get faces (the body's bottom edge sits sunk in the hull, never seen, intact or broken).
         V, F = mesh
         o = len(V)
         m = len(secs[0])
+        keep = [0]
+        for i in range(1, len(secs) - 1):
+            a, c = secs[keep[-1]], secs[i + 1]
+            t = (secs[i][0] - a[0]).length / max((c[0] - a[0]).length, 1e-9)
+            if any((secs[i][q] - a[q].lerp(c[q], t)).length > SWEEP_TOL for q in range(m)):
+                keep.append(i)
+        keep.append(len(secs) - 1)
+        secs = [secs[i] for i in keep]
         for s in secs:
             V.extend(tuple(p) for p in s)
         for r in range(len(secs) - 1):
             a, b = o + r * m, o + (r + 1) * m
-            for q in range(m):
+            for q in sides:
                 F.append((a + q, a + (q + 1) % m, b + (q + 1) % m, b + q))
         F.append(tuple(o + q for q in range(m)))
         e = o + (len(secs) - 1) * m
         F.append(tuple(e + q for q in reversed(range(m))))
-    sweep(secs_b, body)
-    sweep(secs_l, lip)
+    sweep(secs_b, body, (0, 1, 2))
+    sweep(secs_l, lip, (0, 1, 2, 3))
     seg = [(lips[i][0] - lips[i + 1][0]).length for i in range(len(lips) - 1)]
     if rivet_mesh and seg:
         # a rivet row just ahead of the lip, evenly along the lip
