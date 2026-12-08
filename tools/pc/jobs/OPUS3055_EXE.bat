@@ -50,6 +50,11 @@ rem step (CPU only, 5400 s ceiling, its own log), so g2_export's import finds it
 set "PC_GPU_MODE=none"
 set "JW_STEP=cold import before export" & set "JW_EXPECT=%OJ_REPO%\godot\.godot\global_script_class_cache.cfg" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\cold_import_log.txt" 2>&1
 if errorlevel 1 (call "%JW%" fail "cold import, see exe\cold_import_log.txt" & exit /b 1)
+rem Board 14:44Z Dec 8 (#208): R5B exported 36 damage and wreck scenes whose textures were missing from gen. Rebuild the whole
+rem ships cache on this checkout first, as publish_ship.bat step 5 does, so the export packs only scenes whose textures exist.
+set "JW_STEP=ships cache before export" & set "JW_EXPECT=%O%\ships_only_log.txt" & call "%JW%" run 2400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_only_log.txt" 2>&1
+if errorlevel 1 (call "%JW%" fail "ships cache, see exe\ships_only_log.txt" & exit /b 1)
+findstr /c:"[assets] ships refreshed:" "%O%\ships_only_log.txt" >nul || (call "%JW%" fail "ships cache printed no refreshed line, see exe\ships_only_log.txt" & exit /b 1)
 set "PC_GPU_MODE="
 set "X=%VT%\build\export-3055-%PIN_NEW:~0,8%"
 set "G2_EXPORT_TO=%X%"
