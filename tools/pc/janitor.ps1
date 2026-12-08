@@ -262,7 +262,13 @@ function Assert-NoProcessUses($dir, $processes = $script:commandLines) {
 # Issue 1180 run 8 (Board, Nov 20): names only our tools create. A runner GUID, run_parity.js mkdtemp (6 characters) and
 # manifest_merge.py mkdtemp (8 characters). Agent-chosen names never match; they go to Ryan as a one-off list.
 $legacyScratch = '\A(?:voidsworn-run-(?:(?<issue>[1-9][0-9]*)-)?[0-9a-f]{32}|voidsworn-parity-[A-Za-z0-9]{6}|stage7-checked-[A-Za-z0-9_][A-Za-z0-9_-]*-[a-z0-9_]{8})\z'
-function Get-RelayReceipts($mirror, $dryRun) {
+function Get-RelayReceipts($mirror, $dryRun, [switch]$Relay1Fallback) {
+  $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
+  if ($Relay1Fallback) {
+    # Only try the frozen origin for bytes the normal proof could not find, and only if the old mirror is gone.
+    if (-not (Test-Path -LiteralPath $relayMirror)) { return ,(Read-Relay1GitHubBlobs $relayMirror $dryRun) }
+    return
+  }
   # Receipts are committed blobs, not loose objects. Live cleanup counts only tips still advertised by their origin.
   # Read again whenever the relay refs differ from the last read (review of PR 1592: the relay sweep's child or another
   # runner can fetch and prune the mirror between two folders).
@@ -274,7 +280,6 @@ function Get-RelayReceipts($mirror, $dryRun) {
   }
   # Issue 1657: the private relay repo's own mirror (relay-mirror.git beside the shared one), branches pc-out-*.
   # Dec 7 2026: new relays go to voidsworn-relay-2 (relay2-mirror.git); both relay repos count.
-  $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
   $relay2Mirror = Join-Path (Split-Path -Parent $mirror) 'relay2-mirror.git'
   $relayRefs = @(); $relay2Refs = @()
   foreach ($second in @($false, $true)) {
@@ -399,13 +404,19 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
   $hashes = @()
   if ($outFiles.Count) { $hashes = @(Salvage-Git @('--git-dir',$mirror,'hash-object','--no-filters','--stdin-paths') @($outFiles | ForEach-Object { $_.FullName })) }
   if ($hashes.Count -ne $outFiles.Count) { throw 'result hashes could not be read' }
+  $relay1 = $null; $triedRelay1 = $false; $relay1Error = ''
   for ($i = 0; $i -lt $outFiles.Count; $i++) {
-    if (-not $receipts.Contains($hashes[$i])) {
-      $missing++
-      Log "helper file not on a relay branch: $($outFiles[$i].FullName) ($($outFiles[$i].Length) bytes)"
+    if ($receipts.Contains($hashes[$i])) { continue }
+    if (-not $triedRelay1) {
+      try { $relay1 = Get-RelayReceipts $mirror $dryRun -Relay1Fallback }
+      catch { $relay1Error = ". $($_.Exception.Message)" }
+      $triedRelay1 = $true
     }
+    if ($null -ne $relay1 -and $relay1.Contains($hashes[$i])) { continue }
+    $missing++
+    Log "helper file not on a relay branch: $($outFiles[$i].FullName) ($($outFiles[$i].Length) bytes)"
   }
-  if ($missing) { throw "results not all relayed: $missing of $all out files are not on a relay branch" }
+  if ($missing) { throw "results not all relayed: $missing of $all out files are not on a relay branch$relay1Error" }
   foreach ($file in ($other | Select-Object -First 20)) { Log "helper file outside out and outside a checkout: $($file.FullName) ($($file.Length) bytes)" }
   if ($other.Count) { throw "$($other.Count) files outside out are not in a rebuildable checkout" }
   foreach ($checkout in $checkouts) {

@@ -151,7 +151,7 @@ $gpuAttempt = $allResults -and $at.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' -and $
 if ($RebuildableList -and (-not $gpuAttempt -or $RequireAllFiles)) { throw 'rebuildable exclusions require a GPU attempt results relay' }
 $rebuildable = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 if ($RebuildableList) {
-  # Optional JSON array of {"path":"clips/preview.mp4","kind":"mp4"} entries from the job producer.
+  # Optional JSON array of {"path":"bakes/world.data","kind":"bake"} entries from the job producer.
   foreach ($entry in (Get-Content -LiteralPath $RebuildableList -Raw | ConvertFrom-Json)) {
     if ($entry.path -isnot [string] -or $entry.kind -isnot [string] -or -not (Test-RelayRebuildableKind $entry.path $entry.kind)) { throw 'invalid rebuildable relay exclusion' }
     $rebuildable.Add($entry.path, $entry.kind)

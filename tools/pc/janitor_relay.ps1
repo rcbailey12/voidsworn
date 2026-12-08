@@ -7,14 +7,18 @@ function Assert-NotPaidTakes($dir) {
     throw "ElevenLabs take folder is kept: $($dir.FullName)"
   }
 }
-function Read-OriginRelayRefs($pattern, [switch]$Legacy, [switch]$Second) {
-  # -Second: rcbailey12/voidsworn-relay-2, where every relay goes since Dec 7 2026 (the first relay repo is full).
+function Get-OriginRelayUrl([switch]$Legacy, [switch]$Second) {
   $url = if ($Legacy) { 'https://github.com/rcbailey12/voidsworn' } elseif ($Second) { 'https://github.com/rcbailey12/voidsworn-relay-2' } else { 'https://github.com/rcbailey12/voidsworn-relay' }
-  $namespace = if ($Legacy) { 'refs/heads/board/pc-out-' } else { 'refs/heads/pc-out-' }
   if ($test) {
     $url = if ($Legacy) { $env:PC_TEST_SOURCE } elseif ($Second) { $env:PC_TEST_RELAY2_SOURCE } else { $env:PC_TEST_RELAY_SOURCE }
     if (-not $url) { throw 'fixture origin is not set; no live network' }
   }
+  return $url
+}
+function Read-OriginRelayRefs($pattern, [switch]$Legacy, [switch]$Second) {
+  # -Second: rcbailey12/voidsworn-relay-2, where every relay goes since Dec 7 2026 (the first relay repo is full).
+  $url = Get-OriginRelayUrl -Legacy:$Legacy -Second:$Second
+  $namespace = if ($Legacy) { 'refs/heads/board/pc-out-' } else { 'refs/heads/pc-out-' }
   $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$url,$pattern) 60 'current relay branches' -NativeGit
   if ($refs.Code -ne 0) { throw 'relay branches could not be checked on origin' }
   $tips = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
@@ -35,6 +39,76 @@ function Add-RelayReceiptObjects($set, $mirror, $refs) {
   $tips = [string[]]@($refs | ForEach-Object { ($_ -split ' ', 2)[0] } | Select-Object -Unique)
   foreach ($line in @(Salvage-Git @('--git-dir',$mirror,'rev-list','--objects','--stdin') $tips)) {
     $null = $set.Add(($line -split ' ', 2)[0])
+  }
+}
+function Read-Relay1GitHubBlobs($relayMirror, $dryRun) {
+  if ($script:relay1GitHubError) { throw $script:relay1GitHubError }
+  if ($null -ne $script:relay1GitHubBlobs) { return ,$script:relay1GitHubBlobs }
+  $scratch = $null
+  try {
+    # Relay 1 is frozen. Confirm which tips still exist, but never fetch a tip already in the proof cache.
+    $refs = Read-OriginRelayRefs 'refs/heads/pc-out-*'
+    $tips = @($refs.Values | Sort-Object -Unique)
+    $set = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($tips.Count) {
+      $cache = Join-Path (Split-Path -Parent $relayMirror) 'relay1-proof.git'
+      if (Test-Path -LiteralPath $cache) {
+        Assert-PlainDirectory (Get-Item -LiteralPath $cache -Force)
+        Assert-NoLinkedChildren $cache
+        if (-not (Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) { throw 'tip cache is not a Git store' }
+      }
+      $present = @()
+      if (Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf) {
+        $present = @(Read-CleanupGit @('--git-dir',$cache,'for-each-ref','--format=%(objectname) %(refname)','refs/relay-tips/'))
+        if ($gitExit -ne 0) { throw 'could not read cached tips' }
+      }
+      $cached = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+      foreach ($line in $present) {
+        if ($line -cmatch '\A([0-9a-f]{40}) refs/relay-tips/\1\z') { $null = $cached.Add($Matches[1]) }
+      }
+      $missing = @($tips | Where-Object { -not $cached.Contains($_) })
+      if ($missing.Count) {
+        if ($dryRun) {
+          # A preview can use a complete live cache, but never writes to it.
+          $temp = Get-JanitorTemp
+          Assert-PlainDirectory (Get-Item -LiteralPath $temp -Force)
+          $scratch = [IO.Directory]::CreateDirectory((Join-Path $temp "relay1-proof-$([guid]::NewGuid().ToString('N'))"))
+          $cache = $scratch.FullName
+          $missing = $tips
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) {
+          $null = Read-CleanupGit @('init','--bare','--template=','--object-format=sha1',$cache)
+          if ($gitExit -ne 0) { throw 'could not initialize the tip cache' }
+        }
+        $url = Get-OriginRelayUrl
+        for ($i = 0; $i -lt $missing.Count; $i += 64) {
+          $specs = @($missing[$i..([Math]::Min($i + 63, $missing.Count - 1))] | ForEach-Object { "${_}:refs/relay-tips/$_" })
+          $fetch = Invoke-BoundedMirrorGit (@('--git-dir',$cache,'-c','protocol.version=2','fetch','--atomic','--no-tags',
+            '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head','--depth=1','--filter=blob:none',$url) + $specs) 60 'relay 1 blobless tips' -NativeGit
+          if ($fetch.Code -ne 0 -or ($fetch.Lines -match 'filtering not recognized')) { throw 'could not fetch blobless tips' }
+        }
+      }
+      foreach ($tip in $tips) {
+        $entries = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$cache,'ls-tree','--full-tree','-r',$tip))
+        if ($gitExit -ne 0) { throw "could not read the tree for $tip" }
+        foreach ($entry in $entries) {
+          if ($entry -cmatch '\A100(?:644|755) blob ([0-9a-f]{40})\t') { $null = $set.Add($Matches[1]) }
+        }
+      }
+    }
+    $script:relay1GitHubBlobs = $set
+    return ,$set
+  } catch {
+    $script:relay1GitHubError = "relay 1 GitHub proof unavailable: $($_.Exception.Message)"
+    throw $script:relay1GitHubError
+  } finally {
+    if ($scratch) {
+      try {
+        Assert-NoLinkedChildren $scratch.FullName
+        Remove-CleanupDirectory $scratch
+      }
+      catch { Log "relay 1 preview scratch kept: $($scratch.FullName) ($($_.Exception.Message))" }
+    }
   }
 }
 function Test-SecondRelayMirror($relayMirror) { (Split-Path -Leaf $relayMirror) -ceq 'relay2-mirror.git' }
@@ -139,7 +213,7 @@ function Assert-DirectRelayProof($dir, $branch, $relayMirror, $dryRun, [switch]$
       if ($rel -isnot [string] -or -not (Test-RelayRelativePath $rel) -or -not $tree["$leaf/$rel"]) { throw "relay manifest includes a missing or invalid result: $rel" }
     }
     foreach ($entry in $doc.excluded) {
-      if ($entry.path -isnot [string] -or -not (Test-RelayRebuildableKind $entry.path $entry.kind) -or $entry.sha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
+      if ($entry.path -isnot [string] -or -not (Test-RelayRelativePath $entry.path) -or $entry.kind -isnot [string] -or $entry.sha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
           $entry.bytes -isnot [ValueType] -or $entry.bytes -lt 0 -or $tree.ContainsKey("$leaf/$($entry.path)")) { throw 'invalid or conflicting rebuildable exclusion in relay manifest' }
       $excluded.Add($entry.path, $entry)
     }
@@ -172,13 +246,20 @@ function Assert-DirectRelayProof($dir, $branch, $relayMirror, $dryRun, [switch]$
       $path = "$leaf/$rel"
       if (-not $tree.ContainsKey($path)) {
         if ($place -and $rel -ceq $place.Locator) { continue } # Local locator only, not a result.
-        if ($excluded.ContainsKey($rel) -and $item.Length -eq $excluded[$rel].bytes -and
-            (Get-FileHash -LiteralPath $item.FullName).Hash -ieq $excluded[$rel].sha256) { continue }
+        if ($excluded.ContainsKey($rel)) {
+          if (-not (Test-RelayRebuildableKind $rel $excluded[$rel].kind)) {
+            throw "unproven result stays local: $rel (manifest exclusion is not a rebuildable cache)"
+          }
+          if ($item.Length -eq $excluded[$rel].bytes -and
+              (Get-FileHash -LiteralPath $item.FullName).Hash -ieq $excluded[$rel].sha256) { continue }
+          throw "unproven result stays local: $rel (rebuildable exclusion does not match the file)"
+        }
         # Known generated caches can be absent only under the exact manifest path. Do not waive pictures, movies,
         # profile data, or even a differing relay entry. The over-10-MB list explicitly says the bytes stayed local.
-        $cache = @($listed | Where-Object { $_ -cmatch '(?:^|/)(?:\.godot|shader_cache)\z' -and
-          -not $tree.ContainsKey("$leaf/$_") -and $rel.StartsWith("$_/", [StringComparison]::Ordinal) })
-        if (-not $saved -and $cache.Count -and $item.Extension -notmatch '(?i)^\.(png|jpe?g|gif|webp|bmp|tiff?|exr|avif|heic|svg|mp4|m4v|webm|mov|avi|mkv)$') { continue }
+        $cache = @($listed | Where-Object { (Test-RelayRelativePath $_) -and $_ -cmatch '(?:^|/)(?:\.godot|shader_cache)\z' -and
+          -not $tree.ContainsKey("$leaf/$_") -and $rel.StartsWith("$_/", [StringComparison]::Ordinal) -and
+          (Test-RelayCacheFile $rel $_) })
+        if ($cache.Count) { continue }
         throw "unproven result stays local: $rel"
       }
       if ($item.Length -gt 100MB) { throw "result is larger than any relay blob: $rel" }

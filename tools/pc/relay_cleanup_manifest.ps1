@@ -3,15 +3,23 @@ function Test-RelayRelativePath([string]$path) {
   $path -cmatch '\A[^/\\:\x00-\x1f]+(?:/[^/\\:\x00-\x1f]+)*\z' -and
     $path -notmatch '(?:^|/)(?:\.{1,2}|\.git)(?:/|$)' -and $path -notmatch '[. ](?:/|$)'
 }
-function Test-RelayRebuildableKind($path, $kind) {
-  if (-not (Test-RelayRelativePath $path) -or $path -match '(?:^|/)(?:slot_leftovers[^/]*|checkout_leftovers[^/]*|relay_manifest)(?:/|$)') { return $false }
-  switch -CaseSensitive ($kind) {
-    'mp4' { return $path -match '\.mp4\z' }
-    'bin' { return $path -match '\.bin\z' }
-    'bake' { return $path -match '(?:^|/)(?:bake|bakes|world_bakes_v[0-9]+)/.+\z' -and
-        $path -notmatch '\.(png|jpe?g|gif|webp|bmp|tiff?|exr|avif|heic|svg|mp4|m4v|webm|mov|avi|mkv|txt|md|patch)\z' }
+function Test-RelayCachePath($path) {
+  (Test-RelayRelativePath $path) -and
+    $path -notmatch '(?:^|/)(?:slot_leftovers[^/]*|checkout_leftovers[^/]*|relay_manifest)(?:/|$)'
+}
+function Test-RelayCacheFile($path, $cache) {
+  if (-not (Test-RelayCachePath $path)) { return $false }
+  # A cache inventory names the directory. Only generated file types inside it can be absent.
+  switch -CaseSensitive (($cache -split '/')[-1]) {
+    '.godot' { return $path -match '\.(bin|cache|cfg|ctex|fontdata|md5|mesh|mp3str|oggstr|res|sample|scn|translation|uid)\z' }
+    'shader_cache' { return $path -match '\.(bin|cache)\z' }
     default { return $false }
   }
+}
+function Test-RelayRebuildableKind($path, $kind) {
+  # Kind is not proof. Only a named generated bake path can use a typed exclusion.
+  $kind -ceq 'bake' -and (Test-RelayCachePath $path) -and
+    $path -match '(?:^|/)(?:bake|bakes|world_bakes_v[0-9]+)/.+\.(data|cache|res|ctex)\z'
 }
 function Test-RelayStatusPrefix($file, [long]$length, $blob) {
   # Only the known runner suffix is disposable. Compare the original prefix as a Git blob, with no newline conversion.

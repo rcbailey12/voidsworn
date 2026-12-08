@@ -238,9 +238,10 @@ try {
     assert(line, report);
     return line;
   }
-  require(path.join(ROOT, 'tools', 'pc', 'janitor_relay_proof_tests.js')).testFinishedAttemptProof({
-    assert, fs, path, vt, tmp, write, run, git, relaySource, dryJanitor, runScript,
-  });
+  const proofFixtures = require(path.join(ROOT, 'tools', 'pc', 'janitor_relay_proof_tests.js'));
+  const proofContext = { assert, fs, path, vt, tmp, write, run, git, relaySource, oldRelay, dryJanitor, runScript };
+  proofFixtures.testFinishedAttemptProof(proofContext);
+  proofFixtures.testRelay1Fallback(proofContext);
   dateTree(path.dirname(attemptFor(backfill)));
   dateTree(path.dirname(attemptFor(unrelayed)));
   let dryReport = dryJanitor();

@@ -1,4 +1,5 @@
 'use strict';
+const { createHash } = require('node:crypto');
 // Issue 3267. The relay_push suite supplies a private TEMP root and bare fixture origins.
 function testFinishedAttemptProof({ assert, fs, path, vt, tmp, write, run, git, relaySource, dryJanitor, runScript }) {
   const stamp = 'out_20261207_062216_12671';
@@ -17,8 +18,7 @@ function testFinishedAttemptProof({ assert, fs, path, vt, tmp, write, run, git, 
 
   const complete = 'opus3267complete';
   const data = seed(complete);
-  const paths = [{ path: 'out_render/preview.mp4', kind: 'mp4' }, { path: 'out_render/raw.bin', kind: 'bin' },
-    { path: 'bakes/world.data', kind: 'bake' }];
+  const paths = [{ path: 'bakes/world.data', kind: 'bake' }];
   for (const entry of paths) write(at(complete, entry.path), `rebuildable ${entry.kind}`);
   const exclusions = path.join(tmp, 'rebuildable.json');
   write(exclusions, JSON.stringify(paths));
@@ -61,6 +61,26 @@ function testFinishedAttemptProof({ assert, fs, path, vt, tmp, write, run, git, 
       source: `${job}/${stamp}`, included: ['done.txt', 'out_render/unpublished.png'], excluded: [] }));
     relay(name, stagedAttempt, 'results');
   }
+  const unsafe = [['opus3275clip', '3275r1', 'out_render/compare.mp4', 'mp4'],
+    ['opus3276bin', '3276r1', 'out_render/raw.bin', 'bin'],
+    ['opus3277bakeclip', '3277r1', 'bakes/compare.webm', 'bake'],
+    ['opus3278bakepicture', '3278r1', 'bakes/compare.png', 'bake']];
+  for (const [job, name, rel, kind] of unsafe) {
+    const dir = seed(job);
+    const bytes = Buffer.alloc(11 * 1024 * 1024, job.length);
+    write(at(job, rel), bytes);
+    write(exclusions, JSON.stringify([{ path: rel, kind }]));
+    const rejected = run(name, dir, 'results', '-RebuildableList', exclusions);
+    assert.notEqual(rejected.status, 0, rejected.out);
+    assert.match(rejected.out, /invalid rebuildable relay exclusion/);
+    // Model a historical relay with a complete manifest and an exact hash, but no copy of the file.
+    const packet = path.join(vt, name + '-packet');
+    for (const file of ['done.txt', 'status.txt', 'out_render/shot.png']) write(path.join(packet, file), fs.readFileSync(at(job, file)));
+    write(path.join(packet, 'relay_manifest/cleanup-v1.json'), JSON.stringify({ version: 1, complete: true, source: `${job}/${stamp}`,
+      included: ['done.txt', 'status.txt', 'out_render/shot.png'],
+      excluded: [{ path: rel, kind, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }] }));
+    relay(name, packet, 'results');
+  }
 
   let report = dryJanitor();
   assert.match(verdict(report, complete), /would remove/);
@@ -71,13 +91,17 @@ function testFinishedAttemptProof({ assert, fs, path, vt, tmp, write, run, git, 
   assert.equal(verdict(report, failed), undefined);
   assert.match(verdict(report, 'opus3273partial'), /relay manifest is incomplete/);
   assert.match(verdict(report, 'opus3274missing'), /relay manifest includes a missing or invalid result: out_render\/unpublished\.png/);
+  for (const [job, , rel] of unsafe) {
+    assert(verdict(report, job)?.includes(`unproven result stays local: ${rel} (manifest exclusion is not a rebuildable cache)`), report);
+    assert(fs.existsSync(at(job, rel)));
+  }
 
   // A local locator is optional for a machine receipt naming the source. A replacement omitted file is not covered.
   fs.unlinkSync(at(complete, 'relay_receipt.txt'));
-  write(at(complete, paths[0].path), 'a different video');
+  write(at(complete, paths[0].path), 'a different bake');
   report = dryJanitor();
-  assert.match(verdict(report, complete), /unproven result stays local: out_render\/preview\.mp4/);
-  write(at(complete, paths[0].path), 'rebuildable mp4');
+  assert.match(verdict(report, complete), /unproven result stays local: bakes\/world\.data/);
+  write(at(complete, paths[0].path), 'rebuildable bake');
   relay(late, at(late, ''), 'results');
   const live = runScript('janitor.ps1', '--live');
   assert.equal(live.status, 0, live.out);
@@ -86,6 +110,53 @@ function testFinishedAttemptProof({ assert, fs, path, vt, tmp, write, run, git, 
   assert.match(verdict(live.out, late), /removed/);
   for (const job of [complete, legacy, late]) assert(!fs.existsSync(at(job, '')), `removed ${job} without a named target`);
   for (const job of [missing, edited, failed, 'opus3273partial', 'opus3274missing']) assert(fs.existsSync(at(job, '')), `kept ${job}`);
+  for (const [job, , rel] of unsafe) assert(fs.existsSync(at(job, rel)), `kept the only copy of ${rel}`);
   console.log('PASS janitor_relay_proof: automatic live cleanup of complete GPU attempts; status suffix, renamed receipts and README, exact typed exclusions, slot work and incomplete relays');
 }
-module.exports = { testFinishedAttemptProof };
+
+function testRelay1Fallback({ assert, fs, path, vt, tmp, write, git, oldRelay, dryJanitor, runScript }) {
+  const work = path.join(tmp, 'relay1-seed');
+  const job = path.join(vt, 'opus3267out_legacy');
+  const mirror = path.join(vt, 'relay-mirror.git');
+  const cache = path.join(vt, 'relay1-proof.git');
+  const shot = 'a unique picture relayed only to the old repo';
+  const publish = (file, text) => { write(path.join(work, file), text); write(path.join(job, file), text); };
+  assert(!fs.existsSync(mirror), 'fixture must have no relay-1 mirror');
+  git(['init', '-q', work]);
+  git(['--git-dir', oldRelay, 'config', 'uploadpack.allowFilter', 'true']);
+  publish('done.txt', 'PASS\n');
+  publish('out_scene/relay1-only.png', shot);
+  git(['-C', work, 'add', '.']);
+  git(['-C', work, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'relay 1 fixture']);
+  const tip = git(['-C', work, 'rev-parse', 'HEAD']);
+  const blob = git(['-C', work, 'rev-parse', 'HEAD:out_scene/relay1-only.png']);
+  git(['--git-dir', oldRelay, 'fetch', '-q', work, 'HEAD:refs/heads/pc-out-3267legacy']);
+  const verdict = report => report.split(/\r?\n/).find(line => line.includes(job + ' ('));
+  assert.match(verdict(dryJanitor()), /would remove/);
+  assert(!fs.existsSync(cache), 'dry run must not leave a proof cache in the PC root');
+  const live = runScript('janitor.ps1', '--live');
+  assert.equal(live.status, 0, live.out);
+  assert.match(live.out.split(/\r?\n/).find(line => line.includes(`removed ${job} (`)), /removed/);
+  assert(!fs.existsSync(job));
+  assert(!fs.existsSync(mirror));
+  assert.equal(git(['--git-dir', cache, 'rev-parse', `refs/relay-tips/${tip}`]), tip);
+  assert(!git(['--git-dir', cache, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)']).split(/\r?\n/).includes(blob),
+    'the proof cache must not download the result blob');
+
+  publish('done.txt', 'PASS\n');
+  publish('out_scene/relay1-only.png', shot);
+  git(['--git-dir', oldRelay, 'config', 'uploadpack.allowFilter', 'false']);
+  assert.match(verdict(dryJanitor()), /would remove/, 'an already cached tip does not need another fetch');
+  // Keep even with cached data when the origin cannot confirm its tips.
+  const offline = oldRelay + '.offline';
+  fs.renameSync(oldRelay, offline);
+  try {
+    assert.match(verdict(dryJanitor()), /would keep .*relay 1 GitHub proof unavailable/);
+    assert(fs.existsSync(job));
+  } finally { fs.renameSync(offline, oldRelay); }
+  // Keep the duplicate out of the other fixture passes.
+  fs.renameSync(job, path.join(tmp, 'kept-relay1-fixture'));
+  console.log('PASS janitor_relay1_fallback: no mirror, blobless per-tip cache, and origin failure keeps results');
+}
+
+module.exports = { testFinishedAttemptProof, testRelay1Fallback };
