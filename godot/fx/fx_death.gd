@@ -1492,7 +1492,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 				# deep but no steeper than a plain joint's (each octave's slope is amp * TAU / wavelength). The run 1
 				# fine fourth octave was four times as steep: a liner a few hundredths of the length inside the
 				# plating landed on the other side of the tear (death seam check: B21_11 1, B20_11 6, B22_11 18).
-				breaks[-1]["waves"] = _waves(r, L, L * 0.012, 3, 0.32)
+				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 3, 0.32)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
