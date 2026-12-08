@@ -133,6 +133,7 @@ CONCEPT = dict(
     iron=((11, 9, 14), (26, 22, 32)),           # the sheet's flush fasteners on the plates
     bare=((76, 68, 92), (124, 112, 144)),      # worn edges on rims and plate lips: the machined metal under the dark coat
     grime=((5, 4, 7), (10, 8, 12)),             # the dark of seams and deep recesses (the concepts' darkest 3,7,10 to 17,12,17)
+    sglass=((5, 3, 10), (15, 9, 24)),          # smoked violet glass in backed, recessed port bezels
 )
 # AgX and the warm key take colour out of dark tones: the first preview (sandbox, game light, lift 2.2) showed the shade plates
 # as a neutral grey-violet (median hull pixel at the beauty camera saturation 0.22 against the E12 concept's 0.57). So the albedo
@@ -190,6 +191,7 @@ ZONES = dict(
     iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
+    sglass=dict(rust=0, patchwork=0, metal=0, rough=.33, wear=0, grime=0, scuff=0, rivets=0),
 )
 # Issue 1423 run 14: a frame-finish sheet ship (E15, recipe json "eclipse_finish": {"frame": true}) keeps the coat its own finish
 # was built and reviewed on (Neon looks r11 to r13), the kit's values before 2851's clean coat. Main's 2851 coat on E15 dropped
@@ -218,7 +220,7 @@ if SHIP_FINISH.get('frame'):
 LAYERS.update(SHIP_FINISH.get('layers', {}))
 CONTRAST_PILOT.update(SHIP_FINISH.get('contrast', {}))
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
-             dark='grime', bell='gunv')
+             dark='grime', bell='gunv', sglass='sglass')
 # A sheet ship's own zone overrides (recipe json "eclipse_finish": {"zones": {...}}); none for every other ship.
 for _k, _o in SHIP_FINISH.get('zones', {}).items():
     ZONES[_k] = {**ZONES[_k], **_o}
@@ -232,7 +234,7 @@ MODULE_TONES = dict(body=1.0, shaded=.96, machinery=.98)
 HULL_FAMILIES = ('body', 'shaded')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery')
 SURFACE_DUTIES = dict(shade='panel', shade2='panel', violet='panel', mauve='band', lilac='band',
-                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery')
+                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery', sglass='recess')
 ZONE_BY_KIND = {('engine', 'gunv'): 'bell', ('engine', 'shade'): 'bell', ('engine', 'shade2'): 'bell'}
 BARE = lin(CONCEPT['bare'][1])
 GRIME = lin(CONCEPT['grime'][0])
@@ -414,11 +416,16 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     """R540: thin groups of tool cuts divide broad, smooth machined bands.
     The normal bake only subtracts at the cuts. It never adds a raised lip.
     """
-    from paint_stack import math_, mulc, mixc, surface_line
+    from paint_stack import math_, mulc, mixc, node, surface_line
     nt = c.nt
     if SHIP_FINISH.get('frame'):
         lattice_col, lattice_seam = _lattice(c, col, amount, cells)
         own_col, own_seam, has, own_relief = frame_finish(c, col, amount, SHIP_FINISH)
+        if SHIP_FINISH.get('panel_cut_relief'):
+            cut = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_panel_cut')
+            # Reuse the sheet's own bevel and recess profiles. Flat plate centres and the lit hoop rails stay smooth.
+            machined = math_(nt, 'MULTIPLY', cut.outputs['Fac'], amount * SHIP_FINISH['panel_cut_relief'])
+            own_relief = math_(nt, 'MAXIMUM', own_relief, machined)
         rest = math_(nt, 'MULTIPLY', lattice_seam, math_(nt, 'SUBTRACT', 1, has))
         seam = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_seam, has))
         # paint_stack carves the normal from c.seam_normal when a kit sets it (as the Sunward kit does)
@@ -562,7 +569,7 @@ def glow_vertex(o):
         # issue 1423 run 13: B is the share of the corona light a line gives up (1 - the object's corona_gain, 0 when unset), so a
         # sheet can dim one line (E15's hoop rims) without dimming the engine exit rings that share the ship's settings
         col[:, 2] = min(1.0, max(0.0, 1.0 - float(o.get('corona_gain', 1.0))))
-        kind = 1.0
+        kind = 4.0 if o.get('rim_port') else 1.0
         if o.get('role') == 'hull': o['ps_close'] = 'rim'
     else:
         c = sum(W, W[0] * 0) / n; ext = [max(v[k] for v in W) - min(v[k] for v in W) for k in range(3)]
@@ -650,7 +657,12 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     heat = math_(nt, 'POWER', r, 2.5)
     reactor = mulc(nt, mixc(nt, core_edge, core_hot, heat),
                    math_(nt, 'ADD', .28, math_(nt, 'MULTIPLY', heat, .72)))
-    return mixc(nt, out, reactor, math_(nt, 'GREATER_THAN', kd, 2.5))
+    out = mixc(nt, out, reactor, math_(nt, 'GREATER_THAN', kd, 2.5))
+    if SHIP_FINISH.get('rim_ports'):
+        # A recessed observation port uses just the faction rim violet, without the corona's hot white arcs.
+        port = mixc(nt, (0.0, 0.0, 0.0), core_edge, math_(nt, 'MULTIPLY', .48, math_(nt, 'SUBTRACT', 1, d)))
+        out = mixc(nt, out, port, math_(nt, 'GREATER_THAN', kd, 3.5))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------ insides
@@ -714,9 +726,8 @@ def inside_material(room, trim=False):
 # Hullbreaker rule (R228 item 4); a row of coloured points along the flanks reads as a navy's or a pirate's ship, and the Eclipse
 # are machines in a system they made dark (lore 7.1): their only lights are the corona (the thin violet line on every shade
 # rim, which already marks the outline and the heading at the battle camera), the core seen through its port, the pale engine
-# rings, and the sheet's own corona strip lights over the belts (the kit's lamp, a short strip of the same corona light, never a
-# point). So RUNNING_LIGHTS is None: the shared stack adds no lamps and writes no lights.json; the standing light check has no
-# painted window or trim light to hold (it passes with none) and the corona strips are the sheet's geometry.
+# rings and the sheet's own lights over the belts. RUNNING_LIGHTS is None: the stack adds no lamps. A ship with machined
+# observation ports, such as E15, declares them in its recipe for the standing light check.
 RUNNING_LIGHTS = None
 
 
