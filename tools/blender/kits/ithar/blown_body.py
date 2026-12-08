@@ -23,9 +23,9 @@ TAU = 2 * math.pi
 # ------------------------------------------------------------------------------------------------------------- field maths
 def smin(a, b, k):
     """polynomial smooth minimum: a fillet of about k where two surfaces meet"""
-    if k <= 0:
+    if np.ndim(k) == 0 and k <= 0:
         return np.minimum(a, b)
-    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+    h = np.clip(0.5 + 0.5 * (b - a) / np.maximum(k, 1e-9), 0.0, 1.0)
     return b + (a - b) * h - k * h * (1.0 - h)
 
 
@@ -268,10 +268,11 @@ class Pod:
     a fluted lance that ends in a rolled mouth (the Iris sits in it). Distances in sheet units."""
 
     def __init__(self, yc, zc, radius, x0, x1, canes, mouth, lance_r, squash=0.86, crest=0.035, cove=0.115,
-                 lance_from=None, flutes=9, stern_round=0.35, pocket=0.34):
+                 lance_from=None, flutes=9, stern_round=0.35, pocket=0.34, meniscus=0.024, fuse=0.085):
         self.yc, self.zc, self.radius, self.x0, self.x1 = yc, zc, radius, x0, x1
         self.canes, self.mouth, self.lance_r, self.squash = canes, mouth, lance_r, squash
         self.crest, self.cove, self.flutes, self.stern_round, self.pocket = crest, cove, flutes, stern_round, pocket
+        self.meniscus, self.fuse = meniscus, fuse
         self.lance_from = lance_from if lance_from is not None else x1 - 1.6
 
     def polar(self, P):
@@ -298,19 +299,67 @@ class Pod:
         rel = scale * (-self.cove + (self.crest + self.cove) * cover)
         return rel, cover, across, k
 
+    def _cane_parts_polar(self, x, rho, a, r, scale):
+        r_core = r - scale * self.cove
+        height = scale * (self.crest + self.cove)
+        d_core = rho - r_core
+        z = np.maximum(d_core, 0.0)
+        canes = self.canes
+        step = TAU / canes.n
+        calm = canes.calm(x)
+        base = canes.start + canes.twist(x)
+        k0 = np.floor((a - base) / step).astype(np.int64)
+        d_canes = np.full(len(x), 1e6, dtype=np.float64)
+        kf = self.fuse * scale
+        for dk in (-1, 0, 1, 2):
+            k = k0 + dk
+            centre, width = canes._cane(x, k, base, calm, step)
+            hw = np.maximum(r * width, 1e-4)
+            s_arc = r * (a - centre)
+            qx = s_arc / hw
+            qz = z / height
+            e = np.hypot(qx, qz)
+            g = np.hypot(qx / hw, qz / height)
+            dk_sdf = np.where(e > 1e-6, e * (e - 1.0) / np.maximum(g, 1e-6), -np.minimum(hw, height))
+            d_canes = smin(d_canes, dk_sdf, kf)
+        return d_core, d_canes
+
+    def cane_parts(self, P):
+        """(d_core, d_canes): signed distances to the recessed jewel core floor and to the fused drawn pearl canes.
+        Each cane is a smooth elliptical rod of half-width r*width and height crest+cove above the core floor;
+        neighbouring canes fuse smoothly (self.fuse) so narrowing coves taper flush to a glass point instead of staying
+        an open trench."""
+        x = P[:, 0]
+        rho, a = self.polar(P)
+        r = self.base_r(x)
+        scale = np.clip(r / 0.75, 0.3, 1.0)
+        return self._cane_parts_polar(x, rho, a, r, scale)
+
+    def lip_signed(self, P):
+        """smooth unit-gradient scalar for the pearl/core boundary on the pod skin: positive on every cane crown,
+        side wall, rolled meniscus and rounded stern dome; negative strictly on the recessed cove floor."""
+        d_core, d_canes = self.cane_parts(P)
+        return np.abs(d_core) - d_canes
+
     def field(self, P):
         x = P[:, 0]
         rho, a = self.polar(P)
         r = self.base_r(x)
-        rel, *_ = self.relief(x, a)
+        scale = np.clip(r / 0.75, 0.3, 1.0)
+        # points far outside or deep inside this pod (such as the opposite pod) cannot reach the canes or bridge fillet
+        d_body = np.where(rho > r, rho - (r + scale * self.crest), rho - (r - scale * self.cove))
+        near = (np.abs(rho - r) < 0.55) & (x > self.x0 - 0.55) & (x < self.x1 + 0.55)
+        if near.any():
+            dc, dn = self._cane_parts_polar(x[near], rho[near], a[near], r[near], scale[near])
+            d_body[near] = smin(dc, dn, self.meniscus * scale[near])
         # the lance's flutes: the canes close up toward the bow (Canes.calm), the barrel keeps soft flutes of its own
         bow = ease((x - self.x1 + 0.3) / 0.6)
         mx, my, mz, rake, rr = self.mouth
         cut = ((x - mx) + rake * (P[:, 2] - mz)) / math.sqrt(1 + rake * rake)
         # the flutes calm out over the last 0.14 before the raked lip, so the rolled lip is one smooth round (Neon r13b)
         fl = self.lance_r * (0.065 * np.cos(self.flutes * a) + 0.016 * np.cos(2 * self.flutes * a)) * np.clip(-cut / 0.14, 0, 1)
-        surf = r + (1 - bow) * rel + bow * fl
-        d = (rho - surf) * 0.85
+        d_bow = rho - (r + fl)
+        d = ((1 - bow) * d_body + bow * d_bow) * 0.85
         # rounded stern
         d = smax(d, (self.x0 - x), self.stern_round)
         # the raked mouth (weapons.IRIS_RAKE) and its pocket, with a rolled lip
@@ -345,25 +394,85 @@ def field_normals(field, verts, h):
     return g / np.maximum(np.linalg.norm(g, axis=1), 1e-9)[:, None]
 
 
-def cut_contour(bm, value, level):
+def cut_contour(bm, value, level, layer=None):
     """split the net along value == level (value: array of N points -> N values, read at the vertices) so faces on either
-    side of the line follow it exactly: a material boundary there runs smooth instead of stepping face by face"""
+    side of the line follow it exactly: a material boundary there runs smooth instead of stepping face by face.
+    When `layer` is named, stamps a BMesh face int layer with 1 on the negative (value < level) side and 0 elsewhere."""
     import bmesh
     bm.verts.ensure_lookup_table()
     co = np.array([tuple(v.co) for v in bm.verts])
-    val = dict(zip(bm.verts, (value(co) - level).tolist()))
+    raw = np.asarray(value(co), dtype=np.float64) - level
+    # keep every original vertex strictly non-zero so no contour passes silently through an unsplit corner
+    raw = np.where(np.abs(raw) < 1e-9, 1e-9, raw)
+    val = dict(zip(bm.verts, raw.tolist()))
     cross = [e for e in bm.edges if val[e.verts[0]] * val[e.verts[1]] < 0]
     made = set()
-    for e in cross:
-        a, b = e.verts
-        t = val[a] / (val[a] - val[b])
-        _, nv = bmesh.utils.edge_split(e, a, t)
-        val[nv] = 0.0
-        made.add(nv)
+    if cross:
+        # refine split fractions on curved contours with two vectorized bracketed secant steps (fast on ~20k edges)
+        pa = np.array([tuple(e.verts[0].co) for e in cross], dtype=np.float64)
+        pb = np.array([tuple(e.verts[1].co) for e in cross], dtype=np.float64)
+        va = np.array([val[e.verts[0]] for e in cross], dtype=np.float64)
+        vb = np.array([val[e.verts[1]] for e in cross], dtype=np.float64)
+        t_lo = np.zeros(len(cross), dtype=np.float64)
+        t_hi = np.ones(len(cross), dtype=np.float64)
+        v_lo, v_hi = va.copy(), vb.copy()
+        for _ in range(2):
+            t = t_lo + (t_hi - t_lo) * (v_lo / (v_lo - v_hi))
+            vm = np.asarray(value(pa + t[:, None] * (pb - pa)), dtype=np.float64) - level
+            same_lo = (vm * v_lo) > 0
+            t_lo = np.where(same_lo, t, t_lo); v_lo = np.where(same_lo, vm, v_lo)
+            t_hi = np.where(same_lo, t_hi, t); v_hi = np.where(same_lo, v_hi, vm)
+        ts = np.clip(t_lo + (t_hi - t_lo) * (v_lo / np.where(v_lo != v_hi, v_lo - v_hi, 1.0)), 1e-3, 1.0 - 1e-3)
+        for e, t in zip(cross, ts.tolist()):
+            a = e.verts[0]
+            _, nv = bmesh.utils.edge_split(e, a, t)
+            val[nv] = 0.0
+            made.add(nv)
     # one call for every face (a call per face walks the whole mesh each time: quadratic on a 2.5M face net); the
     # operator splits each face across the new vertices it holds
     bmesh.ops.connect_verts(bm, verts=list(made), check_degenerate=True)
+    # finish any face that still straddles the zero line (e.g., 4-crossing saddle quads or tight corner splits)
+    for _ in range(4):
+        straddle = [f for f in bm.faces if any(val[v] > 0 for v in f.verts) and any(val[v] < 0 for v in f.verts)]
+        if not straddle:
+            break
+        did = False
+        for f in straddle:
+            if not f.is_valid:
+                continue
+            vs = list(f.verts)
+            z_idx = [i for i, v in enumerate(vs) if val[v] == 0.0]
+            if len(z_idx) < 2:
+                continue
+            paired = False
+            for p in range(len(z_idx)):
+                i0, i1 = z_idx[p], z_idx[(p + 1) % len(z_idx)]
+                mid = []
+                k = (i0 + 1) % len(vs)
+                while k != i1:
+                    mid.append(val[vs[k]])
+                    k = (k + 1) % len(vs)
+                if mid and (all(m > 0 for m in mid) or all(m < 0 for m in mid)):
+                    try:
+                        bmesh.utils.face_split(f, vs[i0], vs[i1])
+                        did = True
+                        paired = True
+                        break
+                    except ValueError:
+                        pass
+            if not paired:
+                try:
+                    bmesh.utils.face_split(f, vs[z_idx[0]], vs[z_idx[1]])
+                    did = True
+                except ValueError:
+                    pass
+        if not did:
+            break
     bm.verts.ensure_lookup_table(); bm.faces.ensure_lookup_table()
+    if layer is not None:
+        tag = bm.faces.layers.int.get(layer) or bm.faces.layers.int.new(layer)
+        for f in bm.faces:
+            f[tag] = 1 if sum(val[v] for v in f.verts) < 0.0 else 0
     return len(made)
 
 

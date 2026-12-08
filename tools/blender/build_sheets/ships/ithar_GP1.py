@@ -212,7 +212,9 @@ def gather_parts(mouth_x):
 # Ryan Dec 8 16:41 UTC: the etched pearl's dashes and ripple read as pits on the drawn canes; COMBED gives every cane, bridge
 # and the crown the drawn lance's smooth combed finish (gw_smooth 1 everywhere, stack.py) as in the Dir B concept
 COMBED = True
-SLIVER = 0.06    # radians: a cove narrower than this stays pearl (core_cover in blown_build)
+# Run 14 (Neon r13e FIX FIRST): tuck the pearl/mosaic contour LIP_MARGIN into the flat cove floor past the rolled meniscus
+# base so overhanging cane lip walls stay 100% pearl and narrowing coves taper flush via Pod.fuse (no SLIVER x = const wall).
+LIP_MARGIN = 0.006
 
 
 def marble(P, a, seed, gap, depth):
@@ -263,24 +265,22 @@ def blown_build(K, hl):
     bm = bb.to_bmesh(verts, quads)
     pods = G['pods']
 
-    def core_cover(pd, P):
-        # the pod cover the material split reads, with coves narrower than SLIVER radians kept pearl: where two canes sway
-        # almost together the cove is a sliver a few texels wide, and its glass baked into a stepped line (Neon r13c)
-        _, a = pd.polar(P)
-        cover = pd.relief(P[:, 0], a)[1]
-        _, _, span = pd.canes.gap(P[:, 0], a)
-        return np.maximum(cover, np.clip((SLIVER - span) / SLIVER * 4.0, 0.0, 1.0))
-
-    def cover_at(co):
-        # the pod cover the material split reads (materials() below); the net is cut along its 0.30 line (Neon r13b:
-        # the face-by-face boundary stepped along every cove lip and left stray coloured or dark faces on the canes)
+    def lip_at(co):
+        # Smooth unit-gradient SDF scalar for the pearl/core boundary (Pod.cane_parts + bridge roots): positive on every
+        # cane crown, steep lip wall, rolled meniscus, bridge root fillet and rounded stern dome; negative strictly on
+        # the flat cove floor. Cut at -LIP_MARGIN so every rolled cane lip and bridge root stays pearl and every
+        # narrowing cove tapers flush into the fused canes.
         out = np.ones(len(co))
+        d_br = np.minimum(G['aft'].eval(co)[0], G['fwd'].eval(co)[0])
         for pd in pods:
             on = (np.sign(co[:, 1]) == np.sign(pd.yc)) & (co[:, 0] < XB - 0.4)
             if on.any():
-                out[on] = core_cover(pd, co[on])
+                d_core, d_canes = pd.cane_parts(co[on])
+                d_pearl = bb.smin(d_canes, d_br[on], 0.12)
+                out[on] = np.abs(d_core) - d_pearl
         return out
-    bb.cut_contour(bm, cover_at, 0.30)
+    bb.cut_contour(bm, lip_at, -LIP_MARGIN, layer='gw_cove')
+    cove_tag = bm.faces.layers.int['gw_cove']
     crown, ring_r = bb.cut_ring(bm, O1_PIVOT[:2], WAIST, 0.42)
     rest = [f for f in bm.faces if f not in crown]
     bm.normal_update()
@@ -323,8 +323,8 @@ def blown_build(K, hl):
     def materials(C, g):
         slot = np.zeros(len(C), dtype=int)
         if g in pod_of:
-            pod = pod_of[g]
-            slot[(core_cover(pod, C) < 0.30) & (C[:, 0] < XB - 0.4)] = 1      # the cove floors: the marbled core
+            on_cove = np.fromiter((f[cove_tag] for f in groups[g]), dtype=bool, count=len(groups[g]))
+            slot[on_cove & (C[:, 0] < XB - 0.4)] = 1      # the cove floors: the marbled core
         slot[pocket(C, g)] = 2                                   # the mouths' bores: silver lined
         return slot
 

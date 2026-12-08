@@ -36,6 +36,20 @@ emit light, and `godot_checks.txt` drops "no Glasswright refraction". PR 2968's 
 Chorus flank rig's bind moved to a shared file, which export7 now calls for the Glasswright flexing roots too
 (`chorus/flank_rig.py` calls it unchanged apart from the modifier name).
 
+**Run 14 (Neon build, Neon r13e FIX FIRST on cove lips):** `blown_body.Pod` now models each cane as a smooth elliptical
+SDF rod fused to its neighbours (`fuse` 0.085) and joined to the recessed jewel core floor with a rolled meniscus fillet
+(`meniscus` 0.024), instead of a sharp `(1 - u^2)^0.275` vertical cliff. `cut_contour` splits the mesh along the smooth
+unit-gradient SDF contour `abs(d_core) - smin(d_canes, d_bridges, 0.12) = -0.006` (`LIP_MARGIN`, tucked onto the flat
+cove floor past the rolled meniscus base), resolves any saddle quads and stamps a `gw_cove` face tag so `materials()`
+matches the cut with zero straddling faces. Overhanging cane lip walls stay 100% pearl (`depth == 0` mosaic faces: 0),
+grazing cove lips read as smooth rolled glass edges with no sawtooth teeth, and narrowing coves taper flush to a glass
+point instead of cutting off at a straight `SLIVER` `x = const` wall. `hp_breach_0..2` and `hp_rcs_0..1` re-placed on
+the smooth cane skin in `prism_hardpoints_2894.json` (weapon, turret, engine, core and board frames unchanged from #2894).
+CPU checks in TEMP (unbaked export, 2,468,043 triangles): `blown_lips_selftest`, `stack_cover_selftest -- ithar`,
+`contact_check_selftest`, `prism_hardpoints_selftest`, `weapon_hardpoints_selftest --iris-geometry`, stage 4 `audit`,
+`contact_check` (51 pieces, 71 joins, 0 failed) and Godot `death_seam_check` (0 failures, 4 machines, 0 split, 0 inside
+outside hull) all PASS.
+
 **Run 13e (Ryan Dec 8 16:41 UTC card: "Smooth combed canes everywhere"):** the etched pearl's dashes and ripple read as
 pits on the drawn canes, so `ithar_GP1.COMBED` sets `gw_smooth` 1 on every cane, bridge and the crown (the lance finish of
 run 13d: no silver lines, ripple or prism etching), matching the Dir B concept; the cove glass keeps a quarter of its
