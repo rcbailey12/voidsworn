@@ -170,10 +170,12 @@ uniform vec3 rupture_tissue;
 uniform vec3 rupture_tissue_edge;
 uniform vec3 rupture_chitin;
 uniform vec3 rupture_ichor;
+uniform sampler2D section_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D section_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D section_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool section_has_normal = false;
 uniform bool section_has_orm = false;
+uniform bool section_has_albedo = false;
 uniform float section_shadow_gap = 0.0;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
@@ -215,10 +217,24 @@ void fragment() {
 			AO = tissue_occlusion(depth, grain);
 			ALBEDO *= mix(0.62, 1.0, AO);
 			AO_LIGHT_AFFECT = 0.5;
-			float wet = max(seep, smoothstep(0.33, 0.82, grain + membrane * 0.16));
-			ROUGHNESS = rib ? mix(0.64, 0.43, coarse) : mix(0.73, 0.23, wet);
-			SPECULAR = (rib ? 0.21 : mix(0.14, 0.45, wet)) * AO;
+			ROUGHNESS = rib ? mix(0.71, 0.60, coarse) : mix(0.76, 0.59, seep);
+			SPECULAR = 0.17 * AO;
 		}
+		if (section_has_albedo) {
+			vec3 trim = texture(section_albedo, UV).rgb;
+			ALBEDO = mix(ALBEDO, trim * (lip ? 0.92 : 0.74), 0.68);
+		}
+		if (section_has_orm) {
+			vec3 orm = texture(section_orm, UV).rgb;
+			AO = mix(1.0, max(orm.r, 0.42), 0.72) * (chorus_rupture ? AO : 1.0);
+			AO_LIGHT_AFFECT = 0.5;
+			ROUGHNESS = max(0.57, mix(ROUGHNESS, orm.g, 0.55));
+		}
+		if (section_has_normal) {
+			NORMAL_MAP = texture(section_normal, UV).rgb;
+			NORMAL_MAP_DEPTH = 0.72;
+		}
+		METALLIC = 0.0;
 	} else {
 		// Baked joint strips encode the two sides of the rim in red, not the roles
 		// of the fitted section kit. Their blue channel is 1 at both ends.
@@ -1476,7 +1492,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 				# deep but no steeper than a plain joint's (each octave's slope is amp * TAU / wavelength). The run 1
 				# fine fourth octave was four times as steep: a liner a few hundredths of the length inside the
 				# plating landed on the other side of the tear (death seam check: B21_11 1, B20_11 6, B22_11 18).
-				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 3, 0.32)
+				breaks[-1]["waves"] = _waves(r, L, L * 0.012, 3, 0.32)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
@@ -2765,12 +2781,34 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	elif kind == CAP_FLESH:
 		mat.set_shader_parameter("cap_albedo", RUPTURE.role_rgb(profile, "organ"))
 		mat.set_shader_parameter("cap_bone", RUPTURE.role_rgb(profile, "bone"))
+		_bind_chorus_trim(mat, pc)
 	if kind != CAP_FLESH:
 		_bind_section_trim(mat, pc)
 		mat.set_shader_parameter("section_shadow_gap", clampf(float(pc.get("L", 1.0)) * 0.0005, 0.002, 0.02))
 	mat.set_shader_parameter("section_scale", pc.get("section_scale", 1.0))
 	_style_heat(mat, pc.get("dstyle", {}), "heat_")
 	return mat
+
+
+# Stage 7 shares a tileable flesh trim across the Chorus rooms. Use its three
+# matching maps, not the non-tileable atlas of the outside of the hull.
+static func _bind_chorus_trim(mat: ShaderMaterial, pc: Dictionary) -> void:
+	for sd: Dictionary in pc.get("surfs", []):
+		if not sd.get("interior", false) or sd.has("joint_face"): continue
+		var src: Material = sd.get("mat")
+		if src != null and src.has_meta("fx_hull_source"): src = src.get_meta("fx_hull_source")
+		if not src is BaseMaterial3D: continue
+		var b := src as BaseMaterial3D
+		if str(b.get_meta("interior_role", "organ")) not in ["organ", "gland"]: continue
+		var orm := HULL.interior_orm(b)
+		if b.albedo_texture == null or not b.normal_enabled or b.normal_texture == null or orm == null: continue
+		mat.set_shader_parameter("section_albedo", b.albedo_texture)
+		mat.set_shader_parameter("section_normal", b.normal_texture)
+		mat.set_shader_parameter("section_orm", orm)
+		mat.set_shader_parameter("section_has_albedo", true)
+		mat.set_shader_parameter("section_has_normal", true)
+		mat.set_shader_parameter("section_has_orm", true)
+		return
 
 
 # Prefer the small Interior Kit trim that stage 7 shares across the roles.
@@ -3636,15 +3674,19 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 		arr[Mesh.ARRAY_VERTEX] = cap["v"]
 		arr[Mesh.ARRAY_NORMAL] = cap["n"]
 		arr[Mesh.ARRAY_COLOR] = cap["c"]
-		if int(pc.get("cap_kind", CAP_METAL)) != CAP_FLESH:
-			_section_cap_charts(arr, _section_texel_scale(float(pc.get("L", 1.0))), abort)
-			if abort != null and abort.cancelled(): return
+		_section_cap_charts(arr, _section_texel_scale(float(pc.get("L", 1.0))), abort)
+		if abort != null and abort.cancelled(): return
 		pc["cap"] = arr
 
 
 static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: AABB, quantum: float,
 		pc: Dictionary, hull_opening := true, abort: CutAbort = null) -> void:
 	if abort != null and abort.cancelled(): return
+	var kind := int(pc.get("cap_kind", CAP_METAL))
+	var authored := bool(pc.get("authored", false))
+	# Only the hull opening gets a fitted flesh seal. Leave the cut on attached
+	# organs and pore detail to their authored surfaces, without a second rim.
+	if kind == CAP_FLESH and authored and not hull_opening: return
 	var centre := Vector3.ZERO
 	for p in outline: centre += p
 	centre /= outline.size()
@@ -3665,9 +3707,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	var polygon := PackedVector2Array()
 	var inset := PackedVector3Array()
 	var depth := minf(radius * 0.075, bounds.size.length() * 0.035)
-	var kind := int(pc.get("cap_kind", CAP_METAL))
 	var torn := hull_opening and _loop_torn(pc.get("plan", {}), outline)
-	var authored := bool(pc.get("authored", false))
 	for p in outline:
 		polygon.append(Vector2((p - centre).dot(x), (p - centre).dot(y)))
 		# Keep the outside welded to the skin. Bend the inside of the broken edge, not the whole section.
@@ -3691,6 +3731,15 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	var kit := false
 	if (authored or kind != CAP_FLESH) and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		kit = _section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
+	if kind == CAP_FLESH and not kit and cap.get("envelope") != null:
+		# A sliver may not fit the section kit. Even its shallow seal must hug the cut.
+		var fit := SectionFit.new()
+		fit.envelope = cap["envelope"]
+		fit.x = x
+		fit.y = y
+		for i in inset.size():
+			if (i & 63) == 0 and abort != null and abort.cancelled(): return
+			inset[i] = _inside_rim(fit, outline[i], inset[i])
 	if not kit and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
@@ -3712,7 +3761,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 			if lip.size() < 512: lip.append(outline[i] if pc.get("faction", "") in ["voidsworn", "ithar"] else inset[i])
 		pc["lip"] = lip
 	# Issue 484: a torn rim, not a clean outline: peel dark plates or skin outward from the real break.
-	if ragged and kind != CAP_GLASS and outline.size() >= 6 and radius > bounds.size.length() * 0.05:
+	if ragged and kind == CAP_METAL and outline.size() >= 6 and radius > bounds.size.length() * 0.05:
 		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length())
 	pc["cap_loops"] = int(pc["cap_loops"]) + 1
 
@@ -3744,8 +3793,7 @@ static func _rand01(p: Vector3, k: float) -> float:
 
 
 # Bent plates peeled out from the torn rim: each spans a stretch of the outline, leans out of the face and away from
-# its middle, and ends in a torn tooth. The peeled plates stay dark, leaving the heat on the welded edge. A Chorus
-# rim gets torn flaps of skin instead (the organic slag colour).
+# its middle, and ends in a torn tooth. The peeled plates stay dark, leaving the heat on the welded edge.
 static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, radius: float, quantum: float, span_len: float) -> void:
 	var m := outline.size()
 	var step := maxi(1, m / 26)
@@ -3940,20 +3988,31 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 			if fit.shows_room(footprint, rect): continue
 			_section_modules(cap, fit, footprint, rect, narrow, kind == CAP_GLASS, faction, bend)
 		return true
+	if authored:
+		# Keep the ship's own organs and hoops in front of an envelope-fitted seal.
+		return _section_recess(cap, fit, outline, rim, polygon, indices, inset, abort, true)
 	var covered := false
 	for footprint in inset:
 		if abort != null and abort.cancelled(): break
-		if authored and not _section_loft(cap, fit, footprint, 0.83, 0.97, CAP_WALL): continue
 		covered = true
 		# The old hulls have no authored bone; put two curved struts in the membrane opening.
-		if not authored: _section_bone(cap, fit, footprint, rect, narrow)
+		_section_bone(cap, fit, footprint, rect, narrow)
 	return covered
+
+
+static func _inside_rim(fit: SectionFit, edge: Vector3, candidate: Vector3) -> Vector3:
+	if fit.inside(candidate): return candidate
+	for t in [0.5, 0.25, 0.125]:
+		var p := edge.lerp(candidate, t)
+		if fit.inside(p): return p
+	return edge
 
 
 # The rim, liner and backing share the same ordered vertices. The recessed bay closes the cut itself,
 # not just the inset footprint that holds the freestanding modules.
 static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVector3Array, rim: PackedVector3Array,
-		polygon: PackedVector2Array, indices: PackedInt32Array, inset: Array[PackedVector2Array], abort: CutAbort) -> bool:
+		polygon: PackedVector2Array, indices: PackedInt32Array, inset: Array[PackedVector2Array], abort: CutAbort,
+		strict_rim := false) -> bool:
 	var winding := 0.0
 	var scale := 0.90
 	for i in polygon.size():
@@ -3974,14 +4033,16 @@ static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVec
 		var p := fit.point(q, 0.88)
 		# Pull both sides of the liner inside tapered skin before welding it to the lip.
 		var lip := fit.point(edge.lerp(q, 0.38), 0.13)
-		if not fit.inside(lip): lip = outline[i].move_toward(lip, fit.quantum * 4.0)
+		if not fit.inside(lip):
+			lip = _inside_rim(fit, outline[i], lip) if strict_rim else outline[i].move_toward(lip, fit.quantum * 4.0)
 		if not fit.inside(p):
 			# Step back toward the skin at a tight corner without punching a hole in the backing.
 			for depth in [0.66, 0.44, 0.22]:
 				p = fit.point(q, depth)
 				if fit.inside(p): break
 			# Where no depth fits, taper the liner back to the existing skin edge.
-			if not fit.inside(p): p = outline[i].move_toward(p, fit.quantum * 8.0)
+			if not fit.inside(p):
+				p = _inside_rim(fit, outline[i], p) if strict_rim else outline[i].move_toward(p, fit.quantum * 8.0)
 		has_depth = has_depth or (p - fit.point(q, 0.0)).dot(fit.inward) > fit.quantum * 2.0
 		mouth.append(lip)
 		back.append(p)

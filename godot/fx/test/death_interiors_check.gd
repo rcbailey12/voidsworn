@@ -49,6 +49,7 @@ func _run() -> void:
 	fx.free()
 	_authored_bay()
 	_generated_backing_clearance()
+	_chorus_cap()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
@@ -126,6 +127,65 @@ func _generated_backing_clearance() -> void:
 	for i in back.size():
 		_check(is_equal_approx(mouth[i].x, 0.0) and back[i].x < skin[i].x - 0.004 and back[i].x > 1.9,
 			"only the generated backing moves off the skin, retaining room depth")
+
+
+func _chorus_cap() -> void:
+	# A cut at the wide end of a taper. A slab moved straight inward would
+	# cross the shell before getting far enough back to leave the room visible.
+	var verts := PackedVector3Array()
+	var faces := PackedInt32Array()
+	var sides := 24
+	for x: float in [0.0, 2.0]:
+		for i in sides:
+			var a := TAU * i / sides
+			verts.append(Vector3(x, cos(a) * (2.0 - 0.74 * x), sin(a) * (2.0 - 0.74 * x)))
+	for i in sides:
+		var j := (i + 1) % sides
+		faces.append_array(PackedInt32Array([i, j, j + sides, i, j + sides, i + sides]))
+	for i in range(1, sides - 1):
+		faces.append_array(PackedInt32Array([sides, sides + i, sides + i + 1]))
+	var skin := []
+	skin.resize(Mesh.ARRAY_MAX)
+	skin[Mesh.ARRAY_VERTEX] = verts
+	skin[Mesh.ARRAY_INDEX] = faces
+	var flesh := ORMMaterial3D.new()
+	flesh.albedo_texture = _normal_fixture(true)
+	flesh.normal_enabled = true
+	flesh.normal_texture = _normal_fixture(false)
+	flesh.orm_texture = _normal_fixture(true)
+	flesh.set_meta("interior_role", "organ")
+	var pc := {"surfs": [{"arrays": skin, "skin": true}, {"interior": true, "mat": flesh}],
+		"authored": true, "faction": "chorus", "L": 8.0, "cap_kind": DEATH.CAP_FLESH, "ragged": true}
+	var envelope := DEATH._section_envelope([pc], null)
+	# The trim stub is only a material source. It has no faces for the sealer.
+	var empty := skin.duplicate()
+	empty[Mesh.ARRAY_INDEX] = PackedInt32Array()
+	pc.surfs[1]["arrays"] = empty
+	DEATH._seal_piece(pc, null, envelope)
+	_check(pc.has("cap"), "Chorus has a seal on the wide end of the taper")
+	if not pc.has("cap"): return
+	var arrays: Array = pc.cap
+	var sealed: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var tags: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var deepest := 0.0
+	var outside := 0
+	var backing := 0
+	for v in sealed:
+		deepest = maxf(deepest, v.x)
+		if v.x < -0.001 or Vector2(v.y, v.z).length() > 2.001 - 0.74 * v.x:
+			outside += 1
+	for tag in tags:
+		if is_equal_approx(tag.b, 0.88): backing += 1
+	_check(outside == 0 and backing > 0, "Chorus cap has a recessed backing without a slab or petals outside")
+	_check((arrays[Mesh.ARRAY_TEX_UV] as PackedVector2Array).size() == sealed.size()
+		and (arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == sealed.size() * 4,
+		"Chorus cap has a UV and tangent for every vertex")
+	var mat := DEATH._slag_material(pc)
+	_check(mat.get_shader_parameter("section_albedo") == flesh.albedo_texture
+		and mat.get_shader_parameter("section_normal") == flesh.normal_texture
+		and mat.get_shader_parameter("section_orm") == flesh.orm_texture,
+		"Chorus cap uses the three matching authored flesh maps")
+	print("DEATH_INTERIORS Chorus tapered cap outside=", outside, " depth=", deepest)
 
 
 func _normal_fixture(flat: bool) -> ImageTexture:

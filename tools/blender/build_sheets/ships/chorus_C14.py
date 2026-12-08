@@ -78,7 +78,7 @@ NECK = 0.8           # short necks: fat round rings close to the rim (Board v2 n
 # the honeycomb field round the spore patch (Board v1 note 4): on the upper front, about a fifth of the top, sunk in a raised rim
 # (centre station x, centre section angle, half length along x, half width across in world units); the patch turns at its front
 FIELD = (2.55, math.pi / 2 + 0.12, 1.75, 2.35)
-PATCH = (3.05, math.pi / 2 + 0.08, 0.72)    # the turning cluster: station x, section angle, radius
+PATCH = (-0.45, math.pi / 2 + 0.08, 0.62)   # G1 on the solid dorsal ridge aft of the field and B-2
 # the teardrop sacs under the belly (spore feed and regrowth flesh): (station, section angle on the port side, radius)
 # Board v1 note 5: bigger, longer teardrops in a fringe low on the belly's edge, so they hang below the outline at the beauty camera
 # Board v3 note 1: one clear row of long pale teardrops hanging well below the hull, spaced apart, each on a long thin neck
@@ -98,6 +98,8 @@ def build(K):
     if _k._KITS not in sys.path:
         sys.path.append(_k._KITS)
     from chorus import plates, body
+    from chorus.armour_variants import active_variant, ease
+    grown = active_variant() == 'C1+A3b'
     HP = _k.HP
     plates.register(_k)   # the armour's materials
 
@@ -187,16 +189,19 @@ def build(K):
         u_ = min(1.0, s_ / 0.7)
         a = 0.02 + 0.5 * u_ * u_ * (3 - 2 * u_)
         if s_ > 1.5:
-            a = 0.52 - 0.6 * min(1.0, (s_ - 1.5) / 0.5)
+            a = 0.52 - 0.66 * ease((s_ - 1.5) / 0.5)
         for cx, ct in fwd_mouths:   # the skin gives way round the forward openings' necks
             if s_ > 1.0:
                 d = math.hypot(q.x - cx, rad * math.atan2(math.sin(t - ct), math.cos(t - ct)))
-                a = min(a, -0.07 + 0.32 * min(1.0, max(0.0, (d - 2.0) / 0.8)))
+                # Roll both cheeks back into the bay shoulder instead of
+                # ending in a hard point where the two shapes intersect.
+                neck = ease((d - 1.75) / 1.15)
+                a = -0.10 + (a + 0.10) * neck
         g = 0.0
         for a0, tw, reach, dep, wk in creases:
             if s_ > reach:
                 continue
-            fade = min(1.0, (reach - s_) / 0.25)
+            fade = ease((reach - s_) / 0.25)
             ang = a0 + tw * s_ * s_ * 0.6 + 0.05 * math.sin(4 * s_ + a0 * 3)
             dw = rad * abs(math.atan2(math.sin(t - ang), math.cos(t - ang)))
             w = rad * 2 * math.pi / 11 * 0.2 * wk   # each lobe a rounded cushion between two deep folds
@@ -220,7 +225,7 @@ def build(K):
             if (cen - Vector(eye_c)).length < EYE[2] * 1.05:
                 continue   # the eye-hole goes through the skin
             F.append(f)
-    front = K.hull_detail('front_lobes', (V, F), 'flesh2', inv='front_lobes', kind='welt', subs=['welt'])
+    front = K.hull_detail('front_lobes', (V, F), 'carapace' if grown else 'flesh2', inv='front_lobes', kind='welt', subs=['welt'])
     # the folds run dark: a thin wet line down the bottom of every crease
     V, F = [], []
     for a0, tw, reach, dep, wk in creases:
@@ -256,7 +261,7 @@ def build(K):
         u = (x - fx) / (fl + grow); v = rad * math.atan2(math.sin(t - ft), math.cos(t - ft)) / (fw + grow)
         return u * u + v * v
     px_, pt_, pr = PATCH
-    ppos, pnrm = K.hpt(px_, pt_, out=-0.03)
+    ppos, pnrm = K.hpt(px_, pt_, out=0.0)
     V, F = [], []
     cells = []
     tries = 0
@@ -267,9 +272,9 @@ def build(K):
         if e > 1.0:
             continue
         q, n_ = K.hpt(x, t, out=0.01); q = Vector(q)
-        if (q - Vector(ppos)).length < pr * 1.45:
-            continue   # the patch turns in the field's front
         rr = rnd.uniform(0.07, 0.2) * (1.25 - 0.6 * e)
+        if (q - Vector(ppos)).length < pr * 1.45 + rr:
+            continue   # the turning seat and the nearest pore rim must not meet
         if any((q - c).length < (rr + cr) * 1.28 for c, _, cr in cells):
             continue
         cells.append((q, Vector(n_), rr))
@@ -285,23 +290,24 @@ def build(K):
         x = fx + (fl + 0.28) * rr_ * math.cos(a)
         rad = max(2.5, _k.sec_at(HULL, x)[4]); t = ft + (fw + 0.28) * rr_ * math.sin(a) / rad
         q, n_ = K.hpt(x, t, out=-0.04); pts.append(q); nrms.append(n_)
-        ws.append(0.36 + 0.08 * math.sin(3 * a)); hs.append(0.2 + 0.05 * math.sin(4 * a + 2))
+        ws.append(0.46 + 0.08 * math.sin(3 * a)); hs.append(0.10 + 0.025 * math.sin(4 * a + 2))
     vv, ff = HP.welt(pts, nrms, ws, hs, n=7)
-    K.hull_detail('spore_field_rim', (vv, ff), 'flesh', inv='body_folds', kind='welt', subs=['welt'])   # the roll of skin the field sinks in
-    K.gun('G1', tuple(ppos), 0, 0, barrels=3, cal=0.12, blen=0.5, size=1.0, normal=tuple(pnrm), slot='T', weapon='spores', inv='spore_patch',
-          kw=dict(patch=pr, seed=31), note='the spore cloud: the ragged cluster at the front of the honeycomb field, leaning its cloud toward the craft (turns)')
-    K.mass('Spore field and patch', _bpy.data.objects['G1_mount_flesh'], 'a sunk honeycomb of pores, the turning cluster at its front',
-           note='over the upper front, off the centre line')
+    K.hull_detail('spore_field_rim', (vv, ff), 'carapace' if grown else 'flesh', inv='body_folds', kind='welt', subs=['welt'])
+    K.gun('G1', tuple(ppos), 0, 0, barrels=3, cal=0.07 if grown else 0.12, blen=0.5, size=1.0, normal=tuple(pnrm), slot='T', weapon='spores', inv='spore_patch',
+          part=HP.spore_patch(pr, barrels=3, seed=31, seated=grown), note='the spore cloud: a low turning organ on solid dorsal carapace, aft of the honeycomb field')
+    K.mass('Spore turret', _bpy.data.objects['G1_mount_carapace' if grown else 'G1_mount_flesh'], 'a turning spore cluster with a grown seat',
+           note='aft of the pore field, off the centre line')
 
     # ---------------- the five launch openings (the hangar, hangar 3) ----------------
     for fid, x, th, lean in MOUTHS:
         pos, nrm = K.hpt(x, th, out=-0.05)
         ax = (Vector(nrm) + Vector((lean, 0, 0))).normalized()
-        part = HP.launch_mouth(R_MOUTH, 2.2, neck=NECK, lip=1.5, flare=0.75, seed=int(fid[1]) * 13, door=6)   # issue 1543: closed between launches, plain flesh (Ryan Nov 21)
+        part = HP.launch_mouth(R_MOUTH, 2.2, neck=NECK, lip=1.5, flare=0.75, seed=int(fid[1]) * 13, door=6, grown=grown)
         K.organ(fid, part, pos, ax, fwd=(1, 0, 0), inv='launch_mouths', kind='hangar',
                 what='launch opening, %.1f across, on a neck of flesh; empty, a dim glow deep inside' % (2 * R_MOUTH),
                 note='a spore squadron is born deep in the chamber below and leaves through the mouth', aperture=(2.5, 0.0))
-        K.mass('Launch opening %s' % fid, _bpy.data.objects['%s_mount_flesh' % fid], 'flesh neck and lip', note='thick fleshy rim, drawn empty')
+        root = '%s_mount_%s' % (fid, 'carapace' if grown else 'flesh')
+        K.mass('Launch opening %s' % fid, _bpy.data.objects[root], 'grown chitin neck and flesh lip', note='thick rolled rim, drawn empty')
 
     # ---------------- the teardrop sacs under the belly (spore feed storage, regrowth flesh) ----------------
     caps = []   # Ryan (Nov 20, "armour the sacs"): each bulb capped, flat round G caps as C12 and C13
@@ -477,4 +483,6 @@ def build(K):
              'issue 3018 run 8 (Neon on FINAL3018R7): the old tear sliced the starboard forward bay ring into a hollow gap with loose flaps; x 1.0 is behind the L4/L5 pits (from x 1.5) and ahead of the siphon bodies Q1 (to x 0.93), the one gap between the forward openings and the siphons; the death seam check passes with the tear forced there')
     K.change('The stern tear B-3 runs at x -4.44, just behind the stern launch opening L1, instead of at x -3.65 through it; the stern piece is the stern cap with the four vents and the membranes',
              'issue 3018 run 4: under L1\'s open hole no plating lies over the insides, so the old tear left 146 inside triangles outside their piece (death seam check, PC final bake FINAL3018R3); L1\'s hole reaches back to x -4.2 and the vent mounts start at x -4.53, so this is the one place the stern tear has plating above it')
+    K.change('The saddle runs into the softened front folds and all five bay necks, whose rolled lips have no open ends. G1 sits low on the solid ridge behind the pore field',
+             'issue 3018 run 11: remove the stopping-short saddle, sharp cheeks, L1/L2 lip cracks and gun mount over the vents')
     K.open_item('The belly between the sacs is designed here; the sheet has no underside view')

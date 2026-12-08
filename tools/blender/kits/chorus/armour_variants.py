@@ -211,6 +211,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
     from mathutils import Vector
 
     c11 = K.code == 'chorus_C11'
+    carrier = K.code == 'chorus_C14' and variant == 'C1+A3b'
     # The strike craft's loft is its _body (chorus_CS1BA2), every ship's its _hull.
     body = next(K.coll.objects[n] for n in (f'{K.code}_hull', f'{K.code}_body') if n in K.coll.objects)
     face = K.coll.objects['face'] if c11 else None
@@ -298,7 +299,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                         # Issue 3018: a short fade left the last loft ring
                         # standing proud of the recessed plates, a thin
                         # crease around the nose at cam 170. Ease out longer.
-                        if c11:
+                        if c11 or carrier:
                             clear = ease(clearance) * ease(min((bow - x) / BOW_FADE, (x - aft) / .24))
                         else:
                             clear = ease(clearance) * ease(min((fore - x) / fade, (x - rear) / fade))
@@ -353,7 +354,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
             # Leave only actual fitting collars and deliberate joints exposed.
             cut = sum(sample[i][4] for i in ids) * 2 >= len(ids)
             seam = len(ids) <= 4 and sum(sample[i][3] for i in ids) * 2 >= len(ids)
-            if not c11 and max(sample[i][9] for i in ids) < .05:
+            if not (c11 or carrier) and max(sample[i][9] for i in ids) < .05:
                 continue  # Beyond the sheet's shell stations: the head or tail as drawn.
             poly.material_index = poly.material_index if cut else base + 1 if seam else base
             for bucket in buckets:

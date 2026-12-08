@@ -1432,7 +1432,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
 
 
 # ------------------------------------------------------------------------------------------------ issue 1155 (C14, the brood-sac)
-def spore_patch(R, barrels=3, seed=0, mount='turret'):
+def spore_patch(R, barrels=3, seed=0, mount='turret', seated=False):
     """the spore cloud (data.js spores, slot T) as a ragged patch of pores on the back (C14, the brood-sac carrier; its accepted
     concept: "on top of the sac is a ragged patch of pores"). Origin on the hull at the patch centre, +Z the mount normal.
     root: a low ragged mound of hide the patch grows in (mount); sac: the spore mass, a low dome turning on the mound (turn:
@@ -1443,10 +1443,11 @@ def spore_patch(R, barrels=3, seed=0, mount='turret'):
     p.type = 'spore'
     p.patch = True
     rnd = random.Random(seed + 41)
-    p.add('root', 'mount', 'flesh', blob(R * 1.35, R * 1.15, R * 0.3, centre=(0, 0, -0.02), nu=40, nv=12, seed=seed, amp=0.2))
-    rx, ry, rz = R, R * 0.86, R * 0.2
-    cz = R * 0.34   # the pore mass sits low in the mound (sunk into the flesh, never a lid), clear of the hull as it turns
-    p.add('sac', 'turn', 'flesh2', blob(rx, ry, rz, centre=(0, 0, cz), nu=44, nv=18, seed=seed + 1, amp=0.0))
+    root_height = R * (0.32 if seated else 0.3)
+    p.add('root', 'mount', 'carapace' if seated else 'flesh', blob(R * 1.35, R * 1.15, root_height, centre=(0, 0, -0.02), nu=40, nv=12, seed=seed, amp=0.2))
+    rx, ry, rz = R, R * 0.86, R * (0.32 if seated else 0.2)
+    cz = R * (0.33 if seated else 0.34)   # the pore mass sits down inside the mound, not on top of it
+    p.add('sac', 'turn', 'carapace' if seated else 'flesh2', blob(rx, ry, rz, centre=(0, 0, cz), nu=44, nv=18, seed=seed + 1, amp=0.0))
 
     def at(a, ph):
         n = Vector((math.cos(ph) * math.cos(a) / rx, math.cos(ph) * math.sin(a) / ry, math.sin(ph) / rz)).normalized()
@@ -1475,7 +1476,7 @@ def spore_patch(R, barrels=3, seed=0, mount='turret'):
     FV, FF = [], []
     for k in range(70):
         a = rnd.uniform(0, 2 * math.pi); u = rnd.uniform(1.02, 1.3)
-        zz = R * 0.3 * max(0.0, 1 - (u / 1.35) ** 2) ** 0.5 - 0.02
+        zz = root_height * max(0.0, 1 - (u / 1.35) ** 2) ** 0.5 - 0.02
         c = Vector((R * u * math.cos(a), R * 0.86 * u * math.sin(a), zz))
         vv, ff = pore(c, Vector((math.cos(a) * 0.4, math.sin(a) * 0.4, 1)).normalized(), R * rnd.uniform(0.02, 0.05), n=6)
         o = len(FV); FV += vv; FF += [tuple(x + o for x in f) for f in ff]
@@ -1490,8 +1491,11 @@ def spore_patch(R, barrels=3, seed=0, mount='turret'):
         p.add('vein%d' % k, 'turn', 'bilewet', welt(pts, nrm, R * 0.035, R * 0.02, n=4))
     big = sorted(pits, key=lambda q: -q[2])[:max(1, barrels)]
     pivot = Vector((0, 0, cz))
-    p.fit = dict(pivot=P(pivot), trunnion=P(pivot), muzzles=[P(c - n * rr * 1.3) for c, n, rr in big], reach=R * 1.05,
-                 aim=D((1, 0, 0)), up=D((0, 0, 1)), mount=mount, radius=R * 1.3)
+    # The flush seat emits at the pore lip. The old deep muzzle would trace
+    # back through the fixed cradle when the turning organ sits this low.
+    muzzles = [P(c + n * rr * (0.28 if seated else -1.3)) for c, n, rr in big]
+    p.fit = dict(pivot=P(pivot), trunnion=P(pivot), muzzles=muzzles, reach=R * 1.05,
+                 aim=D((1, 0, 0.18 if seated else 0)), up=D((0, 0, 1)), mount=mount, radius=R * 1.3)
     return p
 
 
@@ -1548,7 +1552,7 @@ def door_lobes(r, z, n=6, seed=0, open_=0.0, thick=None):
     return out
 
 
-def launch_mouth(r, depth, neck=None, seed=0, lip=1.0, flare=1.0, door=0, door_open=0.0):
+def launch_mouth(r, depth, neck=None, seed=0, lip=1.0, flare=1.0, door=0, door_open=0.0, grown=False):
     """a launch opening of the hangar (C14, the brood-sac carrier; data.js hangar 3): local +Z out of the hull. root: a neck of
     flesh rising out of the body and flaring into it at the base (mount); lip: one thick rolled lip of flesh round the mouth,
     lumpy, never a ring; crease: creases across the lip and stretch wrinkles down the neck; bore: a deep dark wet chamber,
@@ -1565,7 +1569,7 @@ def launch_mouth(r, depth, neck=None, seed=0, lip=1.0, flare=1.0, door=0, door_o
             (H * 0.96, r * 1.0), (H * 0.55, r * 0.98), (H * 0.1, r * 0.96)]
     V, F = revolve(prof, 48, closed=True, axis='Z')
     V = [(x * (1 + 0.06 * nf(Vector((x, y, 0.3)).normalized())), y * (1 + 0.06 * nf(Vector((y, x, 0.7)).normalized())), z) for (x, y, z) in V]
-    p.add('root', 'mount', 'flesh', (V, F))
+    p.add('root', 'mount', 'carapace' if grown else 'flesh', (V, F))
     # the lip: a fat rolled lip, lumpy and a little uneven round the mouth
     m = 72; pts = []; rad = []
     for k in range(m):
@@ -1573,8 +1577,27 @@ def launch_mouth(r, depth, neck=None, seed=0, lip=1.0, flare=1.0, door=0, door_o
         Ra = r * (0.93 + 0.27 * lip + 0.05 * math.sin(3 * a + seed) + 0.035 * math.sin(7 * a + 2 * seed))
         pts.append(Vector((Ra * math.cos(a), Ra * math.sin(a), H + r * 0.06 * math.sin(2 * a + seed))))
         rad.append(r * (0.27 * lip + 0.05 * math.sin(4 * a + seed) + 0.04 * nf(Vector((math.cos(a), math.sin(a), 0.5)))))
-    pts.append(pts[0]); rad.append(rad[0])
-    p.add('lip', 'body', 'flesh', tube(pts, rad, n=10, cap0=False, cap1=False))
+    if grown:
+        # A toroidal lip has no ends. Sweep around the periodic centreline with
+        # shared vertices at the join, including its normals, not twin open rings.
+        V, F = [], []
+        n = 16
+        for j, (pt, radius) in enumerate(zip(pts, rad)):
+            tangent = (pts[(j + 1) % m] - pts[j - 1]).normalized()
+            up = Vector((0, 0, 1))
+            across = tangent.cross(up).normalized()
+            up = across.cross(tangent)
+            for k in range(n):
+                a = 2 * math.pi * k / n
+                V.append(tuple(pt + radius * (up * math.cos(a) + across * math.sin(a))))
+            for k in range(n):
+                a, b = j * n + k, j * n + (k + 1) % n
+                c, d = (j + 1) % m * n + k, (j + 1) % m * n + (k + 1) % n
+                F.append((a, b, d, c))
+        p.add('lip', 'body', 'flesh', (V, F))
+    else:
+        pts.append(pts[0]); rad.append(rad[0])
+        p.add('lip', 'body', 'flesh', tube(pts, rad, n=10, cap0=False, cap1=False))
     # creases over the lip (fine radial wrinkles from the inner edge over the roll) and stretch wrinkles down the neck
     for k in range(44):
         kk = int(k * m / 44 + rnd.uniform(-0.4, 0.4)) % m
@@ -1589,7 +1612,7 @@ def launch_mouth(r, depth, neck=None, seed=0, lip=1.0, flare=1.0, door=0, door_o
             zz = H * 0.85 - (H * 0.85 + r * 0.55) * t
             rr_ = r * (1.38 + 0.6 * flare * t * t) + r * 0.02
             q.append(Vector((rr_ * math.cos(a + 0.05 * math.sin(j + k)), rr_ * math.sin(a + 0.05 * math.sin(j + k)), zz)))
-        p.add('neckcrease%d' % k, 'mount', 'flesh2', tube(q, [r * 0.05 * (1 - 0.4 * j / 5) for j in range(6)], n=5, flat=0.6))
+        p.add('neckcrease%d' % k, 'mount', 'carapace' if grown else 'flesh2', tube(q, [r * 0.05 * (1 - 0.4 * j / 5) for j in range(6)], n=5, flat=0.6))
     # the bore: a deep dark chamber below the lip, the wet wall wrinkled, a dim warm glow at its floor and nothing in it
     D_ = depth
     # issue 1291 (Ryan Nov 21): matte dark 'pit', so the open bore reads as a hole and never flares like a lit cap
