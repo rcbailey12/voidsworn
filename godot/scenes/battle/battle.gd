@@ -3117,10 +3117,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if int(e["round"]) > 1 or not bot:
 				sfx.turn("round")
 				hud.banner("Round %d" % int(e["round"]))
-				# On a warm repeat the opening camera and round banner still play, but round one need not hold orders.
-				# Later rounds and first battles keep the normal event pacing.
-				if int(e["round"]) != 1 or not stage_warm_skipped or in_campaign or api.phase != "player":
-					await wait(float(PACE["banner"]) + 140.0)
+				await wait(float(PACE["banner"]) + 140.0)
 		"regen_unlock":
 			if disp.has(e["unit"]):
 				_show_regen_lock(e["unit"], false)
