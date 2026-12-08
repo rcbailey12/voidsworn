@@ -1084,7 +1084,7 @@ function checkIssue3395() {
   const passMirror = path.join(passPc, 'repo-mirror.git');
   git('init', '-q', '-b', 'main', passCode);
   const commits = [];
-  for (let i = 1; i <= 9; i++) {
+  for (let i = 1; i <= 11; i++) {
     put(path.join(passCode, 'step.txt'), `step ${i}\n`);
     git('-C', passCode, 'add', '.');
     git('-C', passCode, 'commit', '-qm', `step ${i}`);
@@ -1160,7 +1160,7 @@ function checkIssue3395() {
     dateTree(dir, hoursAgo(hours));
     return dir;
   };
-  const [pOld, pNew, pQueued, pProc, pKeep, pBusy, pOtherOld, pOtherNew] = commits;
+  const [pOld, pNew, pQueued, pProc, pKeep, pBusy, pOtherOld, pOtherNew, , pCompleteOld, pFailedNew] = commits;
   const expOldViaJob = mkExport(`export-3055-${pOld.slice(0, 8)}`, 20);
   const jobAttempt = path.join(passPc, 'opus3055exe/out_20261209_090000_1');
   put(path.join(jobAttempt, 'checkouts.txt'), `new ${pOld}\n`);
@@ -1179,19 +1179,28 @@ function checkIssue3395() {
   const expOtherOld = mkExport(`export-3081-${pOtherOld.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${pOtherOld}\n` });
   const expOtherNew = mkExport(`export-3081-${pOtherNew.slice(0, 8)}`, 10, { 'export_receipt.txt': `commit ${pOtherNew}\n` });
 
+  // Artoo on PR 3402: an older complete export must never go because a newer pin-only failed folder exists.
+  const expCompleteOld = mkExport(`export-3410-${pCompleteOld.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${pCompleteOld}\n` });
+  const expFailedNew = path.join(buildDir, `export-3410-${pFailedNew.slice(0, 8)}`);
+  put(path.join(expFailedNew, 'export_receipt.txt'), `commit ${pFailedNew}\nFAIL: export stopped before Voidsworn.pck\n`);
+  dateTree(expFailedNew, hoursAgo(10));
+
   const exportEnv = {
     ...passEnv, PC_TEST_JANITOR_NOW: exportNow, PC_TEST_SPACE_FREE_MB: String(249 * 1024),
     PC_TEST_COMMAND_LINES: `Voidsworn.exe "${expProc}\\Voidsworn.exe"`,
   };
-  const expRemoved = [expOldViaJob, expOtherOld];
-  const expKept = [expNew, expNoProof, expLocalOnly, expFailOnly, expQueued, expProc, expKeep, expBusy, expOtherNew];
+  // Test exports are report only (issue 3395, Artoo on PR 3402): proven older ones are reported, never deleted.
+  const expReported = [expOldViaJob, expOtherOld, expCompleteOld];
+  const expKept = [expNew, expNoProof, expLocalOnly, expFailOnly, expQueued, expProc, expKeep, expBusy, expOtherNew, expFailedNew];
   const expDry = ps(janitor, ['--dry-run'], exportEnv);
-  for (const dir of [...expRemoved, ...expKept]) assert(exists(dir), `dry run must keep ${dir}`);
-  assert(expDry.includes(`old export would remove: ${expOldViaJob}`), expDry);
-  assert(expDry.includes(`old export would remove: ${expOtherOld}`), expDry);
+  for (const dir of [...expReported, ...expKept]) assert(exists(dir), `dry run must keep ${dir}`);
+  for (const dir of expReported) assert(expDry.includes(`old export report only: ${dir}`), `dry run must report ${dir}\n${expDry}`);
+  assert(!expDry.includes('old export would remove: ' + buildDir), `dry run must not plan a test export delete\n${expDry}`);
   const expLive = ps(janitor, ['--low-space'], exportEnv);
-  for (const dir of expRemoved) assert(!exists(dir), `proven older test export should be removed: ${dir}\n${expLive}`);
-  for (const dir of expKept) assert(exists(dir), `protected or unproven test export should stay: ${dir}\n${expLive}`);
+  for (const dir of [...expReported, ...expKept]) assert(exists(dir), `test exports are report only and must stay: ${dir}\n${expLive}`);
+  for (const dir of expReported) assert(expLive.includes(`old export report only: ${dir}`), `live run must report ${dir}\n${expLive}`);
+  assert(!expLive.includes('old export removed: ' + buildDir), `live run must not delete a test export\n${expLive}`);
+  assert(exists(path.join(expCompleteOld, 'Voidsworn.pck')), 'older complete export must keep its pck when a newer pin-only failed folder exists');
   assert.match(expLive, new RegExp(`${expNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*newest proven test export for issue #3055`));
   assert.match(expLive, new RegExp(`${expNoProof.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*no receipt or log names a pinned commit`));
   assert.match(expLive, new RegExp(`${expLocalOnly.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*not confirmed on GitHub`));
@@ -1201,7 +1210,7 @@ function checkIssue3395() {
   assert.match(expLive, new RegExp(`${expKeep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*on the Board keep list`));
   assert.match(expLive, new RegExp(`${expBusy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*written in the last 3 hours`));
   assert.match(expLive, new RegExp(`${expOtherNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*newest proven test export for issue #3081`));
-  console.log('PASS #3395: 250 GB watcher trigger (249 vs 251 GB, 60m/10m cooldown, override), all-pass cleaners on --nightly/--after-job, proven test export cleanup');
+  console.log('PASS #3395: 250 GB watcher trigger (249 vs 251 GB, 60m/10m cooldown, override), all-pass cleaners on --nightly/--after-job, test exports report only (older complete export kept beside a newer pin-only failed folder)');
 }
 try {
   if (process.argv.includes('--issue-3395')) {

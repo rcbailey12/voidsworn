@@ -244,21 +244,9 @@ function Clear-ExportFolders($build, $justBuilt, $dryRun, $now) {
           $stats = Measure-CleanupDirectory $dir
           $size = Format-CleanupSize $stats
           if ($stats.Latest -gt $now.AddHours(-$exportBusyHours)) { throw "written in the last $exportBusyHours hours (an export may still be using it)" }
-          if (-not $dryRun) {
-            if (Cleanup-Paused) { throw 'PC pause is active' }
-            $script:boardKeep = Read-JanitorKeepList
-            $listed = Get-BoardKeepReason $dir.FullName
-            if ($listed) { throw $listed }
-            $keep = Get-ExportKeepReason $dir
-            if ($keep) { throw $keep }
-            $freshProcesses = Get-CommandLines
-            Assert-NoProcessUses $dir $freshProcesses
-            Assert-NoCleanupScriptReference $pcRoot @($dir) @($buildDir.FullName) $freshProcesses
-            Assert-NoLinkedChildren $dir.FullName
-            Remove-CleanupDirectory $dir
-          }
-          Add-WouldFree $stats
-          Log "old export $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.FullName) ($size; test export for issue #$($row.Issue), commit $($row.Pin) confirmed on GitHub)"
+          # Report only (issue 3395, Artoo on PR 3402): a pin match does not prove this export failed or that a newer one works,
+          # so a test export is never deleted until an exact folder plus a successful EXE/PCK receipt proves it a spare duplicate.
+          Log "old export report only: $($dir.FullName) ($size; test export for issue #$($row.Issue), commit $($row.Pin) confirmed on GitHub; not deleted until a successful EXE/PCK receipt proves a spare copy)"
         } catch {
           if (-not (Test-Path -LiteralPath $dir.FullName)) { Log "old export gone during the scan: $($dir.FullName)"; continue }
           Log "old export $(if ($dryRun) { 'would keep' } else { 'kept' }): $($dir.FullName) ($size; $($_.Exception.Message))"
