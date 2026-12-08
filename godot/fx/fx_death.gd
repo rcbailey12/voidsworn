@@ -171,6 +171,7 @@ uniform vec3 rupture_tissue_edge;
 uniform vec3 rupture_chitin;
 uniform vec3 rupture_ichor;
 uniform sampler2D section_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 section_albedo_tint : source_color = vec4(1.0);
 uniform sampler2D section_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D section_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool section_has_normal = false;
@@ -221,7 +222,7 @@ void fragment() {
 			SPECULAR = 0.17 * AO;
 		}
 		if (section_has_albedo) {
-			vec3 trim = texture(section_albedo, UV).rgb;
+			vec3 trim = texture(section_albedo, UV).rgb * section_albedo_tint.rgb;
 			ALBEDO = mix(ALBEDO, trim * (lip ? 0.92 : 0.74), 0.68);
 		}
 		if (section_has_orm) {
@@ -2803,6 +2804,7 @@ static func _bind_chorus_trim(mat: ShaderMaterial, pc: Dictionary) -> void:
 		var orm := HULL.interior_orm(b)
 		if b.albedo_texture == null or not b.normal_enabled or b.normal_texture == null or orm == null: continue
 		mat.set_shader_parameter("section_albedo", b.albedo_texture)
+		mat.set_shader_parameter("section_albedo_tint", b.albedo_color)
 		mat.set_shader_parameter("section_normal", b.normal_texture)
 		mat.set_shader_parameter("section_orm", orm)
 		mat.set_shader_parameter("section_has_albedo", true)
@@ -3667,6 +3669,8 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 					_cap_outline(cap, outline, bounds, quantum, pc, hull_opening, abort)
 				walk.resize(seen + 1)
 			else: walk.append(next)
+	if int(pc.get("cap_kind", CAP_METAL)) == CAP_FLESH and bool(pc.get("authored", false)) and envelope != null:
+		_section_trim_flesh(cap, envelope, float(pc.get("L", 1.0)), abort)
 	if not (cap["v"] as PackedVector3Array).is_empty():
 		# The cut already split the authored rooms. Fitting a seal must not cut them again.
 		var arr := []
@@ -3897,6 +3901,78 @@ static func _section_envelope(pieces: Array, abort: CutAbort) -> TriangleMesh:
 			_section_faces(sd, faces, abort)
 			if abort != null and abort.cancelled(): return null
 	return _section_trimesh(faces)
+
+
+# A Chorus seal can pass the vertex fit but bridge a hollow in the shell. Sample
+# the face as well as its edges. Only the welded contact gets a numerical margin.
+class FleshCapFit:
+	var shell: TriangleMesh
+	var weld_epsilon: float
+	var enclosed := {}
+
+	func _init(outer_skin: TriangleMesh, length: float) -> void:
+		shell = outer_skin
+		weld_epsilon = maxf(length * 0.00001, 0.00001)
+
+	func inside(p: Vector3) -> bool:
+		if enclosed.has(p): return enclosed[p]
+		for axis: Vector3 in [Vector3.UP, Vector3.BACK]:
+			var plus := shell.intersect_ray(p, axis)
+			var minus := shell.intersect_ray(p, -axis)
+			if (not plus.is_empty() and not minus.is_empty()
+				or (plus.get("position", Vector3.INF) as Vector3).distance_to(p) <= weld_epsilon
+				or (minus.get("position", Vector3.INF) as Vector3).distance_to(p) <= weld_epsilon):
+				enclosed[p] = true
+				return true
+		enclosed[p] = false
+		return false
+
+	func face_inside(a: Vector3, b: Vector3, c: Vector3) -> bool:
+		if not inside(a) or not inside(b) or not inside(c): return false
+		var ab := (a + b) * 0.5
+		var bc := (b + c) * 0.5
+		var ca := (c + a) * 0.5
+		return (inside(ab) and inside(bc) and inside(ca) and inside((a + b + c) / 3.0)
+			and inside((a + ab) * 0.5) and inside((b + ab) * 0.5)
+			and inside((b + bc) * 0.5) and inside((c + bc) * 0.5)
+			and inside((c + ca) * 0.5) and inside((a + ca) * 0.5)
+			and inside((a + bc) * 0.5) and inside((b + ca) * 0.5) and inside((c + ab) * 0.5))
+
+
+static func _section_trim_flesh_face(cap: Dictionary, fit: FleshCapFit, a: Vector3, b: Vector3, c: Vector3,
+		ca: Color, cb: Color, cc: Color, depth: int, abort: CutAbort) -> void:
+	if abort != null and abort.cancelled(): return
+	if fit.face_inside(a, b, c):
+		_cap_tri(cap, a, b, c, ca, cb, cc)
+		return
+	if depth == 0: return
+	var ab := (a + b) * 0.5
+	var bc := (b + c) * 0.5
+	var ac := (c + a) * 0.5
+	var cab := ca.lerp(cb, 0.5)
+	var cbc := cb.lerp(cc, 0.5)
+	var cac := cc.lerp(ca, 0.5)
+	_section_trim_flesh_face(cap, fit, a, ab, ac, ca, cab, cac, depth - 1, abort)
+	_section_trim_flesh_face(cap, fit, ab, b, bc, cab, cb, cbc, depth - 1, abort)
+	_section_trim_flesh_face(cap, fit, ac, bc, c, cac, cbc, cc, depth - 1, abort)
+	_section_trim_flesh_face(cap, fit, ab, bc, ac, cab, cbc, cac, depth - 1, abort)
+
+
+static func _section_trim_flesh(cap: Dictionary, envelope: TriangleMesh, length: float, abort: CutAbort) -> void:
+	# Fit the complete patch, including the collar and the shallow fallback.
+	# Cut back only the offending portions, to keep the lip and its cut edge
+	# together wherever the cap already fits. Keep the original UV chart space.
+	# Refine suspect faces to eighths. Don't chase the weld down to floating-point
+	# precision: an open crease in the rim can otherwise thrash the cut worker.
+	var fit := FleshCapFit.new(envelope, length)
+	var verts: PackedVector3Array = cap["v"]
+	var colors: PackedColorArray = cap["c"]
+	var n := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	for i in range(0, verts.size(), 3):
+		if (i & 255) == 0 and abort != null and abort.cancelled(): return
+		_section_trim_flesh_face(n, fit, verts[i], verts[i + 1], verts[i + 2],
+			colors[i], colors[i + 1], colors[i + 2], 3, abort)
+	for key in n: cap[key] = n[key]
 
 
 static func _section_faces(sd: Dictionary, faces: PackedVector3Array, abort: CutAbort) -> void:

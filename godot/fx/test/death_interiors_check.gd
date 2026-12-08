@@ -50,6 +50,7 @@ func _run() -> void:
 	_authored_bay()
 	_generated_backing_clearance()
 	_chorus_cap()
+	_chorus_cap_chord()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
@@ -149,6 +150,7 @@ func _chorus_cap() -> void:
 	skin[Mesh.ARRAY_VERTEX] = verts
 	skin[Mesh.ARRAY_INDEX] = faces
 	var flesh := ORMMaterial3D.new()
+	flesh.albedo_color = Color(0.39, 0.25, 0.18)
 	flesh.albedo_texture = _normal_fixture(true)
 	flesh.normal_enabled = true
 	flesh.normal_texture = _normal_fixture(false)
@@ -182,10 +184,39 @@ func _chorus_cap() -> void:
 		"Chorus cap has a UV and tangent for every vertex")
 	var mat := DEATH._slag_material(pc)
 	_check(mat.get_shader_parameter("section_albedo") == flesh.albedo_texture
+		and mat.get_shader_parameter("section_albedo_tint") == flesh.albedo_color
 		and mat.get_shader_parameter("section_normal") == flesh.normal_texture
 		and mat.get_shader_parameter("section_orm") == flesh.orm_texture,
-		"Chorus cap uses the three matching authored flesh maps")
+		"Chorus cap uses the three matching authored flesh maps and the organ's albedo tint")
+	_check(mat.shader.code.contains("texture(section_albedo, UV).rgb * section_albedo_tint.rgb"),
+		"the neutral trim is tinted before it contributes to the visible cap")
 	print("DEATH_INTERIORS Chorus tapered cap outside=", outside, " depth=", deepest)
+
+
+func _chorus_cap_chord() -> void:
+	# The recessed flank is bridged only above the sample triangle. All corners
+	# fit, but the edge midpoint and face span the open notch.
+	var box := BoxMesh.new()
+	var shell := PackedVector3Array()
+	for offset: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.UP * 0.75]:
+		for p: Vector3 in box.get_faces(): shell.append(p + offset)
+	var hull := DEATH._section_trimesh(shell)
+	_check(hull != null, "the Chorus chord test has hull faces")
+	if hull == null: return
+	var fit := DEATH.FleshCapFit.new(hull, 3.0)
+	var a := Vector3.LEFT
+	var b := Vector3.RIGHT
+	var c := Vector3(1.0, 0.2, 0.35)
+	_check(fit.inside(a) and fit.inside(b) and fit.inside(c), "all Chorus chord vertices are inside")
+	_check(not fit.face_inside(a, b, c), "the cap triangle fails when its chord crosses the flank")
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var color := DEATH.CAP_LIP_INSET
+	DEATH._cap_tri(cap, a, b, c, color)
+	DEATH._section_trim_flesh(cap, hull, 3.0, null)
+	var trimmed: PackedVector3Array = cap["v"]
+	_check(trimmed.size() > 3, "trimming retains the valid parts of the cap triangle")
+	for i in range(0, trimmed.size(), 3):
+		_check(fit.face_inside(trimmed[i], trimmed[i + 1], trimmed[i + 2]), "the trimmed Chorus cap stays inside")
 
 
 func _normal_fixture(flat: bool) -> ImageTexture:
