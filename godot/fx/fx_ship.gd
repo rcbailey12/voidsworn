@@ -402,7 +402,7 @@ func _idle_refresh(fx) -> void:
 
 
 func _reduce_motion() -> bool:
-	return is_instance_valid(root) and bool(root.get("calm"))   # ShipView.calm, set per view from the Reduce motion setting
+	return is_instance_valid(root) and root.get("calm") == true   # ShipView.calm (null on a bare stand-in root), set per view from the Reduce motion setting
 
 
 func _idle_step(fx) -> void:
