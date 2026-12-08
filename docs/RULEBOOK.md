@@ -726,15 +726,15 @@ See the [ship rules](../.claude/rules/ships.md) for build sheets, hulls, kits an
 
 ## 6. Battle look
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera, effects, damage and shields (6.1 to 6.18).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for battle camera, effects, damage and shields (6.1 to 6.18), including authored effects (6.9a) and the shared weapon weight scale (6.9b).
 
 ## 7. Movement
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a), and 6.9a, 6.9b and 8.5a for authored effects and sound.
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for movement playback and rules (7.1 to 7.10a).
 
 ## 8. Battle sound
 
-See the [Godot battle rules](../.claude/rules/godot-battle.md) for sound and music (8.1 to 8.5).
+See the [Godot battle rules](../.claude/rules/godot-battle.md) for sound and music (8.1 to 8.5a), including mastered sound files only (8.5a).
 
 ## 9. Screens and interface
 
