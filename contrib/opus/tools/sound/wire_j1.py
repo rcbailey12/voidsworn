@@ -43,7 +43,21 @@ ROWS = [
     ("lance_charge_deathless_nlance_j1", "lance_charge", "deathless.nlance", "new"),
     ("wreck_deathless_j1", "wreck", "deathless", "new"),
     ("hit_heavy_deathless_j1", "hit_heavy", "deathless", "new"),
+    # Run 6 (Ryan Dec 8 02:13-02:16 UTC): acid blend C and the hulk_vent_ithar r5 t1 redo. Wire with --only.
+    ("hulk_vent_ithar_j1", "hulk_vent", "ithar", "variant"),
+    ("acid_sizzle_j1", "acid_sizzle", None, "const"),
 ]
+
+# const rows: the sfx.gd constant, the layers it played before (for the level match) and the comment line.
+CONSTS = {
+    "shield_sputter": ("SHIELD_SPUTTER", [{"s": "arc", "d": 0.0, "g": 0.35, "r": 1.2},
+                                          {"s": "patterShield", "d": 0.085, "g": 0.5, "r": 0.78}],
+                       "Issue 3147 run 4: Ryan's pick (shield_sputter r4 t2), level-matched to the old arc and patterShield pair.",
+                       0.05),
+    "acid_sizzle": ("ACID_SIZZLE", [{"s": "lasSear", "d": 0.0, "g": 0.55, "r": 0.84}],
+                    "Issue 3147 run 6: Ryan's pick (acid blend C, Dec 8 2026), level-matched to the old lasSear layer.",
+                    0.08),
+}
 
 
 def at_rate(x, r):
@@ -90,21 +104,24 @@ def dump_cues(cues):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mastered", required=True)
+    ap.add_argument("--only", default="", help="comma list of sets to wire (others already wired)")
     a = ap.parse_args()
+    only = {x for x in a.only.split(",") if x}
+    rows = [r for r in ROWS if not only or r[0] in only]
     cue_file, idx_file = os.path.join(G, "cues.json"), os.path.join(G, "clips", "index.json")
     cues, idx = json.load(open(cue_file)), json.load(open(idx_file))
     sfx_file = os.path.join(G, "sfx.gd")
     sfx = open(sfx_file, encoding="utf-8").read()
     keepers = json.load(open(os.path.join(SOUND, "keepers_j1.json")))["keepers"]
     files = {}
-    wired = {r[0] for r in ROWS}
+    wired = {r[0] for r in rows}
     for k in keepers:
         if k["set"] in wired:
             files.setdefault(k["set"], []).append(k["out"] + ".ogg")
     for sid in files:
         if sid in idx:
             raise SystemExit(sid + " is already indexed: run on a checkout without J1")
-    for sid, cue, var, mode in ROWS:
+    for sid, cue, var, mode in rows:
         c = cues.get(cue, {})
         vs = c.setdefault("variants", {}) if mode != "const" else {}
         names = files[sid]
@@ -133,17 +150,18 @@ def main():
             # capital-hit tail under the layer's own pitch jitter (sound_weight_check, issue 771).
             c["layers"][i] = {"s": sid, "g": round(10 ** ((target - new_db) / 20), 3), "r": 0.92, "d": L["d"], "pj": L.get("pj")}
         elif mode == "const":
-            # The old pair: arc (r 1.2) then patterShield 0.085 s later (r 0.78).
-            old = [{"s": "arc", "d": 0.0, "g": 0.35, "r": 1.2}, {"s": "patterShield", "d": 0.085, "g": 0.5, "r": 0.78}]
+            const, old, note, pj = CONSTS[cue]
             target = level(old, idx)
-            head = "const SHIELD_SPUTTER := {"
+            head = f"const {const} := {{"
             i = sfx.index(head)
             j = sfx.index("\n}\n", i)
             block = sfx[i:j]
             k = block.index('\t"layers": ')
+            if "\t# Issue 3147" in block[:k]:  # replace an earlier run's comment, never stack them
+                k = block.index("\t# Issue 3147")
             g = round(10 ** ((target - new_db) / 20), 3)
-            sfx = sfx[:i] + block[:k] + f'\t# Issue 3147 run 4: Ryan\'s pick (shield_sputter r4 t2), level-matched to the old arc and patterShield pair.\n' \
-                f'\t"layers": [{{"s": "{sid}", "d": 0.0, "g": {g}, "r": 1.0, "pj": 0.05}}],' + sfx[j:]
+            sfx = sfx[:i] + block[:k] + f'\t# {note}\n' \
+                f'\t"layers": [{{"s": "{sid}", "d": 0.0, "g": {g}, "r": 1.0, "pj": {pj}}}],' + sfx[j:]
         else:
             if var in vs:
                 raise SystemExit(f"{cue}.{var} already exists")
@@ -162,7 +180,7 @@ def main():
         f.write(sfx)
     with open(idx_file, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(idx, indent=0) + "\n")
-    print(f"WIRE J1 PASS: {len(ROWS)} routes, {sum(len(v) for v in files.values())} clips")
+    print(f"WIRE J1 PASS: {len(rows)} routes, {sum(len(v) for v in files.values())} clips")
 
 
 if __name__ == "__main__":

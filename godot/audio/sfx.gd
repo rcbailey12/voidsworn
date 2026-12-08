@@ -89,7 +89,8 @@ const PASS_BY_CUE := {
 const ACID_SIZZLE := {
 	"g": 0.14, "pri": 0, "max": 2, "gap": 0.45, "defer": 0.0, "bus": "impacts",
 	"salvo": null, "duck": 0.0, "spj": 0.08, "synth": [],
-	"layers": [{"s": "lasSear", "d": 0.0, "g": 0.55, "r": 0.84, "pj": 0.08}],
+	# Issue 3147 run 6: Ryan's pick (acid blend C, Dec 8 2026), level-matched to the old lasSear layer.
+	"layers": [{"s": "acid_sizzle_j1", "d": 0.0, "g": 0.625, "r": 1.0, "pj": 0.08}],
 }
 const SHIELD_SPUTTER := {
 	"g": 0.21, "pri": 1, "max": 2, "gap": 0.12, "defer": 0.0, "bus": "impacts",

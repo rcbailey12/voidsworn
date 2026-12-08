@@ -3664,17 +3664,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "whoosh",
-      "g": 0.5,
-      "r": 1.4,
+      "s": "hulk_vent_ithar_j1",
+      "g": 0.407,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "crackGlass",
-      "g": 0.3,
-      "r": 0.6,
-      "d": 0.45,
       "pj": 0.025
      }
     ],
