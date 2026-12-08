@@ -78,13 +78,18 @@ func _run() -> void:
 	PG.finish(0)
 
 
-func _ship(sid: String, fac: String, cls: String, size: float, pos: Vector3):
+# strict: a missing real hull ends the probe at once (exit 2). Not strict: return null so the fleet can try another class.
+func _ship(sid: String, fac: String, cls: String, size: float, pos: Vector3, strict := true):
 	var sv := SV.new()
 	world.add_child(sv)
 	sv.setup({"id": sid, "fac": fac, "cls": cls, "facing": 0}, pos)
 	if not sv.a4:
-		push_error("Real A4 hull missing: " + sid)
-		quit(2)
+		world.remove_child(sv)
+		sv.free()
+		if strict:
+			push_error("Real A4 hull missing: " + sid)
+			quit(2)
+		return null
 	fx.add_ship(sid, sv, {"faction": fac, "cls": cls, "size": size, "meshes": sv.meshes, "shielded": false})
 	fx._later.clear()
 	return fx.ship(sid)
@@ -99,10 +104,26 @@ func _clear(ships: Array) -> void:
 func _round(on: bool, tag: String) -> Dictionary:
 	OS.set_environment("VS_IDLE_MOTION", "1" if on else "0")
 	var ships: Array = []
+	var stand_ins: Array = []   # FRAMES3157 Dec 8: some factions' Carrier is still a placeholder; use their next real class
 	for i in 20:
 		var fac: String = FACS[i % FACS.size()]
 		var cls := "Frigate" if i < 10 else ("Cruiser" if i < 16 else "Carrier")
-		ships.append(_ship("%s_%d" % [tag, i], fac, cls, 0.55 if i < 10 else (0.8 if i < 16 else 1.0), Vector3((i % 5 - 2) * 29, 0, (i / 5 - 1.5) * 24)))
+		var sid := "%s_%d" % [tag, i]
+		var pos := Vector3((i % 5 - 2) * 29, 0, (i / 5 - 1.5) * 24)
+		var s = null
+		for c in [cls, "Cruiser", "Frigate"]:
+			s = _ship(sid, fac, c, 0.55 if i < 10 else (0.8 if i < 16 else 1.0), pos, false)
+			if s != null:
+				if c != cls:
+					stand_ins.append("%s %s -> %s" % [fac, cls, c])
+				break
+		if s == null:
+			push_error("Real A4 hull missing for %s %s and every stand-in class" % [fac, cls])
+			quit(2)
+			return {}
+		ships.append(s)
+	if not stand_ins.is_empty():
+		print("IDLE_FLEET %s stand-ins: %s" % [tag, ", ".join(PackedStringArray(stand_ins))])
 	cam.look_at_from_position(Vector3(0, 115, 125), Vector3.ZERO)
 	for i in 90:
 		fx.step(1.0 / 60.0)
@@ -131,7 +152,7 @@ func _round(on: bool, tag: String) -> Dictionary:
 			built += 1
 			sprites += (s._idle["rows"] as Array).size()
 	var row := {"idle": on, "avg_ms": total / times.size(), "p99_ms": times[237], "fx_cpu_p99_ms": cpu[237],
-		"ships_with_motion": built, "sprites": sprites, "prof": fx.prof_take()}
+		"ships_with_motion": built, "sprites": sprites, "stand_ins": stand_ins, "prof": fx.prof_take()}
 	print("IDLE_FLEET %s %s" % [tag, JSON.stringify(row)])
 	if PG.stop_if_any():
 		return row
@@ -146,7 +167,10 @@ func _round(on: bool, tag: String) -> Dictionary:
 func _fleet() -> void:
 	var rounds: Array = []
 	for r in [[false, "off1"], [true, "on1"], [false, "off2"], [true, "on2"]]:
-		rounds.append(await _round(r[0], r[1]))
+		var row: Dictionary = await _round(r[0], r[1])
+		if row.is_empty():
+			return   # a missing hull already called quit(2)
+		rounds.append(row)
 	var off_avg := (float(rounds[0]["avg_ms"]) + float(rounds[2]["avg_ms"])) / 2.0
 	var on_avg := (float(rounds[1]["avg_ms"]) + float(rounds[3]["avg_ms"])) / 2.0
 	var res := {"rounds": rounds, "off_avg_ms": off_avg, "on_avg_ms": on_avg, "cost_ms": on_avg - off_avg,
