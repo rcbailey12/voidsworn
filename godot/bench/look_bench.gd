@@ -409,6 +409,15 @@ func _hex(q: int, r: int) -> Vector3:
 	return Vector3(HEX_W * (q + r / 2.0), 0, 1.5 * HEX_S * r)
 
 
+# Issue 3062: the bench's key light (the first plain DirectionalLight3D _setup_view adds; the fill is the second, the rim
+# lights carry a script), handed to the world so LOOK.landmark_rig lights the bench as the battle is lit.
+func _bench_key() -> DirectionalLight3D:
+	for c in world.get_children():
+		if c is DirectionalLight3D and c.get_script() == null and not String(c.name).begins_with("Look"):
+			return c as DirectionalLight3D
+	return null
+
+
 # Build the world twice: the first build bakes the sky and planet (seconds on the PC, cached after); then wait for the
 # frame grid; then the second build reuses the bakes inside one frame, and a fixed 120 frames pass. So the shader clock
 # (TIME) and the world's own clocks (world_living's storm and gas) stand at the same values on every run.
@@ -427,7 +436,8 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
+			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7,
+			"key_light": _bench_key()})   # issue 3062: the board's landmark aims the key, fill and rim, as in the battle
 		if args.has("battle-grade"):
 			LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))
 		if pass_i == 0:
@@ -724,7 +734,13 @@ func _fleet_part() -> void:
 	var codes: Array = []
 	for key in HT.AI_HULLS:
 		codes.append([str(key), str(HT.AI_HULLS[key])])
+	# Issue 3062: --fleet-skies world and --fleet-codes C14s_23,O1_37 draw only those skies and hulls. The file numbers
+	# stay those of the whole sheet, so a frame box measured on a full run (12_C14s_23__c26.png) names the same frame.
+	var only_skies: Array = Array(str(args.get("fleet-skies", "")).split(",", false))
+	var only_codes: Array = Array(str(args.get("fleet-codes", "")).split(",", false))
 	for sky in SKIES:
+		if not only_skies.is_empty() and not only_skies.has(str(sky[0])):
+			continue
 		var terrain := {}
 		if bool(sky[2]):
 			for k in STORM_HEXES:
@@ -735,6 +751,9 @@ func _fleet_part() -> void:
 		DirAccess.make_dir_recursive_absolute(d)
 		var n := 0
 		for fc in codes:
+			if not only_codes.is_empty() and not only_codes.has(str(fc[1])):
+				n += 1
+				continue
 			_clear()
 			seed(2070)
 			fx.rng.seed = 11
