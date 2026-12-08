@@ -376,28 +376,25 @@ _REPORTED_LOOK_VARIANTS = set()
 
 
 def _look_variant():
-    """Issue 2878: opt in for C11 only, in a private stage 5 paint root."""
+    """Issue 3018 run 3: the approved C1+A3b satin stack is the Chorus default
+    on every hull. A named look is a private B21_11 comparison: C0 is the old
+    finish, A1 to A3 keep the ordinary paint, C1 to C5 are older paint studies."""
     import os
     from pathlib import Path
-    variant = os.environ.get('R209_LOOK_VARIANT', '')
-    if not variant:
-        return ''
     import sys
     # The stack-cover self-test loads this file without tools/blender/kits on sys.path (2878 r3 armour bake, A1).
     kits = str(Path(__file__).resolve().parent.parent)
     if kits not in sys.path: sys.path.insert(0, kits)
-    from chorus.armour_variants import ARMOUR, FUSED_SPINE
-    if variant not in ('C1', 'C2', 'C3', 'C4', 'C5', *ARMOUR):
-        raise ValueError(f'unknown Chorus look variant {variant!r}')
-    if Path(os.environ.get('R209_SHIP', '')).name != 'chorus_C11.json':
-        raise ValueError(f'{variant} is only for B21_11 (chorus_C11)')
-    from contrast_pilot import require_preview
-    root = os.environ.get('R209_PAINT_ROOT')
-    if not root or os.environ.get('R209_PAINT_VARIANT'):
-        raise ValueError(f'{variant} needs its own preview paint root and no contrast pilot')
-    require_preview(root)
-    if variant in ARMOUR and variant not in FUSED_SPINE:
-        return ''  # Geometry only. Keep the ordinary Chorus paint graph.
+    from chorus.armour_variants import DEFAULT, preview_variant
+    if not os.environ.get('R209_LOOK_VARIANT', ''):
+        code = Path(os.environ.get('R209_SHIP', '')).stem
+        if code not in _REPORTED_LOOK_VARIANTS:
+            print(f'[3018] {code} Chorus default {DEFAULT} satin stack', flush=True)
+            _REPORTED_LOOK_VARIANTS.add(code)
+        return DEFAULT
+    variant = preview_variant()
+    if variant == 'C0' or variant in ('A1', 'A2', 'A3'):
+        return ''  # The old finish, or geometry only on the ordinary paint graph.
     if variant not in _REPORTED_LOOK_VARIANTS:
         print(f'[2878] B21_11 {variant} preview stack', flush=True)
         _REPORTED_LOOK_VARIANTS.add(variant)
@@ -456,7 +453,7 @@ def _end_facing(c):
 
 
 def _satin_scutes(c, zone, layers):
-    """B21_11 only. Let relief, not alternating paint, describe the plates."""
+    """Every Chorus hull (issue 3018 run 3). Let relief, not alternating paint, describe the plates."""
     if zone == 'pit':
         return layers[:4]  # Keep open holes matte, not little wet mirrors.
     nt = c.nt
@@ -521,6 +518,14 @@ def _satin_scutes(c, zone, layers):
         # inside wall is damp, so the rim's grazing edge cannot flash white.
         rough = _satin_roughness(nt, rough, ramp(nt, mouth, .78, .98), .40)
     elif zone in HARD_ZONES:
+        if zone == 'bone':
+            # Issue 3018 run 3: B21_11 has no bone left, but the other hulls'
+            # gland spines and spikes still painted ivory. Ryan, Dec 3: no white
+            # bone. Worn horn stays dark brown, as in the C1 study.
+            cavity = ramp(nt, c.ao, .89, .36)
+            broad = ramp(nt, c.noise(8.0, 3, .52, w=3.7), .34, .71)
+            tone = math_(nt, 'ADD', math_(nt, 'MULTIPLY', broad, .52), cavity, clamp=True)
+            col = mixc(nt, mixc(nt, (.107, .055, .029), (.026, .012, .006), tone), mulc(nt, col, .32), .32)
         # Horn and scars have no scute depth mask. Use tight contact AO for
         # their creases, with a small coat change across exposed faces.
         dry = math_(nt, 'ADD', .68, math_(nt, 'MULTIPLY', mottle, .16))

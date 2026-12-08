@@ -14,7 +14,8 @@ const { EventEmitter } = require('events');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, JOB_WAIT_SECONDS } = require(helper);
+const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction,
+  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
 class Slots extends RealSlots {
   constructor(root, identify, options) { super(root, identify, { measure: () => readings(root), ...options }); }
@@ -60,6 +61,7 @@ const used = slots => slots.names().filter(name => /^gpu_slot_/.test(name) && sl
 const waitingSolo = slots => slots.names().some(name => name.startsWith('gpu_wait_') && slots.read(name)?.mode === 'solo');
 async function main() {
   if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
+  await oldToolsAfterProgress();
   const fakeRoot = path.join(root, 'fake');
   const live = new Set([1, 2, 3, 4]);
   const replacements = new Map();
@@ -489,6 +491,49 @@ async function main() {
   if (process.platform === 'win32') await windowsWatchdog();
   else console.log('SKIP Windows watchdog integration (runs on Windows standing checks)');
   console.log(`PASS GPU slot checks (${passed} groups)`);
+}
+
+async function oldToolsAfterProgress() {
+  const home = path.join(root, 'old-tools-progress');
+  const current = path.join(home, 'tools_live', 'current.txt');
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  put(current, 'v1');
+  capacity(home, 2);
+  const live = new Set([1, 2, 3, 4]);
+  const identify = pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)]));
+  let now = 0;
+  const openSlots = () => new Slots(home, identify, { now: () => now });
+  const slots = openSlots();
+  const queueToken = '00000000-0000-0000-0000-000000000001';
+  const job = { jobKey: 'two-step.bat', toolsVersion: 'v1', queueToken };
+  const first = { ...holder(1), ...job }, second = { ...holder(2), ...job };
+  assert(await slots.step(first));
+  await slots.trackProcess(first.token, 3);
+  live.delete(3); // Step 1's command passed and its watchdog released the claim.
+  await slots.release(first.token);
+  assert.deepEqual(used(slots), []);
+
+  // Separate watchdogs open independent Slots instances and share only the on-disk state.
+  const waiting = openSlots(), options = { waiting: true };
+  capacity(home, 0);
+  assert.equal(await waiting.step(second, second, options), null);
+  put(current, 'v2');
+  now += OLD_TOOLS_WAIT_MS + 1;
+  assert.equal(await waiting.step(second, second, options), null, 'step 2 waits on the original tools');
+  assert.equal(waiting.requeueReceipt(queueToken), null, 'the queue worker has no receipt to replay step 1');
+  capacity(home, 2);
+  assert.equal((await waiting.step(second, second, options)).toolsVersion, 'v1');
+  await waiting.release(second.token);
+
+  // Even the same batch filename may yield on a fresh attempt with no GPU progress.
+  const single = { ...holder(4), ...job, queueToken: '00000000-0000-0000-0000-000000000002' };
+  capacity(home, 0);
+  assert.equal(await waiting.step(single, single, options), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  await fails(admit(waiting, single, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
+  assert.equal(waiting.read('gpu_wait_' + single.token), null);
+  assert.deepEqual(waiting.requeueReceipt(single.queueToken), { jobKey: job.jobKey, from: 'v1', to: 'v2' });
+  pass('3394: a batch with a completed GPU step stays pinned, but a first-step waiter still yields');
 }
 
 async function liveClaimWaits() {

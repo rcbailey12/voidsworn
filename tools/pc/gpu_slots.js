@@ -32,6 +32,8 @@ const REQUEUE_EXIT = 129;
 const OLD_TOOLS_WAIT_MS = 20 * 60 * 1000;
 const queueTokenValid = token => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token || '');
 const requeueName = token => `gpu_requeue_${token}.json`;
+const progressName = ({ jobKey, queueToken }) => queueTokenValid(queueToken) && typeof jobKey === 'string' && /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(jobKey)
+  ? path.join('queue', 'logs', `${jobKey.toLowerCase()}.gpu-started.json`) : null;
 class RequeueOnCurrentTools extends Error {}
 function currentTools(root) {
   try { return fs.readFileSync(path.join(root, 'tools_live', 'current.txt'), 'utf8').trim(); }
@@ -430,8 +432,8 @@ class Slots {
     console.error(`GPU claim: moved damaged ${name} to ${archive}`);
   }
   write(name, value) {
-    fs.mkdirSync(this.root, { recursive: true });
     const target = path.join(this.root, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     const temp = target + '.tmp-' + crypto.randomUUID();
     fs.writeFileSync(temp, value ? JSON.stringify(value) + '\n' : '', { flag: 'wx' });
     fs.renameSync(temp, target);
@@ -455,6 +457,12 @@ class Slots {
     const current = currentTools(this.root);
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(current) || current.endsWith('.') ||
         current.toLowerCase() === toolsVersion.toLowerCase()) return;
+    // Requeue starts the whole batch over. Once this attempt has started a GPU command, let it finish on its pin.
+    const progress = progressName(holder);
+    if (progress) {
+      try { if (this.read(progress)?.queueToken === queueToken) return; }
+      catch (e) { if (e instanceof SyntaxError) return; throw e; }
+    }
     // Same transaction as admission. No other step of this job can take a GPU
     // claim after this receipt, and the worker will file a deferral, not a failure.
     this.write(requeueName(queueToken), { jobKey, from: toolsVersion, to: current });
@@ -544,6 +552,13 @@ class Slots {
     await tx(() => {
       const entries = this.snapshot(token);
       if (!entries.size) throw new Error('GPU claim to update was not found');
+      if (action === 'track') {
+        const { item } = entries.values().next().value;
+        const progress = progressName(item);
+        // Record this before the child resumes. Even a failed command can leave work a replay must not repeat.
+        // One receipt per batch name, scoped to this queue attempt, survives release of the individual GPU claim.
+        if (progress) this.write(progress, { queueToken: item.queueToken });
+      }
       const changes = action === 'track' ? { child: identities[0], trackedAt: Date.now() } : { state: 'orphaned_child', survivors: identities };
       for (const [name, { item }] of entries) this.write(name, { ...item, ...changes });
     }, undefined, Infinity);
@@ -805,4 +820,4 @@ if (require.main === module) main().catch(e => {
   }
 });
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
-  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };
+  processIdentities, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { allowKey, overBudget, scan, scanFiles } = require('./authored_fx_lint');
+const { allowKey, filesToCheck, overBudget, scan, scanFiles } = require('./authored_fx_lint');
 const file = 'godot/fx/layers/new_layer.gd';
 
 const plain = `extends Node3D
@@ -208,5 +208,28 @@ const table = 'godot/audio/cues.json';
 assert.deepEqual(scan(table, JSON.stringify({ cue: { synth: [], layers: [{ s: 'hit' }] } })), []);
 assert.deepEqual(scan(table, JSON.stringify({ cue: { synth: ['a.ogg'], variants: { test: { layers: [{ syn: 1 }] } } } }))
   .map(h => h.shape), ['synth take "a.ogg"', 'synth layer']);
+
+// Audit Dec 8: a main push pins main to HEAD itself, and cancelled main runs can skip pushes, so on main the lint
+// checks every effect file, not only the last push's (Artoo on PR 3391).
+{
+  const os = require('node:os');
+  const { execFileSync } = require('node:child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fx-lint-main-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
+  const commit = message => git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false',
+    'commit', '-qm', message);
+  const older = 'godot/fx/layers/older_layer.gd';
+  try {
+    git('init', '-q');
+    for (const name of [older, file]) {
+      fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), 'extends Node3D\n');
+      git('add', '.');
+      commit('Push ' + name);
+    }
+    assert.deepEqual(filesToCheck(root, false, git('rev-parse', 'HEAD')), [file, older].sort());
+    assert.deepEqual(filesToCheck(root, false, git('rev-parse', 'HEAD^')), [file]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
 
 console.log('PASS: authored_fx_lint rejects Meridian GAP and SPARKS.spray, rejects mixed raw layers, and accepts the baked Pilot layer');
