@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 const { randomUUID } = require('crypto');
+const { once } = require('events');
 const { promisify } = require('util');
 const { Slots, needsFor, transaction } = require('./gpu_slots');
 const warmSlots = require('./facts.json').gpu.warmSlots;
@@ -167,20 +168,32 @@ function queuedNames(root) {
     a.name.localeCompare(b.name)).map(row => row.name);
 }
 
-function repairWarmHolds() {
-  return exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', path.join(__dirname, 'jobs', 'opus_job_head.ps1'), 'slotqueueheal'], { windowsHide: true, timeout: 55000 });
+async function repairWarmHolds(root) {
+  const log = path.join(root, 'queue', 'logs', 'watcher.log');
+  try {
+    const { stdout, stderr } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', path.join(__dirname, 'jobs', 'opus_job_head.ps1'), 'slotqueueheal'], { windowsHide: true, timeout: 55000 });
+    for (const line of `${stdout}\n${stderr}`.split(/\r?\n/).filter(line => line.trim())) append(log, line);
+  } catch (e) { append(log, `GPU warm slot heal will retry: ${e.message}`); }
 }
 
-async function healWarmHolds(root, { repair = process.platform === 'win32' ? repairWarmHolds : null, now = Date.now } = {}) {
-  if (!repair || !warmSlots.some(name => {
-    const dir = path.join(root, 'slots', name);
-    try { return fs.readdirSync(dir).some(file => file === 'hold.txt' || /^hold\.txt\..+\.clearing$/.test(file)); }
-    catch (e) { if (e.code === 'ENOENT') return false; throw e; }
-  })) return;
+async function startWarmHoldRepair(root) {
+  const worker = spawn(process.execPath, [__filename, 'heal-worker', root], {
+    cwd: os.tmpdir(), detached: true, windowsHide: true, stdio: 'ignore'
+  });
+  await once(worker, 'spawn');
+  worker.unref();
+}
+
+async function healWarmHolds(root, { start = process.platform === 'win32' ? startWarmHoldRepair : null, now = Date.now } = {}) {
   const queue = path.join(root, 'queue');
   const log = path.join(queue, 'logs', 'watcher.log');
   try {
+    if (!start || !warmSlots.some(name => {
+      const dir = path.join(root, 'slots', name);
+      try { return fs.readdirSync(dir).some(file => file === 'hold.txt' || /^hold\.txt\..+\.clearing$/.test(file)); }
+      catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+    })) return;
     const cooldown = path.join(queue, 'gpu_slot_heal.cooldown');
     const due = await transaction(() => {
       const time = now();
@@ -191,21 +204,22 @@ async function healWarmHolds(root, { repair = process.platform === 'win32' ? rep
       fs.utimesSync(cooldown, time / 1000, time / 1000);
       return true;
     });
-    if (!due) return;
-    const { stdout = '', stderr = '' } = await repair();
-    for (const line of `${stdout}\n${stderr}`.split(/\r?\n/).filter(line => line.trim())) append(log, line);
+    if (due) await start(root);
   } catch (e) { append(log, `GPU warm slot heal will retry: ${e.message}`); }
 }
 
 async function scan(root, { slots = new Slots(root), dispatch = name => dispatchWorker(root, name), heal } = {}) {
-  await healWarmHolds(root, heal);
-  // Keep a waiting solo in place, but do not spend dispatch capacity on it at
-  // the expense of a staged or shared batch that can use a free warm slot now.
-  for (const name of queuedNames(root)) {
-    if (await dispatch(name) === 0) return name;
+  try {
+    // Keep a waiting solo in place, but let a staged or shared batch use a free warm slot now.
+    for (const name of queuedNames(root)) {
+      if (await dispatch(name) === 0) return name;
+    }
+    if (slots.cleared()) await slots.pictureQueueIdle();
+    return null;
+  } finally {
+    // The scanner waits for the repair worker to spawn, never for PowerShell to finish.
+    await healWarmHolds(root, heal);
   }
-  if (slots.cleared()) await slots.pictureQueueIdle();
-  return null;
 }
 
 function dispatchWorker(root, name) {
@@ -228,7 +242,11 @@ function dispatchWorker(root, name) {
 async function main([action, root, name]) {
   if (process.platform !== 'win32' || !root) throw new Error('GPU queue needs a Windows root');
   if (action === 'heal') {
+    await healWarmHolds(root, { start: repairWarmHolds });
+  } else if (action === 'heal-background') {
     await healWarmHolds(root);
+  } else if (action === 'heal-worker') {
+    await repairWarmHolds(root);
   } else if (action === 'scan') {
     try {
       const started = await scan(root);

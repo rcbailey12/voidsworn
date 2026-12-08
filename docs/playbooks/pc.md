@@ -307,9 +307,11 @@ first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not repla
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
 
-The root watcher scans warm holds at most once a minute using one cooldown under `queue/`. Watchdog waits do not launch
-slot repairs. The scan logs releases and reasons for keeping a hold in `queue/logs/watcher.log`. It saves and checks
-dead failed-attempt records even if the owner never wrote `released` or the checkout is already gone. After two hours,
+The root watcher checks admission before launching warm slot repair in a background worker. Dispatch does not wait for
+repair. Both busy and idle ticks share one cooldown under `queue/` and launch repair at most once a minute. Watchdog
+waits do not launch slot repairs. The worker logs releases and reasons for keeping a hold in `queue/logs/watcher.log`.
+A failed-attempt hold needs proof its owner stopped, free slot locks and no process naming the slot. The worker preserves
+the checkout if present, even if the owner never wrote `released`. After two hours,
 an unowned hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
 process names the slot folder. The marker and any old checkout move to the slot's `saved-leftovers` folder. Nothing is deleted.
 For write-ledger holds, ship copies and manifest backups with matching bytes in the installed fleet, current tools or

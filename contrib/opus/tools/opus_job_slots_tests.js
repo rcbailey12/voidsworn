@@ -1022,7 +1022,7 @@ function importCache({ tmp, vt, attempt, slot, run, runScript }, { one, two, scr
   console.log('PASS slot imports: full cold import, completed warm import, nearby private seed in the write ledger, and no hold on reuse');
 }
 
-async function heldSlots({ tmp, env, attempts, run, runScript, startReset }, { one, two }) {
+async function heldSlots({ tmp, env, attempts, run, runScript, startReset, sleeper }, { one, two }) {
   // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
   const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
   const first = path.join(holdRoot, 'slots', 'slot_gpu_1'), second = path.join(holdRoot, 'slots', 'slot_gpu_2');
@@ -1167,7 +1167,8 @@ async function heldSlots({ tmp, env, attempts, run, runScript, startReset }, { o
   assert.match(read(path.join(third, 'owner.txt')), /released .*owner and holder ended/);
 
   fs.unlinkSync(path.join(entrant, 'slot.txt'));
-  r = run({ ...holdEnv, PC_GPU_QUEUE_TOKEN: tokens[1] }, 'slot', entrant, 'new', two);
+  const failedOwner = sleeper();
+  r = run({ ...holdEnv, PC_TEST_SLOT_OWNER_PID: String(failedOwner), PC_GPU_QUEUE_TOKEN: tokens[1] }, 'slot', entrant, 'new', two);
   assert.equal(r.status, 0, r.out);
   const output = path.join(entrant, 'untouched-output.txt');
   write(output, 'proof outside slot');
@@ -1180,6 +1181,11 @@ async function heldSlots({ tmp, env, attempts, run, runScript, startReset }, { o
   assert(fs.existsSync(failureHold), 'a new failed hold must not be reclaimed early');
   const agedFailure = new Date(Date.now() - 901000);
   fs.utimesSync(failureHold, agedFailure, agedFailure);
+  r = run(holdEnv, 'slotqueuesweep');
+  assert.match(r.out, /slot process .* may still run/, r.out);
+  assert(fs.existsSync(failureHold), 'a released but live job keeps an aged failed hold');
+  killTestPid(failedOwner, 'SIGKILL');
+  assert(waitFor(() => gone(failedOwner), 5000), 'the failed job owner stopped');
   r = run(holdEnv, 'slotqueuesweep');
   assert.equal(r.status, 0, r.out);
   assert(!fs.existsSync(failureHold), 'the aged failed hold is reclaimed: ' + r.out);

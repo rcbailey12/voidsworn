@@ -250,14 +250,14 @@ if defined TLV if exist "tools_live\%TLV%\pc\lane_processes.ps1" set "LP=%WATCH_
 if exist "%LP%" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%LP%" >> "queue\logs\lane_processes.txt" 2>&1
 exit /b 0
 :heal_idle_slots
-rem Dispatch scans heal before admission. Also heal with an empty queue.
+rem Also start background repair with an empty queue, without delaying new work.
 set "GPU_NODE=node.exe"
 if exist "%WATCH_ROOT%\node\node.exe" set "GPU_NODE=%WATCH_ROOT%\node\node.exe"
 call :read_live_version
 set "GPU_JS=%WATCH_ROOT%\build\tools\pc\gpu_queue.js"
 if defined TLV if exist "%WATCH_ROOT%\tools_live\%TLV%\pc\gpu_queue.js" set "GPU_JS=%WATCH_ROOT%\tools_live\%TLV%\pc\gpu_queue.js"
 if not exist "%GPU_JS%" exit /b 0
-findstr /l /c:"action === 'heal'" "%GPU_JS%" >nul && "%GPU_NODE%" "%GPU_JS%" heal "%WATCH_ROOT%"
+findstr /l /c:"action === 'heal-background'" "%GPU_JS%" >nul && "%GPU_NODE%" "%GPU_JS%" heal-background "%WATCH_ROOT%"
 exit /b 0
 :recovery_tools
 set "RF=%WATCH_ROOT%\lane_tools_refresh.ps1"

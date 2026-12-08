@@ -2318,11 +2318,11 @@ function Open-SlotReviewLock($path, $dryRun) {
     if ($file) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
   } else { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
 }
-function Get-AutomaticSlotHold($text, $use, $owner, [switch]$DeadOwner) {
+function Get-AutomaticSlotHold($text, $use, $owner) {
   $lastUse = [regex]::Escape("last use: $($use.attempt) $($use.name)")
   if ($text -cmatch ('\A(?<reason>Failed GPU attempt (?<token>[0-9a-f]{32})\.)\r?\n' + $lastUse + '\r?\n\z')) {
     $reason = $Matches['reason']; $token = $Matches['token']
-    if (($DeadOwner -or $owner -match '(?m)^released ') -and $owner -match "(?m)^token $token\r?$" -and (Get-SlotResultRoot $use)) {
+    if ($owner -cmatch "(?m)^token $token\r?$" -and (Get-SlotResultRoot $use)) {
       return @{ reason = $reason; failed = $true; ledger = $false }
     }
     return
@@ -2438,11 +2438,13 @@ function Save-DeadSlotHold($dir) {
     $info = Get-SlotHoldInfo $dir $file
     $aged = $info.age_seconds -ge 7200
     if (Get-LiveSlotOwner $dir) { Write-HoldKept $dir 'slot owner is still running'; return }
-    if (-not $aged) {
-      if ($file.Name -cne 'hold.txt') { Write-HoldKept $dir 'hold review marker is younger than two hours'; return }
-      $use = Get-SlotLastUse $dir
-      $automatic = Get-AutomaticSlotHold ([IO.File]::ReadAllText($file.FullName)) $use $owner -DeadOwner
-      if (-not ($automatic.failed -or ($info.ledger_hold -and $info.old))) {
+    if (-not $aged -and $file.Name -cne 'hold.txt') { Write-HoldKept $dir 'hold review marker is younger than two hours'; return }
+    if ($hold.StartsWith('Failed GPU attempt ', [StringComparison]::Ordinal)) {
+      $automatic = Get-AutomaticSlotHold ([IO.File]::ReadAllText($file.FullName)) (Get-SlotLastUse $dir) $owner
+      if (-not $automatic.failed) { Write-HoldKept $dir 'failed attempt does not match the slot owner and last use'; return }
+      Assert-DeadSlotOwner $dir $owner $hold
+    } elseif (-not $aged) {
+      if (-not ($info.ledger_hold -and $info.old)) {
         Write-HoldKept $dir 'hold is not a failed attempt or an aged write-ledger hold, and is younger than two hours'; return
       }
       if ($owner -notmatch '(?m)^released ') { Assert-DeadSlotOwner $dir $owner $hold }
@@ -2472,7 +2474,6 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     $reset = Open-SlotReviewLock (Join-Path $dir '.slot-reset') $dryRun
     $owner = Get-Item -LiteralPath (Join-Path $dir 'owner.txt') -Force -ErrorAction SilentlyContinue
     $txt = ''
-    $deadOwner = $false
     if ($owner) {
       if ($owner -isnot [IO.FileInfo] -or ($owner.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'slot owner record is not a plain file' }
       $txt = [IO.File]::ReadAllText($owner.FullName)
@@ -2483,9 +2484,10 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     $u = Get-SlotLastUse $dir
     $repo = Join-Path $dir 'repo'
     $text = [IO.File]::ReadAllText($hold.FullName)
-    if ($owner -and $txt -notmatch '(?m)^released ') { Assert-DeadSlotOwner $dir $txt $text; $deadOwner = $true }
-    $automatic = Get-AutomaticSlotHold $text $u $txt -DeadOwner:$deadOwner
+    $automatic = Get-AutomaticSlotHold $text $u $txt
     if (-not $automatic -or ($mergeRelease -and $automatic.failed)) { throw 'not an automatic slot hold' }
+    # A release receipt is not proof that the job or a spawned process stopped.
+    if ($automatic.failed -or ($owner -and $txt -notmatch '(?m)^released ')) { Assert-DeadSlotOwner $dir $txt $text }
     $keep = Get-JobKeepReason $dir $dir
     if ($keep) { throw $keep }
     if (Test-Paused) { throw 'PC pause is active' }
@@ -2515,6 +2517,7 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
       $result = 'merge aborted, tracked files restored'
     }
     if (Test-Paused) { throw 'PC pause is active' }
+    if ($automatic.failed) { Assert-NoSlotProcess $dir }
     if ($dryRun) { Write-Output "GPU slot hold would release: $name ($result)"; return }
     $current = Get-Item -LiteralPath $hold.FullName -Force
     if ($current -isnot [IO.FileInfo] -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -2588,13 +2591,15 @@ function Repair-GpuWarmSlot($dir) {
     if (Get-LiveSlotOwner $dir) { Write-HoldKept $dir 'slot owner is still running'; return }
     $ownerFile = Join-Path $dir 'owner.txt'
     $owner = Read-SlotNote $ownerFile
-    if ($owner -and $owner -notmatch '(?m)^released ') {
-      Assert-DeadSlotOwner $dir $owner
-      [IO.File]::AppendAllText($ownerFile, "`r`nreleased $([DateTime]::UtcNow.ToString('o')) (owner and holder ended)`r`n")
-      $owner = Read-SlotNote $ownerFile
-    }
     $file = Get-SlotHoldMarker $dir
-    if (-not $file -or $file.Name -cne 'hold.txt') { Write-HoldKept $dir 'no regular hold marker to sweep'; return }
+    if (-not $file -or $file.Name -cne 'hold.txt') {
+      if ($owner -and $owner -notmatch '(?m)^released ') {
+        Assert-DeadSlotOwner $dir $owner
+        Assert-NoSlotProcess $dir
+        [IO.File]::AppendAllText($ownerFile, "`r`nreleased $([DateTime]::UtcNow.ToString('o')) (owner and holder ended)`r`n")
+      }
+      Write-HoldKept $dir 'no regular hold marker to sweep'; return
+    }
     Assert-NoLinks $file.FullName
     $hold = Get-SlotHoldInfo $dir $file
     if (-not $hold.old) { Write-HoldKept $dir 'hold is younger than the sweep age'; return }
@@ -2602,6 +2607,7 @@ function Repair-GpuWarmSlot($dir) {
     $text = [IO.File]::ReadAllText($file.FullName)
     $automatic = Get-AutomaticSlotHold $text $use $owner
     if (-not $automatic.failed) { Write-HoldKept $dir 'not a recognized failed attempt'; return }
+    Assert-DeadSlotOwner $dir $owner $text
     $key = (Split-Path -Leaf $dir) + '_' + $file.LastWriteTimeUtc.Ticks
     $dest = Join-Path $use.attempt "gpu_slot_recovery/$key"
     $repo = Join-Path $dir 'repo'
@@ -2622,6 +2628,10 @@ function Repair-GpuWarmSlot($dir) {
     if (-not (Test-Path -LiteralPath $zip -PathType Leaf) -or
         -not (Test-Path -LiteralPath $original -PathType Container) -or
         [IO.File]::ReadAllText($file.FullName) -cne $text) { Write-HoldKept $dir 'ZIP, original repo or hold proof is incomplete'; return }
+    Assert-NoSlotProcess $dir
+    if ($owner -notmatch '(?m)^released ') {
+      [IO.File]::AppendAllText($ownerFile, "`r`nreleased $([DateTime]::UtcNow.ToString('o')) (owner and holder ended)`r`n")
+    }
     [IO.File]::Move($file.FullName, (Join-Path $dest 'hold.txt'))
     Write-SlotHealLog "GPU slot $(Split-Path -Leaf $dir) released: failed hold; evidence kept in $dest"
     $null = Write-SlotBoardEvent 'hold-saved' $hold $use.attempt $zip

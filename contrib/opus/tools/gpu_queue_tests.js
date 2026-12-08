@@ -119,10 +119,17 @@ async function windowsRecovery(root) {
     assert(fs.existsSync(path.join(old.dir, 'hold.txt')), 'an exclusive lease keeps an old hold');
   } finally { lease.kill(); await leaseExit; }
   fs.unlinkSync(path.join(root, 'queue', 'gpu_slot_heal.cooldown'));
-  execFileSync(process.execPath, [gpuQueue, 'heal', root], { windowsHide: true, timeout: 15000, env });
+  const watcherLog = path.join(q, 'logs', 'watcher.log');
+  execFileSync(process.execPath, [gpuQueue, 'heal-background', root], { windowsHide: true, timeout: 15000, env });
+  const repairDeadline = Date.now() + 60000;
+  let evidence;
+  while (!(evidence = fs.readFileSync(watcherLog, 'utf8')).includes('slot_gpu_3 released: unowned hold aged at least two hours')) {
+    assert(Date.now() < repairDeadline, `the detached repair must finish and log after the launcher exits:\n${evidence}`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
   assert(!fs.existsSync(path.join(dead.dir, 'hold.txt')));
   assert(!fs.existsSync(path.join(missingRepo.dir, 'hold.txt')), 'Dec 8 slot 5 had no repo to archive');
-  assert(!fs.existsSync(path.join(old.dir, 'hold.txt')), 'an unknown unowned hold clears after two hours');
+  assert(!fs.existsSync(path.join(old.dir, 'hold.txt')), `an unknown unowned hold clears after two hours:\n${evidence}`);
   const oldArchive = path.join(old.dir, 'saved-leftovers');
   assert.equal(fs.readFileSync(path.join(oldArchive, fs.readdirSync(oldArchive)[0], 'released_hold.txt'), 'utf8'),
     'An unrecognized hold note.\r\n');
@@ -303,18 +310,40 @@ async function main() {
     const sharedBehind = add('shared-behind', 'shared');
     const blocked = await runningSolo.start();
     stamp(soloHead.name, 4000); stamp(stagedBehind.name, 5000); stamp(sharedBehind.name, 6000);
-    for (const behind of [stagedBehind, sharedBehind]) {
-      const result = await scan(root, { slots, dispatch: async name => {
-        if (name === soloHead.name) return soloHead.try();
-        if (name !== behind.name) return 3;
-        workerResults.push(behind.try());
-        await once(behind.ready, 'ready');
-        return 0;
-      } });
-      assert.equal(result, behind.name);
+    const heldSlot = path.join(root, 'slots', 'slot_gpu_1');
+    fs.mkdirSync(heldSlot, { recursive: true });
+    const heldMarker = path.join(heldSlot, 'hold.txt');
+    fs.writeFileSync(heldMarker, 'fixture pending repair');
+    let reportRepairStart, releaseRepair;
+    const repairStarted = new Promise(resolve => { reportRepairStart = resolve; });
+    const repairBlocked = new Promise(resolve => { releaseRepair = resolve; });
+    let repairStarts = 0;
+    const heal = { start: () => {
+      repairStarts++;
+      reportRepairStart();
+      if (repairStarts === 1) return repairBlocked;
+    } };
+    const tryBehind = behind => scan(root, { slots, heal, dispatch: async name => {
+      if (name === soloHead.name) return soloHead.try();
+      if (name !== behind.name) return 3;
+      workerResults.push(behind.try());
+      await once(behind.ready, 'ready');
+      return 0;
+    } });
+    const stagedScan = tryBehind(stagedBehind);
+    try {
+      await Promise.race([repairStarted, stagedScan.then(() => assert.fail('repair was not scheduled'))]);
+      assert(jobs.has('staged-behind'), 'an admissible staged job starts before the blocked repair');
+      assert.equal(await tryBehind(sharedBehind), sharedBehind.name, 'a later scan dispatches while repair is blocked');
+      assert.equal(repairStarts, 1, 'both scans share the repair cooldown');
       assert(soloHead.queued(), 'blocked solo stays in line');
-      jobs.get(path.basename(behind.name, '.bat')).finish();
+    } finally { releaseRepair(); }
+    assert.equal(await stagedScan, stagedBehind.name);
+    for (const label of ['staged-behind', 'shared-behind']) {
+      jobs.get(label).finish();
     }
+    fs.unlinkSync(heldMarker);
+    fs.unlinkSync(path.join(q, 'gpu_slot_heal.cooldown'));
     await Promise.all(workerResults);
     await blocked.finish();
 
@@ -362,8 +391,8 @@ async function main() {
     fs.mkdirSync(heldDir, { recursive: true });
     fs.writeFileSync(path.join(heldDir, 'hold.txt'), 'legitimate live hold');
     let launches = 0;
-    const heal = { repair: async () => { launches++; return {}; }, now: () => now };
-    const watch = () => scan(coolRoot, { slots: coolSlots, dispatch: async () => 3, heal });
+    const watch = () => scan(coolRoot, { slots: coolSlots, dispatch: async () => 3,
+      heal: { start: () => { launches++; }, now: () => now } });
     // Any return of the old step hook must fail even on Linux, where real repair cannot spawn PowerShell.
     coolSlots.healWarmHolds = () => { launches++; };
     const waits = Array.from({ length: 4 }, (_, i) => ({ ...stale, token: `polling-${i}`, queueToken: '' }));
@@ -379,7 +408,7 @@ async function main() {
     await watch();
     assert.equal(launches, 2, 'the next minute can try again');
     for (const wait of [...waits, liveSolo]) await coolSlots.release(wait.token);
-    console.log('PASS queue bypasses a blocked solo, safely requeues old tools, and lints booking gates');
+    console.log('PASS queue dispatches during blocked repair, bypasses a blocked solo, requeues old tools, and lints booking gates');
     if (process.platform === 'win32') await windowsRecovery(root);
   } finally {
     if (pinned !== undefined) process.env.PC_PREPARED_TOOLS_VERSION = pinned;
