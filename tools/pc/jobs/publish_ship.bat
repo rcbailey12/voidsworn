@@ -130,10 +130,11 @@ if defined FAILED goto finish
 fc /b "%EXPORT_SRC%\%CODE%.glb" "%P%\export\%CODE%\%CODE%.glb" > nul || set "FAILED=the export copy differs"
 if defined FAILED goto finish
 rem 2b. the stage 5 proof the install checks read (issue 3018, Dec 8 Chorus publish): manifest_merge runs check_export with
-rem src= this publish folder, so stage the bake log and the four stage 5 source maps here. ship_job collects log_bake.txt
-rem into out\recipe but not the top-level maps, so they come from the exporter's own copies in _gltf_source when absent.
+rem src= this publish folder, so stage the bake log and the four stage 5 source maps here, from out\recipe only (ship_job
+rem collects them there). Never the exporter's _gltf_source copies: those are stage 7 output and prove nothing about stage 5
+rem (Artoo on PR 3419). A job without them fails the install check, as it should.
 if not defined CODEX_EXPORT if exist "%J%\out\recipe\log_bake.txt" copy /y "%J%\out\recipe\log_bake.txt" "%P%\log_bake.txt" > nul
-if not defined CODEX_EXPORT for %%R in (hull_normal hull_orm parts_normal parts_orm) do for %%F in ("%J%\out\recipe\*_%%R.png" "%EXPORT_SRC%\_gltf_source\*_%%R.png") do if not exist "%P%\%%~nxF" copy /y "%%~fF" "%P%\%%~nxF" > nul
+if not defined CODEX_EXPORT for %%R in (hull_normal hull_orm parts_normal parts_orm) do for %%F in ("%J%\out\recipe\*_%%R.png") do if not exist "%P%\%%~nxF" copy /y "%%~fF" "%P%\%%~nxF" > nul
 if not defined CODEX_EXPORT goto backup_live
 set "TMO_STEP=publish verify copy %CODE%"
 call "%TMO%" 600 "%BPY%" -B "%PUB%" verify-codex-copy "%P%\export\%CODE%" "%P%\receipt.json" > "%P%\log_copy_check.txt" 2>&1
