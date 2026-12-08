@@ -21,7 +21,7 @@ set "CODES=%~2"
 if not defined OUT (echo bench_final: give a new bench folder & exit /b 2)
 if not defined CODES (echo bench_final: give the rebaked codes & exit /b 2)
 if exist "%OUT%" (echo bench_final: %OUT% already exists & exit /b 2)
-if defined PC_GPU_QUEUE_TOKEN (echo bench_final: queue with rem PC_GPU_QUEUE=staged, not a whole-job booking & exit /b 2)
+if defined PC_GPU_QUEUE_TOKEN if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (echo bench_final: queue with rem PC_GPU_QUEUE=staged, not a whole-job booking & exit /b 2)
 if not exist "%ROWS%" (echo bench_final: no rows file %ROWS% & exit /b 2)
 set "TLV="
 set /p TLV=<"%VT%\tools_live\current.txt"
