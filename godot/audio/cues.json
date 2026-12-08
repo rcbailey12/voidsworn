@@ -2747,6 +2747,60 @@
      }
     ],
     "synth": []
+   },
+   "corsair": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "shd_break_energy",
+      "g": 0.8,
+      "r": 0.68,
+      "d": 0,
+      "pj": null
+     },
+     {
+      "s": "death_powerdown_hullbreaker_waveh",
+      "g": 1.2,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     },
+     {
+      "s": "death_tail_hullbreaker_waveh",
+      "g": 1.6,
+      "r": 1,
+      "d": 0.2,
+      "pj": null
+     }
+    ],
+    "synth": [],
+    "duration": 1.5
+   },
+   "voidsworn": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "shield_break_sunward",
+      "g": 2.174,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ],
+    "synth": []
+   },
+   "hegemony": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "shield_break_meridian",
+      "g": 2.204,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ],
+    "synth": []
    }
   },
   "take_gain_db": {
@@ -2765,6 +2819,14 @@
     "3": { "weapon_body_crystal_waveh": [3.83, 4.01, 4.09, 3.94] },
     "4": { "weapon_body_crystal_waveh": [3.98, 4.17, 4.24, 4.04] },
     "5": { "weapon_body_crystal_waveh": [3.9, 4.06, 4.15, 3.88] }
+   },
+   "corsair": {
+    "0": [2.26, 2.02, 2.37, 1.83],
+    "1": [2.56, 2.32, 2.67, 2.13],
+    "2": { "boom_small_metal": [2.86, 2.62, 2.97, 2.43] },
+    "3": { "boom_small_metal": [3.16, 2.92, 3.27, 2.73] },
+    "4": { "boom_small_metal": [3.46, 3.22, 3.57, 3.03] },
+    "5": { "boom_small_metal": [3.73, 3.42, 3.8, 3.33] }
    }
   }
  },
@@ -3311,6 +3373,19 @@
      {
       "s": "death_vent_eclipse_waveh",
       "g": 0.834,
+      "r": 1,
+      "d": 0,
+      "pj": 0.025
+     }
+    ],
+    "synth": []
+   },
+   "corsair": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "death_vent_hullbreaker_cut",
+      "g": 0.63,
       "r": 1,
       "d": 0,
       "pj": 0.025
@@ -4219,7 +4294,7 @@
   "duck": 0,
   "layers": [
    {
-    "s": "evt_asteroid_scrape",
+    "s": "evt_asteroid_scrape_r3",
     "g": 0.446,
     "r": 1,
     "d": 0,

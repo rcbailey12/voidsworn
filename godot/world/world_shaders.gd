@@ -37,6 +37,14 @@ float wfbm3(vec3 p) { float a = 0.5; float s = 0.0; for (int k = 0; k < 5; k++) 
 """
 const NOISE := NOISE_HASH + NOISE_CELL + NOISE_INTERPOLATE
 
+# Issue 3217: noise round the dead star's disc, haze and lensed arcs. atan() jumps by a full turn along one radius, so flat
+# noise fed the angle drew a straight radial seam there (Neon, look_3068r2). This samples 3D noise on a circle, which
+# closes on itself: k is the old angle multiplier (features per radian), and the old log(r) spiral term goes into the
+# angle divided by k, so the swirl keeps its size and wind.
+const RING_NOISE := """
+float ring_fbm(float ang, float k, float y) { return wfbm3(vec3(cos(ang) * k, sin(ang) * k, y)); }
+"""
+
 # High gas uses the same hash at the same lattice corners and the same easing.
 # Texture filtering interpolates those corners. Outside the baked region the
 # original procedural calculation supplies the field, even at long play times.
@@ -70,6 +78,7 @@ uniform vec3 cool = vec3(0.55, 0.12, 0.04);
 uniform float front_only = 0.0;
 uniform vec3 hole_center = vec3(0.0);
 uniform float inner = 0.0;     // 1: draw only the inner, dense part (the outer part is DISC_SOFT)
+""" + RING_NOISE + """
 varying vec3 vL;
 varying vec3 vW;
 void vertex() { vL = VERTEX; vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -79,8 +88,8 @@ vec3 disc_col(vec2 q, out float dens) {
 	float ang = atan(q.y, q.x);
 	float w = spin / pow(max(r / r_in, 1.0), 1.5);
 	float a2 = ang + scene_t * w;
-	float sp = wfbm(vec2(a2 * 3.0 + log(r) * 6.0, r * 1.5));
-	float sp2 = wfbm(vec2(a2 * 7.0 - log(r) * 4.0, r * 4.0 + 3.0));
+	float sp = ring_fbm(a2 + log(r) * 2.0, 3.0, r * 1.5);
+	float sp2 = ring_fbm(a2 - log(r) * (4.0 / 7.0), 7.0, r * 4.0 + 3.0);
 	dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
 	vec3 c = mix(hot, warm, smoothstep(0.0, 0.3, u));
 	c = mix(c, cool, smoothstep(0.3, 1.0, u));
@@ -106,8 +115,8 @@ void fragment() {
 	// up, and the gas looks thicker where it is seen edge-on (a slab of glowing gas, not a painted plate)
 	float rr = length(q);
 	float aa = atan(q.y, q.x) + scene_t * spin / pow(max(rr / r_in, 1.0), 1.5);
-	float fil = wfbm(vec2(aa * 22.0 + log(rr) * 30.0, rr * 9.0));
-	float lane = smoothstep(0.62, 0.8, wfbm(vec2(aa * 4.0 - log(rr) * 9.0, rr * 2.2 + 7.0)));
+	float fil = ring_fbm(aa + log(rr) * (30.0 / 22.0), 22.0, rr * 9.0);
+	float lane = smoothstep(0.62, 0.8, ring_fbm(aa - log(rr) * 2.25, 4.0, rr * 2.2 + 7.0));
 	c *= (0.85 + 0.3 * fil) * (1.0 - 0.5 * lane);
 	vec3 Nw = normalize((MODEL_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	float graz = 1.0 - abs(dot(Nw, V));
@@ -148,6 +157,7 @@ uniform float spin = 0.25;
 uniform float gain = 0.35;
 uniform float seed = 0.0;
 uniform vec3 hot = vec3(1.0, 0.85, 0.65);
+""" + RING_NOISE + """
 uniform vec3 cool = vec3(0.6, 0.16, 0.05);
 varying vec3 vL;
 varying vec3 vW;
@@ -157,7 +167,7 @@ void fragment() {
 	float r = length(q);
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
 	float a = atan(q.y, q.x) + scene_t * spin * 0.8 / pow(max(r / r_in, 1.0), 1.5);
-	float n = wfbm(vec2(a * 2.5 + log(r) * 5.0 + seed, r * 1.2 + seed));
+	float n = ring_fbm(a + (log(r) * 5.0 + seed) / 2.5, 2.5, r * 1.2 + seed);
 	float puff = smoothstep(0.35, 0.8, n);
 	float dens = smoothstep(0.0, 0.15, u) * (1.0 - smoothstep(0.5, 1.0, u)) * puff;
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
@@ -191,6 +201,9 @@ uniform float disc_r_mid = 3.0;
 uniform float disc_reach = 5.0;
 uniform float arc_gain = 0.8;
 uniform float spin = 0.35;
+// issue 3217: the world size of the disc's opaque part (DISC with inner = 1 stops at u = 0.64 of r_in..r_out)
+uniform float disc_r_solid = 2.9;
+""" + RING_NOISE + """
 varying vec2 vUv;
 varying vec4 vCenterClip;
 varying float vHalf;
@@ -216,7 +229,7 @@ void fragment() {
 	float re2 = r_einstein * r_einstein;
 	float beta = th - re2 / max(th, 1e-3);
 	// fade the bending out toward the quad edge so there is no seam
-	float edge = smoothstep(1.0, 0.6, r);
+	float edge = 1.0 - smoothstep(0.6, 1.0, r);   // issue 3217: rising edges only (GLSL leaves edge0 >= edge1 undefined)
 	// F4 r8: and as the camera comes near the hole (zoomed in on a ship beside it): within about three shadow radii the
 	// bent picture sampled the disc itself and folded it into hard-edged slabs; up close the plain view is cleaner
 	float cam_d = length(CAMERA_POSITION_WORLD - (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz);
@@ -224,10 +237,12 @@ void fragment() {
 	edge *= smoothstep(3.6 * r_sh_w, 5.0 * r_sh_w, cam_d);
 	float b = mix(th, beta, edge);
 	vec2 suv = cs + dir * b * k;
-	// issue 3136 r2: a hole off screen bends toward pixels that do not exist; ease back to the plain view before the
-	// borrowed pixel leaves the screen, so the edge row is never smeared down the sky
+	// issue 3136 r2 / 3217 r2: a hole off screen bends toward pixels that do not exist. The bent picture fades to the plain
+	// one before its borrowed pixel leaves the screen (in plain_w below), so the edge row is never smeared down the sky.
+	// Sliding the sample point back instead (r1) crushed a band of sky into a vertical curtain with squeezed rocks (Neon).
 	vec2 out_uv = max(-suv, suv - 1.0);
-	suv = mix(suv, SCREEN_UV, smoothstep(-0.04, 0.0, max(out_uv.x, out_uv.y)));
+	float off_screen = smoothstep(-0.08, 0.0, max(out_uv.x, out_uv.y));
+	suv = clamp(suv, vec2(0.0), vec2(1.0));
 	// only the far background is bent: a source pixel nearer than the far edge of the disc (a ship, the disc itself) is
 	// not used, so nothing in front of the hole moves and the disc is never folded into fragments (r6: r4's g01 showed
 	// torn copies of the disc round the shadow); its lensed image is drawn below instead, as arcs over and under the shadow
@@ -242,10 +257,28 @@ void fragment() {
 	vec4 vcur = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dcur, 1.0);
 	float cur_z = -vcur.z / vcur.w;
 	bool near_px = cur_z < hole_z + disc_reach;
-	if (src_z < hole_z + disc_reach || near_px) { suv = SCREEN_UV; }
+	// issue 3217: the disc itself is found from its plane, not its depth, so the bend fades out smoothly toward the disc
+	// (a depth test flipped at the disc's ragged edge and drew a dotted line across the bent stars, with smeared stars on
+	// one side and still ones on the other). The depth test stays for other near things (ships, rocks), which sit outside
+	// the disc's opaque part on the plane.
+	vec4 vray = INV_PROJECTION_MATRIX * vec4(suv * 2.0 - 1.0, 0.5, 1.0);
+	vec3 ray_w = normalize(mat3(INV_VIEW_MATRIX) * (vray.xyz / vray.w));
+	vec3 Nd = normalize(disc_basis[1]);
+	float rdn = dot(ray_w, Nd);
+	float t_hit = abs(rdn) > 1e-4 ? dot(H - CAMERA_POSITION_WORLD, Nd) / rdn : -1.0;
+	float rho = t_hit > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_hit - H) : 1e9;
+	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
+	// 3217 r2: the black core sphere the same way, from the ray's closest pass to the hole (a depth flip at its limb drew a
+	// sharp circular step and a curved fin in the sky at c170, Neon)
+	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
+	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
+	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
+	bool near_src = src_z < hole_z + disc_reach && rho > disc_r_solid * 1.03 && d_core > r_sh_w * 1.35;
+	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
+	float plain_w = (near_src || near_px) ? 1.0 : max(max(on_disc, on_core), off_screen);
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)
 	float front = 1.0 - smoothstep(hole_z - r_sh_w * 1.6, hole_z - r_sh_w * 1.1, cur_z);
-	vec3 col = textureLod(screen_tex, suv, 0.0).rgb;
+	vec3 col = mix(textureLod(screen_tex, suv, 0.0).rgb, textureLod(screen_tex, SCREEN_UV, 0.0).rgb, plain_w);
 	// a little extra brightening near the Einstein ring (lensing magnifies)
 	float me = (th - r_einstein) / (r_einstein * 0.35);   // signed: squared by hand, pow() is undefined for a negative base
 	float mag = 1.0 + 0.6 * exp(-me * me) * edge * (near_px ? 0.0 : 1.0);
@@ -269,8 +302,7 @@ void fragment() {
 	float band = smoothstep(1.035, 1.07, ts) * (1.0 - smoothstep(w_out - 0.12, w_out, ts));
 	float u = clamp((ts - 1.05) / (w_out - 1.05), 0.0, 1.0);
 	float ang = atan(pd.y, pd.x);
-	float a2 = ang * 3.0 + scene_t * spin * 2.0;
-	float sp = wfbm(vec2(a2 * 4.0 + log(max(ts, 1.0)) * 8.0, ts * 7.0));
+	float sp = ring_fbm(ang + (scene_t * spin * 8.0 + log(max(ts, 1.0)) * 8.0) / 12.0, 12.0, ts * 7.0);
 	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));
 	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);
 	float arc = band * pow(across, 0.7) * (0.55 + 0.7 * sp) * mix(0.8, 1.0, up);
@@ -284,14 +316,15 @@ void fragment() {
 	c = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);
 	c = mix(c, c * vec3(1.1, 0.8, 0.65), clamp(-beam, 0.0, 1.0) * 0.35);
 	// the shadow and the photon ring: thin, sharp, hugging the shadow, a little brighter on the approaching side
-	float sh = smoothstep(1.02, 0.98, ts);
+	float sh = 1.0 - smoothstep(0.98, 1.02, ts);
 	float r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()
 	float r2 = (ts - 1.06) / 0.05;
 	float ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;
 	vec3 lensed = mix(col, vec3(0.0), sh) + (c * arc * arc_gain + ring_col * ring) * (0.95 + 0.05 * sin(scene_t * 0.7));
 	col = mix(lensed, col, front);
 	ALBEDO = col;
-	ALPHA = smoothstep(1.0, 0.85, r);
+	// issue 3217: fade out well inside the quad (r = 1 is its inscribed circle) so no edge of it can show
+	ALPHA = 1.0 - smoothstep(0.7, 1.0, r);
 }
 """
 

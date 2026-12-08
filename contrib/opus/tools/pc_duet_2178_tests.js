@@ -81,6 +81,13 @@ async function withWatchers(name, laneB, fixture) {
   copy(path.join(dir, laneB ? 'build_b' : 'build', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
   copy(dir, 'runner_common.ps1');
+  if (laneB && !base) {
+    const rootQueue = path.join(dir, 'queue');
+    for (const name of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(rootQueue, name), { recursive: true });
+    const owner = run('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${process.pid}).StartTime.ToFileTimeUtc()`]);
+    assert.equal(owner.status, 0, detail(owner));
+    write(path.join(rootQueue, 'watcher.owner.json'), JSON.stringify({ pid: process.pid, start: owner.stdout.trim() }));
+  }
   if (!laneB) {
     for (const file of ['facts.json', 'jobs/opus_job_head.ps1']) copy(dir, file);
     for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(path.join(dir, 'build', 'tools', 'pc'), file);
@@ -97,15 +104,39 @@ async function withWatchers(name, laneB, fixture) {
 
 const failures = [];
 async function test(name, fixture) {
+  if (process.argv.includes('--reload-only') && !name.startsWith('2812 both watchers reload')) return;
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
   if (process.argv.includes('--gpu-queue') && !name.startsWith('2812 ')) return;
   if (process.argv.includes('--issue-2874') && !name.endsWith('(2874)') && !name.startsWith('F3 ')) return;
+  if (process.argv.includes('--issue-3297') && !/\(3297\)$|^R466 main watcher|^2812 (?:a lane B watcher|replacement watcher handles staged)/.test(name)) return;
   if (process.argv.includes('--issue-2791') && !/^(F3|R466|2791) /.test(name)) return;
   if (process.argv.includes('--issue-2777') && !name.startsWith('F7 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  if (!base) await test('2812 stale inherited handle is bypassed and the live replacement is exclusive (3297)', async () => {
+    await withWatchers('stale lock fixture 3297', false, async (dir, queue, launch) => {
+      write(path.join(dir, 'gpu_go.txt'), 'GPU not cleared: paused by the Board\r\n');
+      const done = path.join(dir, 'legacy-ready.txt');
+      const staleBat = path.join(dir, 'inherited-lock.bat');
+      bat(staleBat, '@echo off\n(call :hold) 9>"queue\\watcher.lock"\nexit /b\n:hold\n' +
+        'echo ready>legacy-ready.txt\npowershell -NoProfile -Command "Start-Sleep -Seconds 40"\n');
+      const legacy = start(staleBat, dir, gpuFixtureEnv(dir));
+      try {
+        await until(() => fs.existsSync(done), 'legacy stand-in never held its lock', 15000);
+        const first = launch();
+        await until(() => first.output.includes('Watching') || first.stopped, 'new watcher failed to enter', 15000);
+        assert.match(first.output, /Watching/, first.output);
+        assert.match(read(path.join(queue, 'logs', 'watcher.log')), /took over stale watcher lock/);
+        const contender = launch();
+        await until(() => contender.stopped, 'second watcher did not refuse the live lock', 15000);
+        assert.match(contender.output, /could not lock/);
+        assert.doesNotMatch(contender.output, /Watching/);
+        assert(!legacy.stopped, 'takeover did not stop the legacy holder');
+      } finally { await stop(legacy, true); }
+    });
+  });
   for (const nextMode of ['staged', 'unmarked', 'solo', 'at cap']) {
     if (base && nextMode !== 'staged') continue;
     const runRestartFixture = () => withWatchers('GPU watcher restart ' + nextMode, false, async (dir, queue, launch) => {
@@ -115,16 +146,19 @@ async function main() {
       const logClosed = path.join(dir, 'legacy.log-closed'), fileVerdict = path.join(dir, 'legacy.file-verdict');
       if (legacy) {
         // Reproduce the deployed record shape and hold the exact gap before queue-finish.
-        const worker = source('gpu_queue.js')
+        const beforeFinish = '    const receipt = slots.requeueReceipt(';
+        const sourceWorker = source('gpu_queue.js');
+        assert(sourceWorker.includes(beforeFinish), 'legacy fixture must pause after the log closes');
+        const worker = sourceWorker
           .replace(", 'gpu-warm', String(process.pid), holder.token", ", 'gpu-warm'")
-          .replace("    await operate('queue-finish'", `    if (name === 'restart-proof.bat') {
+          .replace(beforeFinish, `    if (name === 'restart-proof.bat') {
       fs.writeFileSync(${JSON.stringify(logClosed)}, '');
       const end = Date.now() + 45000;
       while (!fs.existsSync(${JSON.stringify(fileVerdict)}) && Date.now() < end) {
         await new Promise(resolve => setTimeout(resolve, 50));
       }
     }
-    await operate('queue-finish'`);
+${beforeFinish}`);
         copy(pc, 'gpu_queue.js', worker);
       }
       if (nextMode === 'at cap') {
@@ -254,7 +288,7 @@ async function main() {
       assert(!fs.existsSync(path.join(queue, name)));
     });
   });
-  if (!base) await test('2812 a lane B watcher left running does not hold the root queue lock (2874)', async () => {
+  if (!base) await test('2812 a lane B watcher takes over a stale B lock and exits when the root lock is gone (3297)', async () => {
     // Dec 3 21:08: watcher_b inherited queue\\watcher.lock from a plain start and kept it after the root watcher closed.
     await withWatchers('sibling keeps no root lock', false, async (dir, queue, launch) => {
       for (const subdir of ['running', 'logs', 'failed', 'done']) fs.mkdirSync(path.join(queue, subdir));
@@ -262,6 +296,10 @@ async function main() {
       for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(pc, file);
       copy(path.join(dir, 'build_b', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
       copy(dir, 'watcher_b.bat');
+      const b = path.join(dir, 'queue_b');
+      fs.mkdirSync(b);
+      write(path.join(b, 'watcher.owner.json'), JSON.stringify({ pid: 2147483646, start: '5' }));
+      const bLog = path.join(b, 'logs', 'watcher.log');
       const siblingFile = path.join(dir, 'watcher_b.bat').toLowerCase();
       const siblings = () => {
         const r = run('powershell.exe', ['-NoProfile', '-Command',
@@ -270,10 +308,12 @@ async function main() {
       };
       try {
         const first = launch();
-        await until(() => first.output.includes('Watching') && siblings().length === 1,
-          'the root watcher did not start its lane B sibling', 30000);
+        await until(() => first.output.includes('Watching') && fs.existsSync(bLog) &&
+          read(bLog).includes('took over stale watcher lock') && siblings().length === 1,
+        'lane B did not take over the stale lock', 30000);
         await stop(first);
-        assert.equal(siblings().length, 1, 'stopping only the root watcher also stopped lane B');
+        await until(() => read(bLog).includes('the root watcher lock is gone') && siblings().length === 0,
+          'lane B did not retire on its next idle tick', 15000);
         const second = launch();
         await until(() => second.output.includes('Watching') || second.stopped,
           'the replacement root watcher did not start', 30000);
@@ -285,6 +325,41 @@ async function main() {
       } finally {
         for (const pid of siblings()) run('taskkill.exe', ['/PID', pid, '/T', '/F']);
       }
+    });
+  });
+  if (!base) await test('2812 both watchers reload installed code at idle and honor stop.request (3297)', async () => {
+    await withWatchers('reload watcher 3297', false, async (dir, queue, launch) => {
+      const live = path.join(dir, 'tools_live');
+      copy(dir, 'watcher_b.bat');
+      for (const version of ['aaaaaaaaaaaa', 'bbbbbbbbbbbb']) {
+        const pc = path.join(live, version, 'pc');
+        for (const name of ['watcher.bat', 'watcher_b.bat']) {
+          copy(pc, name, source(name).replace(':watch_cycle\nsetlocal',
+            `:watch_cycle\nsetlocal\n>> "%WATCH_ROOT%\\${name}.versions" echo ${version}`));
+        }
+      }
+      const pointer = path.join(live, 'current.txt');
+      write(pointer, 'aaaaaaaaaaaa\r\n');
+      const first = launch();
+      const saw = (name, version) => {
+        const log = path.join(dir, name + '.versions');
+        return fs.existsSync(log) && read(log).includes(version);
+      };
+      try {
+        await until(() => saw('watcher.bat', 'aaaaaaaaaaaa') && saw('watcher_b.bat', 'aaaaaaaaaaaa'), 'first installed copy did not run', 30000);
+      } catch (error) {
+        throw Error(`${error.message}; root installed=${saw('watcher.bat', 'aaaaaaaaaaaa')}, ` +
+          `B installed=${saw('watcher_b.bat', 'aaaaaaaaaaaa')}, root output=${first.output}`);
+      }
+      const rootOwner = read(path.join(queue, 'watcher.owner.json'));
+      write(pointer + '.new', 'bbbbbbbbbbbb\r\n');
+      fs.renameSync(pointer + '.new', pointer);
+      await until(() => saw('watcher.bat', 'bbbbbbbbbbbb') && saw('watcher_b.bat', 'bbbbbbbbbbbb'), 'watchers missed new tools', 30000);
+      assert.equal(read(path.join(queue, 'watcher.owner.json')), rootOwner, 'reload keeps exclusive root ownership');
+      write(path.join(dir, 'stop.request'), 'fixture stop\r\n');
+      await until(() => first.stopped && !JSON.parse(read(path.join(dir, 'queue_b', 'watcher.owner.json')).replace(/^\uFEFF/, '')).pid,
+        'stop.request did not release both watcher locks', 15000);
+      assert(!JSON.parse(read(path.join(queue, 'watcher.owner.json')).replace(/^\uFEFF/, '')).pid);
     });
   });
   if (!base) await test('2812 tools switch mid-run without a gap or a mixed head bundle (2874)', async () => {

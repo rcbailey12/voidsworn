@@ -1,22 +1,53 @@
 'use strict';
 
-// RULEBOOK 6.9a (R492). This is a source check, not a renderer. Trace the
+// RULEBOOK 6.9a and 8.5a (R492). This is a source check, not a renderer. Trace the
 // layer's own material/mesh. An unrelated load is never evidence.
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '../../..');
 const FX = 'godot/fx/';
-const SOURCE = /\.(?:gd|tscn|tres)$/i;
-const SHAPE = 'QuadMesh|SphereMesh|BoxMesh|CylinderMesh|ImmediateMesh|ShaderMaterial|StandardMaterial3D|CPUParticles3D';
+const VISUAL = [FX, 'godot/world/', 'godot/render/', 'godot/ui/campaign/'];
+const AUDIO = 'godot/audio/';
+const SCOPES = [...VISUAL, AUDIO];
+const SOURCE = /\.(?:gd|gdshader|tscn|tres)$/i;
+const SHAPE = 'QuadMesh|SphereMesh|BoxMesh|CylinderMesh|CapsuleMesh|PlaneMesh|PrismMesh|TorusMesh|ImmediateMesh|ArrayMesh|ShaderMaterial|StandardMaterial3D|CPUParticles3D';
 const CONSTRUCTOR = new RegExp(`\\b(${SHAPE})\\s*\\.\\s*new\\s*\\(`, 'g');
 const SCENE_SHAPE = new RegExp(`^(?:${SHAPE})$`);
 const TOKENS = /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|#[^\r\n]*/g;
-const SHADER_TYPE = /^\s*shader_type\s+(spatial|canvas_item|particles)\s*;/;
+const SHADER_TYPE = /^\s*shader_type\s+(spatial|canvas_item|particles|sky|fog)\s*;/;
 const shaderWithoutComments = text => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
 const IDENT = /^[a-z_]\w*$/i;
 const PROPERTY = /^(\w+)\.(mesh|material|material_override|material_overlay|albedo_texture|texture|draw_pass_?[1-4])$/;
-const isEffect = file => file.startsWith(FX) && !file.startsWith(FX + 'test/') && SOURCE.test(file);
+const isEffect = file => VISUAL.some(dir => file.startsWith(dir) && !file.startsWith(dir + 'test/')) && SOURCE.test(file);
+const isAudio = file => file.startsWith(AUDIO) && !file.startsWith(AUDIO + 'test/') && /\.(?:gd|tscn|tres|json|js|py)$/i.test(file);
+const DRAW = /\b(draw_(?:arc|circle|(?:colored_)?polygon|line|polyline(?:_colors)?|multiline(?:_colors)?|rect|mesh|multimesh|primitive|animation_slice)|surface_begin|add_surface_from_arrays)\s*\(/g;
+const HUD_PRIMITIVE = /^draw_(?:arc|circle|(?:colored_)?polygon|line|polyline(?:_colors)?|multiline(?:_colors)?|rect)$/;
+const HUD_SCOPES = new Map([
+  ['campaign_ui.gd', ['_approach_strip', '_jump_button', '_key_mark']],
+  ['crest.gd', ['_draw']],
+  ['debrief_ledger.gd', ['meter', '_build_timeline']],
+  ['fleet_manifest.gd', ['meter', 'row', 'refresh']],
+  ['killmail.gd', ['_add_portrait']],
+  ['map3d.gd', ['_draw_overlay']],
+  ['shipyard.gd', ['setup', '_meter']],
+]);
+
+function excluded({ file, function: scope, shape, shader }) {
+  // RULEBOOK 6.9a allows board, hex grid, selection/orbit rings and HUD
+  // geometry. These sites draw interface marks, not the effects near them.
+  if (file === 'godot/render/board.gd') {
+    return ['FILL_SHADER', 'RING_SHADER', 'OUTLINE_SHADER'].includes(shader) ||
+      ['_hex_mesh', '_terrain_edges', '_edge_mesh', '_mm'].includes(scope) ||
+      (scope === 'build' && shape === 'ShaderMaterial');
+  }
+  if (file === 'godot/ui/campaign/map3d_system.gd' && ['arc_mesh', 'orbit', 'orbit_arc', 'route_ribbon'].includes(scope)) return true;
+  if (file === 'godot/ui/campaign/map3d.gd' && scope === '_torus' && shape === 'TorusMesh') return true;
+  // Campaign HUD primitives draw labels' plates, icons and meters. Keep
+  // shader, mesh and particle findings even in these same scripts.
+  return file.startsWith('godot/ui/campaign/') && HUD_PRIMITIVE.test(shape) &&
+    HUD_SCOPES.get(file.slice('godot/ui/campaign/'.length))?.includes(scope);
+}
 
 // Pictures a script writes (godot/fx/**/make_*.py, e.g. textures/make_kit.py's beam_flow.png) are masks drawn in code,
 // not authored assets (Artoo on 4df64782). One shared predicate for every texture proof below.
@@ -38,7 +69,7 @@ function generatedTextures() {
       }
     }
   };
-  walk('godot/fx');
+  for (const dir of VISUAL) walk(dir.slice(0, -1));
   return generatedCache;
 }
 const isGeneratedTexture = uri => generatedTextures().has(String(uri || '').toLowerCase());
@@ -101,7 +132,7 @@ function parse(file, source) {
     if (shaderStart !== -1 && (assign || /\b(?:mat|picture)\s*\(/.test(code))) {
       const shaderCode = parts.slice(shaderStart).join('\n');
       const samplers = sampledUniforms(shaderCode);
-      stmt.shader = { stmt, name: /^~\d+~/.test(stmt.rhs) ? stmt.lhs : '<inline>', samplers };
+      stmt.shader = { stmt, name: /^~\d+~/.test(stmt.rhs) ? stmt.lhs : '<inline>', samplers, code: shaderCode };
       model.shaders.push(stmt.shader);
     }
   }
@@ -128,6 +159,23 @@ function sampledUniforms(code) {
     sample(name).test(code) || helpers.some(([helper, index]) =>
       [...code.matchAll(new RegExp(`\\b${helper}\\s*\\(`, 'g'))].some(call =>
         argsAt(code, call.index + call[0].length - 1)[index] === name)));
+}
+
+// Record each selector, including repeated arms and ranges, rather than
+// letting one approved shader name cover every later kind.
+function shaderKinds(code) {
+  const selector = /\b(?:k|rk|kind|[a-z]\w*_kind|profile)\b\s*(?:==|!=|<=|>=|<|>)\s*(?:-?\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b|(?:-?\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\s*(?:==|!=|<=|>=|<|>)\s*\b(?:k|rk|kind|[a-z]\w*_kind|profile)\b/g;
+  const kinds = [...code.matchAll(selector)].map(m => m[0].replace(/\s+/g, ''));
+  for (const branch of code.matchAll(/\bswitch\s*\(\s*(?:k|rk|kind|[a-z]\w*_kind|profile)\s*\)\s*\{/g)) {
+    const start = branch.index + branch[0].length;
+    let depth = 1, end = start;
+    for (; end < code.length && depth; end++) {
+      if (code[end] === '{') depth++;
+      if (code[end] === '}') depth--;
+    }
+    for (const [, label] of code.slice(start, end).matchAll(/\bcase\s+(-?\d+|[A-Z][A-Z_0-9]*)\s*:/g)) kinds.push('case ' + label);
+  }
+  return kinds;
 }
 
 function paramsEnd(code, start) {
@@ -194,12 +242,22 @@ function conditionalBranches(expr) {
 }
 
 function scanFiles(sources) {
-  const models = new Map(), result = new Map();
+  const models = new Map(), shaders = new Map(), result = new Map();
   for (const [file, source] of sources) {
+    if (isAudio(file)) {
+      result.set(file, scanAudio(file, source));
+      continue;
+    }
     if (!isEffect(file)) continue;
     result.set(file, []);
     if (/\.gd$/i.test(file)) models.set(file, parse(file, source));
-    else result.set(file, scanScene(file, source));
+    else if (/\.gdshader$/i.test(file)) {
+      const code = shaderWithoutComments(source);
+      if (SHADER_TYPE.test(code)) {
+        const stmt = parse(file, 'shader').blocks[0].statements[0];
+        shaders.set(file, { stmt, name: '<shader>', samplers: sampledUniforms(code), code });
+      }
+    }
   }
 
   // Follow simple identifiers, local/qualified helpers and returned values.
@@ -295,6 +353,10 @@ function scanFiles(sources) {
       for (const value of trace(args[0], stmt, 'path', env, budget - 1)) {
         if (kind === 'texture' && (isAuthoredTexture(value) || /(?:atlas|flipbook|bake)[^/]*\.tres$/i.test(value))) yield true;
         if (kind === 'mesh' && (/\.glb$/i.test(value) || /(?:kit|bake|mesh)[^/]*\.tres$/i.test(value))) yield true;
+        if (kind === 'shader' && value?.startsWith('res://')) {
+          const shader = shaders.get('godot/' + value.slice(6));
+          if (shader) yield shader;
+        }
       }
       return;
     }
@@ -319,8 +381,8 @@ function scanFiles(sources) {
       if (name === 'ShaderMaterial.new' && IDENT.test(stmt.lhs)) {
         const link = stmt.scope.statements.find(s => s.line > stmt.line && s.lhs === stmt.lhs + '.shader');
         const code = link && definition(link.rhs + '.code', link);
-        if (code) {
-          for (const shader of trace(code.rhs, code, 'shader', env, budget - 1)) {
+        if (link) {
+          for (const shader of trace(code ? code.rhs : link.rhs, code || link, 'shader', env, budget - 1)) {
             yield { shader, stmt, site: stmt, texture: localTexture(shader, stmt, env, budget - 1) };
             return;
           }
@@ -402,10 +464,8 @@ function scanFiles(sources) {
   }
   function hit(stmt, shape, shader) {
     const { scope, line } = stmt;
-    const hits = result.get(scope.model.file);
-    if (!hits.some(h => h.line === line && h.shape === shape && h.function === scope.name)) {
-      hits.push({ file: scope.model.file, line, function: scope.name, shape, ...(shader && { shader }) });
-    }
+    const entry = { file: scope.model.file, line, function: scope.name, shape, ...(shader && { shader }) };
+    if (!excluded(entry)) result.get(entry.file).push(entry);
   }
 
   for (const model of models.values()) {
@@ -436,6 +496,14 @@ function scanFiles(sources) {
           if (scriptFile(call[1], stmt) === FX + 'layers/sparks.gd') hit(stmt, `${call[1]}.spray`);
         }
         for (const [, shape] of stmt.code.matchAll(CONSTRUCTOR)) constructors.push({ stmt, shape, properties });
+        for (const call of stmt.code.matchAll(DRAW)) {
+          const shape = call[1];
+          if (shape === 'draw_mesh' || shape === 'draw_multimesh') {
+            const [mesh, texture] = argsAt(stmt.code, call.index + call[0].length - 1);
+            if (authored(mesh, stmt, 'mesh') || authored(texture, stmt, 'texture')) continue;
+          }
+          hit(stmt, shape);
+        }
         if (/^(?:\w+\.)?draw_pass_?[1-4]$/.test(stmt.lhs) && stmt.rhs !== 'null') {
           constructors.push({ stmt, shape: `GPUParticles3D ${stmt.lhs.split('.').at(-1)}`, properties, mesh: stmt.rhs });
         }
@@ -460,6 +528,9 @@ function scanFiles(sources) {
     }
   }
   const provenShaders = new Set(), texturedFactories = new Set();
+  for (const [file, source] of sources) {
+    if (isEffect(file) && /\.(?:tscn|tres)$/i.test(file)) result.set(file, scanScene(file, source, shaders, provenShaders));
+  }
   for (const materials of proof.values()) for (const shader of materials.keys()) if (shader) provenShaders.add(shader);
   for (const picture of pictures) {
     picture.materials ||= [...trace(picture.make, picture.stmt, 'material')].map(m => ({ ...m, site: picture.stmt }));
@@ -468,18 +539,20 @@ function scanFiles(sources) {
       if (material.texture) texturedFactories.add(material.stmt);
     }
   }
-  for (const model of models.values()) {
-    for (const shader of model.shaders) {
-      if (!provenShaders.has(shader)) hit(shader.stmt, `inline shader ${shader.name}`, shader.name);
-    }
+  for (const shader of [...shaders.values(), ...[...models.values()].flatMap(model => model.shaders)]) {
+    if (provenShaders.has(shader)) continue;
+    hit(shader.stmt, 'inline shader ' + shader.name, shader.name);
+    for (const kind of shaderKinds(shader.code)) hit(shader.stmt, 'shader kind ' + kind, shader.name);
   }
 
   for (const { stmt, call, materials } of pictures) {
+    const unproven = new Set();
     for (const material of materials) {
       // A picture helper supplies a code quad, not an authored mesh.
       if (material.shader && !hasProof(material, call === 'fx.picture' ? 1 : 3) &&
-          !(call === 'fx.mat' && texturedFactories.has(stmt))) hit(stmt, `${call} (${material.shader.name})`);
+          !(call === 'fx.mat' && texturedFactories.has(stmt))) unproven.add(material.shader.name);
     }
+    for (const name of unproven) hit(stmt, call + ' (' + name + ')');
   }
 
   for (const { stmt, shape, properties, mesh } of constructors) {
@@ -506,7 +579,7 @@ function scanFiles(sources) {
   return result;
 }
 
-function scanScene(file, source) {
+function scanScene(file, source, shaders, provenShaders) {
   const sections = [];
   let section;
   for (const [index, line] of source.split(/\r?\n/).entries()) {
@@ -538,6 +611,15 @@ function scanScene(file, source) {
     if (mat && isMesh(mesh)) approved.add(mat);
     if (mesh && carriesTexture(mat)) approved.add(mesh);
   }
+  for (const material of sections.filter(s => s.type === 'ShaderMaterial')) {
+    const link = links.get(material.refs.find(ref => ref.key === 'shader')?.value);
+    const shader = link?.uri?.startsWith('res://') && shaders.get('godot/' + link.uri.slice(6));
+    if (!shader) continue;
+    if (approved.has(material) || material.refs.some(ref => ref.key.startsWith('shader_parameter/') &&
+        shader.samplers.includes(ref.key.slice('shader_parameter/'.length)) && carriesTexture(links.get(ref.value)))) {
+      provenShaders.add(shader);
+    }
+  }
   const hits = [];
   const add = (line, shape) => hits.push({ file, line, function: '<top-level>', shape });
   for (const s of sections) {
@@ -556,11 +638,71 @@ function scanScene(file, source) {
 
 const scan = (file, source) => scanFiles(new Map([[file, source]])).get(file) || [];
 
+function scanAudio(file, source) {
+  const hits = [];
+  const add = (line, scope, shape) => hits.push({ file, line, function: scope, shape, rule: '8.5a' });
+  const synthTake = /^res:\/\/audio\/synth\/[^"]+\.(?:wav|ogg|mp3)$/i;
+  if (file.endsWith('.json')) {
+    const walk = (value, keys) => {
+      if (!value || typeof value !== 'object') return;
+      const scope = keys.join('/') || '<top-level>';
+      for (const [key, entry] of Object.entries(value)) {
+        if (/^(?:synth|synth_takes)$/i.test(key) && Array.isArray(entry)) {
+          for (const take of entry) add(1, scope, 'synth take ' + JSON.stringify(take));
+        } else if (key === 'syn' && entry) add(1, scope, 'synth layer');
+        else walk(entry, [...keys, key]);
+      }
+    };
+    walk(JSON.parse(source), []);
+  } else if (file.endsWith('.gd')) {
+    const model = parse(file, source);
+    const buffer = /\b(?:AudioStreamGenerator(?:Playback)?|AudioStreamWAV|push_buffer|push_frame)\b/;
+    const makesSamples = model.blocks.some(scope => scope.statements.some(stmt => buffer.test(stmt.code)));
+    for (const scope of model.blocks) for (const stmt of scope.statements) {
+      for (const [, index] of stmt.code.matchAll(/~(\d+)~/g)) {
+        const value = model.strings[+index];
+        if (synthTake.test(value)) add(stmt.line, scope.name, 'synth file ' + value);
+      }
+      for (const [, index] of stmt.code.matchAll(/~(\d+)~\s*:\s*\[\s*[^\]\s]/g)) {
+        if (/^(?:synth|synth_takes)$/i.test(model.strings[+index])) add(stmt.line, scope.name, 'synth cue table');
+      }
+      for (const [call] of stmt.code.matchAll(/\b(?:AudioStreamGenerator(?:Playback)?|AudioStreamWAV)\s*\.\s*new\s*\(|\b(?:push_frame|push_buffer|createOscillator|createBuffer|oscillator|(?:make|generate|fill|shaped)_noise(?:_buffer)?)\s*\(/gi)) {
+        add(stmt.line, scope.name, call.replace(/[\s(]/g, ''));
+      }
+      // Count oscillator and noise samples separately inside an existing generator.
+      if (!makesSamples && !/(?:sample|noise|oscill|synth|wave|pcm)/i.test(scope.name + ' ' + stmt.lhs)) continue;
+      for (const [, sample] of stmt.code.matchAll(/\b(sin|cos|randf(?:_range)?|randfn)\s*\(/g)) {
+        add(stmt.line, scope.name, 'sample ' + sample);
+      }
+    }
+  } else if (/\.(?:tres|tscn)$/.test(file)) {
+    for (const [i, line] of source.split(/\r?\n/).entries()) {
+      const type = /^\s*\[(?:gd_resource|sub_resource)\b.*?\btype="(AudioStreamGenerator|AudioStreamWAV)"/.exec(line)?.[1];
+      if (type) add(i + 1, '<top-level>', type);
+      const uri = /^\s*\[ext_resource\b.*?\bpath="([^"]+)"/.exec(line)?.[1];
+      if (synthTake.test(uri)) add(i + 1, '<top-level>', 'synth file ' + uri);
+    }
+  } else {
+    // Offline renderers are still code-made cues under 8.5a.
+    let scope = '<top-level>';
+    const code = file.endsWith('.js') ? shaderWithoutComments(source) : source;
+    for (const [i, line] of code.split(/\r?\n/).entries()) {
+      if (/^\s*#/.test(line)) continue;
+      if (/^\S/.test(line)) scope = /^(?:def|function)\s+(\w+)\s*\(/.exec(line)?.[1] || '<top-level>';
+      for (const [, call] of line.matchAll(/\b(OfflineAudioContext|createOscillator|createBuffer|_makeNoise|SFX\._render|shaped_noise|(?:np|Math)\.(?:sin|cos)|rng\.(?:normal|uniform))\s*\(/g)) {
+        add(i + 1, scope, call);
+      }
+    }
+  }
+  return hits;
+}
+
 function filesToCheck(root, all, pin) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  const paths = (...args) => git(...args, '-z', '--', FX).split('\0').filter(Boolean);
+  const paths = (...args) => git(...args, '-z', '--', ...SCOPES).split('\0').filter(Boolean);
   const untracked = paths('ls-files', '--others', '--exclude-standard');
-  if (all) return [...new Set([...paths('ls-files', '--cached'), ...untracked])].sort().filter(isEffect);
+  const inScope = file => isEffect(file) || isAudio(file);
+  if (all) return [...new Set([...paths('ls-files', '--cached'), ...untracked])].sort().filter(inScope);
   const base = pin || 'origin/main';
   let compare = base;
   if (!pin) {
@@ -571,20 +713,39 @@ function filesToCheck(root, all, pin) {
     }
   }
   return [...new Set([...paths('diff', '--name-only', '--no-renames', '--diff-filter=ACMT', compare), ...untracked])]
-    .sort().filter(isEffect);
+    .sort().filter(inScope);
 }
 
 function allowKey(entry) {
   return JSON.stringify([entry.file, entry.function ?? '<top-level>', entry.shader ?? null]);
 }
 
+function overBudget(hits, allow) {
+  const remaining = new Map();
+  for (const entry of allow) {
+    const key = allowKey(entry);
+    if (remaining.has(key) || !entry.shapes || !Object.keys(entry.shapes).length ||
+        Object.values(entry.shapes).some(count => !Number.isSafeInteger(count) || count <= 0)) {
+      throw new Error('Invalid authored FX allow entry: ' + key);
+    }
+    remaining.set(key, new Map(Object.entries(entry.shapes)));
+  }
+  return hits.filter(hit => {
+    const counts = remaining.get(allowKey(hit));
+    const count = counts?.get(hit.shape) || 0;
+    if (!count) return true;
+    counts.set(hit.shape, count - 1);
+    return false;
+  });
+}
+
 function main() {
   const args = process.argv.slice(2);
   if (args.length && (args.length !== 1 || args[0] !== '--all')) throw new Error('Usage: node authored_fx_lint.js [--all]');
-  const allowed = new Set(require('./authored_fx_allow.json').map(allowKey));
+  const allowed = require('./authored_fx_allow.json');
   const files = new Set(filesToCheck(ROOT, args.includes('--all'), process.env.CI_PLAN_MAIN));
   if (!files.size) {
-    console.log('PASS: authored_fx_lint (0 FX source files)');
+    console.log('PASS: authored_fx_lint (0 changed effects or audio source files)');
     return;
   }
   // Even on a changed-file run, unchanged callers can prove that a shader uses
@@ -594,20 +755,22 @@ function main() {
     try { sources.set(file, fs.readFileSync(path.join(ROOT, file), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }
   }
-  let failures = 0;
+  const checked = [];
   for (const [file, hits] of scanFiles(sources)) {
-    if (!files.has(file)) continue;
-    for (const hit of hits) {
-      if (allowed.has(allowKey(hit))) continue;
-      console.error(`6.9a: ${file}:${hit.line} (${hit.function}) draws ${hit.shape} with no authored texture, flipbook or mesh; bake it in Blender (RULEBOOK 6.9a, R492)`);
-      failures++;
-    }
+    if (files.has(file)) checked.push(...hits);
   }
-  if (failures) process.exitCode = 1;
-  else console.log(`PASS: authored_fx_lint (${files.size} FX source files)`);
+  const failures = overBudget(checked, allowed);
+  for (const hit of failures) {
+    const at = hit.file + ':' + hit.line + ' (' + hit.function + ')';
+    console.error(hit.rule === '8.5a'
+      ? '8.5a: ' + at + ' uses code-made audio (' + hit.shape + '); use a mastered sound file'
+      : '6.9a: ' + at + ' draws ' + hit.shape + ' with no authored texture, flipbook or mesh; bake it in Blender');
+  }
+  if (failures.length) process.exitCode = 1;
+  else console.log('PASS: authored_fx_lint (' + files.size + ' effects or audio source files)');
 }
 
 if (require.main === module) {
   try { main(); } catch (error) { console.error(`FAIL: ${error.message}`); process.exitCode = 1; }
 }
-module.exports = { allowKey, filesToCheck, scan, scanFiles };
+module.exports = { allowKey, filesToCheck, overBudget, scan, scanFiles };

@@ -478,6 +478,16 @@ function Get-StepLimit($Value, $Default, $Name) {
   }
   return $number
 }
+function Initialize-ExecutionState {
+  if ('RunnerExecutionState' -as [type]) { return }
+  Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class RunnerExecutionState {
+  [DllImport("kernel32.dll")]
+  public static extern uint SetThreadExecutionState(uint flags);
+}
+'@
+}
 function Stop-StepTree($Job, $Log, $Step) {
   $simulateFailedKill = $false
   if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_FAIL_KILL -eq '1' -and $env:PC_TEST_TASKKILL) {
@@ -698,14 +708,18 @@ function Write-JobStepEvidence($line) {
   catch { Write-Output "run_timeout: status line not written: $($_.Exception.Message)" }
 }
 
-function Get-GpuSlotImportProject($arguments, $root) {
+function Get-GodotImportProject($arguments) {
   $engineArgs = ($arguments -split '(?:^|\s)--(?:\s|$)', 2)[0]
   if ($engineArgs -notmatch '(?:^|\s)--import(?:\s|$)') { return }
   $path = if ($engineArgs -match '(?:^|\s)--path(?:\s+|=)(?:"([^"]+)"|([^\s"]+))') {
     if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
   } else { (Get-Location).Path }
-  try { $project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path).TrimEnd('\', '/') }
+  try { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path).TrimEnd('\', '/') }
   catch { return } # Leave invalid paths to Godot's own argument handling.
+}
+
+function Get-GpuSlotImportProject($arguments, $root) {
+  $project = Get-GodotImportProject $arguments
   $slots = [regex]::Escape((Join-Path $root 'slots'))
   if ($project -match ('\A' + $slots + '[\\/]slot_gpu_[0-9]+[\\/]repo[\\/]godot\z')) {
     return $project
@@ -833,6 +847,7 @@ $gpuRoot = $root
 if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_GPU_ROOT) { $gpuRoot = $env:PC_TEST_GPU_ROOT }
 $gpuToken = ''
 $retainGpuClaim = $false
+$displayReported = $false
 $jobStatus = if (-not $watch -and $env:JW_ST -and [IO.File]::Exists($env:JW_ST)) { $env:JW_ST }
 $jobGpu = 'unknown'; $jobBooking = 'no'; $reimported = ''
 $OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -871,6 +886,7 @@ $lastWarmAttempt = if ($gpuMode -and $env:PC_GPU_LAST_STEP -eq '1') {
 }
 $env:PC_GPU_LAST_STEP = ''
 $slotImportProject = $null
+$sharedImport = $null
 if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
   $slotRoot = if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_HELPER_VT) { $env:PC_TEST_HELPER_VT } else { $root }
   $slotImportProject = Get-GpuSlotImportProject $argLine $slotRoot
@@ -886,9 +902,33 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
     $importNote = "step $stepName`: $importState (ceiling $Seconds s)"
     Write-JobStepEvidence $importNote
     Write-Output "run_timeout: $importNote"
+  } elseif ($env:TMO_SHARED_IMPORT -ceq '1' -and ($project = Get-GodotImportProject $argLine)) {
+    . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
+    Assert-SharedImportScratch $project $env:TEMP
+    $engine = (Get-Item -LiteralPath $Exe -Force).FullName
+    # Nonstandard import flags can change the engine's importer settings. Keep their results apart.
+    $variant = $argLine -replace '(?:^|\s)--path(?:\s+|=)(?:"[^"\r\n]+"|[^\s"]+)', ''
+    $sharedImport = Open-SharedImport $gpuRoot $project $engine $variant
+    Import-SharedGodotSeed $sharedImport
+    $note = "shared Godot import $($sharedImport.Pin): $($sharedImport.Assets) assets, $($sharedImport.Linked) linked bytes"
+    Write-Output $note
+    Write-JobStepEvidence $note
+    $Seconds = Get-SlotImportCeiling $Seconds $(if ($sharedImport.Assets) { 'warm import' } else { 'cold import, full' })
   }
 }
 Write-JobStepEvidence "step $stepName start gpu=$jobGpu (watchdog)"
+$renderDisk = $null
+$env:PC_GPU_DISK_BYTES = ''
+if ($gpuMode -and $env:TMO_SHARED_IMPORT -ceq '1' -and $env:TMO_SHARED_RENDER_OUT) {
+  try {
+    . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
+    . (Join-Path $PSScriptRoot 'shared_godot_disk.ps1')
+    $shape = $argLine -replace '(?:^|\s)--(?:path|out)(?:\s+|=)(?:"[^"\r\n]+"|[^\s"]+)', ''
+    if ($env:LB_MOMENTS) { $shape = $shape.Replace($env:LB_MOMENTS, (Get-FileHash -LiteralPath $env:LB_MOMENTS).Hash) }
+    $renderDisk = Open-SharedRenderDisk $gpuRoot $Exe $env:TMO_SHARED_RENDER_OUT $shape
+    $env:PC_GPU_DISK_BYTES = $renderDisk.Demand
+  } catch { Write-Output "run_timeout: no measured render disk demand, keeping the usual allowance: $($_.Exception.Message)" }
+}
 $soloMax = 0
 if ($gpuMode -and $watch) { throw 'a GPU claim must wrap one step; clear TMO_REPO, TMO_OUT and TMO_LOG' }
 # Without an override, the step ceiling also bounds its solo claim.
@@ -923,6 +963,11 @@ if ($gpuMode) {
     if ($gpuSpan) { Stop-RunnerTiming $gpuSpan }
   }
   if ($admissionExit -ne 0 -or -not $gpuToken) {
+    if ($admissionExit -eq 129) {
+      Write-Output 'GPU: requeued on current tools; command was not started'
+      Set-StepRec exit (129); Set-StepRec reason ('requeued on current tools')
+      exit 129
+    }
     Write-Output 'GPU: admission failed; command was not started'
     $kind = switch ($admissionExit) { 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' } }
     if ($kind) {
@@ -963,6 +1008,7 @@ if (-not $watch -and $gateJs) {
 }
 # A forced claim applies to this command only, never a nested watchdog.
 $env:PC_GPU_MODE = ''
+$env:PC_GPU_DISK_BYTES = ''; $env:TMO_SHARED_RENDER_OUT = ''; $env:TMO_SHARED_IMPORT = ''
 $env:PC_GPU_SHARED_WHY = ''
 $env:PC_GPU_WEIGHT = ''
 if (-not $env:PC_GPU_QUEUE_TOKEN) { $env:PC_GPU_RAM_GB = ''; $env:PC_GPU_VRAM_GB = '' }
@@ -980,6 +1026,7 @@ if (-not $watch) {
   $job = $p = $files = $stdout = $stderr = $null
   $keepSpool = $true
   $mayBeRunning = $finished = $killAttempted = $false
+  $displayHeld = $false
   try {
     try {
       $cwd = (Get-Location).Path
@@ -1005,6 +1052,19 @@ if (-not $watch) {
       }
       $beforeOutputs = @{}
       foreach ($path in $expected) { $beforeOutputs[$path] = Get-StepOutputStamp $path }
+      if ($gpuToken) {
+        # Both calls run on this watchdog's PowerShell thread. If the watchdog itself
+        # is killed, Windows drops the owning thread's request.
+        try {
+          Initialize-ExecutionState
+          # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+          $displayHeld = [RunnerExecutionState]::SetThreadExecutionState(2147483651) -ne 0
+          $displayNote = if ($displayHeld) { 'display kept awake' }
+            else { 'display not kept awake: SetThreadExecutionState returned zero' }
+        } catch { $displayNote = "display not kept awake: $($_.Exception.Message)" }
+        $displayReported = $true
+        Write-Output "run_timeout: $stepName`: $displayNote"
+      }
       $timer = [Diagnostics.Stopwatch]::StartNew()
       $mayBeRunning = $true
       Set-StepRec started ($true)
@@ -1060,6 +1120,16 @@ if (-not $watch) {
         }
         Set-StepRec exit ($code); Set-StepRec reason ($reason)
         if ($slotImportProject -and $code -eq 0) { $null = Invoke-SlotImportPhase 'complete' }
+        if ($sharedImport -and $code -eq 0) {
+          try {
+            Save-SharedGodotSeed $sharedImport
+            Write-Output "shared Godot import complete: $($sharedImport.Snapshot); reimported=$(Get-GodotReimportCount $outPath)"
+          } catch { Write-Output "run_timeout: shared import was not published: $($_.Exception.Message)" }
+        }
+        if ($renderDisk -and $code -eq 0) {
+          try { Save-SharedRenderDisk $renderDisk }
+          catch { Write-Output "run_timeout: render disk receipt not updated: $($_.Exception.Message)" }
+        }
         if ($jobStatus -and $code -eq 0 -and $godotProof -and $argLine -match '(?:^|\s)--import(?:\s|$)') {
           try { $reimported = " reimported=$(Get-GodotReimportCount $outPath)" }
           catch { $reimported = ' reimported=unknown' }
@@ -1104,6 +1174,14 @@ if (-not $watch) {
       }
       if ($retainGpuClaim) { Protect-GpuStepClaim $job $log }
     } finally {
+      if ($displayHeld) {
+        try {
+          # ES_CONTINUOUS alone clears this thread's display and system requirements.
+          if ([RunnerExecutionState]::SetThreadExecutionState(2147483648) -eq 0) {
+            Write-Warning 'run_timeout: SetThreadExecutionState did not clear the display request'
+          }
+        } catch { Write-Warning "run_timeout: display request could not be cleared: $($_.Exception.Message)" }
+      }
       if ($stdout) { $stdout.Dispose() }
       if ($stderr) { $stderr.Dispose() }
       if ($p) { $p.Dispose() }
@@ -1219,6 +1297,13 @@ exit 124
   foreach ($child in $tree.Values) { $child.Dispose() }
 }
 } finally {
+  if ($sharedImport) { $sharedImport.Lock.Dispose() }
+  if (-not $watch -and -not $displayReported) {
+    $displayWhy = if ($jobGpu -eq 'none') { 'not a GPU step' }
+      elseif ($script:pcStepRec.reason) { $script:pcStepRec.reason }
+      else { 'step did not reach launch' }
+    Write-Output "run_timeout: $stepName`: display not kept awake: $displayWhy"
+  }
   if ($gpuToken -and -not $retainGpuClaim) {
     & $gpuNode $gpuHelper release $gpuRoot $gpuToken
     if ($LASTEXITCODE -ne 0) { Write-Output "GPU: release failed. Claim $gpuToken will be checked at next admission"; $jobBooking = 'release-failed' }

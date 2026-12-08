@@ -62,7 +62,7 @@ for %%F in ("%CANDIDATE_EXPORT%\Voidsworn.pck") do echo pck bytes %%~zF >> "%LOG
 rem what is in the package: no test folders, the real campaign UI, fx, story and music player
 call "%TMO%" 300 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --check-export >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
-rem a quick headless smoke of the exported build: 2 bot battles. Its exit code alone is not proof (issue 1365, Nov 20:
+rem A headless smoke of the exported build runs 2 bot campaigns. Its exit code alone is not proof (issue 1365, Nov 20:
 rem a parse error ran no battle, exited 0, and the previous run's report was still on disk), so the report must be new
 rem and show 2 runs with no errors or softlocks, and the smoke output must hold no script or parse error.
 rem The report and output are named by this candidate's id, so a second export at the same time never shares them;
@@ -74,7 +74,10 @@ set "SMOKE_OK=0"
 set "SMOKE_START="
 for /f %%T in ('powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"') do set "SMOKE_START=%%T"
 if not defined SMOKE_START goto failed
-call "%TMO%" 900 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --bot-runs 2 --fast 40 --report "%SMOKE_REPORT%" > "%SMOKE_OUT%" 2>&1
+rem Issue 3256: seed 1000 was still playing battle 9 at the old 600 s cap. Allow 1800 s per campaign,
+rem matching the dedicated PC smoke job. The outer limit allows both full budgets plus startup and shutdown.
+rem Keep the battle's 60 s no-progress check and tmo's 300 s output-idle check unchanged.
+call "%TMO%" 4000 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --bot-runs 2 --fast 40 --report "%SMOKE_REPORT%" --run-timeout 1800 > "%SMOKE_OUT%" 2>&1
 set "SMOKE_RC=%ERRORLEVEL%"
 type "%SMOKE_OUT%" >> "%LOG%"
 if not "%SMOKE_RC%"=="0" goto smoke_done
