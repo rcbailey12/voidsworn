@@ -73,10 +73,11 @@ set "JW_STEP=%1 shots" & set "JW_EXPECT=%O%\shots\summary.md" & call "%JW%" run 
 set "RC=%ERRORLEVEL%"
 set "JW_EXPECT="
 if not "%RC%"=="0" (set "PC_GPU_MODE=" & exit /b 1)
+rem The thrust puff check measures no frame time, so it books the GPU shared (solo_steps_lint).
+set "PC_GPU_MODE="
 if "%1"=="head" (
   set "JW_STEP=head thrust_puff_check" & call "%JW%" run 600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --windowed --resolution 1920x1080 --script res://render/test/thrust_puff_check.gd > "%O%\thrust_puff.txt" 2>&1
 )
-set "PC_GPU_MODE="
 if "%1"=="head" (
   findstr /l /c:"THRUST_PUFF PASS" "%O%\thrust_puff.txt" > nul
   if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head: thrust_puff_check did not pass, see head\thrust_puff.txt")
