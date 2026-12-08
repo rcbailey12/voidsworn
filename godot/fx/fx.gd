@@ -2966,7 +2966,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	mats.append(wburst)
 	# issue 281: the baked muzzle and impact gas atlases, warmed so the first macro muzzle or hull hit never compiles
 	# its pipeline mid-fight.
-	for wkind in ["muzzle", "impact"]:
+	for wkind in ["muzzle", "impact", "lw_muzzle_pop"]:
 		var wgas: ShaderMaterial = WEAP._weapon_gas_material(self, wkind)
 		wgas.set_shader_parameter("born", now)
 		wgas.set_shader_parameter("intensity", 0.01)
@@ -3000,7 +3000,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]) or mats[i].shader.code == shared_core.CORE_BODY:
+		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]):
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
