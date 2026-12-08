@@ -470,12 +470,19 @@ var _pilot_stock_key := ""
 
 # Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
 var stage_parked := false   # issue 3055: the kept battle stage is parked behind the title (park_encounter to reset)
+var stage_hull_stock := false
+const STAGE_CUT_STOCK_LIMIT := 12
+var stage_cut_stock := {}   # Unused, finished cover cuts, taken out before a ship can use them.
+var stage_surface_stock := {}   # Authored mesh and surface -> original immutable arrays.
 
 
 func park_encounter() -> void:
 	_set_physics_awake(true)   # as _exit_tree does for a battle that leaves: the shared space goes back awake
 	stage_parked = true
 	closed = true
+	if stage_hull_stock:
+		for ship in ships.values():
+			DEATH.park_clean_cut(self, ship)
 	cut_abort.cancel()
 	_drop_encounter(0)
 	# Preserve the shaders and unchanged hull paint prepared for first hit and kill. Old fleets age out here, outside load.
@@ -2320,7 +2327,8 @@ func _prepare_battle_hulls() -> bool:
 		while active.size() < cut_limit and not pending.is_empty():
 			var ship: SHIP = pending.pop_front()
 			DEATH.precompute(self, ship, "blast", true, shared_cuts)
-			active.append(ship)
+			if not bool(ship.get_meta("cut_job", {}).get("stage_stock_hit", false)):
+				active.append(ship)
 		for i in range(active.size() - 1, -1, -1):
 			if held:
 				if _cut_worker_done(active[i]):
@@ -2335,6 +2343,8 @@ func _prepare_battle_hulls() -> bool:
 				if warmup_batch > 0:
 					break
 		_finish_shield_skins()
+		if stage_hull_stock and warmup_batch > 0 and pending.is_empty() and active.is_empty() and done_held.is_empty():
+			break   # All covers cuts are ready. There is no worker or install to give another frame.
 		_prep_frame()
 		await get_tree().process_frame
 		if _parked():

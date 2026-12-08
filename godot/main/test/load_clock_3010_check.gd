@@ -26,7 +26,9 @@ func _initialize() -> void:
 			OS.delay_usec(20000 if stage == "picker_shown" else 2000)   # a stage runs from its stamp to the next
 		LoadClock.note("seen", n)
 		LoadClock.note("workload", {"seed": 1001, "map": "open", "ships": ["enemy hegemony Picket"]})
+		LoadClock.mark("opening_banner")
 		OS.delay_usec(1000)
+		LoadClock.mark("opening_handoff")
 		LoadClock.first_order()
 		_check(not LoadClock.active, "battle %d: the first order closes the clock" % (n + 1))
 	LoadClock.mark("late")   # after the first order: ignored
@@ -38,6 +40,8 @@ func _initialize() -> void:
 		_check(float(r["human_ms"]) >= 18.0 and float(r["load_ms"]) < float(r["total_ms"]), "the skill pick is counted apart from the load")
 		_check(r["workload"]["seed"] == 1001 and r["workload"]["map"] == "open", "the record names its battle")
 		_check(r["stages_ms"].has("ships") and r["groups_ms"].has("ship import") and r["groups_ms"].has("effects"), "stages and groups are named")
+		_check(r["stages_ms"].has("opening_banner") and r["stages_ms"].has("opening_handoff") and r["groups_ms"].has("opening"),
+			"the clock separates the opening banner from the order handoff")
 		_check(r["top3"].size() == 3 and r["top3"].all(func(t): return t[0] != "picker_shown"), "top three leaves out the player's pick")
 		_check(r["marks_ms"][-1][0] == "first_order" and r["cover_drop_ms"] != null, "the marks end at the first order, after the cover drop")
 	else:

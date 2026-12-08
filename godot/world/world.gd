@@ -92,6 +92,9 @@ var pending_bakes := 0
 # Issue 1434: the battle's sliced load sets this for build(), which then yields a frame between its big steps (and the
 # living terrain's); every other caller leaves it off and build() runs straight through in one call, as before.
 var slice_yield := false
+var rock_stock: Variant = null   # Optional stage-owned immutable MultiMeshes, never node, material or decal state.
+var repeat_layout := false
+var _slice_started := 0
 # Issue 2662 (R512/R517 run 1 look-dev preview): forced sky state, landmarks and single reflection log; off by default.
 var _sky_preview_cfg := {}
 var _sky_player_cfg := {}
@@ -206,8 +209,18 @@ func step(dt: float) -> void:
 var load_step := ""   # issue 1434: where build() is, for the frame log before a close
 
 
+# The first layout keeps its draw gaps. A known layout can combine short steps within the normal CPU slice.
+func world_slice_due() -> bool:
+	return slice_yield and (not repeat_layout or Time.get_ticks_usec() - _slice_started >= 6000)
+
+
+func begin_world_slice() -> void:
+	_slice_started = Time.get_ticks_usec()
+
+
 func build(view: Dictionary, opts: Dictionary) -> void:
 	var t0 := Time.get_ticks_usec()
+	_slice_started = t0
 	_backdrop_angle_max = 0.0
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
@@ -280,10 +293,11 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	if env != null:
 		_make_sky(env)
 	load_step = "sky done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
@@ -303,10 +317,11 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 			_configure_sky(_sky_player_cfg)
 	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	_batch = WR.Batch.new()
 	_scorched_rocks_left = 8 if LOOK.post_fx_enabled("DECALS") else 0
 	var rock_kind := String(setting["rock"])
@@ -330,31 +345,35 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		if not (clouds[t] as Array).is_empty():
 			cloud_hexes(clouds[t], t, fac)
 	load_step = "terrain done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	fields(mk, rock_kind)
 	load_step = "fields done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	_report_backdrop_scale()
-	var n_rocks: int = _batch.build(self, Callable(WR, "mesh"))
+	var n_rocks: int = _batch.build(self, Callable(WR, "mesh"), rock_stock)
 	load_step = "rocks done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	dust(mk)
 	wisps()
 	underlay()
 	load_step = "dust done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if world_slice_due():
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		_slice_started = Time.get_ticks_usec()
 	notes.append("setting: %s region, %s map, %s rock, planet %d (%s), sky for %s" % [setting["region"], mk, rock_kind, int(setting["planet_i"]),
 		["gas giant", "ice giant", "terran", "volcanic", "barren", "ice world"][int(setting["planet"]["kind"])], str(setting["fac"])])
 	notes.append("rocks: %d in all (%d rock hexes, %d debris hexes); clouds on %d nebula and %d storm hexes; built in %.0f ms" % [n_rocks,

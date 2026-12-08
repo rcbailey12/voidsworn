@@ -834,6 +834,10 @@ func _begin(a) -> void:
 	var replacing := api != null
 	if stage_mode:
 		stage_battles += 1   # issue 3055: battle 2 and later on the stage may skip the warm-ups it already did
+	var keep_hull_stock := stage_mode and not args.has("stage-full-warm")
+	if gfx != null:
+		gfx.stage_hull_stock = keep_hull_stock
+	board.stage_hulk_stock = keep_hull_stock
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
 	_clear_comms()
 	_threat_inputs.clear()
@@ -1015,6 +1019,18 @@ func _begin(a) -> void:
 		world_opts["sky_stage"] = args.get("sky_stage", battle_cfg.get("sector", 1))
 		if args.has("sector_setting"): world_opts["sector_setting"] = args["sector_setting"]
 		if args.get("stop") is Dictionary: world_opts["stop"] = args["stop"]   # issue 1272: the stop's sky mood
+		if stage_mode and not args.has("stage-full-warm"):
+			# Render resources only. The world, its lights, animation clocks and encounter nodes are always new.
+			world.rock_stock = _stage_rock_stock
+			var setup := world_opts.duplicate()
+			for ref in ["camera", "environment", "hex_world", "key_light", "pano"]:
+				setup.erase(ref)
+			var places: Array = []
+			for unit in vb.get("units", []):
+				places.append(Vector2i(unit["q"], unit["r"]))
+			_world_key = var_to_bytes([setup, vb.get("map"), vb.get("terrain"), places, cam.bounds])
+			world.repeat_layout = _world_key == _stage_world_key and not args.has("stage-full-warm")
+			LoadClock.note("world_layout_repeated", world.repeat_layout)
 		if sliced:
 			# issue 1434 (LOAD5: one 1.5 to 2 s frame between the cover and the ships): the world builds over a few frames
 			load_phase = "world_build"
@@ -1117,7 +1133,15 @@ func _begin(a) -> void:
 	if ResourceLoader.exists("res://portraits/portraits.gd") and adm != "":
 		var A = TBL.get("ADMIRALS", {}).get(adm, {})
 		hud.set_crest(load("res://portraits/portraits.gd").crest(adm), str(A.get("n", adm)) if A is Dictionary else adm)
-	await _warmup(gen)
+	# The opening board is already final. On a repeat, let the threat worker use the cover time instead of
+	# starting after the round banner. Fetch the other rules data first so loading does not join that worker.
+	var prefetch_threat := stage_mode and stage_battles > 1 and not bot and not showcase and not title_backdrop
+	var arrivals: Array = []
+	if DisplayServer.get_name() != "headless" and not title_backdrop and api.has_method("arrival_previews"):
+		arrivals = api.arrival_previews()
+	var story_lines: Array = api.R.storyModifierLines() if prefetch_threat else []
+	_prepare_opening_threat()
+	await _warmup(gen, arrivals, prefetch_threat)
 	if gen != _build_gen:
 		return
 	var live_us := _live_cpu_start()
@@ -1147,11 +1171,14 @@ func _begin(a) -> void:
 		showcase_ready = true
 		remove_from_group("battle_loading")
 		return
+	_clock_opening = LoadClock.active and not title_backdrop
+	if _clock_opening: LoadClock.mark("opening_setup")
 	if opening_hail != "":
 		_comms_hail(opening_hail)
 	if not bot and not args.has("shots") and not args.has("breach-shots"):
 		_start_opening()
-	var story_lines: Array = api.R.storyModifierLines()
+	if not prefetch_threat:
+		story_lines = api.R.storyModifierLines()
 	if not story_lines.is_empty(): hud.toast(" ".join(PackedStringArray(story_lines)))
 	_live_cpu_end(live_us, "battle_start")
 	if not busy:
@@ -1167,6 +1194,7 @@ const OPEN_HOLD := 1.75
 const RELAY_GLIDE := 1.2      # Council item 23: the one glide to the relay in a Hold battle's opening beat
 const RELAY_HOLD := 1.0       # then it rests on the relay this long before the hand-over glide
 var opening := false
+var _clock_opening := false
 var relay_glided := false     # the trace: this battle's opening glided to the relay
 var opening_framed := false   # every ship and objective hex fitted in the clear part of the screen (for the trace)
 
@@ -1370,6 +1398,9 @@ func _print_prep_clock() -> void:
 	print("[load] prepare_hulls steps%s: %s" % [" (title backdrop)" if title_backdrop else "", ", ".join(parts)])
 	if LoadClock.on and not title_backdrop and not showcase:
 		LoadClock.note("prep_steps_us", prep_clock.duplicate())   # issue 3038: the hull prep's own steps in the load clock log
+		LoadClock.note("stage_cut_hits", int(gfx.installs.get("stage cut reused", 0)))
+		LoadClock.note("stage_cut_changed", {"inputs": gfx.installs.get("stage cut changed inputs", 0),
+			"paint": gfx.installs.get("stage cut changed paint", 0)})
 
 
 # --sliced-load: the windowed path in a headless check (main/test/showcase_quiet_check.gd)
@@ -1378,7 +1409,7 @@ func _sliced() -> bool:
 var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process step): _begin's parts before the board's frame
 
 
-func _warmup(gen: int) -> void:
+func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	stage_warm_skipped = false
 	prep_result = []
 	pipe_base = -1
@@ -1386,6 +1417,8 @@ func _warmup(gen: int) -> void:
 	cover_drop_us = -1
 	warming = true
 	hud.loading(true)
+	if prefetch_threat:
+		_threat_request(true)
 	load_phase = "world"
 	if world != null: await world.wait_ready()
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -1420,10 +1453,10 @@ func _warmup(gen: int) -> void:
 	var prep_checked := false
 	if gfx != null and gfx.has_method("warmup") and not title_backdrop:
 		# issue 1289: the reinforcement's hull is built, cut and drawn here with the others, then hidden until it arrives
-		if render_warmup and api != null and api.has_method("arrival_previews"):
+		if render_warmup and not arrivals.is_empty():
 			load_phase = "arrival_warm"
 			arrival_warm = ArrivalWarm.new()
-			arrival_warm.prepare(self, gfx, api.arrival_previews(), Vector3.ZERO)
+			arrival_warm.prepare(self, gfx, arrivals, Vector3.ZERO)
 			for i in 2:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -1519,6 +1552,8 @@ func _warmup(gen: int) -> void:
 	pipe_base = _pipe_count()
 	pipe_base_surface_mesh = _pipe_surface_mesh_count()
 	cover_drop_us = Time.get_ticks_usec()
+	if stage_mode and not _world_key.is_empty():
+		_stage_world_key = _world_key
 	if LoadClock.on and not title_backdrop and not showcase:
 		LoadClock.mark("cover_drop")
 		LoadClock.note("ships", load_stats.duplicate())
@@ -2205,6 +2240,7 @@ func _sync(v: Dictionary) -> void:
 # ---------------------------------------------------------------- the player loop: play batches, let the enemy think
 
 func _runner() -> void:
+	if _clock_opening: LoadClock.mark("opening_runner")
 	busy = true
 	var g := _gen
 	while true:
@@ -2234,21 +2270,26 @@ func _runner() -> void:
 					batches.append(b)
 				continue
 			busy = false
+			if _clock_opening: LoadClock.mark("opening_handoff")
 			if api.phase == "over" and not ended:
 				await _end_flow()
 				if _stale(g):
 					return
 			_after_batches()
+			if _clock_opening: LoadClock.mark("opening_handoff_refresh")
 			_refresh_ui()
 			_frame_planning()
+			if _clock_opening: LoadClock.mark("opening_input_wait")
 			return
 		var bt: Dictionary = batches.pop_front()
+		if _clock_opening: LoadClock.mark("opening_batch")
 		# only a batch with events is progress: a bot looping on commands that change nothing must still trip the watchdog
 		if not (bt.get("events", []) as Array).is_empty():
 			last_progress = Time.get_ticks_msec() / 1000.0
 		await _play_batch(bt)
 		if _stale(g):
 			return
+		if _clock_opening: LoadClock.mark("opening_sync")
 		var live_us := _live_cpu_start()
 		_sync(bt["view"])
 		_live_cpu_end(live_us, "batch.sync")
@@ -2482,6 +2523,9 @@ func _worker_owns_rules() -> bool:
 func _threat_reap() -> void:
 	WorkerThreadPool.wait_for_task_completion(_threat_tid)
 	_threat_tid = -1
+	if not _threat_out.is_empty():
+		_threat_next = _threat_out[0]
+	_threat_out = []
 	if retiring or _threat_gen != _gen:
 		_threat_busy = false
 		return
@@ -2860,6 +2904,7 @@ func _play_batch(bt: Dictionary) -> void:
 						"wid": str(e2.get("weapon_id", "")), "n": maxi((e2.get("shots", []) as Array).size(), 1)}
 					break
 		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
+		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
 		else:
@@ -3117,7 +3162,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if int(e["round"]) > 1 or not bot:
 				sfx.turn("round")
 				hud.banner("Round %d" % int(e["round"]))
+				if _clock_opening: LoadClock.mark("opening_banner")
 				await wait(float(PACE["banner"]) + 140.0)
+				if _clock_opening and not _stale(gen): LoadClock.mark("opening_after_banner")
 		"regen_unlock":
 			if disp.has(e["unit"]):
 				_show_regen_lock(e["unit"], false)
@@ -6636,24 +6683,58 @@ func _threat_wanted() -> bool:
 
 
 # The damage map and reach counts share the API's versioned result, computed off the main thread.
-func _threat_request() -> void:
-	if quitting or not _threat_idle() or _threat_busy or not _threat_wanted():
+var _threat_under_cover := false
+
+
+func _threat_request(under_cover := false) -> void:
+	if quitting or retiring or _threat_busy or not _threat_wanted():
 		return
+	if not (_threat_idle() or (under_cover and warming and api != null and api.phase == "player")):
+		return
+	if under_cover and _threat_version == int(api.version):
+		return   # The exact opening board already has its map.
+	_threat_under_cover = under_cover
 	_threat_pending_version = int(api.version)
 	_threat_gen = _gen
 	_threat_busy = true
+	if _clock_opening: LoadClock.mark("opening_threat")
 	# issue 1446: the fleet map only when an overlay needs it, the one enemy's map only when one is inspected; each has
 	# its own version, so inspecting an enemy with both fleet overlays off never pays for every enemy's reach
 	var all := (threat_on or _danger_shown()) and not _threat_current()
 	var one := _one_want() if not _one_current() else ""
 	_threat_one_pending = one
+	var rules = api
+	var out := [{}]
 	var tid := WorkerThreadPool.add_task(func() -> void:
-		var r: Dictionary = api.threat_both() if all else {}
+		var r: Dictionary = rules.threat_both() if all else {}
 		if one != "":
-			r["one"] = api.threat_map(one)
-		_threat_next = r)
+			r["one"] = rules.threat_map(one)
+		out[0] = r)
+	_threat_out = out
 	_threat_tid = tid
 	_threat_wait(tid)
+
+
+# A repeat on the same rules position can take its already computed overlay. Compare the full inputs,
+# not a seed or view alone: movement and line of sight also use run modifiers, terrain and board cuts.
+var _opening_threat_key := PackedByteArray()
+var _opening_threat_ver := -1
+
+
+func _prepare_opening_threat() -> void:
+	if not stage_mode or bot or showcase or title_backdrop or not _threat_wanted() or api.phase != "player":
+		return
+	var rules = api.R
+	_opening_threat_ver = int(api.version)
+	_opening_threat_key = var_to_bytes([rules.B, rules.RUN, rules.META, rules.ARENA, rules.CUT, rules.SOLID, rules.TERRAIN_META,
+		rules.BW, rules.BH, rules.CX, rules.WELL_RIM, rules.WELL_ASSIST])
+	if _opening_threat_key == _stage_opening_threat.get("key", PackedByteArray()):
+		var result: Dictionary = _stage_opening_threat["result"]
+		_threat_version = _opening_threat_ver
+		_threat_cache = result["dmg"]
+		_danger = result["n"]
+		_danger_attackers = result["attackers"]
+		LoadClock.note("opening_threat_reused", true)
 
 
 # #271: how many enemies can bring guns on each hex next turn, as hatching bands on the board (1, 2, 3 or more), in your
@@ -6715,6 +6796,7 @@ func _foot_danger(foot: Array) -> int:
 
 var _threat_busy := false
 var _threat_next := {}
+var _threat_out: Array = []
 var _threat_inputs: Array[Callable] = []
 
 
@@ -6766,10 +6848,15 @@ func _threat_wait(tid: int) -> void:
 
 
 func _threat_done() -> void:
+	if _clock_opening: LoadClock.mark("opening_threat_publish")
+	var under_cover := _threat_under_cover
+	_threat_under_cover = false
+	if under_cover: LoadClock.note("opening_threat_prefetched", true)
 	_threat_busy = false
 	if not _threat_inputs.is_empty():
 		_replay_threat_inputs.call_deferred(_gen)
-	if not _threat_idle() or _threat_pending_version != int(api.version):
+	var idle := _threat_idle()
+	if api == null or (not idle and not under_cover) or _threat_pending_version != int(api.version):
 		_threat_request.call_deferred()
 		return
 	if _threat_next.has("dmg"):
@@ -6777,10 +6864,15 @@ func _threat_done() -> void:
 		_threat_cache = _threat_next["dmg"]
 		_danger = _threat_next["n"]
 		_danger_attackers = _threat_next["attackers"]
+		if not _opening_threat_key.is_empty() and _threat_version == _opening_threat_ver:
+			_stage_opening_threat = {"key": _opening_threat_key,
+				"result": {"dmg": _threat_cache, "n": _danger, "attackers": _danger_attackers}}
 	if _threat_next.has("one"):
 		_threat_one = _threat_next["one"]
 		_threat_one_for = _threat_one_pending
 		_threat_one_ver = _threat_pending_version
+	if not idle:
+		return   # The opening runner draws the first playable HUD after the banner.
 	# the danger badges on the fleet list and the shell, and any UI pass that waited for this publish
 	_refresh_ui.call_deferred()
 	_overlay.call_deferred()
@@ -9655,6 +9747,7 @@ func _process(dt: float) -> void:
 		return
 	if LoadClock.active and not title_backdrop and not showcase and not warming and _ready_for_input():
 		LoadClock.note("opening_beat_running", opening)
+		_clock_opening = false
 		LoadClock.first_order()   # issue 3010: the first frame this battle takes an order
 	if _rules_halt_shown and not bot:
 		return
@@ -10782,10 +10875,15 @@ var _stage_kids := {}          # instance id -> true: the children _ready made, 
 # never go back: a stale await from the last battle must stay stale.
 const STAGE_KEEP := ["_build_gen", "_gen", "_stage_snap", "_stage_kids", "_stage_parts", "stage_mode", "stage_parked", "stage_battles",
 	"made_us", "music", "softlock_s", "live_cpu_trace", "_vp_saved", "stage", "hud", "quitting", "warmed_hulls",
-	"_threat_tid", "_think_tid", "_kill_hold_n", "_stage_models"]
+	"_threat_tid", "_think_tid", "_kill_hold_n", "_stage_models", "_stage_rock_stock", "_stage_opening_threat",
+	"_stage_world_key"]
 const STAGE_MODEL_LIMIT := 12   # one recent fleet pair, without retaining the whole campaign's 4K hulls
 const STAGE_PAINT_LIMIT := 256  # per model and paint pass, including different fitted scales
 var _stage_models := {}        # import path -> source PackedScene and stage-local paint; no live ship nodes
+var _stage_rock_stock := {}
+var _stage_world_key := PackedByteArray()
+var _world_key := PackedByteArray()
+var _stage_opening_threat := {}   # One exact initial rules state and its derived overlay, never the rules object.
 var warmed_hulls := {}         # hull key -> true: hulls this stage's effects have drawn (warm-up skip test)
 var stage_warm_skipped := false   # this battle skipped the effect warm-up (the load clock and the bench read it)
 
@@ -10867,8 +10965,11 @@ func park_stage() -> void:
 	_retire()
 	_drop_preload()
 	if _threat_tid >= 0:
-		WorkerThreadPool.wait_for_task_completion(_threat_tid)   # as _exit_tree: a leave drains the threat task
+		# Its result slot and API belong to the old encounter. Reap off the leave path, as for an enemy step.
+		_handed_off.append(_threat_tid)
+		_detach_think(_threat_tid)
 		_threat_tid = -1
+		_threat_out = []
 	_threat_busy = false
 	_join_think()
 	if gfx != null and gfx.has_method("park_encounter"):

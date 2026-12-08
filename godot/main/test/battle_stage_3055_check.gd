@@ -15,6 +15,9 @@ const MAP3D := preload("res://ui/campaign/map3d.gd")
 const StageIn := preload("res://render/stage_in.gd")
 const ClockDrive := preload("res://main/load_clock_drive.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const Rocks := preload("res://world/world_rocks.gd")
+const Death := preload("res://fx/fx_death.gd")
+const FxShip := preload("res://fx/fx_ship.gd")
 
 var failures := 0
 
@@ -46,7 +49,8 @@ func _load_to_cover(b: Node, k: int) -> bool:
 
 
 func _args_for(k: int) -> Dictionary:
-	return {"seed": "1001", "no-tips": true, "sliced-load": true, "quality": "high", "nebula_wake": "true", "taa": false}
+	return {"seed": "1001", "fac": "corsair", "map": "storm", "no-tips": true, "sliced-load": true,
+		"quality": "high", "nebula_wake": "true", "taa": false}
 
 
 func _run() -> void:
@@ -69,6 +73,7 @@ func _run() -> void:
 	var old_root = b.hud.root
 	var old_ledger = b.hud.ledger
 	for k in range(1, 5):
+		b.ai_level = "standard"   # The same rules setup as the Load Clock's Quick battle.
 		b.start_default()
 		if not await _load_to_cover(b, k):
 			break
@@ -164,6 +169,8 @@ func _run() -> void:
 	_check(nodes_after_reset.size() == 4, "all four battles loaded and reset")
 	await _model_reuse(b)
 	_model_cache_limit(b)
+	_rock_buffers()
+	_clean_cut_stock(b.gfx)
 	if seen_after_reset.size() >= 3:
 		_check(int(seen_after_reset[-1]) <= int(seen_after_reset[1]), "the first-draw stager's keys do not grow battle over battle (%s)" % str(seen_after_reset))
 	if nodes_after_reset.size() >= 3:
@@ -262,6 +269,40 @@ func _model_cache_limit(b: Node) -> void:
 	_check(b.stage_model_count() == b.STAGE_MODEL_LIMIT and not b._stage_models.has("test_model_0"),
 		"the stage keeps at most its model limit and drops the oldest model")
 	b._drop_preload()
+
+
+func _rock_buffers() -> void:
+	var stock := {}
+	var mesh := BoxMesh.new()
+	var group := {"xf": [Transform3D.IDENTITY], "cd": [Color.WHITE], "scorch": false}
+	var before := Rocks.Batch._instances(group, mesh, stock)
+	_check(Rocks.Batch._instances(group, mesh, stock) == before, "an exact layout reuses the immutable rock buffer")
+	group["xf"] = [Transform3D(Basis.IDENTITY, Vector3.ONE)]
+	_check(Rocks.Batch._instances(group, mesh, stock) != before, "a different layout gets a different rock buffer")
+	group["xf"] = [Transform3D.IDENTITY]
+	group["scorch"] = true
+	var scorched := Rocks.Batch._instances(group, mesh, stock)
+	_check(scorched != before and Rocks.Batch._instances(group, mesh, stock) != scorched,
+		"the animated, scorched rock buffers stay private")
+
+
+func _clean_cut_stock(fx) -> void:
+	var ship := FxShip.new()
+	var key := ["asset", "ship", "voidsworn"]
+	var job := {"built": true, "stage_stock_key": key, "meshes": [ArrayMesh.new()]}
+	ship.set_meta("cut_job", job)
+	ship.damage_revision = 1
+	Death.park_clean_cut(fx, ship)
+	_check(not fx.stage_cut_stock.has(key), "damage invalidates an otherwise reusable finished cut")
+	ship.damage_revision = 0
+	ship.dead = true
+	Death.park_clean_cut(fx, ship)
+	_check(not fx.stage_cut_stock.has(key), "a death never returns a cut to stock")
+	ship.dead = false
+	Death.park_clean_cut(fx, ship)
+	_check(fx.stage_cut_stock.has(key) and not ship.has_meta("cut_job"),
+		"only clean cuts park, and the old ship no longer holds the cut")
+	fx.stage_cut_stock.erase(key)
 
 
 func _map3d_release() -> void:

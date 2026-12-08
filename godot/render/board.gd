@@ -62,6 +62,9 @@ var rock_meshes: Array = []
 var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the rules laid down during this battle
 var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
 var _warm_hulks: Dictionary[String, Node3D] = {}  # one drawn, unplaced fallback per eligible hull code
+var stage_hulk_stock := false
+const STAGE_HULK_LIMIT := 12
+var _hulk_stock := {}   # Asset fingerprint -> imported scene, immutable burnt materials and first-draw status.
 var built := 0               # how many times build() ran (a late wreck check knows its battle is gone)
 var props_world := false     # G4 world draws the rocks, debris and nebula; the board keeps hulks, stations and the planet
 var title_backdrop := false   # issue 1434: set by the battle for the title menu's backdrop (see _planet)
@@ -1293,12 +1296,28 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 	for code: String in _wreck_hulk_codes():
 		if _warm_hulks.has(code):
 			continue
-		var node := _make_hulk(code)
+		var stock: Dictionary = {}
+		var key := SV.hull_asset_key(code) if stage_hulk_stock and not headless else ""
+		if not key.is_empty():
+			if _hulk_stock.has(key):
+				stock = _hulk_stock[key]
+				_hulk_stock.erase(key)
+			else:
+				stock = A4P.hulk_stock(code)
+			if not stock.is_empty():
+				if _hulk_stock.size() >= STAGE_HULK_LIMIT:
+					_hulk_stock.erase(_hulk_stock.keys()[0])
+				_hulk_stock[key] = stock
+		var node := _make_hulk(code) if stock.is_empty() else A4P.hulk(code, stock)
 		if node == null:
+			continue
+		_warm_hulks[code] = node
+		if stock.get("drawn", false):
+			node.hide()
+			props.add_child(node)
 			continue
 		var at := cam.global_transform * Vector3(0, 0, -30)
 		node.transform = Transform3D(Basis.from_scale(_hulk_scale(node)), props.to_local(at))
-		_warm_hulks[code] = node
 		props.add_child(node)
 		BV.fit_hulk(node, at - Vector3.UP * 2.0)
 		for i in 2:
@@ -1311,6 +1330,8 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 					node.hide()
 				return
 		node.hide()
+		if not stock.is_empty():
+			stock["drawn"] = true
 
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk

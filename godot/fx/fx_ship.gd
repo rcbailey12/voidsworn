@@ -110,6 +110,8 @@ var _shield_mi: MeshInstance3D = null
 var _shield_mat: ShaderMaterial = null
 var _shield_tm: TriangleMesh = null
 var _shield_contacts: Array = []
+var _shield_contact_offset := Vector3.ZERO
+var stage_asset_key := ""
 var _shield_pose := Transform3D.IDENTITY
 # Keep enough recent hulls for a fleet without retaining every asset or pose used in a run.
 const SHIELD_SKIN_CACHE_LIMIT := 48
@@ -266,6 +268,9 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	if "fx_clock" in root:
 		root.set("fx_clock", fx)
 	_arr_cache = fx.hull_arrays
+	if fx.stage_hull_stock and r is SHIP_VIEW and not r.hull_res.is_empty():
+		stage_asset_key = SHIP_VIEW.hull_asset_key(r.code, r.hull_res)
+		_surface_stock = fx.stage_surface_stock
 	faction = String(info.get("faction", "voidsworn")).to_lower()
 	fac = fx.faction_info(faction)
 	var cls := String(info.get("cls", ""))
@@ -1098,27 +1103,50 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	return _posed_skin(fx, key, arrays, bob)
 
 
-# Issue 1289: posing a fitted skin (copy, offset, upload, hit collider) cost every arriving ship 100 ms or more in its
-# arrival frame, cache hit or not. A pose depends only on the cached skin and its offset from the core, so the battle's
-# effects keep a bounded set of poses (fx.shield_poses, freed with the stage) and a second ship of the same hull shares it.
-# Both are read only after this: the shield draws the mesh with its own material and hit tests read the collider.
+# Issue 1289: the per-encounter pose cache avoids rebuilding the collider on arrival.
+# Issue 3055: the stage instead keeps the collider in hull space so a different idle pose is still a hit.
 func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
-	var off := bob - hull.shield_centre()
-	var pk := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, off.x, off.y, off.z]
 	var poses = fx.get("shield_poses") if fx != null else null
-	if poses is Dictionary and (poses as Dictionary).has(pk):
-		var e: Array = poses[pk]
-		_shield_tm = e[1]
-		_shield_contacts = e[2]
-		return e[0]
-	var t0 := Time.get_ticks_usec()
-	var skin := _pose_shield_skin(arrays, bob)
-	if poses is Dictionary:
-		# Rotating fleets and offsets must not leave every posed mesh and collider in the kept stage.
+	if not poses is Dictionary:
+		return _pose_shield_skin(arrays, bob)
+	var offset := bob - hull.shield_centre()
+	if not fx.stage_hull_stock:
+		var pose_key := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, offset.x, offset.y, offset.z]
+		if poses.has(pose_key):
+			var pose: Array = poses[pose_key]
+			_shield_tm = pose[1]
+			_shield_contacts = pose[2]
+			_shield_contact_offset = Vector3.ZERO
+			return pose[0]
+		var pose_start := Time.get_ticks_usec()
+		var posed := _pose_shield_skin(arrays, bob)
 		if poses.size() >= 32:
 			poses.erase(poses.keys()[0])
-		poses[pk] = [skin, _shield_tm, _shield_contacts]
-		fx.pend("shield_pose", t0)
+		poses[pose_key] = [posed, _shield_tm, _shield_contacts]
+		fx.pend("shield_pose", pose_start)
+		return posed
+	var pk := [hull.code, key]
+	var t0 := Time.get_ticks_usec()
+	# Keep exactly the old render vertices, including their offset from the core for the shield shader.
+	var skin := _translated_shield_skin(arrays, offset)
+	if poses.has(pk):
+		var e: Array = poses[pk]
+		poses.erase(pk)
+		poses[pk] = e
+		_shield_tm = e[0]
+		_shield_contacts = e[1]
+	else:
+		# The triangle collider and its ray samples only translate with bob. Cache them in hull space.
+		_shield_tm = TriangleMesh.new()
+		_shield_tm.create_from_faces(Transform3D(Basis.IDENTITY, -offset) * skin.get_faces())
+		var bounds := skin.get_aabb()
+		bounds.position -= offset
+		_cache_shield_contacts(bounds, arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_NORMAL])
+		if poses.size() >= 32:
+			poses.erase(poses.keys()[0])
+		poses[pk] = [_shield_tm, _shield_contacts]
+	_shield_contact_offset = offset
+	fx.pend("shield_pose", t0)
 	return skin
 
 
@@ -1146,13 +1174,20 @@ func install_shield_skin(arrays: Array, bob: Vector3, fx = null, key := "") -> v
 func _pose_shield_skin(arrays: Array, bob: Vector3) -> ArrayMesh:
 	# The cache is in the unbobbed frame. Hits and the shader use coordinates
 	# relative to the active core, just as they do for the egg.
-	var posed := arrays.duplicate()
-	posed[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, bob - hull.shield_centre()) * (posed[Mesh.ARRAY_VERTEX] as PackedVector3Array)
-	var skin := ArrayMesh.new()
-	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
+	var skin := _translated_shield_skin(arrays, bob - hull.shield_centre())
+	_shield_contact_offset = Vector3.ZERO
 	_shield_tm = TriangleMesh.new()
 	_shield_tm.create_from_faces(skin.get_faces())
-	_cache_shield_contacts(skin.get_aabb(), posed[Mesh.ARRAY_VERTEX], posed[Mesh.ARRAY_NORMAL])
+	var offset := Transform3D(Basis.IDENTITY, bob - hull.shield_centre())
+	_cache_shield_contacts(skin.get_aabb(), offset * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array), arrays[Mesh.ARRAY_NORMAL])
+	return skin
+
+
+static func _translated_shield_skin(arrays: Array, offset: Vector3) -> ArrayMesh:
+	var posed := arrays.duplicate()
+	posed[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, offset) * (posed[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	var skin := ArrayMesh.new()
+	skin.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, posed)
 	return skin
 
 
@@ -1454,7 +1489,7 @@ func sampled_shield_point(from_world: Vector3, hp: Dictionary) -> Dictionary:
 		var points: PackedVector3Array = entry[0]
 		var normals: PackedVector3Array = entry[1]
 		for i in points.size():
-			var p := points[i]
+			var p := points[i] + _shield_contact_offset
 			var pn := normals[i]
 			var delta := p - aim
 			var depth := delta.dot(toward)
@@ -1494,7 +1529,8 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 	var tgt = (aim_local - hull.shield_centre()) if aim_local != Vector3.INF else Vector3.ZERO
 	var d = (tgt - o).normalized()
 	if exact and _shield_tm != null:
-		var hit := _shield_tm.intersect_ray(o, d)
+		var local_o: Vector3 = o - _shield_contact_offset
+		var hit := _shield_tm.intersect_ray(local_o, d)
 		if hit.is_empty():
 			# A ray at the centre can pass through a ring hole. Aim at real hull
 			# instead; never return an invisible egg contact for a fitted skin.
@@ -1506,7 +1542,7 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 					best = q.distance_squared_to(o)
 					nearest = q
 			d = (nearest - o).normalized()
-			hit = _shield_tm.intersect_ray(o, d)
+			hit = _shield_tm.intersect_ray(local_o, d)
 		if hit.is_empty():
 			# Degenerate aim or an origin inside the skin: a mesh corner is still
 			# on the visible surface. Keep its actual face normal.
@@ -1515,11 +1551,11 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 			for i in range(0, faces.size(), 3):
 				for corner in 3:
 					var p := faces[i + corner]
-					if p.distance_squared_to(o) < best:
-						best = p.distance_squared_to(o)
+					if p.distance_squared_to(local_o) < best:
+						best = p.distance_squared_to(local_o)
 						hit = {"position": p, "normal": (faces[i+2] - faces[i]).cross(faces[i+1] - faces[i]).normalized()}
 		if not hit.is_empty():
-			var hp: Vector3 = hit["position"]
+			var hp: Vector3 = hit["position"] + _shield_contact_offset
 			var hn: Vector3 = hit["normal"]
 			if hn.dot(d) > 0.0: hn = -hn
 			return _book_shield_contact(hp, hn)
@@ -3080,12 +3116,26 @@ func _repair_marks(fx, i: int) -> void:
 # Read a hull surface once per battle. Fragments keep sampling these original
 # UVs even when the damage rebuild and death cut need the changed surface.
 var _arr_cache := {}
+const STAGE_SURFACE_LIMIT := 128
+var _surface_stock := {}
 
 
-func arrays_of(am: ArrayMesh, si: int) -> Array:
+func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
 	var key := [am.get_instance_id(), si]
 	if not _arr_cache.has(key):
-		_arr_cache[key] = am.surface_get_arrays(si)
+		var stock_key := [stage_asset_key, am, si] if not stage_asset_key.is_empty() else []
+		if not stock_key.is_empty() and _surface_stock.has(stock_key):
+			var arrays: Array = _surface_stock[stock_key]
+			_surface_stock.erase(stock_key)
+			_surface_stock[stock_key] = arrays
+			_arr_cache[key] = arrays
+		else:
+			var arrays := am.surface_get_arrays(si)
+			_arr_cache[key] = arrays
+			if warm and not stock_key.is_empty():
+				if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
+					_surface_stock.erase(_surface_stock.keys()[0])
+				_surface_stock[stock_key] = arrays
 	return _arr_cache[key]
 
 

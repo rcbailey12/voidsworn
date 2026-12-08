@@ -97,6 +97,18 @@ static func manifest() -> Dictionary:
 	return _manifest
 
 
+# The export manifest already fingerprints the authored scene and its maps. Do not reread a GLB on the load path.
+static func hull_asset_key(code: String, drawn_path := "") -> String:
+	for group in ["ships", "hi", "hulls"]:
+		var entry: Dictionary = manifest().get(group, {}).get(code, {})
+		var path := str(entry.get("res", ""))
+		if path.is_empty() or (not drawn_path.is_empty() and path != drawn_path):
+			continue
+		var source := str(entry.get("src", ""))
+		return "" if source.is_empty() else "%s|%s|%s" % [code, path, source.sha256_text()]
+	return ""
+
+
 # drop the static caches before the engine shuts down (resources held in statics outlive the RenderingServer and crash
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:

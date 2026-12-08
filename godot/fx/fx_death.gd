@@ -2038,6 +2038,30 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 	return null
 
 
+# Issue 3055: an untouched cover cut can go back to the stage. A ship must own its piece materials
+# exclusively once it takes the cut. Nothing from a damaged, removed, or dead ship goes back.
+static func park_clean_cut(fx, s) -> void:
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if s.dead or s.gone or s.has_meta("death_start") or s.damage_revision != 0 or s.damage_pending() or not job.get("built", false) \
+			or not job.has("stage_stock_key") or (job.get("meshes", []) as Array).is_empty():
+		return
+	var key: Array = job["stage_stock_key"]
+	var stock: Dictionary = fx.stage_cut_stock
+	stock.erase(key)
+	if stock.size() >= fx.STAGE_CUT_STOCK_LIMIT:
+		stock.erase(stock.keys()[0])
+	stock[key] = job
+	s.remove_meta("cut_job")
+
+
+static func _stage_cut_key(s, under_cover: bool) -> Array:
+	if not under_cover or s.dead or s.damage_revision != 0:
+		return []
+	var code: String = s.hull.code
+	var asset: String = s.stage_asset_key
+	return [asset, s.id, s.faction] if not asset.is_empty() else []
+
+
 # Gather the hull's settled surfaces on the main thread, then give the worker a read-only snapshot.
 static func precompute(fx, s, cause := "blast", under_cover := false, shared_cuts: Variant = null, refresh := false) -> void:
 	if fx.get("closed") == true:   # issue 1435: a released fx takes no new cuts
@@ -2132,6 +2156,19 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if label_layout["faces"] is Array:
 			inputs["labels"] = label_layout
 	# sp/sn are the registered ship's finished sample arrays. The cut never joins hull analysis.
+	var stock_key := _stage_cut_key(s, under_cover) if fx.stage_hull_stock else []
+	if not stock_key.is_empty() and fx.stage_cut_stock.has(stock_key):
+		var old: Dictionary = fx.stage_cut_stock[stock_key]
+		# Same asset alone is not enough: keep the cut's pose, seeds, room layout and exact paint bindings.
+		var input_key := _cut_key(inputs)
+		if old["stage_stock_input"] == input_key and old["stage_stock_mats"] == _cut_mats(inputs):
+			fx.stage_cut_stock.erase(stock_key)
+			old["stage_stock_hit"] = true
+			old["cut_ready_at"] = fx.now
+			s.set_meta("cut_job", old)
+			fx.count_install("stage cut reused")
+			return
+		fx.count_install("stage cut changed inputs" if old["stage_stock_input"] != input_key else "stage cut changed paint")
 	var cut: CutWork
 	var matches: Array = []
 	if shared_cuts != null:
@@ -2163,6 +2200,10 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if shared_cuts != null:
 			matches.append(cut)
 	var job := inputs.duplicate()
+	if not stock_key.is_empty():
+		job["stage_stock_key"] = stock_key
+		job["stage_stock_input"] = _cut_key(inputs)
+		job["stage_stock_mats"] = _cut_mats(inputs)
 	if inputs.has("labels"):
 		job["plan"] = label_layout["plan"]
 		job["seeds"] = label_layout["seeds"]

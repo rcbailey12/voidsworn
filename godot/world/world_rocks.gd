@@ -530,21 +530,16 @@ class Batch:
 		var a := spin_axis.normalized() * rate
 		groups[key]["cd"].append(Color(a.x, a.y, a.z, seed_v))
 
-	func build(parent: Node3D, mesh_of: Callable) -> int:
+	const STAGE_GROUP_LIMIT := 96
+
+	func build(parent: Node3D, mesh_of: Callable, stock: Variant = null) -> int:
 		var n := 0
 		for key in groups:
 			var g: Dictionary = groups[key]
 			var m: Mesh = mesh_of.call(g["mesh"])
 			if m == null:
 				continue
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.use_custom_data = true
-			mm.mesh = m
-			mm.instance_count = (g["xf"] as Array).size()
-			for i in mm.instance_count:
-				mm.set_instance_transform(i, g["xf"][i])
-				mm.set_instance_custom_data(i, g["cd"][i])
+			var mm := _instances(g, m, stock)
 			var mmi := MultiMeshInstance3D.new()
 			mmi.multimesh = mm
 			mmi.material_override = g["mat"]
@@ -562,6 +557,31 @@ class Batch:
 				_mark_blockers(mmi, g)
 			n += mm.instance_count
 		return n
+
+	# Match the exact generated layout, including the seed-derived spin and paint variant custom data.
+	# Scorched batches step their transforms to move the decals, so those must never be shared.
+	static func _instances(group: Dictionary, m: Mesh, stock: Variant) -> MultiMesh:
+		var reuse: bool = stock is Dictionary and not group["scorch"]
+		var key := [m, hash(group["xf"]), hash(group["cd"])] if reuse else []
+		if reuse and stock.has(key):
+			var entry: Array = stock[key]
+			stock.erase(key)
+			if entry[0] == group["xf"] and entry[1] == group["cd"]:
+				stock[key] = entry
+				return entry[2]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = m
+		mm.instance_count = (group["xf"] as Array).size()
+		for i in mm.instance_count:
+			mm.set_instance_transform(i, group["xf"][i])
+			mm.set_instance_custom_data(i, group["cd"][i])
+		if reuse:
+			if stock.size() >= STAGE_GROUP_LIMIT:
+				stock.erase(stock.keys()[0])
+			stock[key] = [group["xf"].duplicate(), group["cd"].duplicate(), mm]
+		return mm
 
 	func _mark_blockers(receiver: MultiMeshInstance3D, group: Dictionary) -> void:
 		var mm := receiver.multimesh

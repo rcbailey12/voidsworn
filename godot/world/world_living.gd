@@ -728,26 +728,30 @@ func build(world) -> void:
 			_gas(patches[j], kind == "storm", maxi(1, broad))
 			# issue 1434 (LOAD25 warm title: every gas patch in one 650 ms frame, 463 ms of it before the draw): a sliced
 			# load builds one patch a frame
-			if bool(W.get("slice_yield")):
+			if W.world_slice_due():
 				await get_tree().process_frame
 				if not is_inside_tree():
 					return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
-	if bool(W.get("slice_yield")):
+				W.begin_world_slice()
+	if W.world_slice_due():
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		W.begin_world_slice()
 	if not (pts["storm"] as Array).is_empty():
 		_bolts(pts["storm"])
-	if bool(W.get("slice_yield")):
+	if W.world_slice_due():
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		W.begin_world_slice()
 	if not (pts["debris"] as Array).is_empty():
 		_debris(pts["debris"])
-	if bool(W.get("slice_yield")):
+	if W.world_slice_due():
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		W.begin_world_slice()
 	if W._well != Vector3.INF:
 		_well(W._well)
 

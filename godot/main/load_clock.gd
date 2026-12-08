@@ -30,7 +30,7 @@ const GROUPS := {
 	"ships": "ship import", "ship_warm": "ship import", "after_ships": "ship import",
 	"world": "world finish", "planet": "world finish", "pull_back": "world finish", "hull_debris": "world finish",
 	"stage_in": "effects", "arrival_warm": "effects", "prepare_hulls": "effects", "fx_warmup": "effects", "wreck_hulk_warm": "effects",
-	"camera_back": "UI", "settle": "UI", "cover_drop": "UI",
+	"camera_back": "UI", "settle": "UI", "cover_drop": "opening",
 	"picker_shown": "player choosing (not load)",
 }
 
@@ -81,7 +81,7 @@ static func first_order() -> void:
 			cover = int(m[1])
 	var groups := {}
 	for s in order:
-		var g: String = GROUPS.get(s, "other")
+		var g: String = "opening" if s.begins_with("opening_") else GROUPS.get(s, "other")
 		groups[g] = int(groups.get(g, 0)) + int(stages[s])
 	var top: Array = order.filter(func(s): return s != "picker_shown")
 	top.sort_custom(func(a, b): return int(stages[a]) > int(stages[b]))
