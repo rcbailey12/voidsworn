@@ -65,6 +65,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
   unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
   check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
+  If no mirror ref still holds a slot tip (such as a squash-merged PR head after its branch is deleted), the check asks origin once per pass for `refs/pull/*/head` and fetches an exact PR-head match into `refs/slot-published/<sha>` under the mirror lock; ancestors, local-only receipts, and `ls-remote` errors or timeouts keep the slot.
   On the next reset, an output can be reset at any size only if its bytes still match the ledger and an intact copy
   at the recorded location. The three generated scenes for the installed hull and declared hook inputs can reset
   on a ledger hash match alone. A stage 7 rollback file also has to match the Git blob at its original path in the
