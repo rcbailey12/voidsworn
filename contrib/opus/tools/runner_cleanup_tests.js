@@ -193,7 +193,7 @@ function scanJanitor(trigger = '', heldPath = lockPath, extra = {}) {
   const label = `janitor ${trigger || '(default)'}${cap === undefined ? '' : ` cap=${cap}`}`;
   const output = timed(label, () =>
     execute(shellName(), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], undefined,
-      { JANITOR_PROOF_SCRIPT: janitor, JANITOR_PROOF_LOCK: heldPath, PC_RUN_SCRATCH: '', PC_TEST_GH_DB: '',
+      { JANITOR_PROOF_SCRIPT: janitor, JANITOR_PROOF_LOCK: heldPath, PC_TEST_JANITOR_TEMP_BASE: root, PC_RUN_SCRATCH: '', PC_TEST_GH_DB: '',
         JANITOR_PROOF_ACTIVE: '', JANITOR_PROOF_HELPER: '', PC_TEST_COMMAND_LINES: 'fixture.exe',
         PC_TEST_JANITOR_NOW: fixtureNow.toISOString(), ...extra }, janitorTimeout));
   if (showTimings) {
@@ -693,7 +693,7 @@ function checkJanitorCleanup() {
   relay(path.join(helperSibling, 'out', 'result.txt'));
   dateTree(helperSibling, 30);
   const helperNoOut = scratch(pc, 'opus904', 30);
-  // A relayed helper whose lease a helper_clone run holds: the janitor cannot take it, so the folder stays (Artoo, PR 1275).
+  // A helper with a relayed result and a stamped attempt below. Its held lease guards both checkout cleanup paths.
   const helperLeased = helperFolder('opus910', { 'out/result.txt': 'opus910 result relayed', '.voidsworn-run-active': '' });
   relay(path.join(helperLeased, 'out', 'result.txt'));
   makeCopy('repo', 2, helperLeased);
@@ -880,7 +880,8 @@ function checkJanitorCleanup() {
     assert(fs.existsSync(dir), `dry-run preview removed ${dir}`);
   }
   for (const dir of newLaneKeeps) assert(dry.includes(`kept checkout retained (newest): ${dir} (`), `janitor skipped ${dir}`);
-  for (const dir of preserve) decision(dry, dir, dir.startsWith(temp + path.sep) || /[\\/](?:opus\d+|pt\d{4})[^\\/]*$/.test(dir) ? 'would keep' : (jobCheckoutsKept.includes(dir) ? 'retained' : 'kept'));
+  // Stamped attempts are decided independently, with no size decision for the parent job folder.
+  for (const dir of preserve.filter(dir => dir !== helperLeased)) decision(dry, dir, dir.startsWith(temp + path.sep) || /[\\/](?:opus\d+|pt\d{4})[^\\/]*$/.test(dir) ? 'would keep' : (jobCheckoutsKept.includes(dir) ? 'retained' : 'kept'));
   for (const dir of lookalikes) {
     assert.match(decision(dry, dir, 'would keep'), /name match without owner record/);
   }
@@ -916,7 +917,12 @@ function checkJanitorCleanup() {
   assert.match(decision(dry, helperSibling, 'would keep'), /1 files outside out are not in a rebuildable checkout/);
   assert(dry.includes(`helper file outside out and outside a checkout: ${path.join(helperSibling, 'work.blend')} (`), 'working file is listed');
   assert.match(decision(dry, helperNoOut, 'would keep'), /no out folder to prove the results were relayed/);
-  assert.match(decision(dry, helperLeased, 'would keep'), /a helper run holds this folder's lease/);
+  const guardedAttempt = dir => path.join(dir, 'out_20261122_020202_2');
+  const assertAttemptGuards = report => {
+    assert(report.includes(`relayed results kept: ${guardedAttempt(relayGuarded[0])} (on the Board keep list)`));
+    assert(report.includes(`relayed results kept: ${guardedAttempt(helperLeased)} (a helper run holds this folder's lease)`));
+  };
+  assertAttemptGuards(dry);
   // Issue 1396: the checkout-only path, its record lines and its refusals.
   assert(dry.includes(`job relay: checkouts kept: ${relayAttempt} (results not relayed yet: board/pc-out-opus1396relay:out_20261122_010101_1: branch board/pc-out-opus1396relay (from the job name) is not on origin`), 'the dry run lists the relay proof refusal: ' + dry);
   assert(dry.includes(`job relay check exit 0 in ${path.join(pc, 'opus1396relay')}`), 'the head ran for the unguarded job');
@@ -1013,7 +1019,8 @@ function checkJanitorCleanup() {
   }
   assert(live.includes(`job relay: checkouts kept: ${relayAttempt} (`) && live.includes(`job relay check exit 0 in ${path.join(pc, 'opus1396relay')}`), 'the live run runs the relay proof and keeps an unrelayed checkout: ' + live);
   assert(live.includes(`job relay checkouts kept in ${relayGuarded[0]} (kept: on the Board keep list)`) && live.includes(`job relay checkouts kept in ${relayGuarded[1]} (a helper run holds this folder's lease)`), 'guards hold in the live run too');
-  for (const dir of relayGuarded) assert(fs.existsSync(path.join(dir, 'out_20261122_020202_2', 'new', 'godot', 'project.godot')), `guarded checkout stays in ${dir}`);
+  assertAttemptGuards(live);
+  for (const dir of relayGuarded) assert(fs.existsSync(path.join(guardedAttempt(dir), 'new', 'godot', 'project.godot')), `guarded checkout stays in ${dir}`);
   // The missing-lease case (Artoo on PR 1592): the live run created and held a lease in each folder that had none, so a
   // helper_clone start (OpenOrCreate, no sharing) during the removal would have stopped instead of overlapping.
   for (const dir of [jobKeptOut, playtest]) assert(fs.existsSync(path.join(dir, '.voidsworn-run-active')), `live run took no lease in ${dir}`);
