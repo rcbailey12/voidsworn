@@ -7,6 +7,7 @@
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
 . (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
+. (Join-Path $PSScriptRoot 'janitor_ephemeral.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -1234,7 +1235,7 @@ function Write-FolderTime($dir, $since) {
 }
 function Write-CleanupKinds($mode) {
   $rows = @(foreach ($kind in (@('relayed jobs and pictures','Neon T3','Codex sandbox','other existing cleanup') +
-      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' } | Sort-Object))) {
+      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' -or $_ -eq 'ephemeral' } | Sort-Object))) {
     "cleanup $mode - $kind - {0:N3} GB ($([long]$script:freedByKind[$kind]) bytes)" -f ([long]$script:freedByKind[$kind] / 1GB)
   })
   foreach ($row in $rows) { Log $row }
@@ -2575,6 +2576,7 @@ try {
   if (-not (Test-DeepTarget)) {
     Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
+    Invoke-EphemeralCleanup $dryRun $mirror $capSeconds
   }
   # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
   $script:cleanupKind = 'Neon T3'

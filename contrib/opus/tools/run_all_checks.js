@@ -170,6 +170,7 @@ function buildChecks() {
   // needs about 307 s for setup under load plus up to six 240 s scans. The job fixture allows 750 s for its probes
   // plus a separate claim race.
   const windowsRunnerTimeouts = {
+    'janitor_ephemeral_tests.js': 600,
     'pc_jobs_1194_tests.js': 600,
     'relay_push_tests.js': 600,
     'run_all_checks_live_tests.js': 600,
@@ -218,6 +219,7 @@ function buildChecks() {
   add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
   add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
+  add(OPUS + 'pc_ephemeral_lint.js', ['--self-test'], 'normal', 300, false, true); // #3399: self-test row; warning-only lint prints below the table and never fails
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
   // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
   // Their coverage ledger is in docs/ci/checks_trust_2341.md. The hunter assertion moved to the Godot check list.
@@ -469,6 +471,13 @@ async function main() {
       console.log('\nrepo media (warning only):');
       for (const l of warnLines) console.log(l);
     }
+  }
+  // Issue 3399: new or changed PC job scripts creating top-level voidsworn_test folders warn, never fail.
+  if (report.some(r => r.check === 'pc_ephemeral_lint' && r.result === 'PASS')) {
+    const eph = spawnSync(process.execPath, [path.join(ROOT, 'contrib/opus/tools/pc_ephemeral_lint.js')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+    const lines = ascii(eph.stdout || '').split(/\r?\n/).filter(l => /^(WARN|SKIP) /.test(l));
+    console.log('\npc ephemeral lint (warning only):' + (lines.length ? '' : ' no new top-level voidsworn_test scratch paths'));
+    for (const l of lines) console.log(l);
   }
   if (args.includes('--json')) fs.writeFileSync(path.join(ROOT, 'checks_report.json'), JSON.stringify(report, null, 2) + '\n');
   process.exitCode = exitCodeFor(report);
