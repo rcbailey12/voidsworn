@@ -66,9 +66,49 @@
         "hold": 1,
         "tile": 512,
         "samples": 64
+      },
+      {
+        "kind": "lw_shield_break_hex",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true,
+        "mode": "hex_shards",
+        "count": 9,
+        "tile": 512,
+        "samples": 24
+      },
+      {
+        "kind": "lw_shield_break_ring",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true,
+        "mode": "break_ring",
+        "arms": 12,
+        "tile": 256,
+        "samples": 24
       }
     ],
     "seconds": 19.253552436828613
   },
-  "size_class": 1024
+  "size_class": 1024,
+  "lw_shield_break_hex": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 240,
+    "nonempty_frames": 16
+  },
+  "lw_shield_break_ring": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  }
 }
