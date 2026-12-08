@@ -78,7 +78,7 @@ call "%HEAD%" ships
 set "RC=%ERRORLEVEL%"
 >> "%O%\rc.txt" echo ships %RC%
 if not "%RC%"=="0" exit /b 1
-set "JW_STEP=%1 import" & set "JW_EXPECT=" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
+set "JW_STEP=%1 import" & set "JW_EXPECT=" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 set "RC=%ERRORLEVEL%"
 >> "%O%\rc.txt" echo import %RC%
 if not "%RC%"=="0" exit /b 1

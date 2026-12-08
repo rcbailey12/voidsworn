@@ -68,7 +68,7 @@ assert(/if defined OPUS_JOB_HEAD if not "%OPUS_JOB_HEAD_PREMERGE%"=="1" \(echo F
 assert(tplCode.includes('set "HEAD=%VT%\\tools_live\\%TLV%\\pc\\jobs\\opus_job_head.bat"'), 'the template finds the head in tools_live');
 assert(tplCode.includes('call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"') && tplCode.includes('call "%HEAD%" tail\nexit /b %ERRORLEVEL%'), 'template starts and ends through the head');
 const one = tplCode.slice(tplCode.indexOf(':one'));
-['call "%HEAD%" checkout %1 %2', 'call "%HEAD%" ships', 'call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\\godot" --import']
+['call "%HEAD%" checkout %1 %2', 'call "%HEAD%" ships', 'call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\\godot" --import']
   .reduce((at, needle) => { const i = one.indexOf(needle, at); assert(i >= at && i >= 0, 'template order: ' + needle); return i; }, 0);
 assert(!/\bgit\b|robocopy|tmo\.bat|origin\//i.test(tplCode.replace(/opus_job_head\.bat/g, '')), 'the template does no git, copy or watchdog work of its own');
 console.log('PASS template: five fill lines, head from tools_live, every step through the head and job_wrap');

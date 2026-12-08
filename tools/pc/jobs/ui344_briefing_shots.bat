@@ -40,7 +40,7 @@ if not exist "%R%\godot\.godot" call "%JW%" copy "%SRC%\.godot" "%R%\godot\.godo
 call "%JW%" copy "%SRC%\assets\ships" "%R%\godot\assets\ships" "%O%\ships_copy.txt" new
 call "%JW%" copy "%SRC%\gen" "%R%\godot\gen" "%O%\gen_copy.txt" new
 echo clone done %date% %time% >> "%O%\status.txt"
-set "JW_STEP=import" & call "%JW%" run 1800 "%GD%" --headless --path "%R%\godot" --import > "%O%\import.txt" 2>&1
+set "JW_STEP=import" & call "%JW%" run 5400 "%GD%" --headless --path "%R%\godot" --import > "%O%\import.txt" 2>&1
 echo import done %date% %time% >> "%O%\status.txt"
 rem ---- parse every script this job changed
 echo parse %date% %time% > "%O%\parse.txt"

@@ -50,7 +50,7 @@ rem ---- the PC-built hulls and import cache a fresh clone lacks (copy only, nev
 call "%JW%" copy "%FX_SHIPS%\gen" "%R%\godot\gen" "%O%\copy_gen.txt" new
 call "%JW%" copy "%FX_SHIPS%\assets\ships" "%R%\godot\assets\ships" "%O%\copy_ships.txt" new
 if not exist "%R%\godot\.godot" call "%JW%" copy "%FX_SHIPS%\.godot" "%R%\godot\.godot" "%O%\copy_cache.txt"
-set "JW_STEP=import" & call "%JW%" run 1800 "%G%" --headless --path "%R%\godot" --import > "%O%\import.txt" 2>&1
+set "JW_STEP=import" & call "%JW%" run 5400 "%G%" --headless --path "%R%\godot" --import > "%O%\import.txt" 2>&1
 echo imported %date% %time% >> "%ST%"
 
 rem ---- bakes: one Blender call per route and kind, each timed by the wall clock

@@ -44,7 +44,7 @@ call "%HEAD%" checkout new %PIN_NEW%
 if errorlevel 1 exit /b 1
 call "%HEAD%" ships
 if errorlevel 1 exit /b 1
-set "JW_STEP=import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%OJ_OUT%\import.txt" 2>&1
+set "JW_STEP=import" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%OJ_OUT%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 set "VS_WORLD_CACHE="
