@@ -14,6 +14,9 @@ panels, square corners, one accent (ember #ff8a3a) for the next action, NEM red 
 clearly reads as a Claude based UI." (R137); "the faction specific views went wayyyy too hard. We still need one specific UI
 for the game that is consistent." (R141); "Retire lime" (R191). Set: Ryan (R137, R141, R176, R191). Ids: R137b, R141, R149,
 R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md.
+**Battle screen exception (R570, Ryan Dec 7 to 8 2026):** the battle HUD is rebuilt as the H5 deck with H6-B target info
+(issue 3350): real depth (bevelled frames, recessed wells, authored icons), "never flat" (Dec 7 22:09 UTC). That replaces "no
+panels" for the battle screen only; the one accent, Glacier for shields, the faces and 9.2 to 9.4 still hold.
 
 9.2 **Avoid the AI-made look**: neon accent on dark slate, glass or frosted panels, pill buttons, identical cards, indigo to
 purple gradients, glowing blurs. Why: "I really like the concept but it's getting pretty busy and it also reads as AI generated
@@ -31,6 +34,11 @@ the flagship name (R177). Set: Ryan (R176); one floor Board. Ids: rail-06, uispe
 the board, replacing the E1 Ledger rail. **Glacier #92b8e8 is for shield readouts only, on every screen; the shields drawn in
 space keep faction colours.** Set: Ryan, Nov 11 (R210: "Glacier pale blue", "Yes, that's right"). Replaces R3's "interface
 shield bars stay cyan". Ids: R3b, plan-02. See docs/playbooks/screens.md for the layout.
+**Replaced by R570 when issue 3350 merges** (KEEL stays in the game until then): a bottom deck of about 190 px at 1080 holds
+your active ship only (paper-doll with sections and one shield outline, move pips, weapon rows as arc glyph and hit %, icon
+orders) beside the fleet rail; enemy detail moves to H6-B: hover any ship for a small readout, click to pin the full target
+card with called-shot picking on its silhouette, and close it with its close button, Esc, an empty-space click or a second
+click on the ship (Ryan, Dec 8 09:05 UTC: "H6b for enemy ship info but there should also be a way to click to close").
 
 9.6 **In battle, faction colour never touches names, plates, bars or panels; the enemy faction is its crest and plain name.**
 Why: one UI with faction colour only as a small accent (R141). Set: Board (R125). Ids: R125b, uistyle-06.
