@@ -19,6 +19,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
 const INST := preload("res://fx/fx_instance_shader.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const SPECIAL := preload("res://fx/fx_special.gd")
 const FACTIONS := ["voidsworn", "ithar", "corsair", "hegemony", "deathless", "chorus"]
 const DT := 1.0 / 60.0
 var failures := 0
@@ -187,8 +188,55 @@ func _units() -> void:
 	d.blast_shadows = false
 	check(d.shadow_slots() == 0, "VS_FX_BLAST_SHADOWS=off: no blast shadow, for the cost run")
 	d.blast_shadows = true
-	check(DIRECTOR.shadow_score(9.0, 52.0, 0) > 0.0 and DIRECTOR.shadow_score(7.9, 0.0, 0) == 0.0 and DIRECTOR.shadow_score(9.0, 52.0, 1) == 0.0,
-		"a capital core flash may cast a shadow; an ordinary hit light or a sustained glow never does")
+	check(DIRECTOR.shadow_score(9.0, 52.0, 0, true) > 0.0
+		and DIRECTOR.shadow_score(7.9, 36.0, 0, false) == 0.0
+		and DIRECTOR.shadow_score(7.9, 36.0, 0) == 0.0
+		and DIRECTOR.shadow_score(7.9, 0.0, 0, true) == 0.0
+		and DIRECTOR.shadow_score(9.0, 52.0, 1, true) == 0.0,
+		"opted-in big blast casts a shadow; ordinary torpedo hit, short reach or sustained glow never does")
+	# Issue 3063 finish run 2: real wall-clock _measure() gates shadow_slots on actual frame time (12.5 ms budget)
+	var mt = DIRECTOR.new()
+	var live_fx := {"manual": false}
+	var manual_fx := {"manual": true}
+	var us := 1_000_000
+	mt._measure(live_fx, us)
+	for i in 12:
+		us += 8_000
+		mt._measure(live_fx, us)
+	check(mt.frame_ms > 7.5 and mt.frame_ms < 8.5 and mt.shadow_slots() == 2,
+		"real frame time ~8 ms grants 2 shadow slots (frame_ms=%.2f)" % mt.frame_ms)
+	for i in 40:
+		us += 11_000
+		mt._measure(live_fx, us)
+	check(mt.frame_ms >= 10.0 and mt.frame_ms < 12.5 and mt.shadow_slots() == 1,
+		"real frame time ~11 ms grants 1 shadow slot (frame_ms=%.2f)" % mt.frame_ms)
+	for i in 40:
+		us += 19_000
+		mt._measure(live_fx, us)
+	check(mt.frame_ms >= 12.5 and mt.shadow_slots() == 0,
+		"real frame time ~19 ms (20-ship gate) grants 0 shadow slots (frame_ms=%.2f)" % mt.frame_ms)
+	var before_pause: float = mt.frame_ms
+	us += 3_000_000   # 3 s pause / alt-tab gap ignored
+	mt._measure(live_fx, us)
+	check(is_equal_approx(mt.frame_ms, before_pause), "a multi-second pause gap does not poison frame_ms")
+	mt.reset()
+	check(mt._last_frame_usec == 0, "reset clears _last_frame_usec so a between-battle gap is not counted as one frame")
+	var mm = DIRECTOR.new()
+	mm._measure(manual_fx, 1_000_000)
+	mm._measure(manual_fx, 1_025_000)
+	check(mm.frame_ms == 0.0 and mm.shadow_slots() == 2,
+		"manual-clock stills (look_bench) skip real-time _measure so blast shadows remain deterministic")
+	# Issue 3063 finish run 2 item 4: look_moments_3063.json fx3063_death samples inside the core flash window
+	var moments_raw := FileAccess.get_file_as_string("res://bench/look_moments_3063.json")
+	var moments: Variant = JSON.parse_string(moments_raw)
+	var has_core_window := false
+	if moments is Dictionary:
+		for row in moments.get("rows", []):
+			if str(row.get("id", "")) == "fx3063_death":
+				for wv in row.get("windows", []):
+					if wv is Array and wv.size() >= 2 and str(wv[0]) == "core" and float(wv[1]) >= 0.0 and float(wv[1]) <= 0.14:
+						has_core_window = true
+	check(has_core_window, "look_moments_3063.json fx3063_death samples inside the core flash window")
 	var seq = DIRECTOR.new()
 	seq.note_volley(0.0, "a", "t")
 	seq.note_volley(1.0, "b", "u")
@@ -228,8 +276,8 @@ func _rank_and_reset() -> void:
 	if fx.compat:
 		check(true, "compat renderer: blast shadows are off, rank check skipped")
 	else:
-		fx.light(Vector3(-10, 0, 0), fx.now, 1.2, 6.0, Color.WHITE, 0, 30.0, true)   # smaller, queued first
-		fx.light(Vector3(10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 52.0, true)    # bigger, same frame
+		fx.light(Vector3(-10, 0, 0), fx.now, 1.2, 6.0, Color.WHITE, 0, 30.0, true, true)   # smaller, queued first
+		fx.light(Vector3(10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 52.0, true, true)    # bigger, same frame
 		fx.director.frame_ms = 11.0
 		check(fx.director.shadow_slots() == 1, "one shadow slot between 10 ms and the gate")
 		fx._update_lights()
@@ -258,8 +306,8 @@ func _rank_and_reset() -> void:
 		sun.add_to_group(DIRECTOR.CUBE_GROUP)
 		world.add_child(sun)
 		check(DIRECTOR.board_cube_shadows(fx.get_tree()) == 1, "the board's cube-shadow light is counted")
-		fx.light(Vector3(-10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 52.0, true)
-		fx.light(Vector3(10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 35.0, true)
+		fx.light(Vector3(-10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 52.0, true, true)
+		fx.light(Vector3(10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 35.0, true, true)
 		fx._update_lights()
 		var with_sun := 0
 		for e in fx._lev:
@@ -289,10 +337,93 @@ func _rank_and_reset() -> void:
 	check(fx.shadowed_lights() == 0 and fx.get_tree().get_nodes_in_group(DIRECTOR.CUBE_GROUP).is_empty(),
 		"reset_encounter clears any blast shadow and its cube-shadow group membership")
 	check(fx.director.keep("spark", Vector3(500, 0, 500)), "battle B's first spark far from anything is kept before its first volley")
-	check(fx.gas_batch == null or not fx.gas_batch.ok or (is_instance_valid(fx.gas_batch.node) and fx.gas_batch.live(fx.now) == 0),
-		"the reset parks every batched puff and keeps the batch node")
+	check(fx.gas_batch == null or not fx.gas_batch.ok or (is_instance_valid(fx.gas_batch.node) and not fx.gas_batch.node.visible and fx.gas_batch.live(fx.now) == 0),
+		"the reset parks every batched puff and hides the idle batch node")
 	check(fb == null or (is_instance_valid(fb.node) and not fb.node.visible and fb.live(fx.now) == 0),
 		"the reset parks every batched flipbook and keeps the batch node")
+	fx.release()
+	world.queue_free()
+	for i in 4:
+		await process_frame
+
+
+# Issue 3063 finish run 2: routine torpedo hits and small ship deaths never cast blast shadows; a big death core
+# (I15_11 Glasswright Cruiser, as in look_moments_3063.json fx3063_death) casts a shadow at core + 0.04 s under the
+# gate and 0 shadows when real frame time is over the 12.5 ms gate; a Nova blast also casts a shadow under the gate.
+func _blast_shadow_filter() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.fov = 45.0
+	cam.position = Vector3(0.0, 120.0, 120.0)
+	cam.look_at(Vector3.ZERO)
+	cam.current = true
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "max", "shake": 0.0, "camera": cam, "seed": 3063, "director": true})
+	_hull(world, fx, "att", "voidsworn", "Cruiser", Vector3(-35.0, 0.0, 0.0), 22.0)
+	_hull(world, fx, "tgt", "ithar", "Cruiser", Vector3(0.0, 0.0, 0.0), 22.0)
+	_hull(world, fx, "frig", "corsair", "Frigate", Vector3(25.0, 0.0, 0.0), 11.0)
+	_hull(world, fx, "dest", "hegemony", "Destroyer", Vector3(-25.0, 0.0, 20.0), 16.0)
+	_hull(world, fx, "gated", "ithar", "Cruiser", Vector3(15.0, 0.0, -15.0), 22.0)
+	for i in 10:
+		fx.step(DT)
+		await process_frame
+	# 1. Ordinary torpedo hull and shield hits (even with TORP_LIGHT_REACH=36 and HULL_LIGHT=7.9) cast 0 blast shadows.
+	fx.volley("att", "torp", "tgt", {"weapon_id": "torp", "shots": [true, true],
+		"hits": [{"shield": 0, "hull": 12, "section": "mid", "crit": false}, {"shield": 12, "hull": 0, "section": "fore", "crit": false}]})
+	fx.volley("tgt", "torp", "att", {"weapon_id": "startorp", "shots": [true],
+		"hits": [{"shield": 0, "hull": 12, "section": "mid", "crit": false}]})
+	var torp_max_sh := 0
+	for i in 180:
+		fx.step(DT)
+		torp_max_sh = maxi(torp_max_sh, fx.shadowed_lights())
+	check(fx.director.shadows_cast == 0 and torp_max_sh == 0,
+		"ordinary torpedo and startorp hits cast 0 blast shadows (cast=%d, peak=%d)" % [fx.director.shadows_cast, torp_max_sh])
+	# 2. Small ship deaths (Frigate, Destroyer) cast 0 blast shadows.
+	fx.death("frig", "blast")
+	fx.death("dest", "blast")
+	var small_max_sh := 0
+	for i in 180:
+		fx.step(DT)
+		small_max_sh = maxi(small_max_sh, fx.shadowed_lights())
+	check(fx.director.shadows_cast == 0 and small_max_sh == 0,
+		"frigate and destroyer deaths cast 0 blast shadows (cast=%d, peak=%d)" % [fx.director.shadows_cast, small_max_sh])
+	if not fx.compat:
+		# 3. Glasswright Cruiser death (matching look_moments_3063.json fx3063_death) casts a shadow at core + 0.04 s.
+		fx.death("tgt", "big")
+		var sh_at_core_04 := 0
+		var saw_core := false
+		for i in 240:
+			fx.step(DT)
+			var core_t: float = fx.death_core_at("tgt")
+			if core_t >= 0.0 and fx.now >= core_t + 0.04 and not saw_core:
+				saw_core = true
+				sh_at_core_04 = fx.shadowed_lights()
+		check(saw_core and sh_at_core_04 >= 1 and fx.director.shadows_cast >= 1,
+			"I15_11 cruiser death core flash casts a blast shadow at core+0.04s (saw=%s, sh=%d, cast=%d)" % [str(saw_core), sh_at_core_04, fx.director.shadows_cast])
+		# 4. Over the 12.5 ms real frame gate, even a cruiser death core casts 0 blast shadows.
+		var cast_before_gated: int = fx.director.shadows_cast
+		fx.director.frame_ms = 18.7
+		fx.death("gated", "big")
+		var gated_max_sh := 0
+		for i in 240:
+			fx.step(DT)
+			gated_max_sh = maxi(gated_max_sh, fx.shadowed_lights())
+		check(fx.director.shadows_cast == cast_before_gated and gated_max_sh == 0,
+			"over the 12.5 ms gate (18.7 ms), a cruiser death casts 0 blast shadows (cast_delta=%d, peak=%d)" % [fx.director.shadows_cast - cast_before_gated, gated_max_sh])
+		# 5. Nova blast claims a blast shadow when under the gate.
+		fx.director.frame_ms = 0.0
+		var cast_before_nova: int = fx.director.shadows_cast
+		SPECIAL.nova(fx, fx.ships["att"], Vector3(0.0, 0.0, 0.0), 1.0, "ember_hammer")
+		var nova_max_sh := 0
+		for i in 120:
+			fx.step(DT)
+			nova_max_sh = maxi(nova_max_sh, fx.shadowed_lights())
+		check(fx.director.shadows_cast == cast_before_nova + 1 and nova_max_sh >= 1,
+			"a Nova Cannon blast casts a blast shadow under the gate (cast_delta=%d, peak=%d)" % [fx.director.shadows_cast - cast_before_nova, nova_max_sh])
 	fx.release()
 	world.queue_free()
 	for i in 4:
@@ -302,6 +433,7 @@ func _rank_and_reset() -> void:
 func _run() -> void:
 	_units()
 	await _rank_and_reset()
+	await _blast_shadow_filter()
 	var a: Dictionary = await _stress(false)
 	var b: Dictionary = await _stress(true)
 	var ca: Dictionary = a["director"]["counts"]

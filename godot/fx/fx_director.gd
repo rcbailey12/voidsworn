@@ -10,7 +10,8 @@ extends RefCounted
 # so its shots land as fired. Nothing near the key shot is ever thinned. Everything else is the background, and it thins by the larger of three pressures:
 #   distance  from the camera, past FAR (Neon: about 140 units) to full at FAR_FULL;
 #   load      volleys in flight in the last IN_FLIGHT_S, past BUSY (Neon: more than 6) to full at BUSY_FULL;
-#   frame     the viewport's measured CPU or GPU frame time past the frame gate (RULEBOOK 3.9, 12.5 ms) to 16.7 ms.
+#   frame     the real wall-clock frame time (same Time.get_ticks_usec() clock scene_gate's frame_ms reads) past the
+#             frame gate (RULEBOOK 3.9, 12.5 ms) to 16.7 ms.
 # Load and frame pressure ease over EASE_S, and every decision is taken when an effect is born, never on one already
 # drawn, so the director never makes anything pop: a spark, flipbook or puff is either born whole or not born, and a
 # cavity light fades with the same eased pressure.
@@ -40,13 +41,15 @@ const SAME_BEAT_S := 0.05
 const DYING_HOLD_S := 9.0      # a death's story (cut, core, breakup, first wreck gas) runs about this long
 const FRAME_GATE_MS := 12.5    # RULEBOOK 3.9: the measured scene gate
 const FRAME_FULL_MS := 16.7
+const FRAME_CAP_MS := 250.0    # cap single long hitches in the EMA; ignore >2 s pause/alt-tab gaps
+const FRAME_PAUSE_MS := 2000.0
 const SHADOW_ROOM_MS := 10.0
 const SHADOW_MAX := 2          # R555: the one or two biggest blasts
 # Neon blocker 2 (implementation block review Dec 6): one shared cap on cube-shadow omnis in the scene. A board light
 # that casts a cube shadow (the dead-star Hollow Sun, #3062) joins CUBE_GROUP and takes a slot first; blasts get the rest.
 const CUBE_SHADOW_MAX := 2
 const CUBE_GROUP := "vs_cube_shadow"
-const SHADOW_MIN_SCORE := 150.0  # peak times reach: a death core or a nova, never an ordinary hit
+const SHADOW_MIN_SCORE := 150.0  # peak times reach on an opted-in big blast (cruiser/capital death core, nova)
 const SHADOW_MIN_REACH := 20.0
 
 var enabled := true
@@ -60,8 +63,8 @@ var _dying := {}                # ship id -> effect time it stops being key
 var _volleys := PackedFloat64Array()
 var busy := 0.0                 # eased load pressure, 0 to 1
 var strain := 0.0               # eased frame pressure, 0 to 1
-var frame_ms := 0.0             # smoothed measured frame time (max of CPU and GPU), 0 where it cannot be measured
-var _measure_rid := RID()
+var frame_ms := 0.0             # smoothed real wall-clock frame time (ms), 0 on manual clocks or before the first pair of frames
+var _last_frame_usec := 0       # Time.get_ticks_usec() of the previous non-manual step
 var _acc := {}                  # channel -> error-diffusion count
 var counts := {}                # channel -> [kept, thinned, kept on the key shot]
 var shadows_cast := 0           # blast lights that got a shadow (checks and the probe)
@@ -82,7 +85,8 @@ func bind(fx) -> void:
 # ---------------------------------------------------------------- what the battle tells it (through fx.gd)
 
 func note_volley(now: float, attacker_id: String, target_id: String) -> void:
-	_volleys.append(now)
+	if enabled:
+		_volleys.append(now)
 	var next := [attacker_id, target_id]
 	var off := _off_view(next)
 	if not pair.is_empty() and now - _pair_at <= SAME_BEAT_S and off >= _pair_off:
@@ -113,6 +117,8 @@ func _off_view(p: Array) -> float:
 
 
 func note_death(now: float, id: String) -> void:
+	if not enabled:
+		return
 	_dying[id] = now + DYING_HOLD_S
 	_stale = true
 
@@ -135,6 +141,7 @@ func reset() -> void:
 	_spheres.clear()
 	_lines.clear()
 	_stale = false
+	_last_frame_usec = 0
 
 
 func idle() -> bool:
@@ -144,6 +151,9 @@ func idle() -> bool:
 # ---------------------------------------------------------------- once a frame (fx.step)
 
 func step(fx, real_delta: float) -> void:
+	if not enabled:
+		_last_frame_usec = 0
+		return
 	_now = float(fx.now)
 	_unit = maxf(float(fx.unit), 1e-4)
 	var cam: Camera3D = fx.camera
@@ -156,8 +166,8 @@ func step(fx, real_delta: float) -> void:
 		_volleys = _volleys.slice(keep_from)
 	var ease := 1.0 - exp(-maxf(real_delta, 0.0) / EASE_S)
 	busy = lerpf(busy, smoothstep(BUSY, BUSY_FULL, float(_volleys.size())), ease)
-	# frame: the viewport's own measured time (zero headless or before the first measured frame)
-	_measure(cam)
+	# frame: real wall-clock frame time (same Time.get_ticks_usec() clock scene_gate reads; skipped on manual clocks)
+	_measure(fx)
 	strain = lerpf(strain, smoothstep(FRAME_GATE_MS, FRAME_FULL_MS, frame_ms), ease)
 	for id in _dying.keys():
 		if _now > float(_dying[id]):
@@ -203,16 +213,21 @@ func _centre(fx, id: String):
 	return [s.root.global_position, float(s.hull.L) if s.hull != null else 10.0]
 
 
-func _measure(cam: Camera3D) -> void:
-	if not is_instance_valid(cam) or not cam.is_inside_tree():
+# Issue 3063 finish run 2: gate on real wall-clock inter-frame time (the same Time.get_ticks_usec() clock that
+# scene_gate's frame_ms column reads), not viewport render CPU/GPU time. Skipped on manual-clock stills and unit tests
+# (fx.manual == true) so fixed-step captures keep deterministic shadow eligibility.
+func _measure(fx, now_usec := -1) -> void:
+	if fx != null and bool(fx.manual):
+		_last_frame_usec = 0
 		return
-	var rid := cam.get_viewport().get_viewport_rid()
-	if rid != _measure_rid:
-		_measure_rid = rid
-		RenderingServer.viewport_set_measure_render_time(rid, true)
+	var t_usec: int = Time.get_ticks_usec() if now_usec < 0 else now_usec
+	if _last_frame_usec <= 0:
+		_last_frame_usec = t_usec
 		return
-	var ms := maxf(RenderingServer.viewport_get_measured_render_time_cpu(rid), RenderingServer.viewport_get_measured_render_time_gpu(rid))
-	if ms > 0.0:
+	var ms := float(t_usec - _last_frame_usec) / 1000.0
+	_last_frame_usec = t_usec
+	if ms > 0.0 and ms < FRAME_PAUSE_MS:
+		ms = minf(ms, FRAME_CAP_MS)
 		frame_ms = ms if frame_ms <= 0.0 else lerpf(frame_ms, ms, 0.1)
 
 
@@ -310,8 +325,11 @@ static func board_cube_shadows(tree: SceneTree, mine: Array = []) -> int:
 	return n
 
 
-# A blast big enough to cast a shadow: a decaying flash with its own long reach (death cores, novas), never a hit.
-static func shadow_score(peak: float, reach: float, shape: int) -> float:
+# A blast big enough to cast a shadow: an explicitly opted-in large explosion (cruiser/capital death core or nova),
+# decaying flash with its own long reach, never an ordinary weapon or torpedo hit.
+static func shadow_score(peak: float, reach: float, shape: int, blast_shadow := false) -> float:
+	if not blast_shadow:
+		return 0.0
 	if shape != 0 and shape != 3:
 		return 0.0
 	if reach < SHADOW_MIN_REACH:

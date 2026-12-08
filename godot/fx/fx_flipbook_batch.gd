@@ -125,7 +125,7 @@ func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, i
 
 # Once a frame: slots whose flipbook has ended are parked (a picture went back to its pool 0.1 s after its life).
 func flush(now: float) -> void:
-	if not is_instance_valid(node):
+	if _held <= 0 or not is_instance_valid(node):
 		return
 	for i in cap:
 		if _ends[i] >= 0.0 and now > _ends[i] + 0.1:

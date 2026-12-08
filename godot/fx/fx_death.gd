@@ -6904,8 +6904,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 				PILOT.flash(fx, PILOT.GLASS, flash, p, away, src)
 		core.death_body(fx, src, p, away, fx.now, band, soft, frame, 1.0 if staged else px / core.death_pixels(band))
 		var fallback := FLOOK_W.core(src.faction if src != null else FLOOK_W.FALLBACK)
+		var blast_shadow: bool = staged and not soft and band in ["cruiser", "capital"]
 		fx.light(p, fx.now, 0.20, 2.0 if soft else 5.4, dcol(src, "light", fallback), 3 if soft else 0,
-			CORE_LIGHT_REACH[band], not soft)
+			CORE_LIGHT_REACH[band], not soft, blast_shadow)
 		return false
 	if staged:
 		var soft: bool = fx.reduce_flashing or not allowed
@@ -6985,7 +6986,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		if soft:
 			fx.light(light_p, fx.now, light_life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
 		else:
-			fx.light(light_p, fx.now, light_life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
+			fx.light(light_p, fx.now, light_life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true,
+				band in ["cruiser", "capital"])
 		if growth > 1.0:
 			# The held flame keeps lighting both faces of the cut, a soft rise and fall, never another flash.
 			fx.light(light_p, fx.now + 0.12, PILOT.SPLIT_FIRE_HOLD - 0.12, 1.6, light_col, 3, CORE_LIGHT_REACH[band])

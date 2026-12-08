@@ -172,10 +172,12 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   Plain background weapon gas flipbooks (fx_weapons._weapon_gas) are one MultiMesh per kind (fx_flipbook_batch.gd,
   hidden while idle); booked flash pieces and the key shot stay pictures. Both batch shaders are made by
   fx_instance_shader.gd from exact declaration lines: a changed line turns that batch off with an error naming it.
-  The one or two biggest blast lights on screen cast shadows inside the frame gate (R555, fx.gd _claim_blast_shadow):
-  each frame's new blasts claim slots biggest first and keep them for life; the warm-up light casts one so the shadow
-  pass compiles before the fight. VS_FX_DIRECTOR=off turns the director off, VS_FX_BLAST_SHADOWS=off only the shadows
-  (scene_gate's shadow_frames and gpu_shadowed_median rows give their cost). A kept stage calls fx.reset_director() inside fx.reset_encounter().
+  The one or two biggest opted-in blast lights on screen (cruiser/capital death cores and novas, never ordinary weapon
+  or torpedo hits) cast shadows when real wall-clock frame time is inside the 12.5 ms gate (R555, fx.gd
+  _claim_blast_shadow, fx_director._measure): each frame's new blasts claim slots biggest first and keep them for life;
+  the warm-up light casts one so the shadow pass compiles before the fight. VS_FX_DIRECTOR=off turns the director off,
+  VS_FX_BLAST_SHADOWS=off only the shadows (scene_gate's shadow_frames and gpu_shadowed_median rows give their cost). A
+  kept stage calls fx.reset_director() inside fx.reset_encounter().
   Cube-shadow omnis share one cap of 2 (fx_director.CUBE_SHADOW_MAX): any board light that casts a SHADOW_CUBE (the
   dead-star Hollow Sun) joins group fx_director.CUBE_GROUP ("vs_cube_shadow") and goes first; blasts get what is left.
 

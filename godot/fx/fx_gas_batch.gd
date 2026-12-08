@@ -40,6 +40,7 @@ var mm: MultiMesh
 var node: MultiMeshInstance3D
 var emitted := 0
 var _ends := PackedFloat64Array()   # effect time each slot's puff ends (live counts)
+var _held := 0                      # slots not parked; the node hides at 0, so an idle batch costs no draw call or scan
 var _dirty := false
 
 
@@ -69,6 +70,7 @@ func _init(fx, capacity: int) -> void:
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	node.extra_cull_margin = 16384.0
+	node.visible = false
 	fx.add_child(node)
 	if fx.has_method("keep_stage_child"):
 		fx.keep_stage_child(node)
@@ -123,6 +125,10 @@ func emit(faction: String, p: Vector3, axis: Vector3, at: float, length: float, 
 	var i := head
 	head = (head + 1) % cap
 	emitted += 1
+	if _ends[i] < 0.0:
+		_held += 1
+	if is_instance_valid(node):
+		node.visible = true
 	mm.set_instance_transform(i, Transform3D(Basis(velocity, dir, Vector3(glow.r, glow.g, glow.b)), p))
 	var d := density * amount
 	mm.set_instance_color(i, Color(tint.r, tint.g, tint.b, -maxf(d, 1e-4) if heated else d))
@@ -133,10 +139,15 @@ func emit(faction: String, p: Vector3, axis: Vector3, at: float, length: float, 
 
 # Once a frame: slots whose puff has ended are parked, so a reused ring never redraws an old puff.
 func flush(now: float) -> void:
+	if _held <= 0:
+		return
 	for i in cap:
 		if _ends[i] >= 0.0 and now > _ends[i] + 0.05:
 			_park(i)
 			_ends[i] = -1.0
+			_held -= 1
+	if _held <= 0 and is_instance_valid(node) and node.visible:
+		node.visible = false
 
 
 # A kept stage's next battle (with fx_director.reset): every slot parked at once.
@@ -145,6 +156,9 @@ func clear() -> void:
 		_park(i)
 		_ends[i] = -1.0
 	head = 0
+	_held = 0
+	if is_instance_valid(node):
+		node.visible = false
 
 
 func live(now: float) -> int:

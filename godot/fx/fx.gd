@@ -1665,7 +1665,10 @@ func pop(p: Vector3, T: float, col: Color, size: float, i: float, n := Vector3.U
 # hexes). A torpedo hit and a death's core flash pass two to three hexes, so the hulls round them are lit for the length
 # of the flash. Reach changes only how far the light falls off, never its peak, so the flash counter's rules are the same.
 # A light whose flash already got a permit does not inherit a different event's refusal.
-func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false) -> void:
+# Issue 3063 finish run 2: blast_shadow is explicit opt-in for large explosions (cruiser/capital death cores and novas),
+# never ordinary weapon or torpedo hits.
+func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false,
+		blast_shadow := false) -> void:
 	if shape == 0 and not reduce_flashing and not booked:
 		var refused := false
 		for f in _refused:
@@ -1682,7 +1685,7 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 		peak *= 0.45
 		life *= 1.8
 		shape = 3
-	_lev.append([p, t, life, peak, col, shape, reach, booked])
+	_lev.append([p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false])
 
 
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.
@@ -1722,8 +1725,10 @@ func _update_lights() -> void:
 						e[5] = 3
 						break
 		e[7] = true
-		if e.size() < 9:
-			e.append(false)   # issue 3063 (R555): its shadow is decided once, below, when the light first shows
+		while e.size() < 11:
+			e.append(false)   # [8] shadow_claimed, [9] blast_shadow opt-in, [10] shadow_decided
+		if not bool(e[10]):
+			e[10] = true   # issue 3063 (R555): its shadow is decided once, below, when the light first shows
 			fresh.append([e, ev.size()])
 		keep.append(e)
 		var u = a / float(e[2])
@@ -1781,13 +1786,18 @@ func _update_lights() -> void:
 			# Issue 1237 (Neon F7.4): only the two strongest event lights scatter into volumetric fog (all 64 did,
 			# each one a pass over the fog froxels); the rest light hulls only.
 			l.light_volumetric_fog_energy = 1.0 if scatters else 0.0
-			l.shadow_enabled = bool(ev[k][5])
+			var want_shadow := bool(ev[k][5])
+			if l.shadow_enabled != want_shadow:
+				l.shadow_enabled = want_shadow
 			_cube_group(l)
-			l.visible = true
+			if not l.visible:
+				l.visible = true
 		else:
-			l.shadow_enabled = false
+			if l.shadow_enabled:
+				l.shadow_enabled = false
 			_cube_group(l)
-			l.visible = false
+			if l.visible:
+				l.visible = false
 
 
 # Issue 3063 (R555, Ryan Dec 6 2026: "the one or two biggest blasts on screen cast shadows, inside the frame gate"): a
@@ -1840,7 +1850,7 @@ func _cube_group(l: OmniLight3D) -> void:
 
 
 func _blast_score(e: Array) -> float:
-	return DIRECTOR.shadow_score(float(e[3]), float(e[6]) if e.size() > 6 else 0.0, int(e[5]))
+	return DIRECTOR.shadow_score(float(e[3]), float(e[6]) if e.size() > 6 else 0.0, int(e[5]), e.size() > 9 and bool(e[9]))
 
 
 func shadowed_lights() -> int:

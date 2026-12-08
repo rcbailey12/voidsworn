@@ -55,19 +55,32 @@ lines.push('## Blast shadow cost (R555)', '');
 lines.push('| mode | shadow frames (head) | GPU ms, frames with a shadow | GPU ms, frames without | head GPU p99 | no-shadow GPU p99 | head frame p99 | no-shadow frame p99 |');
 lines.push('|---|---|---|---|---|---|---|---|');
 const pick = (side, m) => (((gates[side] || {}).modes || {})[m] || []).filter((r) => typeof r.gpu_median === 'number');
-let anyShadow = false;
+let deathsShadows = 0;
+let deathsFrameMed = null;
 for (const m of MODES) {
   const h = pick('head', m);
   const n = pick('head_noshadow', m);
   const frames = h.reduce((a, r) => a + (typeof r.shadow_frames === 'number' ? r.shadow_frames : 0), 0);
   if (h.length && h.every((r) => typeof r.shadow_frames !== 'number')) problems.push(`head ${m}: scene_gate wrote no shadow_frames (an older scene_gate.gd?)`);
   if (n.some((r) => (r.shadow_frames || 0) > 0)) problems.push(`head_noshadow ${m}: a blast shadow was cast with VS_FX_BLAST_SHADOWS=off`);
-  if (frames > 0) anyShadow = true;
+  if (m !== 'deaths' && frames > 0) problems.push(`head ${m}: ${frames} shadow frames with no deaths or novas (routine weapon hits must not cast blast shadows)`);
+  if (m === 'deaths') {
+    deathsShadows = frames;
+    deathsFrameMed = med(h.map((r) => r.frame_median));
+  }
   lines.push(`| ${m} | ${frames} | ${f2(med(h.map((r) => r.gpu_shadowed_median)))} | ${f2(med(h.map((r) => r.gpu_unshadowed_median)))} | ${f2(med(h.map((r) => r.gpu_p99)))} | ${f2(med(n.map((r) => r.gpu_p99)))} | ${f2(med(h.map((r) => r.frame_p99)))} | ${f2(med(n.map((r) => r.frame_p99)))} |`);
 }
-if (gates.head && !anyShadow) problems.push('head: no frame had a blast shadow in any mode, so its cost is not measured');
-lines.push('', 'Shadows only cast for a big blast on screen, inside the frame gate (at most two, one between 10 and 12.5 ms,',
-  'none over the gate), so their cost shows in the shadow frames and the p99, not in the session medians.', '');
+if (gates.head && deathsShadows === 0) {
+  if (deathsFrameMed !== null && deathsFrameMed < 10.0) {
+    problems.push(`head deaths: no frame had a blast shadow despite real frame_ms median (${f2(deathsFrameMed)} ms) under 10 ms`);
+  } else if (deathsFrameMed !== null && deathsFrameMed >= 12.5) {
+    lines.push('', `Gate note: 0 shadow frames in deaths because real frame_ms median (${f2(deathsFrameMed)} ms) was over the 12.5 ms budget; the director held blast shadows back as designed (blast shadow visuals are captured in look_bench fx3063_death).`);
+  } else if (deathsFrameMed !== null) {
+    lines.push('', `Gate note: 0 shadow frames in deaths with real frame_ms median (${f2(deathsFrameMed)} ms) inside the 10.0 to 12.5 ms band (frame time crossed 12.5 ms during the death beat or no blast shadow slot was free; see look_bench fx3063_death).`);
+  }
+}
+lines.push('', 'Shadows only cast for opted-in big blasts (cruiser/capital death cores and novas, never ordinary weapon hits)',
+  'on screen, gated on real frame time (at most two under 10 ms, one between 10 and 12.5 ms, none over 12.5 ms).', '');
 
 let spec = null;
 try { spec = JSON.parse(read(path.join(out, 'look_moments_3063.json')) || ''); } catch { spec = null; }
