@@ -4806,7 +4806,8 @@ func _aim_on(a_id, t_id, land: Dictionary) -> void:
 					sv.ring.visible = false
 				if sv.marker != null:
 					sv.marker.visible = false
-		_overlay()
+		if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
+			_overlay()
 		return
 	if a_side != "enemy":
 		return
@@ -4821,7 +4822,8 @@ func _aim_on(a_id, t_id, land: Dictionary) -> void:
 func _aim_off(land: Dictionary) -> void:
 	if not _fire_aim.is_empty() and is_same(_fire_aim.get("land"), land):
 		_fire_aim = {}
-		_overlay()
+		if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
+			_overlay()
 		if is_instance_valid(cam):
 			_board_marks(api != null and api.phase == "player" and not busy and not ended)
 		return
@@ -6220,18 +6222,22 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 func _clear_overlay() -> void:
 	_fans("")
 	_enemy_fans("")
-	board.set_overlay({}, {})
-	board.show_blockers([])
-	board.set_outline({})
-	arrow.visible = false
-	path_dots.multimesh.instance_count = 0
-	path_line.visible = false
+	if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
+		board.set_overlay({}, {})
+		board.show_blockers([])
+		board.set_outline({})
+	if is_instance_valid(arrow):
+		arrow.visible = false
+	if is_instance_valid(path_dots) and path_dots.multimesh != null:
+		path_dots.multimesh.instance_count = 0
+	if is_instance_valid(path_line):
+		path_line.visible = false
 	if ghost != null:
 		ghost.visible = false
 
 
 func _overlay() -> void:
-	if quitting or board == null or not is_instance_valid(board):
+	if quitting or board == null or not is_instance_valid(board) or board.fills == null or board.rings == null:
 		return
 	if _threat_wanted() and _threat_idle() and not _threat_busy:
 		# Start after this UI pass, so its own rule reads do not immediately join the worker.
@@ -6245,12 +6251,14 @@ func _overlay() -> void:
 		var fire_rings := {}
 		if not _fire_aim.is_empty() and not showcase:
 			var ft := str(_fire_aim.get("t", ""))
-			if ft != "" and VU.has(ft) and not VU[ft]["dead"]:
-				for h in VU[ft].get("foot", [VU[ft]]):
+			var fu: Dictionary = VU.get(ft, {})
+			if not fu.is_empty() and not bool(fu.get("dead", false)) and (fu.has("foot") or (fu.has("q") and fu.has("r"))):
+				for h in fu.get("foot", [fu]):
 					fire_rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_ON
 			var fa := str(_fire_aim.get("a", ""))
-			if fa != "" and VU.has(fa) and not VU[fa]["dead"]:
-				for h in VU[fa].get("foot", [VU[fa]]):
+			var au: Dictionary = VU.get(fa, {})
+			if not au.is_empty() and not bool(au.get("dead", false)) and (au.has("foot") or (au.has("q") and au.has("r"))):
+				for h in au.get("foot", [au]):
 					fire_rings[board.key(int(h["q"]), int(h["r"]))] = EMBER_3D
 		if threat_on or not fire_rings.is_empty():
 			board.set_overlay(_threat_fills() if threat_on else {}, fire_rings)
@@ -7266,7 +7274,8 @@ func _rotate(d: int) -> void:
 	if reach_alt.has(hk) and hk != board.key(u["q"], u["r"]):
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
-		_overlay()
+		if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
+			_overlay()
 		return
 	# Issue 1589 (Codex on PR 1643, run 2): Q/E never send anything to the rules. With a Burn and fire planned the rules
 	# pick its stop and facing, so the ghost stays as it is.

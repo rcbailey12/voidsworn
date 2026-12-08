@@ -1,6 +1,6 @@
 extends RefCounted
-## Authored H5 / H6-B battle HUD theme assets, 9-patch beveled frames, tactical
-## icons, and real-silhouette paper-doll compositor (R570, issue 3350).
+## Authored H6-B target card & angular target-bracket theme assets, 9-patch beveled frames,
+## tactical icons, and real-silhouette paper-doll compositor (R570, issue 3350).
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
@@ -37,20 +37,6 @@ static func theme_tex(name: String, svg_scale := 2.0) -> Texture2D:
 
 static func icon_tex(name: String, svg_scale := 2.0) -> Texture2D:
 	return _load_svg(ICON_DIR + name + ".svg", svg_scale)
-
-
-static func arc_icon(arc: String) -> Texture2D:
-	match arc.to_upper():
-		"P":
-			return icon_tex("arc_port")
-		"S":
-			return icon_tex("arc_stbd")
-		"F":
-			return icon_tex("arc_fore")
-		"A", "R":
-			return icon_tex("arc_aft")
-		_:
-			return icon_tex("arc_turret")
 
 
 static func _load_svg(path: String, svg_scale := 2.0) -> Texture2D:
@@ -92,10 +78,6 @@ static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_sc
 	return sb
 
 
-static func deck_box() -> StyleBoxTexture:
-	return _box("deck_frame", 12.0)
-
-
 static func well_box() -> StyleBoxTexture:
 	return _box("well_recessed", 10.0)
 
@@ -110,22 +92,8 @@ static func btn_box(state := "normal") -> StyleBoxTexture:
 			return _box("btn_raised_hover", 10.0)
 		"pressed":
 			return _box("btn_raised_pressed", 10.0)
-		"active":
-			return _box("btn_raised_active", 10.0)
-		"disabled":
-			return _box("btn_raised_disabled", 10.0)
 		_:
 			return _box("btn_raised", 10.0)
-
-
-static func ember_box(state := "normal") -> StyleBoxTexture:
-	match state:
-		"hover":
-			return _box("btn_ember_hover", 10.0)
-		"pressed":
-			return _box("btn_ember_pressed", 10.0)
-		_:
-			return _box("btn_ember", 10.0)
 
 
 static func chip_box() -> StyleBoxTexture:
@@ -134,10 +102,6 @@ static func chip_box() -> StyleBoxTexture:
 
 static func los_box() -> StyleBoxTexture:
 	return _box("badge_los", 8.0)
-
-
-static func fleet_slot_box(active: bool) -> StyleBoxTexture:
-	return _box("fleet_slot_active" if active else "fleet_slot", 10.0)
 
 
 static func target_brackets_box(firing := false) -> StyleBoxTexture:
@@ -192,11 +156,9 @@ static func _source_silhouette_image(code: String) -> Image:
 	return null
 
 
-## Builds cached silhouette-accurate textures for a ship paper-doll:
+## Builds cached silhouette-accurate textures for a ship paper-doll (zero circles or shield halos):
 ## - zones: {"prow", "mid", "eng"} white masks clipped to the ship's own silhouette
 ## - broken: {"prow", "mid", "eng"} authored breach-hatch fill with crimson edge
-## - shield_ring: continuous outer contour around the hull (scaled by shared pool)
-## - shield_prow: prow-arc highlight segment (target card prow catch)
 ## - aspect: width / height of the padded image
 static func paper_doll(code: String, flip_x := false) -> Dictionary:
 	var use_code := code if code != "" else "V15_37"
@@ -275,50 +237,6 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 			var bc := SEC_BROKEN_EDGE if edge else hatch.get_pixel(x % hw, y % hh)
 			(broken_imgs[zk] as Image).set_pixel(x, y, Color(bc.r, bc.g, bc.b, ma))
 
-	# Continuous Glacier shield outline dilated from the real hull contour (R450: one shared pool).
-	var ring_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var prow_ring_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	# Fast 2-pass Chamfer-like distance from hull silhouette via circular offsets.
-	var r_inner := 4.5
-	var r_outer := 9.0
-	var prow_split := pad + int(round(target_w * 0.44)) if flip_x else pad + int(round(target_w * 0.56))
-	for y in h:
-		for x in w:
-			if mask[y * w + x] >= 128:
-				continue
-			var min_d2 := 9999.0
-			var y0 := maxi(0, y - 10)
-			var y1 := mini(h - 1, y + 10)
-			var x0 := maxi(0, x - 10)
-			var x1 := mini(w - 1, x + 10)
-			for sy in range(y0, y1 + 1, 2):
-				var dy := float(sy - y)
-				var dy2 := dy * dy
-				if dy2 >= min_d2:
-					continue
-				for sx in range(x0, x1 + 1, 2):
-					if mask[sy * w + sx] >= 128:
-						var dx := float(sx - x)
-						var d2 := dx * dx + dy2
-						if d2 < min_d2:
-							min_d2 = d2
-			if min_d2 > r_outer * r_outer:
-				continue
-			var d := sqrt(min_d2)
-			if d < r_inner:
-				continue
-			# Smooth band peaked around d = 6.5 px.
-			var mid_d := (r_inner + r_outer) * 0.5
-			var half_w := (r_outer - r_inner) * 0.5
-			var a := clampf(1.0 - absf(d - mid_d) / maxf(0.5, half_w), 0.0, 1.0)
-			a = pow(a, 0.7)
-			if a > 0.02:
-				ring_img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
-				var on_prow := (x <= prow_split) if flip_x else (x >= prow_split)
-				if on_prow:
-					var fade := clampf(absf(float(x - prow_split)) / 18.0, 0.0, 1.0)
-					prow_ring_img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a * fade))
-
 	var zones := {}
 	var broken := {}
 	for zk in ["eng", "mid", "prow"]:
@@ -329,14 +247,10 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 		bi.generate_mipmaps()
 		broken[zk] = ImageTexture.create_from_image(bi)
 	base_img.generate_mipmaps()
-	ring_img.generate_mipmaps()
-	prow_ring_img.generate_mipmaps()
 	var result := {
 		"base": ImageTexture.create_from_image(base_img),
 		"zones": zones,
 		"broken": broken,
-		"shield_ring": ImageTexture.create_from_image(ring_img),
-		"shield_prow": ImageTexture.create_from_image(prow_ring_img),
 		"aspect": float(w) / maxf(1.0, float(h)),
 		"cut1_frac": float(cut1) / float(w),
 		"cut2_frac": float(cut2) / float(w),

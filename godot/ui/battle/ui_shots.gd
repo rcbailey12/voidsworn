@@ -38,9 +38,7 @@ func _parts() -> Array:
 	var out: Array = []
 	var lg = h.ledger
 	if lg != null and lg.is_visible_in_tree() and lg.modulate.a > 0.05:
-		out.append(["H5 deck", Rect2(lg.get_global_position() + lg.sheet_r.position, lg.sheet_r.size)])
-		if lg.rail_r.has_area():
-			out.append(["fleet rail", lg.rail_r])
+		out.append(["KEEL shelf", Rect2(lg.get_global_position() + lg.sheet_r.position, lg.sheet_r.size)])
 		if lg.log_r.has_area() and not h.log_open:
 			out.append(["floating log", lg.log_r])
 	if h.target_card != null and h.target_card.is_visible_in_tree() and h.target_card.modulate.a > 0.05:

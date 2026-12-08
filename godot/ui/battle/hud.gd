@@ -96,7 +96,7 @@ var legend: PanelContainer
 var legend_open := false
 var _legend := {}                   # {title, desc, rows: [[name, colour, effect]]}
 
-var ledger                          # the H5 deck and fleet rail (ledger.gd): what the player sees
+var ledger                          # the orders sheet (ledger.gd): what the player sees
 var target_card: TargetCard         # the H6-B hover readout and pinned target card (target_card.gd)
 const CommsBanner := preload("res://ui/battle/comms_banner.gd")
 var comms: CommsBanner
@@ -1532,10 +1532,9 @@ func _layout() -> void:
 		comms.place(ledger.comms_slot, k, comms_still, ledger.visible and not log_open
 			and not is_instance_valid(menu) and not is_instance_valid(endcard)
 			and not bool(_last.get("loading", false)) and ledger.ask.is_empty())
-	# top right, under the enemy faction card: the terrain key, right aligned at the sheet's right margin
-	ledger.ensure_layout()
-	var right := vs.x - s(24)
-	var below := maxf(float(s(120)), ledger.foe_r.end.y + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
+	# top right, under the Nemesis line: the terrain key, right aligned at the sheet's right margin
+	var right := vs.x - s(52)
+	var below := float(s(150))
 	if legend != null and legend.visible:
 		legend.reset_size()
 		legend.position = Vector2(right - legend.size.x, below).round()

@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32">
-  <path d="M5 8 L27 8" stroke="white" stroke-width="2" stroke-linecap="square" opacity="0.45"/>
-  <path d="M16 8 L5 22 A16 16 0 0 0 27 22 Z" fill="white" fill-opacity="0.28" stroke="white" stroke-width="2" stroke-linejoin="miter"/>
-  <path d="M10 17 A8 8 0 0 0 22 17" fill="none" stroke="white" stroke-width="1.5" stroke-dasharray="2.5 2"/>
-</svg>

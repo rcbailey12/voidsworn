@@ -1,12 +1,14 @@
 extends SceneTree
-## Issue 3350 (R570): headless check for the H5 battle HUD deck and H6-B hover-then-pin target card.
-## Opens the real HUD with rules-derived 6 vs 6 fleet data, verifies:
-##   1. H5 bottom deck (~190 px at 1080) + left fleet rail + real paper-doll & move pips;
+## Issue 3350 (R570): headless check for the H6-B hover-then-pin target card on the KEEL battle HUD.
+## Opens the real HUD with rules-derived 6 vs 6 fleet data and live battle.tscn, verifying:
+##   1. KEEL bottom shelf remains intact while H8 deck split waits on Ryan's pick;
 ##   2. H6-B Stage 1 hover readout (hull, Glacier shield, best hit %);
-##   3. H6-B Stage 2 pinned target card (paper-doll, armour/evasion chips, per-weapon hit %,
-##      clickable PROW/MID/ENG called-shot picking, visible Close button, single-card switch);
-##   4. All four ways to close the pinned card (Close button, Esc, empty-space click, second click on same ship);
-##   5. Zero overlaps at 6 vs 6 (deck, rail, corners, pinned card, hover readout, and all 12 ship plates),
+##   3. H6-B Stage 2 pinned target card (paper-doll, Glacier shield bar with zero circle halos, armour/evasion chips,
+##      per-weapon hit %, clickable PROW/MID/ENG called-shot picking, visible Close button & close cue, single-card switch);
+##   4. All four ways to close the pinned card (Close button, Esc, empty-space click, second click on same ship)
+##      in both HUD unit checks and live battle.tscn (two real clicks on an in-range enemy close without firing);
+##   5. Zero ring or circle nodes drawn anywhere on fire (hex highlight + authored angular corner brackets only);
+##   6. Zero overlaps at 6 vs 6 (shelf, corners, pinned card, hover readout, and all 12 ship plates),
 ##      plus 17 px text floor and 4.5:1 contrast.
 ## Run: godot --headless --path godot --script res://ui/battle/test/h5_h6b_hud_check.gd
 
@@ -195,16 +197,10 @@ func _run() -> void:
 	h.ledger.ensure_layout()
 	await process_frame
 
-	# 1. Verify H5 deck height (~190 px at 1080), left fleet rail, paper-doll, move pips, arc icons.
-	check(absf(h.ledger.sheet_r.size.y - 190.0) <= 4.0, "1080p: H5 bottom deck is ~190 px tall (%.0f)" % h.ledger.sheet_r.size.y)
-	check(h.ledger.sheet_r.position.x > 100.0 and h.ledger.sheet_r.end.x < 1820.0, "1080p: H5 deck is centered with open bottom corners")
-	check(h.ledger.rail_r.has_area() and h.ledger.rail_r.end.y < h.ledger.sheet_r.position.y, "1080p: left YOUR FLEET rail sits clear above bottom deck")
-	check(h.ledger.marks.any(func(m): return m.k == "paper_doll" and m.code == "V17_37"), "H5 Bay 1 draws real silhouette paper-doll")
-	var pip_marks: Array = h.ledger.marks.filter(func(m): return m.k == "tex" and m.tex in [H5.theme_tex("pip_move_lit"), H5.theme_tex("pip_move_empty"), H5.theme_tex("pip_move_crippled")])
-	check(pip_marks.size() == int(p0_ru["speed"]), "H5 Bay 1 draws %d FTL move pips matching rules speed (%d)" % [pip_marks.size(), int(p0_ru["speed"])])
-	check(h.ledger.marks.any(func(m): return m.k == "tex" and m.tex == H5.theme_tex("pip_move_crippled")), "Broken ENG displays crossed crippled move pips")
-	var arc_glyphs: Array = h.ledger.marks.filter(func(m): return m.k == "glyph" and str(m.id).begins_with("arc_"))
-	check(arc_glyphs.size() == p0_weapons.size(), "H5 Bay 2 renders authored directional arc glyph for every weapon (%d)" % arc_glyphs.size())
+	# 1. Verify KEEL bottom shelf stays intact (H8 deck split waits on Ryan's pick) and exposes _orders.
+	check(h.ledger.sheet_r.has_area() and h.ledger.has_method("_orders"), "1080p: KEEL bottom shelf is intact with _orders")
+	check(h.ledger.sheet_r.position.y >= 700.0 and h.ledger.sheet_r.end.y <= 1080.0,
+		"1080p: KEEL shelf sits in its bottom band (y=%.0f..%.0f)" % [h.ledger.sheet_r.position.y, h.ledger.sheet_r.end.y])
 
 	# 2. Build rules-derived H6-B hover & pinned payloads for enemies 0 and 1.
 	var e0_v: Dictionary = by_id[e0_id]
