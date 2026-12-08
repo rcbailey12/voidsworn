@@ -104,7 +104,20 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   const unknown = add('neon/review-no-pr-answer', { changed: false });
   pulls['rcbailey12:' + unknown.branch] = null;
   const ignored = add('neon/review-ignored', { close: true });
-  put(path.join(ignored.local, 'godot/gen/local.bin'), 'rebuildable cache');
+  const cache = put(path.join(ignored.local, 'godot/.godot/imported/local.bin'), 'rebuildable cache');
+  git('-C', ignored.local, 'check-ignore', '--', cache);
+  const copiedHull = add('neon/review-hull-copy');
+  const ignoredHull = add('neon/review-ignored-hull');
+  const changedHull = add('neon/review-changed-hull');
+  const hullPath = 'godot/assets/ships/fixture/hull export.glb';
+  const hullBytes = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0, 0xff]);
+  const changedBytes = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0, 0xfe]);
+  const soleExport = 'godot/assets/ships/fixture/sole export.glb';
+  put(path.join(copiedHull.local, hullPath), hullBytes);
+  put(path.join(changedHull.local, hullPath), changedBytes);
+  put(path.join(ignoredHull.local, soleExport), hullBytes);
+  assert.equal(git('-C', ignoredHull.local, 'check-ignore', '--', soleExport), soleExport);
+  assert.equal(git('-C', ignoredHull.local, 'status', '--porcelain=v1'), '');
   const hidden = add('neon/review-hidden', { close: true });
   git('-C', hidden.local, 'update-index', '--skip-worktree', 'tracked.txt');
   put(path.join(hidden.local, 'tracked.txt'), 'not published');
@@ -125,6 +138,8 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   // Artoo on 68673f23: a file with one version staged and another on disk keeps both; a change after the save keeps the tree.
   const raced = add('neon/issue-909-race', { close: true });
   put(path.join(raced.local, 'tracked.txt'), 'before the save\n');
+  const racedHull = add('neon/review-race-hull');
+  put(path.join(racedHull.local, 'tracked.txt'), 'saved before a new bake\n');
   // Artoo on 9287b2b5: an unpublished merge (here reachable only from the reflog) is never removed.
   const merged = add('neon/issue-911-merge', { publish: false, changed: false });
   put(path.join(merged.local, 'side.txt'), 'side\n');
@@ -140,6 +155,8 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   put(path.join(workspace, 'landed binary.bin'), landed);
   put(path.join(workspace, 'independent.txt'), 'unrelated main change');
   git('-C', workspace, 'add', '.');
+  put(path.join(workspace, hullPath), hullBytes);
+  git('-C', workspace, 'add', '-f', '--', hullPath);
   git('-C', workspace, 'commit', '-qm', 'independent squash of the landed files');
   git('--git-dir', source, 'fetch', '-q', '--no-tags', workspace, 'refs/heads/main:refs/heads/main', ...refspecs);
   for (const t of threads) dateTree(path.resolve(t.local), new Date(t.finished));
@@ -194,6 +211,11 @@ function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun)
   if (-not $dryRun -and $dir.Name -like 'neon-issue-909-race-*') {
     [IO.File]::WriteAllText((Join-Path $dir.FullName 'tracked.txt'), "after the save\`n")
   }
+  if (-not $dryRun -and $dir.Name -like 'neon-review-race-hull-*') {
+    $export = Join-Path $dir.FullName '${soleExport}'
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $export))
+    [IO.File]::WriteAllBytes($export, [byte[]]@(${[...hullBytes].join(', ')}))
+  }
   return $result
 }
 Log 'fixture: dry run'
@@ -207,11 +229,18 @@ Clear-NeonThreads $now $false '' 300
     const match = new RegExp(`^Neon worktree ${verb}: (.*?) \\(`).exec(line);
     return match ? [match[1]] : [];
   }).sort();
-  const removable = [review, round, picks, prompts, squash, pullOnly, open, noPr, stale, unknown, ignored, oldWork, reflog,
+  const removable = [review, round, picks, prompts, squash, pullOnly, open, noPr, stale, unknown, ignored, copiedHull, oldWork, reflog,
     freshClean, staged, finishedAgent];
-  assert.deepEqual(listed(dry, 'would remove'), [...removable, raced].map(t => t.local).sort(), log);
+  assert.deepEqual(listed(dry, 'would remove'), [...removable, raced, racedHull].map(t => t.local).sort(), log);
   assert.deepEqual(listed(live, 'removed'), removable.map(t => t.local).sort(), log);
   for (const t of removable) assert(!fs.existsSync(t.local), `live run kept ${t.local}\n${log}`);
+  assert.deepEqual(fs.readFileSync(path.join(ignoredHull.local, soleExport)), hullBytes);
+  assert.deepEqual(fs.readFileSync(path.join(changedHull.local, hullPath)), changedBytes);
+  assert.deepEqual(fs.readFileSync(path.join(racedHull.local, soleExport)), hullBytes);
+  assert.match(dry, /review-ignored-hull-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/sole export\.glb\)/);
+  assert.match(live, /review-ignored-hull-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/sole export\.glb\)/);
+  assert.match(live, /review-changed-hull-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/hull export\.glb\)/);
+  assert.match(live, /review-race-hull-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/sole export\.glb\)/);
   for (const t of [locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced, merged, notLanded,
     oldPathSurvives, failedAgent, newerAgent]) {
     assert(fs.existsSync(t.local), `live run removed ${t.local}\n${log}`);

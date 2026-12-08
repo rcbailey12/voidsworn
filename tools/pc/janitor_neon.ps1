@@ -217,6 +217,37 @@ function Test-NeonPublished($workspace, $commit, $tips) {
   foreach ($tip in $tips) { if (Test-NeonAncestor $workspace $commit $tip) { return $true } }
   return $false
 }
+function Get-NeonVerifiedStatus($dir, $workspace, $main, [string[]]$statusWords) {
+  $lines = @(Read-CleanupGit ($statusWords + '--ignored'))
+  if ($gitExit -ne 0 -or $gitStderr.Count) { throw 'worktree status including ignored files could not be verified' }
+  foreach ($line in $lines) {
+    if (-not $line.StartsWith('!! ')) { $line; continue }
+    $path = $line.Substring(3)
+    # Status also quotes spaces. Unwrap plain quotes, but keep escaped paths and directory entries.
+    if ($path -match '\A"([^"\\]+)"\z') { $path = $Matches[1] }
+    if ($path -match '\A[^"\\:\r\n]+(?<!/)\z' -and $path -notmatch '(?:\A|/)\.{1,2}(?:/|\z)') {
+      if ($path -match '\Agodot/(?:gen|assets/ships)/') {
+        # An ignore rule is not evidence that an export can be rebuilt. Only a same-path regular blob on the
+        # verified remote main is a twin. The tools_live snapshot currently contains tools only, not ship assets.
+        if (Test-NeonCommitAvailable $workspace $main) {
+          $entry = @(Read-CleanupGit @('-C',$workspace.FullName,'--literal-pathspecs','ls-tree',$main,'--',$path))
+          if ($gitExit -eq 0 -and $entry.Count -eq 1 -and $entry[0] -cmatch '\A100(?:644|755) blob ([0-9a-f]{40})\t') {
+            $blob = $Matches[1]
+            $file = Get-Item -LiteralPath (Join-Path $dir.FullName $path) -Force
+            if ($file -is [IO.FileInfo] -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              for ($parent = $file.Directory; $parent.FullName -ne $dir.FullName; $parent = $parent.Parent) {
+                Assert-PlainDirectory $parent
+              }
+              $hash = @(Read-CleanupGit @('-C',$dir.FullName,'hash-object','--no-filters','--',$path))
+              if ($gitExit -eq 0 -and $hash.Count -eq 1 -and $hash[0] -ceq $blob) { continue }
+            }
+          }
+        }
+      } elseif ($path -match '\Agodot/(?:\.godot/.+|.+\.(?:import|uid))\z') { continue }
+    }
+    throw "unproven ignored file: $path"
+  }
+}
 function Invoke-NeonIndexGit($index, [string[]]$words) {
   # A throwaway index, so the worktree's own index is never written.
   $before = $env:GIT_INDEX_FILE
@@ -482,10 +513,8 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           if ($gitExit -ne 0 -or @($index | Where-Object { $_ -cmatch '\A(?:S|[a-z]) ' }).Count) {
             throw 'worktree index could not prove that all tracked files are visible'
           }
-          # Ignored files (Godot .godot, gen, .import and .uid caches, ship copies from the shared build) are rebuildable.
-          $statusWords = @('-C',$full,'status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')
-          $status = @(Read-CleanupGit $statusWords)
-          if ($gitExit -ne 0) { throw 'worktree status could not be read' }
+          $statusWords = @('-C',$full,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')
+          $status = @(Get-NeonVerifiedStatus $dir $workspace $main $statusWords)
           $saved = ''; $save = $null
           if ($unpushed.Count -or $status.Count) {
             $save = Save-NeonWork $dir $thread.branch $git.Head $publishedTips $unpushed $status $dryRun
@@ -522,10 +551,10 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
               if (-not $current -or $current.Head -cne $git.Head -or $current.Branch -cne $git.Branch) {
                 throw 'worktree branch, HEAD or lock changed'
               }
-              $again = @(Read-CleanupGit $statusWords)
-              if ($gitExit -ne 0 -or ($again -join "`n") -cne ($status -join "`n")) { throw 'worktree changed during cleanup' }
-              if ($status.Count) { Assert-NeonWorkUnchanged $dir $git.Head $save.Trees }
             }
+            $again = @(Get-NeonVerifiedStatus $dir $workspace $main $statusWords)
+            if (($again -join "`n") -cne ($status -join "`n")) { throw 'worktree changed during cleanup' }
+            if ($status.Count) { Assert-NeonWorkUnchanged $dir $git.Head $save.Trees }
             if (Cleanup-Paused) { throw 'PC pause is active' }
             $remove = @('-C',$workspace.FullName,'worktree','remove')
             if ($status.Count) { $remove += '--force' }
