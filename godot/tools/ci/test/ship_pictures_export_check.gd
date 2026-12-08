@@ -12,6 +12,9 @@ const KEEP := ["res://fx/textures/beam_flow.png", "res://fx/textures/hot_tail.pn
 const FIXTURE_SHIP := "res://assets/ships/export_fixture_3081/"
 const DAMAGE := "res://gen/damage/export_fixture_3081_damage.scn"
 const WRECK := "res://gen/wreck/export_fixture_3081_wreck.scn"
+const IGNORED := "res://fixture/test/ignored.scn"
+const DECOYS := ["fixture/test/stale.jpg", "fixture/test/collision.jpg", "fixture/test/collision_copy.jpg"]
+const DUPLICATE := FIXTURE_SHIP + "duplicate.jpg"
 
 var fails := 0
 
@@ -70,75 +73,176 @@ func _write(path: String, content: String) -> bool:
 	return check(f != null and f.store_string(content), "wrote " + path.get_file())
 
 
-func _fixture(preset: ConfigFile) -> void:
-	# CI has no installed gen files or export templates. A pack-only export still uses the real exporter.
-	var scratch := OS.get_temp_dir().path_join("ship_picture_export_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
-	var project := scratch.path_join("project")
-	for dir in [ADDON, "main", FIXTURE_SHIP.trim_prefix("res://"), "gen/damage", "gen/wreck", "fixture/test"]:
-		if not check(DirAccess.make_dir_recursive_absolute(project.path_join(dir)) == OK, "created " + dir):
-			return
-	for rel in [ADDON + "plugin.cfg", ADDON + "plugin.gd", "main/ship_export_graph.gd"]:
-		if not check(DirAccess.copy_absolute("res://" + rel, project.path_join(rel)) == OK, "copied " + rel):
-			return
-	if not _write(project.path_join("project.godot"), """config_version=5
-[application]
-config/name="ShipPictureExportFixture"
-[editor_plugins]
-enabled=%s
-[rendering]
-renderer/rendering_method="gl_compatibility"
-""" % var_to_str(ProjectSettings.get_setting("editor_plugins/enabled", PackedStringArray()))):
-		return
-	preset.set_value("preset.0.options", "shader_baker/enabled", false)
-	if not check(preset.save(project.path_join("export_presets.cfg")) == OK, "copied the Windows preset"):
-		return
+func _copy(from: String, to: String, rel: String) -> bool:
+	return check(DirAccess.copy_absolute(from.path_join(rel), to.path_join(rel)) == OK, "copied " + rel)
 
+
+func _import_uid(path: String, replacement := "") -> String:
+	var config := ConfigFile.new()
+	if not check(config.load(path) == OK and config.has_section_key("remap", "uid"), "read import UID in " + path.get_file()):
+		return ""
+	var uid: String = config.get_value("remap", "uid")
+	if not replacement.is_empty():
+		config.set_value("remap", "uid", replacement)
+		if not check(config.save(path) == OK, "changed import UID in " + path.get_file()):
+			return ""
+	return uid
+
+
+func _write_jpgs(project: String) -> bool:
 	var jpg := Image.create_empty(4, 4, false, Image.FORMAT_RGB8)
 	jpg.fill(Color.ORANGE)
 	for name in ["damage.jpg", "wreck.jpg", "duplicate.jpg"]:
 		if not check(jpg.save_jpg(project.path_join(FIXTURE_SHIP.trim_prefix("res://") + name)) == OK, "created " + name):
+			return false
+	for rel in DECOYS:
+		if not check(DirAccess.copy_absolute(project.path_join(DUPLICATE.trim_prefix("res://")), project.path_join(rel)) == OK,
+				"created " + rel):
+			return false
+	return true
+
+
+func _fixture(preset: ConfigFile) -> void:
+	# CI has no installed gen files or export templates. A pack-only export still uses the real exporter.
+	var scratch := OS.get_temp_dir().path_join("ship_picture_export_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var donor := scratch.path_join("builder")
+	var project := scratch.path_join("export")
+	var ship_dir := FIXTURE_SHIP.trim_prefix("res://")
+	var project_settings := """config_version=5
+[application]
+config/name="ShipPictureExportFixture"
+[rendering]
+renderer/rendering_method="gl_compatibility"
+[editor_plugins]
+enabled=%s
+"""
+	for p in [donor, project]:
+		for dir in [ship_dir, "gen/damage", "gen/wreck", "fixture/test"]:
+			if not check(DirAccess.make_dir_recursive_absolute(p.path_join(dir)) == OK, "created " + dir):
+				return
+		var plugins := PackedStringArray(["res://" + ADDON + "plugin.cfg"]) if p == project \
+			else PackedStringArray(["res://fixture/test/plugin.cfg"])
+		if not _write(p.path_join("project.godot"), project_settings % var_to_str(plugins)):
 			return
+	for dir in [ADDON, "main"]:
+		if not check(DirAccess.make_dir_recursive_absolute(project.path_join(dir)) == OK, "created " + dir):
+			return
+	for rel in [ADDON + "plugin.cfg", ADDON + "plugin.gd", "main/ship_export_graph.gd"]:
+		if not _copy("res://", project, rel):
+			return
+	preset.set_value("preset.0.options", "shader_baker/enabled", false)
+	if not check(preset.save(project.path_join("export_presets.cfg")) == OK, "copied the Windows preset"):
+		return
 
-	# Save native binary scenes after import, just as the real ship builder does. A scene the preset excludes
-	# references the duplicate, so the test also catches a scan that treats excluded files as roots.
-	var builder := """extends SceneTree
+	if not _write_jpgs(donor):
+		return
 
-func _initialize() -> void:
-	for row in %s:
+	# Save compressed binary scenes in the editor, so the saver writes the external JPGs' UIDs too.
+	var builder := """@tool
+extends EditorPlugin
+
+func _enter_tree() -> void:
+	EditorInterface.get_resource_filesystem().filesystem_changed.connect(_build_scenes)
+
+func _build_scenes() -> void:
+	var rows := %s
+	for row in rows:
+		if not ResourceLoader.exists(row[1]):
+			return
+	EditorInterface.get_resource_filesystem().filesystem_changed.disconnect(_build_scenes)
+	for row in rows:
 		var sprite := Sprite2D.new()
 		sprite.texture = load(row[1]) as Texture2D
 		var scene := PackedScene.new()
-		var ok := sprite.texture != null and scene.pack(sprite) == OK and ResourceSaver.save(scene, row[0]) == OK
+		var ok := sprite.texture != null and scene.pack(sprite) == OK \
+			and ResourceSaver.save(scene, row[0], ResourceSaver.FLAG_COMPRESS) == OK
 		sprite.free()
 		if not ok:
+			push_error("could not build " + row[0])
+""" % str([[DAMAGE, FIXTURE_SHIP + "damage.jpg"], [WRECK, FIXTURE_SHIP + "wreck.jpg"], [IGNORED, DUPLICATE]])
+	if not _write(donor.path_join("fixture/test/build.gd"), builder) \
+			or not _write(donor.path_join("fixture/test/plugin.cfg"), '[plugin]\nname="Builder"\nscript="build.gd"') \
+			or not _child(donor, ["--import"]):
+		return
+
+	# Warm a separate checkout. The donor's old damage UID now belongs to stale.jpg, not damage.jpg.
+	# The two collision JPGs both claim the old wreck UID. The preset excludes the decoys and their UID map entries.
+	var damage_uid := _import_uid(donor.path_join(ship_dir + "damage.jpg.import"))
+	var wreck_uid := _import_uid(donor.path_join(ship_dir + "wreck.jpg.import"))
+	if damage_uid.is_empty() or wreck_uid.is_empty():
+		return
+	for rel in [ship_dir + "damage.jpg", DUPLICATE.trim_prefix("res://"), DECOYS[0], DECOYS[1]]:
+		for suffix in ["", ".import"]:
+			if not _copy(donor, project, rel + suffix):
+				return
+	for row in [[ship_dir + "damage.jpg", ResourceUID.id_to_text(ResourceUID.create_id())], [DECOYS[0], damage_uid],
+			[DECOYS[1], wreck_uid]]:
+		if _import_uid(project.path_join(row[0] + ".import"), row[1]).is_empty():
+			return
+	if not _child(project, ["--import"]):
+		return
+	# Copy the PC-built resources into the warm tree with their import metadata but no .uid files.
+	for p in [ship_dir + "wreck.jpg", ship_dir + "wreck.jpg.import", DECOYS[2], DECOYS[2] + ".import",
+			DAMAGE.trim_prefix("res://"), WRECK.trim_prefix("res://"), IGNORED.trim_prefix("res://")]:
+		if not _copy(donor, project, p):
+			return
+	if _import_uid(project.path_join(ship_dir + "wreck.jpg.import"), ResourceUID.id_to_text(ResourceUID.create_id())).is_empty() \
+			or _import_uid(project.path_join(DECOYS[2] + ".import"), wreck_uid).is_empty() \
+			or not _child(project, ["--import"]):
+		return
+
+	var probe := """extends SceneTree
+
+func _initialize() -> void:
+	for row in %s:
+		var deps := ResourceLoader.get_dependencies(row[0])
+		var uid := ResourceUID.text_to_id(row[1])
+		var resolved := ResourceUID.get_id_path(uid) if ResourceUID.has_id(uid) else ""
+		if deps.size() != 1 or deps[0].get_slice("::", 0) != row[1] or deps[0].get_slice("::", 2) != row[2] \
+				or ResourceLoader.get_resource_uid(row[2]) == uid or resolved not in row[3] \
+				or not ResourceLoader.exists(resolved):
+			printerr("FAIL: expected copied scene and conflicting UID path: ", row, " deps: ", deps, " UID path: ", resolved)
 			quit(1)
 			return
 	quit()
-""" % str([[DAMAGE, FIXTURE_SHIP + "damage.jpg"], [WRECK, FIXTURE_SHIP + "wreck.jpg"],
-		["res://fixture/test/ignored.scn", FIXTURE_SHIP + "duplicate.jpg"]])
-	if not _write(project.path_join("fixture/test/build.gd"), builder):
+""" % str([[DAMAGE, damage_uid, FIXTURE_SHIP + "damage.jpg", ["res://" + DECOYS[0]]],
+		[WRECK, wreck_uid, FIXTURE_SHIP + "wreck.jpg", ["res://" + DECOYS[1], "res://" + DECOYS[2]]]])
+	var probe_path := scratch.path_join("probe.gd")
+	if not _write(probe_path, probe) or not _child(project, ["--script", probe_path]):
 		return
 	var pack := scratch.path_join("fixture.pck")
-	if not _child(project, ["--import"]) or not _child(project, ["--script", "res://fixture/test/build.gd"]):
-		return
 	if not _child(project, ["--export-pack", "Windows Desktop", pack]):
 		return
-
 	var receipt := FileAccess.get_file_as_string(pack.get_basename() + ".ship-picture-excludes.txt")
-	check(receipt == "# 1 unreferenced ship pictures excluded\n" + FIXTURE_SHIP + "duplicate.jpg",
-		"export receipt lists exactly the unreferenced duplicate")
-	if not check(ProjectSettings.load_resource_pack(pack, false), "mounted the fixture PCK"):
-		return
-	for row in [[DAMAGE, "damage.jpg"], [WRECK, "wreck.jpg"]]:
+	var lines := receipt.split("\n", false)
+	check(lines.slice(1) == PackedStringArray([DUPLICATE]), "export receipt drops only the unreferenced duplicate, got " + str(lines))
+	var header := receipt.get_slice("\n", 0)
+	check(header.begins_with("# 1 unreferenced ship pictures excluded; roots ") and header.get_slice(",", 0).get_slice("roots ", 1).to_int() >= 2
+		and header.ends_with(", gen/wreck pictures 1, gen/damage pictures 1, missing generated ship picture sources 0"),
+		"receipt counts the export roots and generated ship pictures, got " + header)
+
+	# Use a fresh process so the pack supplies its own UID cache, as in the shipped game.
+	var verify := """extends SceneTree
+
+func _initialize() -> void:
+	var ok := true
+	for row in %s:
 		var scene := ResourceLoader.load(row[0]) as PackedScene
 		var sprite := scene.instantiate() as Sprite2D if scene else null
-		check(sprite != null and sprite.texture != null and sprite.texture.resource_path == FIXTURE_SHIP + row[1],
-			row[0] + " loads with its imported JPG in the PCK")
+		if sprite == null or sprite.texture == null or sprite.texture.resource_path != row[1]:
+			printerr("FAIL: ", row[0], " does not load with its intended JPG ", row[1])
+			ok = false
 		if sprite != null:
 			sprite.free()
-	check(not ResourceLoader.exists(FIXTURE_SHIP + "duplicate.jpg")
-		and not FileAccess.file_exists(FIXTURE_SHIP + "duplicate.jpg.import")
-		and not FileAccess.file_exists(FIXTURE_SHIP + "duplicate.jpg"), "unreferenced duplicate JPG is absent from the PCK")
+	var duplicate := %s
+	if ResourceLoader.exists(duplicate) or FileAccess.file_exists(duplicate + ".import") or FileAccess.file_exists(duplicate):
+		printerr("FAIL: unreferenced picture in pack: ", duplicate)
+		ok = false
+	quit(0 if ok else 1)
+""" % [str([[DAMAGE, FIXTURE_SHIP + "damage.jpg"], [WRECK, FIXTURE_SHIP + "wreck.jpg"]]), var_to_str(DUPLICATE)]
+	var verify_path := scratch.path_join("verify.gd")
+	if _write(verify_path, verify):
+		_child(scratch, ["--main-pack", pack, "--script", verify_path])
 
 
 func _run() -> void:
