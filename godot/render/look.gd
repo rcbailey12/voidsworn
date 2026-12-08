@@ -698,16 +698,17 @@ static func _detail_layer(m: BaseMaterial3D, faction: String) -> void:
 # each fitted scale gets its own copy (cached, so ships of one size still share). A material with no detail layer is
 # returned as it is. The Board audit of PR 1786 found the clash.
 static var _fit_cache := {}   # "material id|k" -> material (cleared in clear_static)
-static func fitted(m: Material, k: float) -> Material:
+static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Material:
 	var b := m as BaseMaterial3D
 	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
 		return m
 	var key := "%d|%.3f" % [m.get_instance_id(), absf(k)]
-	if not _fit_cache.has(key):
+	var cache: Dictionary = _fit_cache if stage_paint == null else stage_paint
+	if not cache.has(key):
 		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)
 		detail_fit(c, k)
-		_fit_cache[key] = c
-	return _fit_cache[key]
+		cache[key] = c
+	return cache[key]
 
 
 # Issue 1777: after ShipView fits a hull (scale k from object space to game units), keep the grain the same size in game

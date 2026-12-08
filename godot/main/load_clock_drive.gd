@@ -308,12 +308,30 @@ func _plates_shown(stage) -> int:
 	return n
 
 
+# Release exports report zero for Godot's debug allocation monitor. Sample the game's Windows working set by PID,
+# outside the click-to-order interval. A failed sample is missing data, not a flat 0 MB reading.
+static func process_ram_sample() -> Dictionary:
+	if OS.get_name() == "Windows":
+		var out: Array = []
+		var query := "(Get-Process -Id %d -ErrorAction Stop).WorkingSet64" % OS.get_process_id()
+		var ps := OS.get_environment("SystemRoot").path_join("System32/WindowsPowerShell/v1.0/powershell.exe")
+		if OS.execute(ps, ["-NoProfile", "-NonInteractive", "-Command", query], out) == 0 and not out.is_empty():
+			var bytes := str(out[0]).strip_edges()
+			if bytes.is_valid_int() and int(bytes) > 0:
+				return {"ram_mb": snappedf(int(bytes) / 1048576.0, 0.1), "ram_source": "windows_working_set"}
+	var tracked := Performance.get_monitor(Performance.MEMORY_STATIC)
+	if tracked > 0:
+		return {"ram_mb": snappedf(tracked / 1048576.0, 0.1), "ram_source": "godot_static"}
+	return {"ram_mb": null, "ram_source": "unavailable"}
+
+
 # Issue 3055: the 10-battle soak. Before each Quick battle press (the title quiet, the last battle freed or parked), one
 # line of what the process holds: nodes, orphans, objects, resources, RAM and video memory, and the nodes of the title's
 # backdrop battle and of the kept battle stage apart (the backdrop changes faction and map each visit).
 func _soak_row(i: int) -> void:
 	var sc = main.showcase
 	var stage = main.get("stage_battle")
+	var stage_fx = stage.gfx if is_instance_valid(stage) else null
 	var count := func(n) -> int:
 		if n == null or not is_instance_valid(n):
 			return 0
@@ -322,14 +340,20 @@ func _soak_row(i: int) -> void:
 		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
 		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
 		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
-		"ram_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.1),
 		"vram_mb": snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, 0.1),
 		"tex_mb": snappedf(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, 0.1),
 		"buf_mb": snappedf(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, 0.1),
 		"backdrop_nodes": count.call(sc), "stage_nodes": count.call(stage),
 		"stage_battles": int(stage.get("stage_battles")) if stage != null and is_instance_valid(stage) else 0,
 		"stager_keys": int(stage.stage.seen_count()) if stage != null and is_instance_valid(stage) and stage.get("stage") != null else 0,
+		"stage_models": stage.stage_model_count() if is_instance_valid(stage) else 0,
+		"stage_shield_poses": stage_fx.shield_poses.size() if is_instance_valid(stage_fx) else 0,
+		"stage_damage_templates": stage_fx._damage_templates.size() if is_instance_valid(stage_fx) else 0,
+		"stage_power_templates": stage_fx._power_templates.size() if is_instance_valid(stage_fx) else 0,
+		"world_bake_textures": preload("res://world/world_bake.gd").cached_texture_count(),
 		"stage_plates_shown": _plates_shown(stage), "stage_debris_stock": _debris_stock(stage)}
+	row.merge(process_ram_sample())
+	row.merge(preload("res://fx/fx_hull.gd").kept_hull_counts())
 	print("[loadclock] soak %s" % JSON.stringify(row))
 	var f: FileAccess = null
 	var p := LoadClock.path.get_basename() + "_soak.jsonl"

@@ -1,11 +1,9 @@
 @echo off
-rem Issue 3055 run 1, packaged-exe check of the kept battle stage. Measure only.
+rem Issue 3055 run 2, packaged-exe check of the kept battle stage. Measure only.
 rem The Board queues it with the reviewed head: OPUS3055_EXE.bat <40-character commit>
-rem 1. g2_export.bat on that checkout with G2_EXPORT_TO: the usual export, export check and 2-battle bot smoke, then the
-rem    build goes to build\export-3055-<first 8 of the commit>, never into build\export (Ryan's exe stays as it is).
-rem 2. That exe, windowed, GPU solo, fresh profile: two Quick battles back to back with PR 3015's load clock drive
-rem    (quick:2, seed 1001, the stage on as the game's default). load_clock_report.js is not used (it wants three
-rem    launches); stage_soak_report.js checks both battles finished on one stage and writes exe.md with the times.
+rem 1. g2_export.bat with G2_NO_PROMOTE: export, check and bot smoke on a separate candidate. The installed exe stays.
+rem 2. That exe, windowed, GPU solo, fresh profile: 12 Quick Battles, seed 1001, with PR 3015's load clock drive.
+rem    stage_soak_report.js checks the first four repeats and writes the full memory and timing series to exe.md.
 rem The export folder is about 7 GB: rebuildable, the janitor's once the Board has the numbers.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3055exe"
@@ -64,25 +62,28 @@ del /q "%OJ_REPO%\godot\zz_exe3055_gen_check.gd" "%OJ_REPO%\godot\zz_exe3055_gen
 if not "%GC_RC%"=="0" (call "%JW%" fail "gen dependency check, see exe\gen_check_log.txt" & exit /b 1)
 findstr /b /c:"[gencheck] OK" "%O%\gen_check_log.txt" >nul || (call "%JW%" fail "gen dependency check printed no OK line, see exe\gen_check_log.txt" & exit /b 1)
 set "PC_GPU_MODE="
-set "X=%VT%\build\export-3055-%PIN_NEW:~0,8%"
-set "G2_EXPORT_TO=%X%"
+set "G2_NO_PROMOTE=1"
 rem Artoo on PR 3079: this export writes its own log, never the shared shots\g2_export_log.txt another export may truncate.
 set "G2_LOG=%O%\g2_export_log.txt"
 pushd "%VT%\build"
 call "%OJ_REPO%\tools\pc\jobs\g2_export.bat" "%OJ_REPO%\godot" > "%O%\export_call.txt" 2>&1
 set "EX_RC=%ERRORLEVEL%"
 popd
-set "G2_EXPORT_TO="
+set "G2_NO_PROMOTE="
 set "G2_LOG="
 if not "%EX_RC%"=="0" (call "%JW%" fail "g2_export, see exe\g2_export_log.txt" & exit /b 1)
+set "X="
+for /f "usebackq tokens=1,* delims==" %%A in ("%O%\export_call.txt") do if "%%A"=="G2_CANDIDATE" set "X=%%B"
+if not defined X (call "%JW%" fail "g2_export returned no candidate path" & exit /b 1)
 if not exist "%X%\Voidsworn.exe" (call "%JW%" fail "no Voidsworn.exe in the test export folder" & exit /b 1)
 set "VS_LOAD_CLOCK_QUICK_SEED=1001"
 set "PC_GPU_MODE=solo"
 set "VS_LOAD_CLOCK=%O%\exe.jsonl"
-set "VS_LOAD_CLOCK_DRIVE=quick:2"
-set "JW_STEP=exe launch" & set "JW_OPTIONAL=1" & set "JW_EXPECT=%O%\exe.jsonl" & call "%JW%" run 1200 "%X%\Voidsworn.exe" > "%O%\exe_console.txt" 2>&1
+set "VS_LOAD_CLOCK_DRIVE=quick:12"
+set "JW_STEP=exe launch" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\exe.jsonl" & call "%JW%" run 1200 "%X%\Voidsworn.exe" > "%O%\exe_console.txt" 2>&1
+if "%JW_REQUEUED%"=="1" exit /b 129
 set "PC_GPU_MODE="
 set "VS_LOAD_CLOCK="
 set "VS_LOAD_CLOCK_DRIVE="
-set "JW_STEP=exe report" & set "JW_EXPECT=%O%\exe.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_REPO%\tools\pc\jobs\stage_soak_report.js" "%O%" exe 2 > "%O%\exe_report_console.txt" 2>&1
-exit /b 0
+set "JW_STEP=exe report" & set "JW_EXPECT=%O%\exe.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_REPO%\tools\pc\jobs\stage_soak_report.js" "%O%" exe 12 --packaged > "%O%\exe_report_console.txt" 2>&1
+exit /b %ERRORLEVEL%

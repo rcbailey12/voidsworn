@@ -13,6 +13,8 @@ const FX := preload("res://fx/fx.gd")
 const SV := preload("res://render/ship_view.gd")
 const MAP3D := preload("res://ui/campaign/map3d.gd")
 const StageIn := preload("res://render/stage_in.gd")
+const ClockDrive := preload("res://main/load_clock_drive.gd")
+const StaticCaches := preload("res://render/static_caches.gd")
 
 var failures := 0
 
@@ -48,6 +50,10 @@ func _args_for(k: int) -> Dictionary:
 
 
 func _run() -> void:
+	if OS.get_name() == "Windows":
+		var mem := ClockDrive.process_ram_sample()
+		_check(mem["ram_source"] == "windows_working_set" and float(mem.get("ram_mb", 0)) > 0,
+			"the packaged soak's Windows working set reader returns a positive sample (%s)" % str(mem))
 	var b = BATTLE.instantiate()
 	b.stage_mode = true
 	b.external = true
@@ -60,6 +66,8 @@ func _run() -> void:
 	var nodes_after_reset: Array = []
 	var seen_after_reset: Array = []
 	var fx_kids: int = b.gfx.get_child_count()
+	var old_root = b.hud.root
+	var old_ledger = b.hud.ledger
 	for k in range(1, 5):
 		b.start_default()
 		if not await _load_to_cover(b, k):
@@ -70,8 +78,30 @@ func _run() -> void:
 		_check(b.world != null and (b.views as Dictionary).size() == ships, "battle %d has its world and ship views" % k)
 		var old_hud = b.hud
 		var old_api = b.api
+		old_hud.show_ask({"kind": "test", "id": "old_ship"})
+		old_hud.ledger.fleet_page = 2
+		old_hud.ledger._pressed = {"id": "old_ship"}
+		old_hud.add_log("Stale battle line", "s")
+		old_hud.toast("Stale toast")
+		old_hud.make_float("Stale float", Color.WHITE)
+		var old_plate := preload("res://ui/battle/ship_plate.gd").new()
+		old_hud.plates_root.add_child(old_plate)
+		old_hud.plates["old_ship"] = old_plate
+		b.gfx.dstate["pd_puff_ends"] = [Vector3.ONE]
+		b.gfx.shield_poses["test_stock"] = [BoxMesh.new()]
+		var pilot_stock: Array = b.gfx._pilot_stock
+		var abandoned_think := ["waiting"]
+		if k == 2:
+			var think := func() -> void:
+				abandoned_think[0] = await b._think_batch(func() -> Dictionary:
+					OS.delay_msec(1000)
+					return {"events": [{"t": "stale"}], "view": old_api.view()}, true)
+			think.call()
+			_check(b.thinking and b._think_tid >= 0, "the abandoned battle starts an enemy worker before the park")
 		# leave the battle as main.gd does: park, free the battle's nodes (main does it in slices), reset
 		b.park_stage()
+		if k == 2:
+			_check(not b.thinking and b._think_tid < 0 and b.handed_off_running(), "park hands off the running enemy worker")
 		_check(not b.visible and not b.can_process(), "battle %d: the parked stage is hidden and off" % k)
 		_check(not b._world_environment.is_inside_tree() and not b.cam.current, "battle %d: the parked stage gives up the sky and the camera" % k)
 		# Artoo on PR 3079: the kept first-draw stager must not keep keys of objects a battle freed. Plant one freed
@@ -111,16 +141,28 @@ func _run() -> void:
 		# the WorldEnvironment is out of the tree while the stage is parked
 		_check(b.get_children(true).size() == kids - 1, "battle %d: only the stage's own %d children left (%d)" % [k, kids - 1, b.get_children(true).size()])
 		_check(b.board.get_child_count() == 0 and b.marker_root.get_child_count() == 0, "battle %d: the board and markers are empty" % k)
-		_check(b.hud != old_hud and is_instance_valid(b.hud) and not is_instance_valid(old_hud), "battle %d: a fresh HUD" % k)
+		_check(b.hud == old_hud and b.hud.root == old_root and b.hud.ledger == old_ledger, "battle %d: kept HUD shell" % k)
+		_check(b.hud.ask_panel == null and old_ledger.ask.is_empty() and old_ledger.fleet_page == 0 and old_ledger._pressed.is_empty(),
+			"battle %d: no old fleet page, click or prompt" % k)
+		_check(b.hud.log_text.get_parsed_text().is_empty() and b.hud.toast_lbl.text.is_empty() and b.hud.plates.is_empty(),
+			"battle %d: no old log, toast or plate" % k)
+		_check(not b.gfx.dstate.has("pd_puff_ends") and b.gfx.shield_poses.has("test_stock") and is_same(pilot_stock, b.gfx._pilot_stock),
+			"battle %d: live puff state gone, fitted shield and warm cards kept" % k)
 		_check(old_api != null and b.result.is_empty() and not b.ended and not b.retiring and (b.batches as Array).is_empty(), "battle %d: the script state is a fresh scene's" % k)
 		_check(b.env.background_mode == env_bg and is_equal_approx(b.key_light.light_energy, key_energy), "battle %d: environment and key light as the stage made them" % k)
 		await process_frame
 		await process_frame
+		if k == 2:
+			_check(abandoned_think[0] == null, "the parked battle's enemy step cannot publish a batch into the next battle")
+		_check(b.hud.floats_root.get_child_count() == 0, "battle %d: no old floating callouts" % k)
 		nodes_after_reset.append(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
 		b.args = _args_for(k + 1)
 		b.unpark_stage()
 		_check(b.visible and b.can_process() and b._world_environment.is_inside_tree() and b.cam.current, "battle %d: the stage is back for the next battle" % k)
 	print("battle_stage_3055_check: nodes after each reset %s, stager keys %s" % [str(nodes_after_reset), str(seen_after_reset)])
+	_check(nodes_after_reset.size() == 4, "all four battles loaded and reset")
+	await _model_reuse(b)
+	_model_cache_limit(b)
 	if seen_after_reset.size() >= 3:
 		_check(int(seen_after_reset[-1]) <= int(seen_after_reset[1]), "the first-draw stager's keys do not grow battle over battle (%s)" % str(seen_after_reset))
 	if nodes_after_reset.size() >= 3:
@@ -156,8 +198,69 @@ func _run() -> void:
 	while (FX.retired_count() > 0 or SV.retired_build_count() > 0) and Time.get_ticks_msec() - tw < 20000:
 		await process_frame
 	_map3d_release()
+	await process_frame
+	StaticCaches.clear_all()
 	print("battle_stage_3055_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(0 if failures == 0 else 1)
+
+
+func _model_reuse(b: Node) -> void:
+	var key := "stage_3055_fixture"
+	var path := "user://" + key + ".tscn"
+	var model := Node3D.new()
+	var part := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.material = StandardMaterial3D.new()
+	part.mesh = box
+	model.add_child(part)
+	part.owner = model
+	var packed := PackedScene.new()
+	var packed_ok := packed.pack(model) == OK
+	model.free()
+	if not packed_ok or ResourceSaver.save(packed, path) != OK:
+		_check(false, "could not save the test ship's imported scene fixture")
+		return
+	var ships: Dictionary = SV.manifest().get_or_add("ships", {})
+	ships[key] = {"res": path}
+	var unit := {"id": "old", "code": key, "fac": "voidsworn", "cls": "Frigate", "facing": 0}
+	b._preload[path] = ResourceLoader.load(path)
+	var paint: Dictionary = b._stage_model_paint(path)
+	var first := SV.new()
+	first.stage_paint = paint
+	first.setup(unit, Vector3.ZERO)
+	var old_mesh: MeshInstance3D = first.meshes[0]
+	var old_paint := old_mesh.get_active_material(0)
+	var old_geometry := old_mesh.mesh
+	var old_id := old_mesh.get_instance_id()
+	old_mesh.set_surface_override_material(0, StandardMaterial3D.new())   # live damage replaces a node binding
+	first.free()
+	await process_frame
+	unit["id"] = "new"
+	b._preload_hulls({"units": [unit]})
+	_check(b._preload.get(path) == paint["source"], "repeat preload holds the same imported scene")
+	var next := SV.new()
+	next.stage_paint = b._stage_model_paint(path)
+	next.setup(unit, Vector3.ONE)
+	var new_mesh: MeshInstance3D = next.meshes[0]
+	_check(old_paint != null and new_mesh.get_active_material(0) == old_paint and new_mesh.mesh == old_geometry,
+		"a repeat uses the same clean paint and imported geometry")
+	_check(new_mesh.get_instance_id() != old_id and next.position == Vector3.ONE, "a repeat builds fresh ship nodes and pose")
+	next.free()
+	b._drop_preload()
+	ships.erase(key)
+
+
+func _model_cache_limit(b: Node) -> void:
+	var source := PackedScene.new()
+	for i in range(b.STAGE_MODEL_LIMIT + 1):
+		var key := "test_model_%d" % i
+		b._preload[key] = source
+		var paint: Dictionary = b._stage_model_paint(key)
+		paint["base"]["sample"] = StandardMaterial3D.new()
+		_check(is_same(b._stage_model_paint(key), paint), "a repeat takes the same model paint cache")
+	_check(b.stage_model_count() == b.STAGE_MODEL_LIMIT and not b._stage_models.has("test_model_0"),
+		"the stage keeps at most its model limit and drops the oldest model")
+	b._drop_preload()
 
 
 func _map3d_release() -> void:

@@ -1100,7 +1100,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 
 # Issue 1289: posing a fitted skin (copy, offset, upload, hit collider) cost every arriving ship 100 ms or more in its
 # arrival frame, cache hit or not. A pose depends only on the cached skin and its offset from the core, so the battle's
-# effects keep each pose they built (fx.shield_poses, freed with the battle) and a second ship of the same hull shares it.
+# effects keep a bounded set of poses (fx.shield_poses, freed with the stage) and a second ship of the same hull shares it.
 # Both are read only after this: the shield draws the mesh with its own material and hit tests read the collider.
 func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
 	var off := bob - hull.shield_centre()
@@ -1114,6 +1114,9 @@ func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
 	var t0 := Time.get_ticks_usec()
 	var skin := _pose_shield_skin(arrays, bob)
 	if poses is Dictionary:
+		# Rotating fleets and offsets must not leave every posed mesh and collider in the kept stage.
+		if poses.size() >= 32:
+			poses.erase(poses.keys()[0])
 		poses[pk] = [skin, _shield_tm, _shield_contacts]
 		fx.pend("shield_pose", t0)
 	return skin

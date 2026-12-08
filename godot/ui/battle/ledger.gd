@@ -65,6 +65,28 @@ var f_med: Font
 var f_num: Font
 
 
+func reset_encounter() -> void:
+	top = {}
+	info = {}
+	nem = {}
+	rows = []
+	ship = {}
+	playing = false
+	target = {}
+	card = {}
+	cmd = {}
+	ask = {}
+	phase = {}
+	retreat = {}
+	detail_bb = ""
+	fleet_fit = {}
+	fleet_page = 0
+	_fleet_id = ""
+	_hover = -1
+	_pressed = {}
+	mark()
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP

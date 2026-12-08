@@ -70,6 +70,10 @@ static var _hull_geometry := {}
 static var _render_partitions := {}
 
 
+static func kept_hull_counts() -> Dictionary:
+	return {"hull_geometry": _hull_geometry.size(), "hull_room_partitions": _render_partitions.size()}
+
+
 # The worker owns its snapshot. Leave only sets this flag and hands the task to ShipView to join.
 class GeometryCancel:
 	extends RefCounted

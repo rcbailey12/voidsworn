@@ -130,6 +130,57 @@ var _resize_t := -1.0               # counts down to a rebuild after the window 
 var _last := {}                     # the last call of each setter, replayed after a rebuild
 
 
+# The stage keeps the layout, fonts and its existing signal wiring. Clear only the contents a fight filled.
+func reset_encounter() -> void:
+	hide_end()
+	hide_menu()
+	hide_tipcard()
+	hide_ask()
+	loading(false)
+	if bool(_last.get("letterbox", false)):
+		letterbox(false)
+	_last.clear()
+	_rows = []
+	_info = {}
+	_card_info = {}
+	_panel_info = {}
+	_phase_kind = ""
+	_round = 1
+	log_open = false
+	_log_follow_folded = false
+	_log_lines.clear()
+	log_text.clear()
+	log_panel.hide()
+	root.move_child(log_panel, ledger.get_index() + 1)
+	_log_bar()
+	ledger.reset_encounter()
+	ledger.log_follow_folded = false
+	ledger.log_collapsed = log_collapsed
+	legend_open = false
+	_legend = {}
+	_draw_legend()
+	tip.hide()
+	dtip.hide()
+	_tip_at = Vector2.ZERO
+	aichip.hide()
+	banner_lbl.text = ""
+	banner_lbl.modulate.a = 0.0
+	_banner_t = 0.0
+	_banner_dur = 0.0
+	toast_lbl.text = ""
+	toast_lbl.modulate.a = 0.0
+	_toast_t = 0.0
+	set_edge_guides([])
+	comms.clear()
+	plates_root.reset_encounter()
+	for f in floats_root.get_children():
+		f.hide()
+		f.queue_free()
+	_resize_t = -1.0
+	if get_viewport().get_visible_rect().size != _built_vs or absf(scale_for(_built_vs) - k) >= 0.004:
+		_rebuild()
+
+
 func _build_all() -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)

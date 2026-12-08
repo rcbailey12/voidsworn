@@ -19,6 +19,10 @@ const TMP_MAX_AGE := 86400
 const USED_INDEX := "used.json"
 static var _cache := {}
 static var _textures := {}
+
+
+static func cached_texture_count() -> int:
+	return _textures.size()
 # Tickets, pins and the image/texture cache belong to the main thread.
 var _jobs := {}
 var _thread: Thread

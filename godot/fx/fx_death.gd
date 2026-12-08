@@ -2167,6 +2167,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		job["plan"] = label_layout["plan"]
 		job["seeds"] = label_layout["seeds"]
 	job["damage_revision"] = s.damage_revision
+	job["session_cut"] = cut.task < 0   # the exact cover cut from an earlier battle, with this ship's paint rebound
 	job["out"] = null
 	if s.dead:
 		job["death_priority"] = true
