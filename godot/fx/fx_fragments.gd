@@ -473,16 +473,19 @@ static func station_sites(station: Node3D, count: int) -> Array[Dictionary]:
 				if axis.is_zero_approx(): continue
 				var wp := mi.to_global(point)
 				var radial := wp - center
-				var outward := radial.normalized().dot(axis) if radial.length() > 0.01 else 0.5
-				var up_score := axis.y * 0.7 + clampf(outward, -0.5, 1.0) * 0.6 + radial.length() * 0.03
-				candidates.append({"p": wp, "n": axis, "score": up_score, "az": atan2(radial.z, radial.x),
+				var r_len := radial.length()
+				var outward := radial.normalized().dot(axis) if r_len > 0.01 else 0.5
+				# Keep hero blowout sites on visible outer/mid-deck station faces rather than extreme high spire tips.
+				var spire_pen := maxf(absf(radial.y) - 6.0, 0.0) * 0.22
+				var up_score := axis.y * 0.65 + clampf(outward, -0.5, 1.0) * 0.70 + minf(r_len, 18.0) * 0.04 - spire_pen
+				candidates.append({"p": wp, "n": axis, "score": up_score, "az": atan2(radial.z, radial.x), "r": r_len,
 					"finish": _finish(mi.global_basis, arrays, material, Vector3i(t, t + 1, t + 2), point)})
 	if candidates.is_empty(): return []
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) > float(b["score"]))
 	var sites: Array[Dictionary] = []
 	var site_az: Array[float] = []
 	var used := {}
-	# First pick highest-scoring upper/outer site, then greedily pick sites separated in angle and 3D space.
+	# First pick a hero mid-hub/inner-ring face visible in close-up (cam 26) and battle cam (170), then fan out around the ring.
 	for k in count:
 		var best_idx := -1
 		var best_val := -INF
@@ -495,7 +498,11 @@ static func station_sites(station: Node3D, count: int) -> Array[Dictionary]:
 				min_dist = minf(min_dist, (cand["p"] as Vector3).distance_to(sites[si]["p"] as Vector3))
 				var da := absf(wrapf(float(cand["az"]) - site_az[si], -PI, PI))
 				min_ang = minf(min_ang, da)
-			var val := float(cand["score"]) + (0.0 if sites.is_empty() else min_ang * 1.4 + minf(min_dist, 18.0) * 0.12)
+			var val := float(cand["score"])
+			if sites.is_empty():
+				val -= maxf(float(cand["r"]) - 10.0, 0.0) * 0.20
+			else:
+				val += min_ang * 1.4 + minf(min_dist, 18.0) * 0.12
 			if val > best_val:
 				best_val = val
 				best_idx = ci

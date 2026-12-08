@@ -5369,20 +5369,22 @@ static func _tear_point(s, s_frac: float, line_b: bool) -> Dictionary:
 	var gm: Array = s.get_meta("death_grow", [])
 	if gm.size() < 4: return {}
 	var g: Vector3 = gm[0]
-	var half: float = gm[1]
 	var at: Vector3 = gm[2]
 	var axis: Vector3 = gm[3]
 	if line_b and s.has_meta("death_line_b"):
 		at = s.get_meta("death_line_b")[0]
 		axis = s.get_meta("death_line_b")[1]
+	# Issue 3376 item 5: bound the tear walk to the hull cross-section at the seam (never adding 0.5*L along X),
+	# and keep every pre-break flash tightly within 0.04 L of the actual break plane.
+	var h = s.hull
+	var half: float = absf(g.y) * h.H * 0.42 + absf(g.z) * h.W * 0.42 + absf(g.x) * h.L * 0.16 + 0.05
 	var q: Vector3 = at + g * half * s_frac
-	var L: float = s.hull.L
-	var hit: Dictionary = s.hull.ray(q + Vector3.UP * L, Vector3.DOWN)
+	var L: float = h.L
+	var hit: Dictionary = h.ray(q + Vector3.UP * L, Vector3.DOWN)
 	if hit.is_empty():
-		hit = s.hull.ray(q - g * L, g)
+		hit = h.ray(q - g * L, g)
 	if hit.is_empty(): return {}
-	# keep it on the line even where the ray met a tower to one side of it
-	if absf(((hit["p"] as Vector3) - at).dot(axis)) > L * 0.08: return {}
+	if absf(((hit["p"] as Vector3) - at).dot(axis)) > L * 0.04: return {}
 	return hit
 
 
@@ -5446,12 +5448,14 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	# Behind the tear's tip (it moves from -1.15 to 1.15 of the half span between tear_open and tear_full); a lance cut
 	# is drawn at once, so its blasts simply walk the line.
 	var u: float = (float(tl.chain[i]) - tl.tear_open) / maxf(tl.tear_full - tl.tear_open, 0.01)
-	var frac: float = clampf(-1.15 + 2.3 * u - 0.2, -0.85, 0.85)
+	var frac: float = clampf(-0.75 + 1.5 * u - 0.12, -0.55, 0.55)
 	if cause == "cut" or line_b:
-		frac = lerpf(-0.7, 0.7, (float(i) + 0.5) / float(n_chain))
+		frac = lerpf(-0.50, 0.50, (float(i) + 0.5) / float(n_chain))
 	var hit := _tear_point(s, frac, line_b)
 	if hit.is_empty():
-		hit = _tear_point(s, frac * 0.5, line_b)
+		hit = _tear_point(s, frac * 0.4, line_b)
+	if hit.is_empty():
+		hit = _tear_point(s, 0.0, line_b)
 	if hit.is_empty(): return
 	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
@@ -5770,48 +5774,62 @@ static func gas_puff(fx, src, p: Vector3, n: Vector3, at: float, length: float, 
 		if _pilot_surface_death(src) and frame is Transform3D: fx.record_surface_origin(src, "death puff", p, frame)
 
 
-# Beat 2's flash lands on the lip of the torn face. If it cannot vent, it keeps a small local puff and real debris.
-static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: Color, cause: String, tl: DeathTimeline, gas_vents: int, joint: Vector3) -> void:
+# Beat 2's flash lands on the live opening break seam and split gap, moving with the separating pieces.
+static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: Color, cause: String, tl: DeathTimeline, gas_vents: int, joint: Vector3,
+		peer_ref: WeakRef = null, peer_local := Vector3.ZERO) -> void:
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion():
 		fx.resolve_death_core(s, false)
 		return
-	var p: Vector3 = node.to_global(local)
+	var peer: Node3D = peer_ref.get_ref() as Node3D if peer_ref != null else null
+	if not is_instance_valid(peer) or peer.is_queued_for_deletion():
+		peer = null
+	var pa: Vector3 = node.to_global(local)
+	var pb: Vector3 = peer.to_global(peer_local) if peer != null else pa
+	# Place the flash and core in the live opening split gap when the two lips are still within the hull surface
+	# tolerance (0.14 L -> midpoint <= 0.07 L from node's plating, always inside fx.record_spawn's 0.08 L check).
+	var use_mid: bool = peer != null and pa.distance_to(pb) <= float(s.hull.L) * 0.14
+	var p: Vector3 = pa.lerp(pb, 0.5) if use_mid else pa
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death fireball", p, frame)
 	var capital := tl.tier == "capital"
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
-	# One light spills across both faces from just inside the open joint. The fire still starts on the lip.
+	# One light spills across both faces from just inside the open joint. The fire still starts on the break.
 	var light_at := p + (frame * joint - p).limit_length(float(s.hull.L) * 0.10) if joint.is_finite() else p
-	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w, light_at)
+	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w, light_at, local, peer, peer_local)
 	fx.resolve_death_core(s, true)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
 	if needs_body:
 		_queue_body_puff(fx, s, p, frame, 180.0, node)
 	# Issue 3376: give smoky big metal deaths (Hullbreaker charcoal soot, Meridian cool-slate ozone smoke)
-	# a compact unheated post-core smoke plume rooted on the torn lip that outlives the 0.66 s flame (R529).
+	# compact unheated post-core smoke plumes rooted on BOTH separating break lips that move with the pieces (R529).
 	var smoke_share := dsmoke(s)
 	if s.death_big and smoke_share > 0.0 and not _sunward_tear(s) and fx.quality != "low":
 		var L_s: float = s.hull.L
-		var inherited_s: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.45
 		var plume_life := 2.2 if smoke_share >= 0.45 else 1.75
 		var plume_len := L_s * (0.48 if smoke_share >= 0.45 else 0.34)
 		var plume_den := 0.92 if smoke_share >= 0.45 else 0.72
 		var side_v := away_w.cross(Vector3.UP if absf(away_w.y) < 0.9 else Vector3.RIGHT).normalized()
 		for pi in 2:
 			var lean := (Vector3.UP * 0.65 + away_w * 0.55 + side_v * (0.38 if pi == 0 else -0.38)).normalized()
-			var pl := DAMAGE_PLUME.puff(fx, s.faction, p, lean, fx.now + 0.16 + 0.10 * pi, plume_len * (1.0 if pi == 0 else 0.80),
-				plume_life, minf(smoke_share * 1.65, 1.0), inherited_s + lean * L_s * 0.05, plume_den, 1.05, false)
+			var p_node: Node3D = peer if (pi == 1 and peer != null) else node
+			var p_loc: Vector3 = peer_local if (pi == 1 and peer != null) else local
+			var p_pos: Vector3 = p_node.to_global(p_loc)
+			var p_frame: Transform3D = p_node.global_transform * Transform3D(Basis.IDENTITY, -(p_node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
+			var pl_born: float = float(fx.now) + 0.16 + 0.10 * pi
+			var pl := DAMAGE_PLUME.puff(fx, s.faction, p_pos, lean, pl_born, plume_len * (1.0 if pi == 0 else 0.80),
+				plume_life, minf(smoke_share * 1.65, 1.0), lean * L_s * 0.04, plume_den, 1.05, false)
 			if pl != null:
 				var pm := pl.material_override as ShaderMaterial
 				pm.render_priority = 0
 				pm.set_shader_parameter("loop_curl", PILOT.SPLIT_GAS_CURL)
 				pm.set_shader_parameter("loop_tip", 0.30)
 				pm.set_shader_parameter("loop_tip_end", 0.72)
-				pl.set_meta("spawn_frame", frame)
-				fx.record_spawn(s, p, false, frame)
+				pl.set_meta("spawn_frame", p_frame)
+				fx.record_spawn(s, p_pos, false, p_frame)
+				_track_on_break(fx, pl, p_node, p_loc, null, Vector3.ZERO, 0.0, pl_born, plume_life)
 	# Strained and capital wrecks do not get the old broad gas veil.
 	if needs_body and not capital and not fx.death_story and fx.quality != "low":
 		fx.later(fx.now + CORE_VEIL_DELAY, _core_gas_veil.bind(fx, s, node_ref, local,
@@ -6417,9 +6435,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		var tear_site := _edge_sites(pc, cen, face_view, 1)[0]
 		if _pilot_surface_death(s):
 			var skin: Dictionary = h.contact_surface(cen + tear_site, face_view, true)
-			if not skin.is_empty(): tear_site = skin.p - cen
-		else:
-			tear_site += face_view * h.L * 0.02
+			if not skin.is_empty() and (cen + tear_site).distance_to(skin.p) <= h.L * 0.04:
+				tear_site = skin.p - cen
 		node.set_meta("tear_site", tear_site)
 		# R367 round 2: a Hegemony break's arcs are pinned to points on each piece's own torn face (Artoo on PR 1418)
 		if boom_style(s) == "arc": node.set_meta("arc_sites", _edge_sites(pc, cen, face_view, 8))
@@ -6523,6 +6540,18 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		_glass_break_scrap(fx, s, wreck["nodes"], pane_order, inherited)
 	if story:
 		_gap_lights(fx, s, wreck, plan, xf, -1 if bu.is_empty() or bu["kind"] == "three" else _first_crack(s, plan))
+	var break_anchor := {}
+	if not organic and s.death_big and not wreck["nodes"].is_empty():
+		break_anchor = _break_core_anchor(s, wreck["nodes"], pieces, plan, fx.camera)
+		var a_lip: Node3D = break_anchor["node"]
+		a_lip.set_meta("tear_site", break_anchor["local"])
+		if is_instance_valid(break_anchor["peer"]):
+			(break_anchor["peer"] as Node3D).set_meta("tear_site", break_anchor["peer_local"])
+		s.set_meta("death_break_anchor", [
+			weakref(a_lip), break_anchor["local"],
+			weakref(break_anchor["peer"]) if is_instance_valid(break_anchor["peer"]) else null,
+			break_anchor["peer_local"],
+		])
 	fx.dstate["wrecks"].append(wreck)
 	_cap_wrecks(fx)
 	if break_origin.is_finite(): BEATS.on_break(fx, s, wreck, cause, break_origin, xf)
@@ -6539,26 +6568,21 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				fx.resolve_death_core(s, fx.ships.get(s.id) == s))
 		return
 	if s.death_big and s.has_meta("death_timeline") and not wreck["nodes"].is_empty():
-		# Beat 2: the core flashes at the lip of the torn face, on release for the Sunward.
+		# Issue 3376 item 5: anchor the core, flash, embers and smoke on the ACTUAL opening break seam and split gap
+		# (_first_crack and its opposing pair of wreck pieces), never blindly wreck["nodes"][0] or a port-bow corner.
 		var tl: DeathTimeline = s.get_meta("death_timeline")
-		var lip: Node3D = wreck["nodes"][0]
-		var local: Vector3 = lip.get_meta("tear_site", Vector3.ZERO)
+		var anchor_info := break_anchor if not break_anchor.is_empty() else _break_core_anchor(s, wreck["nodes"], pieces, plan, fx.camera)
+		var lip: Node3D = anchor_info["node"]
+		var local: Vector3 = anchor_info["local"]
+		var peer: Node3D = anchor_info["peer"]
+		var peer_local: Vector3 = anchor_info["peer_local"]
 		if not plan.get("bite", {}).is_empty():
-			# issue 484: the core goes off in the bite, on the piece nearest it; the bite's fragments and a cloud of
-			# plates fly out from there.
-			var bc: Vector3 = plan["bite"]["c"]
-			var bd := INF
-			for nd in wreck["nodes"]:
-				var dd: float = (nd.get_meta("piece_cen", Vector3.ZERO) as Vector3).distance_to(bc)
-				if dd < bd:
-					bd = dd
-					lip = nd
-			local = lip.get_meta("tear_site") if lip.has_meta("tear_site") else bc - (lip.get_meta("piece_cen", Vector3.ZERO) as Vector3)
 			_make_frags(fx, s, wreck, job, pieces, n_main, xf, inherited, T, T + tl.core_delay)
 			fx.later(T + tl.core_delay, _throw_frags.bind(fx, s, wreck, plan, weakref(lip), tl))
-		var joint := Vector3.INF
-		if tl.core_delay == 0.0 and not plan.is_empty(): joint = plan["breaks"][_first_crack(s, plan)]["at"]
-		fx.later(T + tl.core_delay, _big_core.bind(fx, s, weakref(lip), local, R, tint, cause, tl, gas_vents, joint))
+		var joint: Vector3 = anchor_info["joint"]
+		if tl.core_delay > 0.0: joint = Vector3.INF
+		fx.later(T + tl.core_delay, _big_core.bind(fx, s, weakref(lip), local, R, tint, cause, tl, gas_vents, joint,
+			weakref(peer) if is_instance_valid(peer) else null, peer_local))
 		_schedule_secondaries(fx, s, wreck, pieces, seeds, T, tl)
 		return
 	var flash_site := break_origin
@@ -6868,29 +6892,38 @@ const SPLIT_SPARK_SIDE := 0.55  # how far each second spray leans across the tea
 
 
 static func _split_sparks(fx, src, p: Vector3, dir: Vector3, frame, width: float, life: float, pixels: float,
-		soft: bool, velocity: Vector3, extra := false, power := SPLIT_SPARK_POWER) -> void:
+		soft: bool, velocity: Vector3, extra := false, power := SPLIT_SPARK_POWER) -> MeshInstance3D:
 	var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, dir, fx.now, width, life, power, pixels, soft, src, null,
 		velocity, frame, true, true)
-	if sparks == null: return
+	if sparks == null: return null
 	sparks.set_meta("split_extra", extra)
 	var mat := sparks.material_override as ShaderMaterial
 	mat.set_shader_parameter("metal_mote_tint", dcol(src, "spark", FLOOK_W.core(src.faction)))
 	# Sort the glowing scrap over the flame and soot so it stays visible through them.
 	mat.render_priority = 2
+	return sparks
 
 
 static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP, light_at := Vector3.INF) -> bool:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP, light_at := Vector3.INF,
+		wreck_local := Vector3.ZERO, peer: Node3D = null, peer_local := Vector3.ZERO) -> bool:
 	_boom += 1
-	var authored := _core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, wreck, away, light_at)
+	var authored := _core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, wreck, away, light_at,
+		wreck_local, peer, peer_local)
 	_boom -= 1
 	return authored
 
 
 static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP, light_at := Vector3.INF) -> bool:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP, light_at := Vector3.INF,
+		wreck_local := Vector3.ZERO, peer: Node3D = null, peer_local := Vector3.ZERO) -> bool:
 	if is_instance_valid(node): p = node.to_global(local_p)
 	if not p.is_finite() or R <= 0.0: return false
+	var track_a: Node3D = wreck if is_instance_valid(wreck) else null
+	var track_la: Vector3 = wreck_local if track_a != null and wreck_local != Vector3.ZERO else (track_a.get_meta("tear_site", Vector3.ZERO) if track_a != null else Vector3.ZERO)
+	var track_b: Node3D = peer if is_instance_valid(peer) else null
+	var track_lb: Vector3 = peer_local if track_b != null and peer_local != Vector3.ZERO else (track_b.get_meta("tear_site", Vector3.ZERO) if track_b != null else Vector3.ZERO)
+	var gap_blend: float = 0.5 if (track_a != null and track_b != null) else 0.0
 	if _pilot_surface_death(src) and frame is Transform3D: fx.record_surface_origin(src, "death flash", p, frame)
 	# Main core flashes use the approved row. Issue 462: a cruiser or capital death uses its class's row
 	# (band_override), whatever its drawn length.
@@ -6944,7 +6977,10 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			mat.set_shader_parameter("fac_smoke", 0.0)
 			if PILOT.death_key(src) == PILOT.GLASS:
 				PILOT.flash(fx, PILOT.GLASS, flash, p, away, src)
-		# Issue 3376: every non-Sunward faction death gets its own authored white-hot/prismatic flash card and ember layer.
+			if track_a != null:
+				_track_on_break(fx, flash, track_a, track_la, track_b, track_lb, gap_blend, fx.now, life)
+		# Issue 3376: every non-Sunward faction death gets its own authored white-hot/prismatic flash card and ember layer,
+		# anchored on the actual break seam and moving with the separating pieces.
 		# Keep Sunward's unbound fallback clean (pilot_layer_checks expects zero extra pilot_kind cards when Sunward maps are unbound).
 		if staged and fac_id != "chorus" and not _sunward_tear(src):
 			var flash_world := px * STAGING_UNITS_PER_PIXEL * 0.78
@@ -6952,19 +6988,33 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 				flash_world = minf(flash_world, float(src.hull.L) * 0.44)
 			var fl_kind := "flash_prism" if fac_id == "ithar" else "flash_burst"
 			var fl_life := (0.14 if fac_id == "deathless" else 0.16) if not soft else 0.32
-			core.flash_card(fx, src, p, fx.now, fl_life, flash_world, px * 0.65, fl_kind, fac_id, soft, 4.8, frame)
+			var fl_card: MeshInstance3D = core.flash_card(fx, src, p, fx.now, fl_life, flash_world, px * 0.65, fl_kind, fac_id, soft, 4.8, frame)
+			if fl_card != null and track_a != null:
+				_track_on_break(fx, fl_card, track_a, track_la, track_b, track_lb, gap_blend, fx.now, fl_life)
 			if fac_id == "deathless" and src != null and src.death_big:
-				# Eclipse white-gold snap flash right on the dim_scene beat (+0.18 s).
-				core.flash_card(fx, src, p, fx.now + 0.18, 0.12 if not soft else 0.24, flash_world * 0.72, px * 0.50,
+				# Eclipse white-gold snap flash right on the dim_scene beat (+0.18 s), tracking the live split gap.
+				var snap_life := 0.12 if not soft else 0.24
+				var snap_card: MeshInstance3D = core.flash_card(fx, src, p, fx.now + 0.18, snap_life, flash_world * 0.72, px * 0.50,
 					"flash_burst", fac_id, soft, 5.0, frame, core.GUTTER)
+				if snap_card != null and track_a != null:
+					_track_on_break(fx, snap_card, track_a, track_la, track_b, track_lb, gap_blend, fx.now + 0.18, snap_life)
 			if fx.quality != "low" and src != null and fac_id != "ithar":
 				var L_sp: float = src.hull.L
-				var vel_sp: Vector3 = src.get_meta("death_velocity", Vector3.ZERO) * 0.4 + away * L_sp * 0.12
-				_split_sparks(fx, src, p, away, frame, L_sp * 0.42, 0.40, px * 0.52, soft, vel_sp, true, 3.0)
+				var vel_sp: Vector3 = away * L_sp * 0.12
+				var sp_a := _split_sparks(fx, src, p, away, frame, L_sp * 0.42, 0.40, px * 0.52, soft, vel_sp, true, 3.0)
+				if sp_a != null and track_a != null:
+					_track_on_break(fx, sp_a, track_a, track_la, null, Vector3.ZERO, 0.0, fx.now, 0.40)
 				if fac_id == "corsair":
 					var side_sp := away.cross(Vector3.UP if absf(away.y) < 0.9 else Vector3.RIGHT).normalized()
-					_split_sparks(fx, src, p, (away + side_sp * 0.6).normalized(), frame, L_sp * 0.48, 0.46, px * 0.58, soft, vel_sp, true, 3.4)
-		core.death_body(fx, src, p, away, fx.now, band, soft, frame, 1.0 if staged else px / core.death_pixels(band))
+					var pb_sp: Vector3 = track_b.to_global(track_lb) if track_b != null else p
+					var fb_sp = track_b.global_transform * Transform3D(Basis.IDENTITY, -(track_b.get_meta("piece_cen", Vector3.ZERO) as Vector3)) if track_b != null else frame
+					var sp_b := _split_sparks(fx, src, pb_sp, (away + side_sp * 0.6).normalized(), fb_sp, L_sp * 0.48, 0.46, px * 0.58, soft, vel_sp, true, 3.4)
+					if sp_b != null and (track_b != null or track_a != null):
+						_track_on_break(fx, sp_b, track_b if track_b != null else track_a, track_lb if track_b != null else track_la, null, Vector3.ZERO, 0.0, fx.now, 0.46)
+		var core_card: MeshInstance3D = core.death_body(fx, src, p, away, fx.now, band, soft, frame, 1.0 if staged else px / core.death_pixels(band),
+			core.DEATH_LIFE, fac_id, false, Vector3.ZERO if track_a != null else null)
+		if core_card != null and track_a != null:
+			_track_on_break(fx, core_card, track_a, track_la, track_b, track_lb, gap_blend, fx.now, core.DEATH_LIFE)
 		var fallback := FLOOK_W.core(fac_id)
 		fx.light(p, fx.now, 0.20, 2.0 if soft else 5.4, dcol(src, "light", fallback), 3 if soft else 0,
 			CORE_LIGHT_REACH[band], not soft)
@@ -6977,6 +7027,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var power := soft_power if soft else (1.8 if shrink else 6.0)
 		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame,
 			"", impact_maps if authored else {})
+		if track_a != null:
+			_track_on_break(fx, flash, track_a, track_la, track_b, track_lb, gap_blend, fx.now, life)
 		var mat := flash.material_override as ShaderMaterial
 		mat.set_shader_parameter("min_pixels", px)
 		mat.set_shader_parameter("read_pixels", read_px * scale)
@@ -7474,18 +7526,183 @@ static func _edge_sites(pc: Dictionary, cen: Vector3, view: Vector3, count: int)
 	if candidates.is_empty():
 		sites.resize(count)
 		return sites
+	var mid := Vector3.ZERO
+	for p in candidates: mid += p
+	mid /= float(candidates.size())
+	var r_mean := 0.0
+	for p in candidates: r_mean += p.distance_to(mid)
+	r_mean /= float(candidates.size())
+	var target_0 := mid + view * (r_mean * 0.28)
 	for j in count:
 		var best := candidates[0]
 		var score := -INF
 		for p in candidates:
 			var spread := INF
 			for other in sites: spread = minf(spread, p.distance_to(other))
-			var rank := p.dot(view) * (1.0 if j == 0 else 0.35) + (0.0 if j == 0 else spread)
+			# Issue 3376 item 5: anchor site 0 on the visible mid-seam face rather than an extreme outer tip/bow corner.
+			var rank := -p.distance_to(target_0) if j == 0 else (p.dot(view) * 0.35 + spread)
 			if rank > score:
 				score = rank
 				best = p
 		sites.append(best)
 	return sites
+
+
+# Issue 3376 item 5: sample the exact opening break seam on one piece (`pc`), scoped strictly to `joint` (and `peer`
+# on labelled hulls), picking the visible upper-seam vertex near the joint centroid instead of a distant bow corner.
+static func _break_seam_site(pc: Dictionary, joint: Dictionary, cen: Vector3, view: Vector3, L: float, peer := -1) -> Vector3:
+	var at: Vector3 = joint["at"]
+	var n: Vector3 = (joint["n"] as Vector3).normalized()
+	var labelled := joint.has("label_joint") and pc.has("label_lips")
+	var rim := PackedVector3Array()
+	if labelled:
+		var lips: Dictionary = pc["label_lips"]
+		rim = lips.get(Vector2i(int(joint["label_joint"]), peer), PackedVector3Array())
+		if rim.is_empty():
+			for k in lips:
+				if k is Vector2i and (k as Vector2i).x == int(joint["label_joint"]):
+					rim.append_array(lips[k])
+	if rim.is_empty():
+		for key in ["lip", "cap", "edge"]:
+			if not pc.has(key): continue
+			var raw: PackedVector3Array = pc[key][Mesh.ARRAY_VERTEX] if key == "cap" else pc[key]
+			var limit := L * (0.12 if key == "edge" and not joint.has("waves") else 0.07)
+			for k in range(0, raw.size(), maxi(1, ceili(float(raw.size()) / 160.0))):
+				var pt := raw[k]
+				if not pt.is_finite(): continue
+				var gap := absf(_break_f(joint, pt) if joint.has("waves") else (pt - at).dot(n))
+				if gap <= limit: rim.append(pt)
+			if not rim.is_empty(): break
+	if rim.is_empty():
+		return _edge_sites(pc, cen, view, 1)[0]
+	var mid := Vector3.ZERO
+	for pt in rim: mid += pt
+	mid /= float(rim.size())
+	var r_mean := 0.0
+	for pt in rim: r_mean += pt.distance_to(mid)
+	r_mean /= float(rim.size())
+	var vp := view - n * view.dot(n)
+	vp = (vp + Vector3.UP * 0.35).normalized() if vp.length() > 0.05 else Vector3.UP
+	var target := mid + vp * (r_mean * 0.28)
+	var best := rim[0]
+	var best_d := INF
+	for pt in rim:
+		var d := pt.distance_to(target)
+		if d < best_d:
+			best_d = d
+			best = pt
+	return best - cen
+
+
+# Issue 3376 item 5: find the exact opposing wreck pieces and seam-local anchor points flanking the opening break.
+static func _break_core_anchor(s, nodes: Array, pieces: Array, plan: Dictionary, camera: Camera3D) -> Dictionary:
+	var by_piece := {}
+	for nd in nodes:
+		by_piece[int(nd.get_meta("piece_i", -1))] = nd
+	var brs: Array = plan.get("breaks", [])
+	var first_idx := _first_crack(s, plan)
+	var joint: Dictionary = brs[first_idx] if (first_idx >= 0 and first_idx < brs.size()) else {}
+	var pair := Vector2i(-1, -1)
+	if not joint.is_empty():
+		var lp_arr: Array = joint.get("label_pairs", [])
+		if not lp_arr.is_empty():
+			pair = lp_arr[0]
+		elif s.has_meta("death_gap"):
+			var gap: Array = s.get_meta("death_gap")
+			if gap.size() >= 2: pair = Vector2i(int(gap[0]), int(gap[1]))
+		else:
+			pair = Vector2i(first_idx, first_idx + 1)
+	var lip: Node3D = by_piece.get(pair.x) as Node3D
+	var peer: Node3D = by_piece.get(pair.y) as Node3D
+	if lip == null and peer != null:
+		lip = peer
+		peer = null
+		pair = Vector2i(pair.y, -1)
+	if lip == null:
+		# Fallback to the piece closest to the break joint (or bite center), never blindly nodes[0] when joint is known.
+		var ref_p: Vector3 = joint["at"] if not joint.is_empty() else (plan["bite"]["c"] if not plan.get("bite", {}).is_empty() else Vector3.ZERO)
+		lip = nodes[0]
+		var bd := INF
+		for nd in nodes:
+			var dd: float = (nd.get_meta("piece_cen", Vector3.ZERO) as Vector3).distance_to(ref_p)
+			if dd < bd:
+				bd = dd
+				lip = nd
+		pair = Vector2i(int(lip.get_meta("piece_i", 0)), -1)
+	var local: Vector3 = lip.get_meta("tear_site", Vector3.ZERO)
+	var peer_local := Vector3.ZERO
+	if not joint.is_empty():
+		var pi_a := int(lip.get_meta("piece_i", -1))
+		if pi_a >= 0 and pi_a < pieces.size():
+			var cen_a: Vector3 = lip.get_meta("piece_cen", Vector3.ZERO)
+			var view_a := Vector3(0, 1, 1).normalized()
+			if is_instance_valid(camera): view_a = lip.to_local(camera.global_position).normalized()
+			local = _break_seam_site(pieces[pi_a], joint, cen_a, view_a, s.hull.L, pair.y)
+			if _pilot_surface_death(s):
+				var skin_a: Dictionary = s.hull.contact_surface(cen_a + local, view_a, true)
+				if not skin_a.is_empty() and (cen_a + local).distance_to(skin_a.p) <= s.hull.L * 0.04:
+					local = skin_a.p - cen_a
+		if peer != null:
+			var pi_b := int(peer.get_meta("piece_i", -1))
+			if pi_b >= 0 and pi_b < pieces.size():
+				var cen_b: Vector3 = peer.get_meta("piece_cen", Vector3.ZERO)
+				var view_b := Vector3(0, 1, 1).normalized()
+				if is_instance_valid(camera): view_b = peer.to_local(camera.global_position).normalized()
+				peer_local = _break_seam_site(pieces[pi_b], joint, cen_b, view_b, s.hull.L, pair.x)
+				if _pilot_surface_death(s):
+					var skin_b: Dictionary = s.hull.contact_surface(cen_b + peer_local, view_b, true)
+					if not skin_b.is_empty() and (cen_b + peer_local).distance_to(skin_b.p) <= s.hull.L * 0.04:
+						peer_local = skin_b.p - cen_b
+			else:
+				peer_local = peer.get_meta("tear_site", Vector3.ZERO)
+	return {
+		"node": lip,
+		"local": local,
+		"peer": peer,
+		"peer_local": peer_local,
+		"joint": joint["at"] if not joint.is_empty() else Vector3.INF,
+	}
+
+
+# Track a pooled effect card on the live separating wreck seam (keeps cards pooled under fx while moving with pieces).
+static func _track_on_break(fx, pic: Node3D, na: Node3D, la: Vector3, nb: Node3D, lb: Vector3, blend: float, born: float, life: float) -> void:
+	if not is_instance_valid(pic) or not is_instance_valid(na): return
+	var tracks: Array = fx.dstate.get("break_tracks", [])
+	tracks.append({
+		"pic": weakref(pic),
+		"gen": int(pic.get_meta("pic_gen", -1)),
+		"na": weakref(na),
+		"la": la,
+		"nb": weakref(nb) if is_instance_valid(nb) else null,
+		"lb": lb,
+		"blend": blend,
+		"until": born + life + 0.15,
+	})
+	fx.dstate["break_tracks"] = tracks
+
+
+static func _step_break_tracks(fx) -> void:
+	if not fx.dstate.has("break_tracks"): return
+	var tracks: Array = fx.dstate["break_tracks"]
+	if tracks.is_empty(): return
+	var keep := 0
+	for tr in tracks:
+		if fx.now > float(tr["until"]): continue
+		var pic := (tr["pic"] as WeakRef).get_ref() as Node3D
+		var na := (tr["na"] as WeakRef).get_ref() as Node3D
+		if not is_instance_valid(pic) or not pic.visible or not is_instance_valid(na): continue
+		if int(pic.get_meta("pic_gen", -1)) != int(tr["gen"]): continue
+		var pa: Vector3 = na.to_global(tr["la"] as Vector3)
+		var nb_ref = tr["nb"]
+		var nb: Node3D = (nb_ref as WeakRef).get_ref() as Node3D if nb_ref is WeakRef else null
+		if is_instance_valid(nb) and float(tr["blend"]) > 0.0:
+			var pb: Vector3 = nb.to_global(tr["lb"] as Vector3)
+			pic.global_position = pa.lerp(pb, float(tr["blend"]))
+		else:
+			pic.global_position = pa
+		tracks[keep] = tr
+		keep += 1
+	if keep < tracks.size(): tracks.resize(keep)
 
 
 static func _cap_wrecks(fx) -> void:
@@ -7588,6 +7805,7 @@ static func update(fx, dt: float) -> void:
 			if gate == 0.0: w["lights"].clear()
 	# issue 1236: a wreck that blocks its hex stays in it
 	_leash(fx, dt)
+	_step_break_tracks(fx)
 
 
 static func _step_wreck_fires(fires: Array, now: float, age: float, dt: float) -> void:

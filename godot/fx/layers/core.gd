@@ -669,16 +669,17 @@ static func death_pixels(tier: String) -> float:
 # clear the largest heavy-hit floor, even when the beat uses the calm lane.
 static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
-		station := false) -> void:
-	if not station and (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
+		station := false, vel_override: Variant = null) -> MeshInstance3D:
+	if not station and (src.faction if src != null else faction) == "chorus": return null  # Tissue ruptures, it does not burn.
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
-	var vel: Vector3 = src.get_meta("death_velocity", Vector3.ZERO) * 0.5 if src != null else Vector3.ZERO
+	var vel: Vector3 = vel_override if vel_override is Vector3 else (src.get_meta("death_velocity", Vector3.ZERO) * 0.5 if src != null else Vector3.ZERO)
 	# The authored Glasswright split is stored light, not a competing fire or gas source.
 	if not station and beat == 1.0 and duration == DEATH_LIFE and PILOT.death_key(src) == PILOT.GLASS:
-		if PILOT.draw(fx, PILOT.GLASS, "core", p, n, at, src.hull.L * 0.72, 0.65,
-				2.1, 38.0, soft, src, null, vel, frame, true) != null: return
-	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
+		var glass_card := PILOT.draw(fx, PILOT.GLASS, "core", p, n, at, src.hull.L * 0.72, 0.65,
+				2.1, 38.0, soft, src, null, vel, frame, true)
+		if glass_card != null: return glass_card
+	return hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
 		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, null, station)
 
 
@@ -687,7 +688,7 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
 		_contact: Color, energy: bool, flash_px := 0.0, frame = null, hit_profile := "",
 		death_scale := 0.0, velocity := Vector3.ZERO, fallback_faction := LOOK.FALLBACK, death_tier := "", death_beat := 0.0,
-		anchor: Node3D = null, station := false) -> void:
+		anchor: Node3D = null, station := false) -> MeshInstance3D:
 	var faction: String = src.faction if src != null else fallback_faction
 	var is_death := death_scale > 0.0
 	# Issue 3303 run 2: station falls always burn in warm industrial FLAME mode regardless of holder faction.
@@ -745,3 +746,4 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	if not energy and mode == FLAME and layered:
 		m.set_shader_parameter("punch", 1.7)
 		m.set_shader_parameter("extent", minf(world * 1.25, booked))
+	return mi

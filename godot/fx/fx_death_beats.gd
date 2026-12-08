@@ -526,6 +526,26 @@ static func _implode(fx, s, center: Vector3, T: float) -> void:
 		fx.rdir()
 	var frame: Transform3D = s.xf()
 	var core = load("res://fx/layers/core.gd")
+	var anchor: Array = s.get_meta("death_break_anchor", [])
+	var na: Node3D = (anchor[0] as WeakRef).get_ref() as Node3D if (anchor.size() >= 4 and anchor[0] is WeakRef) else null
+	var nb: Node3D = (anchor[2] as WeakRef).get_ref() as Node3D if (anchor.size() >= 4 and anchor[2] is WeakRef) else null
+	if is_instance_valid(na):
+		var la: Vector3 = anchor[1]
+		var lb: Vector3 = anchor[3]
+		var pa: Vector3 = na.to_global(la)
+		var pb: Vector3 = nb.to_global(lb) if is_instance_valid(nb) else pa
+		var use_mid: bool = is_instance_valid(nb) and pa.distance_to(pb) <= L * 0.14
+		var origin: Vector3 = pa.lerp(pb, 0.5) if use_mid else pa
+		var piece_frame: Transform3D = na.global_transform * Transform3D(Basis.IDENTITY, -(na.get_meta("piece_cen", Vector3.ZERO) as Vector3))
+		var imp: MeshInstance3D = core.implode_card(fx, s, origin, at, 0.38, L * 0.52, s.faction, piece_frame)
+		var blend := 0.5 if is_instance_valid(nb) else 0.0
+		if imp != null:
+			_death()._track_on_break(fx, imp, na, la, nb, lb, blend, at, 0.38)
+		var tail: MeshInstance3D = core.death_body(fx, s, origin, Vector3.UP,
+			at + 0.25, s.death_tier, true, piece_frame, 0.14, 0.30, s.faction, false, Vector3.ZERO)
+		if tail != null:
+			_death()._track_on_break(fx, tail, na, la, nb, lb, blend, at + 0.25, 0.30)
+		return
 	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
 	var origin: Vector3 = frame * contact.p if not contact.is_empty() else center
 	core.implode_card(fx, s if not contact.is_empty() else null, origin, at, 0.38, L * 0.52, s.faction, frame)
