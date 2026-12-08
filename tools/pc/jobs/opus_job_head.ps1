@@ -2352,6 +2352,8 @@ function Assert-DeadSlotOwner($dir, $owner, $hold = '') {
     $start = if ($Matches[2]) { [long]$Matches[2] } else { $known[$id] }
     $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
     if (-not $proc) { continue }
+    # A killed Linux job can stay a zombie until its parent reaps it; it holds nothing (same test as the start-time helper).
+    if ($unix -and (Test-Path -LiteralPath "/proc/$id/status") -and ([IO.File]::ReadAllText("/proc/$id/status") -match '(?m)^State:\s+Z')) { $proc.Dispose(); continue }
     try {
       if (-not $proc.HasExited -and (-not $start -or [Math]::Abs($proc.StartTime.ToUniversalTime().Ticks - $start) -lt 20000000)) {
         throw "slot process $id may still run"
