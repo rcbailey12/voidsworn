@@ -30,3 +30,10 @@ Ryan's picks (17:43 UTC, board/1207/sound_picks_ryan/picks_1743.txt):
 - Keep `shield_break_hullbreaker_r2` (`shield_break.variants.corsair`) and `death_vent_hullbreaker_r2` (`death_vent.variants.corsair`). Both stay wired in `godot/audio/cues.json`.
 - Redo `shield_break_sunward`, `shield_break_meridian` ("almost sound like toilets flushing": no watery gurgle, swirl or drain character; crisp energy collapse in the family of the passed shield sounds) and `evt_asteroid_scrape`. The rejected r2 Sunward and Meridian shield-break mixes are removed from `godot/audio/cues.json` so both factions fall back to base `shd_break_energy` until Ryan picks from run 2.
 - Staged re-roll (no paid calls run here): `contrib/opus/sound/elevenlabs_3125_r2.json` and `contrib/opus/sound/sound_3125_r2.bat` (4 takes each for `shield_break_sunward_3125r2`, `shield_break_meridian_3125r2`, `evt_asteroid_scrape_3125r2`; 12 takes, 17.6 s; dry run estimate 704 credits at 40/s, expected real charge about 195 credits at 11/s, hard stop 780). Dry run by default; `--live <output-folder>` runs ElevenLabs and relays to `voidsworn-relay-2` branch `pc-out-3125r2`.
+
+## Run 3 (Dec 8 2026, Board): Ryan's redo picks wired
+
+Ryan confirmed Neon's 18:17 picks on Dec 8 02:16 UTC ("yes agree"): `shield_break_sunward_3125r2_t3`, `shield_break_meridian_3125r2_t2`, `evt_asteroid_scrape_3125r2_t1` (relay voidsworn-relay-2 `pc-out-3125r2`, folder `sound_3125r2_01d5527e`).
+Mastered with `master_keepers.py` and `contrib/opus/sound/keepers_3125_r3.json` (40 Hz high-pass, 8 kHz soft top, shield and event targets), wired by `contrib/opus/tools/sound/wire_3125.py`:
+- `shield_break.variants.voidsworn` and `.hegemony`: new replace branches, level-matched to the base energy break both factions heard (layer g 2.174 and 2.204).
+- `evt_asteroid_scrape`: base layer now the `evt_asteroid_scrape_r3` set at the old level (g 0.446). The old `evt_asteroid_scrape` set stays indexed, unused.

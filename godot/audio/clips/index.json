@@ -940,5 +940,14 @@
 ],
 "death_powerdown_hullbreaker_waveh": [
 "death_powerdown_hullbreaker_waveh_reroll4_t3.ogg"
+],
+"shield_break_sunward": [
+"shield_break_sunward_3125r2_t3.ogg"
+],
+"shield_break_meridian": [
+"shield_break_meridian_3125r2_t2.ogg"
+],
+"evt_asteroid_scrape_r3": [
+"evt_asteroid_scrape_3125r2_t1.ogg"
 ]
 }

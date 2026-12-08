@@ -2789,6 +2789,32 @@
     ],
     "synth": [],
     "duration": 1.5
+   },
+   "voidsworn": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "shield_break_sunward",
+      "g": 2.174,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ],
+    "synth": []
+   },
+   "hegemony": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "shield_break_meridian",
+      "g": 2.204,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ],
+    "synth": []
    }
   },
   "take_gain_db": {
@@ -4389,7 +4415,7 @@
   "duck": 0,
   "layers": [
    {
-    "s": "evt_asteroid_scrape",
+    "s": "evt_asteroid_scrape_r3",
     "g": 0.446,
     "r": 1,
     "d": 0,
