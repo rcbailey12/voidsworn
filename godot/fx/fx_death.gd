@@ -608,8 +608,10 @@ static func shard_mesh(rng: RandomNumberGenerator, size: float) -> Array:
 			if side < 0.0:
 				tri = [tri[0], tri[2], tri[1]]
 			for k in 3:
-				# vertex colour: 0 at the plate's middle, 1 on its torn rim (the debris shader glows only the rim)
-				st.set_color(Color.BLACK if tri[k].x == 0.0 and tri[k].z == 0.0 else Color.WHITE)
+				# vertex colour r: 0 at the plate's middle, 1 on its torn rim (the debris shader glows only the rim); g 0 on a
+				# face, b 1 on the outer face. UV: the flat plate (issue 3064: the hull chart is laid on it before the fold).
+				st.set_color(Color(0.0 if tri[k].x == 0.0 and tri[k].z == 0.0 else 1.0, 0.0, 0.5 + 0.5 * side))
+				st.set_uv(Vector2(tri[k].x, tri[k].z))
 				st.add_vertex(_fold(tri[k], crease, bend))
 		for v in ring_pts:
 			pts.append(_fold(Vector3(v.x, y, v.y), crease, bend))
@@ -619,7 +621,9 @@ static func shard_mesh(rng: RandomNumberGenerator, size: float) -> Array:
 		var q = [Vector3(a3.x, th * 0.5, a3.y), Vector3(b3.x, th * 0.5, b3.y), Vector3(b3.x, -th * 0.5, b3.y), Vector3(a3.x, -th * 0.5, a3.y)]
 		for tri in [[q[0], q[2], q[1]], [q[0], q[3], q[2]]]:
 			for v in tri:
-				st.set_color(Color.WHITE)
+				# the torn wall: rim 1, wall 1, and b runs from the inner face (0) to the outer face (1) across it
+				st.set_color(Color(1.0, 1.0, 1.0 if v.y > 0.0 else 0.0))
+				st.set_uv(Vector2(v.x, v.z))
 				st.add_vertex(_fold(v, crease, bend))
 	st.generate_normals()
 	return [st.commit(), pts]
@@ -644,29 +648,42 @@ static func spawn_debris(fx, pos: Vector3, vel: Vector3, count: int, size: float
 
 
 static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, size: float, damp: float, no_cut := false, frame = null) -> void:
-	# The pilots throw their own cut skin and painted scrap. Keep a single real
-	# shard when the cut never arrived, not an extra cloud of flat pigment.
+	# The pilots throw their own cut skin and painted scrap. Issue 3064 run 2 (Neon look r1): the real Sunward tear and
+	# Glasswright shard deaths also throw a few Jolt plates in the hull's own finish (they threw none, so the slice ships
+	# showed no change); capped so the authored scrap and the real cut stay the main read.
 	var key := PILOT.death_key(s)
-	if not no_cut and (_glass_shard_death(s) or _sunward_tear(s)): return
-	var spec := _debris_spec(s).duplicate()
+	if not no_cut and (_glass_shard_death(s) or _sunward_tear(s)): count = mini(count, PILOT_PLATES)
+	var shared := _debris_spec(s)
+	var spec := shared.duplicate()
 	var pose: Transform3D = frame if frame is Transform3D else s.xf()
 	var n: Vector3 = (pos - pose * s.hull.c).normalized()
-	spec["surface_finish"] = FRAGMENTS.death_source(s, pos, n if not n.is_zero_approx() else Vector3.UP, pose)
+	spec["surface_finish"] = FRAGMENTS.plate_source(s, pos, n if not n.is_zero_approx() else Vector3.UP, pose)
+	# Issue 3064: keep the first finish found, so a later beat after the hull is hidden still wears it.
+	if not spec["surface_finish"].is_empty() and not spec["surface_finish"].has("default") and shared.get("surface_finish", {}).is_empty():
+		shared["surface_finish"] = spec["surface_finish"].duplicate()
 	if _pilot_surface_death(s):
 		if not pos.is_finite(): return
 		pose = frame if frame is Transform3D else _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 		fx.record_surface_origin(s, "death debris", pos, pose)
 		if no_cut and not key.is_empty():
 			if not PILOT.no_cut_scrap(fx, s, key, pose, pos, vel, size):
-				_spawn_pilot_fallback(fx, s, pos, vel, size, damp, pose)
+				_spawn_pilot_fallback(fx, s, pos, vel, size, damp, pose, spec)
 			return
 		spec = spec.merged({"surface_origin": true})
 	spawn_debris(fx, pos, vel, count, size, damp, spec)
 
 
-static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null) -> void:
+const PILOT_PLATES := 3   # most Jolt plates one pilot-death throw adds beside the authored scrap (issue 3064 run 2)
+
+
+static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null, piece := {}) -> void:
 	if frame is Transform3D: fx.record_surface_origin(s, "death debris", p, frame)
-	var piece := _debris_spec(s)
+	if piece.is_empty(): piece = _debris_spec(s).duplicate()
+	if piece.get("surface_finish", {}).is_empty():
+		# Issue 3064: the fallback shard reads the hull where it leaves, like every other plate.
+		var pose: Transform3D = frame if frame is Transform3D else s.xf()
+		var n: Vector3 = (p - pose * s.hull.c).normalized()
+		piece = piece.merged({"surface_finish": FRAGMENTS.plate_source(s, p, n if n.is_finite() and not n.is_zero_approx() else Vector3.UP, pose)}, true)
 	if fx.dstate.get("physics_on", false):
 		spawn_debris(fx, p, v, 1, size, damp, piece.merged({"surface_origin": true}))
 	else:
@@ -674,7 +691,7 @@ static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, da
 		var chip := MeshInstance3D.new()
 		chip.name = "pilot_cold_cut_chip"
 		chip.mesh = fx.dstate["debris_meshes"][0][0]
-		chip.material_override = piece.get("pilot_plate_finish") as Material
+		DEBRIS.dress_plate(fx, chip, piece, _debris_rim(piece))
 		var pose: Transform3D = frame if frame is Transform3D else s.xf()
 		PILOT.throw_scrap(fx, chip, pose, p, v, size)
 
@@ -710,11 +727,8 @@ static func _glass_tell_origin(fx, s) -> Vector3:
 
 static func _debris_spec(s) -> Dictionary:
 	if not s.has_meta("death_debris"):
+		# Issue 3064: every faction's plates, the pilot ships' too, wear the hull finish found at the throw (dress_plate).
 		var piece := {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction}
-		if not PILOT.death_key(s).is_empty():
-			# No override is the finish of a hull with no assigned material.
-			# Keep the key even then so the pool does not dress it in generic pigment.
-			piece["pilot_plate_finish"] = s.get_meta("pilot_fallback_finish") if s.has_meta("pilot_fallback_finish") else null
 		s.set_meta("death_debris", piece)
 	return s.get_meta("death_debris")
 
@@ -806,15 +820,30 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.sleeping = false
 		b.visible = true
 		awake[b] = fx.now
-		var mesh := b.get_node("mesh") as MeshInstance3D
-		if piece.has("pilot_plate_finish"):
-			mesh.material_override = piece["pilot_plate_finish"]
-			mesh.set_meta("pilot_plate_finish", true)
-			continue
-		if mesh.has_meta("pilot_plate_finish"):
-			mesh.material_override = st["debris_mat"]
-			mesh.remove_meta("pilot_plate_finish")
-		DEBRIS.dress_plate(fx, mesh, piece, _debris_rim(piece))
+		DEBRIS.dress_plate(fx, b.get_node("mesh") as MeshInstance3D, piece, _debris_rim(piece))
+
+
+# Issue 3064 (Artoo on PR 3083): a battle stage kept between encounters (issue 3055) parks its plates. Each goes back to
+# hidden, asleep, below the board in the neutral plate material, and the hull maps the last battle's plates wore are
+# dropped, so the next battle can never show an old plate or hold an old ship's textures.
+static func park_debris(fx) -> void:
+	var st: Dictionary = fx.dstate
+	for b in st.get("debris", []):
+		if not is_instance_valid(b): continue
+		var rb := b as RigidBody3D
+		rb.linear_velocity = Vector3.ZERO
+		rb.angular_velocity = Vector3.ZERO
+		rb.visible = false
+		if rb.is_inside_tree(): rb.global_position = Vector3(0.0, -2000.0 * fx.unit, 0.0)
+		rb.sleeping = true
+		rb.remove_meta("debris_piece")
+		rb.remove_meta("leash_born")
+		var mesh := rb.get_node_or_null("mesh") as MeshInstance3D
+		if mesh != null:
+			mesh.material_override = st.get("debris_mat")
+			mesh.remove_meta("debris_finish")
+	st.erase("body_plate_materials")
+	st["debris_awake"] = {}
 
 
 static func _remember_woken_plate(fx, b) -> void:
@@ -1118,9 +1147,9 @@ static func seeds_for(s, cause: String, r: RandomNumberGenerator) -> PackedVecto
 
 # A few random plane waves: [direction * wave number, phase, amplitude]. Mostly across the hull (small x part), so the
 # teeth run along the break.
-static func _waves(r: RandomNumberGenerator, L: float, amp: float, count: int) -> Array:
+static func _waves(r: RandomNumberGenerator, L: float, amp: float, count: int, lam_frac := 0.16) -> Array:
 	var out: Array = []
-	var lam := L * 0.16
+	var lam := L * lam_frac
 	var a := amp
 	for i in count:
 		var d := Vector3(r.randf_range(-0.35, 0.35), r.randf_range(-1.0, 1.0), r.randf_range(-1.0, 1.0)).normalized()
@@ -1442,9 +1471,12 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["k"] = k * 0.25
 			breaks[-1]["waves"] = _waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
 			if s.faction == "chorus" and i != lance_b:
-				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane. Deeper
-				# waves and a fine fourth octave break the flat-plane look of the split edges.
-				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 4)
+				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane: deeper waves
+				# break the flat-plane look of the split edges. Run 7: the waves are twice as long, so the tear is as
+				# deep but no steeper than a plain joint's (each octave's slope is amp * TAU / wavelength). The run 1
+				# fine fourth octave was four times as steep: a liner a few hundredths of the length inside the
+				# plating landed on the other side of the tear (death seam check: B21_11 1, B20_11 6, B22_11 18).
+				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 3, 0.32)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
@@ -4456,12 +4488,17 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 	var sites := FRAGMENTS.station_sites(station, 3)
 	for mi in [station] + station.find_children("*", "MeshInstance3D", true, false):
 		if not mi is MeshInstance3D or mi.mesh == null: continue
+		# The node keeps its own ref to each dark copy. When a surface override holds the only ref, Godot frees the
+		# material before the instance on node delete and the dummy renderer logs "material is null" (issue 3171).
+		var dark: Array[Material] = []
 		for j in mi.mesh.get_surface_count():
 			var active := (mi as MeshInstance3D).get_active_material(j)
 			if active == null: continue
 			var mat := active.duplicate() as Material
 			_wreck_power_off(mat)
 			mi.set_surface_override_material(j, mat)
+			dark.append(mat)
+		mi.set_meta("fx_station_dark", dark)
 		if mi.material_override != null: mi.material_override = null
 	var amount := FLOOK_W.smoke(faction)
 	var core = load("res://fx/layers/core.gd")

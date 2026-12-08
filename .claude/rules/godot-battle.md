@@ -223,9 +223,9 @@ fired (audit item 8). Set: Ryan's go (R193); built in issue 506.
 8.4 **Variation: a cue heard often never plays the same take twice in a row; four takes is the starting count.** Set: Board
 (reworded from "at least four"). Id: sound-04.
 
-8.5 **Free and licensed sources only; music from free licensed tracks first; in battle brass and tactical percussion, a synth
-drone on the map.** Why: money and licences (3.8); his picks of Muse's decision pack ("For muse picks, agreed on all counts",
-R37). Set: Ryan (R37, R40). Ids: R37b, R40a, sound-05.
+8.5 **Free and licensed sources only, with free licensed tracks first. Use brass and tactical percussion in battle.
+The map drone is a mastered recording or generated sound file (8.5a, R569).** Why: money and licences (3.8) and Ryan's
+picks from Muse's decision pack (R37). Set: Ryan (R37, R40). Ids: R37b, R40a, sound-05.
 
 8.5a **Recorded or generated sound files only; no code-synthesized cues.** Every cue the player hears is a mastered file
 (ElevenLabs generations, licensed or free recordings) with its takes (8.4), scaled by the weight table (6.9b); oscillator

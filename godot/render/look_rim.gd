@@ -23,7 +23,16 @@ const STAGE_IN := preload("res://render/stage_in.gd")
 var _cfg := {}
 # issue 601: the soft rim light (LookRimSoft) lights only the stack-painted surfaces, with RIM soft of the specular
 var soft := false
+var front := false   # issue 3062: the front fill (LOOK.FRONT), from just above and behind the camera
 var _soft_seen := false
+# Issue 3062 (R554 item 2): the board's landmark (LOOK.landmark_rig). A share of its colour, and a turn of the light toward
+# it (around the vertical, at most `_lm_turn` degrees) so the bright edge sits on the landmark's side when the landmark is
+# beyond the ships. `_lm_pos` a point landmark (the dead-star well), `_lm_dir` a far one (a planet); neither on open boards.
+var _lm_col := Color.WHITE
+var _lm_mix := 0.0
+var _lm_turn := 0.0
+var _lm_pos := Vector3.INF
+var _lm_dir := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -34,8 +43,11 @@ func _ready() -> void:
 
 
 func configure() -> void:
+	if front:
+		_configure_front()
+		return
 	_cfg = LOOK.rim_of()
-	light_color = _cfg.get("color", Color(0.85, 0.9, 1.0))
+	light_color = (_cfg.get("color", Color(0.85, 0.9, 1.0)) as Color).lerp(_lm_col, clampf(_lm_mix, 0.0, 1.0))
 	light_energy = float(_cfg.get("energy", 0.35)) * (float(_cfg.get("soft_energy", 1.0)) if soft else 1.0)
 	# Fog ignores the hull mask. A rim tune may change surface energy, not the accepted fog budget.
 	light_volumetric_fog_energy = float(LOOK.RIM["energy"]) / light_energy if LOOK.ship_look_v2_enabled() and light_energy > 0.0 else 1.0
@@ -45,8 +57,44 @@ func configure() -> void:
 	visible = light_energy > 0.0 and (not soft or _soft_seen)
 
 
+func _configure_front() -> void:
+	_cfg = LOOK.front_of()
+	light_color = LOOK.FILL_COL.lerp(_lm_col, clampf(_lm_mix, 0.0, 1.0))
+	light_energy = float(_cfg.get("share", 0.045)) * LOOK.key_energy()
+	light_volumetric_fog_energy = 0.0   # a camera light has no place in the fog
+	light_specular = float(_cfg.get("spec", 2.0))
+	light_cull_mask = LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER
+	shadow_enabled = false
+	visible = light_energy > 0.0
+
+
 func _process(_dt: float) -> void:
 	_follow()
+
+
+# Issue 3062: set by LOOK.landmark_rig on every battle build (a kept stage resets it with mix 0 and no landmark).
+func set_landmark(col: Color, mix: float, turn_deg: float, pos := Vector3.INF, dir := Vector3.ZERO) -> void:
+	_lm_col = col
+	_lm_mix = mix
+	_lm_turn = turn_deg
+	_lm_pos = pos
+	_lm_dir = dir
+	configure()
+	_follow()
+
+
+# The landmark's bearing from the middle of the view (where the camera's line of sight meets the board plane), flat.
+func _landmark_bearing(cam: Camera3D) -> Vector3:
+	var d := Vector3.ZERO
+	if _lm_pos != Vector3.INF:
+		var o := cam.global_position
+		var f := -cam.global_transform.basis.z
+		var focus := o + f * (-o.y / f.y) if f.y < -0.05 else o + f * 170.0
+		d = _lm_pos - focus
+	elif not _lm_dir.is_zero_approx():
+		d = _lm_dir
+	d.y = 0.0
+	return d.normalized() if d.length() > 0.001 else Vector3.ZERO
 
 
 # The light sits along the camera's line of sight beyond the ships, tipped up by `alpha` degrees about the camera's right
@@ -57,6 +105,15 @@ func _follow() -> void:
 		return
 	var b := cam.global_transform.basis
 	var to_light := (-b.z).rotated(b.x.normalized(), deg_to_rad(float(_cfg.get("alpha", 20.0)))).normalized()
+	if front:
+		# toward the camera, tipped up over it: the source sits above and behind the camera's eye
+		to_light = b.z.rotated(b.x.normalized(), -deg_to_rad(float(_cfg.get("alpha", 30.0)))).normalized()
+	if _lm_turn > 0.0 and not front:
+		var lm := _landmark_bearing(cam)
+		var flat := Vector3(to_light.x, 0.0, to_light.z)
+		if lm != Vector3.ZERO and flat.length() > 0.001:
+			var ang := flat.normalized().signed_angle_to(lm, Vector3.UP)
+			to_light = to_light.rotated(Vector3.UP, clampf(ang, -deg_to_rad(_lm_turn), deg_to_rad(_lm_turn))).normalized()
 	var up := Vector3.UP if absf(to_light.y) < 0.99 else Vector3.FORWARD
 	global_transform = Transform3D(Basis.looking_at(-to_light, up), global_transform.origin)
 
@@ -87,6 +144,30 @@ func _mark(n) -> void:
 				sl.call("configure")
 		else:
 			STAGE_IN.add_visible_layer(g, LOOK.RIM_LAYER)
+	elif front and _board_prop(g) and not (STAGE_IN.visible_layers(g) & LOOK.FRONT_LAYER):
+		# issue 3062 (Neon blocker 8, Ryan's shot 8): station_T2's black pockets take the front fill, never the rims; so do
+		# the board's derelict hulks and wreck pieces (Neon r1 blocker 1: they crushed to pure black under the grazing key)
+		STAGE_IN.add_visible_layer(g, LOOK.FRONT_LAYER)
+
+
+# The metas that mark a solid board prop: station_T2, a hole's one station or hulk (blocker_visuals.gd one_piece), a hulk
+# prop (a4_props.gd hulk), a stand-in derelict (hulk_fallback), a hole's wreck scatter, the debris field's wreck kit, a hulk
+# hex's torn bits (board.gd _wreck_bits), a station's dock (blocker_visuals.gd station_dock) and an unwired hulk's
+# fallback (blocker_visuals.gd, wreck_fallback_faction). The last three missed the front fill in Neon's r2 look.
+const FRONT_PROP_METAS := ["station_T2", "hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece",
+	"wreck_bit", "station_dock", "wreck_fallback_faction"]
+
+
+static func _board_prop(n: Node) -> bool:
+	var p := n
+	for i in 12:
+		if p == null:
+			return false
+		for m in FRONT_PROP_METAS:
+			if p.has_meta(m):
+				return true
+		p = p.get_parent()
+	return false
 
 
 static func _hull_mat(m: Material) -> bool:

@@ -193,7 +193,7 @@ function checkPolicy(root, facts) {
     ['gpu.warmSlots', /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+) warm slots\b[^\n]*\bfacts\.json\b/gi, (facts.gpu.warmSlots || []).length, number],
     ['gpu.directWaitSeconds', /\bdirect GPU admission defaults to (\d+) seconds\b/gi, facts.gpu.directWaitSeconds, Number],
     ['gpu.agentWaitSeconds', /\bdefaults to (\d+) seconds in the agent runners\b/gi, facts.gpu.agentWaitSeconds, Number],
-    ['gpu.maxWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.maxWaitSeconds, Number],
+    ['gpu.jobWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.jobWaitSeconds, Number],
     ['lanes.waitForSolo', /\b([A-Z]) to ([A-Z]) also wait while a solo GPU bench\b/g, range(facts.lanes.waitForSolo), (a, b) => a + '-' + b],
     ['lanes.defaultActive', /\bdefaults to (\d+) active jobs\b/gi, facts.lanes.defaultActive, Number],
     ['review.maxRounds', /\b(one|two|three|four|\d+) rounds at most\b/gi, facts.review.maxRounds, number],
@@ -257,7 +257,7 @@ function fixture(bad, opts = {}) {
   return plant({
     [FACTS]: JSON.stringify({
       ramFloorGb: 7, disk: { floorGb: 50, targetGb: 200 },
-      gpu: { warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, maxWaitSeconds: 600 },
+      gpu: { warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, jobWaitSeconds: 600 },
       lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD' },
       codexEffort: ['high', 'xhigh'],
       review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex sol',

@@ -20,12 +20,17 @@ if (spawnSync(process.execPath, [...sqliteArgs, '-e', "require('node:sqlite')"])
 const tools = path.resolve(__dirname, '../../../tools/pc');
 const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon_tests.js'));
 const { testExportCleanup, testVanishedTemp } = require(path.join(tools, 'janitor_export_tests.js'));
-const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r455-proof-'));
+const { testRelayTrim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
+const { testRelay2Retention } = require(path.join(tools, 'janitor_relay2_tests.js'));
+// Leave room for Git's temporary Neon index and its .lock under a runner's long TEMP path on Windows.
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'r455-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
 const temp = path.join(fixture, 'temp');
 const source = path.join(fixture, 'origin.git');
 const relay = path.join(fixture, 'relay.git');
+// Dec 7 2026: new relays go to voidsworn-relay-2 (relay2.git here, relay2-mirror.git on the PC).
+const relay2 = path.join(fixture, 'relay2.git');
 const mirror = path.join(root, 'repo-mirror.git');
 const t3 = path.join(profile, '.t3');
 const workspace = path.join(root, 't3_neon');
@@ -35,8 +40,8 @@ const old = '2026-11-23T09:29:00Z';
 const recent = '2026-11-25T08:30:00Z';
 const sha = '0123456789abcdef';
 const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: mirror,
-  PC_RUN_TEMP: temp, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: now, PC_TEST_COMMAND_LINES: 'fixture',
-  PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relay, PC_TEST_GIT: '',
+  PC_RUN_TEMP: temp, PC_TEST_JANITOR_TEMP_BASE: fixture, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: now, PC_TEST_COMMAND_LINES: 'fixture',
+  PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relay, PC_TEST_RELAY2_SOURCE: relay2, PC_TEST_GIT: '',
   GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@example.invalid',
   GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'f@example.invalid' };
 function run(exe, args, input, extra = {}, cwd = fixture) {
@@ -93,10 +98,13 @@ try {
   fs.mkdirSync(root, { recursive: true });
   fs.mkdirSync(temp);
   git('init', '-q', '--bare', relay);
+  git('init', '-q', '--bare', relay2);
   git('init', '-q', '--bare', source);
   git('init', '-q', '-b', 'main', workspace);
+  // Verify restored bytes, independent of the PC's Git line-ending defaults.
+  git('-C', workspace, 'config', '--local', 'core.autocrlf', 'false');
   put(path.join(workspace, 'tracked.txt'), 'tracked');
-  put(path.join(workspace, '.gitignore'), 'godot/gen/*\n!godot/gen/job-edit.res\ngodot/assets/ships/*/\n');
+  put(path.join(workspace, '.gitignore'), 'godot/.godot/\ngodot/gen/*\n!godot/gen/job-edit.res\ngodot/assets/ships/*/\n');
   git('-C', workspace, 'add', '.');
   git('-C', workspace, 'commit', '-qm', 'fixture');
   git('-C', workspace, 'remote', 'add', 'origin', source);
@@ -121,6 +129,16 @@ try {
     testExports();
     return;
   }
+  // Issue 3192: the relay mirror trim and vanished folders in the bench and Workhorse passes.
+  const testTrim = () => {
+    testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish });
+    testRelay2Retention({ root, relay2, put, run, shell, tools, fixture });
+    testVanishedPasses({ root, put, run, shell, tools, fixture, temp });
+  };
+  if (process.argv.includes('--trim-only')) {
+    testTrim();
+    return;
+  }
 
   const saved = attempt(455, 1);
   put(path.join(saved, 'out_scene', 'shader_cache', 'generated.bin'), Buffer.alloc(4096));
@@ -143,7 +161,7 @@ try {
   put(path.join(staleWholeJob, 'done.txt'), 'PASS\n');
   put(path.join(staleWholeJob, 'out', 'picture.png'), 'only on the stale relay tip');
   publish('opus464', staleWholeJob);
-  git('--git-dir', relay, 'update-ref', '-d', 'refs/heads/pc-out-opus464');
+  git('--git-dir', relay2, 'update-ref', '-d', 'refs/heads/pc-out-opus464');
   function legacyJob(issue) {
     const dir = path.join(root, `opus${issue}`);
     put(path.join(dir, 'done.txt'), 'PASS\n');
@@ -224,8 +242,8 @@ try {
   dateTree(path.dirname(partialAttachment.attachment), new Date(old));
   const staleAttachment = thread(463, 'completed', old);
   publishAttachment(staleAttachment);
-  git('--git-dir', relay, 'update-ref', '-d', 'refs/heads/pc-out-neon-issue-463');
-  git('--git-dir', path.join(root, 'relay-mirror.git'), 'rev-parse', '--verify', 'refs/heads/pc-out-neon-issue-463');
+  git('--git-dir', relay2, 'update-ref', '-d', 'refs/heads/pc-out-neon-issue-463');
+  git('--git-dir', path.join(root, 'relay2-mirror.git'), 'rev-parse', '--verify', 'refs/heads/pc-out-neon-issue-463');
   const threads = [eligible, busy, fresh, unpushed, dirty, notRelayed, changedAttachment, partialAttachment, staleAttachment];
   const settings = put(path.join(t3, 'userdata', 'settings.json'), 'settings stay');
   const signIn = put(path.join(t3, 'userdata', 'secrets', 'fixture'), 'sign-in stays');
@@ -276,6 +294,7 @@ try {
   assert.match(log, /ElevenLabs take folder is kept/);
 
   const resetAttempt = attempt(469, 1);
+  const nextAttempt = attempt(469, 2);
   const slotHead = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(tools, 'jobs/opus_job_head.ps1')];
   const pin = git('--git-dir', mirror, 'rev-parse', 'HEAD');
   const slotEnv = { PC_TEST_SLOT_OWNER_PID: String(process.pid), OJ_SLOT_WAIT_MINUTES: '0' };
@@ -307,17 +326,24 @@ try {
     for (const [name, bytes] of Object.entries(unproved)) put(path.join(slotGodot, 'gen', name), bytes);
     // The verified ship copy must not be counted. The three loose files together fit the exact byte cap.
     const cap = Object.values(unproved).reduce((sum, bytes) => sum + Buffer.byteLength(bytes), 0);
-    const reset = run(shell, [...slotHead, 'slot', resetAttempt, 'next', pin], undefined,
+    const preRelay = run(shell, [...slotHead, 'slotrelease', resetAttempt, 'relay'], undefined,
+      { ...slotEnv, PC_TEST_LEFTOVER_CAP: String(cap) });
+    assert.match(preRelay, /saved 0 changed and 3 new file/);
+    const leftovers = path.join(out, 'slot_leftovers', 'files', 'godot');
+    for (const [name, bytes] of Object.entries(unproved)) assert.equal(fs.readFileSync(path.join(leftovers, 'gen', name), 'utf8'), bytes);
+    const reset = run(shell, [...slotHead, 'slot', nextAttempt, 'next', pin], undefined,
       { ...slotEnv, PC_TEST_LEFTOVER_CAP: String(cap) });
     assert.match(reset, /slot repo reused/);
-    const leftovers = path.join(out, 'slot_leftovers', 'files', 'godot');
+    assert.match(reset, /slot work already saved before relay/);
     assert(!fs.existsSync(installed), 'the saved ledger proves the old copy after the source changes');
     assert(!fs.existsSync(path.join(leftovers, newGlb)), 'the verified output is not saved again');
     for (const [name, bytes] of Object.entries(unproved)) {
       assert(!fs.existsSync(path.join(slotGodot, 'gen', name)), 'the slot is reusable once its unproved file is saved');
       assert.equal(fs.readFileSync(path.join(leftovers, 'gen', name), 'utf8'), bytes, reset);
     }
+    console.log('PASS slot leftovers saved before relay and not rewritten on the next slot reset');
   } finally {
+    if (fs.existsSync(path.join(nextAttempt, 'slot.txt'))) run(shell, [...slotHead, 'slotrelease', nextAttempt]);
     if (fs.existsSync(path.join(resetAttempt, 'slot.txt'))) run(shell, [...slotHead, 'slotrelease', resetAttempt]);
   }
 
@@ -332,7 +358,7 @@ try {
   put(resume, ['neon ' + eligible.local, 'bench ' + bench, 'shots ' + cappedOut].join('\n') + '\n');
   const capTime = '2026-11-24T09:30:00Z';
   const stable = dir => git('--git-dir', dir, 'show-ref');
-  const relayMirror = path.join(root, 'relay-mirror.git');
+  const relayMirror = path.join(root, 'relay2-mirror.git');
   const mirrorRefs = stable(mirror);
   const relayRefs = stable(relayMirror);
   const capped = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', [
@@ -387,7 +413,7 @@ $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 $trigger = '--low-space'
 $guard = Get-Item -LiteralPath (Join-Path $root 'race-fixture')
 $dir = Get-Item -LiteralPath (Join-Path $guard.FullName 'result')
-$relayMirror = Join-Path $root 'relay-mirror.git'
+$relayMirror = Join-Path $root 'relay2-mirror.git'
 $script:commandLines = Get-CommandLines
 $originalProof = (Get-Command Assert-DirectRelayProof -CommandType Function).ScriptBlock
 function Assert-DirectRelayProof($dir, $branch, $relayMirror, $dryRun) {
@@ -409,7 +435,7 @@ $env:PC_TEST_COMMAND_LINES = 'fixture'; $script:race = ''
 # Warm the dry cache, then delete the ref on origin without touching the mirror.
 $null = Get-DirectRelayTree 'race-fixture' 'result' $relayMirror $true
 $gitExe = (Get-Command git -CommandType Application | Select-Object -First 1).Source
-& $gitExe --git-dir $env:PC_TEST_RELAY_SOURCE update-ref -d refs/heads/pc-out-race-fixture
+& $gitExe --git-dir $env:PC_TEST_RELAY2_SOURCE update-ref -d refs/heads/pc-out-race-fixture
 if ($LASTEXITCODE -ne 0) { throw 'could not remove fixture ref' }
 Clear-DirectRelayResult $dir $guard 'race-fixture' '\\APASS\\z' '' $false @() $env:PC_RUN_TEMP
 
@@ -443,6 +469,7 @@ Clear-ScratchFolder $helper '' 'fixture' 24 $env:PC_RUN_TEMP ([DateTime]::UtcNow
   assert.match(totals, /--nightly/);
   testNeon();
   testExports();
+  testTrim();
   console.log('PASS janitor_r455_tests: schedules, fresh relays, entry/process races, Neon attachment proof and log retention, scratch, slots, legacy origin proof, resume cursors, busy mirrors and per-kind totals');
 } finally {
   // Only the isolated fixture from mkdtemp. Windows Git worktree roots here are plain directories.
