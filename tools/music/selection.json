@@ -1,5 +1,5 @@
 {
- "note": "Music selection (R37, R40). process.py build reads this and writes godot/music/tracks/, music.json and CREDITS.md.",
+ "note": "Legacy OpenGameArt music selection (R37, R40). process.py build reads this and writes godot/music/tracks/, music.json and CREDITS.md. Battle pairs (issues 1752, 2039, 2187, 2485), map loops (issue 2485) and battle end stings (issue 3115: sting_victory, sting_champion, sting_lose) are on the owner's paid ElevenLabs plan (see godot/music/CREDITS.md); the old Spring Spring fanfares (including sting_fanfare) were removed in issue 3115.",
  "tracks": {
   "title_war": {
    "src": "war_theme_v2.ogg",
@@ -392,78 +392,6 @@
     188
    ],
    "xfade": 4.0
-  },
-  "sting_victory": {
-   "src": "ss_VICTORY.ogg",
-   "role": "victory sting",
-   "start": 0.0,
-   "lufs": -16,
-   "loop": false,
-   "credit": {
-    "title": "VICTORY (Fanfares)",
-    "author": "Spring Spring",
-    "url": "https://opengameart.org/content/fanfares",
-    "licence": "CC-BY 4.0",
-    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
-    "notice": "Copyright notice on the page: Spring/Spring Enterprises. The page offers CC-BY 4.0, CC-BY 3.0, CC-BY-SA 4.0 and CC-BY-SA 3.0; used under CC-BY 4.0.",
-    "attribution": "\"VICTORY (Fanfares)\" by Spring Spring, (c) Spring/Spring Enterprises (https://opengameart.org/content/fanfares), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); trimmed and levelled."
-   },
-   "end": null,
-   "fade_out": 0.4
-  },
-  "sting_fanfare": {
-   "src": "fanfare_random.ogg",
-   "role": "victory sting",
-   "start": 0.0,
-   "lufs": -16,
-   "loop": false,
-   "credit": {
-    "title": "Just a random fanfare",
-    "author": "Spring Spring (Julie Damsgaard)",
-    "url": "https://opengameart.org/content/just-a-random-fanfare",
-    "licence": "CC0 1.0",
-    "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "courtesy": "The page's notice reads \"Produced by Julie Damsgaard/Spring Spring/Spring Enterprises @ https://spring-enterprises.neocities.org\".",
-    "attribution": "\"Just a random fanfare\" produced by Julie Damsgaard/Spring Spring/Spring Enterprises @ https://spring-enterprises.neocities.org (https://opengameart.org/content/just-a-random-fanfare), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)."
-   },
-   "end": 10.4,
-   "fade_out": 1.2
-  },
-  "sting_champion": {
-   "src": "ss_WIN_AGAINST_CHAMPION.ogg",
-   "role": "boss victory sting",
-   "start": 0.0,
-   "lufs": -16,
-   "loop": false,
-   "credit": {
-    "title": "WIN AGAINST CHAMPION (Fanfares)",
-    "author": "Spring Spring",
-    "url": "https://opengameart.org/content/fanfares",
-    "licence": "CC-BY 4.0",
-    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
-    "notice": "Copyright notice on the page: Spring/Spring Enterprises. The page offers CC-BY 4.0, CC-BY 3.0, CC-BY-SA 4.0 and CC-BY-SA 3.0; used under CC-BY 4.0.",
-    "attribution": "\"WIN AGAINST CHAMPION (Fanfares)\" by Spring Spring, (c) Spring/Spring Enterprises (https://opengameart.org/content/fanfares), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); trimmed and levelled."
-   },
-   "end": null,
-   "fade_out": 0.6
-  },
-  "sting_lose": {
-   "src": "ss_LOSE.ogg",
-   "role": "defeat sting",
-   "start": 0.0,
-   "lufs": -16,
-   "loop": false,
-   "credit": {
-    "title": "LOSE (Fanfares)",
-    "author": "Spring Spring",
-    "url": "https://opengameart.org/content/fanfares",
-    "licence": "CC-BY 4.0",
-    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
-    "notice": "Copyright notice on the page: Spring/Spring Enterprises. The page offers CC-BY 4.0, CC-BY 3.0, CC-BY-SA 4.0 and CC-BY-SA 3.0; used under CC-BY 4.0.",
-    "attribution": "\"LOSE (Fanfares)\" by Spring Spring, (c) Spring/Spring Enterprises (https://opengameart.org/content/fanfares), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); trimmed and levelled."
-   },
-   "end": null,
-   "fade_out": 0.4
   }
  },
  "title": "title_war",
@@ -495,10 +423,7 @@
   "boss": "boss_final"
  },
  "stings": {
-  "victory": [
-   "sting_victory",
-   "sting_fanfare"
-  ],
+  "victory": "sting_victory",
   "victory_boss": "sting_champion",
   "defeat": "sting_lose"
  },

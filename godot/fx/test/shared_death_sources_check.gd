@@ -22,6 +22,11 @@ const WATCH := {
 }
 var failures := 0
 
+class EngineErrors extends Logger:
+	var n := 0
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _editor_notify: bool, error_type: int, _script_backtraces: Array) -> void:
+		if error_type != Logger.ERROR_TYPE_WARNING: n += 1
+
 
 func _init() -> void:
 	GUARD.arm(self, "shared_death_sources_check")
@@ -131,5 +136,9 @@ func _station_and_throw(fx: FX) -> void:
 	_check(pool.emitted == before + 12, "station falls once and throws shared fragments")
 	_check(not (station.get_active_material(0) as BaseMaterial3D).emission_enabled and paint.emission_enabled,
 		"severed station lights go dark without touching the source material")
+	var errors := EngineErrors.new()
+	OS.add_logger(errors)
 	station.queue_free()
 	await process_frame
+	OS.remove_logger(errors)
+	_check(errors.n == 0, "a fallen station frees without an engine error (issue 3171 null material)")

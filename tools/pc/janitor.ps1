@@ -5,6 +5,7 @@
 . (Join-Path $PSScriptRoot 'janitor_relay.ps1')
 . (Join-Path $PSScriptRoot 'janitor_export.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
+. (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -272,23 +273,29 @@ function Get-RelayReceipts($mirror, $dryRun) {
     $refs = @(Select-ConfirmedRelayRefs $refs $live)
   }
   # Issue 1657: the private relay repo's own mirror (relay-mirror.git beside the shared one), branches pc-out-*.
+  # Dec 7 2026: new relays go to voidsworn-relay-2 (relay2-mirror.git); both relay repos count.
   $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
-  $relayRefs = @()
-  if (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD')) {
-    Assert-PlainDirectory (Get-Item -LiteralPath $relayMirror -Force)
-    $relayRefs = @(Read-CleanupGit @('--git-dir',$relayMirror,'for-each-ref','--format=%(objectname) %(refname)','refs/heads/pc-out-*'))
+  $relay2Mirror = Join-Path (Split-Path -Parent $mirror) 'relay2-mirror.git'
+  $relayRefs = @(); $relay2Refs = @()
+  foreach ($second in @($false, $true)) {
+    $m = if ($second) { $relay2Mirror } else { $relayMirror }
+    if (-not (Test-Path -LiteralPath (Join-Path $m 'HEAD'))) { continue }
+    Assert-PlainDirectory (Get-Item -LiteralPath $m -Force)
+    $got = @(Read-CleanupGit @('--git-dir',$m,'for-each-ref','--format=%(objectname) %(refname)','refs/heads/pc-out-*'))
     if ($gitExit -ne 0) { throw 'relay repo branches could not be read' }
-    if ($relayRefs.Count -and -not $dryRun) {
+    if ($got.Count -and -not $dryRun) {
       # Confirm every local ref against one fresh origin advertisement under the private relay writers' lock.
-      $live = Read-OriginRelayRefs 'refs/heads/pc-out-*'
-      $relayRefs = @(Select-ConfirmedRelayRefs $relayRefs $live)
+      $live = Read-OriginRelayRefs 'refs/heads/pc-out-*' -Second:$second
+      $got = @(Select-ConfirmedRelayRefs $got $live)
     }
+    if ($second) { $relay2Refs = $got } else { $relayRefs = $got }
   }
-  $key = ($refs + @('relay') + $relayRefs) -join "`n"
+  $key = ($refs + @('relay') + $relayRefs + @('relay2') + $relay2Refs) -join "`n"
   if ($null -ne $script:relayReceipts -and $script:relayReceiptsKey -ceq $key) { return ,$script:relayReceipts }
   $set = New-Object 'Collections.Generic.HashSet[string]'
   Add-RelayReceiptObjects $set $mirror $refs
   Add-RelayReceiptObjects $set $relayMirror $relayRefs
+  Add-RelayReceiptObjects $set $relay2Mirror $relay2Refs
   $script:relayReceipts = $set; $script:relayReceiptsKey = $key
   return ,$set
 }
@@ -408,7 +415,7 @@ function Assert-HelperScratchInactive($dir) {
   if ($lease) { $lease.Dispose() }
 }
 function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $activeLegacy, [switch]$tempScratch, $records, $hasOwner, [switch]$legacy, [switch]$helper, $mirror) {
-  $size = 'size unavailable'; $issueLock = $null; $helperLease = $null; $leaseBusy = $false; $mirrorLock = $null; $relayLock = $null
+  $size = 'size unavailable'; $issueLock = $null; $helperLease = $null; $leaseBusy = $false; $mirrorLock = $null; $relayLock = $null; $relay2Lock = $null
   try {
     if ($helper) {
       # Taken first and held through the decision and the deletion, so helper_clone cannot start a run here meanwhile
@@ -455,6 +462,7 @@ function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $
       if (-not $dryRun) {
         $mirrorLock = Open-MirrorWriterLock $mirror
         $relayLock = Open-CleanupLock (Join-Path $root 'relay-mirror.git.lock')
+        $relay2Lock = Open-CleanupLock (Join-Path $root 'relay2-mirror.git.lock')
         # Capture after the helper lease is held, so creating the lease cannot look like a late file.
         $snapshot = Measure-CleanupDirectory (Get-Item -LiteralPath $dir.FullName -Force) -Snapshot
       }
@@ -515,6 +523,7 @@ function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $
     Log "$action $($dir.FullName) ($size; $($_.Exception.Message))"
   }
   finally {
+    if ($relay2Lock) { $relay2Lock.Dispose() }
     if ($relayLock) { $relayLock.Dispose() }
     if ($mirrorLock) { $mirrorLock.Dispose() }
     if ($issueLock) { $issueLock.Dispose() }
@@ -1046,7 +1055,6 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
     RelayedRuns = [Collections.Generic.List[IO.DirectoryInfo]]::new()
   }
   if ($runsDir -and -not $dryRun) { $plan.Snapshot = Measure-CleanupDirectory $runsDir -Snapshot }
-  $relayMirror = Join-Path $root 'relay-mirror.git'
   $captureRelayed = $false
   if ($row.Kind -eq 'lane capture') {
     $state = Get-DeepFinishedJob $row
@@ -1054,7 +1062,7 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
       $tree = Get-DeepPublishedTree $row $state $primary
       if (-not $sheets -and -not $tree.Count) { throw 'no pushed review pictures or local sheets' }
     } catch {
-      Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" $relayMirror $dryRun -RequireAllFiles
+      Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Select-DirectRelayMirror $root "codex-$($row.Lane)-$($row.Issue)" $dir.Name) $dryRun -RequireAllFiles
       $captureRelayed = $true
     }
   } else {
@@ -1069,7 +1077,7 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
         if ((Read-DeepFile (Join-Path $run.FullName 'DONE.txt')) -notmatch '\A[0-9a-f]{8}\z') {
           throw 'capture run has no completed pin'
         }
-        if (-not $captureRelayed) { Assert-DirectRelayProof $run 'look-bench-runs' $relayMirror $dryRun -RequireAllFiles }
+        if (-not $captureRelayed) { Assert-DirectRelayProof $run 'look-bench-runs' (Select-DirectRelayMirror $root 'look-bench-runs' $run.Name) $dryRun -RequireAllFiles }
         $plan.RelayedRuns.Add($run)
       } catch {
         $plan.KeepParent = $true
@@ -1167,6 +1175,8 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
     if ($row.Kind -in @('lane capture', 'look bench home', 'old shots') -and -not $dryRun) {
       $relayLock = Open-CleanupLock (Join-Path $root 'relay-mirror.git.lock')
       if ($relayLock) { $locks.Add($relayLock) }
+      $relay2Lock = Open-CleanupLock (Join-Path $root 'relay2-mirror.git.lock')
+      if ($relay2Lock) { $locks.Add($relay2Lock) }
     }
     switch ($row.Kind) {
       { $_ -in @('kept checkout','retired checkout','idle slot') } { Save-DeepCheckout $dir $mirror $dryRun }
@@ -1179,7 +1189,7 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
       'old shots' {
         $state = Get-DeepFinishedJob $row
         if (-not $dryRun) { $locks.Add((Open-CleanupLock ($primary + '.lock'))) }
-        try { Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Join-Path $root 'relay-mirror.git') $dryRun -RequireAllFiles }
+        try { Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Select-DirectRelayMirror $root "codex-$($row.Lane)-$($row.Issue)" $dir.Name) $dryRun -RequireAllFiles }
         catch { Assert-PushedShots $dir (Get-DeepPublishedTree $row $state $primary) $primary }
       }
     }
@@ -1857,6 +1867,12 @@ try {
   if ($dryRun -or $trigger -in @('--nightly','--live')) {
     try { Invoke-RelayMirrorTrim $dryRun }
     catch { Log "relay mirror trim skipped: $($_.Exception.Message)" }
+  }
+  # Dec 7 2026: voidsworn-relay-2's size every run; its retention prune with the trim (previews until the Board's switch).
+  Write-Relay2Size
+  if ($dryRun -or $trigger -in @('--nightly','--live')) {
+    try { Invoke-Relay2Retention $dryRun }
+    catch { Log "relay retention skipped: $($_.Exception.Message)" }
   }
 } catch {
   $exitCode = 1

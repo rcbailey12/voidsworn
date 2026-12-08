@@ -6,11 +6,12 @@ function Assert-NotPaidTakes($dir) {
     throw "ElevenLabs take folder is kept: $($dir.FullName)"
   }
 }
-function Read-OriginRelayRefs($pattern, [switch]$Legacy) {
-  $url = if ($Legacy) { 'https://github.com/rcbailey12/voidsworn' } else { 'https://github.com/rcbailey12/voidsworn-relay' }
+function Read-OriginRelayRefs($pattern, [switch]$Legacy, [switch]$Second) {
+  # -Second: rcbailey12/voidsworn-relay-2, where every relay goes since Dec 7 2026 (the first relay repo is full).
+  $url = if ($Legacy) { 'https://github.com/rcbailey12/voidsworn' } elseif ($Second) { 'https://github.com/rcbailey12/voidsworn-relay-2' } else { 'https://github.com/rcbailey12/voidsworn-relay' }
   $namespace = if ($Legacy) { 'refs/heads/board/pc-out-' } else { 'refs/heads/pc-out-' }
   if ($test) {
-    $url = if ($Legacy) { $env:PC_TEST_SOURCE } else { $env:PC_TEST_RELAY_SOURCE }
+    $url = if ($Legacy) { $env:PC_TEST_SOURCE } elseif ($Second) { $env:PC_TEST_RELAY2_SOURCE } else { $env:PC_TEST_RELAY_SOURCE }
     if (-not $url) { throw 'fixture origin is not set; no live network' }
   }
   $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$url,$pattern) 60 'current relay branches' -NativeGit
@@ -35,6 +36,19 @@ function Add-RelayReceiptObjects($set, $mirror, $refs) {
     $null = $set.Add(($line -split ' ', 2)[0])
   }
 }
+function Test-SecondRelayMirror($relayMirror) { (Split-Path -Leaf $relayMirror) -ceq 'relay2-mirror.git' }
+function Select-DirectRelayMirror($root, $branch, $leaf) {
+  # Dec 7 2026: new relays go to voidsworn-relay-2 (relay2-mirror.git); older ones stay on voidsworn-relay
+  # (relay-mirror.git). A direct proof uses relay-2 when its local pc-out-<branch> holds this folder, else the old one.
+  # With only one of the two mirrors on the PC, that one (its proof then says what is missing).
+  $second = Join-Path $root 'relay2-mirror.git'
+  $first = Join-Path $root 'relay-mirror.git'
+  if (-not (Test-Path -LiteralPath (Join-Path $second 'HEAD') -PathType Leaf)) { return $first }
+  $hit = @(Read-CleanupGit @('--git-dir',$second,'ls-tree','--name-only',"refs/heads/pc-out-$branch",'--',$leaf))
+  if ($gitExit -eq 0 -and $hit.Count) { return $second }
+  if (Test-Path -LiteralPath (Join-Path $first 'HEAD') -PathType Leaf) { return $first }
+  return $second
+}
 function Get-DirectRelayTree($branch, $leaf, $relayMirror, $dryRun) {
   if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD') -PathType Leaf)) { throw 'relay mirror is not present' }
   Assert-PlainDirectory (Get-Item -LiteralPath $relayMirror -Force)
@@ -42,10 +56,12 @@ function Get-DirectRelayTree($branch, $leaf, $relayMirror, $dryRun) {
   $local = @(Read-CleanupGit @('--git-dir',$relayMirror,'rev-parse','--verify',$ref))
   if ($gitExit -ne 0 -or $local.Count -ne 1 -or $local[0] -notmatch '\A[0-9a-f]{40}\z') { throw 'no matching relay branch in the mirror' }
   # Live callers hold the relay writers' lock through proof and removal. Never reuse a remote answer for a live delete.
+  $second = Test-SecondRelayMirror $relayMirror
   $tips = if ($dryRun) {
-    if ($null -eq $script:directRelayRefs) { $script:directRelayRefs = Read-OriginRelayRefs 'refs/heads/pc-out-*' }
-    $script:directRelayRefs
-  } else { Read-OriginRelayRefs $ref }
+    if ($null -eq $script:directRelayRefs) { $script:directRelayRefs = @{} }
+    if (-not $script:directRelayRefs.ContainsKey($second)) { $script:directRelayRefs[$second] = Read-OriginRelayRefs 'refs/heads/pc-out-*' -Second:$second }
+    $script:directRelayRefs[$second]
+  } else { Read-OriginRelayRefs $ref -Second:$second }
   if ($tips[$ref] -cne $local[0]) { throw 'origin does not confirm this relay tip' }
   $tree = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
   $lines = @(Read-CleanupGit @('--git-dir',$relayMirror,'-c','core.quotepath=false','ls-tree','-r','-t',$local[0],'--',"$leaf/"))
@@ -129,7 +145,7 @@ function Clear-DirectRelayResult($dir, $guard, $branch, $donePattern, $issue, $d
     }
     Assert-NoProcessUses $guard
     Assert-NoProcessUses $dir
-    $relayMirror = Join-Path $root 'relay-mirror.git'
+    $relayMirror = Select-DirectRelayMirror $root $branch $dir.Name
     if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD') -PathType Leaf)) { return }
     if (-not $dryRun) { $relayLock = Open-CleanupLock ($relayMirror + '.lock') }
     $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
