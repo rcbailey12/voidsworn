@@ -850,7 +850,8 @@ function Assert-JobScratchPinsPublished($pins, $mirror) {
   $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source) 30 'job scratch pins' -NativeGit
   if ($refs.Code -ne 0) { throw 'job pins could not be checked on GitHub' }
   $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-  foreach ($line in $refs.Lines) {
+  # Bounded Git returns individual lines on Windows and whole streams on Linux.
+  foreach ($line in (($refs.Lines -join "`n") -split "`r?`n")) {
     if ($line -cmatch '\A([0-9a-f]{40})\trefs/heads/(?!board/pc-out-)\S+\z') { $null = $tips.Add($Matches[1]) }
   }
   foreach ($pin in $pins) {
@@ -862,37 +863,6 @@ function Assert-JobScratchPinsPublished($pins, $mirror) {
     if ($gitExit -ne 0 -or -not @($ancestors | Where-Object { $tips.Contains($_) } | Select-Object -First 1).Count) {
       throw "job pin $pin is not confirmed on GitHub"
     }
-  }
-}
-function Get-JobScratchReplacement($row, $ended, $files) {
-  if (-not $files.Count) { return }
-  $paths = @($files | ForEach-Object { $_.FullName.Substring($row.Dir.FullName.Length + 1).Replace('\','/') })
-  foreach ($newRun in (Get-DeepChildren $root $finishedJobName)) {
-    if ($newRun.Name -ieq $row.Home.Name -or $newRun.Name -notmatch "\A(?:job|opus)$($row.Issue)(?![0-9])" -or
-        ($newRun.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-    $born = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $newRun.CreationTimeUtc } else { $newRun.LastWriteTimeUtc }
-    if ($born -le $ended -or $born -gt $now) { continue }
-    try {
-      $done = Get-Item -LiteralPath (Join-Path $newRun.FullName 'done.txt') -Force
-      if ($done.LastWriteTimeUtc -lt $born -or $done.LastWriteTimeUtc -gt $now -or
-          (Read-DeepFile $done.FullName) -notmatch '\APASS(?:[ \t:][^\r\n]*)?\z') { continue }
-      if ((Get-EndedOutputResult $newRun).State -ne 'PASS') { continue }
-      Assert-HelperScratchInactive $newRun
-      Assert-EndedOutputIdle @{ Kind = 'job scratch'; Home = $newRun; Scope = $newRun; Dir = $newRun }
-      # One newer run must cover the entire old inventory, even when its files span several output roots.
-      $remaining = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-      foreach ($path in $paths) { $null = $remaining.Add($path) }
-      foreach ($out in $newRun.EnumerateDirectories()) {
-        if ($out.Name -notmatch '\A(?:scratch|out_\d{8}_\d{6}_\d+)\z') { continue }
-        foreach ($file in (Read-OutputInventory $out)) {
-          if ($file.Length -gt 0 -and $file.LastWriteTimeUtc -gt $born -and $file.LastWriteTimeUtc -le $now) {
-            $relative = $file.FullName.Substring($out.FullName.Length + 1).Replace('\','/')
-            $null = $remaining.Remove($relative)
-          }
-        }
-        if (-not $remaining.Count) { return $newRun.Name }
-      }
-    } catch { continue } # Missing, active or unreadable replacement is not evidence.
   }
 }
 function Assert-JobScratchRelayed($row, $files, $mirror, $dryRun, [ref]$relayLock) {
@@ -1129,18 +1099,15 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
           if (-not (Test-RebuildableOutputFile $row.Kind $rel)) { throw "not a rebuildable output: $rel" }
         }
         if ($row.Kind -eq 'job scratch') {
-          $replacement = $null
           $pins = @(Get-JobScratchPins $row.Scope)
           if (-not $dryRun) { $codeLock = Open-MirrorWriterLock $mirror }
           Assert-JobScratchPinsPublished $pins $mirror
           $why += "; GitHub pin $($pins -join ', ')"
           if ($ended.State -eq 'FAILED' -and $ended.Time -lt $now.AddHours(-24)) {
             $why += '; FAILED more than 24 hours ago'
-          } elseif ($replacement = Get-JobScratchReplacement $row $ended.Time $files) {
-            $why += "; newer PASS run $replacement holds every scratch file"
           } else {
             try { $why += '; ' + (Assert-JobScratchRelayed $row $files $mirror $dryRun ([ref]$relayLock)) }
-            catch { throw "$($ended.State) scratch has no newer PASS run with every scratch file and no proven relay ($($_.Exception.Message))" }
+            catch { throw "$($ended.State) scratch has no exact match on a confirmed relay ($($_.Exception.Message))" }
           }
         }
       }
@@ -1153,9 +1120,8 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
             throw 'job completion changed during proof'
           }
         }
-        if ($row.Kind -eq 'job scratch') {
-          if ((@(Get-JobScratchPins $row.Scope) -join ',') -cne ($pins -join ',')) { throw 'job pin changed during proof' }
-          if ($replacement -and (Get-JobScratchReplacement $row $ended.Time $files) -cne $replacement) { throw 'newer PASS run no longer proves replacement outputs' }
+        if ($row.Kind -eq 'job scratch' -and (@(Get-JobScratchPins $row.Scope) -join ',') -cne ($pins -join ',')) {
+          throw 'job pin changed during proof'
         }
         Remove-ProvenOutputFiles $dir $files
         $size = $size.Replace('would be freed', 'freed')
