@@ -59,6 +59,7 @@ build_d_check 2
 camera_shake_check 22
 camera_zoom_pointer_check 1
 campaign_face_check 4
+campaign_material_retire_3102_check 1
 campaign_music_1482_check 1
 campaign_saves_1556_test 3
 capability_loss_check 10
