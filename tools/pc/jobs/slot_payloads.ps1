@@ -326,23 +326,74 @@ function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config, $ledger)
   }
 }
 
+function Get-QueueImportCheckpoint($repo, $godot, $pin) {
+  if ($env:PC_GPU_QUEUE_BATCH_SHA -cnotmatch '\A[0-9a-f]{64}\z' -or -not $env:PC_GPU_QUEUE_JOB) { return }
+  $cache = Assert-PayloadPath $repo 'godot/.godot'
+  $items = [Collections.Generic.Stack[IO.FileSystemInfo]]::new()
+  $items.Push((Get-Item -LiteralPath $cache -Force))
+  foreach ($row in (Get-SlotStatusRows $repo)) {
+    if (-not $row.path.StartsWith('godot/')) { continue }
+    # A modified tracked project file may have been made by a preflight hook. Start a fresh import in that case.
+    if ($row.code -notin '??', '!!') { return }
+    if ($row.path -cmatch '\Agodot/\.godot(?:/|\z)') { continue }
+    $p = Assert-SlotWritePath $repo $row.path.TrimEnd('/')
+    $items.Push((Get-Item -LiteralPath $p -Force))
+  }
+  $files = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  while ($items.Count) {
+    $item = $items.Pop()
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    if ($item -is [IO.DirectoryInfo]) {
+      foreach ($child in $item.EnumerateFileSystemInfos()) { $items.Push($child) }
+    } elseif ($item.FullName -cne (Join-Path $cache 'slot_import.json')) {
+      $files[$item.FullName.Substring($repo.Length + 1).Replace('\', '/')] = Hash $item.FullName
+    }
+  }
+  # A plain --import reads the project and the engine, not the installed queue tools.
+  # The pin covers clean tracked files. The list below proves local inputs and the finished cache.
+  $lines = @('queue-import-v2', $env:PC_GPU_QUEUE_JOB, $env:PC_GPU_QUEUE_BATCH_SHA, $pin, (Hash $godot))
+  if ($godot -match '(?i)_console\.exe$') {
+    $engine = $godot -replace '(?i)_console\.exe$', '.exe'
+    if ([IO.File]::Exists($engine)) { $lines += Hash $engine }
+  }
+  $keys = [string[]]@($files.Keys)
+  [Array]::Sort($keys, [StringComparer]::Ordinal)
+  $lines += @(foreach ($key in $keys) { "$($files[$key]) $key" })
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))).Replace('-', '') }
+  finally { $sha.Dispose() }
+}
+
 function Update-SlotImport($slot, $repo, $godot, $phase, $ledger) {
   $exe = Get-Item -LiteralPath $godot
   $engine = "$($exe.FullName) $($exe.Length) $($exe.LastWriteTimeUtc.Ticks)"
   $file = Assert-PayloadPath $repo 'godot/.godot/slot_import.json'
   $cache = Assert-PayloadPath $repo 'godot/.godot/imported'
   $before = Get-SlotImportProof $repo
-  # A failed or interrupted import must not publish a warm receipt.
-  if ($phase -eq 'begin' -and [IO.File]::Exists($file)) { [IO.File]::Delete($file) }
   $pin = Run-Git -C $repo rev-parse HEAD
   $config = Hash (Assert-PayloadPath $repo 'godot/project.godot')
   $manifest = Assert-PayloadPath $repo 'godot/gen/manifest.json'
   $fleet = if ([IO.File]::Exists($manifest)) { Hash $manifest } else { '' }
   $assets = if ([IO.Directory]::Exists($cache)) { @(Get-ChildItem -LiteralPath $cache -File -Filter '*.md5').Count } else { 0 }
-  if ($phase -eq 'complete') {
-    if ($assets) { Save-SlotReceipt $file @{ pin = $pin; config = $config; engine = $engine; fleet = $fleet; assets = $assets; stamp = [guid]::NewGuid().ToString('N') } }
-  } elseif ($assets -and $assets -ge $before.assets -and $before.engine -ceq $engine -and $before.pin -ceq $pin -and
-      $before.config -ceq $config -and $before.fleet -ceq $fleet) {
+  $warm = $assets -and $assets -ge $before.assets -and $before.engine -ceq $engine -and $before.pin -ceq $pin -and
+      $before.config -ceq $config -and $before.fleet -ceq $fleet
+  $key = $null
+  if ($assets -and ($phase -eq 'checkpoint' -or ($phase -eq 'resume' -and $warm -and $before.checkpoint -and
+      $before.queue_job -ceq $env:PC_GPU_QUEUE_JOB -and $env:PC_GPU_QUEUE_RESUME -eq '1'))) {
+    try { $key = Get-QueueImportCheckpoint $repo $godot $pin }
+    catch { Write-Verbose "import checkpoint unavailable: $($_.Exception.Message)" }
+  }
+  if ($phase -in 'complete', 'checkpoint') {
+    if ($assets) {
+      Save-SlotReceipt $file @{ pin = $pin; config = $config; engine = $engine; fleet = $fleet; assets = $assets
+        stamp = [guid]::NewGuid().ToString('N'); checkpoint = $key; queue_job = $env:PC_GPU_QUEUE_JOB }
+    }
+    return
+  }
+  if ($key -and $key -ceq $before.checkpoint) { Write-Output 'verified import checkpoint'; return }
+  # A failed or interrupted import must not publish a warm receipt.
+  if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
+  if ($warm) {
     Write-Output 'warm import'
   } else {
     $donor = Seed-SlotImportsFromPeer $slot $repo $pin $engine $config $ledger

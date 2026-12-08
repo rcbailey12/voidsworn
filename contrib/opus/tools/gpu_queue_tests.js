@@ -10,6 +10,61 @@ const { OLD_TOOLS_WAIT_MS, REQUEUE_EXIT, Slots, admit, modeFor, transaction } = 
 const { queueSpec, runNext, scan } = require('../../../tools/pc/gpu_queue');
 const { lintBooking } = require('../../../tools/pc/solo_steps_lint');
 
+async function throughputReplay(root) {
+  // Two usable captures, each with a timing continuation. Synthetic minutes, not a live GPU benchmark.
+  const modes = [];
+  for (const before of [true, false]) {
+    const home = path.join(root, before ? 'throughput-before' : 'throughput-after'), q = path.join(home, 'queue');
+    for (const dir of ['running', 'logs', 'done']) fs.mkdirSync(path.join(q, dir), { recursive: true });
+    const first = 'first-timing.bat', next = 'next-timing.bat', pictures = 'next-pictures.bat';
+    fs.writeFileSync(path.join(q, 'done', pictures), 'usable picture fixture');
+    fs.writeFileSync(path.join(q, 'running', first), 'rem PC_GPU_QUEUE=solo\n');
+    fs.writeFileSync(path.join(q, next), `rem PC_GPU_QUEUE=staged\nrem PC_GPU_TIMING_AFTER=${pictures}\n`);
+    let measuring = true;
+    const slots = {
+      ramFloorGiB: 4, cleared: () => true, measure: async () => ({ ram: 48, disk: 100, diskFloor: 30 }),
+      requeueReceipt: () => null,
+      soloQueueSteps: async () => ({ active: measuring ? [{ jobKey: first }] : [],
+        // The old gate treats even an active measurement as an unconditional defer for the next setup.
+        waiting: before && measuring ? [{ jobKey: next }] : [] }),
+    };
+    const operate = async (action, dir, name) => {
+      if (action === 'queue-start') fs.renameSync(path.join(dir, name), path.join(dir, 'running', name));
+      if (action === 'queue-finish') fs.renameSync(path.join(dir, 'running', name), path.join(dir, 'done', name));
+    };
+    const launch = () => {
+      const child = new EventEmitter();
+      setImmediate(() => child.emit('close', 0));
+      return child;
+    };
+    // First setup is 0 to 4, first measured render is 4 to 9. Second setup is 4 minutes.
+    const early = await runNext(home, next, { slots, operate, launch });
+    assert.equal(early, before ? 3 : 0);
+    if (before) {
+      measuring = false;
+      fs.renameSync(path.join(q, 'running', first), path.join(q, 'done', first));
+      assert.equal(await runNext(home, next, { slots, operate, launch }), 0);
+    }
+    const setupStart = early === 0 ? 4 : 9;
+    // A tools refresh costs 2 minutes. Replay import only when the checkpoint proof misses (old path).
+    const setupEnd = setupStart + 4;
+    const retryEnd = setupEnd + 2;
+    const resumeEnd = retryEnd + (before ? 4 : 0);
+    const elapsed = Math.max(9, resumeEnd) + 5;
+    assert(fs.existsSync(path.join(q, 'done', next)));
+    const setup = 4 + Math.max(0, setupEnd - Math.max(9, setupStart)) + (before ? 4 : 0);
+    const retry = Math.max(0, retryEnd - Math.max(9, setupEnd));
+    const result = { usable: 2, elapsed, setup, retry, render: 10, perHour: 120 / elapsed };
+    assert.equal(result.setup + result.retry + result.render, result.elapsed);
+    modes.push(result);
+  }
+  assert.deepEqual(modes, [
+    { usable: 2, elapsed: 24, setup: 12, retry: 2, render: 10, perHour: 5 },
+    { usable: 2, elapsed: 15, setup: 4, retry: 1, render: 10, perHour: 8 },
+  ]);
+  console.log('PASS synthetic throughput, 2 usable captures: 5 -> 8 per hour; GPU minutes setup 12 -> 4, retry 2 -> 1, render 10 -> 10');
+}
+
 async function windowsRecovery(root) {
   const gpuQueue = require.resolve('../../../tools/pc/gpu_queue');
   const common = path.join(path.dirname(gpuQueue), 'runner_common.ps1');
@@ -387,7 +442,8 @@ async function main() {
     fs.mkdirSync(path.join(coolQueue, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(coolRoot, 'gpu_go.txt'), 'GPU cleared');
     const coolSlots = new Slots(coolRoot, identify, { measure: () => good, now: () => now });
-    const heldDir = path.join(coolRoot, 'slots', 'slot_gpu_1');
+    // A CPU hold alone must wake the same scanner repair worker.
+    const heldDir = path.join(coolRoot, 'slots', 'slot_cpu');
     fs.mkdirSync(heldDir, { recursive: true });
     fs.writeFileSync(path.join(heldDir, 'hold.txt'), 'legitimate live hold');
     let launches = 0;
@@ -409,6 +465,7 @@ async function main() {
     assert.equal(launches, 2, 'the next minute can try again');
     for (const wait of [...waits, liveSolo]) await coolSlots.release(wait.token);
     console.log('PASS queue dispatches during blocked repair, bypasses a blocked solo, requeues old tools, and lints booking gates');
+    await throughputReplay(root);
     if (process.platform === 'win32') await windowsRecovery(root);
   } finally {
     if (pinned !== undefined) process.env.PC_PREPARED_TOOLS_VERSION = pinned;

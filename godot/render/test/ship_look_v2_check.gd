@@ -293,6 +293,14 @@ func _run() -> void:
 	shell.set_meta("extras", {"authored_look": 1})
 	var satin := LOOK.hull(shell, "chorus", true) as BaseMaterial3D
 	check(not satin.clearcoat_enabled and satin.backlight_enabled, "chorus authored shell: no coat, backlight kept")
+	# issue 1423 run 16: an authored surface that bakes its own coat (glTF extras) keeps it; other Eclipse hulls keep the faction coat
+	var e15 := StandardMaterial3D.new()
+	e15.clearcoat_enabled = true   # an inherited coat (imported or copied) must go too
+	e15.set_meta("extras", {"authored_look": 1, "coat": 0.0})
+	var eclipse_plain := StandardMaterial3D.new()
+	eclipse_plain.set_meta("extras", {"authored_look": 1})
+	check(not (LOOK.hull(e15, "deathless", true) as BaseMaterial3D).clearcoat_enabled
+		and (LOOK.hull(eclipse_plain, "deathless", true) as BaseMaterial3D).clearcoat_enabled, "eclipse: a baked coat 0 drops the faction coat; others keep it")
 	authored.resource_name = "chorus_light_membrane"
 	var membrane := LOOK.hull(authored, "chorus", true) as BaseMaterial3D
 	authored.resource_name = "chorus_light_bile"

@@ -509,6 +509,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     m = bpy.data.materials.new(f'ps_{zone}_{group}'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
     out = node(nt, 'ShaderNodeOutputMaterial'); bs = node(nt, 'ShaderNodeBsdfPrincipled'); nt.links.new(bs.outputs[0], out.inputs[0])
     c = Ctx(nt, masks, S.SCALE, mirror=S.LAYERS.get('mirror', False))
+    c.zone = zone       # issue 1423 run 15: a stack's finish may differ per zone (eclipse/stack.py frame_finish)
     L = S.LAYERS
     if base_image is None and hasattr(S, 'surface_layers'):
         # a stack that builds its own surface (PR 1083's hook; no module finish, no wear). Issue 1183: a fifth value, when the

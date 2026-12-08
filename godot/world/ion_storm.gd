@@ -29,6 +29,7 @@ uniform vec4 mask_box;
 uniform float gas_time = 0.0;
 uniform float height_scale = 1.0;
 uniform float gain_a = 1.0;
+uniform float hull_wisp_cap = 0.0;   // issue 3062: a thin wisp over a hull when on (world_living.gd HULL_WISP); 0 keeps the hard cut
 uniform vec4 flashes[8];
 """ + TICK_SHADER + """
 varying vec4 cloud;
@@ -70,8 +71,9 @@ void fragment() {
 	float depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 view_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	vec3 opaque = (INV_VIEW_MATRIX * vec4(view_pos.xyz / view_pos.w, 1.0)).xyz;
-	// RULEBOOK 10.4: opaque hulls stay crisp inside storm gas.
-	if (depth > 0.000001 && opaque.y > -20.0) { discard; }
+	// RULEBOOK 10.4: opaque hulls stay crisp inside storm gas; issue 3062's test (off by default): a thin wisp in front.
+	float over_hull = (depth > 0.000001 && opaque.y > -20.0) ? 1.0 : 0.0;
+	if (over_hull > 0.5 && hull_wisp_cap <= 0.0) { discard; }
 	float rate = band < 0.5 ? 0.6 : (band < 1.5 ? 1.0 : (band < 2.5 ? 1.6 : -0.4));
 	vec3 p = world * vec3(0.055, 0.075, 0.055) + vec3(0.027, 0.009, 0.015) * gas_time * rate;
 	vec3 layer_scale;
@@ -117,7 +119,10 @@ void fragment() {
 	col += combat_scatter_storm(world, field) * (0.42 * field);
 	float weight = band < 0.5 ? 0.52 : (band < 1.5 ? 0.92 : (band < 2.5 ? 0.46 : 0.14));
 	ALBEDO = col;
-	ALPHA = min(0.54, (1.0 - exp(-density * weight * 2.4)) * gain_a);
+	float storm_a = (1.0 - exp(-density * weight * 2.4)) * gain_a;
+	// issue 3062: over a hull, keep only the densest strands, capped low (world_living.gd GAS_SHADER hull_wisp_cap)
+	storm_a = mix(storm_a, min(storm_a * smoothstep(0.52, 0.82, n), hull_wisp_cap), over_hull);
+	ALPHA = min(0.54, storm_a);
 }
 """
 

@@ -4,11 +4,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
-const { randomUUID } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 const { once } = require('events');
 const { promisify } = require('util');
 const { Slots, needsFor, transaction } = require('./gpu_slots');
-const warmSlots = require('./facts.json').gpu.warmSlots;
+const warmSlots = [...require('./facts.json').gpu.warmSlots, 'slot_cpu'];
 const exec = promisify(execFile);
 const batchName = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
 
@@ -27,11 +27,25 @@ function queueSpec(source, label) {
       timingAfter.toLowerCase() === label.toLowerCase())) {
     throw new Error('expected one rem PC_GPU_TIMING_AFTER=<picture-batch.bat> line on a staged timing continuation');
   }
-  return { mode, needs: needsFor(label, 1, m[2], m[3]), ...(timingAfter ? { timingAfter } : {}) };
+  const shipMarks = lines.filter(line => /^\s*rem\s+PC_GPU_SHIP\b/i.test(line));
+  const ship = /^\s*rem\s+PC_GPU_SHIP=(\S+)\s*$/i.exec(shipMarks[0])?.[1];
+  if (shipMarks.length && (shipMarks.length !== 1 || !require('./ship_recipe_lock').hullId.test(ship || ''))) {
+    throw new Error('expected one rem PC_GPU_SHIP=<recipe hull id> line');
+  }
+  return { mode, needs: needsFor(label, 1, m[2], m[3]), ...(timingAfter ? { timingAfter } : {}),
+    ...(ship ? { ship: ship.toLowerCase() } : {}) };
 }
 
 function append(file, line) {
   fs.appendFileSync(file, `[${new Date().toISOString()}] ${line}\r\n`);
+}
+function queueRecord(queue, name) {
+  try { return JSON.parse(fs.readFileSync(path.join(queue, 'logs', `${name}.status.json`), 'utf8').replace(/^\uFEFF/, '')); }
+  catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; return null; }
+}
+
+function requeued(record) {
+  return record?.status === 'queued' && record?.reason === 'requeued on current tools';
 }
 
 async function queueOp(action, queue, name, ...args) {
@@ -40,9 +54,10 @@ async function queueOp(action, queue, name, ...args) {
     action, queue, name, ...args], { windowsHide: true });
 }
 
-async function soloQueueBusy(queue, slots, includeDirect) {
+async function soloQueueBusy(queue, slots, timingContinuation) {
   const running = path.join(queue, 'running');
   const jobs = new Set();
+  const timing = [];
   for (const entry of fs.readdirSync(running, { withFileTypes: true })) {
     if (!entry.isFile() || !/\.bat$/i.test(entry.name)) continue;
     let source;
@@ -52,12 +67,39 @@ async function soloQueueBusy(queue, slots, includeDirect) {
     // Use the running entry so finish, defer and startup recovery clear the hold as usual.
     try {
       const spec = queueSpec(source, entry.name);
-      if (spec?.mode === 'solo' || spec?.timingAfter) return true;
+      if (spec?.mode === 'solo' || spec?.timingAfter) {
+        if (!timingContinuation) return true;
+        timing.push(entry.name.toLowerCase());
+      }
     }
     catch { continue; } // A malformed mark is not a solo reservation.
     jobs.add(entry.name.toLowerCase());
   }
-  return slots.hasSoloQueueStep(includeDirect ? undefined : jobs);
+  if (!timingContinuation) return slots.hasSoloQueueStep(jobs);
+  const steps = await slots.soloQueueSteps();
+  if (!steps) return true;
+  const active = new Set(steps.active.map(step => step.jobKey));
+  // Only one batch may prepare ahead. A running timing wrapper without a GPU claim is still in prep, waiting,
+  // between samples or finishing. Never give out a third warm reservation while the next batch is already in line.
+  return timing.some(job => !active.has(job)) || steps.waiting.some(step => !step.jobKey || !active.has(step.jobKey));
+}
+
+async function shipQueueHolder(root, queue, ship) {
+  const { liveOwner } = require('./ship_recipe_lock');
+  const owner = await liveOwner(path.join(root, 'recipe', ship));
+  if (owner) return `${owner.job} (PID ${owner.pid})`;
+  // A declared wrapper may still be preparing to call ship_job.bat. Its running entry
+  // covers this gap, before there is a recipe lock to inspect.
+  const running = path.join(queue, 'running');
+  for (const name of fs.readdirSync(running).filter(name => /\.bat$/i.test(name))) {
+    let source;
+    try { source = fs.readFileSync(path.join(running, name), 'utf8'); }
+    catch (e) { if (e.code === 'ENOENT' || e.code === 'EISDIR') continue; throw e; }
+    let spec;
+    try { spec = queueSpec(source, name); } catch { continue; }
+    if (spec?.ship === ship) return name;
+  }
+  return null;
 }
 
 async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {} } = {}) {
@@ -84,7 +126,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   if (current !== 'unknown' && current.toLowerCase() !== toolsVersion.toLowerCase()) {
     report('tools_live changed before dispatch'); return 3;
   }
-  const holder = { ...spec, token: randomUUID(), toolsVersion };
+  const holder = { ...spec, token: randomUUID(), toolsVersion, resume: requeued(queueRecord(q, name)) };
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
   const { ram, disk, diskFloor } = await slots.measure(root, { gpu: false });
   const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM'
@@ -92,6 +134,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   if (why) { report(`setup; ${why}`); return 3; }
   let fd;
   try {
+    if (spec.ship) {
+      const holdingShip = await shipQueueHolder(root, q, spec.ship);
+      if (holdingShip) { report(`recipe ${spec.ship} is held by ${holdingShip}`); return 3; }
+    }
     if ((spec.mode === 'solo' || spec.timingAfter) && await soloQueueBusy(q, slots, !!spec.timingAfter)) {
       report('another solo step is preparing, waiting or measuring');
       return 3;
@@ -105,6 +151,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
       await operate('queue-defer', q, name);
       return 3;
     }
+    holder.batchHash = createHash('sha256').update(fs.readFileSync(running)).digest('hex');
     // The worker identity covers claim and finish. The inherited log also
     // keeps startup recovery from moving a batch that outlives its worker.
     fd = fs.openSync(log, 'a');
@@ -146,6 +193,7 @@ function launchBatch(batch, holder, log, root) {
     windowsVerbatimArguments: true, windowsHide: true, cwd: path.join(root, 'build'), stdio: ['ignore', log, log],
     env: { ...process.env, JW_NO_REFRESH: '1', PC_GPU_QUEUE_BAT: batch,
       PC_GPU_QUEUE_TOKEN: holder.token, PC_GPU_QUEUE_MODE: holder.mode, PC_GPU_QUEUE_JOB: path.basename(batch).toLowerCase(),
+      PC_GPU_QUEUE_RESUME: holder.resume ? '1' : '', PC_GPU_QUEUE_BATCH_SHA: holder.batchHash,
       PC_PREPARED_TOOLS_VERSION: holder.toolsVersion === 'unknown' ? '' : holder.toolsVersion,
       PC_GPU_RAM_GB: String(holder.needs.ram), PC_GPU_VRAM_GB: String(holder.needs.vram) }
   });
@@ -156,11 +204,7 @@ function queuedNames(root) {
   return fs.readdirSync(q).filter(name => /\.bat$/i.test(name)).map(name => {
     try {
       const time = fs.lstatSync(path.join(q, name)).mtimeMs;
-      let front = false;
-      try {
-        const record = JSON.parse(fs.readFileSync(path.join(q, 'logs', `${name}.status.json`), 'utf8').replace(/^\uFEFF/, ''));
-        front = record.status === 'queued' && record.reason === 'requeued on current tools';
-      } catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
+      const front = requeued(queueRecord(q, name));
       return { name, time, front };
     }
     catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
@@ -172,7 +216,7 @@ async function repairWarmHolds(root) {
   const log = path.join(root, 'queue', 'logs', 'watcher.log');
   try {
     const { stdout, stderr } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', path.join(__dirname, 'jobs', 'opus_job_head.ps1'), 'slotqueueheal'], { windowsHide: true, timeout: 55000 });
+      '-File', path.join(__dirname, 'jobs', 'opus_job_head.ps1'), 'slotqueueheal'], { windowsHide: true, timeout: 240000 });
     for (const line of `${stdout}\n${stderr}`.split(/\r?\n/).filter(line => line.trim())) append(log, line);
   } catch (e) { append(log, `GPU warm slot heal will retry: ${e.message}`); }
 }

@@ -83,8 +83,12 @@ def _zrev(profile, n, phase=0.0, **kw):
 PANEL = (0.18, 0.36)   # world units across and along: the small end of the hull's plate sizes (the sheets' PL run 0.2 to 0.32 by 0.45 to 0.75)
 
 
-def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANEL, seed=0):
-    """R540: smooth inlaid bands wrap a fitting. Etching is in its normal map."""
+def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANEL, seed=0, solid=0.0):
+    """R540: smooth inlaid bands wrap a fitting. Etching is in its normal map.
+    solid (issue 1423 run 16): the plates' standing height as a share of r. 0 keeps the single-sided skins a hair over the
+    fitting (every other Eclipse ship). Above 0 each plate is a closed slab, its back sunk into the fitting and its face that
+    share of r proud of it, with real side walls: Neon on pc-out-1423r15 traced the pitch-black facet strips on E15's 24-sided
+    nacelles to skins 0.0004 over the housing (the housing under them baked black and z-fought through them in the game)."""
     if x1 - x0 < 0.05:
         return   # issue 2460 (sol round 3): a span too short for a course; its plates came out inside out and crossing
     ap = r * math.cos(math.pi / n); fw = 2 * r * math.sin(math.pi / n)
@@ -101,9 +105,15 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANE
             for j in range(across):
                 ta = -fw / 2 + fw * j / across + g; tb = -fw / 2 + fw * (j + 1) / across - g
                 # Colour breaks wrap the fitting as rings, with no proud fasteners or bevel lips.
-                V = [Vector((x, 0, 0)) + nv * (ap + .0004) + tv * t
-                     for x, t in ((xa, ta), (xb, ta), (xb, tb), (xa, tb))]
-                F = [(3, 2, 1, 0)]
+                if solid > 0:
+                    rise, sink = r * solid, r * solid * .5
+                    V = [Vector((x, 0, 0)) + nv * h + tv * t for h in (ap + rise, ap - sink)
+                         for x, t in ((xa, ta), (xb, ta), (xb, tb), (xa, tb))]
+                    F = [(3, 2, 1, 0), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+                else:
+                    V = [Vector((x, 0, 0)) + nv * (ap + .0004) + tv * t
+                         for x, t in ((xa, ta), (xb, ta), (xb, tb), (xa, tb))]
+                    F = [(3, 2, 1, 0)]
                 m = mats[(i + seed) % len(mats)]
                 VV, FF = acc[m]; o = len(VV); VV.extend(tuple(v) for v in V); FF.extend(tuple(q + o for q in f) for f in F)
     for m, (VV, FF) in acc.items():
@@ -111,7 +121,8 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANE
 
 
 # ---------------------------------------------------------------------------------------------------- engine
-def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=3, struts=6, nose='flat', seg=24, halo=0.0):
+def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=3, struts=6, nose='flat', seg=24,
+                halo=0.0, machined=False):
     """the eclipse engine; exhaust leaves along -X; origin at the centre of the bell's exit plane.
     housing: a faceted (octagonal) drum forward of the bell with raised ribs; a heavier mount collar at its front;
     bell: short and wide, a thick rolled lip; inside the lip a thin corona ring of pale light around a black shade disc set a
@@ -128,6 +139,14 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
     outer = [(xt - xt * i / k, rt + (r_exit - rt) * (i / k) ** 1.3) for i in range(k + 1)]
     lip = [(-t * 0.5, r_exit + t * 1.1), (-t * 0.5, r_exit - t * 0.6)]
     inner = [(x, max(rt * 0.8, r - t * 1.4)) for (x, r) in reversed(outer)]
+    if machined:
+        # Cut ring seats into the flare itself. Keep the original lip, throat and inner wall.
+        profile = []
+        for (x0, r0), (x1, r1) in zip(outer, outer[1:]):
+            profile.append((x0, r0))
+            for u, depth in ((.23, 0), (.29, .019), (.36, .019), (.42, 0)):
+                profile.append((x0 + (x1 - x0) * u, r0 + (r1 - r0) * u - depth))
+        outer = profile + outer[-1:]
     p.add('bell', 'body', 'gunv', revolve(outer + lip + inner[1:], seg, closed=True, phase=math.pi / seg))
     # the corona: a thin bright ring just inside the lip, and the black shade disc set back inside it
     # issue 618 (R224): stiffener rings round the bell's back, as many as its size carries (the bell itself is a smooth surface)
@@ -143,21 +162,29 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
     xf = xt + body_len
     house = [(xt - t, rt * 1.05), (xt + r_exit * 0.15, br * 0.82), (xt + r_exit * 0.25, br), (xf - br * 0.2, br), (xf - br * 0.05, br * 0.88)]
     house += [(xf, br * 0.7), (xf, 0.001)] if nose == 'flat' else [(xf + br * 0.15, br * 0.45), (xf + br * 0.2, 0.001)]
-    p.add('housing', 'mount', 'shade', revolve(house, 8, cap0=True, phase=math.pi / 8))
+    # issue 1423 run 13: a machined engine (E15) turns its housing, ribs, collar and panels round 24 sides, not an octagon (Neon:
+    # faceted, low-poly mounts beside the smooth bell); every other Eclipse engine keeps the octagonal drum
+    hn = 24 if machined else 8
+    p.add('housing', 'mount', 'shade', revolve(house, hn, cap0=True, phase=math.pi / hn))
     nb = max(2, int(body_len / (br * 0.55)))
     for i in range(nb):
         x = xt + r_exit * 0.3 + (body_len - r_exit * 0.3 - br * 0.35) * (i + 0.5) / nb
         p.add('rib%d' % i, 'mount', 'gunv', revolve([(x - br * 0.05, br * 0.99), (x - br * 0.05, br * 1.05), (x + br * 0.05, br * 1.05), (x + br * 0.05, br * 0.99)],
-                                                    8, closed=True, phase=math.pi / 8))
-    panels(p, 'housing', 'mount', ('shade2', 'violet', 'shade'), xt + r_exit * 0.28, xf - br * 0.47, br, 8, math.pi / 8)   # issue 618, R224
+                                                    hn, closed=True, phase=math.pi / hn))
+    # issue 1423 run 15: a machined engine (E15) wraps its housing in one panel tone (Neon on pc-out-1423r14: the alternating
+    # violet and shade rings read as black pinstripes on the 24-sided drum); every other Eclipse engine keeps its three tones
+    # issue 1423 run 16: on a machined engine the plates are real slabs standing proud of the drum (solid), not coplanar skins
+    # (they start just forward of the vane roots at xt + r_exit * 0.3, so no vane passes through a slab: the fit check's CROSS)
+    panels(p, 'housing', 'mount', ('shade2',) if machined else ('shade2', 'violet', 'shade'), xt + r_exit * (0.33 if machined else 0.28),
+           xf - br * 0.47, br, hn, math.pi / hn, solid=.018 if machined else 0.0)   # issue 618, R224
     p.add('collar', 'mount', 'mauve', revolve([(xf - br * 0.45, br * 0.98), (xf - br * 0.45, br * 1.12), (xf - br * 0.22, br * 1.12),
-                                               (xf - br * 0.22, br * 0.98)], 8, closed=True, phase=math.pi / 8))
+                                               (xf - br * 0.22, br * 0.98)], hn, closed=True, phase=math.pi / hn))
     for i in range(struts):
         a = 2 * math.pi * (i + 0.5) / struts
         c, s = math.cos(a), math.sin(a)
         # a vane: a thin plate from the housing's aft edge out onto the bell's back
         x0, x1 = xt + r_exit * 0.3, xt * 0.35
-        r0, r1 = br * 0.97, rt + (r_exit - rt) * 0.65 ** 1.3 + t
+        r0, r1 = br * (0.995 if machined else 0.97), rt + (r_exit - rt) * 0.65 ** 1.3 + t
         V = [(x0, r0 * c - 0.02 * s, r0 * s + 0.02 * c), (x0, r0 * c + 0.02 * s, r0 * s - 0.02 * c),
              (x1, r1 * c + 0.02 * s, r1 * s - 0.02 * c), (x1, r1 * c - 0.02 * s, r1 * s + 0.02 * c)]
         V += [(x0, (r0 + t * 1.6) * c - 0.02 * s, (r0 + t * 1.6) * s + 0.02 * c), (x0, (r0 + t * 1.6) * c + 0.02 * s, (r0 + t * 1.6) * s - 0.02 * c),
@@ -746,16 +773,28 @@ def core_cage(r, hub_r=None, seg=24):
 
 
 # ---------------------------------------------------------------------------------------------------- struts
-def strut(a, b, w=0.22, r=0.035, up=(0, 0, 1)):
+def strut(a, b, w=0.22, r=0.035, up=(0, 0, 1), machined=False):
     """a built truss between two points (world or local): two rails a width w apart, a zigzag web, end lugs. All mount
     (it is structure joining two hull masses)."""
     p = Part('strut')
     a, b = Vector(a), Vector(b)
     d = (b - a); L = d.length; d.normalize()
     u = Vector(up); u = (u - d * u.dot(d)); u = u.normalized() if u.length > 1e-6 else d.orthogonal().normalized()
+
+    def rail(q0, q1):
+        if not machined:
+            return rod(q0, q1, r, 6)
+        axis = q1 - q0
+        length = axis.length
+        # The swaged ends stay within the old rail radius and seat under its lugs.
+        neck = min(.10, length * .22)
+        profile = [(0, r), (neck * .55, r), (neck, r * .78),
+                   (length - neck, r * .78), (length - neck * .55, r), (length, r)]
+        return moved(revolve(profile, 8, cap0=True, cap1=True), frame(q0, axis, axis.orthogonal()))
+
     rails = [(a + u * w / 2, b + u * w / 2), (a - u * w / 2, b - u * w / 2)]
     for i, (q0, q1) in enumerate(rails):
-        p.add('rail%d' % i, 'mount', 'gunv', rod(q0 + d * 0.05, q1 - d * 0.05, r, 6))
+        p.add('rail%d' % i, 'mount', 'gunv', rail(q0 + d * 0.05, q1 - d * 0.05))
     n = max(2, int(L / (w * 1.2)))
     for i in range(n):
         t0 = 0.06 + 0.88 * i / n; t1 = 0.06 + 0.88 * (i + 1) / n
@@ -960,6 +999,11 @@ def lay_panels(K, name, rings, faces, inv, *, mats=('shade2', 'violet'), **_lega
 def finish_surfaces(K, *, audit=None):
     """Cut the machined register before unwrap, paint, LOD and damage export."""
     from eclipse.machining import machine
+
+    if getattr(K, 'own_surface_finish', False):
+        # issue 1423 run 14: a sheet with its own reviewed Eclipse finish (E15's frame finish) takes no machined register:
+        # on E15 it cut corrugated grooves down the spine, which Neon rejected in run 10
+        return
 
     bands = getattr(K, '_eclipse_bands', {})
     for ob in K.coll.objects:

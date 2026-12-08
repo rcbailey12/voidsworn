@@ -1,4 +1,9 @@
-"""B21_11 armour studies. The shell is sculpted into the existing skin mesh."""
+"""The grown Chorus shell. The shell is sculpted into the existing skin mesh.
+
+Issue 3018 run 3 (Ryan's R547 "Roll it out", Dec 6 2026): C1+A3b is the Chorus kit default for every hull, with no
+environment switch. An explicit R209_LOOK_VARIANT stays a private B21_11 comparison in its own preview paint root: C0 is
+the old stock shell and paint, A1 to A3 the older armour studies, C1 to C5 the older paint studies.
+"""
 
 import json
 import math
@@ -8,15 +13,21 @@ from struct import pack, unpack
 
 from chorus.plates import _attributes, body_keepouts, dorsal_spine_layout
 
+DEFAULT = 'C1+A3b'
 FUSED_SPINE = ('A3b', 'C1+A3b')
 ARMOUR = ('A1', 'A2', 'A3', *FUSED_SPINE)
+PAINT_ONLY = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5')
 OLD_SPINE = ('wound_channel', 'wound_lip_0', 'wound_lip_1', 'blade_row_bone', 'blade_row_sockets')
 REGIONS = ('bow', 'mid', 'stern', 'belly')
+# The shell's sizes below were tuned on B21_11 (chorus_C11). Other hulls scale
+# them by their body length over this one, so the plates keep their proportions.
+C11_BODY = 14.5
 
 
 def preview_variant():
+    """An explicitly named look: B21_11 only, in its own preview paint root."""
     variant = os.environ.get('R209_LOOK_VARIANT')
-    if variant not in ARMOUR or Path(os.environ.get('R209_SHIP', '')).name != 'chorus_C11.json':
+    if variant not in (*ARMOUR, *PAINT_ONLY) or Path(os.environ.get('R209_SHIP', '')).name != 'chorus_C11.json':
         raise ValueError('armour variants are private to Chorus B21_11')
     from contrast_pilot import require_preview
     root = os.environ.get('R209_PAINT_ROOT')
@@ -24,6 +35,20 @@ def preview_variant():
         raise ValueError(f'{variant} needs its own preview paint root and no contrast pilot')
     require_preview(root)
     return variant
+
+
+def active_variant():
+    """The armour this build makes: the default C1+A3b shell, an armour study, or None for the stock shell."""
+    if not os.environ.get('R209_LOOK_VARIANT'):
+        return DEFAULT
+    variant = preview_variant()
+    return variant if variant in ARMOUR else None
+
+
+def scaled_scutes(x, th, s):
+    """grown_scutes on a hull s times B21_11's length: the same plates per body length."""
+    depth, ridge, damp = grown_scutes(x / s, th)
+    return depth * s, ridge, damp
 
 
 def ease(value):
@@ -114,30 +139,39 @@ def profile(variant, x, th, swell):
     return flank * (.018 + .158 * groove), 0., 1 - p, max(1 - flank, ridge), False
 
 
-def replace_after_finish(K, kit, shell, skirt):
-    """Leave the stock shell in place while the kit fits the stock interiors."""
-    variant = preview_variant()
+def replace_after_finish(K, kit, shell, skirt, variant, skip=(), keep=(), span=None):
+    """Leave the stock shell in place while the kit fits the stock interiors.
+
+    B21_11 keeps its authored extras (the torn breach collar, the blade row
+    welded into the crest, the rolled ends and the moving flank sac skins).
+    Every other Chorus hull grows the same plates in its own skin between the
+    sheet's shell stations (span), with its sacs' chitin grown into their skin.
+    """
+    c11 = K.code == 'chorus_C11'
     finish = K.finish
 
     def finish_then_armour():
         import bpy
         finish()
-        keep_collar = variant == 'A3' or variant in FUSED_SPINE
+        keep_collar = c11 and (variant == 'A3' or variant in FUSED_SPINE)
         if keep_collar:
             keep_port_tear_collar(K, shell)
         for obj in ((skirt,) if keep_collar else (shell, skirt)):
             if obj is not None:
                 bpy.data.objects.remove(obj, do_unlink=True)
-        if variant in FUSED_SPINE:
+        if c11 and variant in FUSED_SPINE:
             for name in OLD_SPINE:
                 bpy.data.objects.remove(K.coll.objects[name], do_unlink=True)
-        body, _ = grow(K, kit, variant)
-        if variant in FUSED_SPINE:
+        body, _ = grow(K, kit, variant, skip=skip, keep=keep, span=span)
+        if c11 and variant in FUSED_SPINE:
             seat_collar(shell, body)
             fuse_spines(K, body, variant)
-        if variant == 'C1+A3b':
+        if c11 and variant == 'C1+A3b':
             from chorus.grown_body import finish_body
             finish_body(K, body, K.coll.objects['face'])
+        # Issue 3018 run 3: the guard in stack_cover_selftest and check_export
+        # reads this, so a build that fell back to the stock shell is caught.
+        body['grown_shell'] = variant
 
     K.finish = finish_then_armour
 
@@ -173,19 +207,30 @@ def seat_collar(collar, body):
     collar.data.update()
 
 
-def grow(K, kit, variant):
+def grow(K, kit, variant, skip=(), keep=(), span=None):
     from mathutils import Vector
 
-    body = K.coll.objects[f'{K.code}_hull']
-    face = K.coll.objects['face']
+    c11 = K.code == 'chorus_C11'
+    carrier = K.code == 'chorus_C14' and variant == 'C1+A3b'
+    # The strike craft's loft is its _body (chorus_CS1BA2), every ship's its _hull.
+    body = next(K.coll.objects[n] for n in (f'{K.code}_hull', f'{K.code}_body') if n in K.coll.objects)
+    face = K.coll.objects['face'] if c11 else None
     sections = {unpack('f', pack('f', row[0]))[0]: row for row in K.hull_sections}
-    blocked = body_keepouts(K, kit.sec_at, skip=('face', 'wound_lip'), keep=('blade_row',),
-                            reach=.16, bury=.06, cell=(.08, .05))
     area = {region: [0., 0.] for region in REGIONS}
     aft, bow = min(sections), max(sections)
+    # B21_11 is the reference hull (s = 1, the same bytes as before).
+    s = 1. if c11 else (bow - aft) / C11_BODY
+    if c11:
+        skip, keep = ('face', 'wound_lip'), ('blade_row',)
+    blocked = body_keepouts(K, kit.sec_at, skip=skip, keep=keep,
+                            reach=.16 * s, bury=.06 * s, cell=(.08 * s, .05))
+    # Other hulls grow plates between the sheet's own shell stations, fading
+    # out over one bow fade at each end, so heads and tails stay as drawn.
+    fade = BOW_FADE * s
+    fore, rear = (bow, aft) if c11 or span is None else (min(bow, span[0] + .5 * fade), max(aft, span[1] - .5 * fade))
     sacs = [(Vector(centre), Vector(axis), radius) for _, centre, axis, radius, *_ in
             getattr(K, 'armour_sac_roots', ())]
-    if variant == 'C1+A3b':
+    if c11 and variant == 'C1+A3b':
         from chorus.grown_body import flank_relief, flank_seats, root_relief, small_roots
         seats = flank_seats(K)
         roots = small_roots(K)
@@ -195,11 +240,12 @@ def grow(K, kit, variant):
         # finer skin instead.
         densify_sac_skin(body, seats)
 
-    for obj in (body, face):
+    for obj in ((body, face) if c11 else (body,)):
         mesh = obj.data
-        if variant == 'C1+A3b' and obj == body:
+        if c11 and variant == 'C1+A3b' and obj == body:
             from chorus.flank_rig import mark
             mark(obj, seats)
+        base = len(mesh.materials)
         mesh.materials.append(kit.mat('carapace'))
         mesh.materials.append(kit.mat('flesh2'))
         points = [v.co.copy() for v in mesh.vertices]
@@ -209,6 +255,7 @@ def grow(K, kit, variant):
             sac_skin = 0.
             sac_mouth = 0.
             relax = 0.
+            clear = 1.
             if obj == face:
                 # Follow the head dome up to the existing throat holes. Do not
                 # move the mouth collar, the dome-to-body boundary, or its rim.
@@ -233,7 +280,7 @@ def grow(K, kit, variant):
                 angle, side = math.atan2(z - middle, abs(y)), 1 if y >= 0 else -1
                 fitting = blocked(x, angle, side)
                 if variant == 'C1+A3b':
-                    depth, ridge, damp = grown_scutes(x, th)
+                    depth, ridge, damp = scaled_scutes(x, th, s)
                     tuck, growth, seam = 0., .76, False
                 else:
                     depth, tuck, growth, ridge, seam = profile(variant, x, th, math.hypot(vy, vz) - 1.)
@@ -245,27 +292,30 @@ def grow(K, kit, variant):
                 if variant in FUSED_SPINE:
                     # Average the footprint over a few skin cells. A hard
                     # on/off recess at a socket makes its edge sawtoothed.
-                    clearance = sum(not blocked(x + dx, angle + da, side)
+                    clearance = sum(not blocked(x + dx * s, angle + da, side)
                                     for dx in (-.12, 0., .12) for da in (-.09, 0., .09)) / 9
                     clear = ease(clearance) * ease(min(bow - x, x - aft) / .24)
                     if variant == 'C1+A3b':
                         # Issue 3018: a short fade left the last loft ring
                         # standing proud of the recessed plates, a thin
                         # crease around the nose at cam 170. Ease out longer.
-                        clear = ease(clearance) * ease(min((bow - x) / BOW_FADE, (x - aft) / .24))
+                        if c11 or carrier:
+                            clear = ease(clearance) * ease(min((bow - x) / BOW_FADE, (x - aft) / .24))
+                        else:
+                            clear = ease(clearance) * ease(min((fore - x) / fade, (x - rear) / fade))
                     shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
                     if variant == 'C1+A3b':
                         # Blend back to the run 2 seat around fittings. In open
                         # skin the trough wraps across the flank, including the
                         # beam where a vertical-only recess gives no relief.
-                        stock_depth = profile('A3b', x, th, 0.)[0]
+                        stock_depth = profile('A3b', x / s, th, 0.)[0] * s
                         blend = 0. if fitting else ease((clearance - .55) / .45)
                         shift = (0., 0., -(stock_depth + blend * (depth - stock_depth)) * clear * f)
                         damp *= blend * clear * abs(f)
                     # A continuous, rounded crest under the blade roots. Fade
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
-                    crest = .11 * band * ease((f - .94) / .06) * clear
+                    crest = .11 * band * ease((f - .94) / .06) * clear if c11 else 0.
                     shift = (shift[0], 0., shift[2] + crest)
                     shoulder = Vector(shift)
                     for centre, axis, radius in sacs:
@@ -278,7 +328,7 @@ def grow(K, kit, variant):
                         shoulder += axis * (.20 * radius * bulge)
                         damp = max(damp, bulge * ease((1.10 - r) / .24))
                     shift = shoulder
-                    if variant == 'C1+A3b':
+                    if c11 and variant == 'C1+A3b':
                         point = Vector((x, y, z))
                         lift, fold, carry, sac_skin, sac_mouth = flank_relief(point, seats)
                         root_lift, root_fold = root_relief(point, roots)
@@ -294,24 +344,26 @@ def grow(K, kit, variant):
                 # a bare halo the size of a projected fitting.
                 opening = False
                 seam = seam and not fitting
-            sample.append((shift, growth, ridge, seam, opening, damp, sac_skin, sac_mouth, relax))
+            sample.append((shift, growth, ridge, seam, opening, damp, sac_skin, sac_mouth, relax, clear))
 
         for poly in mesh.polygons:
             ids = poly.vertices
             x, _, z = poly.center
-            region = 'bow' if obj == face or x >= 2.5 else 'stern' if x <= -2.5 else 'mid'
-            buckets = (region, 'belly') if z < -.18 else (region,)
+            region = 'bow' if obj == face or x >= 2.5 * s else 'stern' if x <= -2.5 * s else 'mid'
+            buckets = (region, 'belly') if z < -.18 * s else (region,)
             # Leave only actual fitting collars and deliberate joints exposed.
             cut = sum(sample[i][4] for i in ids) * 2 >= len(ids)
             seam = len(ids) <= 4 and sum(sample[i][3] for i in ids) * 2 >= len(ids)
-            poly.material_index = 0 if cut else 2 if seam else 1
+            if not (c11 or carrier) and max(sample[i][9] for i in ids) < .05:
+                continue  # Beyond the sheet's shell stations: the head or tail as drawn.
+            poly.material_index = poly.material_index if cut else base + 1 if seam else base
             for bucket in buckets:
-                area[bucket][0] += poly.area if poly.material_index == 1 else 0.
+                area[bucket][0] += poly.area if poly.material_index == base else 0.
                 area[bucket][1] += poly.area
         for v, (shift, *_) in zip(mesh.vertices, sample):
             for axis, delta in enumerate(shift):
                 v.co[axis] += delta
-        if variant == 'C1+A3b' and obj == body:
+        if c11 and variant == 'C1+A3b' and obj == body:
             relax_skin(mesh, [row[8] for row in sample])
         mesh.update()
         _attributes(obj, dict(scute_tone=[.48 + .17 * math.sin(.94 * v.x + .61 * v.z) for v in points],
@@ -321,10 +373,13 @@ def grow(K, kit, variant):
                                   scute_sac_skin=[row[6] for row in sample],
                                   scute_sac_mouth=[row[7] for row in sample]))
 
-    coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items()}
+    coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items() if total}
     if min(coverage.values()) < 80:
-        raise ValueError(f'{variant}: unexpected exposed body area: {coverage}')
-    print(f'[2878] B21_11 {variant} armour {json.dumps(coverage)}', flush=True)
+        raise ValueError(f'{K.code} {variant}: unexpected exposed body area: {coverage}')
+    if c11:
+        print(f'[2878] B21_11 {variant} armour {json.dumps(coverage)}', flush=True)
+    else:
+        print(f'[3018] {K.code} {variant} armour {json.dumps(coverage)}', flush=True)
     return body, face
 
 
@@ -392,7 +447,12 @@ def grow_sac_chitin(K, kit, domes):
 
     for prefixes, centre, axis, radius, stop, start in domes:
         (prefix,) = prefixes
-        obj = K.coll.objects[prefix + 'mount_flesh']
+        # B21_11 names the sac's own flesh. Other sheets name the dome's
+        # prefix (fid + '_') or the bulb itself (C14's fid + '_mount_hide').
+        names = (prefix + 'mount_flesh', prefix)
+        obj = next((K.coll.objects[n] for n in names if n in K.coll.objects), None)
+        if obj is None:
+            raise ValueError(f'{K.code}: no sac skin {names[0]} under its grown chitin')
         mesh = obj.data
         centre, axis = Vector(centre), Vector(axis)
         idx = len(mesh.materials)

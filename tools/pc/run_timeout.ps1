@@ -886,6 +886,7 @@ $lastWarmAttempt = if ($gpuMode -and $env:PC_GPU_LAST_STEP -eq '1') {
 }
 $env:PC_GPU_LAST_STEP = ''
 $slotImportProject = $null
+$checkpointImport = $false
 $sharedImport = $null
 if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
   $slotRoot = if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_HELPER_VT) { $env:PC_TEST_HELPER_VT } else { $root }
@@ -896,7 +897,18 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
     $env:TMO_SLOT_ATTEMPT = ''
     $slotImportExe = if (Test-Path -LiteralPath $Exe -PathType Leaf) { (Get-Item -LiteralPath $Exe).FullName }
       else { (Get-Command -Name $Exe -CommandType Application | Select-Object -First 1 -ErrorAction Stop).Source }
-    $importState = Invoke-SlotImportPhase 'begin' | Select-Object -Last 1
+    # Only the plain warm-slot import is replayable. A step promising an output or using extra flags still runs.
+    $checkpointImport = -not $gpuMode -and -not $expected.Count -and $env:PC_GPU_QUEUE_BATCH_SHA -and
+      $argLine -match '\A\s*--headless\s+--path\s+(?:"[^"]+"|[^"\s]+)\s+--import\s*\z'
+    $phase = if ($checkpointImport -and $env:PC_GPU_QUEUE_RESUME -eq '1') { 'resume' } else { 'begin' }
+    $importState = Invoke-SlotImportPhase $phase | Select-Object -Last 1
+    if ($phase -eq 'resume' -and $importState -ceq 'verified import checkpoint') {
+      $reimported = ' reimported=0 checkpoint=verified'
+      Write-JobStepEvidence "step $stepName start gpu=none (verified import checkpoint)"
+      Write-Output "run_timeout: $stepName resumed from a verified import checkpoint"
+      Set-StepRec exit (0); Set-StepRec reason ('verified import checkpoint')
+      exit 0
+    }
     if ($importState -cnotmatch '\A(?:warm import|cold import, seeded from slot_gpu_[0-9]+)\z') { $importState = 'cold import, full' }
     $Seconds = Get-SlotImportCeiling $Seconds $importState
     $importNote = "step $stepName`: $importState (ceiling $Seconds s)"
@@ -1119,7 +1131,9 @@ if (-not $watch) {
           }
         }
         Set-StepRec exit ($code); Set-StepRec reason ($reason)
-        if ($slotImportProject -and $code -eq 0) { $null = Invoke-SlotImportPhase 'complete' }
+        if ($slotImportProject -and $code -eq 0) {
+          $null = Invoke-SlotImportPhase $(if ($checkpointImport) { 'checkpoint' } else { 'complete' })
+        }
         if ($sharedImport -and $code -eq 0) {
           try {
             Save-SharedGodotSeed $sharedImport
