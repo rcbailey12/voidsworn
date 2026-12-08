@@ -12,6 +12,8 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const CAGE := preload("res://fx/fx_shield_cage.gd")   # issue 3061 (R554): the shield cage
+const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
+const BOOK := preload("res://fx/layers/book.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
@@ -799,9 +801,9 @@ func _rest_edge_step() -> bool:
 	return hot > 0.004
 
 
-# Issue 3061: the material the battle warm-up builds for shields (fx.warmup), the one this setting draws.
+# Issue 3061 / 3323: the authored shield material the battle warm-up builds (fx.warmup), the one this setting draws.
 static func shield_warm_material(fx) -> ShaderMaterial:
-	return CAGE.material(fx) if CAGE.on() else fx.mat(SH.SHIELD, 2)
+	return CAGE.material(fx, 0) if CAGE.on() else CAGE.fitted_material(fx, 0)
 
 
 func stop_dead_drive(clock) -> void:
@@ -966,29 +968,31 @@ func _build_shield(fx) -> void:
 		shielded = false
 		return
 	var sc: Color = colour
-	var sph = SphereMesh.new()
-	sph.radius = 1.0
-	sph.height = 2.0
-	sph.radial_segments = 64
-	sph.rings = 32
 	# Ryan, Nov 18 (issue 1045): the fitted skin replaces the R297 egg default.
 	# Select the egg with rendering/effects/shield_shape="egg" or VS_SHIELD_SHAPE=egg.
 	var shape := OS.get_environment("VS_SHIELD_SHAPE")
 	if shape.is_empty():
 		shape = str(ProjectSettings.get_setting("rendering/effects/shield_shape", "fitted"))
-	# Issue 3061 (R554): the cage replaces the tight fitted shell and its shader; VS_SHIELD_LOOK=fitted is the control.
+	# Issue 3061 (R554) / 3323 (6.9a): authored Blender shield atlases on both the cage and the fitted control.
 	_cage = CAGE.on()
 	_rest_edge = _cage and CAGE.rest_edge()
-	var skin: Mesh = _shield_skin(fx) if shape == "fitted" else sph
+	var st: int = int(fac["shield_style"])
+	_shield_mat = CAGE.material(fx, st) if _cage else CAGE.fitted_material(fx, st)
+	var skin: Mesh = _shield_skin(fx) if shape == "fitted" else null
 	if skin == null:
+		var sph := SphereMesh.new()
+		sph.radius = 1.0
+		sph.height = 2.0
+		sph.radial_segments = 64
+		sph.rings = 32
+		sph.material = _shield_mat
 		skin = sph
-	_shield_mat = CAGE.material(fx) if _cage else fx.mat(SH.SHIELD, 2)
 	_shield_mat.set_shader_parameter("fitted_shape", _shield_tm != null)
 	_shield_mat.set_shader_parameter("col", Vector3(sc.r, sc.g, sc.b) * 2.2)
 	var contact := SH.shield_contact_color(faction, sc)
 	_shield_mat.set_shader_parameter("contact_col", Vector3(contact.r, contact.g, contact.b) * 2.2)
 	_shield_mat.set_shader_parameter("rad", hull.shield_radii())
-	_shield_mat.set_shader_parameter("style", int(fac["shield_style"]))
+	_shield_mat.set_shader_parameter("style", st)
 	_fail_look = fail_look_setting()
 	_fail_low = fail_low_setting()
 	_shield_mat.set_shader_parameter("brk_look", _fail_look)
@@ -1651,21 +1655,14 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	fx.shake(T, 0.18, wp)
 	match st:
 		0:
-			# The gold veil cracks at the contact, then sparks move away from the live shield.
-			for i in 64:
-				var fine := i >= 40
-				var offset: Vector3 = fx.rdir() * (4.0 if fine else 3.0) * k
-				var at: float = T + fx.rng.randf() * (0.5 if fine else 0.4)
-				var life: float = (0.9 if fine else 0.3) + fx.rng.randf() * (0.6 if fine else 0.4)
+			# Authored Blender veil-break threads and shatter ring (RULEBOOK 6.9a, issue 3323).
+			for i in 6:
+				var at: float = T + i * 0.08
 				fx.later(at, func l_veil_break() -> void:
 					WEAP._refresh_surface_contact(self, contact)
-					var speed: float = 3.0 if fine else 8.0 + fx.rng.randf() * 16.0
-					var v: Vector3 = fx.rcone(contact["n"], 1.0 if fine else 1.4) * speed * k
-					fx.spark((contact["p"] as Vector3) + offset, at, life, faction, 2.0 if fine else 6.0,
-						0.06 if fine else 0.08, 0.05 * k if fine else 0.14, v, 0.5 if fine else 1.8,
-						0.0, 0.0, fx.SparkRole.SHIELD))
+					SHIELD_LAYER.break_sparks(fx, contact["p"], contact["n"], at, k, faction, 10, false, sc))
 		2:
-			# Corsair: it sputters, flickers and dies in patches, with sparks only (R297).
+			# Corsair: sputtering patch breaks with authored Blender arcs and thread bursts.
 			for j in 5:
 				var at: float = T + j * 0.12 + fx.rng.randf() * 0.05
 				var outward: Vector3 = (qd + fx.rdir() * 0.3).normalized()
@@ -1675,24 +1672,22 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 					var p: Vector3 = patch["p"]
 					var n: Vector3 = patch["n"]
 					_shield_flash(fx, p, at, sc.lerp(Color(1, 0.6, 0.3), 0.4), 3.0 * k, 4.0, 0.1)
-					for i in 8:
-						fx.spark(p, at, 0.3 + fx.rng.randf() * 0.3, faction, 6.0, 0.05, 0.12,
-							fx.rcone(n, 1.0) * (8 + fx.rng.randf() * 12) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD))
+					SHIELD_LAYER.break_sparks(fx, p, n, at, k * 0.8, faction, 8, false, sc))
 		_:
-			# Meridian lattice cells and Glasswright glints travel freely only once shed.
+			# Meridian hex tiles and Glasswright prism glints from authored Blender flipbooks.
 			var lattice := st == 1
-			for i in (36 if lattice else 30):
-				var offset: Vector3 = fx.rdir() * 5.0 * k
-				var at: float = T + fx.rng.randf() * (0.15 if lattice else 0.5)
-				var life: float = (0.6 if lattice else 1.2) + fx.rng.randf() * (0.5 if lattice else 0.8)
+			for i in 6:
+				var at: float = T + i * (0.04 if lattice else 0.08)
 				fx.later(at, func l_shield_shard() -> void:
 					WEAP._refresh_surface_contact(self, contact)
-					var speed: float = 6.0 + fx.rng.randf() * 10.0 if lattice else 2.0 + fx.rng.randf() * 4.0
-					var v: Vector3 = fx.rcone(contact["n"], 0.9 if lattice else 1.2) * speed * k
-					fx.spr((contact["p"] as Vector3) + offset, at, life, sc, 3.0 if lattice else 2.2,
-						(0.5 if lattice else 0.7) * k, (0.3 if lattice else 0.2) * k, 16, v,
-						0.8 if lattice else 0.4, 0.0 if lattice else 1.5))
-			if not lattice: fx.spr(wp, T, 1.0, sc, 1.6, 6.0 * k, 14.0 * k, 18)
+					var p: Vector3 = (contact["p"] as Vector3) + fx.rdir() * 2.5 * k
+					var n: Vector3 = contact["n"]
+					if lattice:
+						SHIELD_LAYER.hex_shards(fx, p, n, at, k, sc.lerp(Color.WHITE, 0.35), 2.8 * k, 0.65)
+					else:
+						BOOK.draw(fx, "lw_impact_glints", p, n, at, 3.0 * k, 0.95, sc, 2.0, n * 2.0 * k, 1.0, 1.0, 5.0, self))
+			if not lattice:
+				SHIELD_LAYER.break_shock(fx, wp, wn, T, k, sc, 7.5 * k, 0.65)
 
 # Issue 1078, shear: one crack network runs from the struck side over the whole field (the shader draws it, timed by
 # how far each point is from the struck facing); sparks race along the surface with the front, so the failure reads as
@@ -1730,17 +1725,15 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		var ti: float = T + (1.0 - d.dot(qd)) * 0.5 * SHEAR_FRONT
 		var pi := shield_point(to_world(hull.shield_centre() + d * reach))
 		var stut := 1.0 if st != 2 else (0.5 + 0.5 * float(i % 2))
-		for j in 3:
-			var at: float = ti + j * 0.03
-			fx.later(at, func l_shear_spark() -> void:
-				WEAP._refresh_surface_contact(self, contact)
-				WEAP._refresh_surface_contact(self, pi)
-				var pw: Vector3 = pi["p"]
-				var nw: Vector3 = pi["n"]
-				var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
-				if run.is_zero_approx(): run = fx.rcone(nw, 1.5).slide(nw).normalized()
-				fx.spark(pw, at, 0.22 + fx.rng.randf() * 0.12, faction, 6.0 * stut, 0.1, 0.12,
-					(run + fx.rdir() * 0.25) * (14 + fx.rng.randf() * 10) * k, 2.2, 0.0, 0.0, fx.SparkRole.SHIELD))
+		fx.later(ti, func l_shear_spark() -> void:
+			WEAP._refresh_surface_contact(self, contact)
+			WEAP._refresh_surface_contact(self, pi)
+			var pw: Vector3 = pi["p"]
+			var nw: Vector3 = pi["n"]
+			var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
+			if run.is_zero_approx(): run = fx.rcone(nw, 1.5).slide(nw).normalized()
+			var kind := "lw_impact_glints" if st == 3 else ("lw_impact_threads_rockets" if st == 2 else "lw_impact_threads_macro")
+			BOOK.draw(fx, kind, pw, (run + nw * 0.25).normalized(), ti, 2.0 * k, 0.36, sc, 1.7 * stut, Vector3.ZERO, 1.0, 1.0, 4.0, self))
 		if st in [1, 3]:
 			fx.later(ti, func l_shear_shard() -> void:
 				WEAP._refresh_surface_contact(self, contact)
@@ -1748,12 +1741,9 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 				var pw: Vector3 = pi["p"]
 				var nw: Vector3 = pi["n"]
 				if st == 1:
-					var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
-					fx.spr(pw, ti, 0.6 + fx.rng.randf() * 0.4, sc, 2.6, 0.45 * k, 0.25 * k, 16,
-						(nw + run * 0.5) * (4 + fx.rng.randf() * 4) * k, 0.8)
+					SHIELD_LAYER.hex_shards(fx, pw, nw, ti, k, sc.lerp(Color.WHITE, 0.35), 2.4 * k, 0.65)
 				else:
-					fx.spr(pw, ti, 0.9 + fx.rng.randf() * 0.5, sc, 2.0, 0.6 * k, 0.2 * k, 16,
-						nw * (1.5 + fx.rng.randf() * 2) * k, 0.4, 1.5))
+					BOOK.draw(fx, "lw_impact_glints", pw, nw, ti, 2.2 * k, 0.85, sc, 1.8, nw * 1.5 * k, 1.0, 1.0, 4.0, self))
 
 # Issue 1078, collapse: the cleaner failure. The field flashes once, evenly, then one bright band closes over it from the
 # far side into the breach and the field pinches out there in a small knot and a flat ring of sparks. No crackle, no
@@ -1799,7 +1789,7 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	shield_hit(fx, lp, T, 0.7, rad.length() * 0.3 / fx.unit, 0.5, 0.0)
 	var sc: Color = fac["shield"]
 	var k = scale_k()
-	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.3), 6.0 * k, 6.0, 0.15, true)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.12), 2.4 * k, 3.2, 0.14, true)
 	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.12, wp)
 	# the knot where the field closes, and its ring of sparks flat along the hull
@@ -1810,22 +1800,19 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		WEAP._refresh_surface_contact(self, contact)
 		var p: Vector3 = contact["p"]
 		var n: Vector3 = contact["n"]
-		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.5), 5.0 * k * gk, 7.0, 0.14)
+		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.18), 2.2 * k * gk, 3.4, 0.12)
 		fx.light(p + n * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
-		var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-		var t2 := n.cross(t1)
-		for i in 18:
-			var a: float = TAU * (float(i) + fx.rng.randf() * 0.4) / 18.0
-			var v: Vector3 = (t1 * cos(a) + t2 * sin(a) + n * 0.15) * (10 + fx.rng.randf() * 6) * k
-			fx.spark(p, Tk, 0.25 + fx.rng.randf() * 0.1, faction, 5.0, 0.08, 0.12, v, 2.5, 0.0, 0.0, fx.SparkRole.SHIELD))
+		# Compact additive faction-tinted shatter ring and sparks at the closing knot (RULEBOOK 6.9a, issue 3323 r2).
+		SHIELD_LAYER.break_shock(fx, p, n, Tk, k * gk, sc, 2.8 * k * gk, 0.20)
+		SHIELD_LAYER.break_sparks(fx, p, n, Tk, k * gk, faction, 12, false, sc))
 	if _cage:
 		_cage_break_bits(fx, qd, T, close)
 
 
-# Issue 3061 (R554): each faction's break throws its own pieces as the closing band reaches them (the shader times the
-# same band: it reaches a point at facing f, dist (1 - f) / 2, at 0.08 + (1 - dist) * (close - 0.08) seconds).
-# Meridian hex cells pop off the lattice, Glasswright prism glints shed, Sunward gold veil sheets spark, Hullbreaker
-# patches sputter red. The ray to each point is cast once here, as the old breaks did.
+# Issue 3061 (R554) / 3323 (6.9a): each faction's break throws its own authored Blender pieces as the closing band
+# reaches them (the shader times the same band: 0.08 + (1 - dist) * (close - 0.08) seconds).
+# Meridian 3D hex tiles pop off the lattice, Glasswright prism glints shed, Sunward veil threads flare, Hullbreaker
+# patches sputter red arcs.
 func _cage_break_bits(fx, qd: Vector3, T: float, close: float) -> void:
 	var st: int = int(fac["shield_style"])
 	var sc: Color = fac["shield"]
@@ -1848,35 +1835,38 @@ func _cage_bit(fx, st: int, sc: Color, k: float, pi: Dictionary, at: float) -> v
 	WEAP._refresh_surface_contact(self, pi)
 	var p: Vector3 = pi["p"]
 	var n: Vector3 = pi["n"]
+	var calm := 0.65 if fx.reduce_flashing else 1.0
 	match st:
 		1:
-			for j in 3:
-				fx.spr(p + fx.rdir() * 1.2 * k, at, 0.35 + fx.rng.randf() * 0.2, sc.lerp(Color.WHITE, 0.35), 2.6,
-					0.45 * k, 0.25 * k, 16, fx.rcone(n, 0.8) * (5.0 + fx.rng.randf() * 6.0) * k, 0.8)
+			SHIELD_LAYER.hex_shards(fx, p, n, at, k, sc.lerp(Color.WHITE, 0.22), 2.4 * k, 0.50)
 		3:
-			# prism slivers: short needles in the cascade's three hues, flicked along the glass (Neon r1: no white dots)
+			# Prism slivers: authored Blender glints in the cascade's three hues (no white dots, no straight-line sparks)
 			for j in 3:
 				var tint: Color = [Color(1.0, 0.22, 0.3), Color(0.25, 1.0, 0.5), Color(0.3, 0.45, 1.0)][j]
-				fx.spark(p + fx.rdir() * 0.6 * k, at + j * 0.03, 0.22 + fx.rng.randf() * 0.12, faction, 2.4, 0.05, 0.06,
-					(fx.rcone(n, 1.2).slide(n) + n * 0.35) * (5.0 + fx.rng.randf() * 5.0) * k, 2.5, 0.0, 0.0,
-					fx.SparkRole.SHIELD, tint)
+				var axis: Vector3 = (fx.rcone(n, 1.1).slide(n) + n * 0.35).normalized()
+				SHIELD_LAYER.draw_emissive(fx, "lw_impact_glints", p + fx.rdir() * 0.5 * k, axis, at + j * 0.03,
+					1.8 * k, 0.34, tint, 1.5 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
 		0:
-			for j in 4:
-				fx.spark(p, at, 0.25 + fx.rng.randf() * 0.15, faction, 4.0, 0.06, 0.1,
-					(fx.rcone(n, 1.4).slide(n) + n * 0.2) * (8.0 + fx.rng.randf() * 8.0) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
+			var axis: Vector3 = (fx.rcone(n, 1.2).slide(n) + n * 0.25).normalized()
+			SHIELD_LAYER.draw_emissive(fx, "lw_impact_threads_macro", p, axis, at, 2.0 * k, 0.36, sc.lerp(Color.WHITE, 0.18),
+				1.5 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
 		_:
-			for j in 3:
-				fx.spark(p, at + j * 0.05, 0.2 + fx.rng.randf() * 0.15, faction, 4.0, 0.05, 0.1,
-					fx.rcone(n, 1.0) * (6.0 + fx.rng.randf() * 8.0) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
+			var axis: Vector3 = (fx.rcone(n, 1.0) + n * 0.2).normalized()
+			SHIELD_LAYER.draw_emissive(fx, "lw_impact_threads_rockets", p, axis, at, 2.0 * k, 0.34, sc,
+				1.6 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
+			SHIELD_LAYER.draw_emissive(fx, "lw_shield_arc_gauss", p - n * 0.4 * k, n, at + 0.04, 1.5 * k, 0.26,
+				sc.lerp(Color(1.0, 0.55, 0.2), 0.30), 1.3 * calm, Vector3.ZERO, 0.9, 1.0, 4.0, self)
 
 
-# Match pop's comfort booking and soft fallback, without its free-standing disc.
+# Match pop's comfort booking and soft fallback using additive authored Blender flipbook (RULEBOOK 6.9a, issue 3323 r2).
 func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float, hero := false) -> bool:
 	var booked: bool = fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life, false, hero)
 	if booked:
-		load("res://fx/layers/flash.gd").contact_pop(fx, p, Vector3.UP, T, life, col, intensity, size, 14.0, self)
+		SHIELD_LAYER.draw_emissive(fx, "lw_muzzle_pop", p, Vector3.UP, T, size, life, col, intensity * 0.65,
+			Vector3.ZERO, 1.0, 0.0, SH.flash_sprite_floor(0, 0.0), self, 0.0 if not fx.reduce_flashing else 1.0)
 	else:
-		fx.spr(p, T, maxf(life * 3.0, 0.4), col, minf(intensity, 3.0) * 0.4, size * 0.5, size * 1.2, 18)
+		SHIELD_LAYER.draw_emissive(fx, "lw_muzzle_pop", p, Vector3.UP, T, size, maxf(life * 2.5, 0.4), col,
+			minf(intensity, 3.0) * 0.35, Vector3.ZERO, 0.85, 0.0, 0.0, self, 1.0)
 	return booked
 
 
