@@ -611,25 +611,56 @@ void fragment() {
 		hot += (band * 0.25 + rim_tear * 0.3) * (1.0 - gw);
 	}
 
-	// Ion-lock arc: Blender 3D branching lightning projected at 1:1 isotropic hull-unit aspect on upper flank (issue 3323 r2)
+	// Ion-lock arc: fine contact-sized Blender lightning hugging the camera-facing flank (issue 3323 r3)
 	float ion = 0.0;
 	float ion_core = 0.0;
 	float ia = scene_t - ion_arc.x;
 	if (!breaking && ia >= 0.0 && ia < 0.45) {
-		vec3 iax = snorm(vec3(cos(ion_arc.y), 0.55, sin(ion_arc.y)));
+		vec3 iax = snorm(vec3(cos(ion_arc.y), 0.42, sin(ion_arc.y)));
 		vec3 anchor = iax * rad;
-		vec3 t_side = snorm(cross(vec3(0.0, 1.0, 0.0), iax));
-		vec3 t_up = cross(iax, t_side);
+		vec3 t0 = snorm(cross(vec3(0.0, 1.0, 0.0), iax));
+		vec3 u0 = cross(iax, t0);
+		float tilt = (fract(ion_arc.x * 1.73 + ion_arc.y * 0.61) - 0.5) * 0.48;
+		float ct = cos(tilt);
+		float st = sin(tilt);
+		vec3 t_side = t0 * ct + u0 * st;
+		vec3 t_up = -t0 * st + u0 * ct;
 		vec3 irel = lp - anchor;
-		float iscale = max(min(rad.x, max(rad.y, rad.z) * 1.85) * 1.25, wpx * 26.0);
-		vec2 iuv = vec2(dot(irel, t_side), dot(irel, t_up)) / iscale * 0.5 + 0.5;
-		float front = smoothstep(0.12, 0.52, dot(un, iax));
-		if (front > 0.001 && iuv.x > 0.0 && iuv.x < 1.0 && iuv.y > 0.0 && iuv.y < 1.0) {
-			float iu = clamp(ia / 0.45, 0.0, 0.999);
-			vec4 iarc = flip4(shield_events, iuv, mix(iu, 0.25, fx_calm));
-			float i_env = front * smoothstep(0.0, 0.04, ia) * (1.0 - smoothstep(0.30, 0.45, ia));
-			ion_core = iarc.r * 2.4 * i_env;
-			ion = iarc.g * 0.95 * i_env;
+		float idist = length(irel);
+		float far_i = smoothstep(0.08, 0.32, wpx);
+		float iscale = max(clamp(min(rad.x * 0.34, max(rad.y, rad.z) * 0.95), 1.8, 4.4), wpx * 13.0);
+		float front = smoothstep(0.28, 0.65, dot(un, iax)) * smoothstep(0.15, 0.48, dot(nl, iax));
+		vec2 tang = vec2(dot(irel, t_side), dot(irel, t_up));
+		float tlen = length(tang);
+		float rmask = 1.0 - smoothstep(iscale * 0.78, iscale * 1.02, tlen);
+		if (front > 0.001 && rmask > 0.001) {
+			float wrap = clamp(idist / max(tlen, 1e-4), 1.0, 1.28);
+			vec2 iuv = (tang * wrap) / iscale * 0.5 + 0.5;
+			if (iuv.x > 0.0 && iuv.x < 1.0 && iuv.y > 0.0 && iuv.y < 1.0) {
+				float iu = clamp(ia / 0.45, 0.0, 0.999);
+				float fi = floor(mix(iu, 0.25, fx_calm) * 16.0);
+				vec2 icell = vec2(mod(fi, 4.0), floor(fi * 0.25));
+				vec2 suv = clamp(iuv, vec2(0.01), vec2(0.99));
+				vec4 iarc = texture(shield_events, (icell + suv) * 0.25);
+				if (far_i > 0.05) {
+					float e = min(wpx / max(2.0 * iscale, 1e-3) * 0.45, 0.018);
+					vec2 d1 = clamp(iuv + vec2(e, 0.0), vec2(0.01), vec2(0.99));
+					vec2 d2 = clamp(iuv - vec2(e, 0.0), vec2(0.01), vec2(0.99));
+					vec2 d3 = clamp(iuv + vec2(0.0, e), vec2(0.01), vec2(0.99));
+					vec2 d4 = clamp(iuv - vec2(0.0, e), vec2(0.01), vec2(0.99));
+					vec4 s1 = texture(shield_events, (icell + d1) * 0.25);
+					vec4 s2 = texture(shield_events, (icell + d2) * 0.25);
+					vec4 s3 = texture(shield_events, (icell + d3) * 0.25);
+					vec4 s4 = texture(shield_events, (icell + d4) * 0.25);
+					float r_hi = max(iarc.r, max(max(s1.r, s2.r), max(s3.r, s4.r)));
+					float g_avg = (iarc.g + s1.g + s2.g + s3.g + s4.g) * 0.2;
+					iarc.r = mix(iarc.r, r_hi * 0.72, far_i);
+					iarc.g = mix(iarc.g, max(iarc.g, g_avg * 1.15), far_i);
+				}
+				float i_env = front * rmask * smoothstep(0.0, 0.04, ia) * (1.0 - smoothstep(0.32, 0.45, ia));
+				ion_core = iarc.r * mix(1.35, 1.95, far_i) * i_env;
+				ion = iarc.g * mix(0.42, 0.85, far_i) * i_env;
+			}
 		}
 	}
 	if (total + contact + ion + ion_core < 0.002) { discard; }

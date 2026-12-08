@@ -88,3 +88,12 @@ Merged `origin/main` (`8ddaffd19`) into `neon/issue-3323` and resolved all six F
 6. **Flash-area booking contract (RULEBOOK 6.2, Artoo on `4d2c3607`):** Routed `fx_weapons.gd:_shield_crackle` through `BOOK.fit_row` + `BOOK.draw_flash` (`life = 0.34 s` booked and drawn, pixel floor scaled by `1.45 * lit`) and extended `godot/fx/test/shield_flash_booking.gd` to assert booked disc and lifetime coverage for both torpedo and ordinary shell contacts.
 
 Updated 1:1 Blender inspection sheet: `contrib/neon/evidence/issue_3323_shields_crops.png`.
+
+## Run 3 Fixes (Ion Arcs Only, Addressing `look_3323_r2.md` on PR #3348)
+
+Merged `origin/main` (`f571a1f41`) into `neon/issue-3323` and kept all five Run 2 fixes untouched (additive break flashes/rings, 3D shell ripple projection, feathered regen veil, mid-collapse faction identity, and `_shield_crackle` flash booking). Refined only the ion-lock arc bake and shader projection:
+
+1. **Fine branching Blender ion arc bake (`tools/blender/vfx/bake_shields.py`, `godot/fx/atlases/shields/shield_events_atlas.png` R/G only):** Replaced the coarse 8-segment thick-tube X-cross with a 32-segment fine high-voltage leader, a split companion branch loop, 7 acute-angle branching tendrils, and 2 satellite spark crackles at ~3x slimmer radii (`ion_main = 0.018`, `ion_sub = 0.012`, `ion_f = 0.010`, `ion_sh_m = 0.050`, `ion_sh_s = 0.034`, `ion_sh_f = 0.026`). Pass B (regen veil) and Pass A (breach knot burst) are bit-for-bit unchanged vs Run 2.
+2. **Contact-sized shell projection and thin cam 170 flicker (`godot/fx/fx_shield_cage.gd`, `godot/fx/fx_shaders.gd`):** Tightened `iscale` to a hand-span contact patch (`clamp(min(rad.x * 0.34, max(rad.y, rad.z) * 0.95), 1.8, 4.4)` with compact `wpx * 13.0` cam 170 floor instead of `wpx * 26.0`), gated by both ellipsoid direction and surface normal (`dot(nl, iax)`) plus radial falloff so bolts hug the facing flank without overhanging `C15s_23` or smearing across `I15_11`'s twin-hull gap. Replaced cross-fading `flip4` with crisp single-frame stepping (`floor(iu * 16.0)`) to eliminate double-exposure X-ghosts, dialed cam 26 gain down (`1.35` core / `0.42` sheath), and added a sub-pixel 5-tap filter for `far_i > 0.05` so thin filaments stay continuously readable as a crisp flicker at cam 170 without bloating into stencils.
+
+Updated 1:1 Blender inspection sheet (646 px tall, <= 720 px): `contrib/neon/evidence/issue_3323_shields_crops.png`.

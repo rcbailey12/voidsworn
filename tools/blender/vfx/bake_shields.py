@@ -852,8 +852,9 @@ def bake_ripple_atlas(out, args):
     return dict(kind="shield_ripple_atlas", tile=args.flip_tile, frames=FRAMES, device=devs)
 
 
-def _jag_line(a, b, rough, rng, rounds=3):
+def _jag_line(a, b, rough, rng, rounds=4, decay=0.90):
     pts = [Vector(a), Vector(b)]
+    cur = rough
     for _ in range(rounds):
         out = [pts[0]]
         for i in range(len(pts) - 1):
@@ -861,11 +862,12 @@ def _jag_line(a, b, rough, rng, rounds=3):
             d = p1 - p0
             ln = d.length
             side = Vector((-d.y, d.x, 0.0)).normalized() if ln > 1e-6 else Vector((0.0, 1.0, 0.0))
-            disp = rng.gauss(0.0, rough) * ln
+            disp = max(-0.45 * ln, min(0.45 * ln, rng.gauss(0.0, cur) * ln))
             out.append((p0 + p1) * 0.5 + side * disp)
             out.append(p1)
         pts = out
-    return pts
+        cur *= decay
+    return [Vector((max(-1.78, min(1.78, p.x)), max(-1.38, min(1.38, p.y)), p.z)) for p in pts]
 
 
 def bake_events_atlas(out, args):
@@ -878,43 +880,78 @@ def bake_events_atlas(out, args):
         u = f / float(FRAMES - 1)
         rng = random.Random(332310 + f * 37)
 
-        # Build branching 3D lightning geometry once per frame for both R (core) and G (sheath)
-        # Keep crisp jagged zigzag bolts readable at both cam 26 and cam 170 (no zero-energy early frames)
-        env_arc = math.sin(min(1.0, (u + 0.08) * 3.8) * math.pi * 0.5) * max(0.0, 1.0 - max(0.0, u - 0.62) / 0.38)
-        restrike = 1.0 if f in (1, 5, 9, 12) else 0.86
-        arc_val = min(1.0, max(0.32 if u < 0.85 else 0.0, env_arc * restrike * 1.25))
+        # Build fine branching 3D high-voltage lightning once per frame for both R (core) and G (sheath)
+        # Issue 3323 r3: 32-segment fine branching leader + split companion branch + acute forks, slim electrical radii
+        env_arc = math.sin(min(1.0, (u + 0.10) * 4.2) * math.pi * 0.5) * max(0.0, 1.0 - max(0.0, u - 0.80) / 0.24)
+        restrike = 1.0 if f in (0, 2, 5, 7, 10, 12) else 0.84
+        arc_val = min(1.0, max(0.28 if u < 0.96 else 0.0, env_arc * restrike * 1.15))
 
-        main_pts = _jag_line((-1.72, rng.uniform(-0.22, 0.22), 0.06), (1.72, rng.uniform(-0.22, 0.22), 0.06), 0.30, rng, 3)
-        sub_pts = _jag_line((-1.38, rng.uniform(-0.34, 0.34), 0.04), (1.38, rng.uniform(-0.34, 0.34), 0.04), 0.32, rng, 3)
+        y0 = rng.uniform(-0.24, 0.24)
+        ym = rng.uniform(-0.28, 0.28)
+        y1 = rng.uniform(-0.24, 0.24)
+        xm = rng.uniform(-0.22, 0.22)
+        left_half = _jag_line((-1.62, y0, 0.06), (xm, ym, 0.06), 0.24, rng, 4, 0.90)
+        right_half = _jag_line((xm, ym, 0.06), (1.62, y1, 0.06), 0.24, rng, 4, 0.90)
+        main_pts = left_half[:-1] + right_half
+
+        # Secondary split companion branch arcing off and rejoining (no giant X cross)
+        i0 = rng.randint(5, 11)
+        i1 = rng.randint(20, 27)
+        side_sgn = 1.0 if rng.random() > 0.5 else -1.0
+        mid_sub = (main_pts[i0] + main_pts[i1]) * 0.5 + Vector((rng.uniform(-0.12, 0.12), side_sgn * rng.uniform(0.26, 0.50), -0.02))
+        sub_a = _jag_line(main_pts[i0], mid_sub, 0.22, rng, 3, 0.90)
+        sub_b = _jag_line(mid_sub, main_pts[i1], 0.22, rng, 3, 0.90)
+        sub_pts = sub_a[:-1] + sub_b
+
+        # Fine acute-angle branching tendrils along primary and companion arcs
         forks = []
-        for k in range(5):
-            idx = rng.randint(2, len(main_pts) - 3)
-            root = main_pts[idx]
-            ang = rng.uniform(-1.25, 1.25) + (0.0 if rng.random() > 0.5 else math.pi)
-            fl = rng.uniform(0.42, 0.92)
-            tip = Vector((max(-1.82, min(1.82, root.x + math.cos(ang) * fl)),
-                          max(-1.65, min(1.65, root.y + math.sin(ang) * fl)), 0.05))
-            forks.append(_jag_line(root, tip, 0.26, rng, 2))
+        for k in range(7):
+            src = main_pts if k < 5 else sub_pts
+            idx = rng.randint(3, len(src) - 4)
+            root = src[idx]
+            tang = src[min(len(src) - 1, idx + 1)] - src[max(0, idx - 1)]
+            base_ang = math.atan2(tang.y, tang.x) if tang.length > 1e-5 else 0.0
+            if rng.random() < 0.25:
+                base_ang += math.pi
+            ang = base_ang + (1.0 if rng.random() > 0.5 else -1.0) * rng.uniform(0.32, 0.95)
+            fl = rng.uniform(0.24, 0.62)
+            tip = Vector((max(-1.76, min(1.76, root.x + math.cos(ang) * fl)),
+                          max(-1.34, min(1.34, root.y + math.sin(ang) * fl)), 0.05))
+            forks.append(_jag_line(root, tip, 0.24, rng, 3, 0.88))
 
-        # Pass R: ion arc hot crisp core (bold enough to hold at cam 170 without blurring)
+        # Two tiny satellite spark crackles hovering near the main discharge
+        sparks = []
+        for sk in range(2):
+            cx = rng.uniform(-1.05, 1.05)
+            cy = rng.uniform(-0.62, 0.62)
+            sa = rng.uniform(-0.55, 0.55)
+            sl = rng.uniform(0.32, 0.58)
+            sparks.append(_jag_line((cx - math.cos(sa) * sl * 0.5, cy - math.sin(sa) * sl * 0.5, 0.04),
+                                    (cx + math.cos(sa) * sl * 0.5, cy + math.sin(sa) * sl * 0.5, 0.04), 0.24, rng, 3, 0.88))
+
+        # Pass R: ion arc fine high-voltage core (slim crisp filaments, ~2.3 px main in 256 px tile)
         clear_non_camera()
         if arc_val > 0.01:
             m_ac = mat_emissive(f"ac_{f}", (arc_val, arc_val, arc_val), 1.0)
             m_af = mat_emissive(f"af_{f}", (arc_val * 0.82, arc_val * 0.82, arc_val * 0.82), 0.95)
-            add_curve_object("ion_main", main_pts, 0.048, m_ac, radius_fn=lambda i, n: 0.25 + 0.75 * math.sin(i / max(1, n - 1) * math.pi))
-            add_curve_object("ion_sub", sub_pts, 0.030, m_af, radius_fn=lambda i, n: 0.2 + 0.8 * math.sin(i / max(1, n - 1) * math.pi))
+            add_curve_object("ion_main", main_pts, 0.018, m_ac, radius_fn=lambda i, n: 0.18 + 0.82 * math.sin(i / max(1, n - 1) * math.pi))
+            add_curve_object("ion_sub", sub_pts, 0.012, m_af, radius_fn=lambda i, n: 0.16 + 0.84 * math.sin(i / max(1, n - 1) * math.pi))
             for fk, fpts in enumerate(forks):
-                add_curve_object(f"ion_f_{fk}", fpts, 0.024, m_af, radius_fn=lambda i, n: max(0.12, 1.0 - i / max(1, n - 1)))
+                add_curve_object(f"ion_f_{fk}", fpts, 0.010, m_af, radius_fn=lambda i, n: max(0.10, 1.0 - i / max(1, n - 1)))
+            for sk, spts in enumerate(sparks):
+                add_curve_object(f"ion_sp_{sk}", spts, 0.009, m_af, radius_fn=lambda i, n: 0.15 + 0.85 * math.sin(i / max(1, n - 1) * math.pi))
         render_pass(sc, folder / f"pass_r_{f:02d}.png")
 
-        # Pass G: ion arc softly feathered plasma sheath (Layer Weight falloff, no hard ribbon edge)
+        # Pass G: ion arc delicate feathered cyan plasma sheath (Layer Weight falloff, ~6.4 px soft halo)
         clear_non_camera()
         if arc_val > 0.01:
-            m_sh = mat_soft_tube(f"ash_{f}", strength=arc_val * 0.95, power=2.0, alpha=0.58)
-            add_curve_object("ion_sh_m", main_pts, 0.145, m_sh, radius_fn=lambda i, n: 0.2 + 0.8 * math.sin(i / max(1, n - 1) * math.pi))
-            add_curve_object("ion_sh_s", sub_pts, 0.100, m_sh, radius_fn=lambda i, n: 0.2 + 0.8 * math.sin(i / max(1, n - 1) * math.pi))
+            m_sh = mat_soft_tube(f"ash_{f}", strength=arc_val * 0.78, power=2.5, alpha=0.46)
+            add_curve_object("ion_sh_m", main_pts, 0.050, m_sh, radius_fn=lambda i, n: 0.18 + 0.82 * math.sin(i / max(1, n - 1) * math.pi))
+            add_curve_object("ion_sh_s", sub_pts, 0.034, m_sh, radius_fn=lambda i, n: 0.16 + 0.84 * math.sin(i / max(1, n - 1) * math.pi))
             for fk, fpts in enumerate(forks):
-                add_curve_object(f"ion_sh_f_{fk}", fpts, 0.080, m_sh, radius_fn=lambda i, n: max(0.12, 1.0 - i / max(1, n - 1)))
+                add_curve_object(f"ion_sh_f_{fk}", fpts, 0.026, m_sh, radius_fn=lambda i, n: max(0.10, 1.0 - i / max(1, n - 1)))
+            for sk, spts in enumerate(sparks):
+                add_curve_object(f"ion_sh_sp_{sk}", spts, 0.024, m_sh, radius_fn=lambda i, n: 0.15 + 0.85 * math.sin(i / max(1, n - 1) * math.pi))
         render_pass(sc, folder / f"pass_g_{f:02d}.png")
 
         # Pass B: wide softly feathered vertical energy veil (seamless in Y, Gaussian X bell + soft filament crests)
