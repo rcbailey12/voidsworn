@@ -10,6 +10,8 @@
  "hull": "sheet_hull",
  "tune": "",
  "bake": "stack",
+ "bake_res": 8192,
+ "bake_res_note": "Ryan Dec 8 16:43 UTC: texture sizes are floors, not caps (R555); the drawn-cane Prism (issue 2964 run 13e) bakes its final at 8192 on the PC GPU through the ordinary stage 5 (5_paint_bake.bat reads bake_res; bake_sheet.py builds the blown gather through sheet_hull, the same path as the 4096 cloud pilots) and stage 7 keeps 8192 maps. Cloud look rounds pass 4096 on the command line.",
  "diet": 0,
  "diet_note": "issue 2411 pilot, held at 0 until the PC step of issue 2425: the death cut now caps only loops it made (PR 2427) and the cover test needs one common solid; set 1 in the job that re-exports this ship, times its cut and takes the look_bench pictures. When on, stage 5 deletes the buried outside faces (tools/blender/kits/shared/diet.py) before the paint; the triangle report is contrib/opus/reviews/triangle_diet_2411.md",
  "cell": "GP1",

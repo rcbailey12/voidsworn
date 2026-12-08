@@ -42,7 +42,9 @@ run 13d: no silver lines, ripple or prism etching), matching the Dir B concept; 
 hammering (`stack.py`, gw_blown), which had glinted as white specks. Cloud pilot (4096, four samples): margin PASS, detail
 PASS (relief 1.28 deg, floor 0.47; albedo 0.136; roughness 0.052), contact PASS, check_export PASS, hard points PASS, death
 seam 0 failures (cut worker 30.9 s this run). Ryan Dec 8 16:43 UTC: 4096 is a floor (R555), not a cap; the final bake goes
-at 8192 on the PC. Pilot on voidsworn-relay-2 `pc-in-2964r13e`.
+at 8192 on the PC. Pilot on voidsworn-relay-2 `pc-in-2964r13e`. The 8192 final is the ordinary recipe run: the ship json
+now says `"bake_res": 8192`, so stage 4, then `tools\recipe\5_paint_bake.bat` (bake_sheet.py, 64 samples, GPU, declares
+14 GiB VRAM), then `7_export.bat` with no `EXPORT_MAPS` (maps stay 8192), on ship `ithar_GP1`.
 
 **Run 13d (Neon look_2964_r13c FIX FIRST):** the pod canes took their sway sign from the unwrapped cane index, so on an
 odd cane count (11) one cane swayed two ways either side of atan2's +-pi wrap and tore the canes into a dark zipper along
