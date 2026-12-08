@@ -36,6 +36,14 @@ emit light, and `godot_checks.txt` drops "no Glasswright refraction". PR 2968's 
 Chorus flank rig's bind moved to a shared file, which export7 now calls for the Glasswright flexing roots too
 (`chorus/flank_rig.py` calls it unchanged apart from the modifier name).
 
+**Run 13e (Ryan Dec 8 16:41 UTC card: "Smooth combed canes everywhere"):** the etched pearl's dashes and ripple read as
+pits on the drawn canes, so `ithar_GP1.COMBED` sets `gw_smooth` 1 on every cane, bridge and the crown (the lance finish of
+run 13d: no silver lines, ripple or prism etching), matching the Dir B concept; the cove glass keeps a quarter of its
+hammering (`stack.py`, gw_blown), which had glinted as white specks. Cloud pilot (4096, four samples): margin PASS, detail
+PASS (relief 1.28 deg, floor 0.47; albedo 0.136; roughness 0.052), contact PASS, check_export PASS, hard points PASS, death
+seam 0 failures (cut worker 30.9 s this run). Ryan Dec 8 16:43 UTC: 4096 is a floor (R555), not a cap; the final bake goes
+at 8192 on the PC. Pilot on voidsworn-relay-2 `pc-in-2964r13e`.
+
 **Run 13d (Neon look_2964_r13c FIX FIRST):** the pod canes took their sway sign from the unwrapped cane index, so on an
 odd cane count (11) one cane swayed two ways either side of atan2's +-pi wrap and tore the canes into a dark zipper along
 that meridian; `Canes._cane` now reads sign and phase from the wrapped index. The drawn lance (new `gw_smooth` attribute,

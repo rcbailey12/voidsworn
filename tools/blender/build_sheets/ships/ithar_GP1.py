@@ -209,6 +209,9 @@ def gather_parts(mouth_x):
     return dict(pods=pods, aft=aft, fwd=fwd, neck=neck, swan=swan, parts=parts, field=field, crown=crown_field)
 
 
+# Ryan Dec 8 16:41 UTC: the etched pearl's dashes and ripple read as pits on the drawn canes; COMBED gives every cane, bridge
+# and the crown the drawn lance's smooth combed finish (gw_smooth 1 everywhere, stack.py) as in the Dir B concept
+COMBED = True
 SLIVER = 0.06    # radians: a cove narrower than this stays pearl (core_cover in blown_build)
 
 
@@ -355,6 +358,8 @@ def blown_build(K, hl):
             # strands run along the barrel and up the neck (across goes once round, the seam under the barrel)
             across = np.where(head, ang / np.pi, w)
             along = np.where(head, 0.5 + (P[:, 0] - 1.86) / 1.2, 0.5 * t)
+        if COMBED:
+            smooth = np.ones(n)
         return {'gw_across': ('FLOAT', across), 'gw_along': ('FLOAT', along), 'gw_tint': ('COLOR', tint),
                 'gw_glow': ('FLOAT', glow), 'gw_blown': ('FLOAT', np.ones(n)), 'gw_smooth': ('FLOAT', smooth)}
 

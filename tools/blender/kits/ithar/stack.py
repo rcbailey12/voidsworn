@@ -830,7 +830,11 @@ def surface_layers(c, zone, tiles):
                                    math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', blown, 0.65))),
                   math_(nt, 'MULTIPLY', came, RELIEF['came'] * (1.35 if contrast else 1.0)))
         hammer = RELIEF['hammer'] * (.48 if variant in ('G1', 'G2', 'G4') else 1.0)
-        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], open_glass), hammer * relief_k))
+        # a blown gather's core (gw_blown 1) keeps a quarter of the hammering: the full grain glinted as white specks in
+        # the coves under a low key (Ryan Dec 8 16:41 UTC)
+        ham_k = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', blown, 0.75))
+        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], open_glass), ham_k),
+                                     hammer * relief_k))
         # the leading is matte; each stone keeps its own sheen, some glossier, some frosted (roughness spread, issue 1517)
         glass_base = 0.075 if contrast else L['roughness']
         if variant:
