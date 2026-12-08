@@ -96,9 +96,9 @@ rem Issue 1535: where the Board relays this attempt, written by the head before 
 rem receipt by hand. dropcheckouts proves the relay itself: origin's branch must hold every out_* file's exact bytes at
 rem <attempt folder name>/ (git ls-remote, then the tree).
 for %%L in ("%OJ_OUT%") do set "OJ_LEAF=%%~nxL"
-rem Issue 1657: results go to the private relay repo (voidsworn-relay, branch pc-out-<job>) by tools\pc\relay_push.bat.
-> "%OJ_OUT%\relay_branch.txt" echo relay/pc-out-%OJ_JOB% %OJ_LEAF%
->> "%OJ_ST%" echo relay to: tools\pc\relay_push.bat %OJ_JOB% "%OJ_OUT%" (voidsworn-relay branch pc-out-%OJ_JOB%, folder %OJ_LEAF%/), then dropcheckouts "%OJ_OUT%"
+rem Issue 1657: results go to the private relay repo (voidsworn-relay-2 since Dec 7 2026, branch pc-out-<job>) by tools\pc\relay_push.bat.
+> "%OJ_OUT%\relay_branch.txt" echo relay2/pc-out-%OJ_JOB% %OJ_LEAF%
+>> "%OJ_ST%" echo relay to: tools\pc\relay_push.bat %OJ_JOB% "%OJ_OUT%" (voidsworn-relay-2 branch pc-out-%OJ_JOB%, folder %OJ_LEAF%/), then dropcheckouts "%OJ_OUT%"
 >> "%OJ_ST%" echo head %~f0
 if "%OJ_PRE%"=="1" >> "%OJ_ST%" echo head: OPUS_JOB_HEAD_PREMERGE=1, running a pre-merge copy (smoke only); job_wrap from tools_live
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" bundle "%OJ_HERE%." "%JW_TOOLS%" "%JW_HASHES%" %OJ_PRE% >> "%OJ_ST%" 2>&1
@@ -219,7 +219,7 @@ if "%OJ_SLOTS%"=="1" set "OJ_DROP="
 call "%JW%" end
 set "OJ_RC=%ERRORLEVEL%"
 if "%OJ_RC%"=="0" if "%OJ_SLOTS%"=="1" if "%OJ_SHARED_WORLD%"=="1" if defined VS_WORLD_CACHE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" save >> "%OJ_ST%" 2>&1
-if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" >> "%OJ_ST%" 2>&1
+if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" relay >> "%OJ_ST%" 2>&1
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%
 set "OJ_RELAY_LOG=%OJ_VT%\%OJ_JOB%\relay_%OJ_LEAF%.txt"
 set "OJ_SENT="
@@ -229,7 +229,7 @@ if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay start gpu=none
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HERE%..\relay_push.ps1" "%OJ_JOB%" "%OJ_OUT%" results > "%OJ_RELAY_LOG%" 2>&1
 set "OJ_RELAY_RC=%ERRORLEVEL%"
 if not errorlevel 1 set "OJ_SENT=1"
-if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
+if "%OJ_SLOTS%"=="1" >> "%OJ_RELAY_LOG%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
 :oj_relay_done
 if defined OJ_DROP powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" dropcheckouts "%OJ_OUT%" >> "%OJ_RELAY_LOG%" 2>&1
 rem Issue 1396: if the automatic relay fails, a hidden waiter (dropwait) asks

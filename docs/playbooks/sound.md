@@ -28,10 +28,17 @@ What that means for every sound:
   docs/playbooks/deaths_and_hits.md beat for beat (the tell, the break, the wreck).
 - **Variation.** Four takes is the starting count for anything heard often, never the same one twice in a row (RULEBOOK 8.4).
 - **A quiet bed.** Ambience and music sit low under the fight; menus click softly; nothing competes with a torpedo.
+- **Effects over the music, measured (issue 3118).** At default settings the battle effects sit about 3 to 6 LU over the
+  music (integrated, effects only against music only, a 60 s bot battle). One constant holds that balance:
+  `EFFECTS_LIFT_DB` in godot/audio/sfx.gd, on the Effects channel after the battle compressor; the weight ladder
+  (weapon_mix.gd, trimmed by audio/test/weapon_loudness.js) only places cues against each other. Measure with
+  tools/pc/mix_capture.bat (tools/audio/mix_loudness.js) before moving the lift or the music levels. The master Volume
+  slider scales the music too (music_player.gd `set_master`).
 - **Faction voices.** Each faction's guns and engines share a family of sound (iron and fire for the Crusade, clean
   electrical hum for the Hegemony, rattling junk for the Hullbreakers, glass and tone for the Glasswrights, a low held note
   for Eclipse, wet and breathing for the Chorus).
-- Free tools and free sources only.
+- **Use mastered sound files (RULEBOOK 8.5a).** Start with a licensed or free recording or an approved ElevenLabs generation.
+  Master the takes, then wire them into the cue table. The map drone is a mastered file too. Do not generate cues in code.
 - **Faction deaths (issue 1238).** Every death cue carries the dying ship's faction. A faction variant in
   godot/audio/cues.json marked `"replace": true` is that faction's whole sound, with no steel under it (a variant without
   it adds its layers to the base). Chorus deaths use wet and breath clips (puff, torpSac, gunGlob, grappleWet, hitWet);
@@ -49,30 +56,62 @@ What that means for every sound:
   `OrdersKit.watch_sound(root)` in godot/ui/theme/orders_kit.gd (campaign_ui.gd and career_screen.gd call it), never its own
   per-button code; a confirm that takes a reward, relic, perk or bought hull plays `ui_reward` instead of `ui_confirm`
   (campaign_ui.gd REWARD_ACTS); `ui_boss` plays when a boss or Nemesis fight is entered (campaign_host.gd); a battle ends on
-  one sound, the music fanfare, with the synth sting only when music cannot play (battle.gd `_end_sound`); the battle music
-  hears hits this round (`shots`) and counts enemies within 3 true hex steps as close. Check: audio_check.gd, the 1448 lines.
+  one sound, the music fanfare, with a fallback sting only when music cannot play (battle.gd `_end_sound`). Under 8.5a,
+  replace any legacy fallback with a mastered file. The battle music hears hits this round (`shots`) and counts enemies
+  within 3 true hex steps as close. Check: audio_check.gd, the 1448 lines.
 
 - Gate 2 recorded sounds (issue 1752, Nov 24 2026): the 65 mastered keepers (`contrib/opus/sound/keepers_gate2.json`,
   `contrib/opus/tools/sound/master_keepers.py`) are wired by `contrib/opus/tools/sound/wire_gate2.py` from
   `contrib/opus/sound/wiring_gate2.json`. A weapon's own sound is a `"faction.weapon_id"` variant on the cue the battle
   plays for it (bare `weapon_id` for strike craft); `sfx.gd` `weapon_variant` picks it, and a weapon without one keeps the
   base cue. Levels match today's mix: a group's energy mean for guns and hits, the cue's own level for charges, shields,
-  deaths and menus. Re-running `godot/audio/build/render_synth.js` rebuilds the base layers of browser cues, so run
-  `wire_gate2.py` again after it. Sounds still waiting on a new game hook are listed under `next_hooks` in the wiring file.
+  deaths and menus. Sounds still waiting on a new game hook are listed under `next_hooks` in the wiring file.
   Check: audio_check.gd (every wired variant sits on the cue its weapon really plays).
 
 - Acid Thorns (issues 1877 and 2327, Nov 29 2026): wave T take 3 for all three beats. `chorus.tendril` fires on
   `gun_spine` at Bioplasma's level, bites on `hit_acid`, and plays `hit_thorn_crumble` 1.15 effect seconds after contact.
 
+## 2b. ElevenLabs prompt traps (issue 3147, Neon ear review Dec 6 2026)
+
+Words that made the sound-effect model (eleven_text_to_sound_v3) give the wrong sound. Leave them out of every prompt, and
+check a new list against this before a paid run. Source: Neon's J1 ear reviews (ear_3147_sound_j1_1206.md on branch neon/issue-3147-ear, 9 of 23 rows failed; contrib/neon/reviews/ear_3147_sound_j1_r2.md, 2 of 11).
+- **Vent, air or pressure wording makes hiss.** "Air pulse", "pressure escapes", "bleeds trapped pressure", "air release",
+  "residual pressure", "narrow seam" gave 4 to 11 kHz aerosol or steam static. Describe the body instead: a low hollow hum,
+  a damp groan or a settling rumble with its range in Hz, and say "no air, no hiss, no steam".
+- **Small-impact words make crackle.** "Ticks", "snaps", "chips", "taps" (and "dry" next to them) gave brittle 3 to 9 kHz
+  twig, cellophane or coin clicks. Ask for heavy muffled thuds or knocks with their range in Hz, and say "no clicks, no
+  clinking".
+- **"Exhale" or "breath" makes a human sigh.** The model voices a person breathing into a microphone (also Wave H's Eclipse
+  vents). Use "settling groan" and add "no human voice".
+- **"Energy shield", "falters", "stutter" make radio static.** Describe smooth low-mid hum pulses fading in volume, with
+  "zero buzz, zero interference".
+- **Steel plates, girders or iron on quiet debris make pipe clangs.** Even with "zero clinking", they gave ringing 1.1 to 3.1
+  kHz pipe and wrench partials that a low-pass cannot remove (J1 r2 hit_heavy_debris). Ask for "structural thuds and dull
+  rumbling debris, strictly under 450 Hz, no metal clang, no pipe ring, no bells".
+- **"Magnetic hum" or "field power" make mains buzz.** They gave a flat 50 Hz transformer buzz with a hiss floor and no
+  separate pulses (J1 r2 shield_sputter). Ask for short separate tonal pulses with clean gaps and add "no 50 Hz hum, no AC
+  transformer buzz, no electrical drone".
+- **Ryan's ear, J1 picks (Dec 7 2026).** "Bubbling pops" on acid came out cartoonish: acid in space is heard through the
+  hull, a dark strain in the plate, no bubbles. Resonant pulses stepping down in pitch ("muffled", "magnetic") came out as a
+  whale underwater: a shield sound reuses the shield family's words (soft rounded energy thud, clear harmonic ripple,
+  steady pitch). A glass hum held at 500 Hz came out whistle-y: keep glass bodies low (80 to 250 Hz) and say "no singing tone".
+- **Glass bodies come out as clinks or a single pure tone.** "Glass-tube hum" or "crystal resonator" gave a held 477 to 1022
+  Hz whistle; plain glass words gave 6 kHz shard clinks (J1 r4 hulk_vent_ithar). For a crystal wreck ask for a broad
+  textured low groan with "no single held note, no ringing tone, no clinking shards".
+- Smaller ones: "lock" or "seats" adds a gun-bolt latch click (J1 lance charge); hollow or tapping wording on stone gives wood
+  or door knocks (Wave H re-roll 4).
+- What works: a named range in Hz for the body, "muffled", "warm dark top", and the closing line "No static, no crackle, no
+  sputter, no shrill or harsh high end."
+
 ## 2a. The first two jobs (as first planned)
 
 1. Muse: a sourcing and palette study. Where each family of sound can come from at no cost and with a licence that allows
-   use in a game (named libraries and synthesis recipes, each with its licence), and a one-page palette per faction.
+   use in a game (named recording libraries and generated takes, each with its licence), and a one-page palette per faction.
 2. Board: a listening page for Ryan on his PC: for ten key sounds (the five ladder steps, a cruiser death, a button, the jump,
    a map bed, a battle bed), the present sound beside two candidates. He picks by ear; that pick sets the standard the rest
    is made to.
 
 ## 3. Seat
 
-Muse researches and sources. Codex or DeepSeek wires sounds into the game and builds the listening page. The Board writes the
+Muse researches and sources. An Opus worker (or DeepSeek for small exact fixes, until its API credit runs out, R557) wires sounds into the game and builds the listening page. The Board writes the
 ladder and judges with Ryan's picks. Ryan's ear decides.

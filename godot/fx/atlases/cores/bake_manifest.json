@@ -1,0 +1,82 @@
+{
+  "core_hullbreaker": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 14
+  },
+  "core_wing": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 15
+  },
+  "core_station": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "core_eclipse": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "source": {
+    "records": [
+      {
+        "kind": "core_hullbreaker",
+        "mode": "mantaflow",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "core_wing",
+        "mode": "mantaflow",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "core_station",
+        "mode": "mantaflow",
+        "resolution": 64,
+        "frames": 16,
+        "simulation_frames": 32,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "core_eclipse",
+        "mode": "eclipse_3d",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true
+      }
+    ],
+    "seconds": 51.21
+  },
+  "size_class": 1024
+}

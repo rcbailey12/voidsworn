@@ -79,7 +79,9 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		page.add_child(layout)
 	var left := _column(9)
 	left.add_child(_section("Ships in your fleet"))
-	if not _compact: left.custom_minimum_size.x = px(306 if available >= 1350 else 238)
+	if not _compact:
+		left.custom_minimum_size.x = px(306 if available >= 1350 else 238)
+		left.size_flags_horizontal = SIZE_FILL   # issue 3225 item 5: the rail keeps its width; the gantry takes the room
 	layout.add_child(left)
 	market_scroll = _scroll()
 	if _compact: market_scroll.custom_minimum_size.y = px(230)
@@ -95,7 +97,9 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	_build_market()
 	layout.add_child(_build_bay())
 	_inspector = _column(7)
-	if not _compact: _inspector.custom_minimum_size.x = px(482 if available >= 1450 else (408 if available >= 1120 else 350))
+	if not _compact:
+		_inspector.custom_minimum_size.x = px(482 if available >= 1450 else (408 if available >= 1120 else 350))
+		_inspector.size_flags_horizontal = SIZE_FILL
 	layout.add_child(_inspector)
 	var first = C._ship(str(state.get("uid", "")))
 	if first == null: first = C.flagshipOf()
@@ -121,7 +125,8 @@ func _build_head(page: VBoxContainer) -> void:
 	var repairs: Array = C.preview_op("repairAll")
 	var hurt := repairs.any(func(row): return row["delta"] > 0)
 	repair_all = _campaign_button("Repair entire fleet for " + _price(repairs[0], false) if hurt else "Fleet fully repaired", "repairAll")
-	var all := _with_reason(offers, repair_all, str(repairs[0]["disabled_reason"]))
+	# issue 3225 item 6: "Fleet fully repaired" already says why it is off; the reason stays on hover
+	var all := _with_reason(offers, repair_all, str(repairs[0]["disabled_reason"]), hurt)
 	if hurt: _wire_preview(repair_all, "repairAll", "", -1, "Repair fleet", all)
 	var hold := _campaign_button("Manage refits", "yardFleet")
 	# clip_text gives the button no width of its own; without this the full-width repair button squeezes it to a blank square.
@@ -147,6 +152,7 @@ func _build_bay() -> Control:
 	fill.size_flags_horizontal = SIZE_EXPAND_FILL
 	log.add_child(fill)
 	_bay_code = _line("", GS.TEXT2, Kit.mono_font())
+	_bay_code.visible = dev_codes()   # issue 3225 item 6: the raw hull code is developer surface (RULEBOOK 9.8)
 	log.add_child(_bay_code)
 	bay.add_child(log)
 	_stage = Control.new()
@@ -315,7 +321,7 @@ func _build_actions() -> void:
 	_inspector.add_child(actions)
 	var repair_label: String = ui._yard_repair_label(repairs, " biomass" if repairs[0]["currency"] == "bio" else "")
 	var b := _campaign_button(repair_label, "repair", uid)
-	var item := _with_reason(actions, b, str(repairs[0]["disabled_reason"]))
+	var item := _with_reason(actions, b, str(repairs[0]["disabled_reason"]), repair_label != "Fully repaired")
 	_wire_preview(b, "repair", uid, -1, "Repair", item)
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	item = _with_reason(actions, b, str(mark["disabled_reason"]))
@@ -591,20 +597,46 @@ func _activate(action: String, arg) -> void:
 		state["uid"] = C.RUN["fleet"].back()["uid"]
 
 
-func _with_reason(parent: Container, button: Button, reason: String) -> VBoxContainer:
+# The hull code beside the gantry is developer surface: shown only with --dev on the command line.
+static func dev_codes() -> bool:
+	return "--dev" in OS.get_cmdline_user_args()
+
+
+# A disabled reason prints once per group (the buttons under one section heading); the repeats keep it on hover.
+# show_line false keeps it on hover only, for a button whose own words already say it (issue 3225 item 6).
+func _with_reason(parent: Container, button: Button, reason: String, show_line := true) -> VBoxContainer:
 	var item := _column(1)
 	if parent is HFlowContainer:
-		item.custom_minimum_size.x = minf(px(310), Kit.medium_font().get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(28))
+		# the button's own padding is about 44 px (as "Manage refits" measures it), so the label never wraps in its own box
+		item.custom_minimum_size.x = minf(px(310), Kit.medium_font().get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44))
+		item.size_flags_horizontal = SIZE_FILL   # issue 3225 item 5: a flow row never stretches one button across the screen
 	else: item.size_flags_horizontal = SIZE_EXPAND_FILL
 	if not reason.is_empty():
-		var why := Kit.role_label(reason, "Shipyard list", "hint", k, GS.TEXT2)
-		item.add_child(why)
+		var said: Dictionary = _said_in(parent)
+		if show_line and not said.has(reason):
+			var why := Kit.role_label(reason, "Shipyard list", "hint", k, GS.TEXT2)
+			if parent is HFlowContainer:   # a short reason stays on one line over its button
+				item.custom_minimum_size.x = minf(px(310), maxf(item.custom_minimum_size.x, Kit.body_font().get_string_size(reason, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(4)))
+			item.add_child(why)
+			said[reason] = true
 		button.tooltip_text = button.text + "\n" + reason
 		if reason in ["Not enough credits.", "Not enough biomass.", "Not enough funds."]:
 			button.add_theme_color_override("font_disabled_color", GS.BLOOD)
 	item.add_child(button)
 	parent.add_child(item)
 	return item
+
+
+# The reasons already printed in this parent since its last section heading.
+func _said_in(parent: Container) -> Dictionary:
+	var group: Node = parent
+	for i in range(parent.get_child_count() - 1, -1, -1):
+		if parent.get_child(i).has_meta("yard_section"):
+			group = parent.get_child(i)
+			break
+	if not group.has_meta("yard_said"):
+		group.set_meta("yard_said", {})
+	return group.get_meta("yard_said")
 
 
 func _go_to(target: Control) -> void:
@@ -679,7 +711,9 @@ func _line(value: String, tint: Color, face: Font = null, trim := false) -> Labe
 
 
 func _section(value: String) -> Control:
-	return Kit.section(value, k)
+	var c: Control = Kit.section(value, k)
+	c.set_meta("yard_section", true)
+	return c
 
 
 func _row(gap: float) -> HBoxContainer:
@@ -705,6 +739,7 @@ func _scroll() -> ScrollContainer:
 
 
 func _clear(box: Node) -> void:
+	if box.has_meta("yard_said"): box.remove_meta("yard_said")
 	for child in box.get_children():
 		box.remove_child(child)
 		child.queue_free()

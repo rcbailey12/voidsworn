@@ -11,6 +11,7 @@ const Campaign := preload("res://campaign/campaign.gd")
 const UI_G3 := "res://ui/campaign/campaign_ui.gd"
 const Fallback := preload("res://main/campaign_fallback_ui.gd")
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
+const MESH_RETIRE := preload("res://render/mesh_retire.gd")   # issue 3102
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss when a boss or Nemesis fight is entered
 
 # the G3 parity bot's weights (campaign/test/parity_campaign.gd), minus the stub battle buttons: real battles decide fights
@@ -42,6 +43,13 @@ var _launch_failed := false
 var _first_api: API
 var _bot_capture := 0
 var _bot_checkpoint: String
+
+
+# Issue 3102 (Neon on pc-out-3055r1): a quit from a campaign battle logged 200 "Parameter material is null" lines. The
+# hidden map keeps its fleets' hulls with their own rim override copies (map3d.gd _map_ship_rim), and freeing the host
+# let those copies go before their instances (Godot #85817). Unbind them first, as the battle does with its own tree.
+func _exit_tree() -> void:
+	MESH_RETIRE.detach_tree(self)
 
 
 func start(m: Node, o: Dictionary) -> void:

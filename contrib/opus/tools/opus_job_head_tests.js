@@ -75,13 +75,20 @@ console.log('PASS template: five fill lines, head from tools_live, every step th
 
 // ---------------------------------------------------------------- static contract: the PowerShell half
 assert(psCode.includes("$mirror + '.lock', 'OpenOrCreate', 'ReadWrite', 'None'"), 'takes the shared mirror lock');
-assert(psCode.includes("clone --local -q --no-checkout $mirror $repo"), 'clones from the shared mirror');
+assert(psCode.includes("clone --shared -q --no-checkout --single-branch --no-tags $mirror $repo"), 'clones from the shared mirror, borrowing its objects (issue 3180)');
+assert(!/'checkout' \{[\s\S]*?clone --local[\s\S]*?\n  'slot' \{/.test(psCode), 'a fresh checkout never hard-links the mirror packs again (issue 3180)');
 assert(psCode.includes("'\\A[0-9a-f]{40}\\z'"), 'a pin must be a full commit');
 const walk = psCode.slice(psCode.indexOf('function Remove-LinkSafeTree'), psCode.indexOf('switch ($Action)'));
 const outsideWalk = psCode.replace(walk, '');
 for (const banned of [/reset\s+--hard/, /\bclean\s+-/, /--force/, /Remove-Item/, /\.Delete\(/]) assert(!banned.test(outsideWalk), 'ps1 must not use ' + banned + ' outside the link-safe walk');
 const ownedFn = psCode.slice(psCode.indexOf('function Remove-Owned'), psCode.indexOf('function Assert-NoLinks'));
-assert.equal((psCode.match(/Remove-LinkSafeTree /g) || []).length, (ownedFn.match(/Remove-LinkSafeTree /g) || []).length, 'the link-safe walk is called only from Remove-Owned and Complete-Removing');
+const slotReset = psCode.slice(psCode.indexOf('function Reset-SlotInner'), psCode.indexOf('function Open-SlotReviewLock'));
+assert(/Save-SlotWithOverflow \$dir \$repo \$prior.Pending \$dest[\s\S]*-not \(Test-Paused\) -and \(Test-SameSlotLeftovers \$previous \$dest\)[\s\S]*Remove-LinkSafeTree \$dest/.test(slotReset));
+const slotCopyRemoval = psCode.slice(psCode.indexOf('function Remove-SavedSlotLoose'), psCode.indexOf('function Save-SlotOverflow'));
+assert(/Test-Paused[\s\S]*Assert-NoLinks \$entry.Path; Assert-NoLinks \$entry.Copy[\s\S]*\(Hash \$entry.Path\)[\s\S]*\(Hash \$entry.Copy\)[\s\S]*\[IO.File\]::Delete\(\$entry.Path\)/.test(slotCopyRemoval), 'slot source files go only after a pause, path and byte proof');
+const trimOverflow = psCode.slice(psCode.indexOf('function Clear-RelayedSlotOverflow'), psCode.indexOf('function Set-FailedWarmSlot'));
+assert(/Test-ReceiptTree[\s\S]*\$proof.Have\[\$prefix \+ \$key\][\s\S]*Get-HoldBlockReason[\s\S]*if \(\$dryRun\)[\s\S]*Get-ResultWant[\s\S]*Remove-LinkSafeTree \$archive.FullName/.test(trimOverflow), 'archive deletion needs exact remote proof and a fresh local read');
+assert(/slotrelease "%OJ_OUT%" relay[\s\S]*relay_push\.ps1/.test(headCode), 'save the slot work before relaying the attempt results');
 assert(/function Complete-Removing[\s\S]*removing\.txt[\s\S]*\$names -cnotcontains[\s\S]*Assert-NoLinks \$tomb[\s\S]*not the recorded commit[\s\S]*Test-Paused[\s\S]*Remove-LinkSafeTree \$tomb/.test(ownedFn), 'an unfinished removal is finished only when recorded, for a listed name, after the link, HEAD and pause checks (Artoo on PR 1498)');
 assert(/\.removing'[\s\S]*AppendAllText\(\$record[\s\S]*\[IO\.Directory\]::Move\(\$full, \$tomb\)[\s\S]*Remove-LinkSafeTree \$tomb/.test(ownedFn), 'a checkout is recorded, then renamed whole, before any file goes (Board, AFTERRELAY2 lock)');
 const drop = psCode.slice(psCode.indexOf("'dropcheckouts' {"), psCode.indexOf("'hashes' {"));
@@ -95,10 +102,90 @@ assert(/Assert-Relayed \(Join-Path \$jobDir 'out'\)[\s\S]*Get-KeptWork \$repo \$
 assert(/\[IO\.File\]::AppendAllText\(\(Join-Path \$attempt 'checkouts\.txt'\)/.test(psCode), 'the checkout step lists what it made');
 console.log('PASS ps1: shared mirror lock, full pins, deletes only through the link-safe walk of its own checkouts');
 
-// ---------------------------------------------------------------- live fixtures (pwsh)
 const windows = process.platform === 'win32';
 const shell = windows ? 'powershell.exe' : 'pwsh';
-if (windows || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
+const hasShell = !spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error;
+
+// Issue 3276: exercise the Board command on Windows as well as in Linux CI.
+if (hasShell) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slot-rehabilitate-'));
+  try {
+    const slot = path.join(root, 'slots', 'slot_gpu_1');
+    const repo = path.join(slot, 'repo');
+    const mirror = path.join(root, 'repo-mirror.git');
+    const attempt = path.join(root, 'opus3276', 'out_1');
+    const marker = path.join(slot, 'hold.txt');
+    const owner = path.join(slot, 'owner.txt');
+    const token = 'a'.repeat(32);
+    const failed = `Failed GPU attempt ${token}.\r\nlast use: ${attempt} control\r\n`;
+    const automatic = `Unknown leftovers\nlast use: ${attempt} control\nunexplained: previous.bin\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`;
+    const setOwner = (id, released = true, identity = 'job process 2147483646 5\n') =>
+      fs.writeFileSync(owner, `token ${id}\n${identity}${released ? 'released fixture\n' : ''}`);
+    const setUse = (dir = attempt) => fs.writeFileSync(path.join(slot, 'last_use.txt'), `attempt ${dir}\nname control\n`);
+    const fixtureGit = (...args) => {
+      const result = spawnSync('git', args, { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    const rehabilitate = (dry = false) => {
+      const result = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(jobs, 'opus_job_head.ps1'), 'slotrehabilitate', '-A', 'slot_gpu_1', ...(dry ? ['-B', 'dry'] : [])],
+      { env: { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root }, encoding: 'utf8', timeout: 30000 });
+      assert.equal(result.status, 0, result.error || result.stderr);
+      return result.stdout;
+    };
+    const keeps = (reason, note, refusal) => {
+      fs.writeFileSync(marker, note);
+      assert.match(rehabilitate(), refusal, reason);
+      assert.equal(fs.readFileSync(marker, 'utf8'), note, reason);
+    };
+    fs.mkdirSync(path.join(attempt, 'out_control'), { recursive: true });
+    fs.mkdirSync(slot, { recursive: true });
+    fixtureGit('init', '-q', '-b', 'main', repo);
+    fixtureGit('-C', repo, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'pin');
+    fixtureGit('clone', '-q', '--bare', repo, mirror);
+    fixtureGit('-C', repo, 'remote', 'add', 'origin', mirror);
+    setUse();
+    setOwner(token);
+    fs.writeFileSync(marker, automatic);
+    assert.match(rehabilitate(), /hold released/);
+    assert(!fs.existsSync(marker));
+    const notAutomatic = /hold kept: .*not an automatic slot hold/;
+    keeps('manual hold', 'Board review only\n', notAutomatic);
+    setOwner('b'.repeat(32));
+    keeps('failed token does not match the recorded owner', failed, notAutomatic);
+    const liveStart = spawnSync(shell, ['-NoProfile', '-Command',
+      `(Get-Process -Id ${process.pid}).StartTime.ToUniversalTime().Ticks`], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(liveStart.status, 0, liveStart.error || liveStart.stderr);
+    for (const released of [false, true]) {
+      setOwner(token, released, `job process ${process.pid} ${liveStart.stdout.trim()}\n`);
+      keeps(`live owner (released=${released})`, failed, /hold kept: .*slot process .* may still run/);
+    }
+    setOwner(token, true, '');
+    keeps('released receipt without a job identity', failed, /hold kept: .*slot job identity is missing/);
+    setOwner(token);
+    const absent = path.join(root, 'opus3276', 'out_missing');
+    setUse(absent);
+    keeps('missing last attempt folder', failed.replace(attempt, absent), notAutomatic);
+    setUse();
+    const leftover = path.join(repo, 'unproven.bin');
+    fs.writeFileSync(leftover, 'unproven');
+    setOwner(token, false);
+    keeps('dead owner with unproven leftovers', failed, /hold kept: .*not proven by the write ledger/);
+    fs.unlinkSync(leftover);
+    assert.match(rehabilitate(true), /hold would release/);
+    assert.equal(fs.readFileSync(marker, 'utf8'), failed);
+    assert.match(rehabilitate(), /hold released/);
+    assert(!fs.existsSync(marker));
+    const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', slot], { windowsHide: true, stdio: 'ignore' });
+    try {
+      keeps('dead owner but another process names the slot', failed, /hold kept: .*live process .* names the slot folder/);
+    } finally { other.kill(); }
+    console.log('PASS slotrehabilitate: dead owner without release receipt clears, live and unknown owners and unproven leftovers keep holds');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+// ---------------------------------------------------------------- live fixtures (pwsh)
+if (windows || !hasShell) {
   if (process.env.CI && !windows) throw new Error(`${shell} is required in CI`);
   console.log('SKIP opus job head fixtures: they need pwsh (Linux CI runs them)');
   process.exit(0);
@@ -299,6 +386,57 @@ assert.equal(git(['rev-parse', 'HEAD'], path.join(attempt, 'old')), one1, 'the o
 r = run('checkout', attempt, 'new', two);
 assert.equal(r.status, 0, r.out);
 assert.equal(fs.readFileSync(path.join(attempt, 'new', 'godot', 'project.godot'), 'utf8'), 'fixture two\n');
+// Issue 3180: a fresh checkout borrows the mirror's objects. Its .git holds no object or pack of its own (TRIM3065R2's
+// two hard-linked checkouts held 26.6 GB of packs each once the nightly mirror repack replaced the shared ones), gc is
+// off in it, and a full repack of the mirror (the nightly upkeep) leaves it whole and at its pin.
+{
+  const gitDir = path.join(attempt, 'new', '.git');
+  const alt = fs.readFileSync(path.join(gitDir, 'objects', 'info', 'alternates'), 'utf8').trim();
+  assert.equal(path.resolve(alt), path.resolve(vt, 'repo-mirror.git', 'objects'), 'the checkout borrows the shared mirror objects: ' + alt);
+  const own = [];
+  const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else own.push(f); } };
+  for (const e of fs.readdirSync(path.join(gitDir, 'objects'), { withFileTypes: true })) if (e.isDirectory() && e.name !== 'info') walk(path.join(gitDir, 'objects', e.name));
+  assert.deepEqual(own, [], 'the checkout .git holds no object or pack of its own');
+  let bytes = 0;
+  const size = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) size(f); else bytes += fs.statSync(f).size; } };
+  size(gitDir);
+  assert(bytes < 1024 * 1024, `the checkout .git stays small: ${bytes} bytes`);
+  assert.equal(git(['config', '--get', 'gc.auto'], path.join(attempt, 'new')), '0', 'gc is off in a checkout');
+  assert.equal(git(['config', '--get', 'maintenance.auto'], path.join(attempt, 'new')), 'false', 'maintenance is off in a checkout');
+  git(['--git-dir', path.join(vt, 'repo-mirror.git'), 'repack', '-a', '-d', '-q']);
+  git(['fsck', '--no-dangling', '--connectivity-only'], path.join(attempt, 'new'));
+  assert.equal(git(['rev-parse', 'HEAD'], path.join(attempt, 'new')), two, 'after a mirror repack the checkout is still at its pin');
+  assert.equal(git(['status', '--porcelain'], path.join(attempt, 'new')), '', 'after a mirror repack the checkout is clean');
+  console.log(`PASS fresh checkout shares the mirror objects: .git ${bytes} bytes, whole after a mirror repack`);
+  // Artoo on PR 3181: a pin already cached on a topic branch gets its own hold ref too, so deleting that branch and a
+  // pruning gc in the mirror leave the borrowed objects readable; the hold ref is not a branch the rebuild check trusts.
+  const mirrorDir = path.join(vt, 'repo-mirror.git');
+  const holdNew = 'refs/voidsworn/checkouts/opus1303/out_1/new';
+  assert.equal(git(['--git-dir', mirrorDir, 'rev-parse', holdNew]), two, 'the mirror holds the pin for the checkout');
+  const topicWork = path.join(tmp, 'topic3180');
+  git(['clone', '-q', source, topicWork]);
+  git(['checkout', '-q', '-b', 'topic3180'], topicWork);
+  write(path.join(topicWork, 'godot', 'topic3180.txt'), 'only on a topic branch\n');
+  git(['add', '-A'], topicWork);
+  git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'topic'], topicWork);
+  const topic = git(['rev-parse', 'HEAD'], topicWork);
+  git(['push', '-q', 'origin', 'topic3180'], topicWork);
+  git(['--git-dir', mirrorDir, 'fetch', '-q', 'origin', '+refs/heads/topic3180:refs/heads/topic3180']);
+  const tAttempt = path.join(vt, 'opus3180', 'out_1');
+  r = run('checkout', tAttempt, 'topic', topic);
+  assert.equal(r.status, 0, r.out);
+  assert(!/fetching the shared mirror/.test(r.out), 'the topic pin was a cache hit: ' + r.out);
+  assert.equal(git(['--git-dir', mirrorDir, 'rev-parse', 'refs/voidsworn/checkouts/opus3180/out_1/topic'], tmp), topic, 'a cache hit still gets a hold ref');
+  assert.equal(git(['for-each-ref', '--format=%(refname)'], path.join(tAttempt, 'topic')), 'refs/heads/main\nrefs/remotes/origin/HEAD\nrefs/remotes/origin/main', 'the checkout takes main only, no other branch or tag refs');
+  git(['push', '-q', 'origin', '--delete', 'topic3180'], topicWork);
+  git(['--git-dir', mirrorDir, 'update-ref', '-d', 'refs/heads/topic3180']);
+  git(['--git-dir', mirrorDir, '-c', 'gc.reflogExpire=now', '-c', 'gc.reflogExpireUnreachable=now', 'gc', '-q', '--prune=now']);
+  git(['fsck', '--no-dangling', '--connectivity-only'], path.join(tAttempt, 'topic'));
+  assert.equal(git(['cat-file', '-p', 'HEAD:godot/topic3180.txt'], path.join(tAttempt, 'topic')), 'only on a topic branch', 'the pinned tree stays readable after the branch is gone and the mirror is pruned');
+  assert.equal(git(['status', '--porcelain'], path.join(tAttempt, 'topic')), '', 'and the checkout is clean');
+  assert(/StartsWith\('refs\/voidsworn\/checkouts\/'\)/.test(psCode), 'a hold ref never proves a commit rebuildable');
+  console.log('PASS a cached topic pin survives its branch deletion and a pruning mirror gc');
+}
 assert.notEqual(run('checkout', attempt, 'new', two).status, 0, 'a checkout folder is never reused');
 assert.notEqual(run('checkout', attempt, 'short', two.slice(0, 8)).status, 0, 'a short pin is refused');
 assert.notEqual(run('checkout', attempt, 'ghost', 'f'.repeat(40)).status, 0, 'an unknown commit is refused');
@@ -520,6 +658,7 @@ assert(fs.existsSync(path.join(failedBefore, 'new')) && fs.existsSync(path.join(
   r = run('dropcheckouts', named);
   assert.equal(r.status, 0, r.out);
   assert(!fs.existsSync(path.join(named, 'new')) && /checkout new removed after the job/.test(r.out) && !fs.existsSync(path.join(named, 'relay_receipt.txt')), 'the job branch at the attempt folder clears the checkout, no receipt written: ' + r.out);
+  assert.equal(spawnSync('git', ['--git-dir', path.join(vt, 'repo-mirror.git'), 'rev-parse', '-q', '--verify', 'refs/voidsworn/checkouts/opus1535a/out_1/new'], { encoding: 'utf8' }).status, 1, 'the mirror hold ref goes with the checkout (issue 3180)');
   assert.equal(fs.readFileSync(path.join(named, 'out_new', 'result.txt'), 'utf8'), 'opus1535a result\n', 'results stay');
   // the head's relay_branch.txt wins over the job name; wrong bytes on it keep the checkout
   const recorded = job1535('opus1535b', 'out_20261122_041500_123');

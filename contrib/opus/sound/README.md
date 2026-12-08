@@ -241,3 +241,63 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   map 3 t1. Lessons from mastering them: every take had a drums stem, but takes open with up to 1.9 s of silence and
   end on a final chord one to three bars before the requested length, then fade. Loop from the first note to the final
   downbeat, not on the requested bar grid from zero. Listening page: https://claude.ai/artifact/GRfmHrGXjGq4qZ2XCCkBpz.
+
+## Victory, boss victory and defeat stings (issue 3115)
+
+- `elevenlabs_stings_3115.json`: four takes each of victory (10 s raw), boss victory (12 s raw) and defeat (8 s raw), about
+  1,800 credits, orchestral in D like the 2485 boss and map music. `stings_3115.bat --live <folder>` runs it on the PC
+  (R457); relay the mp3s to voidsworn-relay `pc-out-stings3115`.
+- `../tools/sound/sting_master.py <relay folder> <out>`: cuts the lead silence, keeps the final chord's natural ring to
+  45 dB down (no fade cut), levels to -16 LUFS and true peak under -1 dBFS, writes game Oggs, page MP3s and `report.json`
+  with flags against the issue's target lengths. `--end <take>=<s>` cuts a take that runs on past its final chord.
+- `../tools/sound/sting_page.py <out> <page>`: the listening page (today's fanfares dashed, new takes, pick chips; up to two
+  victory picks because the game plays one victory slot at random). Wire only Ryan's picks into `godot/music/tracks/`,
+  `music.json` `stings` and `CREDITS.md` (ElevenLabs paid plan terms, as in the 2485 rows).
+- Run 1 mastered (relay `pc-out-stings3115` 84cfab1a): `stings_3115_r1_report.json`; game Oggs and page in project files
+  `board/stings_3115/`; listening page https://claude.ai/artifact/UrNJME9gZxHKtgThZEoFi3. Every take runs 1 to 2 s past its
+  target length because the music plays loud to the final chord (about 9 s victory, 10 s boss, 5 s defeat); none were cut.
+  Defeat takes 2 to 4 sit at -18 to -20 LUFS: they are peak bound (sharp first hit), so they stay under -16.
+- Run 1 remaster (Neon ear review, `contrib/neon/reviews/ear_3115_stings_1206.md` on neon/issue-3115-ear): `sting_master.py`
+  now cuts rumble under 32 Hz on every take and, when one short peak holds the level down, lets a gentle limiter (ceiling
+  -1.2 dBFS, at most 6 dB) take it. Victory and boss takes never reach the limiter and keep their level within 0.1 LU;
+  defeat t2 goes from -18.7 to -16.1 LUFS (its horn body after 1 s from -24.4 to -20.6). Cloud result:
+  `stings_3115_r2_report.json`, page mp3s in project files `board/stings_3115/r2/`. The PC remaster is
+  `stings_3115_remaster.bat <raw folder>` (no credits; writes only under voidsworn_test, default `stings_3115_r2`).
+- Length is still Ryan's call: victory takes run 9.8 to 10.5 s (target 4 to 8), boss 10.6 to 11.2 s (target 10), defeat
+  6.95 to 8.05 s (target 6), because each plays loud to its final chord. Natural ends are kept, never cut mid chord.
+
+## Sound J1: old sounds out (issue 3147, staged Dec 6 2026)
+
+- `elevenlabs_wavei.json` is now J1: Wave I's rows with Neon's 2652 preflight (no stone wording on Eclipse rows, the
+  no-static and soft-top line on every prompt) plus `acid_sizzle`, `shield_sputter` and `hit_heavy.deathless`. The two
+  sting rows moved to issue 3115; `engine_pack` was dropped because every faction and craft engine already plays a keeper.
+  23 rows, 4 takes each, 92 takes, 120.8 s. Dry run estimate 4,832 credits; real cost about 1,350 at the measured 11 a second.
+- `sound_j1.bat` runs the dry run by default; `sound_j1.bat --live <folder>` is the paid run, started by the Board only on
+  Ryan's own words in the Board thread. `wiring_wavei.json` holds the J1 wiring, which waits for 3118 and 3125 to merge.
+- Run 2 re-roll (Dec 7 2026): Neon passed 14 rows and failed 9 (`ear_3147_sound_j1_1206.md` on
+  neon/issue-3147-ear). `elevenlabs_j1_reroll.json` stages those 9 rows (ids end `_j1r2`, `reroll_of` names the
+  `wiring_wavei.json` route), 4 takes each, plus 3-take top-ups for the two PASS rows with one keeper (death_vent_chorus,
+  lance_charge nlance): 42 takes, 49.3 s, with the trap-free prompts (docs/playbooks/sound.md 2b). Dry run estimate 1,972
+  credits; real about 545 at 11 a second. `sound_j1_reroll.bat` dry runs by default; `--live <folder>` is the
+  paid run (standing OK, R457). The 14 passed rows keep their run 1 takes.
+- Run 3 re-roll (Dec 7 2026): Neon's r2 ear (`contrib/neon/reviews/ear_3147_sound_j1_r2.md`, PR 3191) passed 9 of 11.
+  `elevenlabs_j1_reroll3.json` re-rolls the other 2 with Neon's prompts: `hit_heavy_debris` 3 takes beside keeper
+  `hit_heavy_debris_j1r2_t2`, `shield_sputter` 4 takes. 7 takes, 4.8 s; dry run estimate 192 credits, real about 55.
+  `sound_j1_reroll3.bat --live <folder>` is the paid run (standing OK, R457).
+- Run 3 wiring (Dec 7 2026, Ryan's picks on voidsworn-relay-2 pc-out-3147picks 1a2e8f05): `keepers_j1.json` masters 25
+  picked takes (40 Hz high-pass, 8 kHz soft top, 3 kHz on the Null Lance charge); `wire_j1.py` wires 19 routes and 23
+  clips, each level-matched to the layers it replaces (old layers at their own rate). New branches: `lance_charge`
+  `deathless.nlance`, `wreck.deathless` (all four takes), `hit_heavy.deathless` (take gains rebuilt by
+  `weapon_loudness.js --write-mix`). `hit_heavy_debris_j1` is mastered but held: its 0.8 s takes end the heavy hit at 1.13 s,
+  under the 2.4 s capital-hit tail in `sound_weight_check.gd`; the old debris stays live until the Board settles it.
+  hulk_vent_ithar, acid_sizzle and shield_sputter keep today's sound; `elevenlabs_j1_reroll4.json` re-rolls them with
+  Ryan's notes, plus `hit_heavy_debris_j1r4` (the r3 prompt Ryan liked, at 2 s, so the heavy hit keeps its 2.4 s tail;
+  r3 t3 + t2 stay mastered as the fallback). 16 takes, 44 s; dry run 768 credits, real about 485. Run by
+  `sound_j1_reroll4.bat --live <folder>`.
+- Run 4 picks (Ryan Dec 7 17:43 UTC, relay voidsworn-relay-2 pc-out-3147r4 fe70d9b2): `shield_sputter_j1` (r4 t2) replaces
+  the old arc and patterShield pair in `sfx.gd` SHIELD_SPUTTER; `hit_heavy_debris_j1` (r4 t2, 2 s, no head trim) replaces
+  the base heavy-hit debris layer at rate 0.92, so the heavy hit still ends past its 2.4 s tail; base take gains rebuilt.
+  The r3 debris picks stay mastered as `hit_heavy_debris_j1_r3_fallback`, not wired. `wire_j1.py` now wires 21 routes.
+- Run 5 (staged): `elevenlabs_j1_reroll5.json` redoes acid_sizzle (toward r4 t3, Ryan's "closest") and hulk_vent_ithar
+  (no glass-shard clinks or held whistles), 4 takes each at 1.2 s; dry run 384 credits, real about 105.
+  `sound_j1_reroll5.bat --live <folder>`, relayed as pc-out-3147r5. Today's sound stays live on both.

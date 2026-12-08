@@ -45,6 +45,9 @@ const SPLIT_LOBE_LIFT := [0.10, -0.08]  # across the tear in the break plane (to
 const SPLIT_GAS_SHARE := 0.24  # each compact puff's length, as a share of the whole fire footprint
 const SPLIT_GAS_SPREAD := 0.16  # how far each puff leans along the tear, away from straight out of the gap
 const SPLIT_GAS_WIDTH := 1.05
+# Issue 3064 run 2 (Neon look r1 on V16_37 at +3.0 s): at full density the two puffs still sat over the cut as thick
+# opaque ochre blobs. They keep their shape and timing, thinner, so the split reads through them.
+const SPLIT_GAS_DENSITY := 0.55
 # Run 8 (Neon on f5267e7b): at +1.2 s the puff's curled midsection still hung past Hammer's stern as a smooth brown arc
 # while its foot faded. The puffs keep only their root: they thin from a fifth of their length and are gone by
 # SPLIT_GAS_TIP_END, with a damage vent's own curl, so no ribbon midsection is left to arc away from the cut.
@@ -311,6 +314,7 @@ const float SPLIT_FLAME_CAP = 1.05;
 const float SPLIT_RIDGE_GAIN = 1.70;
 const float SPLIT_RIDGE_CAP = 1.25;
 uniform float staged_impact_scale = 0.0;
+uniform bool glass_core = false;
 varying float elapsed;
 """ + METAL_FIRE_GRADE + FIRE_VIVID % [SPLIT_VIVID, SPLIT_FLAME_G, SPLIT_FLAME_B, SPLIT_FLAME_KNEE]).replace("size /= size_divisor;",
 		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
@@ -348,7 +352,10 @@ varying float elapsed;
 		age = mix(legacy_age, held_age, smoothstep(0.15, 0.24, elapsed));
 	}
 	float live_calm =""") \
-		.replace("float a = floor(frame);", """if (impact_cell_end > 0.0) {
+		.replace("float a = floor(frame);", """if (glass_core) {
+		// lw_core_glasswright_death holds its authored stored-light burst in cells 1..4 (cells 5..15 are empty).
+		frame = mix(1.0, impact_cell_end, clamp(age, 0.0, 1.0));
+	} else if (impact_cell_end > 0.0) {
 		// Keep the rolling hot cells readable before the thin last cells take over.
 		frame = impact_fire ? mix(1.0, 3.0, smoothstep(0.0, fire_roll_end, age)) + (impact_cell_end - 3.0) * smoothstep(fire_roll_end, 1.0, age)
 			: mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
@@ -497,6 +504,19 @@ varying float elapsed;
 			ALBEDO = min(ALBEDO, vec3(1.0));
 			gas.a *= 0.76 * (1.0 - smoothstep(0.06, 0.20, elapsed));
 		}
+	} else if (glass_core) {
+		// Issue 3303 run 2: authored lw_core_glasswright_death stored-light core (drawn-cane opalescent prism).
+		vec2 gc = UV - 0.5;
+		float gang = atan(gc.y, gc.x);
+		float grad = length(gc);
+		vec3 gbow = 0.50 + 0.50 * cos(gang * 2.0 + grad * 7.5 + vec3(0.2, 2.3, 4.4));
+		float gheat = clamp(keep * 2.1 * mix(1.0, 0.55, smoothstep(0.18, 0.92, age)) * mix(0.78, 1.12, clamp(lit, 0.0, 1.0)), 0.0, 1.0);
+		float gfringe = smoothstep(0.05, 0.42, gheat) * (1.0 - smoothstep(0.58, 0.95, gheat));
+		vec3 gcyan = vec3(0.42, 0.82, 1.08);
+		vec3 gopal = vec3(0.88, 0.96, 1.12);
+		vec3 gcol = mix(gcyan * (0.65 + 0.85 * gheat), gopal * 1.35, smoothstep(0.42, 0.88, gheat)) + gbow * gfringe * 0.85;
+		ALBEDO = gcol * mix(1.0, 0.58, softened) * fx_gain;
+		gas.a = pow(clamp(gas.a * 1.45, 0.0, 1.0), 1.15) * smoothstep(0.01, 0.10, gheat) * 0.92;
 	} else if (impact_cell_end > 0.0) {
 		// Only the flash is white. Tighten the hottest area and get it off
 		// the fire before its first visible roll, even on longer soft cards.
@@ -625,7 +645,14 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
+	m.set_shader_parameter("glass_core", false)
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
 	m.set_shader_parameter("impact_flash_warm", 0.0)
+	if key == GLASS and layer == "core":
+		m.set_shader_parameter("glass_core", true)
+		m.set_shader_parameter("atlas_rect", Vector4(0.36, 0.34, 0.31, 0.31))
+		m.set_shader_parameter("pilot_origin", Vector2(0.515, 0.495))
+		m.set_shader_parameter("impact_cell_end", 4.0)
 	m.set_shader_parameter("split_fire_peak_s", 0.0)
 	m.set_shader_parameter("split_fire_growth", 1.0)
 	m.set_shader_parameter("split_fire_clock_s", 0.0)
@@ -705,7 +732,8 @@ static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: 
 			# and wide, so each puff rolls at the cut.
 			var lean := (rise + axis * SPLIT_GAS_SPREAD * (1.0 if i == 0 else -1.0)).normalized()
 			var plume := PLUME.puff(fx, s.faction, p, lean, at, width * growth * SPLIT_GAS_SHARE,
-				fx.now + SPLIT_PLUME_END - at, amount, Vector3.ZERO if attached else push, 1.0, SPLIT_GAS_WIDTH, false, anchor)
+				fx.now + SPLIT_PLUME_END - at, amount, Vector3.ZERO if attached else push, SPLIT_GAS_DENSITY, SPLIT_GAS_WIDTH, false,
+				anchor)
 			if plume == null: continue
 			var mat := plume.material_override as ShaderMaterial
 			mat.set_shader_parameter("split_stream", false)
@@ -945,7 +973,12 @@ static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length:
 	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
 	var mesh := _painted_mesh(mi.mesh, patch, texel_scale)
 	if mesh == null: return {}
-	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside, "depth": depth}
+	# Issue 3064 run 2 (Neon look r1: dull flat-grey backs): the cut and underside wear the same back face as the Jolt
+	# plates, the hull's own authored inside at its chart scale (debris.gd backing_material).
+	var back: ShaderMaterial = load("res://fx/layers/debris.gd").backing_material(fx, source, source.faction)
+	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"],
+		"interior": back, "depth": depth, "inner_density": float(FRAGMENTS.inner_finish(source).get("density", 0.0)),
+		"glass": source.faction == "ithar"}
 
 
 static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
@@ -959,7 +992,15 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	part.set_meta("pilot_paint_source", data["surface"])
 	part.set_meta("pilot_interior", data["interior"])
 	part.set_instance_shader_parameter(&"rupture_depth_plane", data["depth"])
+	part.set_meta("pilot_inner_density", float(data.get("inner_density", 0.0)))
+	# Run 3 (Neon look r2: the Prism scrap backs read pale grey putty): a Glasswright scrap's back is its own glass.
+	part.set_instance_shader_parameter(&"glass", 1.0 if data.get("glass", false) else 0.0)
 	return part
+
+
+# The back face's chart scale on a thrown scrap: its inside chart cycles per world unit and world units per mesh unit.
+static func _scale_backing(part: MeshInstance3D, world_per_unit: float) -> void:
+	part.set_instance_shader_parameter(&"surface_k", Vector3(0.0, float(part.get_meta("pilot_inner_density", 0.0)), world_per_unit))
 
 
 class Fracture extends Node3D:
@@ -1094,29 +1135,6 @@ static func _interior_source(source) -> Material:
 	return null
 
 
-static func cache_fallback_finish(fx, source) -> void:
-	if death_key(source).is_empty(): return
-	var inside := _interior_source(source)
-	if inside == null:
-		inside = _shell_source(source)
-	if inside != null:
-		source.set_meta("pilot_fallback_finish", fx.wreck_interior(inside, source.faction, source.hull.L))
-
-
-# The physical fallback still follows the hull's finish, including an unpainted outer face.
-static func _shell_source(source) -> Material:
-	for mi: MeshInstance3D in source.meshes:
-		if not is_instance_valid(mi) or mi.mesh == null: continue
-		for i in mi.mesh.get_surface_count():
-			if HULL.interior_material(mi.mesh.surface_get_material(i)): continue
-			var active := mi.get_active_material(i)
-			if active != null:
-				return active.get_meta("fx_hull_source") if active.has_meta("fx_hull_source") else active
-	return null
-
-
-# Rechart one mesh at a time during the tell, after power-down has installed the
-# live paint. A finished attempt with no paint is distinct from a pending row.
 static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
 	var prep: Dictionary = source.get_meta("pilot_scrap_paint", {})
 	var specs := _scrap_specs(key)
@@ -1181,6 +1199,7 @@ static func throw_scrap(fx, part: MeshInstance3D, frame: Transform3D, p: Vector3
 	fx.add_child(holder)
 	var scale := size / maxf(part.mesh.get_aabb().get_longest_axis_size(), 0.001)
 	holder.global_transform = Transform3D(frame.basis.orthonormalized().scaled(Vector3.ONE * scale), p)
+	_scale_backing(part, scale)
 	var cast := Fracture.new()
 	cast.fx = fx
 	cast.born = fx.now
@@ -1218,6 +1237,7 @@ static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
 		var size := float(spec["scale"])
+		_scale_backing(part, k * size)
 		var fan := (fposmod(float(i) * 0.618, 1.0) * 2.0 - 1.0) * 1.22
 		var tilt := (fposmod(float(i) * 0.382, 1.0) * 2.0 - 1.0) * 0.46
 		var v := pose.inverse() * (out * cos(fan) + side * sin(fan) + up * tilt).normalized()
@@ -1265,6 +1285,7 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 		var spec: Dictionary = pieces[i]
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
+		_scale_backing(part, size / float(e["card_length"]))
 		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]) * 0.35, "velocity": _card(spec["velocity_card"]),
 			"spin": _card(spec["spin_rad"]), "release_seconds": float(spec["release_seconds"]) * (0.65 if big else 0.85)})
 	cast._process(0.0)

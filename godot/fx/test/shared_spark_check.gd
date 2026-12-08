@@ -139,26 +139,50 @@ func _check_glass_shard_light(fx: FX, pool: POOLS.Pool) -> void:
 
 func _check_shield_sparks(fx, streaks: POOLS.Pool, p: Vector3) -> void:
 	var old_layers := OS.get_environment("VS_LAYER_SPLIT")
+	var t0: float = fx.now
 	for mode in ["off", "all"]:
 		OS.set_environment("VS_LAYER_SPLIT", mode)
 		LAYERS.reset()
-		# Ion keeps the original shield recipe. Gauss uses the layered shield recipe with all layers on.
+		# Issue 3323 (RULEBOOK 6.9a): breaking shield hits replace straight-line sparks with authored Blender
+		# impact-thread flipbooks; absorbed shield crits emit no spray or break threads.
 		for look in ["ion", "gauss"]:
 			var label := "%s with layers %s" % [look, mode]
 			var before: int = streaks.emitted
 			var curved_before := _curved_spark_count(fx)
+			var break_before := _authored_break_count(fx)
 			var contact := {"p": p, "n": Vector3.UP, "shield": true}
-			WEAP._impact(fx, look, 3, null, contact, 2.0, Color.WHITE, Vector3.RIGHT, {"shield": 8, "crit": true}, 1.0, 0.15)
-			_check(streaks.emitted == before and _curved_spark_count(fx) == curved_before,
-				label + ": a fully absorbed crit has no spark spray")
+			var t_abs: float = fx.now + 2.0
+			WEAP._impact(fx, look, 3, null, contact, t_abs, Color.WHITE, Vector3.RIGHT, {"shield": 8, "crit": true}, 1.0, 0.15)
+			fx.now = t_abs + 0.15
+			fx._run_later()
+			_check(streaks.emitted == before and _curved_spark_count(fx) == curved_before
+				and _authored_break_count(fx) == break_before,
+				label + ": a fully absorbed crit has no spark spray or break threads")
 			contact["breaking"] = true
-			WEAP._impact(fx, look, 3, null, contact, 3.0, Color.WHITE, Vector3.RIGHT, {"shield": 8}, 1.0, 0.15)
+			var t_brk: float = fx.now + 1.0
+			WEAP._impact(fx, look, 3, null, contact, t_brk, Color.WHITE, Vector3.RIGHT, {"shield": 8}, 1.0, 0.15)
+			fx.now = t_brk + 0.15
+			fx._run_later()
 			var shared: int = streaks.emitted - before
 			var curved := _curved_spark_count(fx) - curved_before
-			_check(shared > 0 and curved == 0,
-				"%s: a shield break throws only shared sparks (shared %d, curved %d)" % [label, shared, curved])
+			var authored := _authored_break_count(fx) - break_before
+			_check(shared == 0 and curved == 0 and authored > 0,
+				"%s: a shield break throws authored flipbooks with zero legacy sparks (authored %d, shared %d, curved %d)" % [label, authored, shared, curved])
+			fx.now = t_brk + 2.0
+			fx._run_later()
+	fx.now = t0
 	OS.set_environment("VS_LAYER_SPLIT", old_layers)
 	LAYERS.reset()
+
+
+func _authored_break_count(fx) -> int:
+	var n := 0
+	for child in fx.get_children():
+		if child is MeshInstance3D and child.visible:
+			var nm := String(child.name)
+			if nm.begins_with("fx_weapon_lw_impact_threads_") or nm.begins_with("fx_weapon_lw_impact_glints"):
+				n += 1
+	return n
 
 
 func _curved_spark_count(fx) -> int:

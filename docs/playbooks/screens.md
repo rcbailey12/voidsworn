@@ -15,7 +15,8 @@ screen. The worked example is the campaign map's Briefing layout.
 
 Lime Tactical is retired (R191). Every screen moves to the orders sheet, the look Ryan passed on the campaign map's rail
 (R176, contrib/opus/briefs/campaign_rail_orders_sheet.md) and carried over to the battle screen. Build new screens from this
-section. The current battle layout is KEEL (issue 1021, RULEBOOK 9.5).
+section. The current battle layout is KEEL (issue 1021, RULEBOOK 9.5) until issue 3350 (R570: H5 deck with H6-B target info)
+merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
@@ -63,7 +64,20 @@ section. The current battle layout is KEEL (issue 1021, RULEBOOK 9.5).
 - Palette and faces come from godot/ui/theme/glass_shell.gd (MAP_EMBER, TEXT, TEXT2, TEXT3, NEM, GLACIER, sheet_name,
   sheet_body, sheet_medium, num). A screen adds what is missing to the theme, never loose numbers of its own.
 
-### The battle screen (KEEL, issue 1021)
+### The battle screen (H5 with H6-B, issue 3350, R570)
+
+Ryan picked it Dec 7 to 8 2026 (UI rounds 3224, 3275, 3282). References: docs/shots/issue-3282-neon/battle_hud_H5.png,
+battle_hud_H6B.png and battle_hud_H6B_hover_pin.png; spec contrib/neon/reviews/ui_refine_1207.md. The battle screen is the
+one place panels are allowed: bevelled frames and recessed wells with real depth, authored icons, never flat (Ryan, Dec 7
+22:09 UTC). The bottom deck holds your active ship only: a top-down paper-doll from the ship's own silhouette with PROW,
+MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
+one row per weapon (arc glyph, big hit %, short bar; range on hover) and icon orders. How the deck splits into separate
+pieces instead of one long bar waits for Ryan's H7 pick (issue 3282 run 4). The fleet rail stays on the left. Enemy detail is H6-B: hovering a ship shows a small readout next to it (hull, shield, your best hit %); clicking pins
+the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
+by clicking a section on the silhouette; no circle or ring round the target). The pinned card closes with its own close button, Esc, a click on empty space or a
+second click on the same ship; one card at a time. Every number comes from godot/rules.
+
+### The battle screen before issue 3350 (KEEL, issue 1021)
 
 Use `contrib/muse/design/battle_hud_split_2026_11/mockups/keel_v5.png` as the layout reference. Turn and objective sit at
 top left, fleet and Heat, Nemesis, and Menu at top right. The board is sharp and centred. The 248 px bottom shelf at 1080p
@@ -329,11 +343,11 @@ three sectors, and stops ahead readable by icon).
 ## 7. Job template (one screen from a brief)
 
 ```
-Owner: codex (or an Opus helper at medium effort while Codex is busy)
+Owner: opus (an Opus worker builds; Codex only for the PC captures, R557)
 Brief: contrib/opus/briefs/SCREEN.md; docs/playbooks/screens.md; contrib/opus/briefs/ui_style.md and ui_spec.md
 Deliver to: godot/ui/SCREEN/, godot/ui/theme/ (only what the theme lacks), docs/shots/ui_redesign/SCREEN/
-Branch: codex/issue-<number>
-Effort (Codex): high
+Branch: claude/project-thread-<id> (Opus worker)
+Effort: high
 Done when: the checks pass with a read-only test for the screen; captures at 1080 and 1440 of every state the brief lists are committed from the final commit; the report lists every moved item and where it lives. What Ryan will see: the new screen beside the old one.
 ```
 
@@ -346,5 +360,5 @@ enemy's lavender ring and the mint ring under your other ships are board colours
 
 ## 9. Seat
 
-The Board designs the options, writes the brief and judges the captures. Codex or an Opus helper builds. DeepSeek does the
-well-specified follow-ups (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.
+The Board designs the options, writes the brief and judges the captures. An Opus worker builds and Codex runs the PC captures (R557). DeepSeek does the
+well-specified follow-ups until its API credit runs out, then an Opus worker (R557) (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.

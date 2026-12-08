@@ -465,6 +465,8 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
 		force_shield := false, exact := false, hero := false) -> Dictionary:
+	# Issue 3019 run 8: a look bench row can aim each shot at one broadside (hd "quad"); battle hits never carry it.
+	quad = int(hd.get("quad", quad))
 	if Tg == null:
 		var d = (to_c - from).normalized()
 		return {"p": to_c, "n": -d, "shield": false, "miss": not hit}
@@ -543,8 +545,16 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 			var aimed: Dictionary = Tg.hull.ray(local_from, near - local_from)
 			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
 				hp = aimed
+	# Issue 3019 run 9: a heavy (crit) hit that tears a Chorus rupture wound keeps clear of that ship's last few heavy
+	# wounds (fx_hull sampled_hit). Only the Chorus rupture path (Artoo on PR 3045): every other ship's hits are unchanged.
+	var heavy_aim := bool(hd.get("crit", false)) and not on_shield and Tg is Object and not exact \
+		and not DEATH.rupture_palette(Tg).is_empty()
+	var avoid := PackedVector3Array(Tg.get_meta("heavy_aims", PackedVector3Array())) if heavy_aim else PackedVector3Array()
 	if not exact:
-		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero)
+		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero, avoid)
+	if heavy_aim:
+		avoid.append(hp["p"])
+		Tg.set_meta("heavy_aims", avoid.slice(maxi(avoid.size() - 4, 0)))
 	if rhythm != null:
 		clusters[sec] = hp
 	if on_shield:
@@ -1379,7 +1389,16 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 			var side: Vector3 = fx.rdir() * (3.0 if lk == "rockets" else 1.0) * k * spread
 			side.y = 0.0
 			var reach := maxf(e0.distance_to(to), 0.001)
-			mid = e0.lerp(to, clampf(lead / reach, 0.0, 0.9)) + side
+			# Issue 3112: the flight leaves along the tube's own heading (level), so the round does not snap round at
+			# ignition, and bends onto the target. The control point sits at most halfway, so the drive never slows
+			# toward the end of a short shot. Its height stays on the straight slope to the target (flat, 1713).
+			var span := minf(lead, 0.5 * reach)
+			var heading := Vector3(ed.x, 0.0, ed.z)
+			if heading.length() < 1e-4:
+				heading = Vector3(to.x - e0.x, 0.0, to.z - e0.z)
+			heading = heading.normalized() if heading.length() > 1e-4 else Vector3.RIGHT
+			mid = e0 + heading * span + side
+			mid.y = lerpf(e0.y, to.y, span / reach)
 		var scatter: Vector3 = fx.rdir() * 0.6 * (k if old else rk) if lk == "rockets" else Vector3.ZERO
 		var end := to if contact else to + scatter
 		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
@@ -1425,14 +1444,92 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 	return last
 
 
-# The push out (launch steps 1 and 2): the round slides from the tube mouth to its ignition point, slowing, drive dark.
+# Issue 3112 (Ryan, Dec 6: "rockets/torpedoes seem to jump out of the ship, stop and then accerlate, it doesnt look
+# smooth"). The push out used to ease out (fastest at the mouth, zero speed at ignition) and the flight eased in from zero
+# again, so the round popped out, stopped and only then took off. Now one speed curve runs from the mouth to the target:
+# the round leaves the mouth from rest, gathers speed along the tube (u^slide_pow), reaches ignition at exactly the speed
+# the flight starts with (C1, no zero-speed frame), and the drive keeps accelerating it. The hatch, ignition and impact
+# times do not move. LAUNCH_HANDOFF caps the hand-off speed to a share of the flight's opening pace so the lit drive
+# still visibly pulls away.
+const LAUNCH_HANDOFF := 0.8
+
+
+# The shared launch speed curve, fixed once per round at its first launch frame (after the live mouth refresh) so the
+# body, its exhaust samples, the shoot-down point and the tumble all read the same travel progress. A call before the
+# refresh (point defence booking its streaks at the order) gets a prediction that is not kept (Artoo on PR 3135).
+static func _launch_curve(p: Dictionary) -> Dictionary:
+	if p.has("launch_curve"):
+		return p["launch_curve"]
+	var curve := {"slide_pow": 2.0, "s0": 0.0}
+	if p.has("lt"):
+		var ts := maxf(float(p["t0"]) - float(p["lt"]), 0.001)
+		var tf := maxf(float(p["t1"]) - float(p["t0"]), 0.001)
+		var push := (p["a"] as Vector3).distance_to(p["l0"])
+		var open := _arc_length(p) / tf   # the flight's mean world speed
+		if push > 1e-5 and open > 1e-5:
+			var exit_speed := minf(2.0 * push / ts, LAUNCH_HANDOFF * open)   # a steady push (u^2) unless that outruns the drive
+			curve["slide_pow"] = clampf(exit_speed * ts / push, 1.0, 2.0)
+			curve["s0"] = clampf(float(curve["slide_pow"]) * push / ts / open, 0.0, 1.0)
+	if not p.has("mouth"):
+		p["launch_curve"] = curve
+	return curve
+
+
+# Flight progress along the bezier for a launched round: the old boost ease, lifted so it starts at the hand-off speed,
+# taken along the path's own length (a bend or a short shot no longer slows the round where the bezier bunches up).
+static func _flight_e(p: Dictionary, u: float) -> float:
+	if u >= 1.0:
+		return 1.0
+	if not p.has("lt"):
+		return _ease(u)
+	var s0: float = _launch_curve(p)["s0"]
+	return _arc_e(p, s0 * u + (1.0 - s0) * _ease(u))
+
+
+const ARC_STEPS := 24
+
+
+static func _arc_length(p: Dictionary) -> float:
+	var total := 0.0
+	var prev: Vector3 = p["a"]
+	for i in range(1, ARC_STEPS + 1):
+		var at := _bez(p["a"], p["b"], p["c"], float(i) / ARC_STEPS)
+		total += prev.distance_to(at)
+		prev = at
+	return total
+
+
+# The bezier parameter at a share f of the path's length (the path is re-read each call: a homing round's end moves).
+static func _arc_e(p: Dictionary, f: float) -> float:
+	if f <= 0.0:
+		return 0.0
+	if f >= 1.0:
+		return 1.0
+	var lengths := PackedFloat32Array([0.0])
+	var prev: Vector3 = p["a"]
+	for i in range(1, ARC_STEPS + 1):
+		var at := _bez(p["a"], p["b"], p["c"], float(i) / ARC_STEPS)
+		lengths.append(lengths[i - 1] + prev.distance_to(at))
+		prev = at
+	var want := f * lengths[ARC_STEPS]
+	if lengths[ARC_STEPS] < 1e-6:
+		return f
+	for i in range(1, ARC_STEPS + 1):
+		if lengths[i] >= want:
+			var seg := maxf(lengths[i] - lengths[i - 1], 1e-9)
+			return (float(i - 1) + (want - lengths[i - 1]) / seg) / ARC_STEPS
+	return 1.0
+
+
+# The push out (launch steps 1 and 2): the round slides from the tube mouth to its ignition point, gathering speed,
+# drive dark (issue 3112: no longer slowing to a stop before the drive lights).
 static func _launch_step(fx, p: Dictionary, now: float) -> void:
 	var node = p["mesh"]
 	if not is_instance_valid(node):
 		return
 	var n3 := node as Node3D
 	var u := clampf((now - float(p["lt"])) / maxf(float(p["t0"]) - float(p["lt"]), 0.001), 0.0, 1.0)
-	var e := 1.0 - (1.0 - u) * (1.0 - u)
+	var e := pow(u, float(_launch_curve(p)["slide_pow"]))
 	var d: Vector3 = p["ed"]
 	var pos: Vector3 = (p["l0"] as Vector3).lerp(p["a"], e)
 	var z := d.cross(Vector3.UP if absf(d.y) < 0.95 else Vector3.FORWARD).normalized()
@@ -1638,7 +1735,7 @@ static func _dark_nozzle(mat: Material) -> Material:
 	# nozzle material p3_glow either way
 	if not ("engine_emission" in t.resource_name or "engine_emission" in t.resource_path or m.resource_name == "p3_glow"):
 		return null
-	var d := m.duplicate() as BaseMaterial3D
+	var d := HULL.LOOK.hull_copy(m)   # issue 3020 r4: the dark nozzle keeps the hull's AO floor
 	d.emission_enabled = false
 	return d
 
@@ -1965,7 +2062,7 @@ static func update(fx, dt: float) -> void:
 			continue
 		keep.append(p)
 		var u := clampf((now-t0) / maxf(t1-t0, 0.001), 0.0, 1.0)
-		var e := _ease(u)
+		var e := _flight_e(p, u)
 		var d := Vector3.RIGHT
 		if is_instance_valid(p["mesh"]):
 			var node: Node3D = p["mesh"]
@@ -2006,7 +2103,7 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 	var rng_state: int = fx.rng.state if wake_layer != null else 0
 	for i in count:
 		var tt: float = last - float(count-i-1)/rate
-		var e := _ease(clampf((tt-float(p["t0"])) / maxf(float(p["t1"])-float(p["t0"]),0.001),0.0,1.0))
+		var e := _flight_e(p, clampf((tt-float(p["t0"])) / maxf(float(p["t1"])-float(p["t0"]),0.001),0.0,1.0))
 		var at := _bez(p["a"],p["b"],p["c"],e)
 		var d: Vector3 = ((p["b"] as Vector3)-(p["a"] as Vector3)).lerp((p["c"] as Vector3)-(p["b"] as Vector3),e).normalized()
 		if d.length_squared() < 0.01: d = dir
@@ -2176,7 +2273,7 @@ const PD_PUFF_LIFE := 0.42
 
 static func _down_point(p: Dictionary) -> Vector3:
 	var u0 := clampf((float(p["dead_at"]) - float(p["t0"])) / maxf(float(p["t1"]) - float(p["t0"]), 0.001), 0.0, 1.0)
-	return _bez(p["a"], p["b"], p["c"], _ease(u0))
+	return _bez(p["a"], p["b"], p["c"], _flight_e(p, u0))
 
 
 static func _pd_origin(defender, toward: Vector3) -> Vector3:
@@ -2251,7 +2348,7 @@ static func _shot_down(fx, p: Dictionary) -> void:
 	if is_instance_valid(node) and (node as Node3D).has_meta("motor"):
 		((node as Node3D).get_meta("motor") as ShaderMaterial).set_shader_parameter("throttle", 0.0)
 		_ordnance_layers(node, false)
-	var e := _ease(clampf((now - float(p["t0"])) / maxf(float(p["t1"]) - float(p["t0"]), 0.001), 0.0, 1.0))
+	var e := _flight_e(p, clampf((now - float(p["t0"])) / maxf(float(p["t1"]) - float(p["t0"]), 0.001), 0.0, 1.0))
 	var vd: Vector3 = ((p["b"] as Vector3) - (p["a"] as Vector3)).lerp((p["c"] as Vector3) - (p["b"] as Vector3), e)
 	p["down_v"] = vd.normalized() * minf(vd.length(), 40.0 * k * fx.unit) * 0.35 + Vector3(0, -0.8 * k * fx.unit, 0)
 	p["down_p"] = pp
@@ -3265,8 +3362,8 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var size := (1.4 if torp else 0.65) * k
 		var pop_col := _shield_contact_color(Tg) if shield_only else col
 		if surface and not shield_only: fx.record_surface_origin(Tg, "hit pop", p, frame)
-		fx.spr(p, T, 0.12 if torp else 0.08, pop_col, 2.8 if torp else 1.9,
-			size, size * 1.8, 0, Vector3.ZERO, 0.0, 0.0, 0.0, 20.0 if torp else 12.0)
+		load("res://fx/layers/flash.gd").contact_pop(fx, p, n, T, 0.12 if torp else 0.08, pop_col,
+			2.8 if torp else 1.9, size * 1.5, 20.0 if torp else 12.0, Tg)
 	if shield_only:
 		if LAYERS.mod("shield") != null:   # issue 2436 (Astra on PR 2472): the shield layer sizes from the real hit result
 			tg["hd"] = hd
@@ -3645,23 +3742,38 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 	# R303: hits[] draws the travelling ripple on the shield, without a flat disc.
 	_note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
 	# An ordinary block keeps its ripple and local arc, never a spray.
+	# Breaking impacts use authored Blender flipbooks (RULEBOOK 6.9a, issue 3323): no straight-line sparks or code distortion.
 	if bool(tg.get("breaking", false)):
-		_throw_sparks(fx, p, n, n, T, k, _spark_faction(Tg), 6 if light else (16 if torp else 10), 12.0, 0.8, "shield")
+		load("res://fx/layers/shield.gd").break_sparks(fx, p, n, T, k, _spark_faction(Tg), 6 if light else (16 if torp else 10), torp, core)
 	if lk == "ion":
-		# Low-power forks crawl across the contact while a broader ripple races on the shield.
+		# Authored Blender branching arcs crawl across the shield contact while a focused additive contact flare holds dwell.
 		var across := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 		var up := n.cross(across)
-		for j in _amount(fx, 6):
-			var angle := TAU * float(j) / 6.0
+		var sh_layer = load("res://fx/layers/shield.gd")
+		for j in mini(_amount(fx, 4), 3):
+			var angle := TAU * float(j) / 3.0
 			var tangent := across * cos(angle) + up * sin(angle)
-			var at := T + 0.025 * j
+			var at := T + 0.05 * j
 			var ln := (tg["surface_frame"] as Transform3D).basis.inverse() * tangent if tg.has("surface_frame") else tangent
 			fx.later(at, func l_ion_shield_fork() -> void:
 				_refresh_surface_contact(Tg, tg)
 				var normal: Vector3 = tg["n"]
 				var d := ((tg["surface_frame"] as Transform3D).basis * ln).normalized() if tg.has("surface_frame") else tangent
-				fx.rib((tg["p"] as Vector3) + normal * 0.10 * k, d, (3.2 + float(j % 2) * 1.8) * k, at,
-					0.30, core, 1.25, 0.16 * k, 0.03 * k, 6))
+				var axis := (normal * 0.55 + d * 0.85).normalized()
+				var sz := (3.2 + float(j % 2) * 1.1) * k
+				sh_layer.draw_emissive(fx, "lw_shield_arc_shell", (tg["p"] as Vector3) + normal * 0.12 * k - axis * sz * 0.42,
+					axis, at, sz, 0.38, core, 1.55, Vector3.ZERO, 1.0, 1.0, 8.0, Tg))
+		# Focused additive contact refresh across the ion beam's sustain so dwell reads bright at +0.24 / +0.42 s.
+		var dwell := maxf(sustain, 0.35)
+		var pulse_t := T + 0.18
+		while pulse_t < T + dwell:
+			var at := pulse_t
+			fx.later(at, func l_ion_shield_dwell() -> void:
+				_refresh_surface_contact(Tg, tg)
+				var normal: Vector3 = tg["n"]
+				sh_layer.draw_emissive(fx, "lw_shield_arc_gauss", (tg["p"] as Vector3) + normal * 0.14 * k - normal * 1.1 * k,
+					normal, at, 2.6 * k, 0.28, core, 1.85, Vector3.ZERO, 1.0, 1.0, 10.0, Tg))
+			pulse_t += 0.18
 	elif beam:
 		for j in int(sustain / 0.25):
 			var at := T + 0.2 + j * 0.25
@@ -3669,29 +3781,25 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 				_refresh_surface_contact(Tg, tg)
 				_shield_crackle(fx, tg["p"], tg["n"], at, k, core, 32.0, 3, false))
 	if torp and bool(tg.get("breaking", false)):
-		fx.dst(p,T,0.4,2.0*k,14.0*k,0,0.5)
+		load("res://fx/layers/shield.gd").break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28)
 		fx.shake(T, 0.12, p)
 	fx.light(p+n*2.0*k,T,0.3 if not beam else sustain+0.2,HULL_LIGHT,core,0 if not beam else 1, TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
 
 
-# Shields scatter energy, never the baked gas used by hull/muzzle flash atlases.
-# Keep the same flash-area booking and reduce-flashing fallback as _burst.
+# Authored Blender branching shield arc replacing legacy sprite kind 13 and ribbon kind 6 (RULEBOOK 6.9a, issue 3323 r2).
+# Routes through BOOK.fit_row + BOOK.draw_flash so the booked disc and duration strictly cover the drawn arc (RULEBOOK 6.2).
 static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col: Color, px: float, count: int, torp: bool, hero := false) -> bool:
-	var power := 4.2 if torp else 3.2
-	var life := 0.30
+	var book = load("res://fx/layers/book.gd")
+	var kind := "lw_shield_arc_torp" if torp else ("lw_shield_arc_shell" if count >= 4 else "lw_shield_arc_gauss")
+	var lit := 0.606 if torp else (0.462 if count >= 4 else 0.251)
 	var centre := p + n * 0.15 * k
-	var size := 2.0 * k
-	var booked: bool = fx.flash_at(centre, t, size, SH.flash_sprite_floor(13, px), life, not torp, hero)
-	if not booked:
-		power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
-		life = 0.4
-	fx._emit_spr(centre, t, life, col, power, size, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, px)
-	for j in _amount(fx, count):
-		var tangent: Vector3 = fx.rdir()
-		tangent = (tangent - n * tangent.dot(n)).normalized()
-		fx.rib(p + n * 0.08*k, tangent, fx.rng.randf_range(1.2, 2.8)*k, t + j*0.008, 0.075,
-			col, 0.9, 0.08*k, 0.02*k, 6)
-	return booked
+	var raw_size := (5.4 if torp else (3.6 if count >= 4 else 2.6)) * k
+	var arc_size: float = book.fit_row(fx, centre, raw_size, 13, px)
+	var at := centre - n * arc_size * 0.42
+	var draw_px: float = maxf(floorf(px) - 1.0, 0.0) / (1.45 * lit)
+	var life := 0.34
+	return book.draw_flash(fx, kind, at, n, t, arc_size, life, col, 4.2 if torp else 3.2, 13,
+		draw_px, null, not torp, hero, px)
 
 
 # Issue 461, the lance row: a contact burn that stays lit and crawls along the hull while the beam dwells (pulses at the
@@ -4198,7 +4306,8 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 		if response.debris == "drop":
 			_impact_gas(fx, p + n * k, n, T + 0.05, k, Color.BLACK, 2, 2.4, "shell", 0.3, response)
 	if not surface:
-		fx.spr(p + n * 0.75 * k, T + 0.04, 0.34, glow, 2.1, 2.0 * k, 0.7 * k, 13, n * 2.0 * k, 0.0, 0.0, 0.0, 25.0)
+		load("res://fx/layers/flash.gd").contact_pop(fx, p + n * 0.75 * k, n, T + 0.04, 0.34, glow,
+			2.1, 2.0 * k, 25.0, Tg, false, n * 2.0 * k)
 	if with_sparks and response.debris != "drop":
 		_throw_sparks(fx, p, n, n, T, k * 1.2, _spark_faction(Tg), 10, 18.0, 0.8, "shell")
 	_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.2, 0.8, "shell", Tg.faction if Tg != null else "metal", false, Tg, frame)
@@ -4257,8 +4366,10 @@ static func _shield_graze(fx, Tg, from: Vector3, dir: Vector3, at: float, k: flo
 	_refresh_surface_contact(Tg, rim)
 	var p: Vector3 = rim["p"]
 	if closest.distance_to(p) <= maxf(0.35, minf(radii.y, radii.z) * 0.25):
-		# A close miss only catches the edge. One small glint, with no shield reaction.
-		fx.spark(p, at, 0.13, Tg.faction, 1.7, 0.04, 0.036 * k, dir * 1.5, 0.7, 0.0, 0.0, fx.SparkRole.SHIELD)
+		# A close miss only catches the edge. One small authored Blender glint/arc, with no shield reaction.
+		var kind := "lw_impact_glints" if Tg.faction == "ithar" else "lw_shield_arc_gauss"
+		load("res://fx/layers/shield.gd").draw_emissive(fx, kind, p, dir, at, 1.1 * k, 0.22,
+			_shield_contact_color(Tg), 1.5, dir * 1.5, 0.85, 1.0, 4.0, Tg)
 
 
 # ---------------------------------------------------------------- carriers
