@@ -568,7 +568,7 @@ function gitEnvironment(env) {
 // Only the agent watchdog is replaced. Its preflight kill path and the separate
 // runner_stall_tests row still exercise the real timeout code.
 const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 'work_issue.bat', 'work_issue.ps1', 'review_evidence.ps1', 'run_timeout.ps1', 'tmo.bat', 'gpu_slots.js', 'facts.json', 'disk_space.ps1', 'janitor.ps1', 'janitor_salvage.ps1',
-    'janitor_neon.ps1', 'janitor_relay.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
+    'janitor_neon.ps1', 'janitor_relay.ps1', 'janitor_export.ps1', 'janitor_relay_trim.ps1', 'janitor_relay2_retention.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
 const parkScratch = path.join(root, 'park-scratch.js');
 write(parkScratch, `
 const fs = require('fs'), path = require('path'), assert = require('assert');
@@ -726,11 +726,20 @@ async function job(arm, label, extra = {}) {
       { id: 41, user: { login: db.login }, body: 'Runner status: running\n- Run: fake' },
       { id: 42, user: { login: 'someone-else' }, body: '<!-- voidsworn-runner-status branch=codex/issue-687 -->\nRunner status: running\n- Run: copied' }
     ];
-    if (['other-pr', 'other-branch', 'other-branch-base'].includes(label)) {
-      const branch = 'opus/issue-687';
+    if (label === 'other-pr' || label.startsWith('other-branch')) {
+      const branch = label === 'other-branch-reviews' ? 'neon/issue-687-look-partial' : 'opus/issue-687';
       db.branches.push({ name: branch, commit: { sha: otherSeatTip } });
-      db.comparisons[otherSeatTip] = { status: 'ahead' };
-      if (label !== 'other-branch') db.issue.body = db.issue.body.replace('Done when:', `Base: ${branch}\nDone when:`);
+      const note = { filename: 'contrib/neon/reviews/look.md', status: 'added' };
+      const files = {
+        'other-branch': [note, { filename: 'tools/pc/facts.json', status: 'modified' }],
+        'other-branch-reviews': [note, { filename: 'contrib/opus/reviews/battle/look.md', status: 'modified' }],
+        'other-branch-empty': [],
+        'other-branch-capped': Array.from({ length: 300 }, (_, i) => ({ ...note, filename: `contrib/neon/reviews/${i}.md` })),
+        'other-branch-rename': [{ ...note, status: 'renamed', previous_filename: 'tools/pc/facts.json' }],
+        'other-pr': [note],
+      }[label];
+      db.comparisons[otherSeatTip] = { status: 'ahead', files };
+      if (label === 'other-branch-base' || label === 'other-pr') db.issue.body = db.issue.body.replace('Done when:', `Base: ${branch}\nDone when:`);
       if (label === 'other-pr') db.pulls = [{ number: 700, head: { ref: branch } }];
     }
     if (label.startsWith('pr-comment-')) {
@@ -1328,10 +1337,14 @@ async function testKeptCheckoutHistory() {
 }
 async function testClaimRules() {
   // R468: trust only the REST issue opener, never labels, collaborator badges, or even a trusted author's comment.
+  const branchRefusal = 'delivery branch opus/issue-687 from another seat exists';
   await parallel(['codex', 'deepseek', 'kimi', 'kimicode'], async arm => {
     await parallel([['closed', 'not an open job'], ['claimed', 'already carries running'],
       ['outside-opener', 'was not opened by the owner or Board'],
-      ['other-pr', 'open PR #700'], ['other-branch', 'delivery branch opus/issue-687 from another seat exists'], ['no-current', 'found 0'], ['two-current', 'found 2'],
+      ['other-pr', 'open PR #700'], ['other-branch', branchRefusal],
+      ['other-branch-missing', branchRefusal], ['other-branch-empty', branchRefusal],
+      ['other-branch-capped', branchRefusal], ['other-branch-rename', branchRefusal],
+      ['no-current', 'found 0'], ['two-current', 'found 2'],
       ['two-fixed', 'fixed blocks: 2']], async ([scenario, reason]) => {
       const r = await job(arm, scenario);
       assert.equal(r.code, 14, r.text + '\n' + r.result);
@@ -1354,6 +1367,11 @@ async function testClaimRules() {
     assert.equal(read(path.join(fromBase.repo, 'other-seat.txt')), 'from the other seat\n');
     assert(fs.existsSync(path.join(fromBase.repo, 'agent_started.txt')), fromBase.result);
     pass(arm + ': other-seat branch named as Base passes validation, merges and starts the agent');
+    const reviews = await job(arm, 'other-branch-reviews');
+    assert.equal(reviews.code, 0, reviews.text + '\n' + reviews.result);
+    assert(reviews.result.includes('review notes only: neon/issue-687-look-partial does not block issue #687'), reviews.result);
+    assert(fs.existsSync(path.join(reviews.repo, 'agent_started.txt')), reviews.result);
+    pass(arm + ': review-only branch from another seat logs the exception and starts the agent');
     const rerun = await job(arm, 'same-seat');
     assert.equal(rerun.code, 0, rerun.text + '\n' + rerun.result);
     assert(fs.existsSync(path.join(rerun.repo, 'agent_started.txt')), rerun.result);

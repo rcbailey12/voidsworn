@@ -38,6 +38,28 @@ function Set-PayloadReadOnly($file) {
   Set-Acl -LiteralPath $file -AclObject $acl
 }
 
+function Open-PayloadLock($pool, $waitSeconds = 600) {
+  # Issue 3157 (Dec 7): with three GPU lines, two slot checkouts can reach the shared pool together. Wait for the
+  # other job's lock instead of failing the second job, as the GPU turn locks do. Only a Windows sharing or lock
+  # violation (32, 33) is retried; any other I/O error is thrown at once.
+  $path = Assert-PayloadPath $pool '.lock'
+  $deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
+  while ($true) {
+    try { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] {
+      $io = $_.Exception
+      while ($null -ne $io -and -not ($io -is [IO.IOException])) { $io = $io.InnerException }
+      $code = if ($null -ne $io) { $io.HResult -band 0xFFFF } else { 0 }
+      if ($code -ne 32 -and $code -ne 33) { throw }
+      if ([DateTime]::UtcNow -ge $deadline) {
+        Write-Warning ("slot payloads: gave up after {0} s waiting for {1}" -f $waitSeconds, $path)
+        throw (New-Object IO.IOException ("timed out after {0} s waiting for the shared payload lock {1}" -f $waitSeconds, $path), $io)
+      }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+}
+
 function Get-PayloadReceipt($slot) {
   $path = Assert-PayloadPath $slot 'shared_payloads.txt'
   $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -140,7 +162,7 @@ function Initialize-SlotTrackedTree($slot, $repo, $pin) {
   if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   if (-not [IO.Directory]::Exists($pool)) { return }
-  try { $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+  try { $lock = Open-PayloadLock $pool 120 }
   catch [IO.IOException] { return } # Fall back to the ordinary clone.
   try {
     $lines = @(Read-PayloadIndex $pool 'tracked.tsv' $pin)
@@ -304,23 +326,70 @@ function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config, $ledger)
   }
 }
 
+function Get-QueueImportCheckpoint($repo, $godot, $pin) {
+  if ($env:PC_GPU_QUEUE_BATCH_SHA -cnotmatch '\A[0-9a-f]{64}\z' -or -not $env:PC_GPU_QUEUE_JOB) { return }
+  $tools = Join-Path (Split-Path -Parent (Get-JobToolsPc)) 'hashes.txt'
+  Assert-NoLinks $tools
+  $cache = Assert-PayloadPath $repo 'godot/.godot'
+  $items = [Collections.Generic.Stack[IO.FileSystemInfo]]::new()
+  $items.Push((Get-Item -LiteralPath $cache -Force))
+  foreach ($row in (Get-SlotStatusRows $repo)) {
+    if (-not $row.path.StartsWith('godot/')) { continue }
+    # A modified tracked project file may have been made by a preflight hook. Start a fresh import in that case.
+    if ($row.code -notin '??', '!!') { return }
+    if ($row.path -cmatch '\Agodot/\.godot(?:/|\z)') { continue }
+    $p = Assert-SlotWritePath $repo $row.path.TrimEnd('/')
+    $items.Push((Get-Item -LiteralPath $p -Force))
+  }
+  $files = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  while ($items.Count) {
+    $item = $items.Pop()
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    if ($item -is [IO.DirectoryInfo]) {
+      foreach ($child in $item.EnumerateFileSystemInfos()) { $items.Push($child) }
+    } elseif ($item.FullName -cne (Join-Path $cache 'slot_import.json')) {
+      $files[$item.FullName.Substring($repo.Length + 1).Replace('\', '/')] = Hash $item.FullName
+    }
+  }
+  $lines = @($env:PC_GPU_QUEUE_JOB, $env:PC_GPU_QUEUE_BATCH_SHA, $pin, (Hash $godot), (Hash $tools))
+  $keys = [string[]]@($files.Keys)
+  [Array]::Sort($keys, [StringComparer]::Ordinal)
+  $lines += @(foreach ($key in $keys) { "$($files[$key]) $key" })
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))).Replace('-', '') }
+  finally { $sha.Dispose() }
+}
+
 function Update-SlotImport($slot, $repo, $godot, $phase, $ledger) {
   $exe = Get-Item -LiteralPath $godot
   $engine = "$($exe.FullName) $($exe.Length) $($exe.LastWriteTimeUtc.Ticks)"
   $file = Assert-PayloadPath $repo 'godot/.godot/slot_import.json'
   $cache = Assert-PayloadPath $repo 'godot/.godot/imported'
   $before = Get-SlotImportProof $repo
-  # A failed or interrupted import must not publish a warm receipt.
-  if ($phase -eq 'begin' -and [IO.File]::Exists($file)) { [IO.File]::Delete($file) }
   $pin = Run-Git -C $repo rev-parse HEAD
   $config = Hash (Assert-PayloadPath $repo 'godot/project.godot')
   $manifest = Assert-PayloadPath $repo 'godot/gen/manifest.json'
   $fleet = if ([IO.File]::Exists($manifest)) { Hash $manifest } else { '' }
   $assets = if ([IO.Directory]::Exists($cache)) { @(Get-ChildItem -LiteralPath $cache -File -Filter '*.md5').Count } else { 0 }
-  if ($phase -eq 'complete') {
-    if ($assets) { Save-SlotReceipt $file @{ pin = $pin; config = $config; engine = $engine; fleet = $fleet; assets = $assets; stamp = [guid]::NewGuid().ToString('N') } }
-  } elseif ($assets -and $assets -ge $before.assets -and $before.engine -ceq $engine -and $before.pin -ceq $pin -and
-      $before.config -ceq $config -and $before.fleet -ceq $fleet) {
+  $warm = $assets -and $assets -ge $before.assets -and $before.engine -ceq $engine -and $before.pin -ceq $pin -and
+      $before.config -ceq $config -and $before.fleet -ceq $fleet
+  $key = $null
+  if ($assets -and ($phase -eq 'checkpoint' -or ($phase -eq 'resume' -and $warm -and $before.checkpoint -and
+      $before.queue_job -ceq $env:PC_GPU_QUEUE_JOB -and $env:PC_GPU_QUEUE_RESUME -eq '1'))) {
+    try { $key = Get-QueueImportCheckpoint $repo $godot $pin }
+    catch { Write-Verbose "import checkpoint unavailable: $($_.Exception.Message)" }
+  }
+  if ($phase -in 'complete', 'checkpoint') {
+    if ($assets) {
+      Save-SlotReceipt $file @{ pin = $pin; config = $config; engine = $engine; fleet = $fleet; assets = $assets
+        stamp = [guid]::NewGuid().ToString('N'); checkpoint = $key; queue_job = $env:PC_GPU_QUEUE_JOB }
+    }
+    return
+  }
+  if ($key -and $key -ceq $before.checkpoint) { Write-Output 'verified import checkpoint'; return }
+  # A failed or interrupted import must not publish a warm receipt.
+  if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
+  if ($warm) {
     Write-Output 'warm import'
   } else {
     $donor = Seed-SlotImportsFromPeer $slot $repo $pin $engine $config $ledger
@@ -345,7 +414,7 @@ function Add-SlotImportSidecars($repo, $index) {
 function Seed-SlotImports($slot, $repo, $key) {
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   if (-not [IO.Directory]::Exists($pool)) { return }
-  try { $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+  try { $lock = Open-PayloadLock $pool 120 }
   catch [IO.IOException] { return }
   try {
     $receipt = Get-PayloadReceipt $slot
@@ -369,7 +438,7 @@ function Seed-SlotImports($slot, $repo, $key) {
 function Seed-SlotShipPayloads($slot, $repo, $source, $fleet = $null) {
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   if (-not [IO.Directory]::Exists($pool)) { return }
-  $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+  $lock = Open-PayloadLock $pool
   try {
     $receipt = Get-PayloadReceipt $slot
     $bytes = 0L
@@ -399,7 +468,7 @@ function Share-SlotPayloads($slot, $repo, $group, $importKey = '') {
   Initialize-SlotPayloadNative
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   $null = [IO.Directory]::CreateDirectory($pool)
-  $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+  $lock = Open-PayloadLock $pool
   try {
     $receipt = Get-PayloadReceipt $slot
     $shared = 0L

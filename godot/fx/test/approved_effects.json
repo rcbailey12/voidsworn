@@ -6,6 +6,7 @@
     {"ruling": "R340", "what": "clean shield collapse on every shielded ship", "probe": "shield_failure", "want": "collapse"},
     {"ruling": "R358", "what": "the collapse closes in 1.225 s", "probe": "shield_close", "want": 1.225},
     {"ruling": "R321", "what": "fitted shield skin replaces the egg (egg kept as an option)", "probe": "shield_shape", "want": "fitted"},
+    {"ruling": "R554", "what": "the shield is a smoothed cage, clear at rest (the old fitted shell kept as a dev control)", "probe": "shield_look", "want": "cage, rest clear"},
     {"ruling": "R193", "what": "kill slow-motion beat on unless reduce motion", "probe": "kill_slowmo_wired", "want": true},
     {"ruling": "R367 R375", "what": "every metal faction dies its own way", "probe": "faction_death",
       "want": {"voidsworn": "drumbeat", "hegemony": "arc", "corsair": "patch", "ithar": "shatter", "deathless": "peel"}},

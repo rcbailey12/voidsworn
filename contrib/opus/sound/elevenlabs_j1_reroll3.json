@@ -1,0 +1,43 @@
+{
+ "batch": "elevenlabs_j1_reroll3",
+ "gate": 3,
+ "made_for": "issue 3147 run 3, Sound J1 re-roll of the 2 rows Neon failed in r2 (contrib/neon/reviews/ear_3147_sound_j1_r2.md, PR 3191)",
+ "note": "Stage only. hit_heavy_debris: 3 takes beside r2 keeper t2; shield_sputter: 4 takes. Prompts are Neon's r2 fixes word for word (no steel plates, girders or iron; no magnetic hum or field power). reroll_of names the wiring_wavei.json route. Sound runs are standing OK (R457); the Board queues sound_j1_reroll3.bat --live on the PC.",
+ "sfx_model": "eleven_text_to_sound_v3",
+ "max_credits": 212,
+ "waves": {
+  "J1_reroll3": [
+   "hit_heavy_debris_j1r3",
+   "shield_sputter_j1r3"
+  ]
+ },
+ "items": [
+  {
+   "id": "hit_heavy_debris_j1r3",
+   "kind": "sfx",
+   "cue": "hit_heavy",
+   "today": "hit_heavy",
+   "group": "wave_i_replacements",
+   "seconds": 0.8,
+   "influence": 0.7,
+   "prompt": "Three or four heavy muffled low-frequency structural thuds and dull rumbling debris settling inside a massive armoured ship hull over 0.7 seconds after a hit. Heavily damped dark rumble strictly under 450 Hz thinning smoothly to silence, quiet post-impact settle with no primary blast, no metal clang, no pipe ring, no clinking, no bells. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 3,
+   "reroll_of": "hit_heavy_debris_wavei",
+   "replaces_takes_of": "hit_heavy_debris_j1r2",
+   "keep": "Keeper hit_heavy_debris_j1r2_t2 stays; 3 more takes fill the 4-take pool."
+  },
+  {
+   "id": "shield_sputter_j1r3",
+   "kind": "sfx",
+   "cue": "shield_sputter",
+   "today": "shield_sputter (old pack arc plus patterShield, sfx.gd SHIELD_SPUTTER)",
+   "group": "j1_new",
+   "seconds": 0.6,
+   "influence": 0.7,
+   "prompt": "Three short, smooth, muffled low-mid resonant sci-fi barrier pulses between 220 and 550 Hz stepping downward in pitch and volume over 0.6 seconds, separated by tiny clean gaps, like a heavy starship deflector weakening after a hit. Warm rounded tonal decay fading cleanly to silence, close and centered. No 50 Hz hum, no AC transformer buzz, no electrical drone, no static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "shield_sputter_j1",
+   "replaces_takes_of": "shield_sputter_j1r2"
+  }
+ ]
+}

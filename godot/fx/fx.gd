@@ -304,6 +304,11 @@ var _dark_interiors := {}
 var _wreck_interiors := {}
 const WRECK_SOOT := 0.33   # issue 1077: a strained wreck's insides, a third as bright
 var defer_initial_cuts := false
+# Issue 3197: a headless bot battle builds its ships in one main-thread call (no load slicing). An uncached fitted shield
+# skin baked there froze the game for 1.5 s a hull, up to 37 s on a busy machine, so the export's bot run overran and
+# battles softlocked in their load. With this on, the skin bakes on a worker like the sliced load's; the ship shows the
+# egg until step() installs the skin.
+var async_shield_skins := false
 var cut_abort := DEATH.CutAbort.new()   # shared by this battle's cuts and shield skins
 # issue 1434 (LOAD13: the title backdrop built hull damage and death piece shaders in one 7.7 s frame): the title backdrop
 # never fights, so a passive fx cuts no hull for a death and builds no damage surfaces
@@ -690,6 +695,8 @@ static func _eased(a: float, b: float, t: float) -> float:
 func step(delta: float) -> void:
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
+	if async_shield_skins and not defer_initial_cuts and not _shield_jobs.is_empty():
+		_finish_shield_skins()   # issue 3197: a bot battle's worker-baked skins install as they finish
 	# hit pause: the effect clock slows to a crawl for a few frames, then eases back (input is never blocked)
 	var base := 1.0
 	if _death_slow_left > 0.0:
@@ -2213,7 +2220,6 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
-	PILOT.cache_fallback_finish(self, s)
 	var t_col := Time.get_ticks_usec()
 	DEATH.add_collider(self, s)
 	if s.hull_pivot != null and s.has_meta("collider"):
@@ -2719,7 +2725,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		add_child(tmp)
 	var box = BoxMesh.new()
 	box.size = Vector3.ONE * 2.0
-	var mats: Array = [mat(SH.SHIELD, 2), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
+	var mats: Array = [SHIP.shield_warm_material(self), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
 		mat(SH.RIBBON, 1), mat(SH.ECLIPSE_ARC, 0), pools["nlance"].mi.material_override,
 		mat(SH.NULL_SLUG, 1), mat(DEATH.SLAG, 0)]
 	var ship_trail := SHIP.trail_instance(self)
@@ -2776,7 +2782,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	mats.append(wburst)
 	# issue 281: the baked muzzle and impact gas atlases, warmed so the first macro muzzle or hull hit never compiles
 	# its pipeline mid-fight.
-	for wkind in ["muzzle", "impact"]:
+	for wkind in ["muzzle", "impact", "lw_muzzle_pop"]:
 		var wgas: ShaderMaterial = WEAP._weapon_gas_material(self, wkind)
 		wgas.set_shader_parameter("born", now)
 		wgas.set_shader_parameter("intensity", 0.01)
@@ -2810,7 +2816,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]) or mats[i].shader.code == shared_core.CORE_BODY:
+		if death_cards.has(mats[i]) or shared_core.is_core_mat(mats[i]):
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
