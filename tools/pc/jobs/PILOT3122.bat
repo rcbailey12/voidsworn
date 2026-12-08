@@ -100,6 +100,8 @@ rem ---- 2 and 3. look bench: installed (before) and installed plus the pilot (a
 set "LB_QUIET=1"
 set "LB_FRESH="
 set "LB_PRE_RUN=%J%\PILOT3122_overlay.bat"
+rem The overlay runs from its copy in %J%, so its own %~dp0..\tmo.bat default points nowhere: hand it this checkout's tmo.bat.
+if not defined TMO for %%I in ("%~dp0..\tmo.bat") do set "TMO=%%~fI"
 set "PILOT3122_LIST=%LIST%"
 set "VS_SHIP_LOOK_V2=1"
 set "VS_WOUNDS_V2=1"
