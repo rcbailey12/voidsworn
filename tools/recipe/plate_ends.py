@@ -91,11 +91,12 @@ def check(objects, length=None, step=STEP, joint=JOINT, gap=GAP, reach=REACH, de
                         break
                     traveled += d
                     if owner[fi] != me_k:
-                        # within reach: covered by plating/fitting; beyond reach: only covered when exiting another
-                        # solid mass from inside (hn.dot(n) > 0.1, i.e., buried under lower_belt/trunk/cradle)
-                        if traveled <= reach or (hn is not None and hn.dot(n) > 0.1):
-                            cov = True
-                            break
+                        # only the first other piece the ray meets decides. Within reach: covered by plating or a
+                        # fitting. Beyond reach: covered only when that first hit leaves a solid from inside
+                        # (hn.dot(n) > 0.1: the sample is buried in lower_belt, trunk or a cradle). Entering a piece
+                        # that stands clear is not cover, so the ray never counts the far side of a standing-off part.
+                        cov = traveled <= reach or (hn is not None and hn.dot(n) > 0.1)
+                        break
                     org, left = hit + n * 1e-5 * length, left - d - 1e-5 * length
                 pts.append((p, n, cov, w))
     cov_pts = [p for p in pts if p[2]]

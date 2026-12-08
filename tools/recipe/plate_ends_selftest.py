@@ -4,6 +4,9 @@ A flat hull mass 1.0 long carries two plates along it. Flush: the plates butt to
 so nothing is short. Short: the same plates stop 0.012 apart, leaving a strip of bare hull between two plate ends, which
 the check must find as one cluster near x 0. Far: the plates stop 0.08 apart (wider than GAP): that is a deliberate bare
 band, not a run that stopped short, so it stays clean.
+Standoff: the short strip again, with a separate piece standing clear above it (past REACH): the strip is still bare in the
+picture, so it must still be found (a ray that passes into and out of a standing-off piece is not cover). Buried: the short
+strip sits inside another solid mass, so no one can see it and it stays clean (issue 3155 run 3).
 """
 import sys
 from pathlib import Path
@@ -27,18 +30,23 @@ def box(name, lo, hi, mass=False):
     return ob
 
 
-def scene(gap):
+def scene(gap, extra=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     objs = [box('hull', (-.5, -.1, -.05), (.5, .1, 0.), mass=True)]
     h = gap / 2
     objs.append(box('plate_fore', (h, -.1, 0.), (.5, .1, .004)))
     objs.append(box('plate_aft', (-.5, -.1, 0.), (-h, .1, .004)))
+    if extra == 'standoff':
+        objs.append(box('standoff', (-.03, -.1, .02), (.03, .1, .03)))
+    elif extra == 'buried':
+        objs.append(box('buried', (-.03, -.1, -.01), (.03, .1, .02)))
     return objs
 
 
 fails = []
-for name, gap, want in (('flush', 0., False), ('short', .012, True), ('far', .08, False)):
-    r = PE.check(scene(gap), length=1.)
+for name, gap, want, extra in (('flush', 0., False, None), ('short', .012, True, None), ('far', .08, False, None),
+                               ('standoff', .012, True, 'standoff'), ('buried', .012, False, 'buried')):
+    r = PE.check(scene(gap, extra), length=1.)
     got = r['short_area'] > 0
     near = any(abs(c['at'][0]) < .02 for c in r['clusters'])
     ok = got == want and (near or not want)
