@@ -18,11 +18,11 @@ final cam 26/170 views of every ship before its final rebake. R553 no triangle b
 bakes at 8192 on the PC, cloud look rounds at 4096); R556 every cap names a real reason or goes. RULEBOOK 6.9a: every
 effect authored or baked, never code-drawn.
 
-**Dec 8 rulings:** R569 (Ryan "yes to all" 02:52 UTC): the bar card; PC housekeeping (stale queue windows, dead-job slots,
+**Dec 8 rulings (the Eclipse and cane rows are numbered when their PRs land):** R569 (Ryan "yes to all" 02:52 UTC): the bar card; PC housekeeping (stale queue windows, dead-job slots,
 saved or relayed leftovers) runs on its own, only his files, unproven work and paid runs wait for his words; disk floor 30
 GB. R570 battle HUD: H6-B hover-then-pin target card with a close (no firing circle); deck = H8-1 with a saved collapse to
-H8-5 (issue 3370). R571 Eclipse finish = E15 r20 Gatehouse for the fleet (issue 3374, row lands with PR 3378; his OK on pilots before any
-fleet rebake). R572 drawn-cane Glasswright hull: smooth combed canes everywhere (no G3s etch), 16:41 UTC card (row lands with PR 2968).
+H8-5 (issue 3370). Eclipse finish = E15 r20 Gatehouse for the fleet (issue 3374, row lands with PR 3378; his OK on pilots before any
+fleet rebake). Drawn-cane Glasswright hull: smooth combed canes everywhere (no G3s etch), 16:41 UTC card (row lands with PR 2968).
 
 **Who builds (Ryan Dec 7 23:21 UTC, newest):** Opus weekly low, Codex low: offload to Neon. No new Opus workers unless
 Neon can't; Codex for needed tool fixes; existing owner threads finish their PRs. Neon looks at every visual and sound
