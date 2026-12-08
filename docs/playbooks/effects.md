@@ -125,7 +125,8 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 ## 4. The checks that prove it
 
 - Every visible layer is an authored asset (Blender mesh, texture, baked sim or flipbook; RULEBOOK 6.9a, R492); code only
-  moves, times and places it. `authored_fx_lint` checks changed FX files for code shapes with no authored asset.
+  moves, times and places it. `authored_fx_lint` checks changed FX shaders and draw calls for their own authored asset.
+  An authored layer elsewhere in the file does not clear a code-drawn layer.
 - The bench strip at camera 170 shows the effect, with its measured size and time beside the table's row. The row is a
   starting point (R187): a difference judged better by eye in a moving fight is reported, not failed.
 - The flash counter (godot/fx/fx.gd) accepts it without softening it; if it refuses, say so with the numbers.
@@ -172,6 +173,8 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   pictures at 60 Hz for pixel and lifetime measurements.
 
 ## 7. Job template (one effect to its row)
+
+RULEBOOK 6.9a (R492) applies to every visible layer. Start from a Blender mesh, texture, baked sim or flipbook.
 
 ```
 Owner: codex (GPU bakes and bench runs) or opus for builds and code changes (R557); deepseek for small exact fixes until its API credit runs out (R557)
