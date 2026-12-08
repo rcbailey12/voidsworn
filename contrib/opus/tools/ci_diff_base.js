@@ -13,12 +13,21 @@ function pinIsHead(root, pin) {
   return Boolean(pin) && git(root, 'rev-parse', '--verify', pin + '^{commit}') === git(root, 'rev-parse', '--verify', 'HEAD^{commit}');
 }
 
-// Make sure a baseline commit's trees are here (CI checks out main shallow); fail loudly if it cannot be proven.
+// Make sure a baseline commit is here and is an ancestor of HEAD; fail loudly if that cannot be proven. CI checks
+// main out at depth 1, so a shallow checkout is unshallowed blob-less first, as tools/ci/plan.js does (Artoo, PR 3391).
 function ensureCommit(root, sha) {
-  try { git(root, 'cat-file', '-e', sha + '^{commit}'); return sha; } catch { /* fetch below */ }
-  try { git(root, 'fetch', '-q', '--no-tags', '--filter=blob:none', '--depth=1', 'origin', sha); }
-  catch (error) { throw new Error(`baseline ${sha} could not be fetched, so the main-push check cannot prove its base: ${error.message}`); }
-  git(root, 'merge-base', '--is-ancestor', sha, 'HEAD');
+  try {
+    if (git(root, 'rev-parse', '--is-shallow-repository') === 'true') {
+      git(root, 'fetch', '-q', '--no-tags', '--filter=blob:none', '--unshallow', 'origin', sha);
+    } else {
+      try { git(root, 'cat-file', '-e', sha + '^{commit}'); }
+      catch { git(root, 'fetch', '-q', '--no-tags', '--filter=blob:none', 'origin', sha); }
+    }
+  } catch (error) {
+    throw new Error(`baseline ${sha} could not be fetched, so the main-push check cannot prove its base: ${error.message}`);
+  }
+  try { git(root, 'merge-base', '--is-ancestor', sha, 'HEAD'); }
+  catch { throw new Error(`baseline ${sha} is not an ancestor of HEAD, so the main-push check cannot prove its base`); }
   return sha;
 }
 

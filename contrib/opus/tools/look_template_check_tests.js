@@ -100,4 +100,35 @@ try {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
+// CI checks main out at depth 1 (Artoo on PR 3391): the baseline must be fetched and proven an ancestor there too,
+// and a commit that is not an ancestor fails loudly.
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'look-template-shallow-'));
+  const origin = path.join(tmp, 'origin'), shallow = path.join(tmp, 'shallow');
+  const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const commit = (cwd, message) => run(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
+  try {
+    fs.mkdirSync(path.join(origin, reviews), { recursive: true });
+    run(origin, 'init', '-q');
+    run(origin, 'config', 'uploadpack.allowFilter', 'true');
+    run(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    fs.writeFileSync(path.join(origin, reviews, 'look_old.md'), 'before the baseline');
+    run(origin, 'add', '.'); commit(origin, 'Old');
+    const base = run(origin, 'rev-parse', 'HEAD');
+    run(origin, 'checkout', '-q', '-b', 'side');
+    fs.writeFileSync(path.join(origin, 'side.txt'), 'not on main'); run(origin, 'add', '.'); commit(origin, 'Side');
+    const side = run(origin, 'rev-parse', 'HEAD');
+    run(origin, 'checkout', '-q', '-');
+    for (const name of ['look_a.md', 'look_b.md']) {
+      fs.writeFileSync(path.join(origin, reviews, name), pass); run(origin, 'add', '.'); commit(origin, 'Push ' + name);
+    }
+    run(tmp, 'clone', '-q', '--depth=1', '--no-local', '--', 'file://' + origin.replace(/\\/g, '/'), shallow);
+    assert.equal(run(shallow, 'rev-parse', '--is-shallow-repository'), 'true');
+    const head = run(shallow, 'rev-parse', 'HEAD');
+    assert.deepEqual(changedReviews(shallow, head, base), [reviews + 'look_a.md', reviews + 'look_b.md']);
+    assert.throws(() => changedReviews(shallow, head, side), /is not an ancestor of HEAD/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
 console.log('PASS: Ryan\'s bar fixtures and the changed-review standing check');
