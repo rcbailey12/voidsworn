@@ -5454,7 +5454,8 @@ func _end_flow() -> void:
 	hud.set_target({})
 	if board != null:
 		board.set_process_unhandled_input(false)
-		if is_instance_valid(fx) and V.get("endCause") == "station_lost":
+		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
+		if gfx != null and gfx.has_method("station_fall") and V.get("endCause") == "station_lost":
 			var hex: Dictionary = V.get("obj", {}).get("hex", {})
 			if not hex.is_empty():
 				var station := board.station_at(board.hex_world(hex.q, hex.r)) as Node3D
@@ -5463,7 +5464,7 @@ func _end_flow() -> void:
 					if unit.get("side") == "player":
 						faction = str(unit.get("fac", FLOOK.FALLBACK))
 						break
-				fx.station_fall(station, faction)
+				gfx.station_fall(station, faction)
 	# issue 1559 item 8: Fight again (the menu) during the victory beat starts a new battle while this one still waits; its
 	# end card must not land in the new fight
 	var g := _gen
