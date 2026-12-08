@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { diffBase } = require('./ci_diff_base');
+const { pinIsHead, ensureCommit } = require('./ci_diff_base');
 const ROOT = path.resolve(__dirname, '../../..');
 const REVIEWS = 'contrib/neon/reviews/';
 const GROUPS = new Map([
@@ -13,12 +13,25 @@ const GROUPS = new Map([
   ['Sound and screens', [13, 15]],
 ]);
 
-function changedReviews(root, pin) {
+// The merge that landed this check (issue 3308, PR 3322). A main push checks every review changed since then, so
+// pushes whose main runs were cancelled are still covered (Artoo on PR 3391).
+const BAR_BASELINE = 'b0f0b85b71722270a86b6fd106f99a232190dfe0';
+
+function legacyBlobs(root) {
+  const file = path.join(root, 'contrib/opus/tools/look_template_legacy.json');
+  if (!fs.existsSync(file)) return new Map();
+  return new Map(Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).files).map(([name, row]) => [name, row.blob]));
+}
+
+function changedReviews(root, pin, baseline = BAR_BASELINE) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-  const base = pin ? diffBase(root, pin) : git('merge-base', 'origin/main', 'HEAD').trim();
+  const main = pinIsHead(root, pin);
+  const base = main ? ensureCommit(root, baseline) : pin || git('merge-base', 'origin/main', 'HEAD').trim();
   const paths = [...git('diff', '--name-only', '--no-renames', '--diff-filter=ACMT', '-z', base, '--', REVIEWS).split('\0'),
     ...git('ls-files', '--others', '--exclude-standard', '-z', '--', REVIEWS).split('\0')];
-  return [...new Set(paths)].filter(file => /^contrib\/neon\/reviews\/(?:look|ear)_[^/]+\.md$/.test(file)).sort();
+  const legacy = main ? legacyBlobs(root) : new Map();
+  return [...new Set(paths)].filter(file => /^contrib\/neon\/reviews\/(?:look|ear)_[^/]+\.md$/.test(file))
+    .filter(file => !legacy.has(file) || git('hash-object', '--no-filters', '--', file).trim() !== legacy.get(file)).sort();
 }
 
 function reviewErrors(source) {
@@ -82,4 +95,4 @@ if (require.main === module) {
   } catch (error) { console.error(`FAIL: ${error.message}`); process.exitCode = 1; }
 }
 
-module.exports = { changedReviews, reviewErrors };
+module.exports = { BAR_BASELINE, changedReviews, reviewErrors };

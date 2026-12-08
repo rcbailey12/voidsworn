@@ -5,7 +5,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { changedReviews, reviewErrors } = require('./look_template_check');
+const { BAR_BASELINE, changedReviews, reviewErrors } = require('./look_template_check');
+
+// The legacy list names real records on main, pinned to their blobs.
+const legacyRows = JSON.parse(fs.readFileSync(path.join(__dirname, 'look_template_legacy.json'), 'utf8')).files;
+for (const row of Object.values(legacyRows)) assert.match(row.blob, /^[0-9a-f]{40}$/);
+assert.match(BAR_BASELINE, /^[0-9a-f]{40}$/);
 
 const template = fs.readFileSync(path.join(__dirname, '../../neon/LOOK_TEMPLATE.md'), 'utf8');
 const pass = template.replace('<PASS or FIX FIRST>', 'PASS').replaceAll('<PASS or FAIL>', 'PASS');
@@ -45,7 +50,7 @@ try {
   git('update-ref', 'refs/remotes/origin/main', pin);
   const run = expected => {
     const result = spawnSync(process.execPath, [tools + 'run_all_checks.js', '--only', 'look_template_check'], {
-      cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, CI_PLAN_MAIN: pin },
+      cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, CI_PLAN_MAIN: '' }, // HEAD is still the pin here
     });
     assert.ifError(result.error);
     assert.equal(result.status, expected, result.stdout + result.stderr);
@@ -62,20 +67,35 @@ try {
   write('look_new.md', pass);
   write('ear_changed.md', ear.replace('13. PASS', '13. PASS checked'));
   assert.match(run(0), /2 changed look or ear reviews/);
-  // A main push pins main to HEAD itself: the check must diff from the push's "before" commit, not see 0 files.
+  // A main push pins main to HEAD itself. Its runs can be cancelled while pending, so the check reads every review
+  // changed since the audited baseline, however many pushes came between (Artoo on PR 3391), not just the last one.
+  const commit = message => git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false',
+    'commit', '-qm', message);
+  write('look_new.md', 'New notes without a bar');
+  git('add', '--', reviews);
+  commit('Push 1, its main run cancelled');
   write('ear_changed.md', ear.replace('13. PASS', '13. FAIL'));
   git('add', '--', reviews);
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Push');
+  commit('Push 2, its main run cancelled');
+  write('look_third.md', pass);
+  git('add', '--', reviews);
+  commit('Push 3, the run that survives');
   const head = git('rev-parse', 'HEAD').trim();
-  const event = path.join(root, 'event.json');
-  fs.writeFileSync(event, JSON.stringify({ before: pin }));
-  const mainRun = spawnSync(process.execPath, [tools + 'run_all_checks.js', '--only', 'look_template_check'], {
-    cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, CI_PLAN_MAIN: head, GITHUB_EVENT_PATH: event },
-  });
-  assert.equal(mainRun.status, 1, mainRun.stdout + mainRun.stderr);
-  assert.match(mainRun.stdout + mainRun.stderr, /ear_changed\.md: Verdict: PASS conflicts/);
-  fs.writeFileSync(event, '{}');
-  assert.deepEqual(changedReviews(root, head), [reviews + 'ear_changed.md', reviews + 'look_new.md']);
+  assert.deepEqual(changedReviews(root, head, pin),
+    [reviews + 'ear_changed.md', reviews + 'look_new.md', reviews + 'look_third.md']);
+  // A PR run pins main below HEAD and reads only the branch's changes against that pin.
+  assert.deepEqual(changedReviews(root, git('rev-parse', 'HEAD^').trim()), [reviews + 'look_third.md']);
+  // A listed legacy record is skipped only while its bytes match the pinned blob; any edit makes it checked again.
+  const legacyFile = path.join(root, tools, 'look_template_legacy.json');
+  const blob = git('hash-object', '--', reviews + 'look_new.md').trim();
+  fs.writeFileSync(legacyFile, JSON.stringify({ files: { [reviews + 'look_new.md']: { blob } } }));
+  assert.deepEqual(changedReviews(root, head, pin), [reviews + 'ear_changed.md', reviews + 'look_third.md']);
+  write('look_new.md', 'Edited notes without a bar');
+  assert.deepEqual(changedReviews(root, head, pin),
+    [reviews + 'ear_changed.md', reviews + 'look_new.md', reviews + 'look_third.md']);
+  fs.rmSync(legacyFile);
+  // A baseline that cannot be proven fails loudly instead of checking nothing.
+  assert.throws(() => changedReviews(root, head, 'f'.repeat(40)), /baseline f{40} could not be fetched/);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
