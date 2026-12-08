@@ -1337,6 +1337,34 @@ function healSlotCopies({ vt, attempt, slot, run }, { two }) {
   console.log('PASS 3297: over-cap copies and caches move aside without a ZIP, but a single unique manifest keeps the hold');
 }
 
+function healAgedFailedHold({ attempt, slot, run }, { two }) {
+  // Audit Dec 8: a failed GPU attempt whose owner no longer matches (here owner.txt is gone) must not hold the slot
+  // forever; past two hours it is released with its evidence kept, like any other unowned hold.
+  const holdEnv = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const entrant = attempt('dec8_failed_aged', 1);
+  let r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
+  const first = slot('slot_gpu_1');
+  write(path.join(first, 'repo', 'failed-output.bin'), Buffer.from([0, 8, 255]));
+  fs.rmSync(path.join(first, 'owner.txt'), { force: true });
+  const hold = path.join(first, 'hold.txt');
+  write(hold, `Failed GPU attempt ${'d'.repeat(32)}.\nlast use: ${entrant} new\n`);
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /failed attempt does not match the slot owner and last use/, r.out);
+  assert(fs.existsSync(hold), 'a young unmatched failed attempt is kept');
+  const overTwoHours = new Date(Date.now() - 7201000);
+  fs.utimesSync(hold, overTwoHours, overTwoHours);
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /released: unowned hold aged at least two hours/, r.out);
+  assert(!fs.existsSync(hold), 'the aged ownerless failed attempt is released: ' + r.out);
+  const saved = path.join(first, 'saved-leftovers');
+  const kept = path.join(saved, fs.readdirSync(saved)[0]);
+  assert.deepEqual(fs.readFileSync(path.join(kept, 'original_repo', 'failed-output.bin')), Buffer.from([0, 8, 255]));
+  assert(fs.existsSync(path.join(kept, 'released_hold.txt')));
+  console.log('PASS audit Dec 8: an aged failed attempt with no matching owner is released with its evidence kept');
+}
+
 function overflowSlot({ tmp, vt, attempt, slot, run }, { two }, kind = 'gpu') {
   const name = kind === 'cpu' ? 'slot_cpu' : 'slot_gpu_1';
   const relayWork = path.join(tmp, 'relay-work'), relayRemote = path.join(tmp, 'relay-source.git');
@@ -1814,6 +1842,7 @@ const cases = {
   checkpoint: resumeImport,
   holds: heldSlots,
   heal: healSlotCopies,
+  healFailed: healAgedFailedHold,
   overflow: overflowSlot,
   cpuOverflow: (fixture, pins) => overflowSlot(fixture, pins, 'cpu'),
   life: lifecycle,
@@ -1846,12 +1875,12 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'overflow', 'cpuOverflow'] :
+  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
     process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

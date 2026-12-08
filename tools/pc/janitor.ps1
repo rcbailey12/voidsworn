@@ -243,9 +243,9 @@ $legacyScratch = '\A(?:voidsworn-run-(?:(?<issue>[1-9][0-9]*)-)?[0-9a-f]{32}|voi
 function Get-RelayReceipts($mirror, $dryRun, [switch]$Relay1Fallback) {
   $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
   if ($Relay1Fallback) {
-    # Only try the frozen origin for bytes the normal proof could not find, and only if the old mirror is gone.
-    if (-not (Test-Path -LiteralPath $relayMirror)) { return ,(Read-Relay1GitHubBlobs $relayMirror $dryRun) }
-    return
+    # Only try the frozen origin for bytes the normal proof could not find. Audit Dec 8: this no longer waits for the
+    # old mirror to be gone, because a job's relay-1 proof (Update-RelayMirror) remakes relay-mirror.git with one branch.
+    return ,(Read-Relay1GitHubBlobs $relayMirror $dryRun)
   }
   # Receipts are committed blobs, not loose objects. Live cleanup counts only tips still advertised by their origin.
   # Read again whenever the relay refs differ from the last read (review of PR 1592: the relay sweep's child or another
