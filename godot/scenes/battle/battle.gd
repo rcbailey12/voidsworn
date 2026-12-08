@@ -6222,22 +6222,18 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 func _clear_overlay() -> void:
 	_fans("")
 	_enemy_fans("")
-	if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
-		board.set_overlay({}, {})
-		board.show_blockers([])
-		board.set_outline({})
-	if is_instance_valid(arrow):
-		arrow.visible = false
-	if is_instance_valid(path_dots) and path_dots.multimesh != null:
-		path_dots.multimesh.instance_count = 0
-	if is_instance_valid(path_line):
-		path_line.visible = false
+	board.set_overlay({}, {})
+	board.show_blockers([])
+	board.set_outline({})
+	arrow.visible = false
+	path_dots.multimesh.instance_count = 0
+	path_line.visible = false
 	if ghost != null:
 		ghost.visible = false
 
 
 func _overlay() -> void:
-	if quitting or board == null or not is_instance_valid(board) or board.fills == null or board.rings == null:
+	if quitting or board == null or not is_instance_valid(board):
 		return
 	if _threat_wanted() and _threat_idle() and not _threat_busy:
 		# Start after this UI pass, so its own rule reads do not immediately join the worker.
@@ -7274,8 +7270,7 @@ func _rotate(d: int) -> void:
 	if reach_alt.has(hk) and hk != board.key(u["q"], u["r"]):
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
-		if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
-			_overlay()
+		_overlay()
 		return
 	# Issue 1589 (Codex on PR 1643, run 2): Q/E never send anything to the rules. With a Burn and fire planned the rules
 	# pick its stop and facing, so the ghost stays as it is.
