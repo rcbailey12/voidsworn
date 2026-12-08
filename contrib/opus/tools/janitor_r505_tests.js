@@ -879,7 +879,7 @@ function checkBoardRelayClones() {
   }
   git('init', '-q', '-b', 'main', code);
   put(path.join(code, 'tracked.txt'), 'original');
-  put(path.join(code, '.gitignore'), 'cache/\n');
+  put(path.join(code, '.gitignore'), 'cache/\n.godot/\n');
   git('-C', code, 'add', '.');
   git('-C', code, 'commit', '-qm', 'relay base');
   git('clone', '-q', '--mirror', code, source);
@@ -893,7 +893,14 @@ function checkBoardRelayClones() {
   assert(!git('ls-remote', '--heads', source).includes(pin), 'the old pin is not advertised');
   git('clone', '-q', '--mirror', source, pcMirror);
   const tip = relayClone(open, 'neon-spec');
-  put(path.join(tip, 'cache', 'generated'), 'ignored generated output');
+  // Artoo on PR 3383: an ignored, unrelayed model or bake keeps the clone; only Godot's import cache may go.
+  put(path.join(tip, '.godot', 'imported', 'hull.ctex'), 'rebuildable import cache');
+  const ignoredArt = relayClone(open, 'ignored-ship');
+  put(path.join(ignoredArt, 'cache', 'generated.glb'), 'ignored unrelayed ship model');
+  // Artoo on PR 3385: an ignored .godot/ folder is checked file by file, so an unknown file inside it keeps the clone.
+  const ignoredGodot = relayClone(open, 'ignored-godot-keep');
+  put(path.join(ignoredGodot, '.godot', 'imported', 'hull.ctex'), 'rebuildable import cache');
+  put(path.join(ignoredGodot, '.godot', 'keep', 'one-off.glb'), 'unknown file in the ignored cache folder');
   const tracked = relayClone(open, 'tracked-change');
   put(path.join(tracked, 'tracked.txt'), 'edited');
   const untracked = relayClone(open, 'untracked-file');
@@ -925,6 +932,8 @@ function checkBoardRelayClones() {
   const untouched = [result, notDirect, worktree];
   const holds = [
     [tracked, /uncommitted or untracked files/],
+    [ignoredArt, /ignored file is not a known rebuildable cache: cache\//],
+    [ignoredGodot, /ignored file is not a known rebuildable cache: \.godot\/keep\/one-off\.glb/],
     [untracked, /uncommitted or untracked files/],
     [unpublished, /HEAD .* not confirmed on GitHub/],
     [localHistory, /local commit .* not confirmed on GitHub/],
