@@ -49,6 +49,9 @@ proof of 3382), CLIPS3376 on Neon 3376's next green head. Watcher restart onto t
 - 3204 Meridian death (3139) before 3215 and 2969; 3093, 3085, 3087, 3235 conflict with main and wait for their owners.
 - 1423 E15: merged (PR 2978); open only for the install check. 3297 closed on live proof.
 
+**Stale-work sweep (issue 3222) is not enough on its own:** GitHub runs the hourly stale_work.yml cron only about twice a
+day (last scheduled run 05:41 UTC Dec 8, none for 12 h). The Board checks green PRs and finished PC jobs itself each turn.
+
 **Waiting on Ryan:** the watcher restart line ("@PC restart the watchers when the GPU queue is idle"); R547 looks as
 2964 r13e, 3018 r13 and 3374 pilots land. No pick card is open.
 
