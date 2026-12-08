@@ -1323,7 +1323,198 @@ function Get-BoardRelayIssueState($issue) {
   }
   return $record.state
 }
-function Read-BoardRelayClonePins($dir) {
+function Get-JoinedFilesSha256([string[]]$paths) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $buf = New-Object byte[] 1048576
+  try {
+    foreach ($filePath in $paths) {
+      $stream = [IO.File]::Open($filePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+      try {
+        while (($read = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+          $null = $sha.TransformBlock($buf, 0, $read, $null, 0)
+        }
+      } finally { $stream.Dispose() }
+    }
+    $null = $sha.TransformFinalBlock($buf, 0, 0)
+    return ([BitConverter]::ToString($sha.Hash).Replace('-', '').ToLowerInvariant())
+  } finally { $sha.Dispose() }
+}
+function Get-BoardRelayPlainFile([string]$rootPath, [string]$rel, [string]$label) {
+  $fullPath = Join-Path $rootPath ($rel.Replace('/', [IO.Path]::DirectorySeparatorChar))
+  $prefix = [IO.Path]::GetFullPath($rootPath).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+  if (-not [IO.Path]::GetFullPath($fullPath).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "$label escapes clone root: $rel"
+  }
+  $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction SilentlyContinue
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "$label is missing or not a plain file: $rel"
+  }
+  Assert-PlainDirectory $item.Directory
+  return $item
+}
+function Resolve-BoardRelayJoinedFiles([string]$path, [string[]]$argsGit, [string[]]$untracked) {
+  # Issue 3403: allow untracked joined outputs only when every untracked file is named in a tracked whole-file sha256 list
+  # beside a tracked JOIN*.bat, its tracked split parts are present and unchanged, and their lengths match. Hashing runs later,
+  # after all cheap checks and the GitHub commit proof pass.
+  $indexFiles = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','ls-files','-v')))
+  if ($gitExit -ne 0) { throw 'tracked files could not be checked' }
+  $indexSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($line in $indexFiles) {
+    if ($line -cnotmatch '\AH (.+)\z') { throw 'checkout has uncommitted or untracked files' }
+    $null = $indexSet.Add($Matches[1])
+  }
+  $treeLines = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','ls-tree','-r','-l','--full-tree','HEAD')))
+  if ($gitExit -ne 0) { throw 'tracked tree could not be checked' }
+  $trackedBlobs = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  $byDir = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  foreach ($line in $treeLines) {
+    if ($line -cnotmatch '\A(100644|100755) blob ([0-9a-f]{40}) +([0-9]+)\t(.+)\z') { continue }
+    $rel = $Matches[4]
+    if (-not $indexSet.Contains($rel)) { continue }
+    $slash = $rel.LastIndexOf('/')
+    $dirKey = if ($slash -ge 0) { $rel.Substring(0, $slash) } else { '' }
+    $leaf = if ($slash -ge 0) { $rel.Substring($slash + 1) } else { $rel }
+    $entry = [pscustomobject]@{ Rel = $rel; Dir = $dirKey; Leaf = $leaf; Oid = $Matches[2]; Size = [long]$Matches[3] }
+    $trackedBlobs[$rel] = $entry
+    if (-not $byDir.ContainsKey($dirKey)) { $byDir[$dirKey] = [Collections.Generic.List[object]]::new() }
+    $byDir[$dirKey].Add($entry)
+  }
+  $expectedHashes = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($dirKey in ($byDir.Keys | Sort-Object)) {
+    $items = $byDir[$dirKey]
+    $joinBats = @($items | Where-Object { $_.Leaf -imatch '\AJOIN[A-Za-z0-9_.-]*\.bat\z' -and $_.Size -le 1MB })
+    if (-not $joinBats.Count) { continue }
+    $joinTexts = [Collections.Generic.List[string]]::new()
+    foreach ($bat in $joinBats) {
+      $null = Get-BoardRelayPlainFile $path $bat.Rel 'tracked JOIN bat'
+      $batLines = @(Read-CleanupGit ($argsGit + @('cat-file','blob',$bat.Oid)))
+      if ($gitExit -ne 0) { throw "could not read tracked JOIN bat: $($bat.Rel)" }
+      $joinTexts.Add(($batLines -join "`n"))
+    }
+    $allJoinText = $joinTexts -join "`n"
+    $shaLists = @($items | Where-Object {
+      $_.Size -le 1MB -and (
+        $_.Leaf -imatch '\A(?:[A-Za-z0-9_.-]+_)?whole_sha256\.txt\z' -or
+        ($_.Leaf -imatch '\A(?:[A-Za-z0-9_.-]+_)?sha256\.txt\z' -and
+         $allJoinText.IndexOf($_.Leaf, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+      )
+    })
+    foreach ($listFile in $shaLists) {
+      $null = Get-BoardRelayPlainFile $path $listFile.Rel 'tracked sha256 list'
+      $lines = @(Read-CleanupGit ($argsGit + @('cat-file','blob',$listFile.Oid)))
+      if ($gitExit -ne 0) { throw "could not read tracked sha256 list: $($listFile.Rel)" }
+      $first = $true
+      foreach ($rawLine in $lines) {
+        $text = ([string]$rawLine).TrimEnd("`r")
+        if ($first) { $text = $text.TrimStart([char]0xFEFF); $first = $false }
+        if (-not $text.Trim()) { continue }
+        if ($text -cnotmatch '\A([0-9a-fA-F]{64})(?:  | \*)(.+)\z') {
+          throw "unreadable tracked sha256 list: $($listFile.Rel)"
+        }
+        $hash = $Matches[1].ToLowerInvariant()
+        $listed = $Matches[2].Replace('\', '/')
+        while ($listed.StartsWith('./')) { $listed = $listed.Substring(2) }
+        if (-not $listed -or $listed.StartsWith('/') -or $listed.EndsWith('/') -or
+            $listed -match '(?:\A|/)\.\.(?:/|\z)' -or $listed -match '\A[A-Za-z]:' -or $listed.Contains('//')) {
+          throw "invalid path in tracked sha256 list: $($listFile.Rel)"
+        }
+        $fullRel = if ($dirKey) { "$dirKey/$listed" } else { $listed }
+        if ($expectedHashes.ContainsKey($fullRel) -and $expectedHashes[$fullRel] -cne $hash) {
+          throw "conflicting sha256 entries for joined file: $fullRel"
+        }
+        $expectedHashes[$fullRel] = $hash
+      }
+    }
+  }
+  $joined = [Collections.Generic.List[object]]::new()
+  foreach ($rel in ($untracked | Sort-Object)) {
+    if (-not $expectedHashes.ContainsKey($rel)) {
+      if (-not $expectedHashes.Count) { throw "checkout has uncommitted or untracked files (no tracked whole-file sha256 list for $rel)" }
+      throw "checkout has uncommitted or untracked files ($rel is not in a tracked whole-file sha256 list)"
+    }
+    $wholeItem = Get-BoardRelayPlainFile $path $rel 'joined output'
+    $partPrefix = "$rel.part"
+    [string[]]$partRels = @($trackedBlobs.Keys | Where-Object {
+      $_.StartsWith($partPrefix, [StringComparison]::Ordinal) -and
+      $_.Substring($partPrefix.Length) -cmatch '\A(?:[0-9]{2,}|[a-z]{2,})\z'
+    })
+    if (-not $partRels.Count) { throw "checkout has uncommitted or untracked files ($rel has no tracked split parts)" }
+    [Array]::Sort($partRels, [StringComparer]::Ordinal)
+    $partPaths = [Collections.Generic.List[string]]::new()
+    $partMeta = [Collections.Generic.List[object]]::new()
+    $partsBytes = 0L
+    foreach ($partRel in $partRels) {
+      $partItem = Get-BoardRelayPlainFile $path $partRel 'tracked split part'
+      $partsBytes += $partItem.Length
+      $partPaths.Add($partItem.FullName)
+      $partMeta.Add([pscustomobject]@{ FullName = $partItem.FullName; Length = $partItem.Length; LastWriteTimeUtc = $partItem.LastWriteTimeUtc })
+    }
+    if ($partsBytes -ne $wholeItem.Length) {
+      throw "checkout has uncommitted or untracked files (joined file size differs from tracked split parts: $rel)"
+    }
+    $joined.Add([pscustomobject]@{
+      Rel = $rel
+      FullPath = $wholeItem.FullName
+      ExpectedSha256 = $expectedHashes[$rel]
+      Length = $wholeItem.Length
+      LastWriteTimeUtc = $wholeItem.LastWriteTimeUtc
+      PartPaths = @($partPaths)
+      PartMeta = @($partMeta)
+    })
+  }
+  return ,@($joined)
+}
+function Assert-BoardRelayJoinedMeta([string]$fullPath, [long]$length, [DateTime]$mtime, [string]$label) {
+  $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction SilentlyContinue
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $item.Length -ne $length -or $item.LastWriteTimeUtc -ne $mtime) {
+    throw "$label changed during proof"
+  }
+  Assert-PlainDirectory $item.Directory
+}
+function Assert-BoardRelayJoinedFiles($joined) {
+  foreach ($entry in $joined) {
+    Assert-BoardRelayJoinedMeta $entry.FullPath $entry.Length $entry.LastWriteTimeUtc "joined output $($entry.Rel)"
+    foreach ($part in $entry.PartMeta) {
+      Assert-BoardRelayJoinedMeta $part.FullName $part.Length $part.LastWriteTimeUtc "tracked split part for $($entry.Rel)"
+    }
+    $actualSha = Get-JoinedFilesSha256 @($entry.FullPath)
+    if ($actualSha -cne $entry.ExpectedSha256) {
+      throw "joined file sha256 mismatch: $($entry.Rel)"
+    }
+    $partsSha = Get-JoinedFilesSha256 $entry.PartPaths
+    if ($partsSha -cne $entry.ExpectedSha256) {
+      throw "tracked split parts do not rebuild $($entry.Rel)"
+    }
+    Assert-BoardRelayJoinedMeta $entry.FullPath $entry.Length $entry.LastWriteTimeUtc "joined output $($entry.Rel)"
+    foreach ($part in $entry.PartMeta) {
+      Assert-BoardRelayJoinedMeta $part.FullName $part.Length $part.LastWriteTimeUtc "tracked split part for $($entry.Rel)"
+    }
+  }
+}
+function Get-BoardRelayJoinedStamp($joined) {
+  (@($joined | ForEach-Object {
+    $parts = (@($_.PartMeta | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }) -join ';')
+    "$($_.Rel)|$($_.ExpectedSha256)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)|$parts"
+  }) -join "`n")
+}
+function Get-RelayInputPublishedTips($step) {
+  $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($second in @($true, $false)) {
+    if ($test) {
+      $configured = if ($second) { $env:PC_TEST_RELAY2_SOURCE } else { $env:PC_TEST_RELAY_SOURCE }
+      if (-not $configured) { continue }
+    }
+    $source = Get-OriginRelayUrl -Second:$second
+    $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source,'refs/heads/pc-in-*') 30 $step -NativeGit
+    if ($refs.Code -ne 0) { throw "$step could not be checked on GitHub" }
+    foreach ($line in (($refs.Lines -join "`n") -split "`r?`n")) {
+      if ($line -cmatch '\A([0-9a-f]{40})\trefs/heads/pc-in-\S+\z') { $null = $tips.Add($Matches[1]) }
+    }
+  }
+  return ,$tips
+}
+function Read-BoardRelayCloneState($dir) {
   Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
   $path = $dir.FullName
   $store = Join-Path $path '.git'
@@ -1337,9 +1528,19 @@ function Read-BoardRelayClonePins($dir) {
   if ($gitExit -ne 0 -or $head.Count -ne 1 -or $head[0] -cnotmatch '\A[0-9a-f]{40}\z') {
     throw 'HEAD is not a 40-hex commit'
   }
-  $status = @(Read-CleanupGit ($argsGit + @('status','--porcelain','--ignored=no','--untracked-files=all','--ignore-submodules=none')))
+  $status = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','status','--porcelain','--ignored=no','--untracked-files=all','--ignore-submodules=none')))
   if ($gitExit -ne 0) { throw 'Git status could not be checked' }
-  if ($status.Count) { throw 'checkout has uncommitted or untracked files' }
+  $untracked = [Collections.Generic.List[string]]::new()
+  foreach ($line in $status) {
+    if ($line -cnotmatch '\A\?\? (.+)\z') { throw 'checkout has uncommitted or untracked files' }
+    $raw = $Matches[1]
+    if ($raw.StartsWith('"')) { throw 'checkout has uncommitted or untracked files' }
+    $rel = $raw.Replace('\','/')
+    if ($rel.EndsWith('/') -or $rel.StartsWith('/') -or $rel -match '(?:\A|/)\.\.(?:/|\z)' -or $rel -match '\A[A-Za-z]:') {
+      throw 'checkout has uncommitted or untracked files'
+    }
+    $untracked.Add($rel)
+  }
   # Ignored files can be the only copy of a PC-built ship model, bake or gen scene (godot/.gitignore ignores
   # assets/ships/*/ and gen/). Only Godot's rebuildable import cache may be left behind in a clone that goes.
   # traditional + all lists every ignored file one by one (matching would print an ignored folder as one line). Each must
@@ -1363,10 +1564,15 @@ function Read-BoardRelayClonePins($dir) {
   if ($gitExit -ne 0) { throw 'local branches could not be checked' }
   $reflogs = @(Read-CleanupGit ($argsGit + @('reflog','show','--all','--format=%H')))
   if ($gitExit -ne 0) { throw 'reflogs could not be checked' }
-  return ($head + $branches + $reflogs | Select-Object -Unique)
+  $joined = if ($untracked.Count) { @(Resolve-BoardRelayJoinedFiles $path $argsGit @($untracked)) } else { @() }
+  [pscustomobject]@{
+    Pins = @($head + $branches + $reflogs | Select-Object -Unique)
+    Joined = @($joined)
+  }
 }
 function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
   $tips = $null; $tipFailure = ''
+  $relayInTips = $null; $relayInFailure = ''
   $script:cleanupKind = 'finished relay clone'
   foreach ($issueDir in (Get-DeepChildren (Join-Path $root 'board') '\Aissue-[1-9][0-9]*\z' | Sort-Object Name)) {
     if (Test-DeepTarget) { return }
@@ -1398,7 +1604,8 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
           Assert-NoProcessUses $dir $processes
           if (Cleanup-Paused) { throw 'PC pause is active' }
           $stats = Measure-CleanupDirectory $dir
-          $pins = @(Read-BoardRelayClonePins $dir)
+          $cloneState = Read-BoardRelayCloneState $dir
+          $pins = @($cloneState.Pins)
           if ($null -eq $tips -and -not $tipFailure) {
             try { $tips = Get-CleanupPublishedTips 'relay clone commits' }
             catch { $tipFailure = $_.Exception.Message }
@@ -1406,18 +1613,29 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
           if ($tipFailure) { throw $tipFailure }
           foreach ($pin in $pins) {
             if (Test-CleanupPublishedCommit $pin $tips @($row.GitDir.FullName)) { continue }
+            $inMirror = $false
             if (Test-Path -LiteralPath $mirror -PathType Container) {
               Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
-              if (-not $dryRun -and -not $mirrorLock) { $mirrorLock = Open-CleanupLock "$mirror.lock" }
-              if (-not (Test-Path -LiteralPath (Join-Path $mirror 'info/grafts')) -and
-                  (Test-CleanupPublishedCommit $pin $tips @($mirror))) { continue }
+              try {
+                if (-not $dryRun) { $mirrorLock = Open-CleanupLock "$mirror.lock" }
+                if (-not (Test-Path -LiteralPath (Join-Path $mirror 'info/grafts')) -and
+                    (Test-CleanupPublishedCommit $pin $tips @($mirror))) { $inMirror = $true }
+              } finally { if ($mirrorLock) { $mirrorLock.Dispose(); $mirrorLock = $null } }
             }
+            if ($inMirror) { continue }
+            if ($null -eq $relayInTips -and -not $relayInFailure) {
+              try { $relayInTips = Get-RelayInputPublishedTips 'relay clone commits' }
+              catch { $relayInFailure = $_.Exception.Message }
+            }
+            if ($relayInFailure) { throw $relayInFailure }
+            if (Test-CleanupPublishedCommit $pin $relayInTips @($row.GitDir.FullName)) { continue }
             $what = if ($pin -ceq $pins[0]) { 'HEAD' } else { 'local commit' }
             throw "$what $pin is not confirmed on GitHub"
           }
+          if ($cloneState.Joined.Count) { Assert-BoardRelayJoinedFiles $cloneState.Joined }
           $size = Format-CleanupSize $stats
           if (-not $dryRun) {
-            # Recheck the rerun copy, Git state and live guards after the potentially slow size and publication proof.
+            # Recheck the rerun copy, Git state and live guards after the potentially slow size, publication and hash proof.
             $current = @(Get-BoardRelayClones $issueDir | Sort-Object Stamp -Descending)
             $same = $current | Where-Object { $_.Dir.FullName -eq $path } | Select-Object -First 1
             if (-not $same -or $same.Stamp -ne $row.Stamp) { throw 'checkout changed during proof' }
@@ -1426,17 +1644,23 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
             }
             Assert-PlainDirectory (Get-Item -LiteralPath $path -Force)
             Assert-NoLinkedChildren $path
-            if ((@(Read-BoardRelayClonePins $dir) -join ',') -cne ($pins -join ',')) { throw 'Git history changed during proof' }
+            $recheck = Read-BoardRelayCloneState $dir
+            if ((@($recheck.Pins) -join ',') -cne ($pins -join ',')) { throw 'Git history changed during proof' }
+            if ((Get-BoardRelayJoinedStamp $recheck.Joined) -cne (Get-BoardRelayJoinedStamp $cloneState.Joined)) {
+              throw 'joined files changed during proof'
+            }
             $script:boardKeep = Read-JanitorKeepList
             if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
             $processes = Get-CommandLines
             Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName) $processes
             Assert-NoProcessUses $dir $processes
+            if (Cleanup-Paused) { throw 'PC pause is active' }
             Remove-CleanupDirectory $dir
             $size = $size.Replace('would be freed', 'freed')
           }
           Add-WouldFree $stats
-          Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $path ($size; relay clone: HEAD $($pins[0]) confirmed on GitHub)"
+          $joinedNote = if ($cloneState.Joined.Count) { "; $($cloneState.Joined.Count) joined outputs match tracked sha256 list" } else { '' }
+          Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $path ($size; relay clone: HEAD $($pins[0]) confirmed on GitHub$joinedNote)"
         } catch { Log "kept $path (relay clone: $($_.Exception.Message))" }
         finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
       }
