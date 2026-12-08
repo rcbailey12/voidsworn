@@ -14,7 +14,10 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: float, k: float, priority: int) -> void:
+# avoid: the ship's own hull on screen (issue 3102: up close a full plate sat over Destroyer 3's turret); a full plate
+# is placed clear of it, an empty rect places it as before
+func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: float, k: float, priority: int,
+		avoid := Rect2()) -> void:
 	var p: Plate = plates.get(id)
 	if p == null:
 		if data.is_empty():
@@ -25,6 +28,7 @@ func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: f
 	p.wanted = not data.is_empty()
 	if p.wanted:
 		p.anchor = at
+		p.avoid = avoid if full else Rect2()
 		p.priority = priority
 		p.present(data, full, distance, k)
 	else:
@@ -45,6 +49,15 @@ func hovered_ship(at: Vector2) -> String:
 		if p.visible and p.full and p.get_rect().has_point(at):
 			return id
 	return ""
+
+
+# Screen rects of the plates on show, so the hover tip can stay off them (issue 3225 item 1).
+func visible_rects() -> Array:
+	var out: Array = []
+	for p: Plate in plates.values():
+		if p.visible and p.is_visible_in_tree():
+			out.append(p.get_global_rect())
+	return out
 
 
 func overlap_count() -> int:
@@ -81,7 +94,9 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 	hidden_count = 0
 	for id in order:
 		var p: Plate = plates[id]
-		var rect := _nearby(p, area, taken, gap)
+		var rect := _nearby(p, area, taken + [p.avoid], gap) if p.avoid.has_area() else Rect2()
+		if not rect.has_area():
+			rect = _nearby(p, area, taken, gap)   # a hull that fills the screen leaves no room: place it as before
 		if rect.has_area():
 			p.position = rect.position
 			p.show()

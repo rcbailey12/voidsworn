@@ -5,7 +5,7 @@
 //     stage, install or check never reaches the shots; the shots line sits right behind that guard;
 //   all three installed-glb checks (readback, interiors, death seam) count toward the guard (S10_RUN_1157.bat let a failed
 //     death seam through to the shots);
-//   the GPU wait default (3600, the gpu_slots.js MAX_WAIT_SECONDS that every ship checkout's helper accepts) is set before any GPU step;
+//   the GPU wait default (3600, the gpu_slots.js JOB_WAIT_SECONDS that every ship checkout's helper accepts) is set before any GPU step;
 //   the last line: every way out of the main job writes "done PASS" or "done FAILED: ..." and then "all done";
 //   the ship job uses the shared warm-slot reset, and the look bench uses the exact pins from runner_common;
 //   the ship job collects only deliverables, and nothing when no recipe stage ran (1516); it lists backups older than the newest two for the janitor;
@@ -82,17 +82,22 @@ const based = main.findIndex(l => l.s === ':based');
 const backup = main.findIndex(l => l.s.startsWith('copy /y "%C%\\tools\\pc\\tmo.bat" "%TEMP%\\slot-tmo-original.bat"'));
 const overlay = main.findIndex(l => l.s.startsWith('copy /y "%TMO%" "%C%\\tools\\pc\\tmo.bat"'));
 const record = main.findIndex(l => l.s.startsWith('git -C "%C%" hash-object -- tools/pc/tmo.bat > "%O%\\tmo_handoff.txt"'));
-const stagesAt = main.findIndex(l => /cmd \/c ""%~f0" ship"/.test(l.s));
+const stagesAt = main.findIndex(l => /^call :ship$/.test(l.s));
 assert(based > co && backup > based && overlay > backup && record > overlay && record < stagesAt,
   'the slot watchdog is backed up and hands off to tools_live before any stage runs');
+const lockAt = main.findIndex(l => /"%SHIP_LOCK_TOOL%" acquire$/.test(l.s));
+const stageClock = main.findIndex(l => /::UtcNow.Ticks/.test(l.s));
+assert(lockAt > nestedGuard && lockAt < stageClock && stageClock < co, 'recipe lock precedes the warm slot and output timestamps');
+assert.match(text, /:locked_tools\r?\n[\s\S]*?call :run_tools\r?\nset "SHIP_RUN_EL=%ERRORLEVEL%"\r?\nif defined SHIP_LOCK_HELD .* release\r?\nexit \/b %SHIP_RUN_EL%/);
+assert.match(text, /:ship\r?\nrem [^\r\n]*\r?\nsetlocal\r?\n/);
 pass('the guard: a failed fetch, merge, import, stage, install or check never reaches the shots; all three checks count');
 
 // the wait default
 const wait = code.findIndex(l => /^if not defined PC_GPU_WAIT_SECONDS set PC_GPU_WAIT_SECONDS=3600$/.test(l.s));
 assert(wait > 0, 'PC_GPU_WAIT_SECONDS defaults to 3600');
 assert(wait < code.findIndex(l => /tmo\.bat/.test(l.s)), 'the wait default is set before the first GPU step');
-const { MAX_WAIT_SECONDS } = require(path.join(ROOT, 'tools/pc/gpu_slots.js'));
-assert.equal(MAX_WAIT_SECONDS, 3600, 'the default is the most gpu_slots.js accepts');
+const { JOB_WAIT_SECONDS } = require(path.join(ROOT, 'tools/pc/gpu_slots.js'));
+assert.equal(JOB_WAIT_SECONDS, 3600, 'the ship job uses the default resource wait');
 pass('the GPU wait: 3600 s by default for every GPU step, accepted by gpu_slots.js');
 
 // the last line
@@ -113,8 +118,11 @@ assert(sealed > install && sealed < cache && sealed < tailLines.findIndex(l => /
   'the saved install is verified after copying and before releasing the slot');
 const start = code.findIndex(l => /^echo start /.test(l.s));
 const subs = code.findIndex(l => l.s === ':ship');
-assert(/call "%J%\\ship_job_running\.bat"\s+if errorlevel 1 \(\s+endlocal & [^\n]*exit \/b 1\s+\)\s+endlocal & [^\n]*exit \/b 0/.test(text),
-  'the launcher returns a failed result from its private script');
+assert.match(text, /cmd \/d \/c ""%~f0" lock-job"\r?\n(?:rem[^\n]*\n)*if errorlevel 1 \(/,
+  'the launcher returns a failed result from the lock-owning cmd');
+assert.match(text, /acquire-job\r?\nif errorlevel 1 exit \/b 1\r?\ncall :copy_job\r?\nset "JOB_RUN_EL=%ERRORLEVEL%"\r?\n[^\r\n]+ release-job\r?\nexit \/b %JOB_RUN_EL%/);
+assert(matchInOrder(code, ' acquire-job', 'call :copy_job', ' release-job', ':copy_job', 'copy /y "%JOB_SOURCE%"',
+  'call "%J%\\ship_job_running.bat" run-job', ':run_job', 'ren "%O%"'), 'take the folder lock before copying the batch or rotating out');
 // Nov 19 chain 1119B: the launcher clears the wrapper's inputs in the caller, so a chain's next ship never inherits STAGES
 for (const v of ['SHIP', 'CODE', 'BRANCH', 'JOB_DIR', 'STAGES', 'SETS', 'FACS', 'PAINT_BASE', 'PC_GPU_ISSUE', 'PIN']) {
   assert(new RegExp(`if errorlevel 1 \\(\\s+endlocal & .*set "${v}=" .*& exit \\/b 1`).test(text), `the failed exit does not clear ${v} in the caller`);
@@ -157,7 +165,7 @@ for (const l of code) {
   for (const m of l.s.matchAll(/(?<!\^)>>?\s*("[^"]*"|\S+)/g)) {
     const target = m[1].replace(/"/g, '');
     if (target === 'nul' || target === '&1') continue;
-    if (l.s.startsWith('call :run_tools 9>') && target === '%TEMP%\\.voidsworn-run-active') continue;
+    if (l.s.includes('call :locked_tools 9>') && target === '%TEMP%\\.voidsworn-run-active') continue;
     assert(/^%(O|RES)%/.test(target), `line ${l.n} writes outside the job's out folder: ${target}`);
   }
 }
@@ -199,7 +207,7 @@ pass('collect only reports, shots and the requested export');
 // the shared recipe folder into out\recipe, and the relay looked like a build of the new pin. Collect now runs only when a
 // recipe stage ran in this run, and the result names the fetch as the failed step.
 {
-  const stagesCmd = main.findIndex(l => /cmd \/c ""%~f0" ship"/.test(l.s));
+  const stagesCmd = main.findIndex(l => /^call :ship$/.test(l.s));
   const ranSet = code.filter(l => /STAGES_RAN=/.test(l.s));
   assert.deepEqual(ranSet.map(l => l.s), ['set STAGES_RAN=', 'set "STAGES_RAN=1"'], 'STAGES_RAN is cleared once and set once');
   const clear = main.findIndex(l => l.s === 'set STAGES_RAN=');
@@ -225,8 +233,8 @@ pass('collect only reports, shots and the requested export');
   assert(collectScript.includes("if ($kind -eq 'report') { $dest = Join-Path (Join-Path $env:O 'recipe_from_earlier_runs') $e.Rel"),
     'an older report goes to out\\recipe_from_earlier_runs, and nothing else older is copied');
   assert(collectScript.includes("[IO.File]::WriteAllLines((Join-Path $env:O 'recipe_from_earlier_runs.txt'), [string[]]$old)"), 'every older file is listed');
-  assert(/\$t = \[long\]\$env:START_TICKS/.test(collectScript) && code.findIndex(l => /START_TICKS=%%T/.test(l.s)) < code.findIndex(l => l.s === ':run_tools'),
-    'the cut is the run start, taken before any step');
+  assert(/\$t = \[long\]\$env:START_TICKS/.test(collectScript) && lockAt < stageClock && stageClock < stagesAt,
+    'the cut is taken after the lock and before any stage');
 }
 if (process.platform === 'win32') {
   // the real collect section under cmd: stale recipe files, a failed fetch, then a run whose stages ran
@@ -350,7 +358,7 @@ const setups = [tempSetup(text), tempSetup(bench)];
 for (const setup of setups) {
   assert.match(setup, /voidsworn-run-.*\.voidsworn-run-owner/);
   assert.match(setup, /set \/p TEMP=.*\r?\nset "TMP=%TEMP%"\r?\nset "TMPDIR=%TEMP%"/);
-  assert.match(setup, /call :run_tools 9>"%TEMP%\\\.voidsworn-run-active"\r?\nset "RUN_EL=%ERRORLEVEL%"/);
+  assert.match(setup, /call :(?:run_tools|locked_tools) 9>"%TEMP%\\\.voidsworn-run-active"\r?\nset "RUN_EL=%ERRORLEVEL%"/);
   // Issue 1180: after the marker is released, TEMP goes back to the base and scratch_done.ps1 ends the scratch with the
   // job's exit code (removed on PASS, newest failure per job kept a day); the job still exits with the tools' code.
   assert.match(setup, /set "BASE_TEMP=%TEMP%"\r?\nset \/p TEMP=/);
@@ -368,7 +376,7 @@ if (process.platform === 'win32') {
       // while the run is live instead of from disk afterwards.
       const lines = ['@echo off', 'setlocal', 'set "V=%PROOF_HOME%"', 'set "O=%PROOF_HOME%"', 'set "LB_HOME=%PROOF_HOME%"',
         'set "RES=%PROOF_HOME%\\setup.log"', 'set "ST=%RES%"', setup,
-        ':run_tools', 'powershell -NoProfile -Command "try { [IO.File]::Open((Join-Path $env:TEMP \'.voidsworn-run-active\'),\'Open\',\'Read\',\'None\').Dispose(); exit 1 } catch [IO.IOException] { exit 0 }"',
+        ':locked_tools', ':run_tools', 'powershell -NoProfile -Command "try { [IO.File]::Open((Join-Path $env:TEMP \'.voidsworn-run-active\'),\'Open\',\'Read\',\'None\').Dispose(); exit 1 } catch [IO.IOException] { exit 0 }"',
         'if errorlevel 1 exit /b 1', 'set "OWNER="', 'set /p OWNER=<"%TEMP%\\.voidsworn-run-owner"',
         'echo TMP=%TMP%', 'echo TEMP=%TEMP%', 'echo TMPDIR=%TMPDIR%', 'echo OWNER=%OWNER%',
         'exit /b 0', ':collect', ':finish', 'exit /b 1'];
@@ -441,3 +449,9 @@ pass(`the wrappers: ${wrappers.length} three-line wrapper(s) set the inputs and 
 }
 pass('1194: a staged clone change stops the job before any reset; only the recorded tmo.bat hand-off copy is restored');
 console.log(`PASS ship job checks (${passed} groups)`);
+
+for (const [name, timeout] of [['ship_recipe_lock_fixture.js', 90000], ['ship_job_folder_lock_fixture.js', 150000]]) {
+  const lockFixture = spawnSync(process.execPath, [path.join(__dirname, name)], { encoding: 'utf8', timeout });
+  assert.equal(lockFixture.status, 0, `${lockFixture.error || ''}\n${lockFixture.stdout}\n${lockFixture.stderr}`);
+  process.stdout.write(lockFixture.stdout);
+}

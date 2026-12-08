@@ -121,7 +121,7 @@ func quit_clean(code := 0, route := "menu") -> void:
 			loading.append("world bake %s" % active.left(12))
 	print("[main] loading at the close: %s" % (", ".join(loading) if not loading.is_empty() else "nothing"))
 	WORLD_BAKE.begin_shutdown(get_tree())
-	for n in [battle, showcase]:
+	for n in [battle, showcase, stage_battle]:
 		if n != null and is_instance_valid(n):
 			if n.has_method("stop_build"):
 				n.stop_build()   # issue 1518: a load under way stops at its next step and starts no more work
@@ -874,16 +874,17 @@ func quick_battle_from_title() -> void:
 
 func quick_battle() -> void:
 	_clear()
-	var b = _battle_packed().instantiate()
-	b.external = true
-	b.args["quality"] = str(settings["quality"])
-	# Issue 1079: on by default (Ryan, Nov 20). A capture that needs the old look passes --nebula_wake false (Artoo, PR 1330).
-	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings, args))
-	b.args["taa"] = bool(settings.get("taa", false))
-	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
+	var keys := {"quality": str(settings["quality"]),
+		# Issue 1079: on by default (Ryan, Nov 20). A capture that needs the old look passes --nebula_wake false (Artoo, PR 1330).
+		"nebula_wake": str(PlayerSettings.nebula_wake(settings, args)), "taa": bool(settings.get("taa", false))}
+	if player_launch(): keys["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
 	if LoadClock.quick_seed > 0:
-		b.args["seed"] = str(LoadClock.quick_seed)   # issue 3010: the timing drive's fixed battle (never set in play)
-	add_child(b)
+		keys["seed"] = str(LoadClock.quick_seed)   # issue 3010: the timing drive's fixed battle (never set in play)
+	for k in LoadClock.quick_extra:
+		keys[k] = LoadClock.quick_extra[k]   # issue 3055: the drive's combat proof (faction, map, encounter, sky)
+	var b = _battle_node(keys)
+	b.external = true
+	_enter_battle(b)
 	LoadClock.mark("scene_instanced")
 	_settings_to_battle(b)
 	battle = b
@@ -901,7 +902,10 @@ func quick_battle() -> void:
 		var parts := {}
 		battle = null
 		if r.get("result") == "recovery_quit" and b.recovery_worker_active():
+			_drop_stage_if(b)
 			_park_recovery_battle(b)
+		elif b == stage_battle:
+			_park_stage(b, parts)   # issue 3055: the stage stays; its battle's nodes go in slices behind the title
 		else:
 			_retire_battle(b, parts)
 		var t_q := Time.get_ticks_usec()
@@ -971,7 +975,7 @@ func _park_recovery_battle(b) -> void:
 # it saved is the one to give back; returns that setting
 func _take_parked(now_3d: bool) -> bool:
 	var restore := now_3d
-	if retire_pending():
+	if _retired != null and is_instance_valid(_retired):
 		restore = _retire_3d
 		_retired.free()
 	_retired = null
@@ -1065,7 +1069,7 @@ func _title_up() -> bool:
 
 
 func retire_pending() -> bool:
-	return _retired != null and is_instance_valid(_retired)
+	return (_retired != null and is_instance_valid(_retired)) or _stage_slicing
 
 
 # Issue 1435: how long leaving a battle holds the player: the leave frame itself (the battle is freed at its end, which
@@ -1165,25 +1169,26 @@ func play_api(a, opts := {}) -> Dictionary:
 	if not await battle_parts_ready():
 		return {"result": "closing"}   # the game is closing before the battle began: not a result (campaign_host.gd)
 	LoadClock.mark("scene_ready")
-	var b = _battle_packed().instantiate()
+	var keys := {}
+	if campaign != null and campaign.C.RUN != null:
+		keys["sector_setting"] = load("res://world/world.gd").sector_setting(campaign.C.RUN)
+		keys["sky_stage"] = campaign.C.RUN.get("sector", 1)
+		keys["stop"] = stop_of(a, campaign.C.RUN)   # issue 1272: rival, boss and wreck-field stops change the sky
+		# Issue 1271 (replaces R78 Q18's "fifth run only"): from the fifth run on, the final boss gets dawn.
+		# Keep this visual flag out of the rules and saves.
+		keys["finale"] = finale_for_runs(int(campaign.C.META.get("stats", {}).get("runs", 0)))
+	keys["quality"] = str(settings["quality"])
+	keys["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
+	keys["taa"] = bool(settings.get("taa", false))
+	if player_launch(): keys["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
+	var b = _battle_node(keys, bot_mode or bool(opts.get("bot", false)))
 	b.external = true
 	b.bot = bot_mode or bool(opts.get("bot", false))
 	b.can_retreat = bool(opts.get("can_retreat", false))
 	b.in_campaign = true
 	if opts.get("on_round") is Callable:
 		b.round_save_cb = opts["on_round"]   # issue 1451: the campaign saves each round start
-	if campaign != null and campaign.C.RUN != null:
-		b.args["sector_setting"] = load("res://world/world.gd").sector_setting(campaign.C.RUN)
-		b.args["sky_stage"] = campaign.C.RUN.get("sector", 1)
-		b.args["stop"] = stop_of(a, campaign.C.RUN)   # issue 1272: rival, boss and wreck-field stops change the sky
-		# Issue 1271 (replaces R78 Q18's "fifth run only"): from the fifth run on, the final boss gets dawn.
-		# Keep this visual flag out of the rules and saves.
-		b.args["finale"] = finale_for_runs(int(campaign.C.META.get("stats", {}).get("runs", 0)))
-	b.args["quality"] = str(settings["quality"])
-	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
-	b.args["taa"] = bool(settings.get("taa", false))
-	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
-	add_child(b)
+	_enter_battle(b)
 	LoadClock.mark("scene_instanced")
 	_settings_to_battle(b)
 	battle = b
@@ -1193,11 +1198,186 @@ func play_api(a, opts := {}) -> Dictionary:
 	var r: Dictionary = await b.finished
 	battle = null
 	if r.get("result") == "recovery_quit" and b.recovery_worker_active():
+		_drop_stage_if(b)
 		_park_recovery_battle(b)
+	elif b == stage_battle:
+		_park_stage(b, {})   # issue 3055: the stage stays; the battle's nodes go in slices behind the campaign screens
 	else:
 		await _rules_worker_done(b)
 		if is_instance_valid(b): b.queue_free()
 	return r
+
+
+# ---------------------------------------------------------------- issue 3055: the battle stage
+# Neon's performance moonshot, Bet B (Ryan, Dec 6). The first quick or campaign battle of a session is a fresh scene made
+# as the stage (battle.gd stage_mode); leaving it parks the stage and frees that battle's nodes in slices; the next quick
+# or campaign battle resets the stage and begins on it, so the environment, lights, camera, effect pools, materials and
+# shaders are not made again and the effect warm-up can be skipped when every hull was drawn before. A stage made at
+# another Graphics or AA setting is dropped for a fresh scene. Off for bot runs, capture jobs and the title's backdrop, or
+# with --no-stage or VS_BATTLE_STAGE=0 (the same build's before, for the PC load clock).
+var stage_battle: Node = null
+var _stage_slice_gen := 0     # bumped when the slices must stop (the next battle takes the stage, or quit)
+var _stage_slicing := false   # the last battle's nodes are still being freed behind the title (retire_pending is true)
+const STAGE_OFF_ARGS := ["shots", "breach-shots", "move-frames", "f1-trace", "ui-shots", "tree-shots", "torp-shots",
+	"sheet-check", "planet-shot", "scenario", "no-stage"]
+
+
+func _stage_wanted(bot := false) -> bool:
+	var env := OS.get_environment("VS_BATTLE_STAGE")
+	if bot or bot_mode or env == "0":
+		return false
+	# headless checks keep the old free-each-battle path unless they ask for the stage (--stage or VS_BATTLE_STAGE=1)
+	if DisplayServer.get_name() == "headless" and env != "1" and not args.has("stage"):
+		return false
+	for k in STAGE_OFF_ARGS:
+		if args.has(k):
+			return false
+	return true
+
+
+# A battle node with main's keys in its args: the parked stage when it fits these settings, else a fresh scene (made as
+# the new stage when one is wanted). Not in the tree yet when fresh; _enter_battle adds it or brings the stage back.
+func _battle_node(keys: Dictionary, bot := false) -> Node:
+	if is_instance_valid(stage_battle):
+		var st: Node = stage_battle
+		var t := Time.get_ticks_usec()
+		var reuse: bool = _stage_wanted(bot) and bool(st.stage_parked) and st.stage_fits(keys) and not st.is_queued_for_deletion()
+		if reuse:
+			_stage_slice_gen += 1   # the slices stop; reset_encounter frees what they had not reached
+			_stage_slicing = false
+			reuse = st.reset_encounter()
+		if reuse:
+			st.args = {}
+			st._args()
+			st.args.merge(keys, true)
+			print("[main] battle stage: battle %d on the kept stage (reset %.1f ms)" % [int(st.stage_battles) + 1, (Time.get_ticks_usec() - t) / 1000.0])
+			LoadClock.note("stage", {"battle": int(st.stage_battles) + 1, "reset_ms": snappedf((Time.get_ticks_usec() - t) / 1000.0, 0.1)})
+			return st
+		print("[main] battle stage: dropped (%s)" % ("it does not fit these settings" if _stage_wanted(bot) else "not wanted for this battle"))
+		_drop_stage_if(st)
+		if bool(st.stage_parked) and not st.is_queued_for_deletion():
+			_free_dropped_stage(st)   # Duet on PR 3079: a few milliseconds a frame, not the whole stage in one frame
+		else:
+			st.queue_free()
+	var b = _battle_packed().instantiate()
+	b.args.merge(keys, true)
+	if _stage_wanted(bot) and "stage_mode" in b:
+		b.stage_mode = true
+		stage_battle = b
+		LoadClock.note("stage", {"battle": 1})
+	return b
+
+
+# A parked stage dropped for other settings (or a bot battle) goes as a retired battle does: children first, about
+# RETIRE_BUDGET_US a frame, the battle node last. It is hidden, switched off and out of the sky, so nothing draws it
+# meanwhile. A close hands the rest to the engine at once.
+func _free_dropped_stage(st: Node) -> void:
+	var order: Array = [st]
+	var i := 0
+	while i < order.size():
+		order.append_array((order[i] as Node).get_children())   # internal children go with their owner (as _free_in_slices)
+		i += 1
+	var slices := 0
+	while not order.is_empty():
+		var t0 := Time.get_ticks_usec()
+		while not order.is_empty():
+			var n = order.pop_back()
+			if is_instance_valid(n) and (n == st or st.is_ancestor_of(n)):
+				MESH_RETIRE.detach(n)
+				(n as Node).free()
+			if Time.get_ticks_usec() - t0 >= RETIRE_BUDGET_US:
+				break
+		slices += 1
+		if order.is_empty():
+			break
+		await get_tree().process_frame
+		if quitting or not is_instance_valid(st):
+			if is_instance_valid(st) and not st.is_queued_for_deletion():
+				st.queue_free()
+			return
+	print("[main] battle stage: dropped stage freed in %d slices" % slices)
+
+
+func _enter_battle(b: Node) -> void:
+	if b.get_parent() == null:
+		add_child(b)
+	else:
+		b.unpark_stage()
+
+
+func _drop_stage_if(b: Node) -> void:
+	if b == stage_battle:
+		stage_battle = null
+		_stage_slice_gen += 1
+		_stage_slicing = false
+
+
+# Leaving a battle played on the stage: park it at once (hidden, off, no sky), then free its battle's nodes a few
+# milliseconds a frame behind the next screen, as _free_in_slices does for a whole battle, and reset it there.
+func _park_stage(b: Node, parts: Dictionary) -> void:
+	var t := Time.get_ticks_usec()
+	_retire_t0 = t
+	b.park_stage()
+	parts["stage_park"] = Time.get_ticks_usec() - t
+	_stage_free_in_slices(b, parts)
+
+
+func _stage_free_in_slices(b: Node, parts: Dictionary) -> void:
+	_stage_slice_gen += 1
+	var gen := _stage_slice_gen
+	_stage_slicing = true
+	# Duet on PR 3079: as _free_after_title_draws, the title paints twice before the first slice
+	# A window that cannot draw (headless) never paints the title, so the slices start at once there.
+	var draws := 0 if DisplayServer.window_can_draw() else 2
+	while draws < 2:
+		await _title_drawn()
+		if quitting or gen != _stage_slice_gen or not is_instance_valid(b):
+			if gen == _stage_slice_gen:
+				_stage_slicing = false
+			return
+		if is_instance_valid(title) and title.is_inside_tree() and not title.is_queued_for_deletion():
+			draws += 1
+		else:
+			break   # the title was left: the slices start now
+	var order: Array = b.stage_encounter_nodes()   # parents first, so taking from the back frees children first
+	var i := 0
+	while i < order.size():
+		order.append_array((order[i] as Node).get_children())   # internal children go with their owner (as _free_in_slices)
+		i += 1
+	var st := {"nodes": order.size(), "freed": 0, "slices": 0, "free_us": 0, "worst_us": 0}
+	retire_stats = st
+	while not order.is_empty():
+		var t0 := Time.get_ticks_usec()
+		while not order.is_empty():
+			var n = order.pop_back()
+			if is_instance_valid(n) and b.is_ancestor_of(n):
+				MESH_RETIRE.detach(n)
+				(n as Node).free()
+				st["freed"] += 1
+			if Time.get_ticks_usec() - t0 >= RETIRE_BUDGET_US:
+				break
+		var spent := Time.get_ticks_usec() - t0
+		st["slices"] += 1
+		st["free_us"] += spent
+		st["worst_us"] = maxi(int(st["worst_us"]), spent)
+		if order.is_empty():
+			break
+		await get_tree().process_frame
+		if quitting or gen != _stage_slice_gen or not is_instance_valid(b):
+			if gen == _stage_slice_gen:
+				_stage_slicing = false   # Duet on PR 3079: a stop here must not leave the title's backdrop waiting
+			return   # the next battle took the stage (its reset frees the rest at once), or the game is closing
+	var t_reset := Time.get_ticks_usec()
+	var ok: bool = b.reset_encounter()
+	st["reset_us"] = Time.get_ticks_usec() - t_reset
+	if not ok:
+		_drop_stage_if(b)
+		b.queue_free()
+	_stage_slicing = false
+	parts["battle_free"] = st["free_us"]
+	parts["battle_slice_worst"] = st["worst_us"]
+	print("[main] battle stage parked: %d nodes freed in %d slices, %.1f ms in all, longest slice %.1f ms, reset %.1f ms, done %.1f ms after the leave" % [
+		st["freed"], st["slices"], st["free_us"] / 1000.0, st["worst_us"] / 1000.0, st["reset_us"] / 1000.0, (Time.get_ticks_usec() - _retire_t0) / 1000.0])
 
 
 # ---------------------------------------------------------------- bot runs (headless test of whole runs)

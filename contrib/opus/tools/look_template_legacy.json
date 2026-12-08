@@ -1,0 +1,9 @@
+{
+  "why": "Neon look records on main with no Ryan's bar block, kept as they are (audit Dec 8, Artoo on PR 3391). Each is pinned to its exact Git blob: any edit to the file makes the bar check read it again. Grades are never invented for them; Neon adds the bar block if one is touched.",
+  "files": {
+    "contrib/neon/reviews/look_1423r17_90fa437f.md": { "blob": "edf5b6ee12058beb8e3868b217b9d4e9086daac5", "note": "Dec 7 run 17 pilot failed preflight, zero game captures; landed 06:49 UTC Dec 8 by a main push the check could not see" },
+    "contrib/neon/reviews/look_3102r2_448e34fe.md": { "blob": "09977e5d96c006b36a2c69269f9d03c64b99c82d", "note": "written Dec 7 before R569; landed with PR 3299" },
+    "contrib/neon/reviews/look_3120_galaxy_r2b.md": { "blob": "b5c018dc57c8c28c10caa3b4e4d727643212b71f", "note": "written Dec 7 before R569; landed with PR 3316" },
+    "contrib/neon/reviews/look_3217_lens_r2m.md": { "blob": "a3554b7972b0f3ff5cde6186da4602b676e48dc4", "note": "written Dec 7 before R569; landed with PR 3320" }
+  }
+}

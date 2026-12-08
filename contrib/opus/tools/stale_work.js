@@ -19,11 +19,13 @@
 // Since Dec 7 2026 (Ryan; Neon audit 3214) the report opens with waiting_work.js: work waiting with nobody moving it
 // (idle job issues, lifted holds, Neon reviews with no next step, unreviewed green PRs, PRs with no checks or a conflict),
 // each item aged and flagged past 2 hours. The workflow runs hourly so the Board clears that list each hour.
+// Issue 3230 adds the PC (pc_status_check.js): queues, running jobs and the janitor, from the PC's pushed status file.
 // It only reads, except --dispatch (starts auto_pr for the rule 1 branches) and --issue N (rewrites that one issue's body).
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const waiting = require('./waiting_work.js');
+const pcStatus = require('./pc_status_check.js');
 
 const HOUR = 3600e3;
 const SEAT_PREFIX = /^(codex|work|opus|muse|neon|claude|deepseek|sonnet)\//;
@@ -113,7 +115,9 @@ function report(r, now, dispatched) {
   const o = r.out; const L = [];
   L.push(`# Waiting and stale work, ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC`, '');
   L.push(`Written every hour by contrib/opus/tools/stale_work.js (a plain script, no AI). This body is replaced each run.`, '');
-  if (r.waiting) L.push(waiting.reportWaiting(r.waiting), '', '# Done but not moving', '');
+  if (r.waiting) L.push(waiting.reportWaiting(r.waiting), '');
+  if (r.pc) L.push(pcStatus.reportPc(r.pc), '');
+  if (r.waiting || r.pc) L.push('# Done but not moving', '');
   const sec = (title, rows, fmt) => { L.push(`## ${title} (${rows.length})`, ''); for (const x of rows) L.push('- ' + fmt(x)); if (!rows.length) L.push('- none'); L.push(''); };
   sec('Job branches with no pull request', o.noPr, x => `${x.branch} (${x.sha.slice(0, 8)}, tip ${hrs(x.age)} old)${dispatched.includes(x.branch) ? ': sent back through auto-pr' : ''}`);
   sec('Seat branches auto-pr never sees (open a PR by hand or rename)', o.unseen, x => `${x.branch} (${x.sha.slice(0, 8)}, tip ${hrs(x.age)} old)`);
@@ -174,6 +178,9 @@ function fetchGithub(repo, now, request = gh) {
   };
   r.out.noPr = r.out.noPr.filter(compare);
   r.waiting = waiting.analyzeWaiting(waiting.fetchWaiting(repo, now, { pulls, issues, comments }, request), now);
+  // Issue 3230: what the PC is doing, from the status file it pushes to voidsworn-relay-2.
+  const pc = pcStatus.fetchPc(process.env.PC_STATUS_TOKEN);
+  r.pc = pcStatus.analyzePc(pc.status, now, pc.error);
   return { ...r, defaultBranch };
 }
 
@@ -211,6 +218,7 @@ function main() {
     const patterns = branchPatterns(fs.readFileSync(opt('--auto-pr') || autoPrPath, 'utf8'));
     result = analyze(data, patterns, now);
     if (data.openIssues) result.waiting = waiting.analyzeWaiting(data, now);
+    if ('pcStatus' in data) result.pc = pcStatus.analyzePc(data.pcStatus, now, data.pcStatus ? '' : 'no file');
   } else { console.error('usage: stale_work.js --github [--dispatch] [--issue N] | --data file.json [--now ISO]'); process.exit(2); }
   const { sent, failed } = argv.includes('--dispatch') && liveRepo
     ? dispatch(liveRepo, result.defaultBranch, result.out.noPr) : { sent: [], failed: [] };

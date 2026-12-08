@@ -4,6 +4,7 @@
 # The report goes to this run's summary and replaces the tracking issue's body (STALE_ISSUE variable, else issue 3222).
 # Since Dec 7 2026 (Ryan; Neon audit 3214) it runs hourly and opens with waiting_work.js: work waiting with nobody moving
 # it, aged, with anything over 2 hours flagged for the Board to take to Ryan. No model calls, no comments: one body edit.
+# Issue 3230: it also reads the PC's status file (pc_status_check.js) to list idle queues, long jobs and janitor skips.
 name: stale-work
 on:
   schedule:
@@ -29,11 +30,14 @@ jobs:
             .github/workflows
             contrib/opus/tools/stale_work.js
             contrib/opus/tools/waiting_work.js
+            contrib/opus/tools/pc_status_check.js
             tools/ci
           sparse-checkout-cone-mode: false
       - name: Sweep
         env:
           GH_TOKEN: ${{ github.token }}
+          # Issue 3230: read-only token for the private voidsworn-relay-2 (branch pc-status). Unset: the report says so.
+          PC_STATUS_TOKEN: ${{ secrets.RELAY2_READ_TOKEN }}
           STALE_ISSUE: ${{ vars.STALE_ISSUE || '3222' }}
         run: |
           set -e

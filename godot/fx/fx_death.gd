@@ -1147,9 +1147,9 @@ static func seeds_for(s, cause: String, r: RandomNumberGenerator) -> PackedVecto
 
 # A few random plane waves: [direction * wave number, phase, amplitude]. Mostly across the hull (small x part), so the
 # teeth run along the break.
-static func _waves(r: RandomNumberGenerator, L: float, amp: float, count: int) -> Array:
+static func _waves(r: RandomNumberGenerator, L: float, amp: float, count: int, lam_frac := 0.16) -> Array:
 	var out: Array = []
-	var lam := L * 0.16
+	var lam := L * lam_frac
 	var a := amp
 	for i in count:
 		var d := Vector3(r.randf_range(-0.35, 0.35), r.randf_range(-1.0, 1.0), r.randf_range(-1.0, 1.0)).normalized()
@@ -1471,9 +1471,12 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["k"] = k * 0.25
 			breaks[-1]["waves"] = _waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
 			if s.faction == "chorus" and i != lance_b:
-				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane. Deeper
-				# waves and a fine fourth octave break the flat-plane look of the split edges.
-				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 4)
+				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane: deeper waves
+				# break the flat-plane look of the split edges. Run 7: the waves are twice as long, so the tear is as
+				# deep but no steeper than a plain joint's (each octave's slope is amp * TAU / wavelength). The run 1
+				# fine fourth octave was four times as steep: a liner a few hundredths of the length inside the
+				# plating landed on the other side of the tear (death seam check: B21_11 1, B20_11 6, B22_11 18).
+				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 3, 0.32)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
@@ -4487,12 +4490,17 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 	var sites := FRAGMENTS.station_sites(station, 3)
 	for mi in [station] + station.find_children("*", "MeshInstance3D", true, false):
 		if not mi is MeshInstance3D or mi.mesh == null: continue
+		# The node keeps its own ref to each dark copy. When a surface override holds the only ref, Godot frees the
+		# material before the instance on node delete and the dummy renderer logs "material is null" (issue 3171).
+		var dark: Array[Material] = []
 		for j in mi.mesh.get_surface_count():
 			var active := (mi as MeshInstance3D).get_active_material(j)
 			if active == null: continue
 			var mat := active.duplicate() as Material
 			_wreck_power_off(mat)
 			mi.set_surface_override_material(j, mat)
+			dark.append(mat)
+		mi.set_meta("fx_station_dark", dark)
 		if mi.material_override != null: mi.material_override = null
 	var amount := FLOOK_W.smoke(faction)
 	var core = load("res://fx/layers/core.gd")
@@ -4504,7 +4512,7 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 		var at: float = fx.now + 0.22 * j
 		var beat := 1.0 if j == 0 else 0.36
 		var soft: bool = fx.reduce_flashing or not fx.flash_ok(at, p, 6.0 * beat, core.death_pixels("capital") * beat, 0.20, j == 0)
-		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction)
+		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction, true)
 		DAMAGE_PLUME.puff(fx, faction, p, n, at + 0.12, 8.0 * beat, 1.6, amount, n * 1.4)
 		fx.light(p, at, 0.20, 3.0 * beat, tint, 3 if soft else 0)
 		for k in 4:
@@ -5972,7 +5980,7 @@ static func _arc_strike_inner(fx, s, ra: WeakRef, rb: WeakRef) -> void:
 	var L: float = s.hull.L
 	var col := dcol(s, "spark", FLOOK_W.core(s.faction))
 	fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
-	fx.spr(a, fx.now, 0.12, col, 2.4, L * 0.01, L * 0.03, 0, Vector3.ZERO, 0.0, 0.0, 0.0, 8.0)
+	load("res://fx/layers/flash.gd").contact_pop(fx, a, Vector3.UP, fx.now, 0.12, col, 2.4, L * 0.03, 8.0, s)
 	(s.get_meta("death_arcs", []) as Array).append([a, b, na, nb])
 
 

@@ -102,6 +102,10 @@ var _sky_refl_logged := false
 var _sky_vp: Viewport = null
 var _sky_env: Environment = null
 var _sky_key: DirectionalLight3D = null
+# Issue 3062 (R554 item 2): the board's landmark light (LOOK.landmark_rig) and the sky uniforms that follow it
+# (reflections of the planet and the dead-star disc, the dimmer starfield); kept so a sky shader swap keeps them.
+var _landmark := {}
+var _landmark_sky := {}
 
 
 # A sector's map and battles use the same inputs, including rival encounters and
@@ -221,6 +225,8 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_sky_key = opts.get("key_light") as DirectionalLight3D
 	_sky_preview_cfg = opts.get("sky_preview", {}).duplicate(true) if opts.get("sky_preview") is Dictionary else {}
 	_sky_landmarks = {}
+	_landmark = {}
+	_landmark_sky = {}
 	_sky_refl_logged = false
 	_rng.seed = bseed
 	var map: Dictionary = view.get("map", {}) if view.get("map") is Dictionary else {}
@@ -295,6 +301,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 			_configure_sky(_sky_preview_cfg)
 		elif not _sky_player_cfg.is_empty():
 			_configure_sky(_sky_player_cfg)
+	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
 	if slice_yield:
 		await get_tree().process_frame
@@ -540,6 +547,20 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 	setting = SKY.setting({}, "voidsworn", "open", true, 7)
 	_make_sky(env, false)
 	dead_star(center, scale_factor)
+
+
+## Issue 3136 r2 (Neon look r1): the shipyard bay's sky is the battle sky (the sector's baked nebula, the P1 galaxy and
+## ST-B pinpoint stars at the bay's own pixel size), with the sky's Hollow Sun set where the bay camera sees it. No 3D dead
+## star: its lens quad, sized for a wide battle view, hung into the narrow bay from off screen and smeared the gantry.
+func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport_height: float) -> void:
+	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
+	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
+	setting["deadstar"] = false
+	_yaw = 0.0
+	_baker = BAKER.service(get_tree())
+	_make_sky(env)
+	_configure_sky({"stage": 1, "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
+		"viewport_height": viewport_height, "force_on_deadstar": true})
 
 
 func _make_sky(env: Environment, bake := true) -> void:
@@ -858,11 +879,89 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	_sky_mat.set_shader_parameter("gas_detail_octs", 2 if q == "max" else 1)
 
 	_sky_landmarks = lm
+	_apply_landmark_sky()   # issue 3062: a preview shader swap above drops uniforms it does not carry
 	if not _sky_refl_logged:
 		_sky_refl_logged = true
 		print("[world] sky reflection capture: stage=%d companion=%s star=%s galaxy_res=%d quality=%s reduce_motion=%s" % [
 			stage if show_sun else 0, companion if companion != "" else "none", "ST-B" if stb else "legacy", gal_res, q, str(reduce_motion)])
 	return lm
+
+
+# ---------------------------------------------------------------- the landmark light (issue 3062, R554 item 2)
+
+# Points the battle's lights at this board's landmark (LOOK.landmark_rig says how) and gives the sky's reflection pass the
+# planet or the dead-star disc at its real bearing. Runs on every build, so a kept battle stage never carries the last
+# board's light.
+func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) -> void:
+	var ctx := {"quality": quality, "board_c": _center}
+	var board_planet: bool = map.get("planet") is Dictionary and (map["planet"] as Dictionary).has("q")
+	var planet_dir := Vector3.ZERO
+	var planet_col := Color(0.55, 0.65, 0.85)
+	var planet_ang := 0.0
+	if deadstar:
+		ctx["disc"] = _disc_light
+		ctx["well"] = _well
+		var far := 0.0
+		for c in [Vector3(_lo.x, 0, _lo.z), Vector3(_lo.x, 0, _hi.z), Vector3(_hi.x, 0, _lo.z), Vector3(_hi.x, 0, _hi.z)]:
+			far = maxf(far, (c as Vector3).distance_to(Vector3(_well.x, 0.0, _well.z)))
+		ctx["board_far"] = far
+	elif board_planet:
+		var pl: Dictionary = map["planet"]
+		var pp: Vector3 = hw.call(int(pl["q"]), int(pl["r"]))
+		var d := pp - _center
+		d.y = 0.0
+		var looks: Array = load("res://render/board.gd").PLANET_LOOKS
+		var L: Dictionary = PL.BOARD_LOOKS.get(int(looks[posmod(bseed, looks.size())]), PL.BOARD_LOOKS[0])
+		var c: Vector3 = L.get("a", L["flat"])
+		planet_col = Color(c.x, c.y, c.z).lerp(Color((L["atmo"] as Vector3).x, (L["atmo"] as Vector3).y, (L["atmo"] as Vector3).z), 0.25)
+		# the board planet is half sunk under the board: its light comes from its lit cap, a little below level
+		planet_dir = (d.normalized() + Vector3(0, -0.15, 0)).normalized() if d.length() > 1.0 else Vector3(0, -1, 0)
+		planet_ang = 0.6
+	elif _planet_dir != Vector3.ZERO:
+		var P: Dictionary = setting["planet"]
+		var a: Vector3 = P["a"]
+		var at: Vector3 = P.get("atmo", Vector3.ZERO)
+		planet_col = Color(a.x, a.y, a.z).lerp(Color(at.x, at.y, at.z), 0.25 if at.length() > 0.01 else 0.0)
+		planet_dir = _planet_dir
+		planet_ang = _planet_ang
+	var kind := LOOK.landmark_kind(deadstar, planet_dir != Vector3.ZERO)
+	ctx["kind"] = kind
+	ctx["planet_dir"] = planet_dir
+	ctx["planet_col"] = planet_col
+	_landmark = LOOK.landmark_rig(_sky_key, ctx)
+	# the sky's reflection pass (world_sky.gd LANDMARK_REFLECTIONS)
+	var R := LOOK.refl_of()
+	var sky := {"star_dim": LOOK.STAR_DIM, "refl_sky_gain": float(R["sky_gain"]),
+		"refl_planet_k": 0.0, "refl_well_k": 0.0}
+	if kind == "planet":
+		var lit := planet_col.srgb_to_linear()
+		sky["refl_planet_dir"] = planet_dir
+		sky["refl_planet_ang"] = clampf(planet_ang, 0.02, 0.9)
+		sky["refl_planet_col"] = Vector3(lit.r, lit.g, lit.b)
+		sky["refl_planet_k"] = float(R["planet_k"])
+	elif kind == "deadstar":
+		var to_well: Vector3 = _landmark.get("disc_dir", _landmark.get("key_dir", Vector3.ZERO))   # the true disc, not its lit angle
+		var wc: Color = R["well_col"]
+		sky["refl_well_dir"] = to_well
+		sky["refl_well_col"] = Vector3(wc.r, wc.g, wc.b)
+		sky["refl_well_k"] = float(R["well_k"])
+		# the #1679 sun lobe stays on the sky's Hollow Sun with the sky key (R512: visible Sun, key and reflection share one
+		# direction); the disc's own warm band above is the board's second light in the reflections
+	_landmark_sky = sky
+	_apply_landmark_sky()
+	notes.append("landmark light: %s" % kind)
+
+
+func _apply_landmark_sky() -> void:
+	if _sky_mat == null:
+		return
+	for k in _landmark_sky:
+		_sky_mat.set_shader_parameter(k, _landmark_sky[k])
+
+
+# What the landmark light did on this board (the probe reads it).
+func landmark_info() -> Dictionary:
+	return _landmark.duplicate()
 
 
 # ---------------------------------------------------------------- the system: planet, rings, moons
@@ -1148,6 +1247,7 @@ func dead_star(c: Vector3, s: float) -> void:
 		lm.set_shader_parameter("disc_basis", tilt.global_transform.basis.orthonormalized() if tilt.is_inside_tree() else Basis.from_euler(tilt.rotation))
 		lm.set_shader_parameter("disc_r_mid", Rsh * 2.2)
 		lm.set_shader_parameter("disc_reach", Rsh * 4.2)
+		lm.set_shader_parameter("disc_r_solid", Rsh * (1.2 + 0.64 * 2.6))   # issue 3217: the inner disc's opaque edge (u 0.64)
 		lm.set_shader_parameter("spin", 0.35)
 		# F4: the lensed far side of the disc over the shadow a little stronger (it read faint and smeared in r1)
 		lm.set_shader_parameter("arc_gain", 1.15)

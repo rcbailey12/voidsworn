@@ -9,14 +9,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const net = require('net');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const { EventEmitter } = require('events');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, MAX_WAIT_SECONDS } = require(helper);
+const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction,
+  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
 class Slots extends RealSlots {
-  constructor(root, identify) { super(root, identify, { measure: () => readings(root) }); }
+  constructor(root, identify, options) { super(root, identify, { measure: () => readings(root), ...options }); }
 }
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpu847 '));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -55,8 +57,11 @@ const fails = async (promise, pattern) => {
 const identity = pid => ({ pid, startTime: 'fake time ' + pid, exe: 'fake.exe' });
 const holder = (pid, mode = 'shared') => ({ ...identity(pid), mode, token: String(pid), issue: '847', started: 'fake start' });
 const capacity = (root, count) => put(path.join(root, 'gpu_test_resources.json'), JSON.stringify({ vram: count * 4 }));
-const used = slots => slots.names().filter(name => name !== 'gpu_solo' && slots.read(name));
+const used = slots => slots.names().filter(name => /^gpu_slot_/.test(name) && slots.read(name));
+const waitingSolo = slots => slots.names().some(name => name.startsWith('gpu_wait_') && slots.read(name)?.mode === 'solo');
 async function main() {
+  if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
+  await oldToolsAfterProgress();
   const fakeRoot = path.join(root, 'fake');
   const live = new Set([1, 2, 3, 4]);
   const replacements = new Map();
@@ -73,7 +78,9 @@ async function main() {
   assert.equal(slots.read('gpu_slot_2').started, 'fake start');
   pass('fake processes: VRAM limits the fixture to two claims; missing and withdrawn go block');
   assert.equal(await slots.step(holder(3, 'solo')), null);
-  assert.equal(await slots.soloBusy(), true, 'a live pending solo reservation holds a new code lane');
+  assert.equal(await slots.soloBusy(), false, 'draining does not claim the card');
+  assert.equal(await slots.windowOpen(), true, 'an open window holds new GPU steps');
+  assert.equal(await slots.windowOpen({ measuringOnly: true }), false, 'draining does not pause code lanes');
   await slots.release('1');
   assert.equal(await slots.step(holder(4)), null, 'pending solo must block new shared work');
   assert.equal(await slots.step(holder(3, 'solo')), null, 'solo must drain the second slot too');
@@ -140,12 +147,12 @@ async function main() {
   const recovering = new Slots(recoveryRoot, identify);
   put(path.join(recoveryRoot, 'gpu_go.txt'), 'GPU cleared');
   capacity(recoveryRoot, 2);
-  for (const name of ['gpu_slot_1', 'gpu_solo']) put(path.join(recoveryRoot, name), '{"half":');
+  for (const name of ['gpu_slot_1', 'gpu_solo', 'gpu_timing_window']) put(path.join(recoveryRoot, name), '{"half":');
   put(path.join(recoveryRoot, 'gpu_slot_2.tmp-interrupted'), '{"half":');
   assert(await recovering.step(holder(1)));
   assert.equal(recovering.read('gpu_slot_1').pid, 1);
   const archives = fs.readdirSync(recoveryRoot).filter(name => /^gpu_slot_corrupt_/.test(name));
-  assert.equal(archives.length, 2);
+  assert.equal(archives.length, 3);
   for (const name of archives) assert.equal(fs.readFileSync(path.join(recoveryRoot, name), 'utf8'), '{"half":');
   assert.equal(fs.readFileSync(path.join(recoveryRoot, 'gpu_slot_2.tmp-interrupted'), 'utf8'), '{"half":');
   const rename = fs.renameSync;
@@ -250,6 +257,76 @@ async function main() {
   assert.equal(modeFor(gd, `--path "${project}"`), 'solo');
   pass('launch classification: capture shared, timing scene and known benches solo, headless and code skip');
 
+  const skyJob = path.resolve(pc, '../../contrib/opus/pc/staged_1207/OPUS3217_LOOK.bat');
+  const skyStep = fs.readFileSync(skyJob, 'utf8').split(/\r?\n/).find(line => line.includes('--part map_podium'));
+  const skyArgs = skyStep.split('"%JW_GODOT%" ')[1].split(' > ')[0]
+    .replace('%OJ_REPO%\\godot', () => game).replaceAll('%O%', () => root);
+  const timingArgs = skyArgs.replace('stop_sky_shots.gd', 'stop_sky_timing.gd').replace('--part map_podium', '--part timing');
+  function classify(args, requested = '', why = '') {
+    const result = spawnSync(process.execPath, [helper, 'classify'], {
+      input: JSON.stringify({ exe: gd, args, cwd: root, requested }), encoding: 'utf8',
+      env: { ...process.env, PC_GPU_MODE: requested, PC_GPU_SHARED_WHY: why }
+    });
+    assert.equal(result.status, 0, result.error?.message || result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  assert.equal(classify(skyArgs).mode, 'shared');
+  assert.equal(classify(timingArgs).mode, 'solo');
+  assert.equal(classify(timingArgs, 'shared').mode, 'solo');
+  assert.equal(classify(timingArgs, 'shared', '  ').mode, 'solo');
+  assert.equal(classify(timingArgs, '', 'reason alone does not override').mode, 'solo');
+  assert.equal(classify(timingArgs, 'solo', 'explicit solo still wins').mode, 'solo');
+  assert.equal(classify('--headless ' + timingArgs, 'shared', 'headless has no GPU claim').mode, '');
+  const reason = 'picture probe shares a script with timing';
+  const override = classify(timingArgs, 'shared', reason);
+  assert.equal(override.mode, 'shared');
+  // Artoo on PR 3252: a reason never shares an explicit bench flag or known bench entry point.
+  for (const bench of [timingArgs + ' --measure', timingArgs + ' --bench', '--script res://scene_gate.gd -- --measure', 'res://bench/scene_gate.tscn'])
+    assert.equal(classify(bench, 'shared', reason).mode, 'solo', bench);
+  const overrideRoot = path.join(root, 'shared-override');
+  put(path.join(overrideRoot, 'gpu_go.txt'), 'GPU cleared');
+  const acquire = ['acquire', overrideRoot, override.label, String(process.pid)];
+  const log = path.join(overrideRoot, 'queue', 'logs', 'gpu_admission.log');
+  const fallback = await client([...acquire, 'solo', '1'], { PC_GPU_MODE: 'shared', PC_GPU_SHARED_WHY: '' }).result;
+  assert.equal(fallback.code, 0, fallback.error);
+  assert.equal((await client(['release', overrideRoot, fallback.text]).result).code, 0);
+  assert(!fs.existsSync(log), 'no override is logged without a reason');
+  const forced = await client([...acquire, override.mode, String(override.weight)], {
+    PC_GPU_MODE: 'shared', PC_GPU_SHARED_WHY: `  ${reason}  `
+  }).result;
+  assert.equal(forced.code, 0, forced.error);
+  assert.equal((await client(['release', overrideRoot, forced.text]).result).code, 0);
+  assert(fs.readFileSync(log, 'utf8').includes(`GPU shared override "${override.label}": "${reason}"`));
+  pass('issue 3242: LOOK3217 pictures share, timing is solo, and only a reasoned override is shared and logged');
+
+  // The three watchdog lines in #3280, with the pinned job bats' args expanded. The slice and drop-lines pins
+  // are not in this checkout. Reproduce the attached timing source and the copied-out shots script, respectively.
+  put(path.join(project, 'bench/slice_vigil_prism.tscn'), '[ext_resource path="res://bench/slice_vigil_prism.gd"]');
+  put(path.join(project, 'bench/slice_vigil_prism.gd'), 'func _timing_part():\n\tvar now := Time.get_ticks_usec()\n');
+  const copiedShots = path.join(root, 'drop_lines_3067.gd');
+  put(copiedShots, 'extends SceneTree\n');
+  const windowed = '--rendering-method forward_plus --windowed --resolution 1920x1080';
+  const fixed = windowed + ' --fixed-fps 60 --disable-vsync';
+  const slice = `--path "${project}" ${fixed} res://bench/slice_vigil_prism.tscn`;
+  const postfx = `--path "${game}" ${windowed} res://bench/battle_post_fx_bench.tscn`;
+  const steps = [
+    ['head postfx DECALS', `${postfx} -- --out "${root}/head/postfx/DECALS" --treat DECALS`, 'solo'],
+    ['control beats solo', `${slice} -- --part beats --out "${root}/control/beats_solo" --commit 4787fc08`, ''],
+    ['head shots', `--path "${project}" ${fixed} --script "${copiedShots}" -- --part shots --out "${root}/head/shots" --commit fbafe1c3 --seed 1206 --no-tips`, 'solo']
+  ];
+  for (const [step, args, requested] of steps) assert.equal(classify(args, requested).mode, 'shared', `step ${step} start gpu=shared (watchdog)`);
+  assert.equal(classify(steps[0][1]).mode, 'shared', 'DECALS stays shared even after its stale mode mark is removed');
+  assert.equal(classify(`${slice} -- --part beats --crowd`).mode, 'shared');
+  assert.equal(classify(`${slice} -- --part silhouette`).mode, 'shared');
+  assert.equal(classify(`${slice} -- --part timing --res 1080`).mode, 'solo');
+  assert.equal(classify(`${slice} -- --part timing --res 2160`, 'shared', 'not a picture').mode, 'solo');
+  assert.equal(classify(`${postfx} -- --out "${root}" --timing`).mode, 'solo');
+  const lookScene = `--path "${game}" ${windowed} res://bench/look_bench.tscn`;
+  assert.equal(classify(`${lookScene} -- --part moments`).mode, 'shared');
+  assert.equal(classify(`${lookScene} -- --part moments --measure`).mode, 'solo', 'an explicit bench flag wins over the picture shortcut');
+  assert.equal(classify(`${postfx} -- --out "${root}" --benchmark`).mode, 'solo');
+  pass('3280: the three reported watchdog steps are shared, but the actual slice and postfx timing modes are solo');
+
   const raceRoot = path.join(root, 'race');
   put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
   const closed = path.join(root, 'closed');
@@ -303,33 +380,30 @@ async function main() {
     blocked.result,
   ]);
   const cancelled = claim(workers[3], 'solo');
-  await until(() => !!rs.read('gpu_solo'));
+  await until(() => waitingSolo(rs));
   await killTestChild(workers[3]);
   await until(() => cancelled.done, 20000);
   const cancelResult = await cancelled.result;
   assert.notEqual(cancelResult.code, 0); assert.match(cancelResult.error, /cancelled/i);
-  assert.equal(rs.read('gpu_solo'), null, 'cancellation must release the pending solo reservation');
+  assert(!waitingSolo(rs), 'cancellation removes the waiting step');
   workers[3] = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
   children.push(workers[3]);
-  // A solo waiter reserves gpu_solo while draining. If the gate closes, the live jobs no longer explain its wait.
+  // A paused PC still stops a draining waiter.
   let sawReservation = false;
   const soloClock = fakeClock(() => {
-    if (rs.read('gpu_solo')) sawReservation = true;
+    if (waitingSolo(rs)) sawReservation = true;
     put(path.join(raceRoot, 'gpu_go.txt'), 'GPU not cleared');
   });
   const waiterIdentity = (await rs.identify([workers[3].pid])).get(workers[3].pid);
   await fails(admit(rs, { ...holder(workers[3].pid, 'solo'), ...waiterIdentity, token: 'timed-solo', weight: 1 },
     { waitSeconds: 2, clock: soloClock }), /admission timed out after 2 seconds/);
-  assert(sawReservation, 'the solo waiter never reserved gpu_solo');
-  assert.equal(rs.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  assert(sawReservation, 'the timing step never registered as waiting');
+  assert(!waitingSolo(rs), 'timeout removes the waiting step');
   put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
   pass('pending solo releases on cancellation and on admission timeout');
-  // Issue 1174: ship_job.bat waits up to 3600 s for the GPU; more than that is refused before any waiting.
-  assert.equal(MAX_WAIT_SECONDS, 3600);
-  const tooLong = await client(['acquire', closed, '1100', String(process.pid), 'shared'], { PC_GPU_WAIT_SECONDS: '3601' }).result;
-  assert.notEqual(tooLong.code, 0); assert.match(tooLong.error, /at most 3600/);
+  assert.equal(JOB_WAIT_SECONDS, 3600);
   const solo = claim(workers[3], 'solo');
-  await until(() => !!rs.read('gpu_solo'));
+  await until(() => waitingSolo(rs));
   const newcomer = claim(workers[2]);
   for (const p of claims.filter(p => p.done && p !== blocked)) {
     const result = await p.result; assert.equal(result.code, 0, result.error); await release(result.text);
@@ -349,6 +423,10 @@ async function main() {
   assert.equal(rs.read('gpu_slot_1').pid, workers[0].pid);
   await release(shared.text); assert(rs.read('gpu_slot_1'), 'stale release cleared the new holder');
   await release(replacement.text);
+  const longer = await client(['acquire', raceRoot, '1100', String(process.pid), 'shared'],
+    { PC_GPU_WAIT_SECONDS: '5401' }).result;
+  assert.equal(longer.code, 0, longer.error);
+  await release(longer.text);
   const refused = await client(['acquire', raceRoot, '847', String(process.pid), 'shared'], { PC_GPU_LANE: 'C' }).result;
   assert.notEqual(refused.code, 0); assert(/code only/.test(refused.error));
   const refusedD = await client(['acquire', raceRoot, '847', String(process.pid), 'shared'], { PC_GPU_LANE: 'D' }).result;
@@ -367,7 +445,7 @@ async function main() {
   const raised = await waitingLight.result; assert.equal(raised.code, 0, raised.error);
   assert.equal(used(rs).length, 3);
   const weightedSolo = claim(workers[0], 'solo');
-  await until(() => !!rs.read('gpu_solo'));
+  await until(() => waitingSolo(rs));
   await release(lightLoad.text); await release(heavyLoad.text);
   await sleep(300); assert(!weightedSolo.done, 'solo ignored the fourth slot');
   await release(raised.text);
@@ -378,6 +456,7 @@ async function main() {
   pass('real concurrent clients: mixed weights fill capacity, a setting increase admits a waiter, solo drains every slot');
 
   await soloStarvation3182();
+  await soloWarmQueue3280();
   // Issues 947, 2057 and 2389: main and B may take GPU work; C to L refuse by flag or by folder.
   const lanes = [['', 'C:\\v\\board\\repo', ''], ['B', 'C:\\v\\board_b\\repo', ''], ['', 'C:\\v\\board_c\\repo', 'C'],
     ['', 'C:\\v\\board_d\\repo', 'D'], ['', 'C:\\v\\board_e\\repo', 'E'], ['', 'C:\\v\\board_f\\repo', 'F'],
@@ -414,6 +493,49 @@ async function main() {
   console.log(`PASS GPU slot checks (${passed} groups)`);
 }
 
+async function oldToolsAfterProgress() {
+  const home = path.join(root, 'old-tools-progress');
+  const current = path.join(home, 'tools_live', 'current.txt');
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  put(current, 'v1');
+  capacity(home, 2);
+  const live = new Set([1, 2, 3, 4]);
+  const identify = pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)]));
+  let now = 0;
+  const openSlots = () => new Slots(home, identify, { now: () => now });
+  const slots = openSlots();
+  const queueToken = '00000000-0000-0000-0000-000000000001';
+  const job = { jobKey: 'two-step.bat', toolsVersion: 'v1', queueToken };
+  const first = { ...holder(1), ...job }, second = { ...holder(2), ...job };
+  assert(await slots.step(first));
+  await slots.trackProcess(first.token, 3);
+  live.delete(3); // Step 1's command passed and its watchdog released the claim.
+  await slots.release(first.token);
+  assert.deepEqual(used(slots), []);
+
+  // Separate watchdogs open independent Slots instances and share only the on-disk state.
+  const waiting = openSlots(), options = { waiting: true };
+  capacity(home, 0);
+  assert.equal(await waiting.step(second, second, options), null);
+  put(current, 'v2');
+  now += OLD_TOOLS_WAIT_MS + 1;
+  assert.equal(await waiting.step(second, second, options), null, 'step 2 waits on the original tools');
+  assert.equal(waiting.requeueReceipt(queueToken), null, 'the queue worker has no receipt to replay step 1');
+  capacity(home, 2);
+  assert.equal((await waiting.step(second, second, options)).toolsVersion, 'v1');
+  await waiting.release(second.token);
+
+  // Even the same batch filename may yield on a fresh attempt with no GPU progress.
+  const single = { ...holder(4), ...job, queueToken: '00000000-0000-0000-0000-000000000002' };
+  capacity(home, 0);
+  assert.equal(await waiting.step(single, single, options), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  await fails(admit(waiting, single, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
+  assert.equal(waiting.read('gpu_wait_' + single.token), null);
+  assert.deepEqual(waiting.requeueReceipt(single.queueToken), { jobKey: job.jobKey, from: 'v1', to: 'v2' });
+  pass('3394: a batch with a completed GPU step stays pinned, but a first-step waiter still yields');
+}
+
 async function liveClaimWaits() {
   const tx = (fn, check) => { check?.(); return fn(); };
   const identify = pids => new Map(pids.filter(pid => pid !== 9).map(pid => [pid, identity(pid)]));
@@ -427,12 +549,14 @@ async function liveClaimWaits() {
     const slots = setup(queued ? 'queued-solo-wait' : 'active-solo-wait');
     if (queued) assert(await slots.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
     assert.equal(!!await slots.step(solo, undefined, { tx }), !queued);
-    assert.equal(slots.read('gpu_solo').token, solo.token);
+    assert.equal(await slots.windowOpen(), true);
 
     const waits = [];
     const clock = fakeClock(() => {
-      if (clock.t === 301000) assert(!slots.snapshot('2').size, 'shared claimed early');
-      if (queued && clock.t === 310000) slots.write('gpu_slot_1', solo);
+      if (clock.t === 301000) assert(!used(slots).some(name => slots.read(name).token === '2'), 'shared claimed early');
+      if (queued && clock.t === 310000) {
+        slots.clear('gpu_wait_1'); slots.write('gpu_slot_1', solo); slots.write('gpu_solo', solo);
+      }
     });
     slots.identify = pids => {
       if (clock.t === 325000) {
@@ -446,7 +570,7 @@ async function liveClaimWaits() {
     assert.equal(result.token, '2');
     assert.equal(clock.t, 326000);
     assert.deepEqual(waits, [60, 120, 180, 240, 300].map(s =>
-      [s * 1000, `WAIT behind ${queued ? 'render (shared), ' : ''}timing run (solo)`]));
+      [s * 1000, 'WAIT behind timing run (solo) (timing schedule)']));
   }
   pass('shared waits past 300 s behind a live active or queued solo claim, logs its blockers, and admits on release');
 
@@ -460,24 +584,21 @@ async function liveClaimWaits() {
   assert.equal(used(dead).length, 0);
   assert.equal(dead.read('gpu_solo'), null);
 
-  const orphan = setup('dead-owner-live-child');
-  orphan.write('gpu_slot_1', { ...holder(9), child: identity(3) });
-  assert.equal(await orphan.step(solo, undefined, { tx }), null);
-  const orphanClock = fakeClock();
-  await fails(admit(orphan, holder(2), { waitSeconds: 300, clock: orphanClock, tx }), /admission timed out after 300 seconds/);
-  assert.equal(orphanClock.t, 300000);
-  assert.equal(orphan.read('gpu_slot_1').child.pid, 3, 'the surviving child must keep its claim');
-  pass('a stale solo claim is cleaned up, and a dead owner does not extend the 300 s wait even if its child is still live');
-
-  // Issue 3182: time behind a live solo claim does not count, for a shared or a solo waiter; the solo's own watchdog
-  // ceiling bounds it. LIGHT3062R3 timed out after 3600 s behind other jobs' 34 to 123 minute solo steps.
+  // Issue 3182: a verified timing hold pauses the resource wait. A solo waiter still has a total limit (3297).
   for (const mode of ['shared', 'solo']) {
     const long = setup('live-solo-long-' + mode);
     assert(await long.step(solo, undefined, { tx }));
     const longClock = fakeClock(() => { if (longClock.t === 7380000) long.write('gpu_slot_1', null), long.write('gpu_solo', null); });
-    const admitted = await admit(long, { ...holder(2, mode), issue: 'next step' }, { waitSeconds: 300, clock: longClock, tx });
-    assert.equal(admitted.token, '2');
-    assert.equal(longClock.t, 7380000, mode + ' waiter must wait out a 123 minute live solo step and then start');
+    const waiting = admit(long, { ...holder(2, mode), issue: 'next step' }, { waitSeconds: 300, clock: longClock, tx });
+    if (mode === 'solo') {
+      await fails(waiting, /timed out at the 5700 second total solo wait limit/);
+      assert.equal(longClock.t, 5700000);
+      assert.equal(long.read('gpu_wait_2'), null, 'the capped solo leaves the queue');
+      assert.equal(long.read('gpu_slot_1').token, solo.token, 'the live solo is not interrupted');
+    } else {
+      assert.equal((await waiting).token, '2');
+      assert.equal(longClock.t, 7380000, 'a shared waiter still waits out the 123 minute live solo');
+    }
   }
   const ended = setup('live-solo-then-gate');
   assert(await ended.step(solo, undefined, { tx }));
@@ -485,7 +606,7 @@ async function liveClaimWaits() {
     if (endedClock.t === 5000000) { ended.write('gpu_slot_1', null); ended.write('gpu_solo', null); put(path.join(ended.root, 'gpu_go.txt'), 'GPU not cleared'); }
   });
   await fails(admit(ended, { ...holder(2, 'solo'), issue: 'next step' }, { waitSeconds: 300, clock: endedClock, tx }),
-    /timed out after 300 seconds \(plus 5000 s behind live solo work\)/);
+    /timed out after 300 seconds \(plus 5000 s in timing scheduling\)/);
   assert.equal(endedClock.t, 5300000, 'only the time not behind live solo work counts toward the 300 s');
   // Artoo on PR 3186: one verified solo hold, then process lookups that keep failing. The pause lasts 30 s past the last
   // verdict, then the clock runs and the waiter times out without GPU access.
@@ -496,137 +617,158 @@ async function liveClaimWaits() {
   let looks = 0;
   blind.identify = pids => { if (++looks > 1) throw new Error('simulated lookup failure'); return seeing(pids); };
   await fails(admit(blind, { ...holder(2, 'solo'), issue: 'next step' }, { waitSeconds: 300, clock: blindClock, tx }),
-    /timed out after 300 seconds \(plus 30 s behind live solo work\)/);
+    /timed out after 300 seconds \(plus 30 s in timing scheduling\)/);
   assert.equal(blindClock.t, 330000, 'no-verdict polls may extend the wait by the 30 s grace only');
-  assert(!blind.snapshot('2').size, 'a blind waiter never gets the GPU');
+  assert(!used(blind).some(name => blind.read(name).token === '2'), 'a blind waiter never gets the GPU');
   pass('time behind a live solo claim does not count toward the wait (shared and solo waiters); other holds still do; ' +
     'a lost verdict resumes the clock after 30 s');
 
-  // Issue 3195 (replaces Artoo on PR 2892's 300 s limit here): LIGHT3062R3 try 3 timed out its solo step after 3600 s
-  // behind IDLE3157R4B, a long shared job admitted before the wait; 3157 ended about a minute later. Draining shared work
-  // admitted before the wait does not count, since the pending solo stops anything new starting.
-  const soloWait = setup('solo-behind-shared');
-  assert(await soloWait.step({ ...holder(3), issue: 'IDLE3157R4B' }, undefined, { tx }));
-  const waits = [];
-  const soloWaitClock = fakeClock(() => { if (soloWaitClock.t === 3660000) soloWait.write('gpu_slot_1', null); });
-  const drainedIn = await admit(soloWait, { ...holder(4, 'solo'), issue: 'control fleet c26' },
-    { waitSeconds: 3600, clock: soloWaitClock, tx, onWait: line => waits.push(line) });
-  assert.equal(drainedIn.token, '4');
-  assert.equal(soloWaitClock.t, 3660000, 'the solo starts when the shared job admitted before it ends, past the 3600 s limit');
-  assert(waits.some(line => /WAIT behind IDLE3157R4B \(shared\) \(draining time: jobs admitted before this wait, clock paused\)/.test(line)),
-    'the wait log must mark draining time: ' + waits[0]);
-  pass('issue 3195: a solo waiter draining a shared job admitted before its wait is admitted when that job ends, past the timeout');
-
-  // A claim that appears after the wait began does not pause the clock, nor does a capacity hold once the drain is done.
-  const late = setup('solo-behind-late-shared');
-  assert(await late.step({ ...holder(3), issue: 'early render' }, undefined, { tx }));
-  const lateClock = fakeClock(() => {
-    if (lateClock.t === 1000000) { late.write('gpu_slot_1', null); late.write('gpu_slot_2', { ...holder(1), issue: 'late render' }); }
-  });
-  await fails(admit(late, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: lateClock, tx }),
-    /timed out after 300 seconds \(plus 1000 s draining jobs admitted before this wait\)/);
-  assert.equal(lateClock.t, 1300000, 'only the drain of the early job is paused');
-  assert.equal(late.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  // #3199: genuine resource shortfalls still count, but reaching the deadline and draining do not.
   const short = setup('solo-drain-then-ram');
   assert(await short.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
   const shortClock = fakeClock(() => {
     if (shortClock.t === 2000000) { short.write('gpu_slot_1', null); capacity(short.root, 0); }
   });
   await fails(admit(short, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: shortClock, tx }),
-    /timed out after 300 seconds \(plus 2000 s draining/);
+    /timed out after 300 seconds \(plus 2000 s in timing scheduling/);
   assert.equal(shortClock.t, 2300000, 'a VRAM shortfall alone counts toward the timeout');
-  // A dead owner's claim does not pause the drain clock.
-  const stale = setup('solo-behind-dead-shared');
-  stale.write('gpu_slot_1', { ...holder(9), issue: 'dead render', child: identity(3) });
-  const staleClock = fakeClock();
-  await fails(admit(stale, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: staleClock, tx }),
-    /admission timed out after 300 seconds$/);
-  assert.equal(staleClock.t, 300000);
-  pass('issue 3195: a later claim, a capacity hold after the drain and a dead owner\'s claim keep the clock running');
+  pass('3199: only the resource shortfall counts after the window drains');
 }
 
 async function soloStarvation3182() {
   const tx = (fn, check) => { check?.(); return fn(); };
-  const live = new Set();
-  const identify = pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)]));
-  const job = (pid, issue, extra = {}) => { live.add(pid); return { ...holder(pid), issue, ...extra }; };
-  function setup(name) {
+  const identify = pids => new Map(pids.map(pid => [pid, identity(pid)]));
+  const config = require(path.join(pc, 'facts.json'));
+  const wait = config.gpu.timingWindowMaxWaitSeconds * 1000;
+  assert.equal(wait, 5400000);
+  const job = (pid, issue, extra = {}) => ({ ...holder(pid), issue, ...extra });
+  let now = 0;
+  function setup(name, queued = true) {
     const home = path.join(root, name);
     put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
-    capacity(home, 10);
-    return new Slots(home, identify);
+    if (queued) put(path.join(home, 'queue/pictures.bat'), 'rem PC_GPU_QUEUE=staged');
+    return new Slots(home, identify, { now: () => now });
   }
-  // Five staged jobs each have one render live. A solo step marks itself pending at once, so no job starts another
-  // render, and it gets the GPU as soon as the five renders end, not after the five jobs end.
-  const staged = setup('3182-staged');
-  for (let pid = 11; pid <= 15; pid++) assert(await staged.step(job(pid, 'render ' + pid), undefined, { tx }));
-  const timing = job(20, 'LIGHT timing', { mode: 'solo' });
-  assert.equal(await staged.step(timing, undefined, { tx }), null);
-  assert.equal(staged.read('gpu_solo').token, '20', 'the solo step must mark itself pending on its first look');
-  assert.equal(await staged.soloBusy(), true, 'a pending solo step must hold new queue dispatch');
-  assert.equal(await staged.step(job(16, 'render 16'), undefined, { tx }), null, 'a new render must wait behind the pending solo');
-  for (let pid = 11; pid <= 14; pid++) await staged.release(String(pid));
-  assert.equal(await staged.step(timing, undefined, { tx }), null);
-  await staged.release('15');
-  assert(await staged.step(timing, undefined, { tx }), 'solo must start at the next render boundary');
-  assert.equal(await staged.step(job(17, 'render 17'), undefined, { tx }), null, 'renders wait while solo measures');
-  await staged.release('20');
-  assert(await staged.step(job(17, 'render 17'), undefined, { tx }));
-  pass('issue 3182: a solo step inside a staged job marks itself pending and starts within one render of the others');
+  for (const lateBefore of [false, true]) {
+    now = 0;
+    const slots = setup('deadline-' + lateBefore);
+    const shared = job(3, 'short picture', { jobKey: 'picture-job' });
+    const timing = job(4, 'oldest timing', { mode: 'solo' });
+    const second = job(5, 'second timing', { mode: 'solo' });
+    const clip = job(6, 'late long clip');
+    assert(await slots.step(shared, undefined, { tx }));
+    assert.equal(await slots.step(timing, undefined, { tx }), null);
+    assert.equal(await slots.windowOpen(), false, 'merely waiting does not pause lanes G to L');
+    for (now = 60000; now < wait; now += 60000) {
+      await slots.release(shared.token, { tx });
+      assert(await slots.step(shared, undefined, { tx }), 'short pictures must keep flowing before the deadline');
+      if (now === 60000) assert.equal(await slots.step(second, undefined, { tx }), null);
+    }
+    if (lateBefore) {
+      now = wait - 1;
+      assert(await slots.step(clip, undefined, { tx }), 'the scheduler cannot know a clip will be long');
+    }
+    now = wait;
+    assert.equal(await slots.windowOpen(), true);
+    assert.equal(await slots.step(job(7, 'after-deadline picture'), undefined, { tx }), null);
+    if (!lateBefore) assert.equal(await slots.step(clip, undefined, { tx }), null, 'a clip reaching admission at the deadline is too late');
+    await slots.release(shared.token, { tx });
+    if (lateBefore) {
+      assert.equal(await slots.step(timing, undefined, { tx }), null, 'finish the last admitted clip');
+      now += 1800000 - 1;
+      await slots.release(clip.token, { tx });
+    }
+    assert.equal(await slots.step(second, undefined, { tx }), null, 'a younger timer cannot jump the oldest');
+    assert(await slots.step(timing, undefined, { tx }));
+    assert.equal(await slots.windowOpen({ measuringOnly: true }), true, 'the measurement pauses the configured code lanes');
+    assert(now <= wait + 1800000, 'start within deadline plus the longest live step');
+    assert.equal(used(slots).length, 1, 'measurement has the card alone');
+    assert.equal(await slots.step(clip, undefined, { tx }), null, 'no shared work during a measurement');
+    await slots.release(timing.token, { tx });
+    assert(await slots.windowOpen(), 'the next held measurement keeps the window open at the step boundary');
+    assert.equal(await slots.step(clip, undefined, { tx }), null, 'no shared work can slip between timing steps');
+    assert(await slots.step(second, undefined, { tx }));
+    await slots.release(second.token, { tx });
+    assert.equal(await slots.windowOpen(), false);
+    assert(await slots.step(clip, undefined, { tx }), 'shared work resumes after the timing window');
+  }
+  pass('3249: short picture stream, a late long clip on either side of the deadline, FIFO timing cohort and solo exclusivity');
 
-  // A shared queue job's booking between its stages is not GPU work. The solo waits for the live stage only, and the
-  // queue job's next stage waits behind the solo instead of keeping it out until the whole job ends.
-  const queued = setup('3182-shared-queue');
-  const booking = job(30, 'EXPORT queue', { queue: true });
-  assert(await queued.step(booking, undefined, { tx }));
-  const stage = job(31, 'EXPORT stage', { queueToken: '30' });
-  assert(await queued.step(stage, undefined, { tx }));
-  const probe = job(40, 'timing probe', { mode: 'solo' });
-  assert.equal(await queued.step(probe, undefined, { tx }), null, 'solo must wait for the live stage');
-  await queued.release('31');
-  const nextStage = job(32, 'EXPORT stage 2', { queueToken: '30' });
-  assert.equal(await queued.step(nextStage, undefined, { tx }), null, 'the queue job\'s next stage must wait behind the pending solo');
-  assert(await queued.step(probe, undefined, { tx }), 'solo must start between the queue job\'s stages');
-  assert.equal(await queued.step(nextStage, undefined, { tx }), null, 'the next stage waits while solo measures');
-  await queued.release('40');
-  assert(await queued.step(nextStage, undefined, { tx }), 'the queue job resumes after the solo step');
-  pass('issue 3182: a solo step waits for live stages only, and a shared queue job\'s next stage waits behind it');
+  // Artoo on PR 3254 (7ee56e69): a due timing step that cannot fit even with the card drained keeps its place but never
+  // closes the GPU to pictures that do fit. Nothing running, 20 GiB RAM, 16 GiB VRAM; the measurement needs 30 GiB RAM.
+  now = 0;
+  const big = setup('3254-solo-cannot-fit');
+  put(path.join(big.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 20, vram: 16 }));
+  const huge = job(90, 'huge timing', { mode: 'solo', needs: { ram: 30, vram: 4 } });
+  assert.equal(await big.step(huge, undefined, { tx }), null, 'the measurement is held for RAM');
+  now = wait + 60000;
+  assert.equal(await big.step(huge, undefined, { tx }), null, 'still held for RAM after its deadline');
+  assert.equal(await big.windowOpen(), false, 'a due solo that cannot fit does not open the window');
+  const fitting = job(91, 'picture that fits');
+  assert(await big.step(fitting, undefined, { tx }), 'a picture that fits runs while the measurement cannot');
+  await big.release(fitting.token, { tx });
+  put(path.join(big.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 64, vram: 16 }));
+  assert(await big.step(huge, undefined, { tx }), 'the measurement runs first once RAM recovers');
+  assert.equal(await big.step(job(92, 'picture during timing'), undefined, { tx }), null, 'no shared work during a measurement');
+  await big.release(huge.token, { tx });
+  pass('3254: a due timing step that cannot fit keeps its place without blocking pictures that fit');
 
-  // Artoo on PR 3186: with room for one demand only, the idle booking's declared need must not keep the solo out while
-  // that job's next stage is held behind the solo, or both wait until the solo times out.
-  const tight = setup('3182-tight-vram');
+  // Artoo recheck (93c7e8de): a window opened for two timers; RAM then drops so only the second fits. The second runs,
+  // the first keeps its place and runs first among later timers once RAM is back.
+  now = 0;
+  const pair = setup('3254-two-timers-ram-drop');
+  put(path.join(pair.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 64, vram: 16 }));
+  const firstT = job(93, 'first timing', { mode: 'solo', needs: { ram: 14, vram: 4 } });
+  const secondT = job(94, 'second timing', { mode: 'solo', needs: { ram: 1, vram: 4 } });
+  const blocker = job(95, 'picture running');
+  assert(await pair.step(blocker, undefined, { tx }));
+  assert.equal(await pair.step(firstT, undefined, { tx }), null);
+  assert.equal(await pair.step(secondT, undefined, { tx }), null);
+  now = wait;
+  assert.equal(await pair.windowOpen(), true, 'both timers due: window opens');
+  await pair.release(blocker.token, { tx });
+  put(path.join(pair.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 12, vram: 16 }));
+  assert.equal(await pair.step(firstT, undefined, { tx }), null, 'the first no longer fits: held for RAM');
+  assert(await pair.step(secondT, undefined, { tx }), 'the second fits and runs instead of the window sitting idle');
+  await pair.release(secondT.token, { tx });
+  put(path.join(pair.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 64, vram: 16 }));
+  assert(await pair.step(firstT, undefined, { tx }), 'the first runs once RAM is back');
+  await pair.release(firstT.token, { tx });
+  pass('3254: two-timer window with a RAM drop runs the timer that fits and keeps the other in line');
+
+  // Artoo on PR 3186: a live batch that is between steps reserves nothing. With VRAM for one step, both jobs finish.
+  now = 0;
+  const tight = setup('3186-one-demand');
   capacity(tight.root, 1);
-  assert(await tight.step(job(60, 'BAKE queue', { queue: true }), undefined, { tx }));
-  assert(await tight.step(job(61, 'BAKE stage 1', { queueToken: '60' }), undefined, { tx }));
-  const tightSolo = job(62, 'timing probe', { mode: 'solo' });
-  assert.equal(await tight.step(tightSolo, undefined, { tx }), null);
-  await tight.release('61');
-  const tightNext = job(63, 'BAKE stage 2', { queueToken: '60' });
-  assert.equal(await tight.step(tightNext, undefined, { tx }), null, 'the next stage waits behind the pending solo');
-  assert(await tight.step(tightSolo, undefined, { tx }), 'the solo starts with room for its own demand');
-  assert.equal(await tight.step(tightNext, undefined, { tx }), null, 'no overlap while solo measures');
-  await tight.release('62');
-  assert(await tight.step(tightNext, undefined, { tx }), 'the queue job resumes after the solo step');
-  pass('issue 3182: under room for one demand, a solo step and a shared job\'s next stage both complete, without overlap');
+  const render = job(62, 'render', { jobKey: 'staged-batch' });
+  const timing = job(63, 'timing probe', { mode: 'solo' });
+  assert(await tight.step(render, undefined, { tx }));
+  assert.equal(await tight.step(timing, undefined, { tx }), null);
+  assert.equal(await tight.windowOpen(), false, 'a queued picture still gets an admission look');
+  await tight.pictureQueueIdle(); // The watcher found no admissible batch.
+  assert(await tight.windowOpen(), 'no ready picture work opens the window early');
+  await tight.release(render.token, { tx });
+  assert.equal(await tight.step({ ...render, token: 'next-render' }, undefined, { tx }), null);
+  assert(await tight.step(timing, undefined, { tx }), 'an idle batch reserves no VRAM');
+  await tight.release(timing.token, { tx });
+  assert(await tight.step(render, undefined, { tx }));
+  pass('3186: early window, tight VRAM, and two steps separated by an idle batch');
 
-  // A solo queue job keeps its own gpu_solo booking while its timing stage runs and after that stage ends.
-  const soloQueue = setup('3182-solo-queue');
-  const soloJob = job(50, 'SPEED queue', { queue: true, mode: 'solo' });
-  assert(await soloQueue.step(soloJob, undefined, { tx }));
-  const soloStage = job(51, 'SPEED stage', { queueToken: '50', mode: 'solo' });
-  assert(await soloQueue.step(soloStage, undefined, { tx }));
-  assert.equal(soloQueue.read('gpu_solo').token, '50');
-  await soloQueue.release('51');
-  assert.equal(soloQueue.read('gpu_solo').token, '50', 'the solo queue job must still hold gpu_solo');
-  assert.equal(await soloQueue.soloBusy(), true);
-  pass('issue 3182: a solo queue job\'s own timing stage passes its booking and leaves it in place');
-
-  // The dispatch hold: the watcher asks gpu_slots.js solo-busy before starting any queue job.
-  const common = fs.readFileSync(path.join(pc, 'runner_common.ps1'), 'utf8');
-  const hold = /function Get-QueueDispatchHold\(\$root, \$job\) \{[\s\S]*?\n\}/.exec(common)[0];
-  assert.equal((hold.match(/Get-QueueSoloHold \$root/g) || []).length, 2, 'both dispatch paths must check the solo claim');
-  assert.match(/function Get-QueueSoloHold\(\$root\) \{[\s\S]*?\n\}/.exec(common)[0], /solo-busy/);
-  pass('issue 3182: queue dispatch holds while a solo step waits or runs');
+  // #3199: the time before a window and time draining a late step both exceed the old 3600 s cap.
+  now = 0;
+  const long = setup('3199-window-plus-drain');
+  const clip = job(80, 'clip accepted before deadline');
+  const clock = {
+    now: () => now,
+    async sleep(ms) {
+      now += ms;
+      if (now === wait - 1000) assert(await long.step(clip, undefined, { tx }));
+      if (now === wait + 1800000) await long.release(clip.token, { tx });
+    }
+  };
+  assert(await admit(long, job(81, 'measurement', { mode: 'solo' }), { waitSeconds: 3600, clock, tx }));
+  assert.equal(now, wait + 1800000);
+  pass('3199: timing survives over two hours of scheduling and starts immediately after drain');
 
   // The lint: a forced solo step that times nothing is flagged, through call :label too; timing, headless and a
   // stated reason pass.
@@ -638,9 +780,163 @@ async function soloStarvation3182() {
   assert.equal(lintText(bat('set "PC_GPU_MODE=solo"', look.replace('%LB%', '--headless --script res://x.gd'))).length, 0);
   assert.equal(lintText(bat('rem PC_GPU_SOLO_WHY=load timing', 'set "PC_GPU_MODE=solo"', look)).length, 0);
   assert.equal(lintText(bat('set "PC_GPU_MODE=solo"', 'set "PC_GPU_MODE="', look)).length, 0);
+  assert.match(lintText(bat('set "PC_GPU_MODE=shared"', look))[0], /requires a nonempty PC_GPU_SHARED_WHY/);
+  assert.equal(lintText(bat('set "PC_GPU_SHARED_WHY=  "', 'set "PC_GPU_MODE=shared"', look)).length, 1);
+  assert.equal(lintText(bat('rem set "PC_GPU_SHARED_WHY=not an assignment"', 'set "PC_GPU_MODE=shared"', look)).length, 1);
+  assert.equal(lintText(bat('set "PC_GPU_SHARED_WHY=picture only" & set PC_GPU_MODE=shared', look)).length, 0);
   const { lintFiles, defaultFiles } = require(path.join(pc, 'solo_steps_lint.js'));
-  assert.deepEqual(lintFiles(defaultFiles()), [], 'a live job bat forces solo on a step that times nothing');
-  pass('issue 3182: solo steps lint flags forced solo on untimed steps (through subroutines) and passes the live job bats');
+  assert.deepEqual(lintFiles(defaultFiles()), [], 'GPU steps lint found a problem in a live job bat');
+  pass('GPU steps lint checks unneeded solo claims and shared override reasons in live job bats');
+}
+
+async function soloWarmQueue3280() {
+  const { queueSpec, runNext, scan } = require(path.join(pc, 'gpu_queue'));
+  const home = path.join(root, '3280-warm-queue');
+  const queue = path.join(home, 'queue');
+  const checkoutCount = 6;
+  const live = new Set();
+  const slots = new Slots(home, pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)])),
+    { now: () => 0 });
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  for (const dir of ['running', 'done', 'logs']) fs.mkdirSync(path.join(queue, dir), { recursive: true });
+  let stamp = 0;
+  function add(label, mode, timingAfter) {
+    const name = label + '.bat';
+    const file = path.join(queue, name);
+    put(file, `rem PC_GPU_QUEUE=${mode}\r\n${timingAfter ? `rem PC_GPU_TIMING_AFTER=${timingAfter}\r\n` : ''}exit /b 0\r\n`);
+    const time = new Date(++stamp * 1000);
+    fs.utimesSync(file, time, time);
+    return name;
+  }
+  const running = () => fs.readdirSync(path.join(queue, 'running')).sort();
+  const pending = () => fs.readdirSync(queue).filter(name => name.endsWith('.bat')).sort();
+  const children = new Map();
+  const completions = new Map();
+  const claimed = [];
+  const operate = (action, q, name) => {
+    assert.equal(q, queue);
+    if (action === 'queue-start') {
+      if (running().length >= checkoutCount) throw Object.assign(new Error('no free warm checkout'), { code: 3 });
+      claimed.push(name);
+      fs.renameSync(path.join(q, name), path.join(q, 'running', name));
+    } else {
+      assert.equal(action, 'queue-finish');
+      fs.renameSync(path.join(q, 'running', name), path.join(q, 'done', name));
+    }
+  };
+  const dispatch = name => {
+    let started;
+    const ready = new Promise(resolve => { started = resolve; });
+    const launch = () => {
+      const child = new EventEmitter();
+      children.set(name, child);
+      return child;
+    };
+    const done = runNext(home, name, { slots, operate, launch, started });
+    completions.set(name, done);
+    return Promise.race([ready, done]);
+  };
+  const poll = () => scan(home, { slots, dispatch });
+  const finish = async name => {
+    children.get(name).emit('close', 0);
+    assert.equal(await completions.get(name), 0);
+  };
+  const step = (pid, name, mode = 'shared') => {
+    live.add(pid);
+    return { ...holder(pid, mode), issue: name, jobKey: name.toLowerCase() };
+  };
+
+  const pictures = [add('picture-1', 'shared'), add('picture-2', 'staged')];
+  const [a, b] = pictures.map((name, i) => step(i + 1, name));
+  for (const picture of pictures) assert.equal(await poll(), picture);
+  assert(await slots.step(a));
+  assert(await slots.step(b));
+  const solos = [1, 2, 3].map(n => add('solo-' + n, 'solo'));
+  const morePictures = [add('picture-3', 'shared'), add('picture-4', 'staged'), add('picture-5', 'shared')];
+  const [first, second, third] = solos;
+  assert.equal(await poll(), first);
+  assert.equal(await poll(), morePictures[0], 'only the first solo gets a checkout even before its watchdog waits');
+  const firstTiming = step(3, first, 'solo');
+  assert.equal(await slots.step(firstTiming), null, 'both pictures are still using the GPU');
+  assert.equal(await slots.windowOpen(), false, 'the waiter has not opened its timing window yet');
+  for (const picture of morePictures.slice(1)) assert.equal(await poll(), picture);
+  assert.deepEqual(running(), [...pictures, first, ...morePictures].sort(), 'pictures can use every other checkout');
+  assert.deepEqual(pending(), [second, third]);
+  assert.deepEqual(claimed, [...pictures, first, ...morePictures], 'held solos did not spend an attempt');
+
+  const stagedTiming = step(4, morePictures[1], 'solo');
+  assert.equal(await slots.step(stagedTiming), null, 'an already-running staged job can join the timing line');
+  assert.equal(await poll(), null, 'there are no more admissible picture batches');
+  assert.equal(await slots.windowOpen(), true, 'deferred solos do not keep the timing window from opening');
+  await slots.release(a.token);
+  await slots.release(b.token);
+  await finish(pictures[0]);
+  assert.equal(await slots.step(stagedTiming), null, 'the staged job cannot jump the older timing waiter');
+  assert(await slots.step(firstTiming));
+  await slots.release(firstTiming.token);
+  await finish(first);
+  assert.equal(await poll(), null, 'the staged solo waiter now holds off another solo checkout');
+  assert(await slots.step(stagedTiming));
+  assert.equal(await poll(), null, 'the staged solo is still measuring');
+  await slots.release(stagedTiming.token);
+  assert.equal(await poll(), second, 'the next solo resumes in order after the timing window closes');
+  await finish(second);
+  assert.equal(await poll(), third);
+  for (const name of [third, pictures[1], ...morePictures]) await finish(name);
+  pass('3280: two shared steps, three queued solos, one solo checkout, and pictures fill the other slots');
+
+  const staged = 'staged 6 8';
+  const timingMark = after => `rem PC_GPU_QUEUE=${staged}\r\nrem PC_GPU_TIMING_AFTER=${after}\r\n`;
+  for (const after of ['../pictures.bat', 'timer.bat', '']) {
+    assert.throws(() => queueSpec(timingMark(after), 'timer.bat'), /PC_GPU_TIMING_AFTER/);
+  }
+  assert.throws(() => queueSpec(timingMark('pictures.bat').replace('staged', 'solo'), 'timer.bat'), /PC_GPU_TIMING_AFTER/);
+  assert.throws(() => queueSpec(timingMark('pictures.bat') + 'rem PC_GPU_TIMING_AFTER=other.bat', 'timer.bat'), /PC_GPU_TIMING_AFTER/);
+
+  // Make the timing wrappers older to prove they cannot claim while their own picture work is still running.
+  const prefixes = ['stage-a', 'stage-b', 'stage-c'];
+  const timers = prefixes.map(p => add(`${p}-timing`, staged, `${p}-pictures.bat`));
+  const producers = prefixes.map(p => add(`${p}-pictures`, staged));
+  const draining = [add('drain-1', 'shared'), add('drain-2', 'shared')];
+  capacity(home, 4);
+  for (const name of [...producers, ...draining]) assert.equal(await poll(), name);
+  assert.deepEqual(pending(), timers, 'no timing continuation has entered setup');
+  const stagedStep = (pid, name, mode) => ({ ...step(pid, name, mode), needs: { ram: 6, vram: 8 } });
+  for (const [i, name] of producers.entries()) {
+    const render = stagedStep(41 + i, name, 'shared');
+    assert(await slots.step(render), 'the staged picture phase has no timing gate');
+    await slots.release(render.token);
+  }
+  const drainSteps = draining.map((name, i) => step(21 + i, name));
+  for (const active of drainSteps) assert(await slots.step(active));
+  for (const name of producers) await finish(name);
+  assert.equal(await poll(), timers[0]);
+  const extraPictures = [add('extra-1', staged), add('extra-2', staged), add('extra-3', staged)];
+  assert.equal(await poll(), extraPictures[0], 'the first timing checkout counts even before it has a waiter');
+  const stagedTimers = timers.map((name, i) => stagedStep(31 + i, name, 'solo'));
+  assert.equal(await slots.step(stagedTimers[0]), null, 'the first staged timing step waits for both shared steps');
+  for (const picture of extraPictures.slice(1)) assert.equal(await poll(), picture);
+  assert.deepEqual(running(), [...draining, timers[0], ...extraPictures].sort(), 'only one of three timing continuations holds a warm checkout');
+  assert.deepEqual(pending(), timers.slice(1));
+  assert(timers.slice(1).every(name => !claimed.includes(name)), 'no extra warm reservations or attempts while timing is busy');
+  assert.equal(await poll(), null, 'held timing continuations do not prevent the first window from opening');
+  await slots.release(drainSteps[0].token);
+  assert.equal(await slots.step(stagedTimers[0]), null, 'one remaining shared step keeps the timing step waiting');
+  await slots.release(drainSteps[1].token);
+  for (const name of draining) await finish(name);
+  assert(await slots.step(stagedTimers[0]));
+  assert.equal(await poll(), timers[1], 'the next timing setup starts off GPU while the first measures');
+  assert.equal(await poll(), null, 'only one additional timing checkout may prepare');
+  assert.equal(await slots.step(stagedTimers[1]), null, 'the prepared job cannot measure alongside the current solo');
+  await slots.release(stagedTimers[0].token);
+  await finish(timers[0]);
+  assert.equal(await poll(), null, 'the watcher gives pictures an admission pass between timing windows');
+  assert(await slots.step(stagedTimers[1]), 'the next job gets the GPU after the first measurement releases');
+  assert.equal(await poll(), timers[2], 'the last continuation now starts off-GPU setup');
+  await slots.release(stagedTimers[1].token);
+  await finish(timers[1]);
+  for (const name of [timers[2], ...extraPictures]) await finish(name);
+  pass('3297: staged picture phases run first, then one timing continuation prepares while another measures alone');
 }
 
 async function lookupContention() {
@@ -702,7 +998,7 @@ async function windowsWatchdog() {
   const probe = path.join(home, 'probe.js');
   put(probe, `const fs = require('fs'); const { Slots } = require(${JSON.stringify(helper)});
 const slots = new Slots(${JSON.stringify(home)});
-const claims = slots.names().filter(n => n !== 'gpu_solo').map(n => slots.read(n)).filter(Boolean);
+const claims = slots.names().filter(n => /^gpu_slot_/.test(n)).map(n => slots.read(n)).filter(Boolean);
 const marker = process.argv[2];
 fs.writeFileSync(marker + '.tmp', JSON.stringify({ claims, pid: process.pid, weightEnv: process.env.PC_GPU_WEIGHT, modeEnv: process.env.PC_GPU_MODE }));
 fs.renameSync(marker + '.tmp', marker);
@@ -820,7 +1116,7 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
   assert.equal(held.code, 0, held.error);
   const soloMarker = path.join(home, 'solo_started.txt');
   const measuring = run(fakeGodot, `"${probe}" "${soloMarker}" 0 100 res://bench/scene_gate.tscn`, { PC_GPU_MODE: '' });
-  await until(() => !!rs.read('gpu_solo'));
+  await until(() => waitingSolo(rs));
   await sleep(1200); // longer than the command limit; queue time must not consume it
   assert(!fs.existsSync(soloMarker), 'measurement started alongside shared work');
   const arrival = client(['acquire', home, '847', String(process.pid), 'shared']);

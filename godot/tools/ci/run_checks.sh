@@ -144,7 +144,13 @@ run_check() {
   else
     why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"
     echo "  $name: FAIL ($why)"
-    failure_excerpt "$log"
+    if [ "$code" -gt 128 ]; then
+      echo '    crash tail (last 80 log lines):'
+      tail -n 80 "$log" | sed 's/^/    /' > "$T/logs/$name.crash"
+      cat "$T/logs/$name.crash"
+    else
+      failure_excerpt "$log"
+    fi
     return 1
   fi
 }
@@ -288,6 +294,14 @@ while IFS='|' read -r name script setup args; do
   if [ -s "$T/logs/$name.status" ] && cat "$T/logs/$name.report"; then
     [ "$(cat "$T/logs/$name.status")" = 0 ] || F=$((F+1))
     if grep -q "^  $name: SKIPPED " "$T/logs/$name.report"; then skipped=$((skipped+1)); fi
+    # Append from the parent in list order, since the workflow's summary filter omits backtrace lines.
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$T/logs/$name.crash" ]; then
+      {
+        printf '\n#### %s crash tail\n\n' "$name"
+        cat "$T/logs/$name.crash"
+        printf '\n'
+      } >> "$GITHUB_STEP_SUMMARY"
+    fi
   else
     echo "  $name: FAIL (worker did not record a complete result)"
     F=$((F+1))
