@@ -2855,7 +2855,7 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	var m := PackedInt32Array([-1, -1, -1])
 	var refined := 0
 	for t in range(0, idx.size() - 2, 3):
-		if (t & 255) == 0 and abort != null and abort.cancelled(): return {}
+		if (t & 255) == 0 and abort and abort.cancelled(): return {}
 		var a0 := idx[t]
 		var b0 := idx[t + 1]
 		var c0 := idx[t + 2]
@@ -2879,7 +2879,7 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 		stack.append(0)
 		while not stack.is_empty():
 			refined += 1
-			if (refined & 255) == 0 and abort != null and abort.cancelled(): return {}
+			if (refined & 255) == 0 and abort and abort.cancelled(): return {}
 			var n := stack.size()
 			var a := stack[n - 4]
 			var b := stack[n - 3]
@@ -2997,6 +2997,9 @@ static func _torn(plan: Dictionary, vl: PackedVector3Array, vp: PackedInt32Array
 
 static var cut_serial := false   # issue 1232: the one-thread cut, for fx/test/cold_kill_check.gd to compare against
 
+# Issue 3250: use truth tests for optional objects in the cut worker. In Godot 4.7.2, even a typed
+# object compared with null uses a dynamic operator whose first-use cache races (Godot #124010).
+
 # Issue 1279: Jolt's physics jobs use the same high-priority lanes. Reserve two beyond the low-priority cap across
 # all cuts, including cuts from another battle. The mutex only guards the count. A cut that finds no room works
 # on its own low-priority worker, which the budget already accounts for.
@@ -3100,7 +3103,7 @@ static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String
 
 
 static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, progress: CutWork = null) -> Array:
-	if abort != null and abort.cancelled(): return []
+	if abort and abort.cancelled(): return []
 	var seeds: PackedVector3Array = job["seeds"]
 	var plan: Dictionary = job.get("plan", {})
 	var warp: Array = job.get("warp", [])
@@ -3115,11 +3118,11 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# 5.4 s, longer than a capital's 2.67 s death, so a kill before the cut was ready lost its pieces.
 	var surfs: Array = job["surfs"]
 	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
-	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and (progress == null or progress.use_helpers)
+	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and (not is_instance_valid(progress) or progress.use_helpers)
 	var lanes := _reserve_cut_lanes(surfs.size(), share_lanes) if parallel and not plan.is_empty() and surfs.size() > 1 else 0
 	if lanes == 0:
 		for sd in surfs:
-			if abort != null and abort.cancelled(): return []
+			if abort and abort.cancelled(): return []
 			_cut_surface(job, sd, pieces, ns, plan, warp, seeds, abort)
 	else:
 		var parts: Array = []
@@ -3129,7 +3132,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			_cut_surface(job, surfs[i], (parts[i] as Dictionary)["pieces"], ns, plan, warp, seeds, abort),
 			surfs.size(), lanes, "death cut surfaces")
 		for part in parts:
-			if abort != null and abort.cancelled(): return []
+			if abort and abort.cancelled(): return []
 			var own: Array = part["pieces"]
 			for c in ns:
 				var src: Dictionary = own[c]
@@ -3141,8 +3144,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 				pts.append_array(src["pts"])
 				pc["pts"] = pts
 	# each piece seals its own boundary loops (no shared state), so the pieces seal side by side too
-	if abort != null and abort.cancelled(): return []
-	if progress != null:
+	if abort and abort.cancelled(): return []
+	if progress:
 		progress.set_stage("seal")
 	# Read-only fit reference, including the plating taken away by the cut. A piece on its own can have
 	# gaps on both sides of a narrow shelf, so its shell alone cannot tell an inside point from an outside one.
@@ -3153,11 +3156,11 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
 	if lanes == 0:
 		for pc in pieces:
-			if abort != null and abort.cancelled(): return []
+			if abort and abort.cancelled(): return []
 			_seal_edges(pc, abort)
 	else:
 		_run_cut_batch(func(i: int) -> void: _seal_edges(pieces[i], abort), pieces.size(), lanes, "death cut edges")
-	if abort != null and abort.cancelled(): return []
+	if abort and abort.cancelled(): return []
 	# The edge batch handed its lanes back, so the loops reserve their own (Artoo on PR 2427).
 	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
 	var sides := {}
@@ -3168,7 +3171,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	if job.get("seam_tell", false): _trace_tell(pieces)
 	if lanes == 0:
 		for pc in pieces:
-			if abort != null and abort.cancelled(): return []
+			if abort and abort.cancelled(): return []
 			_seal_loops(pc, abort, envelope, sides)
 	else:
 		_run_cut_batch(func(i: int) -> void: _seal_loops(pieces[i], abort, envelope, sides), pieces.size(), lanes, "death cut seals")
@@ -3220,7 +3223,7 @@ static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := fa
 	var pieces := _blank_pieces(job, plan, ns, ns)
 	var piece: PackedInt32Array = labels["piece"]
 	var seeds: PackedVector3Array = labels["seeds"]
-	var cancelled := abort.cancelled if abort != null else Callable()
+	var cancelled := abort.cancelled if abort else Callable()
 	var surfs: Array = (job["surfs"] as Array) + (labels["faces"] as Array)
 	var parallel := helpers and not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and surfs.size() > 1
 	var lanes := _reserve_cut_lanes(surfs.size() - 1, share_lanes) if parallel else 0
@@ -3237,7 +3240,7 @@ static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := fa
 			surfs.size(), lanes, "death label surfaces")
 		# Merge in the original surface order, regardless of which worker finished first.
 		for part in parts:
-			if not part["ok"] or (abort != null and abort.cancelled()): return []
+			if not part["ok"] or (abort and abort.cancelled()): return []
 			for i in ns:
 				var from: Dictionary = part["pieces"][i]
 				if from["n"] == 0: continue
@@ -3247,7 +3250,7 @@ static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := fa
 				pieces[i]["pts"] = pts
 				pieces[i]["n"] += from["n"]
 	for i in pieces.size():
-		if abort != null and abort.cancelled(): return []
+		if abort and abort.cancelled(): return []
 		var pc: Dictionary = pieces[i]
 		if not (pc["surfs"] as Array).any(func(sd: Dictionary) -> bool: return sd["skin"]):
 			return []
@@ -3289,7 +3292,7 @@ static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := fa
 
 static func _label_surface(job: Dictionary, sd: Dictionary, pieces: Array, piece: PackedInt32Array,
 		seeds: PackedVector3Array, abort: CutAbort, cancelled: Callable) -> bool:
-	if abort != null and abort.cancelled(): return false
+	if abort and abort.cancelled(): return false
 	var row := sd.duplicate()
 	if sd.has("joint_face"):
 		row["open_wounds"] = job["labels"]["wounds"]
@@ -3321,7 +3324,7 @@ static func _label_rim(arrays: Array) -> PackedVector3Array:
 
 # One surface of the hull, cut into the given pieces (issue 1232: on its own worker when the cut has a plan).
 static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int, plan: Dictionary, warp: Array, seeds: PackedVector3Array, abort: CutAbort) -> void:
-	if abort != null and abort.cancelled(): return
+	if abort and abort.cancelled(): return
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
 	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -3367,7 +3370,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	for c in ns:
 		buckets.append(PackedInt32Array())
 	for t in range(0, idx.size() - 2, 3):
-		if (t & 1023) == 0 and abort != null and abort.cancelled(): return
+		if (t & 1023) == 0 and abort and abort.cancelled(): return
 		var a = idx[t]
 		var b = idx[t + 1]
 		var cc = idx[t + 2]
@@ -3408,7 +3411,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			edge.append(q)
 			pc["edge"] = edge
 	for c in ns:
-		if abort != null and abort.cancelled(): return
+		if abort and abort.cancelled(): return
 		var tri: PackedInt32Array = buckets[c]
 		if tri.is_empty():
 			continue
@@ -3476,7 +3479,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 				# Mixed trim charts can have very different ranges. Quantizing
 				# them together can collapse the small triangles we just repaired.
 				fmt &= ~Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
-			if abort != null and abort.cancelled(): return
+			if abort and abort.cancelled(): return
 		pc["surfs"].append({"arrays": na, "mat": sd["mat"], "interior": sd.get("interior", false), "fmt": fmt, "tur": int(sd.get("tur", -1)), "skin": bool(sd.get("skin", false))})
 		if sd.get("room_finish", false): pc["surfs"][-1]["room_finish"] = true
 		if sd.get("kit_detail", false): pc["surfs"][-1]["kit_detail"] = true
@@ -3516,7 +3519,7 @@ static func _seal_edges(pc: Dictionary, abort: CutAbort = null) -> void:
 	for sd in pc["surfs"]:
 		var verts: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
 		for i in verts.size():
-			if (i & 1023) == 0 and abort != null and abort.cancelled(): return
+			if (i & 1023) == 0 and abort and abort.cancelled(): return
 			var p := verts[i]
 			if not p.is_finite(): continue
 			if first:
@@ -3536,7 +3539,7 @@ static func _seal_edges(pc: Dictionary, abort: CutAbort = null) -> void:
 		ids.resize(pts.size())
 		ids.fill(-1)
 		for i in pts.size():
-			if (i & 1023) == 0 and abort != null and abort.cancelled(): return
+			if (i & 1023) == 0 and abort and abort.cancelled(): return
 			if not pts[i].is_finite(): continue
 			var key := Vector3i((pts[i] / quantum).round())
 			if not welds.has(key):
@@ -3545,7 +3548,7 @@ static func _seal_edges(pc: Dictionary, abort: CutAbort = null) -> void:
 			ids[i] = int(welds[key])
 			if bool(sd.get("skin", false)): skin_points[ids[i]] = true
 		for t in range(0, idx.size() - 2, 3):
-			if (t & 1023) == 0 and abort != null and abort.cancelled(): return
+			if (t & 1023) == 0 and abort and abort.cancelled(): return
 			for j in 3:
 				var ka := ids[idx[t + j]]
 				var kb := ids[idx[t + (j + 1) % 3]]
@@ -3583,7 +3586,7 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 	var adj := {}
 	var edge_count := 0
 	for key in all_edges:
-		if (edge_count & 255) == 0 and abort != null and abort.cancelled(): return
+		if (edge_count & 255) == 0 and abort and abort.cancelled(): return
 		edge_count += 1
 		for j in 2:
 			if not adj.has(key[j]): adj[key[j]] = []
@@ -3595,10 +3598,10 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 	pc["rim_loops"] = 0
 	var walked := 0
 	for start in adj:
-		if abort != null and abort.cancelled(): return
+		if abort and abort.cancelled(): return
 		var walk: Array = [start]
 		while not walk.is_empty():
-			if (walked & 255) == 0 and abort != null and abort.cancelled(): return
+			if (walked & 255) == 0 and abort and abort.cancelled(): return
 			walked += 1
 			var at: int = walk.back()
 			var next := -1
@@ -3638,13 +3641,13 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 		arr[Mesh.ARRAY_COLOR] = cap["c"]
 		if int(pc.get("cap_kind", CAP_METAL)) != CAP_FLESH:
 			_section_cap_charts(arr, _section_texel_scale(float(pc.get("L", 1.0))), abort)
-			if abort != null and abort.cancelled(): return
+			if abort and abort.cancelled(): return
 		pc["cap"] = arr
 
 
 static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: AABB, quantum: float,
 		pc: Dictionary, hull_opening := true, abort: CutAbort = null) -> void:
-	if abort != null and abort.cancelled(): return
+	if abort and abort.cancelled(): return
 	var centre := Vector3.ZERO
 	for p in outline: centre += p
 	centre /= outline.size()
@@ -3675,7 +3678,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		var bend := 0.42 if torn and kind == CAP_METAL else 0.12
 		inset.append(p + (centre - p) * 0.018 + inward * depth * (1.0 + rough * bend))
 	var indices := Geometry2D.triangulate_polygon(polygon)
-	if abort != null and abort.cancelled(): return
+	if abort and abort.cancelled(): return
 	if indices.is_empty():
 		# Imported non-planar/self-overlapping loops can fail 2D ear clipping.
 		# A boundary-only zipper still seals them without a hub or radial spokes.
@@ -3808,7 +3811,7 @@ class SectionFit:
 				var stop := bounds.end[axis] if inward[axis] > 0.0 else bounds.position[axis]
 				room = minf(room, (stop - front[axis]) / inward[axis])
 			room = maxf(0.0, room)
-			if shell != null and room > quantum * 2.0:
+			if shell and room > quantum * 2.0:
 				var hit := shell.intersect_segment(front + inward * quantum * 2.0, front + inward * room)
 				if not hit.is_empty(): room = front.distance_to(hit["position"]) * 0.78
 			samples[p] = Vector4(front.x, front.y, front.z, room)
@@ -3816,7 +3819,7 @@ class SectionFit:
 		return Vector3(sample.x, sample.y, sample.z) + inward * sample.w * at
 
 	func inside(p: Vector3) -> bool:
-		if envelope == null: return true
+		if not is_instance_valid(envelope): return true
 		if not enclosed.has(p):
 			# The tear can leave a hole in one axis. Two opposing hits on either section axis still enclose the point.
 			enclosed[p] = (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
@@ -3824,7 +3827,7 @@ class SectionFit:
 		return enclosed[p]
 
 	func shows_room(footprint: PackedVector2Array, rect: Rect2) -> bool:
-		if rooms == null: return false
+		if not is_instance_valid(rooms): return false
 		# A fitted room is needed only where the opening does not already look into
 		# the ship's own deck or machinery. Count hits in front of this bay's seal.
 		var visible := 0
@@ -3847,7 +3850,7 @@ static func _section_envelope(pieces: Array, abort: CutAbort) -> TriangleMesh:
 		for sd in pc["surfs"]:
 			if not bool(sd.get("skin", false)): continue
 			_section_faces(sd, faces, abort)
-			if abort != null and abort.cancelled(): return null
+			if abort and abort.cancelled(): return null
 	return _section_trimesh(faces)
 
 
@@ -3855,7 +3858,7 @@ static func _section_faces(sd: Dictionary, faces: PackedVector3Array, abort: Cut
 	var verts: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
 	var idx: PackedInt32Array = sd["arrays"][Mesh.ARRAY_INDEX]
 	for i in idx.size():
-		if (i & 1023) == 0 and abort != null and abort.cancelled(): return
+		if (i & 1023) == 0 and abort and abort.cancelled(): return
 		faces.append(verts[idx[i]])
 
 
@@ -3872,7 +3875,7 @@ static func _section_shell(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
 		if bool(sd.get("interior", false)) or int(sd.get("tur", -1)) >= 0: continue
 		if skin_only and not bool(sd.get("skin", false)): continue
 		_section_faces(sd, faces, abort)
-		if abort != null and abort.cancelled(): return null
+		if abort and abort.cancelled(): return null
 	return _section_trimesh(faces)
 
 
@@ -3881,7 +3884,7 @@ static func _section_rooms(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
 	for sd: Dictionary in pc["surfs"]:
 		if not bool(sd.get("kit_detail", false)): continue
 		_section_faces(sd, faces, abort)
-		if abort != null and abort.cancelled(): return null
+		if abort and abort.cancelled(): return null
 	return _section_trimesh(faces)
 
 
@@ -3920,7 +3923,7 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 		# Let the authored room occupy the mouth. The old depth limit was tied to the
 		# lip, placing a false wall across the first row of kit details on thick hulls.
 		# SectionFit still clamps each vertex to its first real shell hit.
-		var tagged := fit.rooms != null
+		var tagged := is_instance_valid(fit.rooms)
 		var room_depth := minf(narrow * (1.20 if tagged else 0.85), float(pc.get("L", 1.0)) * (0.17 if tagged else 0.13))
 		fit.depth = maxf(fit.depth, room_depth)
 	fit.envelope = cap.get("envelope")
@@ -3929,20 +3932,20 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	var faction := str(pc.get("faction", "voidsworn"))
 	if faction.is_empty(): faction = "voidsworn"
 	var bend := float(RUPTURE.interior_of(faction).get("cut", {}).get("bend", 0.0))
-	if abort != null and abort.cancelled(): return false
+	if abort and abort.cancelled(): return false
 	if kind != CAP_FLESH:
 		if not _section_recess(cap, fit, outline, rim, polygon, indices, inset, abort): return false
 		# The seal shrinks toward its backing. Keep freestanding modules away
 		# from its sloping side faces so they cannot share the liner's plane.
 		var inner := Geometry2D.offset_polygon(polygon, -narrow * 0.08, Geometry2D.JOIN_MITER)
 		for footprint in inner:
-			if abort != null and abort.cancelled(): break
+			if abort and abort.cancelled(): break
 			if fit.shows_room(footprint, rect): continue
 			_section_modules(cap, fit, footprint, rect, narrow, kind == CAP_GLASS, faction, bend)
 		return true
 	var covered := false
 	for footprint in inset:
-		if abort != null and abort.cancelled(): break
+		if abort and abort.cancelled(): break
 		if authored and not _section_loft(cap, fit, footprint, 0.83, 0.97, CAP_WALL): continue
 		covered = true
 		# The old hulls have no authored bone; put two curved struts in the membrane opening.
@@ -3968,7 +3971,7 @@ static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVec
 	var back := PackedVector3Array()
 	var has_depth := false
 	for i in polygon.size():
-		if (i & 63) == 0 and abort != null and abort.cancelled(): return false
+		if (i & 63) == 0 and abort and abort.cancelled(): return false
 		var edge := polygon[i]
 		var q := edge * scale if scale < 1.0 else _section_inset_point(edge, inset)
 		var p := fit.point(q, 0.88)
@@ -3986,7 +3989,7 @@ static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVec
 		mouth.append(lip)
 		back.append(p)
 	if not has_depth: return false
-	if fit.shell != null:
+	if fit.shell:
 		_section_clear_backing(fit, back, mouth, indices, abort)
 	var patch := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
 	var wall := Color(CAP_WALL.r, CAP_WALL.g, 0.88)
@@ -4017,7 +4020,7 @@ static func _section_clear_backing(fit: SectionFit, back: PackedVector3Array, mo
 	var gap := clampf(fit.bounds.size.length() * 0.0007, 0.004, 0.016)
 	var close := {}
 	for i in range(0, indices.size(), 3):
-		if (i & 255) == 0 and abort != null and abort.cancelled(): return
+		if (i & 255) == 0 and abort and abort.cancelled(): return
 		var a := back[indices[i]]
 		var b := back[indices[i + 1]]
 		var c := back[indices[i + 2]]
@@ -4224,7 +4227,7 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort) -> vo
 	uv.resize(verts.size())
 	tangents.resize(verts.size() * 4)
 	for i in range(0, verts.size(), 3):
-		if (i & 1023) == 0 and abort != null and abort.cancelled(): return
+		if (i & 1023) == 0 and abort and abort.cancelled(): return
 		var axes := _section_chart(normals[i])
 		var u := Vector3.ZERO
 		var v := Vector3.ZERO
