@@ -3,6 +3,8 @@
 // pc-out-<job> under <attempt folder name>/: result folders and top text files, files over 10 MB listed in
 // skipped_over_10MB.txt in the form opus_job_head.ps1 proves, a resend replaces the folder, dry sends nothing, and a folder
 // outside voidsworn_test is refused. Uses Windows PowerShell 5.1 locally and pwsh in Linux CI.
+// Dec 7 2026: relays go to voidsworn-relay-2 (PC_TEST_RELAY2_SOURCE here); relay/ receipts still prove against the old
+// voidsworn-relay (PC_TEST_RELAY_SOURCE, oldRelay here), and an old relay/ init guess moves to relay2/ once it lands there.
 const assert = require('assert');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { spawnSync } = require('child_process');
@@ -11,8 +13,9 @@ const shell = (process.platform === 'win32' ? ['powershell.exe'] : ['pwsh']).fin
 if (!shell) { console.log('SKIP relay_push fixtures: PowerShell is unavailable'); process.exit(0); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-push-'));
 const profile = path.join(tmp, 'profile'), vt = path.join(profile, 'Downloads', 'voidsworn_test');
-const relaySource = path.join(tmp, 'relay.git');
-const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_RELAY_SOURCE: relaySource };
+const relaySource = path.join(tmp, 'relay2.git');
+const oldRelay = path.join(tmp, 'relay.git');
+const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_RELAY_SOURCE: oldRelay, PC_TEST_RELAY2_SOURCE: relaySource };
 const write = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
 const git = (args) => { const r = spawnSync('git', args, { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 const runScript = (script, ...args) => {
@@ -23,6 +26,10 @@ const runScript = (script, ...args) => {
 const run = (...args) => runScript('relay_push.ps1', ...args);
 try {
   git(['init', '-q', '--bare', relaySource]);
+  git(['init', '-q', '--bare', oldRelay]);
+  require(path.join(ROOT, 'tools', 'pc', 'relay2_push_tests.js')).testStagedRelay({
+    assert, fs, path, vt, write, git, relaySource, runScript, env
+  });
   const timingName = 'timing-' + 'a'.repeat(32);
   const timing = path.join(vt, 'board_c', 'issue-2792', timingName);
   write(path.join(timing, 'timing.jsonl'), '{"seconds":2}\n');
@@ -44,7 +51,7 @@ try {
   let r = run('opus1657', at, 'dry');
   assert.equal(r.status, 0, r.out);
   assert(/would send out_20261122_140000_1\/out_new\/shot\.png/.test(r.out) && /dry run: nothing sent/.test(r.out), 'dry lists: ' + r.out);
-  assert(git(['--git-dir', relaySource, 'for-each-ref', '--format=%(refname)']) === timingRef, 'dry sends nothing');
+  assert.deepEqual(git(['--git-dir', relaySource, 'for-each-ref', '--format=%(refname)']).split('\n'), ['refs/heads/pc-out-3309', timingRef], 'dry sends nothing');
   r = run('opus1657', at);
   assert.equal(r.status, 0, r.out);
   const ls = git(['--git-dir', relaySource, 'ls-tree', '-r', '--name-only', 'refs/heads/pc-out-opus1657']).split('\n').sort();
@@ -53,7 +60,7 @@ try {
   const skipped = git(['--git-dir', relaySource, 'show', 'refs/heads/pc-out-opus1657:out_20261122_140000_1/skipped_over_10MB.txt']);
   assert(/^out_new[\\/]big\.bin 11\.0 MB$/.test(skipped.trim()) && skipped.includes('out_new\\big.bin'), 'skip list in the proof form: ' + skipped);
   assert.equal(git(['--git-dir', relaySource, 'show', 'refs/heads/pc-out-opus1657:out_20261122_140000_1/out_new/shot.png']), 'png bytes');
-  assert(/receipt place: relay\/pc-out-opus1657 out_20261122_140000_1/.test(r.out) && /picture link: https:\/\/github\.com\/rcbailey12\/voidsworn-relay\/blob\/[0-9a-f]{40}\/out_20261122_140000_1\/out_new\/shot\.png/.test(r.out), 'links: ' + r.out);
+  assert(/receipt place: relay2\/pc-out-opus1657 out_20261122_140000_1/.test(r.out) && /picture link: https:\/\/github\.com\/rcbailey12\/voidsworn-relay-2\/blob\/[0-9a-f]{40}\/out_20261122_140000_1\/out_new\/shot\.png/.test(r.out), 'links: ' + r.out);
   // a second attempt adds to the branch; a resend of the first replaces its folder whole
   const at2 = path.join(vt, 'opus1657', 'out_20261122_150000_2');
   write(path.join(at2, 'out_new', 'shot.png'), 'second');
@@ -148,7 +155,7 @@ try {
   write(path.join(at7, 'Profile', 'settings.cfg'), 'top-level profile');
   write(path.join(closeTest, 'profile.txt'), 'a normal file');
   write(path.join(at7, 'status.txt'), 'PASS');
-  git(['--git-dir', path.join(vt, 'relay-mirror.git'), 'config', 'core.longpaths', 'false']);
+  git(['--git-dir', path.join(vt, 'relay2-mirror.git'), 'config', 'core.longpaths', 'false']);
   r = run('opus1830', at7);
   assert.equal(r.status, 0, r.out);
   const longRef = 'refs/heads/pc-out-opus1830';
@@ -202,7 +209,7 @@ try {
   git(['-C', seed, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture']);
   git(['clone', '-q', '--mirror', seed, mirror]);
   Object.assign(env, { USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: mirror, PC_TEST_SOURCE: seed,
-    PC_RUN_TEMP: testTemp, PC_TEST_COMMAND_LINES: 'fixture', PC_TEST_JANITOR_NOW: '2030-01-03T00:00:00Z' });
+    PC_RUN_TEMP: testTemp, PC_TEST_JANITOR_TEMP_BASE: tmp, PC_TEST_COMMAND_LINES: 'fixture', PC_TEST_JANITOR_NOW: '2030-01-03T00:00:00Z' });
   const backfill = 'opus1839backfill', unrelayed = 'opus1839unrelayed', newest = 'opus1839new';
   for (const name of [backfill, unrelayed]) {
     const attempt = attemptFor(name);
@@ -229,15 +236,19 @@ try {
     return dry.out;
   }
   function decision(report, name) {
-    const job = path.dirname(attemptFor(name));
-    const line = report.split(/\r?\n/).find(row => row.startsWith(`would keep ${job} (`) || row.startsWith(`would remove ${job} (`));
+    const dir = attemptFor(name);
+    const line = report.split(/\r?\n/).find(row => row.startsWith(`relayed results kept: ${dir} (`) || row.startsWith(`relayed results would remove: ${dir} (`));
     assert(line, report);
     return line;
   }
+  const proofFixtures = require(path.join(ROOT, 'tools', 'pc', 'janitor_relay_proof_tests.js'));
+  const proofContext = { assert, fs, path, vt, tmp, write, run, git, relaySource, oldRelay, dryJanitor, runScript };
+  proofFixtures.testFinishedAttemptProof(proofContext);
+  proofFixtures.testRelay1Fallback(proofContext);
   dateTree(path.dirname(attemptFor(backfill)));
   dateTree(path.dirname(attemptFor(unrelayed)));
   let dryReport = dryJanitor();
-  assert.match(decision(dryReport, backfill), /would keep.*2 of 4 out files are not on a relay branch/);
+  assert.match(decision(dryReport, backfill), /kept: .*unproven result stays local: .*checkout_leftovers/);
   const beforeBackfill = relayTip(backfill);
   r = run(backfill, attemptFor(backfill), 'leftovers');
   assert.equal(r.status, 0, r.out);
@@ -255,8 +266,8 @@ try {
   assert.match(r.out, /original result missing or different[\s\S]*missing-result\.txt/);
   assert.equal(relayTip(unrelayed), beforeRefusal, 'an unrelayed result prevents any backfill push');
   dryReport = dryJanitor();
-  assert.match(decision(dryReport, backfill), /would remove.*helper folder with its results relayed/);
-  assert.match(decision(dryReport, unrelayed), /would keep.*3 of 5 out files are not on a relay branch/);
+  assert.match(decision(dryReport, backfill), /would remove:/);
+  assert.match(decision(dryReport, unrelayed), /kept: .*unproven result stays local/);
   assert(fs.existsSync(path.join(attemptFor(backfill), savedFile)), 'backfill and dry run keep the existing files on disk');
 
   // A normal relay happens first, then the existing head cleanup saves checkout work and relays it before its receipt.
@@ -267,6 +278,7 @@ try {
   write(path.join(newAttempt, 'new', 'work.txt'), 'new job work');
   write(path.join(newAttempt, 'new', 'tracked.txt'), 'a tracked edit\n');
   write(path.join(newAttempt, 'done.txt'), 'PASS\r\n');
+  // An init guess from before Dec 7 (relay/): the relay lands on voidsworn-relay-2 and the proof follows it there.
   write(path.join(newAttempt, 'relay_branch.txt'), `relay/pc-out-${newest} ${attemptName}\r\n`);
   write(path.join(newAttempt, 'out_new', 'result.txt'), 'new job result');
   r = run(newest, newAttempt);
@@ -275,14 +287,15 @@ try {
   assert(!fs.existsSync(path.join(newAttempt, 'relay_receipt.txt')));
   r = runScript('jobs/opus_job_head.ps1', 'dropcheckouts', newAttempt);
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /saved 1 changed and 1 new file[\s\S]*relay receipt written/);
+  assert.match(r.out, /saved 1 changed and 1 new file[\s\S]*relay receipt written: relay2\/pc-out-opus1839new/);
+  assert.match(r.out, /results relayed: .* on relay2\/pc-out-opus1839new/);
   assert.equal(git(['--git-dir', relaySource, 'rev-parse', `${relayTip(newest)}^`]), firstTip);
   assert.match(relayFile(newest, path.join(leftPath, 'leftovers.txt')), /copied .*work\.txt/);
   assert.match(relayFile(newest, path.join(leftPath, 'changes.patch')), /\+a tracked edit/);
   assert.equal(relayFile(newest, savedFile), 'new job work');
   assert.equal(relayFile(newest, 'relay_receipt.txt'), fs.readFileSync(path.join(newAttempt, 'relay_receipt.txt'), 'utf8').trim());
   dateTree(path.dirname(newAttempt));
-  assert.match(decision(dryJanitor(), newest), /would remove.*helper folder with its results relayed/);
+  assert.match(decision(dryJanitor(), newest), /would remove:/);
   console.log('PASS: new checkout leftovers and receipt relayed, backfilled job saved by janitor dry run, unrelayed result kept');
 
   // The checkout proof must leave a listed long-path cache on disk, without ignoring another profile folder.
@@ -294,7 +307,7 @@ try {
   const longCache = longFile(path.join(cacheAttempt, cacheKey, 'x'.repeat(35), 'shader_cache'));
   write(longCache, 'long cache stays local');
   write(path.join(cacheAttempt, 'done.txt'), 'PASS\r\n');
-  write(path.join(cacheAttempt, 'relay_branch.txt'), `relay/pc-out-${cacheJob} ${attemptName}\r\n`);
+  write(path.join(cacheAttempt, 'relay_branch.txt'), `relay2/pc-out-${cacheJob} ${attemptName}\r\n`);
   write(path.join(cacheAttempt, 'out_new', 'result.txt'), 'result with a local cache');
   r = run(cacheJob, cacheAttempt);
   assert.equal(r.status, 0, r.out);
@@ -324,5 +337,42 @@ try {
   assert.equal(r.status, 0, r.out);
   assert.equal(relayTip(cacheJob), cacheTip, 'backfill accepts the listed cache and preserves the manifest');
   console.log('PASS: listed 330-character cache stays local, unlisted profile blocks proof, and checkout work is relayed');
+
+  // Dec 7 2026: an attempt relayed before the switch keeps its relay/ receipt, and it still proves on the old relay repo
+  // (its own mirror, relay-mirror.git) while every new relay goes to voidsworn-relay-2.
+  const oldJob = 'opus1839old';
+  const oldAttempt = attemptFor(oldJob);
+  r = runScript('jobs/opus_job_head.ps1', 'checkout', oldAttempt, 'new', pin);
+  assert.equal(r.status, 0, r.out);
+  write(path.join(oldAttempt, 'done.txt'), 'PASS\r\n');
+  write(path.join(oldAttempt, 'out_new', 'result.txt'), 'result relayed before the switch');
+  r = run(oldJob, oldAttempt);
+  assert.equal(r.status, 0, r.out);
+  const oldRef = `refs/heads/pc-out-${oldJob}`;
+  git(['--git-dir', relaySource, 'push', '-q', oldRelay, `${oldRef}:${oldRef}`]);
+  git(['--git-dir', relaySource, 'update-ref', '-d', oldRef]);
+  git(['--git-dir', path.join(vt, 'relay2-mirror.git'), 'update-ref', '-d', oldRef]);
+  write(path.join(oldAttempt, 'relay_receipt.txt'), `relay/pc-out-${oldJob} ${attemptName}\r\n`);
+  r = runScript('jobs/opus_job_head.ps1', 'dropcheckouts', oldAttempt);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /results relayed: .* on relay\/pc-out-opus1839old/);
+  assert(!fs.existsSync(path.join(oldAttempt, 'new')), r.out);
+  assert.equal(git(['--git-dir', path.join(vt, 'relay-mirror.git'), 'config', '--get', 'remote.origin.url']), oldRelay);
+  assert.equal(git(['--git-dir', relaySource, 'for-each-ref', oldRef]), '', 'nothing new went to voidsworn-relay-2 for the old receipt');
+  // The same old receipt with a result the old relay lacks keeps the checkout: no relay2/ stand-in for a real receipt.
+  const oldMissing = 'opus1839oldmissing';
+  const missingAttempt = attemptFor(oldMissing);
+  r = runScript('jobs/opus_job_head.ps1', 'checkout', missingAttempt, 'new', pin);
+  assert.equal(r.status, 0, r.out);
+  write(path.join(missingAttempt, 'done.txt'), 'PASS\r\n');
+  write(path.join(missingAttempt, 'out_new', 'result.txt'), 'only on voidsworn-relay-2');
+  r = run(oldMissing, missingAttempt);
+  assert.equal(r.status, 0, r.out);
+  write(path.join(missingAttempt, 'relay_receipt.txt'), `relay/pc-out-${oldMissing} ${attemptName}\r\n`);
+  r = runScript('jobs/opus_job_head.ps1', 'dropcheckouts', missingAttempt);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /checkouts kept: .*relay\/pc-out-opus1839oldmissing/);
+  assert(fs.existsSync(path.join(missingAttempt, 'new')), r.out);
+  console.log('PASS: relay/ receipts prove on the old relay repo, relay2/ is where new relays go');
   console.log('PASS: relay_push sends result folders and top text files to pc-out-<job>, lists large files and Godot caches, handles long paths, resends replace, dry sends nothing, links refused, bounded batches');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

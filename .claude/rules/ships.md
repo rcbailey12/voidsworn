@@ -80,12 +80,12 @@ identity (mass, outline from above, character, palette, where the big features s
 object, takes guns from the hull's Godot rules table slots as batteries that make sense, carries every tier and change of height the
 picture shows, and lists every change on the sheet. Why: "Use it to guide, not the very final exact design" (R207); "The guns
 look randomly placed and don't make sense... the builds look like square blocks basically" and "The concept should inform and
-guide but it's not a final play by play guide" (R213). Set: Ryan, Nov 11. Ids: R25 (concepts are inspiration), R207, R213.
+guide but it's not a final play by play guide" (R213). Set: Ryan, Nov 11. Ids: R25 (concepts are inspiration), R207, R213. The silhouette and look follow the concept; structure and logic are the builder's (R337: "very far from the concepts... looks pretty bad"; settled R569).
 The Board is the final designer and director (R233). Muse supplies written design and research; Codex makes concept pictures
 (R451). Between an accepted concept and the build the Board makes
 the design calls, family distinctness included (a class that reads as a small copy of another class from above is changed in
 the build), lists them on the sheet and shows Ryan the result instead of asking first. Ryan's picks of concepts and his
-verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Nov 24 (R451).
+verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Nov 24 (R451). The Board decides how; Ryan sees the final look of every ship before its rebake (R547), and docs/RYANS_BAR.md says what good means (R569).
 
 5.3 **The settled build method is binding** (docs/playbooks/ships.md section 0; docs/ship_pipeline/RECIPE.md): the hull designed
 on the approved build sheet (5.1, 5.2), which the recipe builds as it is and never traces again (issue 592), with the stage 2
@@ -171,7 +171,7 @@ issue 600). Ids: ships-2c.
 
 5.18 **The ship detail standard: textures by size (as floors, never ceilings, R555), AO and LODs on import, one authored look, full hard points.** For every
 ship from now on: (1) stage 7 exports maps by the ship's length band, flagships and battleships (length 21 and up) at 4096
-(stage 5 already bakes 4096), cruisers, carriers, destroyers and frigates (6.5 to 16.5) at 2048, strike craft (1.6) at 1024
+(stage 5 bakes 4096 by default, larger when the ship json sets `bake_res`; a map above 4096 adds its VRAM to the scene total, which stays inside the 16 GB card, RULEBOOK 3.4), cruisers, carriers, destroyers and frigates (6.5 to 16.5) at 2048, strike craft (1.6) at 1024
 (issue 1680; R555, Ryan Dec 6 2026: these are minimums, any ship may go larger, cruisers and destroyers 4096 included; R554: a shared faction trim sheet plus one small per-ship mask is piloted on V16_37 and I15_11 only and may
 break these bands; the fleet standard changes only after Ryan sees that pilot); (2) every hull gets a calibrated `ao_light_affect` (never Godot's default 0.0; per faction in look.gd READ, 0.35
 to 0.55, Glasswrights 0.2) and automatic Godot mesh LODs on import (issues 1678, 1679); (3) each faction's paint stack moves

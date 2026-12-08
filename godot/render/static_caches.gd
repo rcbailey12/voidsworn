@@ -15,6 +15,7 @@ const SCRIPTS := [
 	"res://render/sky_read.gd",
 	"res://scenes/battle/fx_stub.gd",
 	"res://fx/fx.gd",
+	"res://fx/fx_death.gd",   # issue 3038: the session's kept load-cover cuts (their pieces hold the seam tell mesh)
 	"res://fx/fx_hull.gd",
 	"res://fx/terrain_scorch.gd",
 	"res://fx/fx_layers.gd",   # issue 2419: layer-split switch (its loaded layer scripts)
@@ -30,6 +31,7 @@ const SCRIPTS := [
 	"res://world/world_living.gd",
 	"res://world/blocker_visuals.gd",
 	"res://ui/campaign/map3d_props.gd",
+	"res://ui/campaign/flagship_podium.gd",
 	"res://ui/battle/brand.gd",
 	"res://ui/battle/icons/keel_icons.gd",
 	"res://ui/theme/glass_shell.gd",

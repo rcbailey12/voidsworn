@@ -1,0 +1,663 @@
+{
+ "about": "Issue 3061 (R554 item 1): the shield cage on the slice ships V16_37 (Sunward Vigil) and I15_11 (Glasswright Prism) at rest, at rest selected, on a full-shield hit, on a weak-shield hit and through the collapse (stills plus a clip), cameras 170 and 26. OPUS3061_CAGE.bat runs this file on four sides: control (main), head (cage), head with VS_SHIELD_LOOK=fitted (today's shell), head with VS_SHIELD_REST=edge (Neon's mid option). Run 3 adds the Meridian cruiser H9_23 (hex cells pop) and the Hullbreaker cruiser C15s_23 (patches sputter): a hit and the collapse. The rest_sel row only differs on the edge side; a commit without the tgt_selected key shows it as plain rest.",
+ "cameras": [
+  170,
+  26
+ ],
+ "cell": [
+  960,
+  540
+ ],
+ "crop": {
+  "170": [
+   960,
+   540
+  ],
+  "26": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "c3061_V16_37_rest",
+   "label": "V16_37 Sunward Vigil: at rest, shield up (cage: clear)",
+   "group": "3061 shield cage",
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "focus": "target",
+   "do": "hold",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "c3061_V16_37_rest_sel",
+   "label": "V16_37 Sunward Vigil: at rest, ship selected (edge side: thin edge on its live sides)",
+   "group": "3061 shield cage",
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "focus": "target",
+   "do": "hold",
+   "tgt_selected": true,
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "c3061_V16_37_hit",
+   "label": "V16_37 Sunward Vigil: full shield, one hit: +0.03 / +0.25 / +0.6 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "focus": "target",
+   "shield_left": 6,
+   "shield_max": 6,
+   "windows": [
+    [
+     "impact",
+     0.03,
+     1
+    ],
+    [
+     "impact",
+     0.25,
+     1
+    ],
+    [
+     "impact",
+     0.6,
+     1
+    ]
+   ],
+   "key": 0,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "shield"
+  },
+  {
+   "id": "c3061_V16_37_weak",
+   "label": "V16_37 Sunward Vigil: 1 of 6 left, one hit (tighter, hotter): +0.03 / +0.25 / +0.6 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "focus": "target",
+   "shield_left": 1,
+   "shield_max": 6,
+   "windows": [
+    [
+     "impact",
+     0.03,
+     1
+    ],
+    [
+     "impact",
+     0.25,
+     1
+    ],
+    [
+     "impact",
+     0.6,
+     1
+    ]
+   ],
+   "key": 0,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "shield"
+  },
+  {
+   "id": "c3061_V16_37_break",
+   "label": "V16_37 Sunward Vigil: collapse +0.1 / +0.45 / +0.95 / +1.35 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "windows": [
+    [
+     "event",
+     0.1,
+     1
+    ],
+    [
+     "event",
+     0.45,
+     1
+    ],
+    [
+     "event",
+     0.95,
+     1
+    ],
+    [
+     "event",
+     1.35,
+     1
+    ]
+   ],
+   "key": 2
+  },
+  {
+   "id": "c3061_V16_37_break_clip",
+   "label": "V16_37 Sunward Vigil: collapse clip, -0.1 to +1.4 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     -0.1,
+     46
+    ]
+   ]
+  },
+  {
+   "id": "c3061_I15_11_rest",
+   "label": "I15_11 Glasswright Prism: at rest, shield up (cage: clear)",
+   "group": "3061 shield cage",
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "do": "hold",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "c3061_I15_11_rest_sel",
+   "label": "I15_11 Glasswright Prism: at rest, ship selected (edge side: thin edge on its live sides)",
+   "group": "3061 shield cage",
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "do": "hold",
+   "tgt_selected": true,
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "c3061_I15_11_hit",
+   "label": "I15_11 Glasswright Prism: full shield, one hit: +0.03 / +0.25 / +0.6 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "shield_left": 6,
+   "shield_max": 6,
+   "windows": [
+    [
+     "impact",
+     0.03,
+     1
+    ],
+    [
+     "impact",
+     0.25,
+     1
+    ],
+    [
+     "impact",
+     0.6,
+     1
+    ]
+   ],
+   "key": 0,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "shield"
+  },
+  {
+   "id": "c3061_I15_11_weak",
+   "label": "I15_11 Glasswright Prism: 1 of 6 left, one hit (tighter, hotter): +0.03 / +0.25 / +0.6 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "shield_left": 1,
+   "shield_max": 6,
+   "windows": [
+    [
+     "impact",
+     0.03,
+     1
+    ],
+    [
+     "impact",
+     0.25,
+     1
+    ],
+    [
+     "impact",
+     0.6,
+     1
+    ]
+   ],
+   "key": 0,
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "shield"
+  },
+  {
+   "id": "c3061_I15_11_break",
+   "label": "I15_11 Glasswright Prism: collapse +0.1 / +0.45 / +0.95 / +1.35 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "windows": [
+    [
+     "event",
+     0.1,
+     1
+    ],
+    [
+     "event",
+     0.45,
+     1
+    ],
+    [
+     "event",
+     0.95,
+     1
+    ],
+    [
+     "event",
+     1.35,
+     1
+    ]
+   ],
+   "key": 2
+  },
+  {
+   "id": "c3061_I15_11_break_clip",
+   "label": "I15_11 Glasswright Prism: collapse clip, -0.1 to +1.4 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     -0.1,
+     46
+    ]
+   ]
+  },
+  {
+   "id": "c3061_H9_23_hit",
+   "label": "H9_23 Meridian cruiser: full shield, one hit: +0.03 / +0.25 / +0.6 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "expect_code": "H9_23",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "shield",
+   "shield_left": 6,
+   "shield_max": 6,
+   "windows": [
+    [
+     "impact",
+     0.03,
+     1
+    ],
+    [
+     "impact",
+     0.25,
+     1
+    ],
+    [
+     "impact",
+     0.6,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "c3061_H9_23_break",
+   "label": "H9_23 Meridian cruiser: collapse +0.1 / +0.45 / +0.95 / +1.35 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "expect_code": "H9_23",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "windows": [
+    [
+     "event",
+     0.1,
+     1
+    ],
+    [
+     "event",
+     0.45,
+     1
+    ],
+    [
+     "event",
+     0.95,
+     1
+    ],
+    [
+     "event",
+     1.35,
+     1
+    ]
+   ],
+   "key": 2
+  },
+  {
+   "id": "c3061_H9_23_break_clip",
+   "label": "H9_23 Meridian cruiser: collapse clip, -0.1 to +1.4 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "expect_code": "H9_23",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     -0.1,
+     46
+    ]
+   ]
+  },
+  {
+   "id": "c3061_C15s_23_hit",
+   "label": "C15s_23 Hullbreaker cruiser: full shield, one hit: +0.03 / +0.25 / +0.6 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "expect_code": "C15s_23",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "att_at": [
+    -18,
+    30
+   ],
+   "tgt_at": [
+    0,
+    0
+   ],
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "shots": 1,
+   "on": "shield",
+   "shield_left": 6,
+   "shield_max": 6,
+   "windows": [
+    [
+     "impact",
+     0.03,
+     1
+    ],
+    [
+     "impact",
+     0.25,
+     1
+    ],
+    [
+     "impact",
+     0.6,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "c3061_C15s_23_break",
+   "label": "C15s_23 Hullbreaker cruiser: collapse +0.1 / +0.45 / +0.95 / +1.35 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "expect_code": "C15s_23",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "windows": [
+    [
+     "event",
+     0.1,
+     1
+    ],
+    [
+     "event",
+     0.45,
+     1
+    ],
+    [
+     "event",
+     0.95,
+     1
+    ],
+    [
+     "event",
+     1.35,
+     1
+    ]
+   ],
+   "key": 2
+  },
+  {
+   "id": "c3061_C15s_23_break_clip",
+   "label": "C15s_23 Hullbreaker cruiser: collapse clip, -0.1 to +1.4 s",
+   "group": "3061 shield cage",
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "expect_code": "C15s_23",
+   "strict": true,
+   "focus": "target",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "break",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     -0.1,
+     46
+    ]
+   ]
+  }
+ ]
+}

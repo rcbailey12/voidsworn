@@ -27,7 +27,9 @@ def unit(n):
 def auto_res(m_):
     """Nov 1 (feel pass, in-game check): K1 decision 1 had frigates and the beacon at 1024 and craft at 512; in game a frigate zoomed in
     came out blotchy, and the big hulls' 2048 atlas gives a capital ship about 1300 texels along its whole length. Now: colour and normal
-    4096 for the big hulls (L, XL), 2048 for everything else including frigates, 1024 for squadron craft; ORM and glow 2048."""
+    4096 for the big hulls (L, XL), 2048 for everything else including frigates, 1024 for squadron craft; ORM and glow 2048.
+    Issue 3095 (R555): these sizes are minimums, never ceilings; `--res N` packs every map at N (larger included). The A4 chain
+    is the legacy AI-hull route; new ships take the recipe (tools/recipe, docs/ship_pipeline/RECIPE.md stage 7 bands)."""
     big = m_.get('band') in ('L', 'XL') and m_['code'] not in ('O1_37',)
     if m_.get('cls') == 'Squadron' or m_['code'] in ('S1_51', 'S2_23', 'B23_51'): return dict(base=1024, normal=1024, orm=1024, emissive=1024)
     return dict(base=4096 if big else 2048, normal=4096 if big else 2048, orm=2048, emissive=2048)
@@ -187,6 +189,7 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     r_ = a[a.index('--res') + 1] if '--res' in a else 'auto'
     res = auto_res(json.load(open(a[0]))) if r_ == 'auto' else int(r_)
+    print('A4 pack map sizes', res, '(band minimums unless --res; R555)', flush=True)
     dmg = None
     if '--nodamage' not in a:
         import damage

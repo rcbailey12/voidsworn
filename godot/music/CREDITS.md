@@ -29,10 +29,6 @@ Each attribution line is also stored as `credit.attribution` per track in `godot
 | fac_chorus.ogg | Menacing Otherworld | Ruskerdax | CC0 1.0 |
 | fac_ithar.ogg | Airy (Dark Sci-Fi Audio Pack) | SRG774 | CC0 1.0 |
 | fac_deathless.ogg | Claimed by the void, new factory, AI fight and simulation unknown (vitalezzz vs Tricksntraps) | vitalezzz, tricksntraps (mix by glitchart) | CC0 1.0 |
-| sting_victory.ogg | VICTORY (Fanfares) | Spring Spring | CC BY 4.0 |
-| sting_fanfare.ogg | Just a random fanfare | Spring Spring (Julie Damsgaard) | CC0 1.0 |
-| sting_champion.ogg | WIN AGAINST CHAMPION (Fanfares) | Spring Spring | CC BY 4.0 |
-| sting_lose.ogg | LOSE (Fanfares) | Spring Spring | CC BY 4.0 |
 
 ## Per track
 
@@ -266,59 +262,10 @@ Each attribution line is also stored as `credit.attribution` per track in `godot
 - Note from the source page: Mix by glitchart of "Claimed by the Void" by vitalezzz and "new factory", "AI fight", "Simulation unknown" by tricksntraps, all CC0.
 - Changes: cut to a loop, seam crossfaded, loudness levelled, re-encoded
 
-### sting_victory.ogg
-
-- Used for: victory sting
-- Title: VICTORY (Fanfares)
-- Author: Spring Spring
-- Source page: https://opengameart.org/content/fanfares
-- Licence: CC BY 4.0
-- Licence URL: https://creativecommons.org/licenses/by/4.0/
-- Attribution text (exact): "VICTORY (Fanfares)" by Spring Spring, (c) Spring/Spring Enterprises (https://opengameart.org/content/fanfares), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); trimmed and levelled.
-- Note from the source page: Copyright notice on the page: Spring/Spring Enterprises. The page offers CC-BY 4.0, CC-BY 3.0, CC-BY-SA 4.0 and CC-BY-SA 3.0; used under CC-BY 4.0.
-- Changes: trimmed, loudness levelled, re-encoded
-
-### sting_fanfare.ogg
-
-- Used for: victory sting
-- Title: Just a random fanfare
-- Author: Spring Spring (Julie Damsgaard)
-- Source page: https://opengameart.org/content/just-a-random-fanfare
-- Licence: CC0 1.0
-- Licence URL: https://creativecommons.org/publicdomain/zero/1.0/
-- Attribution text (exact): "Just a random fanfare" produced by Julie Damsgaard/Spring Spring/Spring Enterprises @ https://spring-enterprises.neocities.org (https://opengameart.org/content/just-a-random-fanfare), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
-- Note from the source page: The page's notice reads "Produced by Julie Damsgaard/Spring Spring/Spring Enterprises @ https://spring-enterprises.neocities.org".
-- Changes: trimmed, loudness levelled, re-encoded
-
-### sting_champion.ogg
-
-- Used for: boss victory sting
-- Title: WIN AGAINST CHAMPION (Fanfares)
-- Author: Spring Spring
-- Source page: https://opengameart.org/content/fanfares
-- Licence: CC BY 4.0
-- Licence URL: https://creativecommons.org/licenses/by/4.0/
-- Attribution text (exact): "WIN AGAINST CHAMPION (Fanfares)" by Spring Spring, (c) Spring/Spring Enterprises (https://opengameart.org/content/fanfares), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); trimmed and levelled.
-- Note from the source page: Copyright notice on the page: Spring/Spring Enterprises. The page offers CC-BY 4.0, CC-BY 3.0, CC-BY-SA 4.0 and CC-BY-SA 3.0; used under CC-BY 4.0.
-- Changes: trimmed, loudness levelled, re-encoded
-
-### sting_lose.ogg
-
-- Used for: defeat sting
-- Title: LOSE (Fanfares)
-- Author: Spring Spring
-- Source page: https://opengameart.org/content/fanfares
-- Licence: CC BY 4.0
-- Licence URL: https://creativecommons.org/licenses/by/4.0/
-- Attribution text (exact): "LOSE (Fanfares)" by Spring Spring, (c) Spring/Spring Enterprises (https://opengameart.org/content/fanfares), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); trimmed and levelled.
-- Note from the source page: Copyright notice on the page: Spring/Spring Enterprises. The page offers CC-BY 4.0, CC-BY 3.0, CC-BY-SA 4.0 and CC-BY-SA 3.0; used under CC-BY 4.0.
-- Changes: trimmed, loudness levelled, re-encoded
-
 ## Licence check
 
 Rules (R40): CC0 first; CC BY accepted with attribution; no NC, ND or SA licences; no source without a clear licence on its page.
-All 17 source pages were read on Oct 26 2026 and read again on Oct 27 2026 (licence, author, attached file names, attribution notes); each matched the entries above.
-The Fanfares page offers CC BY 4.0, CC BY 3.0, CC BY-SA 4.0 and CC BY-SA 3.0; the three stings from it are used under CC BY 4.0 only.
+All 15 remaining OpenGameArt source pages were read on Oct 26 2026 and read again on Oct 27 2026 (licence, author, attached file names, attribution notes); each matched the entries above.
 The Deathless mix is CC0 and so are all three of its sources (vitalezzz "Claimed by the Void"; tricksntraps T & T Free Cyberpunk Pack and Pack 2), as listed on its page.
 ## Gate 3 Sunward pair (issue 1752, Nov 24 2026)
 
@@ -363,3 +310,20 @@ branch `pc-out-music2485` at `e66c63d7`, list `contrib/opus/sound/elevenlabs_mus
   scored before and after the seam): Directorate bars 9 to 24 (40 s) and map sector 3 bars 1 to 14 (50.9 s), each with
   a one-beat equal-power fold, and map sector 1 bars 4 to 15 (43.8 s) with a two-beat equal-power fold. Ryan picked
   these (option A) on Dec 1 2026 02:33 UTC; the option B cuts are on the listening page.
+
+## Issue 3115 battle end stings (Dec 7 2026 UTC)
+
+The owner picked these takes on Dec 7 2026 17:43 UTC (`sting_victory` t1, `sting_champion` t1, `sting_lose` t2 r2; the old
+Spring Spring fanfares including `sting_fanfare` were removed). All three come from the owner's paid ElevenLabs music plan
+(`music_v2`), list `contrib/opus/sound/elevenlabs_stings_3115.json`, raw takes from `rcbailey12/voidsworn-relay`
+(`84cfab1a`), remastered with `contrib/opus/tools/sound/sting_master.py` (matching
+`contrib/opus/sound/stings_3115_r2_report.json`):
+- `sting_victory_3115_t1.ogg` (`sting_victory`): 10.45 s (0.021 s lead silence trimmed, final chord at 9.3 s, 1.15 s natural
+  decay to -45 dB, -16.2 LUFS, -2.6 dBFS peak).
+- `sting_champion_3115_t1.ogg` (`sting_champion`): 10.6 s (0.025 s lead silence trimmed, final chord at 9.7 s, 0.9 s natural
+  decay to -45 dB, -16.1 LUFS, -2.7 dBFS peak).
+- `sting_lose_3115_t2.ogg` (`sting_lose`): 6.95 s (0.015 s lead silence trimmed, final chord at 3.75 s, 3.2 s natural decay
+  to -45 dB, 32 Hz high-pass and 4.7 dB gentle look-ahead limiting, -16.1 LUFS, -1.0 dBFS peak).
+- 48 kHz stereo Vorbis quality 4 with a `-5.0 dB` gain override in `godot/music/stem_pairs.json` (targets -21 LUFS alongside
+  the battle and map music, issue 2659). The same ElevenLabs paid self-serve indie game music terms apply. No attribution is
+  required.

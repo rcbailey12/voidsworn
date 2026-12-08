@@ -409,6 +409,15 @@ func _hex(q: int, r: int) -> Vector3:
 	return Vector3(HEX_W * (q + r / 2.0), 0, 1.5 * HEX_S * r)
 
 
+# Issue 3062: the bench's key light (the first plain DirectionalLight3D _setup_view adds; the fill is the second, the rim
+# lights carry a script), handed to the world so LOOK.landmark_rig lights the bench as the battle is lit.
+func _bench_key() -> DirectionalLight3D:
+	for c in world.get_children():
+		if c is DirectionalLight3D and c.get_script() == null and not String(c.name).begins_with("Look"):
+			return c as DirectionalLight3D
+	return null
+
+
 # Build the world twice: the first build bakes the sky and planet (seconds on the PC, cached after); then wait for the
 # frame grid; then the second build reuses the bakes inside one frame, and a fixed 120 frames pass. So the shader clock
 # (TIME) and the world's own clocks (world_living's storm and gas) stand at the same values on every run.
@@ -427,7 +436,8 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
+			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7,
+			"key_light": _bench_key()})   # issue 3062: the board's landmark aims the key, fill and rim, as in the battle
 		if args.has("battle-grade"):
 			LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))
 		if pass_i == 0:
@@ -577,6 +587,25 @@ func _grab() -> Image:
 	return img
 
 
+# Issue 3019 run 8: where each heavy Chorus wound sits in a saved review crop (pixels, oldest first), next to the PNG as
+# <png>.wounds.json, so the job's crop sheet can cut a close crop round every wound (tools/pc/jobs/look_3019r8_crops.py).
+func _wound_spots(png: String, crop: Vector2i) -> void:
+	var spots := []
+	var corner := Vector2((W - crop.x) / 2, (H - crop.y) / 2)
+	for child in fx.find_children("*", "MeshInstance3D", true, false):
+		var node := child as MeshInstance3D
+		if node.get_meta("rupture_part", "") != "heavy_wound" or node.is_queued_for_deletion() or cam.is_position_behind(node.global_position):
+			continue
+		var p: Vector3 = node.global_position
+		var reach := float(node.get_meta("wound_side", 1.0)) * 0.28 * node.global_basis.x.length()
+		var at: Vector2 = cam.unproject_position(p) - corner
+		var edge: Vector2 = cam.unproject_position(p + cam.global_basis.x * reach) - corner
+		spots.append({"x": roundi(at.x), "y": roundi(at.y), "r": roundi(at.distance_to(edge))})
+	var f := FileAccess.open(png + ".wounds.json", FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"wounds": spots}))
+
+
 func _crop(img: Image, size: Vector2i, cell: Vector2i) -> Image:
 	var c := img.get_region(Rect2i((W - size.x) / 2, (H - size.y) / 2, size.x, size.y))
 	if size != cell:
@@ -705,7 +734,13 @@ func _fleet_part() -> void:
 	var codes: Array = []
 	for key in HT.AI_HULLS:
 		codes.append([str(key), str(HT.AI_HULLS[key])])
+	# Issue 3062: --fleet-skies world and --fleet-codes C14s_23,O1_37 draw only those skies and hulls. The file numbers
+	# stay those of the whole sheet, so a frame box measured on a full run (12_C14s_23__c26.png) names the same frame.
+	var only_skies: Array = Array(str(args.get("fleet-skies", "")).split(",", false))
+	var only_codes: Array = Array(str(args.get("fleet-codes", "")).split(",", false))
 	for sky in SKIES:
+		if not only_skies.is_empty() and not only_skies.has(str(sky[0])):
+			continue
 		var terrain := {}
 		if bool(sky[2]):
 			for k in STORM_HEXES:
@@ -716,6 +751,9 @@ func _fleet_part() -> void:
 		DirAccess.make_dir_recursive_absolute(d)
 		var n := 0
 		for fc in codes:
+			if not only_codes.is_empty() and not only_codes.has(str(fc[1])):
+				n += 1
+				continue
 			_clear()
 			seed(2070)
 			fx.rng.seed = 11
@@ -809,7 +847,18 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 	var old_casing := WEAP._old_casing
 	if row.has("fallback_casing"):
 		WEAP._old_casing = bool(row["fallback_casing"])
-	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)))
+	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)),
+		bool(row.get("crit_all", false)), row.get("sections", []))
+	var fx_a = fx.ship("A")
+	var fx_t = fx.ship("T")
+	if bool(row.get("broadside", false)) and fx_a != null and fx_t != null:
+		# Issue 3019 run 8 (Neon look r7): B21_11's shots landed twice on its aft ventral pod. A broadside row aims every
+		# shot at the flank facing the attacker, so each section's hit lands on its own broadside plate. The frame and the
+		# starboard sign live on the effects ship (xf, hull.stb_z), not on the ShipView.
+		var seen_from: Vector3 = fx_t.xf().affine_inverse() * fx_a.xf().origin
+		var side := 1 if seen_from.z * float(fx_t.hull.stb_z) >= 0.0 else 3
+		for hit in hits:
+			hit["quad"] = side
 	if row.has("armor_fraction"):
 		for hit in hits:
 			hit["armorFraction"] = float(row["armor_fraction"])
@@ -852,11 +901,14 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	return true
 
 
-func _hits(n: int, shield: bool, crit: bool) -> Array:
+# Issue 3019 run 7: "crit_all" makes every shot of a crit row a heavy hit (run 6's rows left shots 2 and 3 as plain
+# impacts), and "sections" spreads them over the hull so each lands in its own place.
+func _hits(n: int, shield: bool, crit: bool, crit_all := false, sections: Array = []) -> Array:
 	var h := []
-	var secs := ["mid", "prow", "mid", "eng"]
+	var secs: Array = sections if not sections.is_empty() else ["mid", "prow", "mid", "eng"]
 	for i in n:
-		h.append({"shield": 8 if shield else 0, "hull": 0 if shield else 9, "section": secs[i % 4], "crit": crit and i == 0})
+		h.append({"shield": 8 if shield else 0, "hull": 0 if shield else 9, "section": secs[i % secs.size()],
+			"crit": crit and (i == 0 or crit_all)})
 	return h
 
 
@@ -1121,6 +1173,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	if row.has("engine"):
 		for sid in fx.ships.keys():
 			fx.set_engine(str(sid), float(row["engine"]))
+	# Issue 3061: a row may mark the target selected ("tgt_selected": true), for the shield cage's hover or selection edge
+	# (VS_SHIELD_REST=edge). The bench keeps ShipView's processing off, so the eased hover value is set at once.
+	if bool(row.get("tgt_selected", false)):
+		T.set_selected(true)
+		T.drop_hot = 1.0
 	var focus: Vector3 = (A if str(row.get("focus", "target")) == "attacker" else T).global_position
 	if row.get("focus") == "midpoint":
 		focus = A.global_position.lerp(T.global_position, 0.55)
@@ -1564,6 +1621,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 					return _fail_moment(id, r, "could not save review crop " + file)
 				sample["review_file"] = "moments/" + file
 				review_saved[stage] = true
+				if row.get("measure_rupture", false):
+					_wound_spots(dest, crop)
 			if clip:
 				if keep:
 					var fp := clip_dir.path_join("f%03d.png" % ci)
