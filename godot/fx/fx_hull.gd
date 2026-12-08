@@ -2582,14 +2582,18 @@ func surface_sample(sec: int, up_bias := 0.0, kind := "breach") -> Dictionary:
 # A braking, side or turning jet: the authored hp_rcs on that side nearest `near` (and on the same end of the hull);
 # else the plating on the line through `through` seen from the `out` side; else nothing. `out` is the side the gas
 # leaves from. near and through are aims only: what comes back is an authored point or a ray hit.
-func jet(near: Vector3, through: Vector3, out: Vector3) -> Dictionary:
+# any_end (issue 3157 run 6, idle station-keeping trims): the nearest authored nozzle on that side wherever it sits along
+# the hull. The hard point contract asks only for one forward pair (tools/blender/kits/shared/hardpoints.py), so on a hull
+# without aft nozzles the aft aim of a pair found no authored point and the trim dropped it (Neon idle r5: V17_37, I16_11,
+# C16s_23 lost half their trims).
+func jet(near: Vector3, through: Vector3, out: Vector3, any_end := false) -> Dictionary:
 	var best := {}
 	var bd := INF
 	for pt in points.get("rcs", []):
 		var p: Vector3 = pt["p"]
 		if (p - core).dot(out) <= 0.0:
 			continue
-		if signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
+		if not any_end and signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
 		var dd := p.distance_to(near)
 		if dd < bd:

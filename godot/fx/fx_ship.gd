@@ -213,6 +213,8 @@ var _ref0 := Transform3D.IDENTITY
 # default off. Read once per ship, like wounds_v2. _idle is {} while off, or {node, mat, rows, motion} once built.
 var idle_on := IDLE.enabled()
 var _idle: Dictionary = {}
+var _idle_lamps: Array = []      # issue 3157: the hull's lamp fixtures, {p, n} in the hull frame (IDLE.lamp_points)
+var _idle_lamps_read := false
 var _idle_key := -1      # Reduce flashing (1) and Reduce motion (2) as the batch was built; a change rebuilds it
 
 
@@ -393,7 +395,10 @@ func _idle_refresh(fx) -> void:
 	_idle_key = (1 if fx.reduce_flashing else 0) + (2 if _reduce_motion() else 0)
 	if squadron or hull == null or not is_instance_valid(_dmg_root):
 		return
-	_idle = IDLE.build(fx, _dmg_root, hull, faction, fac, _seed, fx.reduce_flashing, _reduce_motion())
+	if _idle_lamps.is_empty() and not _idle_lamps_read:
+		_idle_lamps = IDLE.lamp_points(root, meshes, hull.L, faction)   # issue 3157: the hull's own lamp fixtures, read once
+		_idle_lamps_read = true
+	_idle = IDLE.build(fx, _dmg_root, hull, faction, fac, _seed, fx.reduce_flashing, _reduce_motion(), _idle_lamps)
 
 
 func _reduce_motion() -> bool:

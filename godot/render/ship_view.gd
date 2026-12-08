@@ -17,6 +17,7 @@ const LINE_STYLE := preload("res://render/line_style.gd")   # issue 1582: the dr
 const STAGE_IN := preload("res://render/stage_in.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
+const IDLE_MOTION := preload("res://fx/fx_idle.gd")   # issue 3157: station keeping (sway) and its trim jets, flag only
 var squad_kind := ""
 
 var u: Dictionary
@@ -1408,6 +1409,28 @@ var _yaw_a := 0.0
 var _puff_cd := {}
 var _idle_time := 0.0
 var _bob_time := 0.0
+# Issue 3157 (R474 redo): station keeping behind VS_IDLE_MOTION (fx/fx_idle.gd sway), read once per ship. _sway_mix fades
+# the sway in after a move settles and out when the next one starts; _sway_last and _sway_v find each turn of the drift,
+# where a trim jet fires.
+var idle_sway := IDLE_MOTION.enabled()
+var _sway_mix := 0.0
+var _sway_last := {}
+var _sway_v := Vector3.ZERO
+var _trim_cool := 0.0
+var _sway_level := -1         # 1 for a capital class (no roll at rest, RULEBOOK 7.5), read on first use
+# Issue 3157: how far the sway can carry the drawn hull past its rest box (zero with the flag off, for a wing, or under
+# Reduce motion); battle.gd _flight_half adds it so clearance holds while the hull wanders.
+func idle_reach() -> Vector3:
+	if not idle_sway or not squad_kind.is_empty() or campaign_map or calm or flight_half == Vector3.ZERO:
+		return Vector3.ZERO
+	var cls := str(u.get("cls", ""))
+	return IDLE_MOTION.reach(fac, L, cls in ALT_BAND.PLANE or cls == "Carrier", flight_half)
+
+
+var _jets_hp_only := false    # set only while a station-keeping trim fires: authored hp_rcs nozzles only (Neon r3)
+var trim_jets := 0            # station-keeping trim jets that found an authored nozzle (the clip bench counts them)
+var trim_asked := 0           # station-keeping trim jets asked for, one per distinct nozzle of a burst (placed = trim_jets)
+var _trim_burst := {}         # the authored nozzles one trim burst has already fired (a pair's two aims may find one nozzle)
 var puffs: Array = []
 var _thrust_spark_sink := Callable()
 
@@ -3260,7 +3283,9 @@ func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
 	aim.y += _attach_band_y
 	var o := out.normalized()
 	var through := aim - o * (aim - (a.core as Vector3)).dot(o)
-	var h: Dictionary = a.jet(aim, through, o)
+	var h: Dictionary = a.jet(aim, through, o, _jets_hp_only)
+	if _jets_hp_only and String(h.get("src", "")) != "hp":
+		return Vector3.INF   # issue 3157: a station-keeping trim fires only from an authored nozzle, never a ray onto armour
 	return Vector3.INF if h.is_empty() else h["p"]
 
 
@@ -3343,12 +3368,28 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var style := str(tp.get("style", "gas"))
 	if fac == "chorus" and style == "gas":
 		return
+	var nozzle := Vector3.INF
+	var found := false
+	if _jets_hp_only:
+		# issue 3157 run 6: a trim fires each authored nozzle once a burst; the pair's second aim landing on the same
+		# nozzle (a hull with one nozzle on that side) is not a second jet and not a dropped one
+		nozzle = _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
+		found = true
+		if nozzle != Vector3.INF:
+			var key := Vector3i((nozzle * 1000.0).round())
+			if _trim_burst.has(key):
+				return
+			_trim_burst[key] = true
+		trim_asked += 1
 	jet_count += 1
 	if dead or not visible or DisplayServer.get_name() == "headless":
 		return
-	var nozzle := _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
+	if not found:
+		nozzle = _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
 	if nozzle == Vector3.INF:
 		return
+	if _jets_hp_only:
+		trim_jets += 1
 	var motion := _jet_motion()
 	var at := motion * nozzle
 	# issue 1581: an escort's movement jets read at r 170: a floor on their strength, brighter and bigger at the nozzle
@@ -3361,8 +3402,8 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var fk := float(tp.get("size", 1.0)) * rough
 	var jet_len := clampf(L * lerpf(0.16, 0.24, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
 		maxf(lerpf(4.8, 7.6, mk), PUFF_MIN_ESCORT * 1.4) * maxf(fk, 1.0)) * (0.65 + 0.35 * k)
-	if path_dur <= 0.0:  # station-keeping puffs are smaller than a movement jet
-		jet_len *= 0.55
+	if path_dur <= 0.0:  # station-keeping puffs are smaller than a movement jet (issue 3157: less so, so the trims read)
+		jet_len *= 0.8 if idle_sway else 0.55
 	var w_root := jet_len * (0.20 if style == "gas" else 0.28)
 	var w_tip := jet_len * (0.58 if style == "gas" else (0.34 if style == "glint" else 0.52))
 	var alpha := minf(0.88 * k + esc * 0.16, 1.15)
@@ -3514,6 +3555,39 @@ func _process(dt: float) -> void:
 		_trace_motion_cpu(trace_us, flying)
 
 
+# Issue 3157: a station-keeping trim at each turn of the drift. Where the sway's sideways or yaw speed changes sign, the
+# hull is being pushed back the other way: fire that push's own jets (the side pair or the yaw couple, the same pieces a
+# move uses) at the faction's trim strength, only from authored hp_rcs nozzles (Neon r3: ray fallbacks put jets through
+# decks and turrets). An aim with no authored nozzle at its own end takes the nearest one on its side (run 6), and each
+# nozzle fires once a burst. The heave fires nothing: no hull has dorsal or ventral nozzles. One burst per TRIM_GAP at most.
+func _sway_trims(sw: Dictionary, step: float) -> void:
+	_trim_cool = maxf(_trim_cool - step, 0.0)
+	if _sway_last.is_empty():
+		_sway_last = sw
+		return
+	if step <= 0.0:
+		return
+	var o: Vector3 = sw["off"]
+	var o0: Vector3 = _sway_last["off"]
+	var v := Vector3(o.z - o0.z, 0.0, float(sw["yaw"]) - float(_sway_last["yaw"]))
+	_sway_last = sw
+	var k := float(IDLE_MOTION.sway_of(fac)["trim"]) * _sway_mix
+	for axis in 3:
+		var was := _sway_v[axis]
+		var now := v[axis]
+		if absf(now) < 1e-7:
+			continue
+		if was != 0.0 and signf(was) != signf(now) and _trim_cool <= 0.0:
+			_jets_hp_only = true
+			_trim_burst.clear()
+			match axis:
+				0: _side_puffs(signf(now), k)
+				2: _couple_puffs(signf(now), k)
+			_jets_hp_only = false
+			_trim_cool = IDLE_MOTION.TRIM_GAP
+		_sway_v[axis] = now
+
+
 func _trace_motion_cpu(start_us: int, flying: bool) -> void:
 	var end_us := Time.get_ticks_usec()
 	live_cpu_trace.call("ship.%s[%s/%s]" % ["flight" if flying else "idle", u.get("id", ""), code], start_us, end_us)
@@ -3576,7 +3650,7 @@ func _step_motion(dt: float) -> void:
 	if not squad_kind.is_empty() and (is_instance_valid(guard_carrier) or _guard_mix > 0.0):
 		_step_guard_orbit(fx_dt)
 	# Let a battle ship settle before it vents a small pair. Each ship has its own cadence.
-	if not campaign_map and not dead and visible and path_dur <= 0.0 and squad_kind.is_empty():
+	if not idle_sway and not campaign_map and not dead and visible and path_dur <= 0.0 and squad_kind.is_empty():
 		_idle_time += fx_dt
 		if _idle_time >= lerpf(8.0, 15.0, bob_seed * 0.1):
 			var phase := _bob_time + bob_seed
@@ -3590,15 +3664,35 @@ func _step_motion(dt: float) -> void:
 	var bob := Vector3.ZERO if calm or _guard_mix > 0.0 else Vector3(0, sin(tt * 0.6 + bob_seed) * 0.25, 0)
 	if not calm and not campaign_map and squad_kind.is_empty():
 		bob += Vector3(sin(tt * 0.21 + bob_seed * 1.7) * 0.14, 0, sin(tt * 0.17 + bob_seed * 2.3) * 0.12)
+	# Issue 3157: station keeping (flag only). At rest the hull drifts, heaves, rolls, pitches and yaws on its station and
+	# its own jets fire at each turn of the drift; a move fades it out first, Reduce motion holds the hull still.
+	var sw := {}
+	if idle_sway and squad_kind.is_empty() and not campaign_map:
+		var want := 0.0 if calm or dead or path_dur > 0.0 or not visible else 1.0
+		_sway_mix = move_toward(_sway_mix, want, fx_dt / (3.0 if want > _sway_mix else 0.5))
+		if _sway_mix > 0.0:
+			if _sway_level < 0:
+				var cls := str(u.get("cls", ""))
+				_sway_level = 1 if cls in ALT_BAND.PLANE or cls == "Carrier" else 0
+			sw = IDLE_MOTION.sway(fac, tt, bob_seed, L, _sway_level == 1)
+			bob += (sw["off"] as Vector3) * _sway_mix
+			if want > 0.0:
+				_sway_trims(sw, fx_dt)
+		else:
+			_sway_last = {}
 	# a boarding ship trims its height toward its target's hull before the breach (issue 1581 item 4)
 	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
 	bob.y += elev
 	if not dead:
 		if squad_kind.is_empty():
 			_ease_rest(dt)
-		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0):
+		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0 or not sw.is_empty()):
 			# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
 			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
+			if not sw.is_empty():
+				var m := _sway_mix
+				nb = Basis(Vector3.UP, float(sw["yaw"]) * m) * Basis(Vector3(0, 0, 1), nod + float(sw["pitch"]) * m) \
+					* Basis(Vector3.RIGHT, bank + float(sw["roll"]) * m) * Basis.from_scale(Vector3.ONE * lerpf(1.0, float(sw["scale"]), m))
 			var centre := Vector3.UP * (hull_lift + band_y)
 			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
 			_sync_rest_followers()

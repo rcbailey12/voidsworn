@@ -1,17 +1,25 @@
 extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
-# Issue 1685 (R411 Priority 3): the faction idle motions (fx/fx_idle.gd, hooked in fx_ship.gd), view only, on box stand-ins.
+# Issue 1685 (R411 Priority 3), redone in issue 3157 (R474): the faction idle motions (fx/fx_idle.gd, hooked in fx_ship.gd
+# for the running lights and render/ship_view.gd for the station-keeping sway), view only, on box stand-ins.
+# 0. sway: six different characters, smooth (no jump frame to frame), a capital sways less and slower than a frigate,
+#    and the drift stays a small share of the hull
 # 1. off by default: no flag, no setting, no node, no sprite, no change to a ship's children; VS_IDLE_MOTION=0 forces off
-# 2. on: each of the six factions builds its own motion (six distinct names) as one batch of kind 18 sprites under the
-#    ship's damage root, on the ship (an authored hp_breach point, else plating found by a ray), in the faction's colours
-#    (Eclipse all violet, R372), with no sprite on a squadron
+# 2. on: each of the six factions builds its own running lights (six distinct names) as one batch of kind 18 sprites under
+#    the ship's damage root, on the ship's extremities (plating found by rays), spread over the hull, in the faction's
+#    colours (Eclipse all violet, R372), with no sprite on a squadron
 # 3. comfort (RULEBOOK 6.2): every sprite under the flash counter's brightness line, none under 0.5 s, at most 2 starts a
 #    second per ship (the worst second, not the average rate; issue 2025), no counted flash spent over ten effect seconds of a 20-ship fleet, and the fleet's lit area (every
 #    sprite at the pixel floor, all at once, at camera 170) under the counter's area limit
-# 4. Reduce flashing rebuilds softer (longer, dimmer, same size); Reduce motion stops the radar sweep; both back again
+# 4. Reduce flashing rebuilds softer (longer, dimmer, same size); Reduce motion stops the strobe chase; both back again
 #    without leaking a node
 # 5. a dead ship's motion is hidden, a revived one's is back, a removed ship's node is freed
 # 6. ships pulse out of step; the per-ship step costs next to nothing
+# 8. (run 6, Neon idle r5 item 2) a station-keeping trim on a hull with only the contract's forward hp_rcs pair finds that
+#    side's authored nozzle for its aft aim too (fx_hull.jet any_end), where an ordinary move's jet keeps to its own end
+# 7. (run 6, Neon idle r5 item 1) each faction capital's exported lamp surfaces count as lamps: the material names and marks
+#    the kits export (read from cloud bakes of H10_23, V17_37, I16_11, D22_23), so every capital gets lamps > 0 but the
+#    Eclipse, which carry none by their kit rule (R233)
 const FX := preload("res://fx/fx.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
@@ -64,6 +72,7 @@ func _ship(sid: String, faction: String, pos: Vector3, breach: bool, cls := "Cru
 			hp.name = "hp_breach_%d" % i
 			hp.transform = Transform3D(spots[i][1], spots[i][0])
 			body.add_child(hp)
+	add_lamps(body)
 	fx.add_ship(sid, body, {"faction": faction, "cls": cls, "size": 0.8, "meshes": [hull], "shielded": false})
 	fx._later.clear()
 	return fx.ship(sid)
@@ -113,8 +122,67 @@ func _worst_window_checks() -> void:
 	check(IDLE.stats([])["starts_per_s"] == 0.0, "no sprites, no starts")
 
 
+# Issue 3157: the station-keeping sway (fx_idle.sway), which render/ship_view.gd lays over the rest pose.
+func _sway_checks() -> void:
+	var chars := {}
+	for faction in FACS:
+		var big_roll := 0.0
+		var small_roll := 0.0
+		var small_drift := 0.0
+		var jump := 0.0
+		var prev: Dictionary = IDLE.sway(faction, 0.0, 3.3, 7.0)
+		var sig := ""
+		for k in 3600:
+			var t := float(k) / 60.0
+			var a: Dictionary = IDLE.sway(faction, t, 3.3, 7.0)
+			var b: Dictionary = IDLE.sway(faction, t, 3.3, 30.0)
+			small_roll = maxf(small_roll, absf(float(a["roll"])))
+			big_roll = maxf(big_roll, absf(float(b["roll"])))
+			small_drift = maxf(small_drift, (a["off"] as Vector3).length())
+			jump = maxf(jump, ((a["off"] as Vector3) - (prev["off"] as Vector3)).length() + absf(float(a["roll"]) - float(prev["roll"])))
+			if k % 600 == 0:
+				sig += "%.3f," % float(a["roll"])
+			prev = a
+		chars[sig] = true
+		check(small_roll > deg_to_rad(0.5) and big_roll < small_roll, "%s: a capital rolls less than a frigate (%.2f vs %.2f deg)" % [faction, rad_to_deg(big_roll), rad_to_deg(small_roll)])
+		check(small_drift > 0.1 and small_drift < 7.0 * 0.1, "%s: the drift is visible and stays under a tenth of the hull (%.2f of 7)" % [faction, small_drift])
+		check(jump < 0.02, "%s: smooth, no jump between frames (%.4f)" % [faction, jump])
+	check(chars.size() == 6, "six factions, six different sways")
+	var a0: Dictionary = IDLE.sway("hegemony", 5.0, 1.0, 12.0)
+	var a1: Dictionary = IDLE.sway("hegemony", 5.0, 6.0, 12.0)
+	check(not is_equal_approx(float(a0["roll"]), float(a1["roll"])), "two ships of one faction sway out of step")
+	var level_roll := 0.0
+	for k in 600:
+		level_roll = maxf(level_roll, absf(float(IDLE.sway("ithar", float(k) * 0.1, 3.3, 30.0, true)["roll"])))
+	check(level_roll == 0.0, "a capital class never rolls at rest (RULEBOOK 7.5)")
+	# Artoo 7475601418: every corner of the swayed box stays inside the rest box grown by IDLE.reach, on every axis
+	var half := Vector3(10.0, 2.5, 4.0)
+	var worst := ""
+	for faction in FACS:
+		for level in [false, true]:
+			for length in [7.0, 20.0, 34.0]:
+				var rch := IDLE.reach(faction, length, level, half)
+				var lim := half + rch + Vector3.ONE * 1e-4
+				for k in 2400:
+					var sw: Dictionary = IDLE.sway(faction, float(k) * 0.05, 3.3, length, level)
+					var b := (Basis(Vector3.UP, float(sw["yaw"])) * Basis(Vector3(0, 0, 1), float(sw["pitch"]))
+						* Basis(Vector3.RIGHT, float(sw["roll"]))).scaled(Vector3.ONE * float(sw["scale"]))
+					for cx in [-1.0, 1.0]:
+						for cy in [-1.0, 1.0]:
+							for cz in [-1.0, 1.0]:
+								var p: Vector3 = b * Vector3(cx * half.x, cy * half.y, cz * half.z) + (sw["off"] as Vector3)
+								if absf(p.x) > lim.x or absf(p.y) > lim.y or absf(p.z) > lim.z:
+									worst = "%s L%.0f level=%s t=%.2f corner %s past %s" % [faction, length, str(level), float(k) * 0.05, str(p), str(lim)]
+	check(worst == "", "every swayed corner stays inside the rest box plus IDLE.reach on all three axes%s" % ("" if worst == "" else ": " + worst))
+	check(is_equal_approx(float(IDLE.sway("voidsworn", 3.0, 1.0, 12.0)["scale"]), 1.0) and IDLE.SWAY["chorus"]["breath"] > 0.0,
+		"only the Chorus breathes (a living hull)")
+
+
 func _run() -> void:
 	_worst_window_checks()
+	_sway_checks()
+	_lamp_material_checks()
+	_trim_nozzle_checks()
 	world = Node3D.new()
 	root.add_child(world)
 	_calm_script = GDScript.new()
@@ -182,17 +250,15 @@ func _run() -> void:
 			check(colours, "%s: the glow colours are the faction's own%s" % [faction, " (all violet, R372)" if faction == "deathless" else ""])
 			check(on_ship, "%s: every sprite sits on the ship, not in empty space" % faction)
 			check(kinds, "%s: every sprite is the soft kind (18)" % faction)
-			if authored and faction != "hegemony" and faction != "deathless":
-				# the authored hard points are where the sprites sit
-				var near := 0
-				for r in rows:
-					for i in 5:
-						var hp: Node3D = s.root.get_node("hp_breach_%d" % i)
-						if hp.position.distance_to(r["p"]) <= r["s1"] * 0.75:
-							near += 1
-							break
-				# the stand-in has three upward breach points; the motion uses them first and fills the rest from plating rays
-				check(near >= mini(rows.size(), 3), "%s: sprites sit on its upward hp_breach points (%d of %d, the rest from plating)" % [faction, near, rows.size()])
+			# issue 3157: the lamps mark the hull's shape, so they spread over it (along the keel or across the beam)
+			var lo := Vector3.INF
+			var hi := -Vector3.INF
+			for r in rows:
+				lo = lo.min(r["p"])
+				hi = hi.max(r["p"])
+			check(rows.size() == (IDLE.motion_of(faction)["lights"] as Array).size(), "%s: every listed light found a lamp fixture (%d)" % [faction, rows.size()])
+			check(hi.x - lo.x >= s.hull.L * 0.3 or hi.z - lo.z >= s.hull.W * 0.8,
+				"%s: the lamps spread over the hull (%.1f along, %.1f across)" % [faction, hi.x - lo.x, hi.z - lo.z])
 			# 3. comfort
 			var st := IDLE.stats(rows)
 			check(st["max_i"] < FX.FLASH_I and st["max_i"] <= IDLE.MAX_I, "%s: brightest %.2f, under the counter's line %.1f" % [faction, st["max_i"], FX.FLASH_I])
@@ -202,6 +268,20 @@ func _run() -> void:
 	var sq = _ship("on_squad", "hegemony", Vector3(x, 0, 80), true, "Squadron")
 	settle(0.2)
 	check(sq.squadron and sq._idle.is_empty() and _idle_nodes(sq) == 0, "a strike craft wing has no idle motion")
+
+	# issue 3157 (Neon r3): a hull with no lamp fixtures gets no running lights (nothing on bare armour)
+	var bb := Node3D.new()
+	bb.set_script(_calm_script)
+	world.add_child(bb)
+	bb.position = Vector3(0, 0, 300)
+	var bm := MeshInstance3D.new()
+	bm.mesh = _box(Vector3(24, 5, 8), 17)
+	bb.add_child(bm)
+	fx.add_ship("bare", bb, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.8, "meshes": [bm], "shielded": false})
+	fx._later.clear()
+	settle(0.2)
+	check(fx.ship("bare")._idle.is_empty(), "a hull with no lamp fixtures shows no running lights")
+	fx.remove_ship("bare")
 
 	# phase: the same faction's ships do not pulse together
 	var offs := {}
@@ -213,7 +293,7 @@ func _run() -> void:
 	# 4. Reduce flashing and Reduce motion
 	var h = ships["on_hegemony_hp"]
 	var base_rows: Array = (h._idle["rows"] as Array).duplicate(true)
-	check(base_rows.size() == 4, "Hegemony: the radar sweeps through four blips")
+	check(base_rows.size() == 4, "Hegemony: the strobe chases round four lamps")
 	fx.reduce_flashing = true
 	fx.step(0.05)
 	var soft_rows: Array = h._idle["rows"]
@@ -231,15 +311,15 @@ func _run() -> void:
 	check((h._idle["rows"] as Array)[0]["life"] == base_rows[0]["life"] and _idle_nodes(h) == 1, "Reduce flashing off: back to the normal motion, one holder")
 	h.root.calm = true
 	fx.step(0.05)
-	check((h._idle["rows"] as Array).size() == 1 and _idle_nodes(h) == 1, "Reduce motion: the sweep stops (one steady blip)")
+	check((h._idle["rows"] as Array).size() == 1 and _idle_nodes(h) == 1, "Reduce motion: the chase stops (one mast beacon)")
 	h.root.calm = false
 	fx.step(0.05)
-	check((h._idle["rows"] as Array).size() == 4 and _idle_nodes(h) == 1, "Reduce motion off: the sweep is back")
+	check((h._idle["rows"] as Array).size() == 4 and _idle_nodes(h) == 1, "Reduce motion off: the chase is back")
 	var v = ships["on_voidsworn_hp"]
 	var v_before: int = (v._idle["rows"] as Array).size()
 	v.root.calm = true
 	fx.step(0.05)
-	check((v._idle["rows"] as Array).size() == v_before, "Reduce motion leaves a swell alone")
+	check((v._idle["rows"] as Array).size() == v_before, "Reduce motion leaves the other factions' lamps alone")
 	v.root.calm = false
 	fx.step(0.05)
 
@@ -308,3 +388,92 @@ func _run() -> void:
 	print("idle_motion_check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	OS.unset_environment("VS_IDLE_MOTION")
 	quit(1 if failures > 0 else 0)
+
+
+# 7. Issue 3157 run 6: each faction capital's lamp surfaces as its export names and marks them (tools/recipe/export7.py keeps
+# a kit's own glow materials; the hull's lit trim is p3_glow_hull or <CODE>_glow with extras ps_glow and hull_surface).
+const KIT_LAMPS := {
+	"hegemony": [["H10_23_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["p3_glow_hull", {"rim_soft": 1, "hull_surface": 1, "ps_glow": 1}, true],
+		["p3_hwin", {"ps_glow": 1, "rim_soft": 1}, true], ["p3_hlens", {"ps_glow": 1, "rim_soft": 1}, false]],
+	"voidsworn": [["V17_37_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["p3_window", {"ps_glow": 1}, false], ["p3_frost", {"ps_glow": 1}, true]],
+	"corsair": [["C16s_23_glow", {"ps_glow": 1}, false], ["p3_light", {"ps_glow": 1}, true], ["p3_lamp", {"ps_glow": 1}, false]],
+	"ithar": [["ithar_glow_gw_drive", {"ps_glow": 1}, false], ["ithar_glow_gw_beam", {"ps_glow": 1}, false],
+		["ithar_glow_gw_light", {"ps_glow": 1}, true], ["ithar_glow_gw_gem_amber", {"ps_glow": 1}, true]],
+	"deathless": [["p3_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["D22_23_glow", {"rim_soft": 1, "hull_surface": 1, "ps_glow": 1}, false]],
+	"chorus": [["chorus_light_bile", {"ps_glow": 1}, true], ["chorus_light_membrane", {"ps_glow": 1, "hull_surface": 1}, false]],
+}
+
+
+func _lamp_material_checks() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	for faction in FACS:
+		var body := Node3D.new()
+		holder.add_child(body)
+		var meshes: Array = []
+		var x := -10.0
+		var want := 0
+		for row in KIT_LAMPS[faction]:
+			var mat := StandardMaterial3D.new()
+			mat.resource_name = str(row[0])
+			mat.set_meta("extras", row[1])
+			check(IDLE.is_lamp_material(mat, faction) == bool(row[2]), "%s: %s %s a lamp surface" % [faction, row[0], "is" if row[2] else "is not"])
+			var mi := MeshInstance3D.new()
+			mi.mesh = _box(Vector3(0.5, 0.5, 0.5), 1)
+			mi.mesh.surface_set_material(0, mat)
+			mi.position = Vector3(x, 0, 0)
+			x += 6.0
+			body.add_child(mi)
+			meshes.append(mi)
+			want += 1 if bool(row[2]) else 0
+		var got := IDLE.lamp_points(body, meshes, 24.0, faction)
+		if faction in IDLE.LAMPLESS:
+			check(got.is_empty(), "%s: no running lamps by its kit rule (R233), its corona line is not one" % faction)
+			continue
+		check(got.size() >= want and want > 0, "%s: the capital's exported lamp surfaces give lamps (%d fixtures)" % [faction, got.size()])
+		check(not IDLE.spots(null, IDLE.motion_of(faction), false, got).is_empty(), "%s: its running lights find lamp spots" % faction)
+	# a Blender copy name (p3_frost.001) is still the frost lamp; a hull-trim mark counts only for the two trim factions
+	var copy := StandardMaterial3D.new()
+	copy.resource_name = "p3_frost.001"
+	check(IDLE.is_lamp_material(copy, "voidsworn"), "a Blender copy of a lamp material (p3_frost.001) is a lamp surface")
+	var trim := StandardMaterial3D.new()
+	trim.resource_name = "p3_glow_hull"
+	trim.set_meta("extras", {"ps_glow": 1, "hull_surface": 1})
+	check(not IDLE.is_lamp_material(trim, "corsair"), "a lit hull trim is not a lamp for a faction with its own lamps")
+	check(not IDLE.is_lamp_material(trim, "deathless"), "the Eclipse corona line is not a lamp (R233)")
+	# two spots never share one fixture split over two cells (run 6: I16_11's bow stone lit as bow and mast)
+	var close := [{"p": Vector3(0.48, 0, 0), "n": Vector3.ZERO}, {"p": Vector3(0.47, 0.02, 0), "n": Vector3.ZERO},
+		{"p": Vector3(-0.48, 0, 0), "n": Vector3.ZERO}]   # no hull given: shares of a length of 1
+	var sp := IDLE.spots(null, IDLE.motion_of("ithar"), false, close)
+	var apart := true
+	for i in sp.size():
+		for j in range(i + 1, sp.size()):
+			apart = apart and ((sp[i]["p"] as Vector3) - (sp[j]["p"] as Vector3)).length() >= IDLE.SPOT_GAP
+	check(apart and sp.size() == 2, "running-light spots stay at least SPOT_GAP apart (%d spots)" % sp.size())
+	holder.queue_free()
+
+
+func _trim_nozzle_checks() -> void:
+	var h = preload("res://fx/fx_hull.gd").new()
+	h.L = 24.0
+	h.core = Vector3.ZERO
+	h.points = {"rcs": [{"p": Vector3(7, 0, -3), "f": Vector3(0, 0, -1), "name": "hp_rcs_0"},
+		{"p": Vector3(7, 0, 3), "f": Vector3(0, 0, 1), "name": "hp_rcs_1"}]}
+	var aft := Vector3(-8.6, 0.2, -3)   # the aft aim of a side pair venting to port
+	var plain: Dictionary = h.jet(aft, Vector3(-8.6, 0, 0), Vector3(0, 0, -1))
+	var trim: Dictionary = h.jet(aft, Vector3(-8.6, 0, 0), Vector3(0, 0, -1), true)
+	check(str(plain.get("src", "none")) != "hp", "a move's aft jet keeps to the aft end (no authored nozzle there)")
+	check(str(trim.get("src", "")) == "hp" and (trim["p"] as Vector3).z < 0.0, "a trim's aft aim takes the port nozzle at the bow (got %s)" % str(trim.get("p")))
+	var wrong: Dictionary = h.jet(aft, Vector3(-8.6, 0, 0), Vector3(0, 0, 1), true)
+	check(str(wrong.get("src", "")) != "hp" or (wrong["p"] as Vector3).z > 0.0, "a trim never vents from a nozzle on the other side")
+
+
+# Issue 3157: the stand-in's lamp fixtures (nodes named lamp_*, as the kit marks them) on its ends, deck and sides.
+static func add_lamps(body: Node3D) -> void:
+	var at := [Vector3(12, 0, 0), Vector3(-12, 0.5, 0), Vector3(2, 2.5, 0), Vector3(0, 0.5, -4), Vector3(0, 0.5, 4),
+		Vector3(6, 0, -4), Vector3(-6, 0, -4), Vector3(6, 0, 4), Vector3(-6, 0, 4)]
+	for i in at.size():
+		var lamp := Node3D.new()
+		lamp.name = "lamp_%d" % i
+		lamp.position = at[i]
+		body.add_child(lamp)
