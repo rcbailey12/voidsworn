@@ -158,7 +158,7 @@ function buildChecks() {
     'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests',
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
     'look_template_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
-    'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
+    'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
     'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
     'ui_spec_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
@@ -212,6 +212,7 @@ function buildChecks() {
   add(OPUS + 'retired_names_lint.js', [], 'normal', 300, false, true); // #2339: live docs use current rules, seats and layouts
   add(OPUS + 'authored_fx_lint.js', [], 'normal', 300, true); // RULEBOOK 6.9a and 8.5a, authored effects and sound
   add(OPUS + 'look_template_check.js', [], 'normal', 300, true); // #3308: Ryan's bar on new or changed Neon reviews
+  add(OPUS + 'repo_media_warn.js', [], 'normal', 300, true); // #3396: warning-only media growth outside allowed roots
   add(OPUS + 'shader_pow_2092.js', [], 'normal', 300, false, true); // #2092: no shader pow(x, 2.0) on a base that can be negative (Vulkan undefined); write d * d
   add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
   add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
@@ -459,6 +460,15 @@ async function main() {
     const lines = ascii(big.stdout || '').split(/\r?\n/).filter(l => /^(WARN|SKIP) /.test(l));
     console.log('\nbig files (warning only):' + (lines.length ? '' : ' none over 2 MB outside godot/ and assets/'));
     for (const l of lines) console.log(l);
+  }
+  // Issue 3396: media added or grown outside allowed roots warns without failing the run.
+  const mediaRow = report.find(r => r.check === 'repo_media_warn' && r.result === 'PASS');
+  if (mediaRow) {
+    const warnLines = ascii(mediaRow.output || '').split(/\r?\n/).filter(l => /^WARN /.test(l));
+    if (warnLines.length) {
+      console.log('\nrepo media (warning only):');
+      for (const l of warnLines) console.log(l);
+    }
   }
   if (args.includes('--json')) fs.writeFileSync(path.join(ROOT, 'checks_report.json'), JSON.stringify(report, null, 2) + '\n');
   process.exitCode = exitCodeFor(report);
