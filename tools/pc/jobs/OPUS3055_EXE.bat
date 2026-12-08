@@ -81,9 +81,13 @@ set "PC_GPU_MODE=solo"
 set "VS_LOAD_CLOCK=%O%\exe.jsonl"
 set "VS_LOAD_CLOCK_DRIVE=quick:12"
 set "JW_STEP=exe launch" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\exe.jsonl" & call "%JW%" run 1200 "%X%\Voidsworn.exe" > "%O%\exe_console.txt" 2>&1
+set "EXE_RC=%ERRORLEVEL%"
 if "%JW_REQUEUED%"=="1" exit /b 129
 set "PC_GPU_MODE="
 set "VS_LOAD_CLOCK="
 set "VS_LOAD_CLOCK_DRIVE="
 set "JW_STEP=exe report" & set "JW_EXPECT=%O%\exe.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_REPO%\tools\pc\jobs\stage_soak_report.js" "%O%" exe 12 --packaged > "%O%\exe_report_console.txt" 2>&1
-exit /b %ERRORLEVEL%
+set "REPORT_RC=%ERRORLEVEL%"
+rem Artoo on PR 3386: a nonzero or timed-out exe launch fails the job even when its rows made a valid report.
+if not "%EXE_RC%"=="0" exit /b 1
+exit /b %REPORT_RC%
