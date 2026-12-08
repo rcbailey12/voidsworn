@@ -82,7 +82,8 @@ rem in place, so trust the folder only when this call exited 0 and its result na
 if not "%SJ_EXIT%"=="0" (set "FAILED=ship job exit %SJ_EXIT%, see %VT%\%H_DIR%" & goto done)
 if not exist "%SJ%" (set "FAILED=ship job wrote no result" & goto done)
 copy /y "%SJ%" "%D%\ship_jobs\H9_23_result.txt" > nul
-findstr /x /c:"commit=%PIN_ARG%" "%SJ%" > nul
+rem /b, not /x: ship_job result files mix CRLF and LF, and findstr /x and $ only match CRLF-ended lines (PILOT3122 r1, Dec 8); the pin is a full 40-hex sha, so a prefix match is exact.
+findstr /b /c:"commit=%PIN_ARG%" "%SJ%" > nul
 if errorlevel 1 (set "FAILED=ship job result does not name commit=%PIN_ARG% (an older run's folder?)" & goto done)
 if exist "%VT%\%H_DIR%\out\recipe\shots" robocopy "%VT%\%H_DIR%\out\recipe\shots" "%D%\shots\H9_23" *.png *.jpg *.json /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
 findstr /b /c:"done PASS" "%SJ%" > nul
