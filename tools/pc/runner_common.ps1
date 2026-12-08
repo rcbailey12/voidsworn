@@ -12,7 +12,7 @@
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: recover abandoned jobs. With allow-overlap, exit 3 if only survivors remain.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
-# space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default 60).
+# space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default: facts.json disk.floorGb).
 #   Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB, PC_TEST_SPACE_SEQUENCE_MB.
 # capture-space '' <settings file> C:\: same disk floor, read only, no janitor or runner status writes.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
