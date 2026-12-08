@@ -2997,8 +2997,9 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
     $lease = Open-SlotReviewLock (Join-Path $dir '.slot-lease') $dry
     $reset = Open-SlotReviewLock (Join-Path $dir '.slot-reset') $dry
     if ((Get-HoldBlockReason $dir) -or (Test-SlotHold $dir) -or (Get-LiveSlotOwner $dir)) { throw 'slot has an owner, hold, keep note or pause' }
-    Assert-NoSlotProcess $dir
-    Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive)
+    $processes = Get-CommandLines
+    Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive) $processes
+    Assert-NoProcessUses $di $processes
     $repo = Join-Path $archive 'original_repo'
     if (-not (Test-PlainDir (Get-Item -LiteralPath $repo -Force)) -or
         -not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'no plain original slot checkout' }
@@ -3046,8 +3047,9 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
         (Run-Git -C $repo rev-parse HEAD) -cne $head) { throw 'checkout changed during save' }
     Confirm-QuarantineSave $repo $dest $work $patches
     if ((Get-HoldBlockReason $dir) -or (Test-SlotHold $dir) -or (Get-LiveSlotOwner $dir)) { throw 'slot became active during proof' }
-    Assert-NoSlotProcess $dir
-    Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive)
+    $processes = Get-CommandLines
+    Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive) $processes
+    Assert-NoProcessUses $di $processes
     Assert-NoLinks $archive
     $removing = $true
     $null = Remove-LinkSafeTree $archive

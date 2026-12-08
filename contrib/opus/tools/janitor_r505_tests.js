@@ -616,6 +616,13 @@ function checkFinishedOutputs() {
   const fault = new Date('2026-12-08T12:50:00Z');
   const keep = [];
   const remove = [];
+  const waiters = new Map();
+  const writeWaiter = (name, target, home = 'board/waiters') => {
+    const content = `# wait on ${target}\n`;
+    const script = put(path.join(pc, home, name), content);
+    waiters.set(script, content);
+    return script;
+  };
   git('init', '-q', '-b', 'main', code);
   put(path.join(code, 'tracked.txt'), 'original\n');
   git('-C', code, 'add', '.');
@@ -637,7 +644,7 @@ function checkFinishedOutputs() {
   const jobs = [
     ['job2924r7', 'scratch', 'bake/plate.png', 'FAILED: bake\n', 'remove'],
     ['job2924r7', 'scratch_old_010514', 'test.glb', 'FAILED: bake\n', 'remove'],
-    ['job2925r1', 'scratch', 'test.glb', 'PASS\n', 'waiter'],
+    ['job2925r1', 'scratch', 'test.glb', 'FAILED\n', 'waiter'],
     ['job2926r1', 'scratch', 'test.glb', null, 'running'],
     ['job2927r1', 'scratch', 'script.gd', 'FAILED\n', 'keep'],
     ['job2928r1', 'scratch', 'test.glb', 'FAILED\n', 'recent'],
@@ -664,6 +671,7 @@ function checkFinishedOutputs() {
     ['opus3058exe', 'repo/godot/.godot', 'imported/user.gd', 'PASS\n', 'keep'],
     ['opus3059exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'queue'],
     ['opus3060exe', 'repo/godot/.godot', 'imported/tracked.ctex', 'PASS\n', 'keep'],
+    ['opus3061exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'queue_b/running'],
   ];
   const outside = put(path.join(fixture, 'shared-outside'), 'external link target');
   for (const [home, sub, file, done, outcome] of jobs) {
@@ -671,11 +679,13 @@ function checkFinishedOutputs() {
     put(path.join(dest, file), home);
     if (home === 'job2924r7') fs.linkSync(outside, path.join(dest, 'shared.glb'));
     if (done) put(pathFor(home, 'done.txt'), done);
-    if (outcome === 'waiter') put(path.join(pc, 'board', `wait_${home}.ps1`), `# wait on ${dest}\n`);
+    if (outcome === 'waiter') writeWaiter(`wait_${home}.ps1`, dest, 'board');
     if (outcome === 'queue') put(path.join(queue, `q_${home}.bat`), `rem job folder ${dest}\n`);
+    if (outcome === 'queue_b/running') put(pathFor(outcome, `q_${home}.bat`), `rem job folder ${dest}\n`);
     (outcome === 'remove' ? remove : keep).push(dest);
   }
-  for (const issue of [2924, 2928, 2931, 2932, 2933, 2934, 2936, 2937, 2938, 2939, 2940, 2941, 2942, 2943, 2944, 2945]) {
+  const staleWaiter = writeWaiter('wait ended job.ps1', pathFor('job2924r7', ''));
+  for (const issue of [2924, 2925, 2928, 2931, 2932, 2933, 2934, 2936, 2937, 2938, 2939, 2940, 2941, 2942, 2943, 2944, 2945]) {
     put(pathFor(`job${issue}r${issue === 2924 ? 7 : 1}`, 'repo_commit.txt'), `${scratchPin}\n`);
   }
   put(pathFor('job2930r1', 'checkouts.txt'), `bake ${scratchPin}\n`);
@@ -731,7 +741,7 @@ function checkFinishedOutputs() {
       put(path.join(relaySeed,packet,'new/godot/gen/manifest.json'), fs.readFileSync(output));
     }
     if (mode === 'keep') put(path.join(folder, 'export.log'), 'changed after relay\n');
-    if (mode === 'waiter') put(path.join(pc, 'board', 'wait-export.ps1'), `# wait ${path.dirname(output)}\n`);
+    if (mode === 'waiter') writeWaiter('wait-export.ps1', path.dirname(output));
     (['remove','binary'].includes(mode) ? remove : keep).push(path.join(folder,'new'));
   }
   git('-C', relaySeed, 'add', '.');
@@ -771,7 +781,8 @@ function checkFinishedOutputs() {
       put(path.join(repo, 'unique.txt'), 'not disposable\n');
       put(path.join(repo, 'godot/.godot/imported/ship.ctex'), 'generated');
     }
-    if (mode === 'waiter') put(path.join(pc, 'board', 'wait-slot.ps1'), `# wait on ${archive}\n`);
+    if (mode === 'waiter') writeWaiter('wait-slot.ps1', archive, 'board');
+    if (mode === 'remove') writeWaiter('wait ended slot.ps1', archive);
     (mode === 'remove' ? remove : keep).push(archive);
   }
   dateTree(pc, aged);
@@ -791,21 +802,49 @@ function checkFinishedOutputs() {
       { TEST_NEW_RUNS: newerRuns.join('\n'), TEST_NEW_TIME: started.toISOString() });
   }
   fs.utimesSync(quarantine(5), fault, fault);
+  const scratchWaiter = pathFor('board', 'wait_job2925r1.ps1');
+  const cacheWaiter = pathFor('board', 'wait_opus3056exe.ps1');
+  const slotWaiter = pathFor('board', 'wait-slot.ps1');
   const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source,
     PC_TEST_RELAY2_SOURCE: relaySeed, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: pc, PC_TEST_JANITOR_NOW: when,
-    PC_TEST_COMMAND_LINES: `godot "${pathFor('opus3057exe', 'repo')}"\nworker "${quarantine(3)}"`,
+    PC_TEST_COMMAND_LINES: [
+      `godot "${pathFor('opus3057exe', 'repo')}"`,
+      `worker "${quarantine(3)}"`,
+      `2901 powershell.exe -File "${scratchWaiter}" -Folder "${pathFor('job2925r1', '')}"`,
+      '2902 powershell.exe -File .\\board\\wait_opus3056exe.ps1',
+      '2903 powershell.exe -File wait-export.ps1',
+      `2904 powershell.exe -File "${slotWaiter}"`,
+      `2905 powershell.exe -File "${staleWaiter}.bak"`,
+      `2906 powershell.exe -File "${path.join(fixture, path.basename(staleWaiter))}"`,
+    ].join('\n'),
     PC_TEST_SPACE_FREE_MB: String(40 * 1024) };
+  const held = ps(janitor, ['--low-space'], { ...opts, PC_TEST_PROCESS_LIST_UNREADABLE: '1',
+    PC_TEST_JANITOR_NOW: '2026-12-08T12:40:00Z' });
+  const decision = (report, dest) => report.split(/\r?\n/).find(line => line.includes(`${dest} (`)) || '';
+  assert.match(decision(held, pathFor('job2924r7', 'scratch')), /^kept .*waiter names this folder .*running processes could not be checked/);
+  assert.match(decision(held, pathFor('opus3055exe', 'repo/godot/.godot')), /^kept .*running processes could not be checked/);
+  for (const dest of remove) assert(exists(dest), `${dest} should be held when the process list is unreadable\n${held}`);
   const preview = ps(janitor, ['--dry-run'], opts);
   for (const dest of remove) assert(exists(dest) && preview.includes(dest), preview);
   assert(!exists(path.join(pc, 'board/saved_slot_leftovers')), preview);
   const log = ps(janitor, ['--low-space'], opts);
   for (const dest of remove) assert(!exists(dest), `${dest} should be removed\n${log}`);
   for (const dest of keep) assert(exists(dest), `${dest} should be kept\n${log}`);
-  assert.match(log, /queue bat or waiter names this folder/);
+  assert.match(decision(log, pathFor('opus3059exe', 'repo/godot/.godot')), /queue bat names this folder .*q_opus3059exe\.bat/);
+  assert.match(decision(log, pathFor('opus3061exe', 'repo/godot/.godot')), /queue bat names this folder .*q_opus3061exe\.bat/);
+  for (const [dest, script, pid] of [
+    [pathFor('job2925r1', 'scratch'), scratchWaiter, 2901],
+    [pathFor('opus3056exe', 'repo/godot/.godot'), cacheWaiter, 2902],
+    [pathFor('relay_stage_3309/waiting', 'new'), pathFor('board/waiters', 'wait-export.ps1'), 2903],
+    [quarantine(2), slotWaiter, 2904],
+  ]) {
+    assert(decision(log, dest).includes(`live waiter names this folder (${script}, PID ${pid})`), log);
+  }
+  for (const [script, content] of waiters) assert.equal(fs.readFileSync(script, 'utf8'), content);
   assert.match(log, /kept older helper cleanup in .*opus3056exe/);
   assert.match(log, /no current terminal job result/);
   assert.match(log, /not a rebuildable output: script.gd/);
-  const scratchDecision = (home, sub = 'scratch') => log.split(/\r?\n/).find(line => line.includes(`${pathFor(home, sub)} (`)) || '';
+  const scratchDecision = (home, sub = 'scratch') => decision(log, pathFor(home, sub));
   assert.match(scratchDecision('job2924r7'), /removed .*GitHub pin .*FAILED more than 24 hours ago/);
   assert.match(scratchDecision('job2929r1'), /kept .*no recorded job pin/);
   assert.equal(fs.readFileSync(pathFor('job2930r1', 'scratch/bakes/test_normal.png'), 'utf8'), 'job2930r1');
