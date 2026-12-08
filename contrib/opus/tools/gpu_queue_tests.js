@@ -442,7 +442,8 @@ async function main() {
     fs.mkdirSync(path.join(coolQueue, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(coolRoot, 'gpu_go.txt'), 'GPU cleared');
     const coolSlots = new Slots(coolRoot, identify, { measure: () => good, now: () => now });
-    const heldDir = path.join(coolRoot, 'slots', 'slot_gpu_1');
+    // A CPU hold alone must wake the same scanner repair worker.
+    const heldDir = path.join(coolRoot, 'slots', 'slot_cpu');
     fs.mkdirSync(heldDir, { recursive: true });
     fs.writeFileSync(path.join(heldDir, 'hold.txt'), 'legitimate live hold');
     let launches = 0;
