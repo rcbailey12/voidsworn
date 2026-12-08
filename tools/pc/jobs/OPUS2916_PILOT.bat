@@ -92,8 +92,13 @@ set "VS_WOUNDS_V2=1"
 set "PC_GPU_ISSUE=2916"
 copy /y "%LIST%" "%D%\overlay_list.txt" > nul
 call "%TL%\pc\jobs\look_bench.bat" %PIN_HEAD% %PIN_CONTROL% > "%D%\log_bench.txt" 2>&1
-if errorlevel 1 (set "FAILED=look bench, log_bench.txt, %LB_HOME%\done.txt" & goto done)
+set "LB_EXIT=%ERRORLEVEL%"
+rem R4B relayed an empty log_bench.txt: look_bench.bat writes its early stops (the lock, the queue-token refusal, a
+rem missing tool) to LB_HOME\status.txt and done.txt, not to its console, so relay those and the overlay pre-run on a pass or a fail
+if exist "%LB_HOME%\status.txt" copy /y "%LB_HOME%\status.txt" "%D%\bench_status.txt" > nul
+if exist "%LB_HOME%\done.txt" copy /y "%LB_HOME%\done.txt" "%D%\bench_done.txt" > nul
 if exist "%LB_HOME%\runs\%LB_RUN_NAME%\pre_run.txt" copy /y "%LB_HOME%\runs\%LB_RUN_NAME%\pre_run.txt" "%D%\bench_pre_run.txt" > nul
+if not "%LB_EXIT%"=="0" (set "FAILED=look bench exit %LB_EXIT%, bench_status.txt and bench_done.txt" & goto done)
 echo 2 bench sheets in pc-out\sheets >> "%RES%"
 
 :done
