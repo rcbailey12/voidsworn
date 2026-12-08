@@ -147,6 +147,62 @@ Clips: `3303_station_fall_cam170_12dd6fa1.mp4` and `3303_station_fall_cam26_12dd
 
 ---
 
+## Clip Window, Core Timing, and Next Capture Run (Board 13:47Z Extra Asks)
+
+### (1) Exact Frame of Authored Core and Flash per Row (`bench_log.txt`, `death_core_at`, and `["core", 0.06/0.20/0.45]`)
+
+Note on `clips_12dd6fa1/bench_log.txt`: because `godot/bench/look_moments_3303_clip.json` anchors volley rows on `["impact", 0.9, 105]` and wing/station rows on `["event", 0.0, 105]` (never `"core"`), `bench_log.txt` does not print `death_core_at` for the volley clips (only `c3303_wing_death_clip: death call at 1.22` at lines 62, 116, and 123). Each row's exact `death_core_at` comes from `godot/fx/fx_death.gd:DeathTimeline` (lines 91 to 110: cruiser `cut 1.38 + core_delay 0.28 = 1.66 s` after kill; capital `cut 2.00 + core_delay 0.28 = 2.28 s` after kill) and matches the recorded timestamps in `godot/bench/look_moments_3303.json` (`look_3303_r2.md`: Meridian `core - impact = 2.666 s`, Glasswright `2.667 s`, Hullbreaker `3.299 s`, Eclipse `3.317 s`). Since volley clips start at `impact + 0.90 s` (`f000`) and the kill lands at `impact + 1.00 s` (`f003`), frame `N` is `impact + 0.90 + N/30` seconds:
+
+| Row | `death_core_at` (rel. to impact / event) | Clip frame of `death_core_at` | Visible authored core frames | Authored flash frame | 3303 still offsets (`+0.06 / +0.20 / +0.45 s`) in clip | Covered by 105f MP4? | Why the 6 extracted stills (`f000, f015, f030, f050, f075, f104`) missed or hit it |
+|---|---|---|---|---|---|---|---|
+| `c3303_meridian_death_clip` (`H9_23`, cruiser) | `impact + 2.66 s` (`kill + 1.66 s`) | `f053` (`+1.76 s`) | `f053` to `f065` (peak `f053..f055`; `8,226 px` jump at `f053`) | **None spawned** (`fx_death.gd:6888` skips `hegemony`) | `f055` / `f059` / `f066` | **YES** | **MISSED:** `f050` is 3 frames BEFORE `death_core_at` (`f053`), and `f075` is 3 frames AFTER the `0.66 s` core finished (`f072`). That is why the PC operator saw only `f030` tell sparks and `f050` crack glow on Meridian stills. |
+| `c3303_hullbreaker_death_clip` (`C19_51`, capital) | `impact + 3.30 s` (`kill + 2.30 s`) | `f072` (`+2.40 s`) | `f072` to `f087` (peak `f073..f076`; `23,174 px` jump at `f072`) | **None spawned** (`fx_death.gd:6888` skips `corsair`) | `f074` / `f078` / `f085` | **YES** (core covered; impact and late secondaries clipped) | **HIT:** `f075` lands squarely on the orange core peak. |
+| `c3303_eclipse_death_clip` (`D22_23`, capital) | `impact + 3.30..3.32 s` (`kill + 2.30 s`) | `f072` (`+2.40 s`; full bloom `f074`) | `f072` to `f089` (peak `f074..f076`; `55,081 px` at `f076`; scene dim `f079`) | **None spawned** (`fx_death.gd:6888` skips `deathless`) | `f074` / `f078` / `f086` | **YES** (core covered; impact and late secondaries clipped) | **HIT:** `f075` lands squarely on the violet tendril peak. |
+| `c3303_glasswright_death_clip` (`I15_11`, cruiser) | `impact + 2.66 s` (`kill + 1.66 s`) | `f053` (`+1.76 s`) | `f053` to `f067` (peak `f053..f059`; `13,219 px` jump at `f053`) | `f053` (`lw_flash_glasswright_death` via `fx_death.gd:6892, 6904`, merges into grey-teal core) | `f055` / `f059` / `f066` | **YES** | **MISSED:** exact same cruiser gap as Meridian (`f050` too early by 3 frames, `f075` too late by 8 frames). |
+| `c3303_wing_death_clip` (Sunward wing) | `event + 0.00 s` (`death call at 1.22`, next step) | `f001` (`+0.03 s`) | `f001` to `f003` (`384..480 px`, gone by `f004`; `0.16 s` life) | **None spawned** (`fx_death.gd:_wing_flash` spawns core only) | `event +0.02 / +0.06 / +0.12 s` = `f001` / `f002` / `f004` | **YES** (first 3 frames only; `f004..f104` empty) | **MISSED:** `f000` is intact craft; `f015` is 12 frames after the fireball died. |
+| `c3303_station_fall_clip` (Deathless ring station) | `event + 0.00 / 0.22 / 0.44 s` (3 sites, `0.46 s` each) | `f001` / `f007` / `f013` | `cam170`: `f006..f017` (peak `f010..f013`); `cam26`: `f006..f009` only | **None spawned** (`fx_death.gd:station_fall` spawns core only) | `event +0.06 / +0.26 / +0.50 s` = `f002` / `f008` / `f015` | **YES** (first 17 frames only; `f018..f104` static dark) | **MOSTLY MISSED:** `cam26` 4-frame sliver (`f006..f009`) sits completely between `f000` and `f015`; `cam170` `f015` catches only the dying rim tail. |
+
+### (2) Off-Window vs Too Small/Dim vs Missing (with Authored Asset and File on `main`)
+
+None of the six authored cores fired outside the 105-frame MP4 window (every core lands inside `f001..f089`), though the **torpedo impact** (`impact + 0.00..0.90 s`) is off-window before `f000` on all 4 volley rows, and **late capital secondaries** (`kill + 2.75..6.20 s` = `impact + 3.75..7.20 s`) run past `f104` (`impact + 4.40 s`). Inside the clips themselves, here is the exact breakdown for every row that misses or barely shows fire, flash, or smoke:
+
+- **Meridian `H9_23` (Directorate):**
+  - *Not off-window in the MP4 (only missed by the 6 still samples `f050` / `f075`).* Note that Directorate (`hegemony`, `death.style = "arc"`) is designed by RULEBOOK 6.10 to use cool blue-white plasma/arcs rather than yellow-orange-red fire.
+  - **Missing flash layer:** `godot/fx/fx_death.gd:_core_flash_inner` (line 6888) only spawns a `flash` flipbook for `[PILOT.SUNWARD, PILOT.GLASS]`, skipping `hegemony`.
+  - **Too dim/translucent core:** `godot/fx/layers/core.gd:CORE_ATLASES["meridian_cruiser"]` (lines 83 to 88) borrows cells 6 to 14 of `godot/fx/atlases/death/cruiser/cool_{color,flow,thickness}.png` in `GUTTER` mode, reading as soft powder-blue mist (`#A1A4B3 -> #5A748F -> #42566D`) rather than an intense blue-white core burst.
+  - **Missing smoke column:** `godot/fx/fx_death.gd:_big_core` (line 5773) skips `_queue_body_puff` whenever `s.hull.destruct_v2` is non-empty, and the thin `split_gas` cards (`godot/fx/atlases/death/cruiser/vent_color.png` via `godot/fx/fx_damage_plume.gd`) leave no readable smoke column after `f062`.
+- **Hullbreaker `C19_51` (Corsair):**
+  - **Missing flash and core ember layers:** `godot/fx/fx_death.gd:_core_flash_inner` (line 6888) omits `corsair`, and `fx_death.gd:5782` (`_burn_split_sparks`) burns RNG without spawning sparks.
+  - **Too dim/flat heat range (no white-hot or yellow heart):** `godot/fx/layers/core.gd:CORE_FLIPBOOK` (`flame_grade`, lines 148 to 154 and 218 to 230) caps red at `1.08` and crushes green/blue, while `godot/fx/atlases/cores/core_hullbreaker/core_hullbreaker_thickness.png` drops `thick.r` near zero after cell 4.
+  - **Missing smoke column:** `godot/fx/layers/core.gd` (line 508) forces `soot = 0.0`, and `godot/fx/fx_death.gd:_big_core` (line 5773) skips `_queue_body_puff` on `destruct_v2` hulls, leaving zero dark soot after `f086`.
+- **Eclipse `D22_23` (Deathless):**
+  - **Missing white-gold snap flash:** `godot/fx/fx_death.gd:_core_flash_inner` (line 6888) skips `deathless`.
+  - **Too narrow value range (dim peak, no dark core):** `godot/fx/atlases/cores/core_eclipse/core_eclipse_{color,flow,thickness}.png` in `core.gd` `GUTTER` mode (lines 244 to 257) stays in `V = 25%..77%` lavender without a bright white-gold snap or dark obsidian core.
+  - **Missing smoke/mist:** `godot/fx/faction_looks.json` sets `deathless.death.smoke = 0.0`.
+- **Glasswright `I15_11` (Ithar):**
+  - *Not off-window in the MP4 (only missed by the 6 still samples `f050` / `f075`).*
+  - **Too dim/desaturated flash and core:** both `godot/fx/atlases/layer_pilots/lw_flash_glasswright_death/lw_flash_glasswright_death_{color,flow,thickness}.png` (`fx_death.gd:6892, 6904`) and `lw_core_glasswright_death/lw_core_glasswright_death_{color,flow,thickness}.png` (`core.gd:489`) fire at `f053`, but blend into pale grey-teal fog (`S = 8%..29%`, `V = 52%..76%`) instead of a blinding white caustic burst with vivid rainbow rays.
+  - **Too dim tell and shards:** fracture web (`fx_death_beats.gd:91`) barely reads at `f015..f044`, and glass debris (`godot/fx/layers/debris.gd`, `lw_debris_glasswright_death/glass_lattice_rib_01..03.glb`) loses stored-light glow immediately.
+- **Sunward Wing Death:**
+  - **Missing flash layer:** `godot/fx/fx_death.gd:_wing_flash` (line 4543) spawns only `core.death_body(..., "wing")` with no `flash.gd` pinpoint.
+  - **Too small, brief, and dim core:** `godot/fx/atlases/cores/core_wing/core_wing_{color,flow,thickness}.png` runs only `0.16 s` (`f001..f003`, `21x27 px` at cam 26, `10 px` at cam 170, capped at `#D6AF81`).
+  - **Too dim (invisible) smoke trail:** `godot/fx/fx_death_beats.gd:corkscrew` (line 331) spawns `DAMAGE_PLUME.puff` (`death/cruiser/vent_color.png`) with `density = 0.4 * 0.1 = 0.04`, completely invisible.
+- **Deathless Ring Station Fall:**
+  - **Missing flash and ember layers:** `godot/fx/fx_death.gd:station_fall` (lines 4508 to 4520) spawns neither.
+  - **Missing smoke layer (hard bug):** `godot/fx/fx_death.gd:station_fall` (lines 4505 and 4516) passes `amount = FLOOK_W.smoke("deathless") = 0.0` to `DAMAGE_PLUME.puff`, which returns `null` on `fx_damage_plume.gd:52`.
+  - **Too small, dim, and occluded at cam 26:** `FRAGMENTS.station_sites(station, 3)` (`fx_death.gd:4490`) hides the 3 blast points behind the central tower from cam 26 (leaving only a `39x63 px` sliver at `f006..f009`), while `godot/fx/atlases/cores/core_station/core_station_{color,flow,thickness}.png` is capped by `22.0 * beat` and `flame_grade` (`body_cap = 1.08`), ending at `f017`.
+
+### (3) Should the Next Clip Run Start at Impact and Run 5 s?
+
+- **YES for the four volley ship rows (`Meridian`, `Hullbreaker`, `Eclipse`, `Glasswright`): start at `["impact", 0.0, 150]` (5.0 s at 30 fps).**
+  - Starting at `impact + 0.0 s` (instead of `impact + 0.9 s`) captures the torpedo impact (`f000..f020`), the kill blow at `1.0 s` (`f030`), the full tell and break (`f071` cruiser / `f090` capital), the core flash and fireball (`f080..f100` cruiser / `f098..f118` capital), AND 1.0 to 2.3 s of post-core smoke and early secondaries through `5.0 s` (`f150`) in one continuous take so Ryan can judge hit vs death heat and smoke separation directly.
+  - Also update the clip still-extractor to grab frames anchored to `death_core_at` (for example `core-3, core, core+2, core+6, core+14, core+30`) instead of fixed `f000, f015, f030, f050, f075, f104`, so cruiser cores (`f053..f065` here) are never straddled and skipped in still previews.
+- **Keep shorter event-anchored windows for the two non-volley rows:**
+  - **Sunward wing death:** `["event", 0.0, 45]` (**1.5 s**, 45 frames; 5.0 s would be > 4 s of empty sky), with stills at `f000, f001, f002, f004, f008, f015`.
+  - **Deathless ring station fall:** `["event", 0.0, 105]` (**3.5 s**, 105 frames) is enough once the staggered 1.6 s blowouts and lingering smoke are fixed (use 5.0 s / 150 frames only if post-fall smoke is tuned to linger past 3.5 s), with stills at `f000, f004, f008, f015, f030, f060`.
+
+---
+
 ## What Is Good
 
 1. **All five Run 1 core defects stayed fixed in motion:** Zero flat beige cutout stickers on Hullbreaker or Sunward wing, zero giant white bullseye ring on Meridian, zero chalky white-out on Eclipse, zero giant grey wall on station fall, and zero invisible Glasswright core.
