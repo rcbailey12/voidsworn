@@ -81,6 +81,12 @@ def check_floors():
         'normal': 0.1, 'opt_out': {'date': '2026-11-21', 'ryan': 'that one is meant to be smooth'}}))
     assert problem is None and opt['date'] == '2026-11-21' and floors['normal'] == 0.1
     ok('a ship may raise a floor; lowering one or the old "surface_detail": false needs a dated opt-out with Ryan\'s words')
+    scoped = {'date': '2026-12-08', 'ryan': 'selftest stand-in quote', 'channels': ['albedo']}
+    _, _, problem = DC.floors_for(dict(faction='eclipse', surface_detail={'opt_out': dict(scoped, channels=['colour'])}))
+    assert problem and 'channels must name' in problem
+    _, _, problem = DC.floors_for(dict(faction='eclipse', surface_detail={'normal': 0.1, 'opt_out': scoped}))
+    assert problem and 'lowers' in problem and 'normal' in problem
+    ok('a scoped opt-out refuses unknown channels and cannot lower an unlisted floor')
 
 
 def check_fixtures(tmp):
@@ -92,6 +98,13 @@ def check_fixtures(tmp):
         'date': '2026-11-21', 'ryan': 'selftest stand-in quote'}}))
     assert rc == 0 and rec['verdict'] == 'OPT-OUT' and line.startswith('OPT-OUT detail check') and '2026-11-21' in line, line
     ok('the same O2 bake passes only as a dated OPT-OUT line naming Ryan\'s words')
+    scoped = {'date': '2026-12-08', 'ryan': 'selftest stand-in quote', 'channels': ['albedo']}
+    rc, rec, line = run_main(tmp, 'O2', dict(faction='hegemony', surface_detail={'opt_out': scoped}))
+    assert rc == 0 and rec['low'] == ['albedo'] and DC.detail_verdict(line) == 'OPT-OUT', line
+    for channel in ('normal', 'rough'):
+        rc, rec, line = run_main(tmp, 'O2', dict(faction='hegemony', surface_detail={'opt_out': scoped, channel: 9}))
+        assert rc == 1 and channel in rec['low'] and DC.detail_verdict(line) == 'FAIL', line
+    ok('an albedo-only opt-out still fails on normal or roughness below its floor')
     rc, rec, line = run_main(tmp, 'O2', dict(faction='hegemony', surface_detail=False))
     assert rc == 1 and 'not an opt-out' in line, line
     ok('O2 with the old "surface_detail": false still fails')

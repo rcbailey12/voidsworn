@@ -80,6 +80,8 @@ not for the Chorus or Glasswright ones, whose unwraps differ between the two bui
   and colour contrast was within 0.05. A floor near a ship's number can therefore flip between the two.
 - An atlas with visible skin must have all three baked maps in the blend. If one is missing the check fails and names it,
   and an opt-out does not excuse it (Artoo on PR 1521). An atlas with no visible skin is skipped.
+- A dated `surface_detail.opt_out` can name just the floors it covers with `"channels": ["albedo"]`. Unlisted floors still fail
+  the check when missed. E15's Dec 8 ruling uses this because E11's open machinery set the colour floor for Eclipse.
 - Torpedo and rocket bodies have no stage 5 bake and are not measured.
 
 ## How the self-test fixtures were made
