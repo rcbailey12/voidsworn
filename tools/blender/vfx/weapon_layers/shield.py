@@ -39,6 +39,8 @@ KINDS = {
     'lw_shield_arc_gauss': dict(custom=True, seed=9157, arms=4, reach=(0.55, 0.85), up_cut=0.45, droop=0.22, rough=0.34,
                                 forks=0.55, sub=0.0, core=0.020, sheath=0.055, grow=2, hold=1, restrike=(), cool=1.3,
                                 disc=0.10),
+    'lw_shield_break_hex': dict(custom=True, mode='hex_shards', seed=33231, count=9, spread=1.55, cool=3.2),
+    'lw_shield_break_ring': dict(custom=True, mode='break_ring', seed=33232, arms=12, reach=(1.15, 1.72), cool=2.6),
 }
 
 
@@ -136,7 +138,144 @@ def _visible(p, reveal):
     return keep, i
 
 
+def _bake_hex_shards(kind, cfg, out, args, render_device):
+    """3D beveled hexagonal emitter tiles popping off a Meridian shield and tumbling outward."""
+    sc = common.scene(common.FRAMES)
+    names = common.setup_render(sc, args, render_device, ortho=4.0, ambient=0.0)
+    sc.cycles.use_denoising = False
+    rng = random.Random(cfg['seed'])
+    tiles = []
+    for k in range(cfg['count']):
+        ang = (k + rng.uniform(-0.25, 0.25)) / cfg['count'] * math.tau
+        rad0 = rng.uniform(0.10, 0.32)
+        speed = rng.uniform(0.85, cfg['spread'])
+        size = rng.uniform(0.20, 0.32)
+        rot0 = (rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5), rng.uniform(0, math.tau))
+        spin = (rng.uniform(-3.2, 3.2), rng.uniform(-3.2, 3.2), rng.uniform(-2.6, 2.6))
+        delay = rng.uniform(0.0, 0.08)
+        tiles.append((ang, rad0, speed, size, rot0, spin, delay))
+    made = []
+    mats = {}
+
+    def mat(name, strength, alpha):
+        key = (name, round(strength, 2), round(alpha, 3))
+        if key not in mats:
+            mats[key] = common.emissive('%s_%.2f_%.3f' % key, (1, 1, 1, 1), strength, alpha)
+        return mats[key]
+
+    def add_hex_tile(idx, loc, rot, radius, heat):
+        rim_v = []
+        rim_f = []
+        core_v = [(0.0, 0.0, 0.015)]
+        core_f = []
+        inner = radius * 0.72
+        for j in range(6):
+            a = j * (math.tau / 6.0)
+            ca, sa = math.cos(a), math.sin(a)
+            rim_v.append((ca * radius, sa * radius, 0.0))
+            rim_v.append((ca * inner, sa * inner, 0.015))
+            core_v.append((ca * inner, sa * inner, 0.015))
+        for j in range(6):
+            j2 = (j + 1) % 6
+            rim_f.append((j * 2, j2 * 2, j2 * 2 + 1, j * 2 + 1))
+            core_f.append((0, 1 + j, 1 + j2))
+        for suffix, verts, faces, m in (
+            ('rim', rim_v, rim_f, mat('h_rim', 10.0 * heat, min(1.0, heat * 1.4))),
+            ('core', core_v, core_f, mat('h_core', 4.0 * heat, min(1.0, 0.65 * heat))),
+        ):
+            me = bpy.data.meshes.new(f'hex_{idx}_{suffix}')
+            me.from_pydata(verts, [], faces)
+            me.update()
+            ob = bpy.data.objects.new(f'hex_{idx}_{suffix}', me)
+            sc.collection.objects.link(ob)
+            ob.location = loc
+            ob.rotation_euler = rot
+            me.materials.append(m)
+            made.append(ob)
+
+    def frame_of(i):
+        for ob in made:
+            bpy.data.objects.remove(ob, do_unlink=True)
+        made.clear()
+        u = (i + 0.5) / float(common.FRAMES)
+        for k, (ang, rad0, speed, size, rot0, spin, delay) in enumerate(tiles):
+            uf = (u - delay) / max(1.0 - delay, 1e-4)
+            if uf <= 0.0:
+                continue
+            heat = math.sin(min(1.0, (uf + 0.12) * 5.0) * math.pi * 0.5) * math.exp(-uf * (cfg['cool'] * 0.72))
+            if heat < 0.03:
+                continue
+            r = min(LIMIT - size, rad0 + speed * (1.0 - math.exp(-uf * 2.2)))
+            loc = (math.cos(ang) * r, math.sin(ang) * r, 0.02 * (k % 3))
+            rot = (rot0[0] + spin[0] * uf, rot0[1] + spin[1] * uf, rot0[2] + spin[2] * uf)
+            add_hex_tile(k, loc, rot, size * (1.0 - 0.35 * uf), heat)
+
+    common.render_frames(sc, out / kind, frame_of)
+    return common.record(kind, names, mode='hex_shards', count=cfg['count'], tile=args.tile, samples=args.samples)
+
+
+def _bake_break_ring(kind, cfg, out, args, render_device):
+    """3D radial shatter ring of curved energy arcs and fine tendrils bursting flat across a shield breach."""
+    sc = common.scene(common.FRAMES)
+    names = common.setup_render(sc, args, render_device, ortho=4.0, ambient=0.0)
+    sc.cycles.use_denoising = False
+    rng = random.Random(cfg['seed'])
+    arms = []
+    for a in range(cfg['arms']):
+        heading = (a + rng.uniform(-0.22, 0.22)) / cfg['arms'] * math.tau
+        length = rng.uniform(*cfg['reach'])
+        bend = rng.choice([-1.0, 1.0]) * rng.uniform(0.22, 0.55)
+        base = common.bent_path(Vector((0, 0, 0)), (math.cos(heading), math.sin(heading), 0), length, bend, 9, rng)
+        arms.append(_inside(_crackle(base, 0.16, rng)))
+    made = []
+    mats = {}
+
+    def mat(name, strength, alpha):
+        key = (name, round(strength, 2), round(alpha, 3))
+        if key not in mats:
+            mats[key] = common.emissive('%s_%.2f_%.3f' % key, (1, 1, 1, 1), strength, alpha)
+        return mats[key]
+
+    def frame_of(i):
+        for ob in made:
+            bpy.data.objects.remove(ob, do_unlink=True)
+        made.clear()
+        u = (i + 0.45) / float(common.FRAMES)
+        heat = math.sin(min(1.0, (u + 0.10) * 6.0) * math.pi * 0.5) * math.exp(-u * (cfg['cool'] * 0.75))
+        if heat < 0.025:
+            return
+        # Expanding organic shatter ring
+        ring_r = 0.22 + math.sqrt(u) * 1.44
+        segs = 64
+        rpts = []
+        for s in range(segs):
+            a = s * (math.tau / segs)
+            wob = 1.0 + 0.055 * math.sin(a * 6.0 + u * 4.0) + 0.03 * math.cos(a * 11.0 - u * 3.0)
+            rpts.append(Vector((math.cos(a) * ring_r * wob, math.sin(a) * ring_r * wob, 0.02)))
+        rpts.append(rpts[0])
+        made.append(common.thread('ring_core', rpts, 0.044 * (1.0 - 0.40 * u), mat('rc', 9.0 * heat, min(1.0, heat * 1.5))))
+        made.append(common.thread('ring_sheath', rpts, 0.115 * (1.0 - 0.28 * u), mat('rs', 3.4 * heat, min(1.0, 0.42 * heat))))
+        # Curved trailing arc spokes bursting out of the ring
+        reveal = min(1.0, 0.28 + u * 1.15)
+        tail = max(0.0, u * 0.68)
+        for k, pts in enumerate(arms):
+            n = len(pts)
+            i0 = int(tail * (n - 2))
+            i1 = max(i0 + 2, int(reveal * n))
+            sub = pts[i0:min(n, i1)]
+            if len(sub) >= 2:
+                made.append(common.thread(f'arc_c_{k}', sub, 0.032 * (0.55 + 0.45 * heat), mat('ac', 8.5 * heat, min(1.0, heat * 1.4))))
+                made.append(common.thread(f'arc_s_{k}', sub, 0.075, mat('as', 2.8 * heat, min(1.0, 0.34 * heat))))
+
+    common.render_frames(sc, out / kind, frame_of)
+    return common.record(kind, names, mode='break_ring', arms=cfg['arms'], tile=args.tile, samples=args.samples)
+
+
 def bake(kind, cfg, out, args, render_device):
+    if cfg.get('mode') == 'hex_shards':
+        return _bake_hex_shards(kind, cfg, out, args, render_device)
+    if cfg.get('mode') == 'break_ring':
+        return _bake_break_ring(kind, cfg, out, args, render_device)
     sc = common.scene(common.FRAMES)
     names = common.setup_render(sc, args, render_device, ortho=4.0, ambient=0.0)
     sc.cycles.use_denoising = False   # thin lines: the denoiser smears them

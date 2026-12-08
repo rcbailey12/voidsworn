@@ -74,14 +74,47 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking, _hit_of(tg))
 	FXW._note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	FXW._note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
-	# The failure path keeps today's response.
+	# The failure path uses authored Blender flipbooks (RULEBOOK 6.9a, issue 3323): no code sparks or distortion.
 	if breaking:
-		FXW._throw_sparks(fx, p, n, n, T, k, FXW._spark_faction(Tg), 16 if torp else 10, 12.0, 0.8, "shield")
+		break_sparks(fx, p, n, T, k, FXW._spark_faction(Tg), 16 if torp else 10, torp, core)
 		if torp:
-			fx.dst(p, T, 0.4, 2.0*k, 14.0*k, 0, 0.5)
+			break_shock(fx, p, n, T, k, core, 10.0 * k)
 			fx.shake(T, 0.12, p)
 	fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
 		1.35 * rung if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+
+
+# Authored Blender flipbook burst for breaking shield impacts and collapse knots (RULEBOOK 6.9a, issue 3323).
+static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction: String, count: int, torp: bool,
+		fallback_col: Color) -> void:
+	var tint: Color = fx.spark_colour(faction, fx.SparkRole.SHIELD)
+	if tint.a <= 0.0:
+		tint = fallback_col
+	var glass := faction == "ithar"
+	var kind := "lw_impact_glints" if glass else ("lw_impact_threads_torp" if torp else "lw_impact_threads_macro")
+	var sprays := 1 if fx.quality == "low" else (2 if torp or count >= 12 else 1)
+	var life := 0.52 if glass else (0.48 if torp else 0.38)
+	var size := (3.6 if torp else 2.5) * k
+	var power := (1.5 if glass else 1.8) * (0.65 if fx.reduce_flashing else 1.0)
+	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	var t2 := n.cross(t1)
+	for j in sprays:
+		var axis := n if j == 0 else (n + (t1 if j % 2 == 1 else t2) * 0.45).normalized()
+		BOOK.draw(fx, kind, p + n * 0.12 * k, axis, T + 0.02 * j, size * (1.0 - 0.12 * j), life, tint, power,
+			Vector3.ZERO, 1.0, 1.0, 4.0)
+	FXW._note(fx, "spark", "shield", n * 6.0 * k, n, life)
+
+
+# Authored Blender radial shatter ring replacing legacy shield distortion and straight-line knot sparks.
+static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 6.0, life := 0.42) -> void:
+	var power := 1.8 * (0.6 if fx.reduce_flashing else 1.0)
+	BOOK.draw(fx, "lw_shield_break_ring", p + n * 0.14 * k, n, T, size, life, col, power, Vector3.ZERO, 0.95, 0.0, 6.0)
+
+
+# Authored Blender 3D hexagonal tile shatter flipbook for Meridian shield breaks (replaces Pillow lit_flake sprite 16).
+static func hex_shards(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 2.6, life := 0.55) -> void:
+	var power := 2.2 * (0.65 if fx.reduce_flashing else 1.0)
+	BOOK.draw(fx, "lw_shield_break_hex", p + n * 0.12 * k, n, T, size, life, col, power, n * 2.5 * k, 1.0, 0.0, 5.0)
 
 
 # Today's contact booking (the same centre, size, pixel floor and refusals as fx_weapons._shield_crackle), drawn as the

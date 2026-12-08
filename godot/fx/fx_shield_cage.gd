@@ -13,6 +13,12 @@ extends RefCounted
 ##     edge and the 3D cell patterns for cheaper ones. Shape, timing and colours stay the same.
 
 const SH := preload("res://fx/fx_shaders.gd")
+const TEX_SUNWARD := preload("res://fx/atlases/shields/shield_sunward_surface.png")
+const TEX_MERIDIAN := preload("res://fx/atlases/shields/shield_meridian_surface.png")
+const TEX_HULLBREAKER := preload("res://fx/atlases/shields/shield_hullbreaker_surface.png")
+const TEX_GLASSWRIGHT := preload("res://fx/atlases/shields/shield_glasswright_surface.png")
+const TEX_RIPPLE := preload("res://fx/atlases/shields/shield_ripple_atlas.png")
+const TEX_EVENTS := preload("res://fx/atlases/shields/shield_events_atlas.png")
 
 # The cage stands this share of the hull's smaller cross span off the hull (Neon's moonshot: 18 to 25 percent; the old
 # fitted shell used 8 percent). It is measured from the nearest hull face before smoothing; the blur and the mesh smoothing
@@ -63,9 +69,29 @@ static func shape_tag(cage := true) -> String:
 		TAUBIN_MU, FLOOR, int(FOLD_DEG), UNFOLD_ROUNDS]
 
 
-static func material(fx) -> ShaderMaterial:
+static func surface_texture(style: int) -> Texture2D:
+	match style:
+		1: return TEX_MERIDIAN
+		2: return TEX_HULLBREAKER
+		3: return TEX_GLASSWRIGHT
+		_: return TEX_SUNWARD
+
+
+static func material(fx, style := 0) -> ShaderMaterial:
 	var low := low_quality(fx)
-	return fx.mat(SHADER, 2, "#define CAGE_LOW\n" if low else "", "mat shield cage" + (" low" if low else ""))
+	var mat: ShaderMaterial = fx.mat(SHADER, 2, "#define CAGE_LOW\n" if low else "", "mat shield cage" + (" low" if low else ""))
+	mat.set_shader_parameter("shield_surface", surface_texture(style))
+	mat.set_shader_parameter("shield_ripple", TEX_RIPPLE)
+	mat.set_shader_parameter("shield_events", TEX_EVENTS)
+	return mat
+
+
+static func fitted_material(fx, style := 0) -> ShaderMaterial:
+	var mat: ShaderMaterial = fx.mat(SH.SHIELD, 2)
+	mat.set_shader_parameter("shield_surface", surface_texture(style))
+	mat.set_shader_parameter("shield_ripple", TEX_RIPPLE)
+	mat.set_shader_parameter("shield_events", TEX_EVENTS)
+	return mat
 
 
 # The grid step and the clearance for a hull box (hull units).
@@ -291,6 +317,10 @@ render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, 
 #ifndef CAGE_LOW
 uniform sampler2D cage_depth : hint_depth_texture, filter_nearest;
 #endif
+// Issue 3323 (RULEBOOK 6.9a): Blender Cycles baked shield atlases (no procedural surface/ripple/voronoi/line shapes)
+uniform sampler2D shield_surface : filter_linear_mipmap, repeat_enable;
+uniform sampler2D shield_ripple : filter_linear, repeat_disable;
+uniform sampler2D shield_events : filter_linear, repeat_disable;
 uniform vec3 col = vec3(1.0);
 uniform vec3 contact_col = vec3(1.0);
 uniform vec3 rad = vec3(1.0);
@@ -328,62 +358,26 @@ void vertex() {
 	vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vN = snorm(MODEL_NORMAL_MATRIX * NORMAL);
 }
-vec3 h33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
-// 3D cells: x = distance to the nearest cell border, y = the cell's id, zw unused; c = the cell's centre
-vec2 vor3(vec3 x, out vec3 c) {
-	vec3 i = floor(x);
-	vec3 f = fract(x);
-	float d1 = 8.0;
-	float d2 = 8.0;
-	float id = 0.0;
-	c = i;
-	for (int a = -1; a <= 1; a++) {
-		for (int b = -1; b <= 1; b++) {
-			for (int k = -1; k <= 1; k++) {
-				vec3 g = vec3(float(a), float(b), float(k));
-				vec3 o = h33(i + g);
-				vec3 r = g + o - f;
-				float d = dot(r, r);
-				if (d < d1) { d2 = d1; d1 = d; id = o.x; c = i + g + o; } else if (d < d2) { d2 = d; }
-			}
-		}
-	}
-	return vec2(sqrt(d2) - sqrt(d1), id);
-}
 vec3 tri_w(vec3 n) {
 	vec3 w = pow(abs(n), vec3(4.0));
 	return w / max(w.x + w.y + w.z, 1e-5);
 }
-float tri_fbm(vec3 p, vec3 w, vec2 t) {
-	return fbm(p.yz + t) * w.x + fbm(p.zx + t + vec2(5.2, 1.3)) * w.y + fbm(p.xy + t + vec2(2.8, 7.1)) * w.z;
+vec4 tri_tex(sampler2D tex, vec3 p, vec3 w) {
+	return texture(tex, p.yz) * w.x + texture(tex, p.zx + vec2(0.31, 0.17)) * w.y + texture(tex, p.xy + vec2(0.53, 0.29)) * w.z;
 }
-// one hex lattice plane: x = distance to the nearest edge (0 on it, 0.5 at the centre), yz = the cell centre
-vec3 hex2(vec2 hp) {
-	const vec2 hs = vec2(1.0, 1.7320508);
-	vec4 hcc = floor(vec4(hp, hp - vec2(0.5, 1.0)) / hs.xyxy) + 0.5;
-	vec4 hh = vec4(hp - hcc.xy * hs, hp - (hcc.zw + 0.5) * hs);
-	bool first = dot(hh.xy, hh.xy) < dot(hh.zw, hh.zw);
-	vec2 hq = abs(first ? hh.xy : hh.zw);
-	vec2 centre = first ? hcc.xy * hs : (hcc.zw + 0.5) * hs;
-	return vec3(0.5 - max(dot(hq, hs * 0.5), hq.x), centre);
+vec4 dom_tex(sampler2D tex, vec3 p, vec3 w) {
+	if (w.x >= w.y && w.x >= w.z) { return texture(tex, p.yz); }
+	if (w.y >= w.z) { return texture(tex, p.zx + vec2(0.31, 0.17)); }
+	return texture(tex, p.xy + vec2(0.53, 0.29));
 }
-// the triplanar hex lattice in the hull frame: x = edge distance (blended), yzw = the dominant plane's cell centre (3D)
-vec4 tri_hex(vec3 p, vec3 w, float cell) {
-	vec3 a = hex2(p.yz / cell);
-	vec3 b = hex2(p.zx / cell + vec2(0.31, 0.17));
-	vec3 c = hex2(p.xy / cell + vec2(0.53, 0.29));
-	float e = a.x * w.x + b.x * w.y + c.x * w.z;
-	vec3 centre;
-	if (w.x >= w.y && w.x >= w.z) {
-		centre = vec3(p.x, a.yz * cell);
-	} else if (w.y >= w.z) {
-		vec2 q = (b.yz - vec2(0.31, 0.17)) * cell;
-		centre = vec3(q.y, p.y, q.x);
-	} else {
-		vec2 q = (c.yz - vec2(0.53, 0.29)) * cell;
-		centre = vec3(q.x, q.y, p.z);
-	}
-	return vec4(e, centre);
+vec4 flip4(sampler2D atlas, vec2 uv, float u) {
+	float f = clamp(u, 0.0, 0.999) * 15.0;
+	float f0 = floor(f);
+	float f1 = min(f0 + 1.0, 15.0);
+	vec2 c0 = vec2(mod(f0, 4.0), floor(f0 * 0.25));
+	vec2 c1 = vec2(mod(f1, 4.0), floor(f1 * 0.25));
+	vec2 suv = clamp(uv, vec2(0.01), vec2(0.99));
+	return mix(texture(atlas, (c0 + suv) * 0.25), texture(atlas, (c1 + suv) * 0.25), fract(f));
 }
 vec3 rainbow(float h) {
 	return clamp(abs(fract(h + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
@@ -407,7 +401,7 @@ void fragment() {
 	near_geo = 1.0 - smoothstep(0.0, max(maxR * 0.05, wpx * 3.0), scene_z + VERTEX.z);
 #endif
 
-	// ---- hits: only the struck side lights
+	// ---- hits: only the struck side lights; ripples and contact flares come from the Blender ripple flipbook
 	float I = 0.0;
 	float contact = 0.0;
 	float strain = 0.0;
@@ -430,28 +424,23 @@ void fragment() {
 		if (m <= 0.0) { continue; }
 		float heat = mix(1.0, 1.8, weak);
 		float fade = (1.0 - f) * (1.0 - f) * smoothstep(0.0, 0.025, age);
-		// thin rings from the impact, closer together and thinner on a weak shield (cloud sheet r1: rings a tenth of the
-		// spread wide merged into one bright cloud at camera 26)
-		float rw = max((0.16 + age * 0.25) * mix(1.0, 0.7, weak), wpx * 1.2);
-		float rg = 0.0;
-		for (int j = 0; j < 3; j++) {
-			float aj = age - float(j) * mix(0.09, 0.055, weak);
-			if (aj > 0.0) {
-				float fr = sqrt(aj / life) * spread * 0.92;
-				float rd = (d - fr) / rw;
-				rg += exp(-rd * rd) * (j == 0 ? 1.0 : (j == 1 ? 0.55 : 0.3));
-			}
-		}
-		// a soft lit patch round the contact, gone in the first third of the ripple
-		float pd = d / max(spread * 0.18, wpx * 4.0);
-		float patch = exp(-pd * pd) * (1.0 - smoothstep(0.0, 0.3, f));
-		float hd = d / max((0.5 + s_cap * 0.2) * mix(1.0, 0.75, weak), wpx * 3.0);
-		contact += exp(-hd * hd) * 3.0 * (1.0 - smoothstep(0.06, 0.16, age)) * s_cap * heat * side * mix(1.0, 0.25, fx_calm);
-		I += (rg * 1.3 + patch * 0.3) * m * fade * s_cap * heat;
+		vec3 hn = snorm(h.xyz / rad);
+		vec3 t1 = snorm(cross(abs(hn.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), hn));
+		vec3 t2 = cross(hn, t1);
+		vec3 rel = lp - h.xyz;
+		float rscale = max(spread * 1.08, wpx * 14.0);
+		vec2 ruv = vec2(dot(rel, t1), dot(rel, t2)) / rscale * 0.5 + 0.5;
+		vec4 rp = flip4(shield_ripple, ruv, f);
+		float rg = rp.r * (0.8 + 0.45 * rp.a);
+		float patch = rp.g;
+		float cscale = max((1.7 + s_cap * 0.55) * mix(1.0, 0.75, weak), wpx * 8.0);
+		vec2 cuv = vec2(dot(rel, t1), dot(rel, t2)) / cscale * 0.5 + 0.5;
+		float cflare = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? flip4(shield_ripple, cuv, clamp(age / 0.20, 0.0, 1.0)).b : 0.0;
+		contact += cflare * 3.0 * (1.0 - smoothstep(0.06, 0.18, age)) * s_cap * heat * side * mix(1.0, 0.25, fx_calm);
+		I += (rg * 1.75 + patch * 0.45) * m * fade * s_cap * heat;
 		lit = max(lit, m * fade);
 		weak_most = max(weak_most, weak * m);
 		if (hitw[i].w > 0.5) {
-			// a strained shield crackles round the contact (slow breathing under reduce flashing)
 			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 28.0), 2.0);
 			strain = max(strain, m * fade * mix(beat, 0.55, fx_calm));
 		}
@@ -460,34 +449,39 @@ void fragment() {
 	I += near_geo * lit * 1.6;
 	I += strain * (0.25 + 2.0 * fres);
 
-	// regen: one thin band sweeps stern to bow
+	// regen: Blender-baked undulating energy wave ribbon sweeps stern to bow
 	float ra = scene_t - regen_t;
 	if (ra > 0.0 && ra < 1.0) {
-		float band = (vL.x * 0.5 + 0.5) - ra * 1.3 + 0.15;
-		I += exp(-band * band * 140.0) * 0.35 * (1.0 - ra);
+		float rx = ((vL.x * 0.5 + 0.5) - ra * 1.3 + 0.15) * 3.2 + 0.5;
+		if (rx > 0.0 && rx < 1.0) {
+			float ry = fract((lp.z + lp.y) * 0.08 + ra * 0.4);
+			float rwave = flip4(shield_events, vec2(rx, ry), ra).b;
+			I += rwave * 0.65 * (1.0 - ra);
+		}
 	}
 
-	// ---- the faction's pattern (only ever multiplies light that is already there)
+	// ---- the faction's authored Blender surface and fracture atlas (only ever multiplies light that is already there)
+	float s_freq = style == 1 ? 0.088 : (style == 3 ? 0.068 : 0.062);
+	vec3 s_pos = lp * s_freq;
+	vec3 s_drift = vec3(scene_t * (style == 2 ? 0.025 : 0.012));
+	vec4 surf = tri_tex(shield_surface, s_pos + s_drift, w3);
+	vec4 dom = dom_tex(shield_surface, s_pos, w3);
+	vec4 frac_s = tri_tex(shield_surface, s_pos, w3);
 	float pat = 1.0;
-	vec4 hx = vec4(0.5, 0.0, 0.0, 0.0);
 	if (style == 0) {
-		float cr = spow(1.0 - abs(tri_fbm(lp * 0.45, w3, vec2(scene_t * 0.4)) * 2.0 - 1.0), 8.0);
-		pat = 0.55 + 1.5 * cr;
+		pat = 0.50 + 1.55 * surf.r + 0.35 * surf.a;
 	} else if (style == 1) {
-		hx = tri_hex(lp, w3, 1.5);
-		pat = 0.35 + 1.8 * smoothstep(0.07, 0.0, hx.x);
+		pat = 0.35 + 1.80 * frac_s.g + 0.35 * frac_s.a;
 	} else if (style == 2) {
-		float fl = mix(step(0.3, vnoise(vec2(scene_t * 28.0, 3.0))), 0.8, fx_calm);
-		float pa = smoothstep(0.35, 0.65, tri_fbm(lp * 0.3, w3, vec2(scene_t * 0.7)));
-		pat = mix(0.5, 1.0, fl) * mix(0.35, 1.2, pa);
+		float fl = mix(step(0.3, fract(dom.b * 7.3 + floor(scene_t * 6.0) * 0.37)), 0.8, fx_calm);
+		pat = mix(0.5, 1.0, fl) * (0.38 + 1.25 * surf.r + 0.35 * surf.a);
 	} else {
-		pat = 0.75 + 0.45 * sin(dot(lp, vec3(0.8, 0.6, 0.5)) + scene_t * 1.4);
+		pat = 0.65 + 0.65 * surf.r + 0.35 * surf.a;
 	}
-	pat = mix(pat, 1.0, 0.25 * weak_most);   // a nearly empty shield runs hot and even near the contact
+	pat = mix(pat, 1.0, 0.25 * weak_most);
 
 	vec3 C = col;
 	if (style == 3) {
-		// thin glass film: the hue turns with the view, not with a wrapped angle
 		C = mix(col, rainbow(fract(ndv * 1.6 + dot(nl, vec3(0.3, 0.5, 0.2)) * 0.5 + scene_t * 0.05)) * length(col) * 0.6, 0.35);
 	}
 	if (edge_mode == 1) {
@@ -504,145 +498,123 @@ void fragment() {
 		for (int q = 0; q < 4; q++) {
 			s = max(s, rest_sides[q] * smoothstep(0.35, 0.8, dot(un, route_dirs[q])));
 		}
-		// a soft grazing band at least a couple of pixels wide, so it reads as one clean line at camera 170 (Neon r1)
 		float g = 1.0 - ndv;
 		float gpx = fwidth(g) * 2.0;
 		float rim = smoothstep(0.74 - gpx, 0.95, g);
-		total += s * rim * rest_edge * 0.35;
+		total += s * rim * rest_edge * 0.35 * (0.65 + 0.35 * pat);
 	}
 
-	// ---- the clean collapse (R340, R358): it gives way at the killing blow, one band closes from the far side into the
-	// breach in brk_close seconds, and the field is gone behind it. Each faction breaks its own way inside that band.
+	// ---- the clean collapse (R340, R358): closes from far side into the breach in brk_close seconds (1.225 s),
+	// driven by each faction's Blender-baked fracture/lattice/facet atlas and Blender wave/knot flipbook.
 	float hot = 0.0;
 	float ba = scene_t - brk_t;
 	bool breaking = ba > 0.0 && ba < brk_win;
 	if (breaking) {
 		float facing = dot(un, snorm(brk_dir));
-		float dist = (1.0 - facing) * 0.5;            // 0 at the breach, 1 on the far side
+		float dist = (1.0 - facing) * 0.5;
 		float life = 1.0 - ba / brk_win;
 		float calm = mix(1.0, 0.3, fx_calm);
 		float gw = style == 3 ? 1.0 : 0.0;
 		float bp = 1.0 - clamp((ba - 0.08) / max(brk_close - 0.08, 0.05), 0.0, 1.0);
 		float env = smoothstep(0.06, 0.18, ba) * step(0.001, bp) * mix(1.0, 0.6, fx_calm);
-		float bw = 0.028 + 0.022 * bp;
-		// the breach line in hull space: how far a point sits across the hull from it (in tenths of the radius), and
-		// whether it is on the breach side. The flare and the closing knot use it, never the ellipsoid dist, which
-		// squeezes a long broadside to almost one value and paints it as a slab (Neon r1 and r2).
+		float bw = 0.032 + 0.022 * bp;
 		vec3 kd = snorm(rad * snorm(brk_dir));
+		vec3 kt1 = snorm(cross(abs(kd.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), kd));
+		vec3 kt2 = cross(kd, kt1);
 		float ka = dot(lp, kd);
-		float kr = length(lp - kd * ka) / (0.1 * maxR);
-		// the flare where it gave way: a local burst at the breach, broken up by the field's own pattern
-		float add2 = 0.0;   // light that keeps its strength face-on (glass ridges and glints), see the end of the break
-		float add = ka > 0.0 ? exp(-ba * 9.0) * exp(-kr * kr / 3.0) * 1.5 * calm * (0.45 + 0.55 * pat) * (0.4 + 0.6 * fres) : 0.0;
+		vec3 kperp = lp - kd * ka;
+		float kspan = max(0.38 * maxR, wpx * 12.0);
+		vec2 kuv = vec2(dot(kperp, kt1), dot(kperp, kt2)) / kspan * 0.5 + 0.5;
+		bool k_in = ka > 0.0 && kuv.x > 0.0 && kuv.x < 1.0 && kuv.y > 0.0 && kuv.y < 1.0;
+		float open_burst = k_in && ba < 0.38 ? flip4(shield_events, kuv, clamp(ba / 0.38, 0.0, 1.0)).a : 0.0;
+		float add2 = 0.0;
+		float add = open_burst * 1.8 * calm * (0.45 + 0.55 * pat) * (0.4 + 0.6 * fres);
 		float alive = 1.0 - smoothstep(bp - bw * 0.85, bp + bw * 0.85, dist);
-		float bd = (dist - bp) / bw;
-		float band = exp(-bd * bd) * 2.0 * env;
-		float rim_tear = exp(-bd * bd * 4.5) * 1.1 * env;
-		// how long ago the band passed this point (<0: not yet)
-		float passed = (dist - bp);
+		float wx = (dist - bp) / (bw * 4.2) + 0.5;
+		float wy = fract(dot(lp, vec3(0.05, 0.07, 0.06)) + ba * 0.35);
+		float wave_s = (wx > 0.0 && wx < 1.0) ? flip4(shield_events, vec2(wx, wy), clamp(ba / max(brk_close, 0.1), 0.0, 1.0)).b : 0.0;
+		float band = wave_s * 2.1 * env;
+		float rim_tear = wave_s * (0.5 + 0.9 * frac_s.g) * 1.15 * env;
+		float passed = dist - bp;
 		if (style == 1) {
-			// Meridian: the hex lattice lights ahead of the band, then each whole cell fills bright for an instant and pops
-			vec3 cc = hx.yzw;
-			float cdist = (1.0 - dot(snorm(cc / rad), snorm(brk_dir))) * 0.5;
-			float jit = (h21(cc.xy * 0.37 + cc.z * 0.11) - 0.5) * 0.05;
-			float cp = cdist - bp + jit;
-			float edge = smoothstep(0.08, 0.0, hx.x);
-			float ahead = edge * exp(-max(-cp, 0.0) / 0.12) * step(cp, 0.0) * 1.6 * env;
-			float pop = exp(-cp * cp / 0.0009) * 2.2 * calm * env;
+			// Meridian: Blender hex lattice edges light ahead of the wave, then each hex cell fills bright and pops
+			float jit = (dom.b - 0.5) * 0.08;
+			float cp = passed + jit;
+			float edge = frac_s.g;
+			float ahead = edge * exp(-max(-cp, 0.0) / 0.12) * step(cp, 0.0) * 1.75 * env;
+			float pop = smoothstep(-0.04, 0.0, cp) * (1.0 - smoothstep(0.0, 0.05, cp)) * 2.3 * calm * env;
 			alive = step(cp, 0.0);
-			add += ahead + pop * (0.6 + 0.4 * edge) + rim_tear * 0.3;
+			add += ahead + pop * (0.65 + 0.45 * edge) + rim_tear * 0.35;
 			hot += pop * 0.35;
 		} else if (style == 3) {
-			// Glasswrights: a prism cascade, built from glass facets: each facet takes the band at its own moment (so the
-			// band breaks into plates, not a smooth sleeve), its ridges catch bright, its face stays mostly clear, and it
-			// carries the hue of the part of the band it sits in. Kept well under white per layer (Neon r1, r2).
-			vec3 fc;
-			vec2 fv = vor3(lp * 0.42 + vec3(3.1, 7.7, 1.9), fc);
-			float fr = h21(fc.xy * 0.71 + fc.z * 0.13);
+			// Glasswrights: prism cascade from Blender faceted crystal atlas (G = bevel ridges, B = facet ID, A = glints)
+			vec2 fv = vec2(1.0 - frac_s.g, dom.b);
+			float fr = fv.y;
 			float fd = dist + (fr - 0.5) * bw * 2.2;
 			float o = bw * 1.2;
 			float dr = (fd - bp + o) / bw;
 			float dg = (fd - bp) / bw;
 			float db = (fd - bp - o) / bw;
-			float br = exp(-dr * dr);
-			float bg = exp(-dg * dg);
-			float bb = exp(-db * db);
-			// at least about 2 px wide, and never wider than a quarter cell: on a grazing bow spire at the close camera
-			// fwidth grows until the ridge filled the whole spire cap and it bloomed to a white bulb (Neon r5)
+			float br = exp(-dr * dr) * (0.55 + 0.45 * wave_s);
+			float bg = exp(-dg * dg) * (0.55 + 0.45 * wave_s);
+			float bb = exp(-db * db) * (0.55 + 0.45 * wave_s);
 			float ridge = smoothstep(clamp(wpx * 0.42 * 2.2, 0.14, 0.25), 0.0, fv.x);
 			float face = 0.15 + 0.35 * fr;
-			// one facet in five flashes whole as it sheds (a bevel catching the light), the rest along their ridges
 			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05)
-				* max(ridge, step(0.8, fr) * 0.4) * 0.7 * calm;
+				* max(max(ridge, frac_s.a * 0.9), step(0.8, fr) * 0.4) * 0.75 * calm;
 			float hs = br + bg + bb;
 			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
 			vec3 gc = rainbow(fr);
-			// the faces stay faint and grazing-lit; the ridges and glints keep most of their light face-on, so the cascade
-			// still reads at the battle camera and over a pale hull (Neon r3)
 			add += hs * face * env;
-			// the band fades with life as it sweeps; glass holds its weight to the close so the late sweep over a pale
-			// pod still reads at the battle camera (Neon r4)
-			// It only ramps in over the second half of the sweep, so the bright early sweep keeps r4's crisp facets (Neon r5).
 			float hold = mix(0.65, 1.0 / max(life, 0.45), smoothstep(0.65, 0.30, bp));
 			add2 += (hs * 2.5 * ridge + glint * 1.6) * env * hold;
-			// a soft ceiling on the glass light: faint ridges and glints pass unchanged (they carry the read at the battle
-			// camera), the peaks bend toward GLASS_CEIL so overlapping hue bands never stack past white and bloom (Neon r5)
 			add2 = add2 <= GLASS_KNEE ? add2 : GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE) * (1.0 - exp(-(add2 - GLASS_KNEE) / (GLASS_CEIL - GLASS_KNEE)));
-			// where the three hue bands overlap their sum turns grey-white; push it back toward its hue so the facets
-			// stay coloured glass, not a white headlight
 			vec3 hn = hue / max(hs, 1e-3);
 			hn = max(mix(vec3(dot(hn, vec3(0.333))), hn, GLASS_SAT), vec3(0.0));
 			C = mix(C, (hn * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.8,
 				clamp(hs + glint, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
 			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, dist);
 		} else if (style == 0) {
-			// Sunward: the gold veil cracks into sheets; cracks run white-gold just ahead of the band, each sheet flares as
-			// the band frees it, then is gone
-			vec3 sc;
-			vec2 cv = vor3(lp * 0.32 + vec3(7.1, 3.3, 1.9), sc);
-			float crack = smoothstep(0.07, 0.0, cv.x) * exp(-max(-passed, 0.0) / 0.1) * step(passed, 0.02) * 1.8 * env;
-			float sheet = smoothstep(-0.01, 0.0, passed - cv.y * 0.03) * exp(-max(passed - cv.y * 0.03, 0.0) / 0.04) * 0.9 * calm * env;
+			// Sunward: Blender Voronoi fracture cracks run white-gold ahead of the wave, plates flare and peel
+			float crack = frac_s.g * exp(-max(-passed, 0.0) / 0.11) * step(passed, 0.02) * 1.9 * env;
+			float sheet = smoothstep(-0.01, 0.0, passed - dom.b * 0.04) * exp(-max(passed - dom.b * 0.04, 0.0) / 0.045) * 0.95 * calm * env;
 			add += crack + sheet * pat + band * 0.6 + rim_tear * 0.5;
 			hot += crack * 0.4;
 		} else {
-			// Hullbreakers: the field sputters out in patches. Each patch dies at its own moment, stutters as it goes (slow
-			// breathing under reduce flashing) and is dark once dead; only patches still holding show their seams (Neon r3:
-			// the seams stayed lit behind the band and after the close)
-			vec3 pc;
-			vec2 pv = vor3(lp * 0.4 + vec3(2.3, 5.1, 0.7), pc);
-			float stut = mix(mix(0.05, 1.0, step(0.45, h21(vec2(pv.y * 31.0, floor(scene_t * 4.5))))), 0.8, fx_calm);
-			float pdie = passed + pv.y * 0.07;
+			// Hullbreakers: Blender cobbled patches stutter and die behind the wave, seams flare only on holding patches
+			float stut = mix(mix(0.05, 1.0, step(0.45, fract(dom.b * 11.7 + floor(scene_t * 4.5) * 0.43))), 0.8, fx_calm);
+			float pdie = passed + dom.b * 0.07;
 			alive = 1.0 - smoothstep(-0.02, 0.02, pdie);
 			float holding = step(pdie, 0.02);
-			float pd = pdie / bw;
-			float pband = exp(-pd * pd) * 2.0 * env;
-			float seam = smoothstep(0.06, 0.0, pv.x) * exp(-max(-pdie, 0.0) / 0.06) * holding * 0.9 * env;
-			add += (pband * 0.8 + seam + exp(-pd * pd * 4.5) * 0.66 * env) * stut;
+			float pwx = pdie / (bw * 3.8) + 0.5;
+			float pwave = (pwx > 0.0 && pwx < 1.0) ? flip4(shield_events, vec2(pwx, wy), clamp(ba / max(brk_close, 0.1), 0.0, 1.0)).b : 0.0;
+			float seam = frac_s.g * exp(-max(-pdie, 0.0) / 0.065) * holding * 1.05 * env;
+			add += (pwave * 1.65 * env + seam + frac_s.a * holding * 0.55 * env) * stut;
 		}
-		// the knot where the field closes into the breach: measured across the hull from the breach line, so a long
-		// broadside never turns into a slab, and gone a few tenths of a second after the close (Neon r1)
+		// Closing knot burst from Blender events atlas
 		float kt = ba - brk_close;
-		add += kt > 0.0 && ka > 0.0 ? exp(-kr * kr) * exp(-kt * 14.0) * 2.0 * calm : 0.0;
-		// what is left glows faintly only next to the band, never as a whole-cage fill
+		float knot_burst = k_in && kt > 0.0 && kt < 0.35 ? flip4(shield_events, kuv, clamp(kt / 0.35, 0.0, 1.0)).a : 0.0;
+		add += knot_burst * 2.3 * calm;
 		add += alive * exp(-max(bp - dist, 0.0) / 0.1) * mix(0.3, 0.1, gw) * pat * env;
-		// and the whole break ends clean shortly after the close; glass keeps its light at the grazing edges, not on
-		// the faces turned to the camera
 		float endf = 1.0 - smoothstep(brk_close + 0.1, brk_close + 0.35, ba);
 		total = total * alive + (add * mix(0.6 + 0.4 * fres, 0.25 + 0.75 * fres, gw) + add2 * (0.55 + 0.45 * fres)) * life * endf;
 		contact *= alive;
 		hot += (band * 0.25 + rim_tear * 0.3) * (1.0 - gw);
 	}
 
+	// Ion-lock arc: Blender 3D branching lightning flipbook (R = core, G = plasma sheath) across the upper flank
 	float ion = 0.0;
 	float ia = scene_t - ion_arc.x;
 	if (!breaking && ia >= 0.0 && ia < 0.45) {
 		vec2 axis = vec2(cos(ion_arc.y), sin(ion_arc.y));
 		float along = dot(un.xz, vec2(-axis.y, axis.x));
-		float jag = vnoise(vec2(along * 21.0, ion_arc.x + floor(ia * mix(8.0, 0.0, fx_calm))));
-		float line = un.y - (0.48 + along * 0.20 + (jag - 0.5) * 0.20);
-		float width = max(fwidth(line), 0.018);
-		ion = (1.0 - smoothstep(0.0, width * 1.5, abs(line))) * smoothstep(0.50, 0.76, dot(un.xz, axis));
-		ion *= smoothstep(0.0, 0.07, ia) * (1.0 - smoothstep(0.23, 0.45, ia)) * 0.85;
+		float front = smoothstep(0.42, 0.74, dot(un.xz, axis));
+		vec2 iuv = vec2(along * 0.58 + 0.5, (un.y - 0.38) * 1.35 + 0.5);
+		if (front > 0.001 && iuv.x > 0.0 && iuv.x < 1.0 && iuv.y > 0.0 && iuv.y < 1.0) {
+			float iu = clamp(ia / 0.45, 0.0, 0.999);
+			vec4 iarc = flip4(shield_events, iuv, mix(iu, 0.25, fx_calm));
+			ion = (iarc.r * 1.35 + iarc.g * 0.55) * front * smoothstep(0.0, 0.06, ia) * (1.0 - smoothstep(0.28, 0.45, ia));
+		}
 	}
 	if (total + contact + ion < 0.002) { discard; }
 	C = mix(C, vec3(length(col)) * 0.62, clamp(hot, 0.0, 0.75));

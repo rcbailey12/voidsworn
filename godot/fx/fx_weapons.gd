@@ -3742,23 +3742,27 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 	# R303: hits[] draws the travelling ripple on the shield, without a flat disc.
 	_note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
 	# An ordinary block keeps its ripple and local arc, never a spray.
+	# Breaking impacts use authored Blender flipbooks (RULEBOOK 6.9a, issue 3323): no straight-line sparks or code distortion.
 	if bool(tg.get("breaking", false)):
-		_throw_sparks(fx, p, n, n, T, k, _spark_faction(Tg), 6 if light else (16 if torp else 10), 12.0, 0.8, "shield")
+		load("res://fx/layers/shield.gd").break_sparks(fx, p, n, T, k, _spark_faction(Tg), 6 if light else (16 if torp else 10), torp, core)
 	if lk == "ion":
-		# Low-power forks crawl across the contact while a broader ripple races on the shield.
+		# Authored Blender branching arcs crawl across the shield contact while the broader ripple races on the cage.
 		var across := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 		var up := n.cross(across)
-		for j in _amount(fx, 6):
-			var angle := TAU * float(j) / 6.0
+		var ion_book = load("res://fx/layers/book.gd")
+		for j in mini(_amount(fx, 4), 3):
+			var angle := TAU * float(j) / 3.0
 			var tangent := across * cos(angle) + up * sin(angle)
-			var at := T + 0.025 * j
+			var at := T + 0.05 * j
 			var ln := (tg["surface_frame"] as Transform3D).basis.inverse() * tangent if tg.has("surface_frame") else tangent
 			fx.later(at, func l_ion_shield_fork() -> void:
 				_refresh_surface_contact(Tg, tg)
 				var normal: Vector3 = tg["n"]
 				var d := ((tg["surface_frame"] as Transform3D).basis * ln).normalized() if tg.has("surface_frame") else tangent
-				fx.rib((tg["p"] as Vector3) + normal * 0.10 * k, d, (3.2 + float(j % 2) * 1.8) * k, at,
-					0.30, core, 1.25, 0.16 * k, 0.03 * k, 6))
+				var axis := (normal * 0.55 + d * 0.85).normalized()
+				var sz := (3.6 + float(j % 2) * 1.4) * k
+				ion_book.draw(fx, "lw_shield_arc_shell", (tg["p"] as Vector3) + normal * 0.12 * k - axis * sz * 0.42,
+					axis, at, sz, 0.36, core, 1.35, Vector3.ZERO, 1.0, 1.0, 8.0, Tg))
 	elif beam:
 		for j in int(sustain / 0.25):
 			var at := T + 0.2 + j * 0.25
@@ -3766,13 +3770,13 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 				_refresh_surface_contact(Tg, tg)
 				_shield_crackle(fx, tg["p"], tg["n"], at, k, core, 32.0, 3, false))
 	if torp and bool(tg.get("breaking", false)):
-		fx.dst(p,T,0.4,2.0*k,14.0*k,0,0.5)
+		load("res://fx/layers/shield.gd").break_shock(fx, p, n, T, k, core, 10.0 * k)
 		fx.shake(T, 0.12, p)
 	fx.light(p+n*2.0*k,T,0.3 if not beam else sustain+0.2,HULL_LIGHT,core,0 if not beam else 1, TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
 
 
-# Shields scatter energy, never the baked gas used by hull/muzzle flash atlases.
-# Keep the same flash-area booking and reduce-flashing fallback as _burst.
+# Authored Blender branching shield arc replacing legacy sprite kind 13 and ribbon kind 6 (RULEBOOK 6.9a, issue 3323).
+# Keeps the exact flash-area booking, centre, pixel floor and reduce-flashing fallback.
 static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col: Color, px: float, count: int, torp: bool, hero := false) -> bool:
 	var power := 4.2 if torp else 3.2
 	var life := 0.30
@@ -3782,12 +3786,12 @@ static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col:
 	if not booked:
 		power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
 		life = 0.4
-	fx._emit_spr(centre, t, life, col, power, size, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, px)
-	for j in _amount(fx, count):
-		var tangent: Vector3 = fx.rdir()
-		tangent = (tangent - n * tangent.dot(n)).normalized()
-		fx.rib(p + n * 0.08*k, tangent, fx.rng.randf_range(1.2, 2.8)*k, t + j*0.008, 0.075,
-			col, 0.9, 0.08*k, 0.02*k, 6)
+	var kind := "lw_shield_arc_torp" if torp else ("lw_shield_arc_shell" if count >= 4 else "lw_shield_arc_gauss")
+	var arc_size := (5.4 if torp else (3.6 if count >= 4 else 2.6)) * k
+	var at := centre - n * arc_size * 0.42
+	var soft := 0.0 if (booked and not fx.reduce_flashing) else 1.0
+	load("res://fx/layers/book.gd").draw(fx, kind, at, n, t, arc_size, maxf(life, 0.34), col, power,
+		Vector3.ZERO, 1.0, 1.0, px, null, soft)
 	return booked
 
 
@@ -4354,8 +4358,10 @@ static func _shield_graze(fx, Tg, from: Vector3, dir: Vector3, at: float, k: flo
 	_refresh_surface_contact(Tg, rim)
 	var p: Vector3 = rim["p"]
 	if closest.distance_to(p) <= maxf(0.35, minf(radii.y, radii.z) * 0.25):
-		# A close miss only catches the edge. One small glint, with no shield reaction.
-		fx.spark(p, at, 0.13, Tg.faction, 1.7, 0.04, 0.036 * k, dir * 1.5, 0.7, 0.0, 0.0, fx.SparkRole.SHIELD)
+		# A close miss only catches the edge. One small authored Blender glint/arc, with no shield reaction.
+		var kind := "lw_impact_glints" if Tg.faction == "ithar" else "lw_shield_arc_gauss"
+		load("res://fx/layers/book.gd").draw(fx, kind, p, dir, at, 1.1 * k, 0.22,
+			_shield_contact_color(Tg), 1.5, dir * 1.5, 0.85, 1.0, 4.0, Tg)
 
 
 # ---------------------------------------------------------------- carriers

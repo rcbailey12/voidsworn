@@ -1,0 +1,127 @@
+{
+  "authored": true,
+  "surfaces": {
+    "shield_sunward_surface": {
+      "width": 512,
+      "height": 512,
+      "channels": "R=surface_pattern,G=fracture_or_ridge,B=cell_id,A=detail_or_glint",
+      "max": [
+        247,
+        255,
+        249,
+        233
+      ],
+      "sha256": "6cd414bcf45422a1e698440c70d4044ee97cb43e0014875060dc4323ae673172"
+    },
+    "shield_meridian_surface": {
+      "width": 512,
+      "height": 512,
+      "channels": "R=surface_pattern,G=fracture_or_ridge,B=cell_id,A=detail_or_glint",
+      "max": [
+        255,
+        255,
+        249,
+        223
+      ],
+      "sha256": "1e8146e511dc71e78d38d56bc98a6a6751debc802317c035b457c8c511a3f120"
+    },
+    "shield_hullbreaker_surface": {
+      "width": 512,
+      "height": 512,
+      "channels": "R=surface_pattern,G=fracture_or_ridge,B=cell_id,A=detail_or_glint",
+      "max": [
+        246,
+        255,
+        249,
+        252
+      ],
+      "sha256": "2b40c25a58e487518faaeae5912045e3978b27f620db996b4be311e82264bfc0"
+    },
+    "shield_glasswright_surface": {
+      "width": 512,
+      "height": 512,
+      "channels": "R=surface_pattern,G=fracture_or_ridge,B=cell_id,A=detail_or_glint",
+      "max": [
+        251,
+        255,
+        251,
+        255
+      ],
+      "sha256": "9882e846ebcddef6f7002fef916f4eb9053e8556eea05d2bf8018dfc3e0c7a40"
+    }
+  },
+  "flipbooks": {
+    "shield_ripple_atlas": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "width": 1024,
+      "height": 1024,
+      "nonempty_frames": 16,
+      "sha256": "34b703d718515b9878e39a398feed4a6b0ff3db601b835f4573ed0dad868a35c"
+    },
+    "shield_events_atlas": {
+      "frames": 16,
+      "grid": 4,
+      "tile": 256,
+      "width": 1024,
+      "height": 1024,
+      "nonempty_frames": 16,
+      "sha256": "166aed36f82920fac8f52bfc0f3f062240e362e886465ddd50788bef029c0abb"
+    }
+  },
+  "source": {
+    "records": [
+      {
+        "kind": "shield_sunward_surface",
+        "tile": 512,
+        "cells": 16,
+        "device": [
+          "CPU"
+        ]
+      },
+      {
+        "kind": "shield_meridian_surface",
+        "tile": 512,
+        "cells": 56,
+        "device": [
+          "CPU"
+        ]
+      },
+      {
+        "kind": "shield_hullbreaker_surface",
+        "tile": 512,
+        "cells": 16,
+        "device": [
+          "CPU"
+        ]
+      },
+      {
+        "kind": "shield_glasswright_surface",
+        "tile": 512,
+        "cells": 20,
+        "device": [
+          "CPU"
+        ]
+      },
+      {
+        "kind": "shield_ripple_atlas",
+        "tile": 256,
+        "frames": 16,
+        "device": [
+          "CPU"
+        ]
+      },
+      {
+        "kind": "shield_events_atlas",
+        "tile": 256,
+        "frames": 16,
+        "device": [
+          "CPU"
+        ]
+      }
+    ],
+    "seconds": 15.37,
+    "authored": true
+  }
+}

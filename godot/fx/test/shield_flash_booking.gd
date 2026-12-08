@@ -54,9 +54,20 @@ func _check_crackle(mode: String) -> void:
 	var booked := WEAP._shield_crackle(fx, p, n, when, 1.0, Color.WHITE, px, 0, true, hero)
 	var requests := fx.flash_area_log.size()
 	var counted := fx.flash_log.size() - counted_before
-	var power: float = pool.pending[15] if pool.n_pending == 1 else -1.0
+	fx.now = when + 0.001
+	fx._run_later()
+	var arcs := fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false)
+	var power := -1.0
+	var soft_val := -1.0
+	if arcs.size() == 1:
+		var mat := (arcs[0] as MeshInstance3D).material_override as ShaderMaterial
+		if mat != null:
+			power = float(mat.get_shader_parameter("intensity"))
+			soft_val = float(mat.get_shader_parameter("soft_flash"))
 	var bright := hero or mode == "normal"
-	var ok := booked == bright and pool.emitted == 1 and counted == int(hero) and is_equal_approx(power, 4.2 if bright else 1.25)
+	var ok := booked == bright and pool.emitted == 0 and arcs.size() == 1 and counted == int(hero) \
+		and is_equal_approx(power, 4.2 if bright else 1.25) \
+		and is_equal_approx(soft_val, 0.0 if bright else 1.0)
 	if mode == "reduced":
 		ok = ok and requests == 0
 	else:
@@ -68,8 +79,8 @@ func _check_crackle(mode: String) -> void:
 			ok = ok and int(row[6]) == int(bright)
 	if not ok:
 		failures += 1
-	print("%s shield torpedo flash (%s): %d bookings, %d counted, %d sprites, %.2f power" % [
-		"PASS" if ok else "FAIL", mode, requests, counted, pool.emitted, power])
+	print("%s shield torpedo flash (%s): %d bookings, %d counted, %d arcs (%d legacy sprites), %.2f power" % [
+		"PASS" if ok else "FAIL", mode, requests, counted, arcs.size(), pool.emitted, power])
 	viewport.free()
 
 
