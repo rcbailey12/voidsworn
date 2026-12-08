@@ -127,7 +127,7 @@ func _galaxy_picture(b, shown: SubViewport, stage: String) -> bool:
 	await drawn_frames(12)
 	var shot := argument("--out").get_basename() + "_" + stage + "_galaxy.png"
 	var stamp := preload("res://tools/picture_provenance.gd")
-	var ok: bool = stamp.save_png(shown.get_texture().get_image(), shot, stamp.capture_stage()) == OK
+	var ok: bool = preload("res://tools/picture_provenance.gd").save_png(shown.get_texture().get_image(), shot, stamp.capture_stage()) == OK
 	b.cam.fov = fov
 	b.cam.set_process(true)
 	b.cam.reset_view()
