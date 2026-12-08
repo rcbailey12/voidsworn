@@ -118,6 +118,31 @@ func _run() -> void:
 	for f in ["/ships/ZZA/ZZA_base.jpg", "/ships/ZZA/ZZA_orm.png.import", "/ships/previews/ZZA.jpg"]:
 		DirAccess.remove_absolute(dir + f)
 
+	# A wreck can get its picture through an external material not in gen. The import must stay, but the adjacent
+	# unreferenced import must still fail. Hold a cached texture to stand in for the imported picture in this fixture.
+	var pic := dir + "/ships/ZZA/ZZA_base.jpg"
+	var imported := ImageTexture.create_from_image(img)
+	imported.take_over_path(pic)
+	_write(pic + ".import", "[remap]")
+	var material := dir + "/wreck_paint.tres"
+	_write(material, '[gd_resource type="StandardMaterial3D" load_steps=2 format=3]\n\n' +
+		'[ext_resource type="Texture2D" path="%s" id="1"]\n\n' % pic +
+		'[resource]\nalbedo_texture = ExtResource("1")\n')
+	var wreck_dir := dir + "/gen_wreck/wreck"
+	DirAccess.make_dir_recursive_absolute(wreck_dir)
+	_write(wreck_dir + "/zza.tscn", '[gd_scene load_steps=3 format=3]\n\n' +
+		'[ext_resource type="Material" path="%s" id="1"]\n\n' % material +
+		'[sub_resource type="BoxMesh" id="BoxMesh"]\nmaterial = ExtResource("1")\n\n' +
+		'[node name="Wreck" type="MeshInstance3D"]\nmesh = SubResource("BoxMesh")\n')
+	r = CHECK.check(dir + "/good.json", dir + "/ships", wreck_dir.get_base_dir())
+	check(r["fails"].is_empty() and _has(r["notes"], "referenced ship picture imports loaded: 1"),
+		"a ship picture referenced through a wreck material stays: " + str(r))
+	imported.resource_path = ""
+	DirAccess.remove_absolute(pic + ".import")
+	r = CHECK.check(dir + "/good.json", dir + "/ships", wreck_dir.get_base_dir())
+	check(_has(r["fails"], "missing dependencies") and _has(r["fails"], pic),
+		"a missing picture in a wreck's external material fails: " + str(r["fails"]))
+
 	# 2c. issue 3081: a gen scene outside the manifest rows whose texture is gone
 	r = CHECK.check(dir + "/good.json", dir + "/ships", dir + "/gen_bad")
 	check(_has(r["fails"], "gen " + dir + "/gen_bad/station_zz.scn: missing dependencies") and _has(r["fails"], "gone2.res"),

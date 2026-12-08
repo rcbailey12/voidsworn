@@ -59,6 +59,7 @@ const capacity = (root, count) => put(path.join(root, 'gpu_test_resources.json')
 const used = slots => slots.names().filter(name => /^gpu_slot_/.test(name) && slots.read(name));
 const waitingSolo = slots => slots.names().some(name => name.startsWith('gpu_wait_') && slots.read(name)?.mode === 'solo');
 async function main() {
+  if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
   const fakeRoot = path.join(root, 'fake');
   const live = new Set([1, 2, 3, 4]);
   const replacements = new Map();
@@ -538,15 +539,21 @@ async function liveClaimWaits() {
   assert.equal(used(dead).length, 0);
   assert.equal(dead.read('gpu_solo'), null);
 
-  // Issue 3182: time behind a live solo claim does not count, for a shared or a solo waiter; the solo's own watchdog
-  // ceiling bounds it. LIGHT3062R3 timed out after 3600 s behind other jobs' 34 to 123 minute solo steps.
+  // Issue 3182: a verified timing hold pauses the resource wait. A solo waiter still has a total limit (3297).
   for (const mode of ['shared', 'solo']) {
     const long = setup('live-solo-long-' + mode);
     assert(await long.step(solo, undefined, { tx }));
     const longClock = fakeClock(() => { if (longClock.t === 7380000) long.write('gpu_slot_1', null), long.write('gpu_solo', null); });
-    const admitted = await admit(long, { ...holder(2, mode), issue: 'next step' }, { waitSeconds: 300, clock: longClock, tx });
-    assert.equal(admitted.token, '2');
-    assert.equal(longClock.t, 7380000, mode + ' waiter must wait out a 123 minute live solo step and then start');
+    const waiting = admit(long, { ...holder(2, mode), issue: 'next step' }, { waitSeconds: 300, clock: longClock, tx });
+    if (mode === 'solo') {
+      await fails(waiting, /timed out at the 5700 second total solo wait limit/);
+      assert.equal(longClock.t, 5700000);
+      assert.equal(long.read('gpu_wait_2'), null, 'the capped solo leaves the queue');
+      assert.equal(long.read('gpu_slot_1').token, solo.token, 'the live solo is not interrupted');
+    } else {
+      assert.equal((await waiting).token, '2');
+      assert.equal(longClock.t, 7380000, 'a shared waiter still waits out the 123 minute live solo');
+    }
   }
   const ended = setup('live-solo-then-gate');
   assert(await ended.step(solo, undefined, { tx }));
@@ -873,15 +880,18 @@ async function soloWarmQueue3280() {
   await slots.release(drainSteps[1].token);
   for (const name of draining) await finish(name);
   assert(await slots.step(stagedTimers[0]));
-  assert.equal(await poll(), null, 'later continuations still wait while the first measures');
+  assert.equal(await poll(), timers[1], 'the next timing setup starts off GPU while the first measures');
+  assert.equal(await poll(), null, 'only one additional timing checkout may prepare');
+  assert.equal(await slots.step(stagedTimers[1]), null, 'the prepared job cannot measure alongside the current solo');
   await slots.release(stagedTimers[0].token);
   await finish(timers[0]);
-  assert.equal(await poll(), timers[1], 'the next timing continuation takes its own checkout');
-  assert.equal(await poll(), null, 'the last continuation is still queued when the second starts');
+  assert.equal(await poll(), null, 'the watcher gives pictures an admission pass between timing windows');
+  assert(await slots.step(stagedTimers[1]), 'the next job gets the GPU after the first measurement releases');
+  assert.equal(await poll(), timers[2], 'the last continuation now starts off-GPU setup');
+  await slots.release(stagedTimers[1].token);
   await finish(timers[1]);
-  assert.equal(await poll(), timers[2]);
   for (const name of [timers[2], ...extraPictures]) await finish(name);
-  pass('3280: staged 6 8 picture phases run first, then only one of three timing continuations holds a checkout');
+  pass('3297: staged picture phases run first, then one timing continuation prepares while another measures alone');
 }
 
 async function lookupContention() {
