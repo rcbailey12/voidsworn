@@ -55,12 +55,14 @@ pushd "%OJ_REPO%"
 set "PC_GPU_MODE=none"
 set "JW_STEP=meridian Mantaflow sim (CPU)" & set "JW_EXPECT=%B%" & call "%JW%" run 2400 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%B%" --only meridian_death --ship-root "%OJ_REPO%\godot\assets\ships" --phase sim > "%OJ_OUT%\sim.txt" 2>&1
 if errorlevel 1 (popd & exit /b 1)
+set "PC_GPU_SHARED_WHY=a picture bake that times nothing, so it shares the GPU"
 set "PC_GPU_MODE=shared"
 set "PC_GPU_WEIGHT=2"
 set "JW_STEP=meridian Cycles render (GPU)" & set "JW_EXPECT=%B%\bake.json" & call "%JW%" run 3600 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%B%" --only meridian_death --ship-root "%OJ_REPO%\godot\assets\ships" --phase render > "%OJ_OUT%\render.txt" 2>&1
 if errorlevel 1 (popd & exit /b 1)
 set "PC_GPU_MODE="
 set "PC_GPU_WEIGHT="
+set "PC_GPU_SHARED_WHY="
 set "JW_STEP=meridian pack and verify" & set "JW_EXPECT=%P%\meridian_event.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/pilot/pack_meridian.py pack "%B%" "%P%" > "%OJ_OUT%\pack.txt" 2>&1
 if errorlevel 1 (popd & exit /b 1)
 copy /y "%P%\meridian_death_review.png" "%OJ_OUT%\meridian_death_review_3139r5_bake.png" > nul
