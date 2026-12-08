@@ -47,12 +47,14 @@ set "O=%OJ_OUT%\exe"
 if not exist "%O%" mkdir "%O%"
 set "X=%VT%\build\export-3055-%PIN_NEW:~0,8%"
 set "G2_EXPORT_TO=%X%"
+rem Artoo on PR 3079: this export writes its own log, never the shared shots\g2_export_log.txt another export may truncate.
+set "G2_LOG=%O%\g2_export_log.txt"
 pushd "%VT%\build"
 call "%OJ_REPO%\tools\pc\jobs\g2_export.bat" "%OJ_REPO%\godot" > "%O%\export_call.txt" 2>&1
 set "EX_RC=%ERRORLEVEL%"
 popd
 set "G2_EXPORT_TO="
-if exist "%VT%\shots\g2_export_log.txt" copy /y "%VT%\shots\g2_export_log.txt" "%O%\g2_export_log.txt" > nul
+set "G2_LOG="
 if not "%EX_RC%"=="0" (call "%JW%" fail "g2_export, see exe\g2_export_log.txt" & exit /b 1)
 if not exist "%X%\Voidsworn.exe" (call "%JW%" fail "no Voidsworn.exe in the test export folder" & exit /b 1)
 set "VS_LOAD_CLOCK_QUICK_SEED=1001"
