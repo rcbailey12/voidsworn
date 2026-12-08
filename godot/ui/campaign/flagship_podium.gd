@@ -372,24 +372,92 @@ func _frame() -> void:
 	_camera.look_at_from_position(_bounds.get_center() + Vector3(0, sin(tilt), cos(tilt)) * distance, _bounds.get_center())
 
 
-const MapSystem := preload("res://ui/campaign/map3d_system.gd")
-const MapProps := preload("res://ui/campaign/map3d_props.gd")
+const BAY_KIT_PATH := "res://assets/shipyard/shipyard_bay_kit.glb"
 const BAY_SHIP := 5.2   # the hull's length in the campaign map's shipyard (map3d.gd _hull(.., "Cruiser", 5.2))
 const BAY_ASPECT := 0.816   # the bay view's portrait shape the frame was composed for (611x749)
 const BAY_SIDE := 3.0   # half width of the gantry at that shape, in map units
 const BAY_TOP := 3.1   # height of the overhead above the hull's centre at that shape
 const BAY_FIT_MAX := 1.05   # the widest frame the camera pulls back for; wider bays widen the gantry instead
 
+static var _bay_kit_cache := {}
+
+
+static func clear_static() -> void:
+	_bay_kit_cache.clear()
+
+
+static func _bay_kit() -> Dictionary:
+	if not _bay_kit_cache.is_empty():
+		return _bay_kit_cache
+	var scene_root: Node = null
+	if ResourceLoader.exists(BAY_KIT_PATH):
+		var packed := load(BAY_KIT_PATH)
+		if packed is PackedScene:
+			scene_root = (packed as PackedScene).instantiate()
+	elif FileAccess.file_exists(BAY_KIT_PATH):
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_buffer(FileAccess.get_file_as_bytes(BAY_KIT_PATH), "", state) == OK:
+			scene_root = doc.generate_scene(state)
+	if scene_root == null:
+		push_error("flagship_podium: missing shipyard bay kit at " + BAY_KIT_PATH)
+		return _bay_kit_cache
+	for node in scene_root.find_children("*", "MeshInstance3D", true, false):
+		var src := node as MeshInstance3D
+		if src == null or src.mesh == null:
+			continue
+		var mats: Array = []
+		for i in src.mesh.get_surface_count():
+			var mat: Material = src.get_active_material(i)
+			if mat != null:
+				mat = Look.hull(mat, "voidsworn", true)
+				if mat is BaseMaterial3D and (src.mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
+					(mat as BaseMaterial3D).vertex_color_use_as_albedo = true
+			mats.append(mat)
+		_bay_kit_cache[String(src.name)] = {"mesh": src.mesh, "mats": mats}
+	scene_root.free()
+	return _bay_kit_cache
+
+
+static func _bay_part(parent: Node3D, kit: Dictionary, part_name: String, pos: Vector3, scale_v := Vector3.ONE, basis_v := Basis.IDENTITY) -> MeshInstance3D:
+	var entry: Dictionary = kit.get(part_name, {})
+	if entry.is_empty():
+		return null
+	var mi := MeshInstance3D.new()
+	mi.name = part_name
+	mi.mesh = entry["mesh"]
+	var mats: Array = entry["mats"]
+	for i in mats.size():
+		if mats[i] != null:
+			mi.set_surface_override_material(i, mats[i])
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.transform = Transform3D(basis_v * Basis.from_scale(scale_v), pos)
+	parent.add_child(mi)
+	return mi
+
+
+static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vector3, b: Vector3, width: float, base_w := 0.26, bays := -1) -> void:
+	# Tile an authored unit-length member (local -Z along the run) from a to b so diagonal braces stay at true pitch.
+	var d := b - a
+	var span := d.length()
+	if span < 0.01:
+		return
+	var count := bays if bays > 0 else maxi(1, int(round(span / (width * 2.4))))
+	var seg_len := span / float(count)
+	var axis := d / span
+	var up := Vector3.UP if absf(axis.dot(Vector3.UP)) < 0.94 else Vector3.RIGHT
+	var basis_v := Basis.looking_at(axis, up)
+	var ws := width / base_w
+	var scale_v := Vector3(ws, ws, seg_len)
+	for i in count:
+		var mid := a.lerp(b, (float(i) + 0.5) / float(count))
+		_bay_part(parent, kit, part_name, mid, scale_v, basis_v)
+
 
 func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
-	# Issue 3136 (Ryan, Dec 6: "shipyard background is still bugged"): the bay is the campaign map's shipyard stop,
-	# built from the same kit parts (map3d_props.gd truss, plated modules, floodlights, running lights) in the map's
-	# own units and scaled to the hull. The camera looks in from the open front; the structure stands behind, beside
-	# and above the hull, and the sky shows through the frame. No floor slab: it filled the view as a flat grey plane.
-	var sys = MapSystem.new()
-	sys.rng = RandomNumberGenerator.new(); sys.rng.seed = 2080
-	sys.q = 1.0
-	var props = MapProps.new(sys)
+	# Issue 3296 (R362, RULEBOOK 6.9a): authored Blender bay kit in the Sunward ship finish, placed at the exact
+	# layout positions passed in issue 3136 (look_3136_r3.md). No map3d_props.gd BoxMesh truss or slab remains.
+	var kit := _bay_kit()
 	var k := _bounds.get_longest_axis_size() / BAY_SHIP
 	if is_instance_valid(_bay_root):
 		_bay_root.free()
@@ -403,78 +471,82 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	bay.position = _bounds.get_center()
 	bay.scale = Vector3.ONE * k
 	_bay_root.add_child(bay)
-	# The map draws this frame far off under a dim sun; up close under the battle key it needs a darker steel to hold its value.
-	var base := Color(0.2, 0.21, 0.23)
-	var accent := Color("#c9893f")
-	var frame = props.hull_mat(base, accent, 5.0, 0.0, 0.55)
-	var plate = props.hull_mat(base.lerp(Color(0.55, 0.55, 0.56), 0.18), accent, 1.6, 0.0, 0.35)
-	var tower = props.hull_mat(base.lerp(Color(0.55, 0.55, 0.56), 0.18), accent, 1.4, 0.35, 0.35)
-	var module = props.hull_mat(base, accent, 1.6, 0.3, 0.35)
-	# the cradle stays below the hull's value so the ship keeps the eye (Neon r1: the old plate read twice as bright)
-	var cradle = props.hull_mat(base.darkened(0.35), accent, 2.2, 0.0, 0.5)
-	# Issue 3136 r2 (Neon look r1): sized to the bay's own portrait view (fov 30 at about 0.8 wide, pitch 18), not the map's
-	# wide stop, so the frame, overhead, towers and lights sit inside the picture around the hull. The hull turns inside a
-	# 2.6 radius; the posts stand clear of it.
 	var floor_y := -1.7
 	var back := -3.6
 	var near := 4.6   # the slipway runs on toward the camera and out of the bottom of the frame
-	# the back gantry: five posts, rails at the deck, mid level and top
+	var mid_y := floor_y + (top - floor_y) * 0.56
+	# the back gantry: five posts, rails at the deck, mid level and top, with bolted intersection joints
 	for i in 5:
 		var x := -side + i * side * 0.5
-		props.truss(bay, Vector3(x, floor_y, back), Vector3(x, top, back), 0.3, frame, 5)
-	for y in [floor_y, floor_y + (top - floor_y) * 0.56, top]:
-		props.truss(bay, Vector3(-side, y, back), Vector3(side, y, back), 0.26, frame)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(x, floor_y, back), Vector3(x, top, back), 0.30, 0.26, 5)
+		for jy: float in [floor_y, mid_y, top]:
+			_bay_part(bay, kit, "bay_truss_joint", Vector3(x, jy, back), Vector3.ONE * 0.95)
+	for y: float in [floor_y, mid_y, top]:
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, y, back), Vector3(side, y, back), 0.26)
 	# the side frames: a post each side at mid bay, the overhead rails running forward over the hull, cross girders
 	for sx in [-1.0, 1.0]:
-		props.truss(bay, Vector3(sx * side, floor_y, -1.0), Vector3(sx * side, top, -1.0), 0.26, frame, 5)
-		props.truss(bay, Vector3(sx * side, top, back), Vector3(sx * side, top, 1.6), 0.26, frame)
-	for z in [-1.0, 1.2]:
-		props.truss(bay, Vector3(-side, top, z), Vector3(side, top, z), 0.22, frame)
-	# the slipway deck: a lattice floor of keel rails and cross trusses that carries on toward the camera, with plated
-	# walkways, so nothing below the hull ends in mid air
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, floor_y, -1.0), Vector3(sx * side, top, -1.0), 0.26, 0.26, 5)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, top, back), Vector3(sx * side, top, 1.6), 0.26)
+		_bay_part(bay, kit, "bay_truss_joint", Vector3(sx * side, top, -1.0), Vector3.ONE * 0.90)
+		_bay_part(bay, kit, "bay_truss_joint", Vector3(sx * side, top, 1.2), Vector3.ONE * 0.85)
+	for z: float in [-1.0, 1.2]:
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, top, z), Vector3(side, top, z), 0.22)
+	# the slipway deck: heavy keel track rails, cross trusses and tiled ribbed walkways so nothing ends in mid air
 	var rails := [-side, -0.9, 0.0, 0.9, side]
 	if side > 4.2:
 		rails.append_array([-(side + 0.9) * 0.5, (side + 0.9) * 0.5])
 	for sx: float in rails:
-		props.truss(bay, Vector3(sx, floor_y, back), Vector3(sx, floor_y, near), 0.24, frame)
-	for z in [back, -1.0, 0.0, 1.4, 3.8]:
-		props.truss(bay, Vector3(-side, floor_y, z), Vector3(side, floor_y, z), 0.22, frame)
-	props.part(bay, props.box(side * 2.0, 0.06, 0.7), plate, Vector3(0, floor_y + 0.16, back + 0.5))
+		_bay_span(bay, kit, "bay_keel_rail", Vector3(sx, floor_y, back), Vector3(sx, floor_y, near), 0.24)
+	for z: float in [back, -1.0, 0.0, 1.4, 3.8]:
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, floor_y, z), Vector3(side, floor_y, z), 0.22)
+	var nw_back := maxi(1, int(round(side * 2.0)))
+	var back_seg := (side * 2.0) / float(nw_back)
+	for i in nw_back:
+		var wx := -side + (float(i) + 0.5) * back_seg
+		_bay_part(bay, kit, "bay_walkway_panel", Vector3(wx, floor_y + 0.16, back + 0.5), Vector3(back_seg, 1.0, 0.72))
+	var nw_side := maxi(1, int(round(near - back)))
+	var side_seg := (near - back) / float(nw_side)
 	for sx in [-1.0, 1.0]:
-		props.part(bay, props.box(0.55, 0.05, near - back), plate, Vector3(sx * (side - 0.55), floor_y + 0.16, (near + back) * 0.5))
-	# the cradle: a turntable under the keel on a braced column, standing on a plated foundation pad that spans the inner
-	# keel rails and the centre spine and cross truss (Neon r2b: the column and its legs had stood in an open hole in the deck)
+		for i in nw_side:
+			var wz := back + (float(i) + 0.5) * side_seg
+			_bay_part(bay, kit, "bay_walkway_panel", Vector3(sx * (side - 0.55), floor_y + 0.16, wz), Vector3(0.58, 1.0, side_seg))
+	# the cradle: geared turntable with keel chocks and rim lamps on a fluted pedestal and four hydraulic struts,
+	# bolted to the armored deck pad over the inner keel rails and center spine
 	var keel := -_bounds.size.y * 0.5 / k
 	var table_y := keel - 0.07
 	var pad_y := floor_y + 0.17
-	props.part(bay, props.box(2.0, 0.1, 1.8), cradle, Vector3(0, pad_y - 0.05, 0))
-	props.part(bay, props.cyl(1.25, 0.14, 1.35, 40), cradle, Vector3(0, table_y, 0))
-	props.part(bay, props.cyl(0.32, table_y - pad_y, 0.5, 16), cradle, Vector3(0, (table_y + pad_y) * 0.5, 0))
+	_bay_part(bay, kit, "bay_deck_pad", Vector3(0.0, pad_y, 0.0))
+	_bay_part(bay, kit, "bay_turntable", Vector3(0.0, table_y, 0.0))
+	_bay_part(bay, kit, "bay_pedestal", Vector3(0.0, (table_y + pad_y) * 0.5, 0.0), Vector3(1.0, maxf(0.15, table_y - pad_y), 1.0))
 	for a in 4:
 		var d := Vector3(cos(PI * 0.25 + a * PI * 0.5), 0.0, sin(PI * 0.25 + a * PI * 0.5))
-		# each leg runs from under the table rim down onto an inner keel rail, on the pad
-		var foot := Vector3(signf(d.x) * 0.9, pad_y, signf(d.z) * 0.75)
-		props.beam(bay, Vector3(0, table_y - 0.05, 0) + d * 0.75, foot, 0.07, frame)
-		props.light(bay, Vector3(0, table_y + 0.08, 0) + d * 1.28, Color(1.0, 0.6, 0.15), 0.16)
-	# built structure, so the yard reads as a facility and not a wireframe: a control tower with lit windows at each end of
-	# the back gantry, a service module along it, plating going onto the overhead
+		var foot := Vector3(signf(d.x) * 0.90, pad_y + 0.06, signf(d.z) * 0.75)
+		_bay_span(bay, kit, "bay_strut", Vector3(0.0, table_y - 0.08, 0.0) + d * 0.75, foot, 0.10, 0.10, 1)
+	# plated control towers with lit windows and caged red beacons, service gallery along the back rail, three roof plates
+	var tower_h := maxf(1.0, top - floor_y - 0.2)
 	for sx in [-1.0, 1.0]:
-		props.part(bay, props.box(0.6, top - floor_y - 0.2, 0.8), tower, Vector3(sx * (side + 0.45), (top + floor_y - 0.2) * 0.5, back - 0.1))
-		props.light(bay, Vector3(sx * (side + 0.45), top - 0.1, back - 0.1), Color(1.0, 0.3, 0.25), 0.3, true)
-	props.part(bay, props.box(3.4, 0.45, 0.5), module, Vector3(-0.9, floor_y + (top - floor_y) * 0.56, back - 0.4))
+		_bay_part(bay, kit, "bay_control_tower",
+			Vector3(sx * (side + 0.45), (top + floor_y - 0.2) * 0.5, back - 0.1),
+			Vector3(sx, tower_h / 4.0, 1.0))
+		_bay_part(bay, kit, "bay_beacon_red", Vector3(sx * (side + 0.45), top - 0.1, back - 0.1))
+	_bay_part(bay, kit, "bay_service_module", Vector3(-0.9, mid_y, back - 0.4))
 	for i in 3:
-		props.part(bay, props.box(1.0, 0.06, 0.9), plate, Vector3(-side * 0.6 + i * side * 0.6, top + 0.05, back + 0.7))
-	# a crane trolley on the overhead with its hoist down toward the work
+		_bay_part(bay, kit, "bay_roof_plate", Vector3(-side * 0.6 + i * side * 0.6, top + 0.05, back + 0.7))
+	# overhead bridge crane trolley, twin hoist cables, and armored docking grapple block (clear of the Hollow Sun)
 	var cx := 1.3
-	props.part(bay, props.box(0.45, 0.28, 1.3), props.hull_mat(accent.darkened(0.2), base, 2.5, 0.0, 0.3), Vector3(cx, top - 0.2, -1.0))
-	props.beam(bay, Vector3(cx, top - 0.3, -1.0), Vector3(cx, top * 0.4, -1.0), 0.035, frame)
-	props.part(bay, props.box(0.3, 0.12, 0.3), module, Vector3(cx, top * 0.4 - 0.05, -1.0))
-	# amber running lights along the top rail
+	var hoist_top := top - 0.30
+	var hoist_bot := top * 0.40
+	_bay_part(bay, kit, "bay_crane_trolley", Vector3(cx, top - 0.20, -1.0))
+	_bay_part(bay, kit, "bay_hoist_cable", Vector3(cx, (hoist_top + hoist_bot) * 0.5, -1.0), Vector3(1.0, maxf(0.1, hoist_top - hoist_bot), 1.0))
+	_bay_part(bay, kit, "bay_crane_hook", Vector3(cx, hoist_bot - 0.08, -1.0))
+	# caged amber running lights along the top back rail
 	for i in 3:
-		props.light(bay, Vector3(-side + side * i, top + 0.16, back), Color(1.0, 0.6, 0.15), 0.3, true)
-	# floodlights on the frame onto the hull, the map's work lights; the lamps sit in world units so their reach is right
+		_bay_part(bay, kit, "bay_beacon_amber", Vector3(-side + side * i, top + 0.16, back))
+	# swiveled work floodlight housings and SpotLight3D beams aimed onto the hull
 	for spot_at: Vector3 in [Vector3(-side, top, back), Vector3(side, top, back), Vector3(-side, top, 1.2), Vector3(side, top, 1.2)]:
-		props.light(bay, spot_at + Vector3(0, -0.15, 0), Color(1.0, 0.93, 0.8), 0.45)
+		var head_pos := spot_at + Vector3(0.0, -0.15, 0.0)
+		var head_dir := (Vector3.ZERO - head_pos).normalized()
+		_bay_part(bay, kit, "bay_floodlight", head_pos, Vector3.ONE, Basis.looking_at(head_dir, Vector3.UP))
 		var lamp := SpotLight3D.new()
 		lamp.light_color = Color(1.0, 0.9, 0.76)
 		lamp.light_energy = 0.6
