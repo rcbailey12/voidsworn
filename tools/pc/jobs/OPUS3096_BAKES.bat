@@ -82,7 +82,7 @@ copy /y "%BENCH%\performance_1780.gd" "%OJ_REPO%\godot\bench\" > nul || (call "%
 copy /y "%BENCH%\perf_measure_memory.gd" "%OJ_REPO%\godot\bench\" > nul || (call "%JW%" fail "could not copy the bench into %1" & exit /b 1)
 :prep_import
 if not exist "%OJ_OUT%\out_%1" mkdir "%OJ_OUT%\out_%1"
-set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%OJ_OUT%\out_%1\import.txt" 2>&1
+set "JW_STEP=%1 import" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%OJ_OUT%\out_%1\import.txt" 2>&1
 exit /b %ERRORLEVEL%
 
 rem ---- one perf row as a pair: <row> <map> <board look>
