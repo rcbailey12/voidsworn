@@ -18,6 +18,32 @@ const IDENT = /^[a-z_]\w*$/i;
 const PROPERTY = /^(\w+)\.(mesh|material|material_override|material_overlay|albedo_texture|texture|draw_pass_?[1-4])$/;
 const isEffect = file => file.startsWith(FX) && !file.startsWith(FX + 'test/') && SOURCE.test(file);
 
+// Pictures a script writes (godot/fx/**/make_*.py, e.g. textures/make_kit.py's beam_flow.png) are masks drawn in code,
+// not authored assets (Artoo on 4df64782). One shared predicate for every texture proof below.
+let generatedCache = null;
+function generatedTextures() {
+  if (generatedCache) return generatedCache;
+  generatedCache = new Set();
+  const walk = dir => {
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(rel);
+      else if (/^make_\w*\.py$/.test(entry.name)) {
+        const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+        for (const [, name] of text.matchAll(/\.save\(\s*\w+\s*\/\s*['"]([^'"]+\.(?:png|exr|webp))['"]/g)) {
+          generatedCache.add(`res://${dir.slice('godot/'.length)}/${name}`.toLowerCase());
+        }
+      }
+    }
+  };
+  walk('godot/fx');
+  return generatedCache;
+}
+const isGeneratedTexture = uri => generatedTextures().has(String(uri || '').toLowerCase());
+const isAuthoredTexture = uri => /\.(png|exr|webp)$/i.test(uri || '') && !isGeneratedTexture(uri);
+
 // Strings get opaque tokens so comments, shader code and commas in paths do
 // not look like GDScript. Keep newlines for diagnostics.
 function parse(file, source) {
@@ -267,7 +293,7 @@ function scanFiles(sources) {
     const name = call[1];
     if (['load', 'preload', 'Image.load_from_file', 'ResourceLoader.load'].includes(name)) {
       for (const value of trace(args[0], stmt, 'path', env, budget - 1)) {
-        if (kind === 'texture' && (/\.(png|exr|webp)$/i.test(value) || /(?:atlas|flipbook|bake)[^/]*\.tres$/i.test(value))) yield true;
+        if (kind === 'texture' && (isAuthoredTexture(value) || /(?:atlas|flipbook|bake)[^/]*\.tres$/i.test(value))) yield true;
         if (kind === 'mesh' && (/\.glb$/i.test(value) || /(?:kit|bake|mesh)[^/]*\.tres$/i.test(value))) yield true;
       }
       return;
@@ -501,7 +527,7 @@ function scanScene(file, source) {
   const isMesh = s => s?.kind === 'ext_resource' && (/\.glb$/i.test(s.uri || '') || /^(ArrayMesh|Mesh)$/.test(s.type));
   const carriesTexture = (s, visited = new Set()) => {
     if (!s || visited.has(s)) return false;
-    if (s.kind === 'ext_resource') return /\.(png|exr|webp)$/i.test(s.uri || '') || /^(Texture2D|AtlasTexture)$/.test(s.type);
+    if (s.kind === 'ext_resource') return !isGeneratedTexture(s.uri) && (isAuthoredTexture(s.uri) || /^(Texture2D|AtlasTexture)$/.test(s.type));
     return s.refs.some(ref => /(?:texture|atlas|shader_parameter\/)/.test(ref.key) &&
       carriesTexture(links.get(ref.value), new Set([...visited, s])));
   };

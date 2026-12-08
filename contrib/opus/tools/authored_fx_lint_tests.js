@@ -95,6 +95,29 @@ func raw(fx):
 \treturn n
 `;
 assert.deepEqual(scan(file, mixed).map(h => h.shape), ['inline shader RAW', 'fx.mat (RAW)']);
+// Artoo on 4df64782: a mask a script writes (godot/fx/textures/make_kit.py) is code-drawn, not authored; the baked
+// flipbook beside it still passes.
+const baked = declarations + `const FLIPBOOK := "res://fx/atlases/layer_pilots/sunward/color.png"
+func make(fx):
+\tvar m := fx.mat(CARD)
+\tm.set_shader_parameter("atlas", load(FLIPBOOK))
+\treturn m
+`;
+assert.deepEqual(scan(file, baked), []);
+const generated = baked.replace('res://fx/atlases/layer_pilots/sunward/color.png', 'res://fx/textures/beam_flow.png');
+assert.deepEqual(scan(file, generated).map(h => h.shape), ['inline shader CARD', 'fx.mat (CARD)']);
+const sceneGenerated = `[gd_scene format=3]
+[ext_resource type="Texture2D" path="res://fx/textures/beam_flow.png" id="1"]
+[sub_resource type="StandardMaterial3D" id="2"]
+albedo_texture = ExtResource("1")
+[sub_resource type="QuadMesh" id="3"]
+material = SubResource("2")
+[node name="Card" type="MeshInstance3D"]
+mesh = SubResource("3")
+`;
+assert(scan('godot/fx/layers/new_card.tscn', sceneGenerated).length > 0, 'a scene card on a generated mask fails');
+assert.deepEqual(scan('godot/fx/layers/new_card.tscn', sceneGenerated.replace('res://fx/textures/beam_flow.png',
+  'res://fx/atlases/layer_pilots/sunward/color.png')), []);
 const caller = `const SH := preload("res://fx/layers/shared.gd")
 func make(fx):
 \tvar m := fx.mat(SH.CARD)
