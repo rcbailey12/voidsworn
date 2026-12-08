@@ -4513,7 +4513,7 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 		var at: float = fx.now + 0.22 * j
 		var beat := 1.0 if j == 0 else 0.36
 		var soft: bool = fx.reduce_flashing or not fx.flash_ok(at, p, 6.0 * beat, core.death_pixels("capital") * beat, 0.20, j == 0)
-		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction)
+		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction, true)
 		DAMAGE_PLUME.puff(fx, faction, p, n, at + 0.12, 8.0 * beat, 1.6, amount, n * 1.4)
 		fx.light(p, at, 0.20, 3.0 * beat, tint, 3 if soft else 0)
 		for k in 4:
@@ -5999,13 +5999,13 @@ static func _arc_strike_inner(fx, s, ra: WeakRef, rb: WeakRef) -> void:
 	var col := dcol(s, "spark", FLOOK_W.core(s.faction))
 	if MERIDIAN.active(s):
 		# Issue 3139 r3 (Neon look 3139r2 item 2): kinked capacitor bolts with a fork, never the weapon ribbon's straight
-		# needles and 64 px slab. Burn the ribbon's and the sprite's draws so the shared sequence stays as it was.
+		# needles and 64 px slab. Burn the ribbon's and the contact pop's draws (one each) so the shared sequence stays as it was.
 		MERIDIAN.arc(fx, s, a, b)
 		fx.rng.randf()
 		fx.rng.randf()
 	else:
 		fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
-		fx.spr(a, fx.now, 0.12, col, 2.4, L * 0.01, L * 0.03, 0, Vector3.ZERO, 0.0, 0.0, 0.0, 8.0)
+		load("res://fx/layers/flash.gd").contact_pop(fx, a, Vector3.UP, fx.now, 0.12, col, 2.4, L * 0.03, 8.0, s)
 	(s.get_meta("death_arcs", []) as Array).append([a, b, na, nb])
 
 

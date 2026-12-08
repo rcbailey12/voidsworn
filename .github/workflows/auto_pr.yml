@@ -174,9 +174,11 @@ jobs:
           fi
           # A Muse branch without issue-<n> in its name (Nov 17 audit fix D) gets a PR titled from its commit and no closing word.
           n=""; arm=""
-          if printf '%s' "$BRANCH" | grep -qE 'issue-[0-9]+'; then
-            n=$(printf '%s' "$BRANCH" | sed -E 's/.*issue-([0-9]+).*/\1/')
-            arm=$(printf '%s' "$BRANCH" | sed -E 's/.*issue-[0-9]+-?//')
+          # Only issue-<n> that ends the name or is followed by -<letter>... is an issue number (issue 3308:
+          # neon/issue-6-9a-sweep is issue-less; PR 3295 got issue 6's title).
+          if [[ $BRANCH =~ ^[^/]+/issue-([0-9]+)(-([A-Za-z][^/]*))?$ ]]; then
+            n="${BASH_REMATCH[1]}"
+            arm="${BASH_REMATCH[3]}"
           fi
           # REST calls only, never the GraphQL-backed gh pr commands (RULEBOOK 2.5, issue 1488).
           open_prs() { gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$BRANCH" --jq "$1"; }

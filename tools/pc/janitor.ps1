@@ -6,6 +6,7 @@
 . (Join-Path $PSScriptRoot 'janitor_export.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
+. (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -243,8 +244,9 @@ function Get-CommandLines {
     return ,@($env:PC_TEST_COMMAND_LINES -split "`n" | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = 0; Name = 'fixture'; Line = $_ } })
   }
   try {
-    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine } |
-      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = $_.CommandLine } })
+    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -or $_.Name -eq 'agy.exe' } |
+      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = [string]$_.CommandLine
+        ParentId = $_.ParentProcessId; Created = $_.CreationDate; Image = $_.ExecutablePath } })
   }
   catch { return $null }
 }
@@ -262,7 +264,13 @@ function Assert-NoProcessUses($dir, $processes = $script:commandLines) {
 # Issue 1180 run 8 (Board, Nov 20): names only our tools create. A runner GUID, run_parity.js mkdtemp (6 characters) and
 # manifest_merge.py mkdtemp (8 characters). Agent-chosen names never match; they go to Ryan as a one-off list.
 $legacyScratch = '\A(?:voidsworn-run-(?:(?<issue>[1-9][0-9]*)-)?[0-9a-f]{32}|voidsworn-parity-[A-Za-z0-9]{6}|stage7-checked-[A-Za-z0-9_][A-Za-z0-9_-]*-[a-z0-9_]{8})\z'
-function Get-RelayReceipts($mirror, $dryRun) {
+function Get-RelayReceipts($mirror, $dryRun, [switch]$Relay1Fallback) {
+  $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
+  if ($Relay1Fallback) {
+    # Only try the frozen origin for bytes the normal proof could not find, and only if the old mirror is gone.
+    if (-not (Test-Path -LiteralPath $relayMirror)) { return ,(Read-Relay1GitHubBlobs $relayMirror $dryRun) }
+    return
+  }
   # Receipts are committed blobs, not loose objects. Live cleanup counts only tips still advertised by their origin.
   # Read again whenever the relay refs differ from the last read (review of PR 1592: the relay sweep's child or another
   # runner can fetch and prune the mirror between two folders).
@@ -274,7 +282,6 @@ function Get-RelayReceipts($mirror, $dryRun) {
   }
   # Issue 1657: the private relay repo's own mirror (relay-mirror.git beside the shared one), branches pc-out-*.
   # Dec 7 2026: new relays go to voidsworn-relay-2 (relay2-mirror.git); both relay repos count.
-  $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
   $relay2Mirror = Join-Path (Split-Path -Parent $mirror) 'relay2-mirror.git'
   $relayRefs = @(); $relay2Refs = @()
   foreach ($second in @($false, $true)) {
@@ -327,6 +334,14 @@ function Get-ShipCloneReason($jobDir, $checkout) {
   try { $first = [string](Get-Content -LiteralPath $receipt -TotalCount 1) } catch { return 'ship receipt unreadable, so the clone may still be needed for its publish' }
   if ($first -match '\Astart \S+ \S+ \S+') { return 'a ship clone waits for its publish (publish_ship.bat removes it; the janitor never does)' }
   return ''
+}
+function Assert-HelperCheckout($dir, $checkout, $mirror) {
+  $ship = Get-ShipCloneReason $dir $checkout
+  if ($ship) { throw "checkout $($checkout.FullName): $ship" }
+  try { Assert-NoGitLocalState $checkout.FullName; Assert-NoLiveWorktree $checkout.FullName; $state = Get-RepoCleanupState $checkout.FullName $mirror '' $false $true }
+  catch { throw "checkout $($checkout.FullName) is not rebuildable: $($_.Exception.Message)" }
+  # Superseded ship or gen files are only candidates; this path has no checked archive.
+  if ($state.Superseded.Count) { throw "checkout $($checkout.FullName) holds $($state.Superseded.Count) ship or gen files that differ from the shared build" }
 }
 function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
   # A helper folder goes only when (1) every file in its out folders is a blob committed on a board/pc-out relay branch
@@ -391,22 +406,23 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
   $hashes = @()
   if ($outFiles.Count) { $hashes = @(Salvage-Git @('--git-dir',$mirror,'hash-object','--no-filters','--stdin-paths') @($outFiles | ForEach-Object { $_.FullName })) }
   if ($hashes.Count -ne $outFiles.Count) { throw 'result hashes could not be read' }
+  $relay1 = $null; $triedRelay1 = $false; $relay1Error = ''
   for ($i = 0; $i -lt $outFiles.Count; $i++) {
-    if (-not $receipts.Contains($hashes[$i])) {
-      $missing++
-      Log "helper file not on a relay branch: $($outFiles[$i].FullName) ($($outFiles[$i].Length) bytes)"
+    if ($receipts.Contains($hashes[$i])) { continue }
+    if (-not $triedRelay1) {
+      try { $relay1 = Get-RelayReceipts $mirror $dryRun -Relay1Fallback }
+      catch { $relay1Error = ". $($_.Exception.Message)" }
+      $triedRelay1 = $true
     }
+    if ($null -ne $relay1 -and $relay1.Contains($hashes[$i])) { continue }
+    $missing++
+    Log "helper file not on a relay branch: $($outFiles[$i].FullName) ($($outFiles[$i].Length) bytes)"
   }
-  if ($missing) { throw "results not all relayed: $missing of $all out files are not on a relay branch" }
+  if ($missing) { throw "results not all relayed: $missing of $all out files are not on a relay branch$relay1Error" }
   foreach ($file in ($other | Select-Object -First 20)) { Log "helper file outside out and outside a checkout: $($file.FullName) ($($file.Length) bytes)" }
   if ($other.Count) { throw "$($other.Count) files outside out are not in a rebuildable checkout" }
   foreach ($checkout in $checkouts) {
-    $ship = Get-ShipCloneReason $dir $checkout
-    if ($ship) { throw "checkout $($checkout.FullName): $ship" }
-    try { Assert-NoGitLocalState $checkout.FullName; Assert-NoLiveWorktree $checkout.FullName; $state = Get-RepoCleanupState $checkout.FullName $mirror '' $false $true }
-    catch { throw "checkout $($checkout.FullName) is not rebuildable: $($_.Exception.Message)" }
-    # Superseded ship or gen files are only candidates; this path has no checked archive, so they keep the folder (Artoo).
-    if ($state.Superseded.Count) { throw "checkout $($checkout.FullName) holds $($state.Superseded.Count) ship or gen files that differ from the shared build" }
+    Assert-HelperCheckout $dir $checkout $mirror
   }
 }
 function Assert-HelperScratchInactive($dir) {
@@ -684,6 +700,27 @@ function Invoke-JobRelayCleanup($dir, $issue, $temp, $dryRun, $activeLegacy) {
     if ($lease) { $lease.Dispose() }
   }
 }
+function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
+  $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
+  if (-not [IO.File]::Exists($head)) { return }
+  foreach ($slot in (Get-DeepChildren (Join-Path $root 'slots') '\Aslot_gpu_[0-9]+\z')) {
+    if ($script:clock.Elapsed.TotalSeconds -ge $capSeconds -or (Test-DeepTarget)) { break }
+    if (-not [IO.Directory]::Exists((Join-Path $slot.FullName 'saved-leftovers'))) { continue }
+    $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'powershell.exe' } else { 'pwsh' }
+    $words = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $head, 'slotleftovertrim', $slot.Name)
+    if ($dryRun) { $words += 'dry' }
+    $before = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      $out = @(& $exe @words 2>&1 | ForEach-Object { "$_" })
+      foreach ($line in $out) {
+        if (-not $dryRun -and $line -match '\Arelay trim freed bytes: ([1-9][0-9]{0,17})\z') {
+          Add-WouldFree @{ FreeBytes = [long]$Matches[1] }
+        } elseif ($line.Trim()) { Log "slot leftovers: $line" }
+      }
+    } finally { $ErrorActionPreference = $before }
+  }
+}
 
 # Issue 1396 (Board, Nov 22: the first dry run ran 1 h 47 min without finishing). Each run has a time budget checked
 # between items, not a hard timeout (PC_JANITOR_CAP_SECONDS, 2700 s): the board lanes and Workhorse runs until a quarter,
@@ -757,8 +794,17 @@ function Get-JanitorTemp {
   # which the job's own cleanup had just removed, and the whole run stopped on it. The scan root is always the shared TEMP
   # that holds those run folders.
   $temp = [IO.Path]::GetFullPath((Runner-Temp)).TrimEnd('\','/')
+  # A fixture can itself live inside a runner-owned TEMP path. Never walk above its fixture root.
+  $first = 1
+  if ($test -and $env:PC_TEST_JANITOR_TEMP_BASE) {
+    $base = [IO.Path]::GetFullPath($env:PC_TEST_JANITOR_TEMP_BASE).TrimEnd('\','/')
+    if (-not $temp.StartsWith($base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -and $temp -ine $base) {
+      throw 'janitor test TEMP is outside the fixture'
+    }
+    $first = ($base -split '[\\/]').Count
+  }
   $parts = $temp -split '[\\/]'
-  for ($i = 1; $i -lt $parts.Count; $i++) {
+  for ($i = $first; $i -lt $parts.Count; $i++) {
     if ($parts[$i] -match '\Avoidsworn-run-') { return ($parts[0..($i - 1)] -join [IO.Path]::DirectorySeparatorChar) }
   }
   return $temp
@@ -1740,6 +1786,7 @@ try {
   }
   if ($dryRun) { Invoke-StorageUpkeep $root $now $true }
   $mirror = Repo-Mirror
+  Clear-SharedGodotCache $root $mirror $now $dryRun
   # Issue 1186: each Workhorse arm's slot folder keeps its set-aside copies beside its one checkout, like a board lane.
   $slots = @()
   $workRoot = Join-Path $root 'work217'
@@ -1753,6 +1800,10 @@ try {
   # Check old runners once, and take each current issue lock again immediately before making its decision.
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
+  # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
+  $script:cleanupKind = 'Neon T3'
+  Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.45))
+  Log "time: Neon worktrees done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   if ($deepRun) { Invoke-DeepCleanup $dryRun $mirror ([int]($capSeconds * 0.72)) }
   if (-not (Test-DeepTarget)) {
     try { Review-HeldGpuSlots $dryRun }
@@ -1780,10 +1831,6 @@ try {
   # Issue 3076: the export job's own cleanup, again here as a backstop (keeps the newest candidate).
   $script:cleanupKind = 'other existing cleanup'
   if (-not (Test-DeepTarget)) { Clear-ExportFolders (Join-Path $root 'build') '' $dryRun $now }
-  # Issue 3076: T3 worktrees are the biggest single leftover (about 3 GB each), so they come before TEMP.
-  $script:cleanupKind = 'Neon T3'
-  if (-not (Test-DeepTarget)) { Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.45)) }
-  Log "time: Neon worktrees done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   foreach ($dir in (Get-RotatedFolders $temp $resumeAt.temp)) {
     try {
       if (Test-DeepTarget) { break }
@@ -1821,6 +1868,7 @@ try {
     $script:resume.bench = $resumeAt.bench
     $script:resume.shots = $resumeAt.shots
   }
+  Invoke-SlotLeftoverCleanup $dryRun $capSeconds
   $jobFolders = Get-RotatedFolders $root $resumeAt.root
   foreach ($dir in $jobFolders) {
     try {
@@ -1835,15 +1883,18 @@ try {
       $since = $script:clock.Elapsed.TotalSeconds
       Step-JanitorGpu
       $script:helperGone = $false
-      Clear-ScratchFolder $dir $issue 'helper folder with its results relayed' 24 $temp $now $dryRun $activeLegacy -Helper -Mirror $mirror
-      if (-not $script:helperGone) {
-        Invoke-JobRelayCleanup $dir $issue $temp $dryRun $activeLegacy
-        if ($issue) {
-          foreach ($attempt in $dir.EnumerateDirectories('out_*')) {
-            if ($attempt.Name -notmatch '\Aout_\d{8}_\d{6}_\d+\z') { continue }
-            Clear-DirectRelayResult $attempt $dir $dir.Name '\APASS\z' $issue $dryRun $activeLegacy $temp
-          }
+      $attempts = if ($issue) { @($dir.EnumerateDirectories('out_*') | Where-Object { $_.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' }) }
+      if ($attempts) {
+        # One failed or partial attempt must not block a sibling. Keep the job wrapper and its own files.
+        foreach ($attempt in $attempts) {
+          if (Test-DeepTarget) { break }
+          Clear-DirectRelayResult $attempt $dir $dir.Name '\APASS\z' $issue $dryRun $activeLegacy $temp -CodeMirror $mirror
         }
+      } else {
+        Clear-ScratchFolder $dir $issue 'helper folder with its results relayed' 24 $temp $now $dryRun $activeLegacy -Helper -Mirror $mirror
+      }
+      if (-not $script:helperGone) {
+        if (-not (Test-DeepTarget)) { Invoke-JobRelayCleanup $dir $issue $temp $dryRun $activeLegacy }
         $script:cleanupKind = 'other existing cleanup'
         Clear-JobCheckouts $dir $issue $temp $now $dryRun $activeLegacy $mirror
         $script:cleanupKind = 'relayed jobs and pictures'

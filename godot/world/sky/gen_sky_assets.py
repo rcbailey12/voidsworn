@@ -94,6 +94,24 @@ def save_dithered_rgba8(linear_rgba: np.ndarray, out_path: Path, srgb_rgb: bool,
     Image.fromarray(q, mode="RGBA").save(out_path, optimize=True)
 
 
+# How much of the disc the plate frames (issue 3120). 0.55 zoomed in so far that the halo
+# was still bright at the export edge, and the sky drew that edge as a glowing rectangle.
+FRAME_SCALE = 0.82
+# The plate ends in an ellipse inscribed in the 2:1 box: everything at or past FADE_END
+# (in box units, 1.0 = the edge midpoints) is exactly black and fully clear.
+FADE_START, FADE_END = 0.30, 0.90
+# Outer border ring, as a share of each side, that must stay exactly (0, 0, 0, 0).
+BORDER_SHARE = 0.04
+
+
+def border_ring_peak(img: np.ndarray, share: float = BORDER_SHARE) -> float:
+    """Largest channel value in the outer ring of an (H, W, C) image."""
+    h, w = img.shape[:2]
+    by, bx = max(1, int(np.ceil(h * share))), max(1, int(np.ceil(w * share)))
+    ring = np.concatenate([img[:by].ravel(), img[-by:].ravel(), img[:, :bx].ravel(), img[:, -bx:].ravel()])
+    return float(ring.max())
+
+
 def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     """Author a 4096 x 2048 linear master of P1 and export 2048x1024, 1024x512 and 512x256."""
     W, H = 4096, 2048
@@ -102,7 +120,7 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     # Reframe at master resolution so the visible arms fill the plate, not a padded sub-image.
     frame_x = np.linspace(-1.0, 1.0, W, dtype=np.float32)[None, :]
     frame_y = np.linspace(-1.0, 1.0, H, dtype=np.float32)[:, None]
-    x, y = frame_x * np.float32(0.55), frame_y * np.float32(0.55)
+    x, y = frame_x * np.float32(FRAME_SCALE), frame_y * np.float32(FRAME_SCALE)
 
     # Gentle -7 degree roll inside the 2:1 box
     roll = np.deg2rad(-7.0)
@@ -154,10 +172,10 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
 
     env_inner = smoothstep(0.05, 0.20, rw)
     env_outer = np.exp(-np.power(rw / np.float32(0.54), np.float32(1.95)))
-    # The diffuse halo has its own falloff. Only feather the rectangular export's
-    # last pixels, leaving the visible edge to the irregular arms and local sky dust.
-    frame_edge = np.maximum(np.abs(frame_x), np.abs(frame_y))
-    plate_fade = 1.0 - smoothstep(0.85, 1.0, frame_edge)
+    # Elliptical envelope, never a box: a box mask cut the still-glowing halo along four
+    # straight lines (issue 3120). The squared tail eases the halo into black space.
+    r_box = np.sqrt(frame_x * frame_x + frame_y * frame_y)
+    plate_fade = (1.0 - smoothstep(FADE_START, FADE_END, r_box)) ** 2
 
     # Diffuse stellar disc continuum + sweeping luminous spiral arms (higher arm-to-interarm contrast)
     disc_cont = np.exp(-rw * np.float32(3.35)) * np.float32(0.32) * (0.85 + 0.30 * n_clump)
@@ -285,6 +303,9 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     img_2048 = downsample_box2(master)
     img_1024 = downsample_box2(img_2048)
     img_512 = downsample_box2(img_1024)
+    for name, img in (("2048", img_2048), ("1024", img_1024), ("512", img_512)):
+        peak = border_ring_peak(img)
+        assert peak == 0.0, f"p1_galaxy_{name} outer border ring is not black and clear (peak {peak})"
 
     print("  [P1] saving dithered lossless PNG exports...")
     save_dithered_rgba8(img_2048, out_dir / "p1_galaxy_2048.png", srgb_rgb=True, seed=2048)

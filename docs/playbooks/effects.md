@@ -5,6 +5,10 @@ effect: a weapon hit, a shield response, a trail, a death.
 
 ## 1. Target
 
+Start with the authored layers (RULEBOOK 6.9a). Pick which visible beats need a Blender mesh, texture, baked sim or
+flipbook. Each layer needs its own asset. Game code places, moves and times those assets. It draws only interface
+geometry such as board hexes and selection rings. Match the mastered cues to the same weapon weight (6.9b and 8.5a).
+
 - Ryan, Nov 10, on the explosion routes sheet: "Far right in both for sure. We need to upgrade the effects a bit but it's the
   right approach." The far right column is **route B with flash plus hot core** (R170). Every explosion is built that way.
 - Sizes and times come from Muse's staging table, contrib/muse/design/hit_staging_2026_11/synthesis.md, measured at 1080 at
@@ -98,9 +102,9 @@ effect: a weapon hit, a shield response, a trail, a death.
 1. Find the row. Which line of the staging table is this event? If it has none, propose the row (size, time, flash step) in
    the job and get the Board's yes before building.
 2. Bench main first: `look_bench.bat` for the moment at cameras 170, 60 and 26. Keep the strip. This is "before".
-3. Build to the row: the flash reaches its size inside two frames, the body and aftermath follow the table, the hot core
-   obeys the flame cap. An effect starts on the ship (a hard point or a surface hit), never on a guessed box point
-   (issue 370).
+3. Author and place each layer for the row. The flash reaches its size inside two frames, the body and aftermath follow
+   the table, and the hot core obeys the flame cap. Start the effect at a hard point or surface hit on the ship, never on
+   a guessed box point (issue 370).
 4. Bench the change twice and keep the second run (the first run of a commit pays for shader warm-up).
 5. Measure on the strip at camera 170: the flash's widest lit extent in pixels and how many frames it lasts. Put the
    numbers beside the table's in the report.
@@ -108,13 +112,11 @@ effect: a weapon hit, a shield response, a trail, a death.
    For a death or big hit, steps 3 to 6 run per layer first (R485), then once for the combined effect.
 7. Write what changed into this playbook if it taught anything (a new trap, a new moment).
 
-### Shared effect kind IDs
+### Shared effect kind IDs (legacy)
 
-Pick kind IDs from the [registry in fx.gd](../../godot/fx/fx.gd) before adding an emitter or changing a shader branch
-(issue 2176). SPRITE, STREAK, RING, RIBBON, DISTORT and BREACH each have their own number space. Reuse an existing name
-only for the same effect. Add new names and unused IDs there first. Keep shipped IDs and reservations for other PRs
-intact. Use the registry name at new call sites or alias that entry directly. Keep the matching shader selectors in
-step. A reservation alone does not turn on an effect.
+For maintenance of existing emitters, use their names from the [registry in fx.gd](../../godot/fx/fx.gd), not raw numbers.
+SPRITE, STREAK, RING, RIBBON, DISTORT and BREACH each have their own number space. Preserve shipped IDs, reservations and
+matching shader selectors. Build new looks with authored layers, not new code-drawn shader kinds.
 
 The legacy GDScript constants, rift shape lookup and BREACH `S_*` constants still serve their existing callers. The
 registry check compares named kind constants across `godot/fx/*.gd` with `fx.gd`, including unprefixed names in emitter
@@ -124,6 +126,9 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 
 ## 4. The checks that prove it
 
+- Every visible layer is an authored asset (Blender mesh, texture, baked sim or flipbook; RULEBOOK 6.9a, R492); code only
+  moves, times and places it. `authored_fx_lint` checks changed shaders and draw calls in `godot/fx`, `godot/world`,
+  `godot/render` and `godot/ui/campaign`. An authored layer elsewhere in the file does not clear a code-drawn layer.
 - The bench strip at camera 170 shows the effect, with its measured size and time beside the table's row. The row is a
   starting point (R187): a difference judged better by eye in a moving fight is reported, not failed.
 - The flash counter (godot/fx/fx.gd) accepts it without softening it; if it refuses, say so with the numbers.
@@ -153,11 +158,9 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 - Small death spin (issue 463): `s.xf()` already follows the spinning mesh. Applying the spin again moves the jet off
   its plating. Keep the hull's analysis pose from the kill frame and apply the spin once; record that frame with each
   trail sample. A one-frame wing spark starts on the next effects step so it cannot expire before its first draw.
-- Up to two GPU jobs at once on the PC (R276). Use `tools/pc/tmo.bat <seconds> <exe> [args]` for GPU launches. It claims a
-  shared slot for captures and Blender, solo for frame-time scripts, and releases on exit or timeout.
-  A solo waiter blocks new GPU work until both shared slots finish; gpu_go.txt must still say `GPU cleared`.
-  For a new timing script, set `PC_GPU_MODE=solo` before its tmo call. The watchdog also detects timing code in scripts and
-  scenes automatically. Lane C is code only. Never use a GPU-idle timeout as permission to start a measurement.
+- Use `tools/pc/tmo.bat <seconds> <exe> [args]` through the PC queue. Admission checks RAM, VRAM and C: space, with no
+  fixed job count (RULEBOOK 3.4). Declare demand with `PC_GPU_RAM_GB` and `PC_GPU_VRAM_GB`. Frame-time runs claim the GPU
+  solo. Set `PC_GPU_MODE=solo` for a new timing script. `gpu_go.txt` must say `GPU cleared`. Lanes C to L are code only.
 - Editor .import files beside baked pictures are churn: commit them only when the game needs them to load.
 
 ## 6. Worked example
@@ -171,16 +174,18 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 
 ## 7. Job template (one effect to its row)
 
+RULEBOOK 6.9a (R492) applies to every visible layer. Start from a Blender mesh, texture, baked sim or flipbook.
+
 ```
-Owner: codex (GPU bakes and bench runs) or opus for builds and code changes (R557); deepseek for small exact fixes until its API credit runs out (R557)
+Owner: neon
 Brief: docs/playbooks/effects.md; contrib/muse/design/hit_staging_2026_11/synthesis.md (the row: EVENT); FINDINGS R170
 Deliver to: godot/fx/ (the effect), godot/bench/look_moments.json (if a moment is added), docs/shots/look_bench/EFFECT/ (before and after strips)
-Branch: codex/issue-<number>
-Effort (Codex): high
-Done when: the before and after strip at cameras 170, 60 and 26 is committed; the report gives the measured flash size and life beside the table's row; check_destruction and the standing checks pass. What Ryan will see: one strip, before above after, at the battle camera.
+Branch: neon/issue-<number>
+Ryan's bar: All visuals, Effects
+Done when: every visible layer is an authored asset (Blender mesh, texture, baked sim or flipbook; RULEBOOK 6.9a, R492); code only moves, times and places it. The before and after strip at cameras 170, 60 and 26 is committed; the report gives the measured flash size and life beside the table's row; check_destruction and the standing checks pass. What Ryan will see: one strip, before above after, at the battle camera.
 ```
 
-One effect is one or two Codex runs (a rebake is the long step) plus one Ryan look when the look is new.
+One effect is one or two agent runs (a rebake is the long step) plus one Ryan look when the look is new.
 
 ## 8. The order of the effects work (PROGRAM.md, track 1)
 
@@ -191,5 +196,7 @@ beams and flares: issue 367, then rounds 2 and 3 (800, 815). 7. Issue 362: every
 
 ## 9. Seat
 
-Codex bakes and benches effects from a row on the PC. An Opus worker builds them (R557); DeepSeek does small code-only parts (services, checks, tables) until its API credit runs out (R557). Muse researches
-and checks from outside. The Board makes the options sheets, looks at every strip and brings Ryan one image.
+Follow the newest dated routing line in [LOOP, The seats](../../contrib/opus/LOOP.md#the-seats-who-does-what-and-how-each-is-started-rewritten-nov-15-2026-from-the-nov-14-update-r250-older-seat-text-is-in-docsarchiveloop_history_2026-11-14md).
+The Dec 7 23:21 UTC line through Dec 13 sends new visual, audio and effects work to Neon to build and review, and small
+or pure code fixes to Codex only where needed. Start an Opus worker only if Neon cannot do the job. Muse researches and
+checks from outside. The Board makes the options sheets, looks at every strip and brings Ryan one image.
