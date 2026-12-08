@@ -59,3 +59,11 @@ First `core_station` bake (3 chamber emitters) showed an accidental heart-like s
   - `res://fx/test/acid_thorn_check.gd`: PASS
 - Em-dash / en-dash scan across all modified and new text files: 0 matches.
 - Look_bench cam 26 and cam 170 before-vs-after capture sheets: pending PC GPU queue staged capture after push (never run locally by Neon).
+
+## Follow-Up Round (Artoo on PR #3314, Dec 8 2026)
+
+- Added explicit `station := false` flag through `core.gd:death_body` -> `core.gd:hit_body` -> `core.gd:_atlas_kind`, passed as `true` from `fx_death.gd:station_fall` (line 4515).
+- `station` now wins first in `_atlas_kind` over faction and glass style, while non-station shipless capital blasts (`src == null`, `station == false`) keep their faction core instead of falling into `core_station`.
+- Expanded `godot/fx/test/authored_cores_3303_check.gd` to test `station_fall` as Corsair, Eclipse (`deathless`), and Glasswright (`ithar`) (all selecting `core_station`), plus non-station shipless capital blasts (confirming none picks `core_station`).
+- Added `"do": "station_fall"` support to `godot/bench/look_bench.gd` and a `c3303_station_fall` row at cams 170 and 26 to `godot/bench/look_moments_3303.json`.
+

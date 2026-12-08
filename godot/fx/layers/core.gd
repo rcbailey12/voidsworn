@@ -239,15 +239,15 @@ static func _mode(faction: String, death: bool) -> float:
 	return FLAME
 
 
-static func _atlas_kind(faction: String, mode: float, death: bool, tier: String, has_ship: bool) -> String:
+static func _atlas_kind(faction: String, mode: float, death: bool, tier: String, station := false) -> String:
+	if station:
+		return "core_station"
 	if death and tier == "wing":
 		return "core_wing"
 	if mode == GLASS:
 		return "glasswright"
 	if faction == "deathless":
 		return "core_eclipse"
-	if death and not has_ship and tier == "capital":
-		return "core_station"
 	if faction == "corsair":
 		return "core_hullbreaker"
 	if death and faction == "hegemony":
@@ -431,17 +431,18 @@ static func death_pixels(tier: String) -> float:
 # Deaths and follow-on pops size the same authored core flipbook. A cruiser and capital
 # clear the largest heavy-hit floor, even when the beat uses the calm lane.
 static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
-		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK) -> void:
-	if (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
+		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
+		station := false) -> void:
+	if not station and (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
 	var vel: Vector3 = src.get_meta("death_velocity", Vector3.ZERO) * 0.5 if src != null else Vector3.ZERO
 	# The authored Glasswright split is stored light, not a competing fire or gas source.
-	if beat == 1.0 and duration == DEATH_LIFE and PILOT.death_key(src) == PILOT.GLASS:
+	if not station and beat == 1.0 and duration == DEATH_LIFE and PILOT.death_key(src) == PILOT.GLASS:
 		if PILOT.draw(fx, PILOT.GLASS, "core", p, n, at, src.hull.L * 0.72, 0.65,
 				2.1, 38.0, soft, src, null, vel, frame, true) != null: return
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
-		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat)
+		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, null, station)
 
 
 # The authored fire/energy body of a staged hit (torpedo, shell) or death core: same pool name
@@ -449,11 +450,11 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
 		_contact: Color, energy: bool, flash_px := 0.0, frame = null, hit_profile := "",
 		death_scale := 0.0, velocity := Vector3.ZERO, fallback_faction := LOOK.FALLBACK, death_tier := "", death_beat := 0.0,
-		anchor: Node3D = null) -> void:
+		anchor: Node3D = null, station := false) -> void:
 	var faction: String = src.faction if src != null else fallback_faction
 	var is_death := death_scale > 0.0
 	var mode := _mode(faction, is_death)
-	var atlas_kind := _atlas_kind(faction, mode, is_death, death_tier, src != null)
+	var atlas_kind := _atlas_kind(faction, mode, is_death, death_tier, station)
 	var mid := LOOK.core(faction)
 	var hot := mid.lerp(Color.WHITE, 0.58)
 	var soot := 0.0  # Gas belongs to the shared plume, never the core card.

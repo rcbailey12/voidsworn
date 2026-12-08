@@ -1,5 +1,5 @@
 {
- "about": "Issue 3303 run 1 (RULEBOOK 6.9a items 17, 7, 8): before vs after authored core and flash flipbooks for Meridian, Hullbreaker, Eclipse, Glasswright, wing death, and staged hits at cam 170 and cam 26.",
+ "about": "Issue 3303 run 1 (RULEBOOK 6.9a items 17, 7, 8): before vs after authored core and flash flipbooks for Meridian, Hullbreaker, Eclipse, Glasswright, wing death, station fall, and staged hits at cam 170 and cam 26.",
  "cameras": [170, 26],
  "cell": [640, 360],
  "crop": {"170": [640, 360], "26": [1280, 720]},
@@ -9,6 +9,7 @@
   {"id": "c3303_eclipse_death", "group": "3303 authored cores", "label": "D22_23 Eclipse death core + hit", "att": ["voidsworn", "Cruiser"], "tgt": ["deathless", "Tomb-ark"], "expect_code": "D22_23", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "fatal": "big", "fatal_after_impact": 1.0, "strict": true, "windows": [["impact", 0.06, 1], ["core", 0.06, 1], ["core", 0.20, 1], ["core", 0.45, 1]], "key": 1},
   {"id": "c3303_glasswright_death", "group": "3303 authored cores", "label": "I15_11 Glasswright death core + hit", "att": ["voidsworn", "Cruiser"], "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "fatal": "big", "fatal_after_impact": 1.0, "strict": true, "windows": [["impact", 0.06, 1], ["core", 0.06, 1], ["core", 0.20, 1], ["core", 0.45, 1]], "key": 1},
   {"id": "c3303_wing_death", "group": "3303 authored cores", "label": "Sunward wing death core", "tgt": ["voidsworn", "Squadron"], "do": "death", "cause": "blast", "windows": [["event", 0.02, 1], ["event", 0.06, 1], ["event", 0.12, 1]], "key": 1},
+  {"id": "c3303_station_fall", "group": "3303 authored cores", "label": "Station fall core blowout", "tgt": ["deathless", "Cruiser"], "do": "station_fall", "station_kind": "ring", "station_faction": "deathless", "strict": true, "windows": [["event", 0.06, 1], ["event", 0.26, 1], ["event", 0.50, 1]], "key": 1},
   {"id": "c3303_shield_pop", "group": "3303 authored pops", "label": "V16_37 shield hit authored contact pop", "att": ["corsair", "Cruiser"], "tgt": ["voidsworn", "Cruiser"], "expect_code": "V16_37", "do": "volley", "kind": "battery", "weapon": "hbattery", "shots": 2, "focus": "target", "on": "shield", "strict": true, "windows": [["impact", 0.02, 1], ["impact", 0.06, 1]], "key": 0}
  ]
 }

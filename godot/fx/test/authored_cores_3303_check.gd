@@ -152,22 +152,41 @@ func _run_mode(split_val: String) -> void:
 		_verify_core_node(card, "%s death %s/%s" % [tag, fac, tier], want)
 		await _advance(fx, 0.8)
 
-	# 3. Station fall uses authored core_station flipbook.
-	var station := MeshInstance3D.new()
-	var sbox := BoxMesh.new()
-	sbox.size = Vector3(30, 12, 30)
-	var sgeo := ArrayMesh.new()
-	sgeo.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sbox.get_mesh_arrays())
-	sgeo.surface_set_material(0, StandardMaterial3D.new())
-	station.mesh = sgeo
-	world.add_child(station)
-	fx.station_fall(station, "corsair")
-	fx.step(0.05)
-	await process_frame
-	var st_cores := fx.get_children().filter(func(n): return n is MeshInstance3D and n.get_meta("core_atlas_kind", "") == "core_station")
-	_check(not st_cores.is_empty(), "%s station_fall draws authored core_station flipbook" % tag)
-	if not st_cores.is_empty():
-		_verify_core_node(st_cores[0] as MeshInstance3D, "%s station_fall" % tag, "core_station")
+	# 3. Station fall uses authored core_station flipbook for Corsair, Eclipse and Glasswright,
+	#    while a non-station shipless capital blast keeps its faction core.
+	var non_station_caps := {
+		"corsair": "core_hullbreaker",
+		"deathless": "core_eclipse",
+		"ithar": "lw_core_glasswright_death",
+		"hegemony": "death/capital/flash",
+	}
+	for fac in non_station_caps:
+		CORE.death_body(fx, null, Vector3.ZERO, Vector3.UP, fx.now, "capital", false, null, 1.0, 0.40, fac)
+		var cap_card := _live_core(fx)
+		_verify_core_node(cap_card, "%s shipless non-station capital %s" % [tag, fac], non_station_caps[fac])
+		_check(cap_card != null and str(cap_card.get_meta("core_atlas_kind", "")) != "core_station",
+			"%s shipless non-station capital %s does not pick core_station" % [tag, fac])
+		await _advance(fx, 0.8)
+
+	for st_fac in ["corsair", "deathless", "ithar"]:
+		var station := MeshInstance3D.new()
+		var sbox := BoxMesh.new()
+		sbox.size = Vector3(30, 12, 30)
+		var sgeo := ArrayMesh.new()
+		sgeo.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sbox.get_mesh_arrays())
+		sgeo.surface_set_material(0, StandardMaterial3D.new())
+		station.mesh = sgeo
+		world.add_child(station)
+		fx.station_fall(station, st_fac)
+		fx.step(0.05)
+		await process_frame
+		var st_card := _live_core(fx)
+		_verify_core_node(st_card, "%s station_fall %s" % [tag, st_fac], "core_station")
+		_check(st_card != null and str(st_card.get_meta("core_atlas_kind", "")) == "core_station",
+			"%s station_fall %s selects core_station over faction/glass style" % [tag, st_fac])
+		await _advance(fx, 1.2)
+		station.queue_free()
+		await process_frame
 
 	# 4. Zero untextured SPRITE kind 0 or kind 24 emitted on any hit or death.
 	var k0 := int(fx.spr_kinds.get(0, 0))

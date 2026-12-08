@@ -4512,7 +4512,7 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 		var at: float = fx.now + 0.22 * j
 		var beat := 1.0 if j == 0 else 0.36
 		var soft: bool = fx.reduce_flashing or not fx.flash_ok(at, p, 6.0 * beat, core.death_pixels("capital") * beat, 0.20, j == 0)
-		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction)
+		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction, true)
 		DAMAGE_PLUME.puff(fx, faction, p, n, at + 0.12, 8.0 * beat, 1.6, amount, n * 1.4)
 		fx.light(p, at, 0.20, 3.0 * beat, tint, 3 if soft else 0)
 		for k in 4:

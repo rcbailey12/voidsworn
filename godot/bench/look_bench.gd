@@ -501,7 +501,7 @@ func _clear() -> void:
 		if fx.has_method("clear_wreck"):
 			fx.clear_wreck(str(id))
 	for n in world.get_children():
-		if n is Node3D and String(n.name).begins_with("ship_"):
+		if n is Node3D and (String(n.name).begins_with("ship_") or String(n.name) == "prop_board"):
 			world.remove_child(n)
 			n.queue_free()
 	A = null
@@ -1384,6 +1384,30 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			"sec": {"eng": {"hp": 10, "max": 100}, "mid": {"hp": 10, "max": 100}, "prow": {"hp": 10, "max": 100}}})
 	elif what == "build_d":
 		_build_d(row, str(row["event"]))
+	elif what == "station_fall":
+		# Issue 3303: fall a real 19-hex board station so look_bench captures station-loss cores at cams 170 and 26.
+		var st_kind := str(row.get("station_kind", "ring"))
+		var board: Node3D = _prop_board({}, [{"kind": "station", "cells": _bench_disk(2)}], {}, [], st_kind)
+		var st_node: Node3D = null
+		for n in board.find_children("*", "Node3D", true, false):
+			if n.has_meta("station_T2"):
+				st_node = n
+				break
+		if st_node == null:
+			for n in board.find_children("*", "Node3D", true, false):
+				if n.has_meta("station_kind") or n.name.begins_with("StationDock"):
+					st_node = n
+					break
+		if st_node == null:
+			return _fail_moment(id, r, "station_fall found no board station")
+		if is_instance_valid(A): A.visible = false
+		if is_instance_valid(T): T.visible = false
+		focus = st_node.global_position
+		_cam(focus, r)
+		for k in 4:
+			await _step()
+		t_ev = fx.now
+		fx.station_fall(st_node, str(row.get("station_faction", tgt[0])))
 	elif what == "wisp":
 		# Isolate the real turret/mount/nozzle picture without a nearby full wound or a spark hiding it.
 		var target = fx.ship("T")
