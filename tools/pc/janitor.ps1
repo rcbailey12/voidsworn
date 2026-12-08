@@ -845,22 +845,31 @@ function Get-JobScratchPins($scope) {
   if (-not $pins.Count) { throw 'no recorded job pin' }
   $pins | Sort-Object -Unique
 }
-function Assert-JobScratchPinsPublished($pins, $mirror) {
+function Get-CleanupPublishedTips($step) {
   $source = Get-OriginRelayUrl -Legacy
-  $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source) 30 'job scratch pins' -NativeGit
-  if ($refs.Code -ne 0) { throw 'job pins could not be checked on GitHub' }
+  $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source) 30 $step -NativeGit
+  if ($refs.Code -ne 0) { throw "$step could not be checked on GitHub" }
   $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   # Bounded Git returns individual lines on Windows and whole streams on Linux.
   foreach ($line in (($refs.Lines -join "`n") -split "`r?`n")) {
     if ($line -cmatch '\A([0-9a-f]{40})\trefs/heads/(?!board/pc-out-)\S+\z') { $null = $tips.Add($Matches[1]) }
   }
+  return ,$tips
+}
+function Test-CleanupPublishedCommit($pin, $tips, [string[]]$stores) {
+  if ($tips.Contains($pin)) { return $true }
+  foreach ($store in $stores) {
+    Assert-PlainDirectory (Get-Item -LiteralPath $store -Force)
+    # A stale or local-only ref is not proof. Only a tip GitHub advertises now can prove ancestry.
+    $ancestors = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$store,'for-each-ref',"--contains=$pin",'--format=%(objectname)','refs/heads','refs/remotes'))
+    if ($gitExit -eq 0 -and @($ancestors | Where-Object { $tips.Contains($_) } | Select-Object -First 1).Count) { return $true }
+  }
+  return $false
+}
+function Assert-JobScratchPinsPublished($pins, $mirror) {
+  $tips = Get-CleanupPublishedTips 'job scratch pins'
   foreach ($pin in $pins) {
-    if ($tips.Contains($pin)) { continue }
-    # Like slot quarantine, use Git's ancestor check over local refs, then intersect with advertised tips.
-    # A mirror-only ref or a stale copy of a GitHub ref cannot prove publication.
-    Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
-    $ancestors = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$mirror,'for-each-ref',"--contains=$pin",'--format=%(objectname)','refs/heads','refs/remotes'))
-    if ($gitExit -ne 0 -or -not @($ancestors | Where-Object { $tips.Contains($_) } | Select-Object -First 1).Count) {
+    if (-not (Test-CleanupPublishedCommit $pin $tips @($mirror))) {
       throw "job pin $pin is not confirmed on GitHub"
     }
   }
@@ -1314,6 +1323,135 @@ function Get-DeepChildren($path, $pattern) {
   catch { Log "deep cleanup kept: $path ($($_.Exception.Message))"; return }
   try { @($dir.EnumerateDirectories()) | Where-Object { $_.Name -match $pattern } }
   catch { if (-not (Skip-VanishedFolder $_ $dir)) { throw } }
+}
+# Issue 3380: Board picture relays leave standalone checkouts beside their results.
+function Get-BoardRelayClones($issueDir) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $issueDir.FullName -Force)
+  foreach ($dir in $issueDir.EnumerateDirectories()) {
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      Log "kept $($dir.FullName) (relay clone scan never enters links)"
+      continue
+    }
+    try { $gitDir = Get-Item -LiteralPath (Join-Path $dir.FullName '.git') -Force }
+    catch [System.Management.Automation.ItemNotFoundException] { continue }
+    # Use creation time on the PC: a later edit to an old checkout does not make it the rerun copy.
+    $stamp = if ($IsLinux) { $dir.LastWriteTimeUtc } else { $dir.CreationTimeUtc }
+    [pscustomobject]@{ Dir = $dir; GitDir = $gitDir; Stamp = $stamp }
+  }
+}
+function Get-BoardRelayIssueState($issue) {
+  try { $record = Require-Gh 'GET' "issues/$issue" }
+  catch { throw "GitHub could not confirm the state of issue #$issue" }
+  if ($record.number -ne $issue -or $record.pull_request -or $record.state -cnotin @('open','closed')) {
+    throw "GitHub could not confirm the state of issue #$issue"
+  }
+  return $record.state
+}
+function Read-BoardRelayClonePins($dir) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
+  $path = $dir.FullName
+  $store = Join-Path $path '.git'
+  $gitDir = Get-Item -LiteralPath $store -Force
+  if ($gitDir -isnot [IO.DirectoryInfo]) { throw 'linked worktree or external Git directory' }
+  Assert-PlainDirectory $gitDir
+  Assert-NoGitLocalState $path
+  if (Test-Path -LiteralPath (Join-Path $store 'info/grafts')) { throw 'Git ancestry uses local grafts' }
+  $argsGit = @('--no-replace-objects','--git-dir',$store,'--work-tree',$path,'-c','core.longpaths=true')
+  $head = @(Read-CleanupGit ($argsGit + @('rev-parse','--verify','HEAD^{commit}')))
+  if ($gitExit -ne 0 -or $head.Count -ne 1 -or $head[0] -cnotmatch '\A[0-9a-f]{40}\z') {
+    throw 'HEAD is not a 40-hex commit'
+  }
+  $status = @(Read-CleanupGit ($argsGit + @('status','--porcelain','--ignored=no','--untracked-files=all','--ignore-submodules=none')))
+  if ($gitExit -ne 0) { throw 'Git status could not be checked' }
+  if ($status.Count) { throw 'checkout has uncommitted or untracked files' }
+  $null = Read-CleanupGit ($argsGit + @('show-ref','--verify','--quiet','refs/stash'))
+  if ($gitExit -ne 1) { throw 'checkout has a stash or stash could not be checked' }
+  $worktrees = @(Read-CleanupGit ($argsGit + @('worktree','list','--porcelain')))
+  if ($gitExit -ne 0 -or @($worktrees -like 'worktree *').Count -ne 1) { throw 'checkout has worktree links or worktrees could not be checked' }
+  # A clean HEAD can still hide a local-only branch or earlier work in a reflog.
+  $branches = @(Read-CleanupGit ($argsGit + @('for-each-ref','--format=%(objectname)','refs/heads')))
+  if ($gitExit -ne 0) { throw 'local branches could not be checked' }
+  $reflogs = @(Read-CleanupGit ($argsGit + @('reflog','show','--all','--format=%H')))
+  if ($gitExit -ne 0) { throw 'reflogs could not be checked' }
+  return ($head + $branches + $reflogs | Select-Object -Unique)
+}
+function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
+  $tips = $null; $tipFailure = ''
+  $script:cleanupKind = 'finished relay clone'
+  foreach ($issueDir in (Get-DeepChildren (Join-Path $root 'board') '\Aissue-[1-9][0-9]*\z' | Sort-Object Name)) {
+    if (Test-DeepTarget) { return }
+    if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: Board relay clones remain to be checked'; return }
+    try { $clones = @(Get-BoardRelayClones $issueDir | Sort-Object Stamp, @{Expression={$_.Dir.Name}}) }
+    catch { Log "kept $($issueDir.FullName) (relay clone scan: $($_.Exception.Message))"; continue }
+    if (-not $clones.Count) { continue }
+    $issue = $issueDir.Name.Substring(6)
+    $newest = $clones[-1].Stamp
+    $issueLock = $null
+    try {
+      if ($activeLegacy -contains $issue) { throw 'an older runner still holds the issue' }
+      $issueLock = Open-CleanupLock (Issue-LockPath $issue $temp) $dryRun
+      $state = Get-BoardRelayIssueState $issue
+      foreach ($row in $clones) {
+        if (Test-DeepTarget) { return }
+        if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: Board relay clones remain to be checked'; return }
+        Step-JanitorGpu
+        $dir = $row.Dir
+        $path = $dir.FullName
+        $mirrorLock = $null
+        try {
+          if ($dir.Parent.FullName -ne $issueDir.FullName) { throw 'not a direct child of the Board issue folder' }
+          if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
+          if ($state -ceq 'open' -and $row.Stamp -eq $newest) { throw "newest clone of open issue #$issue" }
+          if ($row.GitDir -isnot [IO.DirectoryInfo]) { throw 'linked worktree or external Git directory' }
+          Assert-NoProcessUses $dir (Get-CommandLines)
+          Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName)
+          if (Cleanup-Paused) { throw 'PC pause is active' }
+          $stats = Measure-CleanupDirectory $dir
+          $pins = @(Read-BoardRelayClonePins $dir)
+          if ($null -eq $tips -and -not $tipFailure) {
+            try { $tips = Get-CleanupPublishedTips 'relay clone commits' }
+            catch { $tipFailure = $_.Exception.Message }
+          }
+          if ($tipFailure) { throw $tipFailure }
+          foreach ($pin in $pins) {
+            if (Test-CleanupPublishedCommit $pin $tips @($row.GitDir.FullName)) { continue }
+            if (Test-Path -LiteralPath $mirror -PathType Container) {
+              Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
+              if (-not $dryRun -and -not $mirrorLock) { $mirrorLock = Open-CleanupLock "$mirror.lock" }
+              if (-not (Test-Path -LiteralPath (Join-Path $mirror 'info/grafts')) -and
+                  (Test-CleanupPublishedCommit $pin $tips @($mirror))) { continue }
+            }
+            $what = if ($pin -ceq $pins[0]) { 'HEAD' } else { 'local commit' }
+            throw "$what $pin is not confirmed on GitHub"
+          }
+          $size = Format-CleanupSize $stats
+          if (-not $dryRun) {
+            # Recheck the rerun copy, Git state and live guards after the potentially slow size and publication proof.
+            $current = @(Get-BoardRelayClones $issueDir | Sort-Object Stamp -Descending)
+            $same = $current | Where-Object { $_.Dir.FullName -eq $path } | Select-Object -First 1
+            if (-not $same -or $same.Stamp -ne $row.Stamp) { throw 'checkout changed during proof' }
+            if ($same.Stamp -eq $current[0].Stamp -and (Get-BoardRelayIssueState $issue) -ceq 'open') {
+              throw "newest clone of open issue #$issue"
+            }
+            Assert-PlainDirectory (Get-Item -LiteralPath $path -Force)
+            Assert-NoLinkedChildren $path
+            if ((@(Read-BoardRelayClonePins $dir) -join ',') -cne ($pins -join ',')) { throw 'Git history changed during proof' }
+            $script:boardKeep = Read-JanitorKeepList
+            if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
+            Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName)
+            Assert-NoProcessUses $dir (Get-CommandLines)
+            Remove-CleanupDirectory $dir
+            $size = $size.Replace('would be freed', 'freed')
+          }
+          Add-WouldFree $stats
+          Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $path ($size; relay clone: HEAD $($pins[0]) confirmed on GitHub)"
+        } catch { Log "kept $path (relay clone: $($_.Exception.Message))" }
+        finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
+      }
+    } catch {
+      foreach ($row in $clones) { Log "kept $($row.Dir.FullName) (relay clone: $($_.Exception.Message))" }
+    } finally { if ($issueLock) { $issueLock.Dispose() } }
+  }
 }
 function Read-DeepFile($path) {
   $file = Get-Item -LiteralPath $path -Force
@@ -2219,6 +2357,7 @@ try {
   $script:commandLines = Get-CommandLines
   $script:finishedOutputHolds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   if (($dryRun -or $trigger -eq '--low-space') -and -not (Test-DeepTarget)) {
+    Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
   }
   # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
