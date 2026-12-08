@@ -142,6 +142,7 @@ func _run() -> void:
 		_check(b.get_children(true).size() == kids - 1, "battle %d: only the stage's own %d children left (%d)" % [k, kids - 1, b.get_children(true).size()])
 		_check(b.board.get_child_count() == 0 and b.marker_root.get_child_count() == 0, "battle %d: the board and markers are empty" % k)
 		_check(b.hud == old_hud and b.hud.root == old_root and b.hud.ledger == old_ledger, "battle %d: kept HUD shell" % k)
+		_check(not b.hud.visible, "battle %d: the parked HUD is hidden, so the title and map take clicks" % k)
 		_check(b.hud.ask_panel == null and old_ledger.ask.is_empty() and old_ledger.fleet_page == 0 and old_ledger._pressed.is_empty(),
 			"battle %d: no old fleet page, click or prompt" % k)
 		_check(b.hud.log_text.get_parsed_text().is_empty() and b.hud.toast_lbl.text.is_empty() and b.hud.plates.is_empty(),

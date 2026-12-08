@@ -10953,6 +10953,9 @@ func reset_encounter() -> bool:
 	can_retreat = false
 	round_save_cb = Callable()
 	hud.reset_encounter()
+	# Audit Dec 8: a parked stage's HUD (layer 10, ledger MOUSE_FILTER_STOP) must not take the title's or map's clicks.
+	if stage_parked:
+		hud.hide()
 	_load_opts()
 	return true
 
