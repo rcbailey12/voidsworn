@@ -621,6 +621,7 @@ var _build_gen := 0
 
 func stop_build() -> void:
 	_build_gen += 1
+	_drop_preload()
 	_retire_room_task()
 	_retire_paint_prime()
 	_retire_hull_analysis()
@@ -868,6 +869,32 @@ func _begin(a) -> void:
 	if sliced:
 		stage.start(self)   # a no-op when _ready already started it; a battle begun again on this node starts it here
 	var v0 = api.view()
+	var wi0: Dictionary = api.world_info() if api.has_method("world_info") else {}
+	var opening_events: Array = api.take_events()
+	var opening_arrivals: Array = api.arrival_previews() if api.has_method("arrival_previews") else []
+	var tb0 := Time.get_ticks_usec()
+	TBL = _api_tables()
+	var tables_us := Time.get_ticks_usec() - tb0
+	if ai_level != "":
+		_api_set_ai(ai_level)
+	PACE = TBL.get("PACE", {})
+	boss_fight = _api_battle_kind() == "boss"
+	finale_fight = _api_battle_finale()
+	var opening_adm := _api_admiral()
+	var opening_story_lines: Array = api.R.storyModifierLines()
+	var well0 = wi0.get("well")
+	var opening_dead_star := str(api.R.dead_star_name(api.R.RUN, true)) if (well0 is Dictionary or (well0 is bool and well0)) else ""
+	var opening_dead_star_short := str(api.R.dead_star_name(api.R.RUN)) if str(wi0.get("shape", "")) == "deadstar" else ""
+	voice = null
+	if not bot and not showcase and ResourceLoader.exists("res://story/battle_voice.gd"):
+		voice = load("res://story/battle_voice.gd").new()
+		if voice.has_method("setup_from_api"):
+			voice.setup_from_api(api, v0)
+		else:
+			voice.setup_from_rules(api.R, v0)  # until the story layer reads battle_api.gd (setup_from_api)
+	# Issue 3055: every rules read for the opening load is snapshotted above, so the initial threat map can compute
+	# on a worker thread behind board/world/ships/banner instead of waiting until busy clears after cover_drop.
+	_threat_prefetch_opening()
 	var obj0 = v0.get("obj") if v0 is Dictionary else null
 	if obj0 is Dictionary and str(obj0.get("type", "")) == "hold":
 		A4P.prefetch_beacon()   # issue 1536 (PR 1561 review): the relay beacon reads on a worker while the cover shows
@@ -894,27 +921,23 @@ func _begin(a) -> void:
 	if sliced:
 		# issue 1434: the hull files start loading on worker threads now, while the board and the world are built
 		var tp := Time.get_ticks_usec()
-		_preload_hulls(a.view())
+		_preload_hulls(v0)
 		if stage_mode and stage_battles > 1 and not _stage_models.is_empty():
-			_start_inst(v0.get("units", []), 0)   # imported repeat models can instantiate while the board and world build
+			var pre_units: Array = v0.get("units", [])
+			_start_inst(pre_units, 0, pre_units.size())   # imported repeat models can instantiate while the board and world build
 		pre["preload_hulls"] = Time.get_ticks_usec() - tp
 		await get_tree().process_frame
-		await get_tree().process_frame
+		if not (stage_mode and stage_battles > 1):
+			await get_tree().process_frame
 		if gen != _build_gen:
 			return
 	var ts := Time.get_ticks_usec()
 	if not await _sky_wait(gen):
 		return
 	pre["sky_wait"] = Time.get_ticks_usec() - ts
-	var tb0 := Time.get_ticks_usec()
+	var tr0 := Time.get_ticks_usec()
 	begin_us = pre
-	TBL = _api_tables()
-	begin_us["tables"] = Time.get_ticks_usec() - tb0
-	if ai_level != "":
-		_api_set_ai(ai_level)
-	PACE = TBL.get("PACE", {})
-	boss_fight = _api_battle_kind() == "boss"
-	finale_fight = _api_battle_finale()
+	begin_us["tables"] = tables_us
 	ended = false
 	if replacing:
 		busy = false   # The old runner no longer owns this flag once its generation changes.
@@ -965,14 +988,14 @@ func _begin(a) -> void:
 	hud.hide_tipcard()
 	adaptation_heard = false
 	_ghost_clear()
-	begin_us["reset"] = Time.get_ticks_usec() - tb0 - int(begin_us["tables"])
+	begin_us["reset"] = Time.get_ticks_usec() - tr0
 	var tb1 := Time.get_ticks_usec()
 	board.props_world = ResourceLoader.exists("res://world/world.gd") and not args.has("noworld")
 	board.title_backdrop = title_backdrop   # issue 1434 (LOAD32): no 8K planet upload behind the title menu
 	if key_light != null:
 		board.sun_dir = key_light.global_transform.basis.z   # a directional light shines along its -Z: the sun is +Z
 	var saved_wrecks := _saved_wreck_footprints(v0)
-	await board.build(api, sliced, saved_wrecks)   # issue 1434: sliced, the board's steps take a frame each
+	await board.build(api, sliced, saved_wrecks, v0, wi0)   # issue 1434: sliced, the board's steps take a frame each
 	if gen != _build_gen:
 		return
 	cam.bounds = board.bounds()
@@ -981,15 +1004,17 @@ func _begin(a) -> void:
 		begin_us["board:" + str(k)] = board.build_us[k]
 	if sliced:
 		load_phase = "board_build"
-		await get_tree().process_frame   # issue 1434 (LOAD6: start to board 1.4 to 1.6 s): the board, then the look
-		if gen != _build_gen:
-			return
+		if not (stage_mode and stage_battles > 1) or Time.get_ticks_usec() - tb1 >= int(LOAD_SLICE_MS * 1000.0):
+			await get_tree().process_frame   # issue 1434 (LOAD6: start to board 1.4 to 1.6 s): the board, then the look
+			if gen != _build_gen:
+				return
 	_post_quality(str(args.get("quality", "max")))
 	if sliced:
 		load_phase = "board"
-		await get_tree().process_frame   # issue 1434: the board's frame, then the world's steps
-		if gen != _build_gen:
-			return
+		if not (stage_mode and stage_battles > 1):
+			await get_tree().process_frame   # issue 1434: the board's frame, then the world's steps
+			if gen != _build_gen:
+				return
 	if world != null:
 		world.queue_free()
 		world = null
@@ -1001,8 +1026,8 @@ func _begin(a) -> void:
 		var pano = null
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			pano = (env.sky.sky_material as ShaderMaterial).get_shader_parameter("pano")
-		var vb: Dictionary = api.view()
-		var wi: Dictionary = api.world_info()
+		var vb: Dictionary = v0
+		var wi: Dictionary = wi0
 		var world_opts := {"biome": wi.get("biome", {}) if wi.get("biome") is Dictionary else {}, "fac": _enemy_fac_of(vb), "hex_world": board.hex_world, "camera": cam, "environment": env,
 			"quality": str(args.get("quality", "max")), "pano": pano, "seed": int(wi.get("seed", 1)) if wi.get("seed") != null else 1, "finale": finale_fight,
 			"nebula_wake": args.has("nebula-wake") or str(args.get("nebula_wake", "false")) == "true"}
@@ -1034,7 +1059,7 @@ func _begin(a) -> void:
 	if world != null:
 		grade_region = "deadstar" if world.setting["deadstar"] else str(world.setting["region"])
 	LOOK.battle_grade(env, grade_region)
-	V = api.view()
+	V = v0
 	# Issue 2466: apply SSR before ship warm-up so the warm viewport matches the live battle pass.
 	LOOK.battle_ssr(env, str(args.get("quality", "max")), V.get("units", []))
 	_index_view()
@@ -1084,10 +1109,10 @@ func _begin(a) -> void:
 		if u["side"] == "enemy" and not u["squadron"]:
 			ne += 1
 	_log("Contact: %s. %d ship%s on the scanners." % [str(F.get("n", _enemy_fac())), ne, "s" if ne > 1 else ""], "s")
-	var well = api.world_info().get("well")
+	var well = wi0.get("well")
 	if well is Dictionary or (well is bool and well):
-		_log("The %s warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim." % api.R.dead_star_name(api.R.RUN, true), "s")
-	batches.append({"events": api.take_events(), "view": api.view()})
+		_log("The %s warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim." % opening_dead_star, "s")
+	batches.append({"events": opening_events, "view": v0})
 	if not showcase:
 		sfx.ambient_start()
 		if well is Dictionary or (well is bool and well):
@@ -1096,16 +1121,10 @@ func _begin(a) -> void:
 		if "neb" in terrain or "storm" in terrain:
 			sfx.terrain_bed("evt_nebula_bed")
 	_refresh_ui()
-	_legend()
+	_legend(wi0, opening_story_lines, opening_dead_star_short)
 	# story hook (story stream, godot/story/README.md): admiral, enemy flagship and Nemesis lines in the battle log
-	voice = null
 	var opening_hail := ""
-	if not bot and not showcase and ResourceLoader.exists("res://story/battle_voice.gd"):
-		voice = load("res://story/battle_voice.gd").new()
-		if voice.has_method("setup_from_api"):
-			voice.setup_from_api(api, V)
-		else:
-			voice.setup_from_rules(api.R, V)  # until the story layer reads battle_api.gd (setup_from_api)
+	if voice != null:
 		var opening_lines: Array = voice.opening()
 		if not _merge_nemesis_opening(opening_lines):
 			for l in opening_lines:
@@ -1113,11 +1132,10 @@ func _begin(a) -> void:
 				recording_cue.emit("voice", l["text"])
 				if l.get("who") == "admiral":
 					opening_hail = str(l["text"])
-	var adm := _api_admiral()
-	if ResourceLoader.exists("res://portraits/portraits.gd") and adm != "":
-		var A = TBL.get("ADMIRALS", {}).get(adm, {})
-		hud.set_crest(load("res://portraits/portraits.gd").crest(adm), str(A.get("n", adm)) if A is Dictionary else adm)
-	await _warmup(gen)
+	if ResourceLoader.exists("res://portraits/portraits.gd") and opening_adm != "":
+		var A = TBL.get("ADMIRALS", {}).get(opening_adm, {})
+		hud.set_crest(load("res://portraits/portraits.gd").crest(opening_adm), str(A.get("n", opening_adm)) if A is Dictionary else opening_adm)
+	await _warmup(gen, opening_arrivals)
 	if gen != _build_gen:
 		return
 	var live_us := _live_cpu_start()
@@ -1151,10 +1169,11 @@ func _begin(a) -> void:
 		_comms_hail(opening_hail)
 	if not bot and not args.has("shots") and not args.has("breach-shots"):
 		_start_opening()
-	var story_lines: Array = api.R.storyModifierLines()
-	if not story_lines.is_empty(): hud.toast(" ".join(PackedStringArray(story_lines)))
+	if not opening_story_lines.is_empty(): hud.toast(" ".join(PackedStringArray(opening_story_lines)))
 	_live_cpu_end(live_us, "battle_start")
 	if not busy:
+		if LoadClock.active and not title_backdrop and not showcase:
+			LoadClock.mark("opening_runner")
 		_runner()
 
 
@@ -1378,7 +1397,7 @@ func _sliced() -> bool:
 var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process step): _begin's parts before the board's frame
 
 
-func _warmup(gen: int) -> void:
+func _warmup(gen: int, opening_arrivals: Array = []) -> void:
 	stage_warm_skipped = false
 	prep_result = []
 	pipe_base = -1
@@ -1420,14 +1439,16 @@ func _warmup(gen: int) -> void:
 	var prep_checked := false
 	if gfx != null and gfx.has_method("warmup") and not title_backdrop:
 		# issue 1289: the reinforcement's hull is built, cut and drawn here with the others, then hidden until it arrives
-		if render_warmup and api != null and api.has_method("arrival_previews"):
+		if render_warmup and not opening_arrivals.is_empty():
 			load_phase = "arrival_warm"
 			arrival_warm = ArrivalWarm.new()
-			arrival_warm.prepare(self, gfx, api.arrival_previews(), Vector3.ZERO)
+			arrival_warm.prepare(self, gfx, opening_arrivals, Vector3.ZERO)
 			for i in 2:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 		stage_warm_skipped = render_warmup and _stage_warm_known()   # include any arrival hulls registered above
+		if "defer_pieces_after_cover" in gfx:
+			gfx.defer_pieces_after_cover = stage_warm_skipped
 		if _sliced():
 			load_phase = "prepare_hulls"
 			# Issue 3038: the hull prep runs on beside the effect warm-up below. Its cut workers keep going while the
@@ -1488,18 +1509,19 @@ func _warmup(gen: int) -> void:
 			return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
 	# Use the camera's two held frames under the cover to draw its exact material and mesh format.
-	if not title_backdrop:
+	# On a warm repeat stage battle 1 already drew it, so skip the duplicate arc and its two hold frames.
+	load_phase = "camera_back"
+	if not title_backdrop and not stage_warm_skipped:
 		_warm_arc = _make_warm_fan_edge()
 		add_child(_warm_arc)
-	load_phase = "camera_back"
-	for i in 2:
-		await get_tree().process_frame
-		if _left(gen):
-			# A new build, stop_build(), or _exit_tree() already dropped this arc on a generation change.
-			if gen == _build_gen:
-				_drop_warm_arc()
-			return
-	_drop_warm_arc()
+		for i in 2:
+			await get_tree().process_frame
+			if _left(gen):
+				# A new build, stop_build(), or _exit_tree() already dropped this arc on a generation change.
+				if gen == _build_gen:
+					_drop_warm_arc()
+				return
+		_drop_warm_arc()
 	cam.a = keep["a"]
 	cam.b = keep["b"]
 	cam.r = keep["r"]
@@ -1710,8 +1732,8 @@ func _retire_hull_analysis() -> void:
 		ShipView.retire_build([], [{"tid": tid}])   # no node output, just like a retired debris cut
 
 
-func _start_inst(units: Array, from: int) -> void:
-	for j in range(from, mini(from + INST_AHEAD, units.size())):
+func _start_inst(units: Array, from: int, ahead := INST_AHEAD) -> void:
+	for j in range(from, mini(from + ahead, units.size())):
 		if _inst_tasks.has(j):
 			continue
 		var p := ShipView.hull_path(units[j])
@@ -1934,7 +1956,7 @@ func _make_views_sliced(gen: int) -> bool:
 				sv.prepare_drop()
 				if sv.drop != null and not look_shader_sigs.has(&"fx_drop"):
 					look_shader_sigs[&"fx_drop"] = true
-					ok = await _ls_yield(gen, true)
+					ok = await _ls_yield(gen, not warm_model)
 					if not ok:
 						return false
 			# Issue 2655 run 6: warm SH.RCS_JET before the first combat ship attaches so idle
@@ -2003,7 +2025,7 @@ func _make_views_sliced(gen: int) -> bool:
 			var had_drop: bool = sv.drop != null
 			_set_rest_band(u, sv)
 			if not had_drop and sv.drop != null:
-				ok = await _ls_yield(gen, true)
+				ok = await _ls_yield(gen, not warm_model)
 				if not ok:
 					return false
 			var geo_time := [Time.get_ticks_usec(), 0]
@@ -2031,12 +2053,10 @@ func _make_views_sliced(gen: int) -> bool:
 				var wait_at := Time.get_ticks_usec()
 				_ls_mark("hull worker poll", wait_at)
 				deadline = Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
-				while true:
+				while not WorkerThreadPool.is_task_completed(tid):
 					ok = await _ls_yield(gen, true)
 					if not ok:
 						return false
-					if WorkerThreadPool.is_task_completed(tid):
-						break
 					if Time.get_ticks_msec() >= deadline:
 						_load_worker_timeout("hull analysis " + sv.code)
 						return false
@@ -2238,17 +2258,26 @@ func _runner() -> void:
 				await _end_flow()
 				if _stale(g):
 					return
-			_after_batches()
-			_refresh_ui()
-			_frame_planning()
+			if LoadClock.active and not title_backdrop and not showcase:
+				LoadClock.mark("opening_handoff")
+			var handoff_refreshed := _after_batches()
+			if not handoff_refreshed:
+				_refresh_ui()
+				_frame_planning()
+			if LoadClock.active and not title_backdrop and not showcase:
+				LoadClock.mark("opening_ready_wait")
 			return
 		var bt: Dictionary = batches.pop_front()
 		# only a batch with events is progress: a bot looping on commands that change nothing must still trip the watchdog
 		if not (bt.get("events", []) as Array).is_empty():
 			last_progress = Time.get_ticks_msec() / 1000.0
+		if LoadClock.active and not title_backdrop and not showcase:
+			LoadClock.mark("opening_batch")
 		await _play_batch(bt)
 		if _stale(g):
 			return
+		if LoadClock.active and not title_backdrop and not showcase:
+			LoadClock.mark("opening_sync")
 		var live_us := _live_cpu_start()
 		_sync(bt["view"])
 		_live_cpu_end(live_us, "batch.sync")
@@ -2956,12 +2985,13 @@ func _flagship_hull_alarm(view: Dictionary) -> bool:
 	for u in view.get("units", []):
 		if u["side"] != "player" or u.get("dead", false):
 			continue
+		var hp := float(u.get("hp", 0.0))
+		if hp <= 0.0 or hp > 0.25 * float(u.get("maxHp", 0.0)):
+			continue
 		var raw = api.unit(str(u["id"]))
 		if raw is Dictionary and _jt(raw.get("pflag")):
-			var hp := float(u.get("hp", 0.0))
-			if hp > 0.0 and hp <= 0.25 * float(u.get("maxHp", 0.0)):
-				sfx.play("evt_hull_alarm")
-				return true
+			sfx.play("evt_hull_alarm")
+			return true
 	return false
 
 
@@ -3115,9 +3145,13 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				hud.set_phase("", "")
 			fired_in_act.clear()
 			if int(e["round"]) > 1 or not bot:
+				if LoadClock.active and not title_backdrop and not showcase:
+					LoadClock.mark("opening_banner")
 				sfx.turn("round")
 				hud.banner("Round %d" % int(e["round"]))
 				await wait(float(PACE["banner"]) + 140.0)
+				if LoadClock.active and not title_backdrop and not showcase:
+					LoadClock.mark("opening_banner_done")
 		"regen_unlock":
 			if disp.has(e["unit"]):
 				_show_regen_lock(e["unit"], false)
@@ -3177,6 +3211,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 						_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
 					await wait(250.0)
 		"side":
+			if LoadClock.active and not title_backdrop and not showcase:
+				LoadClock.mark("opening_phase")
 			if e["side"] == "player":
 				hud.set_chip("")
 				hud.set_phase("player", "")
@@ -6635,6 +6671,27 @@ func _threat_wanted() -> bool:
 	return _one_want() != "" and not _one_current()
 
 
+# Issue 3055: start the round-1 threat map during _begin so it overlaps board/world/ships/banner instead of
+# waiting behind busy after cover_drop. Only runs after _begin finishes its opening snapshots of api.
+func _threat_prefetch_opening() -> void:
+	if quitting or bot or showcase or title_backdrop or api == null or api.phase != "player":
+		return
+	if not (threat_on or danger_on) or _threat_busy or _threat_tid >= 0:
+		return
+	_threat_pending_version = int(api.version)
+	_threat_gen = _gen
+	_threat_busy = true
+	_threat_one_pending = ""
+	var t0 := Time.get_ticks_usec()
+	var rules = api
+	var tid := WorkerThreadPool.add_task(func() -> void:
+		var r: Dictionary = rules.threat_both()
+		r["_prefetch_us"] = Time.get_ticks_usec() - t0
+		_threat_next = r, true, "opening threat")
+	_threat_tid = tid
+	_threat_wait(tid)
+
+
 # The damage map and reach counts share the API's versioned result, computed off the main thread.
 func _threat_request() -> void:
 	if quitting or not _threat_idle() or _threat_busy or not _threat_wanted():
@@ -6642,6 +6699,8 @@ func _threat_request() -> void:
 	_threat_pending_version = int(api.version)
 	_threat_gen = _gen
 	_threat_busy = true
+	if LoadClock.active and not title_backdrop and not showcase and not warming:
+		LoadClock.mark("opening_threat")
 	# issue 1446: the fleet map only when an overlay needs it, the one enemy's map only when one is inspected; each has
 	# its own version, so inspecting an enemy with both fleet overlays off never pays for every enemy's reach
 	var all := (threat_on or _danger_shown()) and not _threat_current()
@@ -6767,10 +6826,20 @@ func _threat_wait(tid: int) -> void:
 
 func _threat_done() -> void:
 	_threat_busy = false
+	var was_prefetch := _threat_next.has("_prefetch_us")
+	if was_prefetch:
+		if LoadClock.active and not title_backdrop and not showcase:
+			LoadClock.note("opening_threat_prefetch_ms", snappedf(float(_threat_next["_prefetch_us"]) / 1000.0, 0.1))
+			LoadClock.note("opening_threat_ready_under_cover", warming)
+			LoadClock.note("opening_threat_ready_before_handoff", warming or busy)
+		_threat_next.erase("_prefetch_us")
+	if LoadClock.active and not title_backdrop and not showcase and not warming and (not was_prefetch or not busy):
+		LoadClock.mark("opening_threat_done")
 	if not _threat_inputs.is_empty():
 		_replay_threat_inputs.call_deferred(_gen)
-	if not _threat_idle() or _threat_pending_version != int(api.version):
-		_threat_request.call_deferred()
+	if api == null or retiring or ended or thinking or api.phase != "player" or _threat_pending_version != int(api.version):
+		if _threat_idle():
+			_threat_request.call_deferred()
 		return
 	if _threat_next.has("dmg"):
 		_threat_version = _threat_pending_version
@@ -6781,6 +6850,8 @@ func _threat_done() -> void:
 		_threat_one = _threat_next["one"]
 		_threat_one_for = _threat_one_pending
 		_threat_one_ver = _threat_pending_version
+	if not _threat_idle():
+		return   # opening prefetch finished behind the cover or banner; _runner refreshes once idle
 	# the danger badges on the fleet list and the shell, and any UI pass that waited for this publish
 	_refresh_ui.call_deferred()
 	_overlay.call_deferred()
@@ -7931,9 +8002,9 @@ func _confirm() -> void:
 
 # F1: after the picture has caught up with the rules in the player's phase: keep the acting ship up, end a ship that has
 # nothing left to do, or hand over the next ready ship (the camera glides to it when it is not already in view)
-func _after_batches() -> void:
+func _after_batches() -> bool:
 	if bot or showcase or ended or api == null or warming or api.phase != "player":
-		return
+		return false
 	var active := _active_id()
 	# the play log: an entry whose ship stopped without our End (the rules ended it, or it died)
 	if plog.is_open() and plog.open_for() != active:
@@ -7952,19 +8023,19 @@ func _after_batches() -> void:
 			_update_reach()
 		if _nothing_left(active):
 			_auto_end(active)
-		return
+		return false
 	if sel != "" and _usable(_sel_unit()):
 		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
 		if plog.open_for() != sel:
 			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
-		return
-	_hand_over()
+		return false
+	return _hand_over()
 
 
-func _hand_over() -> void:
+func _hand_over() -> bool:
 	var ready := _ready_ships()
 	if ready.is_empty():
-		return
+		return false
 	var pick: String = ready[0]
 	for id in ready:
 		if _fleet_index(id) > up_idx:
@@ -7977,6 +8048,7 @@ func _hand_over() -> void:
 	if chime_round != int(V.get("round", 0)):
 		chime_round = int(V.get("round", 0))
 		sfx.turn("player")
+	return true
 
 
 # Issue 2463: a person's ship ends from the shared verdict, with its toast; a bot's from the rules' own test. Follows the
@@ -8271,7 +8343,7 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 
 # the terrain legend (ui3d.js refreshLegend): the encounter, the zones and the terrain kinds on this board; blockers share
 # one row ("Asteroids, Station: Blocks movement and line of fire.", the blockers' shared fx words from TERRAIN_INFO)
-func _legend() -> void:
+func _legend(pre_wi := {}, pre_mods: Variant = null, pre_dead_star_short := "") -> void:
 	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
 	var BL: Dictionary = TBL.get("BLOCKING", {})
 	var present := {}
@@ -8307,11 +8379,11 @@ func _legend() -> void:
 	var E = TBL.get("ENCOUNTERS", {}).get(str(o.get("type")) if o is Dictionary else "rout", null)
 	var title := str(E.get("n", "")) if E is Dictionary else ""
 	var desc := str(E.get("d", "")) if E is Dictionary else ""
-	var shape = api.world_info().get("shape")
+	var shape = pre_wi.get("shape") if not pre_wi.is_empty() else api.world_info().get("shape")
 	if shape != null and str(shape) != "open" and TBL.get("SHAPES", {}).has(str(shape)):
-		var board_name: String = api.R.dead_star_name(api.R.RUN) if shape == "deadstar" else str(TBL["SHAPES"][str(shape)]).to_lower()
+		var board_name: String = (pre_dead_star_short if pre_dead_star_short != "" else api.R.dead_star_name(api.R.RUN)) if shape == "deadstar" else str(TBL["SHAPES"][str(shape)]).to_lower()
 		desc += " Board: %s." % board_name
-	var mods: Array = api.R.storyModifierLines()
+	var mods: Array = pre_mods if pre_mods is Array else api.R.storyModifierLines()
 	if not mods.is_empty(): desc += "\n" + " ".join(PackedStringArray(mods))
 	hud.set_legend(title, desc.strip_edges(), rows)
 

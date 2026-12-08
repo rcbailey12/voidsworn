@@ -13,8 +13,13 @@ const FX := preload("res://fx/fx.gd")
 const SV := preload("res://render/ship_view.gd")
 const MAP3D := preload("res://ui/campaign/map3d.gd")
 const StageIn := preload("res://render/stage_in.gd")
+const LoadClock := preload("res://main/load_clock.gd")
 const ClockDrive := preload("res://main/load_clock_drive.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const WORLD := preload("res://world/world.gd")
+const LIV := preload("res://world/world_living.gd")
+const SCORCH := preload("res://fx/terrain_scorch.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 
 var failures := 0
 
@@ -65,9 +70,17 @@ func _run() -> void:
 	var key_energy: float = b.key_light.light_energy
 	var nodes_after_reset: Array = []
 	var seen_after_reset: Array = []
+	var shield_poses_after: Array = []
+	var mask_cache_after: Array = []
 	var fx_kids: int = b.gfx.get_child_count()
 	var old_root = b.hud.root
 	var old_ledger = b.hud.ledger
+	for mark_name in ["opening_runner", "opening_batch", "opening_banner", "opening_banner_done",
+			"opening_phase", "opening_sync", "opening_handoff", "opening_ready_wait",
+			"opening_threat", "opening_threat_done"]:
+		_check(LoadClock.GROUPS.get(mark_name, "") == "opening", "LoadClock groups %s under opening" % mark_name)
+	_check(LoadClock.GROUPS.get("cut_finish", "") == "effects", "LoadClock groups cut_finish under effects")
+	var threat_checked := false
 	for k in range(1, 5):
 		b.start_default()
 		if not await _load_to_cover(b, k):
@@ -76,6 +89,19 @@ func _run() -> void:
 		var ships: int = (b.gfx.ships as Dictionary).size()
 		_check(ships >= 6, "battle %d has its ships in the effects (%d)" % [k, ships])
 		_check(b.world != null and (b.views as Dictionary).size() == ships, "battle %d has its world and ship views" % k)
+		if not threat_checked:
+			threat_checked = true
+			_check_threat_parity(b.api)
+		for ship in (b.gfx.ships as Dictionary).values():
+			_check(int(ship.damage_revision) == 0 and ship.stage == [0, 0, 0] and not ship.dead,
+				"battle %d: ship %s starts with fresh undamaged state" % [k, str(ship.id)])
+		if k == 1:
+			# Mutate a ship's damage state in battle 1; battle 2 must start clean despite per-hull caches.
+			var first_ship = (b.gfx.ships as Dictionary).values()[0]
+			first_ship.stage = [2, 1, 0]
+			first_ship.damage_revision = 3
+		shield_poses_after.append((b.gfx.shield_poses as Dictionary).size())
+		mask_cache_after.append(LIV._mask_cache.size())
 		var old_hud = b.hud
 		var old_api = b.api
 		old_hud.show_ask({"kind": "test", "id": "old_ship"})
@@ -168,6 +194,14 @@ func _run() -> void:
 		_check(int(seen_after_reset[-1]) <= int(seen_after_reset[1]), "the first-draw stager's keys do not grow battle over battle (%s)" % str(seen_after_reset))
 	if nodes_after_reset.size() >= 3:
 		_check(int(nodes_after_reset[-1]) <= int(nodes_after_reset[1]), "the node count does not grow battle over battle (%s)" % str(nodes_after_reset))
+	if shield_poses_after.size() >= 3:
+		_check(int(shield_poses_after[-1]) <= int(shield_poses_after[1]), "shield_poses stay flat on repeat battles (%s)" % str(shield_poses_after))
+	if mask_cache_after.size() >= 3:
+		_check(int(mask_cache_after[0]) > 0 and int(mask_cache_after[-1]) <= int(mask_cache_after[1]),
+			"world_living mask cache reuses entries across repeat battles (%s)" % str(mask_cache_after))
+	_check(not WORLD._dust_cache.is_empty() and not WORLD._backdrop_radii.is_empty(),
+		"world static caches populated for dust and backdrop rock radii")
+	_check(DEATH.session_cut_hits > 0, "repeat battles reuse session death cuts (%d hits)" % DEATH.session_cut_hits)
 	# Neon on pc-out-3055r1: the quit frees a parked stage; its WorldEnvironment, held out of the tree, must go with it
 	b.park_stage()
 	var parked_env: Node = b._world_environment
@@ -201,8 +235,88 @@ func _run() -> void:
 	_map3d_release()
 	await process_frame
 	StaticCaches.clear_all()
+	_check(LIV._mask_cache.is_empty() and LIV._shared_gas_lattice == null and LIV._shared_fog_noise == null and LIV._shared_bolt_mats.is_empty(),
+		"StaticCaches.clear_all clears world_living static caches")
+	_check(WORLD._dust_cache.is_empty() and WORLD._annulus_cache.is_empty() and WORLD._backdrop_radii.is_empty(),
+		"StaticCaches.clear_all clears world static caches")
+	_check(SCORCH._tri_cache.is_empty(), "StaticCaches.clear_all clears terrain_scorch triangle mesh cache")
 	print("battle_stage_3055_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(0 if failures == 0 else 1)
+
+
+func _check_threat_parity(api) -> void:
+	var got: Dictionary = api.threat_both()
+	var R = api.R
+	var ref_dmg := {}
+	var ref_n := {}
+	var ref_att := {}
+	var losC := {}
+	var hexes: Array = R.boardHexes()
+	R.eval_begin()
+	for e in R.alive("enemy"):
+		var ws: Array = []
+		for w in e["weapons"]:
+			if R.le(w.get("off"), 1) and R.le(w.get("cdLeft"), 1):
+				ws.append(w)
+		if ws.is_empty():
+			continue
+		var seen := {}
+		var states: Array = []
+		var all: Array = [{"q": e["q"], "r": e["r"], "f": e["facing"], "cost": 0, "path": []}]
+		if not R.jt(e.get("isSq")):
+			all += R.computeReach(e, true).states
+		for st in all:
+			var k := str(int(st.q)) + "," + str(int(st.r)) + "," + str(int(st.f))
+			if seen.has(k):
+				continue
+			seen[k] = true
+			states.append(st)
+		var per := {}
+		var maxR := 0.0
+		var mul := float(e["dmg"]) if R.jt(e.get("dmg")) else 1.0
+		for w in ws:
+			maxR = maxf(maxR, float(w["r"]))
+		for st in states:
+			var v = R.stateView(e, st)
+			var fk := str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR) + ("|" + str(int(st.f)) if R.hx2(e) else "")
+			var lc = losC.get(fk)
+			if lc == null:
+				lc = {"near": [], "los": {}}
+				for h in hexes:
+					var d: float = R.hdist(v, h)
+					if d <= maxR:
+						lc["near"].append({"h": h, "d": d, "k": R.hkey(h.q, h.r)})
+				losC[fk] = lc
+			for n in lc["near"]:
+				var val := 0.0
+				for w in ws:
+					if float(n.d) > float(w["r"]) or not R.inArc(v, n.h, w["arc"]):
+						continue
+					val += float(w["shots"]) * float(w["dmg"]) * mul
+				if val == 0.0:
+					continue
+				var l = lc["los"].get(n.k)
+				if l == null:
+					l = R.los(v, n.h)
+					lc["los"][n.k] = l
+				if l and val > float(per.get(n.k, 0.0)):
+					per[n.k] = val
+		for k in per.keys():
+			ref_dmg[k] = float(ref_dmg.get(k, 0.0)) + float(per[k])
+			ref_n[k] = int(ref_n.get(k, 0)) + 1
+			var list: Array = ref_att.get(k, [])
+			list.append(str(e["id"]))
+			ref_att[k] = list
+	R.eval_end()
+	_check(got["dmg"].size() == ref_dmg.size() and got["n"].size() == ref_n.size(),
+		"threat_both size matches reference (%d vs %d)" % [got["dmg"].size(), ref_dmg.size()])
+	var diffs := 0
+	for k in ref_dmg.keys():
+		if not got["dmg"].has(k) or not is_equal_approx(float(got["dmg"][k]), float(ref_dmg[k])) \
+				or int(got["n"].get(k, -1)) != int(ref_n[k]) \
+				or got["attackers"].get(k, []) != ref_att[k]:
+			diffs += 1
+	_check(diffs == 0, "threat_both values match reference exactly (%d diffs)" % diffs)
 
 
 func _model_reuse(b: Node) -> void:

@@ -434,6 +434,7 @@ func release(wait := true) -> void:
 	_power_templates.clear()
 	shield_poses.clear()
 	shield_keys.clear()
+	_shield_textures.clear()
 	_pilot_stock.clear()
 	_dark_interiors.clear()
 	_wreck_interiors.clear()
@@ -461,11 +462,15 @@ func release(wait := true) -> void:
 # stock, and the warm state. Live particles are aged out by moving the effect clock past every life.
 const STAGE_CLOCK_SKIP := 600.0   # effect seconds: past the longest particle, picture or trail life
 const STAGE_TEMPLATE_LIMIT := 256  # parked paint templates only, ample for the repeat roster without keeping old fleets
+const STAGE_HULL_ARRAYS_LIMIT := 512   # CPU surface arrays for live stage_models meshes (pruned of freed mesh ids on park)
+const STAGE_SHIELD_KEY_LIMIT := 128
 var _stage_kids := {}             # instance id -> true: the nodes setup made (pools, lights, physics root)
 var _dstate_base := {}            # issue 3055: ENCOUNTER_STATE keys as setup made them (not GPU: empty lists, numbers)
 # One roster signature worth of authored warm cards, separate from the live encounter state.
 var _pilot_stock: Array[Resource] = []
 var _pilot_stock_key := ""
+var _shield_textures := {}        # issue 3055: authored shield atlas textures kept on the stage
+var defer_pieces_after_cover := false   # issue 3055: warm repeat stage lets cached cut piece uploads finish in _process
 
 
 # Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
@@ -479,10 +484,19 @@ func park_encounter() -> void:
 	cut_abort.cancel()
 	_drop_encounter(0)
 	# Preserve the shaders and unchanged hull paint prepared for first hit and kill. Old fleets age out here, outside load.
-	for cache in [_damage_templates, _power_templates]:
+	for cache in [_damage_templates, _power_templates, _dark_interiors]:
 		if cache.size() > STAGE_TEMPLATE_LIMIT:
 			for key in cache.keys().slice(0, cache.size() - STAGE_TEMPLATE_LIMIT):
 				cache.erase(key)
+	for key in hull_arrays.keys():
+		if not (key is Array) or key.is_empty() or not is_instance_id_valid(int(key[0])):
+			hull_arrays.erase(key)
+	if hull_arrays.size() > STAGE_HULL_ARRAYS_LIMIT:
+		for key in hull_arrays.keys().slice(0, hull_arrays.size() - STAGE_HULL_ARRAYS_LIMIT):
+			hull_arrays.erase(key)
+	if shield_keys.size() > STAGE_SHIELD_KEY_LIMIT:
+		for key in shield_keys.keys().slice(0, shield_keys.size() - STAGE_SHIELD_KEY_LIMIT):
+			shield_keys.erase(key)
 
 
 # What one battle left under this fx, for main to free in slices: effect nodes that are not pools, lights or stock, and
@@ -551,6 +565,7 @@ func reset_encounter() -> void:
 	prep_clock = {}
 	cut_hold = false
 	prep_running = false
+	defer_pieces_after_cover = false
 	_late_watch_after_prep = false
 	_pieces_first = false
 	for key in _warm_seen.keys():
@@ -616,10 +631,8 @@ func _drop_encounter(deadline: int) -> void:
 	WEAP.release_live_projectiles(self)
 	ships.clear()
 	wrecks.clear()
-	hull_arrays.clear()
-	# Posed shield meshes, colliders and contact arrays are read-only. They are bounded in fx_ship and die with FX.
-	shield_keys.clear()
-	_dark_interiors.clear()
+	# Issue 3055: hull_arrays (CPU mesh readbacks), shield_keys, shield_poses and _dark_interiors are read-only
+	# per-hull preparation kept across battles on the stage (pruned and bounded in park_encounter, freed in release).
 	_wreck_interiors.clear()
 	_piece_builds.clear()
 	_damage_ready.clear()
@@ -2328,13 +2341,18 @@ func _prepare_battle_hulls() -> bool:
 					active.remove_at(i)
 				continue
 			if DEATH.finish_precompute(self, active[i]):
+				var finished_ship: SHIP = active[i]
 				active.remove_at(i)
 				count_install("cut finished")
 				# issue 1434 (LOAD22 cold s25: 83 pipelines and 6.9 s in one draw): under the load cover one finished cut
-				# installs its pieces per frame, the others wait for the next
-				if warmup_batch > 0:
+				# installs its pieces per frame, the others wait for the next. Issue 3055: a session-cached cut on an
+				# already warmed stage only queues its upload and needs no per-ship frame stall.
+				var fast_cached: bool = warmed and bool((finished_ship.get_meta("cut_job", {}) as Dictionary).get("session_cut", false))
+				if warmup_batch > 0 and not fast_cached:
 					break
 		_finish_shield_skins()
+		if pending.is_empty() and active.is_empty() and done_held.is_empty():
+			break
 		_prep_frame()
 		await get_tree().process_frame
 		if _parked():
@@ -2342,14 +2360,24 @@ func _prepare_battle_hulls() -> bool:
 	shared_cuts.clear()
 	prep_step = "shield skins and pieces"
 	_prep_to("pieces")
-	while not _piece_builds.is_empty() or not _shield_jobs.is_empty():
-		if Time.get_ticks_msec() >= worker_deadline:
-			return false
-		_finish_shield_skins()
-		_prep_frame()
-		await get_tree().process_frame
-		if _parked():
-			return false
+	# Issue 3055: on a warmed repeat stage where every hull's death shaders are already compiled and every cut hit the
+	# session cache, let _step_mesh_work drain the invisible death piece uploads at LIVE_MESH_BUDGET during camera_back,
+	# settle and the round 1 banner instead of holding the load cover.
+	var defer_pieces := defer_pieces_after_cover and warmed and _shield_jobs.is_empty()
+	if defer_pieces:
+		for entry in _piece_builds:
+			if not bool((entry[1] as Dictionary).get("session_cut", false)):
+				defer_pieces = false
+				break
+	if not defer_pieces:
+		while not _piece_builds.is_empty() or not _shield_jobs.is_empty():
+			if Time.get_ticks_msec() >= worker_deadline:
+				return false
+			_finish_shield_skins()
+			_prep_frame()
+			await get_tree().process_frame
+			if _parked():
+				return false
 	defer_initial_cuts = false
 	prep_step = ""
 	_prep_to("")

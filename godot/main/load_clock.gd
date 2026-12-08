@@ -29,8 +29,11 @@ const GROUPS := {
 	"start": "board and world", "board_build": "board and world", "board": "board and world", "world_build": "board and world",
 	"ships": "ship import", "ship_warm": "ship import", "after_ships": "ship import",
 	"world": "world finish", "planet": "world finish", "pull_back": "world finish", "hull_debris": "world finish",
-	"stage_in": "effects", "arrival_warm": "effects", "prepare_hulls": "effects", "fx_warmup": "effects", "wreck_hulk_warm": "effects",
+	"stage_in": "effects", "arrival_warm": "effects", "prepare_hulls": "effects", "fx_warmup": "effects", "wreck_hulk_warm": "effects", "cut_finish": "effects",
 	"camera_back": "UI", "settle": "UI", "cover_drop": "UI",
+	"opening_runner": "opening", "opening_batch": "opening", "opening_banner": "opening", "opening_banner_done": "opening",
+	"opening_phase": "opening", "opening_sync": "opening", "opening_handoff": "opening", "opening_ready_wait": "opening",
+	"opening_threat": "opening", "opening_threat_done": "opening",
 	"picker_shown": "player choosing (not load)",
 }
 

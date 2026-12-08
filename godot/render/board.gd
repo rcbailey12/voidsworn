@@ -268,17 +268,17 @@ func key(q, r) -> String:
 var build_us := {}
 
 
-func build(rules, slice := false, saved_wrecks := {}) -> void:
+func build(rules, slice := false, saved_wrecks := {}, pre_view := {}, pre_wi := {}) -> void:
 	build_us = {}
 	var t := Time.get_ticks_usec()
 	api = rules
-	VW = api.view()
+	VW = pre_view if not pre_view.is_empty() else api.view()
 	wrecks.clear()
 	wreck_hulls.clear()
 	_warm_hulks.clear()
 	built += 1
 	planet_pending = false   # issue 1765: a rebuild never inherits the last build's planet wait
-	WI = api.world_info() if api.has_method("world_info") else {}
+	WI = pre_wi if not pre_wi.is_empty() else (api.world_info() if api.has_method("world_info") else {})
 	for c in get_children():
 		c.queue_free()
 	cells = []
@@ -312,6 +312,7 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	props.name = "Terrain"
 	add_child(props)
 	t = _step("grid", t)
+	var slice_t := t
 	if slice:
 		# issue 1434 (LOAD14: terrain 0.9 s in one frame): the rock, hulk and station files load on worker threads first.
 		# Every request is collected once or handed on (_drop_terrain_loads), also when the board leaves the tree mid-wait
@@ -325,17 +326,19 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		# the cover stays up and frames keep drawing while this waits, so the wait is long; only a load that never ends
 		# (60 s) goes on without it, logged, and then _terrain() loads that file itself
 		var w0 := Time.get_ticks_msec()
-		while Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
-			await get_tree().process_frame
-			if _parked():
-				return   # _exit_tree handed the loads on
-			var busy := false
-			for p in _terrain_loads:
-				if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-					busy = true
+		if not _terrain_loads.is_empty():
+			while Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
+				await get_tree().process_frame
+				if _parked():
+					return   # _exit_tree handed the loads on
+				var busy := false
+				for p in _terrain_loads:
+					if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+						busy = true
+						break
+				if not busy:
 					break
-			if not busy:
-				break
+			slice_t = Time.get_ticks_usec()
 		# each request classified once (Artoo on PR 1445): a finished or failed one is collected here, an unfinished one
 		# is handed on with no second status read in between
 		var running := []
@@ -375,12 +378,14 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 			return
 		_station_pending.pop_front()
 		_put_station(station)
+		slice_t = Time.get_ticks_usec()
 	t = _step("terrain", t)
-	if slice:
+	if slice and Time.get_ticks_usec() - slice_t >= BOARD_SLICE_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
 		t = Time.get_ticks_usec()
+		slice_t = t
 	blocker_visuals = BV.new()
 	props.add_child(blocker_visuals)
 	blocker_visuals.build(VW, hex_world)
@@ -391,18 +396,20 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	_zones()
 	_well_info()
 	t = _step("blockers", t)
-	if slice:
+	if slice and Time.get_ticks_usec() - slice_t >= BOARD_SLICE_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
 		t = Time.get_ticks_usec()
+		slice_t = t
 	_terrain_edges()
 	t = _step("edges", t)
-	if slice:
+	if slice and Time.get_ticks_usec() - slice_t >= BOARD_SLICE_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
 		t = Time.get_ticks_usec()
+		slice_t = t
 	apply_look(false)
 	_step("look", t)
 
@@ -416,6 +423,7 @@ static func clear_static() -> void:
 	_terrain_keep.clear()
 var _terrain_loads := []   # threaded requests not collected yet
 const TERRAIN_WAIT_MS := 60000
+const BOARD_SLICE_US := 12000
 
 
 # collect every terrain request once; wait false: one still running goes to ShipView.retire_build, collected over the
@@ -451,6 +459,7 @@ func _exit_tree() -> void:
 		station.free()
 	_station_pending.clear()
 	_drop_terrain_loads(false)
+	_stage_hulk_stock.clear()
 
 
 # every file _terrain may load for this view: the rock set, the hulks' painted hulls and the station
@@ -1284,6 +1293,48 @@ func _wreck_hulk_codes() -> Array:
 	return codes
 
 
+# Issue 3055: per-stage cache of warmed wreck hulk scenes and burnt materials (no Nodes held while parked, so
+# board.reset_encounter still leaves zero children). Keeps A4P._derelict_cache weak references alive and skips the
+# 2-frame post-draw wait when the same hulk asset path was already drawn on this stage.
+const STAGE_HULK_STOCK_LIMIT := 16
+var _stage_hulk_stock := {}   # code -> {"path": String, "scene": PackedScene, "mats": Array[Material], "warmed": bool}
+
+
+func _hulk_asset_path(code: String) -> String:
+	var p := A4P._res(code)
+	if p != "":
+		return p
+	var fb := "res://gen/hulls/%s.res" % code
+	return fb if ResourceLoader.exists(fb) else ""
+
+
+func _remember_warm_hulk(code: String, node: Node3D, warmed: bool) -> void:
+	var path := _hulk_asset_path(code)
+	var mats: Array[Material] = []
+	for c in node.find_children("*", "MeshInstance3D", true, false):
+		var mi := c as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for si in mi.mesh.get_surface_count():
+			var ov := mi.get_surface_override_material(si)
+			if ov != null:
+				mats.append(ov)
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		var mi0 := node as MeshInstance3D
+		for si in mi0.mesh.get_surface_count():
+			var ov0 := mi0.get_surface_override_material(si)
+			if ov0 != null:
+				mats.append(ov0)
+	if not _stage_hulk_stock.has(code) and _stage_hulk_stock.size() >= STAGE_HULK_STOCK_LIMIT:
+		_stage_hulk_stock.erase(_stage_hulk_stock.keys()[0])
+	_stage_hulk_stock[code] = {
+		"path": path,
+		"scene": load(path) if path != "" and ResourceLoader.exists(path) else null,
+		"mats": mats,
+		"warmed": warmed,
+	}
+
+
 # Issue 2319: a split with no cut pieces lays this burnt board hulk on the following process frame.
 # Build its real paint (including the source texture readback) and draw its real mesh and material passes under
 # the cover. Keep that hulk parked on the board and reuse it without a load, repaint or reparent on the kill frame.
@@ -1293,6 +1344,9 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 	for code: String in _wreck_hulk_codes():
 		if _warm_hulks.has(code):
 			continue
+		var stock: Dictionary = _stage_hulk_stock.get(code, {})
+		var path := _hulk_asset_path(code)
+		var already_warmed: bool = not stock.is_empty() and bool(stock.get("warmed", false)) and str(stock.get("path", "")) == path
 		var node := _make_hulk(code)
 		if node == null:
 			continue
@@ -1301,6 +1355,9 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 		_warm_hulks[code] = node
 		props.add_child(node)
 		BV.fit_hulk(node, at - Vector3.UP * 2.0)
+		if already_warmed:
+			node.hide()
+			continue
 		for i in 2:
 			if headless:
 				await get_tree().process_frame
@@ -1311,6 +1368,7 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 					node.hide()
 				return
 		node.hide()
+		_remember_warm_hulk(code, node, true)
 
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk

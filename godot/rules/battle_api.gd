@@ -783,27 +783,61 @@ func _threat_map_raw(only_id = null, both := false) -> Variant:
 			var k = str(int(st.q)) + "," + str(int(st.r)) + "," + str(int(st.f))
 			if seen.has(k): continue
 			seen[k] = true; states.append(st)
-		var per := {}; var maxR = 0.0; var mul = e["dmg"] if R.jt(e.get("dmg")) else 1
-		for w in ws: maxR = max(maxR, w["r"])
+		var per := {}; var maxR = 0.0; var mul: float = float(e["dmg"]) if R.jt(e.get("dmg")) else 1.0
+		for w in ws: maxR = max(maxR, float(w["r"]))
+		var max_di := int(floorf(maxR))
+		if max_di < 0: continue
+		var t_dmg := PackedFloat32Array(); t_dmg.resize(max_di + 1)
+		var f_dmg := PackedFloat32Array(); f_dmg.resize(max_di + 1)
+		var s_dmg := PackedFloat32Array(); s_dmg.resize(max_di + 1)
+		var p_dmg := PackedFloat32Array(); p_dmg.resize(max_di + 1)
+		var cap_d := PackedFloat32Array(); cap_d.resize(max_di + 1)
+		for w in ws:
+			var wr := mini(max_di, int(floorf(float(w["r"]))))
+			var wd := float(w["shots"]) * float(w["dmg"]) * mul
+			var arc := str(w["arc"])
+			if arc == "T":
+				for d in range(wr + 1): t_dmg[d] += wd
+			elif arc == "F":
+				for d in range(wr + 1): f_dmg[d] += wd
+			elif arc == "S":
+				for d in range(wr + 1): s_dmg[d] += wd
+			elif arc == "P":
+				for d in range(wr + 1): p_dmg[d] += wd
+		for d in range(max_di + 1):
+			cap_d[d] = t_dmg[d] + f_dmg[d] + maxf(s_dmg[d], p_dmg[d])
+		var is_hx2: bool = R.hx2(e)
+		var v: Dictionary = e.duplicate(false)
 		for st in states:
-			var v = R.stateView(e, st); var fk = str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR) + ("|" + str(int(st.f)) if R.hx2(e) else "")   # R497: a two-hex ship's reach depends on its facing
+			v["q"] = st.q; v["r"] = st.r; v["facing"] = st.f
+			var fk = str(int(st.q)) + "," + str(int(st.r)) + "|" + str(maxR) + ("|" + str(int(st.f)) if is_hx2 else "")   # R497: a two-hex ship's reach depends on its facing
 			var lc = losC.get(fk)
 			if lc == null:
 				lc = {"near": [], "los": {}}
 				for h in hexes:
-					var d = R.hdist(v, h)
-					if d <= maxR: lc["near"].append({"h": h, "d": d, "k": R.hkey(h.q, h.r)})
+					var d: float = R.hdist(v, h)
+					if d <= maxR: lc["near"].append({"h": h, "di": int(d), "k": R.hkey(h.q, h.r)})
 				losC[fk] = lc
+			var los_map: Dictionary = lc["los"]
 			for n in lc["near"]:
-				var val = 0.0
-				for w in ws:
-					if n.d > w["r"] or not R.inArc(v, n.h, w["arc"]): continue
-					val += w["shots"] * w["dmg"] * mul
-				if val == 0.0: continue
-				var l = lc["los"].get(n.k)
+				var nk: String = n["k"]
+				var di: int = n["di"]
+				var cur: float = float(per.get(nk, 0.0))
+				if cur >= cap_d[di]: continue
+				var val: float = t_dmg[di]
+				var fd: float = f_dmg[di]
+				var sd: float = s_dmg[di]
+				var pd: float = p_dmg[di]
+				if fd > 0.0 or sd > 0.0 or pd > 0.0:
+					var ang: float = R.relAng(v, n["h"])
+					if fd > 0.0 and absf(ang) <= 60.5: val += fd
+					if sd > 0.0 and ang >= 29.5 and ang <= 150.5: val += sd
+					elif pd > 0.0 and ang <= -29.5 and ang >= -150.5: val += pd
+				if val <= cur: continue
+				var l = los_map.get(nk)
 				if l == null:
-					l = R.los(v, n.h); lc["los"][n.k] = l
-				if l and val > float(per.get(n.k, 0.0)): per[n.k] = val
+					l = R.los(v, n["h"]); los_map[nk] = l
+				if l: per[nk] = val
 		for k in per.keys():
 			out[k] = float(out.get(k, 0.0)) + per[k]
 			if both:

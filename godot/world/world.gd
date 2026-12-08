@@ -45,8 +45,9 @@ var _planet_dir := Vector3.ZERO
 var _planet_ang := 0.0
 var _planet_pos := Vector3.ZERO
 var _planet_R := 0.0
-var _backdrop_radii := {}    # mesh radii about the shader's rotation origin
+static var _backdrop_radii := {}    # not GPU: mesh radii about the shader's rotation origin
 var _backdrop_angle_max := 0.0
+const WORLD_SLICE_BUDGET_US := 12000
 var _ring_n := Vector3.ZERO      # the planet's ring plane normal (zero: no rings)
 # degrees about x. F4: the default camera looks down 34 degrees from +z; a tilt of -25 shows it the disc nearly edge on
 # (about 9 degrees), the classic lensed look (the far side of the disc bent up over the shadow); -12 showed it face on.
@@ -277,13 +278,15 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		_pano = opts["pano"]
 	elif env != null and env.sky != null and env.sky.sky_material is ShaderMaterial and (env.sky.sky_material as ShaderMaterial).get_shader_parameter("pano") is Texture2D:
 		_pano = (env.sky.sky_material as ShaderMaterial).get_shader_parameter("pano")
+	var slice_t := Time.get_ticks_usec()
 	if env != null:
 		_make_sky(env)
 	load_step = "sky done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if slice_yield and Time.get_ticks_usec() - slice_t >= WORLD_SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
@@ -303,10 +306,11 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 			_configure_sky(_sky_player_cfg)
 	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if slice_yield and Time.get_ticks_usec() - slice_t >= WORLD_SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	_batch = WR.Batch.new()
 	_scorched_rocks_left = 8 if LOOK.post_fx_enabled("DECALS") else 0
 	var rock_kind := String(setting["rock"])
@@ -330,31 +334,35 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		if not (clouds[t] as Array).is_empty():
 			cloud_hexes(clouds[t], t, fac)
 	load_step = "terrain done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if slice_yield and Time.get_ticks_usec() - slice_t >= WORLD_SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	fields(mk, rock_kind)
 	load_step = "fields done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if slice_yield and Time.get_ticks_usec() - slice_t >= WORLD_SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	_report_backdrop_scale()
 	var n_rocks: int = _batch.build(self, Callable(WR, "mesh"))
 	load_step = "rocks done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if slice_yield and Time.get_ticks_usec() - slice_t >= WORLD_SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	dust(mk)
 	wisps()
 	underlay()
 	load_step = "dust done"   # issue 1434: for the frame log before a close (main.gd)
-	if slice_yield:
+	if slice_yield and Time.get_ticks_usec() - slice_t >= WORLD_SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if _parked():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	notes.append("setting: %s region, %s map, %s rock, planet %d (%s), sky for %s" % [setting["region"], mk, rock_kind, int(setting["planet_i"]),
 		["gas giant", "ice giant", "terran", "volcanic", "barren", "ice world"][int(setting["planet"]["kind"])], str(setting["fac"])])
 	notes.append("rocks: %d in all (%d rock hexes, %d debris hexes); clouds on %d nebula and %d storm hexes; built in %.0f ms" % [n_rocks,
@@ -1273,6 +1281,12 @@ func dead_star(c: Vector3, s: float) -> void:
 
 
 func _annulus(r0: float, r1: float, seg: int, rings: int) -> ArrayMesh:
+	var key := "%.3f|%.3f|%d|%d" % [snappedf(r0, 0.001), snappedf(r1, 0.001), seg, rings]
+	if _annulus_cache.has(key):
+		var hit: ArrayMesh = _annulus_cache[key]
+		_annulus_cache.erase(key)
+		_annulus_cache[key] = hit
+		return hit
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for j in rings:
@@ -1288,7 +1302,11 @@ func _annulus(r0: float, r1: float, seg: int, rings: int) -> ArrayMesh:
 			for v in [p00, p10, p11, p00, p11, p01]:
 				st.set_normal(Vector3.UP)
 				st.add_vertex(v)
-	return st.commit()
+	var mesh := st.commit()
+	if _annulus_cache.size() >= ANNULUS_CACHE_LIMIT:
+		_annulus_cache.erase(_annulus_cache.keys()[0])
+	_annulus_cache[key] = mesh
+	return mesh
 
 
 
@@ -1772,12 +1790,19 @@ func wisps() -> void:
 
 static var _wnoise: Texture2D = null
 static var _sky_assets := {}
+const DUST_CACHE_LIMIT := 8
+static var _dust_cache := {}
+const ANNULUS_CACHE_LIMIT := 16
+static var _annulus_cache := {}
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
 static func clear_static() -> void:
 	_wnoise = null
 	_sky_assets.clear()
+	_dust_cache.clear()
+	_annulus_cache.clear()
+	_backdrop_radii.clear()
 
 
 static func _wisp_noise() -> Texture2D:
@@ -2028,23 +2053,35 @@ func cloud_hexes(ps: Array, t: String, fac: String) -> void:
 # Dust specks through the space round and below the board (never over it at ship height): they slide past at different
 # depths whenever the camera moves, which gives the scene its depth.
 func dust(mk: String) -> void:
-	var n := {"belt": 2600, "graveyard": 2000, "storm": 1600}.get(mk, 1300)
-	if quality == "low":
-		n /= 3
-	var r := RandomNumberGenerator.new()
-	r.seed = int(setting.get("seed", 7)) + 77
-	var mm := _quad_mm(n)
-	var i := 0
-	var tries := 0
-	while i < n and tries < n * 4:
-		tries += 1
-		var p := _center + Vector3(r.randf_range(-750, 750), r.randf_range(-420, 70), r.randf_range(-620, 620))
-		if p.y > -25.0 and _over_board(p, 20.0):
-			continue
-		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
-		mm.set_instance_custom_data(i, Color(r.randf_range(0.25, 0.9), r.randf_range(0.25, 1.0), 0, 0))
-		i += 1
-	mm.visible_instance_count = i
+	var seed_val := int(setting.get("seed", 7))
+	var dkey := "%s|%s|%d|%.1f,%.1f,%.1f|%.1f,%.1f,%.1f|%.1f,%.1f,%.1f" % [
+		mk, quality, seed_val, _center.x, _center.y, _center.z, _lo.x, _lo.y, _lo.z, _hi.x, _hi.y, _hi.z]
+	var mm: MultiMesh = null
+	if _dust_cache.has(dkey):
+		mm = _dust_cache[dkey]
+		_dust_cache.erase(dkey)
+		_dust_cache[dkey] = mm
+	else:
+		var n := {"belt": 2600, "graveyard": 2000, "storm": 1600}.get(mk, 1300)
+		if quality == "low":
+			n /= 3
+		var r := RandomNumberGenerator.new()
+		r.seed = seed_val + 77
+		mm = _quad_mm(n)
+		var i := 0
+		var tries := 0
+		while i < n and tries < n * 4:
+			tries += 1
+			var p := _center + Vector3(r.randf_range(-750, 750), r.randf_range(-420, 70), r.randf_range(-620, 620))
+			if p.y > -25.0 and _over_board(p, 20.0):
+				continue
+			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
+			mm.set_instance_custom_data(i, Color(r.randf_range(0.25, 0.9), r.randf_range(0.25, 1.0), 0, 0))
+			i += 1
+		mm.visible_instance_count = i
+		if _dust_cache.size() >= DUST_CACHE_LIMIT:
+			_dust_cache.erase(_dust_cache.keys()[0])
+		_dust_cache[dkey] = mm
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	var m := ShaderMaterial.new()

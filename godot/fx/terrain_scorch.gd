@@ -9,6 +9,8 @@ static var _albedo: Texture2D
 static var _normal: Texture2D
 static var _orm: Texture2D
 static var _plasma: Texture2D
+const TRI_CACHE_LIMIT := 32
+static var _tri_cache := {}   # not GPU: mesh instance id -> TriangleMesh
 
 
 static func clear_static() -> void:
@@ -16,10 +18,28 @@ static func clear_static() -> void:
 	_normal = null
 	_orm = null
 	_plasma = null
+	_tri_cache.clear()
+
+
+static func _triangle_mesh_of(mesh: Mesh) -> TriangleMesh:
+	if mesh == null:
+		return null
+	var id := mesh.get_instance_id()
+	if _tri_cache.has(id):
+		var hit: TriangleMesh = _tri_cache[id]
+		_tri_cache.erase(id)
+		_tri_cache[id] = hit
+		return hit
+	var triangles := mesh.generate_triangle_mesh()
+	if triangles != null:
+		if _tri_cache.size() >= TRI_CACHE_LIMIT:
+			_tri_cache.erase(_tri_cache.keys()[0])
+		_tri_cache[id] = triangles
+	return triangles
 
 
 static func surface_hit(mesh: Mesh, pose: Transform3D) -> Dictionary:
-	var triangles := mesh.generate_triangle_mesh()
+	var triangles := _triangle_mesh_of(mesh)
 	if triangles == null:
 		return {}
 	var bounds := pose * mesh.get_aabb()

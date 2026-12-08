@@ -56,6 +56,13 @@ var _external_combat_lights: Array = [] # optional explicit lights [{pos, col, e
 var bolt_style := selected_bolt_style()
 var _bolt_mats: Array[ShaderMaterial] = []   # one per BOLT_VARIANTS entry
 static var _bolt_card: QuadMesh = null
+static var _shared_bolt_mats: Array[ShaderMaterial] = []
+static var _shared_gas_lattice: ImageTexture3D = null
+static var _shared_gas_lattice_origin := Vector3.ZERO
+static var _shared_fog_noise: ImageTexture3D = null
+const MASK_CACHE_LIMIT := 16
+static var _mask_cache: Dictionary = {}   # canonical patch key -> [ImageTexture, Vector4, Image]
+const SLICE_BUDGET_US := 12000
 
 
 static func selected_bolt_style() -> String:
@@ -718,6 +725,7 @@ func build(world) -> void:
 			var mat: ShaderMaterial = child.material_override
 			if mat.shader.code == W.DUST_SHADER:
 				mat.render_priority = -6
+	var slice_t := Time.get_ticks_usec()
 	for kind in ["neb", "storm"]:
 		var patches := _patches(pts[kind])
 		var broad_left := (pts[kind] as Array).size() / 3
@@ -727,27 +735,31 @@ func build(world) -> void:
 			# Issue 2035: even a small 1-2 hex patch gets a high canopy veil so all four height strata are present.
 			_gas(patches[j], kind == "storm", maxi(1, broad))
 			# issue 1434 (LOAD25 warm title: every gas patch in one 650 ms frame, 463 ms of it before the draw): a sliced
-			# load builds one patch a frame
-			if bool(W.get("slice_yield")):
+			# load yields whenever a patch crosses the frame slice budget; warm cached patches share one frame
+			if bool(W.get("slice_yield")) and Time.get_ticks_usec() - slice_t >= SLICE_BUDGET_US:
 				await get_tree().process_frame
 				if not is_inside_tree():
 					return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
-	if bool(W.get("slice_yield")):
+				slice_t = Time.get_ticks_usec()
+	if bool(W.get("slice_yield")) and Time.get_ticks_usec() - slice_t >= SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	if not (pts["storm"] as Array).is_empty():
 		_bolts(pts["storm"])
-	if bool(W.get("slice_yield")):
+	if bool(W.get("slice_yield")) and Time.get_ticks_usec() - slice_t >= SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	if not (pts["debris"] as Array).is_empty():
 		_debris(pts["debris"])
-	if bool(W.get("slice_yield")):
+	if bool(W.get("slice_yield")) and Time.get_ticks_usec() - slice_t >= SLICE_BUDGET_US:
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return   # issue 1519: a battle left mid-build waits out of the tree for its free; the build stops
+		slice_t = Time.get_ticks_usec()
 	if W._well != Vector3.INF:
 		_well(W._well)
 
@@ -890,9 +902,12 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	# run 1); VS_1262_OLD=cards restores Max's unbounded cards for the before and after timing.
 	var high: bool = expanded and (W.quality == "high" or (W.quality == "max" and not LOOK.perf_old("cards")))
 	if high and _gas_lattice == null and ResourceLoader.exists(GAS_LATTICE_PATH):
-		var source = load(GAS_LATTICE_PATH)
-		_gas_lattice = source.texture()
-		_gas_lattice_origin = source.origin
+		if _shared_gas_lattice == null:
+			var source = load(GAS_LATTICE_PATH)
+			_shared_gas_lattice = source.texture()
+			_shared_gas_lattice_origin = source.origin
+		_gas_lattice = _shared_gas_lattice
+		_gas_lattice_origin = _shared_gas_lattice_origin
 	var cached_noise := high and _gas_lattice != null
 	var code := _gas_card_shader(storm, high, cached_noise)
 	if _wake != null and not storm:
@@ -974,7 +989,9 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 		_wake_mats.append(mat)
 	mat.shader = SHADER_CACHE.for_code(code)
 	if _fog_noise == null:
-		_fog_noise = load(NOISE_PATH).texture()
+		if _shared_fog_noise == null:
+			_shared_fog_noise = load(NOISE_PATH).texture()
+		_fog_noise = _shared_fog_noise
 	mat.set_shader_parameter("noise_tex", _fog_noise)
 	mat.set_shader_parameter("mask_tex", mk[0])
 	mat.set_shader_parameter("mask_box", mk[1])
@@ -1000,7 +1017,23 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 
 # the patch's footprint as a small two-channel float texture over its hexes (one texel per world unit): r the soft
 # round field (a Gaussian round each hex centre, summed), g the inward feather of the external boundary; returns [texture, Vector4(x0, z0, 1/w, 1/h)]
+func _mask_cache_key(ps: Array, feather: float) -> String:
+	var coords := PackedStringArray()
+	coords.resize(ps.size())
+	for idx in ps.size():
+		var p: Vector3 = ps[idx]
+		coords[idx] = "%.2f,%.2f" % [snappedf(p.x, 0.01), snappedf(p.z, 0.01)]
+	coords.sort()
+	return "%s|%.2f|%s" % [gas_route, snappedf(feather, 0.01), ";".join(coords)]
+
+
 func _mask(ps: Array, feather := 2.0) -> Array:
+	var ckey := _mask_cache_key(ps, feather)
+	if _mask_cache.has(ckey):
+		var hit: Array = _mask_cache[ckey]
+		_mask_cache.erase(ckey)
+		_mask_cache[ckey] = hit
+		return [hit[0], hit[1], hit[2]]
 	const HIN := 8.660254          # a hex's inner radius (corner radius 10, board.gd HS)
 	const STEP := 1.0
 	const SIG2 := 42.0             # the round field's spread (squared): about a fifth of a hex centre's strength at its edge
@@ -1078,7 +1111,11 @@ func _mask(ps: Array, feather := 2.0) -> Array:
 				distance_to_edge = minf(distance_to_edge, point.distance_to(near))
 			f[j] = smoothstep(0.0, feather, distance_to_edge)
 	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGF, f.to_byte_array())
-	return [ImageTexture.create_from_image(img), Vector4(lo.x - 0.5 * STEP, lo.y - 0.5 * STEP, 1.0 / (w * STEP), 1.0 / (h * STEP)), img]
+	var entry: Array = [ImageTexture.create_from_image(img), Vector4(lo.x - 0.5 * STEP, lo.y - 0.5 * STEP, 1.0 / (w * STEP), 1.0 / (h * STEP)), img]
+	if _mask_cache.size() >= MASK_CACHE_LIMIT:
+		_mask_cache.erase(_mask_cache.keys()[0])
+	_mask_cache[ckey] = entry
+	return [entry[0], entry[1], entry[2]]
 
 
 func cloud_span() -> float:
@@ -1186,17 +1223,22 @@ func _bolts(ps: Array) -> void:
 func _bolt_materials() -> bool:
 	if not _bolt_mats.is_empty():
 		return true
+	if _shared_bolt_mats.size() == BOLT_VARIANTS.size():
+		_bolt_mats = _shared_bolt_mats.duplicate()
+		return true
 	var shader := SHADER_CACHE.for_code(BOLT_FLIP_SHADER)
+	var built: Array[ShaderMaterial] = []
 	for key in BOLT_VARIANTS:
 		var tex := bolt_atlas(key)
 		if tex == null:
 			push_warning("Issue 1360: storm bolt atlas %s is missing; storms fall back to the ribbon" % key)
-			_bolt_mats.clear()
 			return false
 		var m := ShaderMaterial.new()
 		m.shader = shader
 		m.set_shader_parameter("atlas", tex)
-		_bolt_mats.append(m)
+		built.append(m)
+	_shared_bolt_mats = built
+	_bolt_mats = built.duplicate()
 	return true
 
 
@@ -1874,6 +1916,11 @@ static func clear_static() -> void:
 	_wreck_mesh_cache = []
 	_piece_radii.clear()   # keyed by those meshes' instance ids
 	_bolt_card = null   # issue 1360: the shared bolt card
+	_shared_bolt_mats.clear()
+	_shared_gas_lattice = null
+	_shared_gas_lattice_origin = Vector3.ZERO
+	_shared_fog_noise = null
+	_mask_cache.clear()
 
 
 # Issue #230 AS14: the one tumble figure of record (contrib/opus/briefs/environment_reconciliation.md section 1). A

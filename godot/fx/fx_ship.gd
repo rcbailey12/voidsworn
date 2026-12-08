@@ -209,6 +209,11 @@ var _dip_start := 0.0
 var _dip_duration := 0.0
 var _ref_mi: MeshInstance3D = null
 var _ref0 := Transform3D.IDENTITY
+# Issue 3055: capture the hull's static add_ship pose before ShipView._process adds live bob/nod/bank,
+# so deferred shield builds match _ref0 and reuse fx.shield_poses and _session_shield_keys across battles.
+var _shield_pose0_set := false
+var _shield_bob0 := Vector3.ZERO
+var _shield_visual_basis0 := Basis.IDENTITY
 # Issue 1685 (R411): the faction's one idle motion (fx_idle.gd), behind VS_IDLE_MOTION or rendering/effects/idle_motion,
 # default off. Read once per ship, like wounds_v2. _idle is {} while off, or {node, mat, rows, motion} once built.
 var idle_on := IDLE.enabled()
@@ -327,6 +332,12 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			break
 	if _ref_mi != null:
 		_ref0 = root.global_transform.affine_inverse() * _ref_mi.global_transform
+	var sv_root := root as SHIP_VIEW
+	var sv_visual: Node3D = sv_root.hull if sv_root != null else null
+	if sv_visual != null:
+		_shield_bob0 = sv_visual.position - sv_root.hull_base
+		_shield_visual_basis0 = sv_visual.transform.basis
+		_shield_pose0_set = true
 	_dmg_root = Node3D.new()
 	_dmg_root.name = "fx_damage"
 	_attach(_dmg_root)
@@ -1033,7 +1044,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	var box := AABB()
 	var view := root as SHIP_VIEW
 	var visual: Node3D = view.hull if view != null else null
-	var bob := visual.position - view.hull_base if visual != null else Vector3.ZERO
+	var bob := _shield_bob0 if _shield_pose0_set else (visual.position - view.hull_base if visual != null else Vector3.ZERO)
 	for m in meshes:
 		if not is_instance_valid(m): continue
 		var mi := m as MeshInstance3D
@@ -1045,7 +1056,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		while part != root and part != null and not part.top_level:
 			var local := part.transform
 			if part == visual:
-				local.origin = view.hull_base
+				local = Transform3D(_shield_visual_basis0 if _shield_pose0_set else local.basis, view.hull_base)
 			frame = local * frame
 			part = part.get_parent_node_3d()
 		if part != root:
@@ -1108,6 +1119,8 @@ func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
 	var poses = fx.get("shield_poses") if fx != null else null
 	if poses is Dictionary and (poses as Dictionary).has(pk):
 		var e: Array = poses[pk]
+		poses.erase(pk)
+		poses[pk] = e   # LRU: keep active fleet poses ahead of older hulls
 		_shield_tm = e[1]
 		_shield_contacts = e[2]
 		return e[0]

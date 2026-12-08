@@ -1984,27 +1984,35 @@ static func _swap_piece_mats(pieces: Array, mats: Array, to_index: bool) -> Vari
 	return out
 
 
-# A finished cover cut joins the session's store (once per inputs).
-static func _remember_session_cut(cut: CutWork) -> void:
+# A finished cover cut joins the session's store (once per inputs). Returns the stored entry (or empty dict).
+static func _remember_session_cut(cut: CutWork) -> Dictionary:
 	if session_cut_off or not cut.cover_cut or cut.pieces.is_empty() or cut.build_live_meshes:
-		return
+		return {}
 	var inputs := cut.inputs
 	var bucket_key := [inputs["faction"], inputs["L"], inputs["seeds"]]
-	var key := _cut_key(inputs)
 	var bucket: Array = _session_cuts.get_or_add(bucket_key, [])
+	if cut.fast_key != "":
+		for e: Dictionary in bucket:
+			if e.get("fast_key", "") == cut.fast_key:
+				return e
+	var key := _cut_key(inputs)
 	for e: Dictionary in bucket:
 		if e["key"] == key:
-			return
+			if cut.fast_key != "" and e.get("fast_key", "") == "":
+				e["fast_key"] = cut.fast_key
+			return e
 	var pieces = _swap_piece_mats(cut.pieces, _cut_mats(inputs), true)
 	if pieces == null:
-		return   # a piece drew a material its inputs never named: never keep what cannot be mapped back
+		return {}   # a piece drew a material its inputs never named: never keep what cannot be mapped back
 	if _session_cut_count >= SESSION_CUT_LIMIT:
 		_drop_oldest_session_cut()
 		bucket = _session_cuts.get_or_add(bucket_key, [])
-	bucket.append({"key": key, "pieces": pieces, "lods": cut.lods, "route": cut.split_route,
+	var entry := {"key": key, "fast_key": cut.fast_key, "pieces": pieces, "shapes": {}, "lods": cut.lods, "route": cut.split_route,
 		"plan": inputs["plan"], "seeds": inputs["seeds"], "cut_usec": cut.cut_usec, "hulls_usec": cut.hulls_usec,
-		"at": Time.get_ticks_usec()})
+		"at": Time.get_ticks_usec()}
+	bucket.append(entry)
 	_session_cut_count += 1
+	return entry
 
 
 static func _drop_oldest_session_cut() -> void:
@@ -2027,32 +2035,71 @@ static func _drop_oldest_session_cut() -> void:
 	_session_cut_count -= 1
 
 
+# Issue 3055: lightweight structural + asset-identity key for undamaged cover cuts. Matches on live ArrayMesh instance
+# identity, surface index, snapped pose and material sharing pattern without deep-comparing every vertex array.
+static func _cut_fast_key(s, inputs: Dictionary, surf_meta: Array) -> String:
+	var surfs: Array = inputs["surfs"]
+	if s.damage_revision != 0 or inputs.has("labels") or surf_meta.is_empty() or surf_meta.size() != surfs.size():
+		return ""
+	var mats := _cut_mats(inputs)
+	var pat := PackedStringArray()
+	for sd: Dictionary in surfs:
+		pat.append(str(mats.find(sd["mat"])))
+	var sp: PackedVector3Array = inputs["sp"]
+	var sn: PackedVector3Array = inputs["sn"]
+	var sp_tag := "%d|%d" % [sp.size(), sn.size()]
+	if not sp.is_empty():
+		sp_tag += "|%s|%s" % [str(sp[0].snapped(Vector3.ONE * KEY_SNAP)), str(sp[-1].snapped(Vector3.ONE * KEY_SNAP))]
+	var parts := PackedStringArray([
+		str(s.hull.code), str(inputs["faction"]), str(snappedf(float(inputs["L"]), 0.001)),
+		str(inputs["cause"]), str(int(inputs["cap_kind"])), str(bool(inputs["authored"])),
+		str(bool(inputs["ragged"])), str(bool(inputs["sites"])), str(bool(inputs["seam_tell"])),
+		var_to_str(inputs["warp"]), var_to_str(inputs["plan"]), var_to_str(inputs["seeds"]),
+		sp_tag, ",".join(pat)
+	])
+	parts.append_array(surf_meta)
+	return "|".join(parts)
+
+
 # A finished CutWork for these inputs from an earlier battle this session, with this battle's materials, or null.
-static func _session_cut(inputs: Dictionary) -> CutWork:
+static func _session_cut(inputs: Dictionary, fast_key := "") -> CutWork:
 	if session_cut_off:
 		return null
 	var bucket: Array = _session_cuts.get([inputs["faction"], inputs["L"], inputs["seeds"]], [])
 	if bucket.is_empty():
 		return null
-	var key := _cut_key(inputs)
-	for e: Dictionary in bucket:
-		if e["key"] != key:
-			continue
-		var pieces = _swap_piece_mats(e["pieces"], _cut_mats(inputs), false)
-		if pieces == null:
-			return null
-		var cut := CutWork.new()
-		cut.inputs = inputs
-		cut.split_route = e["route"]
-		cut.lods = e["lods"]
-		cut.cut_usec = e["cut_usec"]
-		cut.hulls_usec = e["hulls_usec"]
-		cut.skip_lods()
-		cut.publish_base(pieces, [] as Array[ArrayMesh])
-		e["at"] = Time.get_ticks_usec()
-		session_cut_hits += 1
-		return cut
-	return null
+	var matched: Dictionary = {}
+	if fast_key != "":
+		for e: Dictionary in bucket:
+			if e.get("fast_key", "") == fast_key:
+				matched = e
+				break
+	if matched.is_empty():
+		var key := _cut_key(inputs)
+		for e: Dictionary in bucket:
+			if e["key"] == key:
+				matched = e
+				if fast_key != "" and matched.get("fast_key", "") == "":
+					matched["fast_key"] = fast_key
+				break
+	if matched.is_empty():
+		return null
+	var pieces = _swap_piece_mats(matched["pieces"], _cut_mats(inputs), false)
+	if pieces == null:
+		return null
+	var cut := CutWork.new()
+	cut.inputs = inputs
+	cut.fast_key = fast_key
+	cut.session_entry = matched
+	cut.split_route = matched["route"]
+	cut.lods = matched["lods"]
+	cut.cut_usec = matched["cut_usec"]
+	cut.hulls_usec = matched["hulls_usec"]
+	cut.skip_lods()
+	cut.publish_base(pieces, [] as Array[ArrayMesh])
+	matched["at"] = Time.get_ticks_usec()
+	session_cut_hits += 1
+	return cut
 
 
 # Gather the hull's settled surfaces on the main thread, then give the worker a read-only snapshot.
@@ -2081,11 +2128,12 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	var inv: Transform3D = s.root.global_transform.affine_inverse()
 	var hull_inv := Transform3D.IDENTITY
 	var surfs: Array = []
-	if s.hull.authored:
-		# Seams and damage entries live in the analysis pose; ShipView may since have bobbed or banked the mesh.
-		var motion: Transform3D = s.get_meta("death_hull_motion", s.hull_motion())
-		hull_inv = motion.affine_inverse()
-		inv = hull_inv * inv
+	var surf_meta := PackedStringArray()
+	var can_fast_key: bool = under_cover and shared_cuts != null and int(s.damage_revision) == 0 and label_layout.is_empty()
+	# Seams, damage entries and death poses live in the analysis pose; ShipView may since have bobbed or banked the mesh.
+	var motion: Transform3D = s.get_meta("death_hull_motion", s.hull_motion())
+	hull_inv = motion.affine_inverse()
+	inv = hull_inv * inv
 	var death_poses := {}
 	for pose: Dictionary in s.get_meta("death_poses", []):
 		if is_instance_valid(pose["mi"]):
@@ -2135,6 +2183,16 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 						break
 					parent = parent.get_parent()
 			surfs.append(sd)
+			if can_fast_key:
+				var mpath := String(mi.mesh.resource_path)
+				var xf_tag := "%s;%s;%s;%s" % [
+					str(xf.basis.x.snapped(Vector3.ONE * KEY_SNAP)), str(xf.basis.y.snapped(Vector3.ONE * KEY_SNAP)),
+					str(xf.basis.z.snapped(Vector3.ONE * KEY_SNAP)), str(xf.origin.snapped(Vector3.ONE * KEY_SNAP))]
+				var anc_tag := str((sd["anchor"] as Vector3).snapped(Vector3.ONE * KEY_SNAP)) if sd.has("anchor") else ""
+				surf_meta.append("%s#%d:%d:%d:%s:%s:%s:%s:%s:%s:%s:%s" % [
+					mpath, mi.mesh.get_instance_id(), si, int(sd["fmt"]), xf_tag, anc_tag,
+					str(bool(sd["interior"])), str(bool(sd.get("skin", false))), str(int(sd.get("tur", -1))),
+					str(sd.get("source_slot", "")), str(bool(sd.get("kit_detail", false))), str(bool(sd.get("room_finish", false)))])
 	var inputs := {"seeds": seeds, "surfs": surfs, "cause": layout["cause"], "organic": s.faction == "chorus", "faction": s.faction, "L": s.hull.L,
 		"cap_kind": CAP_GLASS if s.faction == "ithar" else (CAP_FLESH if s.faction == "chorus" else CAP_METAL),
 		"plan": layout["plan"], "authored": s.hull.authored,
@@ -2149,6 +2207,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if label_layout["faces"] is Array:
 			inputs["labels"] = label_layout
 	# sp/sn are the registered ship's finished sample arrays. The cut never joins hull analysis.
+	var fast_key := _cut_fast_key(s, inputs, surf_meta) if can_fast_key else ""
 	var cut: CutWork
 	var matches: Array = []
 	if shared_cuts != null:
@@ -2156,16 +2215,17 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		var key := [s.faction, s.get_meta("cut_class", ""), seeds]
 		matches = shared_cuts.get_or_add(key, [])
 		for candidate: CutWork in matches:
-			if inputs == candidate.inputs:
+			if (fast_key != "" and candidate.fast_key == fast_key) or inputs == candidate.inputs:
 				cut = candidate
 				break
 	if cut == null and under_cover and shared_cuts != null:
-		cut = _session_cut(inputs)   # issue 3038: the same hull and id cut earlier this session
+		cut = _session_cut(inputs, fast_key)   # issue 3038: the same hull and id cut earlier this session
 		if cut != null:
 			matches.append(cut)
 	if cut == null:
 		cut = CutWork.new()
 		cut.inputs = inputs
+		cut.fast_key = fast_key
 		cut.cover_cut = under_cover and shared_cuts != null   # issue 3038: only the load cover's cuts join the session store
 		# Load cover can share cut arrays across ships. Live cuts own their meshes so each wreck can paint its own surfaces.
 		cut.build_live_meshes = not under_cover and shared_cuts == null
@@ -2236,6 +2296,8 @@ static func damage_settled(fx, s) -> void:
 class CutWork extends RefCounted:
 	var task := -1
 	var inputs: Dictionary
+	var fast_key := ""
+	var session_entry: Dictionary = {}
 	var build_live_meshes := false
 	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
 	var use_helpers := true
@@ -2432,7 +2494,11 @@ static func finish_precompute(fx, s) -> bool:
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
 		if worker_done and cut.task >= 0:
-			_remember_session_cut(cut)   # issue 3038: a later battle with this hull and id reuses it
+			var saved := _remember_session_cut(cut)   # issue 3038: a later battle with this hull and id reuses it
+			if not saved.is_empty():
+				job["session_entry"] = saved
+		elif not cut.session_entry.is_empty():
+			job["session_entry"] = cut.session_entry
 		if cut.build_live_meshes:
 			job["prepared_meshes"] = cut.lod_meshes if worker_done and not cut.lod_meshes.is_empty() else cut.base_meshes
 		if worker_done:
@@ -2483,7 +2549,15 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 		fx.pend("piece_materials", material_start)
 		if pc.has("hull"):
 			var shape_start := Time.get_ticks_usec()
-			pc["shape"] = safe_convex(pc["hull"])
+			var sentry: Dictionary = job.get("session_entry", {})
+			var cached_shapes: Dictionary = sentry.get("shapes", {}) if not sentry.is_empty() else {}
+			if cached_shapes.has(i):
+				pc["shape"] = cached_shapes[i]
+			else:
+				var shape := safe_convex(pc["hull"])
+				pc["shape"] = shape
+				if not sentry.is_empty():
+					cached_shapes[i] = shape
 			fx.pend("piece_shape", shape_start)
 		if budgeted and Time.get_ticks_usec() >= deadline: break
 	job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
