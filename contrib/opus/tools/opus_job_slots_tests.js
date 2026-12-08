@@ -1076,12 +1076,14 @@ function importCache({ tmp, vt, attempt, slot, run, runScript }, { one, two, scr
 }
 
 function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
-  const exe = path.join(tmp, 'godot-fixture.exe');
+  const exe = path.join(tmp, 'godot-fixture_console.exe');
+  const engine = path.join(tmp, 'godot-fixture.exe');
   const tools1 = path.join(vt, 'tools_live', 'old', 'hashes.txt');
   const tools2 = path.join(vt, 'tools_live', 'current', 'hashes.txt');
-  write(exe, 'engine bytes');
-  write(tools1, 'verified tool manifest\n');
-  write(tools2, read(tools1));
+  write(exe, 'console wrapper bytes');
+  write(engine, 'engine bytes');
+  write(tools1, 'old gpu_slots.js hash\n');
+  write(tools2, 'new gpu_slots.js hash\n');
   const env = { PC_GPU_QUEUE_JOB: 'checkpoint.bat', PC_GPU_QUEUE_BATCH_SHA: 'a'.repeat(64), PC_PREPARED_TOOLS_VERSION: 'old' };
   const call = (opts, ...args) => {
     const r = run({ ...env, ...opts }, ...args);
@@ -1091,16 +1093,18 @@ function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
   const old = attempt('opus3297-checkpoint', 1), next = attempt('opus3297-checkpoint', 2);
   const repo = path.join(slot('slot_gpu_2'), 'repo');
   const cache = path.join(repo, 'godot/.godot/imported'), artifact = path.join(cache, 'fixture.res');
+  const localInput = path.join(repo, 'godot', 'fixture.png.import');
   call({ OJ_SLOT_AVOID: 'slot_gpu_1' }, 'slot', old, 'new', two);
   write(path.join(cache, 'fixture.md5'), 'asset metadata');
   write(artifact, 'complete result');
+  write(localInput, 'original import settings');
   const phase = (att, verb, opts) => call(opts, 'slotimport', att, verb, path.join(repo, 'godot'), exe);
   phase(old, 'checkpoint');
   call({}, 'slotrelease', old);
   const retry = { PC_GPU_QUEUE_RESUME: '1', PC_PREPARED_TOOLS_VERSION: 'current' };
   call(retry, 'slot', next, 'new', two);
   assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'prefer the previous checkpoint slot over an earlier free slot');
-  assert.equal(phase(next, 'resume', retry), 'verified import checkpoint', 'identical tool bytes can cross a tools_live version change');
+  assert.equal(phase(next, 'resume', retry), 'verified import checkpoint', 'a changed manifest does not matter if the import inputs match');
   if (windows) {
     const result = runScript(path.join(jobs, '..', 'run_timeout.ps1'), { ...env, ...retry, PC_RUNNER_TEST: '1',
       PC_TEST_GPU_ROOT: vt, PC_TEST_TIMEOUT_LOG: path.join(tmp, 'checkpoint-tmo.txt'), OJ_OUT: next,
@@ -1108,13 +1112,16 @@ function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
     assert.equal(result.status, 0, result.out);
     assert.match(result.out, /resumed from a verified import checkpoint/, 'the watchdog did not try to execute the fake engine');
   }
-  write(tools2, 'different tool manifest\n');
-  assert.equal(phase(next, 'resume', retry), 'warm import', 'changed tools require an actual import');
+  write(localInput, 'changed import settings');
+  assert.equal(phase(next, 'resume', retry), 'warm import', 'a changed local project input requires an actual import');
+  phase(next, 'checkpoint', retry);
+  write(engine, 'different engine bytes');
+  assert.equal(phase(next, 'resume', retry), 'warm import', 'the console wrapper alone does not identify the importer');
   phase(next, 'checkpoint', retry);
   write(artifact, 'different cache');
   assert.equal(phase(next, 'resume', retry), 'warm import', 'stale cache bytes require an actual import');
   call({}, 'slotrelease', next);
-  console.log('PASS 3297: verified import checkpoint follows an old-tools retry and refuses changed tools or cache bytes');
+  console.log('PASS 3394: an import checkpoint survives a changed tools manifest and rejects changed settings, engine or cache bytes');
 }
 
 async function heldSlots({ tmp, env, attempts, run, runScript, startReset, sleeper }, { one, two }) {
