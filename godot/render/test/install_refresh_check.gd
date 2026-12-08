@@ -7,7 +7,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #      the saved hull shares its packed ORM with fragments, its meshes have automatic LODs, and repainting an
 #      external map refreshes the cache without changing the GLB, even when the map keeps its size and timestamp.
 #   2. a new hull is installed the way stage 7 does it (the old damage and wreck glbs moved aside, the new glb copied in):
-#      the cache is rebuilt from the new file and names no damage or wreck scene;
+#      the cache is rebuilt from the new file and names no damage or wreck scene, and the old scene files are removed
+#      (issue 3081: a stale scene would still be exported);
 #   3. the install readback (render/test/installed_ship_check.gd) passes, and ShipView, reading that cache, draws the new
 #      hull's own node and none of the old hull's turrets.
 # Each run writes into its own user://install_refresh_check/<time>/ folder and removes nothing.
@@ -284,6 +285,32 @@ func check_vertex_and_resume(path: String) -> void:
 	scene.free()
 
 
+# Issue 3081 (Artoo on PR 3088): the stale-part prune never takes a generated part on an incomplete refresh. A stray wreck
+# scene for the current hull (its row names no wreck, its folder has no wreck glb) is kept while another hull fails to
+# import and while the run starts from an unreadable manifest, and goes only on a clean refresh.
+func check_prune_guards() -> void:
+	var stray := run.path_join("gen/wreck/%s_wreck.scn" % CODE)
+	copy(str(entry().get("res", "")), stray)
+	var broken := run.path_join("ships/ZZ599")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(broken))
+	var f := FileAccess.open(broken.path_join("ZZ599.glb"), FileAccess.WRITE)
+	f.store_string("not a glb")
+	f.close()
+	var log := builder()
+	check(FileAccess.file_exists(stray) and "stale part prune skipped: imports failed this run: ZZ599" in log,
+		"a failed import elsewhere keeps the stray wreck scene and says why")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(broken.path_join("ZZ599.glb")))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(broken))
+	var m := FileAccess.open(run.path_join("gen/manifest.json"), FileAccess.WRITE)
+	m.store_string("{ not json")
+	m.close()
+	log = builder()
+	check(FileAccess.file_exists(stray) and "stale part prune skipped: the run began without a readable manifest" in log,
+		"an unreadable starting manifest keeps the stray wreck scene and says why")
+	log = builder()
+	check(not FileAccess.file_exists(stray) and "removed stale wreck scene" in log, "a clean refresh removes the stray wreck scene")
+
+
 func _run() -> void:
 	run = "user://install_refresh_check/%d" % int(Time.get_unix_time_from_system())
 	var sh := run.path_join("ships").path_join(CODE)
@@ -331,7 +358,11 @@ func _run() -> void:
 	var e2 := entry()
 	check(e2.has("res") and str(e2.get("src", "")) != str(e.get("src", "")), "the cache was rebuilt from the new hull (its source stamp changed)")
 	check(not e2.has("damage") and not e2.has("wreck"), "the cache dropped the old hull's damage and wreck scenes")
+	# issue 3081: and the old scene files are gone too, so the export never packs a stale scene
+	check(not FileAccess.file_exists(run.path_join("gen/damage/%s_damage.scn" % CODE)) and
+		not FileAccess.file_exists(run.path_join("gen/wreck/%s_wreck.scn" % CODE)), "the old damage and wreck scene files left gen")
 	check_vertex_and_resume(hull)
+	check_prune_guards()
 	# 3. the readback stage 7 runs, and ShipView itself
 	var out := []
 	var rc := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",

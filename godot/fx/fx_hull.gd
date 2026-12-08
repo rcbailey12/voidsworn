@@ -217,7 +217,8 @@ float fx_scorch_at(vec3 p) {
 		// The three wobble terms can move the stain out by at most 0.37 R.
 		if (dot(d, d) >= (1.38 * R) * (1.38 * R)) { continue; }
 		vec3 q = d / R;
-		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.10 * (burnt_hash(floor(q * 14.0)) - 0.5);
+		// Issue 3047: the third wobble is smooth (it was a hash of a 3D grid, which stepped the soot edge in blocks)
+		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.05 * sin(dot(q, vec3(11.3, -6.1, 15.7)) + 1.3);
 		s = max(s, 1.0 - smoothstep(0.2, 1.0, length(q) + wob));
 	}
 	return s;
@@ -248,6 +249,92 @@ float fx_mouth_edge(int i, float x, float y, float R) {
 	}
 	float a = length(vec2(x, y)) > 0.00001 ? atan(y, x) : 0.0;
 	return length(vec2(x, y)) - R * (1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w));
+}
+// Issue 3019 run 7: the carapace round a heavy Chorus wound is broken armour, and every break is real (Neon look r6: no
+// paper-thin cut, no ink cracks). Run 8: the skin is cut on run 5's curved mouth less small seeded inward bites (two per plate,
+// fx_tears.x plates); the wound mesh stands the plate's own thickness on that same outline (wound_mesh.gd, which
+// evaluates these same functions). Cracks are real splits: the skin is cut along them and a V groove in the wound mesh
+// shows below. Each crack was marched along the hull on the CPU and stops where the skin turns, steps or leaves the plate
+// (never over a raised fin); its stop and branch are packed in fx_tears.zw and fx_tangents.w, two cracks to a float.
+float fx_sh(float x) { return 0.5 + 0.5 * sin(x * 7.13 + 2.0 * sin(x * 3.31)); }
+vec2 fx_dir(float a) { return vec2(cos(a), sin(a)); }
+// Run 8: run 5's curved mouth less small inward bites (two per plate) and a fine jag (wound_mesh.gd bite, outline_r).
+float fx_bite(int i, float a, float cells) {
+	float nc = cells * 2.0;
+	float u = mod(a + 3.14159265, 6.2831853) / 6.2831853 * nc;
+	float c = floor(u);
+	float f = u - c;
+	float d = fx_sh(mod(c, nc) * 1.37 + fx_shapes[i].y * 2.11);
+	return 0.06 * d * d * (1.0 - abs(2.0 * f - 1.0)) + 0.008 * (0.5 + 0.5 * sin(a * 29.0 + fx_shapes[i].z * 3.0));
+}
+float fx_outline_r(int i, float a, float cells, float R) {
+	vec4 s = fx_shapes[i];
+	float f = 1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w);
+	return R * (f - 0.035 - fx_bite(i, a, cells));
+}
+vec2 fx_seg(vec2 p, vec2 a, vec2 b) {
+	vec2 e = b - a;
+	float t = clamp(dot(p - a, e) / max(dot(e, e), 1e-10), 0.0, 1.0);
+	return vec2(length(p - a - e * t), t);
+}
+float fx_crack_w(float s, float stop, float R) { return R * (0.030 * pow(max(1.0 - s / max(stop, 1e-5), 0.0), 0.8) + 0.004); }
+// One crack run: cut the skin inside its open width; the plates on both sides bend down into it. Run 8 (Neon look r7:
+// "1 px pitch-black pixel staircases"): the skin is cut only where the split is wider than about a pixel (px, the hull's
+// size of one pixel here); a thinner split stays a soft shaded chipped bevel with no hard cut edge.
+void fx_crack_run(vec2 p, vec2 a, vec2 b, float s0, float len, float stop, float R, float scale, float px,
+		inout float crack, inout vec2 tilt, inout bool gone) {
+	vec2 d = fx_seg(p, a, b);
+	float s = s0 + d.y * len;
+	if (s > stop) { return; }
+	float w = scale * fx_crack_w(s, stop, R);
+	if (d.x < w - px * 0.75) { gone = true; }
+	float band = 1.0 - smoothstep(max(w - px, 0.0), w * 2.6 + px * 1.5, d.x);
+	// Run 9 (Neon look r8: cracks near invisible at native size): about halfway back toward run 7's contrast, still a
+	// soft chipped bevel: a darker core a pixel or so wide inside the shaded band, never a hard black line.
+	float core = 1.0 - smoothstep(max(w * 0.5 - px * 0.5, 0.0), w + px * 1.25, d.x);
+	crack = max(crack, min(band * 0.62 + core * 0.30, 1.0));
+	vec2 e = normalize(b - a);
+	vec2 across = vec2(-e.y, e.x);
+	tilt -= across * sign(dot(p - a, across)) * 0.22 * band;
+}
+// Returns the signed distance to the broken outline less the cut margin (the skin is cut where it is under -0.035 R).
+float fx_armour(int i, float x, float y, float R, float px, inout float crack, inout vec2 tilt, out bool gone) {
+	gone = false;
+	vec2 p = vec2(x, y);
+	float cells = max(fx_tears[i].x, 3.0);
+	float sd = fx_shapes[i].y;
+	float a = length(p) > 0.00001 ? atan(p.y, p.x) : 0.0;
+	float plate = length(p) - fx_outline_r(i, a, cells, R);
+	float count = min(fx_tears[i].y, 6.0);
+	for (int k = 0; k < 6; k++) {
+		float fk = float(k);
+		if (fk >= count) { break; }
+		float code = k < 2 ? fx_tears[i].z : (k < 4 ? fx_tears[i].w : fx_tangents[i].w);
+		float c = (k % 2 == 0) ? mod(code, 512.0) : mod(floor(code / 512.0), 512.0);
+		float stop = mod(c, 128.0) / 60.0 * R;
+		if (stop <= 0.0) { continue; }
+		float L = R * (0.55 + 1.0 * fx_sh(fk * 4.3 + sd * 0.37));
+		float hk = fx_sh(fk * 2.71 + sd * 1.93);
+		float ak = mod(sd + (fk + 0.2 + 0.6 * hk) / count * 6.2831853 + 3.14159265, 6.2831853) - 3.14159265;
+		vec2 q0 = fx_dir(ak) * fx_outline_r(i, ak, cells, R) * 0.985;
+		if (length(p - q0) > stop + R * 0.12) { continue; }
+		float t0 = ak + (fx_sh(fk * 3.1 + sd * 0.7) - 0.5) * 0.9;
+		float t1 = ak + (fx_sh(fk * 5.3 + sd * 1.1) - 0.5) * 1.2;
+		float t2 = ak + (fx_sh(fk * 7.7 + sd * 1.7) - 0.5) * 1.2;
+		vec2 q1 = q0 + fx_dir(t0) * L * 0.30;
+		vec2 q2 = q1 + fx_dir(t1) * L * 0.35;
+		vec2 q3 = q2 + fx_dir(t2) * L * 0.35;
+		fx_crack_run(p, q0, q1, 0.0, L * 0.30, stop, R, 1.0, px, crack, tilt, gone);
+		fx_crack_run(p, q1, q2, L * 0.30, L * 0.35, stop, R, 1.0, px, crack, tilt, gone);
+		fx_crack_run(p, q2, q3, L * 0.65, L * 0.35, stop, R, 1.0, px, crack, tilt, gone);
+		float bq = floor(c / 128.0);
+		if (bq > 0.0) {
+			float tb = t0 + (hk > 0.5 ? 1.0 : -1.0) * (0.55 + 0.4 * fx_sh(fk * 9.1 + sd));
+			float bl = L * 0.42;
+			fx_crack_run(p, q1, q1 + fx_dir(tb) * bl, 0.0, bl, bl * bq / 3.0, R, 0.6, px, crack, tilt, gone);
+		}
+	}
+	return plate - 0.035 * R;
 }
 """
 
@@ -452,12 +539,19 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	var soot := """
 float fx_soot = 0.0;
 float fx_lip = 0.0;   // issue 3019 run 2: the hull's own skin at a heavy wound's torn edge
+float fx_crack = 0.0;   // issue 3019 run 6: cracks and fragment seams in the broken armour round a heavy wound
+vec3 fx_tilt = vec3(0.0);   // run 6: hull-frame lean of the broken plates round a heavy wound
 float fx_near = 0.0;
 float fx_inner_depth = 0.78;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
 bool fx_mirrored = determinant(mat3(MODEL_MATRIX)) < 0.0;
 bool fx_back_face = FRONT_FACING == fx_mirrored;
 if (fx_mirrored) { NORMAL = -NORMAL; }
+// Issue 3019 run 8: the hull's size of one pixel here (taken before any branch), so thin crack splits shade, not alias.
+float fx_px = length(fwidth(fx_hull_p));
+float fx_wound_back = 0.0;   // run 8: the hull's inside seen through a heavy wound stays dark (B21_11 pale pod bulge)
+float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where grazing sheen is held off (white speckle)
+float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where it curves off (matte, no sheen, rim or coat)
 """
 	if not fixed_wreck:
 		soot += """for (int i = 0; i < 64; i++) {
@@ -471,6 +565,12 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 		fx_near = max(fx_near, near_mouth);
 	}
 	float h = dot(d, fx_axes[i].xyz);
+	if (i < fx_bowl_count && fx_back_face) {
+		// Issue 3019 run 8 (Neon look r7: a bright pale bulge in B21_11's pod at 7:30): any inner face of the hull seen
+		// through a heavy wound's mouth is the body's own dark inside, never a lit pale surface.
+		vec3 fx_pd = d - fx_axes[i].xyz * h;
+		if (dot(fx_pd, fx_pd) < (R * 1.4) * (R * 1.4) && h < R * 0.5) { fx_wound_back = 1.0; }
+	}
 	// Issue 3019 run 3: a heavy wound's bowl cuts everything standing over its mouth up to 1.6 R (a raised rib or shelf
 	// above the hit was left as a straight glossy bar across the top of the wound in run 2, Neon look r2).
 	bool fx_bowl = i < fx_bowl_count;
@@ -480,7 +580,8 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	float plane2 = x * x + y * y;
 	// Even the square corners are within sqrt(2) * (1.10 + 0.65) R, including the soot rim.
 	// A slot can extend its half-length beyond that. Far plating needs none of the cut's trig.
-	float reach = 2.5 * R + (fx_shapes[i].x == 2.0 ? fx_tangents[i].w : 0.0);
+	// Issue 3019 run 7: a bowl's cracks run out past 3 R.
+	float reach = (fx_bowl ? 3.4 : 2.5) * R + (fx_shapes[i].x == 2.0 ? fx_tangents[i].w : 0.0);
 	if (plane2 >= reach * reach) { continue; }
 	// R416 4.2: only plating facing along the cut (or straight against it: the inner liner) is cut, never a wall at
 	// right angles or a face standing above the hole. The facing test holds only out past 0.6 R from the centre, so the
@@ -489,9 +590,42 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	// Issue 3019 run 2: a heavy wound's bowl lies under its mouth, so every face inside the mouth down to the cut depth
 	// goes, rib sides and walls included; a wall left standing crossed the bowl and z-fought with it.
 	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
+	// Issue 3019 run 9 (Neon look r8: B21_11's pale pod bulge at 7:30): where the skin falls well below the hit plane and
+	// turns away from it (a tight pod curving off), the wound mesh finds no skin and draws no bowl, so the cut there only
+	// opened a hole onto the pale surface behind. That skin stays; the bowl's edge is the hull there. Only the outer skin
+	// round the mouth's edge: inside it the bowl covers everything, and walls there are still cut (run 2's z-fight).
+	// Run 10 (Neon look r9: white blades on B16_23's rib walls): only skin curving outward, away from the wound centre (a
+	// silhouette falling off), never a rib's side wall, and the kept skin still gets the lip's matte, no-sheen finish below.
+	// Run 11 (Neon look r10: one white bar left across B16_23 wound 1 at 12:00, an upward rib ledge inside the mouth that
+	// passed that test): only a thin band just inside the outline is kept, and it is fully matte with no sheen, rim or coat
+	// (fx_kept below), so a ledge left there reads as the dark torn lip, never a lit bar. The rest is cut.
+	// Run 11b (Artoo on PR 3045): the cut is decided in hull space only (no view term), so skin never pops in and out as the
+	// camera turns: the kept skin must curve off the wound's plane (its normal between the plane and the axis, mostly
+	// outward along the plane), not stand as a wall facing back across it.
 	float edge = fx_mouth_edge(i, x, y, R);
-	if (edge < -R * 0.035) { discard; }
-	if (fx_bowl) { fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0))); }
+	float fx_ax = dot(normalize(fx_hull_n), fx_axes[i].xyz);
+	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
+			&& fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75
+			&& edge > -R * 0.12 && edge < -R * 0.035;
+	// Run 12 (Neon look r11: dark stripes on the intact back above B16_23 wound 3): only skin the cut would otherwise take
+	// is kept; healthy skin outside the outline never gets the kept lip's dark matte.
+	if (fx_keep_skin) { fx_kept = 1.0; }
+	if (fx_bowl && !fx_keep_skin && h > -R * 0.5 && h < R * 0.5) {
+		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
+		bool fx_gone;
+		vec2 fx_lean = vec2(0.0);
+		float fx_seam = 0.0;
+		edge = fx_armour(i, x, y, R, fx_px, fx_seam, fx_lean, fx_gone);
+		// A crack splits plating that faces out along the wound, never a wall standing across it.
+		if (fx_gone && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) > 0.35) { discard; }
+		fx_crack = max(fx_crack, fx_seam);
+		fx_tilt += fx_tangents[i].xyz * fx_lean.x + cross(fx_axes[i].xyz, fx_tangents[i].xyz) * fx_lean.y;
+	}
+	if (edge < -R * 0.035 && !fx_keep_skin) { discard; }
+	if (fx_bowl) {
+		fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0)));
+		fx_lip_wide = max(fx_lip_wide, 1.0 - smoothstep(R * 0.1, R * 0.5, max(edge + R * 0.035, 0.0)));
+	}
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
 }
 """
@@ -499,9 +633,42 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 // Issue 3019 run 2: the torn lip of a heavy wound is the ship's own skin, its grain and finish kept, darker and wet
 // where it broke. No patch is laid over it.
-fx_surface_tone *= 1.0 - 0.45 * fx_lip;
+// Run 8: only a little darker (r7's 0.45 drew a dark band, and with the plate's dark top a double black outline).
+fx_surface_tone *= 1.0 - 0.15 * fx_lip;
 // Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
 ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Run 7: no sheen right at the broken edge either (white 1 px speckle at grazing view on B21_11, Neon look r6).
+SPECULAR *= 1.0 - 0.8 * fx_lip;
+// Run 8: the curved skin round a heavy wound (B21_11's pod rim) loses its sheen at grazing view, where one pixel's
+// normal swings past the sun and sparkled white (Neon look r7).
+SPECULAR *= mix(1.0, smoothstep(0.06, 0.32, abs(dot(NORMAL, VIEW))), fx_lip_wide);
+if (fx_kept > 0.0) {
+	// Issue 3019 run 11: kept edge skin is the dark matte torn lip, never a lit ledge.
+	ALBEDO *= 0.45;
+	SPECULAR = 0.0;
+	ROUGHNESS = 1.0;
+	RIM = 0.0;
+	CLEARCOAT = 0.0;
+}
+if (fx_wound_back > 0.0) {
+	ALBEDO *= 0.22;
+	SPECULAR = 0.0;
+	ROUGHNESS = max(ROUGHNESS, 0.85);
+}
+// Run 6: the broken armour round it: dark open seams, and each loose plate leaning its own way, so the shell catches the
+// light as broken fragments. The skin's own normal is bent, nothing is painted on.
+if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
+	// Run 8: a shaded chipped bevel, not ink (r7's 0.85 made every crack a pitch-black line).
+	// Run 9: halfway back (r8's 0.55 times its 0.45 cap left about 25%, near invisible, Neon look r8).
+	fx_surface_tone *= 1.0 - 0.72 * fx_crack;
+	// A seam is a shadowed gap: no sheen in it (a rough seam spread the light and read as a pale outline).
+	SPECULAR *= 1.0 - 0.9 * fx_crack;
+	vec3 fx_lean_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * (inverse(mat3(fx_hull_frame)) * fx_tilt));
+	NORMAL = normalize(NORMAL + fx_lean_view);
+	// Run 10 (Neon look r9: a white dashed seam above B21_11 wound 3): a leaning plate keeps the lip's grazing-sheen hold,
+	// so a bent normal never swings a glossy seam into the sun.
+	SPECULAR *= mix(1.0, smoothstep(0.06, 0.32, abs(dot(NORMAL, VIEW))), clamp(length(fx_tilt) / 0.08, 0.0, 1.0));
+}
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
@@ -517,11 +684,9 @@ if (fx_scorch_count > 0) {
 	float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);
 	ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.72, 0.70), smoothstep(0.0, 0.35, fx_sc) * fx_sw) * (1.0 - 0.9 * smoothstep(0.25, 0.75, fx_sc) * fx_sw);
 	ROUGHNESS = mix(ROUGHNESS, 1.0, fx_sc * fx_sw);
-	float fx_em = smoothstep(0.65, 1.0, fx_sc) * step(0.72, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 5.0)));
-	// issue 1741 (JOINT_B): a quarter of tiny cells lit read as glitter at camera 26 and 170; with V2, embers stay only
-	// on steel (Sunward, Hullbreakers), one cell in twenty, each cell two and a half times bigger
-	if (fx_v2 >= 0) { fx_em = (fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.65, 1.0, fx_sc) * step(0.95, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 2.0))) * 0.6 : 0.0; }
-	EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
+	// Issue 3047: the plating itself never glows. Its old embers lit whole cubes of a 3D hash grid in flat rim colour,
+	// cut by the hull into blocky orange patches (sin hash clusters on big coordinates). The heat lives on the real torn
+	// faces (fx_death SLAG lip), so the plating keeps only its soot and heat stain round the wound.
 }
 // Mirrored ship models reverse raster winding; keep their outside as the outside.
 if (fx_back_face) {
@@ -1981,7 +2146,7 @@ func hit_point(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO) ->
 # Routine fire chooses real plating from the cached section. Prefer points first seen
 # from the approach side and keep close shots in the same patch of plating.
 func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, near := Vector3.INF,
-		volley_aim := false, hero := false) -> Dictionary:
+		volley_aim := false, hero := false, avoid := PackedVector3Array()) -> Dictionary:
 	if sp.is_empty():
 		return {"p": c, "n": (from - c).normalized()}
 	var section := PackedInt32Array()
@@ -2016,6 +2181,10 @@ func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, 
 			s += n.dot(incoming) * 0.65 + (p - c).dot(incoming) / reach + entry.dot(approach) * 0.8
 		if clustered:
 			s -= minf(p.distance_squared_to(near) / patch_radius_sq, 4.0)
+		# Issue 3019 run 9 (Neon look r8: two of B21_11's three heavy hits on its aft ventral pod): a heavy hit keeps
+		# clear of the ship's earlier heavy wounds, so each tears its own place. Scores only; the draws are unchanged.
+		for q: Vector3 in avoid:
+			s -= 3.0 * maxf(1.0 - p.distance_squared_to(q) / (L * L * 0.03), 0.0)
 		# A sample shot from the other side of a hollow hull can be hidden by
 		# its near rim. Prefer first-entry samples from this approach before
 		# taking view, clumping or the rolled facing into account.
