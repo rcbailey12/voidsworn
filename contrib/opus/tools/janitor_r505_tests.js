@@ -1,6 +1,7 @@
 'use strict';
 // Run the real low-space pass and runner gate on isolated TEMP fixtures and a local Git origin.
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -616,6 +617,13 @@ function checkFinishedOutputs() {
   const fault = new Date('2026-12-08T12:50:00Z');
   const keep = [];
   const remove = [];
+  const waiters = new Map();
+  const writeWaiter = (name, target, home = 'board/waiters') => {
+    const content = `# wait on ${target}\n`;
+    const script = put(path.join(pc, home, name), content);
+    waiters.set(script, content);
+    return script;
+  };
   git('init', '-q', '-b', 'main', code);
   put(path.join(code, 'tracked.txt'), 'original\n');
   git('-C', code, 'add', '.');
@@ -637,7 +645,7 @@ function checkFinishedOutputs() {
   const jobs = [
     ['job2924r7', 'scratch', 'bake/plate.png', 'FAILED: bake\n', 'remove'],
     ['job2924r7', 'scratch_old_010514', 'test.glb', 'FAILED: bake\n', 'remove'],
-    ['job2925r1', 'scratch', 'test.glb', 'PASS\n', 'waiter'],
+    ['job2925r1', 'scratch', 'test.glb', 'FAILED\n', 'waiter'],
     ['job2926r1', 'scratch', 'test.glb', null, 'running'],
     ['job2927r1', 'scratch', 'script.gd', 'FAILED\n', 'keep'],
     ['job2928r1', 'scratch', 'test.glb', 'FAILED\n', 'recent'],
@@ -664,6 +672,7 @@ function checkFinishedOutputs() {
     ['opus3058exe', 'repo/godot/.godot', 'imported/user.gd', 'PASS\n', 'keep'],
     ['opus3059exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'queue'],
     ['opus3060exe', 'repo/godot/.godot', 'imported/tracked.ctex', 'PASS\n', 'keep'],
+    ['opus3061exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'queue_b/running'],
   ];
   const outside = put(path.join(fixture, 'shared-outside'), 'external link target');
   for (const [home, sub, file, done, outcome] of jobs) {
@@ -671,11 +680,13 @@ function checkFinishedOutputs() {
     put(path.join(dest, file), home);
     if (home === 'job2924r7') fs.linkSync(outside, path.join(dest, 'shared.glb'));
     if (done) put(pathFor(home, 'done.txt'), done);
-    if (outcome === 'waiter') put(path.join(pc, 'board', `wait_${home}.ps1`), `# wait on ${dest}\n`);
+    if (outcome === 'waiter') writeWaiter(`wait_${home}.ps1`, dest, 'board');
     if (outcome === 'queue') put(path.join(queue, `q_${home}.bat`), `rem job folder ${dest}\n`);
+    if (outcome === 'queue_b/running') put(pathFor(outcome, `q_${home}.bat`), `rem job folder ${dest}\n`);
     (outcome === 'remove' ? remove : keep).push(dest);
   }
-  for (const issue of [2924, 2928, 2931, 2932, 2933, 2934, 2936, 2937, 2938, 2939, 2940, 2941, 2942, 2943, 2944, 2945]) {
+  const staleWaiter = writeWaiter('wait ended job.ps1', pathFor('job2924r7', ''));
+  for (const issue of [2924, 2925, 2928, 2931, 2932, 2933, 2934, 2936, 2937, 2938, 2939, 2940, 2941, 2942, 2943, 2944, 2945]) {
     put(pathFor(`job${issue}r${issue === 2924 ? 7 : 1}`, 'repo_commit.txt'), `${scratchPin}\n`);
   }
   put(pathFor('job2930r1', 'checkouts.txt'), `bake ${scratchPin}\n`);
@@ -731,7 +742,7 @@ function checkFinishedOutputs() {
       put(path.join(relaySeed,packet,'new/godot/gen/manifest.json'), fs.readFileSync(output));
     }
     if (mode === 'keep') put(path.join(folder, 'export.log'), 'changed after relay\n');
-    if (mode === 'waiter') put(path.join(pc, 'board', 'wait-export.ps1'), `# wait ${path.dirname(output)}\n`);
+    if (mode === 'waiter') writeWaiter('wait-export.ps1', path.dirname(output));
     (['remove','binary'].includes(mode) ? remove : keep).push(path.join(folder,'new'));
   }
   git('-C', relaySeed, 'add', '.');
@@ -771,7 +782,8 @@ function checkFinishedOutputs() {
       put(path.join(repo, 'unique.txt'), 'not disposable\n');
       put(path.join(repo, 'godot/.godot/imported/ship.ctex'), 'generated');
     }
-    if (mode === 'waiter') put(path.join(pc, 'board', 'wait-slot.ps1'), `# wait on ${archive}\n`);
+    if (mode === 'waiter') writeWaiter('wait-slot.ps1', archive, 'board');
+    if (mode === 'remove') writeWaiter('wait ended slot.ps1', archive);
     (mode === 'remove' ? remove : keep).push(archive);
   }
   dateTree(pc, aged);
@@ -791,21 +803,49 @@ function checkFinishedOutputs() {
       { TEST_NEW_RUNS: newerRuns.join('\n'), TEST_NEW_TIME: started.toISOString() });
   }
   fs.utimesSync(quarantine(5), fault, fault);
+  const scratchWaiter = pathFor('board', 'wait_job2925r1.ps1');
+  const cacheWaiter = pathFor('board', 'wait_opus3056exe.ps1');
+  const slotWaiter = pathFor('board', 'wait-slot.ps1');
   const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source,
     PC_TEST_RELAY2_SOURCE: relaySeed, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: pc, PC_TEST_JANITOR_NOW: when,
-    PC_TEST_COMMAND_LINES: `godot "${pathFor('opus3057exe', 'repo')}"\nworker "${quarantine(3)}"`,
+    PC_TEST_COMMAND_LINES: [
+      `godot "${pathFor('opus3057exe', 'repo')}"`,
+      `worker "${quarantine(3)}"`,
+      `2901 powershell.exe -File "${scratchWaiter}" -Folder "${pathFor('job2925r1', '')}"`,
+      '2902 powershell.exe -File .\\board\\wait_opus3056exe.ps1',
+      '2903 powershell.exe -File wait-export.ps1',
+      `2904 powershell.exe -File "${slotWaiter}"`,
+      `2905 powershell.exe -File "${staleWaiter}.bak"`,
+      `2906 powershell.exe -File "${path.join(fixture, path.basename(staleWaiter))}"`,
+    ].join('\n'),
     PC_TEST_SPACE_FREE_MB: String(40 * 1024) };
+  const held = ps(janitor, ['--low-space'], { ...opts, PC_TEST_PROCESS_LIST_UNREADABLE: '1',
+    PC_TEST_JANITOR_NOW: '2026-12-08T12:40:00Z' });
+  const decision = (report, dest) => report.split(/\r?\n/).find(line => line.includes(`${dest} (`)) || '';
+  assert.match(decision(held, pathFor('job2924r7', 'scratch')), /^kept .*waiter names this folder .*running processes could not be checked/);
+  assert.match(decision(held, pathFor('opus3055exe', 'repo/godot/.godot')), /^kept .*running processes could not be checked/);
+  for (const dest of remove) assert(exists(dest), `${dest} should be held when the process list is unreadable\n${held}`);
   const preview = ps(janitor, ['--dry-run'], opts);
   for (const dest of remove) assert(exists(dest) && preview.includes(dest), preview);
   assert(!exists(path.join(pc, 'board/saved_slot_leftovers')), preview);
   const log = ps(janitor, ['--low-space'], opts);
   for (const dest of remove) assert(!exists(dest), `${dest} should be removed\n${log}`);
   for (const dest of keep) assert(exists(dest), `${dest} should be kept\n${log}`);
-  assert.match(log, /queue bat or waiter names this folder/);
+  assert.match(decision(log, pathFor('opus3059exe', 'repo/godot/.godot')), /queue bat names this folder .*q_opus3059exe\.bat/);
+  assert.match(decision(log, pathFor('opus3061exe', 'repo/godot/.godot')), /queue bat names this folder .*q_opus3061exe\.bat/);
+  for (const [dest, script, pid] of [
+    [pathFor('job2925r1', 'scratch'), scratchWaiter, 2901],
+    [pathFor('opus3056exe', 'repo/godot/.godot'), cacheWaiter, 2902],
+    [pathFor('relay_stage_3309/waiting', 'new'), pathFor('board/waiters', 'wait-export.ps1'), 2903],
+    [quarantine(2), slotWaiter, 2904],
+  ]) {
+    assert(decision(log, dest).includes(`live waiter names this folder (${script}, PID ${pid})`), log);
+  }
+  for (const [script, content] of waiters) assert.equal(fs.readFileSync(script, 'utf8'), content);
   assert.match(log, /kept older helper cleanup in .*opus3056exe/);
   assert.match(log, /no current terminal job result/);
   assert.match(log, /not a rebuildable output: script.gd/);
-  const scratchDecision = (home, sub = 'scratch') => log.split(/\r?\n/).find(line => line.includes(`${pathFor(home, sub)} (`)) || '';
+  const scratchDecision = (home, sub = 'scratch') => decision(log, pathFor(home, sub));
   assert.match(scratchDecision('job2924r7'), /removed .*GitHub pin .*FAILED more than 24 hours ago/);
   assert.match(scratchDecision('job2929r1'), /kept .*no recorded job pin/);
   assert.equal(fs.readFileSync(pathFor('job2930r1', 'scratch/bakes/test_normal.png'), 'utf8'), 'job2930r1');
@@ -852,16 +892,16 @@ function checkFinishedOutputs() {
   put(path.join(pc,'tools_live',version,'pc/janitor.ps1'), '[IO.File]::WriteAllText($env:WATCH_TEST_LOG, ($args -join " "))');
   const watcher = mb => ps(path.join(tools,'runner_common.ps1'), ['watcher-low-space', queue],
     { ...opts, WATCH_TEST_LOG: watcherLog, PC_TEST_SPACE_FREE_MB: String(mb) });
-  watcher(42 * 1024);
-  assert(!exists(watcherLog), 'watcher does not launch at 42 GiB');
-  watcher(42 * 1024 - 1);
+  watcher(250 * 1024);
+  assert(!exists(watcherLog), 'watcher does not launch at 250 GiB');
+  watcher(249 * 1024);
   const deadline = Date.now() + 15000;
   while (!exists(watcherLog) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   assert.equal(fs.readFileSync(watcherLog,'utf8'), '--low-space');
   const watcherBat = fs.readFileSync(path.join(tools,'watcher.bat'),'utf8');
   assert.match(watcherBat, /if not "%JANITOR_MINUTE%"=="%time:~0,5%" call :disk_janitor/);
   assert.match(watcherBat, /:disk_janitor\r?\n[\s\S]+?watcher-low-space/);
-  console.log('PASS #3363: four finished-output proofs, protected inputs, patch restoration, reports and 42 GiB watcher trigger');
+  console.log('PASS #3363: four finished-output proofs, protected inputs, patch restoration, reports and 250 GiB watcher trigger');
 }
 function checkBoardRelayClones() {
   const testProfile = path.join(fixture, 'relay-pc');
@@ -879,7 +919,7 @@ function checkBoardRelayClones() {
   }
   git('init', '-q', '-b', 'main', code);
   put(path.join(code, 'tracked.txt'), 'original');
-  put(path.join(code, '.gitignore'), 'cache/\n');
+  put(path.join(code, '.gitignore'), 'cache/\n.godot/\n');
   git('-C', code, 'add', '.');
   git('-C', code, 'commit', '-qm', 'relay base');
   git('clone', '-q', '--mirror', code, source);
@@ -893,7 +933,14 @@ function checkBoardRelayClones() {
   assert(!git('ls-remote', '--heads', source).includes(pin), 'the old pin is not advertised');
   git('clone', '-q', '--mirror', source, pcMirror);
   const tip = relayClone(open, 'neon-spec');
-  put(path.join(tip, 'cache', 'generated'), 'ignored generated output');
+  // Artoo on PR 3383: an ignored, unrelayed model or bake keeps the clone; only Godot's import cache may go.
+  put(path.join(tip, '.godot', 'imported', 'hull.ctex'), 'rebuildable import cache');
+  const ignoredArt = relayClone(open, 'ignored-ship');
+  put(path.join(ignoredArt, 'cache', 'generated.glb'), 'ignored unrelayed ship model');
+  // Artoo on PR 3385: an ignored .godot/ folder is checked file by file, so an unknown file inside it keeps the clone.
+  const ignoredGodot = relayClone(open, 'ignored-godot-keep');
+  put(path.join(ignoredGodot, '.godot', 'imported', 'hull.ctex'), 'rebuildable import cache');
+  put(path.join(ignoredGodot, '.godot', 'keep', 'one-off.glb'), 'unknown file in the ignored cache folder');
   const tracked = relayClone(open, 'tracked-change');
   put(path.join(tracked, 'tracked.txt'), 'edited');
   const untracked = relayClone(open, 'untracked-file');
@@ -921,10 +968,96 @@ function checkBoardRelayClones() {
   const unknownNewest = relayClone(unknown, 'unknown-issue');
   const result = put(checkout(open, 'shots/proof.png'), 'result outside the clone');
   const notDirect = relayClone(open, 'outer/inner-clone');
-  const removed = [ancestor, tip, closedNewest];
+
+  // Issue 3403: joined cloud pilot relay clones (pc-in-* on voidsworn-relay-2) whose only untracked files are
+  // JOIN*.bat outputs matching a tracked whole-file sha256 list and unchanged tracked split parts count as clean.
+  const relay2Origin = path.join(fixture, 'board-relay2-origin.git');
+  git('init', '-q', '--bare', relay2Origin);
+  const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
+  const blendP0 = Buffer.from([0x1f, 0x8b, 0x08, 0x00, ...Buffer.from('blend-gz-part-00-bytes')]);
+  const blendP1 = Buffer.from([0x00, 0xff, 0x10, 0x00, ...Buffer.from('blend-gz-part-01-bytes')]);
+  const blendWhole = Buffer.concat([blendP0, blendP1]);
+  const glbP0 = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00, ...Buffer.from('glb-part-00-payload-bytes')]);
+  const glbP1 = Buffer.from([0x00, 0x42, 0x49, 0x4e, 0x00, ...Buffer.from('glb-part-01-payload-bytes')]);
+  const glbWhole = Buffer.concat([glbP0, glbP1]);
+  const binP0 = Buffer.from([0x00, 0x01, 0x02, 0x03, ...Buffer.from('bin-part-00-bytes')]);
+  const binP1 = Buffer.from([0x04, 0x05, 0x06, 0x00, ...Buffer.from('bin-part-01-bytes')]);
+  const binWhole = Buffer.concat([binP0, binP1]);
+  const joinBatText = [
+    '@echo off',
+    'cd /d "%~dp0"',
+    'copy /b "I15_11\\GP1.blend.gz.part*" "I15_11\\GP1.blend.gz" > nul',
+    'copy /b "I15_11\\export\\I15_11.glb.part*" "I15_11\\export\\I15_11.glb" > nul',
+    'copy /b "I15_11\\export\\_gltf_source\\I15_11.bin.part*" "I15_11\\export\\_gltf_source\\I15_11.bin" > nul',
+    'echo Compare the hashes above with blend_gz_whole_sha256.txt and glb_whole_sha256.txt.',
+  ].join('\r\n') + '\r\n';
+  function seedRelayInputBranch(branchName, { includeShaList = true, omitGlbPart1 = false } = {}) {
+    const work = path.join(fixture, `relay2-seed-${branchName}`);
+    git('init', '-q', '-b', branchName, work);
+    const base = path.join(work, 'pilots-r13');
+    put(path.join(base, 'JOIN_BLENDS.bat'), joinBatText);
+    put(path.join(base, 'I15_11/GP1.blend.gz.part00'), blendP0);
+    put(path.join(base, 'I15_11/GP1.blend.gz.part01'), blendP1);
+    put(path.join(base, 'I15_11/export/I15_11.glb.part00'), glbP0);
+    if (!omitGlbPart1) put(path.join(base, 'I15_11/export/I15_11.glb.part01'), glbP1);
+    put(path.join(base, 'I15_11/export/_gltf_source/I15_11.bin.part00'), binP0);
+    put(path.join(base, 'I15_11/export/_gltf_source/I15_11.bin.part01'), binP1);
+    put(path.join(base, 'pilots_sha256.txt'), `${sha256(blendP0)}  ./I15_11/GP1.blend.gz.part00\n`);
+    if (includeShaList) {
+      put(path.join(base, 'blend_gz_whole_sha256.txt'), `${sha256(blendWhole)}  I15_11/GP1.blend.gz\n`);
+      put(path.join(base, 'glb_whole_sha256.txt'),
+        `${sha256(glbWhole)}  I15_11/export/I15_11.glb\n${sha256(binWhole)}  I15_11/export/_gltf_source/I15_11.bin\n`);
+    }
+    git('-C', work, 'add', '.');
+    git('-C', work, 'commit', '-qm', `seed ${branchName}`);
+    git('-C', work, 'push', '-q', relay2Origin, `HEAD:refs/heads/${branchName}`);
+  }
+  seedRelayInputBranch('pc-in-2964r13');
+  seedRelayInputBranch('pc-in-2964-nolist', { includeShaList: false });
+  seedRelayInputBranch('pc-in-2964-missingpart', { omitGlbPart1: true });
+  const joinedIssue = 'issue-2964';
+  function relay2Clone(branchName, dirName) {
+    const dir = checkout(joinedIssue, dirName);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    git('clone', '-q', '--no-hardlinks', '--branch', branchName, relay2Origin, dir);
+    return dir;
+  }
+  function writeJoinedOutputs(dir) {
+    put(path.join(dir, 'pilots-r13/I15_11/GP1.blend.gz'), blendWhole);
+    put(path.join(dir, 'pilots-r13/I15_11/export/I15_11.glb'), glbWhole);
+    put(path.join(dir, 'pilots-r13/I15_11/export/_gltf_source/I15_11.bin'), binWhole);
+  }
+  const joinedClean = relay2Clone('pc-in-2964r13', 'pc-in-2964r13');
+  writeJoinedOutputs(joinedClean);
+  const joinedBadByte = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-badbyte');
+  writeJoinedOutputs(joinedBadByte);
+  const flipped = Buffer.from(glbWhole);
+  flipped[0] ^= 1;
+  put(path.join(joinedBadByte, 'pilots-r13/I15_11/export/I15_11.glb'), flipped);
+  const joinedExtra = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-extra');
+  writeJoinedOutputs(joinedExtra);
+  put(path.join(joinedExtra, 'pilots-r13/I15_11/extra_notes.txt'), 'extra untracked file beside joined outputs\n');
+  const joinedNoList = relay2Clone('pc-in-2964-nolist', 'pc-in-2964-nolist');
+  writeJoinedOutputs(joinedNoList);
+  const joinedDirtyPart = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-dirtypart');
+  writeJoinedOutputs(joinedDirtyPart);
+  put(path.join(joinedDirtyPart, 'pilots-r13/I15_11/export/I15_11.glb.part00'), 'edited tracked split part\n');
+  const joinedMissingPart = relay2Clone('pc-in-2964-missingpart', 'pc-in-2964-missingpart');
+  writeJoinedOutputs(joinedMissingPart);
+  // Unpublished HEAD + corrupted joined file (same byte length): cheap GitHub check must reject before hashing.
+  const joinedUnpubCheap = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-unpub');
+  git('-C', joinedUnpubCheap, 'commit', '--allow-empty', '-qm', 'local unpublished relay commit');
+  writeJoinedOutputs(joinedUnpubCheap);
+  put(path.join(joinedUnpubCheap, 'pilots-r13/I15_11/export/I15_11.glb'), flipped);
+  const joinedNewest = relay2Clone('pc-in-2964r13', 'pc-in-2964r13-newest');
+  writeJoinedOutputs(joinedNewest);
+
+  const removed = [ancestor, tip, closedNewest, joinedClean];
   const untouched = [result, notDirect, worktree];
   const holds = [
     [tracked, /uncommitted or untracked files/],
+    [ignoredArt, /ignored file is not a known rebuildable cache: cache\//],
+    [ignoredGodot, /ignored file is not a known rebuildable cache: \.godot\/keep\/one-off\.glb/],
     [untracked, /uncommitted or untracked files/],
     [unpublished, /HEAD .* not confirmed on GitHub/],
     [localHistory, /local commit .* not confirmed on GitHub/],
@@ -935,31 +1068,41 @@ function checkBoardRelayClones() {
     [linked, /has worktree links/],
     [linkedCheckout, /linked worktree or external Git directory/],
     [unknownNewest, /could not confirm the state of issue #3382/],
+    [joinedBadByte, /joined file sha256 mismatch: pilots-r13\/I15_11\/export\/I15_11\.glb/],
+    [joinedExtra, /uncommitted or untracked files .*extra_notes\.txt is not in a tracked whole-file sha256 list/],
+    [joinedNoList, /uncommitted or untracked files .*no tracked whole-file sha256 list/],
+    [joinedDirtyPart, /uncommitted or untracked files/],
+    [joinedMissingPart, /joined file size differs from tracked split parts: pilots-r13\/I15_11\/export\/I15_11\.glb/],
+    [joinedUnpubCheap, /HEAD .* not confirmed on GitHub/],
+    [joinedNewest, /newest clone of open issue #2964/],
   ];
-  const olderClones = [...removed, ...holds.map(([dir]) => dir)].filter(dir => dir !== newest);
+  const newestClones = [newest, joinedNewest];
+  const olderClones = [...removed, ...holds.map(([dir]) => dir)].filter(dir => !newestClones.includes(dir));
   for (const dir of olderClones) fs.utimesSync(dir, old, old);
-  fs.utimesSync(newest, recent, recent);
+  for (const dir of newestClones) fs.utimesSync(dir, recent, recent);
   if (process.platform === 'win32') {
-    run(shell, ['-NoProfile', '-Command', 'foreach ($p in ($env:OLD_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:OLD_STAMP).UtcDateTime) }; [IO.Directory]::SetCreationTimeUtc($env:NEW_CLONE, [DateTimeOffset]::Parse($env:NEW_STAMP).UtcDateTime)'],
-      { OLD_CLONES: olderClones.join('\n'), OLD_STAMP: old.toISOString(), NEW_CLONE: newest, NEW_STAMP: recent.toISOString() });
+    run(shell, ['-NoProfile', '-Command', 'foreach ($p in ($env:OLD_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:OLD_STAMP).UtcDateTime) }; foreach ($p in ($env:NEW_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:NEW_STAMP).UtcDateTime) }'],
+      { OLD_CLONES: olderClones.join('\n'), OLD_STAMP: old.toISOString(), NEW_CLONES: newestClones.join('\n'), NEW_STAMP: recent.toISOString() });
   }
   const { fixtureGitHub } = require(path.join(tools, 'janitor_neon_tests.js'));
   const apiDir = path.join(fixture, 'board-api');
   const github = fixtureGitHub(apiDir, put);
-  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({ 3380: 'open', 3381: 'closed' }));
+  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({ 3380: 'open', 3381: 'closed', 2964: 'open' }));
   const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: source,
-    PC_TEST_RELAY2_SOURCE: source, PC_TEST_GH: github.exe, PC_TEST_COMMAND_LINES: 'godot --path "' + processPath + '"' };
+    PC_TEST_RELAY2_SOURCE: relay2Origin, PC_TEST_GH: github.exe, PC_TEST_COMMAND_LINES: 'godot --path "' + processPath + '"' };
   const decision = (log, dir) => log.split(/\r?\n/).find(line => line.includes(dir + ' (')) || '';
   const preview = ps(janitor, ['--dry-run'], opts);
   for (const dir of removed) {
     assert(exists(dir), 'preview must not remove ' + dir);
     assert.match(decision(preview, dir), /^would remove .*relay clone: HEAD .* confirmed on GitHub/);
   }
+  assert.match(decision(preview, joinedClean), /3 joined outputs match tracked sha256 list/);
   const log = ps(janitor, ['--low-space'], opts);
   for (const dir of removed) {
     assert(!exists(dir), dir + ' should be removed\n' + log);
     assert.match(decision(log, dir), /^removed .*relay clone: HEAD .* confirmed on GitHub/);
   }
+  assert.match(decision(log, joinedClean), /3 joined outputs match tracked sha256 list/);
   for (const [dir, why] of holds) {
     assert(exists(dir), dir + ' should be kept\n' + log);
     assert.match(decision(log, dir), why, log);
@@ -969,10 +1112,209 @@ function checkBoardRelayClones() {
     assert.equal(decision(log, dir), '');
   }
   assert.match(log, /cleanup freed - finished relay clone -/);
-  console.log('PASS #3380: finished Board relay clones removed and reported, with GitHub, Git state, rerun and process holds');
+  console.log('PASS #3380: finished Board relay clones (including #3403 joined outputs) removed and reported, with GitHub, Git state, sha256, rerun and process holds');
+}
+function checkIssue3395() {
+  const facts = JSON.parse(fs.readFileSync(path.join(tools, 'facts.json'), 'utf8'));
+  assert.equal(facts.disk.floorGb, 30);
+  assert.equal(facts.disk.watchCleanGb, 250);
+  assert.equal(facts.disk.targetGb, 400);
+  assert.equal(facts.gpu.warmSlotGiB, 12);
+
+  // 1. Watcher 250 GB start line, 249 vs 251 GB, 60 min vs 10 min cooldown around the 42 GB gate, and janitor_watch_gb override.
+  const watchProfile = path.join(fixture, 'w3395');
+  const watchPc = path.join(watchProfile, 'Downloads', 'voidsworn_test');
+  const watchQueue = path.join(watchPc, 'queue');
+  for (const folder of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(watchQueue, folder), { recursive: true });
+  const watchVer = '339500000001';
+  const watchLog = path.join(watchPc, 'watch-3395.txt');
+  put(path.join(watchPc, 'tools_live/current.txt'), `${watchVer}\n`);
+  put(path.join(watchPc, 'tools_live', watchVer, 'pc/janitor.ps1'),
+    '[IO.File]::WriteAllText($env:WATCH3395_LOG, ($args -join " "))');
+  const toTicks = iso => (BigInt(Date.parse(iso)) * 10000n + 621355968000000000n).toString();
+  const nowIso = '2026-12-08T13:00:00Z';
+  const runWatch = (gb, lockIso = null) => {
+    if (exists(watchLog)) fs.unlinkSync(watchLog);
+    put(path.join(watchPc, 'janitor.lock'), `${lockIso ? toTicks(lockIso) : '0'} 00000000\n`);
+    ps(path.join(tools, 'runner_common.ps1'), ['watcher-low-space', watchQueue], {
+      USERPROFILE: watchProfile, WATCH3395_LOG: watchLog, PC_TEST_JANITOR_NOW: nowIso,
+      PC_TEST_SPACE_FREE_MB: String(gb * 1024),
+    });
+  };
+  const waitWatch = label => {
+    const deadline = Date.now() + 15000;
+    while (!exists(watchLog) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    assert(exists(watchLog), label);
+    assert.equal(fs.readFileSync(watchLog, 'utf8'), '--low-space', label);
+  };
+  runWatch(251);
+  assert(!exists(watchLog), '251 GB must not trigger watcher janitor');
+  runWatch(250);
+  assert(!exists(watchLog), '250 GB must not trigger watcher janitor');
+  runWatch(249);
+  waitWatch('249 GB must trigger watcher janitor');
+  // 20 min ago: suppressed above/at 42 GB (60 min cooldown), allowed below 42 GB (10 min cooldown).
+  runWatch(249, '2026-12-08T12:40:00Z');
+  assert(!exists(watchLog), '249 GB must obey 60 min cooldown');
+  runWatch(42, '2026-12-08T12:40:00Z');
+  assert(!exists(watchLog), '42 GB gate must obey 60 min cooldown');
+  runWatch(41, '2026-12-08T12:40:00Z');
+  waitWatch('41 GB below 42 GB gate must retry after 10 min');
+  runWatch(41, '2026-12-08T12:55:00Z');
+  assert(!exists(watchLog), '41 GB within 10 min must not relaunch');
+  runWatch(249, '2026-12-08T11:59:00Z');
+  waitWatch('249 GB past 60 min cooldown must launch');
+  // Override via janitor_watch_gb in runner_settings.txt.
+  put(path.join(watchPc, 'work217/runner_settings.txt'), 'janitor_watch_gb=100\n');
+  runWatch(101);
+  assert(!exists(watchLog), '101 GB must not launch when janitor_watch_gb=100');
+  runWatch(99);
+  waitWatch('99 GB must launch when janitor_watch_gb=100');
+
+  // 2. --nightly and --after-job run Clear-BoardRelayClones and Invoke-FinishedOutputCleanup when below target.
+  const passProfile = path.join(fixture, 'p3395');
+  const passPc = path.join(passProfile, 'Downloads', 'voidsworn_test');
+  const passCode = path.join(fixture, 'code3395');
+  const passSource = path.join(fixture, 'origin3395.git');
+  const passMirror = path.join(passPc, 'repo-mirror.git');
+  git('init', '-q', '-b', 'main', passCode);
+  const commits = [];
+  for (let i = 1; i <= 11; i++) {
+    put(path.join(passCode, 'step.txt'), `step ${i}\n`);
+    git('-C', passCode, 'add', '.');
+    git('-C', passCode, 'commit', '-qm', `step ${i}`);
+    commits.push(git('-C', passCode, 'rev-parse', 'HEAD'));
+  }
+  git('clone', '-q', '--mirror', passCode, passSource);
+  fs.mkdirSync(passPc, { recursive: true });
+  git('clone', '-q', '--mirror', passSource, passMirror);
+  git('-C', passCode, 'switch', '-qc', 'local-only-3395');
+  put(path.join(passCode, 'step.txt'), 'unpublished\n');
+  git('-C', passCode, 'add', '.');
+  git('-C', passCode, 'commit', '-qm', 'unpublished');
+  const localOnlyPin = git('-C', passCode, 'rev-parse', 'HEAD');
+  git('--git-dir', passMirror, 'fetch', '-q', passCode, 'HEAD:refs/heads/local-only-3395');
+  git('-C', passCode, 'switch', '-q', 'main');
+  const { fixtureGitHub } = require(path.join(tools, 'janitor_neon_tests.js'));
+  const apiDir = path.join(fixture, 'api3395');
+  const github = fixtureGitHub(apiDir, put);
+  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({ 3396: 'closed', 3055: 'open', 3081: 'open' }));
+  const passQueue = path.join(passPc, 'queue');
+  for (const folder of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(passQueue, folder), { recursive: true });
+  const seedRelayClone = name => {
+    const dir = path.join(passPc, 'board/issue-3396', name);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    git('clone', '-q', '--no-hardlinks', passSource, dir);
+    dateTree(dir, old);
+    return dir;
+  };
+  const seedEndedCache = job => {
+    const cache = path.join(passPc, job, 'repo/godot/.godot');
+    put(path.join(cache, 'imported/ship.ctex'), job);
+    put(path.join(passPc, job, 'done.txt'), 'PASS\n');
+    dateTree(path.join(passPc, job), old);
+    return cache;
+  };
+  const nightClone = seedRelayClone('nightly-clone');
+  const nightCache = seedEndedCache('opus3395n');
+  const passEnv = {
+    USERPROFILE: passProfile, PC_TEST_MIRROR: passMirror, PC_TEST_SOURCE: passSource,
+    PC_TEST_RELAY_SOURCE: passSource, PC_TEST_RELAY2_SOURCE: passSource, PC_TEST_GH: github.exe,
+    PC_TEST_JANITOR_RAM_MIB: '32768', PC_TEST_COMMAND_LINES: 'fixture',
+  };
+  // At 400 GB target, --nightly skips disk scans and keeps both.
+  const nightAtTarget = ps(janitor, ['--nightly'], {
+    ...passEnv, PC_TEST_JANITOR_NOW: '2026-12-08T09:30:00Z', PC_TEST_SPACE_FREE_MB: String(400 * 1024),
+  });
+  assert.match(nightAtTarget, /janitor skipped disk scans: free space already meets target/);
+  assert(exists(nightClone) && exists(nightCache), nightAtTarget);
+  // Below target (249 GB), --nightly runs both Clear-BoardRelayClones and Invoke-FinishedOutputCleanup.
+  const nightBelow = ps(janitor, ['--nightly'], {
+    ...passEnv, PC_TEST_JANITOR_NOW: '2026-12-09T09:30:00Z', PC_TEST_SPACE_FREE_MB: String(249 * 1024),
+  });
+  assert(!exists(nightClone), `nightly below target must clear relay clone\n${nightBelow}`);
+  assert(!exists(nightCache), `nightly below target must clear finished import cache\n${nightBelow}`);
+  // --after-job also runs both Clear-BoardRelayClones and Invoke-FinishedOutputCleanup.
+  const afterClone = seedRelayClone('after-job-clone');
+  const afterCache = seedEndedCache('opus3395a');
+  const afterJob = ps(janitor, ['--after-job'], {
+    ...passEnv, PC_TEST_JANITOR_NOW: '2026-12-09T14:00:00Z', PC_TEST_SPACE_FREE_MB: String(249 * 1024),
+  });
+  assert(!exists(afterClone), `after-job must clear relay clone\n${afterJob}`);
+  assert(!exists(afterCache), `after-job must clear finished import cache\n${afterJob}`);
+
+  // 3. Clear-ExportFolders: proven build\export-<issue>-<hex> older than 3 h, keeping newest proven per issue and unproven/protected exports.
+  const exportNow = '2026-12-10T15:00:00Z';
+  const hoursAgo = h => new Date(Date.parse(exportNow) - h * 3600e3);
+  const buildDir = path.join(passPc, 'build');
+  const mkExport = (name, hours, files = {}) => {
+    const dir = path.join(buildDir, name);
+    put(path.join(dir, 'Voidsworn.exe'), 'exe');
+    put(path.join(dir, 'Voidsworn.pck'), name);
+    for (const [f, content] of Object.entries(files)) put(path.join(dir, f), content);
+    dateTree(dir, hoursAgo(hours));
+    return dir;
+  };
+  const [pOld, pNew, pQueued, pProc, pKeep, pBusy, pOtherOld, pOtherNew, , pCompleteOld, pFailedNew] = commits;
+  const expOldViaJob = mkExport(`export-3055-${pOld.slice(0, 8)}`, 20);
+  const jobAttempt = path.join(passPc, 'opus3055exe/out_20261209_090000_1');
+  put(path.join(jobAttempt, 'checkouts.txt'), `new ${pOld}\n`);
+  put(path.join(jobAttempt, 'exe/g2_export_log.txt'), `OK, not promoted: ${expOldViaJob}\\Voidsworn.exe\n`);
+  const expNew = mkExport(`export-3055-${pNew.slice(0, 8)}`, 0.5, { 'export_receipt.txt': `commit ${pNew}\n` });
+  const expNoProof = mkExport('export-3055-deadbeef', 20);
+  const expLocalOnly = mkExport(`export-3055-${localOnlyPin.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${localOnlyPin}\n` });
+  const expFailOnly = mkExport('export-3055-baadf00d', 20);
+  put(path.join(passPc, 'EXE3055R7B/g2_export_log.txt'), `FAIL: ${expFailOnly} already exists\ncommit baadf00d${'0'.repeat(32)}\n`);
+  const expQueued = mkExport(`export-3055-${pQueued.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${pQueued}\n` });
+  put(path.join(passQueue, 'q_3055_check.bat'), `rem uses ${path.basename(expQueued)}\n`);
+  const expProc = mkExport(`export-3055-${pProc.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${pProc}\n` });
+  const expKeep = mkExport(`export-3055-${pKeep.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${pKeep}\n` });
+  put(path.join(passPc, 'janitor_keep.txt'), expKeep + '\n');
+  const expBusy = mkExport(`export-3055-${pBusy.slice(0, 8)}`, 1, { 'export_receipt.txt': `commit ${pBusy}\n` });
+  const expOtherOld = mkExport(`export-3081-${pOtherOld.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${pOtherOld}\n` });
+  const expOtherNew = mkExport(`export-3081-${pOtherNew.slice(0, 8)}`, 10, { 'export_receipt.txt': `commit ${pOtherNew}\n` });
+
+  // Artoo on PR 3402: an older complete export must never go because a newer pin-only failed folder exists.
+  const expCompleteOld = mkExport(`export-3410-${pCompleteOld.slice(0, 8)}`, 20, { 'export_receipt.txt': `commit ${pCompleteOld}\n` });
+  const expFailedNew = path.join(buildDir, `export-3410-${pFailedNew.slice(0, 8)}`);
+  put(path.join(expFailedNew, 'export_receipt.txt'), `commit ${pFailedNew}\nFAIL: export stopped before Voidsworn.pck\n`);
+  dateTree(expFailedNew, hoursAgo(10));
+
+  const exportEnv = {
+    ...passEnv, PC_TEST_JANITOR_NOW: exportNow, PC_TEST_SPACE_FREE_MB: String(249 * 1024),
+    PC_TEST_COMMAND_LINES: `Voidsworn.exe "${expProc}\\Voidsworn.exe"`,
+  };
+  // Test exports are report only (issue 3395, Artoo on PR 3402): proven older ones are reported, never deleted.
+  const expReported = [expOldViaJob, expOtherOld, expCompleteOld];
+  const expKept = [expNew, expNoProof, expLocalOnly, expFailOnly, expQueued, expProc, expKeep, expBusy, expOtherNew, expFailedNew];
+  const expDry = ps(janitor, ['--dry-run'], exportEnv);
+  for (const dir of [...expReported, ...expKept]) assert(exists(dir), `dry run must keep ${dir}`);
+  for (const dir of expReported) assert(expDry.includes(`old export report only: ${dir}`), `dry run must report ${dir}\n${expDry}`);
+  assert(!expDry.includes('old export would remove: ' + buildDir), `dry run must not plan a test export delete\n${expDry}`);
+  const expLive = ps(janitor, ['--low-space'], exportEnv);
+  for (const dir of [...expReported, ...expKept]) assert(exists(dir), `test exports are report only and must stay: ${dir}\n${expLive}`);
+  for (const dir of expReported) assert(expLive.includes(`old export report only: ${dir}`), `live run must report ${dir}\n${expLive}`);
+  assert(!expLive.includes('old export removed: ' + buildDir), `live run must not delete a test export\n${expLive}`);
+  assert(exists(path.join(expCompleteOld, 'Voidsworn.pck')), 'older complete export must keep its pck when a newer pin-only failed folder exists');
+  // Artoo on PR 3402 (a1684c80): the report-only pass must not hold export-promote.lock, or a promote in g2_export.bat fails.
+  const exportSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'tools', 'pc', 'janitor_export.ps1'), 'utf8');
+  const releaseAt = exportSrc.indexOf('if ($lock) { $lock.Dispose(); $lock = $null }');
+  assert(releaseAt > 0 && releaseAt < exportSrc.indexOf('if ($testExports.Count) {'), 'promote lock must be released before the test-export report pass');
+  assert.match(expLive, new RegExp(`${expNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*newest proven test export for issue #3055`));
+  assert.match(expLive, new RegExp(`${expNoProof.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*no receipt or log names a pinned commit`));
+  assert.match(expLive, new RegExp(`${expLocalOnly.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*not confirmed on GitHub`));
+  assert.match(expLive, new RegExp(`${expFailOnly.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*no receipt or log names a pinned commit`));
+  assert.match(expLive, new RegExp(`${expQueued.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*queue bat names this folder`));
+  assert.match(expLive, new RegExp(`${expProc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*running process names this folder`));
+  assert.match(expLive, new RegExp(`${expKeep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*on the Board keep list`));
+  assert.match(expLive, new RegExp(`${expBusy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*written in the last 3 hours`));
+  assert.match(expLive, new RegExp(`${expOtherNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*newest proven test export for issue #3081`));
+  console.log('PASS #3395: 250 GB watcher trigger (249 vs 251 GB, 60m/10m cooldown, override), all-pass cleaners on --nightly/--after-job, test exports report only (older complete export kept beside a newer pin-only failed folder)');
 }
 try {
-  if (process.argv.includes('--issue-3380')) {
+  if (process.argv.includes('--issue-3395')) {
+    checkIssue3395();
+  } else if (process.argv.includes('--issue-3380')) {
     checkBoardRelayClones();
   } else if (process.argv.includes('--issue-3363')) {
     checkFinishedOutputs();
@@ -981,7 +1323,7 @@ try {
     if (!process.argv.includes('--issue-2777')) {
       checkInterruptedPacks('fetch');
       checkStalePacks();
-      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkBoardRelayClones(); }
+      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkBoardRelayClones(); checkIssue3395(); }
     }
   }
 } finally {

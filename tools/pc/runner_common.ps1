@@ -154,18 +154,19 @@ function Get-PcFacts {
 }
 function Get-PcDiskSettings($file) {
   $defaults = (Get-PcFacts).disk
-  $floor = [int]$defaults.floorGb; $target = [int]$defaults.targetGb
-  if ($floor -lt 1 -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
+  $floor = [int]$defaults.floorGb; $watch = [int]$defaults.watchCleanGb; $target = [int]$defaults.targetGb
+  if ($floor -lt 1 -or $watch -lt $floor -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
   if (Test-Path -LiteralPath $file) {
     foreach ($line in [IO.File]::ReadAllLines($file)) {
       if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
+      if ($line -match '^\s*janitor_watch_gb\s*=\s*(\d+)\s*$') { $watch = [int]$Matches[1] }
       if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
         $target = [int]$Matches[1]
         if ($target -eq 150) { $target = [int]$defaults.targetGb } # PR 2551: the old generated default follows the current default.
       }
     }
   }
-  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
+  return @{ Floor = $floor; Watch = [math]::Max($floor, $watch); Target = [math]::Max($floor, $target) }
 }
 function Read-PcFreeBytes($drive) {
   if ($test -and $script:spaceSequence) {
@@ -219,17 +220,63 @@ function Wait-RunnerTiming([string]$step, [int]$milliseconds) {
 function Test-GeneratedImportFile($path) {
   return $path -match '\A(?:imported/[^/]+\.(?:ctex|stex|md5|scn|res|mesh|sample|oggvorbisstr|fontdata|translation|bin)|shader_cache/(?:[^/]+/)*[^/]+\.(?:cache|bin|cache2)|editor/(?:[^/]+\.(?:cfg|res|folding|cache|bin)|filesystem_(?:cache|update)[0-9]+|recent_dirs|project_editor_layout\.cfg)|(?:\.gdignore|uid_cache\.bin|global_script_class_cache\.cfg|scene_groups_cache\.cfg|extension_list\.cfg|filesystem_cache[0-9]+))\z'
 }
-function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $stageRoot = $null) {
-  # Only pending/running queue entries and waiters, never the done or failed queue history.
+function Get-CommandLines {
+  # $null means the list could not be read: cleanup callers keep. Command lines stay out of the log (PR 1266).
+  if ($test -and $env:PC_TEST_PROCESS_LIST_UNREADABLE -eq '1') { return $null }
+  if ($test -and $null -ne $env:PC_TEST_COMMAND_LINES) {
+    return ,@($env:PC_TEST_COMMAND_LINES -split "`n" | Where-Object { $_ } | ForEach-Object {
+      if ($_ -match '\A([0-9]+) (.+)\z') { [pscustomobject]@{ Id = [int]$Matches[1]; Name = 'fixture'; Line = $Matches[2] } }
+      else { [pscustomobject]@{ Id = 0; Name = 'fixture'; Line = $_ } }
+    })
+  }
+  try {
+    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -or $_.Name -eq 'agy.exe' } |
+      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = [string]$_.CommandLine
+        ParentId = $_.ParentProcessId; Created = $_.CreationDate; Image = $_.ExecutablePath } })
+  }
+  catch { return $null }
+}
+function Assert-NoProcessUses($dir, $processes = $script:commandLines) {
+  if ($null -eq $processes) { throw 'running processes could not be checked' }
+  # The whole folder name only: opus121 must not match a command line that names opus1211 (R8 dry run).
+  $needle = [regex]::Escape($dir.FullName.TrimEnd('\','/').Replace('\','/')) + '(?=$|[/"''\s])'
+  # A job can launch its namesake bat from a checkout, then wait on a file in its output folder without naming that folder.
+  $batch = '(?:^|[/"''\s])' + [regex]::Escape($dir.Name) + '\.bat(?=$|["''\s])'
+  foreach ($process in $processes) {
+    $line = "$($process.Line) $($process.Image)".Replace('\','/')
+    if ($line -match $needle -or $line -match $batch) { throw "a running process names this folder (process $($process.Id) $($process.Name))" }
+  }
+}
+function Find-CleanupWaiterProcess($pcRoot, $file, $processes) {
+  $path = $file.FullName.Replace('\','/')
+  $paths = @([regex]::Escape($path))
+  # A waiter can start from the PC root or one of the script's parent folders. A bare leaf is ambiguous and holds.
+  $relative = $path.Substring($pcRoot.Length + 1)
+  while ($relative) {
+    $paths += '(?:\.\.?/)*' + [regex]::Escape($relative)
+    $slash = $relative.IndexOf('/')
+    if ($slash -lt 0) { break }
+    $relative = $relative.Substring($slash + 1)
+  }
+  $needle = '(?:^|[\s"''=&|<>()])(?:' + ($paths -join '|') + ')(?=$|[\s"''&|<>()])'
+  foreach ($process in $processes) {
+    if ($process.Line -and $process.Line.Replace('\','/') -match $needle) { return $process }
+  }
+}
+function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $processes, $stageRoot = $null) {
+  # Pending/running queue entries count even without a process. Waiters only count while in a command line.
   $patterns = @(foreach ($target in $targets) {
     $rel = $target.FullName.Substring($pcRoot.Length + 1).Replace('\','/')
     '(?<![a-z0-9_.-])' + [regex]::Escape($rel) + '(?=$|[^a-z0-9_.-])'
     if ($target.Name -match '\A(?:(?:job|opus)[0-9]|slot_(?:gpu_|cpu)|[0-9a-f]{32}\z)') {
       '(?<![a-z0-9])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9]|\.bat\b)'
+    } elseif ($target.Name -cmatch '\Aexport-[1-9][0-9]*-[0-9a-f]{7,40}\z') {
+      '(?<![a-z0-9-])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9-]|\.bat\b)'
     }
   })
   if ($stageRoot) { $patterns += '(?<![a-z0-9_.-])' + [regex]::Escape($stageRoot.Name) + '(?=$|[/]?[\s"''])' }
   $pattern = $patterns -join '|'
+  $commandText = $processes.Line -join "`n"
   $queues = @('queue','queue/running','queue_b','queue_b/running' | ForEach-Object { Join-Path $pcRoot $_ })
   $waiters = @($pcRoot) + @('board','waiters','board/waiters' | ForEach-Object { Join-Path $pcRoot $_ }) + @($homes)
   foreach ($scriptDir in (($queues + $waiters) | Select-Object -Unique)) {
@@ -245,9 +292,20 @@ function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $stageRoot =
       $queueBat = $scriptDir -in $queues -and $file.Extension -in @('.bat','.cmd','.ps1')
       $waiter = $file.BaseName -match 'wait' -and $file.Extension -in @('.bat','.cmd','.ps1','.py','.js')
       if (-not ($queueBat -or $waiter)) { continue }
-      if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked queue bat or waiter: $($file.Name)" }
+      $waitProcess = $null
+      if (-not $queueBat -and $null -ne $processes) {
+        if ($commandText.IndexOf($file.Name, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        $waitProcess = Find-CleanupWaiterProcess $pcRoot $file $processes
+        if (-not $waitProcess) { continue }
+      }
+      if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($waitProcess) { throw "linked live waiter ($($file.FullName), PID $($waitProcess.Id))" }
+        throw "linked queue bat or waiter: $($file.FullName)"
+      }
       if ($file.Name -match $pattern -or [IO.File]::ReadAllText($file.FullName).Replace('\','/') -match $pattern) {
-        throw "queue bat or waiter names this folder ($($file.Name))"
+        if ($queueBat) { throw "queue bat names this folder ($($file.FullName))" }
+        if ($waitProcess) { throw "live waiter names this folder ($($file.FullName), PID $($waitProcess.Id))" }
+        throw "waiter names this folder ($($file.FullName)); running processes could not be checked"
       }
     }
   }
@@ -935,15 +993,20 @@ function Invoke-WatcherDiskJanitor($pcRoot) {
   $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($pcRoot))
   $settings = Get-PcDiskSettings (Join-Path $pcRoot 'work217/runner_settings.txt')
   $free = Read-PcFreeBytes $drive
-  if ($free -ge (Get-PcJanitorWatchGate $settings) -or $free -ge ($settings.Target * 1GB) -or (Cleanup-Paused $pcRoot)) { return }
+  $gate = Get-PcJanitorWatchGate $settings
+  $start = [math]::Max($gate, [long]$settings.Watch * 1GB)
+  if ($free -ge $start -or $free -ge ($settings.Target * 1GB) -or (Cleanup-Paused $pcRoot)) { return }
   # A held lock means a pass is already doing the work. The janitor itself takes the lock and admits the run.
+  $cooldown = if ($free -lt $gate) { 10 } else { 60 }
+  $now = [DateTime]::UtcNow
+  if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
   $probe = $null
   try {
     $probe = Open-CleanupLock (Join-Path $pcRoot 'janitor.lock') $true
     if ($probe) {
       $reader = [IO.StreamReader]::new($probe, $utf8, $false, 1024, $true)
       try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
-      if ($line -match '^([0-9]{1,19}) \d{8}$' -and [long]$Matches[1] -gt [DateTime]::UtcNow.AddMinutes(-10).Ticks) { return }
+      if ($line -match '^([0-9]{1,19}) \d{8}$' -and [long]$Matches[1] -gt $now.AddMinutes(-$cooldown).Ticks) { return }
     }
   } catch [IO.IOException] { return }
   finally { if ($probe) { $probe.Dispose() } }

@@ -102,6 +102,16 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. A full ship job refuses
   to start inside a warm Codex lane. Queue it separately so it can get its own slot. The ship job keeps a
   checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
+  The ship job takes a separate lock in `JOB_DIR` (`.ship-job-lock.json`) before copying the running batch or rotating
+  `out`. A duplicate launch stops with the holder's name and PID on the console or in the caller's log. It leaves the
+  running attempt's files alone. The lock is held through the final report and scratch cleanup, and a new launch can
+  reclaim it from a dead holder.
+  The ship job locks its recipe folder before taking a warm slot and keeps the lock through all stages, export and report
+  collection. Another job for that folder waits up to 3600 seconds (`SHIP_LOCK_WAIT_SECONDS` can lower this). Its
+  `out\result.txt` names the holder while waiting and records when a dead holder is reclaimed. Different hulls can still
+  build in parallel. Lock records are stored in `.ship-job-locks` beside the hull folders. No hull files are moved or deleted.
+  The shared installed `ship_job.bat` uses `pc/ship_recipe_lock.js` from tools_live. Refresh tools_live when installing this
+  batch, after older jobs that do not take both locks have finished.
 - `ships`: verify the slot fleet from checkout and record its identity. For a private checkout only, copy built hulls
   from `LB_SHIPS` (default `build\godot`): `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
@@ -297,6 +307,9 @@ says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
+For an outer wrapper that builds one known hull in the shared recipe root, add `rem PC_GPU_SHIP=chorus_C11`.
+The queue keeps it pending while that hull is held, without spending an attempt. A wrapper that chooses its hull at
+runtime, uses a private recipe root or builds several hulls should omit the mark. The ship job still locks each folder.
 The optional numbers declare RAM and VRAM in GiB for the watchdog steps. Give each parallel
 job its own output folder and warm checkout or private bench home. Unmarked batches still run alone in the main
 watcher because they may write into the shared build. Before either kind of claim, the watcher looks for a free warm
@@ -479,8 +492,7 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
-The main watcher checks once a minute even with an empty queue. Below the GPU disk gate (42 GB with the default settings),
-it starts the installed janitor in the background. The shared lock prevents overlap and low-space runs can retry after ten minutes at that gate.
+The main watcher checks once a minute even with an empty queue and starts the installed janitor in the background once C: falls below `disk.watchCleanGb` (250 GB in `tools/pc/facts.json`, overridable via `janitor_watch_gb` in `work217/runner_settings.txt`), so cleanup starts early instead of waiting until C: drains to the 42 GB GPU disk gate (`min_free_gb` 30 GB plus the 12 GiB warm-slot budget). Above the 42 GB gate the watcher probe uses a 60-minute cooldown; below 42 GB it retries every 10 minutes. The 30 GB job floor, the 42 GB job-start gate and the runner's job-start cleanup below 400 GB stay unchanged (issue 3395).
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
 janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
 priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
@@ -493,9 +505,10 @@ Issue 3363 adds an oldest-first pass for four finished outputs. It removes only 
 - Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
 - A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
 
-Low-space cleanup also clears clean, GitHub-confirmed relay clones directly under `board/issue-<N>/`, keeping the newest clone of each open issue (issue 3380).
+Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs both the finished-output pass and the `board/issue-<N>/` relay-clone pass whenever C: is below target, keeping the newest clone of each open issue (issues 3380 and 3395). In `board/issue-<N>/` relay clones, untracked outputs rebuilt by the clone's tracked `JOIN*.bat` count as clean only when every untracked file is named in the clone's tracked whole-file sha256 list, its tracked split parts are present and unchanged, and both the joined file and its concatenated parts match that sha256; any other untracked file, sha mismatch, missing list or modified tracked file keeps the clone (issue 3403). Export cleanup only reports `build\export-<issue>-<hex>` test exports (older than 3 hours, a receipt or log naming a GitHub-confirmed commit); it deletes none of them until an exact folder plus a successful EXE/PCK receipt proves a spare copy (issue 3395, Artoo on PR 3402).
 
-Live processes, queue bats, waiter scripts, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
+Live processes, pending or running queue bats, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
+A waiter holds cleanup only while a running command line names its script, and the log gives its file and PID. If the process list cannot be read, cleanup holds. The check never moves or deletes waiter scripts.
 
 **Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
 relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)

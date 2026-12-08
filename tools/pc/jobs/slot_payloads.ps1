@@ -328,8 +328,6 @@ function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config, $ledger)
 
 function Get-QueueImportCheckpoint($repo, $godot, $pin) {
   if ($env:PC_GPU_QUEUE_BATCH_SHA -cnotmatch '\A[0-9a-f]{64}\z' -or -not $env:PC_GPU_QUEUE_JOB) { return }
-  $tools = Join-Path (Split-Path -Parent (Get-JobToolsPc)) 'hashes.txt'
-  Assert-NoLinks $tools
   $cache = Assert-PayloadPath $repo 'godot/.godot'
   $items = [Collections.Generic.Stack[IO.FileSystemInfo]]::new()
   $items.Push((Get-Item -LiteralPath $cache -Force))
@@ -351,7 +349,13 @@ function Get-QueueImportCheckpoint($repo, $godot, $pin) {
       $files[$item.FullName.Substring($repo.Length + 1).Replace('\', '/')] = Hash $item.FullName
     }
   }
-  $lines = @($env:PC_GPU_QUEUE_JOB, $env:PC_GPU_QUEUE_BATCH_SHA, $pin, (Hash $godot), (Hash $tools))
+  # A plain --import reads the project and the engine, not the installed queue tools.
+  # The pin covers clean tracked files. The list below proves local inputs and the finished cache.
+  $lines = @('queue-import-v2', $env:PC_GPU_QUEUE_JOB, $env:PC_GPU_QUEUE_BATCH_SHA, $pin, (Hash $godot))
+  if ($godot -match '(?i)_console\.exe$') {
+    $engine = $godot -replace '(?i)_console\.exe$', '.exe'
+    if ([IO.File]::Exists($engine)) { $lines += Hash $engine }
+  }
   $keys = [string[]]@($files.Keys)
   [Array]::Sort($keys, [StringComparer]::Ordinal)
   $lines += @(foreach ($key in $keys) { "$($files[$key]) $key" })
