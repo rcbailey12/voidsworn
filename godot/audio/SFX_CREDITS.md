@@ -117,3 +117,7 @@ Acid Thorns (issue 1877, picks Nov 29 2026):
 | wep_chorus_thorn | ElevenLabs wave T, take 3 | Fire |
 | imp_chorus_thorn | ElevenLabs wave T, take 3 | Bite |
 | imp_chorus_thorn_crumble | ElevenLabs wave T, take 3 | Crumble |
+
+Sound J1 (issue 3147, Ryan's picks Dec 7 2026): the 20 clip sets ending `_j1` were generated with ElevenLabs on the owner's
+paid account (same terms). Takes and mastering: `contrib/opus/sound/keepers_j1.json`; prompts: `elevenlabs_wavei.json`,
+`elevenlabs_j1_reroll.json`, `elevenlabs_j1_reroll3.json` there.

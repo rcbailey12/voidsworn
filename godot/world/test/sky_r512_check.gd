@@ -413,6 +413,26 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(shared_disc_soft), "podium/dead-star shared_disc_shader(WS.disc_soft()) compiles with 0 shader errors")
 	_check(_compiles(shared_haze), "podium/dead-star shared_haze_shader(WS.DISC_HAZE) compiles with 0 shader errors")
 	_check(_compiles(shared_lens), "podium/dead-star shared_lens_shader(WS.LENS) compiles with 0 shader errors")
+	# issue 3217 (Neon, look_3068r2): no radial seam where the angle wraps, and no lens border on screen
+	for pair in [["DISC", shared_disc], ["DISC_SOFT", shared_disc_soft], ["DISC_HAZE", shared_haze], ["LENS", shared_lens]]:
+		var code: String = pair[1]
+		_check(code.contains("ring_fbm(") and not code.contains("wfbm(vec2("),
+			"%s draws its swirl with ring_fbm (noise on a circle), never flat noise fed the wrapping angle" % pair[0])
+	_check(shared_lens.contains("ALPHA = 1.0 - smoothstep(0.7, 1.0, r);"), "the dead-star lens fades out well inside its quad")
+	# Artoo on PR 3227: GLSL leaves smoothstep undefined when edge0 >= edge1, so the lens uses rising edges only
+	var lens_desc := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var desc_found := []
+	for m in lens_desc.search_all(WS.LENS):
+		if float(m.get_string(1)) >= float(m.get_string(2)):
+			desc_found.append(m.get_string(0))
+	_check(desc_found.is_empty(), "the dead-star lens has no smoothstep with a falling edge pair %s" % str(desc_found))
+	_check(shared_lens.contains("float off_screen = smoothstep(-0.08, 0.0, max(out_uv.x, out_uv.y));")
+		and shared_lens.contains("max(max(on_disc, on_core), off_screen)") and not shared_lens.contains("suv = mix(suv, SCREEN_UV"),
+		"the dead-star lens fades the bent picture to the plain one before a bent pixel leaves the screen, never sliding the sample point")
+	_check(shared_lens.contains("float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);"),
+		"the dead-star lens finds its black core by the ray's closest pass, not a depth flip at the limb")
+	_check(shared_lens.contains("1.0 - smoothstep(disc_r_solid, disc_reach, rho)") and shared_lens.contains("float plain_w"),
+		"the dead-star lens finds the disc from its plane and blends pictures, not sample points (no dotted edge or streaks)")
 	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_apply_doppler(c,", "hs_blackbody_color(temp_u)", "hs_photon_ring_profile(b -"])
 		and _uses_shared(MAP_SH.BH_DISC, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"])
 		and _uses_shared(MAP_SH.BH_LENSED, ["hs_photon_ring_profile(th -", "0.011 / rw", "hs_ring_structure("])
@@ -511,26 +531,26 @@ func _check_shaders_and_assets() -> void:
 		if img == null: continue
 		if path.contains("p1_galaxy"):
 			var center := img.get_pixel(exp_size.x / 2, exp_size.y / 2)
-			# The plate has no baked elliptical cutoff now. Its faint outer glow has
-			# successive falloff bands and the rectangular export ends near black.
+			# Issue 3120: the plate ends in its inscribed ellipse. Its outer glow fades in
+			# successive bands inside the ellipse and the rectangular export edge is exactly black.
 			var border_peak := 0.0
 			var dust_peak := 0.0
 			var rings := [0.0, 0.0, 0.0]
 			var half_size := Vector2(exp_size - Vector2i.ONE) * 0.5
 			for i in 72:
-				var axis := Vector2.from_angle(TAU * float(i) / 72.0)
-				axis /= maxf(absf(axis.x), absf(axis.y))
+				var round_axis := Vector2.from_angle(TAU * float(i) / 72.0)
+				var axis := round_axis / maxf(absf(round_axis.x), absf(round_axis.y))
 				var border := img.get_pixelv(Vector2i((Vector2.ONE + axis) * half_size))
 				border_peak = maxf(border_peak, maxf(maxf(border.r, border.g), maxf(border.b, border.a)))
 				for j in rings.size():
-					var c := img.get_pixelv(Vector2i((Vector2.ONE + axis * [0.82, 0.91, 0.98][j]) * half_size))
+					var c := img.get_pixelv(Vector2i((Vector2.ONE + round_axis * [0.45, 0.60, 0.75][j]) * half_size))
 					rings[j] += maxf(c.r, maxf(c.g, c.b)) / 72.0
 				for r: float in [0.18, 0.32, 0.49, 0.64]:
 					dust_peak = maxf(dust_peak, img.get_pixelv(Vector2i((Vector2.ONE + axis * r) * half_size)).a)
 			_check(center.r > 0.7 and center.a < 0.12 and dust_peak > 0.6,
 				"%s has a bright core and dust-only alpha with dense lanes (R %.2f, core alpha %.2f, dust peak %.2f)"
 				% [path.get_file(), center.r, center.a, dust_peak])
-			_check(rings[0] > rings[1] and rings[1] > rings[2] * 2.0 and rings[2] > 0.005 and border_peak <= 3.0 / 255.0,
+			_check(rings[0] > rings[1] * 1.5 and rings[1] > rings[2] * 1.5 and rings[2] > 0.002 and border_peak == 0.0,
 				"%s has a graded outer halo and a near-black export boundary (rings %s, peak %.4f)"
 				% [path.get_file(), rings, border_peak])
 	var dither := ResourceLoader.load("res://world/sky/hs_dither.png") as Texture2D

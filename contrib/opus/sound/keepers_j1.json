@@ -1,0 +1,352 @@
+{
+ "note": "Issue 3147 run 3: Ryan's Sound J1 picks (Dec 7 2026 16:35 UTC), relay voidsworn-relay-2 pc-out-3147picks 1a2e8f05 folder picks_20261207_ryan/audio. One keeper per picked take; 'set' is the clip set it joins in clips/index.json. 40 Hz high-pass and the 8 kHz soft top on every take; the Null Lance charge takes 3 kHz (Neon r2: faint 6 kHz sheen on r2 t3). Run 4 (Ryan Dec 7 17:43 UTC): hit_heavy_debris r4 t2 (2 s, no head trim so the heavy hit keeps its tail) and shield_sputter r4 t2 come from relay_r4 (wave r4). The r3 debris picks stay mastered as the fallback set, not wired.",
+ "relay": {
+  "repo": "rcbailey12/voidsworn-relay-2",
+  "branch": "pc-out-3147picks",
+  "commit": "1a2e8f05b1a324215991505bce796e5af85d1147"
+ },
+ "targets_db": {
+  "weapon": -12,
+  "impact": -14,
+  "shield": -14,
+  "damage": -14,
+  "death": -11,
+  "event": -14,
+  "ui": -16,
+  "amb": -26
+ },
+ "keepers": [
+  {
+   "id": "boom_s_chorus_wavei",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "boom_s_chorus_wavei_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "boom_s_chorus_j1"
+  },
+  {
+   "id": "death_tail_chorus_j1r2",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_tail_chorus_j1r2_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_tail_chorus_j1"
+  },
+  {
+   "id": "death_vent_chorus_j1r2",
+   "wave": "picks",
+   "take": "t2",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_vent_chorus_j1r2_t2",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_vent_chorus_j1"
+  },
+  {
+   "id": "death_run_chorus_j1r2",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_run_chorus_j1r2_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_run_chorus_j1"
+  },
+  {
+   "id": "death_run_chorus_j1r2",
+   "wave": "picks",
+   "take": "t2",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_run_chorus_j1r2_t2",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_run_chorus_j1"
+  },
+  {
+   "id": "chunk_cool_chorus_j1r2",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "chunk_cool_chorus_j1r2_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "chunk_cool_chorus_j1"
+  },
+  {
+   "id": "hulk_vent_chorus_j1r2",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "hulk_vent_chorus_j1r2_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "hulk_vent_chorus_j1"
+  },
+  {
+   "id": "death_crack_chorus_wavei",
+   "wave": "picks",
+   "take": "t1",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_crack_chorus_wavei_t1",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_crack_chorus_j1"
+  },
+  {
+   "id": "death_powerdown_chorus_wavei",
+   "wave": "picks",
+   "take": "t1",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_powerdown_chorus_wavei_t1",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_powerdown_chorus_j1"
+  },
+  {
+   "id": "boom_s_ithar_wavei",
+   "wave": "picks",
+   "take": "t3",
+   "cat": "death",
+   "src": "auto",
+   "out": "boom_s_ithar_wavei_t3",
+   "hp": 40,
+   "lp": 8000,
+   "set": "boom_s_ithar_j1"
+  },
+  {
+   "id": "boom_l_ithar_wavei",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "boom_l_ithar_wavei_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "boom_l_ithar_j1"
+  },
+  {
+   "id": "death_tail_ithar_wavei",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_tail_ithar_wavei_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_tail_ithar_j1"
+  },
+  {
+   "id": "death_vent_ithar_j1r2",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_vent_ithar_j1r2_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_vent_ithar_j1"
+  },
+  {
+   "id": "death_run_ithar_j1r2",
+   "wave": "picks",
+   "take": "t2",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_run_ithar_j1r2_t2",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_run_ithar_j1"
+  },
+  {
+   "id": "chunk_cool_ithar_wavei",
+   "wave": "picks",
+   "take": "t3",
+   "cat": "death",
+   "src": "auto",
+   "out": "chunk_cool_ithar_wavei_t3",
+   "hp": 40,
+   "lp": 8000,
+   "set": "chunk_cool_ithar_j1"
+  },
+  {
+   "id": "death_powerdown_ithar_wavei",
+   "wave": "picks",
+   "take": "t3",
+   "cat": "death",
+   "src": "auto",
+   "out": "death_powerdown_ithar_wavei_t3",
+   "hp": 40,
+   "lp": 8000,
+   "set": "death_powerdown_ithar_j1"
+  },
+  {
+   "id": "board_grapple_chorus_wavei",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "impact",
+   "src": "auto",
+   "out": "board_grapple_chorus_wavei_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "board_grapple_chorus_j1"
+  },
+  {
+   "id": "hit_heavy_debris_j1r3",
+   "wave": "picks",
+   "take": "t3",
+   "cat": "impact",
+   "src": "auto",
+   "out": "hit_heavy_debris_j1r3_t3",
+   "hp": 40,
+   "lp": 8000,
+   "set": "hit_heavy_debris_j1_r3_fallback"
+  },
+  {
+   "id": "hit_heavy_debris_j1r3",
+   "wave": "picks",
+   "take": "t2",
+   "cat": "impact",
+   "src": "auto",
+   "out": "hit_heavy_debris_j1r3_t2",
+   "hp": 40,
+   "lp": 8000,
+   "set": "hit_heavy_debris_j1_r3_fallback"
+  },
+  {
+   "id": "lance_charge_deathless_nlance_j1r2",
+   "wave": "picks",
+   "take": "t3",
+   "cat": "weapon",
+   "src": "auto",
+   "out": "lance_charge_deathless_nlance_j1r2_t3",
+   "hp": 40,
+   "lp": 3000,
+   "set": "lance_charge_deathless_nlance_j1"
+  },
+  {
+   "id": "wreck_deathless_wavei",
+   "wave": "picks",
+   "take": "t1",
+   "cat": "death",
+   "src": "auto",
+   "out": "wreck_deathless_wavei_t1",
+   "hp": 40,
+   "lp": 8000,
+   "set": "wreck_deathless_j1"
+  },
+  {
+   "id": "wreck_deathless_wavei",
+   "wave": "picks",
+   "take": "t2",
+   "cat": "death",
+   "src": "auto",
+   "out": "wreck_deathless_wavei_t2",
+   "hp": 40,
+   "lp": 8000,
+   "set": "wreck_deathless_j1"
+  },
+  {
+   "id": "wreck_deathless_wavei",
+   "wave": "picks",
+   "take": "t3",
+   "cat": "death",
+   "src": "auto",
+   "out": "wreck_deathless_wavei_t3",
+   "hp": 40,
+   "lp": 8000,
+   "set": "wreck_deathless_j1"
+  },
+  {
+   "id": "wreck_deathless_wavei",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "death",
+   "src": "auto",
+   "out": "wreck_deathless_wavei_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "wreck_deathless_j1"
+  },
+  {
+   "id": "hit_heavy_deathless_j1",
+   "wave": "picks",
+   "take": "t4",
+   "cat": "impact",
+   "src": "auto",
+   "out": "hit_heavy_deathless_j1_t4",
+   "hp": 40,
+   "lp": 8000,
+   "set": "hit_heavy_deathless_j1"
+  },
+  {
+   "id": "hit_heavy_debris_j1r4",
+   "wave": "r4",
+   "take": "t2",
+   "cat": "impact",
+   "src": "auto",
+   "out": "hit_heavy_debris_j1r4_t2",
+   "hp": 40,
+   "lp": 8000,
+   "notrim": true,
+   "set": "hit_heavy_debris_j1"
+  },
+  {
+   "id": "shield_sputter_j1r4",
+   "wave": "r4",
+   "take": "t2",
+   "cat": "shield",
+   "src": "auto",
+   "out": "shield_sputter_j1r4_t2",
+   "hp": 40,
+   "lp": 8000,
+   "set": "shield_sputter_j1"
+  },
+  {
+   "id": "hulk_vent_ithar_j1r5",
+   "wave": "r5",
+   "take": "t1",
+   "cat": "death",
+   "src": "auto",
+   "out": "hulk_vent_ithar_j1r5_t1",
+   "hp": 40,
+   "lp": 8000,
+   "set": "hulk_vent_ithar_j1"
+  },
+  {
+   "id": "acid_sizzle_blend",
+   "wave": "blend",
+   "take": "c",
+   "cat": "damage",
+   "src": "auto",
+   "out": "acid_sizzle_blend_c",
+   "hp": 40,
+   "lp": 8000,
+   "set": "acid_sizzle_j1"
+  }
+ ],
+ "relay_r4": {
+  "repo": "rcbailey12/voidsworn-relay-2",
+  "branch": "pc-out-3147r4",
+  "commit": "fe70d9b2b0c10709faec93fe2d5db7339a6c4905",
+  "folder": "sound_j1r4_86ff1771"
+ },
+ "relay_r5": {
+  "repo": "rcbailey12/voidsworn-relay-2",
+  "branch": "pc-out-3147r5",
+  "folder": "sound_j1r5_4907a176"
+ },
+ "blend_c": "Ryan Dec 8 2026 02:13 UTC picked acid blend C (Board blend of acid_sizzle r1 t1 over r4 t3, Dec 7 18:43 listening page), file acid_blend_C_acid_top_deep_body.mp3 in project files board/1207/acid_blend_1843; mastered here as wave 'blend' take 'c'. Ryan 02:16 UTC confirmed hulk_vent_ithar r5 t1 (Neon's pick)."
+}

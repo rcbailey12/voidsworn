@@ -1,0 +1,72 @@
+{
+ "batch": "elevenlabs_j1_reroll4",
+ "gate": 3,
+ "made_for": "issue 3147 run 3, re-roll of the 3 rows Ryan picked none on (Dec 7 2026 16:35 UTC); plus hit_heavy_debris at 2 s (Board pick a, Dec 7)",
+ "note": "Stage only. 4 takes each. Today's sound stays live on all three routes until Ryan picks. Prompts carry his notes and avoid the playbook 2b traps. Sound runs are standing OK (R457); the Board queues sound_j1_reroll4.bat --live on the PC.",
+ "sfx_model": "eleven_text_to_sound_v3",
+ "max_credits": 845,
+ "waves": {
+  "J1_reroll4": [
+   "hulk_vent_ithar_j1r4",
+   "acid_sizzle_j1r4",
+   "shield_sputter_j1r4",
+   "hit_heavy_debris_j1r4"
+  ]
+ },
+ "items": [
+  {
+   "id": "hulk_vent_ithar_j1r4",
+   "kind": "sfx",
+   "cue": "hulk_vent variant ithar",
+   "today": "hulk_vent",
+   "group": "wave_i_death",
+   "material": "glass",
+   "seconds": 1.2,
+   "influence": 0.7,
+   "prompt": "A fractured glass warship wreck settles over 1.2 seconds. A deep, dark, rounded crystal groan and soft low glass resonance around 80 to 250 Hz, like thick glass slabs shifting under strain, tapering smoothly to silence. No whistle, no singing tone, no pure sine, no air hiss, no steam, no static, no crackle, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "hulk_vent_ithar_wavei",
+   "ryan_note": "Ryan Dec 7: r2 t4 sounds too whistle-y. Lower body, no held tone."
+  },
+  {
+   "id": "acid_sizzle_j1r4",
+   "kind": "sfx",
+   "cue": "acid_sizzle",
+   "today": "acid_sizzle (old pack lasSear, sfx.gd ACID_SIZZLE)",
+   "group": "j1_new",
+   "material": "bio",
+   "seconds": 1,
+   "influence": 0.7,
+   "prompt": "Corrosive acid eating into a starship's armor plate in the vacuum of space, heard only through the hull itself. A dense, dark, low strain of metal slowly being dissolved, with a faint dry corrosive seethe underneath. One short beat, starting at once and fading smoothly. Realistic and serious. No bubbles, no bubbling pops, no fizz, no liquid splash, no cartoon or comedy sound, no hiss, no static, no crackle, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "acid_sizzle_j1",
+   "ryan_note": "Ryan Dec 7: r1 takes sound cartoonish, not like acid in space. No bubbles or pops; structure-borne only."
+  },
+  {
+   "id": "shield_sputter_j1r4",
+   "kind": "sfx",
+   "cue": "shield_sputter",
+   "today": "shield_sputter (old pack arc plus patterShield, sfx.gd SHIELD_SPUTTER)",
+   "group": "j1_new",
+   "seconds": 0.6,
+   "influence": 0.7,
+   "prompt": "A weakened starship energy forcefield gives way after a hit, in the same voice as its impact and collapse sounds. Three short, soft, rounded energy thuds, each with a brief clear harmonic ripple, quick and each weaker than the last, then gone. Dry and close, steady pitch. Clean, controlled, tonal. Not underwater, no whale call, no wobble, no sonar, no 50 Hz hum, no static, no crackle, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "shield_sputter_j1",
+   "ryan_note": "Ryan Dec 7: sounds like a whale underwater, not in line with the rest of the shield sounds. Matched to shd_hit_absorb and shd_break_energy wording."
+  },
+  {
+   "id": "hit_heavy_debris_j1r4",
+   "kind": "sfx",
+   "cue": "hit_heavy",
+   "today": "hit_heavy",
+   "group": "wave_i_replacements",
+   "seconds": 2,
+   "influence": 0.7,
+   "prompt": "Three or four heavy muffled low-frequency structural thuds and dull rumbling debris settling inside a massive armoured ship hull over two full seconds after a hit. Heavily damped dark rumble strictly under 450 Hz thinning smoothly to silence, quiet post-impact settle with no primary blast, no metal clang, no pipe ring, no clinking, no bells. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "hit_heavy_debris_wavei",
+   "ryan_note": "Ryan Dec 7 liked r3 t3 and t2 (0.8 s); the heavy hit needs a 2.4 s tail (sound_weight_check, R187), so the same prompt at 2 s. r3 t3 + t2 stay mastered as the fallback (keepers_j1.json)."
+  }
+ ]
+}
