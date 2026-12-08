@@ -6,6 +6,7 @@
 . (Join-Path $PSScriptRoot 'janitor_export.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
+. (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -697,6 +698,27 @@ function Invoke-JobRelayCleanup($dir, $issue, $temp, $dryRun, $activeLegacy) {
   } finally {
     if ($issueLock) { $issueLock.Dispose() }
     if ($lease) { $lease.Dispose() }
+  }
+}
+function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
+  $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
+  if (-not [IO.File]::Exists($head)) { return }
+  foreach ($slot in (Get-DeepChildren (Join-Path $root 'slots') '\Aslot_gpu_[0-9]+\z')) {
+    if ($script:clock.Elapsed.TotalSeconds -ge $capSeconds -or (Test-DeepTarget)) { break }
+    if (-not [IO.Directory]::Exists((Join-Path $slot.FullName 'saved-leftovers'))) { continue }
+    $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'powershell.exe' } else { 'pwsh' }
+    $words = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $head, 'slotleftovertrim', $slot.Name)
+    if ($dryRun) { $words += 'dry' }
+    $before = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      $out = @(& $exe @words 2>&1 | ForEach-Object { "$_" })
+      foreach ($line in $out) {
+        if (-not $dryRun -and $line -match '\Arelay trim freed bytes: ([1-9][0-9]{0,17})\z') {
+          Add-WouldFree @{ FreeBytes = [long]$Matches[1] }
+        } elseif ($line.Trim()) { Log "slot leftovers: $line" }
+      }
+    } finally { $ErrorActionPreference = $before }
   }
 }
 
@@ -1764,6 +1786,7 @@ try {
   }
   if ($dryRun) { Invoke-StorageUpkeep $root $now $true }
   $mirror = Repo-Mirror
+  Clear-SharedGodotCache $root $mirror $now $dryRun
   # Issue 1186: each Workhorse arm's slot folder keeps its set-aside copies beside its one checkout, like a board lane.
   $slots = @()
   $workRoot = Join-Path $root 'work217'
@@ -1845,6 +1868,7 @@ try {
     $script:resume.bench = $resumeAt.bench
     $script:resume.shots = $resumeAt.shots
   }
+  Invoke-SlotLeftoverCleanup $dryRun $capSeconds
   $jobFolders = Get-RotatedFolders $root $resumeAt.root
   foreach ($dir in $jobFolders) {
     try {
