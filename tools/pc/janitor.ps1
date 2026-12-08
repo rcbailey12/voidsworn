@@ -6,6 +6,7 @@
 . (Join-Path $PSScriptRoot 'janitor_export.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
+. (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -1764,6 +1765,7 @@ try {
   }
   if ($dryRun) { Invoke-StorageUpkeep $root $now $true }
   $mirror = Repo-Mirror
+  Clear-SharedGodotCache $root $mirror $now $dryRun
   # Issue 1186: each Workhorse arm's slot folder keeps its set-aside copies beside its one checkout, like a board lane.
   $slots = @()
   $workRoot = Join-Path $root 'work217'
