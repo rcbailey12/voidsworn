@@ -438,15 +438,19 @@ static func material(src: Material, faction: String, _read := {}) -> Material:
 	var folder := folder_of(src)
 	var trim := trim_set(folder, str(ex.get("trim_faction", faction))) if folder != "" else []
 	var aux_name := str(ex.get("trim_aux", ""))
-	if bm == null or trim.is_empty() or aux_name == "":
+	if bm == null or trim.is_empty() or not aux_name.ends_with(".png"):
 		push_warning("trim pilot: %s falls back to its plain maps (folder %s)" % [src.resource_name, folder])
 		return src
-	var aux := _tex(folder.path_join(aux_name))
+	var aux_path := folder.trim_suffix("/").trim_suffix("\\") + "/" + aux_name.trim_suffix(".png") + ".png"
+	var aux := _tex(aux_path)
 	if aux == null:
 		return src
 	var recipe: Dictionary = trim[1]
+	var sh := shader()
+	if sh.code == "":
+		sh.code = SHADER_CODE
 	var m := ShaderMaterial.new()
-	m.shader = shader()
+	m.shader = sh
 	m.resource_name = bm.resource_name
 	m.set_shader_parameter("tm_tint", bm.albedo_texture)
 	m.set_shader_parameter("tm_orm", bm.orm_texture if bm is ORMMaterial3D else bm.roughness_texture)

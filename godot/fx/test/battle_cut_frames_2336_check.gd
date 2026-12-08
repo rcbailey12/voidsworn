@@ -7,6 +7,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const FX := preload("res://fx/fx.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const UPLOAD_USEC := 1500
 const CUT_WINDOW := 2
@@ -195,9 +196,18 @@ func _run() -> void:
 		_check(worst_ships <= ships_limit, "ships after a cut %d us exceeds %d us" % [worst_ships, ships_limit])
 	var gate := "ships_limit_us=%d" % ships_limit
 	if hosted != null:
-		_check(not hosted.force_sync_mesh_build, "negative control did not drop a prepared mesh result")
-		_check(hosted.sync_uploads == 0, "live cuts uploaded %d wreck surfaces on the main thread" % hosted.sync_uploads)
-		gate = "sync_uploads=%d" % hosted.sync_uploads
+		if DEATH.worker_meshes_safe():
+			_check(not hosted.force_sync_mesh_build, "negative control did not drop a prepared mesh result")
+			_check(hosted.sync_uploads == 0, "live cuts uploaded %d wreck surfaces on the main thread" % hosted.sync_uploads)
+			gate = "sync_uploads=%d" % hosted.sync_uploads
+		else:
+			# Headless Dummy::MeshStorage is not thread-safe, so live cuts upload on the main thread there while keeping
+			# worker mesh builds enabled for real renderers (matching fx_ship.gd mesh_on_worker and stage_in.gd).
+			_check(DEATH.should_build_live_meshes(false, null, true), "live cuts build piece meshes on workers on real renderers")
+			_check(not DEATH.should_build_live_meshes(true, null, true) and not DEATH.should_build_live_meshes(false, {}, true),
+				"cover and shared cuts stay off worker mesh builds")
+			_check(not DEATH.should_build_live_meshes(false, null, false), "headless Dummy renderer keeps piece mesh uploads on the main thread")
+			gate = "headless_sync_uploads=%d" % hosted.sync_uploads
 	print("CUT_FRAMES_2336 cuts=%d deaths=%d frames=%d post_cut=%d upload_max_us=%d piece_work_max_us=%d ships_after_cut_max_us=%d %s" % [
 		saw_cuts, wrecks, frames.size(), post_cut_frames, worst_upload, worst_meshes, worst_ships, gate])
 	battle.queue_free()

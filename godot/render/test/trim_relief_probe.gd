@@ -67,7 +67,9 @@ func _load(folder: String, code: String, faction: String) -> Node3D:
 # Every worker job (the ship's death cut, hull damage rebuilds) finished before the effect clock moves, as the look bench's
 # _settle does. Without it a fast PC reached the death before the precomputed cut was ready, so no wreck piece carried
 # the trim at +2.0 s (TRIM3065R4 on e939a111: I15_11 surfaces_wreck 0); a slow cloud renderer hid that by its long frames.
-func _settle(fx) -> int:
+# Returns {"waited_ms": int, "timed_out": bool, "hull": String, "task": int} so a stuck worker stops the probe at once
+# instead of timing out again on every frame step (Artoo on PR 3092, b8aad59b).
+func _settle(fx) -> Dictionary:
 	var waited := 0
 	for id in fx.ships:
 		var sh = fx.ships[id]
@@ -81,10 +83,22 @@ func _settle(fx) -> int:
 			while not WorkerThreadPool.is_task_completed(task):
 				OS.delay_usec(300)
 				if Time.get_ticks_msec() - t0 > 120000:
-					push_error("trim_relief_probe: %s worker job still running after 120 s" % str(id))
-					return waited
+					waited += Time.get_ticks_msec() - t0
+					push_error("trim_relief_probe: %s worker job %d still running after 120 s" % [str(id), int(task)])
+					return {"waited_ms": waited, "timed_out": true, "hull": str(id), "task": int(task)}
 			waited += Time.get_ticks_msec() - t0
-	return waited
+	return {"waited_ms": waited, "timed_out": false, "hull": "", "task": -1}
+
+
+func _write_report(out: String, code: String, rep: Dictionary) -> bool:
+	var path := out.path_join(code + "_relief.json")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		push_error("trim_relief_probe: could not write " + path)
+		return false
+	f.store_string(JSON.stringify(rep, " "))
+	f.close()
+	return true
 
 
 static func _is_trim(mat: Material) -> bool:
@@ -201,8 +215,11 @@ func _measure(world: Node, label: String, out: String, code: String, only: Strin
 	# a tilt signal at the noise floor proves nothing either way: the moment is inconclusive (Artoo, PR 3092)
 	r["signal_ok"] = float(r["relief"]) > 3.0 * float(r["noise"]) and float(r["mean_abs_luma"]) >= MIN_SIGNAL and px > 0
 	var stage: String = load("res://tools/picture_provenance.gd").capture_stage()
-	load("res://tools/picture_provenance.gd").save_png(on, out.path_join("%s_relief_%s_on.png" % [code, label]), stage)
-	load("res://tools/picture_provenance.gd").save_png(off, out.path_join("%s_relief_%s_off.png" % [code, label]), stage)
+	var err_on: Error = load("res://tools/picture_provenance.gd").save_png(on, out.path_join("%s_relief_%s_on.png" % [code, label]), stage)
+	var err_off: Error = load("res://tools/picture_provenance.gd").save_png(off, out.path_join("%s_relief_%s_off.png" % [code, label]), stage)
+	r["saves_ok"] = err_on == OK and err_off == OK
+	if not bool(r["saves_ok"]):
+		push_error("trim_relief_probe: %s %s frame save failed (on=%d off=%d)" % [code, label, int(err_on), int(err_off)])
 	print("trim_relief_probe: %s %s %s" % [code, label, JSON.stringify(r)])
 	return r
 
@@ -263,36 +280,70 @@ func _run() -> void:
 	# let the arrival cut start (fx.add_ship schedules it 0.1 s on the effect clock) and finish before the ship dies, the way
 	# a battle or the look bench has it ready
 	var settle_ms := 0
+	var timed_out := {}
 	for k in 30:
-		settle_ms += _settle(fx)
+		var st := _settle(fx)
+		settle_ms += int(st["waited_ms"])
+		if bool(st["timed_out"]):
+			timed_out = st
+			break
 		fx.step(1.0 / 60.0)
 		if k % 10 == 9:
 			await process_frame
-	settle_ms += _settle(fx)
+	if timed_out.is_empty():
+		var st := _settle(fx)
+		settle_ms += int(st["waited_ms"])
+		if bool(st["timed_out"]):
+			timed_out = st
+	if not timed_out.is_empty():
+		var rep_to := {"code": code, "issue": 3065, "renderer": RenderingServer.get_video_adapter_name(), "at": at, "dist": dist,
+			"verdict": "INCONCLUSIVE", "ok": false, "settle_ms": settle_ms, "timeout": timed_out,
+			"note": "worker job timed out before intact shot; probe stopped to retain prior rows"}
+		_write_report(out, code, rep_to)
+		print("trim_relief_probe: %s INCONCLUSIVE (timeout on hull %s task %d)" % [code, str(timed_out["hull"]), int(timed_out["task"])])
+		quit(1)
+		return
 	fx.step(1.0 / 60.0)
 	await process_frame
 	var intact: Dictionary = await _measure(world, "intact", out, code, "hull")
 	fx.death("p", "big")
 	var t := 0.0
 	while t < at - 1e-4:
-		settle_ms += _settle(fx)
+		var st := _settle(fx)
+		settle_ms += int(st["waited_ms"])
+		if bool(st["timed_out"]):
+			timed_out = st
+			break
 		fx.step(1.0 / 60.0)
 		t += 1.0 / 60.0
 		if int(round(t * 60.0)) % 10 == 0:
 			await process_frame
+	if not timed_out.is_empty():
+		var rep_to := {"code": code, "issue": 3065, "renderer": RenderingServer.get_video_adapter_name(), "at": at, "dist": dist,
+			"intact": intact, "verdict": "INCONCLUSIVE", "ok": false, "settle_ms": settle_ms, "timeout": timed_out,
+			"note": "worker job timed out during death step; probe stopped to retain prior rows"}
+		_write_report(out, code, rep_to)
+		print("trim_relief_probe: %s INCONCLUSIVE (timeout on hull %s task %d)" % [code, str(timed_out["hull"]), int(timed_out["task"])])
+		quit(1)
+		return
 	var wreck: Dictionary = await _measure(world, "wreck_%.1fs" % at, out, code, "wreck")
 	var share := float(wreck["relief"]) / maxf(float(intact["relief"]), 1e-6)
+	var saves_ok := bool(intact.get("saves_ok", true)) and bool(wreck.get("saves_ok", true))
 	var verdict := "INCONCLUSIVE"
-	if int(wreck["surfaces_wreck"]) == 0:
+	if not saves_ok:
+		verdict = "INCONCLUSIVE"   # missing stamped evidence frames must not pass (Artoo on PR 3092, e939a111)
+	elif int(wreck["surfaces_wreck"]) == 0:
 		verdict = "FAIL"   # no wreck piece carries the trim at all
+	elif int(wreck["pixels"]) == 0:
+		verdict = "INCONCLUSIVE"   # tagged wreck pieces exist but none visible from this camera (Artoo on PR 3092, e939a111)
 	elif bool(intact["signal_ok"]) and (bool(wreck["signal_ok"]) or share < MIN_SHARE):
 		verdict = "PASS" if share >= MIN_SHARE else "FAIL"
 	var ok := verdict == "PASS"
 	var rep := {"code": code, "issue": 3065, "renderer": RenderingServer.get_video_adapter_name(), "at": at, "dist": dist,
-		"intact": intact, "wreck": wreck, "wreck_share": share, "min_share": MIN_SHARE, "verdict": verdict, "ok": ok, "settle_ms": settle_ms,
+		"intact": intact, "wreck": wreck, "wreck_share": share, "min_share": MIN_SHARE, "saves_ok": saves_ok, "verdict": verdict, "ok": ok, "settle_ms": settle_ms,
 		"note": "pooled over the wreck trim surfaces in view (not per chunk); the native crops stay the deciding look"}
-	var f := FileAccess.open(out.path_join(code + "_relief.json"), FileAccess.WRITE)
-	f.store_string(JSON.stringify(rep, " "))
-	f.close()
+	if not _write_report(out, code, rep):
+		quit(1)
+		return
 	print("trim_relief_probe: %s wreck relief %.4f vs intact %.4f (%.0f%%) %s" % [code, wreck["relief"], intact["relief"], share * 100.0, verdict])
 	quit(0 if ok else 1)

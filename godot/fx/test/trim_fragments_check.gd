@@ -200,6 +200,23 @@ func _run() -> void:
 	var tp := TM.tilt_scale(plate, plate_mat)
 	_ok(frame is Transform3D and set_n == 1 and plate_mat != pilot and absf(tp - th) < 1e-3 * th,
 		"a scrap plate thrown from the trimmed hull takes its part space and the hull's tilt scale (%.3f vs %.3f)" % [tp, th])
+	# run 5: _piece_materials also restores wreck_part_space on cut trim surfaces even when _prepare_wreck_paint does not run
+	var cut_am := ArrayMesh.new()
+	cut_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface)
+	var cut_pc := {"surfs": [{"mat": pilot, "interior": false, "source_pose": hull_node.transform}], "faction": "voidsworn", "section_scale": fit}
+	DEATH._piece_materials(cut_am, cut_pc, false, fx)
+	var cut_mat := cut_am.surface_get_material(0) as ShaderMaterial
+	var tc := TM.tilt_scale(piece_node, cut_mat)
+	_ok(cut_mat != null and cut_mat.get_shader_parameter("wreck_part_space") == true and absf(tc - th) < 1e-3 * th,
+		"a death piece built through _piece_materials keeps wreck_part_space and intact tilt scale (%.3f vs %.3f)" % [tc, th])
+	# run 5: _trace_tell stores pure CPU tell_edges on the worker (no ArrayMesh RID allocation off the main thread)
+	var tell_pcs := [
+		{"L": 14.5, "surfs": [{"interior": false}], "_seal": {"edges": {0: Vector3i(0, 0, 1)}, "ends": {0: AABB(Vector3.ZERO, Vector3(1000, 0, 0))}}},
+		{"L": 14.5, "surfs": [{"interior": false}], "_seal": {"edges": {0: Vector3i(0, 0, 1)}, "ends": {0: AABB(Vector3.ZERO, Vector3(1000, 0, 0))}}},
+	]
+	DEATH._trace_tell(tell_pcs)
+	_ok(not tell_pcs[0].has("tell_mesh") and tell_pcs[0].get("tell_edges", PackedVector3Array()).size() == 2,
+		"_trace_tell defers ArrayMesh creation off the worker thread by storing tell_edges")
 	holder.free()
 	piece_node.free()
 
