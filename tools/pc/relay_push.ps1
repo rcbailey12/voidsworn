@@ -1,7 +1,10 @@
-# Issue 1657 (Ryan, Nov 22 2026): send one PC job attempt's results to the private relay repo rcbailey12/voidsworn-relay,
+# Ryan, Dec 7 2026: rcbailey12/voidsworn-relay hit GitHub's size quota, so every new relay goes to the private
+# rcbailey12/voidsworn-relay-2 (its own mirror relay2-mirror.git) and its receipt says relay2/pc-out-<job>. Receipts that
+# say relay/ still prove against voidsworn-relay (opus_job_head.ps1, the janitor); nothing is pushed there any more.
+# Issue 1657 (Ryan, Nov 22 2026): send one PC job attempt's results to the private relay repo (then voidsworn-relay),
 # branch pc-out-<job>, with the attempt folder at <attempt folder name>/ in its tree, instead of a board/pc-out branch of
 # the main repo (22.66 GB with 316 such branches on Nov 22). The layout is the one opus_job_head.ps1 proves before it
-# removes a checkout (relay_branch.txt "relay/pc-out-<job> <attempt folder name>").
+# removes a checkout (relay_receipt.txt "relay2/pc-out-<job> <attempt folder name>").
 #   relay_push.bat <job> <attempt folder> [dry | leftovers | results]
 # results includes top-level media and result subfolders for the janitor's exact-file proof.
 # timing sends only timing.jsonl to the private board_logs relay branch.
@@ -20,10 +23,10 @@ $test = [bool]$env:PC_TEST_HELPER
 $unix = $PSVersionTable.Platform -eq 'Unix'
 if ($test) { $vt = $env:PC_TEST_HELPER_VT } else { $vt = Join-Path (Join-Path $env:USERPROFILE 'Downloads') 'voidsworn_test' }
 $vt = [IO.Path]::GetFullPath($vt).TrimEnd('\', '/')
-$relayMirror = Join-Path $vt 'relay-mirror.git'
-$relaySource = 'https://github.com/rcbailey12/voidsworn-relay'
-if ($test) { $relaySource = $env:PC_TEST_RELAY_SOURCE }
-$web = 'https://github.com/rcbailey12/voidsworn-relay'
+$relayMirror = Join-Path $vt 'relay2-mirror.git'
+$relaySource = 'https://github.com/rcbailey12/voidsworn-relay-2'
+if ($test) { $relaySource = $env:PC_TEST_RELAY2_SOURCE }
+$web = 'https://github.com/rcbailey12/voidsworn-relay-2'
 # Issue 1739: git prints names as UTF-8 (core.quotepath=false); Windows PowerShell 5.1 would read them in the console's
 # OEM code page, so a non-ASCII name would never match in the tree check. A process with no console may refuse the change.
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
@@ -48,6 +51,20 @@ function Run-GitChunks($fixed, $items) {
   }
   if ($chunk.Count) { $out += @(Run-Git @fixed @chunk) }
   $out
+}
+function Sync-RelayMirrorBranch($name) {
+  # Issue 3192: bring the relay mirror's copy of one branch in line with GitHub, as the old all-branch fetch --prune did
+  # for it: fetched when GitHub has it, its stale local ref removed when GitHub no longer does.
+  $ref = "refs/heads/$name"
+  $remote = @(Run-Git ls-remote $relaySource $ref) | Where-Object { "$_" -cmatch "\A[0-9a-f]{40}\t$([regex]::Escape($ref))\z" }
+  if ($remote) {
+    Run-Git --git-dir $relayMirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --no-auto-maintenance --no-tags --refmap= origin "+${ref}:$ref" | Out-Null
+  } else {
+    $ErrorActionPreference = 'Continue'
+    $null = & $gitExe --git-dir $relayMirror rev-parse --verify -q $ref 2>$null
+    $local = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
+    if ($local) { Run-Git --git-dir $relayMirror update-ref -d $ref | Out-Null }
+  }
 }
 function Test-CheckoutRoot($dir) {
   # A worktree's .git is a file. A Voidsworn checkout can also have its project one level down in godot/.
@@ -237,7 +254,7 @@ while (-not $lock) {
 }
 $index = Join-Path ([IO.Path]::GetTempPath()) ("voidsworn-relay-index-" + [guid]::NewGuid().ToString('N'))
 $receiptDraft = $null
-$receiptLine = "relay/$branch $leaf"
+$receiptLine = "relay2/$branch $leaf"
 try {
   if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD'))) {
     Run-Git init -q --bare $relayMirror | Out-Null
@@ -274,7 +291,8 @@ try {
   for ($b = 0; $b -lt $batches.Count; $b++) {
     $part = @($batches[$b]); $last = $b -eq $batches.Count - 1
     for ($try = 0; $try -lt 2; $try++) {
-      Run-Git --git-dir $relayMirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+      # Issue 3192: only this relay's own branch. Fetching every branch grew the PC's relay mirror to 121 GB.
+      Sync-RelayMirrorBranch $branch
       $ErrorActionPreference = 'Continue'
       $parent = (& $gitExe @gitLongPaths --git-dir $relayMirror rev-parse --verify -q "refs/heads/$branch^{commit}" 2>$null) | Select-Object -Last 1
       $ErrorActionPreference = 'Stop'
@@ -356,7 +374,7 @@ try {
   $lock.Dispose()
 }
 Write-Output "relayed: $($send.Count) file(s) on $branch at $commit; $($skipped.Count) over 10 MB listed as skipped"
-Write-Output "receipt place: relay/$branch $leaf"
+Write-Output "receipt place: relay2/$branch $leaf"
 Write-Output "folder link: $web/tree/$branch/$leaf"
 $pics = @($send | Where-Object { $_.Key -match '\.(png|jpe?g|gif|webp|mp4|webm)\z' } | Select-Object -First 30)
 foreach ($p in $pics) {

@@ -5,9 +5,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { Slots, modeFor } = require('../../../tools/pc/gpu_slots');
-const { queueSpec, runNext } = require('../../../tools/pc/gpu_queue');
+const { queueSpec, runNext, scan } = require('../../../tools/pc/gpu_queue');
 
 async function main() {
+  const watcher = fs.readFileSync(path.join(__dirname, '../../../tools/pc/watcher.bat'), 'utf8');
+  const labels = [...watcher.matchAll(/^:(\w+)\s*$/gm)].map(m => m[1]);
+  assert.equal(new Set(labels).size, labels.length, 'CMD labels must not shadow the scan or refresh');
+  assert.doesNotMatch(watcher, /legacy_candidate|queue-slot-check/);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'voidsworn-gpu-queue-'));
   const q = path.join(root, 'queue');
   const claimHeld = new Set();
@@ -32,10 +36,11 @@ async function main() {
       jobs.set(label, child);
       return child;
     };
-    const operate = (action, queue, batch, code) => {
+    const operate = (action, queue, batch, code, _pidOrToken, token) => {
       const move = (from, to) => fs.renameSync(path.join(queue, from), path.join(queue, to));
       if (action === 'queue-start') {
         assert.equal(code, 'gpu-warm');
+        assert.match(token, /^[a-f0-9-]{36}$/);
         if (claimHeld.has(batch)) throw Object.assign(new Error('warm slots held'), { code: 3 });
         move(batch, 'running/' + batch);
       }
@@ -43,6 +48,8 @@ async function main() {
       else throw new Error('unexpected queue action: ' + action);
     };
     return {
+      name,
+      ready,
       try: () => runNext(root, name, { slots, launch, operate, started: () => ready.emit('ready') }),
       queued: () => fs.existsSync(path.join(q, name)),
       async start() {
@@ -76,7 +83,7 @@ async function main() {
     assert.equal(await prep.try(), 3, 'the installer/import still needs CPU RAM');
     readings = { ...good, vram: null };
     const preparing = await prep.start();
-    const occupied = () => [...slots.snapshot().values()].filter(entry => entry.item).length;
+    const occupied = () => [...slots.snapshot()].filter(([name, entry]) => /^gpu_slot_/.test(name) && entry.item).length;
     assert.equal(occupied(), 0, 'checkout and import reserve no GPU');
     readings = good;
     const otherRender = { issue: 'other job while staged-look imports', mode: 'shared', token: 'other', pid: process.pid };
@@ -87,62 +94,58 @@ async function main() {
     await slots.release(otherRender.token);
     assert.equal(occupied(), 0, 'sheets and relay reserve no GPU after rendering');
     await preparing.finish();
-    const a = await add('look-1', 'shared').start();
-    const b = await add('look-2', 'shared').start();
-    const direct = { issue: 'direct speed', mode: 'solo', token: 'direct', pid: process.pid };
-    assert.equal(await slots.step(direct), null);
-    const stage = { issue: 'look-1 render', mode: 'shared', token: 'stage', pid: process.pid,
-      queueToken: jobs.get('look-1').queueToken };
-    // A pending direct speed test blocks arrivals, but must let existing queued jobs finish their GPU steps.
-    await assert.rejects(slots.step({ ...stage, mode: 'solo' }), /Timing step in a shared queue job/);
-    assert(await slots.step(stage));
-    assert.equal(await slots.step({ ...stage, token: 'overlap' }), null, 'one queue reservation cannot host two GPU steps');
-    await slots.release(stage.token);
-    await slots.release(direct.token);
-    const c = add('look-3', 'shared');
-    for (const bad of [{ ram: 10.99 }, { vram: 11.99 }, { disk: 72 }, { vram: null }]) {
-      readings = { ...good, ...bad };
-      assert.equal(await c.try(), 3);
-      assert(c.queued());
-    }
-    readings = { ...good, ram: 11, vram: 12 };
-    go('GPU not cleared: paused by the Board');
-    assert.equal(await c.try(), 3);
-    go('GPU cleared');
-    const third = await c.start();
-    assert.equal(fs.readdirSync(path.join(q, 'running')).length, 3);
+    const shared = add('picture', 'shared');
+    const solo = add('speed-test', 'solo');
+    readings = { ...good, vram: null };
+    const picture = await shared.start();
+    const speed = await solo.start();
+    assert.equal(occupied(), 0, 'shared and solo setup reserve no GPU, even when VRAM cannot be read');
+    const stage = { issue: 'picture render', mode: 'shared', token: 'stage', pid: process.pid, jobKey: shared.name };
+    const timing = { issue: 'measurement', mode: 'solo', token: 'timing', pid: process.pid, jobKey: solo.name };
     readings = good;
-    const fourth = await add('look-4', 'shared').start();
-    const fifth = add('look-5', 'shared');
-    // issue 3095: no job-count ceiling; a fifth job waits only for real room (here VRAM), never for a count
-    readings = { ...good, ram: 50, vram: 7 };
-    assert.equal(await fifth.try(), 3);
-    readings = { ...good, ram: 50, vram: 40 };
-    // and with room, a fifth shared job really starts beside the four (no count ceiling)
-    const fifthRun = await fifth.start();
-    assert.equal(fs.readdirSync(path.join(q, 'running')).length, 5);
-    await fifthRun.finish();
-    const sixth = add('look-6', 'shared');
-    const speed = add('speed-test', 'solo');
-    assert.equal(await speed.try(), 3);
-    await a.finish(); await b.finish(); await third.finish(7); await fourth.finish();
-    assert(fs.existsSync(path.join(q, 'failed', 'look-3.bat')), 'the worker must file the real exit status');
-    const solo = await speed.start();
-    assert.equal(await sixth.try(), 3);
-    await solo.finish();
-    await (await sixth.start()).finish();
-    const evidence = fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8').trim().split(/\r?\n/);
-    assert(evidence.some(line => /hold look-3.*; RAM$/.test(line)));
-    assert(evidence.some(line => /hold look-3.*; VRAM$/.test(line)));
-    assert(evidence.some(line => /hold look-3.*; disk$/.test(line)));
-    assert(evidence.some(line => /hold look-3.*; gpu_go\.txt$/.test(line)));
-    assert(evidence.some(line => /admit look-3.*jobs 2 running/.test(line)));
-    assert(evidence.some(line => /hold look-5.*; VRAM$/.test(line)));
-    assert(evidence.some(line => /hold speed-test.*waiting to run solo/.test(line)));
-    assert(evidence.some(line => /admit speed-test.*jobs 0 running/.test(line)));
-    assert(evidence.some(line => /hold look-6.*; solo$/.test(line)));
-    for (const line of evidence.filter(line => /look-3|speed-test|look-5|hold look-6/.test(line))) console.log(line);
-    console.log('PASS GPU queue: third and fourth overlap, resource floors hold, a fifth starts with room (no count ceiling), pause wins, speed runs alone');
+    assert(await slots.step(stage));
+    assert.equal(await slots.step({ ...stage, token: 'overlap' }), null, 'one GPU step per job');
+    assert.equal(await slots.step(timing), null, 'the measurement waits for the live picture');
+    assert.equal(await slots.windowOpen(), true);
+    await slots.release(stage.token);
+    assert(await slots.step(timing), 'the wrap is irrelevant, only the timing step owns the card');
+    assert.equal(await slots.step(stage), null, 'no pictures run while measuring');
+    await slots.release(timing.token);
+    assert(await slots.step(stage));
+    await slots.release(stage.token);
+    await speed.finish();
+    await picture.finish(7);
+    assert(fs.existsSync(path.join(q, 'failed', shared.name)), 'the worker files the real exit status');
+
+    const unmarkedName = 'old-unmarked.bat';
+    fs.writeFileSync(path.join(q, unmarkedName), '@exit /b 0');
+    const heavy = add('held-head', 'staged 20 8');
+    const light = add('next-light', 'shared 1 4');
+    const stamp = (job, ms) => fs.utimesSync(path.join(q, job), new Date(ms), new Date(ms));
+    stamp(unmarkedName, 1000); stamp(heavy.name, 2000); stamp(light.name, 3000);
+    const attempts = [], workerResults = [];
+    const selected = await scan(root, { slots, dispatch: async name => {
+      attempts.push(name);
+      if (name === unmarkedName) return runNext(root, name, { slots });
+      if (name === heavy.name) return heavy.try();
+      const result = light.try();
+      workerResults.push(result);
+      return Promise.race([once(light.ready, 'ready').then(() => 0), result]);
+    } });
+    assert.deepEqual(attempts, [unmarkedName, heavy.name, light.name]);
+    assert.equal(selected, light.name);
+    assert(heavy.queued() && fs.existsSync(path.join(q, unmarkedName)), 'held and refused batches keep their queue position');
+    jobs.get('next-light').finish();
+    await Promise.all(workerResults);
+    readings = { ...good, disk: 60 };
+    assert.equal(await heavy.try(), 3, 'disk floor holds CPU setup');
+    go('GPU not cleared: paused by the Board');
+    assert.equal(await heavy.try(), 3, 'Ryan can pause queue dispatch');
+    const evidence = fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8');
+    assert.match(evidence, /old-unmarked.*missing rem PC_GPU_QUEUE mode mark/);
+    assert.match(evidence, /held-head.*RAM/);
+    assert.match(evidence, /held-head.*gpu_go.txt/);
+    console.log('PASS watcher scan skips refused and held entries in order; all modes book GPU only at their watchdog steps');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

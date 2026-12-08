@@ -1,0 +1,44 @@
+{
+ "batch": "elevenlabs_j1_reroll5",
+ "gate": 3,
+ "made_for": "issue 3147, Sound J1 re-roll 5: acid_sizzle and hulk_vent_ithar (Ryan redo, Dec 7 2026 17:43 UTC)",
+ "note": "Stage only. 4 takes each. Today's sound stays live on both routes until Ryan picks. Relay as pc-out-3147r5. Sound runs are standing OK (R457); the Board queues sound_j1_reroll5.bat --live on the PC.",
+ "sfx_model": "eleven_text_to_sound_v3",
+ "max_credits": 423,
+ "waves": {
+  "J1_reroll5": [
+   "acid_sizzle_j1r5",
+   "hulk_vent_ithar_j1r5"
+  ]
+ },
+ "items": [
+  {
+   "id": "acid_sizzle_j1r5",
+   "kind": "sfx",
+   "cue": "acid_sizzle",
+   "today": "acid_sizzle (old pack lasSear, sfx.gd ACID_SIZZLE)",
+   "group": "j1_new",
+   "material": "bio",
+   "seconds": 1.2,
+   "influence": 0.7,
+   "prompt": "Strong acid slowly dissolving a starship's armor plate in the vacuum of space, heard through the hull. A dense, dark low-mid corrosive churn around 150 to 500 Hz, a thick heavy seething texture eating steadily into the metal, fading smoothly to silence over the last half second. Serious and realistic, a weapon, not a cauldron. No cartoon bubbling or blub pops, no fizz, no splash, no hiss, no static, no crackle, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "acid_sizzle_j1",
+   "ryan_note": "Ryan Dec 7 17:43: redo, r4 t3 is closest (dense low-mid churn, cent 221 Hz); Neon r4 heard cartoon bubbles at game level and a hard stop at 1.0 s, so 1.2 s with a fade and no bubbles."
+  },
+  {
+   "id": "hulk_vent_ithar_j1r5",
+   "kind": "sfx",
+   "cue": "hulk_vent variant ithar",
+   "today": "hulk_vent",
+   "group": "wave_i_death",
+   "material": "glass",
+   "seconds": 1.2,
+   "influence": 0.7,
+   "prompt": "A wrecked crystal warship's hull settles over 1.2 seconds. A deep, low, rumbling groan of huge thick crystal slabs shifting and pressing against each other, a broad dark textured body around 60 to 300 Hz with no single held note, tapering smoothly to silence. Heavy and soft-edged. No whistle, no ringing tone, no pure note, no clinking shards, no tinkling, no air hiss, no static, no crackle, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "hulk_vent_ithar_wavei",
+   "ryan_note": "Ryan Dec 7 17:43: redo (r2 t4 too whistle-y). Neon r4: t1/t2 bright glass-shard clinks, t3/t4 pure 1022 Hz and 477 Hz whistles. Broad noisy low body, no held tone, no glass words."
+  }
+ ]
+}
