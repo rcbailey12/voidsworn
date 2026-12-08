@@ -243,8 +243,9 @@ function Get-CommandLines {
     return ,@($env:PC_TEST_COMMAND_LINES -split "`n" | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = 0; Name = 'fixture'; Line = $_ } })
   }
   try {
-    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine } |
-      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = $_.CommandLine } })
+    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -or $_.Name -eq 'agy.exe' } |
+      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = [string]$_.CommandLine
+        ParentId = $_.ParentProcessId; Created = $_.CreationDate; Image = $_.ExecutablePath } })
   }
   catch { return $null }
 }
@@ -1776,6 +1777,10 @@ try {
   # Check old runners once, and take each current issue lock again immediately before making its decision.
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
+  # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
+  $script:cleanupKind = 'Neon T3'
+  Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.45))
+  Log "time: Neon worktrees done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   if ($deepRun) { Invoke-DeepCleanup $dryRun $mirror ([int]($capSeconds * 0.72)) }
   if (-not (Test-DeepTarget)) {
     try { Review-HeldGpuSlots $dryRun }
@@ -1803,10 +1808,6 @@ try {
   # Issue 3076: the export job's own cleanup, again here as a backstop (keeps the newest candidate).
   $script:cleanupKind = 'other existing cleanup'
   if (-not (Test-DeepTarget)) { Clear-ExportFolders (Join-Path $root 'build') '' $dryRun $now }
-  # Issue 3076: T3 worktrees are the biggest single leftover (about 3 GB each), so they come before TEMP.
-  $script:cleanupKind = 'Neon T3'
-  if (-not (Test-DeepTarget)) { Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.45)) }
-  Log "time: Neon worktrees done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   foreach ($dir in (Get-RotatedFolders $temp $resumeAt.temp)) {
     try {
       if (Test-DeepTarget) { break }

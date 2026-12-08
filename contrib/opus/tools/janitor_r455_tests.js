@@ -104,7 +104,7 @@ try {
   // Verify restored bytes, independent of the PC's Git line-ending defaults.
   git('-C', workspace, 'config', '--local', 'core.autocrlf', 'false');
   put(path.join(workspace, 'tracked.txt'), 'tracked');
-  put(path.join(workspace, '.gitignore'), 'godot/gen/*\n!godot/gen/job-edit.res\ngodot/assets/ships/*/\n');
+  put(path.join(workspace, '.gitignore'), 'godot/.godot/\ngodot/gen/*\n!godot/gen/job-edit.res\ngodot/assets/ships/*/\n');
   git('-C', workspace, 'add', '.');
   git('-C', workspace, 'commit', '-qm', 'fixture');
   git('-C', workspace, 'remote', 'add', 'origin', source);
