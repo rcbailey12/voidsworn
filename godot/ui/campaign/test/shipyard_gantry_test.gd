@@ -288,6 +288,7 @@ func _check_loaded_mesh() -> void:
 		check(yard.selected["uid"] == uid and stage.installed and yard._bay_code.text == codes[uid], "%s selected in the bay" % codes[uid])
 		if stage.installed:
 			check(not stage.spin, "%s holds still with reduced motion" % codes[uid])
+			_check_authored_bay(stage)
 			spans.append(stage._bounds.get_longest_axis_size())
 			for pitch in [4.0, 18.0, 44.0]:
 				stage._pitch = pitch
@@ -326,6 +327,73 @@ func _check_projected_wear(ship: Dictionary, stage: Podium) -> void:
 	var committed := _yard()._podium
 	check(committed.installed and is_instance_valid(committed._fx) and is_equal_approx(committed._fx.ship(uid).hull_wear, projected), "committed partial repair has exactly the previewed wear")
 	check(not ship.has("yard_sections"), "committed partial repair removes the recorded cutout")
+
+
+func _check_authored_bay(stage: Podium) -> void:
+	# Issue 3296 (R362, RULEBOOK 6.9a): every bay solid is an authored kit mesh, never a BoxMesh truss from map3d_props.gd.
+	# Both MeshInstance3D and batched MultiMeshInstance3D are allowed as long as the source mesh is authored (no PrimitiveMesh).
+	check(is_instance_valid(stage._bay_root), "shipyard bay root exists")
+	if not is_instance_valid(stage._bay_root):
+		return
+	var meshes := stage._bay_root.find_children("*", "MeshInstance3D", true, false)
+	var batches := stage._bay_root.find_children("*", "MultiMeshInstance3D", true, false)
+	var total_instances := meshes.size()
+	var seen := {}
+	var bad_prim := 0
+	var bad_mat := 0
+	var families := [
+		"bay_truss_unit", "bay_keel_rail", "bay_deck_pad", "bay_turntable", "bay_pedestal", "bay_strut",
+		"bay_control_tower", "bay_service_module", "bay_roof_plate", "bay_crane_trolley", "bay_crane_hook",
+		"bay_beacon_amber", "bay_beacon_red", "bay_floodlight",
+	]
+	for node in meshes:
+		var mi := node as MeshInstance3D
+		if mi.mesh == null or mi.mesh is PrimitiveMesh:
+			bad_prim += 1
+			continue
+		for k in families:
+			if String(mi.name).begins_with(k):
+				seen[k] = true
+		for si in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(si)
+			if not (mat is BaseMaterial3D) or not mat.has_meta("look_hull"):
+				bad_mat += 1
+	for node in batches:
+		var mmi := node as MultiMeshInstance3D
+		var mm := mmi.multimesh
+		if mm == null or mm.mesh == null or mm.mesh is PrimitiveMesh:
+			bad_prim += 1
+			continue
+		total_instances += mm.instance_count
+		for k in families:
+			if String(mmi.name).begins_with(k):
+				seen[k] = true
+		for si in mm.mesh.get_surface_count():
+			var mat := mmi.material_override if mmi.material_override != null else mm.mesh.surface_get_material(si)
+			if not (mat is BaseMaterial3D) or not mat.has_meta("look_hull"):
+				bad_mat += 1
+	check(total_instances >= 40, "shipyard bay places authored kit instances (%d)" % total_instances)
+	check(not batches.is_empty(), "shipyard bay batches repeated authored trusses (%d batches)" % batches.size())
+	check(bad_prim == 0, "shipyard bay contains zero PrimitiveMesh/BoxMesh fallbacks (%d)" % bad_prim)
+	check(bad_mat == 0, "every shipyard bay surface carries an authored hull-finish material (%d missing)" % bad_mat)
+	check(seen.size() == 14, "all key authored bay part families are placed (%d/14)" % seen.size())
+	# Run 2 framing check: all top-rail amber beacons and red tower beacons stay uncropped below y = 0 at rest pitch.
+	var cam := stage._camera
+	var rect := cam.get_viewport().get_visible_rect()
+	if rect.size.x > 0.0 and rect.size.y > 0.0:
+		var beacon_count := 0
+		for node in meshes:
+			var mi := node as MeshInstance3D
+			if not (String(mi.name).begins_with("bay_beacon_amber") or String(mi.name).begins_with("bay_beacon_red")):
+				continue
+			beacon_count += 1
+			var aabb := mi.mesh.get_aabb()
+			var min_y := INF
+			for ci in 8:
+				var pt := cam.unproject_position(mi.global_transform * aabb.get_endpoint(ci))
+				min_y = minf(min_y, pt.y)
+			check(min_y >= 2.0, "%s stays below top border y=0 (min_y=%.1f)" % [String(mi.name), min_y])
+		check(beacon_count == 5, "all five bay beacons checked for top-edge framing (%d)" % beacon_count)
 
 
 func _check_projection(stage: Podium, check_fill: bool) -> void:
