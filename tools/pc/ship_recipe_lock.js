@@ -1,6 +1,6 @@
 'use strict';
-// One owner per recipe folder. The record follows the cmd that runs the stages,
-// not the short-lived Node process that acquires or releases it.
+// One owner per recipe or job folder. The record follows the cmd that runs the
+// stages, not the short-lived Node process that acquires or releases it.
 const fs = require('fs');
 const path = require('path');
 const { processIdentities, validIdentity, matches, transaction } = require('./gpu_slots');
@@ -8,8 +8,9 @@ const { processIdentities, validIdentity, matches, transaction } = require('./gp
 const hullId = /^[a-z0-9][a-z0-9_-]*$/i;
 const clock = { now: () => performance.now(), sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) };
 
-function lockFile(folder) {
+function lockFile(folder, jobFolder = false) {
   const resolved = path.resolve(folder);
+  if (jobFolder) return path.join(resolved, '.ship-job-lock.json');
   const hull = path.basename(resolved);
   if (!hullId.test(hull)) throw new Error('invalid recipe hull id');
   return path.join(path.dirname(resolved), '.ship-job-locks', hull.toLowerCase() + '.json');
@@ -42,15 +43,28 @@ async function liveOwner(folder) {
 
 const describe = owner => `${owner.job} (PID ${owner.pid}, started ${owner.since})`;
 
-async function acquire(folder, pid, job, waitSeconds, report) {
+async function identify(pid, jobFolder) {
+  try { return await processIdentities([pid], []); }
+  catch (e) {
+    // A slow PowerShell startup is not evidence that a job died. Retry a timed-out job lookup once.
+    if (!jobFolder || !e.killed) throw e;
+    return processIdentities([pid], []);
+  }
+}
+
+async function acquire(folder, pid, job, waitSeconds, report, jobFolder) {
   if (!job || !Number.isInteger(waitSeconds) || waitSeconds < 1 || waitSeconds > 3600) {
     throw new Error('set a job name and a recipe lock wait from 1 to 3600 seconds');
   }
-  const file = lockFile(folder);
+  const file = lockFile(folder, jobFolder);
   const hull = path.basename(folder);
   const deadline = clock.now() + waitSeconds * 1000;
-  const self = { ...(await processIdentities([pid], [])).get(pid), job, since: new Date().toISOString() };
-  if (!validIdentity(self)) throw new Error('could not identify the ship job process');
+  const identifySelf = async () => {
+    const owner = { ...(await identify(pid, jobFolder)).get(pid), job, since: new Date().toISOString() };
+    if (!validIdentity(owner)) throw new Error('could not identify the ship job process');
+    return owner;
+  };
+  let self = jobFolder ? null : await identifySelf();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let lastReport = -Infinity;
   let lastHolder;
@@ -62,7 +76,8 @@ async function acquire(folder, pid, job, waitSeconds, report) {
     check();
     const before = readRecord(file);
     const owner = before?.owner;
-    if (!owner || !matches(owner, await processIdentities([owner.pid], []))) {
+    if (!owner || !matches(owner, await identify(owner.pid, jobFolder))) {
+      self ??= await identifySelf();
       // The liveness lookup can be slow. Do it outside the short GPU transaction,
       // then check that nobody has changed the record before replacing it.
       const acquired = await transaction(() => {
@@ -75,6 +90,7 @@ async function acquire(folder, pid, job, waitSeconds, report) {
       report(`acquired ${hull} lock for ${describe(self)}`);
       return;
     }
+    if (jobFolder) throw new Error(`${hull} is already running; held by ${describe(owner)}`);
     if (lastHolder?.pid !== owner.pid || lastHolder?.startTime !== owner.startTime || clock.now() - lastReport >= 60000) {
       report(`waiting for ${hull}; held by ${describe(owner)} (up to ${waitSeconds}s)`);
       lastReport = clock.now();
@@ -84,9 +100,9 @@ async function acquire(folder, pid, job, waitSeconds, report) {
   }
 }
 
-async function release(folder, pid) {
-  const file = lockFile(folder);
-  const identities = await processIdentities([pid], []);
+async function release(folder, pid, jobFolder) {
+  const file = lockFile(folder, jobFolder);
+  const identities = await identify(pid, jobFolder);
   await transaction(() => {
     const record = readRecord(file);
     if (record?.owner.pid === pid && matches(record.owner, identities)) writeRecord(file, null);
@@ -94,18 +110,25 @@ async function release(folder, pid) {
 }
 
 if (require.main === module) {
-  const { RECIPE, RES, SHIP, JOB_DIR, SHIP_LOCK_WAIT_SECONDS } = process.env;
+  const { J, RECIPE, RES, SHIP, JOB_DIR, SHIP_LOCK_WAIT_SECONDS } = process.env;
+  const action = process.argv[2];
+  const jobFolder = action === 'acquire-job' || action === 'release-job';
   const report = line => {
-    const message = 'Ship recipe lock: ' + line;
+    const message = (jobFolder ? 'Ship job folder lock: ' : 'Ship recipe lock: ') + line;
     console.log(message);
-    fs.appendFileSync(RES, message + '\r\n');
+    if (!jobFolder) fs.appendFileSync(RES, message + '\r\n');
   };
   Promise.resolve().then(() => {
+    if (jobFolder) {
+      if (!J || !path.isAbsolute(J)) throw new Error('expected an absolute job folder');
+      if (action === 'acquire-job') return acquire(J, process.ppid, JOB_DIR, 20, report, true);
+      return release(J, process.ppid, true);
+    }
     if (!hullId.test(SHIP || '')) throw new Error('invalid recipe hull id');
-    if (process.argv[2] === 'acquire') {
+    if (action === 'acquire') {
       return acquire(RECIPE, process.ppid, JOB_DIR, Number(SHIP_LOCK_WAIT_SECONDS || 3600), report);
     }
-    if (process.argv[2] === 'release') return release(RECIPE, process.ppid);
+    if (action === 'release') return release(RECIPE, process.ppid);
     throw new Error('expected acquire or release');
   }).catch(e => {
     report(e.message);

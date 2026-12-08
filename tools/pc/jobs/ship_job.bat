@@ -17,7 +17,7 @@ rem   SHIP_LOCK_WAIT_SECONDS  optional: wait for this recipe folder before leasi
 rem
 rem What it does, in order. Any failure skips the remaining build steps (step 7 still collects logs and other deliverables),
 rem and the last two lines of out\result.txt are "done PASS" or "done FAILED: <step>" and then "all done".
-rem   1. runs from its own copy in JOB_DIR (cmd reads a .bat as it goes, so a checkout must never rewrite the running file)
+rem   1. locks JOB_DIR, then runs from its own copy there (cmd reads a .bat as it goes)
 rem   2. leases an existing warm GPU slot at the exact branch pin. PAINT_BASE previews apply without making a local commit.
 rem   3. the headless import, then each stage logged with its exit code (stage 7 installs into the clone's own godot folder,
 rem      never into Ryan's game)
@@ -31,8 +31,9 @@ rem   8. after a PASS, keeps the warm import cache unless disk space is below th
 rem      saved in out\installed, and can take its own slot at the reviewed pin later. Verify the saved install before
 rem      releasing the lease so reset can discard only writes whose hashes still match the ledger.
 rem The earlier out folder becomes out_before_<time>. Backups older than the newest two are listed for the janitor.
-if "%~1"=="locked-tools" goto locked_tools
-setlocal EnableExtensions
+if "%~1"=="lock-job" goto lock_job
+if "%~1"=="run-job" goto run_job
+setlocal EnableExtensions DisableDelayedExpansion
 set "V=%USERPROFILE%\Downloads\voidsworn_test"
 set MISSING=
 if not defined SHIP set MISSING=SHIP
@@ -43,21 +44,50 @@ if defined MISSING (
   echo ship_job.bat: set %MISSING% first. See docs\ship_pipeline\ship_job\README.md for the three-line wrapper.
   exit /b 2
 )
-set "J=%V%\%JOB_DIR%"
-if not exist "%J%" mkdir "%J%"
-rem 1. run from this job's own copy
+for %%J in ("%V%\%JOB_DIR%") do set "J=%%~fJ"
+set "SHIP_PC_TOOLS="
+if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS=%~dp0.."
+if defined SHIP_PC_TOOLS goto launch_job
+set "JOB_TLV="
+if exist "%V%\tools_live\current.txt" set /p JOB_TLV=<"%V%\tools_live\current.txt"
+if defined JOB_TLV set "SHIP_PC_TOOLS=%V%\tools_live\%JOB_TLV%\pc"
+:launch_job
+rem A dedicated cmd owns both locks, even when the wrapper runs from an interactive cmd.
+cmd /d /c ""%~f0" lock-job"
 rem Nov 19 chain 1119B: a wrapper's inputs, STAGES above all, stayed set in the calling chain and the next ship ran
 rem with them; 1157 and 1183 started at stage 4 with no stage 1 to 3 outputs. The launcher clears them in the caller on exit.
-if /i not "%~f0"=="%J%\ship_job_running.bat" (
-  set "SHIP_PC_TOOLS="
-  if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS=%~dp0.."
-  copy /y "%~f0" "%J%\ship_job_running.bat" > nul || exit /b 1
-  call "%J%\ship_job_running.bat"
-  if errorlevel 1 (
-    endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
-  )
-  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 0
+if errorlevel 1 (
+  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
 )
+endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 0
+
+:lock_job
+setlocal EnableExtensions DisableDelayedExpansion
+set "JOB_LOCK_TOOL="
+if defined SHIP_PC_TOOLS set "JOB_LOCK_TOOL=%SHIP_PC_TOOLS%\ship_recipe_lock.js"
+if not exist "%JOB_LOCK_TOOL%" (
+  echo Ship job folder lock: no lock helper; refresh tools_live
+  exit /b 1
+)
+set "JOB_LOCK_NODE=node.exe"
+if exist "%V%\node\node.exe" set "JOB_LOCK_NODE=%V%\node\node.exe"
+set "JOB_SOURCE=%~f0"
+"%JOB_LOCK_NODE%" "%JOB_LOCK_TOOL%" acquire-job
+if errorlevel 1 exit /b 1
+call :copy_job
+set "JOB_RUN_EL=%ERRORLEVEL%"
+"%JOB_LOCK_NODE%" "%JOB_LOCK_TOOL%" release-job
+exit /b %JOB_RUN_EL%
+
+:copy_job
+if /i "%JOB_SOURCE%"=="%J%\ship_job_running.bat" goto run_copy
+copy /y "%JOB_SOURCE%" "%J%\ship_job_running.bat" > nul || exit /b 1
+:run_copy
+call "%J%\ship_job_running.bat" run-job
+exit /b %ERRORLEVEL%
+
+:run_job
+setlocal EnableExtensions DisableDelayedExpansion
 if not defined STAGES set "STAGES=1_concept_in 2_shape_ref 3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export"
 if not defined SETS set "SETS=battle,close"
 if not defined FACS for /f "delims=_" %%F in ("%SHIP%") do set "FACS=%%F"
@@ -103,8 +133,8 @@ if not defined PYSITE if exist "%V%\tools_live\current.txt" set /p PS_TLV=<"%V%\
 if defined PS_TLV if exist "%V%\tools_live\%PS_TLV%\pc\pysite\sitecustomize.py" set "PYSITE=%V%\tools_live\%PS_TLV%\pc\pysite"
 if defined PYSITE if defined PYTHONPATH set "PYTHONPATH=%PYSITE%;%PYTHONPATH%"
 if defined PYSITE if not defined PYTHONPATH set "PYTHONPATH=%PYSITE%"
-rem A dedicated cmd owns the recipe lock. The redirection holds the scratch marker until that cmd finishes.
-cmd /d /c ""%~f0" locked-tools" 9>"%TEMP%\.voidsworn-run-active"
+rem Keep the scratch marker open through the recipe run in the lock-owning cmd.
+call :locked_tools 9>"%TEMP%\.voidsworn-run-active"
 set "RUN_EL=%ERRORLEVEL%"
 rem (1180) The scratch goes on PASS; on FAILED the newest one per job stays a day (tools_live scratch_done.ps1).
 set "RUN_SCRATCH=%TEMP%"

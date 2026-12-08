@@ -9,9 +9,10 @@ const { once } = require('node:events');
 const { fork, spawnSync } = require('node:child_process');
 const helper = require.resolve('../../../tools/pc/ship_recipe_lock');
 const { runNext } = require('../../../tools/pc/gpu_queue');
+const windows = process.platform === 'win32';
 
 function worker() {
-  const invoke = action => spawnSync(process.execPath, [helper, action], { stdio: 'inherit', timeout: 25000 }).status;
+  const invoke = action => spawnSync(process.execPath, [helper, action], { stdio: 'inherit', timeout: windows ? 65000 : 25000 }).status;
   if (invoke('acquire') !== 0) process.exit(1);
   process.on('message', code => process.exit(invoke('release') === 0 ? code : 2));
   process.send('stages');
@@ -25,14 +26,14 @@ async function fixture() {
   const running = path.join(queue, 'running');
   const name = 'next.bat';
   const marks = 'rem PC_GPU_QUEUE=staged\nrem PC_GPU_SHIP=chorus_C11\n';
-  const waitFor = async (job, pattern) => {
-    const end = Date.now() + 12000;
-    while (!pattern.test(job.output)) {
+  const waitFor = async (job, pattern, read = () => job.output) => {
+    const end = Date.now() + (windows ? 25000 : 12000);
+    while (!pattern.test(read())) {
       assert(Date.now() < end && job.child.exitCode === null, job.output || 'no ship status yet');
       await new Promise(resolve => setTimeout(resolve, 30));
     }
   };
-  const start = (job, ship, seconds = 18) => {
+  const start = (job, ship, seconds = windows ? 50 : 18) => {
     const res = path.join(root, job + '.log');
     const child = fork(__filename, ['worker'], { silent: true, env: { ...process.env,
       JOB_DIR: job, SHIP: ship, RECIPE: path.join(recipe, ship), RES: res, SHIP_LOCK_WAIT_SECONDS: String(seconds) } });
@@ -69,14 +70,17 @@ async function fixture() {
     assert.match(admission, /held by preparing\.bat[\s\S]*held by first \(PID \d+\)/);
     const second = start('second', 'CHORUS_c11');
     await waitFor(second, /waiting for CHORUS_c11; held by first/);
-    assert.match(fs.readFileSync(second.res, 'utf8'), /held by first \(PID \d+, started /);
+    await waitFor(second, /held by first \(PID \d+, started /,
+      () => fs.existsSync(second.res) ? fs.readFileSync(second.res, 'utf8') : '');
     const different = start('different', 'chorus_C12');
     await ready(different);
     assert(first.entered && !second.entered);
     await exit(different, 0);
-    const bounded = start('bounded', 'chorus_C11', 2);
+    // On Windows both PID lookups launch PowerShell. Leave time to name the holder before the wait ends.
+    const seconds = windows ? 10 : 2;
+    const bounded = start('bounded', 'chorus_C11', seconds);
     assert.equal((await bounded.done)[0], 1, bounded.output);
-    assert.match(bounded.output, /wait timed out after 2s.*held by first/);
+    assert.match(bounded.output, new RegExp(`wait timed out after ${seconds}s.*held by first`));
     await exit(first, 1);
     await ready(second);
     assert.doesNotMatch(second.output, /reclaimed/, 'failure should release the lock, not leave a dead owner');

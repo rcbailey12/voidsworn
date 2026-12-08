@@ -118,8 +118,11 @@ assert(sealed > install && sealed < cache && sealed < tailLines.findIndex(l => /
   'the saved install is verified after copying and before releasing the slot');
 const start = code.findIndex(l => /^echo start /.test(l.s));
 const subs = code.findIndex(l => l.s === ':ship');
-assert(/call "%J%\\ship_job_running\.bat"\s+if errorlevel 1 \(\s+endlocal & [^\n]*exit \/b 1\s+\)\s+endlocal & [^\n]*exit \/b 0/.test(text),
-  'the launcher returns a failed result from its private script');
+assert.match(text, /cmd \/d \/c ""%~f0" lock-job"\r?\n(?:rem[^\n]*\n)*if errorlevel 1 \(/,
+  'the launcher returns a failed result from the lock-owning cmd');
+assert.match(text, /acquire-job\r?\nif errorlevel 1 exit \/b 1\r?\ncall :copy_job\r?\nset "JOB_RUN_EL=%ERRORLEVEL%"\r?\n[^\r\n]+ release-job\r?\nexit \/b %JOB_RUN_EL%/);
+assert(matchInOrder(code, ' acquire-job', 'call :copy_job', ' release-job', ':copy_job', 'copy /y "%JOB_SOURCE%"',
+  'call "%J%\\ship_job_running.bat" run-job', ':run_job', 'ren "%O%"'), 'take the folder lock before copying the batch or rotating out');
 // Nov 19 chain 1119B: the launcher clears the wrapper's inputs in the caller, so a chain's next ship never inherits STAGES
 for (const v of ['SHIP', 'CODE', 'BRANCH', 'JOB_DIR', 'STAGES', 'SETS', 'FACS', 'PAINT_BASE', 'PC_GPU_ISSUE', 'PIN']) {
   assert(new RegExp(`if errorlevel 1 \\(\\s+endlocal & .*set "${v}=" .*& exit \\/b 1`).test(text), `the failed exit does not clear ${v} in the caller`);
@@ -162,7 +165,7 @@ for (const l of code) {
   for (const m of l.s.matchAll(/(?<!\^)>>?\s*("[^"]*"|\S+)/g)) {
     const target = m[1].replace(/"/g, '');
     if (target === 'nul' || target === '&1') continue;
-    if (l.s.includes('locked-tools" 9>') && target === '%TEMP%\\.voidsworn-run-active') continue;
+    if (l.s.includes('call :locked_tools 9>') && target === '%TEMP%\\.voidsworn-run-active') continue;
     assert(/^%(O|RES)%/.test(target), `line ${l.n} writes outside the job's out folder: ${target}`);
   }
 }
@@ -355,7 +358,7 @@ const setups = [tempSetup(text), tempSetup(bench)];
 for (const setup of setups) {
   assert.match(setup, /voidsworn-run-.*\.voidsworn-run-owner/);
   assert.match(setup, /set \/p TEMP=.*\r?\nset "TMP=%TEMP%"\r?\nset "TMPDIR=%TEMP%"/);
-  assert.match(setup, /(?:call :run_tools|cmd \/d \/c ""%~f0" locked-tools") 9>"%TEMP%\\\.voidsworn-run-active"\r?\nset "RUN_EL=%ERRORLEVEL%"/);
+  assert.match(setup, /call :(?:run_tools|locked_tools) 9>"%TEMP%\\\.voidsworn-run-active"\r?\nset "RUN_EL=%ERRORLEVEL%"/);
   // Issue 1180: after the marker is released, TEMP goes back to the base and scratch_done.ps1 ends the scratch with the
   // job's exit code (removed on PASS, newest failure per job kept a day); the job still exits with the tools' code.
   assert.match(setup, /set "BASE_TEMP=%TEMP%"\r?\nset \/p TEMP=/);
@@ -371,9 +374,9 @@ if (process.platform === 'win32') {
       // (1516 PC proof, Nov 21) the probe's run passes, and the setup's scratch_done.ps1 then removes a passed scratch when
       // the PC has tools_live (V is inherited on the PC). So V points at the proof folder, and the owner token is read
       // while the run is live instead of from disk afterwards.
-      const lines = ['@echo off', 'if "%~1"=="locked-tools" goto run_tools', 'setlocal', 'set "V=%PROOF_HOME%"', 'set "O=%PROOF_HOME%"', 'set "LB_HOME=%PROOF_HOME%"',
+      const lines = ['@echo off', 'setlocal', 'set "V=%PROOF_HOME%"', 'set "O=%PROOF_HOME%"', 'set "LB_HOME=%PROOF_HOME%"',
         'set "RES=%PROOF_HOME%\\setup.log"', 'set "ST=%RES%"', setup,
-        ':run_tools', 'powershell -NoProfile -Command "try { [IO.File]::Open((Join-Path $env:TEMP \'.voidsworn-run-active\'),\'Open\',\'Read\',\'None\').Dispose(); exit 1 } catch [IO.IOException] { exit 0 }"',
+        ':locked_tools', ':run_tools', 'powershell -NoProfile -Command "try { [IO.File]::Open((Join-Path $env:TEMP \'.voidsworn-run-active\'),\'Open\',\'Read\',\'None\').Dispose(); exit 1 } catch [IO.IOException] { exit 0 }"',
         'if errorlevel 1 exit /b 1', 'set "OWNER="', 'set /p OWNER=<"%TEMP%\\.voidsworn-run-owner"',
         'echo TMP=%TMP%', 'echo TEMP=%TEMP%', 'echo TMPDIR=%TMPDIR%', 'echo OWNER=%OWNER%',
         'exit /b 0', ':collect', ':finish', 'exit /b 1'];
@@ -447,7 +450,8 @@ pass(`the wrappers: ${wrappers.length} three-line wrapper(s) set the inputs and 
 pass('1194: a staged clone change stops the job before any reset; only the recorded tmo.bat hand-off copy is restored');
 console.log(`PASS ship job checks (${passed} groups)`);
 
-const lockFixture = spawnSync(process.execPath, [path.join(__dirname, 'ship_recipe_lock_fixture.js')],
-  { encoding: 'utf8', timeout: 45000 });
-assert.equal(lockFixture.status, 0, `${lockFixture.error || ''}\n${lockFixture.stdout}\n${lockFixture.stderr}`);
-process.stdout.write(lockFixture.stdout);
+for (const [name, timeout] of [['ship_recipe_lock_fixture.js', 90000], ['ship_job_folder_lock_fixture.js', 150000]]) {
+  const lockFixture = spawnSync(process.execPath, [path.join(__dirname, name)], { encoding: 'utf8', timeout });
+  assert.equal(lockFixture.status, 0, `${lockFixture.error || ''}\n${lockFixture.stdout}\n${lockFixture.stderr}`);
+  process.stdout.write(lockFixture.stdout);
+}
