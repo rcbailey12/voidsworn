@@ -19,24 +19,34 @@ Run 17 makes major geometric strides over run 16 (real mandible breaks and capac
 
 ---
 
-## RULEBOOK 6.9a and Ryan's Bar Check (Including Dec 8 Added Ship Rules)
+## RULEBOOK 6.9a and Dec 8 Added Ship Rules
 
 - **RULEBOOK 6.9a (authored effects, no plain code shapes):** **PASS (no PR FX).** PR #2978 changes ship geometry and paint only (`deathless_E15.py`, `deathless_E15.json`, `eclipse/stack.py`). The intact `look_bench` stills show only the shared idle engine exhaust ribbons (`godot/fx/fx_ship.gd` + `fx_shaders.gd` `RIBBON` sampling authored `kit_flow`), matching installed Zenith `D21_23`.
 - **Dec 8 Added Rule A (no turret or gun mount on a vent, grate, or louvre field):** **PASS.** Every gun mount (`TP` `(775, 435)-(845, 495)`, `TS` `(845, 472)-(905, 535)`, `G1` `(1080, 495)-(1145, 565)`, bow fixed `AP`/`AS` `(1270, 525)-(1475, 650)`) sits on solid armor or solid bearing cylinders. The lone louvered vent (`Heat_sink`, `(785, 595)-(812, 610)`) sits low on the aft spine flank, clear of all turrets.
 - **Dec 8 Added Rule B (no bow or edge with stacked, overlapping, or jutting plate boxes):** **FAIL (on midship/crown edges; bow blades PASS).** The bow mandibles (`(1150, 495)-(1500, 665)`) are continuous lofted skins with zero stacked or jutting bow plate boxes. However, on the hoop crown edge `Turret blister P` (`(782, 472)-(838, 492)`) juts as an unfaired sharp-edged pancake cylinder whose aft lip (`(792, 483)-(799, 489)`) overhangs the curved hoop above a seam break, and on the lower spine edge `Archive_baffle` (`(835, 610)-(862, 636)`) juts past the belly silhouette instead of sitting flush inside a hull pocket.
 - **Dec 8 Added Rule C (no armour plate or plate course stopping short before meeting the next part flush):** **FAIL.** `Archive pod` (`(728, 540)-(912, 615)`) stops short mid-bay at `s = 15.2` (leaving a bare orphan strip before `Spine collar 1` at `s = 16.4`), terminates halfway down the spine flank (`a0..a1 = 0..0.5`, `(735, 606)-(885, 622)`) leaving an exposed lower ledge above `Archive_baffle`/`Heat_sink`, and tapers into a glare bump under the hoop (`(860, 570)-(895, 602)`). The guard hoop's `HOOP_CHANNEL` cuts straight under `TS`'s bare cylinder (`(855, 514)-(892, 530)`), and the 4 `E15_hoop_port` dashes (`(885, 535)-(985, 605)`) stop arbitrarily mid-panel without meeting the canted hoop breaks. In addition, the sharp contrast between smooth `violet` plates and black-camo `shade2` plates makes the hull plating read as disjointed patches rather than one cohesive system.
-- **Ryan's bar (All visuals + Ships):**
-  - 1. Realistic and cinematic (R523): **FAIL.** Heavy black-on-purple camo blotches on `shade2` plates and bright white specular slashes on the hoop crown break the realism.
-  - 4. No empty husks (R209): **PASS.** `AUTHORED_INTERIORS failures=0` (`40,407` interior tris), `DEATH_SEAM failures=0`.
-  - 7. One model, cohesive, not faked with paint (R558): **FAIL.** `brush: 4.2` + `trace: 1.4` splashes heavy procedural camo over `shade2`, while `Turret blister P`, `Archive pod`, `Archive_baffle`, and bare `aftP/S` pipe trusses feel disjointed rather than faired as one cohesive model.
-  - 12. Scale makes sense with model and hex (R247): **PASS.** Ship proportions, collars, covers, and breaks read at battleship scale beside Zenith.
-  - 14. Holds up zoomed in (R509): **FAIL.** Cam 26 zoom exposes glaring leopard-spot noise on every `shade2` plate, a white specular bar on the crown, an overhanging pancake disc under `TP`, and a blurry glare smudge at the Archive pod taper.
-  - 8. Seams actually cut in, fine detail on every part (R549): **FAIL.** Cut seams are good, but `density.json` flags 7 part types (`strut`, `gun`, `spinal`, `engine`, `corewin`, `vent`, `thruster`) below the noise-inflated hull (`0.30` paint detail share; r16 had 0 flags).
-  - 9. Unique faction identity (R151): **PASS.** Monolithic canted-hoop silhouette and violet-obsidian palette sit cleanly in the Eclipse family beside Zenith.
-  - 10. Reads as a space warship, not naval (R185): **PASS.**
-  - 11. Weapons match game weapons (R241): **PASS.** `audit.json` 0 guns into ship, 5 guns matched (`export_check` PASS).
 
----
+## Ryan's bar
+
+### All visuals
+1. FAIL: Heavy black-on-purple camo blotches on `shade2` plates and bright white specular slashes on the hoop crown break the realistic and cinematic bar (R523).
+4. PASS: No empty husks; `AUTHORED_INTERIORS failures=0` (`40,407` interior tris) and `DEATH_SEAM failures=0` (R209).
+5. PASS: Intact idle `look_bench` stills only (no combat hit or explosion frames in this hull pilot); death-seam breakup verification passes (`DEATH_SEAM failures=0`, 13 pieces, `28,300` interior tris; live hit/explosion feel judged on battle captures) (R186).
+7. FAIL: `brush: 4.2` + `trace: 1.4` splashes heavy procedural camo over `shade2` to clear the albedo floor, while `Turret blister P`, `Archive pod`, `Archive_baffle`, and bare `aftP/S` pipe trusses feel disjointed rather than faired as one cohesive model (R558).
+12. PASS: Ship proportions, collars, covers, and breaks read at battleship scale beside Zenith `D21_23` (R247).
+14. FAIL: Cam 26 zoom exposes glaring leopard-spot noise on every `shade2` plate, a pure-white specular bar on the crown, an overhanging pancake disc under `TP`, and a blurry glare smudge at the Archive pod taper (R509).
+
+### Ships
+8. FAIL: Cut seams are good, but `density.json` flags 7 part types (`strut`, `gun`, `spinal`, `engine`, `corewin`, `vent`, `thruster`) below the noise-inflated hull (`0.30` paint detail share; r16 had 0 flags), and `Archive pod` / `E15_hoop_port` edges stop short mid-bay / mid-panel (R549).
+9. PASS: Monolithic canted-hoop silhouette and violet-obsidian palette sit cleanly in the Eclipse family beside Zenith `D21_23` (R151).
+10. PASS: Reads as a monolithic space warship, not a naval ship (R185).
+11. PASS: All 5 guns match game weapons (`audit.json` 0 guns into ship, `export_check` PASS) (R241).
+
+### Effects
+n/a
+
+### Sound and screens
+n/a
 
 ## Reference Image Mapping (Turret Bases, Bow, and Plate Edges)
 
