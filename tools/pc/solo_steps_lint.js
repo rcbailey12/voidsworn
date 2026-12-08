@@ -6,6 +6,7 @@
 // classifier (gpu_slots.js modeFor) whether the step would take solo by itself. A step that would not is flagged,
 // unless the line right above the set says why: rem PC_GPU_SOLO_WHY=<reason>.
 // Issue 3242: a bat setting PC_GPU_MODE=shared must also set PC_GPU_SHARED_WHY to a nonempty reason.
+// Issue 3305: live jobs must not name the frozen hand-placed ship job.
 // Usage: node tools/pc/solo_steps_lint.js [file.bat ...]   (default: tools/pc/jobs and contrib/*/pc, every .bat)
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +15,13 @@ const { modeFor } = require('./gpu_slots');
 const repo = path.resolve(__dirname, '../..');
 const godotProject = path.join(repo, 'godot');
 const STEP = /(?:%JW%"?\s+run|tmo\.bat"?|%TMO%"?)\s+(?:%[A-Z_]+%|\d+)\s+("[^"]+"|\S+)\s*(.*)$/i;
+const FROZEN_SHIP_JOB = /\bship_job[\\/]ship_job\.bat\b/i;
+// Retired one-offs only. The 2460 launcher is explicitly out of the queue in backlog_path.md.
+const RETIRED_SHIP_JOBS = new Set([
+  'contrib/opus/pc/2460/OPUS2460_REBAKE.bat',
+  ...['C10_A', 'C10_B', 'C11_A', 'C11_B', 'C12_A', 'C12_B', 'EXPORT_E2', 'EXPORT_F', 'EXPORT_G']
+    .map(suffix => 'tools/pc/jobs/OPUS1291_' + suffix + '.bat'),
+]);
 
 function stepArgs(rest, vars) {
   // Expand the bat's own simple variables, drop redirects and later commands on the same line, then point the project
@@ -37,10 +45,14 @@ function lintText(text, name = 'bat') {
     if (label) labels.set(label[1].toLowerCase(), index);
   });
   const problems = new Map();
+  const frozen = [];
   const sharedSets = [];
   let setsSharedWhy = false;
   lines.forEach((line, index) => {
     if (/^\s*@?(?:rem\b|::)/i.test(line)) return;
+    if (!RETIRED_SHIP_JOBS.has(name) && FROZEN_SHIP_JOB.test(line)) {
+      frozen.push(name + ':' + (index + 1) + ': use tools_live pc/jobs/ship_job.bat, not the frozen ship_job folder');
+    }
     const assignment = /(?:^|[&|(])\s*@?(?:if\s+.*?\s+)?set\s+(?:"(PC_GPU_MODE|PC_GPU_SHARED_WHY)=([^"]*)"|(PC_GPU_MODE|PC_GPU_SHARED_WHY)=([^&|<>)]*))/gi;
     for (const [, quotedName, quotedValue, bareName, bareValue] of line.matchAll(assignment)) {
       const variable = (quotedName || bareName).toUpperCase();
@@ -106,7 +118,7 @@ function lintText(text, name = 'bat') {
   walk(0, false, '', 0);
   // A subroutine may set solo itself, so walk each label too as an entry with solo off.
   for (const index of labels.values()) walk(index, false, '', 0);
-  return [...problems.keys()].sort((a, b) => a - b).map(index => problems.get(index));
+  return [...frozen, ...[...problems.keys()].sort((a, b) => a - b).map(index => problems.get(index))];
 }
 
 function lintFiles(files) {
@@ -127,8 +139,8 @@ if (require.main === module) {
   const files = process.argv.slice(2);
   const problems = lintFiles(files.length ? files.map(file => path.resolve(file)) : defaultFiles());
   for (const problem of problems) console.error(problem);
-  console.log(problems.length ? `FAIL GPU steps lint: ${problems.length} problem(s)`
-    : 'PASS GPU steps lint: forced solo steps measure frame time or say why, and shared overrides set a reason');
+  console.log(problems.length ? `FAIL PC job bat lint: ${problems.length} problem(s)`
+    : 'PASS PC job bat lint: GPU modes and ship job paths');
   process.exitCode = problems.length ? 1 : 0;
 }
 module.exports = { lintText, lintFiles, defaultFiles };
