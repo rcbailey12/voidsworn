@@ -315,14 +315,16 @@ repair. Both busy and idle ticks share one cooldown under `queue/` and launch re
 waits do not launch slot repairs. The worker logs releases and reasons for keeping a hold in `queue/logs/watcher.log`.
 A failed-attempt hold needs proof its owner stopped, free slot locks and no process naming the slot. The worker preserves
 the checkout if present, even if the owner never wrote `released`. After two hours,
-an unowned hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
+an unowned GPU hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
 process names the slot folder. The marker and any old checkout move to the slot's `saved-leftovers` folder. Nothing is deleted.
-For write-ledger holds, ship copies and manifest backups with matching bytes in the installed fleet, current tools or
-main, and rebuildable Godot caches do not need a second save. When unique leftovers exceed the 200 MB results cap, a GPU
-slot saves them on the same drive in `slots/slot_gpu_N/saved-leftovers/overflow-*`. It reads the copies back with SHA-256
+For write-ledger holds and resets, rebuildable Godot caches and ship exports with matching bytes in the installed fleet,
+current tools, main, or the source attempt's confirmed relay do not need a second save. When unique leftovers exceed the
+200 MB results cap, `slot_cpu` and the GPU slots save them on the same drive in their own `saved-leftovers/overflow-*`.
+The slot reads the copies back with SHA-256
 before removing the source files or resetting tracked changes. A later reset recognizes a loose file already saved at
 the same relative path with the same hash. The store allows up to 8 GiB and 32 saves per slot and respects the PC disk floor.
-If the save cannot be made or verified, `hold.txt` names the reason and the watcher retries. Other unproven holds still stay put.
+If the save cannot be made or verified, `hold.txt` names the reason and the watcher retries. A disk-floor hold says to
+free space so the watcher can retry automatically. Other unproven holds still stay put.
 The janitor can age out overflow saves after 24 hours once the exact saved files are proven on the source job's relay in
 `out_<checkout>/slot_leftovers/`. A results receipt without those bytes is not enough. Evidence folders with whole
 quarantined checkouts are not part of this trim.
