@@ -36,6 +36,17 @@ emit light, and `godot_checks.txt` drops "no Glasswright refraction". PR 2968's 
 Chorus flank rig's bind moved to a shared file, which export7 now calls for the Glasswright flexing roots too
 (`chorus/flank_rig.py` calls it unchanged apart from the modifier name).
 
+**Run 13d (Neon look_2964_r13c FIX FIRST):** the pod canes took their sway sign from the unwrapped cane index, so on an
+odd cane count (11) one cane swayed two ways either side of atan2's +-pi wrap and tore the canes into a dark zipper along
+that meridian; `Canes._cane` now reads sign and phase from the wrapped index. The drawn lance (new `gw_smooth` attribute,
+1 from just behind `lance_from`) drops the silver lines, poured ripple and prism etching in `stack.py`, so the barrel reads
+as smooth combed satin glass instead of pitted dashes (clay renders proved the geometry itself was smooth). Coves narrower
+than 0.06 rad stay pearl (`SLIVER`), so a near-closed cove no longer bakes a stepped glass line. Three skin marks moved
+with the wrap fix (hp_board_1, hp_breach_0, hp_rcs_1, re-placed in the fixture). Cloud pilot (4096, four samples): bake
+margin PASS (AO min 102, 0 black), detail PASS (relief 2.51 deg, albedo 0.136, roughness 0.066), contact PASS (51 pieces,
+71 joins, 0 failed), check_export PASS, hard points PASS, death seam 0 failures (cut worker 19.4 s), 2,637,357 triangles,
+glass share 0.297 top, 0.315 side, 0.302 battle. Pilot on voidsworn-relay-2 `pc-in-2964r13d`.
+
 **Run 13c (Neon look_2964_r13b FIX FIRST, Ryan Dec 8 03:12 UTC "too bright ... giant color blocks"):** each cove's core
 is now swirled smoked glass: amber, violet, green and blue fold through each other on a warped noise drawn out along the canes
 (`ithar_GP1.marble`), deep tones sunk toward smoke, the hot heart held low and the colour darkening toward every pearl lip.

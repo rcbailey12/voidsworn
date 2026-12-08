@@ -688,6 +688,11 @@ def surface_layers(c, zone, tiles):
         L = LOOK['pearl']
         across, along = _attr(nt, 'gw_across').outputs['Fac'], _attr(nt, 'gw_along').outputs['Fac']
         col, height, line = strands(nt, across, along)    # the same strands and silver lines as the review material
+        # issue 2964 run 13d (Neon r13c: pitted lance barrels): a blown gather's drawn lance (gw_smooth 1) is combed glass,
+        # so the silver lines, the poured ripple and the prism etching fade out along it (the canes fuse there, and their
+        # lines broke into dark dashes); a mesh without the attribute reads 0 and keeps all three
+        keep = _m(nt, 'SUBTRACT', 1.0, _attr(nt, 'gw_smooth').outputs['Fac'])
+        line = _m(nt, 'MULTIPLY', line, keep)
         col = _mix(nt, col, (0.97, 0.96, 0.95), line)
         if satin:                   # issue 2964 run 11: nacre streaks on the satin shell and the lance roots alike
             col = nacre(nt, col, across, along, line)
@@ -711,7 +716,8 @@ def surface_layers(c, zone, tiles):
         rip.inputs['Detail'].default_value = 0.0 if satin_shell else RELIEF['pearl_detail']; rip.inputs['Roughness'].default_value = 0.6
         nt.links.new(c.pos, rip.inputs['Vector'])
         h = _m(nt, 'SUBTRACT', height, _m(nt, 'MULTIPLY', line, 0.4))
-        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], .065 if satin_shell else RELIEF['pearl_ripple']))
+        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']),
+               _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', rip.outputs['Fac'], keep), .065 if satin_shell else RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), .075 if satin_shell else RELIEF['pearl_rough']))
         if contrast:
@@ -721,6 +727,7 @@ def surface_layers(c, zone, tiles):
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', 0.5, height), 0.06))
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
             eh, emask = etching(nt, c.x, across, etched=variant == 'G3')
+            eh, emask = _m(nt, 'MULTIPLY', eh, keep), _m(nt, 'MULTIPLY', emask, keep)
             if satin_shell and variant == 'G3':
                 eh = _m(nt, 'MULTIPLY', eh, .45)  # Keep cut prisms without the sharp specular grain.
             h = _m(nt, 'ADD', h, eh)

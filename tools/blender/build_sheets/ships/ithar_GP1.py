@@ -209,6 +209,9 @@ def gather_parts(mouth_x):
     return dict(pods=pods, aft=aft, fwd=fwd, neck=neck, swan=swan, parts=parts, field=field, crown=crown_field)
 
 
+SLIVER = 0.06    # radians: a cove narrower than this stays pearl (core_cover in blown_build)
+
+
 def marble(P, a, seed, gap, depth):
     """the molten marbled core seen in a cove (Ryan Dec 7: colours must mix and play together, never big blocks; deep
     jewel tones as run 12): amber, violet, green and blue glass swirl through each other inside every cove, drawn out a
@@ -257,6 +260,14 @@ def blown_build(K, hl):
     bm = bb.to_bmesh(verts, quads)
     pods = G['pods']
 
+    def core_cover(pd, P):
+        # the pod cover the material split reads, with coves narrower than SLIVER radians kept pearl: where two canes sway
+        # almost together the cove is a sliver a few texels wide, and its glass baked into a stepped line (Neon r13c)
+        _, a = pd.polar(P)
+        cover = pd.relief(P[:, 0], a)[1]
+        _, _, span = pd.canes.gap(P[:, 0], a)
+        return np.maximum(cover, np.clip((SLIVER - span) / SLIVER * 4.0, 0.0, 1.0))
+
     def cover_at(co):
         # the pod cover the material split reads (materials() below); the net is cut along its 0.30 line (Neon r13b:
         # the face-by-face boundary stepped along every cove lip and left stray coloured or dark faces on the canes)
@@ -264,8 +275,7 @@ def blown_build(K, hl):
         for pd in pods:
             on = (np.sign(co[:, 1]) == np.sign(pd.yc)) & (co[:, 0] < XB - 0.4)
             if on.any():
-                _, a = pd.polar(co[on])
-                out[on] = pd.relief(co[on, 0], a)[1]
+                out[on] = core_cover(pd, co[on])
         return out
     bb.cut_contour(bm, cover_at, 0.30)
     crown, ring_r = bb.cut_ring(bm, O1_PIVOT[:2], WAIST, 0.42)
@@ -311,23 +321,22 @@ def blown_build(K, hl):
         slot = np.zeros(len(C), dtype=int)
         if g in pod_of:
             pod = pod_of[g]
-            _, a = pod.polar(C)
-            _, cover, _, _ = pod.relief(C[:, 0], a)
-            slot[(cover < 0.30) & (C[:, 0] < XB - 0.4)] = 1      # the cove floors: the marbled core
+            slot[(core_cover(pod, C) < 0.30) & (C[:, 0] < XB - 0.4)] = 1      # the cove floors: the marbled core
         slot[pocket(C, g)] = 2                                   # the mouths' bores: silver lined
         return slot
 
     def attrs(P, g):
         n = len(P)
         across, along = np.zeros(n), np.zeros(n)
-        tint = np.tile([0.6, 0.6, 0.6, 1.0], (n, 1)); glow = np.zeros(n)
+        tint = np.tile([0.6, 0.6, 0.6, 1.0], (n, 1)); glow = np.zeros(n); smooth = np.zeros(n)
         if g in pod_of:
             pod = pod_of[g]
             _, a = pod.polar(P)
             _, cover, u, k = pod.relief(P[:, 0], a)
             across, along = u, (P[:, 0] - XS) / (pod.mouth[0] - XS)
-            gap, depth = pod.canes.gap(P[:, 0], a)
+            gap, depth, _ = pod.canes.gap(P[:, 0], a)
             rgb, glow = marble(P, a, 1.0 if g == 'port' else 2.6, gap, depth)
+            smooth = bb.ease((P[:, 0] - pod.lance_from + 0.15) / 0.4)    # the drawn lance: combed glass, no etch (stack.py)
             tint[:, :3] = rgb
         elif g in ('aft', 'fwd'):
             line = G[g]
@@ -347,7 +356,7 @@ def blown_build(K, hl):
             across = np.where(head, ang / np.pi, w)
             along = np.where(head, 0.5 + (P[:, 0] - 1.86) / 1.2, 0.5 * t)
         return {'gw_across': ('FLOAT', across), 'gw_along': ('FLOAT', along), 'gw_tint': ('COLOR', tint),
-                'gw_glow': ('FLOAT', glow), 'gw_blown': ('FLOAT', np.ones(n))}
+                'gw_glow': ('FLOAT', glow), 'gw_blown': ('FLOAT', np.ones(n)), 'gw_smooth': ('FLOAT', smooth)}
 
     name_of = {
         'port': (f'{CODE}_port_pane_hull', 'gw_pearl', None, ('gw_pearl', 'gw_mosaic', 'gw_silver')),

@@ -214,21 +214,24 @@ class Canes:
 
     def _cane(self, x, k, base, calm, step):
         """centre angle and half width of cane k (unwrapped index) at x"""
-        sign = np.where(k % 2 == 0, 1.0, -1.0)
-        ph = (k % self.n).astype(np.float64)
+        # sway sign and phase from the wrapped cane index: on an odd cane count the unwrapped k gave one cane two different
+        # sways either side of atan2's +-pi wrap, which tore the canes apart along that meridian (Neon r13c, Artoo 759bbcd1)
+        kw = k % self.n
+        sign = np.where(kw % 2 == 0, 1.0, -1.0)
+        ph = kw.astype(np.float64)
         centre = base + k * step + (1 - calm) * self.sway * sign * np.sin(self.sway_f * x + 1.7 * ph + self.seed)
         width = 0.5 * step * (self.fill + (1 - self.fill) * calm) * (1.0 + (1 - calm) * self.swell * np.sin(self.swell_f * x + 2.3 * ph + 0.6 * self.seed)
                               + 0.16 * calm)
         return centre, width
 
     def gap(self, x, a):
-        """(cove index, depth 0..1): which cove between two canes the point is in and how far from its pearl lips (0 at a
-        cane edge, 1 in the middle of the cove); points on a cane get depth 0"""
+        """(cove index, depth 0..1, span): which cove between two canes the point is in, how far from its pearl lips (0 at a
+        cane edge, 1 in the middle of the cove) and the cove's angular width there; points on a cane get depth 0, span TAU"""
         step = TAU / self.n
         calm = self.calm(x)
         base = self.start + self.twist(x)
         k0 = np.floor((a - base) / step).astype(np.int64)
-        idx = np.zeros(x.shape, dtype=np.int64); depth = np.zeros(x.shape)
+        idx = np.zeros(x.shape, dtype=np.int64); depth = np.zeros(x.shape); span = np.full(x.shape, TAU)
         for dk in (-2, -1, 0, 1):
             k = k0 + dk
             c1, w1 = self._cane(x, k, base, calm, step)
@@ -237,7 +240,8 @@ class Canes:
             inside = (a >= e1) & (a <= e2) & (e2 > e1)
             t = 1.0 - np.abs(2.0 * (a - 0.5 * (e1 + e2)) / np.maximum(e2 - e1, 1e-6))
             idx = np.where(inside, k % self.n, idx); depth = np.where(inside, np.clip(t, 0, 1), depth)
-        return idx, depth
+            span = np.where(inside, e2 - e1, span)
+        return idx, depth, span
 
     def nearest(self, x, a):
         """(cover 0..1, across -1..1 on the nearest cane, cane index): cover is the cane's rounded height share"""
