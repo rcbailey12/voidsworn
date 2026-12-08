@@ -805,4 +805,4 @@ if (require.main === module) main().catch(e => {
   }
 });
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
-  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };
+  processIdentities, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };

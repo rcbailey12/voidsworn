@@ -102,6 +102,12 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. A full ship job refuses
   to start inside a warm Codex lane. Queue it separately so it can get its own slot. The ship job keeps a
   checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
+  The ship job locks its recipe folder before taking a warm slot and keeps the lock through all stages, export and report
+  collection. Another job for that folder waits up to 3600 seconds (`SHIP_LOCK_WAIT_SECONDS` can lower this). Its
+  `out\result.txt` names the holder while waiting and records when a dead holder is reclaimed. Different hulls can still
+  build in parallel. Lock records are stored in `.ship-job-locks` beside the hull folders. No hull files are moved or deleted.
+  The shared installed `ship_job.bat` uses `pc/ship_recipe_lock.js` from tools_live. Refresh tools_live when installing this
+  batch, after older jobs that do not take the lock have finished.
 - `ships`: verify the slot fleet from checkout and record its identity. For a private checkout only, copy built hulls
   from `LB_SHIPS` (default `build\godot`): `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
@@ -297,6 +303,9 @@ says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
+For an outer wrapper that builds one known hull in the shared recipe root, add `rem PC_GPU_SHIP=chorus_C11`.
+The queue keeps it pending while that hull is held, without spending an attempt. A wrapper that chooses its hull at
+runtime, uses a private recipe root or builds several hulls should omit the mark. The ship job still locks each folder.
 The optional numbers declare RAM and VRAM in GiB for the watchdog steps. Give each parallel
 job its own output folder and warm checkout or private bench home. Unmarked batches still run alone in the main
 watcher because they may write into the shared build. Before either kind of claim, the watcher looks for a free warm
