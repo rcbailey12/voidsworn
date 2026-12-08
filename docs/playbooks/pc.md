@@ -343,8 +343,10 @@ Job wrappers use `PC_GPU_QUEUE_MODE` to check the queue mode, since even staged 
 unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
 headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
 Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
-checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. Only matching
-hook inputs are reset without a leftovers save. The bench keeps its results in `LB_HOME`, outside the checkout.
+checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. A bench
+switching pins in the same live lease can reset completed hook writes that still match the ledger without saving them
+as leftovers. For the next attempt, only matching declared hook inputs get that treatment. Unrecorded or changed
+files still go through the normal save and hold checks. The bench keeps its results in `LB_HOME`, outside the checkout.
 For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
 that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.

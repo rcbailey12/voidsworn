@@ -1900,7 +1900,7 @@ function Reset-Slot($dir, $attempt, $name, [ref]$pin, [scriptblock]$prepare) {
     if (Test-SlotHold $dir) { throw "slot held: $dir was set aside (hold.txt) after this attempt took it; nothing in it was touched" }
     $why = Get-ColdGpuSlotHold $dir (Get-PcGpuFacts)
     if ($why) { throw "slot held: $why" }
-    Reset-SlotInner $dir $attempt $name $pin $prepare
+    Reset-SlotInner $dir $attempt $name $pin $prepare $token
     if (-not (Test-SlotHeld $dir $token)) { throw "the lease on $dir was lost during the reset; this checkout is not used" }
   } finally { $lock.Dispose() }
 }
@@ -2145,7 +2145,7 @@ function Test-SameSlotLeftovers($first, $second) {
   }
   return $files.Count -eq 0
 }
-function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [switch]$CheckRecoveryCopies) {
+function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [switch]$CheckRecoveryCopies, $BenchLeaseToken, $CheckoutHead) {
   $livePc = $null; $relayProbe = $null
   if ($CheckRecoveryCopies) {
     $pointer = Join-Path $vt 'tools_live/current.txt'
@@ -2154,6 +2154,8 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
     $relayProbe = @{ Use = Get-SlotLastUse $dir }
   }
   $ledger = Read-SlotLedger $dir
+  $sameBenchCheckout = $BenchLeaseToken -and $ledger -and -not $ledger.pending -and
+    $ledger.token -ceq $BenchLeaseToken -and $ledger.head -ceq $CheckoutHead
   $known = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   $saved = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   if ($ledger) {
@@ -2204,7 +2206,9 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
         $entry = $known[$rel]
         # Fleet inputs are the exact loose copies recorded at checkout, not outputs from job writers.
         # Old ledgers can mark the whole rollback tree rebuildable. Check the original Git blob at reset instead.
-        $rebuildable = -not $rollback -and ($entry.rebuildable -eq $true -or ($entry.writer -ceq 'fleet' -and $loose -and $ship))
+        # A pin switch can unwind completed hook writes in its own live lease, but still needs matching bytes.
+        $ownHook = $sameBenchCheckout -and $entry.writer -ceq 'bench-hook'
+        $rebuildable = -not $rollback -and ($ownHook -or $entry.rebuildable -eq $true -or ($entry.writer -ceq 'fleet' -and $loose -and $ship))
         $rollbackWrite = $rollback -and $entry.writer -ceq 'stage7'
         if (-not $item) { $explained = $rebuildable -and $entry.hash -ceq 'deleted' }
         elseif ($item -is [IO.FileInfo] -and ($rebuildable -or $rollbackWrite -or $saved.ContainsKey($rel))) {
@@ -2257,7 +2261,7 @@ function Update-SlotOrigin($heads, $ledger) {
   }
   Update-Mirror -SkipLegacyRelay
 }
-function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$CheckRecoveryCopies) {
+function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$CheckRecoveryCopies, $BenchLeaseToken) {
   $ri = Get-Item -LiteralPath $repo -Force
   if (-not ($ri -is [IO.DirectoryInfo]) -or ($ri.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "the slot repo is not a plain folder: $repo" }
   if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'slot .git is not a plain directory' }
@@ -2294,7 +2298,7 @@ function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$Che
     $own += "$($parts[1]) at $($parts[0]), $proof"
   }
   if ($own.Count) { throw "the last job left $($own -join '; ') in $repo; the slot is kept as it is" }
-  Get-SlotUnexplained $repo $dir $warm $details -CheckRecoveryCopies:$CheckRecoveryCopies
+  Get-SlotUnexplained $repo $dir $warm $details -CheckRecoveryCopies:$CheckRecoveryCopies -BenchLeaseToken $BenchLeaseToken -CheckoutHead $headSha
 }
 function Get-WarmFleet($source) {
   $fleet = @{ Source = @{}; Imports = @{}; Keep = @{}; Sidecars = @{}; Old = New-Object 'Collections.Generic.List[string]' }
@@ -2426,7 +2430,7 @@ function Sync-SlotFleet($repo, $dir, $warm, $installed, $writes) {
     Write-Output "[$([DateTime]::UtcNow.ToString('o'))] ships copy end gpu=none exit=$rc copied=$copied unchanged=$kept retained_sidecars=$($warm.Sidecars.Count - $orphaned.Count)"
   }
 }
-function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prepare) {
+function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prepare, $token) {
   # The slot's repo at exactly $pin, the last job's own leftovers saved first, ready for the ships step.
   Assert-SlotDir $dir
   $repo = Join-Path $dir 'repo'
@@ -2434,12 +2438,15 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   $installed = Join-Path $vt 'build/godot'
   $warm = Get-WarmFleet $installed
   $exists = Test-Path -LiteralPath $repo
+  $benchLeaseToken = $null
   if ($exists) {
     $u = @{}; $work = @()
     $details = [Collections.Generic.List[string]]::new()
     try {
       $u = Get-SlotLastUse $dir
-      $work = @(Get-SlotWork $repo $warm ([ref]$details) -CheckOrigin -CheckRecoveryCopies)
+      if ($name -ceq 'bench' -and $u.name -ceq 'bench' -and $u.attempt -ceq $attempt -and
+          (Test-SlotHeld $dir $token) -and (Get-LiveSlotOwner $dir)) { $benchLeaseToken = $token }
+      $work = @(Get-SlotWork $repo $warm ([ref]$details) -CheckOrigin -CheckRecoveryCopies -BenchLeaseToken $benchLeaseToken)
     }
     catch {
       # A failed fetch is not proof the commit is missing. Stop this checkout without creating a hold.
@@ -2523,6 +2530,9 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
     }
   }
   Run-Git -C $repo cat-file -e "$pin^{commit}" | Out-Null
+  if ($benchLeaseToken -and (-not (Test-SlotHeld $dir $token) -or -not (Get-LiveSlotOwner $dir))) {
+    throw "the lease on $dir was lost before resetting the bench checkout"
+  }
   if ($exists -and $warm.ManifestHash) {
     $remove = @(foreach ($rel in $warm.Old) {
       if (-not $warm.Keep.ContainsKey($rel) -and -not $warm.Sidecars.ContainsKey($rel)) { $rel }
@@ -2546,7 +2556,6 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   if ($changed.Count) { throw "slot repo $repo still differs from the pin after the reset: $($changed[0])" }
   Assert-NoLinks $last
   [IO.File]::WriteAllLines($last, [string[]]@("attempt $attempt", "name $name", "pin $pin", "at $([DateTime]::UtcNow.ToString('o'))"))
-  $token = [IO.File]::ReadAllText((Join-Path $attempt 'slot.txt')).Trim().Split('|')[1]
   $ledger = @{ token = $token; head = $head; clean = Get-SlotUseStamp $dir; entries = @(); pending = $null; receipts = @(); publication = $null }
   Add-SlotWrites $ledger 'fleet' $writes
   Write-SlotLedger $dir $ledger

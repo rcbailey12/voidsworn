@@ -649,6 +649,61 @@ function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) 
   console.log('PASS leased look bench hook: declared inputs reset cleanly and undeclared output is saved');
 }
 
+function benchPinSwitch({ attempt, run }, { one, two }) {
+  const a = attempt('bench3382', 1), b = attempt('bench3382', 2);
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_LEFTOVER_CAP: '', LB_PRE_SCOPE: '' };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  const take = (att, pin) => call('slot', att, 'bench', pin);
+  const receipt = att => read(path.join(att, 'slot.txt')).trim();
+  take(a, one);
+  const originalLease = receipt(a);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
+  const hold = path.join(dir, 'hold.txt'), overflow = path.join(dir, 'saved-leftovers');
+  const rel = 'godot/gen/bench/pilot.bin', file = path.join(repo, rel);
+  const size = 216309813; // PILOTD2's reported bytes, over the actual 200 MiB results cap.
+  const recordHook = () => {
+    call('slotwrite', a, 'begin', 'bench-hook', '.');
+    write(file, 'bench pilot\n');
+    fs.truncateSync(file, size);
+    write(path.join(repo, clashPath), 'temporary project edit\n');
+    write(path.join(repo, 'changed-after-hook.txt'), 'hook bytes\n');
+    call('slotwrite', a, 'end', 'bench-hook');
+  };
+
+  recordHook();
+  write(path.join(repo, 'changed-after-hook.txt'), 'other byte\n'); // Same size, different hash.
+  write(path.join(repo, 'unrecorded.txt'), 'unexplained work\n');
+  const floor = { PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024) };
+  const switched = run({ ...opts, ...floor }, 'slot', a, 'bench', two);
+  assert.equal(switched.status, 0, switched.out);
+  assert.equal(receipt(a), originalLease, 'the bench still owns exactly the same lease');
+  assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+  assert.equal(read(path.join(repo, clashPath)), projectFile('two'));
+  assert(!fs.existsSync(file) && !fs.existsSync(hold) && !fs.existsSync(overflow));
+  const saved = path.join(a, 'out_bench', 'slot_leftovers', 'files');
+  assert(!fs.existsSync(path.join(saved, rel)), 'matching hook bytes did not need a copy');
+  assert.equal(read(path.join(saved, 'changed-after-hook.txt')), 'other byte\n');
+  assert.equal(read(path.join(saved, 'unrecorded.txt')), 'unexplained work\n');
+  console.log('PASS 3382: a live bench switches pins after 216 MB of its own writes without a hold');
+
+  recordHook();
+  const hash = JSON.parse(read(path.join(dir, 'write_ledger.json'))).entries.find(entry => entry.path === rel).hash;
+  call('slotrelease', a);
+  assert.match(take(b, one), /slot overflow saved and verified/);
+  assert.notEqual(receipt(b), originalLease);
+  assert.equal(read(path.join(b, 'slot_repo.txt')).trim(), repo, 'the next attempt uses the same slot');
+  const [archive] = fs.readdirSync(overflow).filter(name => name.startsWith('overflow-'));
+  const copy = path.join(overflow, archive, 'files', rel);
+  assert.equal(fs.statSync(copy).size, size);
+  assert.equal(createHash('sha256').update(fs.readFileSync(copy)).digest('hex'), hash);
+  assert(!fs.existsSync(file) && !fs.existsSync(hold));
+  call('slotrelease', b);
+  console.log('PASS 3382: the next attempt saves the same 216 MB of hook writes as verified overflow');
+}
 
 function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   const originRoot = tmp;
@@ -1749,6 +1804,7 @@ const cases = {
   stray,
   overlay,
   benchHook,
+  benchPinSwitch,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
   publication: codexPublished,
   pins: comparePins,
@@ -1791,11 +1847,11 @@ async function main() {
     return;
   }
   const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'overflow', 'cpuOverflow'] :
-    process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook']
+    process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);
