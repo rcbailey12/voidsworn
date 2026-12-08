@@ -703,7 +703,7 @@ function Invoke-JobRelayCleanup($dir, $issue, $temp, $dryRun, $activeLegacy) {
 function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
   $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
   if (-not [IO.File]::Exists($head)) { return }
-  foreach ($slot in (Get-DeepChildren (Join-Path $root 'slots') '\Aslot_gpu_[0-9]+\z')) {
+  foreach ($slot in (Get-DeepChildren (Join-Path $root 'slots') '\Aslot_(?:gpu_[0-9]+|cpu)\z')) {
     if ($script:clock.Elapsed.TotalSeconds -ge $capSeconds -or (Test-DeepTarget)) { break }
     if (-not [IO.Directory]::Exists((Join-Path $slot.FullName 'saved-leftovers'))) { continue }
     $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'powershell.exe' } else { 'pwsh' }
