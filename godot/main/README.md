@@ -34,7 +34,9 @@ func bind(campaign) -> void    # draw campaign.page and campaign.modal_d now and
   - `log`: one line per battle (sector, kind, faction, objective, result, rounds, ships left on each side, the fleet going in), to compare with `node sim3d.js campaign`;
   - `pressed` and `offered`: button counts.
   - each battle line's `pace`: the enemy's share of each round in game seconds (`enemy_s_mean`, `enemy_s_max`, `rounds`, `movement`). Measure it at real speed (`--fast 1` with Godot's `--fixed-fps 60`): at `--fast 40` every frame is 40 game frames long and the numbers are noise.
-- `--run-timeout S` (default 600 real seconds): a run that overruns prints `[botrun] HANG {...}` with where it stood (page, battle phase, round, flags, idle time), writes the report and quits with exit code 2.
+- `--run-timeout S` (default 600 real seconds): a run that overruns prints `[botrun] HANG {...}` with where it stood (page, battle phase, round, flags, idle time), writes the report and quits with exit code 2 Its `verdict` says `slow` when the battle had moved inside its 60 s softlock window (the run was still playing) and `stalled` otherwise (issue 3197).
+- Rules turns (the bot's move, the enemy's step) run on the worker pool at high priority, so death cuts, hull geometry and shield skins on the low-priority lanes never hold a turn (issue 3197: seed 1000 battle 10 softlocked that way).
+- Bot battles bake fitted shield skins on a worker and install them as they finish (issue 3197): the headless load builds every ship in one main-thread call, and a cold bake there froze the game for seconds a hull.
 
 ## Battles: `start_battle` and `play_api`
 

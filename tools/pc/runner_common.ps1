@@ -12,7 +12,7 @@
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: recover abandoned jobs. With allow-overlap, exit 3 if only survivors remain.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
-# space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default 60).
+# space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default: facts.json disk.floorGb).
 #   Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB, PC_TEST_SPACE_SEQUENCE_MB.
 # capture-space '' <settings file> C:\: same disk floor, read only, no janitor or runner status writes.
 # hashwrite <tools dir> <hash file>: the Board writes SHA-256 of the runner and watchdog files after copying them.
@@ -987,6 +987,70 @@ function Get-QueueRoot($queue) {
   }
   return $root.FullName
 }
+function Set-WatcherOwner($root, [switch]$Release) {
+  $guard = Join-Path $root 'watcher.guard'
+  $record = Join-Path $root 'watcher.owner.json'
+  $legacy = Join-Path $root 'watcher.lock'
+  foreach ($p in @($guard, $record, $legacy)) {
+    $entry = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+    if ($entry -and ($entry -isnot [IO.FileInfo] -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw "watcher record is not a plain file: $p"
+    }
+  }
+  $callerId = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop).ParentProcessId
+  $caller = Get-Process -Id $callerId -ErrorAction Stop
+  try { $identity = @{ pid = $caller.Id; start = [string]$caller.StartTime.ToFileTimeUtc() } }
+  finally { $caller.Dispose() }
+  # Only this short registration takes a handle. No shell or job inherits it.
+  $stream = [IO.File]::Open($guard, 'OpenOrCreate', 'ReadWrite', 'None')
+  $legacyStream = $null
+  try {
+    $prior = Get-QueueState $record
+    $same = $prior -and $prior.pid -eq $identity.pid -and $prior.start -eq $identity.start
+    if ($Release) {
+      if ($same) { Save-State @{} $record -NoBackup }
+      return
+    }
+    if ($prior.pid -and (Test-QueueWorker @{ status = 'running'; worker = $prior })) { throw 'another watcher is already running' }
+    $legacyHeld = $false
+    try { $legacyStream = [IO.File]::Open($legacy, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] {
+      if (($_.Exception.HResult -band 0xffff) -notin @(32, 33)) { throw }
+      $legacyHeld = $true
+    }
+    if ($legacyHeld) {
+      $bat = if ((Split-Path -Leaf $root) -eq 'queue_b') { 'watcher_b.bat' } else { 'watcher.bat' }
+      $name = [regex]::Escape($bat)
+      $full = [regex]::Escape((Join-Path (Split-Path -Parent $root) $bat))
+      $watchers = Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction Stop | Where-Object {
+        $_.ProcessId -ne $callerId -and $_.ThreadCount -gt 0 -and
+        $_.CommandLine -match ('(?:^|["\s])(?:' + $full + '|(?:\.\\)?' + $name + ')(?=["\s]|$)')
+      }
+      if ($watchers) { throw "another $bat is already running" }
+    }
+    Save-State $identity $record -NoBackup
+    if ($legacyHeld -or $prior.pid) {
+      $message = "[$([DateTime]::UtcNow.ToString('o'))] took over stale watcher lock: $root"
+      [IO.File]::AppendAllText((Join-Path $root 'logs/watcher.log'), $message + [Environment]::NewLine)
+      Write-Host $message
+    }
+  } finally { if ($legacyStream) { $legacyStream.Dispose() }; $stream.Dispose() }
+}
+function Test-RootWatcher($root) {
+  if ((Split-Path -Leaf $root) -ne 'queue') { throw 'expected the root watcher queue' }
+  $record = Join-Path $root 'watcher.owner.json'
+  if (Test-Path -LiteralPath $record) {
+    return Test-QueueWorker @{ status = 'running'; worker = (Get-QueueState $record) }
+  }
+  # An older root watcher has no owner record. Its exclusive handle is its lock.
+  $legacy = Join-Path $root 'watcher.lock'
+  if (-not (Test-Path -LiteralPath $legacy -PathType Leaf)) { return $false }
+  try { $stream = [IO.File]::Open($legacy, 'Open', 'ReadWrite', 'None'); $stream.Dispose(); return $false }
+  catch [IO.IOException] {
+    if (($_.Exception.HResult -band 0xffff) -in @(32, 33)) { return $true }
+    throw
+  }
+}
 function Get-QueueJob($path) {
   $item = Get-Item -LiteralPath $path -Force
   if ($item -isnot [IO.FileInfo] -or $item.Extension -ne '.bat' -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -1045,7 +1109,8 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
   $attempt = if ($prior.status -eq 'running') { [int]$prior.attempt }
     elseif ($prior.status -eq 'queued' -and $prior.target -eq 'moved') { 1 + [int]$prior.attempt }
     else { 1 }
-  $deferred = $kind -eq 'gpu_launch_deferred'
+  $toolRequeue = $kind -eq 'gpu_tools_requeue'
+  $deferred = $toolRequeue -or $kind -eq 'gpu_launch_deferred'
   if ($deferred) {
     # The claim charged an attempt, but clearance changed before the batch spawned.
     if ($prior.status -ne 'running' -or $attempt -lt 1) { throw 'queue deferral requires a running claim' }
@@ -1068,6 +1133,10 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
       $target = "$destination/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
     }
     $state = [pscustomobject]@{ status = $destination; attempt = $attempt; failure_kind = $kind; exit = $code; target = $target }
+    if ($toolRequeue) {
+      $state.failure_kind = ''; $state.exit = 0
+      $state | Add-Member -NotePropertyName reason -NotePropertyValue 'requeued on current tools'
+    }
     Save-State $state $record -NoBackup
   }
   if ($state.status -eq 'queued' -and (Test-Path -LiteralPath (Join-Path $root $state.target))) {
@@ -1076,11 +1145,12 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
     Save-State $state $record -NoBackup
   }
   [IO.File]::Move($job.FullName, (Join-Path $root $state.target))
-  $prefix = if ($state.failure_kind -eq 'gpu_launch_deferred') { 'deferred before launch: GPU clearance changed' }
+  $prefix = if ($state.reason -eq 'requeued on current tools') { $state.reason }
+    elseif ($state.failure_kind -eq 'gpu_launch_deferred') { 'deferred before launch: GPU clearance changed' }
     elseif ($kind -eq 'reboot_orphan') { 'interrupted: no live job process' }
     else { "finished, exit $code" }
   $line = "[$([DateTime]::Now.ToString('s'))] $prefix; moved running/$name to $($state.target)"
-  if ($state.status -eq 'queued' -and $state.failure_kind -eq 'gpu_launch_deferred') { $line += " ($($state.attempt) attempts used)" }
+  if ($state.status -eq 'queued' -and ($state.reason -or $state.failure_kind -eq 'gpu_launch_deferred')) { $line += " ($($state.attempt) attempts used)" }
   elseif ($state.status -eq 'queued') { $line += " (requeued after $($state.failure_kind), retry $($state.attempt) of 2)" }
   elseif ($state.failure_kind) { $line += " ($($state.failure_kind))" }
   $state.target = 'moved'
@@ -1097,47 +1167,18 @@ function Get-RunningQueueJobs($root) {
 function Get-QueueGpuMode($job) {
   if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
   $lines = @((Read-QueueText $job.FullName) -split '\r?\n' | Where-Object { $_ -match '^\s*rem\s+PC_GPU_QUEUE\b' })
-  # The watcher routes only the literal "rem PC_GPU_QUEUE=" prefix to the GPU helper.
-  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
+  # Keep the queue mark grammar in step with gpu_queue.js.
+  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem\s+PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
     return $Matches[1].ToLowerInvariant()
   }
 }
-function Get-QueueSoloHold($root) {
-  # Issue 3182: a solo GPU step that is waiting or running holds new dispatch, so jobs started now cannot keep it
-  # waiting (RULEBOOK 3.4). Use the helper the watcher dispatches with; with no GPU helper installed there is no claim.
-  $helper = @($env:GPU_JS, (Join-Path $PSScriptRoot 'gpu_queue.js'), (Join-Path (Split-Path -Parent $root) 'build\tools\pc\gpu_queue.js')) |
-    Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path -Parent $_) 'gpu_slots.js' } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-  if (-not $helper) { return }
-  $node = if ($env:GPU_NODE) { $env:GPU_NODE }
-    else { (Get-Command -Name 'node.exe','node' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
-  if (-not $node) { return 'solo GPU claim unreadable (no node)' }
-  $ea = $ErrorActionPreference
-  try {
-    $ErrorActionPreference = 'Continue'
-    $claim = (& $node $helper solo-busy (Split-Path -Parent $root) 2>&1 | ForEach-Object { [string]$_ }) -join ' '
-    $code = $LASTEXITCODE
-  } catch { $claim = $_.Exception.Message; $code = -1 }
-  finally { $ErrorActionPreference = $ea }
-  if ($code -ne 0 -or $claim -notin @('busy', 'clear')) { return "solo GPU claim unreadable ($claim)" }
-  if ($claim -eq 'busy') { return 'a solo GPU step is waiting or running' }
-}
-function Get-QueueDispatchHold($root, $job) {
-  $running = @(Get-RunningQueueJobs $root)
-  if (-not $running.Count) { return (Get-QueueSoloHold $root) }
-  # Issue 3095 (R556): no separate job-count ceiling; a queue job needs its own warm checkout, so the warm slots bound it
-  # (each seeded only when disk allows), and gpu_slots.js admits by declared RAM, VRAM and disk.
-  $cap = @((Get-PcGpuFacts).warmSlots).Count
-  if ($cap -lt 1) { throw 'facts.json lists no GPU warm slots' }
-  $mode = Get-QueueGpuMode $job
-  if ($mode -eq 'solo') { return 'waiting to run solo' }
-  if ($mode -notin @('shared','staged')) { return 'waiting to run serially' }
-  if ($running.Count -ge $cap) { return 'every warm slot taken' }
-  foreach ($active in $running) {
-    if ((Get-QueueGpuMode $active) -notin @('shared','staged') -and
-        (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }
-  }
-  Get-QueueSoloHold $root
+function Get-QueueDispatchHold($root, $job, $worker = '', $reservation = '') {
+  if (-not (Get-QueueGpuMode $job)) { return 'missing or invalid PC_GPU_QUEUE mode mark' }
+  if (Test-Path -LiteralPath (Join-Path $root "running/$($job.Name)")) { return 'previous attempt still running' }
+  # All marks dispatch CPU setup. The same warm lease/reservation check serves preview and commit.
+  & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name $worker $reservation | Out-Host
+  if ($LASTEXITCODE -eq 3) { return 'no free warm checkout' }
+  if ($LASTEXITCODE -ne 0) { throw 'warm checkout check failed' }
 }
 function Test-QueueWorker($state) {
   if ($state.status -ne 'running' -or -not $state.worker) { return $false }
@@ -3416,33 +3457,43 @@ try {
     Get-LegacyGpuHolds (Get-QueueRoot $args[1])
     exit 0
   }
-  elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-finish')) {
+  elseif ($mode -in @('watcher-lock', 'watcher-unlock')) {
+    Set-WatcherOwner (Get-QueueRoot $args[1]) -Release:($mode -eq 'watcher-unlock')
+  }
+  elseif ($mode -eq 'watcher-root-active') {
+    if ((Test-Path -LiteralPath $args[1]) -and (Test-RootWatcher (Get-QueueRoot $args[1]))) { exit 0 }
+    exit 3
+  }
+  elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-requeue','queue-finish')) {
     $root = Get-QueueRoot $args[1]
     $name = $args[2]
     if ($name -cnotmatch '\A[^\\/:]+\.[bB][aA][tT]\z') { throw 'invalid queue job filename' }
     if ($mode -in @('queue-start','queue-slot-check')) {
       if ((Split-Path -Leaf $root) -eq 'queue' -and ($mode -eq 'queue-slot-check' -or $args[3] -eq 'gpu-warm')) {
         $job = Get-QueueJob (Join-Path $root $name)
-        $hold = Get-QueueDispatchHold $root $job
+        $hold = Get-QueueDispatchHold $root $job $args[4] $args[5]
         if ($hold) {
           $line = "[$([DateTime]::Now.ToString('s'))] GPU hold ${name}: $hold"
           [IO.File]::AppendAllText((Join-Path $root 'logs/gpu_admission.log'), $line + [Environment]::NewLine)
           exit 3
         }
-        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       }
       if ($mode -eq 'queue-start') { Start-QueueJob $root $name $args[4] }
     }
     else {
       $code = if ($mode -eq 'queue-finish') { [int]$args[3] }
       $kind = if ($mode -eq 'queue-defer') { 'gpu_launch_deferred' }
+        elseif ($mode -eq 'queue-requeue') { 'gpu_tools_requeue' }
         else { switch ($code) { 0 { '' }; 17 { 'unverified' }; 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' }; 128 { 'mirror_lock_timeout' }; default { 'job_error' } } }
       $job = Get-QueueJob (Join-Path $root "running/$name")
       # The batch has exited. Let readers see its log as soon as the verdict file moves, but keep out other writers
       # and the startup recovery probe (which still requires an exclusive open).
       $stream = Open-QueueLog $root $name 'Read'
       try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }
+      if ($mode -eq 'queue-finish' -and $code -ne 0 -and $args[4] -and (Split-Path -Leaf $root) -eq 'queue') {
+        try { & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuefailed $args[4] }
+        catch { Write-Warning "failed warm checkout was not marked: $($_.Exception.Message)" }
+      }
     }
   }
   elseif ($mode -eq 'wait-file') {

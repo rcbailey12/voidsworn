@@ -54,7 +54,7 @@ function node.exe {
     $script:reads += 'ram'
     return $script:ram.Dequeue()
   }
-  Assert ($args[1] -eq 'solo-busy') 'unexpected Node call'
+  Assert ($args[1] -eq 'window-measuring') 'unexpected Node call'
   $script:reads += 'solo'
   return $script:solo.Dequeue()
 }
@@ -71,7 +71,7 @@ foreach ($lane in 'G','H','I','J','K','L') {
   $script:solo = [Collections.Queue]::new(@('busy','clear'))
   $script:sleeps = @()
   $messages = @(Wait-CodexLaneStart $lane $PSScriptRoot 6>&1)
-  Assert (($messages.Count -eq 1) -and ([string]$messages[0] -match 'solo GPU bench claim')) 'solo hold must log once'
+  Assert (($messages.Count -eq 1) -and ([string]$messages[0] -match 'GPU timing window')) 'solo hold must log once'
   Assert (($script:sleeps -join ',') -eq '60000') 'solo hold must recheck'
 }
 foreach ($lane in 'A','B','C','D','E','F') {

@@ -96,18 +96,31 @@ pass('the five job bats and run_smoke run through job_wrap: preflight first, no 
 pass('look bench: the marker stays open for every step, and a failed bench ends FAILED with a non-zero exit');
 
 const common = read(path.join(PC, 'runner_common.ps1'));
-for (const [name, q, dir] of [['watcher.bat', 'queue', 'build'], ['watcher_b.bat', 'queue_b', 'build_b']]) {
+// Issue 3249: the main watcher no longer claims or runs a batch itself. It refreshes tools, then hands the queue to
+// gpu_queue.js scan, whose worker claims (queue-start) before launch and files the real exit (queue-finish); that order is
+// tested in gpu_queue_tests.js. watcher_b keeps its own claim-run-finish path.
+{
+  const w = read(path.join(PC, 'watcher.bat')).replace(/\r\n/g, '\n');
+  assert(w.includes('if not exist queue\\failed mkdir queue\\failed'), 'watcher.bat makes the failed folder');
+  assert(/call :refresh_tools\nif errorlevel 1 goto tools_blocked[\s\S]*?\n:dispatch\n[\s\S]*?gpu_queue\.js[\s\S]*?' scan '/.test(w),
+    'the main watcher refreshes tools, then dispatches through gpu_queue.js scan');
+  assert(!/call "%~dp0queue\\running\\%J%"/.test(w), 'the main watcher never runs a batch it did not claim through gpu_queue.js');
+  const gq = read(path.join(PC, 'gpu_queue.js'));
+  assert(gq.indexOf("operate('queue-start'") > 0 && gq.indexOf("operate('queue-start'") < gq.indexOf("operate('queue-finish'"),
+    'gpu_queue.js claims the batch before it files the exit');
+}
+for (const [name, q, dir] of [['watcher_b.bat', 'queue_b', 'build_b']]) {
   const w = read(path.join(PC, name)).replace(/\r\n/g, '\n');
   assert(w.includes(`if not exist ${q}\\failed mkdir ${q}\\failed`), name + ' makes the failed folder');
-  const gate = q === 'queue' ? ' gpu-warm\nif "%ERRORLEVEL%"=="3" goto idle_wait' : '';
-  const claim = `-File "%RC_HELPER%" queue-start "%~dp0${q}" "%J%"${gate}\nif errorlevel 1 goto claim_failed`;
+  const gate = '';
+  // Issue 3297: the watcher runs from tools_live, so its queue lives under WATCH_ROOT, not beside the script.
+  const claim = `-File "%RC_HELPER%" queue-start "%WATCH_ROOT%\\${q}" "%J%"${gate}\nif errorlevel 1 goto claim_failed`;
   assert(w.includes(claim) && w.indexOf(claim) < w.indexOf(`pushd ${dir}`), name + ' claims the job before running it');
-  assert(w.includes(`"%ComSpec%" /d /c call "%~dp0${q}\\running\\%J%" >> "%~dp0${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
-  assert(w.includes(`-File "%RC_HELPER%" queue-finish "%~dp0${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');
+  assert(w.includes(`"%ComSpec%" /d /c call "%WATCH_ROOT%\\${q}\\running\\%J%" >> "%WATCH_ROOT%\\${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
+  assert(w.includes(`-File "%RC_HELPER%" queue-finish "%WATCH_ROOT%\\${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');
 }
-const watcher = read(path.join(PC, 'watcher.bat'));
-assert.match(watcher, /call :refresh_tools\nif errorlevel 1 goto tools_blocked[\s\S]*?goto claim_job/, 'the main watcher requires usable tools before claiming');
-assert.match(watcher, /\n:refresh_tools\n[\s\S]*?-Build tools_live[\s\S]*?-Build build[\s\S]*?exit \/b 0\n:claim_job/, 'the main watcher refreshes tools_live and build tools between jobs');
+const watcher = read(path.join(PC, 'watcher.bat')).replace(/\r\n/g, '\n');
+assert.match(watcher, /\n:refresh_tools\n[\s\S]*?-Build tools_live[\s\S]*?-Build build/, 'the main watcher refreshes tools_live and build tools between jobs');
 const queueFinish = common.slice(common.indexOf('function Complete-QueueJob('), common.indexOf('function Recover-Queue('));
 assert.match(common, /\$code = (?:if \(\$mode -eq 'queue-finish'\) \{ )?\[int\]\$args\[3\][\s\S]*?Complete-QueueJob \$root \$job \$stream \$code \$kind/, 'queue-finish sends the real exit to the filing code');
 assert.match(queueFinish, /\$destination = if \(\$deferred\) \{ 'queued' \}\s+elseif \(\$code -eq 0\) \{ 'done' \}\s+elseif \(\(Test-RetryKind \$kind\) -and \$attempt -lt 3 -and [^\n]+\{ 'queued' \}\s+else \{ 'failed' \}/, 'only known failures below the retry limit can avoid the failed folder');

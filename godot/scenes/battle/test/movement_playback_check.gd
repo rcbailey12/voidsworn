@@ -149,7 +149,7 @@ func _soft_turns() -> void:
 		var result := _fly(sv, u, path, [])
 		print("%s corner: %d frames, %d stops, %.2f deg bank, %.2f deg slip, %.3f preview delta" % [
 			cls, result.frames, result.stops, result.bank, result.slip, result.preview])
-		var bank_range := {"Frigate": Vector2(6.0, 14.0), "Cruiser": Vector2(4.0, 6.0), "Dreadnought": Vector2(0.1, 1.5)}
+		var bank_range := {"Frigate": Vector2(6.0, 14.0), "Cruiser": Vector2(4.0, 6.0), "Dreadnought": Vector2(0.0, 0.0)}   # R554: capitals stay level
 		var bounds: Vector2 = bank_range[cls]
 		_check(result.bank >= bounds.x and result.bank <= bounds.y, cls + " banks in its class range")
 		_check(result.slip < 5.0 and result.preview <= 0.5, cls + " follows the preview without slipping")
@@ -210,17 +210,28 @@ func _crowd() -> void:
 	print("Crowded capital: clearance %s, %.3f preview delta" % [str(result.gap), result.preview])
 	for gap in result.gap:
 		_check(gap > 0.0, "crowded move leaves positive fitted-box clearance to every hull and rock")
-	_check(result.preview <= 0.5 and result.bank <= 1.5, "crowded preview remains exact and the capital stays level")
+	_check(result.preview <= 0.5 and result.bank == 0.0, "crowded preview remains exact and the capital stays level (R554)")
 	for rate in [30, 144]:
 		mover.snap_to(Vector3.ZERO, 0.0)
 		battle._set_rest_band(u, mover)
 		battle.movement = "brisk"
 		var paced := _fly(mover, u, path, boxes, 1.0 / rate, 0.18 if rate == 30 else 1.0)
-		_check(paced.preview <= 0.5 and paced.bank <= 1.5 and paced.stops == 0,
+		_check(paced.preview <= 0.5 and paced.bank == 0.0 and paced.stops == 0,
 			"Brisk corner stays continuous at %d Hz (preview %.3f, bank %.2f, stops %d)" % [rate, paced.preview, paced.bank, paced.stops])
 		for gap in paced.gap:
 			_check(gap > 0.0, "Brisk crowded glide clears every obstacle at %d Hz" % rate)
 	battle.movement = "cinematic"
+	# issue 3066 (Artoo on PR 3073): a long hull flies a curved opening and closing 60 degree turn past the same crowd
+	mover.snap_to(Vector3.ZERO, 0.0)
+	battle._set_rest_band(u, mover)
+	var swing: Array = [{"q": 0, "r": 0, "f": 5, "rot": true}, {"q": 1, "r": -1, "f": 5}, {"q": 2, "r": -2, "f": 5},
+		{"q": 3, "r": -3, "f": 5}, {"q": 3, "r": -3, "f": 0, "rot": true}]
+	var swung := _fly(mover, u, swing, boxes)
+	print("Crowded capital, curved start and end: clearance %s, %.3f preview delta" % [str(swung.gap), swung.preview])
+	_check(mover.gl_cv0 > 0.0 and mover.gl_cv1 < INF, "the swing route flies a curved start and end (R554)")
+	for gap in swung.gap:
+		_check(gap > 0.0, "a curved start and end past the crowd clears every hull and rock")
+	_check(swung.preview <= 0.5 and swung.bank == 0.0, "the curved swing follows its preview and the capital stays level")
 	battle.views.clear()
 	battle.VU.clear()
 	battle.V.clear()

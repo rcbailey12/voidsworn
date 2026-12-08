@@ -25,7 +25,18 @@ const realClock = { now: () => performance.now(), sleep };
 const POLL_MS = 1000;
 const RELEASE_WAIT_MS = 30000;
 const VERDICT_GRACE_MS = 30000;
-const MAX_WAIT_SECONDS = positiveInteger(facts.gpu.maxWaitSeconds, 'facts.json GPU wait limit');
+const JOB_WAIT_SECONDS = positiveInteger(policy.jobWaitSeconds, 'facts.json GPU resource wait');
+const TIMING_WAIT_MS = 1000 * positiveInteger(policy.timingWindowMaxWaitSeconds, 'facts.json timing window wait');
+const waitName = token => 'gpu_wait_' + token;
+const REQUEUE_EXIT = 129;
+const OLD_TOOLS_WAIT_MS = 20 * 60 * 1000;
+const queueTokenValid = token => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token || '');
+const requeueName = token => `gpu_requeue_${token}.json`;
+class RequeueOnCurrentTools extends Error {}
+function currentTools(root) {
+  try { return fs.readFileSync(path.join(root, 'tools_live', 'current.txt'), 'utf8').trim(); }
+  catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
+}
 function readFacts() {
   try {
     return JSON.parse(fs.readFileSync(factsPath, 'utf8').replace(/^\uFEFF/, ''));
@@ -116,6 +127,7 @@ function parseClaim(raw) {
   catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
   if (typeof item?.token !== 'string' || !item.token || !validPid(item.pid) ||
       (!legacyIdentity(item) && !validIdentity(item)) || (item.child && !validIdentity(item.child)) ||
+      (item.needs?.diskBytes !== undefined && (!Number.isSafeInteger(item.needs.diskBytes) || item.needs.diskBytes < 0)) ||
       (item.state === 'orphaned_child' && (!item.survivors?.length || !Array.isArray(item.survivors) ||
         !item.survivors.every(validIdentity)))) return undefined;
   return item;
@@ -136,13 +148,14 @@ function diskFloor(root) {
   return floor;
 }
 
-async function measureResources(root) {
+async function measureResources(root, { gpu = true } = {}) {
   // Sample the RTX 5080 explicitly, not an iGPU or a second NVIDIA card.
   const result = { ram: os.freemem() / GiB, diskFloor: diskFloor(root), disk: null, vram: null };
   try {
     const disk = fs.statfsSync(process.platform === 'win32' ? 'C:\\' : root);
     result.disk = disk.bavail * disk.bsize / GiB;
   } catch { /* unavailable readings hold admission */ }
+  if (!gpu) return result;
   try {
     const { stdout } = await queryProcess('nvidia-smi', ['--query-gpu=name,memory.free', '--format=csv,noheader,nounits'],
       { windowsHide: true, timeout: 4000 });
@@ -170,12 +183,21 @@ function amount(value, label) {
   return Number(value);
 }
 
+function measuredDiskBytes(value) {
+  if (value === undefined || value === '') return undefined;
+  if (!/^(?:0|[1-9][0-9]{0,14})$/.test(value)) throw new Error('invalid measured GPU disk bytes');
+  return Number(value);
+}
+
 function decision(holder, resources, active, pending, reserved, limits = policy) {
   const { ram, vram, disk, diskFloor } = resources;
   const needs = holder.needs;
   const ramNeed = ramFloorGiB + needs.ram + reserved.ram;
   const vramNeed = needs.vram + reserved.vram;
-  const diskNeed = diskFloor + limits.warmSlotGiB;
+  // The measured path already staged its sources and imports. Charge future render growth, not bytes already
+  // reflected in current C: free space. Unmeasured jobs keep the established allowance.
+  const ownDisk = needs.diskBytes === undefined ? limits.warmSlotGiB : needs.diskBytes / GiB;
+  const diskNeed = diskFloor + ownDisk + (reserved.diskBytes || 0) / GiB;
   const reasons = [];
   if (pending) reasons.push(pending);
   if (!Number.isFinite(ram) || ram < ramNeed) reasons.push('RAM');
@@ -183,12 +205,8 @@ function decision(holder, resources, active, pending, reserved, limits = policy)
   if (!Number.isFinite(disk) || !Number.isFinite(diskNeed) || disk <= diskNeed) reasons.push('disk');
   // Issue 3095 (R556): no job-count ceiling. Each job's declared RAM and VRAM, the 8 GiB RAM floor, the 16 GB card's live
   // free VRAM and the disk floor decide; queue jobs are also bound by their warm checkouts (gpu_queue.js, runner_common.ps1).
-  const capacityBlocked =
-    (Number.isFinite(ram) && reasons.includes('RAM')) || (Number.isFinite(vram) && reasons.includes('VRAM'));
-  // A disk floor or a failed probe is its own reason to hold, never explained by a live job ahead.
-  const independent = reasons.includes('disk') || !Number.isFinite(ram) || !Number.isFinite(vram);
   const show = n => Number.isFinite(n) ? n.toFixed(2) : 'unavailable';
-  return { ok: !reasons.length, capacityBlocked, independent, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
+  return { ok: !reasons.length, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
     `jobs ${active} running; RAM ${show(ram)} GiB free, need >= ${show(ramNeed)}; ` +
     `VRAM ${show(vram)} GiB free, need >= ${show(vramNeed)}; C: ${show(disk)} GiB free, need > ${show(diskNeed)}` +
     (reasons.length ? `; ${reasons.join(', ')}` : '') };
@@ -224,12 +242,14 @@ async function transaction(fn, check = () => {}, deadline, clock = realClock) {
 }
 
 class Slots {
-  constructor(root, identify = processIdentities, { measure = measureResources, limits = policy } = {}) {
+  constructor(root, identify = processIdentities, { measure = measureResources, limits = policy,
+    now = Date.now, timingWaitMs = TIMING_WAIT_MS } = {}) {
     this.root = root; this.identify = identify; this.measure = measure; this.limits = limits;
+    this.now = now; this.timingWaitMs = timingWaitMs;
     this.ramFloorGiB = ramFloorGiB;
   }
   names() {
-    try { return fs.readdirSync(this.root).filter(name => /^gpu_slot_[1-9][0-9]*$/.test(name)).concat('gpu_solo'); }
+    try { return fs.readdirSync(this.root).filter(name => /^gpu_(?:slot_[1-9][0-9]*|wait_[\w-]+)$/.test(name)).concat('gpu_solo'); }
     catch (e) { if (e.code === 'ENOENT') return ['gpu_solo']; throw e; }
   }
   readText(name) {
@@ -272,6 +292,138 @@ class Slots {
     if (!identities || raw !== this.readText('gpu_solo') || !sameClaims(copies, this.snapshot(solo.token))) return true;
     return owners.some(owner => matches(owner, identities));
   }
+  async windowOpen({ measuringOnly = false } = {}) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const snapshot = this.snapshot();
+      const identities = await this.claimIdentities(snapshot);
+      if (!identities || !sameClaims(snapshot, this.snapshot())) continue;
+      const live = this.liveClaims(snapshot, identities);
+      const measuring = [...live].some(([name, item]) => /^gpu_slot_\d+$/.test(name) && item.mode === 'solo');
+      if (measuringOnly || measuring) return measuring;
+      const tokens = this.windowTokens();
+      const fits = this.drainFit(this.activeSteps(live), await this.measure(this.root));
+      return this.timingWaiters(live).some(item => fits(item) && (!tokens || tokens.includes(item.token) ||
+        (this.cleared() && this.now() - item.heldAt >= this.timingWaitMs)));
+    }
+    throw new Error('could not verify GPU timing state');
+  }
+  drainFit(steps, resources) {
+    const drained = { ...resources };
+    for (const item of steps) {
+      const needs = item.needs ?? needsFor(item.issue || '', item.weight || 1);
+      drained.ram += needs.ram; drained.vram += needs.vram;
+    }
+    return item => decision(item, drained, 0, '', { ram: 0, vram: 0 }, this.limits).ok;
+  }
+  windowTokens() {
+    const raw = this.readText('gpu_timing_window');
+    if (!raw) return [];
+    try {
+      const tokens = JSON.parse(raw)?.tokens;
+      return Array.isArray(tokens) && tokens.every(token => typeof token === 'string') ? tokens : null;
+    } catch (e) { if (e instanceof SyntaxError) return null; throw e; }
+  }
+  claimIdentities(snapshot, extra = []) {
+    const pids = [...extra], legacyPids = [];
+    for (const { item } of snapshot.values()) {
+      if (!item) continue;
+      for (const owner of processes(item)) (legacyIdentity(owner) ? legacyPids : pids).push(owner.pid);
+    }
+    return this.lookup(pids, legacyPids);
+  }
+  liveClaims(snapshot, identities, clean = false) {
+    const liveTokens = new Set();
+    for (const { item } of snapshot.values()) {
+      if (item && processes(item).some(p => matches(p, identities))) liveTokens.add(item.token);
+    }
+    const held = new Map();
+    for (const [name, { item }] of snapshot) {
+      if (item && liveTokens.has(item.token)) held.set(name, item);
+      else if (clean && item === undefined) this.archive(name);
+      else if (clean && item) this.clear(name);
+    }
+    return held;
+  }
+  timingWaiters(held) {
+    return [...held].filter(([name, item]) => name.startsWith('gpu_wait_') && item.mode === 'solo')
+      .map(([, item]) => item).sort((a, b) => a.heldAt - b.heldAt || a.order - b.order || a.token.localeCompare(b.token));
+  }
+  async soloQueueSteps(jobs) {
+    const matchesTimingStep = item => item?.mode === 'solo' && (!jobs || jobs.has(item.jobKey));
+    const snapshot = this.snapshot();
+    if (![...snapshot.values()].some(({ item }) => matchesTimingStep(item))) return { active: [], waiting: [] };
+    const identities = await this.claimIdentities(snapshot);
+    // Uncertain state defers new timing-only work. Running jobs still use the normal timing order.
+    if (!identities || !sameClaims(snapshot, this.snapshot())) return null;
+    const live = this.liveClaims(snapshot, identities);
+    return { active: this.activeSteps(live).filter(matchesTimingStep), waiting: this.timingWaiters(live).filter(matchesTimingStep) };
+  }
+  async hasSoloQueueStep(jobs) {
+    if (jobs && !jobs.size) return false;
+    const steps = await this.soloQueueSteps(jobs);
+    return !steps || !!(steps.active.length || steps.waiting.length);
+  }
+  activeSteps(held) {
+    const steps = new Map([...held].filter(([name]) => /^gpu_slot_\d+$/.test(name)).map(([, item]) => [item.token, item]));
+    const solo = held.get('gpu_solo');
+    // An older tools copy may have left only the solo file. Respect its live owner during rollout.
+    if (solo && !steps.has(solo.token)) steps.set(solo.token, solo);
+    return [...steps.values()];
+  }
+  reserved(steps, identities) {
+    const demand = { ram: 0, vram: 0 };
+    for (const item of steps) {
+      if (item.needs?.diskBytes !== undefined) demand.diskBytes = (demand.diskBytes || 0) + item.needs.diskBytes;
+      // Live readings account for running children after they have had time to allocate.
+      if (item.state === 'orphaned_child' || !matches(item, identities) || !item.child ||
+          (item.trackedAt && this.now() - item.trackedAt < START_RESERVE_MS)) {
+        for (const kind of ['ram', 'vram']) demand[kind] += item.needs?.[kind] ?? needsFor(item.issue || '', item.weight || 1)[kind];
+      }
+    }
+    return demand;
+  }
+  schedule(held, resources, identities, pictureIdle, arrivingShared) {
+    const timings = this.timingWaiters(held);
+    const steps = this.activeSteps(held);
+    const reserved = this.reserved(steps, identities);
+    const ownStep = candidate => candidate.jobKey && steps.some(item => item.jobKey === candidate.jobKey);
+    const pictureReady = [...held].filter(([name, item]) => name.startsWith('gpu_wait_') && item.mode === 'shared')
+      .some(([, item]) => !ownStep(item) && decision(item, resources, steps.length, '', reserved, this.limits).ok) ||
+      (arrivingShared && !ownStep(arrivingShared) && decision(arrivingShared, resources, steps.length, '', reserved, this.limits).ok);
+    const stored = this.windowTokens();
+    const old = stored || [];
+    if (!stored) this.archive('gpu_timing_window');
+    // A solo step reserves the window only if it can run once the current GPU steps drain (Artoo, PR 3254): a due
+    // benchmark that needs more RAM/VRAM than the PC has keeps its place in line but never closes the GPU to pictures
+    // that fit. Drained = measured free plus what the running steps declared.
+    const fits = this.drainFit(steps, resources);
+    const holdingWindow = timings.some(item => old.includes(item.token) && fits(item)) ||
+      steps.some(item => item.mode === 'solo');
+    // Lock the cohort at opening. A running solo step keeps the window open even after its own wait record is gone.
+    // If the next cohort is already due when this one ends, open it before admitting any more shared steps.
+    const ready = timings.filter(fits);
+    const due = ready.length && this.now() - ready[0].heldAt >= this.timingWaitMs;
+    const tokens = holdingWindow && stored ? old : this.cleared() && ready.length && (!stored || due || (pictureIdle && !pictureReady))
+      ? ready.map(item => item.token) : [];
+    if (old.join() !== tokens.join()) this.write('gpu_timing_window', tokens.length ? { tokens } : null);
+    return { steps, reserved, timings, ready, next: timings.find(item => tokens.includes(item.token) && fits(item)), open: holdingWindow || tokens.length > 0 };
+  }
+  async pictureQueueIdle() {
+    // The watcher calls this only after a complete scan found no admissible picture batch. A watchdog's waiting
+    // render still gets a vote, so setup capacity and ready GPU work are both considered.
+    const snapshot = this.snapshot();
+    if (![...snapshot].some(([name, { item }]) => name.startsWith('gpu_wait_') && item?.mode === 'solo')) return;
+    const [identities, resources] = await Promise.all([this.claimIdentities(snapshot), this.measure(this.root)]);
+    if (!identities) return;
+    await transaction(() => {
+      if (sameClaims(snapshot, this.snapshot())) this.schedule(this.liveClaims(snapshot, identities, true), resources, identities, true);
+    });
+  }
+  pictureQueueEmpty() {
+    // Direct commands can start a window without the watcher when there are no queued batches.
+    try { return !fs.readdirSync(path.join(this.root, 'queue')).some(name => /\.bat$/i.test(name)); }
+    catch (e) { if (e.code === 'ENOENT') return true; throw e; }
+  }
   archive(name) {
     const archive = `gpu_slot_corrupt_${Date.now()}_${crypto.randomUUID()}`;
     fs.renameSync(path.join(this.root, name), path.join(this.root, archive));
@@ -288,16 +440,34 @@ class Slots {
     try { return /^GPU cleared(?:\s*:.*)?$/i.test(fs.readFileSync(path.join(this.root, 'gpu_go.txt'), 'utf8').split(/\r?\n/)[0].trim()); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
   }
-  async step(holder, waiter = holder, { check, deadline, clock, tx = transaction, report = () => {} } = {}) {
+  requeueReceipt(token) {
+    if (!queueTokenValid(token)) return null;
+    try { return this.read(requeueName(token)); }
+    catch (e) { if (e instanceof SyntaxError) return null; throw e; }
+  }
+  retireOldWaiter(holder, held, entry) {
+    const { queueToken, toolsVersion, jobKey } = holder;
+    if (!queueTokenValid(queueToken) || !toolsVersion || !jobKey) return;
+    const refuse = () => { throw new RequeueOnCurrentTools('requeued on current tools'); };
+    if (this.requeueReceipt(queueToken)?.jobKey === jobKey) refuse();
+    if (!entry || !Number.isFinite(entry.heldAt) || this.now() - entry.heldAt <= OLD_TOOLS_WAIT_MS) return;
+    if (this.activeSteps(held).some(step => step.queueToken === queueToken || step.jobKey === jobKey)) return;
+    const current = currentTools(this.root);
+    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(current) || current.endsWith('.') ||
+        current.toLowerCase() === toolsVersion.toLowerCase()) return;
+    // Same transaction as admission. No other step of this job can take a GPU
+    // claim after this receipt, and the worker will file a deferral, not a failure.
+    this.write(requeueName(queueToken), { jobKey, from: toolsVersion, to: current });
+    refuse();
+  }
+  async step(holder, waiter = holder, { check, deadline, clock, tx = transaction, report = () => {}, waiting = false } = {}) {
     if (!holder.issue?.trim()) throw new Error('GPU claim requires a label (PC_GPU_ISSUE, JOB_DIR or script name)');
     holder.needs ??= needsFor(holder.issue, positiveInteger(holder.weight ?? 1, 'GPU weight'));
     amount(holder.needs.ram, 'GPU RAM need');
     amount(holder.needs.vram, 'GPU VRAM need');
     const snapshot = this.snapshot();
-    const processesInClaims = [...snapshot.values()].flatMap(({ item }) => item ? processes(item) : []);
-    const pids = [holder.pid, waiter.pid], legacyPids = [];
-    for (const process of processesInClaims) (legacyIdentity(process) ? legacyPids : pids).push(process.pid);
-    const [identities, resources] = await Promise.all([this.lookup(pids, legacyPids),
+    if (typeof holder.token !== 'string' || !/^[\w-]+$/.test(holder.token)) throw new Error('invalid GPU claim token');
+    const [identities, resources] = await Promise.all([this.claimIdentities(snapshot, [holder.pid, waiter.pid]),
       this.measure(this.root)]);
     if (!identities) return null;
     for (const item of [holder, waiter]) {
@@ -310,104 +480,56 @@ class Slots {
     return tx(() => {
       // Track, release or an older helper may have changed a claim during the lookup.
       if (!sameClaims(snapshot, this.snapshot())) return null;
-      return this.claim(holder, waiter, snapshot, identities, resources, report);
+      return this.claim(holder, waiter, snapshot, identities, resources, report, waiting);
     }, check, deadline, clock);
   }
-  claim(holder, waiter, snapshot, identities, resources, report) {
-    // A child registered in any copy holds the whole weighted claim, even if a writer died between renames.
-    const liveTokens = new Set();
-    for (const { item } of snapshot.values()) {
-      if (item && processes(item).some(p => matches(p, identities))) liveTokens.add(item.token);
+  clear(name) {
+    if (name.startsWith('gpu_wait_')) fs.unlinkSync(path.join(this.root, name));
+    else this.write(name, null);
+  }
+  claim(holder, waiter, snapshot, identities, resources, report, waiting) {
+    const held = this.liveClaims(snapshot, identities, true);
+    const name = waitName(holder.token);
+    this.retireOldWaiter(holder, held, held.get(name));
+    if (this.cleared() && (holder.mode === 'solo' || waiting) && !held.has(name)) {
+      const heldAt = this.now();
+      const order = Math.max(0, ...[...held.values()].filter(item => item.heldAt === heldAt).map(item => item.order || 0)) + 1;
+      const entry = { ...holder, ...waiter, heldAt, order };
+      this.write(name, entry);
+      held.set(name, entry);
     }
-    const held = new Map();
-    for (const [name, { item }] of snapshot) {
-      if (item === undefined) this.archive(name);
-      else if (item && !liveTokens.has(item.token)) this.write(name, null);
-      else if (item) held.set(name, item);
+    const { steps, reserved, timings, ready, next, open } = this.schedule(held, resources, identities,
+      this.pictureQueueEmpty(), holder.mode === 'shared' ? holder : null);
+    const own = steps.filter(item => holder.jobKey && item.jobKey === holder.jobKey);
+    const activeTiming = steps.filter(item => item.mode === 'solo');
+    let blocked = '', scheduled = false, ahead = [];
+    if (!this.cleared()) blocked = 'gpu_go.txt';
+    else if (own.length) {
+      blocked = 'queue job already has a GPU step'; scheduled = holder.mode === 'solo' || open; ahead = own;
     }
-    const pending = held.get('gpu_solo');
-    held.delete('gpu_solo');
-    const claims = [...new Map([...held.values()].map(item => [item.token, item])).values()];
-    const parent = claims.find(item => item.queue && item.token === holder.queueToken);
-    const own = parent && !holder.queue;
-    if (own && holder.mode === 'solo' && parent.mode !== 'solo') {
-      throw new Error('Timing step in a shared queue job: declare PC_GPU_QUEUE=solo');
-    }
-    // A stage and its queue reservation count as one job, including after a queue worker dies.
-    const groups = new Map();
-    for (const item of claims) {
-      const key = item.queueToken || item.token;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(item);
-    }
-    const ownStages = own ? groups.get(parent.token).filter(item => !item.queue) : [];
-    const others = [...groups.entries()].filter(([key]) => !own || key !== parent.token).map(([, items]) => items);
-    const lockedSolo = others.some(items => items.some(item => item.mode === 'solo'));
-    // Issue 3182: a pending or active solo is ahead of every other job's next step, a shared queue job's own stages
-    // included, so it gets the GPU at the next step boundary. Only the solo itself, its queue job and that job's other
-    // stages pass it.
-    const pendingAhead = !!pending && pending.token !== holder.token &&
-      (!parent || (pending.token !== parent.token && pending.queueToken !== parent.token));
-    // Issue 3182: a solo step waits for GPU work that is live now (any stage or direct claim, or a solo queue job), not
-    // for a shared queue job's whole booking between its stages; that job's next stage waits behind the solo instead.
-    // A solo queue job books its whole batch, so it still waits for every other booking.
-    const busy = holder.queue ? others : others.filter(items => items.some(item => !item.queue || item.mode === 'solo'));
-    const reserved = { ram: 0, vram: 0 };
-    // A booking with no live step cannot start one while this solo waits or runs, so a solo step does not reserve its
-    // declared demand (Artoo on PR 3186: under tight VRAM that reservation kept the solo and the job's next stage both
-    // waiting). The live readings still count what that job really uses.
-    for (const items of holder.mode === 'solo' ? busy : others) {
-      // The live reading accounts for running children. Reserve declared demand during preparation
-      // and for a short time after the watchdog registers a child, before it has allocated memory.
-      const stages = items.filter(item => !item.queue);
-      const waiting = stages.length ? stages : items;
-      for (const kind of ['ram', 'vram']) {
-        reserved[kind] += Math.max(0, ...waiting.filter(item => item.queue || item.state === 'orphaned_child' || !matches(item, identities) ||
-          !item.child || (item.trackedAt && Date.now() - item.trackedAt < START_RESERVE_MS))
-          .map(item => item.needs?.[kind] ?? needsFor(item.issue || '', item.weight || 1)[kind]));
+    else if (holder.mode === 'shared' && open) {
+      blocked = 'timing window'; scheduled = true;
+      ahead = [...activeTiming, ...(next ? [next] : [])];
+    } else if (holder.mode === 'solo') {
+      if (!activeTiming.length && !ready.some(item => item.token === holder.token)) {
+        // Cannot fit even on a drained card: only the resource shortfall holds it, and that time counts (R293, #3199).
+        // It keeps its token (its place in the cohort); a later timer that fits runs meanwhile (Artoo, PR 3254 93c7e8de).
+        blocked = '';
+      } else if (activeTiming.length || next?.token !== holder.token) {
+        blocked = open ? 'timing window' : 'waiting for timing window'; scheduled = true;
+        ahead = activeTiming.length ? activeTiming : (next ? [next] : timings.slice(0, 1));
+      } else if (steps.length) {
+        blocked = 'draining for timing window'; scheduled = true; ahead = steps;
       }
     }
-    let blocked = '';
-    let ahead = [];
-    const previousAttempts = holder.queue ? claims.filter(item => item.queue && item.issue?.toLowerCase() === holder.issue.toLowerCase()) : [];
-    if (!this.cleared()) blocked = 'gpu_go.txt';
-    else if (holder.queueToken && !own) blocked = 'queue reservation lost';
-    else if (previousAttempts.length) {
-      blocked = 'previous attempt filing';
-      ahead = previousAttempts;
-    } else if (lockedSolo || pendingAhead || (holder.mode === 'solo' && busy.length)) {
-      blocked = lockedSolo || pendingAhead ? 'solo' : 'waiting to run solo';
-      ahead = (blocked === 'solo' ? others : busy).flat();
-      if (pendingAhead && !ahead.some(item => item.token === pending.token)) ahead.push(pending);
-    } else if (ownStages.length) {
-      blocked = 'queue job already has a GPU step';
-      ahead = ownStages;
-    }
-    // A solo step waiting for live GPU work marks itself pending (issue 3182: a step inside a queue job too), so new
-    // steps and new queue dispatch hold behind it. Queued solo jobs stay at the head of the queue.
-    if (blocked === 'waiting to run solo' && !pending && !holder.queue) {
-      this.write('gpu_solo', { ...holder, ...waiter });
-    }
-    const verdict = decision(holder, resources, others.length, blocked, reserved, this.limits);
-    if (!blocked && verdict.capacityBlocked) ahead = others.flat();
-    // Time held behind a live solo claim (active or pending) does not count toward PC_GPU_WAIT_SECONDS, for shared and
-    // solo waiters alike (issue 3182: LIGHT3062R3 timed out behind other jobs' 34 to 123 minute solo steps; issue 2891 and
-    // Artoo on PR 2892 for shared). That solo step has its own watchdog ceiling. Since issue 3195 a solo step draining
-    // shared work admitted before its wait pauses too (below); a capacity hold, a disk floor or a failed probe keeps the
-    // clock running.
-    // A surviving child keeps its claim, but cannot explain an extended wait on a dead owner.
-    const extend = blocked === 'solo' && !verdict.independent;
-    // Issue 3195: a solo step marked pending drains the shared work ahead of it; nothing new starts in that time (the
-    // pending claim and the dispatch hold), so the wait is bounded by those jobs' own watchdogs and is paused too, but only
-    // behind claims admitted before the wait began (admit() checks that). A capacity or disk hold alone still counts.
-    const draining = blocked === 'waiting to run solo' && !holder.queue && !verdict.independent;
-    const kind = extend ? 'solo' : draining ? 'draining' : '';
-    report(verdict.line, ahead, !!kind && ahead.length > 0 && ahead.every(item => matches(item, identities)), kind);
+    const verdict = decision(holder, resources, steps.length, blocked, reserved, this.limits);
+    report(verdict.line, ahead, scheduled);
     if (!verdict.ok) return null;
     let index = 1;
     while (held.has(slotName(index))) index++;
     this.write(slotName(index), holder);
-    if (holder.mode === 'solo' && !own) this.write('gpu_solo', holder);
+    if (holder.mode === 'solo') this.write('gpu_solo', holder);
+    if (held.has(name)) this.clear(name);
     return holder;
   }
   async trackProcess(token, pid) {
@@ -439,7 +561,7 @@ class Slots {
         const released = await tx(() => {
           if (!sameClaims(entries, this.snapshot(token))) return false;
           if (children.some(p => matches(p, identities))) throw new Error('GPU claim still has a live child');
-          for (const name of entries.keys()) this.write(name, null);
+          for (const name of entries.keys()) this.clear(name);
           return true;
         }, undefined, deadline, clock);
         if (released) return;
@@ -456,19 +578,54 @@ function weightFor(exe, requested = '', mode = 'shared') {
   return /^blender(?:\.exe)?$/i.test(path.win32.basename(exe)) ? 2 : 1;
 }
 
+function sharedOverride(requested, reason) {
+  return requested === 'shared' && typeof reason === 'string' ? reason.trim() : '';
+}
+
+function knownGodotMode(args) {
+  const words = (args.match(/"[^"]*"|[^\s"]+/g) || []).map(word => word.replace(/^"|"$/g, ''));
+  const separator = words.indexOf('--');
+  const launch = separator < 0 ? words : words.slice(0, separator);
+  const user = separator < 0 ? [] : words.slice(separator + 1);
+  const script = launch.findIndex(word => word === '--script' || word === '-s');
+  const partIndex = user.lastIndexOf('--part');
+  const part = partIndex < 0 ? '' : user[partIndex + 1];
+  if (script < 0) {
+    // These benches share a script between pictures and timing. Classify the selected part, not the whole file.
+    if (launch.includes('res://bench/battle_post_fx_bench.tscn')) return user.includes('--timing') ? 'solo' : 'shared';
+    if (launch.includes('res://bench/slice_vigil_prism.tscn')) {
+      if (part === 'timing') return 'solo';
+      if (partIndex < 0 || ['beats', 'silhouette', 'play', 'setup', 'compare', 'silhouette_overlay'].includes(part)) return 'shared';
+    }
+    if (launch.includes('res://bench/look_bench.tscn') && ['moments', 'props', 'fleet'].includes(part)) return 'shared';
+  } else {
+    // 3067 copies the script out of the head checkout to use the same capture against its control pin.
+    const entry = launch[script + 1] || '';
+    if (path.win32.basename(entry) === 'drop_lines_3067.gd' && part === 'shots') return 'shared';
+    if (entry === 'res://render/test/thrust_puff_check.gd') return 'shared';
+  }
+  return '';
+}
+
 // Benchmarks take solo themselves, including direct tmo launches. Follow scene
 // and script resources, so a scene's script cannot hide timing behind a .tscn.
-function modeFor(exe, args, cwd = process.cwd(), requested = '') {
+function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '') {
   const godot = /^(?:Godot|Voidsworn).*\.exe$/i.test(path.win32.basename(exe)) || /^godot(?:[34])?$/i.test(path.basename(exe));
   const blender = /^blender(?:\.exe)?$/i.test(path.win32.basename(exe));
   if (!godot && !blender) return requested === 'solo' || requested === 'shared' ? requested : '';
   if (godot && /(?:^|\s)--headless(?:\s|$)/i.test(args)) return '';
+  // An explicit bench flag wins over the known picture steps below (Artoo on PR 3281).
+  // Known benches remain solo even if their checkout has not been prepared yet.
+  if (godot && /--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
+  // Pinned launchers can still carry stale solo settings for these known capture steps.
+  const known = godot && knownGodotMode(args);
+  if (known) return known;
   if (requested === 'solo') return 'solo';
   // Only explicitly marked CPU-only Blender steps can skip a Blender claim.
   // Godot still detects GPU work and takes solo for timing scripts.
   if (blender) return requested === 'none' ? '' : 'shared';
-  // Known benches remain solo even if their checkout has not been prepared yet.
-  if (/--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
+  // A stated reason overrides only the source-text scan below, never an explicit bench flag or entry point (Artoo on PR 3252).
+  if (sharedOverride(requested, sharedWhy)) return 'shared';
   const project = /--path\s+(?:"([^"]+)"|(\S+))/.exec(args);
   const base = project ? path.resolve(cwd, project[1] || project[2]) : cwd;
   const visited = new Set();
@@ -519,7 +676,7 @@ function laneForBuild(build) {
 
 async function main() {
   const [action, root, issue, pid, mode, weight = '1'] = process.argv.slice(2);
-  if (action === 'job-wait') { console.log(MAX_WAIT_SECONDS); return; }
+  if (action === 'job-wait') { console.log(JOB_WAIT_SECONDS); return; }
   if (action === 'agent-wait') {
     console.log(positiveInteger(facts.gpu.agentWaitSeconds, 'facts.json agent GPU wait'));
     return;
@@ -532,13 +689,17 @@ async function main() {
   }
   if (action === 'classify') {
     const input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
-    const mode = modeFor(input.exe, input.args, input.cwd, input.requested);
+    const mode = modeFor(input.exe, input.args, input.cwd, input.requested, process.env.PC_GPU_SHARED_WHY);
     console.log(JSON.stringify({ mode, weight: weightFor(input.exe, input.weight, mode),
       label: claimLabel(input.issue, input.jobDir, input.exe, input.args) }));
     return;
   }
   if (!root) throw new Error('GPU root is required');
   const slots = new Slots(root);
+  if (action === 'window-open' || action === 'window-measuring') {
+    console.log(await slots.windowOpen({ measuringOnly: action === 'window-measuring' }) ? 'busy' : 'clear');
+    return;
+  }
   if (action === 'solo-busy') { console.log(await slots.soloBusy() ? 'busy' : 'clear'); return; }
   if (action === 'release') { await slots.release(issue); return; }
   if (action === 'track' || action === 'orphan') {
@@ -553,10 +714,20 @@ async function main() {
   if (!label) throw new Error('GPU claim requires a label (PC_GPU_ISSUE, JOB_DIR or script name)');
   const gpuWeight = positiveInteger(weight, 'GPU weight');
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
-    weight: gpuWeight, started: new Date().toISOString(), queueToken: process.env.PC_GPU_QUEUE_TOKEN,
-    needs: needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || '') };
+    weight: gpuWeight, started: new Date().toISOString(),
+    jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
+    queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    toolsVersion: process.env.PC_PREPARED_TOOLS_VERSION,
+    needs: { ...needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || ''),
+      diskBytes: measuredDiskBytes(process.env.PC_GPU_DISK_BYTES) } };
   const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
-  if (waitSeconds > MAX_WAIT_SECONDS) throw new Error(`PC_GPU_WAIT_SECONDS must be at most ${MAX_WAIT_SECONDS}`);
+  const sharedWhy = mode === 'shared' && sharedOverride(process.env.PC_GPU_MODE, process.env.PC_GPU_SHARED_WHY);
+  if (sharedWhy) {
+    const logDir = path.join(root, 'queue', 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.appendFileSync(path.join(logDir, 'gpu_admission.log'),
+      `[${new Date().toISOString()}] GPU shared override ${JSON.stringify(label)}: ${JSON.stringify(sharedWhy)}\r\n`);
+  }
   let cancelled = false;
   const cancel = () => { cancelled = true; };
   process.on('SIGINT', cancel);
@@ -571,70 +742,51 @@ async function main() {
   }
 }
 
-// A wait with verified live blockers can run up to the cap, measured from the original start.
-// On timeout or cancellation, release any reservation this waiter made.
+// Scheduling time is not resource wait time. The watchdog's own step limit starts only after acquisition.
 async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWait = () => {}, report = () => {}, waiter = holder,
   clock = realClock, tx = transaction } = {}) {
   const start = clock.now();
-  let ahead = [];
-  // Issue 3195: the claims already held when this wait began. Draining them pauses the clock; a claim admitted later
-  // does not.
-  let before;
-  try { before = new Set([...slots.snapshot().values()].map(({ item }) => item?.token).filter(Boolean)); }
-  catch { before = new Set(); }
-  const drained = { solo: 0, draining: 0 };
-  let kind = '';
-  // Issue 3182: the clock pauses while the last verdict was a hold behind verified live solo work. A poll with no verdict
-  // (changed snapshot, failed process lookup) keeps that pause for at most VERDICT_GRACE_MS after the last verified hold,
-  // then the clock runs again until a new verdict proves the solo is still live (Artoo on PR 3186).
-  let paused = 0, pausing = false, mark = start, verifiedAt = start;
+  const soloLimit = holder.mode === 'solo' ? start + waitSeconds * 1000 + TIMING_WAIT_MS : Infinity;
+  let ahead = [], paused = 0, pausing = false, mark = start, verifiedAt = start;
   const tick = () => {
     const now = clock.now();
-    if (pausing) {
-      const step = Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
-      paused += step; drained[kind] += step;
-    }
+    if (pausing) paused += Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
     mark = now;
   };
-  const deadline = () => start + waitSeconds * 1000 + paused;
+  const deadline = () => Math.min(start + waitSeconds * 1000 + paused, soloLimit);
   let handedOff = false;
   const check = () => {
     if (cancelled()) throw new Error('GPU admission cancelled');
     tick();
+    if (clock.now() >= soloLimit) {
+      throw new AdmissionTimeout(`GPU admission timed out at the ${waitSeconds + TIMING_WAIT_MS / 1000} second total solo wait limit`);
+    }
     if (clock.now() >= deadline()) {
-      const parts = [drained.solo && `${Math.round(drained.solo / 1000)} s behind live solo work`,
-        drained.draining && `${Math.round(drained.draining / 1000)} s draining jobs admitted before this wait`].filter(Boolean);
-      const behind = parts.length ? ` (plus ${parts.join(', plus ')})` : '';
+      const behind = paused ? ` (plus ${Math.round(paused / 1000)} s in timing scheduling)` : '';
       throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds${behind}`);
     }
   };
-  // Capacity can take the full admission wait. A slot-lock transaction should take at most five seconds.
   const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline(), clock.now() + 5000), clock);
-  let heartbeat = start;
-  let lastReport = -Infinity;
+  let heartbeat = start, lastReport = -Infinity;
   try {
     for (;;) {
       check();
-      const claim = await slots.step(holder, waiter, { check, clock, tx: acquireLock, report: (line, blockers, allLive, why = '') => {
-        const admitted = line.startsWith('GPU admit ');
-        // A changed snapshot or failed lookup has no verdict. Retry with the last verified state.
-        if (!admitted) {
-          ahead = blockers;
-          tick();
-          pausing = allLive && (why !== 'draining' || blockers.every(item => before.has(item.token)));
-          if (pausing) kind = why;
-          verifiedAt = clock.now();
-        }
-        if (admitted || clock.now() - lastReport >= 60000) {
-          report(line); lastReport = clock.now();
-        }
-      } });
-      check();
+      const claim = await slots.step(holder, waiter, { check, clock, tx: acquireLock, waiting: true,
+        report: (line, blockers, scheduled) => {
+          const admitted = line.startsWith('GPU admit ');
+          if (!admitted) {
+            ahead = blockers;
+            tick();
+            pausing = scheduled;
+            verifiedAt = clock.now();
+          }
+          if (admitted || clock.now() - lastReport >= 60000) { report(line); lastReport = clock.now(); }
+        } });
       if (claim) { handedOff = true; return claim; }
+      check();
       if (clock.now() - heartbeat >= 60000) {
         const names = [...new Set(ahead.map(item => `${item.issue || '(unlabelled)'} (${item.mode})`))];
-        const note = pausing && kind === 'draining' ? ' (draining time: jobs admitted before this wait, clock paused)' : '';
-        onWait((names.length ? `WAIT behind ${names.join(', ')}` : 'WAIT') + note);
+        onWait((names.length ? `WAIT behind ${names.join(', ')}` : 'WAIT') + (pausing ? ' (timing schedule)' : ''));
         heartbeat = clock.now();
       }
       await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline() - clock.now())));
@@ -646,7 +798,11 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   }
 }
 if (require.main === module) main().catch(e => {
-  console.error('GPU claim: ' + e.message);
-  process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
+  if (e instanceof RequeueOnCurrentTools) { console.log(e.message); process.exitCode = REQUEUE_EXIT; }
+  else {
+    console.error('GPU claim: ' + e.message);
+    process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
+  }
 });
-module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor, MAX_WAIT_SECONDS };
+module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
+  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };

@@ -716,19 +716,22 @@ void sky() {
 			float wisp = gas_vn3(p.zxy * vec3(0.52, 1.50, 0.80));
 			float grain = gas_vn3(p.yxz * 2.17 + vec3(4.7, 8.3, 2.4));
 			float rim = smoothstep(0.18, 0.53, length(guv - 0.5));
-			guv += vec2(wisp - 0.5, grain - 0.5) * (0.14 * rim);
+			// A small warp only: a big one pushed samples onto the plate's clamped edge (issue 3120).
+			guv += vec2(wisp - 0.5, grain - 0.5) * (0.025 * rim * (1.0 - smoothstep(0.80, 0.98, length((guv - 0.5) * 2.0))));
 			fray = mix(1.0, mix(0.24, 1.0, smoothstep(0.23, 0.80, 0.64 * wisp + 0.36 * grain)), rim);
 			float lane = gas_vn3(p.xzy * vec3(0.44, 2.55, 0.69) + vec3(7.1, 3.2, -2.0) + wisp * 0.65);
 			float region = smoothstep(gal_cos_cone, mix(gal_cos_cone, 1.0, 0.70), dot(d, gal_dir));
 			fore_dust = 0.46 * smoothstep(0.54, 0.86, lane * 0.77 + grain * 0.23) * region;
 		}
-		// The warp may cross the export boundary. Fade at that boundary before applying the color curve.
-		vec2 inner = min(guv, 1.0 - guv);
-		float border = fray * smoothstep(0.0, 0.055, min(inner.x, inner.y));
-		if (border > 0.0) {
+		// Elliptical edge, never a box: the plate itself is black past 0.90 of its inscribed ellipse,
+		// so this only guards the warp. Linear light, no curve: a pow() below 1 lifted the faint
+		// halo into a visible rectangle (issue 3120). Only the bright core gets a gentle lift.
+		float radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, length((guv - 0.5) * 2.0)));
+		if (radial_mask > 0.0) {
 			vec4 gs = AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0) : texture(gal_tex, guv);
-			gal_dust = gs.a * border;
-			gal_col = pow(max(gs.rgb, vec3(0.0)), vec3(0.78)) * gal_gain * border * (1.0 - 0.50 * gal_dust);
+			float core_lift = 1.0 + 0.45 * smoothstep(0.25, 0.95, max(gs.r, max(gs.g, gs.b)));
+			gal_dust = gs.a * radial_mask;
+			gal_col = max(gs.rgb, vec3(0.0)) * gal_gain * core_lift * radial_mask * (1.0 - 0.50 * gal_dust);
 		}
 	}
 
@@ -956,8 +959,10 @@ const SKY_SALT := 5122662
 const MIN_HERO_SEPARATION := PI * 0.5
 const SPREAD_SEPARATION_DEG := 101.0
 const BATTLE_VIEW_DIAGONAL := 2.0 * atan(tan(deg_to_rad(22.5)) * sqrt(1.0 + (16.0 / 9.0) ** 2))
-const GALAXY_WIDTH_MIN_DEG := 15.6
-const GALAXY_WIDTH_MAX_DEG := 17.6
+# Plate width. Ryan Dec 3: smaller and blended into the gas; issue 3120 (was 15.6 to 17.6). Ryan Dec 7 15:49 UTC
+# picked medium, 12 to 14 degrees (run 1 had 7 to 9.5; the 0.82 plate framing makes the visible spiral about 2 hexes).
+const GALAXY_WIDTH_MIN_DEG := 12.0
+const GALAXY_WIDTH_MAX_DEG := 14.0
 const GALAXY_HERO_RADIUS_DEG := 10.0
 const GALAXY_VEIL_RADIUS_DEG := 12.0
 const NEBULA_HERO_RADIUS_DEG := 14.0
@@ -978,8 +983,9 @@ static func _tangent_basis(dir: Vector3, roll_rad: float) -> Array:
 	return [r0 * c + u0 * s, -r0 * s + u0 * c]
 
 
+# The plate ends in its inscribed ellipse, so the cone only needs the long half-axis.
 static func galaxy_support_radius(half_w: float, half_h: float) -> float:
-	return asin(minf(Vector2(half_w, half_h).length(), 0.99))
+	return asin(minf(maxf(half_w, half_h) * 1.02, 0.99))
 
 
 static func hero_separation(sun: Vector3, galaxy: Vector3) -> float:

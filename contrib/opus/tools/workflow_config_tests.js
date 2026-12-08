@@ -43,6 +43,7 @@ const cases = [
   ['opus/issue-12', true, true],
   ['opus/issue-12-arm', true, true],
   ['neon/issue-12', true, true],
+  ['neon/issue-6-9a-sweep', true, true], // Issue-less, but it still gets a PR and checks.
   ['muse/issue-12', true, true],
   ['muse/look-pass-726', true, true],
   // Scratch and partial branches: no pull request and no checks (the issue 1488 fix).
@@ -63,6 +64,29 @@ const cases = [
 for (const [branch, wantPr, wantChecks] of cases) {
   assert.deepEqual(routes(branch), { auto_pr: wantPr, checks: wantChecks }, branch);
   assert.ok(!wantPr || wantChecks, 'A PR must get its checks: ' + branch);
+}
+
+// Issue #3308: the PC runner cannot edit workflows. Test the Board's exact
+// replacement while the old parser is installed, then read the live pattern.
+const oldIssueParse = "if printf '%s' \"$BRANCH\" | grep -qE 'issue-[0-9]+'; then";
+const boardIssueRule = '^[^/]+/issue-([0-9]+)(-([A-Za-z][^/]*))?$';
+const bashIssueRule = /if \[\[ \$BRANCH =~ (\^\S+) \]\]; then/.exec(autoPr)?.[1];
+if (!bashIssueRule) assert.ok(autoPr.includes(oldIssueParse), 'Unexpected auto_pr issue parser');
+const issueBranch = new RegExp(bashIssueRule || boardIssueRule);
+for (const [branch, issue, arm] of [
+  ['neon/issue-6-9a-sweep', '', ''],
+  ['neon/issue-6', '6', ''],
+  ['neon/issue-3303-look-2', '3303', 'look-2'],
+  ['work/issue-12-openai', '12', 'openai'],
+  ['muse/look-issue-12', '', ''],
+  ['muse/look-pass-726', '', ''],
+]) {
+  const match = issueBranch.exec(branch);
+  assert.deepEqual([match?.[1] || '', match?.[3] || ''], [issue, arm], branch);
+}
+if (bashIssueRule) {
+  assert.ok(autoPr.includes('n="${BASH_REMATCH[1]}"'));
+  assert.ok(autoPr.includes('arm="${BASH_REMATCH[3]}"'));
 }
 
 // checks.yml runs with a read-only token.
@@ -86,7 +110,9 @@ if (duet) {
   assert.match(stale, /workflow_dispatch:/);
   assert.match(stale, /args=\(--github --dispatch\)/);
   assert.match(stale, /^  checks: read\b/m);
-  assert.match(stale, /STALE_ISSUE: \$\{\{ vars\.STALE_ISSUE \}\}/);
+  assert.match(stale, /STALE_ISSUE: \$\{\{ vars\.STALE_ISSUE \|\| '3222' \}\}/);
+  assert.match(stale, /cron: '17 \* \* \* \*'/);  // hourly (Ryan, Dec 7 2026)
+  assert.match(stale, /contrib\/opus\/tools\/waiting_work\.js/);
   const main = read('main_checks.yml');
   assert.match(main, /push:\n    branches: \[main\]\n    paths-ignore:\n      - 'contrib\/opus\/LOOP\.md'\n      - 'contrib\/opus\/FINDINGS\.md'/);
   assert.match(main, /uses: \.\/\.github\/workflows\/checks\.yml/);

@@ -287,9 +287,10 @@ side, `docs/shots/look_bench` for the baseline.
 Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
 `rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
 A solo step (a timed step in a staged job, or a direct speed test) waits only for GPU steps live now, so it starts at the
-next step boundary; while it waits or runs, other jobs' next steps (a shared job's stages too) and new queue dispatch hold
-behind it (issue 3182). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
-before its wait began; the wait log marks that as draining time. A job admitted later, a dead claim, or a RAM, VRAM or disk
+next step boundary. An open timing window holds other jobs' GPU steps, but does not block staged or shared setup
+that can use a free warm slot (issues 3182 and 3297). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
+before its wait began. The wait log marks that as draining time. A solo waiter still times out after its admission budget
+plus the 90-minute timing window limit, even if it has been behind another solo the whole time. A job admitted later, a dead claim, or a RAM, VRAM or disk
 shortfall alone still counts (issue 3195). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
 captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
 says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
@@ -303,8 +304,37 @@ GPU slot. If none is free, the oldest batch stays queued without spending an att
 eligible slot raises a Board event naming the batch. A wrapper that explicitly sets `OJ_SLOTS=0` or `OJ_SLOT_KIND=cpu`
 does not need a GPU warm slot. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
+For a timing-only staged continuation, add `rem PC_GPU_TIMING_AFTER=<picture-batch.bat>`. Once its picture batch is
+done, the next continuation can use a free warm slot to prepare while the current solo step measures. Only one next
+timing continuation prepares or waits ahead, and each measurement still takes a solo watchdog claim.
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
+
+The root watcher checks admission before launching warm slot repair in a background worker. Dispatch does not wait for
+repair. Both busy and idle ticks share one cooldown under `queue/` and launch repair at most once a minute. Watchdog
+waits do not launch slot repairs. The worker logs releases and reasons for keeping a hold in `queue/logs/watcher.log`.
+A failed-attempt hold needs proof its owner stopped, free slot locks and no process naming the slot. The worker preserves
+the checkout if present, even if the owner never wrote `released`. After two hours,
+an unowned hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
+process names the slot folder. The marker and any old checkout move to the slot's `saved-leftovers` folder. Nothing is deleted.
+For write-ledger holds, ship copies and manifest backups with matching bytes in the installed fleet, current tools or
+main, and rebuildable Godot caches do not need a second save. When unique leftovers exceed the 200 MB results cap, a GPU
+slot saves them on the same drive in `slots/slot_gpu_N/saved-leftovers/overflow-*`. It reads the copies back with SHA-256
+before removing the source files or resetting tracked changes. A later reset recognizes a loose file already saved at
+the same relative path with the same hash. The store allows up to 8 GiB and 32 saves per slot and respects the PC disk floor.
+If the save cannot be made or verified, `hold.txt` names the reason and the watcher retries. Other unproven holds still stay put.
+The janitor can age out overflow saves after 24 hours once the exact saved files are proven on the source job's relay in
+`out_<checkout>/slot_leftovers/`. A results receipt without those bytes is not enough. Evidence folders with whole
+quarantined checkouts are not part of this trim.
+A queued GPU step still waiting after 20 minutes on an older tools version yields to the current version without spending
+an attempt. Its batch returns to the front when it exits. An active GPU claim is never interrupted. A retried warm-slot
+job prefers its old slot when available. It skips a plain headless import only if the batch, pin, engine, verified tools,
+local project inputs and finished import cache still match the checkpoint. A missing or changed proof runs the import.
+Waiters started before this retry protocol must drain on their original tools. Each watcher takes over stale locks only in its own queue.
+After one restart with the new root bats, both load the current `tools_live` copy between queue ticks without dropping
+their locks. `stop.request` stops both at the next tick. Remove it before starting them again. Lane B also stops if the
+root watcher's lock is gone, and logs that in `queue_b/logs/watcher.log`.
+Job wrappers use `PC_GPU_QUEUE_MODE` to check the queue mode, since even staged jobs get a token.
 
 `tools/pc/jobs/look_bench.bat` uses one `slot_gpu_N` and archives only the pinned bench tools. It keeps the slot's
 `godot\.godot` cache. Clips already in a leased slot borrow it without resetting or releasing it. For the same pin and
@@ -480,7 +510,7 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one thread at a time; it builds visual, audio and effects work as well as reviewing while the live routing line in LOOP "The seats" says so (R563, R569), otherwise review only (R527).
 
 If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits, and may add an optional outside review of big finished work, above all for design, never on PR reviews (R541).
 
@@ -610,3 +640,20 @@ both. Nothing starts during the Board pause or while Voidsworn runs. The only fi
 own in-flight marker. Stop it between jobs with `voidsworn_test\pc_daemon\stop.txt`. Run 1 still calls the tools_live
 PowerShell for the slot lease, the ships checks, the preflight, the watchdog and the relay; later runs move each one into
 Node and retire its wrapper. The selftest's Windows group runs the real watchdog with a Node stand-in.
+
+## PC status for the hourly sweep (issue 3230)
+
+The hourly waiting-work sweep (issue 3222) sees the PC through one file. `tools/pc/pc_status.bat` writes
+`voidsworn_test\pc_status.json` (GPU queue and `gpu_go.txt`, CPU queue `queue_b`, Codex lanes with a running
+`issue-N\status.json`, rows of `board\queue_1202.txt` not yet started, the newest janitor logs, free RAM and C:, the
+tools_live version) and pushes it as one parentless commit to branch `pc-status` on voidsworn-relay-2 through
+`relay2-mirror.git`. It reads only and deletes nothing; the relay-2 prune never touches `pc-status`. `pc_status_task.bat`
+(once, from tools_live) installs the scheduled task "Voidsworn PC Status", every 10 minutes from the current tools_live.
+`contrib/opus/tools/pc_status_check.js` reads the file in `stale_work.yml` with the secret `RELAY2_READ_TOKEN` (read-only
+contents on voidsworn-relay-2) and lists: a status file over 30 minutes old, GPU or CPU jobs queued with none running, a
+paused GPU queue, a queue job running over 3 hours (its queue log is no progress sign), a quiet Codex lane, Codex rows with no lane running,
+the janitor not finishing its last 3 runs (a real skip, a failure or a log with no end; the nightly window, disk at target
+and allowance used don't count) or no clean janitor run in 26 hours. A status file over 30 minutes old gives one stale
+warning and a last-seen summary, nothing else. The tracking issue is public, so the report shows only job names in the
+Board's queue-label shape (q_gpu3212r1_smoke_e627464c_1207.bat, plus the q_gpud2 pilot), Codex rows, counts, ages and fixed reason codes; raw pause text, janitor lines and paths stay in
+the private file (Artoo on PR 3231). Without the secret the section says the PC cannot be read.
