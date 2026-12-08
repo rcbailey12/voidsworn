@@ -491,6 +491,8 @@ Issue 3363 adds an oldest-first pass for four finished outputs. It removes only 
 - Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
 - A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
 
+Low-space cleanup also clears clean, GitHub-confirmed relay clones directly under `board/issue-<N>/`, keeping the newest clone of each open issue (issue 3380).
+
 Live processes, queue bats, waiter scripts, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
 
 **Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and

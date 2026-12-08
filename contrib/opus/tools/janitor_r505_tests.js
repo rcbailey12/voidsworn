@@ -863,15 +863,125 @@ function checkFinishedOutputs() {
   assert.match(watcherBat, /:disk_janitor\r?\n[\s\S]+?watcher-low-space/);
   console.log('PASS #3363: four finished-output proofs, protected inputs, patch restoration, reports and 42 GiB watcher trigger');
 }
+function checkBoardRelayClones() {
+  const testProfile = path.join(fixture, 'relay-pc');
+  const pc = path.join(testProfile, 'Downloads', 'voidsworn_test');
+  const board = path.join(pc, 'board');
+  const source = path.join(fixture, 'board-origin.git');
+  const pcMirror = path.join(pc, 'repo-mirror.git');
+  const code = path.join(fixture, 'board-code');
+  const checkout = (issue, name) => path.join(board, issue, name);
+  function relayClone(issue, name) {
+    const dir = checkout(issue, name);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    git('clone', '-q', '--no-hardlinks', source, dir);
+    return dir;
+  }
+  git('init', '-q', '-b', 'main', code);
+  put(path.join(code, 'tracked.txt'), 'original');
+  put(path.join(code, '.gitignore'), 'cache/\n');
+  git('-C', code, 'add', '.');
+  git('-C', code, 'commit', '-qm', 'relay base');
+  git('clone', '-q', '--mirror', code, source);
+  const open = 'issue-3380';
+  const closed = 'issue-3381';
+  const unknown = 'issue-3382';
+  const ancestor = relayClone(open, 'neon-r1');
+  const pin = git('-C', ancestor, 'rev-parse', 'HEAD');
+  git('-C', code, 'commit', '--allow-empty', '-qm', 'advance main');
+  git('--git-dir', source, 'fetch', '-q', code, 'main:main');
+  assert(!git('ls-remote', '--heads', source).includes(pin), 'the old pin is not advertised');
+  git('clone', '-q', '--mirror', source, pcMirror);
+  const tip = relayClone(open, 'neon-spec');
+  put(path.join(tip, 'cache', 'generated'), 'ignored generated output');
+  const tracked = relayClone(open, 'tracked-change');
+  put(path.join(tracked, 'tracked.txt'), 'edited');
+  const untracked = relayClone(open, 'untracked-file');
+  git('-C', untracked, 'config', 'status.showUntrackedFiles', 'no');
+  put(path.join(untracked, 'new.txt'), 'not committed');
+  const unpublished = relayClone(open, 'private-head');
+  git('-C', unpublished, 'commit', '--allow-empty', '-qm', 'unpublished HEAD');
+  git('--git-dir', pcMirror, 'fetch', '-q', unpublished, 'HEAD:refs/heads/private-head');
+  const localHistory = relayClone(open, 'private-history');
+  git('-C', localHistory, 'commit', '--allow-empty', '-qm', 'reflog-only work');
+  git('-C', localHistory, 'reset', '-q', '--hard', 'origin/main');
+  const newest = relayClone(open, 'codex-r2');
+  const processPath = relayClone(open, 'in-use');
+  const kept = relayClone(open, 'listed');
+  put(path.join(pc, 'janitor_keep.txt'), path.join(kept, 'tracked.txt') + '\n');
+  const stash = relayClone(open, 'stashed');
+  put(path.join(stash, 'tracked.txt'), 'stash this');
+  git('-C', stash, 'stash', 'push', '-qm', 'unpublished stash');
+  const linked = relayClone(open, 'has-worktree');
+  const worktree = path.join(fixture, 'linked-board-worktree');
+  git('-C', linked, 'worktree', 'add', '-q', '--detach', worktree);
+  const linkedCheckout = checkout(open, 'linked-checkout');
+  git('-C', linked, 'worktree', 'add', '-q', '--detach', linkedCheckout);
+  const closedNewest = relayClone(closed, 'only-clone');
+  const unknownNewest = relayClone(unknown, 'unknown-issue');
+  const result = put(checkout(open, 'shots/proof.png'), 'result outside the clone');
+  const notDirect = relayClone(open, 'outer/inner-clone');
+  const removed = [ancestor, tip, closedNewest];
+  const untouched = [result, notDirect, worktree];
+  const holds = [
+    [tracked, /uncommitted or untracked files/],
+    [untracked, /uncommitted or untracked files/],
+    [unpublished, /HEAD .* not confirmed on GitHub/],
+    [localHistory, /local commit .* not confirmed on GitHub/],
+    [newest, /newest clone of open issue #3380/],
+    [processPath, /running process names this folder/],
+    [kept, /on the Board keep list/],
+    [stash, /has a stash/],
+    [linked, /has worktree links/],
+    [linkedCheckout, /linked worktree or external Git directory/],
+    [unknownNewest, /could not confirm the state of issue #3382/],
+  ];
+  const olderClones = [...removed, ...holds.map(([dir]) => dir)].filter(dir => dir !== newest);
+  for (const dir of olderClones) fs.utimesSync(dir, old, old);
+  fs.utimesSync(newest, recent, recent);
+  if (process.platform === 'win32') {
+    run(shell, ['-NoProfile', '-Command', 'foreach ($p in ($env:OLD_CLONES -split [char]10)) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:OLD_STAMP).UtcDateTime) }; [IO.Directory]::SetCreationTimeUtc($env:NEW_CLONE, [DateTimeOffset]::Parse($env:NEW_STAMP).UtcDateTime)'],
+      { OLD_CLONES: olderClones.join('\n'), OLD_STAMP: old.toISOString(), NEW_CLONE: newest, NEW_STAMP: recent.toISOString() });
+  }
+  const { fixtureGitHub } = require(path.join(tools, 'janitor_neon_tests.js'));
+  const apiDir = path.join(fixture, 'board-api');
+  const github = fixtureGitHub(apiDir, put);
+  put(path.join(apiDir, 'issue-states.json'), JSON.stringify({ 3380: 'open', 3381: 'closed' }));
+  const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: source,
+    PC_TEST_RELAY2_SOURCE: source, PC_TEST_GH: github.exe, PC_TEST_COMMAND_LINES: 'godot --path "' + processPath + '"' };
+  const decision = (log, dir) => log.split(/\r?\n/).find(line => line.includes(dir + ' (')) || '';
+  const preview = ps(janitor, ['--dry-run'], opts);
+  for (const dir of removed) {
+    assert(exists(dir), 'preview must not remove ' + dir);
+    assert.match(decision(preview, dir), /^would remove .*relay clone: HEAD .* confirmed on GitHub/);
+  }
+  const log = ps(janitor, ['--low-space'], opts);
+  for (const dir of removed) {
+    assert(!exists(dir), dir + ' should be removed\n' + log);
+    assert.match(decision(log, dir), /^removed .*relay clone: HEAD .* confirmed on GitHub/);
+  }
+  for (const [dir, why] of holds) {
+    assert(exists(dir), dir + ' should be kept\n' + log);
+    assert.match(decision(log, dir), why, log);
+  }
+  for (const dir of untouched) {
+    assert(exists(dir), dir + ' is out of scope');
+    assert.equal(decision(log, dir), '');
+  }
+  assert.match(log, /cleanup freed - finished relay clone -/);
+  console.log('PASS #3380: finished Board relay clones removed and reported, with GitHub, Git state, rerun and process holds');
+}
 try {
-  if (process.argv.includes('--issue-3363')) {
+  if (process.argv.includes('--issue-3380')) {
+    checkBoardRelayClones();
+  } else if (process.argv.includes('--issue-3363')) {
     checkFinishedOutputs();
   } else {
     checkInterruptedPacks('gc');
     if (!process.argv.includes('--issue-2777')) {
       checkInterruptedPacks('fetch');
       checkStalePacks();
-      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); }
+      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkBoardRelayClones(); }
     }
   }
 } finally {
