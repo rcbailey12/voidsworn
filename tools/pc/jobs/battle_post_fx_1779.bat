@@ -35,7 +35,7 @@ if errorlevel 1 goto failed
 if /i "%MODE%"=="timing" goto timing
 
 set "TMO_STEP=1779 comparison sheets"
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 set "PC_GPU_WEIGHT=1"
 call "%TMO%" 2400 "%G%" --path "%PROJECT%" --rendering-method forward_plus --windowed --resolution 1920x1080 --fixed-fps 60 res://bench/battle_post_fx_bench.tscn -- --out "%OUT%" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed

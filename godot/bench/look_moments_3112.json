@@ -1,0 +1,12 @@
+{
+ "about": "Issue 3112 (Ryan, Dec 6 2026: rockets and torpedoes 'jump out of the ship, stop and then accerlate'): one Sunward torpedo and one Hullbreaker rocket volley from the order through impact, 3 s at 30 fps. The launch rows hold the camera on the firing ship (slide, ignition, pull away); the flight rows hold the pair. Run control (main) and the PR head from the same rows file, same seeds.",
+ "cameras": [170, 26],
+ "cell": [960, 540],
+ "crop": {"170": [960, 540], "26": [1920, 1080]},
+ "rows": [
+  {"id": "l3112_torp_launch", "group": "3112 launch", "label": "torpedo (Sunward) launch: slide, ignition, pull away", "att": ["voidsworn", "Cruiser"], "tgt": ["deathless", "Cruiser"], "do": "volley", "kind": "torp", "weapon": "torp", "on": "hull", "shots": 1, "focus": "attacker", "clip": true, "strict": true, "windows": [["fire", 0, 90]]},
+  {"id": "l3112_torp_flight", "group": "3112 launch", "label": "torpedo (Sunward) launch to impact, both ships", "att": ["voidsworn", "Cruiser"], "tgt": ["deathless", "Cruiser"], "do": "volley", "kind": "torp", "weapon": "torp", "on": "hull", "shots": 1, "focus": "pair", "clip": true, "strict": true, "windows": [["fire", 0, 90]]},
+  {"id": "l3112_rockets_launch", "group": "3112 launch", "label": "rockets (Hullbreaker) launch: slide, ignition, pull away", "att": ["corsair", "Cruiser"], "tgt": ["deathless", "Cruiser"], "do": "volley", "kind": "torp", "weapon": "torp", "on": "hull", "shots": 1, "focus": "attacker", "clip": true, "strict": true, "windows": [["fire", 0, 90]]},
+  {"id": "l3112_rockets_flight", "group": "3112 launch", "label": "rockets (Hullbreaker) launch to impact, both ships", "att": ["corsair", "Cruiser"], "tgt": ["deathless", "Cruiser"], "do": "volley", "kind": "torp", "weapon": "torp", "on": "hull", "shots": 1, "focus": "pair", "clip": true, "strict": true, "windows": [["fire", 0, 90]]}
+ ]
+}

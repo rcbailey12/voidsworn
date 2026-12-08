@@ -22,7 +22,7 @@ rem      build\godot, so it draws the installed ship), then final_match.py: r22 
 rem      the run 22 bench frames (job2851r22\r2_20261206_164720\out\frames\after\fleet\frontier; the frontier world only on
 rem      both sides, checked in a preflight before any bake). Expected: pixel match except the moved
 rem      crest and the sharper 4096 maps. Neon judges the match from the sheets.
-rem   5. relays final2851\pc-out to voidsworn-relay branch pc-out-2851final (relay_push.ps1).
+rem   5. relays final2851\pc-out to voidsworn-relay-2 branch pc-out-2851final (relay_push.ps1).
 rem Writes only Downloads\voidsworn_test\final2851, publish\ and build\godot (through publish_ship).
 setlocal EnableExtensions
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"

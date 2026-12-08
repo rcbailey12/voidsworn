@@ -28,6 +28,7 @@ Ryan judges by pictures and pick sheets. A short bug-only smoke exe may follow p
 Rulings since the playtest (FINDINGS on main):
 - R494: one neutral station for the whole game, not one per faction (2486, section 2).
 - R495 and R515: next full playtest after roadmap phases 0 to 3 plus finite content (sound 2366, portraits 2484); a bug-only smoke exe may follow phase 0.
+- R564 (Ryan, Dec 7 2026 18:03 UTC): the UI rebuild (3137, 3224) is not a gate; in if ready in time, else after the playtest.
 - R496: a class ladder inside the R491 size curve: each class at least 15 percent bigger than the one below, the top tier
   about 1.45 to 1.6 times a battleship, carriers between cruiser and battleship (PR 2481, size_law_check).
 - R497: every top-tier ship (Super-dreadnought, Dreadnought, Battle-barge, Bio-titan, Ark, Tomb-ark) takes two hexes in the

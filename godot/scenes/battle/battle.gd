@@ -878,6 +878,8 @@ func _begin(a) -> void:
 			gfx.passive = title_backdrop   # issue 1434: the backdrop takes no death cuts
 		if "defer_shields" in gfx:
 			gfx.defer_shields = gfx.defer_initial_cuts   # issue 1434: shields wait for prepare_battle_hulls, sliced
+		if "async_shield_skins" in gfx:
+			gfx.async_shield_skins = bot and not sliced   # issue 3197: no shield skin bake on the main thread in a bot run
 		if "warmup_batch" in gfx:
 			gfx.warmup_batch = 2 if gfx.defer_initial_cuts else 0   # issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s)
 	# Neon (PR 1776 review, item 1): maps a freed title showcase, sector map or earlier battle left waiting would run
@@ -2219,7 +2221,10 @@ func _think_batch(collect: Callable, detachable := false) -> Variant:
 	var gen := _gen
 	var out := [null]
 	thinking = true
-	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call())
+	# Issue 3197: high priority. Death cuts, hull geometry and shield skins share the pool's low-priority lanes (one of four
+	# threads in the cloud), and a turn queued behind a fleet's cuts never started: the bot's first move in seed 1000
+	# battle 10 waited over 60 s and softlocked, and the export's bot run overran with "AI thinking". The rules come first.
+	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call(), true, "rules think")
 	_think_tid = tid
 	_think_detachable = detachable
 	while _think_tid == tid and not WorkerThreadPool.is_task_completed(tid):
@@ -3578,6 +3583,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
 	var engine_tag := "engine_%s_%s" % [gen, str(id)]
 	var move_sfx := sfx
+	var scrapes := _scrape_points(path)
 	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only, wing)
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
@@ -3608,6 +3614,13 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 			gfx.pre_aim(str(id), str(pa["target"]), xf_end, int(pa["slot"]), str(pa["wid"]), int(pa["n"]))
 		if skip:
 			sv.speed_k = float(PACE["skip"])
+		if not scrapes.is_empty():
+			var at: Vector3 = sv.visual_position()
+			for k in range(scrapes.size() - 1, -1, -1):
+				var c: Vector3 = scrapes[k]
+				if Vector2(at.x - c.x, at.z - c.z).length() < board.HW * 0.45:
+					move_sfx.play("evt_asteroid_scrape", {"pos": c, "gain": 0.6 if bool(u.get("squadron", false)) else 1.0})
+					scrapes.remove_at(k)
 		if eng_on:
 			# The main drive follows the forward push (issue 505: a burn to gain speed, a hot low glow while coasting;
 			# G4 fx engine level: idle, 2 full burn)
@@ -3886,6 +3899,14 @@ func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := 
 		var ext: Vector3 = box["half"]
 		if _near_flight_box(box["pos"], lo, hi, radius + Vector2(ext.x, ext.z).length()):
 			boxes.append(box)
+	for cell: Vector2i in _rock_cells().values():
+		if _near_flight_box(board.hex_world(cell.x, cell.y), lo, hi, radius + 13.0):
+			boxes.append(_rock_box(cell.x, cell.y))
+	return boxes
+
+
+# The asteroid hexes on the board (rock terrain and asteroid holes; hulks, stations, the dead star and planets are not rock).
+func _rock_cells() -> Dictionary:
 	var rock_cells := {}
 	for hole in V.get("map", {}).get("holes", []):
 		if str(hole.get("kind", "")) in ["hulk", "station", "deadstar", "planet"]:
@@ -3897,10 +3918,22 @@ func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := 
 		if terrain[key] == "rock" and not rock_cells.has(key):
 			var qr: PackedStringArray = str(key).split(",")
 			rock_cells[key] = Vector2i(int(qr[0]), int(qr[1]))
-	for cell: Vector2i in rock_cells.values():
-		if _near_flight_box(board.hex_world(cell.x, cell.y), lo, hi, radius + 13.0):
-			boxes.append(_rock_box(cell.x, cell.y))
-	return boxes
+	return rock_cells
+
+
+# issue 3125: the hex centres of the asteroid hexes a move passes over (a ship may fly above or below a rock for +1
+# movement but never end on it), in path order. The glide plays evt_asteroid_scrape as the hull crosses each one.
+func _scrape_points(path: Array) -> Array:
+	var rocks := _rock_cells()
+	var out: Array = []
+	if rocks.is_empty():
+		return out
+	for st in path:
+		if _jt(st.get("rot")) or not st.has("q") or not st.has("r"):
+			continue
+		if rocks.has(board.key(int(st["q"]), int(st["r"]))):
+			out.append(board.hex_world(int(st["q"]), int(st["r"])))
+	return out
 
 
 static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float) -> bool:
@@ -4522,7 +4555,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		parts.append("%d shot down by point defense" % int(e["pd"]))
 	if hits.is_empty():
 		parts.append("all shots miss")
-		_float(t_id, "Miss", Color("#9a9384"))
+		_float(t_id, "Near miss" if e.get("burst", false) else "Miss", Color("#9a9384"))   # issue 3111: a torpedo burst follows
 	else:
 		if sh_sum > 0:
 			parts.append("%d to %s shields" % [int(sh_sum), QUAD_NAME[int(e["quad"])]])
@@ -4589,25 +4622,44 @@ static func hit_arrivals(shots: Array, impacts: Array, n_hits: int) -> Array:
 # The volley a fire event at i carries: its hits, systems, fires, section losses and breaks on the target, and the notes a
 # section loss sends between two of its hits (issue 1481 review: so the later hits keep their own impacts). Returns the
 # index after the last one.
+# Issue 3111 (Ryan, Dec 6 playtest: "miss" on a volley that hit): an ignite callout before the first hit, a shooter's
+# rider callout ("+10% flank") or a system hit between two hits ended the group early, so the volley played as "Miss"
+# while its hits landed afterwards on their own. Notes over the target or the shooter now carry on to any of the volley's
+# own events, and the group holds no more hits than the shots that landed (a torpedo burst after a miss stays its own).
 static func volley_end(evs: Array, i: int) -> int:
 	var tgt := str(evs[i]["target"])
+	var by := str(evs[i].get("unit"))
+	var left := 0
+	for s in evs[i].get("shots", []):
+		if s:
+			left += 1
+	if not evs[i].has("shots"):
+		left = 1 << 30   # a hand-made fire event with no shot list: no cap (the rules always send one)
 	var j := i + 1
 	while j < evs.size():
-		if evs[j]["t"] in ["hit", "system", "shield_down", "burning", "section_down"] and str(evs[j].get("target", evs[j].get("unit"))) == tgt:
+		if _volley_own(evs[j], tgt):
+			if evs[j]["t"] == "hit" and not evs[j].get("shield_short", false):
+				if left <= 0:
+					break
+				left -= 1
 			j += 1
 			continue
 		var k := j
-		while k < evs.size() and volley_note(evs[k], tgt):
+		while k < evs.size() and volley_note(evs[k], tgt, by):
 			k += 1
-		if k > j and k < evs.size() and evs[k]["t"] in ["hit", "shield_down"] and str(evs[k].get("target", evs[k].get("unit"))) == tgt:
+		if k > j and k < evs.size() and _volley_own(evs[k], tgt) and (left > 0 or evs[k]["t"] == "shield_down"):
 			j = k
 			continue
 		break
 	return j
 
 
-static func volley_note(g: Dictionary, target) -> bool:
-	return g["t"] == "log" or (g["t"] == "float" and str(g.get("unit")) == str(target))
+static func _volley_own(g: Dictionary, tgt: String) -> bool:
+	return g["t"] in ["hit", "system", "shield_down", "burning", "section_down"] and str(g.get("target", g.get("unit"))) == tgt
+
+
+static func volley_note(g: Dictionary, target, by = null) -> bool:
+	return g["t"] == "log" or (g["t"] == "float" and (str(g.get("unit")) == str(target) or (by != null and str(g.get("unit")) == str(by))))
 
 
 static func section_break_hit(grp: Array, k: int) -> int:
@@ -5430,7 +5482,8 @@ func _end_flow() -> void:
 	hud.set_target({})
 	if board != null:
 		board.set_process_unhandled_input(false)
-		if is_instance_valid(fx) and V.get("endCause") == "station_lost":
+		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
+		if gfx != null and gfx.has_method("station_fall") and V.get("endCause") == "station_lost":
 			var hex: Dictionary = V.get("obj", {}).get("hex", {})
 			if not hex.is_empty():
 				var station := board.station_at(board.hex_world(hex.q, hex.r)) as Node3D
@@ -5439,7 +5492,7 @@ func _end_flow() -> void:
 					if unit.get("side") == "player":
 						faction = str(unit.get("fac", FLOOK.FALLBACK))
 						break
-				fx.station_fall(station, faction)
+				gfx.station_fall(station, faction)
 	# issue 1559 item 8: Fight again (the menu) during the victory beat starts a new battle while this one still waits; its
 	# end card must not land in the new fight
 	var g := _gen
@@ -7270,10 +7323,17 @@ func _end_ship(how: String) -> void:
 		return
 	var active := _active_id()
 	var id := sel
+	if not _classic() and active == "" and not _usable(_sel_unit()):
+		# issue 3141: the card can show a ship that is done (a fleet list pick) or nothing at all. End still ends the ship
+		# that is up, and with no ship up it does nothing: it never passes with no ship ended (a free enemy step, a second turn).
+		id = _up_ship()
+		if id == "":
+			hud.toast("Pick one of your ready ships first.")
+			return
 	_tip_retire_seen("fired", "end_ship")
 	if _classic():
 		_cmd(func(): api.end_turn(); return true)
-	elif active == "" and sel != "" and _usable(_sel_unit()):
+	elif active == "" and id != "":
 		plog.close(how if plog.has_acted() else how + "_pass")
 		_cmd(func(): api.end_activation(id); return true)
 	else:
@@ -7287,6 +7347,12 @@ func _end_ship(how: String) -> void:
 
 func _end_activation() -> void:
 	_end_ship("button")
+
+
+# issue 3141: the ship that is up when the card shows another one: the play log's open entry. With none, no ship is up.
+func _up_ship() -> String:
+	var open := plog.open_for()
+	return open if open != "" and _usable(VU.get(open, {})) else ""
 
 
 # Issue 1450 (Ryan, Nov 21 2026, R376): Backspace or the Undo move button takes the ship's last move or turn back. The rules
@@ -7829,6 +7895,9 @@ func _after_batches() -> void:
 			_auto_end(active)
 		return
 	if sel != "" and _usable(_sel_unit()):
+		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
+		if plog.open_for() != sel:
+			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
 		return
 	_hand_over()
 
@@ -8193,10 +8262,11 @@ func _ship_tip(u: Dictionary) -> String:
 	var d: Dictionary = disp.get(u["id"], {"hp": u["hp"], "sh": u["sh"]})
 	var t := "[b][color=%s]%s%s[/color][/b]\n[color=#a7b09d]%s[/color]\nHull [color=#ffad3b]%s/%s[/color]" % [col, "\u2605 " if u["flagship"] else "", str(u["name"]), _class_label(u["cls"]), Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"])]
 	if float(u["shMax"]) > 0:
-		var parts: Array = []
-		for i in 4:
-			parts.append(str(int(d["sh"][i])))
-		t += "   Shield pool [color=#92b8e8]%d[/color]/%d; sides [color=#92b8e8]%s[/color]" % [int(_z0(u.get("shp"))), int(u["shMax"]), " ".join(parts)]
+		t += "   Shield pool [color=#92b8e8]%d[/color]/%d" % [int(_z0(u.get("shp"))), int(u["shMax"])]
+		# issue 3225 item 2: name the sides in words, and say nothing when none catch (was raw "sides 0 0 0 0")
+		var sh: Array = d.get("sh", [])
+		if sh.size() >= 4 and (sh as Array).any(func(v) -> bool: return int(v) > 0):
+			t += "\nSides catch prow [color=#92b8e8]%d[/color], port [color=#92b8e8]%d[/color], starboard [color=#92b8e8]%d[/color], rear [color=#92b8e8]%d[/color]" % [int(sh[0]), int(sh[3]), int(sh[1]), int(sh[2])]
 	if u["side"] == "player" and u["activated"]:
 		t += "\n[color=#7c8674]Already acted this round.[/color]"
 	return t
@@ -8257,6 +8327,8 @@ func _attack_tip(t_id: String) -> String:
 		elif not tg.get("los", false):
 			right = "[color=#7c8674]blocked[/color]"
 		rows += "%s  %s\n" % [str(vw["name"]), right]
+		if i in firing:   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
+			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(ru if shot == null else api.R.stateView(ru, shot), w, tu, float(tg.get("hit", 0)))]
 	if shot != null:
 		# Codex on PR 1643: the side it hits and the rear arc are read from the ghost, as the damage is
 		var gsrc = api.R.stateView(ru, shot)
@@ -9666,10 +9738,35 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		data["shield"] = float(d.get("shp", 0.0))
 		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
-		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority)
+		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
+			_ship_hull_box(sv, vs) if full and not behind else Rect2())
 		if id == target and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box)
+
+
+# Issue 3102: the hull's fitted box (length, beam and height, turrets included) on screen, so a full plate sits clear
+# of its own ship up close instead of over a turret (Neon, Destroyer 3 at camera 26).
+func _ship_hull_box(sv: ShipView, vs: Vector2) -> Rect2:
+	var pivot := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+	var b := sv.global_basis * pivot * Basis(Vector3.UP, sv._rest_y)
+	var k := sv._rest_k
+	var ax := b.x.normalized() * sv.L * k * 0.5
+	var az := b.z.normalized() * sv.half_w * k
+	var ay := b.y.normalized() * sv.half_h * k
+	var center := sv.visual_position()
+	var box := Rect2()
+	var first := true
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				var corner: Vector3 = center + ax * sx + ay * sy + az * sz
+				if cam.is_position_behind(corner):
+					return Rect2()
+				var at: Vector2 = cam.unproject_position(corner)
+				box = Rect2(at, Vector2.ZERO) if first else box.expand(at)
+				first = false
+	return box.intersection(Rect2(Vector2.ZERO, vs))
 
 
 func _ship_target_box(sv: ShipView, vs: Vector2) -> Rect2:

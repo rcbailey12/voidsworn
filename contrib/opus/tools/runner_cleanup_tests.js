@@ -193,7 +193,7 @@ function scanJanitor(trigger = '', heldPath = lockPath, extra = {}) {
   const label = `janitor ${trigger || '(default)'}${cap === undefined ? '' : ` cap=${cap}`}`;
   const output = timed(label, () =>
     execute(shellName(), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], undefined,
-      { JANITOR_PROOF_SCRIPT: janitor, JANITOR_PROOF_LOCK: heldPath, PC_RUN_SCRATCH: '', PC_TEST_GH_DB: '',
+      { JANITOR_PROOF_SCRIPT: janitor, JANITOR_PROOF_LOCK: heldPath, PC_TEST_JANITOR_TEMP_BASE: root, PC_RUN_SCRATCH: '', PC_TEST_GH_DB: '',
         JANITOR_PROOF_ACTIVE: '', JANITOR_PROOF_HELPER: '', PC_TEST_COMMAND_LINES: 'fixture.exe',
         PC_TEST_JANITOR_NOW: fixtureNow.toISOString(), ...extra }, janitorTimeout));
   if (showTimings) {
@@ -693,7 +693,7 @@ function checkJanitorCleanup() {
   relay(path.join(helperSibling, 'out', 'result.txt'));
   dateTree(helperSibling, 30);
   const helperNoOut = scratch(pc, 'opus904', 30);
-  // A relayed helper whose lease a helper_clone run holds: the janitor cannot take it, so the folder stays (Artoo, PR 1275).
+  // A helper with a relayed result and a stamped attempt below. Its held lease guards both checkout cleanup paths.
   const helperLeased = helperFolder('opus910', { 'out/result.txt': 'opus910 result relayed', '.voidsworn-run-active': '' });
   relay(path.join(helperLeased, 'out', 'result.txt'));
   makeCopy('repo', 2, helperLeased);
@@ -880,7 +880,8 @@ function checkJanitorCleanup() {
     assert(fs.existsSync(dir), `dry-run preview removed ${dir}`);
   }
   for (const dir of newLaneKeeps) assert(dry.includes(`kept checkout retained (newest): ${dir} (`), `janitor skipped ${dir}`);
-  for (const dir of preserve) decision(dry, dir, dir.startsWith(temp + path.sep) || /[\\/](?:opus\d+|pt\d{4})[^\\/]*$/.test(dir) ? 'would keep' : (jobCheckoutsKept.includes(dir) ? 'retained' : 'kept'));
+  // Stamped attempts are decided independently, with no size decision for the parent job folder.
+  for (const dir of preserve.filter(dir => dir !== helperLeased)) decision(dry, dir, dir.startsWith(temp + path.sep) || /[\\/](?:opus\d+|pt\d{4})[^\\/]*$/.test(dir) ? 'would keep' : (jobCheckoutsKept.includes(dir) ? 'retained' : 'kept'));
   for (const dir of lookalikes) {
     assert.match(decision(dry, dir, 'would keep'), /name match without owner record/);
   }
@@ -916,7 +917,12 @@ function checkJanitorCleanup() {
   assert.match(decision(dry, helperSibling, 'would keep'), /1 files outside out are not in a rebuildable checkout/);
   assert(dry.includes(`helper file outside out and outside a checkout: ${path.join(helperSibling, 'work.blend')} (`), 'working file is listed');
   assert.match(decision(dry, helperNoOut, 'would keep'), /no out folder to prove the results were relayed/);
-  assert.match(decision(dry, helperLeased, 'would keep'), /a helper run holds this folder's lease/);
+  const guardedAttempt = dir => path.join(dir, 'out_20261122_020202_2');
+  const assertAttemptGuards = report => {
+    assert(report.includes(`relayed results kept: ${guardedAttempt(relayGuarded[0])} (on the Board keep list)`));
+    assert(report.includes(`relayed results kept: ${guardedAttempt(helperLeased)} (a helper run holds this folder's lease)`));
+  };
+  assertAttemptGuards(dry);
   // Issue 1396: the checkout-only path, its record lines and its refusals.
   assert(dry.includes(`job relay: checkouts kept: ${relayAttempt} (results not relayed yet: board/pc-out-opus1396relay:out_20261122_010101_1: branch board/pc-out-opus1396relay (from the job name) is not on origin`), 'the dry run lists the relay proof refusal: ' + dry);
   assert(dry.includes(`job relay check exit 0 in ${path.join(pc, 'opus1396relay')}`), 'the head ran for the unguarded job');
@@ -1013,7 +1019,8 @@ function checkJanitorCleanup() {
   }
   assert(live.includes(`job relay: checkouts kept: ${relayAttempt} (`) && live.includes(`job relay check exit 0 in ${path.join(pc, 'opus1396relay')}`), 'the live run runs the relay proof and keeps an unrelayed checkout: ' + live);
   assert(live.includes(`job relay checkouts kept in ${relayGuarded[0]} (kept: on the Board keep list)`) && live.includes(`job relay checkouts kept in ${relayGuarded[1]} (a helper run holds this folder's lease)`), 'guards hold in the live run too');
-  for (const dir of relayGuarded) assert(fs.existsSync(path.join(dir, 'out_20261122_020202_2', 'new', 'godot', 'project.godot')), `guarded checkout stays in ${dir}`);
+  assertAttemptGuards(live);
+  for (const dir of relayGuarded) assert(fs.existsSync(path.join(guardedAttempt(dir), 'new', 'godot', 'project.godot')), `guarded checkout stays in ${dir}`);
   // The missing-lease case (Artoo on PR 1592): the live run created and held a lease in each folder that had none, so a
   // helper_clone start (OpenOrCreate, no sharing) during the removal would have stopped instead of overlapping.
   for (const dir of [jobKeptOut, playtest]) assert(fs.existsSync(path.join(dir, '.voidsworn-run-active')), `live run took no lease in ${dir}`);
@@ -1101,31 +1108,29 @@ function checkJanitorSchedule() {
   assert.match(nightRun('2026-11-19T09:00:00Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor skipped: nightly allowance already used/);
-  // Issue 1907: a solo timing leaves the nightly date and the hourly allowance available for a retry.
+  // Issue 3192 (replaces issue 1907's deferral): removing files does not need the GPU. A solo claim no longer defers any
+  // run or pass; the janitor notes it, drops to idle priority and spends its allowance like any other run.
   const nightLock = path.join(nightVt, 'janitor.lock');
-  const previousAdmission = read(nightLock);
   const soloPath = path.join(nightVt, 'gpu_solo');
   const soloClaim = '{"token":"t","issue":"bench","pid":1,"mode":"solo"}\n';
   const slotPath = path.join(nightVt, 'gpu_slot_2');
   const sharedClaim = '{"token":"u","issue":"render","pid":2,"mode":"shared"}\n';
-  const deferral = 'deferred nightly: a GPU solo claim is active';
+  const soloNote = /^GPU solo claim active: cleanup continues at .*; heavy Git upkeep waits for a run without one/m;
   write(soloPath, soloClaim);
-  assert(nightRun('2026-11-20T09:30:00Z').includes(deferral));
+  const soloNight = nightRun('2026-11-20T09:30:00Z');
+  assert.match(soloNight, soloNote);
+  assert.doesNotMatch(soloNight, /deferred nightly|disk scans: a GPU solo claim/);
+  assert.match(soloNight, /^all done$/m, 'a solo claim does not stop the nightly run');
+  assert.match(read(nightLock), / 20261120$/, 'the run spent the nightly allowance');
   const janitorLogLines = () => fs.readdirSync(nightVt).filter(name => janitorLogName.test(name))
     .flatMap(name => read(path.join(nightVt, name)).split(/\r?\n/));
-  assert.equal(janitorLogLines().filter(line => line === deferral).length, 1, 'the nightly deferral is saved once');
-  assert.match(scanJanitor('--low-space', lockPath, {
-    PC_TEST_JANITOR_NOW: '2026-11-20T09:30:00Z', PC_RUN_TEMP: nightTemp,
-    JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
-  }), /deferred low-space disk scans: a GPU solo claim is active/m);
-  assert.equal(read(nightLock), previousAdmission, 'the solo claim spends neither allowance');
+  assert(janitorLogLines().some(line => soloNote.test(line)), 'the solo note is saved to the janitor log');
+  assert.match(nightRun('2026-11-20T09:45:00Z'), /janitor skipped: nightly allowance already used/);
   write(soloPath, '');
   write(slotPath, sharedClaim);
-  assert.match(nightRun('2026-11-20T09:45:00Z'), /^all done$/m, 'a shared claim allows the same-night retry');
-  assert.match(read(nightLock), / 20261120$/);
   assert.match(nightRun('2026-11-20T10:00:00Z'), /janitor skipped: nightly allowance already used/);
   write(slotPath, '');
-  // --after-job logs GPU deferrals and still checks TEMP during shared GPU work.
+  // --after-job runs every pass during solo and shared GPU work alike.
   const afterTime = seconds => new Date(fixtureNow.getTime() + seconds * 1000).toISOString();
   const afterJob = seconds => scanJanitor('--after-job', lockPath, {
     PC_TEST_JANITOR_NOW: afterTime(seconds), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
@@ -1134,8 +1139,10 @@ function checkJanitorSchedule() {
   write(path.join(nightVt, 'gpu_slot_1'), '');
   const sharedScratch = scratch(nightTemp, 'issue-311-gpu-shared', 4);
   markOwned(sharedScratch, 4);
-  assert.match(afterJob(0), /deferred after-job disk scans: a GPU solo claim is active/);
-  assert(fs.existsSync(sharedScratch), 'solo timing defers TEMP cleanup too');
+  const soloAfter = afterJob(0);
+  assert.match(soloAfter, soloNote);
+  assert.match(soloAfter, /time: job folders done/, 'a solo claim does not defer the job-folder pass');
+  assert(!fs.existsSync(sharedScratch), 'a solo claim does not defer TEMP cleanup');
   write(soloPath, '');
   write(slotPath, sharedClaim);
   const legacyJob = path.join(nightVt, 'opus311legacy');
@@ -1145,17 +1152,15 @@ function checkJanitorSchedule() {
     PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
   for (const repo of legacyRepos) assert(inventory.includes(`legacy job repo (inventory only): ${repo}`), inventory);
-  const sharedRun = afterJob(1);
-  assert.match(sharedRun, /deferred after-job job-folder pass: a GPU claim is active/);
-  assert(!sharedRun.includes(legacyJob), 'shared GPU work defers the job-folder pass');
-  assert(!fs.existsSync(sharedScratch), 'shared GPU work allows TEMP cleanup');
-  assert(janitorLogLines().includes('deferred after-job job-folder pass: a GPU claim is active'), 'the deferral is saved to the janitor log');
+  const sharedRun = afterJob(3602);
+  assert.match(sharedRun, /time: job folders done/, 'shared GPU work does not defer the job-folder pass');
+  assert.doesNotMatch(sharedRun, /deferred after-job|GPU solo claim active/);
   write(slotPath, '');
-  assert.match(afterJob(1800), /janitor skipped: hourly allowance already used/, 'once an hour');
+  assert.match(afterJob(3602 + 1800), /janitor skipped: hourly allowance already used/, 'once an hour');
   assert.match(scanJanitor('--low-space', lockPath, {
-    PC_TEST_JANITOR_NOW: afterTime(2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
+    PC_TEST_JANITOR_NOW: afterTime(3602 + 2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   }), /janitor skipped: hourly allowance already used/, 'the low-space trigger shares the hour');
-  assert.match(afterJob(3602), /time: job folders done/, 'empty claim files: the next admitted run checks job folders');
+  assert.match(afterJob(7204), /time: job folders done/, 'the next admitted run checks job folders');
   const heldLock = path.join(nightVt, 'janitor.lock');
   assert.match(scanJanitor('--after-job', heldLock, {
     PC_TEST_JANITOR_NOW: afterTime(10800), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')

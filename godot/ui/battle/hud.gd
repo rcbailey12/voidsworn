@@ -808,15 +808,47 @@ func _place_tip() -> void:
 	for c in [log_panel, tipcard, legend, aichip]:
 		if c != null and is_instance_valid(c) and c.visible and c.modulate.a >= 0.01:
 			avoid.append(c.get_global_rect())
-	for i in 3:
-		var moved := false
-		for cr in avoid:
-			if Rect2(p, Vector2(w, h)).intersects(cr):
-				p.y = cr.position.y - h - gap if cr.position.y - h - gap >= t else cr.end.y + gap
-				moved = true
-		if not moved:
-			break
-	tip.position = p.round()
+	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
+	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
+		avoid.append_array(plates_root.visible_rects())
+	# Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots just above and
+	# just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered only when
+	# no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
+	var xs: Array = [p.x]
+	var left_x := clampf(_tip_at.x - w - s(18), col.x, maxf(col.x, col.y - w))
+	if absf(left_x - p.x) > 1.0:
+		xs.append(left_x)
+	var hi := maxf(t, low)
+	var size := Vector2(w, h)
+	var best := p
+	var best_cost := INF
+	var least := p
+	var least_cover := INF
+	for x: float in xs:
+		var ys: Array = [p.y]
+		for cr: Rect2 in avoid:
+			if cr.position.x < x + w and cr.end.x > x:
+				ys.append(cr.position.y - h - gap)
+				ys.append(cr.end.y + gap)
+		for y: float in ys:
+			var q := Vector2(x, clampf(y, t, hi))
+			var cover := _tip_cover(Rect2(q, size), avoid)
+			if cover <= 0.0:
+				var cost := q.distance_to(p)
+				if cost < best_cost:
+					best = q
+					best_cost = cost
+			elif cover < least_cover:
+				least = q
+				least_cover = cover
+	tip.position = (best if best_cost < INF else least).round()
+
+
+func _tip_cover(r: Rect2, avoid: Array) -> float:
+	var total := 0.0
+	for cr: Rect2 in avoid:
+		total += r.intersection(cr).get_area()
+	return total
 
 
 # The clear board now spans the full width.

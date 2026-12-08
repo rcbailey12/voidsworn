@@ -9,6 +9,8 @@ to Claude.
 @AGENTS.md
 
 
+Ryan's bar (`docs/RYANS_BAR.md`, R569) is the quality card every visual, sound and feel job is checked against.
+
 **Claude-specific notes:**
 - The plan is `docs/playbooks/PROGRAM.md`; the order of open work is `contrib/opus/plans/backlog_path.md`. contrib/opus/LOOP.md
   "The seats" holds the live seat state when you dispatch.

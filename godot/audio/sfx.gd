@@ -10,7 +10,14 @@ const WeaponMix := preload("res://audio/weapon_mix.gd")
 # synth take when listed, exactly as SFX._layers and SFX.play do, with the voice caps, gaps, salvo thinning and buses.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
-const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.5, "engines": 0.8}
+const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
+# Issue 3118: where the battle effects sit against the music. The weight ladder (weapon_mix.gd FIRE_RMS_DB, trimmed by
+# audio/test/weapon_loudness.js) places cues against each other and was never set against the score, so at the default
+# settings a 60 s battle measured effects about 4 LU under the music (bench/mix_capture.gd). This lift is the one place
+# that balance lives: it rides the Effects channel (battle_sfx and death buses, after the battle compressor, so the
+# compressor and the ladder are unchanged) and leaves the Tactical cues and the music alone. Measure before moving it:
+# tools/pc/mix_capture.bat, target effects about 3 to 6 LU over the music in combat.
+const EFFECTS_LIFT_DB := 6.0
 const DIST_REF := 230.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
@@ -82,13 +89,14 @@ const PASS_BY_CUE := {
 const ACID_SIZZLE := {
 	"g": 0.14, "pri": 0, "max": 2, "gap": 0.45, "defer": 0.0, "bus": "impacts",
 	"salvo": null, "duck": 0.0, "spj": 0.08, "synth": [],
-	"layers": [{"s": "lasSear", "d": 0.0, "g": 0.55, "r": 0.84, "pj": 0.08}],
+	# Issue 3147 run 6: Ryan's pick (acid blend C, Dec 8 2026), level-matched to the old lasSear layer.
+	"layers": [{"s": "acid_sizzle_j1", "d": 0.0, "g": 0.625, "r": 1.0, "pj": 0.08}],
 }
 const SHIELD_SPUTTER := {
 	"g": 0.21, "pri": 1, "max": 2, "gap": 0.12, "defer": 0.0, "bus": "impacts",
 	"salvo": null, "duck": 0.0, "spj": 0.07, "synth": [],
-	"layers": [{"s": "arc", "d": 0.0, "g": 0.35, "r": 1.2, "pj": 0.07},
-		{"s": "patterShield", "d": 0.085, "g": 0.5, "r": 0.78, "pj": 0.05}],
+	# Issue 3147 run 4: Ryan's pick (shield_sputter r4 t2), level-matched to the old arc and patterShield pair.
+	"layers": [{"s": "shield_sputter_j1", "d": 0.0, "g": 0.688, "r": 1.0, "pj": 0.05}],
 }
 const LEGACY_TAIL_CUES := ["hit_heavy", "shield_break"]
 const LEGACY_PITCH_CUES := ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent"]
@@ -384,7 +392,7 @@ func _apply_mix() -> void:
 	var beat_db := -6.0 if _beat else 0.0
 	var mix := minf(beat_db, _duck_db)
 	var eg := channel_gain(effects_vol)
-	var effects_db := linear_to_db(maxf(eg, 1e-5))
+	var effects_db := linear_to_db(maxf(eg, 1e-5)) + EFFECTS_LIFT_DB
 	for b in ["battle_sfx", "music_duck"]:
 		var i := AudioServer.get_bus_index(b)
 		if i >= 0:
