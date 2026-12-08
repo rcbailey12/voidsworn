@@ -117,9 +117,35 @@ Additional tone stats inside the same boxes (control / r4 / r6b):
 - **Collateral graveyard impact from Check 3:** Because `burn_dark()` collapsed to white on Hullbreaker hulks, every Hullbreaker wreck in `HK_corsair_new__c170.png`, `HK0_graveyard_new__c170.png`, and the top-right corner `(720..1160, 0..125)` of `HK_chorus_new__c26.png` now reads bright red like a live ship rather than a burnt derelict. Fixing Check 3 fixes all of these together.
 - **Minor capture note (non-blocking):** In `head/postfx/DECALS/1779_station_T2.png`, the `ROUND 1` banner fade and peripheral ships/debris (`x < 160` and `x > 480`) sit at slightly different animation frames between the OFF (left) and ON (right) panes; this does not affect the station cylinder measurement box `(200..420, 75..235)`.
 
-## Ryan's Bar Check (`docs/RYANS_BAR.md`, R569, All visuals)
+## Ship Geometry and Reference-Image Check (Board Dec 8 rule)
 
-- **1 (Realistic and cinematic):** **FAIL** on derelicts (Check 3: Hullbreaker and Sunward hulks lost their charred scorch pattern and Hullbreaker hulks read as bright unscorched red paint); **PASS** on live ship landmark lighting (`look_light`, `fleet_c26`).
-- **4 (No empty-looking husks):** **PASS** (hulk plating and interiors read clearly with no black crush).
-- **7 (Cohesive model, not faked with paint):** **FAIL** on derelicts (uniform unburnt hull paint on `HK_corsair` and `HK_voidsworn` breaks visual storytelling of battle-scorched wrecks).
-- **14 (Zoomed-in cam-26 inspection):** **FAIL** on derelicts (at cam 26, `HK_corsair_new__c26` looks like an unlit live `C14s_23` and `HK_voidsworn_new__c26` looks uniformly flat bronze-grey); **PASS** on live hulls (`C14s_23`, `O1_37`, `V16_37`, `I15_11`) and stations (`ST1..ST5`).
+- **Reference images:** Issue #3062 is a battle lighting and derelict-material packet (not a ship build PR) and **names no ship reference images** (no concept art, Ryan's picks, or forged ship sheets). Its visual baselines are control `main` (`ccc4cc79`) and run 3 (`d2aae16b`). `status.txt` confirms the same 49 installed hulls as control, and PR #3166 makes zero ship mesh edits.
+- **Cam-26 turret-base, bow, and plate-edge check on ships visible in this packet (all geometry identical to control `ccc4cc79`):**
+  - `12_C14s_23__c26.png` (`1920x1080`, Hullbreaker cruiser): aft turret base `(760..890, 445..520)` and forward turret base `(1015..1140, 445..525)` sit on solid armour deck pads (not vents, grates, or louvres); bow `(1200..1345, 470..640)` and hull flanks keep the existing installed patchwork geometry with no PR #3166 mesh change.
+  - `l3062_pl_V16_37__c26.png` and `l3062_ds_V16_37__c26.png` (`960x589`, Sunward Vigil): gun mounts `(420..565, 225..345)` sit on solid dorsal/sponson armour pads (not vents or grates); bow `(325..405, 340..445)` and dorsal plate courses `(380..595, 165..380)` meet flush with no stacked bow plate boxes and no short-stopping armour courses.
+  - `l3062_pl_I15_11__c26.png` and `l3062_ds_I15_11__c26.png` (`960x589`, Glasswright Prism): twin blown-glass hulls `(300..660, 145..445)` and bow tips `(295..465, 345..445)` have smooth continuous ribs with no turret-on-grate, stacked bow boxes, or short-stopping armour plates.
+  - `33_O1_37__c26.png` (`1920x1080`, objective hull): turret/citadel `(950..1450, 600..950)` and upper deck `(200..1600, 200..700)` match control geometry verbatim.
+- **Scope note for Ryan's bar groups below:** `Ships`, `Effects`, and `Sound and screens` are marked `n/a` because PR #3166 edits no ship geometry, this narrow `LIGHT3062R6B` run captures no weapon/explosion/wisp/shockwave effects (only lighting and opt-in terrain decals), and it touches no audio or UI.
+
+## Ryan's bar
+
+### All visuals
+
+1. FAIL: Hullbreaker (`HK_corsair_new__c26`) and Sunward (`HK_voidsworn_new__c26`) derelicts lost all scorch and read as unscorched live red paint or flat bronze instead of realistic battle-charred wrecks; live ship landmark lighting (`look_light`, `fleet_c26`) passes.
+4. PASS: Hulk plating, interiors, and shadowed broadsides read cleanly with zero black crush (`0.83%` to `1.57%` `<= 4`, `0.11x` to `0.32x` control).
+5. PASS: No explosion or slice-in-half regression in this narrow lighting run; opt-in terrain scorch marks on `1779_asteroid.png` read cleanly as impact craters (note `1779_station_T2.png` still shows no decal on the framed cylinder).
+7. FAIL: Erased scorch on `HK_corsair` and `HK_voidsworn` leaves uniform unburnt hull paint over dead wrecks, breaking visual cohesion; live hulls and stations pass.
+12. PASS: Hex and model scale are unchanged from control across all cam-170 and cam-26 frames.
+14. FAIL: At zoomed-in cam 26, `HK_corsair_new__c26` reads like an unlit live `C14s_23` and `HK_voidsworn_new__c26` reads as uniform flat bronze-grey with zero scorch mottling; live hulls (`C14s_23`, `O1_37`, `V16_37`, `I15_11`) and stations (`ST1` to `ST5`) pass.
+
+### Ships
+
+n/a
+
+### Effects
+
+n/a
+
+### Sound and screens
+
+n/a
