@@ -62,7 +62,7 @@ RUST = RUST_DARK = GRIME     # never rust: every zone's rust is 0
 SCALE = 1.0
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0018, edge_gain=24.0,
-    side_dark=.14, grain_scale=300.0, mottle_scale=36.0, grain=.15,
+    side_dark=.14, grain_scale=900.0, mottle_scale=36.0, grain=.30,
     rough=.42, metal=.45, wear=1.0, grime=.50, ao_dark=.88, red_tone=0.0,
     parts_ao_dark=.80, recess_streaks=1.2,
     rough_floor=.18, bare_roughness=.16, rough_grain=.18, coat_roughness=.30,
