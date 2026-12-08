@@ -1542,7 +1542,8 @@ async function lifecycle({ tmp, vt, attempt, slot, holders, run, startReset, sle
   git(['checkout', '-q', '--detach', one], repo2);
   write(path.join(repo1, 'godot', 'big_result.bin'), 'x'.repeat(101));
   const aM = attempt('opus1659m', 8), jobM = sleeper();
-  r = run({ PC_TEST_LEFTOVER_CAP: '100', PC_TEST_SLOT_OWNER_PID: String(jobM) }, 'slot', aM, 'new', two);
+  // Issue 3297 run 4 saves over-cap leftovers in a verified overflow copy; a full disk keeps the old hold-and-move-on path.
+  r = run({ PC_TEST_LEFTOVER_CAP: '100', PC_TEST_SLOT_OWNER_PID: String(jobM), PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024) }, 'slot', aM, 'new', two);
   assert(r.status === 0 && /slot held: the last job's leftovers/.test(r.out) && /slot slot_gpu_2 taken/.test(r.out), 'moves on to the next free slot: ' + r.out);
   assert(fs.existsSync(path.join(slot('slot_gpu_1'), 'hold.txt')) && fs.existsSync(path.join(repo1, 'godot', 'big_result.bin')), 'the held slot is kept as it is');
   assert.equal(git(['rev-parse', 'HEAD'], repo2), two);
