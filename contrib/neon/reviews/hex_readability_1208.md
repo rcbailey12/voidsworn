@@ -101,18 +101,18 @@ Per RULEBOOK 6.9a (`.claude/rules/godot-battle.md:96-103`), code-drawn board UI 
 
 ## 5. Issue 3067 / PR 3084 Fold-In (`DROPLINES3067R2`, `fbafe1c3` vs `main e2816c3c`)
 
-Evaluated directly from relay `pc-out-3067r2` (`146ba41a`, `droplines_20261207_r2_fbafe1c3`, 24 pictures, seed 1206, shown in column 2 of `contrib/neon/evidence/hexread_3317_sheet_1208.png`):
+Evaluated directly from relay `pc-out-3067r2` (`146ba41a`, `droplines_20261207_r2_fbafe1c3`, 24 pictures, seed 1206, shown in column 2 of `contrib/neon/evidence/hexread_3317_sheet_1208.png`) alongside Neon's merged #3067 look review (`contrib/neon/reviews/look_3067_r2.md`, PR #3347, PASS for #3067's own scope):
 
-- **Verdict: PR 3084 helps significantly, AND needs to change before it lands.**
+- **Verdict:** PR 3084 already **helps substantially and passed its own #3067 look (`look_3067_r2.md`)** for fixing the Forward+ sign bug and hiding resting drop-lines; it can land once rebased onto `main`, **or** absorb Option B's sharper grid shader before landing so Ryan does not see an intermediate step with dotty edges and double-width close-up lines.
 - **What helps (keep):**
   1. Hover/select/planning-only drop-lines (`line_style.gd` `drop_k`, `ship_view.gd:_draw_drop`) and Settings > Comfort > `Height lines: On hover | Always` (`main.gd`, `title.gd`). Visually confirmed on `rest_c170`/`rest_c26`/`tactical_c170`/`tactical_c26` (0 pegs drawn), `plan_c170`/`plan_c26` (`x06` only), and `hover_c170`/`hover_c26` (`x011` only).
-  2. `abs(PROJECTION_MATRIX[1][1])` fix eliminates `main`'s catastrophic inside-out bars.
+  2. `abs(PROJECTION_MATRIX[1][1])` fix eliminates `main`'s catastrophic inside-out bars (`13.2 px` -> `3.6 px` paired at `rest_c170`, `15.9 px` -> `5.9 px` paired at `rest_c26`, measured in `look_3067_r2.md`).
   3. Complete test coverage (`drop_line_3067_check.gd`, updated checks, `THRUST_PUFF PASS: 60 checks`) and `drop_lines_3067.gd`.
-- **What needs to change before PR 3084 lands (rebase onto `main` + absorb Option B):**
-  1. Replace PR 3084's vertex-only hard-step `RING_SHADER` (`ALPHA = 1.0`, MSAA only, `2 * w` shared edges) with Option B's analytical fragment AA (`ls_px(d)`, `0.5 * w` shared plain edges, `0.75 * px` AA). On `pc-out-3067r2`, PR 3084 still draws ~6 px plain grid lines at `rest_c26` and ~12 px tactical grid lines at `tactical_c26`.
-  2. Replace PR 3084's cyan `grid_holo` (`0.11` alpha + `0.3` edge floor, which breaks into faint floating corner dots on `rest_c170`) and remaining `0.4` holo sweep glint with Option B's neutral F1 silver-slate `(0.76, 0.81, 0.88, 0.17)`, `0.72` edge floor, tighter `26..86` focus fade, and `0.0` glint.
+- **What still needs Option B (either folded into PR 3084 before merge or landed right after Ryan picks):**
+  1. Replace PR 3084's vertex-only hard-step `RING_SHADER` (`ALPHA = 1.0`, MSAA only, `2 * w` shared edges) with Option B's analytical fragment AA (`ls_px(d)`, `0.5 * w` shared plain edges, `0.75 * px` AA). On `pc-out-3067r2`, PR 3084's paired shared edges still measure `5.9 px` at `rest_c26` and `12.6 px` at `tactical_c26` (`6.4 px` at `tactical_c170`), versus Option B's single-width `~2.2 px` / `~3.5 px` hairlines.
+  2. Replace PR 3084's cyan `grid_holo` (`0.11` alpha + `0.3` edge floor, which leaves faint floating corner dots on `rest_c170`) and remaining `0.4` holo sweep glint with Option B's neutral F1 silver-slate `(0.76, 0.81, 0.88, 0.17)`, `0.72` edge floor, tighter `26..86` focus fade, and `0.0` glint.
   3. Adopt Option B's trimmed move glow (`GLOW_W 1.0`, `GLOW_K 0.18`) and Euclidean `ls_px` AA in `ls_line2` / `QUAD_SHADER` / `MARK_SHADER` (PR 3084's `plan_c170` and `plan_c26` still show the foggy `1.9`-unit glow skirt), and omit duplicate `REACH_RING` on `style_over` 1/2 move hexes.
-  4. Rebase onto current `main` (PR 3084 is 120 commits behind `main`; note `hover_c170` on `fbafe1c3` also lacks `main`'s hovered-hex ember ring and still shows the older hail/captain cards on `plan_c170`/`plan_c26`).
+  4. Merge current `main` into PR 3084 before landing (PR 3084 is based on `b10a15de`, 120 commits behind `e2816c3c`). Note that the missing amber hover rim on `fbafe1c3`'s `hover_c170.png` is a known `drop_lines_3067.gd` mouse-motion flake already documented in `look_3067_r2.md` (`hover_c26.png` 1 s later renders the amber hover rim cleanly).
 
 ---
 
