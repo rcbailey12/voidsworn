@@ -27,7 +27,13 @@ function queueSpec(source, label) {
       timingAfter.toLowerCase() === label.toLowerCase())) {
     throw new Error('expected one rem PC_GPU_TIMING_AFTER=<picture-batch.bat> line on a staged timing continuation');
   }
-  return { mode, needs: needsFor(label, 1, m[2], m[3]), ...(timingAfter ? { timingAfter } : {}) };
+  const shipMarks = lines.filter(line => /^\s*rem\s+PC_GPU_SHIP\b/i.test(line));
+  const ship = /^\s*rem\s+PC_GPU_SHIP=(\S+)\s*$/i.exec(shipMarks[0])?.[1];
+  if (shipMarks.length && (shipMarks.length !== 1 || !require('./ship_recipe_lock').hullId.test(ship || ''))) {
+    throw new Error('expected one rem PC_GPU_SHIP=<recipe hull id> line');
+  }
+  return { mode, needs: needsFor(label, 1, m[2], m[3]), ...(timingAfter ? { timingAfter } : {}),
+    ...(ship ? { ship: ship.toLowerCase() } : {}) };
 }
 
 function append(file, line) {
@@ -78,6 +84,24 @@ async function soloQueueBusy(queue, slots, timingContinuation) {
   return timing.some(job => !active.has(job)) || steps.waiting.some(step => !step.jobKey || !active.has(step.jobKey));
 }
 
+async function shipQueueHolder(root, queue, ship) {
+  const { liveOwner } = require('./ship_recipe_lock');
+  const owner = await liveOwner(path.join(root, 'recipe', ship));
+  if (owner) return `${owner.job} (PID ${owner.pid})`;
+  // A declared wrapper may still be preparing to call ship_job.bat. Its running entry
+  // covers this gap, before there is a recipe lock to inspect.
+  const running = path.join(queue, 'running');
+  for (const name of fs.readdirSync(running).filter(name => /\.bat$/i.test(name))) {
+    let source;
+    try { source = fs.readFileSync(path.join(running, name), 'utf8'); }
+    catch (e) { if (e.code === 'ENOENT' || e.code === 'EISDIR') continue; throw e; }
+    let spec;
+    try { spec = queueSpec(source, name); } catch { continue; }
+    if (spec?.ship === ship) return name;
+  }
+  return null;
+}
+
 async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {} } = {}) {
   if (!batchName.test(name)) throw new Error('unsafe GPU queue batch name');
   const q = path.join(root, 'queue');
@@ -110,6 +134,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   if (why) { report(`setup; ${why}`); return 3; }
   let fd;
   try {
+    if (spec.ship) {
+      const holdingShip = await shipQueueHolder(root, q, spec.ship);
+      if (holdingShip) { report(`recipe ${spec.ship} is held by ${holdingShip}`); return 3; }
+    }
     if ((spec.mode === 'solo' || spec.timingAfter) && await soloQueueBusy(q, slots, !!spec.timingAfter)) {
       report('another solo step is preparing, waiting or measuring');
       return 3;
