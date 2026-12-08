@@ -51,9 +51,12 @@ def build(K):
                              (49, 0.46), (56, 0.46), (63, 0.46), (65.25, 0.46), (66, 0.26))
             ]), (0, 1, 2, 3, 4, 5, 6, 7)))
 
-    ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
-                              (34, 0, 0.90, 0.85, 1.16), (43, 0, 0.52, 0.97, 1.20),
-                              (56, 0, 0.55, 1.02, 1.19), (65, 0, 0.34, 1.05, 1.13)])
+    trunk = ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
+                                      (34, 0, 0.90, 0.85, 1.16), (43, 0, 0.52, 0.97, 1.20),
+                                      (56, 0, 0.55, 1.02, 1.19), (65, 0, 0.34, 1.05, 1.13)])
+    # issue 3155 (Ryan Dec 8 2026, plate runs must end flush): the command trunk is clad like the other masses, so the deck
+    # courses end against forged plating, not against a bare clay spine
+    armour.append(('command_trunk', trunk, (0, 1, 5, 6, 7)))
     ship.window_pair(32, 0.445, 1.10)
     K.spinal('LA', (ship.x(6.4) - 0.94, 0, 0.39), 1.14, r=0.205, depth=0.30,
              point=(0.51, 0.32, 0.81), slot='F', weapon='lance',
@@ -121,6 +124,8 @@ def build(K):
         ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=61 + i)
     K.change('Dorsal heavy turrets replaced with ten fixed flank casemates.',
              'The weapon slots in the Godot tables govern the fittings.')
+    K.change('Command trunk clad in forged scale like the other armour masses.',
+             'Plate runs end flush against plating, never a bare spine (Ryan, Dec 8 2026).')
     K.change('Open split bow houses one recessed Oath lance.', 'The approved outline and forward slot both stay.')
     K.change('Longer flank barrels and level, axis-aligned flak at rest.', 'Make each gun read without changing its slot or arc.')
     K.change('Continuous gallery faces with a forged chamfer ahead of the first casemate.',

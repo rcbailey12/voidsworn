@@ -2566,11 +2566,13 @@ def _ring_section(rings):
 
 def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, keep=None, tri=False, offset=True,
                  step_every=5, rr=.026, closed=True, unit=SCALE_UNIT, *, clear=(), bands=None, audit=None, frames=None,
-                 openings=(), **_old):
+                 openings=(), seats=(), **_old):
     """Sunward forged scale over a loft's facets (see the note above). Same arguments and return as forged_plates:
     ({mat: (V, F)}, rivets (V, F), laid). clear: fittings (centre, radius[, half length]) the cladding is cut round (pass the
     sheet kit's keepouts); keep is the old strake test and is not used. bands: x stations for clean bands, None to place
-    them by BAND_EVERY, () for none."""
+    them by BAND_EVERY, () for none. seats: (centre, half length, half reach, solid) per fitting the cladding is cut round
+    (the sheet kit's plate_seats): a solid round forged seat under a turret, a riveted coaming round any other fitting, each
+    lapping over the cut course ends so no run stops short of its fitting with bare hull between (fitting_seat)."""
     rings = [list(r) for r in rings]
     if len(rings) < 2:
         return {m: ([], []) for m in tuple(mats)}, ([], []), 0
@@ -2680,18 +2682,25 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     # on every narrow chamfer that follows a clad face, so the rolled-out hulls carry it too (their chamfers were bare shell
     # strips: V18_51's long chines read as the flat clay the detail check flags). Each chamfer is railed once (by the job
     # that clads the face before it); the rail breaks round fittings and at the clean bands, like the cladding.
+    # issue 3155 (Ryan Dec 8: plate runs must end flush, never with bare hull showing): every strip the cladding leaves
+    # bare beside a clad face (a narrow listed chamfer, or a chine the sheet leaves out, up to TRIM_MAX wide) carries the
+    # rail across its whole width, as a deliberate riveted chine trim, and runs on through the clean bands
+    clad = set(j for j in level + side) if (level or side) else set()
     railed = 0
+    trim_faces = []
     for j in range(n if closed else n - 1):
-        if j in faces or (j - 1) % n not in faces:
+        if j in clad or ((j - 1) % n not in clad and (j + 1) % n not in clad):
+            continue
+        if not closed and j == n - 1:
             continue
         ch = _Chart(rings, j, (j + 1) % n)
         wmax = max(ch.width(x0 - L * q / 8) for q in range(9))
-        if wmax >= .1 * s or wmax < .02:
+        if wmax >= TRIM_MAX * s or wmax < .02:
             continue
+        trim_faces.append(j)
         stepsr = max(8, int(L / .05))
         xx = [x0 - L * q / stepsr for q in range(stepsr + 1)]
-        free = [not _blocked(ch, x, x, .15, .85, clear, margin) and not any(lo_ <= x <= hi_ for hi_, lo_ in skip)
-                for x in xx]
+        free = [not _blocked(ch, x, x, .04, .96, clear, margin) for x in xx]
         q = 0
         while q <= stepsr:
             e = q
@@ -2699,12 +2708,20 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
                 e += 1
             a, b = xx[q], xx[e - 1]
             if free[q] and a - b >= .3 * s:
-                rail, rv = edge_rail(rings, j, a - .02, b + .02, rivet_r=.02 * s, rivet_pitch=.34 * s, closed=closed, dome=True)
+                rail, rv = edge_rail(rings, j, a - .02, b + .02, rivet_r=.02 * s, rivet_pitch=.34 * s, closed=closed, dome=True,
+                                     share=.94 if wmax > .1 * s else .7)
                 save('sworn', rail)
                 if rv[1]:
                     studs.append(rv)
                 railed += 1
             q = e
+    seats = list(seats or ())
+    # fittings cut round without a fitted box (a round keep-out): no seat or coaming of a neighbour reaches under them either
+    rounds = [(c[0], c[1] + (c[2] if len(c) == 3 else 0.), c[1], False) for c in clear if not callable(c) and len(c) in (2, 3)
+              and not any((Vector(c[0]) - Vector(st[0])).length < 1e-6 for st in seats)]
+    for k, st in enumerate(seats):
+        laid += fitting_seat(rings, sorted(clad | set(trim_faces)), st, s, margin, save, studs, closed=closed,
+                             zones=[c for c in clear if callable(c)], others=seats[:k] + seats[k + 1:] + rounds)
     section = _ring_section(rings)
     for b in bands:
         for run in _face_runs(faces, n, closed):
@@ -2715,6 +2732,140 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
             if rv[1]:
                 studs.append(rv)
     return acc, _join(studs) if studs else ([], []), laid
+
+
+TRIM_MAX = .6    # a bare strip beside the cladding up to this wide (per scale unit) gets a chine trim
+SEAT_LAP = .05   # how far a seat or coaming laps over the cut course ends, per scale unit
+SEAT = dict(lo=.050, hi=.058, lip_w=.040, lip_h=.006, over=0., lip_t=.014, gap=.008, sink=.030, rivet_r=.020,
+            rivet_pitch=.12, rivet_in=.024, edge_gap=.012)
+
+
+def _v_runs(ch, x, inside, k=40):
+    """the v intervals of one chart row where inside(x, v) holds, each edge found by bisection"""
+    vs = [q / k for q in range(k + 1)]
+    ins = [inside(x, v) for v in vs]
+    out, q = [], 0
+    while q <= k:
+        if not ins[q]:
+            q += 1
+            continue
+        e = q
+        while e + 1 <= k and ins[e + 1]:
+            e += 1
+
+        def edge(a, b, want):
+            for _ in range(7):
+                m = (a + b) / 2
+                if inside(x, m) == want:
+                    a = m
+                else:
+                    b = m
+            return a
+        va = vs[q] if q == 0 else edge(vs[q], vs[q - 1], True)
+        vb = vs[e] if e == k else edge(vs[e], vs[e + 1], True)
+        out.append((va, vb))
+        q = e + 1
+    return out
+
+
+def _flat(ch, x, v, c):
+    """a hull point's offset from a fitting's centre, measured in the hull face (its height off the face dropped): along
+    the ship and across it. A fitting that stands off a flat deck is then measured on that deck, not through the air."""
+    d = ch.at(x, v) - c
+    n = ch.normal(x, v)
+    d = d - n * d.dot(n)
+    return abs(d.x), math.hypot(d.y, d.z)
+
+
+def fitting_seat(rings, faces, seat, s, margin, save, studs, closed=True, zones=(), others=()):
+    """issue 3155 (Ryan Dec 8 2026 on the Hammer pilot: turrets "sitting on top of a grate or vent", plates that "cut off
+    early ... rather than a cohesive armor plate system"): the cladding is cut round a fitting by its footprint plus a
+    margin, which left a ring of bare hull round every fitting and square bare corners round a turret's round ring. This
+    lays the piece that finishes that edge, in the hull finish, over the cut course ends (SEAT_LAP), on every clad facet it
+    touches: solid, a round forged seat plate under a turret's ring (the turret's mount sits into it, as a mount may);
+    otherwise a riveted coaming frame round the fitting's footprint (its hole the whole part plus a small clearance, so no
+    fitting body sits in it). seat: (centre, half length, half reach, solid[, the whole part's half length, half reach]): a coaming's
+    hole clears the whole part. zones: the cladding's own keep-out tests (another mass over
+    the hull there): no seat is laid under them. others: every other fitting's seat tuple: no seat or coaming reaches
+    under another fitting's own pieces. Returns the pieces laid."""
+    c, hl, hv, solid, *hole = seat
+    c = Vector(c)
+    hhl, hhv = hole if hole else (hl, hv)
+    lap = SEAT_LAP * s
+    sp = {k: (v * s if isinstance(v, float) else v) for k, v in SEAT.items()}
+    n = len(rings[0])
+    if solid:
+        R = max(hl, hv) + margin + lap + .06 * s   # a seat that reads as a barbette deck, not a washer
+
+        def inside(x, v, ch=None):
+            return (ch.at(x, v) - c).length < R
+        reach = R
+    else:
+        ix, iv = max(hl, hhl) + .04 * s, max(hv, hhv) + .04 * s
+        ox, ov = max(hl + margin, ix) + lap, max(hv + margin, iv) + lap
+
+        def inside(x, v, ch=None):
+            dx, dv = _flat(ch, x, v, c)
+            return dx < ox and dv < ov and not (dx < ix and dv < iv)
+        reach = ox
+    laid = 0
+    xs = [r[0][0] for r in rings]
+    xa, xb = min(c.x + reach, xs[0]), max(c.x - reach, xs[-1])
+    if xa - xb < .03:
+        return 0
+    steps = max(6, int((xa - xb) / (.025 * s)))
+    for j in faces:
+        if not closed and j == n - 1:
+            continue
+        ch = _Chart(rings, j, (j + 1) % n)
+        if (ch.at((xa + xb) / 2, .5) - c).length > reach + ch.width((xa + xb) / 2) + 1e-6:
+            continue
+        def fn(x, v, ch=ch):
+            if not inside(x, v, ch):
+                return False
+            p = ch.at(x, v)
+            if any(z(p) for z in zones):
+                return False
+            for o in others:
+                ohl, ohv = (o[4], o[5]) if len(o) > 5 else (o[1], o[2])
+                dx, dv = _flat(ch, x, v, Vector(o[0]))
+                if dx < ohl + .04 * s and dv < ohv + .04 * s:
+                    return False
+            return True
+        strips, live = [], {}
+        for q in range(steps + 1):
+            x = xa - (xa - xb) * q / steps
+            runs = _v_runs(ch, x, fn)
+            nxt = {}
+            for va, vb in runs:
+                # join a run to the strip whose last run overlaps it; otherwise a new strip starts
+                k = next((k for k, (pa, pb) in live.items() if pa <= vb and va <= pb and k not in nxt), None)
+                if k is None:
+                    k = len(strips)
+                    strips.append([])
+                strips[k].append((x, va, vb))
+                nxt[k] = (va, vb)
+            live = nxt
+        # a row too narrow to lay ends its piece: joining the rows either side of it would bridge the fitting's hole
+        pieces = []
+        for st in strips:
+            cur = []
+            for x, va, vb in st:
+                if (vb - va) * ch.width(x) < .02 * s or (cur and not (cur[-1][0][1] < vb and va < cur[-1][1][1])):
+                    pieces.append(cur)
+                    cur = []
+                if (vb - va) * ch.width(x) >= .02 * s:
+                    cur.append(((x, va), (x, vb)))
+            pieces.append(cur)
+        for rows in pieces:
+            if len(rows) < 2:
+                continue
+            body, lip = ([], []), ([], [])
+            _lame_mesh(ch, rows, sp, body, lip, studs, True)
+            save('siron', body)
+            save('sworn', lip)
+            laid += 1
+    return laid
 
 
 def bronze_ring(centre, normal, r_in, r_out, height, n=24, sink=.02, up=None, reach=None):

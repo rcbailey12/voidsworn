@@ -179,6 +179,8 @@ class Kit:
         self.fitdata = []       # arcs, exhaust cones and apertures for the fit check
         self.keepouts = []      # (centre, radius): no hull plate under a mount
         self.keepout_fit = {}   # keepouts index: a mount's fitted box (centre, 0, half length, half reach), plate_clear
+        self.keepout_turret = set()   # keepouts indices of turret mounts (a pivot): a round forged seat, plate_seats
+        self.keepout_hole = {}   # keepouts index: (half length, half reach) of the whole part round its mount centre, plate_seats
         self.xunits = {}        # object name -> (face's piece index, piece names, piece ties, piece paints): clash.py CROSS units
         self.seats = {}         # part id -> the point the part was placed at: clash.py CROSS exempts only the hull piece there
         self.extra_seats = {}   # part id -> hull objects a through-mount is also seated in (K.seat)
@@ -268,7 +270,8 @@ class Kit:
             out, (rv, rf), count = HP.forged_scale(
                 rings, spec.get('faces', range(len(rings[0]))), spec.get('size', (.3, .5)),
                 spec.get('thick', (.02, .03)), spec.get('mats', {'siron': 1, 'siron2': 1}),
-                seed=spec.get('seed', 1), unit=spec.get('unit', HP.SCALE_UNIT), clear=self.plate_clear())
+                seed=spec.get('seed', 1), unit=spec.get('unit', HP.SCALE_UNIT), clear=self.plate_clear(),
+                seats=self.plate_seats())
             for mat, (v, f) in out.items():
                 if f:
                     self._obj(f'{name}_plates_{mat}', v, f, mat, grp='hull')
@@ -708,8 +711,23 @@ class Kit:
     # ---------- parts from the faction kit ----------
     def plate_clear(self):
         """the keep-outs for the Sunward forged cladding (issue 3155 run 2): each mount's fitted box where emit recorded one,
-        the plain (centre, radius) otherwise. Other users of keepouts keep the round form."""
-        return [self.keepout_fit.get(i, k) for i, k in enumerate(self.keepouts)]
+        the plain (centre, radius) otherwise. Other users of keepouts keep the round form. A turret's ring is cut round (its
+        box's larger half), so the round seat plate_seats lays under it covers the whole cut (issue 3155, Ryan Dec 8)."""
+        out = []
+        for i, k in enumerate(self.keepouts):
+            f = self.keepout_fit.get(i)
+            if f is not None and i in self.keepout_turret:
+                out.append((f[0], max(f[2], f[3])))
+            else:
+                out.append(f if f is not None else k)
+        return out
+
+    def plate_seats(self):
+        """issue 3155 (Ryan Dec 8 2026, Hammer pilot: turrets on "a grate or vent", plates that "cut off early"): the edge
+        pieces the Sunward forged cladding lays round each fitted mount it is cut round, (centre, half length, half reach,
+        solid): solid for a turret (a round forged seat under its ring), else a riveted coaming (parts.py fitting_seat)."""
+        return [(f[0], f[2], f[3], i in self.keepout_turret) + tuple(self.keepout_hole.get(i, (f[2], f[3])))
+                for i, f in sorted(self.keepout_fit.items())]
 
     def emit(self, fid, part, M, inv=(), keep=True, keep_r=None, pivot=None):
         """place a kit part: transform it, write one object per (role, material), register it for the inventory ticks
@@ -788,6 +806,12 @@ class Kit:
                     c = (lo + hi) / 2
                     hv = max(Vector((0, v.y - c.y, v.z - c.z)).length for v in wv)
                     self.keepout_fit[len(self.keepouts) - 1] = (c, 0., (hi.x - lo.x) / 2 * 1.05, hv * 1.05)
+                    # issue 3155: the whole part's reach round that centre, so a coaming's hole clears every piece of it
+                    av = [Vector(v) for cc in part.comps for v in cc['verts']]
+                    self.keepout_hole[len(self.keepouts) - 1] = (
+                        max(abs(v.x - c.x) for v in av) * 1.05, max(Vector((0, v.y - c.y, v.z - c.z)).length for v in av) * 1.05)
+                    if pivot is not None:
+                        self.keepout_turret.add(len(self.keepouts) - 1)
         inv = [inv] if isinstance(inv, str) else list(inv)
         typ = getattr(part, 'type', part.kind)   # a kit may name a part's own type (Eclipse weapons, R221); default its kind
         self.built.append(dict(id=fid, kind=part.kind, type=typ, inv=inv, shaped=True, detailed=HP.detail_ok(typ, names),
@@ -1279,6 +1303,7 @@ class Kit:
 
     def mass(self, name, ob, role, src='picture', note=''):
         self.masses.append(dict(name=name, obj=ob.name, role=role, src=src, note=note))
+        ob['mass'] = 1   # issue 3155: the hull's own masses, the surfaces tools/recipe/plate_ends.py checks for short plate runs
         return ob
 
     # ---------- inside ----------
