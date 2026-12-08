@@ -425,19 +425,6 @@ class Slots {
     try { return /^GPU cleared(?:\s*:.*)?$/i.test(fs.readFileSync(path.join(this.root, 'gpu_go.txt'), 'utf8').split(/\r?\n/)[0].trim()); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
   }
-  async healWarmHolds(report = console.error) {
-    if (process.platform !== 'win32' || !policy.warmSlots.some(name =>
-      fs.existsSync(path.join(this.root, 'slots', name, 'hold.txt')))) return;
-    try {
-      const { stdout } = await queryProcess('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-        '-File', path.join(__dirname, 'jobs', 'opus_job_head.ps1'), 'slotqueueheal'], { windowsHide: true, timeout: 5000 });
-      const log = path.join(this.root, 'queue', 'logs', 'watcher.log');
-      for (const line of stdout.trim().split(/\r?\n/).filter(Boolean)) {
-        fs.mkdirSync(path.dirname(log), { recursive: true });
-        fs.appendFileSync(log, `[${new Date().toISOString()}] ${line}\r\n`);
-      }
-    } catch (e) { report(`GPU warm slot heal will retry: ${e.message}`); }
-  }
   requeueReceipt(token) {
     if (!queueTokenValid(token)) return null;
     try { return this.read(requeueName(token)); }
@@ -463,7 +450,6 @@ class Slots {
     holder.needs ??= needsFor(holder.issue, positiveInteger(holder.weight ?? 1, 'GPU weight'));
     amount(holder.needs.ram, 'GPU RAM need');
     amount(holder.needs.vram, 'GPU VRAM need');
-    await this.healWarmHolds();
     const snapshot = this.snapshot();
     if (typeof holder.token !== 'string' || !/^[\w-]+$/.test(holder.token)) throw new Error('invalid GPU claim token');
     const [identities, resources] = await Promise.all([this.claimIdentities(snapshot, [holder.pid, waiter.pid]),
@@ -744,17 +730,21 @@ async function main() {
 async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWait = () => {}, report = () => {}, waiter = holder,
   clock = realClock, tx = transaction } = {}) {
   const start = clock.now();
+  const soloLimit = holder.mode === 'solo' ? start + waitSeconds * 1000 + TIMING_WAIT_MS : Infinity;
   let ahead = [], paused = 0, pausing = false, mark = start, verifiedAt = start;
   const tick = () => {
     const now = clock.now();
     if (pausing) paused += Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
     mark = now;
   };
-  const deadline = () => start + waitSeconds * 1000 + paused;
+  const deadline = () => Math.min(start + waitSeconds * 1000 + paused, soloLimit);
   let handedOff = false;
   const check = () => {
     if (cancelled()) throw new Error('GPU admission cancelled');
     tick();
+    if (clock.now() >= soloLimit) {
+      throw new AdmissionTimeout(`GPU admission timed out at the ${waitSeconds + TIMING_WAIT_MS / 1000} second total solo wait limit`);
+    }
     if (clock.now() >= deadline()) {
       const behind = paused ? ` (plus ${Math.round(paused / 1000)} s in timing scheduling)` : '';
       throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds${behind}`);

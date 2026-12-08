@@ -1036,6 +1036,21 @@ function Set-WatcherOwner($root, [switch]$Release) {
     }
   } finally { if ($legacyStream) { $legacyStream.Dispose() }; $stream.Dispose() }
 }
+function Test-RootWatcher($root) {
+  if ((Split-Path -Leaf $root) -ne 'queue') { throw 'expected the root watcher queue' }
+  $record = Join-Path $root 'watcher.owner.json'
+  if (Test-Path -LiteralPath $record) {
+    return Test-QueueWorker @{ status = 'running'; worker = (Get-QueueState $record) }
+  }
+  # An older root watcher has no owner record. Its exclusive handle is its lock.
+  $legacy = Join-Path $root 'watcher.lock'
+  if (-not (Test-Path -LiteralPath $legacy -PathType Leaf)) { return $false }
+  try { $stream = [IO.File]::Open($legacy, 'Open', 'ReadWrite', 'None'); $stream.Dispose(); return $false }
+  catch [IO.IOException] {
+    if (($_.Exception.HResult -band 0xffff) -in @(32, 33)) { return $true }
+    throw
+  }
+}
 function Get-QueueJob($path) {
   $item = Get-Item -LiteralPath $path -Force
   if ($item -isnot [IO.FileInfo] -or $item.Extension -ne '.bat' -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -3444,6 +3459,10 @@ try {
   }
   elseif ($mode -in @('watcher-lock', 'watcher-unlock')) {
     Set-WatcherOwner (Get-QueueRoot $args[1]) -Release:($mode -eq 'watcher-unlock')
+  }
+  elseif ($mode -eq 'watcher-root-active') {
+    if ((Test-Path -LiteralPath $args[1]) -and (Test-RootWatcher (Get-QueueRoot $args[1]))) { exit 0 }
+    exit 3
   }
   elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-requeue','queue-finish')) {
     $root = Get-QueueRoot $args[1]

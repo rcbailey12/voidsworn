@@ -6,7 +6,7 @@
 // classifier (gpu_slots.js modeFor) whether the step would take solo by itself. A step that would not is flagged,
 // unless the line right above the set says why: rem PC_GPU_SOLO_WHY=<reason>.
 // Issue 3242: a bat setting PC_GPU_MODE=shared must also set PC_GPU_SHARED_WHY to a nonempty reason.
-// Issue 3297: check booking gates in tools/pc/jobs and contrib/opus/pc, including .tmpl files.
+// Issue 3297: check booking gates across PC tools and every seat's PC queue wrappers, including templates.
 // Usage: node tools/pc/solo_steps_lint.js [file.bat ...]   (default: also checks solo steps in contrib/*/pc bats)
 const fs = require('fs');
 const path = require('path');
@@ -116,21 +116,23 @@ function lintText(text, name = 'bat') {
   return [...problems.keys()].sort((a, b) => a - b).map(index => problems.get(index));
 }
 
-function lintFiles(files) {
+function lintFiles(files, { allSolo = true } = {}) {
   return files.flatMap(file => {
     const name = path.relative(repo, file).replace(/\\/g, '/');
     const source = fs.readFileSync(file, 'utf8');
-    const checksBooking = /^(?:tools\/pc\/jobs|contrib\/opus\/pc)\//i.test(name);
-    return [...(/\.bat$/i.test(name) ? lintText(source, name) : []), ...(checksBooking ? lintBooking(source, name) : [])];
+    const checksSolo = allSolo || /^(?:tools\/pc\/jobs|contrib\/[^/]+\/pc)\//i.test(name);
+    return [...(checksSolo && /\.bat$/i.test(name) ? lintText(source, name) : []), ...lintBooking(source, name)];
   });
 }
 
 function lintBooking(source, name) {
   return source.split(/\r?\n/).flatMap((line, index) => {
     if (/^\s*@?(?:rem\b|::)/i.test(line)) return [];
-    // A token identifies a launch, including staged jobs. Explicit comparisons
-    // of token values for identity are fine, but presence tests are not bookings.
-    if (!/\bif\s+(?:not\s+)?defined\s+PC_GPU_QUEUE_TOKEN\b/i.test(line) && !EMPTY_TOKEN_TEST.test(line)) return [];
+    // A token identifies a launch, including staged jobs. A chained check of
+    // the actual queue mode is fine, but a bare token presence test is not.
+    const guard = /\bif\s+(?:not\s+)?defined\s+PC_GPU_QUEUE_TOKEN\b(.*)/i.exec(line);
+    const modeCheck = /^\s+if\s+(?:\/i\s+)?(?:not\s+)?["']?(?:%PC_GPU_QUEUE_MODE%|!PC_GPU_QUEUE_MODE!)["']?\s*(?:==|equ\s+|neq\s+)["']?(?:shared|staged|solo)(?=["'\s(]|$)/i;
+    if (!(guard && !modeCheck.test(guard[1])) && !EMPTY_TOKEN_TEST.test(line)) return [];
     return [`${name}:${index + 1}: test PC_GPU_QUEUE_MODE for booking, not PC_GPU_QUEUE_TOKEN`];
   });
 }
@@ -143,16 +145,15 @@ function defaultFiles() {
   const contrib = path.join(repo, 'contrib');
   const seats = fs.readdirSync(contrib, { withFileTypes: true }).filter(entry => entry.isDirectory())
     .map(entry => path.join(contrib, entry.name, 'pc')).filter(dir => fs.existsSync(dir));
-  return [path.join(__dirname, 'jobs'), ...seats].flatMap(dir =>
-    bats(dir, dir === path.join(__dirname, 'jobs') || dir === path.join(contrib, 'opus', 'pc')));
+  return [__dirname, ...seats].flatMap(dir => bats(dir, true));
 }
 
 if (require.main === module) {
   const files = process.argv.slice(2);
-  const problems = lintFiles(files.length ? files.map(file => path.resolve(file)) : defaultFiles());
+  const problems = lintFiles(files.length ? files.map(file => path.resolve(file)) : defaultFiles(), { allSolo: !!files.length });
   for (const problem of problems) console.error(problem);
   console.log(problems.length ? `FAIL GPU steps lint: ${problems.length} problem(s)`
-    : 'PASS GPU steps lint: forced solo steps measure frame time or say why, and shared overrides set a reason');
+    : 'PASS GPU steps lint: solo and shared overrides have proof, and booking guards check queue mode');
   process.exitCode = problems.length ? 1 : 0;
 }
 module.exports = { lintText, lintFiles, lintBooking, defaultFiles };

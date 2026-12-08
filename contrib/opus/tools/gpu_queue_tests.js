@@ -93,10 +93,39 @@ async function windowsRecovery(root) {
     return { dir, notes };
   };
   const dead = fixture(4, 2147483646, 5, 2147483645);
-  const liveOwner = fixture(5, process.pid, start, 2147483645);
+  const missingRepo = fixture(5, 2147483644, 5, 2147483643);
+  fs.renameSync(path.join(missingRepo.dir, 'repo'), path.join(missingRepo.dir, 'previous_checkout'));
+  const liveOwner = fixture(2, process.pid, start, 2147483645);
   const liveHolder = fixture(6, 2147483646, 5, process.pid);
+  const old = fixture(3, 2147483646, 5, 2147483645);
+  fs.writeFileSync(path.join(old.dir, 'hold.txt'), 'An unrecognized hold note.\r\n');
+  const aged = new Date(Date.now() - 7201000);
+  fs.utimesSync(path.join(old.dir, 'hold.txt'), aged, aged);
+  const named = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', old.dir], { windowsHide: true });
+  const namedExit = once(named, 'close');
+  try {
+    execFileSync(process.execPath, [gpuQueue, 'heal', root], { windowsHide: true, timeout: 30000, env });
+    assert(fs.existsSync(path.join(old.dir, 'hold.txt')), 'a process naming the old slot keeps it held');
+    assert.match(fs.readFileSync(path.join(root, 'queue', 'logs', 'watcher.log'), 'utf8'), /live process .* names the slot folder/);
+  } finally { named.kill(); await namedExit; }
+  fs.unlinkSync(path.join(root, 'queue', 'gpu_slot_heal.cooldown'));
+  const lease = spawn('powershell.exe', ['-NoProfile', '-Command',
+    "$lock = [IO.File]::Open($env:FIX_SLOT_LEASE, 'OpenOrCreate', 'ReadWrite', 'None'); 'locked'; Start-Sleep -Seconds 60"],
+  { windowsHide: true, env: { ...env, FIX_SLOT_LEASE: path.join(old.dir, '.slot-lease') } });
+  const leaseExit = once(lease, 'close');
+  try {
+    assert.match(String((await Promise.race([once(lease.stdout, 'data'), leaseExit]))[0]), /locked/);
+    execFileSync(process.execPath, [gpuQueue, 'heal', root], { windowsHide: true, timeout: 15000, env });
+    assert(fs.existsSync(path.join(old.dir, 'hold.txt')), 'an exclusive lease keeps an old hold');
+  } finally { lease.kill(); await leaseExit; }
+  fs.unlinkSync(path.join(root, 'queue', 'gpu_slot_heal.cooldown'));
   execFileSync(process.execPath, [gpuQueue, 'heal', root], { windowsHide: true, timeout: 15000, env });
   assert(!fs.existsSync(path.join(dead.dir, 'hold.txt')));
+  assert(!fs.existsSync(path.join(missingRepo.dir, 'hold.txt')), 'Dec 8 slot 5 had no repo to archive');
+  assert(!fs.existsSync(path.join(old.dir, 'hold.txt')), 'an unknown unowned hold clears after two hours');
+  const oldArchive = path.join(old.dir, 'saved-leftovers');
+  assert.equal(fs.readFileSync(path.join(oldArchive, fs.readdirSync(oldArchive)[0], 'released_hold.txt'), 'utf8'),
+    'An unrecognized hold note.\r\n');
   assert.match(fs.readFileSync(path.join(dead.dir, 'owner.txt'), 'utf8'), /^released .*dead owner/m);
   const dest = path.join(dead.dir, 'saved-leftovers');
   const archive = path.join(dest, fs.readdirSync(dest)[0]);
@@ -111,6 +140,12 @@ async function windowsRecovery(root) {
     assert.equal(fs.readFileSync(path.join(dir, 'owner.txt'), 'utf8'), notes['owner.txt']);
   }
   assert.match(fs.readFileSync(path.join(root, 'queue', 'logs', 'watcher.log'), 'utf8'), /slot_gpu_4 released: dead owner/);
+  assert.match(fs.readFileSync(path.join(root, 'queue', 'logs', 'watcher.log'), 'utf8'), /slot_gpu_5 released: dead owner/);
+  for (const [name, data] of Object.entries(missingRepo.notes)) fs.writeFileSync(path.join(missingRepo.dir, name), data);
+  const rehab = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    path.join(path.dirname(gpuQueue), 'jobs', 'opus_job_head.ps1'), 'slotrehabilitate', 'slot_gpu_5'], { windowsHide: true, env, timeout: 15000 });
+  assert.match(rehab.toString(), /GPU slot hold released: slot_gpu_5/);
+  assert(!fs.existsSync(path.join(missingRepo.dir, 'hold.txt')), 'slotrehabilitate accepts a dead owner without a released line');
   console.log('PASS Windows queue keeps retry counts and heals a dead warm slot without touching live owners');
 }
 
@@ -315,8 +350,35 @@ async function main() {
 
     const lintCases = ['if defined PC_GPU_QUEUE_TOKEN exit /b 1', '@IF /I NOT "%PC_GPU_QUEUE_TOKEN%"=="" goto booked',
       'if ""=="!PC_GPU_QUEUE_TOKEN!" exit /b 1', 'if not [%PC_GPU_QUEUE_TOKEN%]==[] exit /b 1', 'if defined PC_GPU_QUEUE_MODE goto booked',
-      'rem if defined PC_GPU_QUEUE_TOKEN exit /b 1', 'if "%PC_GPU_QUEUE_TOKEN%"=="%OWN_TOKEN%" goto mine'];
+      'rem if defined PC_GPU_QUEUE_TOKEN exit /b 1', 'if "%PC_GPU_QUEUE_TOKEN%"=="%OWN_TOKEN%" goto mine',
+      'if defined PC_GPU_QUEUE_TOKEN if /i not "%PC_GPU_QUEUE_MODE%"=="staged" goto wrong_mode'];
     assert.deepEqual(lintBooking(lintCases.join('\r\n'), 'test.bat.tmpl').map(line => Number(line.split(':')[1])), [1, 2, 3, 4]);
+    const coolRoot = path.join(root, 'repair-cooldown');
+    const coolQueue = path.join(coolRoot, 'queue');
+    fs.mkdirSync(path.join(coolQueue, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(coolRoot, 'gpu_go.txt'), 'GPU cleared');
+    const coolSlots = new Slots(coolRoot, identify, { measure: () => good, now: () => now });
+    const heldDir = path.join(coolRoot, 'slots', 'slot_gpu_1');
+    fs.mkdirSync(heldDir, { recursive: true });
+    fs.writeFileSync(path.join(heldDir, 'hold.txt'), 'legitimate live hold');
+    let launches = 0;
+    const heal = { repair: async () => { launches++; return {}; }, now: () => now };
+    const watch = () => scan(coolRoot, { slots: coolSlots, dispatch: async () => 3, heal });
+    // Any return of the old step hook must fail even on Linux, where real repair cannot spawn PowerShell.
+    coolSlots.healWarmHolds = () => { launches++; };
+    const waits = Array.from({ length: 4 }, (_, i) => ({ ...stale, token: `polling-${i}`, queueToken: '' }));
+    const liveSolo = { ...waits[0], token: 'live-solo' };
+    assert(await coolSlots.step(liveSolo));
+    for (let i = 0; i < 3; i++) {
+      for (const wait of waits) assert.equal(await coolSlots.step(wait), null);
+      await Promise.all([watch(), watch()]);
+      now += 1000;
+    }
+    assert.equal(launches, 1, 'several polling waiters and concurrent scans share one repair per minute');
+    now += 57001;
+    await watch();
+    assert.equal(launches, 2, 'the next minute can try again');
+    for (const wait of [...waits, liveSolo]) await coolSlots.release(wait.token);
     console.log('PASS queue bypasses a blocked solo, safely requeues old tools, and lints booking gates');
     if (process.platform === 'win32') await windowsRecovery(root);
   } finally {
