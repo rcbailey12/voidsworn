@@ -127,6 +127,7 @@ function parseClaim(raw) {
   catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
   if (typeof item?.token !== 'string' || !item.token || !validPid(item.pid) ||
       (!legacyIdentity(item) && !validIdentity(item)) || (item.child && !validIdentity(item.child)) ||
+      (item.needs?.diskBytes !== undefined && (!Number.isSafeInteger(item.needs.diskBytes) || item.needs.diskBytes < 0)) ||
       (item.state === 'orphaned_child' && (!item.survivors?.length || !Array.isArray(item.survivors) ||
         !item.survivors.every(validIdentity)))) return undefined;
   return item;
@@ -182,12 +183,21 @@ function amount(value, label) {
   return Number(value);
 }
 
+function measuredDiskBytes(value) {
+  if (value === undefined || value === '') return undefined;
+  if (!/^(?:0|[1-9][0-9]{0,14})$/.test(value)) throw new Error('invalid measured GPU disk bytes');
+  return Number(value);
+}
+
 function decision(holder, resources, active, pending, reserved, limits = policy) {
   const { ram, vram, disk, diskFloor } = resources;
   const needs = holder.needs;
   const ramNeed = ramFloorGiB + needs.ram + reserved.ram;
   const vramNeed = needs.vram + reserved.vram;
-  const diskNeed = diskFloor + limits.warmSlotGiB;
+  // The measured path already staged its sources and imports. Charge future render growth, not bytes already
+  // reflected in current C: free space. Unmeasured jobs keep the established allowance.
+  const ownDisk = needs.diskBytes === undefined ? limits.warmSlotGiB : needs.diskBytes / GiB;
+  const diskNeed = diskFloor + ownDisk + (reserved.diskBytes || 0) / GiB;
   const reasons = [];
   if (pending) reasons.push(pending);
   if (!Number.isFinite(ram) || ram < ramNeed) reasons.push('RAM');
@@ -363,6 +373,7 @@ class Slots {
   reserved(steps, identities) {
     const demand = { ram: 0, vram: 0 };
     for (const item of steps) {
+      if (item.needs?.diskBytes !== undefined) demand.diskBytes = (demand.diskBytes || 0) + item.needs.diskBytes;
       // Live readings account for running children after they have had time to allocate.
       if (item.state === 'orphaned_child' || !matches(item, identities) || !item.child ||
           (item.trackedAt && this.now() - item.trackedAt < START_RESERVE_MS)) {
@@ -707,7 +718,8 @@ async function main() {
     jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
     queueToken: process.env.PC_GPU_QUEUE_TOKEN,
     toolsVersion: process.env.PC_PREPARED_TOOLS_VERSION,
-    needs: needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || '') };
+    needs: { ...needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || ''),
+      diskBytes: measuredDiskBytes(process.env.PC_GPU_DISK_BYTES) } };
   const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   const sharedWhy = mode === 'shared' && sharedOverride(process.env.PC_GPU_MODE, process.env.PC_GPU_SHARED_WHY);
   if (sharedWhy) {
