@@ -206,7 +206,7 @@ try {
   git(['-C', seed, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture']);
   git(['clone', '-q', '--mirror', seed, mirror]);
   Object.assign(env, { USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: mirror, PC_TEST_SOURCE: seed,
-    PC_RUN_TEMP: testTemp, PC_TEST_COMMAND_LINES: 'fixture', PC_TEST_JANITOR_NOW: '2030-01-03T00:00:00Z' });
+    PC_RUN_TEMP: testTemp, PC_TEST_JANITOR_TEMP_BASE: tmp, PC_TEST_COMMAND_LINES: 'fixture', PC_TEST_JANITOR_NOW: '2030-01-03T00:00:00Z' });
   const backfill = 'opus1839backfill', unrelayed = 'opus1839unrelayed', newest = 'opus1839new';
   for (const name of [backfill, unrelayed]) {
     const attempt = attemptFor(name);
@@ -233,15 +233,19 @@ try {
     return dry.out;
   }
   function decision(report, name) {
-    const job = path.dirname(attemptFor(name));
-    const line = report.split(/\r?\n/).find(row => row.startsWith(`would keep ${job} (`) || row.startsWith(`would remove ${job} (`));
+    const dir = attemptFor(name);
+    const line = report.split(/\r?\n/).find(row => row.startsWith(`relayed results kept: ${dir} (`) || row.startsWith(`relayed results would remove: ${dir} (`));
     assert(line, report);
     return line;
   }
+  const proofFixtures = require(path.join(ROOT, 'tools', 'pc', 'janitor_relay_proof_tests.js'));
+  const proofContext = { assert, fs, path, vt, tmp, write, run, git, relaySource, oldRelay, dryJanitor, runScript };
+  proofFixtures.testFinishedAttemptProof(proofContext);
+  proofFixtures.testRelay1Fallback(proofContext);
   dateTree(path.dirname(attemptFor(backfill)));
   dateTree(path.dirname(attemptFor(unrelayed)));
   let dryReport = dryJanitor();
-  assert.match(decision(dryReport, backfill), /would keep.*2 of 4 out files are not on a relay branch/);
+  assert.match(decision(dryReport, backfill), /kept: .*unproven result stays local: .*checkout_leftovers/);
   const beforeBackfill = relayTip(backfill);
   r = run(backfill, attemptFor(backfill), 'leftovers');
   assert.equal(r.status, 0, r.out);
@@ -259,8 +263,8 @@ try {
   assert.match(r.out, /original result missing or different[\s\S]*missing-result\.txt/);
   assert.equal(relayTip(unrelayed), beforeRefusal, 'an unrelayed result prevents any backfill push');
   dryReport = dryJanitor();
-  assert.match(decision(dryReport, backfill), /would remove.*helper folder with its results relayed/);
-  assert.match(decision(dryReport, unrelayed), /would keep.*3 of 5 out files are not on a relay branch/);
+  assert.match(decision(dryReport, backfill), /would remove:/);
+  assert.match(decision(dryReport, unrelayed), /kept: .*unproven result stays local/);
   assert(fs.existsSync(path.join(attemptFor(backfill), savedFile)), 'backfill and dry run keep the existing files on disk');
 
   // A normal relay happens first, then the existing head cleanup saves checkout work and relays it before its receipt.
@@ -288,7 +292,7 @@ try {
   assert.equal(relayFile(newest, savedFile), 'new job work');
   assert.equal(relayFile(newest, 'relay_receipt.txt'), fs.readFileSync(path.join(newAttempt, 'relay_receipt.txt'), 'utf8').trim());
   dateTree(path.dirname(newAttempt));
-  assert.match(decision(dryJanitor(), newest), /would remove.*helper folder with its results relayed/);
+  assert.match(decision(dryJanitor(), newest), /would remove:/);
   console.log('PASS: new checkout leftovers and receipt relayed, backfilled job saved by janitor dry run, unrelayed result kept');
 
   // The checkout proof must leave a listed long-path cache on disk, without ignoring another profile folder.
