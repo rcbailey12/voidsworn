@@ -1874,7 +1874,7 @@ func _cage_bit(fx, st: int, sc: Color, k: float, pi: Dictionary, at: float) -> v
 func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float, hero := false) -> bool:
 	var booked: bool = fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life, false, hero)
 	if booked:
-		fx._emit_spr(p, T, life, col, intensity, size * 0.6, size, 0)
+		load("res://fx/layers/flash.gd").contact_pop(fx, p, Vector3.UP, T, life, col, intensity, size, 14.0, self)
 	else:
 		fx.spr(p, T, maxf(life * 3.0, 0.4), col, minf(intensity, 3.0) * 0.4, size * 0.5, size * 1.2, 18)
 	return booked
