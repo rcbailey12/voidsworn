@@ -492,8 +492,7 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
-The main watcher checks once a minute even with an empty queue. Below the GPU disk gate (42 GB with the default settings),
-it starts the installed janitor in the background. The shared lock prevents overlap and low-space runs can retry after ten minutes at that gate.
+The main watcher checks once a minute even with an empty queue and starts the installed janitor in the background once C: falls below `disk.watchCleanGb` (250 GB in `tools/pc/facts.json`, overridable via `janitor_watch_gb` in `work217/runner_settings.txt`), so cleanup starts early instead of waiting until C: drains to the 42 GB GPU disk gate (`min_free_gb` 30 GB plus the 12 GiB warm-slot budget). Above the 42 GB gate the watcher probe uses a 60-minute cooldown; below 42 GB it retries every 10 minutes. The 30 GB job floor, the 42 GB job-start gate and the runner's job-start cleanup below 400 GB stay unchanged (issue 3395).
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
 janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
 priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
@@ -506,7 +505,7 @@ Issue 3363 adds an oldest-first pass for four finished outputs. It removes only 
 - Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
 - A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
 
-Low-space cleanup also clears clean, GitHub-confirmed relay clones directly under `board/issue-<N>/`, keeping the newest clone of each open issue (issue 3380).
+Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs both the finished-output pass and the `board/issue-<N>/` relay-clone pass whenever C: is below target, keeping the newest clone of each open issue (issues 3380 and 3395). Export cleanup also clears proven `build\export-<issue>-<hex>` test exports older than 3 hours once a receipt or log names a GitHub-confirmed commit, keeping the newest proven export per issue and leaving unproven, kept, active or queued folders alone.
 
 Live processes, pending or running queue bats, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
 A waiter holds cleanup only while a running command line names its script, and the log gives its file and PID. If the process list cannot be read, cleanup holds. The check never moves or deletes waiter scripts.

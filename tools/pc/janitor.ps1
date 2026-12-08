@@ -2348,7 +2348,7 @@ try {
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
   $script:finishedOutputHolds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-  if (($dryRun -or $trigger -eq '--low-space') -and -not (Test-DeepTarget)) {
+  if (-not (Test-DeepTarget)) {
     Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
   }

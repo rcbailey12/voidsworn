@@ -154,18 +154,19 @@ function Get-PcFacts {
 }
 function Get-PcDiskSettings($file) {
   $defaults = (Get-PcFacts).disk
-  $floor = [int]$defaults.floorGb; $target = [int]$defaults.targetGb
-  if ($floor -lt 1 -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
+  $floor = [int]$defaults.floorGb; $watch = [int]$defaults.watchCleanGb; $target = [int]$defaults.targetGb
+  if ($floor -lt 1 -or $watch -lt $floor -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
   if (Test-Path -LiteralPath $file) {
     foreach ($line in [IO.File]::ReadAllLines($file)) {
       if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
+      if ($line -match '^\s*janitor_watch_gb\s*=\s*(\d+)\s*$') { $watch = [int]$Matches[1] }
       if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
         $target = [int]$Matches[1]
         if ($target -eq 150) { $target = [int]$defaults.targetGb } # PR 2551: the old generated default follows the current default.
       }
     }
   }
-  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
+  return @{ Floor = $floor; Watch = [math]::Max($floor, $watch); Target = [math]::Max($floor, $target) }
 }
 function Read-PcFreeBytes($drive) {
   if ($test -and $script:spaceSequence) {
@@ -269,6 +270,8 @@ function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $processes, 
     '(?<![a-z0-9_.-])' + [regex]::Escape($rel) + '(?=$|[^a-z0-9_.-])'
     if ($target.Name -match '\A(?:(?:job|opus)[0-9]|slot_(?:gpu_|cpu)|[0-9a-f]{32}\z)') {
       '(?<![a-z0-9])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9]|\.bat\b)'
+    } elseif ($target.Name -cmatch '\Aexport-[1-9][0-9]*-[0-9a-f]{7,40}\z') {
+      '(?<![a-z0-9-])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9-]|\.bat\b)'
     }
   })
   if ($stageRoot) { $patterns += '(?<![a-z0-9_.-])' + [regex]::Escape($stageRoot.Name) + '(?=$|[/]?[\s"''])' }
@@ -990,15 +993,20 @@ function Invoke-WatcherDiskJanitor($pcRoot) {
   $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($pcRoot))
   $settings = Get-PcDiskSettings (Join-Path $pcRoot 'work217/runner_settings.txt')
   $free = Read-PcFreeBytes $drive
-  if ($free -ge (Get-PcJanitorWatchGate $settings) -or $free -ge ($settings.Target * 1GB) -or (Cleanup-Paused $pcRoot)) { return }
+  $gate = Get-PcJanitorWatchGate $settings
+  $start = [math]::Max($gate, [long]$settings.Watch * 1GB)
+  if ($free -ge $start -or $free -ge ($settings.Target * 1GB) -or (Cleanup-Paused $pcRoot)) { return }
   # A held lock means a pass is already doing the work. The janitor itself takes the lock and admits the run.
+  $cooldown = if ($free -lt $gate) { 10 } else { 60 }
+  $now = [DateTime]::UtcNow
+  if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
   $probe = $null
   try {
     $probe = Open-CleanupLock (Join-Path $pcRoot 'janitor.lock') $true
     if ($probe) {
       $reader = [IO.StreamReader]::new($probe, $utf8, $false, 1024, $true)
       try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
-      if ($line -match '^([0-9]{1,19}) \d{8}$' -and [long]$Matches[1] -gt [DateTime]::UtcNow.AddMinutes(-10).Ticks) { return }
+      if ($line -match '^([0-9]{1,19}) \d{8}$' -and [long]$Matches[1] -gt $now.AddMinutes(-$cooldown).Ticks) { return }
     }
   } catch [IO.IOException] { return }
   finally { if ($probe) { $probe.Dispose() } }
