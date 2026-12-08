@@ -27,6 +27,9 @@ const run = (...args) => runScript('relay_push.ps1', ...args);
 try {
   git(['init', '-q', '--bare', relaySource]);
   git(['init', '-q', '--bare', oldRelay]);
+  require(path.join(ROOT, 'tools', 'pc', 'relay2_push_tests.js')).testStagedRelay({
+    assert, fs, path, vt, write, git, relaySource, runScript, env
+  });
   const timingName = 'timing-' + 'a'.repeat(32);
   const timing = path.join(vt, 'board_c', 'issue-2792', timingName);
   write(path.join(timing, 'timing.jsonl'), '{"seconds":2}\n');
@@ -48,7 +51,7 @@ try {
   let r = run('opus1657', at, 'dry');
   assert.equal(r.status, 0, r.out);
   assert(/would send out_20261122_140000_1\/out_new\/shot\.png/.test(r.out) && /dry run: nothing sent/.test(r.out), 'dry lists: ' + r.out);
-  assert(git(['--git-dir', relaySource, 'for-each-ref', '--format=%(refname)']) === timingRef, 'dry sends nothing');
+  assert.deepEqual(git(['--git-dir', relaySource, 'for-each-ref', '--format=%(refname)']).split('\n'), ['refs/heads/pc-out-3309', timingRef], 'dry sends nothing');
   r = run('opus1657', at);
   assert.equal(r.status, 0, r.out);
   const ls = git(['--git-dir', relaySource, 'ls-tree', '-r', '--name-only', 'refs/heads/pc-out-opus1657']).split('\n').sort();
