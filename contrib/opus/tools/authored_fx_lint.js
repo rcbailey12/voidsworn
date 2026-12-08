@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { diffBase } = require('./ci_diff_base');
 const ROOT = path.resolve(__dirname, '../../..');
 const FX = 'godot/fx/';
 const VISUAL = [FX, 'godot/world/', 'godot/render/', 'godot/ui/campaign/'];
@@ -704,7 +705,7 @@ function filesToCheck(root, all, pin) {
   const inScope = file => isEffect(file) || isAudio(file);
   if (all) return [...new Set([...paths('ls-files', '--cached'), ...untracked])].sort().filter(inScope);
   const base = pin || 'origin/main';
-  let compare = base;
+  let compare = pin ? diffBase(root, pin) : base;
   if (!pin) {
     try { compare = git('merge-base', base, 'HEAD').trim(); }
     catch (error) {
