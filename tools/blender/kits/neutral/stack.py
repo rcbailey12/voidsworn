@@ -25,6 +25,9 @@ from paint_colors import lin, lin_raw
 FACTION = 'neutral'
 REF_LENGTH = 37.0        # world units per stack length: the Sunward battleship V17_37, the yard's comparison hull
 AUTHORED_LOOK = True     # the game shows these maps as baked (look.gd authored_look), like every rebuilt ship
+# Issue 2924 r7c: the normal map carries the rounding of the kit's real modelled edges (plates, laps, welds, recess lips) at
+# the stack's own edge radius, so 4096 atlases keep relief from the geometry, never from added noise.
+EDGE_ROUND = .0018
 AUTHORED_EXTRAS = dict(rim=.10, rim_tint=.16, ao_light=.45)
 SOFT_RIM = True
 

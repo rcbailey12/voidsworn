@@ -659,6 +659,12 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     if group == 'H' and normal_image is None and hasattr(S, 'hull_bump_distance'):
         distance = S.hull_bump_distance(float(bpy.context.scene.get('r209_length_world', 0)))
     bp = node(nt, 'ShaderNodeBump'); bp.inputs['Distance'].default_value = distance; bp.inputs['Strength'].default_value = L['bump_strength']
+    if normal_image is None and getattr(S, 'EDGE_ROUND', 0):
+        # issue 2924 r7c (opt-in; no faction sets it): bake the rounding of the real modelled plate, weld and recess edges into
+        # the normal map with a bevel shader at this radius (ship units), so the atlas carries the geometry's own relief
+        rounded = node(nt, 'ShaderNodeBevel', samples=8); rounded.inputs['Radius'].default_value = S.EDGE_ROUND
+        rounded.label = 'EDGE_ROUND'
+        nt.links.new(rounded.outputs['Normal'], bp.inputs['Normal'])
     if normal_image is not None:
         original_normal = node(nt, 'ShaderNodeNormalMap')
         original_normal.inputs['Strength'].default_value = getattr(S, 'LEGACY_COAT', {}).get(
