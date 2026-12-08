@@ -1,6 +1,6 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main 5d04903a, Dec 7 2026 16:30 UTC; Board thread "Run the board Dec 7", handing off)
+## 0. Start here (true at main 5912901c, Dec 8 2026 00:35 UTC; Board thread "Run the board Dec 7 evening", handing off)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
 seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is followed. **Order of
@@ -32,47 +32,49 @@ mode for new Codex jobs.
 - Only "Depends on" cells in /mnt/project-files/audits/1206/IMPLEMENTATION_BLOCK_1206.md are binding (Rev 6).
 - Muse has no Godot: sims go to an Opus cloud thread (issue 3164).
 
-**Who builds:** while Opus usage is high (R563, Ryan Dec 7 17:46 UTC), NEW jobs go to Neon (visual and audio) or Codex (pure code, image gen) where possible; running Opus workers finish. Otherwise Opus worker threads build and fix (R557); Codex only for PC-lane jobs; DeepSeek keeps small exact fixes
-until its credit runs out (Ryan Dec 6 20:14 UTC). Neon reviews every visual and sound result before Ryan.
+**Who builds (Ryan Dec 7 23:21 UTC, newest):** Opus weekly about 27% left (resets Sat 6 PM CT), Codex low: "be smart about
+usage, offload what we can to Neon". No new Opus workers unless Neon can't; Codex only for small needed tool fixes; keep
+Board turns lean; existing owner threads finish their PRs. Neon reviews every visual and sound result before Ryan.
 
-**Dec 7 day additions:**
-- PC results relay to the private repo voidsworn-relay-2 (old voidsworn-relay is over GitHub's quota, read-only; R561, PR 3196).
-  Relay-2 retention prune is LIVE on Ryan's 13:58 UTC card yes (closed issue, 14+ days, keep list; backups at refs/relay2-deleted/).
-  A cloud thread reads relay-2 after add_repo.
-- PC job modes: look and pilot jobs queue "staged" (never "shared": look_bench refuses it and timing steps fail). One pin is the
-  bat source, the head argument and the label; the waiter checks the checkout receipt equals the pin before relaying.
-- A failed check that ran while main was broken does not clear on "re-run failed jobs" (it reuses the old merged tree):
-  dispatch checks.yml on the branch instead.
-- Neon runs on gemini-4-neon (Ryan upgraded Gemini Dec 7 15:34 UTC); Ryan's fallback when Gemini is out is claude-opus-5-5.
-- Layered effects were OFF for players (only benches set VS_LAYER_SPLIT): issue 3212 flips the default, stacked on PR 3153
-  (3153 owns fx_layers.gd and merges first; scorch stays out per NEVER_ALL).
+**Dec 7 additions:**
+- PC results relay to private voidsworn-relay-2 (R561). The PC's old relay-1 mirror (relay-mirror.git, 135 GB) was deleted
+  Dec 8 00:20 UTC on Ryan's typed yes after all 691 refs matched GitHub: the janitor's relay-1 proof
+  (janitor.ps1 Get-RelayReceipts) needs a GitHub ls-remote fallback (small Codex job, not filed yet).
+- PC job modes: look and pilot jobs queue "staged". PR 3283 fixed the 3254 regression where staged jobs got a queue token and
+  look_bench/sky bats quit (PILOT2916R4 was the one casualty). PR 3281: only the first waiting solo holds a warm slot; an
+  explicit bench flag always takes solo.
+- UI (not a playtest gate, R564): Ryan picked HUD H1 base, map D2, shipyard R3A then R4 (real silhouette and arcs from game
+  data, all info accurate, real depth never flat). Neon 3282 (PR 3284) H5/R5 spec delivered to Ryan 00:30 UTC; panels follow
+  on neon/issue-3282. Codex 3278 (R4) and 3275 (PR 3279) done.
+- Ryan: playtest build "not yet" (Dec 7 23:31 UTC). Glasswright balance on hold for one big balance pass later.
+- Ryan wants deletes and janitor runs without typed "@PC" lines. The PC session and the cloud classifier both refuse to write
+  an allow note that widens their own permissions; Ryan was given Notepad steps (00:20 UTC) to paste one note into
+  C:\Users\rcbai\.claude\settings.json autoMode.allow. When he says done, have the PC verify it.
 
-**PC (Remote Control session in the Board thread; a new Board starts its own and re-arms the event watcher).** C: ~155 GB free,
-tools_live 7eeb7a5c (PR 3196). Waiters armed on branch tips (first green head): LIGHT3062R6 (PR 3166), DEATH3139R2 (3204),
-IDLE3157R6 (3158, running), CAGE3061R6 (3091, running shared; staged rerun CAGE3061R6S on failure), BAKES3096R2 (3099, running),
-TRIM3065R4 (3092), PILOT2966R12B (2969, codex/issue-2966 4d2db884), SLICE3068R3 (3087), EXPORT3081R2 (3088), PILOT3122 r2.
-Dec 6 solo jobs PROXY3080, FT3123, FXDIR3063, EXE3055 sit on stale pins; 3093 and 3085 conflict with main.
-Each has a Neon waiter (PASS only). PC deletes and paid runs need Ryan's own "@pc" line.
+**PC (Remote Control session in the Board thread; a new Board starts its own).** C: about 166 GB free at 00:25 UTC and
+rising (26 GB of proven Nov 29-30 pictures deleting; 2,203 unproven kept). tools_live 4cbd3ac7 (main 5912901c). Watcher
+restart armed (board\watcher_restart_1207b.ps1) once old-tools jobs drain. Armed: DEATH3139R4 (PR 3204 a70d7bb0, Neon r4),
+LIGHT3062R6B (PR 3166, round 4: Neon diagnoses by file and function), LOOK3102R2 (PR 3105 448e34fe), LOOK3136R2B (f97d92e4),
+PILOT2966R13 (cee4dce0), LOOK2964R13B (b8f02b22), FINAL3018R8 (aa622f3a), PILOTD2 r2 (4e3e835d), SMOKE3212R2/CLIPS3212.
+PILOT2916R4B held: D21_23 failed death_seam (34 interiors beyond the hull) at 9fbd0f54; owner "Build the faction identity
+hull details" asked for one fix commit. Slot 4 keeps a failed-attempt hold from the stopped LIGHT3062 r6.
 
-**In flight (each PR's newest Board comment and issue body win):** worker threads stay open until merge.
-- 3036 Chorus battleship (3018 r8, 380d2ce8): tear depth back to 0.012 after PR 3045 lands, then FINAL3018R8 (layer split on).
-- 3045 Chorus wound (3019 r11): checks re-dispatched; owns the fx_death.gd tear hunk; merges before 3036.
-- 3166 lighting (3062 r4, da58dba4): derelict scorch floor fix; LIGHT3062R6 then Neon; close 3089 when 3166 merges.
-- 3091 shield cage (3061 r6, 8deca5c0), 3092 trim relief (3065 r4, 27d80173), 3099 planet bakes (3096 r2, a1c6e704),
-  3158 idle lamps (3157 r6, eb80c2b0; Eclipse stays lamp-free R233), 3204 Meridian deaths (3139, a5929e54),
-  2969 wreck insides (2966 r12b, 4d2db884), 3087 slice (Board fixed c170 sheet crop; main merged 4787fc08).
-- 3126 galaxy: Ryan picked MEDIUM size (12-14 deg) Dec 7 15:49 UTC; worker "Size the galaxy to medium" (3120 r2).
-- New workers asked: 3212 layered default, 2964 r13 Glasswright drawn cane (hold lifted), 3217 Hollow Sun lens borders.
-- Neon: 3137 UI/UX direction report running (Ryan's screens on relay-2 pc-in-3137); then Codex concept sheet, Muse review,
-  Ryan picks. Audit 3214 (contrib/neon/reviews/board_audit_1207.md, neon/issue-3214 36a7ad47): still to act on are
-  re-owning 2916/2910/2924 to Opus before final fleet rebakes, HDR sky gate 1502, its follow-up issues, FLEET refresh,
-  FINDINGS rows for the RULEBOOK 3.3 janitor changes, 3111 capture false-PASS, 3171.
-- PR 3134 restores the H9E nozzle 0.74 after PR 3143 merges. pilot.gd is shared by 3204 and 3092: second to land takes main.
+**In flight (each PR's newest Board comment and issue body win):** owner threads stay open until merge.
+- 3204 Meridian deaths (3139 r4): Neon r3 FIX FIRST on split mist pillows and kind-20 puffs, fixed at a70d7bb0.
+- 3166 lighting (3062): round 4 capture LIGHT3062R6B; per R566 a diagnose comes before any further capture.
+- 3036 Chorus battleship (3018): FINAL3018R8 at aa622f3a; tear stays 0.022 (Ryan approved).
+- 2969 wreck insides (2966 r13), 2968 Glasswright weapons (2964 r13b, Ryan's run 12 jewel colour), 3159 forged scale (3155 D2).
+- 3158 idle motion: Codex 3157 run 7 turns it on by default (Ryan "Turn it on" 20:33); merge on green after delivery.
+- 3153 weapon layers waits FT3123 + Neon; 3215 (3212) stacks on it. 3131 shield breaks waits Ryan's sound picks.
+- 3272 janitor relay proof (3267 r2, Codex queued). 2978 Gatehouse idle (clashes 3235 on eclipse/stack.py: 3235 first).
+- Clash order (Duet 22:30 audit): 3204 before 3215 and 2969; 3079 or 3088 first; 3149 vs 3227; 2934 vs 3143; regenerate
+  C19_51_unbaked.sheet.txt after each of 2968, 2969, 3036, 3159.
+- Open Duet items not acted on (save usage): per-job warm-wait notes and hold-log rate limit, .gpu-reserve release on finish,
+  hard round-3 stop in look bats, queue order by file time.
 
-**Waiting on Ryan:** sound picks on the listening page https://claude.ai/artifact/EjhuKo79GH7iCAgprpJUXv (stings, PR 3131
-shield breaks merge, asteroid scrape take); whether to run a Glasswright balance job (sims ~14 points under Standard).
-Hourly no-LLM sweep script (coordinator's worker "Catch waiting work with an hourly sweep"): review and merge, then clear its
-list each hour. Board shifts are now about 8 h (coordinator suggestion Dec 7).
+**Waiting on Ryan:** acid sizzle blend A/B/C or r6 (listening page https://claude.ai/artifact/4gXpiiLXZcie2wogFq1o1X, Board
+pick C); redo takes for shield breaks, asteroid scrape, hulk vent (https://claude.ai/artifact/TqH4NLKY1CNnNgo6MyPPyH);
+the settings.json allow note.
 
 **Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat shows every
 fitted anchor at cameras 26, 60 and 170 with off-hull marks ringed; jobs that move anchors show it for their ships.

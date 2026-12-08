@@ -3,11 +3,13 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1438: main/export_ship_check.gd, the ship part of main.gd --check-export, on fixtures in user:// (GitHub has no
 # gen folder and no export). It must pass a painted, complete row and fail each way a package can lose ship files:
 # a missing damage scene, a scene whose texture file is gone, an unpainted ship, a mesh row that is not a mesh, and a
-# source ship GLB left in the package.
+# source ship GLB left in the package. Issue 3081 adds a source ship picture (map or preview) left in the package, and a
+# gen resource outside the manifest rows (a station scene) whose texture is gone; the micro-detail maps stay allowed.
 #   godot --headless --path godot --script res://main/test/export_ship_check_test.gd
 # Prints EXPORT_SHIP_CHECK PASS or FAIL; exit 0 only on PASS.
 
 const CHECK := preload("res://main/export_ship_check.gd")
+const GRAPH := preload("res://main/ship_export_graph.gd")
 
 var fails := 0
 
@@ -55,9 +57,9 @@ func _has(arr: Array, part: String) -> bool:
 
 
 func _run() -> void:
-	check(CHECK.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
+	check(GRAPH.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
 		"res://assets/ships/A16_23/A16_23_base.jpg", "dep_path reads the path out of a uid dependency")
-	check(CHECK.dep_path("res://a.jpg") == "res://a.jpg", "dep_path keeps a plain path")
+	check(GRAPH.dep_path("res://a.jpg") == "res://a.jpg", "dep_path keeps a plain path")
 
 	var dir := "user://export_ship_check_%d" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(dir + "/ships/ZZA")
@@ -74,20 +76,78 @@ func _run() -> void:
 	DirAccess.remove_absolute(gone_tex)
 	var mesh := dir + "/box.tres"
 	check(ResourceSaver.save(BoxMesh.new(), mesh) == OK, "fixture mesh written")
+	# issue 3081: gen folders beside the manifest rows; gen_ok holds a station scene with its texture, gen_bad one without
+	DirAccess.make_dir_recursive_absolute(dir + "/gen_ok")
+	DirAccess.make_dir_recursive_absolute(dir + "/gen_bad")
+	var gone2 := dir + "/gone2.res"
+	check(ResourceSaver.save(ImageTexture.create_from_image(img), gone2) == OK, "fixture texture 3 written")
+	_scene(dir + "/gen_ok/station_zz.scn", tex)
+	_scene(dir + "/gen_bad/station_zz.scn", gone2)
+	DirAccess.remove_absolute(gone2)
+	var gen := dir + "/gen_ok"
 
 	# 1. a complete package: painted ship and wreck, a hull mesh, no source GLB
 	var good := {"ships": {"ZZA": {"res": dir + "/zza.scn", "wreck": dir + "/zza_wreck.scn"}}, "hulls": {"ZZA": {"res": mesh}}}
 	_write(dir + "/good.json", JSON.stringify(good))
-	var r: Dictionary = CHECK.check(dir + "/good.json", dir + "/ships")
+	# the micro-detail maps the game loads (render/look.gd) are not source pictures
+	DirAccess.make_dir_recursive_absolute(dir + "/ships/detail/mm_trial")
+	_write(dir + "/ships/detail/zz_grain.png", "png")
+	_write(dir + "/ships/detail/mm_trial/zz_n.png.import", "[remap]")
+	var r: Dictionary = CHECK.check(dir + "/good.json", dir + "/ships", gen)
 	check(r["fails"].is_empty(), "a complete package passes: " + str(r["fails"]))
 	check(_has(r["notes"], "ships 1 (each painted), damage 0, wreck 1") and _has(r["notes"], "hulls 1"),
 		"the counts note names what loaded: " + str(r["notes"]))
+	check(_has(r["notes"], "other gen resources with every dependency packed: 1"), "the station scene in gen is checked: " + str(r["notes"]))
 
 	# 2. the same package with a source GLB left in it
 	_write(dir + "/ships/ZZA/ZZA_wreck.glb", "glTF")
-	r = CHECK.check(dir + "/good.json", dir + "/ships")
+	r = CHECK.check(dir + "/good.json", dir + "/ships", gen)
 	check(_has(r["fails"], "source ship glb shipped: " + dir + "/ships/ZZA/ZZA_wreck.glb"), "a shipped source GLB fails: " + str(r["fails"]))
 	DirAccess.remove_absolute(dir + "/ships/ZZA/ZZA_wreck.glb")
+
+	# 2b. issue 3081: source ship pictures left in the package (a map as the source file, a map as its import, a preview)
+	DirAccess.make_dir_recursive_absolute(dir + "/ships/previews")
+	_write(dir + "/ships/ZZA/ZZA_base.jpg", "jpg")
+	_write(dir + "/ships/ZZA/ZZA_orm.png.import", "[remap]")
+	_write(dir + "/ships/previews/ZZA.jpg", "jpg")
+	r = CHECK.check(dir + "/good.json", dir + "/ships", gen)
+	var pf: Array = r["fails"]
+	check(_has(pf, "source ship picture shipped: " + dir + "/ships/ZZA/ZZA_base.jpg"), "a shipped source map fails: " + str(pf))
+	check(_has(pf, "source ship picture shipped: " + dir + "/ships/ZZA/ZZA_orm.png"), "a shipped map import fails under its source name: " + str(pf))
+	check(_has(pf, "source ship picture shipped: " + dir + "/ships/previews/ZZA.jpg"), "a shipped preview fails: " + str(pf))
+	check(pf.size() == 3 and not _has(pf, "detail"), "exactly three picture fails, none for the micro-detail maps: " + str(pf))
+	for f in ["/ships/ZZA/ZZA_base.jpg", "/ships/ZZA/ZZA_orm.png.import", "/ships/previews/ZZA.jpg"]:
+		DirAccess.remove_absolute(dir + f)
+
+	# A wreck can get its picture through an external material not in gen. The import must stay, but the adjacent
+	# unreferenced import must still fail. Hold a cached texture to stand in for the imported picture in this fixture.
+	var pic := dir + "/ships/ZZA/ZZA_base.jpg"
+	var imported := ImageTexture.create_from_image(img)
+	imported.take_over_path(pic)
+	_write(pic + ".import", "[remap]")
+	var material := dir + "/wreck_paint.tres"
+	_write(material, '[gd_resource type="StandardMaterial3D" load_steps=2 format=3]\n\n' +
+		'[ext_resource type="Texture2D" path="%s" id="1"]\n\n' % pic +
+		'[resource]\nalbedo_texture = ExtResource("1")\n')
+	var wreck_dir := dir + "/gen_wreck/wreck"
+	DirAccess.make_dir_recursive_absolute(wreck_dir)
+	_write(wreck_dir + "/zza.tscn", '[gd_scene load_steps=3 format=3]\n\n' +
+		'[ext_resource type="Material" path="%s" id="1"]\n\n' % material +
+		'[sub_resource type="BoxMesh" id="BoxMesh"]\nmaterial = ExtResource("1")\n\n' +
+		'[node name="Wreck" type="MeshInstance3D"]\nmesh = SubResource("BoxMesh")\n')
+	r = CHECK.check(dir + "/good.json", dir + "/ships", wreck_dir.get_base_dir())
+	check(r["fails"].is_empty() and _has(r["notes"], "referenced ship picture imports loaded: 1"),
+		"a ship picture referenced through a wreck material stays: " + str(r))
+	imported.resource_path = ""
+	DirAccess.remove_absolute(pic + ".import")
+	r = CHECK.check(dir + "/good.json", dir + "/ships", wreck_dir.get_base_dir())
+	check(_has(r["fails"], "missing dependencies") and _has(r["fails"], pic),
+		"a missing picture in a wreck's external material fails: " + str(r["fails"]))
+
+	# 2c. issue 3081: a gen scene outside the manifest rows whose texture is gone
+	r = CHECK.check(dir + "/good.json", dir + "/ships", dir + "/gen_bad")
+	check(_has(r["fails"], "gen " + dir + "/gen_bad/station_zz.scn: missing dependencies") and _has(r["fails"], "gone2.res"),
+		"a gen scene with a lost texture fails: " + str(r["fails"]))
 
 	# 3. each way a row can break
 	var bad := {
@@ -101,7 +161,7 @@ func _run() -> void:
 		"field": dir + "/no_field.json",
 	}
 	_write(dir + "/bad.json", JSON.stringify(bad))
-	r = CHECK.check(dir + "/bad.json", dir + "/ships")
+	r = CHECK.check(dir + "/bad.json", dir + "/ships", gen)
 	var f: Array = r["fails"]
 	check(_has(f, "ships/ZZA damage") and _has(f, "not in the package"), "a missing damage scene fails")
 	check(_has(f, "ships/ZZB res") and _has(f, "no painted surface"), "an unpainted ship fails")
@@ -111,7 +171,7 @@ func _run() -> void:
 	check(f.size() == 6, "exactly six fails, one per break: " + str(f))
 
 	# 4. no manifest at all
-	r = CHECK.check(dir + "/none.json", dir + "/ships")
+	r = CHECK.check(dir + "/none.json", dir + "/ships", gen)
 	check(_has(r["fails"], "missing or unreadable"), "a missing gen manifest fails")
 
 	print("EXPORT_SHIP_CHECK " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))

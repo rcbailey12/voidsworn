@@ -260,9 +260,9 @@ func _impact_tiers() -> void:
 						glints += 1
 				if int(sprites.pending[j + 18]) == 13:
 					contrast = Vector3(sprites.pending[j + 12], sprites.pending[j + 13], sprites.pending[j + 14]).is_equal_approx(Vector3(sh.r, sh.g, sh.b))
-			if LAYERS.on("shield"):
-				# issue 2436: the shield layer draws the contact as a baked arc (lw_shield_arc_*) in place of the kind 13
-				# flare, tinted with the same near-white contact colour; play the clock until it shows and read its tint
+			# issue 2436 / issue 3323 (RULEBOOK 6.9a): shield contact draws as a baked Blender arc (lw_shield_arc_*)
+			# tinted with the same near-white contact colour; play the clock until it shows and read its tint.
+			if not contrast:
 				for _s in 60:
 					var arc: MeshInstance3D = null
 					for pic in fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false):
