@@ -23,7 +23,10 @@ rem limit 0.0120 in the cloud), so its ship job may stop at stage 7; that is not
 rem D2_REUSE=1 rebuilds nothing: each ship's saved ship job in d2r1_<code> stands in for step 1 only if its result names
 rem this pin and passed, its export glb, the manifest entry's sha256 and the saved install (out\installed) all match, and
 rem the job's checkout is still at the pin; otherwise that ship fails with "rebuild it". Steps 2 and 3 run as usual.
-rem The look bench draws the saved install (out\installed\<code>, staged as d2r1\ov_<code>), never the shared slot checkout.
+rem The look bench draws the saved install, staged as d2r1\ov_<code>: out\installed\<code> where the ship job keeps one (the
+rem slot ship job on main), else the job's own clone d2r1_<code>\repo\godot\assets\ships\<code> (the ship job copy the PC
+rem runs from Downloads\voidsworn_test\ship_job keeps the clone "for the publish" and writes no out\installed; PILOTD2 r2
+rem at 4e3e835d failed on that). Either way its glb must be the export's bytes.
 rem ship_job.bat clears its caller's inputs, CODE among them, on exit: :one sets CODE again right after the call (Neon on
 rem PR 3257, Artoo on 174449bc). contrib/opus/tools/issue3155/pilotd2_tests.js runs this file against stubs on Windows.
 rem Writes only Downloads\voidsworn_test\d2r1 and d2r1_<code> (and the ship job's warm slot lease). Deletes nothing.
@@ -124,14 +127,18 @@ if not defined STEP findstr /b /c:"commit=%PIN_ARG%" "%SJ%" > nul || set "STEP=s
 if not defined STEP findstr /b /c:"done PASS" "%SJ%" > nul || set "STEP=ship job, see %CODE%\ship_job_result.txt"
 if not defined STEP if not exist "%JD%\out\recipe\export\%CODE%\%CODE%.glb" set "STEP=no exported %CODE%.glb"
 if not defined STEP if not exist "%JD%\out\recipe\export\%CODE%\manifest_entry.json" set "STEP=no manifest_entry.json for %CODE%"
-if not defined STEP if not exist "%JD%\out\installed\%CODE%\%CODE%.glb" set "STEP=no saved install out\installed\%CODE%"
+set "INST="
+if exist "%JD%\out\installed\%CODE%\%CODE%.glb" set "INST=%JD%\out\installed\%CODE%"
+if not defined INST if exist "%JD%\repo\godot\assets\ships\%CODE%\%CODE%.glb" set "INST=%JD%\repo\godot\assets\ships\%CODE%"
+if not defined STEP if not defined INST set "STEP=no saved install in out\installed\%CODE% or the job clone"
+if not defined STEP echo %CODE% 1 saved install %INST% >> "%RES%"
 if defined STEP goto one_step1
 rem the export, its manifest entry and the saved install must be the same bytes, and the checkout must still be at the pin.
 rem No ")" in any STEP text: it is echoed inside a parenthesised block below.
 set "D2_CODE=%CODE%"
 set "D2_EXP=%JD%\out\recipe\export\%CODE%\%CODE%.glb"
 set "D2_ENTRY=%JD%\out\recipe\export\%CODE%\manifest_entry.json"
-set "D2_INST=%JD%\out\installed\%CODE%\%CODE%.glb"
+set "D2_INST=%INST%\%CODE%.glb"
 powershell -NoProfile -Command "$e = [string](Get-Content -Raw -LiteralPath $env:D2_ENTRY | ConvertFrom-Json).files.($env:D2_CODE + '.glb').sha256; $a = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:D2_EXP).Hash; $b = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:D2_INST).Hash; Write-Output ('manifest ' + $e + ' export ' + $a + ' saved install ' + $b); if (-not $e -or $e -ne $a -or $a -ne $b) { exit 1 }" > "%SD%\glb_bytes.txt" 2>&1
 if errorlevel 1 set "STEP=export, manifest entry and saved install differ, see %CODE%\glb_bytes.txt: rebuild it"
 set "HEADNOW="
@@ -177,7 +184,7 @@ set "LB_RUN_NAME=d2r1_%CODE%"
 set "LB_PRE_RUN=%HERE%lb_overlay_ship.bat"
 set "OV_FROM=%J%\ov_%CODE%"
 if exist "%OV_FROM%" ren "%OV_FROM%" "ov_%CODE%_before_%STAMP%"
-robocopy "%JD%\out\installed\%CODE%" "%OV_FROM%\assets\ships\%CODE%" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
+robocopy "%INST%" "%OV_FROM%\assets\ships\%CODE%" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
 set "OV_CODE=%CODE%"
 set "OV_ENTRY=%JD%\out\recipe\export\%CODE%\manifest_entry.json"
 set "VS_SHIP_LOOK_V2=1"

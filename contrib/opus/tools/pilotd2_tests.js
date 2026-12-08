@@ -29,7 +29,8 @@ assert(text.includes('set "ANYFAIL=1" & goto relay)'), 'a missing Blender fails 
 assert(text.includes('findstr /b /c:"pin %PIN_ARG% matches the checkout"') && text.includes('findstr /b /c:"commit=%PIN_ARG%"'),
   'the ship job result must name the pin');
 assert(text.includes('if "%D2_REUSE%"=="1"') && text.includes('rebuild it"'), 'reuse mode checks the saved bytes or says rebuild');
-assert(text.includes('set "OV_FROM=%J%\\ov_%CODE%"'), 'the bench draws the saved install, not the shared slot checkout');
+assert(text.includes('set "OV_FROM=%J%\\ov_%CODE%"') && text.includes('robocopy "%INST%" "%OV_FROM%'), 'the bench draws the checked install copy');
+assert(text.includes('if not defined INST if exist "%JD%\\repo\\godot\\assets\\ships\\%CODE%\\%CODE%.glb"'), 'a ship job without out\\installed falls back to its clone');
 assert(!/^\s*(del|erase|rd|rmdir)\b/im.test(text), 'PILOTD2 deletes nothing');
 console.log('PASS PILOTD2 static contract');
 
@@ -73,7 +74,13 @@ if not exist "${vt}\\%JOB_DIR%\\repo" xcopy /e /i /q /h "${repo}" "${vt}\\%JOB_D
 > "%O%\\result.txt" echo pin %PIN% matches the checkout
 >> "%O%\\result.txt" echo commit=%PIN%
 > "%O%\\recipe\\export\\%CODE%\\%CODE%.glb" (<nul set /p "=glTF stub")
-copy /y "%O%\\recipe\\export\\%CODE%\\%CODE%.glb" "%O%\\installed\\%CODE%\\%CODE%.glb" > nul
+if "%STUB_CLONE_ONLY%"=="1" (
+  rmdir /s /q "%O%\\installed"
+  if not exist "${vt}\\%JOB_DIR%\\repo\\godot\\assets\\ships\\%CODE%" mkdir "${vt}\\%JOB_DIR%\\repo\\godot\\assets\\ships\\%CODE%"
+  copy /y "%O%\\recipe\\export\\%CODE%\\%CODE%.glb" "${vt}\\%JOB_DIR%\\repo\\godot\\assets\\ships\\%CODE%\\%CODE%.glb" > nul
+) else (
+  copy /y "%O%\\recipe\\export\\%CODE%\\%CODE%.glb" "%O%\\installed\\%CODE%\\%CODE%.glb" > nul
+)
 > "%O%\\recipe\\export\\%CODE%\\manifest_entry.json" echo {"files": {"%CODE%.glb": {"sha256": "${sha}"}}}
 echo %STUB_FAIL% | findstr /c:"%CODE%" > nul
 if not errorlevel 1 (
@@ -100,7 +107,7 @@ write(path.join(vt, 'tools_live', 'x', 'pc', 'relay_push.ps1'), `Add-Content -Li
 
 const run = (extra, list) => {
   fs.writeFileSync(log, '');
-  const env = { ...process.env, USERPROFILE: profile, D2_BLENDER: blender, D2_REUSE: '', STUB_FAIL: '', ...extra };
+  const env = { ...process.env, USERPROFILE: profile, D2_BLENDER: blender, D2_REUSE: '', STUB_FAIL: '', STUB_CLONE_ONLY: '', ...extra };
   const r = spawnSync('cmd.exe', ['/d', '/c', path.join(jobs, 'PILOTD2.bat'), PIN, MAIN, list], { env, encoding: 'utf8', timeout: 240000 });
   if (r.error) throw r.error;
   const res = fs.readFileSync(path.join(vt, 'd2r1', 'pc-out', 'result.txt'), 'utf8');
@@ -154,6 +161,14 @@ try {
   assert(/V17_37 FAILED: export, manifest entry and saved install differ[^\n]*rebuild it/.test(r.res), r.res);
   assert(!r.calls.includes('receipt V17_37'), 'no receipt on bytes that do not match');
   console.log('PASS PILOTD2 reuse refuses mismatched bytes');
+
+  // 6. The PC's deployed ship job keeps its clone and writes no out\\installed (PILOTD2 r2 at 4e3e835d): the clone's
+  // install stands in, its bytes checked, and the bench draws it.
+  r = run({ STUB_CLONE_ONLY: '1' }, 'V18_51');
+  assert.equal(r.status, 0, r.res);
+  assert(r.res.includes('saved install ') && r.res.includes('\\repo\\godot\\assets\\ships\\V18_51'), r.res);
+  assert(r.res.includes('V18_51 PASS:'), r.res);
+  console.log('PASS PILOTD2 a ship job without out\\installed uses its clone install');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
