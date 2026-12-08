@@ -116,6 +116,24 @@ function scanMediaGrowth(root, pin, baseline = MEDIA_BASELINE) {
     candidates.push({ path: norm, status: status || 'M', oldSha, newSha });
   }
 
+  // Artoo on PR 3408: a same-content move between warning-scope folders is not growth. Pair each added blob with a
+  // deleted blob of the same content inside the warning scope; a move out of an exempt root still warns (its delete
+  // is not in scope).
+  const delRaw = gitRun(root, ['diff', '--raw', '-z', '--no-abbrev', '--no-renames', '--diff-filter=D', base, '--']);
+  const delTokens = delRaw ? delRaw.split('\0') : [];
+  const deletedBlobs = new Map();
+  for (let i = 0; i + 1 < delTokens.length; i += 2) {
+    const [oldMode, , oldBlob] = (delTokens[i] || '').split(' ');
+    if (!/^:100/.test(oldMode || '') || !isWarnTarget(normalizePath(delTokens[i + 1]))) continue;
+    deletedBlobs.set(oldBlob, (deletedBlobs.get(oldBlob) || 0) + 1);
+  }
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const entry = candidates[i];
+    if (entry.oldSha || !entry.newSha || !deletedBlobs.get(entry.newSha)) continue;
+    deletedBlobs.set(entry.newSha, deletedBlobs.get(entry.newSha) - 1);
+    candidates.splice(i, 1);
+  }
+
   const untrackedRaw = gitRun(root, ['ls-files', '--others', '--exclude-standard', '-z']);
   for (const file of untrackedRaw ? untrackedRaw.split('\0').filter(Boolean) : []) {
     const norm = normalizePath(file);

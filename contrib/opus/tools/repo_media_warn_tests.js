@@ -146,6 +146,17 @@ function runStandingRow(root, pin, expectedStatus, summaryFile) {
     ]);
     assert.equal(grown.totalBytes, 3 * MB + 512 * 1024);
 
+    // Case 2c2 (Artoo on PR 3408): an unchanged png moved between warning-scope folders is not growth; a copy of an
+    // exempt-root file into contrib/ still warns.
+    gitIn(root, 'checkout', '-q', '-b', 'pr-move', pin);
+    fs.mkdirSync(path.join(root, 'contrib/moved'), { recursive: true });
+    gitIn(root, 'mv', 'contrib/existing_shrink.png', 'contrib/moved/existing_shrink.png');
+    commitIn(root, 'Move one png within contrib');
+    const moved = scanMediaGrowth(root, pin);
+    assert.deepEqual(moved.findings, [], 'a same-content move inside the warning scope must not warn');
+    assert.equal(moved.totalBytes, 0);
+    gitIn(root, 'checkout', '-q', 'pr-contrib');
+
     // Case 2d: main push (CI_PLAN_MAIN === HEAD) with an unfetchable baseline FAILS loudly.
     const head = gitIn(root, 'rev-parse', 'HEAD');
     assert.throws(() => scanMediaGrowth(root, head, 'f'.repeat(40)), /baseline f{40} could not be fetched/);
