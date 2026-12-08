@@ -8,7 +8,7 @@ const { createHash, randomUUID } = require('crypto');
 const { once } = require('events');
 const { promisify } = require('util');
 const { Slots, needsFor, transaction } = require('./gpu_slots');
-const warmSlots = require('./facts.json').gpu.warmSlots;
+const warmSlots = [...require('./facts.json').gpu.warmSlots, 'slot_cpu'];
 const exec = promisify(execFile);
 const batchName = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
 

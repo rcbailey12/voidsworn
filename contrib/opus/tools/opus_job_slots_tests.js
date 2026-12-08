@@ -1282,21 +1282,45 @@ function healSlotCopies({ vt, attempt, slot, run }, { two }) {
   console.log('PASS 3297: over-cap copies and caches move aside without a ZIP, but a single unique manifest keeps the hold');
 }
 
-function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
-  const env = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1000' };
+function overflowSlot({ tmp, vt, attempt, slot, run }, { two }, kind = 'gpu') {
+  const name = kind === 'cpu' ? 'slot_cpu' : 'slot_gpu_1';
+  const relayWork = path.join(tmp, 'relay-work'), relayRemote = path.join(tmp, 'relay-source.git');
+  const relayMirror = path.join(vt, 'relay2-mirror.git');
+  const env = { OJ_SLOT_KIND: kind, PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1000', PC_TEST_RELAY2_SOURCE: relayRemote };
   const a = attempt('opus3297-overflow', 1), b = attempt('opus3297-next', 2), c = attempt('opus3297-again', 3);
-  const dir = slot('slot_gpu_1'), repo = path.join(dir, 'repo');
+  const dir = slot(name), repo = path.join(dir, 'repo');
   const store = path.join(dir, 'saved-leftovers'), hold = path.join(dir, 'hold.txt');
-  const rel = 'godot/gen/bench/unique-map.bin';
+  const rel = kind === 'cpu' ? 'godot/assets/ships/stale/unique.glb' : 'godot/gen/bench/unique-map.bin';
   const file = path.join(repo, rel), payload = Buffer.alloc(1500, 73);
   const archives = () => fs.readdirSync(store).filter(name => name.startsWith('overflow-')).map(name => path.join(store, name));
   const take = (att, opts) => run({ ...env, ...opts }, 'slot', att, 'new', two);
   const release = att => assert.equal(run(env, 'slotrelease', att).status, 0);
+  const ref = 'pc-out-opus3297-overflow', tree = path.basename(a);
+  const relayed = path.join(relayWork, tree, 'out_new', 'slot_leftovers');
+  git(['init', '-q', '-b', ref, relayWork], tmp);
+  write(path.join(a, 'relay_receipt.txt'), `relay2/${ref} ${tree}\n`);
+  write(path.join(relayWork, tree, 'summary.txt'), 'result\n');
+  const commit = message => {
+    git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', message], relayWork);
+  };
 
   let r = take(a);
   assert.equal(r.status, 0, r.out);
   release(a);
   write(file, payload);
+  const proven = ['godot/assets/ships/stale/installed.glb', 'godot/assets/ships/manifest.json.bak_main', 'godot/assets/ships/stale/relayed.glb'];
+  if (kind === 'cpu') {
+    write(path.join(repo, proven[0]), payload);
+    write(path.join(vt, 'build', proven[0]), payload);
+    write(path.join(repo, proven[1]), '{"ships":{}}\n');
+    write(path.join(repo, proven[2]), payload);
+    write(path.join(relayed, 'files', proven[2]), payload);
+    write(path.join(relayed, 'files', rel), Buffer.alloc(payload.length, 72)); // Same path and size, wrong bytes.
+  }
+  commit('results available after the slot job');
+  git(['clone', '-q', '--bare', relayWork, relayRemote], tmp);
+  git(['clone', '-q', '--mirror', relayRemote, relayMirror], tmp);
   write(path.join(repo, 'godot', 'project.godot'), 'worktree update\n');
   r = take(b);
   assert.equal(r.status, 0, r.out);
@@ -1304,6 +1328,7 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   assert.equal(archives().length, 1);
   const saved = archives()[0];
   assert.deepEqual(fs.readFileSync(path.join(saved, 'files', rel)), payload);
+  for (const match of proven) assert(!fs.existsSync(path.join(saved, 'files', match)), `no second copy of ${match} needed`);
   assert.match(read(path.join(saved, 'changes.patch')), /\+worktree update/);
   assert(!fs.existsSync(file) && !fs.existsSync(hold), 'the saved bytes leave the warm checkout');
   release(b);
@@ -1311,8 +1336,8 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   // The previous files can be left in the checkout after a crash or the old Board release.
   write(file, payload);
   write(hold, `review previous leftovers\nlast use: ${b} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
-  r = run(env, 'slotrehabilitate', 'slot_gpu_1');
-  assert.match(r.out, /GPU slot hold released: .*already saved leftovers/);
+  r = run(env, 'slotrehabilitate', name);
+  assert.match(r.out, /(?:GPU|CPU) slot hold released: .*already saved leftovers/);
   r = take(c);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /slot work already saved: 1 verified file/);
@@ -1323,51 +1348,48 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   const failing = attempt('opus3297-floor', 4);
   const different = Buffer.alloc(payload.length, 74);
   write(file, different);
-  const floor = { PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024), OJ_SLOT_AVOID: 'slot_gpu_2' };
+  const floor = { PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024), ...(kind === 'gpu' ? { OJ_SLOT_AVOID: 'slot_gpu_2' } : {}) };
   r = take(failing, floor);
   assert.notEqual(r.status, 0, r.out);
-  assert.match(read(hold), /slot overflow save failed: .*disk floor/);
+  assert.match(read(hold), /slot overflow save failed: .*disk floor\. Free disk space and the watcher will retry automatically/);
   assert.deepEqual(fs.readFileSync(file), different, 'a different hash must be copied, and failed copies leave original bytes');
   assert.equal(archives().length, 1);
   assert(!fs.existsSync(path.join(store, 'overflow.partial')));
 
   // The same release safety checks still apply to an old over-cap marker, including on the first watcher pass.
-  write(hold, `the last job's leftovers in ${repo} could not be saved (new files subject to the results cap total 1500 bytes); the slot is kept as it is\nlast use: ${c} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
+  const legacyCap = kind === 'cpu' ? 'new files total 1500 bytes, more than the 1000 bytes the save may take' : 'new files subject to the results cap total 1500 bytes';
+  write(hold, `the last job's leftovers in ${repo} could not be saved (${legacyCap}); the slot is kept as it is\nlast use: ${c} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
   r = run({ ...env, ...floor }, 'slotqueueheal');
   assert.match(r.out, /slot overflow save failed: .*disk floor/);
-  assert.match(read(hold), /slot overflow save failed: .*disk floor/);
+  assert.match(read(hold), /slot overflow save failed: .*disk floor\. Free disk space and the watcher will retry automatically/);
   assert.deepEqual(fs.readFileSync(file), different);
   r = run(env, 'slotqueueheal');
   assert.match(r.out, /overflow saved and verified/);
   assert.match(r.out, /released: only rebuildable or already saved leftovers/);
   assert(!fs.existsSync(file) && !fs.existsSync(hold));
   assert.equal(archives().length, 2);
+  const waiting = attempt('opus3297-waiting', 5);
+  r = take(waiting);
+  assert.equal(r.status, 0, r.out);
+  assert(r.out.includes(`slot ${name} taken`), r.out);
+  release(waiting);
 
   // A confirmed result branch is not enough to delete overflow it did not carry.
-  const relayWork = path.join(tmp, 'relay-work'), relayRemote = path.join(tmp, 'relay-source.git');
-  const relayMirror = path.join(vt, 'relay2-mirror.git');
-  const ref = 'pc-out-opus3297-overflow', tree = path.basename(a);
-  const receipt = path.join(a, 'relay_receipt.txt');
-  git(['init', '-q', '-b', ref, relayWork], tmp);
-  write(receipt, `relay2/${ref} ${tree}\n`);
-  write(path.join(relayWork, tree, 'summary.txt'), 'result\n');
-  const commit = message => {
-    git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
-    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', message], relayWork);
-  };
-  commit('result only');
-  git(['clone', '-q', '--bare', relayWork, relayRemote], tmp);
-  git(['clone', '-q', '--mirror', relayRemote, relayMirror], tmp);
-  const trim = (...args) => run({ ...env, PC_TEST_RELAY2_SOURCE: relayRemote }, 'slotleftovertrim', 'slot_gpu_1', ...args);
+  const trim = (...args) => run(env, 'slotleftovertrim', name, ...args);
   const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
   fs.utimesSync(saved, old, old);
   r = trim();
   assert.match(r.out, /saved file not proven on the source relay/);
   assert(fs.existsSync(saved));
-  const relayed = path.join(relayWork, tree, 'out_new', 'slot_leftovers');
   fs.cpSync(saved, relayed, { recursive: true });
   fs.unlinkSync(path.join(relayed, 'source.json'));
+  const relayFile = path.join(relayed, 'files', rel);
+  assert.deepEqual(fs.readFileSync(relayFile), payload);
+  // Re-read the replacement even when a same-size file was already staged on this path.
+  git(['-c', 'core.autocrlf=false', 'add', '--renormalize', '.'], relayWork);
   commit('verified leftovers');
+  assert.equal(git(['rev-parse', `HEAD:${tree}/out_new/slot_leftovers/files/${rel}`], relayWork),
+    git(['hash-object', '--no-filters', relayFile], relayWork), 'the proof commit carries the saved bytes');
   git(['--git-dir', relayRemote, 'fetch', '-q', relayWork, `+${ref}:refs/heads/${ref}`], tmp);
   git(['--git-dir', relayMirror, 'fetch', '-q', 'origin'], tmp);
   r = trim('dry');
@@ -1377,7 +1399,7 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   assert.match(r.out, /removed relayed saved-leftovers/);
   assert(!fs.existsSync(saved));
   assert.equal(archives().length, 1, 'the other save stays');
-  console.log('PASS 3297: over-cap save, duplicate recovery, disk floor refusal, watcher retry and exact relay retention');
+  console.log(`PASS 3297 ${kind}: over-cap save, duplicate recovery, disk floor refusal, watcher retry and exact relay retention`);
 }
 
 async function lifecycle({ tmp, vt, attempt, slot, holders, run, startReset, sleeper }, { one, two, changed }) {
@@ -1696,11 +1718,11 @@ function cpuSlot({ tmp, attempt, slot, holders, run, sleeper }, { one, two }) {
   process.kill(sleeperPid, 'SIGKILL');
   assert(waitFor(() => holders('slot_cpu').length === 0, 15000), 'the holder lets go once the job process is gone');
 
-  // leftovers that cannot be saved: the slot is set aside with hold.txt, the job fails, the next job skips the slot
+  // If the CPU overflow save would cross the floor, the failed job leaves the checkout and the next job skips it.
   const repoCpu = path.join(slot('slot_cpu'), 'repo');
   write(path.join(repoCpu, 'godot', 'big_result.bin'), 'x'.repeat(101));
   const a5 = attempt('opus1659e', 5);
-  r = run({ OJ_SLOT_KIND: 'cpu', PC_TEST_LEFTOVER_CAP: '100' }, 'slot', a5, 'new', two);
+  r = run({ OJ_SLOT_KIND: 'cpu', PC_TEST_LEFTOVER_CAP: '100', PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024) }, 'slot', a5, 'new', two);
   assert(r.status !== 0 && /slot held/.test(r.out), 'unsaveable leftovers stop the reset: ' + r.out);
   assert(fs.existsSync(path.join(slot('slot_cpu'), 'hold.txt')) && fs.existsSync(path.join(repoCpu, 'godot', 'big_result.bin')), 'the slot is kept as it is');
   run({}, 'slotrelease', a5);
@@ -1716,7 +1738,7 @@ function cpuSlot({ tmp, attempt, slot, holders, run, sleeper }, { one, two }) {
     r = run({ OJ_SLOT_KIND: 'cpu' }, 'slot', a6, 'new', two);
     assert(r.status !== 0 && /not a plain folder/.test(r.out), 'a linked slot is refused: ' + r.out);
   }
-  console.log('PASS slots CPU: release by process end, oversize work and linked slots refused');
+  console.log('PASS slots CPU: release by process end, disk floor and linked slots refused');
 }
 
 const origins = ['published', 'unpushed', 'descendant', 'unavailable'];
@@ -1737,6 +1759,7 @@ const cases = {
   holds: heldSlots,
   heal: healSlotCopies,
   overflow: overflowSlot,
+  cpuOverflow: (fixture, pins) => overflowSlot(fixture, pins, 'cpu'),
   life: lifecycle,
   cpu: cpuSlot,
 };
@@ -1767,12 +1790,12 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'overflow'] :
+  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'overflow', 'cpuOverflow'] :
     process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'overflow', 'imports', 'checkpoint', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

@@ -9,13 +9,19 @@ const RESOURCES := ["scn", "tscn", "res", "tres"]
 # The path part of a ResourceLoader.get_dependencies entry ("uid://...::Type::res://path", or a plain path).
 static func dep_path(dep: String) -> String:
 	var head := dep.get_slice("::", 0)
+	var stored := dep.get_slice("::", 2)
 	if head.begins_with("uid://"):
+		# A generated scene copied from another checkout can have a UID that names a different file here.
+		# If the stored resource still exists, follow it. A UID can still recover a moved resource.
+		if not stored.is_empty() and (FileAccess.file_exists(stored) or ResourceLoader.exists(stored)):
+			return stored
 		var uid := ResourceUID.text_to_id(head)
 		if ResourceUID.has_id(uid):
 			var resolved := ResourceUID.get_id_path(uid)
 			if ResourceLoader.exists(resolved):
 				return resolved
-	return dep.get_slice("::", 2) if dep.contains("::") else head
+		return stored
+	return head
 
 
 # Godot matches export filter patterns against both versions of the path, ignoring case.
