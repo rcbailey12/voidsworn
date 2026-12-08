@@ -3062,6 +3062,18 @@ function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$se
         Log "finished work: delivery branch $($branch.name) tip $tip is already in main ($($compare.status)); does not block issue #$issue"
         continue
       }
+      # At GitHub's 300-file cap, the compare may omit files.
+      if ($compare.files -is [array] -and $compare.files.Count -gt 0 -and $compare.files.Count -lt 300) {
+        $reviewPath = '\Acontrib/[^/]+/reviews/.+\z'
+        $otherFiles = $compare.files | Where-Object {
+          [string]$_.filename -cnotmatch $reviewPath -or
+            (($_.status -eq 'renamed' -or $_.previous_filename) -and [string]$_.previous_filename -cnotmatch $reviewPath)
+        }
+        if (-not $otherFiles) {
+          Log "review notes only: $($branch.name) does not block issue #$issue"
+          continue
+        }
+      }
       throw "job refused: delivery branch $($branch.name) from another seat exists for issue #$issue; no agent started"
     }
   }
