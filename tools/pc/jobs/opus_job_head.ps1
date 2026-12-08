@@ -73,7 +73,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot,
       [string[]]$Paths, [string[]]$Evidence)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
@@ -273,7 +273,45 @@ function Get-LeftoverCap {
   if ($test -and $env:PC_TEST_LEFTOVER_CAP) { return [long]$env:PC_TEST_LEFTOVER_CAP }
   return [long]200MB
 }
-function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switch]$Stage7Rollback) {
+function Stop-LeftoverCap($message) {
+  $failure = [IO.IOException]::new($message)
+  $failure.Data['leftover_cap'] = $true
+  throw $failure
+}
+function Write-BoundedSlotPatch($patch, $gitArgs, [long]$budget, $drive, [long]$floorBytes) {
+  # Stream Git's exact bytes. A large binary diff must not fill the drive before the cap check.
+  $start = [Diagnostics.ProcessStartInfo]::new($gitExe)
+  $start.Arguments = ($gitArgs | ForEach-Object { '"' + ([regex]::Replace($_, '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' '
+  $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+  $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+  $out = [IO.File]::Open($patch, 'CreateNew', 'Write', 'None')
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $proc = $null
+  try {
+    $proc = [Diagnostics.Process]::Start($start)
+    $stderr = $proc.StandardError.ReadToEndAsync()
+    $stream = $proc.StandardOutput.BaseStream
+    $buf = [byte[]]::new(1MB)
+    while (($n = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+      if ($out.Length + $n -gt $budget) { Stop-LeftoverCap "$(Split-Path -Leaf $patch) would exceed the save limit" }
+      if ($drive -and (Read-PcFreeBytes $drive) - $n -le $floorBytes) { throw 'slot patch save would cross the PC disk floor' }
+      $out.Write($buf, 0, $n)
+      $null = $sha.TransformBlock($buf, 0, $n, $null, 0)
+    }
+    $proc.WaitForExit()
+    if ($proc.ExitCode -ne 0) { throw "git diff failed (exit $($proc.ExitCode)): $($stderr.Result)" }
+    $null = $sha.TransformFinalBlock($buf, 0, 0)
+    $out.Dispose()
+    if ((Hash $patch) -ne [BitConverter]::ToString($sha.Hash).Replace('-', '')) { throw "patch read-back differs: $patch" }
+  } finally {
+    $out.Dispose(); $sha.Dispose()
+    if ($proc) {
+      if (-not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+      $proc.Dispose()
+    }
+  }
+}
+function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switch]$Stage7Rollback, $Overflow) {
   # Issue 1497: a passing job nearly always leaves a few small files of its own in the checkout (build_info.json, Godot
   # .import sidecars of ship files, probe copies), and keeping 20 GB for them filled C: on Nov 21. Save them with the
   # results, read every copy back, then the checkout can go. Throws (and the checkout stays) on anything it cannot save.
@@ -287,10 +325,11 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switc
       $new += $rel
     } else { throw $w }
   }
-  $cap = Get-LeftoverCap
+  $cap = if ($Overflow) { $Overflow.Cap } else { Get-LeftoverCap }
+  $drive = $null; $floorBytes = 0
   $bytes = [long]0; $rollbackBytes = [long]0; $files = @()
   foreach ($rel in $new) {
-    $path = Join-Path $repo $rel.Replace('/', $sep)
+    $path = if ($slotPatches) { Assert-SlotWritePath $repo $rel } else { Join-Path $repo $rel.Replace('/', $sep) }
     $isRollback = $Stage7Rollback -and (Test-Stage7RollbackPath $rel)
     if ($isRollback) { Assert-NoLinks $path }
     $f = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -299,12 +338,13 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switc
     else { $bytes += $f.Length }
     $files += $f
   }
-  if ($bytes -gt $cap) { throw ("new files subject to the results cap total {0} bytes, more than the {1} bytes the results may take" -f $bytes, $cap) }
-  if ($rollbackBytes) {
+  if ($bytes -gt $cap) { Stop-LeftoverCap ("new files total {0} bytes, more than the {1} bytes the save may take" -f $bytes, $cap) }
+  if ($rollbackBytes -or $Overflow) {
     $floor = (Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')).Floor
+    $floorBytes = $floor * 1GB
     $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($dest))
     $copyBytes = $bytes + $rollbackBytes
-    if ((Read-PcFreeBytes $drive) - $copyBytes -le $floor * 1GB) { throw 'stage 7 rollback save would cross the PC disk floor' }
+    if ((Read-PcFreeBytes $drive) - $copyBytes -le $floorBytes) { throw 'leftovers save would cross the PC disk floor' }
   }
   if (Test-Path -LiteralPath $dest) { throw "$dest already exists" }
   Assert-NoLinks $dest
@@ -319,39 +359,46 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switc
     if ($unmerged.Count) { throw 'staged: unresolved index entries cannot be saved as a patch' }
     $patch = Join-Path $dest 'index.patch'
     $indexPaths = @($staged | ForEach-Object { ':(top,literal)' + $_ })
-    Run-Git @diff --cached ('--output=' + $patch) HEAD -- @indexPaths | Out-Null
+    Write-BoundedSlotPatch $patch ($diff + @('--cached', 'HEAD', '--') + $indexPaths) ($cap - $bytes) $drive $floorBytes
     $indexBytes = (Get-Item -LiteralPath $patch -ErrorAction Stop).Length
     if (-not $indexBytes) { throw 'no staged changes were written to index.patch' }
     $slotPatches.Value += $patch
     $bytes += $indexBytes
-    if ($bytes -gt $cap) { throw ("index.patch brings the saved files to {0:N0} MB, more than {1:N0} MB" -f ($bytes / 1MB), ($cap / 1MB)) }
     foreach ($rel in $staged) { $list += "staged (in index.patch): $rel" }
     $list += 'Apply index.patch to HEAD first, then changes.patch if nonempty.'
   }
   if ($changed.Count -or $staged.Count) {
     $patch = Join-Path $dest 'changes.patch'
     # With index.patch present, save worktree changes relative to the index, not to HEAD.
-    $worktreeDiff = $diff + ('--output=' + $patch)
+    $worktreeDiff = $diff
     if (-not $staged.Count) { $worktreeDiff += 'HEAD' }
     if ($slotPatches) { $worktreeDiff += @('--') + $trackedPaths }
-    Run-Git @worktreeDiff | Out-Null
+    Write-BoundedSlotPatch $patch $worktreeDiff ($cap - $bytes) $drive $floorBytes
     if (-not (Test-Path -LiteralPath $patch -PathType Leaf)) { throw 'no changes.patch was written' }
     $patchBytes = (Get-Item -LiteralPath $patch).Length
     if ($slotPatches -and $patchBytes) { $slotPatches.Value += $patch }
     $bytes += $patchBytes
-    if ($bytes -gt $cap) { throw ("changes.patch brings the saved files to {0:N0} MB, more than {1:N0} MB" -f ($bytes / 1MB), ($cap / 1MB)) }
     foreach ($rel in $changed) { $list += "changed (in changes.patch): $rel" }
   }
-  if ($rollbackBytes -and (Read-PcFreeBytes $drive) - $copyBytes -le $floor * 1GB) { throw 'stage 7 rollback save would cross the PC disk floor' }
   for ($i = 0; $i -lt $new.Count; $i++) {
+    if ($drive -and (Read-PcFreeBytes $drive) - $files[$i].Length -le $floorBytes) { throw 'leftovers save would cross the PC disk floor' }
     $to = Join-Path (Join-Path $dest 'files') $new[$i].Replace('/', $sep)
     $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $to))
-    [IO.File]::Copy($files[$i].FullName, $to, $false)
-    $h = Hash $files[$i].FullName
-    if ((Hash $to) -ne $h) { throw "the saved copy of $($new[$i]) does not read back the same" }
+    # Keep the source open against writers for the copy and both hashes.
+    $sourceFile = [IO.File]::Open($files[$i].FullName, 'Open', 'Read', 'Read')
+    try {
+      if ($sourceFile.Length -ne $files[$i].Length) { throw "leftover changed before copying: $($new[$i])" }
+      [IO.File]::Copy($files[$i].FullName, $to, $false)
+      $h = Hash $files[$i].FullName
+      if ((Hash $to) -ne $h) { throw "the saved copy of $($new[$i]) does not read back the same" }
+    } finally { $sourceFile.Dispose() }
     $list += "copied $h $($files[$i].Length) $($new[$i])"
   }
-  [IO.File]::WriteAllLines((Join-Path $dest 'leftovers.txt'), [string[]]$list)
+  $manifest = [Text.Encoding]::UTF8.GetBytes(($list -join "`r`n") + "`r`n")
+  if ($Overflow -and ($bytes + $manifest.Length -gt $cap -or (Read-PcFreeBytes $drive) - $manifest.Length -le $floorBytes)) {
+    throw 'no space for the saved-leftovers manifest within the limit and PC disk floor'
+  }
+  [IO.File]::WriteAllBytes((Join-Path $dest 'leftovers.txt'), $manifest)
   return ("saved {0} changed and {1} new file(s), {2:N1} MB, to {3}" -f ($changed.Count + $staged.Count), $new.Count, (($bytes + $rollbackBytes) / 1MB), $dest)
 }
 function Remove-LinkSafeTree($root) {
@@ -610,7 +657,7 @@ function Test-ReceiptTree($receipt, $base, [string[]]$dirs, $skip, $got = $null)
     $at = $receipt.Path + '/' + $k
     if ($have[$at] -ne $got.Want[$k]) { @{ Key = $k; Absent = -not $have.ContainsKey($at) } }
   })
-  return @{ Missing = $miss; Skipped = $skipped; Tip = $sha; Got = $got }
+  return @{ Missing = $miss; Skipped = $skipped; Tip = $sha; Got = $got; Have = $have }
 }
 function Test-RelaySkipped($skipped, $key, $file) {
   # The relay leaves out files over 10 MB and lists each in skipped_over_10MB.txt as "<path with \> <size> MB" (Artoo on
@@ -1519,6 +1566,15 @@ function Enter-Slot($attempt) {
     $names = @($names | Where-Object { $_ -ne $env:OJ_SLOT_AVOID })
     if (-not $names.Count) { throw 'comparison needs another slot in this group' }
   }
+  if ($kind -eq 'gpu' -and $env:PC_GPU_QUEUE_RESUME -eq '1' -and $env:PC_GPU_QUEUE_JOB) {
+    $previous = @(foreach ($name in $names) {
+      try {
+        $import = Get-SlotImportProof (Join-Path (Join-Path $slotsRoot $name) 'repo')
+        if ($import.checkpoint -and $import.queue_job -ceq $env:PC_GPU_QUEUE_JOB) { $name }
+      } catch { Write-Verbose "slot checkpoint not eligible: $name" }
+    })
+    $names = @($previous) + @($names | Where-Object { $_ -notin $previous })
+  }
   $facts = if ($kind -eq 'gpu') { Get-PcGpuFacts }
   if (-not (Test-Path -LiteralPath $slotsRoot)) { $null = New-Item -ItemType Directory -Path $slotsRoot }
   $owner = Get-OwnerProcess; $ownerStart = Get-ProcStart $owner
@@ -1717,7 +1773,7 @@ function Move-ReleasedSlotRepo($dir) {
   Write-Host "GPU slot $(Split-Path -Leaf $dir) released, original checkout kept in $keep"
   return $true
 }
-function Set-SlotHold($dir, $why, $u, $attempt, $details) {
+function Set-SlotHold($dir, $why, $u, $attempt, $details, [switch]$OverflowFailure) {
   $why = $why -replace '[\r\n]+', ' '
   $marker = Join-Path $dir 'hold.txt'
   try { $stream = [IO.File]::Open($marker, 'CreateNew', 'Write', 'Read') }
@@ -1736,7 +1792,8 @@ function Set-SlotHold($dir, $why, $u, $attempt, $details) {
     try {
       $receipt = Join-Path $dir 'hold_recovery.json'
       Save-SlotReceipt $receipt @{ key = '' }
-      $saved = Save-HeldSlotRecovery $dir $why $u
+      # The overflow copy already failed. Do not spend the same disk budget on a second recovery format.
+      if (-not $OverflowFailure) { $saved = Save-HeldSlotRecovery $dir $why $u }
     } catch {
       $hold.recovery_error = $_.Exception.Message
       [Console]::Error.WriteLine("GPU slot recovery ZIP failed: $($hold.recovery_error). The original checkout is kept.")
@@ -1881,6 +1938,116 @@ function Test-SlotRecoveryCopy($file, $rel, $livePc) {
   }
   return $false
 }
+function Get-SlotOverflowDirs($dir) {
+  $root = Join-Path $dir 'saved-leftovers'
+  Assert-NoLinks $root
+  if (Test-Path -LiteralPath $root) {
+    if (-not [IO.Directory]::Exists($root)) { throw "saved-leftovers is not a folder: $root" }
+    Get-ChildItem -LiteralPath $root -Force -Filter 'overflow-*' | Where-Object Name -cmatch '\Aoverflow-[0-9a-f]{32}\z'
+  }
+}
+function Get-SlotSavedLoose($repo, [string[]]$work, $use) {
+  $dir = Split-Path -Parent $repo
+  $results = Get-SlotResultRoot $use
+  $candidates = @(
+    if ($results) { Join-Path $results 'slot_leftovers' }
+    foreach ($saved in (Get-SlotOverflowDirs $dir)) { $saved.FullName }
+    foreach ($saved in (Get-ChildItem -LiteralPath $dir -Directory -Force -Filter 'leftovers_*')) {
+      if ($saved.Name -cmatch '\Aleftovers_[0-9a-f]{32}\z') { $saved.FullName }
+    }
+  ) | Where-Object {
+    $manifest = Join-Path $_ 'leftovers.txt'
+    Assert-NoLinks $manifest
+    Assert-NoLinks (Join-Path $_ 'files')
+    [IO.File]::Exists($manifest)
+  }
+  $pending = [Collections.Generic.List[string]]::new()
+  $copies = [Collections.Generic.List[object]]::new()
+  foreach ($row in $work) {
+    $proof = $null
+    if ($row.StartsWith('new: ') -and -not $row.EndsWith('/')) {
+      $rel = $row.Substring(5)
+      $file = Assert-SlotWritePath $repo $rel
+      $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+      if ($item -is [IO.FileInfo]) {
+        $hash = $null
+        foreach ($candidate in $candidates) {
+          $copy = Assert-SlotWritePath (Join-Path $candidate 'files') $rel
+          $savedFile = Get-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+          if ($savedFile -isnot [IO.FileInfo] -or $savedFile.Length -ne $item.Length) { continue }
+          if (-not $hash) { $hash = Hash $file }
+          if ((Hash $copy) -ceq $hash) {
+            $proof = @{ Path = $file; Copy = $copy; Hash = $hash }
+            break
+          }
+        }
+      }
+    }
+    if ($proof) { $copies.Add($proof) } else { $pending.Add($row) }
+  }
+  return @{ Pending = $pending.ToArray(); Copies = $copies.ToArray() }
+}
+function Remove-SavedSlotLoose($copies) {
+  if (-not $copies.Count) { return }
+  if (Test-Paused) { throw 'PC pause is active' }
+  # Under the slot locks. Recheck both sides before removing any source, including ignored ship paths Git keeps.
+  foreach ($entry in $copies) {
+    Assert-NoLinks $entry.Path; Assert-NoLinks $entry.Copy
+    if ((Hash $entry.Path) -cne $entry.Hash -or (Hash $entry.Copy) -cne $entry.Hash) {
+      throw "saved leftover changed during proof: $($entry.Path)"
+    }
+  }
+  if (Test-Paused) { throw 'PC pause is active' }
+  foreach ($entry in $copies) { [IO.File]::Delete($entry.Path) }
+}
+function Save-SlotOverflow($dir, $repo, $work, $use) {
+  # Ignore the old evidence folders, which may contain whole quarantined repos. The new copy store has its own bound.
+  $root = Join-Path $dir 'saved-leftovers'
+  $existing = @(Get-SlotOverflowDirs $dir)
+  $budget = [long]8GB
+  if ($existing.Count -ge 32) { throw 'saved-leftovers has reached its 32-copy limit for this slot' }
+  foreach ($item in $existing) {
+    Assert-NoLinks $item.FullName
+    if (-not (Test-PlainDir $item)) { throw "not a plain saved-leftovers folder: $($item.FullName)" }
+    $budget -= Get-TreeBytes $item.FullName
+  }
+  if ($budget -le 0) { throw 'saved-leftovers has reached its 8 GiB limit for this slot' }
+  $partial = Join-Path $root 'overflow.partial'
+  Assert-NoLinks $partial
+  if (Test-Paused) { throw 'PC pause is active' }
+  # No source is removed until the final directory exists. A killed writer can leave this one expendable scratch tree.
+  if ([IO.Directory]::Exists($partial)) { $null = Remove-LinkSafeTree $partial }
+  $dest = Join-Path $root ('overflow-' + [guid]::NewGuid().ToString('N'))
+  $patches = @()
+  try {
+    # Leave room for the source receipt. The published folder is renamed on the same drive under the slot reset lock.
+    $results = Get-SlotResultRoot $use
+    $place = if ($results) { Get-RelayPlace $use.attempt (Split-Path -Leaf (Split-Path -Parent $use.attempt)) (Split-Path -Leaf $use.attempt) }
+    $receipt = [Text.Encoding]::UTF8.GetBytes((@{ attempt = $use.attempt; name = $use.name; relay = $place } | ConvertTo-Json -Compress))
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($dest))
+    $floor = (Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')).Floor * 1GB
+    if ((Read-PcFreeBytes $drive) - $receipt.Length -le $floor) { throw 'slot save would cross the PC disk floor' }
+    $null = Save-Leftovers $repo $work $partial ([ref]$patches) -Overflow @{ Cap = $budget - $receipt.Length }
+    if ((Read-PcFreeBytes $drive) - $receipt.Length -le $floor) { throw 'slot receipt would cross the PC disk floor' }
+    [IO.File]::WriteAllBytes((Join-Path $partial 'source.json'), $receipt)
+    [IO.Directory]::Move($partial, $dest)
+  } finally {
+    if ([IO.Directory]::Exists($partial)) { $null = Remove-LinkSafeTree $partial }
+  }
+  return $dest
+}
+function Save-SlotWithOverflow($dir, $repo, $work, $dest, $use, [ref]$patches, [switch]$Stage7Rollback) {
+  $existed = Test-Path -LiteralPath $dest
+  try { return Save-Leftovers $repo $work $dest $patches -Stage7Rollback:$Stage7Rollback }
+  catch {
+    if (-not $_.Exception.Data['leftover_cap'] -or (Split-Path -Leaf $dir) -cnotin (Get-SlotNames gpu)) { throw }
+    if (-not $existed -and [IO.Directory]::Exists($dest)) { $null = Remove-LinkSafeTree $dest }
+    $patches.Value = @()
+    try { $saved = Save-SlotOverflow $dir $repo $work $use }
+    catch { throw "slot overflow save failed: $($_.Exception.Message)" }
+    return "slot overflow saved and verified in $saved"
+  }
+}
 function Save-SlotBeforeRelay($dir, $attempt) {
   Assert-SlotDir $dir
   $use = Get-SlotLastUse $dir
@@ -1892,9 +2059,14 @@ function Save-SlotBeforeRelay($dir, $attempt) {
   if (Test-Path -LiteralPath $dest) { return }
   $repo = Join-Path $dir 'repo'
   $work = @(Get-SlotWork $repo (Get-WarmFleet (Join-Path $vt 'build/godot')))
+  if ((Split-Path -Leaf $dir) -cin (Get-SlotNames gpu)) { $work = (Get-SlotSavedLoose $repo $work $use).Pending }
   if ($work.Count) {
     $patches = @()
-    Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches) -Stage7Rollback)
+    try { Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches) -Stage7Rollback) }
+    catch {
+      if ($_.Exception.Data['leftover_cap'] -and [IO.Directory]::Exists($dest) -and -not (Test-Paused)) { $null = Remove-LinkSafeTree $dest }
+      throw
+    }
   } else {
     $null = [IO.Directory]::CreateDirectory($dest)
     [IO.File]::WriteAllText((Join-Path $dest 'leftovers.txt'), "slot had no work to save before relay`r`n")
@@ -2212,7 +2384,10 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   if ($exists) {
     $u = @{}; $work = @()
     $details = [Collections.Generic.List[string]]::new()
-    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $warm ([ref]$details) -CheckOrigin) }
+    try {
+      $u = Get-SlotLastUse $dir
+      $work = @(Get-SlotWork $repo $warm ([ref]$details) -CheckOrigin)
+    }
     catch {
       # A failed fetch is not proof the commit is missing. Stop this checkout without creating a hold.
       if ($_.Exception.Data['slot_origin_check_failed']) { throw }
@@ -2241,15 +2416,31 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
         $alreadySaved = $results -and (Test-Path -LiteralPath $previous)
         $dest = if ($results -and -not $alreadySaved) { $previous }
           else { Join-Path $dir ('leftovers_' + [guid]::NewGuid().ToString('N')) }
-        $saved = Save-Leftovers $repo $work $dest ([ref]$patches) -Stage7Rollback:([bool]$results)
-        if ($alreadySaved -and -not (Test-Paused) -and (Test-SameSlotLeftovers $previous $dest)) {
-          $null = Remove-LinkSafeTree $dest
-          Write-Output "slot work already saved before relay: $previous"
-        } else { Write-Output $saved }
+        $gpuSlot = (Split-Path -Leaf $dir) -cin (Get-SlotNames gpu)
+        $prior = if ($gpuSlot) { Get-SlotSavedLoose $repo $work $u } else { @{ Pending = $work; Copies = @() } }
+        if ($prior.Pending.Count) {
+          $saved = Save-SlotWithOverflow $dir $repo $prior.Pending $dest $u ([ref]$patches) -Stage7Rollback:([bool]$results)
+          if ($saved.StartsWith('slot overflow saved')) {
+            $check = Get-SlotSavedLoose $repo $prior.Pending $u
+            if (@($check.Pending | Where-Object { $_.StartsWith('new: ') }).Count) { throw 'slot overflow save failed: one or more loose copies did not verify' }
+            Remove-SavedSlotLoose $check.Copies
+            Write-Output $saved
+          } elseif ($alreadySaved -and -not (Test-Paused) -and (Test-SameSlotLeftovers $previous $dest)) {
+            $null = Remove-LinkSafeTree $dest
+            Write-Output "slot work already saved before relay: $previous"
+          } else { Write-Output $saved }
+        }
+        Remove-SavedSlotLoose $prior.Copies
+        if ($prior.Copies.Count) {
+          $when = if ($previous -and -not @($prior.Copies | Where-Object { -not $_.Copy.StartsWith($previous + $sep, [StringComparison]::OrdinalIgnoreCase) }).Count) { ' before relay' } else { '' }
+          Write-Output "slot work already saved${when}: $($prior.Copies.Count) verified file(s) removed from the checkout"
+        }
       }
       catch {
+        $reason = $_.Exception.Message
+        $overflowFailed = $reason.StartsWith('slot overflow save failed:')
         $saved = if ($patches.Count) { "; saved patches: $($patches -join ', ')" }
-        if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)$saved); the slot is kept as it is" $u $attempt $details }
+        if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($reason$saved); the slot is kept as it is" $u $attempt $details -OverflowFailure:$overflowFailed }
         $exists = $false
       } finally { if ($resultLease) { $resultLease.Dispose() } }
     }
@@ -2439,6 +2630,7 @@ function Save-DeadSlotHold($dir) {
     $hold = Read-SlotNote $file.FullName
     $info = Get-SlotHoldInfo $dir $file
     $aged = $info.age_seconds -ge 7200
+    $capHold = $info.ledger_hold -and $info.reason -match "could not be saved \((?:slot overflow save failed:|new files subject to the results cap|(?:index|changes)\.patch brings the saved files to)"
     if (Get-LiveSlotOwner $dir) { Write-HoldKept $dir 'slot owner is still running'; return }
     if (-not $aged -and $file.Name -cne 'hold.txt') { Write-HoldKept $dir 'hold review marker is younger than two hours'; return }
     if ($hold.StartsWith('Failed GPU attempt ', [StringComparison]::Ordinal)) {
@@ -2446,7 +2638,7 @@ function Save-DeadSlotHold($dir) {
       if (-not $automatic.failed) { Write-HoldKept $dir 'failed attempt does not match the slot owner and last use'; return }
       Assert-DeadSlotOwner $dir $owner $hold
     } elseif (-not $aged) {
-      if (-not ($info.ledger_hold -and $info.old)) {
+      if (-not ($info.ledger_hold -and ($info.old -or $capHold))) {
         Write-HoldKept $dir 'hold is not a failed attempt or an aged write-ledger hold, and is younger than two hours'; return
       }
       if ($owner -notmatch '(?m)^released ') { Assert-DeadSlotOwner $dir $owner $hold }
@@ -2457,7 +2649,35 @@ function Save-DeadSlotHold($dir) {
       Assert-NoLinks $repo
       if ([IO.Directory]::Exists($repo)) {
         $work = @(Get-SlotWork $repo -CheckRecoveryCopies)
-        if ($work.Count) { Write-HoldKept $dir "$($work.Count) unique or unproven leftover(s): $($work[0])"; return }
+        $use = Get-SlotLastUse $dir
+        $prior = Get-SlotSavedLoose $repo $work $use
+        if ($prior.Pending.Count -and -not $capHold) {
+          Write-HoldKept $dir "$($prior.Pending.Count) unique or unproven leftover(s): $($prior.Pending[0])"; return
+        }
+        Assert-NoSlotProcess $dir
+        if ($prior.Pending.Count) {
+          try {
+            $saved = Save-SlotOverflow $dir $repo $prior.Pending $use
+            $check = Get-SlotSavedLoose $repo $prior.Pending $use
+            if (@($check.Pending | Where-Object { $_.StartsWith('new: ') }).Count) { throw 'one or more loose copies did not verify' }
+            Remove-SavedSlotLoose $check.Copies
+            Write-SlotHealLog "GPU slot $(Split-Path -Leaf $dir) overflow saved and verified in $saved"
+          } catch {
+            $failure = $_.Exception.Message -replace '[\r\n]+', ' '
+            if ($file.Name -ceq 'hold.txt') {
+              $first = "the last job's leftovers in $repo could not be saved (slot overflow save failed: $failure); the slot is kept as it is"
+              if ($first -cne $info.reason -and (Read-SlotNote $file.FullName) -ceq $hold) {
+                $note = Join-Path $dir 'overflow-hold-note.tmp'
+                $backup = Join-Path $dir 'overflow-hold-previous.txt'
+                Assert-NoLinks $note; Assert-NoLinks $backup
+                [IO.File]::WriteAllText($note, $first + $hold.Substring($info.reason.Length) + "`r`n")
+                [IO.File]::Replace($note, $file.FullName, $backup)
+              }
+            }
+            Write-HoldKept $dir "slot overflow save failed: $failure"; return
+          }
+        }
+        Remove-SavedSlotLoose $prior.Copies
       }
       $reason = 'only rebuildable or already saved leftovers'
     }
@@ -2498,7 +2718,12 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     if (-not $mergeRelease) {
       Assert-NoLinks $repo
       $work = @(if (Test-Path -LiteralPath $repo) { Get-SlotWork $repo -CheckRecoveryCopies })
-      if ($work.Count) { throw "$($work.Count) leftover(s) not proven by the write ledger" }
+      if ($work.Count) {
+        $pending = (Get-SlotSavedLoose $repo $work $u).Pending
+        if ($pending.Count) { throw "$($pending.Count) leftover(s) not proven by the write ledger or a saved copy" }
+        Assert-NoSlotProcess $dir
+        $result = 'only rebuildable or already saved leftovers'
+      }
     } else {
       $mergeHead = Join-Path $repo '.git/MERGE_HEAD'
       Assert-NoLinks $mergeHead
@@ -2528,6 +2753,83 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     Write-Output "GPU slot hold released: $name ($result)"
   } finally {
     if ($script:mirrorLock) { $script:mirrorLock.Dispose(); $script:mirrorLock = $null }
+    if ($reset) { $reset.Dispose() }
+    if ($lease) { $lease.Dispose() }
+  }
+}
+function Clear-RelayedSlotOverflow($name, $dryRun) {
+  if ($name -cnotin (Get-SlotNames gpu)) { throw 'not a warm GPU slot' }
+  $dir = Join-Path $slotsRoot $name
+  if (-not @(Get-SlotOverflowDirs $dir).Count) { return }
+  Assert-SlotDir $dir
+  $lease = $null; $reset = $null
+  try {
+    $lease = Open-SlotReviewLock (Join-Path $dir '.slot-lease') $dryRun
+    $reset = Open-SlotReviewLock (Join-Path $dir '.slot-reset') $dryRun
+    $blocked = Get-HoldBlockReason $dir
+    if ($blocked) { throw $blocked }
+    if (Test-SlotHold $dir) { throw 'the slot is still held' }
+    Assert-NoSlotProcess $dir
+    foreach ($archive in (Get-SlotOverflowDirs $dir)) {
+      if ($archive.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddHours(-24)) { continue }
+      $jobLock = $null; $relayLock = $null
+      try {
+        Assert-NoLinks $archive.FullName
+        if (-not (Test-PlainDir $archive)) { throw 'not a plain overflow folder' }
+        $use = ConvertFrom-Json -InputObject (Read-SlotNote (Join-Path $archive.FullName 'source.json'))
+        if ($use.name -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z' -or -not $use.attempt) { throw 'no source attempt receipt' }
+        $attempt = [IO.Path]::GetFullPath($use.attempt)
+        $job = Split-Path -Parent $attempt
+        if ((Split-Path -Leaf $attempt) -cmatch '\Aout_slot_[A-Za-z0-9_-]+\z' -and
+            (Split-Path -Leaf $job) -cmatch '\Aship_[A-Za-z0-9_-]+\z') { $job = Split-Path -Parent $job }
+        if ((Split-Path -Parent $job) -ine $vt -or (Split-Path -Leaf $job) -cnotmatch '\A[A-Za-z0-9_-]+\z' -or
+            (Split-Path -Leaf $attempt) -cnotmatch '\Aout_[A-Za-z0-9_-]+\z') { throw 'invalid source attempt path' }
+        Assert-NoLinks $attempt
+        $keep = Get-JobKeepReason $attempt $job
+        if ($keep) { throw $keep }
+        if ([IO.Directory]::Exists($job)) {
+          $jobLock = Open-SlotReviewLock (Join-Path $job '.voidsworn-run-active') $dryRun
+          Assert-NoSlotProcess $job
+        }
+        $place = if ([IO.Directory]::Exists($attempt)) {
+          Get-RelayPlace $attempt (Split-Path -Leaf $job) (Split-Path -Leaf $attempt)
+        } else { $use.relay }
+        if (-not $place -or $place.Ref -cnotmatch ('\A' + $relayPattern + '\z') -or
+            $place.Path -cnotmatch '\A[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\z' -or $place.Path.Contains('..')) {
+          throw 'no source job relay place'
+        }
+        $relay = Get-RelayRepo $place.Ref
+        $relayLock = Open-SlotReviewLock $relay.Lock $dryRun
+        $want = Get-ResultWant $archive.FullName @($archive.FullName) @()
+        $null = $want.Want.Remove('source.json')
+        if ($want.Want.Count -lt 2 -or -not $want.Want.ContainsKey('leftovers.txt')) { throw 'incomplete overflow save' }
+        $proof = Test-ReceiptTree $place $archive.FullName @($archive.FullName) @() $want
+        if (-not $proof) { throw 'source job relay tip is not confirmed on origin' }
+        # A job's pictures alone cannot prove its overflow, and skipped large files are not proof for deletion.
+        $prefix = "$($place.Path)/out_$($use.name)/slot_leftovers/"
+        foreach ($key in $want.Want.Keys) {
+          if ($proof.Have[$prefix + $key] -cne $want.Want[$key]) { throw "saved file not proven on the source relay: $key" }
+        }
+        $blocked = Get-HoldBlockReason $dir
+        if ($blocked) { throw $blocked }
+        if ($dryRun) { Write-Output "would remove relayed saved-leftovers: $($archive.FullName)"; continue }
+        $again = Get-ResultWant $archive.FullName @($archive.FullName) @()
+        if ($again.Want.Count -ne $want.Want.Count + 1) { throw 'overflow save changed during proof' }
+        foreach ($key in $want.Want.Keys) {
+          if ($again.Want[$key] -cne $want.Want[$key]) { throw "saved copy changed during proof: $key" }
+        }
+        if (Test-Paused) { throw 'PC pause is active' }
+        $freed = Remove-LinkSafeTree $archive.FullName
+        Write-Output "removed relayed saved-leftovers: $($archive.FullName)"
+        Write-Output "relay trim freed bytes: $freed"
+      } catch {
+        Write-Output "kept saved-leftovers: $($archive.FullName) ($($_.Exception.Message))"
+      } finally {
+        if ($relayLock) { $relayLock.Dispose() }
+        if ($jobLock) { $jobLock.Dispose() }
+      }
+    }
+  } finally {
     if ($reset) { $reset.Dispose() }
     if ($lease) { $lease.Dispose() }
   }
@@ -2659,11 +2961,25 @@ switch ($Action) {
     }
   }
   'slotqueueheal' {
-    foreach ($name in (Get-SlotNames gpu)) {
-      $dir = Join-Path $slotsRoot $name
-      try { if (Get-SlotHoldMarker $dir) { Save-DeadSlotHold $dir } }
-      catch { Write-HoldKept $dir $_.Exception.Message }
-    }
+    if (-not [IO.Directory]::Exists($slotsRoot)) { return }
+    # A verified large copy can outlast the scanner's minute cooldown. Keep only one healer in flight.
+    $sweep = $null
+    try {
+      $sweepPath = Join-Path $slotsRoot '.slot-queue-heal'
+      Assert-NoLinks $sweepPath
+      $sweep = Open-SlotReviewLock $sweepPath $false
+      foreach ($name in (Get-SlotNames gpu)) {
+        $dir = Join-Path $slotsRoot $name
+        try { if (Get-SlotHoldMarker $dir) { Save-DeadSlotHold $dir } }
+        catch { Write-HoldKept $dir $_.Exception.Message }
+      }
+    } catch {
+      Write-SlotHealLog "GPU warm slot heal will retry: $($_.Exception.Message)"
+    } finally { if ($sweep) { $sweep.Dispose() } }
+  }
+  'slotleftovertrim' {
+    try { Clear-RelayedSlotOverflow $A ($B -eq 'dry') }
+    catch { Write-Output "kept saved-leftovers in $A ($($_.Exception.Message))" }
   }
   'slotqueuefailed' { Set-FailedQueueSlots $A }
   'slotgpuend' {
@@ -2887,7 +3203,7 @@ switch ($Action) {
     Update-SlotWrites ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $B $C $D
   }
   'slotimport' {
-    if ($B -notin 'begin', 'complete') { throw 'unknown slot import phase' }
+    if ($B -notin 'begin', 'complete', 'resume', 'checkpoint') { throw 'unknown slot import phase' }
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if ($problem = Get-AttemptProblem $attempt) { throw $problem }
     Assert-NoLinks (Join-Path $attempt 'slot.txt')
