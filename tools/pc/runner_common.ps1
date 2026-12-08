@@ -263,13 +263,102 @@ function Find-CleanupWaiterProcess($pcRoot, $file, $processes) {
     if ($process.Line -and $process.Line.Replace('\','/') -match $needle) { return $process }
   }
 }
-function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $processes, $stageRoot = $null) {
+function Get-CleanupEndedOutputResult($scopeDir, $checkedAt = [DateTime]::UtcNow) {
+  $dir = if ($scopeDir -is [IO.DirectoryInfo]) { $scopeDir } else { Get-Item -LiteralPath $scopeDir -Force -ErrorAction Stop }
+  if ($dir -isnot [IO.DirectoryInfo] -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "not a plain directory: $($dir.FullName)"
+  }
+  $end = [DateTime]::MinValue
+  $state = ''
+  $tailIgnore = '^(?:all done(?:\s|$)|slot \S+ (?:already )?let go\b|no slot held by\b|\[[^\]]+\] relay (?:start|end) gpu=none(?:\s|$))'
+  foreach ($name in @('done.txt','status.txt','result.txt','pilot_log.txt','out/done.txt','out/status.txt','out/result.txt')) {
+    $path = Join-Path $dir.FullName $name
+    if ($name.Contains('/') -and [IO.Directory]::Exists((Join-Path $dir.FullName 'out'))) {
+      $outDir = Get-Item -LiteralPath (Join-Path $dir.FullName 'out') -Force
+      if ($outDir -isnot [IO.DirectoryInfo] -or ($outDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "not a plain directory: $($outDir.FullName)"
+      }
+    }
+    $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $file) { continue }
+    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "not a plain file: $path"
+    }
+    $lines = @(([IO.File]::ReadAllText($file.FullName).Trim()) -split '\r?\n' | Where-Object { $_.Trim() })
+    $idx = $lines.Count - 1
+    while ($idx -ge 0 -and $lines[$idx].Trim() -match $tailIgnore) { $idx-- }
+    $last = if ($idx -ge 0) { $lines[$idx].Trim() } else { '' }
+    if ($file.LastWriteTimeUtc -ge $end) {
+      $end = $file.LastWriteTimeUtc
+      if ($last -match '^(?:done(?::\s*|\s+))?(PASS|FAILED|REQUEUED)(?:\s|:|$)') { $state = $Matches[1].ToUpperInvariant() }
+      else { $state = '' }
+    }
+  }
+  if (-not $state -or $end -gt $checkedAt) { throw 'no current terminal job result' }
+  if (@($dir.EnumerateDirectories('out_*') | Where-Object { $_.Name -match '\Aout_\d{8}_\d{6}_\d+\z' -and $_.LastWriteTimeUtc -gt $end }).Count) {
+    throw 'a newer attempt may still be running'
+  }
+  return @{ Time = $end; State = $state }
+}
+function Get-CleanupAttemptContext($targets) {
+  # Issue 3431: for a target inside <job>\out_<stamp>\..., identify the attempt and parent job folder.
+  $jobPattern = '\A(?:job|opus)[1-9][0-9]*(?:[a-z_-][a-z0-9_-]*)?\z'
+  $attemptPattern = '\Aout_\d{8}_\d{6}_\d+\z'
+  $attempt = $null
+  foreach ($target in $targets) {
+    if ($target.Name -cmatch $attemptPattern -and $target.Parent -and $target.Parent.Name -match $jobPattern) {
+      if ($attempt -and $attempt.FullName -ine $target.FullName) { return $null }
+      $attempt = $target
+    }
+  }
+  if (-not $attempt) { return $null }
+  $jobHome = $null
+  $prefix = $attempt.FullName.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+  foreach ($target in $targets) {
+    if ($target.FullName -ieq $attempt.Parent.FullName) { $jobHome = $target; continue }
+    if ($target.FullName -ieq $attempt.FullName) { continue }
+    if (-not $target.FullName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+  }
+  if (-not $jobHome) { return $null }
+  return @{ JobHome = $jobHome; Attempt = $attempt }
+}
+function Test-CleanupProcessNamesAttempt($attempt, $processes) {
+  if ($null -eq $processes) { return $true }
+  $full = [regex]::Escape($attempt.FullName.TrimEnd('\','/').Replace('\','/')) + '(?=$|[/"''\s])'
+  $leaf = '(?<![a-z0-9])' + [regex]::Escape($attempt.Name) + '(?=$|[^a-z0-9])'
+  foreach ($process in $processes) {
+    $line = "$($process.Line) $($process.Image)".Replace('\','/')
+    if ($line -match $full -or $line -match $leaf) { return $true }
+  }
+  return $false
+}
+function Test-EndedCleanupAttempt($attempt, $processes, $checkedAt = [DateTime]::UtcNow) {
+  # Fail closed when process inventory is missing, a process names this attempt, or its status is not terminal.
+  if ($null -eq $processes) { return $false }
+  if (($attempt.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      ($attempt.Parent -and ($attempt.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint))) { return $false }
+  if (Test-CleanupProcessNamesAttempt $attempt $processes) { return $false }
+  try {
+    $null = Get-CleanupEndedOutputResult $attempt $checkedAt
+    return $true
+  } catch { return $false }
+}
+function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $processes, $stageRoot = $null, $checkedAt = [DateTime]::UtcNow) {
   # Pending/running queue entries count even without a process. Waiters only count while in a command line.
-  $patterns = @(foreach ($target in $targets) {
+  # Issue 3431: for an ended attempt folder (<job>\out_<stamp>\...), a bat or waiter naming only the job folder
+  # keeps only live or unended attempts; naming the attempt folder itself or a path inside it still keeps it.
+  $matchTargets = $targets
+  $attemptContext = Get-CleanupAttemptContext $targets
+  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $checkedAt)) {
+    $matchTargets = @($targets | Where-Object { $_.FullName -ine $attemptContext.JobHome.FullName })
+  }
+  $patterns = @(foreach ($target in $matchTargets) {
     $rel = $target.FullName.Substring($pcRoot.Length + 1).Replace('\','/')
     '(?<![a-z0-9_.-])' + [regex]::Escape($rel) + '(?=$|[^a-z0-9_.-])'
     if ($target.Name -match '\A(?:(?:job|opus)[0-9]|slot_(?:gpu_|cpu)|[0-9a-f]{32}\z)') {
       '(?<![a-z0-9])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9]|\.bat\b)'
+    } elseif ($target.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z') {
+      '(?<![a-z0-9])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9])'
     } elseif ($target.Name -cmatch '\Aexport-[1-9][0-9]*-[0-9a-f]{7,40}\z') {
       '(?<![a-z0-9-])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9-]|\.bat\b)'
     }

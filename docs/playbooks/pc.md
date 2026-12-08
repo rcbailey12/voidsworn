@@ -509,6 +509,7 @@ Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs
 
 Live processes, pending or running queue bats, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
 A waiter holds cleanup only while a running command line names its script, and the log gives its file and PID. If the process list cannot be read, cleanup holds. The check never moves or deletes waiter scripts.
+For a target inside an attempt folder (`<job>\out_<stamp>\...`), a queue bat or live waiter naming only the job folder keeps only unended or in-use attempts; ended attempts (`PASS`, `FAILED`, `REQUEUED` / `done: requeued`) follow the normal ended-job and failed-run rules unless a bat, waiter or process names the attempt folder itself or a path inside it (issue 3431).
 
 **Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
 relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)

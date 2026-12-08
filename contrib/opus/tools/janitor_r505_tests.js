@@ -1311,8 +1311,202 @@ function checkIssue3395() {
   assert.match(expLive, new RegExp(`${expOtherNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*newest proven test export for issue #3081`));
   console.log('PASS #3395: 250 GB watcher trigger (249 vs 251 GB, 60m/10m cooldown, override), all-pass cleaners on --nightly/--after-job, test exports report only (older complete export kept beside a newer pin-only failed folder)');
 }
+function checkIssue3431() {
+  const testProfile = path.join(fixture, 'p3431');
+  const pc = path.join(testProfile, 'Downloads', 'voidsworn_test');
+  const code = path.join(fixture, 'code3431');
+  const source = path.join(fixture, 'origin3431.git');
+  const pcMirror = path.join(pc, 'repo-mirror.git');
+  const queue = path.join(pc, 'queue');
+  for (const folder of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(queue, folder), { recursive: true });
+  git('init', '-q', '-b', 'main', code);
+  put(path.join(code, 'tracked.txt'), 'issue 3431 base\n');
+  git('-C', code, 'add', '.');
+  git('-C', code, 'commit', '-qm', 'base');
+  const pin = git('-C', code, 'rev-parse', 'HEAD');
+  git('clone', '-q', '--mirror', code, source);
+  git('clone', '-q', '--mirror', source, pcMirror);
+
+  const nowIso = '2026-12-08T16:00:00Z';
+  const oldTime = new Date('2026-12-06T09:00:00Z');
+  const requeuedTime = new Date('2026-12-08T05:00:00Z');
+  const recentFailTime = new Date('2026-12-08T14:00:00Z');
+  const runningTime = new Date('2026-12-08T15:05:00Z');
+  const pathFor = (...parts) => path.join(pc, ...parts);
+
+  // Running queue bat naming only the job folder opus3065, plus a live waiter naming only opus3065.
+  put(pathFor('queue/running', 'q_gpu3065r6_trim_1a135602_1208.bat'),
+    '@echo off\r\ncall "%USERPROFILE%\\Downloads\\voidsworn_test\\opus3065\\OPUS3065_TRIM_r6_1a135602.bat"\r\n');
+  const jobWaiter = put(pathFor('board', 'wait_opus3065.ps1'), '# wait on opus3065\n');
+
+  // 1. Running attempt (unended): must be kept by the running bat and live process.
+  const runAtt = 'out_20261208_150443_30003';
+  const runCache = put(pathFor('opus3065', runAtt, 'head/godot/.godot/imported/ship.ctex'), 'running');
+  const runScratch = put(pathFor('opus3065', runAtt, 'scratch/test.glb'), 'running scratch');
+  put(pathFor('opus3065', runAtt, 'repo_commit.txt'), `${pin}\n`);
+  put(pathFor('opus3065', runAtt, 'status.txt'), '[12/08/2026 15:04:43] job start\r\n[12/08/2026 15:05:00] step head import start\r\n');
+  dateTree(pathFor('opus3065', runAtt), runningTime);
+
+  // 2. Ended attempt ("done: requeued on current tools"): import cache must be removed; unrelayed scratch stays under relay proof.
+  const reqAtt = 'out_20261208_045552_15770';
+  const reqCache = put(pathFor('opus3065', reqAtt, 'head/godot/.godot/imported/ship.ctex'), 'requeued cache');
+  const reqScratch = put(pathFor('opus3065', reqAtt, 'scratch/unique.glb'), 'requeued scratch');
+  put(pathFor('opus3065', reqAtt, 'repo_commit.txt'), `${pin}\n`);
+  put(pathFor('opus3065', reqAtt, 'status.txt'),
+    '[12/08/2026 04:55:52] job start\r\n[12/08/2026 04:56:00] head import skipped: requeued on current tools\r\ndone: requeued on current tools\r\nall done Tue 12/08/2026  4:56:01.00\r\nslot slot_gpu_1 let go\r\n');
+  put(pathFor('opus3065', reqAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3065', reqAtt), requeuedTime);
+
+  // 3. Failed under 24 h: not kept by the running bat; kept by the 24 h failed-run hold on scratch.
+  const failRecentAtt = 'out_20261208_110002_20002';
+  const failRecentScratch = put(pathFor('opus3065', failRecentAtt, 'scratch/test.glb'), 'failed under 24h');
+  put(pathFor('opus3065', failRecentAtt, 'repo_commit.txt'), `${pin}\n`);
+  put(pathFor('opus3065', failRecentAtt, 'status.txt'),
+    '[12/08/2026 11:00:02] job start\r\ndone FAILED: render\r\nall done Tue 12/08/2026 11:05:00.00\r\n');
+  put(pathFor('opus3065', failRecentAtt, 'done.txt'), 'FAILED: render\r\n');
+  dateTree(pathFor('opus3065', failRecentAtt), recentFailTime);
+
+  // 4. Status-only requeued attempt (no done.txt) and old failed (>24 h) scratch: both released and removed.
+  const statusOnlyAtt = 'out_20261208_050000_40001';
+  const statusOnlyCache = put(pathFor('opus3065', statusOnlyAtt, 'head/godot/.godot/imported/ship.ctex'), 'status-only requeued');
+  put(pathFor('opus3065', statusOnlyAtt, 'status.txt'),
+    '[12/08/2026 05:00:00] job start\r\ndone: requeued on current tools\r\nall done Tue 12/08/2026  5:00:10.00\r\n');
+  dateTree(pathFor('opus3065', statusOnlyAtt), requeuedTime);
+
+  const failOldAtt = 'out_20261206_090000_10001';
+  const failOldScratch = put(pathFor('opus3065', failOldAtt, 'scratch/test.glb'), 'failed over 24h');
+  put(pathFor('opus3065', failOldAtt, 'repo_commit.txt'), `${pin}\n`);
+  put(pathFor('opus3065', failOldAtt, 'done.txt'), 'FAILED: old render\r\n');
+  dateTree(pathFor('opus3065', failOldAtt), oldTime);
+
+  // 5. Mid-step requeue line without terminal done line: still unended, must stay kept by the running bat.
+  const midStepAtt = 'out_20261208_050500_40002';
+  const midStepCache = put(pathFor('opus3065', midStepAtt, 'head/godot/.godot/imported/ship.ctex'), 'mid-step');
+  put(pathFor('opus3065', midStepAtt, 'status.txt'),
+    '[12/08/2026 05:05:00] job start\r\n[12/08/2026 05:05:10] head import skipped: requeued on current tools\r\n');
+  dateTree(pathFor('opus3065', midStepAtt), requeuedTime);
+
+  // 6. Ended attempts explicitly named by a queue bat (leaf name or inner path), live waiter, or running process: all kept.
+  const batLeafAtt = 'out_20261208_060000_50001';
+  const batLeafCache = put(pathFor('opus3065', batLeafAtt, 'head/godot/.godot/imported/ship.ctex'), 'bat leaf');
+  put(pathFor('opus3065', batLeafAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  put(pathFor('queue', 'q_explicit_attempt.bat'), `call timing.bat ${batLeafAtt}\r\n`);
+  dateTree(pathFor('opus3065', batLeafAtt), requeuedTime);
+
+  const batInnerAtt = 'out_20261208_061000_50002';
+  const batInnerCache = put(pathFor('opus3068', batInnerAtt, 'head/godot/.godot/imported/ship.ctex'), 'bat inner');
+  put(pathFor('opus3068', batInnerAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  put(pathFor('queue', 'q_explicit_inner.bat'), `rem check opus3068\\${batInnerAtt}\\out_head\\summary.md\r\n`);
+  dateTree(pathFor('opus3068', batInnerAtt), requeuedTime);
+
+  const batInnerSiblingAtt = 'out_20261208_061100_50009';
+  const batInnerSiblingCache = put(pathFor('opus3068', batInnerSiblingAtt, 'head/godot/.godot/imported/ship.ctex'), 'bat inner sibling');
+  put(pathFor('opus3068', batInnerSiblingAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3068', batInnerSiblingAtt), requeuedTime);
+
+  const waiterAtt = 'out_20261208_062000_50003';
+  const waiterCache = put(pathFor('opus3065', waiterAtt, 'head/godot/.godot/imported/ship.ctex'), 'waiter att');
+  put(pathFor('opus3065', waiterAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  const attWaiter = put(pathFor('board', 'wait_attempt_50003.ps1'), `# wait on ${waiterAtt}\n`);
+  dateTree(pathFor('opus3065', waiterAtt), requeuedTime);
+
+  const procAtt = 'out_20261208_063000_50004';
+  const procCache = put(pathFor('opus3065', procAtt, 'head/godot/.godot/imported/ship.ctex'), 'proc att');
+  put(pathFor('opus3065', procAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3065', procAtt), requeuedTime);
+
+  const soloProcAtt = 'out_20261208_064000_70001';
+  const soloProcCache = put(pathFor('opus3067', soloProcAtt, 'head/godot/.godot/imported/ship.ctex'), 'solo proc att');
+  put(pathFor('opus3067', soloProcAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3067', soloProcAtt), requeuedTime);
+
+  // 7. Pending (queued) bat naming only opus3066: keeps its unended attempt, releases its ended requeued attempt.
+  put(pathFor('queue', 'q_gpu3066_pending.bat'), 'call opus3066\\OPUS3066_TURNS.bat\r\n');
+  const pendingReqAtt = 'out_20261208_040000_60001';
+  const pendingReqCache = put(pathFor('opus3066', pendingReqAtt, 'head/godot/.godot/imported/ship.ctex'), 'pending req');
+  put(pathFor('opus3066', pendingReqAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3066', pendingReqAtt), requeuedTime);
+  const pendingRunAtt = 'out_20261208_150000_60002';
+  const pendingRunCache = put(pathFor('opus3066', pendingRunAtt, 'head/godot/.godot/imported/ship.ctex'), 'pending run');
+  put(pathFor('opus3066', pendingRunAtt, 'status.txt'), '[12/08/2026 15:00:00] job start\r\n');
+  dateTree(pathFor('opus3066', pendingRunAtt), runningTime);
+
+  const opts = {
+    USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source,
+    PC_TEST_RELAY_SOURCE: source, PC_TEST_RELAY2_SOURCE: source,
+    PC_TEST_JANITOR_NOW: nowIso, PC_TEST_SPACE_FREE_MB: String(33 * 1024),
+    PC_TEST_COMMAND_LINES: [
+      `3430 cmd.exe /c "${pathFor('opus3065', 'OPUS3065_TRIM_r6_1a135602.bat')}"`,
+      `3431 godot.exe --headless --path "${pathFor('opus3065', runAtt, 'head/godot')}" --import`,
+      `3432 powershell.exe -File "${jobWaiter}"`,
+      `3433 powershell.exe -File "${attWaiter}"`,
+      `3434 cmd.exe /c timing_check.bat ${procAtt}`,
+      `3435 cmd.exe /c timing_check.bat ${soloProcAtt}`,
+    ].join('\n'),
+  };
+  const decision = (report, dest) => report.split(/\r?\n/).find(line => line.includes(`${dest} (`)) || '';
+  const dirOf = file => path.dirname(path.dirname(file));
+  const reqCacheDir = dirOf(reqCache);
+  const statusOnlyCacheDir = dirOf(statusOnlyCache);
+  const pendingReqCacheDir = dirOf(pendingReqCache);
+  const runCacheDir = dirOf(runCache);
+  const midStepCacheDir = dirOf(midStepCache);
+  const batLeafCacheDir = dirOf(batLeafCache);
+  const batInnerCacheDir = dirOf(batInnerCache);
+  const batInnerSiblingCacheDir = dirOf(batInnerSiblingCache);
+  const waiterCacheDir = dirOf(waiterCache);
+  const procCacheDir = dirOf(procCache);
+  const soloProcCacheDir = dirOf(soloProcCache);
+  const pendingRunCacheDir = dirOf(pendingRunCache);
+  const failRecentScratchDir = path.dirname(failRecentScratch);
+  const failOldScratchDir = path.dirname(failOldScratch);
+  const reqScratchDir = path.dirname(reqScratch);
+  const runScratchDir = path.dirname(runScratch);
+
+  // Fail closed when the process list cannot be read.
+  const unreadable = ps(janitor, ['--low-space'], {
+    ...opts, PC_TEST_PROCESS_LIST_UNREADABLE: '1', PC_TEST_JANITOR_NOW: '2026-12-08T15:40:00Z',
+  });
+  assert(exists(reqCacheDir), `requeued cache must be kept when process list is unreadable\n${unreadable}`);
+  assert.match(decision(unreadable, reqCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+
+  // Real --low-space pass with timing.
+  const t0 = Date.now();
+  const log = ps(janitor, ['--low-space'], opts);
+  const elapsedMs = Date.now() - t0;
+
+  // Released and removed:
+  for (const dest of [reqCacheDir, statusOnlyCacheDir, failOldScratchDir, pendingReqCacheDir, batInnerSiblingCacheDir]) {
+    assert(!exists(dest), `${dest} should be removed\n${log}`);
+    assert.match(decision(log, dest), /^removed /, log);
+  }
+  assert.match(decision(log, failOldScratchDir), /FAILED more than 24 hours ago/);
+
+  // Kept for the right reasons:
+  for (const dest of [runCacheDir, runScratchDir, midStepCacheDir, failRecentScratchDir, reqScratchDir,
+      batLeafCacheDir, batInnerCacheDir, waiterCacheDir, procCacheDir, soloProcCacheDir, pendingRunCacheDir]) {
+    assert(exists(dest), `${dest} should be kept\n${log}`);
+  }
+  assert.match(decision(log, runCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+  assert.match(decision(log, runScratchDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+  assert.match(decision(log, midStepCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+  assert.match(decision(log, failRecentScratchDir), /^kept .*FAILED scratch has no exact match on a confirmed relay/);
+  assert.doesNotMatch(decision(log, failRecentScratchDir), /queue bat names this folder/);
+  assert.match(decision(log, reqScratchDir), /^kept .*REQUEUED scratch has no exact match on a confirmed relay/);
+  assert.doesNotMatch(decision(log, reqScratchDir), /queue bat names this folder/);
+  assert.match(decision(log, batLeafCacheDir), /^kept .*queue bat names this folder .*q_explicit_attempt\.bat/);
+  assert.match(decision(log, batInnerCacheDir), /^kept .*queue bat names this folder .*q_explicit_inner\.bat/);
+  assert.match(decision(log, waiterCacheDir), /^kept .*live waiter names this folder .*wait_attempt_50003\.ps1, PID 3433/);
+  assert.match(decision(log, procCacheDir), /^kept .*(?:queue bat names this folder|running process names this)/);
+  assert.match(decision(log, soloProcCacheDir), new RegExp(`^kept .*running process names this attempt \\(${soloProcAtt}\\)`));
+  assert.match(decision(log, pendingRunCacheDir), /^kept .*queue bat names this folder .*q_gpu3066_pending\.bat/);
+
+  console.log(`PASS #3431: live job bat keeps only running/unended attempts, releases ended requeued/failed attempts to normal rules, keeps explicit attempt refs (low-space fixture pass ${elapsedMs} ms)`);
+}
 try {
-  if (process.argv.includes('--issue-3395')) {
+  if (process.argv.includes('--issue-3431')) {
+    checkIssue3431();
+  } else if (process.argv.includes('--issue-3395')) {
     checkIssue3395();
   } else if (process.argv.includes('--issue-3380')) {
     checkBoardRelayClones();
@@ -1323,7 +1517,7 @@ try {
     if (!process.argv.includes('--issue-2777')) {
       checkInterruptedPacks('fetch');
       checkStalePacks();
-      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkBoardRelayClones(); checkIssue3395(); }
+      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkBoardRelayClones(); checkIssue3395(); checkIssue3431(); }
     }
   }
 } finally {

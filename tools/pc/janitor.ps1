@@ -701,27 +701,7 @@ function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
 # Issue 3363: nominate only known output locations. Their names are not proof that their contents can go.
 $finishedJobName = '\A(?:job|opus)(?<issue>[1-9][0-9]*)(?:[a-z_-][a-z0-9_-]*)?\z'
 function Get-EndedOutputResult($jobHome) {
-  $end = [DateTime]::MinValue
-  $state = ''
-  foreach ($name in @('done.txt','status.txt','result.txt','pilot_log.txt','out/done.txt','out/status.txt','out/result.txt')) {
-    $path = Join-Path $jobHome.FullName $name
-    if ($name.Contains('/') -and [IO.Directory]::Exists((Join-Path $jobHome.FullName 'out'))) {
-      Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $jobHome.FullName 'out') -Force)
-    }
-    $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    if (-not $file) { continue }
-    $lines = (Read-DeepFile $path) -split '\r?\n' | Where-Object { $_.Trim() -and $_ -notmatch '^all done\s*$' }
-    $last = $lines | Select-Object -Last 1
-    if ($file.LastWriteTimeUtc -ge $end) {
-      $end = $file.LastWriteTimeUtc
-      $state = if ($last -match '^(?:done )?(PASS|FAILED)(?:\s|:|$)') { $Matches[1] } else { '' }
-    }
-  }
-  if (-not $state -or $end -gt $now) { throw 'no current terminal job result' }
-  if (@($jobHome.EnumerateDirectories('out_*') | Where-Object { $_.Name -match '\Aout_\d{8}_\d{6}_\d+\z' -and $_.LastWriteTimeUtc -gt $end }).Count) {
-    throw 'a newer attempt may still be running'
-  }
-  return @{ Time = $end; State = $state }
+  return Get-CleanupEndedOutputResult $jobHome $now
 }
 function Get-FinishedOutputRows {
   foreach ($jobHome in (Get-DeepChildren $root $finishedJobName)) {
@@ -1041,14 +1021,22 @@ function Assert-EndedOutputIdle($row, $processes) {
     $targets = @($row.Scope,$row.Dir)
     $stageRoot = $row.Home
   }
-  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $processes $stageRoot
+  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $processes $stageRoot $now
   if ($stageRoot) {
     $stagePattern = [regex]::Escape($stageRoot.FullName.Replace('\','/')) + '(?=$|[/]?[\s"''])'
     foreach ($process in $processes) {
       if ("$($process.Line) $($process.Image)".Replace('\','/') -match $stagePattern) { throw 'a running process names the export staging root' }
     }
   }
-  foreach ($target in $targets) { Assert-NoProcessUses $target $processes }
+  $processTargets = $targets
+  $attemptContext = Get-CleanupAttemptContext $targets
+  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now)) {
+    $processTargets = @($targets | Where-Object { $_.FullName -ine $attemptContext.JobHome.FullName })
+  }
+  foreach ($target in $processTargets) { Assert-NoProcessUses $target $processes }
+  if ($attemptContext -and (Test-CleanupProcessNamesAttempt $attemptContext.Attempt $processes)) {
+    throw "a running process names this attempt ($($attemptContext.Attempt.Name))"
+  }
   if (Cleanup-Paused) { throw 'PC pause is active' }
 }
 function Invoke-FinishedOutputCleanup($dryRun, $limit) {
