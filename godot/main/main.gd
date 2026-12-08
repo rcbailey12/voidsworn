@@ -28,7 +28,7 @@ const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 signal battle_done(result: Dictionary)
 
 var args := {}
-var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false}
+var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false}
 var title: CanvasLayer
 var battle: Node
 var campaign: Node
@@ -571,6 +571,7 @@ func _settings_to_battle(b: Node) -> void:
 	b.reduce_motion = bool(settings.get("reduce_motion", false))   # issue 521: no key in old settings reads off
 	if b.hud != null:
 		b.hud.set_log_preferences(bool(settings.get("battle_log_enabled", true)), bool(settings.get("battle_log_collapsed", false)))
+		b.hud.set_deck_collapsed(PlayerSettings.battle_deck_collapsed(settings))
 
 
 func _on_battle_option(key: String, value) -> void:

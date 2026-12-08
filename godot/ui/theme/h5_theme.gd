@@ -1,6 +1,6 @@
 extends RefCounted
-## Authored H6-B target card & angular target-bracket theme assets, 9-patch beveled frames,
-## tactical icons, and real-silhouette paper-doll compositor (R570, issue 3350).
+## Authored H8/H5 battle HUD deck & H6-B target card theme assets, 9-patch beveled frames,
+## tactical icons, and real-silhouette paper-doll compositor (R570, issues 3350 & 3370).
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
@@ -37,6 +37,20 @@ static func theme_tex(name: String, svg_scale := 2.0) -> Texture2D:
 
 static func icon_tex(name: String, svg_scale := 2.0) -> Texture2D:
 	return _load_svg(ICON_DIR + name + ".svg", svg_scale)
+
+
+static func arc_icon(arc: String) -> Texture2D:
+	match arc.to_upper():
+		"P":
+			return icon_tex("arc_port")
+		"S":
+			return icon_tex("arc_stbd")
+		"F":
+			return icon_tex("arc_fore")
+		"A", "R":
+			return icon_tex("arc_aft")
+		_:
+			return icon_tex("arc_turret")
 
 
 static func _load_svg(path: String, svg_scale := 2.0) -> Texture2D:
@@ -78,6 +92,10 @@ static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_sc
 	return sb
 
 
+static func deck_box() -> StyleBoxTexture:
+	return _box("deck_frame", 12.0)
+
+
 static func well_box() -> StyleBoxTexture:
 	return _box("well_recessed", 10.0)
 
@@ -92,8 +110,22 @@ static func btn_box(state := "normal") -> StyleBoxTexture:
 			return _box("btn_raised_hover", 10.0)
 		"pressed":
 			return _box("btn_raised_pressed", 10.0)
+		"active":
+			return _box("btn_raised_active", 10.0)
+		"disabled":
+			return _box("btn_raised_disabled", 10.0)
 		_:
 			return _box("btn_raised", 10.0)
+
+
+static func ember_box(state := "normal") -> StyleBoxTexture:
+	match state:
+		"hover":
+			return _box("btn_ember_hover", 10.0)
+		"pressed":
+			return _box("btn_ember_pressed", 10.0)
+		_:
+			return _box("btn_ember", 10.0)
 
 
 static func chip_box() -> StyleBoxTexture:
@@ -102,6 +134,10 @@ static func chip_box() -> StyleBoxTexture:
 
 static func los_box() -> StyleBoxTexture:
 	return _box("badge_los", 8.0)
+
+
+static func fleet_slot_box(active: bool) -> StyleBoxTexture:
+	return _box("fleet_slot_active" if active else "fleet_slot", 10.0)
 
 
 static func target_brackets_box(firing := false) -> StyleBoxTexture:

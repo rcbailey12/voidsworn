@@ -8603,6 +8603,10 @@ func _on_action(name: String, arg) -> void:
 			hud.set_log_preferences(hud.log_enabled, not hud.log_collapsed)
 			option_changed.emit("battle_log_collapsed", hud.log_collapsed)
 			_frame_planning()
+		"deck_collapse":
+			hud.set_deck_collapsed(not hud.deck_collapsed)
+			option_changed.emit("battle_deck_collapsed", hud.deck_collapsed)
+			_frame_planning()
 		"grid":
 			board.toggle_tactical_grid()
 			_open_menu()

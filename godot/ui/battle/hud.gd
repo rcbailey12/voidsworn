@@ -68,6 +68,7 @@ var log_text: RichTextLabel
 var log_open := false
 var log_enabled := true
 var log_collapsed := false
+var deck_collapsed := false
 var _log_follow_folded := false
 var banner_lbl: Label
 var tip: PanelContainer
@@ -96,7 +97,7 @@ var legend: PanelContainer
 var legend_open := false
 var _legend := {}                   # {title, desc, rows: [[name, colour, effect]]}
 
-var ledger                          # the orders sheet (ledger.gd): what the player sees
+var ledger                          # the H8 split-corner deck and fleet rail (ledger.gd): what the player sees
 var target_card: TargetCard         # the H6-B hover readout and pinned target card (target_card.gd)
 const CommsBanner := preload("res://ui/battle/comms_banner.gd")
 var comms: CommsBanner
@@ -178,6 +179,7 @@ func _build_ledger() -> void:
 	ledger.log_enabled = log_enabled
 	ledger.log_collapsed = log_collapsed or _log_follow_folded
 	ledger.log_follow_folded = _log_follow_folded
+	ledger.deck_collapsed = deck_collapsed
 	ledger.act.connect(func(n: String, arg: Variant) -> void: action.emit(n, arg))
 	ledger.hover_tip.connect(_ledger_tip)
 	# the board's hover tip belongs to the board: it goes when the pointer comes onto the sheet (the board gets no motion there)
@@ -725,6 +727,17 @@ func set_log_preferences(enabled: bool, collapsed: bool) -> void:
 		ledger.mark()
 
 
+func set_deck_collapsed(collapsed: bool) -> void:
+	if deck_collapsed == collapsed and (ledger == null or ledger.deck_collapsed == collapsed):
+		return
+	deck_collapsed = collapsed
+	if ledger != null:
+		ledger.deck_collapsed = collapsed
+		ledger.mark()
+	if root != null:
+		_layout()
+
+
 func _full_log_visible() -> bool:
 	return log_open and not _log_follow_folded and not bool(_last.get("letterbox", false))
 
@@ -753,8 +766,9 @@ func _layout_log() -> void:
 		return
 	ledger.ensure_layout()
 	var vs := root.get_viewport_rect().size
-	var bottom: float = ledger.sheet_r.position.y - s(12)
-	var h := minf(vs.y * 0.54, bottom - s(154))
+	var right_top: float = ledger.right_deck_top()
+	var bottom: float = minf(ledger.sheet_r.position.y, right_top) - s(12)
+	var h := minf(vs.y * 0.54, maxf(float(s(140)), bottom - s(154)))
 	var margin := s(Ledger.MARGIN)
 	log_panel.offset_right = -margin
 	log_panel.offset_left = -margin - minf(s(LOG_W), vs.x * 0.75)
@@ -873,10 +887,16 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	dtip.reset_size()
 	var vs := root.get_viewport_rect().size
 	var p: Vector2
-	if at.y >= ledger.sheet_r.position.y:
+	var right_top: float = ledger.right_deck_top()
+	if at.x >= vs.x * 0.5 and at.y >= right_top:
+		var top_y: float = right_top
+		if ledger.log_r.has_area() and at.x + dtip.size.x > ledger.log_r.position.x:
+			top_y = minf(top_y, ledger.log_r.position.y)
+		p = Vector2(at.x, top_y - dtip.size.y - s(10))
+	elif at.y >= ledger.sheet_r.position.y:
 		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - s(10))
 		if p.x + dtip.size.x > vs.x * 0.67 and ledger.log_r.has_area():
-			p.y = ledger.log_r.position.y - dtip.size.y - s(10)
+			p.y = minf(p.y, ledger.log_r.position.y - dtip.size.y - s(10))
 	elif at.x < vs.x * 0.5:
 		p = at + Vector2(s(20), s(28))
 	else:
@@ -1532,9 +1552,10 @@ func _layout() -> void:
 		comms.place(ledger.comms_slot, k, comms_still, ledger.visible and not log_open
 			and not is_instance_valid(menu) and not is_instance_valid(endcard)
 			and not bool(_last.get("loading", false)) and ledger.ask.is_empty())
-	# top right, under the Nemesis line: the terrain key, right aligned at the sheet's right margin
-	var right := vs.x - s(52)
-	var below := float(s(150))
+	# top right, under the enemy faction card: the terrain key, right aligned at the sheet's right margin
+	ledger.ensure_layout()
+	var right := vs.x - s(Ledger.MARGIN)
+	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
 		legend.reset_size()
 		legend.position = Vector2(right - legend.size.x, below).round()

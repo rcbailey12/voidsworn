@@ -1,23 +1,25 @@
 extends SceneTree
-## Issue 3350 (R570): headless check for the H6-B hover-then-pin target card on the KEEL battle HUD.
+## Issues 3350 & 3370 (R570): headless check for the H8-1 / H8-5 collapsible split-corner battle HUD
+## and the H6-B hover-then-pin target card.
 ## Opens the real HUD with rules-derived 6 vs 6 fleet data and live battle.tscn, verifying:
-##   1. KEEL bottom shelf remains intact while H8 deck split waits on Ryan's pick;
-##   2. H6-B Stage 1 hover readout (hull, Glacier shield, best hit %);
-##   3. H6-B Stage 2 pinned target card (paper-doll, Glacier shield bar with zero circle halos, armour/evasion chips,
-##      per-weapon hit %, clickable PROW/MID/ENG called-shot picking, visible Close button & close cue, single-card switch);
-##   4. All four ways to close the pinned card (Close button, Esc, empty-space click, second click on same ship)
-##      in both HUD unit checks and live battle.tscn (two real clicks on an in-range enemy close without firing);
-##   5. Zero ring or circle nodes drawn anywhere on fire (hex highlight + authored angular corner brackets only);
-##   6. Zero overlaps at 6 vs 6 (shelf, corners, pinned card, hover readout, and all 12 ship plates),
-##      plus 17 px text floor and 4.5:1 contrast.
+##   1. Default H8-1 compact corners (ship card bottom-left, weapons stacked over orders bottom-right,
+##      open bottom center >= 50%, authored SVG art, zero circles/rings);
+##   2. Collapse toggle switches to H8-5 micro corners (smaller ship card, tighter weapons list,
+##      single-row icon-only orders with name + hotkey on hover) and expands back to H8-1;
+##   3. Settings save & reload persistence (battle_deck_collapsed defaults to false, survives save + reload);
+##   4. H6-B Stage 1 hover readout & Stage 2 pinned target card (called-shot picking, all 4 close paths,
+##      no accidental fire on 2nd click, explicit Fire commits, zero rings on fire);
+##   5. Zero overlaps at 6 vs 6 in both H8-1 and H8-5 states, plus 17 px text floor and 4.5:1 contrast.
 ## Run: godot --headless --path godot --script res://ui/battle/test/h5_h6b_hud_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
+const Main := preload("res://main/main.gd")
 const BattleScene := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
+const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const ShipSections := preload("res://ui/battle/ship_section_state.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
@@ -197,10 +199,81 @@ func _run() -> void:
 	h.ledger.ensure_layout()
 	await process_frame
 
-	# 1. Verify KEEL bottom shelf stays intact (H8 deck split waits on Ryan's pick) and exposes _orders.
-	check(h.ledger.sheet_r.has_area() and h.ledger.has_method("_orders"), "1080p: KEEL bottom shelf is intact with _orders")
-	check(h.ledger.sheet_r.position.y >= 700.0 and h.ledger.sheet_r.end.y <= 1080.0,
-		"1080p: KEEL shelf sits in its bottom band (y=%.0f..%.0f)" % [h.ledger.sheet_r.position.y, h.ledger.sheet_r.end.y])
+	# 1. Verify default H8-1 split-corner deck, open bottom center, authored SVGs, zero circles, and H8-5 collapse toggle.
+	check(not h.deck_collapsed and not h.ledger.deck_collapsed, "Default battle deck starts expanded (H8-1)")
+	check(h.ledger.ship_r.has_area() and h.ledger.weapons_r.has_area() and h.ledger.orders_r.has_area() and h.ledger.has_method("_orders"),
+		"1080p H8-1: split-corner ship, weapons, and orders panels are laid out and _orders is exposed")
+	var h8_1_ship: Rect2 = h.ledger.ship_r
+	var h8_1_weapons: Rect2 = h.ledger.weapons_r
+	var h8_1_orders: Rect2 = h.ledger.orders_r
+	var open_center_1: float = h8_1_orders.position.x - h8_1_ship.end.x
+	check(h8_1_weapons.end.y < h8_1_orders.position.y and absf(h8_1_ship.end.y - h8_1_orders.end.y) <= 2.0,
+		"1080p H8-1: weapons stack above orders on the right and both corners snap to the bottom baseline")
+	check(open_center_1 >= 960.0 and not h.over_ui(Vector2(960.0, 1020.0)),
+		"1080p H8-1: bottom center stays wide open (%.0f px clear, %.1f%% of width)" % [open_center_1, open_center_1 / 1920.0 * 100.0])
+	var led_src := FileAccess.get_file_as_string("res://ui/battle/ledger.gd")
+	check(not led_src.contains("shield_ring") and not led_src.contains("draw_circle") and not led_src.contains("draw_arc"),
+		"H8 bottom deck draws zero circles or shield rings")
+	check(H5.deck_box().texture != null and H5.ember_box("normal").texture != null and H5.theme_tex("pip_move_lit") != null
+		and H5.theme_tex("pip_move_crippled") != null and Icons.glyph("deck_collapse") != null and Icons.glyph("deck_expand") != null
+		and Icons.glyph("brace") != null and Icons.glyph("surge") != null and Icons.glyph("turn_left") != null
+		and Icons.glyph("turn_right") != null and Icons.glyph("undo") != null and Icons.glyph("arc_fore") != null,
+		"Authored H8/H5 SVG frames, move pips, arc icons, and order icons load cleanly")
+
+	# Verify clicking the collapse toggle button emits deck_collapse and switches cleanly to H8-5 micro corners.
+	var toggle_seen: Array = []
+	var tog_cb := func(n: String, _arg: Variant) -> void:
+		if n == "deck_collapse":
+			toggle_seen.append(n)
+			h.set_deck_collapsed(not h.deck_collapsed)
+	h.action.connect(tog_cb)
+	check(h.ledger.toggle_r.has_area(), "1080p H8-1: collapse toggle control has a clickable rect")
+	h.ledger._gui_input(_click_event(h.ledger.toggle_r.get_center(), true))
+	h.ledger._gui_input(_click_event(h.ledger.toggle_r.get_center(), false))
+	h.ledger.ensure_layout()
+	var h8_5_ship: Rect2 = h.ledger.ship_r
+	var h8_5_weapons: Rect2 = h.ledger.weapons_r
+	var h8_5_orders: Rect2 = h.ledger.orders_r
+	var open_center_5: float = h8_5_orders.position.x - h8_5_ship.end.x
+	check(toggle_seen.size() == 1 and h.deck_collapsed and h.ledger.deck_collapsed,
+		"Clicking collapse control switches deck to H8-5 compact mode")
+	check(h8_5_ship.get_area() < h8_1_ship.get_area() and h8_5_weapons.size.y < h8_1_weapons.size.y
+		and h8_5_orders.size.y < h8_1_orders.size.y and open_center_5 > open_center_1,
+		"H8-5 micro corners shrink ship, weapons, and orders while widening open center (%.0f -> %.0f px)" % [open_center_1, open_center_5])
+	# H8-5 orders below END SHIP are icon-only on one row, with full name and hotkey in hover tips.
+	var order_acts := ["brace", "ability", "rotl", "rotr", "command", "undo", "next"]
+	var h8_5_order_hits: Array = h.ledger.hits.filter(func(hit): return str(hit.act) in order_acts)
+	var h8_5_ys := {}
+	var h8_5_tips_ok := true
+	var h8_5_icon_only := true
+	for hit in h8_5_order_hits:
+		var hr: Rect2 = hit.r
+		h8_5_ys[int(round(hr.position.y))] = true
+		var tip := str(hit.tip)
+		if hit.act == "brace" and not tip.contains("Brace (B)"):
+			h8_5_tips_ok = false
+		if hit.act == "rotl" and not tip.contains("Turn left (Q)"):
+			h8_5_tips_ok = false
+		if hit.act == "rotr" and not tip.contains("Turn right (E)"):
+			h8_5_tips_ok = false
+		if hit.act == "undo" and not tip.contains("Backspace"):
+			h8_5_tips_ok = false
+		for it in h.ledger.items:
+			if hr.grow(-1.0).intersects(h.ledger.item_rect(it)):
+				h8_5_icon_only = false
+	check(h8_5_order_hits.size() >= 5 and h8_5_ys.size() == 1,
+		"H8-5 places orders on a single horizontal row under END SHIP (%d buttons, %d row(s))" % [h8_5_order_hits.size(), h8_5_ys.size()])
+	check(h8_5_icon_only, "H8-5 order row is icon-only with zero text clutter on the buttons")
+	check(h8_5_tips_ok, "H8-5 icon-only order buttons expose full name and hotkey on hover")
+
+	# Click toggle again to expand back to H8-1.
+	h.ledger._gui_input(_click_event(h.ledger.toggle_r.get_center(), true))
+	h.ledger._gui_input(_click_event(h.ledger.toggle_r.get_center(), false))
+	h.ledger.ensure_layout()
+	h.action.disconnect(tog_cb)
+	check(toggle_seen.size() == 2 and not h.deck_collapsed and not h.ledger.deck_collapsed
+		and h.ledger.ship_r == h8_1_ship and h.ledger.orders_r == h8_1_orders,
+		"Clicking toggle again expands cleanly back to H8-1 default corners")
 
 	# 2. Build rules-derived H6-B hover & pinned payloads for enemies 0 and 1.
 	var e0_v: Dictionary = by_id[e0_id]
@@ -370,20 +443,115 @@ func _run() -> void:
 			"sections": ShipSections.read(eu), "disabled": false, "crippled": false, "spent": false, "generator_lost": false,
 		}, false, 120.0, h.k, 0)
 	h.plates_root.place(h.hud_blockers(), vs, h.k)
-	check(h.plate_names_under_panels() == 0, "6v6: zero ship plates sit under the H5 deck, rail, corners, or H6-B cards")
-	check(h.plates_root.overlap_count() == 0, "6v6: zero ship plates overlap each other")
+	check(h.plate_names_under_panels() == 0, "6v6 H8-1: zero ship plates sit under the H8-1 deck, rail, corners, or H6-B cards")
+	check(h.plates_root.overlap_count() == 0, "6v6 H8-1: zero ship plates overlap each other")
+
+	# Re-verify 6v6 no-overlap with deck collapsed to H8-5 as well.
+	h.set_deck_collapsed(true)
+	h.ledger.ensure_layout()
+	h._layout()
+	h.plates_root.place(h.hud_blockers(), vs, h.k)
+	var pin_r5 := h.target_card.pinned_rect()
+	var hov_r5 := h.target_card.hover_rect()
+	var card_hits_hud_5 := false
+	for b5: Rect2 in h._target_card_blockers():
+		if pin_r5.grow(-1.0).intersects(b5) or hov_r5.grow(-1.0).intersects(b5):
+			card_hits_hud_5 = true
+	check(not card_hits_hud_5 and h.plate_names_under_panels() == 0 and h.plates_root.overlap_count() == 0,
+		"6v6 H8-5: zero overlaps among collapsed deck, H6-B cards, and all 12 ship plates")
 
 	h.queue_free()
 	await process_frame
 
-	# 7. Real battle.tscn verification: all 4 close paths on an in-range enemy (no accidental fire on 2nd click),
+	# 7. Real battle.tscn verification: settings save & reload persistence for deck collapse,
+	# all 4 close paths on an in-range enemy (no accidental fire on 2nd click),
 	# explicit Fire action still commits, and zero ring or circle node is drawn anywhere on fire
 	# (hex highlight + authored angular corner brackets only).
+	await _verify_deck_settings_persistence()
 	await _verify_live_battle_close_and_fire()
 
 	StaticCaches.clear_all()
-	print("%s: H5/H6-B battle HUD check: %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails])
+	print("%s: H8/H6-B battle HUD check: %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
+
+
+func _verify_deck_settings_persistence() -> void:
+	# Back up any existing user://settings.json and .bak so local runs never clobber Ryan's settings.
+	var p := Main.SETTINGS_PATH
+	var bak_p := p + ".bak"
+	var had_p := FileAccess.file_exists(p)
+	var prev_p := FileAccess.get_file_as_string(p) if had_p else ""
+	var had_bak := FileAccess.file_exists(bak_p)
+	var prev_bak := FileAccess.get_file_as_string(bak_p) if had_bak else ""
+
+	# Start from an old settings file lacking battle_deck_collapsed: must default to expanded (H8-1).
+	var f0 := FileAccess.open(p, FileAccess.WRITE)
+	if f0 != null:
+		f0.store_string('{"sound": true, "ui_scale": 1.0}')
+		f0.close()
+	var m1 := Main.new()
+	m1._load_settings()
+	var b1 = BattleScene.instantiate()
+	b1.tips_off = true
+	b1.external = true
+	b1.hud = HUD.new()
+	root.add_child(b1.hud)
+	await process_frame
+	m1._settings_to_battle(b1)
+	check(not bool(m1.settings.get("battle_deck_collapsed", true)) and not b1.hud.deck_collapsed and not b1.hud.ledger.deck_collapsed,
+		"Settings persistence: missing battle_deck_collapsed defaults to expanded H8-1")
+
+	# Simulate clicking deck collapse through the real battle -> Main option_changed -> save_settings path.
+	b1.hud.set_deck_collapsed(true)
+	b1.option_changed.emit("battle_deck_collapsed", true)
+	check(m1.last_settings_ok and bool(m1.settings.get("battle_deck_collapsed", false)),
+		"Settings persistence: toggling deck collapse writes battle_deck_collapsed=true to settings.json")
+
+	# Reload settings in a brand-new Main + HUD instance and verify H8-5 survives restart.
+	var m2 := Main.new()
+	m2._load_settings()
+	var b2 = BattleScene.instantiate()
+	b2.tips_off = true
+	b2.external = true
+	b2.hud = HUD.new()
+	root.add_child(b2.hud)
+	await process_frame
+	m2._settings_to_battle(b2)
+	check(bool(m2.settings.get("battle_deck_collapsed", false)) and b2.hud.deck_collapsed and b2.hud.ledger.deck_collapsed,
+		"Settings persistence: collapsed H8-5 deck choice survives a settings save and reload")
+
+	# Toggle back to expanded H8-1, save, and reload again.
+	b2.hud.set_deck_collapsed(false)
+	b2.option_changed.emit("battle_deck_collapsed", false)
+	var m3 := Main.new()
+	m3._load_settings()
+	check(not bool(m3.settings.get("battle_deck_collapsed", true)),
+		"Settings persistence: expanding back to H8-1 persists across reload")
+
+	b1.hud.queue_free()
+	b2.hud.queue_free()
+	b1.free()
+	b2.free()
+	m1.free()
+	m2.free()
+	m3.free()
+	await process_frame
+
+	# Restore original user://settings.json and .bak cleanly.
+	if had_p:
+		var rf := FileAccess.open(p, FileAccess.WRITE)
+		if rf != null:
+			rf.store_string(prev_p)
+			rf.close()
+	elif FileAccess.file_exists(p):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	if had_bak:
+		var rb := FileAccess.open(bak_p, FileAccess.WRITE)
+		if rb != null:
+			rb.store_string(prev_bak)
+			rb.close()
+	elif FileAccess.file_exists(bak_p):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(bak_p))
 
 
 func _battle_idle(b) -> bool:

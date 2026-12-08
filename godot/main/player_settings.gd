@@ -3,6 +3,7 @@ extends RefCounted
 
 const PATH := "user://settings.json"
 const NEBULA_WAKE_DEFAULT := true
+const BATTLE_DECK_COLLAPSED_DEFAULT := false
 
 
 static func read_file(path: String) -> Variant:
@@ -24,3 +25,7 @@ static func nebula_wake(settings: Dictionary, args: Dictionary = {}) -> bool:
 		return str(args["nebula_wake"]) == "true"
 	# Issue 1079: only the new key counts. Older builds saved an off-by-default value under "nebula_wake".
 	return bool(settings.get("nebula_wake_on", NEBULA_WAKE_DEFAULT))
+
+
+static func battle_deck_collapsed(settings: Dictionary) -> bool:
+	return bool(settings.get("battle_deck_collapsed", BATTLE_DECK_COLLAPSED_DEFAULT))

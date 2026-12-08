@@ -38,7 +38,16 @@ func _parts() -> Array:
 	var out: Array = []
 	var lg = h.ledger
 	if lg != null and lg.is_visible_in_tree() and lg.modulate.a > 0.05:
-		out.append(["KEEL shelf", Rect2(lg.get_global_position() + lg.sheet_r.position, lg.sheet_r.size)])
+		var off: Vector2 = lg.get_global_position()
+		if not lg.playing:
+			if lg.ship_r.has_area():
+				out.append(["H8 ship card", Rect2(off + lg.ship_r.position, lg.ship_r.size)])
+			if lg.weapons_r.has_area():
+				out.append(["H8 weapons panel", Rect2(off + lg.weapons_r.position, lg.weapons_r.size)])
+			if lg.orders_r.has_area():
+				out.append(["H8 orders panel", Rect2(off + lg.orders_r.position, lg.orders_r.size)])
+			if lg.rail_r.has_area():
+				out.append(["fleet rail", Rect2(off + lg.rail_r.position, lg.rail_r.size)])
 		if lg.log_r.has_area() and not h.log_open:
 			out.append(["floating log", lg.log_r])
 	if h.target_card != null and h.target_card.is_visible_in_tree() and h.target_card.modulate.a > 0.05:
@@ -163,8 +172,15 @@ func run(battle) -> void:
 		_note(absf(b.hud.k - b.hud.scale_for(b.get_viewport().get_visible_rect().size)) < 0.01 and b.hud.log_text.get_line_count() == nlog and not b.hud.ledger.card.is_empty() and b.hud.plates.size() > 0,
 			"rebuild: scale %.2f, log lines %d (were %d), activation shown %s, %d nameplates" % [b.hud.k, b.hud.log_text.get_line_count(), nlog, str(not b.hud.ledger.card.is_empty()), b.hud.plates.size()])
 	_check_fire_tips("opening")
-	# 1. the opening hand-over
+	# 1. the opening hand-over (default expanded H8-1 corners)
 	await _shot("1_battle_start")
+	# 1b. collapsed micro corners (H8-5 single-row icon orders), then restore H8-1
+	b.hud.set_deck_collapsed(true)
+	b.hud.ledger.ensure_layout()
+	_note(b.hud.deck_collapsed and b.hud.ledger.deck_collapsed, "1b_deck_collapsed: H8-5 compact deck active")
+	await _shot("1b_deck_collapsed")
+	b.hud.set_deck_collapsed(false)
+	b.hud.ledger.ensure_layout()
 	# 2. a move hex hovered: the farthest reachable hex, with its tip
 	b._update_reach()
 	var far = null
