@@ -53,12 +53,12 @@ set "PYTHONDONTWRITEBYTECODE=1"
 set "OMP_NUM_THREADS=4"
 pushd "%OJ_REPO%"
 set "PC_GPU_MODE=none"
-set "JW_STEP=meridian Mantaflow sim (CPU)" & set "JW_EXPECT=%B%" & call "%JW%" run 2400 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%B%" --only meridian_death --ship-root "%OJ_REPO%\godot\assets\ships" --phase sim > "%OJ_OUT%\sim.txt" 2>&1
+set "JW_STEP=meridian Mantaflow sim CPU" & set "JW_EXPECT=%B%" & call "%JW%" run 2400 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%B%" --only meridian_death --ship-root "%OJ_REPO%\godot\assets\ships" --phase sim > "%OJ_OUT%\sim.txt" 2>&1
 if errorlevel 1 (popd & exit /b 1)
 set "PC_GPU_SHARED_WHY=a picture bake that times nothing, so it shares the GPU"
 set "PC_GPU_MODE=shared"
 set "PC_GPU_WEIGHT=2"
-set "JW_STEP=meridian Cycles render (GPU)" & set "JW_EXPECT=%B%\bake.json" & call "%JW%" run 3600 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%B%" --only meridian_death --ship-root "%OJ_REPO%\godot\assets\ships" --phase render > "%OJ_OUT%\render.txt" 2>&1
+set "JW_STEP=meridian Cycles render GPU" & set "JW_EXPECT=%B%\bake.json" & call "%JW%" run 3600 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/pilot/bake_pilots.py -- "%B%" --only meridian_death --ship-root "%OJ_REPO%\godot\assets\ships" --phase render > "%OJ_OUT%\render.txt" 2>&1
 if errorlevel 1 (popd & exit /b 1)
 set "PC_GPU_MODE="
 set "PC_GPU_WEIGHT="
