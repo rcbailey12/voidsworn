@@ -26,6 +26,8 @@ var manifest := {"hulls": {}, "hi": {}, "rocks": {}, "sky": "", "ships": {}}
 var ships_only := false
 var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
+var start_manifest_ok := false   # issue 3081: the run began from a readable manifest (the stale-part prune needs it)
+var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
 
 
 func _init() -> void:
@@ -48,6 +50,7 @@ func _init() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root))
 	t_start = Time.get_ticks_msec()
 	var old = _read_json(gen_root.path_join("manifest.json"))
+	start_manifest_ok = old is Dictionary
 	if old is Dictionary and not force:
 		manifest = old
 		for k in ["hulls", "hi", "rocks", "ships"]:
@@ -373,16 +376,63 @@ func _build_a4_ships() -> void:
 		if _cached(manifest["ships"], code, out):
 			continue
 		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp}
-		if _glb_to_scene(src, out, code):
+		if not _glb_to_scene(src, out, code):
+			import_failures.append(code)
+		else:
 			for extra in [["_damage", gen_root.path_join("damage/%s_damage.scn")], ["_wreck", gen_root.path_join("wreck/%s_wreck.scn")]]:
 				var sp := base.path_join(code).path_join(code + extra[0] + ".glb")
-				if FileAccess.file_exists(sp) and _glb_to_scene(sp, extra[1] % code, code + extra[0]):
+				if not FileAccess.file_exists(sp):
+					continue
+				if _glb_to_scene(sp, extra[1] % code, code + extra[0]):
 					e[extra[0].substr(1)] = extra[1] % code
+				else:
+					import_failures.append(code + extra[0])
 			manifest["ships"][code] = e
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])
 	manifest.erase("next_ship")
+	_prune_stale_parts()
 	_check_a4_ships()
+
+
+# Issue 3081: a hull re-exported without breach parts or wreck chunks loses its manifest's damage and wreck rows, but the
+# old scene files stayed in gen/damage and gen/wreck (19 of each on the PC, Dec 6). Nothing loads them, yet the export
+# packed them, and they still named maps the package no longer carries. This removes such a scene only when the refresh
+# proves it was replaced on purpose (Artoo on PR 3088): the run began from a readable manifest and imported everything it
+# tried, the hull has a current row (this generator, this source stamp) that names no such part, and the hull's folder
+# holds no such part glb. Anything else keeps the file and prints why.
+func _prune_stale_parts() -> void:
+	if not start_manifest_ok:
+		print("[assets] stale part prune skipped: the run began without a readable manifest")
+		return
+	if not import_failures.is_empty():
+		print("[assets] stale part prune skipped: imports failed this run: %s" % ", ".join(PackedStringArray(import_failures)))
+		return
+	for d in ["damage", "wreck"]:
+		var dir := gen_root.path_join(d)
+		var da := DirAccess.open(dir)
+		if da == null:
+			continue
+		for f in da.get_files():
+			var suffix := "_%s.scn" % d
+			if not f.ends_with(suffix):
+				continue
+			var p := dir.path_join(f)
+			var code := f.trim_suffix(suffix)
+			var e = manifest["ships"].get(code)
+			var why := ""
+			if not (e is Dictionary):
+				why = "no manifest row for " + code
+			elif str(e.get(d, "")) == p:
+				continue   # the row names it: in use
+			elif int(e.get("v", 0)) != GEN_VERSION or str(e.get("src", "")) != source_stamp(ships_base, code):
+				why = "the row for %s is not current" % code
+			elif FileAccess.file_exists(ships_base.path_join(code).path_join(code + "_" + d + ".glb")):
+				why = "%s still has a %s glb" % [code, d]
+			if why != "":
+				print("[assets] kept %s (%s)" % [p, why])
+			elif DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) == OK:
+				print("[assets] removed stale %s scene %s (%s has a current row with no %s part)" % [d, p, code, d])
 
 
 # Shared by the builder and the install readback. The new stamp format also refreshes older ship scenes once.

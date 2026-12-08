@@ -70,6 +70,38 @@ What that means for every sound:
 - Acid Thorns (issues 1877 and 2327, Nov 29 2026): wave T take 3 for all three beats. `chorus.tendril` fires on
   `gun_spine` at Bioplasma's level, bites on `hit_acid`, and plays `hit_thorn_crumble` 1.15 effect seconds after contact.
 
+## 2b. ElevenLabs prompt traps (issue 3147, Neon ear review Dec 6 2026)
+
+Words that made the sound-effect model (eleven_text_to_sound_v3) give the wrong sound. Leave them out of every prompt, and
+check a new list against this before a paid run. Source: Neon's J1 ear reviews (ear_3147_sound_j1_1206.md on branch neon/issue-3147-ear, 9 of 23 rows failed; contrib/neon/reviews/ear_3147_sound_j1_r2.md, 2 of 11).
+- **Vent, air or pressure wording makes hiss.** "Air pulse", "pressure escapes", "bleeds trapped pressure", "air release",
+  "residual pressure", "narrow seam" gave 4 to 11 kHz aerosol or steam static. Describe the body instead: a low hollow hum,
+  a damp groan or a settling rumble with its range in Hz, and say "no air, no hiss, no steam".
+- **Small-impact words make crackle.** "Ticks", "snaps", "chips", "taps" (and "dry" next to them) gave brittle 3 to 9 kHz
+  twig, cellophane or coin clicks. Ask for heavy muffled thuds or knocks with their range in Hz, and say "no clicks, no
+  clinking".
+- **"Exhale" or "breath" makes a human sigh.** The model voices a person breathing into a microphone (also Wave H's Eclipse
+  vents). Use "settling groan" and add "no human voice".
+- **"Energy shield", "falters", "stutter" make radio static.** Describe smooth low-mid hum pulses fading in volume, with
+  "zero buzz, zero interference".
+- **Steel plates, girders or iron on quiet debris make pipe clangs.** Even with "zero clinking", they gave ringing 1.1 to 3.1
+  kHz pipe and wrench partials that a low-pass cannot remove (J1 r2 hit_heavy_debris). Ask for "structural thuds and dull
+  rumbling debris, strictly under 450 Hz, no metal clang, no pipe ring, no bells".
+- **"Magnetic hum" or "field power" make mains buzz.** They gave a flat 50 Hz transformer buzz with a hiss floor and no
+  separate pulses (J1 r2 shield_sputter). Ask for short separate tonal pulses with clean gaps and add "no 50 Hz hum, no AC
+  transformer buzz, no electrical drone".
+- **Ryan's ear, J1 picks (Dec 7 2026).** "Bubbling pops" on acid came out cartoonish: acid in space is heard through the
+  hull, a dark strain in the plate, no bubbles. Resonant pulses stepping down in pitch ("muffled", "magnetic") came out as a
+  whale underwater: a shield sound reuses the shield family's words (soft rounded energy thud, clear harmonic ripple,
+  steady pitch). A glass hum held at 500 Hz came out whistle-y: keep glass bodies low (80 to 250 Hz) and say "no singing tone".
+- **Glass bodies come out as clinks or a single pure tone.** "Glass-tube hum" or "crystal resonator" gave a held 477 to 1022
+  Hz whistle; plain glass words gave 6 kHz shard clinks (J1 r4 hulk_vent_ithar). For a crystal wreck ask for a broad
+  textured low groan with "no single held note, no ringing tone, no clinking shards".
+- Smaller ones: "lock" or "seats" adds a gun-bolt latch click (J1 lance charge); hollow or tapping wording on stone gives wood
+  or door knocks (Wave H re-roll 4).
+- What works: a named range in Hz for the body, "muffled", "warm dark top", and the closing line "No static, no crackle, no
+  sputter, no shrill or harsh high end."
+
 ## 2a. The first two jobs (as first planned)
 
 1. Muse: a sourcing and palette study. Where each family of sound can come from at no cost and with a licence that allows

@@ -465,6 +465,8 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
 		force_shield := false, exact := false, hero := false) -> Dictionary:
+	# Issue 3019 run 8: a look bench row can aim each shot at one broadside (hd "quad"); battle hits never carry it.
+	quad = int(hd.get("quad", quad))
 	if Tg == null:
 		var d = (to_c - from).normalized()
 		return {"p": to_c, "n": -d, "shield": false, "miss": not hit}
@@ -543,8 +545,16 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 			var aimed: Dictionary = Tg.hull.ray(local_from, near - local_from)
 			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
 				hp = aimed
+	# Issue 3019 run 9: a heavy (crit) hit that tears a Chorus rupture wound keeps clear of that ship's last few heavy
+	# wounds (fx_hull sampled_hit). Only the Chorus rupture path (Artoo on PR 3045): every other ship's hits are unchanged.
+	var heavy_aim := bool(hd.get("crit", false)) and not on_shield and Tg is Object and not exact \
+		and not DEATH.rupture_palette(Tg).is_empty()
+	var avoid := PackedVector3Array(Tg.get_meta("heavy_aims", PackedVector3Array())) if heavy_aim else PackedVector3Array()
 	if not exact:
-		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero)
+		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, near, true, hero, avoid)
+	if heavy_aim:
+		avoid.append(hp["p"])
+		Tg.set_meta("heavy_aims", avoid.slice(maxi(avoid.size() - 4, 0)))
 	if rhythm != null:
 		clusters[sec] = hp
 	if on_shield:

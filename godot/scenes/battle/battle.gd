@@ -8268,10 +8268,11 @@ func _ship_tip(u: Dictionary) -> String:
 	var d: Dictionary = disp.get(u["id"], {"hp": u["hp"], "sh": u["sh"]})
 	var t := "[b][color=%s]%s%s[/color][/b]\n[color=#a7b09d]%s[/color]\nHull [color=#ffad3b]%s/%s[/color]" % [col, "\u2605 " if u["flagship"] else "", str(u["name"]), _class_label(u["cls"]), Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"])]
 	if float(u["shMax"]) > 0:
-		var parts: Array = []
-		for i in 4:
-			parts.append(str(int(d["sh"][i])))
-		t += "   Shield pool [color=#92b8e8]%d[/color]/%d; sides [color=#92b8e8]%s[/color]" % [int(_z0(u.get("shp"))), int(u["shMax"]), " ".join(parts)]
+		t += "   Shield pool [color=#92b8e8]%d[/color]/%d" % [int(_z0(u.get("shp"))), int(u["shMax"])]
+		# issue 3225 item 2: name the sides in words, and say nothing when none catch (was raw "sides 0 0 0 0")
+		var sh: Array = d.get("sh", [])
+		if sh.size() >= 4 and (sh as Array).any(func(v) -> bool: return int(v) > 0):
+			t += "\nSides catch prow [color=#92b8e8]%d[/color], port [color=#92b8e8]%d[/color], starboard [color=#92b8e8]%d[/color], rear [color=#92b8e8]%d[/color]" % [int(sh[0]), int(sh[3]), int(sh[1]), int(sh[2])]
 	if u["side"] == "player" and u["activated"]:
 		t += "\n[color=#7c8674]Already acted this round.[/color]"
 	return t
@@ -9743,10 +9744,35 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		data["shield"] = float(d.get("shp", 0.0))
 		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
-		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority)
+		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
+			_ship_hull_box(sv, vs) if full and not behind else Rect2())
 		if id == target and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box)
+
+
+# Issue 3102: the hull's fitted box (length, beam and height, turrets included) on screen, so a full plate sits clear
+# of its own ship up close instead of over a turret (Neon, Destroyer 3 at camera 26).
+func _ship_hull_box(sv: ShipView, vs: Vector2) -> Rect2:
+	var pivot := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+	var b := sv.global_basis * pivot * Basis(Vector3.UP, sv._rest_y)
+	var k := sv._rest_k
+	var ax := b.x.normalized() * sv.L * k * 0.5
+	var az := b.z.normalized() * sv.half_w * k
+	var ay := b.y.normalized() * sv.half_h * k
+	var center := sv.visual_position()
+	var box := Rect2()
+	var first := true
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				var corner: Vector3 = center + ax * sx + ay * sy + az * sz
+				if cam.is_position_behind(corner):
+					return Rect2()
+				var at: Vector2 = cam.unproject_position(corner)
+				box = Rect2(at, Vector2.ZERO) if first else box.expand(at)
+				first = false
+	return box.intersection(Rect2(Vector2.ZERO, vs))
 
 
 func _ship_target_box(sv: ShipView, vs: Vector2) -> Rect2:

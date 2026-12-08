@@ -2909,7 +2909,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		add_child(tmp)
 	var box = BoxMesh.new()
 	box.size = Vector3.ONE * 2.0
-	var mats: Array = [mat(SH.SHIELD, 2), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
+	var mats: Array = [SHIP.shield_warm_material(self), mat(SH.SHARD, 0), mat(SH.SPRITE, 1), mat(SH.STREAK, 1),
 		mat(SH.RIBBON, 1), mat(SH.ECLIPSE_ARC, 0), pools["nlance"].mi.material_override,
 		mat(SH.NULL_SLUG, 1), mat(DEATH.SLAG, 0)]
 	var ship_trail := SHIP.trail_instance(self)
