@@ -2,9 +2,9 @@
 setlocal EnableExtensions DisableDelayedExpansion
 REM Voidsworn test watcher with a job queue: leave this window open.
 REM Old way still works: drop run.request (runs build\job.bat through run_smoke.bat).
-REM Queue: drop NAME.bat into queue\ ; oldest first, from build\. Mark independent GPU jobs with
-REM rem PC_GPU_QUEUE=shared, solo or staged (optional RAM and VRAM GiB). Staged jobs book only their watchdog steps.
-REM Unmarked jobs stay serial.
+REM Queue: drop NAME.bat into queue\ ; first admissible in oldest-first order, from build\. Mark GPU batches with
+REM rem PC_GPU_QUEUE=shared, solo or staged (optional RAM and VRAM GiB). Only watchdog steps book GPU time.
+REM Unmarked batches are refused and logged without blocking the scan.
 REM output and status go to queue\logs. Known timeouts retry twice; exit 0 files as done, other exits as failed.
 set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
 if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
@@ -73,12 +73,8 @@ if not defined GPU_BATCH if exist run.request (
 )
 cd /d "%~dp0"
 set "J="
-for /f "delims=" %%F in ('dir /b /od queue\*.bat 2^>nul') do if not defined J if not exist "queue\running\%%F" set "J=%%F"
+for /f "delims=" %%F in ('dir /b /od queue\*.bat 2^>nul') do if not defined J set "J=%%F"
 if not defined J goto idle
-rem A legacy batch needs the shared build to itself. Parallel jobs only refresh immutable tools_live.
-findstr /i /l /c:"rem PC_GPU_QUEUE=" "queue\%J%" >nul 2>&1
-if errorlevel 2 goto idle_wait
-if errorlevel 1 if defined GPU_BATCH goto idle_wait
 call :read_live_version
 if /i "%TOOLS_READY_JOB%"=="%J%" if /i "%PC_PREPARED_TOOLS_VERSION%"=="%TLV%" goto dispatch
 call :refresh_tools
@@ -89,33 +85,21 @@ set "TOOLS_BLOCKED_JOB="
 set "TOOLS_READY_JOB=%J%"
 set "TOOLS_BLOCKED_TRIES=0"
 cd /d "%~dp0"
-findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
 :dispatch
-findstr /i /l /c:"rem PC_GPU_QUEUE=" "queue\%J%" >nul 2>&1
-if errorlevel 2 goto idle_wait
-if not errorlevel 1 goto gpu_job
-:legacy_candidate
-if defined GPU_BATCH goto idle_wait
-goto claim_job
-:gpu_job
+findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
 set "GPU_JS=%~dp0build\tools\pc\gpu_queue.js"
 if defined PC_PREPARED_TOOLS_VERSION set "GPU_JS=%~dp0tools_live\%PC_PREPARED_TOOLS_VERSION%\pc\gpu_queue.js"
 set "GPU_NODE=node.exe"
 if exist "%~dp0node\node.exe" set "GPU_NODE=%~dp0node\node.exe"
-if not exist "%GPU_JS%" (
-  >> "queue\logs\gpu_admission.log" echo [%date% %time%] GPU hold %J%: installed queue helper is missing.
-  goto idle_wait
-)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-slot-check "%~dp0queue" "%J%"
+if not exist "%GPU_JS%" goto tools_blocked
+rem ShellExecute starts the scanner without inheriting this cmd's queue lock.
+rem A hold leaves a batch where it is. The scanner tries the next one, then waits only for the first launch decision.
+type nul >"queue\dispatch-result.txt"
+powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $q=[char]34; $argsLine=$q+$env:GPU_JS+$q+' scan '+$q+$env:WATCH_ROOT+$q; $p=Start-Process -FilePath $env:GPU_NODE -ArgumentList $argsLine -WindowStyle Hidden -PassThru; $p.WaitForExit()"
 if errorlevel 1 goto idle_wait
-rem ShellExecute starts the dispatcher without inheriting this cmd's queue lock.
-rem Wait only for the dispatch decision, not the detached worker or its batch.
-powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $q=[char]34; $argsLine=$q+$env:GPU_JS+$q+' dispatch '+$q+$env:WATCH_ROOT+$q+' '+$q+$env:J+$q; $p=Start-Process -FilePath $env:GPU_NODE -ArgumentList $argsLine -WindowStyle Hidden -PassThru; $p.WaitForExit(); exit $p.ExitCode"
-if errorlevel 4 if not errorlevel 5 goto legacy_candidate
-if errorlevel 1 goto idle_wait
+findstr /b /c:"queue: " "queue\dispatch-result.txt" || goto idle_wait
 set "GPU_BATCH=1"
 set "TOOLS_READY_JOB="
-echo [%date% %time%] queue: %J% started
 goto loop
 :refresh_tools
 rem Prepare only the immutable copy while GPU jobs run. Never swap their shared build folder.
@@ -161,36 +145,6 @@ exit /b 0
 set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 exit /b 0
-:claim_job
-rem Keep an older interrupted job, and never run a file this watcher did not claim.
-if exist "queue\running\%J%" goto idle
-powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%" gpu-warm
-if "%ERRORLEVEL%"=="3" goto idle_wait
-if errorlevel 1 goto claim_failed
-set "TOOLS_READY_JOB="
-echo [%date% %time%] queue: %J% started
-set "TOOLS_COMMIT="
-set "TLV=%PC_PREPARED_TOOLS_VERSION%"
-if exist "build\tools_version.txt" set /p TOOLS_COMMIT=<"build\tools_version.txt"
-if not defined TOOLS_COMMIT set "TOOLS_COMMIT=unknown"
-if not defined TLV set "TLV=unknown"
-setlocal EnableDelayedExpansion
->> "queue\logs\!J!.log" echo [%date% %time%] started, build tools=!TOOLS_COMMIT! tools_live=!TLV!
-if defined PC_QUEUE_TOOLS_PREPARED >> "queue\logs\!J!.log" echo prepare tools refresh: build and tools_live; verified version=!PC_PREPARED_TOOLS_VERSION!
-endlocal
-set "JX=1"
-pushd build || goto file_result
-rem The watcher refreshed tools_live above. Do not fetch it again inside this queued job.
-setlocal
-set "JW_NO_REFRESH=1"
-"%ComSpec%" /d /c call "%~dp0queue\running\%J%" >> "%~dp0queue\logs\%J%.log" 2>&1
-set "JX=%ERRORLEVEL%"
-endlocal & set "JX=%JX%"
-popd
-:file_result
-cd /d "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-finish "%~dp0queue" "%J%" "%JX%"
-if errorlevel 1 goto claim_failed
 :idle
 if defined GPU_BATCH goto idle_wait
 set "TOOLS_READY_JOB="
@@ -217,9 +171,6 @@ if %TOOLS_BLOCKED_TRIES% GEQ 13 (
 echo [%date% %time%] Queue held: build tools refresh could not leave usable tools. Retrying in 5 minutes. See queue\logs\tools_refresh.txt.
 powershell -NoProfile -Command "Start-Sleep -Seconds 300"
 goto loop
-:claim_failed
-echo Queue could not record the claim or verdict for %J%. Restart the watcher after checking the log.
-exit /b 14
 :recover_wait
 set /a RECOVER_TRIES+=1 >nul
 if %RECOVER_TRIES% LSS 5760 goto idle_wait
@@ -232,6 +183,12 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_processes.ps1" set "LP=%~dp0tools_live\%TLV%\pc\lane_processes.ps1"
 if exist "%LP%" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%LP%" >> "queue\logs\lane_processes.txt" 2>&1
+rem The sweep is independent of queued work. Keep a slow evidence copy out of the dispatch loop.
+set "WARM_HEAD=%~dp0tools_live\%TLV%\pc\jobs\opus_job_head.ps1"
+if defined TLV if exist "%WARM_HEAD%" (
+  findstr /l /c:"'slotqueuesweep'" "%WARM_HEAD%" >nul 2>&1
+  if not errorlevel 1 powershell -NoProfile -NonInteractive -Command "Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File '+[char]34+$env:WARM_HEAD+[char]34+' slotqueuesweep')"
+)
 exit /b 0
 :recovery_tools
 set "RF=%~dp0lane_tools_refresh.ps1"
@@ -280,5 +237,5 @@ exit /b 1
 :has_gpu_slot_gate
 findstr /l /c:"function Get-QueueDispatchHold(" "%~1" >nul 2>&1
 if errorlevel 1 exit /b 1
-findstr /l /c:"'slotqueuecheck'" "%~dp1jobs\opus_job_head.ps1" >nul 2>&1
+findstr /l /c:"'slotqueuesweep'" "%~dp1jobs\opus_job_head.ps1" >nul 2>&1
 exit /b %ERRORLEVEL%

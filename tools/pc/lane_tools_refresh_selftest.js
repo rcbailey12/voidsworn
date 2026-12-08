@@ -7,7 +7,7 @@ const { removeTestDir, onTestChildError, killTestChild } = require('../../contri
 
 function installQueueHelper(dir) {
   fs.mkdirSync(path.join(dir, 'jobs'), { recursive: true });
-  for (const name of ['runner_common.ps1', 'facts.json', 'jobs/opus_job_head.ps1']) {
+  for (const name of ['runner_common.ps1', 'facts.json', 'jobs/opus_job_head.ps1', 'gpu_queue.js', 'gpu_slots.js']) {
     fs.copyFileSync(path.join(__dirname, name), path.join(dir, name));
   }
 }
@@ -342,14 +342,18 @@ function Move-LaneTools([string]$From, [string]$To) {
         if (process.platform === 'win32' && ['activate', 'restore'].includes(scenario)) {
           const watcher = fs.readFileSync(path.join(__dirname, 'watcher.bat'), 'utf8').replace(/\r\n/g, '\n');
           // Drive the production watcher through the real refresh body with the move failures injected above.
-          write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0')
+          write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m,
+            'if exist queue\\done\\proof.bat exit /b 0\npowershell -NoProfile -Command "Start-Sleep -Milliseconds 100"')
             .replace(/^powershell -NoProfile -Command "Start-Sleep -Seconds 300"$/m, 'echo fixture entered 300-second backoff\nexit /b 0').replace(/\n/g, '\r\n'));
           installQueueHelper(root); // Retain the root fallback even when the build tools cannot be restored.
-          write(path.join(root, 'queue', 'proof.bat'), '@exit /b 0\r\n');
+          installQueueHelper(path.dirname(active));
+          write(path.join(root, 'gpu_go.txt'), 'GPU cleared\r\n');
+          write(path.join(root, 'queue', 'proof.bat'), 'rem PC_GPU_QUEUE=staged\r\nset "OJ_SLOTS=0"\r\n@exit /b 0\r\n');
           write(path.join(root, 'lane_tools_refresh.ps1'), "param($Build)\nif ($Build -ne 'build') { exit 0 }\n& $env:FIX_REFRESH -Build build -NoRotate\nexit $LASTEXITCODE\n");
           const watched = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
             { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000,
-              env: { ...process.env, USERPROFILE: profile, FIX_CASE: scenario, FIX_COMMIT: commit, FIX_TREE: tree, FIX_REFRESH: fixture } });
+              env: { ...process.env, ...require('../../contrib/opus/tools/gpu_test_fixture').fixtureEnv(root),
+                USERPROFILE: profile, FIX_CASE: scenario, FIX_COMMIT: commit, FIX_TREE: tree, FIX_REFRESH: fixture } });
           assert.equal(watched.status, 0, watched.error || watched.stdout + watched.stderr);
           output = read(path.join(root, 'queue', 'logs', 'tools_refresh.txt'));
           if (scenario === 'restore') {
@@ -409,11 +413,13 @@ function Move-LaneTools([string]$From, [string]$To) {
           const { createHash } = require('node:crypto');
           const version = 'd'.repeat(12);
           const live = path.join(root, 'tools_live', version);
-          const names = ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js'];
+          const names = ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'gpu_queue.js', 'facts.json',
+            'runner_common.ps1', 'jobs/opus_job_head.ps1'];
           write(path.join(root, 'tools_live', 'current.txt'), version + '\n');
           const manifest = names.map(name => {
-            write(path.join(live, 'pc', name), name);
-            return createHash('sha256').update(name).digest('hex') + '  ' + name;
+            const content = /^tmo\.bat$|^run_timeout\.ps1$/.test(name) ? name : fs.readFileSync(path.join(__dirname, name));
+            write(path.join(live, 'pc', name), content);
+            return createHash('sha256').update(content).digest('hex') + '  ' + name.replaceAll('/', '\\');
           }).join('\n');
           write(path.join(live, 'hashes.txt'), manifest);
           write(path.join(live, tool), 'damaged');
@@ -426,7 +432,8 @@ function Move-LaneTools([string]$From, [string]$To) {
             // Resume the same held queue on its next pass, without waiting five minutes in the fixture.
             const resumed = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
               { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000,
-                env: { ...process.env, USERPROFILE: profile, FIX_CASE: 'recover', FIX_REFRESH: fixture } });
+                env: { ...process.env, ...require('../../contrib/opus/tools/gpu_test_fixture').fixtureEnv(root),
+                  USERPROFILE: profile, FIX_CASE: 'recover', FIX_REFRESH: fixture } });
             assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
             assert.match(read(path.join(root, 'queue', 'logs', 'tools_refresh.txt')), /reinstalled build\/tools from verified tools_live/);
             assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the same held job ran after automatic repair');
@@ -607,9 +614,10 @@ try {
   }
   const main = watcher(bats[0]);
   assert.match(main, /:tools_blocked\n[\s\S]*?^powershell -NoProfile -Command "Start-Sleep -Seconds 300"\ngoto loop$/m);
-  // The shared claim now moves the job and records its attempt for retries. The receipt must still follow a successful claim.
-  assert.match(main, /^:claim_job\n[\s\S]*?queue-start "%~dp0queue" "%J%" gpu-warm\nif "%ERRORLEVEL%"=="3" goto idle_wait\nif errorlevel 1 goto claim_failed\n[\s\S]*?set "TLV=%PC_PREPARED_TOOLS_VERSION%"\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?^pushd build\b/m,
-    'the watcher claims the job and logs both tool versions before entering build');
+  assert.match(main, /:dispatch\n[\s\S]*?Start-Process[^\n]+\$env:GPU_NODE[^\n]+\$p.WaitForExit/);
+  const queueWorker = fs.readFileSync(path.join(__dirname, 'gpu_queue.js'), 'utf8');
+  assert.match(queueWorker, /operate\('queue-start'[\s\S]*?started, build tools=[\s\S]*?launch\(running/,
+    'the detached worker claims the batch and logs both tools versions before launch');
   if (process.platform === 'win32') {
     const cmd = process.env.ComSpec || 'cmd.exe';
     if (spawnSync(cmd, ['/d', '/c', 'exit 0']).error) {
@@ -623,7 +631,8 @@ try {
       };
       const launch = (profile, root, file) => spawnSync(cmd, ['/d', '/c', 'call', file], {
         cwd: root, encoding: 'utf8', timeout: 30000, windowsHide: true,
-        env: { ...process.env, USERPROFILE: profile, PATH: root + ';' + process.env.PATH, TOOLS_COMMIT: 'inherited', TLV: 'inherited' },
+        env: { ...process.env, ...require('../../contrib/opus/tools/gpu_test_fixture').fixtureEnv(root), USERPROFILE: profile,
+          PATH: root + ';' + path.dirname(process.execPath) + ';' + process.env.PATH, TOOLS_COMMIT: 'inherited', TLV: 'inherited' },
       });
       try {
         const profile = path.join(dir, 'profile');
@@ -644,8 +653,10 @@ try {
           const commit = 'c'.repeat(40), prior = 'a'.repeat(12), current = 'b'.repeat(12);
           // The real watcher runs until closed. In the fixture only, make its idle wait exit the loop.
           assert.match(main, /^timeout \/t 5 \/nobreak >nul$/m);
-          put(path.join(root, 'watcher.bat'), main.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0'));
-          put(path.join(root, 'queue', 'proof.bat'), '@echo off\necho fixture job output\nexit /b 0\n');
+          put(path.join(root, 'watcher.bat'), main.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'if exist queue\\done\\proof.bat exit /b 0\n' +
+            'powershell -NoProfile -Command "Start-Sleep -Milliseconds 100"'));
+          put(path.join(root, 'gpu_go.txt'), 'GPU cleared\n');
+          put(path.join(root, 'queue', 'proof.bat'), '@echo off\nrem PC_GPU_QUEUE=staged\nset "OJ_SLOTS=0"\necho fixture job output\nexit /b 0\n');
           put(path.join(root, 'build', 'tools', 'pc', 'tmo.bat'), '@exit /b 0\n');
           installQueueHelper(hasVersions ? path.join(root, 'tools_live', current, 'pc') : path.join(root, 'build', 'tools', 'pc'));
           if (hasVersions) {
@@ -662,7 +673,7 @@ try {
           assert.equal(result.status, 0, result.stdout + result.stderr + (result.error || ''));
           assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the root watcher ran the job');
           const log = fs.readFileSync(path.join(root, 'queue', 'logs', 'proof.bat.log'), 'utf8').trim().split(/\r?\n/);
-          assert.equal(log.length, hasVersions ? 4 : 3, log.join('\n'));
+          assert.equal(log.length, hasVersions ? 5 : 4, log.join('\n'));
           assert.ok(log[0].endsWith('started, build tools=' + (hasVersions ? commit : 'unknown') +
             ' tools_live=' + (hasVersions ? current : 'unknown')), log[0]);
           if (hasVersions) {

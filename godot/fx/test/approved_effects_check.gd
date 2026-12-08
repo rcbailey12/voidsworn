@@ -19,7 +19,7 @@ const FX := preload("res://fx/fx.gd")
 const BattleScene := preload("res://scenes/battle/battle.tscn")
 const SHIP := preload("res://fx/fx_ship.gd")
 const REG := "res://fx/test/approved_effects.json"
-const ENV := ["VS_DEATH_STORY", "VS_SHIELD_FAILURE", "VS_SHIELD_FAILURE_Q", "VS_SHIELD_CLOSE", "VS_SHIELD_SHAPE"]
+const ENV := ["VS_DEATH_STORY", "VS_SHIELD_FAILURE", "VS_SHIELD_FAILURE_Q", "VS_SHIELD_CLOSE", "VS_SHIELD_SHAPE", "VS_SHIELD_LOOK", "VS_SHIELD_REST"]
 var failures := 0
 
 
@@ -68,6 +68,9 @@ func _probe(name: String, fx) -> Variant:
 			var m := RegEx.create_from_string('"rendering/effects/shield_shape", "([a-z]+)"').search(src)
 			var code_default := m.get_string(1) if m != null else "?"
 			return str(ProjectSettings.get_setting("rendering/effects/shield_shape", code_default))
+		"shield_look":
+			var cage := preload("res://fx/fx_shield_cage.gd")
+			return "%s, rest %s" % ["cage" if cage.on() else "fitted", "edge" if cage.rest_edge() else "clear"]
 		"kill_slowmo_wired":
 			return _text("res://scenes/battle/battle.gd").contains("gfx.kill_slowmo = not reduce_motion")
 	return null

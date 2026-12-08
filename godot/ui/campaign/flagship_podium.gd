@@ -33,6 +33,12 @@ var _rest := 0.0
 var _fx: Node3D
 var _ship_key := ""
 var _damage := {}
+var _env: Environment
+var _bay_world: Node3D
+var _bay_root: Node3D
+var _bay_side := 0.0
+var _bay_top := 0.0
+var _key: DirectionalLight3D
 
 
 func setup(C, ship: Dictionary, accent: Color, still := false, gantry := false) -> void:
@@ -223,15 +229,15 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	_vp = SubViewport.new(); _vp.own_world_3d = true; _vp.transparent_bg = false; _vp.msaa_3d = Viewport.MSAA_4X
 	_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	box.add_child(_vp)
-	var world = Node3D.new(); _vp.add_child(world)
+	# Issue 3136: the bay sits in the game's own sky under the battle's lights, not a flat colour box under flat ambient.
+	var world = World.new(); _vp.add_child(world)
 	var env = WorldEnvironment.new(); var e = Environment.new()
-	e.background_mode = Environment.BG_COLOR; e.background_color = Color("#0c1016")
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; e.ambient_light_color = Color(0.75, 0.78, 0.86); e.ambient_light_energy = 0.32
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.environment = e; world.add_child(env)
-	var key = DirectionalLight3D.new(); key.rotation_degrees = Vector3(-42, -35, 0); key.light_energy = 2.4; key.light_color = Color("#ffc58f"); world.add_child(key)
-	var rim = DirectionalLight3D.new(); rim.rotation_degrees = Vector3(-18, 150, 0); rim.light_energy = 1.6; rim.light_color = Color("#9bc0ef")
-	world.add_child(rim)
+	var key = DirectionalLight3D.new(); key.name = "BayKey"; world.add_child(key)
+	var fill = DirectionalLight3D.new(); fill.name = "BayFill"; world.add_child(fill)
+	Look.apply(e, key, fill, {"quality": "high"})
+	_env = e
+	_key = key
 	_pivot = Node3D.new(); world.add_child(_pivot)
 	var view = Ship.new(); _pivot.add_child(view)
 	view.setup({"id": ship.get("uid", "podium"), "fac": fac, "cls": cls, "tpl": ship["tpl"], "facing": 0}, Vector3.ZERO)
@@ -247,6 +253,12 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	mouse_default_cursor_shape = CURSOR_DRAG
 	view.calm = true  # The gantry owns movement and holds the ship steady while dragged.
 	view.set_process(false)
+	# Issue 3136 (Neon, PR 3149): a docked ship's drives are cold. ShipView's guessed stern glows are HDR billboards
+	# placed by hull length, not at the nozzles, and the battle glow bloomed them into a white flare off the stern.
+	# The hull's own baked nozzle emission stays.
+	view.fx_engines = true
+	for glow: Sprite3D in view.engines:
+		glow.hide()
 	_bounds = _mesh_bounds(view)
 	_pivot.rotation_degrees.y = GANTRY_YAW
 	var L = float(view.L)
@@ -254,12 +266,52 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	camera.fov = 30.0; camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	camera.look_at_from_position(Vector3(0, L * 0.55, L * 1.9), Vector3(0, -L * 0.04, 0)); camera.current = true
 	_camera = camera
+	_bay_world = world
 	_build_gantry(world)
+	# Issue 3136 r2 (Neon look r1): the battle sky behind the bay, built once the bay is on screen (the sky bake needs the
+	# tree). The page builds off-tree, so wait for it.
+	var run: Dictionary = C.RUN if C.RUN is Dictionary else {}
+	if world.is_node_ready():
+		_bay_sky(world, e, run)
+	else:
+		world.ready.connect(_bay_sky.bind(world, e, run), CONNECT_ONE_SHOT)
 	_frame()
 	resized.connect(_frame)
 	if ship.has("hp"):
 		_install_damage(world, view, ship, float(C.derive(ship)["maxHp"]))
 	set_process(spin or _fx != null)
+
+
+func _bay_sky(world, e: Environment, run: Dictionary) -> void:
+	# The sky's Hollow Sun sits up and to the right of the hull at the resting pitch, behind the open gantry top.
+	var tilt := deg_to_rad(_pitch)
+	var forward := -Vector3(0.0, sin(tilt), cos(tilt))
+	var right := forward.cross(Vector3.UP).normalized()
+	var up := right.cross(forward)
+	var sun_dir := (forward + right * 0.2 + up * 0.15).normalized()
+	world.build_bay_sky(e, run, sun_dir, 0.0)
+	# Star and sun sizes follow this lens: the sky's pixel angle is set for the battle's 45 degree view, and the bay's
+	# 30 degree view drew every star half again too big (Neon: "snowstorm" stars).
+	if e.sky != null and e.sky.sky_material is ShaderMaterial and is_instance_valid(_camera):
+		(e.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(_camera.fov) / 1080.0)
+
+
+## Captures check this after the wait: the bay's sky nebula map is installed (a failed bake leaves the player-facing
+## fallback sky, which must not pass as a capture of the real one).
+func sky_installed() -> bool:
+	if _vp == null: return false
+	for child in _vp.get_children():
+		if child is World and child._sky_mat != null:
+			return float(child._sky_mat.get_shader_parameter("has_neb")) > 0.5
+	return false
+
+
+## Captures wait on this: the bay's sky nebula is still baking.
+func sky_pending() -> bool:
+	if _vp == null: return false
+	for child in _vp.get_children():
+		if child is World and int(child.pending_bakes) > 0: return true
+	return false
 
 
 func _add_outline(fac: String, cls: String, accent: Color) -> void:
@@ -304,61 +356,135 @@ static func framing_distance(bounds: AABB, aspect: float, fov: float, pitch := 1
 
 func _frame() -> void:
 	if not is_instance_valid(_camera): return
-	var distance := framing_distance(_bounds, size.x / maxf(size.y, 1.0), _camera.fov, _pitch)
+	# Issue 3136 r3 (Neon r2b): a wide bay column (PR 3229, 1044x771) moved the camera in until the overhead left the
+	# picture. The pull-back now stops at a 1.05 wide frame, which still lets the hull fill the bay (the gantry test's 60%),
+	# and the gantry is rebuilt to that frame: wider, and its overhead lower, so the frame stays in view at any width.
+	var aspect := size.x / maxf(size.y, 1.0)
+	var fit := clampf(aspect, BAY_ASPECT, BAY_FIT_MAX)
+	var distance := framing_distance(_bounds, fit, _camera.fov, _pitch)
+	var side := BAY_SIDE * maxf(aspect, BAY_ASPECT) / fit
+	var top := BAY_TOP * BAY_ASPECT / fit
+	if is_instance_valid(_bay_world) and (absf(side - _bay_side) > 0.2 or absf(top - _bay_top) > 0.1):
+		_build_gantry(_bay_world, side, top)
 	var tilt := deg_to_rad(_pitch)
 	_camera.near = distance * 0.01
 	_camera.far = distance * 12.0
 	_camera.look_at_from_position(_bounds.get_center() + Vector3(0, sin(tilt), cos(tilt)) * distance, _bounds.get_center())
 
 
-func _build_gantry(world: Node3D) -> void:
-	var span := _bounds.get_longest_axis_size()
-	var center := _bounds.get_center()
-	var floor_y := _bounds.position.y - span * 0.21
-	var ceiling := _bounds.end.y + span * 0.67
-	var deck := _finish(Color("#1f2429"), 0.55)
-	var steel := _finish(Color("#292e33"), 0.62)
-	var rail := _finish(Color("#515258"), 0.44)
-	var service := _finish(Color("#835434"), 0.26)
-	_slab(world, Vector3(center.x, floor_y, center.z), Vector3(span * 18.0, span * 0.05, span * 16.0), deck)
-	for i in range(-5, 6):
-		var z := center.z + i * span * 0.34
-		_slab(world, Vector3(center.x, floor_y + span * 0.027, z), Vector3(span * 9.0, span * 0.004, span * 0.013), rail)
-	for side in [-1.0, 1.0]:
-		var x: float = center.x + span * 1.24 * side
-		_slab(world, Vector3(x, floor_y + span * 0.028, center.z), Vector3(span * 0.013, span * 0.004, span * 8.0), service)
-		for i in range(5):
-			var z := center.z - span * (0.58 + i * 0.7)
-			_slab(world, Vector3(x, (ceiling + floor_y) * 0.5, z), Vector3(span * 0.09, ceiling - floor_y, span * 0.09), steel)
-			_slab(world, Vector3(x * 0.55 + center.x * 0.45, ceiling - span * 0.05, z), Vector3(span * 0.42, span * 0.018, span * 0.065), rail)
-		_slab(world, Vector3(x, ceiling, center.z - span), Vector3(span * 0.14, span * 0.10, span * 6.0), steel)
-	for i in range(5):
-		var z := center.z - span * (0.58 + i * 0.7)
-		_slab(world, Vector3(center.x, ceiling, z), Vector3(span * 2.6, span * 0.10, span * 0.09), steel)
-	var wash := OmniLight3D.new()
-	wash.position = Vector3(center.x - span * 0.4, floor_y + span * 0.24, center.z - span * 0.72)
-	wash.light_color = Color("#db9462")
-	wash.light_energy = 1.4
-	wash.omni_range = span * 2.2
-	world.add_child(wash)
+const MapSystem := preload("res://ui/campaign/map3d_system.gd")
+const MapProps := preload("res://ui/campaign/map3d_props.gd")
+const BAY_SHIP := 5.2   # the hull's length in the campaign map's shipyard (map3d.gd _hull(.., "Cruiser", 5.2))
+const BAY_ASPECT := 0.816   # the bay view's portrait shape the frame was composed for (611x749)
+const BAY_SIDE := 3.0   # half width of the gantry at that shape, in map units
+const BAY_TOP := 3.1   # height of the overhead above the hull's centre at that shape
+const BAY_FIT_MAX := 1.05   # the widest frame the camera pulls back for; wider bays widen the gantry instead
 
 
-static func _finish(tint: Color, metal: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = tint
-	material.metallic = metal
-	material.roughness = 0.74
-	return material
-
-
-static func _slab(world: Node3D, pos: Vector3, dims: Vector3, material: Material) -> void:
-	var box := BoxMesh.new()
-	box.size = dims
-	box.material = material
-	var mesh := MeshInstance3D.new()
-	mesh.mesh = box
-	mesh.position = pos
-	world.add_child(mesh)
+func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
+	# Issue 3136 (Ryan, Dec 6: "shipyard background is still bugged"): the bay is the campaign map's shipyard stop,
+	# built from the same kit parts (map3d_props.gd truss, plated modules, floodlights, running lights) in the map's
+	# own units and scaled to the hull. The camera looks in from the open front; the structure stands behind, beside
+	# and above the hull, and the sky shows through the frame. No floor slab: it filled the view as a flat grey plane.
+	var sys = MapSystem.new()
+	sys.rng = RandomNumberGenerator.new(); sys.rng.seed = 2080
+	sys.q = 1.0
+	var props = MapProps.new(sys)
+	var k := _bounds.get_longest_axis_size() / BAY_SHIP
+	if is_instance_valid(_bay_root):
+		_bay_root.free()
+	_bay_side = side
+	_bay_top = top
+	_bay_root = Node3D.new()
+	_bay_root.name = "ShipyardBayRoot"
+	world.add_child(_bay_root)
+	var bay := Node3D.new()
+	bay.name = "ShipyardBay"
+	bay.position = _bounds.get_center()
+	bay.scale = Vector3.ONE * k
+	_bay_root.add_child(bay)
+	# The map draws this frame far off under a dim sun; up close under the battle key it needs a darker steel to hold its value.
+	var base := Color(0.2, 0.21, 0.23)
+	var accent := Color("#c9893f")
+	var frame = props.hull_mat(base, accent, 5.0, 0.0, 0.55)
+	var plate = props.hull_mat(base.lerp(Color(0.55, 0.55, 0.56), 0.18), accent, 1.6, 0.0, 0.35)
+	var tower = props.hull_mat(base.lerp(Color(0.55, 0.55, 0.56), 0.18), accent, 1.4, 0.35, 0.35)
+	var module = props.hull_mat(base, accent, 1.6, 0.3, 0.35)
+	# the cradle stays below the hull's value so the ship keeps the eye (Neon r1: the old plate read twice as bright)
+	var cradle = props.hull_mat(base.darkened(0.35), accent, 2.2, 0.0, 0.5)
+	# Issue 3136 r2 (Neon look r1): sized to the bay's own portrait view (fov 30 at about 0.8 wide, pitch 18), not the map's
+	# wide stop, so the frame, overhead, towers and lights sit inside the picture around the hull. The hull turns inside a
+	# 2.6 radius; the posts stand clear of it.
+	var floor_y := -1.7
+	var back := -3.6
+	var near := 4.6   # the slipway runs on toward the camera and out of the bottom of the frame
+	# the back gantry: five posts, rails at the deck, mid level and top
+	for i in 5:
+		var x := -side + i * side * 0.5
+		props.truss(bay, Vector3(x, floor_y, back), Vector3(x, top, back), 0.3, frame, 5)
+	for y in [floor_y, floor_y + (top - floor_y) * 0.56, top]:
+		props.truss(bay, Vector3(-side, y, back), Vector3(side, y, back), 0.26, frame)
+	# the side frames: a post each side at mid bay, the overhead rails running forward over the hull, cross girders
+	for sx in [-1.0, 1.0]:
+		props.truss(bay, Vector3(sx * side, floor_y, -1.0), Vector3(sx * side, top, -1.0), 0.26, frame, 5)
+		props.truss(bay, Vector3(sx * side, top, back), Vector3(sx * side, top, 1.6), 0.26, frame)
+	for z in [-1.0, 1.2]:
+		props.truss(bay, Vector3(-side, top, z), Vector3(side, top, z), 0.22, frame)
+	# the slipway deck: a lattice floor of keel rails and cross trusses that carries on toward the camera, with plated
+	# walkways, so nothing below the hull ends in mid air
+	var rails := [-side, -0.9, 0.0, 0.9, side]
+	if side > 4.2:
+		rails.append_array([-(side + 0.9) * 0.5, (side + 0.9) * 0.5])
+	for sx: float in rails:
+		props.truss(bay, Vector3(sx, floor_y, back), Vector3(sx, floor_y, near), 0.24, frame)
+	for z in [back, -1.0, 0.0, 1.4, 3.8]:
+		props.truss(bay, Vector3(-side, floor_y, z), Vector3(side, floor_y, z), 0.22, frame)
+	props.part(bay, props.box(side * 2.0, 0.06, 0.7), plate, Vector3(0, floor_y + 0.16, back + 0.5))
+	for sx in [-1.0, 1.0]:
+		props.part(bay, props.box(0.55, 0.05, near - back), plate, Vector3(sx * (side - 0.55), floor_y + 0.16, (near + back) * 0.5))
+	# the cradle: a turntable under the keel on a braced column, standing on a plated foundation pad that spans the inner
+	# keel rails and the centre spine and cross truss (Neon r2b: the column and its legs had stood in an open hole in the deck)
+	var keel := -_bounds.size.y * 0.5 / k
+	var table_y := keel - 0.07
+	var pad_y := floor_y + 0.17
+	props.part(bay, props.box(2.0, 0.1, 1.8), cradle, Vector3(0, pad_y - 0.05, 0))
+	props.part(bay, props.cyl(1.25, 0.14, 1.35, 40), cradle, Vector3(0, table_y, 0))
+	props.part(bay, props.cyl(0.32, table_y - pad_y, 0.5, 16), cradle, Vector3(0, (table_y + pad_y) * 0.5, 0))
+	for a in 4:
+		var d := Vector3(cos(PI * 0.25 + a * PI * 0.5), 0.0, sin(PI * 0.25 + a * PI * 0.5))
+		# each leg runs from under the table rim down onto an inner keel rail, on the pad
+		var foot := Vector3(signf(d.x) * 0.9, pad_y, signf(d.z) * 0.75)
+		props.beam(bay, Vector3(0, table_y - 0.05, 0) + d * 0.75, foot, 0.07, frame)
+		props.light(bay, Vector3(0, table_y + 0.08, 0) + d * 1.28, Color(1.0, 0.6, 0.15), 0.16)
+	# built structure, so the yard reads as a facility and not a wireframe: a control tower with lit windows at each end of
+	# the back gantry, a service module along it, plating going onto the overhead
+	for sx in [-1.0, 1.0]:
+		props.part(bay, props.box(0.6, top - floor_y - 0.2, 0.8), tower, Vector3(sx * (side + 0.45), (top + floor_y - 0.2) * 0.5, back - 0.1))
+		props.light(bay, Vector3(sx * (side + 0.45), top - 0.1, back - 0.1), Color(1.0, 0.3, 0.25), 0.3, true)
+	props.part(bay, props.box(3.4, 0.45, 0.5), module, Vector3(-0.9, floor_y + (top - floor_y) * 0.56, back - 0.4))
+	for i in 3:
+		props.part(bay, props.box(1.0, 0.06, 0.9), plate, Vector3(-side * 0.6 + i * side * 0.6, top + 0.05, back + 0.7))
+	# a crane trolley on the overhead with its hoist down toward the work
+	var cx := 1.3
+	props.part(bay, props.box(0.45, 0.28, 1.3), props.hull_mat(accent.darkened(0.2), base, 2.5, 0.0, 0.3), Vector3(cx, top - 0.2, -1.0))
+	props.beam(bay, Vector3(cx, top - 0.3, -1.0), Vector3(cx, top * 0.4, -1.0), 0.035, frame)
+	props.part(bay, props.box(0.3, 0.12, 0.3), module, Vector3(cx, top * 0.4 - 0.05, -1.0))
+	# amber running lights along the top rail
+	for i in 3:
+		props.light(bay, Vector3(-side + side * i, top + 0.16, back), Color(1.0, 0.6, 0.15), 0.3, true)
+	# floodlights on the frame onto the hull, the map's work lights; the lamps sit in world units so their reach is right
+	for spot_at: Vector3 in [Vector3(-side, top, back), Vector3(side, top, back), Vector3(-side, top, 1.2), Vector3(side, top, 1.2)]:
+		props.light(bay, spot_at + Vector3(0, -0.15, 0), Color(1.0, 0.93, 0.8), 0.45)
+		var lamp := SpotLight3D.new()
+		lamp.light_color = Color(1.0, 0.9, 0.76)
+		lamp.light_energy = 0.6
+		lamp.spot_range = 11.0 * k
+		lamp.spot_angle = 30.0
+		lamp.spot_attenuation = 0.8
+		lamp.shadow_enabled = false
+		_bay_root.add_child(lamp)
+		var from: Vector3 = bay.transform * spot_at
+		lamp.transform = Transform3D(Basis.looking_at((_bounds.get_center() - from).normalized(), Vector3.UP), from)
 
 
 func _install_damage(world: Node3D, view, ship: Dictionary, full: float) -> void:
@@ -371,6 +497,7 @@ func _install_damage(world: Node3D, view, ship: Dictionary, full: float) -> void
 	world.add_child(_fx)
 	_fx.setup({"quality": "high", "reduce_flashing": true})
 	_fx.add_ship(_ship_key, view, {"faction": view.fac, "cls": view.u["cls"], "shielded": false, "meshes": view.meshes})
+	_fx.set_engine(_ship_key, 0.0)   # issue 3136 r2 (Neon r1 note 4): a damaged ship in the yard keeps cold drives too
 	_fx.sync_ship(_ship_key, _damage)
 
 

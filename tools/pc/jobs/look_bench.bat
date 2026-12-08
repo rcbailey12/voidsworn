@@ -59,7 +59,7 @@ exit /b %LB_EXIT%
 set "LB_ENTERED=1"
 set "ST=%LB_HOME%\status.txt"
 echo look bench start %date% %time% after=%AFTER% before=%BEFORE% > "%ST%"
-if defined PC_GPU_QUEUE_TOKEN (
+if defined PC_GPU_QUEUE_TOKEN if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (
   echo FAILED: queue this capture with rem PC_GPU_QUEUE=staged, not a whole-job GPU booking. >> "%ST%"
   exit /b 2
 )

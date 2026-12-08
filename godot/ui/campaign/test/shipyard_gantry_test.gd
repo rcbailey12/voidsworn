@@ -94,7 +94,9 @@ func _run() -> void:
 	await _resize(Vector2i(1920, 1080), 1.0)
 	yard = _yard()
 	repair = _button("repair", uid)
-	check(repair.disabled and _reason_above(repair, "Hull already full."), "full hull reason is above Repair")
+	# issue 3225 item 6: "Fully repaired" already says why; the reason moves to the hover instead of a second line
+	check(repair.disabled and repair.text == "Fully repaired" and not _reason_above(repair, "Hull already full.")
+		and repair.tooltip_text.contains("Hull already full."), "a full hull says so once on Repair, with the reason on hover")
 	_check_partial_repair(s)
 	await _resize(Vector2i(1920, 1080), 1.0)
 	yard = _yard()
@@ -196,12 +198,21 @@ func _geometry() -> void:
 		var yard := _yard()
 		var screen := Rect2(Vector2.ZERO, Vector2(root.size))
 		var bay: Rect2 = yard._stage.get_global_rect()
-		check(not yard._bay_code.text.is_empty() and yard._bay_code.size.x >= ui.px(40), "ship code fits the bay heading")
+		# issue 3225 item 6 (RULEBOOK 9.8): the raw hull code is developer surface, shown only with --dev
+		check(not yard._bay_code.text.is_empty() and not yard._bay_code.visible, "ship code stays behind the dev flag (--dev)")
 		check(yard._roster.get_child_count() == C.RUN["fleet"].size(), "whole fleet reachable in roster at %s" % str(specimen))
 		check(yard.market_scroll.get_v_scroll_bar().max_value > yard.market_scroll.size.y, "long roster scrolls at %s" % str(specimen))
 		check(bay.size.x > ui.px(200) and bay.size.y > ui.px(220), "bay gets useful room at %s: %s" % [str(specimen), str(bay)])
 		if not yard._compact:
 			check(screen.encloses(bay) and not bay.intersects(yard._inspector.get_global_rect()), "bay and inspector do not overlap at %s" % str(specimen))
+			# issue 3225 item 5: the rail and the inspector keep their own widths; the gantry gets the rest
+			var left_w: float = yard.market_scroll.get_parent().size.x
+			var insp_w: float = yard._inspector.size.x
+			check(bay.size.x > left_w and bay.size.x > insp_w and absf(left_w - yard.market_scroll.get_parent().custom_minimum_size.x) <= 1.0
+				and absf(insp_w - yard._inspector.custom_minimum_size.x) <= 1.0,
+				"gantry is the widest column at %s (rail %d, bay %d, inspector %d)" % [str(specimen), left_w, bay.size.x, insp_w])
+			var repair_box: Control = yard.repair_all.get_parent()
+			check(repair_box.size.x <= ui.px(310) + 1.0, "the fleet repair button keeps its own width at %s (%d px)" % [str(specimen), repair_box.size.x])
 		else:
 			check(yard._narrow_scroll.get_v_scroll_bar().max_value > screen.size.y, "narrow stack remains scrollable")
 		for l: Label in _labels(yard):
