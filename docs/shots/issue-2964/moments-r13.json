@@ -136,12 +136,12 @@
    "id": "I15_11_O1_full_aim",
    "windows": [
     [
-     "fire",
-     0.1,
+     "release",
+     0.0,
      1
     ]
    ],
-   "label": "Prism I15_11 O1 swan neck at full aim, target astern (fire +0.10 s): the drawn neck flexes, no gap at the waist"
+   "label": "Prism I15_11 O1 swan neck at full aim, target astern (release +0.00 s): the drawn neck flexes, no gap at the waist"
   },
   {
    "group": "I15_11",
@@ -177,12 +177,12 @@
    "id": "I15_11_O1_full_aim_beam",
    "windows": [
     [
-     "fire",
-     0.1,
+     "release",
+     0.0,
      1
     ]
    ],
-   "label": "Prism I15_11 O1 at full aim across the beam, target to starboard (fire +0.10 s)"
+   "label": "Prism I15_11 O1 at full aim across the beam, target to starboard (release +0.00 s)"
   },
   {
    "id": "I15_11_lance0_root_side",

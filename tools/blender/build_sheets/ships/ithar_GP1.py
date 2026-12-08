@@ -209,35 +209,38 @@ def gather_parts(mouth_x):
     return dict(pods=pods, aft=aft, fwd=fwd, neck=neck, swan=swan, parts=parts, field=field, crown=crown_field)
 
 
-def marble(x, a, cover, seed, gap):
-    """the molten marbled core seen in a cove: each cove runs one deep-to-hot glass colour that melts into the next along
-    the pod (amber, violet, green and blue by the stack weights), crossed by a few swirled veins of a neighbouring colour
-    (Murano marble, never cells or barcode stripes), deep where it tucks under the pearl lip and hot in the middle"""
-    np = hk('blown_body').np
+def marble(P, a, seed, gap, depth):
+    """the molten marbled core seen in a cove (Ryan Dec 7: colours must mix and play together, never big blocks; deep
+    jewel tones as run 12): amber, violet, green and blue glass swirl through each other inside every cove, drawn out a
+    little along the canes; each colour runs from a smoked deep tone tucked under the pearl lip to a hot heart in the middle
+    of the cove, with a fine mottle like hammered glass. depth: 0 at a cane edge, 1 in the middle of the cove."""
+    bb = hk('blown_body'); np = bb.np
     st = hk('stack')
-    w = np.asarray(st.WEIGHTS, dtype=float); cuts = np.concatenate([[0.0], np.cumsum(w / w.sum())])
     deep = np.array([st.TONES[n][0] for n in st.PALETTE]); hot = np.array([st.TONES[n][1] for n in st.PALETTE])
+    w = np.asarray(st.WEIGHTS, dtype=float); w = w / w.sum()
     m = len(st.PALETTE)
-    # the cove's own colour: changes slowly along the pod (about two colours per cove) and differs cove to cove
-    u = np.mod(0.381966 * gap + 0.085 * x + 0.17 * seed + 0.05 * np.sin(0.6 * x + 1.3 * gap), 1.0)
-    # depth: the glass is deep at the pearl lip and hot at the heart of the cove, and broad molten currents run deeper and
-    # hotter along it, so a big cove never reads as one flat lit colour
-    heart = np.clip(1 - cover / 0.45, 0, 1) ** 0.8
-    current = 0.5 + 0.5 * np.sin(0.55 * x + 2.0 * a + 1.4 * np.sin(0.3 * x + seed) + 0.9 * gap)
-    # Ryan Dec 7 (run 13 pictures): the glass read flat and neon; keep run 12's deep jewel tones, hot only at the heart
-    glow = 0.08 + 0.50 * heart * (0.30 + 0.70 * current)
+    centres = np.cumsum(w) - 0.5 * w                                 # band centres round a cycle, sized by the weights
+    Q = P * np.array([0.45, 1.0, 1.0])                               # drawn out along the canes
+    warp = np.stack([bb.value_noise(Q, 0.55, seed + k * 7.3) - 0.5 for k in range(3)], axis=1)
+    Q2 = Q + 0.55 * warp                                             # folded currents
+    n = 0.78 * bb.value_noise(Q2, 0.6, seed + 31.0) + 0.22 * bb.value_noise(Q2, 0.22, seed + 53.0)
+    u = np.mod((n - 0.5) * 1.5 + 0.5 + 0.21 * gap + 0.03 * P[:, 0], 1.0)
+    # smooth cyclic blend between neighbouring colours (no hard band edges)
+    j = np.searchsorted(centres, u) % m
+    i0 = (j - 1) % m
+    c0 = centres[i0]; c1 = centres[j]
+    span = np.mod(c1 - c0, 1.0); t = np.clip(np.mod(u - c0, 1.0) / np.maximum(span, 1e-6), 0, 1)
+    t = (t * t * (3 - 2 * t))[:, None]
+    mottle = bb.value_noise(P, 0.045, seed + 77.0)
+    heart = np.clip(depth, 0, 1) ** 0.6
+    # Ryan Dec 8 03:12 UTC on r13b: "too bright ... giant color blocks". The glass is smoked: the deep tones sink a third of
+    # the way to smoke, the hot heart is held low, and the colour itself darkens toward each pearl lip (smoked edges).
+    smoke = np.array([0.020, 0.018, 0.026])
+    deep = deep + (smoke - deep) * 0.35
+    glow = 0.03 + 0.26 * heart * (0.55 + 0.45 * mottle)
     g = (glow ** 1.5)[:, None]
-
-    def colour(v):
-        """deep-to-hot glass of band v, melting into the next band over the last fifth of each"""
-        k = np.clip(np.searchsorted(cuts, v, side='right') - 1, 0, m - 1)
-        t = np.clip(((v - cuts[k]) / (cuts[k + 1] - cuts[k]) - 0.8) / 0.2, 0, 1); t = (t * t * (3 - 2 * t))[:, None]
-        k2 = (k + 1) % m
-        return (deep[k] + (hot[k] - deep[k]) * g) * (1 - t) + (deep[k2] + (hot[k2] - deep[k2]) * g) * t
-    # swirled veins of the colour half a cycle on, thin and sparse, drawn along the canes
-    swirl = np.sin(1.1 * x + 6.0 * a + 1.9 * np.sin(0.45 * x + 2.0 * a + seed) + 0.7 * gap)
-    vein = (np.clip((np.abs(swirl) - 0.90) / 0.08, 0, 1) * 0.6)[:, None]
-    rgb = colour(u) * (1 - vein) + colour(np.mod(u + 0.5, 1.0)) * vein
+    col = lambda k: deep[k] + (hot[k] - deep[k]) * g
+    rgb = (col(i0) * (1 - t) + col(j) * t) * (0.45 + 0.55 * np.sqrt(heart))[:, None]
     return rgb, glow
 
 
@@ -252,10 +255,25 @@ def blown_build(K, hl):
     G = gather_parts(mouth_x)
     verts, quads = bb.mesh_gather(G['field'], (XS - 0.6, -(YP + R + 0.5), -R - 0.2), (front + 0.1, YP + R + 0.5, 1.75), NET)
     bm = bb.to_bmesh(verts, quads)
+    pods = G['pods']
+
+    def cover_at(co):
+        # the pod cover the material split reads (materials() below); the net is cut along its 0.30 line (Neon r13b:
+        # the face-by-face boundary stepped along every cove lip and left stray coloured or dark faces on the canes)
+        out = np.ones(len(co))
+        for pd in pods:
+            on = (np.sign(co[:, 1]) == np.sign(pd.yc)) & (co[:, 0] < XB - 0.4)
+            if on.any():
+                _, a = pd.polar(co[on])
+                out[on] = pd.relief(co[on, 0], a)[1]
+        return out
+    bb.cut_contour(bm, cover_at, 0.30)
     crown, ring_r = bb.cut_ring(bm, O1_PIVOT[:2], WAIST, 0.42)
     rest = [f for f in bm.faces if f not in crown]
     bm.normal_update()
-    vn = {v: tuple(v.normal) for v in bm.verts}
+    bm.verts.ensure_lookup_table()
+    vco = np.array([tuple(v.co) for v in bm.verts])
+    vn = dict(zip(bm.verts, map(tuple, bb.field_normals(G['field'], vco, NET).tolist())))
     collar_cap = bb.cap(bm, rest, O1_PIVOT[:2], WAIST, -0.05)
     for f in collar_cap:
         for v in f.verts:
@@ -270,7 +288,7 @@ def blown_build(K, hl):
     cv[rim, 0] = px + (cv[rim, 0] - px) * ring_r / rr[rim]
     cv[rim, 1] = py + (cv[rim, 1] - py) * ring_r / rr[rim]
     cbm = bb.to_bmesh(cv, cq)
-    cvn = {v: tuple(v.normal) for v in cbm.verts}
+    cvn = dict(zip(cbm.verts, map(tuple, bb.field_normals(G['crown'], cv, CROWN_NET).tolist())))
     C = np.array([tuple(f.calc_center_median()) for f in rest])
     d = G['parts'](C)
     names = ['port', 'stbd', 'aft', 'fwd']
@@ -308,8 +326,8 @@ def blown_build(K, hl):
             _, a = pod.polar(P)
             _, cover, u, k = pod.relief(P[:, 0], a)
             across, along = u, (P[:, 0] - XS) / (pod.mouth[0] - XS)
-            gap = np.where(u >= 0, k, k - 1) % CANES       # the cove between cane k and its neighbour on that side
-            rgb, glow = marble(P[:, 0], a, cover, 1.0 if g == 'port' else 2.6, gap)
+            gap, depth = pod.canes.gap(P[:, 0], a)
+            rgb, glow = marble(P, a, 1.0 if g == 'port' else 2.6, gap, depth)
             tint[:, :3] = rgb
         elif g in ('aft', 'fwd'):
             line = G[g]

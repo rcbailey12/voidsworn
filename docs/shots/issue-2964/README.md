@@ -36,6 +36,17 @@ emit light, and `godot_checks.txt` drops "no Glasswright refraction". PR 2968's 
 Chorus flank rig's bind moved to a shared file, which export7 now calls for the Glasswright flexing roots too
 (`chorus/flank_rig.py` calls it unchanged apart from the modifier name).
 
+**Run 13c (Neon look_2964_r13b FIX FIRST, Ryan Dec 8 03:12 UTC "too bright ... giant color blocks"):** each cove's core
+is now swirled smoked glass: amber, violet, green and blue fold through each other on a warped noise drawn out along the canes
+(`ithar_GP1.marble`), deep tones sunk toward smoke, the hot heart held low and the colour darkening toward every pearl lip.
+The net is cut along the cover 0.30 line before the material split (`blown_body.cut_contour`), so cove lips follow a smooth
+curve instead of stepping face by face. Shading normals come from the field gradient (`blown_body.field_normals`), not the
+quad net, which removes the cell-scale pitting on the lance barrels; the lance flutes fade over the last 0.14 before the lip,
+so the Iris lip is one round. The O1 full-aim bench rows sample `release` +0.00 s. Cloud pilot (4096, four samples): bake
+margin PASS (pad 8, AO min 102, 0 black), detail PASS (relief 2.53 deg, albedo 0.126, roughness 0.068), contact PASS (51
+pieces, 71 joins, 0 failed), check_export PASS, hard points PASS, death seam 0 failures (cut worker 20.0 s). 2,669,821
+triangles. Pilot on voidsworn-relay-2 `pc-in-2964r13c`.
+
 ## Run 12, clean silver edges, eased lance lands, Prism bridges that stop at the knot
 
 Neon's run 11 look (`neon/issue-2964-look-r11-af03f89b-partial`, look_2964r11_af03f89b.md) was FIX FIRST on four points.

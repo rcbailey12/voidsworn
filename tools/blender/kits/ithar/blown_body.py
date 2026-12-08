@@ -212,6 +212,33 @@ class Canes:
         self.sway, self.sway_f, self.swell, self.swell_f, self.seed = sway, sway_f, swell, swell_f, seed
         self.calm = calm or (lambda x: np.zeros_like(x))     # 0..1: canes even out and close up (toward a drawn point)
 
+    def _cane(self, x, k, base, calm, step):
+        """centre angle and half width of cane k (unwrapped index) at x"""
+        sign = np.where(k % 2 == 0, 1.0, -1.0)
+        ph = (k % self.n).astype(np.float64)
+        centre = base + k * step + (1 - calm) * self.sway * sign * np.sin(self.sway_f * x + 1.7 * ph + self.seed)
+        width = 0.5 * step * (self.fill + (1 - self.fill) * calm) * (1.0 + (1 - calm) * self.swell * np.sin(self.swell_f * x + 2.3 * ph + 0.6 * self.seed)
+                              + 0.16 * calm)
+        return centre, width
+
+    def gap(self, x, a):
+        """(cove index, depth 0..1): which cove between two canes the point is in and how far from its pearl lips (0 at a
+        cane edge, 1 in the middle of the cove); points on a cane get depth 0"""
+        step = TAU / self.n
+        calm = self.calm(x)
+        base = self.start + self.twist(x)
+        k0 = np.floor((a - base) / step).astype(np.int64)
+        idx = np.zeros(x.shape, dtype=np.int64); depth = np.zeros(x.shape)
+        for dk in (-2, -1, 0, 1):
+            k = k0 + dk
+            c1, w1 = self._cane(x, k, base, calm, step)
+            c2, w2 = self._cane(x, k + 1, base, calm, step)
+            e1, e2 = c1 + w1, c2 - w2
+            inside = (a >= e1) & (a <= e2) & (e2 > e1)
+            t = 1.0 - np.abs(2.0 * (a - 0.5 * (e1 + e2)) / np.maximum(e2 - e1, 1e-6))
+            idx = np.where(inside, k % self.n, idx); depth = np.where(inside, np.clip(t, 0, 1), depth)
+        return idx, depth
+
     def nearest(self, x, a):
         """(cover 0..1, across -1..1 on the nearest cane, cane index): cover is the cane's rounded height share"""
         step = TAU / self.n
@@ -222,11 +249,7 @@ class Canes:
         best_c = np.full(x.shape, -1.0); best_s = np.full(x.shape, -9.0); best_u = np.zeros(x.shape); best_k = np.zeros(x.shape, dtype=np.int64)
         for dk in (-1, 0, 1, 2):
             k = k0 + dk
-            sign = np.where(k % 2 == 0, 1.0, -1.0)
-            ph = (k % self.n).astype(np.float64)
-            centre = base + k * step + (1 - calm) * self.sway * sign * np.sin(self.sway_f * x + 1.7 * ph + self.seed)
-            width = 0.5 * step * (self.fill + (1 - self.fill) * calm) * (1.0 + (1 - calm) * self.swell * np.sin(self.swell_f * x + 2.3 * ph + 0.6 * self.seed)
-                                  + 0.16 * calm)
+            centre, width = self._cane(x, k, base, calm, step)
             uu = (a - centre) / width
             cover = np.sqrt(np.clip(1.0 - uu * uu, 0.0, 1.0)) ** 0.55
             score = cover - 1e-4 * np.abs(uu)        # in a cove every cover is 0: the nearer cane edge owns the point
@@ -278,14 +301,15 @@ class Pod:
         rel, *_ = self.relief(x, a)
         # the lance's flutes: the canes close up toward the bow (Canes.calm), the barrel keeps soft flutes of its own
         bow = ease((x - self.x1 + 0.3) / 0.6)
-        fl = self.lance_r * (0.065 * np.cos(self.flutes * a) + 0.016 * np.cos(2 * self.flutes * a))
+        mx, my, mz, rake, rr = self.mouth
+        cut = ((x - mx) + rake * (P[:, 2] - mz)) / math.sqrt(1 + rake * rake)
+        # the flutes calm out over the last 0.14 before the raked lip, so the rolled lip is one smooth round (Neon r13b)
+        fl = self.lance_r * (0.065 * np.cos(self.flutes * a) + 0.016 * np.cos(2 * self.flutes * a)) * np.clip(-cut / 0.14, 0, 1)
         surf = r + (1 - bow) * rel + bow * fl
         d = (rho - surf) * 0.85
         # rounded stern
         d = smax(d, (self.x0 - x), self.stern_round)
         # the raked mouth (weapons.IRIS_RAKE) and its pocket, with a rolled lip
-        mx, my, mz, rake, rr = self.mouth
-        cut = ((x - mx) + rake * (P[:, 2] - mz)) / math.sqrt(1 + rake * rake)
         d = smax(d, cut, 0.035)
         pocket = np.maximum(np.hypot(P[:, 1] - my, P[:, 2] - mz) - rr, -(cut + self.pocket))
         d = smax(d, -pocket, 0.03)
@@ -305,6 +329,55 @@ def mesh_gather(field, lo, hi, h):
     # one gentle relax and a last pull back onto the surface: rounds the net's small steps on slim necks and lips
     return project(field, relax(verts, quads, 1, 0.5), h, 1), quads
 
+
+
+def field_normals(field, verts, h):
+    """shading normals from the field's own gradient (central differences over half a cell): smooth, with none of the
+    net's cell-scale dimples that vertex normals of the quad net carry into the bake (Neon r13b: pitted lance barrels)"""
+    e = 0.5 * h
+    g = np.stack([field(verts + np.array([e, 0, 0])) - field(verts - np.array([e, 0, 0])),
+                  field(verts + np.array([0, e, 0])) - field(verts - np.array([0, e, 0])),
+                  field(verts + np.array([0, 0, e])) - field(verts - np.array([0, 0, e]))], axis=1)
+    return g / np.maximum(np.linalg.norm(g, axis=1), 1e-9)[:, None]
+
+
+def cut_contour(bm, value, level):
+    """split the net along value == level (value: array of N points -> N values, read at the vertices) so faces on either
+    side of the line follow it exactly: a material boundary there runs smooth instead of stepping face by face"""
+    import bmesh
+    bm.verts.ensure_lookup_table()
+    co = np.array([tuple(v.co) for v in bm.verts])
+    val = dict(zip(bm.verts, (value(co) - level).tolist()))
+    cross = [e for e in bm.edges if val[e.verts[0]] * val[e.verts[1]] < 0]
+    made = set()
+    for e in cross:
+        a, b = e.verts
+        t = val[a] / (val[a] - val[b])
+        _, nv = bmesh.utils.edge_split(e, a, t)
+        val[nv] = 0.0
+        made.add(nv)
+    # one call for every face (a call per face walks the whole mesh each time: quadratic on a 2.5M face net); the
+    # operator splits each face across the new vertices it holds
+    bmesh.ops.connect_verts(bm, verts=list(made), check_degenerate=True)
+    bm.verts.ensure_lookup_table(); bm.faces.ensure_lookup_table()
+    return len(made)
+
+
+def value_noise(P, scale, seed=0.0):
+    """smooth 3D value noise 0..1 at points P (cells of `scale` units)"""
+    q = P / scale + seed
+    i = np.floor(q); f = q - i
+    f = f * f * (3 - 2 * f)
+
+    def h(c):
+        return np.modf(np.sin(c @ np.array([127.1, 311.7, 74.7])) * 43758.5453)[0] % 1.0
+    out = 0.0
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (f[:, 0] if dx else 1 - f[:, 0]) * (f[:, 1] if dy else 1 - f[:, 1]) * (f[:, 2] if dz else 1 - f[:, 2])
+                out = out + w * h(i + np.array([dx, dy, dz]))
+    return out
 
 def to_bmesh(verts, quads):
     import bmesh
