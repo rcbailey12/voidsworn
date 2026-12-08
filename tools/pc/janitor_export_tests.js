@@ -32,6 +32,8 @@ function exportTree({ root, put, dateTree, now }) {
     oldPrevious: folder(`export-previous-${guid(7)}`, 70),
     playtest: folder('export-previous-pt1122', 300),
     newestPrevious: folder(`export-previous-${guid(8)}`, 30),
+    oldTest: folder('export-3055-a5afda25', 8),
+    busyTest: folder('export-3055-e514548c', 1),
   };
 }
 
@@ -43,10 +45,10 @@ function testExportCleanup({ root, put, dateTree, run, shell, tools, fixture, no
   let t = exportTree({ root, put, dateTree, now });
   const before = new Set(fs.readdirSync(root));
   let log = run(shell, [...janitor, '--after-export', t.build + path.sep + '.', `export-candidate-${guid(9)}`]);
-  for (const gone of [t.oldCandidate, t.keptClosed, t.dayOldCandidate, t.oldPrevious, t.playtest]) {
+  for (const gone of [t.oldCandidate, t.keptClosed, t.dayOldCandidate, t.oldPrevious, t.playtest, t.oldTest]) {
     assert(!fs.existsSync(gone), `after-export removal ${gone}\n${log}`);
   }
-  for (const kept of [t.live, t.keptOpen, t.keptNoIssue, t.busy, t.newestPrevious]) {
+  for (const kept of [t.live, t.keptOpen, t.keptNoIssue, t.busy, t.newestPrevious, t.busyTest]) {
     assert(fs.existsSync(kept), `after-export keep ${kept}\n${log}`);
   }
   assert.match(log, /old export removed: .*export-candidate-00000001-.* \(\d+ bytes/);
@@ -63,7 +65,7 @@ function testExportCleanup({ root, put, dateTree, run, shell, tools, fixture, no
   fs.cpSync(t.build, elsewhere, { recursive: true });
   const refused = spawnStatus(env, shell, [...janitor, '--after-export', elsewhere, `export-candidate-${guid(9)}`]);
   assert.match(refused, /old exports skipped: usage/);
-  assert.equal(fs.readdirSync(elsewhere).length, 10);
+  assert.equal(fs.readdirSync(elsewhere).length, 12);
 
   // 2. The janitor's own pass (the nightly backstop) also keeps the newest candidate, here the busy one.
   log = run(shell, [...janitor.slice(0, -1), put(path.join(fixture, 'export-pass.ps1'), `
@@ -78,11 +80,11 @@ Log 'fixture: live run'
 Clear-ExportFolders (Join-Path $root 'build') '' $false $now
 `)], undefined, { R455_TOOLS: tools });
   const [, dry] = log.split(/^fixture: .*\r?\n/m);
-  assert.equal((dry.match(/^old export would remove: /gm) || []).length, 5, log);
-  for (const gone of [t.oldCandidate, t.keptClosed, t.dayOldCandidate, t.oldPrevious, t.playtest]) {
+  assert.equal((dry.match(/^old export would remove: /gm) || []).length, 6, log);
+  for (const gone of [t.oldCandidate, t.keptClosed, t.dayOldCandidate, t.oldPrevious, t.playtest, t.oldTest]) {
     assert(!fs.existsSync(gone), `janitor removal ${gone}\n${log}`);
   }
-  for (const kept of [t.live, t.keptOpen, t.keptNoIssue, t.busy, t.newestPrevious]) {
+  for (const kept of [t.live, t.keptOpen, t.keptNoIssue, t.busy, t.newestPrevious, t.busyTest]) {
     assert(fs.existsSync(kept), `janitor keep ${kept}\n${log}`);
   }
   console.log('PASS janitor_export_tests: after a promote and in every janitor run, old export candidates and all but the newest previous export go; KEEP notes on open issues, busy folders and the live export stay');
