@@ -83,12 +83,12 @@ function Read-Relay1GitHubBlobs($relayMirror, $dryRun) {
         $url = Get-OriginRelayUrl
         # A local fixture or mirror path must go as a file:// URL: Git 2.43+ refuses a partial fetch whose promisor remote
         # name is a bare path ("promisor remote name cannot begin with '/'"), and the fetch then fails closed.
-        if ($url -notmatch '://' -and (Test-Path -LiteralPath $url)) { $url = ([Uri](Resolve-Path -LiteralPath $url).ProviderPath).AbsoluteUri }
+        if ($url -notmatch '://' -and (Test-Path -LiteralPath $url)) { $url = [Uri]::new((Resolve-Path -LiteralPath $url).ProviderPath).AbsoluteUri }
         for ($i = 0; $i -lt $missing.Count; $i += 64) {
           $specs = @($missing[$i..([Math]::Min($i + 63, $missing.Count - 1))] | ForEach-Object { "${_}:refs/relay-tips/$_" })
           $fetch = Invoke-BoundedMirrorGit (@('--git-dir',$cache,'-c','protocol.version=2','fetch','--atomic','--no-tags',
             '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head','--depth=1','--filter=blob:none',$url) + $specs) 60 'relay 1 blobless tips' -NativeGit
-          if ($fetch.Code -ne 0 -or ($fetch.Lines -match 'filtering not recognized')) { throw 'could not fetch blobless tips' }
+          if ($fetch.Code -ne 0 -or ($fetch.Lines -match 'filtering not recognized')) { throw ('could not fetch blobless tips: ' + (($fetch.Lines -join ' ') -replace '\s+',' ').Trim()) }
         }
       }
       foreach ($tip in $tips) {
