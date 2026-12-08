@@ -4,6 +4,7 @@ Pass `-- path/to/E12.blend` to also measure the full stage 5 bake.
 """
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import bpy
 import bmesh
@@ -12,10 +13,10 @@ import numpy as np
 KITS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(KITS.parent / 'build_sheets')]
 
-from eclipse import stack
+from eclipse import machining, stack
 from eclipse.machining import CUT_MASK, CUT_RELIEF, FRAME, machine
 from paint_stack import Ctx, _emit_switch, _target, bake, bake_copy, new_image, node, np_image, zone_material
-from ships import deathless_E12
+from ships import deathless_E12, deathless_E15
 import variants
 
 
@@ -186,27 +187,72 @@ def check_solid():
 
 
 def check_ring():
-    ship = variants.build(deathless_E12)
+    original = {}
+
+    def record_skin(obj, *args, **kwargs):
+        if obj.name.startswith('E12_arc_'):
+            original[obj.name] = [v.co.copy() for v in obj.data.vertices]
+        machine(obj, *args, **kwargs)
+
+    with patch.object(machining, 'machine', side_effect=record_skin):
+        ship = variants.build(deathless_E12)
     objs = ship.coll.objects
     arcs = [objs[f'E12_arc_{arc}_{side}'] for arc, _, _ in deathless_E12.ARCS_T for side in ('p', 's')]
+    centres = []
     for arc in arcs:
         mesh = arc.data
+        skin = original[arc.name]
+        assert [v.co for v in mesh.vertices[:len(skin)]] == skin, f'{arc.name}: original skin moved'
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            assert all(e.is_manifold for e in bm.edges), f'{arc.name}: cuts opened the skin'
+        finally:
+            bm.free()
         assert values(mesh, CUT_MASK) == {0., .38, 1.}, arc.name
         assert {v.vector.z for v in mesh.attributes[FRAME].data} == {0., 1.}, arc.name
         assert 0. < max(values(mesh, CUT_RELIEF)) <= 1., arc.name
+        glass = []
         for face in mesh.polygons:
+            coat = mesh.materials[face.material_index].name
             if mesh.attributes[CUT_MASK].data[face.loop_start].value == 1.:
-                assert mesh.materials[face.material_index].name == 'dark', arc.name
+                assert coat in {'dark', 'sglass'}, arc.name
+                assert all(mesh.attributes[FRAME].data[i].vector.z == 1. for i in face.loop_indices), arc.name
+            if coat == 'sglass':
+                assert mesh.attributes[CUT_MASK].data[face.loop_start].value == 1., arc.name
+                assert all(mesh.attributes[CUT_RELIEF].data[i].value > 0. for i in face.vertices), arc.name
+                glass.append(face)
+        assert glass, f'{arc.name}: missing recessed smoked bezel'
+        centres.append(sum((f.center * f.area for f in glass), glass[0].center * 0) / sum(f.area for f in glass))
         assert not any(o.name.startswith(arc.name + '_panels_') for o in objs), 'inlay obscures the cut skin'
         assert not any(o.name.startswith(arc.name + '_clamps_') for o in objs), 'raised block row returned'
         assert any(o.name.startswith(arc.name.replace('_arc_', '_frame_') + '_') for o in objs), arc.name
+    for port, starboard in zip(centres[::2], centres[1::2]):
+        starboard.y *= -1
+        assert (port - starboard).length < .001, 'port and starboard bezels disagree'
 
     # Stage 5 joins cut and untouched surfaces. Frame and depth must survive.
     joined = bake_copy([objs['E12_arc_fore_p'], objs['E12_corona_fore_p']], 'eclipse_etch_bake')
     assert values(joined.data, CUT_MASK) == {0., .38, 1.}
     assert values(joined.data, CUT_RELIEF) == values(objs['E12_arc_fore_p'].data, CUT_RELIEF) | {0.}
     assert {v.vector.z for v in joined.data.attributes[FRAME].data} == {0., 1.}
-    print('PASS Eclipse: eight smooth ring segments keep their frames and pass the bake join')
+    print('PASS Eclipse: eight closed arcs keep their skin and satin frames, with mirrored recessed bezels')
+    report_floor_density('D21_23 ring arcs', arcs)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    reference = variants.build(deathless_E15)
+    report_floor_density('E15 r20 guard hoop', [reference.coll.objects['Guard hoop']])
+
+
+def report_floor_density(label, objects):
+    """Measure physical floors, not facet or triangle counts. Includes the ring liners in both denominators."""
+    total = floor = 0.
+    for obj in objects:
+        mesh = obj.data
+        for face in mesh.polygons:
+            total += face.area
+            if mesh.materials[face.material_index].name in {'dark', 'sglass'}:
+                floor += face.area
+    print(f'Eclipse: {label} cut/etch floor density {floor / total:.5f} m2/m2 ({floor:.3f} of {total:.3f} model area)')
 
 
 if __name__ == '__main__':

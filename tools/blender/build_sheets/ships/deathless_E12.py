@@ -98,6 +98,9 @@ def build(K):
                 rings.append(pts if side > 0 else pts[::-1])
             ob = K.loft_rings('E12_arc_%s_%s' % (nm, 'p' if side > 0 else 's'), rings, 'shade',
                               plates=dict(PL, seed=60 + narc, faces=[6, 7, 0] if side > 0 else [0, 7, 6], size=(0.25, 0.5), inv='arc_plates'))
+            # Use the Gatehouse cutting profile on the arc skin only. One smoked
+            # inspection bezel sits in the crown of each arc, away from the rim light.
+            ob['eclipse_band_bezel'] = ((n // 2) * len(sec) + (6 if side > 0 else 0), .69 if side > 0 else .31)
             K.mass('Arc, %s %s' % (nm, 'port' if side > 0 else 'starboard'), ob, 'deep violet plate', note='box-section shade arc, the inner bay open')
             # the corona line along the outer rim
             K.strip('E12_corona_%s_%s' % (nm, 'p' if side > 0 else 's'), [(*ring_pt(t, 0.02), zt + 0.002) for t in ts], w=0.034, t=0.022)

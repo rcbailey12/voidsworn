@@ -24,6 +24,16 @@ class Cut:
     floor: list
     mouth: list
     depth: float
+    coat: str = 'dark'
+
+
+@dataclass
+class Band:
+    direction: Vector
+    datum: Vector
+    station: float
+    corners: tuple = ()
+    bezel_v: float | None = None
 
 
 def _clean(poly):
@@ -54,7 +64,37 @@ def _trimmed_rect(x, y, a, b, corner):
         (a - corner, b), (-a + corner, b), (-a, b - corner), (-a, -b + corner))]
 
 
-def _register(poly, length, band, service):
+def _gatehouse_register(add, corners, bezel_v, length):
+    """Gatehouse edge courses and a finer etch, measured across the real strip.
+
+    Register every cut to the two loft sections so it follows the arc, even
+    when the facet tapers. The original outer edges stay welded and uncut.
+    """
+    a, b, c, d = corners
+    span = ((d - a).length + (c - b).length) / 2
+    width = ((b - a).length + (c - d).length) / 2
+
+    def at(u, v):
+        return a.lerp(b, v).lerp(d.lerp(c, v), u)
+
+    def cut(kind, coords, depth, bevel, coat='dark'):
+        contour = [at(u, v) for u, v in coords]
+        add(kind, contour if area2(contour) > 0 else contour[::-1], depth * length / 21., bevel, coat)
+
+    # One band profile, not a grid of boxes. Like Gatehouse, the course is
+    # deeper than the hairline and its flat floor is roughly 55% of its mouth.
+    for v, half, depth, kind in ((.12, .052, .045, 'band seam'), (.88, .052, .045, 'band seam'),
+                                 (.50, .016, .020, 'band etch')):
+        cut(kind, rect(0., 1., v - half, v + half), depth, width * half * .45)
+    if bezel_v is not None:
+        half_u, half_v = min(.28, .13 / span), .068
+        # The glass floor and the sloped bezel are inside the crown, with
+        # one backed slit per arc rather than a repeated access-cover row.
+        cut('bezel', _trimmed_rect(.5, bezel_v, half_u, half_v, .035), .081,
+            min(span * half_u, width * half_v) * .45, 'sglass')
+
+
+def _register(poly, length, band, service, *, gatehouse=None, bezel_v=None):
     w = WIDTH * length
     depth = DEPTH * length
     if service:
@@ -65,14 +105,14 @@ def _register(poly, length, band, service):
         return []
     # Keep original edges intact, including between loft facets. No cuts
     # change the outline, thin frame edges, or the bleed into a break wall.
-    work = _clean(inset(poly, w * 1.4))
+    work = _clean(inset(poly, w * (.22 if gatehouse else 1.4)))
     if not work:
         return []
     lo, hi = (min(p.x for p in work), max(p.x for p in work))
     bot, top = (min(p.y for p in work), max(p.y for p in work))
     out = []
 
-    def add(kind, contour, height, bevel):
+    def add(kind, contour, height, bevel, coat='dark'):
         mouth = _clean(intersect(contour, work))
         if not mouth:
             return
@@ -80,7 +120,11 @@ def _register(poly, length, band, service):
             return
         floor = _clean(inset(mouth, bevel))
         if floor:
-            out.append(Cut(kind, floor, mouth, height))
+            out.append(Cut(kind, floor, mouth, height, coat))
+
+    if gatehouse:
+        _gatehouse_register(add, gatehouse, bezel_v, length)
+        return out
 
     # On curved bands, U runs along the arc and V is measured from its
     # cross-section centre. The same V register follows each ring facet.
@@ -149,7 +193,7 @@ def _facets(mesh, poly, triangles):
 def machine(obj, length, bands, *, service=False, audit=None):
     mesh = obj.data
     original = [v.co.copy() for v in mesh.vertices]
-    vertices, faces, mask, frames, slots, smooth = list(original), [], [], [], [], []
+    vertices, faces, mask, frames, slots, smooth, floor_coats = list(original), [], [], [], [], [], []
     relief = [0.] * len(original)
     mesh.calc_loop_triangles()
     triangles = {}
@@ -157,13 +201,14 @@ def machine(obj, length, bands, *, service=False, audit=None):
         triangles.setdefault(tri.polygon_index, []).append((tuple(tri.vertices), tri.normal.copy()))
     skin = BVHTree.FromPolygons(original, [t.vertices[:] for t in mesh.loop_triangles], all_triangles=True)
 
-    def face(ids, slot, use_smooth, cut=0., frame=None):
+    def face(ids, slot, use_smooth, cut=0., frame=None, floor_coat=None):
         ids = tuple(ids)
         faces.append(ids)
         mask.append(cut)
         frames.extend(frame(i) if frame else (0., 0., 0.) for i in ids)
         slots.append(slot)
         smooth.append(use_smooth)
+        floor_coats.append(floor_coat)
 
     for poly in mesh.polygons:
         slot = poly.material_index
@@ -175,7 +220,7 @@ def machine(obj, length, bands, *, service=False, audit=None):
             if audit and poly.area >= MIN_FACE_AREA:
                 audit(obj, poly.index, poly.normal, None, [])
             continue
-        (direction, datum, station) = band or (Vector((1, 0, 0)), Vector(), 0.)
+        direction, datum, station = (band.direction, band.datum, band.station) if band else (Vector((1, 0, 0)), Vector(), 0.)
         count = 0
         for ids, points, n in _facets(mesh, poly, triangles):
             u = direction - n * n.dot(direction)
@@ -186,7 +231,10 @@ def machine(obj, length, bands, *, service=False, audit=None):
             p0 = points[0]
             # Translate the datum only in-plane to keep good CDT precision.
             base = datum + n * (p0 - datum).dot(n) - u * station
-            outline = [Vector(((p - base).dot(u), (p - base).dot(v))) for p in points]
+            def local(p):
+                return Vector(((p - base).dot(u), (p - base).dot(v)))
+
+            outline = [local(p) for p in points]
 
             def world(p, depth=0.):
                 return base + u * p[0] + v * p[1] - n * depth
@@ -195,7 +243,11 @@ def machine(obj, length, bands, *, service=False, audit=None):
                 p = vertices[i] - base
                 return p.dot(u) / length, p.dot(v) / length, 1.
 
-            cuts = _register(outline, length, band is not None, service)
+            if band and band.corners:
+                cuts = _register(outline, length, True, service,
+                                 gatehouse=tuple(map(local, band.corners)), bezel_v=band.bezel_v)
+            else:
+                cuts = _register(outline, length, band is not None, service)
             # Front and back tooling must leave a web in thin core petals,
             # frames and folded flanges. Only check near the intended depth.
             for cut in cuts:
@@ -232,7 +284,8 @@ def machine(obj, length, bands, *, service=False, audit=None):
             for tri, region in zip(tris, regions):
                 which = max(region, default=0)
                 cut = 0. if not which else (1. if which % 2 == 0 else .38)
-                face((index[i] for i in tri), slot, poly.use_smooth and not which, cut, frame)
+                coat = cuts[which // 2 - 1].coat if cut == 1. else None
+                face((index[i] for i in tri), slot, poly.use_smooth and not which, cut, frame, coat)
             if audit:
                 audit(obj, poly.index, n, world, cuts)
             count += len(cuts)
@@ -241,15 +294,18 @@ def machine(obj, length, bands, *, service=False, audit=None):
 
     if not any(mask):
         return
-    # Like Gatehouse, give the actual recessed floors their own dark coat.
+    # Like Gatehouse, floors take the dark recess or smoked glass coat.
     # Walls stay in the parent coat, so the light shows the two cut edges.
     from kit import mat
 
-    dark = mesh.materials.find('dark')
-    if dark == -1:
-        dark = len(mesh.materials)
-        mesh.materials.append(mat('dark'))
-    slots = [dark if cut == 1. else slot for slot, cut in zip(slots, mask)]
+    coats = {}
+    for coat in dict.fromkeys(c for c in floor_coats if c):
+        index = mesh.materials.find(coat)
+        if index == -1:
+            index = len(mesh.materials)
+            mesh.materials.append(mat(coat))
+        coats[coat] = index
+    slots = [coats.get(coat, slot) for slot, coat in zip(slots, floor_coats)]
     mesh.clear_geometry()
     mesh.from_pydata(vertices, [], faces)
     mesh.polygons.foreach_set('material_index', slots)

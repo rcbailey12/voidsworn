@@ -362,8 +362,8 @@ def check_eclipse_coverage(pilot_glb=None, *, layout_only=False):
     tiling = TilingAudit()
     register = machining._register
 
-    def layout(poly, length, band, service):
-        cuts = register(poly, length, band, service)
+    def layout(poly, length, band, service, **profile):
+        cuts = register(poly, length, band, service, **profile)
         if not band:
             return cuts
         # The bands are integral skin, not applied plates. Measure the strips
@@ -420,6 +420,7 @@ def check_eclipse_coverage(pilot_glb=None, *, layout_only=False):
         assert covered[region]['access cover'], f'{region}: no recessed covers'
         assert covered[region]['service seam'] or covered[region]['band seam'], f'{region}: no structural seams'
     assert covered['ring']['band etch'] and not covered['ring']['access cover'], 'ring is not an etched band'
+    assert covered['ring']['bezel'] == 8, 'expected one smoked bezel per Zenith arc'
     for arc, _, _ in deathless_E12.ARCS_T:
         for side in ('p', 's'):
             name = f'E12_arc_{arc}_{side}'

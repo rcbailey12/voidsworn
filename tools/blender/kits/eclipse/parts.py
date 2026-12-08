@@ -928,6 +928,7 @@ def plate_slab(bot, nrm, t, bevel=0.35, rivets=True, lift=0.0, rr=0.03):
 # ---------------------------------------------------------------------------------------------------- machined bands
 def lay_panels(K, name, rings, faces, inv, **_legacy):
     """Register the bands on their skin. Do not lay flush cards over the cuts."""
+    from eclipse.machining import Band
     from geom import loft_surface
 
     faces = tuple(faces)
@@ -951,12 +952,16 @@ def lay_panels(K, name, rings, faces, inv, **_legacy):
     bands = getattr(K, '_eclipse_bands', {})
     K._eclipse_bands = bands
     entries = bands[skin.name] = {}
+    profile = skin.get('eclipse_band_bezel')
     for i, j, (a, b, c, d), _, span, width in loft_surface(rings, faces):
         if min(span, width) < .05:
             continue
         direction = ((d + c) - (a + b)).normalized()
         # A band's across-track zero lies between its edges, not on an atlas seam.
-        entries[i * n + j] = direction, (a + b) / 2, stations[i]
+        face = i * n + j
+        entries[face] = Band(direction, (a + b) / 2, stations[i],
+                             (a, b, c, d) if profile is not None else (),
+                             profile[1] if profile is not None and face == profile[0] else None)
     if inv:
         for iid in ([inv] if isinstance(inv, str) else inv):
             K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=bool(entries),
