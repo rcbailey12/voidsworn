@@ -76,7 +76,8 @@ class Capital:
         K.mass('Faceted pressure hull', ob, 'forged iron over a dark liner')
         return ob
 
-    def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1, bands=None):
+    def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1, bands=None,
+               quarters='auto', max_courses=None, force_clinker=False, unit=None):
         K = self.K
 
         # issue 3155: the Vigil's approved forged scale (2851 r22) is the Sunward kit default; the capitals lay it from
@@ -87,12 +88,13 @@ class Capital:
         # and the scale follows the mass it clads: a small mass (the bow blades, the crown and sill lips) takes proportionally
         # smaller lames and courses, so its forged run follows its own curve instead of a few hull-sized blocks stepping
         # along it (Ryan: "stacked boxes" at the bow)
-        girth = max(max(abs(p[1] - q[1]) for p in r for q in r) + max(abs(p[2] - q[2]) for p in r for q in r) for r in rings)
-        unit = 0.78 * min(1.0, max(0.5, girth / 4.0))
+        if unit is None:
+            girth = max(max(abs(p[1] - q[1]) for p in r for q in r) + max(abs(p[2] - q[2]) for p in r for q in r) for r in rings)
+            unit = 0.78 * min(1.0, max(0.5, girth / 4.0))
         acc, (rv, rf), laid = self.HP.forged_scale(
             rings, faces, pitch, (0.018, 0.040), {'siron': 4, 'siron2': 3},
             seed=seed, closed=closed, unit=unit, clear=K.plate_clear() + [self.covered(skip=label)], bands=bands,
-            seats=K.plate_seats(),
+            seats=K.plate_seats(), quarters=quarters, max_courses=max_courses, force_clinker=force_clinker,
         )
         for mat, (v, f) in acc.items():
             if v:

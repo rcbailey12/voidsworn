@@ -2291,7 +2291,7 @@ def scale_lames(rings, faces, pitch, mats, *, bays=None, angle=26., closed=True,
                             audit(j, (bound(q + 1, vv[s]), bound(q, vv[s])), p, (vv[e - 1] - vv[s]) * w, 'fitting')
                         s = e
                     for r0, r1 in runs:
-                        if (r1 - r0) * w < .05:
+                        if (r1 - r0) * w < .055:
                             if audit:
                                 audit(j, (xm - p / 2, xm + p / 2), p, (r1 - r0) * w, 'fitting')
                             continue
@@ -2371,41 +2371,94 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                     steps = max(4, int((x0 - x1) / .02))
                     xx = [x0 - (x0 - x1) * s / steps for s in range(steps + 1)]
                     free = [not _blocked(ch, x, x, vback, vlip, clear, margin) for x in xx]
+                    if sub_courses > 1 and not all(free) and abs(vlip - vback) * w >= 2 * .055:
+                        # issue 3155 run 3: split a blocked strake across its full (x0, x1) run instead of only
+                        # inside the blocked window (which dropped short corner stubs < min_piece and left bare
+                        # triangular pockets beside round turret seats). Each cut end trims qa and qb independently
+                        # toward the keepout midpoint so sub-courses hug round seats cleanly underneath fitting_seat.
+                        m_ = max(2, min(sub_courses, int(abs(vlip - vback) * w / .055)))
+                        for q in range(m_):
+                            qa = vback + (vlip - vback) * q / m_
+                            qb = vback + (vlip - vback) * (q + 1) / m_
+                            f2 = [not _blocked(ch, x, x, qa, qb, clear, margin) for x in xx]
+                            t = 0
+                            while t <= steps:
+                                u = t
+                                while u <= steps and f2[u] == f2[t]:
+                                    u += 1
+                                a2, b2 = xx[t], xx[u - 1]
+                                if f2[t] and a2 - b2 >= min_piece:
+                                    def _trim_end(x_open, x_stop, va_, vb_):
+                                        def _reach(v_):
+                                            lo_, hi_ = 0., 1.
+                                            for _ in range(6):
+                                                mid_ = (lo_ + hi_) / 2
+                                                xm_ = x_open + (x_stop - x_open) * mid_
+                                                if not _blocked(ch, xm_, xm_, v_, v_, clear, margin):
+                                                    lo_ = mid_
+                                                else:
+                                                    hi_ = mid_
+                                            return x_open + (x_stop - x_open) * lo_
+                                        xa_, xb_ = _reach(va_), _reach(vb_)
+                                        for _ in range(5):
+                                            if all(not _blocked(ch, xa_ + (xb_ - xa_) * f_, xa_ + (xb_ - xa_) * f_,
+                                                                va_ + (vb_ - va_) * f_, va_ + (vb_ - va_) * f_,
+                                                                clear, margin) for f_ in (.25, .5, .75)):
+                                                break
+                                            xa_ = x_open + (xa_ - x_open) * .7
+                                            xb_ = x_open + (xb_ - x_open) * .7
+                                        return xa_, xb_
+
+                                    sh_full = spec.get('scarf', 0.) * abs(vlip - vback) * w / 2
+                                    sc_qa = sh_full * (1. - 2. * q / m_)
+                                    sc_qb = sh_full * (1. - 2. * (q + 1) / m_)
+                                    use_fore_sc = (t == 0 and inner[0] and a2 + min(sc_qa, sc_qb) - b2 >= min_piece
+                                                   and not _blocked(ch, a2 + max(0., sc_qa, sc_qb), a2 + min(0., sc_qa, sc_qb),
+                                                                    qa, qb, clear, margin))
+                                    use_aft_sc = (u > steps and inner[1] and a2 - (b2 + max(sc_qa, sc_qb)) >= min_piece
+                                                  and not _blocked(ch, b2 + max(0., sc_qa, sc_qb), b2 + min(0., sc_qa, sc_qb),
+                                                                   qa, qb, clear, margin))
+                                    a_qa = a2 + (sc_qa if use_fore_sc else 0.)
+                                    a_qb = a2 + (sc_qb if use_fore_sc else 0.)
+                                    b_qa = b2 + (sc_qa if use_aft_sc else 0.)
+                                    b_qb = b2 + (sc_qb if use_aft_sc else 0.)
+                                    if t > 0:
+                                        tp = t - 1
+                                        while tp > 0 and not f2[tp - 1]:
+                                            tp -= 1
+                                        t_mid = (tp + t) // 2
+                                        x_lim = xx[max(t_mid, t - 12)] - g
+                                        if x_lim > a2:
+                                            a_qa, a_qb = _trim_end(a2, x_lim, qa, qb)
+                                    if u <= steps:
+                                        un = u
+                                        while un <= steps and not f2[un]:
+                                            un += 1
+                                        u_mid = (u + un - 1) // 2
+                                        x_lim = xx[min(u_mid, u + 12)] + g
+                                        if x_lim < b2:
+                                            b_qa, b_qb = _trim_end(b2, x_lim, qa, qb)
+                                    if min(a_qa - b_qa, a_qb - b_qb) < min_piece:
+                                        a_qa, a_qb, b_qa, b_qb = a2, a2, b2, b2
+                                    k2 = max(1, int(math.ceil((max(a_qa, a_qb) - min(b_qa, b_qb)) / .6)))
+                                    rows2 = [((a_qa + (b_qa - a_qa) * i / k2, qa), (a_qb + (b_qb - a_qb) * i / k2, qb))
+                                             for i in range(k2 + 1)]
+                                    _lame_mesh(ch, rows2, spec, body[mat],
+                                               body[mat] if merge_lips else lip, studs, rivets)
+                                    laid += 1
+                                    if audit:
+                                        audit(j, (min(b_qa, b_qb), max(a_qa, a_qb)), min(a_qa - b_qa, a_qb - b_qb),
+                                              abs(qb - qa) * w, 'plate')
+                                elif audit:
+                                    audit(j, (b2, a2), a2 - b2, abs(qb - qa) * w, 'fitting' if not f2[t] else 'filler')
+                                t = u
+                        continue
                     s = 0
                     while s <= steps:
                         e = s
                         while e <= steps and free[e] == free[s]:
                             e += 1
                         a, b = xx[s], xx[e - 1]
-                        if not free[s] and sub_courses > 1 and abs(vlip - vback) * w >= 2 * .055:
-                            # issue 3155 run 2: a fitting no longer blanks the whole course height over its run. The course
-                            # splits into narrower lapped courses there, and each one is cut round the fitting in x, so the
-                            # cladding steps round a hatch the way the lames already do in v (the bare shell beside small
-                            # fittings read as clay: V15_37 bare shell 22 percent of the visible skin, the Vigil 7)
-                            m_ = max(2, min(sub_courses, int(abs(vlip - vback) * w / .055)))
-                            for q in range(m_):
-                                qa = vback + (vlip - vback) * q / m_
-                                qb = vback + (vlip - vback) * (q + 1) / m_
-                                f2 = [not _blocked(ch, x, x, qa, qb, clear, margin) for x in xx[s:e]]
-                                t = 0
-                                while t < len(f2):
-                                    u = t
-                                    while u < len(f2) and f2[u] == f2[t]:
-                                        u += 1
-                                    a2, b2 = xx[s + t], xx[s + u - 1]
-                                    if f2[t] and a2 - b2 >= min_piece:
-                                        k2 = max(1, int(math.ceil((a2 - b2) / .6)))
-                                        _lame_mesh(ch, [((a2 - (a2 - b2) * i / k2, qa), (a2 - (a2 - b2) * i / k2, qb))
-                                                        for i in range(k2 + 1)], spec, body[mat],
-                                                   body[mat] if merge_lips else lip, studs, rivets)
-                                        laid += 1
-                                        if audit:
-                                            audit(j, (b2, a2), a2 - b2, abs(qb - qa) * w, 'plate')
-                                    elif audit:
-                                        audit(j, (b2, a2), a2 - b2, abs(qb - qa) * w, 'fitting' if not f2[t] else 'filler')
-                                    t = u
-                            s = e
-                            continue
                         # a facet tapering to nothing (a ramp's end) keeps its own forged face: no strake thinner than .055 (R551 sliver)
                         if not free[s] or a - b < min_piece or abs(vlip - vback) * w < .055:
                             if audit:
@@ -2414,10 +2467,13 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                             continue
                         k = max(1, int(math.ceil((a - b) / .6)))
                         # run 22 scarf: an inner butt joint is cut on the slant, its lip edge further aft than its back edge,
-                        # so the butts of a course lean like the spearhead's chevrons (forged scale strakes, not square boards)
+                        # so the butts of a course lean like the spearhead's chevrons (forged scale strakes, not square boards);
+                        # skip a scarf end if its slanted tip would reach into a fitting keepout (issue 3155 run 3)
                         sh = spec.get('scarf', 0.) * abs(vlip - vback) * w / 2
-                        sa_ = sh if (s == 0 and inner[0]) else 0.
-                        sb_ = sh if (e - 1 == steps and inner[1]) else 0.
+                        sa_ = (sh if (s == 0 and inner[0]
+                                      and (sub_courses <= 1 or not _blocked(ch, a + sh, a - sh, vback, vlip, clear, margin))) else 0.)
+                        sb_ = (sh if (e - 1 == steps and inner[1]
+                                      and (sub_courses <= 1 or not _blocked(ch, b + sh, b - sh, vback, vlip, clear, margin))) else 0.)
                         rows = []
                         for t in range(k + 1):
                             f = t / k
@@ -2545,6 +2601,10 @@ def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet
 # No triangle cut (R553): every lame and course is real geometry; no paint stands in for any of it (R558).
 SCALE_UNIT = .72
 SCALE_LAP = dict(hi=.044, lip_h=.010, rivet_r=.024, rivet_pitch=.24, dome=True, scarf=1.1)
+# issue 3155 run 3: broad horizontal deck plates carry a heavier slab profile with a shallower lap drop and tight overhang,
+# so wide dorsal decks read as forged battleship plates in game light instead of dark horizontal slats or blinds
+DECK_LAP = dict(lo=.018, hi=.034, lip_w=.034, lip_h=.006, over=.008, lip_t=.012,
+                rivet_r=.024, rivet_pitch=.28, dome=True, scarf=1.1)
 BAND_EVERY = 2.6      # one clean band per this much run length (the Vigil: three bands and two collars over 14.5)
 BAND_W, BAND_RISE = .22, .075
 
@@ -2580,13 +2640,16 @@ def _ring_section(rings):
 
 def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, keep=None, tri=False, offset=True,
                  step_every=5, rr=.026, closed=True, unit=SCALE_UNIT, *, clear=(), bands=None, audit=None, frames=None,
-                 openings=(), seats=(), **_old):
+                 openings=(), seats=(), quarters='auto', max_courses=None, force_clinker=False, **_old):
     """Sunward forged scale over a loft's facets (see the note above). Same arguments and return as forged_plates:
     ({mat: (V, F)}, rivets (V, F), laid). clear: fittings (centre, radius[, half length]) the cladding is cut round (pass the
     sheet kit's keepouts); keep is the old strake test and is not used. bands: x stations for clean bands, None to place
     them by BAND_EVERY, () for none. seats: (centre, half length, half reach, solid) per fitting the cladding is cut round
     (the sheet kit's plate_seats): a solid round forged seat under a turret, a riveted coaming round any other fitting, each
-    lapping over the cut course ends so no run stops short of its fitting with bare hull between (fitting_seat)."""
+    lapping over the cut course ends so no run stops short of its fitting with bare hull between (fitting_seat).
+    quarters: 'auto' lays chevron lames only on ends that actually taper sharply (< 60 percent of max width), False keeps
+    pure clinker courses end to end. max_courses: optional cap on courses per facet. force_clinker: lay longitudinal courses
+    even on narrow level facets (for gallery brows and narrow prongs)."""
     rings = [list(r) for r in rings]
     if len(rings) < 2:
         return {m: ([], []) for m in tuple(mats)}, ([], []), 0
@@ -2595,6 +2658,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     s = max(.35, unit / SCALE_UNIT)
     spec = {k: v * s for k, v in LAME.items()}
     lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in SCALE_LAP.items()})
+    deck_lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in DECK_LAP.items()})
     n = len(rings[0])
     faces = [j for j in faces if closed or j != n - 1]
     names = tuple(mats)
@@ -2605,7 +2669,27 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     x0, x1 = xs[0], xs[-1]
     L = x0 - x1
     clear = list(clear or ())
+    seats = list(seats or ())
     margin = .06 * s   # the plate rise plus a gap: a flat fitting (hatch, boarding collar) never ends up under a course
+    # issue 3155 run 3: under a solid forged turret seat disc (fitting_seat), courses cut tight to the turret mount ring
+    # (+ .012 * s) instead of + margin (.06 * s), so every cut course end sits well underneath the proud barbette disc;
+    # for compact non-solid fittings (slits, hatches, vents), clear the whole-part hood (keepout_hole) so plates never
+    # clip a protruding hood
+    solid_seats = [st for st in seats if st[3]]
+    compact_holes = [st for st in seats if not st[3] and len(st) > 5 and max(st[4], st[5]) < .45 * s]
+    clinker_clear = []
+    for c_ent in clear:
+        if not callable(c_ent) and len(c_ent) == 2:
+            match = next((st for st in solid_seats if (Vector(c_ent[0]) - Vector(st[0])).length < 1e-5), None)
+            if match is not None:
+                clinker_clear.append((c_ent[0], max(.01, max(match[1], match[2]) - margin + .012 * s)))
+                continue
+        if not callable(c_ent) and len(c_ent) == 4:
+            match = next((st for st in compact_holes if (Vector(c_ent[0]) - Vector(st[0])).length < 1e-5), None)
+            if match is not None:
+                clinker_clear.append((c_ent[0], 0., max(c_ent[2], match[4]), max(c_ent[3], match[5])))
+                continue
+        clinker_clear.append(c_ent)
 
     def save(mat, mesh):
         v, f = mesh
@@ -2654,44 +2738,67 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
             studs.append(rv)
         laid += cnt
 
-    common = dict(closed=closed, seed=seed, clear=clear, margin=margin, merge_lips=True, audit=audit)
+    common = dict(closed=closed, seed=seed, clear=clinker_clear, margin=margin, merge_lips=True, audit=audit)
     level, side = [], []
+    face_nz = {}
     for j in faces:
         ch = _Chart(rings, j, (j + 1) % n)
         nz = abs(ch.normal((x0 + x1) / 2, .5).z)
+        face_nz[j] = nz
         wmax = max(ch.width(x0 - L * q / 8) for q in range(9))
         if wmax < .1 * s:
             continue   # a narrow chamfer is its own forged face: a lame on it would be a sliver (R551)
-        wide = wmax > .95 * s
-        # a narrow level facet (the Vigil's deck) keeps chevrons bow to stern; a wide capital deck takes the side rule (long
-        # lapped courses amidships, chevrons on the quarters), so its long ordered runs (the Hammer's strength) stay
-        (level if nz >= .6 and not wide else side).append(j)
+        wide = wmax > .70 * s
+        # a narrow level facet (the Vigil's deck, trunks, cradles) keeps chevrons bow to stern; a broad capital deck
+        # or upper shoulder bevel (or a facet with force_clinker) takes ordered longitudinal courses
+        (level if nz >= .6 and not wide and not force_clinker else side).append(j)
     if level:
         emit(scale_lames(rings, level, .5 * s, names, bays=bays, angle=18, rivets=False, spec=spec, split=1.5 * s, **common))
     if side:
-        # the narrowing quarters of a long run take lames, the body between them lapped courses
-        ends = L > 7 * .46 * s and L > 3.0 * s
-        cf = x0 - (.18 * L if ends else 0.)
-        ca = x1 + (.15 * L if ends else 0.)
-        if ends:
-            lb = [(min(a, x0), max(b, cf)) for a, b in bays if a > cf + .05] + \
-                 [(min(a, ca), max(b, x1)) for a, b in bays if b < ca - .05]
-            lb = [(a, b) for a, b in lb if a - b > .23 * s]
-            if lb:
-                emit(scale_lames(rings, side, .46 * s, names, bays=lb, angle=30, rivets=False, spec=spec, split=1.2 * s, **common))
-        sub = [r for r in rings if cf >= r[0][0] >= ca]
-        if not sub or sub[0][0][0] < cf - 1e-6:
-            sub = [_ring_section(rings)(cf)] + sub
-        if sub[-1][0][0] > ca + 1e-6:
-            sub = sub + [_ring_section(rings)(ca)]
-        if len(sub) >= 2:
-            for j in side:
-                ch = _Chart(sub, j, (j + 1) % n)
-                wmax = max(ch.width(cf - (cf - ca) * q / 8) for q in range(9))
-                # issue 3155 run 2: up to six courses, so a wide capital deck keeps the Vigil's course width (about .34 a unit);
-                # at three a 51-length deck took courses three times as wide, broad flat strakes the detail check reads as clay
-                courses = max(1, min(6, round(wmax / (.34 * s))))
-                emit(clinker(sub, [j], 1.1 * s, courses, names, spec=lap, stations=edges, skip=skip, sub_courses=3, **common))
+        # issue 3155 run 3: lay chevron lames ONLY on ends that genuinely taper sharply (< 60 percent of max width).
+        # Broad constant-width midship runs (and the wide forward end of an aft run) carry continuous clinker courses
+        # flush to their shoulder and bulkhead boundaries instead of stopping on straight cuts mid-deck.
+        sec_fn = _ring_section(rings)
+        long_run = L > 7 * .46 * s and L > 3.0 * s
+        for j in side:
+            ch = _Chart(rings, j, (j + 1) % n)
+            wmax = max(ch.width(x0 - L * q / 8) for q in range(9))
+            use_q = quarters == 'auto' and long_run
+            fore_q = use_q and ch.width(x0) < .60 * wmax
+            aft_q = use_q and ch.width(x1) < .60 * wmax
+            cf = x0 - (.18 * L if fore_q else 0.)
+            ca = x1 + (.15 * L if aft_q else 0.)
+            if fore_q or aft_q:
+                lb = []
+                if fore_q:
+                    lb += [(min(a, x0), max(b, cf)) for a, b in bays if a > cf + .05]
+                if aft_q:
+                    lb += [(min(a, ca), max(b, x1)) for a, b in bays if b < ca - .05]
+                lb = [(a, b) for a, b in lb if a - b > .23 * s]
+                if lb:
+                    emit(scale_lames(rings, [j], .46 * s, names, bays=lb, angle=30, rivets=False, spec=spec,
+                                     split=1.2 * s, **common))
+            sub = [r for r in rings if cf >= r[0][0] >= ca]
+            if not sub or sub[0][0][0] < cf - 1e-6:
+                sub = [sec_fn(cf)] + sub
+            if sub[-1][0][0] > ca + 1e-6:
+                sub = sub + [sec_fn(ca)]
+            if len(sub) >= 2:
+                chs = _Chart(sub, j, (j + 1) % n)
+                wsub = max(chs.width(cf - (cf - ca) * q / 8) for q in range(9))
+                is_deck = face_nz.get(j, 0.) >= .6
+                # issue 3155 run 3: broader forged courses on wide decks (max 3, shallower DECK_LAP) so horizontal
+                # decks never read as dark slats/blinds in game light; sloped flanks take up to 4 clean courses
+                if is_deck:
+                    courses = max(1, min(3, round(wsub / (.62 * s))))
+                    c_spec = deck_lap
+                else:
+                    courses = max(1, min(4, round(wsub / (.44 * s))))
+                    c_spec = lap
+                if max_courses is not None:
+                    courses = min(courses, max_courses)
+                emit(clinker(sub, [j], 1.1 * s, courses, names, spec=c_spec, stations=edges, skip=skip,
+                             sub_courses=3, **common))
     # issue 3155 run 2: the Vigil's riveted steel rail (voidsworn_S10.py: edge_rail down the deck edge and the chine chamfers)
     # on every narrow chamfer that follows a clad face, so the rolled-out hulls carry it too (their chamfers were bare shell
     # strips: V18_51's long chines read as the flat clay the detail check flags). Each chamfer is railed once (by the job
@@ -2729,12 +2836,13 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
                     studs.append(rv)
                 railed += 1
             q = e
-    seats = list(seats or ())
     # fittings cut round without a fitted box (a round keep-out): no seat or coaming of a neighbour reaches under them either
     rounds = [(c[0], c[1] + (c[2] if len(c) == 3 else 0.), c[1], False) for c in clear if not callable(c) and len(c) in (2, 3)
               and not any((Vector(c[0]) - Vector(st[0])).length < 1e-6 for st in seats)]
+    # issue 3155 run 3: seats lay on clad faces ONLY (never trim_faces), so a turret barbette disc stays on the flat
+    # deck and never spills over the chine rail as a detached crescent lip
     for k, st in enumerate(seats):
-        laid += fitting_seat(rings, sorted(clad | set(trim_faces)), st, s, margin, save, studs, closed=closed,
+        laid += fitting_seat(rings, sorted(clad), st, s, margin, save, studs, closed=closed,
                              zones=[c for c in clear if callable(c)], others=seats[:k] + seats[k + 1:] + rounds)
     section = _ring_section(rings)
     for b in bands:
@@ -2809,10 +2917,13 @@ def fitting_seat(rings, faces, seat, s, margin, save, studs, closed=True, zones=
     sp = {k: (v * s if isinstance(v, float) else v) for k, v in SEAT.items()}
     n = len(rings[0])
     if solid:
-        R = max(hl, hv) + margin + lap + .06 * s   # a seat that reads as a barbette deck, not a washer
+        # issue 3155 run 3: seat disc laps generously over the tightened turret clinker cut (+ .012 * s) while staying
+        # compact enough to sit wholly on the flat deck inside the chine rail
+        R = max(hl, hv) + lap + .02 * s
 
         def inside(x, v, ch=None):
-            return (ch.at(x, v) - c).length < R
+            dx, dv = _flat(ch, x, v, c)
+            return math.hypot(dx, dv) < R
         reach = R
     else:
         ix, iv = max(hl, hhl) + .04 * s, max(hv, hhv) + .04 * s
@@ -2828,13 +2939,39 @@ def fitting_seat(rings, faces, seat, s, margin, save, studs, closed=True, zones=
     if xa - xb < .03:
         return 0
     steps = max(6, int((xa - xb) / (.025 * s)))
+    # issue 3155 run 3: lay a seat only on clad facets coplanar with the fitting's own mount face (normal dot > .85),
+    # and hold edge_gap inside any non-coplanar facet boundary so no seat disc ever spills across a chine rail
+    xc = min(xs[0], max(xs[-1], c.x))
+    best_d, best_n, charts = 1e9, None, {}
     for j in faces:
         if not closed and j == n - 1:
             continue
         ch = _Chart(rings, j, (j + 1) % n)
+        charts[j] = ch
+        a_, b_, _ = ch.edge(xc)
+        ab_ = b_ - a_
+        tv = max(0., min(1., (c - a_).dot(ab_) / max(ab_.length_squared, 1e-12)))
+        d_ = (a_.lerp(b_, tv) - c).length
+        if d_ < best_d:
+            best_d = d_
+            best_n = ch.normal(xc, tv)
+    if best_n is None or best_d > reach + .25 * s:
+        return 0
+    valid = {j for j, ch in charts.items() if ch.normal(xc, .5).dot(best_n) > .85}
+    for j in sorted(valid):
+        ch = charts[j]
         if (ch.at((xa + xb) / 2, .5) - c).length > reach + ch.width((xa + xb) / 2) + 1e-6:
             continue
-        def fn(x, v, ch=ch):
+        lo_edge = ((j - 1) % n) not in valid
+        hi_edge = ((j + 1) % n) not in valid
+        eg = sp['edge_gap']
+
+        def fn(x, v, ch=ch, lo_edge=lo_edge, hi_edge=hi_edge):
+            w_ = max(ch.width(x), 1e-6)
+            if lo_edge and v < eg / w_:
+                return False
+            if hi_edge and v > 1. - eg / w_:
+                return False
             if not inside(x, v, ch):
                 return False
             p = ch.at(x, v)

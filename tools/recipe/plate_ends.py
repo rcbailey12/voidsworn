@@ -18,7 +18,7 @@ from mathutils.kdtree import KDTree
 # all as shares of the ship's length (the sheet's scale or the stage 4 blend's, normalised to length 1)
 STEP = 1 / 450     # sample spacing
 JOINT = 1 / 600    # a bare sample this close to cover is a seam, a butt joint or a chine gap
-GAP = 1 / 90       # cover on both sides within this: the run stopped short of its neighbour
+GAP = 1 / 38       # cover on both sides within this: catches wider short-ended pockets while leaving 0.08 deliberate bands clean
 REACH = 1 / 180    # how far out a covering piece may stand (plates, bands, seats, fitting feet)
 OPEN = math.radians(150)   # the widest empty arc of cover round a short-end sample
 LIMIT = 0.004      # warn when the short-end area is over this share of the sampled mass area
@@ -83,14 +83,19 @@ def check(objects, length=None, step=STEP, joint=JOINT, gap=GAP, reach=REACH, de
             ss, area = res
             w = area / max(1, len(ss))
             for p in ss:
-                org, left, cov = p + n * 1e-5 * length, reach, False
+                org, left, cov = p + n * 1e-5 * length, reach * 6.0, False
+                traveled = 0.0
                 while left > 0:
-                    hit, _, fi, d = tree.ray_cast(org, n, left)
+                    hit, hn, fi, d = tree.ray_cast(org, n, left)
                     if hit is None:
                         break
+                    traveled += d
                     if owner[fi] != me_k:
-                        cov = True
-                        break
+                        # within reach: covered by plating/fitting; beyond reach: only covered when exiting another
+                        # solid mass from inside (hn.dot(n) > 0.1, i.e., buried under lower_belt/trunk/cradle)
+                        if traveled <= reach or (hn is not None and hn.dot(n) > 0.1):
+                            cov = True
+                            break
                     org, left = hit + n * 1e-5 * length, left - d - 1e-5 * length
                 pts.append((p, n, cov, w))
     cov_pts = [p for p in pts if p[2]]
@@ -151,9 +156,11 @@ def check(objects, length=None, step=STEP, joint=JOINT, gap=GAP, reach=REACH, de
             clusters.append(dict(at=[round(v / length, 4) for v in cen], area=area / length ** 2, samples=len(members)))
         clusters.sort(key=lambda c: -c['area'])
     total = sum(p[3] for p in pts)
+    ba = sum(p[3] for p in pts if not p[2])
     sa = sum(w for _, w in short)
     if debug is not None:
         debug['short'] = [tuple(p) for p, _ in short]
         debug['bare'] = [tuple(p[0]) for p in pts if not p[2]]
     return dict(samples=len(pts), bare=sum(1 for p in pts if not p[2]), short=len(short), area=total / length ** 2,
-                short_area=sa / length ** 2, share=(sa / total) if total else 0., clusters=clusters)
+                short_area=sa / length ** 2, share=(sa / total) if total else 0.,
+                bare_share=(ba / total) if total else 0., clusters=clusters)
