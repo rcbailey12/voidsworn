@@ -153,7 +153,7 @@ hull_wear_check 4
 idle_layers_2048_check 2
 idle_motion_check 2
 inheritance_test 4
-install_refresh_check 9
+install_refresh_check 20
 ion_pulse_ai_test 1
 jolt_jobs_check 13
 kill_slowmo_check 18
@@ -318,6 +318,7 @@ wreck_hex_check 35
 wreck_ledger_1402_test 5
 yard_repair_partial_2029_test 1
 plan_ghost_2464_check 3
+ship_pictures_export_check 2
 exit_after_leave_3107_check 20
 leave_mid_think_3107_check 5
 space_ends_up_ship_3141_check 8

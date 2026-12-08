@@ -146,8 +146,7 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   put(github.records, JSON.stringify(pulls));
   seedThreads(threads);
 
-  const t3Open = 'T3 Code (Beta).exe C:/fixture/t3code/server.asar/app';
-  const log = simulate(`${t3Open}\nagent "${seenByProcess.local}"`, `
+  const log = simulate(`agent "${seenByProcess.local}"`, `
 $source = [IO.File]::ReadAllText((Join-Path $env:R455_TOOLS 'janitor.ps1'))
 $definitions = $source.Substring(0, $source.IndexOf(([string][char]10) + '$trigger = $args[0]')).Replace('$PSScriptRoot', '$env:R455_TOOLS')
 . ([scriptblock]::Create($definitions))
@@ -179,6 +178,9 @@ function Stop-NeonProcess($entry, $dir, [switch]$agent) {
   Log "fixture stopped PID $($entry.Id)"
   $script:workers = @($script:workers | Where-Object { $_.Id -ne $entry.Id })
 }
+# Keep this worktree test in the T3-open state even on a PC with no T3 process.
+# The full R455 fixture checks the real attachment guard with simulated process lists.
+function Assert-NeonT3Closed { throw 'T3 is open' }
 # The full R455 test exercises the network timeout wrapper. This preview only reads a local bare Git fixture.
 function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step, [switch]$NativeGit) {
   $lines = @(Read-CleanupGit $words)

@@ -97,6 +97,9 @@ def master(k, srcdirs, targets):
     chain = [f'highpass=f={k.get("hp", 40)}:poles=2']
     if k.get("eq"):
         chain.append(EQ[k["eq"]])
+    if k.get("lp"):
+        # Soft top (issue 3147): 8000 for the standard top, 3000 to strip a faint tonal sheen.
+        chain.append(f'lowpass=f={k["lp"]}:poles=2')
     if k.get("cents"):
         ratio = 2 ** (k["cents"] / 1200)
         chain.append(f"asetrate={SR * ratio:.0f},aresample={SR}")
