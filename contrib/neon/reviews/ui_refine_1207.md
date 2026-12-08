@@ -105,12 +105,23 @@ All figures come directly from `godot/rules/data/tables.json` and `godot/rules/r
 
 ---
 
-## 4. Concept Panels and Comparison Sheets (Queued for Quota Reset)
+## 4. Delivered Concept Panels, Comparison Sheets, and Verification Notes
 
-Once image generation quota resets (~00:18 UTC Dec 8), the two repainted panels, side-by-side comparison sheets (artwork rows >= 720 px, labelled `concept, not in game`), and native-pixel close crops will be delivered to `docs/shots/issue-3282-neon/`:
-- `battle_hud_H5.png` (1920x1080 concept panel)
-- `battle_hud_H4_H5_sheet.png` (H4 left vs H5 right, row >= 720 px)
-- `battle_hud_H5_ship_weapons.png` and `battle_hud_H5_target_orders.png` (native-pixel close crops)
-- `shipyard_R5.png` (1920x1080 concept panel)
-- `shipyard_R4_R5_sheet.png` (R4 left vs R5 right, row >= 720 px)
-- `shipyard_R5_diagram.png`, `shipyard_R5_armament.png`, and `shipyard_R5_fleet_cards.png` (native-pixel close crops)
+All panels and comparison sheets are delivered under `docs/shots/issue-3282-neon/` (image generation only; packaging adds only borders, bold condensed headers, `"concept, not in game"` labels, and native-pixel close crops):
+
+- `docs/shots/issue-3282-neon/battle_hud_H4_H5_sheet.png` (`2608x792`, artwork row `720 px` tall, H4 left vs H5 right, labelled `concept, not in game`)
+- `docs/shots/issue-3282-neon/battle_hud_H5.png` (`1920x1080`, full Battle HUD H5 concept panel, labelled `concept, not in game`)
+- `docs/shots/issue-3282-neon/battle_hud_H5_ship_weapons.png` (`722x186`, native-pixel close crop of Bay 1 player paper-doll, thinning Glacier shield, FTL move pips, and Bay 2 single-line weapon rows)
+- `docs/shots/issue-3282-neon/battle_hud_H5_target_orders.png` (`658x186`, native-pixel close crop of Bay 3 target Raider paper-doll with `MID` reticle, armour/evasion icon chips, and Bay 4 orders)
+- `docs/shots/issue-3282-neon/shipyard_R4_R5_sheet.png` (`2608x792`, artwork row `720 px` tall, R4 left vs R5 right, labelled `concept, not in game`)
+- `docs/shots/issue-3282-neon/shipyard_R5.png` (`1920x1080`, full Shipyard R5 concept panel, labelled `concept, not in game`)
+- `docs/shots/issue-3282-neon/shipyard_R5_diagram.png` (`450x324`, native-pixel close crop of `ARMOR 30%`, single flank weapon cones, wide fore lance cone, and single dashed flak ring)
+- `docs/shots/issue-3282-neon/shipyard_R5_armament.png` (`450x308`, native-pixel close crop of compact icon-led armament rows and action dock)
+- `docs/shots/issue-3282-neon/shipyard_R5_fleet_cards.png` (`692x214`, native-pixel close crop of warm R3A-lit bottom-left fleet cards)
+
+### Measured Verification & Transparent Generation Notes
+- **H5 deck height reduction:** Measured `138 px` of `768 px` (**18.0%** of frame height) vs H4's `280 px` of `982 px` (**28.5%** of viewport height), reclaiming **37.0%** of H4's deck height back to the 3D hex battlefield (exceeding the one-third target).
+- **RULEBOOK 6.9a check:** Both repainted panels keep richly authored/textured space lighting, gantry lamps, thruster plumes, and matte machined panel bevels with zero plain code-shape glow blobs or fuzzy neon halos.
+- **Image-gen micro-artifact notes (for real Godot UI implementation):**
+  - Battle HUD H5 is pure untouched image generation at the compressed 18% deck height; minor micro-text drift remains at native `1376x768` (`42 / G0` for `42 / 60`, `+15% GRIT` for `+15% CRIT`, `Station Dlocks LOS` for `Station blocks LOS`, Bay 2's Port/Starboard glyphs read as stepped triangles rather than smooth pie wedges, and `Turn left` dropped its arrow icon in the final compact pass). In live Godot UI, all labels and directional arc icons render from crisp vector/font assets cleanly.
+  - Shipyard R5 combines two aligned image-generated passes (Attempt 1's clean fleet cards, `ARMOR 30%`, and crisp armament rows with Attempt 2's pixel-aligned wide-lance/clean-label schematic well; zero hand-drawn pixels). A tiny micro-serif on `ENG` (`ENC`) and `+119 crealts` remain at native crop resolution; live Godot fonts will render them cleanly.
