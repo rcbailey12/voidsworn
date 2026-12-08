@@ -184,3 +184,9 @@ Every number drawn across H6-A, H6-B, H6-C, and R6 was verified directly against
 - `shipyard_R6.png` (`1920x1080`), `shipyard_R6_diagram.png` (`450x324`), `shipyard_R6_armament.png` (`450x308`)
 
 **RULEBOOK 6.9a & generation notes:** All four Run 3 panels keep authored/textured space lighting, gantry haze, thruster plumes, and machined iron-charcoal bevels (zero plain code-shape glow blobs or neon halos). R6 combines pixel-aligned image-generated passes (`shipyard_r6` base + left-pointing bow/flak pass + clean `Cruiser · Mark II` / `+119 credits` passes; zero hand-drawn pixels). Minor small-font generative softening inside the narrow bottom docks (`42 / G0` on H6-A, `Turn left` missing its arrow icon on H6-C, soft `+119 credits` letters on R6) will render crisply from native Godot vector/font assets in implementation.
+
+---
+
+## 6. Run 4 Update: Battle HUD H7 Split-Cluster Options (Zero Circles)
+
+See [ui_h7_1208.md](ui_h7_1208.md) for the full Run 4 split-HUD review, `Ryan's bar` checklist, screen-space comparison against H5 (`45.3%` to `49.2%` permanent deck area freed at Godot scale), and the 12 new `h7_*` concept panels, 720 px comparison sheets beside H6-B, and firing-moment close crops under `docs/shots/issue-3282-neon/`. All Run 4 numbers reuse the exact verified `tables.json` and `rules.gd` values listed in Section 5 above (`136/220` hull, `42/60` shield bar, `1/3` broken-engine move pips, `44%` Port Heavy sear, `54%` Fore Oath lance, Raider `26/26`, `9/9`, `Prow 7`, `5%` armour, `28` evasion, `-10% AIM / +15% CRIT`). Pick: **H7-B (BattleTech split corners, open bottom center)**.
