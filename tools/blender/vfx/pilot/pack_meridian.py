@@ -5,7 +5,7 @@ The other pilots are untouched: publish_pilots.py stays the r2 set's publisher, 
 
   pack    <bake folder> <out folder>   (PC, after the Blender bake): checks every layer, writes
           <out>/layer_pilots/lw_<layer>_meridian_death/*.png(+.import), <out>/meridian_event.json and a review sheet
-  install <out folder> [repo root]     (cloud or PC): copies the checked folders into godot/fx/atlases/layer_pilots and
+  install <out folder> [repo root] [--proof]  (cloud or PC; a full PC bake only, unless --proof): copies the checked folders into godot/fx/atlases/layer_pilots and
           merges the event into registry.json, after re-checking each file's sha256 against the event receipt
 """
 import argparse
@@ -87,10 +87,21 @@ def sheet(cells, pixels, mode, target):
     board.save(target)
 
 
-def install(out, root):
+FULL_PIXELS = 1536   # the approved size of every layer of a full PC bake (Board, issue 3139 run 5)
+
+
+def install(out, root, proof=False):
     event = json.loads((out / 'meridian_event.json').read_text(encoding='utf-8'))
     dest = root / 'godot/fx/atlases/layer_pilots'
     layers = list(event['maps'])
+    # Artoo on PR 3204: a cloud proof must never pass as the final set. Without --proof, only a full PC bake with all
+    # five layers at the approved size installs; checked before anything is written.
+    if not proof:
+        sizes = {layer: event['maps'][layer].get('pixels') for layer in layers}
+        if event.get('mode') != 'optix-full' or set(layers) != set(LAYERS) or \
+                any(px != FULL_PIXELS for px in sizes.values()):
+            raise ValueError(f'Refused: not a full bake (mode {event.get("mode")}, layers {sizes}); '
+                             f'a cloud proof installs only with --proof')
     for layer in layers:
         row = event['maps'][layer]
         folder = out / 'layer_pilots' / row['kind']
@@ -122,8 +133,9 @@ if __name__ == '__main__':
     b = sub.add_parser('install')
     b.add_argument('out', type=Path)
     b.add_argument('root', type=Path, nargs='?', default=ROOT)
+    b.add_argument('--proof', action='store_true', help='allow a cloud proof (fewer layers, smaller, not optix-full)')
     args = p.parse_args()
     if args.cmd == 'pack':
         pack(args.bake.resolve(), args.out.resolve())
     else:
-        install(args.out.resolve(), args.root.resolve())
+        install(args.out.resolve(), args.root.resolve(), args.proof)
