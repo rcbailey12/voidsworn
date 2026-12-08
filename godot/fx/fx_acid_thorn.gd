@@ -115,7 +115,7 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 	# Keep the hull's strike palette from PR 1904. The smaller shield pop takes the shield's own tint.
 	var tint: Color = FXW._shield_contact_color(target) if shield else FXW._impact_color(
 		FXW._impact_response(target), target, Color(1.0, 0.95, 0.82))
-	fx.spr(p, T, 0.10, tint, 1.9 if shield else 6.0, 0.6 * k, 1.4 * k, 0)
+	load("res://fx/layers/flash.gd").contact_pop(fx, p, n, T, 0.10, tint, 1.9 if shield else 6.0, 1.4 * k, 14.0, target, true)
 	for j in (3 if shield else 4):
 		var v: Vector3 = FXW._outward(n, fx.rcone(n, 1.1), 0.25)
 		var speed: float = fx.rng.randf_range(2.6, 6.0) * k
