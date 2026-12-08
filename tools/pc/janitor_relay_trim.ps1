@@ -160,6 +160,16 @@ function Add-RelayRecoveryRefs($relayMirror, $recovery) {
   $lines = @($recovery.Objects | ForEach-Object { "update refs/relay-recovery/$_ $_" })
   $null = Salvage-Git @('--git-dir',$relayMirror,'update-ref','--stdin') $lines
 }
+function Measure-RelayPacks($relayMirror) {
+  # Size for the log only. A git gc stopped mid-write (the 3600 s limit on the PC; the 0 s fixture limit on CI, PR 3200)
+  # can leave a pack whose index is not written yet. Git ignores it, but Get-NightlyMirrorPacks refuses it, which would
+  # stop every later trim before its retry. A log line must never do that (issue 3192).
+  $dir = Join-Path $relayMirror 'objects/pack'
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return @{ Bytes = 0L; Keep = 0 } }
+  $packs = @(Get-ChildItem -LiteralPath $dir -File -Force -Filter 'pack-*.pack' -ErrorAction SilentlyContinue)
+  $keep = @(Get-ChildItem -LiteralPath $dir -File -Force -Filter 'pack-*.keep' -ErrorAction SilentlyContinue)
+  return @{ Bytes = [long](($packs | Measure-Object Length -Sum).Sum); Keep = $keep.Count }
+}
 function Invoke-RelayMirrorTrim($dryRun) {
   $relayMirror = Join-Path $root 'relay-mirror.git'
   if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD') -PathType Leaf)) { Log 'relay mirror trim: no relay mirror on this PC'; return }
@@ -169,9 +179,9 @@ function Invoke-RelayMirrorTrim($dryRun) {
   $pendingFile = Join-Path $root 'relay_mirror_trim_pending.txt'
   $live = -not $dryRun -and (Test-Path -LiteralPath $switchFile -PathType Leaf)
   $mode = if ($live) { 'live' } elseif ($dryRun) { 'preview (dry run)' } else { "preview (switched off until $relayTrimSwitch exists)" }
-  $packs = @(Get-NightlyMirrorPacks $relayMirror)
-  $before = Get-MirrorPackBytes $packs
-  $keepPacks = @($packs | Where-Object { Test-Path -LiteralPath ([IO.Path]::ChangeExtension($_.FullName, '.keep')) }).Count
+  $sized = Measure-RelayPacks $relayMirror
+  $before = $sized.Bytes
+  $keepPacks = $sized.Keep
   $lock = $null
   try {
     if ($live) {
@@ -248,7 +258,7 @@ function Invoke-RelayMirrorTrim($dryRun) {
     finally { if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $relayMirror $tempBefore 'gc' } }
     if ($result.Code -ne 0) { throw "git gc exit $($result.Code), compaction stays pending: $(($result.Lines | Select-Object -Last 3) -join ' ')" }
     [IO.File]::Delete($pendingFile)
-    $after = Get-MirrorPackBytes @(Get-NightlyMirrorPacks $relayMirror)
+    $after = (Measure-RelayPacks $relayMirror).Bytes
     Log ('relay mirror compaction done: {0:N1} GB of packs before, {1:N1} GB after' -f ($before / 1GB), ($after / 1GB))
   } finally { if ($lock) { $lock.Dispose() } }
 }

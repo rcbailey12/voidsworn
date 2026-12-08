@@ -1,7 +1,10 @@
-# Issue 1657 (Ryan, Nov 22 2026): send one PC job attempt's results to the private relay repo rcbailey12/voidsworn-relay,
+# Ryan, Dec 7 2026: rcbailey12/voidsworn-relay hit GitHub's size quota, so every new relay goes to the private
+# rcbailey12/voidsworn-relay-2 (its own mirror relay2-mirror.git) and its receipt says relay2/pc-out-<job>. Receipts that
+# say relay/ still prove against voidsworn-relay (opus_job_head.ps1, the janitor); nothing is pushed there any more.
+# Issue 1657 (Ryan, Nov 22 2026): send one PC job attempt's results to the private relay repo (then voidsworn-relay),
 # branch pc-out-<job>, with the attempt folder at <attempt folder name>/ in its tree, instead of a board/pc-out branch of
 # the main repo (22.66 GB with 316 such branches on Nov 22). The layout is the one opus_job_head.ps1 proves before it
-# removes a checkout (relay_branch.txt "relay/pc-out-<job> <attempt folder name>").
+# removes a checkout (relay_receipt.txt "relay2/pc-out-<job> <attempt folder name>").
 #   relay_push.bat <job> <attempt folder> [dry | leftovers | results]
 # results includes top-level media and result subfolders for the janitor's exact-file proof.
 # timing sends only timing.jsonl to the private board_logs relay branch.
@@ -20,10 +23,10 @@ $test = [bool]$env:PC_TEST_HELPER
 $unix = $PSVersionTable.Platform -eq 'Unix'
 if ($test) { $vt = $env:PC_TEST_HELPER_VT } else { $vt = Join-Path (Join-Path $env:USERPROFILE 'Downloads') 'voidsworn_test' }
 $vt = [IO.Path]::GetFullPath($vt).TrimEnd('\', '/')
-$relayMirror = Join-Path $vt 'relay-mirror.git'
-$relaySource = 'https://github.com/rcbailey12/voidsworn-relay'
-if ($test) { $relaySource = $env:PC_TEST_RELAY_SOURCE }
-$web = 'https://github.com/rcbailey12/voidsworn-relay'
+$relayMirror = Join-Path $vt 'relay2-mirror.git'
+$relaySource = 'https://github.com/rcbailey12/voidsworn-relay-2'
+if ($test) { $relaySource = $env:PC_TEST_RELAY2_SOURCE }
+$web = 'https://github.com/rcbailey12/voidsworn-relay-2'
 # Issue 1739: git prints names as UTF-8 (core.quotepath=false); Windows PowerShell 5.1 would read them in the console's
 # OEM code page, so a non-ASCII name would never match in the tree check. A process with no console may refuse the change.
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
@@ -251,7 +254,7 @@ while (-not $lock) {
 }
 $index = Join-Path ([IO.Path]::GetTempPath()) ("voidsworn-relay-index-" + [guid]::NewGuid().ToString('N'))
 $receiptDraft = $null
-$receiptLine = "relay/$branch $leaf"
+$receiptLine = "relay2/$branch $leaf"
 try {
   if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD'))) {
     Run-Git init -q --bare $relayMirror | Out-Null
@@ -371,7 +374,7 @@ try {
   $lock.Dispose()
 }
 Write-Output "relayed: $($send.Count) file(s) on $branch at $commit; $($skipped.Count) over 10 MB listed as skipped"
-Write-Output "receipt place: relay/$branch $leaf"
+Write-Output "receipt place: relay2/$branch $leaf"
 Write-Output "folder link: $web/tree/$branch/$leaf"
 $pics = @($send | Where-Object { $_.Key -match '\.(png|jpe?g|gif|webp|mp4|webm)\z' } | Select-Object -First 30)
 foreach ($p in $pics) {

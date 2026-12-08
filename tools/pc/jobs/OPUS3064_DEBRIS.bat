@@ -42,7 +42,8 @@ call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 rem Artoo on PR 3083 (22aa42d6): a side that stops early is recorded as a failure, and the other side still runs.
-set "PC_GPU_MODE=solo"
+rem Issue 3182: the look rows time nothing, so they take a shared GPU slot (no solo claim).
+set "PC_GPU_MODE="
 call :one head %PIN_HEAD%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% stopped early, see status.txt")
 call :one control %PIN_CONTROL%
