@@ -162,62 +162,67 @@ varying vec4 vcol;
 varying float style;
 varying vec3 wp;
 varying vec2 vuv;
-varying float thin;
+varying vec2 vpos;
 void vertex() {
 	vcol = COLOR;
 	style = INSTANCE_CUSTOM.r;
 	vuv = UV;
-	// step 2: a line never thinner than the shared pixel floor (render/line_style.gd, issue 1374), so the tactical grid
-	// stays whole and crisp when zoomed out (it broke up into dashes); the inner edge (UV.y 1) moves in toward the hex
-	// centre, and the line dims to match (the shared fade law)
-	thin = 1.0;
 	if (UV.y > 0.5) {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
-		// issue 3067 (Neon look r1): PROJECTION_MATRIX[1][1] is negative under Vulkan Forward+, which made px negative, pinned
-		// every width to the ceiling's negative value and drew each ring inside out (~14 px bars at cam 170); abs as fx does
-		float px = 2.0 * dist / (max(abs(PROJECTION_MATRIX[1][1]), 0.0001) * VIEWPORT_SIZE.y);
-		float w = ls_core_w(px);   // issue 2464: the shared width carries the pixel ceiling up close
-		thin = ls_dim(w);
-		// issue 3067 (R554): the plain grid outside Z's tactical view draws at the quiet grid width (render/line_style.gd)
-		if (INSTANCE_CUSTOM.r < 0.5 && mode != 3) {
-			w = ls_grid_w(px);
-			thin = ls_grid_dim(w);
-		}
-		// the mesh builds the inner corner at rad - CORE_W along the corner; an edge w wide puts it at rad - w * 1.1547
+		// Issue 3317 Option B: Vulkan Forward+ PROJECTION_MATRIX[1][1] is negative; abs() keeps the quad inward
+		float px_v = 2.0 * dist / (max(abs(PROJECTION_MATRIX[1][1]), 0.0001) * VIEWPORT_SIZE.y);
+		float room = clamp(max(ls_core_w(px_v), LS_CORE_PX * px_v) * 3.5 + 0.6, 1.4, 5.5);
 		vec2 dir = normalize(VERTEX.xz);
-		VERTEX.xz -= dir * (w * 1.1547 - LS_CORE_W);
+		VERTEX.xz -= dir * (room * 1.1547 - LS_CORE_W);
 	}
+	vpos = VERTEX.xz;
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (well.w > 0.0 && style < 0.5) {
-		float d = distance(wp.xz, well.xz);
-		float f = 1.0 - smoothstep(10.0, 105.0, d);
+		float dw = distance(wp.xz, well.xz);
+		float f = 1.0 - smoothstep(10.0, 105.0, dw);
 		float dy = -well.w * f * f;
 		VERTEX.y += dy;
 		wp.y += dy;
 	}
 }
 void fragment() {
+	vec2 q = abs(vpos);
+	float d = 8.660254 - max(q.x, 0.5 * q.x + 0.8660254 * q.y);
+	float px = ls_px(d);
 	float k = 1.0;
 	if (style < 0.5) {
 		if (mode == 0) {
 			k = 1.0 - smoothstep(near_r, far_r, distance(wp.xz, focus.xz));
 		} else if (mode == 1) {
-			// Look C lights the action, not the whole camera view. Panning or
-			// zooming out should not make distant hexes light up again.
-			float kf = 1.0 - smoothstep(28.0, 118.0, distance(wp.xz, focus.xz));
-			float kc = 1.0 - smoothstep(12.0, 52.0, distance(wp.xz, cursor.xz));
+			// Look C lights the action cleanly with a tighter 10.1 pool and crisp continuous edges.
+			float kf = 1.0 - smoothstep(26.0, 86.0, distance(wp.xz, focus.xz));
+			float kc = 1.0 - smoothstep(14.0, 46.0, distance(wp.xz, cursor.xz));
 			float e = min(vuv.x, 1.0 - vuv.x);
 			float tick = 1.0 - smoothstep(0.07, 0.2, e);
-			k = max(kf, 0.85 * kc) * mix(0.3, 1.0, tick);
-			k *= 1.0 + 0.4 * smoothstep(0.95, 1.0, sin(dot(wp.xz, vec2(0.018, 0.03)) - TIME * 0.9));   // issue 3067: a quieter sweep (was 0.9)
+			k = max(kf, 0.95 * kc) * mix(0.72, 1.0, tick);
 		} else if (mode == 2) {
 			k = (1.0 - smoothstep(9.0, 30.0, distance(wp.xz, cursor.xz))) * 0.9;
 		}
 		if (k <= 0.0) { discard; }
 	}
 	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
-	ALBEDO = vcol.rgb * vcol.a * k * thin * cut_overlay_alpha;
+	float w = ls_core_w(px);
+	float thin = ls_dim(w);
+	float aa = LS_AA_K * px;
+	float cov = 0.0;
+	if (style < 0.5) {
+		if (mode != 3) {
+			w = ls_grid_w(px);
+			thin = ls_grid_dim(w);
+		}
+		float hw = 0.5 * w;
+		cov = 1.0 - smoothstep(max(hw - 0.5 * aa, 0.0), hw + 0.5 * aa, d);
+	} else {
+		cov = smoothstep(0.0, aa, d) * (1.0 - smoothstep(w, w + aa, d));
+	}
+	if (cov <= 0.001) { discard; }
+	ALBEDO = vcol.rgb * vcol.a * k * thin * cov * cut_overlay_alpha;
 	ALPHA = 1.0; // Draw after opaque hulls, with depth testing, just like the fill.
 }
 """
@@ -568,6 +573,7 @@ const REACH_RING: Color = LS.ROLE["move"]
 const REACH_EDGE: Color = LS.ROLE["move_edge"]
 # the hovered hex's outline: the battle screen's ember (#ff8a3a; issue 271 step 2, lime retired by R191)
 const HOVER_RING: Color = LS.ROLE["hover"]
+const TARGET_RING: Color = LS.ROLE["target"]
 # the threat map (R) and the reach hatching: bone, the sheet's TEXT (#f0eade) as a wash on the board. Red is the Nemesis
 # alarm's alone, lavender and purple are on Ryan's AI-tell list (R174), blue is the reach, ember the next action.
 const THREAT: Color = LS.ROLE["threat"]
@@ -593,6 +599,20 @@ func _zones() -> void:
 		base_fill[key(o["hex"]["q"], o["hex"]["r"])] = Color(0.82, 0.65, 0.29, 0.3)
 
 
+# Issue 3317 section 3: computed ring colour and shader style (1.0 overlay/hover, 0.0 plain grid) for one hex.
+# Move hexes (style_over 1/2) draw one crisp rim in FILL_SHADER, never a second REACH_RING or plain grid seam;
+# hovering an in-range enemy keeps its red TARGET_RING instead of overwriting with ember HOVER_RING.
+func ring_state(k: String, base_ring := Color(-1, 0, 0, 0)) -> Dictionary:
+	var br: Color = base_ring if base_ring.r >= 0.0 else LOOK_RING.get(str(BL.spec()["grid"]), BASE_RING)
+	var is_move := float(style_over.get(k, 0)) > 0.5
+	var has_over := ring_over.has(k) and not (is_move and (ring_over[k] as Color).is_equal_approx(REACH_RING))
+	var rc: Color = ring_over[k] if has_over else (Color(0, 0, 0, 0) if is_move else br)
+	var keep_target := has_over and rc.is_equal_approx(TARGET_RING)
+	if k == hover_key and not keep_target:
+		rc = HOVER_RING   # the hovered hex: the ember, the next action (issue 271; lime retired, R191)
+	return {"color": rc, "style": 1.0 if (has_over or k == hover_key) else 0.0}
+
+
 func refresh() -> void:
 	var fm := fills.multimesh
 	var rm := rings.multimesh
@@ -610,14 +630,9 @@ func refresh() -> void:
 		fm.set_instance_color(i, c)
 		var stl := float(style_over.get(k, 0))
 		fm.set_instance_custom_data(i, Color(stl, float(danger_over.get(k, 0)), 0, 0))
-		var rc: Color = ring_over.get(k, base_ring)
-		# the holo and living looks: the reach hexes' own outlines quieter (the footprint and its one outline carry them)
-		if ring_over.has(k) and style_over.has(k):
-			rc.a *= 0.5
-		if k == hover_key:
-			rc = HOVER_RING   # the hovered hex: the ember, the next action (issue 271; lime retired, R191)
-		rm.set_instance_color(i, rc)
-		rm.set_instance_custom_data(i, Color(1.0 if (ring_over.has(k) or k == hover_key) else 0.0, 0, 0, 0))
+		var rs := ring_state(k, base_ring)
+		rm.set_instance_color(i, rs["color"])
+		rm.set_instance_custom_data(i, Color(rs["style"], 0, 0, 0))
 
 
 # fills and rings per hex ("q,r" -> Color); styles "q,r" -> 1 (a move hex) or 2 (the hovered or planned move hex)
