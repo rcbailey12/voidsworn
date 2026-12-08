@@ -213,6 +213,18 @@ None of the six authored cores fired outside the 105-frame MP4 window (every cor
 
 ---
 
+## Ship Hull Check (Board 06:20Z Dec 8 Rule)
+
+- **Scope and ship reference images:** Issue #3303 and `opus/issue-3303-clips` (`12dd6fa1`) are an effects-only look with zero ship mesh, hull texture, or hardpoint changes (`### Ships` remains `n/a` under Ryan's bar). Neither issue #3303 nor PR #3365 names any ship reference images (only `contrib/neon/specs/sweep_6_9a.md`, the Blender VFX core sheets `contrib/neon/evidence/issue_3303_cores_crops.png` / `issue_3303_cores_sheet.png`, and the authored FX atlases under `godot/fx/atlases/`).
+- **Cam 26 check of all pre-existing installed ships visible in the `1280x818` `f000` native stills** (all hulls are pre-existing on `main`, untouched by issue #3303; zero turret-on-vent, zero stacked/jutting bow plate boxes, and zero short-stopping armour courses observed):
+  - `H9_23` (`stills/c3303_meridian_death_clip__c26_f000.png`): forward dorsal turret base `(490..545, 430..480)` and aft dorsal turret base `(685..735, 240..280)` sit on raised armored deck plinths (no vent, grate, or louvre field under mounts); bow `(435..500, 515..585)` and hull plate courses `(440..790, 240..570)` meet flush with no stacked/jutting plate boxes or short-stopping courses.
+  - `C19_51` (`stills/c3303_hullbreaker_death_clip__c26_f000.png`): port forward turret `(145..390, 345..455)`, port mid turret `(300..515, 200..340)`, central launcher `(490..685, 215..355)`, starboard forward/mid/aft twin turrets `(545..655, 445..660)`, `(650..770, 300..455)`, `(735..850, 260..375)`, and aft dorsal turret `(720..815, 95..175)` sit on dedicated raised barbettes or armored plinths (no vent, grate, or louvre field under mounts); patchwork flank courses `(615..925, 235..710)` and upper deck courses `(80..880, 140..710)` seat flush along the frame (bow extends past the lower-left edge of cam 26 `f000`).
+  - `D22_23` (`stills/c3303_eclipse_death_clip__c26_f000.png`): aft dorsal turret base `(490..625, 315..410)` and forward dorsal turret base `(615..725, 205..300)` sit on raised rounded plinths (no vent, grate, or louvre field under mounts); bow spine `(725..865, 145..265)` and stern ring / hull plate ribs `(55..855, 145..710)` run continuously with no stacked/jutting plate boxes or short-stopping courses.
+  - `I15_11` (`stills/c3303_glasswright_death_clip__c26_f000.png`): center bridge mount `(540..640, 345..400)` sits cleanly on its arched glass strut; twin blown-glass bows `(385..460, 445..520)`, `(525..605, 495..585)` and twin hulls `(385..830, 225..585)` show no turret-on-vent, no stacked bow boxes, and no short-stopping plate courses.
+  - `voidsworn|fighter` squadron (`stills/c3303_wing_death_clip__c26_f000.png`, `(597..739, 294..376)`): compact wedge craft with no vent-mounted turrets, no stacked bow boxes, and no short-stopping plate courses.
+
+---
+
 ## Ryan's bar
 
 ### All visuals
