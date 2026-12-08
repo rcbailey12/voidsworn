@@ -34,6 +34,7 @@ class Band:
     station: float
     corners: tuple = ()
     bezel_v: float | None = None
+    strip_width: float = 0.
 
 
 def _clean(poly):
@@ -64,37 +65,58 @@ def _trimmed_rect(x, y, a, b, corner):
         (a - corner, b), (-a + corner, b), (-a, b - corner), (-a, -b + corner))]
 
 
-def _gatehouse_register(add, corners, bezel_v, length):
+def _gatehouse_register(add, corners, bezel_v, length, strip_width=0.):
     """Gatehouse edge courses and a finer etch, measured across the real strip.
 
-    Register every cut to the two loft sections so it follows the arc, even
-    when the facet tapers. The original outer edges stay welded and uncut.
+    Register every cut to the two loft sections so it follows the arc or blade,
+    even when the facet tapers. The original outer edges stay welded and uncut.
     """
     a, b, c, d = corners
     span = ((d - a).length + (c - b).length) / 2
     width = ((b - a).length + (c - d).length) / 2
+    w = WIDTH * length
 
     def at(u, v):
         return a.lerp(b, v).lerp(d.lerp(c, v), u)
 
-    def cut(kind, coords, depth, bevel, coat='dark'):
+    def orient(coords):
         contour = [at(u, v) for u, v in coords]
-        add(kind, contour if area2(contour) > 0 else contour[::-1], depth * length / 21., bevel, coat)
+        return contour if area2(contour) > 0 else contour[::-1]
 
-    # One band profile, not a grid of boxes. Like Gatehouse, the course is
-    # deeper than the hairline and its flat floor is roughly 55% of its mouth.
-    for v, half, depth, kind in ((.12, .052, .045, 'band seam'), (.88, .052, .045, 'band seam'),
-                                 (.50, .016, .020, 'band etch')):
-        cut(kind, rect(0., 1., v - half, v + half), depth, width * half * .45)
+    def cut(kind, coords, depth, bevel, coat='dark', floor_coords=None, u_lip=None):
+        floor = orient(floor_coords) if floor_coords is not None else None
+        add(kind, orient(coords), depth * length / 21., bevel, coat, floor, u_lip)
+
+    # One band profile per strip, not a grid of boxes. Broad armour bands take
+    # two edge courses plus a fine centre hairline; medium bevels and ridge
+    # strips take one continuous centre course; slim chamfers take one fine etch.
+    ref_w = strip_width or width
+    if ref_w >= .50:
+        profile = [(.12, .052, .045, 'band seam'), (.88, .052, .045, 'band seam')]
+        if width * .016 * .55 >= .0005:
+            profile.append((.50, .016, .020, 'band etch'))
+    elif ref_w >= .14:
+        profile = [(.50, .070, .035, 'band seam')]
+    else:
+        profile = [(.50, .065, .020, 'band etch')]
+
+    for v, half, depth, kind in profile:
+        bevel = width * half * .45
+        floor_half = half * .55
+        # Keep the longitudinal end-wall tight so adjacent loft rings read as
+        # one unbroken Gatehouse groove instead of a dotted zipper track.
+        u_lip = max(1e-4, min(bevel * .30, w * .25, span * .025))
+        cut(kind, rect(0., 1., v - half, v + half), depth, bevel,
+            floor_coords=rect(0., 1., v - floor_half, v + floor_half), u_lip=u_lip)
     if bezel_v is not None:
         half_u, half_v = min(.28, .13 / span), .068
         # The glass floor and the sloped bezel are inside the crown, with
-        # one backed slit per arc rather than a repeated access-cover row.
+        # one backed slit per arc or blade rather than a repeated cover row.
         cut('bezel', _trimmed_rect(.5, bezel_v, half_u, half_v, .035), .081,
             min(span * half_u, width * half_v) * .45, 'sglass')
 
 
-def _register(poly, length, band, service, *, gatehouse=None, bezel_v=None):
+def _register(poly, length, band, service, *, gatehouse=None, bezel_v=None, strip_width=0.):
     w = WIDTH * length
     depth = DEPTH * length
     if service:
@@ -105,25 +127,36 @@ def _register(poly, length, band, service, *, gatehouse=None, bezel_v=None):
         return []
     # Keep original edges intact, including between loft facets. No cuts
     # change the outline, thin frame edges, or the bleed into a break wall.
-    work = _clean(inset(poly, w * (.22 if gatehouse else 1.4)))
+    if gatehouse:
+        a, b, c, d = gatehouse
+        g_span = ((d - a).length + (c - b).length) / 2
+        g_width = ((b - a).length + (c - d).length) / 2
+        pad = min(w * .22, g_span * .025, g_width * .04)
+    else:
+        pad = w * 1.4
+    work = _clean(inset(poly, pad))
     if not work:
         return []
     lo, hi = (min(p.x for p in work), max(p.x for p in work))
     bot, top = (min(p.y for p in work), max(p.y for p in work))
     out = []
 
-    def add(kind, contour, height, bevel, coat='dark'):
+    def add(kind, contour, height, bevel, coat='dark', floor_contour=None, u_lip=None):
         mouth = _clean(intersect(contour, work))
         if not mouth:
             return
         if any(area2(intersect(mouth, cut.mouth)) > 1e-8 for cut in out):
             return
-        floor = _clean(inset(mouth, bevel))
+        if floor_contour is not None and u_lip is not None:
+            inner = _clean(inset(mouth, u_lip))
+            floor = _clean(intersect(floor_contour, inner)) if inner else []
+        else:
+            floor = _clean(inset(mouth, bevel))
         if floor:
             out.append(Cut(kind, floor, mouth, height, coat))
 
     if gatehouse:
-        _gatehouse_register(add, gatehouse, bezel_v, length)
+        _gatehouse_register(add, gatehouse, bezel_v, length, strip_width)
         return out
 
     # On curved bands, U runs along the arc and V is measured from its
@@ -222,7 +255,27 @@ def machine(obj, length, bands, *, service=False, audit=None):
             continue
         direction, datum, station = (band.direction, band.datum, band.station) if band else (Vector((1, 0, 0)), Vector(), 0.)
         count = 0
-        for ids, points, n in _facets(mesh, poly, triangles):
+        # Non-planar loft quads (such as E13's twisted fan blades) keep one whole
+        # bilinear surface instead of splitting along a diagonal, so Gatehouse
+        # courses run unbroken and port/starboard bezels stay strictly mirrored.
+        ids_quad = tuple(poly.vertices)
+        use_bilinear = (
+            band is not None and len(band.corners) == 4 and len(ids_quad) == 4
+            and max(abs((mesh.vertices[i].co - mesh.vertices[ids_quad[0]].co).dot(poly.normal)) for i in ids_quad) >= 2e-5
+            and all((mesh.vertices[i].co - corner).length < 1e-5 for i, corner in zip(ids_quad, band.corners))
+        )
+        if use_bilinear:
+            ca, cb, cc, cd = band.corners
+            q_span = ((cd - ca).length + (cc - cb).length) / 2
+            q_width = ((cb - ca).length + (cc - cd).length) / 2
+            if q_span > 1e-5 and q_width > 1e-5:
+                facets = [(ids_quad, list(band.corners), poly.normal.copy(), True)]
+            else:
+                use_bilinear = False
+        if not use_bilinear:
+            facets = [(ids, pts, n, False) for ids, pts, n in _facets(mesh, poly, triangles)]
+
+        for ids, points, n, bilinear in facets:
             u = direction - n * n.dot(direction)
             if u.length < .1:
                 u = Vector((0, 1, 0)) - n * n.y
@@ -231,32 +284,73 @@ def machine(obj, length, bands, *, service=False, audit=None):
             p0 = points[0]
             # Translate the datum only in-plane to keep good CDT precision.
             base = datum + n * (p0 - datum).dot(n) - u * station
-            def local(p):
-                return Vector(((p - base).dot(u), (p - base).dot(v)))
-
-            outline = [local(p) for p in points]
-
-            def world(p, depth=0.):
-                return base + u * p[0] + v * p[1] - n * depth
 
             def frame(i):
                 p = vertices[i] - base
                 return p.dot(u) / length, p.dot(v) / length, 1.
 
-            if band and band.corners:
+            if bilinear:
+                ca, cb, cc, cd = band.corners
+                q_span = ((cd - ca).length + (cc - cb).length) / 2
+                q_width = ((cb - ca).length + (cc - cd).length) / 2
+                outline = [Vector((0., q_width)), Vector((0., 0.)), Vector((q_span, 0.)), Vector((q_span, q_width))]
+
+                def world(p, depth=0.):
+                    up_ = p[0] / q_span
+                    vp_ = 1. - p[1] / q_width
+                    pos = ca.lerp(cb, vp_).lerp(cd.lerp(cc, vp_), up_)
+                    if depth == 0.:
+                        return pos
+                    du_ = cd.lerp(cc, vp_) - ca.lerp(cb, vp_)
+                    dv_ = (cb - ca).lerp(cc - cd, up_)
+                    n_uv = du_.cross(dv_)
+                    if n_uv.length > 1e-9:
+                        if n_uv.dot(n) < 0:
+                            n_uv.negate()
+                        n_uv.normalize()
+                    else:
+                        n_uv = n
+                    return pos - n_uv * depth
+
                 cuts = _register(outline, length, True, service,
-                                 gatehouse=tuple(map(local, band.corners)), bezel_v=band.bezel_v)
+                                 gatehouse=tuple(outline), bezel_v=band.bezel_v,
+                                 strip_width=band.strip_width)
             else:
-                cuts = _register(outline, length, band is not None, service)
+                def local(p):
+                    return Vector(((p - base).dot(u), (p - base).dot(v)))
+
+                outline = [local(p) for p in points]
+
+                def world(p, depth=0.):
+                    return base + u * p[0] + v * p[1] - n * depth
+
+                if band and band.corners:
+                    cuts = _register(outline, length, True, service,
+                                     gatehouse=tuple(map(local, band.corners)), bezel_v=band.bezel_v,
+                                     strip_width=band.strip_width)
+                else:
+                    cuts = _register(outline, length, band is not None, service)
             # Front and back tooling must leave a web in thin core petals,
             # frames and folded flanges. Only check near the intended depth.
             for cut in cuts:
                 centre = sum(cut.floor, Vector((0, 0))) / len(cut.floor)
                 for p in [centre, *cut.floor]:
-                    start = world(p, 1e-5)
-                    hit, _, _, thickness = skin.ray_cast(start, -n, cut.depth * 2.5)
-                    if hit is not None:
-                        cut.depth = min(cut.depth, thickness * .39)
+                    origin = world(p, 0.)
+                    start = origin - n * 1e-5
+                    remain = cut.depth * 2.5
+                    while remain > 1e-5:
+                        hit, hit_n, _, dist = skin.ray_cast(start, -n, remain)
+                        if hit is None:
+                            break
+                        if hit_n.dot(n) < 0.:
+                            thickness = (origin - hit).dot(n)
+                            if thickness > 0.:
+                                cut.depth = min(cut.depth, thickness * .39)
+                            break
+                        # Skip this quad's own triangulated chord on warped bilinear faces.
+                        step = dist + 1e-5
+                        start = hit - n * 1e-5
+                        remain -= step
             cuts = [cut for cut in cuts if cut.depth >= .00010 * length]
             if not cuts:
                 face(ids, slot, poly.use_smooth, frame=frame)

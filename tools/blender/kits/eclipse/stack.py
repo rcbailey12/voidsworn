@@ -546,6 +546,7 @@ def glow_vertex(o):
             # reactor_core makes a four-edge centre in each flat facet; shared boundary
             # vertices meet more edges. Heat is interpolated over those actual facets.
             col[:, 0] = np.where(degree == 4, .18, 1.0)
+            col[:, 2] = min(1.0, max(0.0, 1.0 - float(o.get('core_gain', 1.0))))
             kind = 3.0
         if z == 'ecore': o['ps_close'] = 'core'
     me.color_attributes['ps_glow'].data.foreach_set('color', col.ravel())
@@ -617,7 +618,8 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     out = mixc(nt, out, core, math_(nt, 'GREATER_THAN', kd, 1.5))
     heat = math_(nt, 'POWER', r, 2.5)
     reactor = mulc(nt, mixc(nt, core_edge, core_hot, heat),
-                   math_(nt, 'ADD', .28, math_(nt, 'MULTIPLY', heat, .72)))
+                   math_(nt, 'MULTIPLY', math_(nt, 'ADD', .28, math_(nt, 'MULTIPLY', heat, .72)),
+                         math_(nt, 'SUBTRACT', 1, d)))
     out = mixc(nt, out, reactor, math_(nt, 'GREATER_THAN', kd, 2.5))
     if SHIP_FINISH.get('rim_ports'):
         # A recessed observation port uses just the faction rim violet, without the corona's hot white arcs.

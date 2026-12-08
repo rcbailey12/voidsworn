@@ -953,15 +953,19 @@ def lay_panels(K, name, rings, faces, inv, **_legacy):
     K._eclipse_bands = bands
     entries = bands[skin.name] = {}
     profile = skin.get('eclipse_band_bezel')
-    for i, j, (a, b, c, d), _, span, width in loft_surface(rings, faces):
-        if min(span, width) < .05:
-            continue
+    rows = [(i, j, (a, b, c, d), span, width)
+            for i, j, (a, b, c, d), _, span, width in loft_surface(rings, faces)
+            if min(span, width) >= .05]
+    strip_w = {}
+    for _, j, _, _, width in rows:
+        strip_w[j] = max(strip_w.get(j, 0.), width)
+    for i, j, (a, b, c, d), _, _ in rows:
         direction = ((d + c) - (a + b)).normalized()
-        # A band's across-track zero lies between its edges, not on an atlas seam.
+        # Every registered band takes continuous Gatehouse courses across its real loft quad.
         face = i * n + j
-        entries[face] = Band(direction, (a + b) / 2, stations[i],
-                             (a, b, c, d) if profile is not None else (),
-                             profile[1] if profile is not None and face == profile[0] else None)
+        entries[face] = Band(direction, (a + b) / 2, stations[i], (a, b, c, d),
+                             profile[1] if profile is not None and face == profile[0] else None,
+                             strip_w[j])
     if inv:
         for iid in ([inv] if isinstance(inv, str) else inv):
             K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=bool(entries),

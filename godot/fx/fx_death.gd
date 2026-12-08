@@ -3818,8 +3818,11 @@ class SectionFit:
 	func inside(p: Vector3) -> bool:
 		if envelope == null: return true
 		if not enclosed.has(p):
-			# The tear can leave a hole in one axis. Two opposing hits on either section axis still enclose the point.
-			enclosed[p] = (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
+			# Require cross-section enclosure (vertical or beam), never bow-to-stern alone:
+			# on open-ring hulls, fore/aft rays cross empty space between spine and arcs.
+			var cross := (not envelope.intersect_ray(p, Vector3.UP).is_empty() and not envelope.intersect_ray(p, Vector3.DOWN).is_empty()
+				or not envelope.intersect_ray(p, Vector3.FORWARD).is_empty() and not envelope.intersect_ray(p, Vector3.BACK).is_empty())
+			enclosed[p] = cross and (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
 				or not envelope.intersect_ray(p, x).is_empty() and not envelope.intersect_ray(p, -x).is_empty())
 		return enclosed[p]
 

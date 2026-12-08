@@ -104,7 +104,7 @@ if not defined WHY (findstr /c:"Cycles device: OPTIX" /c:"Cycles device: CUDA" "
 if exist "%SJ%\out\recipe\log_detail.txt" (for /f "delims=" %%D in ('findstr /i /c:"detail check" "%SJ%\out\recipe\log_detail.txt"') do >> "%LOG%" echo ship %2 detail_check: %%D) else (>> "%LOG%" echo ship %2 detail_check: no log_detail.txt)
 if defined WHY goto ship_failed
 if defined RV (>> "%LOG%" echo ship %2 REVIEW ONLY: %SJ%\out\recipe\export\%2) else (>> "%LOG%" echo ship %2 PASS: %SJ%\out\recipe\export\%2)
-endlocal & set "PASSED=%PASSED% %2" & set "REVIEW=%RV%"
+endlocal & set "PASSED=%PASSED% %2" & if "%RV%"=="1" set "REVIEW=1"
 exit /b 0
 :ship_failed
 >> "%LOG%" echo ship %2 FAILED: %WHY%, see %SJ%\out\result.txt

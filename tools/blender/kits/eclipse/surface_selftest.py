@@ -16,7 +16,7 @@ sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(KITS.parent / 'build_sheets
 from eclipse import machining, stack
 from eclipse.machining import CUT_MASK, CUT_RELIEF, FRAME, machine
 from paint_stack import Ctx, _emit_switch, _target, bake, bake_copy, new_image, node, np_image, zone_material
-from ships import deathless_E12, deathless_E15
+from ships import deathless_E12, deathless_E13, deathless_E15
 import variants
 
 
@@ -231,6 +231,20 @@ def check_ring():
         starboard.y *= -1
         assert (port - starboard).length < .001, 'port and starboard bezels disagree'
 
+    # D21_23 arcs and saddles sit in E15's cohesive violet/shade2 family, with dimmed corona and core glare.
+    for arc in arcs:
+        arc_mats = {m.name for m in arc.data.materials}
+        assert {'violet', 'shade2', 'dark', 'sglass'} <= arc_mats, f'{arc.name}: unexpected coats {arc_mats}'
+    for name in ('deathless_E12_hull', 'E12_saddle1', 'E12_saddle2', 'E12_saddle1_deck', 'E12_saddle2_deck', 'E12_roofstep'):
+        ob = objs[name]
+        mats = {m.name for m in ob.data.materials}
+        assert 'mauve' not in mats and 'shade2' in mats, f'{name}: expected unified shade2 coat, got {mats}'
+        assert all(b.corners for b in ship._eclipse_bands[name].values()), f'{name}: fell back to non-Gatehouse zipper cuts'
+    for arc, _, _ in deathless_E12.ARCS_T:
+        for side in ('p', 's'):
+            assert 0.5 <= float(objs[f'E12_corona_{arc}_{side}'].get('corona_gain', 1.0)) <= 0.75
+    assert 0.5 <= float(objs['C1_reactor_ecore'].get('core_gain', 1.0)) <= 0.75
+
     # Stage 5 joins cut and untouched surfaces. Frame and depth must survive.
     joined = bake_copy([objs['E12_arc_fore_p'], objs['E12_corona_fore_p']], 'eclipse_etch_bake')
     assert values(joined.data, CUT_MASK) == {0., .38, 1.}
@@ -239,8 +253,51 @@ def check_ring():
     print('PASS Eclipse: eight closed arcs keep their skin and satin frames, with mirrored recessed bezels')
     report_floor_density('D21_23 ring arcs', arcs)
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    check_mote()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
     reference = variants.build(deathless_E15)
     report_floor_density('E15 r20 guard hoop', [reference.coll.objects['Guard hoop']])
+
+
+def check_mote():
+    ship = variants.build(deathless_E13)
+    objs = ship.coll.objects
+    blades = [objs['E13_blade_crest']] + [objs[f'E13_blade_{nm}_{s}'] for nm in ('inner', 'outer') for s in ('p', 's')]
+    centres = []
+    for blade in blades:
+        mesh = blade.data
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            assert all(e.is_manifold for e in bm.edges), f'{blade.name}: cuts opened the skin'
+        finally:
+            bm.free()
+        assert all(b.corners for b in ship._eclipse_bands[blade.name].values()), f'{blade.name}: fell back to dotted zipper cuts'
+        mats = {m.name for m in mesh.materials}
+        assert 'shade2' in mats and 'dark' in mats, f'{blade.name}: unexpected coats {mats}'
+        if blade.name != 'E13_blade_crest':
+            glass = [f for f in mesh.polygons if mesh.materials[f.material_index].name == 'sglass']
+            assert glass, f'{blade.name}: missing recessed smoked bezel'
+            centres.append(sum((f.center * f.area for f in glass), glass[0].center * 0) / sum(f.area for f in glass))
+    for port, starboard in zip(centres[::2], centres[1::2]):
+        starboard.y *= -1
+        assert (port - starboard).length < .001, 'D9_23 port and starboard blade bezels disagree'
+    for nm in ('crest', 'inner_p', 'inner_s', 'outer_p', 'outer_s'):
+        layer = objs[f'E13_layer_{nm}']
+        assert all(b.corners for b in ship._eclipse_bands[layer.name].values()), f'{layer.name}: missing Gatehouse band cuts'
+        # Verify the feather layer tapers toward its forward tip (Rule B/C: no blunt square cliff).
+        xs = [v.co.x for v in layer.data.vertices]
+        x_lo, x_hi = min(xs), max(xs)
+        root_zs = [v.co.z for v in layer.data.vertices if v.co.x < x_lo + (x_hi - x_lo) * .25]
+        tip_zs = [v.co.z for v in layer.data.vertices if v.co.x > x_hi - (x_hi - x_lo) * .10]
+        assert (max(tip_zs) - min(tip_zs)) < (max(root_zs) - min(root_zs)) * .75, f'{layer.name}: tip did not taper flush'
+    for ob in objs:
+        if ob.name.startswith('E13_corona_'):
+            assert 0.45 <= float(ob.get('corona_gain', 1.0)) <= 0.70, f'{ob.name}: un-dimmed corona rim'
+    assert 'C1_reactor_ecore' in objs and 'C1_body_ecore' not in objs, 'D9_23 core must use armoured reactor_core'
+    assert 0.45 <= float(objs['C1_reactor_ecore'].get('core_gain', 1.0)) <= 0.70
+    print('PASS Eclipse: D9_23 blades, tapered feather layers, dimmed rims, and armoured reactor core verified')
+    report_floor_density('D9_23 fan blades', blades)
 
 
 def report_floor_density(label, objects):
