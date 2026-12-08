@@ -12,19 +12,23 @@ const SKEEP := preload("res://render/shader_keep.gd")
 # - breath: terrain and hazard edges shimmer slowly (BREATH deep), everything the player acts on stays steady.
 
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
-const CORE_W := 0.32
-const CORE_PX := 1.4
+const CORE_W := 0.24
+const CORE_PX := 1.2
 # issue 2464 (RC9): the pixel ceilings, so nothing on the board grows into a bar or a pillar when the camera is close. Every
 # board line and band marker is at most CORE_MAX_PX wide on screen; the drop-line under a raised hull is thinner
 # (DROP_MAX_PX) and its anchor dot is DOT_R world units in radius, never more than DOT_MAX_PX across, soft edge included. Hover widening and growth
 # apply before the ceiling, so a hovered mark obeys it too.
-const CORE_MAX_PX := 6.0
+const CORE_MAX_PX := 4.0
+const GRID_W := 0.18
+const GRID_PX := 1.15
+const GRID_MAX_PX := 2.5
+const AA_K := 0.85
 const DROP_MAX_PX := 3.0
 const DOT_R := 0.55
 const DOT_MAX_PX := 7.0
-const GLOW_W := 1.9
-const GLOW_K := 0.3
-const WIDEN_DIM := 0.6
+const GLOW_W := 1.5
+const GLOW_K := 0.25
+const WIDEN_DIM := 0.45
 const BREATH := 0.18
 
 # the colour list (rgb) and each role's strength (a). Picks kept as they were made: the neutral grid (F1), the move blue
@@ -33,9 +37,9 @@ const BREATH := 0.18
 const ROLE := {
 	# the hex grid, per board look ("grid" is the normal view's)
 	"grid": Color(0.66, 0.70, 0.78, 0.075),
-	"grid_holo": Color(0.55, 0.85, 1.0, 0.2),
+	"grid_holo": Color(0.62, 0.84, 0.96, 0.16),
 	"grid_ghost": Color(0.6, 0.82, 1.0, 0.16),
-	"grid_tactical": Color(0.6, 0.8, 0.95, 0.13),
+	"grid_tactical": Color(0.64, 0.82, 0.95, 0.15),
 	# a ship's move hexes and its path
 	"move": Color(0.25, 0.55, 1.0, 0.22),
 	"move_fill": Color(0.10, 0.45, 1.0, 0.36),
@@ -130,13 +134,20 @@ const float LS_BREATH = %s;
 // never brightened (ls_dim holds at 1 below CORE_W)
 float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
 float ls_dim(float w) { return mix(1.0, LS_CORE_W / max(w, LS_CORE_W), LS_WIDEN_DIM); }
+const float LS_GRID_W = %s;
+const float LS_GRID_PX = %s;
+const float LS_GRID_MAX_PX = %s;
+const float LS_AA_K = %s;
+float ls_grid_w(float fw) { return min(max(LS_GRID_W, LS_GRID_PX * fw), max(LS_GRID_MAX_PX, LS_GRID_PX) * fw); }
+float ls_grid_dim(float w) { return mix(1.0, LS_GRID_W / max(w, LS_GRID_W), LS_WIDEN_DIM); }
 // issue 2464 (Codex sol round 3): a width is set from the true screen gradient (ls_px: world units per pixel across the
 // line, Euclidean), which fwidth overstates by up to 1.41 on a diagonal; fwidth stays for the antialiased edge only
 float ls_px(float v) { return max(length(vec2(dFdx(v), dFdy(v))), 0.0001); }
 float ls_line2(float d, float px, float fw, float g) {
 	float w = ls_core_w(px);
+	float aa = min(fw, LS_AA_K * px);
 	// Codex sol round 4: the outer fade is centred on the width, so the core still overlaps the glow's start (no dark seam)
-	float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - 0.5 * fw, w + 0.5 * fw, d));
+	float core = smoothstep(-aa, 0.0, d) * (1.0 - smoothstep(w - 0.5 * aa, w + 0.5 * aa, d));
 	float gl = g * LS_GLOW_K * clamp(1.0 - (d - w) / LS_GLOW_W, 0.0, 1.0) * step(w, d);
 	return max(core, gl) * ls_dim(w);
 }
@@ -148,7 +159,7 @@ const vec3 LS_THREAT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORE = vec3(%s, %s, %s);
 const vec3 LS_BOLT_SKIRT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORONA = vec3(%s, %s, %s);
-""" % [CORE_W, CORE_PX, CORE_MAX_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH,
+""" % [CORE_W, CORE_PX, CORE_MAX_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH, GRID_W, GRID_PX, GRID_MAX_PX, AA_K,
 	ROLE["move_rim"].r, ROLE["move_rim"].g, ROLE["move_rim"].b,
 	ROLE["move_rim_hot"].r, ROLE["move_rim_hot"].g, ROLE["move_rim_hot"].b,
 	ROLE["threat"].r, ROLE["threat"].g, ROLE["threat"].b,
@@ -200,7 +211,8 @@ void fragment() {
 	float w0 = ls_core_w(px);
 	float w = w0 * wide;
 	if (max_px > 0.0) { w = min(w, max(max_px, LS_CORE_PX) * px); w0 = min(w0, w); }
-	float l = (1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x)) * ls_dim(max(w0, LS_CORE_W));
+	float aa = min(fw, LS_AA_K * px);
+	float l = (1.0 - smoothstep(0.5 * w - 0.5 * aa, 0.5 * w + 0.5 * aa, x)) * ls_dim(max(w0, LS_CORE_W));
 	ALBEDO = col.rgb * col.a * l;
 }
 """
@@ -225,7 +237,8 @@ void fragment() {
 	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
 	float px = ls_px(UV.x) * qw;   // Codex sol round 3: the width takes the true screen gradient; fwidth only softens the edge
 	float w = min(max(MARK_W, LS_CORE_PX * px), max(LS_CORE_MAX_PX, LS_CORE_PX) * px);
-	float l = 1.0 - smoothstep(0.5 * w - 0.5 * fw, 0.5 * w + 0.5 * fw, x);
+	float aa = min(fw, LS_AA_K * px);
+	float l = 1.0 - smoothstep(0.5 * w - 0.5 * aa, 0.5 * w + 0.5 * aa, x);
 	ALBEDO = col.rgb;
 	ALPHA = col.a * fade * l * mix(1.0, MARK_W / max(w, MARK_W), LS_WIDEN_DIM);
 }
