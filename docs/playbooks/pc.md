@@ -480,7 +480,7 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one thread at a time; it builds visual, audio and effects work as well as reviewing while the live routing line in LOOP "The seats" says so (R563, R569), otherwise review only (R527).
 
 If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits, and may add an optional outside review of big finished work, above all for design, never on PR reviews (R541).
 

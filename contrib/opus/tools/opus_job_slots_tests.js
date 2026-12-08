@@ -179,6 +179,10 @@ function stopHolder(dir, token) {
   process.kill(pid, 'SIGKILL');
   return pid;
 }
+// The fixture disk sits exactly at the warm-slot threshold (disk floor + one warm slot), read from facts.json so a floor
+// change moves the fixture with it.
+const pcFacts = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'tools', 'pc', 'facts.json'), 'utf8'));
+const thresholdGb = pcFacts.disk.floorGb + pcFacts.gpu.warmSlotGiB;
 const projectFile = name => 'config_version=5\n\n[application]\nconfig/name="' + name + '"\n';
 const largeRelative = path.join('godot', 'large.bin');
 const clashPath = 'godot/project.godot', stagedPath = 'godot/base-only.txt';
@@ -187,7 +191,7 @@ const pinnedHullFile = 'assets/ships/V16_37/pin.bin', pinnedHullBytes = Buffer.f
 function makeFixture(tmp, source) {
   const vt = path.join(tmp, 'vt');
   const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, POWERSHELL_TELEMETRY_OPTOUT: '1',
-    OJ_SLOT_WAIT_MINUTES: '0', PC_TEST_SPACE_FREE_MB: String(72 * 1024) };
+    OJ_SLOT_WAIT_MINUTES: '0', PC_TEST_SPACE_FREE_MB: String(thresholdGb * 1024) };
   if (windows) env.PC_TEST_SLOT_OWNER_PID = String(process.pid);
   const attempts = [], resets = [], sleepers = [];
   function runScript(script, extra, ...args) {
@@ -1217,14 +1221,14 @@ async function lifecycle({ tmp, vt, attempt, slot, holders, run, startReset, sle
   assert(/no free gpu slot/.test(r.out), r.out);
   assert(!fs.existsSync(slot('slot_gpu_3')) && !fs.existsSync(slot('slot_gpu_4')), 'no extra slot directory at the disk threshold');
   const extra = attempt('opus1659extra', 4);
-  const goodDisk = { PC_TEST_SPACE_FREE_MB: String(73 * 1024), OJ_LEAN_SLOT: '1' };
+  const goodDisk = { PC_TEST_SPACE_FREE_MB: String((thresholdGb + 1) * 1024), OJ_LEAN_SLOT: '1' };
   r = run(goodDisk, 'slot', extra, 'new', windows ? one : two);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /slot slot_gpu_3 taken/);
   if (windows) assert.match(r.out, /GiB linked before checkout/);
   assert(!fs.existsSync(slot('slot_gpu_4')), 'fourth slot stays lazy');
   const fourth = attempt('opus1659fourth', 5);
-  r = run({ PC_TEST_SPACE_FREE_MB: String(73 * 1024) }, 'slot', fourth, 'new', two);
+  r = run({ PC_TEST_SPACE_FREE_MB: String((thresholdGb + 1) * 1024) }, 'slot', fourth, 'new', two);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /slot slot_gpu_4 taken/);
   if (windows) {
