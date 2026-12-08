@@ -44,6 +44,7 @@ MATS = {
     'pale': ((0.36, 0.37, 0.38), 0),         # pale Hegemony grey trophy plate
     'steel': ((0.20, 0.20, 0.21), 0),        # gun metal and machinery
     'dark': ((0.012, 0.011, 0.011), 0),      # bores, throats, apertures, recesses
+    'sglass': ((0.013, 0.008, 0.024), 0),     # backed smoked window inlays, no transparency pass
     'dish': ((0.25, 0.235, 0.215), 0),       # dish faces: rusted grey, never a white disc (Board on PR 611)
     'glow': ((1.0, 0.25, 0.08), 8),          # engine throat glow
     'ember': ((0.9, 0.22, 0.06), 1.6),       # engine bell lining
