@@ -15,7 +15,14 @@ set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "CO=%~1\godot"
 if "%OV_PY%"=="" set "OV_PY=%VT%\blender\blender-4.5.14-windows-x64\4.5\python\bin\python.exe"
 if "%G%"=="" set /p G=<"%VT%\godot_path.txt"
-if "%TMO%"=="" set "TMO=%~dp0..\tmo.bat"
+rem TMO: the caller's (PILOT3124.bat sets tools_live's), else tools_live's current, else beside this file's tools. The bench
+rem runs a copy of this file from the job folder, so %~dp0..\tmo.bat alone pointed at a voidsworn_test\tmo.bat that does
+rem not exist (PILOTS3124R2: "the ship cache was not refreshed").
+set "OV_TLV="
+if "%TMO%"=="" if exist "%VT%\tools_live\current.txt" set /p OV_TLV=<"%VT%\tools_live\current.txt"
+if "%TMO%"=="" if defined OV_TLV if exist "%VT%\tools_live\%OV_TLV%\pc\tmo.bat" set "TMO=%VT%\tools_live\%OV_TLV%\pc\tmo.bat"
+if "%TMO%"=="" if exist "%~dp0..\tmo.bat" set "TMO=%~dp0..\tmo.bat"
+if not exist "%TMO%" (echo OVERLAY FAILED: no tmo.bat, TMO=%TMO% & exit /b 1)
 if not exist "%CO%\project.godot" (echo OVERLAY FAILED: %CO% is not a Godot project & exit /b 1)
 if not exist "%PILOT3124_LIST%" (echo OVERLAY FAILED: no pilot list at PILOT3124_LIST=%PILOT3124_LIST% & exit /b 1)
 set "XD="

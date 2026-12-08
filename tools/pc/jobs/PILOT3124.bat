@@ -121,6 +121,9 @@ set "PILOT3124_LIST=%LIST%"
 set "VS_SHIP_LOOK_V2=1"
 set "VS_WOUNDS_V2=1"
 set "PC_GPU_ISSUE=3124"
+rem the overlay pre-run runs from the job folder, so hand it tools_live's watchdog (PILOTS3124R2 found no TMO there)
+set "TMO=%TL%\pc\tmo.bat"
+if not exist "%TMO%" (set "FAILED=look bench: no tmo.bat at %TMO%" & goto done)
 copy /y "%LIST%" "%D%\overlay_list.txt" > nul
 call "%TL%\pc\jobs\look_bench.bat" %PIN_ARG% %BEFORE% > "%D%\log_bench.txt" 2>&1
 if errorlevel 1 (set "FAILED=look bench, log_bench.txt, %LB_HOME%\done.txt" & goto done)
