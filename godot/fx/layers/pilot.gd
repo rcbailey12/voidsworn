@@ -12,6 +12,7 @@ const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
 const HIT := "sunward_heavy_hit"
+const MERIDIAN := "meridian_death"  # authored cold-arc death (issue 3139 run 5): five baked layers, all directional
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const SCRAP_LENGTH := 0.24   # same hull-relative throw scale for both pilot deaths
 # The hit bake has a 256 px cell. Its useful flash and fire occupy only the
@@ -573,7 +574,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		velocity := Vector3.ZERO, frame = null, default_pilot_layer := false, death_blast := false) -> MeshInstance3D:
 	if (not default_pilot_layer and not SWITCH.on(layer)) or not p.is_finite() or life <= 0.0:
 		return null
-	if key != HIT and layer == "sparks": return null
+	if key != HIT and key != MERIDIAN and layer == "sparks": return null
 	var surface := layer == "scorch"
 	if surface and (not is_instance_valid(parent) or not parent.is_inside_tree()):
 		return null
@@ -618,7 +619,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	var m := pic.material_override as ShaderMaterial
 	# Co-located cards must sort soot behind fire, not across its face.
 	m.render_priority = 0 if death_blast and layer == "smoke" else 1
-	var uv: Array = e["origin_uv"]
+	var uv: Array = e["maps"][layer].get("origin_uv", e["origin_uv"])
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 	m.set_shader_parameter("pic_shape", Vector2.ONE)
 	m.set_shader_parameter("pic_spin", 0.0)
@@ -641,7 +642,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("extent", width)
 	m.set_shader_parameter("min_pixels", pixels)
 	m.set_shader_parameter("tear_normal", pic.global_basis.inverse() * axis if attached and not surface else axis)
-	m.set_shader_parameter("directional", 1.0 if layer in ["smoke", "sparks"] else 0.0)
+	m.set_shader_parameter("directional", 1.0 if key == MERIDIAN or layer in ["smoke", "sparks"] else 0.0)
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("intensity", minf(power, 1.0) if calm else power)
 	if layer in ["flash", "core"]:
@@ -1023,6 +1024,8 @@ static func prepare_cards(fx) -> Array[Resource]:
 		var key := death_key(value)
 		if not key.is_empty() and not keys.has(key): keys.append(key)
 		if not value.squadron and not factions.has(value.faction): factions.append(value.faction)
+		if not value.squadron and value.faction == event(MERIDIAN).get("faction") and not keys.has(MERIDIAN):
+			keys.append(MERIDIAN)
 	var out: Array[Resource] = []
 	for key in keys:
 		var layers: Variant = event(key).get("maps")

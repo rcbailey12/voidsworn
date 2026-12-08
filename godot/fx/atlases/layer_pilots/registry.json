@@ -767,6 +767,60 @@
         }
       },
       "pieces": []
+    },
+    "meridian_death": {
+      "faction": "hegemony",
+      "death_style": "arc",
+      "hull": "H10_23",
+      "origin_uv": [
+        0.5,
+        0.5
+      ],
+      "seconds": 1.6,
+      "mode": "cpu-smoke",
+      "card_width": 4.0,
+      "arc_ends_uv": [
+        0.09499999999999997,
+        0.905
+      ],
+      "maps": {
+        "flash": {
+          "kind": "lw_flash_meridian_death",
+          "pixels": 1024,
+          "origin_uv": [
+            0.5,
+            0.5
+          ],
+          "life": 0.34
+        },
+        "arc": {
+          "kind": "lw_arc_meridian_death",
+          "pixels": 1024,
+          "origin_uv": [
+            0.5,
+            0.5
+          ],
+          "life": 0.24
+        },
+        "pop": {
+          "kind": "lw_pop_meridian_death",
+          "pixels": 1024,
+          "origin_uv": [
+            0.5,
+            0.5
+          ],
+          "life": 0.26
+        },
+        "sparks": {
+          "kind": "lw_sparks_meridian_death",
+          "pixels": 1024,
+          "origin_uv": [
+            0.15000000000000002,
+            0.5
+          ],
+          "life": 0.55
+        }
+      }
     }
   }
 }
