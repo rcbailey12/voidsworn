@@ -82,7 +82,10 @@ const walk = psCode.slice(psCode.indexOf('function Remove-LinkSafeTree'), psCode
 const outsideWalk = psCode.replace(walk, '');
 for (const banned of [/reset\s+--hard/, /\bclean\s+-/, /--force/, /Remove-Item/, /\.Delete\(/]) assert(!banned.test(outsideWalk), 'ps1 must not use ' + banned + ' outside the link-safe walk');
 const ownedFn = psCode.slice(psCode.indexOf('function Remove-Owned'), psCode.indexOf('function Assert-NoLinks'));
-assert.equal((psCode.match(/Remove-LinkSafeTree /g) || []).length, (ownedFn.match(/Remove-LinkSafeTree /g) || []).length, 'the link-safe walk is called only from Remove-Owned and Complete-Removing');
+const slotReset = psCode.slice(psCode.indexOf('function Reset-SlotInner'), psCode.indexOf('function Reset-SlotInner') + 4000);
+assert.equal((psCode.match(/Remove-LinkSafeTree /g) || []).length, (ownedFn.match(/Remove-LinkSafeTree /g) || []).length + 1, 'the only added link-safe removal is a duplicate slot scratch save');
+assert(/Save-Leftovers \$repo \$work \$dest[\s\S]*-not \(Test-Paused\) -and \(Test-SameSlotLeftovers \$previous \$dest\)[\s\S]*Remove-LinkSafeTree \$dest/.test(slotReset));
+assert(/slotrelease "%OJ_OUT%" relay[\s\S]*relay_push\.ps1/.test(headCode), 'save the slot work before relaying the attempt results');
 assert(/function Complete-Removing[\s\S]*removing\.txt[\s\S]*\$names -cnotcontains[\s\S]*Assert-NoLinks \$tomb[\s\S]*not the recorded commit[\s\S]*Test-Paused[\s\S]*Remove-LinkSafeTree \$tomb/.test(ownedFn), 'an unfinished removal is finished only when recorded, for a listed name, after the link, HEAD and pause checks (Artoo on PR 1498)');
 assert(/\.removing'[\s\S]*AppendAllText\(\$record[\s\S]*\[IO\.Directory\]::Move\(\$full, \$tomb\)[\s\S]*Remove-LinkSafeTree \$tomb/.test(ownedFn), 'a checkout is recorded, then renamed whole, before any file goes (Board, AFTERRELAY2 lock)');
 const drop = psCode.slice(psCode.indexOf("'dropcheckouts' {"), psCode.indexOf("'hashes' {"));
@@ -96,10 +99,77 @@ assert(/Assert-Relayed \(Join-Path \$jobDir 'out'\)[\s\S]*Get-KeptWork \$repo \$
 assert(/\[IO\.File\]::AppendAllText\(\(Join-Path \$attempt 'checkouts\.txt'\)/.test(psCode), 'the checkout step lists what it made');
 console.log('PASS ps1: shared mirror lock, full pins, deletes only through the link-safe walk of its own checkouts');
 
-// ---------------------------------------------------------------- live fixtures (pwsh)
 const windows = process.platform === 'win32';
 const shell = windows ? 'powershell.exe' : 'pwsh';
-if (windows || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
+const hasShell = !spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error;
+
+// Issue 3276: exercise the Board command on Windows as well as in Linux CI.
+if (hasShell) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slot-rehabilitate-'));
+  try {
+    const slot = path.join(root, 'slots', 'slot_gpu_1');
+    const repo = path.join(slot, 'repo');
+    const mirror = path.join(root, 'repo-mirror.git');
+    const attempt = path.join(root, 'opus3276', 'out_1');
+    const marker = path.join(slot, 'hold.txt');
+    const owner = path.join(slot, 'owner.txt');
+    const token = 'a'.repeat(32);
+    const failed = `Failed GPU attempt ${token}.\r\nlast use: ${attempt} control\r\n`;
+    const automatic = `Unknown leftovers\nlast use: ${attempt} control\nunexplained: previous.bin\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`;
+    const setOwner = (id, released = true) => fs.writeFileSync(owner, `token ${id}\njob process 2147483646 5\n${released ? 'released fixture\n' : ''}`);
+    const setUse = (dir = attempt) => fs.writeFileSync(path.join(slot, 'last_use.txt'), `attempt ${dir}\nname control\n`);
+    const fixtureGit = (...args) => {
+      const result = spawnSync('git', args, { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    const rehabilitate = (dry = false) => {
+      const result = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(jobs, 'opus_job_head.ps1'), 'slotrehabilitate', '-A', 'slot_gpu_1', ...(dry ? ['-B', 'dry'] : [])],
+      { env: { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root }, encoding: 'utf8', timeout: 30000 });
+      assert.equal(result.status, 0, result.error || result.stderr);
+      return result.stdout;
+    };
+    const keeps = (note, refusal) => {
+      fs.writeFileSync(marker, note);
+      assert.match(rehabilitate(), refusal);
+      assert.equal(fs.readFileSync(marker, 'utf8'), note);
+    };
+    fs.mkdirSync(path.join(attempt, 'out_control'), { recursive: true });
+    fs.mkdirSync(slot, { recursive: true });
+    fixtureGit('init', '-q', '-b', 'main', repo);
+    fixtureGit('-C', repo, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'pin');
+    fixtureGit('clone', '-q', '--bare', repo, mirror);
+    fixtureGit('-C', repo, 'remote', 'add', 'origin', mirror);
+    setUse();
+    setOwner(token);
+    fs.writeFileSync(marker, automatic);
+    assert.match(rehabilitate(), /hold released/);
+    assert(!fs.existsSync(marker));
+    const notAutomatic = /hold kept: .*not an automatic slot hold/;
+    keeps('Board review only\n', notAutomatic);
+    setOwner('b'.repeat(32));
+    keeps(failed, notAutomatic);
+    setOwner(token, false);
+    keeps(failed, notAutomatic);
+    setOwner(token);
+    const absent = path.join(root, 'opus3276', 'out_missing');
+    setUse(absent);
+    keeps(failed.replace(attempt, absent), notAutomatic);
+    setUse();
+    const leftover = path.join(repo, 'unproven.bin');
+    fs.writeFileSync(leftover, 'unproven');
+    keeps(failed, /hold kept: .*not proven by the write ledger/);
+    fs.unlinkSync(leftover);
+    assert.match(rehabilitate(true), /hold would release/);
+    assert.equal(fs.readFileSync(marker, 'utf8'), failed);
+    assert.match(rehabilitate(), /hold released/);
+    assert(!fs.existsSync(marker));
+    console.log('PASS slotrehabilitate: both automatic holds, owner and last-use proof, write-ledger refusal, dry run');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+// ---------------------------------------------------------------- live fixtures (pwsh)
+if (windows || !hasShell) {
   if (process.env.CI && !windows) throw new Error(`${shell} is required in CI`);
   console.log('SKIP opus job head fixtures: they need pwsh (Linux CI runs them)');
   process.exit(0);

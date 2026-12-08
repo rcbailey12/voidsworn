@@ -140,7 +140,8 @@ func _one(fac: String, cls: String, size: float, want_split: float) -> void:
 	if fac == "ithar":
 		var shatter := false
 		for e in started:
-			if e.cue == "boom_l" and _clips(e.cue, e.variant).has("shieldShatter"):
+			# Glasswright capital break: Ryan's J1 glass rupture pick (issue 3147).
+			if e.cue == "boom_l" and _clips(e.cue, e.variant).has("boom_l_ithar_j1"):
 				shatter = true
 		_ok(shatter, label + " breaks with a glass shatter")
 	if fac == "voidsworn":

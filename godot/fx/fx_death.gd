@@ -4986,12 +4986,17 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 	var sites := FRAGMENTS.station_sites(station, 3)
 	for mi in [station] + station.find_children("*", "MeshInstance3D", true, false):
 		if not mi is MeshInstance3D or mi.mesh == null: continue
+		# The node keeps its own ref to each dark copy. When a surface override holds the only ref, Godot frees the
+		# material before the instance on node delete and the dummy renderer logs "material is null" (issue 3171).
+		var dark: Array[Material] = []
 		for j in mi.mesh.get_surface_count():
 			var active := (mi as MeshInstance3D).get_active_material(j)
 			if active == null: continue
 			var mat := active.duplicate() as Material
 			_wreck_power_off(mat)
 			mi.set_surface_override_material(j, mat)
+			dark.append(mat)
+		mi.set_meta("fx_station_dark", dark)
 		if mi.material_override != null: mi.material_override = null
 	var amount := FLOOK_W.smoke(faction)
 	var core = load("res://fx/layers/core.gd")

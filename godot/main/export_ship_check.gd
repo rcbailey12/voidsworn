@@ -11,11 +11,19 @@ extends RefCounted
 #   - the squadron wing selector (render/squadron_wing.gd) still reads res://assets/ships/manifest.json and every wing
 #     model it picks is a loadable scene;
 #   - no source ship GLB went into the package (the size win this issue made stays).
+# Issue 3081 (Neon perf Bet A step 1): the raw maps beside each source GLB (<CODE>_base.jpg, _orm.png, _normal.png and
+# the rest) and the studio previews are build input too: the generated scenes embed their own GPU-compressed copies
+# (build_assets.gd ShipSourceImages, Dec 4), so the preset leaves them out as well. Two more lines guard that:
+#   - no source ship picture is in the package (the faction micro-detail maps in assets/ships/detail/ stay: look.gd loads them);
+#   - every resource in the gen folder, not only the manifest rows (the station scenes too), finds all its dependencies,
+#     so an old cache that still points at a dropped map fails here instead of losing its paint in the game.
 # Static functions only; nothing here changes an asset. check() returns {"fails": [...], "notes": [...]}.
 
 const GEN_MANIFEST := "res://gen/manifest.json"
 const SHIP_SOURCES := "res://assets/ships"
 const WING := preload("res://render/squadron_wing.gd")
+const PICTURES := ["png", "jpg", "jpeg", "webp"]
+const RESOURCES := ["scn", "tscn", "res", "tres"]
 
 
 static func _read(path: String) -> Variant:
@@ -56,6 +64,33 @@ static func _painted(root: Node) -> bool:
 	return false
 
 
+# A raw ship picture: a map or preview under the ship sources, never the micro-detail maps the game loads (issue 3081).
+static func ship_picture(path: String, sources := SHIP_SOURCES) -> bool:
+	if not path.begins_with(sources + "/"):
+		return false
+	var rel := path.trim_prefix(sources + "/")
+	if rel.begins_with("detail/") or rel.begins_with("test/"):
+		return false
+	return path.get_extension().to_lower() in PICTURES
+
+
+# Every file under `dir` as the game sees it: an exported package lists an imported picture as "<name>.import" and a
+# converted scene as "<name>.remap", so both are read back as the source name.
+static func files_under(dir: String, out: Array) -> void:
+	var da := DirAccess.open(dir)
+	if da == null:
+		return
+	da.include_hidden = false
+	for f in da.get_files():
+		var name := f.trim_suffix(".remap").trim_suffix(".import")
+		var p := dir.path_join(name)
+		if not out.has(p):
+			out.append(p)
+	for d in da.get_directories():
+		if not d.begins_with("."):
+			files_under(dir.path_join(d), out)
+
+
 # Loads one manifest file reference. kind: "scene", "mesh" or "texture". Returns "" or the reason it fails.
 static func _load_one(path: String, kind: String, want_paint := false) -> String:
 	if path == "":
@@ -88,14 +123,15 @@ static func _load_one(path: String, kind: String, want_paint := false) -> String
 
 # gen_manifest and sources move the cache and the ship folders for the fixture test (main/test/export_ship_check_test.gd); the
 # wing part reads WING.ship_manifest_path and WING.ship_cache_dir, the same statics the selector reads.
-static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dictionary:
+static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir := "") -> Dictionary:
 	var fails: Array = []
 	var notes: Array = []
 	var m = _read(gen_manifest)
 	if not (m is Dictionary):
 		fails.append("missing or unreadable: " + gen_manifest)
 		return {"fails": fails, "notes": notes}
-	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "rocks": 0}
+	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "rocks": 0, "gen": 0}
+	var checked := {}   # gen files the manifest rows already checked
 	var ships: Dictionary = m.get("ships", {}) if m.get("ships") is Dictionary else {}
 	for code in ships:
 		var row = ships[code]
@@ -105,6 +141,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 		for part in ["res", "damage", "wreck"]:
 			if part != "res" and not row.has(part):
 				continue
+			checked[str(row.get(part, ""))] = true
 			var why := _load_one(str(row.get(part, "")), "scene", part == "res")
 			if why != "":
 				fails.append("ships/%s %s %s: %s" % [code, part, str(row.get(part, "")), why])
@@ -121,6 +158,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 			continue
 		for code in t:
 			var p := str(t[code].get("res", "")) if t[code] is Dictionary else ""
+			checked[p] = true
 			var why := _load_one(p, sec[1])
 			if why != "":
 				fails.append("%s/%s %s: %s" % [sec[0], code, p, why])
@@ -132,6 +170,22 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 			fails.append("sky %s: %s" % [m["sky"], why])
 	if str(m.get("field", "")) != "" and not FileAccess.file_exists(str(m["field"])):
 		fails.append("field %s: not in the package" % m["field"])
+	# issue 3081: no raw ship picture in the package, and no other gen resource names a file the package left out
+	var src_files: Array = []
+	files_under(sources, src_files)
+	for p in src_files:
+		if ship_picture(p, sources):
+			fails.append("source ship picture shipped: " + p)
+	var gen_files: Array = []
+	files_under(gen_dir if gen_dir != "" else gen_manifest.get_base_dir(), gen_files)
+	for p in gen_files:
+		if checked.has(p) or not (p.get_extension() in RESOURCES):
+			continue
+		var gone := missing_deps(p)
+		if gone.is_empty():
+			n["gen"] += 1
+		else:
+			fails.append("gen %s: missing dependencies %s" % [p, JSON.stringify(gone)])
 	# the squadron wing selector reads the tracked ship manifest, then loads gen/ships/<code>.scn for each wing it picks
 	var ship_manifest := WING.ship_manifest_path
 	var sm = _read(ship_manifest)
@@ -163,4 +217,5 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 		notes.append("wing models loaded: %d" % wings)
 	notes.append("loaded: ships %d (each painted), damage %d, wreck %d, hi %d, hulls %d, rocks %d" % [n["ships"], n["damage"],
 		n["wreck"], n["hi"], n["hulls"], n["rocks"]])
+	notes.append("other gen resources with every dependency packed: %d" % n["gen"])
 	return {"fails": fails, "notes": notes}
