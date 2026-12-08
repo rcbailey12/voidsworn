@@ -9,6 +9,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Prints EXPORT_SHIP_CHECK PASS or FAIL; exit 0 only on PASS.
 
 const CHECK := preload("res://main/export_ship_check.gd")
+const GRAPH := preload("res://main/ship_export_graph.gd")
 
 var fails := 0
 
@@ -56,9 +57,9 @@ func _has(arr: Array, part: String) -> bool:
 
 
 func _run() -> void:
-	check(CHECK.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
+	check(GRAPH.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
 		"res://assets/ships/A16_23/A16_23_base.jpg", "dep_path reads the path out of a uid dependency")
-	check(CHECK.dep_path("res://a.jpg") == "res://a.jpg", "dep_path keeps a plain path")
+	check(GRAPH.dep_path("res://a.jpg") == "res://a.jpg", "dep_path keeps a plain path")
 
 	var dir := "user://export_ship_check_%d" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(dir + "/ships/ZZA")
