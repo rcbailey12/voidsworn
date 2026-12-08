@@ -342,9 +342,9 @@ function Move-LaneTools([string]$From, [string]$To) {
         if (process.platform === 'win32' && ['activate', 'restore'].includes(scenario)) {
           const watcher = fs.readFileSync(path.join(__dirname, 'watcher.bat'), 'utf8').replace(/\r\n/g, '\n');
           // Drive the production watcher through the real refresh body with the move failures injected above.
-          write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m,
+          write(path.join(root, 'watcher.bat'), watcher.replace(/(?<=^:idle_wait\n)timeout \/t 5 \/nobreak >nul$/m,
             'if exist queue\\done\\proof.bat exit /b 0\npowershell -NoProfile -Command "Start-Sleep -Milliseconds 100"')
-            .replace(/^powershell -NoProfile -Command "Start-Sleep -Seconds 300"$/m, 'echo fixture entered 300-second backoff\nexit /b 0').replace(/\n/g, '\r\n'));
+            .replace(/^:tools_delay$/m, ':tools_delay\necho fixture entered 300-second backoff\nexit /b 0').replace(/\n/g, '\r\n'));
           installQueueHelper(root); // Retain the root fallback even when the build tools cannot be restored.
           installQueueHelper(path.dirname(active));
           write(path.join(root, 'gpu_go.txt'), 'GPU cleared\r\n');
@@ -613,7 +613,7 @@ try {
     assert.match(source, /if \/i "%~dp0"=="%WATCH_ROOT%\\" goto root_watcher\necho Start the PC root copy at [^\n]+\nexit \/b 1\n:root_watcher\ncd \/d/);
   }
   const main = watcher(bats[0]);
-  assert.match(main, /:tools_blocked\n[\s\S]*?^powershell -NoProfile -Command "Start-Sleep -Seconds 300"\ngoto loop$/m);
+  assert.match(main, /:tools_blocked\n[\s\S]*?set "TOOLS_WAIT_TICKS=60"\n:tools_delay\ncall :cycle_status[\s\S]*?timeout \/t 5 \/nobreak/);
   assert.match(main, /:dispatch\n[\s\S]*?Start-Process[^\n]+\$env:GPU_NODE[^\n]+\$p.WaitForExit/);
   const queueWorker = fs.readFileSync(path.join(__dirname, 'gpu_queue.js'), 'utf8');
   assert.match(queueWorker, /operate\('queue-start'[\s\S]*?started, build tools=[\s\S]*?launch\(running/,
@@ -653,7 +653,7 @@ try {
           const commit = 'c'.repeat(40), prior = 'a'.repeat(12), current = 'b'.repeat(12);
           // The real watcher runs until closed. In the fixture only, make its idle wait exit the loop.
           assert.match(main, /^timeout \/t 5 \/nobreak >nul$/m);
-          put(path.join(root, 'watcher.bat'), main.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'if exist queue\\done\\proof.bat exit /b 0\n' +
+          put(path.join(root, 'watcher.bat'), main.replace(/(?<=^:idle_wait\n)timeout \/t 5 \/nobreak >nul$/m, 'if exist queue\\done\\proof.bat exit /b 0\n' +
             'powershell -NoProfile -Command "Start-Sleep -Milliseconds 100"'));
           put(path.join(root, 'gpu_go.txt'), 'GPU cleared\n');
           put(path.join(root, 'queue', 'proof.bat'), '@echo off\nrem PC_GPU_QUEUE=staged\nset "OJ_SLOTS=0"\necho fixture job output\nexit /b 0\n');
