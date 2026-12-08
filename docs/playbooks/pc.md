@@ -304,6 +304,9 @@ GPU slot. If none is free, the oldest batch stays queued without spending an att
 eligible slot raises a Board event naming the batch. A wrapper that explicitly sets `OJ_SLOTS=0` or `OJ_SLOT_KIND=cpu`
 does not need a GPU warm slot. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
+For a timing-only staged continuation, add `rem PC_GPU_TIMING_AFTER=<picture-batch.bat>`. Once its picture batch is
+done, the next continuation can use a free warm slot to prepare while the current solo step measures. Only one next
+timing continuation prepares or waits ahead, and each measurement still takes a solo watchdog claim.
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
 
@@ -315,10 +318,19 @@ the checkout if present, even if the owner never wrote `released`. After two hou
 an unowned hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
 process names the slot folder. The marker and any old checkout move to the slot's `saved-leftovers` folder. Nothing is deleted.
 For write-ledger holds, ship copies and manifest backups with matching bytes in the installed fleet, current tools or
-main, and rebuildable Godot caches do not need a second save. Unique or unproven files keep the slot held and the log says why.
+main, and rebuildable Godot caches do not need a second save. When unique leftovers exceed the 200 MB results cap, a GPU
+slot saves them on the same drive in `slots/slot_gpu_N/saved-leftovers/overflow-*`. It reads the copies back with SHA-256
+before removing the source files or resetting tracked changes. A later reset recognizes a loose file already saved at
+the same relative path with the same hash. The store allows up to 8 GiB and 32 saves per slot and respects the PC disk floor.
+If the save cannot be made or verified, `hold.txt` names the reason and the watcher retries. Other unproven holds still stay put.
+The janitor can age out overflow saves after 24 hours once the exact saved files are proven on the source job's relay in
+`out_<checkout>/slot_leftovers/`. A results receipt without those bytes is not enough. Evidence folders with whole
+quarantined checkouts are not part of this trim.
 A queued GPU step still waiting after 20 minutes on an older tools version yields to the current version without spending
-an attempt. Its batch returns to the front when it exits; an active GPU claim is never interrupted. Waiters started before
-this retry protocol must drain on their original tools. Each watcher takes over stale locks only in its own queue.
+an attempt. Its batch returns to the front when it exits. An active GPU claim is never interrupted. A retried warm-slot
+job prefers its old slot when available. It skips a plain headless import only if the batch, pin, engine, verified tools,
+local project inputs and finished import cache still match the checkpoint. A missing or changed proof runs the import.
+Waiters started before this retry protocol must drain on their original tools. Each watcher takes over stale locks only in its own queue.
 After one restart with the new root bats, both load the current `tools_live` copy between queue ticks without dropping
 their locks. `stop.request` stops both at the next tick. Remove it before starting them again. Lane B also stops if the
 root watcher's lock is gone, and logs that in `queue_b/logs/watcher.log`.
