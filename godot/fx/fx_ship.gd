@@ -1789,7 +1789,7 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	shield_hit(fx, lp, T, 0.7, rad.length() * 0.3 / fx.unit, 0.5, 0.0)
 	var sc: Color = fac["shield"]
 	var k = scale_k()
-	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.3), 6.0 * k, 6.0, 0.15, true)
+	var booked := _shield_flash(fx, wp, T, sc.lerp(Color.WHITE, 0.12), 2.4 * k, 3.2, 0.14, true)
 	fx.light(wp + wn * 2.0, T, 0.4, 4.0, sc, 0, 0.0, booked)
 	fx.shake(T, 0.12, wp)
 	# the knot where the field closes, and its ring of sparks flat along the hull
@@ -1800,10 +1800,10 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		WEAP._refresh_surface_contact(self, contact)
 		var p: Vector3 = contact["p"]
 		var n: Vector3 = contact["n"]
-		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.5), 5.0 * k * gk, 7.0, 0.14)
+		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.18), 2.2 * k * gk, 3.4, 0.12)
 		fx.light(p + n * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
-		# Authored Blender radial shatter ring and faction sparks at the closing knot (RULEBOOK 6.9a, issue 3323).
-		SHIELD_LAYER.break_shock(fx, p, n, Tk, k * gk, sc.lerp(Color.WHITE, 0.35), 5.8 * k * gk, 0.40)
+		# Compact additive faction-tinted shatter ring and sparks at the closing knot (RULEBOOK 6.9a, issue 3323 r2).
+		SHIELD_LAYER.break_shock(fx, p, n, Tk, k * gk, sc, 2.8 * k * gk, 0.20)
 		SHIELD_LAYER.break_sparks(fx, p, n, Tk, k * gk, faction, 12, false, sc))
 	if _cage:
 		_cage_break_bits(fx, qd, T, close)
@@ -1838,35 +1838,35 @@ func _cage_bit(fx, st: int, sc: Color, k: float, pi: Dictionary, at: float) -> v
 	var calm := 0.65 if fx.reduce_flashing else 1.0
 	match st:
 		1:
-			SHIELD_LAYER.hex_shards(fx, p, n, at, k, sc.lerp(Color.WHITE, 0.35), 2.8 * k, 0.52)
+			SHIELD_LAYER.hex_shards(fx, p, n, at, k, sc.lerp(Color.WHITE, 0.22), 2.4 * k, 0.50)
 		3:
 			# Prism slivers: authored Blender glints in the cascade's three hues (no white dots, no straight-line sparks)
 			for j in 3:
 				var tint: Color = [Color(1.0, 0.22, 0.3), Color(0.25, 1.0, 0.5), Color(0.3, 0.45, 1.0)][j]
 				var axis: Vector3 = (fx.rcone(n, 1.1).slide(n) + n * 0.35).normalized()
-				BOOK.draw(fx, "lw_impact_glints", p + fx.rdir() * 0.5 * k, axis, at + j * 0.03,
-					1.8 * k, 0.34, tint, 1.6 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
+				SHIELD_LAYER.draw_emissive(fx, "lw_impact_glints", p + fx.rdir() * 0.5 * k, axis, at + j * 0.03,
+					1.8 * k, 0.34, tint, 1.5 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
 		0:
 			var axis: Vector3 = (fx.rcone(n, 1.2).slide(n) + n * 0.25).normalized()
-			BOOK.draw(fx, "lw_impact_threads_macro", p, axis, at, 2.2 * k, 0.38, sc.lerp(Color.WHITE, 0.25),
-				1.7 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
+			SHIELD_LAYER.draw_emissive(fx, "lw_impact_threads_macro", p, axis, at, 2.0 * k, 0.36, sc.lerp(Color.WHITE, 0.18),
+				1.5 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
 		_:
 			var axis: Vector3 = (fx.rcone(n, 1.0) + n * 0.2).normalized()
-			BOOK.draw(fx, "lw_impact_threads_rockets", p, axis, at, 2.1 * k, 0.36, sc,
-				1.7 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
-			BOOK.draw(fx, "lw_shield_arc_gauss", p - n * 0.5 * k, n, at + 0.04, 1.6 * k, 0.28,
-				sc.lerp(Color(1.0, 0.55, 0.2), 0.35), 1.4 * calm, Vector3.ZERO, 0.9, 1.0, 4.0, self)
+			SHIELD_LAYER.draw_emissive(fx, "lw_impact_threads_rockets", p, axis, at, 2.0 * k, 0.34, sc,
+				1.6 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
+			SHIELD_LAYER.draw_emissive(fx, "lw_shield_arc_gauss", p - n * 0.4 * k, n, at + 0.04, 1.5 * k, 0.26,
+				sc.lerp(Color(1.0, 0.55, 0.2), 0.30), 1.3 * calm, Vector3.ZERO, 0.9, 1.0, 4.0, self)
 
 
-# Match pop's comfort booking and soft fallback using authored Blender flipbook (RULEBOOK 6.9a, issue 3323).
+# Match pop's comfort booking and soft fallback using additive authored Blender flipbook (RULEBOOK 6.9a, issue 3323 r2).
 func _shield_flash(fx, p: Vector3, T: float, col: Color, size: float, intensity: float, life: float, hero := false) -> bool:
 	var booked: bool = fx.flash_at(p, T, size, SH.flash_sprite_floor(0, 0.0), life, false, hero)
 	if booked:
-		BOOK.draw(fx, "lw_muzzle_pop", p, Vector3.UP, T, size * 0.95, life, col, intensity * 0.72,
+		SHIELD_LAYER.draw_emissive(fx, "lw_muzzle_pop", p, Vector3.UP, T, size, life, col, intensity * 0.65,
 			Vector3.ZERO, 1.0, 0.0, SH.flash_sprite_floor(0, 0.0), self, 0.0 if not fx.reduce_flashing else 1.0)
 	else:
-		BOOK.draw(fx, "lw_muzzle_pop", p, Vector3.UP, T, size * 1.1, maxf(life * 3.0, 0.4), col,
-			minf(intensity, 3.0) * 0.38, Vector3.ZERO, 0.85, 0.0, 0.0, self, 1.0)
+		SHIELD_LAYER.draw_emissive(fx, "lw_muzzle_pop", p, Vector3.UP, T, size, maxf(life * 2.5, 0.4), col,
+			minf(intensity, 3.0) * 0.35, Vector3.ZERO, 0.85, 0.0, 0.0, self, 1.0)
 	return booked
 
 

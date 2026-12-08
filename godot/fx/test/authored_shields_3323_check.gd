@@ -107,6 +107,7 @@ func _run() -> void:
 		_check(is_equal_approx(float(mat.get_shader_parameter("brk_close")), 1.225), fac + " keeps 1.225 s collapse timing")
 
 		var seen_books := {}
+		var seen_additive := {}
 		var seen_contact_tint := false
 		var expected_col := SH.shield_contact_color(fac, FLOOK.shield(fac))
 		var expected_vec := Vector3(expected_col.r, expected_col.g, expected_col.b)
@@ -114,10 +115,13 @@ func _run() -> void:
 			fx.step(0.02)
 			for child in fx.get_children():
 				if child is MeshInstance3D and child.visible and String(child.name).begins_with("fx_weapon_lw_"):
-					var kind := String(child.get_meta("pic_key", "")).trim_prefix("wgas|")
+					var pk := String(child.get_meta("pic_key", ""))
+					var kind := pk.trim_prefix("wgas_add|").trim_prefix("wgas|")
 					seen_books[kind] = true
+					var cm := child.material_override as ShaderMaterial
+					if cm != null and cm.shader != null and cm.shader.code.contains("blend_add"):
+						seen_additive[kind] = true
 					if kind.begins_with("lw_shield_arc_"):
-						var cm := child.material_override as ShaderMaterial
 						if cm != null and (cm.get_shader_parameter("weapon_tint") as Vector3).is_equal_approx(expected_vec):
 							seen_contact_tint = true
 
@@ -128,8 +132,9 @@ func _run() -> void:
 		_check(dst_now == dst0, fac + " emits zero legacy code shield distortion rings")
 		_check(seen_books.has("lw_shield_arc_torp") and seen_books.has("lw_shield_arc_shell"), fac + " draws authored shield arc flipbooks")
 		_check(seen_books.has("lw_shield_break_ring") and seen_books.has("lw_muzzle_pop"), fac + " draws authored shield break ring and flash flipbooks")
+		_check(seen_additive.has("lw_shield_break_ring") and seen_additive.has("lw_muzzle_pop"), fac + " shades shield break ring and flash with blend_add (no blend_mix smoke disc)")
 		if fac == "hegemony":
-			_check(seen_books.has("lw_shield_break_hex"), "hegemony draws authored 3D hex shard flipbook on break")
+			_check(seen_books.has("lw_shield_break_hex") and seen_additive.has("lw_shield_break_hex"), "hegemony draws additive authored 3D hex shard flipbook on break")
 		if fac == "ithar":
 			_check(seen_books.has("lw_impact_glints"), "ithar draws authored prism glint flipbook on break")
 		_check(seen_contact_tint, fac + " keeps exact shield contact tint on authored shield arcs")

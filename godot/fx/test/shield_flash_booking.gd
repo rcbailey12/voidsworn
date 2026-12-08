@@ -14,7 +14,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	for mode in ["normal", "budget full", "hero reserve", "reduced"]:
-		_check_crackle(mode)
+		_check_crackle(mode, true)
+	for mode in ["normal", "budget full", "reduced"]:
+		_check_crackle(mode, false)
 	for weapon in ["torp", "htorp", "startorp"]:
 		_check_torpedo(weapon, false)
 	_check_torpedo("htorp", true)
@@ -25,7 +27,7 @@ func _run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
-func _check_crackle(mode: String) -> void:
+func _check_crackle(mode: String, torp := true) -> void:
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(1920, 1080)
 	root.add_child(viewport)
@@ -41,7 +43,7 @@ func _check_crackle(mode: String) -> void:
 	var p := Vector3(0, 0, -170)
 	var n := Vector3.RIGHT
 	var when := 0.1
-	var px := 110.0 # One cruiser torpedo crackle is smaller than the area limit.
+	var px := 110.0 if torp else 56.0 # Cruiser torpedo or ordinary heavy shell crackle fits under the area limit.
 	if mode in ["budget full", "hero reserve"]:
 		px = 180.0
 		for t in [0.0, 0.24]:
@@ -51,7 +53,8 @@ func _check_crackle(mode: String) -> void:
 	fx.flash_area_logging = true
 	var counted_before := fx.flash_log.size()
 	var hero := mode == "hero reserve"
-	var booked := WEAP._shield_crackle(fx, p, n, when, 1.0, Color.WHITE, px, 0, true, hero)
+	var count := 0 if torp else 5
+	var booked := WEAP._shield_crackle(fx, p, n, when, 1.0, Color.WHITE, px, count, torp, hero)
 	var requests := fx.flash_area_log.size()
 	var counted := fx.flash_log.size() - counted_before
 	fx.now = when + 0.001
@@ -59,15 +62,23 @@ func _check_crackle(mode: String) -> void:
 	var arcs := fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false)
 	var power := -1.0
 	var soft_val := -1.0
+	var drawn_extent := -1.0
+	var drawn_min_px := -1.0
+	var drawn_life := -1.0
 	if arcs.size() == 1:
 		var mat := (arcs[0] as MeshInstance3D).material_override as ShaderMaterial
 		if mat != null:
 			power = float(mat.get_shader_parameter("intensity"))
 			soft_val = float(mat.get_shader_parameter("soft_flash"))
+			drawn_extent = float(mat.get_shader_parameter("extent"))
+			drawn_min_px = float(mat.get_shader_parameter("min_pixels"))
+			drawn_life = float(mat.get_shader_parameter("lifetime"))
 	var bright := hero or mode == "normal"
+	var expected_power := (4.2 if torp else 3.2) if bright else 1.25
 	var ok := booked == bright and pool.emitted == 0 and arcs.size() == 1 and counted == int(hero) \
-		and is_equal_approx(power, 4.2 if bright else 1.25) \
+		and is_equal_approx(power, expected_power) \
 		and is_equal_approx(soft_val, 0.0 if bright else 1.0)
+	var lit_share := 0.606 if torp else 0.462
 	if mode == "reduced":
 		ok = ok and requests == 0
 	else:
@@ -75,12 +86,21 @@ func _check_crackle(mode: String) -> void:
 		if requests == 1:
 			var row: Array = fx.flash_area_log[0]
 			var centre := camera.unproject_position(p + n * 0.15)
-			ok = ok and Vector2(row[1], row[2]).is_equal_approx(centre) and is_equal_approx(row[3], px)
+			var booked_d := float(row[3])
+			var booked_life := float(row[7])
+			# RULEBOOK 6.2 (Artoo on 4d2c3607): granted disc and duration must cover the drawn arc's bounds and lifetime.
+			var drawn_world_disc := fx._flash_disc(p + n * 0.15, drawn_extent / WEAP.BURST_PX_K, 0.0)
+			var drawn_world_d: float = float(drawn_world_disc[2]) if drawn_world_disc.size() >= 3 else 0.0
+			var drawn_floor_d := drawn_min_px * 1.45 * lit_share
+			ok = ok and Vector2(row[1], row[2]).is_equal_approx(centre) and is_equal_approx(booked_d, px)
 			ok = ok and int(row[6]) == int(bright)
+			ok = ok and drawn_world_d <= booked_d + 0.5 and drawn_floor_d <= booked_d + 0.5
+			if bright:
+				ok = ok and drawn_life <= booked_life + 1e-4
 	if not ok:
 		failures += 1
-	print("%s shield torpedo flash (%s): %d bookings, %d counted, %d arcs (%d legacy sprites), %.2f power" % [
-		"PASS" if ok else "FAIL", mode, requests, counted, arcs.size(), pool.emitted, power])
+	print("%s shield %s flash (%s): %d bookings, %d counted, %d arcs, %.2f power, ext=%.2f life=%.2f" % [
+		"PASS" if ok else "FAIL", "torpedo" if torp else "shell", mode, requests, counted, arcs.size(), power, drawn_extent, drawn_life])
 	viewport.free()
 
 

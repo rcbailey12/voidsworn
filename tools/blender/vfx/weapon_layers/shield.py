@@ -146,13 +146,14 @@ def _bake_hex_shards(kind, cfg, out, args, render_device):
     rng = random.Random(cfg['seed'])
     tiles = []
     for k in range(cfg['count']):
-        ang = (k + rng.uniform(-0.25, 0.25)) / cfg['count'] * math.tau
-        rad0 = rng.uniform(0.10, 0.32)
-        speed = rng.uniform(0.85, cfg['spread'])
-        size = rng.uniform(0.20, 0.32)
-        rot0 = (rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5), rng.uniform(0, math.tau))
-        spin = (rng.uniform(-3.2, 3.2), rng.uniform(-3.2, 3.2), rng.uniform(-2.6, 2.6))
-        delay = rng.uniform(0.0, 0.08)
+        ang = (k + rng.uniform(-0.20, 0.20)) / cfg['count'] * math.tau
+        # Start tiles already separated in a loose ring so frame 0 never merges into a solid white orb (run 2 fix 5)
+        rad0 = rng.uniform(0.46, 0.84)
+        speed = rng.uniform(0.62, cfg['spread'] * 0.86)
+        size = rng.uniform(0.15, 0.23)
+        rot0 = (rng.uniform(-0.6, 0.6), rng.uniform(-0.6, 0.6), rng.uniform(0, math.tau))
+        spin = (rng.uniform(-3.6, 3.6), rng.uniform(-3.6, 3.6), rng.uniform(-2.8, 2.8))
+        delay = rng.uniform(0.0, 0.06)
         tiles.append((ang, rad0, speed, size, rot0, spin, delay))
     made = []
     mats = {}
@@ -180,8 +181,8 @@ def _bake_hex_shards(kind, cfg, out, args, render_device):
             rim_f.append((j * 2, j2 * 2, j2 * 2 + 1, j * 2 + 1))
             core_f.append((0, 1 + j, 1 + j2))
         for suffix, verts, faces, m in (
-            ('rim', rim_v, rim_f, mat('h_rim', 10.0 * heat, min(1.0, heat * 1.4))),
-            ('core', core_v, core_f, mat('h_core', 4.0 * heat, min(1.0, 0.65 * heat))),
+            ('rim', rim_v, rim_f, mat('h_rim', 9.0 * heat, min(1.0, heat * 1.35))),
+            ('core', core_v, core_f, mat('h_core', 2.6 * heat, min(1.0, 0.36 * heat))),
         ):
             me = bpy.data.meshes.new(f'hex_{idx}_{suffix}')
             me.from_pydata(verts, [], faces)

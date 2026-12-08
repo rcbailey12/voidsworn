@@ -160,6 +160,127 @@ def mat_emissive_noise(name, base_rgb, scale=6.0, detail=6.0, strength=1.0, cont
     return m
 
 
+def mat_soft_tube(name, strength=1.0, power=2.2, alpha=1.0):
+    """Cycles shader that feathers cylindrical tubes smoothly to zero at their silhouette edge."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.5
+    inv = nt.nodes.new("ShaderNodeMath")
+    inv.operation = "SUBTRACT"
+    inv.inputs[0].default_value = 1.0
+    pw = nt.nodes.new("ShaderNodeMath")
+    pw.operation = "POWER"
+    pw.inputs[1].default_value = power
+    mul = nt.nodes.new("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    mul.inputs[1].default_value = alpha
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    em.inputs["Strength"].default_value = strength
+    tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(lw.outputs["Facing"], inv.inputs[1])
+    nt.links.new(inv.outputs[0], pw.inputs[0])
+    nt.links.new(pw.outputs[0], mul.inputs[0])
+    nt.links.new(mul.outputs[0], mix.inputs["Fac"])
+    nt.links.new(tr.outputs[0], mix.inputs[1])
+    nt.links.new(em.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+    return m
+
+
+def mat_feathered_veil(name, u_phase):
+    """Wide softly feathered vertical energy veil for shield_events B channel (zero hard polygon edges)."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    # Center X around 0.5 (range -0.5..0.5), add subtle seamless Y-periodic undulation
+    # Period in Y = 4.0 (ortho PERIOD), so Generated Y in 0..1 wraps seamlessly via sin(2*pi*y)
+    ymul = nt.nodes.new("ShaderNodeMath")
+    ymul.operation = "MULTIPLY"
+    ymul.inputs[1].default_value = math.tau * 2.0
+    yadd = nt.nodes.new("ShaderNodeMath")
+    yadd.operation = "ADD"
+    yadd.inputs[1].default_value = u_phase * math.tau
+    ysin = nt.nodes.new("ShaderNodeMath")
+    ysin.operation = "SINE"
+    yamp = nt.nodes.new("ShaderNodeMath")
+    yamp.operation = "MULTIPLY"
+    yamp.inputs[1].default_value = 0.045
+    xsub = nt.nodes.new("ShaderNodeMath")
+    xsub.operation = "SUBTRACT"
+    xsub.inputs[1].default_value = 0.5
+    xwob = nt.nodes.new("ShaderNodeMath")
+    xwob.operation = "ADD"
+    xabs = nt.nodes.new("ShaderNodeMath")
+    xabs.operation = "ABSOLUTE"
+    # Bell curve: 0 at center -> 1, fading softly to 0 by |x| = 0.44
+    xdiv = nt.nodes.new("ShaderNodeMath")
+    xdiv.operation = "DIVIDE"
+    xdiv.inputs[1].default_value = 0.44
+    xclamp = nt.nodes.new("ShaderNodeClamp")
+    xinv = nt.nodes.new("ShaderNodeMath")
+    xinv.operation = "SUBTRACT"
+    xinv.inputs[0].default_value = 1.0
+    # Smoothstep-like bell: (1 - t)^2.4
+    xpow = nt.nodes.new("ShaderNodeMath")
+    xpow.operation = "POWER"
+    xpow.inputs[1].default_value = 2.4
+    # Subtle fine longitudinal shimmer along Y (seamless via 4-cycle cosine)
+    ymul2 = nt.nodes.new("ShaderNodeMath")
+    ymul2.operation = "MULTIPLY"
+    ymul2.inputs[1].default_value = math.tau * 3.0
+    yadd2 = nt.nodes.new("ShaderNodeMath")
+    yadd2.operation = "ADD"
+    yadd2.inputs[1].default_value = -u_phase * math.tau
+    ycos2 = nt.nodes.new("ShaderNodeMath")
+    ycos2.operation = "COSINE"
+    ymod = nt.nodes.new("ShaderNodeMapRange")
+    ymod.inputs["From Min"].default_value = -1.0
+    ymod.inputs["From Max"].default_value = 1.0
+    ymod.inputs["To Min"].default_value = 0.72
+    ymod.inputs["To Max"].default_value = 1.0
+    final_mul = nt.nodes.new("ShaderNodeMath")
+    final_mul.operation = "MULTIPLY"
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    em.inputs["Strength"].default_value = 1.0
+    tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
+    nt.links.new(sep.outputs["Y"], ymul.inputs[0])
+    nt.links.new(ymul.outputs[0], yadd.inputs[0])
+    nt.links.new(yadd.outputs[0], ysin.inputs[0])
+    nt.links.new(ysin.outputs[0], yamp.inputs[0])
+    nt.links.new(sep.outputs["X"], xsub.inputs[0])
+    nt.links.new(xsub.outputs[0], xwob.inputs[0])
+    nt.links.new(yamp.outputs[0], xwob.inputs[1])
+    nt.links.new(xwob.outputs[0], xabs.inputs[0])
+    nt.links.new(xabs.outputs[0], xdiv.inputs[0])
+    nt.links.new(xdiv.outputs[0], xclamp.inputs["Value"])
+    nt.links.new(xclamp.outputs[0], xinv.inputs[1])
+    nt.links.new(xinv.outputs[0], xpow.inputs[0])
+    nt.links.new(sep.outputs["Y"], ymul2.inputs[0])
+    nt.links.new(ymul2.outputs[0], yadd2.inputs[0])
+    nt.links.new(yadd2.outputs[0], ycos2.inputs[0])
+    nt.links.new(ycos2.outputs[0], ymod.inputs["Value"])
+    nt.links.new(xpow.outputs[0], final_mul.inputs[0])
+    nt.links.new(ymod.outputs[0], final_mul.inputs[1])
+    nt.links.new(final_mul.outputs[0], mix.inputs["Fac"])
+    nt.links.new(tr.outputs[0], mix.inputs[1])
+    nt.links.new(em.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+    return m
+
+
 def add_mesh_object(name, verts, faces, mat=None):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
@@ -758,60 +879,60 @@ def bake_events_atlas(out, args):
         rng = random.Random(332310 + f * 37)
 
         # Build branching 3D lightning geometry once per frame for both R (core) and G (sheath)
-        env_arc = math.sin(min(1.0, u * 4.0) * math.pi * 0.5) * max(0.0, 1.0 - max(0.0, u - 0.55) / 0.45)
-        restrike = 1.0 if f in (2, 7, 11) else 0.78
-        arc_val = min(1.0, env_arc * restrike * 1.15)
+        # Keep crisp jagged zigzag bolts readable at both cam 26 and cam 170 (no zero-energy early frames)
+        env_arc = math.sin(min(1.0, (u + 0.08) * 3.8) * math.pi * 0.5) * max(0.0, 1.0 - max(0.0, u - 0.62) / 0.38)
+        restrike = 1.0 if f in (1, 5, 9, 12) else 0.86
+        arc_val = min(1.0, max(0.32 if u < 0.85 else 0.0, env_arc * restrike * 1.25))
 
-        main_pts = _jag_line((-1.78, rng.uniform(-0.18, 0.18), 0.06), (1.78, rng.uniform(-0.18, 0.18), 0.06), 0.24, rng, 3)
-        sub_pts = _jag_line((-1.45, rng.uniform(-0.28, 0.28), 0.04), (1.45, rng.uniform(-0.28, 0.28), 0.04), 0.26, rng, 3)
+        main_pts = _jag_line((-1.72, rng.uniform(-0.22, 0.22), 0.06), (1.72, rng.uniform(-0.22, 0.22), 0.06), 0.30, rng, 3)
+        sub_pts = _jag_line((-1.38, rng.uniform(-0.34, 0.34), 0.04), (1.38, rng.uniform(-0.34, 0.34), 0.04), 0.32, rng, 3)
         forks = []
-        for k in range(4):
+        for k in range(5):
             idx = rng.randint(2, len(main_pts) - 3)
             root = main_pts[idx]
-            ang = rng.uniform(-1.1, 1.1) + (0.0 if rng.random() > 0.5 else math.pi)
-            fl = rng.uniform(0.35, 0.78)
+            ang = rng.uniform(-1.25, 1.25) + (0.0 if rng.random() > 0.5 else math.pi)
+            fl = rng.uniform(0.42, 0.92)
             tip = Vector((max(-1.82, min(1.82, root.x + math.cos(ang) * fl)),
-                          max(-1.60, min(1.60, root.y + math.sin(ang) * fl)), 0.05))
-            forks.append(_jag_line(root, tip, 0.22, rng, 2))
+                          max(-1.65, min(1.65, root.y + math.sin(ang) * fl)), 0.05))
+            forks.append(_jag_line(root, tip, 0.26, rng, 2))
 
-        # Pass R: ion arc hot core
+        # Pass R: ion arc hot crisp core (bold enough to hold at cam 170 without blurring)
         clear_non_camera()
         if arc_val > 0.01:
             m_ac = mat_emissive(f"ac_{f}", (arc_val, arc_val, arc_val), 1.0)
-            m_af = mat_emissive(f"af_{f}", (arc_val * 0.75, arc_val * 0.75, arc_val * 0.75), 0.9)
-            add_curve_object("ion_main", main_pts, 0.036, m_ac, radius_fn=lambda i, n: 0.2 + 0.8 * math.sin(i / max(1, n - 1) * math.pi))
-            add_curve_object("ion_sub", sub_pts, 0.022, m_af, radius_fn=lambda i, n: 0.15 + 0.85 * math.sin(i / max(1, n - 1) * math.pi))
+            m_af = mat_emissive(f"af_{f}", (arc_val * 0.82, arc_val * 0.82, arc_val * 0.82), 0.95)
+            add_curve_object("ion_main", main_pts, 0.048, m_ac, radius_fn=lambda i, n: 0.25 + 0.75 * math.sin(i / max(1, n - 1) * math.pi))
+            add_curve_object("ion_sub", sub_pts, 0.030, m_af, radius_fn=lambda i, n: 0.2 + 0.8 * math.sin(i / max(1, n - 1) * math.pi))
             for fk, fpts in enumerate(forks):
-                add_curve_object(f"ion_f_{fk}", fpts, 0.018, m_af, radius_fn=lambda i, n: max(0.08, 1.0 - i / max(1, n - 1)))
+                add_curve_object(f"ion_f_{fk}", fpts, 0.024, m_af, radius_fn=lambda i, n: max(0.12, 1.0 - i / max(1, n - 1)))
         render_pass(sc, folder / f"pass_r_{f:02d}.png")
 
-        # Pass G: ion arc glowing plasma sheath
+        # Pass G: ion arc softly feathered plasma sheath (Layer Weight falloff, no hard ribbon edge)
         clear_non_camera()
         if arc_val > 0.01:
-            m_sh = mat_emissive(f"ash_{f}", (arc_val * 0.85, arc_val * 0.85, arc_val * 0.85), 0.85, alpha=0.42)
-            add_curve_object("ion_sh_m", main_pts, 0.125, m_sh, radius_fn=lambda i, n: 0.15 + 0.85 * math.sin(i / max(1, n - 1) * math.pi))
-            add_curve_object("ion_sh_s", sub_pts, 0.085, m_sh, radius_fn=lambda i, n: 0.15 + 0.85 * math.sin(i / max(1, n - 1) * math.pi))
+            m_sh = mat_soft_tube(f"ash_{f}", strength=arc_val * 0.95, power=2.0, alpha=0.58)
+            add_curve_object("ion_sh_m", main_pts, 0.145, m_sh, radius_fn=lambda i, n: 0.2 + 0.8 * math.sin(i / max(1, n - 1) * math.pi))
+            add_curve_object("ion_sh_s", sub_pts, 0.100, m_sh, radius_fn=lambda i, n: 0.2 + 0.8 * math.sin(i / max(1, n - 1) * math.pi))
             for fk, fpts in enumerate(forks):
-                add_curve_object(f"ion_sh_f_{fk}", fpts, 0.065, m_sh, radius_fn=lambda i, n: max(0.08, 1.0 - i / max(1, n - 1)))
+                add_curve_object(f"ion_sh_f_{fk}", fpts, 0.080, m_sh, radius_fn=lambda i, n: max(0.12, 1.0 - i / max(1, n - 1)))
         render_pass(sc, folder / f"pass_g_{f:02d}.png")
 
-        # Pass B: sculpted undulating vertical energy wave ribbon (seamless in Y, centered in X, for regen & collapse band)
+        # Pass B: wide softly feathered vertical energy veil (seamless in Y, Gaussian X bell + soft filament crests)
         clear_non_camera()
-        m_w_halo = mat_emissive(f"wh_{f}", (0.52, 0.52, 0.52), 0.72, alpha=0.45)
-        m_w_core = mat_emissive(f"wc_{f}", (1.0, 1.0, 1.0), 1.0, alpha=0.92)
-        m_w_wisp = mat_emissive(f"ww_{f}", (0.76, 0.76, 0.76), 0.82, alpha=0.62)
+        m_veil = mat_feathered_veil(f"veil_{f}", u)
+        add_mesh_object("veil_sheet", [(-HALF, -HALF, 0.0), (HALF, -HALF, 0.0), (HALF, HALF, 0.0), (-HALF, HALF, 0.0)], [(0, 1, 2, 3)], m_veil)
+        m_crest = mat_soft_tube(f"wc_{f}", strength=0.65, power=2.6, alpha=0.45)
+        m_wisp = mat_soft_tube(f"ww_{f}", strength=0.42, power=2.8, alpha=0.35)
         for ribbon_i, (xoff, bw, freq, amp, mat_r, z_r) in enumerate((
-            (0.0, 0.34, 2, 0.14, m_w_halo, 0.01),
-            (0.0, 0.12, 3, 0.12, m_w_core, 0.06),
-            (-0.26, 0.055, 4, 0.16, m_w_wisp, 0.04),
-            (0.22, 0.045, 5, 0.15, m_w_wisp, 0.04),
-            (-0.48, 0.032, 3, 0.18, m_w_halo, 0.02),
+            (0.0, 0.28, 2, 0.16, m_crest, 0.05),
+            (-0.32, 0.18, 3, 0.18, m_wisp, 0.03),
+            (0.30, 0.18, 4, 0.16, m_wisp, 0.03),
         )):
             pts = []
             for s in range(41):
                 v = s / 40.0
                 y = -HALF + v * PERIOD
-                x = xoff + amp * math.sin(v * math.tau * freq + u * math.tau + ribbon_i * 1.1) + (amp * 0.4) * math.cos(v * math.tau * (freq + 1) - u * math.tau)
+                x = xoff + amp * math.sin(v * math.tau * freq + u * math.tau + ribbon_i * 1.1) + (amp * 0.35) * math.cos(v * math.tau * (freq + 1) - u * math.tau)
                 pts.append((x, y, z_r))
             for oy in (-PERIOD, 0.0, PERIOD):
                 add_curve_object(f"wave_{ribbon_i}_{oy:.0f}", [(p[0], p[1] + oy, p[2]) for p in pts], bw, mat_r)

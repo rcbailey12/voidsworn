@@ -2282,12 +2282,15 @@ void fragment() {
 		vec3 t1 = snorm(cross(abs(hn.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), hn));
 		vec3 t2 = cross(hn, t1);
 		vec3 rel = lp - h.xyz;
-		vec2 ruv = vec2(dot(rel, t1), dot(rel, t2)) / max(spread * 1.08, wpx * 14.0) * 0.5 + 0.5;
+		vec2 tang = vec2(dot(rel, t1), dot(rel, t2));
+		float tlen = length(tang);
+		vec2 rdir = tlen > 1e-4 ? tang / tlen : vec2(1.0, 0.0);
+		vec2 ruv = rdir * (d / max(spread * 1.05, wpx * 14.0)) * 0.5 + 0.5;
 		vec4 rp = flip4(shield_ripple, ruv, f);
-		float rg = rp.r * 2.2 * (0.8 + 0.4 * rp.a);
-		vec2 cuv = vec2(dot(rel, t1), dot(rel, t2)) / max(1.8 + s_cap * 0.55, wpx * 8.0) * 0.5 + 0.5;
+		float rg = pow(rp.r, 1.35) * 1.45 * (0.85 + 0.35 * rp.a);
+		vec2 cuv = rdir * (d / max(1.5 + s_cap * 0.45, wpx * 7.0)) * 0.5 + 0.5;
 		float cflare = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? flip4(shield_ripple, cuv, clamp(age / 0.22, 0.0, 1.0)).b : 0.0;
-		float core = cflare * 3.2 * (1.0 - f) * mix(1.0, 0.25, fx_calm);
+		float core = cflare * 2.0 * (1.0 - f) * mix(1.0, 0.25, fx_calm);
 		float ga = clamp(age / min(life, 0.55), 0.0, 1.0);
 		float hemi = smoothstep(-0.35, 0.65, dot(snorm(vL), snorm(h.xyz / rad)));
 		float glow_all = (1.0 - ga) * (1.0 - ga) * smoothstep(0.0, 0.04, age) * (0.025 + 0.045 * far) * (0.35 + 0.65 * hemi) * mix(1.0, 0.5, fx_calm);
@@ -2301,13 +2304,15 @@ void fragment() {
 		}
 		web += mask * (1.0 - f) * (1.0 - f) * S;
 	}
-	// regen shimmer: Blender-baked energy wave sweeping stern to bow
+	// regen shimmer: wide softly feathered Blender energy veil sweeping stern to bow
 	float ra = scene_t - regen_t;
 	if (ra > 0.0 && ra < 1.0) {
-		float rx = ((vL.x * 0.5 + 0.5) - ra * 1.3 + 0.15) * 3.0 + 0.5;
+		float rx = ((vL.x * 0.5 + 0.5) - ra * 1.25 + 0.12) * 1.25 + 0.5;
 		if (rx > 0.0 && rx < 1.0) {
-			float ry = fract((lp.z + lp.y) * 0.08 + ra * 0.4);
-			I += flip4(shield_events, vec2(rx, ry), ra).b * 0.65 * (1.0 - ra);
+			float ry = fract((lp.z + lp.y) * 0.05 + ra * 0.25);
+			float edge_feath = sin(rx * 3.14159265);
+			float r_env = smoothstep(0.0, 0.14, ra) * (1.0 - smoothstep(0.68, 1.0, ra));
+			I += flip4(shield_events, vec2(rx, ry), ra).b * edge_feath * r_env * 0.48;
 		}
 	}
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
@@ -2322,21 +2327,21 @@ void fragment() {
 		float beat = 0.6 + 0.4 * sin(scene_t * mix(5.5, 2.0, fx_calm));
 		I += side * (0.25 + 1.6 * fres) * beat;
 	}
-	float s_freq = style == 1 ? 0.088 : (style == 3 ? 0.068 : 0.062);
+	float s_freq = style == 1 ? 0.165 : (style == 3 ? 0.095 : 0.072);
 	vec3 s_pos = lp * s_freq;
 	vec4 surf = tri_tex(shield_surface, s_pos + vec3(scene_t * (style == 2 ? 0.025 : 0.012)), w3);
 	vec4 frac_s = tri_tex(shield_surface, s_pos, w3);
 	vec4 dom = dom_tex(shield_surface, s_pos, w3);
 	float pat = 1.0;
 	if (style == 0) {
-		pat = 0.55 + 1.45 * surf.r + 0.30 * surf.a;
+		pat = 0.48 + 1.15 * surf.r + 0.30 * surf.a;
 	} else if (style == 1) {
-		pat = 0.40 + 1.70 * frac_s.g + 0.30 * frac_s.a;
+		pat = 0.30 + 1.85 * mix(frac_s.g, dom.g, 0.78) + 0.30 * dom.a;
 	} else if (style == 2) {
 		float fl = mix(step(0.3, fract(dom.b * 7.3 + floor(scene_t * 6.0) * 0.37)), 0.8, fx_calm);
-		pat = mix(0.5, 1.0, fl) * (0.38 + 1.20 * surf.r + 0.30 * surf.a);
+		pat = mix(0.5, 1.0, fl) * (0.38 + 1.10 * surf.r + 0.30 * surf.a);
 	} else {
-		pat = 0.68 + 0.58 * surf.r + 0.30 * surf.a;
+		pat = 0.55 + 0.70 * surf.r + 0.35 * dom.a;
 	}
 	vec3 C = col;
 	if (style == 3) {
@@ -2445,22 +2450,29 @@ void fragment() {
 		contact *= alive;
 	}
 	float ion = 0.0;
+	float ion_core = 0.0;
 	float ia = scene_t - ion_arc.x;
 	if (!breaking && ia >= 0.0 && ia < 0.45) {
 		vec3 un = snorm(vL);
-		vec2 axis = vec2(cos(ion_arc.y), sin(ion_arc.y));
-		float along = dot(un.xz, vec2(-axis.y, axis.x));
-		float front = smoothstep(0.42, 0.74, dot(un.xz, axis));
-		vec2 iuv = vec2(along * 0.58 + 0.5, (un.y - 0.38) * 1.35 + 0.5);
+		vec3 iax = snorm(vec3(cos(ion_arc.y), 0.55, sin(ion_arc.y)));
+		vec3 anchor = iax * rad;
+		vec3 t_side = snorm(cross(vec3(0.0, 1.0, 0.0), iax));
+		vec3 t_up = cross(iax, t_side);
+		vec3 irel = lp - anchor;
+		float iscale = max(min(rad.x, max(rad.y, rad.z) * 1.85) * 1.25, wpx * 26.0);
+		vec2 iuv = vec2(dot(irel, t_side), dot(irel, t_up)) / iscale * 0.5 + 0.5;
+		float front = smoothstep(0.12, 0.52, dot(un, iax));
 		if (front > 0.001 && iuv.x > 0.0 && iuv.x < 1.0 && iuv.y > 0.0 && iuv.y < 1.0) {
 			float iu = clamp(ia / 0.45, 0.0, 0.999);
 			vec4 iarc = flip4(shield_events, iuv, mix(iu, 0.25, fx_calm));
-			ion = (iarc.r * 1.35 + iarc.g * 0.55) * front * smoothstep(0.0, 0.06, ia) * (1.0 - smoothstep(0.28, 0.45, ia));
+			float i_env = front * smoothstep(0.0, 0.04, ia) * (1.0 - smoothstep(0.30, 0.45, ia));
+			ion_core = iarc.r * 2.4 * i_env;
+			ion = iarc.g * 0.95 * i_env;
 		}
 	}
-	if (total + contact + ion < 0.002) { discard; }
+	if (total + contact + ion + ion_core < 0.002) { discard; }
 	C = mix(C, vec3(length(col)) * 0.62, clamp(hot, 0.0, 0.75));
-	ALBEDO = clamp((C * total + contact_col * contact + vec3(0.52, 0.73, 1.0) * ion) * fx_gain, 0.0, 512.0);
+	ALBEDO = clamp((C * total + contact_col * contact + vec3(0.76, 0.92, 1.0) * ion_core + vec3(0.30, 0.62, 1.0) * ion) * fx_gain, 0.0, 512.0);
 }
 """
 

@@ -78,10 +78,71 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	if breaking:
 		break_sparks(fx, p, n, T, k, FXW._spark_faction(Tg), 16 if torp else 10, torp, core)
 		if torp:
-			break_shock(fx, p, n, T, k, core, 10.0 * k)
+			break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28)
 			fx.shake(T, 0.12, p)
 	fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
 		1.35 * rung if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+
+
+# Additive emissive shader for shield flashes, break rings, hex tiles, and shield threads (issue 3323 run 2):
+# avoids blend_mix smoke discs, keeps saturated faction tint without neutral white bleaching, and draws at exact extent.
+static func _emissive_shader(fx) -> Shader:
+	if not fx.dstate.has("shield_emissive_shader"):
+		FXW._weapon_shader(fx)
+		var code: String = fx.dstate["weapon_flipbook_code"]
+		code = SH.patch(code, "render_mode unshaded,", "render_mode unshaded, blend_add,")
+		code = SH.patch(code, "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX)) * 1.45;",
+			"float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));")
+		code = SH.patch(code, "vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);",
+			"vec3 core = mix(weapon_tint, weapon_tint * 0.78 + vec3(0.22), (1.0 - age) * 0.25);")
+		code = SH.patch(code, "ALBEDO = smoke * (1.0 - plasma) * power * fx_gain;", "ALBEDO = vec3(0.0);")
+		code = SH.patch(code, "ALBEDO += core * (0.9 + gas.r * 1.6) * pulse * power * fx_gain;",
+			"ALBEDO += core * (0.45 + gas.r * 1.35) * (1.0 - smoothstep(0.10, 0.95, age)) * power * fx_gain;")
+		code = SH.patch(code, "ALPHA *= mix(fac_smoke, 1.0, keep);",
+			"ALBEDO *= clamp(ALPHA, 0.0, 1.0); ALPHA = 1.0;")
+		var sh := Shader.new()
+		sh.code = ("#define COMPAT\n" if fx.compat else "") + code
+		fx.dstate["shield_emissive_shader"] = sh
+	return fx.dstate["shield_emissive_shader"]
+
+
+static func _emissive_material(fx, kind: String) -> ShaderMaterial:
+	var m: ShaderMaterial = FXW._weapon_gas_material(fx, kind)
+	m.shader = _emissive_shader(fx)
+	return m
+
+
+# One additive emissive Blender flipbook piece for shield flashes, shatter rings, hex tiles, and shield threads.
+static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> bool:
+	if not BOOK.has(kind):
+		return BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src, flash)
+	var seed: float = fx.rng.randf()
+	fx.record_spawn(src, p, true)
+	fx.later(T, func l_sgas() -> void:
+		var mi: MeshInstance3D = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return _emissive_material(fx, kind), "fx_weapon_" + kind)
+		mi.extra_cull_margin = size * 3.0 + velocity.length() * life
+		var m := mi.material_override as ShaderMaterial
+		m.set_shader_parameter("born", T)
+		m.set_shader_parameter("lifetime", life)
+		m.set_shader_parameter("extent", size * fx.unit)
+		m.set_shader_parameter("intensity", strength)
+		m.set_shader_parameter("plasma", 1.0)
+		m.set_shader_parameter("hot", 1.0)
+		m.set_shader_parameter("directional", directional)
+		m.set_shader_parameter("tear_normal", axis)
+		m.set_shader_parameter("velocity", velocity)
+		m.set_shader_parameter("min_pixels", px)
+		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
+		m.set_shader_parameter("opacity", opacity)
+		m.set_shader_parameter("spin", seed * TAU)
+		m.set_shader_parameter("soft_flash", maxf(flash, 0.0))
+		m.set_shader_parameter("calm_intensity", FXW.SOFT_FLASH_POWER if flash >= 0.0 else 0.0)
+		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
+		mi.global_position = p + axis * size * 0.42 * directional
+		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+	)
+	return true
 
 
 # Authored Blender flipbook burst for breaking shield impacts and collapse knots (RULEBOOK 6.9a, issue 3323).
@@ -93,28 +154,28 @@ static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction
 	var glass := faction == "ithar"
 	var kind := "lw_impact_glints" if glass else ("lw_impact_threads_torp" if torp else "lw_impact_threads_macro")
 	var sprays := 1 if fx.quality == "low" else (2 if torp or count >= 12 else 1)
-	var life := 0.52 if glass else (0.48 if torp else 0.38)
-	var size := (3.6 if torp else 2.5) * k
-	var power := (1.5 if glass else 1.8) * (0.65 if fx.reduce_flashing else 1.0)
+	var life := 0.46 if glass else (0.42 if torp else 0.34)
+	var size := (3.2 if torp else 2.2) * k
+	var power := (1.5 if glass else 1.7) * (0.65 if fx.reduce_flashing else 1.0)
 	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	var t2 := n.cross(t1)
 	for j in sprays:
 		var axis := n if j == 0 else (n + (t1 if j % 2 == 1 else t2) * 0.45).normalized()
-		BOOK.draw(fx, kind, p + n * 0.12 * k, axis, T + 0.02 * j, size * (1.0 - 0.12 * j), life, tint, power,
+		draw_emissive(fx, kind, p + n * 0.12 * k, axis, T + 0.02 * j, size * (1.0 - 0.12 * j), life, tint, power,
 			Vector3.ZERO, 1.0, 1.0, 4.0)
 	FXW._note(fx, "spark", "shield", n * 6.0 * k, n, life)
 
 
 # Authored Blender radial shatter ring replacing legacy shield distortion and straight-line knot sparks.
-static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 6.0, life := 0.42) -> void:
-	var power := 1.8 * (0.6 if fx.reduce_flashing else 1.0)
-	BOOK.draw(fx, "lw_shield_break_ring", p + n * 0.14 * k, n, T, size, life, col, power, Vector3.ZERO, 0.95, 0.0, 6.0)
+static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 3.0, life := 0.24) -> void:
+	var power := 1.45 * (0.6 if fx.reduce_flashing else 1.0)
+	draw_emissive(fx, "lw_shield_break_ring", p + n * 0.14 * k, n, T, size, life, col, power, Vector3.ZERO, 0.9, 0.0, 5.0)
 
 
 # Authored Blender 3D hexagonal tile shatter flipbook for Meridian shield breaks (replaces Pillow lit_flake sprite 16).
-static func hex_shards(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 2.6, life := 0.55) -> void:
-	var power := 2.2 * (0.65 if fx.reduce_flashing else 1.0)
-	BOOK.draw(fx, "lw_shield_break_hex", p + n * 0.12 * k, n, T, size, life, col, power, n * 2.5 * k, 1.0, 0.0, 5.0)
+static func hex_shards(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 2.4, life := 0.50) -> void:
+	var power := 1.65 * (0.65 if fx.reduce_flashing else 1.0)
+	draw_emissive(fx, "lw_shield_break_hex", p + n * 0.12 * k, n, T, size, life, col, power, n * 2.5 * k, 1.0, 0.0, 5.0)
 
 
 # Today's contact booking (the same centre, size, pixel floor and refusals as fx_weapons._shield_crackle), drawn as the

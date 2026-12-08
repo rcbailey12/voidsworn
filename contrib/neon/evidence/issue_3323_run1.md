@@ -75,3 +75,16 @@ In-game cam 26 and cam 170 `look_bench` sheets (`godot/bench/look_moments_3323.j
   - `res://scenes/battle/test/shield_handoff_check.gd`: PASS
   - `res://fx/test/shared_spark_check.gd`: PASS (223 checks, 0 failures)
   - `res://main/test/startup_close_check.gd`: PASS (0 failures, 0 leaked ObjectDB instances)
+
+## Run 2 Fixes (Addressing `look_3323_r1.md` on PR #3341 and Artoo on `4d2c3607`)
+
+Merged `origin/main` (`8ddaffd19`) into `neon/issue-3323` and resolved all six FIX FIRST items:
+
+1. **Break opening disc (`+0.10 s`) and closing medallion (`+1.30 s`):** Added additive emissive flipbook helper `layers/shield.gd:draw_emissive` (`blend_add`, zero grey smoke, saturated faction tint without neutral white bleaching, exact `extent` without 1.45x bloat, pooled `free_picture` teardown). Sized `_shield_flash` (`2.4 * k` opening / `2.2 * k` closing) and `break_shock` (`2.8 * k`, `0.20 s`, pure faction `sc`) to the contact and tightened closing knot fade to finish cleanly right after 1.225 s.
+2. **Shell-surface ripple projection and Meridian hex crispness:** Replaced planar `(dot(rel, t1), dot(rel, t2))` ripple projection in `fx_shield_cage.gd` and `fx_shaders.gd` with isotropic 3D shell-distance projection `rdir * (d / rscale)` so bow hits wrap curved flanks without stalling into sleeves or milky balloons; lowered splash `patch` (`0.45 -> 0.10`), tightened ring crest falloff (`pow(rp.r, 1.35)`), sharpened triplanar weights (`pow(abs(n), 8.0)`), raised Meridian `s_freq` (`0.088 -> 0.165`) with dominant-axis hex lines, lifted Glasswright hit iridescence (`0.55`), and added additive dwell contact refresh for ion beams (`H9_23_ion_beam`).
+3. **Softly feathered regen veil:** Re-baked `shield_events_atlas.png` B channel in Blender 4.5 LTS with a wide Gaussian-ramped seamless veil (`B_left_edge = 1`, `B_qtr = 94`, `B_mid = 221`) plus Layer Weight soft crests; widened regen sweep in `fx_shield_cage.gd` (`3.2 -> 1.25`) with smooth edge and time feathering.
+4. **Isotropic upper-flank ion-lock arcs:** Re-baked bolder jagged branching lightning in `shield_events_atlas.png` R/G (`mat_soft_tube` sheath) and projected it in 1:1 isotropic hull-unit coordinates on the upper dorsal flank (`iax = snorm(vec3(cos(a), 0.55, sin(a)))`, `wpx * 26.0` floor) with bright white-blue core so arcs read crisply at both cam 26 and cam 170 on Meridian and Glasswright.
+5. **Mid-collapse faction character:** Re-baked `lw_shield_break_hex` with tiles already separated from frame 0 (`rad0 = 0.46..0.84`, `f00_center_max_alpha = 78`) and shaded additively (eliminating the `+0.45 s` Meridian white orb); switched Glasswright collapse `ridge` input to sharp dominant-axis `dom.g` (`s_freq = 0.095`, saturated prism dispersion); restored bold glowing stuttering cobbled patch-plate fill (`plate_fill` + `dom.g` seams) on Hullbreaker holding cells ahead of `pdie`.
+6. **Flash-area booking contract (RULEBOOK 6.2, Artoo on `4d2c3607`):** Routed `fx_weapons.gd:_shield_crackle` through `BOOK.fit_row` + `BOOK.draw_flash` (`life = 0.34 s` booked and drawn, pixel floor scaled by `1.45 * lit`) and extended `godot/fx/test/shield_flash_booking.gd` to assert booked disc and lifetime coverage for both torpedo and ordinary shell contacts.
+
+Updated 1:1 Blender inspection sheet: `contrib/neon/evidence/issue_3323_shields_crops.png`.
