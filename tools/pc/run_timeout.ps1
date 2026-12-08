@@ -923,6 +923,11 @@ if ($gpuMode) {
     if ($gpuSpan) { Stop-RunnerTiming $gpuSpan }
   }
   if ($admissionExit -ne 0 -or -not $gpuToken) {
+    if ($admissionExit -eq 129) {
+      Write-Output 'GPU: requeued on current tools; command was not started'
+      Set-StepRec exit (129); Set-StepRec reason ('requeued on current tools')
+      exit 129
+    }
     Write-Output 'GPU: admission failed; command was not started'
     $kind = switch ($admissionExit) { 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' } }
     if ($kind) {
