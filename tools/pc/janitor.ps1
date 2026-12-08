@@ -724,7 +724,7 @@ function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
 
 # Issue 3363: nominate only known output locations. Their names are not proof that their contents can go.
 $finishedJobName = '\A(?:job|opus)(?<issue>[1-9][0-9]*)(?:[a-z_-][a-z0-9_-]*)?\z'
-function Get-EndedOutputTime($jobHome) {
+function Get-EndedOutputResult($jobHome) {
   $end = [DateTime]::MinValue
   $state = ''
   foreach ($name in @('done.txt','status.txt','result.txt','pilot_log.txt','out/done.txt','out/status.txt','out/result.txt')) {
@@ -745,7 +745,7 @@ function Get-EndedOutputTime($jobHome) {
   if (@($jobHome.EnumerateDirectories('out_*') | Where-Object { $_.Name -match '\Aout_\d{8}_\d{6}_\d+\z' -and $_.LastWriteTimeUtc -gt $end }).Count) {
     throw 'a newer attempt may still be running'
   }
-  return $end
+  return @{ Time = $end; State = $state }
 }
 function Get-FinishedOutputRows {
   foreach ($jobHome in (Get-DeepChildren $root $finishedJobName)) {
@@ -826,6 +826,96 @@ function Read-OutputInventory($dir) {
       }
     }
   }
+}
+function Get-JobScratchPins($scope) {
+  # Read the input records written by helper_clone and the job head, not the checkout's current HEAD.
+  $pins = @(foreach ($name in 'repo_commit.txt','checkouts.txt','slots.txt') {
+    $item = Get-Item -LiteralPath (Join-Path $scope.FullName $name) -Force -ErrorAction SilentlyContinue
+    if (-not $item) { continue }
+    $pattern = switch ($name) {
+      'repo_commit.txt' { '\A([0-9a-f]{40})\z' }
+      'checkouts.txt' { '\A[A-Za-z0-9_-]{1,40} ([0-9a-f]{40})\z' }
+      'slots.txt' { '\A[A-Za-z0-9_-]{1,40} ([0-9a-f]{40}) .+\z' }
+    }
+    foreach ($line in ((Read-DeepFile $item.FullName) -split '\r?\n')) {
+      if ($line -cnotmatch $pattern) { throw "invalid job pin record: $name" }
+      $Matches[1]
+    }
+  })
+  if (-not $pins.Count) { throw 'no recorded job pin' }
+  $pins | Sort-Object -Unique
+}
+function Assert-JobScratchPinsPublished($pins, $mirror) {
+  $source = Get-OriginRelayUrl -Legacy
+  $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source) 30 'job scratch pins' -NativeGit
+  if ($refs.Code -ne 0) { throw 'job pins could not be checked on GitHub' }
+  $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($line in $refs.Lines) {
+    if ($line -cmatch '\A([0-9a-f]{40})\trefs/heads/(?!board/pc-out-)\S+\z') { $null = $tips.Add($Matches[1]) }
+  }
+  foreach ($pin in $pins) {
+    if ($tips.Contains($pin)) { continue }
+    # Like slot quarantine, use Git's ancestor check over local refs, then intersect with advertised tips.
+    # A mirror-only ref or a stale copy of a GitHub ref cannot prove publication.
+    Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
+    $ancestors = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$mirror,'for-each-ref',"--contains=$pin",'--format=%(objectname)','refs/heads','refs/remotes'))
+    if ($gitExit -ne 0 -or -not @($ancestors | Where-Object { $tips.Contains($_) } | Select-Object -First 1).Count) {
+      throw "job pin $pin is not confirmed on GitHub"
+    }
+  }
+}
+function Get-JobScratchReplacement($row, $ended) {
+  foreach ($newRun in (Get-DeepChildren $root $finishedJobName)) {
+    if ($newRun.Name -ieq $row.Home.Name -or $newRun.Name -notmatch "\A(?:job|opus)$($row.Issue)(?![0-9])" -or
+        ($newRun.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    $born = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $newRun.CreationTimeUtc } else { $newRun.LastWriteTimeUtc }
+    if ($born -le $ended -or $born -gt $now) { continue }
+    try {
+      $done = Get-Item -LiteralPath (Join-Path $newRun.FullName 'done.txt') -Force
+      if ($done.LastWriteTimeUtc -lt $born -or $done.LastWriteTimeUtc -gt $now -or
+          (Read-DeepFile $done.FullName) -notmatch '\A(PASS|FAILED)(?:[^\S\r\n]|:|\r?\n|$)') { continue }
+      $state = $Matches[1]
+      if ((Get-EndedOutputResult $newRun).State -ne $state) { continue }
+      Assert-HelperScratchInactive $newRun
+      Assert-EndedOutputIdle @{ Kind = 'job scratch'; Home = $newRun; Scope = $newRun; Dir = $newRun }
+      foreach ($out in $newRun.EnumerateDirectories()) {
+        if ($out.Name -notmatch '\A(?:scratch|out(?:_\d{8}_\d{6}_\d+)?)\z') { continue }
+        $file = Read-OutputInventory $out | Where-Object {
+          $relative = $_.FullName.Substring($out.FullName.Length + 1).Replace('\','/')
+          $_.Length -gt 0 -and $_.LastWriteTimeUtc -ge $born -and $_.LastWriteTimeUtc -le $now -and
+            $relative -notmatch '(?:^|/)\.godot/' -and $_.Extension -ne '.blend1' -and
+            ((Test-RebuildableOutputFile 'job scratch' $relative) -or ($out.Name -ne 'scratch' -and
+              $_.Extension -in @('.blend','.png','.exr','.tga','.tif','.tiff','.jpg','.jpeg','.webp','.mp4','.webm')))
+        } | Select-Object -First 1
+        if ($file) { return $newRun.Name }
+      }
+    } catch { continue } # Missing, active or unreadable replacement is not evidence.
+  }
+}
+function Assert-JobScratchRelayed($row, $files, $mirror, $dryRun, [ref]$relayLock) {
+  if (-not $files.Count -or @($files | Where-Object { $_.Length -gt 100MB -or $_.FullName -match '[\r\n]' }).Count) {
+    throw 'scratch cannot be matched to relay blobs'
+  }
+  $reason = 'no relay for this run'
+  foreach ($place in (Get-AttemptRelayPlaces $row.Scope $row.Home.Name $mirror)) {
+    try {
+      $store = $place.Mirror
+      if (-not $place.Legacy) { $relayLock.Value = Open-CleanupLock ($store + '.lock') $dryRun }
+      $leaf = "$($place.Leaf)/$($row.Dir.Name)"
+      $tree = Get-DirectRelayTree $place.Branch $leaf $store $dryRun -Legacy:([bool]$place.Legacy)
+      $hashes = @(Salvage-Git @('--git-dir',$store,'hash-object','--no-filters','--stdin-paths') @($files | ForEach-Object { $_.FullName }))
+      if ($hashes.Count -ne $files.Count) { throw 'could not hash all scratch files' }
+      for ($i = 0; $i -lt $files.Count; $i++) {
+        $path = $files[$i].FullName.Substring($row.Dir.FullName.Length + 1).Replace('\','/')
+        if ($tree["$leaf/$path"] -cne $hashes[$i]) { throw "scratch file not proven on the relay: $path" }
+      }
+      return "scratch matches confirmed relay pc-out-$($place.Branch)/$leaf"
+    } catch {
+      $reason = $_.Exception.Message
+      if ($relayLock.Value) { $relayLock.Value.Dispose(); $relayLock.Value = $null }
+    }
+  }
+  throw $reason
 }
 function Assert-OutputNotTracked($dir, $jobHome) {
   # An isolated cache does not need a checkout. Inside one, Git must say no tracked file is in the output scope.
@@ -921,7 +1011,7 @@ function Test-ExportStageRelay($row, $files, $dryRun) {
     Assert-PlainDirectory (Get-Item -LiteralPath $store -Force)
     if ($legacy -and -not $dryRun) { $relayLock = Open-MirrorWriterLock $store }
     elseif (-not $legacy) { $relayLock = Open-CleanupLock ($store + '.lock') $dryRun }
-    $null = Get-EndedOutputTime $packet
+    $null = Get-EndedOutputResult $packet
     $logs = @($packet.EnumerateFiles() | Where-Object { $_.Name -match '^(?:status|result|export[^/]*|done)\.(?:txt|log)$|\.log$' })
     $exeLogs = Join-Path $packet.FullName 'exe'
     if ([IO.Directory]::Exists($exeLogs)) {
@@ -1008,7 +1098,7 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
     if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: finished job outputs remain to be checked'; break }
     Step-JanitorGpu
     $script:cleanupKind = 'finished ' + $row.Kind
-    $size = 'not sized'; $lease = $null; $issueLock = $null
+    $size = 'not sized'; $lease = $null; $issueLock = $null; $codeLock = $null; $relayLock = $null
     try {
       if (Get-BoardKeepReason $row.Home.FullName) { throw 'on the Board keep list' }
       $outputProcesses = Get-CommandLines
@@ -1028,27 +1118,42 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
       $size = Format-CleanupSize $stats
       if ($row.Kind -eq 'export staging') { $why = Test-ExportStageRelay $row $files $dryRun }
       else {
-        $ended = Get-EndedOutputTime $row.Scope
-        $why = "job ended $($ended.ToString('o'))"
-        if ($row.Kind -eq 'job scratch' -and $ended -gt $now.AddHours(-24)) {
-          $newer = @(Get-DeepChildren $root $finishedJobName | Where-Object {
-            $born = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $_.CreationTimeUtc } else { $_.LastWriteTimeUtc }
-            $_.Name -ine $row.Home.Name -and $_.Name -match "\A(?:job|opus)$($row.Issue)(?![0-9])" -and
-              -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $born -gt $ended -and $born -le $now
-          } | Select-Object -First 1)
-          if (-not $newer.Count) { throw 'job ended less than 24 hours ago and has no newer run' }
-          $why += "; newer run $($newer[0].Name)"
-        }
+        $ended = Get-EndedOutputResult $row.Scope
+        $why = "job ended $($ended.Time.ToString('o'))"
         Assert-OutputNotTracked $dir $row.Home
         foreach ($file in $files) {
           $rel = $file.FullName.Substring($dir.FullName.Length + 1).Replace('\','/')
           if (-not (Test-RebuildableOutputFile $row.Kind $rel)) { throw "not a rebuildable output: $rel" }
         }
+        if ($row.Kind -eq 'job scratch') {
+          $replacement = $null
+          $pins = @(Get-JobScratchPins $row.Scope)
+          if (-not $dryRun) { $codeLock = Open-MirrorWriterLock $mirror }
+          Assert-JobScratchPinsPublished $pins $mirror
+          $why += "; GitHub pin $($pins -join ', ')"
+          if ($ended.State -eq 'FAILED' -and $ended.Time -lt $now.AddHours(-24)) {
+            $why += '; FAILED more than 24 hours ago'
+          } elseif ($replacement = Get-JobScratchReplacement $row $ended.Time) {
+            $why += "; newer ended run $replacement has outputs"
+          } else {
+            try { $why += '; ' + (Assert-JobScratchRelayed $row $files $mirror $dryRun ([ref]$relayLock)) }
+            catch { throw "$($ended.State) scratch has no newer ended run with outputs and no proven relay ($($_.Exception.Message))" }
+          }
+        }
       }
       if (-not $dryRun) {
         $outputProcesses = Get-CommandLines
         Assert-EndedOutputIdle $row
-        if ($row.Kind -ne 'export staging' -and (Get-EndedOutputTime $row.Scope) -ne $ended) { throw 'job completion changed during proof' }
+        if ($row.Kind -ne 'export staging') {
+          $current = Get-EndedOutputResult $row.Scope
+          if ($current.Time -ne $ended.Time -or ($row.Kind -eq 'job scratch' -and $current.State -ne $ended.State)) {
+            throw 'job completion changed during proof'
+          }
+        }
+        if ($row.Kind -eq 'job scratch') {
+          if ((@(Get-JobScratchPins $row.Scope) -join ',') -cne ($pins -join ',')) { throw 'job pin changed during proof' }
+          if ($replacement -and (Get-JobScratchReplacement $row $ended.Time) -cne $replacement) { throw 'newer ended run no longer proves replacement outputs' }
+        }
         Remove-ProvenOutputFiles $dir $files
         $size = $size.Replace('would be freed', 'freed')
       }
@@ -1058,7 +1163,10 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
       if ($row.Issue) { $null = $script:finishedOutputHolds.Add($row.Home.FullName) }
       Log "kept $($row.Dir.FullName) ($size; $($row.Kind): $($_.Exception.Message))"
     }
-    finally { if ($lease) { $lease.Dispose() }; if ($issueLock) { $issueLock.Dispose() } }
+    finally {
+      if ($relayLock) { $relayLock.Dispose() }; if ($codeLock) { $codeLock.Dispose() }
+      if ($lease) { $lease.Dispose() }; if ($issueLock) { $issueLock.Dispose() }
+    }
   }
 }
 

@@ -620,9 +620,16 @@ function checkFinishedOutputs() {
   put(path.join(code, 'tracked.txt'), 'original\n');
   git('-C', code, 'add', '.');
   git('-C', code, 'commit', '-qm', 'base');
+  const scratchPin = git('-C', code, 'rev-parse', 'HEAD');
+  git('-C', code, 'commit', '--allow-empty', '-qm', 'move main beyond the scratch pin');
   git('clone', '-q', '--mirror', code, source);
   fs.mkdirSync(pc, { recursive: true });
   git('clone', '-q', '--mirror', source, pcMirror);
+  git('-C', code, 'switch', '-qc', 'scratch-local-only');
+  git('-C', code, 'commit', '--allow-empty', '-qm', 'unpublished scratch pin');
+  const privatePin = git('-C', code, 'rev-parse', 'HEAD');
+  git('--git-dir', pcMirror, 'fetch', '-q', code, 'HEAD:refs/heads/scratch-local-only');
+  git('-C', code, 'switch', '-q', 'main');
   git('init', '-q', '-b', 'pc-out-3309', relaySeed);
   const queue = path.join(pc, 'queue');
   for (const folder of ['running','done','failed','logs']) fs.mkdirSync(path.join(queue, folder), { recursive: true });
@@ -634,7 +641,15 @@ function checkFinishedOutputs() {
     ['job2926r1', 'scratch', 'test.glb', null, 'running'],
     ['job2927r1', 'scratch', 'script.gd', 'FAILED\n', 'keep'],
     ['job2928r1', 'scratch', 'test.glb', 'FAILED\n', 'recent'],
-    ['job2929r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'remove'],
+    ['job2929r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'keep'],
+    ['job2930r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'remove'],
+    ['job2931r1', 'scratch', 'test.glb', 'PASS\n', 'keep'],
+    ['job2932r1', 'scratch', 'test.glb', 'FAILED\n', 'keep'],
+    ['job2933r1', 'scratch', 'test.glb', 'FAILED\n', 'keep'],
+    ['job2934r1', 'scratch', 'test.glb', 'FAILED\n', 'keep'],
+    ['job2935r1', 'scratch', 'test.glb', 'FAILED\n', 'keep'],
+    ['job2936r1', 'scratch', 'test.glb', 'PASS\n', 'remove'],
+    ['job2937r1', 'scratch', 'test.glb', 'PASS\n', 'keep'],
     ['opus3055exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'remove'],
     ['opus3056exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'waiter'],
     ['opus3057exe', 'repo/godot/.godot', 'imported/ship.ctex', null, 'running'],
@@ -652,7 +667,20 @@ function checkFinishedOutputs() {
     if (outcome === 'queue') put(path.join(queue, `q_${home}.bat`), `rem job folder ${dest}\n`);
     (outcome === 'remove' ? remove : keep).push(dest);
   }
+  for (const issue of [2924, 2928, 2931, 2932, 2933, 2934, 2936, 2937]) {
+    put(pathFor(`job${issue}r${issue === 2924 ? 7 : 1}`, 'repo_commit.txt'), `${scratchPin}\n`);
+  }
+  put(pathFor('job2930r1', 'checkouts.txt'), `bake ${scratchPin}\n`);
+  put(pathFor('job2935r1', 'repo_commit.txt'), `${privatePin}\n`);
   fs.mkdirSync(pathFor('job2929r2', ''));
+  put(pathFor('job2930r2', 'scratch/bake/plate.png'), 'new run bake output');
+  put(pathFor('job2930r2', 'done.txt'), 'FAILED: later export check\n');
+  fs.mkdirSync(pathFor('job2932r2', ''));
+  put(pathFor('job2933r2', 'scratch/test.glb'), 'still running');
+  put(pathFor('job2934r2', 'done.txt'), 'PASS\n');
+  put(pathFor('job2934r2', 'out/run.log'), 'only a log');
+  put(pathFor('job2935r2', 'done.txt'), 'PASS\n');
+  put(pathFor('job2935r2', 'out/test.glb'), 'output, but old pin is local-only');
   const trackedCache = pathFor('opus3060exe','repo');
   git('init','-q',trackedCache);
   git('-C',trackedCache,'add','godot/.godot/imported/tracked.ctex');
@@ -684,6 +712,14 @@ function checkFinishedOutputs() {
   git('-C', relaySeed, 'branch', 'pc-out-3309r5exe');
   git('-C', relaySeed, 'rm', '-rq', 'sent');
   git('-C', relaySeed, 'commit', '-qm', 'separate the staged run branch');
+  for (const [issue, contents] of [[2936, 'job2936r1'], [2937, 'different bytes']]) {
+    const home = `job${issue}r1`;
+    put(pathFor(home, 'relay_receipt.txt'), `relay2/pc-out-${home} ${home}\n`);
+    put(path.join(relaySeed, home, 'scratch/test.glb'), contents);
+    git('-C', relaySeed, 'add', home);
+    git('-C', relaySeed, 'commit', '-qm', `relay ${home}`);
+    git('-C', relaySeed, 'branch', `pc-out-${home}`);
+  }
   git('clone', '-q', '--mirror', relaySeed, relay);
   const quarantine = name => path.join(pc, `slots/slot_gpu_${name}`, 'saved-leftovers', String(name).repeat(32));
   for (const [n, mode] of [[1,'remove'],[2,'waiter'],[3,'running'],[4,'unpublished'],[5,'recent']]) {
@@ -710,14 +746,16 @@ function checkFinishedOutputs() {
     (mode === 'remove' ? remove : keep).push(archive);
   }
   dateTree(pc, aged);
-  fs.utimesSync(pathFor('job2928r1', 'done.txt'), fault, fault);
-  fs.utimesSync(pathFor('job2929r1', 'done.txt'), fault, fault);
-  const replacement = new Date('2026-12-08T12:55:00Z');
-  if (process.platform === 'win32') {
-    run(shell, ['-NoProfile','-Command','[IO.Directory]::SetCreationTimeUtc($env:TEST_NEW_RUN, [DateTimeOffset]::Parse($env:TEST_NEW_TIME).UtcDateTime)'],
-      { TEST_NEW_RUN: pathFor('job2929r2',''), TEST_NEW_TIME: replacement.toISOString() });
+  for (const issue of [2928, 2929, 2930, 2932, 2933, 2934, 2935]) {
+    fs.utimesSync(pathFor(`job${issue}r1`, 'done.txt'), fault, fault);
   }
-  fs.utimesSync(pathFor('job2929r2',''), replacement, replacement);
+  const replacement = new Date('2026-12-08T12:55:00Z');
+  const newerRuns = [2929, 2930, 2932, 2933, 2934, 2935].map(issue => pathFor(`job${issue}r2`, ''));
+  for (const home of newerRuns) dateTree(home, replacement);
+  if (process.platform === 'win32') {
+    run(shell, ['-NoProfile','-Command', 'foreach ($p in ($env:TEST_NEW_RUNS -split "`n")) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:TEST_NEW_TIME).UtcDateTime) }'],
+      { TEST_NEW_RUNS: newerRuns.join('\n'), TEST_NEW_TIME: replacement.toISOString() });
+  }
   fs.utimesSync(quarantine(5), fault, fault);
   const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source,
     PC_TEST_RELAY2_SOURCE: relaySeed, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: pc, PC_TEST_JANITOR_NOW: when,
@@ -733,7 +771,17 @@ function checkFinishedOutputs() {
   assert.match(log, /kept older helper cleanup in .*opus3056exe/);
   assert.match(log, /no current terminal job result/);
   assert.match(log, /not a rebuildable output: script.gd/);
-  assert.match(log, /newer run job2929r2/);
+  const scratchDecision = (home, sub = 'scratch') => log.split(/\r?\n/).find(line => line.includes(`${pathFor(home, sub)} (`)) || '';
+  assert.match(scratchDecision('job2924r7'), /removed .*GitHub pin .*FAILED more than 24 hours ago/);
+  assert.match(scratchDecision('job2929r1'), /kept .*no recorded job pin/);
+  assert.match(scratchDecision('job2930r1'), /removed .*GitHub pin .*newer ended run job2930r2 has outputs/);
+  assert.match(scratchDecision('job2931r1'), /kept .*PASS scratch has no newer ended run with outputs/);
+  for (const issue of [2932, 2933, 2934]) {
+    assert.match(scratchDecision(`job${issue}r1`), /kept .*FAILED scratch has no newer ended run with outputs/);
+  }
+  assert.match(scratchDecision('job2935r1'), /kept .*job pin .* is not confirmed on GitHub/);
+  assert.match(scratchDecision('job2936r1'), /removed .*scratch matches confirmed relay/);
+  assert.match(scratchDecision('job2937r1'), /kept .*PASS scratch has no newer ended run with outputs and no proven relay/);
   assert.match(log, /cache could contain tracked files/);
   assert.match(log, /not proven on the export relay: export.log/);
   assert.match(log, /not confirmed on GitHub/);
