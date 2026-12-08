@@ -1,7 +1,7 @@
 # Issue #3323 Run 1 Evidence (6.9a Sweep Items 15 and 16)
 
 Branch: `neon/issue-3323`
-Base: `main` (`5256a41ba6d35768ced87ef430b7ee936a14f7fa`)
+Base: `main` (`5256a41ba6d35768ced87ef430b7ee936a14f7fa`, merged `origin/main` `1d45dbb3f` via `21deb6aac` including PR #3322 per-shape lint)
 Model: `gemini-4-neon`
 
 ## Summary of Changes
@@ -56,7 +56,7 @@ In-game cam 26 and cam 170 `look_bench` sheets (`godot/bench/look_moments_3323.j
 
 ## Verification
 
-- `node contrib/opus/tools/authored_fx_lint.js --all`: PASS (44 FX source files)
+- `node contrib/opus/tools/authored_fx_lint.js --all`: PASS (139 effects or audio source files, per-shape allowlist after PR #3322 with all 5 shield entries removed)
 - Em-dash / en-dash check across all modified and new files: CLEAN (0 matches)
 - Headless Godot tests (Godot 4.7.2 console, zero shader compilation errors, zero script errors):
   - `res://fx/test/authored_shields_3323_check.gd` (`VS_LAYER_SPLIT=""` and `VS_LAYER_SPLIT="all"`): PASS
@@ -73,3 +73,5 @@ In-game cam 26 and cam 170 `look_bench` sheets (`godot/bench/look_moments_3323.j
   - `res://fx/test/flash_area_check.gd`: PASS (0 failures)
   - `res://scenes/battle/test/shield_overlap_check.gd`: PASS
   - `res://scenes/battle/test/shield_handoff_check.gd`: PASS
+  - `res://fx/test/shared_spark_check.gd`: PASS (223 checks, 0 failures)
+  - `res://main/test/startup_close_check.gd`: PASS (0 failures, 0 leaked ObjectDB instances)

@@ -13,12 +13,12 @@ extends RefCounted
 ##     edge and the 3D cell patterns for cheaper ones. Shape, timing and colours stay the same.
 
 const SH := preload("res://fx/fx_shaders.gd")
-const TEX_SUNWARD := preload("res://fx/atlases/shields/shield_sunward_surface.png")
-const TEX_MERIDIAN := preload("res://fx/atlases/shields/shield_meridian_surface.png")
-const TEX_HULLBREAKER := preload("res://fx/atlases/shields/shield_hullbreaker_surface.png")
-const TEX_GLASSWRIGHT := preload("res://fx/atlases/shields/shield_glasswright_surface.png")
-const TEX_RIPPLE := preload("res://fx/atlases/shields/shield_ripple_atlas.png")
-const TEX_EVENTS := preload("res://fx/atlases/shields/shield_events_atlas.png")
+const PATH_SUNWARD := "res://fx/atlases/shields/shield_sunward_surface.png"
+const PATH_MERIDIAN := "res://fx/atlases/shields/shield_meridian_surface.png"
+const PATH_HULLBREAKER := "res://fx/atlases/shields/shield_hullbreaker_surface.png"
+const PATH_GLASSWRIGHT := "res://fx/atlases/shields/shield_glasswright_surface.png"
+const PATH_RIPPLE := "res://fx/atlases/shields/shield_ripple_atlas.png"
+const PATH_EVENTS := "res://fx/atlases/shields/shield_events_atlas.png"
 
 # The cage stands this share of the hull's smaller cross span off the hull (Neon's moonshot: 18 to 25 percent; the old
 # fitted shell used 8 percent). It is measured from the nearest hull face before smoothing; the blur and the mesh smoothing
@@ -71,26 +71,26 @@ static func shape_tag(cage := true) -> String:
 
 static func surface_texture(style: int) -> Texture2D:
 	match style:
-		1: return TEX_MERIDIAN
-		2: return TEX_HULLBREAKER
-		3: return TEX_GLASSWRIGHT
-		_: return TEX_SUNWARD
+		1: return load(PATH_MERIDIAN) as Texture2D
+		2: return load(PATH_HULLBREAKER) as Texture2D
+		3: return load(PATH_GLASSWRIGHT) as Texture2D
+		_: return load(PATH_SUNWARD) as Texture2D
 
 
 static func material(fx, style := 0) -> ShaderMaterial:
 	var low := low_quality(fx)
 	var mat: ShaderMaterial = fx.mat(SHADER, 2, "#define CAGE_LOW\n" if low else "", "mat shield cage" + (" low" if low else ""))
 	mat.set_shader_parameter("shield_surface", surface_texture(style))
-	mat.set_shader_parameter("shield_ripple", TEX_RIPPLE)
-	mat.set_shader_parameter("shield_events", TEX_EVENTS)
+	mat.set_shader_parameter("shield_ripple", load(PATH_RIPPLE) as Texture2D)
+	mat.set_shader_parameter("shield_events", load(PATH_EVENTS) as Texture2D)
 	return mat
 
 
 static func fitted_material(fx, style := 0) -> ShaderMaterial:
 	var mat: ShaderMaterial = fx.mat(SH.SHIELD, 2)
 	mat.set_shader_parameter("shield_surface", surface_texture(style))
-	mat.set_shader_parameter("shield_ripple", TEX_RIPPLE)
-	mat.set_shader_parameter("shield_events", TEX_EVENTS)
+	mat.set_shader_parameter("shield_ripple", load(PATH_RIPPLE) as Texture2D)
+	mat.set_shader_parameter("shield_events", load(PATH_EVENTS) as Texture2D)
 	return mat
 
 
