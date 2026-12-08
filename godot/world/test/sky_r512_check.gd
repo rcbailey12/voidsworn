@@ -413,6 +413,26 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(shared_disc_soft), "podium/dead-star shared_disc_shader(WS.disc_soft()) compiles with 0 shader errors")
 	_check(_compiles(shared_haze), "podium/dead-star shared_haze_shader(WS.DISC_HAZE) compiles with 0 shader errors")
 	_check(_compiles(shared_lens), "podium/dead-star shared_lens_shader(WS.LENS) compiles with 0 shader errors")
+	# issue 3217 (Neon, look_3068r2): no radial seam where the angle wraps, and no lens border on screen
+	for pair in [["DISC", shared_disc], ["DISC_SOFT", shared_disc_soft], ["DISC_HAZE", shared_haze], ["LENS", shared_lens]]:
+		var code: String = pair[1]
+		_check(code.contains("ring_fbm(") and not code.contains("wfbm(vec2("),
+			"%s draws its swirl with ring_fbm (noise on a circle), never flat noise fed the wrapping angle" % pair[0])
+	_check(shared_lens.contains("ALPHA = 1.0 - smoothstep(0.7, 1.0, r);"), "the dead-star lens fades out well inside its quad")
+	# Artoo on PR 3227: GLSL leaves smoothstep undefined when edge0 >= edge1, so the lens uses rising edges only
+	var lens_desc := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var desc_found := []
+	for m in lens_desc.search_all(WS.LENS):
+		if float(m.get_string(1)) >= float(m.get_string(2)):
+			desc_found.append(m.get_string(0))
+	_check(desc_found.is_empty(), "the dead-star lens has no smoothstep with a falling edge pair %s" % str(desc_found))
+	_check(shared_lens.contains("float off_screen = smoothstep(-0.08, 0.0, max(out_uv.x, out_uv.y));")
+		and shared_lens.contains("max(max(on_disc, on_core), off_screen)") and not shared_lens.contains("suv = mix(suv, SCREEN_UV"),
+		"the dead-star lens fades the bent picture to the plain one before a bent pixel leaves the screen, never sliding the sample point")
+	_check(shared_lens.contains("float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);"),
+		"the dead-star lens finds its black core by the ray's closest pass, not a depth flip at the limb")
+	_check(shared_lens.contains("1.0 - smoothstep(disc_r_solid, disc_reach, rho)") and shared_lens.contains("float plain_w"),
+		"the dead-star lens finds the disc from its plane and blends pictures, not sample points (no dotted edge or streaks)")
 	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_apply_doppler(c,", "hs_blackbody_color(temp_u)", "hs_photon_ring_profile(b -"])
 		and _uses_shared(MAP_SH.BH_DISC, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"])
 		and _uses_shared(MAP_SH.BH_LENSED, ["hs_photon_ring_profile(th -", "0.011 / rw", "hs_ring_structure("])

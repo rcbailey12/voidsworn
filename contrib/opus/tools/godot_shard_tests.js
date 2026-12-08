@@ -276,6 +276,40 @@ assert.equal(failed, scratchRoot(failure));
 const failedWork = path.join(failed, 'godot_checks');
 assert.match(fs.readFileSync(path.join(failedWork, 'logs/title_settings_test.log'), 'utf8'), /placeholder hull: unwanted/);
 assert.ok(fs.existsSync(path.join(failedWork, 'xdg/title_settings_test/ready')), 'the failed check profile must remain');
+assert.doesNotMatch(failure.out, /crash tail/);
+
+// A signal exit must surface exactly the last 80 lines, with the full log still in the kept logs folder.
+const crashEngine = path.join(tmp, 'crashing godot');
+fs.writeFileSync(crashEngine, `#!/bin/sh
+i=1
+while [ "$i" -le 85 ]; do
+  printf 'fixture backtrace frame %s\\n' "$i" >&2
+  i=$((i + 1))
+done
+exit "$PROOF_CRASH_EXIT"
+`, { mode: 0o755 });
+const frames = Array.from({ length: 85 }, (_, i) => `fixture backtrace frame ${i + 1}`);
+const tail = frames.slice(-80).map(line => '    ' + line);
+const backtrace = output => output.split(/\r?\n/).filter(line => line.includes('fixture backtrace frame '));
+for (const code of [134, 139]) {
+  const summary = path.join(tmp, `crash-${code}-summary.md`);
+  fs.writeFileSync(summary, '');
+  const r = shell([SCRIPT, 'title_settings_test'], {
+    ...process.env, GODOT: shellPath(crashEngine), SHARD: '1/1', GODOT_CHECKS_PLAN: '0', RUNNER_TEMP: tmp,
+    GITHUB_STEP_SUMMARY: shellPath(summary), PROOF_CRASH_EXIT: String(code),
+  });
+  assert.equal(r.status, 1, r.out);
+  assert.ok(r.stdout.includes(`  title_settings_test: FAIL (exit code ${code})\n    crash tail (last 80 log lines):\n`), r.out);
+  assert.deepEqual(backtrace(r.stdout), tail);
+  const summaryText = fs.readFileSync(summary, 'utf8');
+  assert.match(summaryText, /^#### title_settings_test crash tail$/m);
+  assert.deepEqual(backtrace(summaryText), tail);
+  const kept = scratchRoot(r, 'scratch kept');
+  const log = path.join(kept, 'godot_checks/logs/title_settings_test.log');
+  assert.match(shellPath(path.relative(tmp, log)), /^godot_checks-[^/]+\/godot_checks\/logs\/title_settings_test\.log$/);
+  assert.deepEqual(backtrace(fs.readFileSync(log, 'utf8')), frames);
+}
+console.log('PASS godot_shard_tests: signal exits print an 80-line crash tail in the shard and summary and keep the full log');
 
 // The standing checks do not install Godot. With GODOT set, --onboarding also runs the real engine against a custom temp.
 if (process.argv.includes('--onboarding')) {

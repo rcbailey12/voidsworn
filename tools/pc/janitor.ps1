@@ -6,6 +6,7 @@
 . (Join-Path $PSScriptRoot 'janitor_export.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
+. (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -243,8 +244,9 @@ function Get-CommandLines {
     return ,@($env:PC_TEST_COMMAND_LINES -split "`n" | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = 0; Name = 'fixture'; Line = $_ } })
   }
   try {
-    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine } |
-      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = $_.CommandLine } })
+    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -or $_.Name -eq 'agy.exe' } |
+      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = [string]$_.CommandLine
+        ParentId = $_.ParentProcessId; Created = $_.CreationDate; Image = $_.ExecutablePath } })
   }
   catch { return $null }
 }
@@ -696,6 +698,27 @@ function Invoke-JobRelayCleanup($dir, $issue, $temp, $dryRun, $activeLegacy) {
   } finally {
     if ($issueLock) { $issueLock.Dispose() }
     if ($lease) { $lease.Dispose() }
+  }
+}
+function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
+  $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
+  if (-not [IO.File]::Exists($head)) { return }
+  foreach ($slot in (Get-DeepChildren (Join-Path $root 'slots') '\Aslot_gpu_[0-9]+\z')) {
+    if ($script:clock.Elapsed.TotalSeconds -ge $capSeconds -or (Test-DeepTarget)) { break }
+    if (-not [IO.Directory]::Exists((Join-Path $slot.FullName 'saved-leftovers'))) { continue }
+    $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'powershell.exe' } else { 'pwsh' }
+    $words = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $head, 'slotleftovertrim', $slot.Name)
+    if ($dryRun) { $words += 'dry' }
+    $before = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      $out = @(& $exe @words 2>&1 | ForEach-Object { "$_" })
+      foreach ($line in $out) {
+        if (-not $dryRun -and $line -match '\Arelay trim freed bytes: ([1-9][0-9]{0,17})\z') {
+          Add-WouldFree @{ FreeBytes = [long]$Matches[1] }
+        } elseif ($line.Trim()) { Log "slot leftovers: $line" }
+      }
+    } finally { $ErrorActionPreference = $before }
   }
 }
 
@@ -1763,6 +1786,7 @@ try {
   }
   if ($dryRun) { Invoke-StorageUpkeep $root $now $true }
   $mirror = Repo-Mirror
+  Clear-SharedGodotCache $root $mirror $now $dryRun
   # Issue 1186: each Workhorse arm's slot folder keeps its set-aside copies beside its one checkout, like a board lane.
   $slots = @()
   $workRoot = Join-Path $root 'work217'
@@ -1776,6 +1800,10 @@ try {
   # Check old runners once, and take each current issue lock again immediately before making its decision.
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
+  # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
+  $script:cleanupKind = 'Neon T3'
+  Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.45))
+  Log "time: Neon worktrees done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   if ($deepRun) { Invoke-DeepCleanup $dryRun $mirror ([int]($capSeconds * 0.72)) }
   if (-not (Test-DeepTarget)) {
     try { Review-HeldGpuSlots $dryRun }
@@ -1803,10 +1831,6 @@ try {
   # Issue 3076: the export job's own cleanup, again here as a backstop (keeps the newest candidate).
   $script:cleanupKind = 'other existing cleanup'
   if (-not (Test-DeepTarget)) { Clear-ExportFolders (Join-Path $root 'build') '' $dryRun $now }
-  # Issue 3076: T3 worktrees are the biggest single leftover (about 3 GB each), so they come before TEMP.
-  $script:cleanupKind = 'Neon T3'
-  if (-not (Test-DeepTarget)) { Clear-NeonThreads $now $dryRun $resumeAt.neon ([int]($capSeconds * 0.45)) }
-  Log "time: Neon worktrees done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   foreach ($dir in (Get-RotatedFolders $temp $resumeAt.temp)) {
     try {
       if (Test-DeepTarget) { break }
@@ -1844,6 +1868,7 @@ try {
     $script:resume.bench = $resumeAt.bench
     $script:resume.shots = $resumeAt.shots
   }
+  Invoke-SlotLeftoverCleanup $dryRun $capSeconds
   $jobFolders = Get-RotatedFolders $root $resumeAt.root
   foreach ($dir in $jobFolders) {
     try {
