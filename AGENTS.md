@@ -6,6 +6,8 @@ The owner is Ryan. He is not a coder: he judges work by pictures. Faction ids ne
 (contrib/opus/compute/rename_map_final.md): `voidsworn` = Sunward Crusade, `corsair` = Ashfall Hullbreakers, `ithar` = the
 Glasswrights, `deathless` = Eclipse, `chorus` = the Chorus, `hegemony` = Meridian Directorate.
 
+**Ryan's bar** (`docs/RYANS_BAR.md`, R569): the 15 lines, in his own words, every visual, sound and feel job is checked against. Every look or listen review answers the groups that apply.
+
 **Read first, and only what your job needs** (workflow round 2 item 3, R488).
 1. HANDOFF.md section 0: the start page (what is running now, main's sha, open PRs, what waits on Ryan). It wins for status
    only. Then the live issues and PRs, and your job's current issue body.
