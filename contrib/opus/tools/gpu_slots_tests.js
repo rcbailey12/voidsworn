@@ -59,6 +59,7 @@ const capacity = (root, count) => put(path.join(root, 'gpu_test_resources.json')
 const used = slots => slots.names().filter(name => /^gpu_slot_/.test(name) && slots.read(name));
 const waitingSolo = slots => slots.names().some(name => name.startsWith('gpu_wait_') && slots.read(name)?.mode === 'solo');
 async function main() {
+  if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
   const fakeRoot = path.join(root, 'fake');
   const live = new Set([1, 2, 3, 4]);
   const replacements = new Map();
@@ -879,15 +880,18 @@ async function soloWarmQueue3280() {
   await slots.release(drainSteps[1].token);
   for (const name of draining) await finish(name);
   assert(await slots.step(stagedTimers[0]));
-  assert.equal(await poll(), null, 'later continuations still wait while the first measures');
+  assert.equal(await poll(), timers[1], 'the next timing setup starts off GPU while the first measures');
+  assert.equal(await poll(), null, 'only one additional timing checkout may prepare');
+  assert.equal(await slots.step(stagedTimers[1]), null, 'the prepared job cannot measure alongside the current solo');
   await slots.release(stagedTimers[0].token);
   await finish(timers[0]);
-  assert.equal(await poll(), timers[1], 'the next timing continuation takes its own checkout');
-  assert.equal(await poll(), null, 'the last continuation is still queued when the second starts');
+  assert.equal(await poll(), null, 'the watcher gives pictures an admission pass between timing windows');
+  assert(await slots.step(stagedTimers[1]), 'the next job gets the GPU after the first measurement releases');
+  assert.equal(await poll(), timers[2], 'the last continuation now starts off-GPU setup');
+  await slots.release(stagedTimers[1].token);
   await finish(timers[1]);
-  assert.equal(await poll(), timers[2]);
   for (const name of [timers[2], ...extraPictures]) await finish(name);
-  pass('3280: staged 6 8 picture phases run first, then only one of three timing continuations holds a checkout');
+  pass('3297: staged picture phases run first, then one timing continuation prepares while another measures alone');
 }
 
 async function lookupContention() {

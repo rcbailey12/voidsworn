@@ -82,9 +82,12 @@ const walk = psCode.slice(psCode.indexOf('function Remove-LinkSafeTree'), psCode
 const outsideWalk = psCode.replace(walk, '');
 for (const banned of [/reset\s+--hard/, /\bclean\s+-/, /--force/, /Remove-Item/, /\.Delete\(/]) assert(!banned.test(outsideWalk), 'ps1 must not use ' + banned + ' outside the link-safe walk');
 const ownedFn = psCode.slice(psCode.indexOf('function Remove-Owned'), psCode.indexOf('function Assert-NoLinks'));
-const slotReset = psCode.slice(psCode.indexOf('function Reset-SlotInner'), psCode.indexOf('function Reset-SlotInner') + 4000);
-assert.equal((psCode.match(/Remove-LinkSafeTree /g) || []).length, (ownedFn.match(/Remove-LinkSafeTree /g) || []).length + 1, 'the only added link-safe removal is a duplicate slot scratch save');
-assert(/Save-Leftovers \$repo \$work \$dest[\s\S]*-not \(Test-Paused\) -and \(Test-SameSlotLeftovers \$previous \$dest\)[\s\S]*Remove-LinkSafeTree \$dest/.test(slotReset));
+const slotReset = psCode.slice(psCode.indexOf('function Reset-SlotInner'), psCode.indexOf('function Open-SlotReviewLock'));
+assert(/Save-SlotWithOverflow \$dir \$repo \$prior.Pending \$dest[\s\S]*-not \(Test-Paused\) -and \(Test-SameSlotLeftovers \$previous \$dest\)[\s\S]*Remove-LinkSafeTree \$dest/.test(slotReset));
+const slotCopyRemoval = psCode.slice(psCode.indexOf('function Remove-SavedSlotLoose'), psCode.indexOf('function Save-SlotOverflow'));
+assert(/Test-Paused[\s\S]*Assert-NoLinks \$entry.Path; Assert-NoLinks \$entry.Copy[\s\S]*\(Hash \$entry.Path\)[\s\S]*\(Hash \$entry.Copy\)[\s\S]*\[IO.File\]::Delete\(\$entry.Path\)/.test(slotCopyRemoval), 'slot source files go only after a pause, path and byte proof');
+const trimOverflow = psCode.slice(psCode.indexOf('function Clear-RelayedSlotOverflow'), psCode.indexOf('function Set-FailedWarmSlot'));
+assert(/Test-ReceiptTree[\s\S]*\$proof.Have\[\$prefix \+ \$key\][\s\S]*Get-HoldBlockReason[\s\S]*if \(\$dryRun\)[\s\S]*Get-ResultWant[\s\S]*Remove-LinkSafeTree \$archive.FullName/.test(trimOverflow), 'archive deletion needs exact remote proof and a fresh local read');
 assert(/slotrelease "%OJ_OUT%" relay[\s\S]*relay_push\.ps1/.test(headCode), 'save the slot work before relaying the attempt results');
 assert(/function Complete-Removing[\s\S]*removing\.txt[\s\S]*\$names -cnotcontains[\s\S]*Assert-NoLinks \$tomb[\s\S]*not the recorded commit[\s\S]*Test-Paused[\s\S]*Remove-LinkSafeTree \$tomb/.test(ownedFn), 'an unfinished removal is finished only when recorded, for a listed name, after the link, HEAD and pause checks (Artoo on PR 1498)');
 assert(/\.removing'[\s\S]*AppendAllText\(\$record[\s\S]*\[IO\.Directory\]::Move\(\$full, \$tomb\)[\s\S]*Remove-LinkSafeTree \$tomb/.test(ownedFn), 'a checkout is recorded, then renamed whole, before any file goes (Board, AFTERRELAY2 lock)');
