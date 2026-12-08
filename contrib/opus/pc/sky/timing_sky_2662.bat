@@ -25,7 +25,7 @@ set "JW_CAPTURE_FIRST=1"
 set "SLOT_RELEASED="
 call "%HEAD%" init sky2662_timing 2662 "godot pil"
 if errorlevel 1 exit /b %ERRORLEVEL%
-if defined PC_GPU_QUEUE_TOKEN (call "%JW%" fail "queue sky timing with PC_GPU_QUEUE=staged" & goto tail)
+if defined PC_GPU_QUEUE_MODE if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (call "%JW%" fail "queue sky timing with PC_GPU_QUEUE=staged" & goto tail)
 if defined CODEX_SLOT_ATTEMPT (call "%JW%" fail "queue sky timing separately from a Codex slot" & goto tail)
 if not exist "%~dp0sky_2662_files.py" (call "%JW%" fail "sky_2662_files.py missing next to this launcher; queue the launcher with its companion files (Artoo, PR 2746)" & goto tail)
 

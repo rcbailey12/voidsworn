@@ -23,7 +23,7 @@ const seed = path.join(fixture, 'seed');
 const old = new Date('2026-11-20T03:00:00Z');
 const recent = new Date('2026-12-01T12:40:00Z');
 const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: mirror, PC_TEST_GIT: '',
-  PC_RUN_TEMP: temp, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: '2026-12-01T13:00:00Z', PC_TEST_SPACE_FREE_MB: '34816',
+  PC_RUN_TEMP: temp, PC_TEST_JANITOR_TEMP_BASE: fixture, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: '2026-12-01T13:00:00Z', PC_TEST_SPACE_FREE_MB: '25600',
   PC_TEST_COMMAND_LINES: 'fixture', PC_TEST_SOURCE: remote, PC_TEST_RELAY_SOURCE: remote,
   GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@example.invalid',
   GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'f@example.invalid' };
@@ -325,7 +325,7 @@ function checkJanitor() {
   const sheet = fs.readdirSync(shelves).find(n => n.startsWith('look_bench_issue-101_'));
   assert.equal(fs.readFileSync(path.join(shelves, sheet, 'proof.png'), 'utf8'), 'saved sheet');
   const detail = fs.readFileSync(alert, 'utf8');
-  assert.match(detail, /34\.0 GB free/);
+  assert.match(detail, /25\.0 GB free/);
   assert.match(detail, /on the Board keep list/);
   assert.match(detail, /picture or sidecar not proven/);
   assert.match(detail, /unproven result stays local: moments\/clip\.mp4/);
@@ -540,7 +540,8 @@ if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did 
   const version = 'acf6a005df69';
   const liveTools = path.join(root, 'tools_live', version, 'pc');
   const current = put(path.join(root, 'tools_live/current.txt'), `${version}\n`);
-  const janitorFiles = ['janitor.ps1', 'runner_common.ps1', 'janitor_salvage.ps1', 'janitor_neon.ps1', 'janitor_relay.ps1', 'janitor_export.ps1', 'janitor_relay_trim.ps1', 'janitor_relay2_retention.ps1', 'disk_space.ps1', 'facts.json'];
+  const janitorFiles = ['janitor.ps1', 'runner_common.ps1', 'janitor_salvage.ps1', 'janitor_neon.ps1', 'janitor_relay.ps1',
+    'relay_cleanup_manifest.ps1', 'janitor_export.ps1', 'janitor_relay_trim.ps1', 'janitor_relay2_retention.ps1', 'disk_space.ps1', 'facts.json'];
   for (const name of janitorFiles) put(path.join(liveTools, name), fs.readFileSync(path.join(tools, name)));
   const background = (minutes, extra = {}) => completedBackground(() => ps(runner, ['space', out, settings, root, 'real'], {
     PC_TEST_SPACE_SEQUENCE_MB: '100000,100000', PC_TEST_SPACE_FREE_MB: '100000', PC_JANITOR_CAP_SECONDS: '0',

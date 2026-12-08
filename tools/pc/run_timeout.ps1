@@ -478,6 +478,16 @@ function Get-StepLimit($Value, $Default, $Name) {
   }
   return $number
 }
+function Initialize-ExecutionState {
+  if ('RunnerExecutionState' -as [type]) { return }
+  Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class RunnerExecutionState {
+  [DllImport("kernel32.dll")]
+  public static extern uint SetThreadExecutionState(uint flags);
+}
+'@
+}
 function Stop-StepTree($Job, $Log, $Step) {
   $simulateFailedKill = $false
   if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_FAIL_KILL -eq '1' -and $env:PC_TEST_TASKKILL) {
@@ -833,6 +843,7 @@ $gpuRoot = $root
 if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_GPU_ROOT) { $gpuRoot = $env:PC_TEST_GPU_ROOT }
 $gpuToken = ''
 $retainGpuClaim = $false
+$displayReported = $false
 $jobStatus = if (-not $watch -and $env:JW_ST -and [IO.File]::Exists($env:JW_ST)) { $env:JW_ST }
 $jobGpu = 'unknown'; $jobBooking = 'no'; $reimported = ''
 $OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -923,6 +934,11 @@ if ($gpuMode) {
     if ($gpuSpan) { Stop-RunnerTiming $gpuSpan }
   }
   if ($admissionExit -ne 0 -or -not $gpuToken) {
+    if ($admissionExit -eq 129) {
+      Write-Output 'GPU: requeued on current tools; command was not started'
+      Set-StepRec exit (129); Set-StepRec reason ('requeued on current tools')
+      exit 129
+    }
     Write-Output 'GPU: admission failed; command was not started'
     $kind = switch ($admissionExit) { 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' } }
     if ($kind) {
@@ -980,6 +996,7 @@ if (-not $watch) {
   $job = $p = $files = $stdout = $stderr = $null
   $keepSpool = $true
   $mayBeRunning = $finished = $killAttempted = $false
+  $displayHeld = $false
   try {
     try {
       $cwd = (Get-Location).Path
@@ -1005,6 +1022,19 @@ if (-not $watch) {
       }
       $beforeOutputs = @{}
       foreach ($path in $expected) { $beforeOutputs[$path] = Get-StepOutputStamp $path }
+      if ($gpuToken) {
+        # Both calls run on this watchdog's PowerShell thread. If the watchdog itself
+        # is killed, Windows drops the owning thread's request.
+        try {
+          Initialize-ExecutionState
+          # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+          $displayHeld = [RunnerExecutionState]::SetThreadExecutionState(2147483651) -ne 0
+          $displayNote = if ($displayHeld) { 'display kept awake' }
+            else { 'display not kept awake: SetThreadExecutionState returned zero' }
+        } catch { $displayNote = "display not kept awake: $($_.Exception.Message)" }
+        $displayReported = $true
+        Write-Output "run_timeout: $stepName`: $displayNote"
+      }
       $timer = [Diagnostics.Stopwatch]::StartNew()
       $mayBeRunning = $true
       Set-StepRec started ($true)
@@ -1104,6 +1134,14 @@ if (-not $watch) {
       }
       if ($retainGpuClaim) { Protect-GpuStepClaim $job $log }
     } finally {
+      if ($displayHeld) {
+        try {
+          # ES_CONTINUOUS alone clears this thread's display and system requirements.
+          if ([RunnerExecutionState]::SetThreadExecutionState(2147483648) -eq 0) {
+            Write-Warning 'run_timeout: SetThreadExecutionState did not clear the display request'
+          }
+        } catch { Write-Warning "run_timeout: display request could not be cleared: $($_.Exception.Message)" }
+      }
       if ($stdout) { $stdout.Dispose() }
       if ($stderr) { $stderr.Dispose() }
       if ($p) { $p.Dispose() }
@@ -1219,6 +1257,12 @@ exit 124
   foreach ($child in $tree.Values) { $child.Dispose() }
 }
 } finally {
+  if (-not $watch -and -not $displayReported) {
+    $displayWhy = if ($jobGpu -eq 'none') { 'not a GPU step' }
+      elseif ($script:pcStepRec.reason) { $script:pcStepRec.reason }
+      else { 'step did not reach launch' }
+    Write-Output "run_timeout: $stepName`: display not kept awake: $displayWhy"
+  }
   if ($gpuToken -and -not $retainGpuClaim) {
     & $gpuNode $gpuHelper release $gpuRoot $gpuToken
     if ($LASTEXITCODE -ne 0) { Write-Output "GPU: release failed. Claim $gpuToken will be checked at next admission"; $jobBooking = 'release-failed' }
