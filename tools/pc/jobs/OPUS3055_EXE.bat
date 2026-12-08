@@ -55,6 +55,14 @@ rem ships cache on this checkout first, as publish_ship.bat step 5 does, so the 
 set "JW_STEP=ships cache before export" & set "JW_EXPECT=%O%\ships_only_log.txt" & call "%JW%" run 2400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_only_log.txt" 2>&1
 if errorlevel 1 (call "%JW%" fail "ships cache, see exe\ships_only_log.txt" & exit /b 1)
 findstr /c:"[assets] ships refreshed:" "%O%\ships_only_log.txt" >nul || (call "%JW%" fail "ships cache printed no refreshed line, see exe\ships_only_log.txt" & exit /b 1)
+rem Board #213 Dec 8 (Artoo): prove the prune, not only the refreshed line: the 36 R5B scenes are gone or complete and no gen
+rem resource has a missing dependency. The check script is copied in, run headless and removed.
+copy /y "%OJ_REPO%\tools\pc\jobs\exe3055_gen_check.gd" "%OJ_REPO%\godot\zz_exe3055_gen_check.gd" >nul
+set "JW_STEP=gen dependency check after ships cache" & set "JW_EXPECT=%O%\gen_check_log.txt" & call "%JW%" run 900 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://zz_exe3055_gen_check.gd > "%O%\gen_check_log.txt" 2>&1
+set "GC_RC=%ERRORLEVEL%"
+del /q "%OJ_REPO%\godot\zz_exe3055_gen_check.gd" "%OJ_REPO%\godot\zz_exe3055_gen_check.gd.uid" 2>nul
+if not "%GC_RC%"=="0" (call "%JW%" fail "gen dependency check, see exe\gen_check_log.txt" & exit /b 1)
+findstr /b /c:"[gencheck] OK" "%O%\gen_check_log.txt" >nul || (call "%JW%" fail "gen dependency check printed no OK line, see exe\gen_check_log.txt" & exit /b 1)
 set "PC_GPU_MODE="
 set "X=%VT%\build\export-3055-%PIN_NEW:~0,8%"
 set "G2_EXPORT_TO=%X%"
