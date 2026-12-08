@@ -955,6 +955,9 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 		C.RUN["credits"] = 5000
 		C.shipyardScreen(yard); await _frames(4)
 		screens["shipyard"] = [_pressables(ui).size(), _unwired(ui)]
+		for tb in ui.find_children("*", "Button", true, false):
+			if tb.get_meta("yard_tab", "") == "market":
+				_press(tb); await _frames(2); break
 		var buys: Array = _pressables(ui).filter(func(n): return str(n.get_meta("kit_sound", "")) == "purchase" and not bool(n.get("disabled")))
 		ear.heard.clear()
 		if not buys.is_empty(): _press(buys[0])

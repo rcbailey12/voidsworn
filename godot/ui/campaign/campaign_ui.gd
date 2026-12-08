@@ -709,6 +709,11 @@ func _page_finish(kind: String) -> void:
 	match kind:
 		"shipyard": b = fin("Leave shipyard", "leaveYard")
 	if b == null: return
+	if kind == "shipyard":
+		for ch in page_box.get_children():
+			if ch is Shipyard and ch.has_method("dock_leave_button"):
+				ch.dock_leave_button(b)
+				return
 	b.anchor_left = 1.0; b.anchor_top = 1.0; b.anchor_right = 1.0; b.anchor_bottom = 1.0
 	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN; b.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	b.offset_right = -px(24); b.offset_bottom = -px(24); b.offset_left = b.offset_right - b.custom_minimum_size.x; b.offset_top = b.offset_bottom - b.custom_minimum_size.y

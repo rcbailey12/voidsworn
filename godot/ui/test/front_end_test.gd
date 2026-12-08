@@ -836,8 +836,11 @@ func row_hover_checks(C, ui) -> void:
 func shipyard_and_prize_checks(C, ui) -> void:
 	C.RUN["credits"] = 10000
 	for i in 12: C.RUN["fleet"].append(C.newShip(C.RUN["fleet"][0]["tpl"]))
-	C.shipyardScreen({"id": "input_yard", "stock": {"hulls": [], "mods": ["prow", "spill"], "sold": [], "cap": []}})
+	C.shipyardScreen({"id": "input_yard", "stock": {"hulls": [], "mods": ["prow", "spill", "cogitator", "prow", "spill", "cogitator", "prow"], "sold": [], "cap": []}})
 	await frames()
+	for tb in ui.page_box.find_children("*", "Button", true, false):
+		if tb.get_meta("yard_tab", "") == "market":
+			tb.pressed.emit(); await frames(); break
 	var yard := ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
 	var saved := set_scroll(yard)
 	var buy := action(ui.page_box, "buyMod", "0") as Button
