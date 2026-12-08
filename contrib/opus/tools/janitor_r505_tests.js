@@ -12,7 +12,7 @@ if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).status !== 0) {
   process.exit(0);
 }
 const tools = path.resolve(__dirname, '../../../tools/pc');
-const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r505-'));
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'j505-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
 const temp = path.join(fixture, 'scratch');
@@ -32,7 +32,7 @@ function run(exe, args, extra = {}) {
   assert.equal(r.status, 0, `${args.join(' ')}: ${r.error ?? ''}\n${r.stderr}\n${r.stdout}`);
   return r.stdout;
 }
-const git = (...args) => run('git', args).trim();
+const git = (...args) => run('git', ['-c', 'core.longpaths=true', ...args]).trim();
 const ps = (script, args, extra) => run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], extra);
 function put(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -603,12 +603,185 @@ if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did 
   }
   console.log('PASS janitor_r505_tests: deep cleanup and target, salvage retries, nightly RAM gate and bounded Git, tools_live background receipts');
 }
+function checkFinishedOutputs() {
+  const testProfile = path.join(fixture, 'p');
+  const pc = path.join(testProfile, 'Downloads', 'voidsworn_test');
+  const code = path.join(fixture, 'finished-code');
+  const source = path.join(fixture, 'finished-origin.git');
+  const pcMirror = path.join(pc, 'repo-mirror.git');
+  const relaySeed = path.join(fixture, 'finished-relay');
+  const relay = path.join(pc, 'relay2-mirror.git');
+  const when = '2026-12-08T13:00:00Z';
+  const aged = new Date('2026-12-06T11:00:00Z');
+  const fault = new Date('2026-12-08T12:50:00Z');
+  const keep = [];
+  const remove = [];
+  git('init', '-q', '-b', 'main', code);
+  put(path.join(code, 'tracked.txt'), 'original\n');
+  git('-C', code, 'add', '.');
+  git('-C', code, 'commit', '-qm', 'base');
+  git('clone', '-q', '--mirror', code, source);
+  fs.mkdirSync(pc, { recursive: true });
+  git('clone', '-q', '--mirror', source, pcMirror);
+  git('init', '-q', '-b', 'pc-out-3309', relaySeed);
+  const queue = path.join(pc, 'queue');
+  for (const folder of ['running','done','failed','logs']) fs.mkdirSync(path.join(queue, folder), { recursive: true });
+  const pathFor = (home, relative) => path.join(pc, home, relative);
+  const jobs = [
+    ['job2924r7', 'scratch', 'bake/plate.png', 'FAILED: bake\n', 'remove'],
+    ['job2924r7', 'scratch_old_010514', 'test.glb', 'FAILED: bake\n', 'remove'],
+    ['job2925r1', 'scratch', 'test.glb', 'PASS\n', 'waiter'],
+    ['job2926r1', 'scratch', 'test.glb', null, 'running'],
+    ['job2927r1', 'scratch', 'script.gd', 'FAILED\n', 'keep'],
+    ['job2928r1', 'scratch', 'test.glb', 'FAILED\n', 'recent'],
+    ['job2929r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'remove'],
+    ['opus3055exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'remove'],
+    ['opus3056exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'waiter'],
+    ['opus3057exe', 'repo/godot/.godot', 'imported/ship.ctex', null, 'running'],
+    ['opus3058exe', 'repo/godot/.godot', 'imported/user.gd', 'PASS\n', 'keep'],
+    ['opus3059exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'queue'],
+    ['opus3060exe', 'repo/godot/.godot', 'imported/tracked.ctex', 'PASS\n', 'keep'],
+  ];
+  const outside = put(path.join(fixture, 'shared-outside'), 'external link target');
+  for (const [home, sub, file, done, outcome] of jobs) {
+    const dest = pathFor(home, sub);
+    put(path.join(dest, file), home);
+    if (home === 'job2924r7') fs.linkSync(outside, path.join(dest, 'shared.glb'));
+    if (done) put(pathFor(home, 'done.txt'), done);
+    if (outcome === 'waiter') put(path.join(pc, 'board', `wait_${home}.ps1`), `# wait on ${dest}\n`);
+    if (outcome === 'queue') put(path.join(queue, `q_${home}.bat`), `rem job folder ${dest}\n`);
+    (outcome === 'remove' ? remove : keep).push(dest);
+  }
+  fs.mkdirSync(pathFor('job2929r2', ''));
+  const trackedCache = pathFor('opus3060exe','repo');
+  git('init','-q',trackedCache);
+  git('-C',trackedCache,'add','godot/.godot/imported/tracked.ctex');
+  git('-C',trackedCache,'commit','-qm','a real tracked file with a cache name');
+  for (const [packet, mode] of [['sent','remove'], ['built','binary'], ['waiting','waiter'], ['running','running'], ['unproven','keep']]) {
+    const folder = pathFor('relay_stage_3309', packet);
+    const staged = mode === 'remove';
+    const output = put(path.join(folder, staged ? 'new/godot/gen/manifest.json' : 'new/game.pck'), staged ? '{}' : 'rebuildable pack');
+    const receiptName = staged ? 'relay_branch.txt' : 'relay_receipt.txt';
+    const logName = staged ? 'exe/g2_export_log.txt' : 'export.log';
+    put(path.join(folder, receiptName), staged ? 'relay2/pc-out-opus3309 out_20261208_000000_1\n' : `relay2/pc-out-3309 ${packet}\n`);
+    if (mode !== 'running') put(path.join(folder, 'done.txt'), staged ? 'FAILED: export check\n' : 'PASS\n');
+    put(path.join(folder, logName), 'Godot export finished\n');
+    for (const file of [receiptName,'done.txt',logName]) {
+      if (exists(path.join(folder, file))) put(path.join(relaySeed, packet, file), fs.readFileSync(path.join(folder, file)));
+    }
+    if (staged) {
+      const pin = git('-C',code,'rev-parse','HEAD');
+      put(path.join(folder,'checkouts.txt'), `new ${pin}\n`);
+      put(path.join(relaySeed,packet,'checkouts.txt'), `new ${pin}\n`);
+      put(path.join(relaySeed,packet,'new/godot/gen/manifest.json'), fs.readFileSync(output));
+    }
+    if (mode === 'keep') put(path.join(folder, 'export.log'), 'changed after relay\n');
+    if (mode === 'waiter') put(path.join(pc, 'board', 'wait-export.ps1'), `# wait ${path.dirname(output)}\n`);
+    (['remove','binary'].includes(mode) ? remove : keep).push(path.join(folder,'new'));
+  }
+  git('-C', relaySeed, 'add', '.');
+  git('-C', relaySeed, 'commit', '-qm', 'export receipts');
+  git('-C', relaySeed, 'branch', 'pc-out-3309r5exe');
+  git('-C', relaySeed, 'rm', '-rq', 'sent');
+  git('-C', relaySeed, 'commit', '-qm', 'separate the staged run branch');
+  git('clone', '-q', '--mirror', relaySeed, relay);
+  const quarantine = name => path.join(pc, `slots/slot_gpu_${name}`, 'saved-leftovers', String(name).repeat(32));
+  for (const [n, mode] of [[1,'remove'],[2,'waiter'],[3,'running'],[4,'unpublished'],[5,'recent']]) {
+    const archive = quarantine(n);
+    const repo = path.join(archive, 'original_repo');
+    fs.mkdirSync(archive, { recursive: true });
+    git('clone', '-q', pcMirror, repo);
+    put(path.join(archive, 'released_hold.txt'), 'old released hold\n');
+    if (mode === 'unpublished') {
+      put(path.join(repo, 'private.txt'), 'not on origin\n');
+      git('-C', repo, 'add', '.');
+      git('-C', repo, 'commit', '-qm', 'unpublished');
+      // A local-only mirror ref is not proof of publication.
+      git('--git-dir', pcMirror, 'fetch', '-q', repo, 'HEAD:refs/heads/local-only');
+    }
+    if (mode === 'remove') {
+      put(path.join(repo, 'tracked.txt'), 'staged text\n');
+      git('-C', repo, 'add', 'tracked.txt');
+      put(path.join(repo, 'tracked.txt'), 'working text\n');
+      put(path.join(repo, 'unique.txt'), 'not disposable\n');
+      put(path.join(repo, 'godot/.godot/imported/ship.ctex'), 'generated');
+    }
+    if (mode === 'waiter') put(path.join(pc, 'board', 'wait-slot.ps1'), `# wait on ${archive}\n`);
+    (mode === 'remove' ? remove : keep).push(archive);
+  }
+  dateTree(pc, aged);
+  fs.utimesSync(pathFor('job2928r1', 'done.txt'), fault, fault);
+  fs.utimesSync(pathFor('job2929r1', 'done.txt'), fault, fault);
+  const replacement = new Date('2026-12-08T12:55:00Z');
+  if (process.platform === 'win32') {
+    run(shell, ['-NoProfile','-Command','[IO.Directory]::SetCreationTimeUtc($env:TEST_NEW_RUN, [DateTimeOffset]::Parse($env:TEST_NEW_TIME).UtcDateTime)'],
+      { TEST_NEW_RUN: pathFor('job2929r2',''), TEST_NEW_TIME: replacement.toISOString() });
+  }
+  fs.utimesSync(pathFor('job2929r2',''), replacement, replacement);
+  fs.utimesSync(quarantine(5), fault, fault);
+  const opts = { USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source,
+    PC_TEST_RELAY2_SOURCE: relaySeed, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: pc, PC_TEST_JANITOR_NOW: when,
+    PC_TEST_COMMAND_LINES: `godot "${pathFor('opus3057exe', 'repo')}"\nworker "${quarantine(3)}"`,
+    PC_TEST_SPACE_FREE_MB: String(40 * 1024) };
+  const preview = ps(janitor, ['--dry-run'], opts);
+  for (const dest of remove) assert(exists(dest) && preview.includes(dest), preview);
+  assert(!exists(path.join(pc, 'board/saved_slot_leftovers')), preview);
+  const log = ps(janitor, ['--low-space'], opts);
+  for (const dest of remove) assert(!exists(dest), `${dest} should be removed\n${log}`);
+  for (const dest of keep) assert(exists(dest), `${dest} should be kept\n${log}`);
+  assert.match(log, /queue bat or waiter names this folder/);
+  assert.match(log, /kept older helper cleanup in .*opus3056exe/);
+  assert.match(log, /no current terminal job result/);
+  assert.match(log, /not a rebuildable output: script.gd/);
+  assert.match(log, /newer run job2929r2/);
+  assert.match(log, /cache could contain tracked files/);
+  assert.match(log, /not proven on the export relay: export.log/);
+  assert.match(log, /not confirmed on GitHub/);
+  assert.match(log, /quarantine is younger than 24 hours/);
+  assert.match(log, /cleanup target not met: 400 GB/);
+  assert(exists(outside), log);
+  const saves = path.join(pc, 'board/saved_slot_leftovers');
+  const dirs = fs.readdirSync(saves);
+  assert.equal(dirs.length, 1, log);
+  const saved = path.join(saves, dirs[0]);
+  assert.equal(fs.readFileSync(path.join(saved,'files/unique.txt'), 'utf8'), 'not disposable\n');
+  assert(exists(path.join(saved, 'quarantine/released_hold.txt')));
+  assert(!exists(path.join(saved, 'files/godot/.godot/imported/ship.ctex')));
+  const restored = path.join(fixture, 'quarantine-restore');
+  git('clone','-q',source,restored);
+  git('-C',restored,'apply','--index',path.join(saved,'index.patch'));
+  git('-C',restored,'apply',path.join(saved,'changes.patch'));
+  assert.match(git('-C',restored,'show',':tracked.txt'), /staged text/);
+  assert.match(fs.readFileSync(path.join(restored,'tracked.txt'), 'utf8'), /working text/);
+
+  const watcherLog = path.join(pc, 'watch-trigger.txt');
+  const version = 'dce120812081';
+  put(path.join(pc,'janitor.lock'), '0 00000000\n');
+  put(path.join(pc,'tools_live/current.txt'), version);
+  put(path.join(pc,'tools_live',version,'pc/janitor.ps1'), '[IO.File]::WriteAllText($env:WATCH_TEST_LOG, ($args -join " "))');
+  const watcher = mb => ps(path.join(tools,'runner_common.ps1'), ['watcher-low-space', queue],
+    { ...opts, WATCH_TEST_LOG: watcherLog, PC_TEST_SPACE_FREE_MB: String(mb) });
+  watcher(42 * 1024);
+  assert(!exists(watcherLog), 'watcher does not launch at 42 GiB');
+  watcher(42 * 1024 - 1);
+  const deadline = Date.now() + 15000;
+  while (!exists(watcherLog) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  assert.equal(fs.readFileSync(watcherLog,'utf8'), '--low-space');
+  const watcherBat = fs.readFileSync(path.join(tools,'watcher.bat'),'utf8');
+  assert.match(watcherBat, /if not "%JANITOR_MINUTE%"=="%time:~0,5%" call :disk_janitor/);
+  assert.match(watcherBat, /:disk_janitor\r?\n[\s\S]+?watcher-low-space/);
+  console.log('PASS #3363: four finished-output proofs, protected inputs, patch restoration, reports and 42 GiB watcher trigger');
+}
 try {
-  checkInterruptedPacks('gc');
-  if (!process.argv.includes('--issue-2777')) {
-    checkInterruptedPacks('fetch');
-    checkStalePacks();
-    if (!process.argv.includes('--issue-2858')) checkJanitor();
+  if (process.argv.includes('--issue-3363')) {
+    checkFinishedOutputs();
+  } else {
+    checkInterruptedPacks('gc');
+    if (!process.argv.includes('--issue-2777')) {
+      checkInterruptedPacks('fetch');
+      checkStalePacks();
+      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); }
+    }
   }
 } finally {
   // The last probe starts a real background PowerShell. Give it time to release its Windows directory handle.

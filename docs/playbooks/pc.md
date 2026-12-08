@@ -475,9 +475,20 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
+The main watcher checks once a minute even with an empty queue. Below the GPU disk gate (42 GB with the default settings),
+it starts the installed janitor in the background. The shared lock prevents overlap and low-space runs can retry after ten minutes at that gate.
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
 janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
 priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
+
+Issue 3363 adds an oldest-first pass for four finished outputs. It removes only the named output, not its job folder.
+
+- `job<N>...` and `opus<N>...` scratch (`scratch` or `scratch_old_<time>`) goes once the job ended and has a newer run of the same issue or is 24 hours old. Known bake maps, GLBs, backup blend files, export binaries and import caches can go. Source, unknown files and nested checkouts stay.
+- `relay_stage_<job>/.../new` goes when the export ended, the receipt and logs match the current relay, and everything in `new` is a rebuildable export file or matches the relay. A staged copy of the export checkout also needs its checkout pin record on the relay. The surrounding packet stays.
+- Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
+- A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
+
+Live processes, queue bats, waiter scripts, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
 
 **Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
 relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)

@@ -82,6 +82,7 @@ setlocal
 schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Janitor task missing or unreadable. Run janitor_task.bat from the current tools_live pc folder.
 set "OX_MINUTE="
 set "LP_MINUTE="
+set "JANITOR_MINUTE="
 set "TOOLS_BLOCKED_JOB="
 set "GPU_BATCH="
 set "TOOLS_READY_JOB="
@@ -95,6 +96,7 @@ call :cycle_status
 if errorlevel 44 goto idle_wait
 if errorlevel 43 exit /b 0
 if errorlevel 42 exit /b 42
+if not "%JANITOR_MINUTE%"=="%time:~0,5%" call :disk_janitor
 if not "%LP_MINUTE%"=="%time:~0,4%" call :lane_processes
 if defined QUEUE_RECOVER (
   call :recover
@@ -248,6 +250,14 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_processes.ps1" set "LP=%WATCH_ROOT%\tools_live\%TLV%\pc\lane_processes.ps1"
 if exist "%LP%" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%LP%" >> "queue\logs\lane_processes.txt" 2>&1
+exit /b 0
+:disk_janitor
+set "JANITOR_MINUTE=%time:~0,5%"
+setlocal
+call :read_live_version
+call :queue_helper
+findstr /l /c:"watcher-low-space" "%RC_HELPER%" >nul 2>&1 && powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%RC_HELPER%" watcher-low-space "%WATCH_ROOT%\queue" >> "queue\logs\watcher.log" 2>&1
+endlocal
 exit /b 0
 :heal_idle_slots
 rem Also start background repair with an empty queue, without delaying new work.

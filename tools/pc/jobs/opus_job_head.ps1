@@ -73,7 +73,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot,
       [string[]]$Paths, [string[]]$Evidence)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
@@ -2834,6 +2834,163 @@ function Clear-RelayedSlotOverflow($name, $dryRun) {
     if ($lease) { $lease.Dispose() }
   }
 }
+function Get-QuarantineWork($repo) {
+  foreach ($row in (Get-SlotStatusRows $repo)) {
+    $rel = $row.path
+    if ($row.code -in @('??','!!')) {
+      if ($rel.StartsWith('godot/.godot/', [StringComparison]::Ordinal) -and (Test-GeneratedImportFile $rel.Substring(13))) { continue }
+      if ($rel -cmatch '\Agodot/(?:gen|assets/ships)/') {
+        $path = Assert-SlotWritePath $repo $rel
+        $file = Get-Item -LiteralPath $path -Force
+        if ($file -is [IO.FileInfo] -and (Test-SlotRecoveryCopy $file $rel '')) { continue }
+      }
+      "new: $rel"
+    } else {
+      if ($row.code[0] -ne ' ') { "staged: $rel" }
+      if ($row.code[1] -ne ' ') { "changed: $rel" }
+    }
+  }
+}
+function Assert-QuarantinePublished($repo) {
+  if ((Run-Git -C $repo config --get remote.origin.url) -ine $mirror) { throw 'quarantine is not a slot checkout from the shared mirror' }
+  foreach ($state in @('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-apply','rebase-merge','sequencer','BISECT_START','index.lock','worktrees')) {
+    if (Test-Path -LiteralPath (Join-Path $repo ".git/$state")) { throw "checkout has Git state: $state" }
+  }
+  if (@(Run-Git -C $repo ls-files -v | Where-Object { $_ -cmatch '\A(?:[a-z]|S) ' }).Count) { throw 'the checkout has hidden or sparse tracked files' }
+  if (@(Run-Git -C $repo ls-files --stage | Where-Object { $_ -match '^160000 ' }).Count) { throw 'the checkout contains a submodule' }
+  $head = Run-Git -C $repo rev-parse HEAD
+  $tips = @(Run-Git -C $repo for-each-ref '--format=%(objectname)' refs/heads refs/stash refs/tags)
+  $history = @(Run-Git -C $repo reflog show --all '--format=%H')
+  $words = @(PCGitNetworkOptions) + @('ls-remote','--heads','--tags',$source)
+  $refs = @(Run-Git @words)
+  $published = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($ref in $refs) {
+    if ($ref -cmatch '\A([0-9a-f]{40})\trefs/(?:heads/(?!board/pc-out-)|tags/)\S+\z') { $null = $published.Add($Matches[1]) }
+  }
+  if (-not $published.Count) { throw 'no current GitHub branch tips could be read' }
+  foreach ($sha in (@($head) + $tips + $history | Select-Object -Unique)) {
+    if ($published.Contains($sha)) { continue }
+    $found = $false
+    $contains = Get-PCGitOutput $gitExe @('--git-dir',$mirror,'for-each-ref','--contains',$sha,'--format=%(objectname)','refs/heads','refs/tags','refs/slot-published')
+    if ($contains.Code -eq 0) {
+      foreach ($tip in $contains.Stdout) { if ($published.Contains($tip)) { $found = $true; break } }
+    }
+    if (-not $found) { throw "checkout commit $sha is not confirmed on GitHub" }
+  }
+  return $head
+}
+function Get-QuarantineTrackedStamp($repo, $work) {
+  # A reverse apply checks the saved hunks. Also prove that no other bytes in those files changed during the save.
+  $paths = @($work | Where-Object { $_ -match '^(?:staged|changed): ' } |
+    ForEach-Object { $_.Substring($_.IndexOf(': ') + 2) } | Sort-Object -Unique)
+  foreach ($rel in $paths) {
+    $file = Assert-SlotWritePath $repo $rel
+    $stamp = if ([IO.File]::Exists($file)) { Hash $file } else { 'deleted' }
+    $words = @('-C',$repo,'ls-files','--stage','--',":(top,literal)$rel")
+    $entry = @(Run-Git @words)
+    "$rel $stamp $($entry -join ' ')"
+  }
+}
+function Confirm-QuarantineSave($repo, $dest, $work, $patches) {
+  foreach ($patch in $patches) {
+    $words = @('-C',$repo,'apply','--check','-R')
+    if ((Split-Path -Leaf $patch) -ceq 'index.patch') { $words += '--cached' }
+    try { Run-Git @words $patch | Out-Null }
+    catch { throw "saved $(Split-Path -Leaf $patch) failed reverse verification: $($_.Exception.Message)" }
+  }
+  foreach ($row in $work) {
+    if (-not $row.StartsWith('new: ')) { continue }
+    $rel = $row.Substring(5)
+    $original = Assert-SlotWritePath $repo $rel
+    $saved = Assert-SlotWritePath (Join-Path $dest 'files') $rel
+    if ((Hash $original) -cne (Hash $saved)) { throw "saved file does not match: $rel" }
+  }
+}
+function Clear-QuarantinedSlot($name, $id, $mode, $at) {
+  if ($name -cnotin (@(Get-SlotNames gpu) + @(Get-SlotNames cpu)) -or $id -cnotmatch '\A[0-9a-f]{32}\z' -or $mode -cnotin @('dry','live')) { throw 'invalid quarantine scope' }
+  $dry = $mode -eq 'dry'
+  $dir = Join-Path $slotsRoot $name
+  $archive = Join-Path $dir "saved-leftovers/$id"
+  if (-not (Test-PlainDir (Get-Item -LiteralPath $vt -Force))) { throw 'not a plain PC root' }
+  Assert-SlotDir $dir
+  Assert-NoLinks $archive
+  $di = Get-Item -LiteralPath $dir -Force
+  $item = Get-Item -LiteralPath $archive -Force
+  $lease = $null; $reset = $null
+  $dest = ''; $removing = $false
+  try {
+    if (-not (Test-PlainDir $item)) { throw 'not a plain quarantine folder' }
+    if ($item.LastWriteTimeUtc -gt $at.AddHours(-24)) { throw 'quarantine is younger than 24 hours' }
+    $lease = Open-SlotReviewLock (Join-Path $dir '.slot-lease') $dry
+    $reset = Open-SlotReviewLock (Join-Path $dir '.slot-reset') $dry
+    if ((Get-HoldBlockReason $dir) -or (Test-SlotHold $dir) -or (Get-LiveSlotOwner $dir)) { throw 'slot has an owner, hold, keep note or pause' }
+    Assert-NoSlotProcess $dir
+    Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive)
+    $repo = Join-Path $archive 'original_repo'
+    if (-not (Test-PlainDir (Get-Item -LiteralPath $repo -Force)) -or
+        -not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'no plain original slot checkout' }
+    $evidence = @()
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push($item)
+    $tally = New-FreeTally
+    while ($pending.Count) {
+      $folder = $pending.Pop()
+      foreach ($entry in $folder.EnumerateFileSystemInfos()) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked quarantine entry: $($entry.FullName)" }
+        if ($entry -is [IO.DirectoryInfo]) {
+          if ($folder.FullName -eq $archive -and $entry.FullName -ne $repo) { throw "unexpected quarantine folder: $($entry.Name)" }
+          if ($entry.Name -eq '.git' -and $folder.FullName -ne $repo) { throw 'nested checkout in quarantine' }
+          $pending.Push($entry)
+        } else {
+          if ($entry.Name -eq '.git') { throw 'nested Git worktree in quarantine' }
+          if ($folder.FullName -eq $archive) { $evidence += $entry }
+          Add-FreeTally $tally $entry
+        }
+      }
+    }
+    if (-not [IO.File]::Exists((Join-Path $archive 'released_hold.txt'))) { throw 'no released hold receipt' }
+    $head = Assert-QuarantinePublished $repo
+    $work = @(Get-QuarantineWork $repo)
+    $stats = Complete-FreeTally $tally
+    if ($dry) {
+      Write-Output "would save and verify quarantined slot: $archive ($($stats.Free) bytes would be freed, $($stats.Listed) listed; HEAD $head confirmed on GitHub)"
+      return
+    }
+    $tracked = @(Get-QuarantineTrackedStamp $repo $work)
+    $dest = Join-Path $vt "board/saved_slot_leftovers/$([guid]::NewGuid().ToString('N'))"
+    $patches = @()
+    $note = Save-Leftovers $repo $work $dest ([ref]$patches)
+    $records = Join-Path $dest 'quarantine'
+    $null = [IO.Directory]::CreateDirectory($records)
+    foreach ($file in $evidence) {
+      $copy = Join-Path $records $file.Name
+      [IO.File]::Copy($file.FullName, $copy, $false)
+      if ((Hash $file.FullName) -cne (Hash $copy)) { throw "quarantine evidence differs: $($file.Name)" }
+    }
+    $currentWork = @(Get-QuarantineWork $repo)
+    $currentTracked = @(Get-QuarantineTrackedStamp $repo $currentWork)
+    if (($currentWork -join "`n") -cne ($work -join "`n") -or ($tracked -join "`n") -cne ($currentTracked -join "`n") -or
+        (Run-Git -C $repo rev-parse HEAD) -cne $head) { throw 'checkout changed during save' }
+    Confirm-QuarantineSave $repo $dest $work $patches
+    if ((Get-HoldBlockReason $dir) -or (Test-SlotHold $dir) -or (Get-LiveSlotOwner $dir)) { throw 'slot became active during proof' }
+    Assert-NoSlotProcess $dir
+    Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive)
+    Assert-NoLinks $archive
+    $removing = $true
+    $null = Remove-LinkSafeTree $archive
+    $freed = $stats.Free
+    Write-Output "removed $archive ($freed bytes freed, $($tally.Listed) bytes listed; quarantined slot aged 24 hours, HEAD $head on GitHub; $note)"
+    Write-Output "slot quarantine freed bytes: $freed"
+  } catch {
+    # A rejected proof must not fill the disk with another partial save every ten minutes. Once original removal
+    # starts the verified save stays, even if a later unlink fails.
+    if ($dest -and -not $removing -and -not (Test-Paused) -and [IO.Directory]::Exists($dest)) {
+      try { Assert-NoLinks $dest; $null = Remove-LinkSafeTree $dest }
+      catch { Write-Output "kept partial quarantine save: $dest ($($_.Exception.Message))" }
+    }
+    throw
+  } finally { if ($reset) { $reset.Dispose() }; if ($lease) { $lease.Dispose() } }
+}
 function Write-Free($freed) {
   $root = [IO.Path]::GetPathRoot($vt)
   $free = ''
@@ -2980,6 +3137,10 @@ switch ($Action) {
   'slotleftovertrim' {
     try { Clear-RelayedSlotOverflow $A ($B -eq 'dry') }
     catch { Write-Output "kept saved-leftovers in $A ($($_.Exception.Message))" }
+  }
+  'slotquarantinetrim' {
+    try { Clear-QuarantinedSlot $A $B $C ([DateTimeOffset]::Parse($D).UtcDateTime) }
+    catch { Write-Output "kept quarantined slot $A/$B ($($_.Exception.Message))" }
   }
   'slotqueuefailed' { Set-FailedQueueSlots $A }
   'slotgpuend' {
