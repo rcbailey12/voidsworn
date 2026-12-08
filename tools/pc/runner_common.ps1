@@ -216,6 +216,42 @@ function Wait-RunnerTiming([string]$step, [int]$milliseconds) {
   try { Start-Sleep -Milliseconds $milliseconds }
   finally { Stop-RunnerTiming $span }
 }
+function Test-GeneratedImportFile($path) {
+  return $path -match '\A(?:imported/[^/]+\.(?:ctex|stex|md5|scn|res|mesh|sample|oggvorbisstr|fontdata|translation|bin)|shader_cache/(?:[^/]+/)*[^/]+\.(?:cache|bin|cache2)|editor/(?:[^/]+\.(?:cfg|res|folding|cache|bin)|filesystem_(?:cache|update)[0-9]+|recent_dirs|project_editor_layout\.cfg)|(?:\.gdignore|uid_cache\.bin|global_script_class_cache\.cfg|scene_groups_cache\.cfg|extension_list\.cfg|filesystem_cache[0-9]+))\z'
+}
+function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $stageRoot = $null) {
+  # Only pending/running queue entries and waiters, never the done or failed queue history.
+  $patterns = @(foreach ($target in $targets) {
+    $rel = $target.FullName.Substring($pcRoot.Length + 1).Replace('\','/')
+    '(?<![a-z0-9_.-])' + [regex]::Escape($rel) + '(?=$|[^a-z0-9_.-])'
+    if ($target.Name -match '\A(?:(?:job|opus)[0-9]|slot_(?:gpu_|cpu)|[0-9a-f]{32}\z)') {
+      '(?<![a-z0-9])' + [regex]::Escape($target.Name) + '(?=$|[^a-z0-9]|\.bat\b)'
+    }
+  })
+  if ($stageRoot) { $patterns += '(?<![a-z0-9_.-])' + [regex]::Escape($stageRoot.Name) + '(?=$|[/]?[\s"''])' }
+  $pattern = $patterns -join '|'
+  $queues = @('queue','queue/running','queue_b','queue_b/running' | ForEach-Object { Join-Path $pcRoot $_ })
+  $waiters = @($pcRoot) + @('board','waiters','board/waiters' | ForEach-Object { Join-Path $pcRoot $_ }) + @($homes)
+  foreach ($scriptDir in (($queues + $waiters) | Select-Object -Unique)) {
+    # Check ancestors before reading a queue or waiter directory.
+    $at = $scriptDir
+    while ($at -and $at -ine $pcRoot) {
+      $part = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
+      if ($part -and ($part.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "linked queue or waiter location: $at" }
+      $at = Split-Path -Parent $at
+    }
+    if (-not [IO.Directory]::Exists($scriptDir)) { continue }
+    foreach ($file in ([IO.DirectoryInfo]::new($scriptDir).EnumerateFiles())) {
+      $queueBat = $scriptDir -in $queues -and $file.Extension -in @('.bat','.cmd','.ps1')
+      $waiter = $file.BaseName -match 'wait' -and $file.Extension -in @('.bat','.cmd','.ps1','.py','.js')
+      if (-not ($queueBat -or $waiter)) { continue }
+      if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked queue bat or waiter: $($file.Name)" }
+      if ($file.Name -match $pattern -or [IO.File]::ReadAllText($file.FullName).Replace('\','/') -match $pattern) {
+        throw "queue bat or waiter names this folder ($($file.Name))"
+      }
+    }
+  }
+}
 if ($args[0] -in @('publication-library','timing-library')) { return }
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]
@@ -891,6 +927,27 @@ function Invoke-RunnerDiskJanitor($pcRoot, [switch]$Background) {
       if ($LASTEXITCODE) { Log "janitor exited with code $LASTEXITCODE" }
     }
   } catch { Log "janitor could not start: $($_.Exception.Message)" }
+}
+function Get-PcJanitorWatchGate($settings) {
+  return [long]($settings.Floor + (Get-PcGpuFacts).warmSlotGiB) * 1GB
+}
+function Invoke-WatcherDiskJanitor($pcRoot) {
+  $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($pcRoot))
+  $settings = Get-PcDiskSettings (Join-Path $pcRoot 'work217/runner_settings.txt')
+  $free = Read-PcFreeBytes $drive
+  if ($free -ge (Get-PcJanitorWatchGate $settings) -or $free -ge ($settings.Target * 1GB) -or (Cleanup-Paused $pcRoot)) { return }
+  # A held lock means a pass is already doing the work. The janitor itself takes the lock and admits the run.
+  $probe = $null
+  try {
+    $probe = Open-CleanupLock (Join-Path $pcRoot 'janitor.lock') $true
+    if ($probe) {
+      $reader = [IO.StreamReader]::new($probe, $utf8, $false, 1024, $true)
+      try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
+      if ($line -match '^([0-9]{1,19}) \d{8}$' -and [long]$Matches[1] -gt [DateTime]::UtcNow.AddMinutes(-10).Ticks) { return }
+    }
+  } catch [IO.IOException] { return }
+  finally { if ($probe) { $probe.Dispose() } }
+  Invoke-RunnerDiskJanitor $pcRoot -Background
 }
 function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
   if ($free -ge $floor * 1GB) { return $free }
@@ -3471,6 +3528,10 @@ try {
   }
   elseif ($mode -in @('watcher-lock', 'watcher-unlock')) {
     Set-WatcherOwner (Get-QueueRoot $args[1]) -Release:($mode -eq 'watcher-unlock')
+  }
+  elseif ($mode -eq 'watcher-low-space') {
+    $pcRoot = Split-Path -Parent (Get-QueueRoot $args[1])
+    Invoke-WatcherDiskJanitor $pcRoot
   }
   elseif ($mode -eq 'watcher-root-active') {
     if ((Test-Path -LiteralPath $args[1]) -and (Test-RootWatcher (Get-QueueRoot $args[1]))) { exit 0 }
