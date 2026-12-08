@@ -266,8 +266,7 @@ def measure(job, cell, r=3, masks=None):
 
 
 def floors_for(ship):
-    """(floors, opt_out, problem) for a ship json dict: the faction's floors, raised by the ship's own "surface_detail" dict;
-    opt_out is Ryan's dated record or None; problem is why the json's key is refused, or None"""
+    """Return the ship's floors and dated opt-out. An optional channels list scopes that opt-out to named floors."""
     fac = ship.get('faction') or ''
     floors = dict(FLOORS.get(fac, DEFAULT))
     base = dict(floors)
@@ -278,16 +277,20 @@ def floors_for(ship):
         return floors, None, ('"surface_detail": %s is not an opt-out any more (issue 1517): it needs {"opt_out": {"date": '
                               '"YYYY-MM-DD", "ryan": "<his words>"}}' % json.dumps(want))
     opt = want.get('opt_out')
+    channels = []
     if opt is not None:
         ok = (isinstance(opt, dict) and re.match(r'^\d{4}-\d\d-\d\d$', str(opt.get('date', '')))
               and len(str(opt.get('ryan', '')).strip()) >= 3)
         if not ok:
             return floors, None, 'the surface_detail opt_out needs a "date" (YYYY-MM-DD) and "ryan" (his own words)'
+        channels = opt.get('channels', list(KEYS))
+        if not isinstance(channels, list) or not channels or any(k not in KEYS for k in channels):
+            return floors, None, 'surface_detail opt_out channels must name one or more of normal, albedo, rough'
     for k in KEYS:
         if k in want:
             floors[k] = float(want[k])
-    lowered = [k for k in KEYS if floors[k] < base[k]]
-    if lowered and opt is None:
+    lowered = [k for k in KEYS if floors[k] < base[k] and (opt is None or k not in channels)]
+    if lowered:
         return base, None, 'surface_detail lowers the %s floor (%s) without a dated opt_out from Ryan' % (
             fac or 'default', ', '.join(lowered))
     return floors, opt, None
@@ -333,7 +336,7 @@ def main(job, cell, ship_json, masks=None):
             m['normal'], floors['normal'], m['albedo'], floors['albedo'], m['rough'], floors['rough'], m['texels'])
     if problem:
         verdict, msg = 'FAIL', 'detail check FAIL: %s; %s' % (problem, line)
-    elif low and opt:
+    elif low and opt and all(k in opt.get('channels', KEYS) for k in low):
         verdict, msg = 'OPT-OUT', 'OPT-OUT detail check: %s under the floor, Ryan %s: "%s"; %s' % (
             ', '.join(low), opt['date'], opt['ryan'], line)
     elif low:

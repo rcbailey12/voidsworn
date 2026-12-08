@@ -31,6 +31,10 @@ gdscript/warnings/confusable_local_usage=0
 gdscript/warnings/return_value_discarded=1
 gdscript/warnings/incompatible_ternary=0
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/ship_picture_export/plugin.cfg")
+
 [display]
 
 window/size/viewport_width=1920

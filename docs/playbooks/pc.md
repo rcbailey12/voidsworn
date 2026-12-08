@@ -315,14 +315,16 @@ repair. Both busy and idle ticks share one cooldown under `queue/` and launch re
 waits do not launch slot repairs. The worker logs releases and reasons for keeping a hold in `queue/logs/watcher.log`.
 A failed-attempt hold needs proof its owner stopped, free slot locks and no process naming the slot. The worker preserves
 the checkout if present, even if the owner never wrote `released`. After two hours,
-an unowned hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
+an unowned GPU hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
 process names the slot folder. The marker and any old checkout move to the slot's `saved-leftovers` folder. Nothing is deleted.
-For write-ledger holds, ship copies and manifest backups with matching bytes in the installed fleet, current tools or
-main, and rebuildable Godot caches do not need a second save. When unique leftovers exceed the 200 MB results cap, a GPU
-slot saves them on the same drive in `slots/slot_gpu_N/saved-leftovers/overflow-*`. It reads the copies back with SHA-256
+For write-ledger holds and resets, rebuildable Godot caches and ship exports with matching bytes in the installed fleet,
+current tools, main, or the source attempt's confirmed relay do not need a second save. When unique leftovers exceed the
+200 MB results cap, `slot_cpu` and the GPU slots save them on the same drive in their own `saved-leftovers/overflow-*`.
+The slot reads the copies back with SHA-256
 before removing the source files or resetting tracked changes. A later reset recognizes a loose file already saved at
 the same relative path with the same hash. The store allows up to 8 GiB and 32 saves per slot and respects the PC disk floor.
-If the save cannot be made or verified, `hold.txt` names the reason and the watcher retries. Other unproven holds still stay put.
+If the save cannot be made or verified, `hold.txt` names the reason and the watcher retries. A disk-floor hold says to
+free space so the watcher can retry automatically. Other unproven holds still stay put.
 The janitor can age out overflow saves after 24 hours once the exact saved files are proven on the source job's relay in
 `out_<checkout>/slot_leftovers/`. A results receipt without those bytes is not enough. Evidence folders with whole
 quarantined checkouts are not part of this trim.
@@ -341,8 +343,10 @@ Job wrappers use `PC_GPU_QUEUE_MODE` to check the queue mode, since even staged 
 unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
 headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
 Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
-checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. Only matching
-hook inputs are reset without a leftovers save. The bench keeps its results in `LB_HOME`, outside the checkout.
+checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. A bench
+switching pins in the same live lease can reset completed hook writes that still match the ledger without saving them
+as leftovers. For the next attempt, only matching declared hook inputs get that treatment. Unrecorded or changed
+files still go through the normal save and hold checks. The bench keeps its results in `LB_HOME`, outside the checkout.
 For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
 that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
@@ -475,9 +479,23 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
+The main watcher checks once a minute even with an empty queue. Below the GPU disk gate (42 GB with the default settings),
+it starts the installed janitor in the background. The shared lock prevents overlap and low-space runs can retry after ten minutes at that gate.
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
 janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
 priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
+
+Issue 3363 adds an oldest-first pass for four finished outputs. It removes only the named output, not its job folder.
+
+- `job<N>...` and `opus<N>...` scratch (`scratch` or `scratch_old_<time>`) goes only after the job ends and its recorded input pins are confirmed on GitHub. Every scratch file must match the confirmed relay byte for byte unless the job `FAILED` more than 24 hours ago. A `PASS` never ages out on its own because publish or install can still need it. Known bake maps, GLBs, backup blend files, export binaries and import caches can go. Source, unknown files and nested checkouts stay.
+  The Board keeps the failed-job exception because picks come from `PASS` relays and a failed attempt can be rerun from its pinned commit (R569 housekeeping, as with the failed `job2924r7` bake maps Ryan named on Dec 8).
+- `relay_stage_<job>/.../new` goes when the export ended, the receipt and logs match the current relay, and everything in `new` is a rebuildable export file or matches the relay. A staged copy of the export checkout also needs its checkout pin record on the relay. The surrounding packet stays.
+- Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
+- A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
+
+Low-space cleanup also clears clean, GitHub-confirmed relay clones directly under `board/issue-<N>/`, keeping the newest clone of each open issue (issue 3380).
+
+Live processes, queue bats, waiter scripts, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
 
 **Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
 relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)

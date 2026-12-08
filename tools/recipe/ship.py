@@ -62,7 +62,14 @@ elif cmd == 'concept':
         from PIL import Image
     except ImportError:
         print('Pillow missing: run 3_trace_hull.bat once (it installs scipy and Pillow into Blender\'s python)'); sys.exit(1)
-    im = Image.open(os.path.join(REPO, json.load(open(P))['concept']))
+    settings = json.load(open(P))
+    im = Image.open(os.path.join(REPO, settings['concept']))
+    if 'concept_crop' in settings:
+        # One unstretched view of an approved sheet, for both silhouette and shape reference.
+        left, top, right, bottom = settings['concept_crop']
+        if not (0 <= left < right <= im.width and 0 <= top < bottom <= im.height):
+            raise SystemExit('concept_crop must be inside the source picture')
+        im = im.crop((left, top, right, bottom))
     if 'raw' not in sys.argv[4:]: im = cutout(im)
     elif im.convert('RGBA').getextrema()[3][0] >= 250: im = im.convert('RGB')      # no alpha of its own: leave the cut to TRELLIS.2
     else: im = im.convert('RGBA')

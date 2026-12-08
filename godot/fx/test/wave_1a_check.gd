@@ -316,13 +316,20 @@ func _miss() -> void:
 	WEAP._miss_fade(fx, "las", s, {"p": exit}, from, fx.now, fx.now + 0.50, Color.WHITE, Vector3.BACK, 1.0)
 	row = _last_stk()
 	_check(int(row[19]) == 4, "a laser miss streaks in the laser kind (%d)" % int(row[19]))
+	var graze_before := fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false).size() \
+		+ fx.find_children("fx_weapon_lw_impact_glints*", "MeshInstance3D", true, false).size()
 	fx.now += 0.30
 	fx._run_later()
-	_check(cues.size() == n and fx.pools["stk"].emitted == streaks + 2, "pass-by cue and graze wait for the projectile")
+	var graze_mid := fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false).size() \
+		+ fx.find_children("fx_weapon_lw_impact_glints*", "MeshInstance3D", true, false).size()
+	_check(cues.size() == n and fx.pools["stk"].emitted == streaks + 2 and graze_mid == graze_before, "pass-by cue and graze wait for the projectile")
 	fx.now += 0.12
 	fx._run_later()
 	_check(cues.size() == n + 1 and cues[-1] == "shot_pass_by", "pass-by cue plays at the target plane")
-	_check(fx.pools["stk"].emitted == streaks + 3 and int(_last_stk()[19]) == 8 and s._hit_i == 0, "close shield graze sparks without triggering shield damage FX")
+	var graze_after := fx.find_children("fx_weapon_lw_shield_arc*", "MeshInstance3D", true, false).size() \
+		+ fx.find_children("fx_weapon_lw_impact_glints*", "MeshInstance3D", true, false).size()
+	_check(graze_after == graze_before + 1 and fx.pools["stk"].emitted == streaks + 2 and s._hit_i == 0,
+		"close shield graze emits authored flipbook without triggering shield damage FX")
 
 
 # Artoo on PR 1699: the battle sets up its effects before it builds its Sfx node, so fx.setup sees no sound; a miss's
