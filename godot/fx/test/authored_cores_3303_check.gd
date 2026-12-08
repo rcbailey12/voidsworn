@@ -137,7 +137,7 @@ func _run_mode(split_val: String) -> void:
 	var death_cases := [
 		["corsair", "cruiser", "core_hullbreaker"],
 		["deathless", "cruiser", "core_eclipse"],
-		["hegemony", "cruiser", "death/cruiser/flash"],
+		["hegemony", "cruiser", "death/cruiser/cool"],
 		["ithar", "cruiser", "lw_core_glasswright_death"],
 		["voidsworn", "wing", "core_wing"],
 	]
@@ -150,15 +150,32 @@ func _run_mode(split_val: String) -> void:
 		CORE.death_body(fx, s, Vector3.ZERO, Vector3.UP, fx.now, tier, false, s.xf(), 1.0, 0.40)
 		var card := _live_core(fx)
 		_verify_core_node(card, "%s death %s/%s" % [tag, fac, tier], want)
+		if fac == "hegemony" and card != null:
+			var hm := card.material_override as ShaderMaterial
+			var fr: Vector2 = hm.get_shader_parameter("frame_range")
+			_check(fr.x >= 5.0, "%s Meridian death skips shock-ring cells 0..4 (start %.1f)" % [tag, fr.x])
 		await _advance(fx, 0.8)
 
-	# 3. Station fall uses authored core_station flipbook for Corsair, Eclipse and Glasswright,
+	# 2b. Glasswright full death (DEATH_LIFE) draws cropped active-cell glass_core through PILOT.GLASS.
+	var glass_s = _ship(world, fx, "die_ithar_full", "ithar", "Cruiser")
+	CORE.death_body(fx, glass_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, glass_s.xf(), 1.0, CORE.DEATH_LIFE)
+	var gcard := _live_core(fx)
+	_check(gcard != null, "%s Glasswright full death spawns authored stored-light core" % tag)
+	if gcard != null:
+		var gm := gcard.material_override as ShaderMaterial
+		_check(gm != null and bool(gm.get_shader_parameter("glass_core"))
+			and is_equal_approx(float(gm.get_shader_parameter("impact_cell_end")), 4.0)
+			and (gm.get_shader_parameter("atlas_rect") as Vector4).z < 0.5,
+			"%s Glasswright full death crops lw_core_glasswright_death to active cells 1..4" % tag)
+	await _advance(fx, 0.8)
+
+	# 3. Station fall uses authored core_station flipbook in warm FLAME mode for Corsair, Eclipse and Glasswright,
 	#    while a non-station shipless capital blast keeps its faction core.
 	var non_station_caps := {
 		"corsair": "core_hullbreaker",
 		"deathless": "core_eclipse",
 		"ithar": "lw_core_glasswright_death",
-		"hegemony": "death/capital/flash",
+		"hegemony": "death/capital/cool",
 	}
 	for fac in non_station_caps:
 		CORE.death_body(fx, null, Vector3.ZERO, Vector3.UP, fx.now, "capital", false, null, 1.0, 0.40, fac)
@@ -182,8 +199,10 @@ func _run_mode(split_val: String) -> void:
 		await process_frame
 		var st_card := _live_core(fx)
 		_verify_core_node(st_card, "%s station_fall %s" % [tag, st_fac], "core_station")
-		_check(st_card != null and str(st_card.get_meta("core_atlas_kind", "")) == "core_station",
-			"%s station_fall %s selects core_station over faction/glass style" % [tag, st_fac])
+		var st_mat := st_card.material_override as ShaderMaterial if st_card != null else null
+		_check(st_card != null and str(st_card.get_meta("core_atlas_kind", "")) == "core_station"
+			and st_mat != null and is_equal_approx(float(st_mat.get_shader_parameter("mode")), CORE.FLAME),
+			"%s station_fall %s forces FLAME mode and selects core_station over faction/glass style" % [tag, st_fac])
 		await _advance(fx, 1.2)
 		station.queue_free()
 		await process_frame
@@ -202,6 +221,8 @@ func _run_mode(split_val: String) -> void:
 func _run() -> void:
 	var core_script: Script = CORE
 	_check(not core_script.get_script_constant_map().has("CORE_BODY"), "CORE_BODY procedural shader constant is retired")
+	_check(not CORE.CORE_FLIPBOOK.contains("lum * 0.85") and not CORE.CORE_FLIPBOOK.contains("sqrt(baked_heat)"),
+		"CORE_FLIPBOOK uses optical-depth/density-weighted heat without straight-alpha lum saturation or sqrt compression")
 	var old := OS.get_environment("VS_LAYER_SPLIT")
 	await _run_mode("")
 	await _run_mode("all")

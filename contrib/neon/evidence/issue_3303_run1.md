@@ -67,3 +67,16 @@ First `core_station` bake (3 chamber emitters) showed an accidental heart-like s
 - Expanded `godot/fx/test/authored_cores_3303_check.gd` to test `station_fall` as Corsair, Eclipse (`deathless`), and Glasswright (`ithar`) (all selecting `core_station`), plus non-station shipless capital blasts (confirming none picks `core_station`).
 - Added `"do": "station_fall"` support to `godot/bench/look_bench.gd` and a `c3303_station_fall` row at cams 170 and 26 to `godot/bench/look_moments_3303.json`.
 
+## Run 2 Visual Fixes (PR #3332 `look_3303_r1.md`, Dec 8 2026)
+
+1. **Volumetric `CORE_FLIPBOOK` heat, AgX fire grade, and soft alpha (`godot/fx/layers/core.gd`):**
+   - Dropped unpremultiplied `lum * 0.85` saturation and `sqrt(baked_heat)` compression; heat now comes from volumetric optical depth (`thick.r`) and density-weighted heat (`thick.b * gas.a`) normalized by per-atlas `atlas_grade`.
+   - Added AgX-safe `flame_grade()` (pulling green `^2.4`, blue `^3.4`, rolling red smoothly at `cap = 1.08` on broad lobes and `2.25` only in the tight top-depth heart `> 0.84`) and passed each faction's real `death.rim` color into `PILOT.fire_ramp`, restoring warm orange-amber fire with red-orange ember fringes instead of flat cream/brown cutouts.
+   - Replaced the `smoothstep(0.02, 0.42, gas.a)` hard alpha edge with soft power-curve coverage `pow(gas.a * grade.y, 1.35)` weighted by heat so outer lobes feather organically into space and late embers fade translucently.
+2. **Meridian core (`death/*/cool` cells 6..14):** Switched `meridian_small`, `meridian_cruiser`, and `meridian_capital` away from `death/*/flash` circular shock-ring cells `0..3` to billowing volumetric `death/*/cool` cells `6..14` with Directorate cool steel-blue `GUTTER` shading (no white-out).
+3. **Eclipse `GUTTER` mode:** Deep saturated violet/indigo outer tendrils (`pow(norm_mid, 3.0)` -> `pow(norm_mid, 1.8) * 1.18`) with a small faction-tinted collapsing knot and soft translucent alpha instead of flat 205-222 grey-white paint.
+4. **Station fall (`station == true`):** Forced warm industrial `FLAME` mode (`LOOK.core(LOOK.FALLBACK)`, `metal_fire = true`) regardless of holder faction (Eclipse/Glasswright stations no longer run in `GUTTER`/`GLASS`), and capped station blowout extent to `22.0 * beat` so cam 26 frames the blowout around the tower instead of filling the viewport.
+5. **Glasswright death core (`godot/fx/layers/pilot.gd`):** Added `glass_core` uniform for `PILOT.GLASS` `"core"` cropping `lw_core_glasswright_death` to its actual authored burst `(0.36, 0.34, 0.31, 0.31)` across active cells `1..4` (instead of uncropped 16-frame playback hitting empty black cells 5..15), shaded with opalescent cyan-pearl stored light and drawn-cane prism dispersion while keeping `pilot_kind` and `pilot_origin` intact for `pilot_layer_checks`.
+6. **Scope boundary:** Left `_shield_crackle` (kind 13) untouched for issue #3323 (PR #3330).
+
+
