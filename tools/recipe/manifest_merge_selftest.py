@@ -192,6 +192,8 @@ def exercise_scratch(root, failed):
 
     def run_check(command, log):
         snapshot = Path(command[4])
+        # Issue 3018 run 3: the install checks read the stage 5 job like the plain stage 7 check does.
+        assert f'src={job.resolve()}' in command and 'install=1' in command, command
         (snapshot / (CODE + '_check.json')).write_text('{}', encoding='utf-8')
 
     def install(project, code, snapshot, expected, refresh, readback):
