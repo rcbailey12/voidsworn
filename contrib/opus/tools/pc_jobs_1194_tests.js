@@ -113,10 +113,11 @@ for (const [name, q, dir] of [['watcher_b.bat', 'queue_b', 'build_b']]) {
   const w = read(path.join(PC, name)).replace(/\r\n/g, '\n');
   assert(w.includes(`if not exist ${q}\\failed mkdir ${q}\\failed`), name + ' makes the failed folder');
   const gate = '';
-  const claim = `-File "%RC_HELPER%" queue-start "%~dp0${q}" "%J%"${gate}\nif errorlevel 1 goto claim_failed`;
+  // Issue 3297: the watcher runs from tools_live, so its queue lives under WATCH_ROOT, not beside the script.
+  const claim = `-File "%RC_HELPER%" queue-start "%WATCH_ROOT%\\${q}" "%J%"${gate}\nif errorlevel 1 goto claim_failed`;
   assert(w.includes(claim) && w.indexOf(claim) < w.indexOf(`pushd ${dir}`), name + ' claims the job before running it');
-  assert(w.includes(`"%ComSpec%" /d /c call "%~dp0${q}\\running\\%J%" >> "%~dp0${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
-  assert(w.includes(`-File "%RC_HELPER%" queue-finish "%~dp0${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');
+  assert(w.includes(`"%ComSpec%" /d /c call "%WATCH_ROOT%\\${q}\\running\\%J%" >> "%WATCH_ROOT%\\${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
+  assert(w.includes(`-File "%RC_HELPER%" queue-finish "%WATCH_ROOT%\\${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');
 }
 const watcher = read(path.join(PC, 'watcher.bat')).replace(/\r\n/g, '\n');
 assert.match(watcher, /\n:refresh_tools\n[\s\S]*?-Build tools_live[\s\S]*?-Build build/, 'the main watcher refreshes tools_live and build tools between jobs');

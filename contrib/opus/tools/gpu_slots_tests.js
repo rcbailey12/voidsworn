@@ -538,15 +538,21 @@ async function liveClaimWaits() {
   assert.equal(used(dead).length, 0);
   assert.equal(dead.read('gpu_solo'), null);
 
-  // Issue 3182: time behind a live solo claim does not count, for a shared or a solo waiter; the solo's own watchdog
-  // ceiling bounds it. LIGHT3062R3 timed out after 3600 s behind other jobs' 34 to 123 minute solo steps.
+  // Issue 3182: a verified timing hold pauses the resource wait. A solo waiter still has a total limit (3297).
   for (const mode of ['shared', 'solo']) {
     const long = setup('live-solo-long-' + mode);
     assert(await long.step(solo, undefined, { tx }));
     const longClock = fakeClock(() => { if (longClock.t === 7380000) long.write('gpu_slot_1', null), long.write('gpu_solo', null); });
-    const admitted = await admit(long, { ...holder(2, mode), issue: 'next step' }, { waitSeconds: 300, clock: longClock, tx });
-    assert.equal(admitted.token, '2');
-    assert.equal(longClock.t, 7380000, mode + ' waiter must wait out a 123 minute live solo step and then start');
+    const waiting = admit(long, { ...holder(2, mode), issue: 'next step' }, { waitSeconds: 300, clock: longClock, tx });
+    if (mode === 'solo') {
+      await fails(waiting, /timed out at the 5700 second total solo wait limit/);
+      assert.equal(longClock.t, 5700000);
+      assert.equal(long.read('gpu_wait_2'), null, 'the capped solo leaves the queue');
+      assert.equal(long.read('gpu_slot_1').token, solo.token, 'the live solo is not interrupted');
+    } else {
+      assert.equal((await waiting).token, '2');
+      assert.equal(longClock.t, 7380000, 'a shared waiter still waits out the 123 minute live solo');
+    }
   }
   const ended = setup('live-solo-then-gate');
   assert(await ended.step(solo, undefined, { tx }));

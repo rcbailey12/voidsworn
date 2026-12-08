@@ -1026,7 +1026,7 @@ function importCache({ tmp, vt, attempt, slot, run, runScript }, { one, two, scr
   console.log('PASS slot imports: full cold import, completed warm import, nearby private seed in the write ledger, and no hold on reuse');
 }
 
-async function heldSlots({ tmp, env, attempts, run, runScript, startReset }, { one, two }) {
+async function heldSlots({ tmp, env, attempts, run, runScript, startReset, sleeper }, { one, two }) {
   // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
   const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
   const first = path.join(holdRoot, 'slots', 'slot_gpu_1'), second = path.join(holdRoot, 'slots', 'slot_gpu_2');
@@ -1171,7 +1171,8 @@ async function heldSlots({ tmp, env, attempts, run, runScript, startReset }, { o
   assert.match(read(path.join(third, 'owner.txt')), /released .*owner and holder ended/);
 
   fs.unlinkSync(path.join(entrant, 'slot.txt'));
-  r = run({ ...holdEnv, PC_GPU_QUEUE_TOKEN: tokens[1] }, 'slot', entrant, 'new', two);
+  const failedOwner = sleeper();
+  r = run({ ...holdEnv, PC_TEST_SLOT_OWNER_PID: String(failedOwner), PC_GPU_QUEUE_TOKEN: tokens[1] }, 'slot', entrant, 'new', two);
   assert.equal(r.status, 0, r.out);
   const output = path.join(entrant, 'untouched-output.txt');
   write(output, 'proof outside slot');
@@ -1185,6 +1186,11 @@ async function heldSlots({ tmp, env, attempts, run, runScript, startReset }, { o
   const agedFailure = new Date(Date.now() - 901000);
   fs.utimesSync(failureHold, agedFailure, agedFailure);
   r = run(holdEnv, 'slotqueuesweep');
+  assert.match(r.out, /slot process .* may still run/, r.out);
+  assert(fs.existsSync(failureHold), 'a released but live job keeps an aged failed hold');
+  killTestPid(failedOwner, 'SIGKILL');
+  assert(waitFor(() => gone(failedOwner), 5000), 'the failed job owner stopped');
+  r = run(holdEnv, 'slotqueuesweep');
   assert.equal(r.status, 0, r.out);
   assert(!fs.existsSync(failureHold), 'the aged failed hold is reclaimed: ' + r.out);
   const evidence = path.join(entrant, 'gpu_slot_recovery');
@@ -1196,6 +1202,48 @@ async function heldSlots({ tmp, env, attempts, run, runScript, startReset }, { o
   console.log('PASS 3249 warm reservations, last GPU step release, orphan identities and aged failure evidence');
 
   console.log('PASS held GPU slots: immediate, wait and aged events, no claim or retry spent, backup before merge release, warm slot reused');
+}
+
+function healSlotCopies({ vt, attempt, slot, run }, { two }) {
+  const holdEnv = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const entrant = attempt('dec8_slot1', 1);
+  let r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
+  const first = slot('slot_gpu_1'), conflictRepo = path.join(first, 'repo');
+  const map = 'godot/gen/bench/ship-map.bin';
+  write(path.join(conflictRepo, map), 'fixture map');
+  fs.truncateSync(path.join(conflictRepo, map), 201 * 1024 * 1024);
+  const installedMap = path.join(vt, 'build', map);
+  fs.mkdirSync(path.dirname(installedMap), { recursive: true });
+  fs.linkSync(path.join(conflictRepo, map), installedMap);
+  const backup = 'godot/assets/ships/manifest.json.bak_main';
+  write(path.join(conflictRepo, backup), '{"ships":{}}\n');
+  const toolsBackup = 'godot/assets/ships/manifest.json.bak_tools';
+  write(path.join(conflictRepo, toolsBackup), '{"ships":{"fixture":1}}\n');
+  write(path.join(vt, 'tools_live/current.txt'), 'aaaaaaaaaaaa\n');
+  write(path.join(vt, 'tools_live/aaaaaaaaaaaa/godot/assets/ships/manifest.json'), '{"ships":{"fixture":1}}\n');
+  write(path.join(conflictRepo, 'godot/.godot/cache'), 'rebuildable');
+  const unique = path.join(conflictRepo, 'godot/assets/ships/manifest.json.bak_unique');
+  write(unique, '{"ships":{"unique":1}}\n');
+  const ledgerHold = path.join(first, 'hold.txt');
+  write(ledgerHold, `last job left files\nlast use: ${entrant} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
+  const overTwoHours = new Date(Date.now() - 7201000);
+  fs.utimesSync(ledgerHold, overTwoHours, overTwoHours);
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /1 unique or unproven leftover.*manifest\.json\.bak_unique/, r.out);
+  assert(fs.existsSync(ledgerHold), 'even an aged write-ledger hold keeps unique work');
+  fs.renameSync(unique, path.join(entrant, 'unique-manifest-evidence.json'));
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /released: only rebuildable or already saved leftovers/, r.out);
+  assert(!fs.existsSync(ledgerHold) && !fs.existsSync(conflictRepo));
+  const saved = path.join(first, 'saved-leftovers');
+  const original = path.join(saved, fs.readdirSync(saved)[0], 'original_repo');
+  assert.equal(fs.statSync(path.join(original, map)).size, 201 * 1024 * 1024);
+  assert.equal(read(path.join(original, backup)), '{"ships":{}}\n');
+  assert.equal(read(path.join(original, toolsBackup)), '{"ships":{"fixture":1}}\n');
+  assert.equal(read(path.join(original, 'godot/.godot/cache')), 'rebuildable');
+  console.log('PASS 3297: over-cap copies and caches move aside without a ZIP, but a single unique manifest keeps the hold');
 }
 
 async function lifecycle({ tmp, vt, attempt, slot, holders, run, startReset, sleeper }, { one, two, changed }) {
@@ -1551,6 +1599,7 @@ const cases = {
   fleet: warmFleet,
   imports: importCache,
   holds: heldSlots,
+  heal: healSlotCopies,
   life: lifecycle,
   cpu: cpuSlot,
 };
@@ -1581,12 +1630,12 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--holds-only') ? ['holds'] :
+  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal'] :
     process.argv.includes('--imports-only') ? ['imports'] : process.argv.includes('--bench-hook-only') ? ['benchHook']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'imports', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'imports', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);
