@@ -511,26 +511,26 @@ func _check_shaders_and_assets() -> void:
 		if img == null: continue
 		if path.contains("p1_galaxy"):
 			var center := img.get_pixel(exp_size.x / 2, exp_size.y / 2)
-			# The plate has no baked elliptical cutoff now. Its faint outer glow has
-			# successive falloff bands and the rectangular export ends near black.
+			# Issue 3120: the plate ends in its inscribed ellipse. Its outer glow fades in
+			# successive bands inside the ellipse and the rectangular export edge is exactly black.
 			var border_peak := 0.0
 			var dust_peak := 0.0
 			var rings := [0.0, 0.0, 0.0]
 			var half_size := Vector2(exp_size - Vector2i.ONE) * 0.5
 			for i in 72:
-				var axis := Vector2.from_angle(TAU * float(i) / 72.0)
-				axis /= maxf(absf(axis.x), absf(axis.y))
+				var round_axis := Vector2.from_angle(TAU * float(i) / 72.0)
+				var axis := round_axis / maxf(absf(round_axis.x), absf(round_axis.y))
 				var border := img.get_pixelv(Vector2i((Vector2.ONE + axis) * half_size))
 				border_peak = maxf(border_peak, maxf(maxf(border.r, border.g), maxf(border.b, border.a)))
 				for j in rings.size():
-					var c := img.get_pixelv(Vector2i((Vector2.ONE + axis * [0.82, 0.91, 0.98][j]) * half_size))
+					var c := img.get_pixelv(Vector2i((Vector2.ONE + round_axis * [0.45, 0.60, 0.75][j]) * half_size))
 					rings[j] += maxf(c.r, maxf(c.g, c.b)) / 72.0
 				for r: float in [0.18, 0.32, 0.49, 0.64]:
 					dust_peak = maxf(dust_peak, img.get_pixelv(Vector2i((Vector2.ONE + axis * r) * half_size)).a)
 			_check(center.r > 0.7 and center.a < 0.12 and dust_peak > 0.6,
 				"%s has a bright core and dust-only alpha with dense lanes (R %.2f, core alpha %.2f, dust peak %.2f)"
 				% [path.get_file(), center.r, center.a, dust_peak])
-			_check(rings[0] > rings[1] and rings[1] > rings[2] * 2.0 and rings[2] > 0.005 and border_peak <= 3.0 / 255.0,
+			_check(rings[0] > rings[1] * 1.5 and rings[1] > rings[2] * 1.5 and rings[2] > 0.002 and border_peak == 0.0,
 				"%s has a graded outer halo and a near-black export boundary (rings %s, peak %.4f)"
 				% [path.get_file(), rings, border_peak])
 	var dither := ResourceLoader.load("res://world/sky/hs_dither.png") as Texture2D
