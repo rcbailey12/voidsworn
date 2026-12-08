@@ -237,9 +237,10 @@ the deaths and the color file", Ryan answered "yes ... agree with you". Eclipse 
   Nov 21 2026, "Yes make it a violet core", issue 1503; replaces R263's green core): no green is left in that file. The hull paint lives in
   tools/blender/kits/eclipse/stack.py: until that stack is repainted and the hulls rebaked (contrib/opus/plans/eclipse_1419.md),
   the installed E11 to E14 hulls still show the old green corona.
-- **Panels (R243, Ryan Nov 13):** precise, dead even, ordered and aligned across hull and shade, with recessed seams and
-  slight relief. Keep E11's accepted dark violet-black colour. This is machine precision; the Hullbreakers' irregular
-  patchwork is their own. The thin uneven corona must read at camera 170, including E12's ring segments. The core glows
+- **Finish (E15 Gatehouse r20, issue 3374, Ryan Dec 8):** satin violet-obsidian, smoked violet ports and thin pale-violet
+  trim. Cut fine etched lines into broad machined bands that follow the hull and shade, with no rows of box recesses,
+  raised square plates, camo or added peen brush. Keep the ship's shape. The thin corona must read at camera 170,
+  including E12's ring segments. The core glows
   violet-white (Nov 20, all violet), white-hot only at its very centre, and reads at camera 170.
 - **Guns sit (R256, Ryan Nov 15):** clear of the shades: on mounts at the shade's heart or root firing over its plates (E13),
   or at the centre of a ring (E14, being redesigned). This replaces "behind the shade's rim, firing through gaps between plates".

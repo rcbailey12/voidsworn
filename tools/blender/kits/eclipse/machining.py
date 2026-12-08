@@ -9,7 +9,8 @@ from surface_layout import area2, grid, inset, intersect, rect
 
 
 CUT_MASK = 'ps_eclipse_cut'
-BAND_FINISH = 'ps_eclipse_band'
+FRAME = 'ps_frame'
+CUT_RELIEF = 'ps_panel_cut'
 # Fractions of ship length. Both the mouth and floor are real mesh edges.
 DEPTH = .00105
 WIDTH = .00135
@@ -84,7 +85,7 @@ def _register(poly, length, band, service):
     # On curved bands, U runs along the arc and V is measured from its
     # cross-section centre. The same V register follows each ring facet.
     # On the cage/frames, the local service grid is closer together.
-    pitch_u, pitch_v = ((.048, .030) if band else (.032, .024))
+    pitch_u, pitch_v = ((.105, .060) if band else (.032, .024))
     us = _stations(lo, hi, pitch_u * length, 4 * w, centre=not band)
     vs = _stations(bot, top, pitch_v * length, 4 * w, centre=True)
     if band and bot + 4 * w < 0 < top - 4 * w:
@@ -110,7 +111,9 @@ def _register(poly, length, band, service):
             continue
         for u in us:
             add('cross seam', rect(u - .72 * w, u + .72 * w, a, b), .74 * depth, .36 * w)
-        if not service and not band:
+        # Broad armour bands stay clear. Keep covers only where they serve
+        # the cage or its frames, not as a row of boxes across the shade.
+        if not service:
             continue
         xs = [lo, *us, hi]
         for x0, x1 in zip(xs, xs[1:]):
@@ -146,17 +149,19 @@ def _facets(mesh, poly, triangles):
 def machine(obj, length, bands, *, service=False, audit=None):
     mesh = obj.data
     original = [v.co.copy() for v in mesh.vertices]
-    vertices, faces, mask, finish, slots, smooth = list(original), [], [], [], [], []
+    vertices, faces, mask, frames, slots, smooth = list(original), [], [], [], [], []
+    relief = [0.] * len(original)
     mesh.calc_loop_triangles()
     triangles = {}
     for tri in mesh.loop_triangles:
         triangles.setdefault(tri.polygon_index, []).append((tuple(tri.vertices), tri.normal.copy()))
     skin = BVHTree.FromPolygons(original, [t.vertices[:] for t in mesh.loop_triangles], all_triangles=True)
 
-    def face(ids, slot, use_smooth, cut=0., polish=0.):
-        faces.append(tuple(ids))
+    def face(ids, slot, use_smooth, cut=0., frame=None):
+        ids = tuple(ids)
+        faces.append(ids)
         mask.append(cut)
-        finish.append(polish)
+        frames.extend(frame(i) if frame else (0., 0., 0.) for i in ids)
         slots.append(slot)
         smooth.append(use_smooth)
 
@@ -170,7 +175,7 @@ def machine(obj, length, bands, *, service=False, audit=None):
             if audit and poly.area >= MIN_FACE_AREA:
                 audit(obj, poly.index, poly.normal, None, [])
             continue
-        (direction, datum, station, polish) = band or (Vector((1, 0, 0)), Vector(), 0., 0.)
+        (direction, datum, station) = band or (Vector((1, 0, 0)), Vector(), 0.)
         count = 0
         for ids, points, n in _facets(mesh, poly, triangles):
             u = direction - n * n.dot(direction)
@@ -186,6 +191,10 @@ def machine(obj, length, bands, *, service=False, audit=None):
             def world(p, depth=0.):
                 return base + u * p[0] + v * p[1] - n * depth
 
+            def frame(i):
+                p = vertices[i] - base
+                return p.dot(u) / length, p.dot(v) / length, 1.
+
             cuts = _register(outline, length, band is not None, service)
             # Front and back tooling must leave a web in thin core petals,
             # frames and folded flanges. Only check near the intended depth.
@@ -198,7 +207,7 @@ def machine(obj, length, bands, *, service=False, audit=None):
                         cut.depth = min(cut.depth, thickness * .39)
             cuts = [cut for cut in cuts if cut.depth >= .00010 * length]
             if not cuts:
-                face(ids, slot, poly.use_smooth, polish=polish)
+                face(ids, slot, poly.use_smooth, frame=frame)
                 continue
             coords, heights = list(outline), [0.] * len(outline)
             contours = [tuple(range(len(outline)))]
@@ -219,10 +228,11 @@ def machine(obj, length, bands, *, service=False, audit=None):
                 else:
                     index.append(len(vertices))
                     vertices.append(world(xy_i, heights[i]))
+                    relief.append(min(heights[i] / (.0016 * length), 1.))
             for tri, region in zip(tris, regions):
                 which = max(region, default=0)
                 cut = 0. if not which else (1. if which % 2 == 0 else .38)
-                face((index[i] for i in tri), slot, poly.use_smooth and not which, cut, polish)
+                face((index[i] for i in tri), slot, poly.use_smooth and not which, cut, frame)
             if audit:
                 audit(obj, poly.index, n, world, cuts)
             count += len(cuts)
@@ -231,11 +241,23 @@ def machine(obj, length, bands, *, service=False, audit=None):
 
     if not any(mask):
         return
+    # Like Gatehouse, give the actual recessed floors their own dark coat.
+    # Walls stay in the parent coat, so the light shows the two cut edges.
+    from kit import mat
+
+    dark = mesh.materials.find('dark')
+    if dark == -1:
+        dark = len(mesh.materials)
+        mesh.materials.append(mat('dark'))
+    slots = [dark if cut == 1. else slot for slot, cut in zip(slots, mask)]
     mesh.clear_geometry()
     mesh.from_pydata(vertices, [], faces)
     mesh.polygons.foreach_set('material_index', slots)
     mesh.polygons.foreach_set('use_smooth', smooth)
-    for key, values in ((CUT_MASK, mask), (BAND_FINISH, finish)):
-        layer = mesh.attributes.new(key, 'FLOAT', 'CORNER')
-        layer.data.foreach_set('value', [values[p.index] for p in mesh.polygons for _ in p.loop_indices])
+    cut_layer = mesh.attributes.new(CUT_MASK, 'FLOAT', 'CORNER')
+    cut_layer.data.foreach_set('value', [mask[p.index] for p in mesh.polygons for _ in p.loop_indices])
+    frame_layer = mesh.attributes.new(FRAME, 'FLOAT_VECTOR', 'CORNER')
+    frame_layer.data.foreach_set('vector', [value for uvw in frames for value in uvw])
+    relief_layer = mesh.attributes.new(CUT_RELIEF, 'FLOAT', 'POINT')
+    relief_layer.data.foreach_set('value', relief)
     mesh.update()

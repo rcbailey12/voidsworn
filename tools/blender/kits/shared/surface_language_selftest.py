@@ -416,9 +416,10 @@ def check_eclipse_coverage(pilot_glb=None, *, layout_only=False):
         ship = variants.build(deathless_E12)
     missed = [f'{obj} face {index}' for (obj, index), cut in checked.items() if not cut]
     assert len(checked) > 0 and not missed, 'large Eclipse faces without cut geometry: ' + ', '.join(missed[:20])
-    for region in ('core', 'frame', 'ring'):
+    for region in ('core', 'frame'):
         assert covered[region]['access cover'], f'{region}: no recessed covers'
         assert covered[region]['service seam'] or covered[region]['band seam'], f'{region}: no structural seams'
+    assert covered['ring']['band etch'] and not covered['ring']['access cover'], 'ring is not an etched band'
     for arc, _, _ in deathless_E12.ARCS_T:
         for side in ('p', 's'):
             name = f'E12_arc_{arc}_{side}'
@@ -521,7 +522,7 @@ def check_materials():
     from eclipse import stack as eclipse_finish
     from hegemony import stack as meridian_finish
     from voidsworn import stack as sunward_finish
-    from eclipse.machining import BAND_FINISH, CUT_MASK
+    from eclipse.machining import CUT_RELIEF, FRAME
     from paint_stack import Ctx, node, patchwork, surface_line, zone_material
 
     mask = bpy.data.images.new('dummy_masks', 4, 4)
@@ -539,22 +540,22 @@ def check_materials():
         base = node(ctx.nt, 'ShaderNodeRGB').outputs[0]
         with patch('paint_stack.surface_line', wraps=surface_line) as lines:
             col, seam = patchwork(ctx, stack, base, 1)
-        assert seam is None, f'{zone}: the bake drew a structural seam'
+        assert (seam is not None) == (stack is eclipse_finish), f'{zone}: unexpected finish relief'
         if stack is meridian_finish:
             assert col != base and lines.call_count == 3  # ink registration bars only
         else:
             assert not lines.called, f'{zone}: the bake still has a projected surface register'
         if stack is eclipse_finish:
             attrs = {n.attribute_name for n in ctx.nt.nodes if n.type == 'ATTRIBUTE'}
-            assert attrs == {CUT_MASK, BAND_FINISH}, 'machining finish does not come directly from the cut skin'
+            assert attrs == {FRAME, CUT_RELIEF}, 'machining finish does not come directly from the cut skin'
         else:
             assert not getattr(ctx, 'tool_profiles', None)
         assert not stack.ZONES[zone].get('rivets', stack.LAYERS['rivets']), zone
         material = zone_material(stack, zone, 'H', mask, {'scuffs': mask, 'rivets': mask}, [], None, [])
-        assert not any(n.label == 'NORMAL_PATCHWORK_HEIGHT' for n in material.node_tree.nodes)
+        assert any(n.label == 'NORMAL_PATCHWORK_HEIGHT' for n in material.node_tree.nodes) == (stack is eclipse_finish)
         orm = next(n for n in material.node_tree.nodes if n.label == 'ORM')
         ao = orm.inputs[0].links[0].from_node
-        assert (ao.label == 'TOOL_PROFILE_AO') == (stack is eclipse_finish)
+        assert ao.label != 'TOOL_PROFILE_AO'
         assert orm.inputs[1].is_linked
     print('PASS R549: paint uses modelled relief, with no projected seams, covers or rivet rows')
 

@@ -926,41 +926,11 @@ def plate_slab(bot, nrm, t, bevel=0.35, rivets=True, lift=0.0, rr=0.03):
 
 
 # ---------------------------------------------------------------------------------------------------- machined bands
-def _arc_fittings(K, name, rings, faces, keepouts):
-    """Restore the old raised block and frame rhythm as hardware, not a skin grid."""
-    from geom import loft_surface
-    buckets = {'gunv': ([], []), 'shade2': ([], [])}
-    for _, _, (a, b, c, d), normal, span, width in loft_surface(rings, faces):
-        if normal.z < -.1 or span < .26 or width < .26:
-            continue
-        centre = (a + b + c + d) / 4
-        half_length = min(.15 / span, .32)
-        half_width = min(.15 / width, .32)
-        if any((centre - Vector(p)).length < r + .23 for p, r in keepouts):
-            continue
-
-        for mat, scale, seat, height in (('gunv', 1.0, 0.0, .065), ('shade2', .73, .065, .055)):
-            quad = []
-            for u_sign, v_sign in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                u, v = .5 + u_sign * half_length * scale, .5 + v_sign * half_width * scale
-                quad.append(a.lerp(d, u).lerp(b.lerp(c, u), v) + normal * seat)
-            (verts, polys), _ = plate_slab(quad, normal, height, bevel=.10, rivets=False)
-            vv, ff = buckets[mat]
-            base = len(vv)
-            vv.extend(verts)
-            ff.extend(tuple(base + v for v in f) for f in polys)
-
-    for mat, (verts, polys) in buckets.items():
-        if polys:
-            K._obj(f'{name}_clamps_{mat}', verts, polys, mat, grp='hull')
-
-
-def lay_panels(K, name, rings, faces, inv, *, mats=('shade2', 'violet'), **_legacy):
+def lay_panels(K, name, rings, faces, inv, **_legacy):
     """Register the bands on their skin. Do not lay flush cards over the cuts."""
     from geom import loft_surface
 
     faces = tuple(faces)
-    is_arc = inv == 'arc_plates'
     n = len(rings[0])
     # Some sheets passed every second or third ring to the old inlay
     # builder. Cut the actual loft faces, not those coarser overlay spans.
@@ -986,9 +956,7 @@ def lay_panels(K, name, rings, faces, inv, *, mats=('shade2', 'violet'), **_lega
             continue
         direction = ((d + c) - (a + b)).normalized()
         # A band's across-track zero lies between its edges, not on an atlas seam.
-        entries[i * n + j] = direction, (a + b) / 2, stations[i], (i % len(mats)) / max(len(mats) - 1, 1)
-    if is_arc:
-        _arc_fittings(K, name, rings, faces, [(tuple(c), r) for c, r in K.keepouts])
+        entries[i * n + j] = direction, (a + b) / 2, stations[i]
     if inv:
         for iid in ([inv] if isinstance(inv, str) else inv):
             K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=bool(entries),
@@ -1001,8 +969,7 @@ def finish_surfaces(K, *, audit=None):
     from eclipse.machining import machine
 
     if getattr(K, 'own_surface_finish', False):
-        # issue 1423 run 14: a sheet with its own reviewed Eclipse finish (E15's frame finish) takes no machined register:
-        # on E15 it cut corrugated grooves down the spine, which Neon rejected in run 10
+        # E15 already cuts its own courses, etches and port recesses into the skin.
         return
 
     bands = getattr(K, '_eclipse_bands', {})

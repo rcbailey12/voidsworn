@@ -39,17 +39,50 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin, lin_raw
 FACTION = 'deathless'
 
 
+# Gatehouse r20 (issue 1423) is the faction finish. The old hulls keep their
+# outlines, fittings and light locations. Only the surface machining and coat change.
+GATEHOUSE_FINISH = dict(
+    rim_ports=True,
+    panel_cut_relief=1.65,
+    grain_around=600,
+    grain_along=120,
+    brush=0.6,
+    trace=0.2,
+    trace_band=(0.56, 0.7),
+    trace_relief=0.4,
+    edge_groove=(0.0015, 0.0055, 0.85, 0.45),
+    corona=dict(base=0.75, arc=0.35, hot=0.6, breaks=(-0.2, -0.1), rim_mix=0.85),
+    zones=dict(
+        shade=dict(rough=0.38, metal=0.18),
+        shade2=dict(rough=0.4, metal=0.3),
+        violet=dict(rough=0.4, metal=0.3),
+        mauve=dict(rough=0.3, metal=0.38),
+        gunv=dict(patchwork=1.0, rough=0.38, metal=0.84, wear=0.35),
+        bell=dict(base='shade', rough=0.42, metal=0.3, wear=0.2),
+        steel=dict(wear=0.35, rough=0.38),
+    ),
+    extras=dict(coat=0.0),
+    layers=dict(bare_roughness=0.42, wear=0.28, coat_roughness=0.15),
+)
+
+
 def _ship_finish():
-    """A sheet ship's own finish options: "eclipse_finish" in its recipe json (R209_SHIP). Read once per bake process, which
-    paints one ship. Empty for every ship that does not set it, so their bakes are unchanged."""
+    """Resolve the faction finish with any reviewed ship-specific overrides."""
     path = os.environ.get('R209_SHIP', '').strip()
-    if not path:
-        return {}
-    try:
-        with open(path, encoding='utf-8') as src:
-            return dict(json.load(src).get('eclipse_finish') or {})
-    except (OSError, ValueError):
-        return {}
+    overrides = {}
+    if path:
+        try:
+            with open(path, encoding='utf-8') as src:
+                overrides = json.load(src).get('eclipse_finish') or {}
+        except (OSError, ValueError):
+            pass
+    finish = {**GATEHOUSE_FINISH, **overrides}
+    for key in ('extras', 'layers', 'corona'):
+        finish[key] = {**GATEHOUSE_FINISH[key], **overrides.get(key, {})}
+    zones = overrides.get('zones', {})
+    finish['zones'] = {zone: {**GATEHOUSE_FINISH['zones'].get(zone, {}), **zones.get(zone, {})}
+                       for zone in dict.fromkeys((*GATEHOUSE_FINISH['zones'], *zones))}
+    return finish
 
 
 SHIP_FINISH = _ship_finish()
@@ -70,7 +103,7 @@ CONTRAST_PILOT = dict(
     part_armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
     recess=('dark', 'bell', 'gunv', 'iron'),
     shadow=.35,
-    # Gentle neutral prow-to-stern value support keeping obsidian-violet palette and >= 0.40 detail floor.
+    # Gentle neutral prow-to-stern value support for the opt-in contrast pilot.
     steps=((-.24, -.10), (.12, .26)),
     gains=(.80, 1.02, 1.24),
     # Monolith slab finish: high slab value & sheen contrast, sharp hairline relief, tight cool violet-metal bevels.
@@ -101,10 +134,7 @@ LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
 # Keep the outline lift, but do not tint exposed band edges with the light colour.
 AUTHORED_EXTRAS = dict(rim=.40, rim_tint=0.0, ao_light=.40)
-# issue 1423 run 16: a sheet ship may bake its own game clearcoat (recipe json "eclipse_finish": {"extras": {"coat": 0}}).
-# look.gd's faction coat (deathless 0.25 at roughness 0.2) sits over the baked roughness and ignores it, so E15's rougher
-# crown and bare edges still drew a grey cap and white bevel dashes at cam 170 (Neon on pc-out-1423r15, same pixels as r14).
-# The coat now travels with the material; every other Eclipse ship carries none and keeps the faction coat.
+# Baked coat wins over the game's faction clearcoat on authored exports.
 AUTHORED_EXTRAS.update(SHIP_FINISH.get('extras', {}))
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
@@ -193,10 +223,7 @@ ZONES = dict(
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
     sglass=dict(rust=0, patchwork=0, metal=0, rough=.33, wear=0, grime=0, scuff=0, rivets=0),
 )
-# Issue 1423 run 14: a frame-finish sheet ship (E15, recipe json "eclipse_finish": {"frame": true}) keeps the coat its own finish
-# was built and reviewed on (Neon looks r11 to r13), the kit's values before 2851's clean coat. Main's 2851 coat on E15 dropped
-# its colour contrast to 0.30 (floor 0.40), and 2851's fine honing (605 per ship length) and cut register read as crinkled foil and
-# corrugation on a ship this long. Moving E15 to the 2851 language is its own job, after a look; every other Eclipse ship is unchanged.
+# The satin coat from the reviewed E15 r20 bake.
 FRAME_COAT_LAYERS = dict(
     side_dark=.18, grain=.015, mottle_range=.05, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70,
     rough_floor=.30, rough_grain=.10, coat_roughness=.15, cavity_roughness=.20, recess_streaks=1.25,
@@ -212,16 +239,13 @@ FRAME_COAT_ZONES = dict(
     gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
     steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, handling_wear=.55),
 )
-if SHIP_FINISH.get('frame'):
-    LAYERS.update(FRAME_COAT_LAYERS)
-    ZONES.update({k: dict(z) for k, z in FRAME_COAT_ZONES.items()})
-# issue 1423 run 15: a sheet ship's own layer and contrast settings (recipe json "eclipse_finish": {"layers": {...},
-# "contrast": {...}}); none for every other ship. E15 rougher bare edges, so the mandible bevels never flash white at cam 170.
-LAYERS.update(SHIP_FINISH.get('layers', {}))
+LAYERS.update(FRAME_COAT_LAYERS)
+ZONES.update({k: dict(z) for k, z in FRAME_COAT_ZONES.items()})
+LAYERS.update(SHIP_FINISH['layers'])
 CONTRAST_PILOT.update(SHIP_FINISH.get('contrast', {}))
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
              dark='grime', bell='gunv', sglass='sglass')
-# A sheet ship's own zone overrides (recipe json "eclipse_finish": {"zones": {...}}); none for every other ship.
+# Apply the Gatehouse zone values and any ship-specific adjustments.
 for _k, _o in SHIP_FINISH.get('zones', {}).items():
     ZONES[_k] = {**ZONES[_k], **_o}
     # issue 1423 run 17: a zone override may name another concept colour (E15's bells take the near-black shade, not gunv)
@@ -270,41 +294,12 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
-_LUMA = (.2126, .7152, .0722)
-_METAL_RGB = np.array((.90, .82, 1.25))
-METAL_HUE = tuple(_METAL_RGB / (_METAL_RGB @ _LUMA))
-METAL_VALUE_GAIN = 3.10
-METAL_VALUE_CEILING = .30  # linear luma, well below near-white even at the hue's brightest channel
-
-
-def authored_albedo(c, colour):
-    """Lift the authored metal without filling the cuts or tinting the bands."""
-    from paint_stack import math_, mulc, node, ramp
-
-    if SHIP_FINISH.get('frame'):
-        return colour       # issue 1423 run 14: E15 keeps the coat it was reviewed on (FRAME_COAT below)
-
-    nt = c.nt
-    value = node(nt, 'ShaderNodeRGBToBW')
-    nt.links.new(colour, value.inputs[0])
-    luma = value.outputs[0]
-    coat = node(nt, 'ShaderNodeRGB').outputs[0]
-    coat.default_value = (*METAL_HUE, 1.)
-    # Deep cuts get less lift than open iron. A uniform gain moved both into
-    # the same range after the bake's sRGB conversion and lost local contrast.
-    open_metal = ramp(nt, luma, .003, .020)
-    boost = math_(nt, 'ADD', .55, math_(nt, 'MULTIPLY', .45, open_metal))
-    gain = math_(nt, 'ADD', 1., math_(nt, 'MULTIPLY', METAL_VALUE_GAIN - 1., boost))
-    lifted = math_(nt, 'MULTIPLY', luma, gain)
-    return mulc(nt, coat, math_(nt, 'MINIMUM', lifted, METAL_VALUE_CEILING))
-
-
 def frame_finish(c, col, amount, finish):
-    """Issue 1423 run 11 (E15): the finish follows each part's own frame, not world X. The sheet writes a point attribute
-    ps_frame = (distance along the part, distance around it, 1) in ship lengths on its hull skins. A fine brushed grain runs
+    """Issue 1423 run 11 (E15): the finish follows each part's own frame, not world X. The skin carries
+    ps_frame = (distance along the part, distance around it, 1) in ship lengths. A fine brushed grain runs
     along each part's length (streaks across the around direction only), so a canted hoop is brushed round its own arc and the
     spine and blades along theirs. The seams and the broad bands are the sheet's own cut geometry; no lattice is painted.
-    Returns (colour, seam, has): has is 1 on a skin that carries ps_frame, 0 elsewhere (parts keep the kit's finish)."""
+    Returns (colour, seam, has, relief). Has is 1 where the skin carries ps_frame and 0 elsewhere."""
     from paint_stack import node, math_, mulc, mixc, ramp
     nt = c.nt
     # issue 1423 run 15: a zone may change the finish (recipe json "zone_finish": {"gunv": {...}}): E15's hoop crown (gunv) takes
@@ -413,62 +408,29 @@ def frame_finish(c, col, amount, finish):
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """R540: thin groups of tool cuts divide broad, smooth machined bands.
-    The normal bake only subtracts at the cuts. It never adds a raised lip.
-    """
-    from paint_stack import math_, mulc, mixc, node, surface_line
+    """Follow the part frame and the relief cut into its skin, never a projected register."""
+    from paint_stack import math_, mixc, node
     nt = c.nt
-    if SHIP_FINISH.get('frame'):
+    keep_lattice = SHIP_FINISH.get('r20_lattice')
+    if keep_lattice:
         lattice_col, lattice_seam = _lattice(c, col, amount, cells)
-        own_col, own_seam, has, own_relief = frame_finish(c, col, amount, SHIP_FINISH)
-        if SHIP_FINISH.get('panel_cut_relief'):
-            cut = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_panel_cut')
-            # Reuse the sheet's own bevel and recess profiles. Flat plate centres and the lit hoop rails stay smooth.
-            machined = math_(nt, 'MULTIPLY', cut.outputs['Fac'], amount * SHIP_FINISH['panel_cut_relief'])
-            own_relief = math_(nt, 'MAXIMUM', own_relief, machined)
+    own_col, own_seam, has, own_relief = frame_finish(c, col, amount, SHIP_FINISH)
+    if SHIP_FINISH.get('panel_cut_relief'):
+        cut = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_panel_cut')
+        machined = math_(nt, 'MULTIPLY', cut.outputs['Fac'], amount * SHIP_FINISH['panel_cut_relief'])
+        own_relief = math_(nt, 'MAXIMUM', own_relief, machined)
+    if keep_lattice:
+        # E15 alone keeps the original fallback on its few unframed pieces.
         rest = math_(nt, 'MULTIPLY', lattice_seam, math_(nt, 'SUBTRACT', 1, has))
         seam = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_seam, has))
-        # paint_stack carves the normal from c.seam_normal when a kit sets it (as the Sunward kit does)
         c.seam_normal = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_relief, has))
         return mixc(nt, lattice_col, own_col, has), seam
-    return _machined_panels(c, col, amount)
-
-
-def _machined_panels(c, col, amount):
-    """Keep the run 8 value layout and finish the real cuts as recesses (issue 2851, R540: every Eclipse ship but a frame-finish
-    sheet ship such as E15)."""
-    from eclipse.machining import BAND_FINISH, CUT_MASK
-    from paint_stack import math_, mulc, node, ramp
-    from tool_profiles import ToolProfiles
-
-    cut = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=CUT_MASK).outputs['Fac']
-    band = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=BAND_FINISH).outputs['Fac']
-    tools = c.tool_profiles = ToolProfiles(c)
-    floor = math_(c.nt, 'GREATER_THAN', cut, .7)
-    recess = math_(c.nt, 'GREATER_THAN', cut, .1)
-    chamfer = math_(c.nt, 'SUBTRACT', recess, floor)
-    face = math_(c.nt, 'SUBTRACT', 1, recess)
-    # Use dark machining shoulders and contact wear for local contrast. A
-    # pale metal accent made even shallow curves read as violet splotches.
-    edge = ramp(c.nt, c.edge, .040, .33)
-    contact = ramp(c.nt, c.ao, .97, .63)
-    lip = math_(c.nt, 'MULTIPLY', edge, face)
-    finish = math_(c.nt, 'MULTIPLY', math_(c.nt, 'MAXIMUM', edge, contact), face)
-    col = mulc(c.nt, col, 1.05)
-    tools.add(finish, tone=-.93)
-    tools.add(floor, ao=.62, rough=.39, tone=-.985)
-    tools.add(chamfer, ao=.34, rough=.23, tone=-.95)
-    # This fine honing affects the tangent normal only. The unbroken
-    # violet coat keeps its constant colour and has no machined-in noise.
-    tools.add(c.noise(605., 1), height=.88)
-    tools.add(math_(c.nt, 'MULTIPLY', band, face), rough=-.075)
-    tools.add(lip, rough=-.035)
-    return col, None
+    c.seam_normal = math_(nt, 'MULTIPLY', own_relief, has)
+    return mixc(nt, col, own_col, has), math_(nt, 'MULTIPLY', own_seam, has)
 
 
 def _lattice(c, col, amount, cells=None):
-    """the kit's ship-frame lattice: hairline cuts and honing marks across world X (issue 2851 retired it for every other Eclipse ship; E15 keeps it only on the few hull
-    surfaces without its own frame)"""
+    """The legacy ship-frame fallback preserved only for E15 r20."""
     from paint_stack import math_, mulc, surface_line
     nt = c.nt
     pitch = cells[0][0] * 2.5 if cells else .082
@@ -510,8 +472,7 @@ GLOW_STRENGTH = dict(corona=1.05, ecore=1.35, lens=1.25)     # only for a glow s
 GLOW_HULL = ('corona',)
 CORONA = dict(base=1.0, arc=1.1, arc_scale=9.0, arc_band=(.48, .78), breaks_scale=26.0, breaks=(.20, .25), rest_width=.75,
               arc_width=.50, hot=1.25)
-# A sheet ship's own corona settings (recipe json "eclipse_finish": {"corona": {...}}; issue 1423 run 12: E15's rim lines read as
-# white tape, so it dims them); none for every other ship.
+# Gatehouse r20 holds the corona to a thin violet line instead of a bright white stripe.
 CORONA.update(SHIP_FINISH.get('corona', {}))
 CORE = dict(edge=.9, falloff=2.0, hot_radius=.18)
 
