@@ -495,7 +495,8 @@ Issue 3363 adds an oldest-first pass for four finished outputs. It removes only 
 
 Low-space cleanup also clears clean, GitHub-confirmed relay clones directly under `board/issue-<N>/`, keeping the newest clone of each open issue (issue 3380).
 
-Live processes, queue bats, waiter scripts, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
+Live processes, pending or running queue bats, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
+A waiter holds cleanup only while a running command line names its script, and the log gives its file and PID. If the process list cannot be read, cleanup holds. The check never moves or deletes waiter scripts.
 
 **Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
 relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)

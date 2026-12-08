@@ -237,30 +237,6 @@ function Open-JanitorLock($path, $wait) {
     }
   }
 }
-function Get-CommandLines {
-  # $null means the list could not be read: callers keep. Relay removals refresh this list after proof.
-  # Command lines stay internal: only a process ID and name ever reach the log, which may be relayed (Artoo, PR 1266).
-  if ($test -and $null -ne $env:PC_TEST_COMMAND_LINES) {
-    return ,@($env:PC_TEST_COMMAND_LINES -split "`n" | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = 0; Name = 'fixture'; Line = $_ } })
-  }
-  try {
-    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -or $_.Name -eq 'agy.exe' } |
-      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = [string]$_.CommandLine
-        ParentId = $_.ParentProcessId; Created = $_.CreationDate; Image = $_.ExecutablePath } })
-  }
-  catch { return $null }
-}
-function Assert-NoProcessUses($dir, $processes = $script:commandLines) {
-  if ($null -eq $processes) { throw 'running processes could not be checked' }
-  # The whole folder name only: opus121 must not match a command line that names opus1211 (R8 dry run).
-  $needle = [regex]::Escape($dir.FullName.TrimEnd('\','/').Replace('\','/')) + '(?=$|[/"''\s])'
-  # A job can launch its namesake bat from a checkout, then wait on a file in its output folder without naming that folder.
-  $batch = '(?:^|[/"''\s])' + [regex]::Escape($dir.Name) + '\.bat(?=$|["''\s])'
-  foreach ($process in $processes) {
-    $line = "$($process.Line) $($process.Image)".Replace('\','/')
-    if ($line -match $needle -or $line -match $batch) { throw "a running process names this folder (process $($process.Id) $($process.Name))" }
-  }
-}
 # Issue 1180 run 8 (Board, Nov 20): names only our tools create. A runner GUID, run_parity.js mkdtemp (6 characters) and
 # manifest_merge.py mkdtemp (8 characters). Agent-chosen names never match; they go to Ryan as a one-off list.
 $legacyScratch = '\A(?:voidsworn-run-(?:(?<issue>[1-9][0-9]*)-)?[0-9a-f]{32}|voidsworn-parity-[A-Za-z0-9]{6}|stage7-checked-[A-Za-z0-9_][A-Za-z0-9_-]*-[a-z0-9_]{8})\z'
@@ -1055,7 +1031,7 @@ function Test-ExportStageRelay($row, $files, $dryRun) {
     throw $bad
   } finally { if ($relayLock) { $relayLock.Dispose() } }
 }
-function Assert-EndedOutputIdle($row) {
+function Assert-EndedOutputIdle($row, $processes) {
   foreach ($dir in @($row.Home,$row.Scope,$row.Dir)) {
     Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
   }
@@ -1064,13 +1040,15 @@ function Assert-EndedOutputIdle($row) {
   if ($row.Kind -eq 'export staging' -and $row.Scope.FullName -ine $row.Home.FullName) {
     $targets = @($row.Scope,$row.Dir)
     $stageRoot = $row.Home
+  }
+  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $processes $stageRoot
+  if ($stageRoot) {
     $stagePattern = [regex]::Escape($stageRoot.FullName.Replace('\','/')) + '(?=$|[/]?[\s"''])'
-    foreach ($process in $outputProcesses) {
+    foreach ($process in $processes) {
       if ("$($process.Line) $($process.Image)".Replace('\','/') -match $stagePattern) { throw 'a running process names the export staging root' }
     }
   }
-  foreach ($target in $targets) { Assert-NoProcessUses $target $outputProcesses }
-  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $stageRoot
+  foreach ($target in $targets) { Assert-NoProcessUses $target $processes }
   if (Cleanup-Paused) { throw 'PC pause is active' }
 }
 function Invoke-FinishedOutputCleanup($dryRun, $limit) {
@@ -1083,8 +1061,7 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
     $size = 'not sized'; $lease = $null; $issueLock = $null; $codeLock = $null; $relayLock = $null
     try {
       if (Get-BoardKeepReason $row.Home.FullName) { throw 'on the Board keep list' }
-      $outputProcesses = Get-CommandLines
-      Assert-EndedOutputIdle $row
+      Assert-EndedOutputIdle $row (Get-CommandLines)
       if ($row.Kind -eq 'quarantined slot') {
         Invoke-QuarantinedSlotCleanup $row $dryRun
         continue
@@ -1121,8 +1098,7 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         }
       }
       if (-not $dryRun) {
-        $outputProcesses = Get-CommandLines
-        Assert-EndedOutputIdle $row
+        Assert-EndedOutputIdle $row (Get-CommandLines)
         if ($row.Kind -ne 'export staging') {
           $current = Get-EndedOutputResult $row.Scope
           if ($current.Time -ne $ended.Time -or ($row.Kind -eq 'job scratch' -and $current.State -ne $ended.State)) {
@@ -1417,8 +1393,9 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
           if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
           if ($state -ceq 'open' -and $row.Stamp -eq $newest) { throw "newest clone of open issue #$issue" }
           if ($row.GitDir -isnot [IO.DirectoryInfo]) { throw 'linked worktree or external Git directory' }
-          Assert-NoProcessUses $dir (Get-CommandLines)
-          Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName)
+          $processes = Get-CommandLines
+          Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName) $processes
+          Assert-NoProcessUses $dir $processes
           if (Cleanup-Paused) { throw 'PC pause is active' }
           $stats = Measure-CleanupDirectory $dir
           $pins = @(Read-BoardRelayClonePins $dir)
@@ -1452,8 +1429,9 @@ function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
             if ((@(Read-BoardRelayClonePins $dir) -join ',') -cne ($pins -join ',')) { throw 'Git history changed during proof' }
             $script:boardKeep = Read-JanitorKeepList
             if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
-            Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName)
-            Assert-NoProcessUses $dir (Get-CommandLines)
+            $processes = Get-CommandLines
+            Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName) $processes
+            Assert-NoProcessUses $dir $processes
             Remove-CleanupDirectory $dir
             $size = $size.Replace('would be freed', 'freed')
           }
