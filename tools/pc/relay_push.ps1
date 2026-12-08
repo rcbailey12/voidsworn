@@ -7,6 +7,7 @@
 # removes a checkout (relay_receipt.txt "relay2/pc-out-<job> <attempt folder name>").
 #   relay_push.bat <job> <attempt folder> [dry | leftovers | results]
 # results includes top-level media and result subfolders for the janitor's exact-file proof.
+# staged is for relay2_push_1207.ps1: send the entire staged folder or fail, with GitHub's 100 MB per-file limit.
 # For GPU attempts, -TreePath can name a renamed tree folder and -RebuildableList can name exact disposable files.
 # timing sends only timing.jsonl to the private board_logs relay branch.
 # leftovers adds only checkout_leftovers to an existing private relay. It checks that all other
@@ -55,17 +56,29 @@ function Run-GitChunks($fixed, $items) {
   $out
 }
 function Sync-RelayMirrorBranch($name) {
-  # Issue 3192: bring the relay mirror's copy of one branch in line with GitHub, as the old all-branch fetch --prune did
-  # for it: fetched when GitHub has it, its stale local ref removed when GitHub no longer does.
+  # Issue 3192: fetch just this branch. A cached tip is not a parent if the remote branch is gone.
   $ref = "refs/heads/$name"
-  $remote = @(Run-Git ls-remote $relaySource $ref) | Where-Object { "$_" -cmatch "\A[0-9a-f]{40}\t$([regex]::Escape($ref))\z" }
-  if ($remote) {
-    Run-Git --git-dir $relayMirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --no-auto-maintenance --no-tags --refmap= origin "+${ref}:$ref" | Out-Null
-  } else {
-    $ErrorActionPreference = 'Continue'
-    $null = & $gitExe --git-dir $relayMirror rev-parse --verify -q $ref 2>$null
-    $local = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
-    if ($local) { Run-Git --git-dir $relayMirror update-ref -d $ref | Out-Null }
+  if (Get-RelayRemoteTip $name) {
+    Run-Git --git-dir $relayMirror fetch -q --no-auto-maintenance --no-tags --refmap= origin $ref | Out-Null
+    Run-Git --git-dir $relayMirror rev-parse --verify 'FETCH_HEAD^{commit}'
+  }
+}
+function Get-RelayRemoteTip($name) {
+  $ref = "refs/heads/$name"
+  foreach ($line in @(Run-Git ls-remote --refs $relaySource $ref)) {
+    if ($line -cmatch "\A([0-9a-f]{40})\t$([regex]::Escape($ref))\z") { return $Matches[1] }
+  }
+}
+function Send-RelayCommit($sha, $name, $lease) {
+  # Retry the same commit on HTTP 5xx. If the server updated the ref before the error,
+  # a retry is up to date and the final tip check still verifies the original commit.
+  $delays = @(2, 4, 8)
+  for ($attemptNo = 0; ; $attemptNo++) {
+    $result = Get-PCGitOutput $gitExe ($gitLongPaths + @('--git-dir', $relayMirror, 'push', '--porcelain') + $lease + @('origin', "${sha}:refs/heads/$name"))
+    $detail = ($result.Stderr + $result.Stdout) -join ' '
+    if ($result.Code -eq 0 -or $detail -notmatch '(?:\bHTTP\s+5\d{2}\b|returned error:\s*5\d{2}\b)' -or $attemptNo -ge $delays.Count) { return $result }
+    Write-Host "relay push to $name returned HTTP 5xx, retrying in $($delays[$attemptNo])s"
+    Start-Sleep -Seconds $delays[$attemptNo]
   }
 }
 function Test-CheckoutRoot($dir) {
@@ -118,10 +131,12 @@ function Assert-BackfillSource($parent) {
   }
 }
 
-if ($Mode -and $Mode -notin @('dry', 'leftovers', 'results', 'timing')) { throw "the third argument may only be dry, leftovers, results or timing, got: $Mode" }
+if ($Mode -and $Mode -notin @('dry', 'leftovers', 'results', 'timing', 'staged')) { throw "unknown relay mode: $Mode" }
 $dry = $Mode -eq 'dry'
 $leftovers = $Mode -eq 'leftovers'
-$allResults = $Mode -eq 'results'
+$staged = $Mode -eq 'staged'
+$allResults = $staged -or $Mode -eq 'results'
+if ($staged) { $RequireAllFiles = $true }
 $timing = $Mode -eq 'timing'
 if ($TreePath -and -not ($leftovers -or $allResults)) { throw 'TreePath requires results or leftovers mode' }
 if ($ProvenTip -and -not $leftovers) { throw 'ProvenTip requires leftovers mode' }
@@ -147,7 +162,7 @@ if ($TreePath) {
   $leaf = $TreePath
 }
 $branch = "pc-out-$Job"
-$gpuAttempt = $allResults -and $at.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' -and $at.Parent.Name -match '\Aopus[1-9]\d*[a-z0-9_-]*\z' -and $at.Parent.Parent.FullName -ieq $vt
+$gpuAttempt = $Mode -eq 'results' -and $at.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' -and $at.Parent.Name -match '\Aopus[1-9]\d*[a-z0-9_-]*\z' -and $at.Parent.Parent.FullName -ieq $vt
 if ($RebuildableList -and (-not $gpuAttempt -or $RequireAllFiles)) { throw 'rebuildable exclusions require a GPU attempt results relay' }
 $rebuildable = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 if ($RebuildableList) {
@@ -239,6 +254,7 @@ foreach ($d in $roots) {
 if ($leftovers -and -not $files.Count) { Write-Output "no checkout leftovers in $full"; exit 0 }
 if (-not $files.Count -and -not $skippedCaches.Count) { throw "nothing to relay in $full (no result files)" }
 $send = @(); $skipped = @()
+$fileLimit = if ($staged) { 100MB } else { 10MB }
 $excluded = [Collections.Generic.List[object]]::new()
 foreach ($f in $files) {
   $rel = $f.FullName.Substring($full.Length + 1)
@@ -249,7 +265,10 @@ foreach ($f in $files) {
     continue
   }
   if ($leftovers -and $f.Length -gt 10MB) { throw "checkout leftovers exceed the relay's 10 MB file limit: $rel" }
-  if ($f.Length -gt 10MB) { $skipped += ('{0} {1} MB' -f $rel.Replace('/', '\'), ($f.Length / 1MB).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)); continue }
+  if ($f.Length -gt $fileLimit) {
+    if ($staged) { throw "staged file exceeds GitHub's 100 MB file limit: $rel" }
+    $skipped += ('{0} {1} MB' -f $rel.Replace('/', '\'), ($f.Length / 1MB).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)); continue
+  }
   $send += @{ Path = $f.FullName; Key = "$leaf/" + $rel.Replace('\', '/') }
 }
 if ($excluded.Count -ne $rebuildable.Count) { throw 'a declared rebuildable relay exclusion is not in the result files' }
@@ -315,14 +334,12 @@ try {
     $cur += $s1; $curBytes += $len
   }
   $batches.Add($cur)
+  $stagedBlobs = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
   for ($b = 0; $b -lt $batches.Count; $b++) {
     $part = @($batches[$b]); $last = $b -eq $batches.Count - 1
     for ($try = 0; $try -lt 2; $try++) {
       # Issue 3192: only this relay's own branch. Fetching every branch grew the PC's relay mirror to 121 GB.
-      Sync-RelayMirrorBranch $branch
-      $ErrorActionPreference = 'Continue'
-      $parent = (& $gitExe @gitLongPaths --git-dir $relayMirror rev-parse --verify -q "refs/heads/$branch^{commit}" 2>$null) | Select-Object -Last 1
-      $ErrorActionPreference = 'Stop'
+      $parent = Sync-RelayMirrorBranch $branch
       if ($leftovers) {
         if (-not $parent) { throw "no existing relay branch: $branch" }
         if ($ProvenTip -and $parent -ne $ProvenTip) { throw "relay branch $branch moved after proof. Run the leftovers backfill." }
@@ -373,6 +390,19 @@ try {
       $inTree = @{}; foreach ($n in @(Run-Git --git-dir $relayMirror -c core.quotepath=false ls-tree -r --name-only $tree)) { $inTree["$n"] = $true }
       $lost = @($part | Where-Object { -not $inTree.ContainsKey($_.Key) })
       if ($lost.Count) { throw "the relay tree is missing $($lost.Count) of $($part.Count) files, first $($lost[0].Key); nothing pushed" }
+      if ($staged) {
+        for ($i = 0; $i -lt $part.Count; $i++) { $stagedBlobs[$part[$i].Key] = $shas[$i] }
+        if ($last) {
+          # A different writer may have changed an earlier batch. Verify the entire staged folder, not the branch's file count.
+          $stagedTree = @(Run-Git --git-dir $relayMirror -c core.quotepath=false ls-tree -r $tree -- "$leaf/")
+          if ($stagedTree.Count -ne $stagedBlobs.Count) { throw "staged folder $leaf has the wrong number of files, no receipt issued" }
+          foreach ($line in $stagedTree) {
+            if ($line -cnotmatch '\A100644 blob ([0-9a-f]{40})\t(.+)\z' -or $stagedBlobs[$Matches[2]] -cne $Matches[1]) {
+              throw "staged folder $leaf changed during the relay, no receipt issued"
+            }
+          }
+        }
+      }
       if ($leftovers -and $tree -eq (Run-Git --git-dir $relayMirror rev-parse "${parent}^{tree}")) { $commit = $parent; break }
       $msg = "relay $Job $leaf (part $($b + 1) of $($batches.Count), $($part.Count) files)"
       if ($parent) { $commit = (Run-Git --git-dir $relayMirror commit-tree $tree -p $parent -m $msg) | Select-Object -Last 1 }
@@ -380,19 +410,19 @@ try {
       # The leftovers commit is a child of the proved tip. Require that exact tip so a concurrent deletion cannot recreate it.
       $lease = @()
       if ($leftovers) { $lease = @("--force-with-lease=refs/heads/${branch}:$parent") }
-      $ErrorActionPreference = 'Continue'
-      $pushOut = & $gitExe @gitLongPaths --git-dir $relayMirror push -q @lease origin "${commit}:refs/heads/$branch" 2>&1 | ForEach-Object { "$_" }
-      $pushed = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
-      if ($pushed) { break }
-      if ($try) { throw "push of part $($b + 1) of $($batches.Count) to $branch refused: $($pushOut -join ' '). Nothing is proven until every part is sent; run the relay again." }
+      $push = Send-RelayCommit $commit $branch $lease
+      if ($push.Code -eq 0) { break }
+      $pushOut = ($push.Stderr + $push.Stdout) -join ' '
+      if ($try -or $pushOut -notmatch '\[(?:remote )?rejected\]\s+\((?:fetch first|non-fast-forward|stale info|failed to update ref)\)') {
+        throw "push of part $($b + 1) of $($batches.Count) to $branch refused: $pushOut. Nothing is proven until every part is sent; run the relay again."
+      }
       Write-Output "push of part $($b + 1) refused once (another relay moved $branch); fetching and trying again"
     }
     if ($ProvenTip) { $ProvenTip = $commit }
     if ($batches.Count -gt 1) { Write-Output "sent part $($b + 1) of $($batches.Count) ($($part.Count) files)" }
   }
+  if ((Get-RelayRemoteTip $branch) -cne $commit) { throw "the relay repo does not show $branch at $commit after the push" }
   Run-Git --git-dir $relayMirror update-ref "refs/heads/$branch" $commit | Out-Null
-  $remote = @(Run-Git ls-remote $relaySource "refs/heads/$branch") | Select-Object -First 1
-  if (-not $remote -or "$remote".Substring(0, 40) -ne $commit) { throw "the relay repo does not show $branch at $commit after the push" }
   if ($receiptDraft) {
     $localReceipt = [IO.File]::Open($receipt, 'CreateNew', 'Write', 'None')
     try { $bytes = [IO.File]::ReadAllBytes($receiptDraft); $localReceipt.Write($bytes, 0, $bytes.Length) } finally { $localReceipt.Dispose() }
@@ -406,6 +436,7 @@ try {
 }
 Write-Output "relayed: $($send.Count) file(s) on $branch at $commit; $($skipped.Count) over 10 MB listed as skipped"
 Write-Output "receipt place: relay2/$branch $leaf"
+Write-Output "receipt commit: $commit"
 Write-Output "folder link: $web/tree/$branch/$leaf"
 $pics = @($send | Where-Object { $_.Key -match '\.(png|jpe?g|gif|webp|mp4|webm)\z' } | Select-Object -First 30)
 foreach ($p in $pics) {
@@ -413,3 +444,4 @@ foreach ($p in $pics) {
   Write-Output ("picture link: {0}/blob/{1}/{2}" -f $web, $commit, $escaped)
 }
 if ($pics.Count -eq 30) { Write-Output 'picture links: first 30 shown; the folder link has the rest' }
+if ($staged) { Write-Output "RELAY2 OK $branch $commit $($send.Count)" }
