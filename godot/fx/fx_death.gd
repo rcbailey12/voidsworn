@@ -3906,8 +3906,10 @@ static func _section_envelope(pieces: Array, abort: CutAbort) -> TriangleMesh:
 # A Chorus seal can pass the vertex fit but bridge a hollow in the shell. Sample
 # the face as well as its edges. Only the welded contact gets a numerical margin.
 class FleshCapFit:
+	const AXES := [Vector3.UP, Vector3.BACK, Vector3.RIGHT]
 	var shell: TriangleMesh
 	var weld_epsilon: float
+	var faces := PackedVector3Array()
 	var enclosed := {}
 
 	func _init(outer_skin: TriangleMesh, length: float) -> void:
@@ -3916,15 +3918,31 @@ class FleshCapFit:
 
 	func inside(p: Vector3) -> bool:
 		if enclosed.has(p): return enclosed[p]
-		for axis: Vector3 in [Vector3.UP, Vector3.BACK]:
-			var plus := shell.intersect_ray(p, axis)
-			var minus := shell.intersect_ray(p, -axis)
-			if (not plus.is_empty() and not minus.is_empty()
-				or (plus.get("position", Vector3.INF) as Vector3).distance_to(p) <= weld_epsilon
-				or (minus.get("position", Vector3.INF) as Vector3).distance_to(p) <= weld_epsilon):
-				enclosed[p] = true
-				return true
-		enclosed[p] = false
+		if faces.is_empty(): faces = shell.get_faces()
+		var fits := _contains(p)
+		enclosed[p] = fits
+		return fits
+
+	func _contains(p: Vector3) -> bool:
+		# From inside, the first hit must leave the skin. Require both rays on
+		# two axes so one bad edge or opening does not decide containment.
+		var inside_axes := 0
+		var weld_squared := weld_epsilon * weld_epsilon
+		for axis: Vector3 in AXES:
+			var exits := 0
+			for dir: Vector3 in [axis, -axis]:
+				# Start just behind the point to pick up a hit at the weld itself.
+				var hit := shell.intersect_ray(p - dir * weld_epsilon, dir)
+				if hit.is_empty(): continue
+				if p.distance_squared_to(hit["position"]) <= weld_squared: return true
+				# Godot faces are clockwise. intersect_ray flips its normal to
+				# oppose the ray, so recover the outward normal from the face.
+				var i := int(hit["face_index"]) * 3
+				var outward := (faces[i + 2] - faces[i]).cross(faces[i + 1] - faces[i])
+				if outward.dot(dir) > 0.0: exits += 1
+			if exits == 2:
+				inside_axes += 1
+				if inside_axes == 2: return true
 		return false
 
 	func face_inside(a: Vector3, b: Vector3, c: Vector3) -> bool:

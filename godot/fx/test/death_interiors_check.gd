@@ -51,6 +51,7 @@ func _run() -> void:
 	_generated_backing_clearance()
 	_chorus_cap()
 	_chorus_cap_chord()
+	_chorus_cap_lobe_gap()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
@@ -142,9 +143,9 @@ func _chorus_cap() -> void:
 			verts.append(Vector3(x, cos(a) * (2.0 - 0.74 * x), sin(a) * (2.0 - 0.74 * x)))
 	for i in sides:
 		var j := (i + 1) % sides
-		faces.append_array(PackedInt32Array([i, j, j + sides, i, j + sides, i + sides]))
+		faces.append_array(PackedInt32Array([i, j + sides, j, i, i + sides, j + sides]))
 	for i in range(1, sides - 1):
-		faces.append_array(PackedInt32Array([sides, sides + i, sides + i + 1]))
+		faces.append_array(PackedInt32Array([sides, sides + i + 1, sides + i]))
 	var skin := []
 	skin.resize(Mesh.ARRAY_MAX)
 	skin[Mesh.ARRAY_VERTEX] = verts
@@ -158,7 +159,14 @@ func _chorus_cap() -> void:
 	flesh.set_meta("interior_role", "organ")
 	var pc := {"surfs": [{"arrays": skin, "skin": true}, {"interior": true, "mat": flesh}],
 		"authored": true, "faction": "chorus", "L": 8.0, "cap_kind": DEATH.CAP_FLESH, "ragged": true}
-	var envelope := DEATH._section_envelope([pc], null)
+	# Match the clockwise export winding and the uncut envelope. The piece
+	# has an open wide end, while the fit reference includes the other side.
+	var whole := skin.duplicate()
+	var closed_faces := faces.duplicate()
+	for i in range(1, sides - 1):
+		closed_faces.append_array(PackedInt32Array([0, i, i + 1]))
+	whole[Mesh.ARRAY_INDEX] = closed_faces
+	var envelope := DEATH._section_envelope([{"surfs": [{"arrays": whole, "skin": true}]}], null)
 	# The trim stub is only a material source. It has no faces for the sealer.
 	var empty := skin.duplicate()
 	empty[Mesh.ARRAY_INDEX] = PackedInt32Array()
@@ -217,6 +225,41 @@ func _chorus_cap_chord() -> void:
 	_check(trimmed.size() > 3, "trimming retains the valid parts of the cap triangle")
 	for i in range(0, trimmed.size(), 3):
 		_check(fit.face_inside(trimmed[i], trimmed[i + 1], trimmed[i + 2]), "the trimmed Chorus cap stays inside")
+
+
+func _chorus_cap_lobe_gap() -> void:
+	# Tilt two closed lobes so opposing X and Y rays hit both, but every first
+	# hit enters a lobe from the gap rather than leaving one.
+	var box := BoxMesh.new()
+	box.size = Vector3(3.0, 1.0, 1.0)
+	var tilt := Basis(Vector3.BACK, PI / 4.0)
+	var shell := PackedVector3Array()
+	for offset: Vector3 in [Vector3.DOWN, Vector3.UP]:
+		for p: Vector3 in box.get_faces(): shell.append(tilt * (p + offset))
+	var hull := DEATH._section_trimesh(shell)
+	_check(hull != null, "the Chorus lobe gap test has hull faces")
+	if hull == null: return
+	var fit := DEATH.FleshCapFit.new(hull, 3.0)
+	var a := tilt * Vector3(-0.2, -0.2, -0.2)
+	var b := tilt * Vector3(0.2, 0.2, -0.2)
+	var c := tilt * Vector3(0.1, 0.1, 0.2)
+	for dir: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT]:
+		_check(not hull.intersect_ray(a, dir).is_empty(), "the gap point sees a lobe in direction %s" % dir)
+	_check(fit.inside(tilt * Vector3.DOWN) and fit.inside(tilt * Vector3.UP), "both closed Chorus lobes have a valid interior")
+	var weld := tilt * Vector3(0.1, 0.5, 0.2)
+	var away := tilt * Vector3.DOWN * fit.weld_epsilon
+	_check(fit.inside(weld) and fit.inside(weld + away * 0.5),
+		"the Chorus weld keeps points on the skin within numerical tolerance")
+	_check(not fit.inside(weld + away * 4.0),
+		"the weld tolerance does not extend into the lobe gap")
+	_check(not fit.inside(a), "a point between closed Chorus lobes is outside")
+	_check(not fit.face_inside(a, b, c), "a cap triangle in the Chorus lobe gap is outside")
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_tri(cap, a, b, c, DEATH.CAP_LIP_INSET)
+	DEATH._section_trim_flesh(cap, hull, 3.0, null)
+	var trimmed: PackedVector3Array = cap["v"]
+	_check(trimmed.is_empty(), "trimming drops the whole cap triangle in the Chorus lobe gap")
+	print("DEATH_INTERIORS Chorus lobe gap retained_faces=", trimmed.size() / 3)
 
 
 func _normal_fixture(flat: bool) -> ImageTexture:
