@@ -8,11 +8,11 @@
 
 From the evidence, two layouts expand the blocked area beyond what the scene draws as a coherent station model:
 
-Station maps (rules.gd:999-1033): every hex within distance 2 of the centre is terrain "station" — a solid 19-hex disc. The battle scene draws ONE station model for the big cluster. The model therefore occupies only a fraction of those 19 hexes; the remaining ring (roughly the outer 12–13 hexes of the disc, depending on exact model footprint) is invisible station terrain that still returns true from blocks() / sightBlocked(). Comment R314 explicitly calls out the 19-hex block.
+Station maps (rules.gd:999-1033): every hex within distance 2 of the centre is terrain "station" - a solid 19-hex disc. The battle scene draws ONE station model for the big cluster. The model therefore occupies only a fraction of those 19 hexes; the remaining ring (roughly the outer 12-13 hexes of the disc, depending on exact model footprint) is invisible station terrain that still returns true from blocks() / sightBlocked(). Comment R314 explicitly calls out the 19-hex block.
 
-Station holes (rules.gd:962): irregular blobs of 19–37 hexes, every cell station terrain. After issue 2459 the scene draws one station model sized to the hole's area, then scatters rocks/debris on the other hexes of the blob. The model therefore covers only the "core" of the 19–37 cells; the remainder of the blob is still full station terrain and fully blocks LOS, but is drawn as rocks or debris (which do not block).
+Station holes (rules.gd:962): irregular blobs of 19-37 hexes, every cell station terrain. After issue 2459 the scene draws one station model sized to the hole's area, then scatters rocks/debris on the other hexes of the blob. The model therefore covers only the "core" of the 19-37 cells; the remainder of the blob is still full station terrain and fully blocks LOS, but is drawn as rocks or debris (which do not block).
 
-The 19–37-hex station holes are the larger problem. They are both larger in absolute area and more irregular, so the mismatch between the single sized station model and the true blocking footprint is bigger and more variable than the fixed 19-hex disc. Defend encounters (3-hex edge station) are small enough that model and terrain are closer.
+The 19-37-hex station holes are the larger problem. They are both larger in absolute area and more irregular, so the mismatch between the single sized station model and the true blocking footprint is bigger and more variable than the fixed 19-hex disc. Defend encounters (3-hex edge station) are small enough that model and terrain are closer.
 
 Display-only recommendation (LOS rules stay unchanged)
 When any intermediate hex on a prospective LOS is station terrain, treat the entire contiguous station-blob (or the 19-hex disc) as a single visual blocker. Options that stay inside the existing drawing path:
@@ -25,7 +25,7 @@ Either way the player sees "this whole mass is solid" rather than "the model loo
 Things that can make a shot look blocked when it is actually clear
 Nothing in the evidence produces a false-positive block. Debris and nebula explicitly do not block. The only mismatch is the opposite direction: terrain blocks more than the drawn model shows. (If a past visual bug ever drew rocks/debris on station hexes without updating the model, that would also look clear while still blocking; the 2459 fix description implies this was partially addressed but the underlying terrain size was left alone.)
 
-2. Hit % before firing — short UI spec
+2. Hit % before firing - short UI spec
 
 Placement: the hit percentage appears on the firing arcs themselves and/or on the target hexes the moment a legal weapon is selected and a potential target is under the cursor / locked. It is visible before the fire confirmation, not only after. Minimum text size 17 px at 1080p; must remain legible at both UI scale 1.0 and 1.275. The single accent colour (ember orange) is reserved for the next action; hit numbers use neutral / readable contrast.
 
@@ -54,4 +54,4 @@ rakeBonus lives outside _hitChance_raw and is only added on the damage-estimate 
 No evidence of a term that is computed in raw but completely omitted from both the named lines and the "other effects" reconciliation; the sum always matches.
 
 Single most important fix for the next build
-Make the blocked area of every station terrain cluster visually match the terrain that actually blocks LOS (extend the model or add an aiming-time highlight of the true station hexes). Everything else—visible per-gun hit percentages, the range-cost and 1.5× torpedo wording, and a tighter "other effects" breakdown—will still feel opaque if the player cannot see why a shot that looks clear is refused.
+Make the blocked area of every station terrain cluster visually match the terrain that actually blocks LOS (extend the model or add an aiming-time highlight of the true station hexes). Everything else - visible per-gun hit percentages, the range-cost and 1.5× torpedo wording, and a tighter "other effects" breakdown - will still feel opaque if the player cannot see why a shot that looks clear is refused.
