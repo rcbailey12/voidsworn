@@ -45,7 +45,8 @@ function queueRecord(queue, name) {
 }
 
 function requeued(record) {
-  return record?.status === 'queued' && record?.reason === 'requeued on current tools';
+  return record?.status === 'queued' &&
+    (record?.reason === 'requeued on current tools' || record?.reason === 'parked by stop_run' || record?.parked === true);
 }
 
 async function queueOp(action, queue, name, ...args) {

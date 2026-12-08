@@ -1,5 +1,5 @@
-# Stop one numbered Codex dispatch. Refs #2870.
-param([string]$Issue, [string]$Run)
+# Stop one numbered Codex dispatch (Refs #2870) or one running GPU queue job (Refs #3404).
+param([string]$Issue, [string]$Run, [string]$GpuJob)
 $ErrorActionPreference = 'Stop'
 
 function Get-LiveDispatch($History, $Processes, [string]$Root, [string]$Issue, [string]$Run, $Lanes) {
@@ -372,9 +372,368 @@ function Stop-CodexDispatch($PcRoot, $Issue, $Run, $Lanes) {
   }
 }
 
+function Test-GpuJobName([string]$Name) {
+  if ([string]::IsNullOrEmpty($Name) -or $Name -cne $Name.Trim()) { return $false }
+  if ($Name.Contains('..') -or $Name.EndsWith('.')) { return $false }
+  return $Name -cmatch '\A[a-zA-Z0-9_-][a-zA-Z0-9_ .-]*\z'
+}
+
+function Test-GpuWorkerCommandLine([string]$CommandLine, [string]$PcRoot, [string]$BatchName) {
+  if (-not $CommandLine) { return $false }
+  $rootClean = [IO.Path]::GetFullPath($PcRoot).TrimEnd('\', '/')
+  $rootEsc = [regex]::Escape($rootClean).Replace('\\', '[\\/]')
+  $nameEsc = [regex]::Escape($BatchName)
+  $qScript = '(?:"(?:[^"]*[\\/])?gpu_queue\.js"|(?:[^\s"]*[\\/])?gpu_queue\.js)'
+  $qWorker = '(?:"worker"|worker)'
+  $qRoot = "(?:`"$rootEsc[\\/]?`"|$rootEsc[\\/]?)"
+  $qName = "(?:`"$nameEsc`"|$nameEsc)"
+  return $CommandLine -imatch "\s+$qScript\s+$qWorker\s+$qRoot\s+$qName\s*$"
+}
+
+function Test-GpuBatchCommandLine([string]$CommandLine, [string]$RunningBatchPath) {
+  if (-not $CommandLine) { return $false }
+  if ($CommandLine -imatch '\s/d\s+/s\s+/c\s+""%PC_GPU_QUEUE_BAT%""\s*$') { return $true }
+  $escaped = [regex]::Escape([IO.Path]::GetFullPath($RunningBatchPath)).Replace('\\', '[\\/]')
+  return $CommandLine -imatch "\s/c\s+`"+$escaped`"+\s*$"
+}
+
+function Find-LiveGpuJob($PcRoot, [string]$GpuJob, $Processes) {
+  if (-not (Test-GpuJobName $GpuJob)) {
+    throw "Invalid GPU queue job name '$GpuJob'. Pass the exact queue batch name. Nothing stopped."
+  }
+  $pcDir = Get-Item -LiteralPath $PcRoot -Force -ErrorAction Stop
+  Assert-PlainDirectory $pcDir
+  $queue = Join-Path $pcDir.FullName 'queue'
+  $runningDir = Join-Path $queue 'running'
+  $logsDir = Join-Path $queue 'logs'
+  foreach ($dirPath in @($queue, $runningDir, $logsDir, (Join-Path $queue 'done'), (Join-Path $queue 'failed'))) {
+    Assert-PlainDirectory (Get-Item -LiteralPath $dirPath -Force -ErrorAction Stop)
+  }
+  $allEntries = @(Get-ChildItem -LiteralPath $runningDir -Force | Where-Object { $_.Extension -ieq '.bat' })
+  $exactEntries = @($allEntries | Where-Object { $_.Name -ieq $GpuJob -or $_.BaseName -ieq $GpuJob })
+  if ($exactEntries.Count -eq 0) {
+    $partial = @($allEntries | Where-Object {
+      $_.Name.IndexOf($GpuJob, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    })
+    if ($partial.Count -gt 1) {
+      $names = ($partial | ForEach-Object Name | Sort-Object) -join ', '
+      throw "Ambiguous GPU job '$GpuJob': matches more than one running job ($names). Pass the exact queue batch name. Nothing stopped."
+    }
+    if ($partial.Count -eq 1) {
+      throw "No exact matching running GPU job '$GpuJob' (never stops by name pattern alone; pass exact name '$($partial[0].Name)'). Nothing stopped."
+    }
+    throw "No matching running GPU job '$GpuJob'. Nothing stopped."
+  }
+  if ($exactEntries.Count -gt 1) {
+    $names = ($exactEntries | ForEach-Object Name | Sort-Object) -join ', '
+    throw "Ambiguous running GPU job '$GpuJob' ($names). Nothing stopped."
+  }
+  $batchFile = $exactEntries[0]
+  if ($batchFile -isnot [IO.FileInfo] -or ($batchFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "Running queue entry is not a plain batch file: $($batchFile.FullName). Nothing stopped."
+  }
+  $batchName = $batchFile.Name
+  $gpuMode = Get-QueueGpuMode $batchFile
+  if (-not $gpuMode) {
+    throw "Running batch '$batchName' is not a marked GPU queue job (missing or invalid PC_GPU_QUEUE mark). Nothing stopped."
+  }
+  $statusPath = Join-Path $logsDir "$batchName.status.json"
+  $state = Get-QueueState $statusPath
+  if (-not $state -or $state.status -cne 'running') {
+    $seenStatus = if ($state -and $state.status) { $state.status } else { 'missing' }
+    throw "Queue record for '$batchName' is not running (status '$seenStatus'). Nothing stopped."
+  }
+  if ($null -eq $state.attempt -or [string]$state.attempt -cnotmatch '\A[1-9][0-9]*\z') {
+    throw "Queue record for '$batchName' has an invalid attempt count. Nothing stopped."
+  }
+  if (-not $state.worker -or [string]$state.worker.pid -cnotmatch '\A[1-9][0-9]*\z' -or
+      [string]$state.worker.start -cnotmatch '\A[0-9]{15,20}\z') {
+    throw "Queue record for '$batchName' has no worker PID and start time. Nothing stopped."
+  }
+  $matchingWorkers = @($Processes | Where-Object {
+    $_.Name -ieq 'node.exe' -and (Test-GpuWorkerCommandLine $_.CommandLine $pcDir.FullName $batchName)
+  })
+  if ($matchingWorkers.Count -gt 1) {
+    $pids = ($matchingWorkers | ForEach-Object ProcessId | Sort-Object) -join ', '
+    throw "Ambiguous live GPU job '$batchName': more than one matching worker process (PIDs $pids). Nothing stopped."
+  }
+  $workerPid = [int]$state.worker.pid
+  $workerStart = [long]$state.worker.start
+  $workerRow = $matchingWorkers | Where-Object {
+    $_.ProcessId -eq $workerPid -and $_.CreationDate -and
+      [Math]::Abs($_.CreationDate.ToFileTimeUtc() - $workerStart) -le 10000000
+  } | Select-Object -First 1
+  if (-not $workerRow) {
+    throw "No matching live GPU worker for '$batchName' (recorded PID $workerPid). Nothing stopped."
+  }
+  $batchChildren = @($Processes | Where-Object {
+    $_.ParentProcessId -eq $workerRow.ProcessId -and $_.Name -ieq 'cmd.exe' -and
+      (Test-GpuBatchCommandLine $_.CommandLine $batchFile.FullName) -and
+      $_.CreationDate -and $_.CreationDate -ge $workerRow.CreationDate
+  })
+  if ($batchChildren.Count -gt 1) {
+    $pids = ($batchChildren | ForEach-Object ProcessId | Sort-Object) -join ', '
+    throw "Ambiguous live GPU job '$batchName': more than one live batch process under worker PID $($workerRow.ProcessId) (PIDs $pids). Nothing stopped."
+  }
+  if ($batchChildren.Count -eq 0) {
+    throw "No matching live GPU batch process under worker PID $($workerRow.ProcessId) for '$batchName'. Nothing stopped."
+  }
+  return [pscustomobject]@{
+    Name = $batchName
+    Batch = $batchFile
+    Mode = $gpuMode
+    StatusPath = $statusPath
+    State = $state
+    Worker = $workerRow
+    BatchProcess = $batchChildren[0]
+    QueueRoot = $queue
+    LogsDir = $logsDir
+  }
+}
+
+function Open-GpuClaimProcess($Identity) {
+  if (-not $Identity -or [string]$Identity.pid -cnotmatch '\A[1-9][0-9]*\z') { return $null }
+  $pidValue = [int]$Identity.pid
+  $startRaw = [string]$Identity.startTime
+  if ($startRaw) {
+    if ($startRaw -cnotmatch '\A[0-9]{15,20}\z') { return $null }
+    $proc = Open-StopProcess $pidValue ([long]$startRaw) 0
+    if (-not $proc) { return $null }
+    $exeRaw = [string]$Identity.exe
+    if ($exeRaw -and $proc.ProcessName.ToLowerInvariant() -cne $exeRaw.ToLowerInvariant()) {
+      $proc.Dispose()
+      return $null
+    }
+    return $proc
+  }
+  try { $proc = [Diagnostics.Process]::GetProcessById($pidValue) }
+  catch [ArgumentException] { return $null }
+  $keep = $false
+  try {
+    $null = $proc.Handle
+    $keep = -not $proc.HasExited
+    if ($keep) { return $proc }
+  } catch [InvalidOperationException] {
+    if (-not $proc.HasExited) { throw }
+  } finally { if (-not $keep) { $proc.Dispose() } }
+}
+
+function Assert-GpuJobNotMeasuringSolo($PcRoot, $Target, $Tree) {
+  $claimFiles = @(Get-ChildItem -LiteralPath $PcRoot -Force | Where-Object {
+    $_.Name -ieq 'gpu_solo' -or $_.Name -imatch '\Agpu_slot_[1-9][0-9]*\z'
+  })
+  foreach ($file in $claimFiles) {
+    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "GPU claim file is not a plain file: $($file.FullName). Nothing stopped."
+    }
+    $raw = Read-QueueText $file.FullName
+    if (-not $raw -or -not $raw.Trim()) { continue }
+    $claim = $null
+    try { $claim = $raw | ConvertFrom-Json }
+    catch {
+      if ($file.Name -ieq 'gpu_solo' -or $Target.Mode -ceq 'solo') {
+        throw "Refused: cannot verify active solo timing state ($($file.Name) is unreadable). Nothing stopped."
+      }
+      continue
+    }
+    $isSolo = ($file.Name -ieq 'gpu_solo') -or ([string]$claim.mode -ceq 'solo')
+    $identities = if ([string]$claim.state -ceq 'orphaned_child') {
+      @($claim.survivors | Where-Object { $_ })
+    } else {
+      @($claim, $claim.child) | Where-Object { $_ -and $_.pid }
+    }
+    $opened = @()
+    try {
+      foreach ($id in $identities) {
+        $proc = Open-GpuClaimProcess $id
+        if ($proc) { $opened += [pscustomobject]@{ Identity = $id; Process = $proc } }
+      }
+      if (-not $opened.Count) { continue }
+      $inTree = $false
+      foreach ($row in $opened) {
+        if ($Tree.ContainsKey($row.Process.Id) -and
+            $Tree[$row.Process.Id].StartTime.ToFileTimeUtc() -eq $row.Process.StartTime.ToFileTimeUtc()) {
+          $inTree = $true
+          break
+        }
+      }
+      $sameKey = $claim.jobKey -and ([string]$claim.jobKey -ieq $Target.Name)
+      if ($isSolo) {
+        if ($sameKey -or $inTree -or (-not $claim.jobKey -and $Target.Mode -ceq 'solo')) {
+          throw "Refused: GPU job '$($Target.Name)' is a frame-timing solo run already being measured (claim $($claim.token), PID $($claim.pid)). Nothing stopped."
+        }
+      } elseif ($sameKey) {
+        foreach ($row in $opened) {
+          if ($row.Identity.startTime -and $row.Identity.exe -and -not $Tree.ContainsKey($row.Process.Id)) {
+            $Tree[$row.Process.Id] = $row.Process
+            $row.Process = $null
+          }
+        }
+      }
+    } finally {
+      foreach ($row in $opened) { if ($row.Process) { $row.Process.Dispose() } }
+    }
+  }
+}
+
+function Append-GpuWatcherLog($LogsDir, [string]$Line) {
+  $watcherLog = Join-Path $LogsDir 'watcher.log'
+  $existing = Get-Item -LiteralPath $watcherLog -Force -ErrorAction SilentlyContinue
+  if ($existing -and ($existing -isnot [IO.FileInfo] -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    Write-Warning "Watcher log is not a plain file: $watcherLog"
+    return
+  }
+  for ($attempt = 0; ; $attempt++) {
+    try {
+      [IO.File]::AppendAllText($watcherLog, $Line + [Environment]::NewLine, $utf8)
+      return
+    } catch [IO.IOException] {
+      if ($attempt -ge 10 -or ($_.Exception.HResult -band 0xffff) -notin @(32, 33)) {
+        Write-Warning "Watcher log not updated: $($_.Exception.Message)"
+        return
+      }
+      Start-Sleep -Milliseconds 100
+    }
+  }
+}
+
+function Stop-GpuJob($PcRoot, [string]$GpuJob) {
+  $target = Find-LiveGpuJob $PcRoot $GpuJob @(Get-CimInstance Win32_Process -OperationTimeoutSec 5)
+  . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+  Initialize-RunTree
+  $tree = @{}
+  $logStream = $null
+  try {
+    $workerProc = Open-StopProcess $target.Worker.ProcessId ([long]$target.State.worker.start) 0
+    if (-not $workerProc) { throw 'No matching live GPU job: worker exited or identity changed. Nothing stopped.' }
+    $tree[$workerProc.Id] = $workerProc
+    $batchProc = Open-StopProcess $target.BatchProcess.ProcessId ($target.BatchProcess.CreationDate.ToFileTimeUtc()) 10000
+    if (-not $batchProc) { throw 'No matching live GPU job: batch process exited or identity changed. Nothing stopped.' }
+    if ($batchProc.StartTime -lt $workerProc.StartTime) {
+      $batchProc.Dispose()
+      throw 'No matching live GPU job: batch creation time predates worker. Nothing stopped.'
+    }
+    $tree[$batchProc.Id] = $batchProc
+    Update-RunTree $tree
+    Assert-GpuJobNotMeasuringSolo $PcRoot $target $tree
+    $pendingPath = Join-Path $target.QueueRoot $target.Name
+    if (Test-Path -LiteralPath $pendingPath) {
+      throw "Refused: pending queue entry '$($target.Name)' already exists in $($target.QueueRoot); cannot park running copy without overwriting it. Nothing stopped."
+    }
+    $logPath = Join-Path $target.LogsDir "$($target.Name).log"
+    $logItem = Get-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+    if ($logItem -and ($logItem -isnot [IO.FileInfo] -or ($logItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw "Queue log is not a plain file: $logPath. Nothing stopped."
+    }
+    # Hold Write with ReadWrite share so Recover-Queue (FileShare.None) and queue-finish (FileShare.Read) cannot race.
+    $logStream = [IO.File]::Open($logPath, 'OpenOrCreate', 'Write', [IO.FileShare]::ReadWrite)
+    $latest = Find-LiveGpuJob $PcRoot $GpuJob @(Get-CimInstance Win32_Process -OperationTimeoutSec 5)
+    if ($latest.Name -cne $target.Name -or $latest.Worker.ProcessId -ne $target.Worker.ProcessId -or
+        $latest.BatchProcess.ProcessId -ne $target.BatchProcess.ProcessId -or
+        [string]$latest.State.worker.start -cne [string]$target.State.worker.start -or
+        [int]$latest.State.attempt -ne [int]$target.State.attempt -or
+        $workerProc.HasExited -or $batchProc.HasExited) {
+      throw 'No matching live GPU job: worker, batch or queue record changed before stop. Nothing stopped.'
+    }
+    Update-RunTree $tree
+    Assert-GpuJobNotMeasuringSolo $PcRoot $target $tree
+    if (-not [IO.File]::Exists($target.Batch.FullName) -or (Test-Path -LiteralPath $pendingPath)) {
+      throw 'Queue entry moved before stop. Nothing stopped.'
+    }
+
+    $killLog = Join-Path $target.LogsDir "$($target.Name).stop.log"
+    $killLogItem = Get-Item -LiteralPath $killLog -Force -ErrorAction SilentlyContinue
+    if ($killLogItem -and ($killLogItem -isnot [IO.FileInfo] -or ($killLogItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw "Stop kill log is not a plain file: $killLog. Nothing stopped."
+    }
+    $simulateFailedKill = $env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_FAIL_KILL -eq '1'
+    try {
+      # End the worker first while tree handles are pinned so it cannot race into queue-finish when cmd.exe exits.
+      if (-not $simulateFailedKill -and -not $workerProc.HasExited) {
+        try { $workerProc.Kill() } catch { if (-not $workerProc.HasExited) { throw } }
+        $null = $workerProc.WaitForExit(5000)
+      }
+      Stop-RunTree $batchProc $tree $killLog | Write-Host
+    } catch {
+      $exited = (($tree.Values | Where-Object HasExited | ForEach-Object Id | Sort-Object) -join ',')
+      $incomplete = "[$([DateTime]::UtcNow.ToString('o'))] $($target.Name): STOP INCOMPLETE (exited PIDs $exited): $($_.Exception.Message)"
+      try {
+        $null = $logStream.Seek(0, [IO.SeekOrigin]::End)
+        $bytes = $utf8.GetBytes($incomplete + [Environment]::NewLine)
+        $logStream.Write($bytes, 0, $bytes.Length)
+        $logStream.Flush()
+      } catch { }
+      Append-GpuWatcherLog $target.LogsDir $incomplete
+      throw
+    }
+
+    $parkedAttempt = [Math]::Max(0, [int]$target.State.attempt - 1)
+    $parkedAt = [DateTime]::UtcNow.ToString('o')
+    $exited = (($tree.Values | ForEach-Object Id | Sort-Object) -join ',')
+    $parkState = [pscustomobject]@{
+      status = 'queued'
+      attempt = $parkedAttempt
+      failure_kind = ''
+      exit = 0
+      target = $target.Name
+      reason = 'parked by stop_run'
+      parked = $true
+      parked_at = $parkedAt
+    }
+    # Crash-safe two-phase move matching Complete-QueueJob so Recover-Queue completes the same move if interrupted.
+    Save-StopRecord $parkState $target.StatusPath
+    [IO.File]::Move($target.Batch.FullName, $pendingPath)
+    $parkState.target = 'moved'
+    Save-StopRecord $parkState $target.StatusPath
+
+    $jobLine = "[$([DateTime]::Now.ToString('s'))] parked by stop_run (requeue on current tools); moved running/$($target.Name) to $($target.Name) ($parkedAttempt attempts used, stopped PIDs $exited)"
+    $null = $logStream.Seek(0, [IO.SeekOrigin]::End)
+    $bytes = $utf8.GetBytes($jobLine + [Environment]::NewLine)
+    $logStream.Write($bytes, 0, $bytes.Length)
+    $logStream.Flush()
+    Append-GpuWatcherLog $target.LogsDir "[$parkedAt] $($target.Name): parked by stop_run for requeue on current tools ($parkedAttempt attempts used, stopped PIDs $exited)"
+    Write-Host "Stopped and parked GPU job '$($target.Name)' (exited PIDs $exited, $parkedAttempt attempts used). Queued at $pendingPath for requeue on current tools; outputs left in place."
+  } finally {
+    if ($logStream) { $logStream.Dispose() }
+    foreach ($proc in $tree.Values) { $proc.Dispose() }
+  }
+}
+
+function Get-GpuStopMutexName($PcRoot, [string]$GpuJob) {
+  $key = ([IO.Path]::GetFullPath($PcRoot).TrimEnd('\', '/') + '|' + ($GpuJob.Trim() -replace '(?i)\.bat$', '')).ToLowerInvariant()
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key))).Replace('-', '').ToLowerInvariant()
+    return "Local\VoidswornStopGpuJob-$($hash.Substring(0, 32))"
+  } finally { $sha.Dispose() }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return } # Load the functions for the fixture, with no side effects.
+$gpuModeRequested = $PSBoundParameters.ContainsKey('GpuJob')
+if ($gpuModeRequested) {
+  if ($Issue -or $Run -or $args.Count -or -not $GpuJob.Trim()) {
+    [Console]::Error.WriteLine('Usage: stop_run.bat <issue> <run> | stop_run.bat -GpuJob <queue-name>')
+    exit 2
+  }
+  $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+  $gate = [Threading.Mutex]::new($false, (Get-GpuStopMutexName $pcRoot $GpuJob))
+  $entered = $false
+  try {
+    try { $entered = $gate.WaitOne(0) } catch [Threading.AbandonedMutexException] { $entered = $true }
+    if (-not $entered) { throw 'A stop for this GPU job is already in progress.' }
+    Stop-GpuJob $pcRoot $GpuJob
+  } catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+  } finally {
+    if ($entered) { $gate.ReleaseMutex() }
+    $gate.Dispose()
+  }
+  exit 0
+}
 if ($Issue -cnotmatch '\A[1-9][0-9]{0,8}\z' -or $Run -cnotmatch '\A[1-9][0-9]{0,8}\z' -or $args.Count) {
-  [Console]::Error.WriteLine('Usage: stop_run.bat <issue> <run>')
+  [Console]::Error.WriteLine('Usage: stop_run.bat <issue> <run> | stop_run.bat -GpuJob <queue-name>')
   exit 2
 }
 $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'

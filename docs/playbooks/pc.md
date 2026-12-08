@@ -272,6 +272,7 @@ never deletes an upstream branch.
 
 The Remote Control session runs `tools\pc\stop_run.bat <issue> <run>` only on Ryan's typed stop in the Board thread.
 If that stop fails partway through, rerun the same command to finish it. A stop receipt can only resume the exact claim it recorded.
+For an emergency stop of one running GPU queue job, run `tools\pc\stop_run.bat -GpuJob <queue-name>` (or `stop_run.ps1 -GpuJob <queue-name>`); it stops only that verified worker and process tree, refuses zero, ambiguous or actively measuring solo timing matches, and parks the batch back in `queue\` for requeue on current tools with no attempt used and outputs left in place.
 
 The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `tools/pc/queue_wait_1202.ps1`.
 When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
