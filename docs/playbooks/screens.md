@@ -69,12 +69,12 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 Ryan picked it Dec 7 to 8 2026 (UI rounds 3224, 3275, 3282). References: docs/shots/issue-3282-neon/battle_hud_H5.png,
 battle_hud_H6B.png and battle_hud_H6B_hover_pin.png; spec contrib/neon/reviews/ui_refine_1207.md. The battle screen is the
 one place panels are allowed: bevelled frames and recessed wells with real depth, authored icons, never flat (Ryan, Dec 7
-22:09 UTC). The bottom deck is about 190 px at 1080 and holds your active ship only: a top-down paper-doll from the ship's
-own silhouette with PROW, MID and ENG states inside the hull, one Glacier shield outline that thins with the shared pool,
-move pips, one row per weapon (arc glyph, big hit %, short bar; range on hover) and icon orders. The fleet rail stays on the
-left. Enemy detail is H6-B: hovering a ship shows a small readout next to it (hull, shield, your best hit %); clicking pins
+22:09 UTC). The bottom deck holds your active ship only: a top-down paper-doll from the ship's own silhouette with PROW,
+MID and ENG states inside the hull, the shared shield as a thin outline or bar (no circle, Ryan Dec 8 09:15 UTC), move pips,
+one row per weapon (arc glyph, big hit %, short bar; range on hover) and icon orders. How the deck splits into separate
+pieces instead of one long bar waits for Ryan's H7 pick (issue 3282 run 4). The fleet rail stays on the left. Enemy detail is H6-B: hovering a ship shows a small readout next to it (hull, shield, your best hit %); clicking pins
 the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
-by clicking a section on the silhouette). The pinned card closes with its own close button, Esc, a click on empty space or a
+by clicking a section on the silhouette; no circle or ring round the target). The pinned card closes with its own close button, Esc, a click on empty space or a
 second click on the same ship; one card at a time. Every number comes from godot/rules.
 
 ### The battle screen before issue 3350 (KEEL, issue 1021)
