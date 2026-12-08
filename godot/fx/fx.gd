@@ -551,7 +551,10 @@ func reset_encounter() -> void:
 	for l in _lpool:
 		if is_instance_valid(l):
 			l.light_energy = 0.0
+			l.shadow_enabled = false
+			_cube_group(l)
 			l.visible = false
+	reset_director()
 	var pics = dstate.get("pics")
 	if pics != null:
 		for c in get_children():
@@ -1819,6 +1822,12 @@ func reset_director() -> void:
 	for k in flip_batches:
 		if flip_batches[k].ok:
 			flip_batches[k].clear()
+
+
+# Issue 3063 + 3055: persistent MultiMesh batches made after setup() (warmup or first use) stay with the kept stage.
+func keep_stage_child(n: Node) -> void:
+	if is_instance_valid(n):
+		_stage_kids[n.get_instance_id()] = true
 
 
 # A pool light is in the shared cube-shadow group exactly while it casts, so other cube-shadow users count it.

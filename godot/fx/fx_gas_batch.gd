@@ -70,6 +70,8 @@ func _init(fx, capacity: int) -> void:
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	node.extra_cull_margin = 16384.0
 	fx.add_child(node)
+	if fx.has_method("keep_stage_child"):
+		fx.keep_stage_child(node)
 	ok = true
 
 

@@ -65,6 +65,8 @@ func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMa
 	node.extra_cull_margin = 16384.0
 	node.visible = false
 	fx.add_child(node)
+	if fx.has_method("keep_stage_child"):
+		fx.keep_stage_child(node)
 	ok = true
 
 
@@ -107,6 +109,8 @@ func _park(i: int) -> void:
 # One plain weapon gas flipbook, with the values _weapon_gas sets on its picture. at: the centre (world).
 func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, intensity: float, directional: float,
 		axis: Vector3, velocity: Vector3, tint: Color, opacity: float, spin: float) -> void:
+	if not is_instance_valid(node):
+		return
 	var i := head
 	head = (head + 1) % cap
 	emitted += 1
@@ -121,6 +125,8 @@ func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, i
 
 # Once a frame: slots whose flipbook has ended are parked (a picture went back to its pool 0.1 s after its life).
 func flush(now: float) -> void:
+	if not is_instance_valid(node):
+		return
 	for i in cap:
 		if _ends[i] >= 0.0 and now > _ends[i] + 0.1:
 			_park(i)
@@ -137,7 +143,8 @@ func clear() -> void:
 		_ends[i] = -1.0
 	head = 0
 	_held = 0
-	node.visible = false
+	if is_instance_valid(node):
+		node.visible = false
 
 
 func live(now: float) -> int:

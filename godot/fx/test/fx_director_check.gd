@@ -266,18 +266,33 @@ func _rank_and_reset() -> void:
 			if e.size() > 8 and bool(e[8]):
 				with_sun += 1
 		check(with_sun == 1, "with the Hollow Sun casting a cube shadow, one blast shadow at most (%d): two cube omnis in all" % with_sun)
-		sun.queue_free()
-	# battle A fires and a ship dies; the stage reset leaves battle B idle until its own first volley
+		sun.free()
+		check(fx.shadowed_lights() == 1 and fx.get_tree().get_nodes_in_group(DIRECTOR.CUBE_GROUP).size() == 1,
+			"one blast shadow is live in the cube-shadow group before reset_encounter")
+	# battle A fires and a ship dies; the kept-stage reset (issue 3055/3079 reset_encounter) leaves battle B idle until
+	# its own first volley and keeps the persistent MultiMesh batches alive out of encounter_nodes()
 	fx.director.note_volley(fx.now, "a1", "a2")
 	fx.director.note_death(fx.now, "a2")
 	fx.director.busy = 1.0
 	fx.director.keep("spark", Vector3(500, 0, 500))
-	fx.reset_director()
+	if fx.gas_batch != null and fx.gas_batch.ok:
+		fx.gas_batch.emit("voidsworn", Vector3(50, 0, 0), Vector3.UP, fx.now, 4.0, 2.0, 1.0, Vector3.ZERO, 0.8, 0.5, false)
+	if fb != null:
+		fb.emit(Vector3(50, 0, 0), fx.now, 2.0, 1.0, 0.0, 1.0, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 1.0, 0.0)
+	var enc: Array = fx.encounter_nodes()
+	check(fx.gas_batch == null or not enc.has(fx.gas_batch.node), "the gas batch stays with the kept stage across encounter_nodes()")
+	check(fb == null or not enc.has(fb.node), "a flipbook batch made after setup stays with the kept stage across encounter_nodes()")
+	fx.reset_encounter()
 	var rep: Dictionary = fx.director.report()
 	check(fx.director.idle() and (rep["dying"] as Array).is_empty() and int(rep["volleys_in_flight"]) == 0 and float(rep["busy"]) == 0.0
-		and (rep["counts"] as Dictionary).is_empty(), "after the stage reset battle B starts idle (%s)" % JSON.stringify(rep))
+		and (rep["counts"] as Dictionary).is_empty(), "after reset_encounter battle B starts idle (%s)" % JSON.stringify(rep))
+	check(fx.shadowed_lights() == 0 and fx.get_tree().get_nodes_in_group(DIRECTOR.CUBE_GROUP).is_empty(),
+		"reset_encounter clears any blast shadow and its cube-shadow group membership")
 	check(fx.director.keep("spark", Vector3(500, 0, 500)), "battle B's first spark far from anything is kept before its first volley")
-	check(fx.gas_batch == null or not fx.gas_batch.ok or fx.gas_batch.live(fx.now) == 0, "the reset parks every batched puff")
+	check(fx.gas_batch == null or not fx.gas_batch.ok or (is_instance_valid(fx.gas_batch.node) and fx.gas_batch.live(fx.now) == 0),
+		"the reset parks every batched puff and keeps the batch node")
+	check(fb == null or (is_instance_valid(fb.node) and not fb.node.visible and fb.live(fx.now) == 0),
+		"the reset parks every batched flipbook and keeps the batch node")
 	fx.release()
 	world.queue_free()
 	for i in 4:

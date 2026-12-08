@@ -1,4 +1,5 @@
 @echo off
+rem PC_GPU_QUEUE=staged
 rem Issue 3063 (R554 item 3, R555): the effects director's PC packet. The Board queues it with reviewed 40-character commits:
 rem   OPUS3063_FXDIR.bat <head commit> <control commit>
 rem   head:    the PR 3085 head (has godot/bench/look_moments_3063.json and tools/pc/jobs/fxdir3063_summary.js)
