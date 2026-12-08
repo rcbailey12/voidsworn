@@ -213,6 +213,18 @@ func _run_mode(split_val: String) -> void:
 	_check(k0 == 0 and k24 == 0,
 		"%s zero untextured SPRITE kind 0 (%d) and kind 24 (%d) on hits and deaths" % [tag, k0, k24])
 
+	# 5. Issue 3376: verify authored flash, arc, cable, implode, seam_tex, and non-zero soot on smoky deaths.
+	for new_kind in ["death_arc", "death_cable", "death_implode", "flash_burst", "flash_prism"]:
+		var tex := load(CORE._tex_path(new_kind, "color")) as Texture2D
+		_check(tex != null, "%s authored 3376 flipbook exists: %s" % [tag, new_kind])
+	var seam_tex := load("res://fx/atlases/cores/death_seam_crack.png") as Texture2D
+	_check(seam_tex != null, "%s authored 3376 seam crack texture exists" % tag)
+	var hb_s = _ship(world, fx, "soot_hb", "corsair", "Cruiser")
+	CORE.death_body(fx, hb_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, hb_s.xf(), 1.0, 0.50)
+	var hb_card := _live_core(fx)
+	var hb_soot := float((hb_card.material_override as ShaderMaterial).get_shader_parameter("soot")) if hb_card != null else 0.0
+	_check(hb_soot > 0.5, "%s Hullbreaker death core carries non-zero dark soot mantle (%.2f)" % [tag, hb_soot])
+
 	fx.release()
 	world.queue_free()
 	await process_frame

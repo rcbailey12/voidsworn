@@ -80,9 +80,14 @@ def main():
     metadata = {}
     for kind in kinds:
         imgs = [Image.open(src / kind / f"lit_{i:02d}.png").convert("RGBA") for i in range(16)]
-        # Keep Eclipse filaments razor crisp; apply tiny denoise smoothing on volumetric Mantaflow fire.
-        if kind != "core_eclipse":
-            imgs = [im.filter(ImageFilter.GaussianBlur(0.8)) for im in imgs]
+        has_fire = (src / kind / "fire_00.png").exists()
+        fires = [Image.open(src / kind / f"fire_{i:02d}.png").convert("RGB") for i in range(16)] if has_fire else None
+        # Keep crisp 3D filament/arc/flash/prism bakes razor sharp; lightly smooth volumetric Mantaflow fire.
+        smooth_kinds = {"core_hullbreaker", "core_wing", "core_station"}
+        if kind in smooth_kinds:
+            imgs = [im.filter(ImageFilter.GaussianBlur(0.6)) for im in imgs]
+            if fires is not None:
+                fires = [im.filter(ImageFilter.GaussianBlur(0.5)) for im in fires]
         tile = imgs[0].width
         atlases = [Image.new("RGBA", (tile * 4, tile * 4)) for _ in range(3)]
         alphas = [np.array(im.getchannel("A")) for im in imgs]
@@ -101,9 +106,16 @@ def main():
             by = np.array(Image.fromarray(backwards[i][:, :, 1]).resize((tile, tile)))
             motion = Image.fromarray(np.uint8(np.clip(np.stack([fw, fy, bw, by], -1) / 0.25 + 0.5, 0.0, 1.0) * 255.0))
             tau = -np.log(np.maximum(1.0 - alpha, 0.005)) / 5.3
-            # Channel B carries the baked heat/luminance-weighted core mask for faction ramp grading.
-            heat = np.clip(np.maximum(lum, alpha * 0.65) * (0.25 + 0.75 * alpha), 0.0, 1.0)
-            thick = Image.fromarray(np.uint8(np.clip(np.stack([tau, lum, heat, alpha], -1), 0.0, 1.0) * 255.0))
+            if fires is not None:
+                fraw = np.array(fires[i], dtype=np.float32) / 255.0
+                heat = np.clip(fraw[:, :, 0] * 0.2126 + fraw[:, :, 1] * 0.7152 + fraw[:, :, 2] * 0.0722, 0.0, 1.0)
+                # Channel G carries the separate cool soot/obsidian mantle mask (billows where density exists without hot flame).
+                soot_mask = np.clip(alpha * (1.0 - heat * 0.72), 0.0, 1.0)
+            else:
+                # Single-pass bakes (arcs, flashes, cables): lum drives heat directly.
+                heat = np.clip(np.maximum(lum, alpha * 0.55) * (0.20 + 0.80 * alpha), 0.0, 1.0)
+                soot_mask = np.clip(lum, 0.0, 1.0)
+            thick = Image.fromarray(np.uint8(np.clip(np.stack([tau, soot_mask, heat, alpha], -1), 0.0, 1.0) * 255.0))
             xy = ((i % 4) * tile, (i // 4) * tile)
             for atlas, cell in zip(atlases, (color, motion, thick)):
                 atlas.paste(cell, xy)

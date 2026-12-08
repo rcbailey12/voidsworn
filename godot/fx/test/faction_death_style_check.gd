@@ -149,8 +149,9 @@ func _run() -> void:
 	check((ecl["ember"] as Vector3).z > 0.9 if ecl.get("ember") is Vector3 else false, "deathless: its tear is violet")
 	# Sunward Crusade
 	check(int(sun["pilot_pops"]) >= 3, "voidsworn: a row of weapon fireballs marks the magazine pops before the split (%d)" % sun["pilot_pops"])
-	# Hegemony
-	check(int(heg["ribbons"]) >= int(today["ribbons"]) + 6, "hegemony: arcs jump the gap (%d ribbons against plain %d)" % [heg["ribbons"], today["ribbons"]])
+	# Hegemony (issue 3376 / RULEBOOK 6.9a: authored death_arc flipbook cards jump the gap, zero legacy RIBBON k==6)
+	check(int(heg["ribbons"]) == int(today["ribbons"]) and int(heg.get("arc_cards", 0)) >= 6,
+		"hegemony: authored arc cards jump the gap (%d cards, %d legacy ribbons against plain %d)" % [int(heg.get("arc_cards", 0)), heg["ribbons"], today["ribbons"]])
 	check(int(heg.get("arcs", 0)) >= 6 and int(heg.get("arcs_pinned", 0)) == int(heg.get("arcs", 0)), "hegemony: every arc ran from one piece's torn face to the other's (%d of %d pinned)" % [heg.get("arcs_pinned", 0), heg.get("arcs", 0)])
 	check(bool(heg_cold.get("held", false)) and int(heg_cold.get("arcs", 0)) >= 6 and int(heg_cold.get("arcs_pinned", 0)) == int(heg_cold.get("arcs", 0)), "hegemony, cold cut split 1.5 s late: arcs still jump the gap (%d of %d pinned, held %s)" % [heg_cold.get("arcs_pinned", 0), heg_cold.get("arcs", 0), heg_cold.get("held", false)])
 	check((heg["ember"] as Vector3).z > 0.9 if heg.get("ember") is Vector3 else false, "hegemony: its tear is blue-white")
@@ -233,7 +234,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 		"plates_before_split": 0, "dimmed": false, "heat": "none", "streaks": 0, "sprites_before_split": 0, "ribbons": 0, "pilot_pops": 0,
 		"seam_hot": false, "seam_cold": false, "seam_overrun": false, "scorch_after_seam": false,
 		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_layered": true,
-		"split_gas_violet": true, "split_gas_tail": false, "split_gas_late_core": 0.0}
+		"split_gas_violet": true, "split_gas_tail": false, "split_gas_late_core": 0.0, "arc_cards": 0}
 	var split_seen := false
 	var arcs_seen := 0
 	var arcs_pinned := 0
@@ -324,6 +325,10 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 		for n in fx.get_children():
 			if not (n is MeshInstance3D) or not n.visible or seen.has(n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))): continue
 			var nm := String(n.name)
+			if str(n.get_meta("fx_picture_kind", "")) == "death_arc":
+				res["arc_cards"] += 1
+				seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true
+				continue
 			if not split_seen and n.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit":
 				res["pilot_pops"] += 1
 				seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true

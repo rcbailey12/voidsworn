@@ -21,6 +21,8 @@ extends RefCounted
 
 const LOOK := preload("res://fx/faction_look.gd")
 const DEBRIS := preload("res://fx/layers/debris.gd")
+const BOOK := preload("res://fx/layers/book.gd")
+const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const ARCH_TORCH := 0      # about 25%: the drive over-flares for 0.6 s and drives the hull into an arcing spiral
 const ARCH_SNAP := 1       # about 30%: a sharp mid-hull flash and 2 or 3 spinning pieces thrown clean apart
@@ -321,17 +323,29 @@ static func corkscrew(fx, s, p: Vector3, frame: Transform3D) -> void:
 	var fwd: Vector3 = frame.basis.x.normalized()
 	var side: Vector3 = frame.basis.z.normalized()
 	var up: Vector3 = frame.basis.y.normalized()
-	var life := 0.6
+	var life := 0.70
+	var base_smoke: float = _death().dsmoke(s)
+	var wing_smoke: float = maxf(base_smoke, 0.42) if base_smoke > 0.0 else 0.0
 	for j in 6:
 		var u := float(j) / 5.0
 		var a := u * TAU * 1.5
-		var trail: Vector3 = fwd * L * 0.6 * u - up * L * 0.5 * u * u + (side * cos(a) + up * sin(a)) * L * 0.12
+		var trail: Vector3 = fwd * L * 0.65 * u - up * L * 0.45 * u * u + (side * cos(a) + up * sin(a)) * L * 0.14
 		# Build the trail through drift. Every wisp is born at the craft, not already out on the corkscrew.
-		var vel := fwd * L * 0.1 + trail / life
-		_wisp(fx, s, p, fx.now + u * 0.35, life, L * 0.14, vel, 0.4, frame)
+		var vel := fwd * L * 0.12 + trail / life
+		if wing_smoke > 0.0:
+			var plume := DAMAGE_PLUME.puff(fx, s.faction, p, (Vector3.UP + vel.normalized()).normalized(),
+				fx.now + u * 0.32, L * 0.28, life, wing_smoke, vel, 0.92, 0.95, false)
+			if plume != null:
+				plume.set_meta("spawn_frame", frame)
+				fx.record_spawn(s, p, false, frame)
+		fx.rng.randf()
+		for k in 2: fx.rdir()
+	var ember_col: Color = _col(s, "spark", LOOK.core(s.faction))
 	for j in 2:
 		debris(fx, s, p, fx.now, 1.2, (fwd + fx.rdir() * 0.6).normalized() * L * 0.8, L * 0.04, 0.4, 6.0, 0.3, 0.6)
-		fx.spark(p, fx.now, 0.35, s.faction, 2.0, 0.04, L * 0.02, fx.rdir() * L * 0.7, 1.0, 0.0, 0.0, fx.SparkRole.DEATH)
+		# Issue 3376 (RULEBOOK 6.9a): authored ember flipbook replacing untextured STREAK k==8 wing sparks.
+		var ed: Vector3 = fx.rdir()
+		BOOK.draw(fx, "lw_impact_embers", p, ed, fx.now, maxf(L * 0.24, 0.45), 0.35, ember_col, 2.4, ed * L * 0.55, 1.0, 1.0, 6.0, null)
 
 
 # ---------------------------------------------------------------- the break
@@ -403,6 +417,7 @@ static func spawn_shreds(fx, s, p: Vector3, vel: Vector3, n: int) -> void:
 static func _embers(fx, s, nodes: Array, T: float) -> void:
 	note(s, "embers")
 	var n := 6
+	var col: Color = _col(s, "spark", LOOK.core(s.faction))
 	for j in n:
 		if nodes.is_empty():
 			break
@@ -411,8 +426,8 @@ static func _embers(fx, s, nodes: Array, T: float) -> void:
 			var nd := ref.get_ref() as Node3D
 			if not is_instance_valid(nd): return
 			var p: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
-			for k in 3:
-				fx.spark(p, fx.now + k * 0.03, 0.4, s.faction, 3.0, 0.03, maxf(s.hull.L * 0.002, 0.02), fx.rdir() * s.hull.L * 0.12, 1.5, 0.0, 0.0, fx.SparkRole.DEATH))
+			var dir: Vector3 = fx.rdir()
+			BOOK.draw(fx, "lw_impact_embers", p, dir, fx.now, maxf(s.hull.L * 0.09, 0.35), 0.42, col, 2.6, dir * s.hull.L * 0.12, 1.0, 1.0, 6.0, null))
 
 
 # Navy: every window and light stays on through the tell, then all die on one frame as the hull breaks, like a tripped breaker
@@ -457,6 +472,8 @@ static func _cables(fx, s, wreck: Dictionary, ra: WeakRef, rb: WeakRef, col: Col
 	_hold(wreck, a, not snap)
 	_hold(wreck, b, not snap)
 	var L: float = s.hull.L
+	var core = load("res://fx/layers/core.gd")
+	var spark_col: Color = _col(s, "spark", col)
 	for side in [-1.0, 1.0]:
 		var off := Vector3(0, L * 0.02, side * s.hull.W * 0.3)
 		var pa: Vector3 = a.to_global(a.get_meta("tear_site", Vector3.ZERO) + off)
@@ -466,10 +483,15 @@ static func _cables(fx, s, wreck: Dictionary, ra: WeakRef, rb: WeakRef, col: Col
 			continue
 		if snap:
 			var mid: Vector3 = pa + d * 0.5
-			for k in 8:
-				fx.spark(mid, fx.now, 0.3, s.faction, 4.0, 0.05, maxf(L * 0.003, 0.03), fx.rdir() * L * 0.5, 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
+			# Issue 3376 (RULEBOOK 6.9a): authored ember spray flipbook replacing untextured STREAK k==8 snap sparks.
+			for k in 2:
+				var sd: Vector3 = fx.rdir()
+				BOOK.draw(fx, "lw_impact_embers", mid, sd, fx.now, maxf(L * 0.14, 0.55), 0.38, spark_col, 3.2, sd * L * 0.35, 1.0, 1.0, 8.0, null)
+			for k in 6:
+				fx.rdir()
 		else:
-			fx.rib(pa, d.normalized(), d.length(), fx.now, 0.07, col, 1.2, L * 0.002 / maxf(fx.unit, 1e-4), L * 0.002 / maxf(fx.unit, 1e-4), 0)
+			# Issue 3376 (RULEBOOK 6.9a): authored Blender braided tether cable flipbook replacing RIBBON k==0 lines.
+			core.span_card(fx, null, pa, pb, fx.now, 0.08, maxf(L * 0.028, 0.16), "death_cable", s.faction, 3.2, null, core.FLAME)
 	if snap:
 		note(s, "tether_snap")
 
@@ -498,18 +520,17 @@ static func _hold(wreck: Dictionary, nd: Node3D, held: bool) -> void:
 static func _implode(fx, s, center: Vector3, T: float) -> void:
 	note(s, "implode")
 	var L: float = s.hull.L
-	var vi: Color = s.fac.damage_glow
 	var at := T + 0.25
+	# Preserve the old 10 direction draws so downstream scatter stays seeded, and draw authored Blender death_implode.
 	for j in 10:
-		var d: Vector3 = fx.rdir()
-		d.y *= 0.4
-		d = d.normalized()
-		var p0: Vector3 = center + d * L * 0.25
-		fx.spr(p0, at, 0.28, vi, 1.1, L * 0.02, L * 0.004, 18, -d * L * 0.9, 0.0)
+		fx.rdir()
 	var frame: Transform3D = s.xf()
+	var core = load("res://fx/layers/core.gd")
 	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
+	var origin: Vector3 = frame * contact.p if not contact.is_empty() else center
+	core.implode_card(fx, s if not contact.is_empty() else null, origin, at, 0.38, L * 0.52, s.faction, frame)
 	if not contact.is_empty():
-		load("res://fx/layers/core.gd").death_body(fx, s, frame * contact.p, frame.basis * contact.n,
+		core.death_body(fx, s, origin, frame.basis * contact.n,
 			at + 0.25, s.death_tier, true, frame, 0.14, 0.30)
 
 
@@ -559,8 +580,9 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 			var p: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
 			var L: float = s.hull.L
 			if ember and j % 2 == 0:
-				for k in 3:
-					fx.spark(p, fx.now + k * 0.04, 0.35, s.faction, 2.0, 0.02, maxf(L * 0.002, 0.02), fx.rdir() * L * 0.06, 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
+				var ecol: Color = _col(s, "spark", LOOK.core(s.faction))
+				var ed: Vector3 = fx.rdir()
+				BOOK.draw(fx, "lw_impact_embers", p, ed, fx.now, maxf(L * 0.08, 0.30), 0.38, ecol, 2.2, ed * L * 0.06, 1.0, 1.0, 5.0, null)
 			else:
 				var frame := nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
 				_wisp(fx, s, p, fx.now, 0.9, L * 0.025, Vector3.UP * L * 0.04, 0.22, frame)
@@ -572,18 +594,20 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 static func _mini_pop(fx, s, p: Vector3, T: float) -> void:
 	var L: float = s.hull.L
 	note(s, "mini_" + str(s.faction))
+	var core = load("res://fx/layers/core.gd")
+	var scol: Color = _col(s, "spark", LOOK.core(s.faction))
 	match s.faction:
 		"hegemony":
 			for j in 2:
-				fx.rib(p, fx.rdir(), L * 0.4, T + j * 0.06, 0.18, LOOK.core(s.faction), 1.4, L * 0.004 / maxf(fx.unit, 1e-4), L * 0.0015 / maxf(fx.unit, 1e-4), 6)
+				var d: Vector3 = fx.rdir()
+				core.span_card(fx, null, p, p + d * L * 0.38, T + j * 0.06, 0.18, maxf(L * 0.05, 0.22), "death_arc", s.faction, 3.8)
 		"ithar":
-			for j in 10:
-				fx.spark(p, T, 0.5, s.faction, 4.0, 0.04, maxf(L * 0.004, 0.03), fx.rdir() * L * 0.8, 1.0, 0.0, 0.0, fx.SparkRole.DEATH)
+			var d: Vector3 = fx.rdir()
+			BOOK.draw(fx, "lw_impact_shards", p, d, T, maxf(L * 0.24, 0.55), 0.50, scol, 2.6, d * L * 0.5, 1.0, 1.0, 8.0, null)
 		"chorus":
 			fx.spr(p, T, 0.9, LOOK.ichor(s.faction), 0.6, L * 0.08, L * 0.3, 20, Vector3.ZERO, 0.5)
 		"voidsworn":
-			fx.spark(p, T, 0.4, s.faction, 1.3, 0.055, L * 0.006, Vector3.UP * L * 0.15,
-				1.0, 0.0, 0.0, fx.SparkRole.DEATH)
+			BOOK.draw(fx, "lw_impact_embers", p, Vector3.UP, T, maxf(L * 0.16, 0.42), 0.40, scol, 2.4, Vector3.UP * L * 0.15, 1.0, 1.0, 6.0, null)
 		"corsair":
 			spawn_shreds(fx, s, p, Vector3.ZERO, 1)
 		"deathless":

@@ -306,9 +306,12 @@ static func setup_physics(fx) -> void:
 	st["debris_mat"] = DEBRIS.plate_material()
 	# Issue 462: the tear's shader is made here, at battle load, not on the first death frame (a 63 ms first death on
 	# the fleet probe before this).
+	var seam_tex: Texture2D = load("res://fx/atlases/cores/death_seam_crack.png")
 	st["tear_mat"] = fx.mat(SH.TEAR, 1)
+	(st["tear_mat"] as ShaderMaterial).set_shader_parameter("seam_tex", seam_tex)
 	if fx.death_story:
 		st["tear_strain_mat"] = fx.mat(SH.tear_strain_code(), 1, "", "death strain tear")
+		(st["tear_strain_mat"] as ShaderMaterial).set_shader_parameter("seam_tex", seam_tex)
 	st["debris_shapes"] = []
 	st["debris_meshes"] = []
 	var r = RandomNumberGenerator.new()
@@ -4487,7 +4490,7 @@ static func _small_hit(fx, s) -> Dictionary:
 static func station_fall(fx, station: Node3D, faction: String) -> void:
 	if not is_instance_valid(station) or station.has_meta("fx_station_fallen"): return
 	station.set_meta("fx_station_fallen", true)
-	var sites := FRAGMENTS.station_sites(station, 3)
+	var sites := FRAGMENTS.station_sites(station, 5)
 	for mi in [station] + station.find_children("*", "MeshInstance3D", true, false):
 		if not mi is MeshInstance3D or mi.mesh == null: continue
 		# The node keeps its own ref to each dark copy. When a surface override holds the only ref, Godot frees the
@@ -4502,22 +4505,32 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 			dark.append(mat)
 		mi.set_meta("fx_station_dark", dark)
 		if mi.material_override != null: mi.material_override = null
-	var amount := FLOOK_W.smoke(faction)
+	# Issue 3376: stations always blow out as industrial structures with heavy dark charcoal smoke, flash, core,
+	# embers and readable structural debris regardless of holder faction (Deathless stations no longer pass 0.0 smoke).
+	var smoke_fac := FLOOK_W.FALLBACK
+	var amount := maxf(FLOOK_W.smoke(faction), 0.85)
 	var core = load("res://fx/layers/core.gd")
-	var tint := FLOOK_W.core(faction)
+	var book = load("res://fx/layers/book.gd")
+	var tint := FLOOK_W.core(smoke_fac)
+	var beats := [1.0, 0.78, 0.68, 0.86, 0.60]
 	for j in sites.size():
 		var site := sites[j]
 		var p: Vector3 = site.p
 		var n: Vector3 = site.n
-		var at: float = fx.now + 0.22 * j
-		var beat := 1.0 if j == 0 else 0.36
-		var soft: bool = fx.reduce_flashing or not fx.flash_ok(at, p, 6.0 * beat, core.death_pixels("capital") * beat, 0.20, j == 0)
-		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.46, faction, true)
-		DAMAGE_PLUME.puff(fx, faction, p, n, at + 0.12, 8.0 * beat, 1.6, amount, n * 1.4)
-		fx.light(p, at, 0.20, 3.0 * beat, tint, 3 if soft else 0)
-		for k in 4:
-			var v: Vector3 = fx.rcone(n, 0.65) * (1.0 + k * 0.45)
-			DEBRIS.shed(fx, faction, p, at, 2.8, v, 0.34, 0.5, 3.0, 0.4, site.finish.duplicate())
+		var at: float = fx.now + 0.30 * j
+		var beat: float = float(beats[mini(j, beats.size() - 1)])
+		var soft: bool = fx.reduce_flashing or not fx.flash_ok(at, p, 8.0 * beat, core.death_pixels("capital") * beat, 0.20, j == 0)
+		core.flash_card(fx, null, p, at, 0.16 if not soft else 0.32, 20.0 * beat, core.death_pixels("capital") * 0.68 * beat,
+			"flash_burst", smoke_fac, soft, 4.8, null, core.FLAME)
+		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.58, faction, true)
+		book.draw(fx, "lw_impact_embers", p, n, at + 0.02, 10.5 * beat, 0.55, tint, 2.8, n * 2.8, 1.0, 1.0, 14.0)
+		var plume := DAMAGE_PLUME.puff(fx, smoke_fac, p, n, at + 0.14, 19.0 * beat, 2.6, amount, n * 1.9, 0.94, 1.05, false)
+		if plume != null:
+			(plume.material_override as ShaderMaterial).render_priority = 0
+		fx.light(p, at, 0.22, 4.2 * beat, tint, 3 if soft else 0)
+		for k in 5:
+			var v: Vector3 = fx.rcone(n, 0.72) * (1.8 + k * 0.75)
+			DEBRIS.shed(fx, faction, p, at, 3.2, v, 0.72 + k * 0.16, 0.6, 3.0, 0.35, site.finish.duplicate())
 
 
 static func _wing_death(fx, s) -> float:
@@ -4543,7 +4556,10 @@ static func _wing_death(fx, s) -> float:
 static func _wing_flash(fx, s, p: Vector3, frame: Transform3D) -> void:
 	var soft: bool = fx.reduce_flashing or not fx.flash_at(p, fx.now, 28.0 * STAGING_UNITS_PER_PIXEL, 28.0, 1.0 / 60.0)
 	if not melting(s):
-		load("res://fx/layers/core.gd").death_body(fx, s, p, Vector3.UP, fx.now, "wing", soft, frame, 1.0, 0.16)
+		var core = load("res://fx/layers/core.gd")
+		var wing_w := maxf(float(s.hull.L) * 0.48, 1.5)
+		core.flash_card(fx, s, p, fx.now, 0.08 if not soft else 0.14, wing_w, 30.0, "flash_burst", s.faction, soft, 4.4, frame)
+		core.death_body(fx, s, p, Vector3.UP, fx.now, "wing", soft, frame, 1.0, 0.20)
 
 
 # Samples leave the spinning hit point in world space. Each new normal turns with the hull, curling the trail.
@@ -5152,6 +5168,7 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		_strain_uniforms(m, strain, T)
 		m.set_shader_parameter("fx_hair", strain["hair"])
 		m.set_shader_parameter("fx_jag", strain["jag"])
+	m.set_shader_parameter("seam_tex", load("res://fx/atlases/cores/death_seam_crack.png"))
 	m.set_shader_parameter("open_a", Vector2(T + tl.tear_open, T + tl.tear_full))
 	m.set_shader_parameter("cut_at", at)
 	m.set_shader_parameter("cut_axis", axis)
@@ -5773,6 +5790,28 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
 	if needs_body:
 		_queue_body_puff(fx, s, p, frame, 180.0, node)
+	# Issue 3376: give smoky big metal deaths (Hullbreaker charcoal soot, Meridian cool-slate ozone smoke)
+	# a compact unheated post-core smoke plume rooted on the torn lip that outlives the 0.66 s flame (R529).
+	var smoke_share := dsmoke(s)
+	if s.death_big and smoke_share > 0.0 and not _sunward_tear(s) and fx.quality != "low":
+		var L_s: float = s.hull.L
+		var inherited_s: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.45
+		var plume_life := 2.2 if smoke_share >= 0.45 else 1.75
+		var plume_len := L_s * (0.48 if smoke_share >= 0.45 else 0.34)
+		var plume_den := 0.92 if smoke_share >= 0.45 else 0.72
+		var side_v := away_w.cross(Vector3.UP if absf(away_w.y) < 0.9 else Vector3.RIGHT).normalized()
+		for pi in 2:
+			var lean := (Vector3.UP * 0.65 + away_w * 0.55 + side_v * (0.38 if pi == 0 else -0.38)).normalized()
+			var pl := DAMAGE_PLUME.puff(fx, s.faction, p, lean, fx.now + 0.16 + 0.10 * pi, plume_len * (1.0 if pi == 0 else 0.80),
+				plume_life, minf(smoke_share * 1.65, 1.0), inherited_s + lean * L_s * 0.05, plume_den, 1.05, false)
+			if pl != null:
+				var pm := pl.material_override as ShaderMaterial
+				pm.render_priority = 0
+				pm.set_shader_parameter("loop_curl", PILOT.SPLIT_GAS_CURL)
+				pm.set_shader_parameter("loop_tip", 0.30)
+				pm.set_shader_parameter("loop_tip_end", 0.72)
+				pl.set_meta("spawn_frame", frame)
+				fx.record_spawn(s, p, false, frame)
 	# Strained and capital wrecks do not get the old broad gas veil.
 	if needs_body and not capital and not fx.death_story and fx.quality != "low":
 		fx.later(fx.now + CORE_VEIL_DELAY, _core_gas_veil.bind(fx, s, node_ref, local,
@@ -5979,8 +6018,11 @@ static func _arc_strike_inner(fx, s, ra: WeakRef, rb: WeakRef) -> void:
 	if d < 1e-3: return
 	var L: float = s.hull.L
 	var col := dcol(s, "spark", FLOOK_W.core(s.faction))
-	fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
-	load("res://fx/layers/flash.gd").contact_pop(fx, a, Vector3.UP, fx.now, 0.12, col, 2.4, L * 0.03, 8.0, s)
+	# Issue 3376 (RULEBOOK 6.9a): authored Blender branched-arc flipbook pinned from torn face a to b (no RIBBON k==6 needles).
+	# Pass null for src because a..b spans the parting gap between two drifted wreck pieces (avoiding false live-hull stray checks).
+	var core = load("res://fx/layers/core.gd")
+	core.span_card(fx, null, a, b, fx.now, 0.22, maxf(L * 0.055, 0.28), "death_arc", s.faction, 4.2)
+	load("res://fx/layers/flash.gd").contact_pop(fx, a, Vector3.UP, fx.now, 0.12, col, 2.4, L * 0.03, 8.0, null)
 	(s.get_meta("death_arcs", []) as Array).append([a, b, na, nb])
 
 
@@ -6511,7 +6553,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				if dd < bd:
 					bd = dd
 					lip = nd
-			local = lip.get_meta("tear_site") if _pilot_surface_death(s) else bc - (lip.get_meta("piece_cen", Vector3.ZERO) as Vector3)
+			local = lip.get_meta("tear_site") if lip.has_meta("tear_site") else bc - (lip.get_meta("piece_cen", Vector3.ZERO) as Vector3)
 			_make_frags(fx, s, wreck, job, pieces, n_main, xf, inherited, T, T + tl.core_delay)
 			fx.later(T + tl.core_delay, _throw_frags.bind(fx, s, wreck, plan, weakref(lip), tl))
 		var joint := Vector3.INF
@@ -6883,8 +6925,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	if not authored:
 		var core = load("res://fx/layers/core.gd")
 		var soft: bool = fx.reduce_flashing or not allowed
-		# Keep a separate flash on the authored pilots, even when the Sunward
-		# impact maps are unavailable. This card carries light only.
+		var fac_id: String = src.faction if src != null else FLOOK_W.FALLBACK
+		# Keep the pilot flash card on Sunward/Glasswright pilots (preserving pilot checks).
 		if staged and (PILOT.death_key(src) in [PILOT.SUNWARD, PILOT.GLASS]):
 			var life: float = float(row[2] if soft else row[1])
 			var divisor: float = float(row[4]) if soft and not shrink else bright_divisor
@@ -6902,8 +6944,28 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			mat.set_shader_parameter("fac_smoke", 0.0)
 			if PILOT.death_key(src) == PILOT.GLASS:
 				PILOT.flash(fx, PILOT.GLASS, flash, p, away, src)
+		# Issue 3376: every non-Sunward faction death gets its own authored white-hot/prismatic flash card and ember layer.
+		# Keep Sunward's unbound fallback clean (pilot_layer_checks expects zero extra pilot_kind cards when Sunward maps are unbound).
+		if staged and fac_id != "chorus" and not _sunward_tear(src):
+			var flash_world := px * STAGING_UNITS_PER_PIXEL * 0.78
+			if src != null:
+				flash_world = minf(flash_world, float(src.hull.L) * 0.44)
+			var fl_kind := "flash_prism" if fac_id == "ithar" else "flash_burst"
+			var fl_life := (0.14 if fac_id == "deathless" else 0.16) if not soft else 0.32
+			core.flash_card(fx, src, p, fx.now, fl_life, flash_world, px * 0.65, fl_kind, fac_id, soft, 4.8, frame)
+			if fac_id == "deathless" and src != null and src.death_big:
+				# Eclipse white-gold snap flash right on the dim_scene beat (+0.18 s).
+				core.flash_card(fx, src, p, fx.now + 0.18, 0.12 if not soft else 0.24, flash_world * 0.72, px * 0.50,
+					"flash_burst", fac_id, soft, 5.0, frame, core.GUTTER)
+			if fx.quality != "low" and src != null and fac_id != "ithar":
+				var L_sp: float = src.hull.L
+				var vel_sp: Vector3 = src.get_meta("death_velocity", Vector3.ZERO) * 0.4 + away * L_sp * 0.12
+				_split_sparks(fx, src, p, away, frame, L_sp * 0.42, 0.40, px * 0.52, soft, vel_sp, true, 3.0)
+				if fac_id == "corsair":
+					var side_sp := away.cross(Vector3.UP if absf(away.y) < 0.9 else Vector3.RIGHT).normalized()
+					_split_sparks(fx, src, p, (away + side_sp * 0.6).normalized(), frame, L_sp * 0.48, 0.46, px * 0.58, soft, vel_sp, true, 3.4)
 		core.death_body(fx, src, p, away, fx.now, band, soft, frame, 1.0 if staged else px / core.death_pixels(band))
-		var fallback := FLOOK_W.core(src.faction if src != null else FLOOK_W.FALLBACK)
+		var fallback := FLOOK_W.core(fac_id)
 		fx.light(p, fx.now, 0.20, 2.0 if soft else 5.4, dcol(src, "light", fallback), 3 if soft else 0,
 			CORE_LIGHT_REACH[band], not soft)
 		return false
