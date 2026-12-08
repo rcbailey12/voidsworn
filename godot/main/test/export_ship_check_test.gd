@@ -9,6 +9,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Prints EXPORT_SHIP_CHECK PASS or FAIL; exit 0 only on PASS.
 
 const CHECK := preload("res://main/export_ship_check.gd")
+const GRAPH := preload("res://main/ship_export_graph.gd")
 
 var fails := 0
 
@@ -56,9 +57,9 @@ func _has(arr: Array, part: String) -> bool:
 
 
 func _run() -> void:
-	check(CHECK.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
+	check(GRAPH.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
 		"res://assets/ships/A16_23/A16_23_base.jpg", "dep_path reads the path out of a uid dependency")
-	check(CHECK.dep_path("res://a.jpg") == "res://a.jpg", "dep_path keeps a plain path")
+	check(GRAPH.dep_path("res://a.jpg") == "res://a.jpg", "dep_path keeps a plain path")
 
 	var dir := "user://export_ship_check_%d" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(dir + "/ships/ZZA")
@@ -117,6 +118,31 @@ func _run() -> void:
 	check(pf.size() == 3 and not _has(pf, "detail"), "exactly three picture fails, none for the micro-detail maps: " + str(pf))
 	for f in ["/ships/ZZA/ZZA_base.jpg", "/ships/ZZA/ZZA_orm.png.import", "/ships/previews/ZZA.jpg"]:
 		DirAccess.remove_absolute(dir + f)
+
+	# A wreck can get its picture through an external material not in gen. The import must stay, but the adjacent
+	# unreferenced import must still fail. Hold a cached texture to stand in for the imported picture in this fixture.
+	var pic := dir + "/ships/ZZA/ZZA_base.jpg"
+	var imported := ImageTexture.create_from_image(img)
+	imported.take_over_path(pic)
+	_write(pic + ".import", "[remap]")
+	var material := dir + "/wreck_paint.tres"
+	_write(material, '[gd_resource type="StandardMaterial3D" load_steps=2 format=3]\n\n' +
+		'[ext_resource type="Texture2D" path="%s" id="1"]\n\n' % pic +
+		'[resource]\nalbedo_texture = ExtResource("1")\n')
+	var wreck_dir := dir + "/gen_wreck/wreck"
+	DirAccess.make_dir_recursive_absolute(wreck_dir)
+	_write(wreck_dir + "/zza.tscn", '[gd_scene load_steps=3 format=3]\n\n' +
+		'[ext_resource type="Material" path="%s" id="1"]\n\n' % material +
+		'[sub_resource type="BoxMesh" id="BoxMesh"]\nmaterial = ExtResource("1")\n\n' +
+		'[node name="Wreck" type="MeshInstance3D"]\nmesh = SubResource("BoxMesh")\n')
+	r = CHECK.check(dir + "/good.json", dir + "/ships", wreck_dir.get_base_dir())
+	check(r["fails"].is_empty() and _has(r["notes"], "referenced ship picture imports loaded: 1"),
+		"a ship picture referenced through a wreck material stays: " + str(r))
+	imported.resource_path = ""
+	DirAccess.remove_absolute(pic + ".import")
+	r = CHECK.check(dir + "/good.json", dir + "/ships", wreck_dir.get_base_dir())
+	check(_has(r["fails"], "missing dependencies") and _has(r["fails"], pic),
+		"a missing picture in a wreck's external material fails: " + str(r["fails"]))
 
 	# 2c. issue 3081: a gen scene outside the manifest rows whose texture is gone
 	r = CHECK.check(dir + "/good.json", dir + "/ships", dir + "/gen_bad")

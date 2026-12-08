@@ -16,6 +16,7 @@ rem   OV_ENTRY  the export's manifest_entry.json (default Downloads\voidsworn_te
 rem   OV_PY     a python for the manifest merge (default Blender's, as the recipe uses)
 rem Uses look_bench.bat's G (Godot), LB_SHIPS and TMO. Prints OVERLAY PASS or OVERLAY FAILED lines (the bench's pre_run.txt);
 rem the bench's own placeholder guard still stops if the ship would draw as a block.
+rem LB_SHARED_FLEET=1: look_bench already staged the fleet, with private destinations for OV_CODE.
 setlocal
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "CO=%~1\godot"
@@ -28,8 +29,10 @@ if not exist "%CO%\project.godot" (echo OVERLAY FAILED: %CO% is not a Godot proj
 if not exist "%OV_FROM%\assets\ships\%OV_CODE%\%OV_CODE%.glb" (echo OVERLAY FAILED: no %OV_CODE%.glb under OV_FROM=%OV_FROM% & exit /b 1)
 if not exist "%OV_ENTRY%" (echo OVERLAY FAILED: no manifest entry at %OV_ENTRY% & exit /b 1)
 set "ASIDE=%~1\overlay_aside\%OV_CODE%_%RANDOM%"
-if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%CO%\gen" /E /NFL /NDL /NJH /NJS /R:1 /W:1
-if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%CO%\assets\ships" /E /XD %OV_CODE% /NFL /NDL /NJH /NJS /R:1 /W:1
+if not "%LB_SHARED_FLEET%"=="1" (
+  if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%CO%\gen" /E /NFL /NDL /NJH /NJS /R:1 /W:1
+  if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%CO%\assets\ships" /E /XD %OV_CODE% /NFL /NDL /NJH /NJS /R:1 /W:1
+)
 for %%S in (_damage _wreck) do (
   if exist "%CO%\assets\ships\%OV_CODE%\%OV_CODE%%%S.glb" (
     if not exist "%ASIDE%" mkdir "%ASIDE%"
@@ -41,6 +44,7 @@ robocopy "%OV_FROM%\assets\ships\%OV_CODE%" "%CO%\assets\ships\%OV_CODE%" /E /NF
 "%OV_PY%" "%~1\tools\recipe\manifest_merge.py" "%OV_ENTRY%" "%CO%" %OV_CODE%
 if errorlevel 1 (echo OVERLAY FAILED: the manifest entry was not merged & exit /b 1)
 call "%TMO%" 1800 "%G%" --headless --path "%CO%" --import > "%~1\overlay_import.txt" 2>&1
+if errorlevel 1 (type "%~1\overlay_import.txt" & echo OVERLAY FAILED: Godot import & exit /b 1)
 call "%TMO%" 1800 "%G%" --headless --path "%CO%" --script res://render/build_assets.gd -- --ships-only > "%~1\overlay_cache.txt" 2>&1
 findstr /c:"[assets] ships refreshed" "%~1\overlay_cache.txt" > nul || (echo OVERLAY FAILED: the ship cache was not refreshed, see %~1\overlay_cache.txt & exit /b 1)
 call "%TMO%" 600 "%G%" --headless --path "%CO%" --script res://render/test/installed_ship_check.gd -- %OV_CODE% > "%~1\overlay_readback.txt" 2>&1

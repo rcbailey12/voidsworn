@@ -443,7 +443,8 @@ func _part_player_1080() -> void:
 		var reflection_sun: Variant = live.get_shader_parameter("reflection_sun_dir")
 		var reflected := not LOOK.fleet_lighting_enabled() or \
 			(reflection_sun is Vector3 and (reflection_sun as Vector3).is_equal_approx(world_sun))
-		if not b.key_light.global_basis.z.is_equal_approx(world_sun) or not reflected:
+		# issue 3062: the key keeps the visible Sun's bearing from no lower than V2's grazing angle (LOOK.key_toward)
+		if not b.key_light.global_basis.z.normalized().is_equal_approx(LOOK.key_toward(world_sun)) or not reflected:
 			printerr("r512_player: visible Sun, key light and sky reflection must share a world direction")
 			quit(1)
 			return

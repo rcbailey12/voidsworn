@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { allowKey, scan, scanFiles } = require('./authored_fx_lint');
+const { allowKey, overBudget, scan, scanFiles } = require('./authored_fx_lint');
 const file = 'godot/fx/layers/new_layer.gd';
 
 const plain = `extends Node3D
@@ -20,7 +20,13 @@ assert.deepEqual(scan(file, plain), [
   { file, line: 7, function: 'play', shape: 'GPUParticles3D draw_pass_1' },
 ]);
 assert.deepEqual(scan('godot/ui/new_layer.gd', plain), []);
-assert.deepEqual(scan('godot/world/hex_draw.gd', plain), []);
+for (const dir of ['world', 'render', 'ui/campaign']) {
+  assert.deepEqual(scan(`godot/${dir}/new_layer.gd`, plain).map(h => h.shape), ['QuadMesh', 'GPUParticles3D draw_pass_1']);
+}
+assert.deepEqual(scan('godot/render/board.gd', 'func _hex_mesh():\n\tvar st := SurfaceTool.new()\n\treturn ArrayMesh.new()'), []);
+assert.deepEqual(scan('godot/ui/campaign/map3d.gd', 'func _torus(): return TorusMesh.new()'), []);
+assert.deepEqual(scan('godot/ui/campaign/map3d.gd', 'func _draw_overlay():\n\tdraw_rect(rect, color)'), []);
+assert.equal(scan('godot/ui/campaign/map3d.gd', 'func wake():\n\tdraw_rect(rect, color)').length, 1);
 
 const authored = `extends Node3D
 const FLIPBOOK := "res://fx/bakes/meridian_flipbook.png"
@@ -174,5 +180,33 @@ assert.ok(meridianHits.some(h => h.shape === 'fx.picture (GAP)'), 'Meridian a70d
 assert.ok(meridianHits.some(h => h.shape === 'SPARKS.spray'), 'Meridian a70d7bb0 must name the spark call');
 const gap = meridianHits.find(h => h.shader === 'GAP');
 assert.notEqual(allowKey(gap), allowKey({ file: gap.file, function: gap.function }));
+
+const mesh = 'func single():\n\tvar mesh := QuadMesh.new()';
+const meshAllow = [{ file, function: 'single', shapes: { QuadMesh: 1 } }];
+assert.deepEqual(overBudget(scan(file, mesh), meshAllow), []);
+assert.equal(overBudget(scan(file, mesh + '; var other := QuadMesh.new()'), meshAllow).length, 1);
+assert.equal(overBudget(scan(file, mesh.replace('QuadMesh', 'SphereMesh')), meshAllow).length, 1);
+assert.equal(overBudget(scan(file, mesh + '\n\tdraw_mesh(other, texture)'), meshAllow).length, 1);
+assert.deepEqual(scan(file, 'func show():\n\tdraw_mesh(preload("res://fx/card.glb"), null)'), []);
+const raw = 'const RAW = "shader_type spatial; void fragment() { if (kind == 1) { } }"';
+const shaderAllow = [{ file, shader: 'RAW', shapes: { 'inline shader RAW': 1, 'shader kind kind==1': 1 } }];
+assert.deepEqual(overBudget(scan(file, raw), shaderAllow), []);
+assert.deepEqual(overBudget(scan(file, raw.replace('kind == 1', 'kind == 1 || kind == 2')), shaderAllow).map(h => h.shape),
+  ['shader kind kind==2']);
+assert.equal(scan('godot/world/new_sky.gdshader', 'shader_type sky; void sky() { COLOR = vec3(1.0); }').length, 1);
+const audio = 'godot/audio/new_cue.gd';
+const playback = 'func play():\n\tplayer.stream = preload("res://audio/clips/take.ogg")\n\tplayer.pitch_scale += randf()';
+assert.deepEqual(scan(audio, playback), []);
+assert.deepEqual(scan(audio, playback + '\n\t# AudioStreamGenerator.new()'), []);
+assert.equal(scan(audio, playback.replace('/clips/', '/synth/'))[0].rule, '8.5a');
+assert.deepEqual(scan(audio, 'const CUES := {"sting": {"synth": ["sting.ogg"]}}').map(h => h.shape), ['synth cue table']);
+const generator = 'func play():\n\tvar gen := AudioStreamGenerator.new()\n\tgen.push_frame(Vector2(sin(phase), randf()))';
+assert.deepEqual(scan(audio, generator).map(h => [h.rule, h.shape]), [
+  ['8.5a', 'AudioStreamGenerator.new'], ['8.5a', 'push_frame'], ['8.5a', 'sample sin'], ['8.5a', 'sample randf'],
+]);
+const table = 'godot/audio/cues.json';
+assert.deepEqual(scan(table, JSON.stringify({ cue: { synth: [], layers: [{ s: 'hit' }] } })), []);
+assert.deepEqual(scan(table, JSON.stringify({ cue: { synth: ['a.ogg'], variants: { test: { layers: [{ syn: 1 }] } } } }))
+  .map(h => h.shape), ['synth take "a.ogg"', 'synth layer']);
 
 console.log('PASS: authored_fx_lint rejects Meridian GAP and SPARKS.spray, rejects mixed raw layers, and accepts the baked Pilot layer');

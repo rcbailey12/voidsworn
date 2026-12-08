@@ -11,19 +11,15 @@ extends RefCounted
 #   - the squadron wing selector (render/squadron_wing.gd) still reads res://assets/ships/manifest.json and every wing
 #     model it picks is a loadable scene;
 #   - no source ship GLB went into the package (the size win this issue made stays).
-# Issue 3081 (Neon perf Bet A step 1): the raw maps beside each source GLB (<CODE>_base.jpg, _orm.png, _normal.png and
-# the rest) and the studio previews are build input too: the generated scenes embed their own GPU-compressed copies
-# (build_assets.gd ShipSourceImages, Dec 4), so the preset leaves them out as well. Two more lines guard that:
-#   - no source ship picture is in the package (the faction micro-detail maps in assets/ships/detail/ stay: look.gd loads them);
-#   - every resource in the gen folder, not only the manifest rows (the station scenes too), finds all its dependencies,
-#     so an old cache that still points at a dropped map fails here instead of losing its paint in the game.
+# Issue 3081: many generated scenes embed their paint, but some damage and wreck scenes reference external imports.
+# Keep those imports and reject unreferenced ship pictures. Detail maps are also kept because look.gd loads them by path.
+# Check the whole gen folder and its dependency graph, not just the manifest rows.
 # Static functions only; nothing here changes an asset. check() returns {"fails": [...], "notes": [...]}.
 
 const GEN_MANIFEST := "res://gen/manifest.json"
-const SHIP_SOURCES := "res://assets/ships"
+const GRAPH := preload("res://main/ship_export_graph.gd")
+const SHIP_SOURCES := GRAPH.SHIP_SOURCES
 const WING := preload("res://render/squadron_wing.gd")
-const PICTURES := ["png", "jpg", "jpeg", "webp"]
-const RESOURCES := ["scn", "tscn", "res", "tres"]
 
 
 static func _read(path: String) -> Variant:
@@ -32,21 +28,11 @@ static func _read(path: String) -> Variant:
 	return JSON.parse_string(FileAccess.get_file_as_string(path))
 
 
-# The path part of a ResourceLoader.get_dependencies entry ("uid://...::Type::res://path", or a plain path).
-static func dep_path(dep: String) -> String:
-	if not dep.contains("::"):
-		return dep
-	var p := dep.get_slice("::", 2)
-	if p == "":
-		p = ResourceUID.ensure_path(dep.get_slice("::", 0))
-	return p
-
-
 # Every dependency of `path` that the package cannot provide.
 static func missing_deps(path: String) -> Array:
 	var out: Array = []
 	for d in ResourceLoader.get_dependencies(path):
-		var p := dep_path(str(d))
+		var p := GRAPH.dep_path(str(d))
 		if p == "" or not ResourceLoader.exists(p):
 			out.append(p if p != "" else str(d))
 	return out
@@ -62,33 +48,6 @@ static func _painted(root: Node) -> bool:
 			if m != null and m.albedo_texture != null:
 				return true
 	return false
-
-
-# A raw ship picture: a map or preview under the ship sources, never the micro-detail maps the game loads (issue 3081).
-static func ship_picture(path: String, sources := SHIP_SOURCES) -> bool:
-	if not path.begins_with(sources + "/"):
-		return false
-	var rel := path.trim_prefix(sources + "/")
-	if rel.begins_with("detail/") or rel.begins_with("test/"):
-		return false
-	return path.get_extension().to_lower() in PICTURES
-
-
-# Every file under `dir` as the game sees it: an exported package lists an imported picture as "<name>.import" and a
-# converted scene as "<name>.remap", so both are read back as the source name.
-static func files_under(dir: String, out: Array) -> void:
-	var da := DirAccess.open(dir)
-	if da == null:
-		return
-	da.include_hidden = false
-	for f in da.get_files():
-		var name := f.trim_suffix(".remap").trim_suffix(".import")
-		var p := dir.path_join(name)
-		if not out.has(p):
-			out.append(p)
-	for d in da.get_directories():
-		if not d.begins_with("."):
-			files_under(dir.path_join(d), out)
 
 
 # Loads one manifest file reference. kind: "scene", "mesh" or "texture". Returns "" or the reason it fails.
@@ -170,22 +129,47 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 			fails.append("sky %s: %s" % [m["sky"], why])
 	if str(m.get("field", "")) != "" and not FileAccess.file_exists(str(m["field"])):
 		fails.append("field %s: not in the package" % m["field"])
-	# issue 3081: no raw ship picture in the package, and no other gen resource names a file the package left out
-	var src_files: Array = []
-	files_under(sources, src_files)
-	for p in src_files:
-		if ship_picture(p, sources):
-			fails.append("source ship picture shipped: " + p)
-	var gen_files: Array = []
-	files_under(gen_dir if gen_dir != "" else gen_manifest.get_base_dir(), gen_files)
-	for p in gen_files:
-		if checked.has(p) or not (p.get_extension() in RESOURCES):
-			continue
-		var gone := missing_deps(p)
-		if gone.is_empty():
+	# Validate every generated resource, including damage and wrecks not listed in the manifest.
+	var gen_roots := GRAPH.resource_roots(gen_dir if gen_dir != "" else gen_manifest.get_base_dir())
+	var graph := {}
+	GRAPH.collect_dependencies(gen_roots + checked.keys(), graph)
+	for p in gen_roots:
+		if not graph.has(p):
+			fails.append("gen %s: not in the package" % p)
+		elif not checked.has(p) and missing_deps(p).is_empty():
 			n["gen"] += 1
-		else:
+	for p in graph:
+		if checked.has(p):
+			continue # _load_one already checked the direct edges of manifest rows.
+		var gone: Array = []
+		for dep in graph[p]:
+			if not ResourceLoader.exists(dep):
+				gone.append(dep)
+		if not gone.is_empty():
 			fails.append("gen %s: missing dependencies %s" % [p, JSON.stringify(gone)])
+
+	var gen_pictures := GRAPH.referenced_ship_pictures(graph, sources)
+	# A picture may also be needed by a packed resource outside gen.
+	if sources == SHIP_SOURCES:
+		var packed: Array = []
+		GRAPH.files_under("res://", packed)
+		GRAPH.collect_dependencies(packed.filter(func(p: String) -> bool: return not GRAPH.ship_picture(p)), graph)
+	var needed := GRAPH.referenced_ship_pictures(graph, sources)
+	var resolved := 0
+	for p in needed:
+		if ResourceLoader.exists(p):
+			if ResourceLoader.load(p) is Texture2D:
+				resolved += 1
+			else:
+				fails.append("referenced ship picture does not load as a texture: " + p)
+		elif not gen_pictures.has(p):
+			fails.append("referenced ship picture not in the package: " + p)
+	var src_files: Array = []
+	GRAPH.files_under(sources, src_files)
+	for p in src_files:
+		if GRAPH.ship_picture(p, sources) and not needed.has(p):
+			fails.append("source ship picture shipped: " + p)
+	notes.append("referenced ship picture imports loaded: %d" % resolved)
 	# the squadron wing selector reads the tracked ship manifest, then loads gen/ships/<code>.scn for each wing it picks
 	var ship_manifest := WING.ship_manifest_path
 	var sm = _read(ship_manifest)
