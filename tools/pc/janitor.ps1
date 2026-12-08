@@ -864,7 +864,9 @@ function Assert-JobScratchPinsPublished($pins, $mirror) {
     }
   }
 }
-function Get-JobScratchReplacement($row, $ended) {
+function Get-JobScratchReplacement($row, $ended, $files) {
+  if (-not $files.Count) { return }
+  $paths = @($files | ForEach-Object { $_.FullName.Substring($row.Dir.FullName.Length + 1).Replace('\','/') })
   foreach ($newRun in (Get-DeepChildren $root $finishedJobName)) {
     if ($newRun.Name -ieq $row.Home.Name -or $newRun.Name -notmatch "\A(?:job|opus)$($row.Issue)(?![0-9])" -or
         ($newRun.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
@@ -873,21 +875,22 @@ function Get-JobScratchReplacement($row, $ended) {
     try {
       $done = Get-Item -LiteralPath (Join-Path $newRun.FullName 'done.txt') -Force
       if ($done.LastWriteTimeUtc -lt $born -or $done.LastWriteTimeUtc -gt $now -or
-          (Read-DeepFile $done.FullName) -notmatch '\A(PASS|FAILED)(?:[^\S\r\n]|:|\r?\n|$)') { continue }
-      $state = $Matches[1]
-      if ((Get-EndedOutputResult $newRun).State -ne $state) { continue }
+          (Read-DeepFile $done.FullName) -notmatch '\APASS(?:[ \t:][^\r\n]*)?\z') { continue }
+      if ((Get-EndedOutputResult $newRun).State -ne 'PASS') { continue }
       Assert-HelperScratchInactive $newRun
       Assert-EndedOutputIdle @{ Kind = 'job scratch'; Home = $newRun; Scope = $newRun; Dir = $newRun }
+      # One newer run must cover the entire old inventory, even when its files span several output roots.
+      $remaining = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+      foreach ($path in $paths) { $null = $remaining.Add($path) }
       foreach ($out in $newRun.EnumerateDirectories()) {
-        if ($out.Name -notmatch '\A(?:scratch|out(?:_\d{8}_\d{6}_\d+)?)\z') { continue }
-        $file = Read-OutputInventory $out | Where-Object {
-          $relative = $_.FullName.Substring($out.FullName.Length + 1).Replace('\','/')
-          $_.Length -gt 0 -and $_.LastWriteTimeUtc -ge $born -and $_.LastWriteTimeUtc -le $now -and
-            $relative -notmatch '(?:^|/)\.godot/' -and $_.Extension -ne '.blend1' -and
-            ((Test-RebuildableOutputFile 'job scratch' $relative) -or ($out.Name -ne 'scratch' -and
-              $_.Extension -in @('.blend','.png','.exr','.tga','.tif','.tiff','.jpg','.jpeg','.webp','.mp4','.webm')))
-        } | Select-Object -First 1
-        if ($file) { return $newRun.Name }
+        if ($out.Name -notmatch '\A(?:scratch|out_\d{8}_\d{6}_\d+)\z') { continue }
+        foreach ($file in (Read-OutputInventory $out)) {
+          if ($file.Length -gt 0 -and $file.LastWriteTimeUtc -gt $born -and $file.LastWriteTimeUtc -le $now) {
+            $relative = $file.FullName.Substring($out.FullName.Length + 1).Replace('\','/')
+            $null = $remaining.Remove($relative)
+          }
+        }
+        if (-not $remaining.Count) { return $newRun.Name }
       }
     } catch { continue } # Missing, active or unreadable replacement is not evidence.
   }
@@ -1133,11 +1136,11 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
           $why += "; GitHub pin $($pins -join ', ')"
           if ($ended.State -eq 'FAILED' -and $ended.Time -lt $now.AddHours(-24)) {
             $why += '; FAILED more than 24 hours ago'
-          } elseif ($replacement = Get-JobScratchReplacement $row $ended.Time) {
-            $why += "; newer ended run $replacement has outputs"
+          } elseif ($replacement = Get-JobScratchReplacement $row $ended.Time $files) {
+            $why += "; newer PASS run $replacement holds every scratch file"
           } else {
             try { $why += '; ' + (Assert-JobScratchRelayed $row $files $mirror $dryRun ([ref]$relayLock)) }
-            catch { throw "$($ended.State) scratch has no newer ended run with outputs and no proven relay ($($_.Exception.Message))" }
+            catch { throw "$($ended.State) scratch has no newer PASS run with every scratch file and no proven relay ($($_.Exception.Message))" }
           }
         }
       }
@@ -1152,7 +1155,7 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         }
         if ($row.Kind -eq 'job scratch') {
           if ((@(Get-JobScratchPins $row.Scope) -join ',') -cne ($pins -join ',')) { throw 'job pin changed during proof' }
-          if ($replacement -and (Get-JobScratchReplacement $row $ended.Time) -cne $replacement) { throw 'newer ended run no longer proves replacement outputs' }
+          if ($replacement -and (Get-JobScratchReplacement $row $ended.Time $files) -cne $replacement) { throw 'newer PASS run no longer proves replacement outputs' }
         }
         Remove-ProvenOutputFiles $dir $files
         $size = $size.Replace('would be freed', 'freed')

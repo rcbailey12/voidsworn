@@ -642,7 +642,7 @@ function checkFinishedOutputs() {
     ['job2927r1', 'scratch', 'script.gd', 'FAILED\n', 'keep'],
     ['job2928r1', 'scratch', 'test.glb', 'FAILED\n', 'recent'],
     ['job2929r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'keep'],
-    ['job2930r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'remove'],
+    ['job2930r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'keep'],
     ['job2931r1', 'scratch', 'test.glb', 'PASS\n', 'keep'],
     ['job2932r1', 'scratch', 'test.glb', 'FAILED\n', 'keep'],
     ['job2933r1', 'scratch', 'test.glb', 'FAILED\n', 'keep'],
@@ -650,6 +650,12 @@ function checkFinishedOutputs() {
     ['job2935r1', 'scratch', 'test.glb', 'FAILED\n', 'keep'],
     ['job2936r1', 'scratch', 'test.glb', 'PASS\n', 'remove'],
     ['job2937r1', 'scratch', 'test.glb', 'PASS\n', 'keep'],
+    ['job2938r1', 'scratch', 'bakes/test_normal.png', 'PASS\n', 'keep'],
+    ['job2939r1', 'scratch', 'bakes/test_normal.png', 'FAILED\n', 'remove'],
+    ['job2940r1', 'scratch', 'bakes/test_normal.png', 'PASS\n', 'keep'],
+    ['job2941r1', 'scratch', 'bakes/test_normal.png', 'PASS\n', 'keep'],
+    ['job2942r1', 'scratch', 'bakes/test_normal.png', 'PASS\n', 'keep'],
+    ['job2943r1', 'scratch', 'bakes/test_normal.png', 'PASS\n', 'keep'],
     ['opus3055exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'remove'],
     ['opus3056exe', 'repo/godot/.godot', 'imported/ship.ctex', 'PASS\n', 'waiter'],
     ['opus3057exe', 'repo/godot/.godot', 'imported/ship.ctex', null, 'running'],
@@ -667,7 +673,7 @@ function checkFinishedOutputs() {
     if (outcome === 'queue') put(path.join(queue, `q_${home}.bat`), `rem job folder ${dest}\n`);
     (outcome === 'remove' ? remove : keep).push(dest);
   }
-  for (const issue of [2924, 2928, 2931, 2932, 2933, 2934, 2936, 2937]) {
+  for (const issue of [2924, 2928, 2931, 2932, 2933, 2934, 2936, 2937, 2938, 2939, 2940, 2941, 2942, 2943]) {
     put(pathFor(`job${issue}r${issue === 2924 ? 7 : 1}`, 'repo_commit.txt'), `${scratchPin}\n`);
   }
   put(pathFor('job2930r1', 'checkouts.txt'), `bake ${scratchPin}\n`);
@@ -679,8 +685,25 @@ function checkFinishedOutputs() {
   put(pathFor('job2933r2', 'scratch/test.glb'), 'still running');
   put(pathFor('job2934r2', 'done.txt'), 'PASS\n');
   put(pathFor('job2934r2', 'out/run.log'), 'only a log');
+  const datedOut = 'out_20261208_125500_1';
   put(pathFor('job2935r2', 'done.txt'), 'PASS\n');
-  put(pathFor('job2935r2', 'out/test.glb'), 'output, but old pin is local-only');
+  put(pathFor('job2935r2', `${datedOut}/test.glb`), 'output, but old pin is local-only');
+  for (const issue of [2938, 2939]) {
+    put(pathFor(`job${issue}r1`, 'scratch/test.glb'), 'old hull');
+    put(pathFor(`job${issue}r2`, 'scratch/test.glb'), 'new hull');
+    put(pathFor(`job${issue}r2`, 'done.txt'), 'PASS\n');
+  }
+  put(pathFor('job2938r2', 'scratch/bake/test_normal.png'), 'same name at the wrong path');
+  put(pathFor('job2939r2', `${datedOut}/bakes/test_normal.png`), 'new normal map at the same path');
+  put(pathFor('job2940r2', 'scratch/bakes/test_normal.png'), 'complete path but failed run');
+  put(pathFor('job2940r2', 'done.txt'), 'FAILED\n');
+  put(pathFor('job2941r2', 'scratch/bakes/test_normal.png'), '');
+  put(pathFor('job2941r2', 'done.txt'), 'PASS\n');
+  const staleMap = put(pathFor('job2942r2', 'scratch/bakes/test_normal.png'), 'predates this run');
+  put(pathFor('job2942r2', 'done.txt'), 'PASS\n');
+  put(pathFor('job2943r2', 'scratch/bakes/test_normal.png'), 'complete path but ambiguous result');
+  put(pathFor('job2943r2', 'done.txt'), 'PASS\nFAILED\n');
+  put(pathFor('job2943r2', 'status.txt'), 'PASS\n');
   const trackedCache = pathFor('opus3060exe','repo');
   git('init','-q',trackedCache);
   git('-C',trackedCache,'add','godot/.godot/imported/tracked.ctex');
@@ -746,12 +769,17 @@ function checkFinishedOutputs() {
     (mode === 'remove' ? remove : keep).push(archive);
   }
   dateTree(pc, aged);
-  for (const issue of [2928, 2929, 2930, 2932, 2933, 2934, 2935]) {
+  for (const issue of [2928, 2929, 2930, 2932, 2933, 2934, 2935, 2938, 2939, 2940, 2941, 2942, 2943]) {
     fs.utimesSync(pathFor(`job${issue}r1`, 'done.txt'), fault, fault);
   }
   const replacement = new Date('2026-12-08T12:55:00Z');
-  const newerRuns = [2929, 2930, 2932, 2933, 2934, 2935].map(issue => pathFor(`job${issue}r2`, ''));
-  for (const home of newerRuns) dateTree(home, replacement);
+  const written = new Date('2026-12-08T12:56:00Z');
+  const newerRuns = [2929, 2930, 2932, 2933, 2934, 2935, 2938, 2939, 2940, 2941, 2942, 2943].map(issue => pathFor(`job${issue}r2`, ''));
+  for (const home of newerRuns) {
+    dateTree(home, written);
+    fs.utimesSync(home, replacement, replacement);
+  }
+  fs.utimesSync(staleMap, aged, aged);
   if (process.platform === 'win32') {
     run(shell, ['-NoProfile','-Command', 'foreach ($p in ($env:TEST_NEW_RUNS -split "`n")) { [IO.Directory]::SetCreationTimeUtc($p, [DateTimeOffset]::Parse($env:TEST_NEW_TIME).UtcDateTime) }'],
       { TEST_NEW_RUNS: newerRuns.join('\n'), TEST_NEW_TIME: replacement.toISOString() });
@@ -774,14 +802,18 @@ function checkFinishedOutputs() {
   const scratchDecision = (home, sub = 'scratch') => log.split(/\r?\n/).find(line => line.includes(`${pathFor(home, sub)} (`)) || '';
   assert.match(scratchDecision('job2924r7'), /removed .*GitHub pin .*FAILED more than 24 hours ago/);
   assert.match(scratchDecision('job2929r1'), /kept .*no recorded job pin/);
-  assert.match(scratchDecision('job2930r1'), /removed .*GitHub pin .*newer ended run job2930r2 has outputs/);
-  assert.match(scratchDecision('job2931r1'), /kept .*PASS scratch has no newer ended run with outputs/);
-  for (const issue of [2932, 2933, 2934]) {
-    assert.match(scratchDecision(`job${issue}r1`), /kept .*FAILED scratch has no newer ended run with outputs/);
+  assert.equal(fs.readFileSync(pathFor('job2930r1', 'scratch/bakes/test_normal.png'), 'utf8'), 'job2930r1');
+  assert.equal(fs.readFileSync(pathFor('job2938r1', 'scratch/bakes/test_normal.png'), 'utf8'), 'job2938r1');
+  assert.equal(fs.readFileSync(pathFor('job2938r1', 'scratch/test.glb'), 'utf8'), 'old hull');
+  for (const issue of [2930, 2932, 2933, 2934]) {
+    assert.match(scratchDecision(`job${issue}r1`), /kept .*FAILED scratch has no newer PASS run with every scratch file and no proven relay/);
   }
   assert.match(scratchDecision('job2935r1'), /kept .*job pin .* is not confirmed on GitHub/);
   assert.match(scratchDecision('job2936r1'), /removed .*scratch matches confirmed relay/);
-  assert.match(scratchDecision('job2937r1'), /kept .*PASS scratch has no newer ended run with outputs and no proven relay/);
+  for (const issue of [2931, 2937, 2938, 2940, 2941, 2942, 2943]) {
+    assert.match(scratchDecision(`job${issue}r1`), /kept .*PASS scratch has no newer PASS run with every scratch file and no proven relay/);
+  }
+  assert.match(scratchDecision('job2939r1'), /removed .*GitHub pin .*newer PASS run job2939r2 holds every scratch file/);
   assert.match(log, /cache could contain tracked files/);
   assert.match(log, /not proven on the export relay: export.log/);
   assert.match(log, /not confirmed on GitHub/);
