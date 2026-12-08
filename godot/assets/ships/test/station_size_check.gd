@@ -369,23 +369,53 @@ func _hulk_checks() -> void:
 	_report(burnt["corsair"] > burnt["voidsworn"] and burnt["voidsworn"] > burnt["hegemony"] and burnt["hegemony"] > 0.0
 		and burnt["chorus"] == 0.0 and burnt["ithar"] == 0.0 and burnt["deathless"] == 0.0,
 		"burn patches by wreck_soot: %s; hulk band ceiling %.3f (Chorus %.3f), a look guide" % [str(burnt), PROPS.HULK_BAND.y, PROPS.CHORUS_HULK_BAND.y])
-	# issue 3062 run 4 (Neon r3 blocker 1, R425): the scorch never takes a hulk under the 0.005 floor. A dark paint already at
-	# the floor (the Hullbreaker and Sunward hulks) sat at 0.0001 to 0.0002 linear where burnt, pure black off the key's side
-	var under := []
+	# issue 3062 runs 4 and 5 (Neon r3/r6b blockers, R425): scorch stays readable above pure black (SCORCH_FLOOR, or
+	# HULK_BAND.x * SCORCH_MAX_MUL when R425 pins a floor-albedo hull at 0.005), never collapses to white, and keeps the
+	# faction's scorch hue (warm soot on corsair/voidsworn, cool soot on hegemony)
+	var scorch_bad := []
 	for fac in ["voidsworn", "hegemony", "corsair"]:
-		for paint in [Color(0.36, 0.12, 0.10), Color(0.22, 0.21, 0.2), Color(0.5, 0.55, 0.6), Color.WHITE]:
+		for paint in [Color(0.05, 0.05, 0.06), Color(0.36, 0.12, 0.10), Color(0.22, 0.21, 0.2), Color(0.5, 0.55, 0.6), Color.WHITE]:
 			var src := StandardMaterial3D.new()
 			src.albedo_color = paint
 			var dmf := PROPS.derelict(src, fac)
 			var ramp := (dmf.detail_albedo as NoiseTexture2D).color_ramp if dmf.detail_albedo is NoiseTexture2D else null
 			if ramp == null:
-				under.append("%s %s: no scorch" % [fac, paint])
+				scorch_bad.append("%s %s: no scorch" % [fac, paint])
 				continue
-			var y := PROPS.effective_luma(Color.WHITE, dmf.albedo_color) * PROPS.linear_luma(ramp.colors[0])
-			if y < PROPS.HULK_BAND.x - 2e-4:
-				under.append("%s %s: %.5f" % [fac, paint, y])
-	_report(under.is_empty(), "a burnt hulk's scorch stays at or over the R425 floor (%.3f linear)%s" % [PROPS.HULK_BAND.x,
-		"" if under.is_empty() else ": " + ", ".join(under)])
+			var dark := ramp.colors[0]
+			var base_y := PROPS.effective_luma(Color.WHITE, dmf.albedo_color)
+			var mul_y := PROPS.linear_luma(dark)
+			var y := base_y * mul_y
+			var min_y := minf(PROPS.SCORCH_FLOOR, base_y * PROPS.SCORCH_MAX_MUL)
+			if y < min_y - 2e-4:
+				scorch_bad.append("%s %s: burnt %.5f < %.5f" % [fac, paint, y, min_y])
+			if mul_y > PROPS.SCORCH_MAX_MUL + 1e-3 or dark.r >= 0.99 or dark.g >= 0.99 or dark.b >= 0.99:
+				scorch_bad.append("%s %s: washed/white %s (mul %.3f)" % [fac, paint, dark, mul_y])
+			var hue_ok := (dark.b > dark.g and dark.g > dark.r) if fac == "hegemony" else (dark.r > dark.g and dark.g > dark.b)
+			if not hue_ok:
+				scorch_bad.append("%s %s: lost hue %s" % [fac, paint, dark])
+		var floor_img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+		floor_img.fill(Color(0.05, 0.05, 0.06))
+		var floor_tex := StandardMaterial3D.new()
+		floor_tex.albedo_texture = ImageTexture.create_from_image(floor_img)
+		var fdm := PROPS.derelict(floor_tex, fac)
+		var framp := (fdm.detail_albedo as NoiseTexture2D).color_ramp if fdm.detail_albedo is NoiseTexture2D else null
+		if framp == null:
+			scorch_bad.append("%s floor_tex: no scorch" % fac)
+		else:
+			var fdark := framp.colors[0]
+			var fmul := PROPS.linear_luma(fdark)
+			if fmul > PROPS.SCORCH_MAX_MUL + 1e-3 or fdark.r >= 0.99 or fdark.g >= 0.99 or fdark.b >= 0.99:
+				scorch_bad.append("%s floor_tex: washed/white %s (mul %.3f)" % [fac, fdark, fmul])
+		var w := PROPS.wound_of(fac)
+		var sc: Array = w.get("scorch_col", [0.1, 0.1, 0.1])
+		for ask in [1.0, 2.0]:
+			var clamped := PROPS.burn_dark(sc, ask)
+			var cm := PROPS.linear_luma(clamped)
+			if cm > PROPS.SCORCH_MAX_MUL + 1e-3 or clamped.r >= 0.99 or clamped.g >= 0.99 or clamped.b >= 0.99:
+				scorch_bad.append("%s burn_dark(%.1f): %s (mul %.3f)" % [fac, ask, clamped, cm])
+	_report(scorch_bad.is_empty(), "burnt hulks (including 0.005 floor-albedo) keep darkened, hue-shifted scorch above pure black%s" % [
+		"" if scorch_bad.is_empty() else ": " + ", ".join(scorch_bad)])
 	# one burnt material per source material and faction, shared by every hulk of that hull (LOAD probe, Board Nov 22)
 	var sh1 := PROPS.derelict_shared(plain, "corsair")
 	_report(sh1 == PROPS.derelict_shared(plain, "corsair") and sh1 != PROPS.derelict_shared(plain, "voidsworn"),

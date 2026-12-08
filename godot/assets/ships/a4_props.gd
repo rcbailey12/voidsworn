@@ -610,10 +610,15 @@ const HULK_BAND := Vector2(0.005, 0.045)
 const CHORUS_HULK_BAND := Vector2(0.005, 0.03)
 # Eclipse obsidian keeps the floor it was approved on (R421, unchanged by R425): about 0.04
 const OBSIDIAN_BAND := Vector2(0.04, 0.045)
+# Issue 3062 run 5: burnt metal hulks (soot > 0) keep headroom above HULK_BAND.x (capped by R425's 60% live paint) so
+# multiplicative scorch can darken plating to SCORCH_FLOOR (~0.30x linear) without crushing shadows to black or clamping
+# burn_dark() to white. Floor-albedo materials (0.005) still cap the scorch multiplier at SCORCH_MAX_MUL.
+const BURNT_BASE_FLOOR := 0.008
+const SCORCH_FLOOR := 0.0024
+const SCORCH_MAX_MUL := 0.35
 # Visible burn: scorch patches multiplied over the hull's own UVs, their share of the hull growing with wreck_soot
 # (Hullbreakers most, Navy least); a faction with wreck_soot 0 (Chorus, Glasswrights) and Eclipse obsidian get none.
 const BURN_EDGE := Vector2(0.4, 0.35)  # ramp edge = x + y * wreck_soot: the burnt share of the noise (heavier after PROPS_G)
-const BURN_DARK := 2.5                 # the patch multiplier is the faction's scorch colour times this, capped at 1
 const BURN_FREQ := 0.012               # about three patches across the hull's UV square
 static var _burn_cache := {}
 const DEAD_DIM := 0.6   # a dead hull with no lights: its paint dimmed before any soot
@@ -759,8 +764,14 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		# about half their paint). Darker only, so it stays inside R425 (never lighter than 60% of live paint; the floor
 		# only stops pure black); Hullbreakers and Sunward already sit under it.
 		burn = Color(minf(burn.r, DEAD_METAL_DIM), minf(burn.g, DEAD_METAL_DIM), minf(burn.b, DEAD_METAL_DIM))
-	b.albedo_color = into_band(Color(c.r * burn.r, c.g * burn.g, c.b * burn.b, c.a), mean,
-		CHORUS_HULK_BAND if fac == "chorus" else HULK_BAND)
+	var band := CHORUS_HULK_BAND if fac == "chorus" else HULK_BAND
+	var use_band := band
+	if soot > 0.0:
+		# issue 3062 run 5: give burnt metal hulks headroom above HULK_BAND.x (never lighter than R425's 60% live paint)
+		# so scorch darkens plating clearly toward SCORCH_FLOOR instead of clamping to white at the 0.005 floor
+		var live_y := effective_luma(mean, c)
+		use_band = Vector2(minf(maxf(live_y * DEAD_DIM, band.x), BURNT_BASE_FLOOR), band.y)
+	b.albedo_color = into_band(Color(c.r * burn.r, c.g * burn.g, c.b * burn.b, c.a), mean, use_band)
 	b.roughness = minf(1.0, src.roughness * (1.0 + 0.35 * soot))   # soot dulls metal; glass and chitin keep their gloss
 	if fac == "chorus":
 		# dead chitin dries out (Board on PROPS_H, Nov 23: the Chorus wrecks still pop in the field); with R425 it is darkened
@@ -778,12 +789,10 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		b.detail_enabled = true
 		b.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 		b.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
-		# issue 3062 run 4 (Neon r3 blocker 1): R425's floor holds where the hull is burnt too. The patch multiplier is
-		# never darker than the floor over this material's own base albedo, so a scorch patch lands at 0.005 linear at the
-		# least, never under it (it sat at 0.0001 to 0.0002 on Hullbreaker and Sunward hulks: off the key's side only black)
+		# issue 3062 run 5: hold burnt patches above SCORCH_FLOOR so shadowed broadsides stay readable (no pure-black
+		# crush), while capping the multiplier at SCORCH_MAX_MUL so even a floor-albedo hull (0.005) keeps visible scorch
 		var base_y := effective_luma(mean, b.albedo_color)
-		var band := CHORUS_HULK_BAND if fac == "chorus" else HULK_BAND
-		b.detail_albedo = burn_texture(fac, soot, sc, clampf(band.x / maxf(base_y, 1e-5), 0.0, 1.0))
+		b.detail_albedo = burn_texture(fac, soot, sc, clampf(SCORCH_FLOOR / maxf(base_y, 1e-5), 0.0, SCORCH_MAX_MUL))
 		# the detail layer mixes its own normal in where it lays scorch, and with none it would flatten the hull's relief
 		# (Fable on PR 1772, item 5): it gets the hull's own normal map on the same UVs, so the relief is unchanged
 		if src.normal_enabled and src.normal_texture != null:
@@ -802,10 +811,10 @@ static func clear_static() -> void:
 
 # one scorch-patch texture per faction (white = untouched paint, the scorch multiplier where burnt), built once per faction
 # and floor step. `min_mul` (linear luma) is the darkest multiplier the hull's base albedo allows before its scorch would
-# fall under R425's floor (issue 3062 run 4): the patch keeps the faction's scorch hue and is lifted to that luma, so a hull
-# already at the floor keeps the scorch as a hue shift, not as pure black. Steps of 0.05, rounded up, so the floor holds.
+# crush to black (issue 3062 runs 4 and 5), capped at SCORCH_MAX_MUL so burn_dark() never collapses to white. Steps of 0.05,
+# rounded up, so the floor holds.
 static func burn_texture(fac: String, soot: float, sc: Array, min_mul := 0.0) -> Texture2D:
-	var step := ceilf(clampf(min_mul, 0.0, 1.0) * 20.0 - 1e-4) / 20.0
+	var step := minf(ceilf(clampf(min_mul, 0.0, SCORCH_MAX_MUL) * 20.0 - 1e-4) / 20.0, SCORCH_MAX_MUL)
 	var ck := "%s|%.2f" % [fac, step]
 	if _burn_cache.has(ck):
 		return _burn_cache[ck]
@@ -829,18 +838,21 @@ static func burn_texture(fac: String, soot: float, sc: Array, min_mul := 0.0) ->
 	return t
 
 
-# The scorch multiplier (sRGB, as the detail texture stores it): the faction's scorch colour times BURN_DARK, lifted in
-# linear light, hue kept, to at least `min_luma` (then toward white if a channel caps at 1).
+# The scorch multiplier (sRGB, as the detail texture stores it): the faction's linear scorch colour (faction_looks.json),
+# scaled in linear light to at least `min_luma` and never above SCORCH_MAX_MUL, so it always darkens the plating with the
+# faction's scorch hue and never returns white or lighter than 1.
 static func burn_dark(sc: Array, min_luma := 0.0) -> Color:
-	var dark := Color(minf(1.0, float(sc[0]) * BURN_DARK), minf(1.0, float(sc[1]) * BURN_DARK),
-		minf(1.0, float(sc[2]) * BURN_DARK))
-	var l := dark.srgb_to_linear()
+	var target := clampf(min_luma, 0.0, SCORCH_MAX_MUL)
+	var l := Color(clampf(float(sc[0]), 0.0, 1.0), clampf(float(sc[1]), 0.0, 1.0), clampf(float(sc[2]), 0.0, 1.0))
 	var y := 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
-	if min_luma <= y or y <= 1e-6:
-		return dark
-	var k := min_luma / y
-	l = Color(minf(l.r * k, 1.0), minf(l.g * k, 1.0), minf(l.b * k, 1.0))
-	y = 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
-	if y < min_luma:
-		l = l.lerp(Color.WHITE, clampf((min_luma - y) / maxf(1.0 - y, 1e-6), 0.0, 1.0))
+	if y <= 1e-6:
+		var v := clampf(target if target > 0.0 else 0.08, 0.0, SCORCH_MAX_MUL)
+		return Color(v, v, v).linear_to_srgb()
+	var want := minf(maxf(y, target), SCORCH_MAX_MUL)
+	if not is_equal_approx(want, y):
+		var k := want / y
+		l = Color(minf(l.r * k, 1.0), minf(l.g * k, 1.0), minf(l.b * k, 1.0))
+		y = 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
+		if y < want:
+			l = l.lerp(Color.WHITE, clampf((want - y) / maxf(1.0 - y, 1e-6), 0.0, 1.0))
 	return Color(l.r, l.g, l.b).linear_to_srgb()
