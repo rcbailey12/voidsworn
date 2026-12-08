@@ -937,5 +937,78 @@
 ],
 "death_powerdown_hullbreaker_waveh": [
 "death_powerdown_hullbreaker_waveh_reroll4_t3.ogg"
+],
+"boom_s_chorus_j1": [
+"boom_s_chorus_wavei_t4.ogg"
+],
+"death_tail_chorus_j1": [
+"death_tail_chorus_j1r2_t4.ogg"
+],
+"death_vent_chorus_j1": [
+"death_vent_chorus_j1r2_t2.ogg"
+],
+"death_run_chorus_j1": [
+"death_run_chorus_j1r2_t4.ogg",
+"death_run_chorus_j1r2_t2.ogg"
+],
+"chunk_cool_chorus_j1": [
+"chunk_cool_chorus_j1r2_t4.ogg"
+],
+"hulk_vent_chorus_j1": [
+"hulk_vent_chorus_j1r2_t4.ogg"
+],
+"death_crack_chorus_j1": [
+"death_crack_chorus_wavei_t1.ogg"
+],
+"death_powerdown_chorus_j1": [
+"death_powerdown_chorus_wavei_t1.ogg"
+],
+"boom_s_ithar_j1": [
+"boom_s_ithar_wavei_t3.ogg"
+],
+"boom_l_ithar_j1": [
+"boom_l_ithar_wavei_t4.ogg"
+],
+"death_tail_ithar_j1": [
+"death_tail_ithar_wavei_t4.ogg"
+],
+"death_vent_ithar_j1": [
+"death_vent_ithar_j1r2_t4.ogg"
+],
+"death_run_ithar_j1": [
+"death_run_ithar_j1r2_t2.ogg"
+],
+"chunk_cool_ithar_j1": [
+"chunk_cool_ithar_wavei_t3.ogg"
+],
+"death_powerdown_ithar_j1": [
+"death_powerdown_ithar_wavei_t3.ogg"
+],
+"board_grapple_chorus_j1": [
+"board_grapple_chorus_wavei_t4.ogg"
+],
+"hit_heavy_debris_j1": [
+"hit_heavy_debris_j1r4_t2.ogg"
+],
+"shield_sputter_j1": [
+"shield_sputter_j1r4_t2.ogg"
+],
+"lance_charge_deathless_nlance_j1": [
+"lance_charge_deathless_nlance_j1r2_t3.ogg"
+],
+"wreck_deathless_j1": [
+"wreck_deathless_wavei_t1.ogg",
+"wreck_deathless_wavei_t2.ogg",
+"wreck_deathless_wavei_t3.ogg",
+"wreck_deathless_wavei_t4.ogg"
+],
+"hit_heavy_deathless_j1": [
+"hit_heavy_deathless_j1_t4.ogg"
+],
+"hulk_vent_ithar_j1": [
+"hulk_vent_ithar_j1r5_t1.ogg"
+],
+"acid_sizzle_j1": [
+"acid_sizzle_blend_c.ogg"
 ]
 }
