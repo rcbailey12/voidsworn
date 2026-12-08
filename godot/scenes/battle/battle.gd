@@ -100,7 +100,7 @@ const MOVE_ESCORT_TURN := 1.3
 const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
 const TIPS := [
 	["select", "Moving and facing", "Click a blue hex to plan a move. Turn with Q and E before you confirm. Staying in place gives enemies +10 to hit; moving 3 or more hexes normally gives them -5. Most ships can Brace instead of firing: this cuts hull damage and removes the +10, but ends the ship's turn. Glasswright ships cannot Brace."],
-	["target", "Firing", "A red ring marks an enemy your ship can aim at. Click it to see the hit chance and expected damage. Click again or press Enter to fire. Use keys 1 to 6 to arm just one gun."],
+	["target", "Firing", "A red hex highlight marks an enemy your ship can aim at. Click it to open its card and aim. Click Fire or press Enter to shoot; close the card with X, Esc, empty space, or clicking the ship again. Use keys 1 to 6 to arm just one gun."],
 	["fired", "Taking turns", "Sides take turns, one ship at a time, until every ship has acted. That is one round. Press Space to end this ship early, or Tab for the next ship. A ship with nothing left to do ends itself."],
 	["move", "Shields and hull", "The blue bar shows your shield pool. All four sides share it. Sides with more coverage block more damage while shields hold. Shields recharge each round. The pale bar shows hull. Hull damage needs repairs."],
 	["threat", "Threat map", "Press R for the threat map. It shades every hex enemy guns can reach next turn. Darker means more damage waiting there."],
@@ -168,6 +168,7 @@ var floats: Array = []
 var ended := false
 var fired_in_act := {}     # unit id -> weapons fired this activation (volley pace)
 var aim := {}              # issue 1211: the enemy volley playing now, {"a": attacker id, "t": target id}; its target is ringed and named
+var _fire_aim := {}        # R570 (issue 3350): player volley firing on an enemy, {"a": attacker, "t": target, "land": land}; hex highlight + corner brackets only, zero circles/rings
 const AIM_RING: Color = Board.LS.ROLE["aim"]   # issue 2464: the "aim" line style role (#ff4433)
 const FLOAT_LANE_SHIELD := -26.0   # a ship's shield number sits one line above its hull number (issue 1211)   # the target ring under an enemy volley (glass_shell ALERT: danger)
 var tips := {}
@@ -4788,10 +4789,26 @@ func _shield_downs(land: Dictionary) -> void:
 			fx.shield(land["tsv"], float(land["L"]), int(g["quad"]), land["shield_col"], 0.0, true)
 
 
-# Issue 1211: who is being shot. For every enemy volley the target gets the danger ring (the shared ship ring) and keeps
-# its name, also through a cut-in; the attacker keeps its purple activation ring. Cleared when the volley ends.
+# Issue 1211 + R570 (issue 3350): mark who is being shot.
+# When the player fires on an enemy, mark the enemy ONLY with its hex highlight and authored angular corner brackets
+# (zero circle/ring nodes drawn anywhere on fire). Enemy volleys keep issue 1211's aim record.
 func _aim_on(a_id, t_id, land: Dictionary) -> void:
-	if str(VU.get(a_id, {}).get("side", "")) != "enemy" or bot or showcase or str(a_id) == str(t_id):
+	if bot or showcase or str(a_id) == str(t_id):
+		return
+	var a_side := str(VU.get(a_id, {}).get("side", ""))
+	if a_side == "player":
+		if not _fire_aim.is_empty():
+			_aim_off(_fire_aim["land"])
+		_fire_aim = {"a": str(a_id), "t": str(t_id), "land": land}
+		for sv in views.values():
+			if is_instance_valid(sv):
+				if sv.ring != null:
+					sv.ring.visible = false
+				if sv.marker != null:
+					sv.marker.visible = false
+		_overlay()
+		return
+	if a_side != "enemy":
 		return
 	if not aim.is_empty():
 		_aim_off(aim["land"])   # the last volley's tail is still landing: it lets go now
@@ -4802,6 +4819,12 @@ func _aim_on(a_id, t_id, land: Dictionary) -> void:
 
 # Only the volley that set the marker clears it (an earlier volley's late hit on the same ship leaves it alone).
 func _aim_off(land: Dictionary) -> void:
+	if not _fire_aim.is_empty() and is_same(_fire_aim.get("land"), land):
+		_fire_aim = {}
+		_overlay()
+		if is_instance_valid(cam):
+			_board_marks(api != null and api.phase == "player" and not busy and not ended)
+		return
 	if aim.is_empty() or not is_same(aim.get("land"), land):
 		return
 	var t_id = aim["t"]
@@ -5482,8 +5505,9 @@ func _end_flow() -> void:
 	hud.set_panel({})
 	hud.set_target({})
 	_pinned_uid = ""
-	hud.unpin_target()
-	hud.clear_hover_ship()
+	_fire_aim = {}
+	_hud_unpin_target()
+	_hud_clear_hover_ship()
 	if board != null:
 		board.set_process_unhandled_input(false)
 		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
@@ -6218,8 +6242,18 @@ func _overlay() -> void:
 		return   # issue 1433: keep the last drawing; the publish redraws it (no blank reach area while the map computes)
 	if not _can_act():
 		_clear_overlay()
-		if threat_on:
-			board.set_overlay(_threat_fills(), {})
+		var fire_rings := {}
+		if not _fire_aim.is_empty() and not showcase:
+			var ft := str(_fire_aim.get("t", ""))
+			if ft != "" and VU.has(ft) and not VU[ft]["dead"]:
+				for h in VU[ft].get("foot", [VU[ft]]):
+					fire_rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_ON
+			var fa := str(_fire_aim.get("a", ""))
+			if fa != "" and VU.has(fa) and not VU[fa]["dead"]:
+				for h in VU[fa].get("foot", [VU[fa]]):
+					fire_rings[board.key(int(h["q"]), int(h["r"]))] = EMBER_3D
+		if threat_on or not fire_rings.is_empty():
+			board.set_overlay(_threat_fills() if threat_on else {}, fire_rings)
 		return
 	var fills := {}
 	var rings := {}
@@ -6312,17 +6346,16 @@ func _overlay() -> void:
 		var rm2 = _ui(sel).get("ram")
 		if rm2 is Dictionary:
 			_path_dots(u, {"path": rm2["path"]}, true, str(rm2["target"]))   # issue 1444: the ram's run as the shared path line
-	# The active enemy target gets screen-space brackets. Other planned picks keep their tactical rings.
+	# H6-B / H7 (R570): mark every targeted, pinned, or planned enemy with its hex highlight + angular corner brackets (no circle or ring).
 	if target != "" and VU.has(target) and not VU[target]["dead"]:
 		for h in VU[target].get("foot", [VU[target]]):
-			var key: String = board.key(h.q, h.r)
-			if not showcase and hud.visible:
-				rings.erase(key)
-			else:
-				rings[key] = TARGET_ON
-	for a in aims:   # issue 1589: every enemy picked in the plan shows the lock ring
+			rings[board.key(h.q, h.r)] = TARGET_ON
+	if _pinned_uid != "" and _pinned_uid != target and VU.has(_pinned_uid) and not VU[_pinned_uid]["dead"] and str(VU[_pinned_uid].get("side", "")) == "enemy":
+		for h in VU[_pinned_uid].get("foot", [VU[_pinned_uid]]):
+			rings[board.key(h.q, h.r)] = TARGET_ON
+	for a in aims:   # issue 1589: every enemy picked in the plan shows the hex highlight
 		var at: Dictionary = VU.get(str(a["tid"]), {})
-		if not at.is_empty() and not at["dead"] and (at["id"] != target or showcase or not hud.visible):
+		if not at.is_empty() and not at["dead"]:
 			for h in at.get("foot", [at]):
 				rings[board.key(h.q, h.r)] = TARGET_ON
 	_fans(sel if (arcs_on and _usable(u)) else "", ghost if (pst != null and ghost != null and ghost.visible) else null)
@@ -7115,10 +7148,10 @@ func _on_key(k: int) -> void:
 				return
 			elif armed >= 0:
 				armed = -1
-			elif _pinned_uid != "" or hud.is_target_pinned():
+			elif _pinned_uid != "" or _hud_is_target_pinned():
 				_pinned_uid = ""
 				inspect = ""
-				hud.unpin_target()
+				_hud_unpin_target()
 			elif inspect != "":
 				inspect = ""
 			else:
@@ -7499,14 +7532,14 @@ func _on_hover(p: Vector2) -> void:
 						hud.set_panel(_panel_info())
 						hud.set_target(_target_info())
 					if hid != "":
-						hud.set_hover_ship(_hover_ship_info(hid), _ship_screen_pos(hid))
+						_hud_set_hover_ship(_hover_ship_info(hid), _ship_screen_pos(hid))
 					else:
-						hud.clear_hover_ship()
+						_hud_clear_hover_ship()
 				else:
 					_ptr_stale = true   # pending: the publish fills them
 			elif hid == "":
-				hud.clear_hover_ship()
-	if _hover_uid != "" and not hud.target_card.hover_data.is_empty():
+				_hud_clear_hover_ship()
+	if _hover_uid != "" and is_instance_valid(hud) and hud.get("target_card") != null and not hud.target_card.hover_data.is_empty():
 		hud.show_tip("", Vector2.ZERO)
 	else:
 		hud.show_tip(_tip(), p)
@@ -7524,7 +7557,17 @@ func _on_click() -> void:
 			_click_q = {"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode, "plan_k": plan_k, "target": target}
 			_threat_inputs.append(_click_replay)
 		return
-	if not _can_act() or hover.x == 99999 or not _api_join():
+	if not _can_act() or not _api_join():
+		return
+	if hover.x == 99999:
+		if plan != null or target != "" or not aims.is_empty():
+			_cancel("click")
+		elif _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
+			_pinned_uid = ""
+			inspect = ""
+			_hud_unpin_target()
+			sfx.play("ui_cancel")
+			_refresh_ui()
 		return
 	var u := _unit_at(hover.x, hover.y)
 	var s := _sel_unit()
@@ -7588,7 +7631,7 @@ func _on_click() -> void:
 			if _pinned_uid == uid:
 				_pinned_uid = ""
 				inspect = ""
-				hud.unpin_target()
+				_hud_unpin_target()
 			else:
 				_pinned_uid = uid
 				inspect = uid
@@ -7601,7 +7644,7 @@ func _on_click() -> void:
 			if _pinned_uid == uid:
 				_pinned_uid = ""
 				inspect = ""
-				hud.unpin_target()
+				_hud_unpin_target()
 			else:
 				_pinned_uid = uid
 				inspect = uid
@@ -7612,30 +7655,29 @@ func _on_click() -> void:
 		handed_t = Time.get_ticks_msec() / 1000.0
 		return
 	if not u.is_empty() and u["side"] == "enemy":
-		# F1 + H6-B (R570): first click targets & pins the H6-B card; clicking an already-aimed enemy commits (and closes the card);
-		# clicking an un-aimed pinned enemy again toggles its card closed.
+		# H6-B (R570): first click targets & pins the H6-B card; a second click on the same ship closes its card
+		# without committing fire (explicit Fire action or Enter commits).
 		var uid := str(u["id"])
-		if _usable(s):
-			if (atk != null and target == uid) or _aimed(uid):
-				_confirm()
-				return
-			if _pinned_uid == uid and target != uid:
-				_pinned_uid = ""
-				inspect = ""
-				hud.unpin_target()
-				_refresh_ui()
-				return
-			_pinned_uid = uid
-			_target(uid)
-			return
 		if _pinned_uid == uid:
 			_pinned_uid = ""
-			inspect = ""
-			hud.unpin_target()
-		else:
-			_pinned_uid = uid
-			inspect = uid
-			plog.note("inspects")
+			if inspect == uid:
+				inspect = ""
+			_hud_unpin_target()
+			sfx.play("ui_cancel")
+			_refresh_ui()
+			return
+		_pinned_uid = uid
+		if _usable(s):
+			if _aimed(uid) or (atk != null and target == uid):
+				target = uid
+				inspect = uid
+				sfx.play("ui_click")
+				_refresh_ui()
+			else:
+				_target(uid)
+			return
+		inspect = uid
+		plog.note("inspects")
 		_refresh_ui()
 		return
 	var hk: String = board.key(hover.x, hover.y)
@@ -7658,10 +7700,11 @@ func _on_click() -> void:
 	if plan != null or target != "" or not aims.is_empty():
 		_cancel("click")
 		return
-	if _pinned_uid != "" or hud.is_target_pinned() or inspect != "":
+	if _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
 		_pinned_uid = ""
 		inspect = ""
-		hud.unpin_target()
+		_hud_unpin_target()
+		sfx.play("ui_cancel")
 		_refresh_ui()
 
 
@@ -7785,8 +7828,7 @@ func _plan_clear() -> void:
 	atk = null
 	aims = []
 	plan_steps = []
-	if is_instance_valid(hud):
-		hud.unpin_target()
+	_hud_unpin_target()
 
 
 # after the ghost moves or turns: keep each pick's guns that still bear from it, and say which picks fell away
@@ -8472,7 +8514,8 @@ func _on_action(name: String, arg) -> void:
 			_pinned_uid = ""
 			if inspect == str(arg):
 				inspect = ""
-			hud.unpin_target()
+			_hud_unpin_target()
+			sfx.play("ui_cancel")
 			_refresh_ui()
 		"brace":
 			_order("brace")
@@ -8945,10 +8988,10 @@ func _refresh_ui() -> void:
 	hud.set_panel(_panel_info(not mine))
 	hud.set_target(_target_info())
 	if mine and not ended and _pinned_uid != "" and VU.has(_pinned_uid) and not VU[_pinned_uid]["dead"]:
-		hud.pin_target(_ship_card_info(_pinned_uid), _ship_screen_pos(_pinned_uid))
+		_hud_pin_target(_ship_card_info(_pinned_uid), _ship_screen_pos(_pinned_uid))
 	else:
 		_pinned_uid = ""
-		hud.unpin_target()
+		_hud_unpin_target()
 	# F1: the activation card (the ship that is up and how to finish it) and the phase strip
 	hud.set_card(_card_info() if mine and not busy and not bot and not showcase else {})
 	hud.set_playing(busy)   # The final volley keeps the sheet hidden until its batch finishes.
@@ -9004,10 +9047,10 @@ func _plan_text(id: String) -> Dictionary:
 		says.append("%d gun%s at %s%s." % [set.size(), "" if set.size() == 1 else "s", _name(str(a["tid"])), at_sec])
 	var free := _red_ring_guns()
 	if free > 0:
-		rows.append("%d more gun%s bear%s %s: click an enemy with a red ring to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
+		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	rows.append("[b]Enter, or click the hex or a target again, plays it all out.[/b] Backspace steps back, Esc clears the plan.")
+	rows.append("[b]Enter or the Fire button plays it all out.[/b] Backspace steps back, Esc clears the plan.")
 	var turn_only: bool = plan != null and plan.has("rot")
 	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
@@ -9769,6 +9812,16 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		if hover_id.is_empty():
 			hover_id = hud.plates_root.hovered_ship(mouse)
 	var target_box := Rect2()
+	var bracket_id := ""
+	var bracket_firing := false
+	if not kill_cut:
+		if not _fire_aim.is_empty():
+			bracket_id = str(_fire_aim.get("t", ""))
+			bracket_firing = true
+		elif target != "":
+			bracket_id = target
+		elif _pinned_uid != "" and str(VU.get(_pinned_uid, {}).get("side", "")) == "enemy":
+			bracket_id = _pinned_uid
 	for id in views:
 		var sv: ShipView = views[id]
 		var u: Dictionary = VU.get(id, {})
@@ -9779,7 +9832,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			hud.plates_root.set_ship(str(id), Vector2.ZERO, {}, false, cam.r, hud.k, 0)
 			continue
 		var aimed: bool = _aimed(id) or id == aim.get("t", "")
-		var pinned_here: bool = not cutting and hud.pinned_target_id() == str(id)
+		var pinned_here: bool = not cutting and _hud_pinned_target_id() == str(id)
 		var full: bool = in_cut or (not pinned_here and (id == sel or id == hover_id or id == target or aimed))
 		var position_3d := sv.visual_position()
 		var behind := cam.is_position_behind(position_3d)
@@ -9808,11 +9861,11 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
 		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
 			_ship_hull_box(sv, vs) if full and not behind else Rect2())
-		if id == target and not kill_cut and not data["friend"]:
+		if str(id) == bracket_id and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
-	hud.plates_root.place(blockers, vs, hud.k, target_box)
-	if not cutting and is_instance_valid(hud.target_card):
-		var pin_sp := _ship_screen_pos(hud.pinned_target_id()) if hud.is_target_pinned() else Vector2.INF
+	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing)
+	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card):
+		var pin_sp := _ship_screen_pos(_hud_pinned_target_id()) if _hud_is_target_pinned() else Vector2.INF
 		var hov_sp := _ship_screen_pos(_hover_uid) if _hover_uid != "" else Vector2.INF
 		hud.update_target_card_anchors(pin_sp, hov_sp)
 
@@ -9871,6 +9924,8 @@ func _board_marks(show_up: bool) -> void:
 	var ordered: Array[Dictionary] = []
 	var shown: Array[Dictionary] = []
 	var zoom_alpha := smoothstep(55.0, 75.0, cam._cr)
+	var player_firing := not _fire_aim.is_empty()
+	var fire_tid := str(_fire_aim.get("t", ""))
 	for id in views:
 		var sv: ShipView = views[id]
 		sv.step_board_mark_alpha(game_t, zoom_alpha)
@@ -9885,7 +9940,7 @@ func _board_marks(show_up: bool) -> void:
 					var cells := sv.mark_cells() if sv.foot_shift.x > 0.0 else PackedVector2Array([Vector2(center.x, center.z)])
 					shown.append({"cells": cells, "radius": half_span, "death": true})
 			continue
-		_breathe_ring(sv, show_up and id == sel)
+		_breathe_ring(sv, show_up and id == sel and not player_firing)
 		if showcase or warming or not sv.visible or sv.marker == null or sv.ring == null:
 			continue
 		var rank := 3 if str(aim.get("t", "")) == id else (2 if id == sel else int(sv.has_highlight()))
@@ -9894,8 +9949,10 @@ func _board_marks(show_up: bool) -> void:
 		return a["rank"] > b["rank"] if a["rank"] != b["rank"] else str(a["id"]) < str(b["id"]))
 	for item in ordered:
 		var sv: ShipView = item["view"]
-		var highlight := sv.has_highlight()
-		var footprint: bool = not highlight and (item["id"] != target or hud == null or not hud.visible)
+		var highlight := false if player_firing else sv.has_highlight()
+		var item_id := str(item["id"])
+		var hide_target_foot: bool = (item_id == target or item_id == fire_tid or (item_id == _pinned_uid and str(VU.get(item_id, {}).get("side", "")) == "enemy")) and hud != null and hud.visible
+		var footprint: bool = not player_firing and not highlight and not hide_target_foot
 		var cells := sv.mark_cells()
 		var radius := sv.mark_radius(highlight)
 		for other in shown:
@@ -10091,6 +10148,34 @@ func _nem_info() -> Dictionary:
 	_nem_last = {"name": ("%s %s" % [str(N.get("title", "")), str(N.get("name", ""))]).strip_edges(), "ship": ship, "flee": flee,
 		"adapted": ad, "weak": wk, "state": state, "tex": _fac_crest(str(N.get("fac", "")))}
 	return _nem_last
+
+
+func _hud_unpin_target() -> void:
+	if is_instance_valid(hud) and hud.has_method("unpin_target"):
+		hud.unpin_target()
+
+
+func _hud_clear_hover_ship() -> void:
+	if is_instance_valid(hud) and hud.has_method("clear_hover_ship"):
+		hud.clear_hover_ship()
+
+
+func _hud_is_target_pinned() -> bool:
+	return is_instance_valid(hud) and hud.has_method("is_target_pinned") and hud.is_target_pinned()
+
+
+func _hud_pinned_target_id() -> String:
+	return str(hud.pinned_target_id()) if is_instance_valid(hud) and hud.has_method("pinned_target_id") else ""
+
+
+func _hud_pin_target(info: Dictionary, anchor: Vector2) -> void:
+	if is_instance_valid(hud) and hud.has_method("pin_target"):
+		hud.pin_target(info, anchor)
+
+
+func _hud_set_hover_ship(info: Dictionary, anchor: Vector2) -> void:
+	if is_instance_valid(hud) and hud.has_method("set_hover_ship"):
+		hud.set_hover_ship(info, anchor)
 
 
 func _ship_screen_pos(uid: String) -> Vector2:

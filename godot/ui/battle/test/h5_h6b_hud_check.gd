@@ -11,6 +11,7 @@ extends SceneTree
 ## Run: godot --headless --path godot --script res://ui/battle/test/h5_h6b_hud_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
+const BattleScene := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
@@ -261,6 +262,14 @@ func _run() -> void:
 	check(h.is_target_pinned() and h.pinned_target_id() == e0_id and h.target_card.pinned_card.visible, "Pinned card is visible for enemy 0")
 	check(not h.target_card.hover_pill.visible, "Hover readout hides for the ship whose pinned card is already open")
 	check(h.target_card.close_rect.size.x >= 28.0 and h.target_card.close_rect.size.y >= 28.0, "Pinned card has a visible >= 28x28 close button")
+	check(h.target_card.items.any(func(it): return str(it.get("role", "")) == "close_hint" and str(it.get("t", "")).contains("Esc")),
+		"Pinned card displays a visible close-path cue strip (X, Esc, click ship or space)")
+	var tc_src := FileAccess.get_file_as_string("res://ui/battle/target_card.gd")
+	check(not tc_src.contains("shield_ring") and not tc_src.contains("draw_circle") and not tc_src.contains("draw_arc"),
+		"H6-B target card draws no circle or ring shield halo around the target")
+	check(H5.target_brackets_box(false).texture != null and H5.target_brackets_box(true).texture != null
+		and H5.shield_bar_track_box().texture != null and H5.shield_bar_fill_box().texture != null,
+		"Authored SVG textures load for angular corner brackets and Glacier shield bar")
 
 	# Click PROW, MID, and broken ENG on the pinned target paper-doll silhouette.
 	for sec in ["prow", "mid", "eng"]:
@@ -370,6 +379,170 @@ func _run() -> void:
 
 	h.queue_free()
 	await process_frame
+
+	# 7. Real battle.tscn verification: all 4 close paths on an in-range enemy (no accidental fire on 2nd click),
+	# explicit Fire action still commits, and zero ring or circle node is drawn anywhere on fire
+	# (hex highlight + authored angular corner brackets only).
+	await _verify_live_battle_close_and_fire()
+
 	StaticCaches.clear_all()
 	print("%s: H5/H6-B battle HUD check: %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
+
+
+func _battle_idle(b) -> bool:
+	return b.api != null and not b.warming and not b.busy and not b.thinking and b.batches.is_empty() and b.api.phase == "player" \
+		and not b._threat_busy
+
+
+func _wait_battle_idle(b, ms: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	while not _battle_idle(b) and Time.get_ticks_msec() - t0 < ms:
+		await process_frame
+	for _i in 6:
+		await process_frame
+
+
+func _click_battle_hex(b, q: int, r: int) -> void:
+	b.hover = Vector2i(q, r)
+	b._on_click()
+
+
+func _verify_live_battle_close_and_fire() -> void:
+	var b = BattleScene.instantiate()
+	b.tips_off = true
+	b.external = true
+	root.add_child(b)
+	b.args["scenario"] = "s1"
+	b.args["seed"] = 1001
+	b.start_default()
+	await _wait_battle_idle(b, 120000)
+	check(_battle_idle(b), "Live battle: reached player turn cleanly")
+	if not _battle_idle(b):
+		b.free()
+		return
+	b.cine = "off"
+	b.follow = false
+	var rules = b.api.R
+	var shooter: Dictionary = rules.caps("player")[0]
+	var foe: Dictionary = rules.caps("enemy")[0]
+	rules.B["terrain"].clear()
+	var dir: Array = rules.DIRS[int(shooter["facing"])]
+	foe["q"] = int(shooter["q"]) + 3 * int(dir[0])
+	foe["r"] = int(shooter["r"]) + 3 * int(dir[1])
+	foe["hp"] = foe["maxHp"]
+	b.V = b.api.view()
+	b._index_view()
+	b._sync(b.V)
+	b.select(str(shooter["id"]), "roster")
+	await _wait_battle_idle(b, 10000)
+	var foe_id := str(foe["id"])
+	var foe_q := int(foe["q"])
+	var foe_r := int(foe["r"])
+	var foe_key: String = b.board.key(foe_q, foe_r)
+	check(not b._firing_set(foe_id).is_empty(), "Live battle: enemy stands in weapon range (%s)" % str(b._firing_set(foe_id)))
+	b.cam.t = b._pos(foe_id).lerp(b._pos(str(shooter["id"])), 0.5)
+	b.cam.r = 120.0
+	b.cam.snap()
+	await _wait_battle_idle(b, 5000)
+
+	# Find a non-reachable empty hex on the board for empty-space close test.
+	var empty_hex := Vector2i(99999, 99999)
+	for c in b.board.cells:
+		var ck: String = b.board.key(int(c.q), int(c.r))
+		if not b.reach_map.has(ck) and b._unit_at(int(c.q), int(c.r)).is_empty():
+			empty_hex = Vector2i(int(c.q), int(c.r))
+			break
+	check(empty_hex.x != 99999, "Live battle: found an unreachable empty hex for empty-space click test")
+
+	var rules_before := JSON.stringify(b.api.view())
+
+	# Live close way 1: visible X button on the pinned H6-B card.
+	_click_battle_hex(b, foe_q, foe_r)
+	await _wait_battle_idle(b, 5000)
+	b._ship_plates(Vector2(root.size), Vector2.ZERO, true)
+	check(b.hud.is_target_pinned() and b._pinned_uid == foe_id, "Live battle: clicking in-range enemy pins H6-B card")
+	check(b.board.ring_over.has(foe_key), "Live battle: pinned/aimed enemy shows hex highlight")
+	check(b.hud.plates_root.target_bracket_rect().has_area(), "Live battle: pinned/aimed enemy shows authored angular corner brackets")
+	var x_pt: Vector2 = b.hud.target_card.close_rect.get_center()
+	b.hud.target_card._on_pinned_gui_input(_click_event(x_pt, true))
+	b.hud.target_card._on_pinned_gui_input(_click_event(x_pt, false))
+	await _wait_battle_idle(b, 5000)
+	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
+		"Live close 1: clicking visible X button closes card without committing fire")
+
+	# Live close way 2: Esc key.
+	_click_battle_hex(b, foe_q, foe_r)
+	await _wait_battle_idle(b, 5000)
+	check(b.hud.is_target_pinned(), "Live battle: re-pinned enemy for Esc test")
+	b._on_key(KEY_ESCAPE)
+	await _wait_battle_idle(b, 5000)
+	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
+		"Live close 2: Esc closes card without committing fire")
+
+	# Live close way 3: clicking empty space (both on-board empty hex and off-board empty space).
+	_click_battle_hex(b, foe_q, foe_r)
+	await _wait_battle_idle(b, 5000)
+	check(b.hud.is_target_pinned(), "Live battle: re-pinned enemy for empty-hex click test")
+	_click_battle_hex(b, empty_hex.x, empty_hex.y)
+	await _wait_battle_idle(b, 5000)
+	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
+		"Live close 3a: clicking empty board hex closes card without committing fire")
+	_click_battle_hex(b, foe_q, foe_r)
+	await _wait_battle_idle(b, 5000)
+	_click_battle_hex(b, 99999, 99999)
+	await _wait_battle_idle(b, 5000)
+	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
+		"Live close 3b: clicking off-board empty space closes card without committing fire")
+
+	# Live close way 4 (Artoo PR 3355 catch): two real clicks on an in-range enemy close the card
+	# WITHOUT committing fire, while explicit Fire action still fires the planned volley.
+	_click_battle_hex(b, foe_q, foe_r)
+	await _wait_battle_idle(b, 5000)
+	check(b.hud.is_target_pinned() and b._aimed(foe_id) and b.batches.is_empty(),
+		"Live close 4 (click 1): first click on in-range enemy pins card and queues aim")
+	_click_battle_hex(b, foe_q, foe_r)
+	await _wait_battle_idle(b, 5000)
+	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+		"Live close 4 (click 2): second click on same in-range enemy closes card without firing")
+	check(b._aimed(foe_id), "Live close 4: planned aim stays ready for explicit Fire action")
+
+	# Explicit Fire action commits, and while firing NO circle or ring node is visible anywhere
+	# (target is marked ONLY by its hex highlight and authored angular corner brackets).
+	var saw_firing := false
+	var any_ring_visible_on_fire := false
+	var saw_hex_highlight_on_fire := false
+	var saw_brackets_on_fire := false
+	b.hud.action.emit("confirm", null)
+	var deadline := Time.get_ticks_msec() + 30000
+	while (b.busy or not b.batches.is_empty() or not b._fire_aim.is_empty()) and Time.get_ticks_msec() < deadline:
+		if not b._fire_aim.is_empty():
+			saw_firing = true
+			b._board_marks(false)
+			b._ship_plates(Vector2(root.size), Vector2.ZERO, false)
+			for sv in b.views.values():
+				if is_instance_valid(sv):
+					if sv.ring != null and sv.ring.visible:
+						any_ring_visible_on_fire = true
+					if sv.marker != null and sv.marker.visible:
+						any_ring_visible_on_fire = true
+			if b.board.ring_over.has(foe_key):
+				saw_hex_highlight_on_fire = true
+			if b.hud.plates_root.target_bracket_rect().has_area() and b.hud.plates_root.is_target_bracket_firing():
+				saw_brackets_on_fire = true
+		await process_frame
+	check(saw_firing and JSON.stringify(b.api.view()) != rules_before,
+		"Explicit Fire action commits the volley after card close")
+	check(not any_ring_visible_on_fire,
+		"Zero ring or circle nodes (fx_ring / fx_marker) are visible anywhere while firing on an enemy")
+	check(saw_hex_highlight_on_fire,
+		"Enemy target is marked with its hex highlight while firing")
+	check(saw_brackets_on_fire,
+		"Enemy target is marked with authored angular corner brackets while firing")
+	check(b._fire_aim.is_empty(),
+		"Firing marker clears cleanly once the volley finishes")
+
+	b._retire()
+	await process_frame
+	b.free()
+	await process_frame

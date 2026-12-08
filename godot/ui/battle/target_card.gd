@@ -2,7 +2,7 @@ extends Control
 ## H6-B floating target info layer (R570, issue 3350):
 ## Stage 1: compact hover readout beside any hovered ship (hull, shield, best hit %, Click to pin).
 ## Stage 2: pinned full target card beside one ship with real-silhouette paper-doll,
-## latest section damage, thinning Glacier shield outline, armour/evasion chips,
+## latest section damage, Glacier shield bar (zero circular halos), armour/evasion chips,
 ## per-weapon hit % bars, clickable PROW/MID/ENG called-shot aiming, and a visible Close button.
 
 signal close_requested(ship_id: String)
@@ -397,12 +397,12 @@ func _layout_pinned_card() -> void:
 	var y := pad
 
 	# --- Header Row: Name (left) | Hull/Shield (right) | Pin + Close button (far right)
-	var close_sz := px(30)
-	var pin_sz := px(16)
+	var close_sz := px(32)
 	close_rect = Rect2(w - pad - close_sz, y, close_sz, close_sz)
-	hits.append({"r": close_rect, "act": "close", "arg": pinned_id, "tip": "Close target card (Esc)"})
+	hits.append({"r": close_rect, "act": "close", "arg": pinned_id,
+		"tip": "Close target card (X, Esc, click empty space, or click ship again)"})
 
-	var stats_right := close_rect.position.x - px(10)
+	var stats_right := close_rect.position.x - px(26)
 	var hp := float(pinned_data.get("hp", 0))
 	var mx := maxf(1.0, float(pinned_data.get("maxHp", 1)))
 	var hp_text := "%s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
@@ -430,11 +430,11 @@ func _layout_pinned_card() -> void:
 	# --- Middle Row: Left clickable paper-doll well | Right Armour/Evasion chips + Called modifiers
 	var chip_col_w := px(138)
 	var well_w := inner_w - chip_col_w - px(10)
-	var well_h := px(114)
+	var well_h := px(124)
 	var well_r := Rect2(pad, y, well_w, well_h)
 	var chip_x := well_r.end.x + px(10)
 
-	# Paper-doll section hitboxes inside well_r (PROW / MID / ENG).
+	# Paper-doll section hitboxes inside well_r (PROW / MID / ENG), keeping room at bottom for Glacier shield bar.
 	var is_enemy := str(pinned_data.get("side", "enemy")) == "enemy"
 	var called: Dictionary = pinned_data.get("called", {})
 	var secs_arr: Array = pinned_data.get("sections", [])
@@ -447,12 +447,14 @@ func _layout_pinned_card() -> void:
 	for i in mini(secs_arr.size(), 3):
 		sec_by_key[["prow", "mid", "eng"][i]] = secs_arr[i]
 
+	var has_shields := sh_max > 0.0
+	var doll_h := well_h - (px(44) if has_shields else px(14))
 	var zone_pad_x := px(10)
 	var zone_w := (well_w - zone_pad_x * 2.0) / 3.0
 	var picked_sec := str(called.get("sec", ""))
 	for i in 3:
 		var zk: String = order[i]
-		var zr := Rect2(well_r.position.x + zone_pad_x + zone_w * i, well_r.position.y + px(8), zone_w, well_h - px(16))
+		var zr := Rect2(well_r.position.x + zone_pad_x + zone_w * i, well_r.position.y + px(6), zone_w, doll_h)
 		section_rects[zk] = zr
 		var sinfo: Dictionary = sec_by_key.get(zk, {})
 		var lost := bool(sinfo.get("lost", false))
@@ -467,11 +469,22 @@ func _layout_pinned_card() -> void:
 		var tip := _section_tip(zk, sinfo, called, ok)
 		hits.append({"r": zr, "act": "called" if clickable else "", "arg": zk, "tip": tip})
 
-	# Prow shield catch figure in top-left of paper-doll well when prow catches shields.
-	var sh_arr: Array = pinned_data.get("sh", [])
-	var prow_catch := int(sh_arr[0]) if sh_arr.size() > 0 else 0
-	if sh_max > 0.0 and float(pinned_data.get("shp", 0)) > 0.0 and prow_catch > 0:
-		_add_item(well_r.position.x + px(8), well_r.position.y + px(4), str(prow_catch), f_num, 17.0, GLACIER, "shield")
+	# Glacier shield bar readout directly under the silhouette (R570: zero circles or shield halos).
+	if has_shields:
+		var shp := float(pinned_data.get("shp", 0))
+		var sh_arr: Array = pinned_data.get("sh", [])
+		var prow_catch := int(sh_arr[0]) if sh_arr.size() > 0 else 0
+		var sh_label := ""
+		if shp <= 0.0:
+			sh_label = "Shields down"
+		elif prow_catch > 0:
+			sh_label = "Prow %d" % prow_catch
+		else:
+			sh_label = "Shield %d/%d" % [roundi(shp), roundi(sh_max)]
+		var sh_lw := _width(sh_label, f_num, 17.0)
+		var sh_lx := roundf(well_r.get_center().x - sh_lw * 0.5)
+		var sh_ly := well_r.end.y - px(40)
+		_add_item(sh_lx, sh_ly, sh_label, f_num, 17.0, GLACIER if shp > 0.0 else TEXT2, "shield")
 
 	# Right column: Armor & Evasion icon chips + Called-shot aim/crit pills.
 	var chip_h := px(32)
@@ -564,7 +577,12 @@ func _layout_pinned_card() -> void:
 			_add_item(pad, y, _trim(cls_line, f_body, 17.0, inner_w), f_body, 17.0, TEXT2)
 			y += ceilf(_text_h(f_body, 17.0)) + px(6)
 
-	pinned_card.size = Vector2(w, ceilf(y + px(4)))
+	# Visible close-path cue strip (R570: X, Esc, empty space, or second click on same ship).
+	var close_hint := "Close: X · Esc · click ship or space"
+	_add_item(pad, y, _trim(close_hint, f_body, 17.0, inner_w), f_body, 17.0, TEXT2, "close_hint")
+	y += ceilf(_text_h(f_body, 17.0)) + px(6)
+
+	pinned_card.size = Vector2(w, ceilf(y + px(2)))
 
 
 func _draw_pinned_card() -> void:
@@ -577,11 +595,12 @@ func _draw_pinned_card() -> void:
 	var inner_w := r.size.x - pad * 2.0
 	var is_enemy := str(pinned_data.get("side", "enemy")) == "enemy"
 
-	# Pin badge beside close button.
+	# Pin badge flush beside close button inside the header.
 	var pin_tex := H5.icon_tex("pin")
 	if pin_tex != null:
 		var pin_sz := px(14)
-		pinned_card.draw_texture_rect(pin_tex, Rect2(close_rect.end.x - pin_sz * 0.6, close_rect.position.y - pin_sz * 0.5, pin_sz, pin_sz), false, EMBER)
+		var pin_pos := Vector2(close_rect.position.x - pin_sz - px(6), roundf(close_rect.get_center().y - pin_sz * 0.5))
+		pinned_card.draw_texture_rect(pin_tex, Rect2(pin_pos, Vector2(pin_sz, pin_sz)), false, EMBER)
 
 	# Visible Close button (authored raised bevel + X icon).
 	var close_hovered := _hover_hit >= 0 and _hover_hit < hits.size() and str(hits[_hover_hit].act) == "close"
@@ -597,11 +616,11 @@ func _draw_pinned_card() -> void:
 	var mid_y := pad + px(42)
 	var chip_col_w := px(138)
 	var well_w := inner_w - chip_col_w - px(10)
-	var well_h := px(114)
+	var well_h := px(124)
 	var well_r := Rect2(pad, mid_y, well_w, well_h)
 	pinned_card.draw_style_box(H5.well_box(), well_r)
 
-	# Draw real-silhouette paper-doll inside well_r.
+	# Draw real-silhouette paper-doll and Glacier shield bar inside well_r (zero circles/rings).
 	_draw_paper_doll(well_r, is_enemy)
 
 	# Draw Armor and Evasion chips.
@@ -659,13 +678,13 @@ func _draw_pinned_card() -> void:
 			var ws := px(18)
 			pinned_card.draw_texture_rect(warn_ic, Rect2(bar_r.position.x + px(8), bar_r.position.y + roundf((bar_r.size.y - ws) * 0.5), ws, ws), false, TEXT)
 
-	# Section label high-contrast dark plates + all text items.
+	# Section label high-contrast authored plates + all text items.
 	for it in items:
 		var p := Vector2(float(it.x), float(it.y) + float(it.asc))
 		var fs := int(px(float(it.size)))
 		if str(it.role) == "section":
 			var bg_r := Rect2(float(it.x) - px(4), float(it.y) - px(1), float(it.w) + px(8), float(it.h) + px(2))
-			pinned_card.draw_rect(bg_r, Color(H5.WELL_BASE, 0.84))
+			pinned_card.draw_style_box(H5.section_plate_box(), bg_r)
 		pinned_card.draw_string(it.f, p, it.t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, it.col)
 
 
@@ -674,7 +693,11 @@ func _draw_paper_doll(well_r: Rect2, flip_x: bool) -> void:
 	var doll := H5.paper_doll(code, flip_x)
 	if doll.is_empty():
 		return
-	var inner := well_r.grow(-px(6))
+	var sh_max := float(pinned_data.get("shMax", 0))
+	var shp := float(pinned_data.get("shp", 0))
+	var has_shields := sh_max > 0.0
+	var doll_h := well_r.size.y - (px(44) if has_shields else px(14))
+	var inner := Rect2(well_r.position.x + px(8), well_r.position.y + px(6), well_r.size.x - px(16), doll_h)
 	var aspect := float(doll.get("aspect", 3.0))
 	var draw_w := inner.size.x
 	var draw_h := draw_w / maxf(0.5, aspect)
@@ -683,22 +706,8 @@ func _draw_paper_doll(well_r: Rect2, flip_x: bool) -> void:
 		draw_w = draw_h * aspect
 	var hull_r := Rect2(inner.get_center() - Vector2(draw_w, draw_h) * 0.5, Vector2(draw_w, draw_h))
 
-	# 1. Thinning continuous Glacier shield outline (R450: one shared shield pool).
-	var sh_max := float(pinned_data.get("shMax", 0))
-	var shp := float(pinned_data.get("shp", 0))
-	if sh_max > 0.0 and shp > 0.0:
-		var sh_frac := clampf(shp / sh_max, 0.0, 1.0)
-		var ring_tex: Texture2D = doll.get("shield_ring")
-		if ring_tex != null:
-			var ring_col := Color(GLACIER, lerpf(0.28, 0.92, sh_frac))
-			pinned_card.draw_texture_rect(ring_tex, hull_r, false, ring_col)
-		var sh_arr: Array = pinned_data.get("sh", [])
-		if sh_arr.size() > 0 and int(sh_arr[0]) > 0:
-			var prow_tex: Texture2D = doll.get("shield_prow")
-			if prow_tex != null:
-				pinned_card.draw_texture_rect(prow_tex, hull_r, false, Color(GLACIER, lerpf(0.4, 1.0, sh_frac)))
-
-	# 2. Three hull zones clipped to the ship's real silhouette (intact bone, damaged amber, broken breach hatch).
+	# 1. Three hull zones clipped to the ship's real silhouette (intact bone, damaged amber, broken breach hatch).
+	# Zero circular shield halos or rings around the target (R570).
 	var secs_arr: Array = pinned_data.get("sections", [])
 	var zones: Dictionary = doll.get("zones", {})
 	var broken: Dictionary = doll.get("broken", {})
@@ -718,19 +727,28 @@ func _draw_paper_doll(well_r: Rect2, flip_x: bool) -> void:
 				var col := H5.SEC_INTACT if frac >= 0.999 else H5.SEC_DAMAGED_BG.lerp(H5.SEC_DAMAGED, clampf(frac, 0.2, 1.0))
 				pinned_card.draw_texture_rect(ztex, hull_r, false, col)
 
-	# 3. Hover highlight & active called-shot reticle on clickable sections.
+	# 2. Authored horizontal Glacier shield bar inside the well (R450: one shared pool, R570: no circle/halo).
+	if has_shields:
+		var bar_r := Rect2(well_r.position.x + px(10), well_r.end.y - px(16), well_r.size.x - px(20), px(10))
+		pinned_card.draw_style_box(H5.shield_bar_track_box(), bar_r)
+		if shp > 0.0:
+			var sh_frac := clampf(shp / sh_max, 0.0, 1.0)
+			var fill_w := maxf(px(6), roundf(bar_r.size.x * sh_frac))
+			var fill_r := Rect2(bar_r.position, Vector2(minf(bar_r.size.x, fill_w), bar_r.size.y))
+			pinned_card.draw_style_box(H5.shield_bar_fill_box(), fill_r)
+
+	# 3. Hover reticle & active called-shot angular corner brackets on clickable sections.
 	var called: Dictionary = pinned_data.get("called", {})
 	var picked := str(called.get("sec", ""))
+	var ret := H5.theme_tex("reticle_called")
 	if _hover_hit >= 0 and _hover_hit < hits.size() and str(hits[_hover_hit].act) == "called":
 		var hsec := str(hits[_hover_hit].arg)
-		if section_rects.has(hsec):
+		if hsec != picked and ret != null and section_rects.has(hsec):
 			var hr: Rect2 = section_rects[hsec]
-			pinned_card.draw_rect(hr, Color(EMBER, 0.14))
-	if picked != "" and section_rects.has(picked):
-		var ret := H5.theme_tex("reticle_called")
-		if ret != null:
-			var sr: Rect2 = section_rects[picked]
-			pinned_card.draw_texture_rect(ret, sr.grow(-px(2)), false, EMBER)
+			pinned_card.draw_texture_rect(ret, hr.grow(-px(2)), false, Color(TEXT, 0.55))
+	if picked != "" and ret != null and section_rects.has(picked):
+		var sr: Rect2 = section_rects[picked]
+		pinned_card.draw_texture_rect(ret, sr.grow(-px(2)), false, EMBER)
 
 
 func _on_pinned_gui_input(ev: InputEvent) -> void:

@@ -71,12 +71,13 @@ static func _load_svg(path: String, svg_scale := 2.0) -> Texture2D:
 	return tex
 
 
-static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0) -> StyleBoxTexture:
-	var key := "%s:%.1f:%.1f:%.1f" % [name, margin, pad_x, pad_y]
+static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_scale := 2.0, draw_center := true) -> StyleBoxTexture:
+	var key := "%s:%.1f:%.1f:%.1f:%.1f:%d" % [name, margin, pad_x, pad_y, svg_scale, 1 if draw_center else 0]
 	if _boxes.has(key):
 		return _boxes[key]
 	var sb := StyleBoxTexture.new()
-	sb.texture = theme_tex(name)
+	sb.texture = theme_tex(name, svg_scale)
+	sb.draw_center = draw_center
 	sb.texture_margin_left = margin
 	sb.texture_margin_right = margin
 	sb.texture_margin_top = margin
@@ -137,6 +138,22 @@ static func los_box() -> StyleBoxTexture:
 
 static func fleet_slot_box(active: bool) -> StyleBoxTexture:
 	return _box("fleet_slot_active" if active else "fleet_slot", 10.0)
+
+
+static func target_brackets_box(firing := false) -> StyleBoxTexture:
+	return _box("target_brackets_fire" if firing else "target_brackets", 15.0, 0.0, 0.0, 1.0, false)
+
+
+static func shield_bar_track_box() -> StyleBoxTexture:
+	return _box("shield_bar_track", 4.0)
+
+
+static func shield_bar_fill_box() -> StyleBoxTexture:
+	return _box("shield_bar_fill", 4.0)
+
+
+static func section_plate_box() -> StyleBoxTexture:
+	return _box("section_plate", 4.0)
 
 
 static func _hatch() -> Image:
