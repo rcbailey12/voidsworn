@@ -338,16 +338,20 @@ class Slots {
     return [...held].filter(([name, item]) => name.startsWith('gpu_wait_') && item.mode === 'solo')
       .map(([, item]) => item).sort((a, b) => a.heldAt - b.heldAt || a.order - b.order || a.token.localeCompare(b.token));
   }
-  async hasSoloQueueStep(jobs) {
-    if (jobs && !jobs.size) return false;
+  async soloQueueSteps(jobs) {
     const matchesTimingStep = item => item?.mode === 'solo' && (!jobs || jobs.has(item.jobKey));
     const snapshot = this.snapshot();
-    if (![...snapshot.values()].some(({ item }) => matchesTimingStep(item))) return false;
+    if (![...snapshot.values()].some(({ item }) => matchesTimingStep(item))) return { active: [], waiting: [] };
     const identities = await this.claimIdentities(snapshot);
     // Uncertain state defers new timing-only work. Running jobs still use the normal timing order.
-    if (!identities || !sameClaims(snapshot, this.snapshot())) return true;
+    if (!identities || !sameClaims(snapshot, this.snapshot())) return null;
     const live = this.liveClaims(snapshot, identities);
-    return this.timingWaiters(live).some(matchesTimingStep) || this.activeSteps(live).some(matchesTimingStep);
+    return { active: this.activeSteps(live).filter(matchesTimingStep), waiting: this.timingWaiters(live).filter(matchesTimingStep) };
+  }
+  async hasSoloQueueStep(jobs) {
+    if (jobs && !jobs.size) return false;
+    const steps = await this.soloQueueSteps(jobs);
+    return !steps || !!(steps.active.length || steps.waiting.length);
   }
   activeSteps(held) {
     const steps = new Map([...held].filter(([name]) => /^gpu_slot_\d+$/.test(name)).map(([, item]) => [item.token, item]));
