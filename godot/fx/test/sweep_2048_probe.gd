@@ -292,7 +292,7 @@ func _save_pair(dir: String, code: String, left: Image, right: Image) -> void:
 
 
 func _capture_shields(dir: String) -> void:
-	OS.unset_environment("VS_IDLE_MOTION")
+	OS.set_environment("VS_IDLE_MOTION", "0")
 	var tr := _tag_rev()
 	for fac in SHIELD_FACS:
 		for r in CAMS:
@@ -332,7 +332,7 @@ func _capture_shields(dir: String) -> void:
 
 
 func _capture_small_vents(dir: String) -> void:
-	OS.unset_environment("VS_IDLE_MOTION")
+	OS.set_environment("VS_IDLE_MOTION", "0")
 	var tr := _tag_rev()
 	for fac in VENT_FACS:
 		for r in CAMS:
@@ -354,7 +354,7 @@ func _capture_small_vents(dir: String) -> void:
 
 
 func _capture_terrain(dir: String) -> void:
-	OS.unset_environment("VS_IDLE_MOTION")
+	OS.set_environment("VS_IDLE_MOTION", "0")
 	var tr := _tag_rev()
 	# 3A: Dead Star INFALL motes
 	for r in CAMS:
@@ -436,7 +436,7 @@ func _capture_idle(dir: String) -> void:
 			await _step_to(1.2)
 			var b := await _grab_cell("%s | %s | t=1.8s" % [code, tr])
 			_save_pair(dir, code, a, b)
-	OS.unset_environment("VS_IDLE_MOTION")
+	OS.set_environment("VS_IDLE_MOTION", "0")
 
 
 func _read_manifest(path: String) -> Dictionary:

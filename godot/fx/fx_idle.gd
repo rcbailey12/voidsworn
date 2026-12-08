@@ -1,5 +1,5 @@
 extends RefCounted
-# Issue 3157 (R474 redo of issues 1685 and 2048): ship idle motion that reads at camera 170, behind one flag, default off.
+# Issue 3157 (R474 redo of issues 1685 and 2048): ship idle motion that reads at camera 170, on by default (Ryan Dec 7 2026).
 # Ryan, Nov 29 2026, on the old faction glow pieces: "hard to tell what I'm looking at. A couple of lights?" So the motion
 # now comes from the ship itself (one-model rule, R558), in two parts:
 # 1. Station keeping (sway): the whole drawn hull drifts, heaves, rolls, pitches and yaws a little on its station, slow and
@@ -97,7 +97,7 @@ const TRIM_GAP := 1.1            # seconds: the least gap between two station-ke
 
 
 # The one switch. VS_IDLE_MOTION=1 (or true) turns it on for a run, 0 or false forces it off; otherwise the project
-# setting rendering/effects/idle_motion (default false until Ryan picks from the clips, issue 3157).
+# setting rendering/effects/idle_motion (on by default, Ryan Dec 7 2026).
 static func enabled() -> bool:
 	var v := OS.get_environment("VS_IDLE_MOTION")
 	if not v.is_empty():

@@ -54,6 +54,7 @@ func _argument(name: String, fallback: String) -> String:
 
 
 func _run() -> void:
+	OS.set_environment("VS_IDLE_MOTION", "0")   # Keep the AA timing fixture comparable with the pinned base.
 	var out := _argument("--out", "")
 	if OS.get_cmdline_user_args().has("--dry-run"):
 		print("1780 benchmark loaded (", RenderingServer.get_current_rendering_method(), ")")

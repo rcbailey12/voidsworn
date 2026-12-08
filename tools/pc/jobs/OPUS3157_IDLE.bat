@@ -1,6 +1,6 @@
 @echo off
-rem Issue 3157 (R474 redo): ship idle motion clips, off against on, one capital per faction. Clips only: idle motion stays
-rem off by default in the game. The Board queues it with the reviewed head and, to run in stages, a faction list:
+rem Issue 3157 (R474 redo): ship idle motion clips, off against on, one capital per faction, independent of the game
+rem default. The Board queues it with the reviewed head and, to run in stages, a faction list:
 rem   OPUS3157_IDLE.bat <40-character commit> [hegemony+voidsworn+corsair+ithar+deathless+chorus]
 rem (joined with +, since cmd splits arguments at commas)
 rem Each faction runs as its own clip step (run 6), so a long run never holds one step for an hour (Artoo 7471259335). No
@@ -8,7 +8,7 @@ rem solo GPU claim: these are look clips, not frame timing (fleet timing is its 
 rem One pinned checkout on the installed hulls, under the watchdog: one windowed Godot run per faction of
 rem godot/bench/idle_clip_3157.gd, 1920x1080 at a fixed 60 Hz clock, on the battle board with the battle's world (Hollow
 rem Sun sky) and the effects on. Hulls: Meridian H10_23, Sunward V17_37, Hullbreaker C16s_23, Glasswright I16_11, Eclipse
-rem D22_23, Chorus B22_11, each parked 10 s at cameras 170 and 26 with VS_IDLE_MOTION=0 (today) then 1 (this issue), the
+rem D22_23, Chorus B22_11, each parked 10 s at cameras 170 and 26 with VS_IDLE_MOTION=0 then 1, the
 rem same seeds. A stage with deathless adds the control row: the Eclipse cruiser D21_23 turning and sidestepping with idle
 rem off (the shared RCS ring jet fixed in this issue). Then summary.md (idle_3157_report.js), written even after a
 rem timeout: an off-vs-on mp4 per faction and camera, the on clip alone, stills at 2, 5 and 8 s, the numbers (move, roll,

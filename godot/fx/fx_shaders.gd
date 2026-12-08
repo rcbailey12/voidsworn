@@ -741,7 +741,7 @@ void fragment() {
 }
 """
 
-# Issue 3157 (was 2048): faction running lights for ship idle motion (fx/fx_idle.gd, off by default until Ryan picks).
+# Issue 3157 (was 2048): faction running lights for ship idle motion (fx/fx_idle.gd), on by default (Ryan Dec 7 2026).
 # One draw call per ship: each lamp packs Layer 0 (hot core) and Layer 1 (soft halo),
 # aligned to the hull normal in view space, using a smooth sin(PI * t) comfort envelope (zero hard peak).
 # style: 0 Directorate strobe, 1 Sunward furnace beacon, 2 Hullbreaker work lamp,

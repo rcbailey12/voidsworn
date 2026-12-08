@@ -19,6 +19,7 @@ func _init() -> void:
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 func _run() -> void:
+	OS.set_environment("VS_IDLE_MOTION", "0")   # Keep the damage stills and fleet timings isolated from idle motion.
 	out = OS.get_environment("DAMAGE_OUT")
 	if out == "":
 		push_error("Set DAMAGE_OUT to a scratch folder")

@@ -143,7 +143,7 @@ if (missing.size) {
 }
 lines.push(`## Verdict: ${problems.length ? 'INCOMPLETE' : 'COMPLETE'}`, '');
 lines.push(problems.length ? problems.map((p) => `- ${p}`).join('\n') : `Every faction in this stage (${FACS.join(', ')}) moves differently on than off; every clip and still made.`, '');
-lines.push('Stage: PC clip, not yet Neon-reviewed. Idle motion is still off by default in the game.', '');
+lines.push('Stage: PC clip, not yet Neon-reviewed. The off and on clips each force their own idle motion setting.', '');
 fs.writeFileSync(path.join(out, 'summary.md'), lines.join('\n'));
 console.log(`summary.md: ${problems.length ? 'INCOMPLETE' : 'COMPLETE'} (${problems.length} problems)`);
 process.exit(problems.length ? 1 : 0);

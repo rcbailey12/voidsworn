@@ -1,6 +1,6 @@
 extends SceneTree
-# Issue 2048 item 4, redone in issue 3157 (R474): faction running lights in fx_idle.gd (stays off by default until Ryan
-# picks). Verifies default-off gate, 2 layered pieces (lamp core and halo) per lamp in 1 draw call via SH.IDLE_MOTION,
+# Issue 2048 item 4, redone in issue 3157 (R474): faction running lights in fx_idle.gd, on by default (Ryan Dec 7 2026).
+# Verifies the off override, 2 layered pieces (lamp core and halo) per lamp in 1 draw call via SH.IDLE_MOTION,
 # all 6 distinct faction lamp styles, Eclipse all-violet (R372), Chorus organic (no metal glint), Reduce motion and
 # comfort caps.
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -52,9 +52,9 @@ func _run() -> void:
 	_check(not code.contains("pow((r -"), "IDLE_MOTION squares signed ring distances without undefined negative-base pow()")
 	_check(not code.contains("smoothstep(0.82, 0.35"), "IDLE_MOTION uses ascending smoothstep edges")
 
-	# 2. Stays OFF by default.
-	OS.unset_environment("VS_IDLE_MOTION")
-	_check(not IDLE.enabled(), "fx_idle stays off by default")
+	# 2. Explicit off override.
+	OS.set_environment("VS_IDLE_MOTION", "0")
+	_check(not IDLE.enabled(), "VS_IDLE_MOTION=0 forces fx_idle off")
 
 	# 3. Enable via VS_IDLE_MOTION=1 and verify layered pieces across all 6 factions.
 	OS.set_environment("VS_IDLE_MOTION", "1")

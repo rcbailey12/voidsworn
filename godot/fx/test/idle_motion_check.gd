@@ -4,7 +4,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # for the running lights and render/ship_view.gd for the station-keeping sway), view only, on box stand-ins.
 # 0. sway: six different characters, smooth (no jump frame to frame), a capital sways less and slower than a frigate,
 #    and the drift stays a small share of the hull
-# 1. off by default: no flag, no setting, no node, no sprite, no change to a ship's children; VS_IDLE_MOTION=0 forces off
+# 1. on by default (Ryan Dec 7 2026); VS_IDLE_MOTION=0 forces off and builds no nodes or sprites
 # 2. on: each of the six factions builds its own running lights (six distinct names) as one batch of kind 18 sprites under
 #    the ship's damage root, on the ship's extremities (plating found by rays), spread over the hull, in the faction's
 #    colours (Eclipse all violet, R372), with no sprite on a squadron
@@ -199,19 +199,19 @@ func _run() -> void:
 	fx.reduce_flashing = false
 	settle(1.0)
 
-	# 1. off by default
+	# 1. Project default on, explicit override off.
 	OS.unset_environment("VS_IDLE_MOTION")
-	check(not bool(ProjectSettings.get_setting("rendering/effects/idle_motion", false)), "the project setting is off (default)")
-	check(not IDLE.enabled(), "no switch and no setting: idle motion is off")
+	check(ProjectSettings.get_setting("rendering/effects/idle_motion", false) == true and IDLE.enabled(),
+		"the project enables idle motion with no environment override")
+	OS.set_environment("VS_IDLE_MOTION", "0")
+	check(not IDLE.enabled(), "VS_IDLE_MOTION=0 overrides the project default")
 	var off_nodes := 0
 	for faction in FACS:
 		var s = _ship("off_" + faction, faction, Vector3(0, 0, 0), true)
 		settle(0.5)
 		off_nodes += s._dmg_root.get_child_count()
-		check(not s.idle_on and s._idle.is_empty() and _idle_nodes(s) == 0, "%s: off by default, nothing built" % faction)
+		check(not s.idle_on and s._idle.is_empty() and _idle_nodes(s) == 0, "%s: forced off, nothing built" % faction)
 		fx.remove_ship("off_" + faction)
-	OS.set_environment("VS_IDLE_MOTION", "0")
-	check(not IDLE.enabled(), "VS_IDLE_MOTION=0 is off")
 	OS.set_environment("VS_IDLE_MOTION", "true")
 	check(IDLE.enabled(), "VS_IDLE_MOTION=true is on")
 	OS.set_environment("VS_IDLE_MOTION", "1")
