@@ -1,0 +1,9 @@
+[
+  {"file": "godot/fx/fx_fragments.gd", "function": "plate_source", "issue": "#3139"},
+  {"file": "godot/fx/fx_hull.gd", "function": "damage_material", "issue": "#3139"},
+  {"file": "godot/fx/fx_hull.gd", "function": "_exterior", "issue": "#3139"},
+  {"file": "godot/fx/fx_hull.gd", "function": "interior_material_v2", "issue": "#3139"},
+  {"file": "godot/fx/fx_pool.gd", "function": "_init", "issue": "#3139"},
+  {"file": "godot/fx/fx_ship.gd", "function": "_build_shield", "issue": "#3139"},
+  {"file": "godot/fx/layers/debris.gd", "function": "plate_material", "issue": "#3139"}
+]

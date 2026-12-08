@@ -124,6 +124,8 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 
 ## 4. The checks that prove it
 
+- Every visible layer is an authored asset (Blender mesh, texture, baked sim or flipbook; RULEBOOK 6.9a, R492); code only
+  moves, times and places it. `authored_fx_lint` checks changed FX files for code shapes with no authored asset.
 - The bench strip at camera 170 shows the effect, with its measured size and time beside the table's row. The row is a
   starting point (R187): a difference judged better by eye in a moving fight is reported, not failed.
 - The flash counter (godot/fx/fx.gd) accepts it without softening it; if it refuses, say so with the numbers.
@@ -177,7 +179,7 @@ Brief: docs/playbooks/effects.md; contrib/muse/design/hit_staging_2026_11/synthe
 Deliver to: godot/fx/ (the effect), godot/bench/look_moments.json (if a moment is added), docs/shots/look_bench/EFFECT/ (before and after strips)
 Branch: codex/issue-<number>
 Effort (Codex): high
-Done when: the before and after strip at cameras 170, 60 and 26 is committed; the report gives the measured flash size and life beside the table's row; check_destruction and the standing checks pass. What Ryan will see: one strip, before above after, at the battle camera.
+Done when: every visible layer is an authored asset (Blender mesh, texture, baked sim or flipbook; RULEBOOK 6.9a, R492); code only moves, times and places it. The before and after strip at cameras 170, 60 and 26 is committed; the report gives the measured flash size and life beside the table's row; check_destruction and the standing checks pass. What Ryan will see: one strip, before above after, at the battle camera.
 ```
 
 One effect is one or two Codex runs (a rebake is the long step) plus one Ryan look when the look is new.
