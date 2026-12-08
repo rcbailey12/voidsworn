@@ -16,8 +16,9 @@
 # itself out or out_*, sends its result subfolders. Never sends a checkout. A file over 10 MB stays on the PC and is
 # listed in <attempt folder name>/skipped_over_10MB.txt as
 # "<path with \> <size> MB", the form the proof reads. Godot cache folders stay on the PC and are listed by their
-# attempt-relative paths in relay_manifest/skipped_cache_folders.txt. dry lists what would go and changes nothing. It deletes nothing,
-# on the PC or on GitHub. Prints the branch link and the picture and video links for the PR comment.
+# attempt-relative paths in relay_manifest/skipped_cache_folders.txt. dry lists what would go and changes nothing.
+# A resend stages the replacement off the official branch and deletes its temporary ref after publishing.
+# Prints the branch link and the picture and video links for the PR comment.
 param([Parameter(Mandatory)][string]$Job, [Parameter(Mandatory)][string]$Attempt, [string]$Mode = '',
       [string]$TreePath = '', [string]$ProvenTip = '', [switch]$RequireAllFiles, [string]$RebuildableList = '')
 $ErrorActionPreference = 'Stop'
@@ -324,9 +325,8 @@ try {
       $send += @{ Path = $receiptBlob; Key = "$leaf/relay_receipt.txt" }
     }
   }
-  # Artoo on PR 1672: GitHub refuses a push over 2 GiB, so the files go in batches of at most $batchBytes, one commit and one
-  # push each, each built on the branch tip the last one left. The proof (opus_job_head.ps1) needs every file in the final
-  # tree, so a relay stopped between batches proves nothing and frees nothing; running it again resends the attempt whole.
+  # Artoo on PR 1672: GitHub refuses a push over 2 GiB, so send one commit per batch. An occupied folder is
+  # rebuilt on a temporary ref so a stopped resend cannot expose part of the replacement on the official branch.
   $batches = New-Object 'Collections.Generic.List[object]'; $cur = @(); $curBytes = 0
   foreach ($s1 in $send) {
     $len = (Get-Item -LiteralPath $s1.Path -Force).Length
@@ -334,16 +334,36 @@ try {
     $cur += $s1; $curBytes += $len
   }
   $batches.Add($cur)
-  $stagedBlobs = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  $expectedBlobs = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  $temporaryBranch = $null
+  $officialBase = $null
   for ($b = 0; $b -lt $batches.Count; $b++) {
     $part = @($batches[$b]); $last = $b -eq $batches.Count - 1
     for ($try = 0; $try -lt 2; $try++) {
       # Issue 3192: only this relay's own branch. Fetching every branch grew the PC's relay mirror to 121 GB.
-      $parent = Sync-RelayMirrorBranch $branch
+      $parent = if ($temporaryBranch) { $commit } else { Sync-RelayMirrorBranch $branch }
+      $pushBranch = $branch
+      $lease = @()
+      if ($b -eq 0 -and -not $leftovers) {
+        if ($parent -and (Run-Git --git-dir $relayMirror ls-tree $parent -- $leaf)) {
+          $officialBase = $parent
+          $temporaryBranch = 'relay-staging-' + [guid]::NewGuid().ToString('N')
+          $pushBranch = $temporaryBranch
+          $lease = @("--force-with-lease=refs/heads/${temporaryBranch}:")
+        } else {
+          # Recheck for an occupied folder if another writer won the race to the first push.
+          $lease = @("--force-with-lease=refs/heads/${branch}:$parent")
+        }
+      } elseif ($temporaryBranch) {
+        $pushBranch = $temporaryBranch
+        $lease = @("--force-with-lease=refs/heads/${temporaryBranch}:$parent")
+      }
       if ($leftovers) {
         if (-not $parent) { throw "no existing relay branch: $branch" }
         if ($ProvenTip -and $parent -ne $ProvenTip) { throw "relay branch $branch moved after proof. Run the leftovers backfill." }
         if (-not $ProvenTip -and $parent -ne $commit) { Assert-BackfillSource $parent }
+        # Require the proved tip so a concurrent deletion cannot recreate the branch.
+        $lease = @("--force-with-lease=refs/heads/${branch}:$parent")
       }
       if (Test-Path -LiteralPath $index) { Remove-Item -LiteralPath $index -Force }
       if ($parent) {
@@ -390,14 +410,17 @@ try {
       $inTree = @{}; foreach ($n in @(Run-Git --git-dir $relayMirror -c core.quotepath=false ls-tree -r --name-only $tree)) { $inTree["$n"] = $true }
       $lost = @($part | Where-Object { -not $inTree.ContainsKey($_.Key) })
       if ($lost.Count) { throw "the relay tree is missing $($lost.Count) of $($part.Count) files, first $($lost[0].Key); nothing pushed" }
-      if ($staged) {
-        for ($i = 0; $i -lt $part.Count; $i++) { $stagedBlobs[$part[$i].Key] = $shas[$i] }
+      if ($staged -or $temporaryBranch) {
+        foreach ($entry in $info) {
+          $blobEntry = $entry -split ',', 3
+          $expectedBlobs[$blobEntry[2]] = $blobEntry[1]
+        }
         if ($last) {
-          # A different writer may have changed an earlier batch. Verify the entire staged folder, not the branch's file count.
+          # Check every blob in the replacement, including generated manifests, before publishing it.
           $stagedTree = @(Run-Git --git-dir $relayMirror -c core.quotepath=false ls-tree -r $tree -- "$leaf/")
-          if ($stagedTree.Count -ne $stagedBlobs.Count) { throw "staged folder $leaf has the wrong number of files, no receipt issued" }
+          if ($stagedTree.Count -ne $expectedBlobs.Count) { throw "staged folder $leaf has the wrong number of files, no receipt issued" }
           foreach ($line in $stagedTree) {
-            if ($line -cnotmatch '\A100644 blob ([0-9a-f]{40})\t(.+)\z' -or $stagedBlobs[$Matches[2]] -cne $Matches[1]) {
+            if ($line -cnotmatch '\A100644 blob ([0-9a-f]{40})\t(.+)\z' -or $expectedBlobs[$Matches[2]] -cne $Matches[1]) {
               throw "staged folder $leaf changed during the relay, no receipt issued"
             }
           }
@@ -407,21 +430,32 @@ try {
       $msg = "relay $Job $leaf (part $($b + 1) of $($batches.Count), $($part.Count) files)"
       if ($parent) { $commit = (Run-Git --git-dir $relayMirror commit-tree $tree -p $parent -m $msg) | Select-Object -Last 1 }
       else { $commit = (Run-Git --git-dir $relayMirror commit-tree $tree -m $msg) | Select-Object -Last 1 }
-      # The leftovers commit is a child of the proved tip. Require that exact tip so a concurrent deletion cannot recreate it.
-      $lease = @()
-      if ($leftovers) { $lease = @("--force-with-lease=refs/heads/${branch}:$parent") }
-      $push = Send-RelayCommit $commit $branch $lease
+      $push = Send-RelayCommit $commit $pushBranch $lease
       if ($push.Code -eq 0) { break }
       $pushOut = ($push.Stderr + $push.Stdout) -join ' '
-      if ($try -or $pushOut -notmatch '\[(?:remote )?rejected\]\s+\((?:fetch first|non-fast-forward|stale info|failed to update ref)\)') {
-        throw "push of part $($b + 1) of $($batches.Count) to $branch refused: $pushOut. Nothing is proven until every part is sent; run the relay again."
+      if ($temporaryBranch -or $try -or $pushOut -notmatch '\[(?:remote )?rejected\]\s+\((?:fetch first|non-fast-forward|stale info|failed to update ref)\)') {
+        throw "push of part $($b + 1) of $($batches.Count) to $pushBranch refused: $pushOut. Nothing is proven until every part is sent; run the relay again."
       }
       Write-Output "push of part $($b + 1) refused once (another relay moved $branch); fetching and trying again"
     }
     if ($ProvenTip) { $ProvenTip = $commit }
     if ($batches.Count -gt 1) { Write-Output "sent part $($b + 1) of $($batches.Count) ($($part.Count) files)" }
   }
+  if ($temporaryBranch) {
+    if ((Get-RelayRemoteTip $temporaryBranch) -cne $commit) { throw "the relay repo does not show $temporaryBranch at $commit; no receipt issued" }
+    # Every staged commit descends from this exact official tip. The lease refuses a concurrent move or deletion.
+    $promotion = Send-RelayCommit $commit $branch @("--force-with-lease=refs/heads/${branch}:$officialBase")
+    if ($promotion.Code -ne 0) {
+      throw "publishing $temporaryBranch to $branch refused: $(($promotion.Stderr + $promotion.Stdout) -join ' '); no receipt issued"
+    }
+  }
   if ((Get-RelayRemoteTip $branch) -cne $commit) { throw "the relay repo does not show $branch at $commit after the push" }
+  if ($temporaryBranch) {
+    $cleanup = Send-RelayCommit '' $temporaryBranch @("--force-with-lease=refs/heads/${temporaryBranch}:$commit")
+    if ($cleanup.Code -ne 0) {
+      Write-Warning "could not delete published temporary relay ref ${temporaryBranch}: $(($cleanup.Stderr + $cleanup.Stdout) -join ' ')"
+    }
+  }
   Run-Git --git-dir $relayMirror update-ref "refs/heads/$branch" $commit | Out-Null
   if ($receiptDraft) {
     $localReceipt = [IO.File]::Open($receipt, 'CreateNew', 'Write', 'None')
