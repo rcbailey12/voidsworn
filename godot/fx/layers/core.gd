@@ -279,9 +279,11 @@ void fragment() {
 	vec3 col = vec3(0.0);
 	float alpha = 0.0;
 	if (is_flash_card) {
-		// Dedicated 2-to-5-frame blinding detonation flash (pure white heart -> faction corona rays).
+		// Dedicated 2-to-5-frame authored flash card: real-fire factions peak white-hot, Glasswright peaks pure stored
+		// white light with prism rays, and non-fire GUTTER factions (Meridian, Eclipse) peak at the top of their own palette.
 		float fl_h = clamp(baked_heat * (1.0 - smoothstep(0.35, 1.0, age)), 0.0, 1.0);
 		vec3 ray_tint = mix(mid_col, accent_col, 0.65);
+		vec3 peak_col = vec3(5.4, 4.95, 4.2) * mix(1.0, 0.32, calm);
 		if (mode >= 0.5 && mode < 1.5) {
 			vec2 fc = UV - 0.5;
 			float fang = atan(fc.y, fc.x);
@@ -289,9 +291,11 @@ void fragment() {
 			vec3 prism = 0.50 + 0.50 * cos(fang * 3.0 + frad * 8.5 + vec3(0.0, 2.094, 4.189));
 			prism = pow(clamp(prism, 0.0, 1.0), vec3(1.35)) * 2.2;
 			ray_tint = mix(vec3(0.65, 0.92, 1.15), prism, 0.72);
+			peak_col = vec3(4.6, 4.9, 5.2) * mix(1.0, 0.35, calm);
+		} else if (mode >= 1.5) {
+			peak_col = mix(accent_col, hot_col, 0.55) * 2.35 * mix(1.0, 0.42, calm);
 		}
-		vec3 white_peak = mix(vec3(5.5), hot_col * 5.6, 0.18) * mix(1.0, 0.32, calm);
-		vec3 fl_col = mix(ray_tint * 1.9, white_peak, smoothstep(0.32, 0.82, fl_h));
+		vec3 fl_col = mix(ray_tint * 1.75, peak_col, smoothstep(0.32, 0.82, fl_h));
 		col = fl_col * power * fx_gain;
 		alpha = pow(clamp(gas.a * atlas_grade.y, 0.0, 1.0), 0.95) * smoothstep(0.02, 0.16, fl_h) * (1.0 - smoothstep(0.45, 1.0, age)) * depth_soft * soft_env;
 	} else if (mode < 0.5) {
@@ -351,20 +355,21 @@ void fragment() {
 		col = gcol * power * fx_gain;
 		alpha = smoothstep(0.06, 0.30, gas.a * atlas_grade.y) * smoothstep(0.03, 0.14, g_heat) * fade * depth_soft * soft_env * 0.94;
 	} else {
-		// GUTTER (issue 3376: Eclipse obsidian-violet-white-gold void collapse / Meridian slate-cobalt-cyan-white arc):
-		// Full dark-to-incandescent range instead of one muted mid-tone band.
+		// GUTTER (issue 3376: value and saturation range strictly inside the faction's own palette, never bleached to generic
+		// white or orange fire): Eclipse obsidian -> deep indigo -> electric violet -> white-gold corona -> bright violet-white;
+		// Meridian dark steel-slate -> deep cobalt -> electric implant blue -> luminous cyan-blue top.
 		float flick_v = mix(1.0, 0.86 + 0.14 * sin(t * 42.0 + seed * 19.0), 1.0 - calm);
 		float heat = clamp(baked_heat * mix(0.46, 1.0, H) * mix(0.78, 1.16, lit), 0.0, 1.0);
 		vec3 norm_mid = mid_col / max(max(mid_col.r, max(mid_col.g, mid_col.b)), 0.001);
-		vec3 deep = pow(clamp(norm_mid, 0.0, 1.0), vec3(2.8)) * 0.55;
-		vec3 vivid = pow(clamp(norm_mid, 0.0, 1.0), vec3(1.55)) * 1.65;
-		vec3 corona = accent_col * 2.55 * mix(1.0, 0.45, calm);
-		vec3 snap_white = mix(hot_col, vec3(1.0), 0.72) * 5.0 * mix(1.0, 0.35, calm);
+		vec3 deep = pow(clamp(norm_mid, 0.0, 1.0), vec3(3.0)) * 0.48;
+		vec3 vivid = pow(clamp(norm_mid, 0.0, 1.0), vec3(1.65)) * 1.45;
+		vec3 corona = accent_col * 1.95 * mix(1.0, 0.45, calm);
+		vec3 palette_top = hot_col * 2.35 * mix(1.0, 0.42, calm);
 
 		vec3 gut_col = mix(deep, vivid, smoothstep(0.14, 0.52, heat));
 		gut_col = mix(gut_col, corona, smoothstep(0.54, 0.82, heat));
 		float heart_m = smoothstep(0.78, 0.96, baked_heat * H) * (0.30 + 0.70 * peak_env);
-		gut_col = mix(gut_col, snap_white, heart_m);
+		gut_col = mix(gut_col, palette_top, heart_m);
 		gut_col *= flick_v * power * fx_gain;
 
 		float emit_a = cov * smoothstep(0.03, 0.20, heat) * mix(0.38, 0.94, smoothstep(0.06, 0.68, heat)) * fade;
@@ -557,10 +562,10 @@ static func flash_card(fx, src, p: Vector3, at: float, life: float, world: float
 		atlas_kind: String, faction: String, soft: bool, power := 4.4, frame = null, mode_override := -1.0) -> MeshInstance3D:
 	if not p.is_finite() or life <= 0.0 or world <= 0.0: return null
 	var mid := LOOK.core(faction)
-	var hot := mid.lerp(Color.WHITE, 0.78)
+	var mode_val := mode_override if mode_override >= 0.0 else _mode(faction, true)
+	var hot := mid.lerp(Color.WHITE, 0.38 if mode_val >= 1.5 else 0.72)
 	var acc: Variant = LOOK.of(faction).get("accent")
 	var accent := acc if acc is Color else hot
-	var mode_val := mode_override if mode_override >= 0.0 else _mode(faction, true)
 	var mi := _body(fx, src, p, at, life, world, floor_px, "fx_death_flash", mode_val, Vector3.UP,
 		hot, mid, 0.0, soft, 1.2 if soft else power, frame, Vector3.ZERO, null, atlas_kind, LOOK.scorch(faction), accent)
 	mi.set_meta("fx_picture_kind", "flash")
@@ -598,7 +603,7 @@ static func span_card(fx, src, a: Vector3, b: Vector3, at: float, life: float, w
 static func implode_card(fx, src, centre: Vector3, at: float, life: float, world: float, faction: String, frame = null) -> MeshInstance3D:
 	if not centre.is_finite() or life <= 0.0 or world <= 0.0: return null
 	var mid := LOOK.core(faction)
-	var hot := mid.lerp(Color.WHITE, 0.65)
+	var hot := mid.lerp(Color.WHITE, 0.38)
 	var acc: Variant = LOOK.of(faction).get("accent")
 	var accent := acc if acc is Color else hot
 	var is_melt: bool = src != null and DEATH.melting(src)
@@ -698,7 +703,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	var mode := FLAME if station else _mode(faction, is_death)
 	var atlas_kind := _atlas_kind(faction, mode, is_death, death_tier, station)
 	var mid := LOOK.core(LOOK.FALLBACK) if station else LOOK.core(faction)
-	var hot := mid.lerp(Color.WHITE, 0.62)
+	var hot := mid.lerp(Color.WHITE, 0.38 if mode >= 1.5 else 0.62)
 	var soot_fac := LOOK.FALLBACK if station else faction
 	var soot_tint := LOOK.scorch(soot_fac)
 	var acc_val: Variant = LOOK.of(soot_fac).get("accent")
