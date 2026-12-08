@@ -290,7 +290,7 @@ void fragment() {
 			prism = pow(clamp(prism, 0.0, 1.0), vec3(1.35)) * 2.2;
 			ray_tint = mix(vec3(0.65, 0.92, 1.15), prism, 0.72);
 		}
-		vec3 white_peak = vec3(5.6, 5.4, 5.2) * mix(1.0, 0.32, calm);
+		vec3 white_peak = mix(vec3(5.5), hot_col * 5.6, 0.18) * mix(1.0, 0.32, calm);
 		vec3 fl_col = mix(ray_tint * 1.9, white_peak, smoothstep(0.32, 0.82, fl_h));
 		col = fl_col * power * fx_gain;
 		alpha = pow(clamp(gas.a * atlas_grade.y, 0.0, 1.0), 0.95) * smoothstep(0.02, 0.16, fl_h) * (1.0 - smoothstep(0.45, 1.0, age)) * depth_soft * soft_env;
@@ -305,12 +305,15 @@ void fragment() {
 		float body_gain = (0.72 + 1.05 * smoothstep(0.24, 0.68, heat)) * power * pk_t;
 		vec3 raw_orange = metal_fire ? metal_fire_color(0.28 + 0.44 * heat, body_gain) : ramp(0.28 + 0.44 * heat, calm) * body_gain * fx_gain;
 		vec3 orange = flame_grade(raw_orange, mix(1.06, 0.58, calm));
-		// Stop 3: bright incandescent yellow-gold inner zone (bypasses flame_grade green crush!).
-		vec3 hot_hue = hot_col / max(max(hot_col.r, max(hot_col.g, hot_col.b)), 0.001);
-		vec3 yellow_gold = mix(vec3(2.15, 0.96, 0.09), vec3(2.85, 1.68, 0.22), smoothstep(0.58, 0.86, heat))
-			* mix(vec3(1.0), hot_hue, 0.22) * mix(1.0, 0.42, calm) * power * pk_t * fx_gain;
-		// Stop 4: blinding white-hot center while t < heat_hold (uncapped past AgX knee!).
-		vec3 white_hot = mix(hot_col * 3.4, vec3(5.4, 4.95, 4.1), 0.72) * power * pk_t * fx_gain;
+		// Stop 3: incandescent faction-warm inner zone (bypasses flame_grade green crush; scales green with mid_col so
+		// Sunward peaks bright solar yellow-gold while Hullbreaker runs hotter amber-orange-red toward rust/soot).
+		float mid_m = max(max(mid_col.r, max(mid_col.g, mid_col.b)), 0.001);
+		vec3 mid_hue = clamp(mid_col / mid_m, 0.0, 1.0);
+		float g_warm = clamp(mid_hue.g / 0.50, 0.58, 1.12);
+		vec3 yellow_gold = mix(vec3(2.15, 0.96 * g_warm, 0.09), vec3(2.85, 1.68 * g_warm, 0.22), smoothstep(0.58, 0.86, heat))
+			* mix(1.0, 0.42, calm) * power * pk_t * fx_gain;
+		// Stop 4: blinding near-white center while t < heat_hold (uncapped past AgX knee!).
+		vec3 white_hot = mix(hot_col * 3.6, vec3(5.4, 4.95, 4.2), 0.65) * power * pk_t * fx_gain;
 
 		vec3 fire_col = mix(deep_red, orange, smoothstep(0.18, 0.42, heat));
 		fire_col = mix(fire_col, yellow_gold, smoothstep(0.52, 0.78, heat) * (1.0 - 0.55 * calm));
