@@ -1364,6 +1364,15 @@ function Read-BoardRelayClonePins($dir) {
   $status = @(Read-CleanupGit ($argsGit + @('status','--porcelain','--ignored=no','--untracked-files=all','--ignore-submodules=none')))
   if ($gitExit -ne 0) { throw 'Git status could not be checked' }
   if ($status.Count) { throw 'checkout has uncommitted or untracked files' }
+  # Ignored files can be the only copy of a PC-built ship model, bake or gen scene (godot/.gitignore ignores
+  # assets/ships/*/ and gen/). Only Godot's rebuildable import cache may be left behind in a clone that goes.
+  $ignored = @(Read-CleanupGit ($argsGit + @('status','--porcelain','--ignored=matching','--untracked-files=all','--ignore-submodules=none')))
+  if ($gitExit -ne 0) { throw 'ignored files could not be checked' }
+  foreach ($line in $ignored) {
+    if ($line -cnotmatch '\A!! (.+)\z') { continue }
+    $rel = $Matches[1].Trim('"').Replace('\','/')
+    if ($rel -cnotmatch '(?:\A|/)\.godot/' -and $rel -cnotmatch '\.import\z') { throw "ignored file is not a known rebuildable cache: $rel" }
+  }
   $null = Read-CleanupGit ($argsGit + @('show-ref','--verify','--quiet','refs/stash'))
   if ($gitExit -ne 1) { throw 'checkout has a stash or stash could not be checked' }
   $worktrees = @(Read-CleanupGit ($argsGit + @('worktree','list','--porcelain')))
