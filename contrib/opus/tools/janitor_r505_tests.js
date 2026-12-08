@@ -1201,6 +1201,10 @@ function checkIssue3395() {
   for (const dir of expReported) assert(expLive.includes(`old export report only: ${dir}`), `live run must report ${dir}\n${expLive}`);
   assert(!expLive.includes('old export removed: ' + buildDir), `live run must not delete a test export\n${expLive}`);
   assert(exists(path.join(expCompleteOld, 'Voidsworn.pck')), 'older complete export must keep its pck when a newer pin-only failed folder exists');
+  // Artoo on PR 3402 (a1684c80): the report-only pass must not hold export-promote.lock, or a promote in g2_export.bat fails.
+  const exportSrc = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'tools', 'pc', 'janitor_export.ps1'), 'utf8');
+  const releaseAt = exportSrc.indexOf('if ($lock) { $lock.Dispose(); $lock = $null }');
+  assert(releaseAt > 0 && releaseAt < exportSrc.indexOf('if ($testExports.Count) {'), 'promote lock must be released before the test-export report pass');
   assert.match(expLive, new RegExp(`${expNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*newest proven test export for issue #3055`));
   assert.match(expLive, new RegExp(`${expNoProof.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*no receipt or log names a pinned commit`));
   assert.match(expLive, new RegExp(`${expLocalOnly.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*not confirmed on GitHub`));

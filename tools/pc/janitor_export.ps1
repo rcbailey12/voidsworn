@@ -203,6 +203,10 @@ function Clear-ExportFolders($build, $justBuilt, $dryRun, $now) {
         Log "old export $(if ($dryRun) { 'would keep' } else { 'kept' }): $($dir.FullName) ($size; $($_.Exception.Message))"
       }
     }
+    # The promote lock covers only the candidate and rollback deletes above. The test-export pass below only reports and
+    # can wait up to 30 s on GitHub, so it runs without the lock, and a promote in g2_export.bat never fails on it
+    # (Artoo on PR 3402).
+    if ($lock) { $lock.Dispose(); $lock = $null }
     if ($testExports.Count) {
       $mirror = Repo-Mirror
       $tips = $null; $tipFailure = ''
