@@ -56,14 +56,15 @@ BAY_ZONES = {
 }
 
 # Authored emissive lens / window materials. Look.hull("voidsworn") scales emission by 1.6x
-# under V2, so these Blender strengths land crisply in Godot without blowing out.
+# under V2, so these Blender strengths stay richly colored (amber/red/warm-white) without
+# blowing out to white or casting bloom fog into adjacent trusses and dark space (run 2).
 EMISSIVE_MATS = {
-    'bay_window_lit': dict(base=(0.20, 0.10, 0.04), emit=(1.0, 0.56, 0.18), strength=2.6, rough=0.14),
+    'bay_window_lit': dict(base=(0.24, 0.10, 0.03), emit=(1.0, 0.48, 0.10), strength=0.90, rough=0.14),
     'bay_window_dark': dict(base=(0.03, 0.035, 0.045), emit=(0.0, 0.0, 0.0), strength=0.0, rough=0.12),
-    'bay_vent_ember': dict(base=(0.14, 0.05, 0.02), emit=(0.95, 0.34, 0.07), strength=1.1, rough=0.35),
-    'bay_glow_amber': dict(base=(0.35, 0.18, 0.04), emit=(1.0, 0.58, 0.12), strength=3.4, rough=0.10),
-    'bay_glow_red':   dict(base=(0.35, 0.06, 0.05), emit=(1.0, 0.20, 0.14), strength=3.8, rough=0.10),
-    'bay_glow_work':  dict(base=(0.50, 0.46, 0.38), emit=(1.0, 0.92, 0.78), strength=3.2, rough=0.10),
+    'bay_vent_ember': dict(base=(0.14, 0.05, 0.02), emit=(0.95, 0.30, 0.05), strength=0.80, rough=0.35),
+    'bay_glow_amber': dict(base=(0.38, 0.15, 0.02), emit=(1.0, 0.42, 0.05), strength=1.05, rough=0.10),
+    'bay_glow_red':   dict(base=(0.36, 0.04, 0.03), emit=(1.0, 0.10, 0.06), strength=1.35, rough=0.10),
+    'bay_glow_work':  dict(base=(0.36, 0.32, 0.25), emit=(1.0, 0.86, 0.66), strength=0.80, rough=0.10),
 }
 
 
@@ -659,7 +660,8 @@ def render_preview(objs, preview_dir: Path, use_cpu: bool = False):
         x = -side + i * side * 0.5
         place_span('bay_truss_unit', (x, floor_y, back), (x, top, back), 0.30, bays=5)
         for jy in (floor_y, mid_y, top):
-            place('bay_truss_joint', (x, jy, back), (0.95, 0.95, 0.95))
+            js = (0.88, 0.70, 0.88) if abs(jy - top) < 0.01 else (0.95, 0.95, 0.95)
+            place('bay_truss_joint', (x, jy, back), js)
     for y in (floor_y, mid_y, top):
         place_span('bay_truss_unit', (-side, y, back), (side, y, back), 0.26)
 
@@ -700,13 +702,13 @@ def render_preview(objs, preview_dir: Path, use_cpu: bool = False):
         foot_pt = ((1.0 if dx >= 0 else -1.0) * 0.90, pad_y + 0.06, (1.0 if dz >= 0 else -1.0) * 0.75)
         place_span('bay_strut', top_pt, foot_pt, 0.10, base_w=0.10, bays=1)
 
-    # Control towers + red beacons
+    # Control towers + red beacons (mounted on outboard front roof crown, clear of side overhead girders)
     tower_h = top - floor_y - 0.2
     for sx in (-1.0, 1.0):
         # Right tower (+X) faces bay inward along -X (natural). Left tower (-X) mirrors X.
         place('bay_control_tower', (sx * (side + 0.45), (top + floor_y - 0.2) * 0.5, back - 0.1),
               (sx, tower_h / 4.0, 1.0))
-        place('bay_beacon_red', (sx * (side + 0.45), top - 0.1, back - 0.1))
+        place('bay_beacon_red', (sx * (side + 0.62), top - 0.05, back + 0.18), (0.88, 0.88, 0.88))
 
     # Service module & 3 roof plates
     place('bay_service_module', (-0.9, mid_y, back - 0.4))
@@ -721,11 +723,18 @@ def render_preview(objs, preview_dir: Path, use_cpu: bool = False):
     place('bay_hoist_cable', (cx, (hoist_top + hoist_bot) * 0.5, -1.0), (1.0, hoist_top - hoist_bot, 1.0))
     place('bay_crane_hook', (cx, hoist_bot - 0.08, -1.0))
 
-    # 3 amber running lights along top back rail + 4 aimed overhead work floodlights
+    # 3 amber running lights along top back rail (seated flush on top joint, full dome and cage cap inside frame)
     for i in range(3):
-        place('bay_beacon_amber', (-side + side * i, top + 0.16, back))
-    for spot_g in ((-side, top, back), (side, top, back), (-side, top, 1.2), (side, top, 1.2)):
-        from_b = Vector((spot_g[0], -spot_g[2], spot_g[1] - 0.15))
+        place('bay_beacon_amber', (-side + side * i, top + 0.125, back), (0.72, 0.48, 0.72))
+    # 4 aimed work floodlights: rear pair bolted to inner rear posts below overhead truss sightline
+    flood_heads = (
+        (-side + 0.16, top - 0.88, back + 0.14),
+        (side - 0.16, top - 0.88, back + 0.14),
+        (-side, top - 0.15, 1.2),
+        (side, top - 0.15, 1.2),
+    )
+    for spot_g in flood_heads:
+        from_b = Vector((spot_g[0], -spot_g[2], spot_g[1]))
         to_b = Vector((0.0, 0.0, 0.0))
         d = (to_b - from_b).normalized()
         up = Vector((0, 0, 1))

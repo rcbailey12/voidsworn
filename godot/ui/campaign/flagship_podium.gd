@@ -406,15 +406,17 @@ static func _bay_kit() -> Dictionary:
 		var src := node as MeshInstance3D
 		if src == null or src.mesh == null:
 			continue
+		var mesh := src.mesh.duplicate() as Mesh
 		var mats: Array = []
-		for i in src.mesh.get_surface_count():
+		for i in mesh.get_surface_count():
 			var mat: Material = src.get_active_material(i)
 			if mat != null:
 				mat = Look.hull(mat, "voidsworn", true)
-				if mat is BaseMaterial3D and (src.mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
+				if mat is BaseMaterial3D and (mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
 					(mat as BaseMaterial3D).vertex_color_use_as_albedo = true
+				mesh.surface_set_material(i, mat)
 			mats.append(mat)
-		_bay_kit_cache[String(src.name)] = {"mesh": src.mesh, "mats": mats}
+		_bay_kit_cache[String(src.name)] = {"mesh": mesh, "mats": mats}
 	scene_root.free()
 	return _bay_kit_cache
 
@@ -426,17 +428,40 @@ static func _bay_part(parent: Node3D, kit: Dictionary, part_name: String, pos: V
 	var mi := MeshInstance3D.new()
 	mi.name = part_name
 	mi.mesh = entry["mesh"]
-	var mats: Array = entry["mats"]
-	for i in mats.size():
-		if mats[i] != null:
-			mi.set_surface_override_material(i, mats[i])
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	mi.transform = Transform3D(basis_v * Basis.from_scale(scale_v), pos)
-	parent.add_child(mi)
+	parent.add_child(mi, true)
 	return mi
 
 
-static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vector3, b: Vector3, width: float, base_w := 0.26, bays := -1) -> void:
+static func _bay_batch_add(batches: Dictionary, part_name: String, pos: Vector3, scale_v := Vector3.ONE, basis_v := Basis.IDENTITY) -> void:
+	if not batches.has(part_name):
+		batches[part_name] = []
+	(batches[part_name] as Array).append(Transform3D(basis_v * Basis.from_scale(scale_v), pos))
+
+
+static func _bay_flush_batches(parent: Node3D, kit: Dictionary, batches: Dictionary) -> void:
+	# Batch repeated authored kit segments (trusses, joints, keel rails, walkways) into one MultiMeshInstance3D per part.
+	for part_name: String in batches:
+		var entry: Dictionary = kit.get(part_name, {})
+		var xfs: Array = batches[part_name]
+		if entry.is_empty() or xfs.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = entry["mesh"]
+		mm.instance_count = xfs.size()
+		for i in xfs.size():
+			mm.set_instance_transform(i, xfs[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = part_name + "_batch"
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi.layers |= Look.RIM_SOFT_LAYER
+		parent.add_child(mmi)
+
+
+static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vector3, b: Vector3, width: float, base_w := 0.26, bays := -1, batches: Dictionary = {}) -> void:
 	# Tile an authored unit-length member (local -Z along the run) from a to b so diagonal braces stay at true pitch.
 	var d := b - a
 	var span := d.length()
@@ -451,7 +476,10 @@ static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vec
 	var scale_v := Vector3(ws, ws, seg_len)
 	for i in count:
 		var mid := a.lerp(b, (float(i) + 0.5) / float(count))
-		_bay_part(parent, kit, part_name, mid, scale_v, basis_v)
+		if batches != null and not batches.is_empty() or part_name in ["bay_truss_unit", "bay_keel_rail"]:
+			_bay_batch_add(batches, part_name, mid, scale_v, basis_v)
+		else:
+			_bay_part(parent, kit, part_name, mid, scale_v, basis_v)
 
 
 func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
@@ -471,6 +499,7 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	bay.position = _bounds.get_center()
 	bay.scale = Vector3.ONE * k
 	_bay_root.add_child(bay)
+	var batches := {}
 	var floor_y := -1.7
 	var back := -3.6
 	var near := 4.6   # the slipway runs on toward the camera and out of the bottom of the frame
@@ -478,38 +507,40 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	# the back gantry: five posts, rails at the deck, mid level and top, with bolted intersection joints
 	for i in 5:
 		var x := -side + i * side * 0.5
-		_bay_span(bay, kit, "bay_truss_unit", Vector3(x, floor_y, back), Vector3(x, top, back), 0.30, 0.26, 5)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(x, floor_y, back), Vector3(x, top, back), 0.30, 0.26, 5, batches)
 		for jy: float in [floor_y, mid_y, top]:
-			_bay_part(bay, kit, "bay_truss_joint", Vector3(x, jy, back), Vector3.ONE * 0.95)
+			var js := Vector3(0.88, 0.70, 0.88) if is_equal_approx(jy, top) else Vector3.ONE * 0.95
+			_bay_batch_add(batches, "bay_truss_joint", Vector3(x, jy, back), js)
 	for y: float in [floor_y, mid_y, top]:
-		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, y, back), Vector3(side, y, back), 0.26)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, y, back), Vector3(side, y, back), 0.26, 0.26, -1, batches)
 	# the side frames: a post each side at mid bay, the overhead rails running forward over the hull, cross girders
 	for sx in [-1.0, 1.0]:
-		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, floor_y, -1.0), Vector3(sx * side, top, -1.0), 0.26, 0.26, 5)
-		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, top, back), Vector3(sx * side, top, 1.6), 0.26)
-		_bay_part(bay, kit, "bay_truss_joint", Vector3(sx * side, top, -1.0), Vector3.ONE * 0.90)
-		_bay_part(bay, kit, "bay_truss_joint", Vector3(sx * side, top, 1.2), Vector3.ONE * 0.85)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, floor_y, -1.0), Vector3(sx * side, top, -1.0), 0.26, 0.26, 5, batches)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, top, back), Vector3(sx * side, top, 1.6), 0.26, 0.26, -1, batches)
+		_bay_batch_add(batches, "bay_truss_joint", Vector3(sx * side, top, -1.0), Vector3.ONE * 0.90)
+		_bay_batch_add(batches, "bay_truss_joint", Vector3(sx * side, top, 1.2), Vector3.ONE * 0.85)
 	for z: float in [-1.0, 1.2]:
-		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, top, z), Vector3(side, top, z), 0.22)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, top, z), Vector3(side, top, z), 0.22, 0.26, -1, batches)
 	# the slipway deck: heavy keel track rails, cross trusses and tiled ribbed walkways so nothing ends in mid air
 	var rails := [-side, -0.9, 0.0, 0.9, side]
 	if side > 4.2:
 		rails.append_array([-(side + 0.9) * 0.5, (side + 0.9) * 0.5])
 	for sx: float in rails:
-		_bay_span(bay, kit, "bay_keel_rail", Vector3(sx, floor_y, back), Vector3(sx, floor_y, near), 0.24)
+		_bay_span(bay, kit, "bay_keel_rail", Vector3(sx, floor_y, back), Vector3(sx, floor_y, near), 0.24, 0.26, -1, batches)
 	for z: float in [back, -1.0, 0.0, 1.4, 3.8]:
-		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, floor_y, z), Vector3(side, floor_y, z), 0.22)
+		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, floor_y, z), Vector3(side, floor_y, z), 0.22, 0.26, -1, batches)
 	var nw_back := maxi(1, int(round(side * 2.0)))
 	var back_seg := (side * 2.0) / float(nw_back)
 	for i in nw_back:
 		var wx := -side + (float(i) + 0.5) * back_seg
-		_bay_part(bay, kit, "bay_walkway_panel", Vector3(wx, floor_y + 0.16, back + 0.5), Vector3(back_seg, 1.0, 0.72))
+		_bay_batch_add(batches, "bay_walkway_panel", Vector3(wx, floor_y + 0.16, back + 0.5), Vector3(back_seg, 1.0, 0.72))
 	var nw_side := maxi(1, int(round(near - back)))
 	var side_seg := (near - back) / float(nw_side)
 	for sx in [-1.0, 1.0]:
 		for i in nw_side:
 			var wz := back + (float(i) + 0.5) * side_seg
-			_bay_part(bay, kit, "bay_walkway_panel", Vector3(sx * (side - 0.55), floor_y + 0.16, wz), Vector3(0.58, 1.0, side_seg))
+			_bay_batch_add(batches, "bay_walkway_panel", Vector3(sx * (side - 0.55), floor_y + 0.16, wz), Vector3(0.58, 1.0, side_seg))
+	_bay_flush_batches(bay, kit, batches)
 	# the cradle: geared turntable with keel chocks and rim lamps on a fluted pedestal and four hydraulic struts,
 	# bolted to the armored deck pad over the inner keel rails and center spine
 	var keel := -_bounds.size.y * 0.5 / k
@@ -522,13 +553,15 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 		var d := Vector3(cos(PI * 0.25 + a * PI * 0.5), 0.0, sin(PI * 0.25 + a * PI * 0.5))
 		var foot := Vector3(signf(d.x) * 0.90, pad_y + 0.06, signf(d.z) * 0.75)
 		_bay_span(bay, kit, "bay_strut", Vector3(0.0, table_y - 0.08, 0.0) + d * 0.75, foot, 0.10, 0.10, 1)
-	# plated control towers with lit windows and caged red beacons, service gallery along the back rail, three roof plates
+	# plated control towers with lit windows and caged red beacons mounted on the outboard front roof crown (clear of overhead rails)
 	var tower_h := maxf(1.0, top - floor_y - 0.2)
 	for sx in [-1.0, 1.0]:
 		_bay_part(bay, kit, "bay_control_tower",
 			Vector3(sx * (side + 0.45), (top + floor_y - 0.2) * 0.5, back - 0.1),
 			Vector3(sx, tower_h / 4.0, 1.0))
-		_bay_part(bay, kit, "bay_beacon_red", Vector3(sx * (side + 0.45), top - 0.1, back - 0.1))
+		_bay_part(bay, kit, "bay_beacon_red",
+			Vector3(sx * (side + 0.62), top - 0.05, back + 0.18),
+			Vector3.ONE * 0.88)
 	_bay_part(bay, kit, "bay_service_module", Vector3(-0.9, mid_y, back - 0.4))
 	for i in 3:
 		_bay_part(bay, kit, "bay_roof_plate", Vector3(-side * 0.6 + i * side * 0.6, top + 0.05, back + 0.7))
@@ -539,14 +572,23 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	_bay_part(bay, kit, "bay_crane_trolley", Vector3(cx, top - 0.20, -1.0))
 	_bay_part(bay, kit, "bay_hoist_cable", Vector3(cx, (hoist_top + hoist_bot) * 0.5, -1.0), Vector3(1.0, maxf(0.1, hoist_top - hoist_bot), 1.0))
 	_bay_part(bay, kit, "bay_crane_hook", Vector3(cx, hoist_bot - 0.08, -1.0))
-	# caged amber running lights along the top back rail
+	# caged amber running lights seated flush on the top back rail joints so full domes and cage caps sit cleanly inside frame
 	for i in 3:
-		_bay_part(bay, kit, "bay_beacon_amber", Vector3(-side + side * i, top + 0.16, back))
-	# swiveled work floodlight housings and SpotLight3D beams aimed onto the hull
-	for spot_at: Vector3 in [Vector3(-side, top, back), Vector3(side, top, back), Vector3(-side, top, 1.2), Vector3(side, top, 1.2)]:
-		var head_pos := spot_at + Vector3(0.0, -0.15, 0.0)
+		_bay_part(bay, kit, "bay_beacon_amber",
+			Vector3(-side + side * i, top + 0.125, back),
+			Vector3(0.72, 0.48, 0.72))
+	# swiveled work floodlight housings (rear pair bolted to the inner rear corner posts below the overhead cross-girders
+	# so no bright lens pokes through the overhead truss lattice) and SpotLight3D beams illuminating the hull
+	var flood_heads: Array[Vector3] = [
+		Vector3(-side + 0.16, top - 0.88, back + 0.14),
+		Vector3(side - 0.16, top - 0.88, back + 0.14),
+		Vector3(-side, top - 0.15, 1.2),
+		Vector3(side, top - 0.15, 1.2),
+	]
+	for head_pos: Vector3 in flood_heads:
 		var head_dir := (Vector3.ZERO - head_pos).normalized()
 		_bay_part(bay, kit, "bay_floodlight", head_pos, Vector3.ONE, Basis.looking_at(head_dir, Vector3.UP))
+	for spot_at: Vector3 in [Vector3(-side, top, back), Vector3(side, top, back), Vector3(-side, top, 1.2), Vector3(side, top, 1.2)]:
 		var lamp := SpotLight3D.new()
 		lamp.light_color = Color(1.0, 0.9, 0.76)
 		lamp.light_energy = 0.6
