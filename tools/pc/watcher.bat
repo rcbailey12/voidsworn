@@ -18,18 +18,34 @@ if not exist queue\done mkdir queue\done
 if not exist queue\failed mkdir queue\failed
 if not exist queue\logs mkdir queue\logs
 if not exist queue\running mkdir queue\running
-rem Only one watcher can open this queue lock for writing. The handle stays open for the loop.
+call :read_live_version
+call :queue_helper
+set "WATCH_LOCK_HELPER="
+for %%H in ("%RC_HELPER%" "%~dp0runner_common.ps1" "%~dp0build\tools\pc\runner_common.ps1") do if not defined WATCH_LOCK_HELPER (
+  findstr /l /c:"function Set-WatcherOwner(" "%%~fH" >nul 2>&1 && set "WATCH_LOCK_HELPER=%%~fH"
+)
+if not defined WATCH_LOCK_HELPER goto legacy_watch_lock
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WATCH_LOCK_HELPER%" watcher-lock "%~dp0queue"
+if errorlevel 1 (echo WARNING: could not lock queue\watcher.lock. Another watcher may be running.& exit /b 1)
+call :watch
+set "WATCH_EXIT=%ERRORLEVEL%"
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WATCH_LOCK_HELPER%" watcher-unlock "%~dp0queue"
+exit /b %WATCH_EXIT%
+:legacy_watch_lock
+rem Bootstrap only, before a refresh has installed the registration helper.
 set "WATCH_ENTERED="
-(call :watch) 9>"%~dp0queue\watcher.lock"
+(call :legacy_watch) 9>"%~dp0queue\watcher.lock"
 if not defined WATCH_ENTERED echo WARNING: could not lock queue\watcher.lock. Another watcher may be running.
 exit /b %ERRORLEVEL%
+:legacy_watch
+findstr /i /l /c:"pid" "queue\watcher.owner.json" >nul 2>&1 && exit /b 1
+goto watch
 :watch
 set "WATCH_ENTERED=1"
 rem On a mixed-version restart, refresh the common helper before either watcher tries startup recovery.
 if exist "queue\running\*.bat" (call :recovery_tools) else if exist "queue_b\running\*.bat" call :recovery_tools
 rem Lane B still serves queue_b from build_b. Startup opens only this watcher, so it must start its CPU sibling.
-rem ShellExecute starts it without inheriting this cmd's queue lock: a plain start let watcher_b hold
-rem queue\watcher.lock after the root watcher closed, so no new root watcher could start (Dec 3, 21:08).
+rem ShellExecute keeps Queue B independent. Each watcher registers only its own queue.
 if exist watcher_b.bat powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; Start-Process -FilePath $env:ComSpec -ArgumentList ('/c '+[char]34+[char]34+$env:WATCH_ROOT+'\watcher_b.bat'+[char]34+[char]34) -WorkingDirectory $env:WATCH_ROOT -WindowStyle Minimized"
 schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Janitor task missing or unreadable. Run janitor_task.bat from the current tools_live pc folder.
 set "OX_MINUTE="
@@ -146,6 +162,7 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 exit /b 0
 :idle
+call :heal_idle_slots
 if defined GPU_BATCH goto idle_wait
 set "TOOLS_READY_JOB="
 rem (1663) Overnight, about every 10 minutes while the queue is idle, tools_live's overnight_export.ps1 decides whether to
@@ -183,12 +200,16 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_processes.ps1" set "LP=%~dp0tools_live\%TLV%\pc\lane_processes.ps1"
 if exist "%LP%" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%LP%" >> "queue\logs\lane_processes.txt" 2>&1
-rem The sweep is independent of queued work. Keep a slow evidence copy out of the dispatch loop.
-set "WARM_HEAD=%~dp0tools_live\%TLV%\pc\jobs\opus_job_head.ps1"
-if defined TLV if exist "%WARM_HEAD%" (
-  findstr /l /c:"'slotqueuesweep'" "%WARM_HEAD%" >nul 2>&1
-  if not errorlevel 1 powershell -NoProfile -NonInteractive -Command "Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File '+[char]34+$env:WARM_HEAD+[char]34+' slotqueuesweep')"
-)
+exit /b 0
+:heal_idle_slots
+rem Dispatch scans heal before admission. Also heal with an empty queue.
+set "GPU_NODE=node.exe"
+if exist "%~dp0node\node.exe" set "GPU_NODE=%~dp0node\node.exe"
+call :read_live_version
+set "GPU_JS=%~dp0build\tools\pc\gpu_queue.js"
+if defined TLV if exist "%~dp0tools_live\%TLV%\pc\gpu_queue.js" set "GPU_JS=%~dp0tools_live\%TLV%\pc\gpu_queue.js"
+if not exist "%GPU_JS%" exit /b 0
+findstr /l /c:"action === 'heal'" "%GPU_JS%" >nul && "%GPU_NODE%" "%GPU_JS%" heal "%WATCH_ROOT%"
 exit /b 0
 :recovery_tools
 set "RF=%~dp0lane_tools_refresh.ps1"

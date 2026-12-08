@@ -15,11 +15,27 @@ if not exist queue_b\done mkdir queue_b\done
 if not exist queue_b\failed mkdir queue_b\failed
 if not exist queue_b\logs mkdir queue_b\logs
 if not exist queue_b\running mkdir queue_b\running
-rem Only one watcher can open this queue lock for writing. The handle stays open for the loop.
+call :queue_helper
+set "WATCH_LOCK_HELPER="
+for %%H in ("%RC_HELPER%" "%~dp0runner_common.ps1" "%~dp0build_b\tools\pc\runner_common.ps1") do if not defined WATCH_LOCK_HELPER (
+  findstr /l /c:"function Set-WatcherOwner(" "%%~fH" >nul 2>&1 && set "WATCH_LOCK_HELPER=%%~fH"
+)
+if not defined WATCH_LOCK_HELPER goto legacy_watch_lock
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WATCH_LOCK_HELPER%" watcher-lock "%~dp0queue_b"
+if errorlevel 1 (echo WARNING: could not lock queue_b\watcher.lock. Another watcher may be running.& exit /b 1)
+call :watch
+set "WATCH_EXIT=%ERRORLEVEL%"
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WATCH_LOCK_HELPER%" watcher-unlock "%~dp0queue_b"
+exit /b %WATCH_EXIT%
+:legacy_watch_lock
+rem Bootstrap only, before a refresh has installed the registration helper.
 set "WATCH_ENTERED="
-(call :watch) 9>"%~dp0queue_b\watcher.lock"
+(call :legacy_watch) 9>"%~dp0queue_b\watcher.lock"
 if not defined WATCH_ENTERED echo WARNING: could not lock queue_b\watcher.lock. Another watcher may be running.
 exit /b %ERRORLEVEL%
+:legacy_watch
+findstr /i /l /c:"pid" "queue_b\watcher.owner.json" >nul 2>&1 && exit /b 1
+goto watch
 :watch
 set "WATCH_ENTERED=1"
 set "QUEUE_RECOVER=1"

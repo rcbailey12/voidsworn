@@ -287,8 +287,8 @@ side, `docs/shots/look_bench` for the baseline.
 Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
 `rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
 A solo step (a timed step in a staged job, or a direct speed test) waits only for GPU steps live now, so it starts at the
-next step boundary; while it waits or runs, other jobs' next steps (a shared job's stages too) and new queue dispatch hold
-behind it (issue 3182). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
+next step boundary. An open timing window holds other jobs' GPU steps, but does not block staged or shared setup
+that can use a free warm slot (issues 3182 and 3297). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
 before its wait began; the wait log marks that as draining time. A job admitted later, a dead claim, or a RAM, VRAM or disk
 shortfall alone still counts (issue 3195). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
 captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
@@ -305,6 +305,13 @@ does not need a GPU warm slot. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
+
+The watcher logs its repairs in `queue/logs/watcher.log` (Lane B uses `queue_b/logs/watcher.log`). Dead-owner warm holds
+are released after the slot records pass a SHA-256 read-back; the old checkout stays in the slot's `saved-leftovers` folder.
+A queued GPU step still waiting after 20 minutes on an older tools version yields to the current version without spending
+an attempt. Its batch returns to the front when it exits; an active GPU claim is never interrupted. Waiters started before
+this retry protocol must drain on their original tools. Each watcher takes over stale locks only in its own queue.
+Job wrappers use `PC_GPU_QUEUE_MODE` to check the queue mode, since even staged jobs get a token.
 
 `tools/pc/jobs/look_bench.bat` uses one `slot_gpu_N` and archives only the pinned bench tools. It keeps the slot's
 `godot\.godot` cache. Clips already in a leased slot borrow it without resetting or releasing it. For the same pin and

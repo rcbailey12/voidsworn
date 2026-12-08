@@ -100,12 +100,35 @@ async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
   if (process.argv.includes('--gpu-queue') && !name.startsWith('2812 ')) return;
   if (process.argv.includes('--issue-2874') && !name.endsWith('(2874)') && !name.startsWith('F3 ')) return;
+  if (process.argv.includes('--issue-3297') && !/\(3297\)$|^R466 main watcher|^2812 (?:a lane B watcher|replacement watcher handles staged)/.test(name)) return;
   if (process.argv.includes('--issue-2791') && !/^(F3|R466|2791) /.test(name)) return;
   if (process.argv.includes('--issue-2777') && !name.startsWith('F7 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  if (!base) await test('2812 stale inherited handle is bypassed and the live replacement is exclusive (3297)', async () => {
+    await withWatchers('stale lock fixture 3297', false, async (dir, queue, launch) => {
+      write(path.join(dir, 'gpu_go.txt'), 'GPU not cleared: paused by the Board\r\n');
+      const done = path.join(dir, 'legacy-ready.txt');
+      const staleBat = path.join(dir, 'inherited-lock.bat');
+      bat(staleBat, '@echo off\n(call :hold) 9>"queue\\watcher.lock"\nexit /b\n:hold\n' +
+        'echo ready>legacy-ready.txt\npowershell -NoProfile -Command "Start-Sleep -Seconds 40"\n');
+      const legacy = start(staleBat, dir, gpuFixtureEnv(dir));
+      try {
+        await until(() => fs.existsSync(done), 'legacy stand-in never held its lock', 15000);
+        const first = launch();
+        await until(() => first.output.includes('Watching') || first.stopped, 'new watcher failed to enter', 15000);
+        assert.match(first.output, /Watching/, first.output);
+        assert.match(read(path.join(queue, 'logs', 'watcher.log')), /took over stale watcher lock/);
+        const contender = launch();
+        await until(() => contender.stopped, 'second watcher did not refuse the live lock', 15000);
+        assert.match(contender.output, /could not lock/);
+        assert.doesNotMatch(contender.output, /Watching/);
+        assert(!legacy.stopped, 'takeover did not stop the legacy holder');
+      } finally { await stop(legacy, true); }
+    });
+  });
   for (const nextMode of ['staged', 'unmarked', 'solo', 'at cap']) {
     if (base && nextMode !== 'staged') continue;
     const runRestartFixture = () => withWatchers('GPU watcher restart ' + nextMode, false, async (dir, queue, launch) => {
@@ -115,16 +138,19 @@ async function main() {
       const logClosed = path.join(dir, 'legacy.log-closed'), fileVerdict = path.join(dir, 'legacy.file-verdict');
       if (legacy) {
         // Reproduce the deployed record shape and hold the exact gap before queue-finish.
-        const worker = source('gpu_queue.js')
+        const beforeFinish = '    const receipt = slots.requeueReceipt(';
+        const sourceWorker = source('gpu_queue.js');
+        assert(sourceWorker.includes(beforeFinish), 'legacy fixture must pause after the log closes');
+        const worker = sourceWorker
           .replace(", 'gpu-warm', String(process.pid), holder.token", ", 'gpu-warm'")
-          .replace("    await operate('queue-finish'", `    if (name === 'restart-proof.bat') {
+          .replace(beforeFinish, `    if (name === 'restart-proof.bat') {
       fs.writeFileSync(${JSON.stringify(logClosed)}, '');
       const end = Date.now() + 45000;
       while (!fs.existsSync(${JSON.stringify(fileVerdict)}) && Date.now() < end) {
         await new Promise(resolve => setTimeout(resolve, 50));
       }
     }
-    await operate('queue-finish'`);
+${beforeFinish}`);
         copy(pc, 'gpu_queue.js', worker);
       }
       if (nextMode === 'at cap') {

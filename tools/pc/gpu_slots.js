@@ -28,6 +28,15 @@ const VERDICT_GRACE_MS = 30000;
 const JOB_WAIT_SECONDS = positiveInteger(policy.jobWaitSeconds, 'facts.json GPU resource wait');
 const TIMING_WAIT_MS = 1000 * positiveInteger(policy.timingWindowMaxWaitSeconds, 'facts.json timing window wait');
 const waitName = token => 'gpu_wait_' + token;
+const REQUEUE_EXIT = 129;
+const OLD_TOOLS_WAIT_MS = 20 * 60 * 1000;
+const queueTokenValid = token => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token || '');
+const requeueName = token => `gpu_requeue_${token}.json`;
+class RequeueOnCurrentTools extends Error {}
+function currentTools(root) {
+  try { return fs.readFileSync(path.join(root, 'tools_live', 'current.txt'), 'utf8').trim(); }
+  catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
+}
 function readFacts() {
   try {
     return JSON.parse(fs.readFileSync(factsPath, 'utf8').replace(/^\uFEFF/, ''));
@@ -416,11 +425,45 @@ class Slots {
     try { return /^GPU cleared(?:\s*:.*)?$/i.test(fs.readFileSync(path.join(this.root, 'gpu_go.txt'), 'utf8').split(/\r?\n/)[0].trim()); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
   }
+  async healWarmHolds(report = console.error) {
+    if (process.platform !== 'win32' || !policy.warmSlots.some(name =>
+      fs.existsSync(path.join(this.root, 'slots', name, 'hold.txt')))) return;
+    try {
+      const { stdout } = await queryProcess('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', path.join(__dirname, 'jobs', 'opus_job_head.ps1'), 'slotqueueheal'], { windowsHide: true, timeout: 5000 });
+      const log = path.join(this.root, 'queue', 'logs', 'watcher.log');
+      for (const line of stdout.trim().split(/\r?\n/).filter(Boolean)) {
+        fs.mkdirSync(path.dirname(log), { recursive: true });
+        fs.appendFileSync(log, `[${new Date().toISOString()}] ${line}\r\n`);
+      }
+    } catch (e) { report(`GPU warm slot heal will retry: ${e.message}`); }
+  }
+  requeueReceipt(token) {
+    if (!queueTokenValid(token)) return null;
+    try { return this.read(requeueName(token)); }
+    catch (e) { if (e instanceof SyntaxError) return null; throw e; }
+  }
+  retireOldWaiter(holder, held, entry) {
+    const { queueToken, toolsVersion, jobKey } = holder;
+    if (!queueTokenValid(queueToken) || !toolsVersion || !jobKey) return;
+    const refuse = () => { throw new RequeueOnCurrentTools('requeued on current tools'); };
+    if (this.requeueReceipt(queueToken)?.jobKey === jobKey) refuse();
+    if (!entry || !Number.isFinite(entry.heldAt) || this.now() - entry.heldAt <= OLD_TOOLS_WAIT_MS) return;
+    if (this.activeSteps(held).some(step => step.queueToken === queueToken || step.jobKey === jobKey)) return;
+    const current = currentTools(this.root);
+    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(current) || current.endsWith('.') ||
+        current.toLowerCase() === toolsVersion.toLowerCase()) return;
+    // Same transaction as admission. No other step of this job can take a GPU
+    // claim after this receipt, and the worker will file a deferral, not a failure.
+    this.write(requeueName(queueToken), { jobKey, from: toolsVersion, to: current });
+    refuse();
+  }
   async step(holder, waiter = holder, { check, deadline, clock, tx = transaction, report = () => {}, waiting = false } = {}) {
     if (!holder.issue?.trim()) throw new Error('GPU claim requires a label (PC_GPU_ISSUE, JOB_DIR or script name)');
     holder.needs ??= needsFor(holder.issue, positiveInteger(holder.weight ?? 1, 'GPU weight'));
     amount(holder.needs.ram, 'GPU RAM need');
     amount(holder.needs.vram, 'GPU VRAM need');
+    await this.healWarmHolds();
     const snapshot = this.snapshot();
     if (typeof holder.token !== 'string' || !/^[\w-]+$/.test(holder.token)) throw new Error('invalid GPU claim token');
     const [identities, resources] = await Promise.all([this.claimIdentities(snapshot, [holder.pid, waiter.pid]),
@@ -446,6 +489,7 @@ class Slots {
   claim(holder, waiter, snapshot, identities, resources, report, waiting) {
     const held = this.liveClaims(snapshot, identities, true);
     const name = waitName(holder.token);
+    this.retireOldWaiter(holder, held, held.get(name));
     if (this.cleared() && (holder.mode === 'solo' || waiting) && !held.has(name)) {
       const heldAt = this.now();
       const order = Math.max(0, ...[...held.values()].filter(item => item.heldAt === heldAt).map(item => item.order || 0)) + 1;
@@ -671,6 +715,8 @@ async function main() {
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
     weight: gpuWeight, started: new Date().toISOString(),
     jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
+    queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    toolsVersion: process.env.PC_PREPARED_TOOLS_VERSION,
     needs: needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || '') };
   const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   const sharedWhy = mode === 'shared' && sharedOverride(process.env.PC_GPU_MODE, process.env.PC_GPU_SHARED_WHY);
@@ -746,7 +792,11 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   }
 }
 if (require.main === module) main().catch(e => {
-  console.error('GPU claim: ' + e.message);
-  process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
+  if (e instanceof RequeueOnCurrentTools) { console.log(e.message); process.exitCode = REQUEUE_EXIT; }
+  else {
+    console.error('GPU claim: ' + e.message);
+    process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
+  }
 });
-module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor, JOB_WAIT_SECONDS };
+module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
+  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };

@@ -77,7 +77,12 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     report(`timing setup waits for ${spec.timingAfter} to finish`);
     return 3;
   }
-  const holder = { ...spec, token: randomUUID() };
+  const current = toolStamp(root, 'tools_live/current.txt');
+  const toolsVersion = process.env.PC_PREPARED_TOOLS_VERSION || current;
+  if (current !== 'unknown' && current.toLowerCase() !== toolsVersion.toLowerCase()) {
+    report('tools_live changed before dispatch'); return 3;
+  }
+  const holder = { ...spec, token: randomUUID(), toolsVersion };
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
   const { ram, disk, diskFloor } = await slots.measure(root, { gpu: false });
   const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM'
@@ -101,7 +106,6 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     // The worker identity covers claim and finish. The inherited log also
     // keeps startup recovery from moving a batch that outlives its worker.
     fd = fs.openSync(log, 'a');
-    const toolsVersion = process.env.PC_PREPARED_TOOLS_VERSION || toolStamp(root, 'tools_live/current.txt');
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolsVersion}`);
     if (process.env.PC_QUEUE_TOOLS_PREPARED === '1') {
       fs.appendFileSync(log, `prepare tools refresh: build and tools_live; verified version=${toolsVersion}\r\n`);
@@ -119,7 +123,11 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     } catch (e) { append(log, 'launch failed: ' + e.message); }
     fs.closeSync(fd);
     fd = undefined;
-    await operate('queue-finish', q, name, String(code), holder.token);
+    const receipt = slots.requeueReceipt(holder.token);
+    if (receipt?.jobKey === name.toLowerCase()) {
+      await operate('queue-requeue', q, name);
+      append(path.join(q, 'logs', 'watcher.log'), `${name}: requeued on current tools (${receipt.from} -> ${receipt.to})`);
+    } else await operate('queue-finish', q, name, String(code), holder.token);
     return 0;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
@@ -136,6 +144,7 @@ function launchBatch(batch, holder, log, root) {
     windowsVerbatimArguments: true, windowsHide: true, cwd: path.join(root, 'build'), stdio: ['ignore', log, log],
     env: { ...process.env, JW_NO_REFRESH: '1', PC_GPU_QUEUE_BAT: batch,
       PC_GPU_QUEUE_TOKEN: holder.token, PC_GPU_QUEUE_MODE: holder.mode, PC_GPU_QUEUE_JOB: path.basename(batch).toLowerCase(),
+      PC_PREPARED_TOOLS_VERSION: holder.toolsVersion === 'unknown' ? '' : holder.toolsVersion,
       PC_GPU_RAM_GB: String(holder.needs.ram), PC_GPU_VRAM_GB: String(holder.needs.vram) }
   });
 }
@@ -143,12 +152,24 @@ function launchBatch(batch, holder, log, root) {
 function queuedNames(root) {
   const q = path.join(root, 'queue');
   return fs.readdirSync(q).filter(name => /\.bat$/i.test(name)).map(name => {
-    try { return { name, time: fs.lstatSync(path.join(q, name)).mtimeMs }; }
+    try {
+      const time = fs.lstatSync(path.join(q, name)).mtimeMs;
+      let front = false;
+      try {
+        const record = JSON.parse(fs.readFileSync(path.join(q, 'logs', `${name}.status.json`), 'utf8').replace(/^\uFEFF/, ''));
+        front = record.status === 'queued' && record.reason === 'requeued on current tools';
+      } catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
+      return { name, time, front };
+    }
     catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
-  }).filter(Boolean).sort((a, b) => a.time - b.time || a.name.localeCompare(b.name)).map(row => row.name);
+  }).filter(Boolean).sort((a, b) => Number(b.front) - Number(a.front) || a.time - b.time ||
+    a.name.localeCompare(b.name)).map(row => row.name);
 }
 
 async function scan(root, { slots = new Slots(root), dispatch = name => dispatchWorker(root, name) } = {}) {
+  await slots.healWarmHolds(line => append(path.join(root, 'queue', 'logs', 'watcher.log'), line));
+  // Keep a waiting solo in place, but do not spend dispatch capacity on it at
+  // the expense of a staged or shared batch that can use a free warm slot now.
   for (const name of queuedNames(root)) {
     if (await dispatch(name) === 0) return name;
   }
@@ -175,7 +196,9 @@ function dispatchWorker(root, name) {
 
 async function main([action, root, name]) {
   if (process.platform !== 'win32' || !root) throw new Error('GPU queue needs a Windows root');
-  if (action === 'scan') {
+  if (action === 'heal') {
+    await new Slots(root).healWarmHolds(line => append(path.join(root, 'queue', 'logs', 'watcher.log'), line));
+  } else if (action === 'scan') {
     try {
       const started = await scan(root);
       if (started) fs.writeFileSync(path.join(root, 'queue', 'dispatch-result.txt'), `queue: ${started} started\r\n`);
