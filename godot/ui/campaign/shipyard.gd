@@ -281,14 +281,14 @@ func _build_head(page: VBoxContainer) -> void:
 	right_col.add_child(quick_row)
 	var repairs: Array = C.preview_op("repairAll")
 	var hurt := repairs.any(func(row): return row["delta"] > 0)
-	var rep_text := "REPAIR FLEET · " + _price(repairs[0], false) if hurt else "REPAIR FLEET (FULL)"
+	var rep_text := "Repair entire fleet for " + _price(repairs[0], false) if hurt else "Fleet fully repaired"
 	repair_all = _campaign_button(rep_text, "repairAll")
 	repair_all.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	repair_all.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var all_box := _with_reason(quick_row, repair_all, str(repairs[0]["disabled_reason"]), hurt)
 	all_box.size_flags_horizontal = SIZE_FILL
-	var rep_w := Kit.medium_font().get_string_size(repair_all.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(32)
-	all_box.custom_minimum_size.x = minf(px(300), maxf(all_box.custom_minimum_size.x, rep_w))
+	var rep_w := Kit.medium_font().get_string_size(repair_all.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(36)
+	all_box.custom_minimum_size.x = minf(px(360), maxf(all_box.custom_minimum_size.x, rep_w))
 	if hurt:
 		_wire_preview(repair_all, "repairAll", "", -1, "Repair fleet", all_box)
 	var hold_count: int = C.RUN["inventory"].size()

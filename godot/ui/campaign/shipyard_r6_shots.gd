@@ -17,7 +17,6 @@ const Yard := preload("res://ui/campaign/shipyard.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const HullTable := preload("res://render/hull_table.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
-const Picture := preload("res://tools/picture_provenance.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 const TARGET_TPL := "cathedral"
@@ -240,9 +239,9 @@ func _run() -> void:
 
 func _save_shot(img: Image, filename: String, ship: Dictionary, code: String, installed: bool, note: String, geom: Dictionary) -> bool:
 	var full_path := out.path_join(filename)
-	var stage := Picture.capture_stage()
-	if Picture.save_png(img, full_path, stage) != OK:
-		printerr("shipyard_r6_shots: FAIL Picture.save_png failed for ", filename)
+	var stage: String = preload("res://tools/picture_provenance.gd").capture_stage()
+	if preload("res://tools/picture_provenance.gd").save_png(img, full_path, stage) != OK:
+		printerr("shipyard_r6_shots: FAIL picture_provenance.save_png failed for ", filename)
 		return false
 	if not FileAccess.file_exists(full_path) or not FileAccess.file_exists(full_path + ".provenance.json"):
 		printerr("shipyard_r6_shots: FAIL PNG or provenance sidecar missing after save for ", filename)
