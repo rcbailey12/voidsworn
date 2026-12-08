@@ -37,7 +37,8 @@ What that means for every sound:
 - **Faction voices.** Each faction's guns and engines share a family of sound (iron and fire for the Crusade, clean
   electrical hum for the Hegemony, rattling junk for the Hullbreakers, glass and tone for the Glasswrights, a low held note
   for Eclipse, wet and breathing for the Chorus).
-- Free tools and free sources only.
+- **Use mastered sound files (RULEBOOK 8.5a).** Start with a licensed or free recording or an approved ElevenLabs generation.
+  Master the takes, then wire them into the cue table. The map drone is a mastered file too. Do not generate cues in code.
 - **Faction deaths (issue 1238).** Every death cue carries the dying ship's faction. A faction variant in
   godot/audio/cues.json marked `"replace": true` is that faction's whole sound, with no steel under it (a variant without
   it adds its layers to the base). Chorus deaths use wet and breath clips (puff, torpSac, gunGlob, grappleWet, hitWet);
@@ -55,16 +56,16 @@ What that means for every sound:
   `OrdersKit.watch_sound(root)` in godot/ui/theme/orders_kit.gd (campaign_ui.gd and career_screen.gd call it), never its own
   per-button code; a confirm that takes a reward, relic, perk or bought hull plays `ui_reward` instead of `ui_confirm`
   (campaign_ui.gd REWARD_ACTS); `ui_boss` plays when a boss or Nemesis fight is entered (campaign_host.gd); a battle ends on
-  one sound, the music fanfare, with the synth sting only when music cannot play (battle.gd `_end_sound`); the battle music
-  hears hits this round (`shots`) and counts enemies within 3 true hex steps as close. Check: audio_check.gd, the 1448 lines.
+  one sound, the music fanfare, with a fallback sting only when music cannot play (battle.gd `_end_sound`). Under 8.5a,
+  replace any legacy fallback with a mastered file. The battle music hears hits this round (`shots`) and counts enemies
+  within 3 true hex steps as close. Check: audio_check.gd, the 1448 lines.
 
 - Gate 2 recorded sounds (issue 1752, Nov 24 2026): the 65 mastered keepers (`contrib/opus/sound/keepers_gate2.json`,
   `contrib/opus/tools/sound/master_keepers.py`) are wired by `contrib/opus/tools/sound/wire_gate2.py` from
   `contrib/opus/sound/wiring_gate2.json`. A weapon's own sound is a `"faction.weapon_id"` variant on the cue the battle
   plays for it (bare `weapon_id` for strike craft); `sfx.gd` `weapon_variant` picks it, and a weapon without one keeps the
   base cue. Levels match today's mix: a group's energy mean for guns and hits, the cue's own level for charges, shields,
-  deaths and menus. Re-running `godot/audio/build/render_synth.js` rebuilds the base layers of browser cues, so run
-  `wire_gate2.py` again after it. Sounds still waiting on a new game hook are listed under `next_hooks` in the wiring file.
+  deaths and menus. Sounds still waiting on a new game hook are listed under `next_hooks` in the wiring file.
   Check: audio_check.gd (every wired variant sits on the cue its weapon really plays).
 
 - Acid Thorns (issues 1877 and 2327, Nov 29 2026): wave T take 3 for all three beats. `chorus.tendril` fires on
@@ -105,7 +106,7 @@ check a new list against this before a paid run. Source: Neon's J1 ear reviews (
 ## 2a. The first two jobs (as first planned)
 
 1. Muse: a sourcing and palette study. Where each family of sound can come from at no cost and with a licence that allows
-   use in a game (named libraries and synthesis recipes, each with its licence), and a one-page palette per faction.
+   use in a game (named recording libraries and generated takes, each with its licence), and a one-page palette per faction.
 2. Board: a listening page for Ryan on his PC: for ten key sounds (the five ladder steps, a cruiser death, a button, the jump,
    a map bed, a battle bed), the present sound beside two candidates. He picks by ear; that pick sets the standard the rest
    is made to.
