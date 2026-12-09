@@ -355,6 +355,8 @@ function testWatchdogTripsAndCleansNewTempPackOnly() {
   fs.mkdirSync(packDir, { recursive: true });
   const preexistingTemp = path.join(packDir, 'tmp_pack_preexisting');
   fs.writeFileSync(preexistingTemp, 'keep me\n', 'utf8');
+  const strictTmpName = `.tmp-12345-pack-${'a'.repeat(40)}.pack`;
+  const looseTmpName = '.tmp-unrelated-note';
   const pruneMarker = path.join(fx.root, 'prune_called.txt');
 
   const wrapper = makeFakeGitWrapper('watchdog', `
@@ -367,8 +369,9 @@ const args = process.argv.slice(2);
 const cIdx = args.indexOf('-C');
 const mirror = cIdx >= 0 ? args[cIdx + 1] : '';
 if (args.includes('repack')) {
-  const tmpFile = path.join(mirror, 'objects', 'pack', 'tmp_pack_watchdog_new');
-  fs.writeFileSync(tmpFile, 'partial temp pack\\n', 'utf8');
+  fs.writeFileSync(path.join(mirror, 'objects', 'pack', 'tmp_pack_watchdog_new'), 'partial temp pack\\n', 'utf8');
+  fs.writeFileSync(path.join(mirror, 'objects', 'pack', ${JSON.stringify(strictTmpName)}), 'partial strict temp pack\\n', 'utf8');
+  fs.writeFileSync(path.join(mirror, 'objects', 'pack', ${JSON.stringify(looseTmpName)}), 'non-git dot tmp file\\n', 'utf8');
   setTimeout(() => process.exit(0), 15000);
 } else if (args.includes('prune-packed')) {
   fs.writeFileSync(${JSON.stringify(pruneMarker)}, 'called', 'utf8');
@@ -388,10 +391,12 @@ if (args.includes('repack')) {
   });
   assert.equal(r.status, 2, `expected exit 2 on watchdog trip, got ${r.status}:\n${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /STOPPED by watchdog/);
-  assert.ok(!fs.existsSync(path.join(packDir, 'tmp_pack_watchdog_new')), 'new temp pack must be cleaned');
+  assert.ok(!fs.existsSync(path.join(packDir, 'tmp_pack_watchdog_new')), 'new tmp_pack_* file must be cleaned');
+  assert.ok(!fs.existsSync(path.join(packDir, strictTmpName)), 'new strict .tmp-<pid>-pack-<sha>.pack file must be cleaned');
+  assert.ok(fs.existsSync(path.join(packDir, looseTmpName)), 'non-matching .tmp-* file must NOT be deleted');
   assert.ok(fs.existsSync(preexistingTemp), 'preexisting temp pack must stay untouched');
   assert.ok(!fs.existsSync(pruneMarker), 'prune-packed must not run after watchdog stop');
-  console.log('PASS RAM watchdog stops owned repack, cleans only new temp pack, skips prune-packed');
+  console.log('PASS RAM watchdog stops owned repack, cleans only strict new temp packs, skips prune-packed');
 }
 
 async function testGcPidHandling() {
@@ -731,16 +736,14 @@ if (args.includes('count-objects')) {
   n++;
   fs.writeFileSync(counterFile, String(n), 'utf8');
   if (n === 2) {
-    // Under the mirror writer lock: capture lock owner metadata and grow loose objects by ~64 KiB incompressible data.
+    // Under the mirror writer lock: capture lock owner metadata and grow loose objects by ~1 MiB incompressible data.
     const ownerPath = mirror + '.lock.owner';
     if (fs.existsSync(ownerPath)) {
       fs.writeFileSync(ownerOutFile, fs.readFileSync(ownerPath, 'utf8'), 'utf8');
     }
-    const chunks = [];
-    for (let i = 0; i < 2048; i++) {
-      chunks.push(crypto.createHash('sha256').update('grow-' + i).digest());
-    }
-    const bigBuf = Buffer.concat(chunks); // 64 KiB incompressible
+    const key = crypto.createHash('sha256').update('grow-1mib-fixture').digest();
+    const cipher = crypto.createCipheriv('aes-256-ctr', key, Buffer.alloc(16, 0));
+    const bigBuf = cipher.update(Buffer.alloc(1024 * 1024)); // 1 MiB incompressible
     const w = spawnSync(realGit, ['-C', mirror, 'hash-object', '-w', '--stdin'], { input: bigBuf, windowsHide: true });
     if (w.status !== 0) process.exit(1);
   }
@@ -749,8 +752,9 @@ const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
 process.exit(r.status === null ? 1 : r.status);
 `);
 
-  // Preview sees ~4-8 KiB loose (~0.000008 GiB) -> need max(0.0001, 2*0.000008 + 0.0001) ~= 0.000116 GB <= 0.00015 GB (admitted).
-  // Under lock, +64 KiB loose (~0.00007 GiB) -> need max(0.0001, 2*0.00007 + 0.0001) ~= 0.00024 GB > 0.00015 GB -> HOLD under lock!
+  // Preview sees 9 tiny loose objects (~4-8 KiB on Windows, ~36 KiB on Linux 4 KiB blocks -> ~0.000034 GiB),
+  // so need = max(0.0001, 2*0.000034 + 0.0001) ~= 0.00017 GB <= 0.001 GB (passes cleanly on both Windows and Linux).
+  // Under lock, +1 MiB incompressible (~0.00098 GiB) -> need = max(0.0001, 2*0.001 + 0.0001) ~= 0.0021 GB > 0.001 GB -> HOLD under lock!
   const rGrow = runScript([
     '-PcRoot', fxGrow.root,
     '-ThresholdCount', '3',
@@ -761,7 +765,7 @@ process.exit(r.status === null ? 1 : r.status);
   ], {
     PC_TEST_REPACK_GIT: growWrapper,
     PC_TEST_REPACK_FREE_RAM_GB: '16,16',
-    PC_TEST_REPACK_FREE_DISK_GB: '0.00015,0.00015',
+    PC_TEST_REPACK_FREE_DISK_GB: '0.001,0.001',
   });
   assert.equal(rGrow.status, 0, rGrow.stdout + rGrow.stderr);
   assert.match(rGrow.stdout, /HOLD: free disk .* \(under lock\)/);
@@ -792,6 +796,8 @@ process.exit(r.status === null ? 1 : r.status);
 }
 
 function testVerifyPackFailureLeavesLooseUntouched() {
+  // 1. Two consecutive runs with verify-pack failing: unverified pack is removed on each failure,
+  //    prune-packed and fsck never run, and EVERY loose object stays intact across both runs.
   const fx = makeFixture('fail-verify-pack', { commits: 3, blobBytes: 256 });
   const before = countObjects(fx.mirror);
   const beforeLooseFiles = listLooseObjectFiles(fx.mirror);
@@ -814,7 +820,12 @@ if (args.includes('repack')) {
   process.exit(r.status === null ? 1 : r.status);
 }
 if (args.includes('verify-pack')) {
-  fs.writeFileSync(${JSON.stringify(verifyArgsFile)}, JSON.stringify(args), 'utf8');
+  const idxArg = args.find(a => a.endsWith('.idx')) || '';
+  fs.writeFileSync(${JSON.stringify(verifyArgsFile)}, JSON.stringify({
+    args,
+    idxArg,
+    existedAtVerify: Boolean(idxArg && fs.existsSync(idxArg)),
+  }), 'utf8');
   process.stderr.write('simulated corrupt pack verification failure\\n');
   process.exit(1);
 }
@@ -830,31 +841,122 @@ const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
 process.exit(r.status === null ? 1 : r.status);
 `);
 
-  const r = runScript(['-PcRoot', fx.root, '-ThresholdCount', '3', '-Once'], {
-    PC_TEST_REPACK_GIT: wrapper,
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (fs.existsSync(repackArgsFile)) fs.unlinkSync(repackArgsFile);
+    if (fs.existsSync(verifyArgsFile)) fs.unlinkSync(verifyArgsFile);
+
+    const r = runScript(['-PcRoot', fx.root, '-ThresholdCount', '3', '-Once'], {
+      PC_TEST_REPACK_GIT: wrapper,
+    });
+    assert.equal(r.status, 1, `attempt ${attempt}: expected exit 1 on verify-pack failure, got ${r.status}:\n${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /FAIL: git verify-pack -v pack-[0-9a-f]+\.idx exited 1/);
+
+    // Confirm routine repack ran WITHOUT -d.
+    const repackArgs = JSON.parse(fs.readFileSync(repackArgsFile, 'utf8'));
+    assert.ok(!repackArgs.includes('-d'), `attempt ${attempt}: incremental repack must not pass -d: ${JSON.stringify(repackArgs)}`);
+
+    // Confirm verify-pack -v was called on the real newly written .idx file, and that the unverified pack was removed afterward.
+    const verifyInfo = JSON.parse(fs.readFileSync(verifyArgsFile, 'utf8'));
+    assert.ok(verifyInfo.args.includes('verify-pack') && verifyInfo.args.includes('-v'), `attempt ${attempt}: expected verify-pack -v`);
+    assert.ok(verifyInfo.existedAtVerify, `attempt ${attempt}: expected existing .idx at verify time, got ${JSON.stringify(verifyInfo)}`);
+    assert.ok(!fs.existsSync(verifyInfo.idxArg), `attempt ${attempt}: unverified .idx must be removed after verify failure`);
+    assert.ok(!fs.existsSync(verifyInfo.idxArg.replace(/\.idx$/, '.pack')), `attempt ${attempt}: unverified .pack must be removed after verify failure`);
+    assert.equal(countObjects(fx.mirror).packs, 0, `attempt ${attempt}: objects/pack must not retain failed unverified pack`);
+
+    // Confirm prune-packed and fsck did NOT run, and ALL loose copies remain untouched!
+    assert.ok(!fs.existsSync(pruneCalledFile), `attempt ${attempt}: prune-packed must not run when verify-pack fails`);
+    assert.ok(!fs.existsSync(fsckCalledFile), `attempt ${attempt}: fsck must not run when verify-pack fails`);
+    const after = countObjects(fx.mirror);
+    const afterLooseFiles = listLooseObjectFiles(fx.mirror);
+    assert.equal(after.count, before.count, `attempt ${attempt}: all loose objects must remain untouched when verify-pack fails`);
+    assert.deepEqual(afterLooseFiles, beforeLooseFiles, `attempt ${attempt}: every loose object file must stay intact on disk`);
+  }
+
+  // 2. Leftover unverified pack in objects/pack (no state file, e.g. crash before state write) + second run with REAL git:
+  //    count-objects reports prune-packable > 0 and git repack writes 0 new packs -> must fail closed BEFORE prune-packed!
+  const fxLeftover = makeFixture('leftover-unverified-pack', { commits: 3, blobBytes: 256 });
+  const beforeLeftover = countObjects(fxLeftover.mirror);
+  const beforeLeftoverLoose = listLooseObjectFiles(fxLeftover.mirror);
+  runGit(['-C', fxLeftover.mirror, 'repack']); // writes pack without -d, simulating leftover unverified pack
+  const midLeftover = countObjects(fxLeftover.mirror);
+  assert.equal(midLeftover.packs, 1, 'simulated leftover pack should exist');
+  assert.ok(midLeftover['prune-packable'] > 0, `expected prune-packable > 0, got ${JSON.stringify(midLeftover)}`);
+  assert.equal(midLeftover.count, beforeLeftover.count, 'loose copies should still exist before script runs');
+
+  const rLeftover = runScript(['-PcRoot', fxLeftover.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rLeftover.status, 1, `expected fail-closed exit 1 on leftover unverified pack, got ${rLeftover.status}:\n${rLeftover.stdout}\n${rLeftover.stderr}`);
+  assert.match(rLeftover.stdout, /FAIL: refusing git prune-packed with 0 verified packs while prune-packable=[1-9][0-9]* > 0/);
+  assert.equal(countObjects(fxLeftover.mirror).count, beforeLeftover.count, 'loose objects must not be pruned on leftover unverified pack');
+  assert.deepEqual(listLooseObjectFiles(fxLeftover.mirror), beforeLeftoverLoose, 'every loose object file must stay intact on disk');
+
+  // 3. Leftover corrupt pack recorded in pendingVerifyPacks + new loose commit + second run with REAL git:
+  //    even though real git repack writes a brand-new valid pack, pendingVerifyPacks forces verify-pack on the leftover
+  //    corrupt pack first, fails closed before prune-packed, removes the newly created pack, and leaves ALL loose files untouched!
+  const fxPending = makeFixture('pending-corrupt-pack', { commits: 3, blobBytes: 256 });
+  runGit(['-C', fxPending.mirror, 'repack']);
+  const pendingPackDir = path.join(fxPending.mirror, 'objects', 'pack');
+  const corruptIdx = fs.readdirSync(pendingPackDir).find(f => f.endsWith('.idx'));
+  assert.ok(corruptIdx, 'expected leftover pack idx');
+  const corruptPackPath = path.join(pendingPackDir, corruptIdx.replace(/\.idx$/, '.pack'));
+  const packBytes = fs.readFileSync(corruptPackPath);
+  packBytes[packBytes.length - 1] ^= 0xff; // corrupt pack trailer checksum so real git verify-pack -v fails
+  fs.chmodSync(corruptPackPath, 0o666);
+  fs.writeFileSync(corruptPackPath, packBytes);
+  fs.chmodSync(corruptPackPath, 0o444);
+  fs.writeFileSync(fxPending.statePath, JSON.stringify({
+    mirror: fxPending.mirror,
+    pendingVerifyPacks: [corruptIdx],
+    recordedUtc: new Date().toISOString(),
+  }), 'utf8');
+  addMoreLooseCommits(fxPending.mirror, 'pc-out-fixture', 1, 'aftercorrupt');
+  const beforePendingLoose = listLooseObjectFiles(fxPending.mirror);
+
+  const rPending = runScript(['-PcRoot', fxPending.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rPending.status, 1, `expected exit 1 on pending corrupt pack, got ${rPending.status}:\n${rPending.stdout}\n${rPending.stderr}`);
+  assert.match(rPending.stdout, /FAIL: git verify-pack -v pack-[0-9a-f]+\.idx exited 1/);
+  assert.deepEqual(listLooseObjectFiles(fxPending.mirror), beforePendingLoose, 'every loose object must stay intact when pending pack fails real verify-pack');
+  const remainingIdxs = fs.readdirSync(pendingPackDir).filter(f => f.endsWith('.idx'));
+  assert.deepEqual(remainingIdxs, [corruptIdx], 'newly written pack from this attempt must be removed, leaving only preexisting pending pack');
+  const savedPendingState = JSON.parse(fs.readFileSync(fxPending.statePath, 'utf8'));
+  assert.deepEqual(savedPendingState.pendingVerifyPacks, [corruptIdx], 'corrupt pending pack must remain recorded in pendingVerifyPacks');
+
+  // 4. Watchdog stops repack AFTER Git already renamed a final pack-<sha>.pack/.idx into objects/pack:
+  //    unverified new pack must be removed under lock so the next run cannot prune loose copies backed by it.
+  const fxWdFinal = makeFixture('wd-final-pack', { commits: 3, blobBytes: 256 });
+  const beforeWdLoose = listLooseObjectFiles(fxWdFinal.mirror);
+  const wdPruneMarker = path.join(fxWdFinal.root, 'prune_called.txt');
+  const wdFinalWrapper = makeFakeGitWrapper('wd-final-pack', `
+'use strict';
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const args = process.argv.slice(2);
+if (args.includes('repack')) {
+  const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+  if (r.status !== 0) process.exit(r.status === null ? 1 : r.status);
+  // Final pack-<sha>.pack/.idx now exists in objects/pack; hold open until RAM watchdog trips.
+  setTimeout(() => process.exit(0), 15000);
+} else if (args.includes('prune-packed')) {
+  fs.writeFileSync(${JSON.stringify(wdPruneMarker)}, '1', 'utf8');
+  process.exit(0);
+} else {
+  const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+  process.exit(r.status === null ? 1 : r.status);
+}
+`);
+  const rWdFinal = runScript(['-PcRoot', fxWdFinal.root, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_GIT: wdFinalWrapper,
+    PC_TEST_REPACK_FREE_RAM_GB: '12,12,7.5',
+    PC_TEST_REPACK_FREE_DISK_GB: '120,120,120',
+    PC_TEST_REPACK_WATCHDOG_MS: '150',
   });
-  assert.equal(r.status, 1, `expected exit 1 on verify-pack failure, got ${r.status}:\n${r.stdout}\n${r.stderr}`);
-  assert.match(r.stdout, /FAIL: git verify-pack -v pack-[0-9a-f]+\.idx exited 1/);
+  assert.equal(rWdFinal.status, 2, `expected exit 2 on watchdog trip after final pack rename, got ${rWdFinal.status}:\n${rWdFinal.stdout}\n${rWdFinal.stderr}`);
+  assert.match(rWdFinal.stdout, /STOPPED by watchdog/);
+  assert.equal(countObjects(fxWdFinal.mirror).packs, 0, 'unverified final pack written before watchdog stop must be removed');
+  assert.ok(!fs.existsSync(wdPruneMarker), 'prune-packed must not run after watchdog stop');
+  assert.deepEqual(listLooseObjectFiles(fxWdFinal.mirror), beforeWdLoose, 'every loose file must remain intact after watchdog stop');
 
-  // Confirm routine repack ran WITHOUT -d.
-  const repackArgs = JSON.parse(fs.readFileSync(repackArgsFile, 'utf8'));
-  assert.ok(!repackArgs.includes('-d'), `incremental repack must not pass -d: ${JSON.stringify(repackArgs)}`);
-
-  // Confirm verify-pack -v was called on the real newly written .idx file.
-  const verifyArgs = JSON.parse(fs.readFileSync(verifyArgsFile, 'utf8'));
-  assert.ok(verifyArgs.includes('verify-pack') && verifyArgs.includes('-v'), `expected verify-pack -v: ${JSON.stringify(verifyArgs)}`);
-  const idxArg = verifyArgs.find(a => a.endsWith('.idx'));
-  assert.ok(idxArg && fs.existsSync(idxArg), `expected existing .idx argument, got ${JSON.stringify(verifyArgs)}`);
-
-  // Confirm prune-packed and fsck did NOT run, and ALL loose copies remain untouched!
-  assert.ok(!fs.existsSync(pruneCalledFile), 'prune-packed must not run when verify-pack fails');
-  assert.ok(!fs.existsSync(fsckCalledFile), 'fsck must not run when verify-pack fails');
-  const after = countObjects(fx.mirror);
-  const afterLooseFiles = listLooseObjectFiles(fx.mirror);
-  assert.equal(after.count, before.count, 'all loose objects must remain untouched when verify-pack fails');
-  assert.deepEqual(afterLooseFiles, beforeLooseFiles, 'every loose object file must stay intact on disk');
-
-  console.log('PASS verify-pack -v failure stops before prune-packed/fsck and leaves all loose copies untouched');
+  console.log('PASS verify-pack failure (2-run), leftover unverified pack, pending corrupt pack, and post-rename watchdog stop leave all loose copies untouched');
 }
 
 function testUnreachableLooseLoopGuard() {
