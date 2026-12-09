@@ -25,6 +25,19 @@ const DT := 1.0 / 60.0
 var failures := 0
 
 
+class _WorkSleeper extends Node:
+	var proc_usec := 0
+	var phys_usec := 0
+
+	func _physics_process(_delta: float) -> void:
+		if phys_usec > 0:
+			OS.delay_usec(phys_usec)
+
+	func _process(_delta: float) -> void:
+		if proc_usec > 0:
+			OS.delay_usec(proc_usec)
+
+
 func _init() -> void:
 	GUARD.arm(self, "fx_director_check", 400.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
@@ -445,7 +458,16 @@ func _rank_and_reset() -> void:
 	var enc: Array = fx.encounter_nodes()
 	check(fx.gas_batch == null or not enc.has(fx.gas_batch.node), "the gas batch stays with the kept stage across encounter_nodes()")
 	check(fb == null or not enc.has(fb.node), "a flipbook batch made after setup stays with the kept stage across encounter_nodes()")
+	check(is_instance_valid(fx.director._start_mark) and is_instance_valid(fx.director._end_mark)
+		and not enc.has(fx.director._start_mark) and not enc.has(fx.director._end_mark),
+		"the director frame marks stay with the kept stage across encounter_nodes()")
 	fx.reset_encounter()
+	check(is_instance_valid(fx.director._start_mark) and fx.director._start_mark.get_parent() == fx
+		and is_instance_valid(fx.director._end_mark) and fx.director._end_mark.get_parent() == fx
+		and fx.director._start_mark.process_priority == DIRECTOR.PRIORITY_FIRST
+		and fx.director._start_mark.process_physics_priority == DIRECTOR.PRIORITY_FIRST
+		and fx.director._end_mark.process_priority == DIRECTOR.PRIORITY_LAST,
+		"after reset_encounter the director marks stay attached to fx with first/last priorities")
 	var rep: Dictionary = fx.director.report()
 	check(fx.director.idle() and (rep["dying"] as Array).is_empty() and int(rep["volleys_in_flight"]) == 0 and float(rep["busy"]) == 0.0
 		and (rep["counts"] as Dictionary).is_empty(), "after reset_encounter battle B starts idle (%s)" % JSON.stringify(rep))
@@ -545,8 +567,110 @@ func _blast_shadow_filter() -> void:
 		await process_frame
 
 
+# Issue 3063 finish run 4: real per-frame start/end marks measure main-thread work (~3 ms OS.delay_usec) without
+# counting display pacing (Engine.max_fps = 30 -> ~33.3 ms frame interval), bracket nodes added both before and after
+# fx across the SceneTree, include _physics_process when physics runs, and still start on _process when physics skips.
+func _frame_marks() -> void:
+	var dir_src := FileAccess.get_file_as_string("res://fx/fx_director.gd")
+	check(not dir_src.contains("Performance.TIME_PROCESS") and not dir_src.contains("Performance.TIME_PHYSICS_PROCESS")
+		and not dir_src.contains("Performance.get_monitor"),
+		"fx_director.gd does not use Performance TIME_PROCESS or TIME_PHYSICS_PROCESS")
+	var early := _WorkSleeper.new()
+	early.name = "probe_early_sleeper"
+	early.proc_usec = 3000
+	root.add_child(early)
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0.0, 120.0, 120.0)
+	cam.look_at(Vector3.ZERO)
+	cam.current = true
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = false
+	fx.setup({"quality": "low", "shake": 0.0, "camera": cam, "seed": 3063, "director": true})
+	var late := _WorkSleeper.new()
+	late.name = "probe_late_sleeper"
+	root.add_child(late)
+	# Let setup finish before arming the 30 fps cap so setup time cannot count as a missed slot on slow CI runners
+	await process_frame
+	fx.director.reset()
+	fx.director.frame_ms = 0.0
+	fx.director.strain = 0.0
+	var prev_max_fps := Engine.max_fps
+	Engine.max_fps = 30   # ~33.3 ms paced frame interval (> 12.5 ms gate) while main work is ~3 ms
+	# Warm up two frames so marks and _last_frame_usec are both primed under the 30 fps cap
+	for i in 3:
+		await process_frame
+	var main_samples: Array = []
+	var interval_samples: Array = []
+	var prev_t := Time.get_ticks_usec()
+	for i in 10:
+		await process_frame
+		var now_t := Time.get_ticks_usec()
+		interval_samples.append(float(now_t - prev_t) / 1000.0)
+		prev_t = now_t
+		main_samples.append(float(fx.director.main_ms))
+	main_samples.sort()
+	interval_samples.sort()
+	var med_main := float(main_samples[main_samples.size() / 2])
+	var med_interval := float(interval_samples[interval_samples.size() / 2])
+	check(med_interval >= 24.0,
+		"marks fixture ran paced at ~33.3 ms frame interval (median=%.2f ms)" % med_interval)
+	check(med_main >= 2.0 and med_main <= 10.0 and med_main < med_interval * 0.5,
+		"3 ms _process sleeper gives main_ms ~3 ms, not the frame interval (main_ms=%.2f ms, interval=%.2f ms)" % [med_main, med_interval])
+	var paced_frame_ms: float = fx.director.frame_ms
+	var paced_strain: float = fx.director.strain
+	var paced_slots: int = fx.director.shadow_slots()
+	check(paced_frame_ms >= 2.0 and paced_frame_ms < DIRECTOR.FRAME_GATE_MS
+		and paced_slots == DIRECTOR.SHADOW_MAX and paced_strain < 0.05,
+		"paced 30 fps frame with 3 ms main work stays under gate with 2 slots and ~0 strain (frame_ms=%.2f, strain=%.3f, slots=%d)" % [
+			paced_frame_ms, paced_strain, paced_slots])
+	# Now sleep in _physics_process (2 ms) + _process (3 ms) on the late sibling: start mark covers physics too
+	early.proc_usec = 0
+	late.phys_usec = 2000
+	late.proc_usec = 3000
+	await process_frame
+	var phys_main_samples: Array = []
+	var saw_phys_start := false
+	for i in 6:
+		await process_frame
+		phys_main_samples.append(float(fx.director.main_ms))
+		if int(fx.director._marks[4]) == 1:
+			saw_phys_start = true
+	phys_main_samples.sort()
+	var med_phys_main := float(phys_main_samples[phys_main_samples.size() / 2])
+	check(saw_phys_start and med_phys_main >= 4.5 and med_phys_main < med_interval * 0.75,
+		"physics + process work is bracketed from first _physics_process to last _process (phys_start=%s, main_ms=%.2f ms, interval=%.2f ms)" % [str(saw_phys_start), med_phys_main, med_interval])
+	# Uncapped with 3 ms _process only: verify iterations with 0 physics ticks still arm on first _process
+	Engine.max_fps = 0
+	late.phys_usec = 0
+	late.proc_usec = 3000
+	await process_frame
+	var no_phys_samples: Array = []
+	for i in 20:
+		await process_frame
+		if int(fx.director._marks[4]) == 2:
+			no_phys_samples.append(float(fx.director.main_ms))
+	no_phys_samples.sort()
+	var med_no_phys := float(no_phys_samples[no_phys_samples.size() / 2]) if not no_phys_samples.is_empty() else 0.0
+	check(no_phys_samples.size() >= 3 and med_no_phys >= 2.0 and med_no_phys <= 10.0,
+		"iterations with 0 physics ticks still start on first _process and measure ~3 ms (n=%d, main_ms=%.2f ms)" % [no_phys_samples.size(), med_no_phys])
+	print("[director] marks paced_interval=%.2f ms, proc3_main=%.2f ms, paced_frame_ms=%.2f ms, paced_strain=%.3f, paced_slots=%d, phys_proc_main=%.2f ms, no_phys_main=%.2f ms (n=%d)" % [
+		med_interval, med_main, paced_frame_ms, paced_strain, paced_slots, med_phys_main, med_no_phys, no_phys_samples.size()])
+	Engine.max_fps = prev_max_fps
+	fx.release()
+	early.queue_free()
+	late.queue_free()
+	world.queue_free()
+	for i in 4:
+		await process_frame
+
+
 func _run() -> void:
 	_units()
+	await _frame_marks()
 	await _rank_and_reset()
 	await _blast_shadow_filter()
 	var a: Dictionary = await _stress(false)

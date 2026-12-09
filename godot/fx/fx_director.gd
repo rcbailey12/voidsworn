@@ -12,9 +12,11 @@ extends RefCounted
 #   load      volleys in flight in the last IN_FLIGHT_S, past BUSY (Neon: more than 6) to full at BUSY_FULL;
 #   frame     when unpaced (timing benches, VSync off and Engine.max_fps == 0), the real wall-clock frame interval
 #             (same Time.get_ticks_usec() clock scene_gate's frame_ms reads); when paced (VSync on or Engine.max_fps > 0),
-#             the frame's work time -- max(TIME_PROCESS + TIME_PHYSICS_PROCESS if physics ran + render CPU, GPU) -- or
+#             the frame's work time -- max(main_ms + viewport render CPU + frame setup CPU, viewport GPU time) -- or
 #             the wall-clock interval if the frame missed its pacing slot, measured past the frame gate (RULEBOOK 3.9,
-#             12.5 ms) to 16.7 ms.
+#             12.5 ms) to 16.7 ms. main_ms is measured per frame by two child mark nodes on fx (lowest priority start
+#             mark on _physics_process/_process, highest priority end mark on _process), excluding RenderingServer sync/
+#             draw and any VSync wait.
 # Load and frame pressure ease over EASE_S, and every decision is taken when an effect is born, never on one already
 # drawn, so the director never makes anything pop: a spark, flipbook or puff is either born whole or not born, and a
 # cavity light fades with the same eased pressure.
@@ -57,6 +59,61 @@ const CUBE_SHADOW_MAX := 2
 const CUBE_GROUP := "vs_cube_shadow"
 const SHADOW_MIN_SCORE := 150.0  # peak times reach on an opted-in big blast (cruiser/capital death core, nova)
 const SHADOW_MIN_REACH := 20.0
+const PRIORITY_FIRST := -2147483648  # INT32_MIN: runs before every other node in the SceneTree
+const PRIORITY_LAST := 2147483647    # INT32_MAX: runs after every other node in the SceneTree
+
+
+# Per-frame main-thread work marks owned as children of fx (kept across reset_encounter via fx._stage_kids).
+# SceneTree runs _physics_process and _process in global ascending priority order, and no other node in the project
+# sets process_priority or process_physics_priority (all stay at 0). _StartMark therefore runs first each iteration
+# (the first _physics_process if physics ran, else the first _process) and _EndMark runs last (the last _process,
+# with no _physics_process callback), excluding RenderingServer::sync()/draw() and any VSync present wait.
+class _StartMark extends Node:
+	var _m: Array
+
+	func _init(marks: Array) -> void:
+		name = "director_start_mark"
+		_m = marks
+		process_physics_priority = PRIORITY_FIRST
+		process_priority = PRIORITY_FIRST
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_DISABLED:
+			_m[0] = -1
+			_m[3] = 0
+
+	func _physics_process(_delta: float) -> void:
+		if int(_m[0]) < 0:
+			_m[0] = Time.get_ticks_usec()
+			_m[3] = 1
+
+	func _process(_delta: float) -> void:
+		if int(_m[0]) < 0:
+			_m[0] = Time.get_ticks_usec()
+			_m[3] = 2
+
+
+class _EndMark extends Node:
+	var _m: Array
+
+	func _init(marks: Array) -> void:
+		name = "director_end_mark"
+		_m = marks
+		process_priority = PRIORITY_LAST
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_DISABLED:
+			_m[0] = -1
+			_m[3] = 0
+
+	func _process(_delta: float) -> void:
+		var start_usec := int(_m[0])
+		if start_usec >= 0:
+			_m[1] = maxi(Time.get_ticks_usec() - start_usec, 0)
+			_m[2] = 1
+			_m[4] = int(_m[3])
+			_m[0] = -1
+			_m[3] = 0
 
 var enabled := true
 var blast_shadows := true       # R555; VS_FX_BLAST_SHADOWS=off (or opts "blast_shadows") measures their cost
@@ -71,7 +128,16 @@ var busy := 0.0                 # eased load pressure, 0 to 1
 var strain := 0.0               # eased frame pressure, 0 to 1
 var frame_ms := 0.0             # smoothed effective frame work time (ms), 0 on manual clocks or before the first pair of frames
 var _last_frame_usec := 0       # Time.get_ticks_usec() of the previous non-manual step
-var _last_physics_frames := -1  # Engine.get_physics_frames() of the previous non-manual step
+var _last_physics_frames := -1  # test-sample physics frame counter (only used when sample passes "physics_frames")
+var _marks: Array = [-1, 0, 0, 0, 0]  # [iter_start_usec, last_main_usec, has_sample, cur_kind (1=phys,2=proc), last_kind]
+var _sample_main_ms := -1.0     # test-sample override for main_ms; -1 when reading live marks
+var _start_mark: Node = null
+var _end_mark: Node = null
+var main_ms: float:
+	get:
+		if _sample_main_ms >= 0.0:
+			return _sample_main_ms
+		return float(int(_marks[1])) / 1000.0 if int(_marks[2]) != 0 else 0.0
 var _measure_rid := RID()       # viewport RID with RenderingServer render-time measurement enabled
 var _acc := {}                  # channel -> error-diffusion count
 var counts := {}                # channel -> [kept, thinned, kept on the key shot]
@@ -87,12 +153,44 @@ var _stale := false
 
 func bind(fx) -> void:
 	_fx_ref = weakref(fx)
-	_unit = maxf(float(fx.unit), 1e-4)
+	var u = fx.get("unit") if fx != null else null
+	_unit = maxf(float(u) if u != null else 1.0, 1e-4)
+	_attach_marks(fx)
 	if enabled and not bool(fx.get("manual")) and (_live_vsync_on() or Engine.max_fps > 0):
 		var vrid := _viewport_rid(fx)
 		if vrid.is_valid() and vrid != _measure_rid:
 			_measure_rid = vrid
 			RenderingServer.viewport_set_measure_render_time(vrid, true)
+
+
+func _marks_attached(fx) -> bool:
+	if not (fx is Node):
+		return false
+	var parent := fx as Node
+	return is_instance_valid(_start_mark) and _start_mark.get_parent() == parent \
+		and is_instance_valid(_end_mark) and _end_mark.get_parent() == parent
+
+
+func _attach_marks(fx) -> void:
+	if not enabled or not (fx is Node):
+		return
+	var parent := fx as Node
+	for c in parent.get_children():
+		if c.has_meta("vs_director_mark") and c != _start_mark and c != _end_mark:
+			parent.remove_child(c)
+			c.queue_free()
+	if not is_instance_valid(_start_mark) or _start_mark.get_parent() != parent:
+		if is_instance_valid(_start_mark):
+			_start_mark.queue_free()
+		_start_mark = _StartMark.new(_marks)
+		_start_mark.set_meta("vs_director_mark", true)
+		parent.add_child(_start_mark)
+	if not is_instance_valid(_end_mark) or _end_mark.get_parent() != parent:
+		if is_instance_valid(_end_mark):
+			_end_mark.queue_free()
+		_end_mark = _EndMark.new(_marks)
+		_end_mark.set_meta("vs_director_mark", true)
+		parent.add_child(_end_mark)
 
 
 # ---------------------------------------------------------------- what the battle tells it (through fx.gd)
@@ -156,6 +254,12 @@ func reset() -> void:
 	_stale = false
 	_last_frame_usec = 0
 	_last_physics_frames = -1
+	_marks[0] = -1
+	_marks[1] = 0
+	_marks[2] = 0
+	_marks[3] = 0
+	_marks[4] = 0
+	_sample_main_ms = -1.0
 
 
 func idle() -> bool:
@@ -255,22 +359,25 @@ static func _viewport_rid(fx) -> RID:
 	return vp.get_viewport_rid() if vp != null else RID()
 
 
-# Issue 3063 finish run 3: separate frame work time from display wait.
+# Issue 3063 finish run 4: measure main-thread work directly with per-frame start/end marks instead of Performance
+# TIME_PROCESS / TIME_PHYSICS_PROCESS (which include RenderingServer::sync()/draw() and therefore the VSync present wait).
 # - Unpaced (VSync off and Engine.max_fps == 0, e.g. scene_gate): use the wall-clock inter-frame interval
 #   (Time.get_ticks_usec(), same clock scene_gate's frame_ms reads) against FRAME_GATE_MS (12.5 ms).
-# - Paced (VSync enabled/adaptive or Engine.max_fps > 0, the shipped game): use work time = max(main_ms, gpu_ms), where
-#   main_ms = TIME_PROCESS + (TIME_PHYSICS_PROCESS if physics ran this frame) + viewport render CPU + frame setup CPU.
-#   If a paced frame misses its slot (interval > target + max(20% of target, 2.5 ms)), use max(work_ms, interval_ms) so
-#   missed vblanks and cap overruns still count as overloaded.
+# - Paced (VSync enabled/adaptive or Engine.max_fps > 0, the shipped game): use work time = max(main_ms + render_cpu_ms,
+#   gpu_ms), where main_ms = end_mark - start_mark for the latest completed iteration, render_cpu_ms = viewport render CPU +
+#   frame setup CPU, and gpu_ms = viewport GPU time. If a paced frame misses its slot (interval > target + max(20% of
+#   target, 2.5 ms)), use max(work_ms, interval_ms) so missed vblanks and cap overruns still count as overloaded.
 # - Skipped on manual-clock stills and unit tests (fx.manual == true) so fixed-step captures stay deterministic.
-# - Tests may pass a non-empty `sample` Dictionary with fixed numbers (vsync, refresh_hz, max_fps, proc_ms, phys_ms,
-#   phys_ran or physics_frames, render_cpu_ms, gpu_ms) to exercise every path headlessly.
+# - Tests may pass a non-empty `sample` Dictionary with fixed numbers (vsync, refresh_hz, max_fps, main_ms or
+#   proc_ms/phys_ms/phys_ran/physics_frames, render_cpu_ms, gpu_ms) to exercise every path headlessly.
 func _measure(fx, now_usec := -1, sample: Dictionary = {}) -> void:
 	if fx != null and bool(fx.get("manual")):
 		_last_frame_usec = 0
 		_last_physics_frames = -1
 		return
 	var use_sample := not sample.is_empty()
+	if not use_sample and not _marks_attached(fx):
+		_attach_marks(fx)
 	var vsync_on := bool(sample.get("vsync", false)) if use_sample else _live_vsync_on()
 	var max_fps := int(sample.get("max_fps", 0)) if use_sample else Engine.max_fps
 	var refresh_hz := DEFAULT_REFRESH_HZ
@@ -287,8 +394,8 @@ func _measure(fx, now_usec := -1, sample: Dictionary = {}) -> void:
 			RenderingServer.viewport_set_measure_render_time(vrid, true)
 			just_armed = true
 	var t_usec: int = Time.get_ticks_usec() if now_usec < 0 else now_usec
-	var has_phys_counter := not use_sample or sample.has("physics_frames")
-	var phys_frames := int(sample["physics_frames"]) if (use_sample and sample.has("physics_frames")) else (Engine.get_physics_frames() if not use_sample else -1)
+	var has_phys_counter := use_sample and sample.has("physics_frames")
+	var phys_frames := int(sample["physics_frames"]) if has_phys_counter else -1
 	if _last_frame_usec <= 0:
 		_last_frame_usec = t_usec
 		if has_phys_counter:
@@ -307,8 +414,18 @@ func _measure(fx, now_usec := -1, sample: Dictionary = {}) -> void:
 		return
 	var ms := interval_ms
 	if paced:
-		var proc_ms := float(sample.get("proc_ms", 0.0)) if use_sample else Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
-		var phys_ms := (float(sample.get("phys_ms", 0.0)) if use_sample else Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0) if phys_ran else 0.0
+		var m_ms := 0.0
+		if use_sample:
+			if sample.has("main_ms"):
+				m_ms = maxf(float(sample["main_ms"]), 0.0)
+			else:
+				var proc_ms := maxf(float(sample.get("proc_ms", 0.0)), 0.0)
+				var phys_ms := maxf(float(sample.get("phys_ms", 0.0)), 0.0) if phys_ran else 0.0
+				m_ms = proc_ms + phys_ms
+			_sample_main_ms = m_ms
+		else:
+			_sample_main_ms = -1.0
+			m_ms = main_ms
 		var render_cpu_ms := 0.0
 		var gpu_ms := 0.0
 		if use_sample:
@@ -317,13 +434,13 @@ func _measure(fx, now_usec := -1, sample: Dictionary = {}) -> void:
 		elif vrid.is_valid() and not just_armed:
 			render_cpu_ms = RenderingServer.viewport_get_measured_render_time_cpu(vrid) + RenderingServer.get_frame_setup_time_cpu()
 			gpu_ms = RenderingServer.viewport_get_measured_render_time_gpu(vrid)
-		var work_ms := maxf(maxf(proc_ms, 0.0) + maxf(phys_ms, 0.0) + maxf(render_cpu_ms, 0.0), maxf(gpu_ms, 0.0))
+		var work_ms := maxf(maxf(m_ms, 0.0) + maxf(render_cpu_ms, 0.0), maxf(gpu_ms, 0.0))
 		var slot_limit := target_ms + maxf(target_ms * MISSED_SLOT_FRAC, MISSED_SLOT_MIN_MS)
 		var missed_slot := interval_ms > slot_limit
 		if missed_slot:
 			ms = maxf(work_ms, interval_ms)
 		else:
-			if just_armed:
+			if just_armed or (not use_sample and int(_marks[2]) == 0):
 				return
 			ms = work_ms
 	if ms > 0.0:
@@ -440,4 +557,4 @@ static func shadow_score(peak: float, reach: float, shape: int, blast_shadow := 
 
 func report() -> Dictionary:
 	return {"idle": idle(), "pair": pair.duplicate(), "dying": _dying.keys(), "volleys_in_flight": _volleys.size(),
-		"busy": busy, "strain": strain, "frame_ms": frame_ms, "counts": counts.duplicate(true), "shadows_cast": shadows_cast}
+		"busy": busy, "strain": strain, "frame_ms": frame_ms, "main_ms": main_ms, "counts": counts.duplicate(true), "shadows_cast": shadows_cast}
