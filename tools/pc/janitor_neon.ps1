@@ -482,7 +482,7 @@ function Get-NeonRelay2Refs {
   $url = Get-NeonRelay2Url
   $result = Invoke-BoundedMirrorGit @('ls-remote','--heads',$url) 60 'Neon relay-2 refs' -NativeGit
   if ($result.Code -ne 0) { throw 'voidsworn-relay-2 refs could not be verified' }
-  $byRef = @{}
+  $byRef = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
   $tipSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($line in ("$($result.Lines -join "`n")" -split "`r?`n")) {
     if ($line -cmatch '\A([0-9a-f]{40})\t(refs/heads/.+)\z') {
@@ -493,66 +493,133 @@ function Get-NeonRelay2Refs {
   $script:neonRelay2Refs = @{ ByRef = $byRef; TipSet = $tipSet }
   return $script:neonRelay2Refs
 }
-function Test-NeonRelay2Commit($cloneDir, $sha, $relay2Refs) {
-  if (-not $sha -or $sha -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
-  if ($relay2Refs.TipSet.Contains($sha)) { return $true }
+function Get-NeonRelay2Tags {
+  if ($null -ne $script:neonRelay2Tags) { return $script:neonRelay2Tags }
+  $url = Get-NeonRelay2Url
+  $result = Invoke-BoundedMirrorGit @('ls-remote','--tags',$url) 60 'Neon relay-2 tags' -NativeGit
+  if ($result.Code -ne 0) { throw 'voidsworn-relay-2 tags could not be verified' }
+  $byRef = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($line in ("$($result.Lines -join "`n")" -split "`r?`n")) {
+    if ($line -cmatch '\A([0-9a-f]{40})\t(refs/tags/.+)\z') {
+      $refName = $Matches[2]
+      if (-not $refName.EndsWith('^{}', [StringComparison]::Ordinal)) {
+        $byRef[$refName] = $Matches[1]
+      }
+    }
+  }
+  $script:neonRelay2Tags = $byRef
+  return $script:neonRelay2Tags
+}
+function Get-NeonRelayCloneOriginShas($cloneDir, $relay2Refs, $cloneCache) {
+  if ($null -ne $cloneCache -and $cloneCache.ContainsKey('OriginShas')) {
+    return ,$cloneCache['OriginShas']
+  }
+  $verified = [Collections.Generic.List[string]]::new()
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $cloneRemoteRefs = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(objectname) %(refname)','refs/remotes/origin/'))
   if ($gitExit -eq 0) {
     foreach ($entry in $cloneRemoteRefs) {
       if ($entry -cmatch '\A([0-9a-f]{40}) refs/remotes/origin/(.+)\z') {
         $rSha = $Matches[1]; $rBranch = "refs/heads/$($Matches[2])"
-        if ($relay2Refs.ByRef[$rBranch] -ceq $rSha) {
-          $null = Read-CleanupGit @('-C',$cloneDir,'merge-base','--is-ancestor',$sha,$rSha)
-          if ($gitExit -eq 0) { return $true }
+        if ($relay2Refs.ByRef.ContainsKey($rBranch) -and $relay2Refs.ByRef[$rBranch] -ceq $rSha -and $seen.Add($rSha)) {
+          $verified.Add($rSha)
         }
       }
     }
+  }
+  $arr = $verified.ToArray()
+  if ($null -ne $cloneCache) { $cloneCache['OriginShas'] = $arr }
+  return ,$arr
+}
+function Get-NeonRelay2MirrorShas($relay2Mirror, $relay2Refs) {
+  if ($null -ne $script:neonRelay2MirrorShas) { return ,$script:neonRelay2MirrorShas }
+  $verified = [Collections.Generic.List[string]]::new()
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $mirrorRefs = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'for-each-ref','--format=%(objectname) %(refname)','refs/heads/'))
+  if ($gitExit -eq 0) {
+    foreach ($entry in $mirrorRefs) {
+      if ($entry -cmatch '\A([0-9a-f]{40}) (refs/heads/.+)\z' -and
+          $relay2Refs.ByRef.ContainsKey($Matches[2]) -and $relay2Refs.ByRef[$Matches[2]] -ceq $Matches[1] -and
+          $seen.Add($Matches[1])) {
+        $verified.Add($Matches[1])
+      }
+    }
+  }
+  $script:neonRelay2MirrorShas = $verified.ToArray()
+  return ,$script:neonRelay2MirrorShas
+}
+function Test-NeonRelay2Commit($cloneDir, $sha, $relay2Refs, $cloneCache = $null) {
+  if (-not $sha -or $sha -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
+  if ($relay2Refs.TipSet.Contains($sha)) { return $true }
+  foreach ($rSha in (Get-NeonRelayCloneOriginShas $cloneDir $relay2Refs $cloneCache)) {
+    $null = Read-CleanupGit @('-C',$cloneDir,'merge-base','--is-ancestor',$sha,$rSha)
+    if ($gitExit -eq 0) { return $true }
   }
   $relay2Mirror = Join-Path $root 'relay2-mirror.git'
   if ((Test-Path -LiteralPath (Join-Path $relay2Mirror 'HEAD') -PathType Leaf)) {
     $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'cat-file','-e',"$sha^{commit}")
     if ($gitExit -eq 0) {
-      $mirrorRefs = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'for-each-ref','--format=%(objectname) %(refname)','refs/heads/'))
-      if ($gitExit -eq 0) {
-        foreach ($entry in $mirrorRefs) {
-          if ($entry -cmatch '\A([0-9a-f]{40}) (refs/heads/.+)\z' -and $relay2Refs.ByRef[$Matches[2]] -ceq $Matches[1]) {
-            $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'merge-base','--is-ancestor',$sha,$Matches[1])
-            if ($gitExit -eq 0) { return $true }
-          }
-        }
+      foreach ($mSha in (Get-NeonRelay2MirrorShas $relay2Mirror $relay2Refs)) {
+        $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'merge-base','--is-ancestor',$sha,$mSha)
+        if ($gitExit -eq 0) { return $true }
       }
     }
   }
   return $false
 }
-function Assert-NeonRelay2Reflog($cloneDir, $relPath, $relay2Refs) {
+function Assert-NeonRelay2Reflog($cloneDir, $relPath, $relay2Refs, $cloneCache = $null) {
   $reflog = @(Read-CleanupGit @('-C',$cloneDir,'reflog','show','--format=%H','HEAD'))
   if ($gitExit -ne 0 -or -not $reflog.Count -or @($reflog | Where-Object { $_ -cnotmatch '\A[0-9a-f]{40}\z' }).Count) {
     throw "unproven ignored file: $relPath (relay clone HEAD reflog could not be read)"
   }
   foreach ($rSha in ($reflog | Select-Object -Unique)) {
-    if (-not (Test-NeonRelay2Commit $cloneDir $rSha $relay2Refs)) {
+    if (-not (Test-NeonRelay2Commit $cloneDir $rSha $relay2Refs $cloneCache)) {
       throw "unproven ignored file: $relPath (relay clone HEAD reflog commit $rSha is not on voidsworn-relay-2)"
     }
   }
 }
-function Assert-NeonRelay2Tags($cloneDir, $relPath, $relay2Refs) {
-  $tagRefs = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(refname)','refs/tags/'))
+function Assert-NeonRelay2Tags($cloneDir, $relPath, $relay2Refs, $cloneCache = $null) {
+  $tagLines = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(refname) %(objecttype) %(objectname)','refs/tags'))
   if ($gitExit -ne 0) {
     throw "unproven ignored file: $relPath (relay clone tags could not be read)"
   }
-  foreach ($tagRef in $tagRefs) {
-    if (-not $tagRef) { continue }
-    $peeled = @(Read-CleanupGit @('-C',$cloneDir,'rev-parse','--verify',"$tagRef^{commit}"))
-    if ($gitExit -ne 0 -or $peeled.Count -ne 1 -or $peeled[0] -cnotmatch '\A[0-9a-f]{40}\z') {
-      throw "unproven ignored file: $relPath (relay clone tag $tagRef does not resolve to a commit)"
+  foreach ($line in $tagLines) {
+    if (-not $line) { continue }
+    if ($line -cnotmatch '\A(refs/tags/\S+) (commit|tag|tree|blob) ([0-9a-f]{40})\z') {
+      throw "unproven ignored file: $relPath (relay clone tag entry could not be parsed: $line)"
     }
-    if (-not (Test-NeonRelay2Commit $cloneDir $peeled[0] $relay2Refs)) {
-      throw "unproven ignored file: $relPath (relay clone tag $tagRef ($($peeled[0])) is not on voidsworn-relay-2)"
+    $tagRef = $Matches[1]; $objType = $Matches[2]; $objSha = $Matches[3]
+    if ($objType -ceq 'commit') {
+      if (-not (Test-NeonRelay2Commit $cloneDir $objSha $relay2Refs $cloneCache)) {
+        throw "unproven ignored file: $relPath (relay clone tag $tagRef ($objSha) is not on voidsworn-relay-2)"
+      }
+    } elseif ($objType -ceq 'tag') {
+      $relay2Tags = Get-NeonRelay2Tags
+      if (-not $relay2Tags.ContainsKey($tagRef) -or $relay2Tags[$tagRef] -cne $objSha) {
+        throw "unproven ignored file: $relPath (relay clone annotated tag $tagRef ($objSha) is not on voidsworn-relay-2)"
+      }
+    } else {
+      throw "unproven ignored file: $relPath (relay clone tag $tagRef has unsupported object type $objType)"
     }
   }
 }
-function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs) {
+function Assert-NeonRelay2OtherRefs($cloneDir, $relPath) {
+  $allRefs = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(refname)'))
+  if ($gitExit -ne 0) {
+    throw "unproven ignored file: $relPath (relay clone refs could not be read)"
+  }
+  foreach ($ref in $allRefs) {
+    if (-not $ref) { continue }
+    if ($ref.StartsWith('refs/heads/', [StringComparison]::Ordinal) -or
+        $ref.StartsWith('refs/tags/', [StringComparison]::Ordinal) -or
+        $ref.StartsWith('refs/remotes/origin/', [StringComparison]::Ordinal) -or
+        $ref -ceq 'refs/stash') {
+      continue
+    }
+    throw "unproven ignored file: $relPath (relay clone has unproven ref $ref)"
+  }
+}
+function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs, $cloneCache = $null) {
   $wtLines = @(Read-CleanupGit @('-C',$item.FullName,'-c','core.quotePath=false','worktree','list','--porcelain'))
   if ($gitExit -ne 0) { throw "unproven ignored file: $relPath (relay worktrees could not be read)" }
   $itemPath = $item.FullName.TrimEnd('\', '/')
@@ -575,16 +642,18 @@ function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs) {
     if ($wtHead -ceq ('0' * 40)) {
       throw "unproven ignored file: $relPath (linked relay worktree has unborn HEAD)"
     }
-    if (-not (Test-NeonRelay2Commit $item.FullName $wtHead $relay2Refs)) {
+    if (-not (Test-NeonRelay2Commit $item.FullName $wtHead $relay2Refs $cloneCache)) {
       throw "unproven ignored file: $relPath (linked relay worktree HEAD $wtHead is not on voidsworn-relay-2)"
     }
-    Assert-NeonRelay2Reflog $wtPath $relPath $relay2Refs
+    Assert-NeonRelay2Reflog $wtPath $relPath $relay2Refs $cloneCache
+    Assert-NeonRelay2OtherRefs $wtPath $relPath
   }
 }
 function Assert-NeonRelayClone($worktreeDir, $relPath) {
   # Issue 3475: a .relay*/ folder at the worktree root counts as rebuildable when it is a clean git clone
   # (or unborn relay-2 parent repo whose linked worktrees live inside this worktree) whose HEAD, HEAD reflog,
-  # local branches, and refs/tags/* all exist on voidsworn-relay-2; otherwise keep and log why.
+  # local branches, lightweight tags (by published commit), and annotated tags (by exact ref name and unpeeled
+  # tag object ID) all exist on voidsworn-relay-2, with no unproven extra ref namespaces; otherwise keep and log why.
   $cleanRel = $relPath.TrimEnd('/')
   if ($cleanRel -cnotmatch '\A\.relay[A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*\z') {
     throw "unproven ignored file: $relPath"
@@ -641,7 +710,9 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
   if ($gitExit -ne 0 -or $stashes.Count) {
     throw "unproven ignored file: $relPath (relay clone has stashed work)"
   }
+  Assert-NeonRelay2OtherRefs $item.FullName $relPath
   $relay2Refs = Get-NeonRelay2Refs
+  $cloneCache = @{}
   $headOut = @(Read-CleanupGit @('-C',$item.FullName,'rev-parse','--verify','HEAD^{commit}'))
   if ($gitExit -ne 0 -or $headOut.Count -ne 1 -or $headOut[0] -cnotmatch '\A[0-9a-f]{40}\z') {
     $entries = @($item.EnumerateFileSystemInfos())
@@ -655,27 +726,27 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
     if ($gitExit -ne 0 -or $localBranches.Count) {
       throw "unproven ignored file: $relPath (unborn relay repo has local branches)"
     }
-    Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs
-    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs
+    Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs $cloneCache
+    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs $cloneCache
     return
   }
   $headSha = $headOut[0]
-  if (-not (Test-NeonRelay2Commit $item.FullName $headSha $relay2Refs)) {
+  if (-not (Test-NeonRelay2Commit $item.FullName $headSha $relay2Refs $cloneCache)) {
     throw "unproven ignored file: $relPath (relay clone HEAD $headSha is not on voidsworn-relay-2)"
   }
-  Assert-NeonRelay2Reflog $item.FullName $relPath $relay2Refs
+  Assert-NeonRelay2Reflog $item.FullName $relPath $relay2Refs $cloneCache
   $localRefs = @(Read-CleanupGit @('-C',$item.FullName,'for-each-ref','--format=%(objectname)','refs/heads/'))
   if ($gitExit -ne 0 -or @($localRefs | Where-Object { $_ -and $_ -cnotmatch '\A[0-9a-f]{40}\z' }).Count) {
     throw "unproven ignored file: $relPath (relay clone branches could not be read)"
   }
   foreach ($lSha in ($localRefs | Select-Object -Unique)) {
-    if ($lSha -and -not (Test-NeonRelay2Commit $item.FullName $lSha $relay2Refs)) {
+    if ($lSha -and -not (Test-NeonRelay2Commit $item.FullName $lSha $relay2Refs $cloneCache)) {
       throw "unproven ignored file: $relPath (relay clone branch commit $lSha is not on voidsworn-relay-2)"
     }
   }
-  Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs
+  Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs $cloneCache
   if ($gitMarker -is [IO.DirectoryInfo]) {
-    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs
+    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs $cloneCache
   }
 }
 function Get-NeonHeadBlobs($dir, $head) {
@@ -987,6 +1058,8 @@ function Clear-NeonThreadData($thread, $data, $now, $dryRun) {
 function Clear-NeonThreads($now, $dryRun, $start, $limit) {
   $script:neonOriginState = $null
   $script:neonRelay2Refs = $null
+  $script:neonRelay2Tags = $null
+  $script:neonRelay2MirrorShas = $null
   $script:neonProcessCwds = $null
   $homeDir = Get-Item -LiteralPath (Join-Path $env:USERPROFILE '.t3') -Force -ErrorAction SilentlyContinue
   $workspace = Get-Item -LiteralPath (Join-Path $root 't3_neon') -Force -ErrorAction SilentlyContinue
