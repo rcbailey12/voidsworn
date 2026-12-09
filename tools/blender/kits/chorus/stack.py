@@ -48,6 +48,8 @@ ZONES = {
     # the armour shell: pale weathered horn on the keels and lips down to charred horn at the tucked roots (round 3)
     'carapace': ((.17, .122, .074), (.022, .014, .007), .55),
     'carapace_joint': ((.043, .030, .015), (.018, .010, .005), .22),
+    # issue 3451: trailing veils bake into the parts atlas as dark fibrous leathery membrane instead of a plain glTF factor
+    'membrane': ((.044, .021, .010), (.018, .008, .004), .93),
 }
 FALLBACK = 'flesh'
 DECALS = ()
@@ -55,14 +57,16 @@ GLOW = {
     # R341: the bile light kept to the sac windows and deep in the vents, yellower and lower so no flat lime disc reads
     'bile': ((.52, .78, .06), 2.2),   # round 3 (Neon): the bile slits under the sac caps read as the Chorus at 170
     'bilewet': ((.22, .24, .03), .30),
-    # R341: the trailing veils are dark torn membrane with a faint warm glow through them, not flat lime
-    'membrane': ((.16, .06, .02), .12),
     # round 3 (Neon): a restrained yellow-green glow at the veils' roots and main ribs, the torn tips stay dark
     'veilroot': ((.45, .68, .06), 1.0),
     'maw_amber': ((.99, .53, .11), 1.5),   # issue 1291: dimmer, so the throat's glow is not a flat orange sign
     'maw_amber_wet': ((.64, .25, .038), .51),
 }
-GLOW_HULL = ('bile', 'bilewet', 'membrane', 'veilroot')
+GLOW_HULL = ('bile', 'bilewet', 'veilroot')
+# Approved, installed B21_11 (chorus_C11) and B22_11 (chorus_C14) pin their accepted zone split and palette (issue 3451).
+LOCKED_ZONES = {k: v for k, v in ZONES.items() if k != 'membrane'}
+LOCKED_GLOW = dict(GLOW, membrane=((.16, .06, .02), .12))
+LOCKED_GLOW_HULL = ('bile', 'bilewet', 'membrane', 'veilroot')
 
 
 WET = dict(rough=.14, tone=.55)     # a wet crevice: near-mirror wet roughness, the colour darkened toward the zone's shade
@@ -177,8 +181,9 @@ LOOK = _look()
 if LOOK == 'grown':
     # issue 1291: the bile light lower, so the sacs' slits and the glands' depths read as a glow, not white streaks in game
     GLOW['bile'] = ((.52, .78, .06), 1.1)
+    LOCKED_GLOW['bile'] = ((.52, .78, .06), 1.1)
     # the veils: tan leathery membrane with the warm light faint through it (the concept), not glossy maroon
-    GLOW['membrane'] = ((.14, .055, .02), .06)   # round D: the warm light faint, so the veil reads as dark wet skin
+    LOCKED_GLOW['membrane'] = ((.14, .055, .02), .06)   # round D: kept for locked B21_11/B22_11
     # deeper relief: the hide's creases must read in the light at camera 26, not only in the colour
     LAYERS.update(bump_distance=0.004, bump_strength=1.0)
 GROWN = {
@@ -195,6 +200,7 @@ GROWN = {
     # chitin grown out of the hide: pale bone on the worn crests and lips to dark horn at the roots
     'carapace': ((.056, .044, .026), (.013, .009, .005), .62),   # round D: darker, nearer the hide, rough
     'chitin': ((.20, .155, .085), (.04, .028, .013), .55),
+    'membrane': ((.044, .021, .010), (.018, .008, .004), .93),
 }
 VEIN_RED = (.045, .007, .006)
 FOLD_RED = (.040, .010, .007)   # round D: the wet dark red deep in the folds (the concept's warm shadows)
@@ -452,89 +458,181 @@ def _end_facing(c):
     return math_(nt, 'MULTIPLY', facing, ramp(nt, r, .06, .2))
 
 
-def _satin_scutes(c, zone, layers):
-    """Every Chorus hull (issue 3018 run 3). Let relief, not alternating paint, describe the plates."""
+LOCKED_SHIP_STEMS = ('chorus_C11', 'chorus_C14')
+LOCKED_GAME_CODES = ('B21_11', 'B22_11')
+
+# Issue 3451: unified warm dark-umber satin chitin palette for non-carapace organic zones under C1+A3b.
+# Linear RGB (crown/open face, recessed/shade, open-face roughness base, wet-crevice target roughness).
+SATIN_ORGAN_ZONES = {
+    'flesh': ((.076, .040, .021), (.024, .011, .006), .61, .34),
+    'flesh2': ((.064, .033, .017), (.020, .009, .005), .60, .34),
+    'hide': ((.074, .039, .020), (.024, .011, .006), .61, .34),
+    'tissue': ((.062, .027, .015), (.018, .007, .004), .58, .34),
+    'vein': ((.042, .016, .009), (.014, .005, .003), .56, .34),
+    'pore': ((.036, .018, .010), (.013, .006, .003), .66, .38),
+    'maw': ((.024, .011, .006), (.009, .004, .002), .58, .38),
+    'carapace_joint': ((.044, .022, .011), (.016, .007, .004), .60, .34),
+    'amber': ((.105, .056, .022), (.042, .020, .008), .62, .38),
+}
+
+
+def _ship_stem():
+    import os
+    from pathlib import Path
+    return Path(os.environ.get('R209_SHIP', '')).stem
+
+
+def _satin_scutes_locked(c, zone, layers):
+    """Exact approved C1+A3b satin stack pinned for installed B21_11 and B22_11."""
     if zone == 'pit':
         return layers[:4]  # Keep open holes matte, not little wet mirrors.
     nt = c.nt
     col, height, rough, metal = layers[:4]
     mottle = ramp(nt, c.noise(13, 3, .58, w=3.7), .33, .69)
     if zone == 'carapace':
-        # The mesh authors a narrow root mask. Broad baked occlusion is not
-        # a reliable wetness cue here: it follows the whole shadowed flank.
         recess = node(nt, 'ShaderNodeAttribute', attribute_name='scute_damp').outputs['Fac']
         wet = ramp(nt, recess, .46, .88)
         grain = ramp(nt, c.noise(60, 3, .45, stretch=(.15, 1., 1.)), .40, .65)
         flecks = ramp(nt, c.noise(165, 2, .53, stretch=(.72, 1., 1.), w=5.1), .42, .63)
-        # Issue 3018: r10's broad mottle and wet patches read as wax. Fine
-        # fibres along each plate carry the grain in colour and relief.
         fibres = ramp(nt, c.noise(150, 2, .5, stretch=(.07, 1., 1.), w=2.3), .47, .58)
-        # Issue 3018 run 2: those fibres run along the ship's X only, so the
-        # bow dome (facing +X) cut them end-on into stipple. Where the skin
-        # faces fore or aft, run them out from the hull axis instead: the
-        # flank grain carries on over the nose as meridians.
         fibres = _satin_roughness(nt, fibres, _end_facing(c), _radial_fibres(c))
         ridges, pores = _keratin_and_pores(c)
         col = mixc(nt, (.083, .044, .024), (.100, .057, .030), mottle)
-        # Put the colour detail within each plate as fibres and fine flecks,
-        # not back into a bright crest or dark line at the roots.
-        # The now-continuous skin loses the colour changes at the old part
-        # borders. Keep the albedo detail in small fibres, not in new bands.
         col = mixc(nt, col, (.047, .024, .013), math_(nt, 'MULTIPLY', grain, .82))
         col = mixc(nt, col, (.045, .022, .012), math_(nt, 'MULTIPLY', fibres, .85))
-        # Fewer pale flecks: with the fibres they stacked into camouflage blots.
         col = mixc(nt, col, (.124, .072, .037), math_(nt, 'MULTIPLY', flecks, .34))
         col = mixc(nt, col, (.061, .030, .017), math_(nt, 'MULTIPLY', pores, .38))
         col = mixc(nt, col, (.070, .036, .019), math_(nt, 'MULTIPLY', wet, .28))
-        # The organ thins toward its crown, but keeps the shell's grain and
-        # hue. A tint on the same skin cannot leave a material ring at the join.
         crown = node(nt, 'ShaderNodeAttribute', attribute_name='scute_sac_skin').outputs['Fac']
         tint = node(nt, 'ShaderNodeMixRGB', blend_type='MULTIPLY')
         nt.links.new(crown, tint.inputs[0])
         nt.links.new(col, tint.inputs[1])
         tint.inputs[2].default_value = (.76, .72, .70, 1.)
         mouth = node(nt, 'ShaderNodeAttribute', attribute_name='scute_sac_mouth').outputs['Fac']
-        # Only the inside wall darkens. The puckered lip shares the crown's
-        # colour and coat, so the opening has no bright outline or iris.
         inner = ramp(nt, mouth, .16, .90)
         col = mixc(nt, tint.outputs[0], (.013, .005, .003), inner)
-        # Keep the fine keratin and pore relief but none of the parallel
-        # growth lines in the stock progress-driven height map.
         height = math_(nt, 'MULTIPLY', grain, -.18)
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', fibres, -.18))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift']))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth']))
-        # Keep the albedo mask above as it was. For roughness, pick up the
-        # shallower shoulders of the authored folds and let the crests dry.
         crest = node(nt, 'ShaderNodeAttribute', attribute_name='scute_ridge').outputs['Fac']
-        # Issue 3018: satin dry chitin on every open face, the spread now
-        # from the fibres and crests. Only deep creases and the inside of
-        # each sac mouth keep a wet sheen (r10 wet every fold shoulder).
         dry = math_(nt, 'ADD', .66, math_(nt, 'MULTIPLY', mottle, .12))
         dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .06))
         dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', fibres, .16), clamp=True)
         rough = _satin_roughness(nt, dry, ramp(nt, recess, .52, .92), .36)
-        # Issue 3018 run 2: the lip itself stays dry satin. Only the deep
-        # inside wall is damp, so the rim's grazing edge cannot flash white.
         rough = _satin_roughness(nt, rough, ramp(nt, mouth, .78, .98), .40)
     elif zone in HARD_ZONES:
         if zone == 'bone':
-            # Issue 3018 run 3: B21_11 has no bone left, but the other hulls'
-            # gland spines and spikes still painted ivory. Ryan, Dec 3: no white
-            # bone. Worn horn stays dark brown, as in the C1 study.
             cavity = ramp(nt, c.ao, .89, .36)
             broad = ramp(nt, c.noise(8.0, 3, .52, w=3.7), .34, .71)
             tone = math_(nt, 'ADD', math_(nt, 'MULTIPLY', broad, .52), cavity, clamp=True)
             col = mixc(nt, mixc(nt, (.107, .055, .029), (.026, .012, .006), tone), mulc(nt, col, .32), .32)
-        # Horn and scars have no scute depth mask. Use tight contact AO for
-        # their creases, with a small coat change across exposed faces.
         dry = math_(nt, 'ADD', .68, math_(nt, 'MULTIPLY', mottle, .16))
         rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .74, .34), .32)
     else:
-        # Hide, veins and organ walls stay satin on open faces. Only their
-        # occluded seats and fold bottoms pick up a wet sheen.
         dry = math_(nt, 'ADD', .61, math_(nt, 'MULTIPLY', mottle, .15))
         rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .72, .33), .28)
+    return col, height, rough, metal
+
+
+def _satin_scutes(c, zone, layers):
+    """Every Chorus hull (issue 3018 run 3, issue 3451 fleet rollout).
+
+    One cohesive wet satin chitin palette across carapace, horn, organs, collars,
+    cavities and trailing membrane veils. Installed B21_11 and B22_11 stay pinned
+    to _satin_scutes_locked.
+    """
+    if _ship_stem() in LOCKED_SHIP_STEMS:
+        return _satin_scutes_locked(c, zone, layers)
+    nt = c.nt
+    col, height, rough, metal = layers[:4]
+    mottle = ramp(nt, c.noise(13, 3, .58, w=3.7), .33, .69)
+    cavity = ramp(nt, c.ao, .86, .34)
+    if zone == 'pit':
+        # Issue 3451: deep warm-umber folded organic throat, never a pitch-black 0,0,0 void
+        # and matte enough that gland bores never flare white.
+        folds = ramp(nt, c.noise(48, 3, .60, stretch=(.4, 1.2, 1.2), w=2.7), .32, .68)
+        fine = ramp(nt, c.noise(140, 2, .55, stretch=(.5, 1.1, 1.1), w=1.3), .35, .65)
+        dark = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', cavity, .72), math_(nt, 'MULTIPLY', folds, .62))
+        col = mixc(nt, (.048, .024, .013), (.020, .009, .005), dark)
+        col = mixc(nt, col, (.015, .007, .004), math_(nt, 'MULTIPLY', fine, .28))
+        height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', folds, -.24), math_(nt, 'MULTIPLY', fine, -.10))
+        rough = math_(nt, 'ADD', .84, math_(nt, 'MULTIPLY', folds, .10), clamp=True)
+        return col, height, rough, 0.0
+    if zone == 'membrane':
+        # Issue 3451: baked dark warm translucent umber membrane with fibrous normal relief and
+        # uniformly matte roughness (never lowered by c.ao) so curved undersides cannot flare white.
+        vein = ramp(nt, c.noise(90, 3, .52, stretch=(.14, 1., 1.), w=4.1), .36, .66)
+        fine = ramp(nt, c.noise(210, 2, .55, stretch=(.4, 1., 1.), w=1.7), .35, .65)
+        col = mixc(nt, (.044, .021, .010), (.060, .031, .015), mottle)
+        dark = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', vein, .60), math_(nt, 'MULTIPLY', cavity, .42))
+        col = mixc(nt, col, (.018, .008, .004), dark)
+        height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', vein, -.18), math_(nt, 'MULTIPLY', fine, -.08))
+        rough = math_(nt, 'ADD', .91, math_(nt, 'MULTIPLY', mottle, .04))
+        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', vein, .03), clamp=True)
+        return col, height, rough, 0.0
+    if zone == 'carapace':
+        recess = node(nt, 'ShaderNodeAttribute', attribute_name='scute_damp').outputs['Fac']
+        wet = ramp(nt, recess, .46, .88)
+        # Less extreme longitudinal stretch than .07/.15 so chitin reads as silky ridged armour,
+        # not splintered tree bark or fuzzy felt across broad backs.
+        grain = ramp(nt, c.noise(60, 3, .45, stretch=(.28, 1., 1.)), .38, .66)
+        flecks = ramp(nt, c.noise(165, 2, .53, stretch=(.72, 1., 1.), w=5.1), .42, .63)
+        fibres = ramp(nt, c.noise(135, 2, .5, stretch=(.18, 1., 1.), w=2.3), .45, .60)
+        fibres = _satin_roughness(nt, fibres, _end_facing(c), _radial_fibres(c))
+        ridges, pores = _keratin_and_pores(c)
+        crest = node(nt, 'ShaderNodeAttribute', attribute_name='scute_ridge').outputs['Fac']
+        col = mixc(nt, (.078, .041, .022), (.102, .057, .030), mottle)
+        col = mixc(nt, col, (.036, .018, .009), math_(nt, 'MULTIPLY', grain, .78))
+        col = mixc(nt, col, (.034, .016, .008), math_(nt, 'MULTIPLY', fibres, .68))
+        col = mixc(nt, col, (.126, .073, .037), math_(nt, 'MULTIPLY', flecks, .46))
+        col = mixc(nt, col, (.112, .064, .033), math_(nt, 'MULTIPLY', ramp(nt, crest, .55, .95), .26))
+        col = mixc(nt, col, (.036, .017, .009), math_(nt, 'MULTIPLY', ridges, .34))
+        col = mixc(nt, col, (.030, .014, .007), math_(nt, 'MULTIPLY', pores, .62))
+        col = mixc(nt, col, (.022, .010, .005), math_(nt, 'MULTIPLY', wet, .58))
+        crown = node(nt, 'ShaderNodeAttribute', attribute_name='scute_sac_skin').outputs['Fac']
+        tint = node(nt, 'ShaderNodeMixRGB', blend_type='MULTIPLY')
+        nt.links.new(crown, tint.inputs[0])
+        nt.links.new(col, tint.inputs[1])
+        tint.inputs[2].default_value = (.76, .72, .70, 1.)
+        mouth = node(nt, 'ShaderNodeAttribute', attribute_name='scute_sac_mouth').outputs['Fac']
+        inner = ramp(nt, mouth, .16, .90)
+        col = mixc(nt, tint.outputs[0], (.013, .005, .003), inner)
+        height = math_(nt, 'MULTIPLY', grain, -.16)
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', fibres, -.14))
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift'] * 1.15))
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth'] * 1.1))
+        # Match locked B21_11 satin roughness: dry base 0.66, wet scute troughs 0.36, no AO-driven wet.
+        dry = math_(nt, 'ADD', .66, math_(nt, 'MULTIPLY', mottle, .12))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .06))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', fibres, .16), clamp=True)
+        rough = _satin_roughness(nt, dry, ramp(nt, recess, .52, .92), .36)
+        rough = _satin_roughness(nt, rough, ramp(nt, mouth, .78, .98), .40)
+    elif zone in HARD_ZONES:
+        # Both bone and chitin stay dark worn umber horn (Ryan Dec 3: no white bone, no ivory barb tips).
+        broad = ramp(nt, c.noise(8.0, 3, .52, w=3.7), .34, .71)
+        grain = ramp(nt, c.noise(75, 3, .48, stretch=(.22, 1., 1.), w=1.9), .38, .66)
+        tone = math_(nt, 'ADD', math_(nt, 'MULTIPLY', broad, .46), cavity, clamp=True)
+        if zone in ('bone', 'chitin'):
+            col = mixc(nt, (.095, .050, .026), (.024, .011, .005), tone)
+            col = mixc(nt, col, (.042, .020, .010), math_(nt, 'MULTIPLY', grain, .38))
+        else:
+            col = mixc(nt, (.088, .048, .025), (.028, .014, .007), tone)
+        dry = math_(nt, 'ADD', .68, math_(nt, 'MULTIPLY', mottle, .16))
+        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .74, .34), .32)
+    else:
+        # Bring flesh, flesh2, hide, tissue, vein, pore and maw into the warm satin chitin palette.
+        hi_col, lo_col, dry_base, wet_rough = SATIN_ORGAN_ZONES.get(
+            zone, ((.074, .039, .020), (.024, .011, .006), .61, .34))
+        grain = ramp(nt, c.noise(65, 3, .48, stretch=(.30, 1., 1.), w=2.9), .38, .66)
+        flecks = ramp(nt, c.noise(160, 2, .52, w=5.1), .40, .64)
+        shade = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', cavity, .88), math_(nt, 'MULTIPLY', grain, .64))
+        col = mixc(nt, hi_col, lo_col, shade)
+        col = mixc(nt, col, mixc(nt, hi_col, (.112, .062, .032), .34), math_(nt, 'MULTIPLY', mottle, .36))
+        col = mixc(nt, col, lo_col, math_(nt, 'MULTIPLY', flecks, .42))
+        dry = math_(nt, 'ADD', dry_base, math_(nt, 'MULTIPLY', mottle, .14))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', grain, .06), clamp=True)
+        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .72, .33), wet_rough)
     return col, height, rough, metal
 
 
@@ -605,6 +703,16 @@ def _variant_layers(c, zone, variant, base_layers):
     return col, height, rough, metal
 
 
+def _locked_surface_layers(c, zone, _tiles):
+    layers = _base_layers(c, zone)
+    variant = _look_variant()
+    if not variant:
+        return layers
+    if variant == 'C1+A3b':
+        return _satin_scutes_locked(c, zone, layers)
+    return _variant_layers(c, zone, variant, layers)
+
+
 def surface_layers(c, zone, _tiles):
     layers = _base_layers(c, zone)
     variant = _look_variant()
@@ -623,8 +731,8 @@ def write_textures(folder, rows, decals):
     return []
 
 
-def glow_material(zone, hull=False):
-    colour, power = GLOW[zone]
+def _glow_material_from(glow_table, zone, hull=False):
+    colour, power = glow_table[zone]
     if _look_variant():
         if zone in ('bile', 'bilewet', 'veilroot'):
             colour, power = (.37, .17, .040), min(power, .63)
@@ -636,22 +744,40 @@ def glow_material(zone, hull=False):
     bsdf.inputs['Base Color'].default_value = (*[v * .14 for v in colour], 1)
     bsdf.inputs['Roughness'].default_value = .25
     if LOOK == 'grown' and zone == 'membrane':
-        # issue 1291 round D: the veils as dark wet skin in the hide's colour, not pale paper. The glow materials export as
-        # plain glTF factors (no baked map), so a node pattern here would export white: colour and roughness only.
+        # Kept for locked B21_11/B22_11 only; other Chorus hulls bake membrane into the parts atlas.
         bsdf.inputs['Base Color'].default_value = (.040, .029, .017, 1)
-        # run E: .34 caught the rim light as hot white spots at the veil tips (runs D2 and D3). A glTF factor cannot vary along
-        # the veil, so the whole veil goes satin: still a sheen, no pinpoint highlight.
         bsdf.inputs['Roughness'].default_value = .6
     bsdf.inputs['Emission Color'].default_value = (*colour, 1)
     bsdf.inputs['Emission Strength'].default_value = power
     material['ps_glow'] = 1
-    # issue 1291 run D2: the wet veils caught LookRim's full specular as hot white spots at the tips. Like the Eclipse and
-    # Hegemony glow materials, they take the soft rim (godot/render/look.gd) that the baked hull and parts already get.
     material['rim_soft'] = 1
     material['authored_look'] = 1
     if hull:
         material['hull_surface'] = 1
     return material
+
+
+def glow_material(zone, hull=False):
+    return _glow_material_from(GLOW, zone, hull=hull)
+
+
+def _locked_glow_material(zone, hull=False):
+    return _glow_material_from(LOCKED_GLOW, zone, hull=hull)
+
+
+def for_ship(code):
+    """Pin approved, installed B21_11 and B22_11 to their accepted stack so they never drift."""
+    if code not in LOCKED_GAME_CODES:
+        return None
+    from types import SimpleNamespace
+    return SimpleNamespace(**{
+        **globals(),
+        'ZONES': LOCKED_ZONES,
+        'GLOW': LOCKED_GLOW,
+        'GLOW_HULL': LOCKED_GLOW_HULL,
+        'surface_layers': _locked_surface_layers,
+        'glow_material': _locked_glow_material,
+    })
 
 
 # Interior Kit V2 (issue 1743, R416 Layer 3) under R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 3):

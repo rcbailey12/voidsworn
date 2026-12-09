@@ -87,6 +87,8 @@ def build(K):
     if _k._KITS not in sys.path:
         sys.path.append(_k._KITS)
     from chorus import plates, body
+    from chorus.armour_variants import active_variant
+    grown = active_variant() == 'C1+A3b'
     HP = _k.HP
     rnd = random.Random(1154)
     plates.register(_k)   # the armour shell's materials (R341)
@@ -114,6 +116,11 @@ def build(K):
                 'a dorsal spine gland: a puckered vent at the crown of a knoll on the back, short spines out of the knoll round it; it faces up and spits every way')
         K.spinal(fid, tuple(root), L_, r=r, slot=slot, weapon='bioplasma', inv='glands_f' if slot == 'F' else 'glands_t', style='gland', aim=tuple(a),
                  band=(-10, 0, 10, 20) if slot == 'F' else (20, 35, 50, 70), knoll=rk, spines=ns, seed=40 + int(fid[1:]), gland_at=0.5, note=what)
+        if grown:
+            for suf in ('%s_mount_flesh' % fid, '%s_mount_flesh2' % fid):
+                ob_ = _bpy.data.objects.get(suf)
+                if ob_ is not None:
+                    ob_.data.materials[0] = _k.mat('carapace')
         K.mass('Spine gland %s' % fid, _bpy.data.objects['%s_mount_flesh' % fid], 'flesh knoll', note=what.split(':')[0])
         # R341 (Ryan, Nov 19: close the gaps round the open skin): a ring of scutes round the gland knoll's lower slopes, under
         # its spines; the vent and the spines stay open
@@ -122,15 +129,23 @@ def build(K):
     pos, nrm = K.hpt(-1.55, math.pi / 2 + 0.18, out=-0.12)
     K.organ('SB1', HP.spine_bed(0.58, spines=15, seed=7), pos, nrm, fwd=(1, 0, 0), inv='spine_bed', what='spine bed, 1.2 across',
             note='a knoll aft of the glands studded with growing spines: the spent spines regrow here (regrow, regen 4)')
+    if grown:
+        ob_ = _bpy.data.objects.get('SB1_mount_flesh')
+        if ob_ is not None:
+            ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Spine bed', _bpy.data.objects['SB1_mount_flesh'], 'flesh knoll', note='the knoll aft of the dorsal glands')
     # the lumps of the back and shoulders: knolls of grown flesh between the glands (the picture's lumpy mass)
     items = []
-    # issue 1291: the lumps now grow in the skin (body.field); a few low knolls of bare pored flesh stay on the shoulders, under
-    # the shell's lower edge, where the concept's flesh bulges between the plates
+    # issue 1291: the lumps now grow in the skin (body.field); a few low knolls stay on the shoulders, blended into the carapace under C1+A3b
     for k, (x, th, rr) in enumerate(((2.6, 0.25, 0.42), (0.6, 0.15, 0.5), (-1.0, 0.3, 0.45), (2.3, 2.95, 0.4), (0.1, 2.9, 0.5), (-1.3, 2.8, 0.42))):
-        pos, nrm = K.hpt(x, th, out=-rr * 0.45)
+        pos, nrm = K.hpt(x, th, out=-rr * (0.55 if grown else 0.45))
         items.append((HP.knoll(rr, seed=70 + k, armour=False), HP.frame(pos, (1, 0, 0), nrm)))
     K.grown_hull('knolls', items, inv='knolls', kind='knoll')
+    if grown:
+        for suf in ('knolls_flesh', 'knolls_flesh2'):
+            ob_ = _bpy.data.objects.get(suf)
+            if ob_ is not None:
+                ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Back and shoulder knolls', _bpy.data.objects['knolls_flesh'], 'flesh', note='lumps of grown flesh over the back and shoulders')
 
     # ---------------- the bile sacs (round, along the lower flanks) and the hanging sacs ----------------
@@ -155,6 +170,8 @@ def build(K):
         K.organ(fid, HP.sac(rr * 1.1, h=rr * 1.4, seed=80 + i, kind='sac', glow=1, rim=0.45, hang=1.35, creases=5, veins=5, window='slit'), pos, hang, fwd=(1, 0, 0), inv='hanging_sacs',
                 what='hanging sac, %.1f across' % (2 * rr), note='a bile sac hanging under the belly: the spitter\'s deep reserve')
         K.mass('Hanging sac %d' % (i + 1), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac')
+        if grown:
+            caps.append(((fid + '_',), tuple(pos + hang * (rr * 0.33)), tuple(hang), rr * 1.1, 1.55, 0.45))
 
     # ---------------- siphons ----------------
     for side in (1, -1):
@@ -168,7 +185,7 @@ def build(K):
     for k, (y, z, r) in enumerate(VENTS):
         od = (0, 0.2, 1) if k == 0 else (0, 0.6 if y > 0 else -0.6, -0.8)
         K.engine('E%d' % (k + 1), (-3.25, y, z), r, 0.6, bell=1.0, body_r=r * 1.35, inv='vents', src='picture',
-                 kw=dict(trail='veil', trails=2, trail_len=1.45, out_dir=od, seed=k + 3, veil=3.0, fan=0.785, splay=26.0),
+                 kw=dict(trail='veil', trails=2, trail_len=1.45, out_dir=od, seed=k + 3, veil=3.0, fan=0.785, splay=26.0, clean_veil=grown),
                  note='pulse vent with two wide trailing veils, fanned away from the stern\'s centre')
     K.mass('Vents', _bpy.data.objects['E1_mount_flesh'], 'flesh', note='three pulse vents at the short stern')
 
