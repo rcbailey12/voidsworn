@@ -150,7 +150,8 @@ func _ss(a: float, b: float, x: float) -> float:
 # a CPU copy of the shared stroke (ls_line2), in pixels across the line
 func _stroke(d: float, px: float, fw: float) -> float:
 	var w := minf(maxf(LS.CORE_W, LS.CORE_PX * px), maxf(LS.CORE_MAX_PX, LS.CORE_PX) * px)
-	var core := _ss(-fw, 0.0, d) * (1.0 - _ss(w - 0.5 * fw, w + 0.5 * fw, d))
+	var aa := minf(fw, LS.AA_K * px)
+	var core := _ss(-aa, 0.0, d) * (1.0 - _ss(w - 0.5 * aa, w + 0.5 * aa, d))
 	var gl := LS.GLOW_K * clampf(1.0 - (d - w) / LS.GLOW_W, 0.0, 1.0) * (1.0 if d >= w else 0.0)
 	return maxf(core, gl)
 
@@ -233,7 +234,7 @@ func _capsule_joins() -> void:
 # Codex sol round 4: at the pixel floor the core keeps full strength at its centre, straight or diagonal, and fades into
 # the glow without a dark seam between them
 func _seam() -> void:
-	check(LS.GLSL.find("float core = smoothstep(-fw, 0.0, d) * (1.0 - smoothstep(w - 0.5 * fw, w + 0.5 * fw, d));") >= 0, "the core's outer fade is centred on the width (the copy below matches the shader)")
+	check(LS.GLSL.find("float aa = min(fw, LS_AA_K * px);") >= 0 and LS.GLSL.find("float core = smoothstep(-aa, 0.0, d) * (1.0 - smoothstep(w - 0.5 * aa, w + 0.5 * aa, d));") >= 0, "the core's outer fade is centred on the width (the copy below matches the shader)")
 	var px := 1.0   # a floor-width line: a world unit is far less than a pixel, so width is CORE_PX pixels
 	for fw in [px, px * sqrt(2.0)]:   # straight, then 45 degrees (fwidth overstates the diagonal)
 		var w := LS.CORE_PX * px
