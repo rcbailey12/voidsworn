@@ -39,6 +39,12 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   const pulls = {};
   const threads = [];
   const refspecs = [];
+  const existingIgnore = fs.readFileSync(path.join(workspace, '.gitignore'), 'utf8');
+  put(path.join(workspace, '.gitignore'), existingIgnore + '*.uid\n*.import\n__pycache__/\n.relay/\n');
+  put(path.join(workspace, 'godot/assets/ships/a4_props.gd'), 'extends Node\n');
+  put(path.join(workspace, 'tools/fixture/helper.py'), 'VALUE = 1\n');
+  git('-C', workspace, 'add', '.');
+  git('-C', workspace, 'commit', '-qm', 'add tracked ship script, python helper and ignore rules');
   const base = git('-C', workspace, 'rev-parse', 'main');
   const tree = git('-C', workspace, 'rev-parse', 'main^{tree}');
   const topic = git('-C', workspace, 'commit-tree', tree, '-p', base, '-m', 'published fixture work');
@@ -50,8 +56,8 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   const privateTip = git('-C', privateWork, 'rev-parse', 'HEAD');
   const repo = { full_name: 'rcbailey12/voidsworn' };
   const marker = 'fedcba9876543210';
-  function add(branch, { close = false, publish = true, changed = true, pullHead = false, state = 'completed', leaf, finished = old } = {}) {
-    const local = path.join(worktreeRoot, leaf || branch.replace('/', '-') + '-' + marker);
+  function add(branch, { close = false, publish = true, changed = true, pullHead = false, state = 'completed', leaf, dir = worktreeRoot, finished = old } = {}) {
+    const local = path.join(dir, leaf || branch.replace('/', '-') + '-' + marker);
     const sha = !changed ? base : publish || pullHead ? topic : privateTip;
     git('-C', workspace, 'worktree', 'add', '-qb', branch, local, sha);
     const number = 900 + threads.length;
@@ -121,7 +127,38 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   const hidden = add('neon/review-hidden', { close: true });
   git('-C', hidden.local, 'update-index', '--skip-worktree', 'tracked.txt');
   put(path.join(hidden.local, 'tracked.txt'), 'not published');
-  add('neon/review-name', { close: true, leaf: 'neon-review-unrelated-' + marker });
+  // Issue 3435: real T3 names (23-char truncated stems, renamed branches, 8..32 hex suffixes) go;
+  // hand-named folders, folders outside worktreeRoot, and unregistered folders stay.
+  const truncatedLeaf = add('neon/issue-912-look-r13e', { close: true, leaf: 'neon-issue-912-look-r13-' + marker });
+  const truncatedDashLeaf = add('neon/issue-912-galaxy-look-r2b', { close: true, leaf: 'neon-issue-912-galaxy--' + marker });
+  const renamedT3Code = add('neon/issue-913-renamed', { close: true, leaf: 't3code-a1b2c3d4-' + marker });
+  const shortHexLeaf = add('neon/issue-914-short-hex', { close: true, leaf: 't3code-01234567' });
+  const unmanagedLeaf = add('neon/review-name', { close: true, leaf: 'manual-checkout' });
+  const outsideRoot = add('neon/issue-915-outside', { close: true, dir: path.join(t3, 'worktrees', 'outside-root') });
+  const unregisteredLocal = path.join(worktreeRoot, 'neon-issue-916-unreg-' + marker);
+  put(path.join(unregisteredLocal, 'note.txt'), 'not a registered git worktree');
+  const unregisteredDir = {
+    local: unregisteredLocal,
+    branch: 'neon/issue-916-unreg',
+    id: '23456789-1234-4567-89ab-' + String(threads.length).padStart(12, '0'),
+    state: 'completed',
+    finished: old,
+  };
+  threads.push(unregisteredDir);
+  // Issue 3435: __pycache__/*.pyc is proven only when its .py source blob exists in HEAD. Ship .uid/.import
+  // sidecars stay on exact byte proof (Artoo on PR 3439: they can carry local import settings or IDs).
+  const shipSidecar = add('neon/issue-917-ship-sidecar', { close: true });
+  put(path.join(shipSidecar.local, 'godot/assets/ships/a4_props.gd.uid'), 'uid://fixture\n');
+  const pycCache = add('neon/issue-918-pyc', { close: true });
+  put(path.join(pycCache.local, 'tools/fixture/__pycache__/helper.cpython-312.pyc'), Buffer.from([0xde, 0xad, 0xbe, 0xef]));
+  const orphanSidecar = add('neon/issue-919-orphan-sidecar', { close: true });
+  put(path.join(orphanSidecar.local, 'godot/assets/ships/fixture/orphan.glb.import'), '[remap]\n');
+  const genSidecar = add('neon/issue-920-gen-sidecar', { close: true });
+  put(path.join(genSidecar.local, 'godot/gen/rebuilt.res.uid'), 'uid://gen\n');
+  const orphanPyc = add('neon/issue-921-orphan-pyc', { close: true });
+  put(path.join(orphanPyc.local, 'tools/fixture/__pycache__/orphan.cpython-312.pyc'), Buffer.from([0xde, 0xad, 0xbe, 0xef]));
+  const relayScratch = add('neon/issue-922-relay', { close: true });
+  put(path.join(relayScratch.local, '.relay/pic.png'), 'downloaded relay picture');
   // Work that is not on GitHub: saved, then removed after a day idle; kept (saved) before that.
   const oldWork = add('neon/issue-905-prompts', { close: true, publish: false });
   put(path.join(oldWork.local, 'notes/new.md'), 'unpushed note\n');
@@ -230,7 +267,7 @@ Clear-NeonThreads $now $false '' 300
     return match ? [match[1]] : [];
   }).sort();
   const removable = [review, round, picks, prompts, squash, pullOnly, open, noPr, stale, unknown, ignored, copiedHull, oldWork, reflog,
-    freshClean, staged, finishedAgent];
+    freshClean, staged, finishedAgent, truncatedLeaf, truncatedDashLeaf, renamedT3Code, shortHexLeaf, pycCache];
   assert.deepEqual(listed(dry, 'would remove'), [...removable, raced, racedHull].map(t => t.local).sort(), log);
   assert.deepEqual(listed(live, 'removed'), removable.map(t => t.local).sort(), log);
   for (const t of removable) assert(!fs.existsSync(t.local), `live run kept ${t.local}\n${log}`);
@@ -241,8 +278,17 @@ Clear-NeonThreads $now $false '' 300
   assert.match(live, /review-ignored-hull-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/sole export\.glb\)/);
   assert.match(live, /review-changed-hull-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/hull export\.glb\)/);
   assert.match(live, /review-race-hull-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/sole export\.glb\)/);
+  assert.match(live, /manual-checkout \(not a managed Neon worktree path\)/);
+  assert.match(live, /neon-issue-915-outside-[0-9a-f]+ \(not a managed Neon worktree path\)/);
+  assert.match(live, /neon-issue-916-unreg-[0-9a-f]+ \(not the registered Neon branch or worktree is locked\)/);
+  assert.match(live, /neon-issue-917-ship-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/a4_props\.gd\.uid\)/);
+  assert.equal(fs.readFileSync(path.join(shipSidecar.local, 'godot/assets/ships/a4_props.gd.uid'), 'utf8'), 'uid://fixture\n');
+  assert.match(live, /neon-issue-919-orphan-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/orphan\.glb\.import\)/);
+  assert.match(live, /neon-issue-920-gen-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/gen\/rebuilt\.res\.uid\)/);
+  assert.match(live, /neon-issue-921-orphan-pyc-[0-9a-f]+ \(unproven ignored file: tools\/fixture\/__pycache__\/orphan\.cpython-312\.pyc\)/);
+  assert.match(live, /neon-issue-922-relay-[0-9a-f]+ \(unproven ignored file: \.relay\//);
   for (const t of [locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced, merged, notLanded,
-    oldPathSurvives, failedAgent, newerAgent]) {
+    oldPathSurvives, failedAgent, newerAgent, unmanagedLeaf, outsideRoot, unregisteredDir, shipSidecar, orphanSidecar, genSidecar, orphanPyc, relayScratch]) {
     assert(fs.existsSync(t.local), `live run removed ${t.local}\n${log}`);
   }
   assert.match(live, /a running process names this folder/);
@@ -291,7 +337,7 @@ Clear-NeonThreads $now $false '' 300
   git('-C', restoreRaw, '-c', 'core.autocrlf=false', 'apply', path.join(oldSave, 'worktree.patch'));
   assert.deepEqual(fs.readFileSync(path.join(restoreRaw, 'notes/raw note.txt')), rawNote);
   assert.equal(folders.filter(f => f.startsWith('.')).length, 0, `no staging left behind: ${folders}`);
-  console.log('PASS janitor_neon_tests: exact GitHub and squash content proof, completed agent and bridge only, active or unknown processes kept, byte-exact patches restored, and work changed after proof kept');
+  console.log('PASS janitor_neon_tests: T3 real worktree names, outside/unregistered holds, proven pycache vs unproven ignored holds (ship sidecars kept on byte proof), exact GitHub and squash content proof, completed agent and bridge only, active or unknown processes kept, byte-exact patches restored, and work changed after proof kept');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };
