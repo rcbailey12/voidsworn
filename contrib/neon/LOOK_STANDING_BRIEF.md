@@ -1,0 +1,54 @@
+# Neon look and ear review standing brief
+
+Every Neon look or ear review in a `t3_neon` worktree follows these rules (issue 3441, RULEBOOK 3.3 and 6.9a, [Neon on the PC](../../docs/playbooks/pc.md#neon-on-the-pc), [Review protocol](../../docs/REVIEW_PROTOCOL.md)).
+
+## 1. Download relays and working scratch into `%TEMP%` outside the worktree
+
+Never create `.relay/`, `.relay_pics/`, `.relay_*/`, or local scratch folders inside your Git worktree, and never append `.relay*` lines to `.git/info/exclude` (that file is shared across all `t3_neon` worktrees).
+
+Why: `tools/pc/janitor_neon.ps1` fails closed on unproven ignored files inside a worktree (`unproven ignored file: .relay/`). An ignored `.relay*` folder keeps the finished 2.8 to 5.2 GB worktree on disk indefinitely.
+
+Use a dedicated folder under `$env:TEMP` outside the worktree for all relay clones, downloaded pictures, audio clips, ffmpeg dumps, scratch scripts, and intermediate crops, then delete that `%TEMP%` folder when the look finishes:
+
+```powershell
+# Example (Windows PowerShell 5.1): stage relay branch and working crops in %TEMP%
+$lookTmp = Join-Path $env:TEMP ("neon-look-<issue>-<run>-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$relayDir = Join-Path $lookTmp 'relay'
+$workDir = Join-Path $lookTmp 'work'
+$null = New-Item -ItemType Directory -Path $workDir -Force
+
+git clone --depth 1 --single-branch --branch pc-out-<job> https://github.com/rcbailey12/voidsworn-relay-2.git $relayDir
+
+# Inspect stills/clips/audio from $relayDir and write any scratch scripts or intermediate crops in $workDir.
+# Copy ONLY the final committed crops/sheets into contrib/neon/reviews/ (or the brief's Deliver to folder).
+
+# Remove the %TEMP% scratch folder before finishing the look:
+if ((Test-Path -LiteralPath $lookTmp)) {
+  Remove-Item -LiteralPath $lookTmp -Recurse -Force
+}
+```
+
+For older pre-Dec 7 2026 relay branches, clone from `https://github.com/rcbailey12/voidsworn-relay.git` into `$relayDir` the same way. If a look needs two relay branches (for example before and after, or bake and pilot), give each its own subfolder inside `$lookTmp` (`relay-a`, `relay-b`), never inside the worktree.
+
+## 2. Keep only tracked review deliverables in the worktree
+
+Only the review Markdown (`contrib/neon/reviews/look_*.md` or `ear_*.md`, matching [LOOK_TEMPLATE.md](LOOK_TEMPLATE.md) and [RYANS_BAR.md](../../docs/RYANS_BAR.md)) and its committed crop or sheet evidence files belong in the worktree.
+
+Before pushing, verify the worktree has no leftover untracked or ignored relay scratch:
+
+```powershell
+git status --porcelain=v1 --ignored
+```
+
+The output must contain no `.relay*`, no local crop scripts, and no temporary pictures or audio files inside the worktree.
+
+## 3. Janitor policy and clearing older `.relay*` worktrees
+
+`tools/pc/janitor_neon.ps1` intentionally has no blanket exemption for `.relay/` or `.relay_pics/` (unverified local scripts and crops stay protected). Once new looks keep relay scratch in `%TEMP%`, finished look worktrees are clean and remove themselves automatically after the 2-hour idle cutoff once pushed.
+
+To clear an older finished look worktree kept only for `.relay*` whose review record is already on GitHub (Board standing cleanup OK, R455):
+
+1. Confirm no active T3 thread or process is using the worktree.
+2. Confirm its `HEAD` is on `origin` (or merged on `origin/main`) and `git --no-optional-locks -C <worktree> status --porcelain=v1 --ignored` shows only `.relay*` entries (no unsaved tracked or untracked work).
+3. Verify each matched `.relay*` child is a plain directory (not a reparse point) and remove only those `.relay*` folders inside that finished worktree, then let the next janitor pass prove and remove the now-clean worktree automatically (or remove the worktree directly with `git -C C:\Users\rcbai\Downloads\voidsworn_test\t3_neon worktree remove <worktree>`).
+4. Once no old `.relay*` worktrees remain, remove the accumulated `.relay*` lines from `C:\Users\rcbai\Downloads\voidsworn_test\t3_neon\.git\info\exclude` so any accidental future `.relay*` folder inside a worktree shows up immediately as untracked (`??`) in `git status`.

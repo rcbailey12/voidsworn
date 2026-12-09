@@ -576,6 +576,7 @@ Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`, and treats ignored `__pycache__/*.pyc` bytecode as rebuildable only when its `.py` source blob exists in `HEAD`; ship `.uid`/`.import` sidecars stay on exact byte proof because they can hold local import settings or IDs (issue 3435).
+Neon look and ear reviews fetch `rcbailey12/voidsworn-relay-2` (or older `voidsworn-relay`) branches, scratch scripts and working crops into a dedicated folder under `%TEMP%` outside the worktree and remove that `%TEMP%` folder when the look finishes, keeping only the review Markdown and committed crops in the worktree (issue 3441, [LOOK_STANDING_BRIEF.md](../../contrib/neon/LOOK_STANDING_BRIEF.md)). Never create `.relay/`, `.relay_pics/` or `.relay_*/` inside the worktree or add `.relay*` lines to `.git/info/exclude`; `tools/pc/janitor_neon.ps1` intentionally keeps any worktree with unproven ignored `.relay*` files rather than exempting them.
 
 ## What the Board checks
 
