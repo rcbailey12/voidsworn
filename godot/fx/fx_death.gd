@@ -2055,6 +2055,17 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 	return null
 
 
+# Godot's headless Dummy renderer owns Mesh RIDs in a non-thread-safe RID_Owner (servers/rendering/dummy/storage/mesh_storage.h),
+# matching fx_ship.gd mesh_on_worker and stage_in.gd: creating ArrayMeshes on worker threads races with main-thread mesh calls
+# (such as BoxMesh.surface_get_arrays in hit_recipe_check) and corrupts RIDs into Nil vertex arrays in _cut_surface.
+static func worker_meshes_safe() -> bool:
+	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy"
+
+
+static func should_build_live_meshes(under_cover: bool, shared_cuts: Variant, allow_worker := worker_meshes_safe()) -> bool:
+	return not under_cover and shared_cuts == null and allow_worker
+
+
 # Gather the hull's settled surfaces on the main thread, then give the worker a read-only snapshot.
 static func precompute(fx, s, cause := "blast", under_cover := false, shared_cuts: Variant = null, refresh := false) -> void:
 	if fx.get("closed") == true:   # issue 1435: a released fx takes no new cuts
@@ -2167,8 +2178,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		cut = CutWork.new()
 		cut.inputs = inputs
 		cut.cover_cut = under_cover and shared_cuts != null   # issue 3038: only the load cover's cuts join the session store
-		# Load cover can share cut arrays across ships. Live cuts own their meshes so each wreck can paint its own surfaces.
-		cut.build_live_meshes = not under_cover and shared_cuts == null
+		# Load cover can share cut arrays across ships. Live cuts own their meshes on thread-safe renderers so each wreck can paint its own surfaces.
+		cut.build_live_meshes = should_build_live_meshes(under_cover, shared_cuts)
 		if not s.dead:
 			cut.skip_lods()
 		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
@@ -2655,6 +2666,12 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 			var hm: Array = pc.get("hull_mats", [])
 			hm.append(hull_mat)
 			pc["hull_mats"] = hm
+		var pose: Variant = sd.get("source_pose")
+		if pose is Transform3D and pose != Transform3D.IDENTITY and hull_mat.shader != null and hull_mat.shader.code.contains("uniform bool wreck_part_space"):
+			var pxf := pose as Transform3D
+			hull_mat.set_shader_parameter("wreck_part_space", true)
+			hull_mat.set_shader_parameter("wreck_to_part", pxf.affine_inverse())
+			hull_mat.set_shader_parameter("wreck_normal_to_part", pxf.basis.transposed())
 		if si < am.get_surface_count():
 			am.surface_set_material(si, hull_mat)
 		si += 1
@@ -2831,10 +2848,8 @@ static func _section_finish_maps(pc: Dictionary) -> Array[Texture2D]:
 	var skin: BaseMaterial3D
 	for sd: Dictionary in pc.get("surfs", []):
 		if sd.has("joint_face"): continue
-		var src: Material = sd.get("mat")
-		if src != null and src.has_meta("fx_hull_source"): src = src.get_meta("fx_hull_source")
-		if not src is BaseMaterial3D: continue
-		var b := src as BaseMaterial3D
+		var b := FRAGMENTS.TM.paint_of(sd.get("mat"))   # wound shader or trim pilot surface: the BaseMaterial3D under it (3065)
+		if b == null: continue
 		if sd.get("skin", false) and skin == null: skin = b
 		if not sd.get("interior", false): continue
 		var packed := HULL.interior_orm(b)
@@ -3238,7 +3253,8 @@ static func _trace_tell(pieces: Array) -> void:
 				edges.append(edge.position * grid)
 				edges.append(edge.size * grid)
 				seen[edge] = -1
-	pieces[0]["tell_mesh"] = PILOT.seam_mesh(edges)
+	if not edges.is_empty():
+		pieces[0]["tell_edges"] = edges
 
 
 static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: int) -> Array:
@@ -3520,9 +3536,10 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		pc["surfs"].append({"arrays": na, "mat": sd["mat"], "interior": sd.get("interior", false), "fmt": fmt, "tur": int(sd.get("tur", -1)), "skin": bool(sd.get("skin", false))})
 		if sd.get("room_finish", false): pc["surfs"][-1]["room_finish"] = true
 		if sd.get("kit_detail", false): pc["surfs"][-1]["kit_detail"] = true
+		if not sd.get("interior", false):
+			pc["surfs"][-1]["source_pose"] = xf
 		if sd.has("source_slot"):
 			pc["surfs"][-1]["source_slot"] = sd["source_slot"]
-			pc["surfs"][-1]["source_pose"] = xf
 		if sd.has("joint_face"):
 			pc["surfs"][-1]["joint_face"] = sd["joint_face"]
 			pc["surfs"][-1]["joint"] = sd["joint"]
@@ -4851,8 +4868,14 @@ static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMateri
 	if code.contains("uniform float hull_emission_energy") and code.contains(DEATH_LIGHTS_APPLY):
 		code = code.replace("uniform float death_age", "uniform bool death_glass_pigment = false;\nuniform float death_age")
 		code = code.replace(DEATH_LIGHTS_APPLY, DEATH_GLASS_PIGMENT + DEATH_LIGHTS_APPLY)
-		code = SH.patch(code, "void fragment() {", GLASS_WEB_FN + "\nvoid fragment() {")
-		code = HULL._inject(code, "fragment", "", GLASS_WEB_APPLY)
+		var web_fn := GLASS_WEB_FN
+		var web_apply := GLASS_WEB_APPLY
+		if code.contains("vec3 tm_dye("):
+			# issue 3065: a trim pilot surface has no emission map; its tm_dye (tint x mask x kmax) is the same pane dye
+			web_fn = web_fn.replace("textureGrad(hull_emission, ", "tm_dye(").replace("textureSize(hull_emission, 0)", "textureSize(tm_aux, 0)")
+			web_apply = web_apply.replace("textureGrad(hull_emission, ", "tm_dye(").replace("textureSize(hull_emission, 0)", "textureSize(tm_aux, 0)")
+		code = SH.patch(code, "void fragment() {", web_fn + "\nvoid fragment() {")
+		code = HULL._inject(code, "fragment", "", web_apply)
 	code = SH.patch(code, "clamp(fx_power, 0.0, 1.0)", "mix(1.0 - smoothstep(" + band + ", " + band + " + death_steps.z, death_age), clamp(fx_power, 0.0, 1.0), death_hold)")
 	mat.shader = HULL.shared_shader(code, "death power down " + str(code.hash()))
 	return mat
@@ -5235,6 +5258,10 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	var pieces: Variant = job.get("out")
 	if not pieces is Array or pieces.is_empty(): return -INF
 	var mesh := pieces[0].get("tell_mesh") as ArrayMesh
+	if mesh == null and pieces[0].has("tell_edges"):
+		mesh = PILOT.seam_mesh(pieces[0]["tell_edges"])
+		if mesh != null:
+			pieces[0]["tell_mesh"] = mesh
 	if mesh == null: return -INF
 	var old := s.get_meta("death_tell_mesh") as MeshInstance3D if s.has_meta("death_tell_mesh") else null
 	if is_instance_valid(old):

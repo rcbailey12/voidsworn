@@ -8,6 +8,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const TM := preload("res://render/trim_mask_material.gd")
 const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
@@ -1156,6 +1157,14 @@ static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
 	return paints.size() == specs.size()
 
 
+# Issue 3065 run 4: scrap plates painted from a trim pilot hull keep its fine detail and relief (TM.adopt_part_space).
+static func _trim_scrap(source, parts: Array) -> void:
+	var frame = TM.part_frame(source.meshes)
+	if frame == null: return
+	for part in parts:
+		TM.adopt_part_space(part as MeshInstance3D, frame)
+
+
 static func _release_part(prep: Dictionary, spec: Dictionary) -> MeshInstance3D:
 	var path: String = spec["path"]
 	var rows: Dictionary = prep["rows"]
@@ -1191,6 +1200,7 @@ static func no_cut_scrap(fx, source, key: String, frame: Transform3D, p: Vector3
 	var part := _mount_scrap(prep["first"])
 	part.set_meta("pilot_fallback_scrap", key)
 	throw_scrap(fx, part, frame, p, vel, size)
+	_trim_scrap(source, [part])
 	return true
 
 
@@ -1251,6 +1261,7 @@ static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal
 	cast.inherited = holder.global_transform.basis.inverse() * inherited
 	holder.add_child(cast)
 	cast._process(0.0)
+	_trim_scrap(source, cast.rows.map(func(r): return r["node"]))
 	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
 	return true
 
@@ -1289,5 +1300,6 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]) * 0.35, "velocity": _card(spec["velocity_card"]),
 			"spin": _card(spec["spin_rad"]), "release_seconds": float(spec["release_seconds"]) * (0.65 if big else 0.85)})
 	cast._process(0.0)
+	_trim_scrap(source, cast.rows.map(func(r): return r["node"]))
 	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
 	return true

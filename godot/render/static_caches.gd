@@ -11,6 +11,7 @@ const SCRIPTS := [
 	"res://render/shader_keep.gd",
 	"res://render/board.gd",
 	"res://render/look.gd",
+	"res://render/trim_mask_material.gd",   # issue 3065: the trim + mask pilot shader, its maps and trim arrays
 	"res://render/shader_cache.gd",
 	"res://render/sky_read.gd",
 	"res://scenes/battle/fx_stub.gd",

@@ -6,6 +6,7 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const LOOK := preload("res://fx/faction_look.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const TM := preload("res://render/trim_mask_material.gd")   # paint_of: the BaseMaterial3D behind a trim pilot surface (3065)
 const POOLS := preload("res://fx/fx_pool.gd")
 const PLATE := 0
 const RIB := 4
@@ -220,7 +221,7 @@ static func paint_patch(target, p: Vector3, out: Vector3) -> Dictionary:
 	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
 	var chart := PackedVector2Array([uv[a.x], uv[a.y], uv[a.z]]) if not uv.is_empty() else PackedVector2Array()
 	var from_part: Transform3D = (row["to_part"] as Transform3D).affine_inverse()
-	return {"material": material, "source": row["paint"], "uv": chart, "weights": weights,
+	return {"material": material, "source": row_paint(row), "uv": chart, "weights": weights,
 		"triangle": PackedVector3Array([from_part * vertices[a.x], from_part * vertices[a.y], from_part * vertices[a.z]]),
 		"contact": hit["position"],
 		"colors": PackedColorArray([colors[a.x], colors[a.y], colors[a.z]]) if not colors.is_empty() else PackedColorArray()}
@@ -248,18 +249,26 @@ static func _live_material(row: Dictionary) -> Material:
 	return mi.get_active_material(surface)
 
 
+# The row's paint from the BVH build; a trim pilot surface (a ShaderMaterial, so fx_hull stored null) gives its plain look.
+static func row_paint(row: Dictionary) -> BaseMaterial3D:
+	var paint := row.get("paint") as BaseMaterial3D
+	if paint == null and row.get("mi") is MeshInstance3D:
+		paint = TM.paint_of(_live_material(row))
+	return paint
+
+
 static func _finish_hit(target, hit: Dictionary, live: bool) -> Dictionary:
 	var patch := _face_patch(target, hit)
 	if patch.is_empty(): return {}
 	var row: Dictionary = patch["row"]
-	var paint := row["paint"] as BaseMaterial3D
+	var paint := row_paint(row)
 	var shader: ShaderMaterial
 	if live:
 		var material := _live_material(row)
-		if material is BaseMaterial3D:
-			paint = material
-		elif material is ShaderMaterial and material.has_meta("fx_hull_source"):
-			paint = material.get_meta("fx_hull_source") as BaseMaterial3D
+		var under := TM.paint_of(material)
+		if under != null:
+			paint = under
+		if material is ShaderMaterial and material.has_meta("fx_hull_source"):
 			shader = material
 	if paint == null: return {}
 	var arrays: Array = target.arrays_of(row["mesh"], int(row["surface"]))
@@ -270,7 +279,7 @@ static func _finish_hit(target, hit: Dictionary, live: bool) -> Dictionary:
 # fragment paint still comes from the original UVs.
 static func warm_source(target) -> void:
 	for row in target.hull.bvh_ranges:
-		var paint: BaseMaterial3D = row["paint"]
+		var paint := row_paint(row)
 		if paint != null and paint.albedo_texture != null:
 			target.arrays_of(row["mesh"], int(row["surface"]))
 
