@@ -777,7 +777,7 @@
         0.5
       ],
       "seconds": 1.6,
-      "mode": "cpu-smoke",
+      "mode": "optix-full",
       "card_width": 4.0,
       "arc_ends_uv": [
         0.09499999999999997,
@@ -786,39 +786,123 @@
       "maps": {
         "flash": {
           "kind": "lw_flash_meridian_death",
-          "pixels": 1024,
+          "pixels": 1536,
           "origin_uv": [
             0.5,
             0.5
           ],
-          "life": 0.34
+          "life": 0.34,
+          "files": {
+            "color": {
+              "name": "lw_flash_meridian_death_color.png",
+              "sha256": "791c4a8ee28be79da56a7bbb6a117fcc912ce5a52ce14c1735f77e441fa4b815"
+            },
+            "flow": {
+              "name": "lw_flash_meridian_death_flow.png",
+              "sha256": "1d2abcb0e9083da3cec60bf99ffa5e13a7edd29f13a0aa2c23bbd2f20be37ebc"
+            },
+            "thickness": {
+              "name": "lw_flash_meridian_death_thickness.png",
+              "sha256": "2f984115c465309eed86758380b996f727a70b7aa60c2759a4c7c01a17b64e05"
+            }
+          },
+          "flow": false
         },
         "arc": {
           "kind": "lw_arc_meridian_death",
-          "pixels": 1024,
+          "pixels": 1536,
           "origin_uv": [
             0.5,
             0.5
           ],
-          "life": 0.24
+          "life": 0.24,
+          "files": {
+            "color": {
+              "name": "lw_arc_meridian_death_color.png",
+              "sha256": "98308dd4e32f1a69188516272656e96d6ba294043e39618c49b992e71ff35a16"
+            },
+            "flow": {
+              "name": "lw_arc_meridian_death_flow.png",
+              "sha256": "dd7d762849adc10dcb4f71d0abb59c8db2337089a255dbcace8944f5f8aba56e"
+            },
+            "thickness": {
+              "name": "lw_arc_meridian_death_thickness.png",
+              "sha256": "2d6e31de1c7e83af1c7c31812e9477227a020f38c530ec6c347e1e7d264dc355"
+            }
+          },
+          "flow": false
         },
         "pop": {
           "kind": "lw_pop_meridian_death",
-          "pixels": 1024,
+          "pixels": 1536,
           "origin_uv": [
             0.5,
             0.5
           ],
-          "life": 0.26
+          "life": 0.26,
+          "files": {
+            "color": {
+              "name": "lw_pop_meridian_death_color.png",
+              "sha256": "be59a883feb58dafa3c8852e564a4ebc3413fd7f9dceb7f4c0cb47f05a691c0a"
+            },
+            "flow": {
+              "name": "lw_pop_meridian_death_flow.png",
+              "sha256": "d4dc9a391d04e1f4bce5284e09d866779482230b3f6c77db084457fb5a9a6aba"
+            },
+            "thickness": {
+              "name": "lw_pop_meridian_death_thickness.png",
+              "sha256": "9cf25b5e635b8a97439999e4b391dc80d0183a4480ada5c93a006ea0b13deb0d"
+            }
+          },
+          "flow": false
         },
         "sparks": {
           "kind": "lw_sparks_meridian_death",
-          "pixels": 1024,
+          "pixels": 1536,
           "origin_uv": [
             0.15000000000000002,
             0.5
           ],
-          "life": 0.55
+          "life": 0.55,
+          "files": {
+            "color": {
+              "name": "lw_sparks_meridian_death_color.png",
+              "sha256": "46a9a0db1d8433beb790da09235f37d646bbdc7e31dabfe94bf8c04f114eed90"
+            },
+            "flow": {
+              "name": "lw_sparks_meridian_death_flow.png",
+              "sha256": "e58acae097a3b13dfd5ded9e0d89e58efe0efae45cd776686d837ecf517816a6"
+            },
+            "thickness": {
+              "name": "lw_sparks_meridian_death_thickness.png",
+              "sha256": "c45d68460cf5e4900b750abca1b493fc8f4c31055f773e2b9ed3ca1a51fc56ef"
+            }
+          },
+          "flow": false
+        },
+        "smoke": {
+          "kind": "lw_smoke_meridian_death",
+          "pixels": 1536,
+          "origin_uv": [
+            0.175,
+            0.5
+          ],
+          "life": 1.6,
+          "files": {
+            "color": {
+              "name": "lw_smoke_meridian_death_color.png",
+              "sha256": "cb0a3b7e4b0dbd0c5db244944165f85538bb6f547b2902e96c15d27c84535f91"
+            },
+            "flow": {
+              "name": "lw_smoke_meridian_death_flow.png",
+              "sha256": "62f4b87362fd26bd11395674e3c66a2948c6be5558258d6009b02562a13fc49c"
+            },
+            "thickness": {
+              "name": "lw_smoke_meridian_death_thickness.png",
+              "sha256": "b4e63891182fb4f0d6db65f6f7b8a224503232b42f298bae5bc30fbd0e0cbe02"
+            }
+          },
+          "flow": true
         }
       }
     }

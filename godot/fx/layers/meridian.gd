@@ -23,10 +23,14 @@ const LIFT_SHARE := 0.04     # the split cards sit on the deck over the cut, thi
 const POP_SHARE := 0.055     # a chain or wreck pop's half length, as a share of the hull's length (beat 1)
 const HOLD := 0.60           # the cold light held on the torn faces after the split (Sunward SPLIT_FIRE_HOLD)
 const HOLD_PEAK := 3.6
-const SPARK_SHARE := 0.55    # a split spark burst's card width, as a share of the beam
-const MIST_AT := 0.12        # the coolant vents this long after the split
-const MIST_SHARE := 1.40     # a vent card's width, as a share of the beam
-const MIST_LIFE := 1.60
+const SPARK_SHARE := 0.32    # a split spark burst's card half-width, as a share of the beam (tight to the parting gap)
+const MIST_AT := 0.10        # the coolant vents this long after the split
+const MIST_SHARE := 1.25     # a vent card's width, as a share of the beam
+const MIST_LIFE := 1.90
+const MIST_TAIL_AT := 0.55   # secondary lingering coolant vent so the parting gap stays filled through +4.5 s
+const MIST_TAIL_LIFE := 2.10
+const TELL_BEATS_BIG := [0.24, 0.36, 0.49, 0.57, 0.70, 0.83, 0.93]
+const TELL_BEATS_SMALL := [0.30, 0.52, 0.74, 0.90]
 const TICKS := [0.85, 1.30, 1.75]   # late arcs after the busbar arcs start (seconds)
 const FACE_POPS := [0.45, 0.72, 1.05, 1.40, 1.80, 2.20]   # torn-face capacitor pops after the arcs start (seconds)
 const TELL := Color(0.16, 0.52, 1.0)  # the seam tell's body: saturated electric blue, so AgX keeps it blue on pale steel
@@ -58,9 +62,9 @@ static func light_col() -> Color:
 	return Color(float(v[0]), float(v[1]), float(v[2])) if v is Array and v.size() >= 3 else Color(0.62, 0.8, 1.0)
 
 
-## True once the authored set is published (registry.json meridian_death, every layer loadable).
+## True once the authored set is published (registry.json meridian_death, all five Option B layers loadable).
 static func ready() -> bool:
-	for layer in ["flash", "arc", "pop", "sparks"]:
+	for layer in ["flash", "arc", "pop", "sparks", "smoke"]:
 		if PILOT.bindings(KEY, layer).is_empty(): return false
 	return true
 
@@ -152,7 +156,7 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	var half: float = site[2]
 	var up: Vector3 = (frame as Transform3D).basis.y.normalized() if frame is Transform3D else Vector3.UP
 	var lift := up * W * LIFT_SHARE
-	var power := 2.2 if not soft else 1.0
+	var power := 2.6 if not soft else 1.0
 	card(fx, s, "flash", bar + lift, along, fx.now, half / FLASH_REACH * 2.0, power, soft, frame)
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
 	var cross := up.cross(along).normalized()   # along the hull: out of the two torn faces
@@ -160,17 +164,24 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 		# Two busbar arcs strike along the seam a beat apart, either side of the discharge.
 		for i in 2:
 			var o: Vector3 = bar + lift + cross * W * (0.05 if i == 0 else -0.05)
-			card(fx, s, "arc", o, along, fx.now + 0.03 + 0.05 * i, half / ARC_REACH * 2.0 * (0.9 - 0.15 * i),
-				power * 0.8, soft, frame, 1.0, Vector3.ZERO, _seen(fx, along), PI if i == 1 else 0.0)
-		# Sparks and conduit glints out of both faces, toward the camera's side.
-		for sgn: float in [1.0, -1.0]:
-			var dir := (up * 0.7 + cross * sgn).normalized()
-			card(fx, s, "sparks", bar + lift, dir, fx.now + 0.02, W * SPARK_SHARE * 2.0, 1.6, soft, frame, 1.0, inherited)
-		# Coolant and ozone vent out of both faces of the gap with the wreck.
-		for sgn: float in [1.0, -1.0]:
-			var dir := (up * 0.55 + cross * sgn).normalized()
-			card(fx, s, "smoke", bar, dir, fx.now + MIST_AT + (0.0 if sgn > 0.0 else 0.07), W * MIST_SHARE, 1.0, soft,
-				frame, MIST_LIFE / maxf(life("smoke"), 0.01), inherited)
+			card(fx, s, "arc", o, along, fx.now + 0.04 + 0.06 * i, half / ARC_REACH * 2.0 * (0.92 - 0.14 * i),
+				power * 0.85, soft, frame, 1.0, Vector3.ZERO, _seen(fx, along), PI if i == 1 else 0.0)
+		# Sparks and conduit glints out of both faces, tight to the parting gap.
+		for i in 2:
+			var sgn := 1.0 if i == 0 else -1.0
+			var dir := (up * 0.65 + cross * sgn).normalized()
+			card(fx, s, "sparks", bar + lift, dir, fx.now + 0.02 + 0.04 * i, W * SPARK_SHARE * 2.0, 1.4, soft, frame,
+				1.0, inherited, 1.0, _r(bar, 11 + i, -0.22, 0.22))
+		# Coolant and ozone vent out of both faces of the gap, plus a slower lingering vent filling the aftermath gap.
+		var smoke_base := maxf(life("smoke"), 0.01)
+		for i in 2:
+			var sgn := 1.0 if i == 0 else -1.0
+			var dir := (up * 0.50 + cross * sgn).normalized()
+			card(fx, s, "smoke", bar + cross * W * 0.06 * sgn, dir, fx.now + MIST_AT + 0.12 * i, W * MIST_SHARE, 1.0,
+				soft, frame, MIST_LIFE / smoke_base, inherited, 1.0, _r(bar, 20 + i, -0.28, 0.28))
+		var tail_dir := (up * 0.65 + along * (_r(bar, 25, -0.35, 0.35))).normalized()
+		card(fx, s, "smoke", bar, tail_dir, fx.now + MIST_TAIL_AT, W * MIST_SHARE * 0.92, 0.88, soft, frame,
+			MIST_TAIL_LIFE / smoke_base, inherited * 0.8, 1.0, _r(bar, 26, -0.35, 0.35))
 	# Both torn faces catch one cold flash, then a held blue-white light, from the gap's centre (light, not a picture).
 	var lc := light_col()
 	if soft:
@@ -192,15 +203,34 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 	along = along.normalized() if along.length_squared() > 1e-6 else nn.cross(Vector3.RIGHT).normalized()
 	var half := minf(L * POP_SHARE * b, W * GAP_SHARE)
 	card(fx, src, "pop", p, along, at, half / POP_REACH * 2.0, 1.5 if not soft else 0.7, soft, frame, 1.0,
-		Vector3.ZERO, 1.0, _r(p, 1, 0.0, TAU) * 0.0)
+		Vector3.ZERO, 1.0, _r(p, 1, 0.0, TAU))
 	if fx.quality == "low": return
-	card(fx, src, "sparks", p, nn, at + 0.01, half * 3.0, 1.2, soft, frame, 0.7,
-		src.get_meta("death_velocity", Vector3.ZERO) * 0.5)
+	card(fx, src, "sparks", p, nn, at + 0.01, half * 2.4, 1.2, soft, frame, 0.7,
+		src.get_meta("death_velocity", Vector3.ZERO) * 0.5, 1.0, _r(p, 2, -0.35, 0.35))
+
+
+## Authored pre-split tell beat on the hull's exact cut seam: capacitor pop, spark burst, cold fill light and (on later
+## beats) a short seam-skimming busbar arc so +0.6 to +2.0 s reads rich beside Sunward V17_37 without touching fx.rng.
+static func tell_beat(fx, s, p: Vector3, n: Vector3, frame: Transform3D, idx: int, p2 := Vector3.INF) -> void:
+	if not p.is_finite(): return
+	var k := clampf(float(idx) / 6.0, 0.0, 1.0)
+	var beat := lerpf(0.48, 0.85, k)
+	pop(fx, s, p, n, fx.now, fx.reduce_flashing, frame, beat)
+	var nn := n.normalized() if n.length_squared() > 1e-6 else Vector3.UP
+	fx.light(p + nn * s.hull.W * 0.03, fx.now, 0.24, lerpf(1.4, 2.8, k), light_col(), 3, s.hull.L * 0.26)
+	if fx.quality != "low" and idx >= 1 and p2.is_finite():
+		var d := p2 - p
+		var dist := d.length()
+		if dist >= s.hull.W * 0.08 and dist <= s.hull.W * 0.75:
+			card(fx, s, "arc", (p + p2) * 0.5 + nn * s.hull.W * 0.02, d, fx.now + 0.015, dist / ARC_REACH,
+				1.6 if not fx.reduce_flashing else 0.8, fx.reduce_flashing, frame, 0.75, Vector3.ZERO,
+				_seen(fx, d), PI if _r(p, 17 + idx, 0.0, 1.0) > 0.5 else 0.0)
 
 
 ## A chain blast's release before the split (fx_death _chain_blast), in place of the shared puff: a spark burst.
 static func chain_sparks(fx, s, p: Vector3, n: Vector3, inherited: Vector3) -> void:
-	card(fx, s, "sparks", p, n, fx.now, s.hull.L * 0.14, 1.3, false, null, 0.8, inherited)
+	card(fx, s, "sparks", p, n, fx.now, s.hull.L * 0.12, 1.3, false, null, 0.8, inherited, 1.0,
+		_r(p, 3, -0.35, 0.35))
 
 
 ## A busbar arc across the gap (fx_death _arc_strike_inner), end to end on the two torn faces, and a fork off it.

@@ -69,14 +69,17 @@ copy /y "%OJ_REPO%\godot\bench\look_moments_3139.json" "%OJ_OUT%\look_moments_31
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "could not copy the rows file into %OJ_OUT%" & exit /b 1)
 copy /y "%OJ_REPO%\tools\pc\jobs\death_3139_report.js" "%OJ_OUT%\death_3139_report.js" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "could not copy the report script into %OJ_OUT%" & exit /b 1)
+if not exist "%OJ_REPO%\tools\pc\jobs\check_meridian_registry.js" (call "%JW%" fail "head %2 has no tools/pc/jobs/check_meridian_registry.js" & exit /b 1)
+set "JW_CONTINUE=1" & set "JW_STEP=%1 meridian registry gate" & call "%JW%" run 120 "%JW_NODE%" "%OJ_REPO%\tools\pc\jobs\check_meridian_registry.js" "%OJ_REPO%" > "%O%\registry_gate.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head %2 failed meridian_death optix-full registry gate, see head\registry_gate.txt" & exit /b 1)
 :one_import
 set "JW_CONTINUE=1" & set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 set "JW_CONTINUE=1" & set "JW_STEP=%1 look bench rows" & set "JW_EXPECT=%O%\look\bench.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%O%\look" --part moments --moments "%OJ_OUT%\look_moments_3139.json" --commit %2 > "%O%\look.txt" 2>&1
 if errorlevel 1 exit /b 1
-findstr /l /c:"SCRIPT ERROR" "%O%\look.txt" > "%O%\script_errors.txt"
-if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: the look bench logged a script error, see %1\script_errors.txt")
+findstr /l /c:"SCRIPT ERROR" /c:"PILOT.draw: missing registry layer" "%O%\look.txt" > "%O%\script_errors.txt"
+if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: the look bench logged a script or missing-pilot error, see %1\script_errors.txt")
 exit /b 0
 
 rem ---- summary.md: every expected row and camera per side, the two sides' fleets. Exit 1 = INCOMPLETE.

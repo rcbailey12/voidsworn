@@ -69,7 +69,7 @@ lines.push('');
 for (const side of ['head', 'control']) {
   const log = read(path.join(out, side, 'look.txt'));
   if (log === null) { problems.push(`${side}/look.txt is missing`); continue; }
-  for (const l of log.split(/\r?\n/)) if (/LOOK_BENCH (FAIL|CODE MISMATCH)|SCRIPT ERROR/.test(l)) problems.push(`${side}: ${l.trim()}`);
+  for (const l of log.split(/\r?\n/)) if (/LOOK_BENCH (FAIL|CODE MISMATCH)|SCRIPT ERROR|PILOT\.draw: missing registry layer/.test(l)) problems.push(`${side}: ${l.trim()}`);
 }
 
 // opus_job_head writes each checkout's measured fleet to <out>\<name>_ships_identity.txt.

@@ -24,6 +24,7 @@ from pack_pilots import ROOT, verify_atlases
 
 NAME = 'meridian_death'
 LAYERS = ('flash', 'arc', 'pop', 'sparks', 'smoke')
+FLOW_LAYERS = ('smoke',)   # Issue 3139 run 6: Horn-Schunck optical flow on continuous smoke only; sparse electrical layers play frame to frame
 URI = 'res://fx/atlases/layer_pilots/'
 BG = (11, 17, 30)
 
@@ -52,16 +53,18 @@ def pack(bake, out):
     cells = {}
     for layer in layers:
         kind = f'lw_{layer}_{NAME}'
-        atlases, meta = pack_death.make_atlases(bake / NAME / layer, blur_px=0, levels=None, use_detail=True)
+        use_flow = layer in FLOW_LAYERS
+        atlases, meta = pack_death.make_atlases(bake / NAME / layer, blur_px=0, levels=None, use_detail=True,
+                                                compute_flow=use_flow)
         folder = out / 'layer_pilots' / kind
         paths = pack_death.write_atlases(atlases, folder, kind, URI + kind, import_color=True)
-        peaks = verify_atlases(paths, pixels, layer)
+        peaks = verify_atlases(paths, pixels, layer, require_flow=use_flow)
         event['maps'][layer] = dict(kind=kind, pixels=pixels, origin_uv=record['origins'][layer],
-                                    life=record['life'][layer], max_alpha_per_frame=peaks,
+                                    life=record['life'][layer], flow=use_flow, max_alpha_per_frame=peaks,
                                     files={ch: dict(name=p.name, sha256=sha(p), bytes=p.stat().st_size)
                                            for ch, p in paths.items()})
         cells[layer] = atlases[0]
-        print(f'PACKED {kind} {sum(p.stat().st_size for p in paths.values()):,} bytes', flush=True)
+        print(f'PACKED {kind} (flow={use_flow}) {sum(p.stat().st_size for p in paths.values()):,} bytes', flush=True)
     (out / 'meridian_event.json').write_text(json.dumps(event, indent=2) + '\n', encoding='utf-8')
     sheet(cells, pixels, src['mode'], out / 'meridian_death_review.png')
 
@@ -73,7 +76,7 @@ def sheet(cells, pixels, mode, target):
     board = Image.new('RGB', (left + size * len(pick) + 10, top + size * len(cells) + 10), BG)
     draw = ImageDraw.Draw(board)
     font = ImageFont.load_default(size=13)
-    draw.text((10, 10), f'MERIDIAN DEATH  /  issue 3139 run 5  /  {mode}  /  {pixels} px sheets  /  bake, not in game',
+    draw.text((10, 10), f'MERIDIAN DEATH  /  issue 3139 run 6  /  {mode}  /  {pixels} px sheets  /  bake, not in game',
               fill=(240, 236, 220), font=font)
     n = pixels // 4
     for r, layer in enumerate(cells):
@@ -114,9 +117,11 @@ def install(out, root, proof=False):
     for layer in layers:
         kind = event['maps'][layer]['kind']
         shutil.copytree(out / 'layer_pilots' / kind, dest / kind, dirs_exist_ok=True)
-        for f in event['maps'][layer].pop('files').values():
-            f.pop('bytes')
-        event['maps'][layer].pop('max_alpha_per_frame')
+        # Keep the verified sha256 receipt in registry.json so DEATH3139R6's registry gate can check every sheet.
+        for f in event['maps'][layer]['files'].values():
+            f.pop('bytes', None)
+        event['maps'][layer].setdefault('flow', layer in FLOW_LAYERS)
+        event['maps'][layer].pop('max_alpha_per_frame', None)
     reg_path = dest / 'registry.json'
     registry = json.loads(reg_path.read_text(encoding='utf-8'))
     registry['events'][NAME] = event

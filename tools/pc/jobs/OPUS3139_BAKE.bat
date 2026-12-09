@@ -1,6 +1,6 @@
 @echo off
-rem Issue 3139 run 5 (RULEBOOK 6.9a, R492; Ryan's Dec 8 card "Option B: 5 baked sheets"): bake the Meridian death's five
-rem authored layers on the PC and pack them in the shared pilot atlas format. The Board queues it with the reviewed
+rem Issue 3139 run 6 (RULEBOOK 6.9a, R492; Ryan's Dec 8 card "Option B: 5 baked sheets"): bake the Meridian death's five
+rem authored layers on the PC and pack them in the shared pilot atlas format (flow on smoke only; sparse layers frame to frame). The Board queues it with the reviewed
 rem 40-character commit of the 3139 branch head:
 rem   OPUS3139_BAKE.bat <head commit>
 rem Steps, all under the watchdog from tools_live (opus_job_head.bat):
@@ -65,6 +65,6 @@ set "PC_GPU_WEIGHT="
 set "PC_GPU_SHARED_WHY="
 set "JW_STEP=meridian pack and verify" & set "JW_EXPECT=%P%\meridian_event.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/pilot/pack_meridian.py pack "%B%" "%P%" > "%OJ_OUT%\pack.txt" 2>&1
 if errorlevel 1 (popd & exit /b 1)
-copy /y "%P%\meridian_death_review.png" "%OJ_OUT%\meridian_death_review_3139r5_bake.png" > nul
+copy /y "%P%\meridian_death_review.png" "%OJ_OUT%\meridian_death_review_3139r6_bake.png" > nul
 popd
 exit /b 0

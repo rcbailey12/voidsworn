@@ -160,19 +160,24 @@ func _run() -> void:
 	check((heg["ember"] as Vector3).z > 0.9 if heg.get("ember") is Vector3 else false, "hegemony: its tear is blue-white")
 	check(int(heg.get("gutter", 0)) == 0, "hegemony: no GUTTER glow ball at the split or on any pop (%d)" % int(heg.get("gutter", 0)))
 	check(int(heg.get("merid_drawn", 0)) == 0, "hegemony: no code-drawn Meridian picture, only baked meridian_death cards (%d)" % int(heg.get("merid_drawn", 0)))
-	for layer in ["flash", "arc", "pop", "sparks"]:
+	var me := PILOT.event(PILOT.MERIDIAN)
+	check(MERIDIAN.ready() and str(me.get("mode", "")) == "optix-full",
+		"hegemony: meridian_death registry is optix-full with all five Option B layers loadable (mode=%s)" % str(me.get("mode", "")))
+	for layer in ["flash", "arc", "pop", "sparks", "smoke"]:
+		var row: Dictionary = me.get("maps", {}).get(layer, {})
+		check(int(row.get("pixels", 0)) == 1536, "hegemony: %s map is 1536 px (%d)" % [layer, int(row.get("pixels", 0))])
 		check(int(heg.get("merid_" + layer, 0)) >= 1, "hegemony: the death draws the baked %s card (%d)" % [layer, int(heg.get("merid_" + layer, 0))])
+	check(int(heg.get("merid_smoke", 0)) >= 2, "hegemony: the coolant vent leaves the gap (%d cards)" % int(heg.get("merid_smoke", 0)))
+	check(int(heg.get("merid_pop_spun", 0)) >= 1, "hegemony: capacitor pops carry non-zero spin (%d spun)" % int(heg.get("merid_pop_spun", 0)))
+	check(bool(heg.get("merid_flow_ok", false)), "hegemony: sparse layers play frame to frame and smoke keeps optical flow")
+	check((heg.get("pilot_missing", []) as Array).is_empty(), "hegemony: zero missing pilot registry layers during death (%s)" % str(heg.get("pilot_missing", [])))
 	check(float(heg.get("gap_half_len", INF)) <= float(heg["beam"]) * MERIDIAN.GAP_SHARE + 1e-4,
 		"hegemony: the split's discharge stays inside the gap (half length %.2f, beam %.2f)" % [float(heg.get("gap_half_len", INF)), float(heg["beam"])])
 	check(float(heg.get("gap_out", INF)) <= 1e-3, "hegemony: the split discharge's ends stay over the hull across the beam (%.3f out)" % float(heg.get("gap_out", INF)))
 	var tip: Variant = heg.get("tell_tip")
 	check(tip is Vector3 and (tip as Vector3).is_equal_approx(Vector3(MERIDIAN.TIP.r, MERIDIAN.TIP.g, MERIDIAN.TIP.b)), "hegemony: the exact seam tell runs a cyan tip (%s)" % str(tip))
-	# The Mantaflow vent bakes on the PC only; a cloud proof set has no smoke map, so the vent cards are checked once it exists.
-	if not PILOT.bindings(PILOT.MERIDIAN, "smoke").is_empty():
-		check(int(heg.get("merid_smoke", 0)) >= 2, "hegemony: the coolant vent leaves the gap (%d cards)" % int(heg.get("merid_smoke", 0)))
-	else:
-		print("NOTE hegemony: no baked meridian_death smoke map yet (cloud proof set); vent check skipped")
 	check(int(heg.get("ticks", 0)) >= 2, "hegemony: late capacitor ticks snap in the drifting halves (%d)" % int(heg.get("ticks", 0)))
+	_check_pilot_missing_layer_fails_loudly()
 	# Hullbreakers
 	check(int(ash["plates_before_split"]) > int(today["plates_before_split"]), "corsair: patch plates tear loose before the split (%d against plain %d)" % [ash["plates_before_split"], today["plates_before_split"]])
 	_wreck_caps([ecl, sun, heg, ash], glass, flesh)
@@ -367,6 +372,13 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				res["pics"] += 1
 				res["styled"] += 1
 				res["merid_" + layer] = int(res.get("merid_" + layer, 0)) + 1
+				var want_no_flow := layer != "smoke"
+				var flow_match := bool(m.get_shader_parameter("meridian_no_flow")) == want_no_flow \
+					and bool(m.get_shader_parameter("meridian_smoke")) == (layer == "smoke") \
+					and bool(m.get_shader_parameter("meridian_electric")) == (layer != "smoke")
+				res["merid_flow_ok"] = bool(res.get("merid_flow_ok", true)) and flow_match
+				if layer == "pop" and absf(float(m.get_shader_parameter("pic_spin"))) > 0.001:
+					res["merid_pop_spun"] = int(res.get("merid_pop_spun", 0)) + 1
 				if layer == "flash":   # only the split draws the flash layer
 					res["core_flash"] += 1
 					# visible half length along the tear, and both ends in the hull's own frame inside its box across the beam
@@ -403,6 +415,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	res["core_refused"] = s.get_meta("ls_core_refused") if s.has_meta("ls_core_refused") else null
 	res["ribbons"] = _emitted(fx, "rib") - rib0
 	res["ticks"] = (s.get_meta("death_ticks", []) as Array).size()
+	res["pilot_missing"] = (fx.dstate.get("pilot_missing_layers", []) as Array).duplicate()
 	res["beam"] = float(s.hull.W)
 	var arcs: Array = s.get_meta("death_arcs", [])
 	res["arcs"] = arcs.size()
@@ -490,6 +503,19 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	check(organ.is_equal_approx(_rgb(LOOK.of("chorus")["interior"]["roles"]["organ"])) and organ.x > organ.y and organ.y > organ.z
 		and slag.contains("flesh = cap_albedo * mix(") and slag.contains(": flesh;"),
 		"chorus: fibres shade crimson-umber organ tissue, with red above green above blue")
+
+
+func _check_pilot_missing_layer_fails_loudly() -> void:
+	var fx = FX.new()
+	root.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high"})
+	var pic := PILOT.draw(fx, PILOT.MERIDIAN, "nonexistent_layer", Vector3.ZERO, Vector3.UP, 0.0, 1.0, 0.3, 1.0,
+		0.0, false, null, null, Vector3.ZERO, null, true)
+	var missed: Array = fx.dstate.get("pilot_missing_layers", [])
+	check(pic == null and missed.has("meridian_death/nonexistent_layer") and not fx.notes.is_empty(),
+		"PILOT.draw fails loudly when a registry layer is missing (%s)" % str(missed))
+	fx.queue_free()
 
 
 func _rgb(v: Variant) -> Vector3:

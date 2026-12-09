@@ -5381,6 +5381,33 @@ static func _queue_chain_blasts(fx, s, T: float, tl: DeathTimeline, cause: Strin
 	if s.has_meta("glass_tell_origin"): return
 	for i in tl.chain.size():
 		fx.later(T + float(tl.chain[i]), _chain_blast.bind(fx, s, i, tl, cause, T))
+	# Issue 3139 run 6: enrich Meridian's pre-split tell (+0.5 to +2.0 s) with authored capacitor pops, spark bursts
+	# and short seam arcs along the exact cut lines without touching fx.rng.
+	if MERIDIAN.active(s) and tl.cut >= 0.7:
+		var beats: Array = MERIDIAN.TELL_BEATS_BIG if s.death_big else MERIDIAN.TELL_BEATS_SMALL
+		for i in beats.size():
+			var at := float(beats[i]) * tl.cut
+			if at < tl.cut - 0.06:
+				fx.later(T + at, _meridian_tell_beat.bind(fx, s, i, beats.size()))
+
+
+static func _meridian_tell_beat(fx, s, i: int, total: int) -> void:
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
+	var line_b: bool = s.has_meta("death_line_b") and i % 2 == 1
+	var frac := lerpf(-0.72, 0.72, (float(i) + 0.5) / float(maxi(total, 1)))
+	var hit := _tear_point(s, frac, line_b)
+	if hit.is_empty(): hit = _tear_point(s, frac * 0.5, line_b)
+	if hit.is_empty(): hit = _tear_point(s, 0.0, false)
+	if hit.is_empty(): return
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
+	var p: Vector3 = pose * (hit["p"] as Vector3)
+	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
+	var p2 := Vector3.INF
+	var span := 0.34 if i % 2 == 0 else -0.34
+	var hit2 := _tear_point(s, clampf(frac + span, -0.82, 0.82), line_b)
+	if not hit2.is_empty():
+		p2 = pose * (hit2["p"] as Vector3)
+	MERIDIAN.tell_beat(fx, s, p, n, pose, i, p2)
 
 
 # Issue 1875: instead of walking the tear, the explosions start at the killing hit and run lengthwise over the

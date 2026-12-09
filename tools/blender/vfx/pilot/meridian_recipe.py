@@ -34,15 +34,22 @@ def origin_uv(layer):
 def palette(look):
     d = look['death']
     spark, light, rim = tuple(d['spark']), tuple(d['light']), tuple(d['rim'])
-    white = (0.94, 0.97, 1.0)
-    deep = tuple(c * k for c, k in zip(rim, (.30, .48, 1.0)))   # deep electric blue sheath
-    slate = (0.32, 0.42, 0.54)   # cool slate coolant (Neon look 3139r3)
-    ozone = (0.55, 0.72, 0.86)   # pale ionized edge
-    return dict(white=white, spark=spark, light=light, rim=rim, deep=deep, slate=slate, ozone=ozone)
+    white = (0.92, 0.97, 1.0)
+    deep = tuple(c * k for c, k in zip(rim, (.28, .48, 1.0)))   # deep electric blue sheath
+    scorch = tuple(look['wound']['scorch_col'])                 # faction_looks.json dark steel-slate
+    # Meridian's own cold coolant/ozone value: dark steel-slate with a cool blue bias, distinct from flash cyan and
+    # never flat chalk white (Ryan Dec 8 "one note" brief in 3376).
+    coolant = (scorch[0] * .78, scorch[1] * .90, scorch[2] * 1.05)
+    return dict(white=white, spark=spark, light=light, rim=rim, deep=deep, coolant=coolant)
 
 
 def _clamp(x):
     return max(0.0, min(1.0, x))
+
+
+def _lerp3(a, b, t):
+    u = _clamp(t)
+    return tuple(x * (1.0 - u) + y * u for x, y in zip(a, b))
 
 
 def _emit(name, rgb, strength):
@@ -65,7 +72,7 @@ def _emit(name, rgb, strength):
     return mat, glow.inputs[0], glow.inputs[1], opacity.outputs[0]
 
 
-def _curve(name, pts, radius, mat, z=0.0):
+def _curve(name, pts, radius, mat, z=0.0, radii=None):
     """A round tube through 2D points (bevel), lit by its own emission. bevel_factor_* reveal it along its length."""
     data = bpy.data.curves.new(name, 'CURVE')
     data.dimensions = '3D'
@@ -76,16 +83,18 @@ def _curve(name, pts, radius, mat, z=0.0):
     data.bevel_factor_mapping_end = 'SPLINE'
     spline = data.splines.new('POLY')
     spline.points.add(len(pts) - 1)
-    for p, xy in zip(spline.points, pts):
+    for idx, (p, xy) in enumerate(zip(spline.points, pts)):
         p.co = (xy[0], xy[1], z, 1)
+        if radii is not None:
+            p.radius = radii[idx]
     obj = bpy.data.objects.new(name, data)
     bpy.context.scene.collection.objects.link(obj)
     data.materials.append(mat)
     return obj
 
 
-def _glow_card(name, rgb, aspect, falloff=((0, 1), (.10, .70), (.26, .18), (.5, 0))):
-    """A soft anisotropic glow plane (radial falloff in UV), scaled by pose: the ionized halo, never a round ball."""
+def _glow_card(name, rgb, aspect, falloff=((0, 1), (.10, .68), (.26, .16), (.46, 0))):
+    """A soft anisotropic glow plane (radial falloff in UV reaching 0 before the quad edge), scaled by pose."""
     mat, col, gain, alpha = _emit(name, rgb, 1.0)
     nt = mat.node_tree
     tex = nt.nodes.new('ShaderNodeTexCoord')
@@ -152,161 +161,238 @@ def _bolt_paths(rng, x0, x1, rough, forks, fork_len, sub=0.5, depth=6, spread=0.
 
 
 def _wire(name, paths, pal, core_r, sheath_r):
-    """Each path as a hot white core tube inside a wider deep-blue sheath. Returns [(core, sheath, level, sockets)]."""
+    """Each path as a hot white-cyan core tube inside a wider saturated deep-blue sheath.
+    Returns [(core, sheath, level, sockets, base_pts)]."""
     out = []
     for i, (pts, level) in enumerate(paths):
         k = (1.0, .62, .40)[level]
-        cm, cc, cg, ca = _emit(f'{name} core {i}', pal['white'], 6.0)
-        sm, sc_, sg, sa = _emit(f'{name} sheath {i}', pal['spark'], 2.0)
+        cm, cc, cg, ca = _emit(f'{name} core {i}', pal['white'], 2.4)
+        # Use deep electric blue for the sheath so AgX/Standard preserves rich blue color instead of clipping grey-white.
+        sm, sc_, sg, sa = _emit(f'{name} sheath {i}', pal['deep'], 1.4)
         core = _curve(f'{name} core {i}', pts, core_r * k, cm, .01)
         sheath = _curve(f'{name} sheath {i}', pts, sheath_r * k, sm, 0)
-        out.append((core, sheath, level, (cg, ca, sg, sa)))
+        out.append((core, sheath, level, (cg, ca, sg, sa), list(pts)))
     return out
 
 
+def _jitter_wire(wire, t, phase, amp, pin_ends=True):
+    """Evolve spline interior vertices per frame so filaments crackle organically instead of freezing one static mesh."""
+    lim = EDGE - 0.04
+    for idx_w, (core, sheath, level, _, base_pts) in enumerate(wire):
+        n = len(base_pts)
+        if n < 3:
+            continue
+        k_amp = amp * (1.0, .75, .55)[level]
+        c_pts = core.data.splines[0].points
+        s_pts = sheath.data.splines[0].points
+        for i, (bx, by) in enumerate(base_pts):
+            u = i / (n - 1)
+            env = math.sin(math.pi * u) if (pin_ends and level == 0) else (u if level > 0 else 1.0)
+            p1 = phase + idx_w * 1.7 + i * 0.9 + t * 52.0
+            p2 = phase * 1.9 + idx_w * 2.3 + i * 1.6 - t * 83.0
+            dx = k_amp * env * (0.45 * math.sin(p1) + 0.30 * math.cos(p2))
+            dy = k_amp * env * (0.70 * math.cos(p1 * 1.13) + 0.45 * math.sin(p2 * 0.87))
+            nx = max(-lim, min(lim, bx + dx))
+            ny = max(-lim, min(lim, by + dy))
+            c_pts[i].co = (nx, ny, 0.01, 1.0)
+            s_pts[i].co = (nx, ny, 0.0, 1.0)
+
+
 def _show_wire(wire, reveal, bright, alpha, lit=1.0):
-    for core, sheath, level, (cg, ca, sg, sa) in wire:
+    for core, sheath, level, (cg, ca, sg, sa), _ in wire:
         b = bright * (1.0, .78, .55)[level] * lit
+        # Tie coverage directly to brightness and keep emission above a luminous floor so fading wires thin out
+        # cleanly in vivid electric blue instead of baking into opaque dark charcoal tubes.
+        cov = _clamp(alpha * _clamp(b * 1.65))
         for obj in (core, sheath):
             obj.data.bevel_factor_end = _clamp(reveal)
-            obj.hide_render = alpha <= .004 or b <= .01 or reveal <= .001
-        cg.default_value = 6.5 * b
-        sg.default_value = 1.6 * b
-        ca.default_value = _clamp(alpha)
-        sa.default_value = _clamp(alpha * .72)
+            obj.hide_render = cov <= .006 or b <= .015 or reveal <= .001
+        cg.default_value = 1.15 + 1.85 * _clamp(b)
+        sg.default_value = 0.80 + 0.95 * _clamp(b)
+        ca.default_value = cov
+        sa.default_value = _clamp(cov * .80)
 
 
 def flash(look, rng):
-    """The split's capacitor discharge: 4 multi-strand busbar filaments lying along the tear (+X), inside the parting
-    beam, with a tight deep-blue ionized halo stretched along it. Strike, flicker, two re-strikes, out."""
+    """The split's capacitor discharge: 4 multi-strand busbar filaments plus 2 short branching streamers lying along
+    the tear (+X), inside the parting beam, with a deep-blue ionized halo. Live branching strike from frame 0."""
     pal = palette(look)
     strands = []
     for s in range(4):
-        half = rng.uniform(1.25, 1.62)
-        paths = _bolt_paths(rng, -half, half, .07, 3 + s % 2, (.16, .38), sub=.35, depth=6, spread=.10, cap=.26)
-        strands.append(_wire(f'Busbar strand {s}', paths, pal, .010, .032))
-    halo, set_halo = _glow_card('Ionized halo', pal['deep'], .16)
-    hot, set_hot = _glow_card('Discharge core', pal['light'], .10, ((0, 1), (.08, .85), (.2, .25), (.5, 0)))
-    objects = [o for w in strands for c, sh, _, _ in w for o in (c, sh)] + [halo, hot]
-    beats = [(0.0, 1.0), (.09, .80), (.17, .62)]   # strike and two re-strikes (seconds, strength)
+        half = rng.uniform(1.25, 1.58)
+        paths = _bolt_paths(rng, -half, half, .085, 3 + s % 2, (.18, .42), sub=.40, depth=6, spread=.10, cap=.28)
+        strands.append(_wire(f'Busbar strand {s}', paths, pal, .008, .028))
+    for s in range(2):
+        half = rng.uniform(0.55, 0.95)
+        paths = _bolt_paths(rng, -half, half, .13, 2, (.16, .34), sub=.30, depth=5, spread=.14, cap=.34)
+        strands.append(_wire(f'Corona streamer {s}', paths, pal, .006, .022))
+    halo, set_halo = _glow_card('Ionized halo', pal['deep'], .15)
+    hot, set_hot = _glow_card('Discharge core', pal['light'], .085, ((0, 1), (.08, .80), (.20, .20), (.45, 0)))
+    objects = [o for w in strands for c, sh, _, _, _ in w for o in (c, sh)] + [halo, hot]
+    beats = [(0.0, 1.0), (.10, .82), (.20, .58)]   # strike and two re-strikes (seconds, strength)
     life = LIFE['flash']
 
     def pose(t):
-        k = t / life
+        k = _clamp(t / life)
         level = 0.0
         for at, power in beats:
             dt = t - at
             if dt >= 0:
-                level = max(level, power * math.exp(-dt / .035))
-        fade = (1 - _clamp(k)) ** 1.4
+                level = max(level, power * math.exp(-dt / .042))
+        fade = max(0.08, (1.0 - k) ** 1.35)
         for i, w in enumerate(strands):
-            flick = .55 + .45 * abs(math.sin(i * 2.1 + t * 71))
-            _show_wire(w, 1.0 if t > .012 else t / .012, max(level, .18 * fade) * flick, fade * 1.1)
-        set_halo(0, 0, 1.75, 1.4 * (level + .25 * fade), fade * .85)
-        set_hot(0, 0, 1.25, 4.0 * level, _clamp(level * 1.3))
+            _jitter_wire(w, t, i * 1.9, 0.032 * (0.7 + 0.6 * k), pin_ends=False)
+            flick = .68 + .32 * abs(math.sin(i * 2.1 + t * 65.0))
+            # All primary strands strike immediately on frame 0 so f00 is never a bare analytical oval.
+            w_power = max(level, .24 * fade) * flick * (1.0 if i < 4 else (1.0 - _clamp(k * 1.4)))
+            _show_wire(w, 1.0, w_power, fade * 1.05)
+        set_halo(0, 0, 1.65, 1.25 * (level + .20 * fade), _clamp(fade * .78), z=-.03)
+        set_hot(0, 0, 1.05, 2.8 * level, _clamp(level * .95), z=-.01)
     return objects, pose
 
 
 def arc(look, rng):
-    """One busbar arc across the gap, end to end along +X (ARC_ENDS): stepped leader, bright return stroke, a re-strike
-    down a shifted channel, then the channel breaks into cooling beads."""
+    """One busbar arc across the gap, end to end along +X (ARC_ENDS): stepped leader from frame 0, bright return
+    stroke, re-strike down a shifted channel, dynamic crackle, and smooth electric-blue cool-down across f00..f15."""
     pal = palette(look)
-    paths = _bolt_paths(rng, ARC_ENDS[0], ARC_ENDS[1], .115, 5, (.22, .55), sub=.6, depth=7, cap=.30)
-    first = _wire('Busbar arc', paths, pal, .011, .036)
-    shifted = [([(x + rng.gauss(0, .012), y + .02 * math.sin(i * .4)) for i, (x, y) in enumerate(pts)], lv)
-               for pts, lv in paths[:3]]
-    second = _wire('Busbar re-strike', shifted, pal, .009, .030)
+    paths = _bolt_paths(rng, ARC_ENDS[0], ARC_ENDS[1], .115, 5, (.22, .55), sub=.6, depth=7, cap=.32)
+    first = _wire('Busbar arc', paths, pal, .009, .032)
+    shifted = [([(x + rng.gauss(0, .016), y + .026 * math.sin(i * .4)) for i, (x, y) in enumerate(pts)], lv)
+               for pts, lv in paths[:4]]
+    second = _wire('Busbar re-strike', shifted, pal, .0075, .026)
     halo, set_halo = _glow_card('Arc ionization', pal['deep'], .09)
-    objects = [o for w in (first, second) for c, sh, _, _ in w for o in (c, sh)] + [halo]
+    objects = [o for w in (first, second) for c, sh, _, _, _ in w for o in (c, sh)] + [halo]
     life = LIFE['arc']
 
     def pose(t):
-        k = t / life
-        lead = _clamp(t / (.22 * life))
-        stroke = math.exp(-max(0, k - .22) / .10) if k >= .22 else .35
-        restrike = math.exp(-max(0, k - .55) / .07) if k >= .55 else 0
-        bead = .5 + .5 * math.sin(t * 160)
-        cool = (1 - _clamp((k - .62) / .38)) if k > .62 else 1
-        _show_wire(first, lead, max(stroke, .30 * cool * bead), cool)
-        _show_wire(second, 1.0, restrike, _clamp(restrike * 1.4))
-        set_halo(0, 0, 1.7, 1.1 * max(stroke, restrike), _clamp(max(stroke, restrike)) * .8)
+        k = _clamp(t / life)
+        _jitter_wire(first, t, 0.4, 0.042, pin_ends=True)
+        _jitter_wire(second, t, 2.7, 0.052, pin_ends=True)
+        # Leader is already visibly branching on f00 (0.28), reaching full span by k = 0.16.
+        lead = _clamp(0.28 + 0.72 * (k / 0.16))
+        stroke = math.exp(-max(0.0, k - 0.18) / 0.26) if k >= 0.16 else (0.55 + 0.45 * (k / 0.16))
+        restrike = 0.92 * math.exp(-max(0.0, k - 0.46) / 0.24) if k >= 0.46 else 0.0
+        shimmer = 0.76 + 0.24 * math.sin(t * 92.0)
+        cool = max(0.09, (1.0 - _clamp((k - 0.55) / 0.45)) ** 1.15)
+        b_first = max(stroke, 0.32 * cool) * shimmer
+        _show_wire(first, lead, b_first, cool)
+        _show_wire(second, 1.0, restrike * (0.82 + 0.18 * math.cos(t * 110.0)), _clamp(restrike * 1.25))
+        peak = max(stroke, restrike)
+        set_halo(0, 0, 1.65, 1.15 * peak, _clamp(peak * .68), z=-.03)
     return objects, pose
 
 
 def pop(look, rng):
-    """A compact capacitor blowout: a tight anisotropic flash core, 4 micro-arcs jumping a panel joint and a tight ring
-    of hot chips. No smoke puff."""
+    """A compact capacitor blowout: offset flash core and halo (never coplanar), 5 crisp micro-arcs jumping a panel
+    joint from frame 0, and a tight ring of cooling blue-white chips. No smoke puff."""
     pal = palette(look)
-    hot, set_hot = _glow_card('Pop core', pal['light'], .34, ((0, 1), (.08, .9), (.22, .2), (.5, 0)))
+    hot, set_hot = _glow_card('Pop core', pal['light'], .34, ((0, 1), (.08, .86), (.22, .18), (.45, 0)))
     halo, set_halo = _glow_card('Pop halo', pal['deep'], .45)
     micro = []
-    for m in range(4):
-        ang = rng.uniform(-.5, .5) + (0 if m % 2 == 0 else math.pi)
-        ln = rng.uniform(.38, .62)
+    for m in range(5):
+        ang = rng.uniform(-.55, .55) + (0 if m % 2 == 0 else math.pi)
+        ln = rng.uniform(.40, .66)
         x0, y0 = rng.uniform(-.12, .12), rng.uniform(-.14, .14)
-        paths = _bolt_paths(rng, 0, ln, .16, 1, (.08, .16), sub=0, depth=4)
+        paths = _bolt_paths(rng, 0, ln, .17, 1, (.10, .18), sub=0, depth=4)
         ca, sa = math.cos(ang), math.sin(ang)
         paths = [([(x0 + x * ca - y * sa, y0 + x * sa + y * ca) for x, y in pts], lv) for pts, lv in paths]
-        micro.append((_wire(f'Micro arc {m}', paths, pal, .007, .022), rng.uniform(0, .05)))
+        # First 3 micro-arcs fire on frame 0 so the opening frame carries jagged electrical structure.
+        lag = 0.0 if m < 3 else rng.uniform(.018, .045)
+        micro.append((_wire(f'Micro arc {m}', paths, pal, .0065, .020), lag))
     chips = []
-    for c in range(14):
+    for c in range(16):
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=1, location=(0, 0, .02))
         obj = bpy.context.object
         obj.name = f'Pop chip {c:02d}'
-        mat, col, gain, alpha = _emit(obj.name, pal['white'], 4)
+        mat, col, gain, alpha = _emit(obj.name, pal['white'], 3.0)
         obj.data.materials.append(mat)
-        ang = math.tau * c / 14 + rng.uniform(-.2, .2)
-        chips.append((obj, col, gain, alpha, Vector((math.cos(ang), math.sin(ang), 0)), rng.uniform(.55, 1.05),
-                      rng.uniform(.012, .022)))
-    objects = [hot, halo] + [o for w, _ in micro for c, sh, _, _ in w for o in (c, sh)] + [c[0] for c in chips]
+        ang = math.tau * c / 16 + rng.uniform(-.2, .2)
+        chips.append((obj, col, gain, alpha, Vector((math.cos(ang), math.sin(ang), 0)), rng.uniform(.52, 1.02),
+                      rng.uniform(.010, .020)))
+    objects = [hot, halo] + [o for w, _ in micro for c, sh, _, _, _ in w for o in (c, sh)] + [c[0] for c in chips]
     life = LIFE['pop']
 
     def pose(t):
-        k = t / life
-        burst = math.exp(-k / .16)
-        set_hot(0, 0, .55 + .25 * _clamp(k * 3), 5.0 * burst, _clamp(burst * 1.5))
-        set_halo(0, 0, .95, 1.2 * burst, _clamp(burst) * .7)
-        for w, lag in micro:
+        k = _clamp(t / life)
+        burst = math.exp(-k / .18)
+        # Distinct Z offsets (z=-0.01 vs z=-0.03) prevent coplanar Cycles intersection holes in f00.
+        set_hot(0, 0, .48 + .22 * _clamp(k * 3), 3.4 * burst, _clamp(burst * 1.25), z=-.01)
+        set_halo(0, 0, .92, 1.25 * burst, _clamp(burst) * .70, z=-.03)
+        for idx_m, (w, lag) in enumerate(micro):
+            _jitter_wire(w, t, idx_m * 1.5, 0.020, pin_ends=False)
             dk = (t - lag) / life
-            s = math.exp(-max(dk, 0) / .14) if dk >= 0 else 0
-            _show_wire(w, _clamp(dk * 9), s * (.6 + .4 * abs(math.sin(t * 90 + lag * 50))), _clamp(s * 1.3))
+            s = math.exp(-max(dk, 0.0) / .20) if dk >= 0.0 else 0.0
+            rev = _clamp(0.48 + dk * 6.5) if lag == 0.0 else _clamp(dk * 9.0)
+            _show_wire(w, rev, s * (.72 + .28 * abs(math.sin(t * 85.0 + lag * 50.0))), _clamp(s * 1.25))
         for obj, col, gain, alpha, ray, reach, rad in chips:
             u = _clamp(k)
-            d = reach * (1 - (1 - u) ** 2.4)
+            d = reach * (1.0 - (1.0 - u) ** 2.3)
             obj.location = ray * d + Vector((0, 0, .02))
-            r = rad * (1 - .7 * u)
-            obj.scale = (r * 1.8, r, r)
+            r = rad * (1.0 - .62 * u)
+            obj.scale = (r * 1.7, r, r)
             obj.rotation_euler.z = math.atan2(ray.y, ray.x)
-            col.default_value = (*[a * (1 - u) + b * u for a, b in zip(pal['white'], pal['rim'])], 1)
-            gain.default_value = 5.0 * (1 - u) ** 1.3 + .3
-            alpha.default_value = _clamp(1.4 * (1 - u))
-            obj.hide_render = u >= .98
+            c_rgb = _lerp3(pal['white'], pal['spark'], u * 2.0) if u < 0.5 else _lerp3(pal['spark'], pal['deep'], (u - 0.5) * 2.0)
+            col.default_value = (*c_rgb, 1.0)
+            gain.default_value = 1.0 + 2.4 * (1.0 - u) ** 1.2
+            alpha.default_value = _clamp(0.08 + 1.15 * (1.0 - u) ** 1.1)
+            obj.hide_render = False
     return objects, pose
 
 
+def _bent_spark_path(origin, direction, length, bend, steps, rng):
+    """Curved path in XY leaving origin along direction and curling strongly by bend radians (never a straight stick)."""
+    lim = EDGE - 0.06
+    d = Vector(direction).normalized()
+    side = Vector((-d.y, d.x, 0.0))
+    pts = [Vector(origin)]
+    ang = 0.0
+    p = Vector(origin)
+    for _ in range(steps):
+        ang += (bend / steps) * (0.72 + 0.56 * rng.random())
+        step = (d * math.cos(ang) + side * math.sin(ang)) * (length / steps)
+        p = p + step
+        pts.append(Vector((max(-lim, min(lim, p.x)), max(-lim, min(lim, p.y)), 0.0)))
+    return pts
+
+
+def _sample_polyline(pts, s):
+    """Point at normalized distance s (0..1) along a polyline."""
+    seg = [(pts[i + 1] - pts[i]).length for i in range(len(pts) - 1)]
+    total = sum(seg)
+    if total <= 1e-6:
+        return pts[0]
+    want = _clamp(s) * total
+    for i, ln in enumerate(seg):
+        if want <= ln or i == len(seg) - 1:
+            return pts[i].lerp(pts[i + 1], 0.0 if ln <= 1e-6 else _clamp(want / ln))
+        want -= ln
+    return pts[-1]
+
+
 def sparks(look, rng):
-    """Arc sparks and sheared-conduit glints thrown along +X from CONTACT['sparks']: curved white-hot threads cooling to
-    electric cyan (each a short bright segment running along its own bent path), and faceted chips that catch the key
-    light and twinkle as they spin."""
+    """Arc sparks and sheared-conduit glints thrown along +X from CONTACT['sparks']: strongly curved, finely tapered
+    electric-arc threads (white-cyan head cooling through saturated electric blue, never straight sticks or clipped
+    white rods) and compact faceted metallic chips catching the key light."""
     pal = palette(look)
     cx, cy = CONTACT['sparks']
+    origin = Vector((cx, cy, 0.0))
+    seg_n = 8
+    taper_radii = [max(0.06, (1.0 - idx / (seg_n - 1)) ** 1.35) for idx in range(seg_n)]
     threads = []
-    for i in range(34):
-        ang = rng.gauss(0, .42)
-        reach = rng.uniform(1.4, 3.0) * (1.0 if i % 5 else .7)
-        bend = rng.choice((-1, 1)) * rng.uniform(.35, .9)
-        pts = []
-        for j in range(13):
-            u = j / 12
-            d = reach * (1 - (1 - u) ** 1.7)
-            x = cx + d * math.cos(ang) - bend * d * d * .55 * math.sin(ang)
-            y = cy + d * math.sin(ang) + bend * d * d * .55 * math.cos(ang)
-            pts.append((max(-EDGE, min(EDGE, x)), max(-EDGE, min(EDGE, y))))
-        mat, col, gain, alpha = _emit(f'Spark thread {i:02d}', pal['white'], 5)
-        obj = _curve(f'Spark thread {i:02d}', pts, rng.uniform(.006, .011), mat, .02)
-        threads.append((obj, col, gain, alpha, rng.uniform(0, .10), rng.uniform(.30, .52), rng.uniform(.09, .16)))
+    for i in range(36):
+        ang = max(-0.85, min(0.85, rng.gauss(0.0, 0.44)))
+        d = Vector((math.cos(ang), math.sin(ang), 0.0))
+        reach = rng.uniform(1.05, 2.55) * (1.0 if i % 4 else 0.72)
+        bend = rng.choice((-1.0, 1.0)) * rng.uniform(1.05, 2.35)
+        pts = _bent_spark_path(origin, d, reach, bend, 24, rng)
+        mat, col, gain, alpha = _emit(f'Spark thread {i:02d}', pal['white'], 2.4)
+        init_pts = [(cx, cy)] * seg_n
+        obj = _curve(f'Spark thread {i:02d}', init_pts, rng.uniform(.0026, .0048), mat, .02, radii=taper_radii)
+        # Negative lag on early sparks ensures f00 already erupts from the contact (never blank f00).
+        lag = rng.uniform(-0.045, 0.005) if i < 14 else rng.uniform(0.005, 0.095)
+        threads.append((obj, pts, col, gain, alpha, lag, rng.uniform(.32, .56), rng.uniform(.08, .15), rng.uniform(2.0, 3.2)))
     glints = []
-    for i in range(16):
+    for i in range(18):
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=1, location=(cx, cy, .03))
         obj = bpy.context.object
         obj.name = f'Conduit glint {i:02d}'
@@ -315,47 +401,63 @@ def sparks(look, rng):
         mat = bpy.data.materials.new(obj.name)
         mat.use_nodes = True
         bsdf = mat.node_tree.nodes['Principled BSDF']
-        bsdf.inputs['Base Color'].default_value = (.55, .62, .70, 1)
+        bsdf.inputs['Base Color'].default_value = (.48, .56, .66, 1)
         bsdf.inputs['Metallic'].default_value = 1.0
         bsdf.inputs['Roughness'].default_value = .18
         bsdf.inputs['Emission Color'].default_value = (*pal['spark'], 1)
         obj.data.materials.append(mat)
-        ang = rng.gauss(0, .5)
-        glints.append((obj, bsdf, Vector((math.cos(ang), math.sin(ang), 0)), rng.uniform(.8, 2.1),
-                       rng.uniform(.018, .032), rng.uniform(0, .08), Vector((rng.uniform(-9, 9), rng.uniform(-9, 9),
-                                                                              rng.uniform(-9, 9)))))
+        ang = max(-0.90, min(0.90, rng.gauss(0.0, 0.48)))
+        d = Vector((math.cos(ang), math.sin(ang), 0.0))
+        pts = _bent_spark_path(origin, d, rng.uniform(.65, 1.75), rng.choice((-1.0, 1.0)) * rng.uniform(.6, 1.5), 16, rng)
+        lag = rng.uniform(-0.025, 0.005) if i < 6 else rng.uniform(0.005, 0.075)
+        glints.append((obj, bsdf, pts, rng.uniform(.010, .019), lag,
+                       Vector((rng.uniform(-9, 9), rng.uniform(-9, 9), rng.uniform(-9, 9)))))
     objects = [t[0] for t in threads] + [g[0] for g in glints]
     life = LIFE['sparks']
 
     def pose(t):
-        for obj, col, gain, alpha, lag, span, tail in threads:
-            u = (t - lag) / (span * life / .55) if t >= lag else -1
-            obj.hide_render = u < 0 or u > 1
+        for obj, pts, col, gain, alpha, lag, span, shutter, drag in threads:
+            u = (t - lag) / (span * life / .55) if t >= lag else -1.0
+            obj.hide_render = u < 0.0 or u > 1.0
             if obj.hide_render:
                 continue
-            head = 1 - (1 - _clamp(u)) ** 1.6
-            obj.data.bevel_factor_end = max(head, .02)
-            obj.data.bevel_factor_start = max(0.0, head - tail * (1 - .6 * u))
-            col.default_value = (*[a * (1 - u) + b * u for a, b in zip(pal['white'], pal['spark'])], 1)
-            gain.default_value = 7.0 * (1 - u) ** 1.2 + .4
-            alpha.default_value = _clamp(1.6 * (1 - u))
-        for obj, bsdf, ray, reach, rad, lag, spin in glints:
+            denom = 1.0 - math.exp(-drag)
+            head = (1.0 - math.exp(-drag * _clamp(u))) / denom
+            u_tail = max(0.0, u - shutter * (1.0 - 0.55 * u))
+            tail = max((1.0 - math.exp(-drag * u_tail)) / denom, head - 0.24)
+            if head - tail < 0.015:
+                tail = max(0.0, head - 0.015)
+            sp_pts = obj.data.splines[0].points
+            for idx in range(seg_n):
+                s = head + (tail - head) * idx / (seg_n - 1)
+                q = _sample_polyline(pts, s)
+                sp_pts[idx].co = (q.x, q.y, 0.02, 1.0)
+                sp_pts[idx].radius = taper_radii[idx] * (1.0 - 0.35 * u)
+            # Cool through white-cyan -> cyan -> deep electric blue (never 91% white-clipped or flat grey).
+            c_rgb = _lerp3(pal['white'], pal['spark'], u * 3.0) if u < 0.33 else _lerp3(pal['spark'], pal['deep'], (u - 0.33) / 0.67)
+            col.default_value = (*c_rgb, 1.0)
+            gain.default_value = 2.4 * (1.0 - u) ** 1.2 + 0.85
+            alpha.default_value = _clamp(1.35 * (1.0 - u) ** 0.9)
+        for obj, bsdf, pts, rad, lag, spin in glints:
             u = _clamp((t - lag) / life)
             obj.hide_render = t < lag or u >= .99
-            d = reach * (1 - (1 - u) ** 2.2)
-            obj.location = Vector((cx, cy, .03)) + ray * d
-            shrink = 1 - _clamp((u - .7) / .3)   # chips cool and drop out by the end of the life
+            if obj.hide_render:
+                continue
+            q = _sample_polyline(pts, 1.0 - (1.0 - u) ** 2.1)
+            obj.location = Vector((q.x, q.y, .03))
+            shrink = 1.0 - _clamp((u - .68) / .32)   # chips cool and drop out by the end of the life
             obj.scale = (rad * shrink, rad * .7 * shrink, rad * .5 * shrink)
-            obj.hide_render = obj.hide_render or shrink <= .02
-            obj.rotation_euler = spin * t
-            twinkle = max(0.0, math.sin(t * 55 + lag * 90)) ** 6
-            bsdf.inputs['Emission Strength'].default_value = 3.5 * (1 - u) * (.25 + .75 * twinkle)
+            obj.hide_render = shrink <= .02
+            obj.rotation_euler = spin * max(0.0, t)
+            twinkle = max(0.0, math.sin(t * 55.0 + lag * 90.0)) ** 6
+            bsdf.inputs['Emission Strength'].default_value = 2.2 * (1.0 - u) * (.22 + .78 * twinkle)
     return objects, pose
 
 
 def smoke(sc, look, rng, folder, cpu, phase, inputs, gas_cache):
     """Coolant and ozone venting from the torn faces along +X: a zero-gravity Mantaflow jet from several pressurized
-    sources, cool slate in the dense core thinning to pale ionized blue at the edges. No fire, no soot."""
+    sources, shaded in Meridian's own dark cool steel-slate (faction_looks.json wound.scorch_col) with zero self-glow
+    so it reads as distinct volumetric coolant vapor rather than chalk white or flash cyan."""
     pal = palette(look)
     res = 48 if cpu else 96
     cache = folder / 'gas'
@@ -391,7 +493,6 @@ def smoke(sc, look, rng, folder, cpu, phase, inputs, gas_cache):
         if phase == 'sim':
             gas_cache.save(folder, cache, dom, ds, inputs, elapsed)
             return None, None
-    route.smoke_material(dom, colour=tuple(a * .7 + b * .3 for a, b in zip(pal['slate'], pal['ozone'])),
-                         density=look['death']['smoke'] * 22, soft_bounds=True, glow=.18)
+    route.smoke_material(dom, colour=pal['coolant'], density=look['death']['smoke'] * 26, soft_bounds=True, glow=0.0)
     return ([dom], lambda t: None), dict(solver='Mantaflow CPU', grid=res, noise=not cpu, gravity=[0, 0, 0],
                                          seconds=round(elapsed, 2), source_count=4, normal_card=[1, 0, 0])
