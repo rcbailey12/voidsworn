@@ -20,13 +20,16 @@ function Set-JanitorSafeProfileEnv($scriptDir) {
     @{ Name = 'PSModuleAnalysisCachePath'; Fallback = (Join-Path $tempRoot 'voidsworn-janitor-ModuleAnalysisCache') }
   )) {
     $val = [Environment]::GetEnvironmentVariable($pair.Name)
-    $needsRedirect = [string]::IsNullOrWhiteSpace($val) -or -not [IO.Path]::IsPathRooted($val)
+    $needsRedirect = [string]::IsNullOrWhiteSpace($val)
     if (-not $needsRedirect) {
       try {
-        $abs = [IO.Path]::GetFullPath($val).TrimEnd('\', '/')
-        foreach ($r in $roots) {
-          if ($abs -ieq $r -or $abs.StartsWith($r + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-            $needsRedirect = $true; break
+        $needsRedirect = -not [IO.Path]::IsPathRooted($val)
+        if (-not $needsRedirect) {
+          $abs = [IO.Path]::GetFullPath($val).TrimEnd('\', '/')
+          foreach ($r in $roots) {
+            if ($abs -ieq $r -or $abs.StartsWith($r + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+              $needsRedirect = $true; break
+            }
           }
         }
       } catch { $needsRedirect = $true }

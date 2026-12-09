@@ -406,7 +406,7 @@ function testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, too
   let log = '';
   try {
     if (process.platform === 'win32') {
-      holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], {
+      holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)'], {
         cwd: staleActiveHeld.local,
         stdio: 'ignore',
         windowsHide: true,
@@ -414,18 +414,13 @@ function testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, too
     }
     const syntheticHolder = process.platform === 'win32' ? '' :
       `  [pscustomobject]@{ Id = 106; ParentId = 1; Created = $old; Name = 'node'; Cwd = '${staleActiveHeld.local}'; Line = 'node -e sleep' }`;
-    log = simulate(`agent "${seenByProcess.local}"`, `
+    const probeHeader = `
 $source = [IO.File]::ReadAllText((Join-Path $env:R455_TOOLS 'janitor.ps1'))
 $definitions = $source.Substring(0, $source.IndexOf(([string][char]10) + '$trigger = $args[0]')).Replace('$PSScriptRoot', '$env:R455_TOOLS')
 . ([scriptblock]::Create($definitions))
 $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 $script:clock = [Diagnostics.Stopwatch]::StartNew()
 $script:commandLines = Get-CommandLines
-if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and [IntPtr]::Size -eq 8) {
-  $self = Get-Process -Id $PID
-  $cwd = Get-NeonProcessDirectory ([pscustomobject]@{ Id = $PID; Created = $self.StartTime })
-  if ($cwd.TrimEnd([char]92,[char]47) -ne [Environment]::CurrentDirectory.TrimEnd([char]92,[char]47)) { throw 'Windows process directory proof failed' }
-}
 $installed = Join-Path $env:USERPROFILE '.t3/tools/antigravity-acp/win32-x64/versions/${'a'.repeat(64)}/agy.exe'
 $old = [DateTime]::Parse('${hoursAgo(60)}').ToUniversalTime()
 $new = [DateTime]::Parse('${hoursAgo(1)}').ToUniversalTime()
@@ -456,6 +451,21 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step, [switch]$Nat
   return @{ Code = $gitExit; Lines = $lines }
 }
 $now = [DateTime]::Parse($env:PC_TEST_JANITOR_NOW).ToUniversalTime()
+`;
+    const dryLog = simulate(`agent "${seenByProcess.local}"`, `
+$source = [IO.File]::ReadAllText((Join-Path $env:R455_TOOLS 'janitor.ps1'))
+$definitions = $source.Substring(0, $source.IndexOf(([string][char]10) + '$trigger = $args[0]')).Replace('$PSScriptRoot', '$env:R455_TOOLS')
+. ([scriptblock]::Create($definitions))
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and [IntPtr]::Size -eq 8) {
+  $self = Get-Process -Id $PID
+  $cwd = Get-NeonProcessDirectory ([pscustomobject]@{ Id = $PID; Created = $self.StartTime })
+  if ($cwd.TrimEnd([char]92,[char]47) -ne [Environment]::CurrentDirectory.TrimEnd([char]92,[char]47)) { throw 'Windows process directory proof failed' }
+}
+${probeHeader.replace(/^\n\$source[\s\S]*?\.\s*\(\[scriptblock\]::Create\(\$definitions\)\)\n/, '')}
+Log 'fixture: dry run'
+Clear-NeonThreads $now $true '' 300
+`);
+    const liveLog = simulate(`agent "${seenByProcess.local}"`, `${probeHeader}
 # Edit an already-changed file right after its save: the status text stays ' M', only the bytes differ.
 $originalSave = (Get-Item Function:Save-NeonWork).ScriptBlock
 function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun) {
@@ -470,8 +480,6 @@ function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun)
   }
   return $result
 }
-Log 'fixture: dry run'
-Clear-NeonThreads $now $true '' 300
 Log 'fixture: live run with T3 open'
 Clear-NeonThreads $now $false '' 300
 # Issue 3475 run 3: prove fail-closed when ls-remote --tags fails, and prove per-clone origin-ref caching.
@@ -519,8 +527,61 @@ try {
   else { throw }
 }
 if (-not $indexFailClosed) { throw 'expected fail-closed throw when ls-files -v fails' }
+# Issue 3475 run 5: prove defensive guards for invalid LOCALAPPDATA chars, 1s creation-time tolerance, and null head.repo PRs.
+$savedLocalAppData = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
+try {
+  [Environment]::SetEnvironmentVariable('LOCALAPPDATA', 'C:\\bad<path>|invalid')
+  Set-JanitorSafeProfileEnv $env:R455_TOOLS
+  $redirected = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
+  $expectedRedirect = Join-Path ($env:PC_RUN_TEMP.TrimEnd('\\', '/')) 'voidsworn-janitor-localappdata'
+  if ($redirected -ne $expectedRedirect) { throw "expected invalid LOCALAPPDATA redirect to $expectedRedirect, got $redirected" }
+} finally {
+  [Environment]::SetEnvironmentVariable('LOCALAPPDATA', $savedLocalAppData)
+}
+$probeDir = Get-Item -LiteralPath '${relayLocalAnnotatedTag.local}' -Force
+$t0 = [DateTime]::Parse('2026-11-25T08:00:00Z').ToUniversalTime()
+function Get-NeonLiveProcessCwds([switch]$fresh) {
+  return ,@([pscustomobject]@{ Id = 7777; Name = 'agy.exe'; Cwd = $probeDir.FullName.TrimEnd('\\', '/'); CreatedUtc = $t0.ToFileTimeUtc() })
+}
+Assert-NoProcessHoldsDir $probeDir @() @([pscustomobject]@{ Id = 7777; Created = $t0.AddMilliseconds(500) })
+$tolRejected = $false
+try {
+  Assert-NoProcessHoldsDir $probeDir @() @([pscustomobject]@{ Id = 7777; Created = $t0.AddMilliseconds(1500) })
+} catch {
+  if ($_.Exception.Message -match 'a running process holds this folder \\(process 7777 agy\\.exe\\)') { $tolRejected = $true }
+  else { throw }
+}
+if (-not $tolRejected) { throw 'expected Assert-NoProcessHoldsDir to reject >1s creation-time skew' }
+$script:capturedCandidates = @()
+function Gh-Pages($endpoint) {
+  return @(
+    [pscustomobject]@{ number = 998; head = [pscustomobject]@{ ref = 'neon/issue-999'; repo = $null } }
+    [pscustomobject]@{ number = 999; head = [pscustomobject]@{ ref = 'neon/issue-999'; repo = [pscustomobject]@{ full_name = 'rcbailey12/voidsworn' } } }
+  )
+}
+function Import-NeonCandidateRefs($workspace, $originState, $refNames) {
+  $script:capturedCandidates = @($refNames)
+  return ,[Collections.Generic.List[string]]::new()
+}
+$probeOrigin = [pscustomobject]@{
+  Workspace = '${workspace}'
+  Refs = @{ 'refs/pull/998/head' = ('a' * 40); 'refs/pull/999/head' = ('b' * 40) }
+  HeadRefs = @{}
+  PullRefs = @{ 'refs/pull/998/head' = ('a' * 40); 'refs/pull/999/head' = ('b' * 40) }
+  TipSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  LocalTips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  PublishedCommits = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  Main = '${base}'
+  FetchedBranches = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  FetchedAllHeads = $true
+}
+$null = Test-NeonPublished (Get-Item -LiteralPath '${workspace}' -Force) ('c' * 40) $probeOrigin 'neon/issue-999'
+if (($script:capturedCandidates -notcontains 'refs/pull/999/head') -or ($script:capturedCandidates -contains 'refs/pull/998/head')) {
+  throw "deleted-fork PR filter mismatch: $($script:capturedCandidates -join ',')"
+}
 Log 'fixture: tag-fail-closed-and-origin-cache OK'
 `);
+    log = dryLog + '\n' + liveLog;
   } finally {
     if (holder && !holder.killed) {
       try { holder.kill(); } catch { }
@@ -635,7 +696,7 @@ Log 'fixture: tag-fail-closed-and-origin-cache OK'
   assert.deepEqual(fs.readFileSync(path.join(restoreRaw, 'notes/raw note.txt')), rawNote);
   assert.equal(folders.filter(f => f.startsWith('.')).length, 0, `no staging left behind: ${folders}`);
   testJanitorBatCacheRedirect({ fixture, temp, tools, run, put });
-  console.log('PASS janitor_neon_tests: relay-2 clones (direct lightweight tag, published annotated tag and worktree) vs unknown/dirty/unpushed/reflog/lightweight-tag/local-annotated-tag/mismatched-annotated-tag/other-ref/linked-wt-reflog/hidden-index/linked-wt-hidden-index relay holds, ls-remote --tags and ls-files -v fail-closed and origin-ref caching, GitHub ancestor/PR/merge reachability, allowlisted *.uid/ModuleAnalysisCache/.godot caches, stale-active 3h idle vs live-CWD/recent-write/dirty/unpushed holds, and byte-exact patch restore');
+  console.log('PASS janitor_neon_tests: relay-2 clones (direct lightweight tag, published annotated tag and worktree) vs unknown/dirty/unpushed/reflog/lightweight-tag/local-annotated-tag/mismatched-annotated-tag/other-ref/linked-wt-reflog/hidden-index/linked-wt-hidden-index relay holds, ls-remote --tags and ls-files -v fail-closed and origin-ref caching, defensive guards (invalid LOCALAPPDATA chars, 1s process-creation tolerance, null head.repo PRs), GitHub ancestor/PR/merge reachability, allowlisted *.uid/ModuleAnalysisCache/.godot caches, stale-active 3h idle vs live-CWD/recent-write/dirty/unpushed holds, and byte-exact patch restore');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };

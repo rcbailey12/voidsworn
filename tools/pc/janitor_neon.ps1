@@ -163,7 +163,7 @@ function Assert-NoProcessHoldsDir($dir, $processes, $allowed = @(), [switch]$fre
     $isAllowed = $false
     foreach ($a in $allowed) {
       if ($a -and $a.Id -eq $live.Id -and $a.Created -and $null -ne $live.CreatedUtc -and
-          [Math]::Abs($live.CreatedUtc - $a.Created.ToFileTimeUtc()) -le 9) {
+          [Math]::Abs($live.CreatedUtc - $a.Created.ToFileTimeUtc()) -le 10000000) {
         $isAllowed = $true; break
       }
     }
@@ -311,6 +311,7 @@ function Get-NeonOriginState($workspace) {
     PullRefs = $pullRefs
     TipSet = $tipSet
     LocalTips = $localTips
+    PublishedCommits = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     Main = $main
     FetchedBranches = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     FetchedAllHeads = $false
@@ -351,8 +352,11 @@ function Import-NeonCandidateRefs($workspace, $originState, $refNames) {
   return ,$added
 }
 function Test-NeonPublished($workspace, $commit, $originState, $branch = '') {
-  if ($originState.TipSet.Contains($commit)) { return $true }
-  if (Test-NeonAncestorOfAny $workspace $commit $originState.LocalTips) { return $true }
+  if ($originState.TipSet.Contains($commit) -or $originState.PublishedCommits.Contains($commit)) { return $true }
+  if (Test-NeonAncestorOfAny $workspace $commit $originState.LocalTips) {
+    $null = $originState.PublishedCommits.Add($commit)
+    return $true
+  }
   # Fetch branch-related remote refs (including base issue branch and PR heads) if not yet in workspace objects.
   if ($branch -and $originState.FetchedBranches.Add($branch)) {
     $candidates = [Collections.Generic.List[string]]::new()
@@ -371,19 +375,28 @@ function Test-NeonPublished($workspace, $commit, $originState, $branch = '') {
         if ($refName -match $issuePattern) { $candidates.Add($refName) }
       }
     }
-    foreach ($qBranch in $branchQuery) {
-      try {
-        $query = [uri]::EscapeDataString("rcbailey12:$qBranch")
-        foreach ($pr in @(Gh-Pages "pulls?state=all&head=$query&per_page=100")) {
-          if ($pr.head.ref -ceq $qBranch -and $pr.head.repo.full_name -ceq 'rcbailey12/voidsworn' -and "$($pr.number)" -match '\A[1-9][0-9]*\z') {
-            $prRef = "refs/pull/$($pr.number)/head"
-            if ($originState.Refs.ContainsKey($prRef)) { $candidates.Add($prRef) }
+    $hasUnfetchedPullRefs = $false
+    foreach ($prSha in $originState.PullRefs.Values) {
+      if (-not $originState.LocalTips.Contains($prSha)) { $hasUnfetchedPullRefs = $true; break }
+    }
+    if ($hasUnfetchedPullRefs) {
+      foreach ($qBranch in $branchQuery) {
+        try {
+          $query = [uri]::EscapeDataString("rcbailey12:$qBranch")
+          foreach ($pr in @(Gh-Pages "pulls?state=all&head=$query&per_page=100")) {
+            if ($pr.head -and $pr.head.ref -ceq $qBranch -and $pr.head.repo -and $pr.head.repo.full_name -ceq 'rcbailey12/voidsworn' -and "$($pr.number)" -match '\A[1-9][0-9]*\z') {
+              $prRef = "refs/pull/$($pr.number)/head"
+              if ($originState.Refs.ContainsKey($prRef)) { $candidates.Add($prRef) }
+            }
           }
-        }
-      } catch { Log "Neon pull requests not read for ${qBranch}; using origin ls-remote refs ($($_.Exception.Message))" }
+        } catch { Log "Neon pull requests not read for ${qBranch}; using origin ls-remote refs ($($_.Exception.Message))" }
+      }
     }
     $added = Import-NeonCandidateRefs $workspace $originState $candidates
-    if ($added.Count -and (Test-NeonAncestorOfAny $workspace $commit $added)) { return $true }
+    if ($added.Count -and (Test-NeonAncestorOfAny $workspace $commit $added)) {
+      $null = $originState.PublishedCommits.Add($commit)
+      return $true
+    }
   }
   # Also fetch remaining missing GitHub branch heads (bounded) so commits merged into any other branch are found.
   if (-not $originState.FetchedAllHeads) {
@@ -401,7 +414,10 @@ function Test-NeonPublished($workspace, $commit, $originState, $branch = '') {
     }
     if ($missingHeads.Count) {
       $added = Import-NeonCandidateRefs $workspace $originState $missingHeads
-      if ($added.Count -and (Test-NeonAncestorOfAny $workspace $commit $added)) { return $true }
+      if ($added.Count -and (Test-NeonAncestorOfAny $workspace $commit $added)) {
+        $null = $originState.PublishedCommits.Add($commit)
+        return $true
+      }
     }
   }
   return $false
@@ -578,10 +594,57 @@ function Assert-NeonRelay2Reflog($cloneDir, $relPath, $relay2Refs, $cloneCache =
     }
   }
 }
-function Assert-NeonRelay2Tags($cloneDir, $relPath, $relay2Refs, $cloneCache = $null) {
-  $tagLines = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(refname) %(objecttype) %(objectname)','refs/tags'))
+function Read-NeonRelayCloneRefs($cloneDir, $relPath, $relay2Refs, $cloneCache) {
+  $lines = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(refname) %(objecttype) %(objectname)'))
   if ($gitExit -ne 0) {
-    throw "unproven ignored file: $relPath (relay clone tags could not be read)"
+    throw "unproven ignored file: $relPath (relay clone refs could not be read)"
+  }
+  $localBranches = [Collections.Generic.List[string]]::new()
+  $tagLines = [Collections.Generic.List[string]]::new()
+  $originShas = [Collections.Generic.List[string]]::new()
+  $seenOrigin = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($line in $lines) {
+    if (-not $line) { continue }
+    if ($line -cnotmatch '\A(refs/\S+) (commit|tag|tree|blob) ([0-9a-f]{40})\z') {
+      throw "unproven ignored file: $relPath (relay clone ref entry could not be parsed: $line)"
+    }
+    $refName = $Matches[1]; $objType = $Matches[2]; $objSha = $Matches[3]
+    if ($refName.StartsWith('refs/heads/', [StringComparison]::Ordinal)) {
+      if ($objType -cne 'commit') {
+        throw "unproven ignored file: $relPath (relay clone branch $refName has unsupported object type $objType)"
+      }
+      $localBranches.Add($objSha)
+    } elseif ($refName.StartsWith('refs/tags/', [StringComparison]::Ordinal)) {
+      $tagLines.Add($line)
+    } elseif ($refName.StartsWith('refs/remotes/origin/', [StringComparison]::Ordinal)) {
+      $rBranch = "refs/heads/$($refName.Substring('refs/remotes/origin/'.Length))"
+      if ($objType -ceq 'commit' -and $relay2Refs.ByRef.ContainsKey($rBranch) -and $relay2Refs.ByRef[$rBranch] -ceq $objSha -and $seenOrigin.Add($objSha)) {
+        $originShas.Add($objSha)
+      }
+    } elseif ($refName -ceq 'refs/stash') {
+      continue
+    } else {
+      throw "unproven ignored file: $relPath (relay clone has unproven ref $refName)"
+    }
+  }
+  if ($null -ne $cloneCache) {
+    $cloneCache['OriginShas'] = $originShas.ToArray()
+    $cloneCache['TagLines'] = $tagLines.ToArray()
+  }
+  return [pscustomobject]@{
+    LocalBranches = $localBranches.ToArray()
+    TagLines = $tagLines.ToArray()
+  }
+}
+function Assert-NeonRelay2Tags($cloneDir, $relPath, $relay2Refs, $cloneCache = $null) {
+  $tagLines = if ($null -ne $cloneCache -and $cloneCache.ContainsKey('TagLines')) {
+    @($cloneCache['TagLines'])
+  } else {
+    $out = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(refname) %(objecttype) %(objectname)','refs/tags'))
+    if ($gitExit -ne 0) {
+      throw "unproven ignored file: $relPath (relay clone tags could not be read)"
+    }
+    $out
   }
   foreach ($line in $tagLines) {
     if (-not $line) { continue }
@@ -625,7 +688,7 @@ function Assert-NeonVisibleIndex($repoDir, $errorMessage) {
     throw $errorMessage
   }
 }
-function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs, $cloneCache = $null) {
+function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs, $cloneCache = $null, $verifiedRelayRoots = $null) {
   $wtLines = @(Read-CleanupGit @('-C',$item.FullName,'-c','core.quotePath=false','worktree','list','--porcelain'))
   if ($gitExit -ne 0) { throw "unproven ignored file: $relPath (relay worktrees could not be read)" }
   $itemPath = $item.FullName.TrimEnd('\', '/')
@@ -640,6 +703,26 @@ function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs, $cl
     }
     if ($trimmed -cmatch '(?m)^prunable\b' -or -not (Test-Path -LiteralPath $wtPath -PathType Container)) {
       throw "unproven ignored file: $relPath (linked relay worktree is missing or prunable)"
+    }
+    $wtDirItem = Get-Item -LiteralPath $wtPath -Force -ErrorAction SilentlyContinue
+    if ($wtDirItem -isnot [IO.DirectoryInfo] -or ($wtDirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "unproven ignored file: $relPath (linked relay worktree is not a plain directory)"
+    }
+    for ($p = $wtDirItem; $p -and $p.FullName.TrimEnd('\', '/') -ne $rootPath; $p = $p.Parent) {
+      Assert-PlainDirectory $p
+    }
+    $wtGitMarker = Get-Item -LiteralPath (Join-Path $wtPath '.git') -Force -ErrorAction SilentlyContinue
+    if ($wtGitMarker -isnot [IO.FileInfo] -or ($wtGitMarker.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "unproven ignored file: $relPath (linked relay worktree .git is missing or a link)"
+    }
+    $wtGitdirLine = ([IO.File]::ReadAllText($wtGitMarker.FullName)).Trim()
+    if ($wtGitdirLine -cnotmatch '\Agitdir:\s*(.+)\z') {
+      throw "unproven ignored file: $relPath (unrecognized linked relay worktree .git pointer)"
+    }
+    $wtTarget = $Matches[1].Trim()
+    $wtResolved = if ([IO.Path]::IsPathRooted($wtTarget)) { [IO.Path]::GetFullPath($wtTarget) } else { [IO.Path]::GetFullPath((Join-Path $wtPath $wtTarget)) }
+    if (-not $wtResolved.StartsWith($rootPath + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+      throw "unproven ignored file: $relPath (linked relay worktree gitdir escapes worktree)"
     }
     if ($trimmed -cnotmatch '(?m)^HEAD ([0-9a-f]{40})$') {
       throw "unproven ignored file: $relPath (linked relay worktree HEAD could not be read)"
@@ -661,9 +744,15 @@ function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs, $cl
     }
     Assert-NeonRelay2Reflog $wtPath $relPath $relay2Refs $cloneCache
     Assert-NeonRelay2OtherRefs $wtPath $relPath
+    if ($null -ne $verifiedRelayRoots) {
+      $wtRel = $wtPath.Substring($rootPath.Length + 1).Replace('\', '/')
+      if ($wtRel -cmatch '\A\.relay[A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*\z') {
+        $null = $verifiedRelayRoots.Add($wtRel)
+      }
+    }
   }
 }
-function Assert-NeonRelayClone($worktreeDir, $relPath) {
+function Assert-NeonRelayClone($worktreeDir, $relPath, $verifiedRelayRoots = $null) {
   # Issue 3475: a .relay*/ folder at the worktree root counts as rebuildable when it is a clean git clone
   # (or unborn relay-2 parent repo whose linked worktrees live inside this worktree) whose HEAD, HEAD reflog,
   # local branches, lightweight tags (by published commit), and annotated tags (by exact ref name and unpeeled
@@ -691,7 +780,7 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
       if ($child -isnot [IO.DirectoryInfo] -or ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "unproven ignored file: $relPath (not a git clone: $($child.Name))"
       }
-      Assert-NeonRelayClone $worktreeDir "$cleanRel/$($child.Name)"
+      Assert-NeonRelayClone $worktreeDir "$cleanRel/$($child.Name)" $verifiedRelayRoots
     }
     return
   }
@@ -725,9 +814,9 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
   if ($gitExit -ne 0 -or $stashes.Count) {
     throw "unproven ignored file: $relPath (relay clone has stashed work)"
   }
-  Assert-NeonRelay2OtherRefs $item.FullName $relPath
   $relay2Refs = Get-NeonRelay2Refs
   $cloneCache = @{}
+  $cloneRefs = Read-NeonRelayCloneRefs $item.FullName $relPath $relay2Refs $cloneCache
   $headOut = @(Read-CleanupGit @('-C',$item.FullName,'rev-parse','--verify','HEAD^{commit}'))
   if ($gitExit -ne 0 -or $headOut.Count -ne 1 -or $headOut[0] -cnotmatch '\A[0-9a-f]{40}\z') {
     $entries = @($item.EnumerateFileSystemInfos())
@@ -737,12 +826,11 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
     if ((Test-Path -LiteralPath (Join-Path (Join-Path $item.FullName '.git') 'logs/HEAD'))) {
       throw "unproven ignored file: $relPath (unborn relay repo has a HEAD reflog)"
     }
-    $localBranches = @(Read-CleanupGit @('-C',$item.FullName,'for-each-ref','--format=%(objectname)','refs/heads/'))
-    if ($gitExit -ne 0 -or $localBranches.Count) {
+    if ($cloneRefs.LocalBranches.Count) {
       throw "unproven ignored file: $relPath (unborn relay repo has local branches)"
     }
     Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs $cloneCache
-    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs $cloneCache
+    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs $cloneCache $verifiedRelayRoots
     return
   }
   $headSha = $headOut[0]
@@ -750,18 +838,14 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
     throw "unproven ignored file: $relPath (relay clone HEAD $headSha is not on voidsworn-relay-2)"
   }
   Assert-NeonRelay2Reflog $item.FullName $relPath $relay2Refs $cloneCache
-  $localRefs = @(Read-CleanupGit @('-C',$item.FullName,'for-each-ref','--format=%(objectname)','refs/heads/'))
-  if ($gitExit -ne 0 -or @($localRefs | Where-Object { $_ -and $_ -cnotmatch '\A[0-9a-f]{40}\z' }).Count) {
-    throw "unproven ignored file: $relPath (relay clone branches could not be read)"
-  }
-  foreach ($lSha in ($localRefs | Select-Object -Unique)) {
+  foreach ($lSha in ($cloneRefs.LocalBranches | Select-Object -Unique)) {
     if ($lSha -and -not (Test-NeonRelay2Commit $item.FullName $lSha $relay2Refs $cloneCache)) {
       throw "unproven ignored file: $relPath (relay clone branch commit $lSha is not on voidsworn-relay-2)"
     }
   }
   Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs $cloneCache
   if ($gitMarker -is [IO.DirectoryInfo]) {
-    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs $cloneCache
+    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs $cloneCache $verifiedRelayRoots
   }
 }
 function Get-NeonHeadBlobs($dir, $head) {
@@ -789,7 +873,7 @@ function Get-NeonVerifiedStatus($dir, $workspace, $main, $head, [string[]]$statu
         if ($path -cmatch '\A\.relay[A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*/\z') {
           $clean = $path.TrimEnd('/')
           if (-not $verifiedRelayRoots.Contains($clean)) {
-            Assert-NeonRelayClone $dir $path
+            Assert-NeonRelayClone $dir $path $verifiedRelayRoots
             $null = $verifiedRelayRoots.Add($clean)
           }
           continue
@@ -800,7 +884,7 @@ function Get-NeonVerifiedStatus($dir, $workspace, $main, $head, [string[]]$statu
         $topRelay = $Matches[1]
         if ($verifiedRelayRoots.Contains($topRelay)) { continue }
         if ((Test-Path -LiteralPath (Join-Path (Join-Path $dir.FullName $topRelay) '.git'))) {
-          Assert-NeonRelayClone $dir "$topRelay/"
+          Assert-NeonRelayClone $dir "$topRelay/" $verifiedRelayRoots
           $null = $verifiedRelayRoots.Add($topRelay)
           continue
         }
@@ -1125,13 +1209,18 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           }
           $originState = Get-NeonOriginState $workspace
           $main = $originState.Main
-          $proof = if ($originState.Refs["refs/heads/$($thread.branch)"] -ceq $git.Head) { 'GitHub branch tip matches HEAD' }
-            elseif ($originState.TipSet.Contains($git.Head)) { 'GitHub ref matches HEAD' }
-            elseif (Test-NeonPublished $workspace $git.Head $originState $thread.branch) { 'HEAD is reachable from GitHub' }
+          $headPublished = $false
+          $proof = if ($originState.Refs["refs/heads/$($thread.branch)"] -ceq $git.Head) { $headPublished = $true; 'GitHub branch tip matches HEAD' }
+            elseif ($originState.TipSet.Contains($git.Head)) { $headPublished = $true; 'GitHub ref matches HEAD' }
+            elseif (Test-NeonPublished $workspace $git.Head $originState $thread.branch) { $headPublished = $true; 'HEAD is reachable from GitHub' }
             elseif (Test-NeonMainContent $workspace $git.Head $main) { 'changed files match origin/main byte for byte' }
           $reflog = @(Read-CleanupGit @('-C',$full,'reflog','show','--format=%H','HEAD'))
           if ($gitExit -ne 0 -or @($reflog | Where-Object { $_ -notmatch '\A[0-9a-f]{40}\z' }).Count) { throw 'worktree history could not be read' }
           $unpushed = @(foreach ($commit in @($git.Head; $reflog) | Select-Object -Unique) {
+            if ($commit -ceq $git.Head) {
+              if ($headPublished -or $proof -eq 'changed files match origin/main byte for byte') { continue }
+              $commit; continue
+            }
             # Matching HEAD by content supersedes its on-branch history, not discarded commits in the reflog.
             if ($proof -eq 'changed files match origin/main byte for byte' -and (Test-NeonAncestor $workspace $commit $git.Head)) { continue }
             if (-not (Test-NeonPublished $workspace $commit $originState $thread.branch)) { $commit }
@@ -1177,12 +1266,14 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
               throw 'worktree branch, HEAD or lock changed'
             }
             Assert-PlainDirectory (Get-Item -LiteralPath $full -Force)
-            $again = @(Read-CleanupGit $statusWords)
-            if ($gitExit -ne 0 -or ($again -join "`n") -cne ($status -join "`n")) { throw 'worktree changed during cleanup' }
-            if ($status.Count) { Assert-NeonWorkUnchanged $dir $git.Head $save.Trees }
+            if ($agents) {
+              $again = @(Read-CleanupGit $statusWords)
+              if ($gitExit -ne 0 -or ($again -join "`n") -cne ($status -join "`n")) { throw 'worktree changed during cleanup' }
+              if ($status.Count) { Assert-NeonWorkUnchanged $dir $git.Head $save.Trees }
+            }
             if (Cleanup-Paused) { throw 'PC pause is active' }
             $fresh = Assert-NeonStillIdle $thread $workspace $db $now -AllowStaleActive:$staleActive
-            $stopped = Confirm-NeonProcessClear $dir $homeDir (Get-CommandLines) $fresh -Stop -Fresh
+            $stopped = Confirm-NeonProcessClear $dir $homeDir (Get-CommandLines) $fresh -Stop:($agents -gt 0) -Fresh
             if ($stopped) {
               $null = Assert-NeonStillIdle $thread $workspace $db $now -AllowStaleActive:$staleActive
               $current = (Get-NeonWorktrees $workspace)[$full]
