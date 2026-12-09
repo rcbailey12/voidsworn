@@ -155,10 +155,17 @@ foreach ($item in $expected) {
       $bad++
       continue
     }
-    Move-Item -LiteralPath $tmpMp4 -Destination $mp4 -Force
+    try {
+      Move-Item -LiteralPath $tmpMp4 -Destination $mp4 -Force -ErrorAction Stop
+    } catch {
+      if (Test-Path -LiteralPath $tmpMp4) { Remove-Item -LiteralPath $tmpMp4 -Force -EA 0 }
+      Write-Output "CLIP FAILED $folderName : could not replace $mp4 ($($_.Exception.Message))"
+      $bad++
+      continue
+    }
     Write-Output "CLIP OK $([IO.Path]::GetFileName($mp4)) $encodedFrames/$($item.Frames) frames, label $how"
   } finally {
-    if (Test-Path $tmpMp4) { Remove-Item -LiteralPath $tmpMp4 -Force -EA 0 }
+    if (Test-Path -LiteralPath $tmpMp4) { Remove-Item -LiteralPath $tmpMp4 -Force -EA 0 }
   }
 }
 if ($bad) { Write-Output "STITCH FAILED: $bad of $($expected.Count) clips"; exit 5 }

@@ -504,5 +504,6 @@ static func _face_pop(fx, s, ref: WeakRef, i: int) -> void:
 	var u := clampf(float(i) / float(maxi(FACE_POPS.size() - 1, 1)), 0.0, 1.0)
 	var beat := lerpf(0.58, 0.26, u)
 	pop(fx, s, p, n, fx.now, u >= 0.65, frame, beat)
-	if not s.has_meta("death_face_pops"): s.set_meta("death_face_pops", [])
-	(s.get_meta("death_face_pops") as Array).append(fx.now)
+	var pops_arr: Array = s.get_meta("death_face_pops", []) if s.has_meta("death_face_pops") else []
+	pops_arr.append(fx.now)
+	s.set_meta("death_face_pops", pops_arr)
