@@ -172,6 +172,17 @@ func _run() -> void:
 		get_tree().quit(2)
 		return
 	cfg = parsed
+	# Issue 3018 run 8: a rows file that judges the layered effects (the Chorus rupture death, issue 3019) says so with
+	# "layer_split": "all" (or a comma list). A run without those layers on draws the retired legacy effects instead and
+	# would be judged as if it were the real look (FINAL3018R7 did), so it stops here before anything is drawn.
+	var need_ls := str(cfg.get("layer_split", "")).strip_edges().to_lower()
+	if not need_ls.is_empty():
+		var want: Array = LSPLIT.LAYERS.duplicate() if need_ls == "all" else Array(need_ls.split(",", false)).map(func(x): return str(x).strip_edges())
+		var missing: Array = want.filter(func(l): return not LSPLIT.on(l))
+		if not missing.is_empty():
+			print("LOOK_BENCH_FAILED the rows file needs layer split %s, but these layers are off: %s (set VS_LAYER_SPLIT=%s)" % [need_ls, ", ".join(missing), need_ls])
+			get_tree().quit(4)
+			return
 	# Issue 426: a capital flash is 423 px, taller than the usual 216 px crop. Keep full source pixels at camera 170.
 	# Single hits and longer windows make the flash/body clocks measurable without the next shell hiding them.
 	if args.has("rebake"):

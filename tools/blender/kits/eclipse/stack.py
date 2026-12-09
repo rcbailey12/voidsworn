@@ -39,6 +39,22 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin, lin_raw
 FACTION = 'deathless'
 
 
+def _ship_finish():
+    """A sheet ship's own finish options: "eclipse_finish" in its recipe json (R209_SHIP). Read once per bake process, which
+    paints one ship. Empty for every ship that does not set it, so their bakes are unchanged."""
+    path = os.environ.get('R209_SHIP', '').strip()
+    if not path:
+        return {}
+    try:
+        with open(path, encoding='utf-8') as src:
+            return dict(json.load(src).get('eclipse_finish') or {})
+    except (OSError, ValueError):
+        return {}
+
+
+SHIP_FINISH = _ship_finish()
+
+
 battle_lift = partial(battle_lift, FACTION)
 # Ship exteriors Wave 1 (issue 2408, plan contrib/opus/plans/ship_exteriors_plan.md Wave 1 step 3; R411 item 3, RULEBOOK 5.18):
 # the Eclipse stack is an authored look. Its baked materials carry authored_look = 1, so godot/render/look.gd keeps their values
@@ -85,6 +101,11 @@ LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
 # Keep the outline lift, but do not tint exposed band edges with the light colour.
 AUTHORED_EXTRAS = dict(rim=.40, rim_tint=0.0, ao_light=.40)
+# issue 1423 run 16: a sheet ship may bake its own game clearcoat (recipe json "eclipse_finish": {"extras": {"coat": 0}}).
+# look.gd's faction coat (deathless 0.25 at roughness 0.2) sits over the baked roughness and ignores it, so E15's rougher
+# crown and bare edges still drew a grey cap and white bevel dashes at cam 170 (Neon on pc-out-1423r15, same pixels as r14).
+# The coat now travels with the material; every other Eclipse ship carries none and keeps the faction coat.
+AUTHORED_EXTRAS.update(SHIP_FINISH.get('extras', {}))
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # Sampled from the accepted concepts contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg (box x 40 to 1900,
@@ -112,6 +133,7 @@ CONCEPT = dict(
     iron=((11, 9, 14), (26, 22, 32)),           # the sheet's flush fasteners on the plates
     bare=((76, 68, 92), (124, 112, 144)),      # worn edges on rims and plate lips: the machined metal under the dark coat
     grime=((5, 4, 7), (10, 8, 12)),             # the dark of seams and deep recesses (the concepts' darkest 3,7,10 to 17,12,17)
+    sglass=((5, 3, 10), (15, 9, 24)),          # smoked violet glass in backed, recessed port bezels
 )
 # AgX and the warm key take colour out of dark tones: the first preview (sandbox, game light, lift 2.2) showed the shade plates
 # as a neutral grey-violet (median hull pixel at the beauty camera saturation 0.22 against the E12 concept's 0.57). So the albedo
@@ -169,9 +191,42 @@ ZONES = dict(
     iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
+    sglass=dict(rust=0, patchwork=0, metal=0, rough=.33, wear=0, grime=0, scuff=0, rivets=0),
 )
+# Issue 1423 run 14: a frame-finish sheet ship (E15, recipe json "eclipse_finish": {"frame": true}) keeps the coat its own finish
+# was built and reviewed on (Neon looks r11 to r13), the kit's values before 2851's clean coat. Main's 2851 coat on E15 dropped
+# its colour contrast to 0.30 (floor 0.40), and 2851's fine honing (605 per ship length) and cut register read as crinkled foil and
+# corrugation on a ship this long. Moving E15 to the 2851 language is its own job, after a look; every other Eclipse ship is unchanged.
+FRAME_COAT_LAYERS = dict(
+    side_dark=.18, grain=.015, mottle_range=.05, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70,
+    rough_floor=.30, rough_grain=.10, coat_roughness=.15, cavity_roughness=.20, recess_streaks=1.25,
+    patch_big=(.090, .060, .050), patch_small=(.040, .026, .022), patch_over=(.110, .070, .060), patch_over_share=.06,
+    patch_region=3.0, patch_seam=.0020, seam_dark=.95, scuff=.08, rivet_pitch=.016, rivet_band=(.0015, .0045),
+)
+FRAME_COAT_ZONES = dict(
+    shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.49, metal=.15),
+    shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.43, metal=.20),
+    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32),
+    mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.37, metal=.28),
+    lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.40, metal=.24),
+    gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
+    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, handling_wear=.55),
+)
+if SHIP_FINISH.get('frame'):
+    LAYERS.update(FRAME_COAT_LAYERS)
+    ZONES.update({k: dict(z) for k, z in FRAME_COAT_ZONES.items()})
+# issue 1423 run 15: a sheet ship's own layer and contrast settings (recipe json "eclipse_finish": {"layers": {...},
+# "contrast": {...}}); none for every other ship. E15 rougher bare edges, so the mandible bevels never flash white at cam 170.
+LAYERS.update(SHIP_FINISH.get('layers', {}))
+CONTRAST_PILOT.update(SHIP_FINISH.get('contrast', {}))
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
-             dark='grime', bell='gunv')
+             dark='grime', bell='gunv', sglass='sglass')
+# A sheet ship's own zone overrides (recipe json "eclipse_finish": {"zones": {...}}); none for every other ship.
+for _k, _o in SHIP_FINISH.get('zones', {}).items():
+    ZONES[_k] = {**ZONES[_k], **_o}
+    # issue 1423 run 17: a zone override may name another concept colour (E15's bells take the near-black shade, not gunv)
+    if 'base' in _o:
+        _BASE[_k] = _o['base']
 for _k, _z in ZONES.items():
     _z['lo'], _z['hi'] = pair(_BASE[_k])
 FALLBACK = 'shade'
@@ -179,7 +234,7 @@ MODULE_TONES = dict(body=1.0, shaded=.96, machinery=.98)
 HULL_FAMILIES = ('body', 'shaded')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery')
 SURFACE_DUTIES = dict(shade='panel', shade2='panel', violet='panel', mauve='band', lilac='band',
-                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery')
+                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery', sglass='recess')
 ZONE_BY_KIND = {('engine', 'gunv'): 'bell', ('engine', 'shade'): 'bell', ('engine', 'shade2'): 'bell'}
 BARE = lin(CONCEPT['bare'][1])
 GRIME = lin(CONCEPT['grime'][0])
@@ -226,6 +281,9 @@ def authored_albedo(c, colour):
     """Lift the authored metal without filling the cuts or tinting the bands."""
     from paint_stack import math_, mulc, node, ramp
 
+    if SHIP_FINISH.get('frame'):
+        return colour       # issue 1423 run 14: E15 keeps the coat it was reviewed on (FRAME_COAT below)
+
     nt = c.nt
     value = node(nt, 'ShaderNodeRGBToBW')
     nt.links.new(colour, value.inputs[0])
@@ -241,8 +299,144 @@ def authored_albedo(c, colour):
     return mulc(nt, coat, math_(nt, 'MINIMUM', lifted, METAL_VALUE_CEILING))
 
 
+def frame_finish(c, col, amount, finish):
+    """Issue 1423 run 11 (E15): the finish follows each part's own frame, not world X. The sheet writes a point attribute
+    ps_frame = (distance along the part, distance around it, 1) in ship lengths on its hull skins. A fine brushed grain runs
+    along each part's length (streaks across the around direction only), so a canted hoop is brushed round its own arc and the
+    spine and blades along theirs. The seams and the broad bands are the sheet's own cut geometry; no lattice is painted.
+    Returns (colour, seam, has): has is 1 on a skin that carries ps_frame, 0 elsewhere (parts keep the kit's finish)."""
+    from paint_stack import node, math_, mulc, mixc, ramp
+    nt = c.nt
+    # issue 1423 run 15: a zone may change the finish (recipe json "zone_finish": {"gunv": {...}}): E15's hoop crown (gunv) takes
+    # no etched hairlines, since any run of parallel lines round its crown reads as rings (Neon, runs 12 and 13)
+    finish = {**finish, **finish.get('zone_finish', {}).get(getattr(c, 'zone', None), {})}
+    attr = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_frame')
+    f = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(attr.outputs['Vector'], f.inputs[0])
+    along, around, has = f.outputs[0], f.outputs[1], f.outputs[2]
+    v = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(math_(nt, 'MULTIPLY', along, finish.get('grain_along', 14.0)), v.inputs[0])
+    nt.links.new(math_(nt, 'MULTIPLY', around, finish.get('grain_around', 260.0)), v.inputs[1])
+    n = node(nt, 'ShaderNodeTexNoise'); n.inputs['Scale'].default_value = 1.0; n.inputs['Detail'].default_value = 3.0
+    n.inputs['Roughness'].default_value = .55; nt.links.new(v.outputs[0], n.inputs['Vector'])
+    # noise sits mostly near its middle: stretch it so the brushing reads as clear light and dark streaks
+    brush = math_(nt, 'SUBTRACT', ramp(nt, n.outputs['Fac'], .36, .64), .5)
+    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', brush, amount * finish.get('brush', 1.1))))
+    # the deeper honing traces of the brushing: a thin share of the streaks, cut a hair into the plate
+    lo, hi = finish.get('trace_band', (.62, .74))
+    seam = math_(nt, 'MULTIPLY', ramp(nt, n.outputs['Fac'], lo, hi), amount * finish.get('trace', .45), clamp=True)
+    # thin etched hairlines running the part's length (constant distance around it), two offset pitches so they never
+    # space evenly; they never cross the part, so no lattice forms with the sheet's cut seams
+    hair = finish.get('hairline')
+    # issue 1423 run 13: the traces keep their colour but carry only trace_relief of their depth into the normal (1 when unset),
+    # so a smooth crown never bakes the brushing as concentric grooves under the key light
+    relief = math_(nt, 'MULTIPLY', seam, finish.get('trace_relief', 1.0))
+    if hair:
+        from paint_stack import surface_line
+        pitch, width = hair
+        d1, h1 = surface_line(c, around, pitch, width, phase=.21)
+        d2, h2 = surface_line(c, around, pitch * 1.618, width * .8, phase=.67)
+        lines = math_(nt, 'MAXIMUM', h1, h2)
+        cut = finish.get('hairline_cut')
+        if cut:
+            # issue 1423 run 16 (Neon on pc-out-1423r15: the colour-only lines read as painted pinstripes and woodgrain at cam 26;
+            # one-model rule): each etched line is a real V groove cut into the plate. Its depth falls straight from the line's
+            # centre to its lips (vee), so the normal bake gives it a lit wall and a shaded wall and the light draws the line.
+            # Only a thin floor at the very bottom of the cut darkens (floor: its share of the half width; tone: how much), the
+            # grime and shadow a real cut holds, never a painted stripe.
+            # The cut is narrower than the old painted line (width: its half width in ship lengths): a fine engraving.
+            # Its lips carry a hair of burnished bare metal (lip), the bright burr a cutter leaves, so the line reads as a cut
+            # edge catching light beside its shadowed floor, not as a dark stripe laid on the plate.
+            cw = cut.get('width', width)
+            d = math_(nt, 'MINIMUM', d1, math_(nt, 'MULTIPLY', d2, 1 / .8))
+            lines = math_(nt, 'SUBTRACT', 1, math_(nt, 'DIVIDE', d, cw), clamp=True)
+            cut_floor = ramp(nt, lines, 1 - cut.get('floor', .35), 1.0)
+            cut_lip = math_(nt, 'MULTIPLY', ramp(nt, d, cw * .55, cw), math_(nt, 'SUBTRACT', 1, ramp(nt, d, cw, cw * 1.7)))
+        brk = finish.get('hairline_break')
+        if brk:
+            # Run 12 (Neon on pc-out-1423r11: the unbroken hairlines baked as concentric "vinyl" fluting on the hoop crown and
+            # pinstripes down the blades): each etched line runs in short dashes that start and stop along the part, each line
+            # on its own pattern (the noise also reads the distance around), so no run of parallel grooves forms.
+            scale, lo, hi = brk
+            bv = node(nt, 'ShaderNodeCombineXYZ')
+            nt.links.new(math_(nt, 'MULTIPLY', along, scale), bv.inputs[0])
+            nt.links.new(math_(nt, 'MULTIPLY', around, 1.0 / max(pitch, 1e-4)), bv.inputs[1])
+            bn = node(nt, 'ShaderNodeTexNoise'); bn.inputs['Scale'].default_value = 1.0; bn.inputs['Detail'].default_value = 1.0
+            nt.links.new(bv.outputs[0], bn.inputs['Vector'])
+            brk_fac = ramp(nt, bn.outputs['Fac'], lo, hi)
+            lines = math_(nt, 'MULTIPLY', lines, brk_fac)
+        lines = math_(nt, 'MULTIPLY', lines, amount, clamp=True)
+        tone = finish.get('hairline_tone')
+        if cut:
+            # the breaks (hairline_break) and the finish amount fade the floor and lip with the cut
+            fade = math_(nt, 'MULTIPLY', brk_fac, amount, clamp=True) if brk else amount
+            col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', cut_floor, fade), cut.get('tone', .4))))
+            col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', cut_lip, fade), cut.get('lip', 0.0)))
+            relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', lines, cut.get('relief', .6)))
+            lines = math_(nt, 'MULTIPLY', lines, 0.0)
+        elif tone is not None:
+            # issue 1423 run 15: the etched lines run unbroken along the part as a quiet value step in the colour alone (tone:
+            # how much darker the line's floor is), never through the seam channel, so they neither go black (the seam's
+            # darkening) nor change the roughness or relief that drew rings in the crown's highlight. They follow each part's
+            # own length (R540 Eclipse language, thin etched lines) and replace the broken dashes Neon called black ticks.
+            col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', lines, tone)))
+            lines = math_(nt, 'MULTIPLY', lines, 0.0)
+        seam = math_(nt, 'MAXIMUM', seam, lines)
+        # the etched lines are colour and only a share of the relief (hairline_relief, 1 when unset), so the crown's light
+        # never catches a stack of grooves
+        relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', lines, finish.get('hairline_relief', 1.0)))
+    eg = finish.get('edge_groove')
+    if eg:
+        # issue 1423 run 16: a machined border groove inset from every crease of the plate (its edges, the bevel shoulders, the
+        # crisp blade edges), the line a cutter leaves where a machined face is framed. It follows the part's own structure, so
+        # its value comes from the shape, never from evenly spaced stripes laid across the plate. near, far: the groove's inner
+        # and outer offset from the crease in ship lengths (read from the geometry by two bevel samples); tone: how much darker
+        # its floor; depth: its share of the relief (a real cut in the normal).
+        near, far, etone, edepth = eg
+        band = math_(nt, 'SUBTRACT', c.bevel_edge(far, 30.0), c.bevel_edge(near, 30.0), clamp=True)
+        band = math_(nt, 'MULTIPLY', band, amount, clamp=True)
+        col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', band, etone)))
+        relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', band, edepth))
+    peen = finish.get('peen')
+    if peen:
+        # issue 1423 run 13: a fine even peened texture, the same scale along and around the part, so the detail floor's relief and
+        # colour contrast come from a satin machined surface with no direction (it never lines up into rings on a curved crown)
+        scale, tone, depth = peen
+        pv = node(nt, 'ShaderNodeCombineXYZ')
+        nt.links.new(math_(nt, 'MULTIPLY', along, scale), pv.inputs[0])
+        nt.links.new(math_(nt, 'MULTIPLY', around, scale), pv.inputs[1])
+        pn = node(nt, 'ShaderNodeTexNoise'); pn.inputs['Scale'].default_value = 1.0; pn.inputs['Detail'].default_value = 2.0
+        pn.inputs['Roughness'].default_value = .5; nt.links.new(pv.outputs[0], pn.inputs['Vector'])
+        dots = ramp(nt, pn.outputs['Fac'], .38, .62)
+        col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', dots, .5), amount * tone)))
+        relief = math_(nt, 'ADD', relief, math_(nt, 'MULTIPLY', dots, amount * depth), clamp=True)
+    return col, seam, has, relief
+
+
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """Keep the run 8 value layout and finish the real cuts as recesses."""
+    """R540: thin groups of tool cuts divide broad, smooth machined bands.
+    The normal bake only subtracts at the cuts. It never adds a raised lip.
+    """
+    from paint_stack import math_, mulc, mixc, node, surface_line
+    nt = c.nt
+    if SHIP_FINISH.get('frame'):
+        lattice_col, lattice_seam = _lattice(c, col, amount, cells)
+        own_col, own_seam, has, own_relief = frame_finish(c, col, amount, SHIP_FINISH)
+        if SHIP_FINISH.get('panel_cut_relief'):
+            cut = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_panel_cut')
+            # Reuse the sheet's own bevel and recess profiles. Flat plate centres and the lit hoop rails stay smooth.
+            machined = math_(nt, 'MULTIPLY', cut.outputs['Fac'], amount * SHIP_FINISH['panel_cut_relief'])
+            own_relief = math_(nt, 'MAXIMUM', own_relief, machined)
+        rest = math_(nt, 'MULTIPLY', lattice_seam, math_(nt, 'SUBTRACT', 1, has))
+        seam = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_seam, has))
+        # paint_stack carves the normal from c.seam_normal when a kit sets it (as the Sunward kit does)
+        c.seam_normal = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_relief, has))
+        return mixc(nt, lattice_col, own_col, has), seam
+    return _machined_panels(c, col, amount)
+
+
+def _machined_panels(c, col, amount):
+    """Keep the run 8 value layout and finish the real cuts as recesses (issue 2851, R540: every Eclipse ship but a frame-finish
+    sheet ship such as E15)."""
     from eclipse.machining import BAND_FINISH, CUT_MASK
     from paint_stack import math_, mulc, node, ramp
     from tool_profiles import ToolProfiles
@@ -272,6 +466,31 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     return col, None
 
 
+def _lattice(c, col, amount, cells=None):
+    """the kit's ship-frame lattice: hairline cuts and honing marks across world X (issue 2851 retired it for every other Eclipse ship; E15 keeps it only on the few hull
+    surfaces without its own frame)"""
+    from paint_stack import math_, mulc, surface_line
+    nt = c.nt
+    pitch = cells[0][0] * 2.5 if cells else .082
+    _, cut = surface_line(c, c.x, pitch, HAIRLINE['width'], axis=0, phase=.5)
+    _, front = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.6)
+    _, rear = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.4)
+    fine = math_(nt, 'MAXIMUM', front, rear)
+    seam = math_(nt, 'MAXIMUM', cut, math_(nt, 'MULTIPLY', fine, HAIRLINE['depth']))
+    # Fine honing marks repeat in the direction of the etches. Each polished
+    # trace has a darker return beside it, so the finish gains local detail
+    # without broad paint bands, a new hue, or a raised edge in the height map.
+    _, burnish = surface_line(c, c.x, .014, .0028, axis=0, phase=.55)
+    _, dull = surface_line(c, c.x, .014, .0028, axis=0, phase=.26)
+    sheen = math_(nt, 'SUBTRACT', burnish, math_(nt, 'MULTIPLY', dull, .68))
+    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', sheen, amount * 1.25)))
+    c.plate_rand = math_(nt, 'MULTIPLY', math_(nt, 'PINGPONG', math_(nt, 'DIVIDE', c.x, pitch), 1.0), .6)
+    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+
+
+HAIRLINE = dict(width=.00165, depth=.74)
+
+
 # ------------------------------------------------------------------------------------------------------------ the light
 # Every light shares one emission map (shared/paint_stack.bake_engine_glow, the export's
 # CODE_glow surface and CODE_glow_emission.jpg): the engine rings, the corona line on every shade rim, the corona strip lights,
@@ -291,6 +510,9 @@ GLOW_STRENGTH = dict(corona=1.05, ecore=1.35, lens=1.25)     # only for a glow s
 GLOW_HULL = ('corona',)
 CORONA = dict(base=1.0, arc=1.1, arc_scale=9.0, arc_band=(.48, .78), breaks_scale=26.0, breaks=(.20, .25), rest_width=.75,
               arc_width=.50, hot=1.25)
+# A sheet ship's own corona settings (recipe json "eclipse_finish": {"corona": {...}}; issue 1423 run 12: E15's rim lines read as
+# white tape, so it dims them); none for every other ship.
+CORONA.update(SHIP_FINISH.get('corona', {}))
 CORE = dict(edge=.9, falloff=2.0, hot_radius=.18)
 
 
@@ -344,7 +566,10 @@ def glow_vertex(o):
     if z == 'corona':
         strip = o.get('role') == 'hull' and n % 4 == 0 and n >= 8
         col[:, 0] = np.tile(np.array((0.0, 1.0, 1.0, 0.0), np.float32), n // 4 + 1)[:n] if strip else 0.5
-        kind = 1.0
+        # issue 1423 run 13: B is the share of the corona light a line gives up (1 - the object's corona_gain, 0 when unset), so a
+        # sheet can dim one line (E15's hoop rims) without dimming the engine exit rings that share the ship's settings
+        col[:, 2] = min(1.0, max(0.0, 1.0 - float(o.get('corona_gain', 1.0))))
+        kind = 4.0 if o.get('rim_port') else 1.0
         if o.get('role') == 'hull': o['ps_close'] = 'rim'
     else:
         c = sum(W, W[0] * 0) / n; ext = [max(v[k] for v in W) - min(v[k] for v in W) for k in range(3)]
@@ -417,8 +642,12 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     lh = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', math_(nt, 'ADD', C['base'], math_(nt, 'MULTIPLY', arc, C['arc'])), prof), brk)
     # Cap intensity before scaling RGB so the emission map cannot clip the blue first and bleach the rim.
     arc_colour = math_(nt, 'MULTIPLY', arc, prof)
+    if C.get('rim_mix'):
+        # issue 1423 run 15: a ship may hold its lines nearer the saturated rim violet everywhere (Neon on pc-out-1423r14: E15's
+        # dim stretches read pale grey-violet and broke into dots at cam 170)
+        arc_colour = math_(nt, 'MAXIMUM', arc_colour, float(C['rim_mix']))
     line = mulc(nt, mixc(nt, death_fire(f)[1], tuple(f['death']['rim']), arc_colour),
-                math_(nt, 'MULTIPLY', lh, C['hot'], clamp=True))
+                math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', lh, C['hot'], clamp=True), math_(nt, 'SUBTRACT', 1, d)))
     core_edge, core_hot = tuple(f['death']['rim']), core_hot_colour(f)
     k = math_(nt, 'POWER', ramp(nt, d, CORE['hot_radius'], 0.0), CORE['falloff'])
     core = mulc(nt, mixc(nt, core_edge, core_hot, k), math_(nt, 'ADD', CORE['edge'], math_(nt, 'MULTIPLY', k, 1 - CORE['edge'])))
@@ -428,7 +657,12 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     heat = math_(nt, 'POWER', r, 2.5)
     reactor = mulc(nt, mixc(nt, core_edge, core_hot, heat),
                    math_(nt, 'ADD', .28, math_(nt, 'MULTIPLY', heat, .72)))
-    return mixc(nt, out, reactor, math_(nt, 'GREATER_THAN', kd, 2.5))
+    out = mixc(nt, out, reactor, math_(nt, 'GREATER_THAN', kd, 2.5))
+    if SHIP_FINISH.get('rim_ports'):
+        # A recessed observation port uses just the faction rim violet, without the corona's hot white arcs.
+        port = mixc(nt, (0.0, 0.0, 0.0), core_edge, math_(nt, 'MULTIPLY', .48, math_(nt, 'SUBTRACT', 1, d)))
+        out = mixc(nt, out, port, math_(nt, 'GREATER_THAN', kd, 3.5))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------ insides
@@ -492,9 +726,8 @@ def inside_material(room, trim=False):
 # Hullbreaker rule (R228 item 4); a row of coloured points along the flanks reads as a navy's or a pirate's ship, and the Eclipse
 # are machines in a system they made dark (lore 7.1): their only lights are the corona (the thin violet line on every shade
 # rim, which already marks the outline and the heading at the battle camera), the core seen through its port, the pale engine
-# rings, and the sheet's own corona strip lights over the belts (the kit's lamp, a short strip of the same corona light, never a
-# point). So RUNNING_LIGHTS is None: the shared stack adds no lamps and writes no lights.json; the standing light check has no
-# painted window or trim light to hold (it passes with none) and the corona strips are the sheet's geometry.
+# rings and the sheet's own lights over the belts. RUNNING_LIGHTS is None: the stack adds no lamps. A ship with machined
+# observation ports, such as E15, declares them in its recipe for the standing light check.
 RUNNING_LIGHTS = None
 
 

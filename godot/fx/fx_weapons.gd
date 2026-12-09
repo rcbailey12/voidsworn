@@ -2429,6 +2429,28 @@ static func release_projectiles(fx) -> void:
 		_release_projectile_trail(trail)
 
 
+# Issue 3055: a battle stage between battles drops the shots in flight and their trails, and keeps the pooled stock.
+static func release_live_projectiles(fx) -> void:
+	THORN.release_bodies(fx)
+	for shot in fx.dstate.get("proj", []):
+		var body = shot.get("mesh")
+		if is_instance_valid(body) and not _pooled(fx, body):
+			body.hide()
+			body.queue_free()
+		elif is_instance_valid(body):
+			body.hide()
+		_release_projectile_trail(shot.get("trail", {}))
+	for trail in fx.dstate.get("ptrails", []):
+		_release_projectile_trail(trail)
+
+
+static func _pooled(fx, body) -> bool:
+	for stock in fx.dstate.get("projectile_pool", {}).values():
+		if (stock as Array).has(body):
+			return true
+	return false
+
+
 static func _release_projectile_trail(trail: Dictionary) -> void:
 	var mi = trail.get("mi")
 	if is_instance_valid(mi):
