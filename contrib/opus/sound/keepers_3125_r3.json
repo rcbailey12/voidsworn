@@ -1,0 +1,8 @@
+{"note": "Issue 3125 run 3: Ryan's picks Dec 8 2026 02:16 UTC (Neon's 18:17 picks): shield_break_sunward t3, shield_break_meridian t2, evt_asteroid_scrape t1, relay voidsworn-relay-2 pc-out-3125r2 folder sound_3125r2_01d5527e.",
+ "targets_db": {"weapon": -12, "impact": -14, "shield": -14, "damage": -14, "death": -11, "event": -14, "ui": -16, "amb": -26},
+ "relay": {"repo": "rcbailey12/voidsworn-relay-2", "branch": "pc-out-3125r2", "folder": "sound_3125r2_01d5527e"},
+ "keepers": [
+  {"id": "shield_break_sunward_3125r2", "wave": "r2", "take": "t3", "cat": "shield", "src": "auto", "out": "shield_break_sunward_3125r2_t3", "hp": 40, "lp": 8000, "set": "shield_break_sunward"},
+  {"id": "shield_break_meridian_3125r2", "wave": "r2", "take": "t2", "cat": "shield", "src": "auto", "out": "shield_break_meridian_3125r2_t2", "hp": 40, "lp": 8000, "set": "shield_break_meridian"},
+  {"id": "evt_asteroid_scrape_3125r2", "wave": "r2", "take": "t1", "cat": "event", "src": "auto", "out": "evt_asteroid_scrape_3125r2_t1", "hp": 40, "lp": 8000, "set": "evt_asteroid_scrape_r3"}
+ ]}

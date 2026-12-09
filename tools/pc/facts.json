@@ -1,6 +1,6 @@
 {
   "ramFloorGb": 8,
-  "disk": { "floorGb": 60, "targetGb": 400 },
+  "disk": { "floorGb": 30, "watchCleanGb": 250, "targetGb": 400 },
   "janitor": { "mirrorGcRamGb": 3 },
   "gpu": {
     "warmSlots": ["slot_gpu_1", "slot_gpu_2", "slot_gpu_3", "slot_gpu_4", "slot_gpu_5", "slot_gpu_6"],

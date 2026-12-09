@@ -85,6 +85,7 @@ set "JW_HASHES="
 set "JW_NO_REFRESH=1"
 set "JW_NO_JANITOR="
 if not "%OPUS_JOB_JANITOR%"=="1" set "JW_NO_JANITOR=1"
+set "JW_KEEP_ATTEMPT_LEASE="
 set "OJ_PRE=0"
 if not defined OJ_LIVE set "OJ_PRE=1"
 set "JW=%~dp0..\job_wrap.bat"
@@ -212,6 +213,8 @@ rem once the attempt passed and its results are relayed (issue 1497, Artoo on PR
 rem existing checkout proof. Logs for this tail sit outside the attempt so the relayed files stop changing.
 rem OJ_KEEP_CHECKOUTS=1 skips the drop. Failed attempts stay local.
 rem It runs after job_wrap end has written the done line, so a slow or stuck step can never delay or lose the result.
+rem Issue 3431: keep the attempt lease across post-end cache save, slot release, relay and checkout trim; release it last.
+set "JW_KEEP_ATTEMPT_LEASE=1"
 set "OJ_DROP=1"
 if "%OJ_KEEP_CHECKOUTS%"=="1" (>> "%OJ_ST%" echo checkouts kept: OJ_KEEP_CHECKOUTS=1& set "OJ_DROP=")
 rem Issue 1659: a slot job has no checkout of its own to remove; its slot is let go after the result is written.
@@ -219,7 +222,9 @@ if "%OJ_SLOTS%"=="1" set "OJ_DROP="
 call "%JW%" end
 set "OJ_RC=%ERRORLEVEL%"
 if "%OJ_RC%"=="0" if "%OJ_SLOTS%"=="1" if "%OJ_SHARED_WORLD%"=="1" if defined VS_WORLD_CACHE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" save >> "%OJ_ST%" 2>&1
-if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" >> "%OJ_ST%" 2>&1
+if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" relay >> "%OJ_ST%" 2>&1
+if not "%OJ_RC%"=="0" if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease
+if not "%OJ_RC%"=="0" set "JW_KEEP_ATTEMPT_LEASE="
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%
 set "OJ_RELAY_LOG=%OJ_VT%\%OJ_JOB%\relay_%OJ_LEAF%.txt"
 set "OJ_SENT="
@@ -229,7 +234,7 @@ if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay start gpu=none
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HERE%..\relay_push.ps1" "%OJ_JOB%" "%OJ_OUT%" results > "%OJ_RELAY_LOG%" 2>&1
 set "OJ_RELAY_RC=%ERRORLEVEL%"
 if not errorlevel 1 set "OJ_SENT=1"
-if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
+if "%OJ_SLOTS%"=="1" >> "%OJ_RELAY_LOG%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
 :oj_relay_done
 if defined OJ_DROP powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" dropcheckouts "%OJ_OUT%" >> "%OJ_RELAY_LOG%" 2>&1
 rem Issue 1396: if the automatic relay fails, a hidden waiter (dropwait) asks
@@ -244,4 +249,6 @@ set "OJ_DROPWAIT_ATTEMPT=%OJ_OUT%"
 set "OJ_DROPWAIT_LOG=1"
 if defined OJ_WAIT powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; Start-Process -WindowStyle Hidden -FilePath powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\" dropwait' -f $env:OJ_PS)" > nul 2>&1
 if defined OJ_WAIT if errorlevel 1 (>> "%OJ_RELAY_LOG%" echo checkouts: the relay waiter could not be started; the janitor's relay sweep clears them later) else (>> "%OJ_RELAY_LOG%" echo checkouts: a hidden waiter clears them once the relay is on origin; log in the job folder, dropwait_*.txt)
+if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease
+set "JW_KEEP_ATTEMPT_LEASE="
 exit /b %OJ_RC%

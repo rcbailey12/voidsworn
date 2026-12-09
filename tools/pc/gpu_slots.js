@@ -28,6 +28,17 @@ const VERDICT_GRACE_MS = 30000;
 const JOB_WAIT_SECONDS = positiveInteger(policy.jobWaitSeconds, 'facts.json GPU resource wait');
 const TIMING_WAIT_MS = 1000 * positiveInteger(policy.timingWindowMaxWaitSeconds, 'facts.json timing window wait');
 const waitName = token => 'gpu_wait_' + token;
+const REQUEUE_EXIT = 129;
+const OLD_TOOLS_WAIT_MS = 20 * 60 * 1000;
+const queueTokenValid = token => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token || '');
+const requeueName = token => `gpu_requeue_${token}.json`;
+const progressName = ({ jobKey, queueToken }) => queueTokenValid(queueToken) && typeof jobKey === 'string' && /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(jobKey)
+  ? path.join('queue', 'logs', `${jobKey.toLowerCase()}.gpu-started.json`) : null;
+class RequeueOnCurrentTools extends Error {}
+function currentTools(root) {
+  try { return fs.readFileSync(path.join(root, 'tools_live', 'current.txt'), 'utf8').trim(); }
+  catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
+}
 function readFacts() {
   try {
     return JSON.parse(fs.readFileSync(factsPath, 'utf8').replace(/^\uFEFF/, ''));
@@ -118,6 +129,7 @@ function parseClaim(raw) {
   catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
   if (typeof item?.token !== 'string' || !item.token || !validPid(item.pid) ||
       (!legacyIdentity(item) && !validIdentity(item)) || (item.child && !validIdentity(item.child)) ||
+      (item.needs?.diskBytes !== undefined && (!Number.isSafeInteger(item.needs.diskBytes) || item.needs.diskBytes < 0)) ||
       (item.state === 'orphaned_child' && (!item.survivors?.length || !Array.isArray(item.survivors) ||
         !item.survivors.every(validIdentity)))) return undefined;
   return item;
@@ -173,12 +185,21 @@ function amount(value, label) {
   return Number(value);
 }
 
+function measuredDiskBytes(value) {
+  if (value === undefined || value === '') return undefined;
+  if (!/^(?:0|[1-9][0-9]{0,14})$/.test(value)) throw new Error('invalid measured GPU disk bytes');
+  return Number(value);
+}
+
 function decision(holder, resources, active, pending, reserved, limits = policy) {
   const { ram, vram, disk, diskFloor } = resources;
   const needs = holder.needs;
   const ramNeed = ramFloorGiB + needs.ram + reserved.ram;
   const vramNeed = needs.vram + reserved.vram;
-  const diskNeed = diskFloor + limits.warmSlotGiB;
+  // The measured path already staged its sources and imports. Charge future render growth, not bytes already
+  // reflected in current C: free space. Unmeasured jobs keep the established allowance.
+  const ownDisk = needs.diskBytes === undefined ? limits.warmSlotGiB : needs.diskBytes / GiB;
+  const diskNeed = diskFloor + ownDisk + (reserved.diskBytes || 0) / GiB;
   const reasons = [];
   if (pending) reasons.push(pending);
   if (!Number.isFinite(ram) || ram < ramNeed) reasons.push('RAM');
@@ -329,6 +350,21 @@ class Slots {
     return [...held].filter(([name, item]) => name.startsWith('gpu_wait_') && item.mode === 'solo')
       .map(([, item]) => item).sort((a, b) => a.heldAt - b.heldAt || a.order - b.order || a.token.localeCompare(b.token));
   }
+  async soloQueueSteps(jobs) {
+    const matchesTimingStep = item => item?.mode === 'solo' && (!jobs || jobs.has(item.jobKey));
+    const snapshot = this.snapshot();
+    if (![...snapshot.values()].some(({ item }) => matchesTimingStep(item))) return { active: [], waiting: [] };
+    const identities = await this.claimIdentities(snapshot);
+    // Uncertain state defers new timing-only work. Running jobs still use the normal timing order.
+    if (!identities || !sameClaims(snapshot, this.snapshot())) return null;
+    const live = this.liveClaims(snapshot, identities);
+    return { active: this.activeSteps(live).filter(matchesTimingStep), waiting: this.timingWaiters(live).filter(matchesTimingStep) };
+  }
+  async hasSoloQueueStep(jobs) {
+    if (jobs && !jobs.size) return false;
+    const steps = await this.soloQueueSteps(jobs);
+    return !steps || !!(steps.active.length || steps.waiting.length);
+  }
   activeSteps(held) {
     const steps = new Map([...held].filter(([name]) => /^gpu_slot_\d+$/.test(name)).map(([, item]) => [item.token, item]));
     const solo = held.get('gpu_solo');
@@ -339,6 +375,7 @@ class Slots {
   reserved(steps, identities) {
     const demand = { ram: 0, vram: 0 };
     for (const item of steps) {
+      if (item.needs?.diskBytes !== undefined) demand.diskBytes = (demand.diskBytes || 0) + item.needs.diskBytes;
       // Live readings account for running children after they have had time to allocate.
       if (item.state === 'orphaned_child' || !matches(item, identities) || !item.child ||
           (item.trackedAt && this.now() - item.trackedAt < START_RESERVE_MS)) {
@@ -395,8 +432,8 @@ class Slots {
     console.error(`GPU claim: moved damaged ${name} to ${archive}`);
   }
   write(name, value) {
-    fs.mkdirSync(this.root, { recursive: true });
     const target = path.join(this.root, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     const temp = target + '.tmp-' + crypto.randomUUID();
     fs.writeFileSync(temp, value ? JSON.stringify(value) + '\n' : '', { flag: 'wx' });
     fs.renameSync(temp, target);
@@ -404,6 +441,32 @@ class Slots {
   cleared() {
     try { return /^GPU cleared(?:\s*:.*)?$/i.test(fs.readFileSync(path.join(this.root, 'gpu_go.txt'), 'utf8').split(/\r?\n/)[0].trim()); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+  }
+  requeueReceipt(token) {
+    if (!queueTokenValid(token)) return null;
+    try { return this.read(requeueName(token)); }
+    catch (e) { if (e instanceof SyntaxError) return null; throw e; }
+  }
+  retireOldWaiter(holder, held, entry) {
+    const { queueToken, toolsVersion, jobKey } = holder;
+    if (!queueTokenValid(queueToken) || !toolsVersion || !jobKey) return;
+    const refuse = () => { throw new RequeueOnCurrentTools('requeued on current tools'); };
+    if (this.requeueReceipt(queueToken)?.jobKey === jobKey) refuse();
+    if (!entry || !Number.isFinite(entry.heldAt) || this.now() - entry.heldAt <= OLD_TOOLS_WAIT_MS) return;
+    if (this.activeSteps(held).some(step => step.queueToken === queueToken || step.jobKey === jobKey)) return;
+    const current = currentTools(this.root);
+    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(current) || current.endsWith('.') ||
+        current.toLowerCase() === toolsVersion.toLowerCase()) return;
+    // Requeue starts the whole batch over. Once this attempt has started a GPU command, let it finish on its pin.
+    const progress = progressName(holder);
+    if (progress) {
+      try { if (this.read(progress)?.queueToken === queueToken) return; }
+      catch (e) { if (e instanceof SyntaxError) return; throw e; }
+    }
+    // Same transaction as admission. No other step of this job can take a GPU
+    // claim after this receipt, and the worker will file a deferral, not a failure.
+    this.write(requeueName(queueToken), { jobKey, from: toolsVersion, to: current });
+    refuse();
   }
   async step(holder, waiter = holder, { check, deadline, clock, tx = transaction, report = () => {}, waiting = false } = {}) {
     if (!holder.issue?.trim()) throw new Error('GPU claim requires a label (PC_GPU_ISSUE, JOB_DIR or script name)');
@@ -435,6 +498,7 @@ class Slots {
   claim(holder, waiter, snapshot, identities, resources, report, waiting) {
     const held = this.liveClaims(snapshot, identities, true);
     const name = waitName(holder.token);
+    this.retireOldWaiter(holder, held, held.get(name));
     if (this.cleared() && (holder.mode === 'solo' || waiting) && !held.has(name)) {
       const heldAt = this.now();
       const order = Math.max(0, ...[...held.values()].filter(item => item.heldAt === heldAt).map(item => item.order || 0)) + 1;
@@ -488,6 +552,13 @@ class Slots {
     await tx(() => {
       const entries = this.snapshot(token);
       if (!entries.size) throw new Error('GPU claim to update was not found');
+      if (action === 'track') {
+        const { item } = entries.values().next().value;
+        const progress = progressName(item);
+        // Record this before the child resumes. Even a failed command can leave work a replay must not repeat.
+        // One receipt per batch name, scoped to this queue attempt, survives release of the individual GPU claim.
+        if (progress) this.write(progress, { queueToken: item.queueToken });
+      }
       const changes = action === 'track' ? { child: identities[0], trackedAt: Date.now() } : { state: 'orphaned_child', survivors: identities };
       for (const [name, { item }] of entries) this.write(name, { ...item, ...changes });
     }, undefined, Infinity);
@@ -526,6 +597,31 @@ function sharedOverride(requested, reason) {
   return requested === 'shared' && typeof reason === 'string' ? reason.trim() : '';
 }
 
+function knownGodotMode(args) {
+  const words = (args.match(/"[^"]*"|[^\s"]+/g) || []).map(word => word.replace(/^"|"$/g, ''));
+  const separator = words.indexOf('--');
+  const launch = separator < 0 ? words : words.slice(0, separator);
+  const user = separator < 0 ? [] : words.slice(separator + 1);
+  const script = launch.findIndex(word => word === '--script' || word === '-s');
+  const partIndex = user.lastIndexOf('--part');
+  const part = partIndex < 0 ? '' : user[partIndex + 1];
+  if (script < 0) {
+    // These benches share a script between pictures and timing. Classify the selected part, not the whole file.
+    if (launch.includes('res://bench/battle_post_fx_bench.tscn')) return user.includes('--timing') ? 'solo' : 'shared';
+    if (launch.includes('res://bench/slice_vigil_prism.tscn')) {
+      if (part === 'timing') return 'solo';
+      if (partIndex < 0 || ['beats', 'silhouette', 'play', 'setup', 'compare', 'silhouette_overlay'].includes(part)) return 'shared';
+    }
+    if (launch.includes('res://bench/look_bench.tscn') && ['moments', 'props', 'fleet'].includes(part)) return 'shared';
+  } else {
+    // 3067 copies the script out of the head checkout to use the same capture against its control pin.
+    const entry = launch[script + 1] || '';
+    if (path.win32.basename(entry) === 'drop_lines_3067.gd' && part === 'shots') return 'shared';
+    if (entry === 'res://render/test/thrust_puff_check.gd') return 'shared';
+  }
+  return '';
+}
+
 // Benchmarks take solo themselves, including direct tmo launches. Follow scene
 // and script resources, so a scene's script cannot hide timing behind a .tscn.
 function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '') {
@@ -533,12 +629,16 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
   const blender = /^blender(?:\.exe)?$/i.test(path.win32.basename(exe));
   if (!godot && !blender) return requested === 'solo' || requested === 'shared' ? requested : '';
   if (godot && /(?:^|\s)--headless(?:\s|$)/i.test(args)) return '';
+  // An explicit bench flag wins over the known picture steps below (Artoo on PR 3281).
+  // Known benches remain solo even if their checkout has not been prepared yet.
+  if (godot && /--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
+  // Pinned launchers can still carry stale solo settings for these known capture steps.
+  const known = godot && knownGodotMode(args);
+  if (known) return known;
   if (requested === 'solo') return 'solo';
   // Only explicitly marked CPU-only Blender steps can skip a Blender claim.
   // Godot still detects GPU work and takes solo for timing scripts.
   if (blender) return requested === 'none' ? '' : 'shared';
-  // Known benches remain solo even if their checkout has not been prepared yet.
-  if (/--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
   // A stated reason overrides only the source-text scan below, never an explicit bench flag or entry point (Artoo on PR 3252).
   if (sharedOverride(requested, sharedWhy)) return 'shared';
   const project = /--path\s+(?:"([^"]+)"|(\S+))/.exec(args);
@@ -631,7 +731,10 @@ async function main() {
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
     weight: gpuWeight, started: new Date().toISOString(),
     jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
-    needs: needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || '') };
+    queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    toolsVersion: process.env.PC_PREPARED_TOOLS_VERSION,
+    needs: { ...needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || ''),
+      diskBytes: measuredDiskBytes(process.env.PC_GPU_DISK_BYTES) } };
   const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   const sharedWhy = mode === 'shared' && sharedOverride(process.env.PC_GPU_MODE, process.env.PC_GPU_SHARED_WHY);
   if (sharedWhy) {
@@ -658,17 +761,21 @@ async function main() {
 async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWait = () => {}, report = () => {}, waiter = holder,
   clock = realClock, tx = transaction } = {}) {
   const start = clock.now();
+  const soloLimit = holder.mode === 'solo' ? start + waitSeconds * 1000 + TIMING_WAIT_MS : Infinity;
   let ahead = [], paused = 0, pausing = false, mark = start, verifiedAt = start;
   const tick = () => {
     const now = clock.now();
     if (pausing) paused += Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
     mark = now;
   };
-  const deadline = () => start + waitSeconds * 1000 + paused;
+  const deadline = () => Math.min(start + waitSeconds * 1000 + paused, soloLimit);
   let handedOff = false;
   const check = () => {
     if (cancelled()) throw new Error('GPU admission cancelled');
     tick();
+    if (clock.now() >= soloLimit) {
+      throw new AdmissionTimeout(`GPU admission timed out at the ${waitSeconds + TIMING_WAIT_MS / 1000} second total solo wait limit`);
+    }
     if (clock.now() >= deadline()) {
       const behind = paused ? ` (plus ${Math.round(paused / 1000)} s in timing scheduling)` : '';
       throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds${behind}`);
@@ -706,7 +813,11 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   }
 }
 if (require.main === module) main().catch(e => {
-  console.error('GPU claim: ' + e.message);
-  process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
+  if (e instanceof RequeueOnCurrentTools) { console.log(e.message); process.exitCode = REQUEUE_EXIT; }
+  else {
+    console.error('GPU claim: ' + e.message);
+    process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
+  }
 });
-module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor, JOB_WAIT_SECONDS };
+module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
+  processIdentities, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };

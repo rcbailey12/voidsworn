@@ -314,6 +314,7 @@ const float SPLIT_FLAME_CAP = 1.05;
 const float SPLIT_RIDGE_GAIN = 1.70;
 const float SPLIT_RIDGE_CAP = 1.25;
 uniform float staged_impact_scale = 0.0;
+uniform bool glass_core = false;
 varying float elapsed;
 """ + METAL_FIRE_GRADE + FIRE_VIVID % [SPLIT_VIVID, SPLIT_FLAME_G, SPLIT_FLAME_B, SPLIT_FLAME_KNEE]).replace("size /= size_divisor;",
 		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
@@ -351,7 +352,10 @@ varying float elapsed;
 		age = mix(legacy_age, held_age, smoothstep(0.15, 0.24, elapsed));
 	}
 	float live_calm =""") \
-		.replace("float a = floor(frame);", """if (impact_cell_end > 0.0) {
+		.replace("float a = floor(frame);", """if (glass_core) {
+		// lw_core_glasswright_death holds its authored stored-light burst in cells 1..4 (cells 5..15 are empty).
+		frame = mix(1.0, impact_cell_end, clamp(age, 0.0, 1.0));
+	} else if (impact_cell_end > 0.0) {
 		// Keep the rolling hot cells readable before the thin last cells take over.
 		frame = impact_fire ? mix(1.0, 3.0, smoothstep(0.0, fire_roll_end, age)) + (impact_cell_end - 3.0) * smoothstep(fire_roll_end, 1.0, age)
 			: mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
@@ -500,6 +504,19 @@ varying float elapsed;
 			ALBEDO = min(ALBEDO, vec3(1.0));
 			gas.a *= 0.76 * (1.0 - smoothstep(0.06, 0.20, elapsed));
 		}
+	} else if (glass_core) {
+		// Issue 3303 run 2: authored lw_core_glasswright_death stored-light core (drawn-cane opalescent prism).
+		vec2 gc = UV - 0.5;
+		float gang = atan(gc.y, gc.x);
+		float grad = length(gc);
+		vec3 gbow = 0.50 + 0.50 * cos(gang * 2.0 + grad * 7.5 + vec3(0.2, 2.3, 4.4));
+		float gheat = clamp(keep * 2.1 * mix(1.0, 0.55, smoothstep(0.18, 0.92, age)) * mix(0.78, 1.12, clamp(lit, 0.0, 1.0)), 0.0, 1.0);
+		float gfringe = smoothstep(0.05, 0.42, gheat) * (1.0 - smoothstep(0.58, 0.95, gheat));
+		vec3 gcyan = vec3(0.42, 0.82, 1.08);
+		vec3 gopal = vec3(0.88, 0.96, 1.12);
+		vec3 gcol = mix(gcyan * (0.65 + 0.85 * gheat), gopal * 1.35, smoothstep(0.42, 0.88, gheat)) + gbow * gfringe * 0.85;
+		ALBEDO = gcol * mix(1.0, 0.58, softened) * fx_gain;
+		gas.a = pow(clamp(gas.a * 1.45, 0.0, 1.0), 1.15) * smoothstep(0.01, 0.10, gheat) * 0.92;
 	} else if (impact_cell_end > 0.0) {
 		// Only the flash is white. Tighten the hottest area and get it off
 		// the fire before its first visible roll, even on longer soft cards.
@@ -628,7 +645,14 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
+	m.set_shader_parameter("glass_core", false)
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
 	m.set_shader_parameter("impact_flash_warm", 0.0)
+	if key == GLASS and layer == "core":
+		m.set_shader_parameter("glass_core", true)
+		m.set_shader_parameter("atlas_rect", Vector4(0.36, 0.34, 0.31, 0.31))
+		m.set_shader_parameter("pilot_origin", Vector2(0.515, 0.495))
+		m.set_shader_parameter("impact_cell_end", 4.0)
 	m.set_shader_parameter("split_fire_peak_s", 0.0)
 	m.set_shader_parameter("split_fire_growth", 1.0)
 	m.set_shader_parameter("split_fire_clock_s", 0.0)

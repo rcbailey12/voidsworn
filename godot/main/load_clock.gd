@@ -18,6 +18,9 @@ static var notes := {}   # not GPU: numbers and text copied from the battle (see
 # Set only by main/load_clock_drive.gd (VS_LOAD_CLOCK_QUICK_SEED): every timed Quick battle plays the same fleets and map,
 # so a first and a repeat battle differ only by what the game has warm. 0 (the player's game): a fresh roll as always.
 static var quick_seed := 0
+# Issue 3055: set only by the drive's combat proof: more battle arguments for its Quick battles (enemy faction, map,
+# encounter, sky). Empty in the player's game.
+static var quick_extra := {}   # not GPU: plain strings and numbers
 
 # Each stage's group for the summary. Phase names are battle.gd load_phase values; the rest are stamps below.
 const GROUPS := {

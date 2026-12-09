@@ -682,6 +682,7 @@ void fragment() {
 		float t = clamp(belts * 0.75 + (stream - 0.5) * 0.55 * g + (fest - 0.5) * 0.25 * g + 0.1, 0.0, 1.0);
 		alb = t < 0.5 ? mix(cb, ca, t * 2.0) : mix(ca, cc, (t - 0.5) * 2.0);
 		alb *= 0.9 + 0.2 * fb(q * 5.0 + 3.0, 3);
+		float storm_relief = 0.0;
 		for (int i = 0; i < 5; i++) {
 			vec3 sc = normalize(vec3(hh(vec3(float(i), seed, 1.0)) - 0.5, (hh(vec3(float(i), seed, 2.0)) - 0.5) * 1.1, hh(vec3(float(i), seed, 3.0)) - 0.5));
 			float sr = i == 0 ? 0.13 : 0.025 + 0.03 * hh(vec3(float(i), seed, 4.0));
@@ -689,16 +690,44 @@ void fragment() {
 			vec3 e2 = cross(sc, e1);
 			vec2 sq = vec2(dot(d, e1) / 2.0, dot(d, e2)) / sr;
 			float sd = length(sq);
-			if (dot(d, sc) > 0.0 && sd < 1.8) {
+			if (i == 0 && dot(d, sc) > 0.0 && sd < 2.6) {
+				// Issue 3136 (Ryan, Dec 6: "a weird red blob on the planet ... doesnt show up well"): the great storm was
+				// one flat rust oval. Now it is a vortex: spiral cloud lanes wound round a darker eye, a pale collar of
+				// fast cloud where the belts are torn round it, a turbulent wake trailing down the band, and a raised
+				// swirl in the relief so the planet's own light shades it. Its colour comes from the belts, warmed.
+				float wob = fb(vec3(sq * 0.9, seed + 3.0), 3) - 0.5;
+				float sdw = sd * (1.0 + wob * 0.35);
+				float ang = atan(sq.y, sq.x);
+				float sw = ang + sdw * 1.4;
+				float lanes = 0.5 + 0.5 * sin(sdw * 11.0 - ang + fb(vec3(cos(sw) * sdw, sin(sw) * sdw, seed) * 2.6, 4) * 5.0);
+				float curl = fb(vec3(cos(sw) * sdw, sin(sw) * sdw, 7.0) * 4.0, 5);
+				float inside = 1.0 - smoothstep(0.7, 1.08, sdw);
+				float eye = 1.0 - smoothstep(0.0, 0.42, sdw);
+				vec3 warm = kind == 0 ? mix(mix(cb, ca, 0.35), vec3(0.62, 0.34, 0.22), 0.55) : mix(cb, ca, 0.3) * 0.85;
+				vec3 deep = warm * vec3(0.62, 0.55, 0.52);
+				vec3 hi = mix(warm, cc, 0.45);
+				vec3 scol = mix(deep, hi, lanes * 0.7 + (curl - 0.5) * 0.6);
+				scol = mix(scol, deep * 0.85, eye * 0.6);
+				alb = mix(alb, clamp(scol, vec3(0.0), vec3(0.88)), inside * (kind == 0 ? 0.92 : 0.6));
+				// the pale collar: torn belt cloud whipped round the rim
+				float cr = (sdw - 1.12) / 0.16;
+				float collar = exp(-(cr * cr)) * (0.55 + 0.45 * curl);
+				alb = mix(alb, mix(cc, vec3(0.9, 0.88, 0.84), 0.4), collar * 0.55);
+				// the wake: eddies trailing downstream along the band, fading with distance
+				float down = smoothstep(0.6, 1.4, sq.x) * (1.0 - smoothstep(1.4, 2.6, sq.x)) * (1.0 - smoothstep(0.3, 0.9, abs(sq.y)));
+				float eddy = fb(vec3(sq.x * 3.0, sq.y * 7.0, seed + 5.0) + curl, 4);
+				alb = mix(alb, mix(cb, cc, eddy), down * 0.45);
+				storm_relief = inside * ((lanes - 0.5) * 0.18 + (curl - 0.5) * 0.12 + 0.06 * (1.0 - eye)) + collar * 0.05 + down * (eddy - 0.5) * 0.1;
+			} else if (i > 0 && dot(d, sc) > 0.0 && sd < 1.8) {
 				float sw = atan(sq.y, sq.x) + sd * 2.5;
 				float curl = fb(vec3(cos(sw) * sd, sin(sw) * sd, float(i)) * 3.0, 4);
-				vec3 scol = i == 0 ? mix(cb * 1.3, vec3(0.78, 0.38, 0.22), 0.6) : mix(cc, vec3(0.86, 0.88, 0.90), 0.5);
+				vec3 scol = mix(cc, vec3(0.86, 0.88, 0.90), 0.5);
 				float inside = (1.0 - smoothstep(0.75, 1.15, sd));
 				alb = mix(alb, min(scol * (0.8 + 0.2 * curl), vec3(0.90)), inside * (kind == 0 ? 0.9 : 0.55));
 				alb = mix(alb, mix(cb, ca, 0.35), (1.0 - smoothstep(1.1, 1.6, sd)) * (1.0 - inside) * 0.35 * curl);
 			}
 		}
-		relief = 0.5 + (stream - 0.5) * 0.4;
+		relief = 0.5 + (stream - 0.5) * 0.4 + storm_relief;
 	} else if (kind == 2) {
 		// terran (issue 1765): continents from warped noise with ridged mountain chains, shelf seas that step from a lit
 		// teal coast to a deep blue (never black) ocean, ice caps, deserts by latitude, and cloud bands wound into
@@ -821,9 +850,11 @@ void fragment() {
 		float ray = 0.0;
 		float cr = craters_r(d, 5.0, 0.5, ray) + craters_r(d, 13.0, 0.6, ray) * 0.6 + craters(d, 34.0, 0.65) * 0.35 + craters(d, 90.0, 0.7) * 0.18;
 		alb = mix(ca, cb, m * 0.85) * (0.8 + 0.35 * fb(q * 12.0, 4));
-		alb *= 1.0 + cr * 0.35;
+		// Issue 3096 r3 (Neon r2: moon craters read soft at backdrop size): firmer rims. A moon is under 200 px on screen,
+		// so the shading the sun throws off each rim, not more texels, is what reads as sharp.
+		alb *= 1.0 + cr * 0.45;
 		alb = mix(alb, cc * 1.05, clamp(ray, 0.0, 1.0) * 0.45);
-		relief = 0.5 + cr * 0.3 - m * 0.05;
+		relief = 0.5 + cr * 0.42 - m * 0.05;
 	} else {
 		// ice world (issue 1765): bright glacial plains with faint wide bands of older ice, blue-grey chaos terrain of broken blocks, fine fractures, a few craters, and a glossy
 		// sheen for the sun to catch
@@ -869,9 +900,11 @@ void fragment() {
 const SPHERE := """
 shader_type spatial;
 render_mode unshaded, cull_back, shadows_disabled, fog_disabled;
-uniform sampler2D tex_a : source_color, filter_linear_mipmap, repeat_enable;
+// Issue 3096: anisotropic, so the full bake stays sharp across the foreshortened limb instead of dropping to the mip the
+// squashed direction needs.
+uniform sampler2D tex_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 // Packed masks and relief are linear data, including the ocean mask in tex_a.a.
-uniform sampler2D tex_b : filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_b : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float has_tex = 0.0;
 uniform vec3 flat_col = vec3(0.3);
 uniform vec3 sun = vec3(0.45, 0.7, 0.55);     // toward the sun, world space
@@ -900,9 +933,14 @@ vec2 uv_of(vec3 d) {
 	float v = acos(clamp(d.y, -1.0, 1.0)) / 3.14159265359;
 	return vec2(atan(d.x, -d.z) / 6.28318530718 + 0.5, clamp(v, 0.002, 0.998));
 }
-// Mip level from the direction's screen change, not the uv's: the longitude wrap jumps u from 1 to 0, so plain texture()
-// would pick the smallest mip along that meridian and draw a seam (the V2 path, r01_sample, does the same).
-float lod_of(sampler2D m, float g) { return clamp(log2(max(g * float(textureSize(m, 0).x) / 6.28318530718, 1.0)), 0.0, 11.0); }
+// The uv's screen change worked out from the direction's, not taken from the uv: the longitude wrap jumps u from 1 to 0,
+// so plain texture() would pick the smallest mip along that meridian and draw a seam. Issue 3096 (Neon r1 on PR 3099): the
+// old single mip from the larger of the two screen steps threw the full bake away on any disc smaller than the map, and
+// all of it at the limb; true per-axis gradients let the GPU pick the mip and filter anisotropically.
+vec2 uv_step(vec3 d, vec3 dd) {
+	float r2 = max(d.x * d.x + d.z * d.z, 1e-6);
+	return vec2((d.x * dd.z - d.z * dd.x) / (r2 * 6.28318530718), -dd.y / (3.14159265359 * sqrt(r2)));
+}
 vec3 spun(vec3 d, float a) { float c = cos(a); float s = sin(a); return vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z); }
 void fragment() {
 	vec3 n0 = normalize(vObj);
@@ -910,15 +948,18 @@ void fragment() {
 	vec3 L = normalize(sun);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
 	vec3 ds = spun(n0, TIME * spin);
-	float dg = max(length(dFdx(ds)), length(dFdy(ds)));
+	vec3 ds_x = dFdx(ds);
+	vec3 ds_y = dFdy(ds);
+	vec2 gx = uv_step(ds, ds_x);
+	vec2 gy = uv_step(ds, ds_y);
 	vec3 alb = flat_col;
 	vec4 b = vec4(0.0, 0.0, 0.5, 0.0);
 	float ocean = 0.0;
 	if (has_tex > 0.5) {
-		vec4 a = textureLod(tex_a, uv_of(ds), lod_of(tex_a, dg));
+		vec4 a = textureGrad(tex_a, uv_of(ds), gx, gy);
 		alb = a.rgb;
 		ocean = a.a;
-		b = textureLod(tex_b, uv_of(ds), lod_of(tex_b, dg));
+		b = textureGrad(tex_b, uv_of(ds), gx, gy);
 	}
 	alb *= tint;
 	float ndl = dot(N, L);
@@ -929,10 +970,17 @@ void fragment() {
 	vec3 up_o = abs(n0.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
 	vec3 t_o = normalize(cross(up_o, n0));
 	vec3 b_o = cross(n0, t_o);
-	vec3 dsx = spun(normalize(n0 + t_o * 0.003), TIME * spin);
-	vec3 dsy = spun(normalize(n0 + b_o * 0.003), TIME * spin);
-	float hx = has_tex > 0.5 ? textureLod(tex_b, uv_of(dsx), lod_of(tex_b, dg)).b - b.b : 0.0;
-	float hy = has_tex > 0.5 ? textureLod(tex_b, uv_of(dsy), lod_of(tex_b, dg)).b - b.b : 0.0;
+	// Issue 3096: the step is one texel of the bake, never wider than the old fixed 0.003 rad (two texels of a 4K map,
+	// which blurred every crater rim; one texel of a 2K moon, unchanged). Heights divide by the step, so a broad slope
+	// lights the same as before and only the fine relief the old step skipped over comes through. Run 2 widened it to a
+	// screen pixel on small discs, which averaged moon crater rims away (Neon r2: moons 2 to 11 percent softer).
+	float texel = 6.28318530718 / float(textureSize(tex_b, 0).x);
+	float hs = min(texel, 0.003);
+	vec3 dsx = spun(normalize(n0 + t_o * hs), TIME * spin);
+	vec3 dsy = spun(normalize(n0 + b_o * hs), TIME * spin);
+	float slope = 0.003 / hs;
+	float hx = has_tex > 0.5 ? (textureGrad(tex_b, uv_of(dsx), gx, gy).b - b.b) * slope : 0.0;
+	float hy = has_tex > 0.5 ? (textureGrad(tex_b, uv_of(dsy), gx, gy).b - b.b) * slope : 0.0;
 	mat3 m3 = mat3(MODEL_MATRIX[0].xyz, MODEL_MATRIX[1].xyz, MODEL_MATRIX[2].xyz);
 	vec3 tx = normalize(m3 * t_o);
 	tx = normalize(tx - N * dot(tx, N));
@@ -947,7 +995,7 @@ void fragment() {
 	float cs = 0.0;
 	if (has_tex > 0.5 && b.r > 0.0) {
 		vec3 dl = spun(normalize(n0 + (transpose(mat3(MODEL_MATRIX[0].xyz, MODEL_MATRIX[1].xyz, MODEL_MATRIX[2].xyz)) * L) / vR * 0.012), TIME * spin);
-		cs = textureLod(tex_b, uv_of(dl), lod_of(tex_b, dg)).r;
+		cs = textureGrad(tex_b, uv_of(dl), gx, gy).r;
 	}
 	vec3 ground = alb * (1.0 - cs * 0.55);
 	vec3 col = mix(ground, vec3(0.82, 0.85, 0.88), b.r) * diff * sun_col;

@@ -65,6 +65,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
   unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
   check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
+  If no mirror ref still holds a slot tip (such as a squash-merged PR head after its branch is deleted), the check asks origin once per pass for `refs/pull/*/head`, fetches an exact PR-head match into a staging ref under the mirror lock, verifies the commit, and promotes it to `refs/slot-pr-head/<sha>` (checked by exact name only); ancestors, moved heads, local-only receipts, and `ls-remote` or fetch errors and timeouts keep the slot.
   On the next reset, an output can be reset at any size only if its bytes still match the ledger and an intact copy
   at the recorded location. The three generated scenes for the installed hull and declared hook inputs can reset
   on a ledger hash match alone. A stage 7 rollback file also has to match the Git blob at its original path in the
@@ -102,6 +103,16 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. A full ship job refuses
   to start inside a warm Codex lane. Queue it separately so it can get its own slot. The ship job keeps a
   checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
+  The ship job takes a separate lock in `JOB_DIR` (`.ship-job-lock.json`) before copying the running batch or rotating
+  `out`. A duplicate launch stops with the holder's name and PID on the console or in the caller's log. It leaves the
+  running attempt's files alone. The lock is held through the final report and scratch cleanup, and a new launch can
+  reclaim it from a dead holder.
+  The ship job locks its recipe folder before taking a warm slot and keeps the lock through all stages, export and report
+  collection. Another job for that folder waits up to 3600 seconds (`SHIP_LOCK_WAIT_SECONDS` can lower this). Its
+  `out\result.txt` names the holder while waiting and records when a dead holder is reclaimed. Different hulls can still
+  build in parallel. Lock records are stored in `.ship-job-locks` beside the hull folders. No hull files are moved or deleted.
+  The shared installed `ship_job.bat` uses `pc/ship_recipe_lock.js` from tools_live. Refresh tools_live when installing this
+  batch, after older jobs that do not take both locks have finished.
 - `ships`: verify the slot fleet from checkout and record its identity. For a private checkout only, copy built hulls
   from `LB_SHIPS` (default `build\godot`): `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
@@ -287,15 +298,19 @@ side, `docs/shots/look_bench` for the baseline.
 Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
 `rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
 A solo step (a timed step in a staged job, or a direct speed test) waits only for GPU steps live now, so it starts at the
-next step boundary; while it waits or runs, other jobs' next steps (a shared job's stages too) and new queue dispatch hold
-behind it (issue 3182). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
-before its wait began; the wait log marks that as draining time. A job admitted later, a dead claim, or a RAM, VRAM or disk
+next step boundary. An open timing window holds other jobs' GPU steps, but does not block staged or shared setup
+that can use a free warm slot (issues 3182 and 3297). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
+before its wait began. The wait log marks that as draining time. A solo waiter still times out after its admission budget
+plus the 90-minute timing window limit, even if it has been behind another solo the whole time. A job admitted later, a dead claim, or a RAM, VRAM or disk
 shortfall alone still counts (issue 3195). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
 captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
 says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
+For an outer wrapper that builds one known hull in the shared recipe root, add `rem PC_GPU_SHIP=chorus_C11`.
+The queue keeps it pending while that hull is held, without spending an attempt. A wrapper that chooses its hull at
+runtime, uses a private recipe root or builds several hulls should omit the mark. The ship job still locks each folder.
 The optional numbers declare RAM and VRAM in GiB for the watchdog steps. Give each parallel
 job its own output folder and warm checkout or private bench home. Unmarked batches still run alone in the main
 watcher because they may write into the shared build. Before either kind of claim, the watcher looks for a free warm
@@ -303,16 +318,49 @@ GPU slot. If none is free, the oldest batch stays queued without spending an att
 eligible slot raises a Board event naming the batch. A wrapper that explicitly sets `OJ_SLOTS=0` or `OJ_SLOT_KIND=cpu`
 does not need a GPU warm slot. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
+For a timing-only staged continuation, add `rem PC_GPU_TIMING_AFTER=<picture-batch.bat>`. Once its picture batch is
+done, the next continuation can use a free warm slot to prepare while the current solo step measures. Only one next
+timing continuation prepares or waits ahead, and each measurement still takes a solo watchdog claim.
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
+
+The root watcher checks admission before launching warm slot repair in a background worker. Dispatch does not wait for
+repair. Both busy and idle ticks share one cooldown under `queue/` and launch repair at most once a minute. Watchdog
+waits do not launch slot repairs. The worker logs releases and reasons for keeping a hold in `queue/logs/watcher.log`.
+A failed-attempt hold needs proof its owner stopped, free slot locks and no process naming the slot. The worker preserves
+the checkout if present, even if the owner never wrote `released`. After two hours,
+an unowned GPU hold is eligible even with an unfamiliar note, provided the lease and reset locks are free and no running
+process names the slot folder. The marker and any old checkout move to the slot's `saved-leftovers` folder. Nothing is deleted.
+For write-ledger holds and resets, rebuildable Godot caches and ship exports with matching bytes in the installed fleet,
+current tools, main, or the source attempt's confirmed relay do not need a second save. When unique leftovers exceed the
+200 MB results cap, `slot_cpu` and the GPU slots save them on the same drive in their own `saved-leftovers/overflow-*`.
+The slot reads the copies back with SHA-256
+before removing the source files or resetting tracked changes. A later reset recognizes a loose file already saved at
+the same relative path with the same hash. The store allows up to 8 GiB and 32 saves per slot and respects the PC disk floor.
+If the save cannot be made or verified, `hold.txt` names the reason and the watcher retries. A disk-floor hold says to
+free space so the watcher can retry automatically. Other unproven holds still stay put.
+The janitor can age out overflow saves after 24 hours once the exact saved files are proven on the source job's relay in
+`out_<checkout>/slot_leftovers/`. A results receipt without those bytes is not enough. Evidence folders with whole
+quarantined checkouts are not part of this trim.
+A queued GPU step still waiting after 20 minutes on an older tools version yields to the current version without spending
+an attempt. Its batch returns to the front when it exits. An active GPU claim is never interrupted. A retried warm-slot
+job prefers its old slot when available. It skips a plain headless import only if the batch, pin, engine, verified tools,
+local project inputs and finished import cache still match the checkpoint. A missing or changed proof runs the import.
+Waiters started before this retry protocol must drain on their original tools. Each watcher takes over stale locks only in its own queue.
+After one restart with the new root bats, both load the current `tools_live` copy between queue ticks without dropping
+their locks. `stop.request` stops both at the next tick. Remove it before starting them again. Lane B also stops if the
+root watcher's lock is gone, and logs that in `queue_b/logs/watcher.log`.
+Job wrappers use `PC_GPU_QUEUE_MODE` to check the queue mode, since even staged jobs get a token.
 
 `tools/pc/jobs/look_bench.bat` uses one `slot_gpu_N` and archives only the pinned bench tools. It keeps the slot's
 `godot\.godot` cache. Clips already in a leased slot borrow it without resetting or releasing it. For the same pin and
 unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
 headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
 Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
-checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. Only matching
-hook inputs are reset without a leftovers save. The bench keeps its results in `LB_HOME`, outside the checkout.
+checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. A bench
+switching pins in the same live lease can reset completed hook writes that still match the ledger without saving them
+as leftovers. For the next attempt, only matching declared hook inputs get that treatment. Unrecorded or changed
+files still go through the normal save and hold checks. The bench keeps its results in `LB_HOME`, outside the checkout.
 For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
 that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
@@ -445,33 +493,71 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
+The main watcher checks once a minute even with an empty queue and starts the installed janitor in the background once C: falls below `disk.watchCleanGb` (250 GB in `tools/pc/facts.json`, overridable via `janitor_watch_gb` in `work217/runner_settings.txt`), so cleanup starts early instead of waiting until C: drains to the 42 GB GPU disk gate (`min_free_gb` 30 GB plus the 12 GiB warm-slot budget). Above the 42 GB gate the watcher probe uses a 60-minute cooldown; below 42 GB it retries every 10 minutes. The 30 GB job floor, the 42 GB job-start gate and the runner's job-start cleanup below 400 GB stay unchanged (issue 3395).
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
 janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
 priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
 
-**Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
-relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)
-drops local branches the relay tools no longer need and compacts the mirror under the relay writers' lock. A branch goes
-only when GitHub shows it at the same commit, its newest commit is 14 days old or more, and nothing on the PC names it
-(rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt` keeps any branch).
-It checks the solo claim, the pause and free space (floor plus every kept object) before any branch changes, anchors
-older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the immediate prune removes only
-what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` makes a stopped compaction run
-again next time (Artoo on PR 3193). It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
-Ryan's yes; every run logs `relay mirror trim <mode>: N local branches, M would go, kept: ...`.
-The trim works on the old `relay-mirror.git` only; voidsworn-relay-2's `relay2-mirror.git` holds only the branches this PC
-pushed or proved.
+Issue 3363 adds an oldest-first pass for four finished outputs. It removes only the named output, not its job folder.
 
-**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a).** Every janitor run logs `relay repo size: voidsworn-relay-2 is
-N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the old relay stopped at
-about 117 GB). Right after the trim, nightly, `--live` and `--dry-run` runs plan the retention prune and log `relay
+- `job<N>...` and `opus<N>...` scratch (`scratch` or `scratch_old_<time>`) goes only after the job ends and its recorded input pins are confirmed on GitHub. Every scratch file must match the confirmed relay byte for byte unless the job `FAILED` more than 24 hours ago. A `PASS` never ages out on its own because publish or install can still need it. Known bake maps, GLBs, backup blend files, export binaries and import caches can go. Source, unknown files and nested checkouts stay.
+  The Board keeps the failed-job exception because picks come from `PASS` relays and a failed attempt can be rerun from its pinned commit (R569 housekeeping, as with the failed `job2924r7` bake maps Ryan named on Dec 8).
+- `relay_stage_<job>/.../new` goes when the export ended, the receipt and logs match the current relay, and everything in `new` is a rebuildable export file or matches the relay. A staged copy of the export checkout also needs its checkout pin record on the relay. The surrounding packet stays.
+- Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
+- A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
+
+Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs both the finished-output pass and the `board/issue-<N>/` relay-clone pass whenever C: is below target, keeping the newest clone of each open issue (issues 3380 and 3395). In `board/issue-<N>/` relay clones, untracked outputs rebuilt by the clone's tracked `JOIN*.bat` count as clean only when every untracked file is named in the clone's tracked whole-file sha256 list, its tracked split parts are present and unchanged, and both the joined file and its concatenated parts match that sha256; any other untracked file, sha mismatch, missing list or modified tracked file keeps the clone (issue 3403). Export cleanup only reports `build\export-<issue>-<hex>` test exports (older than 3 hours, a receipt or log naming a GitHub-confirmed commit); it deletes none of them until an exact folder plus a successful EXE/PCK receipt proves a spare copy (issue 3395, Artoo on PR 3402).
+
+Live processes, pending or running queue bats, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
+A waiter holds cleanup only while a running command line names its script, and the log gives its file and PID. If the process list cannot be read, cleanup holds. The check never moves or deletes waiter scripts.
+For a target inside an attempt folder (`<job>\out_<stamp>\...`), a queue bat or live waiter naming only the job folder keeps only unended or in-use attempts; ended attempts (`PASS`, `FAILED`, `REQUEUED` / `done: requeued`) follow the normal ended-job and failed-run rules unless a bat, waiter or process names the attempt folder itself or a path inside it (issue 3431).
+Runners and `helper_clone.ps1` working inside `<job>\out_<stamp>\` also hold `<job>\out_<stamp>\.voidsworn-attempt-active` (sharing None, up to 48 h) alongside `<job>\.voidsworn-run-active` through `opus_job_head.bat`'s post-`end` tail, so the janitor locks that existing attempt lease on ended attempts, falls back to the parent job gate when an older attempt has no attempt lease file, keeps non-attempt targets on the job lease, and keeps the newest ended attempt with a finished `.godot` import while a sibling runs (issues 3431, 3394).
+
+**Relay mirror trim (issues 3192 and 3397).** `voidsworn_test\relay-mirror.git` (old `voidsworn-relay`) and
+`voidsworn_test\relay2-mirror.git` (`voidsworn-relay-2`) are the PC's local relay mirrors. Relays and relay proofs fetch
+only their own branch, and the janitor's trim step (nightly, `--live`, and as a preview on `--dry-run`) drops local
+`refs/heads/pc-out-*` branches the relay tools no longer need and compacts each mirror under its writers' lock. A branch
+goes only when GitHub's matching relay repo shows it at the same commit, its newest commit is 14 days old or more, and
+nothing on the PC names it (rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt`
+keeps any branch on either mirror, `voidsworn_test\relay2_keep.txt` also keeps branches on `relay2-mirror.git`, and both
+`relay/` and `relay2/` job receipts keep their branch). The trim never touches `refs/relay2-deleted/*` (both `refs/relay2-deleted/<name>` and `refs/relay2-deleted/<name>@<short sha>` recovery refs stay anchored through compaction). It checks the solo claim, the pause and free space (floor plus every kept object) before any
+branch changes, anchors older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the
+immediate prune removes only what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` and
+`voidsworn_test\relay2_mirror_trim_pending.txt` make a stopped compaction run again next time (Artoo on PR 3193). It
+changes nothing on GitHub. Each mirror has its own switch, both off by default until the Board writes them after Ryan's
+yes: `voidsworn_test\relay_mirror_trim_on.txt` governs `relay-mirror.git` only, and `voidsworn_test\relay2_mirror_trim_on.txt`
+governs `relay2-mirror.git` only. Every run logs `relay mirror trim <mode>: ...` and `relay2 mirror trim <mode>: ...`.
+
+**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a, issue 3397).** Every janitor run logs `relay repo size:
+voidsworn-relay-2 is N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the
+old relay stopped at about 117 GB). Right after the trims, nightly, `--live` and `--dry-run` runs plan the retention prune
+from GitHub (`Read-OriginRelayRefs -Second`) plus a blobless `voidsworn_test\relay2-proof.git` tip cache (dry runs never
+write to it) so branches older than 14 days are still found after a local `relay2-mirror.git` trim, logging `relay
 retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...` plus one `would delete` line per branch
 (rules in the header of `tools/pc/janitor_relay2_retention.ps1`). To keep a branch Ryan still has to see, add it to
 `voidsworn_test\relay2_keep.txt`. It only previews until the Board writes `voidsworn_test\relay2_prune_on.txt` after
 Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
-open pull requests are read again just before it (Artoo on PR 3196). The PC keeps every deleted branch as
-`refs/relay2-deleted/<name>` in `relay2-mirror.git`; restore one with `git --git-dir relay2-mirror.git push origin
-refs/relay2-deleted/<name>:refs/heads/<name>`. A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
+open pull requests are read again just before it (Artoo on PR 3196). Before each GitHub delete, the PC saves a named
+recovery copy at `refs/relay2-deleted/<name>` in `relay2-mirror.git` (fetching the full commit back from GitHub first if a
+local trim already dropped it). An existing recovery ref is never moved to
+another sha: if `refs/relay2-deleted/<name>` already points to a different sha, it stays untouched and the new copy is
+saved under `refs/relay2-deleted/<name>@<short sha>` (if the new
+copy cannot be written, the collision is logged and the GitHub branch is not deleted). Before the GitHub delete push, if
+`relay2-mirror.git\relay2_deleted_times.tsv` already holds a receipt line for that exact recovery ref (reused at the same
+sha or stale), the janitor removes it under the mirror writer lock and reads the file back to verify it is gone; if removal
+or verification fails, it skips the GitHub delete and keeps the ref out of same-run expiry. Only a confirmed successful
+GitHub delete (push exit 0) records the new deletion UTC ISO time and sha atomically in `relay2_deleted_times.tsv`
+(starting the 30-day clock). If the GitHub delete push exits
+nonzero, the janitor checks GitHub with `ls-remote` for `refs/heads/<name>` and rolls back a newly created recovery
+ref only when GitHub confirms the branch still exists at that exact sha; otherwise the recovery ref (whether created
+this run or reused at the same sha) stays pinned with no expiry receipt and in the per-run protected set as a second
+guard, and is logged as `unconfirmed`. Restore either form with
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>` or
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>`. Recovery refs under
+`refs/relay2-deleted/*` (both forms) expire independently 30 days after their own recorded deletion time (never on commit
+date or file time), only when `relay2_prune_on.txt` is on, and the log names every dropped ref. A recovery
+ref with a missing, unparseable or sha-mismatched deletion time is never expired and is reported as `no deletion time, kept`.
+A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).
@@ -480,7 +566,7 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one thread at a time; it builds visual, audio and effects work as well as reviewing while the live routing line in LOOP "The seats" says so (R563, R569), otherwise review only (R527).
 
 If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits, and may add an optional outside review of big finished work, above all for design, never on PR reviews (R541).
 
@@ -489,6 +575,7 @@ Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
+Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`, and treats ignored `__pycache__/*.pyc` bytecode as rebuildable only when its `.py` source blob exists in `HEAD`; ship `.uid`/`.import` sidecars stay on exact byte proof because they can hold local import settings or IDs (issue 3435).
 
 ## What the Board checks
 

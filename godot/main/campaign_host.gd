@@ -11,6 +11,7 @@ const Campaign := preload("res://campaign/campaign.gd")
 const UI_G3 := "res://ui/campaign/campaign_ui.gd"
 const Fallback := preload("res://main/campaign_fallback_ui.gd")
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
+const MESH_RETIRE := preload("res://render/mesh_retire.gd")   # issue 3102
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss when a boss or Nemesis fight is entered
 
 # the G3 parity bot's weights (campaign/test/parity_campaign.gd), minus the stub battle buttons: real battles decide fights
@@ -42,6 +43,13 @@ var _launch_failed := false
 var _first_api: API
 var _bot_capture := 0
 var _bot_checkpoint: String
+
+
+# Issue 3102 (Neon on pc-out-3055r1): a quit from a campaign battle logged 200 "Parameter material is null" lines. The
+# hidden map keeps its fleets' hulls with their own rim override copies (map3d.gd _map_ship_rim), and freeing the host
+# let those copies go before their instances (Godot #85817). Unbind them first, as the battle does with its own tree.
+func _exit_tree() -> void:
+	MESH_RETIRE.detach_tree(self)
 
 
 func start(m: Node, o: Dictionary) -> void:
@@ -371,7 +379,12 @@ func _play_battle() -> void:
 	var po := {"bot": bot, "can_retreat": C.can_retreat()}
 	if a.round_saves:
 		po["on_round"] = _save_round
+	var map3d = ui.get("map3d") if ui != null else null
+	if map3d != null and is_instance_valid(map3d) and map3d.has_method("release_for_battle"):
+		map3d.release_for_battle()   # issue 3055: the hidden map's full-screen buffers go for the battle
 	var r: Dictionary = await main.play_api(a, po)
+	if map3d != null and is_instance_valid(map3d) and map3d.has_method("restore_after_battle"):
+		map3d.restore_after_battle()
 	if str(r.get("result", "")) == "recovery_quit":
 		# Do not settle the fight, save the live state or rewrite the last on-disk checkpoint.
 		in_battle = false
