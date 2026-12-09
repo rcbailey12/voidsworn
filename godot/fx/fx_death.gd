@@ -3891,8 +3891,11 @@ class SectionFit:
 	func inside(p: Vector3) -> bool:
 		if is_same(envelope, null): return true
 		if not enclosed.has(p):
-			# The tear can leave a hole in one axis. Two opposing hits on either section axis still enclose the point.
-			enclosed[p] = (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
+			# Require cross-section enclosure (vertical or beam), never bow-to-stern alone:
+			# on open-ring hulls, fore/aft rays cross empty space between spine and arcs.
+			var cross := (not envelope.intersect_ray(p, Vector3.UP).is_empty() and not envelope.intersect_ray(p, Vector3.DOWN).is_empty()
+				or not envelope.intersect_ray(p, Vector3.FORWARD).is_empty() and not envelope.intersect_ray(p, Vector3.BACK).is_empty())
+			enclosed[p] = cross and (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
 				or not envelope.intersect_ray(p, x).is_empty() and not envelope.intersect_ray(p, -x).is_empty())
 		return enclosed[p]
 
@@ -4148,17 +4151,34 @@ static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVec
 		var q := edge * scale if scale < 1.0 else _section_inset_point(edge, inset)
 		var p := fit.point(q, 0.88)
 		# Pull both sides of the liner inside tapered skin before welding it to the lip.
-		var lip := fit.point(edge.lerp(q, 0.38), 0.13)
+		var lip_uv := edge.lerp(q, 0.38)
+		var lip := fit.point(lip_uv, 0.13)
 		if not fit.inside(lip):
-			lip = _inside_rim(fit, outline[i], lip) if strict_rim else outline[i].move_toward(lip, fit.quantum * 4.0)
+			if strict_rim:
+				lip = _inside_rim(fit, outline[i], lip)
+			else:
+				# Pull a rejected corner inward along the opening, never toward the outside point (issue 3374).
+				var rim_in := fit.point(q, 0.0)
+				lip = fit.point(lip_uv, 0.04)
+				if not fit.inside(lip): lip = fit.point(q, 0.04)
+				if not fit.inside(lip): lip = rim_in
+				if not fit.inside(lip): lip = outline[i].move_toward(rim_in, fit.quantum * 4.0)
+				if not fit.inside(lip): return false
 		if not fit.inside(p):
 			# Step back toward the skin at a tight corner without punching a hole in the backing.
-			for depth: float in [0.66, 0.44, 0.22]:
+			# The Chorus strict path keeps its accepted depths; the other factions may step to the skin (issue 3374).
+			for depth: float in ([0.66, 0.44, 0.22] if strict_rim else [0.66, 0.44, 0.22, 0.08, 0.0]):
 				p = fit.point(q, depth)
 				if fit.inside(p): break
-			# Where no depth fits, taper the liner back to the existing skin edge.
+			# Where no depth fits, pull inward along the opening instead of stepping toward an outside point.
 			if not fit.inside(p):
-				p = _inside_rim(fit, outline[i], p) if strict_rim else outline[i].move_toward(p, fit.quantum * 8.0)
+				if strict_rim:
+					p = _inside_rim(fit, outline[i], p)
+				else:
+					var rim_in := fit.point(q, 0.0)
+					p = outline[i].move_toward(rim_in, fit.quantum * 8.0)
+					if not fit.inside(p): p = lip
+					if not fit.inside(p): return false
 		has_depth = has_depth or (p - fit.point(q, 0.0)).dot(fit.inward) > fit.quantum * 2.0
 		mouth.append(lip)
 		back.append(p)
@@ -4217,8 +4237,9 @@ static func _section_clear_backing(fit: SectionFit, back: PackedVector3Array, mo
 		for j in range(i, i + 3): close[indices[j]] = true
 	for i: int in close:
 		var toward := mouth[i] - back[i]
-		# Do not pull a backing across its room to fix a subpixel contact.
-		back[i] += fit.inward * (-minf(gap * 3.0, maxf(0.0, -toward.dot(fit.inward)) * 0.12))
+		# Do not pull a backing across its room to fix a subpixel contact, and never push it outside the envelope.
+		var moved := back[i] + fit.inward * (-minf(gap * 3.0, maxf(0.0, -toward.dot(fit.inward)) * 0.12))
+		if fit.inside(moved): back[i] = moved
 
 
 static func _section_inset_point(edge: Vector2, inset: Array[PackedVector2Array]) -> Vector2:

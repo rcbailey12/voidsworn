@@ -9,15 +9,14 @@ from unittest.mock import patch
 import bpy
 import bmesh
 import numpy as np
-from mathutils.bvhtree import BVHTree
 
 KITS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(KITS.parent / 'build_sheets')]
 
-from eclipse import stack
-from eclipse.machining import BAND_FINISH, CUT_MASK, machine
+from eclipse import machining, stack
+from eclipse.machining import CUT_MASK, CUT_RELIEF, FRAME, machine
 from paint_stack import Ctx, _emit_switch, _target, bake, bake_copy, new_image, node, np_image, zone_material
-from ships import deathless_E12
+from ships import deathless_E12, deathless_E13, deathless_E15
 import variants
 
 
@@ -61,31 +60,32 @@ def check_finish():
     ctx = Ctx(material.node_tree, mask, stack.SCALE)
     base = node(ctx.nt, 'ShaderNodeRGB').outputs[0]
     col, cuts = stack.panel_nodes(ctx, base, 1.0)
-    assert col != base and cuts is None, 'the finish must follow the real cuts'
-    assert {n.attribute_name for n in ctx.nt.nodes if n.type == 'ATTRIBUTE'} == {CUT_MASK, BAND_FINISH}
-    assert sum(n.type == 'TEX_NOISE' for n in ctx.nt.nodes) == 1  # normal-only polish
-    keys = ('grain', 'mottle_range', 'side_dark', 'rough_grain', 'coat_roughness', 'scuff', 'wear', 'grime', 'ao_dark')
-    for zone in ('shade', 'shade2', 'violet', 'mauve', 'lilac'):
-        coat = stack.ZONES[zone]
-        assert not any(coat.get(k, stack.LAYERS.get(k, 0)) for k in keys), zone
-        assert coat['patchwork'] > 0 and coat['rough'] < .40
-    print('PASS Eclipse: constant polished coat with no projected seam')
+    assert col != base and cuts is not None and ctx.seam_normal is not None
+    assert {n.attribute_name for n in ctx.nt.nodes if n.type == 'ATTRIBUTE'} == {FRAME, CUT_RELIEF}
+    assert sum(n.type == 'TEX_NOISE' for n in ctx.nt.nodes) == 2  # satin brush + Gatehouse r20 peen
+    assert tuple(stack.SHIP_FINISH['peen']) == (900, 0.16, 0.05) and stack.SHIP_FINISH.get('r20_lattice') is True
+    assert stack.AUTHORED_EXTRAS['coat'] == 0.0
+    assert stack.LAYERS['bare_roughness'] == .42 and stack.ZONES['bell']['base'] == 'shade'
+    assert stack.ZONES['violet']['rough'] == .40 and stack.ZONES['violet']['metal'] == .30
+    assert stack.CORONA['rim_mix'] == .85 and stack.CORONA['hot'] == .60
+    print('PASS Eclipse: Gatehouse r20 satin follows the local frame and cut geometry, with peen, unframed fallback and no clearcoat')
 
 
 def check_bright_swatch():
-    # Bake the actual zone graph with three equal UV strips: plate, wall,
-    # floor. Give all three a full edge mask to catch leaks into recesses.
+    # Bake the actual zone graph with a strip of armoured plate beside its
+    # dark recess. Give both a full edge mask to catch leaks into recesses.
     mesh = bpy.data.meshes.new('cut_finish_swatch')
-    mesh.from_pydata([(x, y, 0) for x in range(4) for y in (0, 1)], [],
-                     [(2*i, 2*i+2, 2*i+3, 2*i+1) for i in range(3)])
+    mesh.from_pydata([(x, y, 0) for x in range(3) for y in (0, 1)], [],
+                     [(2*i, 2*i+2, 2*i+3, 2*i+1) for i in range(2)])
     obj = bpy.data.objects.new(mesh.name, mesh)
     bpy.context.scene.collection.objects.link(obj)
-    cut = mesh.attributes.new(CUT_MASK, 'FLOAT', 'CORNER')
-    cut.data.foreach_set('value', np.repeat((0., .38, 1.), 4).astype(np.float32))
+    frame = mesh.attributes.new(FRAME, 'FLOAT_VECTOR', 'CORNER')
+    frame.data.foreach_set('vector', [component for loop in mesh.loops
+                                     for component in (*mesh.vertices[loop.vertex_index].co[:2], 1.)])
     uv = mesh.uv_layers.new()
     for loop in mesh.loops:
         x, y, _ = mesh.vertices[loop.vertex_index].co
-        uv.data[loop.index].uv = x / 3, y
+        uv.data[loop.index].uv = x / 2, y
     mesh.update()
     mask = np_image('full_edge_mask', np.ones((4, 4, 4)), colour=False)
     assert not getattr(stack, 'EMISSIVE_ATLAS', False), 'armour must not get an emissive atlas'
@@ -95,31 +95,23 @@ def check_bright_swatch():
     scene.cycles.device = 'CPU'
     scene.cycles.samples = 1
 
-    def swatch():
-        material = zone_material(stack, 'violet', 'H', mask, {'scuffs': mask}, [], None, [])
+    materials = []
+    for zone in ('violet', 'dark'):
+        material = zone_material(stack, zone, 'H', mask, {'scuffs': mask}, [], None, [])
         assert not has_emission(material), 'armour must not emit light'
-        mesh.materials.clear()
         mesh.materials.append(material)
-        _target([material], im)
+        materials.append(material)
+    mesh.polygons[1].material_index = 1
+    _target(materials, im)
+    for material in materials:
         _emit_switch(material, 'ALBEDO')
-        bake(obj, 'EMIT', 0)
-        return np.reshape(im.pixels[:], (96, 96, im.channels))[..., :3]
-
-    with patch.object(stack, 'METAL_VALUE_GAIN', 1.):
-        before = swatch()
-    pixels = swatch()
+    bake(obj, 'EMIT', 0)
+    pixels = np.reshape(im.pixels[:], (96, 96, im.channels))[..., :3]
     check_albedo('Eclipse cut finish', pixels)
-    samples = pixels[48, (16, 48, 80)]
-    plate, wall, floor = samples
-    old_plate, old_wall, old_floor = before[48, (16, 48, 80)] @ stack._LUMA
-    new_plate, new_wall, new_floor = samples @ stack._LUMA
-    assert new_plate >= 2 * old_plate > 0, 'plate face stayed near the old base value'
-    assert new_wall / new_plate <= old_wall / old_plate + .01, 'chamfer lost its value step'
-    assert new_floor / new_plate <= old_floor / old_plate + .01, 'groove floor lost its value step'
-    assert np.all(plate > wall) and np.all(wall > floor), (plate, wall, floor)
-    expected = (samples @ stack._LUMA)[:, None] * np.asarray(stack.METAL_HUE)
-    assert np.allclose(samples, expected, atol=1.5 / 255), f'painted wall or floor changed the metal hue: {samples}'
-    print(f'PASS Eclipse: plate value {old_plate:.4f} to {new_plate:.4f}, cut value steps and no emission retained')
+    plate, floor = pixels[16:80, 12:36].mean(axis=(0, 1)), pixels[16:80, 60:84].mean(axis=(0, 1))
+    luma = np.asarray((.2126, .7152, .0722))
+    assert plate @ luma > floor @ luma > 0 and plate[2] > plate[0] > plate[1], (plate, floor)
+    print('PASS Eclipse: baked violet satin and darker recess, no added plate emission')
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
@@ -180,7 +172,9 @@ def check_solid():
     bpy.ops.mesh.primitive_cube_add()
     obj = bpy.context.object
     obj.data.materials.append(bpy.data.materials.new('shade'))
+    vertices = [v.co.copy() for v in obj.data.vertices]
     machine(obj, 14.5, {}, service=True)
+    assert [v.co for v in obj.data.vertices[:len(vertices)]] == vertices, 'machining moved the original hull skin'
     bm = bmesh.new()
     try:
         bm.from_mesh(obj.data)
@@ -193,28 +187,155 @@ def check_solid():
 
 
 def check_ring():
-    ship = variants.build(deathless_E12)
+    original = {}
+
+    def record_skin(obj, *args, **kwargs):
+        if obj.name.startswith('E12_arc_'):
+            original[obj.name] = [v.co.copy() for v in obj.data.vertices]
+        machine(obj, *args, **kwargs)
+
+    with patch.object(machining, 'machine', side_effect=record_skin):
+        ship = variants.build(deathless_E12)
     objs = ship.coll.objects
     arcs = [objs[f'E12_arc_{arc}_{side}'] for arc, _, _ in deathless_E12.ARCS_T for side in ('p', 's')]
+    centres = []
     for arc in arcs:
         mesh = arc.data
+        skin = original[arc.name]
+        assert [v.co for v in mesh.vertices[:len(skin)]] == skin, f'{arc.name}: original skin moved'
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            assert all(e.is_manifold for e in bm.edges), f'{arc.name}: cuts opened the skin'
+        finally:
+            bm.free()
         assert values(mesh, CUT_MASK) == {0., .38, 1.}, arc.name
-        polish = values(mesh, BAND_FINISH)
-        assert min(polish) == 0. and 0. < max(polish) <= 1., (arc.name, polish)
+        assert {v.vector.z for v in mesh.attributes[FRAME].data} == {0., 1.}, arc.name
+        assert 0. < max(values(mesh, CUT_RELIEF)) <= 1., arc.name
+        glass = []
+        for face in mesh.polygons:
+            coat = mesh.materials[face.material_index].name
+            if mesh.attributes[CUT_MASK].data[face.loop_start].value == 1.:
+                assert coat in {'dark', 'sglass'}, arc.name
+                assert all(mesh.attributes[FRAME].data[i].vector.z == 1. for i in face.loop_indices), arc.name
+            if coat == 'sglass':
+                assert mesh.attributes[CUT_MASK].data[face.loop_start].value == 1., arc.name
+                assert all(mesh.attributes[CUT_RELIEF].data[i].value > 0. for i in face.vertices), arc.name
+                glass.append(face)
+        assert glass, f'{arc.name}: missing recessed smoked bezel'
+        centres.append(sum((f.center * f.area for f in glass), glass[0].center * 0) / sum(f.area for f in glass))
         assert not any(o.name.startswith(arc.name + '_panels_') for o in objs), 'inlay obscures the cut skin'
-        skin = BVHTree.FromPolygons([v.co for v in mesh.vertices], [f.vertices[:] for f in mesh.polygons])
-        foot = objs[arc.name + '_clamps_gunv'].data
-        cap = objs[arc.name + '_clamps_shade2'].data
+        assert not any(o.name.startswith(arc.name + '_clamps_') for o in objs), 'raised block row returned'
         assert any(o.name.startswith(arc.name.replace('_arc_', '_frame_') + '_') for o in objs), arc.name
-        assert len(foot.vertices) >= 8 and len(cap.vertices) >= 8, arc.name
-        assert all(skin.find_nearest(v.co)[3] < .06 for i, v in enumerate(foot.vertices[:8]) if i < 4), arc.name
+    for port, starboard in zip(centres[::2], centres[1::2]):
+        starboard.y *= -1
+        assert (port - starboard).length < .001, 'port and starboard bezels disagree'
 
-    # Stage 5 joins cut and untouched surfaces. Its colour, AO and roughness
-    # masks must remain attached to the exact cut faces after that join.
+    # D21_23 arcs and saddles sit in E15's cohesive violet/shade2 family, with dimmed corona and core glare.
+    for arc in arcs:
+        arc_mats = {m.name for m in arc.data.materials}
+        assert {'violet', 'shade2', 'dark', 'sglass'} <= arc_mats, f'{arc.name}: unexpected coats {arc_mats}'
+    for name in ('deathless_E12_hull', 'E12_saddle1', 'E12_saddle2', 'E12_saddle1_deck', 'E12_saddle2_deck', 'E12_roofstep'):
+        ob = objs[name]
+        mats = {m.name for m in ob.data.materials}
+        assert 'mauve' not in mats and 'shade2' in mats, f'{name}: expected unified shade2 coat, got {mats}'
+        assert all(b.corners for b in ship._eclipse_bands[name].values()), f'{name}: fell back to non-Gatehouse zipper cuts'
+    for arc, _, _ in deathless_E12.ARCS_T:
+        for side in ('p', 's'):
+            assert 0.5 <= float(objs[f'E12_corona_{arc}_{side}'].get('corona_gain', 1.0)) <= 0.75
+    assert 0.5 <= float(objs['C1_reactor_ecore'].get('core_gain', 1.0)) <= 0.75
+
+    # Stage 5 joins cut and untouched surfaces. Frame and depth must survive.
     joined = bake_copy([objs['E12_arc_fore_p'], objs['E12_corona_fore_p']], 'eclipse_etch_bake')
     assert values(joined.data, CUT_MASK) == {0., .38, 1.}
-    assert values(joined.data, BAND_FINISH) == values(objs['E12_arc_fore_p'].data, BAND_FINISH) | {0.}
-    print('PASS Eclipse: eight ring segments retain seated hardware and the cut mask survives the bake join')
+    assert values(joined.data, CUT_RELIEF) == values(objs['E12_arc_fore_p'].data, CUT_RELIEF) | {0.}
+    assert {v.vector.z for v in joined.data.attributes[FRAME].data} == {0., 1.}
+    print('PASS Eclipse: eight closed arcs keep their skin and satin frames, with mirrored recessed bezels')
+    report_floor_density('D21_23 ring arcs', arcs)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    check_mote()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    reference = variants.build(deathless_E15)
+    report_floor_density('E15 r20 guard hoop', [reference.coll.objects['Guard hoop']])
+
+
+def check_mote():
+    ship = variants.build(deathless_E13)
+    objs = ship.coll.objects
+    blades = [objs['E13_blade_crest']] + [objs[f'E13_blade_{nm}_{s}'] for nm in ('inner', 'outer') for s in ('p', 's')]
+    centres = []
+    for blade in blades:
+        mesh = blade.data
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            assert all(e.is_manifold for e in bm.edges), f'{blade.name}: cuts opened the skin'
+        finally:
+            bm.free()
+        assert all(b.corners for b in ship._eclipse_bands[blade.name].values()), f'{blade.name}: fell back to dotted zipper cuts'
+        mats = {m.name for m in mesh.materials}
+        assert 'shade2' in mats and 'dark' in mats, f'{blade.name}: unexpected coats {mats}'
+        if blade.name != 'E13_blade_crest':
+            glass = [f for f in mesh.polygons if mesh.materials[f.material_index].name == 'sglass']
+            assert glass, f'{blade.name}: missing recessed smoked bezel'
+            centres.append(sum((f.center * f.area for f in glass), glass[0].center * 0) / sum(f.area for f in glass))
+            # Prove the two outer courses and centre etch sweep continuously across all N_BLADE loft rings (zero bridges).
+            bm = bmesh.new()
+            try:
+                bm.from_mesh(mesh)
+                dark_idx = mesh.materials.find('dark')
+                top_dark = {f for f in bm.faces if f.material_index == dark_idx and f.normal.z > .3}
+                comps, seen = [], set()
+                for f in top_dark:
+                    if f in seen:
+                        continue
+                    todo, comp = [f], []
+                    while todo:
+                        cur = todo.pop()
+                        if cur in seen:
+                            continue
+                        seen.add(cur)
+                        comp.append(cur)
+                        for e in cur.edges:
+                            for lf in e.link_faces:
+                                if lf in top_dark and lf not in seen:
+                                    todo.append(lf)
+                    comps.append(len(comp))
+                assert sorted(comps) == [deathless_E13.N_BLADE] * 3, (
+                    f'{blade.name}: expected 3 continuous {deathless_E13.N_BLADE}-ring top grooves, got {sorted(comps)}')
+            finally:
+                bm.free()
+    for port, starboard in zip(centres[::2], centres[1::2]):
+        starboard.y *= -1
+        assert (port - starboard).length < .001, 'D9_23 port and starboard blade bezels disagree'
+    for nm in ('crest', 'inner_p', 'inner_s', 'outer_p', 'outer_s'):
+        layer = objs[f'E13_layer_{nm}']
+        assert all(b.corners for b in ship._eclipse_bands[layer.name].values()), f'{layer.name}: missing Gatehouse band cuts'
+        # Verify the feather layer tapers toward its forward tip (Rule B/C: no blunt square cliff).
+        xs = [v.co.x for v in layer.data.vertices]
+        x_lo, x_hi = min(xs), max(xs)
+        root_zs = [v.co.z for v in layer.data.vertices if v.co.x < x_lo + (x_hi - x_lo) * .25]
+        tip_zs = [v.co.z for v in layer.data.vertices if v.co.x > x_hi - (x_hi - x_lo) * .10]
+        assert (max(tip_zs) - min(tip_zs)) < (max(root_zs) - min(root_zs)) * .75, f'{layer.name}: tip did not taper flush'
+    for ob in objs:
+        if ob.name.startswith('E13_corona_'):
+            assert 0.45 <= float(ob.get('corona_gain', 1.0)) <= 0.70, f'{ob.name}: un-dimmed corona rim'
+    assert 'C1_reactor_ecore' in objs and 'C1_body_ecore' not in objs, 'D9_23 core must use armoured reactor_core'
+    assert 0.45 <= float(objs['C1_reactor_ecore'].get('core_gain', 1.0)) <= 0.70
+    print('PASS Eclipse: D9_23 blades, tapered feather layers, dimmed rims, and armoured reactor core verified')
+    report_floor_density('D9_23 fan blades', blades)
+
+
+def report_floor_density(label, objects):
+    """Measure physical floors, not facet or triangle counts. Includes the ring liners in both denominators."""
+    total = floor = 0.
+    for obj in objects:
+        mesh = obj.data
+        for face in mesh.polygons:
+            total += face.area
+            if mesh.materials[face.material_index].name in {'dark', 'sglass'}:
+                floor += face.area
+    print(f'Eclipse: {label} cut/etch floor density {floor / total:.5f} m2/m2 ({floor:.3f} of {total:.3f} model area)')
 
 
 if __name__ == '__main__':

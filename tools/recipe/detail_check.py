@@ -32,7 +32,7 @@ FLOORS = {
     'voidsworn': dict(normal=1.44, albedo=0.23, rough=0.12),  # Sunward S8, S9, S10, S11 least 1.81/0.290/0.152
     'hegemony': dict(normal=1.34, albedo=0.13, rough=0.14),   # Navy H10, IM5 least 1.68/0.174/0.175
     'hullbreakers': dict(normal=1.26, albedo=0.16, rough=0.07),  # A18, A19, KF1 L least 1.58/0.201/0.088
-    'eclipse': dict(normal=0.88, albedo=0.40, rough=0.11),    # E11 1.11/0.502/0.139
+    'eclipse': dict(normal=0.88, albedo=0.23, rough=0.11),    # E15 r20 albedo 0.292; confirm with issue 3374 pilots
     'ithar': dict(normal=0.47, albedo=0.02, rough=0.01),      # Glasswrights, smooth pearl glass by design: CD5, GV2, GW4 least
                                                               # 0.59/0.030/0.013
 }

@@ -1,0 +1,101 @@
+{
+ "about": "Issue 3374 run 1 pilot (PC seat, Board 14:24Z Dec 8): D21_23 Zenith and D9_23 freshly baked at the codex/issue-3374 head with the Gatehouse finish (recipe stages 1 to 7 on the PC GPU, not installed), beside the E15 Gatehouse r20 export (1423 r20, e18bb33e) at the same light and pose, cams 26 and 170. Review only.",
+ "cameras": [
+  26,
+  170
+ ],
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "26": [
+   1920,
+   1080
+  ],
+  "170": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "e3374_E15",
+   "group": "3374 r1 pilot",
+   "label": "E15 Eclipse Totality, Gatehouse r20 (1423 r20 export e18bb33e, pre-install): the finish standard at rest, focus on it",
+   "att": [
+    "deathless",
+    "Battleship"
+   ],
+   "att_code": "E15",
+   "expect_att_code": "E15",
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "expect_code": "D21_23",
+   "strict": true,
+   "do": "hold",
+   "focus": "attacker",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "z3374_D21_23",
+   "group": "3374 r1 pilot",
+   "label": "D21_23 Zenith, rebaked at the 3374 head (pre-install): same bench, light and pose, focus on it",
+   "att": [
+    "deathless",
+    "Battleship"
+   ],
+   "att_code": "E15",
+   "expect_att_code": "E15",
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "expect_code": "D21_23",
+   "strict": true,
+   "do": "hold",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "f3374_D9_23",
+   "group": "3374 r1 pilot",
+   "label": "D9_23, rebaked at the 3374 head (pre-install): same bench, light and pose, focus on it",
+   "att": [
+    "deathless",
+    "Battleship"
+   ],
+   "att_code": "E15",
+   "expect_att_code": "E15",
+   "tgt": [
+    "deathless",
+    "Frigate"
+   ],
+   "expect_code": "D9_23",
+   "strict": true,
+   "do": "hold",
+   "focus": "target",
+   "windows": [
+    [
+     "event",
+     0.5,
+     1
+    ]
+   ]
+  }
+ ]
+}
