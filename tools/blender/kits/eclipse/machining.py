@@ -35,6 +35,7 @@ class Band:
     corners: tuple = ()
     bezel_v: float | None = None
     strip_width: float = 0.
+    sweep: bool = False
 
 
 def _clean(poly):
@@ -65,6 +66,19 @@ def _trimmed_rect(x, y, a, b, corner):
         (a - corner, b), (-a + corner, b), (-a, b - corner), (-a, -b + corner))]
 
 
+def _gatehouse_profile(ref_w, width=None):
+    """Gatehouse longitudinal courses per strip width, ordered monotonically across V."""
+    w_check = ref_w if width is None else width
+    if ref_w >= .50:
+        profile = [(.12, .052, .045, 'band seam'), (.88, .052, .045, 'band seam')]
+        if w_check * .016 * .55 >= .0005:
+            profile.append((.50, .016, .020, 'band etch'))
+        return sorted(profile)
+    if ref_w >= .14:
+        return [(.50, .070, .035, 'band seam')]
+    return [(.50, .065, .020, 'band etch')]
+
+
 def _gatehouse_register(add, corners, bezel_v, length, strip_width=0.):
     """Gatehouse edge courses and a finer etch, measured across the real strip.
 
@@ -91,14 +105,7 @@ def _gatehouse_register(add, corners, bezel_v, length, strip_width=0.):
     # two edge courses plus a fine centre hairline; medium bevels and ridge
     # strips take one continuous centre course; slim chamfers take one fine etch.
     ref_w = strip_width or width
-    if ref_w >= .50:
-        profile = [(.12, .052, .045, 'band seam'), (.88, .052, .045, 'band seam')]
-        if width * .016 * .55 >= .0005:
-            profile.append((.50, .016, .020, 'band etch'))
-    elif ref_w >= .14:
-        profile = [(.50, .070, .035, 'band seam')]
-    else:
-        profile = [(.50, .065, .020, 'band etch')]
+    profile = _gatehouse_profile(ref_w, width)
 
     for v, half, depth, kind in profile:
         bevel = width * half * .45
@@ -223,6 +230,352 @@ def _facets(mesh, poly, triangles):
     return [(ids, [mesh.vertices[i].co.copy() for i in ids], n) for ids, n in triangles[poly.index]]
 
 
+def _bilinear_pt_n(ca, cb, cc, cd, u, v, poly_n):
+    pos = ca.lerp(cb, v).lerp(cd.lerp(cc, v), u)
+    du = cd.lerp(cc, v) - ca.lerp(cb, v)
+    dv = (cb - ca).lerp(cc - cd, u)
+    n = du.cross(dv)
+    if n.length > 1e-9:
+        if n.dot(poly_n) < 0:
+            n.negate()
+        n.normalize()
+    else:
+        n = poly_n
+    return pos, n
+
+
+def _clamp_depth(skin, origin, n, depth):
+    start = origin - n * 1e-5
+    remain = depth * 2.5
+    while remain > 1e-5:
+        hit, hit_n, _, dist = skin.ray_cast(start, -n, remain)
+        if hit is None:
+            break
+        if hit_n.dot(n) < 0.:
+            thickness = (origin - hit).dot(n)
+            if thickness > 0.:
+                depth = min(depth, thickness * .39)
+            break
+        step = dist + 1e-5
+        start = hit - n * 1e-5
+        remain -= step
+    return depth
+
+
+def _sweep_chains(mesh, original, length, bands):
+    """Group consecutive Gatehouse band quads along shared loft-ring edges."""
+    edge_uses = {}
+    for poly in mesh.polygons:
+        vs = poly.vertices
+        nv = len(vs)
+        for k in range(nv):
+            a, b = vs[k], vs[(k + 1) % nv]
+            key = (a, b) if a < b else (b, a)
+            edge_uses[key] = edge_uses.get(key, 0) + 1
+
+    eligible = {}
+    by_start = {}
+    for poly in mesh.polygons:
+        band = bands.get(poly.index)
+        if (band is None or not band.sweep or len(band.corners) != 4 or len(poly.vertices) != 4
+                or mesh.materials[poly.material_index].name not in COATS):
+            continue
+        if poly.area < min(MIN_FACE_AREA, .012 * (length / 12.) ** 2):
+            continue
+        ids = tuple(poly.vertices)
+        if all((original[i] - c).length < 1e-5 for i, c in zip(ids, band.corners)):
+            canon, flip = ids, False
+        elif all((original[i] - c).length < 1e-5 for i, c in zip((ids[0], ids[3], ids[2], ids[1]), band.corners)):
+            canon, flip = (ids[0], ids[3], ids[2], ids[1]), True
+        else:
+            continue
+        ca, cb, cc, cd = band.corners
+        span = ((cd - ca).length + (cc - cb).length) / 2
+        width = ((cb - ca).length + (cc - cd).length) / 2
+        if span <= 1e-5 or width <= 1e-5:
+            continue
+        prof = tuple(_gatehouse_profile(band.strip_width or width))
+        eligible[poly.index] = (poly, band, canon, prof, flip)
+        by_start[(canon[0], canon[1])] = poly.index
+
+    nxt, prv = {}, {}
+    for idx, (poly, band, canon, prof, flip) in eligible.items():
+        end_edge = (canon[3], canon[2])
+        mate = by_start.get(end_edge)
+        if mate is None or mate == idx:
+            continue
+        ekey = (end_edge[0], end_edge[1]) if end_edge[0] < end_edge[1] else (end_edge[1], end_edge[0])
+        if edge_uses.get(ekey) != 2:
+            continue
+        mpoly, _, _, mprof, mflip = eligible[mate]
+        if mpoly.material_index != poly.material_index or mprof != prof or mflip != flip:
+            continue
+        if idx not in nxt and mate not in prv:
+            nxt[idx] = mate
+            prv[mate] = idx
+
+    chains = []
+    seen = set()
+    for idx in eligible:
+        if idx in prv or idx in seen:
+            continue
+        chain = []
+        cur = idx
+        while cur is not None and cur not in seen:
+            seen.add(cur)
+            chain.append(eligible[cur])
+            cur = nxt.get(cur)
+        if len(chain) >= 2:
+            chains.append(chain)
+    return chains
+
+
+def _emit_swept_chain(chain, obj, length, original, skin, vertices, relief, emit_face):
+    """Cut continuous swept Gatehouse courses across all loft rings in a chain."""
+    m = len(chain)
+    profile = chain[0][3]
+    flip = chain[0][4]
+    slot = chain[0][0].material_index
+    use_smooth = chain[0][0].use_smooth
+
+    def face(ids, slot_, smooth_, cut=0., frame=None, floor_coat=None):
+        ids = tuple(ids)
+        emit_face(ids[::-1] if flip else ids, slot_, smooth_, cut, frame, floor_coat)
+    # Compute safe per-ring depths for each course so tapered tips never poke through.
+    ring_corners = [c[1].corners for c in chain]
+    ring_normals = [c[0].normal.copy() for c in chain]
+
+    def ring_pt_n(k, v):
+        if k == 0:
+            return _bilinear_pt_n(*ring_corners[0], 0., v, ring_normals[0])
+        if k == m:
+            return _bilinear_pt_n(*ring_corners[m - 1], 1., v, ring_normals[m - 1])
+        p0, n0 = _bilinear_pt_n(*ring_corners[k - 1], 1., v, ring_normals[k - 1])
+        _, n1 = _bilinear_pt_n(*ring_corners[k], 0., v, ring_normals[k])
+        n = n0 + n1
+        return p0, (n.normalized() if n.length > 1e-9 else n1)
+
+    active = []
+    for v_c, half, depth_ref, kind in profile:
+        nominal = depth_ref * length / 21.
+        fl_h = half * .55
+        depths = []
+        for k in range(m + 1):
+            d = nominal
+            for vs in (v_c - fl_h, v_c, v_c + fl_h):
+                p, n = ring_pt_n(k, vs)
+                d = _clamp_depth(skin, p, n, d)
+            depths.append(d)
+        if min(depths) >= .00010 * length:
+            active.append((v_c, half, fl_h, depths, kind))
+    if not active:
+        return False
+
+    # Build monotonic V stations across [0, 1] and interval kinds between adjacent stations.
+    v_st = [0.]
+    st_course = [None]  # None for surface (depth 0), else index into active
+    iv_kind = []        # 'land', 'wall', 'floor'
+    for ci, (v_c, half, fl_h, _, _) in enumerate(active):
+        v_st.extend([v_c - half, v_c - fl_h, v_c + fl_h, v_c + half])
+        st_course.extend([None, ci, ci, None])
+        iv_kind.extend(['land', 'wall', 'floor', 'wall'])
+    v_st.append(1.)
+    st_course.append(None)
+    iv_kind.append('land')
+    s_len = len(v_st)
+
+    def add_vert(pos, h):
+        idx = len(vertices)
+        vertices.append(pos)
+        relief.append(min(h / (.0016 * length), 1.))
+        return idx
+
+    # Shared vertices along interior loft-ring edges k = 1 .. m - 1.
+    rows = [None] * (m + 1)
+    for k in range(1, m):
+        va, vb = chain[k][2][0], chain[k][2][1]
+        row = [va]
+        for s in range(1, s_len - 1):
+            ci = st_course[s]
+            h = active[ci][3][k] if ci is not None else 0.
+            p, n = ring_pt_n(k, v_st[s])
+            row.append(add_vert(p - n * h, h))
+        row.append(vb)
+        rows[k] = row
+
+    def quad_frame(poly, band):
+        n = poly.normal
+        u = band.direction - n * n.dot(band.direction)
+        if u.length < .1:
+            u = Vector((0, 1, 0)) - n * n.y
+        u.normalize()
+        v = n.cross(u)
+        p0 = band.corners[0]
+        base = band.datum + n * (p0 - band.datum).dot(n) - u * band.station
+
+        def fn(i):
+            p = vertices[i] - base
+            return p.dot(u) / length, p.dot(v) / length, 1.
+
+        return fn
+
+    def emit_strip_quad(a0, a1, b1, b0, kind, fn):
+        if kind == 'floor':
+            face((a0, a1, b1, b0), slot, False, 1., fn, 'dark')
+        elif kind == 'wall':
+            face((a0, a1, b1, b0), slot, False, .38, fn, None)
+        else:
+            face((a0, a1, b1, b0), slot, use_smooth, 0., fn, None)
+
+    def emit_bezel_substrip(poly, band, s, r0, r1, fn):
+        ca, cb, cc, cd = band.corners
+        v0, v1 = v_st[s], v_st[s + 1]
+        q_span = ((cd - ca).length + (cc - cb).length) / 2
+        q_width = ((cb - ca).length + (cc - cd).length) / 2
+        sub_w = q_width * (v1 - v0)
+        b_ids = (r0[s], r0[s + 1], r1[s + 1], r1[s])
+        outline = [Vector((0., sub_w)), Vector((0., 0.)), Vector((q_span, 0.)), Vector((q_span, sub_w))]
+        half_u = min(.28, .13 / q_span)
+        v_sub = (band.bezel_v - v0) / (v1 - v0)
+        half_v_sub = .068 / (v1 - v0)
+        mouth_uv = _trimmed_rect(.5, v_sub, half_u, half_v_sub, .035)
+        mouth_2d = [Vector((u_ * q_span, (1. - v_) * sub_w)) for u_, v_ in mouth_uv]
+        if area2(mouth_2d) < 0:
+            mouth_2d.reverse()
+        pad = min(WIDTH * length * .22, q_span * .025, sub_w * .04)
+        work = _clean(inset(outline, pad))
+        mouth = _clean(intersect(mouth_2d, work)) if work else []
+        bevel = min(q_span * half_u, q_width * .068) * .45
+        floor = _clean(inset(mouth, bevel)) if mouth else []
+        if not floor:
+            face(b_ids, slot, use_smooth, 0., fn, None)
+            return
+
+        def world(p, h=0.):
+            up_ = p[0] / q_span
+            vp_ = v0 + (1. - p[1] / sub_w) * (v1 - v0)
+            pos, n_uv = _bilinear_pt_n(ca, cb, cc, cd, up_, vp_, poly.normal)
+            return pos - n_uv * h
+
+        depth = .081 * length / 21.
+        centre = sum(floor, Vector((0, 0))) / len(floor)
+        for pt in [centre, *floor]:
+            pos = world(pt, 0.)
+            depth = _clamp_depth(skin, pos, poly.normal, depth)
+        if depth < .00010 * length:
+            face(b_ids, slot, use_smooth, 0., fn, None)
+            return
+        coords = list(outline) + list(mouth) + list(floor)
+        heights = [0.] * (len(outline) + len(mouth)) + [depth] * len(floor)
+        contours = [tuple(range(len(outline))),
+                    tuple(range(len(outline), len(outline) + len(mouth))),
+                    tuple(range(len(outline) + len(mouth), len(coords)))]
+        xy, _, tris, source, _, regions = delaunay_2d_cdt(coords, [], contours, 1, 1e-7)
+        index = []
+        for xy_i, sources in zip(xy, source):
+            if not sources or (len(sources) > 1 and max(sources) >= 4):
+                raise ValueError(f'{obj.name}: touching bezel contours on face {poly.index}')
+            i = sources[0]
+            if i < 4:
+                index.append(b_ids[i])
+            else:
+                index.append(add_vert(world(xy_i, heights[i]), heights[i]))
+        for tri, region in zip(tris, regions):
+            which = max(region, default=0)
+            cut = 0. if not which else (1. if which % 2 == 0 else .38)
+            coat = 'sglass' if cut == 1. else None
+            face((index[i] for i in tri), slot, use_smooth and not which, cut, fn, coat)
+
+    # Start end-cap quad (k = 0): keep original uncut edge (va, vb) and side edges intact.
+    p0, b0, ids0, _, _ = chain[0]
+    fn0 = quad_frame(p0, b0)
+    ca0, cb0, cc0, cd0 = b0.corners
+    span0 = ((cd0 - ca0).length + (cc0 - cb0).length) / 2
+    u_pad0 = min(.06, .008 / max(span0, 1e-4))
+    u_lip0 = min(.12, max(.04, .014 / max(span0, 1e-4)))
+    if u_pad0 + u_lip0 > .35:
+        u_pad0, u_lip0 = .10, .15
+    rm0, rf0 = [None] * s_len, [None] * s_len
+    for s in range(1, s_len - 1):
+        ci = st_course[s]
+        h = (active[ci][3][0] * (1. - u_pad0 - u_lip0) + active[ci][3][1] * (u_pad0 + u_lip0)) if ci is not None else 0.
+        pm, _ = _bilinear_pt_n(ca0, cb0, cc0, cd0, u_pad0, v_st[s], p0.normal)
+        pf, nf = _bilinear_pt_n(ca0, cb0, cc0, cd0, u_pad0 + u_lip0, v_st[s], p0.normal)
+        rm0[s] = add_vert(pm, 0.)
+        rf0[s] = add_vert(pf - nf * h, h)
+    va0, vb0, vb1, va1 = ids0
+    mid = (s_len - 1) // 2
+    for s in range(1, mid):
+        face((va0, rm0[s + 1], rm0[s]), slot, use_smooth, 0., fn0, None)
+    face((va0, vb0, rm0[mid]), slot, use_smooth, 0., fn0, None)
+    for s in range(mid, s_len - 2):
+        face((vb0, rm0[s + 1], rm0[s]), slot, use_smooth, 0., fn0, None)
+    face((va0, rm0[1], va1), slot, use_smooth, 0., fn0, None)
+    face((va1, rm0[1], rf0[1]), slot, use_smooth, 0., fn0, None)
+    face((va1, rf0[1], rows[1][1]), slot, use_smooth, 0., fn0, None)
+    face((rm0[s_len - 2], vb0, vb1), slot, use_smooth, 0., fn0, None)
+    face((rf0[s_len - 2], rm0[s_len - 2], vb1), slot, use_smooth, 0., fn0, None)
+    face((rows[1][s_len - 2], rf0[s_len - 2], vb1), slot, use_smooth, 0., fn0, None)
+    for s in range(1, s_len - 2):
+        ramp_kind = 'land' if iv_kind[s] == 'land' else 'wall'
+        emit_strip_quad(rm0[s], rm0[s + 1], rf0[s + 1], rf0[s], ramp_kind, fn0)
+        emit_strip_quad(rf0[s], rf0[s + 1], rows[1][s + 1], rows[1][s], iv_kind[s], fn0)
+
+    # Interior quads (k = 1 .. m - 2): zero bridges, pure swept courses (plus optional bezel sub-strip).
+    for k in range(1, m - 1):
+        pk, bk, _, _, _ = chain[k]
+        fnk = quad_frame(pk, bk)
+        r0, r1 = rows[k], rows[k + 1]
+        bezel_s = None
+        if bk.bezel_v is not None:
+            for s in range(s_len - 1):
+                if iv_kind[s] == 'land' and v_st[s] < bk.bezel_v < v_st[s + 1]:
+                    bezel_s = s
+                    break
+        for s in range(s_len - 1):
+            if s == bezel_s:
+                emit_bezel_substrip(pk, bk, s, r0, r1, fnk)
+            else:
+                emit_strip_quad(r0[s], r0[s + 1], r1[s + 1], r1[s], iv_kind[s], fnk)
+
+    # End cap quad (k = m - 1): keep original uncut edge (vd, vc) and side edges intact.
+    pm_, bm_, idsm, _, _ = chain[m - 1]
+    fnm = quad_frame(pm_, bm_)
+    cam, cbm, ccm, cdm = bm_.corners
+    spanm = ((cdm - cam).length + (ccm - cbm).length) / 2
+    u_padm = min(.06, .008 / max(spanm, 1e-4))
+    u_lipm = min(.12, max(.04, .014 / max(spanm, 1e-4)))
+    if u_padm + u_lipm > .35:
+        u_padm, u_lipm = .10, .15
+    uf1, um1 = 1. - u_padm - u_lipm, 1. - u_padm
+    rf1, rm1 = [None] * s_len, [None] * s_len
+    for s in range(1, s_len - 1):
+        ci = st_course[s]
+        h = (active[ci][3][m - 1] * (1. - uf1) + active[ci][3][m] * uf1) if ci is not None else 0.
+        pf, nf = _bilinear_pt_n(cam, cbm, ccm, cdm, uf1, v_st[s], pm_.normal)
+        pm, _ = _bilinear_pt_n(cam, cbm, ccm, cdm, um1, v_st[s], pm_.normal)
+        rf1[s] = add_vert(pf - nf * h, h)
+        rm1[s] = add_vert(pm, 0.)
+    vam, vbm, vcm, vdm = idsm
+    rlast = rows[m - 1]
+    for s in range(1, s_len - 2):
+        emit_strip_quad(rlast[s], rlast[s + 1], rf1[s + 1], rf1[s], iv_kind[s], fnm)
+        ramp_kind = 'land' if iv_kind[s] == 'land' else 'wall'
+        emit_strip_quad(rf1[s], rf1[s + 1], rm1[s + 1], rm1[s], ramp_kind, fnm)
+    for s in range(1, mid):
+        face((rm1[s], rm1[s + 1], vdm), slot, use_smooth, 0., fnm, None)
+    face((rm1[mid], vcm, vdm), slot, use_smooth, 0., fnm, None)
+    for s in range(mid, s_len - 2):
+        face((rm1[s], rm1[s + 1], vcm), slot, use_smooth, 0., fnm, None)
+    face((vam, rlast[1], rf1[1]), slot, use_smooth, 0., fnm, None)
+    face((vam, rf1[1], rm1[1]), slot, use_smooth, 0., fnm, None)
+    face((vam, rm1[1], vdm), slot, use_smooth, 0., fnm, None)
+    face((rlast[s_len - 2], vbm, rf1[s_len - 2]), slot, use_smooth, 0., fnm, None)
+    face((rf1[s_len - 2], vbm, rm1[s_len - 2]), slot, use_smooth, 0., fnm, None)
+    face((rm1[s_len - 2], vbm, vcm), slot, use_smooth, 0., fnm, None)
+    return True
+
+
 def machine(obj, length, bands, *, service=False, audit=None):
     mesh = obj.data
     original = [v.co.copy() for v in mesh.vertices]
@@ -243,7 +596,15 @@ def machine(obj, length, bands, *, service=False, audit=None):
         smooth.append(use_smooth)
         floor_coats.append(floor_coat)
 
+    swept = set()
+    if bands:
+        for chain in _sweep_chains(mesh, original, length, bands):
+            if _emit_swept_chain(chain, obj, length, original, skin, vertices, relief, face):
+                swept.update(entry[0].index for entry in chain)
+
     for poly in mesh.polygons:
+        if poly.index in swept:
+            continue
         slot = poly.material_index
         band = bands.get(poly.index)
         minimum = .006 if service else .012 if band else .06

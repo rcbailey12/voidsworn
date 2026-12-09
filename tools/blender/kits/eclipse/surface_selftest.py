@@ -62,13 +62,13 @@ def check_finish():
     col, cuts = stack.panel_nodes(ctx, base, 1.0)
     assert col != base and cuts is not None and ctx.seam_normal is not None
     assert {n.attribute_name for n in ctx.nt.nodes if n.type == 'ATTRIBUTE'} == {FRAME, CUT_RELIEF}
-    assert sum(n.type == 'TEX_NOISE' for n in ctx.nt.nodes) == 1  # satin brush, no peen
-    assert 'peen' not in stack.SHIP_FINISH and not stack.SHIP_FINISH.get('r20_lattice')
+    assert sum(n.type == 'TEX_NOISE' for n in ctx.nt.nodes) == 2  # satin brush + Gatehouse r20 peen
+    assert tuple(stack.SHIP_FINISH['peen']) == (900, 0.16, 0.05) and stack.SHIP_FINISH.get('r20_lattice') is True
     assert stack.AUTHORED_EXTRAS['coat'] == 0.0
     assert stack.LAYERS['bare_roughness'] == .42 and stack.ZONES['bell']['base'] == 'shade'
     assert stack.ZONES['violet']['rough'] == .40 and stack.ZONES['violet']['metal'] == .30
     assert stack.CORONA['rim_mix'] == .85 and stack.CORONA['hot'] == .60
-    print('PASS Eclipse: Gatehouse satin follows the local frame and cut geometry, with no peen or clearcoat')
+    print('PASS Eclipse: Gatehouse r20 satin follows the local frame and cut geometry, with peen, unframed fallback and no clearcoat')
 
 
 def check_bright_swatch():
@@ -279,6 +279,32 @@ def check_mote():
             glass = [f for f in mesh.polygons if mesh.materials[f.material_index].name == 'sglass']
             assert glass, f'{blade.name}: missing recessed smoked bezel'
             centres.append(sum((f.center * f.area for f in glass), glass[0].center * 0) / sum(f.area for f in glass))
+            # Prove the two outer courses and centre etch sweep continuously across all N_BLADE loft rings (zero bridges).
+            bm = bmesh.new()
+            try:
+                bm.from_mesh(mesh)
+                dark_idx = mesh.materials.find('dark')
+                top_dark = {f for f in bm.faces if f.material_index == dark_idx and f.normal.z > .3}
+                comps, seen = [], set()
+                for f in top_dark:
+                    if f in seen:
+                        continue
+                    todo, comp = [f], []
+                    while todo:
+                        cur = todo.pop()
+                        if cur in seen:
+                            continue
+                        seen.add(cur)
+                        comp.append(cur)
+                        for e in cur.edges:
+                            for lf in e.link_faces:
+                                if lf in top_dark and lf not in seen:
+                                    todo.append(lf)
+                    comps.append(len(comp))
+                assert sorted(comps) == [deathless_E13.N_BLADE] * 3, (
+                    f'{blade.name}: expected 3 continuous {deathless_E13.N_BLADE}-ring top grooves, got {sorted(comps)}')
+            finally:
+                bm.free()
     for port, starboard in zip(centres[::2], centres[1::2]):
         starboard.y *= -1
         assert (port - starboard).length < .001, 'D9_23 port and starboard blade bezels disagree'

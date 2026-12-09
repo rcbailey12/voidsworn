@@ -544,6 +544,8 @@ def check_materials():
         assert (seam is not None) == (stack is eclipse_finish), f'{zone}: unexpected finish relief'
         if stack is meridian_finish:
             assert col != base and lines.call_count == 3  # ink registration bars only
+        elif stack is eclipse_finish:
+            assert col != base and lines.call_count == 5  # Gatehouse r20 unframed-part fallback (r20_lattice)
         else:
             assert not lines.called, f'{zone}: the bake still has a projected surface register'
         if stack is eclipse_finish:

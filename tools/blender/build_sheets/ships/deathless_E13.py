@@ -172,6 +172,7 @@ def build(K):
             sn = '' if nm == 'crest' else ('_p' if side > 0 else '_s')
             rings, rims, irims = blade_rings(nm, side)
             ob = K.loft_rings('E13_blade_%s%s' % (nm, sn), rings, 'shade2')
+            ob['eclipse_band_sweep'] = True
             # Keep the underside heat-shield near-black while the upper blade matches E15's satin indigo-violet.
             ob.data.materials.append(_k.mat('shade'))
             n_sec = len(rings[0])
@@ -214,7 +215,9 @@ def build(K):
                     ring_lay = [tuple(bot_b), tuple(bot_a), tuple(top_a), tuple(top_b)]
                 lay.append(ring_lay)
             lay_name = 'E13_layer_%s%s' % (nm, sn)
-            K.tie(K.loft_rings(lay_name, lay, 'violet'), 'E13_blade_%s%s' % (nm, sn))
+            lay_ob = K.loft_rings(lay_name, lay, 'violet')
+            lay_ob['eclipse_band_sweep'] = True
+            K.tie(lay_ob, 'E13_blade_%s%s' % (nm, sn))
             panel_jobs.append((lay_name, lay, [2], 'fan_plates', ('violet', 'shade2')))
             # Dimmed thin violet corona strips matching E15's restrained rim glow.
             layer_edges = ((2, ''), (3, '_b')) if nm == 'crest' else ((2 if side > 0 else 3, ''),)

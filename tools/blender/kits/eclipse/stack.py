@@ -50,6 +50,8 @@ GATEHOUSE_FINISH = dict(
     trace=0.2,
     trace_band=(0.56, 0.7),
     trace_relief=0.4,
+    peen=(900, 0.16, 0.05),
+    r20_lattice=True,
     edge_groove=(0.0015, 0.0055, 0.85, 0.45),
     corona=dict(base=0.75, arc=0.35, hot=0.6, breaks=(-0.2, -0.1), rim_mix=0.85),
     zones=dict(
@@ -420,7 +422,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         machined = math_(nt, 'MULTIPLY', cut.outputs['Fac'], amount * SHIP_FINISH['panel_cut_relief'])
         own_relief = math_(nt, 'MAXIMUM', own_relief, machined)
     if keep_lattice:
-        # E15 alone keeps the original fallback on its few unframed pieces.
+        # Gatehouse r20 fallback on unframed pieces (where ps_frame z == 0).
         rest = math_(nt, 'MULTIPLY', lattice_seam, math_(nt, 'SUBTRACT', 1, has))
         seam = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_seam, has))
         c.seam_normal = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_relief, has))
@@ -430,7 +432,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
 
 
 def _lattice(c, col, amount, cells=None):
-    """The legacy ship-frame fallback preserved only for E15 r20."""
+    """Gatehouse r20 ship-frame fallback for unframed pieces."""
     from paint_stack import math_, mulc, surface_line
     nt = c.nt
     pitch = cells[0][0] * 2.5 if cells else .082

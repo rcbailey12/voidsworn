@@ -953,6 +953,7 @@ def lay_panels(K, name, rings, faces, inv, **_legacy):
     K._eclipse_bands = bands
     entries = bands[skin.name] = {}
     profile = skin.get('eclipse_band_bezel')
+    sweep = bool(skin.get('eclipse_band_sweep', False))
     rows = [(i, j, (a, b, c, d), span, width)
             for i, j, (a, b, c, d), _, span, width in loft_surface(rings, faces)
             if min(span, width) >= .05]
@@ -965,7 +966,7 @@ def lay_panels(K, name, rings, faces, inv, **_legacy):
         face = i * n + j
         entries[face] = Band(direction, (a + b) / 2, stations[i], (a, b, c, d),
                              profile[1] if profile is not None and face == profile[0] else None,
-                             strip_w[j])
+                             strip_w[j], sweep=sweep)
     if inv:
         for iid in ([inv] if isinstance(inv, str) else inv):
             K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=bool(entries),

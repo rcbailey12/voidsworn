@@ -37,14 +37,5 @@
     }
   },
   "light_min_px": 2.0,
-  "parts": [],
-  "eclipse_finish": {
-    "_note": "Keep the reviewed r20 microtexture and the fallback on unframed parts unchanged.",
-    "peen": [
-      900,
-      0.16,
-      0.05
-    ],
-    "r20_lattice": true
-  }
+  "parts": []
 }
