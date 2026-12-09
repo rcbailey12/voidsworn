@@ -42,10 +42,10 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("#120e0a")
+	e.background_color = Color("#14100b")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.32, 0.24, 0.16)
-	e.ambient_light_energy = 0.65
+	e.ambient_light_color = Color(0.34, 0.26, 0.18)
+	e.ambient_light_energy = 0.72
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.environment = e
 	world.add_child(env)
@@ -73,8 +73,8 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 	var camera := Camera3D.new()
 	world.add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.keep_aspect = Camera3D.KEEP_WIDTH
-	camera.size = view.L * 1.16
+	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.size = view.L * 0.44
 	var center := view.visual_position()
 	camera.look_at_from_position(center + Vector3(view.L * 0.42, view.L * 0.62, view.L * 0.88), center)
 	camera.current = true
@@ -102,16 +102,16 @@ static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i) ->
 	e.background_mode = Environment.BG_COLOR
 	e.background_color = Color.TRANSPARENT
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.45, 0.38, 0.30)
-	e.ambient_light_energy = 0.85
+	e.ambient_light_color = Color(0.50, 0.42, 0.34)
+	e.ambient_light_energy = 0.95
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.environment = e
 	world.add_child(env)
 
 	var key := DirectionalLight3D.new()
 	key.rotation_degrees = Vector3(-72, 25, 0)
-	key.light_color = Color(1.0, 0.86, 0.68)
-	key.light_energy = 2.6
+	key.light_color = Color(1.0, 0.88, 0.70)
+	key.light_energy = 2.9
 	world.add_child(key)
 
 	var view := Ship.new()
@@ -125,7 +125,7 @@ static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i) ->
 	world.add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
-	camera.size = view.L * 1.12
+	camera.size = view.L * 1.03
 	var center := view.visual_position()
 	# Looking down -Y with up = +Z maps world +X (bow) to screen LEFT, +Z (starboard) to UP.
 	camera.look_at_from_position(center + Vector3(0.0, maxf(10.0, view.L * 2.2), 0.0), center, Vector3.BACK)

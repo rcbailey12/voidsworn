@@ -81,30 +81,82 @@ func nine_slice(file_name: String, k: float, margin_px := 10.0, pad_x := 12.0, p
 
 
 func console_box(k: float, pad_x := 16.0, pad_y := 14.0) -> StyleBox:
-	return nine_slice("panel_console.png", k, 12.0, pad_x, pad_y)
+	return nine_slice("panel_console.png", k, 14.0, pad_x, pad_y)
 
 
 func header_box(k: float, pad_x := 16.0, pad_y := 8.0) -> StyleBox:
-	return nine_slice("panel_header.png", k, 10.0, pad_x, pad_y)
+	return nine_slice("panel_header.png", k, 13.0, pad_x, pad_y)
 
 
 func well_box(k: float, pad_x := 8.0, pad_y := 8.0) -> StyleBox:
-	return nine_slice("panel_well.png", k, 10.0, pad_x, pad_y)
+	return nine_slice("panel_well.png", k, 11.0, pad_x, pad_y)
 
 
 func tile_box(k: float, pad_x := 8.0, pad_y := 6.0) -> StyleBox:
-	return nine_slice("panel_tile.png", k, 8.0, pad_x, pad_y)
+	return nine_slice("panel_tile.png", k, 12.0, pad_x, pad_y)
+
+
+func tooltip_box(k: float, pad_x := 14.0, pad_y := 10.0) -> StyleBox:
+	return nine_slice("panel_tooltip.png", k, 14.0, pad_x, pad_y)
+
+
+func bar_track_box(_k: float) -> StyleBox:
+	var tex := texture("bar_track.png")
+	if tex == null:
+		return GS.flat(WELL_BG, 0.0, 0.0, _k)
+	var sb := StyleBoxTexture.new()
+	sb.texture = tex
+	sb.texture_margin_left = 3.0
+	sb.texture_margin_right = 3.0
+	sb.texture_margin_top = 2.0
+	sb.texture_margin_bottom = 2.0
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	return sb
+
+
+func bar_fill_box(tint: Color) -> StyleBox:
+	var tex := texture("bar_fill.png")
+	if tex == null:
+		var fb := StyleBoxFlat.new()
+		fb.bg_color = tint
+		return fb
+	var sb := StyleBoxTexture.new()
+	sb.texture = tex
+	sb.modulate_color = tint
+	sb.texture_margin_left = 2.0
+	sb.texture_margin_right = 2.0
+	sb.texture_margin_top = 2.0
+	sb.texture_margin_bottom = 2.0
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	return sb
+
+
+func shield_ring_texture() -> Texture2D:
+	return texture("shield_ring.png")
 
 
 func fleet_card_box(k: float, active: bool, pad_x := 12.0, pad_y := 8.0) -> StyleBox:
-	return nine_slice("card_fleet_active.png" if active else "card_fleet.png", k, 12.0, pad_x, pad_y)
+	return nine_slice("card_fleet_active.png" if active else "card_fleet.png", k, 14.0, pad_x, pad_y)
+
+
+func fleet_card_focus_box(k: float, active: bool) -> StyleBox:
+	if active:
+		return StyleBoxEmpty.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	sb.border_color = Color("#d99a54")
+	sb.set_border_width_all(maxi(2, Kit.px(2, k)))
+	sb.set_corner_radius_all(0)
+	return sb
 
 
 func style_iron_button(b: Button, k: float, role := "quiet", size_px := 17.0, pad_x := 12.0, pad_y := 7.0) -> void:
-	b.add_theme_stylebox_override("normal", nine_slice("btn_iron_normal.png", k, 8.0, pad_x, pad_y))
-	b.add_theme_stylebox_override("hover", nine_slice("btn_iron_hover.png", k, 8.0, pad_x, pad_y))
-	b.add_theme_stylebox_override("pressed", nine_slice("btn_iron_pressed.png", k, 8.0, pad_x, pad_y))
-	b.add_theme_stylebox_override("disabled", nine_slice("btn_iron_disabled.png", k, 8.0, pad_x, pad_y))
+	b.add_theme_stylebox_override("normal", nine_slice("btn_iron_normal.png", k, 11.0, pad_x, pad_y))
+	b.add_theme_stylebox_override("hover", nine_slice("btn_iron_hover.png", k, 11.0, pad_x, pad_y))
+	b.add_theme_stylebox_override("pressed", nine_slice("btn_iron_pressed.png", k, 11.0, pad_x, pad_y))
+	b.add_theme_stylebox_override("disabled", nine_slice("btn_iron_disabled.png", k, 11.0, pad_x, pad_y))
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
 	b.focus_mode = Control.FOCUS_ALL
 	GS.button_pointer(b)
@@ -122,7 +174,7 @@ func style_ember_button(b: Button, k: float, role := "primary", size_px := 24.0)
 	b.add_theme_stylebox_override("normal", nine_slice("btn_ember_normal.png", k, 10.0, 18.0, 10.0))
 	b.add_theme_stylebox_override("hover", nine_slice("btn_ember_hover.png", k, 10.0, 18.0, 10.0))
 	b.add_theme_stylebox_override("pressed", nine_slice("btn_ember_pressed.png", k, 10.0, 18.0, 10.0))
-	b.add_theme_stylebox_override("disabled", nine_slice("btn_iron_disabled.png", k, 10.0, 18.0, 10.0))
+	b.add_theme_stylebox_override("disabled", nine_slice("btn_iron_disabled.png", k, 11.0, 18.0, 10.0))
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
 	b.focus_mode = Control.FOCUS_ALL
 	GS.button_pointer(b)
@@ -135,9 +187,9 @@ func style_ember_button(b: Button, k: float, role := "primary", size_px := 24.0)
 
 
 func style_tab_button(b: Button, k: float, active: bool) -> void:
-	var n := nine_slice("tab_active.png" if active else "tab_normal.png", k, 8.0, 22.0, 10.0)
-	var h := nine_slice("tab_active.png" if active else "btn_iron_hover.png", k, 8.0, 22.0, 10.0)
-	var p := nine_slice("tab_active.png" if active else "btn_iron_pressed.png", k, 8.0, 22.0, 10.0)
+	var n := nine_slice("tab_active.png" if active else "tab_normal.png", k, 11.0, 22.0, 10.0)
+	var h := nine_slice("tab_active.png" if active else "btn_iron_hover.png", k, 11.0, 22.0, 10.0)
+	var p := nine_slice("tab_active.png" if active else "btn_iron_pressed.png", k, 11.0, 22.0, 10.0)
 	b.add_theme_stylebox_override("normal", n)
 	b.add_theme_stylebox_override("hover", h)
 	b.add_theme_stylebox_override("pressed", p)
@@ -156,12 +208,12 @@ func style_tab_button(b: Button, k: float, active: bool) -> void:
 
 func style_fleet_card(b: Button, k: float, active: bool) -> void:
 	var n := fleet_card_box(k, active, 10.0, 8.0)
-	var h := fleet_card_box(k, true, 10.0, 8.0) if active else nine_slice("btn_iron_hover.png", k, 10.0, 10.0, 8.0)
+	var h := fleet_card_box(k, true, 10.0, 8.0) if active else nine_slice("btn_iron_hover.png", k, 11.0, 10.0, 8.0)
 	b.add_theme_stylebox_override("normal", n)
 	b.add_theme_stylebox_override("hover", h)
 	b.add_theme_stylebox_override("pressed", n)
 	b.add_theme_stylebox_override("disabled", n)
-	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
+	b.add_theme_stylebox_override("focus", fleet_card_focus_box(k, active))
 	b.focus_mode = Control.FOCUS_ALL
 	GS.button_pointer(b)
 	Kit.wire_sound(b, "quiet")
@@ -192,7 +244,7 @@ static func arc_short_label(w: Dictionary) -> String:
 	match arc:
 		"F": return "Fore"
 		"P": return "Port"
-		"S": return "Stbd"
+		"S": return "Starboard"
 		"T": return "Turret"
 		_: return arc
 
@@ -234,8 +286,8 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary) -> Dictionary:
 	var dmg_str: String = C.numstr(snappedf(volley, 0.1)) + " dmg"
 	var per_shot_str: String = C.numstr(snappedf(per_shot, 0.1))
 	var parts := PackedStringArray()
-	if kind == "flak" and vs_sq > 1.0:
-		parts.append("%s (%sx wings/torp)" % [dmg_str, C.numstr(vs_sq)])
+	if vs_sq > 1.0:
+		parts.append("%s (%sx vs wings)" % [dmg_str, C.numstr(snappedf(vs_sq, 0.1))])
 	else:
 		parts.append(dmg_str)
 	if pierce_pct > 0:
@@ -282,7 +334,9 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary) -> Dictionary:
 	if ion_mult > 1.0:
 		tip_lines.append("Ion: %sx damage against shields" % C.numstr(snappedf(ion_mult, 0.1)))
 	if vs_sq > 1.0:
-		tip_lines.append("Point defence: %sx vs fighters and torpedoes" % C.numstr(vs_sq))
+		tip_lines.append("Vs wings: %sx damage" % C.numstr(snappedf(vs_sq, 0.1)))
+	if kind == "flak":
+		tip_lines.append("Point defence: 2 intercepts/round (55%% vs rockets/torpedoes within %d)" % max_range)
 	if vs_cap > 0.0 and vs_cap < 1.0:
 		tip_lines.append("Vs ships: %d%% damage" % int(round(vs_cap * 100.0)))
 	if reload_cd > 0:

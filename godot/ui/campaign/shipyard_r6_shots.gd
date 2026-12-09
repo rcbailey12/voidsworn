@@ -39,9 +39,12 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	var allow_fallback := false
 	for i in args.size():
 		if args[i] == "--out" and i + 1 < args.size():
 			out = args[i + 1]
+		elif args[i] == "--allow-fallback":
+			allow_fallback = true
 	if DirAccess.make_dir_recursive_absolute(out) != OK:
 		printerr("shipyard_r6_shots: FAIL cannot create output folder: ", out)
 		_finish(1)
@@ -61,11 +64,19 @@ func _run() -> void:
 	C.RUN["aspect"] = null
 
 	var manifest := ShipView.manifest()
-	var v17_installed := _is_hull_installed(manifest, TARGET_TPL, TARGET_CODE)
+	var v17_res := _installed_hull_res(manifest, TARGET_TPL, TARGET_CODE)
+	var v17_installed := not v17_res.is_empty()
 	var other_pick := _pick_other_hull(manifest)
 	var other_tpl: String = other_pick["tpl"]
 	var other_code: String = other_pick["code"]
 	var other_installed: bool = other_pick["installed"]
+	var other_res: String = str(other_pick.get("res", ""))
+	if not allow_fallback and (not v17_installed or not other_installed):
+		printerr("shipyard_r6_shots: FAIL acceptance run requires installed hulls (V17_37 installed=%s res=%s, other %s installed=%s res=%s)" % [
+			str(v17_installed), v17_res, other_code, str(other_installed), other_res])
+		_finish(1)
+		return
+	report_lines.append("models: V17_37=%s | %s=%s" % [v17_res if v17_installed else "fallback", other_code, other_res if other_installed else "fallback"])
 
 	# Build a 3-ship fleet: V17_37 flagship, the second installed hull, and a third companion ship for the fleet strip
 	var flag_ship: Dictionary = C.newShip(TARGET_TPL)
@@ -181,9 +192,14 @@ func _run() -> void:
 		_finish(1)
 		return
 
-	# Dismiss tooltip cleanly before selecting the second hull
+	# Dismiss tooltip cleanly before selecting the second hull, and verify it cleared on mouse-out
 	_move_pointer(Vector2(4.0, 4.0))
 	await _frames(10)
+	var stuck_rect := _find_tooltip_rect(root)
+	if stuck_rect.has_area():
+		printerr("shipyard_r6_shots: FAIL hover card stayed open after mouse-out: ", stuck_rect)
+		_finish(1)
+		return
 
 	# Capture (b): select the second installed hull and capture full 1920x1080 screen
 	var other_btn := _find_roster_button(yard, str(other_ship["uid"]))
@@ -295,7 +311,7 @@ func _wait_bay_ready(yard: Yard, label: String) -> bool:
 	return true
 
 
-func _is_hull_installed(manifest: Dictionary, tpl: String, code: String) -> bool:
+func _installed_hull_res(manifest: Dictionary, tpl: String, code: String) -> String:
 	for kind in ["ships", "hi", "hulls"]:
 		var bucket = manifest.get(kind, {})
 		if not (bucket is Dictionary):
@@ -303,9 +319,10 @@ func _is_hull_installed(manifest: Dictionary, tpl: String, code: String) -> bool
 		for key in [tpl, code]:
 			if bucket.has(key):
 				var entry = bucket[key]
-				if entry is Dictionary and ResourceLoader.exists(str(entry.get("res", ""))):
-					return true
-	return false
+				var res := str(entry.get("res", "")) if entry is Dictionary else ""
+				if not res.is_empty() and ResourceLoader.exists(res):
+					return res
+	return ""
 
 
 func _pick_other_hull(manifest: Dictionary) -> Dictionary:
@@ -324,11 +341,12 @@ func _pick_other_hull(manifest: Dictionary) -> Dictionary:
 		var code := HullTable.code_for(C.factionOfTpl(tpl), cls)
 		if code == TARGET_CODE or code.is_empty():
 			continue
-		if _is_hull_installed(manifest, tpl, code):
-			return {"tpl": tpl, "code": code, "installed": true}
+		var res := _installed_hull_res(manifest, tpl, code)
+		if not res.is_empty():
+			return {"tpl": tpl, "code": code, "installed": true, "res": res}
 	var fallback_tpl := "penitent"
 	var fallback_code := HullTable.code_for(C.factionOfTpl(fallback_tpl), str(C.HULLS[fallback_tpl].get("cls", "")))
-	return {"tpl": fallback_tpl, "code": fallback_code, "installed": false}
+	return {"tpl": fallback_tpl, "code": fallback_code, "installed": false, "res": ""}
 
 
 func _find_yard() -> Yard:

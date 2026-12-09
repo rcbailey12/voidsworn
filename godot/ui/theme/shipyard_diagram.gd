@@ -18,6 +18,7 @@ var _key_ranges: Array[int] = []  # Sorted unique weapon ranges (e.g. [2, 5, 7])
 var _max_hex := 7
 var _ship_tex: Texture2D = null
 var _ship_tex_flip_h := false
+var _shield_tex: Texture2D = null
 var _is_two_hex := false
 var _has_shield := false
 var _highlight_idx := -1
@@ -51,10 +52,14 @@ static func arc_span_from_rules(rules, arc: String, chaser := false) -> Dictiona
 	return {"all_round": false, "start_deg": start_d, "end_deg": end_d, "arc": arc}
 
 
-func configure(C, ship: Dictionary, derived: Dictionary, scale_k: float, topdown_tex: Texture2D = null, flip_fallback := false) -> void:
+func configure(C, ship: Dictionary, derived: Dictionary, scale_k: float, topdown_tex: Texture2D = null, flip_fallback := false, shield_tex: Texture2D = null) -> void:
 	k = scale_k
 	_ship_tex = topdown_tex
 	_ship_tex_flip_h = flip_fallback
+	_shield_tex = shield_tex
+	if _shield_tex == null:
+		var tmp_theme := SYTheme.new()
+		_shield_tex = tmp_theme.shield_ring_texture()
 	_highlight_idx = -1
 	var rules = _ensure_rules()
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
@@ -156,11 +161,11 @@ func _compute_layout() -> Dictionary:
 	# Reserve left margin for callout labels and right margin for ring numbers
 	var left_pad := minf(w * 0.34, float(Kit.px(154.0, k)))
 	var right_pad := float(Kit.px(28.0, k))
-	var top_pad := float(Kit.px(14.0, k))
-	var bot_pad := float(Kit.px(16.0, k))
+	var top_pad := float(Kit.px(12.0, k))
+	var bot_pad := float(Kit.px(14.0, k))
 	var avail_w := maxf(60.0, w - left_pad - right_pad)
 	var avail_h := maxf(60.0, h - top_pad - bot_pad)
-	var r_max := minf(avail_h * 0.48, avail_w * 0.48)
+	var r_max := minf(avail_h * 0.49, avail_w * 0.49)
 	var cx := left_pad + avail_w * 0.48
 	var cy := top_pad + avail_h * 0.50
 	var px_per_hex := r_max / float(maxi(1, _max_hex))
@@ -174,9 +179,22 @@ func _compute_layout() -> Dictionary:
 	}
 
 
+func _compute_ship_box(px_per_hex: float, r_max: float) -> Vector2:
+	# Match Shipyard R6 concept proportions (~60x26 px at 1080p) while staying framed inside any 2-hex flak ring.
+	var target_w := clampf(r_max * (0.58 if _is_two_hex else 0.54), float(Kit.px(54.0, k)), float(Kit.px(70.0, k)))
+	for w: Dictionary in _weapons:
+		if w["all_round"]:
+			var pd_diam := float(w["max_range"]) * px_per_hex * 1.88
+			target_w = minf(target_w, maxf(float(Kit.px(48.0, k)), pd_diam))
+	var target_h := target_w * 0.50
+	return Vector2(target_w, target_h)
+
+
 func _rebuild_geometry() -> void:
 	var lay := _compute_layout()
 	var px_per_hex: float = lay["px_per_hex"]
+	var r_max: float = lay["max_radius"]
+	var ship_box := _compute_ship_box(px_per_hex, r_max)
 	var drawn_weapons := []
 	for w: Dictionary in _weapons:
 		var item := w.duplicate()
@@ -203,6 +221,9 @@ func _rebuild_geometry() -> void:
 		"rings": rings,
 		"weapons": drawn_weapons,
 		"overlaps": drawn_overlaps,
+		"ship_draw_size": ship_box,
+		"nominal_two_hex": _is_two_hex,
+		"shield_ring_authored": _has_shield and _shield_tex != null,
 	}
 
 
@@ -222,7 +243,8 @@ func _draw() -> void:
 		draw_arc(center, rad, 0.0, TAU, 72, col, stroke if is_key else maxf(1.0, stroke * 0.75), true)
 
 	# 2. Directional weapon firing cones (one clean cone per weapon from rules.gd _in_arc_angle)
-	var inner_r := maxf(float(Kit.px(12.0, k)), px_per_hex * 0.55)
+	var ship_box := _compute_ship_box(px_per_hex, r_max)
+	var inner_r := minf(ship_box.x * 0.36, maxf(float(Kit.px(16.0, k)), px_per_hex * 1.40))
 	for w: Dictionary in _weapons:
 		if w["all_round"]:
 			continue
@@ -255,21 +277,18 @@ func _draw() -> void:
 		var edge := SYTheme.ARC_OVERLAP_EDGE if hi else SYTheme.FLAK_EDGE
 		_draw_dashed_arc(center, rad, 0.0, TAU, edge, stroke_hi if hi else stroke, 6.0, 5.0)
 
-	# 5. Center ship silhouette / top-down render + subtle Glacier shield contour
-	var ship_len := minf(px_per_hex * (2.2 if _is_two_hex else 1.75), r_max * 0.48)
-	# Ensure a 2-hex flak ring visibly clears the hull with open space for the 2-hex ring label
-	for w: Dictionary in _weapons:
-		if w["all_round"]:
-			ship_len = minf(ship_len, float(w["max_range"]) * px_per_hex * 1.30)
-	var ship_h := ship_len * 0.42
-	if _has_shield:
-		_draw_shield_halo(center, ship_len * 0.58, ship_h * 0.68, stroke_hi)
+	# 5. Center ship silhouette / top-down render + authored Glacier tactical shield perimeter texture
+	var ship_len: float = ship_box.x
+	var ship_h: float = ship_box.y
+	if _has_shield and _shield_tex != null:
+		var ring_sz := Vector2(ship_len * 1.18, ship_h * 1.24)
+		draw_texture_rect(_shield_tex, Rect2(center - ring_sz * 0.5, ring_sz), false, Color.WHITE)
 	_draw_ship_center(center, ship_len, ship_h)
 
 	# 6. Hex range labels along the right horizontal axis (e.g. 2  5  7)
 	var mono := Kit.mono_font()
 	var ring_fs := Kit.px(17.0, k)
-	var last_x := center.x + ship_len * 0.58 + float(Kit.px(6.0, k))
+	var last_x := center.x + ship_len * 0.54 + float(Kit.px(4.0, k))
 	for h_i in _key_ranges:
 		var text := str(h_i)
 		var tw := mono.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, ring_fs).x
@@ -321,15 +340,6 @@ func _draw_dashed_arc(center: Vector2, radius: float, a0: float, a1: float, col:
 		var s0 := a0 + dir * (d0 / radius)
 		var s1 := a0 + dir * (d1 / radius)
 		draw_arc(center, radius, s0, s1, 4, col, width, true)
-
-
-func _draw_shield_halo(center: Vector2, rx: float, ry: float, width: float) -> void:
-	var pts := PackedVector2Array()
-	for i in 49:
-		var a := TAU * float(i) / 48.0
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
-	draw_polyline(pts, Color(SYTheme.SHIELD_HALO, 0.30), width * 2.4, true)
-	draw_polyline(pts, SYTheme.SHIELD_HALO, width, true)
 
 
 func _draw_ship_center(center: Vector2, max_w: float, max_h: float) -> void:
@@ -437,6 +447,13 @@ func _draw_callouts(lay: Dictionary, stroke: float) -> void:
 		if elbow.x > start_pt.x:
 			draw_line(start_pt, elbow, SYTheme.CALLOUT_LINE, stroke, true)
 			draw_line(elbow, anchor, SYTheme.CALLOUT_LINE, stroke, true)
+
+	# Top-right note for two-hex hulls: rules.gd measures distance from nearest occupied hex (bow or stern)
+	if _is_two_hex:
+		var nom := "Nominal (2-hex hull)"
+		var nom_w := body.get_string_size(nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var nx := maxf(center.x + float(Kit.px(20.0, k)), w_box - nom_w - float(Kit.px(4.0, k)))
+		draw_string(body, Vector2(nx, float(Kit.px(22.0, k))), nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 
 	# Bottom-right: All-round / Flak weapon
 	if rep.has("T"):

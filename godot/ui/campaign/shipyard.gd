@@ -66,6 +66,11 @@ var _preview_tpl := ""
 var _pending_model := 0
 var _compact := false
 var _active_tab := "drydock"
+var _hover_card: PanelContainer = null
+var _hover_label: Label = null
+var _hover_row: Control = null
+var _hover_weapon_idx := -1
+var _hover_by_pointer := false
 
 
 func setup(owner_ui, shared_state: Dictionary) -> void:
@@ -74,6 +79,13 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	k = ui.k
 	state = shared_state
 	sy_theme = SYTheme.new()
+	# Override Shipyard native tooltips with the opaque authored frame so zero flat translucent tooltips appear.
+	var tip_theme := Theme.new()
+	tip_theme.set_stylebox("panel", "TooltipPanel", sy_theme.tooltip_box(k, 12.0, 8.0))
+	tip_theme.set_font("font", "TooltipLabel", Kit.body_font())
+	tip_theme.set_font_size("font_size", "TooltipLabel", px(17))
+	tip_theme.set_color("font_color", "TooltipLabel", SYTheme.TEXT)
+	theme = tip_theme
 	stock = C.page["data"]["node"]["stock"]
 	_active_tab = str(state.get("tab", "drydock"))
 	if not (_active_tab in ["drydock", "broker", "market"]):
@@ -155,7 +167,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	_fleet_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_fleet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_fleet_scroll.mouse_filter = MOUSE_FILTER_PASS
-	var fleet_h := px(198 if avail_h >= 900.0 else 182)
+	var fleet_h := px(204 if avail_h >= 900.0 else 188)
 	if _compact:
 		_fleet_scroll.custom_minimum_size.y = fleet_h
 		_fleet_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -201,6 +213,8 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	outer_insp.add_child(_leave_slot)
 
 	_apply_tab(_active_tab)
+	_build_hover_card()
+	set_process(false)
 
 	var first = C._ship(str(state.get("uid", "")))
 	if first == null:
@@ -219,11 +233,11 @@ func _build_head(page: VBoxContainer) -> void:
 	page.add_child(bar)
 
 	# Top-left: SHIPYARD machined title plate + Shipyard details disclosure trigger
-	var title_plate := _panel(sy_theme.header_box(k, 18.0, 8.0))
+	var title_plate := _panel(sy_theme.header_box(k, 16.0, 6.0))
 	title_plate.size_flags_vertical = SIZE_SHRINK_BEGIN
 	var title_col := _column(2)
 	title_plate.add_child(title_col)
-	var title_lbl := Kit.heading("Shipyard", 38, k, SYTheme.TEXT)
+	var title_lbl := Kit.heading("Shipyard", 34, k, SYTheme.TEXT)
 	title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	title_col.add_child(title_lbl)
 	_details_box = Kit.disclosure(title_col, "Shipyard details", "Shipyard list", k)
@@ -308,6 +322,7 @@ func _inline_stat(caption: String, value: String) -> HBoxContainer:
 
 
 func _set_tab(tab_id: String) -> void:
+	_hide_weapon_hover()
 	if _active_tab == tab_id:
 		return
 	_active_tab = tab_id
@@ -365,16 +380,17 @@ func _build_bay() -> Control:
 
 
 func _select(ship: Dictionary, keep_focus: bool) -> void:
+	_hide_weapon_hover()
 	_clear_preview(_preview_key)
 	selected = ship
 	state["uid"] = ship["uid"]
 	_clear(_roster)
 	var picked: Button = null
 	for s: Dictionary in C.RUN["fleet"]:
-		var b := _roster_row(s)
-		_roster.add_child(b)
+		var slot := _roster_row(s)
+		_roster.add_child(slot)
 		if s["uid"] == ship["uid"]:
-			picked = b
+			picked = slot.get_meta("card_button", null) as Button
 	if keep_focus and is_instance_valid(picked):
 		picked.grab_focus()
 	_build_inspector()
@@ -382,7 +398,7 @@ func _select(ship: Dictionary, keep_focus: bool) -> void:
 	_show_model(ship, false)
 
 
-func _roster_row(ship: Dictionary) -> Button:
+func _roster_row(ship: Dictionary) -> Control:
 	var id: String = ship["uid"]
 	var active: bool = id == selected["uid"]
 	var d: Dictionary = C.derive(ship)
@@ -390,17 +406,35 @@ func _roster_row(ship: Dictionary) -> Button:
 	var hurt := float(ship["hp"]) < full
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
 
+	# Place ACTIVE tag cleanly above the selected card (matching Shipyard R6) so long ship names never truncate.
+	var wrap := _column(2)
+	wrap.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	wrap.size_flags_vertical = SIZE_SHRINK_END
+
+	var tag_slot := Control.new()
+	tag_slot.custom_minimum_size = Vector2(px(252), px(22))
+	tag_slot.mouse_filter = MOUSE_FILTER_IGNORE
+	if active:
+		var badge := Kit.label("ACTIVE", 17, k, SYTheme.EMBER, Kit.head_font(), false)
+		badge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		badge.mouse_filter = MOUSE_FILTER_IGNORE
+		tag_slot.add_child(badge)
+	wrap.add_child(tag_slot)
+
 	var b := Button.new()
 	b.text = ""
 	sy_theme.style_fleet_card(b, k, active)
 	b.set_meta("yard_ship", id)
-	b.custom_minimum_size = Vector2(px(252), px(178))
+	b.custom_minimum_size = Vector2(px(252), px(172))
 	b.size_flags_vertical = SIZE_SHRINK_END
 	b.pressed.connect(_select.bind(ship, true))
 	b.tooltip_text = "%s\n%s\nHull %s/%s · Shield %s" % [
 		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
 		Kit.preview("%s · Mark %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
 		C.hull_text(ship["hp"]), C.hull_text(full), C.numstr(d["shMax"])]
+	wrap.add_child(b)
+	wrap.set_meta("card_button", b)
 
 	var inset := MarginContainer.new()
 	inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -413,44 +447,41 @@ func _roster_row(ship: Dictionary) -> Button:
 	var col := _column(2)
 	inset.add_child(col)
 
-	var top_line := _row(6)
 	var name_line := Kit.role_label(str(ship["name"]).to_upper(), "Shipyard list", "name", k, SYTheme.TEXT, Kit.head_font())
 	name_line.add_theme_font_size_override("font_size", px(22))
 	name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
 	name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_line.size_flags_horizontal = SIZE_EXPAND_FILL
-	top_line.add_child(name_line)
-	if active:
-		var badge := Kit.label("ACTIVE", 17, k, SYTheme.EMBER, Kit.head_font(), false)
-		top_line.add_child(badge)
-	col.add_child(top_line)
+	col.add_child(name_line)
 
 	col.add_child(_line("%s · Mark %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], SYTheme.TEXT2, null, true))
 
-	# Warm drydock-lit 3/4 ship portrait (R3A/R6) or silhouette fallback
+	# Warm drydock-lit 3/4 ship portrait (R3A/R6) filling its recessed well edge-to-edge (no letterbox seams)
 	var art_well := _panel(sy_theme.well_box(k, 2.0, 2.0))
-	art_well.custom_minimum_size.y = px(58)
+	art_well.custom_minimum_size.y = px(60)
 	art_well.size_flags_vertical = SIZE_EXPAND_FILL
+	art_well.clip_contents = true
 	col.add_child(art_well)
 	var tr := TextureRect.new()
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var card_art := _get_card_portrait(ship)
 	if card_art["texture"] != null:
 		tr.texture = card_art["texture"]
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	else:
 		var code := HT.code_for(C.factionOfTpl(ship["tpl"]), str(hull["cls"]))
 		tr.texture = Kit.silhouette(code)
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.modulate = Color("#c9a273")
 	art_well.add_child(tr)
 
-	# Compact Hull (bone / damaged) and Shield (Glacier) bars
+	# Compact Hull (bone / damaged) and Shield (Glacier) authored bars
 	col.add_child(_card_bar("Hull", float(ship["hp"]), full, SYTheme.HULL_LOW if hurt else SYTheme.HULL_BONE))
 	col.add_child(_card_bar("Shield", float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER))
 
 	_ignore_input(inset)
-	return b
+	return wrap
 
 
 func _card_bar(label_text: String, val: float, full: float, tint: Color) -> HBoxContainer:
@@ -458,7 +489,7 @@ func _card_bar(label_text: String, val: float, full: float, tint: Color) -> HBox
 	var lbl := Kit.label(label_text, 17, k, SYTheme.TEXT2, Kit.body_font(), false)
 	lbl.custom_minimum_size.x = px(54)
 	row.add_child(lbl)
-	var bar := _meter(val, full, tint, 5)
+	var bar := _meter(val, full, tint, 7)
 	bar.size_flags_horizontal = SIZE_EXPAND_FILL
 	bar.size_flags_vertical = SIZE_SHRINK_CENTER
 	row.add_child(bar)
@@ -468,14 +499,14 @@ func _card_bar(label_text: String, val: float, full: float, tint: Color) -> HBox
 func _get_card_portrait(ship: Dictionary) -> Dictionary:
 	var tpl := str(ship["tpl"])
 	if not _card_portraits.has(tpl):
-		_card_portraits[tpl] = YardPortrait.make_card_portrait(self, C, ship, Vector2i(px(240), px(96)))
+		_card_portraits[tpl] = YardPortrait.make_card_portrait(self, C, ship, Vector2i(px(280), px(80)))
 	return _card_portraits[tpl]
 
 
 func _get_topdown_portrait(ship: Dictionary) -> Dictionary:
 	var tpl := str(ship["tpl"])
 	if not _topdown_portraits.has(tpl):
-		_topdown_portraits[tpl] = YardPortrait.make_topdown(self, C, ship, Vector2i(px(220), px(120)))
+		_topdown_portraits[tpl] = YardPortrait.make_topdown(self, C, ship, Vector2i(px(256), px(128)))
 	return _topdown_portraits[tpl]
 
 
@@ -560,7 +591,7 @@ func _build_inspector() -> void:
 	arm_col.add_child(_divider())
 
 	inspector_scroll = _scroll()
-	inspector_scroll.custom_minimum_size.y = px(312)
+	inspector_scroll.custom_minimum_size.y = px(272)
 	arm_col.add_child(inspector_scroll)
 
 	var arm_body := _column(6)
@@ -580,7 +611,7 @@ func _build_inspector() -> void:
 	arm_body.add_child(_delta_stats)
 
 	var action_col := _column(6)
-	action_col.custom_minimum_size.x = px(174 if not _compact else 160)
+	action_col.custom_minimum_size.x = px(182 if not _compact else 164)
 	action_col.size_flags_horizontal = SIZE_FILL
 	action_col.size_flags_vertical = SIZE_EXPAND_FILL
 	lower.add_child(action_col)
@@ -692,7 +723,7 @@ func _stat_tile(caption: String, value: String, tip: String) -> PanelContainer:
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
 	var well := _panel(sy_theme.well_box(k, 8.0, 8.0))
 	well.size_flags_horizontal = SIZE_EXPAND_FILL
-	well.custom_minimum_size.y = px(256)
+	well.custom_minimum_size.y = px(280)
 	parent.add_child(well)
 
 	var hbox := _row(8)
@@ -705,7 +736,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	diagram.name = "ShipyardArcDiagram"
 	diagram.size_flags_horizontal = SIZE_EXPAND_FILL
 	diagram.size_flags_vertical = SIZE_EXPAND_FILL
-	diagram.custom_minimum_size = Vector2(px(280), px(238))
+	diagram.custom_minimum_size = Vector2(px(280), px(262))
 	var td := _get_topdown_portrait(selected)
 	var td_tex: Texture2D = td["texture"]
 	var flip_sil := false
@@ -713,10 +744,10 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 		var code := HT.code_for(C.factionOfTpl(selected["tpl"]), str(t["cls"]))
 		td_tex = Kit.silhouette(code)
 		flip_sil = true
-	diagram.configure(C, selected, d, k, td_tex, flip_sil)
+	diagram.configure(C, selected, d, k, td_tex, flip_sil, sy_theme.shield_ring_texture())
 	hbox.add_child(diagram)
 
-	# Right: Compact HULL & SHIELD numeric readouts + previewable meters
+	# Right: Compact HULL & SHIELD numeric readouts + previewable authored meters
 	var side := _column(6)
 	side.custom_minimum_size.x = px(112)
 	side.size_flags_horizontal = SIZE_FILL
@@ -731,7 +762,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	var hv := Kit.label("%s/%s" % [C.hull_text(selected["hp"]), C.hull_text(d["maxHp"])], 22, k, hull_tint, Kit.head_font(), false)
 	hv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	side.add_child(hv)
-	var hull_meter := _meter(float(selected["hp"]), float(d["maxHp"]), hull_tint, 5)
+	var hull_meter := _meter(float(selected["hp"]), float(d["maxHp"]), hull_tint, 7)
 	hull_meter.set_meta("yard_meter", "hull")
 	hull_meter.set_meta("full", float(d["maxHp"]))
 	_meters["hull"] = hull_meter
@@ -748,7 +779,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	var sv := Kit.label(C.numstr(d["shMax"]), 22, k, SYTheme.GLACIER, Kit.head_font(), false)
 	sv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	side.add_child(sv)
-	var sh_meter := _meter(float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER, 5)
+	var sh_meter := _meter(float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER, 7)
 	sh_meter.set_meta("yard_meter", "shield_pool")
 	sh_meter.set_meta("full", float(d["shMax"]))
 	_meters["shield_pool"] = sh_meter
@@ -765,13 +796,14 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		var info := SYTheme.weapon_summary(C, d, w)
 		var row_wrap := _column(4)
 		row_wrap.mouse_filter = MOUSE_FILTER_PASS
-		row_wrap.tooltip_text = info["tooltip"]
 		row_wrap.set_meta("yard_weapon_row", i)
 		row_wrap.set_meta("weapon_summary", info)
-		row_wrap.mouse_entered.connect(func():
-			if is_instance_valid(diagram): diagram.set_highlight_weapon(i))
-		row_wrap.mouse_exited.connect(func():
-			if is_instance_valid(diagram): diagram.set_highlight_weapon(-1))
+		row_wrap.mouse_entered.connect(_show_weapon_hover.bind(row_wrap, info, i))
+		row_wrap.mouse_exited.connect(_hide_weapon_hover.bind(row_wrap))
+		row_wrap.tree_exiting.connect(_hide_weapon_hover.bind(row_wrap))
+		row_wrap.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton:
+				_hide_weapon_hover(row_wrap))
 
 		var hrow := _row(10)
 		hrow.mouse_filter = MOUSE_FILTER_IGNORE
@@ -844,7 +876,8 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	var uid: String = selected["uid"]
 	var repairs: Array = C.preview_op("repair", uid)
 	var mark: Dictionary = ui._preview_row(C.preview_op("upgradeMk", uid), "mark")
-	var mark_label: String = "Mk " + C.roman(mark["new"]) + " for " + _price(mark, false) if mark["old"] < 3 else "Max Mark"
+	var mark_price: String = _price(mark, true)
+	var mark_label: String = "Hull to Mk %s\n%s" % [C.roman(mark["new"]), mark_price] if mark["old"] < 3 else "Max Hull Mark"
 
 	var repair_label: String = ui._yard_repair_label(repairs, " biomass" if repairs[0]["currency"] == "bio" else "")
 	var b := _campaign_button(repair_label, "repair", uid)
@@ -854,8 +887,10 @@ func _build_actions(action_col: VBoxContainer) -> void:
 
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if mark["old"] < 3:
+		b.tooltip_text = "Upgrade ship hull to Mark %s (+20%% hull and shields, +15%% weapon damage) for %s" % [C.roman(mark["new"]), mark_price]
 	item = _with_reason(action_col, b, str(mark["disabled_reason"]))
-	_wire_preview(b, "upgradeMk", uid, -1, mark_label, item)
+	_wire_preview(b, "upgradeMk", uid, -1, "Hull to Mk " + C.roman(mark["new"]), item)
 
 	var fit: Array = []
 	for i in C.RUN["inventory"].size():
@@ -866,7 +901,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 		_set_tab("market")
 		_go_to(_refits))
 	b.disabled = not refit_reason.is_empty()
-	item = _with_reason(action_col, b, refit_reason)
+	item = _with_reason(action_col, b, refit_reason, not C.RUN["inventory"].is_empty())
 	if fit.size() == 1:
 		_wire_preview(b, "refit", uid, fit[0], "Fit " + C.modName(C.RUN["inventory"][fit[0]]), item)
 
@@ -885,9 +920,9 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	gap.size_flags_vertical = SIZE_EXPAND_FILL
 	gap.mouse_filter = MOUSE_FILTER_IGNORE
 	action_col.add_child(gap)
-	action_col.add_child(HSeparator.new())
+	action_col.add_child(_divider())
 	var cash := _price({"cost": C.sellValue(selected), "currency": C.hullKey()})
-	b = _campaign_button("Decommission · +" + cash, "sellShip", uid)
+	b = _campaign_button("Decommission\n+" + cash, "sellShip", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var apart := _with_reason(action_col, b, "Keep at least one ship." if b.disabled else "")
 	apart.name = "ApartRow"
@@ -1008,6 +1043,7 @@ func _wire_preview(button: Button, action: String, key: String, slot: int, label
 
 
 func _preview(id: String, action: String, key: String, slot: int, label: String) -> void:
+	_hide_weapon_hover()
 	if selected.is_empty() or not is_instance_valid(_delta_stats) or C.modal_d != null:
 		return
 	if _preview_key == id:
@@ -1207,7 +1243,8 @@ func _with_reason(parent: Container, button: Button, reason: String, show_line :
 				item.custom_minimum_size.x = minf(px(310), maxf(item.custom_minimum_size.x, Kit.body_font().get_string_size(reason, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(4)))
 			item.add_child(why)
 			said[reason] = true
-		button.tooltip_text = button.text + "\n" + reason
+		var base_tip := button.tooltip_text if not button.tooltip_text.is_empty() else button.text
+		button.tooltip_text = base_tip + "\n" + reason
 		if reason in ["Not enough credits.", "Not enough biomass.", "Not enough funds."]:
 			button.add_theme_color_override("font_disabled_color", GS.BLOOD)
 	item.add_child(button)
@@ -1234,27 +1271,138 @@ func _go_to(target: Control) -> void:
 	market_scroll.ensure_control_visible(target)
 
 
+func _build_hover_card() -> void:
+	_hover_card = PanelContainer.new()
+	_hover_card.name = "RowHoverCard"
+	_hover_card.top_level = true
+	_hover_card.z_index = 40
+	_hover_card.mouse_filter = MOUSE_FILTER_IGNORE
+	_hover_card.add_theme_stylebox_override("panel", sy_theme.tooltip_box(k, 14.0, 10.0))
+	_hover_label = Label.new()
+	_hover_label.mouse_filter = MOUSE_FILTER_IGNORE
+	_hover_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_label.add_theme_font_override("font", Kit.body_font())
+	_hover_label.add_theme_font_size_override("font_size", px(17))
+	_hover_label.add_theme_color_override("font_color", SYTheme.TEXT)
+	_hover_card.add_child(_hover_label)
+	_hover_card.hide()
+	add_child(_hover_card)
+
+
+func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void:
+	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_label) or C.modal_d != null:
+		return
+	_hover_row = row
+	_hover_weapon_idx = weapon_idx
+	_hover_by_pointer = row.get_global_rect().grow(4.0).has_point(get_global_mouse_position())
+	if is_instance_valid(diagram):
+		diagram.set_highlight_weapon(weapon_idx)
+	var tip_text := str(info.get("tooltip", ""))
+	if tip_text.is_empty():
+		_hover_card.hide()
+		return
+	_hover_label.text = tip_text
+	_position_hover_card()
+	_hover_card.show()
+	set_process(true)
+
+
+func _hide_weapon_hover(row: Control = null) -> void:
+	if row != null and row != _hover_row:
+		return
+	_hover_row = null
+	_hover_weapon_idx = -1
+	_hover_by_pointer = false
+	if is_instance_valid(_hover_card):
+		_hover_card.hide()
+	if is_instance_valid(diagram):
+		diagram.set_highlight_weapon(-1)
+	set_process(false)
+
+
+func _process(_delta: float) -> void:
+	if not is_instance_valid(_hover_row) or not _hover_row.is_visible_in_tree() or C.modal_d != null:
+		_hide_weapon_hover()
+		return
+	if _hover_by_pointer and not _hover_row.get_global_rect().grow(3.0).has_point(get_global_mouse_position()):
+		_hide_weapon_hover()
+		return
+	_position_hover_card()
+
+
+func _position_hover_card() -> void:
+	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_row):
+		return
+	var bounds := get_viewport_rect().grow(-float(px(12)))
+	var gap := float(px(14))
+	var sb := _hover_card.get_theme_stylebox("panel")
+	var pad := sb.get_minimum_size() if sb != null else Vector2(28.0, 20.0)
+	var font := _hover_label.get_theme_font("font")
+	var fs := _hover_label.get_theme_font_size("font_size")
+	var nat_w := 0.0
+	for line in _hover_label.text.split("\n"):
+		nat_w = maxf(nat_w, ceilf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x))
+	var max_card_w := minf(float(px(400)), maxf(float(px(240)), bounds.size.x * 0.42))
+	var insp_rect := _inspector_panel.get_global_rect() if is_instance_valid(_inspector_panel) else Rect2()
+	var left_avail := insp_rect.position.x - gap - bounds.position.x
+	var place_left := not _compact and left_avail >= float(px(240))
+	var card_w := minf(nat_w + pad.x + 2.0, minf(max_card_w, left_avail if place_left else bounds.size.x))
+	var text_w := maxf(float(px(160)), card_w - pad.x)
+	var wrap_flags := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	var text_h := ceilf(font.get_multiline_string_size(_hover_label.text, HORIZONTAL_ALIGNMENT_LEFT, text_w, fs, -1, wrap_flags).y)
+	var line_sp := _hover_label.get_theme_constant("line_spacing")
+	var line_count := maxi(1, roundi(text_h / maxf(1.0, font.get_height(fs))))
+	var card_h := ceilf(text_h + float(maxi(0, line_count - 1) * line_sp) + pad.y + 4.0)
+	_hover_label.custom_minimum_size = Vector2(text_w, 0.0)
+	_hover_card.size = Vector2(card_w, card_h)
+
+	var row_rect := _hover_row.get_global_rect()
+	var pos := Vector2.ZERO
+	if place_left:
+		# Anchor cleanly beside the Inspector Console over the open right bay edge (never overlaps rows, buttons, or diagram).
+		pos.x = insp_rect.position.x - card_w - gap
+		var max_y := bounds.end.y - card_h
+		if is_instance_valid(_fleet_scroll) and _fleet_scroll.is_visible_in_tree():
+			var fleet_rect := _fleet_scroll.get_global_rect()
+			if pos.x < fleet_rect.end.x + gap and pos.x + card_w > fleet_rect.position.x - gap:
+				max_y = minf(max_y, fleet_rect.position.y - card_h - gap)
+		pos.y = clampf(row_rect.position.y, bounds.position.y, maxf(bounds.position.y, max_y))
+	else:
+		# Compact fallback: flip above or below the hovered row, clamped inside viewport and clear of action buttons.
+		pos.x = clampf(row_rect.position.x, bounds.position.x, maxf(bounds.position.x, bounds.end.x - card_w))
+		var above_y := row_rect.position.y - card_h - gap
+		var below_y := row_rect.end.y + gap
+		if above_y >= bounds.position.y:
+			pos.y = above_y
+		else:
+			pos.y = clampf(below_y, bounds.position.y, maxf(bounds.position.y, bounds.end.y - card_h))
+	_hover_card.global_position = pos.round()
+
+
 func _meter(value: float, full: float, tint: Color, height: float) -> Control:
 	var bar := Control.new()
 	bar.mouse_filter = MOUSE_FILTER_IGNORE
 	bar.custom_minimum_size.y = px(height)
+	var track_sb := sy_theme.bar_track_box(k)
+	var fill_sb := sy_theme.bar_fill_box(tint)
+	var gain_sb := sy_theme.bar_fill_box(Color(GS.VERD, 0.85))
+	var loss_sb := sy_theme.bar_fill_box(Color(GS.BLOOD, 0.72))
+	bar.set_meta("authored_meter", true)
 	bar.draw.connect(func():
 		var denom := maxf(float(bar.get_meta("denom")) if bar.has_meta("denom") else full, 1.0)
-		var old := clampf(value / denom, 0.0, 1.0) * bar.size.x
-		bar.draw_rect(Rect2(Vector2.ZERO, bar.size), GS.BAR_TRACK)
-		if old > 0.0:
-			bar.draw_rect(Rect2(0, 0, old, bar.size.y), tint)
+		var inset := 1.0
+		var inner_w := maxf(0.0, bar.size.x - inset * 2.0)
+		var inner_h := maxf(1.0, bar.size.y - inset * 2.0)
+		var old := clampf(value / denom, 0.0, 1.0) * inner_w
+		bar.draw_style_box(track_sb, Rect2(Vector2.ZERO, bar.size))
+		if old > 0.5:
+			bar.draw_style_box(fill_sb, Rect2(inset, inset, old, inner_h))
 		if bar.has_meta("next"):
-			var next := clampf(float(bar.get_meta("next")) / denom, 0.0, 1.0) * bar.size.x
-			if next > old:
-				bar.draw_rect(Rect2(old, 0, next - old, bar.size.y), Color(GS.VERD, 0.7))
-			elif next < old:
-				bar.draw_rect(Rect2(next, 0, old - next, bar.size.y), Color(GS.BLOOD, 0.5))
-				var x := next
-				while x < old:
-					var run := minf(bar.size.y, old - x)
-					bar.draw_line(Vector2(x, bar.size.y), Vector2(x + run, bar.size.y - run), GS.BLOOD)
-					x += px(5))
+			var next := clampf(float(bar.get_meta("next")) / denom, 0.0, 1.0) * inner_w
+			if next > old + 0.5:
+				bar.draw_style_box(gain_sb, Rect2(inset + old, inset, next - old, inner_h))
+			elif next < old - 0.5:
+				bar.draw_style_box(loss_sb, Rect2(inset + next, inset, old - next, inner_h)))
 	return bar
 
 

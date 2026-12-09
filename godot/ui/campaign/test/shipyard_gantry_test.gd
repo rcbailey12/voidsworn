@@ -156,7 +156,7 @@ func _check_partial_repair(ship: Dictionary) -> void:
 	var rows := _preview_labels(_yard()).map(func(l): return l.get_meta("preview_row"))
 	var mark := _button("upgradeMk", uid)
 	var quote: Dictionary = C.preview_op("upgradeMk", uid)[0]
-	check(mark.text == "Mk II for " + C.numstr(quote["cost"]) and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote and disabled reason")
+	check(mark.text == "Hull to Mk II\n" + C.numstr(quote["cost"]) + " credits" and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote with unit and disabled reason")
 	repair.pressed.emit()
 	check(rows.size() == 1 and ship["hp"] == rows[0]["new"] and 9.0 - C.RUN["credits"] == rows[0]["cost"], "the partial repair matches its visible hover row and bill")
 

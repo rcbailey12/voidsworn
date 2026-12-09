@@ -14,6 +14,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 
 const TEST_HULLS := [
 	{"fac": "voidsworn", "tpl": "cathedral", "expect_overlap": true, "expect_armor": "30%"},
+	{"fac": "voidsworn", "tpl": "ascendant", "expect_overlap": false, "expect_two_hex": true},
 	{"fac": "corsair", "tpl": "c_marauder", "expect_overlap": true},
 	{"fac": "hegemony", "tpl": "h_dominion", "expect_overlap": true},
 	{"fac": "ithar", "tpl": "i_song", "expect_overlap": false},
@@ -133,7 +134,7 @@ func _run() -> void:
 
 	check(_snapshot() == snap_before, "inspecting all 6 factions and switching tabs leaves run, RNG and UID untouched")
 
-	# 4. Verify 1920x1080 readability floor (>= 17 px) and zero overlap between bay, inspector, and viewport
+	# 4. Verify 1920x1080 readability floor (>= 17 px), authored chrome, hover card clearance, and zero overlaps
 	var screen := Rect2(Vector2.ZERO, Vector2(root.size))
 	var bay_rect: Rect2 = yard._stage.get_global_rect()
 	var insp_rect: Rect2 = yard._inspector_panel.get_global_rect()
@@ -143,6 +144,75 @@ func _run() -> void:
 	for l: Label in yard.find_children("*", "Label", true, false):
 		if l.is_visible_in_tree():
 			check(l.get_theme_font_size("font_size") >= ui.px(17), "font floor >= 17 px for label: " + l.text)
+
+	# 5. Verify Run 2 look fixes on Bastion (cathedral):
+	#    (a) hover card opens on authored opaque StyleBoxTexture, clear of all armament rows, action buttons, diagram, and fleet cards, and clears on mouse-out
+	#    (b) diagram ship size matches R6 concept (~54-70 px wide) with authored shield_ring.png and authored bar_track/bar_fill meters
+	#    (c) both Port and Starboard flank battery rows are visible inside inspector_scroll with their numbers
+	#    (d) Hull to Mk II button carries its credits unit and active fleet card has no white focus ring
+	_pick_ship(yard, C.RUN["fleet"][0]["uid"])
+	await _frames()
+	var bastion_geom: Dictionary = yard.diagram.get_diagram_geometry()
+	var ship_sz: Vector2 = bastion_geom.get("ship_draw_size", Vector2.ZERO)
+	check(ship_sz.x >= 50.0 and ship_sz.x <= 74.0 and ship_sz.y >= 24.0,
+		"Bastion diagram ship scales to R6 concept proportion (~60x26 px, got %.1fx%.1f)" % [ship_sz.x, ship_sz.y])
+	check(bool(bastion_geom.get("shield_ring_authored", false)), "Bastion diagram uses authored shield_ring.png (no code blur halo)")
+	check(not bool(bastion_geom.get("nominal_two_hex", true)), "1-hex Bastion is not marked as two-hex nominal")
+
+	var rows := yard._live_stats.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_weapon_row"))
+	var scroll_rect: Rect2 = yard.inspector_scroll.get_global_rect()
+	var saw_port := false
+	var saw_stbd := false
+	for r_node in rows:
+		var rc: Control = r_node
+		var r_info: Dictionary = rc.get_meta("weapon_summary")
+		if str(r_info["arc"]) == "P": saw_port = true
+		if str(r_info["arc"]) == "S": saw_stbd = true
+		check(scroll_rect.encloses(rc.get_global_rect().grow(-1.0)),
+			"Bastion weapon row %s fits visibly without clipping at 1920x1080" % str(r_info["name"]))
+	check(saw_port and saw_stbd, "Bastion lists both Port and Starboard flank battery rows")
+
+	# Hover Row 0 and check RowHoverCard frame, placement, zero overlap with live controls, and mouse-out clear
+	var row0: Control = rows[0]
+	row0.mouse_entered.emit()
+	await _frames()
+	var card: PanelContainer = yard._hover_card
+	check(card != null and card.is_visible_in_tree(), "RowHoverCard opens when hovering armament row 0")
+	var card_sb := card.get_theme_stylebox("panel")
+	check(card_sb is StyleBoxTexture and (card_sb as StyleBoxTexture).texture != null, "RowHoverCard uses authored StyleBoxTexture (not plain StyleBoxFlat)")
+	if card_sb is StyleBoxTexture and (card_sb as StyleBoxTexture).texture != null:
+		var img: Image = (card_sb as StyleBoxTexture).texture.get_image()
+		var center_a: float = img.get_pixel(img.get_width() / 2, img.get_height() / 2).a if img != null else 0.0
+		check(center_a >= 0.99, "RowHoverCard frame texture is fully opaque (alpha=%.2f)" % center_a)
+	var card_rect := card.get_global_rect()
+	check(screen.encloses(card_rect), "RowHoverCard stays inside 1920x1080 viewport (%s)" % str(card_rect))
+	check(not card_rect.intersects(insp_rect), "RowHoverCard sits clear of InspectorConsole rows and action buttons (%s vs %s)" % [str(card_rect), str(insp_rect)])
+	check(not card_rect.intersects(yard.diagram.get_global_rect()), "RowHoverCard never covers firing-arc diagram")
+	check(not card_rect.intersects(yard._fleet_scroll.get_global_rect()), "RowHoverCard never covers fleet card strip")
+	for btn: Button in yard.find_children("*", "Button", true, false):
+		if btn.is_visible_in_tree():
+			check(not card_rect.intersects(btn.get_global_rect()), "RowHoverCard never covers button: " + btn.text.replace("\n", " "))
+	row0.mouse_exited.emit()
+	await _frames()
+	check(not card.is_visible_in_tree(), "RowHoverCard clears immediately on mouse-out")
+
+	# Verify authored meters and Hull to Mk II unit label
+	check(yard._meters.has("hull") and yard._meters["hull"].get_meta("authored_meter", false), "Hull meter uses authored bar_track/bar_fill art")
+	check(yard._meters.has("shield_pool") and yard._meters["shield_pool"].get_meta("authored_meter", false), "Shield meter uses authored bar_track/bar_fill art")
+	var mk_btn: Button = null
+	for b: Button in yard.find_children("*", "Button", true, false):
+		if b.get_meta("press_act", "") == "upgradeMk":
+			mk_btn = b
+			break
+	check(mk_btn != null and mk_btn.text.contains("Hull to Mk II") and mk_btn.text.contains("credits"),
+		"Upgrade Mark button names hull upgrade and credits unit (%s)" % (mk_btn.text.replace("\n", " ") if mk_btn != null else "null"))
+	var active_card_btn: Button = null
+	for b: Button in yard._roster.find_children("*", "Button", true, false):
+		if b.get_meta("yard_ship", "") == C.RUN["fleet"][0]["uid"]:
+			active_card_btn = b
+			break
+	check(active_card_btn != null and active_card_btn.get_theme_stylebox("focus") is StyleBoxEmpty,
+		"Active fleet card has no stark white focus box doubling over its ember border")
 
 	ui.queue_free()
 	await _frames()
@@ -230,7 +300,13 @@ func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
 		if tpl == "cathedral" and w["id"] == "lance":
 			check(line.contains("60% shield pierce"), "cathedral Oath lance labels 60% shield pierce (not armor pierce): " + line)
 		if tpl == "cathedral" and w["id"] == "flak":
-			check(line.contains("3x wings/torp"), "cathedral Spark flak labels 3x wings/torp: " + line)
+			check(line.contains("3x vs wings") and not line.contains("wings/torp"),
+				"cathedral Spark flak labels 3x vs wings (never wings/torp): " + line)
+			var tip_s: String = str(summary["tooltip"])
+			check(tip_s.contains("Vs wings: 3x damage") and tip_s.contains("Point defence: 2 intercepts/round") and not tip_s.contains("fighters and torpedoes"),
+				"cathedral Spark flak tooltip separates wings damage multiplier from torpedo/rocket interception: " + tip_s.replace("\n", " | "))
+	if bool(spec.get("expect_two_hex", false)):
+		check(bool(geom.get("nominal_two_hex", false)), "%s marks diagram as nominal range for two-hex hull" % tpl)
 
 	# Verify stat tiles match derived/tables values (specifically ARMOR 30% on cathedral, never 20%)
 	var tiles := _stat_tiles(yard)
