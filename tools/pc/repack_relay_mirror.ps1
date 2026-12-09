@@ -12,11 +12,13 @@
 #   - acquires the mirror writers' lock (<mirror>.lock) with a processStart owner record matching runner_common.ps1,
 #     and refreshes git count-objects -v, free disk, free RAM, pause/solo, and queue\running under the lock before repacking;
 #   - removes stale gc.pid ONLY when verified local and PID is dead or a confirmed non-git process (fail closed otherwise);
-#   - default incremental mode runs git repack (without -d, keeping scratch at ~loose_gb), records newly written packs
-#     as pending-verify in the state file before running git verify-pack -v <pack.idx>, removes newly written unverified
-#     pack-<sha>.* files under the writer lock on verify failure or watchdog/stand-down stop, fails closed if 0 packs
-#     were verified while count-objects -v reported prune-packable > 0 at start, and ONLY after verification succeeds
-#     runs git prune-packed (exit 0) and git fsck --connectivity-only (exit 0);
+#   - default incremental mode runs git repack (without -d, keeping scratch at ~loose_gb), writes the recovery journal
+#     atomically (sibling temp file + flush + replace) and fails closed before starting Git if the journal cannot be
+#     written or an existing journal is corrupt/unreadable, refuses repack/prune if prune-packable > 0 exists alongside
+#     preexisting packs without proven journal coverage, records pending-verify packs before running git verify-pack -v
+#     <pack.idx>, removes newly written unverified pack-<sha>.* files under the writer lock on verify failure or
+#     watchdog/stand-down stop, fails closed if 0 packs were verified while count-objects -v reported prune-packable > 0
+#     at start, and ONLY after verification succeeds runs git prune-packed (exit 0) and git fsck --connectivity-only (exit 0);
 #   - optional -FullRepack is a manual, Board-approved step, NEVER scheduled: it runs git repack -A -d (which deletes
 #     old packs and redundant loose copies inside that command BEFORE post-repack verify-pack runs, while -A loosens
 #     unreachable objects from existing packs instead of dropping them) and scales the disk gate to
@@ -401,8 +403,10 @@ function Compare-NormalizedPaths([string]$PathA, [string]$PathB) {
   return $normA.Equals($normB, $cmp)
 }
 
-function New-EmptyMirrorState {
+function New-EmptyMirrorState([string]$Status = 'missing', [string]$Detail = '') {
   return [pscustomobject]@{
+    Status = $Status
+    Detail = $Detail
     MatchesMirror = $false
     HasUnreachableGuard = $false
     AfterCount = -1L
@@ -411,6 +415,7 @@ function New-EmptyMirrorState {
     PendingVerifyPacks = @()
     RepackInProgress = $false
     PacksBefore = @()
+    ProvenCleanPacks = @()
   }
 }
 
@@ -427,48 +432,118 @@ function Filter-PackIdxList([object[]]$Items) {
   return $out.ToArray()
 }
 
+function Parse-StrictPackIdxList($RawList, [string]$FieldName) {
+  if ($null -eq $RawList) {
+    return @{ Ok = $false; Items = @(); Error = "$FieldName is null" }
+  }
+  if (($RawList -is [string]) -or -not ($RawList -is [Array] -or $RawList -is [Collections.IList])) {
+    return @{ Ok = $false; Items = @(); Error = "$FieldName is not an array" }
+  }
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $out = [Collections.Generic.List[string]]::new()
+  foreach ($entry in $RawList) {
+    if (-not ($entry -is [string])) {
+      return @{ Ok = $false; Items = @(); Error = "$FieldName contains a non-string entry" }
+    }
+    if ($entry -cnotmatch '\Apack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.idx\z') {
+      return @{ Ok = $false; Items = @(); Error = "$FieldName contains invalid pack idx '$entry'" }
+    }
+    if ($seen.Add($entry)) {
+      $out.Add($entry)
+    }
+  }
+  return @{ Ok = $true; Items = $out.ToArray(); Error = '' }
+}
+
 function Read-MirrorState([string]$PathToState, [string]$ExpectedMirror) {
-  $empty = New-EmptyMirrorState
-  if (-not $PathToState) { return $empty }
+  if (-not $PathToState) {
+    return New-EmptyMirrorState 'corrupt' 'mirror state path is empty'
+  }
   try {
-    if (-not (Test-Path -LiteralPath $PathToState)) { return $empty }
+    if (-not (Test-Path -LiteralPath $PathToState)) {
+      return New-EmptyMirrorState 'missing' ''
+    }
     $item = Get-Item -LiteralPath $PathToState -Force -ErrorAction Stop
     if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-      return $empty
+      return New-EmptyMirrorState 'corrupt' "mirror state path is not a plain file: $PathToState"
     }
     $raw = [IO.File]::ReadAllText($PathToState)
-    if ([string]::IsNullOrWhiteSpace($raw)) { return $empty }
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+      return New-EmptyMirrorState 'corrupt' "mirror state file is empty: $PathToState"
+    }
     $obj = $raw | ConvertFrom-Json
-    if (-not $obj -or -not $obj.PSObject.Properties['mirror'] -or -not $obj.mirror) { return $empty }
-    if (-not (Compare-NormalizedPaths ([string]$obj.mirror) $ExpectedMirror)) { return $empty }
+    if (-not ($obj -is [PSCustomObject])) {
+      return New-EmptyMirrorState 'corrupt' "mirror state JSON root is not an object: $PathToState"
+    }
+    if (-not $obj.PSObject.Properties['mirror'] -or -not ($obj.mirror -is [string]) -or [string]::IsNullOrWhiteSpace([string]$obj.mirror)) {
+      return New-EmptyMirrorState 'corrupt' "mirror state missing valid mirror field: $PathToState"
+    }
+    if (-not (Compare-NormalizedPaths ([string]$obj.mirror) $ExpectedMirror)) {
+      return New-EmptyMirrorState 'other-mirror' "mirror state belongs to another mirror ($([string]$obj.mirror)): $PathToState"
+    }
 
     $hasUnreachable = $false
     $afterCount = -1L
     $afterSizeKiB = -1L
-    if ($obj.PSObject.Properties['afterCount'] -and $obj.PSObject.Properties['afterSizeKiB'] -and
-        $null -ne $obj.afterCount -and $null -ne $obj.afterSizeKiB) {
-      $cVal = [long]$obj.afterCount
-      $sVal = [long]$obj.afterSizeKiB
-      if ($cVal -ge 0 -and $sVal -ge 0) {
-        $hasUnreachable = $true
-        $afterCount = $cVal
-        $afterSizeKiB = $sVal
-      }
+    $hasAfterCountProp = [bool]($obj.PSObject.Properties['afterCount'] -and $null -ne $obj.afterCount)
+    $hasAfterSizeProp = [bool]($obj.PSObject.Properties['afterSizeKiB'] -and $null -ne $obj.afterSizeKiB)
+    if ($hasAfterCountProp -xor $hasAfterSizeProp) {
+      return New-EmptyMirrorState 'corrupt' "mirror state has partial unreachable-loose baseline: $PathToState"
     }
+    if ($hasAfterCountProp -and $hasAfterSizeProp) {
+      $cVal = 0L
+      $sVal = 0L
+      if (-not [long]::TryParse([string]$obj.afterCount, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cVal) -or
+          -not [long]::TryParse([string]$obj.afterSizeKiB, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$sVal) -or
+          $cVal -lt 0 -or $sVal -lt 0) {
+        return New-EmptyMirrorState 'corrupt' "mirror state has invalid unreachable-loose baseline: $PathToState"
+      }
+      $hasUnreachable = $true
+      $afterCount = $cVal
+      $afterSizeKiB = $sVal
+    }
+
     $pending = @()
     if ($obj.PSObject.Properties['pendingVerifyPacks'] -and $null -ne $obj.pendingVerifyPacks) {
-      $pending = @(Filter-PackIdxList @($obj.pendingVerifyPacks))
+      $pRes = Parse-StrictPackIdxList $obj.pendingVerifyPacks 'pendingVerifyPacks'
+      if (-not $pRes.Ok) {
+        return New-EmptyMirrorState 'corrupt' "mirror state invalid ($($pRes.Error)): $PathToState"
+      }
+      $pending = @($pRes.Items)
     }
+
     $inProgress = $false
     $packsBefore = @()
-    if ($obj.PSObject.Properties['repackInProgress'] -and ([bool]$obj.repackInProgress)) {
-      $inProgress = $true
-      if ($obj.PSObject.Properties['packsBefore'] -and $null -ne $obj.packsBefore) {
-        $packsBefore = @(Filter-PackIdxList @($obj.packsBefore))
+    if ($obj.PSObject.Properties['repackInProgress'] -and $null -ne $obj.repackInProgress) {
+      if (-not ($obj.repackInProgress -is [bool])) {
+        return New-EmptyMirrorState 'corrupt' "mirror state repackInProgress is not boolean: $PathToState"
+      }
+      if ($obj.repackInProgress) {
+        $inProgress = $true
+        if (-not $obj.PSObject.Properties['packsBefore'] -or $null -eq $obj.packsBefore) {
+          return New-EmptyMirrorState 'corrupt' "mirror state repackInProgress=true missing packsBefore: $PathToState"
+        }
+        $bRes = Parse-StrictPackIdxList $obj.packsBefore 'packsBefore'
+        if (-not $bRes.Ok) {
+          return New-EmptyMirrorState 'corrupt' "mirror state invalid ($($bRes.Error)): $PathToState"
+        }
+        $packsBefore = @($bRes.Items)
       }
     }
+
+    $provenClean = @()
+    if ($obj.PSObject.Properties['provenCleanPacks'] -and $null -ne $obj.provenCleanPacks) {
+      $cRes = Parse-StrictPackIdxList $obj.provenCleanPacks 'provenCleanPacks'
+      if (-not $cRes.Ok) {
+        return New-EmptyMirrorState 'corrupt' "mirror state invalid ($($cRes.Error)): $PathToState"
+      }
+      $provenClean = @($cRes.Items)
+    }
+
     $recorded = if ($obj.PSObject.Properties['recordedUtc'] -and $null -ne $obj.recordedUtc) { [string]$obj.recordedUtc } else { '' }
     return [pscustomobject]@{
+      Status = 'ok'
+      Detail = ''
       MatchesMirror = $true
       HasUnreachableGuard = $hasUnreachable
       AfterCount = $afterCount
@@ -477,37 +552,53 @@ function Read-MirrorState([string]$PathToState, [string]$ExpectedMirror) {
       PendingVerifyPacks = $pending
       RepackInProgress = $inProgress
       PacksBefore = $packsBefore
+      ProvenCleanPacks = $provenClean
     }
   } catch {
-    return $empty
+    return New-EmptyMirrorState 'corrupt' "mirror state unreadable or corrupt ($PathToState): $($_.Exception.Message)"
   }
 }
 
-function Save-MirrorState([string]$PathToState, [string]$PathToMirror, $UnreachableStats, [string[]]$PendingVerifyPacks, [bool]$RepackInProgress, [string[]]$PacksBefore) {
-  if (-not $PathToState) { return }
+function Save-MirrorState([string]$PathToState, [string]$PathToMirror, $UnreachableStats, [string[]]$PendingVerifyPacks, [bool]$RepackInProgress, [string[]]$PacksBefore, [string[]]$ProvenCleanPacks = @()) {
+  if (-not $PathToState) {
+    return @{ Ok = $false; Error = 'mirror state path is empty' }
+  }
+  $tmpPath = ''
   try {
     $cleanPending = @(Filter-PackIdxList @($PendingVerifyPacks))
     $cleanBefore = @(Filter-PackIdxList @($PacksBefore))
+    $cleanProven = @(Filter-PackIdxList @($ProvenCleanPacks))
     $hasUnreachable = ($null -ne $UnreachableStats)
     if (-not $hasUnreachable -and $cleanPending.Count -eq 0 -and -not $RepackInProgress) {
       if ((Test-Path -LiteralPath $PathToState)) {
         $item = Get-Item -LiteralPath $PathToState -Force -ErrorAction Stop
-        if (($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-          $existing = Read-MirrorState $PathToState $PathToMirror
-          if ($existing.MatchesMirror) {
-            Remove-Item -LiteralPath $PathToState -Force -ErrorAction SilentlyContinue
-          }
+        if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          return @{ Ok = $false; Error = "mirror state path is not a plain file (refused): $PathToState" }
+        }
+        $existing = Read-MirrorState $PathToState $PathToMirror
+        if ($existing.Status -eq 'ok' -and $existing.MatchesMirror) {
+          Remove-Item -LiteralPath $PathToState -Force -ErrorAction Stop
+        } elseif ($existing.Status -ne 'missing') {
+          return @{ Ok = $false; Error = "refusing to remove invalid or foreign mirror state: $($existing.Detail)" }
         }
       }
-      return
+      return @{ Ok = $true; Error = '' }
     }
     $stateDir = Split-Path -Parent $PathToState
-    if (-not $stateDir -or -not (Test-Path -LiteralPath $stateDir -PathType Container)) { return }
+    if (-not $stateDir -or -not (Test-Path -LiteralPath $stateDir -PathType Container)) {
+      return @{ Ok = $false; Error = "mirror state directory does not exist: $stateDir" }
+    }
     $dirItem = Get-Item -LiteralPath $stateDir -Force -ErrorAction Stop
-    if ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    if ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      return @{ Ok = $false; Error = "mirror state directory is a reparse point (refused): $stateDir" }
+    }
+    $targetExists = $false
     if ((Test-Path -LiteralPath $PathToState)) {
       $item = Get-Item -LiteralPath $PathToState -Force -ErrorAction Stop
-      if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+      if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        return @{ Ok = $false; Error = "mirror state path is not a plain file (refused): $PathToState" }
+      }
+      $targetExists = $true
     }
     $payload = @{
       mirror = $PathToMirror
@@ -526,9 +617,35 @@ function Save-MirrorState([string]$PathToState, [string]$PathToMirror, $Unreacha
       $payload['repackInProgress'] = $true
       $payload['packsBefore'] = @($cleanBefore)
     }
-    [IO.File]::WriteAllText($PathToState, ($payload | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+    if (($RepackInProgress -or $cleanPending.Count -gt 0) -and $cleanProven.Count -gt 0) {
+      $payload['provenCleanPacks'] = @($cleanProven)
+    }
+    $json = $payload | ConvertTo-Json -Compress
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+    $tmpPath = Join-Path $stateDir (".repack_relay_mirror_state.$PID.$([Guid]::NewGuid().ToString('N')).tmp")
+    $fs = [IO.FileStream]::new($tmpPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+      $fs.Write($bytes, 0, $bytes.Length)
+      $fs.Flush($true)
+    } finally {
+      $fs.Dispose()
+    }
+    if ($targetExists -or (Test-Path -LiteralPath $PathToState)) {
+      $dstItem = Get-Item -LiteralPath $PathToState -Force -ErrorAction Stop
+      if (($dstItem -isnot [IO.FileInfo]) -or ($dstItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "mirror state path is not a plain file (refused): $PathToState"
+      }
+      [IO.File]::Replace($tmpPath, $PathToState, [NullString]::Value)
+    } else {
+      [IO.File]::Move($tmpPath, $PathToState)
+    }
+    return @{ Ok = $true; Error = '' }
   } catch {
-    Say "WARN: could not write mirror state ($PathToState): $($_.Exception.Message)"
+    return @{ Ok = $false; Error = $_.Exception.Message }
+  } finally {
+    if ($tmpPath -and (Test-Path -LiteralPath $tmpPath)) {
+      try { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue } catch { }
+    }
   }
 }
 
@@ -536,8 +653,11 @@ function Clear-UnreachableGuardState([string]$PathToState, [string]$ExpectedMirr
   if (-not $PathToState) { return }
   try {
     $existing = Read-MirrorState $PathToState $ExpectedMirror
-    if (-not $existing.MatchesMirror -or -not $existing.HasUnreachableGuard) { return }
-    Save-MirrorState $PathToState $ExpectedMirror $null $existing.PendingVerifyPacks $existing.RepackInProgress $existing.PacksBefore
+    if ($existing.Status -ne 'ok' -or -not $existing.MatchesMirror -or -not $existing.HasUnreachableGuard) { return }
+    $clearRes = Save-MirrorState $PathToState $ExpectedMirror $null $existing.PendingVerifyPacks $existing.RepackInProgress $existing.PacksBefore $existing.ProvenCleanPacks
+    if (-not $clearRes.Ok) {
+      Say "WARN: could not clear unreachable-loose guard state ($PathToState): $($clearRes.Error)"
+    }
   } catch { }
 }
 
@@ -971,7 +1091,7 @@ if (-not $overSize -and -not $overCount) {
 
 if (-not $FullRepack) {
   $initialGuard = Read-MirrorState $StatePath $MirrorPath
-  if ($initialGuard.HasUnreachableGuard -and $initialGuard.PendingVerifyPacks.Count -eq 0 -and -not $initialGuard.RepackInProgress -and `
+  if ($initialGuard.Status -eq 'ok' -and $initialGuard.HasUnreachableGuard -and $initialGuard.PendingVerifyPacks.Count -eq 0 -and -not $initialGuard.RepackInProgress -and `
       $initialStats.Count -le $initialGuard.AfterCount -and $initialStats.SizeKiB -le $initialGuard.AfterSizeKiB) {
     Say ("SKIP: unreachable-loose guard active (loose count={0} <= baseline {1}, size={2} KiB <= baseline {3} KiB; waiting for loose objects to grow)" -f `
       $initialStats.Count, $initialGuard.AfterCount, $initialStats.SizeKiB, $initialGuard.AfterSizeKiB)
@@ -1014,7 +1134,7 @@ for ($try = 1; $try -le $attempts; $try++) {
     }
     if (-not $FullRepack) {
       $pollGuard = Read-MirrorState $StatePath $MirrorPath
-      if ($pollGuard.HasUnreachableGuard -and $pollGuard.PendingVerifyPacks.Count -eq 0 -and -not $pollGuard.RepackInProgress -and `
+      if ($pollGuard.Status -eq 'ok' -and $pollGuard.HasUnreachableGuard -and $pollGuard.PendingVerifyPacks.Count -eq 0 -and -not $pollGuard.RepackInProgress -and `
           $stats.Count -le $pollGuard.AfterCount -and $stats.SizeKiB -le $pollGuard.AfterSizeKiB) {
         Say ("SKIP: unreachable-loose guard active on recheck (loose count={0} <= baseline {1}, size={2} KiB <= baseline {3} KiB)" -f `
           $stats.Count, $pollGuard.AfterCount, $stats.SizeKiB, $pollGuard.AfterSizeKiB)
@@ -1088,7 +1208,7 @@ for ($try = 1; $try -le $attempts; $try++) {
       }
       if (-not $FullRepack) {
         $lockedGuard = Read-MirrorState $StatePath $MirrorPath
-        if ($lockedGuard.HasUnreachableGuard -and $lockedGuard.PendingVerifyPacks.Count -eq 0 -and -not $lockedGuard.RepackInProgress -and `
+        if ($lockedGuard.Status -eq 'ok' -and $lockedGuard.HasUnreachableGuard -and $lockedGuard.PendingVerifyPacks.Count -eq 0 -and -not $lockedGuard.RepackInProgress -and `
             $stats.Count -le $lockedGuard.AfterCount -and $stats.SizeKiB -le $lockedGuard.AfterSizeKiB) {
           Say ("SKIP: unreachable-loose guard active under lock (loose count={0} <= baseline {1}, size={2} KiB <= baseline {3} KiB)" -f `
             $stats.Count, $lockedGuard.AfterCount, $stats.SizeKiB, $lockedGuard.AfterSizeKiB)
@@ -1134,27 +1254,9 @@ for ($try = 1; $try -le $attempts; $try++) {
       $modeLabel = if ($FullRepack) { 'full (-A -d)' } else { 'incremental' }
       $packDir = Join-Path (Join-Path $MirrorPath 'objects') 'pack'
       $priorState = Read-MirrorState $StatePath $MirrorPath
-      $pendingIdxSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-      if (-not $FullRepack) {
-        foreach ($p in @($priorState.PendingVerifyPacks)) {
-          if ($p -and (Test-Path -LiteralPath (Join-Path $packDir $p) -PathType Leaf)) {
-            $null = $pendingIdxSet.Add($p)
-          }
-        }
-        if ($priorState.RepackInProgress) {
-          $priorBeforeSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-          foreach ($pb in @($priorState.PacksBefore)) { if ($pb) { $null = $priorBeforeSet.Add($pb) } }
-          foreach ($curIdx in @(Get-PackIdxNames $MirrorPath)) {
-            if (-not $priorBeforeSet.Contains($curIdx) -and $pendingIdxSet.Add($curIdx)) {
-              Say "WARN: recovered unverified pack from interrupted run: $curIdx"
-            }
-          }
-        }
-      }
-      $preservedUnreachable = if ($priorState.HasUnreachableGuard) {
-        [pscustomobject]@{ Count = $priorState.AfterCount; SizeKiB = $priorState.AfterSizeKiB }
-      } else {
-        $null
+      if (-not $FullRepack -and ($priorState.Status -eq 'corrupt' -or $priorState.Status -eq 'other-mirror')) {
+        Say "FAIL: recovery journal is unreadable, corrupt, or foreign ($($priorState.Detail)); refusing to repack or prune"
+        exit 1
       }
 
       $tempBefore = @(Get-TempPackNames $MirrorPath)
@@ -1163,8 +1265,62 @@ for ($try = 1; $try -le $attempts; $try++) {
       $beforePackSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
       foreach ($p in $packsBefore) { if ($p) { $null = $beforePackSet.Add($p) } }
 
+      $pendingIdxSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+      $provenCleanSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
       if (-not $FullRepack) {
-        Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $true $packsBefore
+        if ($priorState.Status -eq 'ok') {
+          foreach ($cp in @($priorState.ProvenCleanPacks)) {
+            if ($cp -and $beforePackSet.Contains($cp)) {
+              $null = $provenCleanSet.Add($cp)
+            }
+          }
+          foreach ($p in @($priorState.PendingVerifyPacks)) {
+            if ($p -and $beforePackSet.Contains($p)) {
+              $null = $pendingIdxSet.Add($p)
+            }
+          }
+          if ($priorState.RepackInProgress) {
+            $priorBeforeSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($pb in @($priorState.PacksBefore)) { if ($pb) { $null = $priorBeforeSet.Add($pb) } }
+            foreach ($curIdx in $packsBefore) {
+              if (-not $priorBeforeSet.Contains($curIdx) -and $pendingIdxSet.Add($curIdx)) {
+                Say "WARN: recovered unverified pack from interrupted run: $curIdx"
+              }
+            }
+          }
+        }
+
+        if ($stats.PrunePackable -eq 0) {
+          foreach ($p in $packsBefore) {
+            if ($p -and -not $pendingIdxSet.Contains($p)) {
+              $null = $provenCleanSet.Add($p)
+            }
+          }
+        } else {
+          $unprovenPacks = @($packsBefore | Where-Object {
+            -not $provenCleanSet.Contains($_) -and -not $pendingIdxSet.Contains($_)
+          })
+          if ($unprovenPacks.Count -gt 0) {
+            $sample = ($unprovenPacks | Select-Object -First 3) -join ', '
+            Say ("FAIL: refusing repack/prune with prune-packable={0} > 0 and {1} unproven preexisting pack(s) ({2}) without verified journal coverage" -f `
+              $stats.PrunePackable, $unprovenPacks.Count, $sample)
+            exit 1
+          }
+        }
+      }
+
+      $preservedUnreachable = if ($priorState.Status -eq 'ok' -and $priorState.HasUnreachableGuard) {
+        [pscustomobject]@{ Count = $priorState.AfterCount; SizeKiB = $priorState.AfterSizeKiB }
+      } else {
+        $null
+      }
+
+      if (-not $FullRepack) {
+        $preSave = Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $true $packsBefore @($provenCleanSet)
+        if (-not $preSave.Ok) {
+          Say "FAIL: could not write pre-repack recovery journal ($StatePath): $($preSave.Error); refusing to start git repack"
+          exit 1
+        }
       }
 
       Say ("try {0}: start {1} repack (loose count={2}, size={3:N2} MiB, RAM={4:N2} GB, disk={5:N2} GB, need disk>={6:N2} GB)" -f `
@@ -1210,7 +1366,10 @@ for ($try = 1; $try -le $attempts; $try++) {
               foreach ($leftIdx in @(Remove-UnverifiedNewPacks $MirrorPath $packStemsBefore)) {
                 if ($leftIdx) { $null = $pendingIdxSet.Add($leftIdx) }
               }
-              Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $false @()
+              $wdSave = Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $false @() @($provenCleanSet)
+              if (-not $wdSave.Ok) {
+                Say "WARN: could not update recovery journal after watchdog stop ($StatePath): $($wdSave.Error)"
+              }
             }
             Say "try ${try}: STOPPED by watchdog ($tripReason)"
             break
@@ -1233,7 +1392,10 @@ for ($try = 1; $try -le $attempts; $try++) {
               foreach ($leftIdx in @(Remove-UnverifiedNewPacks $MirrorPath $packStemsBefore)) {
                 if ($leftIdx) { $null = $pendingIdxSet.Add($leftIdx) }
               }
-              Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $false @()
+              $failSave = Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $false @() @($provenCleanSet)
+              if (-not $failSave.Ok) {
+                Say "WARN: could not update recovery journal after repack failure ($StatePath): $($failSave.Error)"
+              }
             }
             $detail = (("$repackErr`n$repackOut" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 5) -join ' | ')
             $repackCmd = if ($FullRepack) { 'git repack -A -d' } else { 'git repack' }
@@ -1250,7 +1412,10 @@ for ($try = 1; $try -le $attempts; $try++) {
               foreach ($leftIdx in @(Remove-UnverifiedNewPacks $MirrorPath $packStemsBefore)) {
                 if ($leftIdx) { $null = $pendingIdxSet.Add($leftIdx) }
               }
-              Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $false @()
+              $postSave = Save-MirrorState $StatePath $MirrorPath $preservedUnreachable @($pendingIdxSet) $false @() @($provenCleanSet)
+              if (-not $postSave.Ok) {
+                Say "WARN: could not update recovery journal after stand-down ($StatePath): $($postSave.Error)"
+              }
             }
             Say "try ${try}: STOPPED before verify-pack/prune-packed/fsck ($postReason)"
             if ($Once) { exit 2 }
@@ -1272,8 +1437,13 @@ for ($try = 1; $try -le $attempts; $try++) {
             }
 
             if (-not $FullRepack) {
-              # Persist pending-verify packs BEFORE calling verify-pack so a crash mid-verify never lets the next run prune them unverified.
-              Save-MirrorState $StatePath $MirrorPath $null @($packsToVerify) $false @()
+              # Persist pending-verify packs atomically BEFORE calling verify-pack so a crash mid-verify never lets the next run prune them unverified.
+              $pvSave = Save-MirrorState $StatePath $MirrorPath $null @($packsToVerify) $false @() @($provenCleanSet)
+              if (-not $pvSave.Ok) {
+                $null = Remove-UnverifiedNewPacks $MirrorPath $packStemsBefore
+                Say "FAIL: could not write pending-verify recovery journal ($StatePath): $($pvSave.Error); refusing to prune"
+                exit 1
+              }
             }
 
             $verifiedPacks = 0
@@ -1293,7 +1463,10 @@ for ($try = 1; $try -le $attempts; $try++) {
                     }
                   }
                   foreach ($r in $remainingNew) { if ($r) { $null = $stillPending.Add($r) } }
-                  Save-MirrorState $StatePath $MirrorPath $null @($stillPending) $false @()
+                  $vpFailSave = Save-MirrorState $StatePath $MirrorPath $null @($stillPending) $false @() @($provenCleanSet)
+                  if (-not $vpFailSave.Ok) {
+                    Say "WARN: could not update recovery journal after verify-pack failure ($StatePath): $($vpFailSave.Error)"
+                  }
                 }
                 Say "FAIL: git verify-pack -v $idxName exited $($vpRes.Code) ($vpDetail)"
                 exit 1
@@ -1302,7 +1475,6 @@ for ($try = 1; $try -le $attempts; $try++) {
             }
 
             if (-not $FullRepack) {
-              Save-MirrorState $StatePath $MirrorPath $null @() $false @()
               if ($verifiedPacks -eq 0 -and $stats.PrunePackable -gt 0) {
                 Say ("FAIL: refusing git prune-packed with 0 verified packs while prune-packable={0} > 0 at start (possible unverified pack in objects/pack)" -f $stats.PrunePackable)
                 exit 1
@@ -1332,9 +1504,15 @@ for ($try = 1; $try -le $attempts; $try++) {
             if ($stillOver) {
               Say ("WARN: still over threshold after repack (loose count={0}, size={1:N2} MiB; likely unreachable objects); skipping further runs until loose objects grow" -f `
                 $afterStats.Count, $afterStats.LooseMiB)
-              Save-MirrorState $StatePath $MirrorPath $afterStats @() $false @()
+              $endSave = Save-MirrorState $StatePath $MirrorPath $afterStats @() $false @()
+              if (-not $endSave.Ok) {
+                Say "WARN: could not save unreachable-loose guard state ($StatePath): $($endSave.Error)"
+              }
             } else {
-              Save-MirrorState $StatePath $MirrorPath $null @() $false @()
+              $endSave = Save-MirrorState $StatePath $MirrorPath $null @() $false @()
+              if (-not $endSave.Ok) {
+                Say "WARN: could not clear recovery journal after repack ($StatePath): $($endSave.Error)"
+              }
             }
             Say ("REPACK DONE: loose {0} -> {1} ({2:N2} -> {3:N2} MiB), packs {4} -> {5} (verified={6}), in-pack {7}, fsck=0, disk {8:N2} GB (delta {9:+0.00;-0.00;0.00} GB)" -f `
               $stats.Count, $afterStats.Count, $stats.LooseMiB, $afterStats.LooseMiB, $stats.Packs, $afterStats.Packs, $verifiedPacks, $afterStats.InPack, `

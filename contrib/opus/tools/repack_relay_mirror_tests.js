@@ -873,7 +873,7 @@ process.exit(r.status === null ? 1 : r.status);
   }
 
   // 2. Leftover unverified pack in objects/pack (no state file, e.g. crash before state write) + second run with REAL git:
-  //    count-objects reports prune-packable > 0 and git repack writes 0 new packs -> must fail closed BEFORE prune-packed!
+  //    count-objects reports prune-packable > 0 with an unproven preexisting pack -> must fail closed BEFORE repack/prune-packed!
   const fxLeftover = makeFixture('leftover-unverified-pack', { commits: 3, blobBytes: 256 });
   const beforeLeftover = countObjects(fxLeftover.mirror);
   const beforeLeftoverLoose = listLooseObjectFiles(fxLeftover.mirror);
@@ -885,9 +885,76 @@ process.exit(r.status === null ? 1 : r.status);
 
   const rLeftover = runScript(['-PcRoot', fxLeftover.root, '-ThresholdCount', '3', '-Once']);
   assert.equal(rLeftover.status, 1, `expected fail-closed exit 1 on leftover unverified pack, got ${rLeftover.status}:\n${rLeftover.stdout}\n${rLeftover.stderr}`);
-  assert.match(rLeftover.stdout, /FAIL: refusing git prune-packed with 0 verified packs while prune-packable=[1-9][0-9]* > 0/);
+  assert.match(rLeftover.stdout, /FAIL: refusing repack\/prune with prune-packable=[1-9][0-9]* > 0 and 1 unproven preexisting pack\(s\)/);
   assert.equal(countObjects(fxLeftover.mirror).count, beforeLeftover.count, 'loose objects must not be pruned on leftover unverified pack');
   assert.deepEqual(listLooseObjectFiles(fxLeftover.mirror), beforeLeftoverLoose, 'every loose object file must stay intact on disk');
+
+  // 2b. Missing recovery journal + leftover CORRUPT unverified pack + new unrelated loose commit + REAL git:
+  //     Even though real git repack could pack the new unrelated commit into a valid new pack, missing journal coverage
+  //     for the older pack with prune-packable > 0 MUST fail closed before repack/prune-packed so EVERY loose object survives!
+  const fxMissingJournal = makeFixture('missing-journal-leftover-newcommit', { commits: 3, blobBytes: 256 });
+  runGit(['-C', fxMissingJournal.mirror, 'repack']);
+  const missingPackDir = path.join(fxMissingJournal.mirror, 'objects', 'pack');
+  const missingCorruptIdx = fs.readdirSync(missingPackDir).find(f => f.endsWith('.idx'));
+  assert.ok(missingCorruptIdx, 'expected leftover pack idx');
+  const missingCorruptPack = path.join(missingPackDir, missingCorruptIdx.replace(/\.idx$/, '.pack'));
+  const missingPackBytes = fs.readFileSync(missingCorruptPack);
+  assert.ok(missingPackBytes.length > 36, 'pack should have header, payload, and 20-byte trailer');
+  missingPackBytes[16] ^= 0xff; // corrupt interior payload byte: trailer still matches .idx so git prune-packed WOULD delete loose objects if unguarded!
+  fs.chmodSync(missingCorruptPack, 0o666);
+  fs.writeFileSync(missingCorruptPack, missingPackBytes);
+  fs.chmodSync(missingCorruptPack, 0o444);
+  assert.ok(!fs.existsSync(fxMissingJournal.statePath), 'recovery journal must be missing for this case');
+  addMoreLooseCommits(fxMissingJournal.mirror, 'pc-out-fixture', 1, 'unrelated-missing-journal');
+  const beforeMissingLoose = listLooseObjectFiles(fxMissingJournal.mirror);
+  const midMissing = countObjects(fxMissingJournal.mirror);
+  assert.ok(midMissing['prune-packable'] > 0, `expected prune-packable > 0, got ${JSON.stringify(midMissing)}`);
+
+  const rMissingJournal = runScript(['-PcRoot', fxMissingJournal.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rMissingJournal.status, 1, `expected fail-closed exit 1 on missing journal + leftover pack + new commit, got ${rMissingJournal.status}:\n${rMissingJournal.stdout}\n${rMissingJournal.stderr}`);
+  assert.match(rMissingJournal.stdout, /FAIL: refusing repack\/prune with prune-packable=[1-9][0-9]* > 0 and 1 unproven preexisting pack\(s\)/);
+  assert.deepEqual(listLooseObjectFiles(fxMissingJournal.mirror), beforeMissingLoose, 'every loose object (old + new commit) must survive intact when journal is missing');
+  assert.deepEqual(
+    fs.readdirSync(missingPackDir).filter(f => f.endsWith('.idx')),
+    [missingCorruptIdx],
+    'no new pack should be written when missing-journal guard fails closed'
+  );
+
+  // 2c. Corrupt/unreadable recovery journal + leftover unverified pack + new unrelated loose commit + REAL git:
+  //     Must NEVER treat corrupt or non-file state as clean empty state; must fail closed before Git starts and keep all loose objects!
+  const fxCorruptJournal = makeFixture('corrupt-journal-leftover-newcommit', { commits: 3, blobBytes: 256 });
+  runGit(['-C', fxCorruptJournal.mirror, 'repack']);
+  const corruptJournalPackDir = path.join(fxCorruptJournal.mirror, 'objects', 'pack');
+  const corruptJournalIdx = fs.readdirSync(corruptJournalPackDir).find(f => f.endsWith('.idx'));
+  assert.ok(corruptJournalIdx, 'expected leftover pack idx');
+  const corruptJournalPack = path.join(corruptJournalPackDir, corruptJournalIdx.replace(/\.idx$/, '.pack'));
+  const cjBytes = fs.readFileSync(corruptJournalPack);
+  assert.ok(cjBytes.length > 36, 'pack should have header, payload, and 20-byte trailer');
+  cjBytes[16] ^= 0xff; // corrupt interior payload byte so prune-packed WOULD delete loose objects if unguarded
+  fs.chmodSync(corruptJournalPack, 0o666);
+  fs.writeFileSync(corruptJournalPack, cjBytes);
+  fs.chmodSync(corruptJournalPack, 0o444);
+  addMoreLooseCommits(fxCorruptJournal.mirror, 'pc-out-fixture', 1, 'unrelated-corrupt-journal');
+  const beforeCorruptJournalLoose = listLooseObjectFiles(fxCorruptJournal.mirror);
+
+  // Malformed JSON in journal -> fail closed without overwriting the journal or pruning loose objects.
+  const corruptPayload = '{"mirror":"truncated-corrupt-json';
+  fs.writeFileSync(fxCorruptJournal.statePath, corruptPayload, 'utf8');
+  const rCorruptJson = runScript(['-PcRoot', fxCorruptJournal.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rCorruptJson.status, 1, `expected fail-closed exit 1 on corrupt JSON journal, got ${rCorruptJson.status}:\n${rCorruptJson.stdout}\n${rCorruptJson.stderr}`);
+  assert.match(rCorruptJson.stdout, /FAIL: recovery journal is unreadable, corrupt, or foreign/);
+  assert.equal(fs.readFileSync(fxCorruptJournal.statePath, 'utf8'), corruptPayload, 'corrupt journal must not be overwritten');
+  assert.deepEqual(listLooseObjectFiles(fxCorruptJournal.mirror), beforeCorruptJournalLoose, 'every loose object must survive intact when journal JSON is corrupt');
+  assert.deepEqual(fs.readdirSync(corruptJournalPackDir).filter(f => f.endsWith('.idx')), [corruptJournalIdx]);
+
+  // Directory at state path (unreadable / not a plain file) -> fail closed, every loose object survives intact.
+  fs.unlinkSync(fxCorruptJournal.statePath);
+  fs.mkdirSync(fxCorruptJournal.statePath);
+  const rDirJournal = runScript(['-PcRoot', fxCorruptJournal.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rDirJournal.status, 1, `expected fail-closed exit 1 when state path is a directory, got ${rDirJournal.status}:\n${rDirJournal.stdout}\n${rDirJournal.stderr}`);
+  assert.match(rDirJournal.stdout, /FAIL: recovery journal is unreadable, corrupt, or foreign/);
+  assert.deepEqual(listLooseObjectFiles(fxCorruptJournal.mirror), beforeCorruptJournalLoose, 'every loose object must survive intact when journal path is a directory');
+  assert.deepEqual(fs.readdirSync(corruptJournalPackDir).filter(f => f.endsWith('.idx')), [corruptJournalIdx]);
 
   // 3. Leftover corrupt pack recorded in pendingVerifyPacks + new loose commit + second run with REAL git:
   //    even though real git repack writes a brand-new valid pack, pendingVerifyPacks forces verify-pack on the leftover
@@ -899,7 +966,8 @@ process.exit(r.status === null ? 1 : r.status);
   assert.ok(corruptIdx, 'expected leftover pack idx');
   const corruptPackPath = path.join(pendingPackDir, corruptIdx.replace(/\.idx$/, '.pack'));
   const packBytes = fs.readFileSync(corruptPackPath);
-  packBytes[packBytes.length - 1] ^= 0xff; // corrupt pack trailer checksum so real git verify-pack -v fails
+  assert.ok(packBytes.length > 36, 'pack should have header, payload, and 20-byte trailer');
+  packBytes[16] ^= 0xff; // corrupt interior pack payload so real git verify-pack -v fails while prune-packable > 0
   fs.chmodSync(corruptPackPath, 0o666);
   fs.writeFileSync(corruptPackPath, packBytes);
   fs.chmodSync(corruptPackPath, 0o444);
@@ -956,7 +1024,119 @@ if (args.includes('repack')) {
   assert.ok(!fs.existsSync(wdPruneMarker), 'prune-packed must not run after watchdog stop');
   assert.deepEqual(listLooseObjectFiles(fxWdFinal.mirror), beforeWdLoose, 'every loose file must remain intact after watchdog stop');
 
-  console.log('PASS verify-pack failure (2-run), leftover unverified pack, pending corrupt pack, and post-rename watchdog stop leave all loose copies untouched');
+  console.log('PASS verify-pack failure (2-run), leftover unverified pack, missing/corrupt journal + new commit, pending corrupt pack, and post-rename watchdog stop leave all loose copies untouched');
+}
+
+function testRecoveryJournalAtomicAndFailClosedBeforeGit() {
+  // 1. Pre-repack recovery journal write failure (missing parent dir) MUST fail closed BEFORE git repack starts.
+  const fxUnwritable = makeFixture('journal-write-fail', { commits: 3, blobBytes: 256 });
+  const beforeLoose = listLooseObjectFiles(fxUnwritable.mirror);
+  const repackCalled = path.join(fxUnwritable.root, 'repack_called.txt');
+  const pruneCalled = path.join(fxUnwritable.root, 'prune_called.txt');
+  const guardGit = makeFakeGitWrapper('journal-write-fail', `
+'use strict';
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const args = process.argv.slice(2);
+if (args.includes('repack')) { fs.writeFileSync(${JSON.stringify(repackCalled)}, '1', 'utf8'); process.exit(0); }
+if (args.includes('prune-packed')) { fs.writeFileSync(${JSON.stringify(pruneCalled)}, '1', 'utf8'); process.exit(0); }
+const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+process.exit(r.status === null ? 1 : r.status);
+`);
+
+  const badStatePath = path.join(fxUnwritable.root, 'missing_board_dir', 'repack_relay_mirror_state.json');
+  const rMissingDir = runScript(['-PcRoot', fxUnwritable.root, '-StatePath', badStatePath, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_GIT: guardGit,
+  });
+  assert.equal(rMissingDir.status, 1, `expected exit 1 when pre-repack journal cannot be written, got ${rMissingDir.status}:\n${rMissingDir.stdout}\n${rMissingDir.stderr}`);
+  assert.match(rMissingDir.stdout, /FAIL: could not write pre-repack recovery journal.*refusing to start git repack/);
+  assert.ok(!fs.existsSync(repackCalled), 'git repack must NEVER start when pre-repack journal write fails');
+  assert.ok(!fs.existsSync(pruneCalled), 'git prune-packed must NEVER run when pre-repack journal write fails');
+  assert.equal(countObjects(fxUnwritable.mirror).packs, 0);
+  assert.deepEqual(listLooseObjectFiles(fxUnwritable.mirror), beforeLoose);
+
+  // 2. Foreign-mirror journal must fail closed before Git starts and must NOT be clobbered.
+  const foreignPayload = JSON.stringify({
+    mirror: path.join(fxUnwritable.root, 'other-mirror.git'),
+    recordedUtc: new Date().toISOString(),
+  });
+  fs.writeFileSync(fxUnwritable.statePath, foreignPayload, 'utf8');
+  const rForeign = runScript(['-PcRoot', fxUnwritable.root, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_GIT: guardGit,
+  });
+  assert.equal(rForeign.status, 1, `expected exit 1 on foreign-mirror journal, got ${rForeign.status}:\n${rForeign.stdout}\n${rForeign.stderr}`);
+  assert.match(rForeign.stdout, /FAIL: recovery journal is unreadable, corrupt, or foreign/);
+  assert.equal(fs.readFileSync(fxUnwritable.statePath, 'utf8'), foreignPayload, 'foreign journal must stay untouched');
+  assert.ok(!fs.existsSync(repackCalled), 'git repack must not start when journal belongs to another mirror');
+  fs.unlinkSync(fxUnwritable.statePath);
+
+  // 3. On Windows, a read-only existing valid state file cannot be atomically replaced -> must fail closed before Git starts,
+  //    keep original state intact, and leave zero orphan .tmp sibling files in board/.
+  if (isWin) {
+    const validPrior = JSON.stringify({
+      mirror: fxUnwritable.mirror,
+      afterCount: 1,
+      afterSizeKiB: 1,
+      recordedUtc: new Date().toISOString(),
+    });
+    fs.writeFileSync(fxUnwritable.statePath, validPrior, 'utf8');
+    fs.chmodSync(fxUnwritable.statePath, 0o444);
+    try {
+      const rRo = runScript(['-PcRoot', fxUnwritable.root, '-ThresholdCount', '3', '-Once'], {
+        PC_TEST_REPACK_GIT: guardGit,
+      });
+      assert.equal(rRo.status, 1, `expected exit 1 when atomic replace of read-only journal fails, got ${rRo.status}:\n${rRo.stdout}\n${rRo.stderr}`);
+      assert.match(rRo.stdout, /FAIL: could not write pre-repack recovery journal.*refusing to start git repack/);
+      assert.equal(fs.readFileSync(fxUnwritable.statePath, 'utf8'), validPrior, 'original journal must stay intact on failed atomic replace');
+      assert.ok(!fs.existsSync(repackCalled), 'git repack must not start when atomic replace fails');
+      const leftoverTmps = fs.readdirSync(fxUnwritable.boardDir).filter(f => f.endsWith('.tmp'));
+      assert.deepEqual(leftoverTmps, [], 'no orphan temp journal files should remain after failed replace');
+    } finally {
+      fs.chmodSync(fxUnwritable.statePath, 0o666);
+      fs.unlinkSync(fxUnwritable.statePath);
+    }
+  }
+
+  // 4. Intact interrupted-run journal (repackInProgress=true, packsBefore + provenCleanPacks) recovers the new unverified
+  //    pack alongside an older clean pack and verifies ONLY the recovered + new packs, succeeding cleanly with zero .tmp leftovers.
+  const fxRecover = makeFixture('journal-interrupted-recovery', { commits: 2, blobBytes: 256 });
+  // Run 1: clean incremental repack creates pack-1 and prunes loose objects (prune-packable == 0).
+  const rClean1 = runScript(['-PcRoot', fxRecover.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rClean1.status, 0, rClean1.stdout + rClean1.stderr);
+  assert.match(rClean1.stdout, /REPACK DONE:/);
+  const recPackDir = path.join(fxRecover.mirror, 'objects', 'pack');
+  const cleanPack1 = fs.readdirSync(recPackDir).find(f => f.endsWith('.idx'));
+  assert.ok(cleanPack1, 'expected first verified pack');
+
+  // Simulate Run 2 interrupted AFTER writing pre-repack journal and pack-2 (without -d), before verify-pack/prune-packed.
+  addMoreLooseCommits(fxRecover.mirror, 'pc-out-fixture', 1, 'interrupted-batch');
+  runGit(['-C', fxRecover.mirror, 'repack']);
+  const allIdxsAfterCrash = fs.readdirSync(recPackDir).filter(f => f.endsWith('.idx'));
+  const crashedPack2 = allIdxsAfterCrash.find(f => f !== cleanPack1);
+  assert.ok(crashedPack2, 'expected newly created unverified pack-2');
+  fs.writeFileSync(fxRecover.statePath, JSON.stringify({
+    mirror: fxRecover.mirror,
+    repackInProgress: true,
+    packsBefore: [cleanPack1],
+    provenCleanPacks: [cleanPack1],
+    recordedUtc: new Date().toISOString(),
+  }), 'utf8');
+  // Also add one more unrelated commit before Run 3.
+  addMoreLooseCommits(fxRecover.mirror, 'pc-out-fixture', 1, 'post-crash-batch');
+
+  const rRecover = runScript(['-PcRoot', fxRecover.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rRecover.status, 0, `expected clean recovery with intact journal, got ${rRecover.status}:\n${rRecover.stdout}\n${rRecover.stderr}`);
+  assert.match(rRecover.stdout, new RegExp(`WARN: recovered unverified pack from interrupted run: ${crashedPack2.replace('.', '\\.')}`));
+  assert.match(rRecover.stdout, new RegExp(`verify-pack ${crashedPack2.replace('.', '\\.')} exit 0`));
+  assert.match(rRecover.stdout, /REPACK DONE:.*verified=2.*fsck=0/);
+  assert.equal(countObjects(fxRecover.mirror).count, 0, 'all reachable loose objects should be pruned after verifying both packs');
+  assert.equal(countObjects(fxRecover.mirror).packs, 3, 'clean pack-1 + recovered pack-2 + new pack-3 should all exist');
+  assert.ok(!fs.existsSync(fxRecover.statePath), 'journal should be removed cleanly after recovery completes');
+  const tmpFiles = fs.readdirSync(fxRecover.boardDir).filter(f => f.endsWith('.tmp'));
+  assert.deepEqual(tmpFiles, [], 'no orphan temp journal files should remain in board/');
+
+  console.log('PASS recovery journal atomic write, fail-closed pre-repack check, foreign-mirror guard, and intact interrupted-run recovery');
 }
 
 function testUnreachableLooseLoopGuard() {
@@ -1050,8 +1230,9 @@ async function main() {
     testWatchdogTripsOnBoardPauseAndGpuSolo();
     testRefreshUnderLockAndOwnerMetadata();
     testVerifyPackFailureLeavesLooseUntouched();
+    testRecoveryJournalAtomicAndFailClosedBeforeGit();
     testUnreachableLooseLoopGuard();
-    console.log('PASS: all 15 repack_relay_mirror fixture tests passed');
+    console.log('PASS: all 16 repack_relay_mirror fixture tests passed');
   } finally {
     if (isWin) clearReadOnlyTree(fixture);
     removeTestDir(fixture);
