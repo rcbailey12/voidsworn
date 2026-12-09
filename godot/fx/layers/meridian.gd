@@ -31,8 +31,18 @@ const MIST_TAIL_AT := 0.55   # secondary lingering coolant vent so the parting g
 const MIST_TAIL_LIFE := 2.10
 const TELL_BEATS_BIG := [0.275, 0.36, 0.49, 0.57, 0.70, 0.83, 0.93]
 const TELL_BEATS_SMALL := [0.30, 0.52, 0.74, 0.90]
-const TICKS := [0.85, 1.30, 1.75]   # late arcs after the busbar arcs start (seconds)
+const TICKS := [0.52, 0.88, 1.30, 1.75]   # clustered torn-face and cross-gap arc beats after breakup (seconds)
+const TICK_COUNTS := [4, 4, 3, 3]         # staggered tapered bolts per beat on big/capital hulls (run 8)
 const FACE_POPS := [0.45, 0.72, 1.05, 1.40, 1.80, 2.20]   # torn-face capacitor pops after the arcs start (seconds)
+# Issue 3139 run 8: 4 staggered split bolts fanning across and slightly proud of the parting cut so the discharge reads
+# as a multi-bolt cluster at cam 170 without piling up into a white blob at cam 26.
+# [delay, cross_off, along_off, lift_extra, along_w, cross_w, up_w, span_mult, power_mult, life_scale, spin_pi, flip_y]
+const SPLIT_ARCS := [
+	[0.010,  0.10,  0.00, 0.04,  0.92,  0.35, 0.16, 1.18, 0.76, 1.05, false, false],
+	[0.035, -0.11,  0.04, 0.05,  0.85, -0.48, 0.22, 1.08, 0.72, 1.05, true,  true],
+	[0.070,  0.06, -0.08, 0.12,  0.62,  0.72, 0.32, 1.12, 0.70, 1.10, false, false],
+	[0.110, -0.06,  0.12, 0.06, -0.44,  0.86, 0.24, 0.92, 0.66, 1.10, true,  true],
+]
 const TELL := Color(0.16, 0.52, 1.0)  # the seam tell's body: saturated electric blue, so AgX keeps it blue on pale steel
 const TIP := Color(0.62, 0.92, 1.0)   # the seam tell's running tip: cyan (Sunward's is orange)
 const TELL_LIFT := 0.06
@@ -74,6 +84,12 @@ static func life(layer: String) -> float:
 	return float(row.get("life", 0.3)) if row is Dictionary else 0.3
 
 
+static func arc_variants() -> int:
+	var row: Variant = PILOT.event(KEY).get("maps", {}).get("arc")
+	var n := int(row.get("variants", 1)) if row is Dictionary else 1
+	return clampi(n, 1, 4)
+
+
 # fx.warmup: the five cards come from pilot.gd prepare_cards (meridian_death joins its keys when a Meridian ship is in
 # the battle), so nothing extra here.
 static func warm_mats(_fx) -> Array:
@@ -82,17 +98,33 @@ static func warm_mats(_fx) -> Array:
 
 ## One authored card. `axis` is the baked +X (the tear for flash and arc, the throw for pop, sparks and smoke); `width`
 ## the card's world width; `src` null for a card between drifting pieces (it books no spawn against the plating).
-## `stretch` squeezes the card along its axis (an arc seen end on).
+## `stretch` squeezes the card along its axis (an arc seen end on); `flip_y` mirrors vertically for silhouette variety.
 static func card(fx, src, layer: String, p: Vector3, axis: Vector3, at: float, width: float, power: float, soft: bool,
-		frame = null, life_scale := 1.0, velocity := Vector3.ZERO, stretch := 1.0, spin := 0.0) -> MeshInstance3D:
+		frame = null, life_scale := 1.0, velocity := Vector3.ZERO, stretch := 1.0, spin := 0.0,
+		flip_y := false) -> MeshInstance3D:
 	if width <= 0.0 or not p.is_finite(): return null
 	var pic := PILOT.draw(fx, KEY, layer, p, axis, at, width, life(layer) * life_scale, power, 0.0, soft, src, null,
 		velocity, frame, true)
 	if pic == null: return null
 	var m := pic.material_override as ShaderMaterial
-	m.set_shader_parameter("pic_shape", Vector2(clampf(stretch, 0.3, 1.0), 1.0))
+	m.set_shader_parameter("pic_shape", Vector2(clampf(stretch, 0.3, 1.0), -1.0 if flip_y else 1.0))
 	m.set_shader_parameter("pic_spin", spin)
 	pic.set_meta("meridian_layer", layer)
+	return pic
+
+
+## One authored tapered busbar arc card selecting a distinct variant row when the packed arc sheet holds multiple variants.
+static func arc_card(fx, src, p: Vector3, axis: Vector3, at: float, width: float, power: float, soft: bool,
+		frame = null, life_scale := 1.0, stretch := 1.0, spin := 0.0, variant_idx := 0,
+		flip_y := false) -> MeshInstance3D:
+	var pic := card(fx, src, "arc", p, axis, at, width, power, soft, frame, life_scale, Vector3.ZERO, stretch, spin, flip_y)
+	if pic == null: return null
+	var n_var := arc_variants()
+	var v := posmod(variant_idx, n_var)
+	pic.set_meta("meridian_arc_variant", v)
+	if n_var > 1:
+		var per := int(16 / n_var)
+		(pic.material_override as ShaderMaterial).set_shader_parameter("meridian_cell_range", Vector2(float(v * per), float(per)))
 	return pic
 
 
@@ -161,11 +193,16 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
 	var cross := up.cross(along).normalized()   # along the hull: out of the two torn faces
 	if fx.quality != "low":
-		# Two busbar arcs strike along the seam a beat apart, either side of the discharge.
-		for i in 2:
-			var o: Vector3 = bar + lift + cross * W * (0.05 if i == 0 else -0.05)
-			card(fx, s, "arc", o, along, fx.now + 0.04 + 0.06 * i, half / ARC_REACH * 2.0 * (0.92 - 0.14 * i),
-				power * 0.85, soft, frame, 1.0, Vector3.ZERO, _seen(fx, along), PI if i == 1 else 0.0)
+		# Run 8: a cluster of 4 staggered tapered busbar arcs fanning across the split faces and slightly proud of the
+		# discharge, using distinct variants and directions so cam 170 reads unmistakable electrical discharge beside
+		# the flash while cam 26 stays crisp and un-blobbed.
+		for i in SPLIT_ARCS.size():
+			var spec: Array = SPLIT_ARCS[i]
+			var o: Vector3 = bar + lift + cross * W * float(spec[1]) + along * W * float(spec[2]) + up * W * float(spec[3])
+			var dir: Vector3 = (along * float(spec[4]) + cross * float(spec[5]) + up * float(spec[6])).normalized()
+			var span: float = half / ARC_REACH * 2.0 * float(spec[7])
+			arc_card(fx, s, o, dir, fx.now + float(spec[0]), span, power * float(spec[8]), soft, frame,
+				float(spec[9]), _seen(fx, dir), PI if bool(spec[10]) else 0.0, i, bool(spec[11]))
 		# Sparks and conduit glints out of both faces, tight to the parting gap.
 		for i in 2:
 			var sgn := 1.0 if i == 0 else -1.0
@@ -222,9 +259,16 @@ static func tell_beat(fx, s, p: Vector3, n: Vector3, frame: Transform3D, idx: in
 		var d := p2 - p
 		var dist := d.length()
 		if dist >= s.hull.W * 0.08 and dist <= s.hull.W * 0.75:
-			card(fx, s, "arc", (p + p2) * 0.5 + nn * s.hull.W * 0.02, d, fx.now + 0.015, dist / ARC_REACH,
-				1.6 if not fx.reduce_flashing else 0.8, fx.reduce_flashing, frame, 0.75, Vector3.ZERO,
-				_seen(fx, d), PI if _r(p, 17 + idx, 0.0, 1.0) > 0.5 else 0.0)
+			var spin0 := PI if _r(p, 17 + idx, 0.0, 1.0) > 0.5 else 0.0
+			var flip0 := _r(p, 29 + idx, 0.0, 1.0) > 0.5
+			arc_card(fx, s, (p + p2) * 0.5 + nn * s.hull.W * 0.02, d, fx.now + 0.015, dist / ARC_REACH,
+				1.6 if not fx.reduce_flashing else 0.8, fx.reduce_flashing, frame, 0.75, _seen(fx, d), spin0, idx, flip0)
+			# Late pre-split beats build from one bolt to two staggered seam bolts heading into the split.
+			if idx >= 4:
+				var d2 := d.rotated(nn, 0.36 if idx % 2 == 0 else -0.36)
+				arc_card(fx, s, (p + p2) * 0.5 + nn * s.hull.W * 0.04, d2, fx.now + 0.065, dist / ARC_REACH * 0.76,
+					1.35 if not fx.reduce_flashing else 0.7, fx.reduce_flashing, frame, 0.68, _seen(fx, d2),
+					0.0 if spin0 > 0.0 else PI, idx + 2, not flip0)
 
 
 ## A chain blast's release before the split (fx_death _chain_blast), in place of the shared puff: a spark burst.
@@ -237,30 +281,40 @@ static func chain_sparks(fx, s, p: Vector3, n: Vector3, inherited: Vector3) -> v
 static func arc(fx, s, a: Vector3, b: Vector3) -> void:
 	var d := b - a
 	if d.length() < 1e-3: return
-	card(fx, null, "arc", (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 2.0, false, null, 1.0, Vector3.ZERO,
-		_seen(fx, d), PI if _r(a, 9, 0.0, 1.0) > 0.5 else 0.0)
-	fork(fx, s, a, b)
+	var v := int(_r(a + b, 13, 0.0, 3.999))
+	var flip := _r(a, 14, 0.0, 1.0) > 0.5
+	arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65, false, null, 1.0,
+		_seen(fx, d), PI if _r(a, 9, 0.0, 1.0) > 0.5 else 0.0, v, flip)
+	fork(fx, s, a, b, v)
 
 
-## A fork off one busbar arc: a shorter arc leaving it part way along.
-static func fork(fx, s, a: Vector3, b: Vector3) -> void:
+## A fork off one busbar arc: a shorter tapered arc leaving it part way along using a distinct variant.
+static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
 	var d := a.distance_to(b)
 	if d < 1e-3 or fx.quality == "low": return
 	var dir := (b - a) / d
 	var side := dir.cross(Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT).normalized()
 	side = side.rotated(dir, _r(a, 1, 0.0, TAU))
 	var o: Vector3 = a + dir * d * _r(b, 2, 0.30, 0.65)
-	var e: Vector3 = o + (dir * 0.55 + side).normalized() * d * _r(a + b, 3, 0.25, 0.45)
+	var e: Vector3 = o + (dir * 0.55 + side).normalized() * d * _r(a + b, 3, 0.28, 0.50)
 	var fd := e - o
-	card(fx, null, "arc", (o + e) * 0.5, fd, fx.now + 0.02, fd.length() / ARC_REACH, 1.4, false, null, 0.7,
-		Vector3.ZERO, _seen(fx, fd))
+	var fv := parent_v + 1 + int(_r(a + b, 15, 0.0, 2.999))
+	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.025, fd.length() / ARC_REACH, 1.20, false, null, 0.72,
+		_seen(fx, fd), 0.0, fv, _r(b, 16, 0.0, 1.0) > 0.5)
 
 
-## Late arcs inside the drifting halves, and capacitor pops on both torn faces, after the busbar arcs start.
+## Late clustered arcs across the torn faces and between drifting halves, plus capacitor pops on both faces.
 static func late_ticks(fx, s, a: Node3D, b: Node3D) -> void:
 	if fx.quality == "low": return
-	for at in TICKS:
-		fx.later(fx.now + float(at) + _r(s.hull.c, int(float(at) * 100.0), -0.08, 0.08), _tick.bind(fx, s, weakref(a), weakref(b)))
+	var ra := weakref(a)
+	var rb := weakref(b)
+	for ti in TICKS.size():
+		var beat_at: float = float(fx.now) + float(TICKS[ti]) + _r(s.hull.c, int(float(TICKS[ti]) * 100.0) + ti, -0.05, 0.05)
+		var count: int = int(TICK_COUNTS[ti]) if s.death_big else maxi(2, int(TICK_COUNTS[ti]) - 1)
+		for slot in count:
+			# Stagger bolts in the cluster by 1 to 3.5 frames at 30 fps so 3-4 distinct bolts coexist across phases.
+			var stagger := float(slot) * 0.036 + _r(s.hull.c, 90 + ti * 11 + slot, -0.006, 0.006)
+			fx.later(beat_at + maxf(0.0, stagger), _tick_bolt.bind(fx, s, ra, rb, ti, slot, count))
 	for i in FACE_POPS.size():
 		var at: float = FACE_POPS[i] + _r(s.hull.c, 40 + i, -0.06, 0.06)
 		fx.later(fx.now + at, _face_pop.bind(fx, s, weakref(a if i % 2 == 0 else b), i))
@@ -272,18 +326,44 @@ static func _site(node: Node3D, k: int, hint: Vector3) -> Vector3:
 	return node.to_global(sites[int(_r(hint, k, 0.0, 0.999) * sites.size())])
 
 
-static func _tick(fx, s, ra: WeakRef, rb: WeakRef) -> void:
+static func _site_spread(node: Node3D, base_k: int, slot: int, count: int, hint: Vector3) -> Vector3:
+	var sites: PackedVector3Array = node.get_meta("arc_sites", PackedVector3Array())
+	if sites.is_empty(): return Vector3.INF
+	var n := sites.size()
+	var base := int(_r(hint, base_k, 0.0, 0.999) * n)
+	var stride := maxi(1, int(floor(float(n) / float(maxi(count, 1)))))
+	return node.to_global(sites[posmod(base + slot * stride, n)])
+
+
+static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, count: int) -> void:
 	var na = ra.get_ref()
 	var nb = rb.get_ref()
 	if not is_instance_valid(na) or not is_instance_valid(nb) or fx.ships.get(s.id) != s: return
-	var hint: Vector3 = (na as Node3D).global_position + Vector3.ONE * fx.now
-	var a := _site(na, 4, hint)
-	var b := _site(nb, 5, hint)
-	if not a.is_finite() or not b.is_finite() or a.distance_to(b) < 1e-3: return
+	var hint: Vector3 = s.hull.c + Vector3(float(ti) * 1.7, 0.0, 0.0)
+	var a := Vector3.INF
+	var b := Vector3.INF
+	var on_face := slot == count - 1 and count >= 3
+	if on_face:
+		var face: Node3D = (na if ti % 2 == 0 else nb) as Node3D
+		a = _site_spread(face, 21 + ti, 0, 2, hint)
+		b = _site_spread(face, 21 + ti, 1, 2, hint)
+		if not a.is_finite() or not b.is_finite() or a.distance_to(b) < s.hull.W * 0.12:
+			on_face = false
+	if not on_face:
+		a = _site_spread(na as Node3D, 4 + ti * 3, slot, count, hint)
+		b = _site_spread(nb as Node3D, 5 + ti * 3, (slot + 1) % maxi(count, 1), count, hint)
+	if not a.is_finite() or not b.is_finite(): return
 	var d := b - a
-	card(fx, null, "arc", (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.6, false, null, 0.6, Vector3.ZERO,
-		_seen(fx, d), PI if _r(hint, 6, 0.0, 1.0) > 0.5 else 0.0)
-	(s.get_meta("death_ticks", []) as Array).append(fx.now)
+	var dist := d.length()
+	if dist < 1e-3: return
+	var power := 1.78 if slot == 0 else (1.42 if on_face else 1.56)
+	var life_scale := 0.98 if slot == 0 else (0.82 if on_face else 0.90)
+	var spin := PI if ((slot + ti) % 2 == 1) else 0.0
+	var flip := ((slot + ti * 2) % 3) == 1
+	arc_card(fx, null, (a + b) * 0.5, d, fx.now, dist / ARC_REACH, power, false, null, life_scale,
+		_seen(fx, d), spin, ti + slot, flip)
+	if slot == 0:
+		(s.get_meta("death_ticks", []) as Array).append(fx.now)
 
 
 static func _face_pop(fx, s, ref: WeakRef, i: int) -> void:

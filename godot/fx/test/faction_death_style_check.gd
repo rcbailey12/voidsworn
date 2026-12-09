@@ -171,6 +171,12 @@ func _run() -> void:
 	check(int(heg.get("merid_pop_spun", 0)) >= 1, "hegemony: capacitor pops carry non-zero spin (%d spun)" % int(heg.get("merid_pop_spun", 0)))
 	check(float(heg.get("merid_first_presplit_arc_s", INF)) <= 0.45,
 		"hegemony: beat 0 fires an early pre-split seam arc (first at %.3f s)" % float(heg.get("merid_first_presplit_arc_s", INF)))
+	check(int(heg.get("merid_arc_peak_simultaneous", 0)) >= 4,
+		"hegemony: split and torn-face beats fire clusters of simultaneous bolts (peak %d concurrent)" % int(heg.get("merid_arc_peak_simultaneous", 0)))
+	check(int(heg.get("merid_late_arc_bolts", 0)) >= 10,
+		"hegemony: late torn-face beats fire multi-bolt clusters (%d bolts across %d beats)" % [int(heg.get("merid_late_arc_bolts", 0)), int(heg.get("ticks", 0))])
+	check(PILOT._shader().contains("meridian_cell_range") and PILOT._shader().contains("step(born, scene_t)"),
+		"hegemony: pilot shader supports multi-variant arc cell ranges and staggered born gating")
 	check(bool(heg.get("merid_flow_ok", false)), "hegemony: sparse layers play frame to frame and smoke keeps optical flow")
 	check((heg.get("pilot_missing", []) as Array).is_empty(), "hegemony: zero missing pilot registry layers during death (%s)" % str(heg.get("pilot_missing", [])))
 	check(float(heg.get("gap_half_len", INF)) <= float(heg["beam"]) * MERIDIAN.GAP_SHARE + 1e-4,
@@ -349,6 +355,16 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 					best = minf(best, (arc[e] as Vector3).distance_to((nd as Node3D).to_global(q)))
 				if best > s.hull.L * 0.05: ok = false
 			if ok: arcs_pinned += 1
+		var live_merid_arcs := 0
+		for n in fx.get_children():
+			if n is MeshInstance3D and n.visible and str(n.get_meta("meridian_layer", "")) == "arc":
+				var am := (n as MeshInstance3D).material_override as ShaderMaterial
+				if am != null:
+					var aborn := float(am.get_shader_parameter("born"))
+					var alife := float(am.get_shader_parameter("lifetime"))
+					if fx.now >= aborn and fx.now < aborn + alife:
+						live_merid_arcs += 1
+		res["merid_arc_peak_simultaneous"] = maxi(int(res.get("merid_arc_peak_simultaneous", 0)), live_merid_arcs)
 		for n in fx.get_children():
 			if not (n is MeshInstance3D) or not n.visible or seen.has(n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))): continue
 			var nm := String(n.name)
@@ -384,6 +400,8 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if layer == "arc" and not split_seen:
 					var arc_at := float(m.get_shader_parameter("born")) - t_kill
 					res["merid_first_presplit_arc_s"] = minf(float(res.get("merid_first_presplit_arc_s", INF)), arc_at)
+				elif layer == "arc" and split_seen and not (s.get_meta("death_ticks", []) as Array).is_empty():
+					res["merid_late_arc_bolts"] = int(res.get("merid_late_arc_bolts", 0)) + 1
 				if layer == "flash":   # only the split draws the flash layer
 					res["core_flash"] += 1
 					# visible half length along the tear, and both ends in the hull's own frame inside its box across the beam

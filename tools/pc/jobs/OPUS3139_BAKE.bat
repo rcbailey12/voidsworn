@@ -1,10 +1,10 @@
 @echo off
-rem Issue 3139 run 7 (RULEBOOK 6.9a, R492; Ryan's Dec 8 card "Option B: 5 baked sheets"): bake the Meridian death's
+rem Issue 3139 run 8 (RULEBOOK 6.9a, R492; Ryan's Dec 8 card "Option B: 5 baked sheets"): bake the Meridian death's
 rem authored layers (all five, or a comma-separated subset such as "arc") on the PC and pack them in the shared pilot
 rem atlas format (flow on smoke only; sparse layers frame to frame). The Board queues it with the reviewed 40-character
 rem commit of the 3139 branch head, plus an optional layer list:
 rem   OPUS3139_BAKE.bat <head commit> [layers]
-rem Example (run 7 arc-only rebake, keeping the other four sheets byte-identical):
+rem Example (run 8 arc-only rebake, keeping the other four sheets byte-identical):
 rem   OPUS3139_BAKE.bat <head commit> arc
 rem Steps, all under the watchdog from tools_live (opus_job_head.bat):
 rem   sim     Blender 4.5, Mantaflow coolant and ozone vent (meridian_recipe.py smoke), CPU only (skipped when smoke not requested)
@@ -15,7 +15,7 @@ rem           borders, enough visible cells, neutral flow on sparse layers, opti
 rem           with sha256 receipts, and a review sheet (meridian_death_review.png, bake stage, not in game)
 rem Results: OJ_OUT\pack (relayed to voidsworn-relay-2). The Board installs them on the branch with
 rem "pack_meridian.py install <pack folder> [--layers arc]" (re-checks every sha256 and untouched layers), commits,
-rem and only then is DEATH3139R7 captured. Nothing is deleted except the head's own checkout at the tail.
+rem and only then is DEATH3139R8 captured. Nothing is deleted except the head's own checkout at the tail.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3139bake"
 set "LABEL=3139"
@@ -83,6 +83,6 @@ set "PC_GPU_WEIGHT="
 set "PC_GPU_SHARED_WHY="
 set "JW_STEP=meridian pack and verify" & set "JW_EXPECT=%P%\meridian_event.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/pilot/pack_meridian.py pack "%B%" "%P%" %PACK_LAYER_ARG% > "%OJ_OUT%\pack.txt" 2>&1
 if errorlevel 1 (popd & exit /b 1)
-copy /y "%P%\meridian_death_review.png" "%OJ_OUT%\meridian_death_review_3139r7_bake.png" > nul
+copy /y "%P%\meridian_death_review.png" "%OJ_OUT%\meridian_death_review_3139r8_bake.png" > nul
 popd
 exit /b 0

@@ -23,6 +23,8 @@ LIFE = dict(flash=0.34, arc=0.24, pop=0.26, sparks=0.55, smoke=1.60)
 CONTACT = dict(flash=(0.0, 0.0), arc=(0.0, 0.0), pop=(0.0, 0.0), sparks=(-1.40, 0.0), smoke=(-1.30, 0.0))
 # The arc's two ends, in bake units: the game stretches the card so they land on the two torn faces.
 ARC_ENDS = (-1.62, 1.62)
+ARC_VARIANTS = 4
+ARC_FRAMES_PER_VARIANT = 4
 EDGE = 1.80   # keep every authored mark inside this, so cell borders stay clear (pack_pilots alpha <= 8)
 
 
@@ -251,36 +253,117 @@ def flash(look, rng):
     return objects, pose
 
 
-def _emit_corona(name, rgb, strength, power=3.2):
-    """Curved ionization corona along a beveled spline: front-face radial falloff abs(N.z)^power reaches 0 smoothly
-    at the tube silhouette with no straight analytical card and no hard edge (RULEBOOK 6.9a, issue 3139 run 7)."""
-    mat, col, gain, opacity = _emit(name, rgb, strength)
+def _emit_tapered(name, root_rgb, tip_rgb, strength, power_bright=1.20, bright_floor=0.26,
+                  power_alpha=0.95, alpha_floor=0.18, corona_power=None):
+    """Emissive shader for a beveled spline whose colour, brightness and opacity fall smoothly along its own
+    arc-length UV.x / rev from hot root (0) to fine tip (1). Optional corona_power multiplies by front-face
+    abs(N.z)^corona_power so curved ionization glow hugs the bolt geometry with zero straight cards (RULEBOOK 6.9a)."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
     nt = mat.node_tree
-    geo = nt.nodes.new('ShaderNodeNewGeometry')
-    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
-    nt.links.new(geo.outputs['Normal'], sep.inputs[0])
-    ab = nt.nodes.new('ShaderNodeMath')
-    ab.operation = 'ABSOLUTE'
-    nt.links.new(sep.outputs['Z'], ab.inputs[0])
-    pw = nt.nodes.new('ShaderNodeMath')
-    pw.operation = 'POWER'
-    pw.inputs[1].default_value = power
-    nt.links.new(ab.outputs[0], pw.inputs[0])
-    front = nt.nodes.new('ShaderNodeMath')
-    front.operation = 'SUBTRACT'
-    front.inputs[0].default_value = 1.0
-    nt.links.new(geo.outputs['Backfacing'], front.inputs[1])
-    shaped = nt.nodes.new('ShaderNodeMath')
-    shaped.operation = 'MULTIPLY'
-    nt.links.new(pw.outputs[0], shaped.inputs[0])
-    nt.links.new(front.outputs[0], shaped.inputs[1])
-    mul = nt.nodes.new('ShaderNodeMath')
-    mul.operation = 'MULTIPLY'
-    nt.links.new(opacity, mul.inputs[0])
-    nt.links.new(shaped.outputs[0], mul.inputs[1])
-    mixer = next(n for n in nt.nodes if n.bl_idname == 'ShaderNodeMixShader')
-    nt.links.new(mul.outputs[0], mixer.inputs[0])
-    return mat, col, gain, opacity
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    glow = nt.nodes.new('ShaderNodeEmission')
+    mix = nt.nodes.new('ShaderNodeMixShader')
+    nt.links.new(nt.nodes.new('ShaderNodeBsdfTransparent').outputs[0], mix.inputs[1])
+    nt.links.new(glow.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs['Surface'])
+
+    # w_u = clamp(UV.x / max(rev, 0.05), 0, 1): 0 at root, 1 at active tip (both partial leader and full bolt).
+    tex = nt.nodes.new('ShaderNodeTexCoord')
+    sep_uv = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tex.outputs['UV'], sep_uv.inputs[0])
+    rev_node = nt.nodes.new('ShaderNodeValue')
+    rev_node.outputs[0].default_value = 1.0
+    rev_safe = nt.nodes.new('ShaderNodeMath')
+    rev_safe.operation = 'MAXIMUM'
+    rev_safe.inputs[1].default_value = 0.05
+    nt.links.new(rev_node.outputs[0], rev_safe.inputs[0])
+    w_u = nt.nodes.new('ShaderNodeMath')
+    w_u.operation = 'DIVIDE'
+    w_u.use_clamp = True
+    nt.links.new(sep_uv.outputs['X'], w_u.inputs[0])
+    nt.links.new(rev_safe.outputs[0], w_u.inputs[1])
+
+    inv_u = nt.nodes.new('ShaderNodeMath')
+    inv_u.operation = 'SUBTRACT'
+    inv_u.use_clamp = True
+    inv_u.inputs[0].default_value = 1.0
+    nt.links.new(w_u.outputs[0], inv_u.inputs[1])
+
+    # Colour ramp from hot root to cooler electric tip.
+    col_ramp = nt.nodes.new('ShaderNodeValToRGB')
+    col_ramp.color_ramp.interpolation = 'LINEAR'
+    els = col_ramp.color_ramp.elements
+    els[0].position = 0.0
+    els[0].color = (*root_rgb, 1.0)
+    els[1].position = 1.0
+    els[1].color = (*tip_rgb, 1.0)
+    nt.links.new(w_u.outputs[0], col_ramp.inputs[0])
+    nt.links.new(col_ramp.outputs[0], glow.inputs['Color'])
+
+    # Brightness falloff along path: gain * (bright_floor + (1 - bright_floor) * (1 - w_u)^power_bright).
+    gain_node = nt.nodes.new('ShaderNodeValue')
+    gain_node.outputs[0].default_value = strength
+    b_pow = nt.nodes.new('ShaderNodeMath')
+    b_pow.operation = 'POWER'
+    b_pow.inputs[1].default_value = power_bright
+    nt.links.new(inv_u.outputs[0], b_pow.inputs[0])
+    b_scale = nt.nodes.new('ShaderNodeMath')
+    b_scale.operation = 'MULTIPLY_ADD'
+    b_scale.inputs[1].default_value = 1.0 - bright_floor
+    b_scale.inputs[2].default_value = bright_floor
+    nt.links.new(b_pow.outputs[0], b_scale.inputs[0])
+    b_final = nt.nodes.new('ShaderNodeMath')
+    b_final.operation = 'MULTIPLY'
+    nt.links.new(gain_node.outputs[0], b_final.inputs[0])
+    nt.links.new(b_scale.outputs[0], b_final.inputs[1])
+    nt.links.new(b_final.outputs[0], glow.inputs['Strength'])
+
+    # Opacity falloff along path: opacity * (alpha_floor + (1 - alpha_floor) * (1 - w_u)^power_alpha).
+    op_node = nt.nodes.new('ShaderNodeValue')
+    op_node.outputs[0].default_value = 1.0
+    a_pow = nt.nodes.new('ShaderNodeMath')
+    a_pow.operation = 'POWER'
+    a_pow.inputs[1].default_value = power_alpha
+    nt.links.new(inv_u.outputs[0], a_pow.inputs[0])
+    a_scale = nt.nodes.new('ShaderNodeMath')
+    a_scale.operation = 'MULTIPLY_ADD'
+    a_scale.inputs[1].default_value = 1.0 - alpha_floor
+    a_scale.inputs[2].default_value = alpha_floor
+    nt.links.new(a_pow.outputs[0], a_scale.inputs[0])
+    a_path = nt.nodes.new('ShaderNodeMath')
+    a_path.operation = 'MULTIPLY'
+    nt.links.new(op_node.outputs[0], a_path.inputs[0])
+    nt.links.new(a_scale.outputs[0], a_path.inputs[1])
+
+    if corona_power is not None:
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        sep_n = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(geo.outputs['Normal'], sep_n.inputs[0])
+        ab = nt.nodes.new('ShaderNodeMath')
+        ab.operation = 'ABSOLUTE'
+        nt.links.new(sep_n.outputs['Z'], ab.inputs[0])
+        pw = nt.nodes.new('ShaderNodeMath')
+        pw.operation = 'POWER'
+        pw.inputs[1].default_value = corona_power
+        nt.links.new(ab.outputs[0], pw.inputs[0])
+        front = nt.nodes.new('ShaderNodeMath')
+        front.operation = 'SUBTRACT'
+        front.inputs[0].default_value = 1.0
+        nt.links.new(geo.outputs['Backfacing'], front.inputs[1])
+        shaped = nt.nodes.new('ShaderNodeMath')
+        shaped.operation = 'MULTIPLY'
+        nt.links.new(pw.outputs[0], shaped.inputs[0])
+        nt.links.new(front.outputs[0], shaped.inputs[1])
+        a_out = nt.nodes.new('ShaderNodeMath')
+        a_out.operation = 'MULTIPLY'
+        nt.links.new(a_path.outputs[0], a_out.inputs[0])
+        nt.links.new(shaped.outputs[0], a_out.inputs[1])
+        nt.links.new(a_out.outputs[0], mix.inputs[0])
+    else:
+        nt.links.new(a_path.outputs[0], mix.inputs[0])
+    return mat, gain_node.outputs[0], op_node.outputs[0], rev_node.outputs[0]
 
 
 def _arc_lengths(pts):
@@ -294,59 +377,92 @@ def _arc_lengths(pts):
     return [v / total for v in s]
 
 
-def _arc_paths(rng, x0, x1, rough, forks, fork_len, sub=0.5, depth=7, cap=EDGE * .5):
-    """A main channel from x0 to x1 along X with parent-linked forks and sub-forks clipped inside EDGE.
-    Each entry carries (pts, level, parent, parent_v) so forks stay attached during jitter and reveal only after
-    the parent leader passes parent_v (issue 3139 run 7)."""
+def _arc_paths(rng, x0, x1, rough, forks, fork_len, sub=0.5, depth=7, cap=EDGE * .5,
+               arch=0.0, wave=0.0, twin_fork=False):
+    """A main channel from x0 (hot root) to x1 (fine tip) along +X with parent-linked forks and sub-forks clipped
+    inside EDGE. Each entry carries (pts, level, parent, parent_v) so forks stay attached during jitter and reveal
+    only after the parent leader passes parent_v (issue 3139 runs 7-8)."""
     main = storm.jag((x0, 0.0), (x1, 0.0), depth, rough, rng)
-    main = [(x, max(-cap, min(cap, y))) for x, y in main]
+    n_main = len(main)
+    shaped = []
+    for idx, (x, y) in enumerate(main):
+        u = idx / max(n_main - 1, 1)
+        bias = arch * math.sin(math.pi * u) + wave * math.sin(math.tau * u)
+        shaped.append((x, max(-cap, min(cap, y + bias))))
+    main = shaped
     paths = [dict(pts=main, level=0, parent=-1, parent_v=0)]
     for k in range(forks):
         if k == 0:
-            # First fork branches early so f00 (lead=0.28) already carries a connected branch off the live leader.
-            i = rng.randint(max(2, len(main) // 12), max(3, len(main) // 5))
+            # First fork branches early so leader frame (phase 0) already carries a connected branch off the live leader.
+            i = rng.randint(max(3, n_main // 10), max(5, n_main // 4))
+        elif twin_fork and k == 1:
+            i = rng.randint(int(n_main * 0.22), int(n_main * 0.32))
         else:
-            i = rng.randint(len(main) // 6, len(main) - len(main) // 6)
-        a, b = main[max(i - 1, 0)], main[min(i + 1, len(main) - 1)]
-        ang = math.atan2(b[1] - a[1], b[0] - a[0]) + (1 if k % 2 == 0 else -1) * rng.uniform(.45, 1.05)
-        ln = rng.uniform(*fork_len)
+            frac_lo = 0.16 + 0.56 * (k / max(forks, 1))
+            frac_hi = min(0.78, frac_lo + 0.14)
+            i = rng.randint(int(n_main * frac_lo), max(int(n_main * frac_lo) + 1, int(n_main * frac_hi)))
+        a, b = main[max(i - 1, 0)], main[min(i + 1, n_main - 1)]
+        side = 1 if k % 2 == 0 else -1
+        if twin_fork and k == 1:
+            ang = math.atan2(b[1] - a[1], b[0] - a[0]) - rng.uniform(.46, .64)
+            ln = rng.uniform(1.05, 1.32)
+        else:
+            ang = math.atan2(b[1] - a[1], b[0] - a[0]) + side * rng.uniform(.46, 1.02)
+            frac_i = i / max(n_main - 1, 1)
+            ln = rng.uniform(*fork_len) * (1.0 - 0.25 * frac_i)
         end = (main[i][0] + math.cos(ang) * ln, main[i][1] + math.sin(ang) * ln)
-        fork = [(max(-EDGE, min(EDGE, x)), max(-EDGE, min(EDGE, y))) for x, y in storm.jag(main[i], end, 4, rough * 1.15, rng)]
+        fork = [(max(-EDGE, min(EDGE, x)), max(-EDGE, min(EDGE, y))) for x, y in storm.jag(main[i], end, 4, rough * 1.12, rng)]
         fork[0] = main[i]
         fork_idx = len(paths)
         paths.append(dict(pts=fork, level=1, parent=0, parent_v=i))
         if rng.random() < sub and len(fork) > 6:
-            j = rng.randint(len(fork) // 3, len(fork) - 2)
-            a2 = ang + rng.choice((-1, 1)) * rng.uniform(.5, .9)
-            l2 = ln * rng.uniform(.30, .55)
+            j = rng.randint(len(fork) // 4, len(fork) - 3)
+            a2 = ang + rng.choice((-1, 1)) * rng.uniform(.42, .85)
+            l2 = ln * rng.uniform(.28, .50)
             e2 = (fork[j][0] + math.cos(a2) * l2, fork[j][1] + math.sin(a2) * l2)
             sub_pts = [(max(-EDGE, min(EDGE, x)), max(-EDGE, min(EDGE, y)))
-                       for x, y in storm.jag(fork[j], e2, 3, rough * 1.2, rng)]
+                       for x, y in storm.jag(fork[j], e2, 3, rough * 1.18, rng)]
             sub_pts[0] = fork[j]
             paths.append(dict(pts=sub_pts, level=2, parent=fork_idx, parent_v=j))
     return paths
 
 
-def _arc_wire(name, paths, pal, core_r, sheath_r, corona_r):
+def _arc_wire(name, paths, pal, core_r, sheath_r, corona_r, z_band=(0.04, 0.00, -0.15)):
     """Each arc path as a hot white-cyan core, deep electric-blue sheath, and wider curved ionization corona
-    in disjoint Z bands so all glow follows the curved bolt geometry (never a straight _glow_card)."""
+    in disjoint Z bands. All three layers taper in colour, brightness, opacity and radius from hot root to fine tip
+    (never a straight _glow_card, never a uniform tube)."""
+    zc, zs, zr = z_band
     out = []
     for i, entry in enumerate(paths):
         pts, level = entry['pts'], entry['level']
-        k = (1.0, .62, .40)[level]
-        cm, _, cg, ca = _emit(f'{name} core {i}', pal['white'], 2.4)
-        sm, _, sg, sa = _emit(f'{name} sheath {i}', pal['deep'], 1.4)
-        rm, _, rg, ra = _emit_corona(f'{name} corona {i}', pal['deep'], 1.1)
-        core = _curve(f'{name} core {i}', pts, core_r * k, cm, .04)
-        sheath = _curve(f'{name} sheath {i}', pts, sheath_r * k, sm, .00)
+        # Core cools from white-hot root to electric cyan tip; sheath & corona stay saturated deep electric blue.
+        core_root = pal['white'] if level <= 1 else pal['spark']
+        core_tip = pal['spark'] if level == 0 else pal['rim']
+        cm, cg, ca, cr = _emit_tapered(f'{name} core {i}', core_root, core_tip, 2.6,
+                                       power_bright=1.05, bright_floor=0.34, power_alpha=0.72, alpha_floor=0.34)
+        sm, sg, sa, sr = _emit_tapered(f'{name} sheath {i}', pal['deep'], pal['deep'], 1.45,
+                                       power_bright=1.10, bright_floor=0.32, power_alpha=0.82, alpha_floor=0.30)
+        rm, rg, ra, rr = _emit_tapered(f'{name} corona {i}', pal['deep'], pal['deep'], 1.15,
+                                       power_bright=1.20, bright_floor=0.22, power_alpha=1.15, alpha_floor=0.16,
+                                       corona_power=2.8)
+        # Keep uniform base bevel_depth on curves; _show_arc_wire assigns exact hierarchical tapered radii per vertex
+        # so every fork starts strictly thinner than its parent at the exact branch vertex.
+        core = _curve(f'{name} core {i}', pts, core_r, cm, zc)
+        sheath = _curve(f'{name} sheath {i}', pts, sheath_r, sm, zs)
         sheath.data.bevel_resolution = 3
-        corona = _curve(f'{name} corona {i}', pts, corona_r * k, rm, -.15)
+        corona = _curve(f'{name} corona {i}', pts, corona_r, rm, zr)
         corona.data.bevel_resolution = 6
         corona.data.use_fill_caps = False
         out.append(dict(core=core, sheath=sheath, corona=corona, level=level,
                         parent=entry['parent'], parent_v=entry['parent_v'],
-                        sockets=(cg, ca, sg, sa, rg, ra), base_pts=list(pts)))
+                        z_band=z_band, sockets=(cg, ca, cr, sg, sa, sr, rg, ra, rr), base_pts=list(pts)))
     return out
+
+
+def _hide_arc_wire(wire):
+    for item in wire:
+        for obj in (item['core'], item['sheath'], item['corona']):
+            obj.hide_render = True
 
 
 def _jitter_arc_wire(wire, t, phase, amp, pin_ends=True):
@@ -358,8 +474,9 @@ def _jitter_arc_wire(wire, t, phase, amp, pin_ends=True):
     for idx_w, item in enumerate(wire):
         base_pts = item['base_pts']
         level = item['level']
+        zc, zs, zr = item['z_band']
         n = len(base_pts)
-        k_amp = amp * (1.0, .75, .55)[level]
+        k_amp = amp * (1.0, .72, .52)[level]
         c_pts = item['core'].data.splines[0].points
         s_pts = item['sheath'].data.splines[0].points
         r_pts = item['corona'].data.splines[0].points
@@ -384,80 +501,101 @@ def _jitter_arc_wire(wire, t, phase, amp, pin_ends=True):
                 ny = max(-lim, min(lim, by + dy))
             cur_deltas.append((nx - bx, ny - by))
             cur_live.append((nx, ny))
-            c_pts[i].co = (nx, ny, 0.04, 1.0)
-            s_pts[i].co = (nx, ny, 0.00, 1.0)
-            r_pts[i].co = (nx, ny, -0.15, 1.0)
+            c_pts[i].co = (nx, ny, zc, 1.0)
+            s_pts[i].co = (nx, ny, zs, 1.0)
+            r_pts[i].co = (nx, ny, zr, 1.0)
         deltas.append(cur_deltas)
         live_pts.append(cur_live)
     return live_pts
 
 
-def _show_arc_wire(wire, live_pts, lead, bright, alpha, lit=1.0):
+def _show_arc_wire(wire, live_pts, lead, bright, alpha, lit=1.0, radius_scale=1.0):
     """Reveal the main arc by `lead` and gate every fork/sub-fork strictly behind when its parent's live arc-length
-    passes the branch vertex, tapering fork tips and the active corona tip smoothly."""
+    passes the branch vertex. Tapers both width (vertex radii) and brightness (hierarchical child attenuation plus
+    shader UV.x / rev falloff) from hot root to razor-fine tip; every fork starts strictly thinner than its parent
+    at the exact branch point."""
     arc_u = [_arc_lengths(pts) for pts in live_pts]
     reveals = []
+    live_radii = []   # per wire: (core_radii, sheath_radii, corona_radii)
+    live_bright = []  # per wire: per-vertex effective brightness for child inheritance
     margin = 0.015
     for idx_w, item in enumerate(wire):
         level = item['level']
+        u_list = arc_u[idx_w]
         if level == 0:
             rev = _clamp(lead)
+            p_cr = p_sr = p_rr = 1.0
+            b_root = bright * lit
         else:
-            p_rev = reveals[item['parent']]
-            b_u = arc_u[item['parent']][item['parent_v']]
+            p_idx = item['parent']
+            p_v = item['parent_v']
+            p_rev = reveals[p_idx]
+            b_u = arc_u[p_idx][p_v]
             gate = b_u + margin
             if p_rev <= gate:
                 rev = 0.0
             else:
-                span = min(0.24 if level == 1 else 0.35, max(0.06, 1.0 - gate))
+                span = min(0.28 if level == 1 else 0.36, max(0.08, 1.0 - gate))
                 rev = _clamp((p_rev - gate) / span)
+            p_cr = live_radii[p_idx][0][p_v]
+            p_sr = live_radii[p_idx][1][p_v]
+            p_rr = live_radii[p_idx][2][p_v]
+            b_root = live_bright[p_idx][p_v] * (0.86 if level == 1 else 0.78)
         reveals.append(rev)
-        b = bright * (1.0, .78, .55)[level] * lit
-        cov = _clamp(alpha * _clamp(b * 1.65))
-        cg, ca, sg, sa, rg, ra = item['sockets']
-        hidden = cov <= .006 or b <= .015 or rev <= .001
+        child_k = 1.0 if level == 0 else (0.62 if level == 1 else 0.58)
+        c_list, s_list, r_list, b_list = [], [], [], []
+        inv_rev = 1.0 / max(rev, 1e-4)
+        for u in u_list:
+            w_u = _clamp(u * inv_rev) if rev > 1e-4 else 1.0
+            if level == 0:
+                cr = radius_scale * max(0.14, (1.0 - 0.86 * w_u) ** 1.15)
+                sr = radius_scale * max(0.16, (1.0 - 0.84 * w_u) ** 1.10)
+                # Keep corona anchored softly at the root contact without bulging behind ARC_ENDS[0].
+                root_soft = 0.60 + 0.40 * _clamp(u / 0.03)
+                rr = radius_scale * root_soft * max(0.16, (1.0 - 0.84 * w_u) ** 1.20)
+            else:
+                cr = p_cr * child_k * max(0.15, (1.0 - 0.85 * w_u) ** 1.12)
+                sr = p_sr * child_k * max(0.17, (1.0 - 0.83 * w_u) ** 1.12)
+                rr = max(0.10, p_rr * child_k * max(0.18, (1.0 - 0.82 * w_u) ** 1.15))
+                rr = min(rr, p_rr * 0.64)
+            c_list.append(cr)
+            s_list.append(sr)
+            r_list.append(rr)
+            b_list.append(b_root * (0.34 + 0.66 * ((1.0 - w_u) ** 1.05)))
+        live_radii.append((c_list, s_list, r_list))
+        live_bright.append(b_list)
+
+        cov = _clamp(alpha * _clamp(b_root * 1.65))
+        cg, ca, cr_s, sg, sa, sr_s, rg, ra, rr_s = item['sockets']
+        hidden = cov <= .006 or b_root <= .015 or rev <= .001
         for obj in (item['core'], item['sheath'], item['corona']):
             obj.data.bevel_factor_end = rev
             obj.hide_render = hidden
         if not hidden:
-            u_list = arc_u[idx_w]
             c_pts = item['core'].data.splines[0].points
             s_pts = item['sheath'].data.splines[0].points
             r_pts = item['corona'].data.splines[0].points
-            for i, u in enumerate(u_list):
-                if level == 0:
-                    tip_taper = 1.0
-                    if rev < 0.99:
-                        tip_taper = 0.15 + 0.85 * _clamp((rev - u) / 0.08)
-                    end_taper = min(_clamp(u / 0.04) * 0.70 + 0.30, _clamp((1.0 - u) / 0.04) * 0.70 + 0.30)
-                    c_pts[i].radius = 1.0
-                    s_pts[i].radius = 1.0
-                    r_pts[i].radius = max(0.15, tip_taper * end_taper)
-                else:
-                    tip_u = _clamp(u / max(rev, 1e-4))
-                    c_pts[i].radius = 1.0 - 0.45 * tip_u
-                    s_pts[i].radius = 1.0 - 0.45 * tip_u
-                    r_pts[i].radius = max(0.15, 0.90 * (1.0 - 0.75 * tip_u))
-        cg.default_value = 1.15 + 1.85 * _clamp(b)
-        sg.default_value = 0.80 + 0.95 * _clamp(b)
-        rg.default_value = 0.70 + 0.65 * _clamp(b)
+            for i in range(len(u_list)):
+                c_pts[i].radius = c_list[i]
+                s_pts[i].radius = s_list[i]
+                r_pts[i].radius = r_list[i]
+        rev_norm = max(rev, 0.05)
+        cr_s.default_value = rev_norm
+        sr_s.default_value = rev_norm
+        rr_s.default_value = rev_norm
+        cg.default_value = 1.20 + 2.05 * _clamp(b_root)
+        sg.default_value = 0.85 + 0.95 * _clamp(b_root)
+        rg.default_value = 0.78 + 0.78 * _clamp(b_root)
         ca.default_value = cov
-        sa.default_value = _clamp(cov * .80)
-        ra.default_value = _clamp(cov * .34)
+        sa.default_value = _clamp(cov * .86)
+        ra.default_value = _clamp(cov * .46)
 
 
-def arc(look, rng):
-    """One busbar arc across the gap, end to end along +X (ARC_ENDS): stepped leader from frame 0 with strictly
-    parent-gated forks, curved ionization corona hugging the bolt spline (no straight _glow_card), bright return
-    stroke, re-strike down a shifted channel, dynamic crackle, and smooth electric-blue cool-down across f00..f15."""
-    pal = palette(look)
-    paths = _arc_paths(rng, ARC_ENDS[0], ARC_ENDS[1], .115, 5, (.22, .55), sub=.6, depth=7, cap=.32)
-    first = _arc_wire('Busbar arc', paths, pal, .009, .030, .105)
-    # Build the re-strike along a shifted main channel with every included fork rooted on its shifted parent vertex.
+def _shift_arc_paths(rng, paths, lim):
+    """Build a shifted re-strike channel along a subset of paths with every included fork rooted on its shifted parent."""
     shifted = []
     shift_deltas = []
-    lim = EDGE - 0.04
-    for idx_p, entry in enumerate(paths[:4]):
+    for entry in paths[:5]:
         pts = entry['pts']
         level = entry['level']
         n = len(pts)
@@ -466,8 +604,8 @@ def arc(look, rng):
             for i, (x, y) in enumerate(pts):
                 u = i / max(n - 1, 1)
                 env = math.sin(math.pi * u)
-                dx = env * rng.gauss(0, .016)
-                dy = env * (.026 * math.sin(i * .4))
+                dx = env * rng.gauss(0, .018)
+                dy = env * (.030 * math.sin(i * .42))
                 nx = max(-lim, min(lim, x + dx))
                 ny = max(-lim, min(lim, y + dy))
                 s_pts.append((nx, ny))
@@ -483,29 +621,83 @@ def arc(look, rng):
                     nx, ny = root_xy
                 else:
                     u = i / max(n - 1, 1)
-                    nx = max(-lim, min(lim, x + pdx + u * rng.gauss(0, .012)))
-                    ny = max(-lim, min(lim, y + pdy + u * .020 * math.sin(i * .4)))
+                    nx = max(-lim, min(lim, x + pdx + u * rng.gauss(0, .014)))
+                    ny = max(-lim, min(lim, y + pdy + u * .022 * math.sin(i * .42)))
                 s_pts.append((nx, ny))
                 s_del.append((nx - x, ny - y))
         shifted.append(dict(pts=s_pts, level=level, parent=entry['parent'], parent_v=entry['parent_v']))
         shift_deltas.append(s_del)
-    second = _arc_wire('Busbar re-strike', shifted, pal, .0075, .024, .085)
-    objects = [o for w in (first, second) for item in w for o in (item['core'], item['sheath'], item['corona'])]
+    return shifted
+
+
+ARC_VARIANT_SPECS = (
+    # Variant 0 (cells 0..3): Swept Busbar Fork - bold sweeping S-curve trunk with 5 rich forks.
+    dict(name='V0 Swept', rough=0.118, forks=5, fork_len=(0.36, 0.78), sub=0.65, cap=1.05,
+         arch=0.06, wave=0.20, twin_fork=False, core_r=0.0145, sheath_r=0.040, corona_r=0.135, lead0=0.56, phase=0.4),
+    # Variant 1 (cells 4..7): High-Arch Crown - organic upward-arched bolt with 6 outward-flaring forks (unclipped).
+    dict(name='V1 Arch', rough=0.132, forks=6, fork_len=(0.32, 0.72), sub=0.60, cap=1.08,
+         arch=0.34, wave=-0.05, twin_fork=False, core_r=0.0135, sheath_r=0.037, corona_r=0.128, lead0=0.62, phase=1.9),
+    # Variant 2 (cells 8..11): Split-Claw Twin Branch - downward-hooked trunk splitting into a major second tine.
+    dict(name='V2 Twin', rough=0.122, forks=5, fork_len=(0.32, 0.68), sub=0.55, cap=1.05,
+         arch=-0.22, wave=0.06, twin_fork=True, core_r=0.0140, sheath_r=0.038, corona_r=0.130, lead0=0.54, phase=3.4),
+    # Variant 3 (cells 12..15): Sharp Whip - angular double-inflection lightning whip with crisp spur forks.
+    dict(name='V3 Whip', rough=0.148, forks=5, fork_len=(0.30, 0.66), sub=0.55, cap=1.05,
+         arch=-0.18, wave=-0.22, twin_fork=False, core_r=0.0132, sheath_r=0.036, corona_r=0.122, lead0=0.64, phase=5.1),
+)
+
+
+def arc(look, rng):
+    """Four distinct tapered busbar arc variants packed into the 4x4 (16-cell) atlas (4 variants x 4 frames each:
+    0=tapered stepped leader, 1=peak full return stroke, 2=dynamic crackle + shifted re-strike, 3=thin cool-down).
+    Every bolt runs thick and hot at ARC_ENDS[0] down to a razor-fine tip at ARC_ENDS[1] (width and brightness falling
+    along the path), with forks strictly thinner than their parent at the junction and tapering too, curved ionization
+    corona following the spline, zero straight _glow_card, zero detached fork dots (issue 3139 run 8)."""
+    pal = palette(look)
+    lim = EDGE - 0.04
+    variants = []
+    objects = []
+    for idx_v, cfg in enumerate(ARC_VARIANT_SPECS):
+        paths = _arc_paths(rng, ARC_ENDS[0], ARC_ENDS[1], cfg['rough'], cfg['forks'], cfg['fork_len'],
+                           sub=cfg['sub'], depth=7, cap=cfg['cap'], arch=cfg['arch'], wave=cfg['wave'],
+                           twin_fork=cfg['twin_fork'])
+        first = _arc_wire(f'Arc {cfg["name"]}', paths, pal, cfg['core_r'], cfg['sheath_r'], cfg['corona_r'],
+                          z_band=(0.04, 0.00, -0.15))
+        shifted = _shift_arc_paths(rng, paths, lim)
+        second = _arc_wire(f'Arc {cfg["name"]} restrike', shifted, pal,
+                           cfg['core_r'] * 0.78, cfg['sheath_r'] * 0.76, cfg['corona_r'] * 0.78,
+                           z_band=(0.09, 0.06, -0.22))
+        variants.append(dict(cfg=cfg, first=first, second=second))
+        for w in (first, second):
+            for item in w:
+                objects.extend((item['core'], item['sheath'], item['corona']))
     life = LIFE['arc']
 
     def pose(t):
-        k = _clamp(t / life)
-        live_first = _jitter_arc_wire(first, t, 0.4, 0.042, pin_ends=True)
-        live_second = _jitter_arc_wire(second, t, 2.7, 0.052, pin_ends=True)
-        # Leader is already visibly branching on f00 (0.28), reaching full span by k = 0.16.
-        lead = _clamp(0.28 + 0.72 * (k / 0.16))
-        stroke = math.exp(-max(0.0, k - 0.18) / 0.26) if k >= 0.16 else (0.55 + 0.45 * (k / 0.16))
-        restrike = 0.92 * math.exp(-max(0.0, k - 0.46) / 0.24) if k >= 0.46 else 0.0
-        shimmer = 0.76 + 0.24 * math.sin(t * 92.0)
-        cool = max(0.09, (1.0 - _clamp((k - 0.55) / 0.45)) ** 1.15)
-        b_first = max(stroke, 0.32 * cool) * shimmer
-        _show_arc_wire(first, live_first, lead, b_first, cool)
-        _show_arc_wire(second, live_second, 1.0, restrike * (0.82 + 0.18 * math.cos(t * 110.0)), _clamp(restrike * 1.25))
+        cell_idx = max(0, min(15, int(round(t * 15.0 / life))))
+        v_active = cell_idx // ARC_FRAMES_PER_VARIANT
+        phase = cell_idx % ARC_FRAMES_PER_VARIANT
+        for idx_v, rig in enumerate(variants):
+            if idx_v != v_active:
+                _hide_arc_wire(rig['first'])
+                _hide_arc_wire(rig['second'])
+                continue
+            cfg = rig['cfg']
+            # Pose each variant's 4 frames on a clean per-variant clock so jitter evolves distinctly per phase.
+            vt = phase * (life / ARC_FRAMES_PER_VARIANT)
+            live_first = _jitter_arc_wire(rig['first'], vt, cfg['phase'], 0.036, pin_ends=True)
+            live_second = _jitter_arc_wire(rig['second'], vt, cfg['phase'] + 2.3, 0.048, pin_ends=True)
+            if phase == 0:
+                _show_arc_wire(rig['first'], live_first, cfg['lead0'], 0.94, 0.96, radius_scale=0.95)
+                _hide_arc_wire(rig['second'])
+            elif phase == 1:
+                _show_arc_wire(rig['first'], live_first, 1.0, 1.00, 1.00, radius_scale=1.05)
+                _hide_arc_wire(rig['second'])
+            elif phase == 2:
+                _show_arc_wire(rig['first'], live_first, 1.0, 0.74, 0.86, radius_scale=0.88)
+                _show_arc_wire(rig['second'], live_second, 1.0, 0.82, 0.85, radius_scale=0.72)
+            else:
+                _show_arc_wire(rig['first'], live_first, 1.0, 0.42, 0.56, radius_scale=0.68)
+                _hide_arc_wire(rig['second'])
     return objects, pose
 
 

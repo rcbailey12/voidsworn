@@ -78,30 +78,62 @@ def pack(bake, out, layers_arg=None):
         folder = out / 'layer_pilots' / kind
         paths = pack_death.write_atlases(atlases, folder, kind, URI + kind, import_color=True)
         peaks = verify_atlases(paths, pixels, layer, require_flow=use_flow)
-        event['maps'][layer] = dict(kind=kind, pixels=pixels, origin_uv=record['origins'][layer],
-                                    life=record['life'][layer], flow=use_flow, max_alpha_per_frame=peaks,
-                                    files={ch: dict(name=p.name, sha256=sha(p), bytes=p.stat().st_size)
-                                           for ch, p in paths.items()})
+        layer_meta = dict(kind=kind, pixels=pixels, origin_uv=record['origins'][layer],
+                          life=record['life'][layer], flow=use_flow, max_alpha_per_frame=peaks,
+                          files={ch: dict(name=p.name, sha256=sha(p), bytes=p.stat().st_size)
+                                 for ch, p in paths.items()})
+        variants = record.get('variants', {}).get(layer)
+        if variants and int(variants) > 1:
+            layer_meta['variants'] = int(variants)
+        event['maps'][layer] = layer_meta
         cells[layer] = atlases[0]
         print(f'PACKED {kind} (flow={use_flow}) {sum(p.stat().st_size for p in paths.values()):,} bytes', flush=True)
     (out / 'meridian_event.json').write_text(json.dumps(event, indent=2) + '\n', encoding='utf-8')
-    sheet(cells, pixels, src['mode'], out / 'meridian_death_review.png')
+    sheet(cells, pixels, src['mode'], out / 'meridian_death_review.png',
+          variants_by_layer={k: v.get('variants', 1) for k, v in event['maps'].items()})
 
 
-def sheet(cells, pixels, mode, target):
-    """Review strip on the dark matte, under 720 px tall. Single-layer rebakes show all 16 cells (2x8 at 128 px);
-    multi-layer packs show one row per layer across 9 key frames."""
+def sheet(cells, pixels, mode, target, variants_by_layer=None):
+    """Review strip on the dark matte, under 720 px tall. Single-layer 4-variant arc rebakes show 4 rows x 4 phases
+    (136 px cells, 676 px tall); other single-layer rebakes show 2x8 at 128 px; multi-layer packs show one row per
+    layer across 9 key frames."""
     n = pixels // 4
     stage = 'optix-full bake, not in game' if mode == 'optix-full' else 'proof, not final'
+    variants_by_layer = variants_by_layer or {}
     if len(cells) == 1:
         layer = next(iter(cells))
+        n_var = int(variants_by_layer.get(layer, 1))
+        font = ImageFont.load_default(size=13)
+        sub_font = ImageFont.load_default(size=11)
+        if n_var == 4:
+            cell_px, pad, left, top = 136, 12, 92, 52
+            cols, rows = 4, 4
+            row_names = ('V0 SWEPT', 'V1 ARCH', 'V2 TWIN', 'V3 WHIP')
+            phase_names = ('leader', 'peak', 'crackle', 'cool')
+            w = left + cols * (cell_px + 8) + pad
+            h = top + rows * (cell_px + 20) + pad
+            board = Image.new('RGB', (w, h), BG)
+            draw = ImageDraw.Draw(board)
+            draw.text((pad, 12), f'MERIDIAN {layer.upper()} (4x4 variants)  /  issue 3139 run 8  /  {mode}  /  {pixels} px  /  {stage}',
+                      fill=(240, 236, 220), font=font)
+            for i in range(16):
+                r, c = divmod(i, cols)
+                x = left + c * (cell_px + 8)
+                y = top + r * (cell_px + 20)
+                if c == 0:
+                    draw.text((pad, y + cell_px // 2 - 6), row_names[r], fill=(200, 214, 232), font=sub_font)
+                cell = cells[layer].crop((i % 4 * n, i // 4 * n, i % 4 * n + n, i // 4 * n + n)).resize((cell_px, cell_px))
+                matte = Image.new('RGBA', cell.size, (*BG, 255))
+                matte.alpha_composite(cell)
+                board.paste(matte.convert('RGB'), (x, y))
+                draw.text((x + 4, y + cell_px + 3), f'f{i:02d} {phase_names[c]}', fill=(190, 206, 228), font=sub_font)
+            board.save(target)
+            return
         cell_px, pad, top = 128, 12, 52
         cols, rows = 8, 2
         board = Image.new('RGB', (pad * 2 + cols * (cell_px + 6), top + rows * (cell_px + 22) + pad), BG)
         draw = ImageDraw.Draw(board)
-        font = ImageFont.load_default(size=13)
-        sub_font = ImageFont.load_default(size=11)
-        draw.text((pad, 12), f'MERIDIAN {layer.upper()}  /  issue 3139 run 7  /  {mode}  /  {pixels} px  /  {stage}',
+        draw.text((pad, 12), f'MERIDIAN {layer.upper()}  /  issue 3139 run 8  /  {mode}  /  {pixels} px  /  {stage}',
                   fill=(240, 236, 220), font=font)
         for i in range(16):
             r, c = divmod(i, cols)
@@ -119,7 +151,7 @@ def sheet(cells, pixels, mode, target):
     board = Image.new('RGB', (left + size * len(pick) + 10, top + size * len(cells) + 10), BG)
     draw = ImageDraw.Draw(board)
     font = ImageFont.load_default(size=13)
-    draw.text((10, 10), f'MERIDIAN DEATH  /  issue 3139 run 7  /  {mode}  /  {pixels} px sheets  /  {stage}',
+    draw.text((10, 10), f'MERIDIAN DEATH  /  issue 3139 run 8  /  {mode}  /  {pixels} px sheets  /  {stage}',
               fill=(240, 236, 220), font=font)
     for r, layer in enumerate(cells):
         y = top + r * size

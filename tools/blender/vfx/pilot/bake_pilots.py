@@ -110,6 +110,7 @@ def bake_meridian(args, name, recipe):
                 origins={layer: meridian.origin_uv(layer) for layer in layers},
                 arc_ends_uv=[.5 + x / route.DOMAIN for x in meridian.ARC_ENDS],
                 life={layer: meridian.LIFE[layer] for layer in layers},
+                variants={layer: meridian.ARC_VARIANTS for layer in layers if layer == 'arc'},
                 requested_layers=list(selected) if args.layers else None,
                 simulation=sim, simulation_frames=end, solver_fps=sc.render.fps, render_frames=frames,
                 render_tile=tile, samples=samples, device=dev, denoising='smoke only',

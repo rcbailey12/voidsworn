@@ -321,6 +321,7 @@ uniform bool glass_core = false;
 uniform bool meridian_electric = false;
 uniform bool meridian_smoke = false;
 uniform bool meridian_no_flow = false;
+uniform vec2 meridian_cell_range = vec2(0.0, 0.0);
 varying float elapsed;
 """ + METAL_FIRE_GRADE + FIRE_VIVID % [SPLIT_VIVID, SPLIT_FLAME_G, SPLIT_FLAME_B, SPLIT_FLAME_KNEE]).replace("size /= size_divisor;",
 		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
@@ -365,6 +366,10 @@ varying float elapsed;
 		// Keep the rolling hot cells readable before the thin last cells take over.
 		frame = impact_fire ? mix(1.0, 3.0, smoothstep(0.0, fire_roll_end, age)) + (impact_cell_end - 3.0) * smoothstep(fire_roll_end, 1.0, age)
 			: mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
+	} else if (meridian_cell_range.y > 0.0) {
+		// Issue 3139 run 8: multi-variant Meridian sheets pack N variants x (16/N) frames per row.
+		float sub_age = mix(age, max(0.0, (age - 0.5) * 2.0), softened);
+		frame = meridian_cell_range.x + min(floor(sub_age * meridian_cell_range.y), meridian_cell_range.y - 1.0);
 	}
 	float a = floor(frame);""") \
 		.replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw",
@@ -556,9 +561,10 @@ varying float elapsed;
 			ALBEDO = lum * mix(vec3(0.53), mix(vec3(1.8, 0.81, 0.35), vec3(1.15), fx_calm), heat * keep);
 		}
 	} else if (meridian_electric) {
-		// Issue 3139 run 6: discrete electrical layers render additively with their authored Cycles colour and no
-		// sunlit-smoke edge dimming, so fading arcs and sparks never paint grey foam over the hull.
+		// Issue 3139 runs 6 and 8: discrete electrical layers render additively with their authored Cycles colour,
+		// no sunlit-smoke edge dimming, and stay hidden before their staggered born time.
 		ALBEDO = gas.rgb * power * fx_gain;
+		gas.a *= step(born, scene_t);
 	} else if (meridian_smoke) {
 		// Issue 3139 run 6: Meridian coolant/ozone vapor keeps volumetric directional shading across the puff.
 		ALBEDO = gas.rgb * (0.42 + 0.88 * lit) * power * fx_gain;
@@ -684,6 +690,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("meridian_electric", merid_electric)
 	m.set_shader_parameter("meridian_smoke", merid_smoke)
 	m.set_shader_parameter("meridian_no_flow", merid_no_flow)
+	m.set_shader_parameter("meridian_cell_range", Vector2.ZERO)
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
 	m.set_shader_parameter("impact_flash_warm", 0.0)
 	if key == GLASS and layer == "core":
