@@ -8,7 +8,7 @@ name: claude-pr-checks
 on:
   pull_request:
     types: [opened, reopened, synchronize]
-    branches: [main]
+    # No branches filter (issue 3215, Dec 9): a stacked claude/ PR whose base is another PR branch gets checks too.
 concurrency:
   group: claude-pr-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
