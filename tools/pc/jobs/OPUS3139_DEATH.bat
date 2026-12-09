@@ -1,9 +1,10 @@
 @echo off
 rem Issue 3139 run 1 (Neon 3116 sec 3.2): the Meridian H10_23 death at the Sunward standard. The Board queues it with
 rem reviewed 40-character commits:
-rem   OPUS3139_DEATH.bat <head commit> <control commit>
+rem   OPUS3139_DEATH.bat <head commit> <control commit> <bake receipt>
 rem   head:    the 3139 branch head (has godot/fx/layers/meridian.gd and godot/bench/look_moments_3139.json)
 rem   control: main before it
+rem   receipt: path to the external bake receipt (meridian_event.json); may also be set in MERIDIAN_BAKE_RECEIPT
 rem Head first, then control, on the installed hulls, every Godot start under the watchdog and its throwaway profile; a
 rem picture job, so gpu_slots.js admits it beside others (no solo claim, RULEBOOK 3.4):
 rem   look      look_bench rows bench/look_moments_3139.json: H10_23 dies by blast, stills at hit-to-wreck +0.1, +0.3,
@@ -20,8 +21,18 @@ set "LABEL=3139"
 set "TOOLS=godot node ffmpeg"
 set "PIN_HEAD=%~1"
 set "PIN_CONTROL=%~2"
+set "BAKE_RECEIPT=%~3"
+if not defined BAKE_RECEIPT if defined MERIDIAN_BAKE_RECEIPT set "BAKE_RECEIPT=%MERIDIAN_BAKE_RECEIPT:"=%"
 powershell.exe -NoProfile -Command "if ($env:PIN_HEAD -notmatch '^[0-9a-f]{40}$' -or $env:PIN_CONTROL -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: pass the reviewed 40-character head and control commits & exit /b 2)
+if not defined BAKE_RECEIPT (echo FAILED: pass the external bake receipt path as arg 3 or MERIDIAN_BAKE_RECEIPT & exit /b 2)
+set "BAKE_RECEIPT_FULL="
+for /f "usebackq delims=" %%R in (`powershell.exe -NoProfile -Command "$p = $env:BAKE_RECEIPT.Trim(); if ($p -and [System.IO.File]::Exists($p)) { [System.IO.Path]::GetFullPath($p) }"`) do set "BAKE_RECEIPT_FULL=%%R"
+if defined BAKE_RECEIPT_FULL goto receipt_ok
+echo FAILED: external bake receipt file not found: "%BAKE_RECEIPT%"
+exit /b 2
+:receipt_ok
+set "BAKE_RECEIPT=%BAKE_RECEIPT_FULL%"
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "OJ_LEAN_SLOT=1"
@@ -69,9 +80,11 @@ copy /y "%OJ_REPO%\godot\bench\look_moments_3139.json" "%OJ_OUT%\look_moments_31
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "could not copy the rows file into %OJ_OUT%" & exit /b 1)
 copy /y "%OJ_REPO%\tools\pc\jobs\death_3139_report.js" "%OJ_OUT%\death_3139_report.js" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "could not copy the report script into %OJ_OUT%" & exit /b 1)
+rem Issue 3503 (Artoo on PR 3204): require an external bake receipt and fail closed before import or control if sheets do not match.
+set "JW_CONTINUE="
 if not exist "%OJ_REPO%\tools\pc\jobs\check_meridian_registry.js" (call "%JW%" fail "head %2 has no tools/pc/jobs/check_meridian_registry.js" & exit /b 1)
-set "JW_CONTINUE=1" & set "JW_STEP=%1 meridian registry gate" & call "%JW%" run 120 "%JW_NODE%" "%OJ_REPO%\tools\pc\jobs\check_meridian_registry.js" "%OJ_REPO%" > "%O%\registry_gate.txt" 2>&1
-if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head %2 failed meridian_death optix-full registry gate, see head\registry_gate.txt" & exit /b 1)
+set "JW_STEP=%1 meridian registry gate" & call "%JW%" run 120 "%JW_NODE%" "%OJ_REPO%\tools\pc\jobs\check_meridian_registry.js" "%OJ_REPO%" --receipt "%BAKE_RECEIPT%" > "%O%\registry_gate.txt" 2>&1
+if errorlevel 1 (call "%JW%" fail "head %2 failed meridian_death optix-full registry gate, see head\registry_gate.txt" & exit /b 1)
 :one_import
 set "JW_CONTINUE=1" & set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
