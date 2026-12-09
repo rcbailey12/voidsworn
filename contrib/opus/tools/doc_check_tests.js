@@ -2,9 +2,9 @@
 // Issue 375 (audit pass 1 finding 13, Refs #216): entry documents tell the truth.
 // Issue 720 (Muse audit 706 finding 1, R251): the hand-over cannot be stale.
 // A normal row in contrib/opus/tools/run_all_checks.js (the runner picks up every *_tests.js).
-// It checks four things on every pull request:
-//   1. every repo path named in AGENTS.md, CLAUDE.md, HANDOFF.md section 0, the three
-//      skills under .claude/skills/ and every docs/playbooks/*.md exists (history files are
+// It checks five things on every pull request:
+//   1. every repo path named in AGENTS.md, CLAUDE.md, HANDOFF.md section 0, .claude/rules/pc-harness.md,
+//      the three skills under .claude/skills/ and every docs/playbooks/*.md exists (history files are
 //      out of scope: they name paths that are gone on purpose);
 //   2. HANDOFF.md section 0 is readable. No ruling range is required. The memory lint forbids
 //      ruling ranges in HANDOFF.md, and this check still flags a stale range if one appears;
@@ -13,7 +13,10 @@
 //      section (counts and records are generated or deleted, never hand-synced);
 //   4. the two stale entry-document claims from the audit stay gone: AGENTS.md does not call
 //      docs/ship_pipeline/TEXTURE_PASS.md current, and contrib/README.md does not say that
-//      nothing in contrib/ is run by the gate.
+//      nothing in contrib/ is run by the gate;
+//   5. startup unity (issue 3514): contrib/opus/LOOP.md "The seats" points to HANDOFF.md section 0
+//      without a duplicate dated live-state table or inline Board handoff bullets, its archive links
+//      exist, and .claude/rules/pc-harness.md keeps the shared operational guardrails section.
 // Dated result snapshots (paths under results/ or shots/, and dated folder names) are
 // records of a past run, so the count and latest-record rules do not apply to them.
 const fs = require('fs');
@@ -37,6 +40,7 @@ const ENTRY_FILES = [
   { file: 'AGENTS.md' },
   { file: 'CLAUDE.md' },
   { file: 'HANDOFF.md', section0: true },
+  { file: '.claude/rules/pc-harness.md' },
   { file: '.claude/skills/playtest-and-balance/SKILL.md' },
   { file: '.claude/skills/screenshot-verdict/SKILL.md' },
   { file: '.claude/skills/ship-kit/SKILL.md' },
@@ -220,6 +224,37 @@ if (!/run_all_checks\.js/.test(contrib)) {
   fail('contrib/README.md does not name the pull request gate, contrib/opus/tools/run_all_checks.js');
 }
 
+// ---------- 4. startup unity: LOOP.md points to HANDOFF section 0 and pc-harness holds shared guardrails ----------
+
+const loopText = read('contrib/opus/LOOP.md');
+const seatsStart = /^## The seats[^\r\n]*\r?\n/m.exec(loopText);
+if (!seatsStart) {
+  fail('contrib/opus/LOOP.md is missing its "## The seats" section');
+} else {
+  const rest = loopText.slice(seatsStart.index + seatsStart[0].length);
+  const next = /^## /m.exec(rest);
+  const seatsBody = next ? rest.slice(0, next.index) : rest;
+  if (!/HANDOFF\.md[^\r\n]*section 0/i.test(seatsBody)) {
+    fail('contrib/opus/LOOP.md "## The seats" must point directly to HANDOFF.md section 0 as the single live status page');
+  }
+  if (/\|\s*Live state\s*\(/i.test(seatsBody)) {
+    fail('contrib/opus/LOOP.md "## The seats" still holds a dated "Live state (...)" table; keep live seat status in HANDOFF.md section 0 only');
+  }
+}
+if (/^- (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2} 20\d\d \d{2}:\d{2} UTC, Board\b/m.test(loopText)) {
+  fail('contrib/opus/LOOP.md has dated Board handoff bullets inline; put LATEST entries in contrib/opus/loop/ and live status in HANDOFF.md section 0');
+}
+for (const m of loopText.matchAll(/\b(docs\/archive\/LOOP_history_[A-Za-z0-9_.\-]+\.md)\b/g)) {
+  if (!inputs.exists(path.join(ROOT, m[1]))) {
+    fail('contrib/opus/LOOP.md names missing archive file: ' + m[1]);
+  }
+}
+
+const pcHarness = read('.claude/rules/pc-harness.md');
+if (!/^## Operational guardrails\b/m.test(pcHarness)) {
+  fail('.claude/rules/pc-harness.md is missing its "## Operational guardrails" section for all seats');
+}
+
 // ---------- verdict ----------
 
 if (fails.length) {
@@ -230,4 +265,4 @@ if (fails.length) {
 console.log('PASS: ' + checkedPaths + ' paths named in the entry documents and playbooks exist, '
   + (rulingLine ? rulingLine + ', ' : 'HANDOFF section 0 names no ruling range, ')
   + readmes.length + ' READMEs state no stale scenario count (' + scenariosFile + ' holds ' + scenarioCount
-  + ') or latest record, and the two stale entry-document claims stay gone');
+  + ') or latest record, the two stale entry-document claims stay gone, and LOOP.md / pc-harness.md startup unity holds');
