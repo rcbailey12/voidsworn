@@ -683,8 +683,22 @@ function Stop-GpuJob($PcRoot, [string]$GpuJob) {
       }
       Stop-RunTree $batchProc $tree $killLog | Write-Host
     } catch {
-      $exited = (($tree.Values | Where-Object HasExited | ForEach-Object Id | Sort-Object) -join ',')
-      $incomplete = "[$([DateTime]::UtcNow.ToString('o'))] $($target.Name): STOP INCOMPLETE (exited PIDs $exited): $($_.Exception.Message)"
+      $killError = $_
+      try { Update-RunTree $tree } catch { }
+      $exitedPids = @($tree.Values | Where-Object { $_.HasExited } | ForEach-Object { $_.Id } | Sort-Object)
+      $exited = ($exitedPids -join ',')
+      $nothingExited = ($exitedPids.Count -eq 0) -and (-not $workerProc.HasExited) -and (-not $batchProc.HasExited)
+      $intentDropped = $false
+      if ($nothingExited) {
+        try {
+          Remove-QueueParkIntent $target.QueueRoot $target.Name
+          $intentDropped = $true
+        } catch {
+          Write-Warning "Could not remove park intent after failed kill: $($_.Exception.Message)"
+        }
+      }
+      $intentNote = if ($intentDropped) { 'park intent cleared' } else { 'park intent kept' }
+      $incomplete = "[$([DateTime]::UtcNow.ToString('o'))] $($target.Name): STOP INCOMPLETE (exited PIDs $exited; $intentNote): $($killError.Exception.Message)"
       try {
         $null = $logStream.Seek(0, [IO.SeekOrigin]::End)
         $bytes = $utf8.GetBytes($incomplete + [Environment]::NewLine)
@@ -692,7 +706,7 @@ function Stop-GpuJob($PcRoot, [string]$GpuJob) {
         $logStream.Flush()
       } catch { }
       Append-GpuWatcherLog $target.LogsDir $incomplete
-      throw
+      throw $killError
     }
 
     if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_STOP_AFTER_KILL -eq '1') {
@@ -730,6 +744,36 @@ function Stop-GpuJob($PcRoot, [string]$GpuJob) {
     if ($logStream) { $logStream.Dispose() }
     foreach ($proc in $tree.Values) { $proc.Dispose() }
   }
+}
+
+function Resolve-ParkedGpuJobTarget([string]$BatchName, $State) {
+  if (-not $State -or $State.status -cne 'parked') {
+    $seenStatus = if ($State -and $State.status) { $State.status } else { 'missing' }
+    throw "Queue record for '$BatchName' is not parked (status '$seenStatus'). Nothing resumed."
+  }
+  if ($null -eq $State.attempt -or [string]$State.attempt -cnotmatch '\A(?:0|[1-9][0-9]*)\z') {
+    throw "Queue record for '$BatchName' has an invalid attempt count. Nothing resumed."
+  }
+  $parkedAs = if ($State.PSObject.Properties['parked_as'] -and $State.parked_as) { [string]$State.parked_as } else { '' }
+  if ($parkedAs -and $parkedAs -ine $BatchName) {
+    throw "Refused: queue record for '$BatchName' belongs to parked entry '$parkedAs'; pass that exact suffixed name to resume it. Nothing resumed."
+  }
+  $isSuffixed = $BatchName -imatch '\A(?<base>.+)\.parked-[a-f0-9]{32}\.bat\z'
+  $expectedOrig = if ($isSuffixed) { "$($Matches['base']).bat" } else { $BatchName }
+  $origProp = if ($State.PSObject.Properties['original_job'] -and $State.original_job) { [string]$State.original_job } else { '' }
+  if ($isSuffixed) {
+    if (-not $origProp) {
+      throw "Queue record for suffixed parked batch '$BatchName' is missing original_job. Nothing resumed."
+    }
+    if (-not (Test-GpuJobName $origProp) -or $origProp -inotmatch '\.bat\z' -or $origProp -ine $expectedOrig) {
+      throw "Queue record for suffixed parked batch '$BatchName' has invalid original_job '$origProp'. Nothing resumed."
+    }
+    return $origProp
+  }
+  if ($origProp -and $origProp -ine $BatchName) {
+    throw "Queue record for '$BatchName' has mismatched original_job '$origProp'. Nothing resumed."
+  }
+  return $BatchName
 }
 
 function Resume-GpuJob($PcRoot, [string]$GpuJob) {
@@ -789,29 +833,40 @@ function Resume-GpuJob($PcRoot, [string]$GpuJob) {
   if (-not $gpuMode) {
     throw "Parked batch '$batchName' is not a marked GPU queue job (missing or invalid PC_GPU_QUEUE mark). Nothing resumed."
   }
-  $runningPath = Join-Path $runningDir $batchName
+  $statusPath = Join-Path $logsDir "$batchName.status.json"
+  $preState = Get-QueueState $statusPath
+  $targetName = Resolve-ParkedGpuJobTarget $batchName $preState
+  $targetStatusPath = Join-Path $logsDir "$targetName.status.json"
+  $targetStatusItem = Get-Item -LiteralPath $targetStatusPath -Force -ErrorAction SilentlyContinue
+  if ($targetStatusItem -and ($targetStatusItem -isnot [IO.FileInfo] -or ($targetStatusItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    throw "Queue status is not a plain file: $targetStatusPath. Nothing resumed."
+  }
+  $runningPath = Join-Path $runningDir $targetName
   if ((Test-Path -LiteralPath $runningPath)) {
+    throw "Refused: GPU job '$targetName' is already running. Nothing resumed."
+  }
+  if ($batchName -ine $targetName -and (Test-Path -LiteralPath (Join-Path $runningDir $batchName))) {
     throw "Refused: GPU job '$batchName' is already running. Nothing resumed."
   }
-  $pendingPath = Join-Path $queue $batchName
-  if ($fromParked -and (Test-Path -LiteralPath $pendingPath)) {
-    throw "Refused: pending queue entry '$batchName' already exists in $queue; cannot resume parked copy without overwriting it. Nothing resumed."
+  $pendingPath = Join-Path $queue $targetName
+  $needsMove = $fromParked -or ($batchName -ine $targetName)
+  if ($needsMove -and (Test-Path -LiteralPath $pendingPath)) {
+    throw "Refused: pending queue entry '$targetName' already exists in $queue; cannot resume parked copy without overwriting it. Nothing resumed."
   }
-  $statusPath = Join-Path $logsDir "$batchName.status.json"
-  $logStream = Open-QueueLog $queue $batchName 'None'
+  $logStream = Open-QueueLog $queue $targetName 'None'
   try {
     $state = Get-QueueState $statusPath
-    if (-not $state -or $state.status -cne 'parked') {
-      $seenStatus = if ($state -and $state.status) { $state.status } else { 'missing' }
-      throw "Queue record for '$batchName' is not parked (status '$seenStatus'). Nothing resumed."
-    }
-    if ($null -eq $state.attempt -or [string]$state.attempt -cnotmatch '\A(?:0|[1-9][0-9]*)\z') {
-      throw "Queue record for '$batchName' has an invalid attempt count. Nothing resumed."
+    $confirmedTarget = Resolve-ParkedGpuJobTarget $batchName $state
+    if ($confirmedTarget -ine $targetName) {
+      throw "Queue record for '$batchName' changed before resume. Nothing resumed."
     }
     if ((Test-Path -LiteralPath $runningPath)) {
+      throw "Refused: GPU job '$targetName' started before resume. Nothing resumed."
+    }
+    if ($batchName -ine $targetName -and (Test-Path -LiteralPath (Join-Path $runningDir $batchName))) {
       throw "Refused: GPU job '$batchName' started before resume. Nothing resumed."
     }
-    if ($fromParked) {
+    if ($needsMove) {
       if (-not [IO.File]::Exists($batchFile.FullName) -or (Test-Path -LiteralPath $pendingPath)) {
         throw 'Parked queue entry moved before resume. Nothing resumed.'
       }
@@ -829,23 +884,44 @@ function Resume-GpuJob($PcRoot, [string]$GpuJob) {
       resumed_from_park = $true
       resumed_at = $resumedAt
     }
-    Save-StopRecord $resumeState $statusPath
-    Remove-QueueParkIntent $queue $batchName
+    Save-StopRecord $resumeState $targetStatusPath
+    if ($statusPath -ine $targetStatusPath) {
+      $archivedParkState = [pscustomobject]@{
+        status = 'resumed'
+        attempt = [int]$state.attempt
+        failure_kind = ''
+        exit = 0
+        target = 'moved'
+        reason = 'resumed from park'
+        original_job = $targetName
+        resumed_to = $targetName
+        resumed_at = $resumedAt
+      }
+      Save-StopRecord $archivedParkState $statusPath
+    }
+    Remove-QueueParkIntent $queue $targetName
 
-    $jobLine = "[$([DateTime]::Now.ToString('s'))] resumed from park by stop_run (front of queue on current tools); moved parked/$batchName to $batchName ($($resumeState.attempt) attempts used)"
+    $fromLabel = if ($fromParked) { "parked/$batchName" } else { $batchName }
+    $jobLine = "[$([DateTime]::Now.ToString('s'))] resumed from park by stop_run (front of queue on current tools); moved $fromLabel to $targetName ($($resumeState.attempt) attempts used)"
     $null = $logStream.Seek(0, [IO.SeekOrigin]::End)
     $bytes = $utf8.GetBytes($jobLine + [Environment]::NewLine)
     $logStream.Write($bytes, 0, $bytes.Length)
     $logStream.Flush()
-    Append-GpuWatcherLog $logsDir "[$resumedAt] ${batchName}: resumed from park by stop_run (front of queue on current tools; $($resumeState.attempt) attempts used)"
-    Write-Host "Resumed parked GPU job '$batchName' ($($resumeState.attempt) attempts used). Queued at $pendingPath at front of queue for current tools."
+    $watchFrom = if ($batchName -ine $targetName) { " from $batchName" } else { '' }
+    Append-GpuWatcherLog $logsDir "[$resumedAt] ${targetName}: resumed from park${watchFrom} by stop_run (front of queue on current tools; $($resumeState.attempt) attempts used)"
+    if ($batchName -ine $targetName) {
+      Write-Host "Resumed parked GPU job '$batchName' as '$targetName' ($($resumeState.attempt) attempts used). Queued at $pendingPath at front of queue for current tools."
+    } else {
+      Write-Host "Resumed parked GPU job '$targetName' ($($resumeState.attempt) attempts used). Queued at $pendingPath at front of queue for current tools."
+    }
   } finally {
     if ($logStream) { $logStream.Dispose() }
   }
 }
 
 function Get-GpuStopMutexName($PcRoot, [string]$GpuJob) {
-  $key = ([IO.Path]::GetFullPath($PcRoot).TrimEnd('\', '/') + '|' + ($GpuJob.Trim() -replace '(?i)\.bat$', '')).ToLowerInvariant()
+  $baseName = ($GpuJob.Trim() -replace '(?i)\.bat$', '') -replace '(?i)\.parked-[a-f0-9]{32}$', ''
+  $key = ([IO.Path]::GetFullPath($PcRoot).TrimEnd('\', '/') + '|' + $baseName).ToLowerInvariant()
   $sha = [Security.Cryptography.SHA256]::Create()
   try {
     $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key))).Replace('-', '').ToLowerInvariant()

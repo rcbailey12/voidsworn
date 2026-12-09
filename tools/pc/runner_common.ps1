@@ -1344,11 +1344,38 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
     $state.target = "failed/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
     Save-State $state $record -NoBackup
   }
+  $parkedRecord = $null
+  $parkedState = $null
+  $parkedLeaf = $null
   if ($state.status -eq 'parked') {
     $null = Ensure-QueueParkedDirectory $root
     if ((Test-Path -LiteralPath (Join-Path $root $state.target))) {
       $state.target = "parked/$($job.BaseName).parked-$([guid]::NewGuid().ToString('N')).bat"
       Save-State $state $record -NoBackup
+    }
+    $parkedLeaf = [IO.Path]::GetFileName($state.target)
+    if ($parkedLeaf -ine $name) {
+      $state | Add-Member -NotePropertyName parked_as -NotePropertyValue $parkedLeaf -Force
+      Save-State $state $record -NoBackup
+      $parkedRecord = Join-Path $root "logs/$parkedLeaf.status.json"
+      $parkedRecItem = Get-Item -LiteralPath $parkedRecord -Force -ErrorAction SilentlyContinue
+      if ($parkedRecItem -and ($parkedRecItem -isnot [IO.FileInfo] -or ($parkedRecItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw "queue status is not a plain file: $parkedRecord"
+      }
+      $parkedReason = if ($state.PSObject.Properties['reason'] -and $state.reason) { [string]$state.reason } else { 'parked by stop_run' }
+      $parkedAt = if ($state.PSObject.Properties['parked_at'] -and $state.parked_at) { [string]$state.parked_at } else { [DateTime]::UtcNow.ToString('o') }
+      $parkedState = [pscustomobject]@{
+        status = 'parked'
+        attempt = [int]$state.attempt
+        failure_kind = ''
+        exit = 0
+        target = $state.target
+        reason = $parkedReason
+        parked = $true
+        parked_at = $parkedAt
+        original_job = $name
+      }
+      Save-State $parkedState $parkedRecord -NoBackup
     }
   }
   [IO.File]::Move($job.FullName, (Join-Path $root $state.target))
@@ -1367,13 +1394,18 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
   elseif ($state.failure_kind) { $line += " ($($state.failure_kind))" }
   $state.target = 'moved'
   Save-State $state $record -NoBackup
+  if ($parkedRecord -and $parkedState) {
+    $parkedState.target = 'moved'
+    Save-State $parkedState $parkedRecord -NoBackup
+  }
   if ($parkedByIntent -or $state.status -eq 'parked') { Remove-QueueParkIntent $root $name }
   if ($state.status -eq 'parked') {
     try {
       $wlog = Join-Path $root 'logs/watcher.log'
       $witem = Get-Item -LiteralPath $wlog -Force -ErrorAction SilentlyContinue
       if (-not $witem -or ($witem -is [IO.FileInfo] -and -not ($witem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-        [IO.File]::AppendAllText($wlog, "[$([DateTime]::UtcNow.ToString('o'))] ${name}: $prefix ($($state.attempt) attempts used)" + [Environment]::NewLine, $utf8)
+        $parkedNote = if ($parkedRecord) { "; parked as $parkedLeaf" } else { '' }
+        [IO.File]::AppendAllText($wlog, "[$([DateTime]::UtcNow.ToString('o'))] ${name}: $prefix ($($state.attempt) attempts used$parkedNote)" + [Environment]::NewLine, $utf8)
       }
     } catch { }
   }
