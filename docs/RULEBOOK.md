@@ -173,7 +173,10 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 Effort or Models, Done when; optional `Base: <branch>`; ship builds add Route per part, Inside, Paint stack, Budget, R214). Agents deliver on
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
 `claude/project-thread-*`; auto_pr.yml does not open their pull request, so the thread opens it, and checks.yml runs on them
-only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050);
+only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050; when a pushed
+`*/issue-N` or `*/issue-N-<arm>` branch is not an explicit `-look` or `-clips` review-record arm and an open same-repo non-look
+pull request already tracks issue N by branch name or `Issue N:` title prefix, auto_pr.yml skips opening a duplicate PR and logs
+the existing PR URL in the workflow summary, issue 3512);
 nobody pushes to main except the Board's bookkeeping commits, limited to `contrib/opus/findings/` ruling files,
 `contrib/opus/loop/` LATEST files and the `contrib/opus/LOOP.md` standing state. Why: any agent can
 pick up a job without asking, and main stays reviewed. Set: Ryan, Nov 2 and 4 (R75, R102). Ids: agents-04, agents-05,

@@ -38,7 +38,14 @@ const fakeGh = [
   '      if [ "$PR_ACTION" = edit ]; then echo 1; elif [ ! -f created ]; then echo 0;',
   '      elif [ "$PR_ACTION" = race ]; then echo 1; else return 1; fi ;;',
   '    "repos/example/voidsworn/pulls?state=open&head=example:$BRANCH --jq .[0].number") echo 42 ;;',
+  '    "--paginate --slurp repos/example/voidsworn/pulls?state=open&per_page=100")',
+  '      if [ "${OPEN_PRS_FAIL:-0}" = 1 ]; then echo "fixture API error" >&2; return 1; fi',
+  '      if [ -n "${OPEN_PRS_FILE:-}" ]; then cat "$OPEN_PRS_FILE"; else echo "[[]]"; fi ;;',
   '    "repos/example/voidsworn/issues/1098 --jq .title") echo "Fixture title" ;;',
+  '    "repos/example/voidsworn/issues/3055 --jq .title") echo "Battle stage alive" ;;',
+  '    "repos/example/voidsworn/issues/3139 --jq .title") echo "Meridian death" ;;',
+  '    "repos/example/voidsworn/issues/3374 --jq .title") echo "Eclipse plating" ;;',
+  '    "repos/example/voidsworn/issues/3512 --jq .title") echo "Prevent duplicate auto_pr PRs" ;;',
   '    "repos/example/voidsworn/pulls/42 --jq .body") printf "%s\\n" "$EXISTING_PR_BODY" ;;',
   '    \'repos/example/voidsworn/pulls/42 --jq .body // ""\') printf "%s\\n" "$EXISTING_PR_BODY" ;;',
   '    "repos/example/voidsworn/commits/$BRANCH --jq .sha") echo "$BRANCH_SHA" ;;',
@@ -80,7 +87,8 @@ function launch(action, head, existingBody, extra = {}) {
     env: { ...process.env, PR_ACTION: action, BRANCH: head, REPO: 'example/voidsworn',
       STANDING: standingList, GITHUB_EVENT_PATH: 'event.json', GITHUB_EVENT_NAME: 'push',
       GITHUB_SHA: pushSha, BRANCH_SHA: branchSha, EXISTING_PR_BODY: existingBody, HEAD_PARENTS: '1', AHEAD: '3',
-      GITHUB_OUTPUT: path.join(tmp, 'github_output.txt'), ...extra },
+      GITHUB_OUTPUT: path.join(tmp, 'github_output.txt'),
+      GITHUB_STEP_SUMMARY: path.join(tmp, 'github_summary.txt'), ...extra },
   });
 }
 
@@ -239,4 +247,103 @@ if (duet) {
   console.log('PASS auto_pr handoff: dispatch, invalid branch and zero-ahead guards, merge-main text, and kept notes');
 }
 
+// Issue 3512: duplicate-PR guard for branches carrying an issue number N.
+{
+  const openPrsPath = path.join(tmp, 'fixture-open-prs.json');
+  const summaryPath = path.join(tmp, 'github_summary.txt');
+  const outputPath = path.join(tmp, 'github_output.txt');
+  const makePr = (number, headRef, prTitle, extra = {}) => ({
+    number,
+    state: 'open',
+    draft: false,
+    html_url: `https://github.com/example/voidsworn/pull/${number}`,
+    title: prTitle,
+    head: { ref: headRef, repo: { full_name: 'example/voidsworn' } },
+    ...extra,
+  });
+  const runCase = (head, pages, extra = {}) => {
+    fs.rmSync(path.join(tmp, 'created'), { force: true });
+    fs.writeFileSync(outputPath, '');
+    fs.writeFileSync(summaryPath, '');
+    fs.writeFileSync(event, JSON.stringify({ head_commit: { message: refreshMessage } }));
+    fs.writeFileSync(openPrsPath, JSON.stringify(pages));
+    const r = launch('create', head, '', { OPEN_PRS_FILE: openPrsPath, ...extra });
+    assert.ifError(r.error);
+    return {
+      result: r,
+      out: fs.readFileSync(outputPath, 'utf8'),
+      summary: fs.readFileSync(summaryPath, 'utf8'),
+    };
+  };
+
+  // (a) Brand-new issue opens PR even when other issues, prefix-colliding numbers, fork PRs, or look PRs are open.
+  const unrelatedPages = [[
+    makePr(3001, 'codex/issue-35120', 'Issue 35120: Prefix collision'),
+    makePr(3002, 'claude/project-thread-xyz', 'Issue 35120: Prefix collision on claude'),
+    makePr(3003, 'neon/issue-3512', 'Issue 3512: Fork spoof', { head: { ref: 'neon/issue-3512', repo: { full_name: 'outsider/voidsworn' } } }),
+    makePr(3501, 'neon/issue-3512-look-r1', 'Issue 3512: Prevent duplicate auto_pr PRs [look-r1 arm]'),
+  ]];
+  const brandNew = runCase('neon/issue-3512', unrelatedPages);
+  assert.equal(brandNew.result.status, 0, brandNew.result.stdout + brandNew.result.stderr);
+  assert.match(brandNew.result.stderr, /^sent create$/m, 'brand-new issue opens PR');
+  assert.match(brandNew.out, /^opened=42$/m, 'brand-new issue hands PR to late-pr');
+
+  // (b1) Open build PR matched by branch name (even if title was edited) skips duplicate on neon/issue-N, -r5, and -eclipse.
+  const branchOpenPages = [[
+    makePr(3386, 'codex/issue-3055', 'Edited title without issue prefix'),
+    makePr(3506, 'neon/issue-3055-r4', 'Issue 3055: newer duplicate'),
+  ]];
+  for (const pushed of ['neon/issue-3055', 'neon/issue-3055-r5', 'neon/issue-3055-eclipse']) {
+    const skipped = runCase(pushed, branchOpenPages);
+    assert.equal(skipped.result.status, 0, pushed + '\n' + skipped.result.stdout + skipped.result.stderr);
+    assert.doesNotMatch(skipped.result.stdout + skipped.result.stderr, /sent create/, pushed + ': must skip duplicate');
+    assert.equal(skipped.out.trim(), '', pushed + ': skipped duplicate must not trigger late-pr');
+    assert.match(skipped.result.stdout, /Skipped duplicate PR.*#3386.*https:\/\/github\.com\/example\/voidsworn\/pull\/3386/, pushed);
+    assert.match(skipped.summary, /Skipped duplicate PR.*#3386.*https:\/\/github\.com\/example\/voidsworn\/pull\/3386/, pushed);
+    assert.match(skipped.summary, new RegExp(pushSha), pushed + ': summary names pushed head sha');
+  }
+
+  // (b2) Open claude/* draft build PR matched by "Issue N run K:" title prefix on page 2 skips duplicate.
+  const claudePages = [
+    [makePr(3100, 'codex/issue-9999', 'Issue 9999: Unrelated page 1 PR')],
+    [makePr(3204, 'claude/project-thread-91x2ho', 'Issue 3139 run 1: Meridian death at the Sunward standard', { draft: true })],
+  ];
+  const claudeSkipped = runCase('neon/issue-3139', claudePages);
+  assert.equal(claudeSkipped.result.status, 0, claudeSkipped.result.stdout + claudeSkipped.result.stderr);
+  assert.doesNotMatch(claudeSkipped.result.stdout + claudeSkipped.result.stderr, /sent create/);
+  assert.equal(claudeSkipped.out.trim(), '');
+  assert.match(claudeSkipped.summary, /#3204.*https:\/\/github\.com\/example\/voidsworn\/pull\/3204.*claude\/project-thread-91x2ho/);
+
+  // (b3) API failure or malformed paginated response fails closed without opening a duplicate PR.
+  const apiFail = runCase('neon/issue-3055', [[]], { OPEN_PRS_FAIL: '1' });
+  assert.notEqual(apiFail.result.status, 0, 'API failure must fail closed');
+  assert.doesNotMatch(apiFail.result.stdout + apiFail.result.stderr, /sent create/);
+  const badPayload = runCase('neon/issue-3055', [{ message: 'unexpected object' }]);
+  assert.notEqual(badPayload.result.status, 0, 'malformed paginated response must fail closed');
+  assert.doesNotMatch(badPayload.result.stdout + badPayload.result.stderr, /sent create/);
+
+  // (c) Explicit -look and -clips review-record arm branches still open their own PR while the build PR is open.
+  const buildOpenPages = [[
+    makePr(3378, 'codex/issue-3374', 'Issue 3374: Eclipse plating'),
+  ]];
+  for (const lookBranch of [
+    'neon/issue-3374-look',
+    'neon/issue-3374-look-r4',
+    'neon/issue-3374-r4-look',
+    'neon/issue-3374-death-look-r5',
+    'neon/issue-3374-clips-1',
+    'neon/issue-3374-clips-look',
+  ]) {
+    const lookRes = runCase(lookBranch, buildOpenPages);
+    assert.equal(lookRes.result.status, 0, lookBranch + '\n' + lookRes.result.stdout + lookRes.result.stderr);
+    assert.match(lookRes.result.stderr, /^sent create$/m, lookBranch + ': look/clips arm still opens its own PR');
+    assert.match(lookRes.out, /^opened=42$/m, lookBranch + ': hands look PR to late-pr');
+  }
+
+  // (d) muse/wip-* opt-out remains intact.
+  assert.equal(routes('muse/wip-experiment').auto_pr, false, 'muse/wip-* keeps opt-out');
+  console.log('PASS auto_pr duplicate guard: brand-new opens, open build PR skips and reports URL, look/clips arms still open, API errors fail closed');
+}
+
+fs.rmSync(tmp, { recursive: true, force: true });
 console.log('PASS auto_pr_body_tests: create and edit bound long bodies, and no PR body carries a closing word (Refs only)');

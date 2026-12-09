@@ -260,4 +260,7 @@ if (duet) {
 assert.match(checks, /- name: Require exact PR head\n(?: +#.*\n)* +if: \$\{\{ github\.ref != 'refs\/heads\/main' && needs\.changes\.result == 'success' \}\}/,
   'checks.yml: Require exact PR head must skip on main and when the changes job failed');
 assert.match(autoPr, /node tools\/ci\/late_pr_retry\.js "\$REPO" "\$BRANCH" "\$SHA" "\$PR"/, 'auto_pr.yml must call late_pr_retry.js');
+// Issue 3512: auto_pr checks paginated open PRs via REST before opening a duplicate PR for an issue-N branch.
+assert.match(autoPr, /gh api --paginate --slurp "repos\/\$REPO\/pulls\?state=open&per_page=100"/,
+  'auto_pr.yml must check paginated open PRs via REST before opening a duplicate PR');
 console.log('PASS workflow_config_tests: auto_pr and checks branch lists agree, read-only checks token, REST only, 5 min auto_pr timeout, rules job inputs all listed for the PR check selection');

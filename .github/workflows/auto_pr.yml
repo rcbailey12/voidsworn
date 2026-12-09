@@ -188,6 +188,55 @@ jobs:
               echo "branch $BRANCH has no commits ahead of main yet: no pull request"
               exit 0
             fi
+            # Issue 3512: before opening a new PR for an issue-N branch (except explicit look/clips review-record arms),
+            # check open same-repo PRs via REST. If an open non-look PR already tracks issue N, skip opening a duplicate.
+            is_review_record_arm() {
+              [[ -n "$1" && $1 =~ (^|[-_])([Ll][Oo][Oo][Kk]|[Cc][Ll][Ii][Pp][Ss])($|[-_0-9]) ]]
+            }
+            if [ -n "$n" ] && ! is_review_record_arm "$arm"; then
+              gh api --paginate --slurp "repos/$REPO/pulls?state=open&per_page=100" > open-prs.json
+              existing=$(node -e '
+                const fs = require("node:fs");
+                const [repo, issue] = process.argv.slice(1);
+                const pages = JSON.parse(fs.readFileSync(0, "utf8"));
+                if (!Array.isArray(pages) || pages.some(page => !Array.isArray(page))) {
+                  throw new Error("Unexpected paginated open PR response");
+                }
+                const prs = pages.flat();
+                const reviewArm = /(^|[-_])(look|clips)($|[-_0-9])/i;
+                const branchRe = new RegExp("^[^/]+/issue-" + issue + "(?:-([A-Za-z][^/]*))?$");
+                const anyIssueArmRe = /^[^/]+\/issue-[0-9]+-([A-Za-z][^/]*)$/;
+                const titleRe = new RegExp("^issue\\s+#?" + issue + "(?:\\s*:|\\s+(?:run\\s+[0-9]+|follow-?up|part\\s+[0-9]+)\\s*:|\\s*\\([^)]*\\)\\s*:)", "i");
+                const titleArmRe = /\[([^\]]+)\s+arm\]\s*$/i;
+                const matches = prs.filter(pr => {
+                  if (!pr || pr.state !== "open") return false;
+                  if ((pr.head && pr.head.repo && pr.head.repo.full_name) !== repo) return false;
+                  const head = (pr.head && pr.head.ref) || "";
+                  const title = (pr.title || "").trim();
+                  const bm = branchRe.exec(head);
+                  if (bm) return !reviewArm.test(bm[1] || "");
+                  const anyArm = anyIssueArmRe.exec(head);
+                  if (anyArm && reviewArm.test(anyArm[1])) return false;
+                  const tm = titleArmRe.exec(title);
+                  if (tm && reviewArm.test(tm[1])) return false;
+                  return titleRe.test(title);
+                }).sort((a, b) => a.number - b.number);
+                if (matches.length) {
+                  const p = matches[0];
+                  const url = p.html_url || ("https://github.com/" + repo + "/pull/" + p.number);
+                  console.log([p.number, url, (p.head && p.head.ref) || "-"].join("\t"));
+                }
+              ' "$REPO" "$n" < open-prs.json)
+              if [ -n "$existing" ]; then
+                IFS=$'\t' read -r existing_num existing_url existing_head <<< "$existing"
+                echo "Skipped duplicate PR for $BRANCH ($HEAD_SHA): issue #$n already has open PR #$existing_num ($existing_url, branch $existing_head)"
+                if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                  printf 'Skipped duplicate PR for `%s` (`%s`): issue #%s already has open PR #%s (%s, branch `%s`).\n' \
+                    "$BRANCH" "$HEAD_SHA" "$n" "$existing_num" "$existing_url" "$existing_head" >> "$GITHUB_STEP_SUMMARY"
+                fi
+                exit 0
+              fi
+            fi
             ititle=""
             [ -n "$n" ] && ititle=$(gh api "repos/$REPO/issues/$n" --jq .title 2>/dev/null || true)
             if [ -n "$ititle" ]; then title="Issue $n: $ititle"; else title=$(printf '%s\n' "$TITLE" | head -1); fi
