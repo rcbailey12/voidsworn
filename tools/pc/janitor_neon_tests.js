@@ -120,7 +120,6 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   const changedBytes = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0, 0xfe]);
   const soleExport = 'godot/assets/ships/fixture/sole export.glb';
   put(path.join(copiedHull.local, hullPath), hullBytes);
-  put(path.join(copiedHull.local, hullPath + '.import'), '[remap]\n');
   put(path.join(changedHull.local, hullPath), changedBytes);
   put(path.join(ignoredHull.local, soleExport), hullBytes);
   assert.equal(git('-C', ignoredHull.local, 'check-ignore', '--', soleExport), soleExport);
