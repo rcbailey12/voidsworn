@@ -619,6 +619,12 @@ function Assert-NeonRelay2OtherRefs($cloneDir, $relPath) {
     throw "unproven ignored file: $relPath (relay clone has unproven ref $ref)"
   }
 }
+function Assert-NeonVisibleIndex($repoDir, $errorMessage) {
+  $index = @(Read-CleanupGit @('-C',$repoDir,'-c','core.quotePath=false','ls-files','-v'))
+  if ($gitExit -ne 0 -or $gitStderr.Count -or @($index | Where-Object { $_ -cmatch '\A(?:S|[a-z]) ' }).Count) {
+    throw $errorMessage
+  }
+}
 function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs, $cloneCache = $null) {
   $wtLines = @(Read-CleanupGit @('-C',$item.FullName,'-c','core.quotePath=false','worktree','list','--porcelain'))
   if ($gitExit -ne 0) { throw "unproven ignored file: $relPath (relay worktrees could not be read)" }
@@ -641,6 +647,14 @@ function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs, $cl
     $wtHead = $Matches[1]
     if ($wtHead -ceq ('0' * 40)) {
       throw "unproven ignored file: $relPath (linked relay worktree has unborn HEAD)"
+    }
+    Assert-NeonVisibleIndex $wtPath "unproven ignored file: $relPath (linked relay worktree index could not prove that all tracked files are visible)"
+    $wtStatus = @(Read-CleanupGit @('-C',$wtPath,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignored','--ignore-submodules=none'))
+    if ($gitExit -ne 0 -or $gitStderr.Count) {
+      throw "unproven ignored file: $relPath (linked relay worktree status could not be verified)"
+    }
+    if ($wtStatus.Count) {
+      throw "unproven ignored file: $relPath (linked relay worktree has local changes or untracked files)"
     }
     if (-not (Test-NeonRelay2Commit $item.FullName $wtHead $relay2Refs $cloneCache)) {
       throw "unproven ignored file: $relPath (linked relay worktree HEAD $wtHead is not on voidsworn-relay-2)"
@@ -699,6 +713,7 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
   if ($gitExit -ne 0 -or $origin.Count -ne 1 -or -not (Test-NeonRelay2OriginUrl $origin[0])) {
     throw "unproven ignored file: $relPath (relay clone origin is not voidsworn-relay-2)"
   }
+  Assert-NeonVisibleIndex $item.FullName "unproven ignored file: $relPath (relay clone index could not prove that all tracked files are visible)"
   $subStatus = @(Read-CleanupGit @('-C',$item.FullName,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignored','--ignore-submodules=none'))
   if ($gitExit -ne 0 -or $gitStderr.Count) {
     throw "unproven ignored file: $relPath (relay clone status could not be verified)"
@@ -1132,10 +1147,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
             $merges = @(Salvage-Git @('-C',$full,'rev-list','--count','--merges','--stdin') $mergeStdin.ToArray() | Where-Object { $_ })
             if ($merges.Count -ne 1 -or "$($merges[0])" -cne '0') { throw 'an unpublished merge commit; kept for the Board, never removed' }
           }
-          $index = @(Read-CleanupGit @('-C',$full,'ls-files','-v'))
-          if ($gitExit -ne 0 -or @($index | Where-Object { $_ -cmatch '\A(?:S|[a-z]) ' }).Count) {
-            throw 'worktree index could not prove that all tracked files are visible'
-          }
+          Assert-NeonVisibleIndex $full 'worktree index could not prove that all tracked files are visible'
           $statusWords = @('-C',$full,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')
           $status = @(Get-NeonVerifiedStatus $dir $workspace $main $git.Head $statusWords)
           if ($staleActive -and ($unpushed.Count -or $status.Count -or -not $proof)) {

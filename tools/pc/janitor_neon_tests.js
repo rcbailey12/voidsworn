@@ -290,6 +290,24 @@ function testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, too
   git('-C', linkedRelayReflog, 'add', '.');
   git('-C', linkedRelayReflog, 'commit', '-qm', 'unpublished linked relay reflog commit');
   git('-C', linkedRelayReflog, 'reset', '-q', '--hard', relay2Sha);
+  // Issue 3475 run 4 (Artoo): hidden index entries (--assume-unchanged / --skip-worktree) inside a nested relay clone
+  // or its attached relay worktree hide local edits from git status and must keep the outer worktree intact.
+  const relayHiddenAssumeUnchanged = add('neon/issue-945-relay-hidden', { close: true, finished: hoursAgo(4) });
+  const relayHiddenDir = path.join(relayHiddenAssumeUnchanged.local, '.relay_hidden');
+  git('clone', '-q', '--no-tags', relay2, relayHiddenDir);
+  git('-C', relayHiddenDir, 'update-index', '--assume-unchanged', 'shot.png');
+  put(path.join(relayHiddenDir, 'shot.png'), 'local hidden relay edit');
+  assert.equal(git('-C', relayHiddenDir, 'status', '--porcelain=v1'), '');
+  const relayWtHiddenSkipWorktree = add('neon/issue-946-relay-wt-hidden', { close: true, finished: hoursAgo(4) });
+  const unbornRelayHidden = path.join(relayWtHiddenSkipWorktree.local, '.relay');
+  const linkedRelayHidden = path.join(relayWtHiddenSkipWorktree.local, '.relay_pics');
+  git('init', '-q', unbornRelayHidden);
+  git('-C', unbornRelayHidden, 'remote', 'add', 'origin', relay2);
+  git('-C', unbornRelayHidden, 'fetch', '-q', 'origin', 'pc-out-look-r1');
+  git('-C', unbornRelayHidden, 'worktree', 'add', '-q', '--detach', linkedRelayHidden, relay2Sha);
+  git('-C', linkedRelayHidden, 'update-index', '--skip-worktree', 'shot.png');
+  put(path.join(linkedRelayHidden, 'shot.png'), 'local hidden linked wt edit');
+  assert.equal(git('-C', linkedRelayHidden, 'status', '--porcelain=v1'), '');
 
   // Issue 3475 (b): HEAD reachable from ANY GitHub branch or PR head (not only exact tip) goes after 3 h idle.
   // 1. Local branch neon/issue-928-r1209 is an ancestor of origin/neon/issue-928 (branch moved on).
@@ -484,6 +502,23 @@ $probeRefs = Get-NeonRelay2Refs
 $null = Test-NeonRelay2Commit '${path.join(relayLocalAnnotatedTag.local, '.relay_local_ann')}' ('1' * 40) $probeRefs $cacheProbe
 $null = Test-NeonRelay2Commit '${path.join(relayLocalAnnotatedTag.local, '.relay_local_ann')}' ('2' * 40) $probeRefs $cacheProbe
 if ($script:originRefCalls -ne 1) { throw "expected 1 for-each-ref origin call per clone, got $($script:originRefCalls)" }
+# Issue 3475 run 4: prove fail-closed when ls-files -v fails on a relay clone.
+function Read-CleanupGit([string[]]$words) {
+  if ($words -contains 'ls-files' -and $words -contains '-v') {
+    $script:gitExit = 128
+    $script:gitStderr = @('fatal: simulated index error')
+    return @()
+  }
+  return & $origReadCleanupGit $words
+}
+$indexFailClosed = $false
+try {
+  Assert-NeonVisibleIndex '${path.join(relayLocalAnnotatedTag.local, '.relay_local_ann')}' 'unproven ignored file: .relay_local_ann/ (relay clone index could not prove that all tracked files are visible)'
+} catch {
+  if ($_.Exception.Message -eq 'unproven ignored file: .relay_local_ann/ (relay clone index could not prove that all tracked files are visible)') { $indexFailClosed = $true }
+  else { throw }
+}
+if (-not $indexFailClosed) { throw 'expected fail-closed throw when ls-files -v fails' }
 Log 'fixture: tag-fail-closed-and-origin-cache OK'
 `);
   } finally {
@@ -527,6 +562,10 @@ Log 'fixture: tag-fail-closed-and-origin-cache OK'
   assert.match(live, /neon-issue-942-relay-local-ann-[0-9a-f]+ \(unproven ignored file: \.relay_local_ann\/ \(relay clone annotated tag refs\/tags\/published-proof \([0-9a-f]{40}\) is not on voidsworn-relay-2\)\)/);
   assert.match(live, /neon-issue-943-relay-ann-mismatch-[0-9a-f]+ \(unproven ignored file: \.relay_ann_mismatch\/ \(relay clone annotated tag refs\/tags\/published-annotated \([0-9a-f]{40}\) is not on voidsworn-relay-2\)\)/);
   assert.match(live, /neon-issue-944-relay-other-ref-[0-9a-f]+ \(unproven ignored file: \.relay_notes\/ \(relay clone has unproven ref refs\/notes\/commits\)\)/);
+  assert.match(live, /neon-issue-945-relay-hidden-[0-9a-f]+ \(unproven ignored file: \.relay_hidden\/ \(relay clone index could not prove that all tracked files are visible\)\)/);
+  assert.match(live, /neon-issue-946-relay-wt-hidden-[0-9a-f]+ \(unproven ignored file: \.relay\/ \(linked relay worktree index could not prove that all tracked files are visible\)\)/);
+  assert.equal(fs.readFileSync(path.join(relayHiddenDir, 'shot.png'), 'utf8'), 'local hidden relay edit');
+  assert.equal(fs.readFileSync(path.join(linkedRelayHidden, 'shot.png'), 'utf8'), 'local hidden linked wt edit');
   assert.match(log, /fixture: tag-fail-closed-and-origin-cache OK/);
   assert.match(live, /neon-issue-928-r1209-[0-9a-f]+ .*HEAD is reachable from GitHub/);
   assert.match(live, /neon-issue-929-r1209-[0-9a-f]+ .*GitHub ref matches HEAD/);
@@ -544,6 +583,7 @@ Log 'fixture: tag-fail-closed-and-origin-cache OK'
     orphanSidecar, orphanPyc, relayScratch, relayUnknown, relayUnpushed, relayDirty,
     relayReflogUnpushed, relayTagUnpushed, relayWtReflogUnpushed,
     relayLocalAnnotatedTag, relayMismatchedAnnotatedTag, relayExtraRef,
+    relayHiddenAssumeUnchanged, relayWtHiddenSkipWorktree,
     staleActiveHeld, staleActiveRecentWrite, staleActiveDirty, recentWriteTwoHours, dirtyUntracked, unpushedFresh,
   ]) {
     assert(fs.existsSync(t.local), `live run removed ${t.local}\n${log}`);
@@ -595,7 +635,7 @@ Log 'fixture: tag-fail-closed-and-origin-cache OK'
   assert.deepEqual(fs.readFileSync(path.join(restoreRaw, 'notes/raw note.txt')), rawNote);
   assert.equal(folders.filter(f => f.startsWith('.')).length, 0, `no staging left behind: ${folders}`);
   testJanitorBatCacheRedirect({ fixture, temp, tools, run, put });
-  console.log('PASS janitor_neon_tests: relay-2 clones (direct lightweight tag, published annotated tag and worktree) vs unknown/dirty/unpushed/reflog/lightweight-tag/local-annotated-tag/mismatched-annotated-tag/other-ref/linked-wt-reflog relay holds, ls-remote --tags fail-closed and origin-ref caching, GitHub ancestor/PR/merge reachability, allowlisted *.uid/ModuleAnalysisCache/.godot caches, stale-active 3h idle vs live-CWD/recent-write/dirty/unpushed holds, and byte-exact patch restore');
+  console.log('PASS janitor_neon_tests: relay-2 clones (direct lightweight tag, published annotated tag and worktree) vs unknown/dirty/unpushed/reflog/lightweight-tag/local-annotated-tag/mismatched-annotated-tag/other-ref/linked-wt-reflog/hidden-index/linked-wt-hidden-index relay holds, ls-remote --tags and ls-files -v fail-closed and origin-ref caching, GitHub ancestor/PR/merge reachability, allowlisted *.uid/ModuleAnalysisCache/.godot caches, stale-active 3h idle vs live-CWD/recent-write/dirty/unpushed holds, and byte-exact patch restore');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };
