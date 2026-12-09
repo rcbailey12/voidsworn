@@ -84,21 +84,36 @@ HULL = [(U(r[0]), U(r[1]), U(r[1]), U(r[2]), U(r[3]), 0.0, 0.0) for r in BODY]
 
 def build(K):
     import bpy
+    import sys as _sys
     import kit as _k
     from mathutils import Vector
+    if _k._KITS not in _sys.path:
+        _sys.path.append(_k._KITS)
+    from chorus import plates
+    from chorus.armour_variants import active_variant
+    grown = active_variant() == 'C1+A3b'
+    plates.register(_k)
     HP = _k.HP
     for k_, v_ in getattr(HP, 'MATS', {}).items():   # the craft's amber blush lives in the faction kit (tools/blender/kits/chorus)
         _k.MATS.setdefault(k_, v_)
     K.hull_sections = [(U(r[0]), U(r[1]), U(r[1]), U(r[2]), U(r[3]), 0.0, 0.0) for r in BODY]
     K.hull_rounded = True
     K.p_top, K.p_bot = P_TOP, P_BOT
-    ns = sorted({r[0] for r in BODY} | {round(0.48 - 0.03 * i, 3) for i in range(33) if 0.48 - 0.03 * i > X_END}, reverse=True)
-    secs = [(U(r[0]), U(r[1]), U(r[1]), U(r[2]), U(r[3]), 0.0, 0.0) for r in [sec(n) for n in ns]]
-    # the hide: callus pads with sense pores at the craft's own scale (the Chorus kit's pads; never panels)
-    PAD = dict(courses=True, keep3d=True, size=(U(0.03), U(0.06)), thick=(U(0.0008), U(0.0018)), step=0.0, gap=U(0.005), over=0.0, skip=0.62,
-               stack=0.0, rivets_share=0.0, rivet_r=U(0.0022), mats={'hide': 3, 'flesh2': 2})   # no rivet pores: the courses tool makes them iron
-    body = K.loft(CODE + '_body', secs, 'flesh', shell=U(0.004), rounded=True, pexp=(P_TOP, P_BOT), n=28, smooth=True,
-                  plates=dict(PAD, seed=61, inv='hide'))
+    if grown:
+        # Issue 3484: dense spindle loft for sculpted craft-scale C1+A3b scutes; drop legacy
+        # callus pads that sat proud of scute troughs and painted as AO-wet flesh2/hide.
+        ns = sorted({r[0] for r in BODY} | {round(0.495 - 0.01 * i, 4) for i in range(97) if 0.495 - 0.01 * i > X_END}, reverse=True)
+        secs = [(U(r[0]), U(r[1]), U(r[1]), U(r[2]), U(r[3]), 0.0, 0.0) for r in [sec(n) for n in ns]]
+        body = K.loft(CODE + '_body', secs, 'flesh', shell=U(0.004), rounded=True, pexp=(P_TOP, P_BOT), n=72, smooth=True)
+        K.mark('hide', 'plate', ['pad', 'pore'])
+    else:
+        ns = sorted({r[0] for r in BODY} | {round(0.48 - 0.03 * i, 3) for i in range(33) if 0.48 - 0.03 * i > X_END}, reverse=True)
+        secs = [(U(r[0]), U(r[1]), U(r[1]), U(r[2]), U(r[3]), 0.0, 0.0) for r in [sec(n) for n in ns]]
+        # the hide: callus pads with sense pores at the craft's own scale (the Chorus kit's pads; never panels)
+        PAD = dict(courses=True, keep3d=True, size=(U(0.03), U(0.06)), thick=(U(0.0008), U(0.0018)), step=0.0, gap=U(0.005), over=0.0, skip=0.62,
+                   stack=0.0, rivets_share=0.0, rivet_r=U(0.0022), mats={'hide': 3, 'flesh2': 2})   # no rivet pores: the courses tool makes them iron
+        body = K.loft(CODE + '_body', secs, 'flesh', shell=U(0.004), rounded=True, pexp=(P_TOP, P_BOT), n=28, smooth=True,
+                      plates=dict(PAD, seed=61, inv='hide'))
     K.mass('Hull: the grown spindle', body, 'dark olive flesh', note='one sleek grown spindle, drawn out along its flight axis; a smooth blunt bow, the stern tapering to a blunt end that carries the orifice cluster')
     K.mark('body', 'hull', ['ridge', 'fold', 'pore'])
 
@@ -155,7 +170,7 @@ def build(K):
                 q, nn = K.hpt(U(n0 - 0.009 * i), th, 0.0); pts.append(q); nrm.append(nn)
             vv, ff = HP.welt(pts, nrm, U(0.006), U(0.003), n=4)
             o = len(FV); FV += vv; FF += [tuple(x + o for x in f) for f in ff]
-    K.hull_detail('CS_stern_folds', (FV, FF), 'flesh2', inv='stern_folds', kind='welt', subs=['welt'])
+    K.hull_detail('CS_stern_folds', (FV, FF), 'carapace' if grown else 'flesh2', inv='stern_folds', kind='welt', subs=['welt'])
 
     # ---------------- the weapon: two sealed gill bladders, one per flank (sporeb T, 2 shots) ----------------
     # each bladder lies along the upper flank between the bone line and the waist (the concept's big banded ovals either side of
@@ -194,11 +209,7 @@ def build(K):
     # ---------------- the armour shell (issue 1373, R362: the craft takes the Chorus hull finish of round G) ----------------
     # the C13 armadillo shell (issue 1291, Ryan Nov 20: grown chitin bands wrapping the body from belly edge to belly edge, lips
     # aft) at the craft's own scale: bands broken round the gill bladders and along the bone line, the nose and the orifice
-    # cluster left bare; the grown skin paints it (tools/blender/kits/chorus/stack.py, the kit default since PR 1350)
-    import sys as _sys
-    if _k._KITS not in _sys.path:
-        _sys.path.append(_k._KITS)
-    from chorus import plates
+    # cluster left bare; under C1+A3b (issue 3484) armour_variants replaces it with craft-scaled sculpted satin scutes.
     plates.armadillo(K, _k, U(0.40), U(-0.40), seed=1373, lo=-1.2, band=U(0.065), lap=1.45, thick=U(0.0079),
                      keep=('CS_spine', 'CS_fork'), scale=LENGTH / 9.5, res=0.3, fill=False,   # fill off: the spore Ryan saw (PC build 9c0acd29)
                      note='armadillo bands of grown chitin wrapping the craft from belly edge to belly edge, lips aft; broken round the gill bladders and along the bone line (round G, C13)')

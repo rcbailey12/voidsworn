@@ -37,23 +37,37 @@ def build(K):
     ship.hull()
     armour = []
     for side, suffix in ((1, 'P'), (-1, 'S')):
+        # issue 3155 run 3: keep the bow-blade lower edge smooth into the hull flank at station 26 (no diagonal jump
+        # from -0.35 to +0.23 that sheared side courses into stair-step teeth) and clad each prong with one clean
+        # forged pattern (no collar-band chop, no mixed tip lames)
         armour.append(('blade_' + suffix, ship.body('blade_' + suffix, [
             (0, side * 0.33, 0.11, -0.12, 0.17),
             (4, side * 0.47, 0.42, -0.29, 0.36),
             (10, side * 0.69, 0.63, -0.33, 0.54),
             (17, side * 0.79, 1.00, -0.35, 0.67),
-            (26, side * 0.90, 1.11, 0.23, 0.87),
-        ], 'siron'), (0, 1, 5, 6, 7)))
+            (26, side * 0.90, 1.11, -0.32, 0.87),
+        ], 'siron'), (0, 1, 5, 6, 7),
+            dict(bands=(), quarters=False, unit=0.72, max_courses=2, force_clinker=True)))
+        # issue 3155 run 3: crown and sill start at station 32.5 tucked inside the hull shoulder (never cantilevered
+        # at 29.5 into open air), widen inward into hull faces 2/6 so no bare pocket opens behind them, and carry
+        # one clean longitudinal forged course on their visible faces (no choppy cross-cut ribs)
         for lip, z0, z1 in (('crown', 0.54, 0.79), ('sill', -0.55, -0.36)):
+            vis = ((0, 1, 7) if side > 0 else (5, 6, 7)) if lip == 'crown' else ((1, 2, 3) if side > 0 else (3, 4, 5))
             armour.append((lip + suffix, ship.body(lip + suffix, [
-                (s, side * (ship.dims(s)[0] - 0.13), w, z0, z1)
-                for s, w in ((29.5, 0.14), (31, 0.22), (32.5, 0.46), (38, 0.46),
-                             (49, 0.46), (56, 0.46), (63, 0.46), (65.25, 0.46), (66, 0.26))
-            ]), (0, 1, 2, 3, 4, 5, 6, 7)))
+                (s, side * (ship.dims(s)[0] - inset), w, z0, z1)
+                for s, inset, w in (
+                    (32.5, 0.75, 0.30), (34.0, 0.28, 0.72), (38, 0.28, 0.72),
+                    (49, 0.28, 0.72), (56, 0.28, 0.72), (63, 0.28, 0.72),
+                    (65.25, 0.28, 0.72), (66.2, 0.68, 0.30),
+                )
+            ]), vis, dict(bands=(), quarters=False, unit=0.58, max_courses=1, force_clinker=True)))
 
-    ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
-                              (34, 0, 0.90, 0.85, 1.16), (43, 0, 0.52, 0.97, 1.20),
-                              (56, 0, 0.55, 1.02, 1.19), (65, 0, 0.34, 1.05, 1.13)])
+    trunk = ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
+                                      (34, 0, 0.90, 0.85, 1.16), (43, 0, 0.52, 0.97, 1.20),
+                                      (56, 0, 0.55, 1.02, 1.19), (65, 0, 0.34, 1.05, 1.13)])
+    # issue 3155 (Ryan Dec 8 2026, plate runs must end flush): the command trunk is clad like the other masses, so the deck
+    # courses end against forged plating, not against a bare clay spine
+    armour.append(('command_trunk', trunk, (0, 1, 5, 6, 7), {}))
     ship.window_pair(32, 0.445, 1.10)
     K.spinal('LA', (ship.x(6.4) - 0.94, 0, 0.39), 1.14, r=0.205, depth=0.30,
              point=(0.51, 0.32, 0.81), slot='F', weapon='lance',
@@ -78,13 +92,13 @@ def build(K):
             ship.brace(f'CRADLE{suffix}{i}', (x, side * 0.47, 1.159),
                        (x, side * 0.87, ship.dims(s)[1] - 0.029),
                        'The radiator cradle flange ties into the aft deck.')
-    armour.append(('radiator_cradle', cradle, (1, 2, 5, 6, 7)))
+    armour.append(('radiator_cradle', cradle, (1, 2, 5, 6, 7), dict(bands=())))
     belly = ship.body('lower_belt', [
         (22, 0, 0.59, -0.77, -0.60), (31, 0, 1.60, -0.99, -0.81),
         (45, 0, 2.17, -1.24, -1.05), (65, 0, 2.76, -1.34, -1.13),
         (79, 0, 2.31, -1.23, -1.03), (90, 0, 1.96, -1.08, -0.84),
     ])
-    armour.append(('lower_belt', belly, (2, 3, 4, 5)))
+    armour.append(('lower_belt', belly, (2, 3, 4, 5), {}))
     ship.engine_bank(1.53, 1.45, 1.24, -0.10)
     ship.fittings(20, 82, (14, 20, 25, 33, 40, 54, 67, 81, 90), (33, 81),
                   ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)))
@@ -114,13 +128,17 @@ def build(K):
         ('eng', (-7.980, 2.306, -0.435), (-7.355, -2.404, 0.567)),
     ))
     K.point('core', 'hp_core', (ship.x(54), 0, -0.08))
-    ship.skin_courses(((10, 31, (0, 2, 6, 8, 9, 11, 15, 17)),
-                       (31, 67, (0, 2, 6, 8, 9, 11, 15, 17)),
+    # issue 3155 run 3: clad vertical flank faces 4 and 13 on bow (10..31) and midship (31..67) as well as aft (67..94),
+    # eliminating the bare bow-shoulder flank wall (26..32.5) and the bare flank behind BS5/BP5 (63..67)
+    ship.skin_courses(((10, 31, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17)),
+                       (31, 67, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17)),
                        (67, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))))
-    for i, (name, rings, faces) in enumerate(armour):
-        ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=61 + i)
+    for i, (name, rings, faces, opts) in enumerate(armour):
+        ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=61 + i, **opts)
     K.change('Dorsal heavy turrets replaced with ten fixed flank casemates.',
              'The weapon slots in the Godot tables govern the fittings.')
+    K.change('Command trunk clad in forged scale like the other armour masses.',
+             'Plate runs end flush against plating, never a bare spine (Ryan, Dec 8 2026).')
     K.change('Open split bow houses one recessed Oath lance.', 'The approved outline and forward slot both stay.')
     K.change('Longer flank barrels and level, axis-aligned flak at rest.', 'Make each gun read without changing its slot or arc.')
     K.change('Continuous gallery faces with a forged chamfer ahead of the first casemate.',

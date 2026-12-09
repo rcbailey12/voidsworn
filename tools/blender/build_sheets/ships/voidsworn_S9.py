@@ -467,11 +467,11 @@ def build(K):
         if m_ in bpy.data.materials:
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
     # ---------- the forged plating, laid last so every mount has claimed its ground (keep-outs) ----------
-    def keep(pc, hd):
-        return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
-        acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
-                                               tri=spec.get('tri', False), closed=spec.get('closed', True), rr=RR, unit=UNIT)
+        # issue 3155: the Sunward kit default is forged scale (2851 r22, Ryan's R547 OK Dec 6): lames on the level facets,
+        # lapped clinker courses on the sides, clean bands on a long run, cut round every fitting (keepouts)
+        acc, (RV, RF), laid = HP.forged_scale(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'],
+                                              closed=spec.get('closed', True), unit=UNIT, clear=list(K.keepouts))
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S9_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')
