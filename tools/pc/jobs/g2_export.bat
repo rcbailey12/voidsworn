@@ -96,8 +96,17 @@ rem the latest smoke under fixed names for people (no report this run: the old c
 if exist "%SMOKE_REPORT%" (move /y "%SMOKE_REPORT%" "%SHOTS%\g2_export_smoke.json" >nul) else (if exist "%SHOTS%\g2_export_smoke.json" del /f /q "%SHOTS%\g2_export_smoke.json")
 if exist "%SMOKE_OUT%" move /y "%SMOKE_OUT%" "%SHOTS%\g2_export_smoke_output.txt" >nul
 if not "%SMOKE_OK%"=="1" goto failed
-rem Issue 3081 (Artoo on PR 3088): G2_NO_PROMOTE=1 checks a candidate (size, package check, smoke) and leaves the
-rem playable export untouched; the candidate folder stays for the janitor.
+rem Issue 3055: G2_EXPORT_TO names a new folder for a test build that must not replace build\export (Ryan's exe). After
+rem the same export, check and smoke, the candidate moves there and nothing is promoted; a folder already there fails.
+rem G2_NO_PROMOTE=1 (issue 3081, Artoo on PR 3088) is the same switch without a folder: the checked candidate stays in
+rem build\export-candidate-<id> for the janitor. Neither replaces the playable export.
+if not defined G2_EXPORT_TO goto g2_to_done
+if exist "%G2_EXPORT_TO%" (echo FAIL: %G2_EXPORT_TO% already exists, so the candidate stays in %CANDIDATE_EXPORT% >> "%LOG%" & exit /b 1)
+move "%CANDIDATE_EXPORT%" "%G2_EXPORT_TO%" >> "%LOG%" 2>&1
+if errorlevel 1 goto failed
+echo OK, not promoted: %G2_EXPORT_TO%\Voidsworn.exe >> "%LOG%"
+exit /b 0
+:g2_to_done
 if "%G2_NO_PROMOTE%"=="1" goto keep_candidate
 rem Issue 1663: the overnight export never replaces the live folder while the game runs (Ryan playing it).
 if not "%G2_PROMOTE_ONLY_IDLE%"=="1" goto promote

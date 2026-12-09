@@ -1,0 +1,49 @@
+{
+ "code": "V15_37",
+ "game_ship": "harrow",
+ "ship_json": "tools/recipe/ships/voidsworn_S11.json",
+ "variant": null,
+ "env_flags": [],
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no variant, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/voidsworn_S11.py": "4b5953c4a8e50944",
+  "tools/blender/build_sheets/kit.py": "b0f471a5a4498039",
+  "tools/blender/build_sheets/voidsworn_capital.py": "bde6974e9ca30e3a",
+  "tools/blender/kits/voidsworn/parts.py": "2f5f7d55159f0776",
+  "tools/blender/kits/voidsworn/stack.py": "8bbd7cdbb9081595"
+ },
+ "counts": {
+  "forged_scale_calls": 12,
+  "chevron_lames": 117,
+  "lapped_courses": 36,
+  "clean_band_tiers": 0,
+  "rivet_heads": 196,
+  "straight_strake_calls": 0,
+  "straight_strakes": 0,
+  "exterior_triangles_stage4": 44610,
+  "all_triangles_stage4": 64138
+ },
+ "turrets": {
+  "pivots": 2,
+  "names": [
+   "G1_turret",
+   "G2_turret"
+  ],
+  "turning_meshes": 10,
+  "game_turret_slots": [
+   "turret"
+  ],
+  "game_slots": [
+   [
+    "torp",
+    "F"
+   ],
+   [
+    "turret",
+    "T"
+   ]
+  ],
+  "fixed_guns": [],
+  "note": "2 turning turret(s) for 1 T slot(s)"
+ }
+}
