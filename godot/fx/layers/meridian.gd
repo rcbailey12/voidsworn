@@ -31,8 +31,14 @@ const MIST_TAIL_AT := 0.55   # secondary lingering coolant vent so the parting g
 const MIST_TAIL_LIFE := 2.10
 const TELL_BEATS_BIG := [0.275, 0.36, 0.49, 0.57, 0.70, 0.83, 0.93]
 const TELL_BEATS_SMALL := [0.30, 0.52, 0.74, 0.90]
-const TICKS := [0.52, 0.88, 1.30, 1.75]   # clustered torn-face and cross-gap arc beats after breakup (seconds)
-const TICK_COUNTS := [4, 4, 3, 3]         # staggered tapered bolts per beat on big/capital hulls (run 8)
+const TICKS := [0.52, 0.88, 1.30, 1.75]              # post-split arc beats after breakup (seconds)
+const TICK_COUNTS := [4, 3, 2, 1]                    # monotonically decaying bolt counts per beat on big/capital hulls (run 9)
+const TICK_POWER := [1.35, 1.02, 0.72, 0.48]         # monotonically decaying electrical power per beat (run 9)
+const TICK_LIFE := [0.88, 0.76, 0.64, 0.52]          # monotonically decaying bolt duration scale per beat (run 9)
+const TICK_GAP_CAP := [0.82, 0.70, 0.0, 0.0]         # max cross-gap distance per beat (share of beam W); 0 = torn-face only
+const TICK_CROSS_SLOTS := [2, 1, 0, 0]               # max close-gap bolts per beat before remaining slots hug torn faces
+const TICK_FACE_SPAN := [0.58, 0.48, 0.38, 0.30]     # preferred max localized same-face arc span (share of beam W)
+const TICK_GAP_MAX_SHARE := 0.82                     # hard ceiling on any late-tick cross-gap bridge (share of beam W)
 const FACE_POPS := [0.45, 0.72, 1.05, 1.40, 1.80, 2.20]   # torn-face capacitor pops after the arcs start (seconds)
 # Issue 3139 run 8: 4 staggered split bolts fanning across and slightly proud of the parting cut so the discharge reads
 # as a multi-bolt cluster at cam 170 without piling up into a white blob at cam 26.
@@ -119,6 +125,8 @@ static func arc_card(fx, src, p: Vector3, axis: Vector3, at: float, width: float
 		flip_y := false) -> MeshInstance3D:
 	var pic := card(fx, src, "arc", p, axis, at, width, power, soft, frame, life_scale, Vector3.ZERO, stretch, spin, flip_y)
 	if pic == null: return null
+	for k in ["meridian_tick_idx", "meridian_tick_mode", "meridian_tick_a", "meridian_tick_b"]:
+		if pic.has_meta(k): pic.remove_meta(k)
 	var n_var := arc_variants()
 	var v := posmod(variant_idx, n_var)
 	pic.set_meta("meridian_arc_variant", v)
@@ -289,31 +297,39 @@ static func arc(fx, s, a: Vector3, b: Vector3) -> void:
 	fork(fx, s, a, b, v)
 
 
-## A fork off one busbar arc: a shorter tapered arc leaving it part way along using a distinct variant.
+## A fork off one busbar arc: a short, dim tapered branch anchored tight along the parent path (never jutting into void).
 static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
 	var d := a.distance_to(b)
 	if d < 1e-3 or fx.quality == "low": return
 	var dir := (b - a) / d
 	var side := dir.cross(Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT).normalized()
 	side = side.rotated(dir, _r(a, 1, 0.0, TAU))
-	var o: Vector3 = a + dir * d * _r(b, 2, 0.30, 0.65)
-	var e: Vector3 = o + (dir * 0.55 + side).normalized() * d * _r(a + b, 3, 0.28, 0.50)
+	var o_frac := _r(b, 2, 0.22, 0.48)
+	var o: Vector3 = a + dir * d * o_frac
+	var max_len := d * (0.82 - o_frac)
+	if s != null and s.hull != null:
+		max_len = minf(max_len, maxf(float(s.hull.W) * 0.26, 0.15))
+	var flen := minf(d * _r(a + b, 3, 0.16, 0.26), max_len)
+	if flen < 1e-3: return
+	var e: Vector3 = o + (dir * 0.92 + side * 0.32).normalized() * flen
 	var fd := e - o
 	var fv := parent_v + 1 + int(_r(a + b, 15, 0.0, 2.999))
-	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.025, fd.length() / ARC_REACH, 1.20, false, null, 0.72,
+	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
 		_seen(fx, fd), 0.0, fv, _r(b, 16, 0.0, 1.0) > 0.5)
 
 
-## Late clustered arcs across the torn faces and between drifting halves, plus capacitor pops on both faces.
+## Late decaying arcs across close torn faces (within TICK_GAP_CAP) or localized on each sheared face, plus face pops.
 static func late_ticks(fx, s, a: Node3D, b: Node3D) -> void:
 	if fx.quality == "low": return
+	if not s.has_meta("death_ticks"): s.set_meta("death_ticks", [])
+	s.set_meta("death_tick_bolts", [])
 	var ra := weakref(a)
 	var rb := weakref(b)
 	for ti in TICKS.size():
 		var beat_at: float = float(fx.now) + float(TICKS[ti]) + _r(s.hull.c, int(float(TICKS[ti]) * 100.0) + ti, -0.05, 0.05)
-		var count: int = int(TICK_COUNTS[ti]) if s.death_big else maxi(2, int(TICK_COUNTS[ti]) - 1)
+		var count: int = int(TICK_COUNTS[ti]) if s.death_big else maxi(1, int(TICK_COUNTS[ti]) - 1)
 		for slot in count:
-			# Stagger bolts in the cluster by 1 to 3.5 frames at 30 fps so 3-4 distinct bolts coexist across phases.
+			# Stagger bolts in the beat by 1 to 3.5 frames at 30 fps so multi-bolt early clusters read across phases.
 			var stagger := float(slot) * 0.036 + _r(s.hull.c, 90 + ti * 11 + slot, -0.006, 0.006)
 			fx.later(beat_at + maxf(0.0, stagger), _tick_bolt.bind(fx, s, ra, rb, ti, slot, count))
 	for i in FACE_POPS.size():
@@ -327,43 +343,148 @@ static func _site(node: Node3D, k: int, hint: Vector3) -> Vector3:
 	return node.to_global(sites[int(_r(hint, k, 0.0, 0.999) * sites.size())])
 
 
-static func _site_spread(node: Node3D, base_k: int, slot: int, count: int, hint: Vector3) -> Vector3:
-	var sites: PackedVector3Array = node.get_meta("arc_sites", PackedVector3Array())
-	if sites.is_empty(): return Vector3.INF
+static func _world_sites(node: Node3D) -> PackedVector3Array:
+	var raw: PackedVector3Array = node.get_meta("arc_sites", PackedVector3Array())
+	var out := PackedVector3Array()
+	if raw.is_empty(): return out
+	out.resize(raw.size())
+	for i in raw.size():
+		out[i] = node.to_global(raw[i])
+	return out
+
+
+# Real face-to-face minimum distance and greedy distinct nearest-opposing pairs strictly within max_dist.
+static func _closest_opposing_pairs(sa: PackedVector3Array, sb: PackedVector3Array, max_dist: float) -> Dictionary:
+	var min_gap := INF
+	var candidates: Array = []
+	for ia in sa.size():
+		var pa: Vector3 = sa[ia]
+		for ib in sb.size():
+			var pb: Vector3 = sb[ib]
+			var dist := pa.distance_to(pb)
+			if dist < min_gap: min_gap = dist
+			if max_dist > 0.0 and dist >= 1e-3 and dist <= max_dist:
+				candidates.append({"ia": ia, "ib": ib, "a": pa, "b": pb, "dist": dist})
+	candidates.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		var dx := float(x["dist"])
+		var dy := float(y["dist"])
+		if not is_equal_approx(dx, dy): return dx < dy
+		if int(x["ia"]) != int(y["ia"]): return int(x["ia"]) < int(y["ia"])
+		return int(x["ib"]) < int(y["ib"]))
+	var used_a := {}
+	var used_b := {}
+	var pairs: Array = []
+	for c in candidates:
+		var ia := int(c["ia"])
+		var ib := int(c["ib"])
+		if used_a.has(ia) or used_b.has(ib): continue
+		used_a[ia] = true
+		used_b[ib] = true
+		pairs.append(c)
+	return {"min_gap": min_gap, "pairs": pairs}
+
+
+# Two distinct real conduit sites on one sheared bulkhead face, preferring compact pairs <= max_span.
+static func _same_face_pair(sites: PackedVector3Array, max_span: float, min_span: float, hint: Vector3,
+		seed_k: int, face_slot: int) -> Array:
 	var n := sites.size()
-	var base := int(_r(hint, base_k, 0.0, 0.999) * n)
-	var stride := maxi(1, int(floor(float(n) / float(maxi(count, 1)))))
-	return node.to_global(sites[posmod(base + slot * stride, n)])
+	if n < 2: return []
+	var compact: Array = []
+	var fallback: Array = []
+	for i in n:
+		for j in range(i + 1, n):
+			var dist := sites[i].distance_to(sites[j])
+			if dist < min_span: continue
+			var rec := {"a": sites[i], "b": sites[j], "dist": dist}
+			fallback.append(rec)
+			if dist <= max_span:
+				compact.append(rec)
+	if not compact.is_empty():
+		var base := int(_r(hint, seed_k, 0.0, 0.999) * compact.size())
+		var stride := maxi(1, int(floor(float(compact.size()) / 2.0)))
+		var pick: Dictionary = compact[posmod(base + face_slot * stride, compact.size())]
+		return [pick["a"], pick["b"]]
+	if not fallback.is_empty():
+		fallback.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return float(x["dist"]) < float(y["dist"]))
+		var pick: Dictionary = fallback[posmod(face_slot, mini(fallback.size(), 2))]
+		return [pick["a"], pick["b"]]
+	return []
 
 
 static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, count: int) -> void:
 	var na = ra.get_ref()
 	var nb = rb.get_ref()
 	if not is_instance_valid(na) or not is_instance_valid(nb) or fx.ships.get(s.id) != s: return
+	var idx := clampi(ti, 0, TICKS.size() - 1)
+	var W: float = float(s.hull.W)
+	var sa := _world_sites(na as Node3D)
+	var sb := _world_sites(nb as Node3D)
+	if sa.is_empty() and sb.is_empty(): return
 	var hint: Vector3 = s.hull.c + Vector3(float(ti) * 1.7, 0.0, 0.0)
+	var gap_cap: float = minf(float(TICK_GAP_CAP[idx]), TICK_GAP_MAX_SHARE) * W
+	var cross_limit: int = int(TICK_CROSS_SLOTS[idx])
+	if count <= 2: cross_limit = mini(cross_limit, 1)
+	var opp := _closest_opposing_pairs(sa, sb, gap_cap)
+	var min_gap := float(opp["min_gap"])
+	var opp_pairs: Array = opp["pairs"]
 	var a := Vector3.INF
 	var b := Vector3.INF
-	var on_face := slot == count - 1 and count >= 3
-	if on_face:
-		var face: Node3D = (na if ti % 2 == 0 else nb) as Node3D
-		a = _site_spread(face, 21 + ti, 0, 2, hint)
-		b = _site_spread(face, 21 + ti, 1, 2, hint)
-		if not a.is_finite() or not b.is_finite() or a.distance_to(b) < s.hull.W * 0.12:
-			on_face = false
-	if not on_face:
-		a = _site_spread(na as Node3D, 4 + ti * 3, slot, count, hint)
-		b = _site_spread(nb as Node3D, 5 + ti * 3, (slot + 1) % maxi(count, 1), count, hint)
+	var node_a: Node3D = null
+	var node_b: Node3D = null
+	var is_cross := gap_cap > 0.0 and slot < cross_limit and min_gap <= gap_cap and slot < opp_pairs.size()
+	if is_cross:
+		var pair: Dictionary = opp_pairs[slot]
+		a = pair["a"]
+		b = pair["b"]
+		node_a = na as Node3D
+		node_b = nb as Node3D
+	else:
+		var primary: Node3D = (na if ((ti + slot) % 2 == 0) else nb) as Node3D
+		var secondary: Node3D = (nb if primary == na else na) as Node3D
+		var face_max := float(TICK_FACE_SPAN[idx]) * W
+		var face_min := maxf(W * 0.06, 1e-3)
+		var face_slot := int(slot / 2)
+		var primary_sites := sa if primary == na else sb
+		var secondary_sites := sb if primary == na else sa
+		var chosen := _same_face_pair(primary_sites, face_max, face_min, hint,
+			21 + ti * 7 + (0 if primary == na else 101), face_slot)
+		var face: Node3D = primary
+		if chosen.is_empty():
+			chosen = _same_face_pair(secondary_sites, face_max, face_min, hint,
+				37 + ti * 7 + (0 if secondary == na else 101), face_slot)
+			face = secondary
+		if chosen.is_empty(): return
+		a = chosen[0]
+		b = chosen[1]
+		node_a = face
+		node_b = face
 	if not a.is_finite() or not b.is_finite(): return
 	var d := b - a
 	var dist := d.length()
 	if dist < 1e-3: return
-	var power := 1.78 if slot == 0 else (1.42 if on_face else 1.56)
-	var life_scale := 0.98 if slot == 0 else (0.82 if on_face else 0.90)
+	var slot_power_mult := maxf(1.0 - 0.08 * float(slot), 0.72)
+	var slot_life_mult := maxf(1.0 - 0.04 * float(slot), 0.84)
+	var soft := bool(fx.reduce_flashing)
+	var power := float(TICK_POWER[idx]) * slot_power_mult * (0.6 if soft else 1.0)
+	var life_scale := float(TICK_LIFE[idx]) * slot_life_mult
 	var spin := PI if ((slot + ti) % 2 == 1) else 0.0
 	var flip := ((slot + ti * 2) % 3) == 1
-	arc_card(fx, null, (a + b) * 0.5, d, fx.now, dist / ARC_REACH, power, false, null, life_scale,
+	var pic := arc_card(fx, null, (a + b) * 0.5, d, fx.now, dist / ARC_REACH, power, soft, null, life_scale,
 		_seen(fx, d), spin, ti + slot, flip)
+	if pic != null:
+		pic.set_meta("meridian_tick_idx", ti)
+		pic.set_meta("meridian_tick_mode", "cross_gap" if is_cross else "same_face")
+		pic.set_meta("meridian_tick_a", a)
+		pic.set_meta("meridian_tick_b", b)
+	if s.has_meta("death_tick_bolts"):
+		(s.get_meta("death_tick_bolts") as Array).append({
+			"ti": ti, "slot": slot, "at": fx.now, "mode": "cross_gap" if is_cross else "same_face",
+			"a": a, "b": b, "na": weakref(node_a), "nb": weakref(node_b),
+			"dist": dist, "extent": dist / ARC_REACH, "power": power, "life_scale": life_scale,
+			"gap_min": min_gap,
+		})
 	if slot == 0:
+		if not s.has_meta("death_ticks"): s.set_meta("death_ticks", [])
 		(s.get_meta("death_ticks", []) as Array).append(fx.now)
 
 
