@@ -239,11 +239,11 @@ function findReferencedPs1Files(text, filePath) {
   const seen = new Set();
   for (const line of batLines) {
     if (isBatComment(line)) continue;
-    const re = /-File\s+(?:"([^"]+\.ps1)"|([^\s"&|<>)]+\.ps1))/gi;
+    const re = /-File\s+(?:"([^"]+)"|([^\s"&|<>)]+))/gi;
     let m;
     while ((m = re.exec(line))) {
       const resolved = expandBatPath(m[1] || m[2], batDir, vars);
-      if (!resolved) continue;
+      if (!resolved || !/\.ps1$/i.test(resolved)) continue;
       const key = resolved.toLowerCase();
       if (seen.has(key)) continue;
       try {
@@ -523,7 +523,8 @@ function parsePowerShellItems(items, engine = detectPowerShellEngine()) {
         target = path.resolve(item.sourcePath);
       } else {
         target = path.join(tmpDir, `inline_${++counter}.ps1`);
-        fs.writeFileSync(target, item.code, 'utf8');
+        const content = item.code.startsWith('\uFEFF') ? item.code : '\uFEFF' + item.code;
+        fs.writeFileSync(target, content, 'utf8');
       }
       tmpToItem.set(target.toLowerCase(), item);
       listLines.push(target);
@@ -657,14 +658,16 @@ function trackedJobPs1s(root = ROOT) {
 function lintFiles(filePaths, {
   preQueue = true,
   followCalls = true,
-  includeSiblingPs1 = true,
+  includeSiblingPs1 = false,
   runSoloSteps = true,
   parsePowerShell = true,
   root = ROOT,
 } = {}) {
   const problems = [];
   const psItems = [];
-  const seenBats = new Set();
+  const rootKeys = new Set(filePaths.map(p => path.resolve(p).toLowerCase()));
+  const loadedBats = new Map();
+  const lintedBats = new Set();
   const seenPs1 = new Set();
   let batCount = 0;
 
@@ -679,45 +682,74 @@ function lintFiles(filePaths, {
     psItems.push({ name: label, kind: 'helper', startLine: 1, sourcePath: abs, code });
   }
 
+  function loadBat(batPath) {
+    const abs = path.resolve(batPath);
+    const key = abs.toLowerCase();
+    if (loadedBats.has(key)) return loadedBats.get(key);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      const missing = { key, abs, label: displayName(abs, root), exists: false, raw: '', directLookRefs: [], calledBats: [] };
+      loadedBats.set(key, missing);
+      return missing;
+    }
+    const label = displayName(abs, root);
+    const raw = fs.readFileSync(abs, 'utf8');
+    const directLookRefs = findLookBenchRefs(raw, label).map(r => ({ where: `${label}:${r.line}`, text: r.text }));
+    const calledBats = followCalls ? findCalledBats(raw, abs) : [];
+    const entry = { key, abs, label, exists: true, raw, directLookRefs, calledBats };
+    loadedBats.set(key, entry);
+    return entry;
+  }
+
+  function collectTargetLookRefs(startEntry) {
+    if (!startEntry.exists) return [];
+    const refs = [];
+    const visited = new Set([startEntry.key]);
+    const queue = [{ entry: startEntry, depth: 0 }];
+    while (queue.length) {
+      const { entry, depth } = queue.shift();
+      if (depth >= 8) continue;
+      for (const target of entry.calledBats) {
+        const child = loadBat(target);
+        if (!child.exists || visited.has(child.key)) continue;
+        visited.add(child.key);
+        refs.push(...child.directLookRefs);
+        queue.push({ entry: child, depth: depth + 1 });
+      }
+    }
+    return refs;
+  }
+
   function visitBat(batPath, depth) {
     const abs = path.resolve(batPath);
     const key = abs.toLowerCase();
-    if (seenBats.has(key) || depth > 8) return [];
-    seenBats.add(key);
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-      problems.push(`${displayName(abs, root)}: file not found`);
-      return [];
+    if (lintedBats.has(key) || depth > 8) return;
+    lintedBats.add(key);
+    const entry = loadBat(abs);
+    if (!entry.exists) {
+      problems.push(`${entry.label}: file not found`);
+      return;
     }
     batCount++;
-    const label = displayName(abs, root);
-    const raw = fs.readFileSync(abs, 'utf8');
 
-    const childLookRefs = [];
-    if (followCalls) {
-      for (const target of findCalledBats(raw, abs)) {
-        const refs = visitBat(target, depth + 1);
-        childLookRefs.push(...refs);
-      }
+    for (const target of entry.calledBats) {
+      visitBat(target, depth + 1);
     }
 
-    const res = lintSingleBatText(raw, label, {
+    const childLookRefs = followCalls ? collectTargetLookRefs(entry) : [];
+
+    const res = lintSingleBatText(entry.raw, entry.label, {
       checkCrlf: true,
-      requireStagedForLookBench: depth === 0 && (preQueue || isQueueWrapperPath(label)),
+      requireStagedForLookBench: rootKeys.has(entry.key) && (preQueue || isQueueWrapperPath(entry.label)),
       targetLookRefs: childLookRefs,
       runSoloSteps,
     });
     problems.push(...res.problems);
     psItems.push(...res.psItems);
 
-    for (const refPs of findReferencedPs1Files(raw, abs)) addPs1(refPs);
+    for (const refPs of findReferencedPs1Files(entry.raw, entry.abs)) addPs1(refPs);
     if (includeSiblingPs1) {
-      for (const sibPs of findSiblingPs1Files(abs)) addPs1(sibPs);
+      for (const sibPs of findSiblingPs1Files(entry.abs)) addPs1(sibPs);
     }
-
-    return [
-      ...res.lookRefs.map(r => ({ where: `${label}:${r.line}`, text: r.text })),
-      ...childLookRefs,
-    ];
   }
 
   for (const filePath of filePaths) {

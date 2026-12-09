@@ -307,7 +307,8 @@ shortfall alone still counts (issue 3195). Set `PC_GPU_MODE=solo` only around st
 captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
 says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 Before queueing any PC job bat, run `node contrib/opus/tools/job_bat_lint.js --file <path>` (also in Standing checks)
-to catch `PC_GPU_QUEUE=solo` paired with `look_bench`, non-CRLF line endings, parentheses in `JW_STEP`, and Windows PowerShell 5.1 syntax or `ConvertFrom-Json` pipeline cast traps (issue 3513).
+to catch `PC_GPU_QUEUE=solo` paired with `look_bench`, non-CRLF line endings, parentheses in `JW_STEP`, and Windows
+PowerShell 5.1 syntax or `ConvertFrom-Json` pipeline cast traps (issue 3513).
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.

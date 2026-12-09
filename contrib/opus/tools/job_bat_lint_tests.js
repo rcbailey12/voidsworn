@@ -172,6 +172,45 @@ try {
     assert.match(lint.lintFiles([malformed], { parsePowerShell: false }).problems.join('\n'), /invalid PC_GPU_QUEUE declaration/);
   });
 
+  check('Multi-file lint catches solo + look_bench in both solo-first and staged-first orders', () => {
+    const dir = makeCaseDir('two-wrappers-shared-worker');
+    const worker = path.join(dir, 'shared_look_worker.bat');
+    const stagedWrapper = path.join(dir, 'q_staged_wrapper.bat');
+    const soloWrapper = path.join(dir, 'q_solo_wrapper.bat');
+    fs.writeFileSync(worker, crlf([
+      '@echo off',
+      'call "%~dp0look_bench.bat" HEAD main',
+      'exit /b %ERRORLEVEL%',
+    ]));
+    fs.writeFileSync(stagedWrapper, crlf([
+      '@echo off',
+      'rem PC_GPU_QUEUE=staged 1 4',
+      `call "${worker}"`,
+      'exit /b %ERRORLEVEL%',
+    ]));
+    fs.writeFileSync(soloWrapper, crlf([
+      '@echo off',
+      'rem PC_GPU_QUEUE=solo',
+      `call "${worker}"`,
+      'exit /b %ERRORLEVEL%',
+    ]));
+
+    for (const [label, pair] of [
+      ['solo-first', [soloWrapper, stagedWrapper]],
+      ['staged-first', [stagedWrapper, soloWrapper]],
+    ]) {
+      const res = lint.lintFiles(pair, { parsePowerShell: false });
+      assert.equal(res.batCount, 3, `${label}: expected 3 distinct bats counted, got ${res.batCount}`);
+      assert.equal(res.problems.length, 1, `${label}: expected 1 problem, got:\n` + res.problems.join('\n'));
+      assert.match(res.problems[0], /q_solo_wrapper\.bat:1: PC_GPU_QUEUE=solo cannot be paired with look_bench/, `${label}: ${res.problems[0]}`);
+      assert.match(res.problems[0], /shared_look_worker\.bat:2/, `${label}: ${res.problems[0]}`);
+
+      const cli = runCli(['--file', pair[0], '--file', pair[1]]);
+      assert.equal(cli.status, 1, `${label} CLI: expected exit 1:\n` + cli.output);
+      assert.match(cli.output, /q_solo_wrapper\.bat:1: PC_GPU_QUEUE=solo cannot be paired with look_bench/, cli.output);
+    }
+  });
+
   // ------------------------------------------------------------------ 3. Line endings & BOM
   check('CRLF check catches LF-only, mixed CRLF/LF, and UTF-8 BOM while passing clean CRLF', () => {
     const lf = lint.checkLineEndings('@echo off\necho hi\n', 'lf.bat');
@@ -269,6 +308,40 @@ try {
 
     const subexpr = 'Write-Output "$(Get-Content -Raw $p | ConvertFrom-Json | ForEach-Object { [double]$_.frame })"';
     assert.equal(lint.lintPowerShellStatic(subexpr, 'sub.ps1', 1).length, 1);
+  });
+
+  check('--file mode ignores unrelated .ps1 files in a shared folder and writes UTF-8 BOM for inline PS', () => {
+    const dir = makeCaseDir('shared-queue-folder-and-bom');
+    const bat = path.join(dir, 'q_clean_job.bat');
+    const unrelatedPs1 = path.join(dir, 'other_job_broken.ps1');
+    const referencedPs1 = path.join(dir, 'used_helper.ps1');
+    const varRefBat = path.join(dir, 'q_var_ref_job.bat');
+    // U+0152 encodes as 0xC5 0x92 in UTF-8; without a BOM, Windows PS 5.1 decodes 0x92 as a closing right single quote!
+    fs.writeFileSync(bat, crlf([
+      '@echo off',
+      'rem PC_GPU_QUEUE=staged 1 4',
+      'powershell -NoProfile -Command "$s = \'\u0152\'; Write-Output $s"',
+      'exit /b 0',
+      ':powershell',
+      'Write-Output \'\u0152\'',
+    ]), 'utf8');
+    fs.writeFileSync(unrelatedPs1, 'if ($true { $x = $a ?? $b }\n', 'utf8');
+    fs.writeFileSync(referencedPs1, '$x = $a ?? $b\n', 'utf8');
+    fs.writeFileSync(varRefBat, crlf([
+      '@echo off',
+      'rem PC_GPU_QUEUE=staged 1 4',
+      'set "MY_HELPER=%~dp0used_helper.ps1"',
+      'powershell -NoProfile -ExecutionPolicy Bypass -File "%MY_HELPER%"',
+      'exit /b 0',
+    ]), 'utf8');
+
+    const cleanCli = runCli(['--file', bat]);
+    assert.equal(cleanCli.status, 0, 'unrelated sibling .ps1 must not fail --file and UTF-8 inline PS must parse:\n' + cleanCli.output);
+
+    const refCli = runCli(['--file', varRefBat]);
+    assert.equal(refCli.status, 1, 'referenced -File .ps1 via bat variable must still be linted:\n' + refCli.output);
+    assert.match(refCli.output, /used_helper\.ps1:1: \[ps51-ps7-null-coalesce\]/, refCli.output);
+    assert.doesNotMatch(refCli.output, /other_job_broken\.ps1/, refCli.output);
   });
 
   // ------------------------------------------------------------------ 6. CLI fail-closed behavior
