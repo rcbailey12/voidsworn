@@ -192,7 +192,7 @@ function Get-NeonWorktrees($workspace) {
   foreach ($record in ((($worktrees -join "`n") + "`n") -split "`n`n")) {
     # Extra fields such as locked or prunable exclude a worktree from this list.
     if ($record.TrimEnd("`r", "`n") -cmatch '\Aworktree (.+)\nHEAD ([0-9a-f]{40})\nbranch refs/heads/(.+)\z') {
-      $registered[[IO.Path]::GetFullPath($Matches[1])] = @{ Head = $Matches[2]; Branch = $Matches[3] }
+      $registered[[IO.Path]::GetFullPath($Matches[1]).TrimEnd('\', '/')] = @{ Head = $Matches[2]; Branch = $Matches[3] }
     }
   }
   return $registered
@@ -217,9 +217,39 @@ function Test-NeonPublished($workspace, $commit, $tips) {
   foreach ($tip in $tips) { if (Test-NeonAncestor $workspace $commit $tip) { return $true } }
   return $false
 }
-function Get-NeonVerifiedStatus($dir, $workspace, $main, [string[]]$statusWords) {
+function Test-NeonManagedWorktreePath($full, $worktreeRoot) {
+  # Issue 3435: T3 truncates sanitized branch stems to 23 chars (40 chars total with -<16 hex>),
+  # and a worktree created under an earlier branch name (for example t3code/... or an un-suffixed
+  # neon/issue-N) keeps its original folder leaf after branch rename. Require a direct child of
+  # worktreeRoot whose leaf ends in a T3 hex suffix; git worktree list + exact branch match still gate removal.
+  if (-not $full) { return $false }
+  $rootPath = $worktreeRoot.FullName.TrimEnd('\', '/')
+  if ((Split-Path -Parent $full) -ne $rootPath) { return $false }
+  $leaf = Split-Path -Leaf $full
+  return ($leaf -notmatch '\.\.' -and $leaf -cmatch '\A[A-Za-z0-9][A-Za-z0-9._,-]*-[0-9a-f]{8,32}\z')
+}
+function Test-NeonPlainIgnoredFile($dir, $path) {
+  $file = Get-Item -LiteralPath (Join-Path $dir.FullName $path) -Force -ErrorAction SilentlyContinue
+  if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  $rootPath = $dir.FullName.TrimEnd('\', '/')
+  for ($parent = $file.Directory; $parent -and $parent.FullName.TrimEnd('\', '/') -ne $rootPath; $parent = $parent.Parent) {
+    Assert-PlainDirectory $parent
+  }
+  return ($null -ne $parent)
+}
+function Get-NeonHeadBlobs($dir, $head) {
+  $entries = @(Read-CleanupGit @('-C',$dir.FullName,'-c','core.quotePath=false','ls-tree','-r',$head))
+  if ($gitExit -ne 0 -or $gitStderr.Count) { throw 'HEAD tree blobs could not be read' }
+  $blobs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($entry in $entries) {
+    if ($entry -cmatch '\A100(?:644|755) blob [0-9a-f]{40}\t(.+)\z') { $null = $blobs.Add($Matches[1]) }
+  }
+  return ,$blobs
+}
+function Get-NeonVerifiedStatus($dir, $workspace, $main, $head, [string[]]$statusWords) {
   $lines = @(Read-CleanupGit ($statusWords + '--ignored'))
   if ($gitExit -ne 0 -or $gitStderr.Count) { throw 'worktree status including ignored files could not be verified' }
+  $headBlobs = $null
   foreach ($line in $lines) {
     if (-not $line.StartsWith('!! ')) { $line; continue }
     $path = $line.Substring(3)
@@ -227,21 +257,38 @@ function Get-NeonVerifiedStatus($dir, $workspace, $main, [string[]]$statusWords)
     if ($path -match '\A"([^"\\]+)"\z') { $path = $Matches[1] }
     if ($path -match '\A[^"\\:\r\n]+(?<!/)\z' -and $path -notmatch '(?:\A|/)\.{1,2}(?:/|\z)') {
       if ($path -match '\Agodot/(?:gen|assets/ships)/') {
+        # Issue 3435: Godot writes ignored .uid and .import sidecars beside tracked files under
+        # godot/assets/ships/ (such as a4_props.gd.uid and previews/*.jpg.import). Prove a sidecar
+        # only when it is a plain file whose base path is a regular blob in HEAD or verified remote main.
+        # Keep godot/gen/ and all non-sidecar ship exports on the exact remote-main byte proof.
+        if ($path -cmatch '\Agodot/assets/ships/.+\.(?:import|uid)\z' -and (Test-NeonPlainIgnoredFile $dir $path)) {
+          $basePath = $path -creplace '\.(?:import|uid)\z', ''
+          if ($null -eq $headBlobs) { $headBlobs = Get-NeonHeadBlobs $dir $head }
+          if ($headBlobs.Contains($basePath)) { continue }
+          if (Test-NeonCommitAvailable $workspace $main) {
+            $baseEntry = @(Read-CleanupGit @('-C',$workspace.FullName,'--literal-pathspecs','ls-tree',$main,'--',$basePath))
+            if ($gitExit -eq 0 -and $baseEntry.Count -eq 1 -and $baseEntry[0] -cmatch '\A100(?:644|755) blob [0-9a-f]{40}\t') { continue }
+          }
+        }
         # An ignore rule is not evidence that an export can be rebuilt. Only a same-path regular blob on the
         # verified remote main is a twin. The tools_live snapshot currently contains tools only, not ship assets.
         if (Test-NeonCommitAvailable $workspace $main) {
           $entry = @(Read-CleanupGit @('-C',$workspace.FullName,'--literal-pathspecs','ls-tree',$main,'--',$path))
           if ($gitExit -eq 0 -and $entry.Count -eq 1 -and $entry[0] -cmatch '\A100(?:644|755) blob ([0-9a-f]{40})\t') {
             $blob = $Matches[1]
-            $file = Get-Item -LiteralPath (Join-Path $dir.FullName $path) -Force
-            if ($file -is [IO.FileInfo] -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-              for ($parent = $file.Directory; $parent.FullName -ne $dir.FullName; $parent = $parent.Parent) {
-                Assert-PlainDirectory $parent
-              }
+            if (Test-NeonPlainIgnoredFile $dir $path) {
               $hash = @(Read-CleanupGit @('-C',$dir.FullName,'hash-object','--no-filters','--',$path))
               if ($gitExit -eq 0 -and $hash.Count -eq 1 -and $hash[0] -ceq $blob) { continue }
             }
           }
+        }
+      } elseif ($path -cmatch '\A(?:(.+)/)?__pycache__/([^/.]+)(?:\.cpython-[0-9]+(?:\.opt-[12])?)?\.pyc\z') {
+        # Issue 3435: Python bytecode written by repo checks/tools is rebuildable only when it is a
+        # plain file whose matching .py source is a regular blob in HEAD.
+        $sourcePy = if ($Matches[1]) { "$($Matches[1])/$($Matches[2]).py" } else { "$($Matches[2]).py" }
+        if (Test-NeonPlainIgnoredFile $dir $path) {
+          if ($null -eq $headBlobs) { $headBlobs = Get-NeonHeadBlobs $dir $head }
+          if ($headBlobs.Contains($sourcePy)) { continue }
         }
       } elseif ($path -match '\Agodot/(?:\.godot/.+|.+\.(?:import|uid))\z') { continue }
     }
@@ -332,7 +379,7 @@ function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun)
       $null = Read-CleanupGit (@('-C',$dir.FullName,'-c','core.longpaths=true','format-patch','--quiet','--binary','--full-index','--no-color','-o',$commits) + @($unpushed) + $not)
       if ($gitExit -ne 0) { throw 'unpushed commits could not be saved' }
       $count = @(Read-CleanupGit (@('-C',$dir.FullName,'rev-list','--count','--no-merges') + @($unpushed) + $not))
-      $files = @(if (Test-Path -LiteralPath $commits) { [IO.Directory]::GetFiles($commits, '*.patch') })
+      $files = @(if ((Test-Path -LiteralPath $commits)) { [IO.Directory]::GetFiles($commits, '*.patch') })
       if ($gitExit -ne 0 -or "$($files.Count)" -cne "$($count[0])") { throw 'saved commit patches do not match the unpushed commits' }
       $commitCount = $files.Count
     }
@@ -366,7 +413,7 @@ function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun)
     return [pscustomobject]@{ Path = $final; Trees = $trees }
   } finally {
     foreach ($leftover in @($staging.FullName, $scratch)) {
-      if (Test-Path -LiteralPath $leftover) {
+      if ((Test-Path -LiteralPath $leftover)) {
         try { Remove-Item -LiteralPath $leftover -Recurse -Force -ErrorAction Stop } catch { Log "Neon save scratch kept: $leftover" }
       }
     }
@@ -385,9 +432,9 @@ function Assert-NeonWorkUnchanged($dir, $head, $trees) {
   }
 }
 function Assert-NeonStillIdle($thread, $workspace, $db, $now) {
-  $full = [IO.Path]::GetFullPath($thread.path)
+  $full = [IO.Path]::GetFullPath($thread.path).TrimEnd('\', '/')
   $fresh = @(Get-NeonCandidates $workspace $db $now | Where-Object {
-    [IO.Path]::GetFullPath($_.path) -eq $full -and $_.branch -ceq $thread.branch
+    [IO.Path]::GetFullPath($_.path).TrimEnd('\', '/') -eq $full -and $_.branch -ceq $thread.branch
   })
   if ($fresh.Count -ne 1 -or $fresh[0].keep -or $fresh[0].lastMs -ne $thread.lastMs -or
       $fresh[0].ids.Count -ne $thread.ids.Count -or @($thread.ids | Where-Object { $_ -notin $fresh[0].ids }).Count) {
@@ -470,10 +517,8 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
       if (Test-JanitorCap 'neon' $thread.path $limit) { break }
       Step-JanitorGpu
       try {
-        $full = [IO.Path]::GetFullPath($thread.path)
-        $stem = [regex]::Escape($thread.branch.Replace('/', '-'))
-        if ((Split-Path -Parent $full) -ne $worktreeRoot.FullName -or
-            (Split-Path -Leaf $full) -cnotmatch "\A$stem-[0-9a-f]{16}\z") { throw 'not a managed Neon worktree path' }
+        $full = [IO.Path]::GetFullPath($thread.path).TrimEnd('\', '/')
+        if (-not (Test-NeonManagedWorktreePath $full $worktreeRoot)) { throw 'not a managed Neon worktree path' }
         $keepReason = Get-BoardKeepReason $full
         if ($keepReason) { throw $keepReason }
         $dir = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
@@ -514,7 +559,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
             throw 'worktree index could not prove that all tracked files are visible'
           }
           $statusWords = @('-C',$full,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')
-          $status = @(Get-NeonVerifiedStatus $dir $workspace $main $statusWords)
+          $status = @(Get-NeonVerifiedStatus $dir $workspace $main $git.Head $statusWords)
           $saved = ''; $save = $null
           if ($unpushed.Count -or $status.Count) {
             $save = Save-NeonWork $dir $thread.branch $git.Head $publishedTips $unpushed $status $dryRun
@@ -552,7 +597,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
                 throw 'worktree branch, HEAD or lock changed'
               }
             }
-            $again = @(Get-NeonVerifiedStatus $dir $workspace $main $statusWords)
+            $again = @(Get-NeonVerifiedStatus $dir $workspace $main $git.Head $statusWords)
             if (($again -join "`n") -cne ($status -join "`n")) { throw 'worktree changed during cleanup' }
             if ($status.Count) { Assert-NeonWorkUnchanged $dir $git.Head $save.Trees }
             if (Cleanup-Paused) { throw 'PC pause is active' }
