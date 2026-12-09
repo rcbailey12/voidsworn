@@ -390,7 +390,9 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
                     crest = .11 * band * ease((f - .94) / .06) * clear if c11 else 0.
-                    shift = (shift[0], 0., shift[2] + crest)
+                    # Issue 3451 (Artoo on PR 3459): keep the rollout hulls' lateral flank recess; every
+                    # locked (B21_11, B22_11) and older path above sets shift[1] = 0, so they are unchanged.
+                    shift = (shift[0], shift[1], shift[2] + crest)
                     shoulder = Vector(shift)
                     for centre, axis, radius in sacs:
                         d = Vector((x, y, z)) - centre
