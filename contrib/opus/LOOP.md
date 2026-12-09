@@ -137,7 +137,7 @@ Older items are in docs/archive/LOOP_history_2026-11-14.md and the FINDINGS rows
 - Ryan may want the GPU while a job is queued: write the job to wait for a go file (opus207\go.txt in the #207 job) and commit the file when he says go.
 - git push from the sandbox can hang: wrap in timeout 90 and retry once.
 - gh GraphQL is blocked: use gh api REST (pulls, issues, merges). Branch deletion and repo settings are refused by the proxy.
-- auto_pr (Nov 7): PR titles come from the issue title, with "[arm arm]" added for work/issue-N-arm branches. Branches outside codex/, muse/ and work/issue-* do not auto-open a PR; open it with gh api.
+- auto_pr (Nov 7): PR titles come from the issue title, with "[arm arm]" added for work/issue-N-arm branches. Branches outside codex/, muse/ and work/issue-* do not auto-open a PR; open it with gh api. While an open non-look build PR already tracks issue N, auto_pr skips opening a second build PR and posts a notice comment on the existing PR (issue 3512), so a deliberate second build arm (for example work/issue-N-deepseek) needs a PR opened by hand; explicit -look and -clips review-record arms still auto-open.
 - Questions for Ryan go in chat or this file, never as GitHub tags. Plain words, no em dashes, no human-hour estimates (R99).
 - New ships only (R323, Ryan Nov 18): replace every old A4 hull with its newer recipe build as fast as the lanes allow, and brief no paint, finish, effect or fix work on an old A4 hull that has a replacement. Old hulls without one stay as they are until their build exists. Each brief names which hull it touches.
 

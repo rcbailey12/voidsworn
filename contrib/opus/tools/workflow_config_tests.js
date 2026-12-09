@@ -260,7 +260,18 @@ if (duet) {
 assert.match(checks, /- name: Require exact PR head\n(?: +#.*\n)* +if: \$\{\{ github\.ref != 'refs\/heads\/main' && needs\.changes\.result == 'success' \}\}/,
   'checks.yml: Require exact PR head must skip on main and when the changes job failed');
 assert.match(autoPr, /node tools\/ci\/late_pr_retry\.js "\$REPO" "\$BRANCH" "\$SHA" "\$PR"/, 'auto_pr.yml must call late_pr_retry.js');
-// Issue 3512: auto_pr checks paginated open PRs via REST before opening a duplicate PR for an issue-N branch.
-assert.match(autoPr, /gh api --paginate --slurp "repos\/\$REPO\/pulls\?state=open&per_page=100"/,
+// Issue 3512: auto_pr checks out tools/ci from main, uses the shared pr_dedup.js helper via paginated REST calls
+// before opening a duplicate PR, and posts one notice comment per branch+SHA on the existing canonical PR.
+const openPrJob = autoPr.split('\n  open-pr:\n')[1].split('\n  late-pr:\n')[0];
+assert.match(openPrJob, /ref: refs\/heads\/main\n +path: trusted-main\n +filter: blob:none\n +sparse-checkout: tools\/ci\n +persist-credentials: false/,
+  'auto_pr.yml open-pr must check out trusted-main tools/ci with persist-credentials: false');
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --should-check "\$BRANCH"/);
+assert.match(openPrJob, /gh api --paginate --slurp "repos\/\$REPO\/pulls\?state=open&per_page=100"/,
   'auto_pr.yml must check paginated open PRs via REST before opening a duplicate PR');
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --find-open "\$REPO" "\$BRANCH"/);
+assert.match(openPrJob, /gh api --paginate --slurp "repos\/\$REPO\/issues\/\$existing_num\/comments\?per_page=100"/);
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --has-notice "\$BRANCH" "\$HEAD_SHA"/);
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --format-notice "\$BRANCH" "\$HEAD_SHA" "\$n"/);
+assert.match(openPrJob, /gh api -X POST "repos\/\$REPO\/issues\/\$existing_num\/comments" -F body=@notice\.md --silent/);
+assert.match(read('stale_work.yml'), /^\s+tools\/ci\s*$/m, 'stale_work.yml must check out tools/ci for pr_dedup.js');
 console.log('PASS workflow_config_tests: auto_pr and checks branch lists agree, read-only checks token, REST only, 5 min auto_pr timeout, rules job inputs all listed for the PR check selection');
