@@ -306,6 +306,9 @@ plus the 90-minute timing window limit, even if it has been behind another solo 
 shortfall alone still counts (issue 3195). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
 captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
 says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
+Before queueing any PC job bat, run `node contrib/opus/tools/job_bat_lint.js --file <path>` (also in Standing checks)
+to catch `PC_GPU_QUEUE=solo` paired with `look_bench`, non-CRLF line endings, parentheses in `JW_STEP`, and Windows
+PowerShell 5.1 syntax or `ConvertFrom-Json` pipeline cast traps (issue 3513).
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
@@ -503,7 +506,8 @@ Issue 3363 adds an oldest-first pass for four finished outputs. It removes only 
 
 - `job<N>...` and `opus<N>...` scratch (`scratch` or `scratch_old_<time>`) goes only after the job ends and its recorded input pins are confirmed on GitHub. Every scratch file must match the confirmed relay byte for byte unless the job `FAILED` more than 24 hours ago. A `PASS` never ages out on its own because publish or install can still need it. Known bake maps, GLBs, backup blend files, export binaries and import caches can go. Source, unknown files and nested checkouts stay.
   The Board keeps the failed-job exception because picks come from `PASS` relays and a failed attempt can be rerun from its pinned commit (R569 housekeeping, as with the failed `job2924r7` bake maps Ryan named on Dec 8).
-- `relay_stage_<job>/.../new` goes when the export ended, the receipt and logs match the current relay, and everything in `new` is a rebuildable export file or matches the relay. A staged copy of the export checkout also needs its checkout pin record on the relay. The surrounding packet stays.
+- `relay_stage_<job>/.../new` goes when the export ended, the receipt and logs match the current relay, and everything in `new` is a rebuildable export file or matches the relay. A staged copy of the export checkout also needs its checkout pin record on the relay. The surrounding packet stays unless the relay-stage pass proves every file in it on `voidsworn-relay-2`.
+- `relay_stage_<job>` folders (issue 3507, RULEBOOK 3.3 standing OK) go in every janitor pass (including `--low-space` and the 250 GB watcher pass) once `ls-remote` on `voidsworn-relay-2` confirms a live `pc-out-*` branch tip whose tree matches every file in the staged packet byte for byte (git blob SHA-1 at the same relative path); missing branches, changed or extra local files, empty folders, links, nested `.git`, ElevenLabs takes, active processes, queue bats, live waiters, pause and `janitor_keep.txt` entries keep the folder. Each decision is logged. When every packet inside `relay_stage_<job>` is proved and removed, the now-empty stage shell goes too.
 - Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
 - A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
 

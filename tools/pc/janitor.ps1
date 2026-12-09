@@ -1134,6 +1134,8 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         }
         Remove-ProvenOutputFiles $dir $files
         $size = $size.Replace('would be freed', 'freed')
+      } elseif ($null -ne $script:dryRemovedOutputPaths) {
+        $null = $script:dryRemovedOutputPaths.Add($dir.FullName)
       }
       Add-WouldFree $stats
       Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $($dir.FullName) ($size; $($row.Kind): $why)"
@@ -2598,9 +2600,11 @@ try {
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
   $script:finishedOutputHolds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $script:dryRemovedOutputPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   if (-not (Test-DeepTarget)) {
     Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
+    Invoke-RelayStageCleanup $dryRun $capSeconds
     Invoke-EphemeralCleanup $dryRun $mirror $capSeconds
   }
   # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
