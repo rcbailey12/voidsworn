@@ -71,7 +71,7 @@ exit /b %TAIL_RC%
 if defined OPUS3055_SHIPS_SNAPSHOT (
   set "SNAP_DIR=%OPUS3055_SHIPS_SNAPSHOT%"
   set "LB_SHIPS=%OPUS3055_SHIPS_SNAPSHOT%"
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%SNAP_PS%" -Action hash -Destination "%SNAP_DIR%" -HashFile "%SNAP_HASHES%" >> "%OJ_ST%" 2>&1
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%SNAP_PS%" -Action hash -Destination "%OPUS3055_SHIPS_SNAPSHOT%" -HashFile "%SNAP_HASHES%" >> "%OJ_ST%" 2>&1
   if errorlevel 1 (call "%JW%" fail "provided ship snapshot failed hash check, see %OJ_ST%" & exit /b 1)
   exit /b 0
 )
@@ -101,12 +101,17 @@ if not exist "%O%" mkdir "%O%"
 if exist "%SNAP_HASHES%" copy /y "%SNAP_HASHES%" "%O%\ships_snapshot_hashes.txt" >nul
 rem Board 14:32Z Dec 8: EXE3055R6 hit g2_export's 1800 s ceiling at 91 % of a cold import. Import the cold checkout first as its own
 rem step (CPU only, 5400 s ceiling, its own log), so g2_export's import finds it warm and keeps its 1800 s cap.
+rem Issue 3398: seed the cold checkout from slots\shared_godot (read-only hard links) so per-job private .godot stays small.
+call "%JW%" note "side %SIDE_NAME% (%SIDE_TAG%) %SIDE_PIN%"
 set "PC_GPU_MODE=none"
-set "JW_STEP=%SIDE_NAME% cold import before export" & set "JW_EXPECT=%OJ_REPO%\godot\.godot\global_script_class_cache.cfg" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\cold_import_log.txt" 2>&1
-if errorlevel 1 (call "%JW%" fail "%SIDE_NAME% cold import, see %SIDE_TAG%\cold_import_log.txt" & exit /b 1)
+set "TMO_SHARED_IMPORT=1"
+set "JW_STEP=cold import before export" & set "JW_EXPECT=%OJ_REPO%\godot\.godot\global_script_class_cache.cfg" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\cold_import_log.txt" 2>&1
+set "EX_IMP_RC=%ERRORLEVEL%"
+set "TMO_SHARED_IMPORT="
+if not "%EX_IMP_RC%"=="0" (call "%JW%" fail "%SIDE_NAME% cold import, see %SIDE_TAG%\cold_import_log.txt" & exit /b 1)
 rem Board 14:44Z Dec 8 (#208): R5B exported 36 damage and wreck scenes whose textures were missing from gen. Rebuild the whole
 rem ships cache on this checkout first, as publish_ship.bat step 5 does, so the export packs only scenes whose textures exist.
-set "JW_STEP=%SIDE_NAME% ships cache before export" & set "JW_EXPECT=%O%\ships_only_log.txt" & call "%JW%" run 2400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_only_log.txt" 2>&1
+set "JW_STEP=ships cache before export" & set "JW_EXPECT=%O%\ships_only_log.txt" & call "%JW%" run 2400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_only_log.txt" 2>&1
 if errorlevel 1 (call "%JW%" fail "%SIDE_NAME% ships cache, see %SIDE_TAG%\ships_only_log.txt" & exit /b 1)
 findstr /c:"[assets] ships refreshed:" "%O%\ships_only_log.txt" >nul || (call "%JW%" fail "%SIDE_NAME% ships cache printed no refreshed line, see %SIDE_TAG%\ships_only_log.txt" & exit /b 1)
 rem Board #213 Dec 8 (Artoo): prove the prune, not only the refreshed line: the 36 R5B scenes are gone or complete and no gen

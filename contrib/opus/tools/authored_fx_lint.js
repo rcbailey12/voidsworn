@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { pinIsHead } = require('./ci_diff_base');
 const ROOT = path.resolve(__dirname, '../../..');
 const FX = 'godot/fx/';
 const VISUAL = [FX, 'godot/world/', 'godot/render/', 'godot/ui/campaign/'];
@@ -43,6 +44,8 @@ function excluded({ file, function: scope, shape, shader }) {
   }
   if (file === 'godot/ui/campaign/map3d_system.gd' && ['arc_mesh', 'orbit', 'orbit_arc', 'route_ribbon'].includes(scope)) return true;
   if (file === 'godot/ui/campaign/map3d.gd' && scope === '_torus' && shape === 'TorusMesh') return true;
+  // Offscreen 2D GPU lookup field for nebula wake displacement/thinning (issue 3063); never shown as a visible shape.
+  if (file === 'godot/world/nebula_wake.gd' && scope === '_field' && shape === 'ShaderMaterial') return true;
   // Campaign HUD primitives draw labels' plates, icons and meters. Keep
   // shader, mesh and particle findings even in these same scripts.
   return file.startsWith('godot/ui/campaign/') && HUD_PRIMITIVE.test(shape) &&
@@ -702,7 +705,8 @@ function filesToCheck(root, all, pin) {
   const paths = (...args) => git(...args, '-z', '--', ...SCOPES).split('\0').filter(Boolean);
   const untracked = paths('ls-files', '--others', '--exclude-standard');
   const inScope = file => isEffect(file) || isAudio(file);
-  if (all) return [...new Set([...paths('ls-files', '--cached'), ...untracked])].sort().filter(inScope);
+  // A main push pins main to HEAD: check every file, since cancelled main runs can skip pushes (audit Dec 8, PR 3391).
+  if (all || pinIsHead(root, pin)) return [...new Set([...paths('ls-files', '--cached'), ...untracked])].sort().filter(inScope);
   const base = pin || 'origin/main';
   let compare = base;
   if (!pin) {

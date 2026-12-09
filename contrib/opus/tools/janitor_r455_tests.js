@@ -20,8 +20,8 @@ if (spawnSync(process.execPath, [...sqliteArgs, '-e', "require('node:sqlite')"])
 const tools = path.resolve(__dirname, '../../../tools/pc');
 const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon_tests.js'));
 const { testExportCleanup, testVanishedTemp } = require(path.join(tools, 'janitor_export_tests.js'));
-const { testRelayTrim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
-const { testRelay2Retention } = require(path.join(tools, 'janitor_relay2_tests.js'));
+const { testRelayTrim, testRelay2Trim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
+const { testRelay2Retention, testRelay2RecoveryCollision, testRelay2UncertainDelete, testRelay2UncertainDeleteReused } = require(path.join(tools, 'janitor_relay2_tests.js'));
 // Leave room for Git's temporary Neon index and its .lock under a runner's long TEMP path on Windows.
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'r455-'));
 const profile = path.join(fixture, 'profile');
@@ -99,6 +99,7 @@ try {
   fs.mkdirSync(temp);
   git('init', '-q', '--bare', relay);
   git('init', '-q', '--bare', relay2);
+  git('--git-dir', relay2, 'config', 'uploadpack.allowFilter', 'true');
   git('init', '-q', '--bare', source);
   git('init', '-q', '-b', 'main', workspace);
   // Verify restored bytes, independent of the PC's Git line-ending defaults.
@@ -129,10 +130,14 @@ try {
     testExports();
     return;
   }
-  // Issue 3192: the relay mirror trim and vanished folders in the bench and Workhorse passes.
+  // Issue 3192 / 3397: relay-1 and relay-2 mirror trims, relay-2 retention + recovery expiry, and vanished folders.
   const testTrim = () => {
     testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish });
+    testRelay2Trim({ root, relay, relay2, put, run, shell, tools, fixture });
     testRelay2Retention({ root, relay2, put, run, shell, tools, fixture });
+    testRelay2RecoveryCollision({ put, run, shell, tools, fixture });
+    testRelay2UncertainDelete({ put, run, shell, tools, fixture });
+    testRelay2UncertainDeleteReused({ put, run, shell, tools, fixture });
     testVanishedPasses({ root, put, run, shell, tools, fixture, temp });
   };
   if (process.argv.includes('--trim-only')) {

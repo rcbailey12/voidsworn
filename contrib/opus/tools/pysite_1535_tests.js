@@ -14,7 +14,7 @@ const read = rel => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/
 for (const rel of ['tools/pc/jobs/ship_job.bat', 'tools/pc/jobs/look_bench.bat']) {
   const bat = read(rel);
   const tempSet = bat.indexOf('set "TMPDIR=%TEMP%"');
-  const run = bat.indexOf('call :run_tools 9>');
+  const run = bat.search(/call :(?:run_tools|locked_tools) 9>/);
   const site = bat.indexOf('set "PYTHONPATH=', tempSet);
   const restore = bat.indexOf('set "PYTHONPATH=%BASE_PYTHONPATH%"');
   assert(tempSet > 0 && site > tempSet && site < run && restore > run, rel + ': PYTHONPATH gets pysite between the TEMP switch and the tools, and is restored after');

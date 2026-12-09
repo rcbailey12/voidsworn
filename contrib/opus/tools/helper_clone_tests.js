@@ -20,6 +20,7 @@ assert.match(code, /Open-MirrorWriterLock \$mirror \$job 'prepare helper checkou
 assert.match(code, /--unshallow \$mirror \$tip[\s\S]*?Copy-PreparedGitObjects \$mirror[\s\S]*?finally \{ \$lock.Dispose\(\) \}/,
   'only a legacy shallow helper needs a local fetch; normal reuse copies the prepared objects under the same lock');
 assert.match(code, /'\.voidsworn-run-active'\), 'OpenOrCreate', 'ReadWrite', 'None'/, 'holds the job lease');
+assert.match(code, /'\.voidsworn-attempt-active'[\s\S]*?'OpenOrCreate', 'ReadWrite', 'None'/, 'holds the attempt lease when working inside an attempt folder');
 assert.match(code, /status --porcelain --untracked-files=no/, 'checks a reused clone for local edits first');
 assert.match(code, /rev-list HEAD --not --remotes=origin/, 'checks a reused clone for local-only commits first');
 assert.match(code, /StartsWith\(\$vt \+ \$sep/, 'job folder must be under voidsworn_test');

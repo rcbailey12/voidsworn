@@ -10,8 +10,17 @@ const TEXTURE_CACHE_MAX := 10
 const CACHE_DIR := "user://world_bakes/v3"
 # R79: the sector map primes the same 4K surface the backdrop planet uses.
 # Size and shader source are part of cache_key, so older bakes cannot be reused.
+# Issue 3096 (PC run OPUS3096_BAKES r1, relay pc-out-3096r1 10f9d2c5, RTX 5080 at 4K): bakes are stored as RGBA8
+# (bc7_enabled is off), so one 4096x2048 planet is 44,739,244 bytes (42.7 MB) with mips, and a baked board planet's three
+# maps (RGBA8, RGBA8, R32F, BOARD_FORMATS) about 134 MB. Single backdrop bakes took 20 to 335 ms on the worker; peak graphics
+# memory 4.2 to 5.5 GB per battle; GPU frame 3.9 to 4.2 ms median. An 8192x4096 trial added 384 MB of held bakes with no
+# visible gain (sharpness 8K/4K 0.98 to 1.00). Run 2 (pc-out-3096r2 38314a24): a backdrop disc is smaller on screen than
+# its map (a 175 px moon samples mip ~2, the grey ice backdrop mip ~0.8), so screen size, the sphere bump step and the
+# recipe's own crater contrast set sharpness, not the bake size; board_job() cold bakes took 307 to 703 ms. Stays at 4K
+# for that reason (R556); raise it only with a picture that shows a gain.
 const PLANET_SIZE := Vector2i(4096, 2048)
 # Issue 1765: moons bake at 2K so craters and rays stay crisp when a moon sits large in the frame.
+# Issue 3096: one 2048x1024 moon is 11,184,812 bytes (10.7 MB) as RGBA8 with mips; the 4096x2048 trial showed no gain.
 const MOON_SIZE := Vector2i(2048, 1024)
 # Issue 1265: the disk cache on C: is capped. A sector bakes about three 4096 by 2048 maps (sky, planet a and b) plus
 # moons, so 500 MB holds the last several sectors (Neon audit P6). After a bake is saved, least recently used maps go

@@ -9,12 +9,16 @@ const os = require('os');
 const path = require('path');
 
 const PS1 = path.join(__dirname, 'exe3055_ships_snapshot.ps1');
+const EXE_BAT = path.join(__dirname, 'OPUS3055_EXE.bat');
 const PS = process.platform === 'win32'
   ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   : 'pwsh';
 
 function runPs(args) {
-  return cp.spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, ...args], { encoding: 'utf8' });
+  return cp.spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, PC_RUNNER_TEST: '1' },
+  });
 }
 
 function sha256(buf) {
@@ -82,7 +86,47 @@ try {
   const rBad = runPs(['-Action', 'verify', '-HashFile', hashFile, '-SideA', sideA, '-SideB', badSideB]);
   assert.notStrictEqual(rBad.status, 0, 'drifted side must fail verify');
 
-  // 5. Cleanup removes only marked snapshot under TEMP and refuses unmarked folders
+  // 5. Provided snapshot path (-Action hash and OPUS3055_EXE.bat :prepare_ships_snapshot under DisableDelayedExpansion)
+  const hashFile2 = path.join(work, 'provided_hashes.txt');
+  const rHash = runPs(['-Action', 'hash', '-Destination', snap, '-HashFile', hashFile2]);
+  assert.strictEqual(rHash.status, 0, `hash failed: ${rHash.stdout}\n${rHash.stderr}`);
+  const sha1 = (hashes1.match(/^# snapshot_sha256=([0-9a-f]{64})/m) || [])[1];
+  const sha2 = (fs.readFileSync(hashFile2, 'utf8').match(/^# snapshot_sha256=([0-9a-f]{64})/m) || [])[1];
+  assert(sha1 && sha1 === sha2, `hash action sha mismatch: ${sha1} vs ${sha2}`);
+  const batText = fs.readFileSync(EXE_BAT, 'utf8').replace(/\r\n/g, '\n');
+  const prepMatch = batText.match(/^:prepare_ships_snapshot[\s\S]*?(?=\nrem ---- one side:)/m);
+  assert(prepMatch, 'OPUS3055_EXE.bat missing :prepare_ships_snapshot block');
+  assert(prepMatch[0].includes('-Destination "%OPUS3055_SHIPS_SNAPSHOT%"'),
+    'OPUS3055_EXE.bat :prepare_ships_snapshot must pass %OPUS3055_SHIPS_SNAPSHOT% directly (DisableDelayedExpansion)');
+  if (process.platform === 'win32') {
+    const hashFile3 = path.join(work, 'bat_provided_hashes.txt');
+    const stLog = path.join(work, 'bat_status.txt');
+    const harness = path.join(work, 'prep_harness.bat');
+    fs.writeFileSync(harness, [
+      '@echo off',
+      'setlocal EnableExtensions DisableDelayedExpansion',
+      `set "SNAP_PS=${PS1}"`,
+      `set "SNAP_HASHES=${hashFile3}"`,
+      `set "OJ_ST=${stLog}"`,
+      'set "SNAP_OWNED=0"',
+      'set "SNAP_DIR="',
+      'set "JW=echo"',
+      'call :prepare_ships_snapshot',
+      'exit /b %ERRORLEVEL%',
+      '',
+      prepMatch[0],
+      '',
+    ].join('\r\n'));
+    const rBat = cp.spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', harness], {
+      encoding: 'utf8',
+      env: { ...process.env, PC_RUNNER_TEST: '1', OPUS3055_SHIPS_SNAPSHOT: snap },
+    });
+    assert.strictEqual(rBat.status, 0, `bat :prepare_ships_snapshot failed (${rBat.status}): ${rBat.stdout}\n${rBat.stderr}`);
+    const sha3 = (fs.readFileSync(hashFile3, 'utf8').match(/^# snapshot_sha256=([0-9a-f]{64})/m) || [])[1];
+    assert.strictEqual(sha3, sha1, `bat :prepare_ships_snapshot sha mismatch: ${sha3} vs ${sha1}`);
+  }
+
+  // 6. Cleanup removes only marked snapshot under TEMP and refuses unmarked folders
   const unmarked = path.join(work, 'not_a_snapshot');
   fs.mkdirSync(unmarked, { recursive: true });
   const rRefuse = runPs(['-Action', 'cleanup', '-Destination', unmarked]);
@@ -93,7 +137,7 @@ try {
   assert.strictEqual(rClean.status, 0, `cleanup failed: ${rClean.stdout}\n${rClean.stderr}`);
   assert(!fs.existsSync(snap), 'marked snapshot folder should be removed');
 
-  console.log('exe3055_ships_snapshot_selftest: PASS (5 cases)');
+  console.log('exe3055_ships_snapshot_selftest: PASS (6 cases)');
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
