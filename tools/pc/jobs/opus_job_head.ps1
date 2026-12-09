@@ -1025,36 +1025,69 @@ function Get-SlotPullHeads {
     throw
   }
 }
+function Test-SlotPullHeadCached($sha) {
+  if ($sha -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
+  $ref = "refs/slot-pr-head/$sha"
+  $res = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'rev-parse', '--verify', '-q', "$ref^{commit}")
+  return ($res.Code -eq 0 -and $res.Stdout.Count -eq 1 -and $res.Stdout[0] -ceq $sha)
+}
+function Remove-SlotPullStageRef([string]$ref, [string]$context) {
+  $del = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'update-ref', '-d', $ref)
+  if ($del.Code -ne 0) {
+    $first = @($del.Stderr | Where-Object { "$_".Trim() }) | Select-Object -First 1
+    if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+    $detail = if ($first) { ": $first" } else { '' }
+    [Console]::Error.WriteLine("slot pull-head ref delete failed for $ref ($context, exit $($del.Code))$detail")
+    return $false
+  }
+  return $true
+}
 function Confirm-SlotPullHead($sha, [switch]$ReadOnly) {
   if ($sha -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
   $heads = Get-SlotPullHeads
   if (-not $heads.ContainsKey($sha)) { return $false }
   $pullRef = $heads[$sha]
   if ($ReadOnly -or $script:mirrorReadOnly) { return $true }
-  $destRef = "refs/slot-published/$sha"
+  $destRef = "refs/slot-pr-head/$sha"
+  $stageRef = "refs/slot-pr-stage/$sha"
   $lock = $null
   if (-not $script:mirrorLock) { $lock = Lock-Mirror }
   try {
     if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) { throw 'shared repo copy is missing' }
     if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin' }
-    $existing = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'rev-parse', '--verify', '-q', "$destRef^{commit}")
-    if ($existing.Code -eq 0 -and $existing.Stdout.Count -eq 1 -and $existing.Stdout[0] -ceq $sha) { return $true }
-    $words = @('--git-dir', $mirror) + @(PCGitNetworkOptions) + @(
-      'fetch', '-q', '--no-prune', '--no-prune-tags', '--no-auto-maintenance', '--no-tags', '--no-write-fetch-head', '--refmap=',
-      'origin', "+${pullRef}:${destRef}")
-    $res = Invoke-BoundedSlotGit $words 120 "git fetch $pullRef"
-    if ($res.Code -ne 0) {
-      $first = @(($res.Stderr -split '\r?\n') | Where-Object { $_.Trim() }) | Select-Object -First 1
-      if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
-      $detail = if ($first) { ": $first" } else { '' }
-      throw "git fetch $pullRef failed (exit $($res.Code))$detail"
+    if (Test-SlotPullHeadCached $sha) { return $true }
+    if (-not (Remove-SlotPullStageRef $stageRef "pre-fetch for $pullRef")) {
+      throw "could not clear staging ref $stageRef before fetching $pullRef"
     }
-    $fetched = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'rev-parse', '--verify', '-q', "$destRef^{commit}")
-    if ($fetched.Code -ne 0 -or $fetched.Stdout.Count -ne 1 -or $fetched.Stdout[0] -cne $sha) {
-      $null = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'update-ref', '-d', $destRef)
-      return $false
+    try {
+      $words = @('--git-dir', $mirror) + @(PCGitNetworkOptions) + @(
+        'fetch', '-q', '--no-prune', '--no-prune-tags', '--no-auto-maintenance', '--no-tags', '--no-write-fetch-head', '--refmap=',
+        'origin', "+${pullRef}:${stageRef}")
+      $res = Invoke-BoundedSlotGit $words 120 "git fetch $pullRef"
+      if ($res.Code -ne 0) {
+        $first = @(($res.Stderr -split '\r?\n') | Where-Object { $_.Trim() }) | Select-Object -First 1
+        if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+        $detail = if ($first) { ": $first" } else { '' }
+        throw "git fetch $pullRef failed (exit $($res.Code))$detail"
+      }
+      $fetched = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'rev-parse', '--verify', '-q', "$stageRef^{commit}")
+      if ($fetched.Code -ne 0 -or $fetched.Stdout.Count -ne 1 -or $fetched.Stdout[0] -cne $sha) {
+        $got = if ($fetched.Code -eq 0 -and $fetched.Stdout.Count -eq 1) { $fetched.Stdout[0] } else { 'unreadable' }
+        [Console]::Error.WriteLine("slot pull-head mismatch for ${pullRef}: expected $sha, fetched $got")
+        $null = $heads.Remove($sha)
+        return $false
+      }
+      $promoted = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'update-ref', $destRef, $sha)
+      if ($promoted.Code -ne 0) {
+        $first = @($promoted.Stderr | Where-Object { "$_".Trim() }) | Select-Object -First 1
+        if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+        $detail = if ($first) { ": $first" } else { '' }
+        throw "git update-ref $destRef failed (exit $($promoted.Code))$detail"
+      }
+      return $true
+    } finally {
+      $null = Remove-SlotPullStageRef $stageRef "cleanup after $pullRef"
     }
-    return $true
   } finally {
     if ($lock) { $lock.Dispose() }
   }
@@ -1068,13 +1101,24 @@ function Test-InMirror($sha, [switch]$Slot, [switch]$LocalOnly) {
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($code -eq 0 -and @($refs | Where-Object { $_ -cnotlike 'refs/heads/board/pc-out-*' }).Count -gt 0) { return $true }
+    if (Test-SlotPullHeadCached $sha) { return $true }
     if ($LocalOnly) { return $false }
     return (Confirm-SlotPullHead $sha)
   }
   # A checkout's or helper clone's own hold ref (issue 3180) goes with it, so it never proves the commit rebuildable.
+  # PR-head cache refs are exact-tip only and staging refs are unverified, so neither counts through ancestry.
   $ErrorActionPreference = 'Continue'
   $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' 2>$null)
-  return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { "$_".Trim() -and -not "$_".StartsWith('refs/voidsworn/checkouts/') -and -not "$_".StartsWith('refs/voidsworn/helpers/') }).Count -gt 0)
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($code -eq 0 -and @($refs | Where-Object {
+    "$_".Trim() -and
+    -not "$_".StartsWith('refs/voidsworn/checkouts/') -and
+    -not "$_".StartsWith('refs/voidsworn/helpers/') -and
+    -not "$_".StartsWith('refs/slot-pr-head/') -and
+    -not "$_".StartsWith('refs/slot-pr-stage/')
+  }).Count -gt 0) { return $true }
+  return (Test-SlotPullHeadCached $sha)
 }
 function Get-CheckoutHoldRef($attempt, $name) {
   # Issue 3180 (Artoo on PR 3181): a fresh checkout borrows the mirror's objects, so the mirror keeps one ref per checkout
