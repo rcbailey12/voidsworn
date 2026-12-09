@@ -151,7 +151,6 @@ if not defined JW_ST goto jw_run_noinit
 if not defined JW_STOP goto jw_run_go
 >> "%JW_ST%" echo [%date% %time%] skipped %JW_NAME%: an earlier step failed
 set "JW_RC=1"
-set "JW_ATTEMPT_LEASE_ACTIVE="
 goto jw_run_out
 :jw_run_noinit
 echo job_wrap: run before init
@@ -215,7 +214,6 @@ set "JW_NAME=copy %~nx2"
 if not defined JW_STOP goto jw_copy_go
 >> "%JW_ST%" echo [%date% %time%] skipped %JW_NAME%: an earlier step failed
 set "JW_RC=1"
-set "JW_ATTEMPT_LEASE_ACTIVE="
 goto jw_copy_out
 :jw_copy_go
 if exist "%~2" goto jw_copy_src
