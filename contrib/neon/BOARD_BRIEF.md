@@ -27,8 +27,9 @@ over both.
 - Janitor cleanup inside its own rules (finished, proven-relayed or pushed leftovers).
 
 ## What waits for Ryan (ask him once, plainly, with your pick)
-- **Every merge**: Ryan's words or card tap, or an Artoo approval of that exact head. Before merging, the newest
-  "All checks" on that head must be `success`. Use `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/merge -f
+- **Merges** (Ryan Dec 9 15:45 UTC card: "Yes, on Opus MERGE + green"): Neon may merge on its own when the Opus review
+  lane says MERGE on that exact head, the newest "All checks" on that head is `success`, and Artoo has no open request
+  for changes. Visual work also needs Ryan's R547 look first where it applies. Anything else needs Ryan's words. Use `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/merge -f
   merge_method=squash -f sha=<head>` (look-record PRs: merge_method=merge). Close the finished issue in the same step.
 - **Deletes** outside the janitor's rules: only his own typed "@PC ..." line.
 - **Final installs or rebakes of ships** (R547: he sees cam 26 and 170 first; record his OK in the issue body).

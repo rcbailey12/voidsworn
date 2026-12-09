@@ -13,7 +13,8 @@ back, a new Opus Board starts from this page.
 **Board mechanics.** Ruleset 28588337 needs All checks and one approval. Merge with `gh api -X PUT .../pulls/N/merge -f
 merge_method=squash -f sha=<head>`; Neon look-record PRs use merge_method=merge; a draft goes ready_for_review first.
 Confirm the newest "All checks" on that exact head is `success` before merging. Merges need Ryan's words or card tap, or
-an Artoo approval of that head. Small fixes go on the branch, not a new run (R534). Pushing a neon/ branch makes auto_pr
+an Artoo approval of that head; while Neon runs the board (to Sat Dec 12), Neon may merge on an Opus-lane MERGE of that head
+plus green All checks and no open Artoo change request (Ryan's card, Dec 9 15:45 UTC). Small fixes go on the branch, not a new run (R534). Pushing a neon/ branch makes auto_pr
 open a duplicate PR: close it and move the job's real PR branch to the new commit. A Board PR must not say "Refs #N" for
 an issue with a queued job (runner exit 14).
 
