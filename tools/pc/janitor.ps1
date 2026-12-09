@@ -1,4 +1,40 @@
 # R336 PC cleanup. PowerShell 5.1. With no trigger, preview cleanup only.
+# Issue 3475: redirect empty, relative, or checkout-local LOCALAPPDATA/PSModuleAnalysisCachePath to TEMP so child PowerShell runs never write tools\pc\Microsoft\Windows\PowerShell\ModuleAnalysisCache.
+function Set-JanitorSafeProfileEnv($scriptDir) {
+  $tempRoot = if ($env:PC_RUN_TEMP) { $env:PC_RUN_TEMP } else { [IO.Path]::GetTempPath() }
+  $tempRoot = $tempRoot.TrimEnd('\', '/')
+  $roots = [Collections.Generic.List[string]]::new()
+  if ($scriptDir) {
+    $sAbs = [IO.Path]::GetFullPath($scriptDir).TrimEnd('\', '/')
+    $roots.Add($sAbs)
+    $parent1 = Split-Path -Parent $sAbs
+    if ($parent1) {
+      $repoRoot = Split-Path -Parent $parent1
+      if ($repoRoot -and (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
+        $roots.Add([IO.Path]::GetFullPath($repoRoot).TrimEnd('\', '/'))
+      }
+    }
+  }
+  foreach ($pair in @(
+    @{ Name = 'LOCALAPPDATA'; Fallback = (Join-Path $tempRoot 'voidsworn-janitor-localappdata') }
+    @{ Name = 'PSModuleAnalysisCachePath'; Fallback = (Join-Path $tempRoot 'voidsworn-janitor-ModuleAnalysisCache') }
+  )) {
+    $val = [Environment]::GetEnvironmentVariable($pair.Name)
+    $needsRedirect = [string]::IsNullOrWhiteSpace($val) -or -not [IO.Path]::IsPathRooted($val)
+    if (-not $needsRedirect) {
+      try {
+        $abs = [IO.Path]::GetFullPath($val).TrimEnd('\', '/')
+        foreach ($r in $roots) {
+          if ($abs -ieq $r -or $abs.StartsWith($r + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            $needsRedirect = $true; break
+          }
+        }
+      } catch { $needsRedirect = $true }
+    }
+    if ($needsRedirect) { [Environment]::SetEnvironmentVariable($pair.Name, $pair.Fallback) }
+  }
+}
+Set-JanitorSafeProfileEnv $PSScriptRoot
 . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 . (Join-Path $PSScriptRoot 'janitor_salvage.ps1')
 . (Join-Path $PSScriptRoot 'janitor_neon.ps1')

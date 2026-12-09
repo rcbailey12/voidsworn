@@ -1,6 +1,7 @@
 'use strict';
 // Driven by janitor_r455_tests.js. All worktrees, Git refs and T3 state are in its TEMP fixture.
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -30,9 +31,54 @@ $global:LASTEXITCODE = 0
   return { exe, records };
 }
 
-function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedThreads, simulate, github }) {
-  // Issue 3076: T3 stays open. A finished thread's worktree goes once idle 2 h with its branch pushed and its tree clean
-  // (ignored caches allowed, an open PR allowed); unpushed or changed work is saved as patches first and goes after 24 h.
+function testJanitorBatCacheRedirect({ fixture, temp, tools, run, put }) {
+  if (process.platform !== 'win32' || !fixture || !tools || !run) return;
+  const fakeCheckout = path.join(fixture, 'cache-redirect-checkout');
+  const fakePc = path.join(fakeCheckout, 'tools', 'pc');
+  fs.mkdirSync(path.join(fakeCheckout, '.git'), { recursive: true });
+  fs.mkdirSync(fakePc, { recursive: true });
+  put(path.join(fakePc, 'janitor.bat'), fs.readFileSync(path.join(tools, 'janitor.bat'), 'utf8'));
+  put(path.join(fakePc, 'janitor.ps1'), `
+Get-CimInstance Win32_OperatingSystem | Out-Null
+Write-Host ("LOCALAPPDATA=" + $env:LOCALAPPDATA)
+Write-Host ("PSCACHE=" + $env:PSModuleAnalysisCachePath)
+`);
+  const bat = path.join(fakePc, 'janitor.bat');
+  const redirectTemp = path.join(temp, 'bat-cache-temp');
+  fs.mkdirSync(redirectTemp, { recursive: true });
+  for (const [label, badLocal] of [
+    ['relative', '.'],
+    ['script-dir', fakePc],
+    ['checkout-root', fakeCheckout],
+    ['empty', ''],
+  ]) {
+    const out = run('cmd.exe', ['/d', '/c', bat, '--dry-run'], undefined, {
+      LOCALAPPDATA: badLocal,
+      PSModuleAnalysisCachePath: badLocal,
+      PC_RUN_TEMP: redirectTemp,
+    }, fakePc);
+    const expectedLocal = path.join(redirectTemp, 'voidsworn-janitor-localappdata');
+    const expectedCache = path.join(redirectTemp, 'voidsworn-janitor-ModuleAnalysisCache');
+    assert(out.includes('LOCALAPPDATA=' + expectedLocal), `${label}: expected redirected LOCALAPPDATA\n${out}`);
+    assert(out.includes('PSCACHE=' + expectedCache), `${label}: expected redirected PSModuleAnalysisCachePath\n${out}`);
+    assert(!fs.existsSync(path.join(fakePc, 'Microsoft')), `${label}: wrote stray Microsoft folder in tools/pc`);
+    assert(!fs.existsSync(path.join(fakeCheckout, 'Microsoft')), `${label}: wrote stray Microsoft folder in checkout`);
+  }
+  const safeLocal = path.join(temp, 'safe-external-localappdata');
+  fs.mkdirSync(safeLocal, { recursive: true });
+  const keptOut = run('cmd.exe', ['/d', '/c', bat, '--dry-run'], undefined, {
+    LOCALAPPDATA: safeLocal,
+    PSModuleAnalysisCachePath: path.join(safeLocal, 'cache'),
+    PC_RUN_TEMP: redirectTemp,
+  }, fakePc);
+  assert(keptOut.includes('LOCALAPPDATA=' + safeLocal), `valid external LOCALAPPDATA should be preserved\n${keptOut}`);
+  console.log('PASS janitor_bat_cache_redirect: relative, empty, script-dir and checkout-local LOCALAPPDATA redirect to TEMP with zero stray ModuleAnalysisCache');
+}
+
+function testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, tools, run, old, put, dateTree, seedThreads, github, simulate }) {
+  // Issue 3076 / 3475: T3 stays open. A finished clean worktree goes once idle 3 h when HEAD is reachable from any
+  // GitHub branch or PR head and ignored files are only relay-2 clones or rebuildable caches; dirty, unpushed, recent,
+  // process-held, or unknown-relay worktrees stay.
   const now = Date.parse('2026-11-25T09:30:00Z');
   const hoursAgo = h => new Date(now - h * 3600e3).toISOString();
   const worktreeRoot = path.join(t3, 'worktrees', 't3_neon');
@@ -40,7 +86,7 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   const threads = [];
   const refspecs = [];
   const existingIgnore = fs.readFileSync(path.join(workspace, '.gitignore'), 'utf8');
-  put(path.join(workspace, '.gitignore'), existingIgnore + '*.uid\n*.import\n__pycache__/\n.relay/\n');
+  put(path.join(workspace, '.gitignore'), existingIgnore + '*.uid\n*.import\n__pycache__/\n/Microsoft/\n.relay*\n');
   put(path.join(workspace, 'godot/assets/ships/a4_props.gd'), 'extends Node\n');
   put(path.join(workspace, 'tools/fixture/helper.py'), 'VALUE = 1\n');
   git('-C', workspace, 'add', '.');
@@ -54,6 +100,21 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   git('-C', privateWork, 'add', '.');
   git('-C', privateWork, 'commit', '-qm', 'unpushed fixture work');
   const privateTip = git('-C', privateWork, 'rev-parse', 'HEAD');
+
+  // Seed fixture relay2 with a real commit for .relay* clone verification, plus a separate unknown bare repo.
+  const relay2Seed = path.join(t3, 'relay2-seed');
+  git('init', '-q', '-b', 'pc-out-look-r1', relay2Seed);
+  put(path.join(relay2Seed, 'shot.png'), 'relay2 picture bytes');
+  git('-C', relay2Seed, 'add', '.');
+  git('-C', relay2Seed, 'commit', '-qm', 'relay2 picture commit');
+  git('-C', relay2Seed, 'remote', 'add', 'origin', relay2);
+  git('-C', relay2Seed, 'push', '-q', 'origin', 'pc-out-look-r1');
+  const relay2Sha = git('-C', relay2Seed, 'rev-parse', 'HEAD');
+  const unknownRepo = path.join(t3, 'unknown-relay.git');
+  git('init', '-q', '--bare', unknownRepo);
+  git('-C', relay2Seed, 'remote', 'add', 'unknown', unknownRepo);
+  git('-C', relay2Seed, 'push', '-q', 'unknown', 'pc-out-look-r1');
+
   const repo = { full_name: 'rcbailey12/voidsworn' };
   const marker = 'fedcba9876543210';
   function add(branch, { close = false, publish = true, changed = true, pullHead = false, state = 'completed', leaf, dir = worktreeRoot, finished = old } = {}) {
@@ -62,7 +123,7 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
     git('-C', workspace, 'worktree', 'add', '-qb', branch, local, sha);
     const number = 900 + threads.length;
     if (publish || pullHead) refspecs.push(`refs/heads/${branch}:${pullHead ? `refs/pull/${number}/head` : `refs/heads/${branch}`}`);
-    const pr = (state, head = sha) => ({ number, state, head: { ref: branch, sha: head, repo } });
+    const pr = (prState, head = sha) => ({ number, state: prState, head: { ref: branch, sha: head, repo } });
     if (close) pulls['rcbailey12:' + branch] = [pr('closed')];
     const id = '23456789-1234-4567-89ab-' + String(threads.length).padStart(12, '0');
     const t = { local, branch, id, state, finished, pr };
@@ -74,7 +135,7 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   const picks = add('neon/issue-901-picks', { close: true });
   const prompts = add('neon/issue-902-prompts', { close: true });
   const pullOnly = add('neon/review-pull-only', { close: true, publish: false, pullHead: true });
-  const squash = add('neon/review-squashed', { publish: false, changed: false, finished: hoursAgo(3) });
+  const squash = add('neon/review-squashed', { publish: false, changed: false, finished: hoursAgo(4) });
   git('-C', squash.local, 'mv', 'tracked.txt', 'landed binary.bin');
   const landed = Buffer.from([0, 0xff, 3, 10]);
   put(path.join(squash.local, 'landed binary.bin'), Buffer.from([0, 1]));
@@ -82,25 +143,26 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   git('-C', squash.local, 'commit', '-qm', 'intermediate version');
   put(path.join(squash.local, 'landed binary.bin'), landed);
   git('-C', squash.local, 'commit', '-qam', 'landed version');
-  const notLanded = add('neon/review-not-landed', { publish: false, changed: false, finished: hoursAgo(3) });
+  const notLanded = add('neon/review-not-landed', { publish: false, changed: false, finished: hoursAgo(4) });
   git('-C', notLanded.local, 'mv', 'tracked.txt', 'landed binary.bin');
   put(path.join(notLanded.local, 'landed binary.bin'), Buffer.from([0, 0xff, 2, 10]));
   git('-C', notLanded.local, 'add', '.');
   git('-C', notLanded.local, 'commit', '-qm', 'one different byte');
-  const oldPathSurvives = add('neon/review-retained-rename-source', { publish: false, changed: false, finished: hoursAgo(3) });
+  const oldPathSurvives = add('neon/review-retained-rename-source', { publish: false, changed: false, finished: hoursAgo(4) });
   git('-C', oldPathSurvives.local, 'mv', '.gitignore', 'landed binary.bin');
   put(path.join(oldPathSurvives.local, 'landed binary.bin'), landed);
   git('-C', oldPathSurvives.local, 'add', '.');
   git('-C', oldPathSurvives.local, 'commit', '-qm', 'main did not delete this source path');
   const locked = add('neon/review-locked', { close: true });
   git('-C', workspace, 'worktree', 'lock', locked.local);
-  const active = add('neon/review-active', { close: true, state: 'running' });
+  // Active within last 3 hours: kept as active.
+  const active = add('neon/review-active', { close: true, state: 'running', finished: hoursAgo(1) });
   const seenByProcess = add('neon/review-process', { close: true });
   const finishedAgent = add('neon/review-agent-done', { close: true });
   const failedAgent = add('neon/review-agent-failed', { close: true, state: 'failed' });
   const newerAgent = add('neon/review-agent-newer', { close: true });
   const shared = add('neon/review-shared', { close: true });
-  threads.push({ ...shared, id: '23456789-1234-4567-89ab-999999999999', state: 'running',
+  threads.push({ ...shared, id: '23456789-1234-4567-89ab-999999999999', state: 'running', finished: hoursAgo(1),
     local: shared.local + path.sep + '.' });
   const open = add('neon/issue-903-r2', { close: true });
   pulls['rcbailey12:' + open.branch].push(open.pr('open'));
@@ -145,8 +207,8 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
     finished: old,
   };
   threads.push(unregisteredDir);
-  // Issue 3435: __pycache__/*.pyc is proven only when its .py source blob exists in HEAD. Ship .uid/.import
-  // sidecars stay on exact byte proof (Artoo on PR 3439: they can carry local import settings or IDs).
+  // Issue 3475 (c): *.uid and PowerShell ModuleAnalysisCache are allowlisted rebuildable ignored files.
+  // Non-.uid ship .import sidecars and orphan .pyc stay kept.
   const shipSidecar = add('neon/issue-917-ship-sidecar', { close: true });
   put(path.join(shipSidecar.local, 'godot/assets/ships/a4_props.gd.uid'), 'uid://fixture\n');
   const pycCache = add('neon/issue-918-pyc', { close: true });
@@ -157,8 +219,79 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   put(path.join(genSidecar.local, 'godot/gen/rebuilt.res.uid'), 'uid://gen\n');
   const orphanPyc = add('neon/issue-921-orphan-pyc', { close: true });
   put(path.join(orphanPyc.local, 'tools/fixture/__pycache__/orphan.cpython-312.pyc'), Buffer.from([0xde, 0xad, 0xbe, 0xef]));
+  const psCache = add('neon/issue-922-ps-cache', { close: true, finished: hoursAgo(4) });
+  put(path.join(psCache.local, 'Microsoft/Windows/PowerShell/ModuleAnalysisCache'), 'cached modules');
+
+  // Issue 3475 (a): .relay*/ clones of voidsworn-relay-2 count as rebuildable; non-clones, unknown origins,
+  // unpushed relay commits, and dirty relay clones stay kept with reason logged.
   const relayScratch = add('neon/issue-922-relay', { close: true });
   put(path.join(relayScratch.local, '.relay/pic.png'), 'downloaded relay picture');
+  const relayDirectClone = add('neon/issue-923-relay-clone', { close: true, finished: hoursAgo(4) });
+  git('clone', '-q', relay2, path.join(relayDirectClone.local, '.relay'));
+  const relayWorktreeLayout = add('neon/issue-924-relay-wt', { close: true, finished: hoursAgo(4) });
+  const unbornRelay = path.join(relayWorktreeLayout.local, '.relay');
+  git('init', '-q', unbornRelay);
+  git('-C', unbornRelay, 'remote', 'add', 'origin', relay2);
+  git('-C', unbornRelay, 'fetch', '-q', 'origin', 'pc-out-look-r1');
+  git('-C', unbornRelay, 'worktree', 'add', '-q', '--detach', path.join(relayWorktreeLayout.local, '.relay_pics'), relay2Sha);
+  const relayUnknown = add('neon/issue-925-relay-unknown', { close: true, finished: hoursAgo(4) });
+  git('clone', '-q', unknownRepo, path.join(relayUnknown.local, '.relay_unknown'));
+  const relayUnpushed = add('neon/issue-926-relay-unpushed', { close: true, finished: hoursAgo(4) });
+  git('clone', '-q', relay2, path.join(relayUnpushed.local, '.relay_local'));
+  put(path.join(relayUnpushed.local, '.relay_local', 'local_crop.png'), 'only local');
+  git('-C', path.join(relayUnpushed.local, '.relay_local'), 'add', '.');
+  git('-C', path.join(relayUnpushed.local, '.relay_local'), 'commit', '-qm', 'unpushed relay commit');
+  const relayDirty = add('neon/issue-927-relay-dirty', { close: true, finished: hoursAgo(4) });
+  git('clone', '-q', relay2, path.join(relayDirty.local, '.relay_dirty'));
+  put(path.join(relayDirty.local, '.relay_dirty', 'crop.py'), 'print("keep")');
+
+  // Issue 3475 (b): HEAD reachable from ANY GitHub branch or PR head (not only exact tip) goes after 3 h idle.
+  // 1. Local branch neon/issue-928-r1209 is an ancestor of origin/neon/issue-928 (branch moved on).
+  const ancestorBranch = add('neon/issue-928-r1209', { publish: false, changed: false, finished: hoursAgo(4) });
+  put(path.join(ancestorBranch.local, 'moved_a.txt'), 'run 1 commit\n');
+  git('-C', ancestorBranch.local, 'add', '.');
+  git('-C', ancestorBranch.local, 'commit', '-qm', 'run 1 work');
+  const ancC1 = git('-C', ancestorBranch.local, 'rev-parse', 'HEAD');
+  const movedTipWork = path.join(t3, 'moved-tip-work');
+  git('-C', workspace, 'worktree', 'add', '-q', '--detach', movedTipWork, ancC1);
+  put(path.join(movedTipWork, 'moved_b.txt'), 'run 2 commit\n');
+  git('-C', movedTipWork, 'add', '.');
+  git('-C', movedTipWork, 'commit', '-qm', 'run 2 work on top of run 1');
+  const ancC2 = git('-C', movedTipWork, 'rev-parse', 'HEAD');
+  git('--git-dir', source, 'fetch', '-q', '--no-tags', movedTipWork, `${ancC2}:refs/heads/neon/issue-928`);
+  // 2. Local branch neon/issue-929-r1209 has a merge commit pushed to origin/neon/issue-929 (different branch name).
+  const publishedMerge = add('neon/issue-929-r1209', { publish: false, changed: false, finished: hoursAgo(4) });
+  put(path.join(publishedMerge.local, 'merge_side.txt'), 'merge side\n');
+  git('-C', publishedMerge.local, 'add', '.');
+  git('-C', publishedMerge.local, 'commit', '-qm', 'branch side commit');
+  git('-C', publishedMerge.local, 'merge', '-q', '--no-ff', '-m', 'published merge', ancC1);
+  const pubMergeSha = git('-C', publishedMerge.local, 'rev-parse', 'HEAD');
+  git('--git-dir', source, 'fetch', '-q', '--no-tags', publishedMerge.local, `${pubMergeSha}:refs/heads/neon/issue-929`);
+  // 3. Local branch neon/issue-930-pr-anc is an ancestor of a closed PR head (refs/pull/995/head) with no branch ref.
+  const prAncestor = add('neon/issue-930-pr-anc', { publish: false, changed: false, finished: hoursAgo(4) });
+  put(path.join(prAncestor.local, 'pr_a.txt'), 'pr step 1\n');
+  git('-C', prAncestor.local, 'add', '.');
+  git('-C', prAncestor.local, 'commit', '-qm', 'pr step 1');
+  const prC1 = git('-C', prAncestor.local, 'rev-parse', 'HEAD');
+  const prTipWork = path.join(t3, 'pr-tip-work');
+  git('-C', workspace, 'worktree', 'add', '-q', '--detach', prTipWork, prC1);
+  put(path.join(prTipWork, 'pr_b.txt'), 'pr step 2\n');
+  git('-C', prTipWork, 'add', '.');
+  git('-C', prTipWork, 'commit', '-qm', 'pr step 2');
+  const prC2 = git('-C', prTipWork, 'rev-parse', 'HEAD');
+  git('--git-dir', source, 'fetch', '-q', '--no-tags', prTipWork, `${prC2}:refs/pull/995/head`);
+
+  // Issue 3475 (d): "T3 thread is active" with no process holding folder and no write in 3 hours counts as idle.
+  const staleActiveIdle = add('neon/issue-931-stale-active', { close: true, state: 'running', finished: hoursAgo(4) });
+  const staleActiveHeld = add('neon/issue-932-active-held', { close: true, state: 'running', finished: hoursAgo(4) });
+  const staleActiveRecentWrite = add('neon/issue-933-active-recent', { close: true, state: 'running', finished: hoursAgo(4) });
+  const staleActiveDirty = add('neon/issue-934-active-dirty', { close: true, state: 'running', finished: old });
+  put(path.join(staleActiveDirty.local, 'tracked.txt'), 'active dirty edit\n');
+  const recentWriteTwoHours = add('neon/issue-935-recent-2h', { close: true, finished: hoursAgo(4) });
+  const dirtyUntracked = add('neon/issue-936-dirty-untracked', { close: true, finished: hoursAgo(5) });
+  put(path.join(dirtyUntracked.local, 'untracked_note.txt'), 'keep untracked non-ignored file\n');
+  const unpushedFresh = add('neon/issue-937-unpushed-fresh', { publish: false, finished: hoursAgo(5) });
+
   // Work that is not on GitHub: saved, then removed after a day idle; kept (saved) before that.
   const oldWork = add('neon/issue-905-prompts', { close: true, publish: false });
   put(path.join(oldWork.local, 'notes/new.md'), 'unpushed note\n');
@@ -170,7 +303,7 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   git('-C', reflog.local, 'reset', '-q', '--hard', 'main');
   const freshWork = add('neon/issue-906-fresh', { close: true, finished: hoursAgo(5) });
   put(path.join(freshWork.local, 'tracked.txt'), 'edited five hours ago\n');
-  const freshClean = add('neon/issue-907-clean', { close: true, finished: hoursAgo(3) });
+  const freshClean = add('neon/issue-907-clean', { close: true, finished: hoursAgo(4) });
   const tooFresh = add('neon/issue-908-busy', { close: true, finished: hoursAgo(1) });
   // Artoo on 68673f23: a file with one version staged and another on disk keeps both; a change after the save keeps the tree.
   const raced = add('neon/issue-909-race', { close: true });
@@ -197,10 +330,27 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   git('-C', workspace, 'commit', '-qm', 'independent squash of the landed files');
   git('--git-dir', source, 'fetch', '-q', '--no-tags', workspace, 'refs/heads/main:refs/heads/main', ...refspecs);
   for (const t of threads) dateTree(path.resolve(t.local), new Date(t.finished));
+  // Touch two worktrees 2 hours ago (inside the 3-hour cutoff) even though their T3 DB rows are 4 hours old.
+  dateTree(path.resolve(staleActiveRecentWrite.local), new Date(hoursAgo(2)));
+  dateTree(path.resolve(recentWriteTwoHours.local), new Date(hoursAgo(2)));
   put(github.records, JSON.stringify(pulls));
   seedThreads(threads);
 
-  const log = simulate(`agent "${seenByProcess.local}"`, `
+  // On Windows, hold staleActiveHeld with a REAL child process whose CWD is staleActiveHeld.local (no path on argv).
+  // Always kill this fixture-owned child process in finally.
+  let holder = null;
+  let log = '';
+  try {
+    if (process.platform === 'win32') {
+      holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], {
+        cwd: staleActiveHeld.local,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    }
+    const syntheticHolder = process.platform === 'win32' ? '' :
+      `  [pscustomobject]@{ Id = 106; ParentId = 1; Created = $old; Name = 'node'; Cwd = '${staleActiveHeld.local}'; Line = 'node -e sleep' }`;
+    log = simulate(`agent "${seenByProcess.local}"`, `
 $source = [IO.File]::ReadAllText((Join-Path $env:R455_TOOLS 'janitor.ps1'))
 $definitions = $source.Substring(0, $source.IndexOf(([string][char]10) + '$trigger = $args[0]')).Replace('$PSScriptRoot', '$env:R455_TOOLS')
 . ([scriptblock]::Create($definitions))
@@ -225,6 +375,7 @@ $script:workers = @(
   New-Worker 105 '${newerAgent.local}' $new
   [pscustomobject]@{ Id = 102; ParentId = 101; Created = $old.AddMinutes(1); Name = 'T3 Code (Beta).exe'; Line = '"C:/fixture/T3 Code (Beta).exe" "C:/fixture/server.asar/apps/server/dist/bin.mjs" acp-mcp-bridge' }
   [pscustomobject]@{ Id = 103; ParentId = 101; Created = $old.AddMinutes(1); Name = 'T3 Code (Beta).exe'; Line = '"C:/fixture/T3 Code (Beta).exe" "C:/fixture/server.asar/apps/server/dist/bin.mjs" serve' }
+${syntheticHolder}
 )
 function Get-CommandLines { return ,@($script:commandLines + $script:workers) }
 function Get-NeonProcessDirectory($entry) { return $entry.Cwd }
@@ -235,7 +386,7 @@ function Stop-NeonProcess($entry, $dir, [switch]$agent) {
 # Keep this worktree test in the T3-open state even on a PC with no T3 process.
 # The full R455 fixture checks the real attachment guard with simulated process lists.
 function Assert-NeonT3Closed { throw 'T3 is open' }
-# The full R455 test exercises the network timeout wrapper. This preview only reads a local bare Git fixture.
+# The full R455 test exercises the network timeout wrapper. This preview only reads local bare Git fixtures.
 function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step, [switch]$NativeGit) {
   $lines = @(Read-CleanupGit $words)
   return @{ Code = $gitExit; Lines = $lines }
@@ -260,14 +411,22 @@ Clear-NeonThreads $now $true '' 300
 Log 'fixture: live run with T3 open'
 Clear-NeonThreads $now $false '' 300
 `);
+  } finally {
+    if (holder && !holder.killed) {
+      try { holder.kill(); } catch { }
+    }
+  }
   const [, dry, live] = log.split(/^fixture: .*\r?\n/m);
   assert(live, log);
   const listed = (text, verb) => text.split(/\r?\n/).flatMap(line => {
     const match = new RegExp(`^Neon worktree ${verb}: (.*?) \\(`).exec(line);
     return match ? [match[1]] : [];
   }).sort();
-  const removable = [review, round, picks, prompts, squash, pullOnly, open, noPr, stale, unknown, ignored, copiedHull, oldWork, reflog,
-    freshClean, staged, finishedAgent, truncatedLeaf, truncatedDashLeaf, renamedT3Code, shortHexLeaf, pycCache];
+  const removable = [
+    review, round, picks, prompts, squash, pullOnly, open, noPr, stale, unknown, ignored, copiedHull, oldWork, reflog,
+    freshClean, staged, finishedAgent, truncatedLeaf, truncatedDashLeaf, renamedT3Code, shortHexLeaf, pycCache,
+    shipSidecar, genSidecar, psCache, relayDirectClone, relayWorktreeLayout, ancestorBranch, publishedMerge, prAncestor, staleActiveIdle,
+  ];
   assert.deepEqual(listed(dry, 'would remove'), [...removable, raced, racedHull].map(t => t.local).sort(), log);
   assert.deepEqual(listed(live, 'removed'), removable.map(t => t.local).sort(), log);
   for (const t of removable) assert(!fs.existsSync(t.local), `live run kept ${t.local}\n${log}`);
@@ -281,14 +440,28 @@ Clear-NeonThreads $now $false '' 300
   assert.match(live, /manual-checkout \(not a managed Neon worktree path\)/);
   assert.match(live, /neon-issue-915-outside-[0-9a-f]+ \(not a managed Neon worktree path\)/);
   assert.match(live, /neon-issue-916-unreg-[0-9a-f]+ \(not the registered Neon branch or worktree is locked\)/);
-  assert.match(live, /neon-issue-917-ship-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/a4_props\.gd\.uid\)/);
-  assert.equal(fs.readFileSync(path.join(shipSidecar.local, 'godot/assets/ships/a4_props.gd.uid'), 'utf8'), 'uid://fixture\n');
   assert.match(live, /neon-issue-919-orphan-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/orphan\.glb\.import\)/);
-  assert.match(live, /neon-issue-920-gen-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/gen\/rebuilt\.res\.uid\)/);
   assert.match(live, /neon-issue-921-orphan-pyc-[0-9a-f]+ \(unproven ignored file: tools\/fixture\/__pycache__\/orphan\.cpython-312\.pyc\)/);
   assert.match(live, /neon-issue-922-relay-[0-9a-f]+ \(unproven ignored file: \.relay\//);
-  for (const t of [locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced, merged, notLanded,
-    oldPathSurvives, failedAgent, newerAgent, unmanagedLeaf, outsideRoot, unregisteredDir, shipSidecar, orphanSidecar, genSidecar, orphanPyc, relayScratch]) {
+  assert.match(live, /neon-issue-925-relay-unknown-[0-9a-f]+ \(unproven ignored file: \.relay_unknown\/ \(relay clone origin is not voidsworn-relay-2\)\)/);
+  assert.match(live, /neon-issue-926-relay-unpushed-[0-9a-f]+ \(unproven ignored file: \.relay_local\/ \(relay clone HEAD [0-9a-f]{40} is not on voidsworn-relay-2\)\)/);
+  assert.match(live, /neon-issue-927-relay-dirty-[0-9a-f]+ \(unproven ignored file: \.relay_dirty\/ \(relay clone has local changes or untracked files\)\)/);
+  assert.match(live, /neon-issue-928-r1209-[0-9a-f]+ .*HEAD is reachable from GitHub/);
+  assert.match(live, /neon-issue-929-r1209-[0-9a-f]+ .*GitHub ref matches HEAD/);
+  assert.match(live, /neon-issue-930-pr-anc-[0-9a-f]+ .*HEAD is reachable from GitHub/);
+  assert.match(live, /neon-issue-931-stale-active-[0-9a-f]+ .*stale active T3 record idle 3\+ h with no live process/);
+  assert.match(live, /neon-issue-932-active-held-[0-9a-f]+ \(a running process holds this folder/);
+  assert.match(live, /neon-issue-933-active-recent-[0-9a-f]+ \(T3 thread is active \(worktree files changed in the last 3 hours\)\)/);
+  assert.match(live, /neon-issue-934-active-dirty-[0-9a-f]+ \(T3 thread is active with unpushed or uncommitted work\)/);
+  assert.match(live, /neon-issue-935-recent-2h-[0-9a-f]+ \(worktree files changed in the last 3 hours\)/);
+  assert.match(live, /neon-issue-936-dirty-untracked-[0-9a-f]+ \(unpushed or changed work saved in .*goes after 24 hours idle\)/);
+  assert.match(live, /neon-issue-937-unpushed-fresh-[0-9a-f]+ \(unpushed or changed work saved in .*goes after 24 hours idle\)/);
+  for (const t of [
+    locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced, merged, notLanded,
+    oldPathSurvives, failedAgent, newerAgent, unmanagedLeaf, outsideRoot, unregisteredDir,
+    orphanSidecar, orphanPyc, relayScratch, relayUnknown, relayUnpushed, relayDirty,
+    staleActiveHeld, staleActiveRecentWrite, staleActiveDirty, recentWriteTwoHours, dirtyUntracked, unpushedFresh,
+  ]) {
     assert(fs.existsSync(t.local), `live run removed ${t.local}\n${log}`);
   }
   assert.match(live, /a running process names this folder/);
@@ -337,7 +510,8 @@ Clear-NeonThreads $now $false '' 300
   git('-C', restoreRaw, '-c', 'core.autocrlf=false', 'apply', path.join(oldSave, 'worktree.patch'));
   assert.deepEqual(fs.readFileSync(path.join(restoreRaw, 'notes/raw note.txt')), rawNote);
   assert.equal(folders.filter(f => f.startsWith('.')).length, 0, `no staging left behind: ${folders}`);
-  console.log('PASS janitor_neon_tests: T3 real worktree names, outside/unregistered holds, proven pycache vs unproven ignored holds (ship sidecars kept on byte proof), exact GitHub and squash content proof, completed agent and bridge only, active or unknown processes kept, byte-exact patches restored, and work changed after proof kept');
+  testJanitorBatCacheRedirect({ fixture, temp, tools, run, put });
+  console.log('PASS janitor_neon_tests: relay-2 clones (direct and worktree) vs unknown/dirty/unpushed relay holds, GitHub ancestor/PR/merge reachability, allowlisted *.uid/ModuleAnalysisCache/.godot caches, stale-active 3h idle vs live-handle/recent-write/dirty/unpushed holds, and byte-exact patch restore');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };
