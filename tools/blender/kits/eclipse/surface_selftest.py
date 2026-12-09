@@ -250,6 +250,7 @@ def check_ring():
     assert values(joined.data, CUT_MASK) == {0., .38, 1.}
     assert values(joined.data, CUT_RELIEF) == values(objs['E12_arc_fore_p'].data, CUT_RELIEF) | {0.}
     assert {v.vector.z for v in joined.data.attributes[FRAME].data} == {0., 1.}
+    check_zenith_zc_h2(ship)
     print('PASS Eclipse: eight closed arcs keep their skin and satin frames, with mirrored recessed bezels')
     report_floor_density('D21_23 ring arcs', arcs)
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -257,6 +258,153 @@ def check_ring():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     reference = variants.build(deathless_E15)
     report_floor_density('E15 r20 guard hoop', [reference.coll.objects['Guard hoop']])
+
+
+def check_zenith_zc_h2(ship):
+    """Verify Zenith ZC-H2 Split-Arch Magnetic Couplers, ring locks, core gyro-band, and breakup non-bridging."""
+    from mathutils.bvhtree import BVHTree
+
+    objs = ship.coll.objects
+    couplers = getattr(ship, '_zc_h2_couplers', [])
+    split_rows = [c for c in couplers if c['kind'] == 'split_arch']
+    ring_rows = [c for c in couplers if c['kind'] == 'ring_gap']
+    assert len(split_rows) == 8, f'expected 8 split-arch couplers, got {len(split_rows)}'
+    assert len(ring_rows) == 6, f'expected 6 outer ring lock couplers, got {len(ring_rows)}'
+
+    # Zero legacy industrial truss girders remain.
+    for side in ('p', 's'):
+        for idx in range(1, 5):
+            for suf in ('mount_gunv', 'mount_steel', 'mount_mauve'):
+                assert f'S{idx}{side}_{suf}' not in objs, f'legacy truss mesh still present: S{idx}{side}_{suf}'
+
+    # Every coupler is registered in K.features as kind='strut' with explicit pos and end so clash.py checks all 14.
+    feat_by_id = {f['id']: f for f in ship.features}
+    for row in couplers:
+        f = feat_by_id.get(row['id'])
+        assert f is not None and f.get('kind') == 'strut' and f.get('end') is not None, f'{row["id"]}: missing clash.py strut feature'
+
+    bvh_cache = {}
+
+    def obj_bvh(name):
+        if name not in bvh_cache:
+            ob = objs[name]
+            me = ob.data
+            me.calc_loop_triangles()
+            mw = ob.matrix_world
+            verts = [mw @ v.co for v in me.vertices]
+            tris = [tuple(t.vertices) for t in me.loop_triangles]
+            bvh_cache[name] = (BVHTree.FromPolygons(verts, tris, all_triangles=True), verts)
+        return bvh_cache[name]
+
+    def min_dist(name_a, name_b):
+        ta, va = obj_bvh(name_a)
+        tb, vb = obj_bvh(name_b)
+        if ta.overlap(tb):
+            return 0.0
+        best = 9e9
+        for p in va:
+            hit = tb.find_nearest(p)
+            if hit[0] is not None and hit[3] < best:
+                best = hit[3]
+        for p in vb:
+            hit = ta.find_nearest(p)
+            if hit[0] is not None and hit[3] < best:
+                best = hit[3]
+        return best
+
+    def assert_manifold(name):
+        ob = objs[name]
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(ob.data)
+            assert all(e.is_manifold for e in bm.edges), f'{name}: non-manifold edges'
+        finally:
+            bm.free()
+
+    # Breakup piece assignment using Zenith's own authored B-1 and B-2 seam paths.
+    breaks = sorted((r for r in ship.inside if r.get('kind') == 'break' and r.get('orient', 'trans') == 'trans'), key=lambda r: r['x'])
+    assert len(breaks) == 2, f'expected 2 transverse break seams on E12, got {len(breaks)}'
+
+    def seam_x(path, y):
+        pts = sorted(path, key=lambda q: q[1])
+        if y <= pts[0][1]:
+            return pts[0][0]
+        if y >= pts[-1][1]:
+            return pts[-1][0]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            if y0 <= y <= y1:
+                return x0 + (x1 - x0) * (y - y0) / max(y1 - y0, 1e-6)
+        return pts[0][0]
+
+    def piece_of(pt):
+        # 0 = stern (aft of B-2), 1 = mid (between B-2 and B-1), 2 = fore (ahead of B-1)
+        if pt.x > seam_x(breaks[1]['path'], pt.y):
+            return 2
+        if pt.x > seam_x(breaks[0]['path'], pt.y):
+            return 1
+        return 0
+
+    for row in split_rows:
+        fid = row['id']
+        for nm in (row['arch_in'], row['arch_out'], row['claw_in'], row['claw_out'], row['filament']):
+            assert nm in objs, f'{fid}: missing {nm}'
+            assert_manifold(nm)
+        # Spine half-arch root seats cleanly on spine host; ring half-arch root seats cleanly on its assigned ring arc.
+        d_sp = min_dist(row['arch_in'], row['spine_host'])
+        d_arc = min_dist(row['arch_out'], row['arc_host'])
+        assert d_sp <= 0.005, f'{fid}: spine arch root gap {d_sp:.4f} from {row["spine_host"]}'
+        assert d_arc <= 0.005, f'{fid}: ring arch root gap {d_arc:.4f} from {row["arc_host"]}'
+        # Deliberate floating air gap between opposing metal lock-claws (zero metal bridging).
+        d_gap = min_dist(row['claw_in'], row['claw_out'])
+        assert 0.14 <= d_gap <= 0.36, f'{fid}: opposing lock-claw air gap out of range ({d_gap:.4f})'
+        assert min_dist(row['arch_in'], row['arch_out']) >= 0.28, f'{fid}: split-arch halves touch across air gap'
+        # Authored corona filaments seat directly into both opposing lock-claws.
+        ob_fil = objs[row['filament']]
+        assert [m.name for m in ob_fil.data.materials] == ['corona'], f'{fid}: filament must use authored corona material'
+        assert float(ob_fil.get('corona_gain', 0.0)) >= 0.85 and not ob_fil.get('machine'), f'{fid}: bad filament metadata'
+        assert min_dist(row['filament'], row['claw_in']) <= 0.005, f'{fid}: filament detached from inner lock-claw'
+        assert min_dist(row['filament'], row['claw_out']) <= 0.005, f'{fid}: filament detached from outer lock-claw'
+        # Breakup non-bridging: spine half, ring half, and filaments belong cleanly to one piece (never cross B-1 / B-2).
+        for nm in (row['arch_in'], row['arch_out'], row['filament']):
+            ob = objs[nm]
+            pcs = {piece_of(ob.matrix_world @ f.center) for f in ob.data.polygons}
+            assert len(pcs) == 1, f'{nm}: crosses authored break seam into pieces {sorted(pcs)}'
+
+    for row in ring_rows:
+        fid = row['id']
+        for nm in (row['claw_in'], row['claw_out'], row['filament']):
+            assert nm in objs, f'{fid}: missing {nm}'
+            assert_manifold(nm)
+        assert min_dist(row['claw_in'], row['host_a']) <= 0.005, f'{fid}: fore claw detached from {row["host_a"]}'
+        assert min_dist(row['claw_out'], row['host_b']) <= 0.005, f'{fid}: aft claw detached from {row["host_b"]}'
+        d_rgap = min_dist(row['claw_in'], row['claw_out'])
+        assert d_rgap >= 0.06, f'{fid}: ring lock claws touch across arc gap ({d_rgap:.4f})'
+        ob_fil = objs[row['filament']]
+        assert [m.name for m in ob_fil.data.materials] == ['corona'], f'{fid}: ring filament must use authored corona material'
+        assert not ob_fil.get('machine'), f'{fid}: ring filament must not be flagged machine'
+        assert min_dist(row['filament'], row['claw_in']) <= 0.005, f'{fid}: ring filament detached from fore claw'
+        assert min_dist(row['filament'], row['claw_out']) <= 0.005, f'{fid}: ring filament detached from aft claw'
+        pcs = {piece_of(ob_fil.matrix_world @ f.center) for f in ob_fil.data.polygons}
+        assert len(pcs) == 1, f'{row["filament"]}: ring filament bridges across break seam into pieces {sorted(pcs)}'
+
+    # Forward bow firing mouth stays completely open (no coupler claws or filaments ahead of x=5.0 inside |y|<1.35).
+    for ob in objs:
+        if any(k in ob.name for k in ('_arch_', '_claw_', '_ringclaw_', '_filament')):
+            for v in ob.data.vertices:
+                w = ob.matrix_world @ v.co
+                assert not (w.x > 5.0 and abs(w.y) < 1.35), f'{ob.name}: intrudes into open bow firing mouth at {tuple(w)}'
+
+    # Central core equatorial gyro-band: manifold, clear of hub collars, seated on C1 gimbal, R289 petals intact.
+    for nm in ('E12_core_gyro_collar', 'E12_core_gyro_band'):
+        assert nm in objs, f'missing {nm}'
+        assert_manifold(nm)
+        xs = [(objs[nm].matrix_world @ v.co).x for v in objs[nm].data.vertices]
+        assert max(abs(x - deathless_E12.XC) for x in xs) <= 0.10, f'{nm}: encroaches on core hub collars'
+    assert min_dist('E12_core_gyro_collar', 'C1_body_gunv') <= 0.005, 'core gyro collar detached from C1 gimbal'
+    assert min_dist('E12_core_gyro_band', 'E12_core_gyro_collar') <= 0.005, 'core gyro band detached from gyro collar'
+    assert [m.name for m in objs['E12_core_gyro_band'].data.materials] == ['corona']
+    assert 'C1_reactor_ecore' in objs and 'C1_body_shade2' in objs, 'R289 armoured reactor petals missing'
+    print('PASS Eclipse: Zenith ZC-H2 8 split-arch couplers, 6 ring-gap locks, open bow mouth, core gyro-band, and breakup non-bridging verified')
 
 
 def check_mote():
