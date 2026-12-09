@@ -916,7 +916,7 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
     Write-Output "run_timeout: $importNote"
   } elseif ($env:TMO_SHARED_IMPORT -ceq '1' -and ($project = Get-GodotImportProject $argLine)) {
     . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
-    Assert-SharedImportScratch $project $env:TEMP
+    Assert-SharedImportScratch $project $env:TEMP $gpuRoot
     $engine = (Get-Item -LiteralPath $Exe -Force).FullName
     # Nonstandard import flags can change the engine's importer settings. Keep their results apart.
     $variant = $argLine -replace '(?:^|\s)--path(?:\s+|=)(?:"[^"\r\n]+"|[^\s"]+)', ''

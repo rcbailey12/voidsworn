@@ -1,4 +1,4 @@
-sha256 6b56bd9c9815128dea40060832d746f4633dd1e6a07c96f6b36446c3a88610e2
+sha256 1cfc9dc38f0ecb21fc77cd90a56c8d1d8a2a64d88a2d72ee48ece5a7d7637a87
 tools/blender/build_sheets/ships/corsair_A16.py
 tools/blender/build_sheets/kit.py
 tools/blender/build_sheets/interior_kit.py

@@ -91,24 +91,37 @@ def check_sunward_pilot_tiling():
     import variants
     from ships import voidsworn_S10, voidsworn_V17
 
-    # The installed Hammer (V17_37) is the control: its strakes keep their register with no gaps or slivers.
-    build = sunward.forged_plates
+    # Issue 3155: forged scale is the Sunward kit default. The Hammer (V17_37) now lays the Vigil's language from its own rings
+    # through the kit (forged_scale: chevron lames and lapped courses, R551-tiled), never the old straight strakes.
     tiling = TilingAudit()
+    laid = defaultdict(int)
+    lames, courses, straight = sunward.scale_lames, sunward.clinker, sunward.forged_plates
 
-    def trace(rings, faces, *args, **kw):
-        fitted = kw.get('frames') is not None
+    def traced(fn, kind):
+        def run(rings, faces, *args, **kw):
+            def cell(face, ends, along, across, state):
+                laid[kind] += state == 'plate'
+                if state != 'filler':
+                    tiling.cell(f'{kind} face {face} at x={min(ends):.2f}..{max(ends):.2f}', along, across, state)
+            kw.pop('audit', None)
+            return fn(rings, faces, *args, **kw, audit=cell)
+        return run
 
-        def cell(face, ends, along, across, state):
-            tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}', along, across, state, fitted=fitted)
-        return build(rings, faces, *args, **kw, audit=cell)
+    def no_strakes(*args, **kw):
+        laid['strakes'] += 1
+        return straight(*args, **kw)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
-          patch.object(sunward, 'forged_plates', side_effect=trace)):
+          patch.object(sunward, 'scale_lames', side_effect=traced(lames, 'lames')),
+          patch.object(sunward, 'clinker', side_effect=traced(courses, 'clinker')),
+          patch.object(sunward, 'forged_plates', side_effect=no_strakes)):
         variants.build(voidsworn_V17)
     tiling.report('V17_37')
-    assert tiling.rows[False, 'plate'], 'V17_37: no original plate register'
+    assert not laid['strakes'], 'V17_37 still lays straight strakes (forged_plates): forged scale is not the kit default'
+    assert laid['lames'] and laid['clinker'], f'V17_37: no forged scale ({laid["lames"]} lames, {laid["clinker"]} courses)'
     assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], 'V17_37: hull gaps or slivers'
+    print(f'PASS 3155 V17_37 forged scale by kit default: {laid["lames"]} lames, {laid["clinker"]} lapped courses, no strakes')
 
     check_vigil_forged_scale(voidsworn_S10)
 
@@ -265,6 +278,45 @@ def check_sunward_courses():
     audit.cell('unfilled', .16, .3, 'gap', fitted=True)
     audit.cell('narrow', .30, polygon_span(rect(0, .3, 0, .043)), 'plate', fitted=True)
     assert audit.rows[True, 'gap'] and audit.rows[True, 'sliver']
+
+    # issue 3155 run 4: short wide staggered strakes in clinker() must clamp their butt scarf so no quad folds
+    # inside out (reproducing Hammer's lower_belt black triangle cutout: span 1.36, width 2.6, 3 courses, scarf 1.1).
+    short_rings = [[(x, 1.3, 0.), (x, -1.3, 0.), (x, -1.3, -1.), (x, 1.3, -1.)] for x in (1.36, 0.)]
+    spec_s = dict(sunward.LAME, **sunward.DECK_LAP)
+    sc_body, _, _, sc_laid = sunward.clinker(short_rings, [0], .72, 3, ('siron',), spec=spec_s, merge_lips=True)
+    sv, sf = sc_body['siron']
+    assert sc_laid >= 6 and sf, 'short wide clinker laid no strakes'
+    top_faces, ref_sign = [], None
+    for face in sf:
+        pts = [Vector(sv[i]) for i in face]
+        if len(pts) == 4 and all(p.z > 0.005 for p in pts) and max(p.y for p in pts) - min(p.y for p in pts) > 0.1:
+            # A folded/bowtie quad has opposite-sign corner cross products or flipped normal vs other plates.
+            czs = [((pts[(k + 1) % 4] - pts[k]).cross(pts[(k + 2) % 4] - pts[(k + 1) % 4])).z for k in range(4)]
+            assert all(abs(cz) > 1e-6 for cz in czs), f'collapsed face on short scarfed strake: {pts}'
+            if ref_sign is None:
+                ref_sign = 1. if czs[0] > 0 else -1.
+            assert all(cz * ref_sign > 0 for cz in czs), f'folded/inverted face on short scarfed strake: {czs} {pts}'
+            top_faces.append(face)
+    assert top_faces, 'no top cap faces found on short wide clinker strakes'
+    print(f'PASS 3155 short-strake scarf clamp: {sc_laid} strakes, {len(top_faces)} top faces, 0 folded/inverted')
+
+    # issue 3155 run 5: Sunward kit hidden-overlap contact regression checks (no coplanar bottom/seam faces,
+    # broadside mantlet joined into port, and edge_rail/clinker following loft kink stations).
+    sv_, sf_ = sunward._stud((0., 0., 0.), (0., 0., 1.), .02)
+    assert len(sf_) == 4 and all(len(f) == 3 for f in sf_), 'stud must omit coplanar bottom quad'
+    assert min(v[2] for v in sv_) < -.004, 'stud base must sink into host'
+    gb = sunward.gun(barrels=1, cal=.11, blen=.76, size=.91, mount='casemate', pitch=0., weapon='hbattery')
+    mant = next(c for c in gb.comps if c['name'] == 'mantlet')
+    assert max(abs(v.x) for v in mant['verts']) > .4 * .91 * .82, 'broadside mantlet must reach into port wall'
+    kink_rings = [
+        [(1.0, .35, .14), (1.0, .35, .0), (1.0, -.35, .0), (1.0, -.35, .14)],
+        [(0.75, .59, .19), (0.75, .59, .0), (0.75, -.59, .0), (0.75, -.59, .19)],
+        [(-0.75, .59, .19), (-0.75, .59, .0), (-0.75, -.59, .0), (-0.75, -.59, .19)],
+        [(-1.0, .38, .13), (-1.0, .38, .0), (-1.0, -.38, .0), (-1.0, -.38, .13)],
+    ]
+    (rv_e, _), _ = sunward.edge_rail(kink_rings, 0, 1.0, -1.0, dome=True)
+    assert any(v[1] > .57 and .70 < v[0] < .80 for v in rv_e), 'edge_rail must follow loft kink stations'
+    print('PASS 3155 run 5 contact regressions: stud sink, broadside trunnion, kink-following edge_rail')
 
 
 def check():
@@ -527,7 +579,12 @@ def check_materials():
     mask = bpy.data.images.new('dummy_masks', 4, 4)
     unstyled = object()
     assert patchwork(None, object(), unstyled, 1) == (unstyled, None)
-    assert sunward_finish.for_ship('V17_37') is None
+    # issue 3155: the forged finish is every Sunward hull's default; only the Vigil keeps its own decal stations
+    hammer = sunward_finish.for_ship('V17_37')
+    assert hammer is not None and hammer.LAYERS['rivets'] == 0 and hammer.DECALS is sunward_finish.DECALS
+    assert sunward_finish.for_ship('V16_37').DECALS is not sunward_finish.DECALS
+    # the strike craft still lay straight strakes, so they keep the old finish and its painted rivets (Artoo, PR 3159)
+    assert all(sunward_finish.for_ship(c) is None for c in ('voidsworn_SB4', 'voidsworn_SF3'))
     assert sunward_finish.LAYERS['grain'] == 0.
     assert sunward_finish.hull_bump_distance(21.) == .0008 * 1.28
     assert sunward_finish.hull_bump_distance(14.5) == .0008

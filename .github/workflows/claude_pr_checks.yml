@@ -8,7 +8,7 @@ name: claude-pr-checks
 on:
   pull_request:
     types: [opened, reopened, synchronize]
-    branches: [main]
+    # No branches filter (issue 3215, Dec 9): a stacked claude/ PR whose base is another PR branch gets checks too.
 concurrency:
   group: claude-pr-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -28,6 +28,11 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
         run: |
           gh api -X POST "repos/$REPO/actions/workflows/checks.yml/dispatches" -f ref="$BRANCH" -f 'inputs[base]=main'
           echo "Started checks.yml on $BRANCH for PR #$PR (head $SHA, base main)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$PR_BASE" != "main" ]; then
+            # Artoo on PR 3460: a stacked result is only as fresh as the parent revision the child carries.
+            echo "Stacked PR (base $PR_BASE): tested against main with the parent revision carried by this head. If $PR_BASE moves before integration, update this branch and rerun checks." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

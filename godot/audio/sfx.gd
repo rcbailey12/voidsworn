@@ -1309,6 +1309,14 @@ func ambient_start() -> void:
 	create_tween().tween_property(_amb, "volume_db", linear_to_db(0.113), 5.0)
 
 
+# Issue 3055: a battle stage parks between battles. The room tone goes with the battle, so the next one fades it in fresh.
+func ambient_stop() -> void:
+	if is_instance_valid(_amb):
+		_amb.stop()
+		_amb.queue_free()
+	_amb = null
+
+
 # Terrain is fixed for a battle. The beds sit under the bridge on the same ducked, muted bus.
 func terrain_bed(name: String, random_offset := false) -> void:
 	if silent or _terrain_beds.has(name) or not cues.has(name):

@@ -7,6 +7,7 @@
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
 . (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
+. (Join-Path $PSScriptRoot 'janitor_ephemeral.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -237,39 +238,15 @@ function Open-JanitorLock($path, $wait) {
     }
   }
 }
-function Get-CommandLines {
-  # $null means the list could not be read: callers keep. Relay removals refresh this list after proof.
-  # Command lines stay internal: only a process ID and name ever reach the log, which may be relayed (Artoo, PR 1266).
-  if ($test -and $null -ne $env:PC_TEST_COMMAND_LINES) {
-    return ,@($env:PC_TEST_COMMAND_LINES -split "`n" | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = 0; Name = 'fixture'; Line = $_ } })
-  }
-  try {
-    return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -or $_.Name -eq 'agy.exe' } |
-      ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Name = $_.Name; Line = [string]$_.CommandLine
-        ParentId = $_.ParentProcessId; Created = $_.CreationDate; Image = $_.ExecutablePath } })
-  }
-  catch { return $null }
-}
-function Assert-NoProcessUses($dir, $processes = $script:commandLines) {
-  if ($null -eq $processes) { throw 'running processes could not be checked' }
-  # The whole folder name only: opus121 must not match a command line that names opus1211 (R8 dry run).
-  $needle = [regex]::Escape($dir.FullName.TrimEnd('\','/').Replace('\','/')) + '(?=$|[/"''\s])'
-  # A job can launch its namesake bat from a checkout, then wait on a file in its output folder without naming that folder.
-  $batch = '(?:^|[/"''\s])' + [regex]::Escape($dir.Name) + '\.bat(?=$|["''\s])'
-  foreach ($process in $processes) {
-    $line = "$($process.Line) $($process.Image)".Replace('\','/')
-    if ($line -match $needle -or $line -match $batch) { throw "a running process names this folder (process $($process.Id) $($process.Name))" }
-  }
-}
 # Issue 1180 run 8 (Board, Nov 20): names only our tools create. A runner GUID, run_parity.js mkdtemp (6 characters) and
 # manifest_merge.py mkdtemp (8 characters). Agent-chosen names never match; they go to Ryan as a one-off list.
 $legacyScratch = '\A(?:voidsworn-run-(?:(?<issue>[1-9][0-9]*)-)?[0-9a-f]{32}|voidsworn-parity-[A-Za-z0-9]{6}|stage7-checked-[A-Za-z0-9_][A-Za-z0-9_-]*-[a-z0-9_]{8})\z'
 function Get-RelayReceipts($mirror, $dryRun, [switch]$Relay1Fallback) {
   $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
   if ($Relay1Fallback) {
-    # Only try the frozen origin for bytes the normal proof could not find, and only if the old mirror is gone.
-    if (-not (Test-Path -LiteralPath $relayMirror)) { return ,(Read-Relay1GitHubBlobs $relayMirror $dryRun) }
-    return
+    # Only try the frozen origin for bytes the normal proof could not find. Audit Dec 8: this no longer waits for the
+    # old mirror to be gone, because a job's relay-1 proof (Update-RelayMirror) remakes relay-mirror.git with one branch.
+    return ,(Read-Relay1GitHubBlobs $relayMirror $dryRun)
   }
   # Receipts are committed blobs, not loose objects. Live cleanup counts only tips still advertised by their origin.
   # Read again whenever the relay refs differ from the last read (review of PR 1592: the relay sweep's child or another
@@ -308,7 +285,7 @@ function Get-RelayReceipts($mirror, $dryRun, [switch]$Relay1Fallback) {
 }
 # helper_clone.ps1's own small files at the top of a helper folder (lease, attempt ID, commit, ship copy record): they
 # describe the folder and hold no results, so they never keep it (issue 1180, PR 1275).
-$helperBookkeeping = @('.voidsworn-run-active', 'attempt.txt', 'repo_commit.txt', 'ships_copied.txt')
+$helperBookkeeping = @('.voidsworn-run-active', '.voidsworn-attempt-active', 'attempt.txt', 'repo_commit.txt', 'ships_copied.txt')
 function Remove-HelperFolder($dir, $lease) {
   # Everything but the lease goes while the janitor still holds it. Then the lease file and the empty folder go without
   # recursion: if a new run took the lease or wrote anything in that moment, the delete fails and the folder is kept.
@@ -366,6 +343,8 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
           else { $walk.Push($item) }
         } elseif ($d.FullName -eq $dir.FullName -and $item.Name -eq '.voidsworn-run-active') {
           # The lease a live run holds on a whole out folder is the janitor's own, not a result (CI on 5ff6f4ab).
+          continue
+        } elseif ($d.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' -and $item.Name -eq '.voidsworn-attempt-active') {
           continue
         } else { $files += $item }
       }
@@ -725,27 +704,7 @@ function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
 # Issue 3363: nominate only known output locations. Their names are not proof that their contents can go.
 $finishedJobName = '\A(?:job|opus)(?<issue>[1-9][0-9]*)(?:[a-z_-][a-z0-9_-]*)?\z'
 function Get-EndedOutputResult($jobHome) {
-  $end = [DateTime]::MinValue
-  $state = ''
-  foreach ($name in @('done.txt','status.txt','result.txt','pilot_log.txt','out/done.txt','out/status.txt','out/result.txt')) {
-    $path = Join-Path $jobHome.FullName $name
-    if ($name.Contains('/') -and [IO.Directory]::Exists((Join-Path $jobHome.FullName 'out'))) {
-      Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $jobHome.FullName 'out') -Force)
-    }
-    $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    if (-not $file) { continue }
-    $lines = (Read-DeepFile $path) -split '\r?\n' | Where-Object { $_.Trim() -and $_ -notmatch '^all done\s*$' }
-    $last = $lines | Select-Object -Last 1
-    if ($file.LastWriteTimeUtc -ge $end) {
-      $end = $file.LastWriteTimeUtc
-      $state = if ($last -match '^(?:done )?(PASS|FAILED)(?:\s|:|$)') { $Matches[1] } else { '' }
-    }
-  }
-  if (-not $state -or $end -gt $now) { throw 'no current terminal job result' }
-  if (@($jobHome.EnumerateDirectories('out_*') | Where-Object { $_.Name -match '\Aout_\d{8}_\d{6}_\d+\z' -and $_.LastWriteTimeUtc -gt $end }).Count) {
-    throw 'a newer attempt may still be running'
-  }
-  return @{ Time = $end; State = $state }
+  return Get-CleanupEndedOutputResult $jobHome $now
 }
 function Get-FinishedOutputRows {
   foreach ($jobHome in (Get-DeepChildren $root $finishedJobName)) {
@@ -845,22 +804,31 @@ function Get-JobScratchPins($scope) {
   if (-not $pins.Count) { throw 'no recorded job pin' }
   $pins | Sort-Object -Unique
 }
-function Assert-JobScratchPinsPublished($pins, $mirror) {
+function Get-CleanupPublishedTips($step) {
   $source = Get-OriginRelayUrl -Legacy
-  $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source) 30 'job scratch pins' -NativeGit
-  if ($refs.Code -ne 0) { throw 'job pins could not be checked on GitHub' }
+  $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source) 30 $step -NativeGit
+  if ($refs.Code -ne 0) { throw "$step could not be checked on GitHub" }
   $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   # Bounded Git returns individual lines on Windows and whole streams on Linux.
   foreach ($line in (($refs.Lines -join "`n") -split "`r?`n")) {
     if ($line -cmatch '\A([0-9a-f]{40})\trefs/heads/(?!board/pc-out-)\S+\z') { $null = $tips.Add($Matches[1]) }
   }
+  return ,$tips
+}
+function Test-CleanupPublishedCommit($pin, $tips, [string[]]$stores) {
+  if ($tips.Contains($pin)) { return $true }
+  foreach ($store in $stores) {
+    Assert-PlainDirectory (Get-Item -LiteralPath $store -Force)
+    # A stale or local-only ref is not proof. Only a tip GitHub advertises now can prove ancestry.
+    $ancestors = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$store,'for-each-ref',"--contains=$pin",'--format=%(objectname)','refs/heads','refs/remotes'))
+    if ($gitExit -eq 0 -and @($ancestors | Where-Object { $tips.Contains($_) } | Select-Object -First 1).Count) { return $true }
+  }
+  return $false
+}
+function Assert-JobScratchPinsPublished($pins, $mirror) {
+  $tips = Get-CleanupPublishedTips 'job scratch pins'
   foreach ($pin in $pins) {
-    if ($tips.Contains($pin)) { continue }
-    # Like slot quarantine, use Git's ancestor check over local refs, then intersect with advertised tips.
-    # A mirror-only ref or a stale copy of a GitHub ref cannot prove publication.
-    Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
-    $ancestors = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$mirror,'for-each-ref',"--contains=$pin",'--format=%(objectname)','refs/heads','refs/remotes'))
-    if ($gitExit -ne 0 -or -not @($ancestors | Where-Object { $tips.Contains($_) } | Select-Object -First 1).Count) {
+    if (-not (Test-CleanupPublishedCommit $pin $tips @($mirror))) {
       throw "job pin $pin is not confirmed on GitHub"
     }
   }
@@ -1046,7 +1014,7 @@ function Test-ExportStageRelay($row, $files, $dryRun) {
     throw $bad
   } finally { if ($relayLock) { $relayLock.Dispose() } }
 }
-function Assert-EndedOutputIdle($row) {
+function Assert-EndedOutputIdle($row, $processes) {
   foreach ($dir in @($row.Home,$row.Scope,$row.Dir)) {
     Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
   }
@@ -1055,13 +1023,24 @@ function Assert-EndedOutputIdle($row) {
   if ($row.Kind -eq 'export staging' -and $row.Scope.FullName -ine $row.Home.FullName) {
     $targets = @($row.Scope,$row.Dir)
     $stageRoot = $row.Home
+  }
+  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $processes $stageRoot $now
+  if ($stageRoot) {
     $stagePattern = [regex]::Escape($stageRoot.FullName.Replace('\','/')) + '(?=$|[/]?[\s"''])'
-    foreach ($process in $outputProcesses) {
+    foreach ($process in $processes) {
       if ("$($process.Line) $($process.Image)".Replace('\','/') -match $stagePattern) { throw 'a running process names the export staging root' }
     }
   }
-  foreach ($target in $targets) { Assert-NoProcessUses $target $outputProcesses }
-  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $stageRoot
+  $processTargets = $targets
+  $attemptContext = Get-CleanupAttemptContext $targets
+  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now) -and
+      (Test-CleanupAttemptLeasePresent $attemptContext.Attempt)) {
+    $processTargets = @($targets | Where-Object { $_.FullName -ine $attemptContext.JobHome.FullName })
+  }
+  foreach ($target in $processTargets) { Assert-NoProcessUses $target $processes }
+  if ($attemptContext -and (Test-CleanupProcessNamesAttempt $attemptContext.Attempt $processes)) {
+    throw "a running process names this attempt ($($attemptContext.Attempt.Name))"
+  }
   if (Cleanup-Paused) { throw 'PC pause is active' }
 }
 function Invoke-FinishedOutputCleanup($dryRun, $limit) {
@@ -1074,17 +1053,40 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
     $size = 'not sized'; $lease = $null; $issueLock = $null; $codeLock = $null; $relayLock = $null
     try {
       if (Get-BoardKeepReason $row.Home.FullName) { throw 'on the Board keep list' }
-      $outputProcesses = Get-CommandLines
-      Assert-EndedOutputIdle $row
+      $processes = Get-CommandLines
+      Assert-EndedOutputIdle $row $processes
       if ($row.Kind -eq 'quarantined slot') {
         Invoke-QuarantinedSlotCleanup $row $dryRun
         continue
+      }
+      $attemptContext = Get-CleanupAttemptContext @($row.Home, $row.Scope, $row.Dir)
+      $useAttemptLease = $false
+      if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now)) {
+        if (Test-CleanupAttemptLeasePresent $attemptContext.Attempt) {
+          $useAttemptLease = $true
+        }
+        $donor = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $processes $now
+        if ($donor -and $donor.FullName -ieq $attemptContext.Attempt.FullName) {
+          throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
+        }
       }
       if ($row.Issue) {
         if ($activeLegacy -contains $row.Issue) { throw 'an older runner still holds the issue' }
         $issueLock = Open-CleanupLock (Issue-LockPath $row.Issue $temp) $dryRun
       }
-      $lease = Open-CleanupLock (Join-Path $row.Home.FullName '.voidsworn-run-active') $dryRun
+      if ($useAttemptLease) {
+        $attemptLeasePath = Join-Path $attemptContext.Attempt.FullName '.voidsworn-attempt-active'
+        try { $lease = Open-ExistingCleanupLock $attemptLeasePath $dryRun }
+        catch { throw "attempt lease is held or could not be opened ($($_.Exception.Message))" }
+      } else {
+        $lease = Open-CleanupLock (Join-Path $row.Home.FullName '.voidsworn-run-active') $dryRun
+      }
+      if ($test -and $useAttemptLease -and $env:PC_TEST_AFTER_ATTEMPT_LEASE_TARGET -and $env:PC_TEST_AFTER_ATTEMPT_LEASE_SIBLING -and
+          ($attemptContext.Attempt.FullName -ieq $env:PC_TEST_AFTER_ATTEMPT_LEASE_TARGET)) {
+        $lateSib = $env:PC_TEST_AFTER_ATTEMPT_LEASE_SIBLING
+        $null = [IO.Directory]::CreateDirectory($lateSib)
+        [IO.File]::WriteAllText((Join-Path $lateSib 'status.txt'), "[12/08/2026 15:55:00] job start`r`n")
+      }
       $dir = $row.Dir
       $files = @(Read-OutputInventory $dir)
       $stats = Measure-CleanupDirectory $dir
@@ -1112,8 +1114,15 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         }
       }
       if (-not $dryRun) {
-        $outputProcesses = Get-CommandLines
-        Assert-EndedOutputIdle $row
+        $freshProcesses = Get-CommandLines
+        Assert-EndedOutputIdle $row $freshProcesses
+        if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $freshProcesses $now)) {
+          $heldAttempt = if ($useAttemptLease) { $attemptContext.Attempt } else { $null }
+          $donorNow = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $freshProcesses $now $heldAttempt (-not $useAttemptLease)
+          if ($donorNow -and $donorNow.FullName -ieq $attemptContext.Attempt.FullName) {
+            throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
+          }
+        }
         if ($row.Kind -ne 'export staging') {
           $current = Get-EndedOutputResult $row.Scope
           if ($current.Time -ne $ended.Time -or ($row.Kind -eq 'job scratch' -and $current.State -ne $ended.State)) {
@@ -1249,7 +1258,7 @@ function Write-FolderTime($dir, $since) {
 }
 function Write-CleanupKinds($mode) {
   $rows = @(foreach ($kind in (@('relayed jobs and pictures','Neon T3','Codex sandbox','other existing cleanup') +
-      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' } | Sort-Object))) {
+      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' -or $_ -eq 'ephemeral' } | Sort-Object))) {
     "cleanup $mode - $kind - {0:N3} GB ($([long]$script:freedByKind[$kind]) bytes)" -f ([long]$script:freedByKind[$kind] / 1GB)
   })
   foreach ($row in $rows) { Log $row }
@@ -1314,6 +1323,375 @@ function Get-DeepChildren($path, $pattern) {
   catch { Log "deep cleanup kept: $path ($($_.Exception.Message))"; return }
   try { @($dir.EnumerateDirectories()) | Where-Object { $_.Name -match $pattern } }
   catch { if (-not (Skip-VanishedFolder $_ $dir)) { throw } }
+}
+# Issue 3380: Board picture relays leave standalone checkouts beside their results.
+function Get-BoardRelayClones($issueDir) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $issueDir.FullName -Force)
+  foreach ($dir in $issueDir.EnumerateDirectories()) {
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      Log "kept $($dir.FullName) (relay clone scan never enters links)"
+      continue
+    }
+    try { $gitDir = Get-Item -LiteralPath (Join-Path $dir.FullName '.git') -Force }
+    catch [System.Management.Automation.ItemNotFoundException] { continue }
+    # Use creation time on the PC: a later edit to an old checkout does not make it the rerun copy.
+    $stamp = if ($IsLinux) { $dir.LastWriteTimeUtc } else { $dir.CreationTimeUtc }
+    [pscustomobject]@{ Dir = $dir; GitDir = $gitDir; Stamp = $stamp }
+  }
+}
+function Get-BoardRelayIssueState($issue) {
+  try { $record = Require-Gh 'GET' "issues/$issue" }
+  catch { throw "GitHub could not confirm the state of issue #$issue" }
+  if ($record.number -ne $issue -or $record.pull_request -or $record.state -cnotin @('open','closed')) {
+    throw "GitHub could not confirm the state of issue #$issue"
+  }
+  return $record.state
+}
+function Get-JoinedFilesSha256([string[]]$paths) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $buf = New-Object byte[] 1048576
+  try {
+    foreach ($filePath in $paths) {
+      $stream = [IO.File]::Open($filePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+      try {
+        while (($read = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+          $null = $sha.TransformBlock($buf, 0, $read, $null, 0)
+        }
+      } finally { $stream.Dispose() }
+    }
+    $null = $sha.TransformFinalBlock($buf, 0, 0)
+    return ([BitConverter]::ToString($sha.Hash).Replace('-', '').ToLowerInvariant())
+  } finally { $sha.Dispose() }
+}
+function Get-BoardRelayPlainFile([string]$rootPath, [string]$rel, [string]$label) {
+  $fullPath = Join-Path $rootPath ($rel.Replace('/', [IO.Path]::DirectorySeparatorChar))
+  $prefix = [IO.Path]::GetFullPath($rootPath).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+  if (-not [IO.Path]::GetFullPath($fullPath).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "$label escapes clone root: $rel"
+  }
+  $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction SilentlyContinue
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "$label is missing or not a plain file: $rel"
+  }
+  Assert-PlainDirectory $item.Directory
+  return $item
+}
+function Resolve-BoardRelayJoinedFiles([string]$path, [string[]]$argsGit, [string[]]$untracked) {
+  # Issue 3403: allow untracked joined outputs only when every untracked file is named in a tracked whole-file sha256 list
+  # beside a tracked JOIN*.bat, its tracked split parts are present and unchanged, and their lengths match. Hashing runs later,
+  # after all cheap checks and the GitHub commit proof pass.
+  $indexFiles = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','ls-files','-v')))
+  if ($gitExit -ne 0) { throw 'tracked files could not be checked' }
+  $indexSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($line in $indexFiles) {
+    if ($line -cnotmatch '\AH (.+)\z') { throw 'checkout has uncommitted or untracked files' }
+    $null = $indexSet.Add($Matches[1])
+  }
+  $treeLines = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','ls-tree','-r','-l','--full-tree','HEAD')))
+  if ($gitExit -ne 0) { throw 'tracked tree could not be checked' }
+  $trackedBlobs = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  $byDir = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  foreach ($line in $treeLines) {
+    if ($line -cnotmatch '\A(100644|100755) blob ([0-9a-f]{40}) +([0-9]+)\t(.+)\z') { continue }
+    $rel = $Matches[4]
+    if (-not $indexSet.Contains($rel)) { continue }
+    $slash = $rel.LastIndexOf('/')
+    $dirKey = if ($slash -ge 0) { $rel.Substring(0, $slash) } else { '' }
+    $leaf = if ($slash -ge 0) { $rel.Substring($slash + 1) } else { $rel }
+    $entry = [pscustomobject]@{ Rel = $rel; Dir = $dirKey; Leaf = $leaf; Oid = $Matches[2]; Size = [long]$Matches[3] }
+    $trackedBlobs[$rel] = $entry
+    if (-not $byDir.ContainsKey($dirKey)) { $byDir[$dirKey] = [Collections.Generic.List[object]]::new() }
+    $byDir[$dirKey].Add($entry)
+  }
+  $expectedHashes = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($dirKey in ($byDir.Keys | Sort-Object)) {
+    $items = $byDir[$dirKey]
+    $joinBats = @($items | Where-Object { $_.Leaf -imatch '\AJOIN[A-Za-z0-9_.-]*\.bat\z' -and $_.Size -le 1MB })
+    if (-not $joinBats.Count) { continue }
+    $joinTexts = [Collections.Generic.List[string]]::new()
+    foreach ($bat in $joinBats) {
+      $null = Get-BoardRelayPlainFile $path $bat.Rel 'tracked JOIN bat'
+      $batLines = @(Read-CleanupGit ($argsGit + @('cat-file','blob',$bat.Oid)))
+      if ($gitExit -ne 0) { throw "could not read tracked JOIN bat: $($bat.Rel)" }
+      $joinTexts.Add(($batLines -join "`n"))
+    }
+    $allJoinText = $joinTexts -join "`n"
+    $shaLists = @($items | Where-Object {
+      $_.Size -le 1MB -and (
+        $_.Leaf -imatch '\A(?:[A-Za-z0-9_.-]+_)?whole_sha256\.txt\z' -or
+        ($_.Leaf -imatch '\A(?:[A-Za-z0-9_.-]+_)?sha256\.txt\z' -and
+         $allJoinText.IndexOf($_.Leaf, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+      )
+    })
+    foreach ($listFile in $shaLists) {
+      $null = Get-BoardRelayPlainFile $path $listFile.Rel 'tracked sha256 list'
+      $lines = @(Read-CleanupGit ($argsGit + @('cat-file','blob',$listFile.Oid)))
+      if ($gitExit -ne 0) { throw "could not read tracked sha256 list: $($listFile.Rel)" }
+      $first = $true
+      foreach ($rawLine in $lines) {
+        $text = ([string]$rawLine).TrimEnd("`r")
+        if ($first) { $text = $text.TrimStart([char]0xFEFF); $first = $false }
+        if (-not $text.Trim()) { continue }
+        if ($text -cnotmatch '\A([0-9a-fA-F]{64})(?:  | \*)(.+)\z') {
+          throw "unreadable tracked sha256 list: $($listFile.Rel)"
+        }
+        $hash = $Matches[1].ToLowerInvariant()
+        $listed = $Matches[2].Replace('\', '/')
+        while ($listed.StartsWith('./')) { $listed = $listed.Substring(2) }
+        if (-not $listed -or $listed.StartsWith('/') -or $listed.EndsWith('/') -or
+            $listed -match '(?:\A|/)\.\.(?:/|\z)' -or $listed -match '\A[A-Za-z]:' -or $listed.Contains('//')) {
+          throw "invalid path in tracked sha256 list: $($listFile.Rel)"
+        }
+        $fullRel = if ($dirKey) { "$dirKey/$listed" } else { $listed }
+        if ($expectedHashes.ContainsKey($fullRel) -and $expectedHashes[$fullRel] -cne $hash) {
+          throw "conflicting sha256 entries for joined file: $fullRel"
+        }
+        $expectedHashes[$fullRel] = $hash
+      }
+    }
+  }
+  $joined = [Collections.Generic.List[object]]::new()
+  foreach ($rel in ($untracked | Sort-Object)) {
+    if (-not $expectedHashes.ContainsKey($rel)) {
+      if (-not $expectedHashes.Count) { throw "checkout has uncommitted or untracked files (no tracked whole-file sha256 list for $rel)" }
+      throw "checkout has uncommitted or untracked files ($rel is not in a tracked whole-file sha256 list)"
+    }
+    $wholeItem = Get-BoardRelayPlainFile $path $rel 'joined output'
+    $partPrefix = "$rel.part"
+    [string[]]$partRels = @($trackedBlobs.Keys | Where-Object {
+      $_.StartsWith($partPrefix, [StringComparison]::Ordinal) -and
+      $_.Substring($partPrefix.Length) -cmatch '\A(?:[0-9]{2,}|[a-z]{2,})\z'
+    })
+    if (-not $partRels.Count) { throw "checkout has uncommitted or untracked files ($rel has no tracked split parts)" }
+    [Array]::Sort($partRels, [StringComparer]::Ordinal)
+    $partPaths = [Collections.Generic.List[string]]::new()
+    $partMeta = [Collections.Generic.List[object]]::new()
+    $partsBytes = 0L
+    foreach ($partRel in $partRels) {
+      $partItem = Get-BoardRelayPlainFile $path $partRel 'tracked split part'
+      $partsBytes += $partItem.Length
+      $partPaths.Add($partItem.FullName)
+      $partMeta.Add([pscustomobject]@{ FullName = $partItem.FullName; Length = $partItem.Length; LastWriteTimeUtc = $partItem.LastWriteTimeUtc })
+    }
+    if ($partsBytes -ne $wholeItem.Length) {
+      throw "checkout has uncommitted or untracked files (joined file size differs from tracked split parts: $rel)"
+    }
+    $joined.Add([pscustomobject]@{
+      Rel = $rel
+      FullPath = $wholeItem.FullName
+      ExpectedSha256 = $expectedHashes[$rel]
+      Length = $wholeItem.Length
+      LastWriteTimeUtc = $wholeItem.LastWriteTimeUtc
+      PartPaths = @($partPaths)
+      PartMeta = @($partMeta)
+    })
+  }
+  return ,@($joined)
+}
+function Assert-BoardRelayJoinedMeta([string]$fullPath, [long]$length, [DateTime]$mtime, [string]$label) {
+  $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction SilentlyContinue
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $item.Length -ne $length -or $item.LastWriteTimeUtc -ne $mtime) {
+    throw "$label changed during proof"
+  }
+  Assert-PlainDirectory $item.Directory
+}
+function Assert-BoardRelayJoinedFiles($joined) {
+  foreach ($entry in $joined) {
+    Assert-BoardRelayJoinedMeta $entry.FullPath $entry.Length $entry.LastWriteTimeUtc "joined output $($entry.Rel)"
+    foreach ($part in $entry.PartMeta) {
+      Assert-BoardRelayJoinedMeta $part.FullName $part.Length $part.LastWriteTimeUtc "tracked split part for $($entry.Rel)"
+    }
+    $actualSha = Get-JoinedFilesSha256 @($entry.FullPath)
+    if ($actualSha -cne $entry.ExpectedSha256) {
+      throw "joined file sha256 mismatch: $($entry.Rel)"
+    }
+    $partsSha = Get-JoinedFilesSha256 $entry.PartPaths
+    if ($partsSha -cne $entry.ExpectedSha256) {
+      throw "tracked split parts do not rebuild $($entry.Rel)"
+    }
+    Assert-BoardRelayJoinedMeta $entry.FullPath $entry.Length $entry.LastWriteTimeUtc "joined output $($entry.Rel)"
+    foreach ($part in $entry.PartMeta) {
+      Assert-BoardRelayJoinedMeta $part.FullName $part.Length $part.LastWriteTimeUtc "tracked split part for $($entry.Rel)"
+    }
+  }
+}
+function Get-BoardRelayJoinedStamp($joined) {
+  (@($joined | ForEach-Object {
+    $parts = (@($_.PartMeta | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }) -join ';')
+    "$($_.Rel)|$($_.ExpectedSha256)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)|$parts"
+  }) -join "`n")
+}
+function Get-RelayInputPublishedTips($step) {
+  $tips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($second in @($true, $false)) {
+    if ($test) {
+      $configured = if ($second) { $env:PC_TEST_RELAY2_SOURCE } else { $env:PC_TEST_RELAY_SOURCE }
+      if (-not $configured) { continue }
+    }
+    $source = Get-OriginRelayUrl -Second:$second
+    $refs = Invoke-BoundedMirrorGit @('ls-remote','--heads',$source,'refs/heads/pc-in-*') 30 $step -NativeGit
+    if ($refs.Code -ne 0) { throw "$step could not be checked on GitHub" }
+    foreach ($line in (($refs.Lines -join "`n") -split "`r?`n")) {
+      if ($line -cmatch '\A([0-9a-f]{40})\trefs/heads/pc-in-\S+\z') { $null = $tips.Add($Matches[1]) }
+    }
+  }
+  return ,$tips
+}
+function Read-BoardRelayCloneState($dir) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
+  $path = $dir.FullName
+  $store = Join-Path $path '.git'
+  $gitDir = Get-Item -LiteralPath $store -Force
+  if ($gitDir -isnot [IO.DirectoryInfo]) { throw 'linked worktree or external Git directory' }
+  Assert-PlainDirectory $gitDir
+  Assert-NoGitLocalState $path
+  if (Test-Path -LiteralPath (Join-Path $store 'info/grafts')) { throw 'Git ancestry uses local grafts' }
+  $argsGit = @('--no-replace-objects','--git-dir',$store,'--work-tree',$path,'-c','core.longpaths=true')
+  $head = @(Read-CleanupGit ($argsGit + @('rev-parse','--verify','HEAD^{commit}')))
+  if ($gitExit -ne 0 -or $head.Count -ne 1 -or $head[0] -cnotmatch '\A[0-9a-f]{40}\z') {
+    throw 'HEAD is not a 40-hex commit'
+  }
+  $status = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','status','--porcelain','--ignored=no','--untracked-files=all','--ignore-submodules=none')))
+  if ($gitExit -ne 0) { throw 'Git status could not be checked' }
+  $untracked = [Collections.Generic.List[string]]::new()
+  foreach ($line in $status) {
+    if ($line -cnotmatch '\A\?\? (.+)\z') { throw 'checkout has uncommitted or untracked files' }
+    $raw = $Matches[1]
+    if ($raw.StartsWith('"')) { throw 'checkout has uncommitted or untracked files' }
+    $rel = $raw.Replace('\','/')
+    if ($rel.EndsWith('/') -or $rel.StartsWith('/') -or $rel -match '(?:\A|/)\.\.(?:/|\z)' -or $rel -match '\A[A-Za-z]:') {
+      throw 'checkout has uncommitted or untracked files'
+    }
+    $untracked.Add($rel)
+  }
+  # Ignored files can be the only copy of a PC-built ship model, bake or gen scene (godot/.gitignore ignores
+  # assets/ships/*/ and gen/). Only Godot's rebuildable import cache may be left behind in a clone that goes.
+  # traditional + all lists every ignored file one by one (matching would print an ignored folder as one line). Each must
+  # be a file Godot regenerates under a .godot/ folder (Test-GeneratedImportFile, the runner's exact list); anything else,
+  # .import sidecars included, keeps the clone (Artoo on PR 3385).
+  $ignored = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','status','--porcelain','--ignored=traditional','--untracked-files=all','--ignore-submodules=none')))
+  if ($gitExit -ne 0) { throw 'ignored files could not be checked' }
+  foreach ($line in $ignored) {
+    if ($line -cnotmatch '\A!! (.+)\z') { continue }
+    $rel = $Matches[1].Trim('"').Replace('\','/')
+    if ($rel.EndsWith('/') -or $rel -cnotmatch '(?:\A|/)\.godot/(.+)\z' -or -not (Test-GeneratedImportFile $Matches[1])) {
+      throw "ignored file is not a known rebuildable cache: $rel"
+    }
+  }
+  $null = Read-CleanupGit ($argsGit + @('show-ref','--verify','--quiet','refs/stash'))
+  if ($gitExit -ne 1) { throw 'checkout has a stash or stash could not be checked' }
+  $worktrees = @(Read-CleanupGit ($argsGit + @('worktree','list','--porcelain')))
+  if ($gitExit -ne 0 -or @($worktrees -like 'worktree *').Count -ne 1) { throw 'checkout has worktree links or worktrees could not be checked' }
+  # A clean HEAD can still hide a local-only branch or earlier work in a reflog.
+  $branches = @(Read-CleanupGit ($argsGit + @('for-each-ref','--format=%(objectname)','refs/heads')))
+  if ($gitExit -ne 0) { throw 'local branches could not be checked' }
+  $reflogs = @(Read-CleanupGit ($argsGit + @('reflog','show','--all','--format=%H')))
+  if ($gitExit -ne 0) { throw 'reflogs could not be checked' }
+  $joined = if ($untracked.Count) { @(Resolve-BoardRelayJoinedFiles $path $argsGit @($untracked)) } else { @() }
+  [pscustomobject]@{
+    Pins = @($head + $branches + $reflogs | Select-Object -Unique)
+    Joined = @($joined)
+  }
+}
+function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
+  $tips = $null; $tipFailure = ''
+  $relayInTips = $null; $relayInFailure = ''
+  $script:cleanupKind = 'finished relay clone'
+  foreach ($issueDir in (Get-DeepChildren (Join-Path $root 'board') '\Aissue-[1-9][0-9]*\z' | Sort-Object Name)) {
+    if (Test-DeepTarget) { return }
+    if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: Board relay clones remain to be checked'; return }
+    try { $clones = @(Get-BoardRelayClones $issueDir | Sort-Object Stamp, @{Expression={$_.Dir.Name}}) }
+    catch { Log "kept $($issueDir.FullName) (relay clone scan: $($_.Exception.Message))"; continue }
+    if (-not $clones.Count) { continue }
+    $issue = $issueDir.Name.Substring(6)
+    $newest = $clones[-1].Stamp
+    $issueLock = $null
+    try {
+      if ($activeLegacy -contains $issue) { throw 'an older runner still holds the issue' }
+      $issueLock = Open-CleanupLock (Issue-LockPath $issue $temp) $dryRun
+      $state = Get-BoardRelayIssueState $issue
+      foreach ($row in $clones) {
+        if (Test-DeepTarget) { return }
+        if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: Board relay clones remain to be checked'; return }
+        Step-JanitorGpu
+        $dir = $row.Dir
+        $path = $dir.FullName
+        $mirrorLock = $null
+        try {
+          if ($dir.Parent.FullName -ne $issueDir.FullName) { throw 'not a direct child of the Board issue folder' }
+          if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
+          if ($state -ceq 'open' -and $row.Stamp -eq $newest) { throw "newest clone of open issue #$issue" }
+          if ($row.GitDir -isnot [IO.DirectoryInfo]) { throw 'linked worktree or external Git directory' }
+          $processes = Get-CommandLines
+          Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName) $processes
+          Assert-NoProcessUses $dir $processes
+          if (Cleanup-Paused) { throw 'PC pause is active' }
+          $stats = Measure-CleanupDirectory $dir
+          $cloneState = Read-BoardRelayCloneState $dir
+          $pins = @($cloneState.Pins)
+          if ($null -eq $tips -and -not $tipFailure) {
+            try { $tips = Get-CleanupPublishedTips 'relay clone commits' }
+            catch { $tipFailure = $_.Exception.Message }
+          }
+          if ($tipFailure) { throw $tipFailure }
+          foreach ($pin in $pins) {
+            if (Test-CleanupPublishedCommit $pin $tips @($row.GitDir.FullName)) { continue }
+            $inMirror = $false
+            if (Test-Path -LiteralPath $mirror -PathType Container) {
+              Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
+              try {
+                if (-not $dryRun) { $mirrorLock = Open-CleanupLock "$mirror.lock" }
+                if (-not (Test-Path -LiteralPath (Join-Path $mirror 'info/grafts')) -and
+                    (Test-CleanupPublishedCommit $pin $tips @($mirror))) { $inMirror = $true }
+              } finally { if ($mirrorLock) { $mirrorLock.Dispose(); $mirrorLock = $null } }
+            }
+            if ($inMirror) { continue }
+            if ($null -eq $relayInTips -and -not $relayInFailure) {
+              try { $relayInTips = Get-RelayInputPublishedTips 'relay clone commits' }
+              catch { $relayInFailure = $_.Exception.Message }
+            }
+            if ($relayInFailure) { throw $relayInFailure }
+            if (Test-CleanupPublishedCommit $pin $relayInTips @($row.GitDir.FullName)) { continue }
+            $what = if ($pin -ceq $pins[0]) { 'HEAD' } else { 'local commit' }
+            throw "$what $pin is not confirmed on GitHub"
+          }
+          if ($cloneState.Joined.Count) { Assert-BoardRelayJoinedFiles $cloneState.Joined }
+          $size = Format-CleanupSize $stats
+          if (-not $dryRun) {
+            # Recheck the rerun copy, Git state and live guards after the potentially slow size, publication and hash proof.
+            $current = @(Get-BoardRelayClones $issueDir | Sort-Object Stamp -Descending)
+            $same = $current | Where-Object { $_.Dir.FullName -eq $path } | Select-Object -First 1
+            if (-not $same -or $same.Stamp -ne $row.Stamp) { throw 'checkout changed during proof' }
+            if ($same.Stamp -eq $current[0].Stamp -and (Get-BoardRelayIssueState $issue) -ceq 'open') {
+              throw "newest clone of open issue #$issue"
+            }
+            Assert-PlainDirectory (Get-Item -LiteralPath $path -Force)
+            Assert-NoLinkedChildren $path
+            $recheck = Read-BoardRelayCloneState $dir
+            if ((@($recheck.Pins) -join ',') -cne ($pins -join ',')) { throw 'Git history changed during proof' }
+            if ((Get-BoardRelayJoinedStamp $recheck.Joined) -cne (Get-BoardRelayJoinedStamp $cloneState.Joined)) {
+              throw 'joined files changed during proof'
+            }
+            $script:boardKeep = Read-JanitorKeepList
+            if (Get-BoardKeepReason $path) { throw 'on the Board keep list' }
+            $processes = Get-CommandLines
+            Assert-NoCleanupScriptReference $root @($dir) @($issueDir.FullName) $processes
+            Assert-NoProcessUses $dir $processes
+            if (Cleanup-Paused) { throw 'PC pause is active' }
+            Remove-CleanupDirectory $dir
+            $size = $size.Replace('would be freed', 'freed')
+          }
+          Add-WouldFree $stats
+          $joinedNote = if ($cloneState.Joined.Count) { "; $($cloneState.Joined.Count) joined outputs match tracked sha256 list" } else { '' }
+          Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $path ($size; relay clone: HEAD $($pins[0]) confirmed on GitHub$joinedNote)"
+        } catch { Log "kept $path (relay clone: $($_.Exception.Message))" }
+        finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
+      }
+    } catch {
+      foreach ($row in $clones) { Log "kept $($row.Dir.FullName) (relay clone: $($_.Exception.Message))" }
+    } finally { if ($issueLock) { $issueLock.Dispose() } }
+  }
 }
 function Read-DeepFile($path) {
   $file = Get-Item -LiteralPath $path -Force
@@ -1507,7 +1885,7 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
   $runsDir = $entries | Where-Object { $_.Name -eq 'runs' }
   foreach ($entry in $entries) {
     if ($entry -is [IO.DirectoryInfo] -and $entry.Name -in @('tool','repo','runs','sheets')) { continue }
-    if ($entry -is [IO.FileInfo] -and $entry.Name -in @('.voidsworn-run-active','done.txt','status.txt','result.txt',
+    if ($entry -is [IO.FileInfo] -and $entry.Name -in @('.voidsworn-run-active','.voidsworn-attempt-active','done.txt','status.txt','result.txt',
         'git_repo.txt','git_tool.txt','preflight.txt','scratch_path.txt','tools.cmd','tools_refresh.txt')) { continue }
     throw "not a recognised capture output: $($entry.Name)"
   }
@@ -2103,7 +2481,8 @@ if ($trigger -eq '--after-export') {
     Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
     $script:log = Open-JanitorLog $root
     $now = [DateTime]::UtcNow
-    if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+    if ($test -and $env:PC_TEST_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime }
+    elseif ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
     Log "janitor --after-export at $($now.ToString('o'))"
     if (Cleanup-Paused) { Log 'janitor skipped during the PC pause'; exit 0 }
     $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0; $script:freedByKind = @{}
@@ -2136,7 +2515,8 @@ $reportDisk = $false; $startedScan = $false
 try {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   if (-not $dryRun) { $script:log = Open-JanitorLog $root }
-  if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+  if ($test -and $env:PC_TEST_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime }
+  elseif ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
   $mode = if ($dryRun) { 'dry run' } elseif ($automatic) { $trigger } else { 'manual' }
   Log "janitor $mode at $($now.ToString('o'))"
   if (-not $dryRun) { Log "janitor script: $PSCommandPath" }
@@ -2218,8 +2598,10 @@ try {
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
   $script:finishedOutputHolds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-  if (($dryRun -or $trigger -eq '--low-space') -and -not (Test-DeepTarget)) {
+  if (-not (Test-DeepTarget)) {
+    Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
+    Invoke-EphemeralCleanup $dryRun $mirror $capSeconds
   }
   # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
   $script:cleanupKind = 'Neon T3'
@@ -2337,10 +2719,12 @@ try {
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
   }
-  # Issue 3192: its own logged step after every scan, outside the scan budget. Previews until the Board's switch file.
+  # Issue 3192 / 3397: local mirror trims after every scan, outside the scan budget. Each mirror has its own switch file.
   if ($dryRun -or $trigger -in @('--nightly','--live')) {
     try { Invoke-RelayMirrorTrim $dryRun }
     catch { Log "relay mirror trim skipped: $($_.Exception.Message)" }
+    try { Invoke-RelayMirrorTrim $dryRun -Second }
+    catch { Log "relay2 mirror trim skipped: $($_.Exception.Message)" }
   }
   # Dec 7 2026: voidsworn-relay-2's size every run; its retention prune with the trim (previews until the Board's switch).
   Write-Relay2Size

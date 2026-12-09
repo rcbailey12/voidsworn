@@ -97,7 +97,7 @@ static func nova(fx, ship, target: Vector3, pace: float, style: String) -> float
 		mat.set_shader_parameter("min_pixels", 42.0)
 		mat.set_shader_parameter("soft_flash", 1.0)
 		mat.set_shader_parameter("calm_intensity", 0.4)
-		fx.light(target, impact, 0.39, 6.0, trim, 0, 32.0)
+		fx.light(target, impact, 0.39, 6.0, trim, 0, 32.0, false, true)
 		fx.ring(target, Vector3.UP, impact, 0.65, trim, 1.9, 5.0, 37.0, 1 if ship.faction == "voidsworn" else _shape(ship), 0.0, 0.0, 94.0)
 		fx.dst(target, impact, 0.48, 6.0, 40.0, 0, 0.62)
 		if crown:

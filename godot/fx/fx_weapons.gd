@@ -35,6 +35,7 @@ const FLOOK := preload("res://fx/faction_look.gd")
 const THORN := preload("res://fx/fx_acid_thorn.gd")   # issue 1877: Acid Thorns, the Chorus close-in weapon
 const SPECIAL := preload("res://fx/fx_special.gd")
 const HT := preload("res://render/hull_table.gd")   # issue 2499: attack-run and launch craft draw at the one craft length
+const FLIPS := preload("res://fx/fx_flipbook_batch.gd")   # issue 3063: background weapon gas flipbooks, one draw per kind
 
 const LOOK_BY_ID := {
 	"battery": "macro", "hbattery": "macro", "autocannon": "auto", "turret": "las", "laser": "plasma_cannon", "turbo": "plasma",
@@ -1125,8 +1126,20 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
 		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> void:
 	var seed: float = fx.rng.randf()
+	# Issue 3063: plain gas flipbooks thin with the background (a booked flash piece always draws: it reads who fired).
+	# After the seed, so a thinned piece leaves fx.rng's sequence as it was.
+	var director = fx.get("director")
+	if flash < 0.0 and director != null and not director.keep("flipbook", p):
+		return
+	# Issue 3063: a plain background flipbook draws as one instance of its kind's batch (fx_flipbook_batch.gd).
+	var batched: bool = flash < 0.0 and director != null and director.batch_gas(p)
 	fx.record_spawn(src, p, true)
 	fx.later(T, func l_wgas() -> void:
+		var batch = _flip_batch(fx, kind) if batched else null
+		if batch != null:
+			batch.emit(p + axis * size * 0.42 * directional, T, life, size * fx.unit, px, strength, directional, axis,
+				velocity, col, opacity, seed * TAU)
+			return
 		var mi: MeshInstance3D = fx.picture("wgas|" + kind, func() -> ShaderMaterial: return _weapon_gas_material(fx, kind), "fx_weapon_" + kind)
 		mi.extra_cull_margin = size * 3.0 + velocity.length() * life
 		var m := mi.material_override as ShaderMaterial
@@ -1155,6 +1168,21 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		mi.global_position = p + axis * size * 0.42 * directional
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)
+
+
+# Issue 3063: this kind's background flipbook batch, made the first time it is asked for; null when it cannot batch (a
+# bench-only routed bake, or the shader no longer matches, which fx_instance_shader.gd names in an error).
+static func _flip_batch(fx, kind: String):
+	var batches = fx.get("flip_batches")
+	if batches == null:
+		return null
+	if not batches.has(kind):
+		var m := _weapon_gas_material(fx, kind)
+		var routed := m.has_meta("route")
+		_weapon_shader(fx)
+		batches[kind] = FLIPS.new(fx, kind, 160, fx.dstate["weapon_flipbook_code"], null if routed else m)
+	var b = batches[kind]
+	return b if b.ok else null
 
 
 # The review capture draws the pre-Cone-B look ("today") for its before stills. The game never sets this.
@@ -2422,6 +2450,28 @@ static func release_projectiles(fx) -> void:
 		_release_projectile_trail(shot.get("trail", {}))
 	for trail in fx.dstate.get("ptrails", []):
 		_release_projectile_trail(trail)
+
+
+# Issue 3055: a battle stage between battles drops the shots in flight and their trails, and keeps the pooled stock.
+static func release_live_projectiles(fx) -> void:
+	THORN.release_bodies(fx)
+	for shot in fx.dstate.get("proj", []):
+		var body = shot.get("mesh")
+		if is_instance_valid(body) and not _pooled(fx, body):
+			body.hide()
+			body.queue_free()
+		elif is_instance_valid(body):
+			body.hide()
+		_release_projectile_trail(shot.get("trail", {}))
+	for trail in fx.dstate.get("ptrails", []):
+		_release_projectile_trail(trail)
+
+
+static func _pooled(fx, body) -> bool:
+	for stock in fx.dstate.get("projectile_pool", {}).values():
+		if (stock as Array).has(body):
+			return true
+	return false
 
 
 static func _release_projectile_trail(trail: Dictionary) -> void:

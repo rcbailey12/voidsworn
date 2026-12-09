@@ -3536,11 +3536,11 @@ void fragment() {
 	float trim_weight = exposed_stock && section_role == 0 ? 0.55 : 1.0;
 	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
 		texture(base_orm, UV).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
-	// Chorus bone is dry and the muscle has only a faint wet sheen. No polish or metal from imported maps.
+	// Keep even the exposed muscle satin. The light must not turn a torn lip into a mirror.
 	if (dressed) {
-		ROUGHNESS = mix(chitin ? 0.62 : mix(0.71, 0.23, wet_layer), orm.g, has_orm ? 0.20 : 0.0);
+		ROUGHNESS = max(0.56, mix(chitin ? 0.66 : mix(0.74, 0.60, wet_layer), orm.g, has_orm ? 0.20 : 0.0));
 		METALLIC = 0.0;
-		SPECULAR = (chitin ? 0.22 : mix(0.15, 0.46, wet_layer)) * ao;
+		SPECULAR = (chitin ? 0.18 : mix(0.14, 0.19, wet_layer)) * ao;
 	} else if (chitin) {
 		ROUGHNESS = 0.53;
 		METALLIC = 0.0;
