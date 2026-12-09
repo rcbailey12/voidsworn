@@ -92,6 +92,8 @@ var pending_bakes := 0
 # Issue 1434: the battle's sliced load sets this for build(), which then yields a frame between its big steps (and the
 # living terrain's); every other caller leaves it off and build() runs straight through in one call, as before.
 var slice_yield := false
+var title_backdrop := false
+var _ephemeral_bakes: Array[String] = []
 var rock_stock: Variant = null   # Optional stage-owned immutable MultiMeshes, never node, material or decal state.
 var repeat_layout := false
 var _slice_started := 0
@@ -218,9 +220,17 @@ func begin_world_slice() -> void:
 	_slice_started = Time.get_ticks_usec()
 
 
+func _exit_tree() -> void:
+	for k in _ephemeral_bakes:
+		BAKER.evict_memory(k)
+	_ephemeral_bakes.clear()
+
+
 func build(view: Dictionary, opts: Dictionary) -> void:
 	var t0 := Time.get_ticks_usec()
 	_slice_started = t0
+	title_backdrop = bool(opts.get("title_backdrop", false))
+	_ephemeral_bakes.clear()
 	_backdrop_angle_max = 0.0
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
@@ -671,9 +681,16 @@ func _load_sky(lamps: Array) -> void:
 	var mat := _sky_mat
 	# Issue 1502 / 2662 (Run 1 preview-only gate): ordinary battles keep RGBA8; preview or VS_SKY_HDR_BAKE=1 uses RGBA16F.
 	var use_hdr := _sky_hdr_enabled()
-	var img: Image = await _baker.bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
-	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat: return
-	var tex := BAKER.texture(img)
+	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
+	var ephemeral := title_backdrop and not BAKER.has_cached(req_key)
+	if ephemeral and not _ephemeral_bakes.has(req_key):
+		_ephemeral_bakes.append(req_key)
+	var img: Image = await _baker.result(req_key)
+	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat:
+		if ephemeral:
+			BAKER.evict_memory(req_key)
+		return
+	var tex := BAKER.texture(img, not title_backdrop)
 	mat.set_shader_parameter("neb_tex", tex)
 	SKEEP.event("sky nebula map set (%dx%d)" % [img.get_width(), img.get_height()])
 	mat.set_shader_parameter("has_neb", 1.0)
@@ -1150,13 +1167,29 @@ func _bake_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int, size: Vector2i) -> void:
 	var params := {"seed": float(bake_seed % 997) * 0.71, "kind": int(P["kind"]), "ca": P["a"], "cb": P["b"], "cc": P["c"], "pass_id": 0}
 	var code := PL.bake_code()
-	var a: Image = await _baker.bake(key + "|a", code, params, size, 16)
-	if not is_inside_tree() or a == null or not is_instance_valid(m) or not is_instance_valid(_baker): return
+	var key_a: String = _baker.request_bake(key + "|a", code, params, size, 16)
+	var eph_a := title_backdrop and not BAKER.has_cached(key_a)
+	if eph_a and not _ephemeral_bakes.has(key_a):
+		_ephemeral_bakes.append(key_a)
+	var a: Image = await _baker.result(key_a)
+	if not is_inside_tree() or a == null or not is_instance_valid(m) or not is_instance_valid(_baker):
+		if eph_a:
+			BAKER.evict_memory(key_a)
+		return
 	params["pass_id"] = 1
-	var b: Image = await _baker.bake(key + "|b", code, params, size, 16)
-	if not is_inside_tree() or b == null or not is_instance_valid(m): return
-	m.set_shader_parameter("tex_a", BAKER.texture(a))
-	m.set_shader_parameter("tex_b", BAKER.texture(b))
+	var key_b: String = _baker.request_bake(key + "|b", code, params, size, 16)
+	var eph_b := title_backdrop and not BAKER.has_cached(key_b)
+	if eph_b and not _ephemeral_bakes.has(key_b):
+		_ephemeral_bakes.append(key_b)
+	var b: Image = await _baker.result(key_b)
+	if not is_inside_tree() or b == null or not is_instance_valid(m):
+		if eph_a:
+			BAKER.evict_memory(key_a)
+		if eph_b:
+			BAKER.evict_memory(key_b)
+		return
+	m.set_shader_parameter("tex_a", BAKER.texture(a, not title_backdrop))
+	m.set_shader_parameter("tex_b", BAKER.texture(b, not title_backdrop))
 	m.set_shader_parameter("has_tex", 1.0)
 	SKEEP.event("backdrop planet maps set")
 

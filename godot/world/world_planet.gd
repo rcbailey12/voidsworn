@@ -66,7 +66,7 @@ static func shader(code: String) -> Shader:
 # Dresses the board's planet sphere and its air shell for one battle. Waits for the maps (the battle's loading cover is
 # still up, board.gd wait_planet); until then, and wherever maps cannot be made or miss the cover, the sphere draws a
 # procedural stand-in in the look's own palette (noise land, seas on a terran world, weather), never a plain ball.
-static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind: int, seed_v: int, sun_position: Vector3) -> void:
+static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind: int, seed_v: int, sun_position: Vector3, ephemeral := false) -> void:
 	var L: Dictionary = BOARD_LOOKS.get(look_kind, BOARD_LOOKS[0])
 	var r := RandomNumberGenerator.new()
 	r.seed = hash(["board_planet", seed_v, look_kind])
@@ -126,12 +126,22 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 	var job := board_job(look_kind, seed_v)
 	var size: Vector2i = job.size
 	# One urgent job, ahead of the far backdrops. Its third image is float relief.
-	var maps: Array = await baker.board_maps(job.key, job.code, job.params, size)
-	if not is_instance_valid(planet) or maps.size() != 3: return
-	if planet.get_meta("planet_frozen", false): return   # the loading cover already lifted (board.gd wait_planet)
-	stand_in.set_shader_parameter("tex_a", baker.texture(maps[0]))
-	stand_in.set_shader_parameter("tex_b", baker.texture(maps[1]))
-	stand_in.set_shader_parameter("tex_h", baker.texture(maps[2]))
+	var req_key: String = baker.request_board_maps(job.key, job.code, job.params, size)
+	var newly_baked := ephemeral and not BK.has_cached(req_key)
+	if newly_baked and is_instance_valid(planet):
+		planet.set_meta("ephemeral_bake_key", req_key)
+	var maps: Array = await baker.board_result(req_key)
+	if not is_instance_valid(planet) or maps.size() != 3:
+		if newly_baked:
+			BK.evict_memory(req_key)
+		return
+	if planet.get_meta("planet_frozen", false):
+		if newly_baked:
+			BK.evict_memory(req_key)
+		return   # the loading cover already lifted (board.gd wait_planet)
+	stand_in.set_shader_parameter("tex_a", baker.texture(maps[0], not ephemeral))
+	stand_in.set_shader_parameter("tex_b", baker.texture(maps[1], not ephemeral))
+	stand_in.set_shader_parameter("tex_h", baker.texture(maps[2], not ephemeral))
 	stand_in.set_shader_parameter("map_scale", float(size.x) / TAU)
 	var tile := trial_detail_tile(look_kind)
 	if tile != null:

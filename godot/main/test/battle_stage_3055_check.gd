@@ -18,6 +18,8 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const Rocks := preload("res://world/world_rocks.gd")
 const Death := preload("res://fx/fx_death.gd")
 const FxShip := preload("res://fx/fx_ship.gd")
+const Hull := preload("res://fx/fx_hull.gd")
+const WorldBake := preload("res://world/world_bake.gd")
 
 var failures := 0
 
@@ -171,6 +173,9 @@ func _run() -> void:
 	_model_cache_limit(b)
 	_rock_buffers()
 	_clean_cut_stock(b.gfx)
+	_hull_cache_pruning()
+	_world_bake_vram_bounds()
+	_surface_stock_pruning()
 	if seen_after_reset.size() >= 3:
 		_check(int(seen_after_reset[-1]) <= int(seen_after_reset[1]), "the first-draw stager's keys do not grow battle over battle (%s)" % str(seen_after_reset))
 	if nodes_after_reset.size() >= 3:
@@ -303,6 +308,61 @@ func _clean_cut_stock(fx) -> void:
 	_check(fx.stage_cut_stock.has(key) and not ship.has_meta("cut_job"),
 		"only clean cuts park, and the old ship no longer holds the cut")
 	fx.stage_cut_stock.erase(key)
+
+
+func _hull_cache_pruning() -> void:
+	Hull.clear_static()
+	var live_src := ArrayMesh.new()
+	var live_skin := ArrayMesh.new()
+	var live_rooms := ArrayMesh.new()
+	Hull._store_room_partition(live_src, live_skin, live_rooms)
+	var live_id := live_src.get_instance_id()
+	var dead_id := 0
+	if true:
+		var dead_src := ArrayMesh.new()
+		dead_id = dead_src.get_instance_id()
+		Hull._store_room_partition(dead_src, ArrayMesh.new(), ArrayMesh.new())
+		Hull._hull_geometry[["dead_geo"]] = {"resources": [weakref(dead_src)], "turrets": [], "faces": PackedVector3Array(), "sample_sets": {}}
+		dead_src = null
+	Hull._hull_geometry[["live_geo"]] = {"resources": [weakref(live_src)], "turrets": [], "faces": PackedVector3Array(), "sample_sets": {}}
+	var dropped := Hull.prune_dead()
+	_check(dropped >= 2 and not Hull._render_partitions.has(dead_id) and Hull._render_partitions.has(live_id),
+		"prune_dead drops retired room partitions and keeps live stage meshes")
+	_check(not Hull._hull_geometry.has(["dead_geo"]) and Hull._hull_geometry.has(["live_geo"]),
+		"prune_dead drops retired hull geometry and keeps live stage geometry")
+	Hull.clear_static()
+
+
+func _world_bake_vram_bounds() -> void:
+	WorldBake._textures.clear()
+	var eph := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	var eph_tex := WorldBake.texture(eph, false)
+	_check(eph_tex != null and WorldBake.cached_texture_count() == 0,
+		"ephemeral title backdrop textures are not retained in world_bake._textures")
+	var imgs: Array[Image] = []
+	for i in WorldBake.TEXTURE_CACHE_MAX + 4:
+		var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		imgs.append(img)
+		WorldBake.texture(img, true)
+	_check(WorldBake.cached_texture_count() == WorldBake.TEXTURE_CACHE_MAX,
+		"world_bake._textures stays bounded at TEXTURE_CACHE_MAX (%d)" % WorldBake.cached_texture_count())
+	WorldBake._textures.clear()
+
+
+func _surface_stock_pruning() -> void:
+	var stock := {}
+	var live := ArrayMesh.new()
+	var dead_key: Array = []
+	if true:
+		var dead := ArrayMesh.new()
+		dead_key = ["asset", dead.get_instance_id(), 0]
+		stock[dead_key] = [weakref(dead), []]
+		dead = null
+	var live_key := ["asset", live.get_instance_id(), 0]
+	stock[live_key] = [weakref(live), []]
+	var dropped := FxShip.prune_surface_stock(stock)
+	_check(dropped == 1 and not stock.has(dead_key) and stock.has(live_key),
+		"prune_surface_stock drops dead ArrayMesh entries and keeps live ones")
 
 
 func _map3d_release() -> void:

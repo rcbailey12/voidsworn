@@ -434,7 +434,10 @@ func release(wait := true) -> void:
 	_power_templates.clear()
 	shield_poses.clear()
 	shield_keys.clear()
+	_shield_textures.clear()
 	_pilot_stock.clear()
+	stage_cut_stock.clear()
+	stage_surface_stock.clear()
 	_dark_interiors.clear()
 	_wreck_interiors.clear()
 	_piece_builds.clear()
@@ -460,12 +463,13 @@ func release(wait := true) -> void:
 # shaders (so their pipelines stay built), the light pool, the physics debris stock, the pooled pictures and projectile
 # stock, and the warm state. Live particles are aged out by moving the effect clock past every life.
 const STAGE_CLOCK_SKIP := 600.0   # effect seconds: past the longest particle, picture or trail life
-const STAGE_TEMPLATE_LIMIT := 256  # parked paint templates only, ample for the repeat roster without keeping old fleets
+const STAGE_TEMPLATE_LIMIT := 128  # parked paint templates only, ample for two fleets without keeping old campaign hulls
 var _stage_kids := {}             # instance id -> true: the nodes setup made (pools, lights, physics root)
 var _dstate_base := {}            # issue 3055: ENCOUNTER_STATE keys as setup made them (not GPU: empty lists, numbers)
 # One roster signature worth of authored warm cards, separate from the live encounter state.
 var _pilot_stock: Array[Resource] = []
 var _pilot_stock_key := ""
+var _shield_textures := {}        # fixed set of 6 authored shield textures reused on the stage
 
 
 # Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
@@ -473,7 +477,7 @@ var stage_parked := false   # issue 3055: the kept battle stage is parked behind
 var stage_hull_stock := false
 const STAGE_CUT_STOCK_LIMIT := 12
 var stage_cut_stock := {}   # Unused, finished cover cuts, taken out before a ship can use them.
-var stage_surface_stock := {}   # Authored mesh and surface -> original immutable arrays.
+var stage_surface_stock := {}   # Authored mesh and surface -> [weakref(mesh), original immutable arrays].
 
 
 func park_encounter() -> void:
@@ -485,6 +489,7 @@ func park_encounter() -> void:
 			DEATH.park_clean_cut(self, ship)
 	cut_abort.cancel()
 	_drop_encounter(0)
+	SHIP.prune_surface_stock(stage_surface_stock)
 	# Preserve the shaders and unchanged hull paint prepared for first hit and kill. Old fleets age out here, outside load.
 	for cache in [_damage_templates, _power_templates]:
 		if cache.size() > STAGE_TEMPLATE_LIMIT:

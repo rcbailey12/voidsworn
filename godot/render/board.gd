@@ -321,7 +321,10 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		_drop_terrain_loads(false)
 		for p in _terrain_files():
 			if _terrain_keep.has(p):
-				continue   # loaded by an earlier battle or the title this session: load() is a cache hit
+				var kept = _terrain_keep[p]
+				_terrain_keep.erase(p)
+				_terrain_keep[p] = kept
+				continue   # loaded by an earlier battle this session: load() is a cache hit
 			if ResourceLoader.load_threaded_request(p) == OK:
 				_terrain_loads.append(p)
 		t = _step("terrain_request", t)
@@ -349,7 +352,13 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 			else:
 				var res = ResourceLoader.load_threaded_get(p)
 				if res != null:
-					_terrain_keep[p] = res   # kept for the session, so load() finds it cached in this battle and the next
+					if title_backdrop:
+						_terrain_local.append(res)   # title backdrop stays local so station/hulk scenes leave VRAM on exit
+					else:
+						_terrain_keep.erase(p)
+						if _terrain_keep.size() >= TERRAIN_KEEP_LIMIT:
+							_terrain_keep.erase(_terrain_keep.keys()[0])
+						_terrain_keep[p] = res   # kept for the session (bounded LRU), so load() finds it cached next battle
 		_terrain_loads.clear()
 		if not running.is_empty():
 			printerr("[board] %d terrain file(s) still loading after %d ms; the terrain loads them itself: %s" % [running.size(), TERRAIN_WAIT_MS, ", ".join(running)])
@@ -410,9 +419,15 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	_step("look", t)
 
 
-# issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): every terrain file loaded once for the
-# session. GPU-holding static: render/static_caches.gd clears it before the engine exits.
+# issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): recent battle terrain files kept
+# across repeats (bounded LRU; title backdrops keep their own local list). GPU-holding static: static_caches clears it.
+const TERRAIN_KEEP_LIMIT := 16
 static var _terrain_keep := {}
+var _terrain_local: Array = []
+
+
+static func terrain_keep_count() -> int:
+	return _terrain_keep.size()
 
 
 static func clear_static() -> void:
@@ -437,7 +452,14 @@ func _drop_terrain_loads(wait := true) -> void:
 
 # Issue 3055: the battle stage keeps this board between battles. Its meshes go in main's slices (battle.gd
 # stage_encounter_nodes); this drops what the last build still held, as a leave did. The next build makes the rest.
+func _evict_ephemeral_planet() -> void:
+	if is_instance_valid(planet_node) and planet_node.has_meta("ephemeral_bake_key"):
+		preload("res://world/world_bake.gd").evict_memory(String(planet_node.get_meta("ephemeral_bake_key")))
+
+
 func reset_encounter() -> void:
+	_evict_ephemeral_planet()
+	_terrain_local.clear()
 	for station in _station_pending:
 		if is_instance_valid(station):
 			station.free()
@@ -450,6 +472,8 @@ func reset_encounter() -> void:
 
 
 func _exit_tree() -> void:
+	_evict_ephemeral_planet()
+	_terrain_local.clear()
 	for station in _station_pending:
 		station.free()
 	_station_pending.clear()
@@ -1596,7 +1620,7 @@ func _planet() -> void:
 	planet_ready_ms = -1
 	mi.set_meta("planet_look", look_kind)
 	var gen := built
-	await PL.install_board(mi, shell, look_kind, seed_v, sun)
+	await PL.install_board(mi, shell, look_kind, seed_v, sun, title_backdrop)
 	if built == gen:
 		planet_pending = false   # an older build's install never clears a newer build's wait
 		planet_ready_ms = Time.get_ticks_msec() - planet_t0   # Neon item 7: when the planet itself finished

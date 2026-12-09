@@ -2615,6 +2615,9 @@ func _exit_tree() -> void:
 	# then; ordinary copies go at park_stage or this exit. The kept stage owns its model paint separately.
 	if not stage_parked:
 		ShipView.clear_look_cache()
+		# Issue 3055: after a retired battle or title backdrop frees its ship meshes at frame end, drop its dead
+		# room-partition and geometry entries so 4K hull textures and buffers leave VRAM instead of accumulating.
+		preload("res://fx/fx_hull.gd").prune_dead.call_deferred()
 	last_exit_us = Time.get_ticks_usec() - t_exit
 	last_exit_id = get_instance_id()
 
@@ -10992,6 +10995,7 @@ func park_stage() -> void:
 	if is_instance_valid(hud):
 		hud.hide()
 	ShipView.clear_look_cache()   # the stage keeps its own paint, and clears transient copies at leave, not at the next load
+	preload("res://fx/fx_hull.gd").prune_dead.call_deferred()
 
 
 # Everything the last battle made, for main to free in slices: every child _ready did not make (ship views, the world,
@@ -11035,6 +11039,7 @@ func reset_encounter() -> bool:
 	# the first-draw stager stays (what it has seen is keyed by shader and material instance, so it never skips a new
 	# one); only its per-load counts start again, and keys of objects the last battle freed go (Artoo on PR 3079)
 	stage.prune_freed()
+	preload("res://fx/fx_hull.gd").prune_dead()
 	stage.given = 0
 	stage.waiting_peak = 0
 	stage.late = 0

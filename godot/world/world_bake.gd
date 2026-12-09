@@ -4,6 +4,9 @@ extends Node
 # Scene nodes and texture uploads stay on the main thread, behind loading.
 
 const CACHE_MAX := 24
+# Issue 3055: bound GPU-resident ImageTextures separately from CPU image cache so multi-battle sessions
+# keep the active battle's sky/planet/moons hot without holding 24 full-res textures in VRAM.
+const TEXTURE_CACHE_MAX := 10
 const CACHE_DIR := "user://world_bakes/v3"
 # R79: the sector map primes the same 4K surface the backdrop planet uses.
 # Size and shader source are part of cache_key, so older bakes cannot be reused.
@@ -149,10 +152,23 @@ static func _entry_images(entry: Variant) -> Array:
 	if entry is RockyRelief: return [entry.height, entry.masks]
 	return [entry] if entry is Image else []
 
-static func texture(img: Image) -> Texture2D:
+static func has_cached(key: String) -> bool:
+	return _cache.has(key)
+
+
+static func texture(img: Image, cache := true) -> Texture2D:
 	var id := img.get_instance_id()
-	if not _textures.has(id): _textures[id] = ImageTexture.create_from_image(img)
-	return _textures[id]
+	if _textures.has(id):
+		var hit: Texture2D = _textures[id]
+		_textures.erase(id)
+		_textures[id] = hit
+		return hit
+	var made := ImageTexture.create_from_image(img)
+	if cache:
+		while _textures.size() >= TEXTURE_CACHE_MAX:
+			_textures.erase(_textures.keys()[0])
+		_textures[id] = made
+	return made
 
 static func remember(key: String, maps: Variant) -> void:
 	if _cache.has(key): return
@@ -320,15 +336,23 @@ func relief_result(key: String) -> RockyRelief:
 	return (await _owner()._result(key)) as RockyRelief
 
 
-func board_maps(key: String, code: String, params: Dictionary, size: Vector2i) -> Array:
+func request_board_maps(key: String, code: String, params: Dictionary, size: Vector2i) -> String:
 	var owner := _owner()
 	var bc7: bool = owner._use_bc7(true, size)
 	key = board_key(key, code, params, size, bc7)
 	var work: Dictionary = owner._bake_job(code, params, size, true)
 	work["bc7"] = bc7
 	owner._request(key, work, true)
-	var maps: Variant = await owner._result(key)
+	return key
+
+
+func board_result(key: String) -> Array:
+	var maps: Variant = await _owner()._result(key)
 	return maps if maps is Array else []
+
+
+func board_maps(key: String, code: String, params: Dictionary, size: Vector2i) -> Array:
+	return await board_result(request_board_maps(key, code, params, size))
 
 
 static func board_key(key: String, code: String, params: Dictionary, size: Vector2i, bc7 := false) -> String:

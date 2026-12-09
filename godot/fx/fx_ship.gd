@@ -3123,20 +3123,33 @@ var _surface_stock := {}
 func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
 	var key := [am.get_instance_id(), si]
 	if not _arr_cache.has(key):
-		var stock_key := [stage_asset_key, am, si] if not stage_asset_key.is_empty() else []
+		var stock_key := [stage_asset_key, am.get_instance_id(), si] if not stage_asset_key.is_empty() else []
 		if not stock_key.is_empty() and _surface_stock.has(stock_key):
-			var arrays: Array = _surface_stock[stock_key]
+			var entry: Variant = _surface_stock[stock_key]
 			_surface_stock.erase(stock_key)
-			_surface_stock[stock_key] = arrays
-			_arr_cache[key] = arrays
-		else:
-			var arrays := am.surface_get_arrays(si)
-			_arr_cache[key] = arrays
-			if warm and not stock_key.is_empty():
-				if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
-					_surface_stock.erase(_surface_stock.keys()[0])
-				_surface_stock[stock_key] = arrays
+			if entry is Array and entry.size() == 2 and (entry[0] as WeakRef).get_ref() == am:
+				_surface_stock[stock_key] = entry
+				_arr_cache[key] = entry[1]
+				return _arr_cache[key]
+		var arrays := am.surface_get_arrays(si)
+		_arr_cache[key] = arrays
+		if warm and not stock_key.is_empty():
+			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				prune_surface_stock(_surface_stock)
+			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				_surface_stock.erase(_surface_stock.keys()[0])
+			_surface_stock[stock_key] = [weakref(am), arrays]
 	return _arr_cache[key]
+
+
+static func prune_surface_stock(stock: Dictionary) -> int:
+	var dropped := 0
+	for key in stock.keys():
+		var entry: Variant = stock[key]
+		if not (entry is Array) or entry.size() < 2 or (entry[0] as WeakRef).get_ref() == null:
+			stock.erase(key)
+			dropped += 1
+	return dropped
 
 
 func damage_surface(fx, mi: MeshInstance3D, si: int, src: Material) -> ShaderMaterial:
