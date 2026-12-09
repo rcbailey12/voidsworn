@@ -1,6 +1,6 @@
 @echo off
 rem Issue 3123 run 5, TIMING ONLY. Replaces OPUS3123_FRAMETIME3.bat (never run): same timing rows on the head with the
-rem weapon layer atlas warm-up (3632d7b0, the fix for R3's l_wgas hitches) and main 9a3a77d6 (effects director, PR 3508
+rem weapon layer atlas warm-up (3632d7b0 + 431bb5b5, the fix for R3's l_wgas hitches) and main 9a3a77d6 (effects director, PR 3508
 rem death-cut worker path; Artoo on PR 3153 at fb01bd14), plus the
 rem PowerShell 5.1 trace fix (R3's hitch summary threw "Cannot convert System.Object[]"). R3 keeps its checks and flash
 rem results; the look clips go in a separate staged look_bench job (look_bench needs PC_GPU_QUEUE=staged).
@@ -39,8 +39,8 @@ rem ---- FILL 2: the GPU label every claim carries (the issue number)
 set "LABEL=3123"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot pil"
-rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: claude/project-thread-644i4z 5c7dce47 (atlas warm-up 3632d7b0, main 9a3a77d6 merged with PR 3508 death cuts). PIN_OLD: that main.
-set "PIN_NEW=5c7dce471786ae38b6e4e953ac57cc1e5acc0926"
+rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: claude/project-thread-644i4z 431bb5b5 (balanced atlas warm-up, main 9a3a77d6 merged with PR 3508 death cuts). PIN_OLD: that main.
+set "PIN_NEW=431bb5b50f29837951f7bbbc53ee2536ad29431b"
 set "PIN_OLD=9a3a77d647332baeacf5a4131339f10e934427f4"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
@@ -344,6 +344,21 @@ function Summary {
         Write-Output ('default vs main {0} 1080p p99 {1:+0.00;-0.00} ms: {2}' -f $mode, $dp, $(if ($ok) { 'PASS' } else { 'OVER' }))
     }
     # run 4: timing only, the flash fixture verdicts are in R3's summary
+    # Artoo on PR 3153 at b2dd4163: the atlas warm-up moves cost into loading, so time-to-ready and memory are reported
+    # beside the in-fight timing (scene_gate receipts: build_ms = built and ready incl. warming; Godot's texture and video
+    # memory monitors after the run). Reported only, no gate.
+    Write-Output ''
+    Write-Output 'Time to ready and memory (median of sessions; report only)'
+    foreach ($mode in 'base', 'deaths') {
+        foreach ($arm in 'main', 'off', 'default', 'all') {
+            $rows = @($gates[$arm].modes.$mode)
+            Write-Output ('{0,-8} {1,-8} ready {2,8:N0} ms  texture {3,7:N0} MB  video {4,7:N0} MB' -f $arm, $mode,
+                (Med $rows 'build_ms'), (Med $rows 'texture_mb'), (Med $rows 'vram_mb'))
+        }
+        $dr = (Med @($gates['default'].modes.$mode) 'build_ms') - (Med @($gates['main'].modes.$mode) 'build_ms')
+        $dt = (Med @($gates['default'].modes.$mode) 'texture_mb') - (Med @($gates['main'].modes.$mode) 'texture_mb')
+        Write-Output ('default vs main {0}: ready {1:+0;-0} ms, texture {2:+0;-0} MB' -f $mode, $dr, $dt)
+    }
     Write-Output "FRAME_TIME_SUMMARY over=$bad"
 }
 
