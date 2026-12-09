@@ -533,7 +533,39 @@ async function oldToolsAfterProgress() {
   await fails(admit(waiting, single, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
   assert.equal(waiting.read('gpu_wait_' + single.token), null);
   assert.deepEqual(waiting.requeueReceipt(single.queueToken), { jobKey: job.jobKey, from: 'v1', to: 'v2' });
-  pass('3394: a batch with a completed GPU step stays pinned, but a first-step waiter still yields');
+  assert.equal(await waiting.recordProgress(single, { step: 'late cpu step', kind: 'cpu' }), false,
+    'recording progress after a requeue receipt does not undo the requeue');
+
+  // Issue 3394 run 2: a passed gpu=none step (import, ship cache, export, CPU check) also pins the batch.
+  live.add(5);
+  live.add(6);
+  const cpuToken = '00000000-0000-0000-0000-000000000003';
+  const cpuJob = { jobKey: 'cpu-then-solo.bat', toolsVersion: 'v1', queueToken: cpuToken };
+  const cliRecord = await client(['record-progress', home, 'head import', 'cpu'], {
+    PC_GPU_QUEUE_JOB: cpuJob.jobKey, PC_GPU_QUEUE_TOKEN: cpuToken,
+  }).result;
+  assert.equal(cliRecord.code, 0, cliRecord.error);
+  const soloAfterCpu = { ...holder(5, 'solo'), ...cpuJob };
+  capacity(home, 0);
+  assert.equal(await waiting.step(soloAfterCpu, soloAfterCpu, options), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  assert.equal(await waiting.step(soloAfterCpu, soloAfterCpu, options), null,
+    'step 2 (solo) stays pinned on v1 after step 1 (gpu=none) passed');
+  assert.equal(waiting.requeueReceipt(cpuToken), null,
+    'no requeue receipt is written once a gpu=none step passed');
+  capacity(home, 2);
+  assert.equal((await waiting.step(soloAfterCpu, soloAfterCpu, options)).toolsVersion, 'v1');
+  await waiting.release(soloAfterCpu.token);
+
+  // A fresh attempt of the same batch with no passed step still yields after OLD_TOOLS_WAIT_MS.
+  const noProgressSolo = { ...holder(6, 'solo'), ...cpuJob, queueToken: '00000000-0000-0000-0000-000000000004' };
+  capacity(home, 0);
+  assert.equal(await waiting.step(noProgressSolo, noProgressSolo, options), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  await fails(admit(waiting, noProgressSolo, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
+  assert.equal(waiting.read('gpu_wait_' + noProgressSolo.token), null);
+  assert.deepEqual(waiting.requeueReceipt(noProgressSolo.queueToken), { jobKey: cpuJob.jobKey, from: 'v1', to: 'v2' });
+  pass('3394: a batch with any passed GPU or gpu=none step stays pinned, while a no-progress waiter still yields');
 }
 
 async function liveClaimWaits() {
@@ -1128,6 +1160,48 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
   await client(['release', home, next.text]).result;
   assert.equal(rs.read('gpu_solo'), null); assert.equal(rs.read('gpu_slot_1'), null);
   pass('Windows automatic timing claim waits solo, blocks arrivals, excludes queue time and releases after measurement');
+
+  // Issue 3394 run 2: real Windows watchdog records passed gpu=none steps and ignores failed ones.
+  const cpuHome = path.join(root, 'watchdog-cpu-progress');
+  const cpuCurrent = path.join(cpuHome, 'tools_live', 'current.txt');
+  put(path.join(cpuHome, 'gpu_go.txt'), 'GPU cleared');
+  put(cpuCurrent, 'v1');
+  const passToken = '00000000-0000-0000-0000-000000000011';
+  const failToken = '00000000-0000-0000-0000-000000000012';
+  const cpuBatch = 'trim3065-watchdog.bat';
+  const passedCpu = await run(process.execPath, '-e "process.exit(0)"', {
+    PC_TEST_GPU_ROOT: cpuHome, PC_GPU_MODE: 'none', TMO_STEP: 'head ship cache',
+    PC_GPU_QUEUE_JOB: cpuBatch, PC_GPU_QUEUE_TOKEN: passToken, PC_PREPARED_TOOLS_VERSION: 'v1',
+  });
+  assert.equal(passedCpu.code, 0, passedCpu.output);
+  const progressFile = path.join(cpuHome, 'queue', 'logs', `${cpuBatch}.gpu-started.json`);
+  assert.equal(JSON.parse(fs.readFileSync(progressFile, 'utf8')).queueToken, passToken,
+    'passed gpu=none step writes attempt progress receipt through the watchdog');
+  const failedCpu = await run(process.execPath, '-e "process.exit(1)"', {
+    PC_TEST_GPU_ROOT: cpuHome, PC_GPU_MODE: 'none', TMO_STEP: 'failed cpu step',
+    PC_GPU_QUEUE_JOB: cpuBatch, PC_GPU_QUEUE_TOKEN: failToken, PC_PREPARED_TOOLS_VERSION: 'v1',
+  });
+  assert.equal(failedCpu.code, 1, failedCpu.output);
+  assert.equal(JSON.parse(fs.readFileSync(progressFile, 'utf8')).queueToken, passToken,
+    'failed gpu=none step must not overwrite progress with the failed attempt token');
+  let now = 0;
+  const live = new Set([1, 2]);
+  const identify = pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)]));
+  const checkSlots = new Slots(cpuHome, identify, { now: () => now });
+  capacity(cpuHome, 0);
+  const pinnedSolo = { ...holder(1, 'solo'), jobKey: cpuBatch, toolsVersion: 'v1', queueToken: passToken };
+  assert.equal(await checkSlots.step(pinnedSolo, pinnedSolo, { waiting: true }), null);
+  put(cpuCurrent, 'v2');
+  now += OLD_TOOLS_WAIT_MS + 1;
+  assert.equal(await checkSlots.step(pinnedSolo, pinnedSolo, { waiting: true }), null,
+    'watchdog-recorded gpu=none step keeps solo waiter pinned past OLD_TOOLS_WAIT_MS');
+  assert.equal(checkSlots.requeueReceipt(passToken), null);
+  const unpinnedSolo = { ...holder(2, 'solo'), jobKey: cpuBatch, toolsVersion: 'v1', queueToken: failToken };
+  assert.equal(await checkSlots.step(unpinnedSolo, unpinnedSolo, { waiting: true }), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  await fails(admit(checkSlots, unpinnedSolo, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
+  assert.deepEqual(checkSlots.requeueReceipt(failToken), { jobKey: cpuBatch, from: 'v1', to: 'v2' });
+  pass('Windows watchdog pins a batch after a passed gpu=none step and still yields after a failed one');
 }
 function reportFailure(error) { console.error(error.stack); process.exitCode = 1; }
 main().catch(reportFailure).finally(async () => {
