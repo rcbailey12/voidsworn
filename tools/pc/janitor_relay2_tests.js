@@ -586,4 +586,155 @@ if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -
   console.log('PASS janitor_relay2_tests: failed push keeps recovery ref with no receipt as unconfirmed when remote drops, moves, or ls-remote fails, and rolls back only when remote confirms the exact sha');
 }
 
-module.exports = { testRelay2Retention, testRelay2RecoveryCollision, testRelay2UncertainDelete };
+function testRelay2UncertainDeleteReused({ put, run, shell, tools, fixture }) {
+  // Issue 3397 run 4 (Artoo on PR 3462): on an unconfirmed delete, protect a reused same-sha recovery ref too.
+  // Clear its expiry receipt even when the recovery ref already existed, and add the exact ref to a per-run
+  // protected set so the expiry loop cannot drop it in the same run even if receipt removal throws.
+  const iso = path.join(fixture, 'r2-uncertain-reused');
+  const isoProfile = path.join(iso, 'profile');
+  const isoRoot = path.join(isoProfile, 'Downloads', 'voidsworn_test');
+  const isoTemp = path.join(iso, 'temp');
+  const isoOrigin = path.join(iso, 'relay2-origin.git');
+  const isoMirror = path.join(isoRoot, 'relay2-mirror.git');
+  fs.mkdirSync(isoTemp, { recursive: true });
+  fs.mkdirSync(isoRoot, { recursive: true });
+  run('git', ['init', '-q', '--bare', isoOrigin]);
+  run('git', ['--git-dir', isoOrigin, 'config', 'uploadpack.allowFilter', 'true']);
+  run('git', ['init', '-q', '--bare', isoMirror]);
+  run('git', ['--git-dir', isoMirror, 'remote', 'add', '--mirror=fetch', 'origin', isoOrigin]);
+
+  const at = when => ({ GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when });
+  const makeCommit = (repoDir, file, bytes, msg, when = '2026-10-01T00:00:00Z') => {
+    const blob = run('git', ['--git-dir', repoDir, 'hash-object', '-w', '--stdin'], bytes);
+    const tree = run('git', ['--git-dir', repoDir, 'mktree'], `100644 blob ${blob}\t${file}\n`);
+    return run('git', ['--git-dir', repoDir, 'commit-tree', tree, '-m', msg], undefined, at(when));
+  };
+
+  const gh = put(path.join(iso, 'gh.ps1'), `
+$global:LASTEXITCODE = 1
+if ($args[0] -ne 'api') { return }
+$rest = @($args | Select-Object -Skip 1)
+if ($rest[0] -ceq 'repos/rcbailey12/voidsworn/issues/3397') { $global:LASTEXITCODE = 0; return '{"state":"closed"}' }
+if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -and $rest -contains '--slurp') {
+  $global:LASTEXITCODE = 0; return '[[]]'
+}
+`);
+  put(path.join(isoRoot, 'relay2_prune_on.txt'), 'Board fixture');
+
+  const reusedName = 'pc-out-opus3397reused';
+  const throwName = 'pc-out-opus3397throw';
+  const refusedReusedName = 'pc-out-opus3397refusedreused';
+
+  // Variant 1: branch restored at the same sha as an existing recovery ref whose receipt is already past 30 days,
+  // local head already trimmed, GitHub drops the branch while push reports an error.
+  const shaReused = makeCommit(isoMirror, 'reused.txt', 'reused-recovery-payload-3397\n', 'reused recovery copy');
+  const reusedRecRef = `refs/relay2-deleted/${reusedName}`;
+  run('git', ['--git-dir', isoMirror, 'update-ref', reusedRecRef, shaReused]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${shaReused}:refs/heads/${reusedName}`]);
+  assert.equal(run('git', ['--git-dir', isoMirror, 'for-each-ref', `refs/heads/${reusedName}`]), '', 'local head is already trimmed');
+
+  // Refused-and-confirmed on an existing recovery ref (fresh receipt): must not roll back existing recovery ref.
+  const shaRefusedReused = makeCommit(isoMirror, 'refused-reused.txt', 'refused-reused-payload-3397\n', 'refused reused copy');
+  const refusedReusedRecRef = `refs/relay2-deleted/${refusedReusedName}`;
+  run('git', ['--git-dir', isoMirror, 'update-ref', refusedReusedRecRef, shaRefusedReused]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${shaRefusedReused}:refs/heads/${refusedReusedName}`]);
+
+  const tsvPath = path.join(isoMirror, 'relay2_deleted_times.tsv');
+  put(tsvPath, [
+    `${reusedRecRef}\t2026-10-01T00:00:00.0000000Z\t${shaReused}`,
+    `${refusedReusedRecRef}\t2026-11-20T00:00:00.0000000Z\t${shaRefusedReused}`,
+  ].join('\n') + '\n');
+
+  const hookPath = path.join(isoOrigin, 'hooks', 'pre-receive');
+  put(hookPath, [
+    '#!/bin/sh',
+    'while read old new ref; do',
+    '  if [ "$new" = "0000000000000000000000000000000000000000" ]; then',
+    `    if [ "$ref" = "refs/heads/${reusedName}" ] || [ "$ref" = "refs/heads/${throwName}" ]; then`,
+    '      git update-ref -d "$ref" "$old"',
+    '      echo "simulated lost response after remote drop" >&2',
+    '      exit 1',
+    '    fi',
+    `    if [ "$ref" = "refs/heads/${refusedReusedName}" ]; then`,
+    '      echo "simulated remote rejection" >&2',
+    '      exit 1',
+    '    fi',
+    '  fi',
+    'done',
+    'exit 0',
+    '',
+  ].join('\n'));
+  fs.chmodSync(hookPath, 0o755);
+
+  const runnerScript = put(path.join(iso, 'run-uncertain-reused.ps1'), [
+    prelude,
+    '$origRemove = (Get-Command Remove-Relay2DeletedTimes -CommandType Function).ScriptBlock',
+    'function Remove-Relay2DeletedTimes($relay2Mirror, $removed) {',
+    "  if ($env:R2_THROW_REMOVE -eq '1') { throw 'simulated receipt removal failure' }",
+    '  return (& $origRemove $relay2Mirror $removed)',
+    '}',
+    'Invoke-Relay2Retention $false',
+  ].join('\n'));
+  const baseEnv = {
+    USERPROFILE: isoProfile,
+    PC_TEST_RELAY2_SOURCE: isoOrigin,
+    PC_RUN_TEMP: isoTemp,
+    PC_TEST_JANITOR_TEMP_BASE: iso,
+    PC_TEST_HELPER_VT: isoRoot,
+    PC_TEST_GH: gh,
+    R455_TOOLS: tools,
+  };
+  const runAt = (nowIso, extra = {}) => run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerScript], undefined,
+    { ...baseEnv, PC_TEST_NOW: nowIso, ...extra });
+
+  // Run 1 (prune ON at T0 = 2026-11-25, 55 days after the old receipt): reused recovery ref survives and its receipt is cleared.
+  const log1 = runAt('2026-11-25T09:30:00Z');
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${reusedName}`]), '', 'remote dropped restored branch before push error');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', reusedRecRef]), shaReused, 'reused recovery ref survives unconfirmed delete');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'show', `${reusedRecRef}:reused.txt`]), 'reused-recovery-payload-3397', 'reused recovery payload intact');
+  const tsvAfter1 = fs.readFileSync(tsvPath, 'utf8');
+  assert.doesNotMatch(tsvAfter1, new RegExp(`^${reusedRecRef}\\t`, 'm'), 'stale receipt cleared for reused recovery ref\n' + tsvAfter1);
+  assert.match(log1, new RegExp(`^relay retention unconfirmed: ${reusedName} ${shaReused} .*GitHub no longer shows refs/heads/${reusedName}`, 'm'), log1);
+  assert.match(log1, new RegExp(`^relay retention recovery kept ${reusedRecRef} ${shaReused}: no deletion time, kept$`, 'm'), log1);
+  assert.doesNotMatch(log1, new RegExp(`^relay retention recovery expired: ${reusedRecRef} `, 'm'), log1);
+
+  // Refused-and-confirmed on reused recovery ref kept the existing recovery ref and its receipt untouched.
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${refusedReusedName}`]).slice(0, 40), shaRefusedReused, 'refused branch still on remote');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', refusedReusedRecRef]), shaRefusedReused, 'refused-and-confirmed does not roll back an already-existing recovery ref');
+  assert.match(tsvAfter1, new RegExp(`^${refusedReusedRecRef}\\t2026-11-20T00:00:00\\.0000000Z\\t${shaRefusedReused}$`, 'm'), tsvAfter1);
+  assert.match(log1, new RegExp(`^relay retention kept ${refusedReusedName}: GitHub refused the delete `, 'm'), log1);
+
+  // Run 2 (prune ON, later run): with its receipt gone, the reused recovery ref is still kept as "no deletion time, kept".
+  put(path.join(isoRoot, 'relay2_keep.txt'), `${refusedReusedName}\n`);
+  const log2 = runAt('2026-12-10T09:30:00Z');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', reusedRecRef]), shaReused, 'reused recovery ref still survives second run with prune on');
+  assert.match(log2, new RegExp(`^relay retention recovery kept ${reusedRecRef} ${shaReused}: no deletion time, kept$`, 'm'), log2);
+  assert.doesNotMatch(log2, new RegExp(`^relay retention recovery expired: ${reusedRecRef} `, 'm'), log2);
+
+  // Variant 2: receipt removal throws during the unconfirmed delete of a reused recovery ref whose receipt is already >30d old.
+  // The per-run protected set must still prevent the expiry loop from deleting it in the same run.
+  const shaThrow = makeCommit(isoMirror, 'throw.txt', 'reused-throw-payload-3397\n', 'reused recovery copy when receipt clear throws');
+  const throwRecRef = `refs/relay2-deleted/${throwName}`;
+  run('git', ['--git-dir', isoMirror, 'update-ref', throwRecRef, shaThrow]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${shaThrow}:refs/heads/${throwName}`]);
+  assert.equal(run('git', ['--git-dir', isoMirror, 'for-each-ref', `refs/heads/${throwName}`]), '', 'throw variant local head is already trimmed');
+  put(tsvPath, [
+    `${throwRecRef}\t2026-10-01T00:00:00.0000000Z\t${shaThrow}`,
+    `${refusedReusedRecRef}\t2026-11-20T00:00:00.0000000Z\t${shaRefusedReused}`,
+  ].join('\n') + '\n');
+
+  const logThrow = runAt('2026-11-25T09:30:00Z', { R2_THROW_REMOVE: '1' });
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${throwName}`]), '', 'remote dropped throw-variant branch before push error');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', throwRecRef]), shaThrow, 'reused recovery ref survives same run even when receipt removal throws');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'show', `${throwRecRef}:throw.txt`]), 'reused-throw-payload-3397', 'throw-variant payload intact');
+  assert.match(logThrow, new RegExp(`^relay retention warning: could not clear stale deletion time for ${throwRecRef}: simulated receipt removal failure$`, 'm'), logThrow);
+  assert.match(logThrow, new RegExp(`^relay retention unconfirmed: ${throwName} ${shaThrow} .*GitHub no longer shows refs/heads/${throwName}`, 'm'), logThrow);
+  assert.match(logThrow, new RegExp(`^relay retention recovery kept ${throwRecRef} ${shaThrow}: unconfirmed delete this run$`, 'm'), logThrow);
+  assert.doesNotMatch(logThrow, new RegExp(`^relay retention recovery expired: ${throwRecRef} `, 'm'), logThrow);
+  assert.match(logThrow, /^relay retention recovery expired 0 of 1 recovery ref\(s\)$/m, logThrow);
+
+  fs.rmSync(iso, { recursive: true, force: true });
+  console.log('PASS janitor_relay2_tests: unconfirmed delete protects a reused same-sha recovery ref with an expired receipt, clears its receipt for later runs, and skips it in the same run even when receipt removal throws');
+}
+
+module.exports = { testRelay2Retention, testRelay2RecoveryCollision, testRelay2UncertainDelete, testRelay2UncertainDeleteReused };

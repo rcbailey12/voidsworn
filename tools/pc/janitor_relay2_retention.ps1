@@ -26,9 +26,10 @@
 #      another sha: if refs/relay2-deleted/<name> already holds a different sha, it stays untouched and the new copy is
 #      written under refs/relay2-deleted/<name>@<short sha> (8-char short sha, atomic create-only); if the new copy cannot
 #      be written (e.g. collision), the collision is logged and the GitHub branch is not deleted. If the GitHub delete
-#      push exits nonzero, the janitor checks GitHub with ls-remote for refs/heads/<name> and rolls back the newly
+#      push exits nonzero, the janitor checks GitHub with ls-remote for refs/heads/<name> and rolls back a newly
 #      created recovery ref only when GitHub confirms the branch still exists at that exact sha; otherwise the recovery
-#      ref stays pinned with no expiry receipt line (so it never expires) and is logged as unconfirmed. Restore either
+#      ref (whether created this run or reused at the same sha) stays pinned with its expiry receipt cleared and
+#      protected from expiry in the same run, and is logged as unconfirmed. Restore either
 #      form with git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name> or
 #      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>.
 #      The PC's own result folders are never touched here: a folder whose relay was deleted simply stays on the PC.
@@ -409,6 +410,7 @@ function Invoke-Relay2Retention($dryRun) {
   $live = -not $dryRun -and (Test-Path -LiteralPath (Join-Path $root $relay2PruneSwitch) -PathType Leaf)
   $mode = if ($live) { 'live' } elseif ($dryRun) { 'preview (dry run)' } else { "preview (switched off until $relay2PruneSwitch exists)" }
   $lock = $null
+  $unconfirmedRefs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   try {
     if ($live) {
       # The relay-2 writers' lock: relay_push.ps1, opus_job_head.ps1, mirror trim and the janitor's proofs take it too.
@@ -467,17 +469,17 @@ function Invoke-Relay2Retention($dryRun) {
               Log "relay retention kept $($row.Name): GitHub refused the delete ($pushMsg)"
             } else {
               # Fail safe: GitHub did not confirm the branch still exists at $row.Sha (it may have dropped the ref
-              # before a lost response, moved to another sha, or ls-remote failed). Keep the recovery copy pinned with
-              # no expiry receipt line so it never expires, and log it as unconfirmed (not refused).
-              if ($ensured.Created) {
-                try {
-                  $existingTimes = Read-Relay2DeletedTimes $relay2Mirror
-                  if ($existingTimes.ContainsKey($recoveryRef)) {
-                    Remove-Relay2DeletedTimes $relay2Mirror @{ $recoveryRef = $row.Sha }
-                  }
-                } catch {
-                  Log "relay retention warning: could not clear stale deletion time for ${recoveryRef}: $($_.Exception.Message)"
+              # before a lost response, moved to another sha, or ls-remote failed). Keep the recovery copy pinned
+              # (whether created this run or reused at the same sha), clear its expiry receipt line, protect it from
+              # same-run expiry even if the receipt write fails, and log it as unconfirmed (not refused).
+              $null = $unconfirmedRefs.Add($recoveryRef)
+              try {
+                $existingTimes = Read-Relay2DeletedTimes $relay2Mirror
+                if ($existingTimes.ContainsKey($recoveryRef)) {
+                  Remove-Relay2DeletedTimes $relay2Mirror @{ $recoveryRef = $row.Sha }
                 }
+              } catch {
+                Log "relay retention warning: could not clear stale deletion time for ${recoveryRef}: $($_.Exception.Message)"
               }
               $detail = if ($verify.CheckError) {
                 "GitHub ls-remote could not confirm refs/heads/$($row.Name): $($verify.CheckError)"
@@ -520,6 +522,10 @@ function Invoke-Relay2Retention($dryRun) {
     $expired = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($row in $recoveryPlan.Expire) {
       if (Cleanup-Paused) { Log 'relay retention recovery stopped: PC pause is active'; break }
+      if ($unconfirmedRefs.Contains($row.Ref)) {
+        Log "relay retention recovery kept $($row.Ref) $($row.Sha): unconfirmed delete this run"
+        continue
+      }
       $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',$row.Ref,$row.Sha)
       if ($gitExit -eq 0) {
         $expired[$row.Ref] = $row.Sha
