@@ -172,6 +172,7 @@ def build(K):
         """Match Gatehouse value ladder on machined hull lofts: violet top crown, shade2 flanks, shade belly."""
         ob.data.materials.append(_k.mat('violet'))
         ob.data.materials.append(_k.mat('shade'))
+        ob.data.update()
         for poly in ob.data.polygons:
             if poly.normal.z > 0.65:
                 poly.material_index = 1

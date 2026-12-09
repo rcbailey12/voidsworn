@@ -262,6 +262,7 @@ def check_ring():
 
 def check_zenith_zc_h2(ship):
     """Verify Zenith ZC-H2 Split-Arch Magnetic Couplers, ring locks, core gyro-band, and breakup non-bridging."""
+    from mathutils import Vector
     from mathutils.bvhtree import BVHTree
 
     objs = ship.coll.objects
@@ -285,20 +286,25 @@ def check_zenith_zc_h2(ship):
 
     bvh_cache = {}
 
+    def obj_mesh_world(name, shift=None):
+        ob = objs[name]
+        me = ob.data
+        me.calc_loop_triangles()
+        mw = ob.matrix_world
+        if shift is None:
+            verts = [mw @ v.co for v in me.vertices]
+        else:
+            verts = [(mw @ v.co) + shift for v in me.vertices]
+        tris = [tuple(t.vertices) for t in me.loop_triangles]
+        return verts, tris
+
     def obj_bvh(name):
         if name not in bvh_cache:
-            ob = objs[name]
-            me = ob.data
-            me.calc_loop_triangles()
-            mw = ob.matrix_world
-            verts = [mw @ v.co for v in me.vertices]
-            tris = [tuple(t.vertices) for t in me.loop_triangles]
+            verts, tris = obj_mesh_world(name)
             bvh_cache[name] = (BVHTree.FromPolygons(verts, tris, all_triangles=True), verts)
         return bvh_cache[name]
 
-    def min_dist(name_a, name_b):
-        ta, va = obj_bvh(name_a)
-        tb, vb = obj_bvh(name_b)
+    def bvh_min_dist(ta, va, tb, vb):
         if ta.overlap(tb):
             return 0.0
         best = 9e9
@@ -311,6 +317,123 @@ def check_zenith_zc_h2(ship):
             if hit[0] is not None and hit[3] < best:
                 best = hit[3]
         return best
+
+    def min_dist(name_a, name_b):
+        ta, va = obj_bvh(name_a)
+        tb, vb = obj_bvh(name_b)
+        return bvh_min_dist(ta, va, tb, vb)
+
+    def group_bvh(names, shift=None):
+        verts, tris = [], []
+        for nm in names:
+            v_, t_ = obj_mesh_world(nm, shift=shift)
+            off = len(verts)
+            verts.extend(v_)
+            tris.extend((a + off, b + off, c + off) for a, b, c in t_)
+        return BVHTree.FromPolygons(verts, tris, all_triangles=True), verts
+
+    def point_in_closed_bvh(bvh, pt):
+        odd = 0
+        for d in (
+            Vector((1.0, 0.371, 0.219)).normalized(),
+            Vector((-0.293, 1.0, 0.417)).normalized(),
+            Vector((0.181, -0.433, 1.0)).normalized(),
+        ):
+            hits = 0
+            cur = pt + d * 1e-5
+            for _ in range(32):
+                loc, _, _, _ = bvh.ray_cast(cur, d)
+                if loc is None:
+                    break
+                hits += 1
+                cur = loc + d * 1e-5
+            if hits % 2 == 1:
+                odd += 1
+        return odd >= 2
+
+    def filament_strands(name):
+        """Split a coupler's filament mesh into its individual connected-component strands."""
+        ob = objs[name]
+        mw = ob.matrix_world
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(ob.data)
+            bm.faces.ensure_lookup_table()
+            seen = set()
+            islands = []
+            for f in bm.faces:
+                if f in seen:
+                    continue
+                todo, faces = [f], []
+                while todo:
+                    cur = todo.pop()
+                    if cur in seen:
+                        continue
+                    seen.add(cur)
+                    faces.append(cur)
+                    for e in cur.edges:
+                        for lf in e.link_faces:
+                            if lf not in seen:
+                                todo.append(lf)
+                edges = {e for fc in faces for e in fc.edges}
+                assert all(e.is_manifold for e in edges), f'{name}: non-manifold filament strand'
+                vmap = {}
+                vs, ts = [], []
+                for fc in faces:
+                    idxs = []
+                    for v in fc.verts:
+                        if v.index not in vmap:
+                            vmap[v.index] = len(vs)
+                            vs.append(mw @ v.co)
+                        idxs.append(vmap[v.index])
+                    for k in range(1, len(idxs) - 1):
+                        ts.append((idxs[0], idxs[k], idxs[k + 1]))
+                islands.append((vs, ts))
+            return islands
+        finally:
+            bm.free()
+
+    def verify_per_strand_tips(row, min_span):
+        """Verify BOTH tips of EACH of the 3 separate filament strands seat into claw_in and claw_out."""
+        fid = row['id']
+        islands = filament_strands(row['filament'])
+        assert len(islands) == 3, f'{fid}: expected 3 separate filament strands, got {len(islands)}'
+        t_in, v_in = obj_bvh(row['claw_in'])
+        t_out, v_out = obj_bvh(row['claw_out'])
+        fa, fb = Vector(row['fil_a']), Vector(row['fil_b'])
+        ax = (fb - fa).normalized()
+        strand_bvhs = []
+        for si, (vs, ts) in enumerate(islands):
+            sbvh = BVHTree.FromPolygons(vs, ts, all_triangles=True)
+            for pj, prev_bvh in enumerate(strand_bvhs):
+                assert not sbvh.overlap(prev_bvh), f'{fid}: filament strands {pj} and {si} overlap'
+            strand_bvhs.append(sbvh)
+            projs = [(v - fa).dot(ax) for v in vs]
+            p_lo, p_hi = min(projs), max(projs)
+            span = p_hi - p_lo
+            assert span >= min_span, f'{fid} strand {si}: axial span {span:.4f} shorter than gap {min_span:.4f}'
+            in_pts = [v for v, p in zip(vs, projs) if p <= p_lo + 1e-4]
+            out_pts = [v for v, p in zip(vs, projs) if p >= p_hi - 1e-4]
+            assert in_pts and out_pts, f'{fid} strand {si}: missing tip cap vertices'
+            c_in = sum(in_pts, Vector()) / len(in_pts)
+            c_out = sum(out_pts, Vector()) / len(out_pts)
+            # Check tip cap itself is embedded inside or within 0.005 of its own claw (never satisfied by a sibling strand).
+            hit_in = t_in.find_nearest(c_in)
+            hit_out = t_out.find_nearest(c_out)
+            in_seated = point_in_closed_bvh(t_in, c_in) or (hit_in[0] is not None and hit_in[3] <= 0.005)
+            out_seated = point_in_closed_bvh(t_out, c_out) or (hit_out[0] is not None and hit_out[3] <= 0.005)
+            assert in_seated, f'{fid} strand {si}: in-tip detached from {row["claw_in"]} (dist={hit_in[3] if hit_in[0] else -1:.4f})'
+            assert out_seated, f'{fid} strand {si}: out-tip detached from {row["claw_out"]} (dist={hit_out[3] if hit_out[0] else -1:.4f})'
+            # Also check the strand's local in-end and out-end triangle segments reach their respective claws within 0.005.
+            in_tris = [t for t in ts if min(projs[i] for i in t) <= p_lo + span * 0.35]
+            out_tris = [t for t in ts if max(projs[i] for i in t) >= p_hi - span * 0.35]
+            in_seg_vs = [vs[i] for i in {idx for t in in_tris for idx in t}]
+            out_seg_vs = [vs[i] for i in {idx for t in out_tris for idx in t}]
+            d_in = bvh_min_dist(BVHTree.FromPolygons(vs, in_tris, all_triangles=True), in_seg_vs, t_in, v_in)
+            d_out = bvh_min_dist(BVHTree.FromPolygons(vs, out_tris, all_triangles=True), out_seg_vs, t_out, v_out)
+            assert d_in <= 0.005, f'{fid} strand {si}: in-end segment gap {d_in:.4f} from {row["claw_in"]}'
+            assert d_out <= 0.005, f'{fid} strand {si}: out-end segment gap {d_out:.4f} from {row["claw_out"]}'
+        return islands
 
     def assert_manifold(name):
         ob = objs[name]
@@ -344,6 +467,16 @@ def check_zenith_zc_h2(ship):
             return 1
         return 0
 
+    def single_transverse_piece(name):
+        ob = objs[name]
+        mw = ob.matrix_world
+        pcs = {piece_of(mw @ v.co) for v in ob.data.vertices}
+        assert len(pcs) == 1, f'{name}: vertices cross authored break seam into pieces {sorted(pcs)}'
+        return next(iter(pcs))
+
+    trans_piece_objs = {0: [], 1: [], 2: []}
+    total_strands_verified = 0
+
     for row in split_rows:
         fid = row['id']
         for nm in (row['arch_in'], row['arch_out'], row['claw_in'], row['claw_out'], row['filament']):
@@ -354,21 +487,47 @@ def check_zenith_zc_h2(ship):
         d_arc = min_dist(row['arch_out'], row['arc_host'])
         assert d_sp <= 0.005, f'{fid}: spine arch root gap {d_sp:.4f} from {row["spine_host"]}'
         assert d_arc <= 0.005, f'{fid}: ring arch root gap {d_arc:.4f} from {row["arc_host"]}'
+        # Each half-arch + claw touches ONLY its own host piece (zero cross-host contact).
+        assert min_dist(row['arch_in'], row['arc_host']) >= 0.30, f'{fid}: spine arch touches ring arc'
+        assert min_dist(row['claw_in'], row['arc_host']) >= 0.30, f'{fid}: spine claw touches ring arc'
+        assert min_dist(row['arch_out'], row['spine_host']) >= 0.30, f'{fid}: ring arch touches spine'
+        assert min_dist(row['claw_out'], row['spine_host']) >= 0.30, f'{fid}: ring claw touches spine'
         # Deliberate floating air gap between opposing metal lock-claws (zero metal bridging).
         d_gap = min_dist(row['claw_in'], row['claw_out'])
         assert 0.14 <= d_gap <= 0.36, f'{fid}: opposing lock-claw air gap out of range ({d_gap:.4f})'
         assert min_dist(row['arch_in'], row['arch_out']) >= 0.28, f'{fid}: split-arch halves touch across air gap'
-        # Authored corona filaments seat directly into both opposing lock-claws.
+        # Authored corona filaments: verify BOTH tips of EACH of the 3 separate strands seat into both claws.
         ob_fil = objs[row['filament']]
         assert [m.name for m in ob_fil.data.materials] == ['corona'], f'{fid}: filament must use authored corona material'
         assert float(ob_fil.get('corona_gain', 0.0)) >= 0.85 and not ob_fil.get('machine'), f'{fid}: bad filament metadata'
-        assert min_dist(row['filament'], row['claw_in']) <= 0.005, f'{fid}: filament detached from inner lock-claw'
-        assert min_dist(row['filament'], row['claw_out']) <= 0.005, f'{fid}: filament detached from outer lock-claw'
-        # Breakup non-bridging: spine half, ring half, and filaments belong cleanly to one piece (never cross B-1 / B-2).
-        for nm in (row['arch_in'], row['arch_out'], row['filament']):
-            ob = objs[nm]
-            pcs = {piece_of(ob.matrix_world @ f.center) for f in ob.data.polygons}
-            assert len(pcs) == 1, f'{nm}: crosses authored break seam into pieces {sorted(pcs)}'
+        islands = verify_per_strand_tips(row, min_span=d_gap)
+        total_strands_verified += len(islands)
+        # Transverse breakup non-bridging: every vertex of arch halves, claws, and filaments belongs to one transverse piece.
+        coupler_pcs = set()
+        for nm in (row['arch_in'], row['arch_out'], row['claw_in'], row['claw_out'], row['filament']):
+            pc = single_transverse_piece(nm)
+            coupler_pcs.add(pc)
+            trans_piece_objs[pc].append(nm)
+        assert len(coupler_pcs) == 1, f'{fid}: split-arch coupler parts split across transverse pieces {sorted(coupler_pcs)}'
+        # Actual separated ring-vs-spine breakup proof: displace ring piece (arc + arch_out + claw_out) radially outward
+        # by 1.0 along the split-arch vector and verify zero metal or per-strand filament bridging after separation.
+        rad_dir = (Vector(row['gap_b']) - Vector(row['gap_a'])).normalized()
+        drift = rad_dir * 1.0
+        spine_bvh, spine_vs = group_bvh((row['spine_host'], row['arch_in'], row['claw_in']))
+        ring_sep_bvh, ring_sep_vs = group_bvh((row['arc_host'], row['arch_out'], row['claw_out']), shift=drift)
+        assert not spine_bvh.overlap(ring_sep_bvh), f'{fid}: separated ring piece still overlaps spine piece'
+        claw_out_sep_bvh, claw_out_sep_vs = group_bvh((row['claw_out'],), shift=drift)
+        claw_in_bvh, claw_in_vs = obj_bvh(row['claw_in'])
+        d_sep_claw = bvh_min_dist(claw_in_bvh, claw_in_vs, claw_out_sep_bvh, claw_out_sep_vs)
+        assert d_sep_claw >= d_gap + 0.90, f'{fid}: separated split-arch claws did not open cleanly ({d_sep_claw:.4f})'
+        for si, (vs, ts) in enumerate(islands):
+            # If filament stays with spine piece, every strand must be well clear of displaced ring piece.
+            d_to_ring = bvh_min_dist(BVHTree.FromPolygons(vs, ts, all_triangles=True), vs, ring_sep_bvh, ring_sep_vs)
+            assert d_to_ring >= 0.50, f'{fid} strand {si}: bridges into separated ring piece (dist={d_to_ring:.4f})'
+            # If filament rides with displaced ring piece, every strand must be well clear of spine piece.
+            vs_shift = [v + drift for v in vs]
+            d_to_spine = bvh_min_dist(BVHTree.FromPolygons(vs_shift, ts, all_triangles=True), vs_shift, spine_bvh, spine_vs)
+            assert d_to_spine >= 0.50, f'{fid} strand {si}: bridges into spine piece after ring separation (dist={d_to_spine:.4f})'
 
     for row in ring_rows:
         fid = row['id']
@@ -377,15 +536,48 @@ def check_zenith_zc_h2(ship):
             assert_manifold(nm)
         assert min_dist(row['claw_in'], row['host_a']) <= 0.005, f'{fid}: fore claw detached from {row["host_a"]}'
         assert min_dist(row['claw_out'], row['host_b']) <= 0.005, f'{fid}: aft claw detached from {row["host_b"]}'
+        assert min_dist(row['claw_in'], row['host_b']) >= 0.06, f'{fid}: fore claw touches aft arc {row["host_b"]}'
+        assert min_dist(row['claw_out'], row['host_a']) >= 0.06, f'{fid}: aft claw touches fore arc {row["host_a"]}'
         d_rgap = min_dist(row['claw_in'], row['claw_out'])
         assert d_rgap >= 0.06, f'{fid}: ring lock claws touch across arc gap ({d_rgap:.4f})'
         ob_fil = objs[row['filament']]
         assert [m.name for m in ob_fil.data.materials] == ['corona'], f'{fid}: ring filament must use authored corona material'
         assert not ob_fil.get('machine'), f'{fid}: ring filament must not be flagged machine'
-        assert min_dist(row['filament'], row['claw_in']) <= 0.005, f'{fid}: ring filament detached from fore claw'
-        assert min_dist(row['filament'], row['claw_out']) <= 0.005, f'{fid}: ring filament detached from aft claw'
-        pcs = {piece_of(ob_fil.matrix_world @ f.center) for f in ob_fil.data.polygons}
-        assert len(pcs) == 1, f'{row["filament"]}: ring filament bridges across break seam into pieces {sorted(pcs)}'
+        islands = verify_per_strand_tips(row, min_span=d_rgap)
+        total_strands_verified += len(islands)
+        coupler_pcs = set()
+        for nm in (row['claw_in'], row['claw_out'], row['filament']):
+            pc = single_transverse_piece(nm)
+            coupler_pcs.add(pc)
+            trans_piece_objs[pc].append(nm)
+        assert len(coupler_pcs) == 1, f'{fid}: ring coupler parts split across transverse pieces {sorted(coupler_pcs)}'
+        # Actual separated ring-arc breakup proof: displace adjacent ring arc pieces apart across the ring gap
+        # and verify zero claw or per-strand filament bridging after separation.
+        gap_dir = (Vector(row['fil_b']) - Vector(row['fil_a'])).normalized()
+        shift_a, shift_b = -gap_dir * 0.6, gap_dir * 0.6
+        arc_a_bvh, arc_a_vs = group_bvh((row['host_a'], row['claw_in']), shift=shift_a)
+        arc_b_bvh, arc_b_vs = group_bvh((row['host_b'], row['claw_out']), shift=shift_b)
+        assert not arc_a_bvh.overlap(arc_b_bvh), f'{fid}: separated adjacent ring arcs still overlap'
+        ca_bvh, ca_vs = group_bvh((row['claw_in'],), shift=shift_a)
+        cb_bvh, cb_vs = group_bvh((row['claw_out'],), shift=shift_b)
+        d_sep_rgap = bvh_min_dist(ca_bvh, ca_vs, cb_bvh, cb_vs)
+        assert d_sep_rgap >= d_rgap + 1.10, f'{fid}: separated ring lock claws did not open cleanly ({d_sep_rgap:.4f})'
+        for si, (vs, ts) in enumerate(islands):
+            vs_a = [v + shift_a for v in vs]
+            d_a_to_b = bvh_min_dist(BVHTree.FromPolygons(vs_a, ts, all_triangles=True), vs_a, arc_b_bvh, arc_b_vs)
+            assert d_a_to_b >= 0.50, f'{fid} strand {si}: bridges into separated aft ring arc (dist={d_a_to_b:.4f})'
+            vs_b = [v + shift_b for v in vs]
+            d_b_to_a = bvh_min_dist(BVHTree.FromPolygons(vs_b, ts, all_triangles=True), vs_b, arc_a_bvh, arc_a_vs)
+            assert d_b_to_a >= 0.50, f'{fid} strand {si}: bridges into separated fore ring arc (dist={d_b_to_a:.4f})'
+
+    # Actual transverse 3-piece breakup geometry check: displace stern (-1.5 X), mid (0), fore (+1.5 X) and verify
+    # separated coupler assemblies never overlap or bridge across the widened B-1 and B-2 gaps.
+    trans_shifts = {0: Vector((-1.5, 0.0, 0.0)), 1: Vector((0.0, 0.0, 0.0)), 2: Vector((1.5, 0.0, 0.0))}
+    trans_bvhs = {pc: group_bvh(nms, shift=trans_shifts[pc]) for pc, nms in trans_piece_objs.items() if nms}
+    assert set(trans_bvhs) == {0, 1, 2}, f'expected couplers across all 3 transverse pieces, got {sorted(trans_bvhs)}'
+    for pa, pb in ((0, 1), (1, 2), (0, 2)):
+        d_tb = bvh_min_dist(trans_bvhs[pa][0], trans_bvhs[pa][1], trans_bvhs[pb][0], trans_bvhs[pb][1])
+        assert d_tb >= 1.20, f'transverse pieces {pa} and {pb} coupler geometry bridges after separation (dist={d_tb:.4f})'
 
     # Forward bow firing mouth stays completely open (no coupler claws or filaments ahead of x=5.0 inside |y|<1.35).
     for ob in objs:
@@ -404,7 +596,8 @@ def check_zenith_zc_h2(ship):
     assert min_dist('E12_core_gyro_band', 'E12_core_gyro_collar') <= 0.005, 'core gyro band detached from gyro collar'
     assert [m.name for m in objs['E12_core_gyro_band'].data.materials] == ['corona']
     assert 'C1_reactor_ecore' in objs and 'C1_body_shade2' in objs, 'R289 armoured reactor petals missing'
-    print('PASS Eclipse: Zenith ZC-H2 8 split-arch couplers, 6 ring-gap locks, open bow mouth, core gyro-band, and breakup non-bridging verified')
+    assert total_strands_verified == 42, f'expected 42 individual filament strands verified, got {total_strands_verified}'
+    print('PASS Eclipse: Zenith ZC-H2 8 split-arch couplers, 6 ring-gap locks (42/42 per-strand tips), open bow mouth, core gyro-band, and separated-piece breakup non-bridging verified')
 
 
 def check_mote():
