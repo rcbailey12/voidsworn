@@ -17,17 +17,20 @@ rem                                   must equal the pin. Sets OJ_REPO.
 rem   (OJ_SLOTS=1, issue 1659: checkout resets a warm slot under voidsworn_test\slots to the pin instead of a fresh
 rem                                   checkout; OJ_SLOT_KIND gpu (default) or cpu; the slot is held from the first
 rem                                   checkout to the tail; side files go to OJ_OUT\<name>_ships_*.txt. Sets OJ_REPO.)
-rem   ships                           issue 3504: init snapshots the installed ship set (LB_SHIPS, default build\godot)
-rem                                   once into OJ_OUT\ships_snapshot with ships_snapshot_hashes.txt and
-rem                                   ships_snapshot_identity.txt; both sides copy or sync from that snapshot, never
-rem                                   from the live build folder. On a slot, verifies the fleet synced by checkout from
-rem                                   the snapshot. Off-slot, copies built hulls from the snapshot (LB_SHIPS) into
-rem                                   OJ_REPO: gen whole with /E (gen\manifest.json must arrive), assets\ships with
-rem                                   /E /XC /XN /XO /XF manifest.json README.md a4_props.gd *.uid /XD test previews;
-rem                                   robocopy 8 or more fails, then fails if any tracked file in OJ_REPO differs from
-rem                                   the pin, if any copied ship's glb stamp differs from its gen cache, or if any
-rem                                   side differs from ships_snapshot_hashes.txt, ships_snapshot_identity.txt, or the
-rem                                   first checkout's identity. Optional OJ_NEED_HULLS: codes that must match.
+rem   ships                           issue 3504: paired jobs set OJ_FREEZE_SHIPS=1 to snapshot the installed ship set
+rem                                   (LB_SHIPS, default build\godot) once into OJ_OUT\ships_snapshot with
+rem                                   ships_snapshot_hashes.txt and ships_snapshot_identity.txt (lazily before the
+rem                                   first slot reset when OJ_SLOTS=1, or on the first ships call when OJ_SLOTS=0;
+rem                                   single-side jobs pay zero snapshot cost). Frozen sides copy or sync from that
+rem                                   snapshot, never from the live build folder. On a slot, verifies the fleet synced
+rem                                   by checkout. Off-slot, copies built hulls from LB_SHIPS (the snapshot when
+rem                                   frozen, else build\godot) into OJ_REPO: gen whole with /E (gen\manifest.json must
+rem                                   arrive), assets\ships with /E /XC /XN /XO /XF manifest.json README.md a4_props.gd
+rem                                   *.uid /XD test previews; robocopy 8 or more fails, then fails if any tracked file
+rem                                   in OJ_REPO differs from the pin, if any copied ship's glb stamp differs from its
+rem                                   gen cache, or if a frozen side differs from ships_snapshot_hashes.txt or
+rem                                   ships_snapshot_identity.txt, or any later checkout differs from the first
+rem                                   checkout's identity. Optional OJ_NEED_HULLS: codes that must match.
 rem   (after init, every job_wrap step runs the watchdog verified at init: TMO_OWN_COPY=1 on that version's tmo.bat)
 rem   tail                            hashes Ryan's options again (a change fails the job), then job_wrap end: "done
 rem                                   PASS" or "done FAILED: ...", then "all done". Exit 0 only on PASS. After that,
@@ -120,18 +123,22 @@ if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options" & call "%
 >> "%OJ_ST%" echo profile: every Godot start gets a throwaway profile from the watchdog
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" set "VS_WORLD_CACHE="
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" set "VS_WORLD_CACHE="
-rem Issue 3504: snapshot the installed ship set once at job start with its sha256 list and verified identity; every side
-rem imports from this job-owned snapshot, never from the live build folder.
-set "OJ_SHIPS_LIVE=%LB_SHIPS%"
-if not defined OJ_SHIPS_LIVE set "OJ_SHIPS_LIVE=%OJ_VT%\build\godot"
-if not exist "%OJ_SHIPS_LIVE%\gen" goto oj_init_noships
-powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shipsnapshot "%OJ_OUT%" "%OJ_SHIPS_LIVE%" "%OJ_NEED_HULLS%" >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "could not snapshot installed ships from %OJ_SHIPS_LIVE%" & call "%JW%" end & exit /b 1)
+exit /b 0
+
+rem Issue 3504: lazy once-per-job ships snapshot for paired jobs (OJ_FREEZE_SHIPS=1). Called before the first warm-slot
+rem reset (so Reset-SlotInner sees .opus-ships-snapshot) or on the first fresh-checkout ships step. Single-side jobs
+rem never call this and pay zero disk, IO, or init-failure cost.
+:oj_ensure_snapshot
+if defined OJ_SHIPS_SNAPSHOT goto oj_snap_have
+if exist "%OJ_OUT%\ships_snapshot_hashes.txt" (call "%JW%" fail "ships snapshot state lost in %OJ_OUT%; refusing to fall back to live build\godot" & exit /b 1)
+if not defined LB_SHIPS set "LB_SHIPS=%OJ_VT%\build\godot"
+if not exist "%LB_SHIPS%\gen" (call "%JW%" fail "no built ships at %LB_SHIPS%\gen" & exit /b 1)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shipsnapshot "%OJ_OUT%" "%LB_SHIPS%" "%OJ_NEED_HULLS%" >> "%OJ_ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "could not snapshot installed ships from %LB_SHIPS%" & exit /b 1)
 set "OJ_SHIPS_SNAPSHOT=%OJ_OUT%\ships_snapshot"
 set "LB_SHIPS=%OJ_OUT%\ships_snapshot"
-exit /b 0
-:oj_init_noships
->> "%OJ_ST%" echo note: no built ships at %OJ_SHIPS_LIVE%\gen at init; ships snapshot skipped
+:oj_snap_have
+if not exist "%OJ_SHIPS_SNAPSHOT%\.opus-ships-snapshot" (call "%JW%" fail "ships snapshot missing at %OJ_SHIPS_SNAPSHOT%" & exit /b 1)
 exit /b 0
 
 rem ------------------------------------------------------------------ checkout <name> <sha>
@@ -140,6 +147,7 @@ if not defined OJ_OUT (echo opus_job_head: checkout before init & exit /b 2)
 if defined JW_STOP (>> "%OJ_ST%" echo skipped checkout %~2: an earlier step failed & exit /b 1)
 set "OJ_REPO="
 set "OJ_SIDE="
+if "%OJ_SLOTS%"=="1" if "%OJ_FREEZE_SHIPS%"=="1" goto oj_checkout_slot_snap
 if "%OJ_SLOTS%"=="1" goto oj_checkout_slot
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" checkout "%OJ_OUT%" "%~2" "%~3" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "checkout %~2 %~3" & exit /b 1)
@@ -148,6 +156,9 @@ set "OJ_SIDE=%OJ_REPO%"
 exit /b 0
 rem Issue 1659: OJ_SLOTS=1 resets a warm slot (voidsworn_test\slots, OJ_SLOT_KIND gpu or cpu) to the pin instead. The
 rem ships step's side files go to the attempt as <name>_ships_*.txt, since the slot is shared between jobs.
+:oj_checkout_slot_snap
+call :oj_ensure_snapshot
+if errorlevel 1 exit /b 1
 :oj_checkout_slot
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slot "%OJ_OUT%" "%~2" "%~3" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "slot checkout %~2 %~3" & exit /b 1)
@@ -166,16 +177,15 @@ rem ------------------------------------------------------------------ ships
 if not defined OJ_REPO (echo opus_job_head: ships before checkout & exit /b 2)
 if defined JW_STOP (>> "%OJ_ST%" echo skipped ships: an earlier step failed & exit /b 1)
 if "%OJ_SLOTS%"=="1" goto oj_verify_ships
-if defined OJ_SHIPS_SNAPSHOT goto oj_ships_snap_ready
+if "%OJ_FREEZE_SHIPS%"=="1" goto oj_ships_freeze
 if exist "%OJ_OUT%\ships_snapshot_hashes.txt" (call "%JW%" fail "ships snapshot state lost in %OJ_OUT%; refusing to fall back to live build\godot" & exit /b 1)
 if not defined LB_SHIPS set "LB_SHIPS=%OJ_VT%\build\godot"
-if not exist "%LB_SHIPS%\gen" (call "%JW%" fail "no built ships at %LB_SHIPS%\gen" & exit /b 1)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shipsnapshot "%OJ_OUT%" "%LB_SHIPS%" "%OJ_NEED_HULLS%" >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "could not snapshot installed ships from %LB_SHIPS%" & exit /b 1)
-set "OJ_SHIPS_SNAPSHOT=%OJ_OUT%\ships_snapshot"
-:oj_ships_snap_ready
+goto oj_ships_copy
+:oj_ships_freeze
+call :oj_ensure_snapshot
+if errorlevel 1 exit /b 1
 set "LB_SHIPS=%OJ_SHIPS_SNAPSHOT%"
-if not exist "%LB_SHIPS%\.opus-ships-snapshot" (call "%JW%" fail "ships snapshot missing at %LB_SHIPS%" & exit /b 1)
+:oj_ships_copy
 if not exist "%LB_SHIPS%\gen" (call "%JW%" fail "no built ships at %LB_SHIPS%\gen" & exit /b 1)
 >> "%OJ_ST%" echo ships from %LB_SHIPS% into %OJ_REPO%
 rem The tail's checkout removal proves each copied ship file unchanged against this source.
@@ -196,10 +206,12 @@ rem (Artoo, PR 1324). Every copied ship must match its cache stamp; the measured
 rem OJ_NEED_HULLS (optional, codes split by spaces) names the hulls the job's fixtures draw; each must be a matching ship.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shipcheck "%OJ_REPO%" "%OJ_SIDE%_ships_identity.txt" "%OJ_NEED_HULLS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "ships do not match their cache in %OJ_REPO%, see %OJ_ST%" & exit /b 1)
-rem Issue 3504: keep the identity guard and compare each side against the job's frozen snapshot hash list and identity.
+rem Issue 3504: when a job snapshot is active (OJ_FREEZE_SHIPS=1 or snapshot hashes present), verify each side against the snapshot.
+if not "%OJ_FREEZE_SHIPS%"=="1" if not exist "%OJ_OUT%\ships_snapshot_hashes.txt" goto oj_after_shipverify
 if not exist "%OJ_OUT%\ships_snapshot_hashes.txt" (call "%JW%" fail "missing job ships snapshot hash list %OJ_OUT%\ships_snapshot_hashes.txt" & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shipverify "%OJ_REPO%" "%OJ_OUT%\ships_snapshot_hashes.txt" "%OJ_OUT%\ships_snapshot_identity.txt" "%OJ_SIDE%_ships_identity.txt" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "ships in %OJ_REPO% do not match the job snapshot, see %OJ_ST%" & exit /b 1)
+:oj_after_shipverify
 if "%OJ_SLOTS%"=="1" goto oj_share_ships
 rem Issue 1497: the hashes of what was copied, so the tail can prove these files unchanged even after a publish moves
 rem build\godot on during the job. A record that cannot be written only means the tail proves less; it never fails the job.
@@ -252,7 +264,9 @@ set "OJ_RC=%ERRORLEVEL%"
 if "%OJ_RC%"=="0" if "%OJ_SLOTS%"=="1" if "%OJ_SHARED_WORLD%"=="1" if defined VS_WORLD_CACHE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" save >> "%OJ_ST%" 2>&1
 if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" relay >> "%OJ_ST%" 2>&1
 rem Issue 3504: drop the temporary snapshot copy before relay while keeping ships_snapshot_hashes.txt and ships_snapshot_identity.txt.
+if not exist "%OJ_OUT%\ships_snapshot" goto oj_after_dropships
 if "%OJ_KEEP_SHIPS_SNAPSHOT%"=="1" (>> "%OJ_ST%" echo ships snapshot kept: OJ_KEEP_SHIPS_SNAPSHOT=1) else (powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" dropships "%OJ_OUT%" >> "%OJ_ST%" 2>&1)
+:oj_after_dropships
 if not "%OJ_RC%"=="0" if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease
 if not "%OJ_RC%"=="0" set "JW_KEEP_ATTEMPT_LEASE="
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%

@@ -2299,7 +2299,19 @@ function Save-SlotBeforeRelay($dir, $attempt) {
   Assert-NoLinks $dest
   if (Test-Path -LiteralPath $dest) { return }
   $repo = Join-Path $dir 'repo'
-  $work = @(Get-SlotWork $repo (Get-WarmFleet (Join-Path $vt 'build/godot')) -CheckRecoveryCopies)
+  $fleetSource = Join-Path $vt 'build/godot'
+  $snapshotDir = Join-Path $attempt 'ships_snapshot'
+  if ((Test-Path -LiteralPath (Join-Path $snapshotDir '.opus-ships-snapshot') -PathType Leaf)) {
+    Assert-NoLinks $snapshotDir
+    $fleetSource = $snapshotDir
+  }
+  $snapHashes = $null
+  $snapHashFile = Join-Path $attempt 'ships_snapshot_hashes.txt'
+  if ((Test-Path -LiteralPath $snapHashFile -PathType Leaf)) {
+    Assert-NoLinks $snapHashFile
+    $snapHashes = Read-ShipRecord $snapHashFile
+  }
+  $work = @(Get-SlotWork $repo (Get-WarmFleet $fleetSource) -CheckRecoveryCopies -SnapshotHashes $snapHashes)
   $work = (Get-SlotSavedLoose $repo $work $use).Pending
   if ($work.Count) {
     $patches = @()
@@ -2334,7 +2346,7 @@ function Test-SameSlotLeftovers($first, $second) {
   }
   return $files.Count -eq 0
 }
-function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [switch]$CheckRecoveryCopies, $BenchLeaseToken, $CheckoutHead) {
+function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [switch]$CheckRecoveryCopies, $BenchLeaseToken, $CheckoutHead, $SnapshotHashes = $null) {
   $livePc = $null; $relayProbe = $null
   if ($CheckRecoveryCopies) {
     $pointer = Join-Path $vt 'tools_live/current.txt'
@@ -2371,6 +2383,22 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
       }
     }
     foreach ($rel in $rec.Keys) { $known[$rel] = @{ hash = $rec[$rel]; writer = 'fleet' } }
+    if (-not $SnapshotHashes) {
+      $old = Get-SlotLastUse $dir
+      if ($old.attempt -and -not (Get-AttemptProblem $old.attempt)) {
+        $oldSnapHashes = Join-Path $old.attempt 'ships_snapshot_hashes.txt'
+        if ((Test-Path -LiteralPath $oldSnapHashes -PathType Leaf)) {
+          Assert-NoLinks $oldSnapHashes
+          $SnapshotHashes = Read-ShipRecord $oldSnapHashes
+        }
+      }
+    }
+  }
+  if ($SnapshotHashes) {
+    foreach ($k in $SnapshotHashes.Keys) {
+      $gKey = if ($k.StartsWith('godot/', [StringComparison]::Ordinal)) { $k } else { "godot/$k" }
+      if (-not $known.ContainsKey($gKey)) { $known[$gKey] = @{ hash = $SnapshotHashes[$k]; writer = 'fleet' } }
+    }
   }
   foreach ($row in (Get-SlotStatusRows $repo)) {
     $code = $row.code; $rel = $row.path
@@ -2450,7 +2478,7 @@ function Update-SlotOrigin($heads, $ledger) {
   }
   Update-Mirror -SkipLegacyRelay
 }
-function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$CheckRecoveryCopies, $BenchLeaseToken) {
+function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$CheckRecoveryCopies, $BenchLeaseToken, $SnapshotHashes = $null) {
   $ri = Get-Item -LiteralPath $repo -Force
   if (-not ($ri -is [IO.DirectoryInfo]) -or ($ri.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "the slot repo is not a plain folder: $repo" }
   if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'slot .git is not a plain directory' }
@@ -2493,7 +2521,7 @@ function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$Che
     $own += "$($parts[1]) at $($parts[0]), $proof"
   }
   if ($own.Count) { throw "the last job left $($own -join '; ') in $repo; the slot is kept as it is" }
-  Get-SlotUnexplained $repo $dir $warm $details -CheckRecoveryCopies:$CheckRecoveryCopies -BenchLeaseToken $BenchLeaseToken -CheckoutHead $headSha
+  Get-SlotUnexplained $repo $dir $warm $details -CheckRecoveryCopies:$CheckRecoveryCopies -BenchLeaseToken $BenchLeaseToken -CheckoutHead $headSha -SnapshotHashes $SnapshotHashes
 }
 function Get-WarmFleet($source) {
   $fleet = @{ Source = @{}; Imports = @{}; Keep = @{}; Sidecars = @{}; Old = New-Object 'Collections.Generic.List[string]' }
@@ -3386,18 +3414,18 @@ function Repair-GpuWarmSlot($dir) {
   } finally { if ($reset) { $reset.Dispose() }; if ($lease) { $lease.Dispose() } }
 }
 
-function Assert-CheckoutDiskSpace($attempt, $name) {
+function Assert-CheckoutDiskSpace($attempt, $name, [switch]$FloorOnly) {
   $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
   $gpuFacts = Get-PcGpuFacts
-  $headroomGb = [int]$gpuFacts.warmSlotGiB
+  $headroomGb = if ($FloorOnly) { 0 } else { [int]$gpuFacts.warmSlotGiB }
   $needGb = $disk.Floor + $headroomGb
   $driveRoot = [IO.Path]::GetPathRoot($attempt)
   $drive = New-Object IO.DriveInfo($driveRoot)
   $freeBytes = Read-PcFreeBytes $drive
-  if ($freeBytes -le ($needGb * 1GB)) {
-    throw ('not enough free disk space for second checkout {0}: {1:F2} GiB free on {2}, need > {3} GiB (floor {4} GiB + checkout headroom {5} GiB)' -f $name, ($freeBytes / 1GB), $driveRoot, $needGb, $disk.Floor, $headroomGb)
+  if ($freeBytes -lt ($needGb * 1GB)) {
+    throw ('not enough free disk space for second checkout {0}: {1:F2} GiB free on {2}, need >= {3} GiB (floor {4} GiB + checkout headroom {5} GiB)' -f $name, ($freeBytes / 1GB), $driveRoot, $needGb, $disk.Floor, $headroomGb)
   }
-  Write-Output ('disk ok for checkout {0}: {1:F2} GiB free on {2} (need > {3} GiB)' -f $name, ($freeBytes / 1GB), $driveRoot, $needGb)
+  Write-Output ('disk ok for checkout {0}: {1:F2} GiB free on {2} (need >= {3} GiB)' -f $name, ($freeBytes / 1GB), $driveRoot, $needGb)
 }
 
 function Invoke-ShipCheck($godotRoot, $outFile, $needCodes = '') {
@@ -3836,6 +3864,23 @@ switch ($Action) {
     Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B start gpu=none"
     try {
       $held = Get-HeldSlot $attempt
+      # Issue 3504: check free disk before a paired warm-slot second checkout as well as fresh checkouts.
+      $slotsList = Join-Path $attempt 'slots.txt'
+      $priorSlots = 0
+      $priorSlotNames = @()
+      if ((Test-Path -LiteralPath $slotsList -PathType Leaf)) {
+        foreach ($sl in [IO.File]::ReadAllLines($slotsList)) {
+          if ($sl -match '\A([A-Za-z0-9_-]{1,40}) [0-9a-f]{40} .+\z') {
+            $priorSlots++
+            if ($priorSlotNames -cnotcontains $Matches[1]) { $priorSlotNames += $Matches[1] }
+          }
+        }
+      }
+      if ($priorSlots -ge 1) {
+        $sameBench = $held -and ($B -ceq 'bench') -and ($priorSlotNames.Count -eq 1) -and ($priorSlotNames[0] -ceq 'bench')
+        if ($sameBench) { Assert-CheckoutDiskSpace $attempt $B -FloorOnly }
+        else { Assert-CheckoutDiskSpace $attempt $B }
+      }
       if ($held) { Reset-Slot $held.Dir $attempt $B ([ref]$C) $PrepareSlot; $dir = $held.Dir }
       else {
         # Skip slots held for the Board. An already-held slot cannot move to another path during checkout.

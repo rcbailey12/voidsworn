@@ -20,23 +20,40 @@ const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 const headBat = read('tools/pc/jobs/opus_job_head.bat');
 const headPs = read('tools/pc/jobs/opus_job_head.ps1');
 const exeBat = read('tools/pc/jobs/OPUS3055_EXE.bat');
+const bakesBat = read('tools/pc/jobs/OPUS3096_BAKES.bat');
+const tplBat = read('tools/pc/jobs/opus_job_template.bat');
+const relayPs = read('tools/pc/relay_push.ps1');
+const pcDoc = read('docs/playbooks/pc.md');
 const facts = JSON.parse(read('tools/pc/facts.json'));
 const thresholdGb = facts.disk.floorGb + facts.gpu.warmSlotGiB;
 
-assert(headBat.includes('shipsnapshot "%OJ_OUT%" "%OJ_SHIPS_LIVE%" "%OJ_NEED_HULLS%"'), 'opus_job_head.bat snapshots installed ships at init');
+const initBlock = headBat.slice(headBat.indexOf(':oj_init'), headBat.indexOf(':oj_ensure_snapshot'));
+assert(!initBlock.includes('shipsnapshot'), 'opus_job_head.bat does not snapshot ships eagerly at init (single-side jobs pay zero cost)');
+assert(headBat.includes('if "%OJ_SLOTS%"=="1" if "%OJ_FREEZE_SHIPS%"=="1" goto oj_checkout_slot_snap') &&
+  headBat.includes('if "%OJ_FREEZE_SHIPS%"=="1" goto oj_ships_freeze'),
+  'opus_job_head.bat takes the ships snapshot lazily only when OJ_FREEZE_SHIPS=1');
+assert(headBat.includes('shipsnapshot "%OJ_OUT%" "%LB_SHIPS%" "%OJ_NEED_HULLS%"'), 'opus_job_head.bat snapshots installed ships via :oj_ensure_snapshot');
 assert(headBat.includes('set "OJ_SHIPS_SNAPSHOT=%OJ_OUT%\\ships_snapshot"'), 'opus_job_head.bat records the job snapshot path');
 assert(headBat.includes('shipverify "%OJ_REPO%" "%OJ_OUT%\\ships_snapshot_hashes.txt" "%OJ_OUT%\\ships_snapshot_identity.txt" "%OJ_SIDE%_ships_identity.txt"'),
-  'opus_job_head.bat verifies every side against the snapshot hash list and identity');
+  'opus_job_head.bat verifies frozen sides against the snapshot hash list and identity');
 assert(headBat.includes('dropships "%OJ_OUT%"'), 'opus_job_head.bat drops the temporary snapshot copy in tail');
 assert(headBat.indexOf('dropships "%OJ_OUT%"') < headBat.indexOf('relay_push.ps1'),
   'opus_job_head.bat removes the temporary snapshot folder before relay_push.ps1 runs');
 
+assert(headPs.includes("'attemptimport'") && headPs.includes("'diskcheck'") && headPs.includes("'shipsnapshot'") &&
+  headPs.includes("'shipverify'") && headPs.includes("'dropships'"),
+  'opus_job_head.ps1 ValidateSet keeps attemptimport alongside issue 3504 actions');
 assert(headPs.includes('function Assert-CheckoutDiskSpace'), 'opus_job_head.ps1 checks free disk before second checkout');
 assert(headPs.includes('function New-ShipsSnapshot'), 'opus_job_head.ps1 creates the job-owned ship snapshot');
 assert(headPs.includes('function Test-ShipsAgainstSnapshot'), 'opus_job_head.ps1 verifies each side against the snapshot list');
 assert(headPs.includes('function Remove-ShipsSnapshot'), 'opus_job_head.ps1 removes the snapshot safely');
 assert(headPs.includes("Join-Path $attempt 'ships_snapshot'") && headPs.includes('.opus-ships-snapshot'),
   'warm slot reset reads the frozen attempt snapshot when present');
+assert(headPs.includes('-SnapshotHashes $snapHashes'), 'Save-SlotBeforeRelay classifies slot work against snapshot hashes');
+assert(headPs.slice(headPs.indexOf("  'slot' {"), headPs.indexOf("  'slotcompare' {")).includes('Assert-CheckoutDiskSpace'),
+  'warm slot second checkout checks free disk space too');
+assert(relayPs.includes('function Test-ShipsSnapshotDir') && relayPs.includes("'ships_snapshot'") && relayPs.includes("'ships_snapshot.staging'"),
+  'relay_push.ps1 skips kept or interrupted ships_snapshot folders');
 
 // Every Test-Path in our added functions in opus_job_head.ps1 must be parenthesized in conditions.
 const addedStart = headPs.indexOf('function Assert-CheckoutDiskSpace');
@@ -50,11 +67,20 @@ headPs.slice(addedStart, addedEnd).split('\n').forEach((line, i) => {
 });
 
 assert(exeBat.includes('set "PIN_CONTROL=%~2"'), 'OPUS3055_EXE.bat accepts an optional second control commit');
+assert(exeBat.includes('if defined PIN_CONTROL set "OJ_FREEZE_SHIPS=1"'), 'OPUS3055_EXE.bat enables OJ_FREEZE_SHIPS only for paired runs');
 assert(exeBat.includes('diskcheck "%OJ_OUT%" control'), 'OPUS3055_EXE.bat checks free disk early for a paired run');
 assert(exeBat.includes('call :one new "%PIN_NEW%" exe') && exeBat.includes('call :one control "%PIN_CONTROL%" control'),
   'OPUS3055_EXE.bat runs both new and control sides under one job head and snapshot');
+assert(exeBat.toLowerCase().includes('roughly doubles'), 'OPUS3055_EXE.bat notes paired control roughly doubles job duration');
+assert(bakesBat.includes('set "OJ_FREEZE_SHIPS=1"'), 'OPUS3096_BAKES.bat opts into OJ_FREEZE_SHIPS=1');
+assert(tplBat.includes('if defined PIN_OLD set "OJ_FREEZE_SHIPS=1"'), 'opus_job_template.bat opts paired jobs into OJ_FREEZE_SHIPS=1');
 
-console.log('PASS static: opus_job_head snapshots once at init, verifies both sides against snapshot, checks second-checkout disk, OPUS3055_EXE pairs cleanly');
+for (const needle of ['OJ_FREEZE_SHIPS', 'OJ_KEEP_SHIPS_SNAPSHOT', 'ships_snapshot_hashes.txt',
+  'ships_snapshot_identity.txt', 'shipverify', 'OPUS3055_EXE.bat', 'roughly doubles']) {
+  assert(pcDoc.includes(needle), `docs/playbooks/pc.md documents ${needle}`);
+}
+
+console.log('PASS static: opus_job_head freezes lazily under OJ_FREEZE_SHIPS=1, verifies frozen sides, checks fresh+warm second-checkout disk, relay skips ships_snapshot, pc.md updated');
 
 // ---------------------------------------------------------------- 2. Live PowerShell fixtures (Win PS 5.1 + Linux pwsh)
 const windows = process.platform === 'win32';
@@ -289,6 +315,12 @@ try {
     // Publish v2 into live build\godot mid-run!
     writeShipSet(liveShips, 'v2');
 
+    // 2g. Paired warm-slot second checkout also fails early on low disk without resetting the slot!
+    r = runPs({ ...slotEnv, PC_TEST_SPACE_FREE_MB: String(33 * 1024) }, 'slot', slotAttempt, 'control', pinControl);
+    assert.notEqual(r.status, 0, 'warm-slot second checkout must fail early when free disk is 33 GiB');
+    assert.match(r.out, /not enough free disk space for second checkout control/i);
+    assert.equal(git(['rev-parse', 'HEAD'], slotRepo), pinHead, 'low-disk warm-slot refusal left slot at head pin');
+
     r = runPs(slotEnv, 'slot', slotAttempt, 'control', pinControl);
     assert.equal(r.status, 0, `slot control checkout failed: ${r.out}`);
     const slotCtrlId = path.join(slotAttempt, 'control_ships_identity.txt');
@@ -298,11 +330,48 @@ try {
     assert.equal(r.status, 0, `slot control shipverify failed after live publish: ${r.out}`);
     assert.equal(fs.readFileSync(path.join(slotRepo, 'godot', 'assets', 'ships', 'chorus_CS1BA2', 'chorus_CS1BA2.glb'), 'utf8'), v1.glb1,
       'warm slot control kept frozen v1 ship after live publish');
+
+    // 2h. Save-SlotBeforeRelay classifies frozen snapshot files against ships_snapshot_hashes.txt even after live publish!
+    // Remove write_ledger.json to prove snapshot hashes alone (not only the ledger) prevent v1 files becoming leftovers.
+    fs.mkdirSync(path.join(slotAttempt, 'out_control'), { recursive: true });
+    writeFile(path.join(slotAttempt, 'done.txt'), 'PASS\r\n');
+    const ledgerFile = path.join(path.dirname(slotRepo), 'write_ledger.json');
+    if (fs.existsSync(ledgerFile)) fs.unlinkSync(ledgerFile);
+    r = runPs(slotEnv, 'slotrelease', slotAttempt, 'relay');
+    assert.equal(r.status, 0, `slotrelease relay failed: ${r.out}`);
+    const slotLeftoversNote = fs.readFileSync(path.join(slotAttempt, 'out_control', 'slot_leftovers', 'leftovers.txt'), 'utf8');
+    assert.match(slotLeftoversNote, /slot had no work to save before relay/, `frozen snapshot files must not look like leftovers: ${slotLeftoversNote}`);
   } finally {
     if (fs.existsSync(path.join(slotAttempt, 'slot.txt'))) runPs(slotEnv, 'slotrelease', slotAttempt);
   }
 
-  console.log(`PASS ps1 fixtures: snapshot freeze, mid-run publish isolation (fresh + warm slot), identity guard, low-disk early fail, safe dropships (${shell} ${psVersion})`);
+  // 2i. relay_push.ps1 skips kept ships_snapshot and ships_snapshot.staging so they can never be pushed to a relay branch.
+  const relaySource = path.join(tmp, 'relay2.git');
+  git(['init', '-q', '--bare', relaySource]);
+  const relayAttempt = path.join(vt, 'opus3504relay', 'out_20261209_140300_1');
+  writeFile(path.join(relayAttempt, 'status.txt'), 'done PASS\n');
+  writeFile(path.join(relayAttempt, 'done.txt'), 'PASS\r\n');
+  writeFile(path.join(relayAttempt, 'ships_snapshot_hashes.txt'), 'abc 1 gen/manifest.json\n');
+  writeFile(path.join(relayAttempt, 'out_head', 'shot.png'), 'png-bytes');
+  writeFile(path.join(relayAttempt, 'ships_snapshot', '.opus-ships-snapshot'), 'attempt fixture\n');
+  writeFile(path.join(relayAttempt, 'ships_snapshot', 'gen', 'manifest.json'), '{"ships":{}}\n');
+  writeFile(path.join(relayAttempt, 'ships_snapshot', 'assets', 'ships', 'S1', 'S1.glb'), 'never-relay-glb');
+  writeFile(path.join(relayAttempt, 'ships_snapshot.staging', 'gen', 'manifest.json'), '{"staging":true}\n');
+  const relayRun = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(PC, 'relay_push.ps1'),
+    'opus3504relay', relayAttempt, 'results'], {
+    env: { ...baseEnv, PC_TEST_RELAY2_SOURCE: relaySource }, encoding: 'utf8', windowsHide: true, timeout: 60000,
+  });
+  assert.equal(relayRun.status, 0, `relay_push failed: ${relayRun.stdout}\n${relayRun.stderr}`);
+  const relayedTree = git(['--git-dir', relaySource, 'ls-tree', '-r', '--name-only', 'refs/heads/pc-out-opus3504relay']).split('\n').sort();
+  assert.deepEqual(relayedTree, [
+    'out_20261209_140300_1/done.txt',
+    'out_20261209_140300_1/out_head/shot.png',
+    'out_20261209_140300_1/relay_manifest/cleanup-v1.json',
+    'out_20261209_140300_1/ships_snapshot_hashes.txt',
+    'out_20261209_140300_1/status.txt',
+  ], `relay must skip ships_snapshot and ships_snapshot.staging: ${relayedTree.join(', ')}`);
+
+  console.log(`PASS ps1 fixtures: snapshot freeze, mid-run publish isolation (fresh + warm slot), warm-slot low-disk & pre-relay classification, relay skip, identity guard, safe dropships (${shell} ${psVersion})`);
 
   // ---------------------------------------------------------------- 3. Windows end-to-end cmd.exe fixture
   if (windows) {
@@ -366,7 +435,7 @@ const man = { ships: {
 wf(path.join(rootDir, 'gen', 'manifest.json'), JSON.stringify(man, null, 2) + '\\n');
 `);
 
-    // Paired job batch wrapper calling the real opus_job_head.bat end-to-end
+    // Paired job batch wrapper calling the real opus_job_head.bat end-to-end with OJ_FREEZE_SHIPS=1
     const pairBat = path.join(winRoot, 'paired_fixture.bat');
     writeFile(pairBat, [
       '@echo off',
@@ -376,6 +445,7 @@ wf(path.join(rootDir, 'gen', 'manifest.json'), JSON.stringify(man, null, 2) + '\
       'set "OJ_SHARED_WORLD=0"',
       'set "OJ_COLD_WORLD_REASON=fixture"',
       'set "OJ_TEMPLATE_DEFAULTS=1"',
+      'set "OJ_FREEZE_SHIPS=1"',
       'set "OJ_NO_DROPWAIT=1"',
       'set "OJ_KEEP_CHECKOUTS=1"',
       'set "OJ_NEED_HULLS=S1 chorus_CS1BA2"',
@@ -460,7 +530,104 @@ wf(path.join(rootDir, 'gen', 'manifest.json'), JSON.stringify(man, null, 2) + '\
     });
     assert.equal(badArg.status, 2, 'OPUS3055_EXE.bat must reject an invalid control commit with exit 2');
 
-    console.log('PASS Windows cmd.exe e2e: paired head+control survived mid-run chorus_CS1BA2 + chorus_LATE publish, low-disk second checkout failed early, OPUS3055_EXE validates paired commit');
+    // 3d. Single-side job (OJ_FREEZE_SHIPS unset) pays zero snapshot cost: no ships_snapshot created, and a job that never calls ships survives even a corrupt live build\godot at init!
+    const singleBat = path.join(winRoot, 'single_fixture.bat');
+    writeFile(singleBat, [
+      '@echo off',
+      'setlocal EnableExtensions DisableDelayedExpansion',
+      'set "OJ_SLOTS=0"',
+      'set "OJ_COLD_SLOT_REASON=fixture single checkout"',
+      'set "OJ_SHARED_WORLD=0"',
+      'set "OJ_COLD_WORLD_REASON=fixture"',
+      'set "OJ_TEMPLATE_DEFAULTS=1"',
+      'set "OJ_NO_DROPWAIT=1"',
+      'set "OJ_KEEP_CHECKOUTS=1"',
+      'set "VT=%USERPROFILE%\\Downloads\\voidsworn_test"',
+      'set /p TLV=<"%VT%\\tools_live\\current.txt"',
+      'set "HEAD=%VT%\\tools_live\\%TLV%\\pc\\jobs\\opus_job_head.bat"',
+      'call "%HEAD%" init "%~1" "3504" "node"',
+      'if errorlevel 1 exit /b %ERRORLEVEL%',
+      'call "%HEAD%" checkout head "%~2"',
+      'if errorlevel 1 goto finish',
+      'if not "%~3"=="noships" call "%HEAD%" ships',
+      'if errorlevel 1 goto finish',
+      ':finish',
+      'call "%HEAD%" tail',
+      'exit /b %ERRORLEVEL%',
+    ].join('\r\n') + '\r\n');
+
+    fs.rmSync(winLiveShips, { recursive: true, force: true });
+    writeShipSet(winLiveShips, 'v1');
+    const runSingle = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', singleBat, 'opus3504single', pinHead], {
+      env: winEnv, encoding: 'utf8', windowsHide: true, timeout: 120000,
+    });
+    assert.equal(runSingle.status, 0, `single-side fixture failed (exit ${runSingle.status}):\n${runSingle.stdout}\n${runSingle.stderr}`);
+    const singleAtt = path.join(winVt, 'opus3504single', fs.readdirSync(path.join(winVt, 'opus3504single')).find(n => n.startsWith('out_')));
+    assert.equal(fs.readFileSync(path.join(singleAtt, 'done.txt'), 'utf8').trim(), 'PASS');
+    assert(!fs.existsSync(path.join(singleAtt, 'ships_snapshot')), 'single-side job creates no ships_snapshot dir');
+    assert(!fs.existsSync(path.join(singleAtt, 'ships_snapshot_hashes.txt')), 'single-side job creates no ships_snapshot_hashes.txt');
+    assert(!fs.existsSync(path.join(singleAtt, 'ships_snapshot_identity.txt')), 'single-side job creates no ships_snapshot_identity.txt');
+
+    // A single-side job that never calls ships succeeds even if live build\godot has a mismatched ship at init.
+    writeFile(path.join(winLiveShips, 'assets', 'ships', 'chorus_CS1BA2', 'chorus_CS1BA2.glb'), 'corrupt-never-read');
+    const runNoShips = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', singleBat, 'opus3504noships', pinHead, 'noships'], {
+      env: winEnv, encoding: 'utf8', windowsHide: true, timeout: 120000,
+    });
+    assert.equal(runNoShips.status, 0, `no-ships job must not fail at init on live fleet mismatch:\n${runNoShips.stdout}\n${runNoShips.stderr}`);
+
+    // 3e. Paired warm-slot job (OJ_SLOTS=1 + OJ_FREEZE_SHIPS=1): lazy snapshot runs before first slot reset, survives mid-run publish!
+    fs.rmSync(winLiveShips, { recursive: true, force: true });
+    const winSlotV1 = writeShipSet(winLiveShips, 'v1');
+    const pairSlotBat = path.join(winRoot, 'paired_slot_fixture.bat');
+    writeFile(pairSlotBat, [
+      '@echo off',
+      'setlocal EnableExtensions DisableDelayedExpansion',
+      'set "OJ_SLOTS=1"',
+      'set "OJ_SLOT_KIND=cpu"',
+      'set "OJ_SLOT_WAIT_MINUTES=0"',
+      'set "OJ_LEAN_SLOT=0"',
+      'set "OJ_PRIVATE_SLOT_REASON=fixture"',
+      'set "OJ_SHARED_WORLD=0"',
+      'set "OJ_COLD_WORLD_REASON=fixture"',
+      'set "OJ_TEMPLATE_DEFAULTS=1"',
+      'set "OJ_FREEZE_SHIPS=1"',
+      'set "OJ_NO_DROPWAIT=1"',
+      'set "OJ_NEED_HULLS=S1 chorus_CS1BA2"',
+      'set "VT=%USERPROFILE%\\Downloads\\voidsworn_test"',
+      'set /p TLV=<"%VT%\\tools_live\\current.txt"',
+      'set "HEAD=%VT%\\tools_live\\%TLV%\\pc\\jobs\\opus_job_head.bat"',
+      'call "%HEAD%" init "%~1" "3504" "node"',
+      'if errorlevel 1 exit /b %ERRORLEVEL%',
+      'if exist "%OJ_OUT%\\ships_snapshot" (call "%JW%" fail "snapshot must not exist at init before first slot checkout" & goto finish)',
+      'call "%HEAD%" checkout head "%~2"',
+      'if errorlevel 1 goto finish',
+      'call "%HEAD%" ships',
+      'if errorlevel 1 goto finish',
+      '"%JW_NODE%" "%~4" "%VT%\\build\\godot"',
+      'if errorlevel 1 (call "%JW%" fail "mid-run publish helper failed" & goto finish)',
+      'call "%HEAD%" checkout control "%~3"',
+      'if errorlevel 1 goto finish',
+      'call "%HEAD%" ships',
+      'if errorlevel 1 goto finish',
+      ':finish',
+      'call "%HEAD%" tail',
+      'exit /b %ERRORLEVEL%',
+    ].join('\r\n') + '\r\n');
+    const runSlotPair = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', pairSlotBat, 'opus3504slote2e', pinHead, pinControl, publishHelper], {
+      env: winEnv, encoding: 'utf8', windowsHide: true, timeout: 120000,
+    });
+    assert.equal(runSlotPair.status, 0, `Windows paired warm-slot fixture failed (exit ${runSlotPair.status}):\n${runSlotPair.stdout}\n${runSlotPair.stderr}`);
+    const slotAtt = path.join(winVt, 'opus3504slote2e', fs.readdirSync(path.join(winVt, 'opus3504slote2e')).find(n => n.startsWith('out_')));
+    assert.equal(fs.readFileSync(path.join(slotAtt, 'done.txt'), 'utf8').trim(), 'PASS', fs.readFileSync(path.join(slotAtt, 'status.txt'), 'utf8'));
+    assert(!fs.existsSync(path.join(slotAtt, 'ships_snapshot')), 'warm-slot tail removed temporary ships_snapshot dir');
+    assert(fs.existsSync(path.join(slotAtt, 'ships_snapshot_hashes.txt')), 'warm-slot tail kept ships_snapshot_hashes.txt');
+    assert.equal(fs.readFileSync(path.join(slotAtt, 'head_ships_identity.txt'), 'utf8'),
+      fs.readFileSync(path.join(slotAtt, 'control_ships_identity.txt'), 'utf8'), 'warm-slot paired identities match');
+    const slotRepoPath = fs.readFileSync(path.join(slotAtt, 'slot_repo.txt'), 'utf8').trim();
+    assert.equal(fs.readFileSync(path.join(slotRepoPath, 'godot', 'assets', 'ships', 'chorus_CS1BA2', 'chorus_CS1BA2.glb'), 'utf8'),
+      winSlotV1.glb1, 'warm-slot control stayed on frozen v1 ship after mid-run publish');
+
+    console.log('PASS Windows cmd.exe e2e: paired fresh+warm-slot survived mid-run publish, single-side paid zero snapshot cost, low-disk failed early, OPUS3055_EXE validates paired commit');
   }
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -2,9 +2,12 @@
 rem Issue 3055 run 1, packaged-exe check of the kept battle stage. Measure only.
 rem The Board queues it with the reviewed head and optional control commit:
 rem   OPUS3055_EXE.bat <head 40-character commit> [control 40-character commit]
-rem Issue 3504: opus_job_head.bat snapshots the installed ship set once at job start with a sha256 list; in a paired
-rem run both new and control copy from that frozen snapshot (never from live build\godot) and free disk is checked before
-rem creating a second checkout.
+rem Issue 3504: when a control commit is passed, this bat sets OJ_FREEZE_SHIPS=1 so opus_job_head.bat freezes one
+rem installed ship set with a sha256 list before side 1 copies ships; both new and control copy from that snapshot
+rem (never from live build\godot), and free disk is checked before side 1 and before creating the second checkout.
+rem Queue note: passing the optional control commit reruns the full cold import (5400 s ceiling), ships cache, export
+rem and exe battles on the control side in one job, which roughly doubles total job duration; size the queue slot for it.
+rem Single-side runs omit OJ_FREEZE_SHIPS and pay zero snapshot cost.
 rem 1. g2_export.bat on each checkout with G2_EXPORT_TO: the usual export, export check and 2-battle bot smoke, then the
 rem    build goes to build\export-3055-<first 8 of the commit> (or export-3055-control-<first 8> for control), never into
 rem    build\export (Ryan's exe stays as it is).
@@ -27,6 +30,7 @@ set "OJ_SLOT_KIND=gpu"
 set "OJ_SHARED_WORLD=0"
 set "OJ_COLD_WORLD_REASON=a first-time player has no world bakes; the first battle must bake its own as the game does"
 set "OJ_TEMPLATE_DEFAULTS=1"
+if defined PIN_CONTROL set "OJ_FREEZE_SHIPS=1"
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "HEAD="
