@@ -272,7 +272,7 @@ def build(K):
                                                  inv='flank_plates', bays=clip(BAYS, TIP, CHEEK_PAD[0] + .02) + clip(BAYS, SF - .26, -TIP))),
                   ('upperc', 'clinker', skin_between(CF, SF), dict(faces=[2, 11], length=1.1, courses=3,
                                                                    mats=('siron',), seed=12, inv='flank_plates', spec=LAP,
-                                                                   stations=band_edges, skip=band_skip)),
+                                                                   stations=band_edges, skip=band_skip, accent_mat='sun_gold')),
                   ('lower', 'lames', skin, dict(faces=[4, 9], pitch=PITCH, mats=('siron',), angle=30, seed=14,
                                                  inv='flank_plates', bays=BOW_LAMES + AFT_LAMES)),
                   ('lowerc', 'clinker', skin_between(CF, CA), dict(faces=[4, 9], length=1.1, courses=3, mats=('siron',), seed=14,
@@ -287,7 +287,7 @@ def build(K):
                                                                       clear=False)),
                   ('band', 'clinker', skin_between(CF, BOARD_PAD[0]),
                    dict(faces=[3, 10], length=0.62, courses=2, mats=('siron',), seed=13, inv='flank_plates', spec=LAP,
-                        stations=[GUN_DECK[0]] + [(a_ + b_) / 2 for a_, b_ in zip(GUN_X, GUN_X[1:])])),
+                        stations=[GUN_DECK[0]] + [(a_ + b_) / 2 for a_, b_ in zip(GUN_X, GUN_X[1:])], accent_mat='sun_gold')),
                   ('boardpad', 'clinker', skin_between(*BOARD_PAD), dict(faces=[3, 10], length=0.6, courses=1, mats=('siron2',),
                                                                         seed=19, inv='boarding', spec=PAD, clear=False)),
                   # the belly outside the armour step keeps its lames; beside the step a single lapped course
@@ -332,7 +332,7 @@ def build(K):
         hz = deck_z(x, 0.0) - 0.03
         hgt = (0.08 + 0.12 * min(1.0, (6.2 - x) / 2.5)) * min(1.0, (x + 0.5) / 1.2 + 0.4)
         w = ridge_hw(x) + 0.07
-        K.rib('S10_trunkband_%d' % i, [(x, w, hz + 0.01), (x, w * 0.62, hz + hgt + 0.055), (x, -w * 0.62, hz + hgt + 0.055), (x, -w, hz + 0.01)], w=0.06, t=0.05, m='sworn')
+        K.rib('S10_trunkband_%d' % i, [(x, w, hz + 0.01), (x, w * 0.62, hz + hgt + 0.055), (x, -w * 0.62, hz + hgt + 0.055), (x, -w, hz + 0.01)], w=0.06, t=0.05, m='sun_gold')
     K.mark('trunk', 'spine', ['block', 'step', 'slit'])
     # the paired cheek housings: the lance's capacitor banks on the upper facets either side of the ridge (the faction's "one
     # heavy pair at the bow" in form, designs.md chair ruling)
@@ -420,7 +420,7 @@ def build(K):
         for i, x in enumerate((-2.7, -4.85), 1):
             z0 = deck_z(x, 0.0) - 0.05
             a_, b_ = (x, side * 0.39, z0 + 0.17), (x, side * 0.74, deck_z(x, 0.74) + 0.004)
-            br = K.cyl('SPBRACE%s%d' % (sn, i), a_, b_, 0.045, 'sworn', n=6, grp='SPBRACE%s%d' % (sn, i))
+            br = K.cyl('SPBRACE%s%d' % (sn, i), a_, b_, 0.045, 'sun_bronze', n=6, grp='SPBRACE%s%d' % (sn, i))
             br['part_kind'] = 'strut'
             br['machine'] = 0
             K.features.append(dict(id='SPBRACE%s%d' % (sn, i), kind='strut', what='Solid forged tie', count=1, pos=a_, end=b_,
@@ -667,7 +667,8 @@ def build(K):
         else:
             acc, (LV, LF), (RV, RF), laid = HP.clinker(rs_, spec['faces'], spec['length'], spec['courses'],
                                                        stations=spec.get('stations'), vrange=spec.get('vrange'),
-                                                       splits=spec.get('splits'), skip=spec.get('skip', ()), **common)
+                                                       splits=spec.get('splits'), skip=spec.get('skip', ()),
+                                                       accent_mat=spec.get('accent_mat'), **common)
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S10_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')
@@ -683,7 +684,7 @@ def build(K):
     for tag, (cx, cw, crise), faces in (('bow', BOW_COLLAR, run_top), ('stern', STERN_COLLAR, list(range(14)))):
         tiers, (RV, RF) = HP.collar_band(ring, cx, cw, crise, faces, tiers=2, rivet_r=.022, rivet_pitch=.15, dome=True)
         for t_, (V_, F_) in enumerate(tiers):
-            K._obj('S10_collar_%s_%d' % (tag, t_), V_, F_, ('siron2', 'sworn')[t_], grp='hull')
+            K._obj('S10_collar_%s_%d' % (tag, t_), V_, F_, ('siron2', 'sun_gold')[t_], grp='hull')
         K._obj('S10_collar_%s_rivets' % tag, RV, RF, 'sworn', grp='hull')
         K.built.append(dict(id='S10_collar_%s' % tag, kind='band', type='plate', inv=['collars'], shaped=True, detailed=True,
                             subs=['saddle', 'band', 'rivet']))
@@ -692,14 +693,14 @@ def build(K):
         for tag, faces in (('top', [11, 12, 13, 0, 1, 2]), ('lowp', [4, 5]), ('lows', [8, 9])):
             tiers, (RV, RF) = HP.collar_band(ring, cx, BAND_W, BAND_RISE, faces, tiers=2, rivet_r=.022, rivet_pitch=.15, dome=True)
             K._obj('S10_band%d_%s' % (i, tag), *tiers[0], 'siron2', grp='hull')
-            K._obj('S10_band%d_%s_cap' % (i, tag), *tiers[1], 'sworn', grp='hull')
+            K._obj('S10_band%d_%s_cap' % (i, tag), *tiers[1], 'sun_gold', grp='hull')
             K._obj('S10_band%d_%s_rivets' % (i, tag), RV, RF, 'sworn', grp='hull')
         K.built.append(dict(id='S10_band%d' % i, kind='band', type='plate', inv=['collars'], shaped=True, detailed=True,
                             subs=['saddle', 'band', 'rivet']))
     # riveted steel rails down the deck edge and the chine chamfers, bow to stern
     for face in (1, 12, 5, 8):
         (V_, F_), (RV, RF) = HP.edge_rail(skin, face, 6.3, -6.45, rivet_r=.02, rivet_pitch=.34, dome=True)
-        K._obj('S10_rail_%d' % face, V_, F_, 'sworn', grp='hull')
+        K._obj('S10_rail_%d' % face, V_, F_, 'sun_gold', grp='hull')
         K._obj('S10_rail_%d_rivets' % face, RV, RF, 'sworn', grp='hull')
     # foundry bronze (Direction A, restrained): a bezel round each battery port and a collar at each spire root
     for side in (1, -1):

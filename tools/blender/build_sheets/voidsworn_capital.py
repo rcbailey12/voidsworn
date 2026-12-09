@@ -183,7 +183,7 @@ class Capital:
                           note='Deep ember bell seated in the aft drive block.')
 
     def brace(self, fid, a, b, note):
-        brace = self.K.cyl(fid, a, b, 0.074, 'sworn', n=6, grp=fid)
+        brace = self.K.cyl(fid, a, b, 0.074, 'sun_bronze', n=6, grp=fid)
         brace['part_kind'] = 'strut'
         brace['machine'] = 0
         self.K.features.append(dict(id=fid, kind='strut', what='Solid forged tie', count=1,
