@@ -89,6 +89,24 @@ def check_scute_math():
     check(g_depth == 0.0 and g_damp == 0.0,
           'grown_scutes remains unchanged for locked B21_11/B22_11')
 
+    # Craft-scaled scutes (issue 3484): bold rhythm for 1.6-unit chorus_CS1BA2,
+    # active dorsal crown ridges/damp, and proportional scaling with local_r (no floor clamp).
+    check(len(AV.CRAFT_SCUTES) == 6,
+          f'craft_scutes uses 6 craft-scaled scutes (got {len(AV.CRAFT_SCUTES)})')
+    c_damps, c_ridges = [], []
+    for u in np.linspace(-0.752, 0.800, 240):
+        _, ridge, damp = AV.craft_scutes(float(u), math.pi * 0.5, -0.752, 0.800, 0.165)
+        c_damps.append(damp)
+        c_ridges.append(ridge)
+    check(max(c_damps) > 0.75 and float(np.percentile(c_damps, 90)) > 0.45,
+          f'craft_scutes dorsal crown damp active (p90={np.percentile(c_damps, 90):.3f}, max={max(c_damps):.3f})')
+    check(max(c_ridges) > 0.80,
+          f'craft_scutes dorsal crown ridge active (max={max(c_ridges):.3f})')
+    d_bow, _, _ = AV.craft_scutes(0.0, 0.0, -0.752, 0.800, 0.04)
+    d_mid, _, _ = AV.craft_scutes(0.0, 0.0, -0.752, 0.800, 0.16)
+    check(abs(d_mid) > 1e-6 and abs(d_bow / d_mid - 0.25) < 1e-4,
+          f'craft_scutes scales relief proportionally with local_r (ratio={d_bow / max(1e-9, d_mid):.3f})')
+
 
 def _ancestors(socket):
     seen, stack = set(), [socket.node]
@@ -202,6 +220,38 @@ def check_run2_geometry_and_roughness():
     check(all(dry >= 0.56 and wet >= 0.34 for _, _, dry, wet in S.SATIN_ORGAN_ZONES.values()),
           'chorus.stack: SATIN_ORGAN_ZONES dry >= 0.56 and wet >= 0.34 matching B21_11 satin band')
 
+    # 4. Craft-specific stack checks (issue 3484): chorus_CS1BA2 carapace matches locked 0.66/0.36
+    #    with no c.ao wetness, and spore-only amber zone stays matte (>= 0.75), non-emissive, no c.ao wet.
+    os.environ['R209_SHIP'] = str(RECIPE / 'ships' / 'chorus_CS1BA2.json')
+    for zone in ('carapace', 'amber'):
+        m = bpy.data.materials.new(f'_selftest_craft_{zone}')
+        m.use_nodes = True
+        nt = m.node_tree
+        nt.nodes.clear()
+        masks = PS.new_image(f'_selftest_craft_masks_{zone}', 4, colour=False)
+        c = PS.Ctx(nt, masks, 1.0)
+        ao_node = c.ao.node
+        layers = S.surface_layers(c, zone, {})
+        rough_sock = layers[2]
+        uses_ao = ao_node in _ancestors(rough_sock)
+        check(not uses_ao, f'chorus.stack craft {zone}: roughness does not depend on c.ao')
+        if zone == 'carapace':
+            add_vals = [n.inputs[0].default_value for n in _ancestors(rough_sock)
+                        if n.type == 'MATH' and n.operation == 'ADD' and not n.inputs[0].is_linked]
+            sub_vals = [n.inputs[0].default_value for n in _ancestors(rough_sock)
+                        if n.type == 'MATH' and n.operation == 'SUBTRACT' and not n.inputs[0].is_linked]
+            check(any(abs(v - 0.66) < 1e-4 for v in add_vals) and any(abs(v - 0.36) < 1e-4 for v in sub_vals),
+                  f'chorus.stack craft carapace: dry 0.66 / wet 0.36 roughness matches B21_11')
+        elif zone == 'amber':
+            add_vals = [n.inputs[0].default_value for n in _ancestors(rough_sock)
+                        if n.type == 'MATH' and n.operation == 'ADD' and not n.inputs[0].is_linked]
+            check(any(v >= 0.75 for v in add_vals),
+                  f'chorus.stack craft amber: matte roughness floor >= 0.75 ({[round(v, 3) for v in add_vals]})')
+            check(len(layers) == 4 and 'amber' not in S.GLOW,
+                  'chorus.stack craft amber: non-emissive matte translucent fluid only (R259)')
+        bpy.data.materials.remove(m)
+        bpy.data.images.remove(masks)
+
 
 def _mat_names(obj):
     return {m.name for m in obj.data.materials if m is not None}
@@ -242,9 +292,9 @@ def check_ship(ship_name):
         ridge_attr.data.foreach_get('value', rv)
         dp90 = float(np.percentile(dv[dorsal], 90))
         rp90 = float(np.percentile(rv[dorsal], 90))
-        damp_floor = 0.15 if ship_name == 'chorus_CS1BA2' else 0.30
+        damp_floor = 0.35 if ship_name == 'chorus_CS1BA2' else 0.30
         check(dp90 >= damp_floor, f'{ship_name}: dorsal scute_damp p90={dp90:.3f} (>= {damp_floor:.2f})')
-        check(rp90 >= 0.50, f'{ship_name}: dorsal scute_ridge p90={rp90:.3f} (>= 0.50)')
+        check(rp90 >= 0.50, f'{ship_name}: dorsal scute_ridge p90={rp90:.3f} (>= {0.50:.2f})')
 
     PS.use(S)
     _, P, G, _ = PS.split()
@@ -307,6 +357,40 @@ def check_ship(ship_name):
             bm.free()
             check(dups == 0 and nm == 0 and bd == 0,
                   f'chorus_C13: {wid}_mount_pit watertight with 0 dup faces (dups={dups}, non_man={nm}, bound={bd})')
+
+    elif ship_name == 'chorus_CS1BA2':
+        # Issue 3484: legacy callus pads removed under C1+A3b; stern folds, gill bladders and
+        # orifice mounts joined into carapace with authored scute attributes; amber kept matte in parts.
+        check(bpy.data.objects.get('chorus_CS1BA2_body_plates_flesh2') is None
+              and bpy.data.objects.get('chorus_CS1BA2_body_plates_hide') is None,
+              'chorus_CS1BA2: legacy callus pads absent under C1+A3b')
+        for nm in ('CS_stern_folds', 'S1_mount_flesh', 'S1_mount_flesh2', 'S2_mount_flesh', 'S2_mount_flesh2',
+                   'E1_mount_flesh', 'E1_mount_flesh2', 'E2_mount_flesh', 'E2_mount_flesh2',
+                   'E3_mount_flesh', 'E3_mount_flesh2', 'E4_mount_flesh', 'E4_mount_flesh2'):
+            ob = bpy.data.objects.get(nm)
+            check(ob is not None and 'carapace' in _mat_names(ob)
+                  and ob.data.attributes.get('scute_damp') is not None
+                  and ob.data.attributes.get('scute_ridge') is not None,
+                  f'chorus_CS1BA2: {nm} joined into carapace with authored scute_damp/scute_ridge')
+        for nm in ('S1_mount_amber', 'S2_mount_amber'):
+            ob = bpy.data.objects.get(nm)
+            check(ob is not None and 'amber' in _mat_names(ob) and ob in P,
+                  f'chorus_CS1BA2: {nm} keeps matte amber zone in parts atlas (not glow)')
+        check(abs(float(bpy.context.scene.get('r209_length_world', 0.0)) - 1.6) < 1e-4,
+              f'chorus_CS1BA2: preserves LENGTH 1.6 (r209_length_world={bpy.context.scene.get("r209_length_world")})')
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = body.evaluated_get(dg)
+        em = ev.to_mesh()
+        bm = bmesh.new(); bm.from_mesh(em)
+        nm_e = sum(1 for e in bm.edges if not e.is_manifold)
+        bd_e = sum(1 for e in bm.edges if e.is_boundary)
+        bm.faces.ensure_lookup_table()
+        tree = BVHTree.FromBMesh(bm)
+        self_ov = sum(1 for a, b in tree.overlap(tree)
+                      if a < b and not ({v.index for v in bm.faces[a].verts} & {v.index for v in bm.faces[b].verts}))
+        bm.free(); ev.to_mesh_clear()
+        check(nm_e == 0 and bd_e == 0 and self_ov == 0,
+              f'chorus_CS1BA2: evaluated closed hull watertight with 0 self-overlaps (nm={nm_e}, bd={bd_e}, self_ov={self_ov})')
 
 
 if __name__ == '__main__':
