@@ -4161,12 +4161,39 @@ try {
     if (-not $source -or -not $mirror) { throw 'ship checkout needs a source and mirror' }
     Set-PCGitNonInteractive
     $pins = Update-SharedMirror $mirror $source $args[2] 3 -ReportWait -Branches $branches -Required $branches
-    foreach ($pair in @(@('ship_pin.txt',$args[2]), @('paint_pin.txt',$args[3]))) {
+    $resolvedPins = @()
+    $pinLines = @()
+    foreach ($pair in @(@('ship_pin.txt',$args[2],$args[4]), @('paint_pin.txt',$args[3],$args[5]))) {
       if (-not $pair[1]) { continue }
-      $pin = $pins[$pair[1]]
-      if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { throw "could not pin $($pair[1])" }
-      Put (Join-Path $out $pair[0]) $pin
+      $head = $pins[$pair[1]]
+      if ($head -cnotmatch '\A[0-9a-f]{40}\z') { throw "could not pin $($pair[1])" }
+      $pin = $head
+      $want = if ($pair.Count -gt 2 -and $pair[2]) { [string]$pair[2] } else { '' }
+      if ($want) {
+        $wantLower = $want.ToLowerInvariant()
+        $onBranch = $false
+        if ($wantLower -cmatch '\A[0-9a-f]{40}\z') {
+          $resolved = @(Git @('--git-dir',$mirror,'rev-parse','--verify','--quiet',"${wantLower}^{commit}"))
+          if ($gitExit -eq 0 -and $resolved.Count -eq 1 -and $resolved[0] -ceq $wantLower) {
+            $null = Git @('--git-dir',$mirror,'merge-base','--is-ancestor',$wantLower,$head)
+            if ($gitExit -eq 0) { $onBranch = $true }
+            elseif ($gitExit -ne 1) { throw "could not check pin $wantLower against $($pair[1]) (git exit $gitExit)" }
+          }
+        }
+        if (-not $onBranch) {
+          $shown = if ($want -cmatch '\A[0-9A-Za-z._:/-]{1,128}\z') { $want } else { 'invalid pin' }
+          $err = "pin: $($pair[1]) is $head, not $shown; nothing was built"
+          Put (Join-Path $out 'ship_pin_error.txt') $err
+          Write-Output $err
+          exit 15
+        }
+        $pin = $wantLower
+        $pinLines += "pin $pin is on $($pair[1]) (head $head); building the pin"
+      }
+      $resolvedPins += ,@($pair[0], $pin)
     }
+    foreach ($line in $pinLines) { Write-Output $line }
+    foreach ($entry in $resolvedPins) { Put (Join-Path $out $entry[0]) $entry[1] }
   }
   elseif ($mode -eq 'ship-slot-cache') {
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'

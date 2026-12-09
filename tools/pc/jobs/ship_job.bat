@@ -11,6 +11,7 @@ rem   STAGES      optional: the recipe stages, in order (default 1_concept_in to
 rem   SETS        optional: the a4_shots sets (default battle,close)
 rem   FACS        optional: the a4_shots faction (default the part of SHIP before its first underscore)
 rem   PAINT_BASE  optional: a branch merged in after the checkout; the pictures are then a labelled PREVIEW of that stack
+rem   PIN         optional: a 40-char commit sha on BRANCH (head or ancestor); checks out and builds that exact sha
 rem   PC_GPU_WAIT_SECONDS  optional: how long each GPU step waits for its claim (default 3600, the most gpu_slots.js
 rem               allows; the old 300 s default failed 1155, 1157 and 1158 on Nov 19 when several helpers queued at once)
 rem   SHIP_LOCK_WAIT_SECONDS  optional: wait for this recipe folder before leasing a slot (default and maximum 3600)
@@ -203,8 +204,10 @@ set "START_TICKS="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"`) do set "START_TICKS=%%T"
 if not defined START_TICKS set "FAILED=could not record the recipe start time"
 if defined FAILED goto collect
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=mirror fetch: could not pin %BRANCH% and paint base"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" "%PIN%" >> "%RES%" 2>&1
+set "PINS_EL=%ERRORLEVEL%"
+if "%PINS_EL%"=="15" if exist "%O%\ship_pin_error.txt" set /p FAILED=<"%O%\ship_pin_error.txt"
+if not "%PINS_EL%"=="0" if not defined FAILED set "FAILED=mirror fetch: could not pin %BRANCH% and paint base"
 if defined FAILED goto collect
 set "PIN_HEAD="
 set /p PIN_HEAD=<"%O%\ship_pin.txt"
