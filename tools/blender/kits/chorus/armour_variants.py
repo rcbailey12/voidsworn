@@ -103,6 +103,46 @@ def fleet_scutes(x, th, aft, bow, local_r):
     return wrap * (.022 + hollow - .052 * lip) * scale_r, lip, wrap * damp
 
 
+# Craft-scaled overlapping scutes for chorus_CS1BA2 (issue 3484): six bold aft-swept
+# plates proportioned to a 1.6-unit squadron craft so the ridged rhythm reads at
+# squadron size instead of blurring into capital-scale stripes.
+CRAFT_SCUTES = (
+    (-4.35, .64, .115),
+    (-2.25, .74, .135),
+    (-.05, .78, .140),
+    (2.15, .76, .138),
+    (4.25, .68, .125),
+    (6.15, .56, .105),
+)
+
+
+def craft_scutes(x, th, aft, bow, local_r):
+    """Bold craft-scaled overlapping scutes wrapping dorsal back, flanks and belly (issue 3484)."""
+    s = math.sin(th)
+    wrap = .88 + .12 * (1 - ease((s - .68) / .23))
+    u = -5.45 + 13.35 * (x - aft) / max(1e-6, bow - aft)
+    along = u + .92 * (1 - s) + .16 * math.sin(2 * th + .45)
+    hollow = 0.
+    lip = 0.
+    damp = 0.
+
+    def fold(root, width, depth, weight):
+        nonlocal hollow, lip, damp
+        d = (along - root) / width
+        hollow = max(hollow, weight * depth * (1 - ease(abs(d) / (1. if d < 0 else .58))))
+        lip = max(lip, weight * (1 - ease(abs(d - .86) / .50)))
+        damp = max(damp, weight * (1 - ease(abs(d) / .44)))
+
+    for i, (station, width, depth) in enumerate(CRAFT_SCUTES):
+        root = station + .22 * math.sin(2 * th + .79 * i) + .11 * math.cos(3 * th - .46 * i)
+        width *= 1 + .16 * math.cos(2 * th + .91 * i)
+        weight = .78 + .22 * ease((math.cos(th - .83 * i) + .4) / 1.2)
+        fold(root, width, depth, weight)
+    # Scale relief proportionally to the local spindle radius (no capital-ship floor clamp)
+    # so midbody ridges read boldly at squadron scale while bow and stern taper cleanly.
+    return wrap * (.014 + .72 * hollow - .034 * lip) * local_r, lip, wrap * damp
+
+
 def grown_scutes(x, th):
     """Overlapping lips in one continuous skin, with local secondary seams."""
     s = math.sin(th)
@@ -262,6 +302,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
 
     c11 = K.code == 'chorus_C11'
     carrier = K.code == 'chorus_C14' and variant == 'C1+A3b'
+    craft = K.code == 'chorus_CS1BA2' and variant == 'C1+A3b'
     locked = c11 or carrier
     # The strike craft's loft is its _body (chorus_CS1BA2), every ship's its _hull.
     body = next(K.coll.objects[n] for n in (f'{K.code}_hull', f'{K.code}_body') if n in K.coll.objects)
@@ -343,6 +384,8 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                 if variant == 'C1+A3b':
                     if locked:
                         depth, ridge, damp = scaled_scutes(x, th, s)
+                    elif craft:
+                        depth, ridge, damp = craft_scutes(x, th, aft, bow, .5 * (hw + hz))
                     else:
                         depth, ridge, damp = fleet_scutes(x, th, aft, bow, .5 * (hw + hz))
                     tuck, growth, seam = 0., .76, False
@@ -384,7 +427,15 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                             blend = 0. if fitting else ease((clearance - .35) / .65)
                             # Never push outward into attached parts; inward troughs still approach softly.
                             eff = 0. if fitting else ((blend if depth < 0. else (.25 + .75 * blend)) * clear)
-                            shift = (0., -depth * eff * .55 * math.cos(th), -depth * eff * f)
+                            if craft:
+                                # Keep the narrow dorsal midline directly under CS_spine flush so the
+                                # unbroken bone keel never bridges over an air gap, while scutes run
+                                # at full relief right up to its flanks.
+                                if f > 0. and aft + .05 * (bow - aft) <= x <= bow - .08 * (bow - aft):
+                                    eff *= ease((abs(vy) - .06) / .10)
+                                shift = (0., -depth * eff * .65 * math.cos(th), -depth * eff * f)
+                            else:
+                                shift = (0., -depth * eff * .55 * math.cos(th), -depth * eff * f)
                             damp *= (.35 + .65 * blend) * clear
                     # A continuous, rounded crest under the blade roots. Fade
                     # before the head and the mane, without crossing the beam.
@@ -449,6 +500,9 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                                   scute_sac_skin=[row[6] for row in sample],
                                   scute_sac_mouth=[row[7] for row in sample]))
 
+    if craft:
+        finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked)
+
     coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items() if total}
     if min(coverage.values()) < 80:
         raise ValueError(f'{K.code} {variant}: unexpected exposed body area: {coverage}')
@@ -457,6 +511,148 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
     else:
         print(f'[3018] {K.code} {variant} armour {json.dumps(coverage)}', flush=True)
     return body, face
+
+
+def finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked):
+    """Issue 3484: craft-gated (chorus_CS1BA2) finish pass under C1+A3b.
+
+    1. Seats surface hull details (bow fork, sense pores, veins, stern folds) onto the
+       sculpted craft scute field so nothing floats over recessed troughs.
+    2. Joins the two sealed gill bladders (S1/S2 mount flesh/flesh2) and stern folds into
+       carapace with authored gill-band ridge and trough/root scute_damp attributes (dry
+       0.66 on crests, wet 0.36 in troughs/roots, zero AO-driven wet).
+    3. Authors scute_ridge and root scute_damp on the stern orifice mounts (E1..E4).
+    """
+    from mathutils import Vector
+
+    def eval_craft(x, y, z):
+        sec = sections.get(x) or kit.sec_at(K.hull_sections, x)
+        middle = (sec[3] + sec[4]) * .5
+        hw = max(1e-6, sec[1] if y >= 0 else sec[2])
+        hz = max(1e-6, (sec[4] - sec[3]) * .5)
+        vy, vz = y / hw, (z - middle) / hz
+        th = math.atan2(vz, vy)
+        angle, side = math.atan2(z - middle, abs(y)), 1 if y >= 0 else -1
+        fitting = blocked(x, angle, side)
+        depth, ridge, damp = craft_scutes(x, th, aft, bow, .5 * (hw + hz))
+        f = math.sin(th)
+        clearance = sum(not blocked(x + dx * s, angle + da, side)
+                        for dx in (-.12, 0., .12) for da in (-.09, 0., .09)) / 9
+        clear = (.35 + .65 * ease(clearance)) * ease(min((bow - x) / fade, (x - aft) / (.24 * s)))
+        blend = 0. if fitting else ease((clearance - .35) / .65)
+        eff = 0. if fitting else ((blend if depth < 0. else (.25 + .75 * blend)) * clear)
+        if f > 0. and aft + .05 * (bow - aft) <= x <= bow - .08 * (bow - aft):
+            eff *= ease((abs(vy) - .06) / .10)
+        shift = Vector((0., -depth * eff * .65 * math.cos(th), -depth * eff * f))
+        damp *= (.35 + .65 * blend) * clear
+        return shift, ridge, damp
+
+    # 1. Seat surface details flush onto the sculpted craft carapace.
+    for name in ('CS_fork_p', 'CS_fork_s', 'CS_sense_pores', 'CS_veins', 'CS_stern_folds'):
+        ob = K.coll.objects.get(name)
+        if ob is None or ob.type != 'MESH':
+            continue
+        mesh = ob.data
+        inv_m = ob.matrix_world.inverted()
+        ridges, damps, tones = [], [], []
+        for v in mesh.vertices:
+            w = ob.matrix_world @ v.co
+            shift, ridge, damp = eval_craft(w.x, w.y, w.z)
+            v.co = inv_m @ (w + shift)
+            ridges.append(ridge)
+            damps.append(damp)
+            tones.append(.48 + .17 * math.sin(.94 * w.x + .61 * w.z))
+        mesh.update()
+        if name == 'CS_stern_folds':
+            carapace = kit.mat('carapace')
+            for slot in ob.material_slots:
+                slot.material = carapace
+            _attributes(ob, dict(
+                scute_tone=tones,
+                scute_progress=[.76] * len(mesh.vertices),
+                scute_ridge=ridges,
+                scute_damp=damps,
+                scute_sac_skin=[0.] * len(mesh.vertices),
+                scute_sac_mouth=[0.] * len(mesh.vertices),
+            ))
+
+    # 2. Bring the sealed gill bladders (S1/S2) onto the carapace satin shader with
+    #    authored gill-band crests (dry 0.66) and valley/root crevices (wet 0.36).
+    carapace = kit.mat('carapace')
+    x_front = 0.25 * K.length
+    x_back = -0.33 * K.length
+    span = max(1e-6, x_front - x_back)
+    band_as = tuple(0.12 + 0.74 * b / 5.0 for b in range(6))
+    valley_as = tuple(0.12 + 0.74 * (b + 0.5) / 5.0 for b in range(5))
+    for fid in ('S1', 'S2'):
+        for suf in ('_mount_flesh', '_mount_flesh2'):
+            ob = K.coll.objects.get(fid + suf)
+            if ob is None or ob.type != 'MESH':
+                continue
+            for slot in ob.material_slots:
+                if slot.material and slot.material.name in ('flesh', 'flesh2'):
+                    slot.material = carapace
+            mesh = ob.data
+            tones, progs, ridges, damps = [], [], [], []
+            for v in mesh.vertices:
+                w = ob.matrix_world @ v.co
+                a = (x_front - w.x) / span
+                band_r = max(math.exp(-((a - ab) / .055) ** 2) for ab in band_as)
+                val_d = max(math.exp(-((a - av) / .050) ** 2) for av in valley_as)
+                # Measure how close the vertex sits to the hull surface so the root roll
+                # and bladder foot carry wet satin damp while outer gill ribs stay dry satin.
+                sec = kit.sec_at(K.hull_sections, w.x)
+                middle = (sec[3] + sec[4]) * .5
+                hw = max(1e-6, sec[1] if w.y >= 0 else sec[2])
+                hz = max(1e-6, (sec[4] - sec[3]) * .5)
+                vy, vz = abs(w.y) / hw, (w.z - middle) / hz
+                pexp = K.p_top if vz >= 0. else K.p_bot
+                rho = (vy ** pexp + abs(vz) ** pexp) ** (1. / pexp)
+                root_d = 1. - ease((rho - .98) / .10)
+                # Taper damp off cleanly ahead of the first gill band so the closed sphincter
+                # pucker stays crisp without flaring.
+                in_gills = ease((a - .05) / .07) * ease((.95 - a) / .07)
+                damp = min(1., max(val_d * .78 * in_gills, root_d * .84))
+                ridge = band_r * in_gills * (1. - .5 * root_d)
+                tones.append(.48 + .14 * ridge)
+                progs.append(.76)
+                ridges.append(ridge)
+                damps.append(damp)
+            _attributes(ob, dict(
+                scute_tone=tones,
+                scute_progress=progs,
+                scute_ridge=ridges,
+                scute_damp=damps,
+                scute_sac_skin=[0.] * len(mesh.vertices),
+                scute_sac_mouth=[0.] * len(mesh.vertices),
+            ))
+
+    # 3. Author scute_ridge and root scute_damp on the stern orifice carapace mounts (E1..E4).
+    x_stern = -0.47 * K.length
+    for k in range(1, 5):
+        for suf in ('_mount_flesh', '_mount_flesh2'):
+            ob = K.coll.objects.get(f'E{k}{suf}')
+            if ob is None or ob.type != 'MESH':
+                continue
+            mesh = ob.data
+            tones, progs, ridges, damps = [], [], [], []
+            for v in mesh.vertices:
+                w = ob.matrix_world @ v.co
+                # Root cone entering the stern hull carries damp; exposed muscle folds stay dry satin.
+                root_d = ease((w.x - (x_stern - .025 * K.length)) / (.035 * K.length))
+                ridge = (1. - root_d) * (.70 if suf == '_mount_flesh2' else .35)
+                tones.append(.48 + .12 * ridge)
+                progs.append(.76)
+                ridges.append(ridge)
+                damps.append(.72 * root_d)
+            _attributes(ob, dict(
+                scute_tone=tones,
+                scute_progress=progs,
+                scute_ridge=ridges,
+                scute_damp=damps,
+                scute_sac_skin=[0.] * len(mesh.vertices),
+                scute_sac_mouth=[0.] * len(mesh.vertices),
+            ))
 
 
 BOW_FADE = 1.1

@@ -62,22 +62,22 @@ def build(K):
     import kit as _k
     from mathutils import Vector
 
-    hull = K.hull(HULL, 'shade', shell=0.12, plates=dict(PL, seed=51, inv='spine_plates'))
+    hull = K.hull(HULL, 'shade2', shell=0.12, plates=dict(PL, seed=51, inv='spine_plates'))
     K.mass('Hull: the stern block and the aft spine', hull, 'deep violet plate', note='a faceted box, chamfered on every long edge, stepping down to the spine through a neck face (issue 618)')
     K.mass('Block roof step', K.loft('E12_roofstep', [(-3.95, 0.34, 0.34, 0.6, 0.92, 0.08, 0.0), (-4.2, 0.42, 0.42, 0.6, 0.98, 0.1, 0.0), (-5.75, 0.42, 0.42, 0.6, 0.98, 0.1, 0.0),
-                                                     (-5.95, 0.34, 0.34, 0.6, 0.93, 0.08, 0.0)], 'violet', plates=dict(PL, seed=53, faces=[0, 1, 2, 3], size=(0.2, 0.4))),
-           'violet plate', note='a raised plate step on the block roof, the sentry on it')
-    K.mass('Block flank cheeks', K.loft('E12_cheeks', [(-3.95, 0.72, 0.72, -0.26, 0.4, 0.08, 0.08), (-4.15, 0.78, 0.78, -0.3, 0.44, 0.08, 0.08), (-5.75, 0.8, 0.8, -0.3, 0.44, 0.08, 0.08)], 'violet',
-                                        plates=dict(PL, seed=54, faces=[6, 7, 0, 2, 3, 4], size=(0.2, 0.4))), 'violet plate', note='armour cheeks on the block flanks, the lights in them')
-    K.mass('Block neck face', K.loft('E12_neckface', [(-2.9, 0.38, 0.38, -0.24, 0.47, 0.1, 0.08), (-3.05, 0.47, 0.47, -0.3, 0.52, 0.12, 0.1)], 'violet',
-                                     plates=dict(PL, seed=55, faces=[0, 1, 2, 7], size=(0.18, 0.3))), 'violet plate', note='the stepped neck face where the spine enters the block, the green light panel on it')
+                                                     (-5.95, 0.34, 0.34, 0.6, 0.93, 0.08, 0.0)], 'shade2', plates=dict(PL, seed=53, faces=[0, 1, 2, 3], size=(0.2, 0.4))),
+           'deep violet plate', note='a raised plate step on the block roof, the sentry on it')
+    K.mass('Block flank cheeks', K.loft('E12_cheeks', [(-3.95, 0.72, 0.72, -0.26, 0.4, 0.08, 0.08), (-4.15, 0.78, 0.78, -0.3, 0.44, 0.08, 0.08), (-5.75, 0.8, 0.8, -0.3, 0.44, 0.08, 0.08)], 'shade2',
+                                        plates=dict(PL, seed=54, faces=[6, 7, 0, 2, 3, 4], size=(0.2, 0.4))), 'deep violet plate', note='armour cheeks on the block flanks, the lights in them')
+    K.mass('Block neck face', K.loft('E12_neckface', [(-2.9, 0.38, 0.38, -0.24, 0.47, 0.1, 0.08), (-3.05, 0.47, 0.47, -0.3, 0.52, 0.12, 0.1)], 'shade2',
+                                     plates=dict(PL, seed=55, faces=[0, 1, 2, 7], size=(0.18, 0.3))), 'deep violet plate', note='the stepped neck face where the spine enters the block, the green light panel on it')
     K.mark('stern_block', 'tier', ['face', 'roof', 'opening'])
     fore = K.loft('E12_spine_fore', [(5.35, 0.17, 0.17, ZS - 0.15, ZS + 0.15, 0.05, 0.05), (4.9, 0.18, 0.18, ZS - 0.16, ZS + 0.16, 0.05, 0.05),
                                      (1.82, 0.18, 0.18, ZS - 0.16, ZS + 0.16, 0.05, 0.05)], 'shade2', plates=dict(PL, seed=52, inv='spine_plates'))
     K.mass('Spine, fore', fore, 'deep violet plate', note='the plated beam from the core to the emitter')
     # spine collars where fittings meet it (the steps)
     for i, x in enumerate((5.0, 2.25, -0.75, -1.95)):
-        K.loft('E12_collar%d' % i, [(x + 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07), (x - 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07)], 'violet')
+        K.loft('E12_collar%d' % i, [(x + 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07), (x - 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07)], 'shade2')
     K.mark('spine', 'hull', ['bevel', 'step', 'overhang'])
     K.mark('spine_plates', 'plate', ['slab', 'step', 'bevel', 'fastener'])
 
@@ -96,11 +96,26 @@ def build(K):
                 for r, z in sec:
                     x, y = ring_pt(t, r); pts.append((x, y, z))
                 rings.append(pts if side > 0 else pts[::-1])
-            ob = K.loft_rings('E12_arc_%s_%s' % (nm, 'p' if side > 0 else 's'), rings, 'shade',
+            ob = K.loft_rings('E12_arc_%s_%s' % (nm, 'p' if side > 0 else 's'), rings, 'shade2',
                               plates=dict(PL, seed=60 + narc, faces=[6, 7, 0] if side > 0 else [0, 7, 6], size=(0.25, 0.5), inv='arc_plates'))
+            # Match E15 Gatehouse's upper-armour value ladder at real geometric edges:
+            # dusk violet on the top crown, deep satin violet on outer walls, near-black on the belly.
+            crown_j, belly_j = (6, 0) if side > 0 else (0, 6)
+            ob.data.materials.append(_k.mat('violet'))
+            ob.data.materials.append(_k.mat('shade'))
+            for fi, poly in enumerate(ob.data.polygons):
+                if fi >= n * len(sec):
+                    break
+                fj = fi % len(sec)
+                if fj == crown_j:
+                    poly.material_index = 1
+                elif fj == belly_j:
+                    poly.material_index = 2
+            # One smoked inspection bezel sits in the crown of each arc, away from the rim light.
+            ob['eclipse_band_bezel'] = ((n // 2) * len(sec) + crown_j, .69 if side > 0 else .31)
             K.mass('Arc, %s %s' % (nm, 'port' if side > 0 else 'starboard'), ob, 'deep violet plate', note='box-section shade arc, the inner bay open')
-            # the corona line along the outer rim
-            K.strip('E12_corona_%s_%s' % (nm, 'p' if side > 0 else 's'), [(*ring_pt(t, 0.02), zt + 0.002) for t in ts], w=0.034, t=0.022)
+            # the corona line along the outer rim (dimmed to E15's restrained violet rim level)
+            K.strip('E12_corona_%s_%s' % (nm, 'p' if side > 0 else 's'), [(*ring_pt(t, 0.02), zt + 0.002) for t in ts], w=0.034, t=0.022)['corona_gain'] = 0.65
             # frames across the open bay and the machinery running along it
             nf = max(2, int((t1 - t0) / 7))
             for j in range(nf + 1):
@@ -151,6 +166,10 @@ def build(K):
     # ---------------- the core, caged at the ring's centre ----------------
     K.core('C1', (XC, 0.0, ZS), 0.85, inv='core', part=_k.HP.reactor_core(0.85),
            note='R289: faceted reactor, cooling rings and hot seams behind three courses of shade armour; about a quarter peeks through; the spine enters its hubs')
+    if 'C1_reactor_ecore' in K.coll.objects:
+        K.coll.objects['C1_reactor_ecore']['core_gain'] = 0.65
+    if 'C1_body_corona' in K.coll.objects:
+        K.coll.objects['C1_body_corona']['corona_gain'] = 0.65
 
     # ---------------- weapons, by data.js slot ----------------
     # issue 618 (the Board's R224 pick): bulkier saddles, the concept's long hexagonal platforms: a wide sloped lower plinth
@@ -158,12 +177,12 @@ def build(K):
     for i, (x, nm) in enumerate(((3.2, 'fore'), (-1.35, 'aft'))):
         sad = K.loft('E12_saddle%d' % (i + 1), [(x + 0.85, 0.2, 0.2, ZS - 0.06, ZS + 0.2, 0.08, 0.0), (x + 0.42, 0.52, 0.52, ZS - 0.1, ZS + 0.3, 0.17, 0.04),
                                                  (x - 0.42, 0.52, 0.52, ZS - 0.1, ZS + 0.3, 0.17, 0.04), (x - 0.85, 0.2, 0.2, ZS - 0.06, ZS + 0.2, 0.08, 0.0)],
-                     'violet', plates=dict(PL, seed=80 + i, faces=[0, 1, 2, 3], size=(0.2, 0.35)))
-        K.mass('Saddle, %s battery' % nm, sad, 'violet plate', note='the long hexagonal plinth the battery stands on')
+                     'shade2', plates=dict(PL, seed=80 + i, faces=[0, 1, 2, 3], size=(0.2, 0.35)))
+        K.mass('Saddle, %s battery' % nm, sad, 'deep violet plate', note='the long hexagonal plinth the battery stands on')
         sad2 = K.loft('E12_saddle%d_deck' % (i + 1), [(x + 0.58, 0.24, 0.24, ZS + 0.22, ZS + 0.4, 0.06, 0.0), (x + 0.32, 0.38, 0.38, ZS + 0.22, ZS + 0.46, 0.09, 0.0),
                                                        (x - 0.32, 0.38, 0.38, ZS + 0.22, ZS + 0.46, 0.09, 0.0), (x - 0.58, 0.24, 0.24, ZS + 0.22, ZS + 0.4, 0.06, 0.0)],
-                      'mauve', plates=dict(PL, seed=84 + i, faces=[0, 1, 2, 3], size=(0.16, 0.3)))
-        K.mass('Saddle deck, %s battery' % nm, sad2, 'mauve plate', note='the stepped upper deck of the saddle, the turret on it')
+                      'shade2', plates=dict(PL, seed=84 + i, faces=[0, 1, 2, 3], size=(0.16, 0.3)))
+        K.mass('Saddle deck, %s battery' % nm, sad2, 'deep violet plate', note='the stepped upper deck of the saddle, the turret on it')
         if not (K.variant == 'd_harvester_t' and i == 0):
             K.gun('T%d' % (i + 1), (x, 0.0, ZS + 0.46), 0, 4, barrels=2, cal=0.08, blen=1.3, size=0.86, slot='T', weapon='gauss', inv='main_guns',
                   variant=i, note='%s null cannon: twin rail pairs through a crescent shade, on its saddle' % nm)

@@ -137,10 +137,19 @@ func _run_mode(split_val: String) -> void:
 	var death_cases := [
 		["corsair", "cruiser", "core_hullbreaker"],
 		["deathless", "cruiser", "core_eclipse"],
-		["hegemony", "cruiser", "death/cruiser/cool"],
 		["ithar", "cruiser", "lw_core_glasswright_death"],
 		["voidsworn", "wing", "core_wing"],
 	]
+	# Issue 3139 run 5: a Meridian ship's death body is its own baked meridian_death pop card (layers/meridian.gd pop),
+	# not the shared core; a shipless Meridian capital blast (section 3) still takes death/capital/cool.
+	var heg = _ship(world, fx, "die_hegemony_cruiser", "hegemony", "Cruiser")
+	CORE.death_body(fx, heg, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, heg.xf(), 1.0, 0.40)
+	var pops := 0
+	for child in fx.get_children():
+		if child is MeshInstance3D and child.get_meta("pic_live", true) and str(child.get_meta("pilot_kind", "")) == "lw_pop_meridian_death":
+			pops += 1
+	_check(pops >= 1, "%s death hegemony/cruiser: draws the baked Meridian pop card (%d)" % [tag, pops])
+	await _advance(fx, 0.8)
 	for row in death_cases:
 		var fac: String = row[0]
 		var tier: String = row[1]
