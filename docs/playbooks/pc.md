@@ -520,8 +520,7 @@ only their own branch, and the janitor's trim step (nightly, `--live`, and as a 
 goes only when GitHub's matching relay repo shows it at the same commit, its newest commit is 14 days old or more, and
 nothing on the PC names it (rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt`
 keeps any branch on either mirror, `voidsworn_test\relay2_keep.txt` also keeps branches on `relay2-mirror.git`, and both
-`relay/` and `relay2/` job receipts keep their branch). The trim never touches `refs/relay2-deleted/*` (recovery refs stay
-anchored through compaction). It checks the solo claim, the pause and free space (floor plus every kept object) before any
+`relay/` and `relay2/` job receipts keep their branch). The trim never touches `refs/relay2-deleted/*` (both `refs/relay2-deleted/<name>` and `refs/relay2-deleted/<name>@<short sha>` recovery refs stay anchored through compaction). It checks the solo claim, the pause and free space (floor plus every kept object) before any
 branch changes, anchors older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the
 immediate prune removes only what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` and
 `voidsworn_test\relay2_mirror_trim_pending.txt` make a stopped compaction run again next time (Artoo on PR 3193). It
@@ -541,9 +540,14 @@ Ryan's own yes; then each delete is a push with a lease on the planned commit, a
 open pull requests are read again just before it (Artoo on PR 3196). Before each GitHub delete, the PC saves a named
 recovery copy at `refs/relay2-deleted/<name>` in `relay2-mirror.git` (fetching the full commit back from GitHub first if a
 local trim already dropped it) and records its deletion UTC ISO time and sha atomically in
-`relay2-mirror.git\relay2_deleted_times.tsv` under the mirror writer lock; restore one with `git --git-dir relay2-mirror.git
-push origin refs/relay2-deleted/<name>:refs/heads/<name>`. Recovery refs expire 30 days after their recorded deletion time
-(never on commit date or file time), only when `relay2_prune_on.txt` is on, and the log names every dropped ref. A recovery
+`relay2-mirror.git\relay2_deleted_times.tsv` under the mirror writer lock. An existing recovery ref is never moved to
+another sha: if `refs/relay2-deleted/<name>` already points to a different sha, it stays untouched and the new copy is
+saved under `refs/relay2-deleted/<name>@<short sha>` (with its own receipt line in `relay2_deleted_times.tsv`; if the new
+copy cannot be written, the collision is logged and the GitHub branch is not deleted). Restore either form with
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>` or
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>`. Recovery refs under
+`refs/relay2-deleted/*` (both forms) expire independently 30 days after their own recorded deletion time (never on commit
+date or file time), only when `relay2_prune_on.txt` is on, and the log names every dropped ref. A recovery
 ref with a missing, unparseable or sha-mismatched deletion time is never expired and is reported as `no deletion time, kept`.
 A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
 

@@ -20,15 +20,19 @@
 #   3. Just before each delete the keep file, the queues, the issue's state and the open pull requests are read again
 #      (Artoo on PR 3196: an issue reopened or a new PR naming it since the plan keeps the branch). The delete is a GitHub
 #      push with a lease on that exact commit (a branch pushed again since stays), like prune_relay_branches.ps1.
-#   4. The PC keeps a named recovery copy: the mirror's branch moves to refs/relay2-deleted/<name> (fetched from GitHub
+#   4. The PC keeps a named recovery copy: the mirror's branch is saved at refs/relay2-deleted/<name> (fetched from GitHub
 #      first if a local mirror trim already dropped it), and its deletion UTC ISO time and sha are recorded atomically in
-#      relay2-mirror.git\relay2_deleted_times.tsv under the mirror writer lock. Restore with
-#      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>.
+#      relay2-mirror.git\relay2_deleted_times.tsv under the mirror writer lock. An existing recovery ref is never moved to
+#      another sha: if refs/relay2-deleted/<name> already holds a different sha, it stays untouched and the new copy is
+#      written under refs/relay2-deleted/<name>@<short sha> (8-char short sha, atomic create-only); if the new copy cannot
+#      be written (e.g. collision), the collision is logged and the GitHub branch is not deleted. Restore either form with
+#      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name> or
+#      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>.
 #      The PC's own result folders are never touched here: a folder whose relay was deleted simply stays on the PC.
-#   5. Recovery refs under refs/relay2-deleted/* expire $relay2RecoveryExpireDays days after their recorded deletion time
-#      in relay2_deleted_times.tsv (never on commit date or file time), only when relay2_prune_on.txt is on. A recovery
-#      ref with a missing, unparseable or sha-mismatched deletion time is never expired and is reported as
-#      "no deletion time, kept". Every dropped recovery ref is named in the log.
+#   5. Recovery refs under refs/relay2-deleted/* (both <name> and <name>@<short sha>) expire $relay2RecoveryExpireDays days
+#      after their own recorded deletion time in relay2_deleted_times.tsv (never on commit date or file time), only when
+#      relay2_prune_on.txt is on. A recovery ref with a missing, unparseable or sha-mismatched deletion time is never
+#      expired and is reported as "no deletion time, kept". Every dropped recovery ref is named in the log.
 # Until the Board writes voidsworn_test\relay2_prune_on.txt after Ryan's yes, every run only previews ("would delete" and
 # "would expire") and leaves both GitHub branches and recovery refs untouched.
 $relay2KeepDays = 14
@@ -39,6 +43,7 @@ $relay2PruneSwitch = 'relay2_prune_on.txt'
 $relay2KeepFile = 'relay2_keep.txt'
 $relay2DeletedTimesFile = 'relay2_deleted_times.tsv'
 $relay2Repo = 'rcbailey12/voidsworn-relay-2'
+$relay2ZeroSha = '0' * 40
 function Get-Relay2Now($fallbackNow) {
   if ($test -and $env:PC_TEST_NOW) {
     return [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime
@@ -300,26 +305,84 @@ function Get-Relay2RecoveryPlan($relay2Mirror, $now) {
   }
   return $plan
 }
-function Ensure-Relay2RecoveryRef($relay2Mirror, $source, [string]$recoveryRef, [string]$sha) {
+function Read-Relay2ExactRef($relay2Mirror, [string]$ref) {
+  $rows = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'for-each-ref','--format=%(objectname) %(refname)',$ref))
+  if ($gitExit -ne 0) { return $null }
+  foreach ($line in $rows) {
+    if ($line -cmatch '\A([0-9a-f]{40}) (.+)\z' -and $Matches[2] -ceq $ref) { return $Matches[1] }
+  }
+  return ''
+}
+function Select-Relay2RecoveryRef($relay2Mirror, [string]$name, [string]$sha) {
+  if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+    return [pscustomobject]@{ Ok = $false; Collision = $false; ExistsAtSha = $false; Ref = ''; Reason = "invalid commit sha: $sha" }
+  }
+  $primary = "refs/relay2-deleted/$name"
+  $primarySha = Read-Relay2ExactRef $relay2Mirror $primary
+  if ($null -eq $primarySha) {
+    return [pscustomobject]@{ Ok = $false; Collision = $false; ExistsAtSha = $false; Ref = $primary; Reason = "could not inspect existing recovery ref $primary" }
+  }
+  if (-not $primarySha) {
+    return [pscustomobject]@{ Ok = $true; Collision = $false; ExistsAtSha = $false; Ref = $primary; Reason = '' }
+  }
+  if ($primarySha -ceq $sha) {
+    return [pscustomobject]@{ Ok = $true; Collision = $false; ExistsAtSha = $true; Ref = $primary; Reason = '' }
+  }
+  # Never move an existing recovery ref to another sha: keep it and write the new copy under <name>@<short sha>.
+  $alt = "refs/relay2-deleted/$name@$($sha.Substring(0, 8))"
+  $altSha = Read-Relay2ExactRef $relay2Mirror $alt
+  if ($null -eq $altSha) {
+    return [pscustomobject]@{ Ok = $false; Collision = $true; ExistsAtSha = $false; Ref = $alt; Reason = "recovery ref collision on $primary ($primarySha); could not inspect $alt" }
+  }
+  if (-not $altSha) {
+    return [pscustomobject]@{ Ok = $true; Collision = $false; ExistsAtSha = $false; Ref = $alt; Reason = '' }
+  }
+  if ($altSha -ceq $sha) {
+    return [pscustomobject]@{ Ok = $true; Collision = $false; ExistsAtSha = $true; Ref = $alt; Reason = '' }
+  }
+  return [pscustomobject]@{
+    Ok = $false
+    Collision = $true
+    ExistsAtSha = $false
+    Ref = $alt
+    Reason = "recovery ref collision: $primary holds $primarySha and $alt holds $altSha (need $sha)"
+  }
+}
+function Ensure-Relay2RecoveryRef($relay2Mirror, $source, [string]$recoveryRef, [string]$sha, [bool]$existsAtSha) {
   $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'cat-file','-e',"$($sha)^{commit}")
-  if ($gitExit -eq 0) {
-    $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref',$recoveryRef,$sha)
-    if ($gitExit -ne 0) { return $false }
-  } else {
+  if ($gitExit -ne 0) {
     $fetchUrl = $source
     if ($fetchUrl -notmatch '://' -and (Test-Path -LiteralPath $fetchUrl)) {
       $fetchUrl = [Uri]::new((Resolve-Path -LiteralPath $fetchUrl).ProviderPath).AbsoluteUri
     }
+    # Fetch commit objects only (no destination refspec, never '+'), then create the ref atomically with zero oldvalue.
     $fetch = Invoke-BoundedMirrorGit @('--git-dir',$relay2Mirror,'-c','protocol.version=2','fetch','--no-tags',
-      '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head',$fetchUrl,"+${sha}:$recoveryRef") 300 'relay 2 recovery fetch' -NativeGit
-    if ($fetch.Code -ne 0) { return $false }
+      '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head',$fetchUrl,$sha) 300 'relay 2 recovery fetch' -NativeGit
+    if ($fetch.Code -ne 0) {
+      return [pscustomobject]@{ Ok = $false; Created = $false; Reason = 'the PC recovery copy could not be fetched' }
+    }
+    $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'cat-file','-e',"$($sha)^{commit}")
+    if ($gitExit -ne 0) {
+      return [pscustomobject]@{ Ok = $false; Created = $false; Reason = 'the fetched recovery commit is missing from the PC mirror' }
+    }
   }
-  $check = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'rev-parse','--verify',$recoveryRef))
-  return ($gitExit -eq 0 -and $check.Count -eq 1 -and $check[0] -ceq $sha)
-}
-function Restore-Relay2RecoveryRef($relay2Mirror, [string]$recoveryRef, [string]$prevSha, [string]$newSha) {
-  if ($prevSha) { $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref',$recoveryRef,$prevSha,$newSha) }
-  else { $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',$recoveryRef,$newSha) }
+  if ($existsAtSha) {
+    $check = Read-Relay2ExactRef $relay2Mirror $recoveryRef
+    if ($check -cne $sha) {
+      return [pscustomobject]@{ Ok = $false; Created = $false; Reason = "recovery ref collision: $recoveryRef moved away from $sha" }
+    }
+    return [pscustomobject]@{ Ok = $true; Created = $false; Reason = '' }
+  }
+  # Atomic create-only (40-zero oldvalue): Git refuses to move or overwrite any existing ref.
+  $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref',$recoveryRef,$sha,$relay2ZeroSha)
+  if ($gitExit -ne 0) {
+    return [pscustomobject]@{ Ok = $false; Created = $false; Reason = "recovery ref collision: could not create $recoveryRef without overwriting an existing ref" }
+  }
+  $check = Read-Relay2ExactRef $relay2Mirror $recoveryRef
+  if ($check -cne $sha) {
+    return [pscustomobject]@{ Ok = $false; Created = $false; Reason = "the PC recovery copy could not be verified at $recoveryRef" }
+  }
+  return [pscustomobject]@{ Ok = $true; Created = $true; Reason = '' }
 }
 function Invoke-Relay2Retention($dryRun) {
   $relay2Mirror = Join-Path $root 'relay2-mirror.git'
@@ -357,12 +420,16 @@ function Invoke-Relay2Retention($dryRun) {
             elseif ((Get-Relay2OpenPrIssues).Contains($row.Issue)) { $why = 'an open pull request now names its issue' }
           } catch { $why = "GitHub could not confirm it again ($($_.Exception.Message))" }
           if ($why) { Log "relay retention kept $($row.Name): $why"; continue }
-          $recoveryRef = "refs/relay2-deleted/$($row.Name)"
-          $prev = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'rev-parse','--verify','--quiet',$recoveryRef))
-          $prevSha = if ($gitExit -eq 0 -and $prev.Count -eq 1 -and $prev[0] -cmatch '\A[0-9a-f]{40}\z') { $prev[0] } else { '' }
-          # The named recovery copy first: if it cannot be made (or fetched after a local trim), nothing is deleted.
-          if (-not (Ensure-Relay2RecoveryRef $relay2Mirror $source $recoveryRef $row.Sha)) {
-            Log "relay retention kept $($row.Name): the PC recovery copy could not be made"
+          $target = Select-Relay2RecoveryRef $relay2Mirror $row.Name $row.Sha
+          if (-not $target.Ok) {
+            Log "relay retention kept $($row.Name): $($target.Reason)"
+            continue
+          }
+          $recoveryRef = $target.Ref
+          # The named recovery copy first: never overwrite or move an existing recovery ref; if the copy cannot be made, nothing is deleted.
+          $ensured = Ensure-Relay2RecoveryRef $relay2Mirror $source $recoveryRef $row.Sha ([bool]$target.ExistsAtSha)
+          if (-not $ensured.Ok) {
+            Log "relay retention kept $($row.Name): $($ensured.Reason)"
             continue
           }
           $ea = $ErrorActionPreference
@@ -371,14 +438,16 @@ function Invoke-Relay2Retention($dryRun) {
             $o = @(& $gitExe --git-dir $relay2Mirror push -q "--force-with-lease=refs/heads/$($row.Name):$($row.Sha)" $source ":refs/heads/$($row.Name)" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
           } finally { $ErrorActionPreference = $ea }
           if ($code -ne 0) {
-            Restore-Relay2RecoveryRef $relay2Mirror $recoveryRef $prevSha $row.Sha
+            if ($ensured.Created) {
+              $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',$recoveryRef,$row.Sha)
+            }
             Log "relay retention kept $($row.Name): GitHub refused the delete ($(($o | Select-Object -First 2) -join ' '))"
             continue
           }
           try { Add-Relay2DeletedTime $relay2Mirror $recoveryRef $effectiveNow $row.Sha }
           catch { Log "relay retention warning: could not record deletion time for ${recoveryRef}: $($_.Exception.Message)" }
-          $localHead = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'rev-parse','--verify','--quiet',"refs/heads/$($row.Name)"))
-          if ($gitExit -eq 0 -and $localHead.Count -eq 1 -and $localHead[0] -ceq $row.Sha) {
+          $localHead = Read-Relay2ExactRef $relay2Mirror "refs/heads/$($row.Name)"
+          if ($localHead -ceq $row.Sha) {
             $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',"refs/heads/$($row.Name)",$row.Sha)
           }
           $gone++

@@ -153,15 +153,25 @@ function testRelay2Trim({ root, relay, relay2, put, run, shell, tools, fixture }
   const keptStatus = branch('pc-status');
   const keptFresh = branch('pc-out-r2trim-fresh', { date: { GIT_COMMITTER_DATE: '2026-11-20T00:00:00Z', GIT_AUTHOR_DATE: '2026-11-20T00:00:00Z' } });
   const keptKeepFile = branch('pc-out-r2trim-keep2');
-  // Negative fixture: ancient recovery ref with unique blob bytes + deletion-times TSV must survive trim byte-identical.
+  // Negative fixture: ancient recovery refs in both forms (<name> and <name>@<short sha>) with unique blob bytes +
+  // deletion-times TSV must survive trim + compaction byte-identical.
   const recoveryBytes = 'unique-recovery-payload-3397\n';
   const recoveryBlob = run('git', ['--git-dir', relay2Mirror, 'hash-object', '-w', '--stdin'], recoveryBytes);
   const recoveryTree = run('git', ['--git-dir', relay2Mirror, 'mktree'], `100644 blob ${recoveryBlob}\trecovery.png\n`);
   const recoverySha = git(['commit-tree', recoveryTree, '-m', 'ancient recovery ref'], ancientDate);
   const recoveryRef = 'refs/relay2-deleted/pc-out-r2trim-ancient';
   git(['update-ref', recoveryRef, recoverySha]);
+  const recoveryBytes2 = 'unique-recovery-payload-3397-copy2\n';
+  const recoveryBlob2 = run('git', ['--git-dir', relay2Mirror, 'hash-object', '-w', '--stdin'], recoveryBytes2);
+  const recoveryTree2 = run('git', ['--git-dir', relay2Mirror, 'mktree'], `100644 blob ${recoveryBlob2}\trecovery2.png\n`);
+  const recoverySha2 = git(['commit-tree', recoveryTree2, '-m', 'ancient recovery ref copy 2'], ancientDate);
+  const recoveryRef2 = `${recoveryRef}@${recoverySha2.slice(0, 8)}`;
+  git(['update-ref', recoveryRef2, recoverySha2]);
   const tsvPath = path.join(relay2Mirror, 'relay2_deleted_times.tsv');
-  const tsvBefore = `${recoveryRef}\t2024-02-01T00:00:00.0000000Z\t${recoverySha}\n`;
+  const tsvBefore = [
+    `${recoveryRef}\t2024-02-01T00:00:00.0000000Z\t${recoverySha}`,
+    `${recoveryRef2}\t2024-02-02T00:00:00.0000000Z\t${recoverySha2}`,
+  ].join('\n') + '\n';
   put(tsvPath, tsvBefore);
   put(path.join(root, 'opus3397r2trim', 'out_20261101_000000_1', 'relay_receipt.txt'), 'relay2/pc-out-r2trim-receipt out_20261101_000000_1\r\n');
   put(path.join(root, 'relay2_keep.txt'), 'relay2/pc-out-r2trim-keep2\n');
@@ -212,9 +222,11 @@ function testRelay2Trim({ root, relay, relay2, put, run, shell, tools, fixture }
   assert.notEqual(goneProbe.status, 0, 'compaction pruned dropped relay2 commit');
   const lastCopyProbe = require('node:child_process').spawnSync('git', ['--git-dir', relay2Mirror, 'cat-file', '-e', dropLastCopy]);
   assert.equal(lastCopyProbe.status, 0, 'GitHub-deleted pending tip anchored in relay2-mirror.git');
-  // Negative fixture check: refs/relay2-deleted/* and its objects + TSV survive trim + compaction byte-identical.
+  // Negative fixture check: refs/relay2-deleted/* (both <name> and <name>@<short sha>) and their objects + TSV survive trim + compaction byte-identical.
   assert.equal(run('git', ['--git-dir', relay2Mirror, 'rev-parse', recoveryRef]), recoverySha, 'recovery ref untouched by relay2 trim');
   assert.equal(run('git', ['--git-dir', relay2Mirror, 'show', `${recoveryRef}:recovery.png`]), recoveryBytes.trim(), 'recovery ref payload survived compaction byte-identical');
+  assert.equal(run('git', ['--git-dir', relay2Mirror, 'rev-parse', recoveryRef2]), recoverySha2, '@<short sha> recovery ref untouched by relay2 trim');
+  assert.equal(run('git', ['--git-dir', relay2Mirror, 'show', `${recoveryRef2}:recovery2.png`]), recoveryBytes2.trim(), '@<short sha> recovery ref payload survived compaction byte-identical');
   assert.equal(fs.readFileSync(tsvPath, 'utf8'), tsvBefore, 'relay2_deleted_times.tsv survived trim byte-identical');
   // Clean up test-only refs and files before subsequent tests share relay2-mirror.git.
   for (const r of ['refs/heads/pc-out-r2trim-receipt', 'refs/heads/pc-out-r2trim-fresh', 'refs/heads/pc-out-r2trim-keep2', 'refs/heads/pc-status']) {
@@ -223,6 +235,7 @@ function testRelay2Trim({ root, relay, relay2, put, run, shell, tools, fixture }
   }
   run('git', ['--git-dir', relay2, 'update-ref', '-d', 'refs/heads/pc-out-r2trim-oldsaved']);
   git(['update-ref', '-d', recoveryRef]);
+  git(['update-ref', '-d', recoveryRef2]);
   fs.rmSync(tsvPath, { force: true });
   for (const f of ['relay2_mirror_trim_on.txt', 'relay2_keep.txt']) fs.rmSync(path.join(root, f), { force: true });
   fs.rmSync(path.join(root, 'opus3397r2trim'), { recursive: true, force: true });

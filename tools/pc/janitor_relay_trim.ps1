@@ -20,8 +20,8 @@
 #   7. for relay-mirror.git, the main repo's mirror still holds board/pc-out-<same name> (prune_relay_branches.ps1 proves
 #      those against it).
 # A branch whose reflog holds a commit its tip does not contain is kept too (that commit may be on no GitHub branch).
-# Recovery refs under refs/relay2-deleted/* are never in refs/heads/, are never touched by the trim, and are kept through
-# compaction.
+# Recovery refs under refs/relay2-deleted/* (both <name> and <name>@<short sha>) are never in refs/heads/, are never
+# touched by the trim, and are kept through compaction.
 #
 # Compaction (Artoo on PR 3193): admission (no solo claim, no pause, free space above the floor plus everything kept) is
 # checked BEFORE any ref changes. Every object no ref or reflog reaches before the trim (older recovery history) is first

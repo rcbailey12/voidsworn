@@ -281,4 +281,155 @@ if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -
   console.log('PASS janitor_relay2_tests: relay-2 size logged with early warnings; retention plans from GitHub + blobless relay2-proof.git after local trim; recovery refs record deletion time atomically, expire 30d after deletion only when switched on, keep missing/unparseable times, and log every dropped ref');
 }
 
-module.exports = { testRelay2Retention };
+function testRelay2RecoveryCollision({ put, run, shell, tools, fixture }) {
+  // Issue 3397 run 2 (Artoo on PR 3462): never overwrite or move an existing recovery ref when a relay branch name is
+  // reused with a new sha. Keep refs/relay2-deleted/<name>, write the new copy under refs/relay2-deleted/<name>@<short sha>,
+  // record each copy by its own ref name, refuse GitHub delete on collision, and expire each copy only by its own receipt.
+  const iso = path.join(fixture, 'r2-collision');
+  const isoProfile = path.join(iso, 'profile');
+  const isoRoot = path.join(isoProfile, 'Downloads', 'voidsworn_test');
+  const isoTemp = path.join(iso, 'temp');
+  const isoOrigin = path.join(iso, 'relay2-origin.git');
+  const isoMirror = path.join(isoRoot, 'relay2-mirror.git');
+  fs.mkdirSync(isoTemp, { recursive: true });
+  fs.mkdirSync(isoRoot, { recursive: true });
+  run('git', ['init', '-q', '--bare', isoOrigin]);
+  run('git', ['--git-dir', isoOrigin, 'config', 'uploadpack.allowFilter', 'true']);
+  run('git', ['init', '-q', '--bare', isoMirror]);
+  run('git', ['--git-dir', isoMirror, 'remote', 'add', '--mirror=fetch', 'origin', isoOrigin]);
+
+  const at = when => ({ GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when });
+  const makeCommit = (repoDir, file, bytes, msg, when = '2026-10-01T00:00:00Z') => {
+    const blob = run('git', ['--git-dir', repoDir, 'hash-object', '-w', '--stdin'], bytes);
+    const tree = run('git', ['--git-dir', repoDir, 'mktree'], `100644 blob ${blob}\t${file}\n`);
+    return run('git', ['--git-dir', repoDir, 'commit-tree', tree, '-m', msg], undefined, at(when));
+  };
+
+  const gh = put(path.join(iso, 'gh.ps1'), `
+$global:LASTEXITCODE = 1
+if ($args[0] -ne 'api') { return }
+$rest = @($args | Select-Object -Skip 1)
+if ($rest[0] -ceq 'repos/rcbailey12/voidsworn/issues/3397') { $global:LASTEXITCODE = 0; return '{"state":"closed"}' }
+if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -and $rest -contains '--slurp') {
+  $global:LASTEXITCODE = 0; return '[[]]'
+}
+`);
+  put(path.join(isoRoot, 'relay2_prune_on.txt'), 'Board fixture');
+  const runnerScript = put(path.join(iso, 'run.ps1'), [prelude, 'Invoke-Relay2Retention $false'].join('\n'));
+  const baseEnv = {
+    USERPROFILE: isoProfile,
+    PC_TEST_RELAY2_SOURCE: isoOrigin,
+    PC_RUN_TEMP: isoTemp,
+    PC_TEST_JANITOR_TEMP_BASE: iso,
+    PC_TEST_HELPER_VT: isoRoot,
+    PC_TEST_GH: gh,
+    R455_TOOLS: tools,
+  };
+  const runAt = nowIso => run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerScript], undefined,
+    { ...baseEnv, PC_TEST_NOW: nowIso });
+
+  const branchName = 'pc-out-opus3397';
+  const primaryRef = `refs/relay2-deleted/${branchName}`;
+  const tsvPath = path.join(isoMirror, 'relay2_deleted_times.tsv');
+
+  // 1. First delete at T0 (2026-11-25): sha1 saved at refs/relay2-deleted/pc-out-opus3397.
+  const sha1 = makeCommit(isoMirror, 'v1.txt', 'copy-one-3397\n', 'first copy');
+  run('git', ['--git-dir', isoMirror, 'update-ref', `refs/heads/${branchName}`, sha1]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${sha1}:refs/heads/${branchName}`]);
+  const log1 = runAt('2026-11-25T09:30:00Z');
+  assert.match(log1, new RegExp(`^relay retention deleted: ${branchName} ${sha1} .*PC copy ${primaryRef}\\)$`, 'm'), log1);
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${branchName}`]), '', 'first branch deleted on GitHub');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', primaryRef]), sha1, 'first recovery copy saved');
+
+  // 2. Reuse the SAME branch name with sha2 (local mirror has it) and delete at T1 = T0 + 10d (2026-12-05).
+  const sha2 = makeCommit(isoMirror, 'v2.txt', 'copy-two-3397\n', 'second copy');
+  assert.notEqual(sha2, sha1);
+  const altRef2 = `${primaryRef}@${sha2.slice(0, 8)}`;
+  run('git', ['--git-dir', isoMirror, 'update-ref', `refs/heads/${branchName}`, sha2]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${sha2}:refs/heads/${branchName}`]);
+  const log2 = runAt('2026-12-05T09:30:00Z');
+  assert.match(log2, new RegExp(`^relay retention deleted: ${branchName} ${sha2} .*PC copy ${altRef2}\\)$`, 'm'), log2);
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${branchName}`]), '', 'second GitHub delete accepted');
+  // Both copies must still be recoverable with their exact bytes!
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', primaryRef]), sha1, 'first recovery ref was NOT moved');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'show', `${primaryRef}:v1.txt`]), 'copy-one-3397', 'first copy bytes intact');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef2]), sha2, 'second recovery ref saved under @<short sha>');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'show', `${altRef2}:v2.txt`]), 'copy-two-3397', 'second copy bytes intact');
+
+  // 3. Reuse the SAME branch name with sha3 ONLY on origin (not in local mirror: proves the fetch path never overwrites).
+  const sha3 = makeCommit(isoOrigin, 'v3.txt', 'copy-three-3397\n', 'third trimmed copy');
+  assert.notEqual(sha3.slice(0, 8), sha2.slice(0, 8));
+  const altRef3 = `${primaryRef}@${sha3.slice(0, 8)}`;
+  run('git', ['--git-dir', isoOrigin, 'update-ref', `refs/heads/${branchName}`, sha3]);
+  const log3 = runAt('2026-12-05T09:30:00Z');
+  assert.match(log3, new RegExp(`^relay retention deleted: ${branchName} ${sha3} .*PC copy ${altRef3}\\)$`, 'm'), log3);
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${branchName}`]), '', 'third (fetched) GitHub delete accepted');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', primaryRef]), sha1, 'first ref still untouched after fetch path');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef2]), sha2, 'second ref still untouched after fetch path');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef3]), sha3, 'third copy fetched into unique @<short sha> ref');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'show', `${altRef3}:v3.txt`]), 'copy-three-3397', 'third copy payload intact');
+
+  // Verify all receipts are present in relay2_deleted_times.tsv under their own ref names.
+  const tsvAfterDeletes = fs.readFileSync(tsvPath, 'utf8');
+  assert.match(tsvAfterDeletes, new RegExp(`^${primaryRef}\\t2026-11-25T09:30:00\\.0000000Z\\t${sha1}$`, 'm'), tsvAfterDeletes);
+  assert.match(tsvAfterDeletes, new RegExp(`^${altRef2}\\t2026-12-05T09:30:00\\.0000000Z\\t${sha2}$`, 'm'), tsvAfterDeletes);
+  assert.match(tsvAfterDeletes, new RegExp(`^${altRef3}\\t2026-12-05T09:30:00\\.0000000Z\\t${sha3}$`, 'm'), tsvAfterDeletes);
+
+  // 4. Collision fail-closed: if both <name> and <name>@<short sha> already point to other shas, refuse GitHub delete and log collision.
+  const sha4 = makeCommit(isoOrigin, 'v4.txt', 'copy-four-3397\n', 'fourth colliding copy');
+  const blockerSha = makeCommit(isoMirror, 'blocker.txt', 'blocker-3397\n', 'collision blocker');
+  const altRef4 = `${primaryRef}@${sha4.slice(0, 8)}`;
+  run('git', ['--git-dir', isoMirror, 'update-ref', altRef4, blockerSha]);
+  run('git', ['--git-dir', isoOrigin, 'update-ref', `refs/heads/${branchName}`, sha4]);
+  const logCollision = runAt('2026-12-05T09:30:00Z');
+  assert.match(logCollision, new RegExp(`^relay retention kept ${branchName}: recovery ref collision: `, 'm'), logCollision);
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${branchName}`]).slice(0, 40), sha4, 'GitHub branch NOT deleted on collision');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', primaryRef]), sha1, 'primary ref untouched on collision');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef4]), blockerSha, 'colliding @<short sha> ref untouched');
+  run('git', ['--git-dir', isoOrigin, 'update-ref', '-d', `refs/heads/${branchName}`, sha4]);
+  run('git', ['--git-dir', isoMirror, 'update-ref', '-d', altRef4, blockerSha]);
+
+  // 5. At T0 + 29d (2026-12-24): neither copy may expire under 30 days, and documented restore push works for both forms.
+  const logT29 = runAt('2026-12-24T09:30:00Z');
+  assert.match(logT29, /^relay retention recovery live: 3 recovery refs, 0 would expire, kept: under 30 days since deletion 3$/m, logT29);
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', primaryRef]), sha1, 'primary ref survives at 29d');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef2]), sha2, 'second ref survives at 19d');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef3]), sha3, 'third ref survives at 19d');
+  run('git', ['--git-dir', isoMirror, 'push', '-q', 'origin', `${primaryRef}:refs/heads/restored-v1`]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', 'origin', `${altRef2}:refs/heads/restored-v2`]);
+  assert.equal(run('git', ['--git-dir', isoOrigin, 'rev-parse', 'refs/heads/restored-v1']), sha1, 'primary recovery ref restores cleanly');
+  assert.equal(run('git', ['--git-dir', isoOrigin, 'rev-parse', 'refs/heads/restored-v2']), sha2, '@<short sha> recovery ref restores cleanly');
+  run('git', ['--git-dir', isoOrigin, 'update-ref', '-d', 'refs/heads/restored-v1']);
+  run('git', ['--git-dir', isoOrigin, 'update-ref', '-d', 'refs/heads/restored-v2']);
+
+  // 6. At T0 + 31d (2026-12-26): ONLY the first copy (31d since T0) expires; the @<short sha> copies (21d since T1) survive!
+  const beforeT31 = listRecoveryRefs(run, isoMirror);
+  const logT31 = runAt('2026-12-26T09:30:00Z');
+  const afterT31 = listRecoveryRefs(run, isoMirror);
+  const droppedT31 = beforeT31.filter(r => !afterT31.includes(r)).sort();
+  const loggedT31 = [...logT31.matchAll(/^relay retention recovery expired: (refs\/relay2-deleted\/\S+) /gm)].map(m => m[1]).sort();
+  assert.deepEqual(droppedT31, [primaryRef], logT31);
+  assert.deepEqual(loggedT31, droppedT31, 'expired log matches dropped set at T0+31d\n' + logT31);
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef2]), sha2, 'second copy survives at 21d when first copy expires');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', altRef3]), sha3, 'third copy survives at 21d when first copy expires');
+  const tsvAtT31 = fs.readFileSync(tsvPath, 'utf8');
+  assert.doesNotMatch(tsvAtT31, new RegExp(`^${primaryRef}\\t`, 'm'), tsvAtT31);
+  assert.match(tsvAtT31, new RegExp(`^${altRef2}\\t2026-12-05T09:30:00\\.0000000Z\\t${sha2}$`, 'm'), tsvAtT31);
+  assert.match(tsvAtT31, new RegExp(`^${altRef3}\\t2026-12-05T09:30:00\\.0000000Z\\t${sha3}$`, 'm'), tsvAtT31);
+
+  // 7. At T1 + 31d (2027-01-05): the @<short sha> copies expire by their own receipt lines and are named in the log.
+  const beforeT41 = listRecoveryRefs(run, isoMirror);
+  const logT41 = runAt('2027-01-05T09:30:00Z');
+  const afterT41 = listRecoveryRefs(run, isoMirror);
+  const droppedT41 = beforeT41.filter(r => !afterT41.includes(r)).sort();
+  const loggedT41 = [...logT41.matchAll(/^relay retention recovery expired: (refs\/relay2-deleted\/\S+) /gm)].map(m => m[1]).sort();
+  assert.deepEqual(droppedT41, [altRef2, altRef3].sort(), logT41);
+  assert.deepEqual(loggedT41, droppedT41, 'expired log matches dropped @<short sha> set at T1+31d\n' + logT41);
+  assert.deepEqual(afterT41, [], 'all recovery refs expired once past their own 30d window');
+  assert.equal(fs.readFileSync(tsvPath, 'utf8').trim(), '', 'TSV receipts removed for expired @<short sha> refs');
+
+  fs.rmSync(iso, { recursive: true, force: true });
+  console.log('PASS janitor_relay2_tests: reused branch name never overwrites existing recovery ref; @<short sha> keeps all copies recoverable, logs collisions without deleting on GitHub, and expires each copy only by its own 30d receipt');
+}
+
+module.exports = { testRelay2Retention, testRelay2RecoveryCollision };
