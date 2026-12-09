@@ -2612,7 +2612,7 @@ func _lineage(id) -> Control:
 func _capstone_effect(i: int) -> String:
 	var value = C.CAPSTONE_MASTERY_PERKS[i].get("d")
 	var effect := value.strip_edges() as String if value is String else ""
-	return "" if effect.begins_with("Placeholder:") else effect
+	return effect
 
 # Job 7 step 14: the mastery levels on the chosen capstone evolution, in the same block as the evolution choice.
 func _capstone_mastery(id) -> Control:

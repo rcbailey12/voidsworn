@@ -60,13 +60,15 @@
       "F": "Fore",
       "P": "Port flank",
       "S": "Starboard flank",
-      "T": "Turret (all arcs)"
+      "T": "Turret (all arcs)",
+      "R": "Aft"
     },
     "ARC_USAGE_KEY": {
       "F": "Prow",
       "P": "Port broadside",
       "S": "Starboard broadside",
-      "T": "Turret (all arcs)"
+      "T": "Turret (all arcs)",
+      "R": "Rear"
     },
     "KIND_NAME": {
       "battery": "Battery",
