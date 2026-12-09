@@ -46,9 +46,9 @@ The output must contain no `.relay*`, no local crop scripts, and no temporary pi
 
 `tools/pc/janitor_neon.ps1` intentionally has no blanket exemption for `.relay/` or `.relay_pics/` (unverified local scripts and crops stay protected). Once new looks keep relay scratch in `%TEMP%`, finished look worktrees are clean and remove themselves automatically after the 2-hour idle cutoff once pushed.
 
-To clear an older finished look worktree kept only for `.relay*` whose review record is already on GitHub (Board standing cleanup OK, R455):
+Older finished look worktrees that still hold `.relay*` folders are NOT cleared by a shortcut. A pushed review does not prove every ignored crop, log or script inside `.relay*` was saved (RULEBOOK 3.3: anything not proven on the relay stays). For each one:
 
-1. Confirm no active T3 thread or process is using the worktree.
-2. Confirm its `HEAD` is on `origin` (or merged on `origin/main`) and `git --no-optional-locks -C <worktree> status --porcelain=v1 --ignored` shows only `.relay*` entries (no unsaved tracked or untracked work).
-3. Verify each matched `.relay*` child is a plain directory (not a reparse point) and remove only those `.relay*` folders inside that finished worktree, then let the next janitor pass prove and remove the now-clean worktree automatically (or remove the worktree directly with `git -C C:\Users\rcbai\Downloads\voidsworn_test\t3_neon worktree remove <worktree>`).
-4. Once no old `.relay*` worktrees remain, remove the accumulated `.relay*` lines from `C:\Users\rcbai\Downloads\voidsworn_test\t3_neon\.git\info\exclude` so any accidental future `.relay*` folder inside a worktree shows up immediately as untracked (`??`) in `git status`.
+1. Confirm no active T3 thread or process is using the worktree, its `HEAD` is on `origin` (or merged on `origin/main`), and `git --no-optional-locks -C <worktree> status --porcelain=v1 --ignored` shows only `.relay*` entries.
+2. Prove each file under `.relay*` before treating it as disposable: a relay clone is proven when its `HEAD` is the remote branch tip and `git status --porcelain=v1 --ignored` inside it is empty; any other file (local crops, logs, scripts) is proven only by a byte-identical copy on the relay or in a checked backup (copy, then compare SHA-256) under `board\saved_patches_<date>\`.
+3. Leave anything unproven in place. When every `.relay*` file is proven, let the janitor dry run report the worktree, then the normal janitor pass (or the Board under the standing cleanup OK) removes it.
+4. Once no old `.relay*` worktrees remain, remove the accumulated `.relay*` lines from `C:\Users\rcbai\Downloads\voidsworn_test\t3_neon\.git\info\exclude` so any accidental future `.relay*` folder inside a worktree shows up as untracked (`??`) in `git status`.
