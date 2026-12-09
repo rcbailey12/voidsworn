@@ -300,6 +300,24 @@ def check_sunward_courses():
     assert top_faces, 'no top cap faces found on short wide clinker strakes'
     print(f'PASS 3155 short-strake scarf clamp: {sc_laid} strakes, {len(top_faces)} top faces, 0 folded/inverted')
 
+    # issue 3155 run 5: Sunward kit hidden-overlap contact regression checks (no coplanar bottom/seam faces,
+    # broadside mantlet joined into port, and edge_rail/clinker following loft kink stations).
+    sv_, sf_ = sunward._stud((0., 0., 0.), (0., 0., 1.), .02)
+    assert len(sf_) == 4 and all(len(f) == 3 for f in sf_), 'stud must omit coplanar bottom quad'
+    assert min(v[2] for v in sv_) < -.004, 'stud base must sink into host'
+    gb = sunward.gun(barrels=1, cal=.11, blen=.76, size=.91, mount='casemate', pitch=0., weapon='hbattery')
+    mant = next(c for c in gb.comps if c['name'] == 'mantlet')
+    assert max(abs(v.x) for v in mant['verts']) > .4 * .91 * .82, 'broadside mantlet must reach into port wall'
+    kink_rings = [
+        [(1.0, .35, .14), (1.0, .35, .0), (1.0, -.35, .0), (1.0, -.35, .14)],
+        [(0.75, .59, .19), (0.75, .59, .0), (0.75, -.59, .0), (0.75, -.59, .19)],
+        [(-0.75, .59, .19), (-0.75, .59, .0), (-0.75, -.59, .0), (-0.75, -.59, .19)],
+        [(-1.0, .38, .13), (-1.0, .38, .0), (-1.0, -.38, .0), (-1.0, -.38, .13)],
+    ]
+    (rv_e, _), _ = sunward.edge_rail(kink_rings, 0, 1.0, -1.0, dome=True)
+    assert any(v[1] > .57 and .70 < v[0] < .80 for v in rv_e), 'edge_rail must follow loft kink stations'
+    print('PASS 3155 run 5 contact regressions: stud sink, broadside trunnion, kink-following edge_rail')
+
 
 def check():
     check_sunward_courses()

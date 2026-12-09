@@ -83,11 +83,12 @@ def _zrev(profile, n, phase=0.0, **kw):
 
 
 def _stud(c, nrm, r):
-    """one rivet head: a low four-sided dome (a square base and an apex) at c on a face with normal nrm"""
+    """one rivet head: a low four-sided dome at c on a face with normal nrm, base sunk into host (no coplanar bottom quad)"""
     c = Vector(c); n = Vector(nrm).normalized()
     u = n.orthogonal().normalized() * r; w = n.cross(u).normalized() * r
-    V = [c - u, c - w, c + u, c + w, c + n * r * 0.7]
-    F = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
+    b = c - n * (r * 0.25)
+    V = [b - u, b - w, b + u, b + w, c + n * r * 0.7]
+    F = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]
     return [tuple(v) for v in V], F
 
 
@@ -886,7 +887,7 @@ def _barrel(p, tag, x0, L, cal, E, seg=16, jacket=0.5, fins=None, lens=True, bra
         # as a brake and not as a capped block
         xf = xe - cal * 0.34
         hi, ho, vo = cal * 0.6, cal * 1.12, cal * 1.05
-        p.add('%smuzzle' % tag, 'body', 'siron2', moved(_join([block(xm, xf, cal * 0.86, cal * 0.86, cal * 0.2),
+        p.add('%smuzzle' % tag, 'body', 'siron2', moved(_join([block(xm + cal * 0.04, xf + cal * 0.03, cal * 0.86, cal * 0.86, cal * 0.2),
                                                                 block(xm, xm + cal * 0.3, ho, vo, cal * 0.3),
                                                                 block(xf, xe, ho, (vo - hi) / 2, 0, zo=(vo + hi) / 2),
                                                                 block(xf, xe, ho, (vo - hi) / 2, 0, zo=-(vo + hi) / 2),
@@ -894,7 +895,7 @@ def _barrel(p, tag, x0, L, cal, E, seg=16, jacket=0.5, fins=None, lens=True, bra
                                                                 block(xf, xe, (ho - hi) / 2, hi, 0, yo=-(ho + hi) / 2)]), E))
         for s in (1, -1):
             p.add('%sslot%d' % (tag, s > 0), 'body', 'dark', moved(block(xm + cal * 0.4, xf - cal * 0.08, cal * 0.14, cal * 0.68, 0, yo=s * cal * 0.8), E))
-        p.add('%sbore' % tag, 'body', 'dark', moved(revolve([(xf + cal * 0.004, 0.001), (xf + cal * 0.004, cal * 0.5)], seg), E))
+        p.add('%sbore' % tag, 'body', 'dark', moved(revolve([(xf + cal * 0.04, 0.001), (xf + cal * 0.04, cal * 0.5)], seg), E))
     else:
         p.add('%smuzzle' % tag, 'body', 'sworn', moved(revolve([(xm - cal * 0.05, cal * 0.9), (xm + cal * 0.3, cal * 1.18), (xe - cal * 0.3, cal * 1.3),
                                                                 (xe - cal * 0.08, cal * 1.46), (xe, cal * 1.38), (xe, cal * 0.84), (xe - cal * 0.14, cal * 0.72),
@@ -941,7 +942,8 @@ def _broadside(p, barrels, cal, blen, s, pitch, variant):
     for i in range(k + 1):
         a = -math.pi / 2 + math.pi * i / k
         ball.append((mr * math.sin(a), max(0.001, mr * math.cos(a))))
-    p.add('mantlet', 'body', 'siron2', moved(revolve(ball, 18), E))
+    p.add('mantlet', 'body', 'siron2', _join([moved(revolve(ball, 18), E),
+                                              rod((-R * 0.86, 0, 0.24 * s), (R * 0.86, 0, 0.24 * s), 0.04 * s, 8)]))
     # the ball's bolted face flange round the barrel root: chamfered, a ring of seated bolts on its face
     rf = mr * 0.9
     p.add('mantletcollar', 'body', 'sworn', moved(revolve([(mr * 0.42, mr * 0.8), (mr * 0.42, rf), (mr * 0.58, mr * 0.96), (mr * 0.7, mr * 0.96),
@@ -984,13 +986,13 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
         x = -R * 1.3 + j * R * 0.13
         p.add('fin%d' % j, 'body', 'sworn', block(x - 0.012 * s, x + 0.012 * s, R * 0.42, 0.09 * s, 0, zo=z0 + 0.3 * s))
         if j < 4:
-            p.add('finglow%d' % j, 'body', 'embar', block(x + 0.016 * s, x + R * 0.13 - 0.016 * s, R * 0.36, 0.07 * s, 0, zo=z0 + 0.3 * s))
+            p.add('finglow%d' % j, 'body', 'embar', block(x + 0.016 * s, x + R * 0.13 - 0.016 * s, R * 0.36, 0.075 * s, 0, zo=z0 + 0.295 * s))
     trunnion = Vector((R * 0.78, 0, z0 + 0.17 * s))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     mw = R * 0.9 + 0.1 * s * (barrels - 1)
     p.add('mantlet', 'body', 'siron2', moved(block(-0.12 * s, 0.13 * s, mw / 2, 0.12 * s, 0.04 * s), E))
     # the mantlet's forged face plate, chamfered, bolted at its corners
-    p.add('mantletface', 'body', 'siron', moved(block(0.13 * s, 0.155 * s, mw / 2 * 0.86, 0.1 * s, 0.03 * s), E))
+    p.add('mantletface', 'body', 'siron', moved(block(0.125 * s, 0.155 * s, mw / 2 * 0.86, 0.1 * s, 0.03 * s), E))
     p.add('mantletbolt', 'body', 'sworn', moved(_join([_stud((0.155 * s - 0.001 * s, sy * mw / 2 * 0.68, sz * 0.075 * s), (1, 0, 0), 0.014 * s)
                                                        for sy in (1, -1) for sz in (1, -1)]), E))
     for sgn in (1, -1):
@@ -1362,12 +1364,11 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         zc = [cap_z(x, xa, xb) for x in (xa, xb)]
 
         def ztop(x, _xa=xa, _xb=xb, _zc=zc):
-            """the column's top under the cap: 0.09 below the cap's crown line at x (or h, the old poke-through, when
-            _SPIRE_TOP_UNDER_CAP is off)"""
+            """the column's top under the cap: 0.105 below the cap's crown line at x (inside the cap skirt, clear of capwaist)"""
             if not _SPIRE_TOP_UNDER_CAP:
                 return h
             u = min(1.0, max(0.0, (x - _xa) / max(0.01, _xb - _xa)))
-            return _zc[0] + (_zc[1] - _zc[0]) * u - 0.09
+            return _zc[0] + (_zc[1] - _zc[0]) * u - 0.105
 
         def ring(pts, z, last):
             return [(x, y, ztop(x) if last else z) for (x, y) in pts]
@@ -1378,11 +1379,12 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         for zi, z in enumerate(zs):
             last = zi == len(zs) - 1
             xa_, xb_, th_ = edge(z, 0)
-            secs_core.append(ring([(xa_ + 0.06, -th_), (xb_ - 0.06, -th_), (xb_ - 0.06, th_), (xa_ + 0.06, th_)], z, last))
+            z_ring = z - 0.015 if zi == 0 else z
+            secs_core.append(ring([(xa_ + 0.06, -th_), (xb_ - 0.06, -th_), (xb_ - 0.06, th_), (xa_ + 0.06, th_)], z_ring, last))
             for xx, dst in ((xa_, post_a), (xb_ - 0.1, post_b)):
                 y0, y1 = -th_ - 0.02, th_ + 0.02
                 dst.append(ring([(xx + ch, y0), (xx + 0.1 - ch, y0), (xx + 0.1, y0 + ch), (xx + 0.1, y1 - ch), (xx + 0.1 - ch, y1), (xx + ch, y1),
-                                 (xx, y1 - ch), (xx, y0 + ch)], z, last))
+                                 (xx, y1 - ch), (xx, y0 + ch)], z_ring, last))
         p.add('bar%d' % ci, 'body', core_mat, stack(secs_core))
         p.add('column%d' % ci, 'body', 'siron', _join([stack(post_a), stack(post_b)]))
         # forged straps: two iron bands clamped round each post at a third and two thirds of its height
@@ -1528,7 +1530,7 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
     gz, pads, gb = [], [], []
     for sg in (1, -1):
         for x in (-L / 2 + 0.12, L / 2 - 0.12 - (L * 0.1 if profile == 3 else 0.0)):
-            gz.append(([(x - 0.03, sg * t * 0.5, zr), (x + 0.03, sg * t * 0.5, zr), (x + 0.03, sg * (t * 1.75), zr), (x - 0.03, sg * (t * 1.75), zr),
+            gz.append(([(x - 0.03, sg * t * 0.5, zr - 0.015), (x + 0.03, sg * t * 0.5, zr - 0.015), (x + 0.03, sg * (t * 1.75), zr - 0.015), (x - 0.03, sg * (t * 1.75), zr - 0.015),
                         (x - 0.03, sg * t * 0.5, zr + 0.42), (x + 0.03, sg * t * 0.5, zr + 0.42)],
                        [(0, 1, 2, 3), (0, 4, 5, 1), (1, 5, 2), (3, 2, 5, 4), (0, 3, 4)]))
             ya, yb = sorted((sg * t * 1.36, sg * t * 1.72))
@@ -1603,7 +1605,7 @@ def hatchbox(w, l, h, fins=0):
     p.add('leafseam', 'body', 'dark', _wbox(xc - 0.008, xc + 0.008, -w * 0.25, w * 0.25, zt - 0.004, zt + 0.003))
     for s in (1, -1):
         xl = xc + s * l * 0.11
-        p.add('liftlug%d' % (s > 0), 'body', 'sworn', _wbox(xl - 0.022, xl + 0.022, -w * 0.08, w * 0.08, zt, zt + 0.022))
+        p.add('liftlug%d' % (s > 0), 'body', 'sworn', _wbox(xl - 0.022, xl + 0.022, -w * 0.08, w * 0.08, zt - 0.005, zt + 0.022))
     # the rivet line round the lid's edge (on the siron lid plate, outside the stacked plate)
     zl = h * 0.93 + 0.035
     st = []
@@ -1626,16 +1628,18 @@ def hatchbox(w, l, h, fins=0):
 def vent(w, h, slats=5, depth=0.1, fr=0.05):
     """a heat louvre (local +Z out): a forged frame and slanted slats over a recess lit dull ember from inside"""
     p = Part('vent')
-    p.add('back', 'mount', 'ember', block(-0.03, min(0.01, depth * 0.1), w / 2, h / 2, 0))   # behind the slats on a small louvre too (issue 769)
+    ins = min(0.005, fr * 0.35)
+    p.add('back', 'mount', 'ember', block(-0.03, min(0.01, depth * 0.1), w / 2 - ins, h / 2 - ins, 0))   # behind the slats on a small louvre too (issue 769)
     for (yo, zo, hw, hh) in ((0, h / 2 - fr / 2, w / 2, fr / 2), (0, -h / 2 + fr / 2, w / 2, fr / 2), (w / 2 - fr / 2, 0, fr / 2, h / 2), (-w / 2 + fr / 2, 0, fr / 2, h / 2)):
         p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, 0, yo=yo, zo=zo))
+    yw = w / 2 - fr + min(0.008, fr * 0.4)
     for i in range(slats):
         z = -h / 2 + fr + (h - 2 * fr) * (i + 0.5) / slats
         dz = (h - 2 * fr) / slats * 0.3
         st_ = min(0.016, fr * 0.32)   # the slat's half thickness (fr: the frame width; 0.016 on the capital ships)
-        p.add('slat%d' % i, 'body', 'siron', prism([(depth * 0.2, [(w / 2 - fr, z - st_), (-w / 2 + fr, z - st_), (-w / 2 + fr, z + st_), (w / 2 - fr, z + st_)]),
-                                                    (depth * 0.8, [(w / 2 - fr, z + dz - st_), (-w / 2 + fr, z + dz - st_), (-w / 2 + fr, z + dz + st_),
-                                                                   (w / 2 - fr, z + dz + st_)])]))
+        p.add('slat%d' % i, 'body', 'siron', prism([(depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
+                                                    (depth * 0.8, [(yw, z + dz - st_), (-yw, z + dz - st_), (-yw, z + dz + st_),
+                                                                   (yw, z + dz + st_)])]))
     for c in p.comps:
         c['verts'] = [Vector((-v.z, v.y, v.x)) for v in c['verts']]
     return p
@@ -1699,21 +1703,27 @@ def slit(w, h, depth=0.08, fr=0.045, panes=None):
     # the reveal: thin dark jambs and a head lining the opening from the glass to the frame's face (the recess depth). No bottom
     # jamb: from the battle camera's 34 degrees the visor shades the top of the opening, so the bottom of the glass is what reads
     rv = min(fr * 0.22, h * 0.12)
-    for (yo, zo, hw, hh) in ((0, h / 2 - rv / 2, w / 2, rv / 2), (w / 2 - rv / 2, 0, rv / 2, h / 2), (-w / 2 + rv / 2, 0, rv / 2, h / 2)):
-        p.add('reveal', 'body', 'dark', block(depth * 0.5, depth * 0.92, hw, hh, 0, yo=yo, zo=zo))
+    ov = min(0.004, li * 0.4)
+    for (y0, y1, z0, z1) in ((-w / 2 - ov, w / 2 + ov, h / 2 - rv, h / 2 + ov),
+                             (w / 2 - rv, w / 2 + ov, -h / 2 - ov, h / 2 + ov),
+                             (-w / 2 - ov, -w / 2 + rv, -h / 2 - ov, h / 2 + ov)):
+        p.add('reveal', 'body', 'dark', _wbox(depth * 0.45, depth * 0.92, y0, y1, z0, z1))
     gw = (w - 2 * rv) / n; mw = min(fr * 0.42, gw * 0.18) if n > 1 else 0.0
     dark = n - 1 if n >= 3 else -1
+    gov = min(0.005, fr * 0.35)
     for i in range(n):
         yc = -w / 2 + rv + gw * (i + 0.5)
         mat = 'dark' if i == dark else 'glow'
         # the glass sits back to half the depth, so a band of it still shows under the visor at the battle camera
-        p.add('glass%d' % i, 'body', mat, block(depth * 0.2, depth * 0.5, max(gw / 2 - mw / 2, gw * 0.3), h / 2, 0, yo=yc))
+        ghw = max(gw / 2 - mw / 2, gw * 0.3) + min(0.002, rv * 0.4, mw * 0.25 if mw > 0 else rv * 0.4)
+        p.add('glass%d' % i, 'body', mat, block(depth * 0.2, depth * 0.49, ghw, h / 2 + gov, 0, yo=yc))
         if i < n - 1:
             ym = -w / 2 + rv + gw * (i + 1)
-            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.2, depth * 0.95, mw / 2, h / 2, mw * 0.25, yo=ym))
+            p.add('mullion%d' % i, 'body', 'sworn', block(depth * 0.2, depth * 0.95, mw / 2, h / 2 + gov, mw * 0.25, yo=ym))
     # one armour bar across the opening, in front of the glass, a little above the middle (the band under it keeps its light)
     bh = max(h * 0.07, 0.0015)
-    p.add('bar', 'body', 'sworn', _wbox(depth * 0.6, depth * 0.86, -w / 2, w / 2, h * 0.16 - bh, h * 0.16 + bh))
+    bov = min(0.005, li * 0.5)
+    p.add('bar', 'body', 'sworn', _wbox(depth * 0.6, depth * 0.86, -w / 2 - bov, w / 2 + bov, h * 0.16 - bh, h * 0.16 + bh))
     p.add('sill', 'body', 'sworn', block(depth * 0.7, depth * 1.15, w / 2 + fr * 0.6, min(0.010, fr * 0.22), 0, zo=-h / 2 - fr * 1.05))
     # the shutter leaf (was the flat brow): hinged on the top frame, raised and sloping out and down; its lower edge stays above
     # the opening's top, so it shades the pane from above without hiding it from the side
@@ -2443,9 +2453,9 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                                 sb_ = (sh_b if (s1 == steps and inner[1] and sh_b > 0.
                                                 and not _blocked(ch, b + sh_b, b - sh_b, vback, vlip, clear, margin)) else 0.)
                                 k = max(1, int(math.ceil((a - b) / .6)))
+                                fs = sorted({t / k for t in range(k + 1)} | {(a - xk) / (a - b) for xk in ch.xs if b + 1e-6 < xk < a - 1e-6})
                                 rows = []
-                                for t in range(k + 1):
-                                    f = t / k
+                                for f in fs:
                                     x_, d_ = a - (a - b) * f, sa_ + (sb_ - sa_) * f
                                     rows.append(((x_ + d_, vback), (x_ - d_, vlip)))
                                 _lame_mesh(ch, rows, spec, body[mat], body[mat] if merge_lips else lip, studs, rivets)
@@ -2533,9 +2543,9 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                                         and (sub_courses <= 1 or not _blocked(ch, a + sh_a, a - sh_a, vback, vlip, clear, margin))) else 0.)
                         sb_ = (sh_b if (e - 1 == steps and inner[1] and sh_b > 0.
                                         and (sub_courses <= 1 or not _blocked(ch, b + sh_b, b - sh_b, vback, vlip, clear, margin))) else 0.)
+                        fs = sorted({t / k for t in range(k + 1)} | {(a - xk) / (a - b) for xk in ch.xs if b + 1e-6 < xk < a - 1e-6})
                         rows = []
-                        for t in range(k + 1):
-                            f = t / k
+                        for f in fs:
                             x_, d_ = a - (a - b) * f, sa_ + (sb_ - sa_) * f
                             rows.append(((x_ + d_, vback), (x_ - d_, vlip)))
                         _lame_mesh(ch, rows, spec, body[mat], body[mat] if merge_lips else lip, studs, rivets)
@@ -2623,7 +2633,7 @@ def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet
     xs = [r[0][0] for r in rings]
     x0, x1 = min(x0, xs[0]), max(x1, xs[-1])
     k = max(2, int(math.ceil((x0 - x1) / .5)))
-    samp = sorted({x0 - (x0 - x1) * s / k for s in range(k + 1)}, reverse=True)
+    samp = sorted({x0 - (x0 - x1) * s / k for s in range(k + 1)} | {x for x in xs if x1 < x < x0}, reverse=True)
     a0, a1 = .5 - share / 2, .5 + share / 2
     b = (a1 - a0) * .22
     prof = [(a0, -sink), (a0, height * .55), (a0 + b, height), (a1 - b, height), (a1, height * .55), (a1, -sink)]
