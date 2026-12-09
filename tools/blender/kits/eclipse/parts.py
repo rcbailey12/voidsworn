@@ -544,15 +544,48 @@ def _eclipse_aperture(p, x_face, r_outer, r_disc, depth, role='body', prefix='',
     return x_lens + depth * 0.07
 
 
+def _fit_radius(p, exclude=('shroud', 'rail', 'bore', 'emitter', 'collar', 'muzzle')):
+    """Actual max horizontal (XY) radius of a turret's housing/hood/blister/plate from the bearing axis."""
+    r = 0.0
+    for c in p.comps:
+        if any(c['name'].startswith(pre) for pre in exclude):
+            continue
+        for v in c['verts']:
+            d = math.hypot(v.x, v.y)
+            if d > r:
+                r = d
+    return r
+
+
 def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
     """EW-1 Null cannon (data.js gauss): low C1-faired teardrop carapace hood (~half the old height) on a hidden circular
     bearing ring, razor cold violet-white arched brow line over a recessed dark embrasure mouth, flush curved cheek
     capacitor ribs, and short thick shrouded twin magnetic rail blocks. Zero upright sail, zero thin rods."""
     rr = 0.36 * s
     _turntable(p, s, rr, z_top=0.062)
+    zc = 0.20 * s
+    p_rad = math.radians(max(0.0, pitch))
+    sp, cp = math.sin(p_rad), math.cos(p_rad)
+    if barrels == 1:
+        hw = max(cal * 1.15, 0.098 * s)
+        hh = max(cal * 0.86, 0.074 * s)
+        gap = 0.0
+    else:
+        hw = max(cal * 0.74, 0.058 * s)
+        hh = max(cal * 0.74, 0.058 * s)
+        gap = max(cal * 2.55, hw * 2.65)
+    # Size recessed embrasure and brow height to rest pitch so elevated rail blocks + dorsal ribs stay cleanly inside
+    x_em_front = 0.30 * s
+    x_tr = 0.12 * s
+    dx_em = x_em_front - x_tr
+    em_hw = max(0.18 * s, cal * (1.85 if barrels == 1 else 2.55), (0.5 * (barrels - 1) * gap + hw * 1.15) if barrels > 1 else hw * 1.35)
+    em_z_hi = max(zc + 0.105 * s, zc + cal * 1.08, zc + dx_em * sp + (1.12 * hh) / cp + 0.014 * s)
+    em_z_lo = min(zc - 0.105 * s, zc - cal * 1.08, zc - (1.05 * hh) / cp - 0.010 * s)
+    em_zc = 0.5 * (em_z_lo + em_z_hi)
+    em_hh = 0.5 * (em_z_hi - em_z_lo)
     # Main sculpted teardrop carapace hood: sleek sweeping aft tail, total crown height ~0.42 * s (less than half of old 0.97 * s)
     z_base = 0.036 * s
-    hood_h = 0.38 * s
+    hood_h = max(0.38 * s, (em_z_hi + 0.060 * s) - z_base)
     p.add('hood', 'body', 'shade2', _teardrop_hood(
         rx_fore=0.36 * s, rx_aft=0.58 * s, ry=0.37 * s,
         z_base=z_base, height=hood_h, z_tail=0.11 * s,
@@ -560,7 +593,7 @@ def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
     # Low integrated dusk-violet dorsal carapace ridge blended tightly along the teardrop crown (no muffin-top cap)
     p.add('housing_crown', 'body', 'violet', _teardrop_hood(
         rx_fore=0.30 * s, rx_aft=0.50 * s, ry=0.24 * s,
-        z_base=z_base + 0.15 * s, height=0.245 * s, z_tail=z_base + 0.16 * s,
+        z_base=z_base + 0.15 * s, height=max(0.245 * s, hood_h - 0.135 * s), z_tail=z_base + 0.16 * s,
         nose_flat=0.20, tail_taper=0.55, n=28, k=8, crown_exp=0.54, aft_drop=0.32, x_off=-0.04 * s))
     # Flush curved capacitor cheek ribs hugging both teardrop flanks (zero protruding square boxes)
     for sgn in (1, -1):
@@ -569,17 +602,14 @@ def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
             z_lo=0.11 * s, z_hi=0.195 * s, side=sgn, x_off=-0.02 * s,
             tail_taper=0.46, proud=0.016 * s, depth=0.045 * s, n=12))
     # Recessed dark front embrasure cavity (the twin rail blocks emerge cleanly from inside this dark throat)
-    zc = 0.20 * s
-    em_hw = max(0.18 * s, cal * (1.85 if barrels == 1 else 2.55))
-    em_hh = max(0.105 * s, cal * 1.08)
-    p.add('embrasure', 'body', 'dark', block(0.06 * s, 0.30 * s, em_hw, em_hh, em_hh * 0.38, zo=zc, taper=0.92, ztaper=0.92))
+    p.add('embrasure', 'body', 'dark', block(0.06 * s, x_em_front, em_hw, em_hh, em_hh * 0.36, zo=em_zc, taper=0.92, ztaper=0.92))
     # Crisp razor cold violet-white horseshoe brow line framing the teardrop hood mouth (signature EW-1 read)
     p.add('corona', 'body', 'corona', _brow_arch(
-        x_base=0.295 * s, y_rad=min(0.305 * s, em_hw + 0.032 * s), z_center=zc + 0.012 * s,
-        z_rad=min(0.170 * s, em_hh + 0.034 * s), thick=0.009 * s, depth=0.055 * s, sweep_back=0.125 * s,
+        x_base=0.295 * s, y_rad=min(0.305 * s, em_hw + 0.032 * s), z_center=em_zc + 0.012 * s,
+        z_rad=min(0.185 * s, em_hh + 0.034 * s), thick=0.009 * s, depth=0.055 * s, sweep_back=0.125 * s,
         a_lo=-114.0, a_hi=114.0, n=28))
     # Elevating shrouded twin-rail weapon blocks (short, thick, muscular; never long thin rods)
-    trunnion = Vector((0.12 * s, 0.0, zc))
+    trunnion = Vector((x_tr, 0.0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     L_out = min(blen * 0.48, 0.80 * s)
     x_breech = -0.06 * s
@@ -587,20 +617,15 @@ def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
     muzzles = []
     if barrels == 1:
         # Single-mount heavy twin-channel shrouded rail block (E15 TP/TS: matches EW-1 panel 1 2x2 twin-rail assembly)
-        hw = max(cal * 1.15, 0.098 * s)
-        hh = max(cal * 0.86, 0.074 * s)
         _shrouded_rail_unit(p, 0, E, x_breech, x_end, hw, hh, dual=True)
         muzzles.append(P(E @ Vector((x_end, 0.0, 0.0))))
     else:
-        hw = max(cal * 0.74, 0.058 * s)
-        hh = max(cal * 0.74, 0.058 * s)
-        gap = max(cal * 2.55, hw * 2.65)
         for i in range(barrels):
             off = (i - (barrels - 1) / 2.0) * gap
             T = E @ Matrix.Translation((0.0, off, 0.0))
             _shrouded_rail_unit(p, i, T, x_breech, x_end, hw, hh, dual=False)
             muzzles.append(P(E @ Vector((x_end, off, 0.0))))
-    return trunnion, muzzles, x_end, max(rr * 1.05, 0.56 * s)
+    return trunnion, muzzles, x_end, _fit_radius(p)
 
 
 def _shredder(p, barrels, cal, blen, s, pitch, variant):
@@ -609,55 +634,76 @@ def _shredder(p, barrels, cal, blen, s, pitch, variant):
     rr = 0.34 * s
     _turntable(p, s, rr, z_top=0.058)
     z_base = 0.034 * s
-    # Wide low teardrop dome-blister: crown height ~0.34 * s (less than half of old 0.75 * s)
+    n_em = max(barrels, 5)
+    L_em = min(blen * 0.27, 0.34 * s)
+    r_bar = max(cal * 0.50, 0.035 * s)
+    p_rad = math.radians(max(0.0, pitch))
+    sp, cp = math.sin(p_rad), math.cos(p_rad)
+    # Curved 5-slit mouth sized vertically to emitter radius and rest pitch so elevated emitters stay inside the slits
+    zc = 0.172 * s
+    tilt = 0.20
+    mouth_hh = max(0.052 * s, r_bar / cp + 0.024 * s * sp + 0.012 * s)
+    z_lo = zc - mouth_hh
+    z_hi = zc + mouth_hh
+    blister_h = max(0.31 * s, (z_hi + 0.100 * s) - z_base)
+    # Wide low teardrop dome-blister: crown height ~0.34-0.37 * s (less than half of old 0.75 * s)
     p.add('blister', 'body', 'shade2', _teardrop_hood(
         rx_fore=0.39 * s, rx_aft=0.52 * s, ry=0.44 * s,
-        z_base=z_base, height=0.31 * s, z_tail=0.095 * s,
+        z_base=z_base, height=blister_h, z_tail=0.095 * s,
         nose_flat=0.10, tail_taper=0.38, n=32, k=10, crown_exp=0.50, aft_drop=0.24, x_off=-0.02 * s))
     # Subtle flush-blended crown seam band (dusk violet value step without a bulbous cap)
     p.add('housing_cap', 'body', 'violet', _teardrop_hood(
         rx_fore=0.33 * s, rx_aft=0.45 * s, ry=0.36 * s,
-        z_base=z_base + 0.13 * s, height=0.19 * s, z_tail=z_base + 0.14 * s,
+        z_base=z_base + 0.13 * s, height=max(0.19 * s, blister_h - 0.12 * s), z_tail=z_base + 0.14 * s,
         nose_flat=0.12, tail_taper=0.44, n=28, k=8, crown_exp=0.54, aft_drop=0.26, x_off=-0.04 * s))
-    # Curved 5-slit recessed mouth across the forward brow
-    zc = 0.165 * s
+    # Space 5 emitters evenly across the curved mouth ellipse and place the 4 septa at their exact angular midpoints
+    x_off = -0.02 * s
+    rx_m = 0.352 * s
+    ry_m = 0.392 * s
+    step_deg = 20.0
+    half_deg = 0.5 * n_em * step_deg + 4.0
     p.add('mouth', 'body', 'dark', _curved_strip(
-        rx=0.352 * s, ry=0.392 * s, z_lo=zc - 0.048 * s, z_hi=zc + 0.048 * s,
-        x_off=-0.02 * s, half_deg=50.0, thick=0.022 * s, tilt=0.20, n=24))
-    # Razor thin cold violet-white brow line along the upper lip of the 5-slit mouth
+        rx=rx_m, ry=ry_m, z_lo=z_lo, z_hi=z_hi,
+        x_off=x_off, half_deg=half_deg, thick=0.022 * s, tilt=tilt, n=28))
+    # Razor thin cold violet-white brow line aligned cleanly along the upper lip of the 5-slit mouth
+    brow_in = tilt * (z_hi - z_lo)
     p.add('corona', 'body', 'corona', _curved_strip(
-        rx=0.344 * s, ry=0.382 * s, z_lo=zc + 0.047 * s, z_hi=zc + 0.056 * s,
-        x_off=-0.02 * s, half_deg=48.0, thick=0.011 * s, tilt=0.20, n=24))
-    # Four machined vertical septa dividing the curved mouth into 5 crisp recessed slits
-    for k in range(4):
-        ang = math.radians(-28.0 + 56.0 * (k + 0.5) / 4.0)
+        rx=rx_m - brow_in, ry=ry_m - brow_in, z_lo=z_hi, z_hi=z_hi + 0.010 * s,
+        x_off=x_off, half_deg=half_deg - 2.0, thick=0.011 * s, tilt=tilt, n=28))
+    # Four machined vertical septa at the exact midpoints between adjacent emitters (zero emitter-septum collisions)
+    rx_mid = rx_m - tilt * mouth_hh
+    ry_mid = ry_m - tilt * mouth_hh
+    for k in range(n_em - 1):
+        ang = math.radians((k - (n_em - 2) / 2.0) * step_deg)
         ca, sa = math.cos(ang), math.sin(ang)
-        sx, sy = -0.02 * s + 0.348 * s * ca, 0.386 * s * sa
-        M_sep = Matrix.Translation((sx, sy, zc)) @ Matrix.Rotation(ang, 4, 'Z')
+        sx, sy = x_off + rx_mid * ca, ry_mid * sa
+        ang_n = math.atan2(sa / max(ry_mid, 1e-6), ca / max(rx_mid, 1e-6))
+        M_sep = Matrix.Translation((sx, sy, zc)) @ Matrix.Rotation(ang_n, 4, 'Z')
         p.add('mouth_septum%d' % k, 'body', 'gunv',
-              moved(block(-0.04 * s, 0.026 * s, 0.015 * s, 0.050 * s, 0.005 * s), M_sep))
-    # Five short thick collared flak emitters splayed cleanly through the 5 curved slits
+              moved(block(-0.040 * s, 0.024 * s, 0.011 * s, mouth_hh + 0.002 * s, 0.004 * s), M_sep))
+    # Five short thick collared flak emitters passing cleanly through the centers of the 5 curved slits at rest pitch
     trunnion = Vector((0.08 * s, 0.0, zc))
-    E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
-    n_em = max(barrels, 5)
-    L_em = min(blen * 0.27, 0.34 * s)
-    r_bar = max(cal * 0.50, 0.035 * s)
+    R_pitch = Matrix.Rotation(-p_rad, 3, 'Y')
+    L_in = 0.14 * s
+    L_out = max(0.18 * s, L_em - 0.10 * s)
     muzzles = []
     for i in range(n_em):
-        ang = math.radians((i - (n_em - 1) / 2.0) * 14.0)
-        Rz = Matrix.Rotation(ang, 4, 'Z')
-        root = Vector((0.12 * s, (i - (n_em - 1) / 2.0) * max(cal * 1.32, 0.095 * s), 0.0))
-        d_fwd = Rz.to_3x3() @ Vector((1.0, 0.0, 0.0))
-        tip = root + d_fwd * L_em
-        p.add('emitter%d' % i, 'body', 'gunv', moved(rod(root, tip - d_fwd * (L_em * 0.14), r_bar, 12, r_bar * 0.90), E))
-        c_pos = root + d_fwd * (L_em * 0.52)
+        ang = math.radians((i - (n_em - 1) / 2.0) * step_deg)
+        ca, sa = math.cos(ang), math.sin(ang)
+        p_mouth = Vector((x_off + rx_mid * ca, ry_mid * sa, zc))
+        d_fwd = (R_pitch @ Vector((ca, sa, 0.0))).normalized()
+        root = p_mouth - d_fwd * L_in
+        tip = p_mouth + d_fwd * L_out
+        p.add('emitter%d' % i, 'body', 'gunv', rod(root, tip - d_fwd * (L_out * 0.18), r_bar, 12, r_bar * 0.90))
+        c_pos = p_mouth + d_fwd * (L_out * 0.48)
         p.add('collar%d' % i, 'body', 'violet',
-              moved(moved(_collar(0.0, r_bar * 0.80, r_bar * 1.18, r_bar * 0.85, 12), Matrix.Translation(c_pos) @ Rz), E))
+              moved(_collar(0.0, r_bar * 0.80, r_bar * 1.18, r_bar * 0.85, 12), frame(c_pos, d_fwd, Vector((0, 0, 1)))))
         m_pos = tip - d_fwd * (r_bar * 0.55)
         p.add('muzzle%d' % i, 'body', 'steel',
-              moved(moved(_collar(0.0, r_bar * 0.60, r_bar * 1.12, r_bar * 1.05, 12), Matrix.Translation(m_pos) @ Rz), E))
-        muzzles.append(P(E @ tip))
-    return trunnion, muzzles, 0.12 * s + L_em, max(rr * 1.05, 0.50 * s)
+              moved(_collar(0.0, r_bar * 0.60, r_bar * 1.12, r_bar * 1.05, 12), frame(m_pos, d_fwd, Vector((0, 0, 1)))))
+        muzzles.append(P(tip))
+    reach = max(m[1].x for m in muzzles) - trunnion.x
+    return trunnion, muzzles, reach, _fit_radius(p)
 
 
 def _spire(p, barrels, cal, blen, s, pitch, variant):
@@ -667,46 +713,60 @@ def _spire(p, barrels, cal, blen, s, pitch, variant):
     rr = 0.34 * s
     _turntable(p, s, rr, z_top=0.056)
     z_base = 0.032 * s
-    # Wide low teardrop dome-blister: crown height ~0.34 * s (down from 1.32 * s flagpole mast!)
+    zc = 0.212 * s
+    n_em = max(barrels, 2)
+    r_bar = max(cal * 0.54, 0.032 * s)
+    gap = max(cal * 2.4, r_bar * 3.0)
+    p_rad = math.radians(max(0.0, pitch))
+    sp, cp = math.sin(p_rad), math.cos(p_rad)
+    # Keep trunnion close to the embrasure exit and size the embrasure vertically to rest pitch so emitters never clip the hood
+    x_tr = 0.20 * s
+    x_em_front = 0.30 * s
+    dx_em = x_em_front - x_tr
+    em_z_hi = zc + max(r_bar * 1.38, dx_em * sp + r_bar / cp + 0.014 * s)
+    em_z_lo = zc - max(r_bar * 1.38, 0.06 * s * sp + r_bar / cp + 0.010 * s)
+    em_zc = 0.5 * (em_z_lo + em_z_hi)
+    em_hh = 0.5 * (em_z_hi - em_z_lo)
+    blister_h = max(0.305 * s, (em_z_hi + 0.065 * s) - z_base)
+    # Wide low teardrop dome-blister: crown height ~0.34-0.36 * s (down from 1.32 * s flagpole mast!)
     p.add('blister', 'body', 'shade2', _teardrop_hood(
         rx_fore=0.39 * s, rx_aft=0.52 * s, ry=0.42 * s,
-        z_base=z_base, height=0.305 * s, z_tail=0.09 * s,
+        z_base=z_base, height=blister_h, z_tail=0.09 * s,
         nose_flat=0.10, tail_taper=0.40, n=32, k=10, crown_exp=0.50, aft_drop=0.22, x_off=-0.02 * s))
     # Subtle flush-blended upper carapace panel (matches EW-1 panel 4 smooth dome seam)
     p.add('housing_cap', 'body', 'violet', _teardrop_hood(
         rx_fore=0.33 * s, rx_aft=0.44 * s, ry=0.34 * s,
-        z_base=z_base + 0.13 * s, height=0.185 * s, z_tail=z_base + 0.14 * s,
+        z_base=z_base + 0.13 * s, height=max(0.185 * s, blister_h - 0.12 * s), z_tail=z_base + 0.14 * s,
         nose_flat=0.12, tail_taper=0.46, n=28, k=8, crown_exp=0.54, aft_drop=0.24, x_off=-0.04 * s))
-    # Dark recessed optical visor slit curving across the lower forward brow
+    # Dark recessed optical visor slit curving across the lower forward brow (kept cleanly below the upper embrasure)
+    vis_hi = min(0.138 * s, em_z_lo - 0.008 * s)
+    vis_lo = vis_hi - 0.046 * s
+    vis_mid = 0.5 * (vis_lo + vis_hi)
     p.add('visor', 'body', 'dark', _curved_strip(
-        rx=0.365 * s, ry=0.392 * s, z_lo=0.105 * s, z_hi=0.155 * s,
+        rx=0.365 * s, ry=0.392 * s, z_lo=vis_lo, z_hi=vis_hi,
         x_off=-0.02 * s, half_deg=56.0, thick=0.016 * s, tilt=0.26, n=26))
     # Razor-thin cold violet-white optical hairline nestled inside the dark visor slit
     p.add('corona', 'body', 'corona', _curved_strip(
-        rx=0.367 * s, ry=0.394 * s, z_lo=0.126 * s, z_hi=0.134 * s,
+        rx=0.367 * s, ry=0.394 * s, z_lo=vis_mid - 0.004 * s, z_hi=vis_mid + 0.004 * s,
         x_off=-0.02 * s, half_deg=48.0, thick=0.010 * s, tilt=0.26, n=26))
     # Recessed dark upper embrasure bay for the short stout twin PD emitters
-    zc = 0.215 * s
-    n_em = max(barrels, 2)
-    r_bar = max(cal * 0.54, 0.032 * s)
-    gap = max(cal * 2.4, r_bar * 3.0)
-    p.add('embrasure', 'body', 'dark', block(0.06 * s, 0.30 * s, gap * 0.68 + r_bar, r_bar * 1.35, r_bar * 0.4, zo=zc))
-    trunnion = Vector((0.10 * s, 0.0, zc))
+    p.add('embrasure', 'body', 'dark', block(0.06 * s, x_em_front, gap * 0.68 + r_bar, em_hh, min(em_hh * 0.35, r_bar * 0.45), zo=em_zc))
+    trunnion = Vector((x_tr, 0.0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     L_em = min(blen * 0.44, 0.48 * s)
-    x_root = -0.04 * s
-    x_tip = 0.14 * s + L_em
+    x_root = -0.14 * s
+    x_tip = 0.04 * s + L_em
     muzzles = []
     for i in range(n_em):
         off = (i - (n_em - 1) / 2.0) * gap
         T = E @ Matrix.Translation((0.0, off, 0.0))
         # Short stout collared PD emitter (precision stepped collar, honed steel muzzle lip; never wire needles)
         p.add('emitter%d' % i, 'body', 'gunv', moved(rod((x_root, 0.0, 0.0), (x_tip - r_bar * 0.8, 0.0, 0.0), r_bar, 14, r_bar * 0.90), T))
-        p.add('collar%d_0' % i, 'body', 'shade2', moved(_collar(0.14 * s + L_em * 0.22, r_bar * 0.80, r_bar * 1.28, r_bar * 1.45, 14), T))
-        p.add('collar%d_1' % i, 'body', 'violet', moved(_collar(0.14 * s + L_em * 0.60, r_bar * 0.80, r_bar * 1.20, r_bar * 0.95, 14), T))
+        p.add('collar%d_0' % i, 'body', 'shade2', moved(_collar(0.11 * s + L_em * 0.16, r_bar * 0.80, r_bar * 1.28, r_bar * 1.45, 14), T))
+        p.add('collar%d_1' % i, 'body', 'violet', moved(_collar(0.11 * s + L_em * 0.56, r_bar * 0.80, r_bar * 1.20, r_bar * 0.95, 14), T))
         p.add('muzzle%d' % i, 'body', 'steel', moved(_collar(x_tip - r_bar * 0.55, r_bar * 0.60, r_bar * 1.12, r_bar * 1.15, 14), T))
         muzzles.append(P(E @ Vector((x_tip, off, 0.0))))
-    return trunnion, muzzles, x_tip, max(rr * 1.05, 0.48 * s)
+    return trunnion, muzzles, x_tip, _fit_radius(p)
 
 
 GUN_BUILDERS = {'gauss': ('nullcannon', _null_cannon), 'flak': ('shredder', _shredder), 'gsentry': ('spire', _spire)}
@@ -1073,7 +1133,7 @@ def vent(w, h, slats=5, depth=0.1):
 
 
 def lamp(r=0.08, hood=True):
-    """a corona strip light (local +Z out): a low housing with a thin bar lens of green-white light"""
+    """a corona strip light (local +Z out): a low housing with a thin bar lens of violet-white light"""
     p = Part('lamp')
     p.add('housing', 'mount', 'gunv', block(-r * 2.2, r * 2.2, r * 0.9, r * 0.35, r * 0.15, zo=r * 0.2))
     p.comps[-1]['verts'] = [Vector((v.x, v.y, v.z)) for v in p.comps[-1]['verts']]

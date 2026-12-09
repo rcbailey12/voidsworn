@@ -13,16 +13,16 @@ def eclipse_arc_turret(size=0.86):
     base = ep.Part('gun')
     base.type = 'corona_arc'
     rr = 0.38 * s
-    ep._turntable(base, s, rr, z_top=0.064)
+    ep._turntable(base, s, rr, z_top=0.054)
     z_base = 0.036 * s
     # Low sculpted EW-1 teardrop carapace hood housing the corona arc emitter directly (no post)
     base.add('hood', 'turn', 'shade2', ep._teardrop_hood(
         rx_fore=0.44 * s, rx_aft=0.60 * s, ry=0.41 * s,
-        z_base=z_base, height=0.43 * s, z_tail=0.11 * s,
+        z_base=z_base, height=0.45 * s, z_tail=0.11 * s,
         nose_flat=0.22, tail_taper=0.44, n=32, k=10, crown_exp=0.45, aft_drop=0.26, x_off=-0.02 * s))
     base.add('housing_crown', 'turn', 'violet', ep._teardrop_hood(
         rx_fore=0.35 * s, rx_aft=0.51 * s, ry=0.28 * s,
-        z_base=z_base + 0.16 * s, height=0.28 * s, z_tail=z_base + 0.17 * s,
+        z_base=z_base + 0.16 * s, height=0.295 * s, z_tail=z_base + 0.17 * s,
         nose_flat=0.22, tail_taper=0.52, n=28, k=8, crown_exp=0.52, aft_drop=0.28, x_off=-0.04 * s))
     # Flush curved capacitor ribs hugging both flanks of the teardrop hood (zero protruding boxes)
     for sgn in (1, -1):
@@ -31,11 +31,12 @@ def eclipse_arc_turret(size=0.86):
             z_lo=0.12 * s, z_hi=0.21 * s, side=sgn, x_off=-0.02 * s,
             tail_taper=0.44, proud=0.018 * s, depth=0.05 * s, n=12))
     # Recessed matte-black shade disc + razor 8-segment cold violet-white corona nestled cleanly into the hood mouth
-    zc = 0.225 * s
+    # Cowling clears the fixed plate (0.026 s) and bearing drum (0.054 s) cleanly through 360 deg (z_min ~ 0.067 s)
+    zc = 0.252 * s
     x_face = 0.39 * s
-    r_outer = 0.215 * s
-    r_disc = 0.148 * s
-    depth = 0.18 * s
+    r_outer = 0.180 * s
+    r_disc = 0.125 * s
+    depth = 0.16 * s
     M_ap = Matrix.Translation((0.0, 0.0, zc))
     xlens = ep._eclipse_aperture(base, x_face=x_face, r_outer=r_outer, r_disc=r_disc, depth=depth,
                                  role='turn', prefix='arc_', mat_outer='shade2', mat_lip='violet',
@@ -48,7 +49,7 @@ def eclipse_arc_turret(size=0.86):
         aim=ep.D((1.0, 0.0, 0.0)),
         up=ep.D((0.0, 0.0, 1.0)),
         mount='turret',
-        radius=max(rr * 1.05, 0.56 * s),
+        radius=ep._fit_radius(base, exclude=()),
         bore=r_disc * 1.16,
     )
     return base

@@ -12,9 +12,11 @@ W.doom spinal, W.doom Turreted Zenith hood, W.nlance spinal):
   - Valid SUBPARTS detail_ok, mount seating (sunk below z=0), and all-Eclipse material zones
 """
 from pathlib import Path
+import math
 import sys
 
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 KITS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(KITS.parent / 'build_sheets')]
@@ -88,18 +90,81 @@ def check_turret_envelope(label, part, size, max_h_ratio, hood_prefix):
     return h_ratio
 
 
+def comp_bvh(comp):
+    return BVHTree.FromPolygons([tuple(v) for v in comp['verts']], comp['faces'])
+
+
+def comps_overlap(a, b):
+    return bool(comp_bvh(a).overlap(comp_bvh(b)))
+
+
+def check_fit_radius(label, part, exclude=('shroud', 'rail', 'bore', 'emitter', 'collar', 'muzzle')):
+    real_r = 0.0
+    for c in part.comps:
+        if any(c['name'].startswith(pre) for pre in exclude):
+            continue
+        for v in c['verts']:
+            d = math.hypot(v.x, v.y)
+            if d > real_r:
+                real_r = d
+    fit_r = float(part.fit.get('radius', 0.0))
+    assert fit_r >= real_r - 1e-5, (
+        f'{label}: fit radius {fit_r:.4f} smaller than real housing extent {real_r:.4f}'
+    )
+
+
+def check_embrasure_clearance(label, part, barrel_prefixes, x_margin=0.0):
+    emb = next((c for c in part.comps if c['name'] == 'embrasure'), None)
+    assert emb is not None, f'{label}: missing embrasure'
+    elo, ehi = bounds(emb['verts'])
+    barrels = [c for c in part.comps if any(c['name'].startswith(pre) for pre in barrel_prefixes)]
+    assert barrels, f'{label}: missing barrel/emitter pieces {barrel_prefixes}'
+    coronas = [c for c in part.comps if c['name'] == 'corona']
+    visors = [c for c in part.comps if c['name'] == 'visor']
+    for b in barrels:
+        for co in coronas:
+            assert not comps_overlap(b, co), f'{label}: {b["name"]} intersects brow/visor corona'
+        for vs in visors:
+            assert not comps_overlap(b, vs), f'{label}: {b["name"]} intersects optical visor'
+        # Sample barrel vertices crossing the embrasure exit zone (near x = ehi.x)
+        # and also check edge-plane intersections at x = ehi.x for exact cross-section containment
+        xs_at_exit = []
+        for f in b['faces']:
+            n = len(f)
+            for k in range(n):
+                v0, v1 = b['verts'][f[k]], b['verts'][f[(k + 1) % n]]
+                if (v0.x - ehi.x) * (v1.x - ehi.x) <= 0.0 and abs(v1.x - v0.x) > 1e-9:
+                    t = (ehi.x - v0.x) / (v1.x - v0.x)
+                    xs_at_exit.append(v0.lerp(v1, t))
+        for q in xs_at_exit:
+            assert elo.y - 1e-4 <= q.y <= ehi.y + 1e-4, (
+                f'{label}: {b["name"]} exits laterally outside embrasure (y={q.y:.4f}, emb=[{elo.y:.4f}, {ehi.y:.4f}])'
+            )
+            assert elo.z - 1e-4 <= q.z <= ehi.z + 1e-4, (
+                f'{label}: {b["name"]} exits vertically outside embrasure (z={q.z:.4f}, emb=[{elo.z:.4f}, {ehi.z:.4f}])'
+            )
+    # Also check embrasure front itself stays clear of the visor if present
+    for vs in visors:
+        assert not comps_overlap(emb, vs), f'{label}: embrasure intersects visor'
+
+
 def check_gauss():
-    # Test every live Eclipse ship scale: E15 single, E12 twin, E11 twin, E13 twin
+    # Test every live Eclipse ship scale at its actual sheet rest pitch
     cases = [
-        ('E15_TP', 1, 0.087, 1.26, 0.72),
-        ('E12_T1', 2, 0.080, 1.30, 0.86),
-        ('E11_T1', 2, 0.130, 2.00, 1.35),
-        ('E13_T1', 2, 0.042, 0.74, 0.40),
+        ('E15_TP', 1, 0.087, 1.26, 0.72, 0.0),
+        ('E12_T1', 2, 0.080, 1.30, 0.86, 4.0),
+        ('E11_T1', 2, 0.130, 2.00, 1.35, 5.0),
+        ('E11_T2', 2, 0.130, 2.00, 1.35, 3.0),
+        ('E13_T1', 2, 0.042, 0.74, 0.40, 4.0),
     ]
-    for tag, barrels, cal, blen, size in cases:
-        part = ep.gun(barrels=barrels, cal=cal, blen=blen, size=size, weapon='gauss', pitch=0.0)
+    max_hr = 0.0
+    for tag, barrels, cal, blen, size, pitch in cases:
+        part = ep.gun(barrels=barrels, cal=cal, blen=blen, size=size, weapon='gauss', pitch=pitch)
         check_common(tag, part)
         h_ratio = check_turret_envelope(tag, part, size, max_h_ratio=0.50, hood_prefix='hood')
+        max_hr = max(max_hr, h_ratio)
+        check_fit_radius(tag, part)
+        check_embrasure_clearance(tag, part, ('shroud', 'rail', 'bore', 'collar'))
 
         # Shrouded rail block thickness floor (no toothpick rail rods)
         shrouds = [c for c in part.comps if c['name'].startswith('shroud') and 'rib' not in c['name']]
@@ -117,21 +182,25 @@ def check_gauss():
             assert r_eff >= floor, f'{tag}: rail {rl["name"]} half-span {r_eff:.4f} below floor {floor:.4f}'
         assert any(c['mat'] == 'corona' for c in part.comps), f'{tag}: missing razor brow corona line'
         assert len(part.fit['muzzles']) == barrels, f'{tag}: muzzle count mismatch'
-    print(f'PASS EW-1 W.gauss (_null_cannon): all {len(cases)} ship scales <= 0.50x height (actual {h_ratio:.2f}x), shrouded rails above radius floor')
+    print(f'PASS EW-1 W.gauss (_null_cannon): all {len(cases)} sheet scales/pitches <= 0.50x height (max {max_hr:.2f}x), fit radius exact, embrasure and brow clear')
 
 
 def check_pd():
-    # W.gsentry (Null spire) across E15, E12, E13 sentinel, E14 guard
+    # W.gsentry (Null spire) across E15, E12, E13 sentinel, E14 guard at actual sheet rest pitches
     gs_cases = [
-        ('E15_G1', 2, 0.047, 0.64, 0.57),
-        ('E12_G1', 2, 0.055, 0.80, 0.62),
-        ('E13s_G1', 2, 0.025, 0.40, 0.28),
-        ('E14h_G1', 2, 0.040, 0.60, 0.48),
+        ('E15_G1', 2, 0.047, 0.64, 0.57, 0.0),
+        ('E12_G1', 2, 0.055, 0.80, 0.62, 6.0),
+        ('E13s_G1', 2, 0.025, 0.40, 0.28, 6.0),
+        ('E14h_G1', 2, 0.040, 0.60, 0.48, 6.0),
     ]
-    for tag, barrels, cal, blen, size in gs_cases:
-        part = ep.gun(barrels=barrels, cal=cal, blen=blen, size=size, weapon='gsentry', pitch=0.0)
+    max_hr = 0.0
+    for tag, barrels, cal, blen, size, pitch in gs_cases:
+        part = ep.gun(barrels=barrels, cal=cal, blen=blen, size=size, weapon='gsentry', pitch=pitch)
         check_common(tag, part)
         h_ratio = check_turret_envelope(tag, part, size, max_h_ratio=0.42, hood_prefix='blister')
+        max_hr = max(max_hr, h_ratio)
+        check_fit_radius(tag, part)
+        check_embrasure_clearance(tag, part, ('emitter', 'collar', 'muzzle'))
         emitters = [c for c in part.comps if c['name'].startswith('emitter')]
         assert len(emitters) >= 2, f'{tag}: missing twin PD emitters'
         for em in emitters:
@@ -140,22 +209,68 @@ def check_pd():
             floor = max(cal * 0.45, 0.028 * size)
             assert r_eff >= floor, f'{tag}: emitter {em["name"]} radius {r_eff:.4f} below floor {floor:.4f}'
         assert any(c['name'].startswith('visor') for c in part.comps), f'{tag}: missing recessed visor slit'
-    print(f'PASS EW-1 W.gsentry (_spire): all {len(gs_cases)} ship scales <= 0.42x height (actual {h_ratio:.2f}x), zero flagpole mast, emitters above radius floor')
+    print(f'PASS EW-1 W.gsentry (_spire): all {len(gs_cases)} sheet scales/pitches <= 0.42x height (max {max_hr:.2f}x), fit radius exact, embrasure and visor clear')
 
-    # W.flak (Null shredder) on E11
-    flak = ep.gun(barrels=2, cal=0.075, blen=1.10, size=0.85, weapon='flak', pitch=0.0)
-    check_common('E11_F1', flak)
-    fh = check_turret_envelope('E11_F1', flak, 0.85, max_h_ratio=0.42, hood_prefix='blister')
-    emitters = [c for c in flak.comps if c['name'].startswith('emitter')]
-    assert len(emitters) == 5, f'E11_F1: expected 5 curved-mouth flak emitters, got {len(emitters)}'
-    for em in emitters:
-        elo, ehi = bounds(em['verts'])
-        r_eff = 0.5 * (ehi.z - elo.z)
-        floor = max(0.075 * 0.45, 0.028 * 0.85)
-        assert r_eff >= floor, f'E11_F1: flak emitter {em["name"]} radius {r_eff:.4f} below floor {floor:.4f}'
-    septa = [c for c in flak.comps if c['name'].startswith('mouth_septum')]
-    assert len(septa) == 4, f'E11_F1: expected 4 septa for 5-slit curved mouth, got {len(septa)}'
-    print(f'PASS EW-1 W.flak (_shredder): <= 0.42x height (actual {fh:.2f}x), curved 5-slit mouth, 5 thick emitters above radius floor')
+    # W.flak (Null shredder) on E11 at both pitch=0 and sheet rest pitch=12 deg
+    for tag, pitch in (('E11_F1_p0', 0.0), ('E11_F1_p12', 12.0)):
+        size = 0.85
+        flak = ep.gun(barrels=2, cal=0.075, blen=1.10, size=size, weapon='flak', pitch=pitch)
+        check_common(tag, flak)
+        fh = check_turret_envelope(tag, flak, size, max_h_ratio=0.42, hood_prefix='blister')
+        check_fit_radius(tag, flak)
+        emitters = [c for c in flak.comps if c['name'].startswith('emitter')]
+        collars = [c for c in flak.comps if c['name'].startswith('collar') or c['name'].startswith('muzzle')]
+        septa = [c for c in flak.comps if c['name'].startswith('mouth_septum')]
+        mouth = next(c for c in flak.comps if c['name'] == 'mouth')
+        corona = next(c for c in flak.comps if c['name'] == 'corona')
+        assert len(emitters) == 5, f'{tag}: expected 5 curved-mouth flak emitters, got {len(emitters)}'
+        assert len(septa) == 4, f'{tag}: expected 4 septa for 5-slit curved mouth, got {len(septa)}'
+        mlo, mhi = bounds(mouth['verts'])
+        clo, chi = bounds(corona['verts'])
+        # 1) No emitter, collar, or muzzle may intersect any septum or the corona brow
+        for piece in emitters + collars:
+            assert not comps_overlap(piece, corona), f'{tag}: {piece["name"]} pokes through corona brow at pitch={pitch}'
+            for sep in septa:
+                assert not comps_overlap(piece, sep), f'{tag}: {piece["name"]} intersects {sep["name"]} at pitch={pitch}'
+        # 2) Check 5 emitters cross the mouth ellipse cleanly inside the 5 slits (strictly alternating with the 4 septa)
+        x_off = -0.02 * size
+        em_angs = []
+        for em in emitters:
+            elo, ehi = bounds(em['verts'])
+            r_eff = 0.5 * (ehi.z - elo.z)
+            floor = max(0.075 * 0.45, 0.028 * size)
+            assert r_eff >= floor, f'{tag}: flak emitter {em["name"]} radius {r_eff:.4f} below floor {floor:.4f}'
+            c_em = sum(em['verts'], Vector()) / len(em['verts'])
+            em_angs.append(math.degrees(math.atan2(c_em.y, c_em.x - x_off)))
+            # Check emitter cross-section where it passes through the curved mouth surface (x near mouth shell)
+            mouth_r = 0.5 * (0.352 + 0.392) * size
+            for f in em['faces']:
+                n = len(f)
+                for k in range(n):
+                    v0, v1 = em['verts'][f[k]], em['verts'][f[(k + 1) % n]]
+                    r0 = math.hypot((v0.x - x_off) / (0.352 * size), v0.y / (0.392 * size))
+                    r1 = math.hypot((v1.x - x_off) / (0.352 * size), v1.y / (0.392 * size))
+                    if (r0 - 1.0) * (r1 - 1.0) <= 0.0 and abs(r1 - r0) > 1e-9:
+                        t = (1.0 - r0) / (r1 - r0)
+                        q = v0.lerp(v1, t)
+                        assert mlo.z - 1e-4 <= q.z <= mhi.z + 1e-4, (
+                            f'{tag}: {em["name"]} exits outside mouth vertical bounds at pitch={pitch} '
+                            f'(z={q.z:.4f}, mouth=[{mlo.z:.4f}, {mhi.z:.4f}])'
+                        )
+                        assert q.z < clo.z + 1e-4, (
+                            f'{tag}: {em["name"]} reaches brow height at mouth exit (z={q.z:.4f} >= brow {clo.z:.4f})'
+                        )
+        sep_angs = sorted(
+            math.degrees(math.atan2((sum(s_['verts'], Vector()) / len(s_['verts'])).y,
+                                    (sum(s_['verts'], Vector()) / len(s_['verts'])).x - x_off))
+            for s_ in septa
+        )
+        em_angs.sort()
+        for k in range(4):
+            assert em_angs[k] + 5.0 < sep_angs[k] < em_angs[k + 1] - 5.0, (
+                f'{tag}: emitters {em_angs} do not straddle septa {sep_angs} cleanly'
+            )
+    print(f'PASS EW-1 W.flak (_shredder): pitch 0 & 12 deg <= 0.42x height (actual {fh:.2f}x), 5 emitters centered in 5 slits, zero septum/brow hits, fit radius exact')
 
 
 def check_aperture(label, part, min_segments=6):
@@ -193,12 +308,20 @@ def check_doom_and_nlance():
         assert len(caps) >= 4, f'{tag}: missing flush capacitor ribs'
     print(f'PASS EW-1 W.doom (spinal): all {len(doom_cases)} ship scales have recessed matte shade disc, 8-seg corona, flush ribs, zero horns')
 
-    # W.doom Turreted Zenith (d_harvester_t): disc inside EW-1 hood, zero vertical post
+    # W.doom Turreted Zenith (d_harvester_t): disc inside EW-1 hood, zero vertical post, cowling clears fixed bearing
     arc_t = variant_parts.eclipse_arc_turret(size=0.86)
     check_common('E12t_A1', arc_t)
     th = check_turret_envelope('E12t_A1', arc_t, 0.86, max_h_ratio=0.52, hood_prefix='hood')
     check_aperture('E12t_A1', arc_t)
-    print(f'PASS EW-1 W.doom (eclipse_arc_turret): <= 0.52x height (actual {th:.2f}x), recessed shade disc + 8-seg corona inside hood, zero post')
+    check_fit_radius('E12t_A1', arc_t, exclude=())
+    mount_z_max = max(v.z for c in arc_t.comps if c['role'] == 'mount' for v in c['verts'])
+    arc_pieces = [c for c in arc_t.comps if c['name'].startswith('arc_')]
+    assert arc_pieces, 'E12t_A1: missing arc_ aperture pieces'
+    arc_z_min = min(v.z for c in arc_pieces for v in c['verts'])
+    assert arc_z_min > mount_z_max + 0.005 * 0.86, (
+        f'E12t_A1: turning arc cowling (z_min={arc_z_min:.4f}) digs into fixed bearing (mount z_max={mount_z_max:.4f})'
+    )
+    print(f'PASS EW-1 W.doom (eclipse_arc_turret): <= 0.52x height (actual {th:.2f}x), cowling clears bearing ({arc_z_min:.3f} > {mount_z_max:.3f}), fit radius exact')
 
     # W.nlance on E14 Flare
     lance = ep.spinal(1.45, r=0.55, kind='lance')
