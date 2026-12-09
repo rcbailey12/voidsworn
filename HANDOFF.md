@@ -34,7 +34,7 @@ start one only if free RAM minus its size stays >= 8 GB and C: free minus about 
 picture job waits over 60 min with Neon running, pause NEW Neon starts until it runs. Hold every ship publish while a
 paired (head vs control) job runs (issue 3504 is the real fix). Disk: C: about 116-123 GB at 15:30 UTC after Ryan's
 three @PC cleanups; janitor trigger 250 GB, target 400. A waiter (board\repack_relay2_gap_1209.ps1) repacks
-relay2-mirror.git (53 GB of loose objects) in the next GPU-idle gap with 10 GB free RAM.
+relay2-mirror.git (53 GB of loose objects) in the next GPU-idle gap.
 
 **In flight (each PR's newest Board/Opus comment and issue body win):**
 - PR 3508 merged (b1e51465, 3499 closed). PRs 3378 and 3500 now conflict with main in fx_death.gd: merge main into
