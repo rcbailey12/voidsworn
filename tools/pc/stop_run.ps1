@@ -1,20 +1,41 @@
-# Stop one numbered Codex dispatch (Refs #2870) or stop/resume one GPU queue job (Refs #3404).
+# Stop one numbered Codex dispatch (Refs #2870, #3411) or stop/resume one GPU queue job (Refs #3404).
 param([string]$Issue, [string]$Run, [string]$GpuJob, [string]$ResumeGpuJob)
 $ErrorActionPreference = 'Stop'
 
+function Test-DispatchWrapperCommandLine([string]$CommandLine, [string]$WrapperPath) {
+  if (-not $CommandLine) { return $false }
+  $escaped = [regex]::Escape([IO.Path]::GetFullPath($WrapperPath)).Replace('\\', '[\\/]')
+  $cmdExe = '(?:"(?:[^"]*[\\/])?cmd(?:\.exe)?"|(?:[^\s"]*[\\/])?cmd(?:\.exe)?)'
+  $flags = '(?:\s+/[ds])*'
+  return $CommandLine -imatch "\A\s*$cmdExe$flags\s+/c\s+(?:`"$escaped`"|`"`"$escaped`"`"|$escaped)\s*\z"
+}
+
 function Get-LiveDispatch($History, $Processes, [string]$Root, [string]$Issue, [string]$Run, $Lanes) {
-  $wrapper = [regex]::Escape((Join-Path $Root "CODEX_SOL_${Issue}Q_$Run.bat"))
-  $pattern = "(?m)^(?<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) STARTED $Issue r$Run on lane (?<lane>[A-L]) \((?<build>build_[b-m]), (?<board>board(?:_[b-l])?)\\repo\), [^\r\n]*, PID (?<pid>[1-9][0-9]*) "
+  $wrapperPath = Join-Path $Root "CODEX_SOL_${Issue}Q_$Run.bat"
+  $pattern = "(?m)^(?<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) STARTED $Issue r$Run on lane (?<lane>[A-L]) \((?<build>build_[b-m]), (?<board>board(?:_[b-l])?)\\repo\)(?<rest>(?:,[^\r\n]*)?)\r?$"
   foreach ($m in [regex]::Matches($History, $pattern)) {
     $lane, $build, $board = $m.Groups['lane'].Value, $m.Groups['build'].Value, $m.Groups['board'].Value
     if (-not ($Lanes | Where-Object { $_[0] -ceq $lane -and $_[1] -ceq $build -and $_[2] -ceq $board })) { continue }
-    $at = [DateTimeOffset]::Parse($m.Groups['at'].Value).UtcDateTime
-    $rootProcess = $Processes | Where-Object {
-      $_.ProcessId -eq $m.Groups['pid'].Value -and $_.Name -eq 'cmd.exe' -and
-        $_.CommandLine -match "\s/c\s+`"`"$wrapper`"`"\s*$" -and $_.CreationDate -and
-        [Math]::Abs(($_.CreationDate.ToUniversalTime() - $at).TotalSeconds) -le 30
+    $meta = $m.Groups['rest'].Value -replace '\s*\[[^\r\n]*$', ''
+    $wmiHits = [regex]::Matches($meta, '(?i)(?:^|,\s*)WMI\b')
+    if ($wmiHits.Count -gt 1) { continue }
+    if ($wmiHits.Count -eq 1 -and $meta -notmatch '(?:^|,\s*)WMI\s+0(?=\s*(?:,|$))') { continue }
+    $expectedPid = $null
+    $pidHits = [regex]::Matches($meta, '(?i)(?:^|,\s*)PID\b')
+    if ($pidHits.Count -gt 1) { continue }
+    if ($pidHits.Count -eq 1) {
+      if ($meta -notmatch '(?:^|,\s*)PID\s+(?<pid>[1-9][0-9]*)(?=\s*(?:,|$))') { continue }
+      $expectedPid = $Matches['pid']
     }
-    if (-not $rootProcess) { continue }
+    $at = [DateTimeOffset]::Parse($m.Groups['at'].Value).UtcDateTime
+    $rootProcesses = @($Processes | Where-Object {
+      ($null -eq $expectedPid -or "$($_.ProcessId)" -ceq $expectedPid) -and $_.Name -eq 'cmd.exe' -and
+        (Test-DispatchWrapperCommandLine $_.CommandLine $wrapperPath) -and $_.CreationDate -and
+        [Math]::Abs(($_.CreationDate.ToUniversalTime() - $at).TotalSeconds) -le 30
+    })
+    if ($rootProcesses.Count -gt 1) { throw 'Ambiguous live run: more than one wrapper process for the dispatch.' }
+    if ($rootProcesses.Count -ne 1) { continue }
+    $rootProcess = $rootProcesses[0]
     $repo = Join-Path $Root "$board\repo"
     $runner = [regex]::Escape((Join-Path $Root "$build\tools\pc\codex_issue.ps1"))
     $repoPattern = [regex]::Escape($repo)
