@@ -539,15 +539,19 @@ retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...`
 Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
 open pull requests are read again just before it (Artoo on PR 3196). Before each GitHub delete, the PC saves a named
 recovery copy at `refs/relay2-deleted/<name>` in `relay2-mirror.git` (fetching the full commit back from GitHub first if a
-local trim already dropped it) and records its deletion UTC ISO time and sha atomically in
-`relay2-mirror.git\relay2_deleted_times.tsv` under the mirror writer lock. An existing recovery ref is never moved to
+local trim already dropped it). An existing recovery ref is never moved to
 another sha: if `refs/relay2-deleted/<name>` already points to a different sha, it stays untouched and the new copy is
-saved under `refs/relay2-deleted/<name>@<short sha>` (with its own receipt line in `relay2_deleted_times.tsv`; if the new
-copy cannot be written, the collision is logged and the GitHub branch is not deleted). If the GitHub delete push exits
+saved under `refs/relay2-deleted/<name>@<short sha>` (if the new
+copy cannot be written, the collision is logged and the GitHub branch is not deleted). Before the GitHub delete push, if
+`relay2-mirror.git\relay2_deleted_times.tsv` already holds a receipt line for that exact recovery ref (reused at the same
+sha or stale), the janitor removes it under the mirror writer lock and reads the file back to verify it is gone; if removal
+or verification fails, it skips the GitHub delete and keeps the ref out of same-run expiry. Only a confirmed successful
+GitHub delete (push exit 0) records the new deletion UTC ISO time and sha atomically in `relay2_deleted_times.tsv`
+(starting the 30-day clock). If the GitHub delete push exits
 nonzero, the janitor checks GitHub with `ls-remote` for `refs/heads/<name>` and rolls back a newly created recovery
 ref only when GitHub confirms the branch still exists at that exact sha; otherwise the recovery ref (whether created
-this run or reused at the same sha) stays pinned with its expiry receipt cleared and protected from same-run expiry,
-and is logged as `unconfirmed`. Restore either form with
+this run or reused at the same sha) stays pinned with no expiry receipt and in the per-run protected set as a second
+guard, and is logged as `unconfirmed`. Restore either form with
 `git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>` or
 `git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>`. Recovery refs under
 `refs/relay2-deleted/*` (both forms) expire independently 30 days after their own recorded deletion time (never on commit
