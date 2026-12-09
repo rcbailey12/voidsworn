@@ -426,8 +426,17 @@ func _part_player_1080() -> void:
 		b.external = true
 		root.add_child(b)
 		b.start_scenario(scenario)
-		if not await _wait_battle(b) or b.world == null or not b.world.has_player_sky() or b.world._sky_hdr_enabled():
-			printerr("r512_player: ordinary Battle.start_scenario did not load the new RGBA8 sky")
+		if not await _wait_battle(b) or b.world == null or not b.world.has_player_sky():
+			printerr("r512_player: ordinary Battle.start_scenario did not load the new sky")
+			quit(1)
+			return
+		# Issue 1502 run 2: an ordinary battle asks for the RGBA16F sky bake, and with a renderer (headless bakes no
+		# image) binds an RGBA16F panorama; only the Compatibility renderer keeps RGBA8.
+		var want_fmt := Image.FORMAT_RGBA8 if RenderingServer.get_current_rendering_method() == "gl_compatibility" \
+			else Image.FORMAT_RGBAH
+		if OS.get_environment("VS_SKY_HDR_BAKE") != "0" and (not b.world._sky_hdr_enabled()
+				or (not headless and b.world.sky_bake_format != want_fmt)):
+			printerr("r512_player: ordinary battle fell back to an RGBA8 sky bake (format %d, want %d)" % [b.world.sky_bake_format, want_fmt])
 			quit(1)
 			return
 		var live: ShaderMaterial = b.env.sky.sky_material
@@ -467,7 +476,7 @@ func _part_player_1080() -> void:
 					return
 				frames[tag] = {"file": file, "pose": _pose_receipt(b.cam.applied_pose()), "dir": [dir.x, dir.y, dir.z]}
 			_write_json("player_default_1080.json", {"seed": 2662, "stage": 1, "sky_preview": false,
-				"sky_hdr_bake": false, "frames": frames})
+				"sky_hdr_bake": b.world.sky_bake_format == Image.FORMAT_RGBAH, "frames": frames})
 		print("r512_player: stage %d, player HS/P1/ST-B, tactical well=%s, no preview" % [scenario["sector"], str(is_deadstar)])
 		b.queue_free()
 		await _frames(4)
@@ -485,7 +494,7 @@ func _part_heroes_4k() -> void:
 	if b == null:
 		quit(1)
 		return
-	# Upgrade this preview battle's sky bake to RGBA16F (ordinary battles remain RGBA8 in Run 1).
+	# Rebake this preview battle's sky in RGBA16F under its own key (ordinary battles also bake RGBA16F since 1502 run 2).
 	var bake_hdr: Dictionary = await b.world.rebake_sky_preview(true, "heroes4k")
 	b.hud.visible = false
 	for v in b.views.values(): v.visible = false

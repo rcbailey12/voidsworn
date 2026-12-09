@@ -572,7 +572,7 @@ func _check_world_preview() -> void:
 	var hw := func(q: int, r: int) -> Vector3: return Vector3(float(q) * 20.0, 0.0, float(r) * 20.0)
 	var view := {"round": 1, "map": {}, "terrain": {"0,0": "neb"}, "units": [{"q": 0, "r": 0}]}
 
-	# 1. Production world build, with no capture overrides, keeps RGBA8 but enables the new sky.
+	# 1. Production world build, with no capture overrides, enables the new sky and the RGBA16F bake (1502 run 2).
 	var had_sf := OS.has_environment("VS_STAR_FLOOR")
 	var old_sf := OS.get_environment("VS_STAR_FLOOR")
 	var had_hdr := OS.has_environment("VS_SKY_HDR_BAKE")
@@ -590,8 +590,11 @@ func _check_world_preview() -> void:
 		and is_zero_approx(_pf(mat, "cubemap_probe_encode"))
 		and is_zero_approx(_pf(mat, "star_floor", 0.15))
 		and is_zero_approx(env.volumetric_fog_sky_affect)
-		and not w._sky_hdr_enabled(),
-		"ordinary world draws the 2x HS1 and P1 with ST-B, without capture or HDR bake flags")
+		and w._sky_hdr_enabled(),
+		"ordinary world draws the 2x HS1 and P1 with ST-B and the RGBA16F sky bake, without capture flags")
+	OS.set_environment("VS_SKY_HDR_BAKE", "0")
+	_check(not w._sky_hdr_enabled(), "VS_SKY_HDR_BAKE=0 forces the RGBA8 control arm")
+	OS.unset_environment("VS_SKY_HDR_BAKE")
 	_check(not bool(mat.get_shader_parameter("hs_fine_march")) and _pf(mat, "hs_lensing") == 1.0,
 		"ordinary world enables background lensing and never selects the diagnostic march")
 	_check(WORLD.sky_stage(3.0) == 3 and WORLD.sky_stage("2") == 1 and WORLD.sky_stage(2.75) == 1,

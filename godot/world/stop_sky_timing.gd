@@ -171,7 +171,7 @@ func _part_timing() -> void:
 	var warm16: Dictionary = await b.world.rebake_sky_preview(true, tag16)
 
 	var rows := {}
-	# Baseline is the new player default with the ordinary RGBA8 bake and no preview overrides.
+	# Baseline is the player default sky on the old RGBA8 bake (the control arm; battles bake RGBA16F since 1502 run 2).
 	await b.world.rebake_sky_preview(false, tag8)
 	rows["baseline_rgba8_c170"] = await _measure_case(b, "baseline_rgba8_c170", 170.0, focus, sun_dir, false)
 	rows["baseline_rgba8_c26"] = await _measure_case(b, "baseline_rgba8_c26", 26.0, c26_focus, sun_dir, false)

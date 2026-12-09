@@ -24,6 +24,10 @@ extends Node
 #   fleet    all 36 hulls of render/hull_table.gd AI_HULLS at the battle camera (170) at true pixel size over every
 #            region's sky and a storm map (the sheet maker names the darkest and brightest by measurement):
 #            DIR/fleet/<sky>/<nn>_<code>.png (400x240, 1 to 1).
+#   sky_hdr  (issue 1502 run 2, only when asked: --part sky_hdr) two battle skies (nebula_storm, deep_storm) on the old
+#            RGBA8 bake (VS_SKY_HDR_BAKE=0) and the RGBA16F default: cold bake and warm disk load time, panorama bytes and
+#            the renderer's texture memory, and full 1920x1080 frames at cameras 26 and 170:
+#            DIR/sky_hdr/<sky>_<arm>_c<cam>.png and DIR/sky_hdr/summary.json.
 #   build    the shared ship job's front/rear hero frames, using the same world and lights as moments.
 #            --build-codes CODE[,CODE] --build-ships DIR checks gen against DIR/CODE/CODE.glb before drawing.
 #            DIR from --out holds hero/<code>_hero_<front|rear>.jpg and their provenance sidecars.
@@ -251,6 +255,8 @@ func _run() -> void:
 		await _props_part()
 	if part == "build":
 		await _build_part(build_inputs)
+	if part == "sky_hdr":   # issue 1502 run 2 only (not in "all"): RGBA8 vs RGBA16F battle sky cost and look
+		await _sky_hdr_part()
 	if part == "anchors":
 		# Keep the diagnostic out of standing capture and off the game's export path.
 		var overlay = load("res://bench/anchor_overlay.gd").new()
@@ -1985,3 +1991,101 @@ func _props_part() -> void:
 	world.remove_child(gy)
 	gy.queue_free()
 	_clear()
+
+
+# ---------------------------------------------------------------- sky_hdr: issue 1502 run 2 cost check
+
+# The two skies of the 1460/1502 banding pictures (world/world_shots.gd), as battle biomes with ion storm hexes.
+const HDR_SKIES := [
+	["nebula_storm", {"rock": "ice", "planet": 2}],
+	["deep_storm", {"rock": "carbon", "planet": 6}],
+]
+
+
+func _sky_hdr_part() -> void:
+	const BAKER := preload("res://world/world_bake.gd")
+	var d := out.path_join("sky_hdr")
+	DirAccess.make_dir_recursive_absolute(d)
+	var had := OS.has_environment("VS_SKY_HDR_BAKE")
+	var old := OS.get_environment("VS_SKY_HDR_BAKE")
+	var terrain := {}
+	for k in STORM_HEXES:
+		terrain[k] = "storm"
+	var nonce := Time.get_ticks_msec()
+	var rows := {}
+	var mib := func(b: int) -> float: return snappedf(float(b) / 1048576.0, 0.01)
+	for sky in HDR_SKIES:
+		for arm in ["rgba8", "rgba16f"]:
+			var half: bool = arm == "rgba16f"
+			OS.set_environment("VS_SKY_HDR_BAKE", "1" if half else "0")
+			await _world(sky[1], terrain, [{"q": 0, "r": 0}])
+			var bound := int(wld.sky_bake_format)
+			var tex0 := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED)
+			var vid0 := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
+			# A key of its own makes this a cold bake; dropping it from memory makes the second a warm disk load.
+			var tag := "hdr1502_%s_%s_%d" % [sky[0], arm, nonce]
+			var cold: Dictionary = await wld.rebake_sky_preview(half, tag)
+			for k in 4:
+				await get_tree().process_frame
+			var tex1 := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED)
+			var vid1 := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
+			var t0 := Time.get_ticks_msec()
+			while wld._baker != null and wld._baker.busy_status()["busy"] and Time.get_ticks_msec() - t0 < 20000:
+				await get_tree().process_frame
+			BAKER.evict_memory(String(cold.get("cache_key", "")))
+			var warm: Dictionary = await wld.rebake_sky_preview(half, tag)
+			if cold.is_empty() or warm.is_empty():
+				_warn("sky_hdr: %s %s bake returned no image" % [sky[0], arm])
+			elif not String(warm.get("source", "")).begins_with("loaded"):
+				_warn("sky_hdr: %s %s warm read was %s, not a disk load" % [sky[0], arm, warm.get("source", "")])
+			var row := {"sky": sky[0], "arm": arm, "region": str(wld.setting.get("region", "")),
+				"battle_bound_format": bound, "battle_bound_rgbah": bound == Image.FORMAT_RGBAH,
+				"format": cold.get("format", -1), "is_rgbah": cold.get("is_rgbah", false),
+				"size": [cold.get("width", 0), cold.get("height", 0)], "bytes": cold.get("bytes", 0), "mib": cold.get("mib", 0.0),
+				"cold_bake_ms": cold.get("elapsed_ms", -1.0), "warm_disk_load_ms": warm.get("elapsed_ms", -1.0),
+				# the baker's own word for each read: a cold "baked", a warm "loaded" (RGBA8) or "loaded RGBA16F"
+				"cold_source": cold.get("source", ""), "warm_source": warm.get("source", ""),
+				"texture_mem_mib_before": mib.call(tex0), "texture_mem_mib_after": mib.call(tex1),
+				"video_mem_mib_before": mib.call(vid0), "video_mem_mib_after": mib.call(vid1), "frames": {}}
+			_clear()
+			seed(2070)
+			fx.rng.seed = 11
+			var sv = _ship("A", "voidsworn", "Frigate", Vector3.ZERO, 0)
+			for cr in [26, 170]:
+				_cam(Vector3.ZERO, float(cr))
+				for k in 8:
+					await _step()
+				var img := _grab()
+				if img == null:
+					_warn("sky_hdr: empty frame for %s %s c%d" % [sky[0], arm, cr])
+					continue
+				var name := "%s_%s_c%d.png" % [sky[0], arm, cr]
+				preload("res://tools/picture_provenance.gd").save_png(img, d.path_join(name), PICTURE.capture_stage())
+				row["frames"]["c%d" % cr] = "sky_hdr/" + name
+				report["stills"].append({"part": "sky_hdr", "cam": cr, "sky": sky[0], "arm": arm, "file": "sky_hdr/" + name,
+					"length": float(sv.L) if sv != null else 0.0, "step": steps})
+			rows["%s_%s" % [sky[0], arm]] = row
+			_log("sky_hdr %s %s: %s %.2f MiB, cold %.1f ms (%s), warm %.1f ms (%s), battle bound format %d" % [sky[0], arm,
+				"RGBA16F" if bool(row["is_rgbah"]) else "RGBA8", float(row["mib"]), float(row["cold_bake_ms"]), row["cold_source"],
+				float(row["warm_disk_load_ms"]), row["warm_source"], bound])
+	if had: OS.set_environment("VS_SKY_HDR_BAKE", old)
+	else: OS.unset_environment("VS_SKY_HDR_BAKE")
+	_clear()
+	var deltas := {}
+	for sky in HDR_SKIES:
+		var a: Dictionary = rows.get(sky[0] + "_rgba8", {})
+		var b: Dictionary = rows.get(sky[0] + "_rgba16f", {})
+		if a.is_empty() or b.is_empty():
+			continue
+		deltas[sky[0]] = {"panorama_mib": snappedf(float(b["mib"]) - float(a["mib"]), 0.01),
+			"cold_bake_ms": snappedf(float(b["cold_bake_ms"]) - float(a["cold_bake_ms"]), 0.1),
+			"warm_disk_load_ms": snappedf(float(b["warm_disk_load_ms"]) - float(a["warm_disk_load_ms"]), 0.1)}
+	var summary := {"issue": 1502, "run": 2, "renderer": RenderingServer.get_current_rendering_method(),
+		"adapter": RenderingServer.get_video_adapter_name(), "quality": str(args.get("env-quality", "max")),
+		"commit": str(args.get("commit", "")), "rows": rows, "rgba16f_minus_rgba8": deltas}
+	var f := FileAccess.open(d.path_join("summary.json"), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(summary, "  "))
+		f.close()
+	report["parts"]["sky_hdr"] = {"deltas": deltas}
+	_log("SKY_HDR_1502 " + JSON.stringify(deltas))
