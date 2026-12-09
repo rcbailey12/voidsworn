@@ -49,7 +49,7 @@ ZONES = {
     'carapace': ((.17, .122, .074), (.022, .014, .007), .55),
     'carapace_joint': ((.043, .030, .015), (.018, .010, .005), .22),
     # issue 3451: trailing veils bake into the parts atlas as dark fibrous leathery membrane instead of a plain glTF factor
-    'membrane': ((.052, .028, .014), (.020, .010, .005), .82),
+    'membrane': ((.044, .021, .010), (.018, .008, .004), .93),
 }
 FALLBACK = 'flesh'
 DECALS = ()
@@ -200,7 +200,7 @@ GROWN = {
     # chitin grown out of the hide: pale bone on the worn crests and lips to dark horn at the roots
     'carapace': ((.056, .044, .026), (.013, .009, .005), .62),   # round D: darker, nearer the hide, rough
     'chitin': ((.20, .155, .085), (.04, .028, .013), .55),
-    'membrane': ((.052, .028, .014), (.020, .010, .005), .82),
+    'membrane': ((.044, .021, .010), (.018, .008, .004), .93),
 }
 VEIN_RED = (.045, .007, .006)
 FOLD_RED = (.040, .010, .007)   # round D: the wet dark red deep in the folds (the concept's warm shadows)
@@ -464,15 +464,15 @@ LOCKED_GAME_CODES = ('B21_11', 'B22_11')
 # Issue 3451: unified warm dark-umber satin chitin palette for non-carapace organic zones under C1+A3b.
 # Linear RGB (crown/open face, recessed/shade, open-face roughness base, wet-crevice target roughness).
 SATIN_ORGAN_ZONES = {
-    'flesh': ((.076, .040, .021), (.024, .011, .006), .50, .22),
-    'flesh2': ((.064, .033, .017), (.020, .009, .005), .48, .20),
-    'hide': ((.074, .039, .020), (.024, .011, .006), .50, .22),
-    'tissue': ((.062, .027, .015), (.018, .007, .004), .46, .22),
-    'vein': ((.042, .016, .009), (.014, .005, .003), .42, .20),
-    'pore': ((.036, .018, .010), (.013, .006, .003), .56, .26),
-    'maw': ((.024, .011, .006), (.009, .004, .002), .44, .28),
-    'carapace_joint': ((.044, .022, .011), (.016, .007, .004), .46, .20),
-    'amber': ((.105, .056, .022), (.042, .020, .008), .52, .30),
+    'flesh': ((.076, .040, .021), (.024, .011, .006), .61, .34),
+    'flesh2': ((.064, .033, .017), (.020, .009, .005), .60, .34),
+    'hide': ((.074, .039, .020), (.024, .011, .006), .61, .34),
+    'tissue': ((.062, .027, .015), (.018, .007, .004), .58, .34),
+    'vein': ((.042, .016, .009), (.014, .005, .003), .56, .34),
+    'pore': ((.036, .018, .010), (.013, .006, .003), .66, .38),
+    'maw': ((.024, .011, .006), (.009, .004, .002), .58, .38),
+    'carapace_joint': ((.044, .022, .011), (.016, .007, .004), .60, .34),
+    'amber': ((.105, .056, .022), (.042, .020, .008), .62, .38),
 }
 
 
@@ -549,31 +549,31 @@ def _satin_scutes(c, zone, layers):
     mottle = ramp(nt, c.noise(13, 3, .58, w=3.7), .33, .69)
     cavity = ramp(nt, c.ao, .86, .34)
     if zone == 'pit':
-        # Issue 3451: deep warm-umber textured organic cavity, never a pitch-black 0,0,0 void
+        # Issue 3451: deep warm-umber folded organic throat, never a pitch-black 0,0,0 void
         # and matte enough that gland bores never flare white.
         folds = ramp(nt, c.noise(48, 3, .60, stretch=(.4, 1.2, 1.2), w=2.7), .32, .68)
-        dark = math_(nt, 'MAXIMUM', cavity, math_(nt, 'MULTIPLY', folds, .55))
-        col = mixc(nt, (.026, .013, .007), (.011, .005, .003), dark)
-        height = math_(nt, 'MULTIPLY', folds, -.16)
-        rough = math_(nt, 'ADD', .78, math_(nt, 'MULTIPLY', folds, .12), clamp=True)
+        fine = ramp(nt, c.noise(140, 2, .55, stretch=(.5, 1.1, 1.1), w=1.3), .35, .65)
+        dark = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', cavity, .72), math_(nt, 'MULTIPLY', folds, .62))
+        col = mixc(nt, (.048, .024, .013), (.020, .009, .005), dark)
+        col = mixc(nt, col, (.015, .007, .004), math_(nt, 'MULTIPLY', fine, .28))
+        height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', folds, -.24), math_(nt, 'MULTIPLY', fine, -.10))
+        rough = math_(nt, 'ADD', .84, math_(nt, 'MULTIPLY', folds, .10), clamp=True)
         return col, height, rough, 0.0
     if zone == 'membrane':
-        # Issue 3451: baked dark leathery umber membrane with fibrous normal relief and
-        # high satin-matte roughness so curved underside veils cannot flare white.
+        # Issue 3451: baked dark warm translucent umber membrane with fibrous normal relief and
+        # uniformly matte roughness (never lowered by c.ao) so curved undersides cannot flare white.
         vein = ramp(nt, c.noise(90, 3, .52, stretch=(.14, 1., 1.), w=4.1), .36, .66)
         fine = ramp(nt, c.noise(210, 2, .55, stretch=(.4, 1., 1.), w=1.7), .35, .65)
-        col = mixc(nt, (.054, .028, .014), (.074, .040, .020), mottle)
-        dark = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', vein, .65), math_(nt, 'MULTIPLY', cavity, .72))
-        col = mixc(nt, col, (.022, .010, .005), dark)
-        height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', vein, -.22), math_(nt, 'MULTIPLY', fine, -.10))
-        dry = math_(nt, 'ADD', .76, math_(nt, 'MULTIPLY', mottle, .10))
-        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', vein, .06), clamp=True)
-        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .72, .30), .60)
+        col = mixc(nt, (.044, .021, .010), (.060, .031, .015), mottle)
+        dark = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', vein, .60), math_(nt, 'MULTIPLY', cavity, .42))
+        col = mixc(nt, col, (.018, .008, .004), dark)
+        height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', vein, -.18), math_(nt, 'MULTIPLY', fine, -.08))
+        rough = math_(nt, 'ADD', .91, math_(nt, 'MULTIPLY', mottle, .04))
+        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', vein, .03), clamp=True)
         return col, height, rough, 0.0
     if zone == 'carapace':
         recess = node(nt, 'ShaderNodeAttribute', attribute_name='scute_damp').outputs['Fac']
-        ao_wet = ramp(nt, c.ao, .74, .30)
-        wet = math_(nt, 'MAXIMUM', ramp(nt, recess, .28, .82), math_(nt, 'MULTIPLY', ao_wet, .85))
+        wet = ramp(nt, recess, .46, .88)
         # Less extreme longitudinal stretch than .07/.15 so chitin reads as silky ridged armour,
         # not splintered tree bark or fuzzy felt across broad backs.
         grain = ramp(nt, c.noise(60, 3, .45, stretch=(.28, 1., 1.)), .38, .66)
@@ -602,12 +602,12 @@ def _satin_scutes(c, zone, layers):
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', fibres, -.14))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift'] * 1.15))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth'] * 1.1))
-        # Wet satin chitin response across open plates (0.48..0.66) and wet scute troughs (0.20).
-        dry = math_(nt, 'ADD', .48, math_(nt, 'MULTIPLY', mottle, .09))
+        # Match locked B21_11 satin roughness: dry base 0.66, wet scute troughs 0.36, no AO-driven wet.
+        dry = math_(nt, 'ADD', .66, math_(nt, 'MULTIPLY', mottle, .12))
         dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .06))
-        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', fibres, .09), clamp=True)
-        rough = _satin_roughness(nt, dry, wet, .20)
-        rough = _satin_roughness(nt, rough, ramp(nt, mouth, .78, .98), .34)
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', fibres, .16), clamp=True)
+        rough = _satin_roughness(nt, dry, ramp(nt, recess, .52, .92), .36)
+        rough = _satin_roughness(nt, rough, ramp(nt, mouth, .78, .98), .40)
     elif zone in HARD_ZONES:
         # Both bone and chitin stay dark worn umber horn (Ryan Dec 3: no white bone, no ivory barb tips).
         broad = ramp(nt, c.noise(8.0, 3, .52, w=3.7), .34, .71)
@@ -618,21 +618,21 @@ def _satin_scutes(c, zone, layers):
             col = mixc(nt, col, (.042, .020, .010), math_(nt, 'MULTIPLY', grain, .38))
         else:
             col = mixc(nt, (.088, .048, .025), (.028, .014, .007), tone)
-        dry = math_(nt, 'ADD', .54, math_(nt, 'MULTIPLY', mottle, .12))
-        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .74, .32), .24)
+        dry = math_(nt, 'ADD', .68, math_(nt, 'MULTIPLY', mottle, .16))
+        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .74, .34), .32)
     else:
         # Bring flesh, flesh2, hide, tissue, vein, pore and maw into the warm satin chitin palette.
         hi_col, lo_col, dry_base, wet_rough = SATIN_ORGAN_ZONES.get(
-            zone, ((.074, .039, .020), (.024, .011, .006), .50, .22))
+            zone, ((.074, .039, .020), (.024, .011, .006), .61, .34))
         grain = ramp(nt, c.noise(65, 3, .48, stretch=(.30, 1., 1.), w=2.9), .38, .66)
         flecks = ramp(nt, c.noise(160, 2, .52, w=5.1), .40, .64)
         shade = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', cavity, .88), math_(nt, 'MULTIPLY', grain, .64))
         col = mixc(nt, hi_col, lo_col, shade)
         col = mixc(nt, col, mixc(nt, hi_col, (.112, .062, .032), .34), math_(nt, 'MULTIPLY', mottle, .36))
         col = mixc(nt, col, lo_col, math_(nt, 'MULTIPLY', flecks, .42))
-        dry = math_(nt, 'ADD', dry_base, math_(nt, 'MULTIPLY', mottle, .11))
+        dry = math_(nt, 'ADD', dry_base, math_(nt, 'MULTIPLY', mottle, .14))
         dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', grain, .06), clamp=True)
-        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .74, .32), wet_rough)
+        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .72, .33), wet_rough)
     return col, height, rough, metal
 
 

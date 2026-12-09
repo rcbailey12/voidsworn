@@ -153,8 +153,8 @@ def tube(pts, radii, n=8, cap0=True, cap1=True, flat=1.0, up=None):
         N = []; B = []
         for i, t in enumerate(T):
             u = Vector(up[i] if isinstance(up, list) else up)
-            n = (u - t * u.dot(t)); n = n.normalized() if n.length > 1e-9 else t.orthogonal()
-            N.append(n); B.append(t.cross(n))
+            nv_ = (u - t * u.dot(t)); nv_ = nv_.normalized() if nv_.length > 1e-9 else t.orthogonal()
+            N.append(nv_); B.append(t.cross(nv_))
     V, F = [], []
     for p, nn, bb, r in zip(pts, N, B, radii):
         for k in range(n):
@@ -448,14 +448,37 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
             rad.append(r * (0.25 + 0.06 * math.sin(4 * a + seed) + 0.04 * nf(Vector((math.cos(a), math.sin(a), 0.3)))))
         pts.append(pts[0]); rad.append(rad[0])
         p.add('lip0', 'mount', 'flesh2', tube(pts, rad, n=10, cap0=False, cap1=False))
-        # Ryan (Nov 20, C13 run I: "There's no actual holes like the concept"): the vent is a real dark hole. A dark crater sits
-        # inside the lip ring over the knoll's crown, deepest at its centre, so the opening reads black from the battle camera
-        # the bore: a lumpy throat from the lip down into the knoll, its floor closed deep inside (dark, matte: no flare)
-        bp = [(L * 1.0 - r * 0.02, r * 1.0), (L * 1.0 - r * 0.35, r * 0.9), (L * 1.0 - r * 0.9, r * 0.74), (L * 1.0 - r * 1.5, r * 0.55),
-              (L * 1.0 - r * 1.9, r * 0.3), (L * 1.0 - r * 2.05, 0.001)]
-        BV, BF = revolve(bp, 28)
-        BV = [(x, y * (1 + 0.08 * math.sin(5 * math.atan2(z, y) + seed)), z * (1 + 0.08 * math.sin(5 * math.atan2(z, y) + seed))) for (x, y, z) in BV]
-        p.add('crater', 'mount', 'pit', (BV, [tuple(reversed(f)) for f in BF] + list(BF)))
+        # Ryan (Nov 20, C13 run I: "There's no actual holes like the concept"): the vent is a real dark hole.
+        # Issue 3451 run 2: build a closed thick-walled folded throat (inner wall + offset outer wall, capped at both
+        # ends, zero coplanar duplicate faces) so recalc_face_normals always points the inner throat inward/upward and
+        # Cycles AO bakes a dark folded organic throat instead of a distance-0 self-hit black void.
+        bp_cup = [
+            (L * 1.0 - r * 1.26, r * 0.18),
+            (L * 1.0 - r * 1.00, r * 0.42),
+            (L * 1.0 - r * 0.64, r * 0.66),
+            (L * 1.0 - r * 0.28, r * 0.86),
+            (L * 1.0 - r * 0.02, r * 0.98),
+            (L * 1.0 - r * 0.02, r * 1.08),
+            (L * 1.0 - r * 0.28, r * 1.04),
+            (L * 1.0 - r * 0.64, r * 0.88),
+            (L * 1.0 - r * 1.00, r * 0.64),
+            (L * 1.0 - r * 1.44, r * 0.22),
+        ]
+        BV, BF = revolve(bp_cup, 28, closed=False, cap0=True, cap1=True)
+        # Round the two center cap poles slightly outward from their rings to form a smooth organic floor.
+        BV[-2] = (L * 1.0 - r * 1.30, 0.0, 0.0)
+        BV[-1] = (L * 1.0 - r * 1.48, 0.0, 0.0)
+        BV_out = []
+        for (x, y, z) in BV:
+            rr_ = math.hypot(y, z)
+            if rr_ > 1e-6:
+                a_ = math.atan2(z, y)
+                w_ = min(1.0, rr_ / (r * 0.35))
+                m_ = 1.0 + w_ * (0.08 * math.sin(6 * a_ + seed) + 0.04 * math.sin(11 * a_ - seed))
+                BV_out.append((x, y * m_, z * m_))
+            else:
+                BV_out.append((x, y, z))
+        p.add('crater', 'mount', 'pit', (BV_out, BF))
         for k in range(22):
             a = 2 * math.pi * (k + rp.uniform(-0.25, 0.25)) / 22
             ca, sa = math.cos(a), math.sin(a)
@@ -897,7 +920,7 @@ def _used(V, F):
 
 
 def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=3, nose='flat', seg=24, trail='membrane',
-                trails=3, trail_len=None, out_dir=None, seed=0, veil=1.0, fan=0.75, splay=22.0):
+                trails=3, trail_len=None, out_dir=None, seed=0, veil=1.0, fan=0.75, splay=22.0, clean_veil=False):
     """the pulse vent (no nozzle): exhaust leaves along -X; origin at the centre of the vent's mouth.
     root: a muscular cone running forward body_len into the hull (mount); fold: radial folds round the mouth; sphincter: the
     muscle ring that squeezes each pulse; throat: the dark funnel; glow: bile light deep in it. trail: 'membrane' veils (C10)
@@ -929,6 +952,107 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
         a0 = math.atan2(od.z, od.y) + (i - (trails - 1) / 2) * fan
         rv = Vector((0, math.cos(a0), math.sin(a0)))
         sp = math.radians(splay + 6 * rnd.random())
+        if trail == 'veil' and clean_veil:
+            # Issue 3451 run 2: one continuous watertight manifold veil sheet with real tapered thickness along
+            # true local surface normals, organic dark ribs sculpted into the sheet (no piercing membranew tubes,
+            # no open j=jr split that flips normals under recalc), layered splay so adjacent petals do not slice
+            # through each other, and glowing root veins riding cleanly outside the top surface (zero crossings).
+            # Gated by clean_veil so locked B22_11 (C14) has zero drift.
+            m, q = 24, 13
+            fan_eff = max(fan, 0.76 if trails >= 3 else 1.10)
+            a_v = math.atan2(od.z, od.y) + (i - (trails - 1) / 2) * fan_eff
+            rv_v = Vector((0, math.cos(a_v), math.sin(a_v)))
+            layer = (1.0 if (i % 2) else -1.0) if trails > 1 else 0.0
+            sp_v = math.radians(splay + layer * 10.5 + 2.5 * rnd.random())
+            wv0 = rv_v.cross(Vector((1, 0, 0))).normalized()
+            ph = rnd.uniform(0, 6.3)
+            grid = []
+            nvs = []
+            us = [k / (q - 1) - 0.5 for k in range(q)]
+            rib_us = (-1.0 / 3.0, 0.0, 1.0 / 3.0)
+            for j in range(m + 1):
+                t = j / m
+                tw = 0.35 * t * t + 0.12 * math.sin(t * 3.0 + ph) * t
+                wv = (wv0 * math.cos(tw) + rv_v * math.sin(tw)).normalized()
+                nv = wv.cross(Vector((-1, 0, 0))).normalized()
+                c = rv_v * r_exit * (0.95 + 0.14 * (i % 2)) + Vector((-tl * t, 0, 0)) + rv_v * tl * t * math.tan(sp_v) \
+                    + wv0 * 0.08 * tl * math.sin(t * 4.2 + ph) * t + rv_v * 0.06 * tl * math.sin(t * 5.5 + 2 * ph) * t
+                w = veil * r_exit * 1.95 * (0.08 + 0.92 * math.sin(math.pi * min(1.0, 0.05 + 0.75 * t)) ** 1.6) * (1 + 0.12 * math.sin(t * 9 + i))
+                row = []
+                for u in us:
+                    cup = 0.16 * w * (u * u * 4 - 1) * (0.4 + 0.6 * t)
+                    edge = 0.06 * w * math.sin(t * 13 + (u + 0.5) * 4.2 + ph) * (abs(u) * 2) ** 2
+                    row.append(c + wv * (u * w) + nv * (cup + edge))
+                grid.append(row)
+                nvs.append(nv)
+            sn = []
+            for j in range(m + 1):
+                j0 = max(0, j - 1)
+                j1 = min(m, j + 1)
+                nrow = []
+                for k in range(q):
+                    k0 = max(0, k - 1)
+                    k1 = min(q - 1, k + 1)
+                    du = grid[j][k1] - grid[j][k0]
+                    dv = grid[j1][k] - grid[j0][k]
+                    n = du.cross(dv)
+                    if n.length > 1e-9:
+                        n.normalize()
+                        if n.dot(nvs[j]) < 0:
+                            n = -n
+                    else:
+                        n = nvs[j].copy()
+                    nrow.append(n)
+                sn.append(nrow)
+            V, F = [], []
+            top_pts = []
+            for j in range(m + 1):
+                t = j / m
+                th_base = max(0.015, r_exit * 0.13) * (1.0 - 0.32 * t)
+                trow = []
+                for k, u in enumerate(us):
+                    edge_taper = 0.45 + 0.55 * (1.0 - (2.0 * u) ** 2)
+                    rib_bump = 0.0
+                    for q_, ur in enumerate(rib_us):
+                        d_u = (u - ur) / 0.07
+                        rib_bump += r_exit * (0.055 if q_ == 1 else 0.032) * (1.0 - 0.55 * t) * math.exp(-d_u * d_u)
+                    pt_top = grid[j][k] + sn[j][k] * (th_base * edge_taper + rib_bump)
+                    V.append(tuple(pt_top))
+                    trow.append(pt_top)
+                top_pts.append(trow)
+            for j in range(m + 1):
+                t = j / m
+                th_base = max(0.015, r_exit * 0.13) * (1.0 - 0.32 * t)
+                for k, u in enumerate(us):
+                    edge_taper = 0.45 + 0.55 * (1.0 - (2.0 * u) ** 2)
+                    rib_bump = 0.0
+                    for q_, ur in enumerate(rib_us):
+                        d_u = (u - ur) / 0.07
+                        rib_bump += r_exit * (0.025 if q_ == 1 else 0.015) * (1.0 - 0.55 * t) * math.exp(-d_u * d_u)
+                    V.append(tuple(grid[j][k] - sn[j][k] * (th_base * edge_taper + rib_bump)))
+            nb = (m + 1) * q
+            for j in range(m):
+                for k in range(q - 1):
+                    a, b, c_, d_ = j * q + k, j * q + k + 1, (j + 1) * q + k + 1, (j + 1) * q + k
+                    F.append((a, b, c_, d_))
+                    F.append((nb + d_, nb + c_, nb + b, nb + a))
+                for k in (0, q - 1):
+                    a, d_ = j * q + k, (j + 1) * q + k
+                    F.append((a, d_, nb + d_, nb + a) if k == 0 else (d_, a, nb + a, nb + d_))
+            for j in (0, m):
+                for k in range(q - 1):
+                    a, b = j * q + k, j * q + k + 1
+                    F.append((b, a, nb + a, nb + b) if j == 0 else (a, b, nb + b, nb + a))
+            p.add('membrane%d' % i, 'body', 'membrane', (V, F))
+            # Glowing root veins riding cleanly on the outer top surface of the sculpted rib ridges (zero crossings).
+            jv = max(2, int(round(m * VEIL_RIB)))
+            clear_v = max(0.0035, r_exit * 0.028)
+            for q_, kk in enumerate((2, 6, 10)):
+                rad = [r_exit * (0.044 if q_ == 1 else 0.028) * (1.0 - 0.55 * j / m) for j in range(jv + 1)]
+                up_v = [sn[j][kk] for j in range(jv + 1)]
+                pts = [top_pts[j][kk] + sn[j][kk] * (rad[j] + clear_v) for j in range(jv + 1)]
+                p.add('membranev%d_%d' % (i, q_), 'body', 'veilroot', tube(pts, rad, n=4, flat=0.65, up=up_v))
+            continue
         if trail == 'veil':
             # a veil (C12, issue 1153): a thin, wide, flowing sheet from the rim that fans out, cups across its width and curls
             # and waves along its length, fraying narrower at its end; never a straight stiff blade
@@ -1426,12 +1550,12 @@ _base_engine_bell = engine_bell
 
 
 def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=3, nose='flat', seg=24, trail='membrane',
-                trails=3, trail_len=None, out_dir=None, seed=0, craft=False, veil=1.0, fan=0.75, splay=22.0):
+                trails=3, trail_len=None, out_dir=None, seed=0, craft=False, veil=1.0, fan=0.75, splay=22.0, clean_veil=False):
     """the pulse vent (above); craft=True (issue 793): one orifice of a craft's orifice cluster, craft_vent (sizes from r_exit)"""
     if craft:
         return craft_vent(r_exit, body_len, seed=seed)
     return _base_engine_bell(r_exit, body_len, bell_len=bell_len, body_r=body_r, throat=throat, rings=rings, nose=nose, seg=seg, trail=trail,
-                             trails=trails, trail_len=trail_len, out_dir=out_dir, seed=seed, veil=veil, fan=fan, splay=splay)
+                             trails=trails, trail_len=trail_len, out_dir=out_dir, seed=seed, veil=veil, fan=fan, splay=splay, clean_veil=clean_veil)
 
 
 # ------------------------------------------------------------------------------------------------ issue 1155 (C14, the brood-sac)

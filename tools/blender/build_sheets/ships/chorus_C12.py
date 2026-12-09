@@ -191,7 +191,7 @@ def build(K):
         a = 2 * math.pi * (k + 0.25) / VENTS
         y, z = 0.22 * math.cos(a), 0.01 + 0.2 * math.sin(a)
         K.engine('E%d' % (k + 1), (-1.93, y, z), 0.075, 0.42, bell=1.0, body_r=0.1, inv='vents', src='picture',
-                 kw=dict(trail='veil', trails=3, trail_len=1.55, veil=2.7, fan=0.52, splay=30.0, out_dir=(0, math.cos(a), math.sin(a)), seed=k),
+                 kw=dict(trail='veil', trails=3, trail_len=1.55, veil=2.7, fan=0.52, splay=30.0, out_dir=(0, math.cos(a), math.sin(a)), seed=k, clean_veil=grown),
                  note='pulse vent with three wide flowing veils that fan, cup and curl, splayed away from the ring\'s centre')
     K.mass('Vent ring', _bpy.data.objects['E1_mount_flesh'], 'flesh', note='four pulse vents round the stern\'s end, their veils streaming aft')
 
