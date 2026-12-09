@@ -31,6 +31,7 @@ const ARCH_POP := 3        # about 20%: a compact faction pop
 const ARCH_NAMES := ["torch", "snap", "roll", "pop"]
 const AFTER_FROM := 3.0    # the afterlife's quiet pops: from this many seconds after the break...
 const AFTER_TO := 10.0     # ...to this
+const CABLE_MAX_GAP_SHARE := 0.85  # max beam-relative Hullbreaker tether cable span before early snap (Ryan Dec 9 rule 1)
 
 
 static func note(s, beat: String) -> void:
@@ -413,7 +414,20 @@ static func spawn_shreds(fx, s, p: Vector3, vel: Vector3, n: int) -> void:
 	note(s, "shreds_%d" % n)
 
 
-# Sunward: the hot iron seams tick and spit embers for 4 to 6 s after the split.
+# Outward spray direction from a piece's torn bulkhead face (never firing back into intact hull plating).
+static func _outward_dir(nd: Node3D, d: Vector3) -> Vector3:
+	var tear: Vector3 = nd.get_meta("tear_n", Vector3.ZERO)
+	if tear.length_squared() <= 1e-6:
+		return d.normalized() if d.length_squared() > 1e-6 else Vector3.UP
+	var nw: Vector3 = (nd.global_basis * tear).normalized()
+	var out: Vector3 = d
+	if out.dot(nw) < 0.0:
+		out -= nw * (2.0 * out.dot(nw))
+	out = (out * 0.65 + nw * 0.35)
+	return out.normalized() if out.length_squared() > 1e-6 else nw
+
+
+# Sunward: the hot iron seams tick and spit embers for 4 to 6 s after the split, cooling monotonically over time.
 static func _embers(fx, s, nodes: Array, T: float) -> void:
 	note(s, "embers")
 	var n := 6
@@ -422,12 +436,20 @@ static func _embers(fx, s, nodes: Array, T: float) -> void:
 		if nodes.is_empty():
 			break
 		var ref := weakref(nodes[j % nodes.size()])
-		fx.later(T + 0.6 + fx.rng.randf_range(0.0, 5.0), func l_ember() -> void:
+		var delay: float = 0.6 + fx.rng.randf_range(0.0, 5.0)
+		var u := clampf((delay - 0.6) / 5.0, 0.0, 1.0)
+		var decay := lerpf(1.0, 0.32, u)
+		fx.later(T + delay, func l_ember() -> void:
+			if not is_instance_valid(s): return
 			var nd := ref.get_ref() as Node3D
 			if not is_instance_valid(nd): return
 			var p: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
-			var dir: Vector3 = fx.rdir()
-			BOOK.draw(fx, "lw_impact_embers", p, dir, fx.now, maxf(s.hull.L * 0.09, 0.35), 0.42, col, 2.6, dir * s.hull.L * 0.12, 1.0, 1.0, 6.0, null))
+			var dir: Vector3 = _outward_dir(nd, fx.rdir())
+			var L: float = float(s.hull.L)
+			var size := maxf(L * 0.09 * lerpf(1.0, 0.55, u), 0.22)
+			var life := lerpf(0.42, 0.24, u)
+			var speed := L * 0.12 * lerpf(1.0, 0.50, u)
+			BOOK.draw(fx, "lw_impact_embers", p, dir, fx.now, size, life, col, 2.6 * decay, dir * speed, 1.0, 1.0, 6.0, null))
 
 
 # Navy: every window and light stays on through the tell, then all die on one frame as the hull breaks, like a tripped breaker
@@ -437,64 +459,119 @@ static func _blackout(s, at: float) -> void:
 	s.set_meta("death_blackout_at", at)
 
 
-# Hullbreakers: the two biggest pieces tug on two glowing cables for 0.45 s, the cables snap with a jolt of sparks, scrap
-# canisters scatter, and two uneven cook-offs go off later.
+# Hullbreakers: the two biggest pieces tug on two glowing cables for up to 0.45 s (capped to tight gap separation),
+# the cables snap at the torn bulkhead anchors with sparks, scrap scatters, and two decaying cook-offs go off later.
 static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 	note(s, "tether")
+	wreck["tether_snapped"] = false
 	if nodes.size() >= 2:
 		var ra := weakref(nodes[0])
 		var rb := weakref(nodes[1])
 		var col: Color = _col(s, "rim", LOOK.core(s.faction))
 		for j in 9:
-			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, ra, rb, col, j == 8))
+			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, ra, rb, col, j, j == 8))
 	spawn_shreds(fx, s, s.to_world(s.hull.c), Vector3.ZERO, 3)
-	for t in [2.4 + fx.rng.randf() * 0.6, 4.0 + fx.rng.randf() * 1.2]:
+	var cook_times := [2.4 + fx.rng.randf() * 0.6, 4.0 + fx.rng.randf() * 1.2]
+	for ci in cook_times.size():
+		var t: float = cook_times[ci]
+		var late := ci > 0
 		fx.later(T + t, func l_cookoff() -> void:
-			if nodes.is_empty(): return
+			if not is_instance_valid(s) or nodes.is_empty(): return
 			var nd = nodes[posmod(int(t * 10.0), nodes.size())]
 			if not is_instance_valid(nd): return
 			var core = load("res://fx/layers/core.gd")
 			var anchor: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
 			# The smoke guard measures this detached burst against the moving piece, not the old ship.
 			var frame: Transform3D = nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
-			var soft: bool = fx.reduce_flashing or not fx.flash_at(anchor, fx.now, s.hull.L * 0.08, 28.0, 0.16)
-			core.soot_mantle(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, 0.16, 0.28)
-			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, 0.16, 0.28)
-			_wisp(fx, s, anchor, fx.now + 0.12, 1.4, s.hull.L * 0.12, Vector3.UP * s.hull.L * 0.05, 0.8, frame)
+			# Ryan Dec 9 rule 2: late cook-off (+4..5 s) steps down in beat, duration, smoke scale and stays soft.
+			var beat := 0.10 if late else 0.16
+			var dur := 0.22 if late else 0.28
+			var soft: bool = late or fx.reduce_flashing or not fx.flash_at(anchor, fx.now, s.hull.L * 0.08, 28.0, 0.16)
+			core.soot_mantle(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, beat, dur)
+			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, beat, dur)
+			_wisp(fx, s, anchor, fx.now + 0.12, 1.0 if late else 1.4, s.hull.L * (0.08 if late else 0.12),
+				Vector3.UP * s.hull.L * (0.035 if late else 0.05), 0.45 if late else 0.72, frame)
 			note(s, "cookoff"))
 
 
-static func _cables(fx, s, wreck: Dictionary, ra: WeakRef, rb: WeakRef, col: Color, snap: bool) -> void:
+# Pick up to two real bulkhead-anchored cable endpoint pairs between torn faces a and b within max_gap.
+static func _tether_pairs(s, a: Node3D, b: Node3D, max_gap: float) -> Dictionary:
+	var merid = load("res://fx/layers/meridian.gd")
+	var sa: PackedVector3Array = merid._world_sites(a)
+	var sb: PackedVector3Array = merid._world_sites(b)
+	if not sa.is_empty() and not sb.is_empty():
+		var opp: Dictionary = merid._closest_opposing_pairs(sa, sb, max_gap)
+		var pairs: Array = opp["pairs"]
+		var chosen: Array = []
+		if pairs.size() >= 2:
+			# Pick the closest pair plus the best spatially separated second pair so the two cables read distinctly.
+			chosen.append([pairs[0]["a"], pairs[0]["b"]])
+			var best_idx := 1
+			var best_sep := -1.0
+			for i in range(1, pairs.size()):
+				var sep := (pairs[0]["a"] as Vector3).distance_to(pairs[i]["a"] as Vector3)
+				if sep > best_sep:
+					best_sep = sep
+					best_idx = i
+			chosen.append([pairs[best_idx]["a"], pairs[best_idx]["b"]])
+		elif pairs.size() == 1:
+			chosen.append([pairs[0]["a"], pairs[0]["b"]])
+		return {
+			"pairs": chosen,
+			"snap_anchors": [sa[0], sb[0]] if chosen.is_empty() else [chosen[0][0], chosen[chosen.size() - 1][1]],
+			"over_gap": chosen.is_empty() and float(opp["min_gap"]) > max_gap,
+		}
+	# Fallback for simple fixtures without arc_sites: anchor at tear_site (never offset outside piece bounds).
+	var pa: Vector3 = a.to_global(a.get_meta("tear_site", Vector3.ZERO))
+	var pb: Vector3 = b.to_global(b.get_meta("tear_site", Vector3.ZERO))
+	var gap := pa.distance_to(pb)
+	var within := gap >= 0.01 and gap <= max_gap
+	return {
+		"pairs": [[pa, pb]] if within else [],
+		"snap_anchors": [pa, pb],
+		"over_gap": gap > max_gap,
+	}
+
+
+static func _cables(fx, s, wreck: Dictionary, ra: WeakRef, rb: WeakRef, col: Color, step_idx: int, snap: bool) -> void:
+	if not is_instance_valid(s) or bool(wreck.get("tether_snapped", false)):
+		return
 	var a := ra.get_ref() as Node3D
 	var b := rb.get_ref() as Node3D
 	if not is_instance_valid(a) or not is_instance_valid(b):
 		return
-	# Neon on PR 1666: the cables hold the two pieces back (their parting speed damped to 35%), and the snap lets them go
-	_hold(wreck, a, not snap)
-	_hold(wreck, b, not snap)
 	var L: float = s.hull.L
+	var max_gap: float = maxf(float(s.hull.W) * CABLE_MAX_GAP_SHARE, 0.5)
+	var info := _tether_pairs(s, a, b, max_gap)
+	var pairs: Array = info["pairs"]
+	var do_snap: bool = snap or bool(info["over_gap"])
+	# Neon on PR 1666: the cables hold the two pieces back (their parting speed damped to 35%), and the snap lets them go
+	_hold(wreck, a, not do_snap)
+	_hold(wreck, b, not do_snap)
 	var core = load("res://fx/layers/core.gd")
 	var spark_col: Color = _col(s, "spark", col)
-	for side in [-1.0, 1.0]:
-		var off := Vector3(0, L * 0.02, side * s.hull.W * 0.3)
-		var pa: Vector3 = a.to_global(a.get_meta("tear_site", Vector3.ZERO) + off)
-		var pb: Vector3 = b.to_global(b.get_meta("tear_site", Vector3.ZERO) + off)
-		var d: Vector3 = pb - pa
-		if d.length() < 0.01:
-			continue
-		if snap:
-			var mid: Vector3 = pa + d * 0.5
-			# Issue 3376 (RULEBOOK 6.9a): authored ember spray flipbook replacing untextured STREAK k==8 snap sparks.
+	if do_snap:
+		wreck["tether_snapped"] = true
+		var anchors: Array = info["snap_anchors"]
+		for side_i in 2:
+			var anchor_pt: Vector3 = anchors[mini(side_i, anchors.size() - 1)]
+			var face_nd: Node3D = a if side_i == 0 else b
+			# Issue 3376 + Ryan Dec 9 rule 3: anchor snap sparks on real torn bulkhead sites, never mid-air midpoint.
 			for k in 2:
-				var sd: Vector3 = fx.rdir()
-				BOOK.draw(fx, "lw_impact_embers", mid, sd, fx.now, maxf(L * 0.14, 0.55), 0.38, spark_col, 3.2, sd * L * 0.35, 1.0, 1.0, 8.0, null)
+				var sd: Vector3 = _outward_dir(face_nd, fx.rdir())
+				BOOK.draw(fx, "lw_impact_embers", anchor_pt, sd, fx.now, maxf(L * 0.14, 0.55), 0.38, spark_col, 2.8, sd * L * 0.32, 1.0, 1.0, 8.0, null)
 			for k in 6:
 				fx.rdir()
-		else:
-			# Issue 3376 (RULEBOOK 6.9a): authored Blender braided tether cable flipbook replacing RIBBON k==0 lines.
-			core.span_card(fx, null, pa, pb, fx.now, 0.08, maxf(L * 0.028, 0.16), "death_cable", s.faction, 3.2, null, core.FLAME)
-	if snap:
 		note(s, "tether_snap")
+		return
+	var power := lerpf(3.2, 2.2, clampf(float(step_idx) / 8.0, 0.0, 1.0))
+	for pair in pairs:
+		var pa: Vector3 = pair[0]
+		var pb: Vector3 = pair[1]
+		if pa.distance_to(pb) < 0.01:
+			continue
+		# Issue 3376 (RULEBOOK 6.9a): authored Blender braided tether cable flipbook replacing RIBBON k==0 lines.
+		core.span_card(fx, null, pa, pb, fx.now, 0.08, maxf(L * 0.028, 0.16), "death_cable", s.faction, power, null, core.FLAME)
 
 
 # A tethered piece's parting speed: held at 35% of what it had (kept in meta "tether_v"), then given back on the snap.
@@ -539,23 +616,31 @@ static func _implode(fx, s, center: Vector3, T: float) -> void:
 		var origin: Vector3 = pa.lerp(pb, 0.5) if use_mid else pa
 		var piece_frame: Transform3D = na.global_transform * Transform3D(Basis.IDENTITY, -(na.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 		var imp: MeshInstance3D = core.implode_card(fx, s, origin, at, 0.38, L * 0.52, s.faction, piece_frame)
-		var blend := 0.5 if is_instance_valid(nb) else 0.0
+		var blend := 0.5 if use_mid else 0.0
+		var gap_cap := float(s.hull.W) * CABLE_MAX_GAP_SHARE
 		if imp != null:
-			_death()._track_on_break(fx, imp, na, la, nb, lb, blend, at, 0.38)
+			_death()._track_on_break(fx, imp, na, la, nb, lb, blend, at, 0.38, gap_cap)
+		var tail_soot: MeshInstance3D = core.soot_mantle(fx, s, origin, Vector3.UP,
+			at + 0.25, s.death_tier, true, piece_frame, 0.14, 0.30, s.faction, false, Vector3.ZERO)
+		if tail_soot != null:
+			_death()._track_on_break(fx, tail_soot, na, la, nb, lb, blend, at + 0.25,
+				float((tail_soot.material_override as ShaderMaterial).get_shader_parameter("lifetime")), gap_cap)
 		var tail: MeshInstance3D = core.death_body(fx, s, origin, Vector3.UP,
 			at + 0.25, s.death_tier, true, piece_frame, 0.14, 0.30, s.faction, false, Vector3.ZERO)
 		if tail != null:
-			_death()._track_on_break(fx, tail, na, la, nb, lb, blend, at + 0.25, 0.30)
+			_death()._track_on_break(fx, tail, na, la, nb, lb, blend, at + 0.25, 0.30, gap_cap)
 		return
 	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
 	var origin: Vector3 = frame * contact.p if not contact.is_empty() else center
 	core.implode_card(fx, s if not contact.is_empty() else null, origin, at, 0.38, L * 0.52, s.faction, frame)
 	if not contact.is_empty():
+		core.soot_mantle(fx, s, origin, frame.basis * contact.n,
+			at + 0.25, s.death_tier, true, frame, 0.14, 0.30)
 		core.death_body(fx, s, origin, frame.basis * contact.n,
 			at + 0.25, s.death_tier, true, frame, 0.14, 0.30)
 
 
-# Chorus: two or three slow chitin twitches after the break (a piece jerks a little about a random axis), with a wet puff.
+# Chorus: two or three slow chitin twitches after the break (a piece jerks a little about a random axis), decaying over time.
 static func _twitch(fx, s, nodes: Array, T: float) -> void:
 	note(s, "twitch")
 	var n := 2 + posmod(hash(str(s.id)), 2)
@@ -564,29 +649,35 @@ static func _twitch(fx, s, nodes: Array, T: float) -> void:
 			break
 		var ref := weakref(nodes[j % nodes.size()])
 		var axis: Vector3 = fx.rdir()
+		var u := clampf(float(j) / float(maxi(n - 1, 1)), 0.0, 1.0)
+		var decay := lerpf(1.0, 0.42, u)
 		fx.later(T + 1.2 + j * 1.3 + fx.rng.randf() * 0.4, func l_twitch() -> void:
+			if not is_instance_valid(s): return
 			var nd := ref.get_ref() as Node3D
 			if not is_instance_valid(nd): return
-			# eased over about 0.25 s (Neon on PR 1666): a slow organic spasm, never a one-frame snap
+			# eased over about 0.25 s (Neon on PR 1666): a slow organic spasm, decaying across late twitches (Ryan Dec 9 rule 2)
 			for k in 8:
 				var w := smoothstep(0.0, 1.0, float(k + 1) / 8.0) - smoothstep(0.0, 1.0, float(k) / 8.0)
 				fx.later(fx.now + k * 0.032, func l_twitch_step() -> void:
+					if not is_instance_valid(s): return
 					var nd2 := ref.get_ref() as Node3D
 					if is_instance_valid(nd2):
-						nd2.rotate(axis, 0.07 * w)
+						nd2.rotate(axis, 0.07 * decay * w)
 						note(s, "twitch_step"))
 			if s.has_meta("death_rupture"):
 				var face: Array = nd.get_meta("rupture_face", [])
 				var debris = _death().LAYERS.mod("debris")
 				if debris != null and face.size() == 2:
 					debris.organic_jet(fx, s.get_meta("death_rupture"), nd.to_global(face[0]),
-						(nd.global_basis * (face[1] as Vector3)).normalized(), fx.now, s.hull.L * 0.065, 0.24, "twitch", nd)
+						(nd.global_basis * (face[1] as Vector3)).normalized(), fx.now, s.hull.L * 0.065 * decay,
+						0.24 * lerpf(1.0, 0.65, u), "twitch", nd)
 			else:
-				fx.spr(nd.global_position, fx.now, 1.6, LOOK.ichor(s.faction), 0.3, s.hull.L * 0.02, s.hull.L * 0.1, 20, Vector3.UP * s.hull.L * 0.04, 0.6))
+				fx.spr(nd.global_position, fx.now, 1.6 * lerpf(1.0, 0.65, u), LOOK.ichor(s.faction), 0.3 * decay,
+					s.hull.L * 0.02 * decay, s.hull.L * 0.1 * decay, 20, Vector3.UP * s.hull.L * 0.04 * decay, 0.6))
 
 
-# The cooling battlefield (issue 1587 section 4): 2 or 3 quiet pops on the wreck between AFTER_FROM and AFTER_TO seconds
-# after the break: a tiny ember burst or a faint short vent wisp. Pool sprites only.
+# The cooling battlefield (issue 1587 section 4 + Ryan Dec 9 rule 2): 2 or 3 quiet pops on the wreck between AFTER_FROM
+# and AFTER_TO seconds after the break, stepping down monotonically in brightness, scale and vent density as the wreck cools.
 static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 	var n := 2 + posmod(hash(str(s.id)) >> 3, 2)
 	var ember: bool = s.faction not in ["ithar", "chorus"]
@@ -595,18 +686,23 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 			break
 		var ref := weakref(nodes[(j * 3) % nodes.size()])
 		var at := T + lerpf(AFTER_FROM, AFTER_TO, (float(j) + fx.rng.randf() * 0.8) / float(n))
+		var u := clampf((at - T - AFTER_FROM) / maxf(AFTER_TO - AFTER_FROM, 0.01), 0.0, 1.0)
+		var decay := lerpf(0.65, 0.22, u)
 		fx.later(at, func l_after() -> void:
+			if not is_instance_valid(s): return
 			var nd := ref.get_ref() as Node3D
 			if not is_instance_valid(nd): return
 			var p: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
 			var L: float = s.hull.L
 			if ember and j % 2 == 0:
 				var ecol: Color = _col(s, "spark", LOOK.core(s.faction))
-				var ed: Vector3 = fx.rdir()
-				BOOK.draw(fx, "lw_impact_embers", p, ed, fx.now, maxf(L * 0.08, 0.30), 0.38, ecol, 2.2, ed * L * 0.06, 1.0, 1.0, 5.0, null)
+				var ed: Vector3 = _outward_dir(nd, fx.rdir())
+				BOOK.draw(fx, "lw_impact_embers", p, ed, fx.now, maxf(L * 0.08 * lerpf(0.85, 0.45, u), 0.18),
+					lerpf(0.36, 0.20, u), ecol, 2.2 * decay, ed * L * 0.06 * lerpf(0.85, 0.45, u), 1.0, 1.0, 5.0, null)
 			else:
 				var frame := nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
-				_wisp(fx, s, p, fx.now, 0.9, L * 0.025, Vector3.UP * L * 0.04, 0.22, frame)
+				_wisp(fx, s, p, fx.now, lerpf(0.90, 0.55, u), L * 0.025 * lerpf(1.0, 0.55, u),
+					Vector3.UP * L * 0.04 * lerpf(1.0, 0.55, u), 0.22 * lerpf(1.0, 0.40, u), frame)
 			note(s, "after"))
 	note(s, "after_%d" % n)
 
@@ -619,9 +715,21 @@ static func _mini_pop(fx, s, p: Vector3, T: float) -> void:
 	var scol: Color = _col(s, "spark", LOOK.core(s.faction))
 	match s.faction:
 		"hegemony":
-			for j in 2:
-				var d: Vector3 = fx.rdir()
-				core.span_card(fx, null, p, p + d * L * 0.38, T + j * 0.06, 0.18, maxf(L * 0.05, 0.22), "death_arc", s.faction, 3.8)
+			# Ryan Dec 9 rule 3: never shoot unanchored mid-air arc tips into empty space; use Meridian's anchored pop
+			# or clamp fallback endpoints onto real hull plating.
+			var merid = load("res://fx/layers/meridian.gd")
+			if merid.active(s):
+				merid.pop(fx, s, p, Vector3.UP, T, fx.reduce_flashing, null, 0.65)
+				for j in 2: fx.rdir()
+			else:
+				var h = s.hull
+				var xf_s: Transform3D = s.xf()
+				for j in 2:
+					var d: Vector3 = fx.rdir()
+					var hit: Dictionary = h.contact_surface(xf_s.affine_inverse() * p, xf_s.basis.inverse() * d, true)
+					var q: Vector3 = xf_s * (hit["p"] as Vector3) if not hit.is_empty() else p
+					if p.distance_to(q) >= 1e-3 and p.distance_to(q) <= maxf(float(h.W) * 0.65, 0.5):
+						core.span_card(fx, null, p, q, T + j * 0.06, 0.18, maxf(L * 0.045, 0.18), "death_arc", s.faction, 3.4 - 0.6 * float(j))
 		"ithar":
 			var d: Vector3 = fx.rdir()
 			BOOK.draw(fx, "lw_impact_shards", p, d, T, maxf(L * 0.24, 0.55), 0.50, scol, 2.6, d * L * 0.5, 1.0, 1.0, 8.0, null)

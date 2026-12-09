@@ -62,7 +62,7 @@ const POP_REACH := 0.52
 
 static func active(src) -> bool:
 	if not (src is Object) or not is_instance_valid(src): return false
-	if src.squadron or src.faction != FACTION or src.has_meta("death_melt"): return false
+	if src.get("squadron") == true or src.get("faction") != FACTION or src.has_meta("death_melt"): return false
 	return str(LOOK.of(FACTION).get("death", {}).get("style", "")) == "arc"
 
 
@@ -243,15 +243,17 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 	var L: float = src.hull.L
 	var W: float = src.hull.W
 	var b := clampf(beat, 0.25, 1.0)
+	var b_u := clampf((b - 0.25) / 0.75, 0.0, 1.0)
 	var nn := n.normalized() if n.length_squared() > 1e-6 else Vector3.UP
 	var along := tear_dir(src, nn, frame)
 	along = (along - nn * along.dot(nn))
 	along = along.normalized() if along.length_squared() > 1e-6 else nn.cross(Vector3.RIGHT).normalized()
 	var half := minf(L * POP_SHARE * b, W * GAP_SHARE)
-	card(fx, src, "pop", p, along, at, half / POP_REACH * 2.0, 1.5 if not soft else 0.7, soft, frame, 1.0,
+	var pop_power := lerpf(0.85, 1.50, b_u) if not soft else lerpf(0.45, 0.70, b_u)
+	card(fx, src, "pop", p, along, at, half / POP_REACH * 2.0, pop_power, soft, frame, lerpf(0.76, 1.0, b_u),
 		Vector3.ZERO, 1.0, _r(p, 1, 0.0, TAU))
 	if fx.quality == "low": return
-	card(fx, src, "sparks", p, nn, at + 0.01, half * 2.4, 1.2, soft, frame, 0.7,
+	card(fx, src, "sparks", p, nn, at + 0.01, half * 2.4, lerpf(0.65, 1.20, b_u), soft, frame, lerpf(0.50, 0.70, b_u),
 		src.get_meta("death_velocity", Vector3.ZERO) * 0.5, 1.0, _r(p, 2, -0.35, 0.35))
 
 
@@ -287,18 +289,20 @@ static func chain_sparks(fx, s, p: Vector3, n: Vector3, inherited: Vector3) -> v
 
 
 ## A busbar arc across the gap (fx_death _arc_strike_inner), end to end on the two torn faces, and a fork off it.
-static func arc(fx, s, a: Vector3, b: Vector3) -> void:
+static func arc(fx, s, a: Vector3, b: Vector3, decay := 1.0) -> void:
 	var d := b - a
 	if d.length() < 1e-3: return
+	var k := clampf(decay, 0.35, 1.0)
 	var v := int(_r(a + b, 13, 0.0, 3.999))
 	var flip := _r(a, 14, 0.0, 1.0) > 0.5
-	arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65, false, null, 1.0,
+	arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65 * k, false, null, lerpf(0.75, 1.0, k),
 		_seen(fx, d), PI if _r(a, 9, 0.0, 1.0) > 0.5 else 0.0, v, flip)
-	fork(fx, s, a, b, v)
+	if k >= 0.80:
+		fork(fx, s, a, b, v, k)
 
 
 ## A fork off one busbar arc: a short, dim tapered branch anchored tight along the parent path (never jutting into void).
-static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
+static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0, decay := 1.0) -> void:
 	var d := a.distance_to(b)
 	if d < 1e-3 or fx.quality == "low": return
 	var dir := (b - a) / d
@@ -314,7 +318,7 @@ static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
 	var e: Vector3 = o + (dir * 0.92 + side * 0.32).normalized() * flen
 	var fd := e - o
 	var fv := parent_v + 1 + int(_r(a + b, 15, 0.0, 2.999))
-	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
+	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72 * clampf(decay, 0.4, 1.0), false, null, 0.52,
 		_seen(fx, fd), 0.0, fv, _r(b, 16, 0.0, 1.0) > 0.5)
 
 
@@ -414,7 +418,7 @@ static func _same_face_pair(sites: PackedVector3Array, max_span: float, min_span
 static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, count: int) -> void:
 	var na = ra.get_ref()
 	var nb = rb.get_ref()
-	if not is_instance_valid(na) or not is_instance_valid(nb) or fx.ships.get(s.id) != s: return
+	if not is_instance_valid(s) or not is_instance_valid(na) or not is_instance_valid(nb) or fx.ships.get(s.id) != s: return
 	var idx := clampi(ti, 0, TICKS.size() - 1)
 	var W: float = float(s.hull.W)
 	var sa := _world_sites(na as Node3D)
@@ -490,11 +494,15 @@ static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, coun
 
 static func _face_pop(fx, s, ref: WeakRef, i: int) -> void:
 	var node = ref.get_ref()
-	if not is_instance_valid(node) or fx.ships.get(s.id) != s: return
+	if not is_instance_valid(s) or not is_instance_valid(node) or fx.ships.get(s.id) != s: return
 	var p := _site(node, 60 + i, (node as Node3D).global_position + Vector3.ONE * float(i))
 	if not p.is_finite(): return
 	var frame: Transform3D = (node as Node3D).global_transform * Transform3D(Basis.IDENTITY, -((node as Node3D).get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var tear: Vector3 = (node as Node3D).get_meta("tear_n", Vector3.ZERO)
 	var n := ((node as Node3D).global_basis * tear).normalized() if tear.length_squared() > 1e-6 else frame.basis.y.normalized()
-	pop(fx, s, p, n, fx.now, false, frame, 0.55)
-	(s.get_meta("death_face_pops", []) as Array).append(fx.now)
+	# Monotonic aftermath decay across the 6 post-split face pops (+0.45 s to +2.20 s).
+	var u := clampf(float(i) / float(maxi(FACE_POPS.size() - 1, 1)), 0.0, 1.0)
+	var beat := lerpf(0.58, 0.26, u)
+	pop(fx, s, p, n, fx.now, u >= 0.65, frame, beat)
+	if not s.has_meta("death_face_pops"): s.set_meta("death_face_pops", [])
+	(s.get_meta("death_face_pops") as Array).append(fx.now)

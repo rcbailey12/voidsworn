@@ -28,6 +28,14 @@ if ($doneTxt -notmatch [regex]::Escape($s8)) {
   Write-Output "STITCH FAILED: $donePath does not match pin $s8 (found: $($doneTxt.Trim()))"
   exit 4
 }
+$commitPath = Join-Path $RunDir 'commit.txt'
+if (Test-Path $commitPath) {
+  $commitTxt = (Get-Content -Raw $commitPath).Trim()
+  if ($commitTxt -ine $Sha) {
+    Write-Output "STITCH FAILED: $commitPath pin mismatch (expected $Sha, found '$commitTxt')"
+    exit 4
+  }
+}
 $momentsDir = Join-Path $RunDir 'moments'
 if (-not (Test-Path $momentsDir)) { Write-Output "STITCH FAILED: missing moments folder $momentsDir"; exit 4 }
 
@@ -76,8 +84,8 @@ foreach ($item in $expected) {
   $firstPng = Join-Path $dirPath 'f000.png'
   $lastName = 'f{0:D3}.png' -f ($item.Frames - 1)
   $lastPng = Join-Path $dirPath $lastName
-  if ($pngs.Count -lt $item.Frames -or -not (Test-Path $firstPng) -or -not (Test-Path $lastPng)) {
-    Write-Output "CLIP FAILED $folderName : found $($pngs.Count) frames, expected $($item.Frames) (f000..$lastName)"
+  if ($pngs.Count -ne $item.Frames -or -not (Test-Path $firstPng) -or -not (Test-Path $lastPng)) {
+    Write-Output "CLIP FAILED $folderName : found $($pngs.Count) frames, expected exactly $($item.Frames) (f000..$lastName)"
     $bad++
     continue
   }

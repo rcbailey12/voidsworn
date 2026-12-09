@@ -158,6 +158,7 @@ uniform float soot = 0.0;
 uniform bool has_soot_map = false;
 uniform bool is_flash_card = false;
 uniform bool is_soot_card = false;
+uniform float flip_life = 0.0;
 uniform vec3 velocity = vec3(0.0);
 uniform vec3 push_dir = vec3(0.0, 1.0, 0.0);
 uniform vec3 span_axis = vec3(0.0);
@@ -233,7 +234,11 @@ void fragment() {
 	float pk = mix(punch, 1.0, calm);
 
 	// Advance smoothly across the authored bake's active cells.
-	float play_age = mix(age, max(0.0, (age - 0.35) / 0.65), calm * 0.45);
+	// When flip_life > 0 (separate soot mantle card), keep flipbook playback locked to the core card's frame timing
+	// so the dark mantle never slides off the fire shape, then hold the final expanded smoke cell while fading out.
+	float f_life = flip_life > 0.0 ? flip_life : lifetime;
+	float flip_age = clamp(t / max(f_life, 0.001), 0.0, 1.0);
+	float play_age = mix(flip_age, max(0.0, (flip_age - 0.35) / 0.65), calm * 0.45);
 	float frame = mix(frame_range.x, frame_range.y, clamp(play_age, 0.0, 1.0));
 	float a = floor(frame);
 	float b = min(a + 1.0, frame_range.y);
@@ -298,24 +303,20 @@ void fragment() {
 		col = fl_col * power * fx_gain;
 		alpha = pow(clamp(gas.a * atlas_grade.y, 0.0, 1.0), 0.95) * smoothstep(0.02, 0.16, fl_h) * (1.0 - smoothstep(0.45, 1.0, age)) * depth_soft * soft_env;
 	} else if (is_soot_card) {
-		// Dedicated separate authored smoke/soot/obsidian mantle layer (issue 3376 run 2):
+		// Dedicated separate authored smoke/soot/obsidian mantle layer (issue 3376 run 2 & run 3):
 		// sorted behind the hot core (render_priority 0) so the core picture stays soot 0.0 while
-		// smoky and void deaths keep their dark faction-tinted volumetric mantle rising and outliving the flame.
+		// smoky and void deaths keep their dark faction-tinted volumetric mantle in step with the core,
+		// with pure smoke colour and zero fire ember glow.
 		if (mode >= 1.5) {
 			float void_w = clamp(soot, 0.0, 1.0) * (has_soot_map ? 0.96 : 0.65);
-			float void_env = smoothstep(0.02, 0.14, age) * (1.0 - smoothstep(0.68, 1.0, age));
+			float void_env = smoothstep(0.02, 0.14, flip_age) * (1.0 - smoothstep(0.68, 1.0, age));
 			float void_a = void_w * soot_mask * cov * void_env;
 			col = soot_col * mix(0.22, 0.95, lit) * fx_gain;
 			alpha = void_a * depth_soft * soft_env;
 		} else {
-			float heat = clamp(pow(baked_heat, 0.82) * H * mix(0.76, 1.18, lit), 0.0, 1.0);
-			vec3 deep_red = flame_grade(ember_col * (0.48 + 0.90 * smoothstep(0.05, 0.34, heat)) * power * fx_gain, mix(0.62, 0.38, calm));
-			float soot_env = smoothstep(0.04, 0.22, age) * (1.0 - smoothstep(0.68, 1.0, age));
+			float soot_env = smoothstep(0.04, 0.22, flip_age) * (1.0 - smoothstep(0.68, 1.0, age));
 			float soot_a = clamp(soot, 0.0, 1.0) * soot_mask * cov * soot_env * 0.78;
-			vec3 soot_lit = soot_col * mix(0.28, 1.45, lit * lit) * fx_gain;
-			// Faint ember underglow where soot hugs hot ridges, never muddy grey-orange wash.
-			soot_lit += deep_red * smoothstep(0.16, 0.36, heat) * 0.28;
-			col = soot_lit;
+			col = soot_col * mix(0.28, 1.45, lit * lit) * fx_gain;
 			alpha = soot_a * depth_soft * soft_env;
 		}
 	} else if (mode < 0.5) {
@@ -551,6 +552,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	m.set_shader_parameter("has_soot_map", atlas_kind in SOOT_MAP_KINDS)
 	m.set_shader_parameter("is_flash_card", false)
 	m.set_shader_parameter("is_soot_card", false)
+	m.set_shader_parameter("flip_life", 0.0)
 	m.set_shader_parameter("impact_star", false)
 	m.set_shader_parameter("impact_tight", false)
 	m.set_shader_parameter("span_axis", Vector3.ZERO)
@@ -601,7 +603,7 @@ static func soot_mantle(fx, src, p: Vector3, n: Vector3, at: float, tier: String
 		station := false, vel_override: Variant = null) -> MeshInstance3D:
 	if not p.is_finite() or duration <= 0.0: return null
 	var fac: String = src.faction if src != null else faction
-	if not station and fac == "chorus": return null
+	if not station and (fac == "chorus" or MERIDIAN.active(src)): return null
 	var is_melt: bool = src != null and DEATH.melting(src)
 	var amount := soot_amount(fac, tier, station, is_melt)
 	if amount <= 0.0: return null
@@ -632,6 +634,7 @@ static func soot_mantle(fx, src, p: Vector3, n: Vector3, at: float, tier: String
 	var m := mi.material_override as ShaderMaterial
 	m.render_priority = 0
 	m.set_shader_parameter("is_soot_card", true)
+	m.set_shader_parameter("flip_life", duration)
 	m.set_shader_parameter("max_extent", hull_cap)
 	m.set_shader_parameter("heat_hold", minf(HEAT_HOLD, duration * 0.34))
 	return mi
@@ -674,7 +677,8 @@ static func span_card(fx, src, a: Vector3, b: Vector3, at: float, life: float, w
 	var m := mi.material_override as ShaderMaterial
 	m.render_priority = 2
 	m.set_shader_parameter("span_axis", delta / length)
-	m.set_shader_parameter("span_width", maxf(width, length * 0.14))
+	# Cap cross-gap card thickness so longer spans never balloon into wide ribbons (Ryan Dec 9 rule 1).
+	m.set_shader_parameter("span_width", minf(maxf(width, length * 0.10), maxf(width * 1.8, 0.35)))
 	m.set_shader_parameter("heat_hold", life * 0.5)
 	return mi
 
