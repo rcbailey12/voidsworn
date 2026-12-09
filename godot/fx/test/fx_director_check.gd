@@ -20,6 +20,7 @@ const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
 const INST := preload("res://fx/fx_instance_shader.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SPECIAL := preload("res://fx/fx_special.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const FACTIONS := ["voidsworn", "ithar", "corsair", "hegemony", "deathless", "chorus"]
 const DT := 1.0 / 60.0
 var failures := 0
@@ -673,8 +674,24 @@ func _run() -> void:
 	await _frame_marks()
 	await _rank_and_reset()
 	await _blast_shadow_filter()
+	# Issue 3123: the layered weapon effects are the default, and their impact layer draws baked thread pieces in place of
+	# today's spark streaks (they ask the director as flipbooks). The counts below are today's pictures, so they run with
+	# the switch off; the layered default runs after them and must thin its own background pieces too.
+	var old_split := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "off")
+	LAYERS.reset()
 	var a: Dictionary = await _stress(false)
 	var b: Dictionary = await _stress(true)
+	OS.set_environment("VS_LAYER_SPLIT", "")
+	LAYERS.reset()
+	var la: Dictionary = await _stress(false)
+	var lb: Dictionary = await _stress(true)
+	OS.set_environment("VS_LAYER_SPLIT", old_split)
+	LAYERS.reset()
+	var lrow: Array = (lb["director"]["counts"] as Dictionary).get("flipbook", [0, 0, 0])
+	check(int(lrow[1]) > 0, "layered default, director on: background weapon pieces thin under load (%s)" % str(lrow))
+	check(int(lrow[2]) > 0, "layered default, director on: the key shot keeps its weapon pieces (%s)" % str(lrow))
+	check(int(lb["peak"]["draws"]) < int(la["peak"]["draws"]), "layered default: fewer effect draws with the director on (%d vs %d)" % [lb["peak"]["draws"], la["peak"]["draws"]])
 	var ca: Dictionary = a["director"]["counts"]
 	var cb: Dictionary = b["director"]["counts"]
 	check(int(a["gas_batched"]) == 0, "director off: every puff is today's picture")
