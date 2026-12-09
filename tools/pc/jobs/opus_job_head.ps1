@@ -82,7 +82,7 @@
 #                                              keeping ships_snapshot_hashes.txt and ships_snapshot_identity.txt.
 #   diskcheck <attempt> <checkout name>        issue 3504: check free disk space before creating a second checkout.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'diskcheck', 'tracked', 'shipcheck', 'shipsnapshot', 'shipverify', 'dropships', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'diskcheck', 'tracked', 'shipcheck', 'shipsnapshot', 'shipverify', 'dropships', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport', 'attemptimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot,
       [string[]]$Paths, [string[]]$Evidence)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
@@ -3981,6 +3981,42 @@ switch ($Action) {
       if ($last.attempt -cne $attempt -or -not $ledger -or $ledger.token -cne $held.Token) { throw 'slot import ledger does not match this lease' }
       Update-SlotImport $dir $repo $D $B $ledger
     } finally { $lock.Dispose() }
+  }
+  'attemptimport' {
+    if ($B -notin 'begin', 'complete', 'resume', 'checkpoint') { throw 'unknown attempt import phase' }
+    $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if ($problem = Get-AttemptProblem $attempt) { throw $problem }
+    Assert-NoLinks $attempt
+    $attemptDir = Get-Item -LiteralPath $attempt -Force
+    if ($attemptDir.Name -cnotmatch '\Aout_\d{8}_\d{6}_\d+\z') { return }
+    $jobHome = $attemptDir.Parent
+    if (-not (Test-PlainDir $jobHome) -or $jobHome.Name -ieq 'slots') { return }
+    if ((Test-Path -LiteralPath (Join-Path $attempt 'slot.txt')) -or
+        (Test-Path -LiteralPath (Join-Path $attempt 'slots.txt'))) { return }
+    $checkoutsFile = Join-Path $attempt 'checkouts.txt'
+    Assert-NoLinks $checkoutsFile
+    if (-not (Test-Path -LiteralPath $checkoutsFile -PathType Leaf)) { return }
+    $project = [IO.Path]::GetFullPath($C).TrimEnd('\', '/')
+    $repo = Split-Path -Parent $project
+    $checkoutName = Split-Path -Leaf $repo
+    if ((Split-Path -Leaf $project) -ine 'godot' -or (Split-Path -Parent $repo) -ine $attempt -or
+        $checkoutName -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z') { return }
+    Assert-NoLinks $project
+    if (-not (Test-PlainDir (Get-Item -LiteralPath $repo -Force -ErrorAction SilentlyContinue)) -or
+        -not (Test-PlainDir (Get-Item -LiteralPath $project -Force -ErrorAction SilentlyContinue)) -or
+        -not (Test-Path -LiteralPath (Join-Path $project 'project.godot') -PathType Leaf)) { return }
+    $pins = @()
+    foreach ($line in [IO.File]::ReadAllLines($checkoutsFile)) {
+      if ($line -imatch '\A([A-Za-z0-9_-]{1,40}) ([0-9a-f]{40})\z' -and $Matches[1] -ceq $checkoutName) {
+        $pins += $Matches[2].ToLowerInvariant()
+      }
+    }
+    $uniquePins = @($pins | Select-Object -Unique)
+    if ($uniquePins.Count -ne 1) { return }
+    $repoGitDir = (Run-Git -C $repo rev-parse --git-dir) | Select-Object -Last 1
+    $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
+    if ($repoGitDir -cne '.git' -or $head -cne $uniquePins[0]) { return }
+    Update-AttemptImport $jobHome $attempt $checkoutName $repo $D $B
   }
   'slotdropcache' {
     $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))

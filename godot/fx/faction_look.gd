@@ -23,6 +23,7 @@ const FALLBACK := "voidsworn"
 
 static var _cache: Dictionary = {}
 static var _warned_factions := {}
+static var _cache_lock := Mutex.new()
 
 
 static func _col(v) -> Variant:
@@ -32,13 +33,17 @@ static func _col(v) -> Variant:
 
 
 static func table() -> Dictionary:
+	_cache_lock.lock()
 	if not _cache.is_empty():
-		return _cache
+		var ready := _cache
+		_cache_lock.unlock()
+		return ready
 	var f := FileAccess.open(PATH, FileAccess.READ)
-	var raw = JSON.parse_string(f.get_as_text()) if f != null else null
+	var raw: Variant = JSON.parse_string(f.get_as_text()) if not is_same(f, null) else null
 	if not (raw is Dictionary):
 		push_error("faction_look: cannot read " + PATH)
 		raw = {}
+	var parsed := {}
 	for id in raw:
 		if String(id).begins_with("_"):
 			continue
@@ -57,8 +62,10 @@ static func table() -> Dictionary:
 				d[k] = [float(v[0]), float(v[1]), float(v[2])]
 			else:
 				d[k] = _col(v)
-		_cache[String(id)] = d
-	return _cache
+		parsed[String(id)] = d
+	_cache = parsed
+	_cache_lock.unlock()
+	return parsed
 
 
 static func of(faction: String) -> Dictionary:
@@ -66,15 +73,22 @@ static func of(faction: String) -> Dictionary:
 	var id := faction.to_lower()
 	if t.has(id):
 		return t[id]
+	var warn := false
+	_cache_lock.lock()
 	if not _warned_factions.has(id):
 		_warned_factions[id] = true
+		warn = true
+	_cache_lock.unlock()
+	if warn:
 		push_warning("FX faction '%s' is unknown. Using '%s'." % [id, FALLBACK])
 	return t.get(FALLBACK, {})
 
 
 # Drop the cache (a look editor or a test that rewrites the json).
 static func reload() -> void:
+	_cache_lock.lock()
 	_cache = {}
+	_cache_lock.unlock()
 
 
 # Issue 1205 (R333): the one source for faction effect colours outside fx/. hull_table's old FAC3D table (windows,
