@@ -34,6 +34,9 @@ const queueTokenValid = token => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const requeueName = token => `gpu_requeue_${token}.json`;
 const progressName = ({ jobKey, queueToken }) => queueTokenValid(queueToken) && typeof jobKey === 'string' && /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(jobKey)
   ? path.join('queue', 'logs', `${jobKey.toLowerCase()}.gpu-started.json`) : null;
+const PEAK_HISTORY_FILE = path.join('queue', 'logs', 'gpu_peak_ram_history.json');
+const PEAK_HISTORY_LIMIT = 5;
+const MIN_PEAK_SAMPLES = 2;
 class RequeueOnCurrentTools extends Error {}
 function currentTools(root) {
   try { return fs.readFileSync(path.join(root, 'tools_live', 'current.txt'), 'utf8').trim(); }
@@ -189,6 +192,139 @@ function measuredDiskBytes(value) {
   if (value === undefined || value === '') return undefined;
   if (!/^(?:0|[1-9][0-9]{0,14})$/.test(value)) throw new Error('invalid measured GPU disk bytes');
   return Number(value);
+}
+
+function normalizeBatKey(name) {
+  const base = path.win32.basename(String(name || '').trim()).toLowerCase();
+  return /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(base) ? base : '';
+}
+
+function normalizePeakEntry(item) {
+  if (!item || typeof item !== 'object') return null;
+  const peakWsMb = Number(item.peak_ws_mb);
+  const peakPrivateMb = Number(item.peak_private_mb);
+  const durationSec = Number(item.duration_s);
+  if (!Number.isFinite(peakWsMb) || peakWsMb < 0 || !Number.isFinite(peakPrivateMb) || peakPrivateMb < 0 ||
+      !Number.isFinite(durationSec) || durationSec < 0) return null;
+  const out = {
+    at: typeof item.at === 'string' && item.at ? item.at : '',
+    peak_ws_mb: Math.round(peakWsMb * 10) / 10,
+    peak_private_mb: Math.round(peakPrivateMb * 10) / 10,
+    duration_s: Math.round(durationSec * 10) / 10
+  };
+  if (item.samples !== undefined) {
+    const samples = Number(item.samples);
+    if (!Number.isSafeInteger(samples) || samples < 0) return null;
+    out.samples = samples;
+  }
+  if (item.ask_ram_gb !== undefined) {
+    const ask = Number(item.ask_ram_gb);
+    if (Number.isFinite(ask) && ask > 0) out.ask_ram_gb = ask;
+  }
+  if (item.skipped_ticks !== undefined) {
+    const skipped = Number(item.skipped_ticks);
+    if (!Number.isSafeInteger(skipped) || skipped < 0) return null;
+    out.skipped_ticks = skipped;
+  }
+  return out;
+}
+
+function parsePeakHistory(raw) {
+  if (!raw || !String(raw).trim()) return { bats: {} };
+  let parsed;
+  try { parsed = JSON.parse(String(raw).replace(/^\uFEFF/, '')); }
+  catch (e) { if (e instanceof SyntaxError) return { bats: {} }; throw e; }
+  const source = parsed && typeof parsed === 'object' && parsed.bats && typeof parsed.bats === 'object' ? parsed.bats : null;
+  if (!source) return { bats: {} };
+  const bats = {};
+  for (const [rawKey, list] of Object.entries(source)) {
+    const key = normalizeBatKey(rawKey);
+    if (!key || !Array.isArray(list)) continue;
+    const valid = list.map(normalizePeakEntry).filter(Boolean).slice(-PEAK_HISTORY_LIMIT);
+    if (valid.length) bats[key] = valid;
+  }
+  return { bats };
+}
+
+function readPeakHistory(root) {
+  try {
+    return parsePeakHistory(fs.readFileSync(path.join(root, PEAK_HISTORY_FILE), 'utf8'));
+  } catch (e) {
+    if (e.code === 'ENOENT') return { bats: {} };
+    throw e;
+  }
+}
+
+async function recordPeakHistory(root, batName, entry, { tx = transaction, minSamples = MIN_PEAK_SAMPLES } = {}) {
+  const key = normalizeBatKey(batName);
+  const normalized = normalizePeakEntry(entry);
+  if (!key || !normalized || !(normalized.peak_ws_mb > 0)) return null;
+  if (normalized.samples !== undefined && normalized.samples < minSamples) return null;
+  return tx(() => {
+    const history = readPeakHistory(root);
+    const list = [...(history.bats[key] || []), normalized].slice(-PEAK_HISTORY_LIMIT);
+    history.bats[key] = list;
+    const target = path.join(root, PEAK_HISTORY_FILE);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const temp = target + '.tmp-' + crypto.randomUUID();
+    try {
+      fs.writeFileSync(temp, JSON.stringify(history, null, 2) + '\n', { flag: 'wx' });
+      fs.renameSync(temp, target);
+    } catch (e) {
+      try { fs.unlinkSync(temp); } catch { /* ignore */ }
+      throw e;
+    }
+    return list;
+  });
+}
+
+function lastPeakForBat(root, batName, history = null, { fullOnly = false } = {}) {
+  const key = normalizeBatKey(batName);
+  if (!key) return null;
+  const data = history || readPeakHistory(root);
+  const list = data?.bats?.[key];
+  if (!Array.isArray(list)) return null;
+  // A run whose sampler skipped ticks for another worker's timing claim (issue 3471 run 3) may have missed its real peak.
+  const usable = fullOnly ? list.filter(entry => !(entry.skipped_ticks > 0)) : list;
+  return usable.length ? usable[usable.length - 1] : null;
+}
+
+// Issue 3471 run 3 (Artoo on PR 3480): no RAM sampling while any worker holds a timing claim. Reads the same claim files
+// admission reads (gpu_slot_N, gpu_solo, gpu_wait_*, gpu_timing_window) with no lock and no process lookup, since a
+// lookup would start PowerShell inside the timed run. Any solo-mode record, any unreadable record or an open timing
+// window counts, live or not: a skipped tick costs one sample, a sampled tick can cost a bench (fail closed).
+// Returns a short reason, or '' when no timing claim is present.
+function timingClaimPresent(root) {
+  const slots = new Slots(root);
+  for (const [name, { item }] of slots.snapshot()) {
+    if (item === undefined) return `unreadable claim ${name}`;
+    if (item?.mode === 'solo') return `timing claim ${name} (${item.issue || item.jobKey || 'unlabelled'})`;
+  }
+  const tokens = slots.windowTokens();
+  if (tokens === null) return 'unreadable gpu_timing_window';
+  if (tokens.length) return 'gpu_timing_window open';
+  return '';
+}
+
+function checkStagedRamAsk(root, batName, askRamGiB, { mode = 'staged', history = null, minSamples = MIN_PEAK_SAMPLES } = {}) {
+  if (mode !== 'staged' || !Number.isFinite(askRamGiB) || askRamGiB <= 0) return null;
+  const last = lastPeakForBat(root, batName, history, { fullOnly: true });
+  if (!last || !(last.peak_ws_mb > 0)) return null;
+  if (last.samples !== undefined && last.samples < minSamples) return null;
+  const askRamMb = askRamGiB * 1024;
+  if (!(askRamMb > 2 * last.peak_ws_mb)) return null;
+  const ratio = askRamMb / last.peak_ws_mb;
+  const peakGiB = (last.peak_ws_mb / 1024).toFixed(2);
+  const label = path.win32.basename(String(batName || '').trim()) || normalizeBatKey(batName);
+  return {
+    bat: normalizeBatKey(batName),
+    askRamGiB,
+    askRamMb: Math.round(askRamMb * 10) / 10,
+    peakWsMb: last.peak_ws_mb,
+    peakPrivateMb: last.peak_private_mb,
+    ratio,
+    warning: `GPU RAM ask warning ${label}: staged ask ${askRamGiB} GiB (${Math.round(askRamMb)} MB) is ${ratio.toFixed(1)}x (>2x) last measured peak ${last.peak_ws_mb} MB (${peakGiB} GiB ws, ${last.peak_private_mb} MB private)`
+  };
 }
 
 function decision(holder, resources, active, pending, reserved, limits = policy) {
@@ -442,10 +578,27 @@ class Slots {
     try { return /^GPU cleared(?:\s*:.*)?$/i.test(fs.readFileSync(path.join(this.root, 'gpu_go.txt'), 'utf8').split(/\r?\n/)[0].trim()); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
   }
+  checkStagedRamAsk(batName, askRamGiB, mode = 'staged') {
+    try { return checkStagedRamAsk(this.root, batName, askRamGiB, { mode }); }
+    catch { return null; }
+  }
   requeueReceipt(token) {
     if (!queueTokenValid(token)) return null;
     try { return this.read(requeueName(token)); }
     catch (e) { if (e instanceof SyntaxError) return null; throw e; }
+  }
+  writeProgress(holder, meta = {}) {
+    const progress = progressName(holder);
+    if (!progress) return false;
+    this.write(progress, { queueToken: holder.queueToken, ...meta });
+    return true;
+  }
+  async recordProgress(holder, { step = '', kind = 'step', tx = transaction } = {}) {
+    if (!progressName(holder)) return false;
+    return tx(() => {
+      if (this.requeueReceipt(holder.queueToken)?.jobKey === holder.jobKey) return false;
+      return this.writeProgress(holder, { kind, ...(step ? { step: String(step) } : {}) });
+    });
   }
   retireOldWaiter(holder, held, entry) {
     const { queueToken, toolsVersion, jobKey } = holder;
@@ -457,7 +610,7 @@ class Slots {
     const current = currentTools(this.root);
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(current) || current.endsWith('.') ||
         current.toLowerCase() === toolsVersion.toLowerCase()) return;
-    // Requeue starts the whole batch over. Once this attempt has started a GPU command, let it finish on its pin.
+    // Requeue starts the whole batch over. Once this attempt has started a GPU command or passed any step, let it finish on its pin.
     const progress = progressName(holder);
     if (progress) {
       try { if (this.read(progress)?.queueToken === queueToken) return; }
@@ -554,10 +707,9 @@ class Slots {
       if (!entries.size) throw new Error('GPU claim to update was not found');
       if (action === 'track') {
         const { item } = entries.values().next().value;
-        const progress = progressName(item);
         // Record this before the child resumes. Even a failed command can leave work a replay must not repeat.
         // One receipt per batch name, scoped to this queue attempt, survives release of the individual GPU claim.
-        if (progress) this.write(progress, { queueToken: item.queueToken });
+        this.writeProgress(item, { kind: 'gpu' });
       }
       const changes = action === 'track' ? { child: identities[0], trackedAt: Date.now() } : { state: 'orphaned_child', survivors: identities };
       for (const [name, { item }] of entries) this.write(name, { ...item, ...changes });
@@ -722,6 +874,13 @@ async function main() {
     await slots.update(issue, action, identities);
     return;
   }
+  if (action === 'record-progress') {
+    await slots.recordProgress({
+      jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
+      queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    }, { step: issue || '', kind: pid || 'step' });
+    return;
+  }
   if (action !== 'acquire' || !['shared', 'solo'].includes(mode)) throw new Error('Usage: gpu_slots.js acquire ROOT ISSUE PID shared|solo [WEIGHT]');
   const lane = codeOnlyLane(process.env.PC_GPU_LANE, process.cwd());
   if (lane) throw new Error(`Lane ${lane} is code only; GPU work refused`);
@@ -731,6 +890,7 @@ async function main() {
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
     weight: gpuWeight, started: new Date().toISOString(),
     jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
+    ...(process.env.PC_GPU_QUEUE_MODE ? { queueMode: process.env.PC_GPU_QUEUE_MODE } : {}),
     queueToken: process.env.PC_GPU_QUEUE_TOKEN,
     toolsVersion: process.env.PC_PREPARED_TOOLS_VERSION,
     needs: { ...needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || ''),
@@ -783,6 +943,11 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   };
   const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline(), clock.now() + 5000), clock);
   let heartbeat = start, lastReport = -Infinity;
+  if (holder.queueMode === 'staged' && holder.jobKey) {
+    const askRam = holder.needs?.ram;
+    const ramAskWarning = slots.checkStagedRamAsk?.(holder.jobKey, askRam, holder.queueMode);
+    if (ramAskWarning) report(ramAskWarning.warning);
+  }
   try {
     for (;;) {
       check();
@@ -820,4 +985,6 @@ if (require.main === module) main().catch(e => {
   }
 });
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
-  processIdentities, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT };
+  processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
+  PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
+  lastPeakForBat, checkStagedRamAsk, timingClaimPresent };

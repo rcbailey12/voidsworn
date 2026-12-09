@@ -256,6 +256,15 @@ func _run() -> void:
 	print("DEATH_SEAM kill_frame death_ms=%.1f power_down_frames_after=%d power_down_ms_per_frame=%s surfaces=%d powered=%d" % [kill_ms, done_at, str(spread.map(func(x: float) -> String: return "%.1f" % x)), n_surf, n_set])
 	check(done_at >= 0 and done_at <= 30, "the power-down finished within 30 frames of the kill (took %d)" % done_at)
 	check(n_set == n_surf, "every hull surface has its power-down material: %d of %d" % [n_set, n_surf])
+	# Issue 3155 d2r4: a labelled hull starts its split at the kill, on a worker, and breaks up when it is done. The 240
+	# frames above are a frame count, not a time, so a dense hull (V17_37 at 1.3 to 1.5 s of split work) raced the check
+	# on a fast runner. Wait for the split like the legacy path waits for its cut (up to 120 s) and report how long.
+	if labelled and not s.has_meta("death_hidden"):
+		var t_split := Time.get_ticks_msec()
+		while not s.has_meta("death_hidden") and Time.get_ticks_msec() - t_split < 120000:
+			fx.step(1.0 / 60.0)
+			await process_frame
+		print("DEATH_SEAM labelled split finished %d ms after the 240 frames" % (Time.get_ticks_msec() - t_split))
 	check(s.has_meta("death_hidden"), "A16 broke up")
 	if labelled:
 		job = s.get_meta("cut_job", {})

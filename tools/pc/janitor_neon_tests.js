@@ -109,11 +109,13 @@ function testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, too
   git('-C', relay2Seed, 'commit', '-qm', 'relay2 picture commit');
   git('-C', relay2Seed, 'remote', 'add', 'origin', relay2);
   git('-C', relay2Seed, 'push', '-q', 'origin', 'pc-out-look-r1');
+  git('--git-dir', relay2, 'symbolic-ref', 'HEAD', 'refs/heads/pc-out-look-r1');
   const relay2Sha = git('-C', relay2Seed, 'rev-parse', 'HEAD');
   const unknownRepo = path.join(t3, 'unknown-relay.git');
   git('init', '-q', '--bare', unknownRepo);
   git('-C', relay2Seed, 'remote', 'add', 'unknown', unknownRepo);
   git('-C', relay2Seed, 'push', '-q', 'unknown', 'pc-out-look-r1');
+  git('--git-dir', unknownRepo, 'symbolic-ref', 'HEAD', 'refs/heads/pc-out-look-r1');
 
   const repo = { full_name: 'rcbailey12/voidsworn' };
   const marker = 'fedcba9876543210';
@@ -228,6 +230,8 @@ function testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, too
   put(path.join(relayScratch.local, '.relay/pic.png'), 'downloaded relay picture');
   const relayDirectClone = add('neon/issue-923-relay-clone', { close: true, finished: hoursAgo(4) });
   git('clone', '-q', relay2, path.join(relayDirectClone.local, '.relay'));
+  // A local tag pointing to a published relay-2 commit still counts as backed up.
+  git('-C', path.join(relayDirectClone.local, '.relay'), 'tag', '-a', 'published-proof', '-m', 'published', relay2Sha);
   const relayWorktreeLayout = add('neon/issue-924-relay-wt', { close: true, finished: hoursAgo(4) });
   const unbornRelay = path.join(relayWorktreeLayout.local, '.relay');
   git('init', '-q', unbornRelay);
@@ -244,6 +248,32 @@ function testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, too
   const relayDirty = add('neon/issue-927-relay-dirty', { close: true, finished: hoursAgo(4) });
   git('clone', '-q', relay2, path.join(relayDirty.local, '.relay_dirty'));
   put(path.join(relayDirty.local, '.relay_dirty', 'crop.py'), 'print("keep")');
+  // Issue 3475 run 2 (Artoo + Opus): clean relay clone at published HEAD whose HEAD reflog or refs/tags/* holds an
+  // unpublished commit, or a linked relay worktree with an unpublished HEAD reflog commit, must stay kept.
+  const relayReflogUnpushed = add('neon/issue-938-relay-reflog', { close: true, finished: hoursAgo(4) });
+  const relayReflogDir = path.join(relayReflogUnpushed.local, '.relay_reflog');
+  git('clone', '-q', relay2, relayReflogDir);
+  put(path.join(relayReflogDir, 'discarded_crop.png'), 'reset-away proof');
+  git('-C', relayReflogDir, 'add', '.');
+  git('-C', relayReflogDir, 'commit', '-qm', 'unpublished relay reflog commit');
+  git('-C', relayReflogDir, 'reset', '-q', '--hard', relay2Sha);
+  const relayTagUnpushed = add('neon/issue-939-relay-tag', { close: true, finished: hoursAgo(4) });
+  const relayTagDir = path.join(relayTagUnpushed.local, '.relay_tag');
+  git('clone', '-q', relay2, relayTagDir);
+  const relayTagTree = git('-C', relayTagDir, 'rev-parse', 'HEAD^{tree}');
+  const relayTagCommit = git('-C', relayTagDir, 'commit-tree', relayTagTree, '-p', relay2Sha, '-m', 'unpushed tagged relay commit');
+  git('-C', relayTagDir, 'tag', '-a', 'local-proof', '-m', 'local annotated tag', relayTagCommit);
+  const relayWtReflogUnpushed = add('neon/issue-940-relay-wt-reflog', { close: true, finished: hoursAgo(4) });
+  const unbornRelayReflog = path.join(relayWtReflogUnpushed.local, '.relay');
+  const linkedRelayReflog = path.join(relayWtReflogUnpushed.local, '.relay_pics');
+  git('init', '-q', unbornRelayReflog);
+  git('-C', unbornRelayReflog, 'remote', 'add', 'origin', relay2);
+  git('-C', unbornRelayReflog, 'fetch', '-q', 'origin', 'pc-out-look-r1');
+  git('-C', unbornRelayReflog, 'worktree', 'add', '-q', '--detach', linkedRelayReflog, relay2Sha);
+  put(path.join(linkedRelayReflog, 'wt_discarded.png'), 'linked worktree reset-away proof');
+  git('-C', linkedRelayReflog, 'add', '.');
+  git('-C', linkedRelayReflog, 'commit', '-qm', 'unpublished linked relay reflog commit');
+  git('-C', linkedRelayReflog, 'reset', '-q', '--hard', relay2Sha);
 
   // Issue 3475 (b): HEAD reachable from ANY GitHub branch or PR head (not only exact tip) goes after 3 h idle.
   // 1. Local branch neon/issue-928-r1209 is an ancestor of origin/neon/issue-928 (branch moved on).
@@ -446,6 +476,9 @@ Clear-NeonThreads $now $false '' 300
   assert.match(live, /neon-issue-925-relay-unknown-[0-9a-f]+ \(unproven ignored file: \.relay_unknown\/ \(relay clone origin is not voidsworn-relay-2\)\)/);
   assert.match(live, /neon-issue-926-relay-unpushed-[0-9a-f]+ \(unproven ignored file: \.relay_local\/ \(relay clone HEAD [0-9a-f]{40} is not on voidsworn-relay-2\)\)/);
   assert.match(live, /neon-issue-927-relay-dirty-[0-9a-f]+ \(unproven ignored file: \.relay_dirty\/ \(relay clone has local changes or untracked files\)\)/);
+  assert.match(live, /neon-issue-938-relay-reflog-[0-9a-f]+ \(unproven ignored file: \.relay_reflog\/ \(relay clone HEAD reflog commit [0-9a-f]{40} is not on voidsworn-relay-2\)\)/);
+  assert.match(live, /neon-issue-939-relay-tag-[0-9a-f]+ \(unproven ignored file: \.relay_tag\/ \(relay clone tag refs\/tags\/local-proof \([0-9a-f]{40}\) is not on voidsworn-relay-2\)\)/);
+  assert.match(live, /neon-issue-940-relay-wt-reflog-[0-9a-f]+ \(unproven ignored file: \.relay(?:_pics)?\/ \(relay clone HEAD reflog commit [0-9a-f]{40} is not on voidsworn-relay-2\)\)/);
   assert.match(live, /neon-issue-928-r1209-[0-9a-f]+ .*HEAD is reachable from GitHub/);
   assert.match(live, /neon-issue-929-r1209-[0-9a-f]+ .*GitHub ref matches HEAD/);
   assert.match(live, /neon-issue-930-pr-anc-[0-9a-f]+ .*HEAD is reachable from GitHub/);
@@ -460,6 +493,7 @@ Clear-NeonThreads $now $false '' 300
     locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced, merged, notLanded,
     oldPathSurvives, failedAgent, newerAgent, unmanagedLeaf, outsideRoot, unregisteredDir,
     orphanSidecar, orphanPyc, relayScratch, relayUnknown, relayUnpushed, relayDirty,
+    relayReflogUnpushed, relayTagUnpushed, relayWtReflogUnpushed,
     staleActiveHeld, staleActiveRecentWrite, staleActiveDirty, recentWriteTwoHours, dirtyUntracked, unpushedFresh,
   ]) {
     assert(fs.existsSync(t.local), `live run removed ${t.local}\n${log}`);
@@ -511,7 +545,7 @@ Clear-NeonThreads $now $false '' 300
   assert.deepEqual(fs.readFileSync(path.join(restoreRaw, 'notes/raw note.txt')), rawNote);
   assert.equal(folders.filter(f => f.startsWith('.')).length, 0, `no staging left behind: ${folders}`);
   testJanitorBatCacheRedirect({ fixture, temp, tools, run, put });
-  console.log('PASS janitor_neon_tests: relay-2 clones (direct and worktree) vs unknown/dirty/unpushed relay holds, GitHub ancestor/PR/merge reachability, allowlisted *.uid/ModuleAnalysisCache/.godot caches, stale-active 3h idle vs live-handle/recent-write/dirty/unpushed holds, and byte-exact patch restore');
+  console.log('PASS janitor_neon_tests: relay-2 clones (direct, published-tag and worktree) vs unknown/dirty/unpushed/reflog/tag/linked-wt-reflog relay holds, GitHub ancestor/PR/merge reachability, allowlisted *.uid/ModuleAnalysisCache/.godot caches, stale-active 3h idle vs live-CWD/recent-write/dirty/unpushed holds, and byte-exact patch restore');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };

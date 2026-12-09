@@ -389,11 +389,15 @@ function Test-NeonPublished($workspace, $commit, $originState, $branch = '') {
   if (-not $originState.FetchedAllHeads) {
     $originState.FetchedAllHeads = $true
     $missingHeads = [Collections.Generic.List[string]]::new()
+    $cappedHeads = $false
     foreach ($refName in $originState.HeadRefs.Keys) {
       if (-not $originState.LocalTips.Contains($originState.HeadRefs[$refName])) {
+        if ($missingHeads.Count -ge 64) { $cappedHeads = $true; break }
         $missingHeads.Add($refName)
-        if ($missingHeads.Count -ge 64) { break }
       }
+    }
+    if ($cappedHeads) {
+      Log 'Neon published-ref fallback fetch hit the 64-branch cap; remaining uncached branch heads stay unproved (kept safely)'
     }
     if ($missingHeads.Count) {
       $added = Import-NeonCandidateRefs $workspace $originState $missingHeads
@@ -521,10 +525,66 @@ function Test-NeonRelay2Commit($cloneDir, $sha, $relay2Refs) {
   }
   return $false
 }
+function Assert-NeonRelay2Reflog($cloneDir, $relPath, $relay2Refs) {
+  $reflog = @(Read-CleanupGit @('-C',$cloneDir,'reflog','show','--format=%H','HEAD'))
+  if ($gitExit -ne 0 -or -not $reflog.Count -or @($reflog | Where-Object { $_ -cnotmatch '\A[0-9a-f]{40}\z' }).Count) {
+    throw "unproven ignored file: $relPath (relay clone HEAD reflog could not be read)"
+  }
+  foreach ($rSha in ($reflog | Select-Object -Unique)) {
+    if (-not (Test-NeonRelay2Commit $cloneDir $rSha $relay2Refs)) {
+      throw "unproven ignored file: $relPath (relay clone HEAD reflog commit $rSha is not on voidsworn-relay-2)"
+    }
+  }
+}
+function Assert-NeonRelay2Tags($cloneDir, $relPath, $relay2Refs) {
+  $tagRefs = @(Read-CleanupGit @('-C',$cloneDir,'for-each-ref','--format=%(refname)','refs/tags/'))
+  if ($gitExit -ne 0) {
+    throw "unproven ignored file: $relPath (relay clone tags could not be read)"
+  }
+  foreach ($tagRef in $tagRefs) {
+    if (-not $tagRef) { continue }
+    $peeled = @(Read-CleanupGit @('-C',$cloneDir,'rev-parse','--verify',"$tagRef^{commit}"))
+    if ($gitExit -ne 0 -or $peeled.Count -ne 1 -or $peeled[0] -cnotmatch '\A[0-9a-f]{40}\z') {
+      throw "unproven ignored file: $relPath (relay clone tag $tagRef does not resolve to a commit)"
+    }
+    if (-not (Test-NeonRelay2Commit $cloneDir $peeled[0] $relay2Refs)) {
+      throw "unproven ignored file: $relPath (relay clone tag $tagRef ($($peeled[0])) is not on voidsworn-relay-2)"
+    }
+  }
+}
+function Assert-NeonRelay2Worktrees($item, $rootPath, $relPath, $relay2Refs) {
+  $wtLines = @(Read-CleanupGit @('-C',$item.FullName,'-c','core.quotePath=false','worktree','list','--porcelain'))
+  if ($gitExit -ne 0) { throw "unproven ignored file: $relPath (relay worktrees could not be read)" }
+  $itemPath = $item.FullName.TrimEnd('\', '/')
+  foreach ($rec in ((($wtLines -join "`n") + "`n") -split "`n`n")) {
+    $trimmed = $rec.TrimEnd("`r", "`n")
+    if (-not $trimmed) { continue }
+    if ($trimmed -notmatch '\Aworktree (.+)') { throw "unproven ignored file: $relPath (unrecognized relay worktree entry)" }
+    $wtPath = [IO.Path]::GetFullPath($Matches[1]).TrimEnd('\', '/')
+    if ($wtPath -ieq $itemPath) { continue }
+    if (-not $wtPath.StartsWith($rootPath + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+      throw "unproven ignored file: $relPath (relay repo owns a worktree outside this Neon worktree)"
+    }
+    if ($trimmed -cmatch '(?m)^prunable\b' -or -not (Test-Path -LiteralPath $wtPath -PathType Container)) {
+      throw "unproven ignored file: $relPath (linked relay worktree is missing or prunable)"
+    }
+    if ($trimmed -cnotmatch '(?m)^HEAD ([0-9a-f]{40})$') {
+      throw "unproven ignored file: $relPath (linked relay worktree HEAD could not be read)"
+    }
+    $wtHead = $Matches[1]
+    if ($wtHead -ceq ('0' * 40)) {
+      throw "unproven ignored file: $relPath (linked relay worktree has unborn HEAD)"
+    }
+    if (-not (Test-NeonRelay2Commit $item.FullName $wtHead $relay2Refs)) {
+      throw "unproven ignored file: $relPath (linked relay worktree HEAD $wtHead is not on voidsworn-relay-2)"
+    }
+    Assert-NeonRelay2Reflog $wtPath $relPath $relay2Refs
+  }
+}
 function Assert-NeonRelayClone($worktreeDir, $relPath) {
   # Issue 3475: a .relay*/ folder at the worktree root counts as rebuildable when it is a clean git clone
-  # (or unborn relay-2 parent repo whose linked worktrees live inside this worktree) whose HEAD commit exists
-  # on voidsworn-relay-2; otherwise keep and log why.
+  # (or unborn relay-2 parent repo whose linked worktrees live inside this worktree) whose HEAD, HEAD reflog,
+  # local branches, and refs/tags/* all exist on voidsworn-relay-2; otherwise keep and log why.
   $cleanRel = $relPath.TrimEnd('/')
   if ($cleanRel -cnotmatch '\A\.relay[A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*\z') {
     throw "unproven ignored file: $relPath"
@@ -588,40 +648,34 @@ function Assert-NeonRelayClone($worktreeDir, $relPath) {
     if ($entries.Count -ne 1 -or $entries[0].Name -cne '.git' -or $entries[0] -isnot [IO.DirectoryInfo]) {
       throw "unproven ignored file: $relPath (relay clone has no valid HEAD commit)"
     }
+    if ((Test-Path -LiteralPath (Join-Path (Join-Path $item.FullName '.git') 'logs/HEAD'))) {
+      throw "unproven ignored file: $relPath (unborn relay repo has a HEAD reflog)"
+    }
     $localBranches = @(Read-CleanupGit @('-C',$item.FullName,'for-each-ref','--format=%(objectname)','refs/heads/'))
     if ($gitExit -ne 0 -or $localBranches.Count) {
       throw "unproven ignored file: $relPath (unborn relay repo has local branches)"
     }
-    $wtLines = @(Read-CleanupGit @('-C',$item.FullName,'-c','core.quotePath=false','worktree','list','--porcelain'))
-    if ($gitExit -ne 0) { throw "unproven ignored file: $relPath (relay worktrees could not be read)" }
-    foreach ($rec in ((($wtLines -join "`n") + "`n") -split "`n`n")) {
-      $trimmed = $rec.TrimEnd("`r", "`n")
-      if (-not $trimmed) { continue }
-      if ($trimmed -notmatch '\Aworktree (.+)') { throw "unproven ignored file: $relPath (unrecognized relay worktree entry)" }
-      $wtPath = [IO.Path]::GetFullPath($Matches[1]).TrimEnd('\', '/')
-      if ($wtPath -ieq $item.FullName.TrimEnd('\', '/')) { continue }
-      if (-not $wtPath.StartsWith($rootPath + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "unproven ignored file: $relPath (relay repo owns a worktree outside this Neon worktree)"
-      }
-      if ($trimmed -cmatch '(?m)^HEAD ([0-9a-f]{40})$') {
-        $wtHead = $Matches[1]
-        if ($wtHead -cne ('0' * 40) -and -not (Test-NeonRelay2Commit $item.FullName $wtHead $relay2Refs)) {
-          throw "unproven ignored file: $relPath (linked relay worktree HEAD $wtHead is not on voidsworn-relay-2)"
-        }
-      }
-    }
+    Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs
+    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs
     return
   }
   $headSha = $headOut[0]
   if (-not (Test-NeonRelay2Commit $item.FullName $headSha $relay2Refs)) {
     throw "unproven ignored file: $relPath (relay clone HEAD $headSha is not on voidsworn-relay-2)"
   }
+  Assert-NeonRelay2Reflog $item.FullName $relPath $relay2Refs
   $localRefs = @(Read-CleanupGit @('-C',$item.FullName,'for-each-ref','--format=%(objectname)','refs/heads/'))
-  if ($gitExit -ne 0) { throw "unproven ignored file: $relPath (relay clone branches could not be read)" }
+  if ($gitExit -ne 0 -or @($localRefs | Where-Object { $_ -and $_ -cnotmatch '\A[0-9a-f]{40}\z' }).Count) {
+    throw "unproven ignored file: $relPath (relay clone branches could not be read)"
+  }
   foreach ($lSha in ($localRefs | Select-Object -Unique)) {
     if ($lSha -and -not (Test-NeonRelay2Commit $item.FullName $lSha $relay2Refs)) {
       throw "unproven ignored file: $relPath (relay clone branch commit $lSha is not on voidsworn-relay-2)"
     }
+  }
+  Assert-NeonRelay2Tags $item.FullName $relPath $relay2Refs
+  if ($gitMarker -is [IO.DirectoryInfo]) {
+    Assert-NeonRelay2Worktrees $item $rootPath $relPath $relay2Refs
   }
 }
 function Get-NeonHeadBlobs($dir, $head) {
