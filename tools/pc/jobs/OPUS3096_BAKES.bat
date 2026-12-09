@@ -153,16 +153,16 @@ exit /b 0
 
 :summary
 powershell -NoProfile -Command ^
-  "$lines = @('Issue 3096 run 3: control ' + $env:PIN_CONTROL + ' vs head ' + $env:PIN_HEAD + '. Gate: 12.5 ms.', ''); $over = @();" ^
+  "$lines = @('Issue 3096 run 3: control ' + $env:PIN_CONTROL + ' vs head ' + $env:PIN_HEAD + '. Gate: 12.5 ms on head rows; control rows are a reference only.', ''); $over = @();" ^
   "foreach ($row in 'belt','planet_rocky','planet_terran','planet_ice','planet_volcanic') { foreach ($side in 'control','head') {" ^
   "  $o = Join-Path $env:OJ_OUT ('out_' + $side);" ^
   "  foreach ($p in 'cold','warm') { $f = Join-Path $o ('perf_' + $row + '\' + $p + '\timing.json'); if (-not (Test-Path $f)) { $lines += ('perf   {0,-15} {1,-7} {2}: MISSING' -f $row, $side, $p); $over += ('perf ' + $row + ' ' + $side + ' ' + $p + ' missing'); continue }" ^
-  "    $j = Get-Content $f -Raw | ConvertFrom-Json; $med = [double]$j.frame_ms.median; $gate = $(if ($med -le 12.5) { 'inside' } else { 'OVER' }); if ($gate -eq 'OVER') { $over += ('perf {0} {1} {2} frame median {3:N2} ms' -f $row, $side, $p, $med) };" ^
+  "    $j = Get-Content $f -Raw | ConvertFrom-Json; $med = [double]$j.frame_ms.median; $gate = $(if ($med -le 12.5) { 'inside' } else { 'OVER' }); if ($gate -eq 'OVER' -and $side -eq 'head') { $over += ('perf {0} {1} {2} frame median {3:N2} ms' -f $row, $side, $p, $med) };" ^
   "    $lines += ('perf   {0,-15} {1,-7} {2}  frame median {3:N2} ms ({4} 12.5)  gpu {5}  load {6:N0} ms  peak vram {7:N0} MB  bakes {8:N0} MB  planet {9}  unsaved at exit {10}' -f $row, $side, $p, $med, $gate, ($j.gpu_ms | ConvertTo-Json -Compress), $j.battle_load_ms, ($j.peak_vram_bytes / 1MB), ($j.world_bakes.bytes / 1MB), $j.planet_code, $j.unsaved_bakes_at_exit) }" ^
   "  $rb = @(Get-Content (Join-Path $o ('perf_' + $row + '\rebakes_warm.txt')) -ErrorAction SilentlyContinue).Count; $lines += ('       warm run: ' + $rb + ' rebakes (0 = every map came from the cache)');" ^
   "  $lines += (Get-Content (Join-Path $o ('perf_' + $row + '\bakes_cold.txt')) -ErrorAction SilentlyContinue | ForEach-Object { '       ' + $_ });" ^
   "  $m = Join-Path $o ('memory_' + $row + '.json'); if (Test-Path $m) { $r = Get-Content $m -Raw | ConvertFrom-Json;" ^
-  "    foreach ($s in $r.results.snapshots) { if ($s.stage -notlike 'leave*') { $gate = $(if ([double]$s.frame_time.p50_ms -le 12.5) { 'inside' } else { 'OVER' }); if ($gate -eq 'OVER') { $over += ('memory {0} {1} {2} frame p50 {3:N2} ms' -f $row, $side, $s.stage, $s.frame_time.p50_ms) }; $lines += ('memory {0,-15} {1,-7} {2,-9} frame p50 {3:N2} ms ({4} 12.5) p95 {5:N2}  vram {6:N0} MB  held bakes {7:N0} MB' -f $row, $side, $s.stage, $s.frame_time.p50_ms, $gate, $s.frame_time.p95_ms, ($s.video_bytes / 1MB), ($s.held_image_bytes / 1MB)) } } }" ^
+  "    foreach ($s in $r.results.snapshots) { if ($s.stage -notlike 'leave*') { $gate = $(if ([double]$s.frame_time.p50_ms -le 12.5) { 'inside' } else { 'OVER' }); if ($gate -eq 'OVER' -and $side -eq 'head') { $over += ('memory {0} {1} {2} frame p50 {3:N2} ms' -f $row, $side, $s.stage, $s.frame_time.p50_ms) }; $lines += ('memory {0,-15} {1,-7} {2,-9} frame p50 {3:N2} ms ({4} 12.5) p95 {5:N2}  vram {6:N0} MB  held bakes {7:N0} MB' -f $row, $side, $s.stage, $s.frame_time.p50_ms, $gate, $s.frame_time.p95_ms, ($s.video_bytes / 1MB), ($s.held_image_bytes / 1MB)) } } }" ^
   "  $lines += '' } };" ^
   "$lines += 'Before each timed step (lanes.txt):'; $lines += (Get-Content $env:LANES -ErrorAction SilentlyContinue | ForEach-Object { '  ' + $_ }); $lines += '';" ^
   "$lines += 'Step wall times:'; $lines += (Get-Content (Join-Path $env:OJ_OUT 'status.txt') -ErrorAction SilentlyContinue | Select-String -Pattern 'perf |memory ' | ForEach-Object { '  ' + $_.Line });" ^
