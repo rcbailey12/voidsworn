@@ -650,6 +650,7 @@ function Save-MirrorState([string]$PathToState, [string]$PathToMirror, $Unreacha
 }
 
 function Clear-UnreachableGuardState([string]$PathToState, [string]$ExpectedMirror) {
+  # Called ONLY while holding the mirror writer lock; pre-lock paths remain strictly read-only.
   if (-not $PathToState) { return }
   try {
     $existing = Read-MirrorState $PathToState $ExpectedMirror
@@ -1083,7 +1084,7 @@ try {
 $overSize = ($initialStats.LooseMiB -ge $ThresholdMb)
 $overCount = ($initialStats.Count -ge $ThresholdCount)
 if (-not $overSize -and -not $overCount) {
-  if (-not $DryRun) { Clear-UnreachableGuardState $StatePath $MirrorPath }
+  # Pre-lock below-threshold path is strictly read-only; never mutate the journal before acquiring the mirror lock.
   Say ("SKIP: below threshold (loose count={0} < {1}, loose size={2:N2} MiB < {3:N2} MiB, packs={4})" -f `
     $initialStats.Count, $ThresholdCount, $initialStats.LooseMiB, $ThresholdMb, $initialStats.Packs)
   exit 0
@@ -1127,7 +1128,7 @@ for ($try = 1; $try -le $attempts; $try++) {
       }
     }
     if ($stats.LooseMiB -lt $ThresholdMb -and $stats.Count -lt $ThresholdCount) {
-      if (-not $DryRun) { Clear-UnreachableGuardState $StatePath $MirrorPath }
+      # Pre-lock recheck path is strictly read-only; never mutate the journal before acquiring the mirror lock.
       Say ("SKIP: below threshold on recheck (loose count={0} < {1}, loose size={2:N2} MiB < {3:N2} MiB)" -f `
         $stats.Count, $ThresholdCount, $stats.LooseMiB, $ThresholdMb)
       exit 0

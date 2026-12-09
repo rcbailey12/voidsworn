@@ -1202,6 +1202,207 @@ process.exit(r.status === null ? 1 : r.status);
   console.log('PASS unreachable-loose loop guard warns, skips repeat -Once runs, and resumes when loose objects grow');
 }
 
+async function testBelowThresholdPreLockIsStrictlyReadOnly() {
+  // 1. Initial pre-lock below-threshold exit must NEVER clear, overwrite, or delete an existing
+  //    journal/baseline while another process holds the mirror lock (or before lock acquisition).
+  const fxInit = makeFixture('below-threshold-locked-init', { commits: 1, blobBytes: 128 });
+  const initLockPath = `${fxInit.mirror}.lock`;
+  const initReadyFile = path.join(fxInit.root, 'lock_ready.txt');
+  const initReleaseFile = path.join(fxInit.root, 'lock_release.txt');
+
+  const initHolderScript = [
+    `$s = [IO.File]::Open(${JSON.stringify(initLockPath)}, 'OpenOrCreate', 'ReadWrite', 'None')`,
+    `try {`,
+    `  [IO.File]::WriteAllText(${JSON.stringify(initReadyFile)}, 'locked')`,
+    `  $deadline = [DateTime]::UtcNow.AddSeconds(30)`,
+    `  while (-not (Test-Path -LiteralPath ${JSON.stringify(initReleaseFile)}) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }`,
+    `} finally { $s.Dispose() }`,
+  ].join('\n');
+
+  const baselinePayload = JSON.stringify({
+    mirror: fxInit.mirror,
+    afterCount: 6,
+    afterSizeKiB: 24,
+    recordedUtc: new Date().toISOString(),
+  });
+  const inProgressPayload = JSON.stringify({
+    mirror: fxInit.mirror,
+    afterCount: 6,
+    afterSizeKiB: 24,
+    repackInProgress: true,
+    packsBefore: [],
+    recordedUtc: new Date().toISOString(),
+  });
+
+  const initHolder = spawn(shell, ['-NoProfile', '-Command', initHolderScript], {
+    env: baseEnv,
+    cwd: os.tmpdir(),
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  try {
+    const deadline = Date.now() + 15000;
+    while (!fs.existsSync(initReadyFile) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(fs.existsSync(initReadyFile), 'lock holder failed to acquire lock in time (init case)');
+
+    // 1a. Existing unreachable-loose baseline while lock is held: strictly read-only.
+    fs.writeFileSync(fxInit.statePath, baselinePayload, 'utf8');
+    const rInitBase = runScript(['-PcRoot', fxInit.root, '-ThresholdCount', '100', '-Once']);
+    assert.equal(rInitBase.status, 0, rInitBase.stdout + rInitBase.stderr);
+    assert.match(rInitBase.stdout, /SKIP: below threshold \(/);
+    assert.ok(fs.existsSync(fxInit.statePath), 'below-threshold pre-lock run must not delete existing baseline journal');
+    assert.equal(fs.readFileSync(fxInit.statePath, 'utf8'), baselinePayload, 'below-threshold pre-lock run must not modify existing baseline journal');
+    assert.deepEqual(fs.readdirSync(fxInit.boardDir).filter(f => f.endsWith('.tmp')), []);
+
+    // 1b. Existing baseline + in-progress journal while lock is held: strictly read-only.
+    fs.writeFileSync(fxInit.statePath, inProgressPayload, 'utf8');
+    const rInitProg = runScript(['-PcRoot', fxInit.root, '-ThresholdCount', '100', '-Once']);
+    assert.equal(rInitProg.status, 0, rInitProg.stdout + rInitProg.stderr);
+    assert.match(rInitProg.stdout, /SKIP: below threshold \(/);
+    assert.ok(fs.existsSync(fxInit.statePath), 'below-threshold pre-lock run must not delete in-progress journal');
+    assert.equal(fs.readFileSync(fxInit.statePath, 'utf8'), inProgressPayload, 'below-threshold pre-lock run must not overwrite in-progress journal');
+    assert.deepEqual(fs.readdirSync(fxInit.boardDir).filter(f => f.endsWith('.tmp')), []);
+  } finally {
+    fs.writeFileSync(initReleaseFile, 'go', 'utf8');
+    await killTestChild(initHolder, 'SIGTERM', { label: 'below-threshold init lock holder' });
+  }
+
+  // 1c. Even with no lock held, pre-lock initial below-threshold exit stays strictly read-only.
+  fs.writeFileSync(fxInit.statePath, baselinePayload, 'utf8');
+  const rInitUnlocked = runScript(['-PcRoot', fxInit.root, '-ThresholdCount', '100', '-Once']);
+  assert.equal(rInitUnlocked.status, 0, rInitUnlocked.stdout + rInitUnlocked.stderr);
+  assert.match(rInitUnlocked.stdout, /SKIP: below threshold \(/);
+  assert.equal(fs.readFileSync(fxInit.statePath, 'utf8'), baselinePayload, 'pre-lock below-threshold run must leave journal untouched before lock acquisition');
+
+  // 2. Poll-recheck pre-lock below-threshold exit while another process holds the mirror lock:
+  //    starts above threshold, holds once on queue\running, another writer packs the mirror while holding the lock,
+  //    poll 2 sees below threshold before lock acquisition -> MUST leave existing journal untouched.
+  const fxRecheck = makeFixture('below-threshold-locked-recheck', { commits: 3, blobBytes: 128 });
+  const recheckLockPath = `${fxRecheck.mirror}.lock`;
+  const recheckReadyFile = path.join(fxRecheck.root, 'lock_ready.txt');
+  const recheckReleaseFile = path.join(fxRecheck.root, 'lock_release.txt');
+  fs.writeFileSync(path.join(fxRecheck.queueRunning, 'busy.bat'), '@echo off\r\n', 'utf8');
+  const recheckPayload = JSON.stringify({
+    mirror: fxRecheck.mirror,
+    afterCount: 2,
+    afterSizeKiB: 1,
+    recordedUtc: new Date().toISOString(),
+  });
+  fs.writeFileSync(fxRecheck.statePath, recheckPayload, 'utf8');
+
+  const recheckCounter = path.join(fxRecheck.root, 'count_objects_calls.txt');
+  const recheckGit = makeFakeGitWrapper('recheck-readonly', `
+'use strict';
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const counterFile = ${JSON.stringify(recheckCounter)};
+const args = process.argv.slice(2);
+const cIdx = args.indexOf('-C');
+const mirror = cIdx >= 0 ? args[cIdx + 1] : '';
+if (args.includes('count-objects')) {
+  let n = 0;
+  try { n = Number(fs.readFileSync(counterFile, 'utf8').trim()) || 0; } catch {}
+  n++;
+  fs.writeFileSync(counterFile, String(n), 'utf8');
+  if (n === 2) {
+    const rep = spawnSync(realGit, ['-C', mirror, 'repack', '-d'], { stdio: 'inherit', windowsHide: true });
+    if (rep.status !== 0) process.exit(rep.status === null ? 1 : rep.status);
+  }
+}
+const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+process.exit(r.status === null ? 1 : r.status);
+`);
+
+  const recheckHolderScript = [
+    `$s = [IO.File]::Open(${JSON.stringify(recheckLockPath)}, 'OpenOrCreate', 'ReadWrite', 'None')`,
+    `try {`,
+    `  [IO.File]::WriteAllText(${JSON.stringify(recheckReadyFile)}, 'locked')`,
+    `  $deadline = [DateTime]::UtcNow.AddSeconds(30)`,
+    `  while (-not (Test-Path -LiteralPath ${JSON.stringify(recheckReleaseFile)}) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }`,
+    `} finally { $s.Dispose() }`,
+  ].join('\n');
+
+  const recheckHolder = spawn(shell, ['-NoProfile', '-Command', recheckHolderScript], {
+    env: baseEnv,
+    cwd: os.tmpdir(),
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  try {
+    const deadline = Date.now() + 15000;
+    while (!fs.existsSync(recheckReadyFile) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(fs.existsSync(recheckReadyFile), 'lock holder failed to acquire lock in time (recheck case)');
+
+    const rRecheck = runScript(['-PcRoot', fxRecheck.root, '-ThresholdCount', '5', '-MaxTries', '1', '-PollSeconds', '1'], {
+      PC_TEST_REPACK_GIT: recheckGit,
+      PC_TEST_REPACK_SLEEP_MS: '50',
+    });
+    assert.equal(rRecheck.status, 0, rRecheck.stdout + rRecheck.stderr);
+    assert.match(rRecheck.stdout, /HOLD: queue\\running busy/);
+    assert.match(rRecheck.stdout, /SKIP: below threshold on recheck/);
+    assert.ok(fs.existsSync(fxRecheck.statePath), 'poll-recheck below-threshold exit must not delete journal while lock is held');
+    assert.equal(fs.readFileSync(fxRecheck.statePath, 'utf8'), recheckPayload, 'poll-recheck below-threshold exit must leave journal untouched');
+    assert.deepEqual(fs.readdirSync(fxRecheck.boardDir).filter(f => f.endsWith('.tmp')), []);
+  } finally {
+    fs.writeFileSync(recheckReleaseFile, 'go', 'utf8');
+    await killTestChild(recheckHolder, 'SIGTERM', { label: 'below-threshold recheck lock holder' });
+  }
+
+  // 3. Under-lock below-threshold exit DOES clear a stale unreachable baseline once the mirror writer lock is acquired.
+  const fxUnderLock = makeFixture('below-threshold-under-lock-clear', { commits: 3, blobBytes: 128 });
+  const stalePayload = JSON.stringify({
+    mirror: fxUnderLock.mirror,
+    afterCount: 2,
+    afterSizeKiB: 1,
+    recordedUtc: new Date().toISOString(),
+  });
+  fs.writeFileSync(fxUnderLock.statePath, stalePayload, 'utf8');
+  const underLockCounter = path.join(fxUnderLock.root, 'count_objects_calls.txt');
+  const underLockOwnerSeen = path.join(fxUnderLock.root, 'owner_seen.txt');
+  const underLockGit = makeFakeGitWrapper('underlock-clear', `
+'use strict';
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const counterFile = ${JSON.stringify(underLockCounter)};
+const ownerSeenFile = ${JSON.stringify(underLockOwnerSeen)};
+const args = process.argv.slice(2);
+const cIdx = args.indexOf('-C');
+const mirror = cIdx >= 0 ? args[cIdx + 1] : '';
+if (args.includes('count-objects')) {
+  let n = 0;
+  try { n = Number(fs.readFileSync(counterFile, 'utf8').trim()) || 0; } catch {}
+  n++;
+  fs.writeFileSync(counterFile, String(n), 'utf8');
+  if (n === 2) {
+    const ownerPath = mirror + '.lock.owner';
+    if (fs.existsSync(ownerPath) && fs.readFileSync(ownerPath, 'utf8').trim().length > 0) {
+      fs.writeFileSync(ownerSeenFile, 'locked', 'utf8');
+    }
+    const rep = spawnSync(realGit, ['-C', mirror, 'repack', '-d'], { stdio: 'inherit', windowsHide: true });
+    if (rep.status !== 0) process.exit(rep.status === null ? 1 : rep.status);
+  }
+}
+const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+process.exit(r.status === null ? 1 : r.status);
+`);
+
+  const rUnderLock = runScript(['-PcRoot', fxUnderLock.root, '-ThresholdCount', '5', '-Once'], {
+    PC_TEST_REPACK_GIT: underLockGit,
+  });
+  assert.equal(rUnderLock.status, 0, rUnderLock.stdout + rUnderLock.stderr);
+  assert.match(rUnderLock.stdout, /SKIP: below threshold under lock/);
+  assert.ok(fs.existsSync(underLockOwnerSeen), 'expected 2nd count-objects refresh to execute while mirror lock is held');
+  assert.ok(!fs.existsSync(fxUnderLock.statePath), 'stale unreachable baseline should be cleared once under the mirror writer lock');
+
+  console.log('PASS below-threshold pre-lock paths (initial + recheck) are strictly read-only under lock contention and under-lock clears stale baseline');
+}
+
 function clearReadOnlyTree(dir) {
   if (!fs.existsSync(dir)) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -1232,7 +1433,8 @@ async function main() {
     testVerifyPackFailureLeavesLooseUntouched();
     testRecoveryJournalAtomicAndFailClosedBeforeGit();
     testUnreachableLooseLoopGuard();
-    console.log('PASS: all 16 repack_relay_mirror fixture tests passed');
+    await testBelowThresholdPreLockIsStrictlyReadOnly();
+    console.log('PASS: all 17 repack_relay_mirror fixture tests passed');
   } finally {
     if (isWin) clearReadOnlyTree(fixture);
     removeTestDir(fixture);
