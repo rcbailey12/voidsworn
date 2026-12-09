@@ -325,7 +325,7 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	props.name = "Terrain"
 	add_child(props)
 	t = _step("grid", t)
-	if slice:
+	if slice and DisplayServer.get_name() != "headless":
 		# issue 1434 (LOAD14: terrain 0.9 s in one frame): the rock, hulk and station files load on worker threads first.
 		# Every request is collected once or handed on (_drop_terrain_loads), also when the board leaves the tree mid-wait
 		_drop_terrain_loads(false)
