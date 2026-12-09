@@ -4677,6 +4677,7 @@ static func station_fall(fx, station: Node3D, faction: String) -> void:
 		var soft: bool = fx.reduce_flashing or not fx.flash_ok(at, p, 8.0 * beat, core.death_pixels("capital") * beat, 0.20, j == 0)
 		core.flash_card(fx, null, p, at, 0.16 if not soft else 0.32, 20.0 * beat, core.death_pixels("capital") * 0.68 * beat,
 			"flash_burst", smoke_fac, soft, 4.8, null, core.FLAME)
+		core.soot_mantle(fx, null, p, n, at, "capital", soft, null, beat, 0.58, faction, true)
 		core.death_body(fx, null, p, n, at, "capital", soft, null, beat, 0.58, faction, true)
 		book.draw(fx, "lw_impact_embers", p, n, at + 0.02, 10.5 * beat, 0.55, tint, 2.8, n * 2.8, 1.0, 1.0, 14.0)
 		var plume := DAMAGE_PLUME.puff(fx, smoke_fac, p, n, at + 0.14, 19.0 * beat, 2.6, amount, n * 1.9, 0.94, 1.05, false)
@@ -4714,6 +4715,7 @@ static func _wing_flash(fx, s, p: Vector3, frame: Transform3D) -> void:
 		var core = load("res://fx/layers/core.gd")
 		var wing_w := maxf(float(s.hull.L) * 0.48, 1.5)
 		core.flash_card(fx, s, p, fx.now, 0.08 if not soft else 0.14, wing_w, 30.0, "flash_burst", s.faction, soft, 4.4, frame)
+		core.soot_mantle(fx, s, p, Vector3.UP, fx.now, "wing", soft, frame, 1.0, 0.20)
 		core.death_body(fx, s, p, Vector3.UP, fx.now, "wing", soft, frame, 1.0, 0.20)
 
 
@@ -7166,8 +7168,16 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 					var sp_b := _split_sparks(fx, src, pb_sp, (away + side_sp * 0.6).normalized(), fb_sp, L_sp * 0.48, 0.46, px * 0.58, soft, vel_sp, true, 3.4)
 					if sp_b != null and (track_b != null or track_a != null):
 						_track_on_break(fx, sp_b, track_b if track_b != null else track_a, track_lb if track_b != null else track_la, null, Vector3.ZERO, 0.0, fx.now, 0.46)
-		var core_card: MeshInstance3D = core.death_body(fx, src, p, away, fx.now, band, soft, frame, 1.0 if staged else px / core.death_pixels(band),
-			core.DEATH_LIFE, fac_id, false, Vector3.ZERO if track_a != null else null)
+		var core_beat: float = 1.0 if staged else px / float(core.death_pixels(band))
+		var core_vel: Variant = Vector3.ZERO if track_a != null else null
+		# Issue 3376 run 2: separate authored dark soot / obsidian mantle card behind the soot-free hot core card.
+		var soot_card: MeshInstance3D = core.soot_mantle(fx, src, p, away, fx.now, band, soft, frame, core_beat,
+			core.DEATH_LIFE, fac_id, false, core_vel)
+		if soot_card != null and track_a != null:
+			_track_on_break(fx, soot_card, track_a, track_la, track_b, track_lb, gap_blend, fx.now,
+				float((soot_card.material_override as ShaderMaterial).get_shader_parameter("lifetime")))
+		var core_card: MeshInstance3D = core.death_body(fx, src, p, away, fx.now, band, soft, frame, core_beat,
+			core.DEATH_LIFE, fac_id, false, core_vel)
 		if core_card != null and track_a != null:
 			_track_on_break(fx, core_card, track_a, track_la, track_b, track_lb, gap_blend, fx.now, core.DEATH_LIFE)
 		var fallback := FLOOK_W.core(fac_id)

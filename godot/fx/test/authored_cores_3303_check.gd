@@ -213,17 +213,36 @@ func _run_mode(split_val: String) -> void:
 	_check(k0 == 0 and k24 == 0,
 		"%s zero untextured SPRITE kind 0 (%d) and kind 24 (%d) on hits and deaths" % [tag, k0, k24])
 
-	# 5. Issue 3376: verify authored flash, arc, cable, implode, seam_tex, and non-zero soot on smoky deaths.
+	# 5. Issue 3376: verify authored flash, arc, cable, implode, seam_tex, soot-free core cards, and separate soot mantle layer.
 	for new_kind in ["death_arc", "death_cable", "death_implode", "flash_burst", "flash_prism"]:
 		var tex := load(CORE._tex_path(new_kind, "color")) as Texture2D
 		_check(tex != null, "%s authored 3376 flipbook exists: %s" % [tag, new_kind])
 	var seam_tex := load("res://fx/atlases/cores/death_seam_crack.png") as Texture2D
 	_check(seam_tex != null, "%s authored 3376 seam crack texture exists" % tag)
 	var hb_s = _ship(world, fx, "soot_hb", "corsair", "Cruiser")
+	CORE.hit_body(fx, hb_s, Vector3.ZERO, Vector3.UP, fx.now, 0.40, 80.0, false, 3.8, hb_s.fac.damage_glow, false)
+	var hb_hit := _live_core(fx)
+	var hb_hit_soot := float((hb_hit.material_override as ShaderMaterial).get_shader_parameter("soot")) if hb_hit != null else -1.0
+	_check(hb_hit_soot == 0.0, "%s Hullbreaker live hit core keeps soot 0.0 (%.2f)" % [tag, hb_hit_soot])
 	CORE.death_body(fx, hb_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, hb_s.xf(), 1.0, 0.50)
 	var hb_card := _live_core(fx)
-	var hb_soot := float((hb_card.material_override as ShaderMaterial).get_shader_parameter("soot")) if hb_card != null else 0.0
-	_check(hb_soot > 0.5, "%s Hullbreaker death core carries non-zero dark soot mantle (%.2f)" % [tag, hb_soot])
+	var hb_soot := float((hb_card.material_override as ShaderMaterial).get_shader_parameter("soot")) if hb_card != null else -1.0
+	_check(hb_soot == 0.0, "%s Hullbreaker death core keeps soot 0.0 (%.2f)" % [tag, hb_soot])
+	var hb_mantle := CORE.soot_mantle(fx, hb_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, hb_s.xf(), 1.0, 0.50)
+	_check(hb_mantle != null and str(hb_mantle.get_meta("fx_picture_kind", "")) == "soot" and not hb_mantle.has_meta("death_core_tier"),
+		"%s Hullbreaker dark soot mantle draws on its own separate soot card" % tag)
+	if hb_mantle != null:
+		var mm := hb_mantle.material_override as ShaderMaterial
+		_check(mm != null and mm.render_priority == 0 and bool(mm.get_shader_parameter("is_soot_card"))
+			and float(mm.get_shader_parameter("soot")) > 0.5,
+			"%s Hullbreaker soot mantle renders behind the core with non-zero faction soot (%.2f)" % [tag, float(mm.get_shader_parameter("soot")) if mm != null else 0.0])
+	var gl_s = _ship(world, fx, "soot_gl", "ithar", "Cruiser")
+	_check(CORE.soot_mantle(fx, gl_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, gl_s.xf(), 1.0, 0.50) == null,
+		"%s Glasswright death emits no soot mantle card" % tag)
+	hb_s.set_meta("death_melt", true)
+	_check(CORE.soot_mantle(fx, hb_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, hb_s.xf(), 1.0, 0.50) == null,
+		"%s acid melt kill emits no soot mantle card" % tag)
+	hb_s.remove_meta("death_melt")
 
 	fx.release()
 	world.queue_free()

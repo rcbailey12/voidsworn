@@ -156,6 +156,7 @@ uniform float seed = 0.0;
 uniform float soot = 0.0;
 uniform bool has_soot_map = false;
 uniform bool is_flash_card = false;
+uniform bool is_soot_card = false;
 uniform vec3 velocity = vec3(0.0);
 uniform vec3 push_dir = vec3(0.0, 1.0, 0.0);
 uniform vec3 span_axis = vec3(0.0);
@@ -248,9 +249,6 @@ void fragment() {
 	float baked_heat = has_soot_map
 		? clamp(raw_fire * (0.76 + 0.24 * thick.r), 0.0, 1.0)
 		: clamp((thick.r * 0.66 + thick.b * gas.a * 0.34) * atlas_grade.x, 0.0, 1.0);
-	float dense_heat = has_soot_map
-		? clamp(max(raw_fire, thick.g * soot * 0.85) * gas.a * atlas_grade.x, 0.0, 1.0)
-		: clamp(thick.b * gas.a * atlas_grade.x, 0.0, 1.0);
 	float soot_mask = has_soot_map
 		? clamp(thick.g * atlas_grade.y, 0.0, 1.0)
 		: clamp(gas.a * (1.0 - smoothstep(0.18, 0.62, baked_heat)), 0.0, 1.0);
@@ -298,6 +296,27 @@ void fragment() {
 		vec3 fl_col = mix(ray_tint * 1.75, peak_col, smoothstep(0.32, 0.82, fl_h));
 		col = fl_col * power * fx_gain;
 		alpha = pow(clamp(gas.a * atlas_grade.y, 0.0, 1.0), 0.95) * smoothstep(0.02, 0.16, fl_h) * (1.0 - smoothstep(0.45, 1.0, age)) * depth_soft * soft_env;
+	} else if (is_soot_card) {
+		// Dedicated separate authored smoke/soot/obsidian mantle layer (issue 3376 run 2):
+		// sorted behind the hot core (render_priority 0) so the core picture stays soot 0.0 while
+		// smoky and void deaths keep their dark faction-tinted volumetric mantle rising and outliving the flame.
+		if (mode >= 1.5) {
+			float void_w = clamp(soot, 0.0, 1.0) * (has_soot_map ? 0.96 : 0.65);
+			float void_env = smoothstep(0.02, 0.14, age) * (1.0 - smoothstep(0.68, 1.0, age));
+			float void_a = void_w * soot_mask * cov * void_env;
+			col = soot_col * mix(0.22, 0.95, lit) * fx_gain;
+			alpha = void_a * depth_soft * soft_env;
+		} else {
+			float heat = clamp(pow(baked_heat, 0.82) * H * mix(0.76, 1.18, lit), 0.0, 1.0);
+			vec3 deep_red = flame_grade(ember_col * (0.48 + 0.90 * smoothstep(0.05, 0.34, heat)) * power * fx_gain, mix(0.62, 0.38, calm));
+			float soot_env = smoothstep(0.04, 0.22, age) * (1.0 - smoothstep(0.68, 1.0, age));
+			float soot_a = clamp(soot, 0.0, 1.0) * soot_mask * cov * soot_env * 0.78;
+			vec3 soot_lit = soot_col * mix(0.28, 1.45, lit * lit) * fx_gain;
+			// Faint ember underglow where soot hugs hot ridges, never muddy grey-orange wash.
+			soot_lit += deep_red * smoothstep(0.16, 0.36, heat) * 0.28;
+			col = soot_lit;
+			alpha = soot_a * depth_soft * soft_env;
+		}
 	} else if (mode < 0.5) {
 		// FLAME (issue 3376): full 5-stop AgX thermal curve:
 		//   dark faction soot -> deep crimson ember -> rich AgX orange -> incandescent yellow-gold -> white-hot center.
@@ -373,8 +392,8 @@ void fragment() {
 		gut_col *= flick_v * power * fx_gain;
 
 		float emit_a = cov * smoothstep(0.03, 0.20, heat) * mix(0.38, 0.94, smoothstep(0.06, 0.68, heat)) * fade;
-		// Dark obsidian void shadow (Eclipse) or dark cool ozone soot (Meridian) contrasts bright arcs/filaments.
-		float void_w = has_soot_map ? 0.84 : clamp(soot, 0.0, 1.0) * 0.65;
+		// Dark obsidian void shadow (Eclipse) or dark cool ozone soot (Meridian) only when soot > 0 (never on core cards).
+		float void_w = clamp(soot, 0.0, 1.0) * (has_soot_map ? 0.84 : 0.65);
 		float void_a = void_w * soot_mask * cov * (1.0 - smoothstep(0.68, 1.0, age));
 		vec3 void_col = soot_col * mix(0.22, 0.95, lit) * fx_gain;
 		float cover = emit_a + void_a * (1.0 - emit_a);
@@ -530,6 +549,9 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	m.set_shader_parameter("soot", soot)
 	m.set_shader_parameter("has_soot_map", atlas_kind in SOOT_MAP_KINDS)
 	m.set_shader_parameter("is_flash_card", false)
+	m.set_shader_parameter("is_soot_card", false)
+	m.set_shader_parameter("impact_star", false)
+	m.set_shader_parameter("impact_tight", false)
 	m.set_shader_parameter("span_axis", Vector3.ZERO)
 	m.set_shader_parameter("span_width", 0.0)
 	m.set_shader_parameter("punch", 1.0)
@@ -554,6 +576,63 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	m.set_shader_parameter("ember_col", Vector3(ember.r, ember.g, ember.b))
 	mi.global_position = p
 	if is_instance_valid(src): fx.record_spawn(src, p, false, frame)
+	return mi
+
+
+# Issue 3376 run 2: faction dark soot/obsidian mantle weight for the separate authored smoke/soot layer
+# (zero for Glasswright clean crystal, Chorus organic rupture, and R398 acid melt kills).
+static func soot_amount(faction: String, death_tier := "", station := false, is_melt := false) -> float:
+	if is_melt: return 0.0
+	if station: return 0.90
+	match faction:
+		"corsair": return 0.92
+		"deathless": return 0.82
+		"voidsworn": return 0.58 if death_tier == "wing" else 0.52
+		"hegemony": return 0.48
+	return 0.0
+
+
+# Dedicated separate authored dark soot / obsidian mantle card (issue 3376 run 2, RULEBOOK 6.9a):
+# sorted behind the hot core (render_priority 0) so hit and death core pictures keep soot 0.0 while
+# smoky and void deaths keep their faction-tinted volumetric mantle rising around and outliving the flame (R529).
+static func soot_mantle(fx, src, p: Vector3, n: Vector3, at: float, tier: String, soft: bool,
+		frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
+		station := false, vel_override: Variant = null) -> MeshInstance3D:
+	if not p.is_finite() or duration <= 0.0: return null
+	var fac: String = src.faction if src != null else faction
+	if not station and fac == "chorus": return null
+	var is_melt: bool = src != null and DEATH.melting(src)
+	var amount := soot_amount(fac, tier, station, is_melt)
+	if amount <= 0.0: return null
+	var mode := FLAME if station else _mode(fac, true)
+	if mode == GLASS: return null
+	var atlas_kind := _atlas_kind(fac, mode, true, tier, station)
+	var mid := LOOK.core(LOOK.FALLBACK) if station else LOOK.core(fac)
+	var hot := mid.lerp(Color.WHITE, 0.38 if mode >= 1.5 else 0.62)
+	var soot_fac := LOOK.FALLBACK if station else fac
+	var soot_tint := LOOK.scorch(soot_fac)
+	var acc_val: Variant = LOOK.of(soot_fac).get("accent")
+	var accent := acc_val if acc_val is Color else hot
+	var px := death_pixels(tier) * beat
+	var world: float = px * DEATH.STAGING_UNITS_PER_PIXEL
+	var hull_cap := 0.0
+	if src != null:
+		hull_cap = float(src.hull.L) * DEATH_BODY_MAX_L * clampf(beat if beat > 0.0 else 1.0, 0.0, 1.0)
+		world = minf(world, hull_cap)
+	elif station:
+		hull_cap = 30.0 * clampf(beat if beat > 0.0 else 1.0, 0.0, 1.0)
+		world = minf(world, hull_cap)
+	var vel: Vector3 = vel_override if vel_override is Vector3 else (src.get_meta("death_velocity", Vector3.ZERO) * 0.5 if src != null else Vector3.ZERO)
+	# Soot mantle outlives the brief 0.70 s flame slightly (R529: brief flame fades fast to gas/smoke).
+	var life: float = clampf(duration * 1.40, duration, 1.05)
+	var mi := _body(fx, src, p, at, life, world, px, "fx_death_soot", mode, n, hot, mid, amount, soft,
+		1.0 if soft else 3.8, frame, vel, null, atlas_kind, soot_tint, accent)
+	mi.set_meta("fx_picture_kind", "soot")
+	var m := mi.material_override as ShaderMaterial
+	m.render_priority = 0
+	m.set_shader_parameter("is_soot_card", true)
+	m.set_shader_parameter("max_extent", hull_cap)
+	m.set_shader_parameter("heat_hold", minf(HEAT_HOLD, duration * 0.34))
 	return mi
 
 
@@ -708,24 +787,8 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	var soot_tint := LOOK.scorch(soot_fac)
 	var acc_val: Variant = LOOK.of(soot_fac).get("accent")
 	var accent := acc_val if acc_val is Color else hot
-	# Issue 3376: dark soot/obsidian mantle per faction (zero for Glasswright clean crystal,
-	# and zero for R398 acid melt kills which carry no smoke or soot of their own).
+	# Gas and faction soot belong to the separate authored smoke/soot layers, never baked into the core card.
 	var soot := 0.0
-	var is_melt: bool = src != null and DEATH.melting(src)
-	if not is_melt:
-		if is_death:
-			if station:
-				soot = 0.90
-			elif faction == "corsair":
-				soot = 0.92
-			elif faction == "voidsworn":
-				soot = 0.58 if death_tier == "wing" else 0.52
-			elif faction == "hegemony":
-				soot = 0.48
-			elif faction == "deathless":
-				soot = 0.82
-		elif mode == FLAME and LOOK.smoke(faction) > 0.0:
-			soot = clampf(LOOK.smoke(faction) * 0.85, 0.25, 0.70)
 	var life: float = minf(duration, 0.66)
 	if energy: life = minf(duration, 0.36)
 	var layered := not is_death and hit_profile.is_empty()

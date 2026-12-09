@@ -458,6 +458,7 @@ static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 			# The smoke guard measures this detached burst against the moving piece, not the old ship.
 			var frame: Transform3D = nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
 			var soft: bool = fx.reduce_flashing or not fx.flash_at(anchor, fx.now, s.hull.L * 0.08, 28.0, 0.16)
+			core.soot_mantle(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, 0.16, 0.28)
 			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, 0.16, 0.28)
 			_wisp(fx, s, anchor, fx.now + 0.12, 1.4, s.hull.L * 0.12, Vector3.UP * s.hull.L * 0.05, 0.8, frame)
 			note(s, "cookoff"))
