@@ -8,7 +8,8 @@ const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { OLD_TOOLS_WAIT_MS, REQUEUE_EXIT, Slots, admit, modeFor, transaction,
   readPeakHistory, lastPeakForBat } = require('../../../tools/pc/gpu_slots');
-const { queueSpec, runNext, launchBatch, scan, parseProcessTable, measureProcessTree,
+const { queueSpec, isTimingJob, runNext, launchBatch, scan, parseProcessTable, measureProcessTree,
+  PeakRamSampler, spawnPowerShellSampler, DEFAULT_SAMPLE_INTERVAL_MS, MIN_PEAK_SAMPLES, sampleIntervalFor,
   findJobOutDir } = require('../../../tools/pc/gpu_queue');
 const { lintBooking } = require('../../../tools/pc/solo_steps_lint');
 
@@ -328,8 +329,9 @@ async function peakRamParsingAndHistory(root) {
   assert.match(peakFile, /^ask_ram_gb=6$/m);
   assert.equal(lastPeakForBat(home, batName).peak_ws_mb, 1500);
 
-  // A failed run logs its peak to event log and peak_ram.txt, but does not overwrite history with a tiny early-crash peak.
+  // A failed run with >= 2 samples logs its peak to event log and peak_ram.txt, but does not overwrite history.
   fs.writeFileSync(path.join(q, batName), batText);
+  let failSamples = 0;
   let failSampled;
   const failReady = new Promise(resolve => { failSampled = resolve; });
   assert.equal(await runNext(home, batName, {
@@ -338,7 +340,11 @@ async function peakRamParsingAndHistory(root) {
     tx,
     sampleIntervalMs: 50,
     warn: () => {},
-    sampleTree: async () => { failSampled(); return { wsBytes: 20 * MiB, privateBytes: 15 * MiB, wsMb: 20, privateMb: 15, procs: 1 }; },
+    sampleTree: async () => {
+      failSamples++;
+      if (failSamples >= 2) failSampled();
+      return { wsBytes: 20 * MiB, privateBytes: 15 * MiB, wsMb: 20, privateMb: 15, procs: 1 };
+    },
     launch: () => {
       const child = new EventEmitter();
       child.pid = 4243;
@@ -363,6 +369,232 @@ async function peakRamParsingAndHistory(root) {
   console.log('PASS peak RAM tree parsing, out-folder detection, event log, peak_ram.txt, history, and staged >2x warning');
 }
 
+async function longLivedSamplerAndTimingSkip(root) {
+  const MiB = 2 ** 20;
+  // Default interval is 10 s and configurable via PC_GPU_RAM_SAMPLE_MS.
+  assert.equal(DEFAULT_SAMPLE_INTERVAL_MS, 10000);
+  assert.equal(MIN_PEAK_SAMPLES, 2);
+  const prevSampleEnv = process.env.PC_GPU_RAM_SAMPLE_MS;
+  try {
+    delete process.env.PC_GPU_RAM_SAMPLE_MS;
+    assert.equal(sampleIntervalFor(undefined), 10000);
+    process.env.PC_GPU_RAM_SAMPLE_MS = '2500';
+    assert.equal(sampleIntervalFor(undefined), 2500);
+    assert.equal(sampleIntervalFor(120), 120);
+  } finally {
+    if (prevSampleEnv === undefined) delete process.env.PC_GPU_RAM_SAMPLE_MS;
+    else process.env.PC_GPU_RAM_SAMPLE_MS = prevSampleEnv;
+  }
+
+  // Timing job detection: solo mode, PC_GPU_TIMING, or PC_GPU_TIMING_AFTER.
+  assert.equal(isTimingJob(queueSpec('rem PC_GPU_QUEUE=solo\n', 'bench.bat')), true);
+  assert.equal(isTimingJob(queueSpec('rem PC_GPU_QUEUE=staged 6 8\nrem PC_GPU_TIMING_AFTER=pics.bat\n', 't.bat')), true);
+  assert.equal(isTimingJob(queueSpec('rem PC_GPU_QUEUE=staged 6 8\nrem PC_GPU_TIMING\n', 't.bat')), true);
+  assert.equal(isTimingJob(queueSpec('rem PC_GPU_QUEUE=shared\nrem PC_GPU_TIMING=1\n', 't.bat')), true);
+  assert.equal(isTimingJob(queueSpec('rem PC_GPU_QUEUE=staged 6 8\nset "PC_GPU_TIMING=1"\n', 't.bat')), true);
+  assert.equal(isTimingJob(queueSpec('rem PC_GPU_QUEUE=staged 6 8\nrem PC_GPU_TIMING=0\n', 't.bat')), false);
+  assert.equal(isTimingJob(queueSpec('rem PC_GPU_QUEUE=staged 6 8\n', 'bake.bat')), false);
+
+  const home = path.join(root, 'sampler-3471-run2');
+  const q = path.join(home, 'queue');
+  for (const dir of ['logs', 'running', 'done', 'failed']) fs.mkdirSync(path.join(q, dir), { recursive: true });
+  fs.writeFileSync(path.join(home, 'gpu_go.txt'), 'GPU cleared\n');
+
+  // Real Node child mock sampler implementing the exact single-line JSON protocol.
+  const mockSamplerFile = path.join(home, 'mock_sampler.js');
+  const tickLogFile = path.join(home, 'sampler_ticks.jsonl');
+  fs.writeFileSync(mockSamplerFile, [
+    "'use strict';",
+    "const fs = require('fs');",
+    "const readline = require('readline');",
+    "const logPath = process.argv[2];",
+    "const MiB = 2 ** 20;",
+    "const seenCount = new Map();",
+    "const peaksByPid = { 7001: [300, 900, 700], 7002: [400, 1400, 1100], 7003: [250, 600, 500], 7004: [50] };",
+    "const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
+    "rl.on('line', line => {",
+    "  const cmd = line.trim();",
+    "  if (!cmd) return;",
+    "  if (cmd === 'QUIT') { rl.close(); process.exit(0); }",
+    "  const req = JSON.parse(cmd);",
+    "  fs.appendFileSync(logPath, JSON.stringify({ pid: process.pid, tick: req.tick, jobs: req.jobs }) + '\\n');",
+    "  const roots = {};",
+    "  for (const j of req.jobs) {",
+    "    const seq = peaksByPid[j.pid];",
+    "    if (!seq) continue;",
+    "    const n = seenCount.get(j.id) || 0;",
+    "    seenCount.set(j.id, n + 1);",
+    "    const mb = seq[Math.min(n, seq.length - 1)];",
+    "    roots[String(j.id)] = { pid: j.pid, wsBytes: mb * MiB, privateBytes: Math.round(mb * 0.8) * MiB, procs: 2 };",
+    "  }",
+    "  process.stdout.write(JSON.stringify({ tick: req.tick, roots }) + '\\n');",
+    "});",
+    "rl.on('close', () => process.exit(0));"
+  ].join('\n') + '\n');
+
+  let spawnCount = 0;
+  let exitCount = 0;
+  const sampler = new PeakRamSampler({
+    intervalMs: 60,
+    spawnSampler: () => {
+      spawnCount++;
+      const child = spawn(process.execPath, [mockSamplerFile, tickLogFile], {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      child.once('close', () => { exitCount++; });
+      return child;
+    }
+  });
+
+  const slots = {
+    ramFloorGiB: 8,
+    cleared: () => true,
+    measure: async () => ({ ram: 32, disk: 200, diskFloor: 60 }),
+    requeueReceipt: () => null,
+    hasSoloQueueStep: async () => false,
+    soloQueueSteps: async () => ({ active: [], waiting: [] })
+  };
+  const operate = (action, dir, name, code) => {
+    if (action === 'queue-start') fs.renameSync(path.join(dir, name), path.join(dir, 'running', name));
+    else if (action === 'queue-finish') fs.renameSync(path.join(dir, 'running', name), path.join(dir, code === '0' ? 'done' : 'failed', name));
+  };
+  const tx = fn => fn();
+
+  const tickLines = () => {
+    try { return fs.readFileSync(tickLogFile, 'utf8').trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)); }
+    catch { return []; }
+  };
+  const waitFor = async (predicate, label, timeoutMs = 8000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate()) {
+      assert(Date.now() < deadline, `timed out waiting for ${label}`);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  };
+
+  // Start 3 overlapping non-timing jobs; prove only 1 sampler process spawns across all ticks and jobs,
+  // and that it stops cleanly once the last job finishes.
+  const startJob = (name, pid, extra = '') => {
+    const jobDir = path.join(home, name.replace(/\.bat$/, ''));
+    const outDir = path.join(jobDir, 'out_1');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(q, name), `@echo off\r\nrem PC_GPU_QUEUE=staged 6 8\r\n${extra}set "JOB=${path.basename(jobDir)}"\r\nexit /b 0\r\n`);
+    const child = new EventEmitter();
+    child.pid = pid;
+    let started;
+    const ready = new Promise(resolve => { started = resolve; });
+    const done = runNext(home, name, {
+      slots, operate, tx, sampler, sampleIntervalMs: 60, started, warn: () => {},
+      launch: () => child
+    });
+    return { name, pid, outDir, child, ready, done };
+  };
+
+  const jobA = startJob('job-a.bat', 7001);
+  await jobA.ready;
+  await waitFor(() => tickLines().some(t => t.jobs.some(j => j.pid === 7001)), 'job-a first tick');
+  assert.equal(spawnCount, 1, 'first job starts the single sampler process');
+
+  const jobB = startJob('job-b.bat', 7002);
+  await jobB.ready;
+  await waitFor(() => tickLines().filter(t => t.jobs.some(j => j.pid === 7001) && t.jobs.some(j => j.pid === 7002)).length >= 2,
+    'two shared ticks for job-a and job-b');
+  assert.equal(spawnCount, 1, 'second overlapping job reuses the same sampler process');
+
+  // Finish job A while job B is still running; sampler stays running.
+  jobA.child.emit('close', 0);
+  assert.equal(await jobA.done, 0);
+  assert.equal(exitCount, 0, 'sampler stays alive while job-b still runs');
+  assert.equal(sampler.isRunning, true);
+
+  const jobC = startJob('job-c.bat', 7003);
+  await jobC.ready;
+  await waitFor(() => tickLines().filter(t => t.jobs.some(j => j.pid === 7003)).length >= 2, 'two ticks for job-c');
+  assert.equal(spawnCount, 1, 'third overlapping job still uses the same single sampler process');
+
+  jobB.child.emit('close', 0);
+  assert.equal(await jobB.done, 0);
+  jobC.child.emit('close', 0);
+  assert.equal(await jobC.done, 0);
+
+  assert.equal(spawnCount, 1, 'only one sampler process spawned across 3 jobs and multiple ticks');
+  assert.equal(exitCount, 1, 'sampler process stopped cleanly when the last job finished');
+  assert.equal(sampler.isRunning, false);
+  assert.equal(sampler.activeCount, 0);
+  const ticks = tickLines();
+  assert(ticks.length >= 4, `expected at least 4 ticks, got ${ticks.length}`);
+  assert.equal(new Set(ticks.map(t => t.pid)).size, 1, 'every tick came from the exact same sampler PID');
+  assert.equal(lastPeakForBat(home, 'job-a.bat').peak_ws_mb, 900);
+  assert.equal(lastPeakForBat(home, 'job-b.bat').peak_ws_mb, 1400);
+  assert.equal(lastPeakForBat(home, 'job-c.bat').peak_ws_mb, 600);
+  assert(lastPeakForBat(home, 'job-a.bat').samples >= 2);
+
+  // Too-few-samples mark: 1 sample and 0 samples both mark "peak not measured" and stay out of peak history.
+  const shortOne = startJob('short-one.bat', 7004);
+  await shortOne.ready;
+  await waitFor(() => tickLines().some(t => t.jobs.some(j => j.pid === 7004)), 'short-one single tick');
+  // Wait briefly so the JSON response for that single tick is applied before closing.
+  await new Promise(resolve => setTimeout(resolve, 25));
+  shortOne.child.emit('close', 0);
+  assert.equal(await shortOne.done, 0);
+  assert.equal(sampler.isRunning, false);
+  const shortOneTxt = fs.readFileSync(path.join(shortOne.outDir, 'peak_ram.txt'), 'utf8');
+  assert.match(shortOneTxt, /^status=peak not measured: too few samples$/m);
+  assert.match(shortOneTxt, /^peak_ws_mb=not_measured$/m);
+  assert.match(shortOneTxt, /^samples=1$/m);
+  assert.equal(lastPeakForBat(home, 'short-one.bat'), null, '1-sample job must not enter peak history');
+
+  const shortZero = startJob('short-zero.bat', 7005); // 7005 not in mock peaks -> 0 valid samples
+  await shortZero.ready;
+  shortZero.child.emit('close', 0);
+  assert.equal(await shortZero.done, 0);
+  assert.equal(sampler.isRunning, false);
+  assert.equal(lastPeakForBat(home, 'short-zero.bat'), null, '0-sample job must not enter peak history');
+
+  const admissionAfterShort = fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8');
+  assert.match(admissionAfterShort, /GPU peak_ram job=short-one\.bat peak not measured: too few samples duration=\d+(?:\.\d+)?s samples=1/);
+  assert.match(admissionAfterShort, /GPU peak_ram job=short-zero\.bat peak not measured: too few samples duration=\d+(?:\.\d+)?s samples=0/);
+
+  // Timing-run skip: solo mode, PC_GPU_TIMING, and PC_GPU_TIMING_AFTER never start the sampler and log "peak not measured: timing run".
+  let timingSpawns = 0;
+  const timingSampler = new PeakRamSampler({
+    intervalMs: 50,
+    spawnSampler: () => { timingSpawns++; throw new Error('sampler must never start for a timing job'); }
+  });
+  fs.writeFileSync(path.join(q, 'done', 'pics-done.bat'), '@exit /b 0\r\n');
+  const timingCases = [
+    ['solo-bench.bat', 'rem PC_GPU_QUEUE=solo\r\n'],
+    ['flag-timing.bat', 'rem PC_GPU_QUEUE=staged 6 8\r\nrem PC_GPU_TIMING=1\r\n'],
+    ['after-timing.bat', 'rem PC_GPU_QUEUE=staged 6 8\r\nrem PC_GPU_TIMING_AFTER=pics-done.bat\r\n']
+  ];
+  for (const [tName, header] of timingCases) {
+    const jobDir = path.join(home, tName.replace(/\.bat$/, ''));
+    const outDir = path.join(jobDir, 'out_1');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(q, tName), `@echo off\r\n${header}set "JOB=${path.basename(jobDir)}"\r\nexit /b 0\r\n`);
+    assert.equal(await runNext(home, tName, {
+      slots, operate, tx, sampler: timingSampler, sampleIntervalMs: 50, warn: () => {},
+      launch: () => {
+        const child = new EventEmitter();
+        child.pid = 7999;
+        setTimeout(() => child.emit('close', 0), 80);
+        return child;
+      }
+    }), 0);
+    assert.equal(lastPeakForBat(home, tName), null, `${tName} must not record peak history`);
+    const peakTxt = fs.readFileSync(path.join(outDir, 'peak_ram.txt'), 'utf8');
+    assert.match(peakTxt, /^status=peak not measured: timing run$/m);
+    assert.match(peakTxt, /^samples=0$/m);
+  }
+  assert.equal(timingSpawns, 0, 'no sampler process started for any timing job');
+  const admissionFinal = fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8');
+  for (const [tName] of timingCases) {
+    assert.match(admissionFinal, new RegExp(`GPU peak_ram job=${tName.replace('.', '\\.')} peak not measured: timing run duration=\\d+(?:\\.\\d+)?s samples=0`));
+  }
+  console.log('PASS long-lived single sampler across jobs/ticks, timing-run skip, and too-few-samples mark');
+}
+
 async function windowsPeakRamFixture(root) {
   const home = path.join(root, 'peak-fixture-win');
   const q = path.join(home, 'queue');
@@ -370,15 +602,20 @@ async function windowsPeakRamFixture(root) {
   fs.mkdirSync(path.join(home, 'build'), { recursive: true });
   const jobDir = path.join(home, 'shortpeak');
   const outDir = path.join(jobDir, 'out_fixture');
+  const jobDir2 = path.join(home, 'shortpeak2');
+  const outDir2 = path.join(jobDir2, 'out_fixture');
   fs.mkdirSync(jobDir, { recursive: true });
+  fs.mkdirSync(jobDir2, { recursive: true });
   fs.writeFileSync(path.join(home, 'gpu_go.txt'), 'GPU cleared\r\n');
   const allocScript = path.join(jobDir, 'alloc.js');
   // Allocate and touch 32 MiB so Windows commits both WorkingSetSize and PrivatePageCount in the child process.
   fs.writeFileSync(allocScript, [
     "'use strict';",
-    "const buf = Buffer.alloc(32 * 1024 * 1024, 0x5a);",
+    "const mb = Number(process.argv[2] || 32);",
+    "const holdMs = Number(process.argv[3] || 2000);",
+    "const buf = Buffer.alloc(mb * 1024 * 1024, 0x5a);",
     "if (buf[0] !== 0x5a) process.exit(2);",
-    "setTimeout(() => { if (buf[buf.length - 1] !== 0x5a) process.exit(3); process.exit(0); }, 1500);"
+    "setTimeout(() => { if (buf[buf.length - 1] !== 0x5a) process.exit(3); process.exit(0); }, holdMs);"
   ].join('\r\n') + '\r\n');
   const batName = 'short-peak.bat';
   const batBody = [
@@ -386,34 +623,60 @@ async function windowsPeakRamFixture(root) {
     'rem PC_GPU_QUEUE=staged 6 8',
     'set "JOB=shortpeak"',
     `if not exist "${outDir}" mkdir "${outDir}"`,
-    `"${process.execPath}" "${allocScript}"`,
+    `"${process.execPath}" "${allocScript}" 32 2000`,
+    'exit /b %ERRORLEVEL%',
+    ''
+  ].join('\r\n');
+  const batName2 = 'short-peak-2.bat';
+  const batBody2 = [
+    '@echo off',
+    'rem PC_GPU_QUEUE=staged 6 8',
+    'set "JOB=shortpeak2"',
+    `if not exist "${outDir2}" mkdir "${outDir2}"`,
+    `"${process.execPath}" "${allocScript}" 40 2000`,
     'exit /b %ERRORLEVEL%',
     ''
   ].join('\r\n');
   fs.writeFileSync(path.join(q, batName), batBody);
+  fs.writeFileSync(path.join(q, batName2), batBody2);
   let ramFree = 16;
   const slots = {
     ramFloorGiB: 8,
     cleared: () => true,
     measure: async () => ({ ram: ramFree, disk: 200, diskFloor: 60 }),
     requeueReceipt: () => null,
+    hasSoloQueueStep: async () => false,
+    soloQueueSteps: async () => ({ active: [], waiting: [] })
   };
   const operate = (action, dir, name, code) => {
     if (action === 'queue-start') fs.renameSync(path.join(dir, name), path.join(dir, 'running', name));
     else if (action === 'queue-finish') fs.renameSync(path.join(dir, 'running', name), path.join(dir, code === '0' ? 'done' : 'failed', name));
   };
   const tx = fn => fn();
-  assert.equal(await runNext(home, batName, {
-    slots, launch: launchBatch, operate, sampleIntervalMs: 250, tx
-  }), 0);
-  assert(fs.existsSync(path.join(q, 'done', batName)), 'short real fixture job must exit 0 to queue/done');
+  let psSpawns = 0;
+  const winSampler = new PeakRamSampler({
+    intervalMs: 250,
+    spawnSampler: () => { psSpawns++; return spawnPowerShellSampler(); }
+  });
+
+  // Two overlapping real Windows jobs must share ONE long-lived PowerShell sampler process.
+  const [rc1, rc2] = await Promise.all([
+    runNext(home, batName, { slots, launch: launchBatch, operate, sampler: winSampler, sampleIntervalMs: 250, tx }),
+    runNext(home, batName2, { slots, launch: launchBatch, operate, sampler: winSampler, sampleIntervalMs: 250, tx })
+  ]);
+  assert.equal(rc1, 0);
+  assert.equal(rc2, 0);
+  assert.equal(psSpawns, 1, 'two overlapping real Windows jobs must spawn only one PowerShell sampler');
+  assert.equal(winSampler.isRunning, false, 'PowerShell sampler must stop once no jobs remain');
+  assert(fs.existsSync(path.join(q, 'done', batName)), 'short real fixture job 1 must exit 0 to queue/done');
+  assert(fs.existsSync(path.join(q, 'done', batName2)), 'short real fixture job 2 must exit 0 to queue/done');
   const eventLog = fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8');
   const eventMatch = /GPU peak_ram job=short-peak\.bat peak_ws_mb=(\d+(?:\.\d+)?) peak_private_mb=(\d+(?:\.\d+)?) duration=(\d+(?:\.\d+)?)s samples=(\d+)/.exec(eventLog);
   assert(eventMatch, `expected GPU peak_ram line in gpu_admission.log:\n${eventLog}`);
   const peakWsMb = Number(eventMatch[1]);
   const peakPrivateMb = Number(eventMatch[2]);
   const samples = Number(eventMatch[4]);
-  assert(samples >= 1, `expected at least 1 sample, got ${samples}`);
+  assert(samples >= 2, `expected at least 2 samples, got ${samples}`);
   assert(peakWsMb >= 32, `expected real child working set >= 32 MB, got ${peakWsMb}`);
   assert(peakPrivateMb >= 32, `expected real child private bytes >= 32 MB, got ${peakPrivateMb}`);
   const peakTxt = fs.readFileSync(path.join(outDir, 'peak_ram.txt'), 'utf8');
@@ -421,17 +684,29 @@ async function windowsPeakRamFixture(root) {
   assert.match(peakTxt, new RegExp(`^peak_private_mb=${eventMatch[2]}$`, 'm'));
   const last = lastPeakForBat(home, batName);
   assert(last && last.peak_ws_mb === peakWsMb, 'history must record the real measured peak');
+  const last2 = lastPeakForBat(home, batName2);
+  assert(last2 && last2.peak_ws_mb >= 40, `expected second real job peak >= 40 MB, got ${last2?.peak_ws_mb}`);
+
+  // Real Windows timing job must NOT start PowerShell sampler at all and logs "peak not measured: timing run".
+  const timingBat = 'short-timing-win.bat';
+  fs.writeFileSync(path.join(q, timingBat), '@echo off\r\nrem PC_GPU_QUEUE=solo\r\nexit /b 0\r\n');
+  assert.equal(await runNext(home, timingBat, {
+    slots, launch: launchBatch, operate, sampler: winSampler, sampleIntervalMs: 250, tx
+  }), 0);
+  assert.equal(psSpawns, 1, 'real Windows solo timing job must not spawn PowerShell sampler');
+  assert.match(fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8'),
+    /GPU peak_ram job=short-timing-win\.bat peak not measured: timing run duration=\d+(?:\.\d+)?s samples=0/);
 
   // Re-check staged 6 GiB ask against the real measured peak at 10.6 GiB free RAM: still held, warning logged.
   fs.writeFileSync(path.join(q, batName), batBody);
   ramFree = 10.6;
   const warnings = [];
   assert.equal(await runNext(home, batName, {
-    slots, launch: launchBatch, operate, tx, warn: line => warnings.push(line)
+    slots, launch: launchBatch, operate, sampler: winSampler, tx, warn: line => warnings.push(line)
   }), 3);
   assert.equal(warnings.length, 1);
   assert(warnings[0].includes('short-peak.bat') && warnings[0].includes(`${peakWsMb} MB`), warnings[0]);
-  console.log(`PASS Windows short real job fixture recorded peak_ws_mb=${peakWsMb} peak_private_mb=${peakPrivateMb} samples=${samples} and warned on >2x staged ask`);
+  console.log(`PASS Windows real jobs fixture: 1 PowerShell sampler for 2 jobs (peak_ws_mb=${peakWsMb} peak_private_mb=${peakPrivateMb} samples=${samples}), timing skipped, >2x warned`);
 }
 
 async function main() {
@@ -689,6 +964,7 @@ async function main() {
     for (const wait of [...waits, liveSolo]) await coolSlots.release(wait.token);
     console.log('PASS queue dispatches during blocked repair, bypasses a blocked solo, requeues old tools, and lints booking gates');
     await peakRamParsingAndHistory(root);
+    await longLivedSamplerAndTimingSkip(root);
     await throughputReplay(root);
     if (process.platform === 'win32') {
       await windowsPeakRamFixture(root);

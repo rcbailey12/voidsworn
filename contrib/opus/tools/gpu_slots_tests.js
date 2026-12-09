@@ -15,7 +15,7 @@ const { killTestChild, killTestPid, onTestChildError, testPidExists } = require(
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
 const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction,
-  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, normalizeBatKey, parsePeakHistory,
+  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory,
   readPeakHistory, recordPeakHistory, lastPeakForBat, checkStagedRamAsk } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
 class Slots extends RealSlots {
@@ -569,6 +569,7 @@ async function peakRamHistory3471() {
       peak_ws_mb: i * 300,
       peak_private_mb: i * 250,
       duration_s: i * 15,
+      samples: i + 1,
       ask_ram_gb: 6
     }, { tx });
   }
@@ -576,10 +577,18 @@ async function peakRamHistory3471() {
   const stored = readPeakHistory(home);
   assert.deepEqual(stored.bats['bake3139r6.bat'].map(row => row.peak_ws_mb), [900, 1200, 1500, 1800, 2100]);
   assert.equal(lastPeakForBat(home, 'bake3139r6.bat').peak_ws_mb, 2100);
+  assert.equal(lastPeakForBat(home, 'bake3139r6.bat').samples, 8);
   assert.equal(await recordPeakHistory(home, 'BAKE3139R6.bat', {
     at: '2026-12-09T06:09:00.000Z', peak_ws_mb: 0, peak_private_mb: 0, duration_s: 0.2
   }, { tx }), null);
-  assert.equal(lastPeakForBat(home, 'BAKE3139R6.bat').peak_ws_mb, 2100, 'zero-peak entry must not overwrite measured history');
+  assert.equal(await recordPeakHistory(home, 'BAKE3139R6.bat', {
+    at: '2026-12-09T06:10:00.000Z', peak_ws_mb: 45, peak_private_mb: 30, duration_s: 1.0, samples: MIN_PEAK_SAMPLES - 1
+  }, { tx }), null);
+  assert.equal(lastPeakForBat(home, 'BAKE3139R6.bat').peak_ws_mb, 2100, 'zero-peak and too-few-samples entries must not overwrite measured history');
+  assert.equal(checkStagedRamAsk(home, 'too-few.bat', 6, {
+    mode: 'staged',
+    history: { bats: { 'too-few.bat': [{ at: 't', peak_ws_mb: 45, peak_private_mb: 30, duration_s: 1, samples: 1 }] } }
+  }), null, 'history entry with too few samples must not trigger a >2x warning');
 
   const over = checkStagedRamAsk(home, 'BAKE3139R6.bat', 6, { mode: 'staged' });
   assert(over && over.warning.includes('BAKE3139R6.bat') && over.warning.includes('2100 MB'));

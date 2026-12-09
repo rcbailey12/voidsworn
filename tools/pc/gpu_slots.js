@@ -36,6 +36,7 @@ const progressName = ({ jobKey, queueToken }) => queueTokenValid(queueToken) && 
   ? path.join('queue', 'logs', `${jobKey.toLowerCase()}.gpu-started.json`) : null;
 const PEAK_HISTORY_FILE = path.join('queue', 'logs', 'gpu_peak_ram_history.json');
 const PEAK_HISTORY_LIMIT = 5;
+const MIN_PEAK_SAMPLES = 2;
 class RequeueOnCurrentTools extends Error {}
 function currentTools(root) {
   try { return fs.readFileSync(path.join(root, 'tools_live', 'current.txt'), 'utf8').trim(); }
@@ -211,6 +212,11 @@ function normalizePeakEntry(item) {
     peak_private_mb: Math.round(peakPrivateMb * 10) / 10,
     duration_s: Math.round(durationSec * 10) / 10
   };
+  if (item.samples !== undefined) {
+    const samples = Number(item.samples);
+    if (!Number.isSafeInteger(samples) || samples < 0) return null;
+    out.samples = samples;
+  }
   if (item.ask_ram_gb !== undefined) {
     const ask = Number(item.ask_ram_gb);
     if (Number.isFinite(ask) && ask > 0) out.ask_ram_gb = ask;
@@ -244,10 +250,11 @@ function readPeakHistory(root) {
   }
 }
 
-async function recordPeakHistory(root, batName, entry, { tx = transaction } = {}) {
+async function recordPeakHistory(root, batName, entry, { tx = transaction, minSamples = MIN_PEAK_SAMPLES } = {}) {
   const key = normalizeBatKey(batName);
   const normalized = normalizePeakEntry(entry);
   if (!key || !normalized || !(normalized.peak_ws_mb > 0)) return null;
+  if (normalized.samples !== undefined && normalized.samples < minSamples) return null;
   return tx(() => {
     const history = readPeakHistory(root);
     const list = [...(history.bats[key] || []), normalized].slice(-PEAK_HISTORY_LIMIT);
@@ -274,10 +281,11 @@ function lastPeakForBat(root, batName, history = null) {
   return Array.isArray(list) && list.length ? list[list.length - 1] : null;
 }
 
-function checkStagedRamAsk(root, batName, askRamGiB, { mode = 'staged', history = null } = {}) {
+function checkStagedRamAsk(root, batName, askRamGiB, { mode = 'staged', history = null, minSamples = MIN_PEAK_SAMPLES } = {}) {
   if (mode !== 'staged' || !Number.isFinite(askRamGiB) || askRamGiB <= 0) return null;
   const last = lastPeakForBat(root, batName, history);
   if (!last || !(last.peak_ws_mb > 0)) return null;
+  if (last.samples !== undefined && last.samples < minSamples) return null;
   const askRamMb = askRamGiB * 1024;
   if (!(askRamMb > 2 * last.peak_ws_mb)) return null;
   const ratio = askRamMb / last.peak_ws_mb;
@@ -934,5 +942,5 @@ if (require.main === module) main().catch(e => {
 });
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
   processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
-  PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
+  PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
   lastPeakForBat, checkStagedRamAsk };
