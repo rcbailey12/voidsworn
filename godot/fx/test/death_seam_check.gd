@@ -256,6 +256,15 @@ func _run() -> void:
 	print("DEATH_SEAM kill_frame death_ms=%.1f power_down_frames_after=%d power_down_ms_per_frame=%s surfaces=%d powered=%d" % [kill_ms, done_at, str(spread.map(func(x: float) -> String: return "%.1f" % x)), n_surf, n_set])
 	check(done_at >= 0 and done_at <= 30, "the power-down finished within 30 frames of the kill (took %d)" % done_at)
 	check(n_set == n_surf, "every hull surface has its power-down material: %d of %d" % [n_set, n_surf])
+	# Issue 3155 d2r4: a labelled hull starts its split at the kill, on a worker, and breaks up when it is done. The 240
+	# frames above are a frame count, not a time, so a dense hull (V17_37 at 1.3 to 1.5 s of split work) raced the check
+	# on a fast runner. Wait for the split like the legacy path waits for its cut (up to 120 s) and report how long.
+	if labelled and not s.has_meta("death_hidden"):
+		var t_split := Time.get_ticks_msec()
+		while not s.has_meta("death_hidden") and Time.get_ticks_msec() - t_split < 120000:
+			fx.step(1.0 / 60.0)
+			await process_frame
+		print("DEATH_SEAM labelled split finished %d ms after the 240 frames" % (Time.get_ticks_msec() - t_split))
 	check(s.has_meta("death_hidden"), "A16 broke up")
 	if labelled:
 		job = s.get_meta("cut_job", {})
@@ -323,8 +332,16 @@ func _run() -> void:
 	var fit_outside := 0
 	var fitted := 0
 	var kit_pieces := 0
+	var flesh_faces := 0
+	var flesh_outside := 0
+	var flesh_fit := DEATH.FleshCapFit.new(whole, L)
 	for pi in pieces.size():
 		var pc: Dictionary = pieces[pi]
+		if pc.has("cap") and pc.get("cap_kind") == DEATH.CAP_FLESH and pc.get("authored", false):
+			var v: PackedVector3Array = pc["cap"][Mesh.ARRAY_VERTEX]
+			for i in range(0, v.size(), 3):
+				flesh_faces += 1
+				if not flesh_fit.face_inside(v[i], v[i + 1], v[i + 2]): flesh_outside += 1
 		if pi >= n_main:
 			for sd in pc["surfs"]:
 				if bool(sd.get("interior", false)): frag_inside += (sd["arrays"][Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
@@ -372,12 +389,16 @@ func _run() -> void:
 		broken_surfaces += pc["surfs"].size()
 	print("DEATH_SEAM draw surfaces intact=%d broken=%d" % [n_surf, broken_surfaces])
 	print("DEATH_SEAM fitted_vertices=%d fitted_outside=%d pieces_with_bulkhead_decks_ribs=%d" % [fitted, fit_outside, kit_pieces])
+	print("DEATH_SEAM flesh_cap_triangles=%d flesh_cap_outside=%d" % [flesh_faces, flesh_outside])
 	print("DEATH_SEAM cut_worker_ms=%.1f main_thread_ms piece_build=%.1f (most in one frame %.1f; headless also builds the geometry here, a game window builds it on the worker) death=%.1f break_up=%.1f" % [cut_ms,
 		float(prof.get("piece_meshes", 0)) / 1000.0, float(job.get("build_max_usec", 0)) / 1000.0, float(prof2.get("death", 0)) / 1000.0, float(prof2.get("break_up", 0)) / 1000.0])
 	check(split == 0, "machines split across pieces: %d %s" % [split, str(names)])
 	check(outside == 0, "inside triangles outside their own piece's hull: %d" % outside)
 	check(inside_total > 0, "the pieces carry inside triangles")
 	check(fit_outside == 0, "generated kit interiors beyond the hull envelope: %d" % fit_outside)
+	check(flesh_outside == 0, "Chorus cap triangles beyond the skin: %d" % flesh_outside)
+	if gs in ["b_razor", "b_brood"] and not labelled:
+		check(flesh_faces > 0, "the Chorus breakup has cap triangles to check")
 	if args.is_empty() or args[0].get_file().begins_with("C19_51"):
 		check(n_main > 0 and kit_pieces == n_main, "every A16 main piece carries a bulkhead, deck and rib (%d of %d)" % [kit_pieces, n_main])
 	fx.remove_ship("a16")

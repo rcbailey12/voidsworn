@@ -47,9 +47,13 @@ set "O=%OJ_OUT%\exe"
 if not exist "%O%" mkdir "%O%"
 rem Board 14:32Z Dec 8: EXE3055R6 hit g2_export's 1800 s ceiling at 91 % of a cold import. Import the cold checkout first as its own
 rem step (CPU only, 5400 s ceiling, its own log), so g2_export's import finds it warm and keeps its 1800 s cap.
+rem Issue 3398: seed the cold checkout from slots\shared_godot (read-only hard links) so per-job private .godot stays small.
 set "PC_GPU_MODE=none"
+set "TMO_SHARED_IMPORT=1"
 set "JW_STEP=cold import before export" & set "JW_EXPECT=%OJ_REPO%\godot\.godot\global_script_class_cache.cfg" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\cold_import_log.txt" 2>&1
-if errorlevel 1 (call "%JW%" fail "cold import, see exe\cold_import_log.txt" & exit /b 1)
+set "EX_IMP_RC=%ERRORLEVEL%"
+set "TMO_SHARED_IMPORT="
+if not "%EX_IMP_RC%"=="0" (call "%JW%" fail "cold import, see exe\cold_import_log.txt" & exit /b 1)
 rem Board 14:44Z Dec 8 (#208): R5B exported 36 damage and wreck scenes whose textures were missing from gen. Rebuild the whole
 rem ships cache on this checkout first, as publish_ship.bat step 5 does, so the export packs only scenes whose textures exist.
 set "JW_STEP=ships cache before export" & set "JW_EXPECT=%O%\ships_only_log.txt" & call "%JW%" run 2400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_only_log.txt" 2>&1

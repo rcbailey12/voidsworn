@@ -65,6 +65,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
   unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
   check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
+  If no mirror ref still holds a slot tip (such as a squash-merged PR head after its branch is deleted), the check asks origin once per pass for `refs/pull/*/head`, fetches an exact PR-head match into a staging ref under the mirror lock, verifies the commit, and promotes it to `refs/slot-pr-head/<sha>` (checked by exact name only); ancestors, moved heads, local-only receipts, and `ls-remote` or fetch errors and timeouts keep the slot.
   On the next reset, an output can be reset at any size only if its bytes still match the ledger and an intact copy
   at the recorded location. The three generated scenes for the installed hull and declared hook inputs can reset
   on a ledger hash match alone. A stage 7 rollback file also has to match the Git blob at its original path in the
@@ -506,34 +507,60 @@ Issue 3363 adds an oldest-first pass for four finished outputs. It removes only 
 - Ended jobs' generated `.godot` import caches go without relaying them. The cache must have no tracked or unknown files.
 - A released `slots/slot_gpu_N/saved-leftovers/<id>` quarantine goes after 24 hours. The slot code checks its GitHub history, saves tracked edits and unique files to `board/saved_slot_leftovers/`, checks the patches in reverse with Git, and checks the saved files against their originals before removing the old checkout.
 
-Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs both the finished-output pass and the `board/issue-<N>/` relay-clone pass whenever C: is below target, keeping the newest clone of each open issue (issues 3380 and 3395). In `board/issue-<N>/` relay clones, untracked outputs rebuilt by the clone's tracked `JOIN*.bat` count as clean only when every untracked file is named in the clone's tracked whole-file sha256 list, its tracked split parts are present and unchanged, and both the joined file and its concatenated parts match that sha256; any other untracked file, sha mismatch, missing list or modified tracked file keeps the clone (issue 3403). Export cleanup only reports `build\export-<issue>-<hex>` test exports (older than 3 hours, a receipt or log naming a GitHub-confirmed commit); it deletes none of them until an exact folder plus a successful EXE/PCK receipt proves a spare copy (issue 3395, Artoo on PR 3402).
+Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs the finished-output pass, the `board/issue-<N>/` relay-clone pass, and the `_ephemeral\` pass whenever C: is below target, keeping the newest clone of each open issue (issues 3380, 3395 and 3399). In `board/issue-<N>/` relay clones, untracked outputs rebuilt by the clone's tracked `JOIN*.bat` count as clean only when every untracked file is named in the clone's tracked whole-file sha256 list, its tracked split parts are present and unchanged, and both the joined file and its concatenated parts match that sha256; any other untracked file, sha mismatch, missing list or modified tracked file keeps the clone (issue 3403). Export cleanup only reports `build\export-<issue>-<hex>` test exports (older than 3 hours, a receipt or log naming a GitHub-confirmed commit); it deletes none of them until an exact folder plus a successful EXE/PCK receipt proves a spare copy (issue 3395, Artoo on PR 3402).
+
+**Disposable `_ephemeral\` zone (issue 3399).** New job scripts create per-run scratch with `tools/pc/ephemeral.ps1` (`New-EphemeralDir`, dot-sourced in PowerShell or called via `-File tools\pc\ephemeral.ps1 new ...` from `.bat`), which creates `voidsworn_test\_ephemeral\<kind>\<run-id>\` (or `facts.json` `disk.ephemeralRoot` for a future second SSD) and writes `.ephemeral.json`. Pass the job's own `-CeilingSeconds` (never a flat 4-hour expiry); the margin defaults to `ephemeral.expiryMarginMinutes` in `facts.json` (60 minutes). `-Rebuildable` defaults to `false` and is accepted only for named `Test-RebuildableOutputFile` kinds (`job_import_cache`, `export_staging`, `job_scratch`). When a job ends, `Complete-EphemeralDir -Path <dir> -ExitCode <code>` records pass or failure (a non-zero exit writes `.voidsworn-run-failed` and triggers the 24-hour failed-run hold). `tools/pc/janitor_ephemeral.ps1` checks live queue entries and the full job process tree (never only a short-lived PowerShell launcher that exits while a `.bat` runs), respects the ceiling plus margin and failed-run hold, verifies rebuildable files with `Test-RebuildableOutputFile`, keeps unique outputs until confirmed byte-for-byte on an origin relay branch, uses ONE inventory for proof, final validation and removal (any unlisted or modified file keeps the whole folder), holds the writer-shared claim (`<run-id>.ephemeral-lock`, shared with `Open-EphemeralLock` / `New-EphemeralDir` / `Complete-EphemeralDir`) through detaching to a sibling quarantine name and deleting only the inventoried paths, never touches links, nested `.git`, `janitor_keep.txt` entries or ElevenLabs takes (`receipts.jsonl` plus `manifest.jsonl`), reports every ephemeral folder on `--dry-run`, and stays report-only on live runs until the Board writes `voidsworn_test\ephemeral_cleanup_on.txt`. `contrib/opus/tools/pc_ephemeral_lint.js` runs as a warning-only check in `run_all_checks.js` to flag new or changed job scripts that create literal `%VT%`/`voidsworn_test` top-level paths or `Join-Path` top-level folders outside `_ephemeral\`.
 
 Live processes, pending or running queue bats, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
 A waiter holds cleanup only while a running command line names its script, and the log gives its file and PID. If the process list cannot be read, cleanup holds. The check never moves or deletes waiter scripts.
+For a target inside an attempt folder (`<job>\out_<stamp>\...`), a queue bat or live waiter naming only the job folder keeps only unended or in-use attempts; ended attempts (`PASS`, `FAILED`, `REQUEUED` / `done: requeued`) follow the normal ended-job and failed-run rules unless a bat, waiter or process names the attempt folder itself or a path inside it (issue 3431).
+Runners and `helper_clone.ps1` working inside `<job>\out_<stamp>\` also hold `<job>\out_<stamp>\.voidsworn-attempt-active` (sharing None, up to 48 h) alongside `<job>\.voidsworn-run-active` through `opus_job_head.bat`'s post-`end` tail, so the janitor locks that existing attempt lease on ended attempts, falls back to the parent job gate when an older attempt has no attempt lease file, keeps non-attempt targets on the job lease, and keeps the newest ended attempt with a finished `.godot` import while a sibling runs (issues 3431, 3394).
 
-**Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
-relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)
-drops local branches the relay tools no longer need and compacts the mirror under the relay writers' lock. A branch goes
-only when GitHub shows it at the same commit, its newest commit is 14 days old or more, and nothing on the PC names it
-(rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt` keeps any branch).
-It checks the solo claim, the pause and free space (floor plus every kept object) before any branch changes, anchors
-older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the immediate prune removes only
-what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` makes a stopped compaction run
-again next time (Artoo on PR 3193). It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
-Ryan's yes; every run logs `relay mirror trim <mode>: N local branches, M would go, kept: ...`.
-The trim works on the old `relay-mirror.git` only; voidsworn-relay-2's `relay2-mirror.git` holds only the branches this PC
-pushed or proved.
+**Relay mirror trim (issues 3192 and 3397).** `voidsworn_test\relay-mirror.git` (old `voidsworn-relay`) and
+`voidsworn_test\relay2-mirror.git` (`voidsworn-relay-2`) are the PC's local relay mirrors. Relays and relay proofs fetch
+only their own branch, and the janitor's trim step (nightly, `--live`, and as a preview on `--dry-run`) drops local
+`refs/heads/pc-out-*` branches the relay tools no longer need and compacts each mirror under its writers' lock. A branch
+goes only when GitHub's matching relay repo shows it at the same commit, its newest commit is 14 days old or more, and
+nothing on the PC names it (rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt`
+keeps any branch on either mirror, `voidsworn_test\relay2_keep.txt` also keeps branches on `relay2-mirror.git`, and both
+`relay/` and `relay2/` job receipts keep their branch). The trim never touches `refs/relay2-deleted/*` (both `refs/relay2-deleted/<name>` and `refs/relay2-deleted/<name>@<short sha>` recovery refs stay anchored through compaction). It checks the solo claim, the pause and free space (floor plus every kept object) before any
+branch changes, anchors older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the
+immediate prune removes only what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` and
+`voidsworn_test\relay2_mirror_trim_pending.txt` make a stopped compaction run again next time (Artoo on PR 3193). It
+changes nothing on GitHub. Each mirror has its own switch, both off by default until the Board writes them after Ryan's
+yes: `voidsworn_test\relay_mirror_trim_on.txt` governs `relay-mirror.git` only, and `voidsworn_test\relay2_mirror_trim_on.txt`
+governs `relay2-mirror.git` only. Every run logs `relay mirror trim <mode>: ...` and `relay2 mirror trim <mode>: ...`.
 
-**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a).** Every janitor run logs `relay repo size: voidsworn-relay-2 is
-N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the old relay stopped at
-about 117 GB). Right after the trim, nightly, `--live` and `--dry-run` runs plan the retention prune and log `relay
+**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a, issue 3397).** Every janitor run logs `relay repo size:
+voidsworn-relay-2 is N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the
+old relay stopped at about 117 GB). Right after the trims, nightly, `--live` and `--dry-run` runs plan the retention prune
+from GitHub (`Read-OriginRelayRefs -Second`) plus a blobless `voidsworn_test\relay2-proof.git` tip cache (dry runs never
+write to it) so branches older than 14 days are still found after a local `relay2-mirror.git` trim, logging `relay
 retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...` plus one `would delete` line per branch
 (rules in the header of `tools/pc/janitor_relay2_retention.ps1`). To keep a branch Ryan still has to see, add it to
 `voidsworn_test\relay2_keep.txt`. It only previews until the Board writes `voidsworn_test\relay2_prune_on.txt` after
 Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
-open pull requests are read again just before it (Artoo on PR 3196). The PC keeps every deleted branch as
-`refs/relay2-deleted/<name>` in `relay2-mirror.git`; restore one with `git --git-dir relay2-mirror.git push origin
-refs/relay2-deleted/<name>:refs/heads/<name>`. A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
+open pull requests are read again just before it (Artoo on PR 3196). Before each GitHub delete, the PC saves a named
+recovery copy at `refs/relay2-deleted/<name>` in `relay2-mirror.git` (fetching the full commit back from GitHub first if a
+local trim already dropped it). An existing recovery ref is never moved to
+another sha: if `refs/relay2-deleted/<name>` already points to a different sha, it stays untouched and the new copy is
+saved under `refs/relay2-deleted/<name>@<short sha>` (if the new
+copy cannot be written, the collision is logged and the GitHub branch is not deleted). Before the GitHub delete push, if
+`relay2-mirror.git\relay2_deleted_times.tsv` already holds a receipt line for that exact recovery ref (reused at the same
+sha or stale), the janitor removes it under the mirror writer lock and reads the file back to verify it is gone; if removal
+or verification fails, it skips the GitHub delete and keeps the ref out of same-run expiry. Only a confirmed successful
+GitHub delete (push exit 0) records the new deletion UTC ISO time and sha atomically in `relay2_deleted_times.tsv`
+(starting the 30-day clock). If the GitHub delete push exits
+nonzero, the janitor checks GitHub with `ls-remote` for `refs/heads/<name>` and rolls back a newly created recovery
+ref only when GitHub confirms the branch still exists at that exact sha; otherwise the recovery ref (whether created
+this run or reused at the same sha) stays pinned with no expiry receipt and in the per-run protected set as a second
+guard, and is logged as `unconfirmed`. Restore either form with
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>` or
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>`. Recovery refs under
+`refs/relay2-deleted/*` (both forms) expire independently 30 days after their own recorded deletion time (never on commit
+date or file time), only when `relay2_prune_on.txt` is on, and the log names every dropped ref. A recovery
+ref with a missing, unparseable or sha-mismatched deletion time is never expired and is reported as `no deletion time, kept`.
+A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).
@@ -551,6 +578,7 @@ Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
+Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`, and treats ignored `__pycache__/*.pyc` bytecode as rebuildable only when its `.py` source blob exists in `HEAD`; ship `.uid`/`.import` sidecars stay on exact byte proof because they can hold local import settings or IDs (issue 3435).
 
 ## What the Board checks
 

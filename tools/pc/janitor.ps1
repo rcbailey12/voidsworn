@@ -7,6 +7,7 @@
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
 . (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
+. (Join-Path $PSScriptRoot 'janitor_ephemeral.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -284,7 +285,7 @@ function Get-RelayReceipts($mirror, $dryRun, [switch]$Relay1Fallback) {
 }
 # helper_clone.ps1's own small files at the top of a helper folder (lease, attempt ID, commit, ship copy record): they
 # describe the folder and hold no results, so they never keep it (issue 1180, PR 1275).
-$helperBookkeeping = @('.voidsworn-run-active', 'attempt.txt', 'repo_commit.txt', 'ships_copied.txt')
+$helperBookkeeping = @('.voidsworn-run-active', '.voidsworn-attempt-active', 'attempt.txt', 'repo_commit.txt', 'ships_copied.txt')
 function Remove-HelperFolder($dir, $lease) {
   # Everything but the lease goes while the janitor still holds it. Then the lease file and the empty folder go without
   # recursion: if a new run took the lease or wrote anything in that moment, the delete fails and the folder is kept.
@@ -342,6 +343,8 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
           else { $walk.Push($item) }
         } elseif ($d.FullName -eq $dir.FullName -and $item.Name -eq '.voidsworn-run-active') {
           # The lease a live run holds on a whole out folder is the janitor's own, not a result (CI on 5ff6f4ab).
+          continue
+        } elseif ($d.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' -and $item.Name -eq '.voidsworn-attempt-active') {
           continue
         } else { $files += $item }
       }
@@ -701,27 +704,7 @@ function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
 # Issue 3363: nominate only known output locations. Their names are not proof that their contents can go.
 $finishedJobName = '\A(?:job|opus)(?<issue>[1-9][0-9]*)(?:[a-z_-][a-z0-9_-]*)?\z'
 function Get-EndedOutputResult($jobHome) {
-  $end = [DateTime]::MinValue
-  $state = ''
-  foreach ($name in @('done.txt','status.txt','result.txt','pilot_log.txt','out/done.txt','out/status.txt','out/result.txt')) {
-    $path = Join-Path $jobHome.FullName $name
-    if ($name.Contains('/') -and [IO.Directory]::Exists((Join-Path $jobHome.FullName 'out'))) {
-      Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $jobHome.FullName 'out') -Force)
-    }
-    $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    if (-not $file) { continue }
-    $lines = (Read-DeepFile $path) -split '\r?\n' | Where-Object { $_.Trim() -and $_ -notmatch '^all done\s*$' }
-    $last = $lines | Select-Object -Last 1
-    if ($file.LastWriteTimeUtc -ge $end) {
-      $end = $file.LastWriteTimeUtc
-      $state = if ($last -match '^(?:done )?(PASS|FAILED)(?:\s|:|$)') { $Matches[1] } else { '' }
-    }
-  }
-  if (-not $state -or $end -gt $now) { throw 'no current terminal job result' }
-  if (@($jobHome.EnumerateDirectories('out_*') | Where-Object { $_.Name -match '\Aout_\d{8}_\d{6}_\d+\z' -and $_.LastWriteTimeUtc -gt $end }).Count) {
-    throw 'a newer attempt may still be running'
-  }
-  return @{ Time = $end; State = $state }
+  return Get-CleanupEndedOutputResult $jobHome $now
 }
 function Get-FinishedOutputRows {
   foreach ($jobHome in (Get-DeepChildren $root $finishedJobName)) {
@@ -1041,14 +1024,23 @@ function Assert-EndedOutputIdle($row, $processes) {
     $targets = @($row.Scope,$row.Dir)
     $stageRoot = $row.Home
   }
-  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $processes $stageRoot
+  Assert-NoCleanupScriptReference $root $targets @($row.Home.FullName,$row.Scope.FullName) $processes $stageRoot $now
   if ($stageRoot) {
     $stagePattern = [regex]::Escape($stageRoot.FullName.Replace('\','/')) + '(?=$|[/]?[\s"''])'
     foreach ($process in $processes) {
       if ("$($process.Line) $($process.Image)".Replace('\','/') -match $stagePattern) { throw 'a running process names the export staging root' }
     }
   }
-  foreach ($target in $targets) { Assert-NoProcessUses $target $processes }
+  $processTargets = $targets
+  $attemptContext = Get-CleanupAttemptContext $targets
+  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now) -and
+      (Test-CleanupAttemptLeasePresent $attemptContext.Attempt)) {
+    $processTargets = @($targets | Where-Object { $_.FullName -ine $attemptContext.JobHome.FullName })
+  }
+  foreach ($target in $processTargets) { Assert-NoProcessUses $target $processes }
+  if ($attemptContext -and (Test-CleanupProcessNamesAttempt $attemptContext.Attempt $processes)) {
+    throw "a running process names this attempt ($($attemptContext.Attempt.Name))"
+  }
   if (Cleanup-Paused) { throw 'PC pause is active' }
 }
 function Invoke-FinishedOutputCleanup($dryRun, $limit) {
@@ -1061,16 +1053,40 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
     $size = 'not sized'; $lease = $null; $issueLock = $null; $codeLock = $null; $relayLock = $null
     try {
       if (Get-BoardKeepReason $row.Home.FullName) { throw 'on the Board keep list' }
-      Assert-EndedOutputIdle $row (Get-CommandLines)
+      $processes = Get-CommandLines
+      Assert-EndedOutputIdle $row $processes
       if ($row.Kind -eq 'quarantined slot') {
         Invoke-QuarantinedSlotCleanup $row $dryRun
         continue
+      }
+      $attemptContext = Get-CleanupAttemptContext @($row.Home, $row.Scope, $row.Dir)
+      $useAttemptLease = $false
+      if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now)) {
+        if (Test-CleanupAttemptLeasePresent $attemptContext.Attempt) {
+          $useAttemptLease = $true
+        }
+        $donor = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $processes $now
+        if ($donor -and $donor.FullName -ieq $attemptContext.Attempt.FullName) {
+          throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
+        }
       }
       if ($row.Issue) {
         if ($activeLegacy -contains $row.Issue) { throw 'an older runner still holds the issue' }
         $issueLock = Open-CleanupLock (Issue-LockPath $row.Issue $temp) $dryRun
       }
-      $lease = Open-CleanupLock (Join-Path $row.Home.FullName '.voidsworn-run-active') $dryRun
+      if ($useAttemptLease) {
+        $attemptLeasePath = Join-Path $attemptContext.Attempt.FullName '.voidsworn-attempt-active'
+        try { $lease = Open-ExistingCleanupLock $attemptLeasePath $dryRun }
+        catch { throw "attempt lease is held or could not be opened ($($_.Exception.Message))" }
+      } else {
+        $lease = Open-CleanupLock (Join-Path $row.Home.FullName '.voidsworn-run-active') $dryRun
+      }
+      if ($test -and $useAttemptLease -and $env:PC_TEST_AFTER_ATTEMPT_LEASE_TARGET -and $env:PC_TEST_AFTER_ATTEMPT_LEASE_SIBLING -and
+          ($attemptContext.Attempt.FullName -ieq $env:PC_TEST_AFTER_ATTEMPT_LEASE_TARGET)) {
+        $lateSib = $env:PC_TEST_AFTER_ATTEMPT_LEASE_SIBLING
+        $null = [IO.Directory]::CreateDirectory($lateSib)
+        [IO.File]::WriteAllText((Join-Path $lateSib 'status.txt'), "[12/08/2026 15:55:00] job start`r`n")
+      }
       $dir = $row.Dir
       $files = @(Read-OutputInventory $dir)
       $stats = Measure-CleanupDirectory $dir
@@ -1098,7 +1114,15 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         }
       }
       if (-not $dryRun) {
-        Assert-EndedOutputIdle $row (Get-CommandLines)
+        $freshProcesses = Get-CommandLines
+        Assert-EndedOutputIdle $row $freshProcesses
+        if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $freshProcesses $now)) {
+          $heldAttempt = if ($useAttemptLease) { $attemptContext.Attempt } else { $null }
+          $donorNow = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $freshProcesses $now $heldAttempt (-not $useAttemptLease)
+          if ($donorNow -and $donorNow.FullName -ieq $attemptContext.Attempt.FullName) {
+            throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
+          }
+        }
         if ($row.Kind -ne 'export staging') {
           $current = Get-EndedOutputResult $row.Scope
           if ($current.Time -ne $ended.Time -or ($row.Kind -eq 'job scratch' -and $current.State -ne $ended.State)) {
@@ -1234,7 +1258,7 @@ function Write-FolderTime($dir, $since) {
 }
 function Write-CleanupKinds($mode) {
   $rows = @(foreach ($kind in (@('relayed jobs and pictures','Neon T3','Codex sandbox','other existing cleanup') +
-      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' } | Sort-Object))) {
+      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' -or $_ -eq 'ephemeral' } | Sort-Object))) {
     "cleanup $mode - $kind - {0:N3} GB ($([long]$script:freedByKind[$kind]) bytes)" -f ([long]$script:freedByKind[$kind] / 1GB)
   })
   foreach ($row in $rows) { Log $row }
@@ -1861,7 +1885,7 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
   $runsDir = $entries | Where-Object { $_.Name -eq 'runs' }
   foreach ($entry in $entries) {
     if ($entry -is [IO.DirectoryInfo] -and $entry.Name -in @('tool','repo','runs','sheets')) { continue }
-    if ($entry -is [IO.FileInfo] -and $entry.Name -in @('.voidsworn-run-active','done.txt','status.txt','result.txt',
+    if ($entry -is [IO.FileInfo] -and $entry.Name -in @('.voidsworn-run-active','.voidsworn-attempt-active','done.txt','status.txt','result.txt',
         'git_repo.txt','git_tool.txt','preflight.txt','scratch_path.txt','tools.cmd','tools_refresh.txt')) { continue }
     throw "not a recognised capture output: $($entry.Name)"
   }
@@ -2457,7 +2481,8 @@ if ($trigger -eq '--after-export') {
     Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
     $script:log = Open-JanitorLog $root
     $now = [DateTime]::UtcNow
-    if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+    if ($test -and $env:PC_TEST_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime }
+    elseif ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
     Log "janitor --after-export at $($now.ToString('o'))"
     if (Cleanup-Paused) { Log 'janitor skipped during the PC pause'; exit 0 }
     $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0; $script:freedByKind = @{}
@@ -2490,7 +2515,8 @@ $reportDisk = $false; $startedScan = $false
 try {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   if (-not $dryRun) { $script:log = Open-JanitorLog $root }
-  if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+  if ($test -and $env:PC_TEST_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime }
+  elseif ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
   $mode = if ($dryRun) { 'dry run' } elseif ($automatic) { $trigger } else { 'manual' }
   Log "janitor $mode at $($now.ToString('o'))"
   if (-not $dryRun) { Log "janitor script: $PSCommandPath" }
@@ -2575,6 +2601,7 @@ try {
   if (-not (Test-DeepTarget)) {
     Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
+    Invoke-EphemeralCleanup $dryRun $mirror $capSeconds
   }
   # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
   $script:cleanupKind = 'Neon T3'
@@ -2692,10 +2719,12 @@ try {
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
   }
-  # Issue 3192: its own logged step after every scan, outside the scan budget. Previews until the Board's switch file.
+  # Issue 3192 / 3397: local mirror trims after every scan, outside the scan budget. Each mirror has its own switch file.
   if ($dryRun -or $trigger -in @('--nightly','--live')) {
     try { Invoke-RelayMirrorTrim $dryRun }
     catch { Log "relay mirror trim skipped: $($_.Exception.Message)" }
+    try { Invoke-RelayMirrorTrim $dryRun -Second }
+    catch { Log "relay2 mirror trim skipped: $($_.Exception.Message)" }
   }
   # Dec 7 2026: voidsworn-relay-2's size every run; its retention prune with the trim (previews until the Board's switch).
   Write-Relay2Size

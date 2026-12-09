@@ -6260,11 +6260,10 @@ func _overlay() -> void:
 	var u := _sel_unit()
 	var ability_mode := mode in ["nova", "blink", "ram"]
 	if _usable(u) and not ability_mode:
-		# F1: every reachable hex blue with a lit edge (style 1) and one bright line around the whole area
+		# F1: every reachable hex blue with a lit edge (style 1); issue 3317: no REACH_RING on move hexes so each draws one crisp rim
 		for k in reach_map:
 			if not fills.has(k):
 				fills[k] = REACH_C
-			rings[k] = REACH_RING
 			styles[k] = 1
 		var out := reach_map.duplicate()
 		for h in u.get("foot", [u]):

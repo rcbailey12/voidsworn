@@ -114,6 +114,85 @@ function Read-Relay1GitHubBlobs($relayMirror, $dryRun) {
     }
   }
 }
+function Read-Relay2GitHubCommitTimes($relay2Mirror, [string[]]$tips, $dryRun) {
+  # Issue 3397: plan relay-2 GitHub retention from origin even after relay2-mirror.git trims local branches.
+  # Cache only shallow blobless commit metadata in relay2-proof.git beside relay2-mirror.git; dry runs never write there.
+  $times = @{}
+  $unique = @($tips | Where-Object { $_ -cmatch '\A[0-9a-f]{40}\z' } | Sort-Object -Unique)
+  if (-not $unique.Count) { return $times }
+  $cache = Join-Path (Split-Path -Parent $relay2Mirror) 'relay2-proof.git'
+  $scratch = $null
+  $cacheLock = $null
+  try {
+    if ((Test-Path -LiteralPath $cache)) {
+      Assert-PlainDirectory (Get-Item -LiteralPath $cache -Force)
+      Assert-NoLinkedChildren $cache
+      if (-not (Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) { throw 'relay 2 tip cache is not a Git store' }
+    }
+    if ((Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) {
+      $present = @(Read-CleanupGit @('--git-dir',$cache,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/relay-tips/'))
+      if ($gitExit -ne 0) { throw 'could not read cached relay 2 tips' }
+      foreach ($line in $present) {
+        if ($line -cmatch '\A([0-9a-f]{40}) ([0-9]+) refs/relay-tips/\1\z') { $times[$Matches[1]] = [long]$Matches[2] }
+      }
+    }
+    $missing = @($unique | Where-Object { -not $times.ContainsKey($_) })
+    if ($missing.Count) {
+      $target = $cache
+      if ($dryRun) {
+        # A preview can read the live cache, but never writes to it.
+        $temp = Get-JanitorTemp
+        Assert-PlainDirectory (Get-Item -LiteralPath $temp -Force)
+        $scratch = [IO.Directory]::CreateDirectory((Join-Path $temp "relay2-proof-$([guid]::NewGuid().ToString('N'))"))
+        $target = $scratch.FullName
+      } else {
+        $cacheLock = Open-MirrorWriterLock $cache 'janitor' 'relay 2 tip cache' 0
+        if ((Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) {
+          $present = @(Read-CleanupGit @('--git-dir',$cache,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/relay-tips/'))
+          if ($gitExit -ne 0) { throw 'could not read cached relay 2 tips' }
+          foreach ($line in $present) {
+            if ($line -cmatch '\A([0-9a-f]{40}) ([0-9]+) refs/relay-tips/\1\z') { $times[$Matches[1]] = [long]$Matches[2] }
+          }
+          $missing = @($unique | Where-Object { -not $times.ContainsKey($_) })
+        }
+      }
+      if ($missing.Count) {
+        if (-not (Test-Path -LiteralPath (Join-Path $target 'HEAD') -PathType Leaf)) {
+          $null = Read-CleanupGit @('init','--bare','--template=','--object-format=sha1',$target)
+          if ($gitExit -ne 0) { throw 'could not initialize the relay 2 tip cache' }
+        }
+        $url = Get-OriginRelayUrl -Second
+        # A local fixture or mirror path must go as a file:// URL: Git 2.43+ refuses a partial fetch whose promisor remote
+        # name is a bare path ("promisor remote name cannot begin with '/'"), and the fetch then fails closed.
+        if ($url -notmatch '://' -and (Test-Path -LiteralPath $url)) { $url = [Uri]::new((Resolve-Path -LiteralPath $url).ProviderPath).AbsoluteUri }
+        for ($i = 0; $i -lt $missing.Count; $i += 64) {
+          $specs = @($missing[$i..([Math]::Min($i + 63, $missing.Count - 1))] | ForEach-Object { "${_}:refs/relay-tips/$_" })
+          $fetch = Invoke-BoundedMirrorGit (@('--git-dir',$target,'-c','protocol.version=2','fetch','--atomic','--no-tags',
+            '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head','--depth=1','--filter=blob:none',$url) + $specs) 60 'relay 2 blobless tips' -NativeGit
+          if ($fetch.Code -ne 0 -or ($fetch.Lines -match 'filtering not recognized')) { throw ('could not fetch relay 2 blobless tips: ' + (($fetch.Lines -join ' ') -replace '\s+',' ').Trim()) }
+        }
+        $fetched = @(Read-CleanupGit @('--git-dir',$target,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/relay-tips/'))
+        if ($gitExit -ne 0) { throw 'could not read fetched relay 2 tip times' }
+        foreach ($line in $fetched) {
+          if ($line -cmatch '\A([0-9a-f]{40}) ([0-9]+) refs/relay-tips/\1\z') { $times[$Matches[1]] = [long]$Matches[2] }
+        }
+      }
+    }
+    foreach ($tip in $unique) {
+      if (-not $times.ContainsKey($tip)) { throw "relay 2 commit time missing for $tip" }
+    }
+    return $times
+  } finally {
+    if ($cacheLock) { $cacheLock.Dispose() }
+    if ($scratch) {
+      try {
+        Assert-NoLinkedChildren $scratch.FullName
+        Remove-CleanupDirectory $scratch
+      }
+      catch { Log "relay 2 preview scratch kept: $($scratch.FullName) ($($_.Exception.Message))" }
+    }
+  }
+}
 function Test-SecondRelayMirror($relayMirror) { (Split-Path -Leaf $relayMirror) -ceq 'relay2-mirror.git' }
 function Select-DirectRelayMirror($root, $branch, $leaf) {
   # Dec 7 2026: new relays go to voidsworn-relay-2 (relay2-mirror.git); older ones stay on voidsworn-relay
@@ -249,6 +328,7 @@ function Assert-DirectRelayProof($dir, $branch, $relayMirror, $dryRun, [switch]$
       $path = "$leaf/$rel"
       if (-not $tree.ContainsKey($path)) {
         if ($place -and $rel -ceq $place.Locator) { continue } # Local locator only, not a result.
+        if ($rel -ceq '.voidsworn-attempt-active' -or $rel -ceq '.voidsworn-run-active') { continue }
         if ($excluded.ContainsKey($rel)) {
           if (-not (Test-RelayRebuildableKind $rel $excluded[$rel].kind)) {
             throw "unproven result stays local: $rel (manifest exclusion is not a rebuildable cache)"

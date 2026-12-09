@@ -48,6 +48,7 @@ async function worker(action) {
 async function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ship-job-folder-lock-'));
   const home = path.join(root, 'Downloads', 'voidsworn_test');
+  const shipJob = path.join(root, 'ship_job.bat');
   const jobs = [];
   const start = (attempt, job, ship, abandon = false) => {
     const J = path.join(home, job);
@@ -58,7 +59,7 @@ async function fixture() {
       JOB_DIR: job, J, SHIP: ship, CODE: 'FIXTURE', BRANCH: 'fixture', PIN: '', PAINT_BASE: '', CODEX_SLOT_ATTEMPT: '',
       RECIPE: path.join(home, 'recipe', ship), RES: path.join(out, 'result.txt'), SHIP_LOCK_WAIT_SECONDS: '15',
       FIXTURE_READY: ready, FIXTURE_FINISH: finish };
-    const [exe, args] = windows && !abandon ? ['cmd.exe', ['/d', '/c', 'call ship_job.bat']] :
+    const [exe, args] = windows && !abandon ? ['cmd.exe', ['/d', '/c', 'call', shipJob]] :
       [process.execPath, [__filename, abandon ? 'abandon' : 'worker']];
     const child = spawn(exe, args, { cwd: root, env, windowsHide: true });
     const run = { child, ready, finish, J, out, output: '', done: once(child, 'close') };
@@ -85,7 +86,7 @@ async function fixture() {
       const tools = path.join(home, 'tools_live', 'fixture', 'pc');
       fs.mkdirSync(path.join(tools, 'jobs'), { recursive: true });
       fs.writeFileSync(path.join(home, 'tools_live', 'current.txt'), 'fixture\r\n');
-      fs.copyFileSync(path.join(__dirname, '../../../tools/pc/jobs/ship_job.bat'), path.join(root, 'ship_job.bat'));
+      fs.copyFileSync(path.join(__dirname, '../../../tools/pc/jobs/ship_job.bat'), shipJob);
       for (const file of ['ship_recipe_lock.js', 'gpu_slots.js', 'facts.json']) {
         fs.copyFileSync(path.join(path.dirname(helper), file), path.join(tools, file));
       }
