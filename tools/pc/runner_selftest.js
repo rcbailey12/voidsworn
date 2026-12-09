@@ -45,6 +45,8 @@ for (const name of ['work_issue', 'codex_issue']) {
 // Issue 873: the Codex task must forbid workflow edits, because the PC token has no workflow scope and a full run is
 // refused at push time. The CI change goes in the report instead.
 assert(read(path.join(here, 'codex_issue.ps1')).includes('Never edit anything under .github/workflows'), 'codex_issue.ps1 prompt must forbid .github/workflows edits');
+assert(read(path.join(here, 'stop_run.ps1')).includes('function Test-DispatchWrapperCommandLine'), 'stop_run.ps1 must validate wrapper command lines for queue dispatches');
+assert(!read(path.join(here, 'stop_run.ps1')).includes('\u2014'), 'stop_run.ps1 must not contain em dashes');
 pass('Codex task prompt forbids .github/workflows edits (issue 873)');
 assert(read(path.join(here, 'chain_issue.bat')).includes('set "PC_WAIT_FOR=%~1"'));
 assert(read(path.join(here, 'work_issue.bat')).includes('min_free_gb and janitor_free_gb optionally override the disk defaults in facts.json'));
@@ -2854,6 +2856,213 @@ function testStopRun() {
   exerciseStopRun(false);
   exerciseStopRun(true);
   exerciseStopRun(true, true);
+  exerciseStopRunQueueNoPid();
+}
+function exerciseStopRunQueueNoPid() {
+  const profile = path.join(root, 'stop-q1202-nopid');
+  const pc = path.join(profile, 'Downloads', 'voidsworn_test');
+  const board = path.join(pc, 'board');
+  const laneBoard = path.join(pc, 'board_c');
+  const laneRepo = path.join(laneBoard, 'repo');
+  const out = path.join(laneBoard, 'issue-3411');
+  const runs = path.join(board, 'lane_dispatch_1201.txt');
+  const db = path.join(board, 'gh.json');
+  const trace = path.join(board, 'trace.jsonl');
+  const lock = path.join(board, 'issue-3411.lock');
+  const branch = 'codex/issue-3411';
+  const id = 'e'.repeat(32);
+  const comment = { id: 52, user: { login: 'fixture-runner' },
+    body: `<!-- voidsworn-runner-status branch=${branch} -->\nRunner status: running\n- Run: ${id}\n- Finished (UTC): \n- Result: running` };
+  write(db, JSON.stringify(gh.database(3411, '', { running: true, comments: [comment] })));
+  write(lock + '.claim.json', JSON.stringify({ run: id, comment: 52, branch }));
+  write(path.join(out, 'run_checkout.txt'), id);
+  write(path.join(laneRepo, 'tracked.txt'), 'base\n');
+  const git = (...args) => {
+    const result = run('git.exe', ['-C', laneRepo, '-c', 'commit.gpgsign=false', ...args]);
+    assert.equal(result.code, 0, result.text);
+    return result.text.trim();
+  };
+  git('init', '-qb', branch); git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+  write(path.join(out, 'base_commit.txt'), base + '\n');
+  write(path.join(laneRepo, 'tracked.txt'), 'staged-q1202\n');
+  git('add', 'tracked.txt');
+  write(path.join(laneRepo, 'tracked.txt'), 'unstaged-q1202\n');
+
+  const fixtureRunner = path.join(pc, 'build_d', 'tools', 'pc', 'codex_issue.ps1');
+  const lit = s => "'" + s.replaceAll("'", "''") + "'";
+  write(fixtureRunner, `
+$ErrorActionPreference = 'Stop'
+$lock = [IO.File]::Open(${lit(lock)}, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+$lane = [IO.File]::Open(${lit(laneRepo + '.checkout.lock')}, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+$child = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru
+$parentId = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+$state = @{
+  status = 'running'; branch = '${branch}'; run = '${id}'; queue_run = $null; started = [DateTime]::UtcNow.ToString('o')
+  reason = ''; finished = ''; github = @{
+    issue = '3411'; seat = 'codex'; folder = ${lit(laneRepo)}; claimed = $true; author = 'fixture-runner'; comment = 52
+  }
+}
+[IO.File]::WriteAllText(${lit(path.join(out, 'status.json'))}, ($state | ConvertTo-Json -Depth 4))
+[IO.File]::WriteAllText(${lit(path.join(out, 'wrapper.txt'))}, [string]$parentId)
+[IO.File]::WriteAllText(${lit(path.join(out, 'runner.txt'))}, [string]$PID)
+[IO.File]::WriteAllText(${lit(path.join(out, 'child.txt'))}, [string]$child.Id)
+try { $child.WaitForExit() } finally { $lane.Dispose(); $lock.Dispose() }
+`);
+  const wrapper = path.join(pc, 'CODEX_SOL_3411Q_3.bat');
+  write(wrapper, `@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "${fixtureRunner}" run "3411" "${laneRepo}"\r\nexit /b %ERRORLEVEL%\r\n`);
+  const otherWrapper = path.join(pc, 'CODEX_SOL_3411Q_2.bat');
+  write(otherWrapper, '@echo off\r\npowershell.exe -NoProfile -Command Start-Sleep -Seconds 90\r\nexit /b 0\r\n');
+
+  const exercise = path.join(root, 'stop-q1202-exercise.ps1');
+  write(exercise, `
+$ErrorActionPreference = 'Stop'
+$pcRoot = ${lit(pc)}
+$wrapper = ${lit(wrapper)}
+$otherWrapper = ${lit(otherWrapper)}
+$stopPs1 = ${lit(path.join(here, 'stop_run.ps1'))}
+$queuePs1 = ${lit(path.join(here, 'queue_1202.ps1'))}
+$events = ${lit(runs)}
+$wrapperFile = ${lit(path.join(out, 'wrapper.txt'))}
+$runnerFile = ${lit(path.join(out, 'runner.txt'))}
+$childFile = ${lit(path.join(out, 'child.txt'))}
+$trace = ${lit(trace)}
+$db = ${lit(db)}
+
+# 1. Unit checks on the unified matcher (dot-sourced, no side effects).
+. $queuePs1 -PcRoot $pcRoot -Library
+. $stopPs1
+$now = [DateTime]::UtcNow
+$stamp = $now.ToString('s') + 'Z'
+$laneCRunner = Join-Path $pcRoot 'build_d\\tools\\pc\\codex_issue.ps1'
+$laneCRepo = Join-Path $pcRoot 'board_c\\repo'
+$laneERunner = Join-Path $pcRoot 'build_e\\tools\\pc\\codex_issue.ps1'
+$laneERepo = Join-Path $pcRoot 'board_d\\repo'
+if (-not (Test-DispatchWrapperCommandLine ('cmd  /c "' + $wrapper + '"') $wrapper)) { throw 'Single-quoted cmd /c wrapper did not match' }
+if (-not (Test-DispatchWrapperCommandLine ('"C:\\Windows\\system32\\cmd.exe" /d /s /c ""' + $wrapper + '"" ') $wrapper)) { throw 'Double-quoted cmd /d /s /c wrapper did not match' }
+if ((Test-DispatchWrapperCommandLine ('cmd /c start "Board: Codex lane C: 3411 r3" /min cmd /c "' + $wrapper + '"') $wrapper)) { throw 'Outer cmd /c start launcher must not match' }
+if ((Test-DispatchWrapperCommandLine ('cmd /c echo "' + $wrapper + '"') $wrapper)) { throw 'Unrelated cmd echo must not match' }
+$outerProc = [pscustomobject]@{ ProcessId = 1000; ParentProcessId = 1; Name = 'cmd.exe'; CommandLine = ('cmd /c start "Board: Codex lane C: 3411 r3" /min cmd /c "' + $wrapper + '"'); CreationDate = $now.ToLocalTime() }
+$innerProc = [pscustomobject]@{ ProcessId = 1001; ParentProcessId = 1000; Name = 'cmd.exe'; CommandLine = ('cmd  /c "' + $wrapper + '"'); CreationDate = $now.ToLocalTime() }
+$innerProc2 = [pscustomobject]@{ ProcessId = 1002; ParentProcessId = 1000; Name = 'cmd.exe'; CommandLine = ('cmd  /c "' + $wrapper + '"'); CreationDate = $now.ToLocalTime() }
+$runnerProc = [pscustomobject]@{ ProcessId = 1003; ParentProcessId = 1001; Name = 'powershell.exe'; CommandLine = ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $laneCRunner + '" run "3411" "' + $laneCRepo + '"'); CreationDate = $now.AddSeconds(1).ToLocalTime() }
+$wrongLaneRunner = [pscustomobject]@{ ProcessId = 1004; ParentProcessId = 1001; Name = 'powershell.exe'; CommandLine = ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $laneERunner + '" run "3411" "' + $laneERepo + '"'); CreationDate = $now.AddSeconds(1).ToLocalTime() }
+$noPidLine = "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, fast False, log codex_sol_3411q3.txt, WMI 0, free RAM 9.8 GB [q1202]"
+$hit = @(Get-LiveDispatch $noPidLine @($outerProc, $innerProc, $runnerProc) $pcRoot '3411' '3' $lanes)
+if ($hit.Count -ne 1 -or $hit[0].Process.ProcessId -ne 1001 -or $hit[0].Runner.ProcessId -ne 1003 -or $hit[0].Lane -cne 'C') { throw 'PID-less q1202 dispatch line did not match inner wrapper and runner' }
+$noteLine = "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, WMI 0 [pcop: rerun, PID missing]"
+if (@(Get-LiveDispatch $noteLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 1) { throw 'Bracket note mentioning PID should not break PID-less dispatch match' }
+$wmiFailLine = "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, WMI 2, free RAM 9.8 GB [q1202]"
+if (@(Get-LiveDispatch $wmiFailLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw 'Nonzero WMI launch line must be ignored' }
+foreach ($badPidLine in @(
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID 9999 [q1202]",
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID 0 [q1202]",
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID abc [q1202]",
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID 1001, PID 1001 [q1202]"
+)) {
+  if (@(Get-LiveDispatch $badPidLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw "Invalid or mismatched PID line must fail closed: $badPidLine" }
+}
+$oldLine = "$($now.AddSeconds(-45).ToString('s'))Z STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, WMI 0 [q1202]"
+if (@(Get-LiveDispatch $oldLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw 'Stale timestamp outside 30 s must not match' }
+if (@(Get-LiveDispatch $noPidLine @($innerProc, $wrongLaneRunner) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw 'Runner on a different lane must not match' }
+$ambiguousThrew = $false
+try { $null = Get-LiveDispatch $noPidLine @($innerProc, $innerProc2, $runnerProc) $pcRoot '3411' '3' $lanes }
+catch { if ($_.Exception.Message -match 'Ambiguous live run') { $ambiguousThrew = $true } else { throw } }
+if (-not $ambiguousThrew) { throw 'Two live wrappers for one PID-less dispatch must fail closed as ambiguous' }
+'Unit matcher checks passed'
+
+# 2. Live TEMP fixture using the exact board\\queue_1202.ps1 launch shape (cmd /c start /min cmd /c, no PID field).
+$other = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru
+$otherRun = Start-Process -FilePath $env:COMSPEC -ArgumentList ('/c "' + $otherWrapper + '"') -WindowStyle Hidden -PassThru
+$target = $null
+$runner = $null
+$child = $null
+function Invoke-StopPs1([string]$issueArg, [string]$runArg) {
+  $old = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $lines = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $stopPs1 -Issue $issueArg -Run $runArg 2>&1)
+  } finally { $ErrorActionPreference = $old }
+  return @{ code = $LASTEXITCODE; text = $lines -join [Environment]::NewLine }
+}
+try {
+  $launch = Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{
+    CommandLine = ('cmd /c start "Fixture: Codex lane C: 3411 r3" /min cmd /c "' + $wrapper + '"')
+  }
+  if ($launch.ReturnValue -ne 0) { throw "WMI Create failed: $($launch.ReturnValue)" }
+  $row = "$([DateTime]::UtcNow.ToString('s'))Z STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, fast False, log codex_sol_3411q3.txt, WMI 0, free RAM 9.8 GB [q1202]"
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  do {
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'Fixture queue runner did not signal ready' }
+    Start-Sleep -Milliseconds 100
+  } until ((Test-Path -LiteralPath $childFile) -and (Test-Path -LiteralPath $wrapperFile) -and (Test-Path -LiteralPath $runnerFile))
+  $target = Get-Process -Id ([int](Get-Content -LiteralPath $wrapperFile))
+  $runner = Get-Process -Id ([int](Get-Content -LiteralPath $runnerFile))
+  $child = Get-Process -Id ([int](Get-Content -LiteralPath $childFile))
+
+  [IO.File]::WriteAllLines($events, [string[]]@($row))
+  $result = Invoke-StopPs1 '3411' '2'
+  if ($result.code -eq 0 -or $result.text -notmatch 'No matching live run' -or $target.HasExited -or $runner.HasExited -or
+      $child.HasExited -or $other.HasExited -or $otherRun.HasExited -or (Test-Path -LiteralPath $trace) -or
+      [IO.File]::ReadAllText($events).Trim() -cne $row) {
+    throw "Wrong run number changed state: $($result.text)"
+  }
+  'Wrong run refused'
+
+  [IO.File]::WriteAllLines($events, [string[]]@($row, $row))
+  $result = Invoke-StopPs1 '3411' '3'
+  if ($result.code -eq 0 -or $result.text -notmatch 'Ambiguous live run' -or $target.HasExited -or $runner.HasExited -or
+      $child.HasExited -or $other.HasExited -or $otherRun.HasExited -or (Test-Path -LiteralPath $trace)) {
+    throw "Duplicate PID-less dispatch changed state: $($result.text)"
+  }
+  'Duplicate PID-less dispatch refused'
+
+  [IO.File]::WriteAllLines($events, [string[]]@($row))
+  $result = Invoke-StopPs1 '3411' '3'
+  if ($result.code -ne 0 -or -not $target.HasExited -or -not $runner.HasExited -or -not $child.HasExited -or
+      $other.HasExited -or $otherRun.HasExited) {
+    throw "Expected only the PID-less queue tree to stop: $($result.text)"
+  }
+  'PID-less queue run stopped'
+  $result.text
+
+  $after = [IO.File]::ReadAllText($events)
+  $result = Invoke-StopPs1 '3411' '3'
+  if ($result.code -eq 0 -or $result.text -notmatch 'No matching live run' -or [IO.File]::ReadAllText($events) -cne $after) {
+    throw "Already-stopped PID-less run was not refused: $($result.text)"
+  }
+} finally {
+  foreach ($p in @($target, $runner, $child, $otherRun)) {
+    if ($p -and -not $p.HasExited) { & taskkill.exe /PID $p.Id /T /F | Out-Null }
+  }
+  if ($other -and -not $other.HasExited) { $other.Kill(); $other.WaitForExit() }
+}
+`);
+  const result = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', exercise], {
+    USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_GH: gh.fake, PC_TEST_GH_DB: db, PC_TEST_GH_TRACE: trace,
+    PC_TEST_GH_FAIL: '', PC_TEST_TASKKILL: '', PC_TEST_FAIL_KILL: '', PC_TEST_GIT: '',
+  });
+  assert.equal(result.code, 0, result.text);
+  assert.match(result.text, /Unit matcher checks passed/);
+  assert.match(result.text, /Wrong run refused/);
+  assert.match(result.text, /Duplicate PID-less dispatch refused/);
+  assert.match(result.text, /PID-less queue run stopped/);
+  const saved = fs.readdirSync(board).filter(name => name.startsWith('saved_3411r3_stopped_'));
+  assert.equal(saved.length, 1);
+  const savedDir = path.join(board, saved[0]);
+  assert.match(read(path.join(savedDir, 'staged.patch')), /\+staged-q1202/);
+  assert.match(read(path.join(savedDir, 'uncommitted.patch')), /\+unstaged-q1202/);
+  assert.equal(read(path.join(laneRepo, 'tracked.txt')), 'unstaged-q1202\n');
+  assert.match(read(runs), /STOPPED 3411 r3 on lane C, exited PIDs \d+(?:,\d+){2,}/);
+  assert.equal(read(runs).match(/ STOPPED 3411 r3 /g).length, 1);
+  assert.equal(JSON.parse(read(path.join(savedDir, 'stop.json'))).phase, 'tree verified stopped');
+  const after = JSON.parse(read(db));
+  assert.equal(after.running, false);
+  assert.match(after.comments[0].body, /Runner status: stopped by Ryan/);
+  assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'stopped');
+  assert.deepEqual(JSON.parse(read(lock + '.claim.json')), {});
+  pass('stop_run finds and stops a PID-less q1202 queue-started Codex run on lane C without touching unrelated processes');
 }
 function exerciseStopRun(warm, committed = false) {
   const profile = path.join(root, committed ? 'stop-committed' : warm ? 'stop-warm' : 'stop-cold');
