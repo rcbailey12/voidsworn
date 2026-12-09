@@ -72,8 +72,17 @@
 #                                              nothing else, removes nothing; dry writes and fetches nothing
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
+#   shipsnapshot <attempt> <source> [codes]    issue 3504: snapshot the installed ship set once into <attempt>\ships_snapshot
+#                                              with ships_snapshot_hashes.txt (sha256 list) and ships_snapshot_identity.txt,
+#                                              verifying every copied hull against gen\manifest.json (fails closed on mid-copy publish).
+#   shipverify <repo> <hashes> <snap id> <side id>
+#                                              issue 3504: verify a checkout's hull identity and untracked ship files match
+#                                              the job's frozen snapshot hash list and identity.
+#   dropships <attempt folder>                 issue 3504: remove <attempt>\ships_snapshot after marker and hash-list proof,
+#                                              keeping ships_snapshot_hashes.txt and ships_snapshot_identity.txt.
+#   diskcheck <attempt> <checkout name>        issue 3504: check free disk space before creating a second checkout.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'diskcheck', 'tracked', 'shipcheck', 'shipsnapshot', 'shipverify', 'dropships', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot,
       [string[]]$Paths, [string[]]$Evidence)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
@@ -827,6 +836,11 @@ function Drop-Proven($attempt, $list, $outs, $pins, $place, [ref]$followUp) {
       if (-not (Test-Path -LiteralPath $headFile -PathType Leaf) -or ([IO.File]::ReadAllText($headFile)).Trim() -ne $pin) { throw "HEAD is no longer the pin $pin" }
       Assert-Rebuildable $repo
       $rec = Read-ShipRecord ($repo + '_ships_copied.txt')
+      $snapHashes = Read-ShipRecord (Join-Path $attempt 'ships_snapshot_hashes.txt')
+      foreach ($k in $snapHashes.Keys) {
+        $gKey = if ($k.StartsWith('godot/', [StringComparison]::Ordinal)) { $k } else { "godot/$k" }
+        if (-not $rec.ContainsKey($gKey)) { $rec[$gKey] = $snapHashes[$k] }
+      }
       $work = @(Get-KeptWork $repo $src $rec $null $null)
       if (Test-Paused) { throw 'the Board PC pause is active' }
       # The waiter's own checks once more, right before anything is saved or renamed (review of PR 1644).
@@ -2617,6 +2631,11 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   $repo = Join-Path $dir 'repo'
   $last = Join-Path $dir 'last_use.txt'
   $installed = Join-Path $vt 'build/godot'
+  $snapshotDir = Join-Path $attempt 'ships_snapshot'
+  if ((Test-Path -LiteralPath (Join-Path $snapshotDir '.opus-ships-snapshot') -PathType Leaf)) {
+    Assert-NoLinks $snapshotDir
+    $installed = $snapshotDir
+  }
   $warm = Get-WarmFleet $installed
   $exists = Test-Path -LiteralPath $repo
   $benchLeaseToken = $null
@@ -3367,6 +3386,311 @@ function Repair-GpuWarmSlot($dir) {
   } finally { if ($reset) { $reset.Dispose() }; if ($lease) { $lease.Dispose() } }
 }
 
+function Assert-CheckoutDiskSpace($attempt, $name) {
+  $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
+  $gpuFacts = Get-PcGpuFacts
+  $headroomGb = [int]$gpuFacts.warmSlotGiB
+  $needGb = $disk.Floor + $headroomGb
+  $driveRoot = [IO.Path]::GetPathRoot($attempt)
+  $drive = New-Object IO.DriveInfo($driveRoot)
+  $freeBytes = Read-PcFreeBytes $drive
+  if ($freeBytes -le ($needGb * 1GB)) {
+    throw ('not enough free disk space for second checkout {0}: {1:F2} GiB free on {2}, need > {3} GiB (floor {4} GiB + checkout headroom {5} GiB)' -f $name, ($freeBytes / 1GB), $driveRoot, $needGb, $disk.Floor, $headroomGb)
+  }
+  Write-Output ('disk ok for checkout {0}: {1:F2} GiB free on {2} (need > {3} GiB)' -f $name, ($freeBytes / 1GB), $driveRoot, $needGb)
+}
+
+function Invoke-ShipCheck($godotRoot, $outFile, $needCodes = '') {
+  $manPath = Join-Path (Join-Path $godotRoot 'gen') 'manifest.json'
+  if (-not (Test-Path -LiteralPath $manPath -PathType Leaf)) { throw "no $manPath" }
+  $man = [IO.File]::ReadAllText($manPath) | ConvertFrom-Json
+  if (-not $man.ships) { throw "$manPath lists no ships" }
+  $shipsDir = Join-Path (Join-Path $godotRoot 'assets') 'ships'
+  $bad = @(); $lines = @(); $matched = @{}; $noGlb = 0
+  foreach ($prop in $man.ships.PSObject.Properties) {
+    $code = $prop.Name; $e = $prop.Value
+    $dir = Join-Path $shipsDir $code
+    $res = [string]$e.res
+    $resFile = ''
+    if ($res.StartsWith('res://')) { $resFile = Join-Path $godotRoot $res.Substring(6).Replace('/', $sep) }
+    $hasRes = $resFile -and (Test-Path -LiteralPath $resFile -PathType Leaf)
+    if ((Test-Path -LiteralPath $dir -PathType Container) -and -not (Test-Path -LiteralPath (Join-Path $dir "$code.glb") -PathType Leaf)) {
+      # a copied ship folder without its main glb is a broken copy, never an older cache entry (Artoo on PR 2009)
+      $bad += "$code ship folder was copied but $code.glb is missing"; $lines += "$code no-glb-in-folder $res"; continue
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $dir "$code.glb") -PathType Leaf)) {
+      # an older cache entry with no ship folder: not checked, but listed, so two checkouts must still agree on it
+      $noGlb++; $lines += "$code no-glb $res scene=$([int][bool]$hasRes)"; continue
+    }
+    $stamp = ''
+    foreach ($suf in '', '_damage', '_wreck') {
+      $f = Join-Path $dir "$code$suf.glb"
+      if ((Test-Path -LiteralPath $f -PathType Leaf)) {
+        $i = Get-Item -LiteralPath $f
+        $stamp += '{0}:{1};' -f ([DateTimeOffset]$i.LastWriteTimeUtc).ToUnixTimeSeconds(), $i.Length
+      }
+    }
+    $srcText = [string]$e.src
+    $srcOk = ($srcText -eq $stamp)
+    if (-not $srcOk -and $srcText.StartsWith('{')) {
+      # Since issue 1678 the game stamps each source file as [mtime, size, sha256] in JSON (build_assets.gd source_stamp),
+      # glbs and their external maps. Check size and hash of every listed file, and that no glb is missing from the list.
+      $why = ''
+      try { $sj = $srcText | ConvertFrom-Json } catch { $sj = $null; $why = 'unreadable stamp' }
+      if ($sj) {
+        $names = @($sj.PSObject.Properties | ForEach-Object { $_.Name })
+        foreach ($suf in '', '_damage', '_wreck') {
+          $gn = "$code$suf.glb"
+          if ((Test-Path -LiteralPath (Join-Path $dir $gn) -PathType Leaf) -and ($names -notcontains $gn)) { $why = "$gn not in the stamp" }
+        }
+        foreach ($sp in $sj.PSObject.Properties) {
+          if ($why) { break }
+          $sf = Join-Path $dir ($sp.Name.Replace('/', $sep)); $want = @($sp.Value)
+          $there = (Test-Path -LiteralPath $sf -PathType Leaf)
+          # [] = missing when cached; [mtime, size] (older stamps, glbs) = time and size as before; [mtime, size, sha256] adds the hash
+          if ($want.Count -eq 0) { if ($there) { $why = "$($sp.Name) exists but was missing when cached" }; continue }
+          if (-not $there) { $why = "$($sp.Name) missing"; continue }
+          $fi = Get-Item -LiteralPath $sf
+          if ($fi.Length -ne [long]$want[1]) { $why = "$($sp.Name) size differs"; continue }
+          if ($want.Count -ge 3) {
+            if ((Get-FileHash -LiteralPath $sf -Algorithm SHA256).Hash -ne [string]$want[2]) { $why = "$($sp.Name) hash differs" }
+          } elseif (([DateTimeOffset]$fi.LastWriteTimeUtc).ToUnixTimeSeconds() -ne [long]$want[0]) { $why = "$($sp.Name) time differs" }
+        }
+      }
+      if (-not $why) { $srcOk = $true; $stamp = 'json:' + (@($sj.PSObject.Properties | ForEach-Object { '{0}={1}' -f $_.Name, (@($_.Value) -join ',') }) -join ';') }
+      else { $stamp = "json mismatch: $why" }
+    }
+    if (-not $hasRes) { $bad += "$code cached scene missing: $res" }
+    elseif (-not $srcOk) { $bad += "$code cache was built from other files (stamp $srcText, copied files $stamp)" }
+    else { $matched[$code] = $true }
+    $lines += "$code $stamp $res"
+  }
+  foreach ($need in @($needCodes -split '[\s,]+' | Where-Object { $_ })) {
+    if (-not $matched.ContainsKey($need)) { $bad += "$need is needed by this job but is not a copied ship matching its cache" }
+  }
+  $sorted = [string[]]($lines | Sort-Object)
+  [IO.File]::WriteAllLines($outFile, $sorted)
+  if ($bad.Count) { $bad | ForEach-Object { Write-Output "ship mismatch: $_" }; throw "$($bad.Count) ship problem(s); was a ship published during the copy?" }
+  if (-not $matched.Count) { throw "no ship in $manPath has a copied glb that matches its cache" }
+  return @{ Matched = $matched.Count; NoGlb = $noGlb; Lines = $sorted }
+}
+
+function Get-SnapshotShipFiles($srcFull) {
+  $srcItem = Get-Item -LiteralPath $srcFull -Force -ErrorAction SilentlyContinue
+  if (-not (Test-PlainDir $srcItem)) { throw "ships source is not a plain folder: $srcFull" }
+  $files = New-Object 'Collections.Generic.List[object]'
+  foreach ($sub in 'gen', 'assets/ships') {
+    $dirPath = Join-Path $srcFull ($sub.Replace('/', $sep))
+    if (-not (Test-Path -LiteralPath $dirPath)) { continue }
+    $dirItem = Get-Item -LiteralPath $dirPath -Force
+    if (-not (Test-PlainDir $dirItem)) { throw "ships source folder is a link or not a folder: $dirPath" }
+    $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+    $pending.Push($dirItem)
+    while ($pending.Count) {
+      foreach ($entry in @($pending.Pop().EnumerateFileSystemInfos())) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "ships source contains a link: $($entry.FullName)" }
+        if ($entry.Name -eq '.git') { throw "ships source contains a nested repo: $($entry.FullName)" }
+        $rel = $entry.FullName.Substring($srcFull.Length + 1).Replace('\', '/')
+        if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
+        if ($entry -is [IO.DirectoryInfo]) { $pending.Push($entry); continue }
+        if ($rel -match '^assets/ships/.*\.uid$' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
+        $files.Add(@{ Rel = $rel; Item = $entry; IsSidecar = ($rel -cmatch '\.(?:import|uid)\z') })
+      }
+    }
+  }
+  return $files
+}
+
+function New-ShipsSnapshot($attempt, $liveSource, $needCodes = '') {
+  $attemptFull = [IO.Path]::GetFullPath($attempt).TrimEnd('\', '/')
+  if ($problem = Get-AttemptProblem $attemptFull) { throw $problem }
+  Assert-NoLinks $attemptFull
+  $srcFull = [IO.Path]::GetFullPath($liveSource).TrimEnd('\', '/')
+  $srcManifest = Join-Path (Join-Path $srcFull 'gen') 'manifest.json'
+  if (-not (Test-Path -LiteralPath $srcManifest -PathType Leaf)) { throw "no built ships manifest at $srcManifest" }
+  $manItem = Get-Item -LiteralPath $srcManifest -Force
+  if ($manItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "ships manifest is a link: $srcManifest" }
+  $snapDir = Join-Path $attemptFull 'ships_snapshot'
+  $snapStage = Join-Path $attemptFull 'ships_snapshot.staging'
+  $hashFile = Join-Path $attemptFull 'ships_snapshot_hashes.txt'
+  $identFile = Join-Path $attemptFull 'ships_snapshot_identity.txt'
+  $sourceFile = Join-Path $attemptFull 'ships_snapshot_source.txt'
+  foreach ($p in $snapDir, $snapStage, $hashFile, $identFile) {
+    if ((Test-Path -LiteralPath $p)) { throw "ships snapshot already exists: $p" }
+  }
+  $manifestBefore = Hash $srcManifest
+  $files = Get-SnapshotShipFiles $srcFull
+  $totalBytes = [long]0
+  foreach ($f in $files) { $totalBytes += [long]$f.Item.Length }
+  $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($attemptFull))
+  $freeBytes = Read-PcFreeBytes $drive
+  if (($freeBytes - $totalBytes) -le ($disk.Floor * 1GB)) {
+    throw ('not enough free disk space for ships snapshot: {0:F2} GiB free, snapshot needs {1:F2} GiB, disk floor is {2} GiB' -f ($freeBytes / 1GB), ($totalBytes / 1GB), $disk.Floor)
+  }
+  $identStage = Join-Path $attemptFull 'ships_snapshot_identity.staging.txt'
+  $null = [IO.Directory]::CreateDirectory($snapStage)
+  try {
+    $hashMap = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($f in $files) {
+      $dst = Join-Path $snapStage ($f.Rel.Replace('/', $sep))
+      $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+      [IO.File]::Copy($f.Item.FullName, $dst, $false)
+      [IO.File]::SetLastWriteTimeUtc($dst, $f.Item.LastWriteTimeUtc)
+      $dstInfo = Get-Item -LiteralPath $dst -Force
+      if ($dstInfo.Length -ne $f.Item.Length) { throw "ships source changed while snapshotting: $($f.Rel)" }
+      if (-not $f.IsSidecar) {
+        $h = Hash $dst
+        $hashMap[$f.Rel] = ('{0} {1} {2}' -f $h, $dstInfo.Length, $f.Rel)
+      }
+    }
+    if ((Hash $srcManifest) -cne $manifestBefore) {
+      throw 'installed fleet manifest changed during ships snapshot (a ship publish ran mid-copy); retry'
+    }
+    $check = Invoke-ShipCheck $snapStage $identStage $needCodes
+    $sortedKeys = [string[]]@($hashMap.Keys)
+    [Array]::Sort($sortedKeys, [StringComparer]::Ordinal)
+    $hashLines = [string[]]@(foreach ($k in $sortedKeys) { $hashMap[$k] })
+    [IO.File]::WriteAllLines($hashFile, $hashLines)
+    $hashListSha = Hash $hashFile
+    [IO.File]::Move($identStage, $identFile)
+    [IO.File]::WriteAllLines($sourceFile, [string[]]@($srcFull))
+    $marker = Join-Path $snapStage '.opus-ships-snapshot'
+    [IO.File]::WriteAllLines($marker, [string[]]@(
+      "attempt $attemptFull",
+      "source $srcFull",
+      "hashes $hashListSha",
+      "created $([DateTime]::UtcNow.ToString('o'))"
+    ))
+    [IO.Directory]::Move($snapStage, $snapDir)
+    Write-Output ("ships snapshot frozen: {0} file(s), {1} hull(s), source {2}, hashes in {3}, identity in {4}" -f $hashLines.Count, $check.Matched, $srcFull, $hashFile, $identFile)
+  } catch {
+    if ((Test-Path -LiteralPath $snapStage)) { try { $null = Remove-LinkSafeTree $snapStage } catch { } }
+    foreach ($tmpFile in $identStage, $hashFile, $identFile, $sourceFile) {
+      if ((Test-Path -LiteralPath $tmpFile -PathType Leaf)) { try { [IO.File]::Delete($tmpFile) } catch { } }
+    }
+    throw
+  }
+}
+
+function Test-ShipsAgainstSnapshot($repo, $hashFile, $snapIdentFile, $sideIdentFile) {
+  foreach ($f in $hashFile, $snapIdentFile, $sideIdentFile) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "missing ship snapshot verification file: $f" }
+    $fi = Get-Item -LiteralPath $f -Force
+    if ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "ship snapshot verification file is a link: $f" }
+  }
+  $snapIdent = [IO.File]::ReadAllLines($snapIdentFile)
+  $sideIdent = [IO.File]::ReadAllLines($sideIdentFile)
+  $identDiffs = @()
+  $max = [Math]::Max($snapIdent.Count, $sideIdent.Count)
+  for ($i = 0; $i -lt $max; $i++) {
+    $a = if ($i -lt $snapIdent.Count) { $snapIdent[$i] } else { '<missing>' }
+    $b = if ($i -lt $sideIdent.Count) { $sideIdent[$i] } else { '<missing>' }
+    if ($a -cne $b) { $identDiffs += "snapshot=[$a] vs checkout=[$b]" }
+  }
+  if ($identDiffs.Count) {
+    $sample = ($identDiffs | Select-Object -First 3) -join '; '
+    throw "ship identity in $repo differs from the job snapshot ($snapIdentFile): $sample"
+  }
+  $want = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  foreach ($line in [IO.File]::ReadAllLines($hashFile)) {
+    if (-not $line.Trim()) { continue }
+    if ($line -cnotmatch '\A([0-9a-f]{64}) (\d+) (.+)\z') { throw "malformed snapshot hash line in ${hashFile}: $line" }
+    $want[$Matches[3]] = @{ Hash = $Matches[1]; Length = [long]$Matches[2] }
+  }
+  if (-not $want.Count -or -not $want.ContainsKey('gen/manifest.json')) { throw "snapshot hash list is empty or missing gen/manifest.json: $hashFile" }
+  $ErrorActionPreference = 'Continue'
+  $tracked = @{}
+  foreach ($l in (& $gitExe -C $repo -c core.quotepath=false ls-files -- godot/gen godot/assets/ships 2>$null)) { $tracked["$l"] = $true }
+  $ErrorActionPreference = 'Stop'
+  $repoFull = [IO.Path]::GetFullPath($repo).TrimEnd('\', '/')
+  $godotFull = Join-Path $repoFull 'godot'
+  $bad = New-Object 'Collections.Generic.List[string]'
+  $checked = 0
+  foreach ($rel in $want.Keys) {
+    $repoRel = "godot/$rel"
+    if ($tracked.ContainsKey($repoRel)) { continue }
+    $dst = Join-Path $godotFull ($rel.Replace('/', $sep))
+    $entry = $want[$rel]
+    $fi = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+    if ($fi -isnot [IO.FileInfo] -or ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      $bad.Add("missing or linked: $rel"); continue
+    }
+    if ($fi.Length -ne $entry.Length) {
+      $bad.Add("size differs: $rel (got $($fi.Length), snapshot $($entry.Length))"); continue
+    }
+    $gotHash = Hash $fi.FullName
+    if ($gotHash -cne $entry.Hash) {
+      $bad.Add("sha256 differs: $rel (got $gotHash, snapshot $($entry.Hash))"); continue
+    }
+    $checked++
+  }
+  foreach ($sub in 'gen', 'assets/ships') {
+    $dirPath = Join-Path $godotFull ($sub.Replace('/', $sep))
+    if (-not (Test-Path -LiteralPath $dirPath -PathType Container)) { continue }
+    $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+    $pending.Push((Get-Item -LiteralPath $dirPath -Force))
+    while ($pending.Count) {
+      foreach ($e in @($pending.Pop().EnumerateFileSystemInfos())) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $rel = $e.FullName.Substring($godotFull.Length + 1).Replace('\', '/')
+        if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
+        if ($e -is [IO.DirectoryInfo]) { $pending.Push($e); continue }
+        if ($rel -cmatch '\.(?:import|uid)\z' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
+        if ($tracked.ContainsKey("godot/$rel")) { continue }
+        if (-not $want.ContainsKey($rel)) { $bad.Add("unexpected untracked ship file not in snapshot: $rel") }
+      }
+    }
+  }
+  if ($bad.Count) {
+    foreach ($m in ($bad | Select-Object -First 10)) { Write-Output "snapshot mismatch: $m" }
+    throw "$($bad.Count) file(s) in $repo differ from the job snapshot $hashFile"
+  }
+  Write-Output "ships verified against snapshot: $checked file(s) and hull identity match $hashFile"
+}
+
+function Remove-ShipsSnapshot($attempt) {
+  $attemptFull = [IO.Path]::GetFullPath($attempt).TrimEnd('\', '/')
+  if ($problem = Get-AttemptProblem $attemptFull) { Write-Output "ships snapshot kept: $problem"; return }
+  Assert-NoLinks $attemptFull
+  $snapDir = Join-Path $attemptFull 'ships_snapshot'
+  if (-not (Test-Path -LiteralPath $snapDir)) { return }
+  $item = Get-Item -LiteralPath $snapDir -Force -ErrorAction SilentlyContinue
+  if (-not (Test-PlainDir $item)) { Write-Output "ships snapshot kept: not a plain folder: $snapDir"; return }
+  Assert-NoLinks $snapDir
+  $marker = Join-Path $snapDir '.opus-ships-snapshot'
+  $hashFile = Join-Path $attemptFull 'ships_snapshot_hashes.txt'
+  if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or -not (Test-Path -LiteralPath $hashFile -PathType Leaf)) {
+    Write-Output "ships snapshot kept: missing marker or hash list in $attemptFull"; return
+  }
+  $markerItem = Get-Item -LiteralPath $marker -Force
+  if ($markerItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Output "ships snapshot kept: marker is a link"; return }
+  $meta = @{}
+  foreach ($line in [IO.File]::ReadAllLines($marker)) {
+    if ($line -match '\A([a-z]+) (.+)\z') { $meta[$Matches[1]] = $Matches[2] }
+  }
+  if (-not $meta['attempt'] -or -not $meta['attempt'].Equals($attemptFull, [StringComparison]::OrdinalIgnoreCase)) {
+    Write-Output "ships snapshot kept: marker attempt does not match $attemptFull"; return
+  }
+  if (-not $meta['hashes'] -or $meta['hashes'] -cne (Hash $hashFile)) {
+    Write-Output "ships snapshot kept: marker hash does not match $hashFile"; return
+  }
+  $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+  $pending.Push($item)
+  while ($pending.Count) {
+    foreach ($e in @($pending.Pop().EnumerateFileSystemInfos())) {
+      if ($e.Name -eq '.git') { Write-Output "ships snapshot kept: contains .git entry: $($e.FullName)"; return }
+      if (-not ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $e -is [IO.DirectoryInfo]) { $pending.Push($e) }
+    }
+  }
+  try {
+    $gone = Remove-Owned $snapDir -InPlace
+    Write-Output ("ships snapshot removed after the job ({0:N2} GB): {1} (hash list and identity kept)" -f ($gone / 1GB), $snapDir)
+  } catch {
+    Write-Output "ships snapshot kept: $snapDir ($($_.Exception.Message))"
+  }
+}
+
 switch ($Action) {
   'slotqueuecheck' {
     if (Test-GpuWarmQueueSlot $A $B $C $D) { exit 0 }
@@ -3467,7 +3791,16 @@ switch ($Action) {
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     $repo = Join-Path $attempt $B
-    if (Test-Path -LiteralPath $repo) { throw "checkout $repo already exists; every attempt gets a new folder" }
+    if ((Test-Path -LiteralPath $repo)) { throw "checkout $repo already exists; every attempt gets a new folder" }
+    # Issue 3504: check free disk before creating a second checkout so a low-disk pair fails early instead of after an import.
+    $checkoutsList = Join-Path $attempt 'checkouts.txt'
+    $priorCheckouts = 0
+    if ((Test-Path -LiteralPath $checkoutsList -PathType Leaf)) {
+      foreach ($cl in [IO.File]::ReadAllLines($checkoutsList)) {
+        if ($cl -match '\A[A-Za-z0-9_-]{1,40} [0-9a-f]{40}\z') { $priorCheckouts++ }
+      }
+    }
+    if ($priorCheckouts -ge 1) { Assert-CheckoutDiskSpace $attempt $B }
     # Issue 3180: borrow the mirror's objects (objects\info\alternates) instead of hard-linking its packs. A `clone
     # --local` checkout shared its packs only until the nightly mirror repack replaced them; after that every checkout
     # held its own full copy of the history (26.6 GB each, 53 GB for TRIM3065R2's two). Under the same lock the mirror
@@ -3676,84 +4009,29 @@ switch ($Action) {
     catch { Write-Output "GPU slot hold kept: $A ($($_.Exception.Message))" }
   }
 
+  'diskcheck' {
+    if ($B -notmatch '\A[A-Za-z0-9_-]{1,40}\z') { throw "checkout name not accepted: $B" }
+    $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
+    Assert-CheckoutDiskSpace $attempt $B
+  }
   'tracked' {
     $changed = @(Run-Git -C $A status --porcelain --untracked-files=no | Where-Object { $_ })
     if ($changed.Count) { $changed | ForEach-Object { Write-Output "tracked change: $_" }; throw "$($changed.Count) tracked file(s) differ from the pin in $A" }
     Write-Output "tracked files match the pin: $A"
   }
   'shipcheck' {
-    $godot = Join-Path $A 'godot'
-    $manPath = Join-Path (Join-Path $godot 'gen') 'manifest.json'
-    if (-not (Test-Path -LiteralPath $manPath -PathType Leaf)) { throw "no $manPath" }
-    $man = [IO.File]::ReadAllText($manPath) | ConvertFrom-Json
-    if (-not $man.ships) { throw "$manPath lists no ships" }
-    $shipsDir = Join-Path (Join-Path $godot 'assets') 'ships'
-    $bad = @(); $lines = @(); $matched = @{}; $noGlb = 0
-    foreach ($prop in $man.ships.PSObject.Properties) {
-      $code = $prop.Name; $e = $prop.Value
-      $dir = Join-Path $shipsDir $code
-      $res = [string]$e.res
-      $resFile = ''
-      if ($res.StartsWith('res://')) { $resFile = Join-Path $godot $res.Substring(6).Replace('/', $sep) }
-      $hasRes = $resFile -and (Test-Path -LiteralPath $resFile -PathType Leaf)
-      if ((Test-Path -LiteralPath $dir -PathType Container) -and -not (Test-Path -LiteralPath (Join-Path $dir "$code.glb") -PathType Leaf)) {
-        # a copied ship folder without its main glb is a broken copy, never an older cache entry (Artoo on PR 2009)
-        $bad += "$code ship folder was copied but $code.glb is missing"; $lines += "$code no-glb-in-folder $res"; continue
-      }
-      if (-not (Test-Path -LiteralPath (Join-Path $dir "$code.glb") -PathType Leaf)) {
-        # an older cache entry with no ship folder: not checked, but listed, so two checkouts must still agree on it
-        $noGlb++; $lines += "$code no-glb $res scene=$([int][bool]$hasRes)"; continue
-      }
-      $stamp = ''
-      foreach ($suf in '', '_damage', '_wreck') {
-        $f = Join-Path $dir "$code$suf.glb"
-        if (Test-Path -LiteralPath $f -PathType Leaf) {
-          $i = Get-Item -LiteralPath $f
-          $stamp += '{0}:{1};' -f ([DateTimeOffset]$i.LastWriteTimeUtc).ToUnixTimeSeconds(), $i.Length
-        }
-      }
-      $srcText = [string]$e.src
-      $srcOk = ($srcText -eq $stamp)
-      if (-not $srcOk -and $srcText.StartsWith('{')) {
-        # Since issue 1678 the game stamps each source file as [mtime, size, sha256] in JSON (build_assets.gd source_stamp),
-        # glbs and their external maps. Check size and hash of every listed file, and that no glb is missing from the list.
-        $why = ''
-        try { $sj = $srcText | ConvertFrom-Json } catch { $sj = $null; $why = 'unreadable stamp' }
-        if ($sj) {
-          $names = @($sj.PSObject.Properties | ForEach-Object { $_.Name })
-          foreach ($suf in '', '_damage', '_wreck') {
-            $gn = "$code$suf.glb"
-            if ((Test-Path -LiteralPath (Join-Path $dir $gn) -PathType Leaf) -and ($names -notcontains $gn)) { $why = "$gn not in the stamp" }
-          }
-          foreach ($sp in $sj.PSObject.Properties) {
-            if ($why) { break }
-            $sf = Join-Path $dir ($sp.Name.Replace('/', $sep)); $want = @($sp.Value)
-            $there = Test-Path -LiteralPath $sf -PathType Leaf
-            # [] = missing when cached; [mtime, size] (older stamps, glbs) = time and size as before; [mtime, size, sha256] adds the hash
-            if ($want.Count -eq 0) { if ($there) { $why = "$($sp.Name) exists but was missing when cached" }; continue }
-            if (-not $there) { $why = "$($sp.Name) missing"; continue }
-            $fi = Get-Item -LiteralPath $sf
-            if ($fi.Length -ne [long]$want[1]) { $why = "$($sp.Name) size differs"; continue }
-            if ($want.Count -ge 3) {
-              if ((Get-FileHash -LiteralPath $sf -Algorithm SHA256).Hash -ne [string]$want[2]) { $why = "$($sp.Name) hash differs" }
-            } elseif (([DateTimeOffset]$fi.LastWriteTimeUtc).ToUnixTimeSeconds() -ne [long]$want[0]) { $why = "$($sp.Name) time differs" }
-          }
-        }
-        if (-not $why) { $srcOk = $true; $stamp = 'json:' + (@($sj.PSObject.Properties | ForEach-Object { '{0}={1}' -f $_.Name, (@($_.Value) -join ',') }) -join ';') }
-        else { $stamp = "json mismatch: $why" }
-      }
-      if (-not $hasRes) { $bad += "$code cached scene missing: $res" }
-      elseif (-not $srcOk) { $bad += "$code cache was built from other files (stamp $srcText, copied files $stamp)" }
-      else { $matched[$code] = $true }
-      $lines += "$code $stamp $res"
-    }
-    foreach ($need in @($C -split '[\s,]+' | Where-Object { $_ })) {
-      if (-not $matched.ContainsKey($need)) { $bad += "$need is needed by this job but is not a copied ship matching its cache" }
-    }
-    [IO.File]::WriteAllLines($B, [string[]]($lines | Sort-Object))
-    if ($bad.Count) { $bad | ForEach-Object { Write-Output "ship mismatch: $_" }; throw "$($bad.Count) ship problem(s); was a ship published during the copy?" }
-    if (-not $matched.Count) { throw "no ship in $manPath has a copied glb that matches its cache" }
-    Write-Output "ships match their cache: $($matched.Count) hull(s), $noGlb older entr(ies) with no ship folder listed unchecked; identity in $B"
+    $res = Invoke-ShipCheck (Join-Path $A 'godot') $B $C
+    Write-Output "ships match their cache: $($res.Matched) hull(s), $($res.NoGlb) older entr(ies) with no ship folder listed unchecked; identity in $B"
+  }
+  'shipsnapshot' {
+    New-ShipsSnapshot $A $B $C
+  }
+  'shipverify' {
+    Test-ShipsAgainstSnapshot $A $B $C $D
+  }
+  'dropships' {
+    Remove-ShipsSnapshot $A
   }
   'dropcheckouts' {
     # The tail and, after the Board relays the results, the Board itself: this attempt and the same job's earlier ones,

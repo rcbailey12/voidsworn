@@ -196,7 +196,9 @@ const vt = path.join(tmp, 'vt');
 const source = path.join(tmp, 'source.git');
 const realu = path.join(tmp, 'realu');
 const relaySource = path.join(tmp, 'relay-source.git');   // issue 1657: the private relay repo's stand-in
-const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relaySource, PC_TEST_REALU: realu };
+const pcFacts = JSON.parse(fs.readFileSync(path.join(root, 'tools/pc/facts.json'), 'utf8'));
+const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relaySource, PC_TEST_REALU: realu,
+  PC_TEST_SPACE_FREE_MB: String((pcFacts.disk.floorGb + pcFacts.gpu.warmSlotGiB + 10) * 1024) };
 const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 function git(args, cwd = tmp) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
