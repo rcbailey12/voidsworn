@@ -695,8 +695,9 @@ function realInsideDir(realRoot, candidate) {
 // 1. the warm slot the attempt holds: slots\<slot>\owner.txt names "attempt <folder>" and this run's "queue token <token>"
 //    (opus_job_head.ps1 Start-SlotHolder; the token is new for every queue attempt);
 // 2. the job's own output line in its queue log, written after this attempt started: "PC_GPU_QUEUE_OUT=<folder>",
-//    "attempt lease held for <folder> (holder PID n)" (runner_common.ps1, PR 3434) or "slot <name> taken for <folder> (...)";
-// 3. a literal set OUT/OJ_OUT/JW_OUT=<folder> line in the batch itself.
+//    "attempt lease held for <folder> (holder PID n)" (runner_common.ps1, PR 3434) or "slot <name> taken for <folder> (...)".
+// A literal set OUT=<folder> line in the batch is NOT a record (Artoo on PR 3480 at c64338f9): it can name another run's
+// existing folder the attempt never acquired, so without one of the two records the peak goes to the queue log only.
 // A record that names two folders, or a folder outside the PC root, writes nothing (fail closed).
 const ATTEMPT_OUTPUT_LINES = [
   /^\s*PC_GPU_QUEUE_OUT=(.+?)\s*$/,
@@ -763,10 +764,7 @@ function findJobOutDir(root, source, { slotAttempts = [], outputPaths = [] } = {
     }
     return null;
   };
-  const literal = [...String(source || '').matchAll(
-    /^[ \t]*set[ \t]+(?:"(?:OJ_OUT|JW_OUT|OUT)=([^"\r\n%!]+)"|(?:OJ_OUT|JW_OUT|OUT)=([^\r\n"%!&|<>]+))[ \t]*$/gim)]
-    .map(m => (m[1] || m[2]).trim());
-  const groups = [['slot owner record', slotAttempts], ['job output line', outputPaths], ['batch OUT line', literal]];
+  const groups = [['slot owner record', slotAttempts], ['job output line', outputPaths]];
   for (const [from, raws] of groups) {
     const list = [...new Set((raws || []).filter(raw => typeof raw === 'string' && raw.trim()).map(raw => raw.trim()))];
     if (!list.length) continue;

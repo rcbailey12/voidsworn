@@ -273,7 +273,9 @@ async function peakRamParsingAndHistory(root) {
   assert.deepEqual(findJobOutDir(home, `@echo off\r\nset "JOB=bakejob"\r\n`),
     { dir: null, from: '', why: 'no exact record of this attempt\'s folder' }, 'a JOB name alone is not an exact attempt folder');
   assert.equal(findJobOutDir(home, `@echo off\r\nset "OUT=${path.join(home, '..', 'outside')}"\r\n`).dir, null);
-  assert.equal(findJobOutDir(home, `@echo off\r\nset "OUT=${oldOut}"\r\n`).dir, fs.realpathSync(oldOut));
+  assert.deepEqual(findJobOutDir(home, `@echo off\r\nset "OUT=${oldOut}"\r\n`),
+    { dir: null, from: '', why: 'no exact record of this attempt\'s folder' },
+    'a literal OUT line naming an existing older folder is not this attempt\'s record: log only, no write');
   assert.equal(findJobOutDir(home, '', { outputPaths: [freshOut] }).from, 'job output line');
   assert.equal(findJobOutDir(home, `set "OUT=${oldOut}"\r\n`, { slotAttempts: [freshOut] }).dir, fs.realpathSync(freshOut),
     'the slot record of this queue token wins over a batch OUT line');
@@ -499,7 +501,7 @@ async function longLivedSamplerAndTimingSkip(root) {
     const ready = new Promise(resolve => { started = resolve; });
     const done = runNext(home, name, {
       slots, operate, tx, sampler, sampleIntervalMs: 60, started, warn: () => {},
-      launch: () => child
+      launch: (_batch, _holder, fd) => { fs.writeSync(fd, `PC_GPU_QUEUE_OUT=${outDir}\r\n`); return child; }
     });
     return { name, pid, outDir, child, ready, done };
   };
@@ -589,7 +591,8 @@ async function longLivedSamplerAndTimingSkip(root) {
     fs.writeFileSync(path.join(q, tName), `@echo off\r\n${header}set "JOB=${path.basename(jobDir)}"\r\nset "OUT=${outDir}"\r\nexit /b 0\r\n`);
     assert.equal(await runNext(home, tName, {
       slots, operate, tx, sampler: timingSampler, sampleIntervalMs: 50, warn: () => {},
-      launch: () => {
+      launch: (_batch, _holder, fd) => {
+        fs.writeSync(fd, `PC_GPU_QUEUE_OUT=${outDir}\r\n`);
         const child = new EventEmitter();
         child.pid = 7999;
         setTimeout(() => child.emit('close', 0), 80);
