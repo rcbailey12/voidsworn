@@ -820,7 +820,7 @@
           "files": {
             "color": {
               "name": "lw_arc_meridian_death_color.png",
-              "sha256": "6b33315d70c3965a13c8e5510a3a396d27345d4db46dee7dd9e9336b3a9c328e"
+              "sha256": "b8e7e9ac350197e78c4d8adbeed4a83266adba14bf69da186c2090f93dadd806"
             },
             "flow": {
               "name": "lw_arc_meridian_death_flow.png",
@@ -828,7 +828,7 @@
             },
             "thickness": {
               "name": "lw_arc_meridian_death_thickness.png",
-              "sha256": "70b575ff5f8954bb18f04c4ee6f48ad7d7b6b5879e0057e9d4b6072b64afe94d"
+              "sha256": "c3605a072ed7ccacd11e4f220fc98d275cdaebcf54b9614d959a6330982d722c"
             }
           }
         },
