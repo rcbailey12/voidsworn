@@ -182,9 +182,10 @@ function buildChecks() {
   // opus_job_head_tests hit 300 s, opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls,
   // r1_tests 253 s then a 300 s timeout on
   // codex/issue-2914; Dec 9 2026: janitor_r505_tests 207 s on a quiet run and 300 s timeouts on PRs 3386, 3412 and 3433,
-  // with the #3431 lease fixtures adding more PowerShell starts; 336 to 359 s on the PC). Give only these headroom so a
-  // busy runner stops failing green work.
+  // with the #3431 lease fixtures adding more PowerShell starts; 336 to 359 s on the PC; janitor_r455_tests 142 to 240 s
+  // on quiet runs, then a 300 s timeout on PR 3412). Give only these headroom so a busy runner stops failing green work.
   const hostedRunnerTimeouts = {
+    'janitor_r455_tests.js': 600,
     'janitor_r505_tests.js': 600,
     'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 600,
