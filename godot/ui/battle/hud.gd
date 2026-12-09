@@ -888,7 +888,7 @@ func _build_tip() -> void:
 	root.add_child(dtip)
 
 
-# Keep detail tips off the controls. Shelf tips open upward; corner tips face the board.
+# Keep detail tips off the controls and off any pinned H6-B target card. Shelf tips open upward; corner tips face the board.
 func _ledger_tip(t: String, at: Vector2) -> void:
 	if t == "" or bool(_last.get("letterbox", false)):
 		dtip.visible = false
@@ -897,23 +897,59 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	dtip.visible = true
 	dtip.reset_size()
 	var vs := root.get_viewport_rect().size
+	var pad := float(s(8))
+	var gap := float(s(10))
+	var max_x := maxf(pad, vs.x - dtip.size.x - pad)
+	var max_y := maxf(pad, vs.y - dtip.size.y - pad)
 	var p: Vector2
 	var right_top: float = ledger.right_deck_top()
 	if at.x >= vs.x * 0.5 and at.y >= right_top:
 		var top_y: float = right_top
 		if ledger.log_r.has_area() and at.x + dtip.size.x > ledger.log_r.position.x:
 			top_y = minf(top_y, ledger.log_r.position.y)
-		p = Vector2(at.x, top_y - dtip.size.y - s(10))
+		p = Vector2(at.x, top_y - dtip.size.y - gap)
 	elif at.y >= ledger.sheet_r.position.y:
-		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - s(10))
+		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - gap)
 		if p.x + dtip.size.x > vs.x * 0.67 and ledger.log_r.has_area():
-			p.y = minf(p.y, ledger.log_r.position.y - dtip.size.y - s(10))
+			p.y = minf(p.y, ledger.log_r.position.y - dtip.size.y - gap)
 	elif at.x < vs.x * 0.5:
 		p = at + Vector2(s(20), s(28))
 	else:
 		p = Vector2(at.x - dtip.size.x - s(16), at.y - s(6))
-	p.y = clampf(p.y, float(s(8)), maxf(float(s(8)), vs.y - dtip.size.y - s(8)))
-	p.x = clampf(p.x, float(s(8)), maxf(float(s(8)), vs.x - dtip.size.x - s(8)))
+	p = Vector2(clampf(p.x, pad, max_x), clampf(p.y, pad, max_y))
+	var tc_rects: Array[Rect2] = []
+	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
+		tc_rects = target_card.visible_rects()
+	if not tc_rects.is_empty() and _tip_cover(Rect2(p, dtip.size), tc_rects) > 0.0:
+		var deck_avoid: Array = ledger.blockers.duplicate()
+		var cands: Array[Vector2] = [p]
+		for tr: Rect2 in tc_rects:
+			cands.append(Vector2(tr.position.x - dtip.size.x - gap, p.y))
+			cands.append(Vector2(tr.end.x + gap, p.y))
+			cands.append(Vector2(p.x, tr.position.y - dtip.size.y - gap))
+			cands.append(Vector2(p.x, tr.end.y + gap))
+			cands.append(Vector2(tr.position.x - dtip.size.x - gap, tr.position.y))
+			cands.append(Vector2(tr.end.x + gap, tr.position.y))
+		var best_p := p
+		var best_cost := INF
+		var least_p := p
+		var least_pen := INF
+		for raw_c: Vector2 in cands:
+			var cp := Vector2(clampf(raw_c.x, pad, max_x), clampf(raw_c.y, pad, max_y))
+			var cr := Rect2(cp, dtip.size)
+			var tc_cov := _tip_cover(cr, tc_rects)
+			var hud_cov := _tip_cover(cr, deck_avoid)
+			if tc_cov <= 0.0 and hud_cov <= 0.0:
+				var cost := cp.distance_to(p)
+				if cost < best_cost:
+					best_cost = cost
+					best_p = cp
+			else:
+				var pen := tc_cov * 100.0 + hud_cov
+				if pen < least_pen:
+					least_pen = pen
+					least_p = cp
+		p = best_p if best_cost < INF else least_p
 	dtip.position = p.round()
 
 
@@ -959,16 +995,27 @@ func _place_tip() -> void:
 	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
 	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
 		avoid.append_array(plates_root.visible_rects())
-	# issue 3350 (R570): never draw the KEEL hover tip on top of the H6-B target card or hover readout.
+	# issue 3350 / 3370 (R570): never draw the KEEL hover tip on top of the H6-B target card or hover readout.
+	var tc_rects: Array[Rect2] = []
 	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
-		avoid.append_array(target_card.visible_rects())
-	# Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots just above and
-	# just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered only when
-	# no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
+		tc_rects = target_card.visible_rects()
+		avoid.append_array(tc_rects)
+	# Try the cursor's right side, its left side, and positions just clear of any H6-B target card. At each, the
+	# candidate tops are the start and the spots just above and just below every blocker, kept inside the board (t to low).
+	# The nearest clear one wins; least covered only when no clear spot exists (Artoo on PR 3229: a single up-or-down pass
+	# could bounce between two plates). If a card is pinned and no clear position avoids it, hide the tip rather than cover it.
 	var xs: Array = [p.x]
-	var left_x := clampf(_tip_at.x - w - s(18), col.x, maxf(col.x, col.y - w))
-	if absf(left_x - p.x) > 1.0:
-		xs.append(left_x)
+	var max_tip_x := maxf(col.x, col.y - w)
+	var add_x := func(cx: float) -> void:
+		var clamped := clampf(cx, col.x, max_tip_x)
+		for ex: float in xs:
+			if absf(ex - clamped) <= 1.0:
+				return
+		xs.append(clamped)
+	add_x.call(_tip_at.x - w - s(18))
+	for tr: Rect2 in tc_rects:
+		add_x.call(tr.position.x - w - gap)
+		add_x.call(tr.end.x + gap)
 	var hi := maxf(t, low)
 	var size := Vector2(w, h)
 	var best := p
@@ -992,7 +1039,14 @@ func _place_tip() -> void:
 			elif cover < least_cover:
 				least = q
 				least_cover = cover
-	tip.position = (best if best_cost < INF else least).round()
+	var chosen := (best if best_cost < INF else least).round()
+	if not tc_rects.is_empty():
+		var chosen_r := Rect2(chosen, size)
+		for tr: Rect2 in tc_rects:
+			if chosen_r.grow(-1.0).intersects(tr.grow(-1.0)):
+				tip.visible = false
+				return
+	tip.position = chosen
 
 
 func _tip_cover(r: Rect2, avoid: Array) -> float:
@@ -1585,6 +1639,8 @@ func _layout() -> void:
 		tipcard.position = Vector2(right - tipcard.size.x, below + s(6)).round()
 		if _full_log_visible() and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
 			tipcard.position.x = roundf(maxf(col.x, log_panel.get_global_rect().position.x - tipcard.size.x - s(16)))   # item 10
+		elif not _full_log_visible() and ledger != null and ledger.log_r.has_area() and tipcard.get_global_rect().intersects(ledger.log_r):
+			tipcard.position.x = roundf(maxf(col.x, ledger.log_r.position.x - tipcard.size.x - s(16)))
 	# toasts: centred in the clear part, near the top, below the tip card if they would meet
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""

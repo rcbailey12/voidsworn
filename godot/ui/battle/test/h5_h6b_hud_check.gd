@@ -13,6 +13,7 @@ extends SceneTree
 ## Run: godot --headless --path godot --script res://ui/battle/test/h5_h6b_hud_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
 const Main := preload("res://main/main.gd")
 const BattleScene := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
@@ -507,6 +508,53 @@ func _run() -> void:
 	check(not card_hits_hud_5 and h.plate_names_under_panels() == 0 and h.plates_root.overlap_count() == 0,
 		"6v6 H8-5: zero overlaps among collapsed deck, H6-B cards, and all 12 ship plates")
 
+	# 6b. Multi-scale hover-tip vs pinned target-card clearance check (issue 3370 run 2):
+	# At every UI scale (Small 0.9, Normal 1.0, Large 1.15, Larger 1.3 at 1920x1080, plus 2560x1377 at k=1.275),
+	# and in both H8-1 and H8-5 deck states, neither KEEL hover tip nor deck detail tip may ever overlap a pinned card.
+	var scale_cases := [
+		[Vector2i(1920, 1080), 0.9],
+		[Vector2i(1920, 1080), 1.0],
+		[Vector2i(1920, 1080), 1.15],
+		[Vector2i(1920, 1080), 1.3],
+		[Vector2i(2560, 1377), 1.0],
+	]
+	for sc_case in scale_cases:
+		var wsz: Vector2i = sc_case[0]
+		var pscale: float = float(sc_case[1])
+		root.size = wsz
+		UiScale.set_player(pscale)
+		h._rebuild()
+		await process_frame
+		for collapsed in [false, true]:
+			h.set_deck_collapsed(collapsed)
+			h.ledger.ensure_layout()
+			h.click_ship(e0_card, Vector2(wsz.x * 0.85, wsz.y * 0.48), Rect2(wsz.x * 0.82, wsz.y * 0.44, 140.0 * h.k, 84.0 * h.k))
+			await process_frame
+			var pr_s := h.target_card.pinned_rect()
+			var tip_pts := [
+				pr_s.get_center(),
+				Vector2(pr_s.position.x - 120.0, pr_s.get_center().y),
+				Vector2(pr_s.end.x - 40.0, pr_s.get_center().y),
+			]
+			var tip_clear := true
+			for tp: Vector2 in tip_pts:
+				h.show_tip("[b]Move here[/b]\n4 movement.\nA longer hover tip line to test clearance at every UI scale.", tp)
+				if h.tip.visible and h.tip.get_global_rect().grow(-1.0).intersects(pr_s.grow(-1.0)):
+					tip_clear = false
+					print("  overlap at %dx%d k=%.3f collapsed=%s: tip %s vs card %s" % [wsz.x, wsz.y, h.k, str(collapsed), str(h.tip.get_global_rect()), str(pr_s)])
+			h.show_tip("", Vector2.ZERO)
+			h._ledger_tip("[b]Brace (B)[/b]\nHull damage -40% until next turn.", pr_s.position + Vector2(20, 20))
+			var dtip_clear := not h.dtip.visible or not h.dtip.get_global_rect().grow(-1.0).intersects(pr_s.grow(-1.0))
+			h._ledger_tip("", Vector2.ZERO)
+			check(tip_clear and dtip_clear,
+				"Scale %dx%d (player %.2f, k=%.3f, %s): hover tips never overlap pinned H6-B target card" % [
+					wsz.x, wsz.y, pscale, h.k, "H8-5" if collapsed else "H8-1"])
+			h.unpin_target()
+	UiScale.set_player(1.0)
+	root.size = Vector2i(1920, 1080)
+	h._rebuild()
+	await process_frame
+
 	h.queue_free()
 	await process_frame
 
@@ -787,6 +835,28 @@ func _verify_live_battle_close_and_fire() -> void:
 				if str(ch.text) == "Quit the game":
 					quit_btn = ch
 	check(firing_btn != null, "Menu 2560x1377 (k=%.3f): Firing arcs row found inside menu VBoxContainer" % b.hud.k)
+	if firing_btn != null:
+		var was_arcs: bool = b.arcs_on
+		var firing_idx := firing_btn.get_index()
+		firing_btn.grab_focus()
+		firing_btn.pressed.emit()
+		await process_frame
+		await process_frame
+		var fo_after := root.gui_get_focus_owner()
+		check(fo_after is Button and str((fo_after as Button).text).begins_with("Firing arcs") and fo_after.get_index() == firing_idx and b.arcs_on != was_arcs,
+			"Menu 2560x1377 (k=%.3f): toggling Firing arcs updates setting and keeps keyboard focus on its row (%s)" % [
+				b.hud.k, str((fo_after as Button).text) if fo_after is Button else "no focus"])
+		b.arcs_on = was_arcs
+		b._open_menu()
+		await process_frame
+		await process_frame
+		m_scroll = b.hud.menu.get_child(0) as ScrollContainer
+		m_vbox = m_scroll.get_child(0) if m_scroll != null and m_scroll.get_child_count() > 0 else null
+		quit_btn = null
+		if m_vbox != null:
+			for ch in m_vbox.get_children():
+				if ch is Button and str(ch.text) == "Quit the game":
+					quit_btn = ch
 	check(quit_btn != null and m_scroll != null and m_scroll.get_global_rect().grow(1.0).encloses(quit_btn.get_global_rect()),
 		"Menu 2560x1377 (k=%.3f): Quit the game row sits unclipped inside scroll viewport (%s in %s)" % [
 			b.hud.k, str(quit_btn.get_global_rect()) if quit_btn != null else "null", str(m_scroll.get_global_rect()) if m_scroll != null else "null"])

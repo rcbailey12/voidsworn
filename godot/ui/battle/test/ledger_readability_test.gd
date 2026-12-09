@@ -314,7 +314,7 @@ func _run() -> void:
 		pt["side"] = "enemy"
 		h.pin_target(pt, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var card_words := " ".join(h.target_card.items.map(func(it): return str(it.t)))
-		check("About 16 dmg:" in card_words and "7 shield" in card_words and "9 hull" in card_words and "73 / 80" in words, "%s: H6-B card shows plain damage split and H8 deck shows actual shield pool" % tag)
+		check("Expected volley: 16 dmg (" in card_words and "7 shield" in card_words and "9 hull)" in card_words and "73 / 80" in words, "%s: H6-B card shows plain damage split and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
 			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
 		check(h.ledger.items.all(func(it): return it.role != "key"), "%s: no shortcut badges on the HUD" % tag)
@@ -331,7 +331,7 @@ func _run() -> void:
 		h.set_target(bare)
 		h.pin_target(bare, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var hull_words := " ".join(h.target_card.items.map(func(it): return str(it.t))).to_lower()
-		check("about 16 dmg, all to hull" in hull_words and not "shield" in hull_words, "%s: unshielded preview says all to hull" % tag)
+		check("expected volley: 16 dmg, all to hull" in hull_words and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()
