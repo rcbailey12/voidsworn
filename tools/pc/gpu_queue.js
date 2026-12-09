@@ -7,10 +7,282 @@ const { execFile, spawn } = require('child_process');
 const { createHash, randomUUID } = require('crypto');
 const { once } = require('events');
 const { promisify } = require('util');
-const { Slots, needsFor, transaction } = require('./gpu_slots');
+const { Slots, needsFor, transaction, validPid, recordPeakHistory, checkStagedRamAsk } = require('./gpu_slots');
 const warmSlots = [...require('./facts.json').gpu.warmSlots, 'slot_cpu'];
 const exec = promisify(execFile);
 const batchName = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
+const MiB = 2 ** 20;
+const DEFAULT_SAMPLE_INTERVAL_MS = 3000;
+const RESERVED_JOB_DIRS = new Set(['queue', 'queue_b', 'build', 'slots', 'tools_live']);
+const PS_TREE_QUERY = [
+  "$ErrorActionPreference = 'Stop'",
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,PrivatePageCount,CreationDate | ForEach-Object {",
+  "  $c = if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 }",
+  "  $ws = if ($null -ne $_.WorkingSetSize) { $_.WorkingSetSize } else { 0 }",
+  "  $pv = if ($null -ne $_.PrivatePageCount) { $_.PrivatePageCount } else { 0 }",
+  '  "$($_.ProcessId)|$($_.ParentProcessId)|$ws|$pv|$c"',
+  "}"
+].join('; ');
+
+function bytesToMb(bytes) {
+  return Number.isFinite(bytes) && bytes > 0 ? Math.round(bytes / MiB * 10) / 10 : 0;
+}
+
+function parseProcessTable(text) {
+  const rows = [];
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const m = /^(\d+)\|(\d+)\|(\d+)\|(\d+)(?:\|(\d+))?$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]), ppid = Number(m[2]), wsBytes = Number(m[3]), privateBytes = Number(m[4]);
+    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) ||
+        !Number.isSafeInteger(wsBytes) || !Number.isSafeInteger(privateBytes)) continue;
+    rows.push({ pid, ppid, wsBytes, privateBytes, created: m[5] ? BigInt(m[5]) : 0n });
+  }
+  return rows;
+}
+
+function measureProcessTree(rows, rootPid, seen = new Map()) {
+  if (!validPid(rootPid) || !Array.isArray(rows) || !rows.length) return null;
+  const byPid = new Map();
+  const children = new Map();
+  for (const row of rows) {
+    byPid.set(row.pid, row);
+    let list = children.get(row.ppid);
+    if (!list) { list = []; children.set(row.ppid, list); }
+    list.push(row);
+  }
+  const visited = new Set();
+  const queue = [];
+  const enqueue = row => {
+    if (!row || visited.has(row.pid)) return;
+    visited.add(row.pid);
+    seen.set(row.pid, row.created);
+    queue.push(row);
+  };
+  const root = byPid.get(rootPid);
+  if (root) {
+    const priorRootCreated = seen.get(rootPid);
+    if (priorRootCreated === undefined || priorRootCreated === 0n || root.created === 0n || root.created === priorRootCreated) {
+      enqueue(root);
+    }
+  }
+  for (const [ancPid, ancCreated] of [...seen.entries()]) {
+    const liveAnc = byPid.get(ancPid);
+    if (liveAnc) {
+      if (ancCreated === 0n || liveAnc.created === 0n || liveAnc.created === ancCreated) {
+        enqueue(liveAnc);
+      } else if (ancCreated > 0n) {
+        for (const kid of children.get(ancPid) || []) {
+          if (kid.pid !== 0 && kid.created >= ancCreated && kid.created < liveAnc.created) enqueue(kid);
+        }
+      }
+    } else if (ancCreated > 0n) {
+      for (const kid of children.get(ancPid) || []) {
+        if (kid.pid !== 0 && kid.created >= ancCreated) enqueue(kid);
+      }
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const parent = queue[i];
+    for (const kid of children.get(parent.pid) || []) {
+      if (kid.pid === 0 || visited.has(kid.pid)) continue;
+      if (parent.created > 0n && kid.created > 0n && kid.created < parent.created) continue;
+      enqueue(kid);
+    }
+  }
+  if (!visited.size) return null;
+  let wsBytes = 0, privateBytes = 0;
+  for (const pid of visited) {
+    const row = byPid.get(pid);
+    if (!row) continue;
+    wsBytes += row.wsBytes;
+    privateBytes += row.privateBytes;
+  }
+  return { wsBytes, privateBytes, wsMb: bytesToMb(wsBytes), privateMb: bytesToMb(privateBytes), procs: visited.size };
+}
+
+async function sampleProcessTree(rootPid, seen = new Map()) {
+  if (process.platform !== 'win32' || !validPid(rootPid)) return null;
+  const { stdout, stderr } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_TREE_QUERY],
+    { encoding: 'utf8', windowsHide: true, timeout: 4000, maxBuffer: 2 * 1024 * 1024 });
+  if (stderr && stderr.trim()) return null;
+  return measureProcessTree(parseProcessTable(stdout), rootPid, seen);
+}
+
+function sampleIntervalFor(override) {
+  const raw = override !== undefined ? override : process.env.PC_GPU_RAM_SAMPLE_MS;
+  if (raw === undefined || raw === '') return DEFAULT_SAMPLE_INTERVAL_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 50 ? Math.floor(n) : DEFAULT_SAMPLE_INTERVAL_MS;
+}
+
+function startPeakRamMonitor(child, { sampleTree, sampleIntervalMs } = {}) {
+  const realChild = validPid(child?.pid) && typeof child.kill === 'function';
+  const sample = sampleTree || (realChild ? sampleProcessTree : null);
+  if (!sample || !validPid(child?.pid)) return { stop: async () => null };
+  const interval = sampleIntervalFor(sampleIntervalMs);
+  let stopped = false, timer = null, wake = null;
+  let peakWsBytes = 0, peakPrivateBytes = 0, samples = 0, maxProcs = 0;
+  const seen = new Map();
+  const loop = (async () => {
+    while (!stopped) {
+      try {
+        const reading = await sample(child.pid, seen);
+        if (reading && Number.isFinite(reading.wsBytes) && Number.isFinite(reading.privateBytes)) {
+          samples++;
+          if (reading.wsBytes > peakWsBytes) peakWsBytes = reading.wsBytes;
+          if (reading.privateBytes > peakPrivateBytes) peakPrivateBytes = reading.privateBytes;
+          if (reading.procs > maxProcs) maxProcs = reading.procs;
+        }
+      } catch {
+        // Sampling is best-effort observability and must never interrupt or fail a job.
+      }
+      if (stopped) break;
+      await new Promise(resolve => {
+        wake = resolve;
+        timer = setTimeout(() => { timer = null; wake = null; resolve(); }, interval);
+      });
+    }
+  })();
+  return {
+    async stop() {
+      stopped = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (wake) { const fn = wake; wake = null; fn(); }
+      await loop;
+      return {
+        samples,
+        peakWsBytes,
+        peakPrivateBytes,
+        peakWsMb: bytesToMb(peakWsBytes),
+        peakPrivateMb: bytesToMb(peakPrivateBytes),
+        maxProcs
+      };
+    }
+  };
+}
+
+function insideDir(parent, target) {
+  const rel = path.relative(parent, target);
+  return !!rel && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+}
+
+function realInsideDir(realRoot, candidate) {
+  if (!realRoot || !candidate) return null;
+  try {
+    const actual = fs.realpathSync(candidate);
+    if (!insideDir(realRoot, actual)) return null;
+    if (!fs.statSync(actual).isDirectory()) return null;
+    const top = path.relative(realRoot, actual).split(path.sep)[0].toLowerCase();
+    if (RESERVED_JOB_DIRS.has(top)) return null;
+    return actual;
+  } catch { return null; }
+}
+
+function newestFreshOutDir(realRoot, home, startedAtMs) {
+  let entries;
+  try { entries = fs.readdirSync(home, { withFileTypes: true }); }
+  catch { return null; }
+  const cutoff = Number.isFinite(startedAtMs) ? startedAtMs - 5000 : -Infinity;
+  const candidates = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^out(?:_|$)/i.test(entry.name)) continue;
+    const actual = realInsideDir(realRoot, path.join(home, entry.name));
+    if (!actual) continue;
+    let st;
+    try { st = fs.statSync(actual); } catch { continue; }
+    const time = Math.max(st.mtimeMs || 0, st.birthtimeMs || 0);
+    if (time < cutoff) continue;
+    const stamp = /^out_(\d{8}_\d{6})/i.exec(entry.name)?.[1] || '';
+    candidates.push({ actual, stamp, time });
+  }
+  candidates.sort((a, b) => (a.stamp && b.stamp ? b.stamp.localeCompare(a.stamp) : 0) || b.time - a.time);
+  return candidates[0]?.actual || null;
+}
+
+function findJobOutDir(root, source, startedAtMs) {
+  let realRoot;
+  try { realRoot = fs.realpathSync(root); } catch { return null; }
+  const text = String(source || '');
+  const cutoff = Number.isFinite(startedAtMs) ? startedAtMs - 5000 : -Infinity;
+  const bases = [path.join(realRoot, 'build'), realRoot];
+  const resolveCandidate = raw => {
+    if (!raw || raw.includes('%') || raw.includes('!')) return null;
+    const cleaned = raw.trim().replace(/\\/g, path.sep);
+    for (const base of bases) {
+      const hit = realInsideDir(realRoot, path.resolve(base, cleaned));
+      if (hit) return hit;
+    }
+    return null;
+  };
+  for (const m of text.matchAll(/^[ \t]*set[ \t]+(?:"(?:OJ_OUT|JW_OUT|OUT)=([^"\r\n%!]+)"|(?:OJ_OUT|JW_OUT|OUT)=([^\r\n"%!&|<>]+))[ \t]*$/gim)) {
+    const hit = resolveCandidate(m[1] || m[2]);
+    if (hit) return hit;
+  }
+  const homes = [];
+  let freshCallArgDir = null;
+  for (const m of text.matchAll(/^[ \t]*@?call[ \t]+(?:"([^"%]+\.bat)"|([^ \t"%&|<>]+\.bat))([^\r\n]*)$/gim)) {
+    const target = (m[1] || m[2]).replace(/\\/g, path.sep);
+    for (const base of bases) {
+      const dir = realInsideDir(realRoot, path.dirname(path.resolve(base, target)));
+      if (dir && !homes.includes(dir)) homes.push(dir);
+    }
+    const rest = m[3] || '';
+    for (const arg of rest.matchAll(/"([^"\r\n%!]+)"/g)) {
+      const dir = resolveCandidate(arg[1]);
+      if (!dir) continue;
+      try {
+        const st = fs.statSync(dir);
+        if (Math.max(st.mtimeMs || 0, st.birthtimeMs || 0) >= cutoff) { freshCallArgDir = dir; break; }
+      } catch { /* ignore */ }
+    }
+  }
+  for (const m of text.matchAll(/^[ \t]*set[ \t]+(?:"(?:JOB|JOB_DIR)=([A-Za-z0-9_.-]+)"|(?:JOB|JOB_DIR)=([A-Za-z0-9_.-]+))[ \t]*$/gim)) {
+    const folder = m[1] || m[2];
+    const dir = realInsideDir(realRoot, path.join(realRoot, folder));
+    if (dir && !homes.includes(dir)) homes.push(dir);
+  }
+  for (const home of homes) {
+    const freshOut = newestFreshOutDir(realRoot, home, startedAtMs);
+    if (freshOut) return freshOut;
+  }
+  if (freshCallArgDir) return freshCallArgDir;
+  return homes[0] || null;
+}
+
+function formatPeakRamEvent(name, peak, durationSec) {
+  return `GPU peak_ram job=${name} peak_ws_mb=${peak.peakWsMb} peak_private_mb=${peak.peakPrivateMb} duration=${durationSec}s samples=${peak.samples}`;
+}
+
+function formatPeakRamText({ job, peak, durationSec, askRamGb, mode, exitCode, recordedAt }) {
+  return [
+    `job=${job}`,
+    `peak_ws_mb=${peak.peakWsMb}`,
+    `peak_private_mb=${peak.peakPrivateMb}`,
+    `duration_s=${durationSec}`,
+    `samples=${peak.samples}`,
+    `ask_ram_gb=${askRamGb}`,
+    `mode=${mode}`,
+    `exit_code=${exitCode}`,
+    `recorded_at=${recordedAt}`,
+    ''
+  ].join('\r\n');
+}
+
+function writePeakRamFile(outDir, content) {
+  const target = path.join(outDir, 'peak_ram.txt');
+  const temp = target + '.tmp-' + randomUUID();
+  try {
+    fs.writeFileSync(temp, content, { flag: 'wx' });
+    fs.renameSync(temp, target);
+  } catch (e) {
+    try { fs.unlinkSync(temp); } catch { /* ignore */ }
+    throw e;
+  }
+}
 
 function queueSpec(source, label) {
   const lines = source.split(/\r?\n/);
@@ -102,7 +374,8 @@ async function shipQueueHolder(root, queue, ship) {
   return null;
 }
 
-async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {} } = {}) {
+async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {},
+  sampleTree, sampleIntervalMs, tx = transaction, warn = line => console.warn(line) } = {}) {
   if (!batchName.test(name)) throw new Error('unsafe GPU queue batch name');
   const q = path.join(root, 'queue');
   const pending = path.join(q, name);
@@ -112,8 +385,9 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   const source = fs.lstatSync(pending);
   const report = line => append(admissionLog, `GPU hold ${name}: ${line}`);
   if (!source.isFile() || source.isSymbolicLink()) { report('queue entry is not a plain file'); return 4; }
+  const batchSource = fs.readFileSync(pending, 'utf8');
   let spec;
-  try { spec = queueSpec(fs.readFileSync(pending, 'utf8'), name); }
+  try { spec = queueSpec(batchSource, name); }
   catch (e) { report(e.message); return 4; }
   if (!spec) { report('missing rem PC_GPU_QUEUE mode mark'); return 4; }
   if (fs.existsSync(running)) return 3;
@@ -127,6 +401,15 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     report('tools_live changed before dispatch'); return 3;
   }
   const holder = { ...spec, token: randomUUID(), toolsVersion, resume: requeued(queueRecord(q, name)) };
+  let ramAskWarning = null;
+  if (spec.mode === 'staged') {
+    try { ramAskWarning = checkStagedRamAsk(root, name, spec.needs.ram, { mode: spec.mode }); }
+    catch { ramAskWarning = null; }
+    if (ramAskWarning) {
+      append(admissionLog, ramAskWarning.warning);
+      warn(ramAskWarning.warning);
+    }
+  }
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
   const { ram, disk, diskFloor } = await slots.measure(root, { gpu: false });
   const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM'
@@ -159,21 +442,60 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     if (process.env.PC_QUEUE_TOOLS_PREPARED === '1') {
       fs.appendFileSync(log, `prepare tools refresh: build and tools_live; verified version=${toolsVersion}\r\n`);
     }
+    if (ramAskWarning) append(log, ramAskWarning.warning);
     append(log, `${holder.mode} job started without a GPU booking; the watchdog admits each GPU step`);
     let code = 1;
+    let peak = null;
+    const startedAtMs = Date.now();
     try {
       const child = launch(running, holder, fd, root);
-      const completion = new Promise(resolve => {
-        child.once('error', e => append(log, 'launch failed: ' + e.message));
-        child.once('close', code => resolve(code ?? 1));
-      });
-      started(0);
-      code = await completion;
+      const monitor = startPeakRamMonitor(child, { sampleTree, sampleIntervalMs });
+      try {
+        const completion = new Promise(resolve => {
+          child.once('error', e => append(log, 'launch failed: ' + e.message));
+          child.once('close', exitCode => resolve(exitCode ?? 1));
+        });
+        started(0);
+        code = await completion;
+      } finally {
+        peak = await monitor.stop();
+      }
     } catch (e) { append(log, 'launch failed: ' + e.message); }
+    const durationSec = Math.max(0, Math.round((Date.now() - startedAtMs) / 100) / 10);
+    const receipt = slots.requeueReceipt(holder.token);
+    const willRequeue = receipt?.jobKey === name.toLowerCase();
+    if (peak) {
+      const recordedAt = new Date().toISOString();
+      const eventLine = formatPeakRamEvent(name, peak, durationSec);
+      append(admissionLog, eventLine);
+      append(log, eventLine);
+      try {
+        const outDir = findJobOutDir(root, batchSource, startedAtMs);
+        if (outDir) {
+          writePeakRamFile(outDir, formatPeakRamText({
+            job: name, peak, durationSec, askRamGb: spec.needs.ram, mode: holder.mode, exitCode: code, recordedAt
+          }));
+        }
+      } catch (e) {
+        append(log, `peak_ram.txt write skipped: ${e.message}`);
+      }
+      if (!willRequeue && code === 0 && peak.samples > 0 && peak.peakWsMb > 0) {
+        try {
+          await recordPeakHistory(root, name, {
+            at: recordedAt,
+            peak_ws_mb: peak.peakWsMb,
+            peak_private_mb: peak.peakPrivateMb,
+            duration_s: durationSec,
+            ask_ram_gb: spec.needs.ram
+          }, { tx });
+        } catch (e) {
+          append(log, `peak RAM history write skipped: ${e.message}`);
+        }
+      }
+    }
     fs.closeSync(fd);
     fd = undefined;
-    const receipt = slots.requeueReceipt(holder.token);
-    if (receipt?.jobKey === name.toLowerCase()) {
+    if (willRequeue) {
       await operate('queue-requeue', q, name);
       append(path.join(q, 'logs', 'watcher.log'), `${name}: requeued on current tools (${receipt.from} -> ${receipt.to})`);
     } else await operate('queue-finish', q, name, String(code), holder.token);
@@ -317,4 +639,5 @@ async function main([action, root, name]) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { queueSpec, runNext, launchBatch, scan };
+module.exports = { queueSpec, runNext, launchBatch, scan, parseProcessTable, measureProcessTree, sampleProcessTree,
+  findJobOutDir, formatPeakRamEvent, formatPeakRamText };

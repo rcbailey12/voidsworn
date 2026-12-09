@@ -15,7 +15,8 @@ const { killTestChild, killTestPid, onTestChildError, testPidExists } = require(
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
 const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction,
-  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS } = require(helper);
+  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, normalizeBatKey, parsePeakHistory,
+  readPeakHistory, recordPeakHistory, lastPeakForBat, checkStagedRamAsk } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
 class Slots extends RealSlots {
   constructor(root, identify, options) { super(root, identify, { measure: () => readings(root), ...options }); }
@@ -62,6 +63,7 @@ const waitingSolo = slots => slots.names().some(name => name.startsWith('gpu_wai
 async function main() {
   if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
   await oldToolsAfterProgress();
+  await peakRamHistory3471();
   const fakeRoot = path.join(root, 'fake');
   const live = new Set([1, 2, 3, 4]);
   const replacements = new Map();
@@ -534,6 +536,87 @@ async function oldToolsAfterProgress() {
   assert.equal(waiting.read('gpu_wait_' + single.token), null);
   assert.deepEqual(waiting.requeueReceipt(single.queueToken), { jobKey: job.jobKey, from: 'v1', to: 'v2' });
   pass('3394: a batch with a completed GPU step stays pinned, but a first-step waiter still yields');
+}
+
+async function peakRamHistory3471() {
+  const home = path.join(root, 'peak-history-3471');
+  const tx = fn => fn();
+  assert.deepEqual(parsePeakHistory(''), { bats: {} });
+  assert.deepEqual(parsePeakHistory('{not valid json'), { bats: {} });
+  assert.deepEqual(parsePeakHistory('{"bats":"bad"}'), { bats: {} });
+  assert.equal(normalizeBatKey('C:\\q\\BAKE3139R6.BAT'), 'bake3139r6.bat');
+  assert.equal(normalizeBatKey('not-a-bat.txt'), '');
+
+  const parsed = parsePeakHistory(JSON.stringify({
+    bats: {
+      'BAKE3139R6.BAT': [
+        { at: 't1', peak_ws_mb: 100, peak_private_mb: 80, duration_s: 10 },
+        { at: 't2', peak_ws_mb: 200, peak_private_mb: 180, duration_s: 20 },
+        { at: 't3', peak_ws_mb: 300, peak_private_mb: 280, duration_s: 30 },
+        { at: 't4', peak_ws_mb: 400, peak_private_mb: 380, duration_s: 40 },
+        { at: 't5', peak_ws_mb: 500, peak_private_mb: 480, duration_s: 50 },
+        { at: 't6', peak_ws_mb: 600, peak_private_mb: 580, duration_s: 60 },
+        { at: 'bad', peak_ws_mb: -5, peak_private_mb: 10, duration_s: 1 }
+      ]
+    }
+  }));
+  assert.equal(parsed.bats['bake3139r6.bat'].length, PEAK_HISTORY_LIMIT);
+  assert.deepEqual(parsed.bats['bake3139r6.bat'].map(row => row.peak_ws_mb), [200, 300, 400, 500, 600]);
+
+  for (let i = 1; i <= 7; i++) {
+    await recordPeakHistory(home, 'BAKE3139R6.bat', {
+      at: `2026-12-09T06:0${i}:00.000Z`,
+      peak_ws_mb: i * 300,
+      peak_private_mb: i * 250,
+      duration_s: i * 15,
+      ask_ram_gb: 6
+    }, { tx });
+  }
+  assert(fs.existsSync(path.join(home, PEAK_HISTORY_FILE)));
+  const stored = readPeakHistory(home);
+  assert.deepEqual(stored.bats['bake3139r6.bat'].map(row => row.peak_ws_mb), [900, 1200, 1500, 1800, 2100]);
+  assert.equal(lastPeakForBat(home, 'bake3139r6.bat').peak_ws_mb, 2100);
+  assert.equal(await recordPeakHistory(home, 'BAKE3139R6.bat', {
+    at: '2026-12-09T06:09:00.000Z', peak_ws_mb: 0, peak_private_mb: 0, duration_s: 0.2
+  }, { tx }), null);
+  assert.equal(lastPeakForBat(home, 'BAKE3139R6.bat').peak_ws_mb, 2100, 'zero-peak entry must not overwrite measured history');
+
+  const over = checkStagedRamAsk(home, 'BAKE3139R6.bat', 6, { mode: 'staged' });
+  assert(over && over.warning.includes('BAKE3139R6.bat') && over.warning.includes('2100 MB'));
+  assert.equal(checkStagedRamAsk(home, 'BAKE3139R6.bat', 4, { mode: 'staged' }), null, '4 GiB (4096 MB) is <= 2x 2100 MB');
+  assert.equal(checkStagedRamAsk(home, 'BAKE3139R6.bat', 6, { mode: 'shared' }), null, 'only staged asks warn');
+  assert.equal(checkStagedRamAsk(home, 'exact2x.bat', 6, {
+    mode: 'staged',
+    history: { bats: { 'exact2x.bat': [{ at: 't', peak_ws_mb: 3072, peak_private_mb: 2500, duration_s: 10 }] } }
+  }), null, 'exact 2x must not warn');
+
+  // Admission must remain unchanged: 8 GiB floor + 6 GiB ask = 14 GiB still holds at 10.6 GiB free RAM.
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  put(path.join(home, 'gpu_test_resources.json'), JSON.stringify({ ram: 10.6, vram: 16, disk: 500, diskFloor: 60 }));
+  const slots = new Slots(home, pids => new Map(pids.map(pid => [pid, identity(pid)])));
+  assert.equal(slots.ramFloorGiB, 8, '8 GiB RAM floor stays unchanged (R539)');
+  const reports = [];
+  const stagedHolder = { ...holder(1), queueMode: 'staged', jobKey: 'BAKE3139R6.bat', needs: { ram: 6, vram: 8 } };
+  await fails(admit(slots, stagedHolder, { waitSeconds: 1, clock: fakeClock(), tx, report: line => reports.push(line) }),
+    /admission timed out after 1 seconds/);
+  assert(reports.some(line => /GPU RAM ask warning BAKE3139R6\.bat:.*2100 MB/.test(line)), 'staged ask >2x peak warns during admission');
+  assert(reports.some(line => /GPU hold .*RAM/.test(line)), 'admission still holds at 8 GiB floor + 6 GiB ask');
+
+  put(path.join(home, 'gpu_test_resources.json'), JSON.stringify({ ram: 14.5, vram: 16, disk: 500, diskFloor: 60 }));
+  const okReports = [];
+  const admitted = await admit(slots, { ...stagedHolder, token: 'admit-ok' }, {
+    waitSeconds: 5, clock: fakeClock(), tx, report: line => okReports.push(line)
+  });
+  assert.equal(admitted.token, 'admit-ok');
+  assert.equal(okReports.filter(line => /GPU RAM ask warning/.test(line)).length, 1);
+  await slots.release('admit-ok', { tx });
+
+  // Corrupt history file must fail safe and never block admission.
+  fs.writeFileSync(path.join(home, PEAK_HISTORY_FILE), '{corrupt');
+  assert.equal(slots.checkStagedRamAsk('BAKE3139R6.bat', 6, 'staged'), null);
+  assert(await slots.step({ ...holder(2), queueMode: 'staged', jobKey: 'BAKE3139R6.bat', needs: { ram: 6, vram: 8 } }, undefined, { tx }));
+  await slots.release('2', { tx });
+  pass('3471: peak RAM history keeps last 5 per bat, warns on staged ask >2x without changing admission or 8 GiB floor');
 }
 
 async function liveClaimWaits() {
