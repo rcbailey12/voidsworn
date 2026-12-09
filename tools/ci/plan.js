@@ -165,7 +165,9 @@ function compareMain(env, gitRun = git) {
 
 function pullList(repo, branch) {
   return JSON.parse(execFileSync('gh', ['api', '--method', 'GET', `repos/${repo}/pulls`,
-    '-f', 'state=open', '-f', 'base=main', '-f', `head=${repo.split('/')[0]}:${branch}`],
+    // Issue 3215 (Dec 9): no base=main filter. A stacked PR (its base is another same-repo PR branch) is verified by its
+    // exact head the same way; the merged tree is still checked against pinned main.
+    '-f', 'state=open', '-f', `head=${repo.split('/')[0]}:${branch}`],
   { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'inherit'] }));
 }
 

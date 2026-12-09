@@ -43,7 +43,7 @@ function keepRulesChange(generated, previous) {
 
 function assess(pulls, repo, branch, sha, paths) {
   if (!Array.isArray(pulls)) throw new Error('GitHub did not return a pull request list');
-  const heads = pulls.filter(p => p.state === 'open' && p.base?.ref === 'main' && p.base?.repo?.full_name === repo &&
+  const heads = pulls.filter(p => p.state === 'open' && Boolean(p.base?.ref) && p.base?.repo?.full_name === repo &&
     p.head?.ref === branch && p.head?.repo?.full_name === repo && p.head?.sha === sha);
   if (heads.length > 1) throw new Error('More than one open PR matches this exact head');
   const pr = heads[0];
