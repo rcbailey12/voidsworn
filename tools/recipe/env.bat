@@ -16,8 +16,8 @@ set "RECIPE_CHECK_CAP=600"
 set "RECIPE_SHAPE_CAP=900"
 set "RECIPE_TRACE_CAP=1800"
 set "RECIPE_PARTS_CAP=1800"
-rem The sheet contract self-test builds the whole sheet four times (the sheet, then three broken inputs; Dec 9: GP1 builds took 641 s and 486 s on the PC), so it gets four parts builds.
-set "RECIPE_CONTRACT_CAP=7200"
+rem The sheet contract self-test builds the whole sheet four times (the sheet, then three broken inputs; Dec 9 GP1: 641 s, 486 s, ...), so it gets the 3600 s step ceiling, not the 600 s check cap.
+set "RECIPE_CONTRACT_CAP=3600"
 set "RECIPE_BAKE_CAP=3600"
 set "RECIPE_RENDER_CAP=1800"
 set "RECIPE_LOD_CAP=1800"
