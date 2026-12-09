@@ -297,16 +297,21 @@ def check_pd():
             )
             c_em = sum(em['verts'], Vector()) / len(em['verts'])
             em_angs.append(math.degrees(math.atan2(c_em.y, c_em.x - x_off)))
-            # Check emitter cross-section where it passes through the curved mouth surface
+            # Check emitter cross-section where it passes through the curved mouth mid-ellipse (rx_mid/ry_mid in parts.py)
+            mouth_hh = 0.5 * (mhi.z - mlo.z)
+            rx_mid = 0.352 * size - 0.20 * mouth_hh
+            ry_mid = 0.392 * size - 0.20 * mouth_hh
+            exit_hits = 0
             for f in em['faces']:
                 n = len(f)
                 for k in range(n):
                     v0, v1 = em['verts'][f[k]], em['verts'][f[(k + 1) % n]]
-                    r0 = math.hypot((v0.x - x_off) / (0.352 * size), v0.y / (0.392 * size))
-                    r1 = math.hypot((v1.x - x_off) / (0.352 * size), v1.y / (0.392 * size))
+                    r0 = math.hypot((v0.x - x_off) / rx_mid, v0.y / ry_mid)
+                    r1 = math.hypot((v1.x - x_off) / rx_mid, v1.y / ry_mid)
                     if (r0 - 1.0) * (r1 - 1.0) <= 0.0 and abs(r1 - r0) > 1e-9:
                         t = (1.0 - r0) / (r1 - r0)
                         q = v0.lerp(v1, t)
+                        exit_hits += 1
                         assert mlo.z - 1e-4 <= q.z <= mhi.z + 1e-4, (
                             f'{tag}: {em["name"]} exits outside mouth vertical bounds at pitch={pitch} '
                             f'(z={q.z:.4f}, mouth=[{mlo.z:.4f}, {mhi.z:.4f}])'
@@ -314,6 +319,7 @@ def check_pd():
                         assert q.z < clo.z + 1e-4, (
                             f'{tag}: {em["name"]} reaches brow height at mouth exit (z={q.z:.4f} >= brow {clo.z:.4f})'
                         )
+            assert exit_hits > 0, f'{tag}: {em["name"]} did not cross mouth mid-ellipse (rx_mid={rx_mid:.4f}, ry_mid={ry_mid:.4f})'
         sep_angs = sorted(
             math.degrees(math.atan2((sum(s_['verts'], Vector()) / len(s_['verts'])).y,
                                     (sum(s_['verts'], Vector()) / len(s_['verts'])).x - x_off))

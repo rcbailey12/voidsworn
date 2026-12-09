@@ -804,9 +804,12 @@ def build(K):
     K.break_line('B-2', x(15.80), 'Archive aft frame and drive tubes tear together',
                  path=[(x(s), y) for s, y in ((15.85, 2.6), (15.55, 1.3), (15.98, .5), (15.64, -.55),
                                                 (15.92, -1.3), (15.56, -2.6))])
+    # Issue 3495 (same pattern as deathless_E11 issue 618): place the longitudinal guard peel above the spine
+    # interiors (upper_archive +0.47, archive_vault +0.50, G1 top +1.23) and below TP/TS bearings (+1.53/+2.20),
+    # so the upper guard courses peel cleanly off the spine without tearing through the central archive/bridge decks.
     K.break_line('Guard peels', x(11.1), 'Curved side courses peel away between the roots',
-                 path=[(x(s), z) for s, z in ((7.1, -.4), (8.6, -.65), (10.0, -.32),
-                                                (12.5, .2), (15.1, .12))], kind='long')
+                 path=[(x(s), z) for s, z in ((7.1, 1.36), (8.6, 1.40), (10.0, 1.38),
+                                                (12.5, 1.40), (15.1, 1.36))], kind='long')
     K.colour('Dark gunmetal machined metal, violet only in the lights', x(0), x(21), 'violet-black spine bands, gunmetal mandibles and guard, dark recessed courses')
     K.change('The guard drifts axially around its canted section', 'The oval closes lengthwise without filling the side windows.')
     K.change('Shoes rise out of the guard at the gun seats', 'The rail pairs stay clear of the shade at rest and across traverse.')
