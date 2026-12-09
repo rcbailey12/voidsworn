@@ -218,14 +218,17 @@ func _run() -> void:
 		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "cls": str(e0_v["cls"]), "code": "C13s_23", "nem": false,
 		"hp": float(e0_v["hp"]), "maxHp": float(e0_v["maxHp"]), "sh": e0_v["sh"], "shp": float(e0_v["shp"]), "shMax": float(e0_v["shMax"]),
 		"arm": int(round(float(e0_ru["armor"]) * 100.0)), "ev": int(e0_ru["ev"]), "sections": e0_secs,
+		"damage_summary": "ENG BROKEN",
 		"called": {"sec": "", "aim": aim_cost, "crit": crit_bonus, "secs": [
 			{"id": "prow", "name": "Weapons", "ok": true},
 			{"id": "mid", "name": "Midship", "ok": true},
 			{"id": "eng", "name": "Engines", "ok": false},
 		]},
 		"weapon_odds": [
-			{"i": 0, "name": "Heavy sear flank battery", "arc": "P", "hit": 44, "dmg": 11, "armed": false, "best": false},
-			{"i": 2, "name": "Oath lance", "arc": "F", "hit": 54, "dmg": 14, "armed": false, "best": true},
+			{"i": 0, "name": "Heavy sear flank battery", "arc": "P", "ready_fire": true, "hit": 44, "dmg": 11, "armed": false, "best": false},
+			{"i": 1, "name": "Heavy sear flank battery", "arc": "S", "ready_fire": false, "hit": -1, "dmg": 0, "reason": "Out of arc", "armed": false, "best": false},
+			{"i": 2, "name": "Oath lance", "arc": "F", "ready_fire": true, "hit": 54, "dmg": 14, "armed": false, "best": true},
+			{"i": 3, "name": "Spark flak", "arc": "T", "ready_fire": false, "hit": -1, "dmg": 0, "reason": "Point defense", "armed": false, "best": false},
 		],
 		"bearing": 2, "hit": 54, "exp_shields": 7, "exp_hull": 18, "can_call": true,
 		"los_blocked": false, "los_text": "", "line": "Both bearing guns: about 25 damage: 7 to shields, 18 to hull.",
@@ -234,38 +237,80 @@ func _run() -> void:
 		"id": e1_id, "name": str(e1_v["name"]), "side": "enemy", "cls": str(e1_v["cls"]), "code": "C14s_23", "nem": false,
 		"hp": float(e1_v["hp"]), "maxHp": float(e1_v["maxHp"]), "sh": e1_v["sh"], "shp": float(e1_v["shp"]), "shMax": float(e1_v["shMax"]),
 		"arm": int(round(float(e1_ru["armor"]) * 100.0)), "ev": int(e1_ru["ev"]), "sections": e1_secs,
-		"called": {"sec": "", "aim": aim_cost, "crit": crit_bonus, "secs": [
-			{"id": "prow", "name": "Weapons", "ok": true},
-			{"id": "mid", "name": "Midship", "ok": true},
-			{"id": "eng", "name": "Engines", "ok": true},
-		]},
-		"weapon_odds": [], "bearing": 0, "hit": -1, "exp_shields": 0, "exp_hull": 0, "can_call": true,
-		"los_blocked": true, "los_text": "Station blocks LOS", "line": "Station blocks LOS",
+		"damage_summary": "",
+		"called": {},
+		"weapon_odds": [
+			{"i": 0, "name": "Sear battery", "arc": "P", "ready_fire": false, "hit": -1, "dmg": 0, "reason": "Out of range (16 hexes, range 5)", "armed": false, "best": false},
+			{"i": 1, "name": "Oath lance", "arc": "F", "ready_fire": false, "hit": -1, "dmg": 0, "reason": "No line of sight", "armed": false, "best": false},
+		],
+		"bearing": 0, "hit": -1, "exp_shields": 0, "exp_hull": 0, "can_call": false,
+		"los_blocked": true, "los_text": "Blocked by station.", "line": "Blocked by station.",
 	}
 
-	# 3. Stage 1 Hover Readout check.
-	h.set_hover_ship(e0_hover, Vector2(960, 420))
+	# 3. Stage 1 Hover Readout check (labelled hull/shield/best hit %, pointer-transparent, hides old KEEL tip).
+	h.show_tip("Stale ship tip", Vector2(960, 420))
+	h.set_hover_ship(e0_hover, Vector2(960, 420), Rect2(910, 385, 100, 70))
 	await process_frame
 	check(h.target_card.hover_pill.visible and not h.is_target_pinned(), "H6-B Stage 1: hovering a ship shows floating hover readout without pinning")
+	check(not h.tip.visible, "H6-B Stage 1: opening hover readout hides old KEEL hover tip")
 	check(h.target_card.hover_pill.mouse_filter == Control.MOUSE_FILTER_IGNORE, "H6-B Stage 1: hover readout never consumes board clicks")
+	var hov_texts := PackedStringArray()
+	for sg in h.target_card._hover_segments():
+		hov_texts.append(str(sg.get("t", "")))
+	var hov_joined := " | ".join(hov_texts)
+	check(hov_joined.contains("HULL ") and hov_joined.contains("SH ") and hov_joined.contains("BEST 54%"),
+		"H6-B Stage 1: hover readout labels HULL, SH, and BEST hit %% (%s)" % hov_joined)
 
-	# 4. Stage 2 Pin on Click + Called-Shot on Paper-Doll + Single-Card Switch.
+	# 4. Stage 2 Pin on Click + Top-Down Paper-Doll + Labelled Numbers + Ship Clear + Single-Card Switch.
 	var actions_seen: Array = []
 	h.action.connect(func(n: String, arg: Variant) -> void: actions_seen.append([n, arg]))
 
-	check(h.click_ship(e0_card, Vector2(1050, 420)), "H6-B Stage 2: clicking enemy 0 pins full target card")
+	# Place ship near the far right edge (reproducing Run 1's 04_3_enemy_clicked.png) to prove card flips clear of ship!
+	var right_edge_ship := Rect2(1720, 420, 140, 84)
+	check(h.click_ship(e0_card, right_edge_ship.get_center(), right_edge_ship), "H6-B Stage 2: clicking enemy 0 pins full target card")
 	await process_frame
 	check(h.is_target_pinned() and h.pinned_target_id() == e0_id and h.target_card.pinned_card.visible, "Pinned card is visible for enemy 0")
-	check(not h.target_card.hover_pill.visible, "Hover readout hides for the ship whose pinned card is already open")
+	check(not h.target_card.hover_pill.visible and not h.tip.visible, "Hover readout and KEEL tip hide when ship is pinned")
+	check(not h.target_card.pinned_rect().intersects(right_edge_ship),
+		"Pinned card near right edge flips clear of its own target ship box (%s vs %s)" % [str(h.target_card.pinned_rect()), str(right_edge_ship)])
+	check(h.target_card.leader_from.distance_to(h.target_card.leader_to) >= 6.0,
+		"Pinned card keeps a visible leader line to its ship")
+	# Even if a terrain/move tip opens near the pinned card, KEEL tip must never overlap the pinned card!
+	h.show_tip("Move here\n4 movement.", h.target_card.pinned_rect().get_center())
+	await process_frame
+	check(not h.tip.visible or not h.tip.get_global_rect().grow(-1.0).intersects(h.target_card.pinned_rect().grow(-1.0)),
+		"KEEL hover tip never overlaps the pinned H6-B target card")
+	h.show_tip("", Vector2.ZERO)
+
 	check(h.target_card.close_rect.size.x >= 28.0 and h.target_card.close_rect.size.y >= 28.0, "Pinned card has a visible >= 28x28 close button")
 	check(h.target_card.items.any(func(it): return str(it.get("role", "")) == "close_hint" and str(it.get("t", "")).contains("Esc")),
 		"Pinned card displays a visible close-path cue strip (X, Esc, click ship or space)")
 	var tc_src := FileAccess.get_file_as_string("res://ui/battle/target_card.gd")
 	check(not tc_src.contains("shield_ring") and not tc_src.contains("draw_circle") and not tc_src.contains("draw_arc"),
 		"H6-B target card draws no circle or ring shield halo around the target")
+	var arm_svg := FileAccess.get_file_as_string("res://ui/battle/icons/h5/stat_armor.svg")
+	check(arm_svg.contains("<circle") and not arm_svg.contains("C26 22.5"),
+		"Armour icon is an authored riveted armour plate, not a heraldic shield")
+	check(FileAccess.file_exists("res://ui/battle/icons/ships_top/C14s_23.png") and FileAccess.file_exists("res://ui/battle/icons/ships_top/V17_37.png"),
+		"Top-down real ship silhouettes exist under icons/ships_top/")
 	check(H5.target_brackets_box(false).texture != null and H5.target_brackets_box(true).texture != null
 		and H5.shield_bar_track_box().texture != null and H5.shield_bar_fill_box().texture != null,
 		"Authored SVG textures load for angular corner brackets and Glacier shield bar")
+
+	# Verify header figures and ARM/EVD chips are explicitly labelled, and PROW/MID/ENG sit strictly inside the hull outline.
+	var labels_seen := {}
+	var section_overhang := false
+	var doll_hull_r: Rect2 = h.target_card.paper_doll_hull_rect
+	for it in h.target_card.items:
+		labels_seen[str(it.t)] = true
+		if str(it.role) == "section":
+			var sr_item := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
+			if sr_item.position.x < doll_hull_r.position.x - 1.0 or sr_item.end.x > doll_hull_r.end.x + 1.0:
+				section_overhang = true
+	check(labels_seen.has("HULL") and labels_seen.has("SH") and labels_seen.has("ARM") and labels_seen.has("EVD"),
+		"Pinned card labels every header and defense number (HULL, SH, ARM, EVD)")
+	check(doll_hull_r.has_area() and not section_overhang,
+		"Top-down paper-doll PROW/MID/ENG labels sit strictly inside the hull outline (no overhang)")
 
 	# Click PROW, MID, and broken ENG on the pinned target paper-doll silhouette.
 	for sec in ["prow", "mid", "eng"]:
@@ -276,7 +321,7 @@ func _run() -> void:
 	var called_emitted := actions_seen.filter(func(a): return a[0] == "called").map(func(a): return a[1])
 	check(called_emitted == ["prow", "mid"], "Clicking PROW and MID emits called shots; broken ENG cannot be called (%s)" % str(called_emitted))
 
-	# Verify pinned card text floor >= 17 px, contrast >= 4.5:1, and zero internal text overlap.
+	# Verify pinned card text floor >= 17 px, contrast >= 4.5:1 (against actual drawn bg), and zero internal text overlap.
 	var card_items: Array = h.target_card.items
 	var card_overlaps := 0
 	var card_min_fs := 999.0
@@ -285,7 +330,7 @@ func _run() -> void:
 		var it: Dictionary = card_items[i]
 		card_min_fs = minf(card_min_fs, float(it.size))
 		var r := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
-		var bg := H5.DECK_BASE
+		var bg: Color = it.get("bg", H5.DECK_BASE)
 		card_min_c = minf(card_min_c, _contrast(it.col, bg))
 		for j in range(i + 1, card_items.size()):
 			var r2 := Rect2(float(card_items[j].x), float(card_items[j].y), float(card_items[j].w), float(card_items[j].h))
@@ -295,9 +340,11 @@ func _run() -> void:
 	check(card_min_c >= 4.5, "Pinned card contrast >= 4.5:1 (lowest %.2f)" % card_min_c)
 	check(card_overlaps == 0, "Pinned card has zero text overlaps (%d)" % card_overlaps)
 
-	# Selecting another enemy moves the single pinned card to enemy 1.
-	check(h.click_ship(e1_card, Vector2(1280, 360)), "Selecting a second enemy moves the pinned card to enemy 1")
+	# Selecting another enemy moves the single pinned card to enemy 1 and shows labelled per-gun reach reasons.
+	check(h.click_ship(e1_card, Vector2(1280, 360), Rect2(1220, 320, 120, 80)), "Selecting a second enemy moves the pinned card to enemy 1")
 	check(h.pinned_target_id() == e1_id and h.target_card.pinned_card.visible, "Only one card is pinned at a time, now showing enemy 1")
+	check(h.target_card.items.any(func(it): return str(it.t).contains("16 hexes, range 5")),
+		"Out-of-range pinned card labels per-gun reach ('16 hexes, range 5')")
 
 	# 5. Test ALL FOUR ways to close the pinned card!
 	# Way 1: Visible Close button on the pinned card.
@@ -453,11 +500,25 @@ func _verify_live_battle_close_and_fire() -> void:
 
 	var rules_before := JSON.stringify(b.api.view())
 
+	# Live hover check: hovering an enemy opens H6-B hover readout and hides old KEEL tip (even if b.hover already equals hex).
+	var foe_sp: Vector2 = b._ship_screen_pos(foe_id)
+	b.hover = Vector2i(foe_q, foe_r)
+	b.hud.show_tip("Stale old tip", foe_sp)
+	b._on_hover(foe_sp)
+	await _wait_battle_idle(b, 5000)
+	check(b.hud.target_card.hover_pill.visible and not b.hud.tip.visible,
+		"Live battle: hovering enemy shows H6-B hover readout and suppresses old KEEL tip")
+
 	# Live close way 1: visible X button on the pinned H6-B card.
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
 	b._ship_plates(Vector2(root.size), Vector2.ZERO, true)
-	check(b.hud.is_target_pinned() and b._pinned_uid == foe_id, "Live battle: clicking in-range enemy pins H6-B card")
+	check(b.hud.is_target_pinned() and b._pinned_uid == foe_id and not b.hud.tip.visible,
+		"Live battle: clicking in-range enemy pins H6-B card without KEEL tip overlap")
+	check(not b.hud.target_card.pinned_rect().intersects(b.hud.target_card.pinned_ship_rect),
+		"Live battle: pinned card stays clear of its own target ship and corner brackets")
+	check(b.hud.target_card.leader_from.distance_to(b.hud.target_card.leader_to) >= 6.0,
+		"Live battle: pinned card displays visible leader line to its ship")
 	check(b.board.ring_over.has(foe_key), "Live battle: pinned/aimed enemy shows hex highlight")
 	check(b.hud.plates_root.target_bracket_rect().has_area(), "Live battle: pinned/aimed enemy shows authored angular corner brackets")
 	var x_pt: Vector2 = b.hud.target_card.close_rect.get_center()
@@ -537,6 +598,33 @@ func _verify_live_battle_close_and_fire() -> void:
 		"Enemy target is marked with authored angular corner brackets while firing")
 	check(b._fire_aim.is_empty(),
 		"Firing marker clears cleanly once the volley finishes")
+
+	# Menu check at 2560x1377 (UI scale 1.275): Firing arcs row present inside ScrollContainer > VBoxContainer,
+	# and Quit the game row fits unclipped inside the menu scroll viewport.
+	root.size = Vector2i(2560, 1377)
+	await process_frame
+	b.hud._rebuild()
+	b._open_menu()
+	await process_frame
+	await process_frame
+	var m_scroll: ScrollContainer = b.hud.menu.get_child(0) as ScrollContainer
+	var m_vbox: Node = m_scroll.get_child(0) if m_scroll != null and m_scroll.get_child_count() > 0 else null
+	var firing_btn: Button = null
+	var quit_btn: Button = null
+	if m_vbox != null:
+		for ch in m_vbox.get_children():
+			if ch is Button:
+				if str(ch.text).begins_with("Firing arcs"):
+					firing_btn = ch
+				if str(ch.text) == "Quit the game":
+					quit_btn = ch
+	check(firing_btn != null, "Menu 2560x1377 (k=%.3f): Firing arcs row found inside menu VBoxContainer" % b.hud.k)
+	check(quit_btn != null and m_scroll != null and m_scroll.get_global_rect().grow(1.0).encloses(quit_btn.get_global_rect()),
+		"Menu 2560x1377 (k=%.3f): Quit the game row sits unclipped inside scroll viewport (%s in %s)" % [
+			b.hud.k, str(quit_btn.get_global_rect()) if quit_btn != null else "null", str(m_scroll.get_global_rect()) if m_scroll != null else "null"])
+	b.hud.hide_menu()
+	root.size = Vector2i(1920, 1080)
+	await process_frame
 
 	b._retire()
 	await process_frame

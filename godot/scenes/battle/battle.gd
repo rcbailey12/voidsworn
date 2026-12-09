@@ -6778,10 +6778,21 @@ func _ptr_refresh() -> void:
 	if not was or hover.x == 99999:
 		return
 	_ptr_depth += 1
-	if api.phase == "player" and not busy and target == "" and sel != "":
-		hud.set_panel(_panel_info())
-		hud.set_target(_target_info())
-	hud.show_tip(_tip(), _ptr_pos)
+	var hu := _unit_at(hover.x, hover.y)
+	var hid := str(hu["id"]) if not hu.is_empty() else ""
+	var over_card: bool = hud.get("target_card") != null and hud.target_card.is_pinned_point(_ptr_pos)
+	if api.phase == "player" and not busy and sel != "":
+		if target == "":
+			hud.set_panel(_panel_info())
+			hud.set_target(_target_info())
+		if not over_card and mode == "" and hid != "" and hid != _pinned_uid:
+			_hud_set_hover_ship(_hover_ship_info(hid), _ship_screen_pos(hid), _ship_keepout_box(hid))
+		else:
+			_hud_clear_hover_ship()
+	if over_card or (hid != "" and mode == ""):
+		hud.show_tip("", Vector2.ZERO)
+	else:
+		hud.show_tip(_tip(), _ptr_pos)
 	_ptr_depth -= 1
 
 
@@ -7515,37 +7526,55 @@ func _on_hover(p: Vector2) -> void:
 	# issue 1433: a pointer handler never waits on a worker (see the rules client above)
 	_ptr_depth += 1
 	_ptr_pos = p
+	var over_card: bool = is_instance_valid(hud) and hud.get("target_card") != null and hud.target_card.is_pinned_point(p)
+	if over_card:
+		_hud_clear_hover_ship()
+		hud.show_tip("", Vector2.ZERO)
+		_ptr_depth -= 1
+		return
 	var h := _ray_hex(p)
-	if h != hover:
+	var hex_changed := h != hover
+	if hex_changed:
 		hover = h
 		board.set_hover(h.x, h.y)
 		_overlay()
-		# #271: an enemy under the pointer fills the Target block and the Fire odds (they read the hovered enemy)
-		var hu := _unit_at(h.x, h.y)
-		var hid := str(hu["id"]) if not hu.is_empty() else ""
-		if hid != _hover_uid:
-			# issue 1582: the hovered hull's drop-line brightens
-			if views.has(_hover_uid) and is_instance_valid(views[_hover_uid]):
-				views[_hover_uid].set_hot(false)
-			if views.has(hid) and is_instance_valid(views[hid]):
-				views[hid].set_hot(true)
-			_hover_uid = hid
-			if api != null and api.phase == "player" and not busy and sel != "":
-				if _api_free():
-					if target == "":
-						hud.set_panel(_panel_info())
-						hud.set_target(_target_info())
-					if hid != "":
-						_hud_set_hover_ship(_hover_ship_info(hid), _ship_screen_pos(hid))
-					else:
-						_hud_clear_hover_ship()
+	var hu := _unit_at(h.x, h.y)
+	var hid := str(hu["id"]) if not hu.is_empty() else ""
+	var uid_changed := hid != _hover_uid
+	if uid_changed:
+		# issue 1582: the hovered hull's drop-line brightens
+		if views.has(_hover_uid) and is_instance_valid(views[_hover_uid]):
+			views[_hover_uid].set_hot(false)
+		if views.has(hid) and is_instance_valid(views[hid]):
+			views[hid].set_hot(true)
+		_hover_uid = hid
+	if hid != "" and mode == "":
+		if api != null and api.phase == "player" and not busy and sel != "":
+			if _api_free():
+				if uid_changed and target == "":
+					hud.set_panel(_panel_info())
+					hud.set_target(_target_info())
+				if hid != _pinned_uid:
+					var need_hover: bool = uid_changed or hex_changed or not is_instance_valid(hud) or hud.get("target_card") == null \
+						or hud.target_card.hover_data.is_empty() or str(hud.target_card.hover_data.get("id", "")) != hid
+					if need_hover:
+						_hud_set_hover_ship(_hover_ship_info(hid), _ship_screen_pos(hid), _ship_keepout_box(hid))
 				else:
-					_ptr_stale = true   # pending: the publish fills them
-			elif hid == "":
-				_hud_clear_hover_ship()
-	if _hover_uid != "" and is_instance_valid(hud) and hud.get("target_card") != null and not hud.target_card.hover_data.is_empty():
+					_hud_clear_hover_ship()
+			else:
+				_ptr_stale = true   # pending: the publish fills them
+		else:
+			_hud_clear_hover_ship()
+		# R570 (issue 3350): never show the old KEEL ship hover tip on ship hover or over a pinned card.
 		hud.show_tip("", Vector2.ZERO)
 	else:
+		if uid_changed and api != null and api.phase == "player" and not busy and target == "" and sel != "":
+			if _api_free():
+				hud.set_panel(_panel_info())
+				hud.set_target(_target_info())
+			else:
+				_ptr_stale = true
+		_hud_clear_hover_ship()
 		hud.show_tip(_tip(), p)
 	_ptr_depth -= 1
 
@@ -8418,7 +8447,7 @@ func _attack_tip(t_id: String) -> String:
 		elif shot != null:
 			right = "[color=#7c8674]%s[/color]" % ("aimed at another target" if _gun_aimed(i) else "no shot from the ghost")
 		elif not tg.get("inRange", false):
-			right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(tg.get("range", 0)), int(vw["range"])]
+			right = "[color=#7c8674]out of range (%d hexes, range %d)[/color]" % [int(tg.get("range", 0)), int(vw["range"])]
 		elif not tg.get("inArc", false):
 			right = "[color=#7c8674]out of arc[/color]"
 		elif not tg.get("los", false):
@@ -8992,7 +9021,7 @@ func _refresh_ui() -> void:
 	hud.set_panel(_panel_info(not mine))
 	hud.set_target(_target_info())
 	if mine and not ended and _pinned_uid != "" and VU.has(_pinned_uid) and not VU[_pinned_uid]["dead"]:
-		_hud_pin_target(_ship_card_info(_pinned_uid), _ship_screen_pos(_pinned_uid))
+		_hud_pin_target(_ship_card_info(_pinned_uid), _ship_screen_pos(_pinned_uid), _ship_keepout_box(_pinned_uid))
 	else:
 		_pinned_uid = ""
 		_hud_unpin_target()
@@ -9014,7 +9043,12 @@ func _refresh_ui() -> void:
 	_overlay()
 	_tutorial()
 	# F1: a click changes what the hovered thing means (targeted, planned): refresh its tip without waiting for the mouse
-	if hud.tip.visible and DisplayServer.get_name() != "headless":
+	if _hover_uid != "" and mode == "":
+		hud.show_tip("", Vector2.ZERO)
+		if mine and not busy and not ended and sel != "" and _hover_uid != _pinned_uid \
+				and is_instance_valid(hud) and hud.get("target_card") != null and not hud.target_card.hover_data.is_empty():
+			_hud_set_hover_ship(_hover_ship_info(_hover_uid), _ship_screen_pos(_hover_uid), _ship_keepout_box(_hover_uid))
+	elif hud.tip.visible and DisplayServer.get_name() != "headless":
 		hud.show_tip(_tip(), get_viewport().get_mouse_position())
 
 
@@ -9837,7 +9871,10 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			continue
 		var aimed: bool = _aimed(id) or id == aim.get("t", "")
 		var pinned_here: bool = not cutting and _hud_pinned_target_id() == str(id)
-		var full: bool = in_cut or (not pinned_here and (id == sel or id == hover_id or id == target or aimed))
+		var hovered_by_card: bool = not cutting and is_instance_valid(hud) and hud.get("target_card") != null \
+			and hud.target_card.hover_pill != null and hud.target_card.hover_pill.visible \
+			and str(hud.target_card.hover_data.get("id", "")) == str(id)
+		var full: bool = in_cut or (not pinned_here and not hovered_by_card and (id == sel or id == hover_id or id == target or aimed))
 		var position_3d := sv.visual_position()
 		var behind := cam.is_position_behind(position_3d)
 		var ship_sp: Vector2 = cam.unproject_position(position_3d) if not behind else Vector2.INF
@@ -9869,9 +9906,12 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing)
 	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card):
-		var pin_sp := _ship_screen_pos(_hud_pinned_target_id()) if _hud_is_target_pinned() else Vector2.INF
+		var pin_id := _hud_pinned_target_id()
+		var pin_sp := _ship_screen_pos(pin_id) if _hud_is_target_pinned() else Vector2.INF
 		var hov_sp := _ship_screen_pos(_hover_uid) if _hover_uid != "" else Vector2.INF
-		hud.update_target_card_anchors(pin_sp, hov_sp)
+		var pin_box := _ship_keepout_box(pin_id) if _hud_is_target_pinned() else Rect2()
+		var hov_box := _ship_keepout_box(_hover_uid) if _hover_uid != "" else Rect2()
+		hud.update_target_card_anchors(pin_sp, hov_sp, pin_box, hov_box)
 
 
 # Issue 3102: the hull's fitted box (length, beam and height, turrets included) on screen, so a full plate sits clear
@@ -10172,14 +10212,26 @@ func _hud_pinned_target_id() -> String:
 	return str(hud.pinned_target_id()) if is_instance_valid(hud) and hud.has_method("pinned_target_id") else ""
 
 
-func _hud_pin_target(info: Dictionary, anchor: Vector2) -> void:
+func _hud_pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	if is_instance_valid(hud) and hud.has_method("pin_target"):
-		hud.pin_target(info, anchor)
+		hud.pin_target(info, anchor, ship_box)
 
 
-func _hud_set_hover_ship(info: Dictionary, anchor: Vector2) -> void:
+func _hud_set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	if is_instance_valid(hud) and hud.has_method("set_hover_ship"):
-		hud.set_hover_ship(info, anchor)
+		hud.set_hover_ship(info, anchor, ship_box)
+
+
+func _ship_keepout_box(uid: String) -> Rect2:
+	if uid == "" or not views.has(uid) or not is_instance_valid(views[uid]) or cam == null or not is_inside_tree():
+		return Rect2()
+	var vs := get_viewport().get_visible_rect().size
+	var sv: ShipView = views[uid]
+	var hull_r := _ship_hull_box(sv, vs)
+	var tgt_r := _ship_target_box(sv, vs)
+	if hull_r.has_area() and tgt_r.has_area():
+		return hull_r.merge(tgt_r)
+	return tgt_r if tgt_r.has_area() else hull_r
 
 
 func _ship_screen_pos(uid: String) -> Vector2:
@@ -10207,11 +10259,13 @@ func _hover_ship_info(uid: String) -> Dictionary:
 			best_hit = maxi(best_hit, int((volley.get(i, {}) as Dictionary).get("hit", -1)))
 		if best_hit < 0:
 			var reason := _cant_fire_reason(uid).to_lower()
-			if "block" in reason or "sight" in reason:
-				no_shot = "LOS BLOCKED"
+			if "fired" in reason or "reloading" in reason or "braced" in reason:
+				no_shot = "NOT READY"
+			elif "block" in reason or "sight" in reason:
+				no_shot = "NO LOS"
 			elif "arc" in reason:
 				no_shot = "OUT OF ARC"
-			elif "range" in reason:
+			elif "range" in reason or "reach" in reason:
 				no_shot = "OUT OF RANGE"
 			else:
 				no_shot = "NO SHOT"
@@ -10227,6 +10281,19 @@ func _hover_ship_info(uid: String) -> Dictionary:
 		"best_hit": best_hit,
 		"no_shot": no_shot,
 	}
+
+
+static func _section_damage_summary(parts: Array[Dictionary]) -> String:
+	var dmg_items := PackedStringArray()
+	for part in parts:
+		var lbl := str(part.get("label", "")).to_upper()
+		if bool(part.get("lost", false)):
+			dmg_items.append("%s BROKEN" % lbl)
+		elif float(part.get("fraction", 1.0)) < 0.999:
+			var hp_i := roundi(float(part.get("hp", 0.0)))
+			var mx_i := maxi(1, roundi(float(part.get("max", 1.0))))
+			dmg_items.append("%s %d/%d" % [lbl, hp_i, mx_i])
+	return " · ".join(dmg_items)
 
 
 func _ship_card_info(uid: String) -> Dictionary:
@@ -10257,6 +10324,7 @@ func _ship_card_info(uid: String) -> Dictionary:
 		"arm": int(round(float(ru.get("armor", 0)) * 100.0)),
 		"ev": int(_z0(ru.get("ev"))),
 		"sections": parts,
+		"damage_summary": _section_damage_summary(parts),
 		"defenses": _target_defenses(ru),
 		"routed": _routed_sides(u),
 		"called": {},
@@ -10277,6 +10345,7 @@ func _target_info(tid_override := "") -> Dictionary:
 			tid = str(hu["id"])
 	if tid == "" or not VU.has(tid) or VU[tid]["dead"] or not _api_join():
 		return {}
+	var su: Dictionary = VU[sel]
 	var tu: Dictionary = VU[tid]
 	var ru = api.unit(sel)
 	var foe = api.unit(tid)
@@ -10286,6 +10355,7 @@ func _target_info(tid_override := "") -> Dictionary:
 	# with a move planned, the odds are read as the ship would stand at the planned hex (the Fire block does the same)
 	var set: Array = _shown_set(tid)
 	var shot = _shot_state(tid)
+	var gsrc = api.R.stateView(ru, shot) if shot != null else ru
 	var volley := _volley_preview(sel, set, tid, shot, _aim_sec(tid))
 	var es := 0.0
 	var eh := 0.0
@@ -10294,36 +10364,85 @@ func _target_info(tid_override := "") -> Dictionary:
 	var gun := ""
 	var kind := ""
 	var weapon_odds: Array = []
-	for i in set:
-		var p: Dictionary = volley[i]
-		var w_sh := float(p.get("shield", 0))
-		var w_hl := float(p.get("hull", 0))
-		es += w_sh
-		eh += w_hl
-		var weapon: Dictionary = VU[sel]["weapons"][i]
-		var w_hit := int(p.get("hit", 0))
-		weapon_odds.append({
-			"i": int(i),
-			"name": str(weapon["name"]),
-			"arc": str(weapon["arc"]),
-			"hit": w_hit,
-			"dmg": int(round(w_sh + w_hl)),
-			"armed": int(i) == armed,
-			"best": false,
-		})
-		if w_hit > best:
-			best = w_hit
-			best_index = int(i)
-			gun = str(weapon["name"])
-			kind = str(weapon["kind"])
+	var idx: Array = [armed] if armed >= 0 else range(su["weapons"].size())
+	var any_los_block := false
+	for i in idx:
+		var vw: Dictionary = su["weapons"][i]
+		var rw: Dictionary = ru["weapons"][i]
+		if i in set and volley.has(i):
+			var p: Dictionary = volley[i]
+			var w_sh := float(p.get("shield", 0))
+			var w_hl := float(p.get("hull", 0))
+			es += w_sh
+			eh += w_hl
+			var w_hit := int(p.get("hit", 0))
+			var why_txt := str(api.R.hitWhyText(gsrc, rw, foe, float(w_hit)))
+			weapon_odds.append({
+				"i": int(i),
+				"name": str(vw["name"]),
+				"arc": str(vw["arc"]),
+				"ready_fire": true,
+				"hit": w_hit,
+				"dmg": int(round(w_sh + w_hl)),
+				"shots": int(rw["shots"]),
+				"dmg_mult": int(round(float(p.get("dmgMult", 0)))),
+				"why": why_txt,
+				"reason": "",
+				"armed": int(i) == armed,
+				"best": false,
+			})
+			if w_hit > best:
+				best = w_hit
+				best_index = int(i)
+				gun = str(vw["name"])
+				kind = str(vw["kind"])
+		else:
+			var reason := ""
+			var w_range := int(vw["range"])
+			var dist := int(round(float(api.R.hdist(gsrc, foe))))
+			if float(_z0(vw.get("off"))) > 0:
+				reason = "Offline"
+			elif float(_z0(vw.get("cd"))) > 0:
+				reason = "Reloading (%d)" % int(vw["cd"])
+			elif not vw["ready"]:
+				reason = "Not ready (fired)"
+			elif vw["kind"] == "flak":
+				reason = "Point defense"
+			elif su["braced"]:
+				reason = "Braced"
+			elif shot != null and _gun_aimed(i):
+				reason = "Aimed elsewhere"
+			elif dist > w_range or dist < 1:
+				reason = "Out of range (%d hexes, range %d)" % [dist, w_range]
+			elif not api.R.inArc(gsrc, foe, rw["arc"]) and not api.R.chaserArc(gsrc, rw, foe):
+				reason = "Out of arc"
+			elif not api.R.los(gsrc, foe):
+				reason = "No line of sight"
+				any_los_block = true
+			else:
+				reason = "Cannot fire"
+			weapon_odds.append({
+				"i": int(i),
+				"name": str(vw["name"]),
+				"arc": str(vw["arc"]),
+				"ready_fire": false,
+				"hit": -1,
+				"dmg": 0,
+				"why": "",
+				"reason": reason,
+				"armed": int(i) == armed,
+				"best": false,
+			})
 	for wo in weapon_odds:
-		if int(wo["i"]) == best_index:
+		if bool(wo.get("ready_fire", false)) and int(wo["i"]) == best_index:
 			wo["best"] = true
 	var shields := int(round(es))
 	var hull := int(round(eh))
 	var total := shields + hull
 	# issue 1446: the side this volley strikes (the best gun's), and whether the rules have routed power to it
 	var quad := int(volley[best_index].get("quad", -1)) if best_index >= 0 and volley.has(best_index) else -1
+	if quad < 0:
+		quad = int(api.R.shieldQuad(foe, gsrc))
 	var routed := _routed_sides(tu)
 	var burn_line := _burn_summary() if atk != null and target == tid else ""
 	var line := ""
@@ -10332,8 +10451,8 @@ func _target_info(tid_override := "") -> Dictionary:
 	if set.is_empty():
 		var raw_reason := "No ready gun bears on it from the planned hex." if plan != null else _cant_fire_reason(tid)
 		line = "[color=#a7b09d]%s[/color]" % raw_reason
-		los_blocked = "block" in raw_reason.to_lower() or "sight" in raw_reason.to_lower()
-		los_text = raw_reason
+		los_blocked = any_los_block or "block" in raw_reason.to_lower() or "sight" in raw_reason.to_lower()
+		los_text = _blocker_text(tu) if los_blocked else raw_reason
 	else:
 		if burn_line != "":
 			line = "In reach after a " + burn_line + "."
@@ -10346,6 +10465,7 @@ func _target_info(tid_override := "") -> Dictionary:
 		"name": str(tu["name"]), "flag": tu["flagship"], "nem": bool(tu.get("nemesis", false)),
 		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
 		"arm": int(round(float(foe.get("armor", 0)) * 100.0)), "ev": int(_z0(foe.get("ev"))), "sections": parts,
+		"damage_summary": _section_damage_summary(parts),
 		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
 		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds, "can_call": _aimed(tid) and _can_act(),
 		"bearing": set.size(), "hit": best, "gun_index": best_index, "gun": gun, "kind": kind,

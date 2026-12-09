@@ -83,6 +83,16 @@ func _check(name: String) -> void:
 			if a.grow(-1.0).intersects(c.grow(-1.0)):
 				bad.append("%s %s overlaps %s %s" % [parts[i][0], _r(a), parts[j][0], _r(c)])
 	var h = b.hud
+	# H6-B (issue 3350): when a card is pinned it must not cover its target ship/brackets, and the leader line must show.
+	if h.target_card != null and h.target_card.is_visible_in_tree() and h.target_card.is_pinned():
+		var pr: Rect2 = h.target_card.pinned_rect()
+		var sr: Rect2 = h.target_card.pinned_ship_rect
+		if sr.has_area() and pr.grow(-1.0).intersects(sr.grow(-1.0)):
+			bad.append("H6-B pinned card %s covers its own target ship %s" % [_r(pr), _r(sr)])
+		if h.target_card.leader_from.distance_to(h.target_card.leader_to) < 2.0:
+			bad.append("H6-B pinned card leader line is missing")
+		if h.tip != null and h.tip.visible and pr.grow(-1.0).intersects(h.tip.get_global_rect().grow(-1.0)):
+			bad.append("KEEL hover tip overlaps H6-B pinned card")
 	# The fleet strip keeps more than one ship visible when paging is needed.
 	var fit: Dictionary = h.ledger.fleet_fit
 	if vs.y >= 1079.0 and int(fit.get("total", 0)) > 1 and int(fit.get("shown", 0)) < 2:
@@ -114,6 +124,110 @@ func _hover_hex(q: int, r: int) -> void:
 	var sp: Vector2 = b.cam.unproject_position(b.board.hex_world(q, r))
 	get_viewport().warp_mouse(sp)
 	b.hud.show_tip(b._tip(), sp)
+
+
+func _hover_ship(uid: String) -> void:
+	if uid == "" or not b.VU.has(uid):
+		return
+	var q := int(b.VU[uid]["q"])
+	var r := int(b.VU[uid]["r"])
+	var sp: Vector2 = b._ship_screen_pos(uid)
+	if sp == Vector2.ZERO:
+		sp = b.cam.unproject_position(b.board.hex_world(q, r))
+	get_viewport().warp_mouse(sp)
+	b.hover = Vector2i(99999, 99999)
+	b._hover_uid = ""
+	b._on_hover(sp)
+	if b._hover_uid != uid:
+		# Fallback if a distant camera angle ray-snapped to an adjacent hex: hover its hex center cleanly.
+		var hex_sp: Vector2 = b.cam.unproject_position(b.board.hex_world(q, r))
+		get_viewport().warp_mouse(hex_sp)
+		b._on_hover(hex_sp)
+
+
+func _click_card_point(local_pt: Vector2) -> void:
+	for pressed in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.position = local_pt
+		ev.global_position = b.hud.target_card.pinned_card.position + local_pt
+		ev.pressed = pressed
+		b.hud.target_card._on_pinned_gui_input(ev)
+
+
+func _stage_in_range_damaged_enemy() -> String:
+	if b.sel == "" or not b.VU.has(b.sel):
+		return ""
+	var ru = b.api.unit(b.sel)
+	if ru == null:
+		return ""
+	# Pick an alive enemy capital ship; prefer one already in weapon range.
+	var t2 := ""
+	for e in b.V["units"]:
+		if e["side"] == "enemy" and not e["dead"] and not e["squadron"]:
+			if not b._firing_set(str(e["id"])).is_empty():
+				t2 = str(e["id"])
+				break
+			if t2 == "":
+				t2 = str(e["id"])
+	if t2 == "":
+		return ""
+	var rules = b.api.R
+	var foe = b.api.unit(t2)
+	if foe == null:
+		return ""
+	if b._firing_set(t2).is_empty():
+		# Move foe to a clear hex 3-4 hexes in front of the acting ship so multiple guns bear cleanly.
+		var sq := int(ru["q"])
+		var sr := int(ru["r"])
+		var sf := int(ru["facing"])
+		var placed := false
+		for d_step: int in [3, 4, 2]:
+			for df: int in [0, 1, 5, 2, 4, 3]:
+				var dir: Array = rules.DIRS[(sf + df) % 6]
+				var nq: int = sq + d_step * int(dir[0])
+				var nr: int = sr + d_step * int(dir[1])
+				if not rules.onBoard(nq, nr):
+					continue
+				if not b._unit_at(nq, nr).is_empty():
+					continue
+				foe["q"] = nq
+				foe["r"] = nr
+				foe["facing"] = (sf + df + 3) % 6
+				# Clear any blocking terrain on the target hex or direct line of sight.
+				rules.B["terrain"].erase("%d,%d" % [nq, nr])
+				for blk in b.api.line_blockers(ru, foe):
+					rules.B["terrain"].erase("%d,%d" % [int(blk["q"]), int(blk["r"])])
+				b.api.version += 1
+				b.V = b.api.view()
+				b._index_view()
+				if not b._firing_set(t2).is_empty():
+					placed = true
+					break
+			if placed:
+				break
+	# Apply real rules section damage (MID damaged, ENG broken) and partial shields so H6-B damage visuals show.
+	if foe.get("sec") is Dictionary:
+		var mid_sec: Dictionary = foe["sec"].get("mid", {})
+		var eng_sec: Dictionary = foe["sec"].get("eng", {})
+		if not mid_sec.is_empty() and int(mid_sec.get("hp", 0)) == int(mid_sec.get("max", 0)):
+			var mid_dmg := maxi(1, int(round(float(mid_sec["max"]) * 0.45)))
+			rules.damageSection(foe, "mid", mid_dmg, null)
+		if not eng_sec.is_empty() and not bool(eng_sec.get("broken", false)):
+			rules.damageSection(foe, "eng", int(eng_sec.get("hp", 0)), null)
+	if float(foe.get("shMax", 0)) > 0.0:
+		foe["shp"] = maxi(1, int(round(float(foe["shMax"]) * 0.6)))
+		rules.syncShields(foe)
+	b.api.version += 1
+	b.V = b.api.view()
+	b._index_view()
+	b._sync(b.V)
+	if b.views.has(t2) and is_instance_valid(b.views[t2]):
+		var fq := int(b.VU[t2]["q"])
+		var fr := int(b.VU[t2]["r"])
+		b.views[t2].snap_to(b.board.hex_world(fq, fr), b.views[t2].rotation.y)
+	b.select(b.sel, "roster")
+	return t2
 
 
 # Compare the displayed rows with the card/panel's live rule queries, without changing rules or RNG.
@@ -198,19 +312,22 @@ func run(battle) -> void:
 			mid = mid.lerp(b._pos(b.sel), 0.5)
 		b.cam.glide(mid, 0.3)
 		await get_tree().create_timer(0.9).timeout
-		_hover_hex(int(b.VU[tgt]["q"]), int(b.VU[tgt]["r"]))
-		var hover_sp: Vector2 = b.cam.unproject_position(b.board.hex_world(int(b.VU[tgt]["q"]), int(b.VU[tgt]["r"])))
-		b._hover_uid = ""
-		b._on_hover(hover_sp)
+		_hover_ship(tgt)
+		await get_tree().process_frame
+		_note(b.hud.target_card != null and b.hud.target_card.hover_pill.visible and not b.hud.tip.visible,
+			"2b_hover_ship: H6-B hover readout opens on %s without old KEEL tip" % b._name(tgt))
 		await _shot("2b_hover_ship")
+		b.hover = Vector2i(int(b.VU[tgt]["q"]), int(b.VU[tgt]["r"]))
 		b._on_click()
 		await _idle()
-		_note(b.hud.is_target_pinned(), "3_enemy_clicked: %s (%s)" % [b._name(tgt), "in reach, H6-B card pinned" if b.target == tgt else ("attack-move preview" if b.atk != null else "out of reach, pinned")])
+		_note(b.hud.is_target_pinned() and not b.hud.tip.visible and not b.hud.target_card.hover_pill.visible,
+			"3_enemy_clicked: %s (%s)" % [b._name(tgt), "in reach, H6-B card pinned" if b.target == tgt else ("attack-move preview" if b.atk != null else "out of reach, pinned")])
 		await _shot("3_enemy_clicked")
 		b._on_key(KEY_ESCAPE)
 		await _idle()
 	# 4. an onboarding tip card and the terrain legend opened (both show in real play; screenshot jobs turn tips off)
 	b.hud.show_tip("", Vector2.ZERO)
+	b._hud_clear_hover_ship()
 	b.hud.show_tipcard("ui_check", "Your ship is up", "The card at the bottom shows the ship that is up and what it can still do. Click a blue hex to plan a move, click an enemy to target it, Space ends the ship.")
 	if not (b.hud._legend.get("rows", []) as Array).is_empty() or str(b.hud._legend.get("title", "")) != "":
 		b.hud.legend_open = true
@@ -244,8 +361,7 @@ func run(battle) -> void:
 			if pe != "":
 				break
 		if pe != "":
-			b._hover_uid = ""
-			b._on_hover(b.cam.unproject_position(b.board.hex_world(int(b.VU[pe]["q"]), int(b.VU[pe]["r"]))))
+			_hover_ship(pe)
 			b._refresh_ui()
 			_note(b.plan != null, "5a_planned_move_odds: a move planned, the pointer on %s" % b._name(pe))
 			await _shot("5a_planned_move_odds")
@@ -255,25 +371,80 @@ func run(battle) -> void:
 		await _idle()
 		await get_tree().create_timer(0.5).timeout
 		_check_fire_tips("after move")
-		var t2 := ""
-		for e in b.V["units"]:
-			if e["side"] == "enemy" and not e["dead"] and not b._firing_set(e["id"]).is_empty():
-				t2 = e["id"]
-				break
-		if t2 != "" and b.sel != "":
-			b.cam.glide(b._pos(t2).lerp(b._pos(b.sel), 0.5), 0.3)
-			await get_tree().create_timer(0.9).timeout
-			_hover_hex(int(b.VU[t2]["q"]), int(b.VU[t2]["r"]))
-			b._on_click()
-			await _idle()
-			_note(b.target == t2 and b.hud.is_target_pinned(), "5_enemy_targeted: %s targeted after a move, %d guns bear" % [b._name(t2), b._firing_set(t2).size()])
-			await _shot("5_enemy_targeted")
+	# 5b. Prove in-range per-gun hit % bars, damaged enemy sections, called-shot reticle + AIM/CRIT chips,
+	# and all four close methods (including second-click-closes-without-firing on an in-range ship).
+	var t2 := _stage_in_range_damaged_enemy()
+	await _idle()
+	if t2 != "" and b.sel != "" and not b._firing_set(t2).is_empty():
+		var t2_q := int(b.VU[t2]["q"])
+		var t2_r := int(b.VU[t2]["r"])
+		b.cam.glide(b._pos(t2).lerp(b._pos(b.sel), 0.5), 0.3)
+		await get_tree().create_timer(0.9).timeout
+		_hover_ship(t2)
+		await get_tree().process_frame
+		_note(b.hud.target_card.hover_pill.visible and not b.hud.tip.visible and int(b.hud.target_card.hover_data.get("best_hit", -1)) >= 0,
+			"5_in_range_hover: H6-B hover readout shows best hit %% on in-range %s" % b._name(t2))
+		await _shot("5_in_range_hover")
+		var rules_before := JSON.stringify(b.api.view())
+		b.hover = Vector2i(t2_q, t2_r)
+		b._on_click()
+		await _idle()
+		var shown_guns: int = b._shown_set(t2).size()
+		_note(b.target == t2 and b.hud.is_target_pinned() and not b.hud.tip.visible and shown_guns > 0
+			and str(b.hud.target_card.pinned_data.get("damage_summary", "")) != "",
+			"5b_enemy_targeted: %s pinned in range (%d guns bear) with damaged sections" % [b._name(t2), shown_guns])
+		await _shot("5b_enemy_targeted")
+		# Click MID directly on the pinned card top-down paper-doll to select a called shot.
+		var mid_r: Rect2 = b.hud.target_card.section_rects.get("mid", Rect2())
+		if mid_r.has_area():
+			_click_card_point(mid_r.get_center())
+		else:
 			b._call_section("mid")
-			await _idle()
-			await _shot("5b_pinned_called_shot")
-			b._on_key(KEY_ESCAPE)
-			await _idle()
+		await _idle()
+		var called_now := str((b.hud.target_card.pinned_data.get("called", {}) as Dictionary).get("sec", ""))
+		_note(called_now == "mid", "5c_pinned_called_shot: MID called shot active on %s" % b._name(t2))
+		await _shot("5c_pinned_called_shot")
+		# Close 4: second click on the same in-range ship closes card WITHOUT committing fire.
+		b.hover = Vector2i(t2_q, t2_r)
+		b._on_click()
+		await _idle()
+		_note(not b.hud.is_target_pinned() and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+			"5d_close_second_click: second click on in-range %s closes card without firing" % b._name(t2))
+		await _shot("5d_close_second_click")
+		# Close 1: visible X button closes card.
+		b.hover = Vector2i(t2_q, t2_r)
+		b._on_click()
+		await _idle()
+		var x_pt: Vector2 = b.hud.target_card.close_rect.get_center()
+		_click_card_point(x_pt)
+		await _idle()
+		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
+			"5e_close_x: visible X button closes card without firing")
+		await _shot("5e_close_x")
+		# Close 2: Esc closes card.
+		b.hover = Vector2i(t2_q, t2_r)
+		b._on_click()
+		await _idle()
+		b._on_key(KEY_ESCAPE)
+		await _idle()
+		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
+			"5f_close_esc: Esc closes card without firing")
+		await _shot("5f_close_esc")
+		# Close 3: clicking empty space closes card.
+		b.hover = Vector2i(t2_q, t2_r)
+		b._on_click()
+		await _idle()
+		b.hover = Vector2i(99999, 99999)
+		b._on_click()
+		await _idle()
+		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
+			"5g_close_empty_space: clicking empty space closes card without firing")
+		await _shot("5g_close_empty_space")
+		b._on_key(KEY_ESCAPE)
+		await _idle()
 	# 6. the enemy's turn: end the ship that is up
+	b._hud_clear_hover_ship()
+	b.hud.show_tip("", Vector2.ZERO)
 	b.hud.toast(b.NO_READY_GUN_IN_RANGE)
 	b.handed_t = -9.0
 	b._on_key(KEY_SPACE)
@@ -304,9 +475,19 @@ func run(battle) -> void:
 		"7_menu_focus: the menu's first button has keyboard focus and a visible focus ring (%s)" % (str((fo as Button).text) if fo is Button else "no focus"))
 	await _shot("7_menu_focus")
 	var row: Button = null
-	for ch in b.hud.menu.get_child(0).get_children():
-		if ch is Button and str(ch.text).begins_with("Firing arcs"):
-			row = ch
+	var quit_btn: Button = null
+	var menu_scroll: ScrollContainer = b.hud.menu.get_child(0) as ScrollContainer if b.hud.menu != null and b.hud.menu.get_child_count() > 0 else null
+	var menu_list: Node = menu_scroll.get_child(0) if menu_scroll != null and menu_scroll.get_child_count() > 0 else b.hud.menu.get_child(0)
+	for ch in menu_list.get_children():
+		if ch is Button:
+			if str(ch.text).begins_with("Firing arcs"):
+				row = ch
+			if str(ch.text) == "Quit the game":
+				quit_btn = ch
+	if menu_scroll != null and quit_btn != null:
+		var sc_r := menu_scroll.get_global_rect()
+		var qb_r := quit_btn.get_global_rect()
+		_note(sc_r.grow(1.0).encloses(qb_r), "7_menu_focus: Quit the game row sits unclipped inside the menu (%s in %s)" % [_r(qb_r), _r(sc_r)])
 	if row != null:
 		row.grab_focus()
 		row.pressed.emit()
