@@ -2168,7 +2168,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		cut.inputs = inputs
 		cut.cover_cut = under_cover and shared_cuts != null   # issue 3038: only the load cover's cuts join the session store
 		# Load cover can share cut arrays across ships. Live cuts own their meshes so each wreck can paint its own surfaces.
-		cut.build_live_meshes = not under_cover and shared_cuts == null
+		# Issue 3212: headless bot runs overlap retired cuts with the next battle's main-thread mesh builds on Godot's
+		# non-thread-safe dummy MeshStorage RID_Owner (same dummy limit fx_breach.gd documents); keep mesh upload on main there.
+		cut.build_live_meshes = not under_cover and shared_cuts == null and not (fx.async_shield_skins and DisplayServer.get_name() == "headless")
 		if not s.dead:
 			cut.skip_lods()
 		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
