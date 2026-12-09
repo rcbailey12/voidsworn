@@ -546,6 +546,7 @@ def _eclipse_aperture(p, x_face, r_outer, r_disc, depth, role='body', prefix='',
 
 def _fit_radius(p, exclude=('shroud', 'rail', 'bore', 'emitter', 'collar', 'muzzle')):
     """Actual max horizontal (XY) radius of a turret's housing/hood/blister/plate from the bearing axis."""
+    # Note: exclude uses startswith name-prefix matches, so housing pieces must not start with barrel prefixes.
     r = 0.0
     for c in p.comps:
         if any(c['name'].startswith(pre) for pre in exclude):
@@ -639,13 +640,13 @@ def _shredder(p, barrels, cal, blen, s, pitch, variant):
     r_bar = max(cal * 0.50, 0.035 * s)
     p_rad = math.radians(max(0.0, pitch))
     sp, cp = math.sin(p_rad), math.cos(p_rad)
-    # Curved 5-slit mouth sized vertically to emitter radius and rest pitch so elevated emitters stay inside the slits
+    # Curved 5-slit mouth sized vertically to emitter radius, rest pitch, and curved-shell slant
     zc = 0.172 * s
     tilt = 0.20
-    mouth_hh = max(0.052 * s, r_bar / cp + 0.024 * s * sp + 0.012 * s)
+    mouth_hh = max(0.054 * s, r_bar / cp + 0.062 * s * sp + 0.014 * s)
     z_lo = zc - mouth_hh
     z_hi = zc + mouth_hh
-    blister_h = max(0.31 * s, (z_hi + 0.100 * s) - z_base)
+    blister_h = max(0.31 * s, (z_hi + 0.095 * s) - z_base)
     # Wide low teardrop dome-blister: crown height ~0.34-0.37 * s (less than half of old 0.75 * s)
     p.add('blister', 'body', 'shade2', _teardrop_hood(
         rx_fore=0.39 * s, rx_aft=0.52 * s, ry=0.44 * s,
@@ -656,42 +657,45 @@ def _shredder(p, barrels, cal, blen, s, pitch, variant):
         rx_fore=0.33 * s, rx_aft=0.45 * s, ry=0.36 * s,
         z_base=z_base + 0.13 * s, height=max(0.19 * s, blister_h - 0.12 * s), z_tail=z_base + 0.14 * s,
         nose_flat=0.12, tail_taper=0.44, n=28, k=8, crown_exp=0.54, aft_drop=0.26, x_off=-0.04 * s))
-    # Space 5 emitters evenly across the curved mouth ellipse and place the 4 septa at their exact angular midpoints
+    # Space 5 parallel forward-aimed emitters evenly in Y across the curved mouth ellipse, with 4 parallel septa at their Y midpoints
     x_off = -0.02 * s
     rx_m = 0.352 * s
     ry_m = 0.392 * s
-    step_deg = 20.0
-    half_deg = 0.5 * n_em * step_deg + 4.0
+    rx_mid = rx_m - tilt * mouth_hh
+    ry_mid = ry_m - tilt * mouth_hh
+    y_step = max(0.140 * s, 2.0 * (r_bar * 1.18 + 0.009 * s + 0.008 * s))
+    y_max = 0.5 * (n_em - 1) * y_step
+    ang_edge = math.degrees(math.asin(min(0.95, (y_max + r_bar + 0.008 * s) / max(ry_mid, 1e-6))))
+    half_deg = max(58.0, ang_edge + 3.0)
     p.add('mouth', 'body', 'dark', _curved_strip(
         rx=rx_m, ry=ry_m, z_lo=z_lo, z_hi=z_hi,
-        x_off=x_off, half_deg=half_deg, thick=0.022 * s, tilt=tilt, n=28))
+        x_off=x_off, half_deg=half_deg, thick=0.022 * s, tilt=tilt, n=32))
     # Razor thin cold violet-white brow line aligned cleanly along the upper lip of the 5-slit mouth
     brow_in = tilt * (z_hi - z_lo)
     p.add('corona', 'body', 'corona', _curved_strip(
         rx=rx_m - brow_in, ry=ry_m - brow_in, z_lo=z_hi, z_hi=z_hi + 0.010 * s,
-        x_off=x_off, half_deg=half_deg - 2.0, thick=0.011 * s, tilt=tilt, n=28))
-    # Four machined vertical septa at the exact midpoints between adjacent emitters (zero emitter-septum collisions)
-    rx_mid = rx_m - tilt * mouth_hh
-    ry_mid = ry_m - tilt * mouth_hh
+        x_off=x_off, half_deg=half_deg - 2.0, thick=0.011 * s, tilt=tilt, n=32))
+    # Four machined vertical septa aligned along +X at the Y midpoints between adjacent parallel emitters
+    sep_hw = 0.009 * s
     for k in range(n_em - 1):
-        ang = math.radians((k - (n_em - 2) / 2.0) * step_deg)
-        ca, sa = math.cos(ang), math.sin(ang)
-        sx, sy = x_off + rx_mid * ca, ry_mid * sa
-        ang_n = math.atan2(sa / max(ry_mid, 1e-6), ca / max(rx_mid, 1e-6))
-        M_sep = Matrix.Translation((sx, sy, zc)) @ Matrix.Rotation(ang_n, 4, 'Z')
+        sy = (k - (n_em - 2) / 2.0) * y_step
+        ang = math.asin(max(-0.98, min(0.98, sy / max(ry_mid, 1e-6))))
+        sx = x_off + rx_mid * math.cos(ang)
+        M_sep = Matrix.Translation((sx, sy, zc))
         p.add('mouth_septum%d' % k, 'body', 'gunv',
-              moved(block(-0.040 * s, 0.024 * s, 0.011 * s, mouth_hh + 0.002 * s, 0.004 * s), M_sep))
-    # Five short thick collared flak emitters passing cleanly through the centers of the 5 curved slits at rest pitch
+              moved(block(-0.036 * s, 0.016 * s, sep_hw, mouth_hh + 0.002 * s, 0.003 * s), M_sep))
+    # Five short thick collared flak emitters aimed along the pitched mount aim R_pitch @ (1, 0, 0),
+    # each passing cleanly through its own slit centre p_mouth (matches kit.py/contract.py single mount aim)
     trunnion = Vector((0.08 * s, 0.0, zc))
     R_pitch = Matrix.Rotation(-p_rad, 3, 'Y')
+    d_fwd = (R_pitch @ Vector((1.0, 0.0, 0.0))).normalized()
     L_in = 0.14 * s
     L_out = max(0.18 * s, L_em - 0.10 * s)
     muzzles = []
     for i in range(n_em):
-        ang = math.radians((i - (n_em - 1) / 2.0) * step_deg)
-        ca, sa = math.cos(ang), math.sin(ang)
-        p_mouth = Vector((x_off + rx_mid * ca, ry_mid * sa, zc))
-        d_fwd = (R_pitch @ Vector((ca, sa, 0.0))).normalized()
+        ey = (i - (n_em - 1) / 2.0) * y_step
+        ang = math.asin(max(-0.98, min(0.98, ey / max(ry_mid, 1e-6))))
+        p_mouth = Vector((x_off + rx_mid * math.cos(ang), ey, zc))
         root = p_mouth - d_fwd * L_in
         tip = p_mouth + d_fwd * L_out
         p.add('emitter%d' % i, 'body', 'gunv', rod(root, tip - d_fwd * (L_out * 0.18), r_bar, 12, r_bar * 0.90))
@@ -774,8 +778,10 @@ GUN_BUILDERS = {'gauss': ('nullcannon', _null_cannon), 'flak': ('shredder', _shr
 
 def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, variant=0, seg=6, weapon='gauss'):
     """an Eclipse weapon mount, built from the weapon it carries (data.js id: gauss, flak, gsentry; WEAPONS says how each
-    works). Origin on the hull surface at the mount centre, local +Z the mount normal, +X the rest aim; the firing group
-    elevates by pitch about the trunnion. Fixed pieces (the bearing foot) are 'mount'; everything that turns is 'turn' (R219)."""
+    works). Origin on the hull surface at the mount centre, local +Z the mount normal, +X the rest aim; gauss and gsentry
+    firing groups elevate by pitch about the trunnion, while flak (_shredder) elevates each emitter by pitch about its own
+    slit centre along the shared mount aim (fit.trunnion stays the turret pivot/reach reference). Fixed pieces (the bearing
+    foot) are 'mount'; everything that turns is 'turn' (R219)."""
     assert mount == 'turret', 'Eclipse guns are turrets (the corona arc is the spinal mount)'
     typ, fn = GUN_BUILDERS[weapon]
     p = Part('gun')

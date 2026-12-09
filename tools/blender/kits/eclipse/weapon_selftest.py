@@ -98,7 +98,35 @@ def comps_overlap(a, b):
     return bool(comp_bvh(a).overlap(comp_bvh(b)))
 
 
+def _sample_points(comp):
+    pts = list(comp['verts'])
+    for f in comp['faces']:
+        n = len(f)
+        pts.append(sum((comp['verts'][i] for i in f), Vector()) / n)
+        for k in range(n):
+            v0, v1 = comp['verts'][f[k]], comp['verts'][f[(k + 1) % n]]
+            pts.append(v0.lerp(v1, 0.5))
+    return pts
+
+
+def comps_min_distance(a, b):
+    bvh_a, bvh_b = comp_bvh(a), comp_bvh(b)
+    if bvh_a.overlap(bvh_b):
+        return 0.0
+    best = float('inf')
+    for p in _sample_points(a):
+        _, _, _, dist = bvh_b.find_nearest(p)
+        if dist is not None and dist < best:
+            best = dist
+    for p in _sample_points(b):
+        _, _, _, dist = bvh_a.find_nearest(p)
+        if dist is not None and dist < best:
+            best = dist
+    return best
+
+
 def check_fit_radius(label, part, exclude=('shroud', 'rail', 'bore', 'emitter', 'collar', 'muzzle')):
+    # Note: exclude uses startswith name-prefix matches, matching parts._fit_radius.
     real_r = 0.0
     for c in part.comps:
         if any(c['name'].startswith(pre) for pre in exclude):
@@ -212,6 +240,7 @@ def check_pd():
     print(f'PASS EW-1 W.gsentry (_spire): all {len(gs_cases)} sheet scales/pitches <= 0.42x height (max {max_hr:.2f}x), fit radius exact, embrasure and visor clear')
 
     # W.flak (Null shredder) on E11 at both pitch=0 and sheet rest pitch=12 deg
+    septum_report = []
     for tag, pitch in (('E11_F1_p0', 0.0), ('E11_F1_p12', 12.0)):
         size = 0.85
         flak = ep.gun(barrels=2, cal=0.075, blen=1.10, size=size, weapon='flak', pitch=pitch)
@@ -227,23 +256,48 @@ def check_pd():
         assert len(septa) == 4, f'{tag}: expected 4 septa for 5-slit curved mouth, got {len(septa)}'
         mlo, mhi = bounds(mouth['verts'])
         clo, chi = bounds(corona['verts'])
-        # 1) No emitter, collar, or muzzle may intersect any septum or the corona brow
+        aim = flak.fit['aim'][1].normalized()
+        # 1) No emitter, collar, or muzzle may intersect any septum or the corona brow; record exact minimum septum clearance
+        min_sep_clear = float('inf')
+        min_sep_pair = ('', '')
+        min_brow_clear = float('inf')
         for piece in emitters + collars:
-            assert not comps_overlap(piece, corona), f'{tag}: {piece["name"]} pokes through corona brow at pitch={pitch}'
+            d_brow = comps_min_distance(piece, corona)
+            assert d_brow > 0.0, f'{tag}: {piece["name"]} pokes through corona brow at pitch={pitch}'
+            if d_brow < min_brow_clear:
+                min_brow_clear = d_brow
             for sep in septa:
-                assert not comps_overlap(piece, sep), f'{tag}: {piece["name"]} intersects {sep["name"]} at pitch={pitch}'
-        # 2) Check 5 emitters cross the mouth ellipse cleanly inside the 5 slits (strictly alternating with the 4 septa)
+                d_sep = comps_min_distance(piece, sep)
+                assert d_sep > 0.0, f'{tag}: {piece["name"]} intersects {sep["name"]} at pitch={pitch}'
+                if d_sep < min_sep_clear:
+                    min_sep_clear = d_sep
+                    min_sep_pair = (piece['name'], sep['name'])
+        assert min_sep_clear >= 0.005 * size, (
+            f'{tag}: thin septum clearance {min_sep_clear:.5f} ({min_sep_clear/size:.4f}s) '
+            f'for {min_sep_pair[0]} vs {min_sep_pair[1]}'
+        )
+        # 2) Every emitter axis must match the single mount aim (kit.py/contract.py share fit['aim'] across all muzzles)
         x_off = -0.02 * size
         em_angs = []
-        for em in emitters:
+        for idx, em in enumerate(emitters):
             elo, ehi = bounds(em['verts'])
-            r_eff = 0.5 * (ehi.z - elo.z)
+            r_eff = 0.5 * (ehi.y - elo.y)
             floor = max(0.075 * 0.45, 0.028 * size)
             assert r_eff >= floor, f'{tag}: flak emitter {em["name"]} radius {r_eff:.4f} below floor {floor:.4f}'
+            # Check emitter barrel axis against mount aim using rear and front cap centroids
+            xs = sorted(v.x for v in em['verts'])
+            x_cut_lo = xs[0] + 0.15 * (xs[-1] - xs[0])
+            x_cut_hi = xs[-1] - 0.15 * (xs[-1] - xs[0])
+            p_rear = sum((v for v in em['verts'] if v.x <= x_cut_lo), Vector()) / sum(1 for v in em['verts'] if v.x <= x_cut_lo)
+            p_fore = sum((v for v in em['verts'] if v.x >= x_cut_hi), Vector()) / sum(1 for v in em['verts'] if v.x >= x_cut_hi)
+            axis = (p_fore - p_rear).normalized()
+            ang_err = math.degrees(math.acos(max(-1.0, min(1.0, axis.dot(aim)))))
+            assert ang_err < 0.5, (
+                f'{tag}: {em["name"]} axis {tuple(round(c, 4) for c in axis)} diverges {ang_err:.2f} deg from mount aim {tuple(round(c, 4) for c in aim)}'
+            )
             c_em = sum(em['verts'], Vector()) / len(em['verts'])
             em_angs.append(math.degrees(math.atan2(c_em.y, c_em.x - x_off)))
-            # Check emitter cross-section where it passes through the curved mouth surface (x near mouth shell)
-            mouth_r = 0.5 * (0.352 + 0.392) * size
+            # Check emitter cross-section where it passes through the curved mouth surface
             for f in em['faces']:
                 n = len(f)
                 for k in range(n):
@@ -270,7 +324,16 @@ def check_pd():
             assert em_angs[k] + 5.0 < sep_angs[k] < em_angs[k + 1] - 5.0, (
                 f'{tag}: emitters {em_angs} do not straddle septa {sep_angs} cleanly'
             )
-    print(f'PASS EW-1 W.flak (_shredder): pitch 0 & 12 deg <= 0.42x height (actual {fh:.2f}x), 5 emitters centered in 5 slits, zero septum/brow hits, fit radius exact')
+        # 3) No adjacent emitters or collars overlap each other
+        for i in range(len(emitters)):
+            for j in range(i + 1, len(emitters)):
+                assert not comps_overlap(emitters[i], emitters[j]), f'{tag}: {emitters[i]["name"]} overlaps {emitters[j]["name"]}'
+        septum_report.append(
+            f'pitch={pitch:.0f} deg: min_septum_clear={min_sep_clear:.5f} ({min_sep_clear/size:.4f}s, {min_sep_pair[0]} vs {min_sep_pair[1]}), '
+            f'min_brow_clear={min_brow_clear:.5f}'
+        )
+        print(f'  flak {tag}: {septum_report[-1]}')
+    print(f'PASS EW-1 W.flak (_shredder): pitch 0 & 12 deg <= 0.42x height (actual {fh:.2f}x), all 5 emitters aligned to mount aim (0 deg err), zero septum/brow hits, fit radius exact')
 
 
 def check_aperture(label, part, min_segments=6):
