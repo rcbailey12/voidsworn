@@ -182,6 +182,7 @@ class Kit:
         self.keepout_fit = {}   # keepouts index: a mount's fitted box (centre, 0, half length, half reach), plate_clear
         self.keepout_turret = set()   # keepouts indices of turret mounts (a pivot): a round forged seat, plate_seats
         self.keepout_hole = {}   # keepouts index: (half length, half reach) of the whole part round its mount centre, plate_seats
+        self.keepout_normal = {}   # keepouts index: outward mount normal, so a stern engine never cuts a hull flank
         self.xunits = {}        # object name -> (face's piece index, piece names, piece ties, piece paints): clash.py CROSS units
         self.seats = {}         # part id -> the point the part was placed at: clash.py CROSS exempts only the hull piece there
         self.extra_seats = {}   # part id -> hull objects a through-mount is also seated in (K.seat)
@@ -719,8 +720,11 @@ class Kit:
             f = self.keepout_fit.get(i)
             if f is not None and i in self.keepout_turret:
                 out.append((f[0], max(f[2], f[3])))
+            elif f is not None:
+                nrm = self.keepout_normal.get(i)
+                out.append(f + (nrm,) if nrm is not None else f)
             else:
-                out.append(f if f is not None else k)
+                out.append(k)
         return out
 
     def plate_seats(self):
@@ -805,14 +809,22 @@ class Kit:
                     lo = Vector([min(v[i] for v in wv) for i in range(3)])
                     hi = Vector([max(v[i] for v in wv) for i in range(3)])
                     c = (lo + hi) / 2
+                    # issue 3155 run 4: record the mount normal so stern engines (-X) never cut flank/deck plating,
+                    # and measure keepout_hole in the mount plane so protruding gun barrels or tall spires never
+                    # inflate a coaming's hole past its own facet
+                    mount_nrm = Vector((-1., 0., 0.)) if part.kind == 'engine' else M.to_3x3().col[2].normalized()
                     hv = max(Vector((0, v.y - c.y, v.z - c.z)).length for v in wv)
-                    self.keepout_fit[len(self.keepouts) - 1] = (c, 0., (hi.x - lo.x) / 2 * 1.05, hv * 1.05)
-                    # issue 3155: the whole part's reach round that centre, so a coaming's hole clears every piece of it
+                    idx_k = len(self.keepouts) - 1
+                    self.keepout_fit[idx_k] = (c, 0., (hi.x - lo.x) / 2 * 1.05, hv * 1.05)
+                    if part.kind == 'engine':
+                        self.keepout_normal[idx_k] = mount_nrm
+                    # issue 3155: the whole part's reach round that centre in the mount plane, so a coaming's hole clears every piece of it
                     av = [Vector(v) for cc in part.comps for v in cc['verts']]
-                    self.keepout_hole[len(self.keepouts) - 1] = (
-                        max(abs(v.x - c.x) for v in av) * 1.05, max(Vector((0, v.y - c.y, v.z - c.z)).length for v in av) * 1.05)
+                    flat_av = [(v - c) - mount_nrm * (v - c).dot(mount_nrm) for v in av]
+                    self.keepout_hole[idx_k] = (
+                        max(abs(d.x) for d in flat_av) * 1.05, max(math.hypot(d.y, d.z) for d in flat_av) * 1.05)
                     if pivot is not None:
-                        self.keepout_turret.add(len(self.keepouts) - 1)
+                        self.keepout_turret.add(idx_k)
         inv = [inv] if isinstance(inv, str) else list(inv)
         typ = getattr(part, 'type', part.kind)   # a kit may name a part's own type (Eclipse weapons, R221); default its kind
         self.built.append(dict(id=fid, kind=part.kind, type=typ, inv=inv, shaped=True, detailed=HP.detail_ok(typ, names),

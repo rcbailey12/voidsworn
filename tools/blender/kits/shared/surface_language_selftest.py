@@ -279,6 +279,27 @@ def check_sunward_courses():
     audit.cell('narrow', .30, polygon_span(rect(0, .3, 0, .043)), 'plate', fitted=True)
     assert audit.rows[True, 'gap'] and audit.rows[True, 'sliver']
 
+    # issue 3155 run 4: short wide staggered strakes in clinker() must clamp their butt scarf so no quad folds
+    # inside out (reproducing Hammer's lower_belt black triangle cutout: span 1.36, width 2.6, 3 courses, scarf 1.1).
+    short_rings = [[(x, 1.3, 0.), (x, -1.3, 0.), (x, -1.3, -1.), (x, 1.3, -1.)] for x in (1.36, 0.)]
+    spec_s = dict(sunward.LAME, **sunward.DECK_LAP)
+    sc_body, _, _, sc_laid = sunward.clinker(short_rings, [0], .72, 3, ('siron',), spec=spec_s, merge_lips=True)
+    sv, sf = sc_body['siron']
+    assert sc_laid >= 6 and sf, 'short wide clinker laid no strakes'
+    top_faces, ref_sign = [], None
+    for face in sf:
+        pts = [Vector(sv[i]) for i in face]
+        if len(pts) == 4 and all(p.z > 0.005 for p in pts) and max(p.y for p in pts) - min(p.y for p in pts) > 0.1:
+            # A folded/bowtie quad has opposite-sign corner cross products or flipped normal vs other plates.
+            czs = [((pts[(k + 1) % 4] - pts[k]).cross(pts[(k + 2) % 4] - pts[(k + 1) % 4])).z for k in range(4)]
+            assert all(abs(cz) > 1e-6 for cz in czs), f'collapsed face on short scarfed strake: {pts}'
+            if ref_sign is None:
+                ref_sign = 1. if czs[0] > 0 else -1.
+            assert all(cz * ref_sign > 0 for cz in czs), f'folded/inverted face on short scarfed strake: {czs} {pts}'
+            top_faces.append(face)
+    assert top_faces, 'no top cap faces found on short wide clinker strakes'
+    print(f'PASS 3155 short-strake scarf clamp: {sc_laid} strakes, {len(top_faces)} top faces, 0 folded/inverted')
+
 
 def check():
     check_sunward_courses()

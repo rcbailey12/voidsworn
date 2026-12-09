@@ -31,6 +31,7 @@ assert(text.includes('findstr /b /c:"pin %PIN_ARG% matches the checkout"') && te
 assert(text.includes('if "%D2_REUSE%"=="1"') && text.includes('rebuild it"'), 'reuse mode checks the saved bytes or says rebuild');
 assert(text.includes('set "OV_FROM=%J%\\ov_%CODE%"') && text.includes('robocopy "%INST%" "%OV_FROM%'), 'the bench draws the checked install copy');
 assert(text.includes('if not defined INST if exist "%JD%\\repo\\godot\\assets\\ships\\%CODE%\\%CODE%.glb"'), 'a ship job without out\\installed falls back to its clone');
+assert(text.includes('set "EXPORT_CONTACT=1"') && text.includes('set "EXPORT_CONTACT="'), 'PILOTD2 exports with contact=1 for contact_check and clears it');
 assert(!/^\s*(del|erase|rd|rmdir)\b/im.test(text), 'PILOTD2 deletes nothing');
 console.log('PASS PILOTD2 static contract');
 
@@ -66,7 +67,7 @@ const sha = crypto.createHash('sha256').update(glb).digest('hex').toUpperCase();
 // caller's inputs exactly as tools/pc/jobs/ship_job.bat does. STUB_FAIL lists codes whose job fails.
 write(path.join(vt, 'ship_job', 'ship_job.bat'), `@echo off
 setlocal
->> "${log}" echo shipjob %CODE%
+>> "${log}" echo shipjob %CODE% contact=%EXPORT_CONTACT%
 set "O=${vt}\\%JOB_DIR%\\out"
 if not exist "%O%\\recipe\\export\\%CODE%" mkdir "%O%\\recipe\\export\\%CODE%"
 if not exist "%O%\\installed\\%CODE%" mkdir "%O%\\installed\\%CODE%"
@@ -124,6 +125,7 @@ try {
   assert.equal(r.status, 0, r.res);
   for (const c of ['V17_37', 'V18_51']) {
     assert(r.res.includes(c + ' PASS:'), c + ' passes: ' + r.res);
+    assert(r.calls.includes('shipjob ' + c + ' contact=1'), c + ' exported with EXPORT_CONTACT=1');
     assert(r.calls.includes('receipt ' + c) && r.calls.some(l => l.startsWith('bench ' + c + ' ')), c + ' receipt and bench ran');
   }
   assert(!/ FAILED: no exported \.glb/.test(r.res), 'no false glb miss');

@@ -109,12 +109,12 @@ if "%D2_REUSE%"=="1" (
   goto one_saved
 )
 echo %CODE% 1 ship job %SHEET% stages 1-7 at %PIN_ARG% >> "%RES%"
-set "SHIP=%SHEET%" & set "JOB_DIR=d2r1_%CODE%" & set "BRANCH=%D2_BRANCH%" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=3155"
+set "SHIP=%SHEET%" & set "JOB_DIR=d2r1_%CODE%" & set "BRANCH=%D2_BRANCH%" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=3155" & set "EXPORT_CONTACT=1"
 call "%VT%\ship_job\ship_job.bat"
 set "SJX=%ERRORLEVEL%"
 rem ship_job clears SHIP, CODE, BRANCH, JOB_DIR, PIN and more in its caller on exit: set CODE again before any use.
 set "CODE=%~1"
-set "SHIP=" & set "JOB_DIR=" & set "BRANCH=" & set "PIN="
+set "SHIP=" & set "JOB_DIR=" & set "BRANCH=" & set "PIN=" & set "EXPORT_CONTACT="
 :one_saved
 set "SJ=%JD%\out\result.txt"
 if exist "%SJ%" copy /y "%SJ%" "%SD%\ship_job_result.txt" > nul
