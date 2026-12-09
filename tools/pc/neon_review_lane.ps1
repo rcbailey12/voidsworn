@@ -417,7 +417,7 @@ if ($Library) { return }
 $defaultBoardDir = Join-Path $PcRoot 'board'
 if (-not $EventsFile) { $EventsFile = Join-Path $defaultBoardDir 'board_events_1203.txt' }
 if (-not $LogFile) { $LogFile = Join-Path $defaultBoardDir 'neon_review_lane.txt' }
-if (-not $SeenFile) { $SeenFile = Join-Path $defaultBoardDir 'neon_review_seen_1209.txt' }
+if (-not $SeenFile) { $SeenFile = Join-Path $defaultBoardDir 'neon_review_seen_v2.txt' }
 if (-not $ExtraPrsFile) { $ExtraPrsFile = Join-Path $defaultBoardDir 'review_extra_prs.json' }
 if (-not $WorktreeProject) { $WorktreeProject = Join-Path $PcRoot 't3_neon' }
 if (-not $T3Exe) {

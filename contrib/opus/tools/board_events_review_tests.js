@@ -263,6 +263,8 @@ try {
 
   const reviewText = fs.readFileSync(reviewLanePs1, 'utf8');
   assert(reviewText.includes('--provider antigravity --model claude-opus-5-5'), 'neon_review_lane.ps1 must pin claude-opus-5-5 on Antigravity');
+  assert(reviewText.includes('neon_review_seen_v2.txt'), 'neon_review_lane.ps1 must default to fresh neon_review_seen_v2.txt');
+  assert(!reviewText.includes('neon_review_seen_1209.txt'), 'neon_review_lane.ps1 must not read or write legacy neon_review_seen_1209.txt by default');
   assert(!/Select-Object\s+-Skip\s+8440/i.test(reviewText), 'neon_review_lane.ps1 must not use hardcoded board_events line offset');
   assert(!/gh\s+api\s+graphql/i.test(reviewText), 'neon_review_lane.ps1 must not call GraphQL');
 
@@ -435,7 +437,8 @@ Write-Output 'PARSE_OK'
   const revBoard = path.join(pcReview, 'board');
   const revEvents = path.join(revBoard, 'board_events_1203.txt');
   const revLog = path.join(revBoard, 'neon_review_lane.txt');
-  const revSeen = path.join(revBoard, 'neon_review_seen_1209.txt');
+  const legacySeen = path.join(revBoard, 'neon_review_seen_1209.txt');
+  const revSeen = path.join(revBoard, 'neon_review_seen_v2.txt');
   const extraPrsFile = path.join(revBoard, 'review_extra_prs.json');
   const revGhState = path.join(fixture, 'rev_gh_state.json');
   const revGhLog = path.join(fixture, 'rev_gh_log.jsonl');
@@ -494,7 +497,10 @@ Write-Output 'PARSE_OK'
     { number: 3355, state: 'open', draft: false, head: { ref: 'neon/issue-3355', sha: sha3355, repo: { full_name: 'rcbailey12/voidsworn' } } },
   ];
 
-  put(revSeen, `3380 ${sha3380}\r\n`);
+  // Seed ONLY the legacy seen file (untouched for rollback): #3380 has no valid GitHub verdict (must be picked up),
+  // while #3357 has a genuine authorized GitHub verdict (must skip and seed neon_review_seen_v2.txt).
+  const legacySeenInitial = `3357 ${sha3357}\r\n3380 ${sha3380}\r\n`;
+  put(legacySeen, legacySeenInitial);
   put(extraPrsFile, JSON.stringify({ prs: [3485] }, null, 2));
   put(revGhState, JSON.stringify({
     openPrs: openPrsFixture,
@@ -557,7 +563,8 @@ Write-Output 'PARSE_OK'
   assert(dryRes.stdout.includes(`DRYRUN PR #3355 neon/issue-3355 ${sha3355}`), `unexpected dry-run stdout: ${dryRes.stdout}`);
   assert(!fs.existsSync(revT3Log), 'dry-run must never invoke t3');
   assert(!fs.existsSync(revEvents), 'dry-run must never write events');
-  assert.equal(fs.readFileSync(revSeen, 'utf8').trim(), `3380 ${sha3380}`, 'dry-run must not modify seen file');
+  assert(!fs.existsSync(revSeen), 'dry-run must not create neon_review_seen_v2.txt');
+  assert.equal(fs.readFileSync(legacySeen, 'utf8'), legacySeenInitial, 'dry-run must leave legacy seen file untouched');
   pass('neon_review_lane.ps1 -DryRun discovers older unreviewed #3355 across REST pagination without side effects');
 
   // 3b. RAM and disk gates block below thresholds ((RAM - 1.5) < 8 or (Disk - 4) < 42).
@@ -585,10 +592,11 @@ Write-Output 'PARSE_OK'
   assert(!fs.existsSync(revT3Log), 'Disk 45.9 GB ((45.9 - 4) = 41.9 < 42) must block start');
   pass('neon_review_lane.ps1 RAM ((free - 1.5) >= 8 GB) and disk ((C: - 4) >= 42 GB) gates');
 
-  // 3c. Exact threshold pass (RAM=9.5, Disk=46.0): reviews #3355, skips #3357 (already has Opus comment at bbbbbbbb),
-  // reviews #3379 (old comment was for 12345678, not cccccccc), reviews #3485 (from board/review_extra_prs.json),
-  // then idles (skipping -look, -clips, -partial, draft, fork, unrelated codex/, already-seen #3380).
-  for (const stamp of ['2026-12-09T22:53:00Z', '2026-12-09T22:54:00Z', '2026-12-09T22:55:00Z', '2026-12-09T22:56:00Z']) {
+  // 3c. Exact threshold pass (RAM=9.5, Disk=46.0): reviews #3355, skips #3357 (genuine authorized GitHub verdict at bbbbbbbb
+  // seeds neon_review_seen_v2.txt), reviews #3379 (old comment was for 12345678, not cccccccc), picks up legacy seen-only
+  // #3380 (present in legacy neon_review_seen_1209.txt with no GitHub verdict), reviews #3485 (from board/review_extra_prs.json),
+  // then idles (skipping -look, -clips, -partial, draft, fork, unrelated codex/).
+  for (const stamp of ['2026-12-09T22:53:00Z', '2026-12-09T22:54:00Z', '2026-12-09T22:55:00Z', '2026-12-09T22:56:00Z', '2026-12-09T22:57:00Z']) {
     runPs(reviewLanePs1, [...reviewCommonArgs, '-Once'], {
       FAKE_GH_STATE: revGhState,
       FAKE_GH_LOG: revGhLog,
@@ -602,10 +610,11 @@ Write-Output 'PARSE_OK'
 
   const t3Calls = fs.readFileSync(revT3Log, 'utf8').trim().split(/\r?\n/).map(l => JSON.parse(l));
   const startCalls = t3Calls.filter(c => c.args[0] === 'thread' && c.args[1] === 'start');
-  assert.equal(startCalls.length, 3, `expected exactly 3 review starts (#3355, #3379, #3485), got ${startCalls.length}`);
+  assert.equal(startCalls.length, 4, `expected exactly 4 review starts (#3355, #3379, #3380, #3485), got ${startCalls.length}`);
   assert(startCalls[0].args.includes('Opus review PR 3355 at aaaaaaaa'), '1st review must be #3355');
-  assert(startCalls[1].args.includes('Opus review PR 3379 at cccccccc'), '2nd review must be #3379 (skipping already-reviewed #3357)');
-  assert(startCalls[2].args.includes('Opus review PR 3485 at eeeeeeee'), '3rd review must be #3485 from review_extra_prs.json');
+  assert(startCalls[1].args.includes('Opus review PR 3379 at cccccccc'), '2nd review must be #3379 (skipping genuinely reviewed #3357)');
+  assert(startCalls[2].args.includes('Opus review PR 3380 at dddddddd'), '3rd review must pick up legacy seen-only #3380 (no GitHub verdict)');
+  assert(startCalls[3].args.includes('Opus review PR 3485 at eeeeeeee'), '4th review must be #3485 from review_extra_prs.json');
   for (const sc of startCalls) {
     assert(sc.args.includes('--provider') && sc.args.includes('antigravity'), 'must pass --provider antigravity');
     assert(sc.args.includes('--model') && sc.args.includes('claude-opus-5-5'), 'must pin --model claude-opus-5-5');
@@ -624,12 +633,14 @@ Write-Output 'PARSE_OK'
   assert(revEventLines.some(l => l.includes('NEON REVIEW ended: PR 3355 at aaaaaaaa, thread thr-1, status completed; https://github.com/rcbailey12/voidsworn/pull/3355#issuecomment-9991 Opus via Antigravity (review): MERGE at aaaaaaaa')), 'missing ended event for #3355');
 
   const seenLines = fs.readFileSync(revSeen, 'utf8').trim().split(/\r?\n/);
-  assert(seenLines.includes(`3355 ${sha3355}`), '#3355 must be marked seen');
-  assert(seenLines.includes(`3357 ${sha3357}`), '#3357 (already reviewed on GitHub) should be recorded seen');
-  assert(seenLines.includes(`3379 ${sha3379}`), '#3379 must be marked seen');
-  assert(seenLines.includes(`3485 ${sha3485}`), '#3485 must be marked seen');
+  assert(seenLines.includes(`3355 ${sha3355}`), '#3355 must be marked seen in neon_review_seen_v2.txt');
+  assert(seenLines.includes(`3357 ${sha3357}`), '#3357 (genuinely reviewed on GitHub) must be seeded into neon_review_seen_v2.txt');
+  assert(seenLines.includes(`3379 ${sha3379}`), '#3379 must be marked seen in neon_review_seen_v2.txt');
+  assert(seenLines.includes(`3380 ${sha3380}`), 'legacy seen-only #3380 must be picked up, reviewed, and marked seen in neon_review_seen_v2.txt');
+  assert(seenLines.includes(`3485 ${sha3485}`), '#3485 must be marked seen in neon_review_seen_v2.txt');
   assert(!seenLines.some(l => /^(3501|3509|3510|3511|3512|3513) /.test(l)), 'excluded PRs must never be reviewed or marked seen');
-  pass('neon_review_lane.ps1 full REST discovery, filtering (-look/-clips/-partial/draft/fork), extra list, and already-reviewed skip');
+  assert.equal(fs.readFileSync(legacySeen, 'utf8'), legacySeenInitial, 'legacy neon_review_seen_1209.txt must stay untouched for rollback');
+  pass('neon_review_lane.ps1 full REST discovery, filtering, extra list, fresh seen_v2 cutover (legacy seen-only picked up, genuine verdict skipped)');
 
   // 3d. Quota-stop at start (exit 9, no Gemini fallback, PR NOT marked seen).
   const sha3600 = '7777777777777777777777777777777777777777';
