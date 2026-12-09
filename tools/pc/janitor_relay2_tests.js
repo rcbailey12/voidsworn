@@ -1,9 +1,16 @@
 'use strict';
-// Dec 7 2026 (Ryan: use voidsworn-relay-2, don't fix the old relay repo). Driven by contrib/opus/tools/janitor_r455_tests.js
-// inside its TEMP fixture (local Git remotes and a fake gh only): the janitor logs voidsworn-relay-2's size with early
-// warnings, previews the retention prune until relay2_prune_on.txt exists, then deletes only old branches whose issue is
-// closed and that nothing keeps; direct relay proofs pick the relay repo that holds the folder.
+// Dec 7 2026 (Ryan: use voidsworn-relay-2, don't fix the old relay repo) and issue 3397 (Dec 9 2026). Driven by
+// contrib/opus/tools/janitor_r455_tests.js inside its TEMP fixture (local Git remotes and a fake gh only):
+//   - logs voidsworn-relay-2's size with early warnings;
+//   - plans GitHub retention from origin (Read-OriginRelayRefs -Second) + blobless relay2-proof.git so branches older
+//     than 14 days are still found after a local relay2-mirror.git trim;
+//   - stays plan-only (no GitHub deletes, no recovery expiry) until relay2_prune_on.txt exists;
+//   - records deletion UTC ISO time + sha atomically in relay2-mirror.git\relay2_deleted_times.tsv and expires
+//     refs/relay2-deleted/* 30 days after deletion (never on commit date);
+//   - never expires recovery refs with missing, unparseable or sha-mismatched deletion times ("no deletion time, kept");
+//   - names every dropped recovery ref in the prune log (exact 1:1 match).
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -13,7 +20,14 @@ const prelude = [
   '. ([scriptblock]::Create($definitions))',
   "$root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'",
   '$now = [DateTime]::Parse($env:PC_TEST_JANITOR_NOW).ToUniversalTime()',
+  '$disk = @{ Floor = 1; Target = 1 }',
+  '$drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))',
 ].join('\n');
+
+function listRecoveryRefs(run, mirror) {
+  const out = run('git', ['--git-dir', mirror, 'for-each-ref', '--format=%(refname)', 'refs/relay2-deleted/']);
+  return out ? out.split(/\r?\n/).filter(Boolean).sort() : [];
+}
 
 function testRelay2Retention({ root, relay2, put, run, shell, tools, fixture }) {
   const mirror = path.join(root, 'relay2-mirror.git');
@@ -21,32 +35,46 @@ function testRelay2Retention({ root, relay2, put, run, shell, tools, fixture }) 
     run('git', ['init', '-q', '--bare', mirror]);
     run('git', ['--git-dir', mirror, 'remote', 'add', '--mirror=fetch', 'origin', relay2]);
   }
+  run('git', ['--git-dir', relay2, 'config', 'uploadpack.allowFilter', 'true']);
   const git = (args, extra = {}) => run('git', ['--git-dir', mirror, ...args], undefined, extra);
   const tree = run('git', ['--git-dir', mirror, 'mktree'], '');
   const at = when => ({ GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when });
-  const branch = (name, { when = '2026-10-01T00:00:00Z', moved = false } = {}) => {
-    const sha = git(['commit-tree', tree, '-m', name], at(when));
+  const branch = (name, { when = '2026-10-01T00:00:00Z', moved = false, payload = null } = {}) => {
+    let commitTree = tree;
+    let blobSha = '';
+    if (payload) {
+      blobSha = run('git', ['--git-dir', mirror, 'hash-object', '-w', '--stdin'], payload.bytes);
+      commitTree = run('git', ['--git-dir', mirror, 'mktree'], `100644 blob ${blobSha}\t${payload.file}\n`);
+    }
+    const sha = git(['commit-tree', commitTree, '-m', name], at(when));
     git(['update-ref', `refs/heads/${name}`, sha]);
     git(['push', '-q', relay2, `${sha}:refs/heads/${name}`]);
     if (moved) {
       const next = run('git', ['--git-dir', relay2, 'commit-tree', tree, '-p', sha, '-m', name + ' moved'], undefined, at(when));
       run('git', ['--git-dir', relay2, 'update-ref', `refs/heads/${name}`, next]);
     }
-    return sha;
+    return { sha, blobSha };
   };
-  const gone = branch('pc-out-opus3001');
+  const gone = branch('pc-out-opus3001').sha;
+  const trimmedPayload = 'trimmed-branch-payload-3397\n';
+  const trimmedOld = branch('pc-out-opus3010', { payload: { file: 'shot.png', bytes: trimmedPayload } });
+  const trimmedFresh = branch('pc-out-opus3011', { when: '2026-11-20T00:00:00Z', payload: { file: 'fresh.png', bytes: 'fresh-payload\n' } });
   const kept = {
-    'pc-out-opus3002': branch('pc-out-opus3002'), // issue open
-    'pc-out-look3003r2': branch('pc-out-look3003r2'), // an open PR names #3003
-    'pc-out-opus3004': branch('pc-out-opus3004'), // relay2_keep.txt
-    'pc-out-opus3005': branch('pc-out-opus3005'), // a running queue job names it
-    'pc-out-board_logs': branch('pc-out-board_logs'), // no issue number
-    'pc-out-opus3006': branch('pc-out-opus3006', { moved: true }), // GitHub moved past the PC's copy
-    'pc-out-opus3007': branch('pc-out-opus3007', { when: '2026-11-20T00:00:00Z' }), // under 14 days old
-    'pc-out-opus3008': branch('pc-out-opus3008'), // GitHub cannot say the issue's state
+    'pc-out-opus3002': branch('pc-out-opus3002').sha, // issue open
+    'pc-out-look3003r2': branch('pc-out-look3003r2').sha, // an open PR names #3003
+    'pc-out-opus3004': branch('pc-out-opus3004').sha, // relay2_keep.txt
+    'pc-out-opus3005': branch('pc-out-opus3005').sha, // a running queue job names it
+    'pc-out-board_logs': branch('pc-out-board_logs').sha, // no issue number
+    'pc-out-opus3006': branch('pc-out-opus3006', { moved: true }).sha, // GitHub moved past the PC's copy
+    'pc-out-opus3007': branch('pc-out-opus3007', { when: '2026-11-20T00:00:00Z' }).sha, // under 14 days old
+    'pc-out-opus3008': branch('pc-out-opus3008').sha, // GitHub cannot say the issue's state
+    'pc-out-opus3011': trimmedFresh.sha, // locally trimmed, still under 14 days old on GitHub
   };
-  const reopened = branch('pc-out-opus3009'); // closed at the plan, open again at the delete-time recheck
-  const states = { 3009: 'closed', 3001: 'closed', 3002: 'open', 3003: 'closed', 3004: 'closed', 3005: 'closed', 3006: 'closed', 3007: 'closed' };
+  const reopened = branch('pc-out-opus3009').sha; // closed at the plan, open again at the delete-time recheck
+  const states = {
+    3009: 'closed', 3001: 'closed', 3002: 'open', 3003: 'closed', 3004: 'closed',
+    3005: 'closed', 3006: 'closed', 3007: 'closed', 3010: 'closed', 3011: 'closed', 3012: 'closed',
+  };
   put(path.join(fixture, 'relay2-issues.json'), JSON.stringify(states));
   put(path.join(fixture, 'relay2-pulls.json'), JSON.stringify([[{ title: 'Wound look run 2', body: 'Refs #3003', head: { ref: 'claude/x' } }]]));
   const gh = put(path.join(fixture, 'relay2-gh.ps1'), `
@@ -66,53 +94,191 @@ if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -
 `);
   put(path.join(root, 'relay2_keep.txt'), '# Board: Ryan has not seen this yet\nrelay2/pc-out-opus3004\n');
   put(path.join(root, 'queue_r2', 'running', 'LOOK3005.bat'), 'call relay_push.bat opus3005 out (pc-out-opus3005)\n');
+
+  // Seed recovery refs to test 30-day expiry, missing time, unparseable time, and sha mismatch fail-safes.
+  const makeRecovery = (name, when) => {
+    const sha = git(['commit-tree', tree, '-m', `recovery ${name}`], at(when));
+    const ref = `refs/relay2-deleted/${name}`;
+    git(['update-ref', ref, sha]);
+    return { ref, sha };
+  };
+  const ancientRec = makeRecovery('pc-out-ancient', '2025-01-01T00:00:00Z');
+  const legacyNoTime = makeRecovery('pc-out-legacy-notime', '2024-01-01T00:00:00Z');
+  const badTimeRec = makeRecovery('pc-out-badtime', '2024-01-01T00:00:00Z');
+  const badShaRec = makeRecovery('pc-out-badsha', '2024-01-01T00:00:00Z');
+  const tsvPath = path.join(mirror, 'relay2_deleted_times.tsv');
+  put(tsvPath, [
+    `${ancientRec.ref}\t2026-08-01T00:00:00.0000000Z\t${ancientRec.sha}`,
+    `${badTimeRec.ref}\tnot-a-valid-date\t${badTimeRec.sha}`,
+    `${badShaRec.ref}\t2025-01-01T00:00:00.0000000Z\t${'0'.repeat(40)}`,
+  ].join('\n') + '\n');
+
+  // Stage 1: run the real relay2-mirror.git local trim to drop pc-out-opus3010 and compact it out of relay2-mirror.git.
+  put(path.join(root, 'relay_mirror_keep.txt'), [
+    'pc-out-opus3001', 'pc-out-opus3002', 'pc-out-look3003r2', 'pc-out-opus3004', 'pc-out-opus3005',
+    'pc-out-board_logs', 'pc-out-opus3006', 'pc-out-opus3007', 'pc-out-opus3008', 'pc-out-opus3009',
+  ].join('\n') + '\n');
+  put(path.join(root, 'relay2_mirror_trim_on.txt'), 'Board fixture');
+  const trimScript = put(path.join(fixture, 'relay2-pretrim.ps1'), [prelude,
+    'Invoke-RelayMirrorTrim $false -Second',
+  ].join('\n'));
+  const trimLog = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', trimScript], undefined,
+    { R455_TOOLS: tools, PC_TEST_SPACE_FREE_MB: '100000', PC_TEST_NOW: '2026-11-25T09:30:00Z' });
+  assert.match(trimLog, /^relay2 mirror trim dropped 1 local branches/m, trimLog);
+  assert.equal(run('git', ['--git-dir', mirror, 'for-each-ref', 'refs/heads/pc-out-opus3010']), '', 'trimmed branch left relay2-mirror.git');
+  assert.notEqual(spawnSync('git', ['--git-dir', mirror, 'cat-file', '-e', trimmedOld.sha]).status, 0, 'compaction dropped trimmed commit from relay2-mirror.git');
+  // Also drop local ref of fresh branch pc-out-opus3011 to prove <14d commit dates come from relay2-proof.git too.
+  git(['update-ref', '-d', 'refs/heads/pc-out-opus3011', trimmedFresh.sha]);
+  for (const f of ['relay2_mirror_trim_on.txt', 'relay_mirror_keep.txt']) fs.rmSync(path.join(root, f), { force: true });
+
   // Direct proofs: a folder on voidsworn-relay-2 proves there; one only on the old relay proves on the old mirror.
   const leafTree = run('git', ['--git-dir', mirror, 'mktree'], `100644 blob ${run('git', ['--git-dir', mirror, 'hash-object', '-w', '--stdin'], 'x')}\tf\n`);
   const dirTree = run('git', ['--git-dir', mirror, 'mktree'], `040000 tree ${leafTree}\tnewleaf\n`);
   git(['update-ref', 'refs/heads/pc-out-split', git(['commit-tree', dirTree, '-m', 'split'])]);
-  const script = put(path.join(fixture, 'relay2-retention.ps1'), [prelude,
+
+  // Stage 2: dry run (must not write relay2-proof.git), switch-off run (plan-only, even ancient recovery ref survives),
+  // fail-closed blobless fetch test, then live run at T0 = 2026-11-25T09:30:00Z.
+  const proofCache = path.join(root, 'relay2-proof.git');
+  fs.rmSync(proofCache, { recursive: true, force: true });
+  const stage2a = put(path.join(fixture, 'relay2-retention-2a.ps1'), [prelude,
     "foreach ($kb in '1048576', '45000000', '90000000') { $env:R2_SIZE_KB = $kb; Write-Relay2Size }",
     "Log ('pick new: ' + (Split-Path -Leaf (Select-DirectRelayMirror $root 'split' 'newleaf')))",
     "Log ('pick old: ' + (Split-Path -Leaf (Select-DirectRelayMirror $root 'split' 'oldleaf')))",
     "Log 'fixture: dry'", 'Invoke-Relay2Retention $true',
+    "Log ('proof cache after dry: ' + (Test-Path -LiteralPath (Join-Path $root 'relay2-proof.git')))",
     "Log 'fixture: off'", 'Invoke-Relay2Retention $false',
-    "[IO.File]::WriteAllText((Join-Path $root 'relay2_prune_on.txt'), 'Board fixture')",
-    // The live plan sees 3009 closed; the recheck right before its delete sees it open again.
-    "$original = (Get-Command Get-Relay2Plan -CommandType Function).ScriptBlock",
-    "function Get-Relay2Plan($vt, $m, $o, $n) { $p = & $original $vt $m $o $n; $env:R2_REOPEN = '1'; return $p }",
-    "Log 'fixture: live'", 'Invoke-Relay2Retention $false',
+    "Log ('proof cache after off: ' + (Test-Path -LiteralPath (Join-Path $root 'relay2-proof.git')))",
   ].join('\n'));
-  const log = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], undefined,
-    { R455_TOOLS: tools, PC_TEST_GH: gh });
-  const [head, dry, off, live] = log.split(/^fixture: .*\r?\n/m);
-  assert.match(head, /^relay repo size: voidsworn-relay-2 is 1\.0 GB on GitHub/m, log);
-  assert.match(head, /^WARNING: relay repo size: voidsworn-relay-2 is 42\.9 GB/m, log);
-  assert.match(head, /^URGENT WARNING: relay repo size: voidsworn-relay-2 is 85\.8 GB/m, log);
-  assert.match(head, /^pick new: relay2-mirror\.git$/m, log);
-  assert.match(head, new RegExp(`^pick old: ${fs.existsSync(path.join(root, 'relay-mirror.git', 'HEAD')) ? 'relay-mirror' : 'relay2-mirror'}\\.git$`, 'm'), log);
-  assert.match(dry, /^relay retention preview \(dry run\): \d+ pc-out branches on voidsworn-relay-2, 2 would go, kept: /m, log);
-  assert.match(dry, /^relay retention would delete: pc-out-opus3001 /m, log);
-  assert.match(dry, /^relay retention would delete: pc-out-opus3009 /m, log);
-  assert.equal((dry.match(/would delete: /g) || []).length, 2, log);
+  const log2a = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stage2a], undefined,
+    { R455_TOOLS: tools, PC_TEST_GH: gh, PC_TEST_NOW: '2026-11-25T09:30:00Z' });
+  const [head, dry, off] = log2a.split(/^fixture: .*\r?\n/m);
+  assert.match(head, /^relay repo size: voidsworn-relay-2 is 1\.0 GB on GitHub/m, log2a);
+  assert.match(head, /^WARNING: relay repo size: voidsworn-relay-2 is 42\.9 GB/m, log2a);
+  assert.match(head, /^URGENT WARNING: relay repo size: voidsworn-relay-2 is 85\.8 GB/m, log2a);
+  assert.match(head, /^pick new: relay2-mirror\.git$/m, log2a);
+  assert.match(head, new RegExp(`^pick old: ${fs.existsSync(path.join(root, 'relay-mirror.git', 'HEAD')) ? 'relay-mirror' : 'relay2-mirror'}\\.git$`, 'm'), log2a);
+  assert.match(dry, /^relay retention preview \(dry run\): \d+ pc-out branches on voidsworn-relay-2, 3 would go, kept: /m, log2a);
+  assert.match(dry, /^relay retention would delete: pc-out-opus3001 /m, log2a);
+  assert.match(dry, /^relay retention would delete: pc-out-opus3009 /m, log2a);
+  assert.match(dry, /^relay retention would delete: pc-out-opus3010 /m, 'trimmed >14d branch still found by retention\n' + log2a);
+  assert.equal((dry.match(/would delete: /g) || []).length, 3, log2a);
   for (const why of ['its issue is open', 'an open pull request names its issue', 'in relay2_keep.txt', 'named by a queued or running job',
     'no single issue number in its name', 'not in the PC mirror at the GitHub commit', 'under 14 days old', 'its issue state could not be read']) {
-    assert(dry.includes(why), `kept because ${why}\n${log}`);
+    assert(dry.includes(why), `kept because ${why}\n${log2a}`);
   }
-  assert.match(off, /preview \(switched off until relay2_prune_on\.txt exists\)/, log);
-  assert.doesNotMatch(off, /deleted/, log);
-  assert.match(live, /^relay retention deleted: pc-out-opus3001 /m, log);
-  assert.match(live, /^relay retention deleted 1 of 2 branch/m, log);
-  assert.equal(run('git', ['ls-remote', relay2, 'refs/heads/pc-out-opus3001']), '', 'the branch left GitHub (the fixture origin)');
+  assert.match(dry, /^proof cache after dry: False/m, 'dry run must not create relay2-proof.git in root\n' + log2a);
+  assert.match(dry, new RegExp(`^relay retention recovery kept ${legacyNoTime.ref} ${legacyNoTime.sha}: no deletion time, kept$`, 'm'), log2a);
+  assert.match(dry, new RegExp(`^relay retention recovery kept ${badTimeRec.ref} ${badTimeRec.sha}: no deletion time, kept$`, 'm'), log2a);
+  assert.match(dry, new RegExp(`^relay retention recovery kept ${badShaRec.ref} ${badShaRec.sha}: no deletion time, kept$`, 'm'), log2a);
+  assert.match(dry, new RegExp(`^relay retention recovery would expire: ${ancientRec.ref} ${ancientRec.sha} `, 'm'), log2a);
+  assert.match(off, /preview \(switched off until relay2_prune_on\.txt exists\)/, log2a);
+  assert.doesNotMatch(off, /^relay retention deleted:/m, log2a);
+  assert.doesNotMatch(off, /^relay retention recovery expired:/m, log2a);
+  assert.match(off, /^proof cache after off: True/m, log2a);
+  // With relay2_prune_on.txt off, even ancient recovery refs survive and GitHub branches stay untouched.
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', ancientRec.ref]), ancientRec.sha, 'ancient recovery ref survives when relay2_prune_on.txt is off');
+  assert.notEqual(run('git', ['ls-remote', relay2, 'refs/heads/pc-out-opus3010']), '', 'trimmed branch stays on GitHub while switch is off');
+  // Verify relay2-proof.git is genuinely blobless: shot.png's blob must NOT be downloaded.
+  const proofObjects = run('git', ['--git-dir', proofCache, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)']).split(/\r?\n/);
+  assert(!proofObjects.includes(trimmedOld.blobSha), 'relay2-proof.git must not download the branch payload blob');
+  assert(!proofObjects.includes(trimmedFresh.blobSha), 'relay2-proof.git must not download the fresh branch payload blob');
+
+  // Fail-closed check: an uncached locally-absent branch whose blobless fetch fails is kept, never assumed old.
+  const uncachedSha = run('git', ['--git-dir', relay2, 'commit-tree', run('git', ['--git-dir', relay2, 'mktree'], ''), '-m', 'uncached'], undefined, at('2026-10-01T00:00:00Z'));
+  run('git', ['--git-dir', relay2, 'update-ref', 'refs/heads/pc-out-opus3012', uncachedSha]);
+  run('git', ['--git-dir', relay2, 'config', 'uploadpack.allowFilter', 'false']);
+  try {
+    const failScript = put(path.join(fixture, 'relay2-failclosed.ps1'), [prelude, 'Invoke-Relay2Retention $true'].join('\n'));
+    const failLog = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', failScript], undefined,
+      { R455_TOOLS: tools, PC_TEST_GH: gh, PC_TEST_NOW: '2026-11-25T09:30:00Z' });
+    assert.match(failLog, /commit date could not be read from GitHub/, failLog);
+    assert.doesNotMatch(failLog, /would delete: pc-out-opus3012 /, failLog);
+  } finally {
+    run('git', ['--git-dir', relay2, 'config', 'uploadpack.allowFilter', 'true']);
+    run('git', ['--git-dir', relay2, 'update-ref', '-d', 'refs/heads/pc-out-opus3012']);
+  }
+
+  // Stage 2b: live run at T0 = 2026-11-25T09:30:00Z with relay2_prune_on.txt ON.
+  put(path.join(root, 'relay2_prune_on.txt'), 'Board fixture');
+  const beforeLiveT0 = listRecoveryRefs(run, mirror);
+  const stage2b = put(path.join(fixture, 'relay2-retention-2b.ps1'), [prelude,
+    // The live plan sees 3009 closed; the recheck right before its delete sees it open again.
+    "$original = (Get-Command Get-Relay2Plan -CommandType Function).ScriptBlock",
+    "function Get-Relay2Plan($vt, $m, $o, $n, $d = $false) { $p = & $original $vt $m $o $n $d; $env:R2_REOPEN = '1'; return $p }",
+    'Invoke-Relay2Retention $false',
+  ].join('\n'));
+  const liveT0 = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stage2b], undefined,
+    { R455_TOOLS: tools, PC_TEST_GH: gh, PC_TEST_NOW: '2026-11-25T09:30:00Z' });
+  assert.match(liveT0, /^relay retention deleted: pc-out-opus3001 /m, liveT0);
+  assert.match(liveT0, /^relay retention deleted: pc-out-opus3010 /m, liveT0);
+  assert.match(liveT0, /^relay retention deleted 2 of 3 branch/m, liveT0);
+  assert.equal(run('git', ['ls-remote', relay2, 'refs/heads/pc-out-opus3001']), '', 'pc-out-opus3001 left GitHub');
+  assert.equal(run('git', ['ls-remote', relay2, 'refs/heads/pc-out-opus3010']), '', 'trimmed pc-out-opus3010 left GitHub');
   assert.equal(run('git', ['--git-dir', mirror, 'for-each-ref', 'refs/heads/pc-out-opus3001']), '', 'and the PC mirror branch');
-  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3001']), gone, 'the PC keeps a named recovery copy');
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3001']), gone, 'PC keeps recovery copy for pc-out-opus3001');
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3010']), trimmedOld.sha, 'PC fetched full recovery copy for trimmed pc-out-opus3010');
+  assert.equal(run('git', ['--git-dir', mirror, 'show', 'refs/relay2-deleted/pc-out-opus3010:shot.png']), trimmedPayload.trim(), 'recovery copy for trimmed branch holds full payload bytes');
   // Artoo on PR 3196: an issue reopened after the plan keeps the branch at the delete-time recheck.
-  assert.match(live, /^relay retention kept pc-out-opus3009: its issue is open again/m, log);
+  assert.match(liveT0, /^relay retention kept pc-out-opus3009: its issue is open again/m, liveT0);
   assert.notEqual(run('git', ['ls-remote', relay2, 'refs/heads/pc-out-opus3009']), '', 'the reopened branch stays on GitHub');
-  assert.ok(gone);
   for (const name of Object.keys(kept)) assert.notEqual(run('git', ['ls-remote', relay2, `refs/heads/${name}`]), '', `${name} stays on GitHub`);
-  for (const f of ['relay2_prune_on.txt', 'relay2_keep.txt']) fs.rmSync(path.join(root, f));
-  fs.rmSync(path.join(root, 'queue_r2'), { recursive: true });
-  console.log('PASS janitor_relay2_tests: relay-2 size logged with early warnings; retention previews until switched on, then deletes only old branches of closed issues nothing keeps; direct proofs pick the relay repo holding the folder');
+  // Verify relay2_deleted_times.tsv recorded both new deletions atomically and removed expired ancientRec.
+  const tsvAfterT0 = fs.readFileSync(tsvPath, 'utf8');
+  assert.match(tsvAfterT0, new RegExp(`^refs/relay2-deleted/pc-out-opus3001\\t2026-11-25T09:30:00\\.0000000Z\\t${gone}$`, 'm'), tsvAfterT0);
+  assert.match(tsvAfterT0, new RegExp(`^refs/relay2-deleted/pc-out-opus3010\\t2026-11-25T09:30:00\\.0000000Z\\t${trimmedOld.sha}$`, 'm'), tsvAfterT0);
+  assert.doesNotMatch(tsvAfterT0, /pc-out-ancient/, tsvAfterT0);
+  const afterLiveT0 = listRecoveryRefs(run, mirror);
+  const droppedT0 = beforeLiveT0.filter(r => !afterLiveT0.includes(r)).sort();
+  const loggedExpiredT0 = [...liveT0.matchAll(/^relay retention recovery expired: (refs\/relay2-deleted\/\S+) /gm)].map(m => m[1]).sort();
+  assert.deepEqual(droppedT0, [ancientRec.ref], 'only the >30d valid-time recovery ref expired at T0');
+  assert.deepEqual(loggedExpiredT0, droppedT0, 'prune log expired refs match dropped set exactly at T0');
+  for (const r of [legacyNoTime, badTimeRec, badShaRec]) {
+    assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', r.ref]), r.sha, `${r.ref} survives missing/bad time`);
+  }
+
+  // Stage 3: advance PC_TEST_NOW to T0 + 29 days (2026-12-24). Commit dates are 2026-10-01 (84 days old!),
+  // but deletion time is only 29 days ago -> both recovery refs MUST survive!
+  // Keep pc-out-opus3007 and pc-out-opus3011 out of future-clock GitHub deletes (they age past 14d by Dec 24).
+  put(path.join(root, 'relay2_keep.txt'), '# Board\nrelay2/pc-out-opus3004\nrelay2/pc-out-opus3007\nrelay2/pc-out-opus3011\n');
+  const stage3 = put(path.join(fixture, 'relay2-retention-3.ps1'), [prelude, 'Invoke-Relay2Retention $false'].join('\n'));
+  const liveT29 = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stage3], undefined,
+    { R455_TOOLS: tools, PC_TEST_GH: gh, PC_TEST_NOW: '2026-12-24T09:30:00Z', R2_REOPEN: '1' });
+  assert.match(liveT29, /^relay retention recovery live: 5 recovery refs, 0 would expire, kept: .*under 30 days since deletion 2/m, liveT29);
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3001']), gone, '29d after deletion survives despite 84d commit date');
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3010']), trimmedOld.sha, '29d after deletion survives despite 84d commit date');
+
+  // Stage 4a: advance PC_TEST_NOW to T0 + 31 days (2026-12-26) with relay2_prune_on.txt OFF -> recovery refs survive!
+  fs.rmSync(path.join(root, 'relay2_prune_on.txt'), { force: true });
+  const offT31 = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stage3], undefined,
+    { R455_TOOLS: tools, PC_TEST_GH: gh, PC_TEST_NOW: '2026-12-26T09:30:00Z', R2_REOPEN: '1' });
+  assert.match(offT31, /^relay retention recovery preview \(switched off until relay2_prune_on\.txt exists\): 5 recovery refs, 2 would expire/m, offT31);
+  assert.doesNotMatch(offT31, /^relay retention recovery expired:/m, offT31);
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3001']), gone, '31d recovery ref survives when relay2_prune_on.txt is off');
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3010']), trimmedOld.sha, '31d recovery ref survives when relay2_prune_on.txt is off');
+
+  // Stage 4b: T0 + 31 days with relay2_prune_on.txt ON -> 30d+ recovery refs expire and log matches dropped set 1:1.
+  put(path.join(root, 'relay2_prune_on.txt'), 'Board fixture');
+  const beforeT31 = listRecoveryRefs(run, mirror);
+  const liveT31 = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stage3], undefined,
+    { R455_TOOLS: tools, PC_TEST_GH: gh, PC_TEST_NOW: '2026-12-26T09:30:00Z', R2_REOPEN: '1' });
+  const afterT31 = listRecoveryRefs(run, mirror);
+  const droppedT31 = beforeT31.filter(r => !afterT31.includes(r)).sort();
+  const loggedExpiredT31 = [...liveT31.matchAll(/^relay retention recovery expired: (refs\/relay2-deleted\/\S+) /gm)].map(m => m[1]).sort();
+  assert.deepEqual(droppedT31, ['refs/relay2-deleted/pc-out-opus3001', 'refs/relay2-deleted/pc-out-opus3010'], liveT31);
+  assert.deepEqual(loggedExpiredT31, droppedT31, 'prune log expired refs must match dropped set exactly\n' + liveT31);
+  assert.match(liveT31, /^relay retention recovery expired 2 of 2 recovery ref\(s\)/m, liveT31);
+  for (const r of [legacyNoTime, badTimeRec, badShaRec]) {
+    assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', r.ref]), r.sha, `${r.ref} never expires without a valid deletion time`);
+    assert.match(liveT31, new RegExp(`^relay retention recovery kept ${r.ref} ${r.sha}: no deletion time, kept$`, 'm'), liveT31);
+  }
+  const tsvAfterT31 = fs.readFileSync(tsvPath, 'utf8');
+  assert.doesNotMatch(tsvAfterT31, /pc-out-opus3001|pc-out-opus3010/, tsvAfterT31);
+
+  for (const r of [legacyNoTime, badTimeRec, badShaRec]) git(['update-ref', '-d', r.ref]);
+  fs.rmSync(tsvPath, { force: true });
+  for (const f of ['relay2_prune_on.txt', 'relay2_keep.txt']) fs.rmSync(path.join(root, f), { force: true });
+  fs.rmSync(path.join(root, 'queue_r2'), { recursive: true, force: true });
+  console.log('PASS janitor_relay2_tests: relay-2 size logged with early warnings; retention plans from GitHub + blobless relay2-proof.git after local trim; recovery refs record deletion time atomically, expire 30d after deletion only when switched on, keep missing/unparseable times, and log every dropped ref');
 }
 
 module.exports = { testRelay2Retention };

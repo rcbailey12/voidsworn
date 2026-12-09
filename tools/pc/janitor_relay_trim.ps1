@@ -1,59 +1,81 @@
-# Issue 3192 (Board, Dec 7 2026): relay-mirror.git, the PC's local copy of rcbailey12/voidsworn-relay, had grown to 121 GB
-# because every relay and relay proof fetched every branch. Relays and proofs now fetch only their own branch
-# (relay_push.ps1, opus_job_head.ps1), and this step drops the local copies the relay tools no longer need.
+# Issue 3192 (Board, Dec 7 2026) and issue 3397 (Dec 9 2026): relay-mirror.git (rcbailey12/voidsworn-relay) and
+# relay2-mirror.git (rcbailey12/voidsworn-relay-2) are the PC's local relay mirrors. Relays and relay proofs fetch only
+# their own branch (relay_push.ps1, opus_job_head.ps1), and this step drops the local copies the relay tools no longer
+# need.
 #
-# It changes only the local mirror, never GitHub and never a file outside relay-mirror.git. A branch's local ref goes only
-# when GitHub's voidsworn-relay holds the same branch at the same commit (the bytes stay there) and none of the rules below
-# keeps it. Then Git compacts the mirror under the relay writers' lock, which every relay, proof and fetch takes.
+# It changes only the local mirror, never GitHub, never refs/relay2-deleted/*, and never a file outside that mirror. A
+# branch's local ref goes only when GitHub's matching relay repo holds the same branch at the same commit (the bytes stay
+# there) and none of the rules below keeps it. Then Git compacts the mirror under its writers' lock, which every relay,
+# proof and fetch takes.
 #
 # A local branch is KEPT when any of these holds:
 #   1. it is not a pc-out-* branch, or GitHub does not show it at the same commit (it may be the only copy);
 #   2. its newest commit is under $relayTrimDays days old;
-#   3. it is listed in voidsworn_test\relay_mirror_keep.txt (one branch name per line, # for notes);
+#   3. it is listed in voidsworn_test\relay_mirror_keep.txt (or relay2_keep.txt for relay2-mirror.git);
 #   4. a relay_branch.txt, relay_receipt.txt or relay_found.txt in a voidsworn_test job folder or its attempt folders
-#      names it, or it is pc-out-<that job folder's name> (the job-name fallback of opus_job_head.ps1);
+#      names it (relay/ or relay2/), or it is pc-out-<that job folder's name> (the job-name fallback of opus_job_head.ps1);
 #   5. the janitor's direct proofs use it: pc-out-look-bench-*, pc-out-neon-*, pc-out-codex-<lane>-<issue> while that
 #      lane still has the issue folder;
-#   6. a file directly in a voidsworn_test\queue* folder names it;
-#   7. the main repo's mirror still holds board/pc-out-<same name> (prune_relay_branches.ps1 proves those against it).
+#   6. a file directly in a voidsworn_test\queue* folder or its running\ folder names it;
+#   7. for relay-mirror.git, the main repo's mirror still holds board/pc-out-<same name> (prune_relay_branches.ps1 proves
+#      those against it).
 # A branch whose reflog holds a commit its tip does not contain is kept too (that commit may be on no GitHub branch).
-# A branch dropped by mistake costs only a refetch: opus_job_head.ps1 fetches a missing branch again before its proof, and
-# a proof that cannot find its branch keeps the folder.
+# Recovery refs under refs/relay2-deleted/* are never in refs/heads/, are never touched by the trim, and are kept through
+# compaction.
 #
 # Compaction (Artoo on PR 3193): admission (no solo claim, no pause, free space above the floor plus everything kept) is
 # checked BEFORE any ref changes. Every object no ref or reflog reaches before the trim (older recovery history) is first
-# anchored under refs/relay-recovery/ (never a branch, so no relay tool reads it), and reflogs never expire, so the immediate prune removes only what the dropped
-# branches alone reached. A receipt (voidsworn_test\relay_mirror_trim_pending.txt) is written before the first ref goes and
-# removed only after Git finishes, so a failed or stopped compaction runs again next time even with nothing new to drop.
+# anchored under refs/relay-recovery/ (never a branch, so no relay tool reads it), and reflogs never expire, so the
+# immediate prune removes only what the dropped branches alone reached. A pending receipt
+# (relay_mirror_trim_pending.txt or relay2_mirror_trim_pending.txt) is written before the first ref goes and removed only
+# after Git finishes, so a failed or stopped compaction runs again next time even with nothing new to drop.
 #
-# Ryan has not yet approved the first live trim (Dec 7 2026). Until the Board writes voidsworn_test\relay_mirror_trim_on.txt
-# after his yes, every run only previews. Nightly and manual live runs trim; dry runs preview. While a GPU solo claim is
-# live the trim waits for the next night (it is heavy disk work).
+# Both switches stay off by default until the Board writes them after Ryan's yes:
+#   - voidsworn_test\relay_mirror_trim_on.txt governs relay-mirror.git only.
+#   - voidsworn_test\relay2_mirror_trim_on.txt governs relay2-mirror.git only.
+# Nightly and manual live runs trim when the mirror's switch exists; dry runs preview. While a GPU solo claim is live
+# the trim waits for the next night (it is heavy disk work).
 $relayTrimDays = 14
 $relayTrimSwitch = 'relay_mirror_trim_on.txt'
+$relay2TrimSwitch = 'relay2_mirror_trim_on.txt'
 $relayTrimKeep = 'relay_mirror_keep.txt'
+$relay2TrimKeep = 'relay2_keep.txt'
+$relayTrimPending = 'relay_mirror_trim_pending.txt'
+$relay2TrimPending = 'relay2_mirror_trim_pending.txt'
 function Add-RelayTrimNeed($needs, $name, $why) {
   if ($name -cmatch '\Apc-out-[A-Za-z0-9._-]+\z' -and -not $needs.ContainsKey($name)) { $needs[$name] = $why }
 }
-function Get-RelayTrimNeeds($vt) {
-  $needs = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-  $keepFile = Join-Path $vt $relayTrimKeep
-  if (Test-Path -LiteralPath $keepFile -PathType Leaf) {
+function Add-RelayTrimKeepFile($needs, $vt, $fileName) {
+  $keepFile = Join-Path $vt $fileName
+  if ((Test-Path -LiteralPath $keepFile -PathType Leaf)) {
     foreach ($line in [IO.File]::ReadAllLines($keepFile)) {
       $t = ($line -replace '#.*\z', '').Trim()
-      if ($t.StartsWith('relay/')) { $t = $t.Substring(6) }
-      Add-RelayTrimNeed $needs $t "in $relayTrimKeep"
+      if ($t.StartsWith('relay2/')) { $t = $t.Substring(7) }
+      elseif ($t.StartsWith('relay/')) { $t = $t.Substring(6) }
+      Add-RelayTrimNeed $needs $t "in $fileName"
     }
   }
+}
+function Get-RelayTrimNeeds($vt, [switch]$Second) {
+  $needs = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  Add-RelayTrimKeepFile $needs $vt $relayTrimKeep
+  if ($Second) { Add-RelayTrimKeepFile $needs $vt $relay2TrimKeep }
   foreach ($job in @((Get-Item -LiteralPath $vt -Force).EnumerateDirectories())) {
     if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
     if ($job.Name -like '*.git') { continue }
     try {
       if ($job.Name -like 'queue*') {
-        foreach ($file in @($job.EnumerateFiles())) {
-          if ($file.Length -gt 1MB) { continue }
-          foreach ($m in [regex]::Matches([IO.File]::ReadAllText($file.FullName), 'pc-out-[A-Za-z0-9._-]+')) {
-            Add-RelayTrimNeed $needs $m.Value 'named by a queued job'
+        $queueDirs = @($job)
+        $runningDir = Get-Item -LiteralPath (Join-Path $job.FullName 'running') -Force -ErrorAction SilentlyContinue
+        if ($runningDir -is [IO.DirectoryInfo] -and -not ($runningDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          $queueDirs += $runningDir
+        }
+        foreach ($qdir in $queueDirs) {
+          foreach ($file in @($qdir.EnumerateFiles())) {
+            if ($file.Length -gt 1MB) { continue }
+            foreach ($m in [regex]::Matches([IO.File]::ReadAllText($file.FullName), 'pc-out-[A-Za-z0-9._-]+')) {
+              Add-RelayTrimNeed $needs $m.Value 'named by a queued job'
+            }
           }
         }
         continue
@@ -72,7 +94,7 @@ function Get-RelayTrimNeeds($vt) {
           $file = Join-Path $attempt.FullName $name
           if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
           $line = [string](Get-Content -LiteralPath $file -TotalCount 1)
-          if ($line -cmatch '\Arelay/(pc-out-[A-Za-z0-9._-]+) ') { Add-RelayTrimNeed $needs $Matches[1] 'named by a relay file on the PC' }
+          if ($line -cmatch '\A(?:relay2|relay)/(pc-out-[A-Za-z0-9._-]+) ') { Add-RelayTrimNeed $needs $Matches[1] 'named by a relay file on the PC' }
         }
       }
     } catch {
@@ -82,16 +104,19 @@ function Get-RelayTrimNeeds($vt) {
   }
   return ,$needs
 }
-function Get-RelayTrimPlan($vt, $relayMirror, $origin, $now) {
+function Get-RelayTrimPlan($vt, $relayMirror, $origin, $now, [switch]$Second) {
+  # Only refs/heads/ branches are candidates; refs/relay2-deleted/* and refs/relay-recovery/* are never listed or touched.
   $rows = @(Read-CleanupGit @('--git-dir',$relayMirror,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/heads/'))
   if ($gitExit -ne 0) { throw 'relay mirror branches could not be read' }
-  $needs = Get-RelayTrimNeeds $vt
+  $needs = Get-RelayTrimNeeds $vt -Second:$Second
   $legacy = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-  $main = Join-Path $vt 'repo-mirror.git'
-  if (Test-Path -LiteralPath (Join-Path $main 'HEAD') -PathType Leaf) {
-    $names = @(Read-CleanupGit @('--git-dir',$main,'for-each-ref','--format=%(refname)','refs/heads/board/pc-out-*'))
-    if ($gitExit -ne 0) { throw 'legacy relay branches in the main mirror could not be read' }
-    foreach ($n in $names) { $null = $legacy.Add($n.Substring('refs/heads/board/'.Length)) }
+  if (-not $Second) {
+    $main = Join-Path $vt 'repo-mirror.git'
+    if ((Test-Path -LiteralPath (Join-Path $main 'HEAD') -PathType Leaf)) {
+      $names = @(Read-CleanupGit @('--git-dir',$main,'for-each-ref','--format=%(refname)','refs/heads/board/pc-out-*'))
+      if ($gitExit -ne 0) { throw 'legacy relay branches in the main mirror could not be read' }
+      foreach ($n in $names) { $null = $legacy.Add($n.Substring('refs/heads/board/'.Length)) }
+    }
   }
   $cutoff = [DateTimeOffset]::new($now).AddDays(-$relayTrimDays).ToUnixTimeSeconds()
   $plan = [pscustomobject]@{ Drop = [Collections.Generic.List[object]]::new(); Kept = @{}; Total = 0 }
@@ -170,52 +195,61 @@ function Measure-RelayPacks($relayMirror) {
   $keep = @(Get-ChildItem -LiteralPath $dir -File -Force -Filter 'pack-*.keep' -ErrorAction SilentlyContinue)
   return @{ Bytes = [long](($packs | Measure-Object Length -Sum).Sum); Keep = $keep.Count }
 }
-function Invoke-RelayMirrorTrim($dryRun) {
-  $relayMirror = Join-Path $root 'relay-mirror.git'
-  if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD') -PathType Leaf)) { Log 'relay mirror trim: no relay mirror on this PC'; return }
+function Invoke-RelayMirrorTrim($dryRun, [switch]$Second) {
+  $mirrorName = if ($Second) { 'relay2-mirror.git' } else { 'relay-mirror.git' }
+  $label = if ($Second) { 'relay2 mirror trim' } else { 'relay mirror trim' }
+  $compactLabel = if ($Second) { 'relay2 mirror compaction' } else { 'relay mirror compaction' }
+  $switchName = if ($Second) { $relay2TrimSwitch } else { $relayTrimSwitch }
+  $pendingName = if ($Second) { $relay2TrimPending } else { $relayTrimPending }
+  $relayMirror = Join-Path $root $mirrorName
+  if (-not (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD') -PathType Leaf)) { Log "${label}: no $mirrorName on this PC"; return }
   Assert-PlainDirectory (Get-Item -LiteralPath $relayMirror -Force)
-  if ((Get-BoardKeepReason $relayMirror) -or (Test-ProtectedMirror $relayMirror)) { Log 'relay mirror trim skipped: the relay mirror is on the Board keep list'; return }
-  $switchFile = Join-Path $root $relayTrimSwitch
-  $pendingFile = Join-Path $root 'relay_mirror_trim_pending.txt'
+  if ((Get-BoardKeepReason $relayMirror) -or (Test-ProtectedMirror $relayMirror)) { Log "$label skipped: $mirrorName is on the Board keep list"; return }
+  $effectiveNow = if ($test -and $env:PC_TEST_NOW) {
+    [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime
+  } else { $now }
+  $switchFile = Join-Path $root $switchName
+  $pendingFile = Join-Path $root $pendingName
   $live = -not $dryRun -and (Test-Path -LiteralPath $switchFile -PathType Leaf)
-  $mode = if ($live) { 'live' } elseif ($dryRun) { 'preview (dry run)' } else { "preview (switched off until $relayTrimSwitch exists)" }
+  $mode = if ($live) { 'live' } elseif ($dryRun) { 'preview (dry run)' } else { "preview (switched off until $switchName exists)" }
   $sized = Measure-RelayPacks $relayMirror
   $before = $sized.Bytes
   $keepPacks = $sized.Keep
   $lock = $null
   try {
     if ($live) {
-      # The relay writers' lock: relay_push.ps1, opus_job_head.ps1, the janitor's proofs and nightly GC all take it.
-      try { $lock = Open-MirrorWriterLock $relayMirror 'janitor' 'relay mirror trim' 0 }
-      catch { Log "relay mirror trim deferred: the relay mirror is busy ($($_.Exception.Message))"; return }
+      # The mirror writers' lock: relay_push.ps1, opus_job_head.ps1, retention, the janitor's proofs and nightly GC all take it.
+      try { $lock = Open-MirrorWriterLock $relayMirror 'janitor' $label 0 }
+      catch { Log "$label deferred: $mirrorName is busy ($($_.Exception.Message))"; return }
     }
-    $origin = Read-OriginRelayRefs 'refs/heads/pc-out-*'
-    $plan = Get-RelayTrimPlan $root $relayMirror $origin $now
+    $origin = Read-OriginRelayRefs 'refs/heads/pc-out-*' -Second:$Second
+    $plan = Get-RelayTrimPlan $root $relayMirror $origin $effectiveNow -Second:$Second
     $drop = @(foreach ($row in $plan.Drop) {
       if (Test-RelayReflogInside $relayMirror $row.Name $row.Sha) { $row }
       else { $plan.Kept['reflog holds commits outside the tip'] = 1 + [int]$plan.Kept['reflog holds commits outside the tip'] }
     })
-    $pending = Test-Path -LiteralPath $pendingFile -PathType Leaf
+    $pending = (Test-Path -LiteralPath $pendingFile -PathType Leaf)
     # Artoo on PR 3193 (412c66e3): a tip from the receipt counts as saved only while GitHub still shows its branch at that
     # commit now. A branch deleted or rewritten since leaves its objects as recovery history, anchored below.
     $pendingTips = @(if ($pending) {
       foreach ($line in [IO.File]::ReadAllLines($pendingFile)) {
         if ($line -cnotmatch '\Adropped ([0-9a-f]{40}) (pc-out-[A-Za-z0-9._-]+)\z') { continue }
         if ($origin["refs/heads/$($Matches[2])"] -ceq $Matches[1]) { $Matches[1] }
-        else { Log "relay mirror trim keeps $($Matches[2]) $($Matches[1]): GitHub no longer shows that branch at that commit" }
+        else { Log "$label keeps $($Matches[2]) $($Matches[1]): GitHub no longer shows that branch at that commit" }
       }
     })
     $kept = @($plan.Kept.Keys | Sort-Object | ForEach-Object { "$_ $($plan.Kept[$_])" }) -join '; '
-    Log ("relay mirror trim ${mode}: {0} local branches, {1} would go, kept: {2}; packs {3:N1} GB ({4} kept by .keep files){5}" -f `
+    Log ("$label ${mode}: {0} local branches, {1} would go, kept: {2}; packs {3:N1} GB ({4} kept by .keep files){5}" -f `
       $plan.Total, $drop.Count, $(if ($kept) { $kept } else { 'none' }), ($before / 1GB), $keepPacks,
       $(if ($pending) { '; an earlier compaction is still pending' } else { '' }))
-    foreach ($row in ($drop | Select-Object -First 20)) { Log "relay mirror trim $(if ($live) { 'drops' } else { 'would drop' }): $($row.Name) $($row.Sha)" }
-    if ($drop.Count -gt 20) { Log "relay mirror trim: and $($drop.Count - 20) more branches" }
+    foreach ($row in ($drop | Select-Object -First 20)) { Log "$label $(if ($live) { 'drops' } else { 'would drop' }): $($row.Name) $($row.Sha)" }
+    if ($drop.Count -gt 20) { Log "${label}: and $($drop.Count - 20) more branches" }
     if (-not $live -or (-not $drop.Count -and -not $pending)) { return }
     # Admission first: nothing changes unless the compaction can run now.
-    if (Test-JanitorSolo) { Log 'relay mirror trim deferred until next night: a GPU solo claim is active; no branch changed'; return }
-    if (Cleanup-Paused) { Log 'relay mirror trim deferred: PC pause is active; no branch changed'; return }
+    if (Test-JanitorSolo) { Log "$label deferred until next night: a GPU solo claim is active; no branch changed"; return }
+    if (Cleanup-Paused) { Log "$label deferred: PC pause is active; no branch changed"; return }
     $dropNames = [Collections.Generic.HashSet[string]]::new([string[]]@($drop | ForEach-Object { "refs/heads/$($_.Name)" }), [StringComparer]::Ordinal)
+    # All non-dropped refs stay anchored through compaction, including refs/relay2-deleted/* and refs/relay-recovery/*.
     $tips = @(Read-CleanupGit @('--git-dir',$relayMirror,'for-each-ref','--format=%(objectname) %(refname)') | ForEach-Object {
       $sha, $ref = "$_" -split ' ', 2
       if (-not $dropNames.Contains($ref)) { $sha }
@@ -226,25 +260,29 @@ function Invoke-RelayMirrorTrim($dryRun) {
     $need = $keptBytes + $recovery.Bytes
     $free = Read-PcFreeBytes $drive
     if ($free -le $disk.Floor * 1GB + $need) {
-      Log ('relay mirror trim deferred: {0:N1} GB free, need more than {1:N1} GB ({2} GB floor + {3:N1} GB of kept objects); no branch changed' -f `
+      Log ("$label deferred: {0:N1} GB free, need more than {1:N1} GB ({2} GB floor + {3:N1} GB of kept objects); no branch changed" -f `
         ($free / 1GB), ($disk.Floor + $need / 1GB), $disk.Floor, ($need / 1GB))
       return
     }
     if ($recovery.Count) {
       Add-RelayRecoveryRefs $relayMirror $recovery
-      Log "relay mirror trim kept $($recovery.Count) groups of objects no branch reached ($($recovery.Bytes) bytes) under refs/relay-recovery/"
+      Log "$label kept $($recovery.Count) groups of objects no branch reached ($($recovery.Bytes) bytes) under refs/relay-recovery/"
     }
     # The receipt goes first, so a compaction that fails or stops after this point runs again next time.
     # It lists every dropped tip (GitHub holds each), so a later run does not keep their objects as recovery history.
-    $receipt = @("relay mirror compaction pending since $($now.ToString('o'))") + @($drop | ForEach-Object { "dropped $($_.Sha) $($_.Name)" })
+    $receipt = @("$compactLabel pending since $($effectiveNow.ToString('o'))") + @($drop | ForEach-Object { "dropped $($_.Sha) $($_.Name)" })
     [IO.File]::AppendAllLines($pendingFile, [string[]]$receipt)
     $dropped = 0
     foreach ($row in $drop) {
+      $targetRef = "refs/heads/$($row.Name)"
+      if ($row.Name -cnotmatch '\Apc-out-[A-Za-z0-9._-]+\z' -or $targetRef.StartsWith('refs/relay2-deleted/', [StringComparison]::Ordinal)) {
+        throw "refusing to trim protected ref: $targetRef"
+      }
       # Only if the local ref is still at the commit GitHub showed: a relay that moved it since keeps it.
-      $null = Read-CleanupGit @('--git-dir',$relayMirror,'update-ref','-d',"refs/heads/$($row.Name)",$row.Sha)
-      if ($gitExit -eq 0) { $dropped++ } else { Log "relay mirror trim kept $($row.Name): it moved during the trim" }
+      $null = Read-CleanupGit @('--git-dir',$relayMirror,'update-ref','-d',$targetRef,$row.Sha)
+      if ($gitExit -eq 0) { $dropped++ } else { Log "$label kept $($row.Name): it moved during the trim" }
     }
-    Log "relay mirror trim dropped $dropped local branches (each still on GitHub at the same commit)"
+    Log "$label dropped $dropped local branches (each still on GitHub at the same commit)"
     # Reflogs never expire and earlier unreachable objects are in the kept pack, so prune=now removes only what the dropped
     # branches alone reached. One pack thread, as the nightly GC.
     $budget = [int](Get-PcFacts).janitor.mirrorGcRamGb
@@ -254,11 +292,11 @@ function Invoke-RelayMirrorTrim($dryRun) {
     $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1','--git-dir',$relayMirror,'-c','gc.autoDetach=false',
       '-c','gc.reflogExpire=never','-c','gc.reflogExpireUnreachable=never','-c','gc.cruftPacks=false','gc','--prune=now')
     $result = $null
-    try { $result = Invoke-BoundedMirrorGit $words $seconds 'relay mirror compaction' -NativeGit -MemoryLimitBytes ([UInt64]([Math]::Max(1, $budget)) * 1GB) }
+    try { $result = Invoke-BoundedMirrorGit $words $seconds $compactLabel -NativeGit -MemoryLimitBytes ([UInt64]([Math]::Max(1, $budget)) * 1GB) }
     finally { if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $relayMirror $tempBefore 'gc' } }
     if ($result.Code -ne 0) { throw "git gc exit $($result.Code), compaction stays pending: $(($result.Lines | Select-Object -Last 3) -join ' ')" }
     [IO.File]::Delete($pendingFile)
     $after = (Measure-RelayPacks $relayMirror).Bytes
-    Log ('relay mirror compaction done: {0:N1} GB of packs before, {1:N1} GB after' -f ($before / 1GB), ($after / 1GB))
+    Log ("$compactLabel done: {0:N1} GB of packs before, {1:N1} GB after" -f ($before / 1GB), ($after / 1GB))
   } finally { if ($lock) { $lock.Dispose() } }
 }

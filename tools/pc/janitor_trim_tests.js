@@ -128,6 +128,107 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
   console.log('PASS janitor_trim_tests: the relay mirror trim previews when off, drops only old branches GitHub holds at the same commit that nothing on the PC names, and compacts');
 }
 
+function testRelay2Trim({ root, relay, relay2, put, run, shell, tools, fixture }) {
+  // Issue 3397: relay2-mirror.git trim uses its own switch (relay2_mirror_trim_on.txt), reuses the writer lock and
+  // pending-receipt machinery (relay2_mirror_trim_pending.txt), keeps relay2/ receipts and pc-status, and never touches
+  // refs/relay2-deleted/* (negative fixture: ancient recovery ref survives trim + compaction byte-identical).
+  const relay2Mirror = path.join(root, 'relay2-mirror.git');
+  if (!fs.existsSync(path.join(relay2Mirror, 'HEAD'))) {
+    run('git', ['init', '-q', '--bare', relay2Mirror]);
+    run('git', ['--git-dir', relay2Mirror, 'remote', 'add', '--mirror=fetch', 'origin', relay2]);
+  }
+  const git = (args, extra = {}) => run('git', ['--git-dir', relay2Mirror, ...args], undefined, extra);
+  const oldDate = { GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z', GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z' };
+  const ancientDate = { GIT_COMMITTER_DATE: '2024-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2024-01-01T00:00:00Z' };
+  const emptyTree = run('git', ['--git-dir', relay2Mirror, 'mktree'], '');
+  const branch = (name, { origin = true, date = oldDate } = {}) => {
+    const sha = git(['commit-tree', emptyTree, '-m', name], date);
+    git(['update-ref', `refs/heads/${name}`, sha]);
+    if (origin) git(['push', '-q', relay2, `${sha}:refs/heads/${name}`]);
+    return sha;
+  };
+  const dropSaved = branch('pc-out-r2trim-oldsaved');
+  const dropLastCopy = branch('pc-out-r2trim-lastcopy');
+  const keptNamed = branch('pc-out-r2trim-receipt');
+  const keptStatus = branch('pc-status');
+  const keptFresh = branch('pc-out-r2trim-fresh', { date: { GIT_COMMITTER_DATE: '2026-11-20T00:00:00Z', GIT_AUTHOR_DATE: '2026-11-20T00:00:00Z' } });
+  const keptKeepFile = branch('pc-out-r2trim-keep2');
+  // Negative fixture: ancient recovery ref with unique blob bytes + deletion-times TSV must survive trim byte-identical.
+  const recoveryBytes = 'unique-recovery-payload-3397\n';
+  const recoveryBlob = run('git', ['--git-dir', relay2Mirror, 'hash-object', '-w', '--stdin'], recoveryBytes);
+  const recoveryTree = run('git', ['--git-dir', relay2Mirror, 'mktree'], `100644 blob ${recoveryBlob}\trecovery.png\n`);
+  const recoverySha = git(['commit-tree', recoveryTree, '-m', 'ancient recovery ref'], ancientDate);
+  const recoveryRef = 'refs/relay2-deleted/pc-out-r2trim-ancient';
+  git(['update-ref', recoveryRef, recoverySha]);
+  const tsvPath = path.join(relay2Mirror, 'relay2_deleted_times.tsv');
+  const tsvBefore = `${recoveryRef}\t2024-02-01T00:00:00.0000000Z\t${recoverySha}\n`;
+  put(tsvPath, tsvBefore);
+  put(path.join(root, 'opus3397r2trim', 'out_20261101_000000_1', 'relay_receipt.txt'), 'relay2/pc-out-r2trim-receipt out_20261101_000000_1\r\n');
+  put(path.join(root, 'relay2_keep.txt'), 'relay2/pc-out-r2trim-keep2\n');
+  const script = put(path.join(fixture, 'relay2-trim.ps1'), [prelude,
+    // Turning on relay_mirror_trim_on.txt alone must NOT turn on relay2-mirror.git trim.
+    "[IO.File]::WriteAllText((Join-Path $root 'relay_mirror_trim_on.txt'), 'Board fixture')",
+    "Log 'fixture: old-switch-only'", 'Invoke-RelayMirrorTrim $false -Second',
+    "[IO.File]::Delete((Join-Path $root 'relay_mirror_trim_on.txt'))",
+    // Turning on relay2_mirror_trim_on.txt alone must NOT turn on relay-mirror.git trim.
+    "[IO.File]::WriteAllText((Join-Path $root 'relay2_mirror_trim_on.txt'), 'Board fixture')",
+    "Log 'fixture: r1-still-off'", 'Invoke-RelayMirrorTrim $false',
+    // Busy writer lock defers cleanly.
+    "$busy = [IO.File]::Open((Join-Path $root 'relay2-mirror.git.lock'), 'OpenOrCreate', 'ReadWrite', 'None')",
+    "try { Log 'fixture: busy'; Invoke-RelayMirrorTrim $false -Second } finally { $busy.Dispose() }",
+    // Interrupted compaction writes relay2_mirror_trim_pending.txt, then next run finishes compaction.
+    "$env:PC_TEST_SPACE_FREE_MB = '100000'; $env:PC_TEST_RELAY_GC_SECONDS = '0'",
+    "$gcPid = Join-Path $root 'relay2-mirror.git/gc.pid'; [IO.File]::WriteAllText($gcPid, \"$PID $([Environment]::MachineName)\")",
+    "Log 'fixture: stopped'", 'try { Invoke-RelayMirrorTrim $false -Second } catch { Log "trim error: $($_.Exception.Message)" }',
+    "[IO.File]::Delete($gcPid)",
+    "Log ('r2 pending receipt: ' + (Test-Path -LiteralPath (Join-Path $root 'relay2_mirror_trim_pending.txt')))",
+    "Remove-Item Env:PC_TEST_RELAY_GC_SECONDS",
+    "& (Get-Command git -CommandType Application | Select-Object -First 1).Source --git-dir $env:PC_TEST_RELAY2_SOURCE update-ref -d refs/heads/pc-out-r2trim-lastcopy",
+    "Log 'fixture: live'", 'Invoke-RelayMirrorTrim $false -Second',
+    "Log ('r2 pending receipt: ' + (Test-Path -LiteralPath (Join-Path $root 'relay2_mirror_trim_pending.txt')))",
+  ].join('\n'));
+  const log = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], undefined,
+    { R455_TOOLS: tools, PC_TEST_SPACE_FREE_MB: '100000' });
+  const [, oldSwitchOnly, r1StillOff, busy, stopped, live] = log.split(/^fixture: .*\r?\n/m);
+  assert.match(oldSwitchOnly, /relay2 mirror trim preview \(switched off until relay2_mirror_trim_on\.txt exists\)/, log);
+  assert.doesNotMatch(oldSwitchOnly, /dropped/, log);
+  assert.match(r1StillOff, /relay mirror trim preview \(switched off until relay_mirror_trim_on\.txt exists\)/, log);
+  assert.match(busy, /relay2 mirror trim deferred: relay2-mirror\.git is busy/, log);
+  assert.match(stopped, /^relay2 mirror trim live: .*2 would go/m, log);
+  assert.match(stopped, /^relay2 mirror trim dropped 2 local branches/m, log);
+  assert.match(stopped, /^trim error: git gc exit (?:124|128), compaction stays pending/m, log);
+  assert.match(stopped, /^r2 pending receipt: True/m, log);
+  assert.match(live, /^relay2 mirror trim live: .*0 would go.*an earlier compaction is still pending/m, log);
+  assert.match(live, /^relay2 mirror trim keeps pc-out-r2trim-lastcopy [0-9a-f]{40}: GitHub no longer shows that branch/m, log);
+  assert.match(live, /^relay2 mirror compaction done: /m, log);
+  assert.match(live, /^r2 pending receipt: False/m, log);
+  const localHeads = run('git', ['--git-dir', relay2Mirror, 'for-each-ref', '--format=%(refname:lstrip=2) %(objectname)', 'refs/heads/']);
+  assert.doesNotMatch(localHeads, /^pc-out-r2trim-oldsaved /m, 'dropped branch left relay2-mirror.git');
+  assert.match(localHeads, new RegExp(`^pc-out-r2trim-receipt ${keptNamed}$`, 'm'), 'relay2/ receipt keeps local branch');
+  assert.match(localHeads, new RegExp(`^pc-status ${keptStatus}$`, 'm'), 'pc-status stays');
+  assert.match(localHeads, new RegExp(`^pc-out-r2trim-fresh ${keptFresh}$`, 'm'), 'branch under 14 days stays');
+  assert.match(localHeads, new RegExp(`^pc-out-r2trim-keep2 ${keptKeepFile}$`, 'm'), 'relay2_keep.txt keeps branch');
+  const goneProbe = require('node:child_process').spawnSync('git', ['--git-dir', relay2Mirror, 'cat-file', '-e', dropSaved]);
+  assert.notEqual(goneProbe.status, 0, 'compaction pruned dropped relay2 commit');
+  const lastCopyProbe = require('node:child_process').spawnSync('git', ['--git-dir', relay2Mirror, 'cat-file', '-e', dropLastCopy]);
+  assert.equal(lastCopyProbe.status, 0, 'GitHub-deleted pending tip anchored in relay2-mirror.git');
+  // Negative fixture check: refs/relay2-deleted/* and its objects + TSV survive trim + compaction byte-identical.
+  assert.equal(run('git', ['--git-dir', relay2Mirror, 'rev-parse', recoveryRef]), recoverySha, 'recovery ref untouched by relay2 trim');
+  assert.equal(run('git', ['--git-dir', relay2Mirror, 'show', `${recoveryRef}:recovery.png`]), recoveryBytes.trim(), 'recovery ref payload survived compaction byte-identical');
+  assert.equal(fs.readFileSync(tsvPath, 'utf8'), tsvBefore, 'relay2_deleted_times.tsv survived trim byte-identical');
+  // Clean up test-only refs and files before subsequent tests share relay2-mirror.git.
+  for (const r of ['refs/heads/pc-out-r2trim-receipt', 'refs/heads/pc-out-r2trim-fresh', 'refs/heads/pc-out-r2trim-keep2', 'refs/heads/pc-status']) {
+    git(['update-ref', '-d', r]);
+    run('git', ['--git-dir', relay2, 'update-ref', '-d', r]);
+  }
+  run('git', ['--git-dir', relay2, 'update-ref', '-d', 'refs/heads/pc-out-r2trim-oldsaved']);
+  git(['update-ref', '-d', recoveryRef]);
+  fs.rmSync(tsvPath, { force: true });
+  for (const f of ['relay2_mirror_trim_on.txt', 'relay2_keep.txt']) fs.rmSync(path.join(root, f), { force: true });
+  fs.rmSync(path.join(root, 'opus3397r2trim'), { recursive: true, force: true });
+  console.log('PASS janitor_trim_tests: relay2-mirror.git trim uses its own switch, writer lock and pending receipt, keeps relay2/ receipts and pc-status, and never touches refs/relay2-deleted/*');
+}
+
 function testVanishedPasses({ root, put, run, shell, tools, fixture, temp }) {
   // Dec 6 21:30 UTC: one folder removed mid-scan stopped the whole run. Each pass now logs and skips it.
   const bench = path.join(root, 'look_bench', 'runs', 'vanishing_bench');
@@ -159,4 +260,4 @@ function testVanishedPasses({ root, put, run, shell, tools, fixture, temp }) {
   console.log('PASS janitor_trim_tests: folders that vanish mid-scan in the bench and Workhorse passes are logged and skipped');
 }
 
-module.exports = { testRelayTrim, testVanishedPasses };
+module.exports = { testRelayTrim, testRelay2Trim, testVanishedPasses };

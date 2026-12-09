@@ -4,10 +4,13 @@
 # ... wiped monthly"):
 #   1. Every janitor run logs voidsworn-relay-2's size on GitHub and warns from $relay2WarnGb GB, louder from
 #      $relay2UrgentGb GB, well before the size that stopped the old repo.
-#   2. Nightly, live and dry janitor runs plan which pc-out-* branches on voidsworn-relay-2 can go. A branch goes only
-#      when ALL of these hold, checked again just before its delete:
-#        - the PC's relay2-mirror.git holds it at the same commit GitHub shows (relay_push.ps1 records every branch it
-#          pushes there), and that commit is at least $relay2KeepDays days old;
+#   2. Nightly, live and dry janitor runs plan which pc-out-* branches on voidsworn-relay-2 can go from GitHub's own
+#      branch list (Read-OriginRelayRefs -Second) plus a blobless relay2-proof.git tip cache for branches already trimmed
+#      from the PC's relay2-mirror.git (issue 3397). A branch goes only when ALL of these hold, checked again just before
+#      its delete:
+#        - if relay2-mirror.git still holds refs/heads/<name>, it is at the same commit GitHub shows; otherwise its
+#          commit date comes from the blobless relay2-proof.git cache (unreadable commit dates fail closed);
+#        - that commit is at least $relay2KeepDays days old;
 #        - its name carries one issue number (3 to 5 digits, e.g. pc-out-look3019r8, pc-out-codex-c-2533) and GitHub says
 #          that issue is closed (merged or finished; Ryan-pending picks stay open, so they stay);
 #        - no open pull request names that issue (#N, issue N or issue-N in its title, body or branch);
@@ -17,17 +20,117 @@
 #   3. Just before each delete the keep file, the queues, the issue's state and the open pull requests are read again
 #      (Artoo on PR 3196: an issue reopened or a new PR naming it since the plan keeps the branch). The delete is a GitHub
 #      push with a lease on that exact commit (a branch pushed again since stays), like prune_relay_branches.ps1.
-#   4. The PC keeps a named recovery copy: the mirror's branch moves to refs/relay2-deleted/<name> (never a branch, so no
-#      relay proof reads it) and is never pruned here. Restore with
+#   4. The PC keeps a named recovery copy: the mirror's branch moves to refs/relay2-deleted/<name> (fetched from GitHub
+#      first if a local mirror trim already dropped it), and its deletion UTC ISO time and sha are recorded atomically in
+#      relay2-mirror.git\relay2_deleted_times.tsv under the mirror writer lock. Restore with
 #      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>.
 #      The PC's own result folders are never touched here: a folder whose relay was deleted simply stays on the PC.
-# Until the Board writes voidsworn_test\relay2_prune_on.txt after Ryan's yes, every run only previews ("would delete").
+#   5. Recovery refs under refs/relay2-deleted/* expire $relay2RecoveryExpireDays days after their recorded deletion time
+#      in relay2_deleted_times.tsv (never on commit date or file time), only when relay2_prune_on.txt is on. A recovery
+#      ref with a missing, unparseable or sha-mismatched deletion time is never expired and is reported as
+#      "no deletion time, kept". Every dropped recovery ref is named in the log.
+# Until the Board writes voidsworn_test\relay2_prune_on.txt after Ryan's yes, every run only previews ("would delete" and
+# "would expire") and leaves both GitHub branches and recovery refs untouched.
 $relay2KeepDays = 14
+$relay2RecoveryExpireDays = 30
 $relay2WarnGb = 40
 $relay2UrgentGb = 80
 $relay2PruneSwitch = 'relay2_prune_on.txt'
 $relay2KeepFile = 'relay2_keep.txt'
+$relay2DeletedTimesFile = 'relay2_deleted_times.tsv'
 $relay2Repo = 'rcbailey12/voidsworn-relay-2'
+function Get-Relay2Now($fallbackNow) {
+  if ($test -and $env:PC_TEST_NOW) {
+    return [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime
+  }
+  if ($null -ne $fallbackNow) { return ([DateTime]$fallbackNow).ToUniversalTime() }
+  if ($test -and $env:PC_TEST_JANITOR_NOW) {
+    return [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime
+  }
+  return [DateTime]::UtcNow
+}
+function Test-Relay2PlainFile($path) {
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return $true }
+  return ($item -is [IO.FileInfo] -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
+}
+function ConvertFrom-Relay2DeletedTime([string]$text) {
+  if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+  $t = $text.Trim()
+  if ($t -cnotmatch '\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})\z') { return $null }
+  $dto = [DateTimeOffset]::MinValue
+  if (-not [DateTimeOffset]::TryParse($t, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$dto)) { return $null }
+  return $dto.UtcDateTime
+}
+function Read-Relay2DeletedTimes($relay2Mirror) {
+  $path = Join-Path $relay2Mirror $relay2DeletedTimesFile
+  if (-not (Test-Relay2PlainFile $path)) { throw "$relay2DeletedTimesFile is not a plain file" }
+  $map = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return ,$map }
+  foreach ($line in [IO.File]::ReadAllLines($path)) {
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $parts = $line -split "`t"
+    if ($parts.Count -lt 1 -or $parts[0] -cnotmatch '\Arefs/relay2-deleted/[^\s]+\z') { continue }
+    $ref = $parts[0]
+    if ($parts.Count -eq 3 -and $parts[2] -cmatch '\A[0-9a-f]{40}\z') {
+      $parsed = ConvertFrom-Relay2DeletedTime $parts[1]
+      if ($null -ne $parsed) {
+        $map[$ref] = @{ Valid = $true; DeletedUtc = $parsed; RawTime = $parts[1].Trim(); Sha = $parts[2] }
+      } else {
+        $map[$ref] = @{ Valid = $false; Reason = 'unparseable time' }
+      }
+    } else {
+      $map[$ref] = @{ Valid = $false; Reason = 'malformed row' }
+    }
+  }
+  return ,$map
+}
+function Write-Relay2DeletedTimes($relay2Mirror, [string[]]$lines) {
+  $path = Join-Path $relay2Mirror $relay2DeletedTimesFile
+  if (-not (Test-Relay2PlainFile $path)) { throw "$relay2DeletedTimesFile is not a plain file" }
+  $tmp = Join-Path $relay2Mirror ($relay2DeletedTimesFile + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
+  try {
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
+    [IO.File]::WriteAllLines($tmp, [string[]]$lines, $utf8NoBom)
+    if ((Test-Path -LiteralPath $path -PathType Leaf)) {
+      [IO.File]::Replace($tmp, $path, [NullString]::Value)
+    } else {
+      [IO.File]::Move($tmp, $path)
+    }
+  } finally {
+    if ((Test-Path -LiteralPath $tmp -PathType Leaf)) {
+      try { [IO.File]::Delete($tmp) } catch {}
+    }
+  }
+}
+function Add-Relay2DeletedTime($relay2Mirror, [string]$ref, [DateTime]$deletedUtc, [string]$sha) {
+  $path = Join-Path $relay2Mirror $relay2DeletedTimesFile
+  if (-not (Test-Relay2PlainFile $path)) { throw "$relay2DeletedTimesFile is not a plain file" }
+  $out = [Collections.Generic.List[string]]::new()
+  if ((Test-Path -LiteralPath $path -PathType Leaf)) {
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+      if ([string]::IsNullOrWhiteSpace($line)) { continue }
+      $parts = $line -split "`t"
+      if ($parts.Count -ge 1 -and $parts[0] -ceq $ref) { continue }
+      $out.Add($line)
+    }
+  }
+  $out.Add(("{0}`t{1}`t{2}" -f $ref, $deletedUtc.ToUniversalTime().ToString('o'), $sha))
+  Write-Relay2DeletedTimes $relay2Mirror $out.ToArray()
+}
+function Remove-Relay2DeletedTimes($relay2Mirror, $removed) {
+  $path = Join-Path $relay2Mirror $relay2DeletedTimesFile
+  if (-not (Test-Relay2PlainFile $path)) { throw "$relay2DeletedTimesFile is not a plain file" }
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+  $out = [Collections.Generic.List[string]]::new()
+  foreach ($line in [IO.File]::ReadAllLines($path)) {
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $parts = $line -split "`t"
+    if ($parts.Count -eq 3 -and $removed.ContainsKey($parts[0]) -and $parts[2] -ceq $removed[$parts[0]]) { continue }
+    $out.Add($line)
+  }
+  Write-Relay2DeletedTimes $relay2Mirror $out.ToArray()
+}
 function Invoke-Relay2Gh([string[]]$words) {
   # gh api for voidsworn-relay-2 and the main repo's issues and pulls. Throws on any failure.
   $exe = 'gh'
@@ -35,7 +138,7 @@ function Invoke-Relay2Gh([string[]]$words) {
   $command = Get-Command $exe -ErrorAction SilentlyContinue
   if (-not $command -and -not $test) {
     foreach ($candidate in @((Join-Path "$env:ProgramFiles" 'GitHub CLI/gh.exe'), (Join-Path "$env:LOCALAPPDATA" 'Programs/GitHub CLI/gh.exe'))) {
-      if (Test-Path -LiteralPath $candidate -PathType Leaf) { $command = Get-Command $candidate -ErrorAction SilentlyContinue; if ($command) { break } }
+      if ((Test-Path -LiteralPath $candidate -PathType Leaf)) { $command = Get-Command $candidate -ErrorAction SilentlyContinue; if ($command) { break } }
     }
   }
   if (-not $command) { throw 'GitHub CLI gh is missing' }
@@ -69,7 +172,7 @@ function Get-Relay2Named($vt) {
   # Branch names the Board keeps or a queued or running job names.
   $named = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
   $keep = Join-Path $vt $relay2KeepFile
-  if (Test-Path -LiteralPath $keep -PathType Leaf) {
+  if ((Test-Path -LiteralPath $keep -PathType Leaf)) {
     foreach ($line in [IO.File]::ReadAllLines($keep)) {
       $t = ($line -replace '#.*\z', '').Trim()
       if ($t.StartsWith('relay2/')) { $t = $t.Substring(7) }
@@ -78,7 +181,7 @@ function Get-Relay2Named($vt) {
   }
   foreach ($queue in @((Get-Item -LiteralPath $vt -Force).EnumerateDirectories('queue*'))) {
     if ($queue.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-    $dirs = @($queue) + @(Get-Item -LiteralPath (Join-Path $queue.FullName 'running') -Force -ErrorAction SilentlyContinue | Where-Object { $_ -is [IO.DirectoryInfo] })
+    $dirs = @($queue) + @(Get-Item -LiteralPath (Join-Path $queue.FullName 'running') -Force -ErrorAction SilentlyContinue | Where-Object { $_ -is [IO.DirectoryInfo] -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
     foreach ($dir in $dirs) {
       foreach ($file in @($dir.EnumerateFiles())) {
         if ($file.Length -gt 1MB) { continue }
@@ -103,13 +206,27 @@ function Get-Relay2OpenPrIssues {
   }
   return ,$set
 }
-function Get-Relay2Plan($vt, $relay2Mirror, $origin, $now) {
+function Get-Relay2Plan($vt, $relay2Mirror, $origin, $now, $dryRun = $true) {
   $plan = [pscustomobject]@{ Drop = [Collections.Generic.List[object]]::new(); Kept = @{}; Total = 0 }
   $named = Get-Relay2Named $vt
   $cutoff = [DateTimeOffset]::new($now).AddDays(-$relay2KeepDays).ToUnixTimeSeconds()
   $local = @{}
-  foreach ($row in @(Read-CleanupGit @('--git-dir',$relay2Mirror,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/heads/pc-out-*'))) {
+  $localRows = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/heads/pc-out-*'))
+  if ($gitExit -ne 0) { throw 'relay-2 mirror branches could not be read' }
+  foreach ($row in $localRows) {
     if ($row -cmatch '\A([0-9a-f]{40}) ([0-9]+) refs/heads/(.+)\z') { $local[$Matches[3]] = @{ Sha = $Matches[1]; Time = [long]$Matches[2] } }
+  }
+  # Issue 3397: branches already trimmed from relay2-mirror.git still exist on GitHub; read their commit dates from the
+  # blobless relay2-proof.git cache so local trims never hide branches older than $relay2KeepDays days from retention.
+  $missingTips = [Collections.Generic.List[string]]::new()
+  foreach ($ref in @($origin.Keys | Sort-Object)) {
+    $name = $ref.Substring('refs/heads/'.Length); $sha = $origin[$ref]
+    if (-not $local[$name]) { $missingTips.Add($sha) }
+  }
+  $remoteTimes = @{}; $remoteTimeError = ''
+  if ($missingTips.Count) {
+    try { $remoteTimes = Read-Relay2GitHubCommitTimes $relay2Mirror @($missingTips | Select-Object -Unique) $dryRun }
+    catch { $remoteTimeError = $_.Exception.Message }
   }
   $openPrs = $null; $prError = ''
   $issueState = @{}
@@ -118,11 +235,21 @@ function Get-Relay2Plan($vt, $relay2Mirror, $origin, $now) {
     $plan.Total++
     $l = $local[$name]
     $issue = Get-Relay2IssueOf $name
-    $kind = if (-not $l -or $l.Sha -cne $sha) { 'not in the PC mirror at the GitHub commit' }
-      elseif ($l.Time -ge $cutoff) { "under $relay2KeepDays days old" }
-      elseif ($named.ContainsKey($name)) { $named[$name] }
-      elseif (-not $issue) { 'no single issue number in its name' }
-      else { '' }
+    $commitTime = $null
+    $kind = ''
+    if ($l) {
+      if ($l.Sha -cne $sha) { $kind = 'not in the PC mirror at the GitHub commit' }
+      else { $commitTime = $l.Time }
+    } else {
+      if ($remoteTimeError -or -not $remoteTimes.ContainsKey($sha)) { $kind = 'commit date could not be read from GitHub' }
+      else { $commitTime = [long]$remoteTimes[$sha] }
+    }
+    if (-not $kind) {
+      $kind = if ($commitTime -ge $cutoff) { "under $relay2KeepDays days old" }
+        elseif ($named.ContainsKey($name)) { $named[$name] }
+        elseif (-not $issue) { 'no single issue number in its name' }
+        else { '' }
+    }
     if (-not $kind) {
       if (-not $issueState.ContainsKey($issue)) {
         try { $issueState[$issue] = [string](Invoke-Relay2Gh @("repos/rcbailey12/voidsworn/issues/$issue")).state }
@@ -143,54 +270,153 @@ function Get-Relay2Plan($vt, $relay2Mirror, $origin, $now) {
   }
   return $plan
 }
+function Get-Relay2RecoveryPlan($relay2Mirror, $now) {
+  $plan = [pscustomobject]@{
+    Expire = [Collections.Generic.List[object]]::new()
+    MissingTime = [Collections.Generic.List[object]]::new()
+    Kept = @{}
+    Total = 0
+  }
+  $rows = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'for-each-ref','--format=%(objectname) %(refname)','refs/relay2-deleted/'))
+  if ($gitExit -ne 0) { throw 'relay-2 recovery refs could not be read' }
+  $times = Read-Relay2DeletedTimes $relay2Mirror
+  $expireCutoff = [DateTimeOffset]::new($now).AddDays(-$relay2RecoveryExpireDays).UtcDateTime
+  foreach ($row in ($rows | Sort-Object)) {
+    if ($row -cnotmatch '\A([0-9a-f]{40}) (refs/relay2-deleted/[^\s]+)\z') { throw "unexpected relay-2 recovery ref row: $row" }
+    $sha = $Matches[1]; $ref = $Matches[2]
+    $plan.Total++
+    $entry = if ($times.ContainsKey($ref)) { $times[$ref] } else { $null }
+    if (-not $entry -or -not $entry.Valid -or $entry.Sha -cne $sha) {
+      $plan.Kept['no deletion time, kept'] = 1 + [int]$plan.Kept['no deletion time, kept']
+      $plan.MissingTime.Add([pscustomobject]@{ Ref = $ref; Sha = $sha })
+      continue
+    }
+    if ($entry.DeletedUtc -gt $expireCutoff) {
+      $reason = "under $relay2RecoveryExpireDays days since deletion"
+      $plan.Kept[$reason] = 1 + [int]$plan.Kept[$reason]
+      continue
+    }
+    $plan.Expire.Add([pscustomobject]@{ Ref = $ref; Sha = $sha; DeletedAt = $entry.RawTime })
+  }
+  return $plan
+}
+function Ensure-Relay2RecoveryRef($relay2Mirror, $source, [string]$recoveryRef, [string]$sha) {
+  $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'cat-file','-e',"$($sha)^{commit}")
+  if ($gitExit -eq 0) {
+    $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref',$recoveryRef,$sha)
+    if ($gitExit -ne 0) { return $false }
+  } else {
+    $fetchUrl = $source
+    if ($fetchUrl -notmatch '://' -and (Test-Path -LiteralPath $fetchUrl)) {
+      $fetchUrl = [Uri]::new((Resolve-Path -LiteralPath $fetchUrl).ProviderPath).AbsoluteUri
+    }
+    $fetch = Invoke-BoundedMirrorGit @('--git-dir',$relay2Mirror,'-c','protocol.version=2','fetch','--no-tags',
+      '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head',$fetchUrl,"+${sha}:$recoveryRef") 300 'relay 2 recovery fetch' -NativeGit
+    if ($fetch.Code -ne 0) { return $false }
+  }
+  $check = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'rev-parse','--verify',$recoveryRef))
+  return ($gitExit -eq 0 -and $check.Count -eq 1 -and $check[0] -ceq $sha)
+}
+function Restore-Relay2RecoveryRef($relay2Mirror, [string]$recoveryRef, [string]$prevSha, [string]$newSha) {
+  if ($prevSha) { $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref',$recoveryRef,$prevSha,$newSha) }
+  else { $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',$recoveryRef,$newSha) }
+}
 function Invoke-Relay2Retention($dryRun) {
   $relay2Mirror = Join-Path $root 'relay2-mirror.git'
   if (-not (Test-Path -LiteralPath (Join-Path $relay2Mirror 'HEAD') -PathType Leaf)) { Log 'relay retention: no voidsworn-relay-2 mirror on this PC yet'; return }
   Assert-PlainDirectory (Get-Item -LiteralPath $relay2Mirror -Force)
+  $effectiveNow = Get-Relay2Now $now
   $live = -not $dryRun -and (Test-Path -LiteralPath (Join-Path $root $relay2PruneSwitch) -PathType Leaf)
   $mode = if ($live) { 'live' } elseif ($dryRun) { 'preview (dry run)' } else { "preview (switched off until $relay2PruneSwitch exists)" }
   $lock = $null
   try {
     if ($live) {
-      # The relay-2 writers' lock: relay_push.ps1, opus_job_head.ps1 and the janitor's proofs take it too.
+      # The relay-2 writers' lock: relay_push.ps1, opus_job_head.ps1, mirror trim and the janitor's proofs take it too.
       try { $lock = Open-MirrorWriterLock $relay2Mirror 'janitor' 'relay retention' 0 }
       catch { Log "relay retention deferred: the voidsworn-relay-2 mirror is busy ($($_.Exception.Message))"; return }
     }
-    $origin = Read-OriginRelayRefs 'refs/heads/pc-out-*' -Second
-    $plan = Get-Relay2Plan $root $relay2Mirror $origin $now
-    $kept = @($plan.Kept.Keys | Sort-Object | ForEach-Object { "$_ $($plan.Kept[$_])" }) -join '; '
-    Log ("relay retention ${mode}: {0} pc-out branches on voidsworn-relay-2, {1} would go, kept: {2}" -f $plan.Total, $plan.Drop.Count, $(if ($kept) { $kept } else { 'none' }))
+    try {
+      $origin = Read-OriginRelayRefs 'refs/heads/pc-out-*' -Second
+      $plan = Get-Relay2Plan $root $relay2Mirror $origin $effectiveNow $dryRun
+      $kept = @($plan.Kept.Keys | Sort-Object | ForEach-Object { "$_ $($plan.Kept[$_])" }) -join '; '
+      Log ("relay retention ${mode}: {0} pc-out branches on voidsworn-relay-2, {1} would go, kept: {2}" -f $plan.Total, $plan.Drop.Count, $(if ($kept) { $kept } else { 'none' }))
+      if (-not $live) {
+        foreach ($row in $plan.Drop) { Log "relay retention would delete: $($row.Name) $($row.Sha) (issue $($row.Issue) closed, $relay2KeepDays+ days old)" }
+      } else {
+        $gitExe = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        $source = if ($test) { $env:PC_TEST_RELAY2_SOURCE } else { "https://github.com/$relay2Repo" }
+        $gone = 0
+        foreach ($row in $plan.Drop) {
+          if (Cleanup-Paused) { Log 'relay retention stopped: PC pause is active'; break }
+          # Checked again just before the delete: a keep line or queued job added since the plan still keeps the branch.
+          $named = Get-Relay2Named $root
+          if ($named.ContainsKey($row.Name)) { Log "relay retention kept $($row.Name): $($named[$row.Name])"; continue }
+          $why = ''
+          try {
+            if ([string](Invoke-Relay2Gh @("repos/rcbailey12/voidsworn/issues/$($row.Issue)")).state -cne 'closed') { $why = 'its issue is open again' }
+            elseif ((Get-Relay2OpenPrIssues).Contains($row.Issue)) { $why = 'an open pull request now names its issue' }
+          } catch { $why = "GitHub could not confirm it again ($($_.Exception.Message))" }
+          if ($why) { Log "relay retention kept $($row.Name): $why"; continue }
+          $recoveryRef = "refs/relay2-deleted/$($row.Name)"
+          $prev = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'rev-parse','--verify','--quiet',$recoveryRef))
+          $prevSha = if ($gitExit -eq 0 -and $prev.Count -eq 1 -and $prev[0] -cmatch '\A[0-9a-f]{40}\z') { $prev[0] } else { '' }
+          # The named recovery copy first: if it cannot be made (or fetched after a local trim), nothing is deleted.
+          if (-not (Ensure-Relay2RecoveryRef $relay2Mirror $source $recoveryRef $row.Sha)) {
+            Log "relay retention kept $($row.Name): the PC recovery copy could not be made"
+            continue
+          }
+          $ea = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            $o = @(& $gitExe --git-dir $relay2Mirror push -q "--force-with-lease=refs/heads/$($row.Name):$($row.Sha)" $source ":refs/heads/$($row.Name)" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
+          } finally { $ErrorActionPreference = $ea }
+          if ($code -ne 0) {
+            Restore-Relay2RecoveryRef $relay2Mirror $recoveryRef $prevSha $row.Sha
+            Log "relay retention kept $($row.Name): GitHub refused the delete ($(($o | Select-Object -First 2) -join ' '))"
+            continue
+          }
+          try { Add-Relay2DeletedTime $relay2Mirror $recoveryRef $effectiveNow $row.Sha }
+          catch { Log "relay retention warning: could not record deletion time for ${recoveryRef}: $($_.Exception.Message)" }
+          $localHead = @(Read-CleanupGit @('--git-dir',$relay2Mirror,'rev-parse','--verify','--quiet',"refs/heads/$($row.Name)"))
+          if ($gitExit -eq 0 -and $localHead.Count -eq 1 -and $localHead[0] -ceq $row.Sha) {
+            $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',"refs/heads/$($row.Name)",$row.Sha)
+          }
+          $gone++
+          Log "relay retention deleted: $($row.Name) $($row.Sha) (issue $($row.Issue) closed; PC copy $recoveryRef)"
+        }
+        Log "relay retention deleted $gone of $($plan.Drop.Count) branch(es) on voidsworn-relay-2"
+      }
+    } catch { Log "relay retention GitHub plan skipped: $($_.Exception.Message)" }
+    # Issue 3397: recovery refs expire $relay2RecoveryExpireDays days after their recorded deletion time (never commit date),
+    # and only when relay2_prune_on.txt is on. Missing or unparseable times are never expired and always reported.
+    $recoveryPlan = Get-Relay2RecoveryPlan $relay2Mirror $effectiveNow
+    $recoveryKept = @($recoveryPlan.Kept.Keys | Sort-Object | ForEach-Object { "$_ $($recoveryPlan.Kept[$_])" }) -join '; '
+    Log ("relay retention recovery ${mode}: {0} recovery refs, {1} would expire, kept: {2}" -f `
+      $recoveryPlan.Total, $recoveryPlan.Expire.Count, $(if ($recoveryKept) { $recoveryKept } else { 'none' }))
+    foreach ($row in $recoveryPlan.MissingTime) {
+      Log "relay retention recovery kept $($row.Ref) $($row.Sha): no deletion time, kept"
+    }
     if (-not $live) {
-      foreach ($row in $plan.Drop) { Log "relay retention would delete: $($row.Name) $($row.Sha) (issue $($row.Issue) closed, $relay2KeepDays+ days old)" }
+      foreach ($row in $recoveryPlan.Expire) {
+        Log "relay retention recovery would expire: $($row.Ref) $($row.Sha) (deleted $($row.DeletedAt))"
+      }
       return
     }
-    $gitExe = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $source = if ($test) { $env:PC_TEST_RELAY2_SOURCE } else { "https://github.com/$relay2Repo" }
-    $gone = 0
-    foreach ($row in $plan.Drop) {
-      if (Cleanup-Paused) { Log 'relay retention stopped: PC pause is active'; break }
-      # Checked again just before the delete: a keep line or queued job added since the plan still keeps the branch.
-      $named = Get-Relay2Named $root
-      if ($named.ContainsKey($row.Name)) { Log "relay retention kept $($row.Name): $($named[$row.Name])"; continue }
-      $why = ''
-      try {
-        if ([string](Invoke-Relay2Gh @("repos/rcbailey12/voidsworn/issues/$($row.Issue)")).state -cne 'closed') { $why = 'its issue is open again' }
-        elseif ((Get-Relay2OpenPrIssues).Contains($row.Issue)) { $why = 'an open pull request now names its issue' }
-      } catch { $why = "GitHub could not confirm it again ($($_.Exception.Message))" }
-      if ($why) { Log "relay retention kept $($row.Name): $why"; continue }
-      # The named recovery copy first: if it cannot be made, nothing is deleted.
-      $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref',"refs/relay2-deleted/$($row.Name)",$row.Sha)
-      if ($gitExit -ne 0) { Log "relay retention kept $($row.Name): the PC recovery copy could not be made"; continue }
-      $ea = $ErrorActionPreference
-      try {
-        $ErrorActionPreference = 'Continue'
-        $o = @(& $gitExe --git-dir $relay2Mirror push -q "--force-with-lease=refs/heads/$($row.Name):$($row.Sha)" $source ":refs/heads/$($row.Name)" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
-      } finally { $ErrorActionPreference = $ea }
-      if ($code -ne 0) { Log "relay retention kept $($row.Name): GitHub refused the delete ($(($o | Select-Object -First 2) -join ' '))"; continue }
-      $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',"refs/heads/$($row.Name)",$row.Sha)
-      $gone++
-      Log "relay retention deleted: $($row.Name) $($row.Sha) (issue $($row.Issue) closed; PC copy refs/relay2-deleted/$($row.Name))"
+    $expired = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($row in $recoveryPlan.Expire) {
+      if (Cleanup-Paused) { Log 'relay retention recovery stopped: PC pause is active'; break }
+      $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',$row.Ref,$row.Sha)
+      if ($gitExit -eq 0) {
+        $expired[$row.Ref] = $row.Sha
+        Log "relay retention recovery expired: $($row.Ref) $($row.Sha) (deleted $($row.DeletedAt))"
+      } else {
+        Log "relay retention recovery kept $($row.Ref): ref moved or could not be dropped"
+      }
     }
-    Log "relay retention deleted $gone of $($plan.Drop.Count) branch(es) on voidsworn-relay-2"
+    if ($expired.Count) {
+      try { Remove-Relay2DeletedTimes $relay2Mirror $expired }
+      catch { Log "relay retention recovery warning: could not update ${relay2DeletedTimesFile}: $($_.Exception.Message)" }
+    }
+    Log "relay retention recovery expired $($expired.Count) of $($recoveryPlan.Expire.Count) recovery ref(s)"
   } finally { if ($lock) { $lock.Dispose() } }
 }
