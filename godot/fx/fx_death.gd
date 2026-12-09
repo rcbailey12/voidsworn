@@ -23,6 +23,7 @@ const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, fact
 const LABELS := preload("res://fx/fx_destruct_labels.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 
 const HULL_LAYER := 1
@@ -2141,7 +2142,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"plan": layout["plan"], "authored": s.hull.authored,
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
-	inputs["seam_tell"] = s.faction == "voidsworn" and s.death_big
+	inputs["seam_tell"] = (s.faction == "voidsworn" or MERIDIAN.active(s)) and s.death_big   # issue 3139: Meridian too
 	if not label_layout.is_empty():
 		label_layout["faces"] = _label_faces(s, label_layout)
 		label_layout["scorch_r"] = minf(s.hull.W, s.hull.L * 0.12) * 0.5
@@ -3891,8 +3892,11 @@ class SectionFit:
 	func inside(p: Vector3) -> bool:
 		if is_same(envelope, null): return true
 		if not enclosed.has(p):
-			# The tear can leave a hole in one axis. Two opposing hits on either section axis still enclose the point.
-			enclosed[p] = (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
+			# Require cross-section enclosure (vertical or beam), never bow-to-stern alone:
+			# on open-ring hulls, fore/aft rays cross empty space between spine and arcs.
+			var cross := (not envelope.intersect_ray(p, Vector3.UP).is_empty() and not envelope.intersect_ray(p, Vector3.DOWN).is_empty()
+				or not envelope.intersect_ray(p, Vector3.FORWARD).is_empty() and not envelope.intersect_ray(p, Vector3.BACK).is_empty())
+			enclosed[p] = cross and (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
 				or not envelope.intersect_ray(p, x).is_empty() and not envelope.intersect_ray(p, -x).is_empty())
 		return enclosed[p]
 
@@ -4148,17 +4152,34 @@ static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVec
 		var q := edge * scale if scale < 1.0 else _section_inset_point(edge, inset)
 		var p := fit.point(q, 0.88)
 		# Pull both sides of the liner inside tapered skin before welding it to the lip.
-		var lip := fit.point(edge.lerp(q, 0.38), 0.13)
+		var lip_uv := edge.lerp(q, 0.38)
+		var lip := fit.point(lip_uv, 0.13)
 		if not fit.inside(lip):
-			lip = _inside_rim(fit, outline[i], lip) if strict_rim else outline[i].move_toward(lip, fit.quantum * 4.0)
+			if strict_rim:
+				lip = _inside_rim(fit, outline[i], lip)
+			else:
+				# Pull a rejected corner inward along the opening, never toward the outside point (issue 3374).
+				var rim_in := fit.point(q, 0.0)
+				lip = fit.point(lip_uv, 0.04)
+				if not fit.inside(lip): lip = fit.point(q, 0.04)
+				if not fit.inside(lip): lip = rim_in
+				if not fit.inside(lip): lip = outline[i].move_toward(rim_in, fit.quantum * 4.0)
+				if not fit.inside(lip): return false
 		if not fit.inside(p):
 			# Step back toward the skin at a tight corner without punching a hole in the backing.
-			for depth: float in [0.66, 0.44, 0.22]:
+			# The Chorus strict path keeps its accepted depths; the other factions may step to the skin (issue 3374).
+			for depth: float in ([0.66, 0.44, 0.22] if strict_rim else [0.66, 0.44, 0.22, 0.08, 0.0]):
 				p = fit.point(q, depth)
 				if fit.inside(p): break
-			# Where no depth fits, taper the liner back to the existing skin edge.
+			# Where no depth fits, pull inward along the opening instead of stepping toward an outside point.
 			if not fit.inside(p):
-				p = _inside_rim(fit, outline[i], p) if strict_rim else outline[i].move_toward(p, fit.quantum * 8.0)
+				if strict_rim:
+					p = _inside_rim(fit, outline[i], p)
+				else:
+					var rim_in := fit.point(q, 0.0)
+					p = outline[i].move_toward(rim_in, fit.quantum * 8.0)
+					if not fit.inside(p): p = lip
+					if not fit.inside(p): return false
 		has_depth = has_depth or (p - fit.point(q, 0.0)).dot(fit.inward) > fit.quantum * 2.0
 		mouth.append(lip)
 		back.append(p)
@@ -4217,8 +4238,9 @@ static func _section_clear_backing(fit: SectionFit, back: PackedVector3Array, mo
 		for j in range(i, i + 3): close[indices[j]] = true
 	for i: int in close:
 		var toward := mouth[i] - back[i]
-		# Do not pull a backing across its room to fix a subpixel contact.
-		back[i] += fit.inward * (-minf(gap * 3.0, maxf(0.0, -toward.dot(fit.inward)) * 0.12))
+		# Do not pull a backing across its room to fix a subpixel contact, and never push it outside the envelope.
+		var moved := back[i] + fit.inward * (-minf(gap * 3.0, maxf(0.0, -toward.dot(fit.inward)) * 0.12))
+		if fit.inside(moved): back[i] = moved
 
 
 static func _section_inset_point(edge: Vector2, inset: Array[PackedVector2Array]) -> Vector2:
@@ -5294,9 +5316,14 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	m.set_shader_parameter("grow", grow[0])
 	m.set_shader_parameter("half_span", grow[1])
 	m.set_shader_parameter("centre", s.hull.c)
-	m.set_shader_parameter("lift", minf(s.hull.L * 0.0006, 0.025))
-	var rim := dcol(s, "rim", Color.WHITE)
+	var merid := MERIDIAN.active(s)
+	# Issue 3139 r3 (Neon look 3139r2 item 5): a Meridian tell sits a little proud of stepped decks, in saturated blue.
+	m.set_shader_parameter("lift", minf(s.hull.L * 0.0015, MERIDIAN.TELL_LIFT) if merid else minf(s.hull.L * 0.0006, 0.025))
+	m.set_shader_parameter("lift_px", MERIDIAN.TELL_LIFT_PX if merid else 0.35)
+	var rim := MERIDIAN.TELL if merid else dcol(s, "rim", Color.WHITE)
 	m.set_shader_parameter("pigment", Vector3(rim.r, rim.g, rim.b))
+	var tip := MERIDIAN.TIP if merid else Color(1.0, 0.46, 0.16)
+	m.set_shader_parameter("tip_col", Vector3(tip.r, tip.g, tip.b))
 	var node := MeshInstance3D.new()
 	node.name = "SunwardCutTell"
 	node.mesh = mesh
@@ -5380,7 +5407,8 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		m.set_shader_parameter("tip", Vector3(tip.r, tip.g, tip.b))
 	elif cause == "cut":
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
-	if s.faction == "voidsworn":
+	# Issue 3139: the Meridian tell also traces the exact cut seams (ice blue, white-cyan tip), as Sunward's does.
+	if s.faction == "voidsworn" or MERIDIAN.active(s):
 		s.set_meta("death_exact_tell", true)
 	if s.faction != "ithar":
 		_set_death_overlays(s, m)
@@ -5572,6 +5600,33 @@ static func _queue_chain_blasts(fx, s, T: float, tl: DeathTimeline, cause: Strin
 	if s.has_meta("glass_tell_origin"): return
 	for i in tl.chain.size():
 		fx.later(T + float(tl.chain[i]), _chain_blast.bind(fx, s, i, tl, cause, T))
+	# Issue 3139 run 6: enrich Meridian's pre-split tell (+0.5 to +2.0 s) with authored capacitor pops, spark bursts
+	# and short seam arcs along the exact cut lines without touching fx.rng.
+	if MERIDIAN.active(s) and tl.cut >= 0.7:
+		var beats: Array = MERIDIAN.TELL_BEATS_BIG if s.death_big else MERIDIAN.TELL_BEATS_SMALL
+		for i in beats.size():
+			var at := float(beats[i]) * tl.cut
+			if at < tl.cut - 0.06:
+				fx.later(T + at, _meridian_tell_beat.bind(fx, s, i, beats.size()))
+
+
+static func _meridian_tell_beat(fx, s, i: int, total: int) -> void:
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
+	var line_b: bool = s.has_meta("death_line_b") and i % 2 == 1
+	var frac := lerpf(-0.72, 0.72, (float(i) + 0.5) / float(maxi(total, 1)))
+	var hit := _tear_point(s, frac, line_b)
+	if hit.is_empty(): hit = _tear_point(s, frac * 0.5, line_b)
+	if hit.is_empty(): hit = _tear_point(s, 0.0, false)
+	if hit.is_empty(): return
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
+	var p: Vector3 = pose * (hit["p"] as Vector3)
+	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
+	var p2 := Vector3.INF
+	var span := 0.34 if i % 2 == 0 else -0.34
+	var hit2 := _tear_point(s, clampf(frac + span, -0.82, 0.82), line_b)
+	if not hit2.is_empty():
+		p2 = pose * (hit2["p"] as Vector3)
+	MERIDIAN.tell_beat(fx, s, p, n, pose, i, p2)
 
 
 # Issue 1875: instead of walking the tear, the explosions start at the killing hit and run lengthwise over the
@@ -5642,7 +5697,10 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	# The pilot's short soot release grows from the crack. Do not send a detached wisp out ahead of it.
 	if fx.quality != "low":
 		var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-		if not _sunward_tear(s) and s.faction != "ithar":
+		if MERIDIAN.active(s):
+			MERIDIAN.chain_sparks(fx, s, p, n, inherited)   # issue 3139 r4: no white cotton puff
+			fx.rng.randf()   # the puff's draw, so the shared sequence stays as it was
+		elif not _sunward_tear(s) and s.faction != "ithar":
 			fx.spr(p + n * s.hull.L * 0.02, fx.now, 0.55, boom_col(s, "spark", FLOOK_W.core(s.faction)), 2.5, s.hull.L * 0.012, s.hull.L * 0.06, 20, inherited + n * s.hull.L * 0.25, 1.2)
 	if s.death_tier == "capital":
 		s.set_meta("death_jolt", fx.now)
@@ -5676,8 +5734,11 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	core.death_body(fx, src, p, n, fx.now, tier, soft, frame, px / core.death_pixels(tier), 0.27)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
 	if not compact:
-		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
-		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
+		# Issue 3139: a Meridian pop is crisp, no gas clump; it still rolls the clump's draws (dry), so the shared and the
+		# ship's own random sequences, and every chip and wreck spin rolled from them, stay as they were (r3).
+		var dry := MERIDIAN.active(src)
+		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1, dry)
+		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3, dry)
 	if tell:
 		fx.light(p, fx.now, 0.13, 1.8, tint, 3, CORE_LIGHT_REACH[src.death_tier] * share)
 	else:
@@ -5912,7 +5973,8 @@ static func _death_rng(s) -> RandomNumberGenerator:
 
 # Issue 484: unequal smoke pictures leave the blast at staggered times. Prefer the asymmetric baked seed and
 # stretch the small round ones, so the secondary blasts don't leave a ring of matching puffs.
-static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float, frame, delay: float, lo: int, hi: int) -> void:
+static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float, frame, delay: float, lo: int, hi: int,
+		dry := false) -> void:
 	if dsmoke(src) <= 0.0: return   # R367: a faction whose death has no smoke (the Glasswrights)
 	if not p.is_finite(): return
 	var r := _death_rng(src)
@@ -5932,7 +5994,7 @@ static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float
 			"shape": Vector2(r.randf_range(1.2, 1.6), r.randf_range(0.6, 0.85)) if seed_i != 0 else Vector2(r.randf_range(0.85, 1.25), r.randf_range(0.85, 1.25))}
 		var t: float = delay + (0.0 if j == 0 else r.randf_range(0.04, 0.32))
 		var l: float = life * r.randf_range(0.75, 1.0)
-		fx.later(fx.now + t, _smoke_one.bind(fx, src, p, size, l, frame, vel, look))
+		if not dry: fx.later(fx.now + t, _smoke_one.bind(fx, src, p, size, l, frame, vel, look))
 
 
 static func _smoke_one(fx, src, p: Vector3, px: float, life: float, frame, vel: Vector3, _look: Dictionary) -> void:
@@ -5965,6 +6027,7 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
 	# One light spills across both faces from just inside the open joint. The fire still starts on the lip.
 	var light_at := p + (frame * joint - p).limit_length(float(s.hull.L) * 0.10) if joint.is_finite() else p
+	if joint.is_finite() and MERIDIAN.active(s): light_at = frame * joint   # issue 3139 r3: the bar sits on the joint, not the bite
 	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w, light_at)
 	fx.resolve_death_core(s, true)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
@@ -6154,6 +6217,9 @@ static func _arcs(fx, s) -> void:
 	s.set_meta("death_arcs", [])
 	for j in n:
 		fx.later(fx.now + 0.36 * float(j) / float(n), _arc_strike.bind(fx, s, weakref(nodes[0]), weakref(nodes[1])))
+	if MERIDIAN.active(s):
+		s.set_meta("death_ticks", [])
+		MERIDIAN.late_ticks(fx, s, nodes[0], nodes[1])   # issue 3139: late capacitor ticks in the drifting halves
 
 
 static func _arc_strike(fx, s, ra: WeakRef, rb: WeakRef) -> void:
@@ -6177,8 +6243,15 @@ static func _arc_strike_inner(fx, s, ra: WeakRef, rb: WeakRef) -> void:
 	if d < 1e-3: return
 	var L: float = s.hull.L
 	var col := dcol(s, "spark", FLOOK_W.core(s.faction))
-	fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
-	load("res://fx/layers/flash.gd").contact_pop(fx, a, Vector3.UP, fx.now, 0.12, col, 2.4, L * 0.03, 8.0, s)
+	if MERIDIAN.active(s):
+		# Issue 3139 r3 (Neon look 3139r2 item 2): kinked capacitor bolts with a fork, never the weapon ribbon's straight
+		# needles and 64 px slab. Burn the ribbon's and the contact pop's draws (one each) so the shared sequence stays as it was.
+		MERIDIAN.arc(fx, s, a, b)
+		fx.rng.randf()
+		fx.rng.randf()
+	else:
+		fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
+		load("res://fx/layers/flash.gd").contact_pop(fx, a, Vector3.UP, fx.now, 0.12, col, 2.4, L * 0.03, 8.0, s)
 	(s.get_meta("death_arcs", []) as Array).append([a, b, na, nb])
 
 
@@ -6713,7 +6786,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			_make_frags(fx, s, wreck, job, pieces, n_main, xf, inherited, T, T + tl.core_delay)
 			fx.later(T + tl.core_delay, _throw_frags.bind(fx, s, wreck, plan, weakref(lip), tl))
 		var joint := Vector3.INF
-		if tl.core_delay == 0.0 and not plan.is_empty(): joint = plan["breaks"][_first_crack(s, plan)]["at"]
+		if (tl.core_delay == 0.0 or MERIDIAN.active(s)) and not plan.is_empty(): joint = plan["breaks"][_first_crack(s, plan)]["at"]
 		fx.later(T + tl.core_delay, _big_core.bind(fx, s, weakref(lip), local, R, tint, cause, tl, gas_vents, joint))
 		_schedule_secondaries(fx, s, wreck, pieces, seeds, T, tl)
 		return
@@ -7078,6 +7151,12 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, float(row[1]), hero)
 	if src != null:
 		src.set_meta("ls_core_refused", not allowed)
+	if not authored and staged and MERIDIAN.active(src):
+		# Issue 3139 (Neon 3116 sec 3.2): a capacitor bar inside the parting gap, its cold held light and mist.
+		var soft: bool = fx.reduce_flashing or not allowed
+		var blast_shadow: bool = staged and not soft and band in ["cruiser", "capital"]
+		MERIDIAN.split(fx, src, p, away, soft, frame, CORE_LIGHT_REACH[band], light_at, blast_shadow)
+		return false
 	if not authored:
 		var core = load("res://fx/layers/core.gd")
 		var soft: bool = fx.reduce_flashing or not allowed

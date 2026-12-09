@@ -5,7 +5,7 @@
 //   A. the Codex build model named in a doc differs from the one pin (CODEX_MODEL in tools/pc/codex_issue.bat);
 //   B. a Codex lane count or lane range differs from facts.json;
 //   C. LOOP.md or a LATEST file does not follow the Board log format;
-//   D. a line in LOOP.md "The seats" holds a seat OFF or paused past a date, or a ruling or RULEBOOK expiry has passed;
+//   D. a line in LOOP.md "The seats" or HANDOFF.md section 0 holds a seat OFF or paused past a date, or a ruling or RULEBOOK expiry has passed;
 //   E. a FINDINGS row from R281 on says it overrides, replaces or supersedes R<n>, and R<n>'s status cell does
 //      not say SUPERSEDED (RULEBOOK 0.10). From R537 on, this also covers narrowing and qualified replacements;
 //   F. a workflow stops delegating push routing, a branch prefix is missing from RULEBOOK 2.4, or a seat label
@@ -98,6 +98,18 @@ function loopSection(text, heading) {
   return { body, offset: text.slice(0, start).split('\n').length - 1 };
 }
 
+function checkSeatDates(file, body, offset, today) {
+  const fails = [];
+  body.split('\n').forEach((line, i) => {
+    if (!/\b(OFF|off|paused|pause)\b/.test(line)) return;
+    for (const m of line.matchAll(/\b(?:until|till|reset|refresh)\b[^.;]{0,60}?\b(?:about |around )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})\b/g)) {
+      const when = new Date(Date.UTC(today.getUTCFullYear(), MONTHS[m[1].toLowerCase()], Number(m[2])));
+      if (when < today) fails.push('D ' + file + ':' + (offset + i + 1) + ' holds a seat "' + m[0].slice(0, 60) + '"; that date has passed: rewrite the seat line from the live state');
+    }
+  });
+  return fails;
+}
+
 function checkLoop(root, today) {
   const fails = [];
   let loop;
@@ -106,13 +118,12 @@ function checkLoop(root, today) {
   } catch (error) { return ['C ' + error.message]; }
   try { readLatest(root); } catch (error) { fails.push('C ' + error.message); }
   const { body, offset } = loopSection(unquote(loop), 'The seats');
-  body.split('\n').forEach((line, i) => {
-    if (!/\b(OFF|off|paused|pause)\b/.test(line)) return;
-    for (const m of line.matchAll(/\b(?:until|till|reset|refresh)\b[^.;]{0,60}?\b(?:about |around )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})\b/g)) {
-      const when = new Date(Date.UTC(today.getUTCFullYear(), MONTHS[m[1].toLowerCase()], Number(m[2])));
-      if (when < today) fails.push('D contrib/opus/LOOP.md:' + (offset + i + 1) + ' holds a seat "' + m[0].slice(0, 60) + '"; that date has passed: rewrite the seat line from the live state');
-    }
-  });
+  fails.push(...checkSeatDates('contrib/opus/LOOP.md', body, offset, today));
+  const handoff = readIf(root, 'HANDOFF.md');
+  if (handoff !== null) {
+    const s0 = loopSection(unquote(handoff), '0\\.');
+    fails.push(...checkSeatDates('HANDOFF.md', s0.body, s0.offset, today));
+  }
   return fails;
 }
 
@@ -278,6 +289,8 @@ function fixture(bad, opts = {}) {
       + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
       + 'A temporary rule. Expires: ' + (bad ? '2026-11-24' : '2026-11-25') + '\n',
     'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and E are code only).\n' : '- **Lane**: a queue (lanes C to D are code only).\n',
+    'HANDOFF.md': '## 0. Start here\n' + (bad ? '- **Neon: paused** until Nov 20.\n' : '- **Neon: on.**\n')
+      + '## 1. Older\n- **Old: paused** until Nov 1.\n',
     'contrib/opus/LOOP.md': '## The seats\n' + (bad ? '- **API arms: OFF** until the monthly refresh, about Nov 21.\n' : '- **API arms: on** (R446).\n')
       + '## Current state\n<!-- latest -->\n',
     'contrib/opus/findings/R300.md': '| R300 | old seat rule | ' + (bad ? 'STANDING' : 'SUPERSEDED by R449') + ' |\n',
@@ -302,6 +315,7 @@ if (require.main === module) {
     ok = ok && fired;
   }
   for (const [label, expected] of [
+    ['D reports a passed seat pause in HANDOFF section 0', /^D HANDOFF\.md:2 holds a seat "until Nov 20"/],
     ['D reports a passed ruling expiry', /^D contrib\/opus\/findings\/R537\.md:1 expiry 2026-11-24/],
     ['D reports a passed RULEBOOK expiry', /^D docs\/RULEBOOK\.md:\d+ expiry 2026-11-24/],
     ['E catches a narrowing with an unmarked target', /^E contrib\/opus\/findings\/R301\.md:1 R301 is overridden by R537/],

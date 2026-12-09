@@ -372,6 +372,13 @@ Built (issue 1399, round 2), at the same punch level:
 - Hegemony Navy (arc): blue-white fire, smoke kept at a quarter; as the pieces part, blue-white lightning (the shared
   lightning ribbon) jumps the gap for a third of a second, each bolt from a point on one piece's torn face to a point on the other's (four,
   ten or fourteen by class); steel-blue rims.
+  Issue 3139 run 1 (Neon 3116 sec 3.2, the Meridian pilot; godot/fx/layers/meridian.gd) replaces its fire: no core card
+  and never the round GUTTER glow ball. The exact cut seams light ice blue with a white-cyan tip (the Sunward seam tell);
+  each chain blast and wreck pop is a small capacitor pop (a tight cyan-white bar along the hull, two hairline arcs
+  across the seam, crisp sparks, no gas clump); the split is a tight bar inside the parting gap, its half length at most
+  0.45 of the beam, with a shorter fork across it and a cold blue-white light held 0.6 s on both torn faces; the gap
+  arcs fork; slate coolant mist (the shared vent gas) leaves the gap from +0.5 s; three late capacitor ticks snap between
+  the drifting halves to about +1.8 s. A Directorate station's fall (no ship) still uses the shared core.
 - Ashfall Hullbreakers (patch): dirty red fire, smoke kept at about half (soot is theirs); during the tell patch plates tear
   loose from scattered spots and spin off (two, four or six by class); red rims.
 Built (issue 1586, fx/fx_death_beats.gd; beats from the shared pools, no new nodes or materials): Sunward ember ticks on
