@@ -38,10 +38,15 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
 - The push makes GitHub open the pull request by itself (.github/workflows/auto_pr.yml, for those branch shapes) and run the
   checks once (.github/workflows/checks.yml: standing checks, no em dashes in changed files, Godot rules parity, Godot game
   checks; a docs-only push skips the Godot jobs, "All checks" is the one mark to read, a conflict with main fails, RULEBOOK
-  12.3, R386). A `claude/**` push starts no checks (issue 3050): auto_pr.yml does not open its pull request, and once the
-  thread opens one by hand, claude_pr_checks.yml starts checks.yml for the PR head on open and on every later push. A branch with any other name gets no automatic checks: open its pull request by hand, then start them by hand
-  (Actions tab, "checks", "Run workflow"; or `gh workflow run checks.yml --ref <branch>`). The Board reviews and merges;
-  nobody merges their own pull request except the Board (R452; RULEBOOK 2.2).
+  12.3, R386). When a pushed `*/issue-N` (or `*/issue-N-<arm>`) branch is not an explicit `-look` or `-clips` review-record arm
+  and an open same-repo non-look pull request already tracks issue N (by `*/issue-N` branch name or `Issue N:` title prefix,
+  matched via `tools/ci/pr_dedup.js`), auto_pr.yml skips opening a duplicate pull request, posts a notice comment naming the
+  pushed branch and head SHA on the existing PR, and logs the existing PR URL in the workflow summary (issue 3512); explicit
+  `-look` and `-clips` arm branches still open their own review-record PR. A `claude/**` push starts no checks (issue 3050):
+  auto_pr.yml does not open its pull request, and once the thread opens one by hand, claude_pr_checks.yml starts checks.yml for
+  the PR head on open and on every later push. A branch with any other name gets no automatic checks: open its pull request by
+  hand, then start them by hand (Actions tab, "checks", "Run workflow"; or `gh workflow run checks.yml --ref <branch>`). The
+  Board reviews and merges; nobody merges their own pull request except the Board (R452; RULEBOOK 2.2).
 - Codex runs locally on the PC only, in up to twelve lanes, with C to L code only (RULEBOOK 2.7, R514). Cloud tasks cannot
   pin the model (R268). The Board launches Codex jobs through the PC queue. See LOOP.md "The seats" for live lane assignments.
 - Every issue opens with this fixed block, so any agent can pick it up without asking:

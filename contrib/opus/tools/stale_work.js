@@ -10,7 +10,8 @@
 //
 // Rules (each one a list in the report):
 //   1 job branch, no PR: a branch that auto_pr's branch policy covers (tools/ci/plan.js routes), whose tip commit is the head of no pull request
-//     on that branch in any state, with a tip dated 15 minutes to 14 days ago (REST exposes commit time, not push time).
+//     on that branch in any state and whose issue has no open non-look build PR (tools/ci/pr_dedup.js, issue 3512), with a tip dated 15 minutes
+//     to 14 days ago (REST exposes commit time, not push time).
 //     Live mode confirms the tip is ahead of the default branch before reporting or dispatching it.
 //   2 partial runs: <branch>-partial older than 24 hours whose full branch does not contain the partial tip.
 //   3 open PRs: green and untouched for 12 hours (waiting on a merge), red for 24 hours (waiting on a fix).
@@ -26,6 +27,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const waiting = require('./waiting_work.js');
 const pcStatus = require('./pc_status_check.js');
+const { findOpenBuildPrForBranch } = require('../../../tools/ci/pr_dedup.js');
 
 const HOUR = 3600e3;
 const SEAT_PREFIX = /^(codex|work|opus|muse|neon|claude|deepseek|sonnet)\//;
@@ -80,7 +82,11 @@ function analyze(data, patterns, now, containsPartial = () => false) {
     }
     if (prHeads.has(b.name + ':' + b.sha) || openHeads.has(b.name)) continue;
     if (!Number.isFinite(a) || a < 0.25 || a > 14 * 24) continue;
-    if (covered(patterns, b.name)) out.noPr.push({ branch: b.name, sha: b.sha, age: a, issue: issueOf(b.name) });
+    if (covered(patterns, b.name)) {
+      if (!findOpenBuildPrForBranch(b.name, localPulls)) {
+        out.noPr.push({ branch: b.name, sha: b.sha, age: a, issue: issueOf(b.name) });
+      }
+    }
     // A seat's branch that auto_pr's patterns miss (neon/holistic-and-looks-1123 sat with no PR): listed, never sent.
     else if (SEAT_PREFIX.test(b.name) && !/^muse\/wip-|\/pin-/.test(b.name)) out.unseen.push({ branch: b.name, sha: b.sha, age: a });
   }
@@ -142,12 +148,14 @@ function fetchGithub(repo, now, request = gh) {
   const pulls = jsonLines(request(['api', `repos/${repo}/pulls?state=all&per_page=100&sort=updated&direction=desc`, '--paginate', '--jq',
     `.[] | {number, state, merged_at, updated_at, head: .head.ref, head_sha: .head.sha, title, body, local_head: (((.head.repo.full_name // "") | ascii_downcase) == ${JSON.stringify(repo.toLowerCase())})}`]));
   const patterns = branchPatterns(fs.readFileSync(autoPrPath, 'utf8'));
-  const coveredHeads = new Set(pulls.filter(p => p.local_head).map(p => p.head + ':' + (p.state === 'open' ? '' : p.head_sha)));
-  // Dates only where a rule needs one: branches with no PR at their tip, and partial branches.
+  const localPulls = pulls.filter(p => p.local_head);
+  const coveredHeads = new Set(localPulls.map(p => p.head + ':' + (p.state === 'open' ? '' : p.head_sha)));
+  // Dates only where a rule needs one: branches with no PR at their tip (and no open build PR for their issue), and partial branches.
   const branches = [];
   for (const r of refs) {
     const need = r.name.endsWith('-partial') || (SEAT_PREFIX.test(r.name) &&
-      !coveredHeads.has(r.name + ':') && !coveredHeads.has(r.name + ':' + r.sha));
+      !coveredHeads.has(r.name + ':') && !coveredHeads.has(r.name + ':' + r.sha) &&
+      !(covered(patterns, r.name) && findOpenBuildPrForBranch(r.name, localPulls)));
     // A branch no rule needs a date for gets "now"; no rule reads it.
     r.date = need ? request(['api', `repos/${repo}/commits/${r.sha}`, '--jq', '.commit.committer.date']).trim() : new Date(now).toISOString();
     branches.push(r);
