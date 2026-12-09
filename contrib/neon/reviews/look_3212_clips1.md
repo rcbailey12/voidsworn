@@ -50,30 +50,41 @@ None.
    - `d3212_corsair__c26/f050.png`, screen area `(720..860, 320..380)`: pale untextured underside on the thrown scrap cluster, bit-for-bit identical to `main`.
    - `d3212_hegemony__c26/f050.png` to `f056.png`, screen area `(290..580, 175..375)`: electrical arc ribbons across the break (`godot/fx/fx_death.gd:_arc_strike_inner`), bit-for-bit identical to `main`.
 
-## Ryan's Bar (`docs/RYANS_BAR.md`, R569)
+## Ship Hull Check (Board 06:20Z Dec 8 Rule)
+
+- **Scope and reference images:** Issue #3212 and PR #3215 (`9e768a19`) are effects-only (layer switch defaults and Chorus rupture wiring; zero ship mesh, hull texture, or hardpoint changes, so `### Ships` is `n/a` under Ryan's bar). Neither issue #3212 nor PR #3215 names any ship reference images.
+- **Cam 26 intact-hull audit (`960x540` `f000.png` native frames across all 6 pre-existing cruisers on `main`, untouched by PR #3215):** zero turret-on-vent mounts, zero stacked/jutting bow plate boxes, and zero short-stopping armour courses observed:
+  - **Sunward Crusade (`d3212_voidsworn__c26/f000.png`):** port broadside casemate mounts `(320..470, 195..320)`, starboard sponson mounts `(515..680, 240..395)`, and dorsal turret/ring bosses `(365..565, 210..335)` sit on solid bevelled hull sockets and riveted deck plates (no vent, grate, or louvre field under mounts); tapered bow `(200..465, 360..540)` and longitudinal hull plate courses `(250..745, 70..540)` meet flush with no stacked/jutting bow boxes and no short-stopping courses.
+  - **Ashfall Hullbreakers (`d3212_corsair__c26/f000.png`):** forward port rotary turret `(195..345, 205..325)`, forward starboard twin turret `(420..505, 250..360)`, mid-port twin turret `(360..485, 115..185)`, central rocket box launcher `(395..510, 155..250)`, mid-starboard twin turret `(615..690, 155..245)`, and aft dorsal twin turret `(570..670, 25..105)` all sit on solid cylindrical barbettes or raised plated plinths (no vent, grate, or louvre field under mounts); forward prow `(115..445, 305..540)` and riveted patchwork flank/deck plate courses `(160..765, 65..540)` join flush with no stacked/jutting bow boxes and no short-stopping courses.
+  - **Glasswrights (`d3212_ithar__c26/f000.png`):** center bridge/emitter dome `(355..510, 235..325)` seats cleanly on its solid arched bridge strut (no vent or grate field); twin blown-glass prow tips `(95..220, 385..515)` and `(350..435, 480..540)` and continuous woven pearl-rib lattice framing the glass panels `(185..795, 60..540)` run cleanly with no stacked bow boxes and no short-stopping courses.
+  - **Eclipse (`d3212_deathless__c26/f000.png`):** forward dorsal quad-barrel turret `(295..440, 315..430)`, mid-aft dorsal quad-barrel turret `(470..585, 175..280)`, and stern spine mount `(605..670, 75..150)` sit on raised rounded armored spine plinths (no vent, grate, or louvre field under mounts); prow ring emitter `(220..375, 415..540)` and concentric armored hull ring arcs `(110..765, 70..540)` align flush along their trusses with no stacked/jutting bow boxes and no short-stopping courses.
+  - **Chorus (`d3212_chorus__c26/f000.png`):** organic grown carapace with dorsal spine crest `(315..515, 145..325)` and aft organic tendrils `(520..780, 0..205)`; no mechanical turrets, vents, or panel boxes, and continuous fibrous chitin hide `(105..720, 130..540)` with no short-stopping armour courses.
+  - **Meridian Directorate (`d3212_hegemony__c26/f000.png`):** forward dorsal heavy gun mount `(265..345, 385..470)`, mid-forward dorsal twin turret `(355..415, 310..365)`, and aft stern twin turret `(590..640, 95..135)` all sit on raised solid armored deck plinths (no vent, grate, or louvre field under mounts; bridge radiator fins `(555..620, 140..195)` carry no weapon mount); tapered fore prow `(185..345, 445..540)` and interlocking hull plate courses `(200..735, 85..540)` meet flush with no stacked/jutting bow boxes and no short-stopping courses.
+
+## Ryan's bar
 
 ### All visuals
 
-- 1. Realistic and cinematic: PASS (PR #3215 upgrades Chorus from cartoon lime dots and a flat striped shell to a dark wet organic rupture; the other 5 factions match `main`).
-- 4. No empty-looking husks: PASS (Chorus now opens onto deep dark ribbed interior musculature and taut sinew strands instead of a hollow brown tube shell; all other factions expose detailed interior structure).
-- 5. Feels like an explosion or major hit, not just sliced in half: PASS (Chorus tears with organic debris chunks and umber mist; Sunward, Hullbreakers, Glasswright, Eclipse, and Meridian preserve their full tell, core, and debris breakups).
-- 7. Cohesive, not faked with paint: PASS (Chorus rupture lips seat naturally into the torn chitin edge via `RUPTURE.wound_parts()`, and `scorch` stays off so no flat orange decals appear on broken metal hulls).
-- 12. Scale makes sense with model and hex: PASS (all 6 cruiser bursts, debris chunks, and Chorus rupture tears scale naturally to their hulls at cam 26).
-- 14. Zoomed-in look holds up: PASS (verified at cam 26 close-up at 1:1 native pixels across all 6 factions).
+1. PASS: PR #3215 upgrades Chorus from cartoon lime dots and a flat striped shell to a realistic dark wet organic rupture, while the other 5 factions match `main`.
+4. PASS: Chorus now opens onto deep dark ribbed interior musculature and taut sinew strands instead of a hollow brown tube shell, and all other factions expose detailed interior structure.
+5. PASS: Chorus tears with organic debris chunks and umber mist, and Sunward, Hullbreakers, Glasswright, Eclipse, and Meridian preserve their full tell, core, and debris breakups.
+7. PASS: Chorus rupture lips seat naturally into the torn chitin edge via `RUPTURE.wound_parts()`, and `scorch` stays off so no flat orange decals appear on broken metal hulls.
+12. PASS: All 6 cruiser bursts, debris chunks, and Chorus rupture tears scale naturally to their hulls at cam 26.
+14. PASS: Verified at cam 26 close-up at 1:1 native pixels across all 6 factions with no detail breakdown or glare washout.
 
 ### Ships
 
-- 8, 9, 10, 11: n/a (effects-default PR; no ship meshes, hull textures, or weapon hardpoints changed).
+n/a
 
 ### Effects
 
-- 2. Authored Blender visuals instead of code-generated effects: PASS on PR #3215 delta (removes Chorus's code-drawn `fx.spr(..., 20)` lime orbs in favor of authored rupture tissue, lips, chunks, and mist; pre-existing Corsair tether lines and Meridian arcs on `main` are untouched and tracked under #3303).
-- 3. High quality damage and explosions, no random straight-line sparks: PASS on PR #3215 delta (no straight-line spark regressions introduced; pre-existing Corsair tether lines unchanged from `main`).
-- 6. Clean, weighty, feels like space: PASS (zero-g wreck separation, crisp tumbling debris, restrained Chorus umber mist, no blown-out haze).
+2. PASS: On PR #3215's delta, Chorus moves off code-drawn `fx.spr(..., 20)` lime orbs onto authored rupture tissue, lips, chunks, and mist (pre-existing Corsair tether lines and Meridian arcs on `main` are untouched and tracked under #3303).
+3. PASS: Zero random straight-line sparks or code-spark regressions introduced by PR #3215 (pre-existing Corsair tether lines unchanged from `main`).
+6. PASS: Zero-g wreck separation, crisp tumbling debris, restrained Chorus umber mist, and no blown-out haze.
 
 ### Sound and screens
 
-- 13, 15: n/a (silent look-bench frames; no audio or UI changes).
+n/a
 
 ## Not Checked
 
