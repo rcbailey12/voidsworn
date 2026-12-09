@@ -99,6 +99,7 @@ static func _take(fx, wait: bool) -> int:
 # Quit: every request still out is taken back (blocking), so no texture stays pinned in the loader.
 static func clear_static() -> void:
 	_take(null, true)
+	_pending.clear()
 
 
 static func has(kind: String) -> bool:
