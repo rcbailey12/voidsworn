@@ -79,6 +79,7 @@ function dateTree(file, time) {
 const exists = p => fs.existsSync(p);
 const decision = (log, target) => log.split(/\r?\n/).find(line => line.includes(target + ' (')) || '';
 const resetAllowance = pc => put(path.join(pc, 'janitor.lock'), '0 00000000\n');
+const enableEphemeralLive = pc => put(path.join(pc, 'ephemeral_cleanup_on.txt'), 'enabled by fixture\n');
 
 function makePc(name) {
   const profile = path.join(fixture, name);
@@ -196,6 +197,7 @@ function checkFactsAndHelperDefaults() {
   put(path.join(ssdQueued, 'mesh.glb'), 'queued mesh');
   put(path.join(pc, 'queue', 'q_ssd.bat'), `rem uses job_scratch/ssd_queued\n`);
   dateTree(ssd2Root, new Date(Date.parse(t0) + 120 * 1000));
+  enableEphemeralLive(pc);
 
   const ssdLog = ps(janitor, ['--low-space'], {
     ...ssdEnv,
@@ -242,6 +244,7 @@ function checkOwnershipProcessTreeAndQueue() {
   assert.equal(meta.queueName, 'q_job3399.bat');
 
   const afterExpiry = '2026-12-08T12:00:00Z';
+  enableEphemeralLive(pc);
 
   // Case 3a: Short-lived PowerShell (9001) exited, queue entry still running -> KEPT.
   const treeBatAlive = createTree.filter(p => p.pid !== 9001);
@@ -405,6 +408,7 @@ $r | ConvertTo-Json -Compress
   for (const d of [longDir, shortDir, failRebuildDir, failQueueDir, failUniqueDir]) dateTree(d, written);
   fs.utimesSync(failedBat, written, written);
   fs.utimesSync(failedStatus, written, written);
+  enableEphemeralLive(pc);
 
   // At +20 min (10:20Z): shortDir not yet expired (10:25Z), longDir not expired -> ALL kept.
   resetAllowance(pc);
@@ -569,7 +573,20 @@ function checkUniqueRelaySafetyAndDryRun() {
     assert(exists(d), `dry run must not remove ${d}`);
   }
 
-  // Live run removes ONLY uniqueConfirmed and pureRebuild; keeps everything else intact!
+  // Live run WITHOUT ephemeral_cleanup_on.txt stays report-only: reports every folder and deletes NOTHING.
+  resetAllowance(pc);
+  const reportOnly = ps(janitor, ['--low-space'], { ...pcEnv, PC_TEST_JANITOR_NOW: afterExpiry, PC_TEST_PROCESS_TREE: deadTree });
+  assert.match(decision(reportOnly, uniqueConfirmed), /^ephemeral report only \(would remove; switched off until ephemeral_cleanup_on\.txt exists\):/, reportOnly);
+  assert.match(decision(reportOnly, pureRebuild), /^ephemeral report only \(would remove; switched off until ephemeral_cleanup_on\.txt exists\):/, reportOnly);
+  assert.match(decision(reportOnly, uniqueUnrelayed), /^ephemeral report only \(would keep\):/, reportOnly);
+  assert(!/cleanup freed - ephemeral - [1-9]/.test(reportOnly), `report-only live run must not report freed ephemeral bytes:\n${reportOnly}`);
+  for (const d of [uniqueConfirmed, pureRebuild, uniqueUnrelayed, uniqueBadBytes, mixedScratch, tampered, keptByList, paidTakes, linkedInside, nestedGit]) {
+    assert(exists(d), `report-only live run without switch must not remove ${d}`);
+  }
+
+  // Live run WITH ephemeral_cleanup_on.txt removes ONLY uniqueConfirmed and pureRebuild; keeps everything else intact!
+  enableEphemeralLive(pc);
+  resetAllowance(pc);
   const live = ps(janitor, ['--low-space'], { ...pcEnv, PC_TEST_JANITOR_NOW: afterExpiry, PC_TEST_PROCESS_TREE: deadTree });
   assert(!exists(uniqueConfirmed), `confirmed relayed unique output should be removed\n${live}`);
   assert(!exists(pureRebuild), `pure rebuildable ephemeral folder should be removed\n${live}`);
@@ -581,7 +598,200 @@ function checkUniqueRelaySafetyAndDryRun() {
   }
   assert.equal(fs.readFileSync(preciousFile, 'utf8'), 'precious outside data', 'link target must never be touched');
   assert.equal(fs.readFileSync(path.join(linkedRunTarget, 'stay.txt'), 'utf8'), 'stay', 'linked run target must never be touched');
-  console.log('PASS #3399 (6): unique relay proof, links, keep list, ElevenLabs takes, nested git, and dry-run reporting');
+  console.log('PASS #3399 (6): unique relay proof, links, keep list, ElevenLabs takes, nested git, report-only default, and dry-run reporting');
+}
+
+function checkSingleInventoryRaceAndClaimLock() {
+  const { pc, relaySeed, relayOrigin, relay2Mirror, pcEnv } = makePc('pc-race');
+  const t0 = '2026-12-08T10:00:00Z';
+  const written = new Date('2026-12-08T10:05:00Z');
+  const afterExpiry = '2026-12-08T14:00:00Z';
+  const deadTree = '[]';
+  enableEphemeralLive(pc);
+
+  const createdJson = psBatch(`
+$r = @{}
+$r.relayRace = (New-EphemeralDir -Kind renders -RunId race_relay -CeilingSeconds 600 -MarginSeconds 300 -NowUtc '${t0}').Path
+$r | ConvertTo-Json -Compress
+`, { ...pcEnv, PC_TEST_PROCESS_TREE: deadTree }).trim();
+  const { relayRace } = JSON.parse(createdJson);
+
+  // Confirm initial files for relayRace and tamperRace2 on relay2 origin + mirror.
+  put(path.join(relayRace, 'shot.png'), 'exact relayed pixels');
+  put(path.join(relayRace, 'relay_receipt.txt'), 'relay2/pc-out-ephem3399race race_relay\n');
+
+  git('-C', relaySeed, 'checkout', '-qb', 'pc-out-ephem3399race');
+  put(path.join(relaySeed, 'race_relay/shot.png'), 'exact relayed pixels');
+  put(path.join(relaySeed, 'race_tamper/shot.png'), 'exact relayed pixels');
+  git('-C', relaySeed, 'add', '.');
+  git('-C', relaySeed, 'commit', '-qm', 'relay ephem3399 race');
+  git('-C', relaySeed, 'push', '-q', relayOrigin, 'pc-out-ephem3399race');
+  git('--git-dir', relay2Mirror, 'fetch', '-q', relayOrigin, 'refs/heads/pc-out-ephem3399race:refs/heads/pc-out-ephem3399race');
+
+  // Leftover interrupted quarantine folder must never be auto-swept.
+  const orphanQuarantine = path.join(pc, '_ephemeral', 'job_scratch', '.removing-orphan-1234');
+  put(path.join(orphanQuarantine, 'keep.bin'), 'interrupted');
+
+  for (const d of [relayRace, orphanQuarantine]) dateTree(d, written);
+
+  // R1 (run 2 item 3): insert a unique file right after inventory on a relay-confirmed folder.
+  // The late file AND the whole folder must survive, restored cleanly with "unlisted file" reported.
+  resetAllowance(pc);
+  let log = ps(janitor, ['--low-space'], {
+    ...pcEnv,
+    PC_TEST_JANITOR_NOW: afterExpiry,
+    PC_TEST_PROCESS_TREE: deadTree,
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_TARGET: relayRace,
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_FILE: 'late_clip.png',
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_CONTENT: 'brand new unique clip',
+  });
+  assert(exists(relayRace), `relayRace folder must survive when late unique file appears after inventory\n${log}`);
+  assert(exists(path.join(relayRace, 'late_clip.png')), `late unique file must survive\n${log}`);
+  assert.equal(fs.readFileSync(path.join(relayRace, 'late_clip.png'), 'utf8'), 'brand new unique clip');
+  assert.equal(fs.readFileSync(path.join(relayRace, 'shot.png'), 'utf8'), 'exact relayed pixels');
+  assert.match(decision(log, relayRace), /^ephemeral kept: .*unlisted file in ephemeral folder: late_clip\.png/, log);
+  const rendersEntries = fs.readdirSync(path.join(pc, '_ephemeral', 'renders'));
+  assert(!rendersEntries.some(n => n.startsWith('.removing-')), `no quarantine dir may remain after restore: ${rendersEntries.join(', ')}`);
+  assert(exists(orphanQuarantine), `interrupted quarantine must never be auto-swept\n${log}`);
+  assert.match(decision(log, orphanQuarantine), /interrupted removal quarantine left for inspection/, log);
+
+  // R2: insert a nested unique file inside a brand-new subdir after inventory on a rebuildable folder.
+  // Note: nestedRace was already removed in R1? No, create a fresh one so R1 did not touch it!
+  const nestedRace2 = psBatch(
+    `(New-EphemeralDir -Kind job_scratch -RunId race_nested2 -CeilingSeconds 600 -MarginSeconds 300 -Rebuildable -NowUtc '${t0}').Path`,
+    { ...pcEnv, PC_TEST_PROCESS_TREE: deadTree },
+  ).trim();
+  put(path.join(nestedRace2, 'hull.glb'), 'rebuildable hull');
+  dateTree(nestedRace2, written);
+  resetAllowance(pc);
+  log = ps(janitor, ['--low-space'], {
+    ...pcEnv,
+    PC_TEST_JANITOR_NOW: afterExpiry,
+    PC_TEST_PROCESS_TREE: deadTree,
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_TARGET: nestedRace2,
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_FILE: 'late_sub/late_receipt.txt',
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_CONTENT: 'late nested receipt',
+  });
+  assert(exists(nestedRace2), `nestedRace2 must survive when nested unlisted file appears\n${log}`);
+  assert.equal(fs.readFileSync(path.join(nestedRace2, 'late_sub/late_receipt.txt'), 'utf8'), 'late nested receipt');
+  assert.match(decision(log, nestedRace2), /^ephemeral kept: .*unlisted file in ephemeral folder: late_sub\/late_receipt\.txt/, log);
+
+  // R3: same-size, same-mtime content tampering after inventory on a relay-confirmed folder must keep it.
+  const tamperRace2 = psBatch(
+    `(New-EphemeralDir -Kind renders -RunId race_tamper2 -CeilingSeconds 600 -MarginSeconds 300 -NowUtc '${t0}').Path`,
+    { ...pcEnv, PC_TEST_PROCESS_TREE: deadTree },
+  ).trim();
+  put(path.join(tamperRace2, 'shot.png'), 'exact relayed pixels');
+  put(path.join(tamperRace2, 'relay_receipt.txt'), 'relay2/pc-out-ephem3399race race_tamper\n');
+  dateTree(tamperRace2, written);
+  resetAllowance(pc);
+  log = ps(janitor, ['--low-space'], {
+    ...pcEnv,
+    PC_TEST_JANITOR_NOW: afterExpiry,
+    PC_TEST_PROCESS_TREE: deadTree,
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_TARGET: tamperRace2,
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_FILE: 'shot.png',
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_CONTENT: 'TAMPERED_SAME_LEN_20',
+    PC_TEST_EPHEMERAL_AFTER_INVENTORY_PRESERVE_MTIME: '1',
+  });
+  assert(exists(tamperRace2), `tamperRace2 must survive when inventoried bytes change with same size+mtime\n${log}`);
+  assert.equal(fs.readFileSync(path.join(tamperRace2, 'shot.png'), 'utf8'), 'TAMPERED_SAME_LEN_20');
+  assert.match(decision(log, tamperRace2), /^ephemeral kept: .*ephemeral file changed after inventory: shot\.png/, log);
+
+  // R3b: late nested file slips in right before detach-to-quarantine; post-detach check must reject it
+  // and cleanly restore the quarantined folder back to its original path with zero leftover .removing-* dirs.
+  const detachRace = psBatch(
+    `(New-EphemeralDir -Kind job_scratch -RunId race_detach -CeilingSeconds 600 -MarginSeconds 300 -Rebuildable -NowUtc '${t0}').Path`,
+    { ...pcEnv, PC_TEST_PROCESS_TREE: deadTree },
+  ).trim();
+  put(path.join(detachRace, 'hull.glb'), 'rebuildable hull');
+  dateTree(detachRace, written);
+  resetAllowance(pc);
+  log = ps(janitor, ['--low-space'], {
+    ...pcEnv,
+    PC_TEST_JANITOR_NOW: afterExpiry,
+    PC_TEST_PROCESS_TREE: deadTree,
+    PC_TEST_EPHEMERAL_BEFORE_DETACH_TARGET: detachRace,
+    PC_TEST_EPHEMERAL_BEFORE_DETACH_FILE: 'late_dir/late_frame.png',
+  });
+  assert(exists(detachRace), `detachRace must be restored cleanly when unlisted file appears before detach\n${log}`);
+  assert.equal(fs.readFileSync(path.join(detachRace, 'late_dir/late_frame.png'), 'utf8'), 'late pre-detach unique file');
+  assert.match(decision(log, detachRace), /^ephemeral kept: .*unlisted file in ephemeral folder: late_dir\/late_frame\.png/, log);
+  const scratchEntries = fs.readdirSync(path.join(pc, '_ephemeral', 'job_scratch'));
+  assert(!scratchEntries.some(n => n.startsWith('.removing-race_detach-')), `restored quarantine dir must be gone: ${scratchEntries.join(', ')}`);
+
+  // R4: writer-shared claim lock (Open-EphemeralLock) held by another process keeps the folder,
+  // and releasing the claim lets the next live pass remove it cleanly.
+  const claimDir = psBatch(
+    `(New-EphemeralDir -Kind job_scratch -RunId claim_held_r2 -CeilingSeconds 600 -MarginSeconds 300 -Rebuildable -NowUtc '${t0}').Path`,
+    { ...pcEnv, PC_TEST_PROCESS_TREE: deadTree },
+  ).trim();
+  put(path.join(claimDir, 'hull.glb'), 'held by claim');
+  dateTree(claimDir, written);
+  const lockReady = path.join(fixture, 'claim-ready.txt');
+  const lockStop = path.join(fixture, 'claim-stop.txt');
+  const lockHolderScript = put(path.join(fixture, 'hold-claim.ps1'), [
+    "$ErrorActionPreference = 'Stop'",
+    `. '${ephemeralScript.replace(/'/g, "''")}'`,
+    `$h = Open-EphemeralLock '${claimDir.replace(/'/g, "''")}'`,
+    'try {',
+    `  [IO.File]::WriteAllText('${lockReady.replace(/'/g, "''")}', 'locked')`,
+    `  while (-not (Test-Path -LiteralPath '${lockStop.replace(/'/g, "''")}')) { Start-Sleep -Milliseconds 100 }`,
+    '} finally {',
+    '  if ($h) { $h.Dispose() }',
+    '}',
+  ].join('\n') + '\n');
+  const holder = spawn(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', lockHolderScript], {
+    env: { ...baseEnv, ...pcEnv },
+    cwd: fixture,
+    windowsHide: true,
+    stdio: 'ignore',
+  });
+  try {
+    const deadline = Date.now() + 30000;
+    while (!exists(lockReady) && Date.now() < deadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+    assert(exists(lockReady), 'claim lock holder fixture did not start within 30 s');
+    resetAllowance(pc);
+    log = ps(janitor, ['--low-space'], { ...pcEnv, PC_TEST_JANITOR_NOW: afterExpiry, PC_TEST_PROCESS_TREE: deadTree });
+    assert(exists(claimDir), `held writer-shared claim must keep folder\n${log}`);
+    assert.match(decision(log, claimDir), /^ephemeral kept: .*ephemeral folder lock is held/, log);
+
+    put(lockStop, 'release\n');
+    const exitDeadline = Date.now() + 15000;
+    while (holder.exitCode === null && Date.now() < exitDeadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+    if (holder.exitCode === null) {
+      holder.kill();
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    resetAllowance(pc);
+    log = ps(janitor, ['--low-space'], { ...pcEnv, PC_TEST_JANITOR_NOW: afterExpiry, PC_TEST_PROCESS_TREE: deadTree });
+    assert(!exists(claimDir), `after writer-shared claim is released, expired rebuildable folder should be removed\n${log}`);
+    assert.match(decision(log, claimDir), /^ephemeral removed:/, log);
+  } finally {
+    if (holder.exitCode === null) {
+      try { holder.kill(); } catch { }
+    }
+  }
+
+  // R5: non-plain ephemeral_cleanup_on.txt (directory instead of plain file) fails closed to report-only.
+  fs.unlinkSync(path.join(pc, 'ephemeral_cleanup_on.txt'));
+  fs.mkdirSync(path.join(pc, 'ephemeral_cleanup_on.txt'));
+  const failClosedDir = psBatch(
+    `(New-EphemeralDir -Kind job_scratch -RunId bad_switch -CeilingSeconds 600 -MarginSeconds 300 -Rebuildable -NowUtc '${t0}').Path`,
+    { ...pcEnv, PC_TEST_PROCESS_TREE: deadTree },
+  ).trim();
+  put(path.join(failClosedDir, 'hull.glb'), 'keep on bad switch');
+  dateTree(failClosedDir, written);
+  resetAllowance(pc);
+  log = ps(janitor, ['--low-space'], { ...pcEnv, PC_TEST_JANITOR_NOW: afterExpiry, PC_TEST_PROCESS_TREE: deadTree });
+  assert(exists(failClosedDir), `directory switch file must fail closed to report-only\n${log}`);
+  assert.match(log, /ephemeral cleanup staying report-only:.*not a plain file/, log);
+
+  console.log('PASS #3399 run 2: single inventory proof+removal, unlisted file and tamper survival, writer-shared claim lock, and report-only fail-closed');
 }
 
 function checkLintAndDocs() {
@@ -619,7 +829,7 @@ function checkLintAndDocs() {
   const s33Match = /^3\.3 [\s\S]*?(?=^3\.3a )/m.exec(rulebook);
   assert(s33Match, 'docs/RULEBOOK.md must contain section 3.3');
   const s33 = s33Match[0];
-  for (const needle of ['_ephemeral', 'New-EphemeralDir', 'disk.ephemeralRoot', 'Test-RebuildableOutputFile', 'pc_ephemeral_lint']) {
+  for (const needle of ['_ephemeral', 'New-EphemeralDir', 'disk.ephemeralRoot', 'Test-RebuildableOutputFile', 'pc_ephemeral_lint', 'ephemeral_cleanup_on.txt']) {
     assert(s33.includes(needle), `RULEBOOK 3.3 must document ${needle}`);
   }
   console.log('PASS #3399 (7)(8): pc_ephemeral_lint warns (exit 0) on literal %VT%/voidsworn_test and Join-Path creation, and RULEBOOK 3.3 wording landed');
@@ -628,11 +838,15 @@ function checkLintAndDocs() {
 try {
   if (process.argv.includes('--safety-only')) {
     checkUniqueRelaySafetyAndDryRun();
+    checkSingleInventoryRaceAndClaimLock();
+  } else if (process.argv.includes('--race-only')) {
+    checkSingleInventoryRaceAndClaimLock();
   } else {
     checkFactsAndHelperDefaults();
     checkOwnershipProcessTreeAndQueue();
     checkExpiryAndFailedHold();
     checkUniqueRelaySafetyAndDryRun();
+    checkSingleInventoryRaceAndClaimLock();
     checkLintAndDocs();
     console.log('PASS janitor_ephemeral_tests: all #3399 ephemeral zone checks passed');
   }

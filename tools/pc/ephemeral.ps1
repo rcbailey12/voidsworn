@@ -437,19 +437,38 @@ function Test-EphemeralRelayRefFormat([string]$RelayRef) {
   return ($RelayRef -cmatch '\A(relay2|relay|board)/pc-out-([A-Za-z0-9._-]+) ([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)\z')
 }
 
+function Get-EphemeralLockPath([string]$Path) {
+  if (-not $Path) { throw 'ephemeral lock path is empty' }
+  $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+  return "$full$($script:ephemeralLockFile)"
+}
+
+function Open-EphemeralLock([string]$Path) {
+  $lockPath = Get-EphemeralLockPath $Path
+  $parent = Split-Path -Parent $lockPath
+  if (-not $parent) { throw "ephemeral lock parent missing: $lockPath" }
+  Assert-EphemeralPlainAncestors $parent
+  $null = Assert-EphemeralPlainDir $parent
+  $item = Get-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+  if ($item -and ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    throw "ephemeral lock is not a plain file: $lockPath"
+  }
+  return [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+}
+
 function Write-EphemeralManifestAtomic([string]$ManifestPath, $Manifest) {
   $utf8 = [Text.UTF8Encoding]::new($false)
   $json = ($Manifest | ConvertTo-Json -Depth 6) + "`n"
   $tmp = "$ManifestPath.tmp.$([guid]::NewGuid().ToString('N'))"
   try {
     [IO.File]::WriteAllText($tmp, $json, $utf8)
-    if (Test-Path -LiteralPath $ManifestPath -PathType Leaf) {
+    if ((Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
       [IO.File]::Replace($tmp, $ManifestPath, [NullString]::Value)
     } else {
       [IO.File]::Move($tmp, $ManifestPath)
     }
   } catch {
-    if (Test-Path -LiteralPath $tmp) {
+    if ((Test-Path -LiteralPath $tmp)) {
       try { [IO.File]::Delete($tmp) } catch { }
     }
     throw
@@ -524,43 +543,48 @@ function New-EphemeralDir {
   $null = Assert-EphemeralPlainDir $kindDir
 
   $runDir = Join-Path $kindDir $RunId
-  if (Test-Path -LiteralPath $runDir) {
-    $null = Assert-EphemeralPlainDir $runDir
-    if (Test-Path -LiteralPath (Join-Path $runDir $script:ephemeralManifestFile)) {
-      throw "ephemeral folder already initialized: $runDir"
+  $claimLock = Open-EphemeralLock $runDir
+  try {
+    if ((Test-Path -LiteralPath $runDir)) {
+      $null = Assert-EphemeralPlainDir $runDir
+      if ((Test-Path -LiteralPath (Join-Path $runDir $script:ephemeralManifestFile))) {
+        throw "ephemeral folder already initialized: $runDir"
+      }
+    } else {
+      $null = [IO.Directory]::CreateDirectory($runDir)
+      $null = Assert-EphemeralPlainDir $runDir
     }
-  } else {
-    $null = [IO.Directory]::CreateDirectory($runDir)
-    $null = Assert-EphemeralPlainDir $runDir
-  }
 
-  $startPid = if ($env:PC_RUNNER_TEST -ceq '1' -and $env:PC_TEST_START_PID -cmatch '\A[1-9][0-9]*\z') { [int]$env:PC_TEST_START_PID } else { $PID }
-  $owner = Resolve-EphemeralOwnerInfo -StartPid $startPid -OwnerPid $OwnerPid -QueueEntry $QueueEntry
-  $manifestPath = Join-Path $runDir $script:ephemeralManifestFile
-  $manifest = [ordered]@{
-    version = 1
-    kind = $Kind
-    runId = $RunId
-    rebuildable = $isRebuildable
-    rebuildableKind = $rebuildableKind
-    createdAtUtc = $now.ToString('o')
-    ceilingSeconds = $CeilingSeconds
-    marginSeconds = $MarginSeconds
-    expiresAtUtc = $expiresAt.ToString('o')
-    status = 'active'
-    exitCode = $null
-    finishedAtUtc = ''
-    failedAtUtc = ''
-    jobKey = if ($JobKey) { $JobKey } else { "$Kind/$RunId" }
-    issue = $Issue
-    queueDir = $owner.QueueDir
-    queueName = $owner.QueueName
-    relayRef = $RelayRef
-    launcherPid = $PID
-    ownerProcess = $owner.OwnerProcess
-    processTreeRoots = @($owner.ProcessTreeRoots)
+    $startPid = if ($env:PC_RUNNER_TEST -ceq '1' -and $env:PC_TEST_START_PID -cmatch '\A[1-9][0-9]*\z') { [int]$env:PC_TEST_START_PID } else { $PID }
+    $owner = Resolve-EphemeralOwnerInfo -StartPid $startPid -OwnerPid $OwnerPid -QueueEntry $QueueEntry
+    $manifestPath = Join-Path $runDir $script:ephemeralManifestFile
+    $manifest = [ordered]@{
+      version = 1
+      kind = $Kind
+      runId = $RunId
+      rebuildable = $isRebuildable
+      rebuildableKind = $rebuildableKind
+      createdAtUtc = $now.ToString('o')
+      ceilingSeconds = $CeilingSeconds
+      marginSeconds = $MarginSeconds
+      expiresAtUtc = $expiresAt.ToString('o')
+      status = 'active'
+      exitCode = $null
+      finishedAtUtc = ''
+      failedAtUtc = ''
+      jobKey = if ($JobKey) { $JobKey } else { "$Kind/$RunId" }
+      issue = $Issue
+      queueDir = $owner.QueueDir
+      queueName = $owner.QueueName
+      relayRef = $RelayRef
+      launcherPid = $PID
+      ownerProcess = $owner.OwnerProcess
+      processTreeRoots = @($owner.ProcessTreeRoots)
+    }
+    Write-EphemeralManifestAtomic $manifestPath $manifest
+  } finally {
+    if ($claimLock) { $claimLock.Dispose() }
   }
-  Write-EphemeralManifestAtomic $manifestPath $manifest
   return [pscustomobject]@{
     Path = $runDir
     ManifestPath = $manifestPath
@@ -577,30 +601,36 @@ function Complete-EphemeralDir {
     [string]$NowUtc = ''
   )
   $dir = Assert-EphemeralPlainDir $Path
-  $manifestPath = Join-Path $dir.FullName $script:ephemeralManifestFile
-  $mItem = Get-Item -LiteralPath $manifestPath -Force -ErrorAction Stop
-  if ($mItem -isnot [IO.FileInfo] -or ($mItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw "ephemeral manifest is not a plain file: $manifestPath"
-  }
   if ($RelayRef -and -not (Test-EphemeralRelayRefFormat $RelayRef)) {
     throw "invalid RelayRef '$RelayRef'"
   }
-  $now = Get-EphemeralNow $NowUtc
-  $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($manifestPath)) -ErrorAction Stop
-  $doc | Add-Member -NotePropertyName exitCode -NotePropertyValue $ExitCode -Force
-  $doc | Add-Member -NotePropertyName finishedAtUtc -NotePropertyValue $now.ToString('o') -Force
-  if ($ExitCode -eq 0) {
-    $doc | Add-Member -NotePropertyName status -NotePropertyValue 'passed' -Force
-  } else {
-    $doc | Add-Member -NotePropertyName status -NotePropertyValue 'failed' -Force
-    $doc | Add-Member -NotePropertyName failedAtUtc -NotePropertyValue $now.ToString('o') -Force
-    $failedPath = Join-Path $dir.FullName $script:ephemeralFailedFile
-    $key = if ($doc.jobKey) { ([string]$doc.jobKey -replace '[\r\n]', ' ').Trim() } else { "$($doc.kind)/$($doc.runId)" }
-    [IO.File]::WriteAllText($failedPath, $key, [Text.UTF8Encoding]::new($false))
+  $claimLock = Open-EphemeralLock $dir.FullName
+  try {
+    $dir = Assert-EphemeralPlainDir $dir.FullName
+    $manifestPath = Join-Path $dir.FullName $script:ephemeralManifestFile
+    $mItem = Get-Item -LiteralPath $manifestPath -Force -ErrorAction Stop
+    if ($mItem -isnot [IO.FileInfo] -or ($mItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "ephemeral manifest is not a plain file: $manifestPath"
+    }
+    $now = Get-EphemeralNow $NowUtc
+    $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($manifestPath)) -ErrorAction Stop
+    $doc | Add-Member -NotePropertyName exitCode -NotePropertyValue $ExitCode -Force
+    $doc | Add-Member -NotePropertyName finishedAtUtc -NotePropertyValue $now.ToString('o') -Force
+    if ($ExitCode -eq 0) {
+      $doc | Add-Member -NotePropertyName status -NotePropertyValue 'passed' -Force
+    } else {
+      $doc | Add-Member -NotePropertyName status -NotePropertyValue 'failed' -Force
+      $doc | Add-Member -NotePropertyName failedAtUtc -NotePropertyValue $now.ToString('o') -Force
+      $failedPath = Join-Path $dir.FullName $script:ephemeralFailedFile
+      $key = if ($doc.jobKey) { ([string]$doc.jobKey -replace '[\r\n]', ' ').Trim() } else { "$($doc.kind)/$($doc.runId)" }
+      [IO.File]::WriteAllText($failedPath, $key, [Text.UTF8Encoding]::new($false))
+    }
+    if ($RelayRef) { $doc | Add-Member -NotePropertyName relayRef -NotePropertyValue $RelayRef -Force }
+    Write-EphemeralManifestAtomic $manifestPath $doc
+    return $doc
+  } finally {
+    if ($claimLock) { $claimLock.Dispose() }
   }
-  if ($RelayRef) { $doc | Add-Member -NotePropertyName relayRef -NotePropertyValue $RelayRef -Force }
-  Write-EphemeralManifestAtomic $manifestPath $doc
-  return $doc
 }
 
 # CLI entrypoint when invoked directly (never runs when dot-sourced).

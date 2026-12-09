@@ -7,9 +7,102 @@
 #   - Expiry uses the job's own ceiling plus margin (never a flat 4 h).
 #   - Failed runs follow the RULEBOOK 3.3 24-hour failed-run hold.
 #   - Unique outputs stay until confirmed byte-for-byte on an origin relay branch.
+#   - One single inventory is used for proof, final validation, and removal (never re-enumerated to sweep).
+#     Any unlisted or changed file keeps the whole folder and reports "unlisted file" / changed.
+#   - Live cleanup holds the writer-shared claim (<run-id>.ephemeral-lock) through final validation,
+#     detaching to a sibling quarantine name, re-verification, and inventory-only removal (zero gap).
 #   - Links, nested .git, the Board keep list and ElevenLabs take folders are never touched.
-#   - Dry runs report every ephemeral folder decision without writing locks or deleting anything.
+#   - Live runs stay report-only until the Board creates voidsworn_test\ephemeral_cleanup_on.txt.
 . (Join-Path $PSScriptRoot 'ephemeral.ps1')
+
+$script:ephemeralCleanSwitch = 'ephemeral_cleanup_on.txt'
+
+function Test-EphemeralLiveSwitch($pcRoot) {
+  $switchPath = Join-Path $pcRoot $script:ephemeralCleanSwitch
+  $item = Get-Item -LiteralPath $switchPath -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return $false }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "ephemeral cleanup switch is not a plain file: $switchPath"
+  }
+  return $true
+}
+
+function Read-EphemeralFileDigest([string]$FullPath, [bool]$NeedGitBlob) {
+  $stream = $null
+  $sha256 = $null
+  $sha1 = $null
+  try {
+    # FileShare.Read fails closed if any writer currently holds the file open for writing.
+    $stream = [IO.File]::Open($FullPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $len = [long]$stream.Length
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    if ($NeedGitBlob) {
+      $sha1 = [Security.Cryptography.SHA1]::Create()
+      $header = [Text.Encoding]::ASCII.GetBytes("blob $len`0")
+      $null = $sha1.TransformBlock($header, 0, $header.Length, $null, 0)
+    }
+    $buf = New-Object byte[] 65536
+    $total = 0L
+    while (($read = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+      $null = $sha256.TransformBlock($buf, 0, $read, $null, 0)
+      if ($sha1) { $null = $sha1.TransformBlock($buf, 0, $read, $null, 0) }
+      $total += $read
+    }
+    if ($total -ne $len) { throw "ephemeral file size changed while reading: $FullPath" }
+    $empty = New-Object byte[] 0
+    $null = $sha256.TransformFinalBlock($empty, 0, 0)
+    $sha256Hex = ([BitConverter]::ToString($sha256.Hash)).Replace('-', '').ToLowerInvariant()
+    $gitBlobHex = ''
+    if ($sha1) {
+      $null = $sha1.TransformFinalBlock($empty, 0, 0)
+      $gitBlobHex = ([BitConverter]::ToString($sha1.Hash)).Replace('-', '').ToLowerInvariant()
+    }
+    return [pscustomobject]@{
+      Length = $len
+      Sha256 = $sha256Hex
+      GitBlobSha1 = $gitBlobHex
+    }
+  } finally {
+    if ($sha1) { $sha1.Dispose() }
+    if ($sha256) { $sha256.Dispose() }
+    if ($stream) { $stream.Dispose() }
+  }
+}
+
+function Read-EphemeralBytesAndSha256([string]$FullPath) {
+  $stream = $null
+  $sha256 = $null
+  try {
+    $stream = [IO.File]::Open($FullPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $len = [int]$stream.Length
+    $bytes = New-Object byte[] $len
+    $offset = 0
+    while ($offset -lt $len) {
+      $n = $stream.Read($bytes, $offset, $len - $offset)
+      if ($n -le 0) { throw "unexpected EOF reading $FullPath" }
+      $offset += $n
+    }
+    if ($stream.Read((New-Object byte[] 1), 0, 1) -ne 0) {
+      throw "ephemeral file grew while reading: $FullPath"
+    }
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    $hashHex = ([BitConverter]::ToString($sha256.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+    $ms = [IO.MemoryStream]::new($bytes, $false)
+    try {
+      $sr = [IO.StreamReader]::new($ms, [Text.Encoding]::UTF8, $true)
+      try { $text = $sr.ReadToEnd() }
+      finally { $sr.Dispose() }
+    } finally { $ms.Dispose() }
+    return [pscustomobject]@{
+      Text = $text
+      Sha256 = $hashHex
+      Length = [long]$len
+    }
+  } finally {
+    if ($sha256) { $sha256.Dispose() }
+    if ($stream) { $stream.Dispose() }
+  }
+}
 
 function Read-EphemeralManifest($dir, $kindName) {
   $manifestPath = Join-Path $dir.FullName $script:ephemeralManifestFile
@@ -20,7 +113,8 @@ function Read-EphemeralManifest($dir, $kindName) {
   }
   if ($item.Length -le 0 -or $item.Length -gt 65536) { throw 'ephemeral manifest size is invalid' }
   try {
-    $meta = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($item.FullName)) -ErrorAction Stop
+    $raw = Read-EphemeralBytesAndSha256 $item.FullName
+    $meta = ConvertFrom-Json -InputObject $raw.Text -ErrorAction Stop
   } catch {
     throw "ephemeral manifest is unreadable: $($_.Exception.Message)"
   }
@@ -50,40 +144,140 @@ function Read-EphemeralManifest($dir, $kindName) {
     Meta = $meta
     CreatedAt = $created
     EffectiveExpiry = $effectiveExpiry
+    Sha256 = $raw.Sha256
   }
 }
 
-function Read-EphemeralInventory($dir) {
+function Read-EphemeralInventory($dir, [bool]$IncludeHashes) {
+  # ONE walk produces sizing, timestamps, payload/bookkeeping lists, SHA-256 snapshot,
+  # Git blob SHA-1 for unique files, and the exact path list used for removal.
+  $rootInfo = Get-Item -LiteralPath $dir.FullName -Force -ErrorAction Stop
+  Assert-PlainDirectory $rootInfo
+  $tally = $null
+  if (Get-Command New-FreeTally -ErrorAction SilentlyContinue) {
+    $tally = New-FreeTally
+    if (Test-OtherAccountFolder $rootInfo) { throw "owned by another account: $($rootInfo.FullName)" }
+  }
+  $payloadFiles = [Collections.Generic.List[object]]::new()
+  $bookkeepingFiles = [Collections.Generic.List[object]]::new()
+  $allFiles = [Collections.Generic.List[object]]::new()
+  $allDirs = [Collections.Generic.List[object]]::new()
+  $allFilesByRel = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  $allDirsByRel = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  $bytes = 0L
+  $latest = $rootInfo.LastWriteTimeUtc
+  $fileLatest = [DateTime]::MinValue
+
   $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-  $pending.Push($dir)
+  $pending.Push($rootInfo)
   while ($pending.Count) {
     $next = $pending.Pop()
     Assert-PlainDirectory $next
     Assert-NotPaidTakes $next
-    foreach ($entry in $next.EnumerateFileSystemInfos()) {
+    $entries = @($next.GetFileSystemInfos())
+    $batch = [Collections.Generic.List[object]]::new()
+    $folders = [Collections.Generic.List[object]]::new()
+    foreach ($entry in $entries) {
       if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "linked path in ephemeral folder: $($entry.FullName)"
       }
       if ($entry.Name -eq '.git') {
         throw "nested Git metadata in ephemeral folder: $($entry.FullName)"
       }
+      if ($entry.LastWriteTimeUtc -gt $latest) { $latest = $entry.LastWriteTimeUtc }
+      $rel = $entry.FullName.Substring($rootInfo.FullName.Length + 1).Replace('\', '/')
       if ($entry -is [IO.DirectoryInfo]) {
-        $pending.Push($entry)
-      } else {
-        $rel = $entry.FullName.Substring($dir.FullName.Length + 1).Replace('\', '/')
-        if ($rel -notmatch '/' -and $script:ephemeralBookkeepingFiles -contains $entry.Name) {
-          continue
+        $dirRec = [pscustomobject]@{
+          FullName = $entry.FullName
+          RelPath = $rel
+          Depth = $rel.Split('/').Count
+          LastWriteTimeTicks = $entry.LastWriteTimeUtc.Ticks
         }
-        [pscustomobject]@{
+        $allDirs.Add($dirRec)
+        $allDirsByRel.Add($rel, $dirRec)
+        if ($tally) { $folders.Add($entry) } else { $pending.Push($entry) }
+      } else {
+        $isBookkeeping = ($rel -notmatch '/' -and $script:ephemeralBookkeepingFiles -contains $entry.Name)
+        $sha256 = ''
+        $gitBlob = ''
+        $readLen = [long]$entry.Length
+        if ($IncludeHashes) {
+          $needGitBlob = (-not $isBookkeeping) -and ($readLen -le 100MB)
+          $digest = Read-EphemeralFileDigest $entry.FullName $needGitBlob
+          $sha256 = $digest.Sha256
+          $gitBlob = $digest.GitBlobSha1
+          $readLen = $digest.Length
+        }
+        $fileRec = [pscustomobject]@{
           FullName = $entry.FullName
           RelPath = $rel
           Name = $entry.Name
-          Length = $entry.Length
+          Length = $readLen
           LastWriteTimeUtc = $entry.LastWriteTimeUtc
+          LastWriteTimeTicks = $entry.LastWriteTimeUtc.Ticks
+          Sha256 = $sha256
+          GitBlobSha1 = $gitBlob
+          IsBookkeeping = $isBookkeeping
         }
+        $allFiles.Add($fileRec)
+        $allFilesByRel.Add($rel, $fileRec)
+        if ($isBookkeeping) { $bookkeepingFiles.Add($fileRec) } else { $payloadFiles.Add($fileRec) }
+        $bytes += $readLen
+        if ($entry.LastWriteTimeUtc -gt $fileLatest) { $fileLatest = $entry.LastWriteTimeUtc }
+        if ($tally) { $batch.Add($entry) }
+      }
+    }
+    if ($tally -and $batch.Count) { Add-FreeTallyBatch $tally $batch.ToArray() }
+    if ($folders.Count) {
+      $foreign = @(Select-OtherAccountFolders $folders.ToArray())
+      foreach ($folder in $folders) {
+        if ($foreign -contains $folder) {
+          throw "folder another account owns: $($folder.FullName)"
+        }
+        $pending.Push($folder)
       }
     }
   }
+
+  $free = $bytes; $shared = 0L; $unchecked = 0L
+  if ($tally) {
+    $sum = Complete-FreeTally $tally
+    $free = $sum.Free
+    $shared = $sum.SharedOutside
+    $unchecked = $sum.Unchecked
+  }
+  $stats = [pscustomobject]@{
+    Bytes = $bytes
+    Latest = $latest
+    FileLatest = $fileLatest
+    Links = @()
+    Unreadable = @()
+    FreeBytes = $free
+    SharedBytes = $shared
+    UncheckedBytes = $unchecked
+    FreeTally = $tally
+  }
+  return [pscustomobject]@{
+    RootFullName = $rootInfo.FullName
+    PayloadFiles = @($payloadFiles.ToArray())
+    BookkeepingFiles = @($bookkeepingFiles.ToArray())
+    AllFiles = @($allFiles.ToArray())
+    AllDirs = @($allDirs.ToArray())
+    AllFilesByRel = $allFilesByRel
+    AllDirsByRel = $allDirsByRel
+    Stats = $stats
+  }
+}
+
+function Assert-EphemeralInsideLocksFree([string]$DirPath) {
+  try {
+    $probe = Open-CleanupLock (Join-Path $DirPath $script:ephemeralLockFile) $true
+    if ($probe) { $probe.Dispose() }
+  } catch { throw 'ephemeral folder lock is held' }
+  try {
+    $lease = Open-CleanupLock (Join-Path $DirPath '.voidsworn-run-active') $true
+    if ($lease) { $lease.Dispose() }
+  } catch { throw 'ephemeral folder lease is held' }
 }
 
 function Test-EphemeralQueueState($pcRoot, $meta) {
@@ -100,14 +294,14 @@ function Test-EphemeralQueueState($pcRoot, $meta) {
   Assert-PlainDirectory (Get-Item -LiteralPath $qRoot -Force)
   foreach ($sub in @('running', 'logs', 'done', 'failed')) {
     $subPath = Join-Path $qRoot $sub
-    if (Test-Path -LiteralPath $subPath) { Assert-PlainDirectory (Get-Item -LiteralPath $subPath -Force) }
+    if ((Test-Path -LiteralPath $subPath)) { Assert-PlainDirectory (Get-Item -LiteralPath $subPath -Force) }
   }
   $pendingPath = Join-Path $qRoot $qName
-  if (Test-Path -LiteralPath $pendingPath) {
+  if ((Test-Path -LiteralPath $pendingPath)) {
     throw "queue entry is still pending ($qDir/$qName)"
   }
   $runningPath = Join-Path $qRoot "running/$qName"
-  if (Test-Path -LiteralPath $runningPath) {
+  if ((Test-Path -LiteralPath $runningPath)) {
     throw "queue entry is still running ($qDir/running/$qName)"
   }
   $statusPath = Join-Path $qRoot "logs/$qName.status.json"
@@ -252,7 +446,7 @@ function Assert-NoExternalEphemeralScriptReference($pcRoot, $dir, $meta, $proces
   }
 }
 
-function Get-EphemeralFailureInfo($dir, $meta, $queueStatus, $stats) {
+function Get-EphemeralFailureInfo($meta, $queueStatus, $inventory) {
   $failed = $false
   $failedAt = [DateTime]::MinValue
   if ($meta.status -ceq 'failed') {
@@ -261,33 +455,31 @@ function Get-EphemeralFailureInfo($dir, $meta, $queueStatus, $stats) {
     if (-not $ts) { $ts = ConvertTo-EphemeralUtc $meta.finishedAtUtc }
     if ($ts -and $ts -gt $failedAt) { $failedAt = $ts }
   }
-  $marker = Get-Item -LiteralPath (Join-Path $dir.FullName $script:ephemeralFailedFile) -Force -ErrorAction SilentlyContinue
-  if ($marker) {
-    if ($marker -isnot [IO.FileInfo] -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-      throw 'failed-run marker is not a plain file'
-    }
+  if ($inventory.AllFilesByRel.ContainsKey($script:ephemeralFailedFile)) {
+    $markerRec = $inventory.AllFilesByRel[$script:ephemeralFailedFile]
     $failed = $true
-    if ($marker.LastWriteTimeUtc -gt $failedAt) { $failedAt = $marker.LastWriteTimeUtc }
+    if ($markerRec.LastWriteTimeUtc -gt $failedAt) { $failedAt = $markerRec.LastWriteTimeUtc }
   }
   if ($queueStatus -and $queueStatus.Failed) {
     $failed = $true
     if ($queueStatus.FailedAt -and $queueStatus.FailedAt -gt $failedAt) { $failedAt = $queueStatus.FailedAt }
   }
   foreach ($name in @('done.txt', 'status.txt', 'result.txt')) {
-    $f = Get-Item -LiteralPath (Join-Path $dir.FullName $name) -Force -ErrorAction SilentlyContinue
-    if (-not $f -or $f -isnot [IO.FileInfo] -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Length -gt 10MB) { continue }
-    $lines = ([IO.File]::ReadAllText($f.FullName)) -split '\r?\n' | Where-Object { $_.Trim() -and $_ -notmatch '^all done\s*$' }
+    if (-not $inventory.AllFilesByRel.ContainsKey($name)) { continue }
+    $rec = $inventory.AllFilesByRel[$name]
+    if ($rec.Length -gt 10MB) { continue }
+    $lines = ([IO.File]::ReadAllText($rec.FullName)) -split '\r?\n' | Where-Object { $_.Trim() -and $_ -notmatch '^all done\s*$' }
     $last = $lines | Select-Object -Last 1
     if ($last -match '^(?:done )?FAILED(?:\s|:|$)') {
       $failed = $true
-      if ($f.LastWriteTimeUtc -gt $failedAt) { $failedAt = $f.LastWriteTimeUtc }
+      if ($rec.LastWriteTimeUtc -gt $failedAt) { $failedAt = $rec.LastWriteTimeUtc }
     }
   }
-  if ($failed -and $stats -and $stats.Latest -gt $failedAt) { $failedAt = $stats.Latest }
+  if ($failed -and $inventory.Stats -and $inventory.Stats.Latest -gt $failedAt) { $failedAt = $inventory.Stats.Latest }
   return [pscustomobject]@{ Failed = $failed; FailedAt = $failedAt }
 }
 
-function Get-EphemeralRelayPlace($dir, $meta, $codeMirror) {
+function Get-EphemeralRelayPlace($meta, $inventory, $codeMirror) {
   $mirrors = @{
     relay2 = (Join-Path $root 'relay2-mirror.git')
     relay  = (Join-Path $root 'relay-mirror.git')
@@ -295,12 +487,16 @@ function Get-EphemeralRelayPlace($dir, $meta, $codeMirror) {
   }
   $raw = ''
   foreach ($name in @('relay_receipt.txt', 'relay_found.txt')) {
-    $item = Get-Item -LiteralPath (Join-Path $dir.FullName $name) -Force -ErrorAction SilentlyContinue
-    if (-not $item) { continue }
-    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 4096) {
+    if (-not $inventory.AllFilesByRel.ContainsKey($name)) { continue }
+    $rec = $inventory.AllFilesByRel[$name]
+    if ($rec.Length -gt 4096) {
       throw "invalid relay receipt file: $name"
     }
-    $raw = [IO.File]::ReadAllText($item.FullName).Trim()
+    $read = Read-EphemeralBytesAndSha256 $rec.FullName
+    if ($rec.Sha256 -and $read.Sha256 -cne $rec.Sha256) {
+      throw "relay receipt changed after inventory: $name"
+    }
+    $raw = $read.Text.Trim()
     break
   }
   if (-not $raw -and $meta.relayRef -is [string] -and $meta.relayRef.Trim()) {
@@ -321,65 +517,128 @@ function Get-EphemeralRelayPlace($dir, $meta, $codeMirror) {
   }
 }
 
-function Assert-EphemeralUniqueRelayed($dir, $meta, $uniqueFiles, $codeMirror, $dryRun, [ref]$relayLock, [ref]$codeLock) {
+function Assert-EphemeralUniqueRelayed($meta, $uniqueFiles, $inventory, $codeMirror, $reportOnly, [ref]$relayLock, [ref]$codeLock) {
   if (@($uniqueFiles | Where-Object { $_.Length -gt 100MB -or $_.FullName -match '[\r\n]' }).Count) {
     throw 'unique output exceeds GitHub 100 MB relay limit or has an invalid path'
   }
-  $place = Get-EphemeralRelayPlace $dir $meta $codeMirror
+  $place = Get-EphemeralRelayPlace $meta $inventory $codeMirror
   if (-not $place) {
     throw "$($uniqueFiles.Count) unique output(s) have no confirmed relay receipt (first: $($uniqueFiles[0].RelPath))"
   }
   if ($place.Legacy) {
-    if (-not $dryRun) { $codeLock.Value = Open-MirrorWriterLock $place.Mirror }
+    if (-not $reportOnly) { $codeLock.Value = Open-MirrorWriterLock $place.Mirror }
   } else {
-    $relayLock.Value = Open-CleanupLock ($place.Mirror + '.lock') $dryRun
+    $relayLock.Value = Open-CleanupLock ($place.Mirror + '.lock') $reportOnly
   }
-  $tree = Get-DirectRelayTree $place.Branch $place.Leaf $place.Mirror $dryRun -Legacy:$place.Legacy
-  $hashes = @(Salvage-Git @('--git-dir', $place.Mirror, 'hash-object', '--no-filters', '--stdin-paths') @($uniqueFiles | ForEach-Object { $_.FullName }))
-  if ($hashes.Count -ne $uniqueFiles.Count) { throw 'could not hash all unique outputs' }
-  for ($i = 0; $i -lt $uniqueFiles.Count; $i++) {
-    $rel = $uniqueFiles[$i].RelPath
+  $tree = Get-DirectRelayTree $place.Branch $place.Leaf $place.Mirror $reportOnly -Legacy:$place.Legacy
+  foreach ($f in $uniqueFiles) {
+    $blobSha = if ($f.GitBlobSha1) {
+      $f.GitBlobSha1
+    } else {
+      (Read-EphemeralFileDigest $f.FullName $true).GitBlobSha1
+    }
+    $rel = $f.RelPath
     $key = "$($place.Leaf)/$rel"
-    if (-not $tree.ContainsKey($key) -or $tree[$key] -cne $hashes[$i]) {
+    if (-not $tree.ContainsKey($key) -or $tree[$key] -cne $blobSha) {
       throw "unique output not proven on confirmed relay: $rel"
     }
   }
   return $place.Label
 }
 
-function Remove-EphemeralProvenTree($dir) {
-  # Remove verified files and folders bottom-up without ever following a link.
-  $dirs = [Collections.Generic.List[string]]::new()
-  $files = [Collections.Generic.List[string]]::new()
-  $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-  $rootInfo = Get-Item -LiteralPath $dir.FullName -Force
+function Assert-EphemeralInventoryUnchanged($currentDir, $inventory) {
+  $rootInfo = Get-Item -LiteralPath $currentDir.FullName -Force -ErrorAction Stop
   Assert-PlainDirectory $rootInfo
+  $seenFiles = 0
+  $seenDirs = 0
+  $unlistedDirs = [Collections.Generic.List[string]]::new()
+  $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
   $pending.Push($rootInfo)
   while ($pending.Count) {
     $next = $pending.Pop()
     Assert-PlainDirectory $next
-    $dirs.Add($next.FullName)
-    foreach ($entry in $next.EnumerateFileSystemInfos()) {
+    Assert-NotPaidTakes $next
+    # Materialize with GetFileSystemInfos() so the Win32 directory search handle closes before any throw
+    # (otherwise PS 5.1 keeps the handle open into catch and blocks restoring a quarantined directory).
+    $entries = @($next.GetFileSystemInfos())
+    foreach ($entry in $entries) {
       if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "linked path appeared before removal: $($entry.FullName)"
+        throw "linked path appeared in ephemeral folder: $($entry.FullName)"
       }
-      if ($entry -is [IO.DirectoryInfo]) { $pending.Push($entry) }
-      else { $files.Add($entry.FullName) }
+      if ($entry.Name -eq '.git') {
+        throw "nested Git metadata appeared in ephemeral folder: $($entry.FullName)"
+      }
+      $rel = $entry.FullName.Substring($rootInfo.FullName.Length + 1).Replace('\', '/')
+      if ($entry -is [IO.DirectoryInfo]) {
+        if ($inventory.AllDirsByRel.ContainsKey($rel)) {
+          $seenDirs++
+        } else {
+          $unlistedDirs.Add($rel)
+        }
+        $pending.Push($entry)
+        continue
+      }
+      if (-not $inventory.AllFilesByRel.ContainsKey($rel)) {
+        throw "unlisted file in ephemeral folder: $rel"
+      }
+      $expected = $inventory.AllFilesByRel[$rel]
+      if ($entry.Length -ne $expected.Length -or $entry.LastWriteTimeUtc.Ticks -ne $expected.LastWriteTimeTicks) {
+        throw "ephemeral file changed after inventory: $rel"
+      }
+      $digest = Read-EphemeralFileDigest $entry.FullName $false
+      if ($digest.Length -ne $expected.Length -or $digest.Sha256 -cne $expected.Sha256) {
+        throw "ephemeral file changed after inventory: $rel"
+      }
+      $seenFiles++
     }
   }
-  foreach ($filePath in $files) {
+  if ($unlistedDirs.Count -gt 0) {
+    throw "unlisted file or directory in ephemeral folder: $($unlistedDirs[0])"
+  }
+  if ($seenFiles -ne $inventory.AllFilesByRel.Count -or $seenDirs -ne $inventory.AllDirsByRel.Count) {
+    throw 'ephemeral folder changed after inventory (inventoried entry missing)'
+  }
+}
+
+function Remove-EphemeralProvenInventory($quarantineDir, $inventory) {
+  # Remove ONLY the exact paths proven in the single inventory, never re-enumerating to sweep.
+  $rootInfo = Get-Item -LiteralPath $quarantineDir.FullName -Force -ErrorAction Stop
+  Assert-PlainDirectory $rootInfo
+  foreach ($fileRec in $inventory.AllFiles) {
     if (Cleanup-Paused) { throw 'PC pause is active' }
-    Remove-Item -LiteralPath $filePath -Force -ErrorAction Stop
+    $targetPath = Join-Path $rootInfo.FullName ($fileRec.RelPath.Replace('/', [IO.Path]::DirectorySeparatorChar))
+    $item = Get-Item -LiteralPath $targetPath -Force -ErrorAction Stop
+    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "inventoried file is no longer a plain file: $($fileRec.RelPath)"
+    }
+    Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop
   }
-  for ($i = $dirs.Count - 1; $i -ge 0; $i--) {
-    [IO.Directory]::Delete($dirs[$i], $false)
+  $dirsDeepFirst = @($inventory.AllDirs | Sort-Object @{ Expression = { $_.Depth }; Descending = $true }, @{ Expression = { $_.RelPath }; Descending = $true })
+  foreach ($dirRec in $dirsDeepFirst) {
+    if (Cleanup-Paused) { throw 'PC pause is active' }
+    $subPath = Join-Path $rootInfo.FullName ($dirRec.RelPath.Replace('/', [IO.Path]::DirectorySeparatorChar))
+    $subItem = Get-Item -LiteralPath $subPath -Force -ErrorAction Stop
+    Assert-PlainDirectory $subItem
+    [IO.Directory]::Delete($subItem.FullName, $false)
   }
+  if (Cleanup-Paused) { throw 'PC pause is active' }
+  Assert-PlainDirectory (Get-Item -LiteralPath $rootInfo.FullName -Force -ErrorAction Stop)
+  [IO.Directory]::Delete($rootInfo.FullName, $false)
 }
 
 function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
   $script:cleanupKind = 'ephemeral'
   $facts = Get-EphemeralFacts
   $failedHoldHours = Get-EphemeralFailedHoldHours $facts
+  $liveEnabled = $false
+  if (-not $dryRun) {
+    try { $liveEnabled = Test-EphemeralLiveSwitch $root }
+    catch {
+      Log "ephemeral cleanup staying report-only: $($_.Exception.Message)"
+      $liveEnabled = $false
+    }
+  }
+  $reportOnly = $dryRun -or -not $liveEnabled
   $ephemeralRootPath = ''
   try {
     $ephemeralRootPath = Get-EphemeralRoot $root
@@ -400,7 +659,8 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
   $rows = [Collections.Generic.List[object]]::new()
   foreach ($kindDir in @($ephemeralRootDir.EnumerateDirectories() | Sort-Object Name)) {
     if ($kindDir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-      Log "ephemeral $(if ($dryRun) { 'would keep' } else { 'kept' }): $($kindDir.FullName) (linked kind folder is never entered)"
+      $verb = if ($dryRun) { 'would keep' } elseif (-not $liveEnabled) { 'report only (would keep)' } else { 'kept' }
+      Log "ephemeral ${verb}: $($kindDir.FullName) (linked kind folder is never entered)"
       continue
     }
     try {
@@ -411,7 +671,8 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
       }
     } catch {
       if (-not (Skip-VanishedFolder $_ $kindDir)) {
-        Log "ephemeral $(if ($dryRun) { 'would keep' } else { 'kept' }): $($kindDir.FullName) ($($_.Exception.Message))"
+        $verb = if ($dryRun) { 'would keep' } elseif (-not $liveEnabled) { 'report only (would keep)' } else { 'kept' }
+        Log "ephemeral ${verb}: $($kindDir.FullName) ($($_.Exception.Message))"
       }
     }
   }
@@ -435,8 +696,12 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
     $dir = $row.Dir
     $kindDir = $row.KindDir
     $size = 'size unavailable'
-    $issueLock = $null; $ephemLock = $null; $activeLease = $null; $relayLock = $null; $codeLock = $null
+    $issueLock = $null; $claimLock = $null; $claimLockPath = ''; $relayLock = $null; $codeLock = $null
+    $quarantinePath = ''; $deletionStarted = $false; $removed = $false
     try {
+      if ($dir.Name.StartsWith('.removing-', [StringComparison]::Ordinal)) {
+        throw 'interrupted removal quarantine left for inspection; never auto-swept'
+      }
       if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'a linked folder is never entered' }
       Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
       $listed = Get-BoardKeepReason $dir.FullName
@@ -447,9 +712,34 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
       $meta = $parsed.Meta
       $effectiveExpiry = $parsed.EffectiveExpiry
 
-      $payloadFiles = @(Read-EphemeralInventory $dir)
-      $stats = Measure-CleanupDirectory (Get-Item -LiteralPath $dir.FullName -Force) -Snapshot:(-not $dryRun)
+      # ONE inventory for sizing, failure check, relay proof, final validation, and removal.
+      $inventory = Read-EphemeralInventory $dir (-not $reportOnly)
+      if (-not $reportOnly) {
+        if (-not $inventory.AllFilesByRel.ContainsKey($script:ephemeralManifestFile) -or
+            $inventory.AllFilesByRel[$script:ephemeralManifestFile].Sha256 -cne $parsed.Sha256) {
+          throw 'ephemeral manifest changed during inventory'
+        }
+      }
+      $payloadFiles = $inventory.PayloadFiles
+      $stats = $inventory.Stats
       $size = Format-CleanupSize $stats
+
+      if ($test -and $env:PC_RUNNER_TEST -ceq '1' -and $env:PC_TEST_EPHEMERAL_AFTER_INVENTORY_TARGET -and
+          $env:PC_TEST_EPHEMERAL_AFTER_INVENTORY_FILE -and
+          ($dir.FullName -ieq $env:PC_TEST_EPHEMERAL_AFTER_INVENTORY_TARGET)) {
+        $injectPath = Join-Path $dir.FullName $env:PC_TEST_EPHEMERAL_AFTER_INVENTORY_FILE
+        $injectParent = Split-Path -Parent $injectPath
+        if ($injectParent -and -not (Test-Path -LiteralPath $injectParent)) {
+          $null = [IO.Directory]::CreateDirectory($injectParent)
+        }
+        $prevMtime = $null
+        if ($env:PC_TEST_EPHEMERAL_AFTER_INVENTORY_PRESERVE_MTIME -eq '1' -and (Test-Path -LiteralPath $injectPath -PathType Leaf)) {
+          $prevMtime = (Get-Item -LiteralPath $injectPath -Force).LastWriteTimeUtc
+        }
+        $injectContent = if ($null -ne $env:PC_TEST_EPHEMERAL_AFTER_INVENTORY_CONTENT) { $env:PC_TEST_EPHEMERAL_AFTER_INVENTORY_CONTENT } else { 'late unique file' }
+        [IO.File]::WriteAllText($injectPath, $injectContent, [Text.UTF8Encoding]::new($false))
+        if ($prevMtime) { [IO.File]::SetLastWriteTimeUtc($injectPath, $prevMtime) }
+      }
 
       $procTable = $scanProcTable
       if ($null -eq $procTable) { throw 'running processes could not be checked' }
@@ -466,16 +756,16 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
 
       if ($meta.issue -and "$($meta.issue)" -cmatch '\A[1-9][0-9]*\z') {
         if ($activeLegacy -contains "$($meta.issue)") { throw "an older runner holds issue #$($meta.issue)" }
-        $issueLock = Open-CleanupLock (Issue-LockPath "$($meta.issue)" $temp) $dryRun
+        $issueLock = Open-CleanupLock (Issue-LockPath "$($meta.issue)" $temp) $reportOnly
       }
+      $claimLockPath = Get-EphemeralLockPath $dir.FullName
       try {
-        $probeLock = Open-CleanupLock (Join-Path $dir.FullName $script:ephemeralLockFile) $true
-        if ($probeLock) { $probeLock.Dispose() }
+        $probeClaim = Open-CleanupLock $claimLockPath $true
+        if ($probeClaim) { $probeClaim.Dispose() }
       } catch { throw 'ephemeral folder lock is held' }
-      try { $activeLease = Open-CleanupLock (Join-Path $dir.FullName '.voidsworn-run-active') $true }
-      catch { throw 'ephemeral folder lease is held' }
+      Assert-EphemeralInsideLocksFree $dir.FullName
 
-      $failure = Get-EphemeralFailureInfo $dir $meta $queueStatus $stats
+      $failure = Get-EphemeralFailureInfo $meta $queueStatus $inventory
       if ($failure.Failed) {
         if ($now -lt $failure.FailedAt.AddHours($failedHoldHours)) {
           throw "failed run held for $failedHoldHours hours per RULEBOOK 3.3 (failed $($failure.FailedAt.ToString('o')))"
@@ -501,7 +791,7 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
       }
       $proofNote = ''
       if ($uniqueFiles.Count -gt 0) {
-        $relayLabel = Assert-EphemeralUniqueRelayed $dir $meta $uniqueFiles.ToArray() $mirror $dryRun ([ref]$relayLock) ([ref]$codeLock)
+        $relayLabel = Assert-EphemeralUniqueRelayed $meta $uniqueFiles.ToArray() $inventory $mirror $reportOnly ([ref]$relayLock) ([ref]$codeLock)
         $proofNote = "$($uniqueFiles.Count) unique output(s) confirmed on $relayLabel"
       } elseif ($meta.rebuildable) {
         $proofNote = "rebuildable ($($meta.rebuildableKind)), $($payloadFiles.Count) file(s) verified"
@@ -510,13 +800,21 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
       }
 
       if (Cleanup-Paused) { throw 'PC pause is active' }
-      if (-not $dryRun) {
+      if (-not $reportOnly) {
+        # Hold the writer-shared claim through final validation, detach-to-quarantine,
+        # re-verification against the single inventory, and inventory-only removal.
+        try { $claimLock = Open-CleanupLock $claimLockPath $false }
+        catch { throw 'ephemeral folder lock is held' }
+
         $script:boardKeep = Read-JanitorKeepList
         $recheckKeep = Get-BoardKeepReason $dir.FullName
         if ($recheckKeep) { throw $recheckKeep }
         $freshProcTable = Get-EphemeralProcessTable
         if ($null -eq $freshProcTable) { throw 'running processes could not be checked' }
-        $null = Test-EphemeralQueueState $root $meta
+        $freshQueueStatus = Test-EphemeralQueueState $root $meta
+        if ($freshQueueStatus.Failed -and $freshQueueStatus.FailedAt -and $now -lt $freshQueueStatus.FailedAt.AddHours($failedHoldHours)) {
+          throw "failed run held for $failedHoldHours hours per RULEBOOK 3.3 (failed $($freshQueueStatus.FailedAt.ToString('o')))"
+        }
         Assert-EphemeralProcessTreeInactive $meta $effectiveExpiry $freshProcTable
         Assert-NoProcessUses $dir $freshProcTable
         if ($dir.FullName.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -524,28 +822,61 @@ function Invoke-EphemeralCleanup($dryRun, $mirror, $limit) {
         } else {
           Assert-NoExternalEphemeralScriptReference $root $dir $meta $freshProcTable
         }
-        try {
-          $probeLock2 = Open-CleanupLock (Join-Path $dir.FullName $script:ephemeralLockFile) $true
-          if ($probeLock2) { $probeLock2.Dispose() }
-        } catch { throw 'ephemeral folder lock is held' }
+        Assert-EphemeralInsideLocksFree $dir.FullName
+        Assert-EphemeralInventoryUnchanged $dir $inventory
+        if ($test -and $env:PC_RUNNER_TEST -ceq '1' -and $env:PC_TEST_EPHEMERAL_BEFORE_DETACH_TARGET -and
+            $env:PC_TEST_EPHEMERAL_BEFORE_DETACH_FILE -and
+            ($dir.FullName -ieq $env:PC_TEST_EPHEMERAL_BEFORE_DETACH_TARGET)) {
+          $latePath = Join-Path $dir.FullName $env:PC_TEST_EPHEMERAL_BEFORE_DETACH_FILE
+          $lateParent = Split-Path -Parent $latePath
+          if ($lateParent -and -not (Test-Path -LiteralPath $lateParent)) {
+            $null = [IO.Directory]::CreateDirectory($lateParent)
+          }
+          [IO.File]::WriteAllText($latePath, 'late pre-detach unique file', [Text.UTF8Encoding]::new($false))
+        }
         if (Cleanup-Paused) { throw 'PC pause is active' }
-        Assert-CleanupSnapshot $dir $stats
-        if ($activeLease) { $activeLease.Dispose(); $activeLease = $null }
-        Remove-EphemeralProvenTree $dir
+        Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
+
+        $quarantinePath = Join-Path $kindDir.FullName (".removing-$($dir.Name)-$([guid]::NewGuid().ToString('N'))")
+        try {
+          [IO.Directory]::Move($dir.FullName, $quarantinePath)
+        } catch {
+          $quarantinePath = ''
+          throw "ephemeral folder could not be detached under claim: $($_.Exception.Message)"
+        }
+        $quarantineDir = Get-Item -LiteralPath $quarantinePath -Force
+        Assert-EphemeralInsideLocksFree $quarantineDir.FullName
+        Assert-EphemeralInventoryUnchanged $quarantineDir $inventory
+        if (Cleanup-Paused) { throw 'PC pause is active' }
+        $deletionStarted = $true
+        Remove-EphemeralProvenInventory $quarantineDir $inventory
+        $quarantinePath = ''
+        $removed = $true
         $size = $size.Replace('would be freed', 'freed')
       }
-      Add-WouldFree $stats
-      $verb = if ($dryRun) { 'would remove' } else { 'removed' }
+      if ($dryRun -or $removed) { Add-WouldFree $stats }
+      $verb = if ($dryRun) { 'would remove' } elseif (-not $liveEnabled) { "report only (would remove; switched off until $script:ephemeralCleanSwitch exists)" } else { 'removed' }
       Log "ephemeral ${verb}: $($dir.FullName) ($size; kind=$($meta.kind), $proofNote, expired $($effectiveExpiry.ToString('o')))"
     } catch {
-      if (Skip-VanishedFolder $_ $dir) { continue }
-      $verb = if ($dryRun) { 'would keep' } else { 'kept' }
+      $wasDetached = [bool]$quarantinePath
+      if ($quarantinePath -and -not $deletionStarted -and (Test-Path -LiteralPath $quarantinePath)) {
+        try {
+          [IO.Directory]::Move($quarantinePath, $dir.FullName)
+          $quarantinePath = ''
+        } catch {
+          Log "ephemeral restore warning: could not move $quarantinePath back to $($dir.FullName) ($($_.Exception.Message))"
+        }
+      }
+      if (-not $wasDetached -and (Skip-VanishedFolder $_ $dir)) { continue }
+      $verb = if ($dryRun) { 'would keep' } elseif (-not $liveEnabled) { 'report only (would keep)' } else { 'kept' }
       Log "ephemeral ${verb}: $($dir.FullName) ($size; $($_.Exception.Message))"
     } finally {
       if ($relayLock) { $relayLock.Dispose() }
       if ($codeLock) { $codeLock.Dispose() }
-      if ($activeLease) { $activeLease.Dispose() }
-      if ($ephemLock) { $ephemLock.Dispose() }
+      if ($claimLock) { $claimLock.Dispose() }
+      if ($removed -and $claimLockPath -and ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) -and (Test-Path -LiteralPath $claimLockPath -PathType Leaf)) {
+        try { [IO.File]::Delete($claimLockPath) } catch { }
+      }
       if ($issueLock) { $issueLock.Dispose() }
     }
   }
