@@ -44,9 +44,15 @@ function queueRecord(queue, name) {
   catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; return null; }
 }
 
+function isParked(record) {
+  return record?.status === 'parked';
+}
+
 function requeued(record) {
   return record?.status === 'queued' &&
-    (record?.reason === 'requeued on current tools' || record?.reason === 'parked by stop_run' || record?.parked === true);
+    (record?.reason === 'requeued on current tools' ||
+      record?.reason === 'resumed from park' ||
+      record?.resumed_from_park === true);
 }
 
 async function queueOp(action, queue, name, ...args) {
@@ -118,6 +124,11 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   catch (e) { report(e.message); return 4; }
   if (!spec) { report('missing rem PC_GPU_QUEUE mode mark'); return 4; }
   if (fs.existsSync(running)) return 3;
+  const priorRecord = queueRecord(q, name);
+  if (isParked(priorRecord)) {
+    report('parked by stop_run; waiting for explicit resume');
+    return 3;
+  }
   if (spec.timingAfter && !fs.lstatSync(path.join(q, 'done', spec.timingAfter), { throwIfNoEntry: false })?.isFile()) {
     report(`timing setup waits for ${spec.timingAfter} to finish`);
     return 3;
@@ -127,7 +138,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   if (current !== 'unknown' && current.toLowerCase() !== toolsVersion.toLowerCase()) {
     report('tools_live changed before dispatch'); return 3;
   }
-  const holder = { ...spec, token: randomUUID(), toolsVersion, resume: requeued(queueRecord(q, name)) };
+  const holder = { ...spec, token: randomUUID(), toolsVersion, resume: requeued(priorRecord) };
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
   const { ram, disk, diskFloor } = await slots.measure(root, { gpu: false });
   const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM'
@@ -176,7 +187,9 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     const receipt = slots.requeueReceipt(holder.token);
     if (receipt?.jobKey === name.toLowerCase()) {
       await operate('queue-requeue', q, name);
-      append(path.join(q, 'logs', 'watcher.log'), `${name}: requeued on current tools (${receipt.from} -> ${receipt.to})`);
+      if (!isParked(queueRecord(q, name))) {
+        append(path.join(q, 'logs', 'watcher.log'), `${name}: requeued on current tools (${receipt.from} -> ${receipt.to})`);
+      }
     } else await operate('queue-finish', q, name, String(code), holder.token);
     return 0;
   } finally {
@@ -205,7 +218,9 @@ function queuedNames(root) {
   return fs.readdirSync(q).filter(name => /\.bat$/i.test(name)).map(name => {
     try {
       const time = fs.lstatSync(path.join(q, name)).mtimeMs;
-      const front = requeued(queueRecord(q, name));
+      const record = queueRecord(q, name);
+      if (isParked(record)) return null;
+      const front = requeued(record);
       return { name, time, front };
     }
     catch (e) { if (e.code !== 'ENOENT') throw e; return null; }

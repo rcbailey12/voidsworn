@@ -1,11 +1,12 @@
 'use strict';
-// Issue #3404: isolated TEMP fixture tests for stop_run.ps1 -GpuJob <queue name>.
+// Issue #3404: isolated TEMP fixture tests for stop_run.ps1 -GpuJob / -ResumeGpuJob
+// and claim-bound park intent recovery in runner_common.ps1 and gpu_queue.js.
 // Never touches live Downloads\voidsworn_test, live watchers, queues or lanes.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { EventEmitter, once } = require('node:events');
+const { EventEmitter } = require('node:events');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -23,42 +24,67 @@ function staticContractTests() {
   const ps1 = fs.readFileSync(STOP_PS1, 'utf8');
   const bat = fs.readFileSync(STOP_BAT, 'utf8');
   const queueJs = fs.readFileSync(GPU_QUEUE_JS, 'utf8');
+  const runnerPs1 = fs.readFileSync(RUNNER_COMMON, 'utf8');
   const doc = fs.readFileSync(PLAYBOOK, 'utf8');
 
   assert.match(ps1, /\[string\]\$GpuJob\b/, 'stop_run.ps1 must expose -GpuJob');
+  assert.match(ps1, /\[string\]\$ResumeGpuJob\b/, 'stop_run.ps1 must expose -ResumeGpuJob');
   assert.match(ps1, /function Find-LiveGpuJob\b/, 'stop_run.ps1 must define Find-LiveGpuJob');
   assert.match(ps1, /function Assert-GpuJobNotMeasuringSolo\b/, 'stop_run.ps1 must check active solo measurements');
   assert.match(ps1, /function Stop-GpuJob\b/, 'stop_run.ps1 must define Stop-GpuJob');
-  assert.match(ps1, /parked by stop_run/, 'stop_run.ps1 must record parked status');
+  assert.match(ps1, /function Resume-GpuJob\b/, 'stop_run.ps1 must define Resume-GpuJob');
+  assert.match(ps1, /Get-QueueParkIntentPath/, 'stop_run.ps1 must write claim-bound park intent before killing');
+  assert.match(ps1, /status = 'parked'/, 'stop_run.ps1 must write a real parked status');
+  assert.match(ps1, /reason = 'resumed from park'/, 'stop_run.ps1 -ResumeGpuJob must mark resumed entries');
   assert.match(bat, /if \/i "%~1"=="-GpuJob"/, 'stop_run.bat must forward -GpuJob');
-  assert.match(queueJs, /parked by stop_run/, 'gpu_queue.js must recognize parked records');
+  assert.match(bat, /if \/i "%~1"=="-ResumeGpuJob"/, 'stop_run.bat must forward -ResumeGpuJob');
+  assert.match(queueJs, /function isParked\b/, 'gpu_queue.js must check parked status');
+  assert.match(queueJs, /record\?\.status === 'parked'/, 'gpu_queue.js must skip status === parked');
+  assert.match(queueJs, /resumed from park/, 'gpu_queue.js must prioritize resumed entries');
+  assert.match(runnerPs1, /function Get-QueueParkIntent\b/, 'runner_common.ps1 must read park intent');
+  assert.match(runnerPs1, /function Test-QueueParkIntentMatch\b/, 'runner_common.ps1 must bind park intent to live claim');
+  assert.match(runnerPs1, /'queue\/parked'/, 'runner_common.ps1 cleanup reference scan must protect queue/parked');
   assert.match(doc, /stop_run\.bat -GpuJob <queue-name>/, 'docs/playbooks/pc.md must document -GpuJob');
+  assert.match(doc, /stop_run\.bat -ResumeGpuJob <queue-name>/, 'docs/playbooks/pc.md must document -ResumeGpuJob');
 
-  for (const [label, text] of [['stop_run.ps1', ps1], ['stop_run.bat', bat], ['gpu_queue.js', queueJs], ['pc.md', doc]]) {
+  for (const [label, text] of [
+    ['stop_run.ps1', ps1], ['stop_run.bat', bat], ['gpu_queue.js', queueJs],
+    ['runner_common.ps1', runnerPs1], ['pc.md', doc],
+  ]) {
     assert(!text.includes('\u2014'), `${label} must not contain em dashes`);
   }
-  console.log('PASS #3404 static contract: stop_run -GpuJob, parked requeue hook and playbook note');
+  console.log('PASS #3404 static contract: stop_run -GpuJob/-ResumeGpuJob, park intent recovery, gpu_queue park hold and playbook note');
 }
 
-async function crossPlatformParkedRequeueTest() {
+async function crossPlatformParkedHoldAndResumeTest() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'voidsworn-stop-gpu-node-'));
   const q = path.join(root, 'queue');
   try {
-    for (const dir of ['running', 'logs', 'done', 'failed']) fs.mkdirSync(path.join(q, dir), { recursive: true });
+    for (const dir of ['running', 'parked', 'logs', 'done', 'failed']) fs.mkdirSync(path.join(q, dir), { recursive: true });
     fs.mkdirSync(path.join(root, 'tools_live'), { recursive: true });
     fs.writeFileSync(path.join(root, 'gpu_go.txt'), 'GPU cleared\r\n');
     fs.writeFileSync(path.join(root, 'tools_live', 'current.txt'), 'tools-v2\n');
 
     const parkedName = 'parked_job.bat';
+    const parkedInRootName = 'parked_in_root.bat';
     const olderName = 'older_normal.bat';
-    fs.writeFileSync(path.join(q, parkedName), '@echo off\r\nrem PC_GPU_QUEUE=staged 1 4\r\nexit /b 0\r\n');
-    fs.writeFileSync(path.join(q, olderName), '@echo off\r\nrem PC_GPU_QUEUE=staged 1 4\r\nexit /b 0\r\n');
-    fs.utimesSync(path.join(q, olderName), new Date(1000), new Date(1000));
-    fs.utimesSync(path.join(q, parkedName), new Date(5000), new Date(5000));
+    const batBody = '@echo off\r\nrem PC_GPU_QUEUE=staged 1 4\r\nexit /b 0\r\n';
+    fs.writeFileSync(path.join(q, 'parked', parkedName), batBody);
+    fs.writeFileSync(path.join(q, parkedInRootName), batBody);
 
     const recordPath = path.join(q, 'logs', `${parkedName}.status.json`);
     fs.writeFileSync(recordPath, JSON.stringify({
-      status: 'queued',
+      status: 'parked',
+      attempt: 1,
+      failure_kind: '',
+      exit: 0,
+      target: 'moved',
+      reason: 'parked by stop_run',
+      parked: true,
+      parked_at: '2026-12-08T19:00:00.000Z',
+    }));
+    fs.writeFileSync(path.join(q, 'logs', `${parkedInRootName}.status.json`), JSON.stringify({
+      status: 'parked',
       attempt: 1,
       failure_kind: '',
       exit: 0,
@@ -81,6 +107,7 @@ async function crossPlatformParkedRequeueTest() {
       const recFile = path.join(queueDir, 'logs', `${name}.status.json`);
       if (action === 'queue-start') {
         const prior = fs.existsSync(recFile) ? JSON.parse(fs.readFileSync(recFile, 'utf8')) : null;
+        assert.notEqual(prior?.status, 'parked', 'parked job must never reach queue-start');
         const attempt = prior?.status === 'queued' ? 1 + Number(prior.attempt || 0) : 1;
         fs.renameSync(path.join(queueDir, name), path.join(queueDir, 'running', name));
         fs.writeFileSync(recFile, JSON.stringify({ status: 'running', attempt, failure_kind: '', exit: null }));
@@ -96,31 +123,65 @@ async function crossPlatformParkedRequeueTest() {
       }
     };
 
-    const launch = (_batch, holder) => {
-      launches.push({ toolsVersion: holder.toolsVersion, resume: holder.resume });
+    const launch = (batch, holder) => {
+      launches.push({ name: path.basename(batch), toolsVersion: holder.toolsVersion, resume: holder.resume });
       const child = new EventEmitter();
-      // Exit non-zero on the rerun to prove the parked job is requeued once and then files normally.
+      // Exit non-zero on the rerun to prove a resumed job runs once and then files normally.
       setImmediate(() => child.emit('close', 1));
       return child;
     };
+
+    // 1. Direct runNext on a parked status record in queue\ must hold (exit 3) without launching.
+    const directHold = await runNext(root, parkedInRootName, { slots, operate, launch });
+    assert.equal(directHold, 3, 'runNext must refuse to admit a parked record');
+    assert.equal(launches.length, 0);
+    assert.match(fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8'),
+      /parked_in_root\.bat: parked by stop_run; waiting for explicit resume/);
+
+    // 2. A queue scan before explicit resume must leave BOTH parked jobs parked and launch nothing.
+    const beforeResume = await scan(root, {
+      slots,
+      heal: { start: null },
+      dispatch: async name => runNext(root, name, { slots, operate, launch }),
+    });
+    assert.equal(beforeResume, null, 'scan before explicit resume must admit no parked job');
+    assert.equal(launches.length, 0);
+    assert(fs.existsSync(path.join(q, 'parked', parkedName)), 'parked job must stay in queue/parked');
+
+    // 3. Explicit resume returns parkedName to queue\ ahead of an older normal job, without spending an attempt.
+    fs.writeFileSync(path.join(q, olderName), batBody);
+    fs.utimesSync(path.join(q, olderName), new Date(1000), new Date(1000));
+    fs.renameSync(path.join(q, 'parked', parkedName), path.join(q, parkedName));
+    fs.utimesSync(path.join(q, parkedName), new Date(5000), new Date(5000));
+    fs.writeFileSync(recordPath, JSON.stringify({
+      status: 'queued',
+      attempt: 1,
+      failure_kind: '',
+      exit: 0,
+      target: 'moved',
+      reason: 'resumed from park',
+      resumed_from_park: true,
+      resumed_at: '2026-12-08T19:05:00.000Z',
+    }));
 
     const picked = await scan(root, {
       slots,
       heal: { start: null },
       dispatch: async name => runNext(root, name, { slots, operate, launch }),
     });
-    assert.equal(picked, parkedName, 'parked entry must be picked for requeue ahead of newer normal entries');
+    assert.equal(picked, parkedName, 'resumed entry must be picked ahead of older normal entries');
     assert.equal(launches.length, 1);
-    assert.equal(launches[0].toolsVersion, 'tools-v2', 'parked entry must run on current tools');
-    assert.equal(launches[0].resume, true, 'parked entry must pass PC_GPU_QUEUE_RESUME=1');
+    assert.equal(launches[0].toolsVersion, 'tools-v2', 'resumed entry must run on current tools');
+    assert.equal(launches[0].resume, true, 'resumed entry must pass PC_GPU_QUEUE_RESUME=1');
 
     const afterFail = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
-    assert.equal(afterFail.status, 'failed', 'a failed rerun after requeue must file as failed, not re-park');
-    assert.equal(afterFail.attempt, 2, 'requeue must reuse the unspent attempt slot (1 -> 2, not 3)');
-    assert.equal(afterFail.parked, undefined, 'parked flag must clear once requeued');
+    assert.equal(afterFail.status, 'failed', 'a failed rerun after resume must file as failed, not re-park');
+    assert.equal(afterFail.attempt, 2, 'resume must reuse the unspent attempt slot (1 -> 2, not 3)');
+    assert.equal(afterFail.parked, undefined, 'parked flag must clear once resumed and started');
+    assert.equal(afterFail.resumed_from_park, undefined, 'resumed_from_park flag must clear once started');
     assert(fs.existsSync(path.join(q, 'failed', parkedName)));
-    assert(!fs.existsSync(path.join(q, parkedName)), 'parked entry must only be requeued once');
-    console.log('PASS #3404 parked requeue (Node): resumes once on current tools without losing an attempt');
+    assert(!fs.existsSync(path.join(q, parkedName)), 'resumed entry must only run once');
+    console.log('PASS #3404 parked hold & resume (Node): scan skips parked jobs until resume, then resumes at front on current tools without losing an attempt');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -173,6 +234,10 @@ function killPidTreeBestEffort(pid) {
   } catch { /* best-effort teardown */ }
 }
 
+function readJsonBom(filePath) {
+  return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+}
+
 async function windowsFixtureTests() {
   const tmpBase = fs.realpathSync.native(os.tmpdir());
   const fixtureRoot = fs.mkdtempSync(path.join(tmpBase, 'voidsworn-stop-gpu-win-'));
@@ -188,6 +253,7 @@ async function windowsFixtureTests() {
   const buildDir = path.join(pcRoot, 'build');
   const outA = path.join(pcRoot, 'fixture_out_a');
   const outB = path.join(pcRoot, 'fixture_out_b');
+  const outC = path.join(pcRoot, 'fixture_out_c');
   const spawnedCleanupPids = [];
 
   const fixtureEnv = extra => ({
@@ -216,24 +282,32 @@ async function windowsFixtureTests() {
     return { code: res.status, text: `${res.stdout || ''}${res.stderr || ''}` };
   };
 
+  const runRunnerCommon = (args, extraEnv = {}) => {
+    const res = spawnSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', RUNNER_COMMON, ...args,
+    ], { cwd: fixtureRoot, env: fixtureEnv(extraEnv), encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    return { code: res.status, text: `${res.stdout || ''}${res.stderr || ''}` };
+  };
+
   try {
-    // 0. Parse-check stop_run.ps1 under Windows PowerShell 5.1 directly.
-    const parseRes = spawnSync('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-Command',
-      `$t = $null; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile('${STOP_PS1.replaceAll("'", "''")}', [ref]$t, [ref]$e); if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }`,
-    ], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
-    assert.equal(parseRes.status, 0, `PS 5.1 parse failed: ${parseRes.stdout}${parseRes.stderr}`);
-    console.log('PASS ps5-parse: tools/pc/stop_run.ps1');
+    // 0. Parse-check stop_run.ps1 and runner_common.ps1 under Windows PowerShell 5.1 directly.
+    for (const [label, psPath] of [['tools/pc/stop_run.ps1', STOP_PS1], ['tools/pc/runner_common.ps1', RUNNER_COMMON]]) {
+      const parseRes = spawnSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `$t = $null; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile('${psPath.replaceAll("'", "''")}', [ref]$t, [ref]$e); if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }`,
+      ], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+      assert.equal(parseRes.status, 0, `PS 5.1 parse failed (${label}): ${parseRes.stdout}${parseRes.stderr}`);
+      console.log(`PASS ps5-parse: ${label}`);
+    }
 
     for (const dir of [
       path.join(q, 'running'), path.join(q, 'logs'), path.join(q, 'done'), path.join(q, 'failed'),
-      buildDir, path.join(pcRoot, 'tools_live'), path.join(pcRoot, 'work217'), outA, outB,
+      buildDir, path.join(pcRoot, 'tools_live'), path.join(pcRoot, 'work217'), outA, outB, outC,
     ]) {
       fs.mkdirSync(dir, { recursive: true });
     }
     fs.writeFileSync(path.join(pcRoot, 'gpu_go.txt'), 'GPU cleared\r\n');
     fs.writeFileSync(path.join(pcRoot, 'tools_live', 'current.txt'), 'v1\r\n');
-    // Keep the fixture independent of the host's C: free space.
     fs.writeFileSync(path.join(pcRoot, 'work217', 'runner_settings.txt'), 'min_free_gb=1\r\n');
     fs.writeFileSync(path.join(buildDir, 'tools_version.txt'), 'v1\r\n');
 
@@ -254,39 +328,41 @@ async function windowsFixtureTests() {
 
     const evidenceA = path.join(outA, 'evidence.txt');
     const evidenceB = path.join(outB, 'evidence.txt');
+    const evidenceC = path.join(outC, 'evidence.txt');
     fs.writeFileSync(evidenceA, 'job A output must never be moved or deleted\r\n');
     fs.writeFileSync(evidenceB, 'job B output must never be moved or deleted\r\n');
+    fs.writeFileSync(evidenceC, 'job C output must never be moved or deleted\r\n');
 
     const readyA = path.join(outA, 'child_ready.json');
     const rerunFlagA = path.join(outA, 'allow_finish.flag');
     const rerunOutA = path.join(outA, 'rerun_proof.txt');
     const readyB = path.join(outB, 'child_ready.json');
+    const readyC = path.join(outC, 'child_ready.json');
+    const rerunFlagC = path.join(outC, 'allow_finish.flag');
+    const rerunOutC = path.join(outC, 'rerun_proof.txt');
 
     const jobA = 'q_3096_control.bat';
     const jobB = 'q_3096_other.bat';
+    const jobC = 'q_3096_interrupt.bat';
 
-    // Job A runs through real tmo.bat -> run_timeout.ps1 -> sleeper_child.js on its first run,
-    // and records tools/resume provenance + exits 0 when requeued after parking.
-    const batchAText = [
+    const makeJobBatch = (readyPath, rerunFlag, rerunOut) => [
       '@echo off',
       'rem PC_GPU_QUEUE=staged 1 4',
       'set "OJ_SLOTS=0"',
-      `if exist "${rerunFlagA}" (`,
-      `  > "${rerunOutA}" echo tools=%PC_PREPARED_TOOLS_VERSION% resume=%PC_GPU_QUEUE_RESUME%`,
-      '  exit /b 0',
-      ')',
-      `call "${TMO_BAT}" 120 "${process.execPath}" "${sleeperJs}" "${readyA}"`,
+      ...(rerunFlag ? [
+        `if exist "${rerunFlag}" (`,
+        `  > "${rerunOut}" echo tools=%PC_PREPARED_TOOLS_VERSION% resume=%PC_GPU_QUEUE_RESUME%`,
+        '  exit /b 0',
+        ')',
+      ] : []),
+      `call "${TMO_BAT}" 120 "${process.execPath}" "${sleeperJs}" "${readyPath}"`,
       'exit /b %ERRORLEVEL%',
       '',
     ].join('\r\n');
-    const batchBText = [
-      '@echo off',
-      'rem PC_GPU_QUEUE=staged 1 4',
-      'set "OJ_SLOTS=0"',
-      `call "${TMO_BAT}" 120 "${process.execPath}" "${sleeperJs}" "${readyB}"`,
-      'exit /b %ERRORLEVEL%',
-      '',
-    ].join('\r\n');
+
+    const batchAText = makeJobBatch(readyA, rerunFlagA, rerunOutA);
+    const batchBText = makeJobBatch(readyB, null, null);
+    const batchCText = makeJobBatch(readyC, rerunFlagC, rerunOutC);
 
     fs.writeFileSync(path.join(q, jobA), batchAText);
     fs.writeFileSync(path.join(q, jobB), batchBText);
@@ -298,12 +374,19 @@ async function windowsFixtureTests() {
     // Usage and invalid-name refusals before starting jobs.
     const badUsage = runStopBat(['-GpuJob']);
     assert.equal(badUsage.code, 2, `Expected exit 2 on missing -GpuJob value: ${badUsage.text}`);
+    const badResumeUsage = runStopBat(['-ResumeGpuJob']);
+    assert.equal(badResumeUsage.code, 2, `Expected exit 2 on missing -ResumeGpuJob value: ${badResumeUsage.text}`);
+    const bothFlags = runStopPs1(['-GpuJob', jobA, '-ResumeGpuJob', jobA]);
+    assert.equal(bothFlags.code, 2, `Expected exit 2 when passing both -GpuJob and -ResumeGpuJob: ${bothFlags.text}`);
     const badName = runStopPs1(['-GpuJob', '../escape.bat']);
     assert.equal(badName.code, 1, `Expected exit 1 on unsafe name: ${badName.text}`);
     assert.match(badName.text, /Invalid GPU queue job name/);
     const noJobs = runStopPs1(['-GpuJob', jobA]);
     assert.equal(noJobs.code, 1, `Expected exit 1 when no job is running: ${noJobs.text}`);
     assert.match(noJobs.text, /No matching running GPU job/);
+    const noParked = runStopPs1(['-ResumeGpuJob', jobA]);
+    assert.equal(noParked.code, 1, `Expected exit 1 when no job is parked: ${noParked.text}`);
+    assert.match(noParked.text, /No matching parked GPU job/);
 
     // Thin wrapper named gpu_queue.js that calls the real tools/pc/gpu_queue.js runNext/launchBatch/scan
     // with deterministic RAM/disk readings so the fixture never flakes when host memory is busy.
@@ -365,27 +448,33 @@ async function windowsFixtureTests() {
       main(process.argv.slice(2)).catch(e => { console.error(e.stack || e.message); process.exitCode = 1; });
     `);
 
-    // Dispatch BOTH Job A and Job B through the real gpu_queue.js runNext/launchBatch worker path.
-    for (const name of [jobA, jobB]) {
+    const dispatchJob = (name, extraEnv = {}) => {
       const disp = spawnSync(process.execPath, [fixtureQueueJs, 'dispatch', pcRoot, name], {
-        cwd: os.tmpdir(), env: fixtureEnv(), encoding: 'utf8', windowsHide: true, timeout: 30000,
+        cwd: os.tmpdir(), env: fixtureEnv(extraEnv), encoding: 'utf8', windowsHide: true, timeout: 30000,
       });
       const adm = fs.existsSync(path.join(q, 'logs', 'gpu_admission.log'))
         ? fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8') : '';
       assert.equal(disp.status, 0, `dispatch ${name} failed: ${disp.stdout}${disp.stderr}\nadmission:\n${adm}`);
-    }
+    };
+
+    const scanQueue = (extraEnv = {}) => spawnSync(process.execPath, [fixtureQueueJs, 'scan', pcRoot], {
+      cwd: os.tmpdir(), env: fixtureEnv(extraEnv), encoding: 'utf8', windowsHide: true, timeout: 30000,
+    });
+
+    // Dispatch BOTH Job A and Job B through the real gpu_queue.js runNext/launchBatch worker path.
+    dispatchJob(jobA);
+    dispatchJob(jobB);
 
     const childInfoA = JSON.parse(await waitForFile(readyA, 20000));
     const childInfoB = JSON.parse(await waitForFile(readyB, 20000));
-    const statusA = JSON.parse(fs.readFileSync(path.join(q, 'logs', `${jobA}.status.json`), 'utf8').replace(/^\uFEFF/, ''));
-    const statusB = JSON.parse(fs.readFileSync(path.join(q, 'logs', `${jobB}.status.json`), 'utf8').replace(/^\uFEFF/, ''));
+    const statusA = readJsonBom(path.join(q, 'logs', `${jobA}.status.json`));
+    const statusB = readJsonBom(path.join(q, 'logs', `${jobB}.status.json`));
 
     assert.equal(statusA.status, 'running');
     assert.equal(statusA.attempt, 2);
     assert.equal(statusB.status, 'running');
     const workerPidA = Number(statusA.worker.pid);
     const workerPidB = Number(statusB.worker.pid);
-    // Track all PIDs for guaranteed cleanup on any assertion failure.
     spawnedCleanupPids.push(workerPidA, childInfoA.pid, childInfoA.ppid, workerPidB, childInfoB.pid, childInfoB.ppid);
 
     assert(isPidAlive(workerPidA) && isPidAlive(childInfoA.pid) && isPidAlive(childInfoA.ppid), 'Job A tree must be live');
@@ -458,25 +547,25 @@ async function windowsFixtureTests() {
     const stoppedA = runStopPs1(['-GpuJob', jobA]);
     assert.equal(stoppedA.code, 0, `Stop Job A failed: ${stoppedA.text}`);
     assert.match(stoppedA.text, /Stopped and parked GPU job 'q_3096_control\.bat'/);
+    assert.match(stoppedA.text, /-ResumeGpuJob q_3096_control\.bat/);
 
-    // Every process in Job A's tree (worker, cmd, run_timeout, sleeper child) must be dead.
     assert(await waitForExit([workerPidA, childInfoA.ppid, childInfoA.pid], 5000),
       'All processes in Job A tree must exit');
-    // Job B's tree must still be completely alive!
     assert(isPidAlive(workerPidB) && isPidAlive(childInfoB.ppid) && isPidAlive(childInfoB.pid),
       'Another running GPU job tree (Job B) must be left completely untouched');
-    // Outputs must be untouched!
     assert.equal(fs.readFileSync(evidenceA, 'utf8'), 'job A output must never be moved or deleted\r\n');
     assert.equal(fs.readFileSync(evidenceB, 'utf8'), 'job B output must never be moved or deleted\r\n');
 
-    // Queue state for Job A: parked in queue\, not failed, attempt restored to 1 (no attempt used).
+    // Queue state for Job A: parked in queue\parked\, status = 'parked', attempt restored to 1, intent consumed.
     assert(!fs.existsSync(path.join(q, 'running', jobA)), 'running/ entry must be moved');
+    assert(!fs.existsSync(path.join(q, jobA)), 'parked job must not sit in pending queue\\');
     assert(!fs.existsSync(path.join(q, 'failed', jobA)), 'parked job must not be marked failed');
     assert(!fs.existsSync(path.join(q, 'done', jobA)), 'parked job must not be marked done');
-    assert.equal(fs.readFileSync(path.join(q, jobA), 'utf8'), batchAText, 'parked batch bytes must stay intact');
+    assert.equal(fs.readFileSync(path.join(q, 'parked', jobA), 'utf8'), batchAText, 'parked batch bytes must stay intact');
+    assert(!fs.existsSync(path.join(q, 'logs', `${jobA}.park-intent.json`)), 'park intent must be consumed on clean stop');
 
-    const parkedStatusA = JSON.parse(fs.readFileSync(path.join(q, 'logs', `${jobA}.status.json`), 'utf8').replace(/^\uFEFF/, ''));
-    assert.equal(parkedStatusA.status, 'queued');
+    const parkedStatusA = readJsonBom(path.join(q, 'logs', `${jobA}.status.json`));
+    assert.equal(parkedStatusA.status, 'parked');
     assert.equal(parkedStatusA.attempt, 1, 'parking must not consume an attempt (2 -> 1)');
     assert.equal(parkedStatusA.failure_kind, '');
     assert.equal(parkedStatusA.target, 'moved');
@@ -492,44 +581,208 @@ async function windowsFixtureTests() {
     assert.equal(secondStop.code, 1, `Stopping already parked job must refuse: ${secondStop.text}`);
     assert.match(secondStop.text, /No matching running GPU job/);
 
-    // Case 6: Requeue the parked entry ONCE on updated current tools (v2).
+    // Case 6: Queue scan BEFORE explicit resume must leave Job A parked!
     fs.writeFileSync(path.join(pcRoot, 'tools_live', 'current.txt'), 'v2\r\n');
     fs.writeFileSync(rerunFlagA, 'finish on requeue\r\n');
-    const rescan = spawnSync(process.execPath, [fixtureQueueJs, 'scan', pcRoot], {
-      cwd: os.tmpdir(), env: fixtureEnv({ PC_PREPARED_TOOLS_VERSION: 'v2' }), encoding: 'utf8', windowsHide: true, timeout: 30000,
-    });
-    assert.equal(rescan.status, 0, `Rescan of parked job failed: ${rescan.stdout}${rescan.stderr}`);
-    const rerunProof = await waitForFile(rerunOutA, 15000);
-    assert.match(rerunProof, /tools=v2/, `Expected rerun on current tools v2, got: ${rerunProof}`);
-    assert.match(rerunProof, /resume=1/, `Expected PC_GPU_QUEUE_RESUME=1, got: ${rerunProof}`);
+    const preResumeScan = scanQueue({ PC_PREPARED_TOOLS_VERSION: 'v2' });
+    assert.equal(preResumeScan.status, 3, `Scan before resume must leave Job A parked (expected exit 3, got ${preResumeScan.status})`);
+    assert(fs.existsSync(path.join(q, 'parked', jobA)), 'Job A must remain in queue/parked before resume');
+    assert(!fs.existsSync(rerunOutA), 'Job A must not run before explicit resume');
 
-    // Wait for the rerun worker to finish filing done/q_3096_control.bat.
-    const doneDeadline = Date.now() + 15000;
-    while (!fs.existsSync(path.join(q, 'done', jobA)) && Date.now() < doneDeadline) {
+    // Resume pattern refusal: never resumes by partial name pattern.
+    const partialResume = runStopPs1(['-ResumeGpuJob', '3096_control']);
+    assert.equal(partialResume.code, 1, `Partial resume pattern must refuse: ${partialResume.text}`);
+    assert.match(partialResume.text, /never resumes by name pattern alone/);
+
+    // Case 7: Explicit resume puts Job A at the FRONT of the queue ahead of an older normal job, runs on v2, attempt 2.
+    const olderNormal = 'q_older_normal.bat';
+    const olderNormalOut = path.join(outA, 'older_normal_ran.txt');
+    fs.writeFileSync(path.join(q, olderNormal), [
+      '@echo off',
+      'rem PC_GPU_QUEUE=staged 1 4',
+      'set "OJ_SLOTS=0"',
+      `> "${olderNormalOut}" echo ran`,
+      'exit /b 0',
+      '',
+    ].join('\r\n'));
+    const oldTime = new Date(Date.now() - 3600000);
+    fs.utimesSync(path.join(q, olderNormal), oldTime, oldTime);
+
+    const resumedA = runStopBat(['-ResumeGpuJob', jobA]);
+    assert.equal(resumedA.code, 0, `Resume Job A failed: ${resumedA.text}`);
+    assert.match(resumedA.text, /Resumed parked GPU job 'q_3096_control\.bat'/);
+    assert(!fs.existsSync(path.join(q, 'parked', jobA)), 'Resumed job must leave queue/parked');
+    assert(fs.existsSync(path.join(q, jobA)), 'Resumed job must move back to queue\\');
+
+    const resumedStatusA = readJsonBom(path.join(q, 'logs', `${jobA}.status.json`));
+    assert.equal(resumedStatusA.status, 'queued');
+    assert.equal(resumedStatusA.attempt, 1, 'Resume must keep unspent attempt count');
+    assert.equal(resumedStatusA.reason, 'resumed from park');
+    assert.equal(resumedStatusA.resumed_from_park, true);
+
+    const postResumeScan = scanQueue({ PC_PREPARED_TOOLS_VERSION: 'v2' });
+    assert.equal(postResumeScan.status, 0, `Rescan after resume failed: ${postResumeScan.stdout}${postResumeScan.stderr}`);
+    assert.match(fs.readFileSync(path.join(q, 'dispatch-result.txt'), 'utf8'), /queue: q_3096_control\.bat started/,
+      'Resumed job must take front-of-queue priority ahead of older normal jobs');
+    assert(!fs.existsSync(olderNormalOut), 'Older normal job must wait behind resumed job on that scan');
+    fs.unlinkSync(path.join(q, olderNormal));
+
+    const rerunProofA = await waitForFile(rerunOutA, 15000);
+    assert.match(rerunProofA, /tools=v2/, `Expected rerun on current tools v2, got: ${rerunProofA}`);
+    assert.match(rerunProofA, /resume=1/, `Expected PC_GPU_QUEUE_RESUME=1, got: ${rerunProofA}`);
+
+    const doneDeadlineA = Date.now() + 15000;
+    while (!fs.existsSync(path.join(q, 'done', jobA)) && Date.now() < doneDeadlineA) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    assert(fs.existsSync(path.join(q, 'done', jobA)), 'Requeued job must finish in queue/done');
-    const finalStatusA = JSON.parse(fs.readFileSync(path.join(q, 'logs', `${jobA}.status.json`), 'utf8').replace(/^\uFEFF/, ''));
+    assert(fs.existsSync(path.join(q, 'done', jobA)), 'Resumed job must finish in queue/done');
+    const finalStatusA = readJsonBom(path.join(q, 'logs', `${jobA}.status.json`));
     assert.equal(finalStatusA.status, 'done');
     assert.equal(finalStatusA.attempt, 2, 'Rerun must use attempt 2 (parked run spent 0 attempts)');
-    assert.equal(finalStatusA.parked, undefined, 'Parked flag must be cleared after requeue');
+    assert.equal(finalStatusA.parked, undefined);
+    assert.equal(finalStatusA.resumed_from_park, undefined);
 
-    // A follow-up scan must find nothing left to requeue (exit 3).
-    const idleScan = spawnSync(process.execPath, [fixtureQueueJs, 'scan', pcRoot], {
-      cwd: os.tmpdir(), env: fixtureEnv({ PC_PREPARED_TOOLS_VERSION: 'v2' }), encoding: 'utf8', windowsHide: true, timeout: 15000,
-    });
-    assert.equal(idleScan.status, 3, `Expected idle queue after single requeue, got exit ${idleScan.status}`);
+    // Case 8: Interrupted stop AFTER worker exits and BEFORE batch moves (on attempt 3 of 3!).
+    // Without park intent, reboot_orphan on attempt 3 would mark the job FAILED.
+    // With park intent, queue-recover consumes the intent and parks the job with attempt 2 (no attempt spent).
+    fs.writeFileSync(path.join(q, jobC), batchCText);
+    fs.writeFileSync(path.join(q, 'logs', `${jobC}.status.json`), JSON.stringify({
+      status: 'queued', attempt: 2, failure_kind: 'gpu_wait_timeout', exit: 126, target: 'moved',
+    }));
+    dispatchJob(jobC, { PC_PREPARED_TOOLS_VERSION: 'v2' });
+    const childInfoC = JSON.parse(await waitForFile(readyC, 20000));
+    const statusC = readJsonBom(path.join(q, 'logs', `${jobC}.status.json`));
+    assert.equal(statusC.status, 'running');
+    assert.equal(statusC.attempt, 3, 'Job C must be on its last attempt (3 of 3)');
+    const workerPidC = Number(statusC.worker.pid);
+    spawnedCleanupPids.push(workerPidC, childInfoC.pid, childInfoC.ppid);
+    assert(isPidAlive(workerPidC) && isPidAlive(childInfoC.pid) && isPidAlive(childInfoC.ppid), 'Job C tree must be live');
 
-    // Case 7: Remove Job B's solo claim and stop Job B via stop_run.bat -GpuJob <basename> (without .bat).
+    const interruptedStopC = runStopPs1(['-GpuJob', jobC], { PC_TEST_STOP_AFTER_KILL: '1' });
+    assert.equal(interruptedStopC.code, 1, `Simulated mid-stop crash must exit 1: ${interruptedStopC.text}`);
+    assert.match(interruptedStopC.text, /PC_TEST_STOP_AFTER_KILL=1/);
+
+    // Worker and tree exited, batch is still in queue/running, status is still running attempt 3, and park-intent.json is written.
+    assert(await waitForExit([workerPidC, childInfoC.ppid, childInfoC.pid], 5000), 'Job C tree must have exited before simulated crash');
+    assert(fs.existsSync(path.join(q, 'running', jobC)), 'Job C must still sit in queue/running after interrupted stop');
+    const preRecoverStatusC = readJsonBom(path.join(q, 'logs', `${jobC}.status.json`));
+    assert.equal(preRecoverStatusC.status, 'running');
+    assert.equal(preRecoverStatusC.attempt, 3);
+    const intentPathC = path.join(q, 'logs', `${jobC}.park-intent.json`);
+    assert(fs.existsSync(intentPathC), 'Park intent must be written before killing anything');
+    const intentC = readJsonBom(intentPathC);
+    assert.equal(intentC.job, jobC);
+    assert.equal(intentC.attempt, 3);
+    assert.equal(Number(intentC.worker.pid), workerPidC);
+    assert.equal(String(intentC.worker.start), String(statusC.worker.start));
+
+    // Run real runner_common.ps1 queue-recover (allow-overlap): Job B stays active (exit 3), while Job C is recovered to parked!
+    const recoverRes = runRunnerCommon(['queue-recover', q, 'allow-overlap']);
+    assert.equal(recoverRes.code, 3, `Expected queue-recover exit 3 (Job B active), got ${recoverRes.code}: ${recoverRes.text}`);
+    assert(isPidAlive(workerPidB) && isPidAlive(childInfoB.pid), 'queue-recover must leave live Job B untouched');
+    assert(!fs.existsSync(path.join(q, 'running', jobC)), 'queue-recover must move Job C out of running/');
+    assert(!fs.existsSync(path.join(q, 'failed', jobC)), 'Interrupted stop on attempt 3 must NEVER mark Job C failed');
+    assert(fs.existsSync(path.join(q, 'parked', jobC)), 'queue-recover must move Job C into queue/parked');
+    assert(!fs.existsSync(intentPathC), 'queue-recover must consume (delete) park-intent.json');
+    const recoveredStatusC = readJsonBom(path.join(q, 'logs', `${jobC}.status.json`));
+    assert.equal(recoveredStatusC.status, 'parked');
+    assert.equal(recoveredStatusC.attempt, 2, 'Interrupted stop must not spend an attempt (3 -> 2)');
+    assert.equal(recoveredStatusC.target, 'moved');
+    assert.equal(recoveredStatusC.parked, true);
+    assert.equal(recoveredStatusC.reason, 'parked by stop_run');
+    assert.equal(fs.readFileSync(evidenceC, 'utf8'), 'job C output must never be moved or deleted\r\n');
+
+    // Scan before resume leaves recovered Job C parked.
+    const scanWhileCParked = scanQueue({ PC_PREPARED_TOOLS_VERSION: 'v2' });
+    assert.equal(scanWhileCParked.status, 3, 'Scan must leave recovered Job C parked until explicit resume');
+    assert(fs.existsSync(path.join(q, 'parked', jobC)));
+
+    // Resume Job C by basename without .bat, then verify it completes on attempt 3!
+    fs.writeFileSync(rerunFlagC, 'finish after interrupted-stop recovery\r\n');
+    const resumedC = runStopBat(['-ResumeGpuJob', 'q_3096_interrupt']);
+    assert.equal(resumedC.code, 0, `Resume Job C failed: ${resumedC.text}`);
+    const scanAfterResumeC = scanQueue({ PC_PREPARED_TOOLS_VERSION: 'v2' });
+    assert.equal(scanAfterResumeC.status, 0, `Scan after resuming Job C failed: ${scanAfterResumeC.stdout}${scanAfterResumeC.stderr}`);
+    const rerunProofC = await waitForFile(rerunOutC, 15000);
+    assert.match(rerunProofC, /tools=v2/);
+    assert.match(rerunProofC, /resume=1/);
+    const doneDeadlineC = Date.now() + 15000;
+    while (!fs.existsSync(path.join(q, 'done', jobC)) && Date.now() < doneDeadlineC) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert(fs.existsSync(path.join(q, 'done', jobC)), 'Resumed Job C must finish in queue/done');
+    const finalStatusC = readJsonBom(path.join(q, 'logs', `${jobC}.status.json`));
+    assert.equal(finalStatusC.status, 'done');
+    assert.equal(finalStatusC.attempt, 3, 'Resumed Job C must run as attempt 3 (interrupted stop spent 0 attempts)');
+
+    // Case 9: Normal queue-finish consumes a matching park intent and ignores a stale/mismatched park intent.
+    const selfId = processIdentityWin32(process.pid);
+    const jobD = 'q_3096_finish_match.bat';
+    fs.writeFileSync(path.join(q, jobD), '@echo off\r\nrem PC_GPU_QUEUE=staged 1 4\r\nexit /b 1\r\n');
+    fs.writeFileSync(path.join(q, 'logs', `${jobD}.status.json`), JSON.stringify({
+      status: 'queued', attempt: 2, failure_kind: 'gpu_wait_timeout', exit: 126, target: 'moved',
+    }));
+    const startD = runRunnerCommon(['queue-start', q, jobD, '', String(process.pid)]);
+    assert.equal(startD.code, 0, `queue-start ${jobD} failed: ${startD.text}`);
+    const runningD = readJsonBom(path.join(q, 'logs', `${jobD}.status.json`));
+    assert.equal(runningD.attempt, 3);
+    const intentPathD = path.join(q, 'logs', `${jobD}.park-intent.json`);
+    fs.writeFileSync(intentPathD, JSON.stringify({
+      job: jobD,
+      attempt: 3,
+      worker: { pid: selfId.pid, start: selfId.startTime },
+      requested_at: new Date().toISOString(),
+      reason: 'parked by stop_run',
+    }));
+    const finishD = runRunnerCommon(['queue-finish', q, jobD, '1']);
+    assert.equal(finishD.code, 0, `queue-finish ${jobD} failed: ${finishD.text}`);
+    assert(fs.existsSync(path.join(q, 'parked', jobD)), 'Normal queue-finish with matching intent must park job');
+    assert(!fs.existsSync(path.join(q, 'failed', jobD)), 'Normal queue-finish with matching intent must not fail job');
+    assert(!fs.existsSync(intentPathD), 'Normal queue-finish must consume park-intent.json');
+    const parkedD = readJsonBom(path.join(q, 'logs', `${jobD}.status.json`));
+    assert.equal(parkedD.status, 'parked');
+    assert.equal(parkedD.attempt, 2, 'Normal finish consuming park intent must not spend an attempt');
+
+    // Mismatched worker start time in park-intent.json must NOT hijack a new claim.
+    const jobE = 'q_3096_finish_stale.bat';
+    fs.writeFileSync(path.join(q, jobE), '@echo off\r\nrem PC_GPU_QUEUE=staged 1 4\r\nexit /b 1\r\n');
+    fs.writeFileSync(path.join(q, 'logs', `${jobE}.status.json`), JSON.stringify({
+      status: 'queued', attempt: 2, failure_kind: 'gpu_wait_timeout', exit: 126, target: 'moved',
+    }));
+    const startE = runRunnerCommon(['queue-start', q, jobE, '', String(process.pid)]);
+    assert.equal(startE.code, 0, `queue-start ${jobE} failed: ${startE.text}`);
+    const intentPathE = path.join(q, 'logs', `${jobE}.park-intent.json`);
+    fs.writeFileSync(intentPathE, JSON.stringify({
+      job: jobE,
+      attempt: 3,
+      worker: { pid: selfId.pid, start: '100000000000000000' },
+      requested_at: new Date().toISOString(),
+      reason: 'parked by stop_run',
+    }));
+    const finishE = runRunnerCommon(['queue-finish', q, jobE, '1']);
+    assert.equal(finishE.code, 0, `queue-finish ${jobE} failed: ${finishE.text}`);
+    assert(fs.existsSync(path.join(q, 'failed', jobE)), 'Stale park intent for another claim must not park a failing job');
+    assert(!fs.existsSync(path.join(q, 'parked', jobE)));
+    const failedE = readJsonBom(path.join(q, 'logs', `${jobE}.status.json`));
+    assert.equal(failedE.status, 'failed');
+    assert.equal(failedE.attempt, 3);
+
+    // Case 10: Remove Job B's solo claim and stop Job B via stop_run.bat -GpuJob <basename> (without .bat).
     fs.unlinkSync(soloFile);
     const stoppedB = runStopBat(['-GpuJob', 'q_3096_other']);
     assert.equal(stoppedB.code, 0, `stop_run.bat -GpuJob basename failed: ${stoppedB.text}`);
     assert.match(stoppedB.text, /Stopped and parked GPU job 'q_3096_other\.bat'/);
     assert(await waitForExit([workerPidB, childInfoB.ppid, childInfoB.pid], 5000), 'Job B tree must exit');
-    assert(fs.existsSync(path.join(q, jobB)), 'Job B must be parked back in queue\\');
+    assert(fs.existsSync(path.join(q, 'parked', jobB)), 'Job B must be parked in queue\\parked\\');
+    assert(!fs.existsSync(path.join(q, jobB)), 'Job B must not sit in pending queue\\ while parked');
     assert.equal(fs.readFileSync(evidenceB, 'utf8'), 'job B output must never be moved or deleted\r\n');
 
-    console.log('PASS #3404 Windows PS 5.1 fixture: stop_run -GpuJob stops one tree, protects another job and solo timing, refuses zero/two/pattern matches, and requeues parked job once on current tools');
+    // Ambiguous resume across two parked jobs (Job B + Job D both start with q_3096) must refuse.
+    const ambigResume = runStopPs1(['-ResumeGpuJob', 'q_3096']);
+    assert.equal(ambigResume.code, 1, `Ambiguous resume must refuse: ${ambigResume.text}`);
+    assert.match(ambigResume.text, /Ambiguous parked GPU job/);
+
+    console.log('PASS #3404 Windows PS 5.1 fixture: stop_run -GpuJob holds real parked state across scans, -ResumeGpuJob returns to front, interrupted stop and normal finish consume claim-bound park intent with zero attempts spent, and all exact-match/solo protections hold');
   } finally {
     for (const pid of spawnedCleanupPids) killPidTreeBestEffort(pid);
     await waitForExit(spawnedCleanupPids, 5000);
@@ -544,7 +797,7 @@ async function windowsFixtureTests() {
 
 async function main() {
   staticContractTests();
-  await crossPlatformParkedRequeueTest();
+  await crossPlatformParkedHoldAndResumeTest();
   if (process.platform === 'win32') await windowsFixtureTests();
 }
 

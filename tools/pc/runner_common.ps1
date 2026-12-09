@@ -277,7 +277,7 @@ function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $processes, 
   if ($stageRoot) { $patterns += '(?<![a-z0-9_.-])' + [regex]::Escape($stageRoot.Name) + '(?=$|[/]?[\s"''])' }
   $pattern = $patterns -join '|'
   $commandText = $processes.Line -join "`n"
-  $queues = @('queue','queue/running','queue_b','queue_b/running' | ForEach-Object { Join-Path $pcRoot $_ })
+  $queues = @('queue','queue/running','queue/parked','queue_b','queue_b/running' | ForEach-Object { Join-Path $pcRoot $_ })
   $waiters = @($pcRoot) + @('board','waiters','board/waiters' | ForEach-Object { Join-Path $pcRoot $_ }) + @($homes)
   foreach ($scriptDir in (($queues + $waiters) | Select-Object -Unique)) {
     # Check ancestors before reading a queue or waiter directory.
@@ -1205,10 +1205,64 @@ function Open-QueueLog($root, $name, [IO.FileShare]$share = 'None') {
   }
   return [IO.File]::Open($path, 'OpenOrCreate', 'Write', $share)
 }
+function Get-QueueParkIntentPath($root, $name) {
+  return Join-Path $root "logs/$name.park-intent.json"
+}
+function Get-QueueParkIntent($root, $name) {
+  $path = Get-QueueParkIntentPath $root $name
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return $null }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "queue park intent is not a plain file: $path"
+  }
+  $content = Read-QueueText $path
+  if (-not $content -or -not $content.Trim()) { return $null }
+  try { return ($content | ConvertFrom-Json) }
+  catch { return $null }
+}
+function Remove-QueueParkIntent($root, $name) {
+  $path = Get-QueueParkIntentPath $root $name
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "queue park intent is not a plain file: $path"
+  }
+  try { [IO.File]::Delete($path) }
+  catch [IO.FileNotFoundException] { }
+}
+function Test-QueueParkIntentMatch($intent, $name, $prior) {
+  if (-not $intent -or -not $prior) { return $false }
+  if ($prior.status -cne 'running' -or -not $prior.worker) { return $false }
+  if ([string]$intent.job -ine [string]$name) { return $false }
+  if ($null -eq $intent.attempt -or [string]$intent.attempt -cnotmatch '\A[1-9][0-9]*\z') { return $false }
+  if ($null -eq $prior.attempt -or [string]$prior.attempt -cnotmatch '\A[1-9][0-9]*\z') { return $false }
+  if ([int]$intent.attempt -ne [int]$prior.attempt) { return $false }
+  if (-not $intent.worker -or
+      [string]$intent.worker.pid -cnotmatch '\A[1-9][0-9]*\z' -or
+      [string]$intent.worker.start -cnotmatch '\A[0-9]{15,20}\z') { return $false }
+  if ([string]$prior.worker.pid -cnotmatch '\A[1-9][0-9]*\z' -or
+      [string]$prior.worker.start -cnotmatch '\A[0-9]{15,20}\z') { return $false }
+  return ([int]$intent.worker.pid -eq [int]$prior.worker.pid) -and
+    ([string]$intent.worker.start -ceq [string]$prior.worker.start)
+}
+function Ensure-QueueParkedDirectory($root) {
+  $parkedDir = Join-Path $root 'parked'
+  $existing = Get-Item -LiteralPath $parkedDir -Force -ErrorAction SilentlyContinue
+  if ($existing) {
+    Assert-PlainDirectory $existing
+    return $existing.FullName
+  }
+  $created = [IO.Directory]::CreateDirectory($parkedDir)
+  Assert-PlainDirectory (Get-Item -LiteralPath $created.FullName -Force)
+  return $created.FullName
+}
 function Start-QueueJob($root, $name, $workerPid) {
   $job = Get-QueueJob (Join-Path $root $name)
   $record = Join-Path $root "logs/$name.status.json"
   $prior = Get-QueueState $record
+  if ($prior -and $prior.status -ceq 'parked') {
+    throw "queue job '$name' is parked; resume it explicitly before starting"
+  }
   $attempt = if ($prior.status -eq 'queued') { 1 + [int]$prior.attempt } else { 1 }
   $state = @{ status = 'running'; attempt = $attempt; failure_kind = ''; exit = $null }
   if ($workerPid) {
@@ -1218,6 +1272,7 @@ function Start-QueueJob($root, $name, $workerPid) {
   }
   $stream = Open-QueueLog $root $name
   try {
+    Remove-QueueParkIntent $root $name
     [IO.File]::Move($job.FullName, (Join-Path $root "running/$name"))
     Save-State $state $record -NoBackup
   } finally { $stream.Dispose() }
@@ -1229,19 +1284,44 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
   $attempt = if ($prior.status -eq 'running') { [int]$prior.attempt }
     elseif ($prior.status -eq 'queued' -and $prior.target -eq 'moved') { 1 + [int]$prior.attempt }
     else { 1 }
-  $toolRequeue = $kind -eq 'gpu_tools_requeue'
-  $deferred = $toolRequeue -or $kind -eq 'gpu_launch_deferred'
-  if ($deferred) {
+  $parkIntent = Get-QueueParkIntent $root $name
+  $parkedByIntent = Test-QueueParkIntentMatch $parkIntent $name $prior
+  $toolRequeue = (-not $parkedByIntent) -and ($kind -eq 'gpu_tools_requeue')
+  $deferred = (-not $parkedByIntent) -and ($toolRequeue -or $kind -eq 'gpu_launch_deferred')
+  if ($parkedByIntent) {
+    if ($prior.status -cne 'running' -or $attempt -lt 1) { throw 'queue park requires a running claim' }
+    $attempt--
+  } elseif ($deferred) {
     # The claim charged an attempt, but clearance changed before the batch spawned.
     if ($prior.status -ne 'running' -or $attempt -lt 1) { throw 'queue deferral requires a running claim' }
     $attempt--
   }
   # A restart between saving the verdict and moving the file completes that move, without running it twice.
-  if ($kind -eq 'reboot_orphan' -and $prior.status -in @('queued','done','failed') -and $prior.target -and
+  if ($kind -eq 'reboot_orphan' -and $prior.status -in @('queued','done','failed','parked') -and $prior.target -and
       $prior.target -ne 'moved') {
     $state = $prior
     $base = [regex]::Escape($job.BaseName)
-    if ($state.target -notmatch "\A(?:done/|failed/)?${base}(?:\.interrupted-[a-f0-9]{32})?\.bat\z") { throw 'invalid saved queue destination' }
+    if ($state.target -notmatch "\A(?:done/|failed/|parked/)?${base}(?:\.(?:interrupted|parked)-[a-f0-9]{32})?\.bat\z") { throw 'invalid saved queue destination' }
+    if ($state.status -eq 'parked') { $null = Ensure-QueueParkedDirectory $root }
+  } elseif ($parkedByIntent) {
+    $null = Ensure-QueueParkedDirectory $root
+    $target = "parked/$name"
+    if ((Test-Path -LiteralPath (Join-Path $root $target))) {
+      $target = "parked/$($job.BaseName).parked-$([guid]::NewGuid().ToString('N')).bat"
+    }
+    $parkedAt = [DateTime]::UtcNow.ToString('o')
+    $reason = if ($parkIntent.reason) { [string]$parkIntent.reason } else { 'parked by stop_run' }
+    $state = [pscustomobject]@{
+      status = 'parked'
+      attempt = $attempt
+      failure_kind = ''
+      exit = 0
+      target = $target
+      reason = $reason
+      parked = $true
+      parked_at = $parkedAt
+    }
+    Save-State $state $record -NoBackup
   } else {
     $destination = if ($deferred) { 'queued' }
       elseif ($code -eq 0) { 'done' }
@@ -1264,17 +1344,39 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
     $state.target = "failed/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
     Save-State $state $record -NoBackup
   }
+  if ($state.status -eq 'parked') {
+    $null = Ensure-QueueParkedDirectory $root
+    if ((Test-Path -LiteralPath (Join-Path $root $state.target))) {
+      $state.target = "parked/$($job.BaseName).parked-$([guid]::NewGuid().ToString('N')).bat"
+      Save-State $state $record -NoBackup
+    }
+  }
   [IO.File]::Move($job.FullName, (Join-Path $root $state.target))
-  $prefix = if ($state.reason -eq 'requeued on current tools') { $state.reason }
+  $prefix = if ($state.status -eq 'parked') {
+      if ($kind -eq 'reboot_orphan') { 'parked by stop_run (recovered after interrupted stop)' }
+      else { 'parked by stop_run (consumed park intent)' }
+    }
+    elseif ($state.reason -eq 'requeued on current tools') { $state.reason }
     elseif ($state.failure_kind -eq 'gpu_launch_deferred') { 'deferred before launch: GPU clearance changed' }
     elseif ($kind -eq 'reboot_orphan') { 'interrupted: no live job process' }
     else { "finished, exit $code" }
   $line = "[$([DateTime]::Now.ToString('s'))] $prefix; moved running/$name to $($state.target)"
-  if ($state.status -eq 'queued' -and ($state.reason -or $state.failure_kind -eq 'gpu_launch_deferred')) { $line += " ($($state.attempt) attempts used)" }
+  if ($state.status -eq 'parked') { $line += " ($($state.attempt) attempts used)" }
+  elseif ($state.status -eq 'queued' -and ($state.reason -or $state.failure_kind -eq 'gpu_launch_deferred')) { $line += " ($($state.attempt) attempts used)" }
   elseif ($state.status -eq 'queued') { $line += " (requeued after $($state.failure_kind), retry $($state.attempt) of 2)" }
   elseif ($state.failure_kind) { $line += " ($($state.failure_kind))" }
   $state.target = 'moved'
   Save-State $state $record -NoBackup
+  if ($parkedByIntent -or $state.status -eq 'parked') { Remove-QueueParkIntent $root $name }
+  if ($state.status -eq 'parked') {
+    try {
+      $wlog = Join-Path $root 'logs/watcher.log'
+      $witem = Get-Item -LiteralPath $wlog -Force -ErrorAction SilentlyContinue
+      if (-not $witem -or ($witem -is [IO.FileInfo] -and -not ($witem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        [IO.File]::AppendAllText($wlog, "[$([DateTime]::UtcNow.ToString('o'))] ${name}: $prefix ($($state.attempt) attempts used)" + [Environment]::NewLine, $utf8)
+      }
+    } catch { }
+  }
   $null = $stream.Seek(0, [IO.SeekOrigin]::End)
   $bytes = $utf8.GetBytes($line + [Environment]::NewLine)
   $stream.Write($bytes, 0, $bytes.Length)
@@ -1294,7 +1396,9 @@ function Get-QueueGpuMode($job) {
 }
 function Get-QueueDispatchHold($root, $job, $worker = '', $reservation = '') {
   if (-not (Get-QueueGpuMode $job)) { return 'missing or invalid PC_GPU_QUEUE mode mark' }
-  if (Test-Path -LiteralPath (Join-Path $root "running/$($job.Name)")) { return 'previous attempt still running' }
+  $prior = Get-QueueState (Join-Path $root "logs/$($job.Name).status.json")
+  if ($prior -and $prior.status -ceq 'parked') { return 'parked by stop_run; waiting for explicit resume' }
+  if ((Test-Path -LiteralPath (Join-Path $root "running/$($job.Name)"))) { return 'previous attempt still running' }
   # All marks dispatch CPU setup. The same warm lease/reservation check serves preview and commit.
   & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name $worker $reservation | Out-Host
   if ($LASTEXITCODE -eq 3) { return 'no free warm checkout' }
@@ -3627,8 +3731,11 @@ try {
       $stream = Open-QueueLog $root $name 'Read'
       try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }
       if ($mode -eq 'queue-finish' -and $code -ne 0 -and $args[4] -and (Split-Path -Leaf $root) -eq 'queue') {
-        try { & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuefailed $args[4] }
-        catch { Write-Warning "failed warm checkout was not marked: $($_.Exception.Message)" }
+        $finalState = Get-QueueState (Join-Path $root "logs/$name.status.json")
+        if (-not $finalState -or $finalState.status -cne 'parked') {
+          try { & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuefailed $args[4] }
+          catch { Write-Warning "failed warm checkout was not marked: $($_.Exception.Message)" }
+        }
       }
     }
   }
