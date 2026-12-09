@@ -8,6 +8,7 @@ extends RefCounted
 # fx/test/weapon_layer_atlas_check.gd fails while any recipe kind has no packed atlas.
 
 const FXW := preload("res://fx/fx_weapons.gd")
+const FX_LAYERS := preload("res://fx/fx_layers.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DIR := "res://fx/atlases/weapons/"
 const WW := preload("res://fx/weapon_weight.gd")
@@ -31,6 +32,43 @@ static func size(fx, hd := {}, force := -1.0) -> float:
 # The round carries its shot's force and visual pulse through to the pictures drawn later in flight.
 static func flight_size(fx, shot: Dictionary) -> float:
 	return size(fx, {}, float(shot["force"])) * float(shot["layer_pulse"])
+
+
+# Issue 3123 (PC frame-time run R3, Artoo on PR 3153): the first piece of each kind loaded its three atlas textures on
+# the main thread mid-fight (10 to 47 ms a kind in the cloud, the 1080p hitches in l_wgas). warm_request starts a
+# background load of every kind whose layer is on (lw_<layer>_...) when the battle warm-up starts; warm_collect takes
+# them, under the load cover, into the cache fx_weapons._weapon_gas_material reads, so no piece loads in a fight.
+static func warm_paths() -> Array:
+	var out: Array = []
+	for kind in DirAccess.get_directories_at(DIR):
+		var parts: PackedStringArray = kind.split("_")
+		if parts.size() < 3 or parts[0] != "lw" or not FX_LAYERS.on(parts[1]) or not has(kind):
+			continue
+		for ch in ["color", "flow", "thickness"]:
+			var path: String = FXW.WATLAS_DIR + kind + "/" + kind + "_" + ch + ".png"
+			if ResourceLoader.exists(path):
+				out.append(path)
+	return out
+
+
+static func warm_request(fx) -> void:
+	var paths := warm_paths()
+	for path in paths:
+		ResourceLoader.load_threaded_request(path)
+	fx.dstate["lw_warm_paths"] = paths
+
+
+static func warm_collect(fx) -> int:
+	var paths: Array = fx.dstate.get("lw_warm_paths", [])
+	fx.dstate.erase("lw_warm_paths")
+	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
+	for path in paths:
+		if textures.has(path):
+			continue
+		var tex = ResourceLoader.load_threaded_get(path)
+		textures[path] = tex if tex != null else load(path)
+	fx.dstate["weapon_atlases"] = textures
+	return paths.size()
 
 
 static func has(kind: String) -> bool:

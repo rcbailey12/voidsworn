@@ -9,6 +9,7 @@ extends Node3D
 const BREACH := preload("res://fx/fx_breach.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
+const LW_BOOK := preload("res://fx/layers/book.gd")   # issue 3123: weapon layer atlas warm-up
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -2989,6 +2990,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return
 	_warm_hull_adapters()
+	LW_BOOK.warm_request(self)   # issue 3123: the weapon layer atlases load in the background, collected below
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -3080,6 +3082,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var shared_debris = load("res://fx/layers/debris.gd")
 	mats.append_array(shared_core.warm_mats(self))
 	mats.append_array(shared_debris.warm_mats(self))
+	LW_BOOK.warm_collect(self)   # issue 3123: every weapon layer atlas is in the cache before the first shot
 	for lname in FX_LAYERS.LAYERS:
 		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
