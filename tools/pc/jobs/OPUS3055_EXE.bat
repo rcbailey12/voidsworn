@@ -54,12 +54,18 @@ if not "%JOB_RC%"=="0" goto after_sides
 call :side new "%PIN_NEW%" exe 12 1
 set "JOB_RC=%ERRORLEVEL%"
 if not "%JOB_RC%"=="0" goto after_sides
-if not defined PIN_OLD goto after_sides
+if not defined PIN_OLD goto check_external_snapshot
 call :side old "%PIN_OLD%" control "%CTRL_BATTLES%" 0
 set "JOB_RC=%ERRORLEVEL%"
 if not "%JOB_RC%"=="0" goto after_sides
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SNAP_PS%" -Action verify -HashFile "%SNAP_HASHES%" -SideA "%OJ_OUT%\new_ships_copied.txt" -SideB "%OJ_OUT%\old_ships_copied.txt" >> "%OJ_ST%" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SNAP_PS%" -Action verify -Destination "%SNAP_DIR%" -HashFile "%SNAP_HASHES%" -SideA "%OJ_OUT%\new_ships_copied.txt" -SideB "%OJ_OUT%\old_ships_copied.txt" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "candidate and control ship bytes differed, see %OJ_ST%" & set "JOB_RC=1")
+goto after_sides
+:check_external_snapshot
+if defined OPUS3055_SHIPS_SNAPSHOT (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%SNAP_PS%" -Action check -Destination "%OPUS3055_SHIPS_SNAPSHOT%" -HashFile "%SNAP_HASHES%" >> "%OJ_ST%" 2>&1
+  if errorlevel 1 (call "%JW%" fail "provided ship snapshot changed during run, see %OJ_ST%" & set "JOB_RC=1")
+)
 :after_sides
 if "%SNAP_OWNED%"=="1" if defined SNAP_DIR powershell -NoProfile -ExecutionPolicy Bypass -File "%SNAP_PS%" -Action cleanup -Destination "%SNAP_DIR%" >> "%OJ_ST%" 2>&1
 call "%HEAD%" tail
@@ -128,8 +134,13 @@ set "PC_GPU_MODE="
 set "G2_NO_PROMOTE=1"
 rem Artoo on PR 3079: this export writes its own log, never the shared shots\g2_export_log.txt another export may truncate.
 set "G2_LOG=%O%\g2_export_log.txt"
+rem Issue 3055 run 7 (Opus blocker 1): run the candidate's g2_export.bat for both sides so a main control checkout
+rem without G2_CANDIDATE= still exports %OJ_REPO%\godot cleanly; fall back to g2_export_log.txt if needed.
+set "EX_BAT=%OJ_REPO%\tools\pc\jobs\g2_export.bat"
+if defined NEW_REPO if exist "%NEW_REPO%\tools\pc\jobs\g2_export.bat" set "EX_BAT=%NEW_REPO%\tools\pc\jobs\g2_export.bat"
+if not exist "%EX_BAT%" (call "%JW%" fail "%SIDE_NAME% missing g2_export.bat: %EX_BAT%" & exit /b 1)
 pushd "%VT%\build"
-call "%OJ_REPO%\tools\pc\jobs\g2_export.bat" "%OJ_REPO%\godot" > "%O%\export_call.txt" 2>&1
+call "%EX_BAT%" "%OJ_REPO%\godot" > "%O%\export_call.txt" 2>&1
 set "EX_RC=%ERRORLEVEL%"
 popd
 set "G2_NO_PROMOTE="
@@ -137,6 +148,11 @@ set "G2_LOG="
 if not "%EX_RC%"=="0" (call "%JW%" fail "%SIDE_NAME% g2_export, see %SIDE_TAG%\g2_export_log.txt" & exit /b 1)
 set "X="
 for /f "usebackq tokens=1,* delims==" %%A in ("%O%\export_call.txt") do if "%%A"=="G2_CANDIDATE" set "X=%%B"
+if defined X goto side_have_candidate
+set "O_G2_LOG=%O%\g2_export_log.txt"
+if exist "%O_G2_LOG%" for /f "usebackq delims=" %%L in (`powershell -NoProfile -Command "$p=''; foreach($l in [IO.File]::ReadAllLines($env:O_G2_LOG)){ if($l -match '^OK: candidate checked and kept in (.+?); the live export was not replaced\s*$'){ $p=$Matches[1].Trim() } }; if($p){ $p }"`) do set "X=%%L"
+set "O_G2_LOG="
+:side_have_candidate
 if not defined X (call "%JW%" fail "%SIDE_NAME% g2_export returned no candidate path" & exit /b 1)
 if not exist "%X%\Voidsworn.exe" (call "%JW%" fail "%SIDE_NAME% no Voidsworn.exe in the test export folder" & exit /b 1)
 set "VS_LOAD_CLOCK_QUICK_SEED=1001"

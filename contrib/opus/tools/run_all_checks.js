@@ -214,6 +214,8 @@ function buildChecks() {
   add('tools/pc/g2_export_selftest.js', [], 'normal', process.platform === 'win32' ? 600 : 300); // #1100: eleven Windows export cases, up to 45 s each
   add('tools/pc/pause_all_selftest.js'); // #944: pause waits for runners and verifies each saved commit on GitHub
   add('tools/pc/lane_tools_refresh_selftest.js'); // #1018: lane tools refresh safety checks
+  add('tools/pc/jobs/exe3055_ships_snapshot_selftest.js', [], 'normal', 300, false, true); // #3055: matched ship snapshot, full non-glb verify and paired control export
+  add('tools/pc/jobs/stage_soak_report_selftest.js', [], 'normal', 300, false, true); // #3055: repeat-speed and memory verdicts in the packaged soak report
   add('tools/recipe/stage5_fail_selftest.js', [], 'normal', 600); // #873: stage 5 and bench 207 stop on a failed step; fake executables, static contract on other hosts
   add(OPUS + 'nem_direct_reads_report.js', [], 'normal', 300, false, true); // #364: report only, the count of direct save reads outside godot/campaign/
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);

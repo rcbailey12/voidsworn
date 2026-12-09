@@ -127,4 +127,4 @@ function makeRows(n, vramSeries, ramSeries, texSeries) {
   assert(r.md.includes('- Memory: **FAIL**'), 'memory line must report FAIL');
 }
 
-console.log('stage_soak_report_selftest: PASS (5 cases)');
+console.log('PASS: stage_soak_report_selftest (5 cases)');
