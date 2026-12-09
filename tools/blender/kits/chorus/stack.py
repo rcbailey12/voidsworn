@@ -472,7 +472,7 @@ SATIN_ORGAN_ZONES = {
     'pore': ((.036, .018, .010), (.013, .006, .003), .66, .38),
     'maw': ((.024, .011, .006), (.009, .004, .002), .58, .38),
     'carapace_joint': ((.044, .022, .011), (.016, .007, .004), .60, .34),
-    'amber': ((.105, .056, .022), (.042, .020, .008), .62, .38),
+    'amber': ((.122, .062, .015), (.046, .020, .006), .76, .76),
 }
 
 
@@ -570,6 +570,19 @@ def _satin_scutes(c, zone, layers):
         height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', vein, -.18), math_(nt, 'MULTIPLY', fine, -.08))
         rough = math_(nt, 'ADD', .91, math_(nt, 'MULTIPLY', mottle, .04))
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', vein, .03), clamp=True)
+        return col, height, rough, 0.0
+    if zone == 'amber':
+        # Issue 3484 (R259): spore-craft gill valleys only (no other Chorus ship uses amber).
+        # Muted matte translucent amber fluid seen through thin closed skin, cohesive with
+        # the dark umber satin palette, zero emission and no AO-driven wetness.
+        grain = ramp(nt, c.noise(95, 2, .52, stretch=(.35, 1., 1.), w=3.1), .36, .66)
+        sub = ramp(nt, c.noise(28, 3, .55, w=4.7), .34, .68)
+        shade = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', cavity, .55), math_(nt, 'MULTIPLY', grain, .45))
+        col = mixc(nt, (.122, .062, .015), (.046, .020, .006), shade)
+        col = mixc(nt, col, (.142, .076, .020), math_(nt, 'MULTIPLY', sub, .28))
+        height = math_(nt, 'MULTIPLY', grain, -.08)
+        rough = math_(nt, 'ADD', .76, math_(nt, 'MULTIPLY', mottle, .08))
+        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', grain, .06), clamp=True)
         return col, height, rough, 0.0
     if zone == 'carapace':
         recess = node(nt, 'ShaderNodeAttribute', attribute_name='scute_damp').outputs['Fac']

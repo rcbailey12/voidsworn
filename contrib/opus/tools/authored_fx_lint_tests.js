@@ -27,6 +27,9 @@ assert.deepEqual(scan('godot/render/board.gd', 'func _hex_mesh():\n\tvar st := S
 assert.deepEqual(scan('godot/ui/campaign/map3d.gd', 'func _torus(): return TorusMesh.new()'), []);
 assert.deepEqual(scan('godot/ui/campaign/map3d.gd', 'func _draw_overlay():\n\tdraw_rect(rect, color)'), []);
 assert.equal(scan('godot/ui/campaign/map3d.gd', 'func wake():\n\tdraw_rect(rect, color)').length, 1);
+assert.deepEqual(scan('godot/world/nebula_wake.gd', 'func _field():\n\t_field_mat = ShaderMaterial.new()'), []);
+assert.equal(scan('godot/world/nebula_wake.gd', 'func _field():\n\tvar q := QuadMesh.new()').length, 1);
+assert.equal(scan('godot/world/nebula_wake.gd', 'func draw_visible():\n\tvar m := ShaderMaterial.new()').length, 1);
 
 const authored = `extends Node3D
 const FLIPBOOK := "res://fx/bakes/meridian_flipbook.png"
