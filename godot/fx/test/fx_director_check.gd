@@ -220,12 +220,127 @@ func _units() -> void:
 	mt._measure(live_fx, us)
 	check(is_equal_approx(mt.frame_ms, before_pause), "a multi-second pause gap does not poison frame_ms")
 	mt.reset()
-	check(mt._last_frame_usec == 0, "reset clears _last_frame_usec so a between-battle gap is not counted as one frame")
+	check(mt._last_frame_usec == 0 and mt._last_physics_frames == -1,
+		"reset clears _last_frame_usec and _last_physics_frames so a between-battle gap is not counted as one frame")
+	# Issue 3063 finish run 3: separate frame work time from display wait when paced (VSync or Engine.max_fps > 0)
+	var step_fx := {"manual": false, "now": 0.0, "unit": 1.0, "camera": null, "ships": {}}
+	# 1) Paced 60 Hz VSync with low work (16.7 ms intervals, ~4 ms work): 2 shadow slots, strain near 0, no calm thinning
+	var p60 = DIRECTOR.new()
+	p60.note_volley(0.0, "a", "t")
+	p60._spheres = [[Vector3.ZERO, 20.0]]
+	var p_us := 1_000_000
+	var calm_vsync := {"vsync": true, "refresh_hz": 60.0, "max_fps": 0, "proc_ms": 1.5, "phys_ms": 0.5, "phys_ran": true,
+		"render_cpu_ms": 1.0, "gpu_ms": 4.0}
+	for i in 45:
+		step_fx["now"] = float(i) * DT
+		p60.step(step_fx, DT, p_us, calm_vsync)
+		p_us += 16_667
+	check(p60.frame_ms > 3.5 and p60.frame_ms < 4.5 and p60.shadow_slots() == 2 and p60.strain < 0.01
+		and p60.thin_at(Vector3(60, 0, 60)) == 0.0,
+		"paced 60 Hz VSync with ~4 ms work keeps 2 shadow slots and 0 strain (frame_ms=%.2f, strain=%.3f)" % [p60.frame_ms, p60.strain])
+	# 2) Paced via Engine.max_fps = 60 (VSync off) with low work: also 2 shadow slots and 0 strain
+	var pcap = DIRECTOR.new()
+	var cap_us := 1_000_000
+	var calm_cap := {"vsync": false, "max_fps": 60, "proc_ms": 2.0, "phys_ms": 0.5, "phys_ran": true,
+		"render_cpu_ms": 1.5, "gpu_ms": 3.5}
+	for i in 45:
+		step_fx["now"] = float(i) * DT
+		pcap.step(step_fx, DT, cap_us, calm_cap)
+		cap_us += 16_667
+	check(pcap.frame_ms > 3.5 and pcap.frame_ms < 4.5 and pcap.shadow_slots() == 2 and pcap.strain < 0.01,
+		"paced 60 fps cap with ~4 ms work keeps 2 shadow slots and 0 strain (frame_ms=%.2f, strain=%.3f)" % [pcap.frame_ms, pcap.strain])
+	# 3) Paced 144 Hz VSync + 60 fps cap uses the slower target (16.67 ms), so 16.7 ms intervals are not missed slots
+	var pboth = DIRECTOR.new()
+	var both_us := 1_000_000
+	var calm_both := {"vsync": true, "refresh_hz": 144.0, "max_fps": 60, "proc_ms": 1.5, "phys_ms": 0.5, "phys_ran": true,
+		"render_cpu_ms": 1.0, "gpu_ms": 4.0}
+	for i in 30:
+		step_fx["now"] = float(i) * DT
+		pboth.step(step_fx, DT, both_us, calm_both)
+		both_us += 16_667
+	check(pboth.frame_ms > 3.5 and pboth.frame_ms < 4.5 and pboth.shadow_slots() == 2 and pboth.strain < 0.01,
+		"144 Hz VSync with 60 fps cap paces to 16.7 ms and keeps 2 slots (frame_ms=%.2f, strain=%.3f)" % [pboth.frame_ms, pboth.strain])
+	# 4) Paced 60 Hz with GPU work over the 12.5 ms gate (still hitting 16.7 ms intervals): 0 slots and strain rises
+	var pgpu = DIRECTOR.new()
+	var gpu_us := 1_000_000
+	var heavy_gpu := {"vsync": true, "refresh_hz": 60.0, "max_fps": 0, "proc_ms": 1.5, "phys_ms": 0.5, "phys_ran": true,
+		"render_cpu_ms": 1.0, "gpu_ms": 15.0}
+	for i in 45:
+		step_fx["now"] = float(i) * DT
+		pgpu.step(step_fx, DT, gpu_us, heavy_gpu)
+		gpu_us += 16_667
+	check(pgpu.frame_ms >= 12.5 and pgpu.shadow_slots() == 0 and pgpu.strain > 0.2,
+		"paced 60 Hz with 15 ms GPU work gives 0 slots and strain up (frame_ms=%.2f, strain=%.3f)" % [pgpu.frame_ms, pgpu.strain])
+	# 5) Paced 60 Hz with main-thread work over the gate, and physics only counted when physics_frames advances
+	var pphys = DIRECTOR.new()
+	var ph_us := 1_000_000
+	var phys_tick := 100
+	for i in 30:
+		step_fx["now"] = float(i) * DT
+		pphys.step(step_fx, DT, ph_us, {"vsync": true, "refresh_hz": 60.0, "max_fps": 0,
+			"proc_ms": 6.0, "phys_ms": 6.0, "physics_frames": phys_tick, "render_cpu_ms": 3.0, "gpu_ms": 5.0})
+		ph_us += 16_667
+	check(pphys.frame_ms > 8.5 and pphys.frame_ms < 9.5 and pphys.shadow_slots() == 2 and pphys.strain < 0.01,
+		"paced frame without a physics tick excludes stale TIME_PHYSICS_PROCESS (frame_ms=%.2f, strain=%.3f)" % [pphys.frame_ms, pphys.strain])
+	for i in 60:
+		phys_tick += 1
+		step_fx["now"] = float(30 + i) * DT
+		pphys.step(step_fx, DT, ph_us, {"vsync": true, "refresh_hz": 60.0, "max_fps": 0,
+			"proc_ms": 6.0, "phys_ms": 6.0, "physics_frames": phys_tick, "render_cpu_ms": 3.0, "gpu_ms": 5.0})
+		ph_us += 16_667
+	check(pphys.frame_ms >= 12.5 and pphys.shadow_slots() == 0 and pphys.strain > 0.3,
+		"paced frame with physics tick adds TIME_PHYSICS_PROCESS and gates over 12.5 ms (frame_ms=%.2f, strain=%.3f)" % [pphys.frame_ms, pphys.strain])
+	# 6) Paced 60 Hz missing its slots (33.3 ms dropped vblank and 22 ms cap overrun even with low 4 ms work): 0 slots and strain up
+	var pmiss = DIRECTOR.new()
+	var miss_us := 1_000_000
+	for i in 15:
+		step_fx["now"] = float(i) * DT
+		pmiss.step(step_fx, DT, miss_us, calm_vsync)
+		miss_us += 16_667
+	check(pmiss.shadow_slots() == 2 and pmiss.strain < 0.01, "calm 60 Hz before missed slots has 2 slots and 0 strain")
+	for i in 30:
+		step_fx["now"] = float(15 + i) * (1.0 / 30.0)
+		pmiss.step(step_fx, 1.0 / 30.0, miss_us, calm_vsync)
+		miss_us += 33_333
+	check(pmiss.frame_ms >= 12.5 and pmiss.shadow_slots() == 0 and pmiss.strain > 0.5,
+		"paced 60 Hz missing slots (33.3 ms intervals) gives 0 slots and strain up (frame_ms=%.2f, strain=%.3f)" % [pmiss.frame_ms, pmiss.strain])
+	var pcap_miss = DIRECTOR.new()
+	var cm_us := 1_000_000
+	for i in 45:
+		step_fx["now"] = float(i) * 0.022
+		pcap_miss.step(step_fx, 0.022, cm_us, calm_cap)
+		cm_us += 22_000
+	check(pcap_miss.frame_ms >= 12.5 and pcap_miss.shadow_slots() == 0 and pcap_miss.strain > 0.5,
+		"paced 60 fps cap overrunning slots (22 ms intervals) gives 0 slots and strain up (frame_ms=%.2f, strain=%.3f)" % [pcap_miss.frame_ms, pcap_miss.strain])
+	# Paced pause gap (>2 s) is still ignored and does not trigger missed-slot overload
+	var before_paced_pause: float = p60.frame_ms
+	p_us += 3_000_000
+	p60.step(step_fx, DT, p_us, calm_vsync)
+	check(is_equal_approx(p60.frame_ms, before_paced_pause) and p60.shadow_slots() == 2,
+		"a >2 s pause gap on a paced screen does not trigger missed-slot overload")
+	# 7) Unpaced (bench: vsync=false, max_fps=0) keeps run 2 wall-clock behaviour even if render timers read low
+	var unp = DIRECTOR.new()
+	var unp_us := 1_000_000
+	var unp_sample := {"vsync": false, "max_fps": 0, "proc_ms": 1.0, "phys_ms": 0.5, "phys_ran": true,
+		"render_cpu_ms": 2.0, "gpu_ms": 4.0}
+	for i in 20:
+		step_fx["now"] = float(i) * 0.008
+		unp.step(step_fx, 0.008, unp_us, unp_sample)
+		unp_us += 8_000
+	check(unp.frame_ms > 7.5 and unp.frame_ms < 8.5 and unp.shadow_slots() == 2 and unp.strain < 0.01,
+		"unpaced 8 ms intervals grant 2 shadow slots and 0 strain (frame_ms=%.2f)" % unp.frame_ms)
+	for i in 45:
+		step_fx["now"] = 0.2 + float(i) * 0.019
+		unp.step(step_fx, 0.019, unp_us, unp_sample)
+		unp_us += 19_000
+	check(unp.frame_ms >= 12.5 and unp.shadow_slots() == 0 and unp.strain > 0.5,
+		"unpaced 19 ms intervals still gate to 0 slots and raise strain even with 4 ms GPU time (frame_ms=%.2f, strain=%.3f)" % [unp.frame_ms, unp.strain])
+	# 8) Manual-clock shots still skip measurement even with paced/overloaded samples
 	var mm = DIRECTOR.new()
-	mm._measure(manual_fx, 1_000_000)
-	mm._measure(manual_fx, 1_025_000)
-	check(mm.frame_ms == 0.0 and mm.shadow_slots() == 2,
-		"manual-clock stills (look_bench) skip real-time _measure so blast shadows remain deterministic")
+	mm._measure(manual_fx, 1_000_000, heavy_gpu)
+	mm._measure(manual_fx, 1_033_333, heavy_gpu)
+	check(mm.frame_ms == 0.0 and mm.shadow_slots() == 2 and mm.strain == 0.0,
+		"manual-clock stills (look_bench) skip _measure so blast shadows remain deterministic")
 	# Issue 3063 finish run 2 item 4: look_moments_3063.json fx3063_death samples inside the core flash window
 	var moments_raw := FileAccess.get_file_as_string("res://bench/look_moments_3063.json")
 	var moments: Variant = JSON.parse_string(moments_raw)

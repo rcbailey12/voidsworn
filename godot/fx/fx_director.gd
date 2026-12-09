@@ -10,8 +10,11 @@ extends RefCounted
 # so its shots land as fired. Nothing near the key shot is ever thinned. Everything else is the background, and it thins by the larger of three pressures:
 #   distance  from the camera, past FAR (Neon: about 140 units) to full at FAR_FULL;
 #   load      volleys in flight in the last IN_FLIGHT_S, past BUSY (Neon: more than 6) to full at BUSY_FULL;
-#   frame     the real wall-clock frame time (same Time.get_ticks_usec() clock scene_gate's frame_ms reads) past the
-#             frame gate (RULEBOOK 3.9, 12.5 ms) to 16.7 ms.
+#   frame     when unpaced (timing benches, VSync off and Engine.max_fps == 0), the real wall-clock frame interval
+#             (same Time.get_ticks_usec() clock scene_gate's frame_ms reads); when paced (VSync on or Engine.max_fps > 0),
+#             the frame's work time -- max(TIME_PROCESS + TIME_PHYSICS_PROCESS if physics ran + render CPU, GPU) -- or
+#             the wall-clock interval if the frame missed its pacing slot, measured past the frame gate (RULEBOOK 3.9,
+#             12.5 ms) to 16.7 ms.
 # Load and frame pressure ease over EASE_S, and every decision is taken when an effect is born, never on one already
 # drawn, so the director never makes anything pop: a spark, flipbook or puff is either born whole or not born, and a
 # cavity light fades with the same eased pressure.
@@ -43,6 +46,9 @@ const FRAME_GATE_MS := 12.5    # RULEBOOK 3.9: the measured scene gate
 const FRAME_FULL_MS := 16.7
 const FRAME_CAP_MS := 250.0    # cap single long hitches in the EMA; ignore >2 s pause/alt-tab gaps
 const FRAME_PAUSE_MS := 2000.0
+const DEFAULT_REFRESH_HZ := 60.0   # fallback if DisplayServer reports no refresh rate while VSync is on
+const MISSED_SLOT_FRAC := 0.2      # paced interval > target + max(20% of target, 2.5 ms) counts as a missed slot
+const MISSED_SLOT_MIN_MS := 2.5
 const SHADOW_ROOM_MS := 10.0
 const SHADOW_MAX := 2          # R555: the one or two biggest blasts
 # Neon blocker 2 (implementation block review Dec 6): one shared cap on cube-shadow omnis in the scene. A board light
@@ -63,8 +69,10 @@ var _dying := {}                # ship id -> effect time it stops being key
 var _volleys := PackedFloat64Array()
 var busy := 0.0                 # eased load pressure, 0 to 1
 var strain := 0.0               # eased frame pressure, 0 to 1
-var frame_ms := 0.0             # smoothed real wall-clock frame time (ms), 0 on manual clocks or before the first pair of frames
+var frame_ms := 0.0             # smoothed effective frame work time (ms), 0 on manual clocks or before the first pair of frames
 var _last_frame_usec := 0       # Time.get_ticks_usec() of the previous non-manual step
+var _last_physics_frames := -1  # Engine.get_physics_frames() of the previous non-manual step
+var _measure_rid := RID()       # viewport RID with RenderingServer render-time measurement enabled
 var _acc := {}                  # channel -> error-diffusion count
 var counts := {}                # channel -> [kept, thinned, kept on the key shot]
 var shadows_cast := 0           # blast lights that got a shadow (checks and the probe)
@@ -80,6 +88,11 @@ var _stale := false
 func bind(fx) -> void:
 	_fx_ref = weakref(fx)
 	_unit = maxf(float(fx.unit), 1e-4)
+	if enabled and not bool(fx.get("manual")) and (_live_vsync_on() or Engine.max_fps > 0):
+		var vrid := _viewport_rid(fx)
+		if vrid.is_valid() and vrid != _measure_rid:
+			_measure_rid = vrid
+			RenderingServer.viewport_set_measure_render_time(vrid, true)
 
 
 # ---------------------------------------------------------------- what the battle tells it (through fx.gd)
@@ -142,6 +155,7 @@ func reset() -> void:
 	_lines.clear()
 	_stale = false
 	_last_frame_usec = 0
+	_last_physics_frames = -1
 
 
 func idle() -> bool:
@@ -150,14 +164,15 @@ func idle() -> bool:
 
 # ---------------------------------------------------------------- once a frame (fx.step)
 
-func step(fx, real_delta: float) -> void:
+func step(fx, real_delta: float, now_usec := -1, sample: Dictionary = {}) -> void:
 	if not enabled:
 		_last_frame_usec = 0
+		_last_physics_frames = -1
 		return
 	_now = float(fx.now)
 	_unit = maxf(float(fx.unit), 1e-4)
-	var cam: Camera3D = fx.camera
-	_cam = cam.global_position if is_instance_valid(cam) and cam.is_inside_tree() else Vector3.INF
+	var cam = fx.get("camera")
+	_cam = (cam as Camera3D).global_position if cam is Camera3D and is_instance_valid(cam) and (cam as Camera3D).is_inside_tree() else Vector3.INF
 	# load: volleys still in flight
 	var keep_from := 0
 	while keep_from < _volleys.size() and _now - _volleys[keep_from] > IN_FLIGHT_S:
@@ -166,8 +181,8 @@ func step(fx, real_delta: float) -> void:
 		_volleys = _volleys.slice(keep_from)
 	var ease := 1.0 - exp(-maxf(real_delta, 0.0) / EASE_S)
 	busy = lerpf(busy, smoothstep(BUSY, BUSY_FULL, float(_volleys.size())), ease)
-	# frame: real wall-clock frame time (same Time.get_ticks_usec() clock scene_gate reads; skipped on manual clocks)
-	_measure(fx)
+	# frame: work time on paced frames (VSync / fps cap), wall-clock interval on unpaced benches; skipped on manual clocks
+	_measure(fx, now_usec, sample)
 	strain = lerpf(strain, smoothstep(FRAME_GATE_MS, FRAME_FULL_MS, frame_ms), ease)
 	for id in _dying.keys():
 		if _now > float(_dying[id]):
@@ -213,20 +228,105 @@ func _centre(fx, id: String):
 	return [s.root.global_position, float(s.hull.L) if s.hull != null else 10.0]
 
 
-# Issue 3063 finish run 2: gate on real wall-clock inter-frame time (the same Time.get_ticks_usec() clock that
-# scene_gate's frame_ms column reads), not viewport render CPU/GPU time. Skipped on manual-clock stills and unit tests
-# (fx.manual == true) so fixed-step captures keep deterministic shadow eligibility.
-func _measure(fx, now_usec := -1) -> void:
-	if fx != null and bool(fx.manual):
+static func _live_vsync_on() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return false
+	var mode := DisplayServer.window_get_vsync_mode()
+	return mode == DisplayServer.VSYNC_ENABLED or mode == DisplayServer.VSYNC_ADAPTIVE
+
+
+static func _target_interval_ms(vsync_on: bool, refresh_hz: float, max_fps: int) -> float:
+	var target := 0.0
+	if vsync_on:
+		var hz := refresh_hz if refresh_hz >= 10.0 else DEFAULT_REFRESH_HZ
+		target = 1000.0 / hz
+	if max_fps > 0:
+		target = maxf(target, 1000.0 / float(max_fps))
+	return target
+
+
+static func _viewport_rid(fx) -> RID:
+	if fx == null:
+		return RID()
+	var cam = fx.get("camera")
+	if not (cam is Camera3D) or not is_instance_valid(cam) or not (cam as Camera3D).is_inside_tree():
+		return RID()
+	var vp := (cam as Camera3D).get_viewport()
+	return vp.get_viewport_rid() if vp != null else RID()
+
+
+# Issue 3063 finish run 3: separate frame work time from display wait.
+# - Unpaced (VSync off and Engine.max_fps == 0, e.g. scene_gate): use the wall-clock inter-frame interval
+#   (Time.get_ticks_usec(), same clock scene_gate's frame_ms reads) against FRAME_GATE_MS (12.5 ms).
+# - Paced (VSync enabled/adaptive or Engine.max_fps > 0, the shipped game): use work time = max(main_ms, gpu_ms), where
+#   main_ms = TIME_PROCESS + (TIME_PHYSICS_PROCESS if physics ran this frame) + viewport render CPU + frame setup CPU.
+#   If a paced frame misses its slot (interval > target + max(20% of target, 2.5 ms)), use max(work_ms, interval_ms) so
+#   missed vblanks and cap overruns still count as overloaded.
+# - Skipped on manual-clock stills and unit tests (fx.manual == true) so fixed-step captures stay deterministic.
+# - Tests may pass a non-empty `sample` Dictionary with fixed numbers (vsync, refresh_hz, max_fps, proc_ms, phys_ms,
+#   phys_ran or physics_frames, render_cpu_ms, gpu_ms) to exercise every path headlessly.
+func _measure(fx, now_usec := -1, sample: Dictionary = {}) -> void:
+	if fx != null and bool(fx.get("manual")):
 		_last_frame_usec = 0
+		_last_physics_frames = -1
 		return
+	var use_sample := not sample.is_empty()
+	var vsync_on := bool(sample.get("vsync", false)) if use_sample else _live_vsync_on()
+	var max_fps := int(sample.get("max_fps", 0)) if use_sample else Engine.max_fps
+	var refresh_hz := DEFAULT_REFRESH_HZ
+	if vsync_on:
+		refresh_hz = float(sample.get("refresh_hz", DEFAULT_REFRESH_HZ)) if use_sample else DisplayServer.screen_get_refresh_rate(DisplayServer.window_get_current_screen())
+	var target_ms := _target_interval_ms(vsync_on, refresh_hz, max_fps)
+	var paced := target_ms > 0.0
+	var vrid := RID()
+	var just_armed := false
+	if paced and not use_sample:
+		vrid = _viewport_rid(fx)
+		if vrid.is_valid() and vrid != _measure_rid:
+			_measure_rid = vrid
+			RenderingServer.viewport_set_measure_render_time(vrid, true)
+			just_armed = true
 	var t_usec: int = Time.get_ticks_usec() if now_usec < 0 else now_usec
+	var has_phys_counter := not use_sample or sample.has("physics_frames")
+	var phys_frames := int(sample["physics_frames"]) if (use_sample and sample.has("physics_frames")) else (Engine.get_physics_frames() if not use_sample else -1)
 	if _last_frame_usec <= 0:
 		_last_frame_usec = t_usec
+		if has_phys_counter:
+			_last_physics_frames = phys_frames
 		return
-	var ms := float(t_usec - _last_frame_usec) / 1000.0
+	var interval_ms := float(t_usec - _last_frame_usec) / 1000.0
+	var phys_ran := false
+	if use_sample and sample.has("phys_ran"):
+		phys_ran = bool(sample["phys_ran"])
+	elif has_phys_counter:
+		phys_ran = _last_physics_frames >= 0 and phys_frames > _last_physics_frames
 	_last_frame_usec = t_usec
-	if ms > 0.0 and ms < FRAME_PAUSE_MS:
+	if has_phys_counter:
+		_last_physics_frames = phys_frames
+	if interval_ms <= 0.0 or interval_ms >= FRAME_PAUSE_MS:
+		return
+	var ms := interval_ms
+	if paced:
+		var proc_ms := float(sample.get("proc_ms", 0.0)) if use_sample else Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+		var phys_ms := (float(sample.get("phys_ms", 0.0)) if use_sample else Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0) if phys_ran else 0.0
+		var render_cpu_ms := 0.0
+		var gpu_ms := 0.0
+		if use_sample:
+			render_cpu_ms = float(sample.get("render_cpu_ms", 0.0))
+			gpu_ms = float(sample.get("gpu_ms", 0.0))
+		elif vrid.is_valid() and not just_armed:
+			render_cpu_ms = RenderingServer.viewport_get_measured_render_time_cpu(vrid) + RenderingServer.get_frame_setup_time_cpu()
+			gpu_ms = RenderingServer.viewport_get_measured_render_time_gpu(vrid)
+		var work_ms := maxf(maxf(proc_ms, 0.0) + maxf(phys_ms, 0.0) + maxf(render_cpu_ms, 0.0), maxf(gpu_ms, 0.0))
+		var slot_limit := target_ms + maxf(target_ms * MISSED_SLOT_FRAC, MISSED_SLOT_MIN_MS)
+		var missed_slot := interval_ms > slot_limit
+		if missed_slot:
+			ms = maxf(work_ms, interval_ms)
+		else:
+			if just_armed:
+				return
+			ms = work_ms
+	if ms > 0.0:
 		ms = minf(ms, FRAME_CAP_MS)
 		frame_ms = ms if frame_ms <= 0.0 else lerpf(frame_ms, ms, 0.1)
 
