@@ -97,7 +97,7 @@ func _run() -> void:
 			if k % 30 == 0:
 				await process_frame
 		for f in views:
-			check(views[f].drop != null and views[f].drop.visible, "%s draws its drop-line" % f)
+			check(views[f].drop != null and not views[f].drop.visible, "%s builds its drop-line, hidden at rest (issue 3067)" % f)
 			check(views[f].puffs.is_empty(), "%s's jets all fade and free (calm %s): %d left" % [f, str(calm), views[f].puffs.size()])
 	world.queue_free()
 	await process_frame

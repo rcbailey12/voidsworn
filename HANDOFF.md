@@ -1,80 +1,81 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main 5912901c, Dec 8 2026 00:35 UTC; Board thread "Run the board Dec 7 evening", handing off)
+## 0. Start here (true at main 7dafba66, Dec 9 2026 00:10 UTC; Board thread "Run the board Dec 8")
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
 seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is followed. **Order of
 all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
 **Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
 (R532). Ruleset 28588337 needs All checks and one approval; the Board merges with `gh api -X PUT .../pulls/N/merge -f
-merge_method=squash -f sha=<head>` (admin bypass). Small fixes go on the branch, not a new run (R534). A Board PR must not
-say "Refs #N" for an issue with a queued Codex job (it blocks the run, exit 14).
+merge_method=squash -f sha=<head>` (admin bypass; Neon review records use merge_method=merge; a draft goes
+ready_for_review first). Read "All checks" and test it equals `success` before merging (Dec 8: PR 3369 merged mid-run).
+Small fixes go on the branch, not a new run (R534). A Board PR must not say "Refs #N" for an issue with a queued Codex job
+(exit 14). The cloud classifier refuses force-pushes: put new Board work on a fresh claude/<topic>-<stamp> branch.
+The classifier also refuses Board merges unless Artoo approved that head or Ryan's words or card tap cover the merge
+(even the Board's own PRs); ask Ryan with one card when a merge is waiting only on that. Pushing a neon/ branch makes
+auto_pr open a duplicate PR: close it and move the job's real PR.
 
-**Ryan's standing test (Dec 4 20:12 UTC): everything is one model.** Damage, material, exterior, fine detail and weapons
-come from the ship's own geometry, kit and hull finish, never a separate shader or paint standing in for shape.
-R547: Ryan sees final cam 26/170 views of every ship before its final rebake. R551: plates and seams fit the hull.
-**Dec 6 rulings (RULEBOOK 0.4, 0.12, 2.6, 2.7a, 3.14, 3.15):** R553 no per-ship triangle budget or target, detail scales up.
-R554 graphics moonshot slice (Vigil vs Prism). R555 limits loosened: map sizes are minimums, look numbers warn and never fail,
-Glasswright glass may refract. R556 every cap names a real reason or goes; pictures attach full-size close crops. R557 builds
-and fixes go to Opus workers, Codex only for PC-lane jobs, DeepSeek keeps small exact fixes until its API credit runs out. R558 everything is one model. R559 no fast
-mode for new Codex jobs.
+**Ryan's standing tests.** Everything is one model (R558): damage, material, detail and weapons come from the ship's own
+geometry and kit, never paint. Ryan's bar (docs/RYANS_BAR.md, R569) is the 15-line card every look answers. R547: Ryan sees
+final cam 26/170 views of every ship before its final rebake. R553 no triangle budget; R555 texture sizes are floors (final
+bakes at 8192 on the PC, cloud look rounds at 4096); R556 every cap names a real reason or goes. RULEBOOK 6.9a: every
+effect authored or baked, never code-drawn.
 
-**Dec 7 rulings and Board practice (Ryan's 02:45 and 03:45 UTC blocker audits, BLOCKER_AUDIT_1206 in project files):**
-- PC GPU jobs are admitted by tools/pc/gpu_slots.js on RAM, VRAM and C: space (RULEBOOK 3.4, no job-count ceiling), not by
-  hand-made lines or lock chains. Ryan Dec 7 01:51-01:53 UTC: run picture and render jobs in parallel when the PC allows.
-  Only PROXY3080, FT3123, FXDIR3063 and EXE3055 claim solo for a whole run; BAKES and SLICE claim solo around timing only.
-  A re-run that checks a fix goes first on the next free slot. Disk floor: Ryan set min_free_gb=30 (Dec 7 00:26 UTC).
-- Keep every owner worker thread open until its PR merges ("push only when the Board asks"); the cloud safety check
-  refuses Board pushes to other threads' branches, so fixes go through the owner thread, never a Ryan card.
-- Merge docs-only and tool PRs on green; don't hold them behind visual looks.
-- Every Neon PASS on a visual or sound result goes to Ryan the same hour with its picture or clip (Dec 7 03:45: two
-  passes sat unseen). Never re-run a job on a commit Neon already marked FIX FIRST.
-- Only "Depends on" cells in /mnt/project-files/audits/1206/IMPLEMENTATION_BLOCK_1206.md are binding (Rev 6).
-- Muse has no Godot: sims go to an Opus cloud thread (issue 3164).
+**Dec 8 rulings (the Eclipse and cane rows are numbered when their PRs land):** R569 (Ryan "yes to all" 02:52 UTC): the bar card; PC housekeeping (stale queue windows, dead-job slots,
+saved or relayed leftovers) runs on its own, only his files, unproven work and paid runs wait for his words; disk floor 30
+GB. R570 battle HUD: H6-B hover-then-pin target card with a close (no firing circle); deck = H8-1 with a saved collapse to
+H8-5 (issue 3370). Eclipse finish = E15 r20 Gatehouse for the fleet (issue 3374, row lands with PR 3378; his OK on pilots before any
+fleet rebake). Drawn-cane Glasswright hull: smooth combed canes everywhere (no G3s etch), 16:41 UTC card (row lands with PR 2968).
 
-**Who builds (Ryan Dec 7 23:21 UTC, newest):** Opus weekly about 27% left (resets Sat 6 PM CT), Codex low: "be smart about
-usage, offload what we can to Neon". No new Opus workers unless Neon can't; Codex only for small needed tool fixes; keep
-Board turns lean; existing owner threads finish their PRs. Neon reviews every visual and sound result before Ryan.
+**Who builds (Ryan Dec 8 20:20 UTC, newest):** Codex is at about 2% weekly: route nothing new to Codex until its reset.
+Opus weekly low (Dec 7 23:21 UTC): offload to Neon. Muse has spare usage (Ryan Dec 8 22:38 UTC "do it all"): research,
+audits, outside reviews and brief reviews go to Muse (issues 3426-3428, 3432). No new Opus workers unless
+Neon can't; Codex for needed tool fixes; existing owner threads finish their PRs. Neon looks at every visual and sound
+result before Ryan, and every Neon PASS goes to Ryan the same hour with pictures. No thread changes its own effort or
+model (Ryan Dec 8 01:18 UTC).
 
-**Dec 7 additions:**
-- PC results relay to private voidsworn-relay-2 (R561). The PC's old relay-1 mirror (relay-mirror.git, 135 GB) was deleted
-  Dec 8 00:20 UTC on Ryan's typed yes after all 691 refs matched GitHub: the janitor's relay-1 proof
-  (janitor.ps1 Get-RelayReceipts) needs a GitHub ls-remote fallback (small Codex job, not filed yet).
-- PC job modes: look and pilot jobs queue "staged". PR 3283 fixed the 3254 regression where staged jobs got a queue token and
-  look_bench/sky bats quit (PILOT2916R4 was the one casualty). PR 3281: only the first waiting solo holds a warm slot; an
-  explicit bench flag always takes solo.
-- UI (not a playtest gate, R564): Ryan picked HUD H1 base, map D2, shipyard R3A then R4 (real silhouette and arcs from game
-  data, all info accurate, real depth never flat). Neon 3282 (PR 3284) H5/R5 spec delivered to Ryan 00:30 UTC; panels follow
-  on neon/issue-3282. Codex 3278 (R4) and 3275 (PR 3279) done.
-- Ryan: playtest build "not yet" (Dec 7 23:31 UTC). Glasswright balance on hold for one big balance pass later.
-- Ryan wants deletes and janitor runs without typed "@PC" lines. The PC session and the cloud classifier both refuse to write
-  an allow note that widens their own permissions; Ryan was given Notepad steps (00:20 UTC) to paste one note into
-  C:\Users\rcbai\.claude\settings.json autoMode.allow. When he says done, have the PC verify it.
+**PC (Remote Control session in the Board thread; a new Board starts its own).** Ryan's own typed "@PC ..." line is the
+only thing that clears a delete outside janitor rules: call start_remote_control in the same turn as his message, and
+expect it to reach the PC minutes later. Tell the PC session to leave Ryan's non-@PC questions to the Board.
+**Disk (Dec 8 evening):** C: fell 194 -> 27 GB in 4 h. Causes: one private Godot import per attempt (10-12 GB each),
+requeued attempts left behind, 185 GB of finished Neon worktrees. Ryan's two @PC lines freed ~55 GB (done, C: 88 GB at
+23:55 UTC) and then finished Neon worktrees + opus3055exe 090833/130025/110213/075925 + opus3096 120634 (PC was running
+it; keeps neon-issue-3317 (HEAD 71f79ebb not on GitHub) and neon-issue-3376 (uncommitted files)). Ryan wants 400 GB.
+Root fixes: PR 3434 (3431, a job's live bat kept every old attempt; Win proof PASS, Board OK, waits Artoo), issue 3435
+(Neon worktree janitor keeps on path-name and ignored-file technicalities), 3394 run 2 (requeue throws away passed CPU
+steps and redoes the 39 min import), 3398 shared import live receipt (PR 3420 merged; record both pins), 3397 relay trim.
+TRIM3065R6 bat is HELD in board\held_1208\ (requeue loop) until 3394 r2 + 3431 land.
+**PC watchers:** board\neon_lowprio_1208.ps1 keeps Neon's T3 tree at BelowNormal so queue jobs win the CPU. The stuck
+3350 run 1 Neon thread (agy 49448, two hung hud checks) can't be stopped (t3 CLI has no stop); left at BelowNormal.
+Slots 1 and 4 were freed by a hand-added refs/slot-published/6f19... ref; PR 3433 (3423, Win 30/30 PASS, Board OK, waits
+Artoo) makes that automatic.
+**Neon queue on the PC (one build at a time):** 3350 look running, then 3435, 3063 run 3, 3055 run 4, 3352 run 2,
+3394 run 2, 3404 run 2, 3399 run 2.
 
-**PC (Remote Control session in the Board thread; a new Board starts its own).** C: about 166 GB free at 00:25 UTC and
-rising (26 GB of proven Nov 29-30 pictures deleting; 2,203 unproven kept). tools_live 4cbd3ac7 (main 5912901c). Watcher
-restart armed (board\watcher_restart_1207b.ps1) once old-tools jobs drain. Armed: DEATH3139R4 (PR 3204 a70d7bb0, Neon r4),
-LIGHT3062R6B (PR 3166, round 4: Neon diagnoses by file and function), LOOK3102R2 (PR 3105 448e34fe), LOOK3136R2B (f97d92e4),
-PILOT2966R13 (cee4dce0), LOOK2964R13B (b8f02b22), FINAL3018R8 (aa622f3a), PILOTD2 r2 (4e3e835d), SMOKE3212R2/CLIPS3212.
-PILOT2916R4B held: D21_23 failed death_seam (34 interiors beyond the hull) at 9fbd0f54; owner "Build the faction identity
-hull details" asked for one fix commit. Slot 4 keeps a failed-attempt hold from the stopped LIGHT3062 r6.
+**In flight (each PR's newest Board comment and issue body win):**
+- Chorus shell 3018: bake maps proven byte-identical to the approved FINAL3018R13B glbs (issue 3018 comment); PC
+  publishes B21_11/B22_11 from job3018r13 out\recipe on tools with PR 3419. Show Ryan installed cam 26, close 3018.
+- 3055 load speed, PR 3386 b67e5ccb: EXE3055R8 repeats 1.49-1.93 s (median 1.62, was 3.8-4.5); VRAM +713 MB and cold
+  41.7 s remain = run 4 (Neon); Artoo: cold check = one cold battle on each pinned exe, soak report gets a memory verdict.
+  Merge-order notes vs 3085 (fx.gd reset block) and 3350/3370 (HUD reset).
+- 3155 Hammer forged scale, PR 3159 596863e3 (Neon r3 + Board plate_ends fix): PILOTD2 r6 (V17_37 + V16_37 Vigil drift)
+  queued, then Neon look, then Ryan.
+- 3374 Eclipse Zenith/Mote, PR 3378 495e3293 (Neon r3): PILOT3374R3 queued, Neon look, Ryan (R547).
+- 2964 Glasswright canes, PR 2968 d213fed1 (Neon r14): PILOT2964R14 failed twice on the 600 s "recipe 4 sheet contract"
+  ceiling (not CPU load); PC timing that step alone on scratch voidsworn-run-ffec8ad0 to find the slow check.
+- 3157 idle motion, PR 3400 32fa2d81: FRAMES3157 fails because ship_view.gd:418 push_errors "placeholder hull" for
+  deathless/hegemony Carrier before the probe's stand-in kicks in; fix the probe to pick a built class without calling the
+  placeholder path (relay pc-out-3157fleet d6b1110e has the console), then judge off/on frame cost.
+- 3063 effects director, PR 3085 0191a38d: run 3 (gate on work time; VSync 16.7 ms closed run 2's gate) before FXDIR3063.
+- 3352 shipyard R6, PR 3357: Neon look FIX FIRST (look PR 3429) -> run 2. 3355 HUD card / 3379 deck: 3350 look running.
+- Tools held on Artoo: PR 3412 (3404 stop tool) and PR 3417 (3399 ephemeral) need run 2 (written); PR 3407 import ceiling.
+- Neon look records waiting for Artoo or Ryan cover: PRs 3410, 3415, 3418, 3429.
+- Open for live proof: 3395, 3398, 3394 (run 2), 3363. 3382 proven by D2 r5d.
 
-**In flight (each PR's newest Board comment and issue body win):** owner threads stay open until merge.
-- 3204 Meridian deaths (3139 r4): Neon r3 FIX FIRST on split mist pillows and kind-20 puffs, fixed at a70d7bb0.
-- 3166 lighting (3062): round 4 capture LIGHT3062R6B; per R566 a diagnose comes before any further capture.
-- 3036 Chorus battleship (3018): FINAL3018R8 at aa622f3a; tear stays 0.022 (Ryan approved).
-- 2969 wreck insides (2966 r13), 2968 Glasswright weapons (2964 r13b, Ryan's run 12 jewel colour), 3159 forged scale (3155 D2).
-- 3158 idle motion: Codex 3157 run 7 turns it on by default (Ryan "Turn it on" 20:33); merge on green after delivery.
-- 3153 weapon layers waits FT3123 + Neon; 3215 (3212) stacks on it. 3131 shield breaks waits Ryan's sound picks.
-- 3272 janitor relay proof (3267 r2, Codex queued). 2978 Gatehouse idle (clashes 3235 on eclipse/stack.py: 3235 first).
-- Clash order (Duet 22:30 audit): 3204 before 3215 and 2969; 3079 or 3088 first; 3149 vs 3227; 2934 vs 3143; regenerate
-  C19_51_unbaked.sheet.txt after each of 2968, 2969, 3036, 3159.
-- Open Duet items not acted on (save usage): per-job warm-wait notes and hold-log rate limit, .gpu-reserve release on finish,
-  hard round-3 stop in look bats, queue order by file time.
+**Stale-work sweep (issue 3222)** runs only about twice a day on GitHub; the Board checks green PRs and finished PC jobs
+itself each turn.
 
-**Waiting on Ryan:** acid sizzle blend A/B/C or r6 (listening page https://claude.ai/artifact/4gXpiiLXZcie2wogFq1o1X, Board
-pick C); redo takes for shield breaks, asteroid scrape, hulk vent (https://claude.ai/artifact/TqH4NLKY1CNnNgo6MyPPyH);
-the settings.json allow note.
+**Waiting on Ryan:** R547 looks as the 3155, 3374 and 2964 pilots land; Chorus installed shots. No pick card is open.
 
 **Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat shows every
 fitted anchor at cameras 26, 60 and 170 with off-hull marks ringed; jobs that move anchors show it for their ships.

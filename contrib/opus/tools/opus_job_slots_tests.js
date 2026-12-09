@@ -649,6 +649,61 @@ function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) 
   console.log('PASS leased look bench hook: declared inputs reset cleanly and undeclared output is saved');
 }
 
+function benchPinSwitch({ attempt, run }, { one, two }) {
+  const a = attempt('bench3382', 1), b = attempt('bench3382', 2);
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_LEFTOVER_CAP: '', LB_PRE_SCOPE: '' };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  const take = (att, pin) => call('slot', att, 'bench', pin);
+  const receipt = att => read(path.join(att, 'slot.txt')).trim();
+  take(a, one);
+  const originalLease = receipt(a);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
+  const hold = path.join(dir, 'hold.txt'), overflow = path.join(dir, 'saved-leftovers');
+  const rel = 'godot/gen/bench/pilot.bin', file = path.join(repo, rel);
+  const size = 216309813; // PILOTD2's reported bytes, over the actual 200 MiB results cap.
+  const recordHook = () => {
+    call('slotwrite', a, 'begin', 'bench-hook', '.');
+    write(file, 'bench pilot\n');
+    fs.truncateSync(file, size);
+    write(path.join(repo, clashPath), 'temporary project edit\n');
+    write(path.join(repo, 'changed-after-hook.txt'), 'hook bytes\n');
+    call('slotwrite', a, 'end', 'bench-hook');
+  };
+
+  recordHook();
+  write(path.join(repo, 'changed-after-hook.txt'), 'other byte\n'); // Same size, different hash.
+  write(path.join(repo, 'unrecorded.txt'), 'unexplained work\n');
+  const floor = { PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024) };
+  const switched = run({ ...opts, ...floor }, 'slot', a, 'bench', two);
+  assert.equal(switched.status, 0, switched.out);
+  assert.equal(receipt(a), originalLease, 'the bench still owns exactly the same lease');
+  assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+  assert.equal(read(path.join(repo, clashPath)), projectFile('two'));
+  assert(!fs.existsSync(file) && !fs.existsSync(hold) && !fs.existsSync(overflow));
+  const saved = path.join(a, 'out_bench', 'slot_leftovers', 'files');
+  assert(!fs.existsSync(path.join(saved, rel)), 'matching hook bytes did not need a copy');
+  assert.equal(read(path.join(saved, 'changed-after-hook.txt')), 'other byte\n');
+  assert.equal(read(path.join(saved, 'unrecorded.txt')), 'unexplained work\n');
+  console.log('PASS 3382: a live bench switches pins after 216 MB of its own writes without a hold');
+
+  recordHook();
+  const hash = JSON.parse(read(path.join(dir, 'write_ledger.json'))).entries.find(entry => entry.path === rel).hash;
+  call('slotrelease', a);
+  assert.match(take(b, one), /slot overflow saved and verified/);
+  assert.notEqual(receipt(b), originalLease);
+  assert.equal(read(path.join(b, 'slot_repo.txt')).trim(), repo, 'the next attempt uses the same slot');
+  const [archive] = fs.readdirSync(overflow).filter(name => name.startsWith('overflow-'));
+  const copy = path.join(overflow, archive, 'files', rel);
+  assert.equal(fs.statSync(copy).size, size);
+  assert.equal(createHash('sha256').update(fs.readFileSync(copy)).digest('hex'), hash);
+  assert(!fs.existsSync(file) && !fs.existsSync(hold));
+  call('slotrelease', b);
+  console.log('PASS 3382: the next attempt saves the same 216 MB of hook writes as verified overflow');
+}
 
 function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   const originRoot = tmp;
@@ -713,6 +768,322 @@ function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   if (result.status === 0) assert.equal(run(originEnv, 'slotrelease', next).status, 0);
   assert.match(read(path.join(dir, 'owner.txt')), /^released /m, 'the slot lease was released');
   console.log('PASS slot origin check: ' + state);
+}
+
+function pullHeadSlot({ tmp, source, attempt, run }, { one, two }) {
+  const commit = (checkout, message) => {
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', message], checkout);
+    return git(['rev-parse', 'HEAD'], checkout);
+  };
+  const makeWrapper = (dir, name, winBody, unixBody) => {
+    const file = path.join(dir, name + (windows ? '.cmd' : '.sh'));
+    write(file, windows ? `@echo off\r\n${winBody}\r\n` : `#!/bin/sh\n${unixBody}\n`);
+    if (!windows) fs.chmodSync(file, 0o755);
+    return file;
+  };
+  const makeRoot = name => {
+    const rootDir = path.join(tmp, name);
+    const origin = path.join(rootDir, 'origin.git');
+    const mirror = path.join(rootDir, 'repo-mirror.git');
+    fs.mkdirSync(rootDir, { recursive: true });
+    git(['clone', '-q', '--bare', source, origin]);
+    const env = {
+      PC_RUNNER_TEST: '1',
+      PC_TEST_HELPER: '1',
+      PC_TEST_HELPER_VT: rootDir,
+      PC_TEST_SOURCE: origin,
+      PC_TEST_MIRROR: mirror,
+      OJ_SLOT_KIND: 'gpu',
+      PC_TEST_SLOT_OWNER_PID: String(process.pid),
+    };
+    return { rootDir, origin, mirror, env };
+  };
+
+  // 1. Detached slot at a commit only reachable from refs/pull/7/head is staged, verified, and cached as refs/slot-pr-head/<sha>.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-ok');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prAnc = commit(repo, 'pr ancestor');
+    const prTip = commit(repo, 'pr head');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prTip}:refs/pull/7/head`]);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '', 'mirror starts without slot-pr-head ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '', 'mirror starts without slot-pr-stage ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prTip}`]), '', 'mirror starts without slot-published ref');
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'squash-merged PR head slot is reused without a hold');
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), result.out);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+    assert.equal(git(['--git-dir', mirror, 'rev-parse', `refs/slot-pr-head/${prTip}`]), prTip, 'mirror gains refs/slot-pr-head/<sha>');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '', 'staging ref is deleted after promotion');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prTip}`]), '', 'PR head is not stored under refs/slot-published');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+
+    // Later checks pass locally via refs/slot-pr-head/<sha> even when origin is offline.
+    git(['-C', repo, 'checkout', '-q', '--detach', prTip]);
+    const offline = path.join(rootDir, 'offline.git');
+    fs.renameSync(origin, offline);
+    const localReuse = attempt('local-reuse', 3, rootDir);
+    result = run(env, 'slot', localReuse, 'local', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(read(path.join(localReuse, 'slot_repo.txt')).trim(), repo, 'cached refs/slot-pr-head/<sha> passes locally');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+    assert.equal(run(env, 'slotrelease', localReuse).status, 0);
+    fs.renameSync(offline, origin);
+
+    // Parent A of cached tip B still stays kept even though refs/slot-pr-head/<B> is in the same mirror.
+    git(['-C', repo, 'checkout', '-q', '--detach', prAnc]);
+    const afterCached = attempt('after-cached', 4, rootDir);
+    result = run(env, 'slot', afterCached, 'aftercached', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(afterCached, 'slot_repo.txt')).trim(), repo, 'ancestor of cached PR head stays kept');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${prAnc}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prAnc);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prAnc}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prAnc}`]), '');
+    assert.equal(run(env, 'slotrelease', afterCached).status, 0);
+  }
+
+  // 2. Nothing else counts: PR ancestor, refs/voidsworn/published/* local receipt, squashed tree on main, or unpublished commit.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-negative');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    write(path.join(repo, 'squash_same_tree.txt'), 'same tree content\n');
+    git(['add', 'squash_same_tree.txt'], repo);
+    const anc = commit(repo, 'pr ancestor commit');
+    const tip = commit(repo, 'pr head tip');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${tip}:refs/pull/7/head`]);
+    // Put a squashed copy with the exact same tree as anc onto origin's main branch.
+    const squashWork = path.join(rootDir, 'squash-work');
+    git(['clone', '-q', origin, squashWork]);
+    write(path.join(squashWork, 'squash_same_tree.txt'), 'same tree content\n');
+    git(['add', 'squash_same_tree.txt'], squashWork);
+    const squashed = commit(squashWork, 'squashed PR onto main');
+    git(['--git-dir', origin, 'fetch', '-q', squashWork, `${squashed}:refs/heads/main`]);
+    // Also place a local-only receipt under refs/voidsworn/published/* in the mirror.
+    git(['--git-dir', mirror, 'fetch', '-q', repo, `${anc}:refs/voidsworn/published/${anc}`]);
+    git(['-C', repo, 'checkout', '-q', '--detach', anc]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'ancestor / local receipt / squashed tree stays held');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${anc}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), anc);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${anc}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${anc}`]), '');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 3. Unpublished local commit stays kept even when origin has refs/pull/7/head for another commit.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-unpublished');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    git(['--git-dir', origin, 'update-ref', 'refs/pull/7/head', one]);
+    const localOnly = commit(repo, 'unpublished local commit');
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'unpublished commit keeps the slot');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${localOnly}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), localOnly);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${localOnly}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${localOnly}`]), '');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 4. ls-remote failure, timeout, and staging ref delete failure all fail closed, keep the slot, and log why.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-fail');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prTip = commit(repo, 'pr head fail test');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prTip}:refs/pull/7/head`]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const failGit = makeWrapper(rootDir, 'fail-git',
+      'echo fatal: simulated pull ls-remote failure 1>&2\r\nexit /b 128',
+      'echo "fatal: simulated pull ls-remote failure" >&2\nexit 128');
+    const failAttempt = attempt('lsfail', 2, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: failGit }, 'slot', failAttempt, 'next', two);
+    assert.notEqual(result.status, 0, result.out);
+    assert.match(result.out, /could not check origin pull heads/, result.out);
+    assert.match(result.out, /simulated pull ls-remote failure/, result.out);
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'ls-remote failure does not create a hold');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'ls-remote failure keeps the slot');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '');
+
+    const hangGit = makeWrapper(rootDir, 'hang-git',
+      `"${process.execPath}" -e "setTimeout(function(){}, 30000)"`,
+      'sleep 30');
+    const timeoutAttempt = attempt('lstimeout', 3, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: hangGit, PC_TEST_PULL_LS_REMOTE_SECONDS: '1' }, 'slot', timeoutAttempt, 'next', two);
+    assert.notEqual(result.status, 0, result.out);
+    assert.match(result.out, /could not check origin pull heads/, result.out);
+    assert.match(result.out, /ran past 1 s/, result.out);
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'ls-remote timeout does not create a hold');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'ls-remote timeout keeps the slot');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '');
+
+    // Staging ref delete failure is checked, logged, and fails closed without writing a trusted ref.
+    const stageLock = path.join(mirror, 'refs', 'slot-pr-stage', `${prTip}.lock`);
+    write(stageLock, 'locked\n');
+    try {
+      const delFailAttempt = attempt('delfail', 4, rootDir);
+      result = run(env, 'slot', delFailAttempt, 'next', two);
+      assert.notEqual(result.status, 0, result.out);
+      assert.match(result.out, new RegExp(`slot pull-head ref delete failed for refs/slot-pr-stage/${prTip}`), result.out);
+      assert.match(result.out, /could not clear staging ref/, result.out);
+      assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'staging delete failure does not create a hold');
+      assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'staging delete failure keeps the slot');
+      assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    } finally {
+      fs.rmSync(stageLock, { force: true });
+    }
+  }
+
+  // 5. Moved head: remote PR head moves between ls-remote and fetch; no trusted ref is written, staging ref is cleaned, slot stays kept.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-moved');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prOld = commit(repo, 'pr head before move');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prOld}:refs/pull/7/head`]);
+    const otherWork = path.join(rootDir, 'moved-work');
+    git(['clone', '-q', origin, otherWork]);
+    git(['-C', otherWork, 'checkout', '-q', '--detach', one]);
+    const prNew = commit(otherWork, 'pr head after move');
+    git(['--git-dir', origin, 'fetch', '-q', otherWork, `${prNew}:refs/test-moved/new`]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const moveHelper = path.join(rootDir, 'move-head.js');
+    write(moveHelper, [
+      "const { spawnSync } = require('child_process');",
+      "const r = spawnSync('git', process.argv.slice(2), { encoding: 'utf8' });",
+      "if (r.stdout) process.stdout.write(r.stdout);",
+      "if (r.stderr) process.stderr.write(r.stderr);",
+      "if (r.status === 0) {",
+      `  const u = spawnSync('git', ['--git-dir', ${JSON.stringify(origin)}, 'update-ref', 'refs/pull/7/head', ${JSON.stringify(prNew)}], { encoding: 'utf8' });`,
+      "  if (u.status !== 0) { if (u.stderr) process.stderr.write(u.stderr); process.exit(u.status || 1); }",
+      "}",
+      "process.exit(r.status === null ? 1 : r.status);",
+      "",
+    ].join('\n'));
+    const moveGit = makeWrapper(rootDir, 'move-git',
+      `"${process.execPath}" "${moveHelper}" %*`,
+      `exec "${process.execPath}" "${moveHelper}" "$@"`);
+
+    const next = attempt('moved', 2, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: moveGit }, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(git(['--git-dir', origin, 'rev-parse', 'refs/pull/7/head']), prNew, 'remote PR head moved between ls-remote and fetch');
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'moved PR head keeps the slot');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${prOld}, not found after checking origin`), note);
+    assert.match(result.out, new RegExp(`slot pull-head mismatch for refs/pull/7/head: expected ${prOld}, fetched ${prNew}`), result.out);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prOld, 'moved PR head leaves slot commit untouched');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prOld}`]), '', 'moved PR head leaves no trusted ref for old sha');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prNew}`]), '', 'moved PR head leaves no trusted ref for new sha');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prOld}`]), '', 'moved PR head cleans up staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prOld}`]), '', 'moved PR head leaves no slot-published ref');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 6. Quarantine twin (Assert-QuarantinePublished / slotquarantinetrim): dry-run, fail-closed, live, and ancestor refusal.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-quarantine');
+    const qEnv = { ...env, PC_TEST_COMMAND_LINES: '' };
+    const work = path.join(rootDir, 'builder');
+    git(['clone', '-q', origin, work]);
+    const prAnc = commit(work, 'quarantine pr ancestor');
+    const prHead = commit(work, 'quarantine pr head');
+    git(['--git-dir', origin, 'fetch', '-q', work, `${prHead}:refs/pull/7/head`]);
+    git(['clone', '-q', '--bare', origin, mirror]);
+    // Keep refs/pull out of mirror (same as normal mirror fetch of refs/heads and refs/tags only).
+    const mirrorPulls = git(['--git-dir', mirror, 'for-each-ref', '--format=%(refname)', 'refs/pull']);
+    for (const ref of mirrorPulls.split(/\r?\n/).filter(Boolean)) git(['--git-dir', mirror, 'update-ref', '-d', ref]);
+
+    const slotDir = path.join(rootDir, 'slots', 'slot_gpu_1');
+    const makeQuarantine = (id, targetSha) => {
+      const archive = path.join(slotDir, 'saved-leftovers', id);
+      const qRepo = path.join(archive, 'original_repo');
+      fs.mkdirSync(archive, { recursive: true });
+      write(path.join(archive, 'released_hold.txt'), 'released fixture\n');
+      git(['clone', '-q', '--local', mirror, qRepo]);
+      git(['-C', qRepo, 'fetch', '-q', origin, 'refs/pull/7/head']);
+      git(['-C', qRepo, 'checkout', '-q', '--detach', targetSha]);
+      return archive;
+    };
+    const idHead = '1'.repeat(32);
+    const idAnc = '2'.repeat(32);
+    const archiveHead = makeQuarantine(idHead, prHead);
+    const archiveAnc = makeQuarantine(idAnc, prAnc);
+    const futureIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+
+    // Dry-run confirms exact PR head without writing refs/slot-pr-head/<sha> to mirror.
+    let result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'dry', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`would save and verify quarantined slot:.*HEAD ${prHead} confirmed on GitHub`), result.out);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prHead}`]), '', 'dry-run does not mutate mirror');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prHead}`]), '', 'dry-run leaves no staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prHead}`]), '', 'dry-run leaves no slot-published ref');
+    assert(fs.existsSync(archiveHead), 'dry-run keeps quarantine folder');
+
+    // ls-remote failure fails closed and keeps the quarantined slot.
+    const failGit = makeWrapper(rootDir, 'q-fail-git',
+      'echo fatal: quarantine pull check failed 1>&2\r\nexit /b 128',
+      'echo "fatal: quarantine pull check failed" >&2\nexit 128');
+    result = run({ ...qEnv, PC_TEST_PULL_GIT: failGit }, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'live', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, /kept quarantined slot slot_gpu_1\/1{32}.*quarantine pull check failed/, result.out);
+    assert(fs.existsSync(archiveHead), 'failed ls-remote keeps quarantine folder');
+
+    // Live run confirms exact PR head, stages + caches refs/slot-pr-head/<sha>, and trims quarantine.
+    result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'live', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`removed .*HEAD ${prHead} on GitHub`), result.out);
+    assert(!fs.existsSync(archiveHead), 'live trim removed verified quarantine');
+    assert.equal(git(['--git-dir', mirror, 'rev-parse', `refs/slot-pr-head/${prHead}`]), prHead, 'live quarantine trim caches refs/slot-pr-head/<sha>');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prHead}`]), '', 'live quarantine trim cleans up staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prHead}`]), '', 'live quarantine trim does not write refs/slot-published');
+
+    // Ancestor of refs/pull/7/head is NOT confirmed even after refs/slot-pr-head/<prHead> exists in mirror.
+    result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idAnc, 'dry', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`kept quarantined slot slot_gpu_1/2{32}.*checkout commit ${prAnc} is not confirmed on GitHub`), result.out);
+    assert(fs.existsSync(archiveAnc), 'PR ancestor quarantine stays kept');
+  }
+
+  console.log('PASS 3423 pull head slot: refs/pull/7/head staged, verified and cached as refs/slot-pr-head/<sha>; cached-tip ancestor, moved head, local receipt, squashed tree, unpublished commit, and ls-remote or delete failure keep the slot');
 }
 
 function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
@@ -1021,12 +1392,14 @@ function importCache({ tmp, vt, attempt, slot, run, runScript }, { one, two, scr
 }
 
 function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
-  const exe = path.join(tmp, 'godot-fixture.exe');
+  const exe = path.join(tmp, 'godot-fixture_console.exe');
+  const engine = path.join(tmp, 'godot-fixture.exe');
   const tools1 = path.join(vt, 'tools_live', 'old', 'hashes.txt');
   const tools2 = path.join(vt, 'tools_live', 'current', 'hashes.txt');
-  write(exe, 'engine bytes');
-  write(tools1, 'verified tool manifest\n');
-  write(tools2, read(tools1));
+  write(exe, 'console wrapper bytes');
+  write(engine, 'engine bytes');
+  write(tools1, 'old gpu_slots.js hash\n');
+  write(tools2, 'new gpu_slots.js hash\n');
   const env = { PC_GPU_QUEUE_JOB: 'checkpoint.bat', PC_GPU_QUEUE_BATCH_SHA: 'a'.repeat(64), PC_PREPARED_TOOLS_VERSION: 'old' };
   const call = (opts, ...args) => {
     const r = run({ ...env, ...opts }, ...args);
@@ -1036,16 +1409,18 @@ function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
   const old = attempt('opus3297-checkpoint', 1), next = attempt('opus3297-checkpoint', 2);
   const repo = path.join(slot('slot_gpu_2'), 'repo');
   const cache = path.join(repo, 'godot/.godot/imported'), artifact = path.join(cache, 'fixture.res');
+  const localInput = path.join(repo, 'godot', 'fixture.png.import');
   call({ OJ_SLOT_AVOID: 'slot_gpu_1' }, 'slot', old, 'new', two);
   write(path.join(cache, 'fixture.md5'), 'asset metadata');
   write(artifact, 'complete result');
+  write(localInput, 'original import settings');
   const phase = (att, verb, opts) => call(opts, 'slotimport', att, verb, path.join(repo, 'godot'), exe);
   phase(old, 'checkpoint');
   call({}, 'slotrelease', old);
   const retry = { PC_GPU_QUEUE_RESUME: '1', PC_PREPARED_TOOLS_VERSION: 'current' };
   call(retry, 'slot', next, 'new', two);
   assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'prefer the previous checkpoint slot over an earlier free slot');
-  assert.equal(phase(next, 'resume', retry), 'verified import checkpoint', 'identical tool bytes can cross a tools_live version change');
+  assert.equal(phase(next, 'resume', retry), 'verified import checkpoint', 'a changed manifest does not matter if the import inputs match');
   if (windows) {
     const result = runScript(path.join(jobs, '..', 'run_timeout.ps1'), { ...env, ...retry, PC_RUNNER_TEST: '1',
       PC_TEST_GPU_ROOT: vt, PC_TEST_TIMEOUT_LOG: path.join(tmp, 'checkpoint-tmo.txt'), OJ_OUT: next,
@@ -1053,13 +1428,16 @@ function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
     assert.equal(result.status, 0, result.out);
     assert.match(result.out, /resumed from a verified import checkpoint/, 'the watchdog did not try to execute the fake engine');
   }
-  write(tools2, 'different tool manifest\n');
-  assert.equal(phase(next, 'resume', retry), 'warm import', 'changed tools require an actual import');
+  write(localInput, 'changed import settings');
+  assert.equal(phase(next, 'resume', retry), 'warm import', 'a changed local project input requires an actual import');
+  phase(next, 'checkpoint', retry);
+  write(engine, 'different engine bytes');
+  assert.equal(phase(next, 'resume', retry), 'warm import', 'the console wrapper alone does not identify the importer');
   phase(next, 'checkpoint', retry);
   write(artifact, 'different cache');
   assert.equal(phase(next, 'resume', retry), 'warm import', 'stale cache bytes require an actual import');
   call({}, 'slotrelease', next);
-  console.log('PASS 3297: verified import checkpoint follows an old-tools retry and refuses changed tools or cache bytes');
+  console.log('PASS 3394: an import checkpoint survives a changed tools manifest and rejects changed settings, engine or cache bytes');
 }
 
 async function heldSlots({ tmp, env, attempts, run, runScript, startReset, sleeper }, { one, two }) {
@@ -1282,21 +1660,73 @@ function healSlotCopies({ vt, attempt, slot, run }, { two }) {
   console.log('PASS 3297: over-cap copies and caches move aside without a ZIP, but a single unique manifest keeps the hold');
 }
 
-function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
-  const env = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1000' };
+function healAgedFailedHold({ attempt, slot, run }, { two }) {
+  // Audit Dec 8: a failed GPU attempt whose owner no longer matches (here owner.txt is gone) must not hold the slot
+  // forever; past two hours it is released with its evidence kept, like any other unowned hold.
+  const holdEnv = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const entrant = attempt('dec8_failed_aged', 1);
+  let r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
+  const first = slot('slot_gpu_1');
+  write(path.join(first, 'repo', 'failed-output.bin'), Buffer.from([0, 8, 255]));
+  fs.rmSync(path.join(first, 'owner.txt'), { force: true });
+  const hold = path.join(first, 'hold.txt');
+  write(hold, `Failed GPU attempt ${'d'.repeat(32)}.\nlast use: ${entrant} new\n`);
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /failed attempt does not match the slot owner and last use/, r.out);
+  assert(fs.existsSync(hold), 'a young unmatched failed attempt is kept');
+  const overTwoHours = new Date(Date.now() - 7201000);
+  fs.utimesSync(hold, overTwoHours, overTwoHours);
+  r = run(holdEnv, 'slotqueueheal');
+  assert.match(r.out, /released: unowned hold aged at least two hours/, r.out);
+  assert(!fs.existsSync(hold), 'the aged ownerless failed attempt is released: ' + r.out);
+  const saved = path.join(first, 'saved-leftovers');
+  const kept = path.join(saved, fs.readdirSync(saved)[0]);
+  assert.deepEqual(fs.readFileSync(path.join(kept, 'original_repo', 'failed-output.bin')), Buffer.from([0, 8, 255]));
+  assert(fs.existsSync(path.join(kept, 'released_hold.txt')));
+  console.log('PASS audit Dec 8: an aged failed attempt with no matching owner is released with its evidence kept');
+}
+
+function overflowSlot({ tmp, vt, attempt, slot, run }, { two }, kind = 'gpu') {
+  const name = kind === 'cpu' ? 'slot_cpu' : 'slot_gpu_1';
+  const relayWork = path.join(tmp, 'relay-work'), relayRemote = path.join(tmp, 'relay-source.git');
+  const relayMirror = path.join(vt, 'relay2-mirror.git');
+  const env = { OJ_SLOT_KIND: kind, PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1000', PC_TEST_RELAY2_SOURCE: relayRemote };
   const a = attempt('opus3297-overflow', 1), b = attempt('opus3297-next', 2), c = attempt('opus3297-again', 3);
-  const dir = slot('slot_gpu_1'), repo = path.join(dir, 'repo');
+  const dir = slot(name), repo = path.join(dir, 'repo');
   const store = path.join(dir, 'saved-leftovers'), hold = path.join(dir, 'hold.txt');
-  const rel = 'godot/gen/bench/unique-map.bin';
+  const rel = kind === 'cpu' ? 'godot/assets/ships/stale/unique.glb' : 'godot/gen/bench/unique-map.bin';
   const file = path.join(repo, rel), payload = Buffer.alloc(1500, 73);
   const archives = () => fs.readdirSync(store).filter(name => name.startsWith('overflow-')).map(name => path.join(store, name));
   const take = (att, opts) => run({ ...env, ...opts }, 'slot', att, 'new', two);
   const release = att => assert.equal(run(env, 'slotrelease', att).status, 0);
+  const ref = 'pc-out-opus3297-overflow', tree = path.basename(a);
+  const relayed = path.join(relayWork, tree, 'out_new', 'slot_leftovers');
+  git(['init', '-q', '-b', ref, relayWork], tmp);
+  write(path.join(a, 'relay_receipt.txt'), `relay2/${ref} ${tree}\n`);
+  write(path.join(relayWork, tree, 'summary.txt'), 'result\n');
+  const commit = message => {
+    git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', message], relayWork);
+  };
 
   let r = take(a);
   assert.equal(r.status, 0, r.out);
   release(a);
   write(file, payload);
+  const proven = ['godot/assets/ships/stale/installed.glb', 'godot/assets/ships/manifest.json.bak_main', 'godot/assets/ships/stale/relayed.glb'];
+  if (kind === 'cpu') {
+    write(path.join(repo, proven[0]), payload);
+    write(path.join(vt, 'build', proven[0]), payload);
+    write(path.join(repo, proven[1]), '{"ships":{}}\n');
+    write(path.join(repo, proven[2]), payload);
+    write(path.join(relayed, 'files', proven[2]), payload);
+    write(path.join(relayed, 'files', rel), Buffer.alloc(payload.length, 72)); // Same path and size, wrong bytes.
+  }
+  commit('results available after the slot job');
+  git(['clone', '-q', '--bare', relayWork, relayRemote], tmp);
+  git(['clone', '-q', '--mirror', relayRemote, relayMirror], tmp);
   write(path.join(repo, 'godot', 'project.godot'), 'worktree update\n');
   r = take(b);
   assert.equal(r.status, 0, r.out);
@@ -1304,6 +1734,7 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   assert.equal(archives().length, 1);
   const saved = archives()[0];
   assert.deepEqual(fs.readFileSync(path.join(saved, 'files', rel)), payload);
+  for (const match of proven) assert(!fs.existsSync(path.join(saved, 'files', match)), `no second copy of ${match} needed`);
   assert.match(read(path.join(saved, 'changes.patch')), /\+worktree update/);
   assert(!fs.existsSync(file) && !fs.existsSync(hold), 'the saved bytes leave the warm checkout');
   release(b);
@@ -1311,8 +1742,8 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   // The previous files can be left in the checkout after a crash or the old Board release.
   write(file, payload);
   write(hold, `review previous leftovers\nlast use: ${b} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
-  r = run(env, 'slotrehabilitate', 'slot_gpu_1');
-  assert.match(r.out, /GPU slot hold released: .*already saved leftovers/);
+  r = run(env, 'slotrehabilitate', name);
+  assert.match(r.out, /(?:GPU|CPU) slot hold released: .*already saved leftovers/);
   r = take(c);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /slot work already saved: 1 verified file/);
@@ -1323,51 +1754,48 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   const failing = attempt('opus3297-floor', 4);
   const different = Buffer.alloc(payload.length, 74);
   write(file, different);
-  const floor = { PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024), OJ_SLOT_AVOID: 'slot_gpu_2' };
+  const floor = { PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024), ...(kind === 'gpu' ? { OJ_SLOT_AVOID: 'slot_gpu_2' } : {}) };
   r = take(failing, floor);
   assert.notEqual(r.status, 0, r.out);
-  assert.match(read(hold), /slot overflow save failed: .*disk floor/);
+  assert.match(read(hold), /slot overflow save failed: .*disk floor\. Free disk space and the watcher will retry automatically/);
   assert.deepEqual(fs.readFileSync(file), different, 'a different hash must be copied, and failed copies leave original bytes');
   assert.equal(archives().length, 1);
   assert(!fs.existsSync(path.join(store, 'overflow.partial')));
 
   // The same release safety checks still apply to an old over-cap marker, including on the first watcher pass.
-  write(hold, `the last job's leftovers in ${repo} could not be saved (new files subject to the results cap total 1500 bytes); the slot is kept as it is\nlast use: ${c} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
+  const legacyCap = kind === 'cpu' ? 'new files total 1500 bytes, more than the 1000 bytes the save may take' : 'new files subject to the results cap total 1500 bytes';
+  write(hold, `the last job's leftovers in ${repo} could not be saved (${legacyCap}); the slot is kept as it is\nlast use: ${c} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
   r = run({ ...env, ...floor }, 'slotqueueheal');
   assert.match(r.out, /slot overflow save failed: .*disk floor/);
-  assert.match(read(hold), /slot overflow save failed: .*disk floor/);
+  assert.match(read(hold), /slot overflow save failed: .*disk floor\. Free disk space and the watcher will retry automatically/);
   assert.deepEqual(fs.readFileSync(file), different);
   r = run(env, 'slotqueueheal');
   assert.match(r.out, /overflow saved and verified/);
   assert.match(r.out, /released: only rebuildable or already saved leftovers/);
   assert(!fs.existsSync(file) && !fs.existsSync(hold));
   assert.equal(archives().length, 2);
+  const waiting = attempt('opus3297-waiting', 5);
+  r = take(waiting);
+  assert.equal(r.status, 0, r.out);
+  assert(r.out.includes(`slot ${name} taken`), r.out);
+  release(waiting);
 
   // A confirmed result branch is not enough to delete overflow it did not carry.
-  const relayWork = path.join(tmp, 'relay-work'), relayRemote = path.join(tmp, 'relay-source.git');
-  const relayMirror = path.join(vt, 'relay2-mirror.git');
-  const ref = 'pc-out-opus3297-overflow', tree = path.basename(a);
-  const receipt = path.join(a, 'relay_receipt.txt');
-  git(['init', '-q', '-b', ref, relayWork], tmp);
-  write(receipt, `relay2/${ref} ${tree}\n`);
-  write(path.join(relayWork, tree, 'summary.txt'), 'result\n');
-  const commit = message => {
-    git(['-c', 'core.autocrlf=false', 'add', '.'], relayWork);
-    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', message], relayWork);
-  };
-  commit('result only');
-  git(['clone', '-q', '--bare', relayWork, relayRemote], tmp);
-  git(['clone', '-q', '--mirror', relayRemote, relayMirror], tmp);
-  const trim = (...args) => run({ ...env, PC_TEST_RELAY2_SOURCE: relayRemote }, 'slotleftovertrim', 'slot_gpu_1', ...args);
+  const trim = (...args) => run(env, 'slotleftovertrim', name, ...args);
   const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
   fs.utimesSync(saved, old, old);
   r = trim();
   assert.match(r.out, /saved file not proven on the source relay/);
   assert(fs.existsSync(saved));
-  const relayed = path.join(relayWork, tree, 'out_new', 'slot_leftovers');
   fs.cpSync(saved, relayed, { recursive: true });
   fs.unlinkSync(path.join(relayed, 'source.json'));
+  const relayFile = path.join(relayed, 'files', rel);
+  assert.deepEqual(fs.readFileSync(relayFile), payload);
+  // Re-read the replacement even when a same-size file was already staged on this path.
+  git(['-c', 'core.autocrlf=false', 'add', '--renormalize', '.'], relayWork);
   commit('verified leftovers');
+  assert.equal(git(['rev-parse', `HEAD:${tree}/out_new/slot_leftovers/files/${rel}`], relayWork),
+    git(['hash-object', '--no-filters', relayFile], relayWork), 'the proof commit carries the saved bytes');
   git(['--git-dir', relayRemote, 'fetch', '-q', relayWork, `+${ref}:refs/heads/${ref}`], tmp);
   git(['--git-dir', relayMirror, 'fetch', '-q', 'origin'], tmp);
   r = trim('dry');
@@ -1377,7 +1805,7 @@ function overflowSlot({ tmp, vt, attempt, slot, run }, { two }) {
   assert.match(r.out, /removed relayed saved-leftovers/);
   assert(!fs.existsSync(saved));
   assert.equal(archives().length, 1, 'the other save stays');
-  console.log('PASS 3297: over-cap save, duplicate recovery, disk floor refusal, watcher retry and exact relay retention');
+  console.log(`PASS 3297 ${kind}: over-cap save, duplicate recovery, disk floor refusal, watcher retry and exact relay retention`);
 }
 
 async function lifecycle({ tmp, vt, attempt, slot, holders, run, startReset, sleeper }, { one, two, changed }) {
@@ -1696,11 +2124,11 @@ function cpuSlot({ tmp, attempt, slot, holders, run, sleeper }, { one, two }) {
   process.kill(sleeperPid, 'SIGKILL');
   assert(waitFor(() => holders('slot_cpu').length === 0, 15000), 'the holder lets go once the job process is gone');
 
-  // leftovers that cannot be saved: the slot is set aside with hold.txt, the job fails, the next job skips the slot
+  // If the CPU overflow save would cross the floor, the failed job leaves the checkout and the next job skips it.
   const repoCpu = path.join(slot('slot_cpu'), 'repo');
   write(path.join(repoCpu, 'godot', 'big_result.bin'), 'x'.repeat(101));
   const a5 = attempt('opus1659e', 5);
-  r = run({ OJ_SLOT_KIND: 'cpu', PC_TEST_LEFTOVER_CAP: '100' }, 'slot', a5, 'new', two);
+  r = run({ OJ_SLOT_KIND: 'cpu', PC_TEST_LEFTOVER_CAP: '100', PC_TEST_SPACE_FREE_MB: String(pcFacts.disk.floorGb * 1024) }, 'slot', a5, 'new', two);
   assert(r.status !== 0 && /slot held/.test(r.out), 'unsaveable leftovers stop the reset: ' + r.out);
   assert(fs.existsSync(path.join(slot('slot_cpu'), 'hold.txt')) && fs.existsSync(path.join(repoCpu, 'godot', 'big_result.bin')), 'the slot is kept as it is');
   run({}, 'slotrelease', a5);
@@ -1716,7 +2144,7 @@ function cpuSlot({ tmp, attempt, slot, holders, run, sleeper }, { one, two }) {
     r = run({ OJ_SLOT_KIND: 'cpu' }, 'slot', a6, 'new', two);
     assert(r.status !== 0 && /not a plain folder/.test(r.out), 'a linked slot is refused: ' + r.out);
   }
-  console.log('PASS slots CPU: release by process end, oversize work and linked slots refused');
+  console.log('PASS slots CPU: release by process end, disk floor and linked slots refused');
 }
 
 const origins = ['published', 'unpushed', 'descendant', 'unavailable'];
@@ -1727,7 +2155,9 @@ const cases = {
   stray,
   overlay,
   benchHook,
+  benchPinSwitch,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
+  pullHead: pullHeadSlot,
   publication: codexPublished,
   pins: comparePins,
   base: baseConflict,
@@ -1736,7 +2166,9 @@ const cases = {
   checkpoint: resumeImport,
   holds: heldSlots,
   heal: healSlotCopies,
+  healFailed: healAgedFailedHold,
   overflow: overflowSlot,
+  cpuOverflow: (fixture, pins) => overflowSlot(fixture, pins, 'cpu'),
   life: lifecycle,
   cpu: cpuSlot,
 };
@@ -1767,12 +2199,12 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'overflow'] :
-    process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook']
+  const order = process.argv.includes('--pull-head-only') ? ['pullHead'] : process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
+    process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
-    ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
+    ? ['stage7', ...origins, 'pullHead', 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'overflow', 'imports', 'checkpoint', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'pullHead', 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);
