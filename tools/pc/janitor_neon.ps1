@@ -257,19 +257,8 @@ function Get-NeonVerifiedStatus($dir, $workspace, $main, $head, [string[]]$statu
     if ($path -match '\A"([^"\\]+)"\z') { $path = $Matches[1] }
     if ($path -match '\A[^"\\:\r\n]+(?<!/)\z' -and $path -notmatch '(?:\A|/)\.{1,2}(?:/|\z)') {
       if ($path -match '\Agodot/(?:gen|assets/ships)/') {
-        # Issue 3435: Godot writes ignored .uid and .import sidecars beside tracked files under
-        # godot/assets/ships/ (such as a4_props.gd.uid and previews/*.jpg.import). Prove a sidecar
-        # only when it is a plain file whose base path is a regular blob in HEAD or verified remote main.
-        # Keep godot/gen/ and all non-sidecar ship exports on the exact remote-main byte proof.
-        if ($path -cmatch '\Agodot/assets/ships/.+\.(?:import|uid)\z' -and (Test-NeonPlainIgnoredFile $dir $path)) {
-          $basePath = $path -creplace '\.(?:import|uid)\z', ''
-          if ($null -eq $headBlobs) { $headBlobs = Get-NeonHeadBlobs $dir $head }
-          if ($headBlobs.Contains($basePath)) { continue }
-          if (Test-NeonCommitAvailable $workspace $main) {
-            $baseEntry = @(Read-CleanupGit @('-C',$workspace.FullName,'--literal-pathspecs','ls-tree',$main,'--',$basePath))
-            if ($gitExit -eq 0 -and $baseEntry.Count -eq 1 -and $baseEntry[0] -cmatch '\A100(?:644|755) blob [0-9a-f]{40}\t') { continue }
-          }
-        }
+        # Issue 3435 (Artoo on PR 3439): a .uid or .import sidecar can hold a local import setting or resource ID that a
+        # fresh import would not restore, so ship sidecars stay on the same exact remote-main byte proof as exports.
         # An ignore rule is not evidence that an export can be rebuilt. Only a same-path regular blob on the
         # verified remote main is a twin. The tools_live snapshot currently contains tools only, not ship assets.
         if (Test-NeonCommitAvailable $workspace $main) {

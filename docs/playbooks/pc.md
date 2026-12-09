@@ -550,7 +550,7 @@ Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
-Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`, and treats ignored `.uid` or `.import` sidecars under `godot/assets/ships/` and `__pycache__/*.pyc` bytecode as rebuildable only when their source blob exists in `HEAD` (or remote `main` for ship sidecars) (issue 3435).
+Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`, and treats ignored `__pycache__/*.pyc` bytecode as rebuildable only when its `.py` source blob exists in `HEAD`; ship `.uid`/`.import` sidecars stay on exact byte proof because they can hold local import settings or IDs (issue 3435).
 
 ## What the Board checks
 

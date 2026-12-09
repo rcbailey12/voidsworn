@@ -146,8 +146,8 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
     finished: old,
   };
   threads.push(unregisteredDir);
-  // Issue 3435: sidecars under godot/assets/ships/ and __pycache__/*.pyc are proven only when their
-  // source blob exists in HEAD (or remote main for ship sidecars); orphans, godot/gen/ and .relay/ stay.
+  // Issue 3435: __pycache__/*.pyc is proven only when its .py source blob exists in HEAD. Ship .uid/.import
+  // sidecars stay on exact byte proof (Artoo on PR 3439: they can carry local import settings or IDs).
   const shipSidecar = add('neon/issue-917-ship-sidecar', { close: true });
   put(path.join(shipSidecar.local, 'godot/assets/ships/a4_props.gd.uid'), 'uid://fixture\n');
   const pycCache = add('neon/issue-918-pyc', { close: true });
@@ -268,7 +268,7 @@ Clear-NeonThreads $now $false '' 300
     return match ? [match[1]] : [];
   }).sort();
   const removable = [review, round, picks, prompts, squash, pullOnly, open, noPr, stale, unknown, ignored, copiedHull, oldWork, reflog,
-    freshClean, staged, finishedAgent, truncatedLeaf, truncatedDashLeaf, renamedT3Code, shortHexLeaf, shipSidecar, pycCache];
+    freshClean, staged, finishedAgent, truncatedLeaf, truncatedDashLeaf, renamedT3Code, shortHexLeaf, pycCache];
   assert.deepEqual(listed(dry, 'would remove'), [...removable, raced, racedHull].map(t => t.local).sort(), log);
   assert.deepEqual(listed(live, 'removed'), removable.map(t => t.local).sort(), log);
   for (const t of removable) assert(!fs.existsSync(t.local), `live run kept ${t.local}\n${log}`);
@@ -282,12 +282,14 @@ Clear-NeonThreads $now $false '' 300
   assert.match(live, /manual-checkout \(not a managed Neon worktree path\)/);
   assert.match(live, /neon-issue-915-outside-[0-9a-f]+ \(not a managed Neon worktree path\)/);
   assert.match(live, /neon-issue-916-unreg-[0-9a-f]+ \(not the registered Neon branch or worktree is locked\)/);
+  assert.match(live, /neon-issue-917-ship-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/a4_props\.gd\.uid\)/);
+  assert.equal(fs.readFileSync(path.join(shipSidecar.local, 'godot/assets/ships/a4_props.gd.uid'), 'utf8'), 'uid://fixture\n');
   assert.match(live, /neon-issue-919-orphan-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/assets\/ships\/fixture\/orphan\.glb\.import\)/);
   assert.match(live, /neon-issue-920-gen-sidecar-[0-9a-f]+ \(unproven ignored file: godot\/gen\/rebuilt\.res\.uid\)/);
   assert.match(live, /neon-issue-921-orphan-pyc-[0-9a-f]+ \(unproven ignored file: tools\/fixture\/__pycache__\/orphan\.cpython-312\.pyc\)/);
   assert.match(live, /neon-issue-922-relay-[0-9a-f]+ \(unproven ignored file: \.relay\//);
   for (const t of [locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced, merged, notLanded,
-    oldPathSurvives, failedAgent, newerAgent, unmanagedLeaf, outsideRoot, unregisteredDir, orphanSidecar, genSidecar, orphanPyc, relayScratch]) {
+    oldPathSurvives, failedAgent, newerAgent, unmanagedLeaf, outsideRoot, unregisteredDir, shipSidecar, orphanSidecar, genSidecar, orphanPyc, relayScratch]) {
     assert(fs.existsSync(t.local), `live run removed ${t.local}\n${log}`);
   }
   assert.match(live, /a running process names this folder/);
@@ -336,7 +338,7 @@ Clear-NeonThreads $now $false '' 300
   git('-C', restoreRaw, '-c', 'core.autocrlf=false', 'apply', path.join(oldSave, 'worktree.patch'));
   assert.deepEqual(fs.readFileSync(path.join(restoreRaw, 'notes/raw note.txt')), rawNote);
   assert.equal(folders.filter(f => f.startsWith('.')).length, 0, `no staging left behind: ${folders}`);
-  console.log('PASS janitor_neon_tests: T3 real worktree names, outside/unregistered holds, proven ship sidecars and pycache vs unproven ignored holds, exact GitHub and squash content proof, completed agent and bridge only, active or unknown processes kept, byte-exact patches restored, and work changed after proof kept');
+  console.log('PASS janitor_neon_tests: T3 real worktree names, outside/unregistered holds, proven pycache vs unproven ignored holds (ship sidecars kept on byte proof), exact GitHub and squash content proof, completed agent and bridge only, active or unknown processes kept, byte-exact patches restored, and work changed after proof kept');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };
