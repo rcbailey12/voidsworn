@@ -3127,7 +3127,8 @@ func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
 		if not stock_key.is_empty() and _surface_stock.has(stock_key):
 			var entry: Variant = _surface_stock[stock_key]
 			_surface_stock.erase(stock_key)
-			if entry is Array and entry.size() == 2 and (entry[0] as WeakRef).get_ref() == am:
+			var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() == 2 and entry[0] is WeakRef else null
+			if ref != null and ref.get_ref() == am:
 				_surface_stock[stock_key] = entry
 				_arr_cache[key] = entry[1]
 				return _arr_cache[key]
@@ -3146,7 +3147,8 @@ static func prune_surface_stock(stock: Dictionary) -> int:
 	var dropped := 0
 	for key in stock.keys():
 		var entry: Variant = stock[key]
-		if not (entry is Array) or entry.size() < 2 or (entry[0] as WeakRef).get_ref() == null:
+		var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() >= 2 and entry[0] is WeakRef else null
+		if ref == null or ref.get_ref() == null:
 			stock.erase(key)
 			dropped += 1
 	return dropped

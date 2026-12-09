@@ -90,7 +90,8 @@ static func _live_partition(src: ArrayMesh) -> Array:
 	var id := src.get_instance_id()
 	var entry: Variant = _render_partitions.get(id)
 	if entry is Array and entry.size() == 3:
-		if (entry[0] as WeakRef).get_ref() == src:
+		var ref: WeakRef = entry[0] as WeakRef if entry[0] is WeakRef else null
+		if ref != null and ref.get_ref() == src:
 			_render_partitions.erase(id)
 			_render_partitions[id] = entry
 			return entry
@@ -104,7 +105,8 @@ static func prune_dead() -> int:
 	var dropped := 0
 	for id in _render_partitions.keys():
 		var entry: Variant = _render_partitions[id]
-		if not (entry is Array) or entry.size() < 3 or (entry[0] as WeakRef).get_ref() == null:
+		var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() >= 3 and entry[0] is WeakRef else null
+		if ref == null or ref.get_ref() == null:
 			_render_partitions.erase(id)
 			dropped += 1
 	for key in _hull_geometry.keys():

@@ -325,9 +325,14 @@ func _hull_cache_pruning() -> void:
 		Hull._hull_geometry[["dead_geo"]] = {"resources": [weakref(dead_src)], "turrets": [], "faces": PackedVector3Array(), "sample_sets": {}}
 		dead_src = null
 	Hull._hull_geometry[["live_geo"]] = {"resources": [weakref(live_src)], "turrets": [], "faces": PackedVector3Array(), "sample_sets": {}}
+	Hull._render_partitions[-1] = [null, live_skin, live_rooms]
+	Hull._render_partitions[-2] = ["not_a_ref", live_skin, live_rooms]
+	Hull._render_partitions[-3] = []
 	var dropped := Hull.prune_dead()
-	_check(dropped >= 2 and not Hull._render_partitions.has(dead_id) and Hull._render_partitions.has(live_id),
-		"prune_dead drops retired room partitions and keeps live stage meshes")
+	_check(dropped >= 5 and not Hull._render_partitions.has(dead_id)
+		and not Hull._render_partitions.has(-1) and not Hull._render_partitions.has(-2)
+		and not Hull._render_partitions.has(-3) and Hull._render_partitions.has(live_id),
+		"prune_dead drops retired and malformed room partitions and keeps live stage meshes")
 	_check(not Hull._hull_geometry.has(["dead_geo"]) and Hull._hull_geometry.has(["live_geo"]),
 		"prune_dead drops retired hull geometry and keeps live stage geometry")
 	Hull.clear_static()
@@ -378,9 +383,14 @@ func _surface_stock_pruning() -> void:
 		dead = null
 	var live_key := ["asset", live.get_instance_id(), 0]
 	stock[live_key] = [weakref(live), []]
+	stock[["bad_null"]] = [null, []]
+	stock[["bad_type"]] = ["not_a_ref", []]
+	stock[["bad_short"]] = []
 	var dropped := FxShip.prune_surface_stock(stock)
-	_check(dropped == 1 and not stock.has(dead_key) and stock.has(live_key),
-		"prune_surface_stock drops dead ArrayMesh entries and keeps live ones")
+	_check(dropped == 4 and not stock.has(dead_key)
+		and not stock.has(["bad_null"]) and not stock.has(["bad_type"]) and not stock.has(["bad_short"])
+		and stock.has(live_key),
+		"prune_surface_stock drops dead and malformed ArrayMesh entries and keeps live ones")
 
 
 func _map3d_release() -> void:
