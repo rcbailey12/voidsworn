@@ -868,13 +868,17 @@ func _begin(a) -> void:
 		stage.start(self)   # a no-op when _ready already started it; a battle begun again on this node starts it here
 	var v0 = api.view()
 	var obj0 = v0.get("obj") if v0 is Dictionary else null
-	if obj0 is Dictionary and str(obj0.get("type", "")) == "hold":
-		A4P.prefetch_beacon()   # issue 1536 (PR 1561 review): the relay beacon reads on a worker while the cover shows
-	# PR 1772 (Fable, item 2): station_T2 reads on a worker too when the board has station hexes or a station hole
-	if v0 is Dictionary and _has_station(v0):
-		# the big cluster draws station_T2, smaller clusters and holes the outpost (issue 1791)
-		var spots := A4P.station_spots(v0)
-		A4P.prefetch_station(spots.x == 1, spots.y == 1)
+	# Issue 3212 (and PR 1698 / hold_beacon_check): Godot's headless dummy renderer uses non-thread-safe
+	# TextureStorage and MeshStorage RID owners, so threaded scene loads race main-thread textures/meshes
+	# (texture_2d_initialize: Parameter "t" is null). Keep beacon and station loads on the main thread headless.
+	if DisplayServer.get_name() != "headless":
+		if obj0 is Dictionary and str(obj0.get("type", "")) == "hold":
+			A4P.prefetch_beacon()   # issue 1536 (PR 1561 review): the relay beacon reads on a worker while the cover shows
+		# PR 1772 (Fable, item 2): station_T2 reads on a worker too when the board has station hexes or a station hole
+		if v0 is Dictionary and _has_station(v0):
+			# the big cluster draws station_T2, smaller clusters and holes the outpost (issue 1791)
+			var spots := A4P.station_spots(v0)
+			A4P.prefetch_station(spots.x == 1, spots.y == 1)
 	if gfx != null:
 		gfx.defer_initial_cuts = sliced
 		if "passive" in gfx:
