@@ -1704,10 +1704,10 @@ function checkIssue3431() {
       'try { [IO.File]::Open($p,\'Open\',\'Read\',\'None\').Dispose(); exit 9 } catch [IO.IOException] { Add-Content -LiteralPath $env:HELPER3431_LOG -Value ($n + \' locked\') } }"\r\n' +
       'exit /b %ERRORLEVEL%\r\n')
     : put(path.join(fixture, 'helper3431_steps.sh'),
-      'pwsh -NoProfile -Command "$ErrorActionPreference=\'Stop\'; ' +
-      'foreach ($n in \'.voidsworn-run-active\',\'.voidsworn-attempt-active\') { ' +
-      '$p = Join-Path $env:HELPER3431_ATT $n; ' +
-      'try { [IO.File]::Open($p,\'Open\',\'Read\',\'None\').Dispose(); exit 9 } catch [IO.IOException] { Add-Content -LiteralPath $env:HELPER3431_LOG -Value ($n + \' locked\') } }"\n');
+      'pwsh -NoProfile -Command "\\$ErrorActionPreference=\'Stop\'; ' +
+      'foreach (\\$n in \'.voidsworn-run-active\',\'.voidsworn-attempt-active\') { ' +
+      '\\$p = Join-Path \\$env:HELPER3431_ATT \\$n; ' +
+      'try { [IO.File]::Open(\\$p,\'Open\',\'Read\',\'None\').Dispose(); exit 9 } catch [IO.IOException] { Add-Content -LiteralPath \\$env:HELPER3431_LOG -Value (\\$n + \' locked\') } }"\n');
   ps(helperScript, ['-JobDir', helperAtt, '-Branch', 'main', '-Steps', helperSteps], {
     PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: pc, PC_TEST_SOURCE: source,
     HELPER3431_ATT: helperAtt, HELPER3431_LOG: helperProbeLog,
