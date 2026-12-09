@@ -587,6 +587,19 @@ class Slots {
     try { return this.read(requeueName(token)); }
     catch (e) { if (e instanceof SyntaxError) return null; throw e; }
   }
+  writeProgress(holder, meta = {}) {
+    const progress = progressName(holder);
+    if (!progress) return false;
+    this.write(progress, { queueToken: holder.queueToken, ...meta });
+    return true;
+  }
+  async recordProgress(holder, { step = '', kind = 'step', tx = transaction } = {}) {
+    if (!progressName(holder)) return false;
+    return tx(() => {
+      if (this.requeueReceipt(holder.queueToken)?.jobKey === holder.jobKey) return false;
+      return this.writeProgress(holder, { kind, ...(step ? { step: String(step) } : {}) });
+    });
+  }
   retireOldWaiter(holder, held, entry) {
     const { queueToken, toolsVersion, jobKey } = holder;
     if (!queueTokenValid(queueToken) || !toolsVersion || !jobKey) return;
@@ -597,7 +610,7 @@ class Slots {
     const current = currentTools(this.root);
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(current) || current.endsWith('.') ||
         current.toLowerCase() === toolsVersion.toLowerCase()) return;
-    // Requeue starts the whole batch over. Once this attempt has started a GPU command, let it finish on its pin.
+    // Requeue starts the whole batch over. Once this attempt has started a GPU command or passed any step, let it finish on its pin.
     const progress = progressName(holder);
     if (progress) {
       try { if (this.read(progress)?.queueToken === queueToken) return; }
@@ -694,10 +707,9 @@ class Slots {
       if (!entries.size) throw new Error('GPU claim to update was not found');
       if (action === 'track') {
         const { item } = entries.values().next().value;
-        const progress = progressName(item);
         // Record this before the child resumes. Even a failed command can leave work a replay must not repeat.
         // One receipt per batch name, scoped to this queue attempt, survives release of the individual GPU claim.
-        if (progress) this.write(progress, { queueToken: item.queueToken });
+        this.writeProgress(item, { kind: 'gpu' });
       }
       const changes = action === 'track' ? { child: identities[0], trackedAt: Date.now() } : { state: 'orphaned_child', survivors: identities };
       for (const [name, { item }] of entries) this.write(name, { ...item, ...changes });
@@ -860,6 +872,13 @@ async function main() {
   if (action === 'track' || action === 'orphan') {
     const identities = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
     await slots.update(issue, action, identities);
+    return;
+  }
+  if (action === 'record-progress') {
+    await slots.recordProgress({
+      jobKey: process.env.PC_GPU_QUEUE_JOB || process.env.PC_GPU_QUEUE_TOKEN || process.env.JOB_DIR,
+      queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    }, { step: issue || '', kind: pid || 'step' });
     return;
   }
   if (action !== 'acquire' || !['shared', 'solo'].includes(mode)) throw new Error('Usage: gpu_slots.js acquire ROOT ISSUE PID shared|solo [WEIGHT]');
