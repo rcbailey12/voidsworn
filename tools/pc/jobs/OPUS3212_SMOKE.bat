@@ -63,6 +63,19 @@ call "%HEAD%" checkout %1 %2 || exit /b 1
 call "%HEAD%" ships || exit /b 1
 set "O=%OJ_OUT%\out_%1"
 if not exist "%O%" mkdir "%O%"
+rem ---- 0. build provenance (Artoo on PR 3215): the exported game refuses every picture without godot\build_info.json
+rem (picture_provenance.gd BUILD_INFO), so stamp the exact commit built here and its git %cI date, as overnight_export_job does
+set "BC=" & set "BD="
+for /f "delims=" %%C in ('git -C "%OJ_REPO%" rev-parse HEAD') do set "BC=%%C"
+for /f "delims=" %%D in ('git -C "%OJ_REPO%" show -s "--format=%%cI" HEAD') do set "BD=%%D"
+if not defined BC (call "%JW%" fail "build provenance: no commit in %OJ_REPO%" & exit /b 1)
+if not defined BD (call "%JW%" fail "build provenance: no commit date in %OJ_REPO%" & exit /b 1)
+pushd "%OJ_REPO%"
+call "%OJ_REPO%\tools\pc\jobs\g2_playtest_capture.bat" prepare %BC% %BD% > "%O%\prepare.txt" 2>&1
+set "PRC=%ERRORLEVEL%"
+popd
+if not "%PRC%"=="0" (call "%JW%" fail "build_info.json stamp, see %O%\prepare.txt" & exit /b 1)
+>> "%O%\prepare.txt" echo stamped godot\build_info.json: %BC% %BD%
 set "G=%OJ_REPO%\godot"
 set "VS_LAYER_SPLIT="
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%G%" --import > "%O%\import.txt" 2>&1
