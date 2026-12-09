@@ -17,6 +17,12 @@ const RIG := preload("res://render/camera_rig.gd")
 class StubBaker extends Node:
 	func bake(_key, _code, _params, _size, _n) -> Image:
 		return null
+	# Issue 3055 run 4: world.gd now requests a bake and awaits its result by key.
+	func request_bake(key: String, _code: String, _params: Dictionary, _size: Vector2i, _strips: int, _half_mips := false,
+			_urgent := false, _half_float := false) -> String:
+		return key
+	func result(_key: String) -> Image:
+		return null
 
 var failures := 0
 
