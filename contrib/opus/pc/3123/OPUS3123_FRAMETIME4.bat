@@ -39,8 +39,8 @@ rem ---- FILL 2: the GPU label every claim carries (the issue number)
 set "LABEL=3123"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot pil"
-rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: claude/project-thread-644i4z 431bb5b5 (balanced atlas warm-up, main 9a3a77d6 merged with PR 3508 death cuts). PIN_OLD: that main.
-set "PIN_NEW=431bb5b50f29837951f7bbbc53ee2536ad29431b"
+rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: claude/project-thread-644i4z 080f9f7d (balanced atlas warm-up, quit list, main 9a3a77d6 merged with PR 3508 death cuts). PIN_OLD: that main.
+set "PIN_NEW=080f9f7d043b5ed7fa2f9165b46785df13d81eb8"
 set "PIN_OLD=9a3a77d647332baeacf5a4131339f10e934427f4"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
