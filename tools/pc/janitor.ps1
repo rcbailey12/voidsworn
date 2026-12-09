@@ -284,7 +284,7 @@ function Get-RelayReceipts($mirror, $dryRun, [switch]$Relay1Fallback) {
 }
 # helper_clone.ps1's own small files at the top of a helper folder (lease, attempt ID, commit, ship copy record): they
 # describe the folder and hold no results, so they never keep it (issue 1180, PR 1275).
-$helperBookkeeping = @('.voidsworn-run-active', 'attempt.txt', 'repo_commit.txt', 'ships_copied.txt')
+$helperBookkeeping = @('.voidsworn-run-active', '.voidsworn-attempt-active', 'attempt.txt', 'repo_commit.txt', 'ships_copied.txt')
 function Remove-HelperFolder($dir, $lease) {
   # Everything but the lease goes while the janitor still holds it. Then the lease file and the empty folder go without
   # recursion: if a new run took the lease or wrote anything in that moment, the delete fails and the folder is kept.
@@ -342,6 +342,8 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
           else { $walk.Push($item) }
         } elseif ($d.FullName -eq $dir.FullName -and $item.Name -eq '.voidsworn-run-active') {
           # The lease a live run holds on a whole out folder is the janitor's own, not a result (CI on 5ff6f4ab).
+          continue
+        } elseif ($d.Name -cmatch '\Aout_\d{8}_\d{6}_\d+\z' -and $item.Name -eq '.voidsworn-attempt-active') {
           continue
         } else { $files += $item }
       }
@@ -1049,16 +1051,31 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
     $size = 'not sized'; $lease = $null; $issueLock = $null; $codeLock = $null; $relayLock = $null
     try {
       if (Get-BoardKeepReason $row.Home.FullName) { throw 'on the Board keep list' }
-      Assert-EndedOutputIdle $row (Get-CommandLines)
+      $processes = Get-CommandLines
+      Assert-EndedOutputIdle $row $processes
       if ($row.Kind -eq 'quarantined slot') {
         Invoke-QuarantinedSlotCleanup $row $dryRun
         continue
+      }
+      $attemptContext = Get-CleanupAttemptContext @($row.Home, $row.Scope, $row.Dir)
+      $useAttemptLease = $false
+      if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now)) {
+        $useAttemptLease = $true
+        $donor = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $processes $now
+        if ($donor -and $donor.FullName -ieq $attemptContext.Attempt.FullName) {
+          throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
+        }
       }
       if ($row.Issue) {
         if ($activeLegacy -contains $row.Issue) { throw 'an older runner still holds the issue' }
         $issueLock = Open-CleanupLock (Issue-LockPath $row.Issue $temp) $dryRun
       }
-      $lease = Open-CleanupLock (Join-Path $row.Home.FullName '.voidsworn-run-active') $dryRun
+      if ($useAttemptLease) {
+        try { $lease = Open-CleanupLock (Join-Path $attemptContext.Attempt.FullName '.voidsworn-attempt-active') $dryRun }
+        catch { throw "attempt lease is held or could not be opened ($($_.Exception.Message))" }
+      } else {
+        $lease = Open-CleanupLock (Join-Path $row.Home.FullName '.voidsworn-run-active') $dryRun
+      }
       $dir = $row.Dir
       $files = @(Read-OutputInventory $dir)
       $stats = Measure-CleanupDirectory $dir
@@ -1086,7 +1103,14 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         }
       }
       if (-not $dryRun) {
-        Assert-EndedOutputIdle $row (Get-CommandLines)
+        $freshProcesses = Get-CommandLines
+        Assert-EndedOutputIdle $row $freshProcesses
+        if ($useAttemptLease) {
+          $donorNow = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $freshProcesses $now
+          if ($donorNow -and $donorNow.FullName -ieq $attemptContext.Attempt.FullName) {
+            throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
+          }
+        }
         if ($row.Kind -ne 'export staging') {
           $current = Get-EndedOutputResult $row.Scope
           if ($current.Time -ne $ended.Time -or ($row.Kind -eq 'job scratch' -and $current.State -ne $ended.State)) {
@@ -1849,7 +1873,7 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
   $runsDir = $entries | Where-Object { $_.Name -eq 'runs' }
   foreach ($entry in $entries) {
     if ($entry -is [IO.DirectoryInfo] -and $entry.Name -in @('tool','repo','runs','sheets')) { continue }
-    if ($entry -is [IO.FileInfo] -and $entry.Name -in @('.voidsworn-run-active','done.txt','status.txt','result.txt',
+    if ($entry -is [IO.FileInfo] -and $entry.Name -in @('.voidsworn-run-active','.voidsworn-attempt-active','done.txt','status.txt','result.txt',
         'git_repo.txt','git_tool.txt','preflight.txt','scratch_path.txt','tools.cmd','tools_refresh.txt')) { continue }
     throw "not a recognised capture output: $($entry.Name)"
   }

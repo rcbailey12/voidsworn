@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { removeTestDir } = require('./test_teardown');
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
 if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).status !== 0) {
@@ -1431,6 +1431,46 @@ function checkIssue3431() {
   put(pathFor('opus3066', pendingRunAtt, 'status.txt'), '[12/08/2026 15:00:00] job start\r\n');
   dateTree(pathFor('opus3066', pendingRunAtt), runningTime);
 
+  // 8. Run 2 (#3431): real held-lease and resume-donor cases under opus3065 (while a real child holds opus3065\.voidsworn-run-active
+  // and runAtt\.voidsworn-attempt-active), plus a held old attempt lease, a non-attempt job-lease target, and an idle job.
+  const heldOldAtt = 'out_20261208_065000_50005';
+  const heldOldCache = put(pathFor('opus3065', heldOldAtt, 'head/godot/.godot/imported/ship.ctex'), 'held old attempt');
+  put(pathFor('opus3065', heldOldAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3065', heldOldAtt), requeuedTime);
+
+  const donorOldTime = new Date('2026-12-08T07:00:00Z');
+  const donorNewTime = new Date('2026-12-08T12:00:00Z');
+  const donorOldAtt = 'out_20261208_070000_25001';
+  const donorOldCache = put(pathFor('opus3065', donorOldAtt, 'head/godot/.godot/imported/ship.ctex'), 'older finished import');
+  put(pathFor('opus3065', donorOldAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="00000000000000000000000000000000"\r\n');
+  put(pathFor('opus3065', donorOldAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
+  put(pathFor('opus3065', donorOldAtt, 'status.txt'),
+    '[12/08/2026 07:00:00] job start\r\n[12/08/2026 07:10:00] step head import ok\r\ndone: requeued on current tools\r\nall done Tue 12/08/2026  7:20:00.00\r\n');
+  put(pathFor('opus3065', donorOldAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3065', donorOldAtt), donorOldTime);
+
+  const donorNewestAtt = 'out_20261208_120000_25002';
+  const donorNewestCache = put(pathFor('opus3065', donorNewestAtt, 'head/godot/.godot/imported/ship.ctex'), 'newest finished import');
+  put(pathFor('opus3065', donorNewestAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="11111111111111111111111111111111"\r\n');
+  put(pathFor('opus3065', donorNewestAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
+  put(pathFor('opus3065', donorNewestAtt, 'status.txt'),
+    '[12/08/2026 12:00:00] job start\r\n[12/08/2026 12:10:00] step head import ok\r\ndone: requeued on current tools\r\nall done Tue 12/08/2026 12:20:00.00\r\n');
+  put(pathFor('opus3065', donorNewestAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3065', donorNewestAtt), donorNewTime);
+
+  // Non-attempt target under opus3069: must still obey the job-level lease (opus3069\.voidsworn-run-active).
+  const topLevelCache = put(pathFor('opus3069', 'repo/godot/.godot/imported/ship.ctex'), 'non-attempt job cache');
+  put(pathFor('opus3069', 'done.txt'), 'PASS\r\n');
+  dateTree(pathFor('opus3069'), requeuedTime);
+
+  // Idle job opus3070: finished .godot import with NO live sibling and NO held job lease must be released.
+  const idleDonorAtt = 'out_20261208_080000_80001';
+  const idleDonorCache = put(pathFor('opus3070', idleDonorAtt, 'head/godot/.godot/imported/ship.ctex'), 'idle finished import');
+  put(pathFor('opus3070', idleDonorAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="22222222222222222222222222222222"\r\n');
+  put(pathFor('opus3070', idleDonorAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
+  put(pathFor('opus3070', idleDonorAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3070', idleDonorAtt), donorOldTime);
+
   const opts = {
     USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source,
     PC_TEST_RELAY_SOURCE: source, PC_TEST_RELAY2_SOURCE: source,
@@ -1458,50 +1498,183 @@ function checkIssue3431() {
   const procCacheDir = dirOf(procCache);
   const soloProcCacheDir = dirOf(soloProcCache);
   const pendingRunCacheDir = dirOf(pendingRunCache);
+  const heldOldCacheDir = dirOf(heldOldCache);
+  const donorOldCacheDir = dirOf(donorOldCache);
+  const donorNewestCacheDir = dirOf(donorNewestCache);
+  const topLevelCacheDir = dirOf(topLevelCache);
+  const idleDonorCacheDir = dirOf(idleDonorCache);
   const failRecentScratchDir = path.dirname(failRecentScratch);
   const failOldScratchDir = path.dirname(failOldScratch);
   const reqScratchDir = path.dirname(reqScratch);
   const runScratchDir = path.dirname(runScratch);
 
-  // Fail closed when the process list cannot be read.
-  const unreadable = ps(janitor, ['--low-space'], {
-    ...opts, PC_TEST_PROCESS_LIST_UNREADABLE: '1', PC_TEST_JANITOR_NOW: '2026-12-08T15:40:00Z',
+  // Start a real child process holding the parent job lease (opus3065\.voidsworn-run-active), the live sibling attempt
+  // lease (runAtt\.voidsworn-attempt-active), the held old attempt lease (heldOldAtt\.voidsworn-attempt-active), and the
+  // non-attempt job lease (opus3069\.voidsworn-run-active) with FileShare.None.
+  const holderScript = put(path.join(fixture, 'hold3431.ps1'), [
+    '$ErrorActionPreference = "Stop"',
+    '$handles = [Collections.Generic.List[System.IDisposable]]::new()',
+    'try {',
+    '  foreach ($p in ($env:HOLD3431_PATHS -split "\\|")) {',
+    '    if ($p) { $handles.Add([IO.File]::Open($p, "OpenOrCreate", "ReadWrite", "None")) }',
+    '  }',
+    '  [IO.File]::WriteAllText($env:HOLD3431_READY, "held")',
+    '  $until = [DateTime]::UtcNow.AddSeconds(120)',
+    '  while (-not (Test-Path -LiteralPath $env:HOLD3431_RELEASE) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }',
+    '} finally {',
+    '  foreach ($h in $handles) { $h.Dispose() }',
+    '}',
+  ].join('\r\n'));
+  const holderReady = path.join(fixture, 'hold3431.ready');
+  const holderRelease = path.join(fixture, 'hold3431.release');
+  const heldPaths = [
+    pathFor('opus3065', '.voidsworn-run-active'),
+    pathFor('opus3065', runAtt, '.voidsworn-attempt-active'),
+    pathFor('opus3065', heldOldAtt, '.voidsworn-attempt-active'),
+    pathFor('opus3069', '.voidsworn-run-active'),
+  ];
+  const holder = spawn(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', holderScript], {
+    env: { ...process.env, HOLD3431_PATHS: heldPaths.join('|'), HOLD3431_READY: holderReady, HOLD3431_RELEASE: holderRelease },
+    stdio: 'ignore', windowsHide: true,
   });
-  assert(exists(reqCacheDir), `requeued cache must be kept when process list is unreadable\n${unreadable}`);
-  assert.match(decision(unreadable, reqCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+  let elapsedMs = 0;
+  try {
+    const readyBy = Date.now() + 30000;
+    while (!exists(holderReady)) {
+      if (holder.exitCode !== null) throw new Error(`lease holder exited early (${holder.exitCode})`);
+      if (Date.now() > readyBy) throw new Error('lease holder did not become ready');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
 
-  // Real --low-space pass with timing.
-  const t0 = Date.now();
-  const log = ps(janitor, ['--low-space'], opts);
-  const elapsedMs = Date.now() - t0;
+    // Fail closed when the process list cannot be read.
+    const unreadable = ps(janitor, ['--low-space'], {
+      ...opts, PC_TEST_PROCESS_LIST_UNREADABLE: '1', PC_TEST_JANITOR_NOW: '2026-12-08T15:40:00Z',
+    });
+    assert(exists(reqCacheDir), `requeued cache must be kept when process list is unreadable\n${unreadable}`);
+    assert.match(decision(unreadable, reqCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
 
-  // Released and removed:
-  for (const dest of [reqCacheDir, statusOnlyCacheDir, failOldScratchDir, pendingReqCacheDir, batInnerSiblingCacheDir]) {
-    assert(!exists(dest), `${dest} should be removed\n${log}`);
-    assert.match(decision(log, dest), /^removed /, log);
+    // Real --low-space pass with held parent and attempt leases.
+    const t0 = Date.now();
+    const log = ps(janitor, ['--low-space'], opts);
+    elapsedMs = Date.now() - t0;
+
+    // Released and removed even while parent opus3065\.voidsworn-run-active is genuinely locked:
+    for (const dest of [reqCacheDir, statusOnlyCacheDir, failOldScratchDir, pendingReqCacheDir,
+        batInnerSiblingCacheDir, donorOldCacheDir, idleDonorCacheDir]) {
+      assert(!exists(dest), `${dest} should be removed\n${log}`);
+      assert.match(decision(log, dest), /^removed /, log);
+    }
+    assert.match(decision(log, failOldScratchDir), /FAILED more than 24 hours ago/);
+    assert(exists(pathFor('opus3065', reqAtt, '.voidsworn-attempt-active')), 'janitor created the missing attempt lease on the ended attempt');
+
+    // Kept for the right reasons:
+    for (const dest of [runCacheDir, runScratchDir, midStepCacheDir, failRecentScratchDir, reqScratchDir,
+        batLeafCacheDir, batInnerCacheDir, waiterCacheDir, procCacheDir, soloProcCacheDir, pendingRunCacheDir,
+        heldOldCacheDir, donorNewestCacheDir, topLevelCacheDir]) {
+      assert(exists(dest), `${dest} should be kept\n${log}`);
+    }
+    assert.match(decision(log, runCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+    assert.match(decision(log, runScratchDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+    assert.match(decision(log, midStepCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+    assert.match(decision(log, failRecentScratchDir), /^kept .*FAILED scratch has no exact match on a confirmed relay/);
+    assert.doesNotMatch(decision(log, failRecentScratchDir), /queue bat names this folder/);
+    assert.match(decision(log, reqScratchDir), /^kept .*REQUEUED scratch has no exact match on a confirmed relay/);
+    assert.doesNotMatch(decision(log, reqScratchDir), /queue bat names this folder/);
+    assert.match(decision(log, batLeafCacheDir), /^kept .*queue bat names this folder .*q_explicit_attempt\.bat/);
+    assert.match(decision(log, batInnerCacheDir), /^kept .*queue bat names this folder .*q_explicit_inner\.bat/);
+    assert.match(decision(log, waiterCacheDir), /^kept .*live waiter names this folder .*wait_attempt_50003\.ps1, PID 3433/);
+    assert.match(decision(log, procCacheDir), /^kept .*(?:queue bat names this folder|running process names this)/);
+    assert.match(decision(log, soloProcCacheDir), new RegExp(`^kept .*running process names this attempt \\(${soloProcAtt}\\)`));
+    assert.match(decision(log, pendingRunCacheDir), /^kept .*queue bat names this folder .*q_gpu3066_pending\.bat/);
+    assert.match(decision(log, heldOldCacheDir), /^kept .*attempt lease is held or could not be opened/);
+    assert.match(decision(log, donorNewestCacheDir), /^kept .*newest ended attempt with finished \.godot import kept as resume donor while sibling runs \(issue 3394\)/);
+    assert.match(decision(log, topLevelCacheDir), /^kept .*\.voidsworn-run-active/);
+  } finally {
+    try { fs.writeFileSync(holderRelease, 'done'); } catch {}
+    const stopBy = Date.now() + 10000;
+    while (holder.exitCode === null && Date.now() < stopBy) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+    if (holder.exitCode === null) { try { holder.kill(); } catch {} }
   }
-  assert.match(decision(log, failOldScratchDir), /FAILED more than 24 hours ago/);
 
-  // Kept for the right reasons:
-  for (const dest of [runCacheDir, runScratchDir, midStepCacheDir, failRecentScratchDir, reqScratchDir,
-      batLeafCacheDir, batInnerCacheDir, waiterCacheDir, procCacheDir, soloProcCacheDir, pendingRunCacheDir]) {
-    assert(exists(dest), `${dest} should be kept\n${log}`);
+  // Real runner attempt-lease start/release proof (runner_common.ps1).
+  const runnerCommon = path.join(tools, 'runner_common.ps1');
+  const leaseAtt = pathFor('opus3071', 'out_20261208_151000_90001');
+  fs.mkdirSync(leaseAtt, { recursive: true });
+  const leaseFile = path.join(leaseAtt, '.voidsworn-attempt-active');
+  const probeLock = target => spawnSync(shell, ['-NoProfile', '-Command',
+    'try { [IO.File]::Open($env:PROBE_LOCK, "Open", "Read", "None").Dispose(); exit 0 } catch [IO.IOException] { exit 7 }'],
+    { env: { ...process.env, PROBE_LOCK: target }, encoding: 'utf8', windowsHide: true, timeout: 15000 }).status;
+  const startOut = ps(runnerCommon, ['attempt-lease-start', leaseAtt], { PC_TEST_ATTEMPT_OWNER_PID: String(process.pid) });
+  try {
+    assert.match(startOut, /attempt lease held for /, startOut);
+    assert(exists(leaseFile), 'attempt-lease-start created .voidsworn-attempt-active');
+    assert.equal(probeLock(leaseFile), 7, 'attempt lease must be locked exclusively while held');
+  } finally {
+    ps(runnerCommon, ['attempt-lease-release', leaseAtt], { PC_TEST_ATTEMPT_OWNER_PID: String(process.pid) });
   }
-  assert.match(decision(log, runCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
-  assert.match(decision(log, runScratchDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
-  assert.match(decision(log, midStepCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
-  assert.match(decision(log, failRecentScratchDir), /^kept .*FAILED scratch has no exact match on a confirmed relay/);
-  assert.doesNotMatch(decision(log, failRecentScratchDir), /queue bat names this folder/);
-  assert.match(decision(log, reqScratchDir), /^kept .*REQUEUED scratch has no exact match on a confirmed relay/);
-  assert.doesNotMatch(decision(log, reqScratchDir), /queue bat names this folder/);
-  assert.match(decision(log, batLeafCacheDir), /^kept .*queue bat names this folder .*q_explicit_attempt\.bat/);
-  assert.match(decision(log, batInnerCacheDir), /^kept .*queue bat names this folder .*q_explicit_inner\.bat/);
-  assert.match(decision(log, waiterCacheDir), /^kept .*live waiter names this folder .*wait_attempt_50003\.ps1, PID 3433/);
-  assert.match(decision(log, procCacheDir), /^kept .*(?:queue bat names this folder|running process names this)/);
-  assert.match(decision(log, soloProcCacheDir), new RegExp(`^kept .*running process names this attempt \\(${soloProcAtt}\\)`));
-  assert.match(decision(log, pendingRunCacheDir), /^kept .*queue bat names this folder .*q_gpu3066_pending\.bat/);
+  assert.equal(probeLock(leaseFile), 0, 'attempt lease must be unlocked after attempt-lease-release');
 
-  console.log(`PASS #3431: live job bat keeps only running/unended attempts, releases ended requeued/failed attempts to normal rules, keeps explicit attempt refs (low-space fixture pass ${elapsedMs} ms)`);
+  // Real helper_clone.ps1 dual-lease proof inside <job>\out_<stamp>\.
+  const helperScript = path.join(tools, 'helper_clone.ps1');
+  const helperAtt = pathFor('opus3072', 'out_20261208_152000_90002');
+  const helperProbeLog = path.join(fixture, 'helper3431_probe.txt');
+  const helperSteps = process.platform === 'win32'
+    ? put(path.join(fixture, 'helper3431_steps.bat'),
+      '@echo off\r\n' +
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\'; ' +
+      'foreach ($n in \'.voidsworn-run-active\',\'.voidsworn-attempt-active\') { ' +
+      '$p = Join-Path $env:HELPER3431_ATT $n; ' +
+      'try { [IO.File]::Open($p,\'Open\',\'Read\',\'None\').Dispose(); exit 9 } catch [IO.IOException] { Add-Content -LiteralPath $env:HELPER3431_LOG -Value ($n + \' locked\') } }"\r\n' +
+      'exit /b %ERRORLEVEL%\r\n')
+    : put(path.join(fixture, 'helper3431_steps.sh'),
+      'pwsh -NoProfile -Command "$ErrorActionPreference=\'Stop\'; ' +
+      'foreach ($n in \'.voidsworn-run-active\',\'.voidsworn-attempt-active\') { ' +
+      '$p = Join-Path $env:HELPER3431_ATT $n; ' +
+      'try { [IO.File]::Open($p,\'Open\',\'Read\',\'None\').Dispose(); exit 9 } catch [IO.IOException] { Add-Content -LiteralPath $env:HELPER3431_LOG -Value ($n + \' locked\') } }"\n');
+  ps(helperScript, ['-JobDir', helperAtt, '-Branch', 'main', '-Steps', helperSteps], {
+    PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: pc, PC_TEST_SOURCE: source,
+    HELPER3431_ATT: helperAtt, HELPER3431_LOG: helperProbeLog,
+  });
+  const helperProbeText = fs.readFileSync(helperProbeLog, 'utf8');
+  assert.match(helperProbeText, /\.voidsworn-run-active locked/, helperProbeText);
+  assert.match(helperProbeText, /\.voidsworn-attempt-active locked/, helperProbeText);
+  assert.equal(probeLock(path.join(helperAtt, '.voidsworn-run-active')), 0, 'helper_clone released job lease');
+  assert.equal(probeLock(path.join(helperAtt, '.voidsworn-attempt-active')), 0, 'helper_clone released attempt lease');
+
+  // Real Windows job_wrap.bat attempt-lease proof: holds .voidsworn-attempt-active across steps and releases on end.
+  if (process.platform === 'win32') {
+    const jwTools = path.join(fixture, 'jw3431_tools');
+    put(path.join(jwTools, 'tmo.bat'), '@echo off\r\ncall %2 %3 %4 %5 %6\r\nexit /b %ERRORLEVEL%\r\n');
+    put(path.join(jwTools, 'run_timeout.ps1'), 'exit 0\r\n');
+    for (const f of ['runner_common.ps1', 'gpu_slots.js', 'facts.json', 'job_wrap.bat']) {
+      fs.copyFileSync(path.join(tools, f), path.join(jwTools, f));
+    }
+    const jwAtt = pathFor('opus3073', 'out_20261208_153000_90003');
+    const jwProbeLog = path.join(fixture, 'jw3431_probe.txt');
+    const jwBat = put(path.join(fixture, 'jw3431_job.bat'), [
+      '@echo off',
+      'setlocal',
+      `set "JW=${path.join(jwTools, 'job_wrap.bat')}"`,
+      `call "%JW%" init "${jwAtt}" "3431" ""`,
+      'if errorlevel 1 exit /b %ERRORLEVEL%',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\'; $p = Join-Path $env:JW3431_ATT \'.voidsworn-attempt-active\'; try { [IO.File]::Open($p,\'Open\',\'Read\',\'None\').Dispose(); exit 9 } catch [IO.IOException] { Set-Content -LiteralPath $env:JW3431_LOG -Value \'attempt lease locked\' }"',
+      'if errorlevel 1 (call "%JW%" fail "attempt lease not held" & call "%JW%" end & exit /b 1)',
+      'call "%JW%" end',
+      'exit /b %ERRORLEVEL%',
+    ].join('\r\n'));
+    const jwRes = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', jwBat], {
+      env: { ...env, USERPROFILE: testProfile, JW_TOOLS: jwTools, JW_HASHES: '', JW_NO_REFRESH: '1', JW_NO_JANITOR: '1',
+        PC_GPU_ISSUE: '', JW3431_ATT: jwAtt, JW3431_LOG: jwProbeLog },
+      encoding: 'utf8', windowsHide: true, timeout: 60000,
+    });
+    assert.equal(jwRes.status, 0, `job_wrap attempt lease test failed:\n${jwRes.stdout}\n${jwRes.stderr}`);
+    assert.match(fs.readFileSync(jwProbeLog, 'utf8'), /attempt lease locked/);
+    assert.equal(probeLock(path.join(jwAtt, '.voidsworn-attempt-active')), 0, 'job_wrap end released attempt lease');
+  }
+
+  console.log(`PASS #3431: live job bat and held parent lease release ended requeued attempts via attempt lease, keep held/live/failed-under-24h/donor/non-attempt cases, and writers hold .voidsworn-attempt-active (low-space fixture pass ${elapsedMs} ms)`);
 }
 try {
   if (process.argv.includes('--issue-3431')) {

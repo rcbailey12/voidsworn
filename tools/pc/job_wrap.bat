@@ -48,6 +48,7 @@ set "JW_OPTIONAL="
 set "JW_CONTINUE="
 set "JW_EXPECT="
 set "JW_RC=1"
+set "JW_ATTEMPT_LEASE_ACTIVE="
 if not defined JW_OUT echo job_wrap: init needs an output folder
 if not defined JW_OUT exit /b 2
 if not exist "%JW_OUT%" mkdir "%JW_OUT%"
@@ -121,6 +122,11 @@ set "JW_FAILED=preflight: missing tool"
 set "JW_RC=2"
 goto jw_init_fail
 :jw_tools_ok
+call :jw_start_attempt_lease
+if errorlevel 1 (
+  set "JW_FAILED=attempt lease"
+  goto jw_init_fail
+)
 if exist "%JW_OUT%\tools.cmd" call "%JW_OUT%\tools.cmd"
 >> "%JW_ST%" echo [%date% %time%] ready: GPU label %PC_GPU_ISSUE%
 exit /b 0
@@ -145,6 +151,7 @@ if not defined JW_ST goto jw_run_noinit
 if not defined JW_STOP goto jw_run_go
 >> "%JW_ST%" echo [%date% %time%] skipped %JW_NAME%: an earlier step failed
 set "JW_RC=1"
+set "JW_ATTEMPT_LEASE_ACTIVE="
 goto jw_run_out
 :jw_run_noinit
 echo job_wrap: run before init
@@ -208,6 +215,7 @@ set "JW_NAME=copy %~nx2"
 if not defined JW_STOP goto jw_copy_go
 >> "%JW_ST%" echo [%date% %time%] skipped %JW_NAME%: an earlier step failed
 set "JW_RC=1"
+set "JW_ATTEMPT_LEASE_ACTIVE="
 goto jw_copy_out
 :jw_copy_go
 if exist "%~2" goto jw_copy_src
@@ -253,17 +261,20 @@ if not defined JW_FAILED goto jw_pass
 >> "%JW_ST%" echo done FAILED: %JW_FAILED%
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo FAILED: %JW_FAILED%
+call :jw_release_attempt_lease
 if defined JW_FAILURE_EXIT exit /b %JW_FAILURE_EXIT%
 exit /b 1
 :jw_end_requeued
 >> "%JW_ST%" echo done: requeued on current tools
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo REQUEUED: requeued on current tools
+call :jw_release_attempt_lease
 exit /b 129
 :jw_pass
 >> "%JW_ST%" echo done PASS
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo PASS
+call :jw_release_attempt_lease
 exit /b 0
 
 rem Issue 1180: start the janitor's after-job cleanup in its own hidden window, so the job ends now and the queue never
@@ -275,4 +286,19 @@ if not exist "%JW_TOOLS%\janitor.ps1" exit /b 0
 set "JW_JANITOR=%JW_TOOLS%\janitor.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -WindowStyle Hidden -FilePath powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\" --after-job' -f $env:JW_JANITOR)" > nul 2>&1
 set "JW_JANITOR="
+exit /b 0
+
+:jw_start_attempt_lease
+set "JW_OUT_CHK=%JW_OUT:/=\%"
+if /i "%JW_OUT_CHK:\out_=%"=="%JW_OUT_CHK%" (set "JW_OUT_CHK=" & exit /b 0)
+set "JW_OUT_CHK="
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" attempt-lease-start "%JW_OUT%" >> "%JW_ST%" 2>&1
+if errorlevel 1 exit /b 1
+set "JW_ATTEMPT_LEASE_ACTIVE=1"
+exit /b 0
+
+:jw_release_attempt_lease
+if not "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" exit /b 0
+set "JW_ATTEMPT_LEASE_ACTIVE="
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" attempt-lease-release "%JW_OUT%" > nul 2>&1
 exit /b 0
