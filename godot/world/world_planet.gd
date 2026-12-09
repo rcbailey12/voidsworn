@@ -29,7 +29,7 @@ static func rocky_available() -> bool:
 const BOARD_LOOKS := {
 	0: {"bake": -1, "flat": Vector3(0.42, 0.33, 0.25), "clouds": true, "atmo": Vector3(0.72, 0.39, 0.19), "atmo_k": 0.32, "tints": [Vector3(1.0, 0.97, 0.93), Vector3(1.06, 0.95, 0.84), Vector3(0.96, 0.96, 0.98)], "gain": 1.5, "stand_gain": 0.3, "stand_clouds": 0.25},
 	1: {"bake": 2, "flat": Vector3(0.12, 0.2, 0.22), "a": Vector3(0.3, 0.36, 0.2), "b": Vector3(0.03, 0.09, 0.18), "c": Vector3(0.66, 0.58, 0.44), "atmo": Vector3(0.38, 0.62, 1.0), "atmo_k": 0.55, "bump": 0.095, "glint": 1.0, "stand_gain": 0.65, "detail": 0.08, "detail_grain": 0.35, "cloud_detail": 0.85},
-	3: {"bake": 5, "flat": Vector3(0.52, 0.54, 0.56), "a": Vector3(0.6, 0.63, 0.66), "b": Vector3(0.46, 0.27, 0.16), "c": Vector3(0.42, 0.6, 0.8), "atmo": Vector3(0.6, 0.8, 1.0), "atmo_k": 0.22, "bump": 0.034, "glint": 0.5, "detail": 0.04, "detail_grain": 0.15, "stand_gain": 0.58, "stand_clouds": 0.2, "stand_b": Vector3(0.4, 0.47, 0.54)},
+	3: {"bake": 5, "flat": Vector3(0.52, 0.54, 0.56), "a": Vector3(0.6, 0.63, 0.66), "b": Vector3(0.46, 0.27, 0.16), "c": Vector3(0.42, 0.6, 0.8), "atmo": Vector3(0.6, 0.8, 1.0), "atmo_k": 0.22, "bump": 0.034, "glint": 0.5, "detail": 0.04, "detail_grain": 0.15, "smooth_bump": 1.0, "stand_gain": 0.58, "stand_clouds": 0.2, "stand_b": Vector3(0.4, 0.47, 0.54)},
 	4: {"bake": 3, "flat": Vector3(0.3, 0.26, 0.23), "a": Vector3(0.56, 0.47, 0.4), "b": Vector3(0.15, 0.135, 0.125), "c": Vector3(0.8, 0.66, 0.42), "atmo": Vector3(1.0, 0.45, 0.2), "atmo_k": 0.3, "bump": 0.07, "glint": 0.0, "detail": 0.1, "detail_grain": 0.4, "cloud_col": Vector3(0.5, 0.43, 0.37), "stand_gain": 0.3, "stand_clouds": 0.25},
 	5: {"bake": -1, "flat": Vector3(0.36, 0.35, 0.34), "clouds": false, "desat": 0.65, "atmo": Vector3(0.6, 0.62, 0.7), "atmo_k": 0.0, "tints": [Vector3(0.9, 0.9, 0.92), Vector3(0.98, 0.9, 0.82), Vector3(0.82, 0.84, 0.88)], "gain": 1.35, "stand_gain": 0.33},
 }
@@ -95,6 +95,7 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 	stand_in.set_shader_parameter("detail", float(L.get("detail", 0.0)))
 	stand_in.set_shader_parameter("detail_grain", float(L.get("detail_grain", 0.0)))
 	stand_in.set_shader_parameter("cloud_detail", float(L.get("cloud_detail", 0.0)))
+	stand_in.set_shader_parameter("smooth_bump", float(L.get("smooth_bump", 0.0)))
 	stand_in.set_shader_parameter("turn", r.randf() * TAU)
 	# equator toward the camera (issue 1939); its own draw, so the R01 looks below keep their turn, window and tint
 	stand_in.set_shader_parameter("tilt", PI * 0.5 + (float(posmod(hash(["board_tilt", seed_v, look_kind]), 1000)) / 999.0 - 0.5) * 0.5)
@@ -416,6 +417,9 @@ uniform bool mm_detail = false;
 // solid, and each cloud is shaded by its own thickness toward the sun, so its sunward edge is bright and its far side
 // falls into shade. Same fade as the ground detail. 0 turns it off.
 uniform float cloud_detail = 0.0;
+// Issue 3458 (Neon run 2): per-pixel tangent finite differences for BAKE5 ice so steep crater walls never break into
+// 2x2 dFdx/dFdy pixel blocks or shimmer in motion. 0 keeps every other board planet pixel-identical.
+uniform float smooth_bump = 0.0;
 // the procedural stand-in (cold cache, a bake that missed the loading cover, no bake possible): the look's own palette
 uniform vec3 col_a = vec3(0.4);
 uniform vec3 col_b = vec3(0.15);
@@ -443,6 +447,13 @@ vec4 bp_detail_tile(vec3 p, vec3 dx, vec3 dy, vec3 weight) {
 		 + textureGrad(mm_detail_tile, p.xz, dx.xz, dy.xz) * weight.y
 		 + textureGrad(mm_detail_tile, p.xy, dx.xy, dy.xy) * weight.z;
 }
+float bp_detail_noise(vec3 dir, float w1, float w2, float w3) {
+	vec3 dp = dir * map_scale;
+	float n1 = w1 > 0.0 ? (wvn3(dp * 1.3 + 5.1) - 0.5) * w1 : 0.0;
+	float n2 = w2 > 0.0 ? (wvn3(dp * 3.4 + 11.7) - 0.5) * w2 : 0.0;
+	float n3 = w3 > 0.0 ? (wvn3(dp * 8.9 + 23.3) - 0.5) * w3 : 0.0;
+	return n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
+}
 void vertex() {
 	local_direction = normalize(VERTEX);
 	world_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -465,12 +476,18 @@ void fragment() {
 	float cloud = 0.0;
 	float cloud_lit = 0.5;
 	float shadow = 0.0;
+	float det_w1 = 0.0;
+	float det_w2 = 0.0;
+	float det_w3 = 0.0;
+	float det_dh = 0.0;
 	if (has_tex > 0.5) {
 		vec4 a = bp_sample(tex_a, d, lod);
 		alb = a.rgb;
 		ocean = a.a;
 		b = bp_sample(tex_b, d, lod);
-		h = bp_sample(tex_h, d, lod).r;
+		if (smooth_bump <= 0.5) {
+			h = bp_sample(tex_h, d, lod).r;
+		}
 		cloud = bp_sample(tex_b, bp_spin(d, TIME * cloud_rate), lod).r;
 		vec3 toward_light = bp_spin(bp_tilt(normalize(normalize(local_direction) + normalize(local_light) * 0.012)), turn);
 		shadow = bp_sample(tex_b, bp_spin(toward_light, TIME * cloud_rate), lod).r;
@@ -526,16 +543,16 @@ void fragment() {
 			float n1 = 0.0;
 			float n2 = 0.0;
 			float n3 = 0.0;
-			float w1 = 1.0 - smoothstep(0.25, 0.5, cells * 1.3);
-			float w2 = 1.0 - smoothstep(0.25, 0.5, cells * 3.4);
-			float w3 = 1.0 - smoothstep(0.25, 0.5, cells * 8.9);
-			if (w1 > 0.0) n1 = (wvn3(dp * 1.3 + 5.1) - 0.5) * w1;
-			if (w2 > 0.0) n2 = (wvn3(dp * 3.4 + 11.7) - 0.5) * w2;
-			if (w3 > 0.0) n3 = (wvn3(dp * 8.9 + 23.3) - 0.5) * w3;
+			det_w1 = 1.0 - smoothstep(0.25, 0.5, cells * 1.3);
+			det_w2 = 1.0 - smoothstep(0.25, 0.5, cells * 3.4);
+			det_w3 = 1.0 - smoothstep(0.25, 0.5, cells * 8.9);
+			if (det_w1 > 0.0) n1 = (wvn3(dp * 1.3 + 5.1) - 0.5) * det_w1;
+			if (det_w2 > 0.0) n2 = (wvn3(dp * 3.4 + 11.7) - 0.5) * det_w2;
+			if (det_w3 > 0.0) n3 = (wvn3(dp * 8.9 + 23.3) - 0.5) * det_w3;
 			float land = 1.0 - ocean;
-			float dh = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
-			h += dh * detail * land;
-			alb *= 1.0 + dh * detail_grain * land;
+			det_dh = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
+			h += det_dh * detail * land;
+			alb *= 1.0 + det_dh * detail_grain * land;
 		}
 	} else {
 		// warped noise continents, a second field for highlands or ice, detail fading where the sphere is small on screen
@@ -553,16 +570,54 @@ void fragment() {
 		float cf = wfbm3(vec3(q.x * 4.0, q.y * 11.0, q.z * 4.0) + w * 2.5 + stand_seed + 31.0);
 		cloud = smoothstep(0.52, 0.72, cf) * stand_clouds;
 	}
-	// relief from the surface derivatives (stable at the poles and across the wrap); seas stay flat
-	vec3 dpdx = dFdx(world_point);
-	vec3 dpdy = dFdy(world_point);
-	vec3 r1 = cross(dpdy, n);
-	vec3 r2 = cross(n, dpdx);
-	float det = dot(dpdx, r1);
-	float radius = length(world_point - world_centre);
-	vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
-	vec3 bv = abs(det) * n - grad * radius * bump * (1.0 - ocean * 0.85);
-	vec3 nb = dot(bv, bv) > 1e-20 ? normalize(bv) : n;   // grazing limb: no NaN into the glow (audit, PR 1776)
+	vec3 nb;
+	if (smooth_bump > 0.5 && has_tex > 0.5) {
+		// Issue 3458 (Neon run 2): per-pixel central tangent finite differences of tex_h (plus live detail when zoomed
+		// in), matching SPHERE's smooth per-pixel relief shading without 2x2 dFdx/dFdy quad stair-stepping or motion
+		// shimmer. Orthonormal basis around local_direction has no singularity on the visible cap.
+		vec3 n0 = normalize(local_direction);
+		float sy = n0.y >= 0.0 ? 1.0 : -1.0;
+		float oa = -1.0 / (sy + n0.y);
+		float ob = n0.x * n0.z * oa;
+		vec3 t_o = vec3(1.0 + sy * n0.x * n0.x * oa, -sy * n0.x, sy * ob);
+		vec3 b_o = vec3(ob, -n0.z, sy + n0.z * n0.z * oa);
+		vec3 td = bp_spin(bp_tilt(t_o), turn);
+		vec3 bd = bp_spin(bp_tilt(b_o), turn);
+		float hs = min(0.5 * exp2(lod) / map_scale, 0.05);
+		float h_xp = bp_sample(tex_h, normalize(d + td * hs), lod).r;
+		float h_xm = bp_sample(tex_h, normalize(d - td * hs), lod).r;
+		float h_yp = bp_sample(tex_h, normalize(d + bd * hs), lod).r;
+		float h_ym = bp_sample(tex_h, normalize(d - bd * hs), lod).r;
+		float inv_span = 0.5 / hs;
+		float hx = (h_xp - h_xm) * inv_span;
+		float hy = (h_yp - h_ym) * inv_span;
+		if (detail > 0.0 && !mm_detail && det_w1 > 0.0) {
+			float hd = min(hs, max(length(d_dx), length(d_dy)) * 0.5);
+			if (hd > 1e-6) {
+				float dl = detail * (1.0 - ocean) / hd;
+				hx += (bp_detail_noise(normalize(d + td * hd), det_w1, det_w2, det_w3) - det_dh) * dl;
+				hy += (bp_detail_noise(normalize(d + bd * hd), det_w1, det_w2, det_w3) - det_dh) * dl;
+			}
+		}
+		mat3 m3 = mat3(MODEL_MATRIX[0].xyz, MODEL_MATRIX[1].xyz, MODEL_MATRIX[2].xyz);
+		vec3 tx = normalize(m3 * t_o);
+		tx = normalize(tx - n * dot(tx, n));
+		vec3 ty = normalize(m3 * b_o);
+		ty = normalize(ty - n * dot(ty, n) - tx * dot(ty, tx));
+		vec3 bv = n - (tx * hx + ty * hy) * bump * (1.0 - ocean * 0.85);
+		nb = dot(bv, bv) > 1e-20 ? normalize(bv) : n;
+	} else {
+		// relief from the surface derivatives (stable at the poles and across the wrap); seas stay flat
+		vec3 dpdx = dFdx(world_point);
+		vec3 dpdy = dFdy(world_point);
+		vec3 r1 = cross(dpdy, n);
+		vec3 r2 = cross(n, dpdx);
+		float det = dot(dpdx, r1);
+		float radius = length(world_point - world_centre);
+		vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+		vec3 bv = abs(det) * n - grad * radius * bump * (1.0 - ocean * 0.85);
+		nb = dot(bv, bv) > 1e-20 ? normalize(bv) : n;   // grazing limb: no NaN into the glow (audit, PR 1776)
+	}
 	float ndl = dot(n, l);
 	float lambert = max(dot(nb, l), 0.0);
 	float day = atmo_k > 0.0 ? smoothstep(-0.1, 0.22, ndl) : smoothstep(-0.04, 0.14, ndl);
