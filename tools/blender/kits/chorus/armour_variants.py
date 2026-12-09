@@ -62,6 +62,45 @@ SCUTES = ((-4.70, .33, .12), (-3.68, .49, .17), (-2.50, .40, .15),
           (-.80, .51, .18), (.88, .42, .15), (1.90, .34, .13),
           (3.60, .53, .17), (4.81, .43, .16), (6.58, .50, .14), (7.83, .36, .12))
 FORKS = ((2, .28, .20), (3, -.88, .06), (6, .52, .40))
+# Extended scute stations spanning the full loft of non-C11/C14 Chorus hulls (issue 3451).
+FLEET_SCUTES = ((-5.55, .36, .13), (-4.55, .44, .16), (-3.45, .48, .17), (-2.25, .42, .16),
+                (-.85, .50, .18), (.65, .43, .16), (1.95, .38, .14), (3.45, .51, .17),
+                (4.85, .44, .16), (6.30, .48, .15), (7.60, .38, .13))
+FLEET_FORKS = ((3, .28, .20), (4, -.88, .06), (7, .52, .40))
+
+
+def fleet_scutes(x, th, aft, bow, local_r):
+    """Overlapping curved scutes wrapping continuously over dorsal back and flanks (issue 3451)."""
+    s = math.sin(th)
+    # Keep 88%..100% relief across the sunlit dorsal crown instead of zeroing it above sin(th)=0.68.
+    wrap = .88 + .12 * (1 - ease((s - .68) / .23))
+    u = -5.45 + 13.35 * (x - aft) / max(1e-6, bow - aft)
+    along = u + .57 * (1 - s) + .14 * math.sin(2 * th + .45)
+    hollow = 0.
+    lip = 0.
+    damp = 0.
+
+    def fold(root, width, depth, weight):
+        nonlocal hollow, lip, damp
+        d = (along - root) / width
+        hollow = max(hollow, weight * depth * (1 - ease(abs(d) / (1. if d < 0 else .59))))
+        lip = max(lip, weight * (1 - ease(abs(d - .87) / .52)))
+        damp = max(damp, weight * (1 - ease(abs(d) / .38)))
+
+    roots = []
+    for i, (station, width, depth) in enumerate(FLEET_SCUTES):
+        root = station + .18 * math.sin(2 * th + .79 * i) + .10 * math.cos(3 * th - .46 * i)
+        width *= 1 + .20 * math.cos(2 * th + .91 * i)
+        weight = .72 + .28 * ease((math.cos(th - .83 * i) + .4) / 1.2)
+        roots.append(root)
+        fold(root, width, depth, weight)
+    for i, centre, lean in FLEET_FORKS:
+        angle = math.atan2(math.sin(th - centre), abs(math.cos(th - centre)))
+        split = ease(1 - abs(angle) / 1.08)
+        fold(roots[i] + .34 + .52 * split + lean * math.sin(angle) * split,
+             .34, .13, split)
+    scale_r = max(.08, local_r / 2.35)
+    return wrap * (.022 + hollow - .052 * lip) * scale_r, lip, wrap * damp
 
 
 def grown_scutes(x, th):
@@ -169,6 +208,17 @@ def replace_after_finish(K, kit, shell, skirt, variant, skip=(), keep=(), span=N
         if c11 and variant == 'C1+A3b':
             from chorus.grown_body import finish_body
             finish_body(K, body, K.coll.objects['face'])
+        elif variant == 'C1+A3b' and K.code != 'chorus_C14':
+            # Issue 3451: harmonize siphon collars and stern vent roots into the hull carapace
+            # so they read as grown from the hull rather than bolted dark patches or slate caps.
+            carapace = kit.mat('carapace')
+            for obj in K.coll.objects:
+                if obj.type != 'MESH' or obj.get('inside') or obj.get('role') != 'mount':
+                    continue
+                if obj.get('part_kind') in ('thruster', 'engine'):
+                    for slot in obj.material_slots:
+                        if slot.material and slot.material.name in ('flesh', 'flesh2'):
+                            slot.material = carapace
         # Issue 3018 run 3: the guard in stack_cover_selftest and check_export
         # reads this, so a build that fell back to the stock shell is caught.
         body['grown_shell'] = variant
@@ -212,6 +262,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
 
     c11 = K.code == 'chorus_C11'
     carrier = K.code == 'chorus_C14' and variant == 'C1+A3b'
+    locked = c11 or carrier
     # The strike craft's loft is its _body (chorus_CS1BA2), every ship's its _hull.
     body = next(K.coll.objects[n] for n in (f'{K.code}_hull', f'{K.code}_body') if n in K.coll.objects)
     face = K.coll.objects['face'] if c11 else None
@@ -222,12 +273,20 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
     s = 1. if c11 else (bow - aft) / C11_BODY
     if c11:
         skip, keep = ('face', 'wound_lip'), ('blade_row',)
-    blocked = body_keepouts(K, kit.sec_at, skip=skip, keep=keep,
-                            reach=.16 * s, bury=.06 * s, cell=(.08 * s, .05))
+    elif not locked and variant == 'C1+A3b':
+        # Issue 3451: let transverse scute relief flow up to folds, pores and scars instead of
+        # zeroing clearance over the flanks and back.
+        keep = ()
+        blocked = body_keepouts(K, kit.sec_at, skip=skip, keep=keep,
+                                reach=.11 * s, bury=.04 * s, cell=(.08 * s, .05))
+    if locked or variant != 'C1+A3b':
+        blocked = body_keepouts(K, kit.sec_at, skip=skip, keep=keep,
+                                reach=.16 * s, bury=.06 * s, cell=(.08 * s, .05))
     # Other hulls grow plates between the sheet's own shell stations, fading
     # out over one bow fade at each end, so heads and tails stay as drawn.
     fade = BOW_FADE * s
-    fore, rear = (bow, aft) if c11 or span is None else (min(bow, span[0] + .5 * fade), max(aft, span[1] - .5 * fade))
+    fore, rear = (bow, aft) if (locked or variant == 'C1+A3b' or span is None) else (
+        min(bow, span[0] + .5 * fade), max(aft, span[1] - .5 * fade))
     sacs = [(Vector(centre), Vector(axis), radius) for _, centre, axis, radius, *_ in
             getattr(K, 'armour_sac_roots', ())]
     if c11 and variant == 'C1+A3b':
@@ -275,12 +334,17 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
             else:
                 sec = sections.get(x) or kit.sec_at(K.hull_sections, x)
                 middle = (sec[3] + sec[4]) * .5
-                vy, vz = y / (sec[1] if y >= 0 else sec[2]), (z - middle) / ((sec[4] - sec[3]) * .5)
+                hw = sec[1] if y >= 0 else sec[2]
+                hz = (sec[4] - sec[3]) * .5
+                vy, vz = y / hw, (z - middle) / hz
                 th = math.atan2(vz, vy)
                 angle, side = math.atan2(z - middle, abs(y)), 1 if y >= 0 else -1
                 fitting = blocked(x, angle, side)
                 if variant == 'C1+A3b':
-                    depth, ridge, damp = scaled_scutes(x, th, s)
+                    if locked:
+                        depth, ridge, damp = scaled_scutes(x, th, s)
+                    else:
+                        depth, ridge, damp = fleet_scutes(x, th, aft, bow, .5 * (hw + hz))
                     tuck, growth, seam = 0., .76, False
                 else:
                     depth, tuck, growth, ridge, seam = profile(variant, x, th, math.hypot(vy, vz) - 1.)
@@ -299,19 +363,29 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                         # Issue 3018: a short fade left the last loft ring
                         # standing proud of the recessed plates, a thin
                         # crease around the nose at cam 170. Ease out longer.
-                        if c11 or carrier:
+                        if locked:
                             clear = ease(clearance) * ease(min((bow - x) / BOW_FADE, (x - aft) / .24))
                         else:
-                            clear = ease(clearance) * ease(min((fore - x) / fade, (x - rear) / fade))
+                            # Issue 3451: grow the shell all the way to bow and stern ends (Rule C).
+                            clear = (.35 + .65 * ease(clearance)) * ease(min((bow - x) / fade, (x - aft) / (.24 * s)))
                     shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
                     if variant == 'C1+A3b':
-                        # Blend back to the run 2 seat around fittings. In open
-                        # skin the trough wraps across the flank, including the
-                        # beam where a vertical-only recess gives no relief.
-                        stock_depth = profile('A3b', x / s, th, 0.)[0] * s
-                        blend = 0. if fitting else ease((clearance - .55) / .45)
-                        shift = (0., 0., -(stock_depth + blend * (depth - stock_depth)) * clear * f)
-                        damp *= blend * clear * abs(f)
+                        if locked:
+                            # Blend back to the run 2 seat around fittings. In open
+                            # skin the trough wraps across the flank, including the
+                            # beam where a vertical-only recess gives no relief.
+                            stock_depth = profile('A3b', x / s, th, 0.)[0] * s
+                            blend = 0. if fitting else ease((clearance - .55) / .45)
+                            shift = (0., 0., -(stock_depth + blend * (depth - stock_depth)) * clear * f)
+                            damp *= blend * clear * abs(f)
+                        else:
+                            # Issue 3451: recess radially inward on both dorsal crown and flanks so
+                            # transverse scute ridges and wet troughs read across the sunlit back and sides.
+                            blend = 0. if fitting else ease((clearance - .35) / .65)
+                            # Never push outward into attached parts; inward troughs still approach softly.
+                            eff = 0. if fitting else ((blend if depth < 0. else (.25 + .75 * blend)) * clear)
+                            shift = (0., -depth * eff * .55 * math.cos(th), -depth * eff * f)
+                            damp *= (.35 + .65 * blend) * clear
                     # A continuous, rounded crest under the blade roots. Fade
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
@@ -354,7 +428,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
             # Leave only actual fitting collars and deliberate joints exposed.
             cut = sum(sample[i][4] for i in ids) * 2 >= len(ids)
             seam = len(ids) <= 4 and sum(sample[i][3] for i in ids) * 2 >= len(ids)
-            if not (c11 or carrier) and max(sample[i][9] for i in ids) < .05:
+            if not (locked or variant == 'C1+A3b') and max(sample[i][9] for i in ids) < .05:
                 continue  # Beyond the sheet's shell stations: the head or tail as drawn.
             poly.material_index = poly.material_index if cut else base + 1 if seam else base
             for bucket in buckets:
@@ -445,6 +519,8 @@ def grow_sac_chitin(K, kit, domes):
     """Sculpt the old loose cap pattern as relief in the sac's own skin."""
     from mathutils import Vector
 
+    locked = K.code == 'chorus_C14'
+    carapace = kit.mat('carapace')
     for prefixes, centre, axis, radius, stop, start in domes:
         (prefix,) = prefixes
         # B21_11 names the sac's own flesh. Other sheets name the dome's
@@ -456,30 +532,46 @@ def grow_sac_chitin(K, kit, domes):
         mesh = obj.data
         centre, axis = Vector(centre), Vector(axis)
         idx = len(mesh.materials)
-        mesh.materials.append(kit.mat('carapace'))
+        mesh.materials.append(carapace)
         samples = []
         for v in mesh.vertices:
             d = v.co - centre
             axial = d.dot(axis)
             radial = (d - axis * axial).length
             polar = math.atan2(radial, axial)
-            # Work only on the exposed dome, not on the attached root rolls
-            # (the crown pore and its lip are other objects).
-            weight = ease((polar - start) / .14) * ease((stop - polar) / .21)
-            if axial < radius * .28:
-                weight = 0.
+            if locked:
+                # Work only on the exposed dome, not on the attached root rolls
+                # (the crown pore and its lip are other objects).
+                weight = ease((polar - start) / .14) * ease((stop - polar) / .21)
+                if axial < radius * .28:
+                    weight = 0.
+            else:
+                # Issue 3451: extend carapace relief smoothly down through the root collar so
+                # flank domes and hanging sacs never wear dark charcoal gasket rings.
+                weight = ease((polar - start) / .14) * ease((stop + .35 - polar) / .28)
+                weight *= ease((axial + radius * .15) / (radius * .45))
             phase = (polar - start) * math.tau / .38
             ridge = (.5 + .5 * math.cos(phase)) ** 2
             if weight > 0:
                 v.co += d.normalized() * (radius * weight * (.018 + .039 * ridge))
-            samples.append((weight, ridge))
+            damp = max(ease((radius * .35 - axial) / (radius * .45)) * .75, (1. - ridge) * weight * .65) if not locked else 0.
+            samples.append((weight, ridge, damp))
         for f in mesh.polygons:
-            if sum(samples[i][0] for i in f.vertices) > .25 * len(f.vertices):
+            if not locked or sum(samples[i][0] for i in f.vertices) > .25 * len(f.vertices):
                 f.material_index = idx
         mesh.update()
-        _attributes(obj, dict(scute_tone=[.47 + .12 * ridge for _, ridge in samples],
-                              scute_progress=[1. - ridge for _, ridge in samples],
-                              scute_ridge=[ridge * weight for weight, ridge in samples]))
+        attrs = dict(scute_tone=[.47 + .12 * ridge for _, ridge, _ in samples],
+                     scute_progress=[1. - ridge for _, ridge, _ in samples],
+                     scute_ridge=[ridge * weight for weight, ridge, _ in samples])
+        if not locked:
+            attrs['scute_damp'] = [damp for _, _, damp in samples]
+            # Bring the sac's companion root-roll collar (mount_flesh2) into the same carapace zone.
+            collar = K.coll.objects.get(prefix + 'mount_flesh2')
+            if collar is not None and collar.type == 'MESH':
+                for slot in collar.material_slots:
+                    if slot.material and slot.material.name in ('flesh', 'flesh2'):
+                        slot.material = carapace
+        _attributes(obj, attrs)
     K.mark('armour_caps', 'chitin', ('plate', 'rim', 'growth'), fid='sac_skin')
 
 

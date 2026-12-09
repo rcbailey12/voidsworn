@@ -475,7 +475,7 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         # (Board on v3: no straight collar) the head narrows into a waist, then flares into a soft fat lip that rolls in to the bore
         # the root carries on the hull's own taper, so the head runs into the mouth with no step
         # (the root stays inside the head's own flesh, never a rim standing proud of it)
-        kp = [(-0.25, lr * 0.66), (L * 0.3, lr * 0.68), (L * 0.6, lr * 0.64), (L * 0.78, lr * 0.71), (L * 0.9, lr * 0.84),
+        kp = [(-0.35, lr * 0.62), (L * 0.25, lr * 0.64), (L * 0.6, lr * 0.64), (L * 0.78, lr * 0.71), (L * 0.9, lr * 0.84),
               (L * 0.97, lr * 0.82), (L * 1.0, (lr * 0.8 + r * 1.12) * 0.5), (L * 1.0, r * 1.12)]
 
         def krad(x_):
@@ -746,7 +746,10 @@ def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, vari
         import random
         rnd = random.Random(seed + 13)
         R = 0.42 * s
-        p.add('root', 'mount', 'flesh', blob(R * 1.55, R * 1.35, R * 0.62, centre=(0, 0, -0.04), nu=30, nv=14, seed=seed, amp=0.12))
+        # Issue 3451: fuller solid root mound + inner core under the knot cords closes the dorsal
+        # skybox pinholes seen at close range on B19_11 without changing the draped silhouette.
+        p.add('root', 'mount', 'flesh', blob(R * 1.62, R * 1.42, R * 0.72, centre=(0, 0, -0.05), nu=30, nv=14, seed=seed, amp=0.10))
+        p.add('rootc', 'mount', 'flesh', blob(R * 1.05, R * 0.95, R * 0.42, centre=(0, 0, R * 0.24), nu=24, nv=10, seed=seed + 3, amp=0.06))
         # the knot: thick muscle cords looping over the mound, the tendrils' roots twisted together
         for k in range(9):
             a0 = rnd.uniform(0, 2 * math.pi); sw = rnd.uniform(1.2, 2.4)
@@ -754,19 +757,19 @@ def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, vari
             for j in range(7):
                 t = j / 6; a = a0 + sw * t
                 rr = R * (0.35 + 0.95 * math.sin(math.pi * t) * rnd.uniform(0.85, 1.0))
-                pts.append(Vector((rr * math.cos(a) * 1.15, rr * math.sin(a), R * (0.5 - 0.25 * (rr / R) ** 2) + R * 0.08)))
+                pts.append(Vector((rr * math.cos(a) * 1.15, rr * math.sin(a), R * (0.40 - 0.28 * (rr / R) ** 2) + R * 0.04)))
             p.add('knot%d' % k, 'mount', 'flesh2' if k % 2 else 'flesh', tube(pts, [R * 0.12, R * 0.17, R * 0.2, R * 0.2, R * 0.17, R * 0.13, R * 0.09], n=7, flat=0.75))
         tips = []; tops = []
         for i, d in enumerate(drape):
             pts = [Vector(q) for q in d['pts']]; r0 = d['r']
             n_ = len(pts)
             rad = [r0 * (1.0 - 0.28 * (j / (n_ - 1)) ** 1.4) * (1 + 0.06 * math.sin(j * 1.9 + i)) for j in range(n_)]
-            p.add('stalk%02d' % i, 'body', 'flesh' if i % 2 else 'flesh2', tube(pts, rad, n=10, cap0=False, cap1=False))
+            p.add('stalk%02d' % i, 'body', 'flesh' if i % 2 else 'flesh2', tube(pts, rad, n=10, cap0=True, cap1=False))
             _add_tube_rings(p, 'ring%02d' % i, pts, rad, 3, r0 * 0.28, k=1.12, mat='flesh2', role='body', n=10)
-            # the blunt tip: a rounded swollen end with a puckered acid pore (no claw)
+            # the blunt tip: a rounded swollen end with a recessed dark sense pore (no flat glowing end cap)
             tp = pts[-1]; tt = (pts[-1] - pts[-2]).normalized()
             p.add('tip%02d' % i, 'body', 'flesh', blob(rad[-1] * 1.18, rad[-1] * 1.12, rad[-1] * 1.12, centre=tuple(tp + tt * rad[-1] * 0.35), nu=14, nv=9, seed=seed + i, amp=0.08))
-            p.add('pore%02d' % i, 'body', 'bilewet', pore(tp + tt * rad[-1] * 1.5, tt, rad[-1] * 0.35, n=6))
+            p.add('pore%02d' % i, 'body', 'pore', pore(tp + tt * rad[-1] * 1.08, tt, rad[-1] * 0.22, n=6))
             tips.append(tp); tops.append(pts[min(2, n_ - 1)])
         pivot = Vector((0, 0, R * 0.62))
         # the lash leaves from the knot's top, where every tendril rises from the mound
