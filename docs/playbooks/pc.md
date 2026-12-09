@@ -543,7 +543,10 @@ local trim already dropped it) and records its deletion UTC ISO time and sha ato
 `relay2-mirror.git\relay2_deleted_times.tsv` under the mirror writer lock. An existing recovery ref is never moved to
 another sha: if `refs/relay2-deleted/<name>` already points to a different sha, it stays untouched and the new copy is
 saved under `refs/relay2-deleted/<name>@<short sha>` (with its own receipt line in `relay2_deleted_times.tsv`; if the new
-copy cannot be written, the collision is logged and the GitHub branch is not deleted). Restore either form with
+copy cannot be written, the collision is logged and the GitHub branch is not deleted). If the GitHub delete push exits
+nonzero, the janitor checks GitHub with `ls-remote` for `refs/heads/<name>` and rolls back the newly created recovery
+ref only when GitHub confirms the branch still exists at that exact sha; otherwise the recovery ref stays pinned with no
+expiry receipt line (so it never expires) and is logged as `unconfirmed`. Restore either form with
 `git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>` or
 `git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>`. Recovery refs under
 `refs/relay2-deleted/*` (both forms) expire independently 30 days after their own recorded deletion time (never on commit

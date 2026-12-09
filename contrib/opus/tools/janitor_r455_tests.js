@@ -21,7 +21,7 @@ const tools = path.resolve(__dirname, '../../../tools/pc');
 const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon_tests.js'));
 const { testExportCleanup, testVanishedTemp } = require(path.join(tools, 'janitor_export_tests.js'));
 const { testRelayTrim, testRelay2Trim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
-const { testRelay2Retention, testRelay2RecoveryCollision } = require(path.join(tools, 'janitor_relay2_tests.js'));
+const { testRelay2Retention, testRelay2RecoveryCollision, testRelay2UncertainDelete } = require(path.join(tools, 'janitor_relay2_tests.js'));
 // Leave room for Git's temporary Neon index and its .lock under a runner's long TEMP path on Windows.
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'r455-'));
 const profile = path.join(fixture, 'profile');
@@ -136,6 +136,7 @@ try {
     testRelay2Trim({ root, relay, relay2, put, run, shell, tools, fixture });
     testRelay2Retention({ root, relay2, put, run, shell, tools, fixture });
     testRelay2RecoveryCollision({ put, run, shell, tools, fixture });
+    testRelay2UncertainDelete({ put, run, shell, tools, fixture });
     testVanishedPasses({ root, put, run, shell, tools, fixture, temp });
   };
   if (process.argv.includes('--trim-only')) {

@@ -432,4 +432,158 @@ if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -
   console.log('PASS janitor_relay2_tests: reused branch name never overwrites existing recovery ref; @<short sha> keeps all copies recoverable, logs collisions without deleting on GitHub, and expires each copy only by its own 30d receipt');
 }
 
-module.exports = { testRelay2Retention, testRelay2RecoveryCollision };
+function testRelay2UncertainDelete({ put, run, shell, tools, fixture }) {
+  // Issue 3397 run 3 (Artoo on PR 3462): when a GitHub delete push exits nonzero, check GitHub via ls-remote for
+  // refs/heads/<name>. Roll back the newly created recovery ref ONLY when GitHub confirms the branch still exists
+  // at the exact sha; otherwise keep the recovery ref with NO expiry receipt line (so it never expires) and log it
+  // as "unconfirmed" (not "refused").
+  const iso = path.join(fixture, 'r2-uncertain');
+  const isoProfile = path.join(iso, 'profile');
+  const isoRoot = path.join(isoProfile, 'Downloads', 'voidsworn_test');
+  const isoTemp = path.join(iso, 'temp');
+  const isoOrigin = path.join(iso, 'relay2-origin.git');
+  const isoMirror = path.join(isoRoot, 'relay2-mirror.git');
+  fs.mkdirSync(isoTemp, { recursive: true });
+  fs.mkdirSync(isoRoot, { recursive: true });
+  run('git', ['init', '-q', '--bare', isoOrigin]);
+  run('git', ['--git-dir', isoOrigin, 'config', 'uploadpack.allowFilter', 'true']);
+  run('git', ['init', '-q', '--bare', isoMirror]);
+  run('git', ['--git-dir', isoMirror, 'remote', 'add', '--mirror=fetch', 'origin', isoOrigin]);
+
+  const at = when => ({ GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when });
+  const makeCommit = (repoDir, file, bytes, msg, when = '2026-10-01T00:00:00Z') => {
+    const blob = run('git', ['--git-dir', repoDir, 'hash-object', '-w', '--stdin'], bytes);
+    const tree = run('git', ['--git-dir', repoDir, 'mktree'], `100644 blob ${blob}\t${file}\n`);
+    return run('git', ['--git-dir', repoDir, 'commit-tree', tree, '-m', msg], undefined, at(when));
+  };
+
+  const gh = put(path.join(iso, 'gh.ps1'), `
+$global:LASTEXITCODE = 1
+if ($args[0] -ne 'api') { return }
+$rest = @($args | Select-Object -Skip 1)
+if ($rest[0] -ceq 'repos/rcbailey12/voidsworn/issues/3397') { $global:LASTEXITCODE = 0; return '{"state":"closed"}' }
+if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -and $rest -contains '--slurp') {
+  $global:LASTEXITCODE = 0; return '[[]]'
+}
+`);
+  put(path.join(isoRoot, 'relay2_prune_on.txt'), 'Board fixture');
+
+  const dropName = 'pc-out-opus3397drop';
+  const refusedName = 'pc-out-opus3397refused';
+  const movedName = 'pc-out-opus3397moved';
+  const netErrName = 'pc-out-opus3397neterr';
+
+  // 1. dropName exists ONLY on origin (already trimmed locally): remote drops the ref before push returns an error.
+  const shaDrop = makeCommit(isoOrigin, 'lost.txt', 'lost-response-payload-3397\n', 'dropped despite push error');
+  run('git', ['--git-dir', isoOrigin, 'update-ref', `refs/heads/${dropName}`, shaDrop]);
+
+  // 2. refusedName stays on origin at its exact sha when push returns an error -> recovery ref must roll back.
+  const shaRefused = makeCommit(isoMirror, 'refused.txt', 'refused-payload-3397\n', 'refused delete');
+  run('git', ['--git-dir', isoMirror, 'update-ref', `refs/heads/${refusedName}`, shaRefused]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${shaRefused}:refs/heads/${refusedName}`]);
+
+  // 3. movedName changes to a different sha on origin when push fails -> old sha is no longer on origin -> keep pinned.
+  const shaMovedOld = makeCommit(isoMirror, 'moved-old.txt', 'moved-old-payload-3397\n', 'moved old copy');
+  const shaMovedNew = makeCommit(isoOrigin, 'moved-new.txt', 'moved-new-payload-3397\n', 'moved new copy');
+  run('git', ['--git-dir', isoMirror, 'update-ref', `refs/heads/${movedName}`, shaMovedOld]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${shaMovedOld}:refs/heads/${movedName}`]);
+
+  // 4. netErrName fails push AND post-push ls-remote fails -> keep recovery ref pinned as unconfirmed.
+  const shaNetErr = makeCommit(isoMirror, 'neterr.txt', 'neterr-payload-3397\n', 'ls-remote failure after push error');
+  run('git', ['--git-dir', isoMirror, 'update-ref', `refs/heads/${netErrName}`, shaNetErr]);
+  run('git', ['--git-dir', isoMirror, 'push', '-q', isoOrigin, `${shaNetErr}:refs/heads/${netErrName}`]);
+
+  // Install bare-repo pre-receive hook (LF only so both Git Bash on Windows and /bin/sh on Linux run it cleanly).
+  const hookPath = path.join(isoOrigin, 'hooks', 'pre-receive');
+  put(hookPath, [
+    '#!/bin/sh',
+    'while read old new ref; do',
+    `  if [ "$ref" = "refs/heads/${dropName}" ]; then`,
+    '    git update-ref -d "$ref" "$old"',
+    '    echo "simulated lost response after remote drop" >&2',
+    '    exit 1',
+    '  fi',
+    `  if [ "$ref" = "refs/heads/${movedName}" ]; then`,
+    `    git update-ref "$ref" "${shaMovedNew}" "$old"`,
+    '    echo "simulated concurrent branch update" >&2',
+    '    exit 1',
+    '  fi',
+    `  if [ "$ref" = "refs/heads/${refusedName}" ] || [ "$ref" = "refs/heads/${netErrName}" ]; then`,
+    '    echo "simulated remote rejection" >&2',
+    '    exit 1',
+    '  fi',
+    'done',
+    'exit 0',
+    '',
+  ].join('\n'));
+  fs.chmodSync(hookPath, 0o755);
+
+  const runnerScript = put(path.join(iso, 'run-uncertain.ps1'), [
+    prelude,
+    '$origReadOrigin = (Get-Command Read-OriginRelayRefs -CommandType Function).ScriptBlock',
+    'function Read-OriginRelayRefs($pattern, [switch]$Legacy, [switch]$Second) {',
+    `  if ($env:R2_FAIL_LS_REMOTE -eq '1' -and $pattern -ceq 'refs/heads/${netErrName}') { throw 'simulated ls-remote failure' }`,
+    '  return (& $origReadOrigin $pattern -Legacy:$Legacy -Second:$Second)',
+    '}',
+    'Invoke-Relay2Retention $false',
+  ].join('\n'));
+  const baseEnv = {
+    USERPROFILE: isoProfile,
+    PC_TEST_RELAY2_SOURCE: isoOrigin,
+    PC_RUN_TEMP: isoTemp,
+    PC_TEST_JANITOR_TEMP_BASE: iso,
+    PC_TEST_HELPER_VT: isoRoot,
+    PC_TEST_GH: gh,
+    R455_TOOLS: tools,
+  };
+  const runAt = (nowIso, extra = {}) => run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerScript], undefined,
+    { ...baseEnv, PC_TEST_NOW: nowIso, ...extra });
+
+  const tsvPath = path.join(isoMirror, 'relay2_deleted_times.tsv');
+  const logT0 = runAt('2026-11-25T09:30:00Z', { R2_FAIL_LS_REMOTE: '1' });
+
+  // Verify dropName: remote dropped it, recovery ref remains with full payload, NO receipt line, logged as unconfirmed.
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${dropName}`]), '', 'remote dropped the ref before push failed');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', `refs/relay2-deleted/${dropName}`]), shaDrop, 'recovery ref stays pinned after uncertain drop');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'show', `refs/relay2-deleted/${dropName}:lost.txt`]), 'lost-response-payload-3397', 'uncertain recovery ref preserves exact payload bytes');
+  assert.match(logT0, new RegExp(`^relay retention unconfirmed: ${dropName} ${shaDrop} .*GitHub no longer shows refs/heads/${dropName}`, 'm'), logT0);
+  assert.doesNotMatch(logT0, new RegExp(`^relay retention kept ${dropName}: GitHub refused`, 'm'), logT0);
+  assert.match(logT0, new RegExp(`^relay retention recovery kept refs/relay2-deleted/${dropName} ${shaDrop}: no deletion time, kept$`, 'm'), logT0);
+
+  // Verify refusedName: remote still holds the exact sha -> recovery ref rolled back, logged as refused (not unconfirmed).
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${refusedName}`]).slice(0, 40), shaRefused, 'remote still holds refused branch at exact sha');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'for-each-ref', `refs/relay2-deleted/${refusedName}`]), '', 'recovery ref rolled back when GitHub confirmed exact sha');
+  assert.match(logT0, new RegExp(`^relay retention kept ${refusedName}: GitHub refused the delete `, 'm'), logT0);
+  assert.doesNotMatch(logT0, new RegExp(`^relay retention unconfirmed: ${refusedName} `, 'm'), logT0);
+
+  // Verify movedName: remote moved to a different sha -> recovery ref for old sha kept with no receipt, logged as unconfirmed.
+  assert.equal(run('git', ['ls-remote', isoOrigin, `refs/heads/${movedName}`]).slice(0, 40), shaMovedNew, 'remote moved to new sha');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', `refs/relay2-deleted/${movedName}`]), shaMovedOld, 'old sha recovery ref stays pinned when remote moved');
+  assert.match(logT0, new RegExp(`^relay retention unconfirmed: ${movedName} ${shaMovedOld} .*GitHub now shows refs/heads/${movedName} at ${shaMovedNew}, not ${shaMovedOld}`, 'm'), logT0);
+  assert.doesNotMatch(logT0, new RegExp(`^relay retention kept ${movedName}: GitHub refused`, 'm'), logT0);
+
+  // Verify netErrName: ls-remote failed after push error -> recovery ref kept with no receipt, logged as unconfirmed.
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', `refs/relay2-deleted/${netErrName}`]), shaNetErr, 'recovery ref stays pinned when ls-remote fails');
+  assert.match(logT0, new RegExp(`^relay retention unconfirmed: ${netErrName} ${shaNetErr} .*GitHub ls-remote could not confirm refs/heads/${netErrName}`, 'm'), logT0);
+  assert.doesNotMatch(logT0, new RegExp(`^relay retention kept ${netErrName}: GitHub refused`, 'm'), logT0);
+
+  // None of the four failed pushes may write a receipt line in relay2_deleted_times.tsv.
+  if (fs.existsSync(tsvPath)) {
+    const tsv = fs.readFileSync(tsvPath, 'utf8');
+    assert.doesNotMatch(tsv, new RegExp(`${dropName}|${refusedName}|${movedName}|${netErrName}`), tsv);
+  }
+  assert.match(logT0, /^relay retention deleted 0 of 4 branch\(es\) on voidsworn-relay-2$/m, logT0);
+
+  // Advance 35 days with relay2_prune_on.txt ON: unconfirmed recovery refs have NO receipt line, so they NEVER expire.
+  put(path.join(isoRoot, 'relay2_keep.txt'), `${refusedName}\n${movedName}\n${netErrName}\n`);
+  const logT35 = runAt('2026-12-30T09:30:00Z');
+  assert.match(logT35, /^relay retention recovery live: 3 recovery refs, 0 would expire, kept: no deletion time, kept 3$/m, logT35);
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', `refs/relay2-deleted/${dropName}`]), shaDrop, 'unconfirmed drop recovery ref survives past 30 days');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', `refs/relay2-deleted/${movedName}`]), shaMovedOld, 'unconfirmed moved recovery ref survives past 30 days');
+  assert.equal(run('git', ['--git-dir', isoMirror, 'rev-parse', `refs/relay2-deleted/${netErrName}`]), shaNetErr, 'unconfirmed ls-remote-error recovery ref survives past 30 days');
+
+  fs.rmSync(iso, { recursive: true, force: true });
+  console.log('PASS janitor_relay2_tests: failed push keeps recovery ref with no receipt as unconfirmed when remote drops, moves, or ls-remote fails, and rolls back only when remote confirms the exact sha');
+}
+
+module.exports = { testRelay2Retention, testRelay2RecoveryCollision, testRelay2UncertainDelete };

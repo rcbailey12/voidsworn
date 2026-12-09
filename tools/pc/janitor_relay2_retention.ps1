@@ -25,8 +25,11 @@
 #      relay2-mirror.git\relay2_deleted_times.tsv under the mirror writer lock. An existing recovery ref is never moved to
 #      another sha: if refs/relay2-deleted/<name> already holds a different sha, it stays untouched and the new copy is
 #      written under refs/relay2-deleted/<name>@<short sha> (8-char short sha, atomic create-only); if the new copy cannot
-#      be written (e.g. collision), the collision is logged and the GitHub branch is not deleted. Restore either form with
-#      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name> or
+#      be written (e.g. collision), the collision is logged and the GitHub branch is not deleted. If the GitHub delete
+#      push exits nonzero, the janitor checks GitHub with ls-remote for refs/heads/<name> and rolls back the newly
+#      created recovery ref only when GitHub confirms the branch still exists at that exact sha; otherwise the recovery
+#      ref stays pinned with no expiry receipt line (so it never expires) and is logged as unconfirmed. Restore either
+#      form with git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name> or
 #      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>.
 #      The PC's own result folders are never touched here: a folder whose relay was deleted simply stays on the PC.
 #   5. Recovery refs under refs/relay2-deleted/* (both <name> and <name>@<short sha>) expire $relay2RecoveryExpireDays days
@@ -384,6 +387,20 @@ function Ensure-Relay2RecoveryRef($relay2Mirror, $source, [string]$recoveryRef, 
   }
   return [pscustomobject]@{ Ok = $true; Created = $true; Reason = '' }
 }
+function Test-Relay2RemoteBranchAtSha([string]$name, [string]$sha) {
+  $remoteRef = "refs/heads/$name"
+  try {
+    $live = Read-OriginRelayRefs $remoteRef -Second
+  } catch {
+    return [pscustomobject]@{ ConfirmedAtSha = $false; RemoteSha = ''; CheckError = $_.Exception.Message }
+  }
+  $remoteSha = if ($live.ContainsKey($remoteRef)) { [string]$live[$remoteRef] } else { '' }
+  return [pscustomobject]@{
+    ConfirmedAtSha = ($sha -cmatch '\A[0-9a-f]{40}\z' -and $remoteSha -ceq $sha)
+    RemoteSha = $remoteSha
+    CheckError = ''
+  }
+}
 function Invoke-Relay2Retention($dryRun) {
   $relay2Mirror = Join-Path $root 'relay2-mirror.git'
   if (-not (Test-Path -LiteralPath (Join-Path $relay2Mirror 'HEAD') -PathType Leaf)) { Log 'relay retention: no voidsworn-relay-2 mirror on this PC yet'; return }
@@ -438,10 +455,39 @@ function Invoke-Relay2Retention($dryRun) {
             $o = @(& $gitExe --git-dir $relay2Mirror push -q "--force-with-lease=refs/heads/$($row.Name):$($row.Sha)" $source ":refs/heads/$($row.Name)" 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE
           } finally { $ErrorActionPreference = $ea }
           if ($code -ne 0) {
-            if ($ensured.Created) {
-              $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',$recoveryRef,$row.Sha)
+            $pushMsg = (($o | Select-Object -First 2) -join ' ').Trim()
+            $verify = Test-Relay2RemoteBranchAtSha $row.Name $row.Sha
+            if ($verify.ConfirmedAtSha) {
+              if ($ensured.Created) {
+                $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',$recoveryRef,$row.Sha)
+                if ($gitExit -ne 0) {
+                  Log "relay retention warning: could not roll back ${recoveryRef} after refused delete"
+                }
+              }
+              Log "relay retention kept $($row.Name): GitHub refused the delete ($pushMsg)"
+            } else {
+              # Fail safe: GitHub did not confirm the branch still exists at $row.Sha (it may have dropped the ref
+              # before a lost response, moved to another sha, or ls-remote failed). Keep the recovery copy pinned with
+              # no expiry receipt line so it never expires, and log it as unconfirmed (not refused).
+              if ($ensured.Created) {
+                try {
+                  $existingTimes = Read-Relay2DeletedTimes $relay2Mirror
+                  if ($existingTimes.ContainsKey($recoveryRef)) {
+                    Remove-Relay2DeletedTimes $relay2Mirror @{ $recoveryRef = $row.Sha }
+                  }
+                } catch {
+                  Log "relay retention warning: could not clear stale deletion time for ${recoveryRef}: $($_.Exception.Message)"
+                }
+              }
+              $detail = if ($verify.CheckError) {
+                "GitHub ls-remote could not confirm refs/heads/$($row.Name): $($verify.CheckError)"
+              } elseif ($verify.RemoteSha) {
+                "GitHub now shows refs/heads/$($row.Name) at $($verify.RemoteSha), not $($row.Sha)"
+              } else {
+                "GitHub no longer shows refs/heads/$($row.Name)"
+              }
+              Log "relay retention unconfirmed: $($row.Name) $($row.Sha) ($detail; kept PC copy $recoveryRef with no expiry time; push exit ${code}: $pushMsg)"
             }
-            Log "relay retention kept $($row.Name): GitHub refused the delete ($(($o | Select-Object -First 2) -join ' '))"
             continue
           }
           try { Add-Relay2DeletedTime $relay2Mirror $recoveryRef $effectiveNow $row.Sha }
