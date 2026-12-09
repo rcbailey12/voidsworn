@@ -52,6 +52,14 @@ static func puff(fx, faction: String, p: Vector3, axis: Vector3, at: float, leng
 	if amount <= 0.0 or length <= 0.0 or life <= 0.0 or not p.is_finite(): return null
 	var plume: MeshInstance3D
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
+	# Issue 3063: away from the key shot a loose puff is one instance of the shared gas batch (one draw call for all of
+	# them), and thins with the background under load. It returns null, as a skipped puff always has: callers that
+	# restyle their card (split and Chorus mist puffs) are on dying ships, which stay key.
+	var director = fx.get("director")
+	if not attached and director != null and fx.get("gas_batch") != null and fx.gas_batch.ok and director.batch_gas(p):
+		if director.keep("gas", p):
+			fx.gas_batch.emit(faction, p, axis, at, length, life, amount, velocity, density, width, heated)
+		return null
 	if attached:
 		plume = MeshInstance3D.new()
 		plume.name = "fx_shared_gas"

@@ -162,6 +162,26 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   fixed job count (RULEBOOK 3.4). Declare demand with `PC_GPU_RAM_GB` and `PC_GPU_VRAM_GB`. Frame-time runs claim the GPU
   solo. Set `PC_GPU_MODE=solo` for a new timing script. `gpu_go.txt` must say `GPU cleared`. Lanes C to L are code only.
 - Editor .import files beside baked pictures are churn: commit them only when the game needs them to load.
+- The effects director (issue 3063, R554 item 3, godot/fx/fx_director.gd) thins the background, never the key shot (the
+  latest volley's pair, its line of fire, every dying ship). Away from it, past about 140 units from the camera, more than
+  6 volleys in flight or over the 12.5 ms frame gate, sparks (fx.spark), plain gas flipbooks (fx_weapons._weapon_gas)
+  and gas puffs keep about 40 percent, cavity lights fade out and heat distortion (fx.dst) stops. A new effect that must
+  read off the key shot (a flash that says who fired, a kill) goes through a path the director does not thin, or keeps its
+  ship key. Background gas puffs are one MultiMesh (godot/fx/fx_gas_batch.gd, made from DAMAGE_PLUME): a new per-puff
+  uniform in DAMAGE_PLUME needs a per-instance slot there, or the batch turns itself off and fx_director_check fails.
+  Plain background weapon gas flipbooks (fx_weapons._weapon_gas) are one MultiMesh per kind (fx_flipbook_batch.gd,
+  hidden while idle); booked flash pieces and the key shot stay pictures. Both batch shaders are made by
+  fx_instance_shader.gd from exact declaration lines: a changed line turns that batch off with an error naming it.
+  The one or two biggest opted-in blast lights on screen (cruiser/capital death cores and novas, never ordinary weapon
+  or torpedo hits) cast shadows when frame work time is inside the 12.5 ms gate (R555, fx.gd _claim_blast_shadow,
+  fx_director._measure: unpaced runs use wall-clock frame intervals; paced VSync or fps-cap runs use max(process +
+  physics if run + render CPU, GPU) and flag missed pacing slots): each frame's new blasts claim slots biggest first
+  and keep them for life;
+  the warm-up light casts one so the shadow pass compiles before the fight. VS_FX_DIRECTOR=off turns the director off,
+  VS_FX_BLAST_SHADOWS=off only the shadows (scene_gate's shadow_frames and gpu_shadowed_median rows give their cost). A
+  kept stage calls fx.reset_director() inside fx.reset_encounter().
+  Cube-shadow omnis share one cap of 2 (fx_director.CUBE_SHADOW_MAX): any board light that casts a SHADOW_CUBE (the
+  dead-star Hollow Sun) joins group fx_director.CUBE_GROUP ("vs_cube_shadow") and goes first; blasts get what is left.
 
 ## 6. Worked example
 

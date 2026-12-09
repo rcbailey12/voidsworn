@@ -1,0 +1,12 @@
+{
+ "about": "Issue 3063 (R554 item 3, R555): the effects director's look check on the slice pair. Sunward Vigil V16_37 fires on the Glasswright Prism I15_11 at cameras 170 and 26: a battery and a lance on the hull, the shield break, and the Prism's death. One pair is always the key shot, so these frames must match main except where a capital-sized core flash now casts its blast shadow (R555). Read by godot/bench/look_bench.gd --moments.",
+ "cameras": [170, 26],
+ "cell": [384, 216],
+ "crop": {"170": [384, 216], "26": [1152, 648]},
+ "rows": [
+  {"id": "fx3063_battery_hull", "group": "issue 3063 key shot", "label": "V16_37 battery on I15_11 hull", "att": ["voidsworn", "Cruiser"], "att_code": "V16_37", "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "volley", "kind": "battery", "weapon": "hbattery", "on": "hull", "focus": "target", "windows": [["impact", 0.05, 1], ["impact", 0.4, 1], ["impact", 1.2, 1]]},
+  {"id": "fx3063_lance_hull", "group": "issue 3063 key shot", "label": "V16_37 lance on I15_11 hull", "att": ["voidsworn", "Cruiser"], "att_code": "V16_37", "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "volley", "kind": "lance", "weapon": "lance", "shots": 1, "on": "hull", "focus": "target", "windows": [["impact", 0.1, 1], ["impact", 0.6, 1]]},
+  {"id": "fx3063_shield_break", "group": "issue 3063 key shot", "label": "I15_11 shield break", "att": ["voidsworn", "Cruiser"], "att_code": "V16_37", "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "break", "focus": "target", "windows": [["event", -0.03, 1], ["event", 0.4, 1]]},
+  {"id": "fx3063_death", "group": "issue 3063 key shot", "label": "I15_11 death (big): core flash, blast shadow", "att": ["voidsworn", "Cruiser"], "att_code": "V16_37", "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "death", "cause": "big", "focus": "target", "windows": [["event", 0.0, 1], ["split", -0.03, 1], ["core", 0.04, 1], ["split", 1.0, 1]]}
+ ]
+}
