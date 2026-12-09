@@ -189,6 +189,7 @@ if (-not $leftovers -and ($at.Name -in $leftoverNames -or (Test-CheckoutRoot $at
   throw "not a results folder: $full"
 }
 foreach ($e in @($at.EnumerateFiles())) {
+  if ($e.Name -ceq '.voidsworn-attempt-active' -or $e.Name -ceq '.voidsworn-run-active') { continue }
   if ($timing) {
     if ($e.Name -ceq 'timing.jsonl') {
       if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'timing file is a link' }
