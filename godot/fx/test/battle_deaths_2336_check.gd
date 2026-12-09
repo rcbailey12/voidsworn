@@ -11,8 +11,12 @@ const STARTS := 3
 # 24 green CI runs (Dec 9 2026, shard 5): 30 to 48 s total (no per-start logs); PR 3099/3159 hit 30 s before done-1.
 # Cold start (spawn to ready marker before cycle 1) gets 60 s (~2x the 30 s CI failure ceiling); each battle and exit stay 30 s.
 const COLD_START_LIMIT_MS := 60_000
+# Battle start 1 (ready marker to done-1) loads the capital and cruiser into the first battle: Linux shard 5 took 23.3 s
+# at 601a9e23 (Artoo, job 148210799305) against 9 to 10.5 s on the PC, so it gets ~2x the hosted time. Starts 2 and 3
+# and process exit stay 30 s: they are the real hang test (issue 2336).
+const START1_LIMIT_MS := 50_000
 const LIMIT_MS := 30_000
-const GUARD_LIMIT_S := 240
+const GUARD_LIMIT_S := 300
 const HANG_FIXTURE_COLD_MS := 15_000
 const HANG_FIXTURE_STEP_MS := 500
 const CAPITAL := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
@@ -86,7 +90,8 @@ func _cleanup_dir(dir: String) -> void:
 
 
 func _watch_child(script_path: String, child_args: PackedStringArray, cold_limit_ms: int, step_limit_ms: int,
-		dir: String) -> Dictionary:
+		dir: String, first_step_limit_ms: int = -1) -> Dictionary:
+	var first_limit_ms := first_step_limit_ms if first_step_limit_ms > 0 else step_limit_ms
 	var log := dir.path_join("child.log")
 	var spawn_ms := Time.get_ticks_msec()
 	var phase_start_ms := spawn_ms
@@ -118,7 +123,7 @@ func _watch_child(script_path: String, child_args: PackedStringArray, cold_limit
 			ready = true
 			cold_ms = now_ready - phase_start_ms
 			phase_start_ms = now_ready
-			deadline = now_ready + step_limit_ms
+			deadline = now_ready + first_limit_ms
 		while ready and done < STARTS and FileAccess.file_exists(dir.path_join("done-%d" % (done + 1))):
 			var now_done := Time.get_ticks_msec()
 			done += 1
@@ -132,7 +137,7 @@ func _watch_child(script_path: String, child_args: PackedStringArray, cold_limit
 			var phase := _phase_name(ready, done)
 			var phase_ms := now - phase_start_ms
 			var total_ms := now - spawn_ms
-			var limit_used := cold_limit_ms if not ready else step_limit_ms
+			var limit_used := cold_limit_ms if not ready else (first_limit_ms if done == 0 else step_limit_ms)
 			OS.kill(pid)
 			var wait_end := Time.get_ticks_msec() + 500
 			while OS.is_process_running(pid) and Time.get_ticks_msec() < wait_end:
@@ -269,7 +274,7 @@ func _watch() -> void:
 		_fail("could not create child log directory during cold start (before start 1) (phase_ms=0 total_ms=0 child_log_bytes=0 (missing))")
 		return
 	var res := await _watch_child(get_script().resource_path, PackedStringArray(["--battle-child", dir]),
-		COLD_START_LIMIT_MS, LIMIT_MS, dir)
+		COLD_START_LIMIT_MS, LIMIT_MS, dir, START1_LIMIT_MS)
 	if not bool(res.get("ok", false)):
 		_fail(str(res.get("message", "unknown failure")))
 		return
