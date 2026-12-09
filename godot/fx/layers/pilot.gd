@@ -12,6 +12,7 @@ const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
 const HIT := "sunward_heavy_hit"
+const MERIDIAN := "meridian_death"  # authored cold-arc death (issue 3139 run 5): five baked layers, all directional
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const SCRAP_LENGTH := 0.24   # same hull-relative throw scale for both pilot deaths
 # The hit bake has a 256 px cell. Its useful flash and fire occupy only the
@@ -134,7 +135,9 @@ uniform vec3 grow;
 uniform vec3 centre;
 uniform float half_span;
 uniform float lift;
+uniform float lift_px = 0.35;   // issue 3139 r3: the pull's pixel cap (a Meridian tell clears stepped decks)
 uniform vec3 pigment;
+uniform vec3 tip_col = vec3(1.0, 0.46, 0.16);  // issue 3139: Meridian's tip runs white cyan
 varying float across;
 varying float along;
 
@@ -144,7 +147,7 @@ void vertex() {
 	vec2 dir = tangent / max(length(tangent), 0.00001);
 	float pixel = px_world(1.0, max(-pv.z, 0.01), PROJECTION_MATRIX);
 	pv.xy += pixel * (vec2(-dir.y, dir.x) * UV.y * 1.65 + dir * UV.x * 0.55);
-	pv.z += min(pixel * 0.35, lift);
+	pv.z += min(pixel * lift_px, lift);
 	POSITION = PROJECTION_MATRIX * vec4(pv, 1.0);
 	across = UV.y;
 	along = clamp(0.5 + dot(VERTEX - centre, grow) / (2.0 * half_span), 0.0, 1.0);
@@ -155,7 +158,7 @@ void fragment() {
 	float passed = opened - along;
 	float mask = smoothstep(0.0, 0.09, passed) * (1.0 - smoothstep(0.22, 1.0, abs(across)));
 	float tip = 1.0 - smoothstep(0.03, 0.24, passed);
-	ALBEDO = mix(pigment, vec3(1.0, 0.46, 0.16), tip * 0.6) * fx_gain;
+	ALBEDO = mix(pigment, tip_col, tip * 0.6) * fx_gain;
 	ALPHA = mask * mix(0.65 + tip * 0.26, 0.55, fx_calm);
 }
 """
@@ -315,6 +318,10 @@ const float SPLIT_RIDGE_GAIN = 1.70;
 const float SPLIT_RIDGE_CAP = 1.25;
 uniform float staged_impact_scale = 0.0;
 uniform bool glass_core = false;
+uniform bool meridian_electric = false;
+uniform bool meridian_smoke = false;
+uniform bool meridian_no_flow = false;
+uniform vec2 meridian_cell_range = vec2(0.0, 0.0);
 varying float elapsed;
 """ + METAL_FIRE_GRADE + FIRE_VIVID % [SPLIT_VIVID, SPLIT_FLAME_G, SPLIT_FLAME_B, SPLIT_FLAME_KNEE]).replace("size /= size_divisor;",
 		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
@@ -359,6 +366,10 @@ varying float elapsed;
 		// Keep the rolling hot cells readable before the thin last cells take over.
 		frame = impact_fire ? mix(1.0, 3.0, smoothstep(0.0, fire_roll_end, age)) + (impact_cell_end - 3.0) * smoothstep(fire_roll_end, 1.0, age)
 			: mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
+	} else if (meridian_cell_range.y > 0.0) {
+		// Issue 3139 run 8: multi-variant Meridian sheets pack N variants x (16/N) frames per row.
+		float sub_age = mix(age, max(0.0, (age - 0.5) * 2.0), softened);
+		frame = meridian_cell_range.x + min(floor(sub_age * meridian_cell_range.y), meridian_cell_range.y - 1.0);
 	}
 	float a = floor(frame);""") \
 		.replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw",
@@ -378,11 +389,15 @@ varying float elapsed;
 		uv += curl * (0.26 * split_calm * smoothstep(0.025, 0.30, length(q))) * atlas_rect.zw;
 	}
 	// Run 9: the base flow map advects the magnified late cells into parallel comb hairlines at +0.6 s. The held
-	// split flame eases its flow off after +0.3 s.
-	float split_flow = split_fire_peak_s > 0.0 ? mix(1.0, 0.25, smoothstep(0.28, 0.50, elapsed)) : 1.0;
+	// split flame eases its flow off after +0.3 s. Sparse Meridian electrical layers disable flow and play frame to frame.
+	float split_flow = meridian_no_flow ? 0.0 : (split_fire_peak_s > 0.0 ? mix(1.0, 0.25, smoothstep(0.28, 0.50, elapsed)) : 1.0);
 	vec2 fa =""") \
 		.replace("vec2 ua = cell_uv(uv - fa * blend, a);", "vec2 ua = cell_uv(uv - fa * (blend * split_flow), a);") \
 		.replace("vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);", "vec2 ub = cell_uv(uv - fb * ((1.0 - blend) * split_flow), b);") \
+		.replace("vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);",
+			"float sample_blend = meridian_no_flow ? 0.0 : blend;\n\tvec4 gas = mix(texture(atlas, ua), texture(atlas, ub), sample_blend);") \
+		.replace("vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);",
+			"vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, sample_blend);") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
 	if (impact_fire && split_fire_peak_s > 0.0) {
@@ -545,14 +560,29 @@ varying float elapsed;
 		} else {
 			ALBEDO = lum * mix(vec3(0.53), mix(vec3(1.8, 0.81, 0.35), vec3(1.15), fx_calm), heat * keep);
 		}
+	} else if (meridian_electric) {
+		// Issue 3139 runs 6 and 8: discrete electrical layers render additively with their authored Cycles colour,
+		// no sunlit-smoke edge dimming, and stay hidden before their staggered born time.
+		ALBEDO = gas.rgb * power * fx_gain;
+		gas.a *= step(born, scene_t);
+	} else if (meridian_smoke) {
+		// Issue 3139 run 6: Meridian coolant/ozone vapor keeps volumetric directional shading across the puff.
+		ALBEDO = gas.rgb * (0.42 + 0.88 * lit) * power * fx_gain;
+		gas.a = clamp(gas.a * 1.15, 0.0, 1.0) * smoothstep(0.0, 0.08, age);
 	} else if (metal_mote_tint.a > 0.0) {
 		float lum = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
 		ALBEDO = lum * metal_mote_tint.rgb / max(dot(metal_mote_tint.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.08);
 	}""")
 
 
-static func card_material(fx, maps: Dictionary) -> ShaderMaterial:
-	var m: ShaderMaterial = fx.mat(_shader(), 1, "#define ROUTE_BAKED\n", "layer pilot")
+static func _shader_add() -> String:
+	return _shader().replace("render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;",
+		"render_mode unshaded, cull_disabled, blend_add, depth_draw_never, shadows_disabled, fog_disabled;")
+
+
+static func card_material(fx, maps: Dictionary, additive := false) -> ShaderMaterial:
+	var m: ShaderMaterial = fx.mat(_shader_add() if additive else _shader(), 1, "#define ROUTE_BAKED\n",
+		"layer pilot add" if additive else "layer pilot")
 	for uniform in maps:
 		m.set_shader_parameter(uniform, maps[uniform])
 	return m
@@ -588,17 +618,28 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		velocity := Vector3.ZERO, frame = null, default_pilot_layer := false, death_blast := false) -> MeshInstance3D:
 	if (not default_pilot_layer and not SWITCH.on(layer)) or not p.is_finite() or life <= 0.0:
 		return null
-	if key != HIT and layer == "sparks": return null
+	if key != HIT and key != MERIDIAN and layer == "sparks": return null
 	var surface := layer == "scorch"
 	if surface and (not is_instance_valid(parent) or not parent.is_inside_tree()):
 		return null
 	var attached := is_instance_valid(parent) and parent.is_inside_tree()
 	var maps := bindings(key, layer)
 	if maps.is_empty():
+		var detail := "PILOT.draw: missing registry layer '%s/%s' (check %sregistry.json)" % [key, layer, DIR]
+		push_error(detail)
+		if fx != null and "notes" in fx and fx.notes is Array:
+			fx.notes.append(detail)
+		if fx != null and "dstate" in fx and fx.dstate is Dictionary:
+			var missed: Array = fx.dstate.get("pilot_missing_layers", [])
+			missed.append("%s/%s" % [key, layer])
+			fx.dstate["pilot_missing_layers"] = missed
 		return null
 	var e := event(key)
 	var kind: String = e["maps"][layer]["kind"]
-	var make := card_material.bind(fx, maps)
+	var merid_electric := key == MERIDIAN and layer != "smoke"
+	var merid_smoke := key == MERIDIAN and layer == "smoke"
+	var merid_no_flow := key == MERIDIAN and not bool(e["maps"][layer].get("flow", layer == "smoke"))
+	var make := card_material.bind(fx, maps, merid_electric)
 	var pic: MeshInstance3D
 	var axis := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
 	if attached:
@@ -631,9 +672,9 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		var x := axis.cross(Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT).normalized()
 		pic.global_transform = Transform3D(Basis(x, axis.cross(x), axis), p + axis * 0.02)
 	var m := pic.material_override as ShaderMaterial
-	# Co-located cards must sort soot behind fire, not across its face.
-	m.render_priority = 0 if death_blast and layer == "smoke" else 1
-	var uv: Array = e["origin_uv"]
+	# Co-located cards must sort soot and coolant vapour behind fire and electrical arcs.
+	m.render_priority = 0 if (death_blast and layer == "smoke") or merid_smoke else 1
+	var uv: Array = e["maps"][layer].get("origin_uv", e["origin_uv"])
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 	m.set_shader_parameter("pic_shape", Vector2.ONE)
 	m.set_shader_parameter("pic_spin", 0.0)
@@ -646,6 +687,10 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
 	m.set_shader_parameter("glass_core", false)
+	m.set_shader_parameter("meridian_electric", merid_electric)
+	m.set_shader_parameter("meridian_smoke", merid_smoke)
+	m.set_shader_parameter("meridian_no_flow", merid_no_flow)
+	m.set_shader_parameter("meridian_cell_range", Vector2.ZERO)
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0))
 	m.set_shader_parameter("impact_flash_warm", 0.0)
 	if key == GLASS and layer == "core":
@@ -663,7 +708,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("extent", width)
 	m.set_shader_parameter("min_pixels", pixels)
 	m.set_shader_parameter("tear_normal", pic.global_basis.inverse() * axis if attached and not surface else axis)
-	m.set_shader_parameter("directional", 1.0 if layer in ["smoke", "sparks"] else 0.0)
+	m.set_shader_parameter("directional", 1.0 if key == MERIDIAN or layer in ["smoke", "sparks"] else 0.0)
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("intensity", minf(power, 1.0) if calm else power)
 	if layer in ["flash", "core"]:
@@ -1045,6 +1090,8 @@ static func prepare_cards(fx) -> Array[Resource]:
 		var key := death_key(value)
 		if not key.is_empty() and not keys.has(key): keys.append(key)
 		if not value.squadron and not factions.has(value.faction): factions.append(value.faction)
+		if not value.squadron and value.faction == event(MERIDIAN).get("faction") and not keys.has(MERIDIAN):
+			keys.append(MERIDIAN)
 	var out: Array[Resource] = []
 	for key in keys:
 		var layers: Variant = event(key).get("maps")
@@ -1052,7 +1099,7 @@ static func prepare_cards(fx) -> Array[Resource]:
 		for layer in layers:
 			var maps := bindings(key, layer)
 			if maps.is_empty(): continue
-			var m := card_material(fx, maps)
+			var m := card_material(fx, maps, key == MERIDIAN and layer != "smoke")
 			m.set_shader_parameter("born", fx.now)
 			m.set_shader_parameter("intensity", 0.01)
 			m.set_shader_parameter("extent", 0.5 * fx.unit)
