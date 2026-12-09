@@ -135,12 +135,36 @@ func _test_cold_sectionfit_race(src: String, n_threads: int) -> void:
 				go_sem.wait()
 				scr.call("run_all", tm)
 			, true))
-		for _t in n_threads:
-			ready_sem.wait()
-		go_sem.post(n_threads)
+		var parked := _await_parked(ready_sem, go_sem, n_threads, "cold SectionFit")
 		for tid in tids:
 			WorkerThreadPool.wait_for_task_completion(tid)
+		if not parked:
+			return
 	print("WORKER_RACE_3499 cold_sectionfit=%dx%d threads=%d ok" % [rounds, copies, n_threads])
+
+
+# Artoo on PR 3508: the barrier must never hang the main thread. Wait for every worker to park, but only for a
+# bounded time (the guard cannot tick while the main thread blocks), then release the parked workers either way.
+func _await_parked(ready_sem: Semaphore, go_sem: Semaphore, n: int, label: String) -> bool:
+	var parked := 0
+	var deadline := Time.get_ticks_msec() + 20000
+	while parked < n and Time.get_ticks_msec() < deadline:
+		if ready_sem.try_wait():
+			parked += 1
+		else:
+			OS.delay_msec(1)
+	go_sem.post(n)
+	_check(parked == n, "%s barrier: %d of %d workers parked within 20 s" % [label, parked, n])
+	return parked == n
+
+
+# The barrier needs every worker running at once, so size it from the pool Godot actually built (its
+# threading/worker_pool/max_threads setting, -1 or 0 meaning one per core), never from the core count alone.
+func _pool_threads() -> int:
+	var cores := OS.get_processor_count()
+	var cap := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	var pool := cores if cap <= 0 else cap
+	return clampi(pool, 1, 8)
 
 
 func _test_cold_faction_look(n_threads: int) -> void:
@@ -161,11 +185,11 @@ func _test_cold_faction_look(n_threads: int) -> void:
 				var interior := RUPTURE.interior_of(fac)
 				results[idx] = not interior.is_empty()
 			, true))
-		for _t in n_threads:
-			ready_sem.wait()
-		go_sem.post(n_threads)
+		var parked := _await_parked(ready_sem, go_sem, n_threads, "cold faction look")
 		for tid in tids:
 			WorkerThreadPool.wait_for_task_completion(tid)
+		if not parked:
+			return
 		for t in n_threads:
 			_check(bool(results[t]), "concurrent LOOK.table / RUPTURE.interior_of returned valid data")
 	print("WORKER_RACE_3499 cold_faction_look ok")
@@ -347,7 +371,7 @@ func _test_parallel_cut_batches() -> void:
 
 
 func _run() -> void:
-	var n_threads := clampi(OS.get_processor_count(), 2, 8)
+	var n_threads := _pool_threads()
 	var src := FileAccess.get_file_as_string("res://fx/fx_death.gd")
 	_test_static_worker_audit(src)
 	_test_cold_faction_look(n_threads)
