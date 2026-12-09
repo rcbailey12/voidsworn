@@ -214,8 +214,10 @@ func _rebuild() -> void:
 	var fleet_id: String = ledger._fleet_id
 	var keep_pin := target_card.pinned_data.duplicate(true) if target_card != null and target_card.is_pinned() else {}
 	var keep_pin_at := target_card.pinned_anchor if target_card != null else Vector2.ZERO
+	var keep_pin_box := target_card.pinned_ship_rect if target_card != null else Rect2()
 	var keep_hov := target_card.hover_data.duplicate(true) if target_card != null and not target_card.hover_data.is_empty() else {}
 	var keep_hov_at := target_card.hover_anchor if target_card != null else Vector2.ZERO
+	var keep_hov_box := target_card.hovered_ship_rect if target_card != null else Rect2()
 	# N5 (#282): a rebuild while the menu is open keeps its keyboard row. Read the row before the menu is thrown away.
 	var keep_row := -1
 	if menu != null and is_instance_valid(menu):
@@ -243,9 +245,9 @@ func _rebuild() -> void:
 		if _last.has(key):
 			callv(key, _last[key])
 	if not keep_pin.is_empty():
-		pin_target(keep_pin, keep_pin_at)
+		pin_target(keep_pin, keep_pin_at, keep_pin_box)
 	if not keep_hov.is_empty():
-		set_hover_ship(keep_hov, keep_hov_at)
+		set_hover_ship(keep_hov, keep_hov_at, keep_hov_box)
 	if _last.has("show_tipcard"):
 		callv("show_tipcard", _last["show_tipcard"])
 	if _last.has("show_end"):
@@ -541,18 +543,23 @@ func set_target(info: Dictionary) -> void:
 	if target_card != null and target_card.is_pinned():
 		var tid := str(info.get("id", ""))
 		if tid != "" and tid == target_card.pinned_id:
-			target_card.set_pinned_ship(info, target_card.pinned_anchor)
+			target_card.set_pinned_ship(info, target_card.pinned_anchor, target_card.pinned_ship_rect)
 
 
 # ---------------------------------------------------------------- H6-B hover readout & pinned target card (R570)
 
-func set_hover_ship(info: Dictionary, anchor: Vector2) -> void:
+func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	if target_card == null:
 		return
-	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing:
+	var hid := str(info.get("id", ""))
+	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing \
+			or (target_card.is_pinned() and hid != "" and hid == target_card.pinned_id) \
+			or target_card.is_pointer_over_card():
 		target_card.clear_hover()
 		return
-	target_card.set_hover_ship(info, anchor)
+	if tip != null:
+		tip.visible = false
+	target_card.set_hover_ship(info, anchor, ship_box)
 	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
 
 
@@ -561,13 +568,17 @@ func clear_hover_ship() -> void:
 		target_card.clear_hover()
 
 
-func pin_target(info: Dictionary, anchor: Vector2) -> void:
+func pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	if target_card == null:
 		return
 	if info.is_empty():
 		unpin_target()
 		return
-	target_card.set_pinned_ship(info, anchor)
+	if tip != null:
+		tip.visible = false
+	if dtip != null:
+		dtip.visible = false
+	target_card.set_pinned_ship(info, anchor, ship_box)
 	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
 
 
@@ -586,14 +597,14 @@ func is_target_pinned() -> bool:
 
 ## H6-B ship click toggle: clicking a new ship pins its card (replacing any previous card);
 ## clicking the same ship again closes it.
-func click_ship(info: Dictionary, anchor: Vector2) -> bool:
+func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
 	if target_card == null:
 		return false
 	var uid := str(info.get("id", ""))
 	if uid != "" and uid == target_card.pinned_id:
 		unpin_target()
 		return false
-	pin_target(info, anchor)
+	pin_target(info, anchor, ship_box)
 	return target_card.is_pinned()
 
 
@@ -611,12 +622,12 @@ func handle_empty_click(p: Vector2) -> bool:
 	return false
 
 
-func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2) -> void:
+func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_box := Rect2(), hovered_box := Rect2()) -> void:
 	if target_card == null or not root:
 		return
 	if not target_card.is_pinned() and target_card.hover_data.is_empty():
 		return
-	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size)
+	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
 
 
 func _target_card_blockers() -> Array:
@@ -948,6 +959,9 @@ func _place_tip() -> void:
 	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
 	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
 		avoid.append_array(plates_root.visible_rects())
+	# issue 3350 (R570): never draw the KEEL hover tip on top of the H6-B target card or hover readout.
+	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
+		avoid.append_array(target_card.visible_rects())
 	# Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots just above and
 	# just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered only when
 	# no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
@@ -1118,7 +1132,9 @@ func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
 	var pad := s(28) if padded else 0
 	var area := get_viewport().get_visible_rect().grow(-pad)
 	var covers: Array[Rect2] = []
-	var panels := hud_blockers()
+	# Use fixed HUD panels only (not the transient floating H6-B card) so off-screen enemy edge guides
+	# sit at the real board edge instead of sticking to the side of a pinned target card (issue 3350).
+	var panels := _target_card_blockers()
 	if reserve_shelf:
 		panels.append(ledger.sheet_r)
 	for rect: Rect2 in panels:
@@ -1342,10 +1358,11 @@ func show_menu(title: String, items: Array, row := -1, body := "") -> void:
 	sc.add_child(v)
 	var t := _label(title.to_upper(), 40, S_TEXT, font_name)
 	v.add_child(t)
+	var row_min_h := s(39) if items.size() >= 18 else s(44)
 	for it in items:
 		var bt := _button(str(it[0]), str(it[1]), it[2] if it.size() > 2 else null, it == items[0], true)
 		bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		bt.custom_minimum_size.y = s(44)
+		bt.custom_minimum_size.y = row_min_h
 		v.add_child(bt)
 	if body != "":
 		var bl := _rich(recol(body), 18)
@@ -1596,10 +1613,10 @@ func _layout() -> void:
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):
 			(m as Control).position.x = roundf(clampf((col.x + col.y) * 0.5 - (m as Control).size.x * 0.5, col.x, maxf(col.x, col.y - (m as Control).size.x)))
-	if tip.visible:
-		_place_tip()
 	if target_card != null and (target_card.is_pinned() or not target_card.hover_data.is_empty()):
 		target_card.place(_target_card_blockers(), vs)
+	if tip.visible:
+		_place_tip()
 
 
 func over_ui(p: Vector2) -> bool:

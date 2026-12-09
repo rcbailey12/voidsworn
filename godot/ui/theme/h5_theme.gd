@@ -172,6 +172,27 @@ static func _hatch() -> Image:
 
 static func _source_silhouette_image(code: String) -> Image:
 	var use_code := code if code != "" else "V15_37"
+	# Prefer top-down silhouettes (H5/H6-B paper-doll) so ships never show side profiles.
+	var top_candidates := [
+		Icons.DIR + "ships_top/" + use_code + ".png",
+		Icons.DIR + "ships_top/V15_37.png",
+	]
+	for p: String in top_candidates:
+		if FileAccess.file_exists(p):
+			var raw := Image.new()
+			if raw.load_png_from_buffer(FileAccess.get_file_as_bytes(p)) == OK and not raw.is_empty():
+				raw.convert(Image.FORMAT_RGBA8)
+				return raw
+		if ResourceLoader.exists(p, "Texture2D"):
+			var loaded = load(p)
+			if loaded is Texture2D:
+				var im := (loaded as Texture2D).get_image()
+				if im != null and not im.is_empty():
+					im = im.duplicate()
+					if im.is_compressed():
+						im.decompress()
+					im.convert(Image.FORMAT_RGBA8)
+					return im
 	var tex := Icons.silhouette(use_code)
 	if tex != null:
 		var im := tex.get_image()
@@ -244,6 +265,15 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 	var hatch := _hatch()
 	var hw := hatch.get_width()
 	var hh := hatch.get_height()
+	var zone_x0 := {"eng": pad + target_w, "mid": pad + target_w, "prow": pad + target_w}
+	var zone_x1 := {"eng": pad, "mid": pad, "prow": pad}
+	var zone_y0 := {"eng": pad + target_h, "mid": pad + target_h, "prow": pad + target_h}
+	var zone_y1 := {"eng": pad, "mid": pad, "prow": pad}
+	var zone_col_h := {"eng": PackedInt32Array(), "mid": PackedInt32Array(), "prow": PackedInt32Array()}
+	for zk in ["eng", "mid", "prow"]:
+		var arr: PackedInt32Array = zone_col_h[zk]
+		arr.resize(w)
+		zone_col_h[zk] = arr
 	for y in range(pad, pad + target_h):
 		for x in range(pad, pad + target_w):
 			var ma := float(mask[y * w + x]) / 255.0
@@ -257,6 +287,18 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 				zk = "prow" if x < cut1 else ("mid" if x < cut2 else "eng")
 			else:
 				zk = "eng" if x < cut1 else ("mid" if x < cut2 else "prow")
+			if x < int(zone_x0[zk]):
+				zone_x0[zk] = x
+			if x > int(zone_x1[zk]):
+				zone_x1[zk] = x
+			if y < int(zone_y0[zk]):
+				zone_y0[zk] = y
+			if y > int(zone_y1[zk]):
+				zone_y1[zk] = y
+			if ma > 0.5:
+				var col_arr: PackedInt32Array = zone_col_h[zk]
+				col_arr[x] += 1
+				zone_col_h[zk] = col_arr
 			(zone_imgs[zk] as Image).set_pixel(x, y, Color(1.0, 1.0, 1.0, ma))
 			var edge := false
 			for ox: int in [-2, 0, 2]:
@@ -272,6 +314,52 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 					break
 			var bc := SEC_BROKEN_EDGE if edge else hatch.get_pixel(x % hw, y % hh)
 			(broken_imgs[zk] as Image).set_pixel(x, y, Color(bc.r, bc.g, bc.b, ma))
+
+	var zone_rects := {}
+	var zone_centers := {}
+	var zone_solid := {}
+	for zk in ["eng", "mid", "prow"]:
+		var zx0 := int(zone_x0[zk])
+		var zx1 := int(zone_x1[zk])
+		var zy0 := int(zone_y0[zk])
+		var zy1 := int(zone_y1[zk])
+		if zx1 <= zx0 or zy1 <= zy0:
+			var idx := (0 if zk == "prow" else (1 if zk == "mid" else 2)) if flip_x else (0 if zk == "eng" else (1 if zk == "mid" else 2))
+			zx0 = pad + int(round(target_w * (idx / 3.0)))
+			zx1 = pad + int(round(target_w * ((idx + 1) / 3.0)))
+			zy0 = pad
+			zy1 = pad + target_h
+		zone_rects[zk] = Rect2(
+			float(zx0) / float(w),
+			float(zy0) / float(h),
+			float(maxi(1, zx1 - zx0 + 1)) / float(w),
+			float(maxi(1, zy1 - zy0 + 1)) / float(h))
+		var col_arr: PackedInt32Array = zone_col_h[zk]
+		var wsum := 0.0
+		var xsum := 0.0
+		var max_h := 0
+		for x in range(zx0, zx1 + 1):
+			var ch := int(col_arr[x])
+			if ch > max_h:
+				max_h = ch
+			if ch > 0:
+				var wt := float(ch * ch)
+				wsum += wt
+				xsum += float(x) * wt
+		var cx_px := (xsum / wsum) if wsum > 0.0 else (float(zx0 + zx1) * 0.5)
+		var cy_px := float(zy0 + zy1) * 0.5
+		zone_centers[zk] = Vector2(cx_px / float(w), cy_px / float(h))
+		# Measure hull mask coverage in the central label band around (cx_px, cy_px).
+		var box_rx := maxi(10, int(round((zx1 - zx0) * 0.28)))
+		var box_ry := maxi(8, int(round(float(target_h) * 0.18)))
+		var covered := 0
+		var total := 0
+		for py in range(maxi(0, int(round(cy_px)) - box_ry), mini(h, int(round(cy_px)) + box_ry + 1)):
+			for px_i in range(maxi(zx0, int(round(cx_px)) - box_rx), mini(zx1 + 1, int(round(cx_px)) + box_rx + 1)):
+				total += 1
+				if mask[py * w + px_i] >= 180:
+					covered += 1
+		zone_solid[zk] = total > 0 and (float(covered) / float(total)) >= 0.88 and max_h >= maxi(22, int(round(target_h * 0.42)))
 
 	var zones := {}
 	var broken := {}
@@ -291,6 +379,10 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 		"cut1_frac": float(cut1) / float(w),
 		"cut2_frac": float(cut2) / float(w),
 		"pad_frac": float(pad) / float(w),
+		"hull_frac": Rect2(float(pad) / float(w), float(pad) / float(h), float(target_w) / float(w), float(target_h) / float(h)),
+		"zone_rects": zone_rects,
+		"zone_centers": zone_centers,
+		"zone_solid": zone_solid,
 	}
 	_dolls[key] = result
 	return result
