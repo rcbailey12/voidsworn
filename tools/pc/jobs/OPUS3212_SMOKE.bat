@@ -80,6 +80,13 @@ set "G=%OJ_REPO%\godot"
 set "VS_LAYER_SPLIT="
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%G%" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
+rem ---- 0b. ships cache (Artoo on PR 3215): rebuild the whole ships cache on this checkout before the export, as
+rem OPUS3055_EXE.bat and publish_ship.bat step 5 do, so the package only carries damage and wreck scenes whose textures exist
+set "PC_GPU_MODE=none"
+set "JW_STEP=%1 ships cache" & set "JW_EXPECT=%O%\ships_only_log.txt" & call "%JW%" run 2400 "%JW_GODOT%" --headless --path "%G%" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_only_log.txt" 2>&1
+if errorlevel 1 (call "%JW%" fail "ships cache, see ships_only_log.txt" & exit /b 1)
+findstr /c:"[assets] ships refreshed:" "%O%\ships_only_log.txt" >nul || (call "%JW%" fail "ships cache printed no refreshed line, see ships_only_log.txt" & exit /b 1)
+set "PC_GPU_MODE="
 rem ---- 1. export into this job's own folder
 set "EX=%O%\export"
 if not exist "%EX%" mkdir "%EX%"
