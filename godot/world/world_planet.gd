@@ -656,6 +656,39 @@ float craters(vec3 d, float scale, float dens) {
 	float unused = 0.0;
 	return craters_r(d, scale, dens, unused);
 }
+// Issue 3458 (Neon): slash-free crater field for kind 5 ice worlds. craters_r() above stays untouched so kind 4 barren
+// moons and kind 3 volcanic pits remain pixel-identical to base. Searching the 3x3x3 neighbourhood around floor(d * scale)
+// and emitting each crater only from the unique cell holding its sphere-projected centre (floor(cp * scale) == ic) gives
+// a full 1.0-cell margin on every axis; with r <= 0.48 / scale and the rim faded out by u = 1.60 (reach <= 0.768 / scale),
+// no crater ever touches a cell boundary, eliminating the straight vertical and triangular clipping slashes.
+float craters_ice(vec3 d, float scale, float dens, float off) {
+	vec3 p = d * scale;
+	ivec3 ib = ivec3(floor(p));
+	float h = 0.0;
+	for (int dx = -1; dx <= 1; dx++) {
+		for (int dy = -1; dy <= 1; dy++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				ivec3 ic = ib + ivec3(dx, dy, dz);
+				vec3 c = vec3(ic);
+				float k = hh(c + seed + off);
+				if (k > dens) continue;
+				vec3 cp = normalize(c + 0.25 + 0.5 * vec3(hh(c + 1.3), hh(c + 2.9), hh(c + 5.1)));
+				ivec3 pc = ivec3(floor(cp * scale));
+				if (pc.x != ic.x || pc.y != ic.y || pc.z != ic.z) continue;
+				float size = hh(c + 7.7);
+				float r = (0.18 + 0.3 * size) / scale;
+				float u = acos(clamp(dot(d, cp), -1.0, 1.0)) / r;
+				if (u >= 1.60) continue;
+				float uc = (u - 1.0) / 0.16;
+				float up = u / 0.16;
+				float fade = 1.0 - smoothstep(1.30, 1.60, u);
+				h += (u < 1.0 ? -(1.0 - u * u * sqrt(u)) : 0.0) * 0.62 + exp(-(uc * uc)) * 0.32 * fade;
+				h += exp(-(up * up)) * 0.22 * smoothstep(0.55, 0.90, size);
+			}
+		}
+	}
+	return h;
+}
 // turn v about the unit axis k by a (Rodrigues)
 vec3 about(vec3 v, vec3 k, float a) { return v * cos(a) + cross(k, v) * sin(a) + k * dot(k, v) * (1.0 - cos(a)); }
 
@@ -871,9 +904,11 @@ void fragment() {
 		alb = mix(alb, mix(cc * 0.85, cb * 0.85, smoothstep(0.55, 0.85, blocks)), chaos * 0.7);
 		float frac = rg(q * 9.0 + 4.0, 4);
 		alb = mix(alb, cc, smoothstep(0.86, 0.96, frac) * 0.45);
-		float cr = craters(d, 10.0, 0.25) * 0.3;
-		alb *= 1.0 + cr * 0.2;
-		relief = 0.5 - band * 0.03 + (base - 0.5) * 0.2 - chaos * 0.1 + blocks * chaos * 0.12 + cr * 0.2;
+		// Issue 3458 (Neon): real crater depth at two scales, shaded through the baked relief normal (R558 one model,
+		// no painted rings) while keeping the Nov 23 ice palette, wide bands, chaos blocks and glossy sheen.
+		float cr = craters_ice(d, 10.0, 0.30, 0.0) * 0.92 + craters_ice(d, 26.0, 0.26, 17.3) * 0.46;
+		alb *= 1.0 + cr * 0.08;
+		relief = 0.5 - band * 0.03 + (base - 0.5) * 0.2 - chaos * 0.1 + blocks * chaos * 0.12 + cr * 0.42;
 		ocean = 0.55 * (1.0 - band * 0.3) * (1.0 - chaos * 0.5);   // the glossy sheen on clean ice
 	}
 	vec4 o;
