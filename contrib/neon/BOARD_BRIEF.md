@@ -1,7 +1,8 @@
 # Neon: running the board while Claude is out (Dec 9 to Sat Dec 12 2026)
 
-Ryan, Dec 9 12:57 and 15:41 UTC: Claude's weekly usage is spent until Saturday 6 PM CT, so Neon runs the board from T3 or
-Antigravity until then. Start with HANDOFF.md section 0 (status at main 75e124b9), then board\PC_HANDOFF_1209.md on the PC
+Ryan, Dec 9 12:57 and 15:41 UTC: Claude's weekly usage is spent until Saturday 6 PM CT, so Neon (Gemini) runs the board from one T3 thread in the t3_neon
+project until then. Opus on Antigravity is reserved for code reviews only (Ryan 15:44 UTC); if Gemini runs out of
+quota, the board pauses rather than switching to Opus. Start with HANDOFF.md section 0 (status at main 75e124b9), then board\PC_HANDOFF_1209.md on the PC
 (every running job, rule and open item at hand-over). Each PR's newest Board or Opus comment, and each issue body, win
 over both.
 
@@ -12,8 +13,8 @@ over both.
   runs out, Artoo's GitHub review is the review, and Muse takes design or outside reviews.
 - **Neon looks** at every new visual relay before Ryan. A PASS goes to Ryan the same hour with labelled pictures
   (revision + stage, 720 px rows plus full-size close crops).
-- **The PC watcher** (Antigravity Opus, read-only plus starting lanes and queued jobs) reads the events file and
-  results, starts the next Neon run when an issue body has one, and tells Ryan results in plain words.
+- **The board thread is also the PC watcher** (Neon on Gemini in T3; read-only plus starting lanes and queued jobs). It
+  reads the events file and results, starts the next Neon run when an issue body has one, and tells Ryan results in plain words.
 
 ## What Neon may do without Ryan
 - Write the next run brief into an issue body after a FIX FIRST: mark the old run "## Done (run N, sha, why)" and add a
@@ -47,7 +48,9 @@ over both.
 - Plain words to Ryan: lead with the answer, no em dashes, estimate in runs not hours, batch questions.
 
 ## Open items at hand-over (details in HANDOFF section 0)
-- PR 3508: Ryan said merge; merge 589809f6 when green, close 3499.
+- PR 3508 merged (b1e51465). It made PRs 3378 and 3500 conflict in fx_death.gd: a Neon run merges main into
+  codex/issue-3374 (keep 3374's D21_23 seam fix and 3508's is_same/typed operators, no `!= null` in worker code), then
+  into neon/issue-3495 once 3495 run 3 has pushed.
 - PR 3485: merge card waits on Ryan (merge e827dc45, close 3394).
 - 3495 run 3 (PR 3500) then BAKE3495 look then Ryan R547; merge after PR 3378.
 - 3139: BAKE3139R8, install (leave for Claude or ask Ryan), DEATH3139R8, look, Ryan. PR 3204 needs 3503 r2 first.

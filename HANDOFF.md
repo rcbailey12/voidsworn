@@ -7,7 +7,7 @@ seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing und
 open work: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).
 
 **Who runs the board now (Ryan Dec 9 12:57 and 15:41 UTC).** Claude usage is spent until Saturday's reset (6 PM CT).
-Neon (Gemini on T3/Antigravity on the PC) runs the board until then, following contrib/neon/BOARD_BRIEF.md. When Claude is
+Neon (Gemini, one T3 thread in the t3_neon project) runs the board and watches the PC until then; Opus on Antigravity is for code reviews only (Ryan 15:44 UTC), following contrib/neon/BOARD_BRIEF.md. When Claude is
 back, a new Opus Board starts from this page.
 
 **Board mechanics.** Ruleset 28588337 needs All checks and one approval. Merge with `gh api -X PUT .../pulls/N/merge -f
@@ -36,7 +36,8 @@ three @PC cleanups; janitor trigger 250 GB, target 400. A waiter (board\repack_r
 relay2-mirror.git (53 GB of loose objects) in the next GPU-idle gap with 10 GB free RAM.
 
 **In flight (each PR's newest Board/Opus comment and issue body win):**
-- PR 3508 (3499 seal-worker crash): Ryan said merge; merge 589809f6 when its All checks is green, then close 3499.
+- PR 3508 merged (b1e51465, 3499 closed). PRs 3378 and 3500 now conflict with main in fx_death.gd: merge main into
+  codex/issue-3374, then into neon/issue-3495 after 3495 run 3 pushes.
 - PR 3485 (3394 requeue keeps passed steps): card waits on Ryan; on yes merge e827dc45, close 3394.
 - PR 3500 (3495 Eclipse EW-1 weapons): run 3 running (flak aim + proof output). BAKE3495 (E15 + D21_23) running at
   4a765fab, then Neon look, then Ryan R547. Merge after PR 3378.
