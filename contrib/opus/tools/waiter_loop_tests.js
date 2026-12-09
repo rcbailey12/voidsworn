@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const WAITER_PS1 = path.join(ROOT, 'tools/pc/waiter_loop.ps1');
@@ -20,9 +20,9 @@ const ISO_UTC_LINE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z /;
 let passed = 0;
 let failed = 0;
 
-function check(label, fn) {
+async function check(label, fn) {
   try {
-    fn();
+    await fn();
     passed++;
     console.log('PASS ' + label);
   } catch (err) {
@@ -97,7 +97,7 @@ function createFixture(baseTmp, name) {
   };
   fs.writeFileSync(statePath, JSON.stringify(initialState, null, 2), 'utf8');
 
-  // Fake gh shim (REST API only)
+  // Fake gh shim (REST API only, supports optional sleep/marker for timeout & lock tests)
   const ghJs = path.join(dir, 'fake_gh.js');
   fs.writeFileSync(ghJs, `'use strict';
 const fs = require('fs');
@@ -117,7 +117,12 @@ if (m) {
 m = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)$/.exec(endpoint);
 if (m) {
   const pr = state.pulls[m[1]];
-  if (!pr) { process.stderr.write('PR not found\\n'); process.exit(1); }
+  if (pr && pr._hangMs) {
+    if (pr._markerFile) fs.writeFileSync(pr._markerFile, String(process.pid), 'utf8');
+    setTimeout(() => { process.stdout.write(JSON.stringify({ state: 'open', merged: false, merged_at: null }) + '\\n'); process.exit(0); }, pr._hangMs);
+    return;
+  }
+  if (!pr || pr._error) { process.stderr.write((pr && pr._error) || 'PR not found\\n'); process.exit(1); }
   process.stdout.write(JSON.stringify(pr) + '\\n');
   process.exit(0);
 }
@@ -300,16 +305,17 @@ exit 0
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'waiter-loop-3517-'));
 
+async function main() {
 try {
   // ------------------------------------------------------------------ 1. Static PS 5.1 & safety contract
-  check('tools/pc/waiter_loop.ps1 passes PowerShell parser and PS 5.1 static lint with fail-closed guards', () => {
+  await check('tools/pc/waiter_loop.ps1 passes PowerShell parser and PS 5.1 static lint with fail-closed guards', () => {
     const src = fs.readFileSync(WAITER_PS1, 'utf8');
     assert.equal(src.includes('\u2014'), false, 'must contain zero em dashes');
     assert.equal(src.includes('\u2013'), false, 'must contain zero en dashes');
     const staticProbs = jobBatLint.lintPowerShellStatic(src, 'tools/pc/waiter_loop.ps1', 1);
     assert.deepEqual(staticProbs, [], staticProbs.join('\n'));
     assert.match(src, /Push-Location\s+-LiteralPath\b[^\r\n]*-ErrorAction\s+Stop/);
-    assert.match(src, /ConvertFrom-Json\s+-ErrorAction\s+Stop/);
+    assert.match(src, /ConvertFrom-Json\s+-InputObject\b[^\r\n]*-ErrorAction\s+Stop/);
     assert.match(src, /Move-Item\s+-LiteralPath\b[^\r\n]*-ErrorAction\s+Stop/);
     assert.doesNotMatch(src, /\bgraphql\b/i, 'must use GitHub REST API only, never GraphQL');
 
@@ -326,7 +332,7 @@ try {
   });
 
   // ------------------------------------------------------------------ 2. Full happy path + Neon look
-  check('full happy path: waiting_checks -> waiting_deps -> queued (CRLF) -> relaying (ls-remote verified) -> Neon look -> done', () => {
+  await check('full happy path: waiting_checks -> waiting_deps -> queued (CRLF) -> relaying (ls-remote verified) -> Neon look -> done', () => {
     const fx = createFixture(tmpRoot, 'happy-path');
     const pin = '1111111111111111111111111111111111111111';
     const ctrl = '2222222222222222222222222222222222222222';
@@ -489,7 +495,7 @@ try {
   });
 
   // ------------------------------------------------------------------ 3. Relay SHA verification fail-closed & fallback
-  check('relay verification fails closed on empty or mismatched ls-remote SHA and succeeds via relay2 fallback', () => {
+  await check('relay verification fails closed on empty or mismatched ls-remote SHA and succeeds via relay2 fallback', () => {
     const fx = createFixture(tmpRoot, 'relay-verify');
     const pin = '5555555555555555555555555555555555555555';
     const goodSha = '6666666666666666666666666666666666666666';
@@ -499,6 +505,7 @@ try {
     const outA = path.join(fx.vt, 'opusA', 'out_20261209_230000_1');
     fs.mkdirSync(outA, { recursive: true });
     fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
     fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_empty.bat'), '@echo off\r\n', 'ascii');
     fx.updateState(s => {
       s.relayPushMode = 'empty';
@@ -525,6 +532,7 @@ try {
     const outB = path.join(fx.vt, 'opusB', 'out_20261209_230000_1');
     fs.mkdirSync(outB, { recursive: true });
     fs.writeFileSync(path.join(outB, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outB, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
     fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_fb.bat'), '@echo off\r\n', 'ascii');
     fx.updateState(s => {
       s.relayPushMode = 'ok';
@@ -550,7 +558,7 @@ try {
   });
 
   // ------------------------------------------------------------------ 4. Branch-move, PR-merged, PR-closed, 24 h TTL
-  check('auto-retires cleanly on branch move, PR merged, PR closed, and 24 h TTL', () => {
+  await check('auto-retires cleanly on branch move, PR merged, PR closed, and 24 h TTL', () => {
     const fx = createFixture(tmpRoot, 'auto-retire');
     const pin = '8888888888888888888888888888888888888888';
     const moved = '9999999999999999999999999999999999999999';
@@ -598,7 +606,7 @@ try {
   });
 
   // ------------------------------------------------------------------ 5. Never pulls an already-queued bat
-  check('never pulls, overwrites, or deletes an already-queued bat on adopt, cancel, PR merge, or TTL expiry', () => {
+  await check('never pulls, overwrites, or deletes an already-queued bat on adopt, cancel, PR merge, or TTL expiry', () => {
     const fx = createFixture(tmpRoot, 'never-pull-bat');
     const pin = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     const sentinel = '@echo off\r\nrem PC_GPU_QUEUE=staged 6 8\r\nrem SENTINEL_DO_NOT_TOUCH\r\nexit /b 0\r\n';
@@ -670,7 +678,7 @@ try {
   });
 
   // ------------------------------------------------------------------ 6. Atomic persistence & fail-closed checks
-  check('atomic JSON persistence across restarts and fail-closed ConvertFrom-Json / Push-Location / Move-Item', () => {
+  await check('atomic JSON persistence across restarts and fail-closed ConvertFrom-Json / Push-Location / Move-Item', () => {
     const fx = createFixture(tmpRoot, 'atomic-failclosed');
     const pin = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
@@ -736,7 +744,7 @@ try {
   });
 
   // ------------------------------------------------------------------ 7. Multi-job coexistence in one process + daemon -ExitWhenEmpty
-  check('multi-job coexistence handles four concurrent lifecycles in one process and exits cleanly when empty', () => {
+  await check('multi-job coexistence handles four concurrent lifecycles in one process and exits cleanly when empty', () => {
     const fx = createFixture(tmpRoot, 'multi-job');
     const pinA = 'c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1';
     const pinB = 'c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2';
@@ -792,6 +800,7 @@ try {
     const outA = path.join(fx.board, 'out_20261209_235000_1');
     fs.mkdirSync(outA, { recursive: true });
     fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'status.txt'), `slot checkout head ${pinA}\r\n`, 'utf8');
     assert.equal(fx.runWaiter(['-Cancel', 'multi_d']).status, 0);
 
     const daemonRes = fx.runWaiter(['-PollSeconds', '1', '-ExitWhenEmpty', '-MaxTicks', '3']);
@@ -803,7 +812,7 @@ try {
   });
 
   // ------------------------------------------------------------------ 8. Event-pattern prereq, JW_STEP parens guard, red checks, bat_args guard
-  check('event-pattern prerequisites, JW_STEP parens rejection, fail_on_red_checks, and RULEBOOK 3.5 bat_args guard work fail-closed', () => {
+  await check('event-pattern prerequisites, JW_STEP parens rejection, fail_on_red_checks, and RULEBOOK 3.5 bat_args guard work fail-closed', () => {
     const fx = createFixture(tmpRoot, 'guards-and-events');
     const pin = 'e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1';
     const evPath = path.join(fx.board, 'board_events_1203.txt');
@@ -855,6 +864,251 @@ try {
     assert.equal(byId.get('w_evdep').state, 'queued');
     assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_evdep.bat')), true);
   });
+
+  // ------------------------------------------------------------------ 9. Artoo #1: fail closed when PR or branch-tip check fails
+  await check('Artoo 1: unreachable GitHub PR or branch-tip check holds job pending and never dispatches', () => {
+    const fx = createFixture(tmpRoot, 'artoo1-unreachable');
+    const pin = 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1';
+    const localBat = path.join(fx.board, 'job.bat');
+    fs.writeFileSync(localBat, '@echo off\r\nexit /b 0\r\n', 'ascii');
+
+    fx.updateState(s => {
+      s.branches['neon/pr-down'] = pin;
+      s.branches['neon/tip-down'] = 'FATAL';
+      s.pulls['7001'] = { _error: 'network error: GitHub unreachable' };
+      s.pulls['7002'] = { state: 'open', merged: false, merged_at: null };
+      // Checks are ALREADY green on the old pin, so only the fail-closed PR/tip hold can stop dispatch!
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+    });
+
+    const sp1 = path.join(fx.dir, 'sp1.json');
+    fs.writeFileSync(sp1, JSON.stringify({
+      id: 'w_pr_down', label: 'WPRDOWN', branch: 'neon/pr-down', pin, pr_number: 7001,
+      queue: { bat_name: 'q_pr_down.bat', bat_source: 'direct', bat_local_path: 'board/job.bat' },
+    }), 'utf8');
+    const sp2 = path.join(fx.dir, 'sp2.json');
+    fs.writeFileSync(sp2, JSON.stringify({
+      id: 'w_tip_down', label: 'WTIPDOWN', branch: 'neon/tip-down', pin, pr_number: 7002,
+      queue: { bat_name: 'q_tip_down.bat', bat_source: 'direct', bat_local_path: 'board/job.bat' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp1]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp2]).status, 0);
+
+    // Tick while GitHub PR poll / ls-remote fail -> BOTH must stay waiting_checks and queue NOTHING.
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    let byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_pr_down').state, 'waiting_checks', 'failed PR poll must hold pending');
+    assert.equal(byId.get('w_tip_down').state, 'waiting_checks', 'failed branch-tip poll must hold pending');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_pr_down.bat')), false, 'must not queue while PR poll failed');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_tip_down.bat')), false, 'must not queue while tip poll failed');
+
+    // Once GitHub recovers, next tick dispatches both cleanly.
+    fx.updateState(s => {
+      s.pulls['7001'] = { state: 'open', merged: false, merged_at: null };
+      s.branches['neon/tip-down'] = pin;
+    });
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_pr_down').state, 'queued');
+    assert.equal(byId.get('w_tip_down').state, 'queued');
+  });
+
+  // ------------------------------------------------------------------ 10. Artoo #2 + Gemini FETCH_HEAD: immutable per-waiter launchers
+  await check('Artoo 2 + FETCH_HEAD: shared repo launcher basename produces distinct immutable per-waiter launchers and refuses collision overwrite', () => {
+    const fx = createFixture(tmpRoot, 'artoo2-immutable');
+    const pin1 = '1010101010101010101010101010101010101010';
+    const pin2 = '2020202020202020202020202020202020202020';
+    const mainSha = '3030303030303030303030303030303030303030';
+    const script1 = '@echo off\nrem SCRIPT_VERSION_1\nexit /b 0\n';
+    const script2 = '@echo off\nrem SCRIPT_VERSION_2\nexit /b 0\n';
+
+    fx.updateState(s => {
+      s.branches['main'] = mainSha;
+      s.branches['neon/s1'] = pin1;
+      s.branches['neon/s2'] = pin2;
+      s.repoCommits[pin1] = true;
+      s.repoCommits[pin2] = true;
+      s.repoCommits[mainSha] = true;
+      s.repoFiles[`${pin1}:tools/pc/jobs/SHARED_JOB.bat`] = script1;
+      s.repoFiles[`${pin2}:tools/pc/jobs/SHARED_JOB.bat`] = script2;
+      s.checkRuns[pin1] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.checkRuns[pin2] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+    });
+
+    // Two waiters sharing tools/pc/jobs/SHARED_JOB.bat with NO explicit bat_dest_name (and control_pin='origin/main' -> FETCH_HEAD).
+    const sp1 = path.join(fx.dir, 'sp1.json');
+    fs.writeFileSync(sp1, JSON.stringify({
+      id: 'w_s1', label: 'WS1', branch: 'neon/s1', pin: pin1, control_pin: 'origin/main',
+      queue: { bat_name: 'q_s1.bat', job_dir: 'opus_shared', bat_source: 'repo', bat_repo_path: 'tools/pc/jobs/SHARED_JOB.bat', bat_args: '{pin} {control_pin}' },
+    }), 'utf8');
+    const sp2 = path.join(fx.dir, 'sp2.json');
+    fs.writeFileSync(sp2, JSON.stringify({
+      id: 'w_s2', label: 'WS2', branch: 'neon/s2', pin: pin2, control_pin: 'origin/main',
+      queue: { bat_name: 'q_s2.bat', job_dir: 'opus_shared', bat_source: 'repo', bat_repo_path: 'tools/pc/jobs/SHARED_JOB.bat', bat_args: '{pin} {control_pin}' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp1]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp2]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_s1').state, 'queued');
+    assert.equal(byId.get('w_s2').state, 'queued');
+    assert.equal(byId.get('w_s1').control_pin, mainSha, 'control_pin origin/main must resolve via FETCH_HEAD');
+    const t1 = byId.get('w_s1').queue.bat_target;
+    const t2 = byId.get('w_s2').queue.bat_target;
+    assert.notEqual(t1, t2, 'two waiters targeting same repo bat basename must get distinct immutable paths');
+    assert.match(path.basename(t1), /^SHARED_JOB_w_s1_10101010\.bat$/);
+    assert.match(path.basename(t2), /^SHARED_JOB_w_s2_20202020\.bat$/);
+    assert.match(fs.readFileSync(t1, 'utf8'), /SCRIPT_VERSION_1/);
+    assert.match(fs.readFileSync(t2, 'utf8'), /SCRIPT_VERSION_2/);
+
+    // A third waiter explicitly pointing bat_dest_name at w_s1's launcher with DIFFERENT content must fail closed without overwriting!
+    const sp3 = path.join(fx.dir, 'sp3.json');
+    fs.writeFileSync(sp3, JSON.stringify({
+      id: 'w_collide', label: 'WCOLLIDE', branch: 'neon/s2', pin: pin2,
+      queue: { bat_name: 'q_collide.bat', job_dir: 'opus_shared', bat_source: 'repo', bat_repo_path: 'tools/pc/jobs/SHARED_JOB.bat', bat_dest_name: path.basename(t1) },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp3]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const w3 = fx.readRegistry().waiters.find(w => w.id === 'w_collide');
+    assert.equal(w3.state, 'failed', 'colliding launcher with different content must fail closed');
+    assert.match(w3.result.reason, /refusing to overwrite existing launcher/);
+    assert.match(fs.readFileSync(t1, 'utf8'), /SCRIPT_VERSION_1/, 'existing launcher must remain untouched');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_collide.bat')), false, 'colliding waiter must not queue');
+  });
+
+  // ------------------------------------------------------------------ 11. Artoo #3: bound attempt + positive done PASS receipt
+  await check('Artoo 3: binds attempt to waiter/pin (ignoring unrelated newer out_*) and requires positive done PASS receipt', () => {
+    const fx = createFixture(tmpRoot, 'artoo3-binding');
+    const pinGood = '4141414141414141414141414141414141414141';
+    const pinOther = '4242424242424242424242424242424242424242';
+    const pinNoDone = '4343434343434343434343434343434343434343';
+    const pinUnrelated = '4444444444444444444444444444444444444444';
+
+    // Case A: job_dir has THIS waiter's older out_1 (pinGood, PASS) AND a NEWER unrelated out_2 (pinOther, FAILED).
+    const sharedDir = path.join(fx.vt, 'opus_bind');
+    const outMine = path.join(sharedDir, 'out_20261209_230000_1');
+    const outOther = path.join(sharedDir, 'out_20261209_235900_9');
+    fs.mkdirSync(outMine, { recursive: true });
+    fs.mkdirSync(outOther, { recursive: true });
+    fs.writeFileSync(path.join(outMine, 'status.txt'), `slot checkout head ${pinGood}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outMine, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outOther, 'status.txt'), `slot checkout head ${pinOther}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outOther, 'done.txt'), 'done FAILED: wrong job\r\n', 'utf8');
+    const olderTime = new Date(Date.now() - 60000);
+    const newerTime = new Date(Date.now() + 5000);
+    fs.utimesSync(outMine, olderTime, olderTime);
+    fs.utimesSync(outOther, newerTime, newerTime);
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_mine.bat'), '@echo off\r\n', 'ascii');
+
+    // Case B: matched out_* has NO done.txt -> must FAIL (never pass via -notmatch 'FAILED') and NOT start Neon look!
+    const noDoneDir = path.join(fx.vt, 'opus_nodone', 'out_20261209_231000_1');
+    fs.mkdirSync(noDoneDir, { recursive: true });
+    fs.writeFileSync(path.join(noDoneDir, 'status.txt'), `slot checkout head ${pinNoDone}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_nodone.bat'), '@echo off\r\n', 'ascii');
+
+    // Case C: only an unrelated out_* exists in job_dir -> must fail closed with attempt_dir=''
+    const unrelDir = path.join(fx.vt, 'opus_unrel', 'out_20261209_231500_1');
+    fs.mkdirSync(unrelDir, { recursive: true });
+    fs.writeFileSync(path.join(unrelDir, 'status.txt'), `slot checkout head ${pinOther}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(unrelDir, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_unrel.bat'), '@echo off\r\n', 'ascii');
+
+    const specs = [
+      { id: 'w_mine', label: 'WMINE', state: 'queued', pin: pinGood, queue: { bat_name: 'q_mine.bat', job_dir: 'opus_bind', queued_utc: '2026-12-09T00:00:00Z' } },
+      { id: 'w_nodone', label: 'WNODONE', state: 'queued', pin: pinNoDone, queue: { bat_name: 'q_nodone.bat', job_dir: 'opus_nodone', queued_utc: '2026-12-09T00:00:00Z' }, look: { enabled: true, branch: 'neon/no-look', brief: 'must not start' } },
+      { id: 'w_unrel', label: 'WUNREL', state: 'queued', pin: pinUnrelated, queue: { bat_name: 'q_unrel.bat', job_dir: 'opus_unrel', queued_utc: '2026-12-09T00:00:00Z' }, look: { enabled: true, branch: 'neon/no-look2', brief: 'must not start' } },
+    ];
+    for (const sp of specs) {
+      const p = path.join(fx.dir, sp.id + '.json');
+      fs.writeFileSync(p, JSON.stringify(sp), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', p]).status, 0);
+    }
+
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_mine').state, 'done', 'must bind to matching pin attempt and ignore newer unrelated out_*');
+    assert.equal(path.basename(byId.get('w_mine').result.attempt_dir), 'out_20261209_230000_1');
+    assert.equal(byId.get('w_nodone').state, 'failed', 'missing done.txt must fail (require positive PASS receipt)');
+    assert.equal(byId.get('w_unrel').state, 'failed', 'unrelated out_* must not bind or pass');
+    assert.equal(byId.get('w_unrel').result.attempt_dir, '');
+    assert.equal(fx.readState().t3Calls.length, 0, 'Neon look must not start on missing done.txt or unbound attempt');
+  });
+
+  // ------------------------------------------------------------------ 12. Artoo #4: bounded timeout + registry lock free during slow commands
+  await check('Artoo 4: bounded command deadline aborts hung external command and keeps registry lock free for concurrent -Add', async () => {
+    const fx = createFixture(tmpRoot, 'artoo4-timeout-lock');
+    const pin = '5151515151515151515151515151515151515151';
+    const markerFile = path.join(fx.dir, 'gh_started.marker');
+
+    fx.updateState(s => {
+      s.branches['neon/hung'] = pin;
+      s.pulls['8001'] = { _hangMs: 25000, _markerFile: markerFile };
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+    });
+
+    const sp = path.join(fx.dir, 'hung.json');
+    fs.writeFileSync(sp, JSON.stringify({
+      id: 'w_hung', label: 'WHUNG', branch: 'neon/hung', pin, pr_number: 8001,
+      queue: { bat_name: 'q_hung.bat' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp]).status, 0);
+
+    const psArgs = ['-NoProfile', '-NonInteractive'];
+    if (IS_WIN) psArgs.push('-ExecutionPolicy', 'Bypass');
+    psArgs.push('-File', WAITER_PS1, '-PcRoot', fx.vt, '-Once');
+    const sep = IS_WIN ? ';' : ':';
+    const env = {
+      ...process.env,
+      PC_RUNNER_TEST: '1',
+      PC_GPU_MODE: 'none',
+      PC_WAITER_FAKE_FREE_GB: '100',
+      PC_WAITER_CMD_TIMEOUT_SECONDS: '2',
+      FAKE_SHIM_STATE: fx.statePath,
+      PATH: path.dirname(fx.ghShim) + sep + (process.env.PATH || ''),
+    };
+
+    const sleep = ms => new Promise(res => setTimeout(res, ms));
+    const startedAt = Date.now();
+    const child = spawn(PS_EXE, psArgs, { cwd: fx.dir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let childOut = '';
+    child.stdout.on('data', b => { childOut += b; });
+    child.stderr.on('data', b => { childOut += b; });
+    const closePromise = new Promise(resolve => {
+      child.on('close', code => resolve(code));
+      child.on('error', err => resolve('ERR:' + err.message));
+    });
+
+    const waitStart = Date.now();
+    while (!fs.existsSync(markerFile) && Date.now() - waitStart < 10000) {
+      await sleep(50);
+    }
+    assert.equal(fs.existsSync(markerFile), true, 'hanging gh shim must have started');
+
+    // While gh is hanging inside Step-SingleWaiter, concurrent -Add must acquire waiters.json.lock immediately and succeed!
+    const concurrentAdd = fx.runWaiter(['-Add', '-Id', 'concurrent_added', '-Label', 'CONC', '-Pin', pin, '-Branch', 'neon/conc']);
+    assert.equal(concurrentAdd.status, 0, 'concurrent -Add must succeed while external command hangs: ' + concurrentAdd.out);
+
+    const exitCode = await Promise.race([
+      closePromise,
+      sleep(15000).then(() => 'TIMEOUT'),
+    ]);
+    const elapsedMs = Date.now() - startedAt;
+    if (exitCode === 'TIMEOUT') {
+      child.kill('SIGKILL');
+      assert.fail('waiter_loop -Once hung instead of timing out the 2 s external command');
+    }
+    assert.equal(exitCode, 0, 'waiter_loop -Once must exit 0 after timing out hung gh: ' + childOut);
+    assert.ok(elapsedMs < 15000, `bounded 2 s timeout must complete well before 25 s hang (took ${elapsedMs} ms)`);
+
+    const reg = fx.readRegistry();
+    const byId = new Map(reg.waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_hung').state, 'waiting_checks', 'timed-out PR check must hold job pending');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_hung.bat')), false, 'timed-out PR check must never queue bat');
+    assert.ok(byId.has('concurrent_added'), 'concurrently added waiter must be preserved in registry');
+    const logText = fs.readFileSync(path.join(fx.board, 'waiter_loop.log'), 'utf8');
+    assert.match(logText, /Command timed out after 2s/i, 'log must record bounded command timeout');
+  });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
@@ -863,3 +1117,9 @@ console.log(failed
   ? `FAIL: waiter_loop_tests had ${failed} failure(s) of ${passed + failed}`
   : `PASS: waiter_loop_tests passed all ${passed} Windows PS 5.1 / daemon fixture group(s)`);
 process.exit(failed ? 1 : 0);
+}
+
+main().catch(err => {
+  console.error('FAIL waiter_loop_tests unhandled: ' + (err && err.stack ? err.stack : String(err)));
+  process.exit(1);
+});

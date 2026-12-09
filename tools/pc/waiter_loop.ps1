@@ -227,7 +227,7 @@ function ConvertFrom-JsonStrict {
   }
   $parsed = $null
   try {
-    $parsed = $Text | ConvertFrom-Json -ErrorAction Stop
+    $parsed = ConvertFrom-Json -InputObject $Text -ErrorAction Stop
   } catch {
     throw "Invalid JSON ($Context): $($_.Exception.Message)"
   }
@@ -343,40 +343,183 @@ function Get-GhExe {
   return 'gh'
 }
 
+function Format-ProcessArgument([AllowEmptyString()][string]$Value) {
+  if ($null -eq $Value -or $Value.Length -eq 0) { return '""' }
+  if ($Value -notmatch '[\s"]') { return $Value }
+  $sb = New-Object System.Text.StringBuilder
+  $null = $sb.Append('"')
+  $bsCount = 0
+  for ($i = 0; $i -lt $Value.Length; $i++) {
+    $ch = $Value[$i]
+    if ($ch -eq '\') {
+      $bsCount++
+    } elseif ($ch -eq '"') {
+      if ($bsCount -gt 0) { $null = $sb.Append('\', $bsCount * 2); $bsCount = 0 }
+      $null = $sb.Append('\"')
+    } else {
+      if ($bsCount -gt 0) { $null = $sb.Append('\', $bsCount); $bsCount = 0 }
+      $null = $sb.Append($ch)
+    }
+  }
+  if ($bsCount -gt 0) { $null = $sb.Append('\', $bsCount * 2) }
+  $null = $sb.Append('"')
+  return $sb.ToString()
+}
+
+function Format-CmdBatchArgument([AllowEmptyString()][string]$Value) {
+  if ($null -eq $Value -or $Value.Length -eq 0) { return '""' }
+  $escaped = $Value.Replace('"', '\"')
+  return '"' + $escaped + '"'
+}
+
+function Resolve-ExternalExecutable([string]$Exe) {
+  if ([string]::IsNullOrWhiteSpace($Exe)) { return '' }
+  if (Test-Path -LiteralPath $Exe -PathType Leaf) {
+    return [IO.Path]::GetFullPath($Exe)
+  }
+  $found = Get-Command -Name $Exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($null -ne $found -and -not [string]::IsNullOrWhiteSpace($found.Source)) {
+    return [string]$found.Source
+  }
+  return ''
+}
+
+function Get-EffectiveCommandTimeout([int]$DefaultSeconds) {
+  if ($env:PC_RUNNER_TEST -eq '1' -and -not [string]::IsNullOrWhiteSpace($env:PC_WAITER_CMD_TIMEOUT_SECONDS)) {
+    $parsed = 0
+    if ([int]::TryParse($env:PC_WAITER_CMD_TIMEOUT_SECONDS, [ref]$parsed) -and $parsed -gt 0) {
+      return $parsed
+    }
+  }
+  if ($DefaultSeconds -le 0) { return 60 }
+  return $DefaultSeconds
+}
+
+function Stop-ExternalProcessTree([System.Diagnostics.Process]$Proc) {
+  if ($null -eq $Proc) { return }
+  $isUnix = ($PSVersionTable.Platform -eq 'Unix')
+  if ($isUnix) {
+    try { $Proc.Kill($true) } catch { try { $Proc.Kill() } catch { } }
+    return
+  }
+  try {
+    $kpsi = New-Object System.Diagnostics.ProcessStartInfo
+    $kpsi.FileName = 'taskkill.exe'
+    $kpsi.Arguments = "/PID $($Proc.Id) /T /F"
+    $kpsi.UseShellExecute = $false
+    $kpsi.CreateNoWindow = $true
+    $kpsi.RedirectStandardOutput = $true
+    $kpsi.RedirectStandardError = $true
+    $kp = [System.Diagnostics.Process]::Start($kpsi)
+    if ($null -ne $kp) {
+      $null = $kp.WaitForExit(5000)
+      $kp.Dispose()
+    }
+  } catch { }
+  try {
+    if (-not $Proc.HasExited) { $Proc.Kill() }
+  } catch { }
+}
+
 function Invoke-ExternalCmd {
   param(
     [Parameter(Mandatory)][string]$Exe,
     [string[]]$CmdArgs = @(),
-    [string]$StdinText = $null
+    [string]$StdinText = $null,
+    [int]$TimeoutSeconds = 60
   )
-  $prevEap = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
-  try {
-    $global:LASTEXITCODE = 0
-    $rawOut = if ($null -ne $StdinText) {
-      $StdinText | & $Exe @CmdArgs 2>&1
-    } else {
-      & $Exe @CmdArgs 2>&1
+  $resolved = Resolve-ExternalExecutable $Exe
+  if ([string]::IsNullOrWhiteSpace($resolved)) {
+    $msg = "Executable not found: $Exe"
+    return [ordered]@{
+      ExitCode = 127
+      TimedOut = $false
+      Stdout   = ''
+      Stderr   = $msg
+      Combined = $msg
     }
-    $code = if ($null -eq $LASTEXITCODE) { 0 } else { [int]$LASTEXITCODE }
-    $stdoutLines = New-Object 'System.Collections.Generic.List[string]'
-    $stderrLines = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($item in @($rawOut)) {
-      if ($null -eq $item) { continue }
-      if ($item -is [System.Management.Automation.ErrorRecord]) {
-        $stderrLines.Add($item.ToString())
-      } else {
-        $stdoutLines.Add([string]$item)
+  }
+  $deadlineSec = Get-EffectiveCommandTimeout $TimeoutSeconds
+  $isUnix = ($PSVersionTable.Platform -eq 'Unix')
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.StandardOutputEncoding = $script:Utf8NoBom
+  $psi.StandardErrorEncoding = $script:Utf8NoBom
+  $psi.WorkingDirectory = (Get-Location).ProviderPath
+  if ($null -ne $StdinText) {
+    $psi.RedirectStandardInput = $true
+  }
+  if (-not $isUnix -and $resolved -match '\.(?:cmd|bat)$') {
+    $psi.FileName = if (-not [string]::IsNullOrWhiteSpace($env:ComSpec)) { $env:ComSpec } else { 'cmd.exe' }
+    $argParts = New-Object 'System.Collections.Generic.List[string]'
+    $argParts.Add('"' + $resolved + '"')
+    foreach ($a in @($CmdArgs)) {
+      $argParts.Add((Format-CmdBatchArgument ([string]$a)))
+    }
+    $psi.Arguments = '/d /c "' + ($argParts.ToArray() -join ' ') + '"'
+  } else {
+    $psi.FileName = $resolved
+    $argParts = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($a in @($CmdArgs)) {
+      $argParts.Add((Format-ProcessArgument ([string]$a)))
+    }
+    $psi.Arguments = ($argParts.ToArray() -join ' ')
+  }
+
+  $proc = [System.Diagnostics.Process]::Start($psi)
+  if ($null -eq $proc) {
+    $msg = "Failed to start executable: $resolved"
+    return [ordered]@{ ExitCode = 126; TimedOut = $false; Stdout = ''; Stderr = $msg; Combined = $msg }
+  }
+  try {
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    if ($null -ne $StdinText) {
+      $inBytes = $script:Utf8NoBom.GetBytes($StdinText)
+      $proc.StandardInput.BaseStream.Write($inBytes, 0, $inBytes.Length)
+      $proc.StandardInput.BaseStream.Flush()
+      $proc.StandardInput.Close()
+    }
+    $exited = $proc.WaitForExit($deadlineSec * 1000)
+    if (-not $exited) {
+      Stop-ExternalProcessTree $proc
+      $null = $proc.WaitForExit(3000)
+      try { $null = $outTask.Wait(1000) } catch { }
+      try { $null = $errTask.Wait(1000) } catch { }
+      $partialOut = if ($outTask.IsCompleted -and -not $outTask.IsFaulted) { $outTask.Result.TrimEnd("`r", "`n") } else { '' }
+      $timeoutMsg = "Command timed out after ${deadlineSec}s: $Exe"
+      $combined = if ([string]::IsNullOrWhiteSpace($partialOut)) { $timeoutMsg } else { "$partialOut`n$timeoutMsg" }
+      return [ordered]@{
+        ExitCode = 124
+        TimedOut = $true
+        Stdout   = $partialOut
+        Stderr   = $timeoutMsg
+        Combined = $combined
       }
     }
+    $null = $outTask.Wait(5000)
+    $null = $errTask.Wait(5000)
+    $stdoutText = if ($outTask.IsCompleted -and -not $outTask.IsFaulted) { $outTask.Result.TrimEnd("`r", "`n") } else { '' }
+    $stderrText = if ($errTask.IsCompleted -and -not $errTask.IsFaulted) { $errTask.Result.TrimEnd("`r", "`n") } else { '' }
+    $combinedText = if ([string]::IsNullOrWhiteSpace($stdoutText)) {
+      $stderrText
+    } elseif ([string]::IsNullOrWhiteSpace($stderrText)) {
+      $stdoutText
+    } else {
+      "$stdoutText`n$stderrText"
+    }
     return [ordered]@{
-      ExitCode = $code
-      Stdout   = ($stdoutLines.ToArray() -join "`n")
-      Stderr   = ($stderrLines.ToArray() -join "`n")
-      Combined = ((@($stdoutLines.ToArray()) + @($stderrLines.ToArray())) -join "`n")
+      ExitCode = [int]$proc.ExitCode
+      TimedOut = $false
+      Stdout   = $stdoutText
+      Stderr   = $stderrText
+      Combined = $combinedText
     }
   } finally {
-    $ErrorActionPreference = $prevEap
+    $proc.Dispose()
   }
 }
 
@@ -388,7 +531,8 @@ function Get-PowerShellExe {
 function Invoke-ScriptOrCmd {
   param(
     [Parameter(Mandatory)][string]$Target,
-    [string[]]$CmdArgs = @()
+    [string[]]$CmdArgs = @(),
+    [int]$TimeoutSeconds = 900
   )
   if ($Target -match '\.ps1$') {
     $psExe = Get-PowerShellExe
@@ -396,9 +540,9 @@ function Invoke-ScriptOrCmd {
     if ($PSVersionTable.Platform -ne 'Unix') { $psArgs += @('-ExecutionPolicy', 'Bypass') }
     $psArgs += @('-File', $Target)
     $psArgs += $CmdArgs
-    return (Invoke-ExternalCmd -Exe $psExe -CmdArgs $psArgs)
+    return (Invoke-ExternalCmd -Exe $psExe -CmdArgs $psArgs -TimeoutSeconds $TimeoutSeconds)
   }
-  return (Invoke-ExternalCmd -Exe $Target -CmdArgs $CmdArgs)
+  return (Invoke-ExternalCmd -Exe $Target -CmdArgs $CmdArgs -TimeoutSeconds $TimeoutSeconds)
 }
 
 function Get-RepoUrl([System.Collections.IDictionary]$Cfg, [string]$RepoName) {
@@ -713,6 +857,8 @@ function Normalize-WaiterSpec {
       adopted_existing      = ($qIn.Contains('adopted_existing') -and [bool]$qIn['adopted_existing'])
       bat_target            = if ($qIn.Contains('bat_target')) { [string]$qIn['bat_target'] } else { '' }
       bat_args_expanded     = if ($qIn.Contains('bat_args_expanded')) { [string]$qIn['bat_args_expanded'] } else { '' }
+      attempt_receipt_path  = if ($qIn.Contains('attempt_receipt_path')) { [string]$qIn['attempt_receipt_path'] } else { '' }
+      allow_unbound_attempt = ($qIn.Contains('allow_unbound_attempt') -and [bool]$qIn['allow_unbound_attempt'])
     }
   }
 
@@ -902,14 +1048,9 @@ function Get-FreeDiskGb([System.Collections.IDictionary]$Cfg) {
   if ($env:PC_RUNNER_TEST -eq '1' -and -not [string]::IsNullOrWhiteSpace($env:PC_WAITER_FAKE_FREE_GB)) {
     return [double]::Parse($env:PC_WAITER_FAKE_FREE_GB, [Globalization.CultureInfo]::InvariantCulture)
   }
-  $isUnix = ($PSVersionTable.Platform -eq 'Unix')
-  if ($isUnix) {
-    $rootPath = [IO.Path]::GetPathRoot($Cfg['PcRoot'])
-    $driveInfo = New-Object System.IO.DriveInfo($rootPath)
-    return [math]::Round(($driveInfo.AvailableFreeSpace / 1GB), 2)
-  }
-  $drive = Get-PSDrive -Name 'C' -ErrorAction Stop
-  return [math]::Round(($drive.Free / 1GB), 2)
+  $rootPath = [IO.Path]::GetPathRoot($Cfg['PcRoot'])
+  $driveInfo = New-Object System.IO.DriveInfo($rootPath)
+  return [math]::Round(($driveInfo.AvailableFreeSpace / 1GB), 2)
 }
 
 function Test-GodotImportRunning {
@@ -918,8 +1059,8 @@ function Test-GodotImportRunning {
   }
   if ($PSVersionTable.Platform -eq 'Unix') { return $false }
   try {
-    $procs = @(Get-CimInstance Win32_Process -Filter "Name like 'Godot%'" -ErrorAction Stop)
-    return (@($procs | Where-Object { $_.CommandLine -match '--import' }).Count -gt 0)
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name like 'Godot%' and CommandLine like '%--import%'" -ErrorAction Stop)
+    return ($procs.Count -gt 0)
   } catch {
     return $false
   }
@@ -1019,7 +1160,9 @@ function Test-WaiterAutoRetire {
     [switch]$IsDryRun
   )
   $state = [string]$Waiter['state']
-  if ($state -in $script:TerminalStates) { return $true }
+  if ($state -in $script:TerminalStates) {
+    return [ordered]@{ Retired = $true; Hold = $false; Reason = 'already terminal' }
+  }
 
   $idVal = [string]$Waiter['id']
   $labelVal = [string]$Waiter['label']
@@ -1037,35 +1180,37 @@ function Test-WaiterAutoRetire {
     Set-WaiterTerminal -Waiter $Waiter -NewState 'expired' -Reason $reason `
       -EventMessage "$labelVal EXPIRED ($idVal): TTL ${ttlHours}h exceeded (was $state)$batNote" `
       -Cfg $Cfg -IsDryRun:$IsDryRun
-    return $true
+    return [ordered]@{ Retired = $true; Hold = $false; Reason = $reason }
   }
 
-  # 2. Target PR merged or closed check (while waiting or queued; never pulls a queued bat)
+  # 2. Target PR merged or closed check (fail closed: hold pending if GitHub is unreachable)
   if ($state -in @('waiting_checks', 'waiting_deps', 'queued') -and $null -ne $Waiter['pr_number'] -and [int]$Waiter['pr_number'] -gt 0) {
     $prCheck = Test-PrStillOpen -RepoName ([string]$Waiter['repo']) -PrNum ([int]$Waiter['pr_number'])
     if (-not $prCheck['Ok']) {
-      Write-WaiterLog -Cfg $Cfg -Message "$idVal PR #$($Waiter['pr_number']) poll failed (will retry): $($prCheck['Error'])"
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal PR #$($Waiter['pr_number']) poll failed (holding pending): $($prCheck['Error'])"
+      return [ordered]@{ Retired = $false; Hold = $true; Reason = "PR #$($Waiter['pr_number']) check unavailable" }
     } elseif (-not $prCheck['Open']) {
       $reason = "$($prCheck['Reason']) (was $state)$batNote"
       Set-WaiterTerminal -Waiter $Waiter -NewState 'expired' -Reason $reason `
         -EventMessage "$labelVal EXPIRED ($idVal): $($prCheck['Reason']) (was $state)$batNote" `
         -Cfg $Cfg -IsDryRun:$IsDryRun
-      return $true
+      return [ordered]@{ Retired = $true; Hold = $false; Reason = $reason }
     }
   }
 
-  # 3. Branch tip move check (before queueing)
+  # 3. Branch tip move check (before queueing; fail closed: hold pending if ls-remote fails)
   if ($state -in @('waiting_checks', 'waiting_deps') -and -not [string]::IsNullOrWhiteSpace([string]$Waiter['branch']) -and -not [string]::IsNullOrWhiteSpace([string]$Waiter['pin'])) {
     $repoUrl = Get-RepoUrl -Cfg $Cfg -RepoName ([string]$Waiter['repo'])
     $tipCheck = Get-RemoteBranchSha -RemoteUrl $repoUrl -BranchName ([string]$Waiter['branch'])
     if (-not $tipCheck['Ok']) {
-      Write-WaiterLog -Cfg $Cfg -Message "$idVal branch tip check failed (will retry): $($tipCheck['Error'])"
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal branch tip check failed (holding pending): $($tipCheck['Error'])"
+      return [ordered]@{ Retired = $false; Hold = $true; Reason = "branch tip check unavailable" }
     } elseif (-not $tipCheck['Exists']) {
       $reason = "branch $($Waiter['branch']) deleted on remote"
       Set-WaiterTerminal -Waiter $Waiter -NewState 'expired' -Reason $reason `
         -EventMessage "$labelVal not run ($idVal): $reason" `
         -Cfg $Cfg -IsDryRun:$IsDryRun
-      return $true
+      return [ordered]@{ Retired = $true; Hold = $false; Reason = $reason }
     } elseif ($tipCheck['Sha'] -cne [string]$Waiter['pin']) {
       $got8 = $tipCheck['Sha'].Substring(0, 8)
       $pin8 = ([string]$Waiter['pin']).Substring(0, 8)
@@ -1073,11 +1218,11 @@ function Test-WaiterAutoRetire {
       Set-WaiterTerminal -Waiter $Waiter -NewState 'expired' -Reason $reason `
         -EventMessage "$labelVal not run ($idVal): $reason" `
         -Cfg $Cfg -IsDryRun:$IsDryRun
-      return $true
+      return [ordered]@{ Retired = $true; Hold = $false; Reason = $reason }
     }
   }
 
-  return $false
+  return [ordered]@{ Retired = $false; Hold = $false; Reason = '' }
 }
 
 function Test-BatAlreadyQueued {
@@ -1147,12 +1292,16 @@ function Invoke-QueueStep {
 
   if ($ctrlPin -ceq 'origin/main') {
     $gitExe = Get-GitExe
-    $null = Invoke-ExternalCmd -Exe $gitExe -CmdArgs @('-C', $boardRepo, 'fetch', '-q', 'origin', 'main')
-    $rp = Invoke-ExternalCmd -Exe $gitExe -CmdArgs @('-C', $boardRepo, 'rev-parse', 'origin/main')
+    $ft = Invoke-ExternalCmd -Exe $gitExe -CmdArgs @('-C', $boardRepo, 'fetch', '-q', 'origin', 'main') -TimeoutSeconds 120
+    if ($ft['ExitCode'] -ne 0) {
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal git fetch origin main failed (holding pending): $($ft['Combined'].Trim())"
+      return $false
+    }
+    $rp = Invoke-ExternalCmd -Exe $gitExe -CmdArgs @('-C', $boardRepo, 'rev-parse', 'FETCH_HEAD')
     $resolvedCtrl = $rp['Stdout'].Trim()
     if ($rp['ExitCode'] -ne 0 -or $resolvedCtrl -cnotmatch '\A[0-9a-f]{40}\z') {
-      Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "could not resolve control_pin origin/main in $boardRepo" `
-        -EventMessage "$labelVal not run ($idVal): bad origin/main in board repo ($resolvedCtrl)" -Cfg $Cfg -IsDryRun:$IsDryRun
+      Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "could not resolve control_pin FETCH_HEAD in $boardRepo" `
+        -EventMessage "$labelVal not run ($idVal): bad FETCH_HEAD in board repo ($resolvedCtrl)" -Cfg $Cfg -IsDryRun:$IsDryRun
       return $true
     }
     $ctrlPin = $resolvedCtrl
@@ -1203,10 +1352,16 @@ function Invoke-QueueStep {
       return $true
     }
     $preparedBatText = ConvertTo-Crlf $show['Stdout']
+    $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
     $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
       Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
     } else {
-      [IO.Path]::GetFileName($repoRel)
+      $srcLeaf = [IO.Path]::GetFileName($repoRel)
+      $stem = [IO.Path]::GetFileNameWithoutExtension($srcLeaf)
+      $ext = [IO.Path]::GetExtension($srcLeaf)
+      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
+      $suf = if (-not [string]::IsNullOrWhiteSpace($pin8)) { "${safeId}_${pin8}" } else { $safeId }
+      "${stem}_${suf}${ext}"
     }
     $targetBat = Join-Path $jobDirFull $destName
   } elseif ($batSource -ceq 'file') {
@@ -1217,10 +1372,16 @@ function Invoke-QueueStep {
       return $true
     }
     $preparedBatText = ConvertTo-Crlf ([IO.File]::ReadAllText($srcPath))
+    $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
     $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
       Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
     } else {
-      [IO.Path]::GetFileName($srcPath)
+      $srcLeaf = [IO.Path]::GetFileName($srcPath)
+      $stem = [IO.Path]::GetFileNameWithoutExtension($srcLeaf)
+      $ext = [IO.Path]::GetExtension($srcLeaf)
+      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
+      $suf = if (-not [string]::IsNullOrWhiteSpace($pin8)) { "${safeId}_${pin8}" } else { $safeId }
+      "${stem}_${suf}${ext}"
     }
     $targetBat = Join-Path $jobDirFull $destName
   } else {
@@ -1246,6 +1407,8 @@ function Invoke-QueueStep {
     }
   }
 
+  $safeIdForReceipt = ($idVal -replace '[^A-Za-z0-9._-]', '_')
+  $receiptPath = Join-Path $jobDirFull ".waiter_attempt_${safeIdForReceipt}.txt"
   $expandedArgs = Expand-WaiterTokens -Template ([string]$q['bat_args']) -Tokens $tokens
   $callLine = if ([string]::IsNullOrWhiteSpace($expandedArgs)) {
     "call `"$targetBat`""
@@ -1261,6 +1424,8 @@ function Invoke-QueueStep {
     '@echo off',
     [string]$q['queue_header'],
     $commentLine,
+    "set `"PC_WAITER_ID=$idVal`"",
+    "set `"PC_WAITER_ATTEMPT_RECEIPT=$receiptPath`"",
     $callLine,
     'exit /b %ERRORLEVEL%'
   )
@@ -1272,11 +1437,54 @@ function Invoke-QueueStep {
     return $false
   }
 
+  # Immutable per-waiter launcher rule (Artoo #2): refuse to overwrite an existing launcher with different content.
   if ($null -ne $preparedBatText) {
     if (-not (Test-Path -LiteralPath $jobDirFull -PathType Container)) {
       $null = [IO.Directory]::CreateDirectory($jobDirFull)
     }
-    [IO.File]::WriteAllText($targetBat, $preparedBatText, $script:AsciiEnc)
+    $newBytes = $script:AsciiEnc.GetBytes($preparedBatText)
+    if (Test-Path -LiteralPath $targetBat -PathType Leaf) {
+      $existingBytes = [IO.File]::ReadAllBytes($targetBat)
+      $same = ($existingBytes.Length -eq $newBytes.Length)
+      if ($same) {
+        for ($bi = 0; $bi -lt $newBytes.Length; $bi++) {
+          if ($existingBytes[$bi] -ne $newBytes[$bi]) { $same = $false; break }
+        }
+      }
+      if (-not $same) {
+        Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
+          -Reason "refusing to overwrite existing launcher with different content: $targetBat" `
+          -EventMessage "$labelVal not run ($idVal): immutable launcher collision at $targetBat" `
+          -Cfg $Cfg -IsDryRun:$IsDryRun
+        return $true
+      }
+    } else {
+      try {
+        $fsOut = [IO.File]::Open($targetBat, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+          $fsOut.Write($newBytes, 0, $newBytes.Length)
+        } finally {
+          $fsOut.Dispose()
+        }
+      } catch [IO.IOException] {
+        # Another writer created it concurrently; verify exact bytes or fail closed.
+        if (-not (Test-Path -LiteralPath $targetBat -PathType Leaf)) { throw }
+        $existingBytes = [IO.File]::ReadAllBytes($targetBat)
+        $same = ($existingBytes.Length -eq $newBytes.Length)
+        if ($same) {
+          for ($bi = 0; $bi -lt $newBytes.Length; $bi++) {
+            if ($existingBytes[$bi] -ne $newBytes[$bi]) { $same = $false; break }
+          }
+        }
+        if (-not $same) {
+          Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
+            -Reason "refusing to overwrite existing launcher with different content: $targetBat" `
+            -EventMessage "$labelVal not run ($idVal): immutable launcher collision at $targetBat" `
+            -Cfg $Cfg -IsDryRun:$IsDryRun
+          return $true
+        }
+      }
+    }
   }
 
   if (-not (Test-Path -LiteralPath $queueRoot -PathType Container)) {
@@ -1324,6 +1532,7 @@ function Invoke-QueueStep {
   $q['queued_utc'] = $nowIso
   $q['bat_target'] = $targetBat
   $q['bat_args_expanded'] = $expandedArgs
+  $q['attempt_receipt_path'] = $receiptPath
   $null = Write-WaiterEvent -Cfg $Cfg -Message "$labelVal queued ($idVal, $($q['queue_header'])): $batName" -IsDryRun:$IsDryRun
   return $true
 }
@@ -1530,7 +1739,7 @@ function Start-NeonLook {
         '--worktree', $mainSha,
         '--branch', $lookBranch,
         '--json', '.', '-'
-      ) -StdinText $brief
+      ) -StdinText $brief -TimeoutSeconds 120
       return [ordered]@{ ExistsLocal = $false; StartOut = $cmdOut }
     }
   } catch {
@@ -1569,6 +1778,130 @@ function Start-NeonLook {
   return $true
 }
 
+function Resolve-BoundAttemptDir {
+  param(
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg,
+    [Parameter(Mandatory)][string]$JobDirFull
+  )
+  $idVal = [string]$Waiter['id']
+  $q = $Waiter['queue']
+  $pin = [string]$Waiter['pin']
+  $ctrlPin = [string]$Waiter['control_pin']
+  $batName = [string]$q['bat_name']
+
+  # Priority 1: Explicit per-waiter attempt receipt file (written via PC_WAITER_ATTEMPT_RECEIPT).
+  $receiptPath = if ($q.Contains('attempt_receipt_path')) { [string]$q['attempt_receipt_path'] } else { '' }
+  if (-not [string]::IsNullOrWhiteSpace($receiptPath) -and (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
+    $rawRec = ([IO.File]::ReadAllText($receiptPath, $script:Utf8NoBom)).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($rawRec)) {
+      $candPath = if ([IO.Path]::IsPathRooted($rawRec)) { $rawRec } else { Join-Path $JobDirFull $rawRec }
+      $resolvedCand = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $candPath -Label 'attempt_receipt_path'
+      if (Test-Path -LiteralPath $resolvedCand -PathType Container) {
+        return [ordered]@{ Found = $true; Path = $resolvedCand; Method = 'receipt_file'; Error = '' }
+      }
+      return [ordered]@{ Found = $false; Path = ''; Method = 'receipt_file'; Error = "attempt receipt names missing folder: $resolvedCand" }
+    }
+  }
+
+  if ([string]::IsNullOrWhiteSpace($JobDirFull) -or -not (Test-Path -LiteralPath $JobDirFull -PathType Container)) {
+    return [ordered]@{ Found = $false; Path = ''; Method = 'none'; Error = "job directory does not exist: $JobDirFull" }
+  }
+
+  $queuedAt = if (-not [string]::IsNullOrWhiteSpace([string]$q['queued_utc'])) {
+    (Parse-IsoUtc ([string]$q['queued_utc']) "$idVal.queued_utc").AddMinutes(-1).UtcDateTime
+  } else {
+    [DateTime]::MinValue
+  }
+
+  $outs = @(Get-ChildItem -LiteralPath $JobDirFull -Directory -Filter 'out_*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTimeUtc -ge $queuedAt } |
+    Sort-Object -Property LastWriteTimeUtc -Descending)
+
+  if ($outs.Count -eq 0) {
+    return [ordered]@{ Found = $false; Path = ''; Method = 'none'; Error = "no out_* attempt directory in $JobDirFull since $queuedAt" }
+  }
+
+  # Priority 2: Explicit waiter_id.txt / .waiter_id marker inside an out_* folder.
+  $waiterMatched = New-Object 'System.Collections.Generic.List[string]'
+  $pinMatched = New-Object 'System.Collections.Generic.List[string]'
+  $unboundClean = New-Object 'System.Collections.Generic.List[string]'
+
+  foreach ($cand in $outs) {
+    $dirPath = $cand.FullName
+    $otherOwner = $false
+    foreach ($markerName in @('waiter_id.txt', '.waiter_id')) {
+      $mp = Join-Path $dirPath $markerName
+      if (Test-Path -LiteralPath $mp -PathType Leaf) {
+        $owner = ([IO.File]::ReadAllText($mp, $script:Utf8NoBom)).Trim()
+        if ($owner -ceq $idVal) {
+          $waiterMatched.Add($dirPath)
+          $otherOwner = $false
+          break
+        } elseif (-not [string]::IsNullOrWhiteSpace($owner)) {
+          $otherOwner = $true
+          break
+        }
+      }
+    }
+    if ($otherOwner -or $waiterMatched.Contains($dirPath)) { continue }
+
+    # Priority 3: status.txt binding (PC_WAITER_ID, queue bat name, or exact head/bench checkout pin).
+    $statusPath = Join-Path $dirPath 'status.txt'
+    if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
+      $sText = [IO.File]::ReadAllText($statusPath, $script:Utf8NoBom)
+      if ($sText -cmatch ("PC_WAITER_ID=$([regex]::Escape($idVal))(?:\r|\n|\s|$)") -or
+          (-not [string]::IsNullOrWhiteSpace($batName) -and $sText.Contains($batName))) {
+        $waiterMatched.Add($dirPath)
+        continue
+      }
+      if ($sText -cmatch 'PC_WAITER_ID=([A-Za-z0-9._-]+)' -and $Matches[1] -cne $idVal) {
+        continue
+      }
+      $headPins = New-Object 'System.Collections.Generic.List[string]'
+      $ctrlPins = New-Object 'System.Collections.Generic.List[string]'
+      foreach ($sLine in @($sText -split '\r?\n')) {
+        if ($sLine -cmatch '(?:slot )?checkout (head|bench) ([0-9a-f]{40})') {
+          $headPins.Add($Matches[2])
+        } elseif ($sLine -cmatch '(?:slot )?checkout control ([0-9a-f]{40})') {
+          $ctrlPins.Add($Matches[1])
+        }
+      }
+      if ($headPins.Count -gt 0) {
+        if ([string]::IsNullOrWhiteSpace($pin)) { continue }
+        $allHeadMatch = ($headPins | Where-Object { $_ -cne $pin }).Count -eq 0
+        $allCtrlMatch = ([string]::IsNullOrWhiteSpace($ctrlPin) -or $ctrlPin -ceq 'origin/main' -or ($ctrlPins | Where-Object { $_ -cne $ctrlPin }).Count -eq 0)
+        if ($allHeadMatch -and $allCtrlMatch) {
+          $pinMatched.Add($dirPath)
+        }
+        continue
+      }
+      if (-not [string]::IsNullOrWhiteSpace($pin) -and $sText.Contains($pin)) {
+        $pinMatched.Add($dirPath)
+        continue
+      }
+    }
+
+    $unboundClean.Add($dirPath)
+  }
+
+  if ($waiterMatched.Count -gt 0) {
+    return [ordered]@{ Found = $true; Path = $waiterMatched[0]; Method = 'waiter_marker'; Error = '' }
+  }
+  if ($pinMatched.Count -gt 0) {
+    return [ordered]@{ Found = $true; Path = $pinMatched[0]; Method = 'status_pin'; Error = '' }
+  }
+  if ([bool]$q['allow_unbound_attempt'] -and $unboundClean.Count -eq 1) {
+    return [ordered]@{ Found = $true; Path = $unboundClean[0]; Method = 'unbound_explicit'; Error = '' }
+  }
+  return [ordered]@{
+    Found  = $false
+    Path   = ''
+    Method = 'none'
+    Error  = "no out_* attempt bound to waiter '$idVal' / pin '$pin' in $JobDirFull (candidates=$($outs.Count), unbound=$($unboundClean.Count))"
+  }
+}
+
 function Step-SingleWaiter {
   param(
     [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
@@ -1585,9 +1918,13 @@ function Step-SingleWaiter {
     return $false
   }
 
-  # Always evaluate TTL, PR closed/merged, and branch-move auto-retire first.
-  if (Test-WaiterAutoRetire -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun) {
+  # Always evaluate TTL, PR closed/merged, and branch-move guards first (fail closed: Hold stops dispatch).
+  $guard = Test-WaiterAutoRetire -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun
+  if ($guard['Retired']) {
     return $true
+  }
+  if ($guard['Hold']) {
+    return $false
   }
 
   # State machine: allow cascading ready transitions within one tick (bounded to 4 hops).
@@ -1722,25 +2059,16 @@ function Step-SingleWaiter {
       $Waiter['result']['queue_failed'] = $isFailed
       $Waiter['result']['finished_queue_bat'] = $finishedBat
 
-      # Locate newest out_* attempt directory in job_dir
+      # Locate the out_* attempt directory bound to THIS queue job (Artoo #3: never blindly pick newest $outs[-1]).
       $jobDirFull = if (-not [string]::IsNullOrWhiteSpace([string]$q['job_dir'])) {
         Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['job_dir']) -Label 'queue.job_dir'
       } else { $Cfg['BoardDir'] }
-      $attemptDir = ''
-      if (-not [string]::IsNullOrWhiteSpace($jobDirFull) -and (Test-Path -LiteralPath $jobDirFull -PathType Container)) {
-        $queuedAt = if (-not [string]::IsNullOrWhiteSpace([string]$q['queued_utc'])) {
-          (Parse-IsoUtc ([string]$q['queued_utc']) "$idVal.queued_utc").AddMinutes(-1).UtcDateTime
-        } else {
-          [DateTime]::MinValue
-        }
-        $outs = @(Get-ChildItem -LiteralPath $jobDirFull -Directory -Filter 'out_*' -ErrorAction SilentlyContinue |
-          Where-Object { $_.LastWriteTimeUtc -ge $queuedAt } |
-          Sort-Object -Property LastWriteTimeUtc)
-        if ($outs.Count -gt 0) {
-          $attemptDir = $outs[-1].FullName
-        }
-      }
+      $bound = Resolve-BoundAttemptDir -Waiter $Waiter -Cfg $Cfg -JobDirFull $jobDirFull
+      $attemptDir = if ($bound['Found']) { [string]$bound['Path'] } else { '' }
       $Waiter['result']['attempt_dir'] = $attemptDir
+      if (-not $bound['Found']) {
+        $Waiter['result']['reason'] = [string]$bound['Error']
+      }
 
       # Read done.txt and gate_over.txt
       $doneLine = 'no done.txt'
@@ -1819,18 +2147,20 @@ function Step-SingleWaiter {
           $null = [IO.Directory]::CreateDirectory($stageFull)
           if (-not [string]::IsNullOrWhiteSpace($attemptDir) -and (Test-Path -LiteralPath $attemptDir -PathType Container)) {
             $allowedExt = @('.md', '.jsonl', '.txt', '.json', '.png', '.jpg', '.csv', '.log')
-            $allFiles = @(Get-ChildItem -LiteralPath $attemptDir -Recurse -File -ErrorAction SilentlyContinue)
-            foreach ($f in $allFiles) {
-              if ($f.FullName -match '[\\/](godot|repo|\.godot)[\\/]') { continue }
-              if ($f.Extension.ToLowerInvariant() -notin $allowedExt) { continue }
-              if ($f.Length -ge 20MB) { continue }
-              $relPath = $f.FullName.Substring($attemptDir.Length + 1)
+            $allFiles = [System.IO.Directory]::EnumerateFiles($attemptDir, '*', [System.IO.SearchOption]::AllDirectories)
+            foreach ($fPath in $allFiles) {
+              if ($fPath -match '[\\/](godot|repo|\.godot)[\\/]') { continue }
+              $ext = [System.IO.Path]::GetExtension($fPath)
+              if ([string]::IsNullOrWhiteSpace($ext) -or $ext.ToLowerInvariant() -notin $allowedExt) { continue }
+              $fInfo = New-Object System.IO.FileInfo($fPath)
+              if ($fInfo.Length -ge 20MB) { continue }
+              $relPath = $fPath.Substring($attemptDir.Length + 1)
               $dst = Join-Path $stageFull $relPath
               $dstParent = Split-Path -Path $dst -Parent
               if (-not (Test-Path -LiteralPath $dstParent -PathType Container)) {
                 $null = [IO.Directory]::CreateDirectory($dstParent)
               }
-              Copy-Item -LiteralPath $f.FullName -Destination $dst -Force -ErrorAction Stop
+              Copy-Item -LiteralPath $fPath -Destination $dst -Force -ErrorAction Stop
             }
           }
           $readmeLines = @(
@@ -1855,10 +2185,11 @@ function Step-SingleWaiter {
       $Waiter['result']['missing_files'] = $missing.ToArray()
       $missTxt = if ($missing.Count -gt 0) { ($missing.ToArray() -join ', ') } else { 'none' }
 
+      # Artoo #3: Require an explicit positive PASS receipt (never accept missing done.txt via -notmatch 'FAILED').
+      $hasPositivePass = ($doneLine -cmatch '\A(?:done\s+)?PASS(?:\b|$)') -and ($doneLine -cnotmatch '\bFAILED\b')
       $jobOk = (-not $queueFailed) -and
-               (($null -eq $q) -or (-not [string]::IsNullOrWhiteSpace($attemptDir))) -and
+               (($null -eq $q) -or (-not [string]::IsNullOrWhiteSpace($attemptDir) -and $hasPositivePass)) -and
                ($missing.Count -eq 0) -and
-               ($doneLine -notmatch 'FAILED') -and
                (-not ($failOnGateOver -and -not [string]::IsNullOrWhiteSpace($gateOver)))
 
       if ([bool]$relay['enabled']) {
@@ -1975,47 +2306,102 @@ function Step-SingleWaiter {
   return $changed
 }
 
+function Save-WaiterUpdateAtomic {
+  param(
+    [Parameter(Mandatory)][System.Collections.IDictionary]$UpdatedWaiter,
+    [Parameter(Mandatory)][string]$ExpectedPrevState,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg
+  )
+  $lock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
+  try {
+    $freshReg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
+    $list = New-Object 'System.Collections.Generic.List[object]'
+    $merged = $false
+    foreach ($cur in @($freshReg['waiters'])) {
+      if ([string]$cur['id'] -ceq [string]$UpdatedWaiter['id']) {
+        # Preserve concurrent operator -Cancel while this waiter was stepping outside the lock.
+        if ([string]$cur['state'] -ceq 'cancelled' -and $ExpectedPrevState -cne 'cancelled') {
+          $list.Add($cur)
+          $merged = $true
+          continue
+        }
+        $list.Add($UpdatedWaiter)
+        $merged = $true
+      } else {
+        $list.Add($cur)
+      }
+    }
+    if ($merged) {
+      $freshReg['waiters'] = $list.ToArray()
+      Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $freshReg -Cfg $Cfg
+    }
+  } finally {
+    $lock.Dispose()
+  }
+}
+
 function Step-WaiterRegistry {
   param(
     [System.Collections.IDictionary]$Cfg = $null,
     [switch]$IsDryRun
   )
   if ($null -eq $Cfg) { $Cfg = Get-WaiterConfig }
+
+  # Artoo #4: Hold the shared registry lock ONLY for the short read snapshot, never across slow external commands.
   $lock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
   try {
     $reg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
-    $anyChanged = $false
-    $activeCount = 0
-    $waiterErrors = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($w in @($reg['waiters'])) {
-      if ([string]$w['state'] -in $script:TerminalStates) { continue }
-      $moved = $false
-      try {
-        $moved = Step-SingleWaiter -Waiter $w -Cfg $Cfg -IsDryRun:$IsDryRun
-      } catch {
-        $msg = "waiter '$($w['id'])' step error: $($_.Exception.Message)"
-        $waiterErrors.Add($msg)
-        Write-WaiterLog -Cfg $Cfg -Message "ERROR $msg"
-      }
-      if ($moved) {
-        $anyChanged = $true
-        if (-not $IsDryRun) {
-          # Persist atomically after every state transition; Move-Item failure fails closed.
-          Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $reg -Cfg $Cfg
-        }
-      }
-      if ([string]$w['state'] -notin $script:TerminalStates) {
-        $activeCount++
-      }
-    }
-    return [ordered]@{
-      Total   = @($reg['waiters']).Count
-      Active  = $activeCount
-      Changed = $anyChanged
-      Errors  = $waiterErrors.ToArray()
-    }
   } finally {
     $lock.Dispose()
+  }
+
+  $anyChanged = $false
+  $waiterErrors = New-Object 'System.Collections.Generic.List[string]'
+  foreach ($w in @($reg['waiters'])) {
+    if ([string]$w['state'] -in $script:TerminalStates) { continue }
+    $prevState = [string]$w['state']
+    $moved = $false
+    try {
+      $moved = Step-SingleWaiter -Waiter $w -Cfg $Cfg -IsDryRun:$IsDryRun
+    } catch {
+      $msg = "waiter '$($w['id'])' step error: $($_.Exception.Message)"
+      $waiterErrors.Add($msg)
+      Write-WaiterLog -Cfg $Cfg -Message "ERROR $msg"
+    }
+    if ($moved) {
+      $anyChanged = $true
+      if (-not $IsDryRun) {
+        # Acquire lock briefly to merge and atomically persist this waiter's state transition.
+        Save-WaiterUpdateAtomic -UpdatedWaiter $w -ExpectedPrevState $prevState -Cfg $Cfg
+      }
+    }
+  }
+
+  # Read fresh counts under a short lock (reflects concurrent -Add/-Cancel too).
+  $finalTotal = @($reg['waiters']).Count
+  $finalActive = 0
+  if ($IsDryRun) {
+    foreach ($w in @($reg['waiters'])) {
+      if ([string]$w['state'] -notin $script:TerminalStates) { $finalActive++ }
+    }
+  } else {
+    $lock2 = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
+    try {
+      $latest = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
+      $finalTotal = @($latest['waiters']).Count
+      foreach ($lw in @($latest['waiters'])) {
+        if ([string]$lw['state'] -notin $script:TerminalStates) { $finalActive++ }
+      }
+    } finally {
+      $lock2.Dispose()
+    }
+  }
+
+  return [ordered]@{
+    Total   = $finalTotal
+    Active  = $finalActive
+    Changed = $anyChanged
+    Errors  = $waiterErrors.ToArray()
   }
 }
 
