@@ -11,6 +11,7 @@ const path = require('path');
 
 const PS1 = path.join(__dirname, 'exe3055_ships_snapshot.ps1');
 const EXE_BAT = path.join(__dirname, 'OPUS3055_EXE.bat');
+const G2_BAT = path.join(__dirname, 'g2_export.bat');
 const PS = process.platform === 'win32'
   ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   : 'pwsh';
@@ -178,10 +179,28 @@ try {
   const sha2 = (fs.readFileSync(hashFile2, 'utf8').match(/^# snapshot_sha256=([0-9a-f]{64})/m) || [])[1];
   assert(sha1 && sha1 === sha2, `hash action sha mismatch: ${sha1} vs ${sha2}`);
 
-  // 7. Static + live Windows batch checks on OPUS3055_EXE.bat (:prepare_ships_snapshot + paired control export)
+  // 7. Static + live Windows batch checks on OPUS3055_EXE.bat and g2_export.bat
   const batText = fs.readFileSync(EXE_BAT, 'utf8').replace(/\r\n/g, '\n');
+  const g2Text = fs.readFileSync(G2_BAT, 'utf8').replace(/\r\n/g, '\n');
+  assert(g2Text.includes('if not defined G2_EXPORT_TO goto g2_to_done'),
+    'g2_export.bat must keep the G2_EXPORT_TO named-destination branch for old callers');
+  assert(g2Text.includes('if exist "%G2_EXPORT_TO%"'),
+    'g2_export.bat must refuse an already-existing G2_EXPORT_TO folder');
+  assert(g2Text.includes('move "%CANDIDATE_EXPORT%" "%G2_EXPORT_TO%"'),
+    'g2_export.bat must move the checked candidate to G2_EXPORT_TO without promoting');
+  assert(g2Text.includes('echo G2_CANDIDATE=%G2_EXPORT_TO%'),
+    'g2_export.bat must print G2_CANDIDATE=%G2_EXPORT_TO% on the named-destination path');
+  assert(g2Text.includes('if "%G2_NO_PROMOTE%"=="1" goto keep_candidate') && g2Text.includes('echo G2_CANDIDATE=%CANDIDATE_EXPORT%'),
+    'g2_export.bat must keep the G2_NO_PROMOTE=1 branch and print G2_CANDIDATE=%CANDIDATE_EXPORT%');
+  assert(g2Text.indexOf('if not defined G2_EXPORT_TO goto g2_to_done') < g2Text.indexOf(':promote'),
+    'g2_export.bat must handle G2_EXPORT_TO before :promote');
+
   const prepMatch = batText.match(/^:prepare_ships_snapshot[\s\S]*?(?=\nrem ---- one side:)/m);
   assert(prepMatch, 'OPUS3055_EXE.bat missing :prepare_ships_snapshot block');
+  assert(batText.includes('set "OJ_FREEZE_SHIPS="'),
+    'OPUS3055_EXE.bat must clear OJ_FREEZE_SHIPS so paired runs never double-snapshot with PR 3511 opus_job_head');
+  assert(batText.includes('set "SNAP_HASHES=%OJ_OUT%\\exe3055_ships_snapshot_hashes.txt"'),
+    'OPUS3055_EXE.bat must keep its hash receipt distinct from opus_job_head ships_snapshot_hashes.txt');
   assert(prepMatch[0].includes('-Destination "%OPUS3055_SHIPS_SNAPSHOT%"'),
     'OPUS3055_EXE.bat :prepare_ships_snapshot must pass %OPUS3055_SHIPS_SNAPSHOT% directly (DisableDelayedExpansion)');
   assert(batText.includes('-Action verify -Destination "%SNAP_DIR%"'),
@@ -191,7 +210,7 @@ try {
   assert(batText.includes('if defined NEW_REPO if exist "%NEW_REPO%\\tools\\pc\\jobs\\g2_export.bat" set "EX_BAT=%NEW_REPO%\\tools\\pc\\jobs\\g2_export.bat"'),
     'OPUS3055_EXE.bat must prefer the candidate g2_export.bat so a main control side exports cleanly');
 
-  const exportMatch = batText.match(/^set "G2_NO_PROMOTE=1"[\s\S]*?(?=\nset "VS_LOAD_CLOCK_QUICK_SEED=)/m);
+  const exportMatch = batText.match(/^set "G2_EXPORT_TO="\nset "G2_NO_PROMOTE=1"[\s\S]*?(?=\nset "VS_LOAD_CLOCK_QUICK_SEED=)/m);
   assert(exportMatch, 'OPUS3055_EXE.bat missing :side g2_export block');
 
   if (process.platform === 'win32') {
@@ -250,9 +269,10 @@ try {
     fs.writeFileSync(path.join(candPaired, 'Voidsworn.exe'), 'fake-exe-paired');
     fs.writeFileSync(path.join(candLogOnly, 'Voidsworn.exe'), 'fake-exe-log-only');
 
-    // Candidate g2_export.bat prints G2_CANDIDATE= and records the project path argument.
+    // Candidate g2_export.bat prints G2_CANDIDATE=, refuses an uncleared G2_EXPORT_TO, and records the project path.
     fs.writeFileSync(path.join(newRepo, 'tools', 'pc', 'jobs', 'g2_export.bat'), [
       '@echo off',
+      'if defined G2_EXPORT_TO exit /b 91',
       `>"${seenArgFile}" echo %~1`,
       `>>"%G2_LOG%" echo OK: candidate checked and kept in ${candPaired}; the live export was not replaced `,
       `echo G2_CANDIDATE=${candPaired}`,
@@ -302,7 +322,7 @@ try {
     });
     const rPaired = cp.spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', path.join(work, 'export_paired.bat')], {
       encoding: 'utf8',
-      env: { ...process.env, PC_RUNNER_TEST: '1' },
+      env: { ...process.env, PC_RUNNER_TEST: '1', G2_EXPORT_TO: path.join(work, 'stale_inherited_export_to') },
     });
     assert.strictEqual(rPaired.status, 0, `paired control export failed (${rPaired.status}): ${rPaired.stdout}\n${rPaired.stderr}`);
     assert.strictEqual(fs.readFileSync(pairedResult, 'utf8').trim(), candPaired, 'paired control must resolve candidate path');

@@ -26,6 +26,8 @@ set "OJ_SLOT_KIND=gpu"
 set "OJ_SHARED_WORLD=0"
 set "OJ_COLD_WORLD_REASON=a first-time player has no world bakes; the first battle must bake its own as the game does"
 set "OJ_TEMPLATE_DEFAULTS=1"
+rem Keep exe3055_ships_snapshot.ps1 as the single ship snapshot owner even when opus_job_head supports OJ_FREEZE_SHIPS (PR 3511).
+set "OJ_FREEZE_SHIPS="
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "HEAD="
@@ -41,7 +43,8 @@ if errorlevel 1 exit /b %ERRORLEVEL%
 
 set "SNAP_PS=%~dp0exe3055_ships_snapshot.ps1"
 if not exist "%SNAP_PS%" (call "%JW%" fail "missing %SNAP_PS%" & call "%HEAD%" tail & exit /b 1)
-set "SNAP_HASHES=%OJ_OUT%\ships_snapshot_hashes.txt"
+rem Keep our hash receipt distinct from opus_job_head's OJ_OUT\ships_snapshot_hashes.txt sentinel (PR 3511).
+set "SNAP_HASHES=%OJ_OUT%\exe3055_ships_snapshot_hashes.txt"
 set "SNAP_OWNED=0"
 set "SNAP_DIR="
 set "NEW_REPO="
@@ -131,6 +134,7 @@ del /q "%OJ_REPO%\godot\zz_exe3055_gen_check.gd" "%OJ_REPO%\godot\zz_exe3055_gen
 if not "%GC_RC%"=="0" (call "%JW%" fail "%SIDE_NAME% gen dependency check, see %SIDE_TAG%\gen_check_log.txt" & exit /b 1)
 findstr /b /c:"[gencheck] OK" "%O%\gen_check_log.txt" >nul || (call "%JW%" fail "%SIDE_NAME% gen dependency check printed no OK line, see %SIDE_TAG%\gen_check_log.txt" & exit /b 1)
 set "PC_GPU_MODE="
+set "G2_EXPORT_TO="
 set "G2_NO_PROMOTE=1"
 rem Artoo on PR 3079: this export writes its own log, never the shared shots\g2_export_log.txt another export may truncate.
 set "G2_LOG=%O%\g2_export_log.txt"
