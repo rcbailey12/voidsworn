@@ -7132,7 +7132,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		src.set_meta("ls_core_refused", not allowed)
 	if not authored and staged and MERIDIAN.active(src):
 		# Issue 3139 (Neon 3116 sec 3.2): a capacitor bar inside the parting gap, its cold held light and mist.
-		MERIDIAN.split(fx, src, p, away, fx.reduce_flashing or not allowed, frame, CORE_LIGHT_REACH[band], light_at)
+		var soft: bool = fx.reduce_flashing or not allowed
+		var blast_shadow: bool = staged and not soft and band in ["cruiser", "capital"]
+		MERIDIAN.split(fx, src, p, away, soft, frame, CORE_LIGHT_REACH[band], light_at, blast_shadow)
 		return false
 	if not authored:
 		var core = load("res://fx/layers/core.gd")

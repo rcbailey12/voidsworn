@@ -179,7 +179,8 @@ static func gap_site(s, c: Vector3, frame, away: Vector3) -> Array:
 
 
 ## The split (fx_death _core_flash_inner, in place of the core card). `light_at` is the joint on the break plane.
-static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: float, light_at := Vector3.INF) -> void:
+static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: float, light_at := Vector3.INF,
+		blast_shadow := false) -> void:
 	var W: float = s.hull.W
 	var c := light_at if light_at.is_finite() else p
 	var site := gap_site(s, c, frame, away)
@@ -224,7 +225,7 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	if soft:
 		fx.light(c, fx.now, 0.22, 2.0, lc, 3, reach)
 	else:
-		fx.light(c, fx.now, 0.18, 7.0, lc, 0, reach, true)
+		fx.light(c, fx.now, 0.18, 7.0, lc, 0, reach, true, blast_shadow)
 	fx.light(c, fx.now + 0.10, HOLD, HOLD_PEAK, lc, 3, reach)
 
 
