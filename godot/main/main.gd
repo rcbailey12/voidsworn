@@ -474,6 +474,8 @@ func world_bc7_available() -> bool:
 
 func _apply_settings() -> void:
 	WORLD_BAKE.bc7_enabled = settings.get("world_bc7", false) == true and world_bc7_available()
+	# issue 3067: "Always show height lines" (off: the drop-line under a raised hull shows only on hover, select or planning)
+	load("res://render/line_style.gd").always_drop = settings.get("height_lines_always", false) == true
 	# the player's UI scale (R2, ui_spec.md 4.4): the Settings entry writes settings["ui_scale"], a missing key reads as 1.0
 	load("res://ui/ui_scale.gd").set_player(settings.get("ui_scale", 1.0))
 	# screenshot and capture jobs keep the window the command line asked for (--resolution), so every frame is one size

@@ -140,11 +140,11 @@ for (const l of code.slice(start, finish)) {
 }
 pass('the last line: every way out of the job writes done PASS or done FAILED, then all done');
 
-// 2460 (Artoo on PR 2527): an optional PIN is checked after the checkout and before the import, so a moved branch builds nothing
+// 2460 (Artoo on PR 2527) and 3442: an optional PIN is passed to ship-slot-pins (ancestor check) and verified before slot/import
 {
   const pinFail = code.findIndex(l => /if defined PIN if \/i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: /.test(l.s));
   const importAt = code.findIndex(l => /--import > "%O%\\log_import\.txt"/.test(l.s));
-  const pinsAt = code.findIndex(l => /ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%"/.test(l.s));
+  const pinsAt = code.findIndex(l => /ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" "%PIN%"/.test(l.s));
   assert(pinFail > pinsAt && pinsAt >= 0, 'the PIN check follows resolution of the branch to a commit');
   assert(code.indexOf(main[co]) > pinFail && importAt > pinFail, 'the PIN check comes before taking any slot or importing');
   assert(/^if defined FAILED goto collect$/.test(code[pinFail + 1].s), 'a PIN mismatch stops the job before the import');
@@ -154,7 +154,7 @@ pass('the last line: every way out of the job writes done PASS or done FAILED, t
   assert(mergeAt > pinFail && paintSkip > pinFail, 'the PIN check comes before the PAINT_BASE merge');
   const both = code.findIndex(l => /^if defined PIN if defined PAINT_BASE set "FAILED=PIN cannot be combined/.test(l.s));
   assert(both >= 0 && both < pinsAt && code.slice(both + 1, pinsAt).some(l => guard.test(l.s)), 'PIN with PAINT_BASE stops the job');
-  pass('2460: a PIN that does not match the checkout stops the job before the import or any stage');
+  pass('2460/3442: a PIN is validated on the branch before slot checkout, import or any stage');
 }
 
 // no deletes, output only in the job folder
@@ -176,7 +176,7 @@ const look = fs.readFileSync(LOOK, 'utf8');
 const common = fs.readFileSync(path.join(ROOT, 'tools/pc/runner_common.ps1'), 'utf8');
 const pins = common.slice(common.indexOf("elseif ($mode -eq 'ship-slot-pins')"), common.indexOf("elseif ($mode -eq 'ship-slot-cache')"));
 assert.match(pins, /\$mirror = Repo-Mirror\b[\s\S]*Update-SharedMirror \$mirror \$source \$args\[2\] 3 -ReportWait -Branches \$branches -Required \$branches/);
-assert.match(pins, /@\('ship_pin\.txt',\$args\[2\]\), @\('paint_pin\.txt',\$args\[3\]\)[\s\S]*\$pin = \$pins\[\$pair\[1\]\]/);
+assert.match(pins, /@\('ship_pin\.txt',\$args\[2\],\$args\[4\]\), @\('paint_pin\.txt',\$args\[3\],\$args\[5\]\)[\s\S]*\$head = \$pins\[\$pair\[1\]\][\s\S]*'merge-base','--is-ancestor',\$wantLower,\$head/);
 assert(!text.includes('refs/heads/*') && !text.includes('refs/tags/*'), 'the ship job does not fetch unrelated refs');
 assert(matchInOrder(main, 'set "OJ_SLOTS=1"', 'set "OJ_SLOT_KIND=gpu"', 'ship-slot-pins ', 'slot "%SHIP_SLOT%" ship ',
   'set /p C=<"%SHIP_SLOT%\\slot_repo.txt"', '"%O%\\slot_checkout.txt"'), 'the ship job reads and receipts the exact GPU slot checkout');
@@ -223,7 +223,7 @@ pass('collect only reports, shots and the requested export');
   assert.equal(col[skipped + 2], 'if not defined FAILED set "FAILED=collect (no recipe stage ran)"', 'a skipped collect never passes');
   assert.equal(col[skipped - 1], 'goto finish', 'a normal collect does not run into the skip branch');
   assert(!col.slice(skipped, fin).some(s => /robocopy|copy |xcopy/i.test(s)), 'the skip branch copies nothing');
-  const fetchFail = main.find(l => /if errorlevel 1 set "FAILED=mirror fetch: /.test(l.s));
+  const fetchFail = main.find(l => /if not "%PINS_EL%"=="0" if not defined FAILED set "FAILED=mirror fetch: /.test(l.s));
   assert(fetchFail && guard.test(main[main.indexOf(fetchFail) + 1].s), 'a failed fetch says "mirror fetch" and goes straight to collect');
   assert(/Update-SharedMirror \$mirror \$source \$args\[2\] 3\b/.test(pins), 'the shared mirror fetch tries three times, then fails');
   // Artoo on PR 1520 (574445c7): a first-stage failure still copied an older export into out\recipe\export. Only files this
@@ -450,7 +450,7 @@ pass(`the wrappers: ${wrappers.length} three-line wrapper(s) set the inputs and 
 pass('1194: a staged clone change stops the job before any reset; only the recorded tmo.bat hand-off copy is restored');
 console.log(`PASS ship job checks (${passed} groups)`);
 
-for (const [name, timeout] of [['ship_recipe_lock_fixture.js', 90000], ['ship_job_folder_lock_fixture.js', 150000]]) {
+for (const [name, timeout] of [['ship_recipe_lock_fixture.js', 90000], ['ship_job_folder_lock_fixture.js', 150000], ['ship_job_pin_fixture.js', 120000]]) {
   const lockFixture = spawnSync(process.execPath, [path.join(__dirname, name)], { encoding: 'utf8', timeout });
   assert.equal(lockFixture.status, 0, `${lockFixture.error || ''}\n${lockFixture.stdout}\n${lockFixture.stderr}`);
   process.stdout.write(lockFixture.stdout);

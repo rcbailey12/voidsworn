@@ -770,6 +770,322 @@ function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   console.log('PASS slot origin check: ' + state);
 }
 
+function pullHeadSlot({ tmp, source, attempt, run }, { one, two }) {
+  const commit = (checkout, message) => {
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', message], checkout);
+    return git(['rev-parse', 'HEAD'], checkout);
+  };
+  const makeWrapper = (dir, name, winBody, unixBody) => {
+    const file = path.join(dir, name + (windows ? '.cmd' : '.sh'));
+    write(file, windows ? `@echo off\r\n${winBody}\r\n` : `#!/bin/sh\n${unixBody}\n`);
+    if (!windows) fs.chmodSync(file, 0o755);
+    return file;
+  };
+  const makeRoot = name => {
+    const rootDir = path.join(tmp, name);
+    const origin = path.join(rootDir, 'origin.git');
+    const mirror = path.join(rootDir, 'repo-mirror.git');
+    fs.mkdirSync(rootDir, { recursive: true });
+    git(['clone', '-q', '--bare', source, origin]);
+    const env = {
+      PC_RUNNER_TEST: '1',
+      PC_TEST_HELPER: '1',
+      PC_TEST_HELPER_VT: rootDir,
+      PC_TEST_SOURCE: origin,
+      PC_TEST_MIRROR: mirror,
+      OJ_SLOT_KIND: 'gpu',
+      PC_TEST_SLOT_OWNER_PID: String(process.pid),
+    };
+    return { rootDir, origin, mirror, env };
+  };
+
+  // 1. Detached slot at a commit only reachable from refs/pull/7/head is staged, verified, and cached as refs/slot-pr-head/<sha>.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-ok');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prAnc = commit(repo, 'pr ancestor');
+    const prTip = commit(repo, 'pr head');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prTip}:refs/pull/7/head`]);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '', 'mirror starts without slot-pr-head ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '', 'mirror starts without slot-pr-stage ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prTip}`]), '', 'mirror starts without slot-published ref');
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'squash-merged PR head slot is reused without a hold');
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), result.out);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+    assert.equal(git(['--git-dir', mirror, 'rev-parse', `refs/slot-pr-head/${prTip}`]), prTip, 'mirror gains refs/slot-pr-head/<sha>');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '', 'staging ref is deleted after promotion');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prTip}`]), '', 'PR head is not stored under refs/slot-published');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+
+    // Later checks pass locally via refs/slot-pr-head/<sha> even when origin is offline.
+    git(['-C', repo, 'checkout', '-q', '--detach', prTip]);
+    const offline = path.join(rootDir, 'offline.git');
+    fs.renameSync(origin, offline);
+    const localReuse = attempt('local-reuse', 3, rootDir);
+    result = run(env, 'slot', localReuse, 'local', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(read(path.join(localReuse, 'slot_repo.txt')).trim(), repo, 'cached refs/slot-pr-head/<sha> passes locally');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+    assert.equal(run(env, 'slotrelease', localReuse).status, 0);
+    fs.renameSync(offline, origin);
+
+    // Parent A of cached tip B still stays kept even though refs/slot-pr-head/<B> is in the same mirror.
+    git(['-C', repo, 'checkout', '-q', '--detach', prAnc]);
+    const afterCached = attempt('after-cached', 4, rootDir);
+    result = run(env, 'slot', afterCached, 'aftercached', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(afterCached, 'slot_repo.txt')).trim(), repo, 'ancestor of cached PR head stays kept');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${prAnc}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prAnc);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prAnc}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prAnc}`]), '');
+    assert.equal(run(env, 'slotrelease', afterCached).status, 0);
+  }
+
+  // 2. Nothing else counts: PR ancestor, refs/voidsworn/published/* local receipt, squashed tree on main, or unpublished commit.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-negative');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    write(path.join(repo, 'squash_same_tree.txt'), 'same tree content\n');
+    git(['add', 'squash_same_tree.txt'], repo);
+    const anc = commit(repo, 'pr ancestor commit');
+    const tip = commit(repo, 'pr head tip');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${tip}:refs/pull/7/head`]);
+    // Put a squashed copy with the exact same tree as anc onto origin's main branch.
+    const squashWork = path.join(rootDir, 'squash-work');
+    git(['clone', '-q', origin, squashWork]);
+    write(path.join(squashWork, 'squash_same_tree.txt'), 'same tree content\n');
+    git(['add', 'squash_same_tree.txt'], squashWork);
+    const squashed = commit(squashWork, 'squashed PR onto main');
+    git(['--git-dir', origin, 'fetch', '-q', squashWork, `${squashed}:refs/heads/main`]);
+    // Also place a local-only receipt under refs/voidsworn/published/* in the mirror.
+    git(['--git-dir', mirror, 'fetch', '-q', repo, `${anc}:refs/voidsworn/published/${anc}`]);
+    git(['-C', repo, 'checkout', '-q', '--detach', anc]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'ancestor / local receipt / squashed tree stays held');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${anc}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), anc);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${anc}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${anc}`]), '');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 3. Unpublished local commit stays kept even when origin has refs/pull/7/head for another commit.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-unpublished');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    git(['--git-dir', origin, 'update-ref', 'refs/pull/7/head', one]);
+    const localOnly = commit(repo, 'unpublished local commit');
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const next = attempt('next', 2, rootDir);
+    result = run(env, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'unpublished commit keeps the slot');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${localOnly}, not found after checking origin`), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), localOnly);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${localOnly}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${localOnly}`]), '');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 4. ls-remote failure, timeout, and staging ref delete failure all fail closed, keep the slot, and log why.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-fail');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prTip = commit(repo, 'pr head fail test');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prTip}:refs/pull/7/head`]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const failGit = makeWrapper(rootDir, 'fail-git',
+      'echo fatal: simulated pull ls-remote failure 1>&2\r\nexit /b 128',
+      'echo "fatal: simulated pull ls-remote failure" >&2\nexit 128');
+    const failAttempt = attempt('lsfail', 2, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: failGit }, 'slot', failAttempt, 'next', two);
+    assert.notEqual(result.status, 0, result.out);
+    assert.match(result.out, /could not check origin pull heads/, result.out);
+    assert.match(result.out, /simulated pull ls-remote failure/, result.out);
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'ls-remote failure does not create a hold');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'ls-remote failure keeps the slot');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '');
+
+    const hangGit = makeWrapper(rootDir, 'hang-git',
+      `"${process.execPath}" -e "setTimeout(function(){}, 30000)"`,
+      'sleep 30');
+    const timeoutAttempt = attempt('lstimeout', 3, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: hangGit, PC_TEST_PULL_LS_REMOTE_SECONDS: '1' }, 'slot', timeoutAttempt, 'next', two);
+    assert.notEqual(result.status, 0, result.out);
+    assert.match(result.out, /could not check origin pull heads/, result.out);
+    assert.match(result.out, /ran past 1 s/, result.out);
+    assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'ls-remote timeout does not create a hold');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'ls-remote timeout keeps the slot');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prTip}`]), '');
+
+    // Staging ref delete failure is checked, logged, and fails closed without writing a trusted ref.
+    const stageLock = path.join(mirror, 'refs', 'slot-pr-stage', `${prTip}.lock`);
+    write(stageLock, 'locked\n');
+    try {
+      const delFailAttempt = attempt('delfail', 4, rootDir);
+      result = run(env, 'slot', delFailAttempt, 'next', two);
+      assert.notEqual(result.status, 0, result.out);
+      assert.match(result.out, new RegExp(`slot pull-head ref delete failed for refs/slot-pr-stage/${prTip}`), result.out);
+      assert.match(result.out, /could not clear staging ref/, result.out);
+      assert(!fs.existsSync(path.join(dir, 'hold.txt')), 'staging delete failure does not create a hold');
+      assert.equal(git(['rev-parse', 'HEAD'], repo), prTip, 'staging delete failure keeps the slot');
+      assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prTip}`]), '');
+    } finally {
+      fs.rmSync(stageLock, { force: true });
+    }
+  }
+
+  // 5. Moved head: remote PR head moves between ls-remote and fetch; no trusted ref is written, staging ref is cleaned, slot stays kept.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-moved');
+    const prior = attempt('prior', 1, rootDir);
+    let result = run(env, 'slot', prior, 'codex', one);
+    assert.equal(result.status, 0, result.out);
+    const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+    const dir = path.dirname(repo);
+    const prOld = commit(repo, 'pr head before move');
+    git(['--git-dir', origin, 'fetch', '-q', repo, `${prOld}:refs/pull/7/head`]);
+    const otherWork = path.join(rootDir, 'moved-work');
+    git(['clone', '-q', origin, otherWork]);
+    git(['-C', otherWork, 'checkout', '-q', '--detach', one]);
+    const prNew = commit(otherWork, 'pr head after move');
+    git(['--git-dir', origin, 'fetch', '-q', otherWork, `${prNew}:refs/test-moved/new`]);
+    assert.equal(run(env, 'slotrelease', prior).status, 0);
+
+    const moveHelper = path.join(rootDir, 'move-head.js');
+    write(moveHelper, [
+      "const { spawnSync } = require('child_process');",
+      "const r = spawnSync('git', process.argv.slice(2), { encoding: 'utf8' });",
+      "if (r.stdout) process.stdout.write(r.stdout);",
+      "if (r.stderr) process.stderr.write(r.stderr);",
+      "if (r.status === 0) {",
+      `  const u = spawnSync('git', ['--git-dir', ${JSON.stringify(origin)}, 'update-ref', 'refs/pull/7/head', ${JSON.stringify(prNew)}], { encoding: 'utf8' });`,
+      "  if (u.status !== 0) { if (u.stderr) process.stderr.write(u.stderr); process.exit(u.status || 1); }",
+      "}",
+      "process.exit(r.status === null ? 1 : r.status);",
+      "",
+    ].join('\n'));
+    const moveGit = makeWrapper(rootDir, 'move-git',
+      `"${process.execPath}" "${moveHelper}" %*`,
+      `exec "${process.execPath}" "${moveHelper}" "$@"`);
+
+    const next = attempt('moved', 2, rootDir);
+    result = run({ ...env, PC_TEST_PULL_GIT: moveGit }, 'slot', next, 'next', two);
+    assert.equal(result.status, 0, result.out);
+    assert.equal(git(['--git-dir', origin, 'rev-parse', 'refs/pull/7/head']), prNew, 'remote PR head moved between ls-remote and fetch');
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'moved PR head keeps the slot');
+    const note = read(path.join(dir, 'hold.txt'));
+    assert(note.includes(`HEAD at ${prOld}, not found after checking origin`), note);
+    assert.match(result.out, new RegExp(`slot pull-head mismatch for refs/pull/7/head: expected ${prOld}, fetched ${prNew}`), result.out);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), prOld, 'moved PR head leaves slot commit untouched');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prOld}`]), '', 'moved PR head leaves no trusted ref for old sha');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prNew}`]), '', 'moved PR head leaves no trusted ref for new sha');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prOld}`]), '', 'moved PR head cleans up staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prOld}`]), '', 'moved PR head leaves no slot-published ref');
+    assert.equal(run(env, 'slotrelease', next).status, 0);
+  }
+
+  // 6. Quarantine twin (Assert-QuarantinePublished / slotquarantinetrim): dry-run, fail-closed, live, and ancestor refusal.
+  {
+    const { rootDir, origin, mirror, env } = makeRoot('pr-head-quarantine');
+    const qEnv = { ...env, PC_TEST_COMMAND_LINES: '' };
+    const work = path.join(rootDir, 'builder');
+    git(['clone', '-q', origin, work]);
+    const prAnc = commit(work, 'quarantine pr ancestor');
+    const prHead = commit(work, 'quarantine pr head');
+    git(['--git-dir', origin, 'fetch', '-q', work, `${prHead}:refs/pull/7/head`]);
+    git(['clone', '-q', '--bare', origin, mirror]);
+    // Keep refs/pull out of mirror (same as normal mirror fetch of refs/heads and refs/tags only).
+    const mirrorPulls = git(['--git-dir', mirror, 'for-each-ref', '--format=%(refname)', 'refs/pull']);
+    for (const ref of mirrorPulls.split(/\r?\n/).filter(Boolean)) git(['--git-dir', mirror, 'update-ref', '-d', ref]);
+
+    const slotDir = path.join(rootDir, 'slots', 'slot_gpu_1');
+    const makeQuarantine = (id, targetSha) => {
+      const archive = path.join(slotDir, 'saved-leftovers', id);
+      const qRepo = path.join(archive, 'original_repo');
+      fs.mkdirSync(archive, { recursive: true });
+      write(path.join(archive, 'released_hold.txt'), 'released fixture\n');
+      git(['clone', '-q', '--local', mirror, qRepo]);
+      git(['-C', qRepo, 'fetch', '-q', origin, 'refs/pull/7/head']);
+      git(['-C', qRepo, 'checkout', '-q', '--detach', targetSha]);
+      return archive;
+    };
+    const idHead = '1'.repeat(32);
+    const idAnc = '2'.repeat(32);
+    const archiveHead = makeQuarantine(idHead, prHead);
+    const archiveAnc = makeQuarantine(idAnc, prAnc);
+    const futureIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+
+    // Dry-run confirms exact PR head without writing refs/slot-pr-head/<sha> to mirror.
+    let result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'dry', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`would save and verify quarantined slot:.*HEAD ${prHead} confirmed on GitHub`), result.out);
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-head/${prHead}`]), '', 'dry-run does not mutate mirror');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prHead}`]), '', 'dry-run leaves no staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prHead}`]), '', 'dry-run leaves no slot-published ref');
+    assert(fs.existsSync(archiveHead), 'dry-run keeps quarantine folder');
+
+    // ls-remote failure fails closed and keeps the quarantined slot.
+    const failGit = makeWrapper(rootDir, 'q-fail-git',
+      'echo fatal: quarantine pull check failed 1>&2\r\nexit /b 128',
+      'echo "fatal: quarantine pull check failed" >&2\nexit 128');
+    result = run({ ...qEnv, PC_TEST_PULL_GIT: failGit }, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'live', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, /kept quarantined slot slot_gpu_1\/1{32}.*quarantine pull check failed/, result.out);
+    assert(fs.existsSync(archiveHead), 'failed ls-remote keeps quarantine folder');
+
+    // Live run confirms exact PR head, stages + caches refs/slot-pr-head/<sha>, and trims quarantine.
+    result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idHead, 'live', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`removed .*HEAD ${prHead} on GitHub`), result.out);
+    assert(!fs.existsSync(archiveHead), 'live trim removed verified quarantine');
+    assert.equal(git(['--git-dir', mirror, 'rev-parse', `refs/slot-pr-head/${prHead}`]), prHead, 'live quarantine trim caches refs/slot-pr-head/<sha>');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-pr-stage/${prHead}`]), '', 'live quarantine trim cleans up staging ref');
+    assert.equal(git(['--git-dir', mirror, 'for-each-ref', `refs/slot-published/${prHead}`]), '', 'live quarantine trim does not write refs/slot-published');
+
+    // Ancestor of refs/pull/7/head is NOT confirmed even after refs/slot-pr-head/<prHead> exists in mirror.
+    result = run(qEnv, 'slotquarantinetrim', 'slot_gpu_1', idAnc, 'dry', futureIso);
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`kept quarantined slot slot_gpu_1/2{32}.*checkout commit ${prAnc} is not confirmed on GitHub`), result.out);
+    assert(fs.existsSync(archiveAnc), 'PR ancestor quarantine stays kept');
+  }
+
+  console.log('PASS 3423 pull head slot: refs/pull/7/head staged, verified and cached as refs/slot-pr-head/<sha>; cached-tip ancestor, moved head, local receipt, squashed tree, unpublished commit, and ls-remote or delete failure keep the slot');
+}
+
 function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
   const origin = path.join(tmp, 'origin.git');
   const mirror = path.join(tmp, 'repo-mirror.git');
@@ -1841,6 +2157,7 @@ const cases = {
   benchHook,
   benchPinSwitch,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
+  pullHead: pullHeadSlot,
   publication: codexPublished,
   pins: comparePins,
   base: baseConflict,
@@ -1882,12 +2199,12 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
+  const order = process.argv.includes('--pull-head-only') ? ['pullHead'] : process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
     process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
-    ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
+    ? ['stage7', ...origins, 'pullHead', 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'pullHead', 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

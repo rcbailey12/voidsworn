@@ -11,6 +11,7 @@ rem   STAGES      optional: the recipe stages, in order (default 1_concept_in to
 rem   SETS        optional: the a4_shots sets (default battle,close)
 rem   FACS        optional: the a4_shots faction (default the part of SHIP before its first underscore)
 rem   PAINT_BASE  optional: a branch merged in after the checkout; the pictures are then a labelled PREVIEW of that stack
+rem   PIN         optional: a 40-char commit sha on BRANCH (head or ancestor); checks out and builds that exact sha
 rem   PC_GPU_WAIT_SECONDS  optional: how long each GPU step waits for its claim (default 3600, the most gpu_slots.js
 rem               allows; the old 300 s default failed 1155, 1157 and 1158 on Nov 19 when several helpers queued at once)
 rem   SHIP_LOCK_WAIT_SECONDS  optional: wait for this recipe folder before leasing a slot (default and maximum 3600)
@@ -203,8 +204,10 @@ set "START_TICKS="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"`) do set "START_TICKS=%%T"
 if not defined START_TICKS set "FAILED=could not record the recipe start time"
 if defined FAILED goto collect
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=mirror fetch: could not pin %BRANCH% and paint base"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" "%PIN%" >> "%RES%" 2>&1
+set "PINS_EL=%ERRORLEVEL%"
+if "%PINS_EL%"=="15" if exist "%O%\ship_pin_error.txt" set /p FAILED=<"%O%\ship_pin_error.txt"
+if not "%PINS_EL%"=="0" if not defined FAILED set "FAILED=mirror fetch: could not pin %BRANCH% and paint base"
 if defined FAILED goto collect
 set "PIN_HEAD="
 set /p PIN_HEAD=<"%O%\ship_pin.txt"
@@ -341,6 +344,8 @@ rem (1516, Artoo on PR 1520) Only files this run wrote go to out\recipe: reports
 rem under clay, r, close, surface, godot, shots, shots_*; jpg anywhere) and export\CODE without *.blend, b0.npz, sil\ and
 rem godot\proj. An older report (a stage this run skipped or never reached) goes to out\recipe_from_earlier_runs for
 rem diagnosis; an older picture or export is not copied. Every older file is listed in recipe_from_earlier_runs.txt.
+rem The stage 5 source maps (<CELL>_hull/parts_normal/orm.png at the recipe top) come too: publish_ship's install check
+rem reads them as stage 5 proof (issue 3018, PR 3419).
 powershell -NoProfile -Command ^
   "$ErrorActionPreference = 'Stop'; $src = $env:RECIPE; $t = [long]$env:START_TICKS; $exp = 'export\' + $env:CODE.ToLower() + '\';" ^
   "$pics = @('clay', 'r', 'close', 'surface', 'godot', 'shots'); $old = @(); $copied = 0;" ^
@@ -350,6 +355,7 @@ powershell -NoProfile -Command ^
   "  if ($low.StartsWith('godot\proj\')) { continue };" ^
   "  if ($top -eq 'export') { if ($low.StartsWith($exp) -and -not $low.StartsWith($exp + 'godot\proj\') -and $ext -ne '.blend' -and $e.File.Name -ne 'b0.npz') { $kind = 'export' } }" ^
   "  elseif (@('.txt', '.json', '.md') -contains $ext) { $kind = 'report' }" ^
+  "  elseif (-not $low.Contains('\') -and ($low -match '_(hull|parts)_(normal|orm)\.png$')) { $kind = 'stage 5 map' }" ^
   "  elseif (($ext -eq '.jpg') -or ((@('.png', '.jpeg', '.gif') -contains $ext) -and $low.Contains('\') -and (($pics -contains $top) -or ($top -like 'shots_*')))) { $kind = 'picture' };" ^
   "  if (-not $kind) { continue }; $dest = $null;" ^
   "  if ($e.File.LastWriteTimeUtc.Ticks -ge $t) { $dest = Join-Path (Join-Path $env:O 'recipe') $e.Rel; $copied++ }" ^
