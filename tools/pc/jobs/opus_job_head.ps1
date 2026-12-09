@@ -933,17 +933,192 @@ function Test-ShipClone($jobDir) {
   if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force -ErrorAction SilentlyContinue))) { throw "$repo has no .git folder of its own" }
   return $repo
 }
-function Test-InMirror($sha, [switch]$Slot) {
+$script:slotPullHeads = $null
+$script:mirrorReadOnly = $false
+function Quote-SlotGitArg([string]$value) {
+  '"' + ([regex]::Replace($value, '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+function Stop-BoundedProcessTree($p) {
+  $ErrorActionPreference = 'Continue'
+  if ($unix) {
+    try { $p.Kill($true) } catch { try { $p.Kill() } catch {} }
+  } else {
+    try { & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null } catch {}
+    try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+  }
+  try { $null = $p.WaitForExit(5000) } catch {}
+}
+function Invoke-BoundedSlotGit([string[]]$words, [int]$seconds, [string]$step, [string]$exe = $gitExe) {
+  $argLine = ($words | ForEach-Object { Quote-SlotGitArg $_ }) -join ' '
+  $psi = New-Object Diagnostics.ProcessStartInfo
+  if (-not $unix -and $exe -match '\.(?:bat|cmd)\z') {
+    $psi.FileName = $env:ComSpec
+    $psi.Arguments = '/d /s /c "' + (Quote-SlotGitArg $exe) + ' ' + $argLine + '"'
+  } else {
+    $psi.FileName = $exe
+    $psi.Arguments = $argLine
+  }
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+  $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+  $psi.EnvironmentVariables['GIT_ASKPASS'] = ''
+  $psi.EnvironmentVariables['SSH_ASKPASS'] = ''
+  $psi.EnvironmentVariables['SSH_ASKPASS_REQUIRE'] = 'never'
+  $p = [Diagnostics.Process]::Start($psi)
+  try {
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    $limitMs = [int]([Math]::Max(1, $seconds) * 1000)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $p.WaitForExit($limitMs)) {
+      Stop-BoundedProcessTree $p
+      throw "$step ran past $seconds s"
+    }
+    $leftMs = [int][Math]::Max(1000, $limitMs - $clock.ElapsedMilliseconds)
+    if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), $leftMs)) {
+      Stop-BoundedProcessTree $p
+      throw "$step output stayed open past $seconds s"
+    }
+    return @{ Code = $p.ExitCode; Stdout = $out.Result; Stderr = $err.Result }
+  } finally {
+    $p.Dispose()
+  }
+}
+function Get-SlotPullHeads {
+  # Issue 3423: ask origin once per pass for pull request heads so a squash-merged PR head whose branch was deleted
+  # can still be confirmed without counting ancestors or local-only receipts.
+  if ($null -ne $script:slotPullHeads) {
+    if (-not $script:slotPullHeads.Ok) { throw $script:slotPullHeads.Error }
+    return ,$script:slotPullHeads.Heads
+  }
+  if (-not $source) {
+    $msg = 'no origin source configured for pull request head check'
+    $script:slotPullHeads = @{ Ok = $false; Error = $msg }
+    throw $msg
+  }
+  $seconds = 30
+  if ($test -and $env:PC_TEST_PULL_LS_REMOTE_SECONDS -match '\A[1-9][0-9]*\z') { $seconds = [int]$env:PC_TEST_PULL_LS_REMOTE_SECONDS }
+  $exe = if ($test -and $env:PC_TEST_PULL_GIT) { $env:PC_TEST_PULL_GIT } else { $gitExe }
+  $words = @(PCGitNetworkOptions) + @('ls-remote', $source, 'refs/pull/*/head')
+  try {
+    $res = Invoke-BoundedSlotGit $words $seconds 'git ls-remote refs/pull/*/head' $exe
+    if ($res.Code -ne 0) {
+      $first = @(($res.Stderr -split '\r?\n') | Where-Object { $_.Trim() }) | Select-Object -First 1
+      if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+      $detail = if ($first) { ": $first" } else { '' }
+      throw "git ls-remote refs/pull/*/head failed (exit $($res.Code))$detail"
+    }
+    $heads = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($line in ($res.Stdout -split '\r?\n')) {
+      if ($line -cmatch '\A([0-9a-f]{40})\t(refs/pull/[1-9][0-9]*/head)\z') {
+        if (-not $heads.ContainsKey($Matches[1])) { $heads[$Matches[1]] = $Matches[2] }
+      }
+    }
+    $script:slotPullHeads = @{ Ok = $true; Heads = $heads }
+    return ,$heads
+  } catch {
+    $msg = $_.Exception.Message
+    $script:slotPullHeads = @{ Ok = $false; Error = $msg }
+    throw
+  }
+}
+function Test-SlotPullHeadCached($sha) {
+  if ($sha -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
+  $ref = "refs/slot-pr-head/$sha"
+  $res = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'rev-parse', '--verify', '-q', "$ref^{commit}")
+  return ($res.Code -eq 0 -and $res.Stdout.Count -eq 1 -and $res.Stdout[0] -ceq $sha)
+}
+function Remove-SlotPullStageRef([string]$ref, [string]$context) {
+  $del = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'update-ref', '-d', $ref)
+  if ($del.Code -ne 0) {
+    $first = @($del.Stderr | Where-Object { "$_".Trim() }) | Select-Object -First 1
+    if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+    $detail = if ($first) { ": $first" } else { '' }
+    [Console]::Error.WriteLine("slot pull-head ref delete failed for $ref ($context, exit $($del.Code))$detail")
+    return $false
+  }
+  return $true
+}
+function Confirm-SlotPullHead($sha, [switch]$ReadOnly) {
+  if ($sha -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
+  $heads = Get-SlotPullHeads
+  if (-not $heads.ContainsKey($sha)) { return $false }
+  $pullRef = $heads[$sha]
+  if ($ReadOnly -or $script:mirrorReadOnly) { return $true }
+  $destRef = "refs/slot-pr-head/$sha"
+  $stageRef = "refs/slot-pr-stage/$sha"
+  $lock = $null
+  if (-not $script:mirrorLock) { $lock = Lock-Mirror }
+  try {
+    if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) { throw 'shared repo copy is missing' }
+    if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin' }
+    if (Test-SlotPullHeadCached $sha) { return $true }
+    if (-not (Remove-SlotPullStageRef $stageRef "pre-fetch for $pullRef")) {
+      throw "could not clear staging ref $stageRef before fetching $pullRef"
+    }
+    try {
+      $words = @('--git-dir', $mirror) + @(PCGitNetworkOptions) + @(
+        'fetch', '-q', '--no-prune', '--no-prune-tags', '--no-auto-maintenance', '--no-tags', '--no-write-fetch-head', '--refmap=',
+        'origin', "+${pullRef}:${stageRef}")
+      $res = Invoke-BoundedSlotGit $words 120 "git fetch $pullRef"
+      if ($res.Code -ne 0) {
+        $first = @(($res.Stderr -split '\r?\n') | Where-Object { $_.Trim() }) | Select-Object -First 1
+        if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+        $detail = if ($first) { ": $first" } else { '' }
+        throw "git fetch $pullRef failed (exit $($res.Code))$detail"
+      }
+      $fetched = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'rev-parse', '--verify', '-q', "$stageRef^{commit}")
+      if ($fetched.Code -ne 0 -or $fetched.Stdout.Count -ne 1 -or $fetched.Stdout[0] -cne $sha) {
+        $got = if ($fetched.Code -eq 0 -and $fetched.Stdout.Count -eq 1) { $fetched.Stdout[0] } else { 'unreadable' }
+        [Console]::Error.WriteLine("slot pull-head mismatch for ${pullRef}: expected $sha, fetched $got")
+        $null = $heads.Remove($sha)
+        return $false
+      }
+      $promoted = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'update-ref', $destRef, $sha)
+      if ($promoted.Code -ne 0) {
+        $first = @($promoted.Stderr | Where-Object { "$_".Trim() }) | Select-Object -First 1
+        if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+        $detail = if ($first) { ": $first" } else { '' }
+        throw "git update-ref $destRef failed (exit $($promoted.Code))$detail"
+      }
+      return $true
+    } finally {
+      $null = Remove-SlotPullStageRef $stageRef "cleanup after $pullRef"
+    }
+  } finally {
+    if ($lock) { $lock.Dispose() }
+  }
+}
+function Test-InMirror($sha, [switch]$Slot, [switch]$LocalOnly) {
   # The commit is on a branch or tag the shared mirror keeps, not merely an object in it: an object no ref reaches is
   # pruned in time (Artoo on PR 1498).
-  $ErrorActionPreference = 'Continue'
   if ($Slot) {
+    $ErrorActionPreference = 'Continue'
     $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' refs/heads refs/tags refs/slot-published 2>$null)
-    return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { $_ -cnotlike 'refs/heads/board/pc-out-*' }).Count -gt 0)
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -eq 0 -and @($refs | Where-Object { $_ -cnotlike 'refs/heads/board/pc-out-*' }).Count -gt 0) { return $true }
+    if (Test-SlotPullHeadCached $sha) { return $true }
+    if ($LocalOnly) { return $false }
+    return (Confirm-SlotPullHead $sha)
   }
   # A checkout's or helper clone's own hold ref (issue 3180) goes with it, so it never proves the commit rebuildable.
+  # PR-head cache refs are exact-tip only and staging refs are unverified, so neither counts through ancestry.
+  $ErrorActionPreference = 'Continue'
   $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' 2>$null)
-  return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { "$_".Trim() -and -not "$_".StartsWith('refs/voidsworn/checkouts/') -and -not "$_".StartsWith('refs/voidsworn/helpers/') }).Count -gt 0)
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($code -eq 0 -and @($refs | Where-Object {
+    "$_".Trim() -and
+    -not "$_".StartsWith('refs/voidsworn/checkouts/') -and
+    -not "$_".StartsWith('refs/voidsworn/helpers/') -and
+    -not "$_".StartsWith('refs/slot-pr-head/') -and
+    -not "$_".StartsWith('refs/slot-pr-stage/')
+  }).Count -gt 0) { return $true }
+  return (Test-SlotPullHeadCached $sha)
 }
 function Get-CheckoutHoldRef($attempt, $name) {
   # Issue 3180 (Artoo on PR 3181): a fresh checkout borrows the mirror's objects, so the mirror keeps one ref per checkout
@@ -1328,7 +1503,7 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
         $pin = $arg
         $branch = $Paths[0]
         if ($pin -cnotmatch '\A[0-9a-f]{40}\z' -or $branch -cnotmatch '\Acodex/issue-[1-9][0-9]*(?:-partial)?\z' -or
-            (Run-Git -C $repo rev-parse HEAD) -cne $pin -or -not (Test-InMirror $pin -Slot)) { throw 'slot publication is not confirmed' }
+            (Run-Git -C $repo rev-parse HEAD) -cne $pin -or -not (Test-InMirror $pin -Slot -LocalOnly)) { throw 'slot publication is not confirmed' }
         # Committed writes use Git blob hashes. This receipt never authorizes discarding dirty worktree/index bytes.
         $hashes = @(Run-Git -C $repo -c core.quotepath=false diff --raw --no-renames --no-abbrev $ledger.head $pin --)
         $ledger.publication = @{ writer = $writer; head = $pin; ref = "refs/heads/$branch"; changes = $hashes }
@@ -2254,7 +2429,7 @@ function Update-SlotOrigin($heads, $ledger) {
       })
       if ($specs.Count) {
         Run-Git @network fetch -q --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= origin @specs | Out-Null
-        $missing = @($heads | Where-Object { $_ -cnotlike '* refs/stash' -and -not (Test-InMirror ($_ -split ' ', 2)[0] -Slot) })
+        $missing = @($heads | Where-Object { $_ -cnotlike '* refs/stash' -and -not (Test-InMirror ($_ -split ' ', 2)[0] -Slot -LocalOnly) })
         if (-not $missing.Count) { return }
       }
     } finally { $lock.Dispose() }
@@ -2283,7 +2458,7 @@ function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$Che
   foreach ($h in $tips) {
     $parts = "$h".Split(' ')
     if ($parts[1] -eq 'refs/stash') { $own += 'a stash'; continue }
-    if (Test-InMirror $parts[0] -Slot) { continue }
+    if (Test-InMirror $parts[0] -Slot -LocalOnly) { continue }
     if ($CheckOrigin -and -not $originChecked) {
       try { Update-SlotOrigin $tips (Read-SlotLedger $dir) }
       catch {
@@ -2292,7 +2467,13 @@ function Get-SlotWork($repo, $warm, $details, [switch]$CheckOrigin, [switch]$Che
         throw $failure
       }
       $originChecked = $true
+    }
+    try {
       if (Test-InMirror $parts[0] -Slot) { continue }
+    } catch {
+      $failure = [InvalidOperationException]::new("could not check origin pull heads for $($parts[1]) at $($parts[0]) ($($_.Exception.Message)); the checkout was left alone", $_.Exception)
+      if ($CheckOrigin) { $failure.Data['slot_origin_check_failed'] = $true }
+      throw $failure
     }
     $proof = if ($originChecked) { 'not found after checking origin' } else { 'which no mirror branch holds' }
     $own += "$($parts[1]) at $($parts[0]), $proof"
@@ -2793,6 +2974,7 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     if ($keep) { throw $keep }
     if (Test-Paused) { throw 'PC pause is active' }
     $script:mirrorLock = Open-SlotReviewLock ($mirror + '.lock') $dryRun
+    $script:mirrorReadOnly = [bool]$dryRun
     $result = 'only rebuildable leftovers'
     if (-not $mergeRelease) {
       Assert-NoLinks $repo
@@ -2832,6 +3014,7 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     [IO.File]::Delete($hold.FullName)
     Write-Output "$label hold released: $name ($result)"
   } finally {
+    $script:mirrorReadOnly = $false
     if ($script:mirrorLock) { $script:mirrorLock.Dispose(); $script:mirrorLock = $null }
     if ($reset) { $reset.Dispose() }
     if ($lease) { $lease.Dispose() }
@@ -2931,7 +3114,7 @@ function Get-QuarantineWork($repo) {
     }
   }
 }
-function Assert-QuarantinePublished($repo) {
+function Assert-QuarantinePublished($repo, [switch]$ReadOnly) {
   if ((Run-Git -C $repo config --get remote.origin.url) -ine $mirror) { throw 'quarantine is not a slot checkout from the shared mirror' }
   foreach ($state in @('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-apply','rebase-merge','sequencer','BISECT_START','index.lock','worktrees')) {
     if (Test-Path -LiteralPath (Join-Path $repo ".git/$state")) { throw "checkout has Git state: $state" }
@@ -2955,6 +3138,7 @@ function Assert-QuarantinePublished($repo) {
     if ($contains.Code -eq 0) {
       foreach ($tip in $contains.Stdout) { if ($published.Contains($tip)) { $found = $true; break } }
     }
+    if (-not $found) { $found = Confirm-SlotPullHead $sha -ReadOnly:$ReadOnly }
     if (-not $found) { throw "checkout commit $sha is not confirmed on GitHub" }
   }
   return $head
@@ -3030,7 +3214,7 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
       }
     }
     if (-not [IO.File]::Exists((Join-Path $archive 'released_hold.txt'))) { throw 'no released hold receipt' }
-    $head = Assert-QuarantinePublished $repo
+    $head = Assert-QuarantinePublished $repo -ReadOnly:$dry
     $work = @(Get-QuarantineWork $repo)
     $stats = Complete-FreeTally $tally
     if ($dry) {
