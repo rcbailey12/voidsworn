@@ -16,7 +16,7 @@ const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
 const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction,
   JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory,
-  readPeakHistory, recordPeakHistory, lastPeakForBat, checkStagedRamAsk } = require(helper);
+  readPeakHistory, recordPeakHistory, lastPeakForBat, checkStagedRamAsk, timingClaimPresent } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
 class Slots extends RealSlots {
   constructor(root, identify, options) { super(root, identify, { measure: () => readings(root), ...options }); }
@@ -64,6 +64,7 @@ async function main() {
   if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
   await oldToolsAfterProgress();
   await peakRamHistory3471();
+  await timingClaimGate3471();
   const fakeRoot = path.join(root, 'fake');
   const live = new Set([1, 2, 3, 4]);
   const replacements = new Map();
@@ -626,6 +627,51 @@ async function peakRamHistory3471() {
   assert(await slots.step({ ...holder(2), queueMode: 'staged', jobKey: 'BAKE3139R6.bat', needs: { ram: 6, vram: 8 } }, undefined, { tx }));
   await slots.release('2', { tx });
   pass('3471: peak RAM history keeps last 5 per bat, warns on staged ask >2x without changing admission or 8 GiB floor');
+}
+
+// Issue 3471 run 3: the RAM sampler reads the same claim files admission reads and skips while any timing claim exists.
+async function timingClaimGate3471() {
+  const home = path.join(root, 'timing-gate-3471');
+  fs.mkdirSync(home, { recursive: true });
+  const slots = new Slots(home, pids => new Map(pids.map(pid => [pid, identity(pid)])));
+  assert.equal(timingClaimPresent(home), '', 'no claim files: no timing claim');
+  slots.write('gpu_slot_1', { ...holder(11), issue: 'picture render' });
+  assert.equal(timingClaimPresent(home), '', 'a shared picture claim is not a timing claim');
+  slots.write('gpu_slot_2', { ...holder(12, 'solo'), issue: 'frame-time bench' });
+  assert.match(timingClaimPresent(home), /timing claim gpu_slot_2 \(frame-time bench\)/);
+  slots.write('gpu_slot_2', null);
+  slots.write('gpu_solo', null);
+  assert.equal(timingClaimPresent(home), '', 'a released (empty) solo file is not a claim');
+  slots.write('gpu_solo', { ...holder(13, 'solo'), issue: 'older tools solo' });
+  assert.match(timingClaimPresent(home), /timing claim gpu_solo/);
+  slots.write('gpu_solo', null);
+  slots.write('gpu_wait_bench', { ...holder(14, 'solo'), issue: 'waiting bench', heldAt: 1, order: 1 });
+  assert.match(timingClaimPresent(home), /timing claim gpu_wait_bench/, 'a waiting timing step counts too');
+  fs.unlinkSync(path.join(home, 'gpu_wait_bench'));
+  slots.write('gpu_timing_window', { tokens: ['next-bench'] });
+  assert.equal(timingClaimPresent(home), 'gpu_timing_window open', 'an open timing window counts while the card drains');
+  slots.write('gpu_timing_window', null);
+  assert.equal(timingClaimPresent(home), '');
+  put(path.join(home, 'gpu_slot_3'), '{not json');
+  assert.equal(timingClaimPresent(home), 'unreadable claim gpu_slot_3', 'an unreadable claim fails closed');
+  fs.unlinkSync(path.join(home, 'gpu_slot_3'));
+  put(path.join(home, 'gpu_timing_window'), '{not json');
+  assert.equal(timingClaimPresent(home), 'unreadable gpu_timing_window');
+  fs.unlinkSync(path.join(home, 'gpu_timing_window'));
+  assert.equal(timingClaimPresent(path.join(home, 'missing')), '', 'a missing root has no claims');
+
+  // A peak whose sampler skipped ticks may have missed the real peak: kept in history, never used for the 2x warning.
+  const tx = fn => fn();
+  await recordPeakHistory(home, 'partial.bat', { at: 'a', peak_ws_mb: 1000, peak_private_mb: 900, duration_s: 60, samples: 6 }, { tx });
+  await recordPeakHistory(home, 'partial.bat', { at: 'b', peak_ws_mb: 200, peak_private_mb: 150, duration_s: 60, samples: 3,
+    skipped_ticks: 4 }, { tx });
+  assert.equal(lastPeakForBat(home, 'partial.bat').skipped_ticks, 4);
+  assert.equal(lastPeakForBat(home, 'partial.bat', null, { fullOnly: true }).peak_ws_mb, 1000);
+  const warned = checkStagedRamAsk(home, 'partial.bat', 6, { mode: 'staged' });
+  assert(warned && warned.peakWsMb === 1000, 'the 2x check uses the last fully sampled peak, not the partial one');
+  assert.equal(parsePeakHistory(JSON.stringify({ bats: { 'x.bat': [{ at: 't', peak_ws_mb: 1, peak_private_mb: 1, duration_s: 1,
+    skipped_ticks: -1 }] } })).bats['x.bat'], undefined, 'a negative skipped count is not a valid entry');
+  pass('3471 run 3: timing claim gate reads slot, solo, wait and window files (fail closed) and partial peaks never drive the 2x warning');
 }
 
 async function liveClaimWaits() {

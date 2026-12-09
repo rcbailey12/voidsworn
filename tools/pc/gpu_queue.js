@@ -7,7 +7,8 @@ const { execFile, spawn } = require('child_process');
 const { createHash, randomUUID } = require('crypto');
 const { once } = require('events');
 const { promisify } = require('util');
-const { Slots, needsFor, transaction, validPid, recordPeakHistory, checkStagedRamAsk, MIN_PEAK_SAMPLES } = require('./gpu_slots');
+const { Slots, needsFor, transaction, validPid, recordPeakHistory, checkStagedRamAsk, MIN_PEAK_SAMPLES,
+  timingClaimPresent } = require('./gpu_slots');
 const warmSlots = [...require('./facts.json').gpu.warmSlots, 'slot_cpu'];
 const exec = promisify(execFile);
 const batchName = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
@@ -248,11 +249,12 @@ function minSamplesFor(override) {
   return Number.isSafeInteger(n) && n >= 1 ? n : MIN_PEAK_SAMPLES;
 }
 
-function notMeasuredPeak(reason, samples = 0, { peakWsBytes = 0, peakPrivateBytes = 0, maxProcs = 0 } = {}) {
+function notMeasuredPeak(reason, samples = 0, { peakWsBytes = 0, peakPrivateBytes = 0, maxProcs = 0, skipped = 0 } = {}) {
   return {
     measured: false,
     notMeasuredReason: reason,
     samples,
+    skipped,
     peakWsBytes,
     peakPrivateBytes,
     peakWsMb: bytesToMb(peakWsBytes),
@@ -261,21 +263,59 @@ function notMeasuredPeak(reason, samples = 0, { peakWsBytes = 0, peakPrivateByte
   };
 }
 
-function finalizePeakSample({ samples, peakWsBytes, peakPrivateBytes, maxProcs }, minSamples = MIN_PEAK_SAMPLES) {
+// skipped counts ticks left out because a timing claim was present (issue 3471 run 3). They are never samples.
+function finalizePeakSample({ samples, peakWsBytes, peakPrivateBytes, maxProcs, skipped = 0 }, minSamples = MIN_PEAK_SAMPLES) {
   const required = minSamplesFor(minSamples);
   if (samples < required) {
-    return notMeasuredPeak('too few samples', samples, { peakWsBytes, peakPrivateBytes, maxProcs });
+    const reason = skipped > 0 ? `too few samples (${skipped} ticks skipped for a timing claim)` : 'too few samples';
+    return notMeasuredPeak(reason, samples, { peakWsBytes, peakPrivateBytes, maxProcs, skipped });
   }
   return {
     measured: true,
     notMeasuredReason: '',
     samples,
+    skipped,
     peakWsBytes,
     peakPrivateBytes,
     peakWsMb: bytesToMb(peakWsBytes),
     peakPrivateMb: bytesToMb(peakPrivateBytes),
     maxProcs
   };
+}
+
+// A queue bat in running/ marked solo, PC_GPU_TIMING or PC_GPU_TIMING_AFTER: the same entries soloQueueBusy reads.
+function runningTimingBat(root) {
+  const running = path.join(root, 'queue', 'running');
+  let entries;
+  try { entries = fs.readdirSync(running, { withFileTypes: true }); }
+  catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.bat$/i.test(entry.name)) continue;
+    let source;
+    try { source = fs.readFileSync(path.join(running, entry.name), 'utf8'); }
+    catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    let spec;
+    try { spec = queueSpec(source, entry.name); } catch { continue; } // A malformed mark never reaches running.
+    if (isTimingJob(spec)) return `timing batch ${entry.name} running`;
+  }
+  return '';
+}
+
+// Issue 3471 run 3: every worker process has its own sampler, so each tick asks the shared state, not its own job.
+// Returns a reason while any timing claim or timing batch is present; an unreadable state counts as present.
+function timingActive(root) {
+  try { return timingClaimPresent(root) || runningTimingBat(root); }
+  catch (e) { return `timing state unreadable: ${e.message}`; }
+}
+
+async function gateReason(gates) {
+  for (const gate of gates) {
+    try {
+      const reason = await gate();
+      if (reason) return typeof reason === 'string' ? reason : 'timing claim present';
+    } catch (e) { return `timing gate failed: ${e.message}`; }
+  }
+  return '';
 }
 
 function spawnPowerShellSampler() {
@@ -289,7 +329,7 @@ function spawnPowerShellSampler() {
 // One long-lived sampler child shared across every tracked job in the queue process.
 // Started when the first job registers and stopped when no tracked jobs remain.
 class PeakRamSampler {
-  constructor({ spawnSampler, intervalMs, tickTimeoutMs = 10000, stopTimeoutMs = 2000 } = {}) {
+  constructor({ spawnSampler, intervalMs, tickTimeoutMs = 10000, stopTimeoutMs = 2000, timingGate } = {}) {
     this._spawnSampler = spawnSampler !== undefined
       ? spawnSampler
       : (process.platform === 'win32' ? spawnPowerShellSampler : null);
@@ -308,11 +348,16 @@ class PeakRamSampler {
     this._scheduleDueAt = Infinity;
     this._stopping = null;
     this._spawnCount = 0;
+    this._timingGate = typeof timingGate === 'function' ? timingGate : null;
+    this._skippedTicks = 0;
+    this._lastSkipReason = '';
   }
 
   get spawnCount() { return this._spawnCount; }
   get activeCount() { return this._tracked.size; }
   get isRunning() { return !!this._child; }
+  get skippedTicks() { return this._skippedTicks; }
+  get lastSkipReason() { return this._lastSkipReason; }
 
   _currentIntervalMs() {
     let min = Infinity;
@@ -412,6 +457,19 @@ class PeakRamSampler {
       try {
         if (this._stopping) await this._stopping;
         if (this._tracked.size === 0) return;
+        // Issue 3471 run 3: ask the shared slot state before every tick. While any worker holds a timing claim the
+        // tick is skipped and counted as skipped; a running sampler child just waits on its input (no CIM query), and
+        // a sampler that has not started yet is not started. The check and the write below run back to back.
+        const gates = new Set([...this._tracked.values()].map(entry => entry.timingGate).filter(Boolean));
+        if (this._timingGate) gates.add(this._timingGate);
+        const skipReason = await gateReason(gates);
+        if (this._tracked.size === 0) return;
+        if (skipReason) {
+          this._skippedTicks++;
+          this._lastSkipReason = skipReason;
+          for (const entry of this._tracked.values()) entry.skipped++;
+          return;
+        }
         child = this._ensureChild();
         if (!child || !child.stdin || child.stdin.destroyed) return;
         const jobs = [...this._tracked.values()].map(entry => ({ id: entry.id, pid: entry.pid }));
@@ -532,7 +590,7 @@ class PeakRamSampler {
     }
   }
 
-  track(pid, { intervalMs, minSamples = MIN_PEAK_SAMPLES, onSample } = {}) {
+  track(pid, { intervalMs, minSamples = MIN_PEAK_SAMPLES, onSample, timingGate } = {}) {
     if (!this._spawnSampler || !validPid(pid)) return { stop: async () => null };
     const id = String(this._nextJobId++);
     const entryInterval = intervalMs !== undefined
@@ -543,9 +601,11 @@ class PeakRamSampler {
       pid,
       intervalMs: entryInterval,
       samples: 0,
+      skipped: 0,
       peakWsBytes: 0,
       peakPrivateBytes: 0,
       maxProcs: 0,
+      timingGate: typeof timingGate === 'function' ? timingGate : null,
       onSample: typeof onSample === 'function' ? onSample : null
     };
     const wasEmpty = this._tracked.size === 0;
@@ -567,22 +627,26 @@ class PeakRamSampler {
 
 const sharedSampler = new PeakRamSampler();
 
-function startPeakRamMonitor(child, { sampleTree, sampleIntervalMs, sampler, minSamples = MIN_PEAK_SAMPLES } = {}) {
+function startPeakRamMonitor(child, { sampleTree, sampleIntervalMs, sampler, minSamples = MIN_PEAK_SAMPLES, timingGate } = {}) {
   if (!validPid(child?.pid)) return { stop: async () => null };
   if (sampleTree) {
     const interval = sampleIntervalFor(sampleIntervalMs);
     let stopped = false, timer = null, wake = null;
-    let peakWsBytes = 0, peakPrivateBytes = 0, samples = 0, maxProcs = 0;
+    let peakWsBytes = 0, peakPrivateBytes = 0, samples = 0, maxProcs = 0, skipped = 0;
     const seen = new Map();
+    const gates = typeof timingGate === 'function' ? [timingGate] : [];
     const loop = (async () => {
       while (!stopped) {
         try {
-          const reading = await sampleTree(child.pid, seen);
-          if (reading && Number.isFinite(reading.wsBytes) && Number.isFinite(reading.privateBytes)) {
-            samples++;
-            if (reading.wsBytes > peakWsBytes) peakWsBytes = reading.wsBytes;
-            if (reading.privateBytes > peakPrivateBytes) peakPrivateBytes = reading.privateBytes;
-            if (reading.procs > maxProcs) maxProcs = reading.procs;
+          if (await gateReason(gates)) skipped++;
+          else {
+            const reading = await sampleTree(child.pid, seen);
+            if (reading && Number.isFinite(reading.wsBytes) && Number.isFinite(reading.privateBytes)) {
+              samples++;
+              if (reading.wsBytes > peakWsBytes) peakWsBytes = reading.wsBytes;
+              if (reading.privateBytes > peakPrivateBytes) peakPrivateBytes = reading.privateBytes;
+              if (reading.procs > maxProcs) maxProcs = reading.procs;
+            }
           }
         } catch {
           // Sampling is best-effort observability and must never interrupt or fail a job.
@@ -600,13 +664,13 @@ function startPeakRamMonitor(child, { sampleTree, sampleIntervalMs, sampler, min
         if (timer) { clearTimeout(timer); timer = null; }
         if (wake) { const fn = wake; wake = null; fn(); }
         await loop;
-        return finalizePeakSample({ samples, peakWsBytes, peakPrivateBytes, maxProcs }, minSamples);
+        return finalizePeakSample({ samples, peakWsBytes, peakPrivateBytes, maxProcs, skipped }, minSamples);
       }
     };
   }
   const activeSampler = sampler || ((typeof child.kill === 'function' && process.platform === 'win32') ? sharedSampler : null);
   if (!activeSampler) return { stop: async () => null };
-  return activeSampler.track(child.pid, { intervalMs: sampleIntervalMs, minSamples });
+  return activeSampler.track(child.pid, { intervalMs: sampleIntervalMs, minSamples, timingGate });
 }
 
 function insideDir(parent, target) {
@@ -626,32 +690,69 @@ function realInsideDir(realRoot, candidate) {
   } catch { return null; }
 }
 
-function newestFreshOutDir(realRoot, home, startedAtMs) {
-  let entries;
-  try { entries = fs.readdirSync(home, { withFileTypes: true }); }
-  catch { return null; }
-  const cutoff = Number.isFinite(startedAtMs) ? startedAtMs - 5000 : -Infinity;
-  const candidates = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !/^out(?:_|$)/i.test(entry.name)) continue;
-    const actual = realInsideDir(realRoot, path.join(home, entry.name));
-    if (!actual) continue;
-    let st;
-    try { st = fs.statSync(actual); } catch { continue; }
-    const time = Math.max(st.mtimeMs || 0, st.birthtimeMs || 0);
-    if (time < cutoff) continue;
-    const stamp = /^out_(\d{8}_\d{6})/i.exec(entry.name)?.[1] || '';
-    candidates.push({ actual, stamp, time });
+// Issue 3471 run 3 (Artoo on PR 3480): peak_ram.txt goes only to this exact attempt's folder, never to the newest
+// out_* folder of the JOB, which can be another overlapping attempt's. Three exact records, in this order:
+// 1. the warm slot the attempt holds: slots\<slot>\owner.txt names "attempt <folder>" and this run's "queue token <token>"
+//    (opus_job_head.ps1 Start-SlotHolder; the token is new for every queue attempt);
+// 2. the job's own output line in its queue log, written after this attempt started: "PC_GPU_QUEUE_OUT=<folder>",
+//    "attempt lease held for <folder> (holder PID n)" (runner_common.ps1, PR 3434) or "slot <name> taken for <folder> (...)";
+// 3. a literal set OUT/OJ_OUT/JW_OUT=<folder> line in the batch itself.
+// A record that names two folders, or a folder outside the PC root, writes nothing (fail closed).
+const ATTEMPT_OUTPUT_LINES = [
+  /^\s*PC_GPU_QUEUE_OUT=(.+?)\s*$/,
+  /^\s*(?:\[[^\]]*\]\s*)?attempt lease held for (.+?) \(holder PID \d+\)\s*$/,
+  /^\s*slot \S+ taken for (.+?) \(holder [^)]*\)\s*$/
+];
+
+function readSlotAttempts(root, token) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token)) return [];
+  const found = [];
+  for (const name of warmSlots) {
+    const file = path.join(root, 'slots', name, 'owner.txt');
+    let text;
+    try {
+      if (!fs.lstatSync(file).isFile()) continue;
+      text = fs.readFileSync(file, 'utf8');
+    } catch { continue; }
+    const lines = text.split(/\r?\n/);
+    if (!lines.some(line => line.trim() === `queue token ${token}`)) continue;
+    const attempt = lines.map(line => /^attempt (.+?)\s*$/.exec(line)?.[1]).find(Boolean);
+    if (attempt && !found.includes(attempt)) found.push(attempt);
   }
-  candidates.sort((a, b) => (a.stamp && b.stamp ? b.stamp.localeCompare(a.stamp) : 0) || b.time - a.time);
-  return candidates[0]?.actual || null;
+  return found;
 }
 
-function findJobOutDir(root, source, startedAtMs) {
+function attemptPathsFromOutput(text) {
+  const found = [];
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    for (const re of ATTEMPT_OUTPUT_LINES) {
+      const hit = re.exec(rawLine)?.[1]?.replace(/^"(.*)"$/, '$1');
+      if (hit && !found.includes(hit)) found.push(hit);
+    }
+  }
+  return found;
+}
+
+// Reads only what the batch wrote after this attempt's start offset. The log is per batch name, and one batch name
+// runs once at a time (running\<name> holds it), so these bytes are this attempt's.
+function readOutputSince(file, start, maxBytes = 64 * MiB) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const from = Math.max(0, Math.min(start, size));
+    const length = Math.min(size - from, maxBytes);
+    if (length <= 0) return '';
+    const buf = Buffer.alloc(length);
+    const read = fs.readSync(fd, buf, 0, length, from);
+    return buf.subarray(0, read).toString('utf8');
+  } catch { return ''; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ } }
+}
+
+function findJobOutDir(root, source, { slotAttempts = [], outputPaths = [] } = {}) {
   let realRoot;
-  try { realRoot = fs.realpathSync(root); } catch { return null; }
-  const text = String(source || '');
-  const cutoff = Number.isFinite(startedAtMs) ? startedAtMs - 5000 : -Infinity;
+  try { realRoot = fs.realpathSync(root); } catch { return { dir: null, from: '', why: 'PC root unreadable' }; }
   const bases = [path.join(realRoot, 'build'), realRoot];
   const resolveCandidate = raw => {
     if (!raw || raw.includes('%') || raw.includes('!')) return null;
@@ -662,50 +763,42 @@ function findJobOutDir(root, source, startedAtMs) {
     }
     return null;
   };
-  for (const m of text.matchAll(/^[ \t]*set[ \t]+(?:"(?:OJ_OUT|JW_OUT|OUT)=([^"\r\n%!]+)"|(?:OJ_OUT|JW_OUT|OUT)=([^\r\n"%!&|<>]+))[ \t]*$/gim)) {
-    const hit = resolveCandidate(m[1] || m[2]);
-    if (hit) return hit;
+  const literal = [...String(source || '').matchAll(
+    /^[ \t]*set[ \t]+(?:"(?:OJ_OUT|JW_OUT|OUT)=([^"\r\n%!]+)"|(?:OJ_OUT|JW_OUT|OUT)=([^\r\n"%!&|<>]+))[ \t]*$/gim)]
+    .map(m => (m[1] || m[2]).trim());
+  const groups = [['slot owner record', slotAttempts], ['job output line', outputPaths], ['batch OUT line', literal]];
+  for (const [from, raws] of groups) {
+    const list = [...new Set((raws || []).filter(raw => typeof raw === 'string' && raw.trim()).map(raw => raw.trim()))];
+    if (!list.length) continue;
+    const dirs = [...new Set(list.map(resolveCandidate))];
+    if (dirs.length !== 1) return { dir: null, from, why: `${from} names ${list.length} folders` };
+    if (!dirs[0]) return { dir: null, from, why: `${from} is not a folder inside the PC root` };
+    return { dir: dirs[0], from };
   }
-  const homes = [];
-  let freshCallArgDir = null;
-  for (const m of text.matchAll(/^[ \t]*@?call[ \t]+(?:"([^"%]+\.bat)"|([^ \t"%&|<>]+\.bat))([^\r\n]*)$/gim)) {
-    const target = (m[1] || m[2]).replace(/\\/g, path.sep);
-    for (const base of bases) {
-      const dir = realInsideDir(realRoot, path.dirname(path.resolve(base, target)));
-      if (dir && !homes.includes(dir)) homes.push(dir);
-    }
-    const rest = m[3] || '';
-    for (const arg of rest.matchAll(/"([^"\r\n%!]+)"/g)) {
-      const dir = resolveCandidate(arg[1]);
-      if (!dir) continue;
-      try {
-        const st = fs.statSync(dir);
-        if (Math.max(st.mtimeMs || 0, st.birthtimeMs || 0) >= cutoff) { freshCallArgDir = dir; break; }
-      } catch { /* ignore */ }
-    }
-  }
-  for (const m of text.matchAll(/^[ \t]*set[ \t]+(?:"(?:JOB|JOB_DIR)=([A-Za-z0-9_.-]+)"|(?:JOB|JOB_DIR)=([A-Za-z0-9_.-]+))[ \t]*$/gim)) {
-    const folder = m[1] || m[2];
-    const dir = realInsideDir(realRoot, path.join(realRoot, folder));
-    if (dir && !homes.includes(dir)) homes.push(dir);
-  }
-  for (const home of homes) {
-    const freshOut = newestFreshOutDir(realRoot, home, startedAtMs);
-    if (freshOut) return freshOut;
-  }
-  if (freshCallArgDir) return freshCallArgDir;
-  return homes[0] || null;
+  return { dir: null, from: '', why: 'no exact record of this attempt\'s folder' };
 }
 
 function formatPeakRamEvent(name, peak, durationSec) {
+  const skipped = peak.skipped || 0;
   if (peak.notMeasuredReason || peak.measured === false) {
     const reason = peak.notMeasuredReason || 'too few samples';
-    return `GPU peak_ram job=${name} peak not measured: ${reason} duration=${durationSec}s samples=${peak.samples}`;
+    return `GPU peak_ram job=${name} peak not measured: ${reason} duration=${durationSec}s samples=${peak.samples} skipped=${skipped}`;
   }
-  return `GPU peak_ram job=${name} peak_ws_mb=${peak.peakWsMb} peak_private_mb=${peak.peakPrivateMb} duration=${durationSec}s samples=${peak.samples}`;
+  return `GPU peak_ram job=${name} peak_ws_mb=${peak.peakWsMb} peak_private_mb=${peak.peakPrivateMb} duration=${durationSec}s samples=${peak.samples} skipped=${skipped}`;
 }
 
-function formatPeakRamText({ job, peak, durationSec, askRamGb, mode, exitCode, recordedAt }) {
+function formatPeakRamText({ job, peak, durationSec, askRamGb, mode, exitCode, recordedAt, outFrom = '' }) {
+  const tail = [
+    `duration_s=${durationSec}`,
+    `samples=${peak.samples}`,
+    `skipped_ticks=${peak.skipped || 0}`,
+    `ask_ram_gb=${askRamGb}`,
+    `mode=${mode}`,
+    `exit_code=${exitCode}`,
+    ...(outFrom ? [`out_folder_from=${outFrom}`] : []),
+    `recorded_at=${recordedAt}`,
+    ''
+  ];
   if (peak.notMeasuredReason || peak.measured === false) {
     const reason = peak.notMeasuredReason || 'too few samples';
     return [
@@ -713,26 +806,14 @@ function formatPeakRamText({ job, peak, durationSec, askRamGb, mode, exitCode, r
       `status=peak not measured: ${reason}`,
       `peak_ws_mb=not_measured`,
       `peak_private_mb=not_measured`,
-      `duration_s=${durationSec}`,
-      `samples=${peak.samples}`,
-      `ask_ram_gb=${askRamGb}`,
-      `mode=${mode}`,
-      `exit_code=${exitCode}`,
-      `recorded_at=${recordedAt}`,
-      ''
+      ...tail
     ].join('\r\n');
   }
   return [
     `job=${job}`,
     `peak_ws_mb=${peak.peakWsMb}`,
     `peak_private_mb=${peak.peakPrivateMb}`,
-    `duration_s=${durationSec}`,
-    `samples=${peak.samples}`,
-    `ask_ram_gb=${askRamGb}`,
-    `mode=${mode}`,
-    `exit_code=${exitCode}`,
-    `recorded_at=${recordedAt}`,
-    ''
+    ...tail
   ].join('\r\n');
 }
 
@@ -848,7 +929,8 @@ async function shipQueueHolder(root, queue, ship) {
 }
 
 async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {},
-  sampleTree, sampleIntervalMs, sampler, minSamples, tx = transaction, warn = line => console.warn(line) } = {}) {
+  sampleTree, sampleIntervalMs, sampler, minSamples, tx = transaction, warn = line => console.warn(line),
+  timingGate = () => timingActive(root) } = {}) {
   if (!batchName.test(name)) throw new Error('unsafe GPU queue batch name');
   const q = path.join(root, 'queue');
   const pending = path.join(q, name);
@@ -922,11 +1004,22 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     const timingRun = isTimingJob(spec);
     const minPeakSamples = minSamplesFor(minSamples);
     const startedAtMs = Date.now();
+    // Everything the batch writes from here on is this attempt's output (exact out folder, issue 3471 run 3).
+    let outputStart = 0;
+    try { outputStart = fs.fstatSync(fd).size; } catch { outputStart = Infinity; }
+    let slotAttempts = [];
+    const watchSlot = () => {
+      if (slotAttempts.length) return;
+      try { slotAttempts = readSlotAttempts(root, holder.token); } catch { slotAttempts = []; }
+    };
+    // owner.txt is rewritten by the next job that takes the slot, so read it while this attempt still holds it.
+    const slotTimer = setInterval(watchSlot, Math.min(sampleIntervalFor(sampleIntervalMs), 5000));
+    if (typeof slotTimer.unref === 'function') slotTimer.unref();
     try {
       const child = launch(running, holder, fd, root);
       const monitor = timingRun
         ? { stop: async () => notMeasuredPeak('timing run', 0) }
-        : startPeakRamMonitor(child, { sampleTree, sampleIntervalMs, sampler, minSamples: minPeakSamples });
+        : startPeakRamMonitor(child, { sampleTree, sampleIntervalMs, sampler, minSamples: minPeakSamples, timingGate });
       try {
         const completion = new Promise(resolve => {
           child.once('error', e => append(log, 'launch failed: ' + e.message));
@@ -938,6 +1031,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
         peak = await monitor.stop();
       }
     } catch (e) { append(log, 'launch failed: ' + e.message); }
+    finally {
+      clearInterval(slotTimer);
+      watchSlot();
+    }
     const durationSec = Math.max(0, Math.round((Date.now() - startedAtMs) / 100) / 10);
     const receipt = slots.requeueReceipt(holder.token);
     const willRequeue = receipt?.jobKey === name.toLowerCase();
@@ -947,11 +1044,15 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
       append(admissionLog, eventLine);
       append(log, eventLine);
       try {
-        const outDir = findJobOutDir(root, batchSource, startedAtMs);
-        if (outDir) {
-          writePeakRamFile(outDir, formatPeakRamText({
-            job: name, peak, durationSec, askRamGb: spec.needs.ram, mode: holder.mode, exitCode: code, recordedAt
+        const outputPaths = Number.isFinite(outputStart) ? attemptPathsFromOutput(readOutputSince(log, outputStart)) : [];
+        const out = findJobOutDir(root, batchSource, { slotAttempts, outputPaths });
+        if (out.dir) {
+          writePeakRamFile(out.dir, formatPeakRamText({
+            job: name, peak, durationSec, askRamGb: spec.needs.ram, mode: holder.mode, exitCode: code, recordedAt,
+            outFrom: out.from
           }));
+        } else {
+          append(log, `peak_ram.txt not written: ${out.why}; the peak stays in the queue event log and history only`);
         }
       } catch (e) {
         append(log, `peak_ram.txt write skipped: ${e.message}`);
@@ -964,6 +1065,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
             peak_private_mb: peak.peakPrivateMb,
             duration_s: durationSec,
             samples: peak.samples,
+            skipped_ticks: peak.skipped || 0,
             ask_ram_gb: spec.needs.ram
           }, { tx, minSamples: minPeakSamples });
         } catch (e) {
@@ -1119,4 +1221,5 @@ async function main([action, root, name]) {
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message); process.exitCode = 1; });
 module.exports = { queueSpec, isTimingJob, runNext, launchBatch, scan, parseProcessTable, measureProcessTree,
   sampleProcessTree, PeakRamSampler, sharedSampler, spawnPowerShellSampler, DEFAULT_SAMPLE_INTERVAL_MS, MIN_PEAK_SAMPLES,
-  sampleIntervalFor, findJobOutDir, formatPeakRamEvent, formatPeakRamText };
+  sampleIntervalFor, findJobOutDir, formatPeakRamEvent, formatPeakRamText, timingActive, readSlotAttempts,
+  attemptPathsFromOutput };

@@ -221,6 +221,11 @@ function normalizePeakEntry(item) {
     const ask = Number(item.ask_ram_gb);
     if (Number.isFinite(ask) && ask > 0) out.ask_ram_gb = ask;
   }
+  if (item.skipped_ticks !== undefined) {
+    const skipped = Number(item.skipped_ticks);
+    if (!Number.isSafeInteger(skipped) || skipped < 0) return null;
+    out.skipped_ticks = skipped;
+  }
   return out;
 }
 
@@ -273,17 +278,37 @@ async function recordPeakHistory(root, batName, entry, { tx = transaction, minSa
   });
 }
 
-function lastPeakForBat(root, batName, history = null) {
+function lastPeakForBat(root, batName, history = null, { fullOnly = false } = {}) {
   const key = normalizeBatKey(batName);
   if (!key) return null;
   const data = history || readPeakHistory(root);
   const list = data?.bats?.[key];
-  return Array.isArray(list) && list.length ? list[list.length - 1] : null;
+  if (!Array.isArray(list)) return null;
+  // A run whose sampler skipped ticks for another worker's timing claim (issue 3471 run 3) may have missed its real peak.
+  const usable = fullOnly ? list.filter(entry => !(entry.skipped_ticks > 0)) : list;
+  return usable.length ? usable[usable.length - 1] : null;
+}
+
+// Issue 3471 run 3 (Artoo on PR 3480): no RAM sampling while any worker holds a timing claim. Reads the same claim files
+// admission reads (gpu_slot_N, gpu_solo, gpu_wait_*, gpu_timing_window) with no lock and no process lookup, since a
+// lookup would start PowerShell inside the timed run. Any solo-mode record, any unreadable record or an open timing
+// window counts, live or not: a skipped tick costs one sample, a sampled tick can cost a bench (fail closed).
+// Returns a short reason, or '' when no timing claim is present.
+function timingClaimPresent(root) {
+  const slots = new Slots(root);
+  for (const [name, { item }] of slots.snapshot()) {
+    if (item === undefined) return `unreadable claim ${name}`;
+    if (item?.mode === 'solo') return `timing claim ${name} (${item.issue || item.jobKey || 'unlabelled'})`;
+  }
+  const tokens = slots.windowTokens();
+  if (tokens === null) return 'unreadable gpu_timing_window';
+  if (tokens.length) return 'gpu_timing_window open';
+  return '';
 }
 
 function checkStagedRamAsk(root, batName, askRamGiB, { mode = 'staged', history = null, minSamples = MIN_PEAK_SAMPLES } = {}) {
   if (mode !== 'staged' || !Number.isFinite(askRamGiB) || askRamGiB <= 0) return null;
-  const last = lastPeakForBat(root, batName, history);
+  const last = lastPeakForBat(root, batName, history, { fullOnly: true });
   if (!last || !(last.peak_ws_mb > 0)) return null;
   if (last.samples !== undefined && last.samples < minSamples) return null;
   const askRamMb = askRamGiB * 1024;
@@ -943,4 +968,4 @@ if (require.main === module) main().catch(e => {
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
   processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
   PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
-  lastPeakForBat, checkStagedRamAsk };
+  lastPeakForBat, checkStagedRamAsk, timingClaimPresent };
