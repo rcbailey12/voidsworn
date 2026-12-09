@@ -398,6 +398,7 @@ func release(wait := true) -> void:
 	closed = true
 	cut_abort.cancel()
 	attach_report(true)
+	LW_BOOK.warm_settle(self)   # issue 3123: a warm-up left early takes its finished atlas loads back now
 	_end_dim()
 	var tids: Array = []
 	var keep: Array = []
@@ -728,6 +729,7 @@ static func clear_static() -> void:
 		drain_retired()
 	_live_ids.clear()
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
+	LW_BOOK.clear_static()   # issue 3123: no weapon atlas request left out at quit
 
 
 func setup(opts := {}) -> void:

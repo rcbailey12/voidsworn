@@ -51,24 +51,54 @@ static func warm_paths() -> Array:
 	return out
 
 
-static func warm_request(fx) -> void:
-	var paths := warm_paths()
-	for path in paths:
-		ResourceLoader.load_threaded_request(path)
-	fx.dstate["lw_warm_paths"] = paths
+# Every threaded request is taken back exactly once (Godot counts each request and drops one in each get; Artoo on PR
+# 3153): only paths not in this fx's cache and not already asked for are requested, and they wait in _pending until a
+# get. warm_collect gets them all under the load cover; a warm-up left before its collect (release, warm_settle) gets
+# the finished ones without waiting and leaves the rest for the next warm-up's collect or the quit drain (clear_static).
+static var _pending: Array = []
 
 
-static func warm_collect(fx) -> int:
-	var paths: Array = fx.dstate.get("lw_warm_paths", [])
-	fx.dstate.erase("lw_warm_paths")
+static func warm_request(fx) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
-	for path in paths:
-		if textures.has(path):
+	var asked := 0
+	for path in warm_paths():
+		if textures.get(path) is Texture2D or path in _pending:
 			continue
-		var tex = ResourceLoader.load_threaded_get(path)
-		textures[path] = tex if tex != null else load(path)
-	fx.dstate["weapon_atlases"] = textures
-	return paths.size()
+		if ResourceLoader.load_threaded_request(path) == OK:
+			_pending.append(path)
+			asked += 1
+	return asked
+
+
+# Blocking: under the load cover. Returns how many atlases this call took into fx's cache.
+static func warm_collect(fx) -> int:
+	return _take(fx, true)
+
+
+# Not blocking: the finished loads only (an fx leaving mid warm-up).
+static func warm_settle(fx) -> int:
+	return _take(fx, false)
+
+
+static func _take(fx, wait: bool) -> int:
+	var textures: Dictionary = fx.dstate.get("weapon_atlases", {}) if fx != null else {}
+	var took := 0
+	for path in _pending.duplicate():
+		if not wait and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		var tex = ResourceLoader.load_threaded_get(path)   # the one get for this request, also when it failed
+		_pending.erase(path)
+		if fx != null and tex is Texture2D and not (textures.get(path) is Texture2D):
+			textures[path] = tex
+			took += 1
+	if fx != null:
+		fx.dstate["weapon_atlases"] = textures
+	return took
+
+
+# Quit: every request still out is taken back (blocking), so no texture stays pinned in the loader.
+static func clear_static() -> void:
+	_take(null, true)
 
 
 static func has(kind: String) -> bool:
