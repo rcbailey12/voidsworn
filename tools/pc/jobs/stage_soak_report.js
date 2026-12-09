@@ -140,7 +140,8 @@ for (const f of fails) out.push('- ' + f);
 if (rows && rows.length) {
   const cols = ['nodes', 'orphans', 'objects', 'resources', 'stager_keys', 'stage_plates_shown', 'ram_mb', 'ram_source', 'vram_mb', 'tex_mb', 'buf_mb',
     'backdrop_nodes', 'stage_nodes', 'stage_battles', 'stage_models', 'stage_shield_poses', 'stage_debris_stock',
-    'stage_damage_templates', 'stage_power_templates', 'hull_geometry', 'hull_room_partitions', 'world_bake_textures', 'terrain_keep'];
+    'stage_damage_templates', 'stage_power_templates', 'hull_geometry', 'hull_room_partitions',
+    'world_bake_textures', 'world_bake_images', 'world_bake_unsaved', 'terrain_keep'];
   out.push('', 'Measurements, taken on the title before each battle (row 1 is before any battle):', '');
   out.push('| Before battle | ' + cols.join(' | ') + ' |', '|' + ' --- |'.repeat(cols.length + 1));
   for (const r of rows) out.push(`| ${r.before_battle} | ` + cols.map((c) => (r[c] == null ? '-' : r[c])).join(' | ') + ' |');

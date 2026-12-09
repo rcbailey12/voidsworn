@@ -335,10 +335,27 @@ func _hull_cache_pruning() -> void:
 
 func _world_bake_vram_bounds() -> void:
 	WorldBake._textures.clear()
+	WorldBake._cache.clear()
 	var eph := Image.create(4, 4, false, Image.FORMAT_RGBA8)
 	var eph_tex := WorldBake.texture(eph, false)
 	_check(eph_tex != null and WorldBake.cached_texture_count() == 0,
 		"ephemeral title backdrop textures are not retained in world_bake._textures")
+	# Issue 3055 run 5: ephemeral title backdrop bakes never queue deferred disk saves, and evict_memory drops
+	# any pending unsaved entry so evicted 4K images do not pile up in CPU RAM.
+	var no_save: Dictionary = WorldBake._mip_result(Image.create(4, 4, false, Image.FORMAT_RGBA8), "baked", {}, false, false, false)
+	_check(not no_save.has("save"), "persist=false bakes do not queue a deferred disk save")
+	var with_save: Dictionary = WorldBake._mip_result(Image.create(4, 4, false, Image.FORMAT_RGBA8), "baked", {}, false, false, true)
+	_check(with_save.has("save"), "persist=true bakes still queue a deferred disk save")
+	var svc := WorldBake.service(self)
+	WorldBake.remember("eph_key_3055", eph)
+	svc._mutex.lock()
+	svc._unsaved.append({"key": "eph_key_3055", "maps": eph, "folder": ""})
+	svc._mutex.unlock()
+	_check(WorldBake.cached_image_count() >= 1 and WorldBake.unsaved_count(self) >= 1,
+		"world_bake counters report cached and unsaved images")
+	WorldBake.evict_memory("eph_key_3055")
+	_check(not WorldBake.has_cached("eph_key_3055") and WorldBake.unsaved_count(self) == 0,
+		"evict_memory drops both cached images and pending unsaved entries")
 	var imgs: Array[Image] = []
 	for i in WorldBake.TEXTURE_CACHE_MAX + 4:
 		var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
@@ -347,6 +364,7 @@ func _world_bake_vram_bounds() -> void:
 	_check(WorldBake.cached_texture_count() == WorldBake.TEXTURE_CACHE_MAX,
 		"world_bake._textures stays bounded at TEXTURE_CACHE_MAX (%d)" % WorldBake.cached_texture_count())
 	WorldBake._textures.clear()
+	WorldBake._cache.clear()
 
 
 func _surface_stock_pruning() -> void:

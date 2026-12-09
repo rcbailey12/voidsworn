@@ -26,6 +26,26 @@ static var _textures := {}
 
 static func cached_texture_count() -> int:
 	return _textures.size()
+
+
+static func cached_image_count() -> int:
+	var count := 0
+	for maps in _cache.values():
+		count += _entry_images(maps).size()
+	return count
+
+
+static func unsaved_count(tree: SceneTree = null) -> int:
+	var t := tree if tree != null else (Engine.get_main_loop() as SceneTree)
+	var node := _find_service(t)
+	if node == null and is_instance_valid(_pending):
+		node = _pending
+	if node == null:
+		return 0
+	node._mutex.lock()
+	var n: int = node._unsaved.size()
+	node._mutex.unlock()
+	return n
 # Tickets, pins and the image/texture cache belong to the main thread.
 var _jobs := {}
 var _thread: Thread
@@ -206,10 +226,28 @@ static func _unpin(key: String) -> void:
 		_trim(CACHE_MAX)
 
 static func evict_memory(key: String) -> void:
-	if _pins.has(key) or not _cache.has(key): return
-	for img in _entry_images(_cache[key]):
-		_textures.erase(img.get_instance_id())
-	_cache.erase(key)
+	if _pins.has(key): return
+	if _cache.has(key):
+		for img in _entry_images(_cache[key]):
+			_textures.erase(img.get_instance_id())
+		_cache.erase(key)
+	var node := _find_service(Engine.get_main_loop() as SceneTree)
+	if node == null and is_instance_valid(_pending):
+		node = _pending
+	if node != null:
+		node._drop_unsaved(key)
+
+
+func _drop_unsaved(key: String) -> void:
+	_mutex.lock()
+	var kept: Array[Dictionary] = []
+	for item in _unsaved:
+		if str(item.get("key", "")) != key:
+			kept.append(item)
+	_unsaved = kept
+	if _unsaved.is_empty():
+		_save_ready = false
+	_mutex.unlock()
 
 static func clear_static() -> void:
 	# Stop even if the service has not attached. Its deferred add will skip the freed node.
@@ -336,12 +374,13 @@ func relief_result(key: String) -> RockyRelief:
 	return (await _owner()._result(key)) as RockyRelief
 
 
-func request_board_maps(key: String, code: String, params: Dictionary, size: Vector2i) -> String:
+func request_board_maps(key: String, code: String, params: Dictionary, size: Vector2i, persist := true) -> String:
 	var owner := _owner()
 	var bc7: bool = owner._use_bc7(true, size)
 	key = board_key(key, code, params, size, bc7)
 	var work: Dictionary = owner._bake_job(code, params, size, true)
 	work["bc7"] = bc7
+	work["persist"] = persist
 	owner._request(key, work, true)
 	return key
 
@@ -404,8 +443,11 @@ func _enqueue(work: Dictionary, urgent: bool) -> void:
 	if not _jobs.has(key):
 		_jobs[key] = {"done": false, "maps": null}
 		_insert_work(work, urgent)
-	elif at >= 0 and urgent and not _queue[at].urgent:
-		_insert_work(_queue.pop_at(at), true)
+	elif at >= 0:
+		if bool(work.get("persist", true)) and not bool(_queue[at].get("persist", true)):
+			_queue[at]["persist"] = true
+		if urgent and not _queue[at].urgent:
+			_insert_work(_queue.pop_at(at), true)
 	# A job in flight (or awaiting hand-back) is never queued again.
 	_held_keys[key] = true
 	if _thread == null:
@@ -441,7 +483,7 @@ func bake(key: String, code: String, params: Dictionary, size: Vector2i, strips:
 	return await result(request_bake(key, code, params, size, strips, half_mips, urgent, half_float))
 
 
-func request_bake(key: String, code: String, params: Dictionary, size: Vector2i, _strips: int, half_mips := false, urgent := false, half_float := false) -> String:
+func request_bake(key: String, code: String, params: Dictionary, size: Vector2i, _strips: int, half_mips := false, urgent := false, half_float := false, persist := true) -> String:
 	var owner := _owner()
 	# World._load_planet names the backdrop albedo pass planet|...|a. Leave packed data and all sky keys alone.
 	var bc7: bool = owner._use_bc7(not half_mips and not half_float and key.begins_with("planet|") and key.ends_with("|a"), size)
@@ -451,6 +493,7 @@ func request_bake(key: String, code: String, params: Dictionary, size: Vector2i,
 	var work: Dictionary = owner._bake_job(code, params, size, false, use_half)   # the owner holds the recovery state
 	work["half_mips"] = half_mips
 	work["bc7"] = bc7
+	work["persist"] = persist
 	owner._request(key, work, urgent)
 	return key
 
@@ -684,6 +727,7 @@ func _work(work: Dictionary) -> Dictionary:
 	var board: bool = work.get("board", false)
 	var half_mips: bool = work.get("half_mips", false)
 	var half_float: bool = work.get("half_float", false) and not board
+	var persist: bool = bool(work.get("persist", true))
 	if bc7 and not work.has("raster_maps"):
 		work_stage = 1
 		var path: String = work.folder.path_join(work.key + BC7_SUFFIX)
@@ -717,7 +761,7 @@ func _work(work: Dictionary) -> Dictionary:
 	if work.has("raster_maps"):
 		var maps: Variant = work.raster_maps
 		if maps != null and board: maps[2] = height_float(maps[2])
-		return _mip_result(maps, "baked", {}, half_mips, bc7)
+		return _mip_result(maps, "baked", {}, half_mips, bc7, persist)
 	# Capture the folder at enqueue, so later VS_WORLD_CACHE changes cannot move a deferred write.
 	work_stage = 1
 	if not bc7 and not half_float:
@@ -733,7 +777,7 @@ func _work(work: Dictionary) -> Dictionary:
 		work_stage = 2
 		var output := _compute(work.code, work.params, work.size, board, half_float)
 		if output.has("maps"):
-			return _mip_result(output.maps, "baked", output.stages, half_mips, bc7)
+			return _mip_result(output.maps, "baked", output.stages, half_mips, bc7, persist)
 		match output.get("failure", ""):
 			"device": _worker_no_device = true
 			"shader": _worker_failed_shaders[_shader_variant(work)] = true
@@ -744,13 +788,13 @@ func _work(work: Dictionary) -> Dictionary:
 	return {"canvas": work.get("canvas", false)}
 
 
-static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_mips: bool, bc7 := false) -> Dictionary:
+static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_mips: bool, bc7 := false, persist := true) -> Dictionary:
 	if maps == null: return {}
 	work_stage = 5
 	var t := Time.get_ticks_usec()
 	var result := {"maps": maps, "source": source, "stages": stages}
 	var is_half := (not (maps is Array)) and maps is Image and (maps as Image).get_format() == Image.FORMAT_RGBAH
-	if source == "baked" and not bc7 and not is_half:
+	if persist and source == "baked" and not bc7 and not is_half:
 		# PNG encodes the base level. Only the legacy packed-height map needs an unconverted copy.
 		result["save"] = maps.duplicate() if half_mips else maps
 	if half_mips:
@@ -759,7 +803,7 @@ static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_
 	for img in (maps if maps is Array else [maps]):
 		if not img.has_mipmaps(): img.generate_mipmaps()
 	stages["mips"] = (Time.get_ticks_usec() - t) / 1000
-	if source == "baked" and is_half:
+	if persist and source == "baked" and is_half:
 		# Save half-float sky maps with their generated mip chain so warm loads skip mip rebuild.
 		result["save"] = result.maps
 	if bc7:
@@ -768,7 +812,8 @@ static func _mip_result(maps: Variant, source: String, stages: Dictionary, half_
 		if colour != null:
 			if maps is Array: maps[0] = colour
 			else: result.maps = colour
-			result["save"] = result.maps
+			if persist:
+				result["save"] = result.maps
 	return result
 
 

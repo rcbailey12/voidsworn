@@ -115,7 +115,7 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 		var u := r.randf_range(float(windows[0]), float(windows[1]))
 		var opts := {"turn": TAU * (1.0 - u), "tilt": PI * 0.5 + r.randf_range(-0.25, 0.25), "tint": tints[r.randi() % tints.size()],
 			"clouds": bool(L["clouds"]), "atmo": L["atmo"], "atmo_k": float(L["atmo_k"]), "seed": r.randf() * 50.0,
-			"desat": float(L.get("desat", 0.0)), "gain": float(L.get("gain", 1.0)), "urgent": true}
+			"desat": float(L.get("desat", 0.0)), "gain": float(L.get("gain", 1.0)), "urgent": true, "ephemeral": ephemeral}
 		# Fable (PR 1776 H11) asked for more clean windows. Tried in cloud renders (issue 1765): turning the strip end
 		# over end, or mirroring it, carries the swirled longitudes beside the window onto the close-up limb, so neither
 		# ships. More ground needs a cleaner remix of the data itself (a follow-up job).
@@ -126,7 +126,7 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 	var job := board_job(look_kind, seed_v)
 	var size: Vector2i = job.size
 	# One urgent job, ahead of the far backdrops. Its third image is float relief.
-	var req_key: String = baker.request_board_maps(job.key, job.code, job.params, size)
+	var req_key: String = baker.request_board_maps(job.key, job.code, job.params, size, not ephemeral)
 	var newly_baked := ephemeral and not BK.has_cached(req_key)
 	if newly_baked and is_instance_valid(planet):
 		planet.set_meta("ephemeral_bake_key", req_key)
@@ -142,6 +142,10 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 	stand_in.set_shader_parameter("tex_a", baker.texture(maps[0], not ephemeral))
 	stand_in.set_shader_parameter("tex_b", baker.texture(maps[1], not ephemeral))
 	stand_in.set_shader_parameter("tex_h", baker.texture(maps[2], not ephemeral))
+	if newly_baked:
+		BK.evict_memory(req_key)
+		if not BK.has_cached(req_key) and is_instance_valid(planet) and planet.has_meta("ephemeral_bake_key"):
+			planet.remove_meta("ephemeral_bake_key")
 	stand_in.set_shader_parameter("map_scale", float(size.x) / TAU)
 	var tile := trial_detail_tile(look_kind)
 	if tile != null:
@@ -190,19 +194,30 @@ static func install_rocky(planet: MeshInstance3D, air: MeshInstance3D, sun_posit
 	var started := Time.get_ticks_msec()
 	var baker = BK.service(planet.get_tree())
 	var urgent := bool(opts.get("urgent", false))
+	var ephemeral := bool(opts.get("ephemeral", false))
 	var kc: String = baker.request_authored(R01_DIR + "colour.json", R01_SIZE, false, urgent)
 	var kd: String = baker.request_authored(R01_DIR + "relief.json", R01_SIZE, true, urgent)
+	var kc_new := ephemeral and not BK.has_cached(kc)
+	var kd_new := ephemeral and not BK.has_cached(kd)
 	var colour: Image = await baker.result(kc)
 	var relief: BK.RockyRelief = await baker.relief_result(kd)
-	if not is_instance_valid(planet) or colour == null or relief == null: return
-	if planet.get_meta("planet_frozen", false): return   # the loading cover already lifted (board.gd wait_planet)
+	if not is_instance_valid(planet) or colour == null or relief == null:
+		if kc_new: BK.evict_memory(kc)
+		if kd_new: BK.evict_memory(kd)
+		return
+	if planet.get_meta("planet_frozen", false):
+		if kc_new: BK.evict_memory(kc)
+		if kd_new: BK.evict_memory(kd)
+		return   # the loading cover already lifted (board.gd wait_planet)
 	var light_dir := (sun_position - planet.global_position).normalized()
 	var clouds := bool(opts.get("clouds", true))
 	var ground := ShaderMaterial.new()
 	ground.shader = shader(ROCKY_SURFACE)
-	ground.set_shader_parameter("colour_map", baker.texture(colour))
-	ground.set_shader_parameter("relief_height", baker.texture(relief.height))
-	var masks: Texture2D = baker.texture(relief.masks)
+	ground.set_shader_parameter("colour_map", baker.texture(colour, not ephemeral))
+	ground.set_shader_parameter("relief_height", baker.texture(relief.height, not ephemeral))
+	var masks: Texture2D = baker.texture(relief.masks, not ephemeral)
+	if kc_new: BK.evict_memory(kc)
+	if kd_new: BK.evict_memory(kd)
 	ground.set_shader_parameter("surface_masks", masks)
 	ground.set_shader_parameter("sun", light_dir)
 	_remix(ground, opts)

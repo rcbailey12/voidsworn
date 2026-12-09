@@ -351,6 +351,8 @@ func _soak_row(i: int) -> void:
 		"stage_damage_templates": stage_fx._damage_templates.size() if is_instance_valid(stage_fx) else 0,
 		"stage_power_templates": stage_fx._power_templates.size() if is_instance_valid(stage_fx) else 0,
 		"world_bake_textures": preload("res://world/world_bake.gd").cached_texture_count(),
+		"world_bake_images": preload("res://world/world_bake.gd").cached_image_count(),
+		"world_bake_unsaved": preload("res://world/world_bake.gd").unsaved_count(get_tree()),
 		"terrain_keep": preload("res://render/board.gd").terrain_keep_count(),
 		"stage_plates_shown": _plates_shown(stage), "stage_debris_stock": _debris_stock(stage)}
 	row.merge(process_ram_sample())

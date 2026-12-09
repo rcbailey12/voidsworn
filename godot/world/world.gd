@@ -681,7 +681,7 @@ func _load_sky(lamps: Array) -> void:
 	var mat := _sky_mat
 	# Issue 1502 / 2662 (Run 1 preview-only gate): ordinary battles keep RGBA8; preview or VS_SKY_HDR_BAKE=1 uses RGBA16F.
 	var use_hdr := _sky_hdr_enabled()
-	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
+	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr, not title_backdrop)
 	var ephemeral := title_backdrop and not BAKER.has_cached(req_key)
 	if ephemeral and not _ephemeral_bakes.has(req_key):
 		_ephemeral_bakes.append(req_key)
@@ -691,6 +691,10 @@ func _load_sky(lamps: Array) -> void:
 			BAKER.evict_memory(req_key)
 		return
 	var tex := BAKER.texture(img, not title_backdrop)
+	if ephemeral:
+		BAKER.evict_memory(req_key)
+		if not BAKER.has_cached(req_key):
+			_ephemeral_bakes.erase(req_key)
 	mat.set_shader_parameter("neb_tex", tex)
 	SKEEP.event("sky nebula map set (%dx%d)" % [img.get_width(), img.get_height()])
 	mat.set_shader_parameter("has_neb", 1.0)
@@ -1167,7 +1171,7 @@ func _bake_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int, size: Vector2i) -> void:
 	var params := {"seed": float(bake_seed % 997) * 0.71, "kind": int(P["kind"]), "ca": P["a"], "cb": P["b"], "cc": P["c"], "pass_id": 0}
 	var code := PL.bake_code()
-	var key_a: String = _baker.request_bake(key + "|a", code, params, size, 16)
+	var key_a: String = _baker.request_bake(key + "|a", code, params, size, 16, false, false, false, not title_backdrop)
 	var eph_a := title_backdrop and not BAKER.has_cached(key_a)
 	if eph_a and not _ephemeral_bakes.has(key_a):
 		_ephemeral_bakes.append(key_a)
@@ -1177,7 +1181,7 @@ func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 			BAKER.evict_memory(key_a)
 		return
 	params["pass_id"] = 1
-	var key_b: String = _baker.request_bake(key + "|b", code, params, size, 16)
+	var key_b: String = _baker.request_bake(key + "|b", code, params, size, 16, false, false, false, not title_backdrop)
 	var eph_b := title_backdrop and not BAKER.has_cached(key_b)
 	if eph_b and not _ephemeral_bakes.has(key_b):
 		_ephemeral_bakes.append(key_b)
@@ -1190,6 +1194,14 @@ func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 		return
 	m.set_shader_parameter("tex_a", BAKER.texture(a, not title_backdrop))
 	m.set_shader_parameter("tex_b", BAKER.texture(b, not title_backdrop))
+	if eph_a:
+		BAKER.evict_memory(key_a)
+		if not BAKER.has_cached(key_a):
+			_ephemeral_bakes.erase(key_a)
+	if eph_b:
+		BAKER.evict_memory(key_b)
+		if not BAKER.has_cached(key_b):
+			_ephemeral_bakes.erase(key_b)
 	m.set_shader_parameter("has_tex", 1.0)
 	SKEEP.event("backdrop planet maps set")
 
