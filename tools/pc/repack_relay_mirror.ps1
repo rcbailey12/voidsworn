@@ -1,24 +1,32 @@
 # Issue 3515 (Board Dec 9 2026): small regular repacks of relay2-mirror.git.
 # Replaces waiting until loose objects hit tens of GB (26-minute repack eating ~57 GB scratch on C:).
-# Preserves every proven safety guard from board\repack_relay2_gap_1209.ps1:
+# Preserves every proven safety guard from board\repack_relay2_gap_1209.ps1 and adds PC stand-down + verification gates:
 #   - reads git count-objects -v and triggers when loose size >= ThresholdMb (default 5120 MiB = 5 GiB)
 #     OR loose count >= ThresholdCount (default 5000);
+#   - obeys the Board pause file (gpu_go.txt first line "GPU not cleared: paused by the Board", fail closed if unreadable)
+#     and a live gpu_solo claim (same fail-closed rules as janitor.ps1) at admission, under lock, and in the watchdog;
 #   - requires queue\running empty (fail closed if missing or unreadable);
 #   - requires free RAM >= MinFreeRamGb (default 10 GB) with a watchdog that stops cleanly below WatchdogRamGb (default 8 GB);
 #   - requires target drive free >= max(MinDiskFloorGb, 2 * loose_gb + DiskSafetyMarginGb)
 #     (default max(60 GB, 2 * loose_gb + 42 GB)) and watchdog stops below WatchdogDiskGb (default 40 GB);
-#   - acquires the mirror writers' lock (<mirror>.lock) for live runs (never blocks on DryRun);
+#   - acquires the mirror writers' lock (<mirror>.lock) with a processStart owner record matching runner_common.ps1,
+#     and refreshes git count-objects -v, free disk, free RAM, pause/solo, and queue\running under the lock before repacking;
 #   - removes stale gc.pid ONLY when verified local and PID is dead or a confirmed non-git process (fail closed otherwise);
-#   - default mode runs incremental git repack -d (packs loose objects only, keeping scratch at ~loose_gb) ->
-#     git prune-packed (exit 0) -> git fsck --connectivity-only (exit 0);
-#   - optional -FullRepack runs git repack -a -d and scales the disk gate to max(60 GB, 2 * (loose_gb + pack_gb) + 42 GB);
-#   - unreachable loose objects are never pruned; failed/stopped attempts clean only newly created temp packs.
+#   - default incremental mode runs git repack (without -d, keeping scratch at ~loose_gb), verifies every newly written pack
+#     with git verify-pack -v <pack.idx>, and ONLY after verification succeeds runs git prune-packed (exit 0) and
+#     git fsck --connectivity-only (exit 0);
+#   - optional -FullRepack runs git repack -A -d (preserving unreachable objects from existing packs as loose objects)
+#     and scales the disk gate to max(60 GB, 2 * (loose_gb + pack_gb) + 42 GB);
+#   - unreachable objects are never pruned; if loose objects remain above trigger after repack, logs WARN and records the
+#     post-repack count/size in a state file so repeated -Once runs skip until loose objects grow again;
+#   - failed/stopped attempts clean only newly created temp packs.
 # Supports -Once and -DryRun for scheduled runs and isolated TEMP fixture tests (PC_RUNNER_TEST=1).
 param(
   [string]$PcRoot = '',
   [string]$MirrorPath = '',
   [string]$QueueRunningPath = '',
   [string]$LogPath = '',
+  [string]$StatePath = '',
   [double]$ThresholdMb = 5120,
   [int]$ThresholdCount = 5000,
   [double]$MinFreeRamGb = 10,
@@ -49,6 +57,8 @@ if (-not $QueueRunningPath) { $QueueRunningPath = Join-Path (Join-Path $PcRoot '
 $QueueRunningPath = [IO.Path]::GetFullPath($QueueRunningPath).TrimEnd('\', '/')
 if (-not $LogPath) { $LogPath = Join-Path (Join-Path $PcRoot 'board') 'repack_relay_mirror.log' }
 $LogPath = [IO.Path]::GetFullPath($LogPath)
+if (-not $StatePath) { $StatePath = Join-Path (Join-Path $PcRoot 'board') 'repack_relay_mirror_state.json' }
+$StatePath = [IO.Path]::GetFullPath($StatePath)
 
 # Fail closed on invalid numeric parameters.
 if ($ThresholdMb -le 0) { throw "ThresholdMb must be positive (got $ThresholdMb)" }
@@ -198,6 +208,54 @@ function Get-FreeDiskGb([string]$TargetPath) {
   }
 }
 
+function Test-BoardPaused([string]$RootDir) {
+  $flagPath = Join-Path $RootDir 'gpu_go.txt'
+  try {
+    if (-not (Test-Path -LiteralPath $flagPath)) {
+      return @{ Paused = $false; Reason = '' }
+    }
+    $item = Get-Item -LiteralPath $flagPath -Force -ErrorAction Stop
+    if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      return @{ Paused = $true; Reason = "gpu_go.txt is not a plain file (fail closed): $flagPath" }
+    }
+    $reader = [IO.StreamReader]::new($flagPath, [Text.Encoding]::UTF8, $true)
+    try {
+      $firstLine = $reader.ReadLine()
+    } finally {
+      $reader.Dispose()
+    }
+    if ($null -ne $firstLine) {
+      $clean = $firstLine.TrimStart([char]0xFEFF)
+      if ($clean -match '^GPU not cleared: paused by the Board\b') {
+        return @{ Paused = $true; Reason = 'Board pause active (gpu_go.txt)' }
+      }
+    }
+    return @{ Paused = $false; Reason = '' }
+  } catch {
+    return @{ Paused = $true; Reason = "gpu_go.txt unreadable (fail closed): $($_.Exception.Message)" }
+  }
+}
+
+function Test-GpuSoloActive([string]$RootDir) {
+  $soloPath = Join-Path $RootDir 'gpu_solo'
+  try {
+    if (-not (Test-Path -LiteralPath $soloPath)) {
+      return @{ Active = $false; Reason = '' }
+    }
+    $item = Get-Item -LiteralPath $soloPath -Force -ErrorAction Stop
+    if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      return @{ Active = $true; Reason = "gpu_solo is not a plain file (fail closed): $soloPath" }
+    }
+    $raw = [IO.File]::ReadAllText($soloPath).Trim()
+    if ($raw) {
+      return @{ Active = $true; Reason = 'GPU solo claim active (gpu_solo)' }
+    }
+    return @{ Active = $false; Reason = '' }
+  } catch {
+    return @{ Active = $true; Reason = "gpu_solo unreadable (fail closed): $($_.Exception.Message)" }
+  }
+}
+
 function Test-QueueRunningEmpty([string]$RunningDir) {
   try {
     if (-not (Test-Path -LiteralPath $RunningDir -PathType Container)) {
@@ -261,6 +319,41 @@ function Invoke-GitCapture([string[]]$GitArgs) {
   }
 }
 
+function Invoke-GitVerifyPack([string]$PathToMirror, [string]$IdxPath) {
+  $verifyArgs = @('-C', $PathToMirror, 'verify-pack', '-v', $IdxPath)
+  $psi = New-Object Diagnostics.ProcessStartInfo
+  $psi.FileName = $script:gitExe
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  if (-not $isUnix) {
+    $psi.Arguments = (@($verifyArgs | ForEach-Object { Format-WinArg $_ })) -join ' '
+  } else {
+    foreach ($a in $verifyArgs) { $null = $psi.ArgumentList.Add($a) }
+  }
+  $proc = New-Object Diagnostics.Process
+  $proc.StartInfo = $psi
+  if (-not $proc.Start()) {
+    throw 'failed to start git verify-pack process'
+  }
+  try {
+    try { $proc.PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    $outText = if ($stdoutTask.Wait(10000)) { $stdoutTask.Result } else { '' }
+    $errText = if ($stderrTask.Wait(10000)) { $stderrTask.Result } else { '' }
+    return @{
+      Code = [int]$proc.ExitCode
+      Stdout = $outText
+      Stderr = $errText
+    }
+  } finally {
+    try { $proc.Dispose() } catch { }
+  }
+}
+
 function Read-CountObjects([string]$PathToMirror) {
   $res = Invoke-GitCapture @('-C', $PathToMirror, 'count-objects', '-v')
   if ($res.Code -ne 0) {
@@ -274,7 +367,7 @@ function Read-CountObjects([string]$PathToMirror) {
     }
   }
   if (-not $map.ContainsKey('count') -or -not $map.ContainsKey('size')) {
-    throw "git count-objects -v output missing count or size"
+    throw 'git count-objects -v output missing count or size'
   }
   $count = [long]$map['count']
   $sizeKiB = [long]$map['size']
@@ -291,6 +384,78 @@ function Read-CountObjects([string]$PathToMirror) {
     SizePackKiB = $sizePackKiB
     PackGiB = ($sizePackKiB / 1048576.0)
   }
+}
+
+function Compare-NormalizedPaths([string]$PathA, [string]$PathB) {
+  $normA = [IO.Path]::GetFullPath($PathA).TrimEnd('\', '/')
+  $normB = [IO.Path]::GetFullPath($PathB).TrimEnd('\', '/')
+  $cmp = if ($isUnix) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+  return $normA.Equals($normB, $cmp)
+}
+
+function Read-UnreachableGuardState([string]$PathToState, [string]$ExpectedMirror) {
+  if (-not $PathToState) { return $null }
+  try {
+    if (-not (Test-Path -LiteralPath $PathToState)) { return $null }
+    $item = Get-Item -LiteralPath $PathToState -Force -ErrorAction Stop
+    if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      return $null
+    }
+    $raw = [IO.File]::ReadAllText($PathToState)
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    $obj = $raw | ConvertFrom-Json
+    if (-not $obj -or -not $obj.mirror) { return $null }
+    if (-not (Compare-NormalizedPaths ([string]$obj.mirror) $ExpectedMirror)) { return $null }
+    if ($null -eq $obj.afterCount -or $null -eq $obj.afterSizeKiB) { return $null }
+    $afterCount = [long]$obj.afterCount
+    $afterSizeKiB = [long]$obj.afterSizeKiB
+    if ($afterCount -lt 0 -or $afterSizeKiB -lt 0) { return $null }
+    return [pscustomobject]@{
+      AfterCount = $afterCount
+      AfterSizeKiB = $afterSizeKiB
+      RecordedUtc = [string]$obj.recordedUtc
+    }
+  } catch {
+    return $null
+  }
+}
+
+function Write-UnreachableGuardState([string]$PathToState, [string]$PathToMirror, $AfterStats) {
+  if (-not $PathToState) { return }
+  try {
+    $stateDir = Split-Path -Parent $PathToState
+    if (-not $stateDir -or -not (Test-Path -LiteralPath $stateDir -PathType Container)) { return }
+    $dirItem = Get-Item -LiteralPath $stateDir -Force -ErrorAction Stop
+    if ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    if ((Test-Path -LiteralPath $PathToState)) {
+      $item = Get-Item -LiteralPath $PathToState -Force -ErrorAction Stop
+      if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    }
+    $payload = @{
+      mirror = $PathToMirror
+      afterCount = [long]$AfterStats.Count
+      afterSizeKiB = [long]$AfterStats.SizeKiB
+      thresholdMb = $ThresholdMb
+      thresholdCount = $ThresholdCount
+      recordedUtc = ([DateTime]::UtcNow).ToString('o')
+    }
+    [IO.File]::WriteAllText($PathToState, ($payload | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+  } catch {
+    Say "WARN: could not write unreachable-loose guard state ($PathToState): $($_.Exception.Message)"
+  }
+}
+
+function Clear-UnreachableGuardState([string]$PathToState, [string]$ExpectedMirror) {
+  if (-not $PathToState) { return }
+  try {
+    if (-not (Test-Path -LiteralPath $PathToState)) { return }
+    $item = Get-Item -LiteralPath $PathToState -Force -ErrorAction Stop
+    if (($item -isnot [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $existing = Read-UnreachableGuardState $PathToState $ExpectedMirror
+    if ($null -ne $existing) {
+      Remove-Item -LiteralPath $PathToState -Force -ErrorAction SilentlyContinue
+    }
+  } catch { }
 }
 
 function Get-LocalHostNames {
@@ -390,7 +555,19 @@ function Inspect-GcPid([string]$PathToMirror) {
   }
 }
 
-function Try-AcquireMirrorLock([string]$PathToMirror) {
+function Get-MirrorProcessStart([int]$ProcessId) {
+  # Match runner_common.ps1 Get-MirrorProcessStart so Read-MirrorLockOwner recognizes this owner record.
+  if ($isUnix -and (Test-Path -LiteralPath "/proc/$ProcessId/stat" -PathType Leaf) -and (Test-Path -LiteralPath '/proc/sys/kernel/random/boot_id' -PathType Leaf)) {
+    $stat = [IO.File]::ReadAllText("/proc/$ProcessId/stat")
+    $fields = $stat.Substring($stat.LastIndexOf(')') + 2) -split ' '
+    if ($fields[0] -in @('Z', 'X') -or $fields[19] -notmatch '\A[0-9]+\z') { throw 'no live process start tick' }
+    $boot = [IO.File]::ReadAllText('/proc/sys/kernel/random/boot_id').Trim()
+    return "$boot/$($fields[19])"
+  }
+  return [string](Get-Process -Id $ProcessId -ErrorAction Stop).StartTime.ToUniversalTime().Ticks
+}
+
+function Try-AcquireMirrorLock([string]$PathToMirror, [string]$CommandLabel = 'incremental relay mirror repack') {
   $lockPath = "$PathToMirror.lock"
   $ownerPath = "$PathToMirror.lock.owner"
   foreach ($p in @($lockPath, $ownerPath)) {
@@ -410,8 +587,9 @@ function Try-AcquireMirrorLock([string]$PathToMirror) {
   try {
     $owner = @{
       pid = $PID
+      processStart = Get-MirrorProcessStart $PID
       job = 'repack_relay_mirror'
-      command = 'incremental relay mirror repack'
+      command = $CommandLabel -replace '[\r\n]', ' '
       since = ([DateTime]::UtcNow).ToString('o')
     }
     [IO.File]::WriteAllText($ownerPath, ($owner | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
@@ -425,6 +603,21 @@ function Try-AcquireMirrorLock([string]$PathToMirror) {
     $stream.Dispose()
     throw
   }
+}
+
+function Get-PackIdxNames([string]$PathToMirror) {
+  $packDir = Join-Path (Join-Path $PathToMirror 'objects') 'pack'
+  if (-not (Test-Path -LiteralPath $packDir -PathType Container)) { return @() }
+  $item = Get-Item -LiteralPath $packDir -Force -ErrorAction Stop
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "mirror objects/pack is a reparse point (refused): $packDir"
+  }
+  $names = @(Get-ChildItem -LiteralPath $packDir -File -Force -ErrorAction Stop |
+    Where-Object {
+      -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+      ($_.Name -clike 'pack-*.idx')
+    } | ForEach-Object { $_.Name })
+  return $names
 }
 
 function Get-TempPackNames([string]$PathToMirror) {
@@ -519,7 +712,9 @@ function Stop-OwnedProcessTree([Diagnostics.Process]$Proc) {
 }
 
 function Start-RepackProcess([string]$PathToMirror, [switch]$Full) {
-  $repackFlags = if ($Full) { @('repack', '-a', '-d') } else { @('repack', '-d') }
+  # Routine incremental mode packs WITHOUT -d so git verify-pack -v checks every new pack before git prune-packed deletes loose copies.
+  # -FullRepack uses -A -d so unreachable objects in existing packs are loosened rather than dropped.
+  $repackFlags = if ($Full) { @('repack', '-A', '-d') } else { @('repack') }
   $repackArgs = @(
     '-C', $PathToMirror,
     '-c', 'pack.threads=1',
@@ -542,7 +737,7 @@ function Start-RepackProcess([string]$PathToMirror, [switch]$Full) {
   $proc = New-Object Diagnostics.Process
   $proc.StartInfo = $psi
   if (-not $proc.Start()) {
-    throw "failed to start git repack process"
+    throw 'failed to start git repack process'
   }
   try { $proc.PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
@@ -557,6 +752,34 @@ function Wait-StepSleep([int]$Seconds) {
     return
   }
   Start-Sleep -Seconds $Seconds
+}
+
+function Get-GateHoldReason([string]$RootDir, [string]$RunningDir, [string]$PathToMirror, [double]$RequiredDiskGb, [double]$ScratchBaseGb, [ref]$OutFreeRamGb, [ref]$OutFreeDiskGb) {
+  $pauseCheck = Test-BoardPaused $RootDir
+  if ($pauseCheck.Paused) { return $pauseCheck.Reason }
+
+  $soloCheck = Test-GpuSoloActive $RootDir
+  if ($soloCheck.Active) { return $soloCheck.Reason }
+
+  $qCheck = Test-QueueRunningEmpty $RunningDir
+  if (-not $qCheck.Empty) { return $qCheck.Reason }
+
+  $ram = Get-FreeRamGb
+  $OutFreeRamGb.Value = $ram
+  if ($null -eq $ram) { return 'free RAM unreadable (fail closed)' }
+  if ($ram -lt $MinFreeRamGb) {
+    return ("free RAM {0:N2} GB < {1:N2} GB" -f $ram, $MinFreeRamGb)
+  }
+
+  $disk = Get-FreeDiskGb $PathToMirror
+  $OutFreeDiskGb.Value = $disk
+  if ($null -eq $disk) { return 'free disk unreadable (fail closed)' }
+  if ($disk -lt $RequiredDiskGb) {
+    return ("free disk {0:N2} GB < {1:N2} GB (max({2:N1}, 2 * {3:N3} + {4:N1}))" -f `
+      $disk, $RequiredDiskGb, $MinDiskFloorGb, $ScratchBaseGb, $DiskSafetyMarginGb)
+  }
+
+  return ''
 }
 
 # ---- Main execution ----
@@ -577,9 +800,19 @@ try {
 $overSize = ($initialStats.LooseMiB -ge $ThresholdMb)
 $overCount = ($initialStats.Count -ge $ThresholdCount)
 if (-not $overSize -and -not $overCount) {
+  if (-not $DryRun) { Clear-UnreachableGuardState $StatePath $MirrorPath }
   Say ("SKIP: below threshold (loose count={0} < {1}, loose size={2:N2} MiB < {3:N2} MiB, packs={4})" -f `
     $initialStats.Count, $ThresholdCount, $initialStats.LooseMiB, $ThresholdMb, $initialStats.Packs)
   exit 0
+}
+
+if (-not $FullRepack) {
+  $initialGuard = Read-UnreachableGuardState $StatePath $MirrorPath
+  if ($null -ne $initialGuard -and $initialStats.Count -le $initialGuard.AfterCount -and $initialStats.SizeKiB -le $initialGuard.AfterSizeKiB) {
+    Say ("SKIP: unreachable-loose guard active (loose count={0} <= baseline {1}, size={2} KiB <= baseline {3} KiB; waiting for loose objects to grow)" -f `
+      $initialStats.Count, $initialGuard.AfterCount, $initialStats.SizeKiB, $initialGuard.AfterSizeKiB)
+    exit 0
+  }
 }
 
 $triggerWhy = @()
@@ -588,6 +821,7 @@ if ($overCount) { $triggerWhy += ("count {0} >= {1}" -f $initialStats.Count, $Th
 Say ("repack needed ({0}): mirror={1}, packs={2}, in-pack={3}" -f ($triggerWhy -join '; '), $MirrorPath, $initialStats.Packs, $initialStats.InPack)
 
 $attempts = if ($Once) { 1 } else { $MaxTries }
+$useInitialOnFirstPoll = $true
 
 for ($try = 1; $try -le $attempts; $try++) {
   # Wait for a clean gap (in -Once mode, check once and return immediately on hold).
@@ -597,37 +831,37 @@ for ($try = 1; $try -le $attempts; $try++) {
   $freeDiskGb = $null
 
   while ($true) {
-    try {
-      $stats = Read-CountObjects $MirrorPath
-    } catch {
-      Say "FAIL: $($_.Exception.Message)"
-      exit 1
+    if ($useInitialOnFirstPoll) {
+      $stats = $initialStats
+      $useInitialOnFirstPoll = $false
+    } else {
+      try {
+        $stats = Read-CountObjects $MirrorPath
+      } catch {
+        Say "FAIL: $($_.Exception.Message)"
+        exit 1
+      }
     }
     if ($stats.LooseMiB -lt $ThresholdMb -and $stats.Count -lt $ThresholdCount) {
+      if (-not $DryRun) { Clear-UnreachableGuardState $StatePath $MirrorPath }
       Say ("SKIP: below threshold on recheck (loose count={0} < {1}, loose size={2:N2} MiB < {3:N2} MiB)" -f `
         $stats.Count, $ThresholdCount, $stats.LooseMiB, $ThresholdMb)
       exit 0
     }
+    if (-not $FullRepack) {
+      $pollGuard = Read-UnreachableGuardState $StatePath $MirrorPath
+      if ($null -ne $pollGuard -and $stats.Count -le $pollGuard.AfterCount -and $stats.SizeKiB -le $pollGuard.AfterSizeKiB) {
+        Say ("SKIP: unreachable-loose guard active on recheck (loose count={0} <= baseline {1}, size={2} KiB <= baseline {3} KiB)" -f `
+          $stats.Count, $pollGuard.AfterCount, $stats.SizeKiB, $pollGuard.AfterSizeKiB)
+        exit 0
+      }
+    }
 
     $scratchBaseGb = if ($FullRepack) { $stats.LooseGiB + $stats.PackGiB } else { $stats.LooseGiB }
     $requiredDiskGb = [Math]::Max($MinDiskFloorGb, 2.0 * $scratchBaseGb + $DiskSafetyMarginGb)
-    $qCheck = Test-QueueRunningEmpty $QueueRunningPath
-    $freeRamGb = Get-FreeRamGb
-    $freeDiskGb = Get-FreeDiskGb $MirrorPath
-
-    $holdReason = ''
-    if (-not $qCheck.Empty) {
-      $holdReason = $qCheck.Reason
-    } elseif ($null -eq $freeRamGb) {
-      $holdReason = 'free RAM unreadable (fail closed)'
-    } elseif ($freeRamGb -lt $MinFreeRamGb) {
-      $holdReason = ("free RAM {0:N2} GB < {1:N2} GB" -f $freeRamGb, $MinFreeRamGb)
-    } elseif ($null -eq $freeDiskGb) {
-      $holdReason = 'free disk unreadable (fail closed)'
-    } elseif ($freeDiskGb -lt $requiredDiskGb) {
-      $holdReason = ("free disk {0:N2} GB < {1:N2} GB (max({2:N1}, 2 * {3:N3} + {4:N1}))" -f `
-        $freeDiskGb, $requiredDiskGb, $MinDiskFloorGb, $scratchBaseGb, $DiskSafetyMarginGb)
-    }
+    $freeRamGb = $null
+    $freeDiskGb = $null
+    $holdReason = Get-GateHoldReason $PcRoot $QueueRunningPath $MirrorPath $requiredDiskGb $scratchBaseGb ([ref]$freeRamGb) ([ref]$freeDiskGb)
 
     if (-not $holdReason) {
       $gcPre = Inspect-GcPid $MirrorPath
@@ -650,7 +884,7 @@ for ($try = 1; $try -le $attempts; $try++) {
     if ($gcDry.Action -eq 'remove') {
       Say "DRY-RUN: would remove $($gcDry.Detail)"
     }
-    $dryMode = if ($FullRepack) { 'full (-a -d)' } else { 'incremental (-d)' }
+    $dryMode = if ($FullRepack) { 'full (-A -d)' } else { 'incremental (verify-pack before prune-packed)' }
     Say ("DRY-RUN: would run {0} repack on {1} (loose count={2}, size={3:N2} MiB, RAM={4:N2} GB >= {5:N2} GB, disk={6:N2} GB >= {7:N2} GB)" -f `
       $dryMode, $MirrorPath, $stats.Count, $stats.LooseMiB, $freeRamGb, $MinFreeRamGb, $freeDiskGb, $requiredDiskGb)
     exit 0
@@ -659,9 +893,10 @@ for ($try = 1; $try -le $attempts; $try++) {
   $lease = $null
   $needPollWait = $false
   $tripped = $false
+  $lockCommandLabel = if ($FullRepack) { 'full relay mirror repack (-A -d)' } else { 'incremental relay mirror repack' }
   try {
     try {
-      $lease = Try-AcquireMirrorLock $MirrorPath
+      $lease = Try-AcquireMirrorLock $MirrorPath $lockCommandLabel
     } catch {
       Say "FAIL: $($_.Exception.Message)"
       exit 1
@@ -673,10 +908,35 @@ for ($try = 1; $try -le $attempts; $try++) {
     }
 
     if (-not $needPollWait) {
-      # Re-check queue\running and gc.pid under the mirror writer lock before mutating anything.
-      $qLocked = Test-QueueRunningEmpty $QueueRunningPath
-      if (-not $qLocked.Empty) {
-        Say "HOLD: $($qLocked.Reason)"
+      # Refresh loose stats, pause/solo, queue\running, RAM, disk, and gc.pid under the mirror writer lock before mutating anything.
+      try {
+        $stats = Read-CountObjects $MirrorPath
+      } catch {
+        Say "FAIL: $($_.Exception.Message)"
+        exit 1
+      }
+      if ($stats.LooseMiB -lt $ThresholdMb -and $stats.Count -lt $ThresholdCount) {
+        Clear-UnreachableGuardState $StatePath $MirrorPath
+        Say ("SKIP: below threshold under lock (loose count={0} < {1}, loose size={2:N2} MiB < {3:N2} MiB)" -f `
+          $stats.Count, $ThresholdCount, $stats.LooseMiB, $ThresholdMb)
+        exit 0
+      }
+      if (-not $FullRepack) {
+        $lockedGuard = Read-UnreachableGuardState $StatePath $MirrorPath
+        if ($null -ne $lockedGuard -and $stats.Count -le $lockedGuard.AfterCount -and $stats.SizeKiB -le $lockedGuard.AfterSizeKiB) {
+          Say ("SKIP: unreachable-loose guard active under lock (loose count={0} <= baseline {1}, size={2} KiB <= baseline {3} KiB)" -f `
+            $stats.Count, $lockedGuard.AfterCount, $stats.SizeKiB, $lockedGuard.AfterSizeKiB)
+          exit 0
+        }
+      }
+
+      $scratchBaseGb = if ($FullRepack) { $stats.LooseGiB + $stats.PackGiB } else { $stats.LooseGiB }
+      $requiredDiskGb = [Math]::Max($MinDiskFloorGb, 2.0 * $scratchBaseGb + $DiskSafetyMarginGb)
+      $freeRamGb = $null
+      $freeDiskGb = $null
+      $lockedHold = Get-GateHoldReason $PcRoot $QueueRunningPath $MirrorPath $requiredDiskGb $scratchBaseGb ([ref]$freeRamGb) ([ref]$freeDiskGb)
+      if ($lockedHold) {
+        Say "HOLD: $lockedHold (under lock)"
         if ($Once) { exit 0 }
         $needPollWait = $true
       }
@@ -695,7 +955,7 @@ for ($try = 1; $try -le $attempts; $try++) {
         if ((Test-Path -LiteralPath $gcCheck.Path -PathType Leaf)) {
           $gcItem = Get-Item -LiteralPath $gcCheck.Path -Force -ErrorAction Stop
           if ($gcItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            Say "FAIL: gc.pid became a reparse point before removal; refusing"
+            Say 'FAIL: gc.pid became a reparse point before removal; refusing'
             exit 1
           }
           Remove-Item -LiteralPath $gcCheck.Path -Force -ErrorAction Stop
@@ -705,8 +965,12 @@ for ($try = 1; $try -le $attempts; $try++) {
     }
 
     if (-not $needPollWait) {
-      $modeLabel = if ($FullRepack) { 'full (-a -d)' } else { 'incremental (-d)' }
+      $modeLabel = if ($FullRepack) { 'full (-A -d)' } else { 'incremental' }
       $tempBefore = @(Get-TempPackNames $MirrorPath)
+      $packsBefore = @(Get-PackIdxNames $MirrorPath)
+      $beforePackSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+      foreach ($p in $packsBefore) { if ($p) { $null = $beforePackSet.Add($p) } }
+
       Say ("try {0}: start {1} repack (loose count={2}, size={3:N2} MiB, RAM={4:N2} GB, disk={5:N2} GB, need disk>={6:N2} GB)" -f `
         $try, $modeLabel, $stats.Count, $stats.LooseMiB, $freeRamGb, $freeDiskGb, $requiredDiskGb)
 
@@ -722,15 +986,25 @@ for ($try = 1; $try -le $attempts; $try++) {
       try {
         while (-not $proc.HasExited) {
           if ($proc.WaitForExit($wdMs)) { break }
-          $curRam = Get-FreeRamGb
-          $curDisk = Get-FreeDiskGb $MirrorPath
-          if ($null -eq $curRam -or $null -eq $curDisk) {
+          $wdPause = Test-BoardPaused $PcRoot
+          $wdSolo = Test-GpuSoloActive $PcRoot
+          if ($wdPause.Paused) {
             $tripped = $true
-            $tripReason = 'RAM or disk unreadable during repack (fail closed)'
-          } elseif ($curRam -lt $WatchdogRamGb -or $curDisk -lt $WatchdogDiskGb) {
+            $tripReason = $wdPause.Reason
+          } elseif ($wdSolo.Active) {
             $tripped = $true
-            $tripReason = ("RAM {0:N2} GB (floor {1:N2} GB), disk {2:N2} GB (floor {3:N2} GB)" -f `
-              $curRam, $WatchdogRamGb, $curDisk, $WatchdogDiskGb)
+            $tripReason = $wdSolo.Reason
+          } else {
+            $curRam = Get-FreeRamGb
+            $curDisk = Get-FreeDiskGb $MirrorPath
+            if ($null -eq $curRam -or $null -eq $curDisk) {
+              $tripped = $true
+              $tripReason = 'RAM or disk unreadable during repack (fail closed)'
+            } elseif ($curRam -lt $WatchdogRamGb -or $curDisk -lt $WatchdogDiskGb) {
+              $tripped = $true
+              $tripReason = ("RAM {0:N2} GB (floor {1:N2} GB), disk {2:N2} GB (floor {3:N2} GB)" -f `
+                $curRam, $WatchdogRamGb, $curDisk, $WatchdogDiskGb)
+            }
           }
           if ($tripped) {
             Stop-OwnedProcessTree $proc
@@ -754,34 +1028,68 @@ for ($try = 1; $try -le $attempts; $try++) {
           if ($repackExit -ne 0) {
             $null = Remove-NewTempPacks $MirrorPath $tempBefore
             $detail = (("$repackErr`n$repackOut" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 5) -join ' | ')
-            $repackCmd = if ($FullRepack) { 'git repack -a -d' } else { 'git repack -d' }
+            $repackCmd = if ($FullRepack) { 'git repack -A -d' } else { 'git repack' }
             Say "FAIL: $repackCmd exited $repackExit ($detail)"
             exit 1
           }
 
-          $pruneRes = Invoke-GitCapture @('-C', $MirrorPath, 'prune-packed')
-          Say "try ${try}: prune-packed exit $($pruneRes.Code)"
-          if ($pruneRes.Code -ne 0) {
-            $detail = ((($pruneRes.Stderr + $pruneRes.Stdout) | Where-Object { $_.Trim() } | Select-Object -First 5) -join ' | ')
-            Say "FAIL: git prune-packed exited $($pruneRes.Code) ($detail)"
-            exit 1
-          }
+          $postPause = Test-BoardPaused $PcRoot
+          $postSolo = Test-GpuSoloActive $PcRoot
+          if ($postPause.Paused -or $postSolo.Active) {
+            $postReason = if ($postPause.Paused) { $postPause.Reason } else { $postSolo.Reason }
+            $tripped = $true
+            Say "try ${try}: STOPPED before verify-pack/prune-packed/fsck ($postReason)"
+            if ($Once) { exit 2 }
+          } else {
+            # Verify every newly written pack BEFORE pruning loose copies.
+            $packsAfter = @(Get-PackIdxNames $MirrorPath)
+            $newPackIdxs = @($packsAfter | Where-Object { -not $beforePackSet.Contains($_) })
+            $packDir = Join-Path (Join-Path $MirrorPath 'objects') 'pack'
+            $verifiedPacks = 0
+            foreach ($idxName in $newPackIdxs) {
+              $idxPath = Join-Path $packDir $idxName
+              $vpRes = Invoke-GitVerifyPack $MirrorPath $idxPath
+              Say "try ${try}: verify-pack $idxName exit $($vpRes.Code)"
+              if ($vpRes.Code -ne 0) {
+                $vpDetail = (("$($vpRes.Stderr)`n$($vpRes.Stdout)" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 5) -join ' | ')
+                Say "FAIL: git verify-pack -v $idxName exited $($vpRes.Code) ($vpDetail)"
+                exit 1
+              }
+              $verifiedPacks++
+            }
 
-          $fsckRes = Invoke-GitCapture @('-C', $MirrorPath, 'fsck', '--connectivity-only', '--no-progress')
-          $fsckHead = ((($fsckRes.Stderr + $fsckRes.Stdout) | Where-Object { $_.Trim() } | Select-Object -First 5) -join ' | ')
-          Say "try ${try}: fsck exit $($fsckRes.Code)$(if ($fsckHead) { "; $fsckHead" } else { '' })"
-          if ($fsckRes.Code -ne 0) {
-            Say "FAIL: git fsck --connectivity-only exited $($fsckRes.Code)"
-            exit 1
-          }
+            $pruneRes = Invoke-GitCapture @('-C', $MirrorPath, 'prune-packed')
+            Say "try ${try}: prune-packed exit $($pruneRes.Code)"
+            if ($pruneRes.Code -ne 0) {
+              $detail = ((($pruneRes.Stderr + $pruneRes.Stdout) | Where-Object { $_.Trim() } | Select-Object -First 5) -join ' | ')
+              Say "FAIL: git prune-packed exited $($pruneRes.Code) ($detail)"
+              exit 1
+            }
 
-          $afterStats = Read-CountObjects $MirrorPath
-          $endDiskGb = Get-FreeDiskGb $MirrorPath
-          $deltaDisk = if ($null -ne $endDiskGb -and $null -ne $freeDiskGb) { $endDiskGb - $freeDiskGb } else { 0.0 }
-          Say ("REPACK DONE: loose {0} -> {1} ({2:N2} -> {3:N2} MiB), packs {4} -> {5}, in-pack {6}, fsck=0, disk {7:N2} GB (delta {8:+0.00;-0.00;0.00} GB)" -f `
-            $stats.Count, $afterStats.Count, $stats.LooseMiB, $afterStats.LooseMiB, $stats.Packs, $afterStats.Packs, $afterStats.InPack, `
-            $(if ($null -ne $endDiskGb) { $endDiskGb } else { 0.0 }), $deltaDisk)
-          exit 0
+            $fsckRes = Invoke-GitCapture @('-C', $MirrorPath, 'fsck', '--connectivity-only', '--no-progress')
+            $fsckHead = ((($fsckRes.Stderr + $fsckRes.Stdout) | Where-Object { $_.Trim() } | Select-Object -First 5) -join ' | ')
+            Say "try ${try}: fsck exit $($fsckRes.Code)$(if ($fsckHead) { "; $fsckHead" } else { '' })"
+            if ($fsckRes.Code -ne 0) {
+              Say "FAIL: git fsck --connectivity-only exited $($fsckRes.Code)"
+              exit 1
+            }
+
+            $afterStats = Read-CountObjects $MirrorPath
+            $endDiskGb = Get-FreeDiskGb $MirrorPath
+            $deltaDisk = if ($null -ne $endDiskGb -and $null -ne $freeDiskGb) { $endDiskGb - $freeDiskGb } else { 0.0 }
+            $stillOver = ($afterStats.LooseMiB -ge $ThresholdMb) -or ($afterStats.Count -ge $ThresholdCount)
+            if ($stillOver) {
+              Say ("WARN: still over threshold after repack (loose count={0}, size={1:N2} MiB; likely unreachable objects); skipping further runs until loose objects grow" -f `
+                $afterStats.Count, $afterStats.LooseMiB)
+              Write-UnreachableGuardState $StatePath $MirrorPath $afterStats
+            } else {
+              Clear-UnreachableGuardState $StatePath $MirrorPath
+            }
+            Say ("REPACK DONE: loose {0} -> {1} ({2:N2} -> {3:N2} MiB), packs {4} -> {5} (verified={6}), in-pack {7}, fsck=0, disk {8:N2} GB (delta {9:+0.00;-0.00;0.00} GB)" -f `
+              $stats.Count, $afterStats.Count, $stats.LooseMiB, $afterStats.LooseMiB, $stats.Packs, $afterStats.Packs, $verifiedPacks, $afterStats.InPack, `
+              $(if ($null -ne $endDiskGb) { $endDiskGb } else { 0.0 }), $deltaDisk)
+            exit 0
+          }
         }
       } finally {
         if ($proc) { try { $proc.Dispose() } catch { } }

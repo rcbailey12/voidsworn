@@ -80,12 +80,26 @@ function countObjects(mirror) {
   return map;
 }
 
+function listLooseObjectFiles(mirror) {
+  const objDir = path.join(mirror, 'objects');
+  const files = [];
+  for (const entry of fs.readdirSync(objDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[0-9a-f]{2}$/.test(entry.name)) continue;
+    const sub = path.join(objDir, entry.name);
+    for (const f of fs.readdirSync(sub)) {
+      files.push(path.join(entry.name, f));
+    }
+  }
+  return files.sort();
+}
+
 function makeFixture(name, { commits = 3, blobBytes = 128, addUnreachable = false } = {}) {
   const root = path.join(fixture, name);
   const mirror = path.join(root, 'relay2-mirror.git');
   const queueRunning = path.join(root, 'queue', 'running');
   const boardDir = path.join(root, 'board');
   const logPath = path.join(boardDir, 'repack_relay_mirror.log');
+  const statePath = path.join(boardDir, 'repack_relay_mirror_state.json');
   fs.mkdirSync(queueRunning, { recursive: true });
   fs.mkdirSync(boardDir, { recursive: true });
   runGit(['init', '-q', '--bare', mirror]);
@@ -125,7 +139,7 @@ function makeFixture(name, { commits = 3, blobBytes = 128, addUnreachable = fals
   if (addUnreachable) {
     unreachableSha = runGit(['-C', mirror, 'hash-object', '-w', '--stdin'], `unreachable-${name}\n`).trim();
   }
-  return { root, mirror, queueRunning, logPath, head: parent, blobs, unreachableSha };
+  return { root, mirror, queueRunning, boardDir, logPath, statePath, head: parent, blobs, unreachableSha };
 }
 
 function addMoreLooseCommits(mirror, branch, count = 2, prefix = 'extra') {
@@ -186,7 +200,7 @@ function testDryRunDoesNotMutate() {
   const r = runScript(['-PcRoot', fx.root, '-ThresholdCount', '3', '-Once', '-DryRun']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /DRY-RUN: would remove stale gc\.pid/);
-  assert.match(r.stdout, /DRY-RUN: would run incremental \(-d\) repack/);
+  assert.match(r.stdout, /DRY-RUN: would run incremental \(verify-pack before prune-packed\) repack/);
   assert.ok(fs.existsSync(gcPidPath), 'DryRun must not remove gc.pid');
   const after = countObjects(fx.mirror);
   assert.equal(after.packs, 0, 'DryRun must not create packs');
@@ -198,11 +212,11 @@ function testAboveThresholdCountAndIncrementalAndFull() {
   const before = countObjects(fx.mirror);
   assert.ok(before.count >= 10 && before.packs === 0);
 
-  // First incremental repack (count trigger).
+  // First incremental repack (count trigger): packs without -d, verifies pack, prunes loose, runs fsck.
   const r1 = runScript(['-PcRoot', fx.root, '-ThresholdCount', '5', '-ThresholdMb', '5120', '-Once']);
   assert.equal(r1.status, 0, r1.stdout + r1.stderr);
-  assert.match(r1.stdout, /REPACK DONE:/);
-  assert.match(r1.stdout, /fsck=0/);
+  assert.match(r1.stdout, /verify-pack pack-[0-9a-f]+\.idx exit 0/);
+  assert.match(r1.stdout, /REPACK DONE:.*verified=1.*fsck=0/);
   const after1 = countObjects(fx.mirror);
   assert.equal(after1.packs, 1, 'first repack should produce 1 pack');
   assert.equal(after1.count, 1, 'only the 1 unreachable loose blob should remain loose');
@@ -211,7 +225,6 @@ function testAboveThresholdCountAndIncrementalAndFull() {
     'blob',
     'unreachable loose object must never be pruned'
   );
-  // Verify blob contents and fsck.
   const firstPack = fs.readdirSync(path.join(fx.mirror, 'objects', 'pack')).find(f => f.endsWith('.pack'));
   assert.ok(firstPack);
 
@@ -219,21 +232,34 @@ function testAboveThresholdCountAndIncrementalAndFull() {
   addMoreLooseCommits(fx.mirror, 'pc-out-fixture', 2, 'batch2');
   const r2 = runScript(['-PcRoot', fx.root, '-ThresholdCount', '5', '-ThresholdMb', '5120', '-Once']);
   assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+  assert.match(r2.stdout, /verify-pack pack-[0-9a-f]+\.idx exit 0/);
   assert.match(r2.stdout, /REPACK DONE:/);
   const after2 = countObjects(fx.mirror);
-  assert.equal(after2.packs, 2, 'incremental repack (-d) should keep existing pack and add a new small pack');
+  assert.equal(after2.packs, 2, 'incremental repack should keep existing pack and add a new small pack');
   assert.ok(fs.existsSync(path.join(fx.mirror, 'objects', 'pack', firstPack)), 'first pack should remain untouched');
 
-  // Optional -FullRepack consolidates both packs into 1.
+  // Make an already-packed commit unreachable by repointing the branch to an unrelated root commit,
+  // then run -FullRepack (-A -d) and verify the old packed commit is loosened rather than dropped.
+  const oldHead = runGit(['-C', fx.mirror, 'rev-parse', 'refs/heads/pc-out-fixture']).trim();
+  const orphanBlob = runGit(['-C', fx.mirror, 'hash-object', '-w', '--stdin'], 'orphan-root-blob\n').trim();
+  const orphanTree = runGit(['-C', fx.mirror, 'mktree'], `100644 blob ${orphanBlob}\torphan.txt\n`).trim();
+  const orphanCommit = runGit(['-C', fx.mirror, 'commit-tree', orphanTree, '-m', 'orphan root']).trim();
+  runGit(['-C', fx.mirror, 'update-ref', 'refs/heads/pc-out-fixture', orphanCommit]);
   addMoreLooseCommits(fx.mirror, 'pc-out-fixture', 2, 'batch3');
+
   const r3 = runScript(['-PcRoot', fx.root, '-ThresholdCount', '5', '-ThresholdMb', '5120', '-FullRepack', '-Once']);
   assert.equal(r3.status, 0, r3.stdout + r3.stderr);
-  assert.match(r3.stdout, /start full \(-a -d\) repack/);
+  assert.match(r3.stdout, /start full \(-A -d\) repack/);
   assert.match(r3.stdout, /REPACK DONE:/);
   const after3 = countObjects(fx.mirror);
-  assert.equal(after3.packs, 1, '-FullRepack should consolidate into 1 pack');
+  assert.equal(after3.packs, 1, '-FullRepack should consolidate reachable objects into 1 pack');
+  assert.equal(
+    runGit(['-C', fx.mirror, 'cat-file', '-t', oldHead]).trim(),
+    'commit',
+    '-FullRepack (-A -d) must preserve unreachable objects previously in packs as loose objects'
+  );
   runGit(['-C', fx.mirror, 'fsck', '--connectivity-only', '--no-progress']);
-  console.log('PASS above-threshold count trigger, incremental repack, unreachable preservation, and -FullRepack');
+  console.log('PASS above-threshold count trigger, incremental verify-pack repack, unreachable preservation, and -FullRepack (-A -d)');
 }
 
 function testAboveThresholdSizeTrigger() {
@@ -353,11 +379,11 @@ if (args.includes('repack')) {
 }
 `);
 
-  // Admission reads 12 GB (>= 10), first watchdog tick reads 7.5 GB (< 8) -> stops cleanly.
+  // Admission reads 12 GB (>= 10), under-lock refresh reads 12 GB (>= 10), first watchdog tick reads 7.5 GB (< 8) -> stops cleanly.
   const r = runScript(['-PcRoot', fx.root, '-ThresholdCount', '3', '-Once'], {
     PC_TEST_REPACK_GIT: wrapper,
-    PC_TEST_REPACK_FREE_RAM_GB: '12,7.5',
-    PC_TEST_REPACK_FREE_DISK_GB: '120,120',
+    PC_TEST_REPACK_FREE_RAM_GB: '12,12,7.5',
+    PC_TEST_REPACK_FREE_DISK_GB: '120,120,120',
     PC_TEST_REPACK_WATCHDOG_MS: '150',
   });
   assert.equal(r.status, 2, `expected exit 2 on watchdog trip, got ${r.status}:\n${r.stdout}\n${r.stderr}`);
@@ -483,8 +509,9 @@ async function testMirrorLockContention() {
 }
 
 function testRepackAndFsckFailureGates() {
-  // 1. Repack failure must NOT call prune-packed or fsck, and must clean new temp packs.
+  // 1. Repack failure must NOT call verify-pack, prune-packed, or fsck, and must clean new temp packs.
   const fxFailRepack = makeFixture('fail-repack', { commits: 3, blobBytes: 128 });
+  const verifyCalled = path.join(fxFailRepack.root, 'verify_called.txt');
   const pruneCalled = path.join(fxFailRepack.root, 'prune_called.txt');
   const fsckCalled = path.join(fxFailRepack.root, 'fsck_called.txt');
   const failRepackGit = makeFakeGitWrapper('failrepack', `
@@ -502,6 +529,7 @@ if (args.includes('repack')) {
   process.stderr.write('simulated repack failure\\n');
   process.exit(1);
 }
+if (args.includes('verify-pack')) { fs.writeFileSync(${JSON.stringify(verifyCalled)}, '1'); process.exit(0); }
 if (args.includes('prune-packed')) { fs.writeFileSync(${JSON.stringify(pruneCalled)}, '1'); process.exit(0); }
 if (args.includes('fsck')) { fs.writeFileSync(${JSON.stringify(fsckCalled)}, '1'); process.exit(0); }
 const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
@@ -512,8 +540,9 @@ process.exit(r.status === null ? 1 : r.status);
     PC_TEST_REPACK_GIT: failRepackGit,
   });
   assert.equal(r1.status, 1, 'failed repack must exit 1');
-  assert.match(r1.stdout, /FAIL: git repack -d exited 1/);
+  assert.match(r1.stdout, /FAIL: git repack exited 1/);
   assert.ok(!fs.existsSync(path.join(fxFailRepack.mirror, 'objects', 'pack', 'tmp_pack_failed')), 'failed temp pack must be cleaned');
+  assert.ok(!fs.existsSync(verifyCalled), 'verify-pack must not run when repack fails');
   assert.ok(!fs.existsSync(pruneCalled), 'prune-packed must not run when repack fails');
   assert.ok(!fs.existsSync(fsckCalled), 'fsck must not run when repack fails');
 
@@ -537,7 +566,358 @@ process.exit(r.status === null ? 1 : r.status);
   });
   assert.equal(r2.status, 1, 'failed fsck must exit 1');
   assert.match(r2.stdout, /FAIL: git fsck --connectivity-only exited 1/);
-  console.log('PASS repack failure blocks prune-packed/fsck and fsck failure exits 1');
+  console.log('PASS repack failure blocks verify-pack/prune-packed/fsck and fsck failure exits 1');
+}
+
+function testBoardPauseAndGpuSoloHolds() {
+  // 1. Board pause file (gpu_go.txt) -> HOLD, unreadable/non-file -> fail-closed HOLD, non-pause line -> allowed.
+  const fxPause = makeFixture('board-pause', { commits: 3, blobBytes: 128 });
+  const gpuGoPath = path.join(fxPause.root, 'gpu_go.txt');
+  fs.writeFileSync(gpuGoPath, 'GPU not cleared: paused by the Board (maintenance)\nsecond line\n', 'utf8');
+
+  const rPaused = runScript(['-PcRoot', fxPause.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rPaused.status, 0, rPaused.stdout + rPaused.stderr);
+  assert.match(rPaused.stdout, /HOLD: Board pause active \(gpu_go\.txt\)/);
+  assert.equal(countObjects(fxPause.mirror).packs, 0, 'no pack written while Board pause is active');
+
+  // Replace gpu_go.txt with a directory (not a plain file) -> fail closed HOLD.
+  fs.unlinkSync(gpuGoPath);
+  fs.mkdirSync(gpuGoPath);
+  const rBadGo = runScript(['-PcRoot', fxPause.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rBadGo.status, 0, rBadGo.stdout + rBadGo.stderr);
+  assert.match(rBadGo.stdout, /HOLD: gpu_go\.txt is not a plain file \(fail closed\)/);
+  assert.equal(countObjects(fxPause.mirror).packs, 0);
+
+  // Replace with normal "GPU cleared" line -> allowed to repack.
+  fs.rmdirSync(gpuGoPath);
+  fs.writeFileSync(gpuGoPath, 'GPU cleared: ready\n', 'utf8');
+  const rCleared = runScript(['-PcRoot', fxPause.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rCleared.status, 0, rCleared.stdout + rCleared.stderr);
+  assert.match(rCleared.stdout, /REPACK DONE:/);
+  assert.equal(countObjects(fxPause.mirror).packs, 1);
+
+  // 2. Live gpu_solo lock -> HOLD, unreadable/non-file -> fail-closed HOLD, empty gpu_solo -> allowed.
+  const fxSolo = makeFixture('gpu-solo', { commits: 3, blobBytes: 128 });
+  const soloPath = path.join(fxSolo.root, 'gpu_solo');
+  fs.writeFileSync(soloPath, 'solo_frame_time_run\n', 'utf8');
+
+  const rSolo = runScript(['-PcRoot', fxSolo.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rSolo.status, 0, rSolo.stdout + rSolo.stderr);
+  assert.match(rSolo.stdout, /HOLD: GPU solo claim active \(gpu_solo\)/);
+  assert.equal(countObjects(fxSolo.mirror).packs, 0, 'no pack written while gpu_solo is active');
+
+  // Directory at gpu_solo -> fail closed HOLD.
+  fs.unlinkSync(soloPath);
+  fs.mkdirSync(soloPath);
+  const rBadSolo = runScript(['-PcRoot', fxSolo.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rBadSolo.status, 0, rBadSolo.stdout + rBadSolo.stderr);
+  assert.match(rBadSolo.stdout, /HOLD: gpu_solo is not a plain file \(fail closed\)/);
+  assert.equal(countObjects(fxSolo.mirror).packs, 0);
+
+  // Empty whitespace gpu_solo (released claim) -> allowed to repack.
+  fs.rmdirSync(soloPath);
+  fs.writeFileSync(soloPath, '   \n', 'utf8');
+  const rSoloReleased = runScript(['-PcRoot', fxSolo.root, '-ThresholdCount', '3', '-Once']);
+  assert.equal(rSoloReleased.status, 0, rSoloReleased.stdout + rSoloReleased.stderr);
+  assert.match(rSoloReleased.stdout, /REPACK DONE:/);
+  assert.equal(countObjects(fxSolo.mirror).packs, 1);
+
+  console.log('PASS Board pause (gpu_go.txt) and GPU solo (gpu_solo) holds, fail-closed checks, and release');
+}
+
+function testWatchdogTripsOnBoardPauseAndGpuSolo() {
+  // 1. Board pause appears mid-repack -> watchdog stops owned tree cleanly and cleans new temp pack.
+  const fxPauseWd = makeFixture('wd-pause', { commits: 3, blobBytes: 128 });
+  const gpuGoPath = path.join(fxPauseWd.root, 'gpu_go.txt');
+  const prunePauseMarker = path.join(fxPauseWd.root, 'prune_called.txt');
+  const pauseWrapper = makeFakeGitWrapper('wd-pause', `
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const args = process.argv.slice(2);
+const cIdx = args.indexOf('-C');
+const mirror = cIdx >= 0 ? args[cIdx + 1] : '';
+if (args.includes('repack')) {
+  fs.mkdirSync(path.join(mirror, 'objects', 'pack'), { recursive: true });
+  fs.writeFileSync(path.join(mirror, 'objects', 'pack', 'tmp_pack_pause_trip'), 'partial\\n', 'utf8');
+  fs.writeFileSync(${JSON.stringify(gpuGoPath)}, 'GPU not cleared: paused by the Board\\n', 'utf8');
+  setTimeout(() => process.exit(0), 15000);
+} else if (args.includes('prune-packed')) {
+  fs.writeFileSync(${JSON.stringify(prunePauseMarker)}, 'called', 'utf8');
+  process.exit(0);
+} else {
+  const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+  process.exit(r.status === null ? 1 : r.status);
+}
+`);
+
+  const rPause = runScript(['-PcRoot', fxPauseWd.root, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_GIT: pauseWrapper,
+    PC_TEST_REPACK_WATCHDOG_MS: '120',
+  });
+  assert.equal(rPause.status, 2, `expected exit 2 on Board pause watchdog trip, got ${rPause.status}:\n${rPause.stdout}\n${rPause.stderr}`);
+  assert.match(rPause.stdout, /STOPPED by watchdog \(Board pause active/);
+  assert.ok(!fs.existsSync(path.join(fxPauseWd.mirror, 'objects', 'pack', 'tmp_pack_pause_trip')));
+  assert.ok(!fs.existsSync(prunePauseMarker));
+
+  // 2. gpu_solo appears mid-repack -> watchdog stops owned tree cleanly and cleans new temp pack.
+  const fxSoloWd = makeFixture('wd-solo', { commits: 3, blobBytes: 128 });
+  const soloPath = path.join(fxSoloWd.root, 'gpu_solo');
+  const pruneSoloMarker = path.join(fxSoloWd.root, 'prune_called.txt');
+  const soloWrapper = makeFakeGitWrapper('wd-solo', `
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const args = process.argv.slice(2);
+const cIdx = args.indexOf('-C');
+const mirror = cIdx >= 0 ? args[cIdx + 1] : '';
+if (args.includes('repack')) {
+  fs.mkdirSync(path.join(mirror, 'objects', 'pack'), { recursive: true });
+  fs.writeFileSync(path.join(mirror, 'objects', 'pack', 'tmp_pack_solo_trip'), 'partial\\n', 'utf8');
+  fs.writeFileSync(${JSON.stringify(soloPath)}, 'solo_mid_repack\\n', 'utf8');
+  setTimeout(() => process.exit(0), 15000);
+} else if (args.includes('prune-packed')) {
+  fs.writeFileSync(${JSON.stringify(pruneSoloMarker)}, 'called', 'utf8');
+  process.exit(0);
+} else {
+  const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+  process.exit(r.status === null ? 1 : r.status);
+}
+`);
+
+  const rSolo = runScript(['-PcRoot', fxSoloWd.root, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_GIT: soloWrapper,
+    PC_TEST_REPACK_WATCHDOG_MS: '120',
+  });
+  assert.equal(rSolo.status, 2, `expected exit 2 on gpu_solo watchdog trip, got ${rSolo.status}:\n${rSolo.stdout}\n${rSolo.stderr}`);
+  assert.match(rSolo.stdout, /STOPPED by watchdog \(GPU solo claim active/);
+  assert.ok(!fs.existsSync(path.join(fxSoloWd.mirror, 'objects', 'pack', 'tmp_pack_solo_trip')));
+  assert.ok(!fs.existsSync(pruneSoloMarker));
+
+  console.log('PASS watchdog stops owned repack cleanly when Board pause or gpu_solo trips mid-repack');
+}
+
+function testRefreshUnderLockAndOwnerMetadata() {
+  // 1. Loose objects grow between preview and lock, pushing required disk above available disk under lock.
+  // Also captures relay2-mirror.git.lock.owner while held to verify processStart metadata.
+  const fxGrow = makeFixture('grow-before-lock', { commits: 3, blobBytes: 128 });
+  const callCounterFile = path.join(fxGrow.root, 'count_calls.txt');
+  const capturedOwnerFile = path.join(fxGrow.root, 'captured_owner.json');
+  const repackCalledFile = path.join(fxGrow.root, 'repack_called.txt');
+
+  const growWrapper = makeFakeGitWrapper('grow-lock', `
+'use strict';
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const counterFile = ${JSON.stringify(callCounterFile)};
+const ownerOutFile = ${JSON.stringify(capturedOwnerFile)};
+const repackMarker = ${JSON.stringify(repackCalledFile)};
+const args = process.argv.slice(2);
+const cIdx = args.indexOf('-C');
+const mirror = cIdx >= 0 ? args[cIdx + 1] : '';
+if (args.includes('repack')) {
+  fs.writeFileSync(repackMarker, 'called', 'utf8');
+  process.exit(0);
+}
+if (args.includes('count-objects')) {
+  let n = 0;
+  try { n = Number(fs.readFileSync(counterFile, 'utf8').trim()) || 0; } catch {}
+  n++;
+  fs.writeFileSync(counterFile, String(n), 'utf8');
+  if (n === 2) {
+    // Under the mirror writer lock: capture lock owner metadata and grow loose objects by ~64 KiB incompressible data.
+    const ownerPath = mirror + '.lock.owner';
+    if (fs.existsSync(ownerPath)) {
+      fs.writeFileSync(ownerOutFile, fs.readFileSync(ownerPath, 'utf8'), 'utf8');
+    }
+    const chunks = [];
+    for (let i = 0; i < 2048; i++) {
+      chunks.push(crypto.createHash('sha256').update('grow-' + i).digest());
+    }
+    const bigBuf = Buffer.concat(chunks); // 64 KiB incompressible
+    const w = spawnSync(realGit, ['-C', mirror, 'hash-object', '-w', '--stdin'], { input: bigBuf, windowsHide: true });
+    if (w.status !== 0) process.exit(1);
+  }
+}
+const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+process.exit(r.status === null ? 1 : r.status);
+`);
+
+  // Preview sees ~4-8 KiB loose (~0.000008 GiB) -> need max(0.0001, 2*0.000008 + 0.0001) ~= 0.000116 GB <= 0.00015 GB (admitted).
+  // Under lock, +64 KiB loose (~0.00007 GiB) -> need max(0.0001, 2*0.00007 + 0.0001) ~= 0.00024 GB > 0.00015 GB -> HOLD under lock!
+  const rGrow = runScript([
+    '-PcRoot', fxGrow.root,
+    '-ThresholdCount', '3',
+    '-MinDiskFloorGb', '0.0001',
+    '-DiskSafetyMarginGb', '0.0001',
+    '-WatchdogDiskGb', '0.00005',
+    '-Once',
+  ], {
+    PC_TEST_REPACK_GIT: growWrapper,
+    PC_TEST_REPACK_FREE_RAM_GB: '16,16',
+    PC_TEST_REPACK_FREE_DISK_GB: '0.00015,0.00015',
+  });
+  assert.equal(rGrow.status, 0, rGrow.stdout + rGrow.stderr);
+  assert.match(rGrow.stdout, /HOLD: free disk .* \(under lock\)/);
+  assert.ok(!fs.existsSync(repackCalledFile), 'repack must not start when refreshed loose size exceeds disk allowance under lock');
+  assert.equal(countObjects(fxGrow.mirror).packs, 0);
+
+  // Assert lock owner metadata written while holding the lock matches runner_common.ps1 Read-MirrorLockOwner contract.
+  assert.ok(fs.existsSync(capturedOwnerFile), 'lock owner file should be populated during under-lock refresh');
+  const owner = JSON.parse(fs.readFileSync(capturedOwnerFile, 'utf8'));
+  assert.ok(Number.isInteger(owner.pid) && owner.pid > 0, `expected positive pid, got ${JSON.stringify(owner)}`);
+  assert.equal(typeof owner.processStart, 'string', `expected processStart string, got ${JSON.stringify(owner)}`);
+  assert.ok(owner.processStart.length > 0, 'processStart must be non-empty');
+  assert.equal(owner.job, 'repack_relay_mirror');
+  assert.ok(typeof owner.command === 'string' && owner.command.includes('repack'));
+  assert.ok(typeof owner.since === 'string' && owner.since.length > 0);
+
+  // 2. RAM drops between preview and lock -> HOLD under lock, no pack created.
+  const fxRamDrop = makeFixture('ram-drop-before-lock', { commits: 3, blobBytes: 128 });
+  const rRamDrop = runScript(['-PcRoot', fxRamDrop.root, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_FREE_RAM_GB: '16,9.5',
+    PC_TEST_REPACK_FREE_DISK_GB: '120,120',
+  });
+  assert.equal(rRamDrop.status, 0, rRamDrop.stdout + rRamDrop.stderr);
+  assert.match(rRamDrop.stdout, /HOLD: free RAM 9\.50 GB < 10\.00 GB \(under lock\)/);
+  assert.equal(countObjects(fxRamDrop.mirror).packs, 0);
+
+  console.log('PASS under-lock refresh catches loose-object growth and RAM drop, and writes processStart lock owner metadata');
+}
+
+function testVerifyPackFailureLeavesLooseUntouched() {
+  const fx = makeFixture('fail-verify-pack', { commits: 3, blobBytes: 256 });
+  const before = countObjects(fx.mirror);
+  const beforeLooseFiles = listLooseObjectFiles(fx.mirror);
+  assert.ok(before.count >= 9 && beforeLooseFiles.length === before.count);
+
+  const repackArgsFile = path.join(fx.root, 'repack_args.json');
+  const verifyArgsFile = path.join(fx.root, 'verify_args.json');
+  const pruneCalledFile = path.join(fx.root, 'prune_called.txt');
+  const fsckCalledFile = path.join(fx.root, 'fsck_called.txt');
+
+  const wrapper = makeFakeGitWrapper('failverify', `
+'use strict';
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const args = process.argv.slice(2);
+if (args.includes('repack')) {
+  fs.writeFileSync(${JSON.stringify(repackArgsFile)}, JSON.stringify(args), 'utf8');
+  const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+  process.exit(r.status === null ? 1 : r.status);
+}
+if (args.includes('verify-pack')) {
+  fs.writeFileSync(${JSON.stringify(verifyArgsFile)}, JSON.stringify(args), 'utf8');
+  process.stderr.write('simulated corrupt pack verification failure\\n');
+  process.exit(1);
+}
+if (args.includes('prune-packed')) {
+  fs.writeFileSync(${JSON.stringify(pruneCalledFile)}, '1', 'utf8');
+  process.exit(0);
+}
+if (args.includes('fsck')) {
+  fs.writeFileSync(${JSON.stringify(fsckCalledFile)}, '1', 'utf8');
+  process.exit(0);
+}
+const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+process.exit(r.status === null ? 1 : r.status);
+`);
+
+  const r = runScript(['-PcRoot', fx.root, '-ThresholdCount', '3', '-Once'], {
+    PC_TEST_REPACK_GIT: wrapper,
+  });
+  assert.equal(r.status, 1, `expected exit 1 on verify-pack failure, got ${r.status}:\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, /FAIL: git verify-pack -v pack-[0-9a-f]+\.idx exited 1/);
+
+  // Confirm routine repack ran WITHOUT -d.
+  const repackArgs = JSON.parse(fs.readFileSync(repackArgsFile, 'utf8'));
+  assert.ok(!repackArgs.includes('-d'), `incremental repack must not pass -d: ${JSON.stringify(repackArgs)}`);
+
+  // Confirm verify-pack -v was called on the real newly written .idx file.
+  const verifyArgs = JSON.parse(fs.readFileSync(verifyArgsFile, 'utf8'));
+  assert.ok(verifyArgs.includes('verify-pack') && verifyArgs.includes('-v'), `expected verify-pack -v: ${JSON.stringify(verifyArgs)}`);
+  const idxArg = verifyArgs.find(a => a.endsWith('.idx'));
+  assert.ok(idxArg && fs.existsSync(idxArg), `expected existing .idx argument, got ${JSON.stringify(verifyArgs)}`);
+
+  // Confirm prune-packed and fsck did NOT run, and ALL loose copies remain untouched!
+  assert.ok(!fs.existsSync(pruneCalledFile), 'prune-packed must not run when verify-pack fails');
+  assert.ok(!fs.existsSync(fsckCalledFile), 'fsck must not run when verify-pack fails');
+  const after = countObjects(fx.mirror);
+  const afterLooseFiles = listLooseObjectFiles(fx.mirror);
+  assert.equal(after.count, before.count, 'all loose objects must remain untouched when verify-pack fails');
+  assert.deepEqual(afterLooseFiles, beforeLooseFiles, 'every loose object file must stay intact on disk');
+
+  console.log('PASS verify-pack -v failure stops before prune-packed/fsck and leaves all loose copies untouched');
+}
+
+function testUnreachableLooseLoopGuard() {
+  const fx = makeFixture('unreachable-guard', { commits: 1, blobBytes: 128 });
+  // Add 6 unreachable loose blobs so post-repack loose count stays >= 5.
+  for (let i = 0; i < 6; i++) {
+    runGit(['-C', fx.mirror, 'hash-object', '-w', '--stdin'], `unreach-loop-${i}\n`);
+  }
+  const before = countObjects(fx.mirror);
+  assert.equal(before.count, 9, `expected 3 reachable + 6 unreachable loose objects, got ${before.count}`);
+
+  // Run 1: repacks the 3 reachable objects, leaves 6 unreachable loose (>= 5), logs WARN and writes state file.
+  const r1 = runScript(['-PcRoot', fx.root, '-ThresholdCount', '5', '-Once']);
+  assert.equal(r1.status, 0, r1.stdout + r1.stderr);
+  assert.match(r1.stdout, /WARN: still over threshold after repack/);
+  assert.match(r1.stdout, /REPACK DONE:/);
+  assert.ok(fs.existsSync(fx.statePath), 'unreachable-loose guard state file should be written');
+  const state1 = JSON.parse(fs.readFileSync(fx.statePath, 'utf8'));
+  assert.equal(state1.afterCount, 6);
+
+  // Run 2 (immediately, no growth): must SKIP without calling repack, prune-packed, or fsck.
+  const forbiddenCalled = path.join(fx.root, 'forbidden_called.txt');
+  const guardWrapper = makeFakeGitWrapper('guard-skip', `
+'use strict';
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const realGit = ${JSON.stringify(realGit)};
+const args = process.argv.slice(2);
+if (args.includes('repack') || args.includes('prune-packed') || args.includes('fsck')) {
+  fs.writeFileSync(${JSON.stringify(forbiddenCalled)}, args.join(' '), 'utf8');
+  process.exit(1);
+}
+const r = spawnSync(realGit, args, { stdio: 'inherit', windowsHide: true });
+process.exit(r.status === null ? 1 : r.status);
+`);
+  const r2 = runScript(['-PcRoot', fx.root, '-ThresholdCount', '5', '-Once'], {
+    PC_TEST_REPACK_GIT: guardWrapper,
+  });
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+  assert.match(r2.stdout, /SKIP: unreachable-loose guard active/);
+  assert.ok(!fs.existsSync(forbiddenCalled), 'guard skip must not invoke repack, prune-packed, or fsck');
+
+  // Grow loose objects by adding 1 new reachable commit (count goes 6 -> 9 > 6).
+  addMoreLooseCommits(fx.mirror, 'pc-out-fixture', 1, 'grown');
+  assert.equal(countObjects(fx.mirror).count, 9);
+
+  // Run 3: loose objects grew, so repack runs again and packs the new commit (packs 1 -> 2), leaving 6 unreachable.
+  const r3 = runScript(['-PcRoot', fx.root, '-ThresholdCount', '5', '-Once']);
+  assert.equal(r3.status, 0, r3.stdout + r3.stderr);
+  assert.match(r3.stdout, /REPACK DONE:/);
+  assert.match(r3.stdout, /WARN: still over threshold after repack/);
+  assert.equal(countObjects(fx.mirror).packs, 2);
+  assert.equal(countObjects(fx.mirror).count, 6);
+
+  // Run 4 (immediately after Run 3): skips again until loose grows again.
+  const r4 = runScript(['-PcRoot', fx.root, '-ThresholdCount', '5', '-Once'], {
+    PC_TEST_REPACK_GIT: guardWrapper,
+  });
+  assert.equal(r4.status, 0, r4.stdout + r4.stderr);
+  assert.match(r4.stdout, /SKIP: unreachable-loose guard active/);
+  assert.ok(!fs.existsSync(forbiddenCalled));
+
+  console.log('PASS unreachable-loose loop guard warns, skips repeat -Once runs, and resumes when loose objects grow');
 }
 
 function clearReadOnlyTree(dir) {
@@ -564,7 +944,12 @@ async function main() {
     await testGcPidHandling();
     await testMirrorLockContention();
     testRepackAndFsckFailureGates();
-    console.log('PASS: all 10 repack_relay_mirror fixture tests passed');
+    testBoardPauseAndGpuSoloHolds();
+    testWatchdogTripsOnBoardPauseAndGpuSolo();
+    testRefreshUnderLockAndOwnerMetadata();
+    testVerifyPackFailureLeavesLooseUntouched();
+    testUnreachableLooseLoopGuard();
+    console.log('PASS: all 15 repack_relay_mirror fixture tests passed');
   } finally {
     if (isWin) clearReadOnlyTree(fixture);
     removeTestDir(fixture);
