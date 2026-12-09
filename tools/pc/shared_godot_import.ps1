@@ -7,16 +7,78 @@ function Get-SharedImportRoot($root) {
   return (Assert-PayloadPath $base.FullName 'slots/shared_godot')
 }
 
-function Assert-SharedImportScratch($project, $scratch) {
-  $scratch = [IO.Path]::GetFullPath($scratch).TrimEnd('\','/')
-  $parent = Split-Path -Parent $scratch
-  $leaf = Split-Path -Leaf $scratch
-  if ($leaf -cnotmatch '\Avoidsworn-run-([0-9a-f]{32})\z') { throw 'shared import needs private look bench scratch' }
+function Test-SharedLookBenchScratch($projectFull, $scratch) {
+  if (-not $scratch) { return $false }
+  $scratchFull = [IO.Path]::GetFullPath($scratch).TrimEnd('\', '/')
+  $parent = Split-Path -Parent $scratchFull
+  $leaf = Split-Path -Leaf $scratchFull
+  if (-not $parent -or $leaf -cnotmatch '\Avoidsworn-run-([0-9a-f]{32})\z') { return $false }
   $token = $Matches[1]
+  if ($projectFull -ine (Join-Path (Join-Path $scratchFull 'repo') 'godot')) { return $false }
   $owned = Assert-PayloadPath $parent "$leaf/.voidsworn-run-owner"
-  if ([IO.File]::ReadAllText($owned) -cne $token -or $project -ine (Join-Path $scratch 'repo\godot')) {
-    throw 'shared import is outside the owned look bench checkout'
+  if (-not (Test-Path -LiteralPath $owned -PathType Leaf)) { return $false }
+  $expected = Assert-PayloadPath $scratchFull 'repo/godot'
+  return (([IO.File]::ReadAllText($owned) -ceq $token) -and ($projectFull -ieq $expected))
+}
+
+function Test-SharedExportCheckout($projectFull, $root) {
+  if (-not $root) { return $false }
+  if (-not (Test-Path -LiteralPath $root -PathType Container)) { return $false }
+  $base = Get-Item -LiteralPath $root -Force
+  if ($base -isnot [IO.DirectoryInfo] -or ($base.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'PC root is not a plain folder'
   }
+  $rootFull = $base.FullName.TrimEnd('\', '/')
+  if (-not $projectFull.StartsWith($rootFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    return $false
+  }
+  $rel = $projectFull.Substring($rootFull.Length + 1).Replace('\', '/')
+  $parts = $rel -split '/'
+  # Issue 3398: widen shared imports to one second heavy job type (OPUS3055_EXE cold checkouts) before any third.
+  if ($parts.Count -ne 4 -or $parts[0] -ine 'opus3055exe' -or $parts[1] -cnotmatch '\Aout_[A-Za-z0-9_-]+\z' -or
+      $parts[2] -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z' -or $parts[3] -ine 'godot') {
+    return $false
+  }
+  $attempt = Assert-PayloadPath $rootFull "$($parts[0])/$($parts[1])"
+  $repo = Assert-PayloadPath $attempt $parts[2]
+  $expectedProject = Assert-PayloadPath $repo $parts[3]
+  if ($projectFull -ine $expectedProject) { return $false }
+  if (-not (Test-Path -LiteralPath $expectedProject -PathType Container)) { return $false }
+  $projectFile = Assert-PayloadPath $expectedProject 'project.godot'
+  if (-not (Test-Path -LiteralPath $projectFile -PathType Leaf)) { return $false }
+  $gitDir = Assert-PayloadPath $repo '.git'
+  if (-not (Test-Path -LiteralPath $gitDir -PathType Container)) { return $false }
+  $statusFile = Assert-PayloadPath $attempt 'status.txt'
+  if (-not (Test-Path -LiteralPath $statusFile -PathType Leaf)) { return $false }
+  foreach ($slotMarker in 'slot.txt', 'slots.txt') {
+    $slotFile = Assert-PayloadPath $attempt $slotMarker
+    if ((Test-Path -LiteralPath $slotFile)) { return $false }
+  }
+  $checkoutsFile = Assert-PayloadPath $attempt 'checkouts.txt'
+  if (-not (Test-Path -LiteralPath $checkoutsFile -PathType Leaf)) { return $false }
+  $checkoutName = $parts[2]
+  $pins = @()
+  foreach ($line in [IO.File]::ReadAllLines($checkoutsFile)) {
+    if ($line -imatch '\A([A-Za-z0-9_-]{1,40}) ([0-9a-f]{40})\z' -and $Matches[1] -ceq $checkoutName) {
+      $pins += $Matches[2].ToLowerInvariant()
+    }
+  }
+  $uniquePins = @($pins | Select-Object -Unique)
+  if ($uniquePins.Count -ne 1) { return $false }
+  $repoGitDir = & git -C $repo rev-parse --git-dir 2>$null | Select-Object -Last 1
+  if ($LASTEXITCODE -ne 0 -or $repoGitDir -cne '.git') { return $false }
+  $head = & git -C $repo rev-parse HEAD 2>$null | Select-Object -Last 1
+  if ($LASTEXITCODE -ne 0 -or $head -cne $uniquePins[0]) { return $false }
+  return $true
+}
+
+function Assert-SharedImportScratch($project, $scratch, $root = $null) {
+  if (-not $project) { throw 'shared import needs a project path' }
+  $projectFull = [IO.Path]::GetFullPath($project).TrimEnd('\', '/')
+  if (Test-SharedLookBenchScratch $projectFull $scratch) { return }
+  if ($root -and (Test-SharedExportCheckout $projectFull $root)) { return }
+  if ($root) { throw 'shared import needs private look bench scratch or an owned OPUS3055_EXE checkout' }
+  throw 'shared import needs private look bench scratch'
 }
 
 function Get-SharedGodotFiles($root, [switch]$All) {

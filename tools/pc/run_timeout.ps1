@@ -726,6 +726,28 @@ function Get-GpuSlotImportProject($arguments, $root) {
   }
 }
 
+function Get-AttemptImportProject($arguments, $root, $attempt) {
+  if (-not $attempt) { return }
+  $project = Get-GodotImportProject $arguments
+  if (-not $project) { return }
+  try {
+    $rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\', '/')
+    $attemptFull = [IO.Path]::GetFullPath($attempt).TrimEnd('\', '/')
+  } catch { return }
+  $sep = [IO.Path]::DirectorySeparatorChar
+  if (-not $attemptFull.StartsWith($rootFull + $sep, [StringComparison]::OrdinalIgnoreCase)) { return }
+  $rel = $attemptFull.Substring($rootFull.Length + 1).Replace('\', '/')
+  $attemptParts = $rel -split '/'
+  if ($attemptParts.Count -ne 2 -or $attemptParts[0] -cnotmatch '\A[A-Za-z0-9_-]+\z' -or
+      $attemptParts[0] -ieq 'slots' -or $attemptParts[1] -cnotmatch '\Aout_\d{8}_\d{6}_\d+\z') { return }
+  $escAttempt = [regex]::Escape($attemptFull)
+  if ($project -notmatch ('\A' + $escAttempt + '[\\/]([A-Za-z0-9_-]{1,40})[\\/]godot\z')) { return }
+  if ((Test-Path -LiteralPath (Join-Path $attemptFull 'slot.txt')) -or
+      (Test-Path -LiteralPath (Join-Path $attemptFull 'slots.txt'))) { return }
+  if (-not (Test-Path -LiteralPath (Join-Path $attemptFull 'checkouts.txt') -PathType Leaf)) { return }
+  return $project
+}
+
 function Get-SlotImportCeiling($seconds, $state) {
   # The Dec 4 full import was still progressing at 1800 s. Give both full and partial seeds the cold budget.
   if ($state -ceq 'warm import') { return $seconds }
@@ -736,7 +758,7 @@ function Invoke-SlotImportPhase($phase) {
   if (-not $slotImportAttempt) { return }
   $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
   if (-not [IO.File]::Exists($head)) { return }
-  try { & $head slotimport $slotImportAttempt $phase $slotImportProject $slotImportExe }
+  try { & $head $slotImportAction $slotImportAttempt $phase $slotImportProject $slotImportExe }
   catch { Write-KillLog $log "slot import ${phase}: $($_.Exception.Message)" }
 }
 function Write-StepRecord {
@@ -886,18 +908,23 @@ $lastWarmAttempt = if ($gpuMode -and $env:PC_GPU_LAST_STEP -eq '1') {
 }
 $env:PC_GPU_LAST_STEP = ''
 $slotImportProject = $null
+$slotImportAction = 'slotimport'
 $checkpointImport = $false
 $sharedImport = $null
 if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
   $slotRoot = if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_HELPER_VT) { $env:PC_TEST_HELPER_VT } else { $root }
+  $slotImportAttempt = if ($env:TMO_SLOT_ATTEMPT) { $env:TMO_SLOT_ATTEMPT }
+    elseif ($env:OJ_OUT) { $env:OJ_OUT } else { $env:CODEX_SLOT_ATTEMPT }
   $slotImportProject = Get-GpuSlotImportProject $argLine $slotRoot
+  if (-not $slotImportProject -and $env:TMO_SHARED_IMPORT -cne '1') {
+    $slotImportProject = Get-AttemptImportProject $argLine $slotRoot $slotImportAttempt
+    if ($slotImportProject) { $slotImportAction = 'attemptimport' }
+  }
   if ($slotImportProject) {
-    $slotImportAttempt = if ($env:TMO_SLOT_ATTEMPT) { $env:TMO_SLOT_ATTEMPT }
-      elseif ($env:OJ_OUT) { $env:OJ_OUT } else { $env:CODEX_SLOT_ATTEMPT }
     $env:TMO_SLOT_ATTEMPT = ''
-    $slotImportExe = if (Test-Path -LiteralPath $Exe -PathType Leaf) { (Get-Item -LiteralPath $Exe).FullName }
+    $slotImportExe = if ((Test-Path -LiteralPath $Exe -PathType Leaf)) { (Get-Item -LiteralPath $Exe).FullName }
       else { (Get-Command -Name $Exe -CommandType Application | Select-Object -First 1 -ErrorAction Stop).Source }
-    # Only the plain warm-slot import is replayable. A step promising an output or using extra flags still runs.
+    # Only the plain headless import is replayable. A step promising an output or using extra flags still runs.
     $checkpointImport = -not $gpuMode -and -not $expected.Count -and $env:PC_GPU_QUEUE_BATCH_SHA -and
       $argLine -match '\A\s*--headless\s+--path\s+(?:"[^"]+"|[^"\s]+)\s+--import\s*\z'
     $phase = if ($checkpointImport -and $env:PC_GPU_QUEUE_RESUME -eq '1') { 'resume' } else { 'begin' }
@@ -916,7 +943,7 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
     Write-Output "run_timeout: $importNote"
   } elseif ($env:TMO_SHARED_IMPORT -ceq '1' -and ($project = Get-GodotImportProject $argLine)) {
     . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
-    Assert-SharedImportScratch $project $env:TEMP
+    Assert-SharedImportScratch $project $env:TEMP $gpuRoot
     $engine = (Get-Item -LiteralPath $Exe -Force).FullName
     # Nonstandard import flags can change the engine's importer settings. Keep their results apart.
     $variant = $argLine -replace '(?:^|\s)--path(?:\s+|=)(?:"[^"\r\n]+"|[^\s"]+)', ''
@@ -1324,6 +1351,15 @@ exit 124
     else { Write-Output "GPU: released $gpuMode claim $gpuToken"; $jobBooking = 'released' }
   }
   $jobExit = if ($null -eq $script:pcStepRec.exit) { 'unknown' } else { $script:pcStepRec.exit }
+  if (-not $watch -and $jobExit -eq 0 -and -not $gpuToken -and $env:PC_GPU_QUEUE_TOKEN -and $env:PC_GPU_QUEUE_JOB) {
+    $ea = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      $progOut = (& $gpuNode $gpuHelper record-progress $gpuRoot $stepName 'cpu' 2>&1 | ForEach-Object { [string]$_ }) -join ' '
+      if ($LASTEXITCODE -ne 0) { Write-Output "GPU: step progress not recorded (exit $LASTEXITCODE): $progOut" }
+    } catch { Write-Output "GPU: step progress not recorded: $($_.Exception.Message)" }
+    finally { $ErrorActionPreference = $ea }
+  }
   if ($lastWarmAttempt -and $jobBooking -eq 'released') {
     try {
       $verdict = if ($jobExit -eq 0) { 'passed' } else { 'failed' }

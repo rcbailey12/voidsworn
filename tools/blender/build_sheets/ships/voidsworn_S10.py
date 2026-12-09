@@ -641,8 +641,9 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, (-3.0, side * hw, BALL_Z), side='port' if side > 0 else 'stbd')
         # run 19: the boarding point is a real hatch in a forged round collar (the Hammer's cue), not bare plating
         bp, bn = Vector((-3.0, side * hw, BALL_Z)), Vector((0, side, 0))
-        # run 22: the collar seats on a recessed riveted pad (BOARD_PAD, plated above) instead of burying a lame's lip
-        collar = K.cyl('board_collar_%d' % i, tuple(bp - bn * 0.06), tuple(bp + bn * 0.05), 0.19, 'siron2', r1=0.172, n=16, grp='hull')
+        # run 22: the collar seats on a recessed riveted pad (BOARD_PAD, plated above) instead of burying a lame's lip;
+        # its hidden inner shank ties through the 0.16 hull shell to the relieved midship inner liner (contact_check)
+        collar = K.cyl('board_collar_%d' % i, tuple(bp - bn * 0.17), tuple(bp + bn * 0.05), 0.19, 'siron2', r1=0.172, n=16, grp='hull')
         K.mass('Boarding collar %s' % ('port' if side > 0 else 'starboard'), collar, 'forged flank flange')
         K.hatch('BOARD%d' % i, tuple(bp + bn * 0.05), tuple(bn), 0.27, 0.22, inv='boarding',
                 note='the boarding hatch at hp_board, seated in its collar')

@@ -18,7 +18,7 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 - Every function, variable or setting you name must appear in the file. Search for it before you write it. Do not invent names or APIs.
 - Mark each finding OBSERVED (you saw it in the code) or INFERRED (your reasoning). Inferred findings need a reason.
 - "Not enough info" is a good answer. Guessing is not.
-- For R516 visual and effects reviews, Neon opens the actual stills and clips in T3, including camera 170, camera 26 and a close view. For sound, Neon opens and listens to the actual audio, using ffmpeg checks as needed, and judges it against RULEBOOK 3.14. A description or timing log is not a substitute for the capture. Say what was missing if the files are unavailable.
+- For R516 visual and effects reviews, Neon opens the actual stills and clips in T3, including camera 170, camera 26 and a close view. For sound, Neon opens and listens to the actual audio, using ffmpeg checks as needed, and judges it against RULEBOOK 3.14. A description or timing log is not a substitute for the capture. Say what was missing if the files are unavailable. Download relay captures, audio, scratch scripts and working crops into a `%TEMP%` folder outside the worktree and remove it when done, keeping only the review file and committed crops in the worktree (never `.relay/` or `.relay_pics/` inside the worktree; see [Neon on the PC](playbooks/pc.md#neon-on-the-pc) and [LOOK_STANDING_BRIEF.md](../contrib/neon/LOOK_STANDING_BRIEF.md)).
 
 ## 4. Check yourself before you hand it in
 - Re-open every cited line and confirm the quote matches word for word. Delete any finding whose quote does not match.

@@ -79,23 +79,25 @@ def skin_sections():
     return out + [HULL[-1]]
 
 
-def flesh_relief(x, th):
+def flesh_relief(x, th, bark=True):
     """Continuous folded hide, not a layer of pads. Lengthwise tension wrinkles
-    sweep into the shoulders and sag round the brood sacs. These are geometry;
-    pore grain, colour, wetness and fine scar mottling belong to the future stack.
-    Keep the folds shallow at the widest line so the accepted outline carries.
+    sweep into the shoulders and sag round the brood sacs. Under C1+A3b (bark=False),
+    suppress the sharp 23/45-harmonic longitudinal grooves so the sculpted transverse
+    scutes read as chitin armour rather than splintered tree bark (issue 3451).
     """
-    side = abs(math.cos(th))
-    flank = side ** 0.7
-    phase = 23 * th + 0.6 * x + 1.7 * math.sin(x * 0.8 + 6 * th) + 0.5 * math.sin(1.9 * x - 9 * th)
-    long_fold = (0.5 + 0.5 * math.sin(phase)) ** 4
-    fine_fold = 0.14 * math.sin(45 * th + 1.8 * x + 2 * math.sin(phase * 0.4))
-    strength = (0.075 + 0.10 * flank) * min(1.0, max(0.15, (x + 10.2) / 3))
-    # Leave both pairs of siphons' embedded collars clear of the new folds.
-    angle = math.atan2(math.sin(th), abs(math.cos(th)))
-    clear = 1 - math.exp(-((x + 7.4) / 0.65) ** 2 - ((angle - 0.55) / 0.3) ** 2)
-    clear *= 1 - math.exp(-((x - 8.6) / 0.7) ** 2 - ((angle + 0.45) / 0.35) ** 2)
-    relief = clear * strength * (long_fold + fine_fold - 0.12)
+    relief = 0.0
+    if bark:
+        side = abs(math.cos(th))
+        flank = side ** 0.7
+        phase = 23 * th + 0.6 * x + 1.7 * math.sin(x * 0.8 + 6 * th) + 0.5 * math.sin(1.9 * x - 9 * th)
+        long_fold = (0.5 + 0.5 * math.sin(phase)) ** 4
+        fine_fold = 0.14 * math.sin(45 * th + 1.8 * x + 2 * math.sin(phase * 0.4))
+        strength = (0.075 + 0.10 * flank) * min(1.0, max(0.15, (x + 10.2) / 3))
+        # Leave both pairs of siphons' embedded collars clear of the new folds.
+        angle = math.atan2(math.sin(th), abs(math.cos(th)))
+        clear = 1 - math.exp(-((x + 7.4) / 0.65) ** 2 - ((angle - 0.55) / 0.3) ** 2)
+        clear *= 1 - math.exp(-((x - 8.6) / 0.7) ** 2 - ((angle + 0.45) / 0.35) ** 2)
+        relief = clear * strength * (long_fold + fine_fold - 0.12)
     for sx, st, sr, ss in SCARS:
         angle = th - (st if ss > 0 else math.pi - st)
         angle = math.atan2(math.sin(angle), math.cos(angle))
@@ -105,7 +107,7 @@ def flesh_relief(x, th):
     return relief
 
 
-def open_maw(HP, seed):
+def open_maw(HP, seed, grown=False):
     """C10's held-open folded mouth, assembled from the Chorus throat anatomy.
     The bespoke lip replaces the closing coils; the bore and working organs keep
     their kit roles. No mesh spans the opening in front of the recessed gland.
@@ -120,10 +122,12 @@ def open_maw(HP, seed):
     V = [(x + 0.035 * math.sin(5 * math.atan2(z, y) + 2 * x),
           y * (1 + 0.055 * math.sin(17 * math.atan2(z, y) + 2.7 * x)),
           z * (1 + 0.055 * math.sin(17 * math.atan2(z, y) + 2.7 * x))) for x, y, z in V]
-    part.add('root', 'mount', 'flesh', (V, F))
+    part.add('root', 'mount', 'carapace' if grown else 'flesh', (V, F))
     # One continuous funnel, with material bands sharing vertices at their ends.
-    # No overlapping bore liners, struts across the opening or luminous front cap.
-    for mat_, lo, hi in (('tissue', 0, 0.4), ('bilewet', 0.4, 0.7), ('gland', 0.7, 1)):
+    # Under C1+A3b (issue 3451), keep the open funnel in dark wet maw/tissue so the throat
+    # reads as a deep recessed mouth rather than a flat bright orange-yellow plane.
+    bands = (('maw', 0, 0.72), ('tissue', 0.72, 1)) if grown else (('tissue', 0, 0.4), ('bilewet', 0.4, 0.7), ('gland', 0.7, 1))
+    for mat_, lo, hi in bands:
         V, F = [], []
         for j in range(13):
             t = lo + (hi - lo) * j / 12
@@ -179,7 +183,7 @@ def open_maw(HP, seed):
         for k in range(around):
             a, b = j * around + k, j * around + (k + 1) % around
             F.append((a, b, b + around, a + around))
-    part.add('lip_fold', 'body', 'flesh', (V, F))
+    part.add('lip_fold', 'body', 'carapace' if grown else 'flesh', (V, F))
 
     # Wide overlapping lappets: a top hood, one split side fold, an oblique
     # smaller hood and a low sag. Each dies into the cheek at both ends. The two
@@ -216,7 +220,7 @@ def open_maw(HP, seed):
                 a, b = j * cross + k, j * cross + (k + 1) % cross
                 F.append((a, b, b + cross, a + cross))
         F.extend((tuple(range(cross))[::-1], tuple(range(steps * cross, (steps + 1) * cross))))
-        part.add('lip_lappet%d' % fi, 'body', 'flesh', (V, F))
+        part.add('lip_lappet%d' % fi, 'body', 'carapace' if grown else 'flesh', (V, F))
     for c in part.comps:
         if c['name'].startswith('tooth'):
             # Spines sit against the wall, leaving the centre of the maw open.
@@ -226,10 +230,13 @@ def open_maw(HP, seed):
                     v.y *= (rr + 0.24) / rr
                     v.z *= (rr + 0.24) / rr
         if c['name'] == 'gland':
-            c['mat'] = 'gland'  # the broad gland has readable flesh, with a small hot centre
+            c['mat'] = 'maw' if grown else 'gland'  # deep recessed throat wall around the inner ember
             for v in c['verts']:
                 v.x += 0.11 * math.sin(8 * v.y + seed) * math.cos(9 * v.z - seed)
-    part.add('gland_core', 'mount', 'bile', HP.blob(0.12, 0.25, 0.23, centre=(L * 0.38 + 0.24, 0, 0), seed=seed, amp=0.16))
+    if grown:
+        part.add('gland_core', 'mount', 'bilewet', HP.blob(0.10, 0.22, 0.20, centre=(L * 0.38 + 0.16, 0, 0), seed=seed, amp=0.16))
+    else:
+        part.add('gland_core', 'mount', 'bile', HP.blob(0.12, 0.25, 0.23, centre=(L * 0.38 + 0.24, 0, 0), seed=seed, amp=0.16))
     # issue 2460 round 3 (the fit check's DRESS test): this mouth drops the kit's bore, so the kit's gland tethers met nothing and
     # the gland hung free. Six short sinews tie it to the back rim of the funnel (x 1.01, radius 0.78), hidden behind the gland
     part.comps = [c for c in part.comps if not c['name'].startswith('glandt')]
@@ -251,6 +258,9 @@ def build(K):
     if _k._KITS not in sys.path:
         sys.path.append(_k._KITS)
     from chorus import plates, body
+    from chorus.armour_variants import active_variant
+    grown = active_variant() == 'C1+A3b'
+    plates.register(_k)
     HP = _k.HP
 
     # issue 1291 (R349, C13 round G accepted Nov 20): lumpy fused swellings grown into the skin behind the head (body.field), calm
@@ -267,7 +277,7 @@ def build(K):
     # The loft and its grown folds read the same relief. Working organs and inside
     # anatomy retain the original surface datum. No other Chorus sheet changes.
     body_wobble = K.wob
-    K.wob = lambda x, th: body_wobble(x, th) + flesh_relief(x, th) + swell(x, th)
+    K.wob = lambda x, th: body_wobble(x, th) + flesh_relief(x, th, bark=not grown) + swell(x, th)
     hull = K.hull(skin_sections(), 'flesh', shell=0.3, rounded=True, pexp=PEXP, n=192, smooth=True, wobble=WOBBLE)
     K.hull_sections = HULL
     relief_wobble = K.wob
@@ -282,7 +292,7 @@ def build(K):
     # ---------------- the double mouth: two bile spitters (bioplasma F, F) ----------------
     for i, side in enumerate((1, -1)):
         fid = 'M%d' % (i + 1)
-        maw = open_maw(HP, 3 + i)
+        maw = open_maw(HP, 3 + i, grown=grown)
         K.gun(fid, (11.27, 1.45 * side, -0.3), 0, 0, barrels=1, cal=2 * maw.fit['bore'], fixed=True,
                  part=maw, slot='F', weapon='bioplasma', inv='throats',
                  note='%s great open round maw: an outward rolled lip, open sphincter, recessed spines and a bile gland 1.6 units down the wet throat'
@@ -298,22 +308,36 @@ def build(K):
         if fd['id'] in ('M1', 'M2'):
             fd['lanes'] = [dict(apex=(mouth_front + 0.02, fd['ring'][1], fd['ring'][2]), dir=(1, 0, 0),
                                 u=(0, 1, 0), w=(0, 0, 1), hu=1.3, hw=1.3, half=4.0, length=LENGTH * 0.8, what='firing lane')]
-    K.mass('Mouth, port throat', _bpy.data.objects['M1_mount_flesh'], 'flesh folds', note='the port lobe of the double mouth')
-    K.mass('Mouth, starboard throat', _bpy.data.objects['M2_mount_flesh'], 'flesh folds', note='the starboard lobe')
+    maw_root_mat = 'carapace' if grown else 'flesh'
+    K.mass('Mouth, port throat', _bpy.data.objects['M1_mount_' + maw_root_mat], 'flesh folds', note='the port lobe of the double mouth')
+    K.mass('Mouth, starboard throat', _bpy.data.objects['M2_mount_' + maw_root_mat], 'flesh folds', note='the starboard lobe')
 
     # ---------------- the tendril crown (tendril T) ----------------
-    K.gun('T1', (1.7, 0.0, K.deck_z(1.7, 0.0) - 0.06), 0, 0, barrels=3, cal=0.17, blen=3.7, size=1.07, slot='T', weapon='tendril', inv='crown',
+    K.gun('T1', (1.7, 0.0, K.deck_z(1.7, 0.0) - (0.12 if grown else 0.06)), 0, 0, barrels=3, cal=0.17, blen=3.7, size=1.07, slot='T', weapon='tendril', inv='crown',
           kw=dict(count=13, spread=1.0, seed=5), note='boarding tendrils: a crown of fourteen hooked tendrils on a muscle mound; it leans toward its prey (turns)')
+    if grown:
+        for suf in ('T1_mount_flesh', 'T1_mount_flesh2'):
+            ob_ = _bpy.data.objects.get(suf)
+            if ob_ is not None:
+                ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Tendril crown', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='a muscle mound with radial welts, the crown on it')
 
     # ---------------- the spore glands under the belly (spores T) ----------------
     for i, x in enumerate(GLANDS):
         zb = K.hpt(x, -math.pi / 2)[0].z   # the belly's skin, swell included
+        gpart = HP.gun(1, 0.06, 0.6, 1.15, 'turret', weapon='spores', seed=20 + i) if grown else None
+        if gpart is not None:
+            for c_ in gpart.comps:
+                if c_['name'].startswith('vein'):
+                    c_['mat'] = 'vein'
+                elif c_['mat'] in ('flesh', 'flesh2'):
+                    c_['mat'] = 'carapace'
         K.gun('G%d' % (i + 1), (x, 0.0, zb - 0.04), 0, 0, barrels=1, cal=0.06, blen=0.6, size=1.15, normal=(0, 0, -1), slot='T', weapon='spores',
-              inv='spore_glands', kw=dict(seed=20 + i), note='spore gland on its neck under the belly, the spout curled forward to a rosette of pores')
-        K.mass('Spore gland %d' % (i + 1), _bpy.data.objects['G%d_turn_flesh' % (i + 1)], 'flesh sac', note='hanging on its neck under the belly')
+              inv='spore_glands', part=gpart, kw=None if grown else dict(seed=20 + i), note='spore gland on its neck under the belly, the spout curled forward to a rosette of pores')
+        K.mass('Spore gland %d' % (i + 1), _bpy.data.objects['G%d_turn_%s' % (i + 1, 'carapace' if grown else 'flesh')], 'flesh sac', note='hanging on its neck under the belly')
 
     # ---------------- brood sacs: the hangar (hangar 3) ----------------
+    brood_caps = []
     for i, (x, r, th) in enumerate(SACS):
         for side in (1, -1):
             sn = 'p' if side > 0 else 's'
@@ -326,6 +350,8 @@ def build(K):
                     note='brood sac on the lower flank: the spore swarms grow in it and are born through the slit', aperture=(2.0, 0.0))
             K.mass('Brood sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac',
                    note='bulging out and down from the lower flank')
+            if grown:
+                brood_caps.append(((fid + '_',), tuple(pos + hang * (r * 0.9)), tuple(hang), r, 1.65, 0.58))
 
     # ---------------- siphons (attitude) ----------------
     for side in (1, -1):
@@ -346,8 +372,9 @@ def build(K):
     K.wob = relief_wobble
     import random
     rnd = random.Random(623)
-    # the flank fold: a raised fold of membrane running down each flank from behind the head to the tail (the picture's long
-    # ridge), with height, wandering, its edge armoured with ochre chitin (round 3: "give it a real fold with height")
+    # the flank fold: a raised fold of membrane running down each flank from behind the head to the tail.
+    # Issue 3451 (Rule B): under C1+A3b, blend it as a broad rounded carapace welt sunk flush into the flank
+    # instead of a jutting pale detached ribbon with specular crease glitches.
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
         xs = [8.2 - 0.25 * k for k in range(66)]
@@ -355,25 +382,33 @@ def build(K):
         for k, x in enumerate(xs):
             f = k / (len(xs) - 1)
             thx = 0.04 + 0.05 * math.sin(x * 0.45 + 0.5) + 0.02 * math.sin(x * 1.3)   # on the widest line, like a ray's edge
-            b, nrm = K.hpt(x, side_th(thx, side), out=-0.05)
-            b2 = K.hpt(x - 0.05, side_th(thx, side), out=-0.05)[0]
+            inset = -0.14 if grown else -0.05
+            b, nrm = K.hpt(x, side_th(thx, side), out=inset)
+            b2 = K.hpt(x - 0.05, side_th(thx, side), out=inset)[0]
             tang = (b2 - b).normalized(); nrm = Vector(nrm)
-            d = (nrm * 0.95 + Vector((0, 0, 0.08))).normalized()   # it stands straight out from the widest line
+            d = (nrm * 0.95 + Vector((0, 0, 0.08))).normalized()
             sv = tang.cross(d).normalized()
             env = math.sin(math.pi * min(1.0, f * 1.15)) ** 0.5
-            hgt = (0.12 + 0.5 * env) * (1 + 0.15 * math.sin(x * 2.3 + side))
-            w = 0.34 * (0.6 + 0.4 * env)
-            tip = b + d * hgt + sv * 0.04 * math.sin(x * 3.1)
-            rings.append([b - sv * w / 2, b + d * hgt * 0.45 - sv * w * 0.32, tip - sv * 0.03, tip + sv * 0.03, b + d * hgt * 0.45 + sv * w * 0.32, b + sv * w / 2])
-            edge.append(tip + d * 0.02)
+            if grown:
+                hgt = (0.12 + 0.24 * env) * (1 + 0.12 * math.sin(x * 2.3 + side))
+                w = 0.64 * (0.65 + 0.35 * env)
+                tip = b + d * hgt + sv * 0.02 * math.sin(x * 3.1)
+                rings.append([b - sv * w / 2, b + d * hgt * 0.55 - sv * w * 0.36, tip - sv * 0.10, tip + sv * 0.10, b + d * hgt * 0.55 + sv * w * 0.36, b + sv * w / 2])
+                edge.append(tip - d * 0.015)
+            else:
+                hgt = (0.12 + 0.5 * env) * (1 + 0.15 * math.sin(x * 2.3 + side))
+                w = 0.34 * (0.6 + 0.4 * env)
+                tip = b + d * hgt + sv * 0.04 * math.sin(x * 3.1)
+                rings.append([b - sv * w / 2, b + d * hgt * 0.45 - sv * w * 0.32, tip - sv * 0.03, tip + sv * 0.03, b + d * hgt * 0.45 + sv * w * 0.32, b + sv * w / 2])
+                edge.append(tip + d * 0.02)
         V = [tuple(q) for r_ in rings for q in r_]; n_ = 6; F = []
         for j in range(len(rings) - 1):
             for q in range(n_):
                 a_, b_ = j * n_ + q, j * n_ + (q + 1) % n_
                 F.append((a_, b_, b_ + n_, a_ + n_))
         F.append(tuple(range(n_))[::-1]); F.append(tuple(range((len(rings) - 1) * n_, len(rings) * n_)))
-        fold = K.hull_detail('flank_fold_' + sn, (V, F), 'flesh2', inv='flank_fold', kind='welt', subs=['welt'])
-        K.hull_detail('flank_fold_edge_' + sn, HP.tube(edge, [0.045] * len(edge), n=6), 'chitin')
+        fold = K.hull_detail('flank_fold_' + sn, (V, F), 'carapace' if grown else 'flesh2', inv='flank_fold', kind='welt', subs=['welt'])
+        K.hull_detail('flank_fold_edge_' + sn, HP.tube(edge, [0.035 if grown else 0.045] * len(edge), n=6), 'carapace' if grown else 'chitin')
         K.mass('Flank fold (%s)' % ('port' if side > 0 else 'starboard'), fold, 'flesh fold, ochre edge', note='the raised membrane fold down the flank')
     # the head folds: heavy fold rolls running back from the mouths over the head, converging into the shoulders (the
     # picture's coiled bow: the folds reach about a fifth of the length back)
@@ -385,14 +420,14 @@ def build(K):
                 t = j / 48
                 x = 11.55 - 1.9 * t * (0.85 + 0.15 * math.sin(k * 1.7))   # the head only: the bands start behind it
                 th = th0 + (0.62 - th0) * t ** 1.4 * 0.55 + 0.05 * math.sin(t * 10 + k)
-                p_, n_ = K.hpt(x, side_th(th, side), out=-0.02); pts.append(p_); nrms.append(n_)
+                p_, n_ = K.hpt(x, side_th(th, side), out=-0.05 if grown else -0.02); pts.append(p_); nrms.append(n_)
                 fade = math.sin(math.pi * (0.015 + 0.97 * t)) ** 0.4
                 ws.append((0.54 * (1 - 0.75 * t) + 0.06) * fade * (1 + 0.18 * math.sin(t * 18 + k)))
                 hs.append((0.29 * (1 - 0.8 * t) + 0.03) * fade *
                           (1 + 0.14 * math.sin(t * 43 + k) + 0.08 * math.sin(t * 79 + 2 * k)))
             vv, ff = HP.welt(pts, nrms, ws, hs, n=7)
             o = len(V); V.extend(vv); F.extend([tuple(q + o for q in f) for f in ff])
-        hf = K.hull_detail('head_folds_%s' % ('p' if side > 0 else 's'), (V, F), 'flesh2' if side > 0 else 'flesh', inv='head_folds', kind='welt', subs=['welt'])
+        hf = K.hull_detail('head_folds_%s' % ('p' if side > 0 else 's'), (V, F), 'carapace' if grown else ('flesh2' if side > 0 else 'flesh'), inv='head_folds', kind='welt', subs=['welt'])
         K.mass('Head folds (%s)' % ('port' if side > 0 else 'starboard'), hf, 'flesh folds', note='fold rolls running back over the head')
     # pore fields: the head behind the mouths, round the vent crown
     for name, x0, x1, t0, t1, nper in (('head', 9.7, 11.3, -0.3, 1.45, 30), ('tail', -9.9, -8.7, -0.6, 1.5, 14)):
@@ -456,16 +491,20 @@ def build(K):
             p_, n_ = K.hpt(x, th0 + 0.04 * j, out=0.0); pts.append(p_); nrms.append(n_)
         vv, ff = HP.welt(pts, nrms, 0.12, 0.06, n=5)
         o = len(V); V.extend(vv); F.extend([tuple(q + o for q in f) for f in ff])
-    K.hull_detail('tail_folds', (V, F), 'flesh2', inv='tail_folds', kind='welt', subs=['welt'])
+    K.hull_detail('tail_folds', (V, F), 'carapace' if grown else 'flesh2', inv='tail_folds', kind='welt', subs=['welt'])
 
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin from behind the head to the tail, wrapping down both flanks to the keel (the kit's
     # default, Ryan Nov 20: "c10 needs the armor all around ... run it down low too"); broken only round the flank folds, the
     # crown, the brood sacs, the spore glands, the siphons and the tail. The head folds, head pores and the scar sit ahead of the
-    # bands, the tail folds behind them. The brood sacs stay uncapped: their birth slits must stay clear (fit check EXIT)
+    # bands, the tail folds behind them. Under C1+A3b (issue 3451), the brood sacs carry grown chitin over their lobes and roots
+    # while keeping their birth slits open (fit check EXIT).
     plates.armadillo(K, _k, 9.6, -8.6, seed=1352, band=1.25, lap=1.45, thick=0.19,
                      keep=('flank_fold', 'head_folds', 'pores_', 'tail_folds', 'scar'),
                      note='armadillo bands of grown chitin from behind the head to the tail, down to the keel, lips aft; broken round the flank folds, the crown, the brood sacs, glands, siphons and vents; hide rolled at the edges')
+    if brood_caps:
+        plates.dome_caps(K, _k, brood_caps, seed=1353, flat=True,
+                         note='grown chitin relief over the brood sac lobes and roots, birth slits open (issue 3451)')
 
     # ---------------- colour zones ----------------
     K.colour('dark olive flesh, callused olive hide, dark red veins (paint stage, R349)', 14.0, -10.2, 'whole body')

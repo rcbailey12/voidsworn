@@ -1,0 +1,14 @@
+{
+ "about": "Issue 3303 clips (Board Dec 8, on Ryan's 12:56Z note that the explosions look one note, like one colour of smoke, and are hard to judge from stills): the six 3303 death rows as clips, every frame saved for a 30 fps video. Volley rows start 0.9 s after the torpedo impact (the kill lands at 1.0 s) and run 105 frames; the wing death and station fall start on the event. Cameras 170 and 26 at 1280x720 cells. Run with --part moments --moments res://bench/look_moments_3303_clip.json and LB_VIDEO=1.",
+ "cameras": [170, 26],
+ "cell": [1280, 720],
+ "crop": {"170": [960, 540], "26": [1920, 1080]},
+ "rows": [
+  {"id": "c3303_meridian_death_clip", "group": "3303 death clips", "label": "H9_23 Meridian death clip", "att": ["voidsworn", "Cruiser"], "tgt": ["hegemony", "Cruiser"], "expect_code": "H9_23", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "fatal": "big", "fatal_after_impact": 1.0, "clip": true, "strict": true, "windows": [["impact", 0.9, 105]]},
+  {"id": "c3303_hullbreaker_death_clip", "group": "3303 death clips", "label": "C19_51 Hullbreaker death clip", "att": ["voidsworn", "Cruiser"], "tgt": ["corsair", "Battle-barge"], "expect_code": "C19_51", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "fatal": "big", "fatal_after_impact": 1.0, "clip": true, "strict": true, "windows": [["impact", 0.9, 105]]},
+  {"id": "c3303_eclipse_death_clip", "group": "3303 death clips", "label": "D22_23 Eclipse death clip", "att": ["voidsworn", "Cruiser"], "tgt": ["deathless", "Tomb-ark"], "expect_code": "D22_23", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "fatal": "big", "fatal_after_impact": 1.0, "clip": true, "strict": true, "windows": [["impact", 0.9, 105]]},
+  {"id": "c3303_glasswright_death_clip", "group": "3303 death clips", "label": "I15_11 Glasswright death clip", "att": ["voidsworn", "Cruiser"], "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "volley", "kind": "torp", "weapon": "htorp", "shots": 1, "focus": "target", "on": "hull", "fatal": "big", "fatal_after_impact": 1.0, "clip": true, "strict": true, "windows": [["impact", 0.9, 105]]},
+  {"id": "c3303_wing_death_clip", "group": "3303 death clips", "label": "Sunward wing death clip", "tgt": ["voidsworn", "Squadron"], "do": "death", "cause": "blast", "clip": true, "strict": true, "windows": [["event", 0.0, 105]]},
+  {"id": "c3303_station_fall_clip", "group": "3303 death clips", "label": "Station fall core blowout clip", "tgt": ["deathless", "Cruiser"], "do": "station_fall", "station_kind": "ring", "station_faction": "deathless", "clip": true, "strict": true, "windows": [["event", 0.0, 105]]}
+ ]
+}
