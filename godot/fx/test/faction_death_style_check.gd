@@ -169,6 +169,8 @@ func _run() -> void:
 		check(int(heg.get("merid_" + layer, 0)) >= 1, "hegemony: the death draws the baked %s card (%d)" % [layer, int(heg.get("merid_" + layer, 0))])
 	check(int(heg.get("merid_smoke", 0)) >= 2, "hegemony: the coolant vent leaves the gap (%d cards)" % int(heg.get("merid_smoke", 0)))
 	check(int(heg.get("merid_pop_spun", 0)) >= 1, "hegemony: capacitor pops carry non-zero spin (%d spun)" % int(heg.get("merid_pop_spun", 0)))
+	check(float(heg.get("merid_first_presplit_arc_s", INF)) <= 0.45,
+		"hegemony: beat 0 fires an early pre-split seam arc (first at %.3f s)" % float(heg.get("merid_first_presplit_arc_s", INF)))
 	check(bool(heg.get("merid_flow_ok", false)), "hegemony: sparse layers play frame to frame and smoke keeps optical flow")
 	check((heg.get("pilot_missing", []) as Array).is_empty(), "hegemony: zero missing pilot registry layers during death (%s)" % str(heg.get("pilot_missing", [])))
 	check(float(heg.get("gap_half_len", INF)) <= float(heg["beam"]) * MERIDIAN.GAP_SHARE + 1e-4,
@@ -379,6 +381,9 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				res["merid_flow_ok"] = bool(res.get("merid_flow_ok", true)) and flow_match
 				if layer == "pop" and absf(float(m.get_shader_parameter("pic_spin"))) > 0.001:
 					res["merid_pop_spun"] = int(res.get("merid_pop_spun", 0)) + 1
+				if layer == "arc" and not split_seen:
+					var arc_at := float(m.get_shader_parameter("born")) - t_kill
+					res["merid_first_presplit_arc_s"] = minf(float(res.get("merid_first_presplit_arc_s", INF)), arc_at)
 				if layer == "flash":   # only the split draws the flash layer
 					res["core_flash"] += 1
 					# visible half length along the tear, and both ends in the hull's own frame inside its box across the beam

@@ -37,12 +37,29 @@ PILOTS = {
 STANDARD = ('sunward_death', 'glasswright_death', 'sunward_heavy_hit')   # the r2 set publish_pilots.py packs
 
 
+MERIDIAN_SEED_OFFSET = dict(flash=101, arc=202, pop=303, sparks=404)
+
+
+def parse_layers(raw, valid):
+    if not raw:
+        return tuple(valid)
+    picks = [item.strip() for item in raw.split(',') if item.strip()]
+    bad = [item for item in picks if item not in valid]
+    if not picks or bad:
+        raise ValueError(f'Unknown layer(s) {bad}; expected a subset of {list(valid)}')
+    return tuple(layer for layer in valid if layer in set(picks))
+
+
 def bake_meridian(args, name, recipe):
     """The Meridian death set (meridian_recipe.py): Mantaflow coolant on the CPU (phase sim), then each layer rendered
     in Cycles over its own life, 16 cells, transparent film, on the same camera and key light as the other pilots."""
     start = time.monotonic()
     folder = args.out / name
     folder.mkdir(exist_ok=True)
+    selected = parse_layers(args.layers, recipe['layer_set'])
+    if args.phase == 'sim' and ('smoke' not in selected or args.no_gas):
+        print(f'SKIP_SIM {name}: smoke not in requested layers {list(selected)}', flush=True)
+        return None
     cpu = args.cpu
     samples = 12 if cpu else 64
     tile = args.tile or (256 if cpu else recipe['pixels'] // 4)
@@ -52,9 +69,8 @@ def bake_meridian(args, name, recipe):
     sc.render.fps = round(end / recipe['seconds'])
     sc.cycles.seed = recipe['seed']
     look = LOOKS[recipe['faction']]
-    rng = random.Random(recipe['seed'])
     layers, sim = {}, dict(solver=None)
-    if 'smoke' in recipe['layer_set'] and not args.no_gas:
+    if 'smoke' in selected and not args.no_gas:
         inputs = gas_cache.fingerprint(dict(name=name, recipe=recipe, smoke=cpu),
                                        [__file__, meridian.__file__, gas_cache.__file__, route.__file__, LOOK_FILE])
         gas, sim = meridian.smoke(sc, look, random.Random(recipe['seed'] + 5), folder, cpu, args.phase, inputs, gas_cache)
@@ -62,8 +78,8 @@ def bake_meridian(args, name, recipe):
             return None
         layers['smoke'] = gas
     for layer in ('flash', 'arc', 'pop', 'sparks'):
-        if layer in recipe['layer_set']:
-            layers[layer] = getattr(meridian, layer)(look, random.Random(recipe['seed'] + len(layers) * 101))
+        if layer in selected:
+            layers[layer] = getattr(meridian, layer)(look, random.Random(recipe['seed'] + MERIDIAN_SEED_OFFSET[layer]))
     for objects, _ in layers.values():
         for obj in objects:
             obj.hide_render = True
@@ -94,6 +110,7 @@ def bake_meridian(args, name, recipe):
                 origins={layer: meridian.origin_uv(layer) for layer in layers},
                 arc_ends_uv=[.5 + x / route.DOMAIN for x in meridian.ARC_ENDS],
                 life={layer: meridian.LIFE[layer] for layer in layers},
+                requested_layers=list(selected) if args.layers else None,
                 simulation=sim, simulation_frames=end, solver_fps=sc.render.fps, render_frames=frames,
                 render_tile=tile, samples=samples, device=dev, denoising='smoke only',
                 layer_seconds=times, layers=list(layers), pieces=[], bake_seconds=round(time.monotonic()-start, 2))
@@ -494,6 +511,7 @@ def main():
     p.add_argument('--ship-root', type=Path, required=True)
     p.add_argument('--phase', choices=('all', 'sim', 'render', 'pieces'), default='all')
     p.add_argument('--only', choices=tuple(PILOTS), help='bake one pilot (meridian_death bakes alone: pack_meridian.py)')
+    p.add_argument('--layers', default='', help='comma-separated Meridian layer subset (e.g. arc) to rebake without touching others')
     p.add_argument('--tile', type=int, default=0, help='cell size override (a cloud proof)')
     p.add_argument('--no-gas', action='store_true', help='skip the Mantaflow layer (Mantaflow does not run in pip bpy)')
     a = p.parse_args(sys.argv[sys.argv.index('--')+1:])

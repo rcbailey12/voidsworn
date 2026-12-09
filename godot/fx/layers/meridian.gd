@@ -29,7 +29,7 @@ const MIST_SHARE := 1.25     # a vent card's width, as a share of the beam
 const MIST_LIFE := 1.90
 const MIST_TAIL_AT := 0.55   # secondary lingering coolant vent so the parting gap stays filled through +4.5 s
 const MIST_TAIL_LIFE := 2.10
-const TELL_BEATS_BIG := [0.24, 0.36, 0.49, 0.57, 0.70, 0.83, 0.93]
+const TELL_BEATS_BIG := [0.275, 0.36, 0.49, 0.57, 0.70, 0.83, 0.93]
 const TELL_BEATS_SMALL := [0.30, 0.52, 0.74, 0.90]
 const TICKS := [0.85, 1.30, 1.75]   # late arcs after the busbar arcs start (seconds)
 const FACE_POPS := [0.45, 0.72, 1.05, 1.40, 1.80, 2.20]   # torn-face capacitor pops after the arcs start (seconds)
@@ -209,16 +209,16 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 		src.get_meta("death_velocity", Vector3.ZERO) * 0.5, 1.0, _r(p, 2, -0.35, 0.35))
 
 
-## Authored pre-split tell beat on the hull's exact cut seam: capacitor pop, spark burst, cold fill light and (on later
-## beats) a short seam-skimming busbar arc so +0.6 to +2.0 s reads rich beside Sunward V17_37 without touching fx.rng.
+## Authored pre-split tell beat on the hull's exact cut seam: capacitor pop, spark burst, cold fill light and
+## a short seam-skimming busbar arc (from beat 0 so +0.6 s reads at the Sunward standard) without touching fx.rng.
 static func tell_beat(fx, s, p: Vector3, n: Vector3, frame: Transform3D, idx: int, p2 := Vector3.INF) -> void:
 	if not p.is_finite(): return
 	var k := clampf(float(idx) / 6.0, 0.0, 1.0)
-	var beat := lerpf(0.48, 0.85, k)
+	var beat := lerpf(0.65, 0.85, k)
 	pop(fx, s, p, n, fx.now, fx.reduce_flashing, frame, beat)
 	var nn := n.normalized() if n.length_squared() > 1e-6 else Vector3.UP
-	fx.light(p + nn * s.hull.W * 0.03, fx.now, 0.24, lerpf(1.4, 2.8, k), light_col(), 3, s.hull.L * 0.26)
-	if fx.quality != "low" and idx >= 1 and p2.is_finite():
+	fx.light(p + nn * s.hull.W * 0.03, fx.now, 0.24, lerpf(1.8, 2.8, k), light_col(), 3, s.hull.L * 0.26)
+	if fx.quality != "low" and p2.is_finite():
 		var d := p2 - p
 		var dist := d.length()
 		if dist >= s.hull.W * 0.08 and dist <= s.hull.W * 0.75:
