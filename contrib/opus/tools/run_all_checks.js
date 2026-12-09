@@ -171,6 +171,7 @@ function buildChecks() {
   // plus a separate claim race.
   const windowsRunnerTimeouts = {
     'janitor_ephemeral_tests.js': 600,
+    'janitor_r505_tests.js': 900,
     'pc_jobs_1194_tests.js': 600,
     'relay_push_tests.js': 600,
     'run_all_checks_live_tests.js': 600,
@@ -180,8 +181,11 @@ function buildChecks() {
   // Hosted Linux rows that run within 100 s of the 300 s limit on a quiet day and time out under load (Dec 4 2026:
   // opus_job_head_tests hit 300 s, opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls,
   // r1_tests 253 s then a 300 s timeout on
-  // codex/issue-2914). Give only these headroom so a busy runner stops failing green work.
+  // codex/issue-2914; Dec 9 2026: janitor_r505_tests 207 s on a quiet run and 300 s timeouts on PRs 3386, 3412 and 3433,
+  // with the #3431 lease fixtures adding more PowerShell starts; 336 to 359 s on the PC). Give only these headroom so a
+  // busy runner stops failing green work.
   const hostedRunnerTimeouts = {
+    'janitor_r505_tests.js': 600,
     'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 600,
     'r1_tests.js': 600,

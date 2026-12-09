@@ -65,6 +65,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
   unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
   check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
+  If no mirror ref still holds a slot tip (such as a squash-merged PR head after its branch is deleted), the check asks origin once per pass for `refs/pull/*/head`, fetches an exact PR-head match into a staging ref under the mirror lock, verifies the commit, and promotes it to `refs/slot-pr-head/<sha>` (checked by exact name only); ancestors, moved heads, local-only receipts, and `ls-remote` or fetch errors and timeouts keep the slot.
   On the next reset, an output can be reset at any size only if its bytes still match the ledger and an intact copy
   at the recorded location. The three generated scenes for the installed hull and declared hook inputs can reset
   on a ledger hash match alone. A stage 7 rollback file also has to match the Git blob at its original path in the
@@ -511,6 +512,8 @@ Every janitor pass (`--low-space`, `--nightly`, `--after-job` and `--live`) runs
 
 Live processes, pending or running queue bats, locks, the pause and the Board keep list win. Unproven outputs stay with a reason in the log. The before and after readings show progress towards 400 GB. Removal totals count only the last link to a hardlinked file.
 A waiter holds cleanup only while a running command line names its script, and the log gives its file and PID. If the process list cannot be read, cleanup holds. The check never moves or deletes waiter scripts.
+For a target inside an attempt folder (`<job>\out_<stamp>\...`), a queue bat or live waiter naming only the job folder keeps only unended or in-use attempts; ended attempts (`PASS`, `FAILED`, `REQUEUED` / `done: requeued`) follow the normal ended-job and failed-run rules unless a bat, waiter or process names the attempt folder itself or a path inside it (issue 3431).
+Runners and `helper_clone.ps1` working inside `<job>\out_<stamp>\` also hold `<job>\out_<stamp>\.voidsworn-attempt-active` (sharing None, up to 48 h) alongside `<job>\.voidsworn-run-active` through `opus_job_head.bat`'s post-`end` tail, so the janitor locks that existing attempt lease on ended attempts, falls back to the parent job gate when an older attempt has no attempt lease file, keeps non-attempt targets on the job lease, and keeps the newest ended attempt with a finished `.godot` import while a sibling runs (issues 3431, 3394).
 
 **Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
 relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)
@@ -552,6 +555,7 @@ Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
+Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`, and treats ignored `__pycache__/*.pyc` bytecode as rebuildable only when its `.py` source blob exists in `HEAD`; ship `.uid`/`.import` sidecars stay on exact byte proof because they can hold local import settings or IDs (issue 3435).
 
 ## What the Board checks
 

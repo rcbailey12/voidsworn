@@ -249,6 +249,7 @@ function Assert-DirectRelayProof($dir, $branch, $relayMirror, $dryRun, [switch]$
       $path = "$leaf/$rel"
       if (-not $tree.ContainsKey($path)) {
         if ($place -and $rel -ceq $place.Locator) { continue } # Local locator only, not a result.
+        if ($rel -ceq '.voidsworn-attempt-active' -or $rel -ceq '.voidsworn-run-active') { continue }
         if ($excluded.ContainsKey($rel)) {
           if (-not (Test-RelayRebuildableKind $rel $excluded[$rel].kind)) {
             throw "unproven result stays local: $rel (manifest exclusion is not a rebuildable cache)"
