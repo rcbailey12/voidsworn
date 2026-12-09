@@ -513,29 +513,51 @@ A waiter holds cleanup only while a running command line names its script, and t
 For a target inside an attempt folder (`<job>\out_<stamp>\...`), a queue bat or live waiter naming only the job folder keeps only unended or in-use attempts; ended attempts (`PASS`, `FAILED`, `REQUEUED` / `done: requeued`) follow the normal ended-job and failed-run rules unless a bat, waiter or process names the attempt folder itself or a path inside it (issue 3431).
 Runners and `helper_clone.ps1` working inside `<job>\out_<stamp>\` also hold `<job>\out_<stamp>\.voidsworn-attempt-active` (sharing None, up to 48 h) alongside `<job>\.voidsworn-run-active` through `opus_job_head.bat`'s post-`end` tail, so the janitor locks that existing attempt lease on ended attempts, falls back to the parent job gate when an older attempt has no attempt lease file, keeps non-attempt targets on the job lease, and keeps the newest ended attempt with a finished `.godot` import while a sibling runs (issues 3431, 3394).
 
-**Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
-relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)
-drops local branches the relay tools no longer need and compacts the mirror under the relay writers' lock. A branch goes
-only when GitHub shows it at the same commit, its newest commit is 14 days old or more, and nothing on the PC names it
-(rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt` keeps any branch).
-It checks the solo claim, the pause and free space (floor plus every kept object) before any branch changes, anchors
-older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the immediate prune removes only
-what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` makes a stopped compaction run
-again next time (Artoo on PR 3193). It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
-Ryan's yes; every run logs `relay mirror trim <mode>: N local branches, M would go, kept: ...`.
-The trim works on the old `relay-mirror.git` only; voidsworn-relay-2's `relay2-mirror.git` holds only the branches this PC
-pushed or proved.
+**Relay mirror trim (issues 3192 and 3397).** `voidsworn_test\relay-mirror.git` (old `voidsworn-relay`) and
+`voidsworn_test\relay2-mirror.git` (`voidsworn-relay-2`) are the PC's local relay mirrors. Relays and relay proofs fetch
+only their own branch, and the janitor's trim step (nightly, `--live`, and as a preview on `--dry-run`) drops local
+`refs/heads/pc-out-*` branches the relay tools no longer need and compacts each mirror under its writers' lock. A branch
+goes only when GitHub's matching relay repo shows it at the same commit, its newest commit is 14 days old or more, and
+nothing on the PC names it (rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt`
+keeps any branch on either mirror, `voidsworn_test\relay2_keep.txt` also keeps branches on `relay2-mirror.git`, and both
+`relay/` and `relay2/` job receipts keep their branch). The trim never touches `refs/relay2-deleted/*` (both `refs/relay2-deleted/<name>` and `refs/relay2-deleted/<name>@<short sha>` recovery refs stay anchored through compaction). It checks the solo claim, the pause and free space (floor plus every kept object) before any
+branch changes, anchors older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the
+immediate prune removes only what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` and
+`voidsworn_test\relay2_mirror_trim_pending.txt` make a stopped compaction run again next time (Artoo on PR 3193). It
+changes nothing on GitHub. Each mirror has its own switch, both off by default until the Board writes them after Ryan's
+yes: `voidsworn_test\relay_mirror_trim_on.txt` governs `relay-mirror.git` only, and `voidsworn_test\relay2_mirror_trim_on.txt`
+governs `relay2-mirror.git` only. Every run logs `relay mirror trim <mode>: ...` and `relay2 mirror trim <mode>: ...`.
 
-**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a).** Every janitor run logs `relay repo size: voidsworn-relay-2 is
-N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the old relay stopped at
-about 117 GB). Right after the trim, nightly, `--live` and `--dry-run` runs plan the retention prune and log `relay
+**Relay-2 size and retention (Dec 7 2026, RULEBOOK 3.3a, issue 3397).** Every janitor run logs `relay repo size:
+voidsworn-relay-2 is N GB on GitHub` (through `gh api`), with `WARNING:` from 40 GB and `URGENT WARNING:` from 80 GB (the
+old relay stopped at about 117 GB). Right after the trims, nightly, `--live` and `--dry-run` runs plan the retention prune
+from GitHub (`Read-OriginRelayRefs -Second`) plus a blobless `voidsworn_test\relay2-proof.git` tip cache (dry runs never
+write to it) so branches older than 14 days are still found after a local `relay2-mirror.git` trim, logging `relay
 retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...` plus one `would delete` line per branch
 (rules in the header of `tools/pc/janitor_relay2_retention.ps1`). To keep a branch Ryan still has to see, add it to
 `voidsworn_test\relay2_keep.txt`. It only previews until the Board writes `voidsworn_test\relay2_prune_on.txt` after
 Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
-open pull requests are read again just before it (Artoo on PR 3196). The PC keeps every deleted branch as
-`refs/relay2-deleted/<name>` in `relay2-mirror.git`; restore one with `git --git-dir relay2-mirror.git push origin
-refs/relay2-deleted/<name>:refs/heads/<name>`. A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
+open pull requests are read again just before it (Artoo on PR 3196). Before each GitHub delete, the PC saves a named
+recovery copy at `refs/relay2-deleted/<name>` in `relay2-mirror.git` (fetching the full commit back from GitHub first if a
+local trim already dropped it). An existing recovery ref is never moved to
+another sha: if `refs/relay2-deleted/<name>` already points to a different sha, it stays untouched and the new copy is
+saved under `refs/relay2-deleted/<name>@<short sha>` (if the new
+copy cannot be written, the collision is logged and the GitHub branch is not deleted). Before the GitHub delete push, if
+`relay2-mirror.git\relay2_deleted_times.tsv` already holds a receipt line for that exact recovery ref (reused at the same
+sha or stale), the janitor removes it under the mirror writer lock and reads the file back to verify it is gone; if removal
+or verification fails, it skips the GitHub delete and keeps the ref out of same-run expiry. Only a confirmed successful
+GitHub delete (push exit 0) records the new deletion UTC ISO time and sha atomically in `relay2_deleted_times.tsv`
+(starting the 30-day clock). If the GitHub delete push exits
+nonzero, the janitor checks GitHub with `ls-remote` for `refs/heads/<name>` and rolls back a newly created recovery
+ref only when GitHub confirms the branch still exists at that exact sha; otherwise the recovery ref (whether created
+this run or reused at the same sha) stays pinned with no expiry receipt and in the per-run protected set as a second
+guard, and is logged as `unconfirmed`. Restore either form with
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>` or
+`git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>@<short sha>:refs/heads/<name>`. Recovery refs under
+`refs/relay2-deleted/*` (both forms) expire independently 30 days after their own recorded deletion time (never on commit
+date or file time), only when `relay2_prune_on.txt` is on, and the log names every dropped ref. A recovery
+ref with a missing, unparseable or sha-mismatched deletion time is never expired and is reported as `no deletion time, kept`.
+A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).
