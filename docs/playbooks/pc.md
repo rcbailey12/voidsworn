@@ -571,6 +571,21 @@ Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run
 Dry runs also print `legacy job repo (inventory only)` for the older `<job>\repo` and `<job>\out\run_*\repo` layouts in helper and playtest jobs. Any new removal for these layouts needs Ryan's yes (RULEBOOK 3.3).
 Nothing else is deleted (RULEBOOK 3.3, R326).
 
+### Tracked waiter daemon (issue 3517)
+
+`tools/pc/waiter_loop.ps1` replaces separate per-job PowerShell waiter scripts with one tracked Windows PowerShell 5.1 daemon reading `board\waiters.json` under `Downloads\voidsworn_test`. Each registered waiter follows one state machine inside the shared process:
+
+- `waiting_checks`: polls GitHub REST `check-runs` for a green `All checks` on the pinned 40-hex commit (`pin`) while confirming the remote branch tip has not moved.
+- `waiting_deps`: waits on optional `queue\done` bat prerequisites, `board_events_1203.txt` regex prerequisites, C: free space (`min_free_gb`, default 42 GB), and optional `Godot --import` overlap holds.
+- `queued`: normalizes the job bat to CRLF, checks for parentheses in `JW_STEP`, writes a pure CRLF ASCII queue wrapper atomically, and waits for `queue\done\<bat>` or `queue\failed\<bat>`. It never pulls, deletes, or overwrites an already-queued or running `.bat` in `queue\` or `queue_b\` (adopting an existing bat on queue and leaving it untouched on cancel, PR merge/close, or TTL expiry).
+- `relaying`: stages outputs when configured, runs `tools/pc/relay_push.ps1` (with `tools/pc/relay2_push_1207.ps1` fallback), and requires a 40-hex commit SHA verified via `git ls-remote` against `rcbailey12/voidsworn-relay-2` (never trusting an empty or mismatched SHA).
+- `looking` (optional): launches one Neon look thread via `t3` inside `t3_neon` (guarded by `Push-Location -ErrorAction Stop`) and records its completion and branch SHA without spawning a separate waiter process.
+- Terminal states (`done`, `expired`, `failed`, `cancelled`): writes one ISO UTC event line (`YYYY-MM-DDTHH:MM:SSZ ...`) to `board\board_events_1203.txt`, persists `board\waiters.json` atomically (write temp sibling, parse-verify, then `Move-Item -Force -ErrorAction Stop` under an exclusive lock; corrupt JSON fails closed), and retires with no lingering process. Active waiters auto-retire after their TTL (default 24 hours), when a tracked PR merges or closes (REST API only), or when the target branch moves off the pinned commit.
+
+CLI modes: `-Add` (with `-SpecFile`, `-SpecJson`, or flat flags; also dot-sourceable with `-Library` to call `Add-Waiter`), `-List` (optional `-Json`), `-Cancel <id>`, `-Once`, and `-DryRun` (GNU-style `--add`, `--list`, `--cancel`, `--once`, `--dry-run` are also accepted). Stop a running daemon cleanly between ticks by creating `board\waiter_loop.stop`, or pass `-ExitWhenEmpty` for bounded batch runs. Isolated Windows PS 5.1 fixtures live in `contrib/opus/tools/waiter_loop_tests.js` (run with `PC_RUNNER_TEST=1` and `PC_GPU_MODE=none`).
+
+**Cutover rule:** PC cutover happens last, only after the earlier PC tools have run cleanly, when the GPU queue is empty, and with Ryan's explicit go. Keep existing per-job waiter scripts as fallback until the single daemon has run cleanly for several hours.
+
 ### Neon on the PC
 
 The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one thread at a time; it builds visual, audio and effects work as well as reviewing while the live routing line in LOOP "The seats" says so (R563, R569), otherwise review only (R527).

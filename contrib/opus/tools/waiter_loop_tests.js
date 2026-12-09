@@ -1,0 +1,865 @@
+'use strict';
+// Issue 3517: Isolated TEMP fixtures for tools/pc/waiter_loop.ps1.
+// Runs on Windows PowerShell 5.1 (powershell.exe) locally and pwsh on hosted Linux CI.
+// PC SAFETY: uses ONLY an isolated TEMP root with PC_RUNNER_TEST=1 and PC_GPU_MODE=none;
+// never reads or writes live queue/, tools_live/, board/, or running waiters.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '../../..');
+const WAITER_PS1 = path.join(ROOT, 'tools/pc/waiter_loop.ps1');
+const jobBatLint = require('./job_bat_lint.js');
+
+const IS_WIN = process.platform === 'win32';
+const PS_EXE = IS_WIN ? 'powershell.exe' : 'pwsh';
+const ISO_UTC_LINE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z /;
+
+let passed = 0;
+let failed = 0;
+
+function check(label, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('PASS ' + label);
+  } catch (err) {
+    failed++;
+    console.error('FAIL ' + label + ': ' + (err && err.stack ? err.stack : String(err)));
+  }
+}
+
+function detectShell() {
+  const r = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15000,
+  });
+  if (r.error || r.status !== 0) return null;
+  return (r.stdout || '').trim();
+}
+
+function writeExecutableShim(binDir, name, nodeScriptPath) {
+  if (IS_WIN) {
+    const cmdPath = path.join(binDir, name + '.cmd');
+    const content = `@echo off\r\n"${process.execPath}" "${nodeScriptPath}" %*\r\nexit /b %ERRORLEVEL%\r\n`;
+    fs.writeFileSync(cmdPath, content, 'ascii');
+    return cmdPath;
+  }
+  const shPath = path.join(binDir, name);
+  const content = `#!/bin/sh\nexec "${process.execPath}" "${nodeScriptPath}" "$@"\n`;
+  fs.writeFileSync(shPath, content, 'utf8');
+  fs.chmodSync(shPath, 0o755);
+  return shPath;
+}
+
+function createFixture(baseTmp, name) {
+  const dir = path.join(baseTmp, name);
+  const vt = path.join(dir, 'vt');
+  const board = path.join(vt, 'board');
+  const queueDir = path.join(vt, 'queue');
+  const fakeBin = path.join(dir, 'fakebin');
+  const t3Repo = path.join(vt, 't3_neon');
+  const statePath = path.join(dir, 'shim_state.json');
+
+  for (const d of [
+    board,
+    path.join(board, 'repo'),
+    queueDir,
+    path.join(queueDir, 'running'),
+    path.join(queueDir, 'done'),
+    path.join(queueDir, 'failed'),
+    fakeBin,
+    t3Repo,
+  ]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+
+  const initialState = {
+    branches: {},
+    relayBranches: {},
+    checkRuns: {},
+    pulls: {},
+    repoCommits: {},
+    repoFiles: {},
+    localBranches: [],
+    t3StartThreadId: 'thr_fake_001',
+    t3Status: 'completed',
+    t3ActiveRunId: '',
+    t3Calls: [],
+    relayPushMode: 'ok',
+    relayPushSha: '',
+    relay2PushMode: 'ok',
+    relay2PushSha: '',
+    relayCalls: [],
+  };
+  fs.writeFileSync(statePath, JSON.stringify(initialState, null, 2), 'utf8');
+
+  // Fake gh shim (REST API only)
+  const ghJs = path.join(dir, 'fake_gh.js');
+  fs.writeFileSync(ghJs, `'use strict';
+const fs = require('fs');
+const state = JSON.parse(fs.readFileSync(process.env.FAKE_SHIM_STATE, 'utf8'));
+const args = process.argv.slice(2);
+if (args[0] !== 'api' || !args[1]) {
+  process.stderr.write('unexpected gh args: ' + args.join(' ') + '\\n');
+  process.exit(2);
+}
+const endpoint = args[1];
+let m = /^repos\\/[^/]+\\/[^/]+\\/commits\\/([0-9a-f]{40})\\/check-runs/.exec(endpoint);
+if (m) {
+  const runs = state.checkRuns[m[1]] || [];
+  process.stdout.write(JSON.stringify({ total_count: runs.length, check_runs: runs }) + '\\n');
+  process.exit(0);
+}
+m = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)$/.exec(endpoint);
+if (m) {
+  const pr = state.pulls[m[1]];
+  if (!pr) { process.stderr.write('PR not found\\n'); process.exit(1); }
+  process.stdout.write(JSON.stringify(pr) + '\\n');
+  process.exit(0);
+}
+process.stderr.write('unknown gh api endpoint: ' + endpoint + '\\n');
+process.exit(1);
+`, 'utf8');
+
+  // Fake git shim
+  const gitJs = path.join(dir, 'fake_git.js');
+  fs.writeFileSync(gitJs, `'use strict';
+const fs = require('fs');
+const state = JSON.parse(fs.readFileSync(process.env.FAKE_SHIM_STATE, 'utf8'));
+const args = process.argv.slice(2);
+let i = 0;
+if (args[i] === '-C') i += 2;
+const cmd = args[i];
+const rest = args.slice(i + 1);
+if (cmd === 'ls-remote') {
+  const url = rest[0] || '';
+  const ref = rest[1] || '';
+  const br = ref.replace(/^refs\\/heads\\//, '');
+  if (url.includes('relay-2')) {
+    const sha = state.relayBranches[br];
+    if (sha === 'FATAL') { process.stderr.write('fatal: simulated relay ls-remote error\\n'); process.exit(128); }
+    if (sha) process.stdout.write(sha + '\\t' + ref + '\\n');
+    process.exit(0);
+  }
+  const sha = state.branches[br];
+  if (sha === 'FATAL') { process.stderr.write('fatal: simulated repo ls-remote error\\n'); process.exit(128); }
+  if (sha) process.stdout.write(sha + '\\t' + ref + '\\n');
+  process.exit(0);
+}
+if (cmd === 'fetch') {
+  process.exit(0);
+}
+if (cmd === 'rev-parse') {
+  const target = rest[0] || '';
+  if (target === 'FETCH_HEAD' || target === 'origin/main') {
+    const sha = state.branches['main'] || 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    process.stdout.write(sha + '\\n');
+    process.exit(0);
+  }
+  const clean = target.replace(/\\^?\\{commit\\}$/, '');
+  if (state.repoCommits[clean]) {
+    process.stdout.write(clean + '\\n');
+    process.exit(0);
+  }
+  process.stderr.write('fatal: bad revision ' + target + '\\n');
+  process.exit(128);
+}
+if (cmd === 'show') {
+  const spec = rest[0] || '';
+  if (Object.prototype.hasOwnProperty.call(state.repoFiles, spec)) {
+    process.stdout.write(state.repoFiles[spec]);
+    process.exit(0);
+  }
+  process.stderr.write('fatal: path not found ' + spec + '\\n');
+  process.exit(128);
+}
+if (cmd === 'branch' && rest[0] === '--list') {
+  const br = rest[1] || '';
+  if ((state.localBranches || []).includes(br)) process.stdout.write('  ' + br + '\\n');
+  process.exit(0);
+}
+process.stderr.write('unexpected git args: ' + args.join(' ') + '\\n');
+process.exit(1);
+`, 'utf8');
+
+  // Fake t3 shim
+  const t3Js = path.join(dir, 'fake_t3.js');
+  fs.writeFileSync(t3Js, `'use strict';
+const fs = require('fs');
+const statePath = process.env.FAKE_SHIM_STATE;
+const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+const args = process.argv.slice(2);
+let stdin = '';
+try { stdin = fs.readFileSync(0, 'utf8'); } catch {}
+state.t3Calls.push({ cwd: process.cwd(), args, stdin });
+fs.writeFileSync(statePath, JSON.stringify(state, null, 2), 'utf8');
+if (args[0] === 'thread' && args[1] === 'start') {
+  process.stdout.write(JSON.stringify({ threadId: state.t3StartThreadId }) + '\\n');
+  process.exit(0);
+}
+if (args[0] === 'thread' && args[1] === 'show') {
+  process.stdout.write(JSON.stringify({ thread: { id: args[2], status: state.t3Status, activeRunId: state.t3ActiveRunId } }) + '\\n');
+  process.exit(0);
+}
+process.stderr.write('unexpected t3 args: ' + args.join(' ') + '\\n');
+process.exit(1);
+`, 'utf8');
+
+  // Fake relay_push.ps1 and relay2_push_1207.ps1 helpers
+  const relay1Ps1 = path.join(dir, 'fake_relay_push.ps1');
+  fs.writeFileSync(relay1Ps1, `param([string]$Job, [string]$Attempt, [string]$Mode = 'results')
+$st = Get-Content -LiteralPath $env:FAKE_SHIM_STATE -Raw | ConvertFrom-Json
+$tag = "pc-out-$Job"
+if ($st.relayPushMode -eq 'fail') {
+  Write-Output "relay error: simulated failure"
+  exit 1
+}
+if ($st.relayPushMode -eq 'empty') {
+  Write-Output "relay done with no sha"
+  exit 0
+}
+$sha = [string]$st.relayPushSha
+Write-Output "relayed: 2 file(s) on $tag at $sha; 0 over 10 MB listed as skipped"
+exit 0
+`, 'utf8');
+
+  const relay2Ps1 = path.join(dir, 'fake_relay2_push.ps1');
+  fs.writeFileSync(relay2Ps1, `param([string]$Src, [string]$Branch)
+$st = Get-Content -LiteralPath $env:FAKE_SHIM_STATE -Raw | ConvertFrom-Json
+if ($st.relay2PushMode -eq 'fail') {
+  Write-Output "RELAY2 FAILED $Branch simulated"
+  exit 1
+}
+if ($st.relay2PushMode -eq 'empty') {
+  Write-Output "RELAY2 OK $Branch"
+  exit 0
+}
+$sha = [string]$st.relay2PushSha
+Write-Output "RELAY2 OK $Branch $sha 2"
+exit 0
+`, 'utf8');
+
+  const ghShim = writeExecutableShim(fakeBin, 'gh', ghJs);
+  const gitShim = writeExecutableShim(fakeBin, 'git', gitJs);
+  const t3Shim = writeExecutableShim(fakeBin, 't3', t3Js);
+
+  function readState() {
+    return JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  }
+  function updateState(fn) {
+    const s = readState();
+    fn(s);
+    fs.writeFileSync(statePath, JSON.stringify(s, null, 2), 'utf8');
+  }
+
+  function runWaiter(args, extraEnv = {}) {
+    const psArgs = ['-NoProfile', '-NonInteractive'];
+    if (IS_WIN) psArgs.push('-ExecutionPolicy', 'Bypass');
+    psArgs.push('-File', WAITER_PS1, '-PcRoot', vt, ...args);
+    const sep = IS_WIN ? ';' : ':';
+    const env = {
+      ...process.env,
+      PC_RUNNER_TEST: '1',
+      PC_GPU_MODE: 'none',
+      PC_WAITER_FAKE_FREE_GB: '100',
+      PC_WAITER_RELAY_PUSH: relay1Ps1,
+      PC_WAITER_RELAY2_PUSH: relay2Ps1,
+      PC_WAITER_T3_CMD: t3Shim,
+      FAKE_SHIM_STATE: statePath,
+      PATH: fakeBin + sep + (process.env.PATH || ''),
+      ...extraEnv,
+    };
+    const r = spawnSync(PS_EXE, psArgs, {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 60000,
+    });
+    assert.ifError(r.error);
+    return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', out: (r.stdout || '') + (r.stderr || '') };
+  }
+
+  function readRegistry() {
+    const p = path.join(board, 'waiters.json');
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  }
+
+  function readEvents() {
+    const p = path.join(board, 'board_events_1203.txt');
+    if (!fs.existsSync(p)) return [];
+    return fs.readFileSync(p, 'utf8').split(/\r?\n/).filter(Boolean);
+  }
+
+  return { dir, vt, board, queueDir, t3Repo, statePath, ghShim, gitShim, t3Shim, readState, updateState, runWaiter, readRegistry, readEvents };
+}
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'waiter-loop-3517-'));
+
+try {
+  // ------------------------------------------------------------------ 1. Static PS 5.1 & safety contract
+  check('tools/pc/waiter_loop.ps1 passes PowerShell parser and PS 5.1 static lint with fail-closed guards', () => {
+    const src = fs.readFileSync(WAITER_PS1, 'utf8');
+    assert.equal(src.includes('\u2014'), false, 'must contain zero em dashes');
+    assert.equal(src.includes('\u2013'), false, 'must contain zero en dashes');
+    const staticProbs = jobBatLint.lintPowerShellStatic(src, 'tools/pc/waiter_loop.ps1', 1);
+    assert.deepEqual(staticProbs, [], staticProbs.join('\n'));
+    assert.match(src, /Push-Location\s+-LiteralPath\b[^\r\n]*-ErrorAction\s+Stop/);
+    assert.match(src, /ConvertFrom-Json\s+-ErrorAction\s+Stop/);
+    assert.match(src, /Move-Item\s+-LiteralPath\b[^\r\n]*-ErrorAction\s+Stop/);
+    assert.doesNotMatch(src, /\bgraphql\b/i, 'must use GitHub REST API only, never GraphQL');
+
+    const ver = detectShell();
+    assert.ok(ver, `PowerShell engine (${PS_EXE}) must be available`);
+    const parseCmd = "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:TARGET_PS1,[ref]$t,[ref]$e); if($e.Count){$e|ForEach-Object{\"$($_.Extent.StartLineNumber): $($_.Message)\"}; exit 1}";
+    const pr = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', parseCmd], {
+      env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none', TARGET_PS1: WAITER_PS1 },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(pr.status, 0, 'Parser::ParseFile failed: ' + (pr.stdout || '') + (pr.stderr || ''));
+  });
+
+  // ------------------------------------------------------------------ 2. Full happy path + Neon look
+  check('full happy path: waiting_checks -> waiting_deps -> queued (CRLF) -> relaying (ls-remote verified) -> Neon look -> done', () => {
+    const fx = createFixture(tmpRoot, 'happy-path');
+    const pin = '1111111111111111111111111111111111111111';
+    const ctrl = '2222222222222222222222222222222222222222';
+    const relaySha = '3333333333333333333333333333333333333333';
+    const lookSha = '4444444444444444444444444444444444444444';
+
+    fx.updateState(s => {
+      s.branches['neon/issue-3517'] = pin;
+      s.branches['main'] = ctrl;
+      s.repoCommits[pin] = true;
+      s.repoCommits[ctrl] = true;
+      s.repoFiles[`${pin}:tools/pc/jobs/TEST_JOB.bat`] = '@echo off\nset "PIN_HEAD=%~1"\nset "JW_STEP=clean_step"\nexit /b 0\n';
+      s.pulls['3517'] = { state: 'open', merged: false, merged_at: null };
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'in_progress', conclusion: null }];
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-3517r1'] = relaySha;
+      s.t3StartThreadId = 'thr_happy_3517';
+      s.t3Status = 'running';
+      s.t3ActiveRunId = 'run_1';
+    });
+
+    const specPath = path.join(fx.dir, 'spec.json');
+    fs.writeFileSync(specPath, JSON.stringify({
+      id: 'job_3517_r1',
+      label: 'JOB3517R1',
+      branch: 'neon/issue-3517',
+      pin,
+      control_pin: ctrl,
+      pr_number: 3517,
+      ttl_hours: 24,
+      deps: { queue_done: ['q_prereq.bat'], min_free_gb: 42 },
+      queue: {
+        queue_dir: 'queue',
+        bat_name: 'q_gpu3517r1_test_11111111.bat',
+        queue_header: 'rem PC_GPU_QUEUE=staged 6 8',
+        job_dir: 'opus3517',
+        bat_source: 'repo',
+        bat_repo_path: 'tools/pc/jobs/TEST_JOB.bat',
+        bat_dest_name: 'TEST_JOB_{pin8}.bat',
+        bat_args: '{pin} {control_pin}',
+        require_bat_match: 'PIN_HEAD=%~1',
+        verify_head_receipts: true,
+        need_files: ['summary.txt'],
+      },
+      relay: {
+        enabled: true,
+        tag: 'pc-out-3517r1',
+        mode: 'results',
+        stage_dir: 'relay_stage_3517/run_{pin8}',
+      },
+      look: {
+        enabled: true,
+        branch: 'neon/issue-3517-look-r1',
+        title: 'Neon look #3517 r1 at {pin8}',
+        brief: 'Inspect {relay_tag} at {relay_sha} folder {stage_folder}',
+      },
+    }), 'utf8');
+
+    // Add via CLI
+    let r = fx.runWaiter(['-Add', '-SpecFile', specPath]);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.stdout, /^ADDED job_3517_r1 state=waiting_checks ttl=24h/m);
+
+    // List via CLI (-List and --list --json)
+    r = fx.runWaiter(['--list', '--json']);
+    assert.equal(r.status, 0, r.out);
+    const listed = JSON.parse(r.stdout);
+    assert.equal(listed.waiters.length, 1);
+    assert.equal(listed.waiters[0].id, 'job_3517_r1');
+
+    // Tick 1: checks still pending -> stays waiting_checks
+    r = fx.runWaiter(['-Once']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fx.readRegistry().waiters[0].state, 'waiting_checks');
+
+    // Make checks green, but test -DryRun first (must NOT mutate disk/registry/events)
+    fx.updateState(s => {
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+    });
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_prereq.bat'), '@echo off\r\n', 'ascii');
+    r = fx.runWaiter(['-Once', '-DryRun']);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.stdout, /\[DRYRUN\] Would queue/);
+    assert.equal(fx.readRegistry().waiters[0].state, 'waiting_checks', '-DryRun must not persist state changes');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_gpu3517r1_test_11111111.bat')), false, '-DryRun must not write queue bat');
+    assert.equal(fx.readEvents().length, 0, '-DryRun must not append events');
+
+    // Remove prereq and test low-disk hold (35 GB < 42 GB) -> moves to waiting_deps and holds
+    fs.unlinkSync(path.join(fx.queueDir, 'done', 'q_prereq.bat'));
+    r = fx.runWaiter(['-Once'], { PC_WAITER_FAKE_FREE_GB: '35' });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fx.readRegistry().waiters[0].state, 'waiting_deps');
+
+    // Satisfy prereq, still low disk -> holds and logs low-disk event once
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_prereq.bat'), '@echo off\r\n', 'ascii');
+    r = fx.runWaiter(['-Once'], { PC_WAITER_FAKE_FREE_GB: '35' });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fx.readRegistry().waiters[0].state, 'waiting_deps');
+    assert.ok(fx.readEvents().some(l => ISO_UTC_LINE_RE.test(l) && l.includes('holding') && l.includes('35.0 GB free')), fx.readEvents().join('\n'));
+
+    // Disk >= 42 GB -> queues CRLF bat and transitions to queued
+    r = fx.runWaiter(['-Once'], { PC_WAITER_FAKE_FREE_GB: '100' });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fx.readRegistry().waiters[0].state, 'queued');
+    const qBatPath = path.join(fx.queueDir, 'q_gpu3517r1_test_11111111.bat');
+    assert.equal(fs.existsSync(qBatPath), true, 'queued bat must exist');
+    const qRaw = fs.readFileSync(qBatPath, 'utf8');
+    assert.deepEqual(jobBatLint.checkLineEndings(qRaw, 'q_gpu3517r1_test_11111111.bat'), [], 'queued bat must be pure CRLF without BOM');
+    const destBatPath = path.join(fx.vt, 'opus3517', 'TEST_JOB_11111111.bat');
+    assert.deepEqual(jobBatLint.checkLineEndings(fs.readFileSync(destBatPath, 'utf8'), 'TEST_JOB_11111111.bat'), [], 'extracted bat must be normalized to CRLF');
+
+    // Still in queue/ -> stays queued
+    r = fx.runWaiter(['-Once']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fx.readRegistry().waiters[0].state, 'queued');
+
+    // Simulate watcher completing the bat -> move to queue/done and create out_* with receipts
+    fs.renameSync(qBatPath, path.join(fx.queueDir, 'done', 'q_gpu3517r1_test_11111111.bat'));
+    const outDir = path.join(fx.vt, 'opus3517', 'out_20261209_231800_1');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outDir, 'status.txt'), `slot checkout head ${pin}\r\nslot checkout control ${ctrl}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outDir, 'summary.txt'), 'all rows <= 12.5 ms\r\n', 'utf8');
+
+    // Tick -> relays, verifies 40-hex SHA via git ls-remote, starts Neon look -> state=looking
+    r = fx.runWaiter(['-Once']);
+    assert.equal(r.status, 0, r.out);
+    let w = fx.readRegistry().waiters[0];
+    assert.equal(w.state, 'looking', 'expected looking state after verified relay + look start; got ' + JSON.stringify(w));
+    assert.equal(w.relay.verified_sha, relaySha);
+    assert.equal(w.result.relay_sha, relaySha);
+    assert.equal(w.look.thread_id, 'thr_happy_3517');
+    assert.ok(fs.existsSync(path.join(fx.vt, 'relay_stage_3517', 'run_11111111', 'summary.txt')), 'staged summary.txt must exist');
+    assert.ok(fx.readState().t3Calls.some(c => c.args.includes('start') && c.stdin.includes(relaySha)), 't3 start must receive expanded relay SHA');
+
+    // Tick while look running -> stays looking
+    r = fx.runWaiter(['-Once']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fx.readRegistry().waiters[0].state, 'looking');
+
+    // Look finishes -> transitions to done + emits ISO UTC ended event with look branch SHA
+    fx.updateState(s => {
+      s.t3Status = 'completed';
+      s.t3ActiveRunId = '';
+      s.branches['neon/issue-3517-look-r1'] = lookSha;
+    });
+    r = fx.runWaiter(['-Once']);
+    assert.equal(r.status, 0, r.out);
+    w = fx.readRegistry().waiters[0];
+    assert.equal(w.state, 'done');
+    assert.equal(w.look.look_branch_sha, lookSha);
+
+    const evs = fx.readEvents();
+    assert.ok(evs.length >= 4, 'expected queued, PASS/relayed, NEON LOOK started, NEON LOOK ended events');
+    for (const line of evs) {
+      assert.match(line, ISO_UTC_LINE_RE, 'every event line must start with ISO UTC timestamp: ' + line);
+    }
+    assert.ok(evs.some(l => l.includes('JOB3517R1 PASS') && l.includes(relaySha)), evs.join('\n'));
+    assert.ok(evs.some(l => l.includes('NEON LOOK ended') && l.includes(lookSha)), evs.join('\n'));
+  });
+
+  // ------------------------------------------------------------------ 3. Relay SHA verification fail-closed & fallback
+  check('relay verification fails closed on empty or mismatched ls-remote SHA and succeeds via relay2 fallback', () => {
+    const fx = createFixture(tmpRoot, 'relay-verify');
+    const pin = '5555555555555555555555555555555555555555';
+    const goodSha = '6666666666666666666666666666666666666666';
+    const badSha = '7777777777777777777777777777777777777777';
+
+    // Case A: empty SHA + empty ls-remote must NEVER pass as "" == ""
+    const outA = path.join(fx.vt, 'opusA', 'out_20261209_230000_1');
+    fs.mkdirSync(outA, { recursive: true });
+    fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_empty.bat'), '@echo off\r\n', 'ascii');
+    fx.updateState(s => {
+      s.relayPushMode = 'empty';
+      s.relay2PushMode = 'empty';
+    });
+    const specA = path.join(fx.dir, 'specA.json');
+    fs.writeFileSync(specA, JSON.stringify({
+      id: 'rel_empty',
+      label: 'RELEMPTY',
+      state: 'queued',
+      pin,
+      queue: { bat_name: 'q_empty.bat', job_dir: 'opusA', queued_utc: '2026-12-09T00:00:00Z' },
+      relay: { enabled: true, tag: 'pc-out-empty', mode: 'results' },
+      look: { enabled: true, branch: 'neon/issue-9999-look', brief: 'should not start' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', specA]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const wA = fx.readRegistry().waiters.find(x => x.id === 'rel_empty');
+    assert.equal(wA.state, 'failed', 'empty relay SHA must fail closed');
+    assert.equal(wA.result.relay_sha, '');
+    assert.equal(fx.readState().t3Calls.length, 0, 'Neon look must NOT start on unverified relay');
+
+    // Case B: relay_push prints mismatched SHA, fallback relay2_push_1207 prints verified SHA matching ls-remote
+    const outB = path.join(fx.vt, 'opusB', 'out_20261209_230000_1');
+    fs.mkdirSync(outB, { recursive: true });
+    fs.writeFileSync(path.join(outB, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_fb.bat'), '@echo off\r\n', 'ascii');
+    fx.updateState(s => {
+      s.relayPushMode = 'ok';
+      s.relayPushSha = badSha;
+      s.relay2PushMode = 'ok';
+      s.relay2PushSha = goodSha;
+      s.relayBranches['pc-out-fb'] = goodSha;
+    });
+    const specB = path.join(fx.dir, 'specB.json');
+    fs.writeFileSync(specB, JSON.stringify({
+      id: 'rel_fallback',
+      label: 'RELFALLBACK',
+      state: 'queued',
+      pin,
+      queue: { bat_name: 'q_fb.bat', job_dir: 'opusB', queued_utc: '2026-12-09T00:00:00Z' },
+      relay: { enabled: true, tag: 'pc-out-fb', mode: 'results' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', specB]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const wB = fx.readRegistry().waiters.find(x => x.id === 'rel_fallback');
+    assert.equal(wB.state, 'done', 'verified relay2 fallback must succeed');
+    assert.equal(wB.result.relay_sha, goodSha);
+  });
+
+  // ------------------------------------------------------------------ 4. Branch-move, PR-merged, PR-closed, 24 h TTL
+  check('auto-retires cleanly on branch move, PR merged, PR closed, and 24 h TTL', () => {
+    const fx = createFixture(tmpRoot, 'auto-retire');
+    const pin = '8888888888888888888888888888888888888888';
+    const moved = '9999999999999999999999999999999999999999';
+    fx.updateState(s => {
+      s.branches['neon/branch-moved'] = moved;
+      s.branches['neon/pr-merged'] = pin;
+      s.branches['neon/pr-closed'] = pin;
+      s.branches['neon/ttl-old'] = pin;
+      s.pulls['4001'] = { state: 'closed', merged: true, merged_at: '2026-12-09T12:00:00Z' };
+      s.pulls['4002'] = { state: 'closed', merged: false, merged_at: null };
+      s.pulls['4003'] = { state: 'open', merged: false, merged_at: null };
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+    });
+
+    const specs = [
+      { id: 'w_moved', label: 'WMOVED', branch: 'neon/branch-moved', pin, created_utc: '2026-12-09T10:00:00Z', queue: { bat_name: 'q_moved.bat' } },
+      { id: 'w_merged', label: 'WMERGED', branch: 'neon/pr-merged', pin, pr_number: 4001, created_utc: '2026-12-09T10:00:00Z', queue: { bat_name: 'q_merged.bat' } },
+      { id: 'w_closed', label: 'WCLOSED', branch: 'neon/pr-closed', pin, pr_number: 4002, created_utc: '2026-12-09T10:00:00Z', queue: { bat_name: 'q_closed.bat' } },
+      { id: 'w_ttl', label: 'WTTL', branch: 'neon/ttl-old', pin, pr_number: 4003, ttl_hours: 24, created_utc: '2026-12-08T09:59:59Z', queue: { bat_name: 'q_ttl.bat' } },
+    ];
+    for (const sp of specs) {
+      const spPath = path.join(fx.dir, sp.id + '.json');
+      fs.writeFileSync(spPath, JSON.stringify(sp), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', spPath]).status, 0);
+    }
+
+    const r = fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T10:00:00Z']);
+    assert.equal(r.status, 0, r.out);
+
+    const reg = fx.readRegistry();
+    const byId = new Map(reg.waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_moved').state, 'expired');
+    assert.match(byId.get('w_moved').result.reason, /moved to 99999999/);
+    assert.equal(byId.get('w_merged').state, 'expired');
+    assert.match(byId.get('w_merged').result.reason, /PR #4001 merged/);
+    assert.equal(byId.get('w_closed').state, 'expired');
+    assert.match(byId.get('w_closed').result.reason, /PR #4002 closed/);
+    assert.equal(byId.get('w_ttl').state, 'expired');
+    assert.match(byId.get('w_ttl').result.reason, /TTL expired \(24h/);
+
+    // None of the four bats may be queued.
+    for (const qn of ['q_moved.bat', 'q_merged.bat', 'q_closed.bat', 'q_ttl.bat']) {
+      assert.equal(fs.existsSync(path.join(fx.queueDir, qn)), false, qn + ' must not be queued');
+    }
+  });
+
+  // ------------------------------------------------------------------ 5. Never pulls an already-queued bat
+  check('never pulls, overwrites, or deletes an already-queued bat on adopt, cancel, PR merge, or TTL expiry', () => {
+    const fx = createFixture(tmpRoot, 'never-pull-bat');
+    const pin = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const sentinel = '@echo off\r\nrem PC_GPU_QUEUE=staged 6 8\r\nrem SENTINEL_DO_NOT_TOUCH\r\nexit /b 0\r\n';
+
+    const existingBat = path.join(fx.queueDir, 'q_already_queued.bat');
+    fs.writeFileSync(existingBat, sentinel, 'ascii');
+    const keepMergedBat = path.join(fx.queueDir, 'q_keep_on_merge.bat');
+    fs.writeFileSync(keepMergedBat, sentinel, 'ascii');
+    const keepTtlBat = path.join(fx.queueDir, 'q_keep_on_ttl.bat');
+    fs.writeFileSync(keepTtlBat, sentinel, 'ascii');
+
+    fx.updateState(s => {
+      s.branches['neon/issue-keep'] = pin;
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['5001'] = { state: 'closed', merged: true, merged_at: '2026-12-09T11:00:00Z' };
+    });
+
+    // Waiter 1: waiting_checks -> checks green -> sees q_already_queued.bat already in queue/ -> adopts without overwriting
+    const s1 = path.join(fx.dir, 's1.json');
+    fs.writeFileSync(s1, JSON.stringify({
+      id: 'w_adopt',
+      label: 'WADOPT',
+      branch: 'neon/issue-keep',
+      pin,
+      queue: { bat_name: 'q_already_queued.bat', bat_source: 'direct', bat_local_path: 'board/nonexistent.bat' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', s1]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_adopt').state, 'queued');
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_adopt').queue.adopted_existing, true);
+    assert.equal(fs.readFileSync(existingBat, 'utf8'), sentinel, 'adopted bat must not be overwritten');
+
+    // Cancel w_adopt while queued -> must leave q_already_queued.bat untouched!
+    const cr = fx.runWaiter(['-Cancel', 'w_adopt']);
+    assert.equal(cr.status, 0, cr.out);
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_adopt').state, 'cancelled');
+    assert.equal(fs.existsSync(existingBat), true, 'cancelled queued bat must NEVER be deleted');
+    assert.equal(fs.readFileSync(existingBat, 'utf8'), sentinel, 'cancelled queued bat bytes must stay unchanged');
+
+    // Waiter 2 (already queued, PR merged) & Waiter 3 (already queued, 24h TTL exceeded) -> retire WITHOUT pulling bats
+    const s2 = path.join(fx.dir, 's2.json');
+    fs.writeFileSync(s2, JSON.stringify({
+      id: 'w_q_merge',
+      label: 'WQMERGE',
+      state: 'queued',
+      pin,
+      pr_number: 5001,
+      created_utc: '2026-12-09T10:00:00Z',
+      queue: { bat_name: 'q_keep_on_merge.bat' },
+    }), 'utf8');
+    const s3 = path.join(fx.dir, 's3.json');
+    fs.writeFileSync(s3, JSON.stringify({
+      id: 'w_q_ttl',
+      label: 'WQTTL',
+      state: 'queued',
+      pin,
+      created_utc: '2026-12-08T09:00:00Z',
+      ttl_hours: 24,
+      queue: { bat_name: 'q_keep_on_ttl.bat' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', s2]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', s3]).status, 0);
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T12:00:00Z']).status, 0);
+
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_q_merge').state, 'expired');
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_q_ttl').state, 'expired');
+    assert.equal(fs.readFileSync(keepMergedBat, 'utf8'), sentinel, 'PR-merged queued bat must NEVER be pulled');
+    assert.equal(fs.readFileSync(keepTtlBat, 'utf8'), sentinel, 'TTL-expired queued bat must NEVER be pulled');
+  });
+
+  // ------------------------------------------------------------------ 6. Atomic persistence & fail-closed checks
+  check('atomic JSON persistence across restarts and fail-closed ConvertFrom-Json / Push-Location / Move-Item', () => {
+    const fx = createFixture(tmpRoot, 'atomic-failclosed');
+    const pin = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+    // Persist across separate process runs and verify zero leftover .tmp files
+    const r1 = fx.runWaiter(['-Add', '-Id', 'persist_1', '-Label', 'P1', '-Pin', pin, '-Branch', 'neon/p1']);
+    assert.equal(r1.status, 0, r1.out);
+    const r2 = fx.runWaiter(['-Add', '-Id', 'persist_2', '-Label', 'P2', '-Pin', pin, '-Branch', 'neon/p2']);
+    assert.equal(r2.status, 0, r2.out);
+    const boardFiles = fs.readdirSync(fx.board);
+    assert.equal(boardFiles.some(f => f.includes('.tmp.')), false, 'no leftover temp files after atomic save: ' + boardFiles.join(', '));
+    assert.equal(fx.readRegistry().waiters.length, 2);
+
+    // Corrupt waiters.json must fail closed (ConvertFrom-Json -ErrorAction Stop) and keep corrupt bytes untouched
+    const regPath = path.join(fx.board, 'waiters.json');
+    const corrupt = '{"version": 1, "waiters": [ BROKEN';
+    fs.writeFileSync(regPath, corrupt, 'utf8');
+    const badRead = fx.runWaiter(['-Once']);
+    assert.notEqual(badRead.status, 0, 'corrupt waiters.json must exit non-zero');
+    assert.match(badRead.out, /Invalid JSON/i);
+    assert.equal(fs.readFileSync(regPath, 'utf8'), corrupt, 'corrupt waiters.json must never be overwritten');
+
+    // Missing Push-Location directory in Invoke-InLocation must fail closed without executing scriptblock
+    const marker = path.join(fx.dir, 'should_not_exist.txt');
+    const pushTestCmd = `. "${WAITER_PS1}" -Library; Invoke-InLocation -Path "${path.join(fx.dir, 'missing_dir_xyz')}" -ScriptBlock { [IO.File]::WriteAllText("${marker}", "bad") }`;
+    const pushRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', pushTestCmd], {
+      env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.notEqual(pushRes.status, 0, 'Push-Location on missing dir must fail closed');
+    assert.equal(fs.existsSync(marker), false, 'scriptblock must not execute when Push-Location fails');
+
+    // Move-Item -ErrorAction Stop failure leaves original registry intact and cleans temp sibling
+    const validContent = '{"version":1,"updated_utc":"2026-12-09T00:00:00Z","waiters":[]}\r\n';
+    const lockedReg = path.join(fx.dir, 'move_fail_target');
+    fs.mkdirSync(lockedReg, { recursive: true });
+    const moveTestCmd = `. "${WAITER_PS1}" -Library; $cfg = Get-WaiterConfig -Root "${fx.vt}"; Write-WaiterRegistryAtomic -Path "${lockedReg}" -Registry @{ version = 1; waiters = @() } -Cfg $cfg`;
+    const moveRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', moveTestCmd], {
+      env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.notEqual(moveRes.status, 0, 'directory destination must fail closed');
+    assert.equal(fs.readdirSync(fx.dir).some(f => f.startsWith('move_fail_target.tmp.')), false, 'failed atomic write must clean up its temp sibling');
+
+    // On Windows, also hold an exclusive FileShare.None lock on waiters.json to prove Move-Item -ErrorAction Stop fails closed and preserves original bytes
+    fs.writeFileSync(regPath, validContent, 'utf8');
+    if (IS_WIN) {
+      const lockMoveCmd = `. "${WAITER_PS1}" -Library; $cfg = Get-WaiterConfig -Root "${fx.vt}"; $h = [IO.File]::Open("${regPath}", 'Open', 'ReadWrite', 'None'); try { Write-WaiterRegistryAtomic -Path "${regPath}" -Registry @{ version = 1; waiters = @() } -Cfg $cfg } finally { $h.Dispose() }`;
+      const lockMoveRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', lockMoveCmd], {
+        env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 30000,
+      });
+      assert.notEqual(lockMoveRes.status, 0, 'Move-Item -ErrorAction Stop on locked target must fail closed');
+      assert.equal(fs.readFileSync(regPath, 'utf8'), validContent, 'failed Move-Item must preserve original waiters.json bytes');
+      assert.equal(fs.readdirSync(fx.board).some(f => f.includes('.tmp.')), false, 'failed Move-Item must clean up its temp sibling');
+    }
+    assert.equal(fx.runWaiter(['-List']).status, 0);
+  });
+
+  // ------------------------------------------------------------------ 7. Multi-job coexistence in one process + daemon -ExitWhenEmpty
+  check('multi-job coexistence handles four concurrent lifecycles in one process and exits cleanly when empty', () => {
+    const fx = createFixture(tmpRoot, 'multi-job');
+    const pinA = 'c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1';
+    const pinB = 'c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2';
+    const pinC = 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3';
+    const pinD = 'c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4';
+
+    const localBat = path.join(fx.board, 'direct_job.bat');
+    fs.writeFileSync(localBat, '@echo off\r\nexit /b 0\r\n', 'ascii');
+
+    fx.updateState(s => {
+      s.branches['neon/a'] = pinA;
+      s.branches['neon/b'] = 'dddddddddddddddddddddddddddddddddddddddd'; // moved!
+      s.branches['neon/c'] = pinC;
+      s.branches['neon/d'] = pinD;
+      s.checkRuns[pinA] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.checkRuns[pinD] = [{ name: 'All checks', status: 'queued', conclusion: null }];
+      s.pulls['6001'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['6003'] = { state: 'closed', merged: true, merged_at: '2026-12-09T18:00:00Z' };
+      s.pulls['6004'] = { state: 'open', merged: false, merged_at: null };
+    });
+
+    const jobs = [
+      { id: 'multi_a', label: 'MULTIA', branch: 'neon/a', pin: pinA, pr_number: 6001, queue: { bat_name: 'q_multi_a.bat', bat_source: 'direct', bat_local_path: 'board/direct_job.bat' } },
+      { id: 'multi_b', label: 'MULTIB', branch: 'neon/b', pin: pinB, queue: { bat_name: 'q_multi_b.bat', bat_source: 'direct', bat_local_path: 'board/direct_job.bat' } },
+      { id: 'multi_c', label: 'MULTIC', branch: 'neon/c', pin: pinC, pr_number: 6003, queue: { bat_name: 'q_multi_c.bat', bat_source: 'direct', bat_local_path: 'board/direct_job.bat' } },
+      { id: 'multi_d', label: 'MULTID', branch: 'neon/d', pin: pinD, pr_number: 6004, queue: { bat_name: 'q_multi_d.bat', bat_source: 'direct', bat_local_path: 'board/direct_job.bat' } },
+    ];
+    for (const j of jobs) {
+      const p = path.join(fx.dir, j.id + '.json');
+      fs.writeFileSync(p, JSON.stringify(j), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', p]).status, 0);
+    }
+
+    // One single tick updates all 4 independently!
+    const tick = fx.runWaiter(['-Once', '-Json']);
+    assert.equal(tick.status, 0, tick.out);
+    const summary = JSON.parse(tick.stdout);
+    assert.equal(summary.Total, 4);
+    assert.equal(summary.Active, 2, 'multi_a (queued) and multi_d (waiting_checks) remain active');
+    assert.equal(summary.Errors.length, 0);
+
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('multi_a').state, 'queued');
+    assert.equal(byId.get('multi_b').state, 'expired');
+    assert.equal(byId.get('multi_c').state, 'expired');
+    assert.equal(byId.get('multi_d').state, 'waiting_checks');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_multi_a.bat')), true);
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_multi_b.bat')), false);
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_multi_c.bat')), false);
+
+    // Finish multi_a and cancel multi_d, then run daemon loop with -ExitWhenEmpty -> exits 0 cleanly!
+    fs.renameSync(path.join(fx.queueDir, 'q_multi_a.bat'), path.join(fx.queueDir, 'done', 'q_multi_a.bat'));
+    const outA = path.join(fx.board, 'out_20261209_235000_1');
+    fs.mkdirSync(outA, { recursive: true });
+    fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    assert.equal(fx.runWaiter(['-Cancel', 'multi_d']).status, 0);
+
+    const daemonRes = fx.runWaiter(['-PollSeconds', '1', '-ExitWhenEmpty', '-MaxTicks', '3']);
+    assert.equal(daemonRes.status, 0, daemonRes.out);
+    assert.match(daemonRes.stdout, /TICK total=4 active=0/);
+    const finalById = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(finalById.get('multi_a').state, 'done');
+    assert.equal(finalById.get('multi_d').state, 'cancelled');
+  });
+
+  // ------------------------------------------------------------------ 8. Event-pattern prereq, JW_STEP parens guard, red checks, bat_args guard
+  check('event-pattern prerequisites, JW_STEP parens rejection, fail_on_red_checks, and RULEBOOK 3.5 bat_args guard work fail-closed', () => {
+    const fx = createFixture(tmpRoot, 'guards-and-events');
+    const pin = 'e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1';
+    const evPath = path.join(fx.board, 'board_events_1203.txt');
+    // Seed an earlier matching event line BEFORE adding the waiter so only_new ignores it.
+    fs.writeFileSync(evPath, '2026-12-09T09:00:00Z PREVJOB PASS at old\r\n', 'utf8');
+    const badBat = path.join(fx.board, 'bad_jw.bat');
+    fs.writeFileSync(badBat, '@echo off\r\nset "JW_STEP=scene (1080p)"\r\nexit /b 0\r\n', 'ascii');
+    const goodBat = path.join(fx.board, 'good_ev.bat');
+    fs.writeFileSync(goodBat, '@echo off\r\nset "JW_STEP=scene_1080p"\r\nexit /b 0\r\n', 'ascii');
+
+    fx.updateState(s => {
+      s.branches['neon/ev'] = pin;
+      s.branches['neon/red'] = pin;
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'failure' }];
+    });
+
+    // Reject shell operators in bat_args (RULEBOOK 3.5)
+    const badArgsSpec = path.join(fx.dir, 'bad_args.json');
+    fs.writeFileSync(badArgsSpec, JSON.stringify({
+      id: 'w_bad_args', pin, queue: { bat_name: 'q_bad.bat', bat_args: 'a & calc.exe' },
+    }), 'utf8');
+    assert.notEqual(fx.runWaiter(['-Add', '-SpecFile', badArgsSpec]).status, 0, 'bat_args with & must be rejected');
+
+    // Add 3 waiters: red-checks fail, JW_STEP parens fail, and only_new event_pattern dep
+    const specs = [
+      { id: 'w_red', label: 'WRED', branch: 'neon/red', pin, fail_on_red_checks: true, queue: { bat_name: 'q_red.bat' } },
+      { id: 'w_parens', label: 'WPARENS', skip_checks: true, pin, queue: { bat_name: 'q_parens.bat', bat_source: 'file', bat_local_path: 'board/bad_jw.bat', job_dir: 'opus_p' } },
+      { id: 'w_evdep', label: 'WEVDEP', skip_checks: true, pin, deps: { event_patterns: [{ pattern: 'PREVJOB PASS', only_new: true }], min_free_gb: 0 }, queue: { bat_name: 'q_evdep.bat', bat_source: 'file', bat_local_path: 'board/good_ev.bat', job_dir: 'opus_e' } },
+    ];
+    for (const sp of specs) {
+      const p = path.join(fx.dir, sp.id + '.json');
+      fs.writeFileSync(p, JSON.stringify(sp), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', p]).status, 0);
+    }
+
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    let byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_red').state, 'failed');
+    assert.match(byId.get('w_red').result.reason, /completed red \(failure\)/);
+    assert.equal(byId.get('w_parens').state, 'failed');
+    assert.match(byId.get('w_parens').result.reason, /parentheses in JW_STEP/);
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_parens.bat')), false, 'bat with JW_STEP parens must not be queued');
+    assert.equal(byId.get('w_evdep').state, 'waiting_deps', 'only_new must ignore pre-existing event line');
+
+    // Append a NEW matching event line -> w_evdep now queues!
+    fs.appendFileSync(evPath, '2026-12-09T10:00:00Z PREVJOB PASS at new\r\n', 'utf8');
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_evdep').state, 'queued');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_evdep.bat')), true);
+  });
+} finally {
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+}
+
+console.log(failed
+  ? `FAIL: waiter_loop_tests had ${failed} failure(s) of ${passed + failed}`
+  : `PASS: waiter_loop_tests passed all ${passed} Windows PS 5.1 / daemon fixture group(s)`);
+process.exit(failed ? 1 : 0);
