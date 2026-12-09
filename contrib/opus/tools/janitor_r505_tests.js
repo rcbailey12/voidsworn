@@ -1347,19 +1347,22 @@ function checkIssue3431() {
   put(pathFor('opus3065', runAtt, 'status.txt'), '[12/08/2026 15:04:43] job start\r\n[12/08/2026 15:05:00] step head import start\r\n');
   dateTree(pathFor('opus3065', runAtt), runningTime);
 
-  // 2. Ended attempt ("done: requeued on current tools"): import cache must be removed; unrelayed scratch stays under relay proof.
+  // 2. Ended attempt from current tools ("done: requeued on current tools", unlocked .voidsworn-attempt-active):
+  // import cache must be removed; unrelayed scratch stays under relay proof.
   const reqAtt = 'out_20261208_045552_15770';
   const reqCache = put(pathFor('opus3065', reqAtt, 'head/godot/.godot/imported/ship.ctex'), 'requeued cache');
   const reqScratch = put(pathFor('opus3065', reqAtt, 'scratch/unique.glb'), 'requeued scratch');
+  put(pathFor('opus3065', reqAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', reqAtt, 'repo_commit.txt'), `${pin}\n`);
   put(pathFor('opus3065', reqAtt, 'status.txt'),
     '[12/08/2026 04:55:52] job start\r\n[12/08/2026 04:56:00] head import skipped: requeued on current tools\r\ndone: requeued on current tools\r\nall done Tue 12/08/2026  4:56:01.00\r\nslot slot_gpu_1 let go\r\n');
   put(pathFor('opus3065', reqAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   dateTree(pathFor('opus3065', reqAtt), requeuedTime);
 
-  // 3. Failed under 24 h: not kept by the running bat; kept by the 24 h failed-run hold on scratch.
+  // 3. Failed under 24 h (current tools): not kept by the running bat; kept by the 24 h failed-run hold on scratch.
   const failRecentAtt = 'out_20261208_110002_20002';
   const failRecentScratch = put(pathFor('opus3065', failRecentAtt, 'scratch/test.glb'), 'failed under 24h');
+  put(pathFor('opus3065', failRecentAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', failRecentAtt, 'repo_commit.txt'), `${pin}\n`);
   put(pathFor('opus3065', failRecentAtt, 'status.txt'),
     '[12/08/2026 11:00:02] job start\r\ndone FAILED: render\r\nall done Tue 12/08/2026 11:05:00.00\r\n');
@@ -1369,12 +1372,14 @@ function checkIssue3431() {
   // 4. Status-only requeued attempt (no done.txt) and old failed (>24 h) scratch: both released and removed.
   const statusOnlyAtt = 'out_20261208_050000_40001';
   const statusOnlyCache = put(pathFor('opus3065', statusOnlyAtt, 'head/godot/.godot/imported/ship.ctex'), 'status-only requeued');
+  put(pathFor('opus3065', statusOnlyAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', statusOnlyAtt, 'status.txt'),
     '[12/08/2026 05:00:00] job start\r\ndone: requeued on current tools\r\nall done Tue 12/08/2026  5:00:10.00\r\n');
   dateTree(pathFor('opus3065', statusOnlyAtt), requeuedTime);
 
   const failOldAtt = 'out_20261206_090000_10001';
   const failOldScratch = put(pathFor('opus3065', failOldAtt, 'scratch/test.glb'), 'failed over 24h');
+  put(pathFor('opus3065', failOldAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', failOldAtt, 'repo_commit.txt'), `${pin}\n`);
   put(pathFor('opus3065', failOldAtt, 'done.txt'), 'FAILED: old render\r\n');
   dateTree(pathFor('opus3065', failOldAtt), oldTime);
@@ -1382,6 +1387,7 @@ function checkIssue3431() {
   // 5. Mid-step requeue line without terminal done line: still unended, must stay kept by the running bat.
   const midStepAtt = 'out_20261208_050500_40002';
   const midStepCache = put(pathFor('opus3065', midStepAtt, 'head/godot/.godot/imported/ship.ctex'), 'mid-step');
+  put(pathFor('opus3065', midStepAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', midStepAtt, 'status.txt'),
     '[12/08/2026 05:05:00] job start\r\n[12/08/2026 05:05:10] head import skipped: requeued on current tools\r\n');
   dateTree(pathFor('opus3065', midStepAtt), requeuedTime);
@@ -1389,34 +1395,40 @@ function checkIssue3431() {
   // 6. Ended attempts explicitly named by a queue bat (leaf name or inner path), live waiter, or running process: all kept.
   const batLeafAtt = 'out_20261208_060000_50001';
   const batLeafCache = put(pathFor('opus3065', batLeafAtt, 'head/godot/.godot/imported/ship.ctex'), 'bat leaf');
+  put(pathFor('opus3065', batLeafAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', batLeafAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   put(pathFor('queue', 'q_explicit_attempt.bat'), `call timing.bat ${batLeafAtt}\r\n`);
   dateTree(pathFor('opus3065', batLeafAtt), requeuedTime);
 
   const batInnerAtt = 'out_20261208_061000_50002';
   const batInnerCache = put(pathFor('opus3068', batInnerAtt, 'head/godot/.godot/imported/ship.ctex'), 'bat inner');
+  put(pathFor('opus3068', batInnerAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3068', batInnerAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   put(pathFor('queue', 'q_explicit_inner.bat'), `rem check opus3068\\${batInnerAtt}\\out_head\\summary.md\r\n`);
   dateTree(pathFor('opus3068', batInnerAtt), requeuedTime);
 
   const batInnerSiblingAtt = 'out_20261208_061100_50009';
   const batInnerSiblingCache = put(pathFor('opus3068', batInnerSiblingAtt, 'head/godot/.godot/imported/ship.ctex'), 'bat inner sibling');
+  put(pathFor('opus3068', batInnerSiblingAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3068', batInnerSiblingAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   dateTree(pathFor('opus3068', batInnerSiblingAtt), requeuedTime);
 
   const waiterAtt = 'out_20261208_062000_50003';
   const waiterCache = put(pathFor('opus3065', waiterAtt, 'head/godot/.godot/imported/ship.ctex'), 'waiter att');
+  put(pathFor('opus3065', waiterAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', waiterAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   const attWaiter = put(pathFor('board', 'wait_attempt_50003.ps1'), `# wait on ${waiterAtt}\n`);
   dateTree(pathFor('opus3065', waiterAtt), requeuedTime);
 
   const procAtt = 'out_20261208_063000_50004';
   const procCache = put(pathFor('opus3065', procAtt, 'head/godot/.godot/imported/ship.ctex'), 'proc att');
+  put(pathFor('opus3065', procAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', procAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   dateTree(pathFor('opus3065', procAtt), requeuedTime);
 
   const soloProcAtt = 'out_20261208_064000_70001';
   const soloProcCache = put(pathFor('opus3067', soloProcAtt, 'head/godot/.godot/imported/ship.ctex'), 'solo proc att');
+  put(pathFor('opus3067', soloProcAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3067', soloProcAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   dateTree(pathFor('opus3067', soloProcAtt), requeuedTime);
 
@@ -1424,6 +1436,7 @@ function checkIssue3431() {
   put(pathFor('queue', 'q_gpu3066_pending.bat'), 'call opus3066\\OPUS3066_TURNS.bat\r\n');
   const pendingReqAtt = 'out_20261208_040000_60001';
   const pendingReqCache = put(pathFor('opus3066', pendingReqAtt, 'head/godot/.godot/imported/ship.ctex'), 'pending req');
+  put(pathFor('opus3066', pendingReqAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3066', pendingReqAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   dateTree(pathFor('opus3066', pendingReqAtt), requeuedTime);
   const pendingRunAtt = 'out_20261208_150000_60002';
@@ -1431,8 +1444,7 @@ function checkIssue3431() {
   put(pathFor('opus3066', pendingRunAtt, 'status.txt'), '[12/08/2026 15:00:00] job start\r\n');
   dateTree(pathFor('opus3066', pendingRunAtt), runningTime);
 
-  // 8. Run 2 (#3431): real held-lease and resume-donor cases under opus3065 (while a real child holds opus3065\.voidsworn-run-active
-  // and runAtt\.voidsworn-attempt-active), plus a held old attempt lease, a non-attempt job-lease target, and an idle job.
+  // 8. Run 2 + Run 3 (#3431): real held-lease, older-tools fallback, late-sibling donor, and other-held donor cases.
   const heldOldAtt = 'out_20261208_065000_50005';
   const heldOldCache = put(pathFor('opus3065', heldOldAtt, 'head/godot/.godot/imported/ship.ctex'), 'held old attempt');
   put(pathFor('opus3065', heldOldAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
@@ -1442,6 +1454,7 @@ function checkIssue3431() {
   const donorNewTime = new Date('2026-12-08T12:00:00Z');
   const donorOldAtt = 'out_20261208_070000_25001';
   const donorOldCache = put(pathFor('opus3065', donorOldAtt, 'head/godot/.godot/imported/ship.ctex'), 'older finished import');
+  put(pathFor('opus3065', donorOldAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', donorOldAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="00000000000000000000000000000000"\r\n');
   put(pathFor('opus3065', donorOldAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
   put(pathFor('opus3065', donorOldAtt, 'status.txt'),
@@ -1451,6 +1464,7 @@ function checkIssue3431() {
 
   const donorNewestAtt = 'out_20261208_120000_25002';
   const donorNewestCache = put(pathFor('opus3065', donorNewestAtt, 'head/godot/.godot/imported/ship.ctex'), 'newest finished import');
+  put(pathFor('opus3065', donorNewestAtt, '.voidsworn-attempt-active'), '');
   put(pathFor('opus3065', donorNewestAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="11111111111111111111111111111111"\r\n');
   put(pathFor('opus3065', donorNewestAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
   put(pathFor('opus3065', donorNewestAtt, 'status.txt'),
@@ -1458,12 +1472,55 @@ function checkIssue3431() {
   put(pathFor('opus3065', donorNewestAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
   dateTree(pathFor('opus3065', donorNewestAtt), donorNewTime);
 
+  // Older-tools attempt (NO .voidsworn-attempt-active) under opus3065 (running bat + held job lease): must stay kept and never get a synthetic lease.
+  const legacyBatAtt = 'out_20261208_045000_15769';
+  const legacyBatCache = put(pathFor('opus3065', legacyBatAtt, 'head/godot/.godot/imported/ship.ctex'), 'legacy bat attempt');
+  put(pathFor('opus3065', legacyBatAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3065', legacyBatAtt), requeuedTime);
+
+  // Older-tools attempt (NO .voidsworn-attempt-active) under opus3074 (no bat/process, ONLY a real held job lease):
+  // must fall back to the parent job lease, stay kept, and never create a missing attempt lease.
+  const legacyHeldJobAtt = 'out_20261208_052000_74001';
+  const legacyHeldJobCache = put(pathFor('opus3074', legacyHeldJobAtt, 'head/godot/.godot/imported/ship.ctex'), 'legacy held job lease');
+  put(pathFor('opus3074', legacyHeldJobAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3074', legacyHeldJobAtt), requeuedTime);
+
+  // Artoo point 1 (#3431 run 3): sibling starts AFTER the first donor check and AFTER janitor locks lateDonorAtt's own attempt lease.
+  // The last donor check must count the janitor's own locked attempt and keep it as donor.
+  const lateDonorAtt = 'out_20261208_090000_75001';
+  const lateDonorSibAtt = 'out_20261208_155500_75002';
+  const lateDonorCache = put(pathFor('opus3075', lateDonorAtt, 'head/godot/.godot/imported/ship.ctex'), 'late sibling donor');
+  put(pathFor('opus3075', lateDonorAtt, '.voidsworn-attempt-active'), '');
+  put(pathFor('opus3075', lateDonorAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="33333333333333333333333333333333"\r\n');
+  put(pathFor('opus3075', lateDonorAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
+  put(pathFor('opus3075', lateDonorAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3075', lateDonorAtt), donorOldTime);
+
+  // Artoo point 1 inverse (#3431 run 3): a newer candidate whose attempt lease is held by ANOTHER process must still be excluded
+  // from donor selection, so the unlocked older candidate stays kept as the resume donor.
+  const otherHeldOlderAtt = 'out_20261208_070000_76001';
+  const otherHeldOlderCache = put(pathFor('opus3076', otherHeldOlderAtt, 'head/godot/.godot/imported/ship.ctex'), 'older unlocked donor');
+  put(pathFor('opus3076', otherHeldOlderAtt, '.voidsworn-attempt-active'), '');
+  put(pathFor('opus3076', otherHeldOlderAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="44444444444444444444444444444444"\r\n');
+  put(pathFor('opus3076', otherHeldOlderAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
+  put(pathFor('opus3076', otherHeldOlderAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3076', otherHeldOlderAtt), donorOldTime);
+  const otherHeldNewerAtt = 'out_20261208_120000_76002';
+  const otherHeldNewerCache = put(pathFor('opus3076', otherHeldNewerAtt, 'head/godot/.godot/imported/ship.ctex'), 'newer other-held attempt');
+  put(pathFor('opus3076', otherHeldNewerAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="55555555555555555555555555555555"\r\n');
+  put(pathFor('opus3076', otherHeldNewerAtt, 'head/godot/.godot/global_script_class_cache.cfg'), 'list=[]\r\n');
+  put(pathFor('opus3076', otherHeldNewerAtt, 'done.txt'), 'REQUEUED: requeued on current tools\r\n');
+  dateTree(pathFor('opus3076', otherHeldNewerAtt), donorNewTime);
+  const otherHeldRunAtt = 'out_20261208_153000_76003';
+  put(pathFor('opus3076', otherHeldRunAtt, 'status.txt'), '[12/08/2026 15:30:00] job start\r\n');
+  dateTree(pathFor('opus3076', otherHeldRunAtt), runningTime);
+
   // Non-attempt target under opus3069: must still obey the job-level lease (opus3069\.voidsworn-run-active).
   const topLevelCache = put(pathFor('opus3069', 'repo/godot/.godot/imported/ship.ctex'), 'non-attempt job cache');
   put(pathFor('opus3069', 'done.txt'), 'PASS\r\n');
   dateTree(pathFor('opus3069'), requeuedTime);
 
-  // Idle job opus3070: finished .godot import with NO live sibling and NO held job lease must be released.
+  // Idle older-tools job opus3070 (no .voidsworn-attempt-active, no live sibling, no held job lease): falls back to job lease and is released.
   const idleDonorAtt = 'out_20261208_080000_80001';
   const idleDonorCache = put(pathFor('opus3070', idleDonorAtt, 'head/godot/.godot/imported/ship.ctex'), 'idle finished import');
   put(pathFor('opus3070', idleDonorAtt, 'head/godot/.godot/imported/ship.md5'), 'source_md5="22222222222222222222222222222222"\r\n');
@@ -1475,6 +1532,8 @@ function checkIssue3431() {
     USERPROFILE: testProfile, PC_TEST_MIRROR: pcMirror, PC_TEST_SOURCE: source,
     PC_TEST_RELAY_SOURCE: source, PC_TEST_RELAY2_SOURCE: source,
     PC_TEST_JANITOR_NOW: nowIso, PC_TEST_SPACE_FREE_MB: String(33 * 1024),
+    PC_TEST_AFTER_ATTEMPT_LEASE_TARGET: pathFor('opus3075', lateDonorAtt),
+    PC_TEST_AFTER_ATTEMPT_LEASE_SIBLING: pathFor('opus3075', lateDonorSibAtt),
     PC_TEST_COMMAND_LINES: [
       `3430 cmd.exe /c "${pathFor('opus3065', 'OPUS3065_TRIM_r6_1a135602.bat')}"`,
       `3431 godot.exe --headless --path "${pathFor('opus3065', runAtt, 'head/godot')}" --import`,
@@ -1501,6 +1560,11 @@ function checkIssue3431() {
   const heldOldCacheDir = dirOf(heldOldCache);
   const donorOldCacheDir = dirOf(donorOldCache);
   const donorNewestCacheDir = dirOf(donorNewestCache);
+  const legacyBatCacheDir = dirOf(legacyBatCache);
+  const legacyHeldJobCacheDir = dirOf(legacyHeldJobCache);
+  const lateDonorCacheDir = dirOf(lateDonorCache);
+  const otherHeldOlderCacheDir = dirOf(otherHeldOlderCache);
+  const otherHeldNewerCacheDir = dirOf(otherHeldNewerCache);
   const topLevelCacheDir = dirOf(topLevelCache);
   const idleDonorCacheDir = dirOf(idleDonorCache);
   const failRecentScratchDir = path.dirname(failRecentScratch);
@@ -1508,9 +1572,8 @@ function checkIssue3431() {
   const reqScratchDir = path.dirname(reqScratch);
   const runScratchDir = path.dirname(runScratch);
 
-  // Start a real child process holding the parent job lease (opus3065\.voidsworn-run-active), the live sibling attempt
-  // lease (runAtt\.voidsworn-attempt-active), the held old attempt lease (heldOldAtt\.voidsworn-attempt-active), and the
-  // non-attempt job lease (opus3069\.voidsworn-run-active) with FileShare.None.
+  // Start a real child process holding the parent job leases (opus3065, opus3069, opus3074), the live sibling attempt
+  // lease (runAtt), the held old attempt lease (heldOldAtt), and the newer other-held donor lease (otherHeldNewerAtt).
   const holderScript = put(path.join(fixture, 'hold3431.ps1'), [
     '$ErrorActionPreference = "Stop"',
     '$handles = [Collections.Generic.List[System.IDisposable]]::new()',
@@ -1532,6 +1595,8 @@ function checkIssue3431() {
     pathFor('opus3065', runAtt, '.voidsworn-attempt-active'),
     pathFor('opus3065', heldOldAtt, '.voidsworn-attempt-active'),
     pathFor('opus3069', '.voidsworn-run-active'),
+    pathFor('opus3074', '.voidsworn-run-active'),
+    pathFor('opus3076', otherHeldNewerAtt, '.voidsworn-attempt-active'),
   ];
   const holder = spawn(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', holderScript], {
     env: { ...process.env, HOLD3431_PATHS: heldPaths.join('|'), HOLD3431_READY: holderReady, HOLD3431_RELEASE: holderRelease },
@@ -1565,12 +1630,16 @@ function checkIssue3431() {
       assert.match(decision(log, dest), /^removed /, log);
     }
     assert.match(decision(log, failOldScratchDir), /FAILED more than 24 hours ago/);
-    assert(exists(pathFor('opus3065', reqAtt, '.voidsworn-attempt-active')), 'janitor created the missing attempt lease on the ended attempt');
+    // Older attempts with no attempt lease file must NEVER get a synthetic .voidsworn-attempt-active created by cleanup.
+    assert(!exists(pathFor('opus3065', legacyBatAtt, '.voidsworn-attempt-active')), 'janitor must not create a missing attempt lease on an older attempt');
+    assert(!exists(pathFor('opus3074', legacyHeldJobAtt, '.voidsworn-attempt-active')), 'janitor must not create a missing attempt lease under a held job lease');
+    assert(!exists(pathFor('opus3070', idleDonorAtt, '.voidsworn-attempt-active')), 'idle older attempt cleanup uses the parent job lease, not a synthetic attempt lease');
 
     // Kept for the right reasons:
     for (const dest of [runCacheDir, runScratchDir, midStepCacheDir, failRecentScratchDir, reqScratchDir,
         batLeafCacheDir, batInnerCacheDir, waiterCacheDir, procCacheDir, soloProcCacheDir, pendingRunCacheDir,
-        heldOldCacheDir, donorNewestCacheDir, topLevelCacheDir]) {
+        heldOldCacheDir, donorNewestCacheDir, legacyBatCacheDir, legacyHeldJobCacheDir, lateDonorCacheDir,
+        otherHeldOlderCacheDir, otherHeldNewerCacheDir, topLevelCacheDir]) {
       assert(exists(dest), `${dest} should be kept\n${log}`);
     }
     assert.match(decision(log, runCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
@@ -1588,6 +1657,12 @@ function checkIssue3431() {
     assert.match(decision(log, pendingRunCacheDir), /^kept .*queue bat names this folder .*q_gpu3066_pending\.bat/);
     assert.match(decision(log, heldOldCacheDir), /^kept .*attempt lease is held or could not be opened/);
     assert.match(decision(log, donorNewestCacheDir), /^kept .*newest ended attempt with finished \.godot import kept as resume donor while sibling runs \(issue 3394\)/);
+    assert.match(decision(log, legacyBatCacheDir), /^kept .*queue bat names this folder .*q_gpu3065r6_trim_1a135602_1208\.bat/);
+    assert.match(decision(log, legacyHeldJobCacheDir), /^kept .*\.voidsworn-run-active/);
+    assert(exists(pathFor('opus3075', lateDonorSibAtt, 'status.txt')), 'late sibling started after first donor check and attempt lease acquisition');
+    assert.match(decision(log, lateDonorCacheDir), /^kept .*newest ended attempt with finished \.godot import kept as resume donor while sibling runs \(issue 3394\)/);
+    assert.match(decision(log, otherHeldOlderCacheDir), /^kept .*newest ended attempt with finished \.godot import kept as resume donor while sibling runs \(issue 3394\)/);
+    assert.match(decision(log, otherHeldNewerCacheDir), /^kept .*attempt lease is held or could not be opened/);
     assert.match(decision(log, topLevelCacheDir), /^kept .*\.voidsworn-run-active/);
   } finally {
     try { fs.writeFileSync(holderRelease, 'done'); } catch {}
@@ -1672,9 +1747,37 @@ function checkIssue3431() {
     assert.equal(jwRes.status, 0, `job_wrap attempt lease test failed:\n${jwRes.stdout}\n${jwRes.stderr}`);
     assert.match(fs.readFileSync(jwProbeLog, 'utf8'), /attempt lease locked/);
     assert.equal(probeLock(path.join(jwAtt, '.voidsworn-attempt-active')), 0, 'job_wrap end released attempt lease');
+
+    // Artoo point 2 (#3431 run 3): JW_KEEP_ATTEMPT_LEASE=1 keeps the attempt lease locked past job_wrap end (for
+    // opus_job_head.bat's post-end cache save, slot release, relay and checkout trim) until release-lease runs.
+    const jwTailAtt = pathFor('opus3073', 'out_20261208_153500_90004');
+    const jwTailLog = path.join(fixture, 'jw3431_tail_probe.txt');
+    const jwTailBat = put(path.join(fixture, 'jw3431_tail.bat'), [
+      '@echo off',
+      'setlocal',
+      `set "JW=${path.join(jwTools, 'job_wrap.bat')}"`,
+      `call "%JW%" init "${jwTailAtt}" "3431" ""`,
+      'if errorlevel 1 exit /b %ERRORLEVEL%',
+      'set "JW_KEEP_ATTEMPT_LEASE=1"',
+      'call "%JW%" end',
+      'set "RC=%ERRORLEVEL%"',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\'; $p = Join-Path $env:JW3431_TAIL_ATT \'.voidsworn-attempt-active\'; try { [IO.File]::Open($p,\'Open\',\'Read\',\'None\').Dispose(); exit 9 } catch [IO.IOException] { Set-Content -LiteralPath $env:JW3431_TAIL_LOG -Value \'attempt lease still locked after end\' }"',
+      'if errorlevel 1 (call "%JW%" release-lease & exit /b 1)',
+      'call "%JW%" release-lease',
+      'exit /b %RC%',
+    ].join('\r\n'));
+    const jwTailRes = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', jwTailBat], {
+      env: { ...env, USERPROFILE: testProfile, JW_TOOLS: jwTools, JW_HASHES: '', JW_NO_REFRESH: '1', JW_NO_JANITOR: '1',
+        PC_GPU_ISSUE: '', JW3431_TAIL_ATT: jwTailAtt, JW3431_TAIL_LOG: jwTailLog },
+      encoding: 'utf8', windowsHide: true, timeout: 60000,
+    });
+    assert.equal(jwTailRes.status, 0, `job_wrap tail lease test failed:\n${jwTailRes.stdout}\n${jwTailRes.stderr}`);
+    assert.match(fs.readFileSync(jwTailLog, 'utf8'), /attempt lease still locked after end/);
+    assert(exists(path.join(jwTailAtt, 'done.txt')), 'done.txt was written before tail release');
+    assert.equal(probeLock(path.join(jwTailAtt, '.voidsworn-attempt-active')), 0, 'release-lease unlocked attempt lease after tail');
   }
 
-  console.log(`PASS #3431: live job bat and held parent lease release ended requeued attempts via attempt lease, keep held/live/failed-under-24h/donor/non-attempt cases, and writers hold .voidsworn-attempt-active (low-space fixture pass ${elapsedMs} ms)`);
+  console.log(`PASS #3431: live job bat and held parent lease release ended current-tools attempts via attempt lease, keep held/live/failed-under-24h/donor/late-donor/other-held-donor/legacy-fallback/non-attempt cases, and writers hold .voidsworn-attempt-active through tail (low-space fixture pass ${elapsedMs} ms)`);
 }
 try {
   if (process.argv.includes('--issue-3431')) {

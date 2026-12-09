@@ -416,6 +416,15 @@ function Test-CleanupAttemptHasFinishedImport($attemptDir) {
   }
   return $false
 }
+function Test-CleanupAttemptLeasePresent($attemptDir) {
+  $leasePath = Join-Path $attemptDir.FullName '.voidsworn-attempt-active'
+  $item = Get-Item -LiteralPath $leasePath -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return $false }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "attempt lease is not a plain file: $leasePath"
+  }
+  return $true
+}
 function Test-CleanupAttemptLeaseHeld($attemptDir) {
   $leasePath = Join-Path $attemptDir.FullName '.voidsworn-attempt-active'
   try {
@@ -424,7 +433,7 @@ function Test-CleanupAttemptLeaseHeld($attemptDir) {
     return $false
   } catch { return $true }
 }
-function Test-CleanupHasLiveSiblingAttempt($jobHome, $attempt, $processes, $checkedAt = [DateTime]::UtcNow) {
+function Test-CleanupHasLiveSiblingAttempt($jobHome, $attempt, $processes, $checkedAt = [DateTime]::UtcNow, $ignoreJobLease = $false) {
   if ($null -eq $processes) { return $true }
   if ($jobHome.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
   foreach ($sib in $jobHome.EnumerateDirectories('out_*')) {
@@ -434,16 +443,20 @@ function Test-CleanupHasLiveSiblingAttempt($jobHome, $attempt, $processes, $chec
     if (-not (Test-EndedCleanupAttempt $sib $processes $checkedAt)) { return $true }
     if (Test-CleanupAttemptLeaseHeld $sib) { return $true }
   }
-  try {
-    $jobProbe = Open-CleanupLock (Join-Path $jobHome.FullName '.voidsworn-run-active') $true
-    if ($jobProbe) { $jobProbe.Dispose() }
-  } catch { return $true }
+  if (-not $ignoreJobLease) {
+    try {
+      $jobProbe = Open-CleanupLock (Join-Path $jobHome.FullName '.voidsworn-run-active') $true
+      if ($jobProbe) { $jobProbe.Dispose() }
+    } catch { return $true }
+  }
   return $false
 }
-function Get-CleanupResumeDonorAttempt($jobHome, $attempt, $processes, $checkedAt = [DateTime]::UtcNow) {
+function Get-CleanupResumeDonorAttempt($jobHome, $attempt, $processes, $checkedAt = [DateTime]::UtcNow, $heldAttempt = $null, $ignoreJobLease = $false) {
   # Issue 3431 / 3394: no cross-attempt resume donor code exists on main yet (3394 PR 3401 covers warm-slot checkpoints
   # only), so keep the newest ended attempt that holds a finished .godot import while a sibling attempt runs.
-  if (-not (Test-CleanupHasLiveSiblingAttempt $jobHome $attempt $processes $checkedAt)) { return $null }
+  # $heldAttempt names an attempt whose attempt lease the caller itself already holds, so it stays eligible while leases
+  # held by any other process are still excluded.
+  if (-not (Test-CleanupHasLiveSiblingAttempt $jobHome $attempt $processes $checkedAt $ignoreJobLease)) { return $null }
   $best = $null
   $bestTime = [DateTime]::MinValue
   foreach ($cand in $jobHome.EnumerateDirectories('out_*')) {
@@ -451,7 +464,9 @@ function Get-CleanupResumeDonorAttempt($jobHome, $attempt, $processes, $checkedA
     if ($cand.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
     $ended = $null
     try { $ended = Get-CleanupEndedOutputResult $cand $checkedAt } catch { continue }
-    if ((Test-CleanupProcessNamesAttempt $cand $processes) -or (Test-CleanupAttemptLeaseHeld $cand)) { continue }
+    if (Test-CleanupProcessNamesAttempt $cand $processes) { continue }
+    $ownHeld = $heldAttempt -and ($cand.FullName -ieq $heldAttempt.FullName)
+    if (-not $ownHeld -and (Test-CleanupAttemptLeaseHeld $cand)) { continue }
     if (-not (Test-CleanupAttemptHasFinishedImport $cand)) { continue }
     if (-not $best -or $ended.Time -gt $bestTime -or
         ($ended.Time -eq $bestTime -and [StringComparer]::OrdinalIgnoreCase.Compare($cand.Name, $best.Name) -gt 0)) {
@@ -463,11 +478,13 @@ function Get-CleanupResumeDonorAttempt($jobHome, $attempt, $processes, $checkedA
 }
 function Assert-NoCleanupScriptReference($pcRoot, $targets, $homes, $processes, $stageRoot = $null, $checkedAt = [DateTime]::UtcNow) {
   # Pending/running queue entries count even without a process. Waiters only count while in a command line.
-  # Issue 3431: for an ended attempt folder (<job>\out_<stamp>\...), a bat or waiter naming only the job folder
-  # keeps only live or unended attempts; naming the attempt folder itself or a path inside it still keeps it.
+  # Issue 3431: for an ended attempt folder (<job>\out_<stamp>\...) that has its own attempt lease file, a bat or waiter
+  # naming only the job folder keeps only live or unended attempts; naming the attempt folder itself or a path inside it
+  # still keeps it. Older attempts with no attempt lease file fall back to the parent job-folder gate.
   $matchTargets = $targets
   $attemptContext = Get-CleanupAttemptContext $targets
-  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $checkedAt)) {
+  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $checkedAt) -and
+      (Test-CleanupAttemptLeasePresent $attemptContext.Attempt)) {
     $matchTargets = @($targets | Where-Object { $_.FullName -ine $attemptContext.JobHome.FullName })
   }
   $patterns = @(foreach ($target in $matchTargets) {
@@ -2361,6 +2378,15 @@ function Open-CleanupLock($path, $existingOnly = $false) {
   if ($existingOnly) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
   return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
 }
+function Open-ExistingCleanupLock($path, $readOnly = $false) {
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (-not $item) { throw "lock file is missing: $path" }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "lock is not a plain file: $path"
+  }
+  $access = if ($readOnly) { 'Read' } else { 'ReadWrite' }
+  return [IO.File]::Open($path, 'Open', $access, 'None')
+}
 function Get-MirrorProcessStart([int]$processId) {
   if ($IsLinux) {
     # .NET converts Linux start ticks to wall time using a boot-time estimate that can differ by reader.
@@ -3827,6 +3853,8 @@ try {
         Active = Join-Path $tmpRoot "voidsworn-attempt-active-$key.txt"
         Ready = if ($token) { Join-Path $tmpRoot "voidsworn-attempt-ready-$token.txt" } else { '' }
         Release = if ($token) { Join-Path $tmpRoot "voidsworn-attempt-release-$token.txt" } else { '' }
+        StdOut = if ($token) { Join-Path $tmpRoot "voidsworn-attempt-out-$token.txt" } else { '' }
+        StdErr = if ($token) { Join-Path $tmpRoot "voidsworn-attempt-err-$token.txt" } else { '' }
       }
     }
     function Assert-PlainSignalFile([string]$signalPath) {
@@ -3863,8 +3891,8 @@ try {
             [IO.File]::Delete($paths.Active)
           }
         } catch {}
-        foreach ($f in @($paths.Ready, $paths.Release)) {
-          try { if (Test-Path -LiteralPath $f -PathType Leaf) { [IO.File]::Delete($f) } } catch {}
+        foreach ($f in @($paths.Ready, $paths.Release, $paths.StdOut, $paths.StdErr)) {
+          try { if ($f -and (Test-Path -LiteralPath $f -PathType Leaf)) { [IO.File]::Delete($f) } } catch {}
         }
         if ($lease) { $lease.Dispose() }
       }
@@ -3887,37 +3915,54 @@ try {
       Assert-PlainSignalFile $paths.Active
       Assert-PlainSignalFile $paths.Ready
       Assert-PlainSignalFile $paths.Release
+      if ($unix) {
+        Assert-PlainSignalFile $paths.StdOut
+        Assert-PlainSignalFile $paths.StdErr
+      }
       $env:PC_ATTEMPT_LEASE_DIR = $attemptDir.FullName
       $env:PC_ATTEMPT_LEASE_TOKEN = $token
       $env:PC_ATTEMPT_LEASE_OWNER = "$owner"
       $env:PC_ATTEMPT_LEASE_OWNER_START = "$ownerStart"
       $exe = (Get-Process -Id $PID).Path
       $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, 'attempt-lease-hold')
-      if ($unix) {
-        $null = Start-Process -FilePath $exe -ArgumentList $argList -RedirectStandardOutput '/dev/null' -RedirectStandardError '/dev/null'
-      } else {
-        $null = Start-Process -WindowStyle Hidden -FilePath $exe -ArgumentList ($argList | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
-      }
-      $until = [DateTime]::UtcNow.AddSeconds(30)
-      $got = ''
-      while ([DateTime]::UtcNow -lt $until) {
-        if (Test-Path -LiteralPath $paths.Ready -PathType Leaf) {
-          $got = [IO.File]::ReadAllText($paths.Ready).Trim()
-          if ($got) { break }
+      try {
+        if ($unix) {
+          $null = Start-Process -FilePath $exe -ArgumentList $argList -RedirectStandardOutput $paths.StdOut -RedirectStandardError $paths.StdErr
+        } else {
+          $null = Start-Process -WindowStyle Hidden -FilePath $exe -ArgumentList ($argList | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
         }
-        Start-Sleep -Milliseconds 100
+        $until = [DateTime]::UtcNow.AddSeconds(30)
+        $got = ''
+        while ([DateTime]::UtcNow -lt $until) {
+          if ((Test-Path -LiteralPath $paths.Ready -PathType Leaf)) {
+            $got = [IO.File]::ReadAllText($paths.Ready).Trim()
+            if ($got) { break }
+          }
+          Start-Sleep -Milliseconds 100
+        }
+        if ($got -notmatch '\Aheld ([0-9]+) ([0-9]+)\z') {
+          try { [IO.File]::WriteAllText($paths.Release, "timeout`r`n") } catch {}
+          $errDetail = ''
+          if ($unix -and (Test-Path -LiteralPath $paths.StdErr -PathType Leaf)) {
+            try { $errDetail = [IO.File]::ReadAllText($paths.StdErr).Trim() } catch {}
+          }
+          if ($errDetail) { throw "could not hold attempt lease for $($attemptDir.FullName) ($got; $errDetail)" }
+          throw "could not hold attempt lease for $($attemptDir.FullName) ($got)"
+        }
+        $holderPid = $Matches[1]
+        if (-not (Test-CleanupAttemptLeaseHeld $attemptDir)) {
+          try { [IO.File]::WriteAllText($paths.Release, "lost`r`n") } catch {}
+          throw "attempt lease was not held for $($attemptDir.FullName)"
+        }
+        Write-Output "attempt lease held for $($attemptDir.FullName) (holder PID $holderPid)"
+        exit 0
+      } finally {
+        if ($unix) {
+          foreach ($f in @($paths.StdOut, $paths.StdErr)) {
+            try { if ((Test-Path -LiteralPath $f -PathType Leaf)) { [IO.File]::Delete($f) } } catch {}
+          }
+        }
       }
-      if ($got -notmatch '\Aheld ([0-9]+) ([0-9]+)\z') {
-        try { [IO.File]::WriteAllText($paths.Release, "timeout`r`n") } catch {}
-        throw "could not hold attempt lease for $($attemptDir.FullName) ($got)"
-      }
-      $holderPid = $Matches[1]
-      if (-not (Test-CleanupAttemptLeaseHeld $attemptDir)) {
-        try { [IO.File]::WriteAllText($paths.Release, "lost`r`n") } catch {}
-        throw "attempt lease was not held for $($attemptDir.FullName)"
-      }
-      Write-Output "attempt lease held for $($attemptDir.FullName) (holder PID $holderPid)"
-      exit 0
     }
     # attempt-lease-release
     $paths = Get-AttemptLeaseSignalPaths $attemptDir.FullName

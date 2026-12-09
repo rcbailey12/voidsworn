@@ -32,6 +32,7 @@ if /i "%~1"=="copy" goto jw_copy
 if /i "%~1"=="fail" goto jw_fail
 if /i "%~1"=="note" goto jw_note
 if /i "%~1"=="end" goto jw_end
+if /i "%~1"=="release-lease" goto jw_release_attempt_lease
 echo job_wrap: unknown command "%~1"
 exit /b 2
 
@@ -49,6 +50,7 @@ set "JW_CONTINUE="
 set "JW_EXPECT="
 set "JW_RC=1"
 set "JW_ATTEMPT_LEASE_ACTIVE="
+set "JW_KEEP_ATTEMPT_LEASE="
 if not defined JW_OUT echo job_wrap: init needs an output folder
 if not defined JW_OUT exit /b 2
 if not exist "%JW_OUT%" mkdir "%JW_OUT%"
@@ -259,20 +261,20 @@ if not defined JW_FAILED goto jw_pass
 >> "%JW_ST%" echo done FAILED: %JW_FAILED%
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo FAILED: %JW_FAILED%
-call :jw_release_attempt_lease
+if not "%JW_KEEP_ATTEMPT_LEASE%"=="1" call :jw_release_attempt_lease
 if defined JW_FAILURE_EXIT exit /b %JW_FAILURE_EXIT%
 exit /b 1
 :jw_end_requeued
 >> "%JW_ST%" echo done: requeued on current tools
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo REQUEUED: requeued on current tools
-call :jw_release_attempt_lease
+if not "%JW_KEEP_ATTEMPT_LEASE%"=="1" call :jw_release_attempt_lease
 exit /b 129
 :jw_pass
 >> "%JW_ST%" echo done PASS
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo PASS
-call :jw_release_attempt_lease
+if not "%JW_KEEP_ATTEMPT_LEASE%"=="1" call :jw_release_attempt_lease
 exit /b 0
 
 rem Issue 1180: start the janitor's after-job cleanup in its own hidden window, so the job ends now and the queue never
@@ -296,6 +298,7 @@ set "JW_ATTEMPT_LEASE_ACTIVE=1"
 exit /b 0
 
 :jw_release_attempt_lease
+set "JW_KEEP_ATTEMPT_LEASE="
 if not "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" exit /b 0
 set "JW_ATTEMPT_LEASE_ACTIVE="
 powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" attempt-lease-release "%JW_OUT%" > nul 2>&1

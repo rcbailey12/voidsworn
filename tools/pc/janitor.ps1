@@ -1032,7 +1032,8 @@ function Assert-EndedOutputIdle($row, $processes) {
   }
   $processTargets = $targets
   $attemptContext = Get-CleanupAttemptContext $targets
-  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now)) {
+  if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now) -and
+      (Test-CleanupAttemptLeasePresent $attemptContext.Attempt)) {
     $processTargets = @($targets | Where-Object { $_.FullName -ine $attemptContext.JobHome.FullName })
   }
   foreach ($target in $processTargets) { Assert-NoProcessUses $target $processes }
@@ -1060,7 +1061,9 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
       $attemptContext = Get-CleanupAttemptContext @($row.Home, $row.Scope, $row.Dir)
       $useAttemptLease = $false
       if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $processes $now)) {
-        $useAttemptLease = $true
+        if (Test-CleanupAttemptLeasePresent $attemptContext.Attempt) {
+          $useAttemptLease = $true
+        }
         $donor = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $processes $now
         if ($donor -and $donor.FullName -ieq $attemptContext.Attempt.FullName) {
           throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
@@ -1071,10 +1074,17 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         $issueLock = Open-CleanupLock (Issue-LockPath $row.Issue $temp) $dryRun
       }
       if ($useAttemptLease) {
-        try { $lease = Open-CleanupLock (Join-Path $attemptContext.Attempt.FullName '.voidsworn-attempt-active') $dryRun }
+        $attemptLeasePath = Join-Path $attemptContext.Attempt.FullName '.voidsworn-attempt-active'
+        try { $lease = Open-ExistingCleanupLock $attemptLeasePath $dryRun }
         catch { throw "attempt lease is held or could not be opened ($($_.Exception.Message))" }
       } else {
         $lease = Open-CleanupLock (Join-Path $row.Home.FullName '.voidsworn-run-active') $dryRun
+      }
+      if ($test -and $useAttemptLease -and $env:PC_TEST_AFTER_ATTEMPT_LEASE_TARGET -and $env:PC_TEST_AFTER_ATTEMPT_LEASE_SIBLING -and
+          ($attemptContext.Attempt.FullName -ieq $env:PC_TEST_AFTER_ATTEMPT_LEASE_TARGET)) {
+        $lateSib = $env:PC_TEST_AFTER_ATTEMPT_LEASE_SIBLING
+        $null = [IO.Directory]::CreateDirectory($lateSib)
+        [IO.File]::WriteAllText((Join-Path $lateSib 'status.txt'), "[12/08/2026 15:55:00] job start`r`n")
       }
       $dir = $row.Dir
       $files = @(Read-OutputInventory $dir)
@@ -1105,8 +1115,9 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
       if (-not $dryRun) {
         $freshProcesses = Get-CommandLines
         Assert-EndedOutputIdle $row $freshProcesses
-        if ($useAttemptLease) {
-          $donorNow = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $freshProcesses $now
+        if ($attemptContext -and (Test-EndedCleanupAttempt $attemptContext.Attempt $freshProcesses $now)) {
+          $heldAttempt = if ($useAttemptLease) { $attemptContext.Attempt } else { $null }
+          $donorNow = Get-CleanupResumeDonorAttempt $attemptContext.JobHome $attemptContext.Attempt $freshProcesses $now $heldAttempt (-not $useAttemptLease)
           if ($donorNow -and $donorNow.FullName -ieq $attemptContext.Attempt.FullName) {
             throw 'newest ended attempt with finished .godot import kept as resume donor while sibling runs (issue 3394)'
           }
