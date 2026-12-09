@@ -39,7 +39,7 @@ if (Test-Path $commitPath) {
 $momentsDir = Join-Path $RunDir 'moments'
 if (-not (Test-Path $momentsDir)) { Write-Output "STITCH FAILED: missing moments folder $momentsDir"; exit 4 }
 
-# Build expected (rowId, cam, frameCount) list from MomentsFile when present, else fallback to the 6x2x150 contract.
+# Build expected (rowId, cam, frameCount) list from MomentsFile when present, else fallback to the 8x2x150 contract.
 $expected = @()
 if ($MomentsFile -and (Test-Path $MomentsFile)) {
   $spec = Get-Content -Raw $MomentsFile | ConvertFrom-Json
@@ -57,6 +57,8 @@ if ($MomentsFile -and (Test-Path $MomentsFile)) {
     'c3303_hullbreaker_death_clip',
     'c3303_eclipse_death_clip',
     'c3303_glasswright_death_clip',
+    'c3303_sunward_death_clip',
+    'c3303_chorus_death_clip',
     'c3303_wing_death_clip',
     'c3303_station_fall_clip'
   )
@@ -68,6 +70,8 @@ if ($MomentsFile -and (Test-Path $MomentsFile)) {
 }
 if (-not $expected.Count) { Write-Output 'STITCH FAILED: no expected clip rows resolved'; exit 4 }
 
+$ffprobe = Join-Path (Split-Path -Parent $Ffmpeg) 'ffprobe.exe'
+if (-not (Test-Path $ffprobe)) { $ffprobe = (Get-Command ffprobe.exe -EA 0).Source }
 $out = Join-Path $Home3303 ("clips_" + $s8)
 New-Item -ItemType Directory -Force $out | Out-Null
 $font = 'C\:/Windows/Fonts/consola.ttf'
@@ -93,19 +97,68 @@ foreach ($item in $expected) {
   $ship = if ($m.Success) { $m.Groups[1].Value } else { $item.Id }
   $cam = $item.Cam
   $mp4 = Join-Path $out ("3303_{0}_cam{1}_{2}.mp4" -f $ship, $cam, $s8)
+  $tmpMp4 = Join-Path $out (".tmp_3303_{0}_cam{1}_{2}_{3}.mp4" -f $ship, $cam, $s8, ([guid]::NewGuid().ToString('N').Substring(0, 8)))
   $txt = "$ship cam $cam $s8"
   $vf = "scale=1280:-2,drawtext=fontfile='$font':text='$txt':x=16:y=16:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=6"
-  & $Ffmpeg -hide_banner -loglevel error -y -framerate 30 -i (Join-Path $dirPath 'f%03d.png') -vf $vf -c:v libx264 -pix_fmt yuv420p -crf 16 $mp4 2>&1 | Out-Null
   $how = 'stamped'
-  if (-not (Test-Path $mp4) -or (Get-Item $mp4).Length -lt 1000) {
-    & $Ffmpeg -hide_banner -loglevel error -y -framerate 30 -i (Join-Path $dirPath 'f%03d.png') -vf 'scale=1280:-2' -c:v libx264 -pix_fmt yuv420p -crf 16 $mp4 2>&1 | Out-Null
-    $how = 'name only (drawtext failed)'
-  }
-  if ((Test-Path $mp4) -and (Get-Item $mp4).Length -ge 1000) {
-    Write-Output "CLIP OK $([IO.Path]::GetFileName($mp4)) $($pngs.Count)/$($item.Frames) frames, label $how"
-  } else {
-    Write-Output "CLIP FAILED $folderName : no mp4"
-    $bad++
+  $encRc = 1
+  $encOut = @()
+  try {
+    $encOut = @(& $Ffmpeg -hide_banner -loglevel error -xerror -y -framerate 30 -i (Join-Path $dirPath 'f%03d.png') -frames:v $item.Frames -vf $vf -c:v libx264 -pix_fmt yuv420p -crf 16 $tmpMp4 2>&1)
+    $encRc = $LASTEXITCODE
+    if ($encRc -ne 0) {
+      $errJoined = ($encOut | ForEach-Object { "$_" }) -join ' '
+      if ($errJoined -match 'drawtext|freetype|fontconfig|fontfile') {
+        if (Test-Path $tmpMp4) { Remove-Item -LiteralPath $tmpMp4 -Force -EA 0 }
+        $how = 'name only (drawtext failed)'
+        $encOut = @(& $Ffmpeg -hide_banner -loglevel error -xerror -y -framerate 30 -i (Join-Path $dirPath 'f%03d.png') -frames:v $item.Frames -vf 'scale=1280:-2' -c:v libx264 -pix_fmt yuv420p -crf 16 $tmpMp4 2>&1)
+        $encRc = $LASTEXITCODE
+      }
+    }
+    if ($encRc -ne 0) {
+      $tail = (($encOut | Select-Object -Last 6) | ForEach-Object { "$_" }) -join ' | '
+      Write-Output "CLIP FAILED $folderName : ffmpeg exit $encRc ($tail)"
+      $bad++
+      continue
+    }
+    if (-not (Test-Path $tmpMp4) -or (Get-Item -LiteralPath $tmpMp4).Length -lt 1000) {
+      Write-Output "CLIP FAILED $folderName : encoded temp mp4 missing or empty"
+      $bad++
+      continue
+    }
+    $encodedFrames = -1
+    if ($ffprobe -and (Test-Path $ffprobe)) {
+      $probeOut = @(& $ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nokey=1:noprint_wrappers=1 $tmpMp4 2>&1)
+      $probeRc = $LASTEXITCODE
+      $probeStr = (($probeOut | Select-Object -First 1) -as [string])
+      if ($probeRc -ne 0 -or -not ($probeStr -and $probeStr.Trim() -match '^\d+$')) {
+        $ptail = (($probeOut | Select-Object -Last 4) | ForEach-Object { "$_" }) -join ' | '
+        Write-Output "CLIP FAILED $folderName : ffprobe exit $probeRc ($ptail)"
+        $bad++
+        continue
+      }
+      $encodedFrames = [int]$probeStr.Trim()
+    } else {
+      $decOut = @(& $Ffmpeg -hide_banner -v info -i $tmpMp4 -f null - 2>&1)
+      $decRc = $LASTEXITCODE
+      $decText = ($decOut | ForEach-Object { "$_" }) -join "`n"
+      $fm = [regex]::Matches($decText, 'frame=\s*(\d+)')
+      if ($decRc -ne 0 -or $fm.Count -eq 0) {
+        Write-Output "CLIP FAILED $folderName : decode frame verification failed (exit $decRc)"
+        $bad++
+        continue
+      }
+      $encodedFrames = [int]$fm[$fm.Count - 1].Groups[1].Value
+    }
+    if ($encodedFrames -ne $item.Frames) {
+      Write-Output "CLIP FAILED $folderName : encoded $encodedFrames frames, expected $($item.Frames)"
+      $bad++
+      continue
+    }
+    Move-Item -LiteralPath $tmpMp4 -Destination $mp4 -Force
+    Write-Output "CLIP OK $([IO.Path]::GetFileName($mp4)) $encodedFrames/$($item.Frames) frames, label $how"
+  } finally {
+    if (Test-Path $tmpMp4) { Remove-Item -LiteralPath $tmpMp4 -Force -EA 0 }
   }
 }
 if ($bad) { Write-Output "STITCH FAILED: $bad of $($expected.Count) clips"; exit 5 }
