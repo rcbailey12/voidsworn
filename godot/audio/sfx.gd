@@ -1022,6 +1022,12 @@ func stop_all() -> void:
 	_duck_until = 0.0
 	_quiet_db = 0.0
 	_quiet_until = 0.0
+	_ambient_duck = 0.0
+	_ambient_duck_until = 0.0
+	if not silent:
+		var amb := AudioServer.get_bus_index("ambient")
+		if amb >= 0:
+			AudioServer.set_bus_volume_db(amb, linear_to_db(BUSES["ambient"]))
 	death_beat(false)
 	_cancelled_tags.clear()   # issue 1237 (Neon F7.5): the battle's cancelled death tags no longer pile up
 	for v in active + by_cue.get("engine", []):
