@@ -194,6 +194,17 @@ function Parse-IsoUtc([string]$Value, [string]$FieldName) {
 
 function ConvertTo-OrderedData($Obj) {
   if ($null -eq $Obj) { return $null }
+  if ($Obj -is [DateTimeOffset]) {
+    return (Format-IsoUtc $Obj)
+  }
+  if ($Obj -is [DateTime]) {
+    $utcDt = if ($Obj.Kind -eq [DateTimeKind]::Unspecified) {
+      [DateTime]::SpecifyKind($Obj, [DateTimeKind]::Utc)
+    } else {
+      $Obj.ToUniversalTime()
+    }
+    return (Format-IsoUtc ([DateTimeOffset]$utcDt))
+  }
   if ($Obj -is [System.Collections.IDictionary]) {
     $out = [ordered]@{}
     foreach ($k in $Obj.Keys) {
