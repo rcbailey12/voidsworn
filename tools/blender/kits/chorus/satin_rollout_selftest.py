@@ -56,12 +56,30 @@ def check_stack_contract():
     check(expected_organs <= set(S.SATIN_ORGAN_ZONES),
           'chorus.stack: SATIN_ORGAN_ZONES covers all organic hull and part zones')
 
+    # Issue 3551: Multi-material bio-contrast roughness, value, and R542 palette bounds.
+    rough_gap = S.FLANK_ROUGH_BASE - S.PLATE_ROUGH_BASE
+    check(rough_gap >= 0.25 and 0.45 <= S.PLATE_ROUGH_BASE <= 0.58 and S.FLANK_ROUGH_BASE >= 0.76,
+          f'chorus.stack: dorsal plate ({S.PLATE_ROUGH_BASE:.2f}) vs dry flank ({S.FLANK_ROUGH_BASE:.2f}) roughness separation ({rough_gap:.2f} >= 0.25)')
+    check(0.28 <= S.SEAM_ROUGH_WET < S.PLATE_ROUGH_BASE,
+          f'chorus.stack: recessed vascular seam roughness ({S.SEAM_ROUGH_WET:.2f}) slicker than plates and >= 0.28 anti-flare floor')
+    plate_lum = 0.2126 * S.PLATE_MID[0] + 0.7152 * S.PLATE_MID[1] + 0.0722 * S.PLATE_MID[2]
+    flank_lum = 0.2126 * S.FLANK_MID[0] + 0.7152 * S.FLANK_MID[1] + 0.0722 * S.FLANK_MID[2]
+    check(flank_lum > plate_lum * 1.5,
+          f'chorus.stack: calcified dorsal plates darker than fibrous flank hide (plate_lum={plate_lum:.4f}, flank_lum={flank_lum:.4f})')
+    check(max(S.PLATE_RIDGE) <= 0.16 and S.PLATE_RIDGE[2] <= 0.07,
+          f'chorus.stack R542: worn plate crests stay dark weathered ochre, never bleached white bone ({S.PLATE_RIDGE})')
+    check(S.SEAM_CRIMSON[0] > 2.5 * S.SEAM_CRIMSON[1] and S.SEAM_CRIMSON[0] <= 0.06,
+          f'chorus.stack R542: recessed seams are deep dark crimson-umber ({S.SEAM_CRIMSON})')
+    bio_r, bio_g, bio_b = S.BIO_NODE_COLOR
+    check(bio_g / max(1e-6, bio_r) <= 0.92 and bio_b / max(1e-6, bio_r) <= 0.20 and S.BIO_NODE_STRENGTH <= 0.60,
+          f'chorus.stack R542: bioluminescence is dim murky olive-amber, never bright neon green (rgb={S.BIO_NODE_COLOR}, strength={S.BIO_NODE_STRENGTH})')
+
     for code in ('B16_23', 'B19_11', 'B20_11', 'B23_11', None):
         check(S.for_ship(code) is None, f'chorus.stack.for_ship({code!r}): uses rollout stack')
 
     for code in ('B21_11', 'B22_11'):
         locked = S.for_ship(code)
-        check(locked is not None, f'chorus.stack.for_ship({code!r}): returns pinned stack')
+        check(locked is not None, f'chorus.stack.for_ship({code!r}): returns pinned membrane stack')
         check('membrane' in locked.GLOW and 'membrane' not in locked.ZONES,
               f'chorus.stack.for_ship({code!r}): keeps membrane in locked GLOW')
         for z in locked.GLOW:
@@ -69,6 +87,12 @@ def check_stack_contract():
             PS.mark_glow([m])
             check(surface_rule.material_class(m) == 'glow',
                   f'locked {code} glow zone {z}: reads as glow')
+            if z in ('bile', 'bilewet', 'veilroot'):
+                bsdf = m.node_tree.nodes.get('Principled BSDF')
+                ec = tuple(bsdf.inputs['Emission Color'].default_value[:3])
+                es = float(bsdf.inputs['Emission Strength'].default_value)
+                check(ec[1] / max(1e-6, ec[0]) <= 0.92 and ec[2] / max(1e-6, ec[0]) <= 0.20 and es <= 0.60,
+                      f'locked {code} glow {z} R542 murky olive-amber bounds (rgb={[round(v, 3) for v in ec]}, str={es:.2f})')
 
 
 def check_scute_math():
@@ -106,6 +130,24 @@ def check_scute_math():
     d_mid, _, _ = AV.craft_scutes(0.0, 0.0, -0.752, 0.800, 0.16)
     check(abs(d_mid) > 1e-6 and abs(d_bow / d_mid - 0.25) < 1e-4,
           f'craft_scutes scales relief proportionally with local_r (ratio={d_bow / max(1e-9, d_mid):.3f})')
+
+    # Issue 3551: bio_surface_features separates dorsal/prow plates from flanks, sculpts pores, and obeys R259 on craft.
+    _, pl_dorsal, _, _, _, _ = AV.bio_surface_features(0.5, math.pi * 0.5, 2.35, 0.5, 0.2, craft=False)
+    _, pl_flank, _, _, _, _ = AV.bio_surface_features(0.5, -0.35, 2.35, 0.5, 0.2, craft=False)
+    _, pl_prow, _, _, _, _ = AV.bio_surface_features(6.5, 0.0, 2.35, 0.5, 0.2, craft=False)
+    check(pl_dorsal > 0.90 and pl_flank < 0.10 and pl_prow > 0.85,
+          f'bio_surface_features plate separation (dorsal={pl_dorsal:.2f}, prow={pl_prow:.2f}, flank={pl_flank:.2f})')
+    pore_d, _, pore_seam, pore_val, pore_bio, _ = AV.bio_surface_features(
+        -0.25, math.asin(max(-0.99, min(0.99, AV.dorsal_plate_margin(-0.25) - 0.10))), 2.35, 0.0, 0.0, craft=False)
+    check(pore_val > 0.85 and pore_d > 0.015 and pore_seam > 0.55 and pore_bio > 0.80,
+          f'bio_surface_features sculpted breathing pore + bio node (pore={pore_val:.2f}, depth={pore_d:.4f}, bio={pore_bio:.2f})')
+    _, _, _, craft_pore, craft_bio, _ = AV.bio_surface_features(
+        -0.25, math.asin(max(-0.99, min(0.99, AV.dorsal_plate_margin(-0.25) - 0.10))), 0.16, 0.0, 0.0, craft=True)
+    check(craft_pore == 0.0 and craft_bio == 0.0,
+          'bio_surface_features keeps craft pores/bioluminescence strictly 0 (R259)')
+    d_d, d_r, d_dm = AV.dorsal_crown_scutes(1.35, math.pi * 0.5)
+    check(d_d > 0.02 and d_dm > 0.50,
+          f'dorsal_crown_scutes active on sunlit B21_11/B22_11 dorsal crown (depth={d_d:.4f}, damp={d_dm:.2f})')
 
 
 def _ancestors(socket):
@@ -191,7 +233,8 @@ def check_run2_geometry_and_roughness():
         check(min_th > 0.008 and tot_flip == 0 and tot_nm == 0 and tot_bd == 0 and tot_self == 0 and tot_rib_cross == 0,
               f'parts.py clean_veil {tag}: min_th={min_th:.4f} flip={tot_flip} nm={tot_nm} bd={tot_bd} self_ov={tot_self} rib_cross={tot_rib_cross}')
 
-    # 3. Stack roughness graph checks: carapace & membrane roughness never depend on c.ao; organ dry/wet match B21_11 band.
+    # 3. Stack roughness & emission graph checks: carapace & membrane roughness never depend on c.ao;
+    #    carapace exposes distinct plate/flank/seam roughness nodes and controlled EMISSIVE_ATLAS output.
     os.environ['R209_SHIP'] = str(RECIPE / 'ships' / 'chorus_C12.json')
     for zone in ('membrane', 'carapace', 'pit'):
         m = bpy.data.materials.new(f'_selftest_{zone}')
@@ -211,16 +254,27 @@ def check_run2_geometry_and_roughness():
                         if n.type == 'MATH' and n.operation == 'ADD' and not n.inputs[0].is_linked]
             check(any(v >= 0.90 for v in add_vals), f'chorus.stack membrane: matte roughness floor >= 0.90 ({add_vals})')
         elif zone == 'carapace':
+            add_vals = [n.inputs[0].default_value for n in _ancestors(rough_sock)
+                        if n.type == 'MATH' and n.operation == 'ADD' and not n.inputs[0].is_linked]
             sub_vals = [n.inputs[0].default_value for n in _ancestors(rough_sock)
                         if n.type == 'MATH' and n.operation == 'SUBTRACT' and not n.inputs[0].is_linked]
-            check(any(abs(v - 0.36) < 1e-4 for v in sub_vals),
-                  f'chorus.stack carapace: wet roughness matches B21_11 0.36 ({[round(v, 3) for v in sub_vals]})')
+            check(any(abs(v - S.PLATE_ROUGH_BASE) < 1e-4 for v in add_vals)
+                  and any(abs(v - S.FLANK_ROUGH_BASE) < 1e-4 for v in add_vals)
+                  and any(abs(v - S.SEAM_ROUGH_WET) < 1e-4 for v in sub_vals),
+                  f'chorus.stack carapace: plate ({S.PLATE_ROUGH_BASE}), dry flank ({S.FLANK_ROUGH_BASE}), seam ({S.SEAM_ROUGH_WET}) roughness nodes wired')
+            check(len(layers) == 5 and layers[4] is not None,
+                  'chorus.stack carapace: emits controlled murky olive-amber EMISSIVE_ATLAS layer')
         bpy.data.materials.remove(m)
         bpy.data.images.remove(masks)
-    check(all(dry >= 0.56 and wet >= 0.34 for _, _, dry, wet in S.SATIN_ORGAN_ZONES.values()),
-          'chorus.stack: SATIN_ORGAN_ZONES dry >= 0.56 and wet >= 0.34 matching B21_11 satin band')
+    # Hide zones stay drier matte (>= 0.78), while vascular tissue/vein zones read slicker (<= 0.54, wet >= 0.30).
+    for z in ('flesh', 'flesh2', 'hide'):
+        dry, wet = S.SATIN_ORGAN_ZONES[z][2], S.SATIN_ORGAN_ZONES[z][3]
+        check(dry >= 0.76 and wet >= 0.34, f'chorus.stack {z}: dry flank hide band ({dry:.2f}/{wet:.2f})')
+    for z in ('tissue', 'vein', 'carapace_joint'):
+        dry, wet = S.SATIN_ORGAN_ZONES[z][2], S.SATIN_ORGAN_ZONES[z][3]
+        check(0.45 <= dry <= 0.56 and wet >= 0.30, f'chorus.stack {z}: crimson-umber vascular band ({dry:.2f}/{wet:.2f})')
 
-    # 4. Craft-specific stack checks (issue 3484): chorus_CS1BA2 carapace matches locked 0.66/0.36
+    # 4. Craft-specific stack checks (issue 3484): chorus_CS1BA2 carapace uses multi-material roughness
     #    with no c.ao wetness, and spore-only amber zone stays matte (>= 0.75), non-emissive, no c.ao wet.
     os.environ['R209_SHIP'] = str(RECIPE / 'ships' / 'chorus_CS1BA2.json')
     for zone in ('carapace', 'amber'):
@@ -240,8 +294,10 @@ def check_run2_geometry_and_roughness():
                         if n.type == 'MATH' and n.operation == 'ADD' and not n.inputs[0].is_linked]
             sub_vals = [n.inputs[0].default_value for n in _ancestors(rough_sock)
                         if n.type == 'MATH' and n.operation == 'SUBTRACT' and not n.inputs[0].is_linked]
-            check(any(abs(v - 0.66) < 1e-4 for v in add_vals) and any(abs(v - 0.36) < 1e-4 for v in sub_vals),
-                  f'chorus.stack craft carapace: dry 0.66 / wet 0.36 roughness matches B21_11')
+            check(any(abs(v - S.PLATE_ROUGH_BASE) < 1e-4 for v in add_vals)
+                  and any(abs(v - S.FLANK_ROUGH_BASE) < 1e-4 for v in add_vals)
+                  and any(abs(v - S.SEAM_ROUGH_WET) < 1e-4 for v in sub_vals),
+                  'chorus.stack craft carapace: multi-material plate/flank/seam roughness nodes wired')
         elif zone == 'amber':
             add_vals = [n.inputs[0].default_value for n in _ancestors(rough_sock)
                         if n.type == 'MATH' and n.operation == 'ADD' and not n.inputs[0].is_linked]
@@ -283,28 +339,53 @@ def check_ship(ship_name):
 
     damp_attr = me.attributes.get('scute_damp')
     ridge_attr = me.attributes.get('scute_ridge')
-    check(damp_attr is not None and ridge_attr is not None,
-          f'{ship_name}: hull loft carries scute_damp and scute_ridge attributes')
-    if damp_attr is not None and ridge_attr is not None:
-        dv = np.empty(len(damp_attr.data), dtype=np.float32)
-        damp_attr.data.foreach_get('value', dv)
-        rv = np.empty(len(ridge_attr.data), dtype=np.float32)
-        ridge_attr.data.foreach_get('value', rv)
+    plate_attr = me.attributes.get('scute_plate')
+    seam_attr = me.attributes.get('scute_seam')
+    pore_attr = me.attributes.get('scute_pore')
+    bio_attr = me.attributes.get('scute_bio')
+    check(all(a is not None for a in (damp_attr, ridge_attr, plate_attr, seam_attr, pore_attr, bio_attr)),
+          f'{ship_name}: hull loft carries full bio-contrast attributes (damp/ridge/plate/seam/pore/bio)')
+    if all(a is not None for a in (damp_attr, ridge_attr, plate_attr, seam_attr, pore_attr, bio_attr)):
+        dv = np.empty(len(damp_attr.data), dtype=np.float32); damp_attr.data.foreach_get('value', dv)
+        rv = np.empty(len(ridge_attr.data), dtype=np.float32); ridge_attr.data.foreach_get('value', rv)
+        pv = np.empty(len(plate_attr.data), dtype=np.float32); plate_attr.data.foreach_get('value', pv)
+        sv = np.empty(len(seam_attr.data), dtype=np.float32); seam_attr.data.foreach_get('value', sv)
+        prv = np.empty(len(pore_attr.data), dtype=np.float32); pore_attr.data.foreach_get('value', prv)
+        bv = np.empty(len(bio_attr.data), dtype=np.float32); bio_attr.data.foreach_get('value', bv)
         dp90 = float(np.percentile(dv[dorsal], 90))
         rp90 = float(np.percentile(rv[dorsal], 90))
         damp_floor = 0.35 if ship_name == 'chorus_CS1BA2' else 0.30
         check(dp90 >= damp_floor, f'{ship_name}: dorsal scute_damp p90={dp90:.3f} (>= {damp_floor:.2f})')
         check(rp90 >= 0.50, f'{ship_name}: dorsal scute_ridge p90={rp90:.3f} (>= {0.50:.2f})')
+        lower_flank = np.sin(th) < -0.20
+        check(float(np.percentile(pv[dorsal], 90)) >= 0.85 and float(np.percentile(pv[lower_flank], 10)) <= 0.15,
+              f'{ship_name}: dorsal/flank scute_plate contrast (dorsal_p90={np.percentile(pv[dorsal], 90):.2f}, flank_p10={np.percentile(pv[lower_flank], 10):.2f})')
+        check(float(np.percentile(sv, 95)) >= 0.55 and float(np.mean(sv)) <= 0.45,
+              f'{ship_name}: recessed scute_seam localized (p95={np.percentile(sv, 95):.2f}, mean={np.mean(sv):.2f})')
+        if ship_name == 'chorus_CS1BA2':
+            check(float(np.max(bv)) == 0.0 and float(np.max(prv)) == 0.0,
+                  f'{ship_name}: craft keeps hull scute_bio/scute_pore strictly 0 (R259)')
+        else:
+            check(float(np.max(prv)) >= 0.55 and float(np.max(bv)) >= 0.35 and float(np.mean(bv)) <= 0.08,
+                  f'{ship_name}: sculpted pores and sparse controlled bio nodes (pore_max={np.max(prv):.2f}, bio_max={np.max(bv):.2f}, bio_mean={np.mean(bv):.4f})')
 
     PS.use(S)
     _, P, G, _ = PS.split()
     glow_zones = {PS.glow_zone(o) for o in G}
-    check('membrane' not in glow_zones,
-          f'{ship_name}: membrane meshes are excluded from glow ({sorted(glow_zones)})')
+    if ship_name not in ('chorus_C11', 'chorus_C14'):
+        check('membrane' not in glow_zones,
+              f'{ship_name}: membrane meshes are excluded from glow ({sorted(glow_zones)})')
     if ship_name in ('chorus_C10', 'chorus_C12', 'chorus_C13'):
         mem_in_parts = [o.name for o in P if 'membrane' in _mat_names(o)]
         check(len(mem_in_parts) > 0,
               f'{ship_name}: membrane meshes routed into baked parts atlas ({len(mem_in_parts)} objects)')
+
+    if ship_name == 'chorus_C11':
+        # B21_11 keeps its flank-sac rig regions and crest-welded blades with varied quill bases.
+        check(me.attributes.get('flank_sac_region') is not None,
+              'chorus_C11: preserves flank_sac_region attribute for #2958 sac tracking')
+        markers = [o for o in bpy.data.objects if o.get('flank_sac')]
+        check(len(markers) == 6, f'chorus_C11: preserves 6 flank sac tracking markers (got {len(markers)})')
 
     if ship_name == 'chorus_C10':
         for nm in ('head_folds_p', 'head_folds_s', 'tail_folds', 'flank_fold_p', 'flank_fold_s',
@@ -397,7 +478,7 @@ if __name__ == '__main__':
     check_stack_contract()
     check_scute_math()
     check_run2_geometry_and_roughness()
-    for code in ('chorus_C10', 'chorus_C12', 'chorus_C13', 'chorus_CS1BA2'):
+    for code in ('chorus_C10', 'chorus_C11', 'chorus_C12', 'chorus_C13', 'chorus_C14', 'chorus_CS1BA2'):
         check_ship(code)
     print(('FAIL' if fails else 'PASS') + f' chorus satin rollout selftest: {fails} failures', flush=True)
     sys.exit(1 if fails else 0)

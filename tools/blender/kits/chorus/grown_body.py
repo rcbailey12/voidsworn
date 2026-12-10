@@ -179,15 +179,22 @@ def finish_body(K, skin, old_face):
     if len(ends) != 2:
         bm.free()
         raise ValueError('B21_11 grown skin needs the two stock loft end rings')
-    fields = {key: bm.verts.layers.float[key] for key in ('scute_tone', 'scute_progress', 'scute_ridge', 'scute_damp')}
+    fields = {key: bm.verts.layers.float[key] for key in (
+        'scute_tone', 'scute_progress', 'scute_ridge', 'scute_damp',
+        'scute_plate', 'scute_seam', 'scute_pore', 'scute_bio')}
     weights = bm.verts.layers.deform.active
     liner = skin.vertex_groups['spine_liner_thickness'].index
 
-    def vertex(co, damp, thickness):
+    def vertex(co, damp, thickness, plate=0., seam=0., ridge=0., bio=0.):
         vert = bm.verts.new(co)
         vert[fields['scute_tone']] = .48 + .17 * math.sin(.94 * co.x + .61 * co.z)
         vert[fields['scute_progress']] = .76
+        vert[fields['scute_ridge']] = ridge
         vert[fields['scute_damp']] = damp
+        vert[fields['scute_plate']] = plate
+        vert[fields['scute_seam']] = seam
+        vert[fields['scute_pore']] = 0.
+        vert[fields['scute_bio']] = bio
         vert[weights][liner] = thickness
         return vert
 
@@ -216,14 +223,19 @@ def finish_body(K, skin, old_face):
     def end_surface(rim, centre, r, bow, eps=0.):
         y, z = centre.y + (rim.y - centre.y) * r, centre.z + (rim.z - centre.z) * r
         damp, thickness = 0., 1.
+        plate, seam, ridge, bio = 0., 0., 0., 0.
         if bow:
             # The old dome's overall projection, but it lands on the actual
             # loft edge. Compose the throat cuts into that piece of skin.
             x = rim.x + (stock_bow - rim.x) * nose_profile(r, eps)
             theta = math.atan2(z - centre.z, y - centre.y)
-            relief, _, wet = grown_scutes(rim.x + 1.45 * (1 - r), theta)
+            relief, s_ridge, wet = grown_scutes(rim.x + 1.45 * (1 - r), theta)
             x -= relief * ease((1 - r) / .16) * ease(r / .20)
             damp = wet * .58 * ease((1 - r) / .17)
+            # Hardened prow chitin brow shield over the upper/outer face dome, tapering into softer jaw skin below.
+            plate = ease((math.sin(theta) + .42) / .65) * ease((1.02 - r) / .14)
+            ridge = max(s_ridge * .55, plate * .45 * ease((.78 - r) / .35))
+            seam = ease((damp - .30) / .50)
             for p, width, muzzle, bore in mouths:
                 reach = math.hypot(y - muzzle.y, z - muzzle.z) / bore
                 d = math.hypot(y - p.y, (z - p.z) * 1.08)
@@ -246,6 +258,10 @@ def finish_body(K, skin, old_face):
                 floor = muzzle.x - .05 - .15 * max(0., 1 - reach * reach)
                 x += min(0., floor - x) * ease((1.42 - reach) / .42)
                 damp = max(damp, blend * bowl)
+                ring_groove = min(1., rings / .065) * ease((1 - r) / .13) * ease(r / .04)
+                plate *= (1. - .80 * blend * bowl)
+                seam = max(seam, blend * bowl * .95, ring_groove * .85)
+                bio = max(bio, .40 * blend * ease((bowl - .62) / .34))
                 # Issue 3018: .80 still left the inward liner showing as
                 # teeth along the throat rim. Thin it like the sac mouths.
                 thickness = min(thickness, 1 - .92 * blend)
@@ -254,6 +270,8 @@ def finish_body(K, skin, old_face):
             # Roll the flank into the tail membrane before the vent mouths.
             # Each exit is a depression in that membrane, not a nozzle on a cap.
             x = rim.x - .32 * max(0., 1 - r * r) ** .50
+            theta = math.atan2(z - centre.z, y - centre.y)
+            plate = .35 * ease((math.sin(theta) - .10) / .55) * ease((r - .25) / .40)
             for p, width in vents:
                 dy, dz = y - p.y, z - p.z
                 angle = math.atan2(dz, dy)
@@ -263,8 +281,10 @@ def finish_body(K, skin, old_face):
                 lip = (.018 + .015 * math.cos(3 * angle)) * math.exp(-((d - .99) / .24) ** 2)
                 x += blend * (p.x - lip + .18 * hollow - x)
                 damp = max(damp, blend * hollow)
+                seam = max(seam, blend * hollow * .92)
+                bio = max(bio, .35 * blend * ease((hollow - .65) / .32))
                 thickness = min(thickness, 1 - .82 * blend)
-        return Vector((x, y, z)), damp, thickness
+        return Vector((x, y, z)), damp, thickness, plate, seam, ridge, bio
 
     for face, bow in zip(ends, (False, True)):
         rim = list(face.verts)

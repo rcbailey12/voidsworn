@@ -56,6 +56,137 @@ def ease(value):
     return t * t * (3 - 2 * t)
 
 
+# Issue 3551: real sculpted anatomical relief and zone masks for Chorus exteriors
+# (R558 one model, zero painted-on detail; R542 palette bounds).
+# Breathing/sensory pore stations along the scalloped dorsal-shoulder plate margin:
+# (normalized station u in [-5.45, 7.90], angular offset below plate margin, radius, bio_lit).
+BIO_PORES = (
+    (-4.15, -.11, .28, False),
+    (-2.95, -.09, .32, True),
+    (-1.60, -.12, .27, False),
+    (-.25, -.10, .34, True),
+    (1.20, -.11, .29, False),
+    (2.55, -.09, .33, True),
+    (3.95, -.12, .28, False),
+    (5.30, -.10, .31, True),
+    (6.45, -.11, .26, False),
+)
+
+# Segmented dorsal carapace plate stations (wrapping across the sunlit dorsal crown
+# and prow shield so B21_11 / B22_11 and fleet hulls share crisp stepped chitin shields).
+DORSAL_PLATES = (
+    (-4.55, .44, .058),
+    (-3.20, .48, .064),
+    (-1.75, .52, .068),
+    (-.20, .50, .066),
+    (1.35, .48, .065),
+    (2.85, .52, .068),
+    (4.35, .46, .062),
+    (5.75, .42, .054),
+    (6.95, .36, .044),
+)
+
+
+def dorsal_plate_margin(u):
+    """Scalloped dorsal-to-flank carapace margin in sin(th), lowering toward the armored prow."""
+    prow_drop = .52 * ease((u - 3.3) / 3.4)
+    scallop = .11 * math.sin(2.45 * u + .45) + .065 * math.cos(4.15 * u - .30)
+    return .26 + scallop - prow_drop
+
+
+def bio_surface_features(u, th, local_r, ridge, damp, craft=False):
+    """Compute real sculpted surface relief and anatomical attributes for Chorus skin.
+
+    Returns (extra_depth, plate, seam, pore, bio, plate_tone):
+      - extra_depth: signed radial recess (>0 recesses inward, <0 raises subtle lip)
+        combining the scalloped shoulder-margin groove/lip, deeper narrow inter-plate
+        vascular channel, and recessed breathing/sensory pore cups (R558).
+      - plate: 0..1 mask separating hardened calcified dorsal & prow chitin armor
+        plates (1.0) from drier striated fibrous flank skin (0.0).
+      - seam: 0..1 mask for deep recessed dark crimson-umber vascular/sinew seams
+        between shell plates and along the dorsal-to-flank margin.
+      - pore: 0..1 mask for sculpted breathing/sensory pore cups.
+      - bio: 0..1 mask for controlled sparse murky olive-amber bioluminescent nodes
+        nestled deep inside selected pore centers (strictly 0 on craft per R259).
+      - plate_tone: 0..1 stepped per-plate tonal shift so neighboring shields read as
+        distinct overlapping plates rather than one continuous smeared gradient.
+    """
+    s = math.sin(th)
+    margin = dorsal_plate_margin(u)
+    dist_margin = s - margin
+    # Hardened dorsal & prow chitin plate shield vs drier striated flank skin.
+    plate = ease((dist_margin + .06) / .16)
+    # Sculpted overhanging carapace lip just above the margin + recessed vascular groove along it.
+    margin_groove = math.exp(-((dist_margin + .025) / .055) ** 2)
+    margin_lip = math.exp(-((dist_margin - .075) / .070) ** 2)
+
+    # Stepped per-plate tonal ID aligned with scute/plate intervals along u.
+    band_pos = (u + .42 * (1. - s) + .12 * math.sin(2. * th + .3)) / 1.48
+    cell = math.floor(band_pos)
+    frac = band_pos - cell
+    t0 = .5 + .42 * math.sin(1.73 * cell + .61)
+    t1 = .5 + .42 * math.sin(1.73 * (cell + 1.) + .61)
+    blend_cell = ease((frac - .88) / .12)
+    plate_tone = t0 + (t1 - t0) * blend_cell
+
+    # Real recessed breathing/sensory pore cups along the shoulder margin and aft scute corners.
+    pore = 0.
+    pore_rim = 0.
+    bio = 0.
+    if not craft:
+        for pu, p_off, prad, has_node in BIO_PORES:
+            du = (u - pu) / prad
+            if abs(du) > 2.4:
+                continue
+            target_s = margin + p_off
+            ds = (s - target_s) / .085
+            if abs(ds) > 2.4:
+                continue
+            r2 = du * du + ds * ds
+            cup = math.exp(-r2 * 1.45)
+            rim_band = math.exp(-((math.sqrt(r2) - 1.05) / .34) ** 2)
+            if cup > pore:
+                pore = cup
+            if rim_band > pore_rim:
+                pore_rim = rim_band
+            if has_node and cup > .22:
+                node_core = ease((cup - .42) / .48)
+                if node_core > bio:
+                    bio = node_core
+
+    # Deep recessed vascular/sinew seam: inter-plate trough peak + scalloped shoulder groove + pore pits.
+    trough_seam = ease((damp - .34) / .52)
+    seam = min(1., max(trough_seam * .95, margin_groove * .92, pore * .70))
+
+    # Scale geometric displacement proportionally to local radius (safe on 1.6-unit craft to 28-unit titan).
+    scale_r = local_r / 2.35 if craft else max(.08, local_r / 2.35)
+    groove_d = .034 * margin_groove - .015 * margin_lip
+    trough_d = .018 * trough_seam * (1. - .35 * ridge)
+    pore_d = .028 * pore - .009 * pore_rim
+    extra_depth = (groove_d + trough_d + pore_d) * scale_r
+    return extra_depth, plate, seam, pore, bio, plate_tone
+
+
+def dorsal_crown_scutes(u, th):
+    """Segmented dorsal chitin plate ridges for B21_11 / B22_11 across their sunlit back (issue 3551)."""
+    s = math.sin(th)
+    crown = ease((s - .42) / .30)
+    if crown <= 0.:
+        return 0., 0., 0.
+    along = u + .36 * (1. - s) + .11 * math.sin(2. * th + .35)
+    hollow = 0.
+    lip = 0.
+    damp = 0.
+    for i, (station, width, depth) in enumerate(DORSAL_PLATES):
+        root = station + .14 * math.sin(2. * th + .71 * i)
+        w = width * (1. + .16 * math.cos(2. * th + .83 * i))
+        d = (along - root) / w
+        hollow = max(hollow, depth * (1. - ease(abs(d) / (1. if d < 0 else .55))))
+        lip = max(lip, 1. - ease(abs(d - .86) / .46))
+        damp = max(damp, 1. - ease(abs(d) / .40))
+    return crown * (hollow - .022 * lip), crown * lip, crown * damp
+
+
 # Root station, spread, and depth along the curved flank. Wider spaces leave
 # a few big scutes intact among the smaller plates.
 SCUTES = ((-4.70, .33, .12), (-3.68, .49, .17), (-2.50, .40, .15),
@@ -259,6 +390,11 @@ def replace_after_finish(K, kit, shell, skirt, variant, skip=(), keep=(), span=N
                     for slot in obj.material_slots:
                         if slot.material and slot.material.name in ('flesh', 'flesh2'):
                             slot.material = carapace
+        if variant == 'C1+A3b':
+            author_carapace_parts(K, kit, craft=(K.code == 'chorus_CS1BA2'))
+        # Drop mass-table entries whose stock objects were replaced by the grown skin
+        # (e.g. armour_shell, stock face/blade_row/sacs on B21_11) so build.py fit writes cleanly.
+        K.masses[:] = [m for m in K.masses if m.get('obj') in bpy.data.objects]
         # Issue 3018 run 3: the guard in stack_cover_selftest and check_export
         # reads this, so a build that fell back to the stock shell is caught.
         body['grown_shell'] = variant
@@ -356,6 +492,11 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
             sac_mouth = 0.
             relax = 0.
             clear = 1.
+            plate = 0.
+            seam = 0.
+            pore = 0.
+            bio = 0.
+            plate_tone = .48 + .17 * math.sin(.94 * x + .61 * z)
             if obj == face:
                 # Follow the head dome up to the existing throat holes. Do not
                 # move the mouth collar, the dome-to-body boundary, or its rim.
@@ -367,9 +508,11 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                 if variant == 'C1+A3b':
                     depth, ridge, damp = grown_scutes(station, th)
                     damp = max(damp * fade, ease(1 - abs(collar) / .19) * ease((.94 - rho) / .12))
-                    growth, seam = .76, False
+                    growth, seam_flag = .76, False
+                    plate = ease((math.sin(th) + .55) / .55) * ease((collar - .05) / .24)
+                    seam = max(ease((damp - .35) / .5), ease((.22 - collar) / .18) * ease((.94 - rho) / .12))
                 else:
-                    depth, _, growth, ridge, seam = profile(variant, station, th, 0.)
+                    depth, _, growth, ridge, seam_flag = profile(variant, station, th, 0.)
                 shift = (-depth * fade, 0., 0.)
                 opening = collar < .095 and rho < .94
             else:
@@ -381,16 +524,25 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                 th = math.atan2(vz, vy)
                 angle, side = math.atan2(z - middle, abs(y)), 1 if y >= 0 else -1
                 fitting = blocked(x, angle, side)
+                u_norm = -5.45 + 13.35 * (x - aft) / max(1e-6, bow - aft)
+                local_r = .5 * (hw + hz)
                 if variant == 'C1+A3b':
                     if locked:
                         depth, ridge, damp = scaled_scutes(x, th, s)
+                        d_depth, d_ridge, d_damp = dorsal_crown_scutes(u_norm, th)
+                        depth += d_depth * s
+                        ridge = max(ridge, d_ridge)
+                        damp = max(damp, d_damp)
                     elif craft:
-                        depth, ridge, damp = craft_scutes(x, th, aft, bow, .5 * (hw + hz))
+                        depth, ridge, damp = craft_scutes(x, th, aft, bow, local_r)
                     else:
-                        depth, ridge, damp = fleet_scutes(x, th, aft, bow, .5 * (hw + hz))
-                    tuck, growth, seam = 0., .76, False
+                        depth, ridge, damp = fleet_scutes(x, th, aft, bow, local_r)
+                    extra_d, plate, seam, pore, bio, plate_tone = bio_surface_features(
+                        u_norm, th, local_r, ridge, damp, craft=craft)
+                    tuck, growth, seam_flag = 0., .76, False
                 else:
-                    depth, tuck, growth, ridge, seam = profile(variant, x, th, math.hypot(vy, vz) - 1.)
+                    depth, tuck, growth, ridge, seam_flag = profile(variant, x, th, math.hypot(vy, vz) - 1.)
+                    extra_d = 0.
                 # Keep the beam (the plan silhouette), end sections, and
                 # fittings fixed. Recess toward the core, not away from it.
                 f = math.sin(th)
@@ -419,24 +571,31 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                             # beam where a vertical-only recess gives no relief.
                             stock_depth = profile('A3b', x / s, th, 0.)[0] * s
                             blend = 0. if fitting else ease((clearance - .55) / .45)
-                            shift = (0., 0., -(stock_depth + blend * (depth - stock_depth)) * clear * f)
-                            damp *= blend * clear * abs(f)
+                            eff_extra = 0. if fitting else (blend * clear * extra_d)
+                            base_z = -(stock_depth + blend * (depth - stock_depth)) * clear * f
+                            shift = (0., -eff_extra * .35 * math.cos(th), base_z - eff_extra * f)
+                            damp = max(damp * blend * clear * abs(f), seam * .65 * blend * clear)
+                            pore *= blend * clear
+                            bio *= blend * clear
                         else:
-                            # Issue 3451: recess radially inward on both dorsal crown and flanks so
-                            # transverse scute ridges and wet troughs read across the sunlit back and sides.
+                            # Issue 3451/3551: recess radially inward on both dorsal crown and flanks so
+                            # transverse scute ridges, scalloped shoulder seams, pores and wet troughs read.
                             blend = 0. if fitting else ease((clearance - .35) / .65)
                             # Never push outward into attached parts; inward troughs still approach softly.
-                            eff = 0. if fitting else ((blend if depth < 0. else (.25 + .75 * blend)) * clear)
+                            total_d = depth + extra_d
+                            eff = 0. if fitting else ((blend if total_d < 0. else (.25 + .75 * blend)) * clear)
                             if craft:
                                 # Keep the narrow dorsal midline directly under CS_spine flush so the
                                 # unbroken bone keel never bridges over an air gap, while scutes run
                                 # at full relief right up to its flanks.
                                 if f > 0. and aft + .05 * (bow - aft) <= x <= bow - .08 * (bow - aft):
                                     eff *= ease((abs(vy) - .06) / .10)
-                                shift = (0., -depth * eff * .65 * math.cos(th), -depth * eff * f)
+                                shift = (0., -total_d * eff * .65 * math.cos(th), -total_d * eff * f)
                             else:
-                                shift = (0., -depth * eff * .55 * math.cos(th), -depth * eff * f)
+                                shift = (0., -total_d * eff * .55 * math.cos(th), -total_d * eff * f)
                             damp *= (.35 + .65 * blend) * clear
+                            pore *= blend * clear
+                            bio *= blend * clear
                     # A continuous, rounded crest under the blade roots. Fade
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
@@ -453,7 +612,11 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                         r = (d - axis * depth_at_seat).length / radius
                         bulge = ease((1.24 - r) / .50) * ease((r - .28) / .46)
                         shoulder += axis * (.20 * radius * bulge)
-                        damp = max(damp, bulge * ease((1.10 - r) / .24))
+                        sac_fold = bulge * ease((1.10 - r) / .24)
+                        damp = max(damp, sac_fold)
+                        seam = max(seam, sac_fold * .88)
+                        if not craft:
+                            bio = max(bio, .55 * ease((sac_fold - .52) / .38))
                     shift = shoulder
                     if c11 and variant == 'C1+A3b':
                         point = Vector((x, y, z))
@@ -463,6 +626,14 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                         # shallower where they run down into soft tissue.
                         shift = Vector(shift) * (1 - .69 * carry) + lift + root_lift
                         damp = max(damp * (1 - carry), fold, root_fold)
+                        # Soft flank sacs stay fibrous hide with crimson-umber root creases and
+                        # dim murky olive-amber bioluminescent traces deep in sac seams/mouths.
+                        plate *= (1. - .85 * carry)
+                        seam = max(seam * (1. - .55 * carry), .90 * fold, .85 * root_fold)
+                        pore *= (1. - carry)
+                        bio = max(bio * (1. - carry),
+                                  .52 * ease((fold - .45) / .40),
+                                  .45 * ease((sac_mouth - .58) / .36))
                         # Smooth the whole re-meshed patch, fading out at its edge.
                         relax = max(ease((SAC_REACH - min((point - c).length / r for c, _, _, _, r in seats)) / .45),
                                     carry)
@@ -470,8 +641,9 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                 # footprints stays put and stays plated instead of opening
                 # a bare halo the size of a projected fitting.
                 opening = False
-                seam = seam and not fitting
-            sample.append((shift, growth, ridge, seam, opening, damp, sac_skin, sac_mouth, relax, clear))
+                seam_flag = seam_flag and not fitting
+            sample.append((shift, growth, ridge, seam_flag, opening, damp, sac_skin, sac_mouth, relax, clear,
+                           plate, seam, pore, bio, plate_tone))
 
         for poly in mesh.polygons:
             ids = poly.vertices
@@ -480,10 +652,10 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
             buckets = (region, 'belly') if z < -.18 * s else (region,)
             # Leave only actual fitting collars and deliberate joints exposed.
             cut = sum(sample[i][4] for i in ids) * 2 >= len(ids)
-            seam = len(ids) <= 4 and sum(sample[i][3] for i in ids) * 2 >= len(ids)
+            seam_f = len(ids) <= 4 and sum(sample[i][3] for i in ids) * 2 >= len(ids)
             if not (locked or variant == 'C1+A3b') and max(sample[i][9] for i in ids) < .05:
                 continue  # Beyond the sheet's shell stations: the head or tail as drawn.
-            poly.material_index = poly.material_index if cut else base + 1 if seam else base
+            poly.material_index = poly.material_index if cut else base + 1 if seam_f else base
             for bucket in buckets:
                 area[bucket][0] += poly.area if poly.material_index == base else 0.
                 area[bucket][1] += poly.area
@@ -493,12 +665,16 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
         if c11 and variant == 'C1+A3b' and obj == body:
             relax_skin(mesh, [row[8] for row in sample])
         mesh.update()
-        _attributes(obj, dict(scute_tone=[.48 + .17 * math.sin(.94 * v.x + .61 * v.z) for v in points],
+        _attributes(obj, dict(scute_tone=[row[14] for row in sample],
                               scute_progress=[row[1] for row in sample], scute_ridge=[row[2] for row in sample]))
         if variant == 'C1+A3b':
             _attributes(obj, dict(scute_damp=[row[5] for row in sample],
                                   scute_sac_skin=[row[6] for row in sample],
-                                  scute_sac_mouth=[row[7] for row in sample]))
+                                  scute_sac_mouth=[row[7] for row in sample],
+                                  scute_plate=[row[10] for row in sample],
+                                  scute_seam=[row[11] for row in sample],
+                                  scute_pore=[row[12] for row in sample],
+                                  scute_bio=[row[13] for row in sample]))
 
     if craft:
         finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked)
@@ -574,6 +750,10 @@ def finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked):
                 scute_damp=damps,
                 scute_sac_skin=[0.] * len(mesh.vertices),
                 scute_sac_mouth=[0.] * len(mesh.vertices),
+                scute_plate=[.25] * len(mesh.vertices),
+                scute_seam=[ease((d - .32) / .52) for d in damps],
+                scute_pore=[0.] * len(mesh.vertices),
+                scute_bio=[0.] * len(mesh.vertices),
             ))
 
     # 2. Bring the sealed gill bladders (S1/S2) onto the carapace satin shader with
@@ -625,6 +805,10 @@ def finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked):
                 scute_damp=damps,
                 scute_sac_skin=[0.] * len(mesh.vertices),
                 scute_sac_mouth=[0.] * len(mesh.vertices),
+                scute_plate=[.85 * r for r in ridges],
+                scute_seam=[ease((d - .30) / .52) for d in damps],
+                scute_pore=[0.] * len(mesh.vertices),
+                scute_bio=[0.] * len(mesh.vertices),
             ))
 
     # 3. Author scute_ridge and root scute_damp on the stern orifice carapace mounts (E1..E4).
@@ -652,7 +836,71 @@ def finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked):
                 scute_damp=damps,
                 scute_sac_skin=[0.] * len(mesh.vertices),
                 scute_sac_mouth=[0.] * len(mesh.vertices),
+                scute_plate=[.55 * r for r in ridges],
+                scute_seam=[ease((d - .28) / .52) for d in damps],
+                scute_pore=[0.] * len(mesh.vertices),
+                scute_bio=[0.] * len(mesh.vertices),
             ))
+
+
+def author_carapace_parts(K, kit, craft=False):
+    """Ensure every carapace-material part/fold carries anatomical bio-contrast attributes (issue 3551)."""
+    xs = [row[0] for row in K.hull_sections]
+    aft, bow = min(xs), max(xs)
+    span_x = max(1e-6, bow - aft)
+    for ob in K.coll.objects:
+        if ob.type != 'MESH' or ob.get('inside'):
+            continue
+        if not any(sl.material and sl.material.name == 'carapace' for sl in ob.material_slots):
+            continue
+        mesh = ob.data
+        if mesh.attributes.get('scute_plate') is not None:
+            continue
+        tones, progs, ridges, damps, plates, seams, pores, bios = [], [], [], [], [], [], [], []
+        for v in mesh.vertices:
+            w = ob.matrix_world @ v.co
+            sec = kit.sec_at(K.hull_sections, w.x)
+            mid = .5 * (sec[3] + sec[4])
+            hw = max(1e-6, sec[1] if w.y >= 0 else sec[2])
+            hz = max(1e-6, .5 * (sec[4] - sec[3]))
+            vy, vz = w.y / hw, (w.z - mid) / hz
+            th = math.atan2(vz, vy)
+            u_norm = -5.45 + 13.35 * (w.x - aft) / span_x
+            margin = dorsal_plate_margin(u_norm)
+            s = math.sin(th)
+            # Dorsal/prow folds & hoods carry hardened chitin plates; lower collars stay fibrous flank hide.
+            pl = ease((s - margin + .12) / .24)
+            # Root contact against the hull surface reads as a recessed crimson-umber sinew seam.
+            rho = math.hypot(vy, vz)
+            root_seam = ease((1.06 - rho) / .14)
+            r_val = ease((rho - 1.04) / .16) * pl
+            tones.append(.48 + .20 * math.sin(.87 * w.x + .53 * w.z))
+            progs.append(.76)
+            ridges.append(r_val)
+            damps.append(.72 * root_seam)
+            plates.append(pl)
+            seams.append(.88 * root_seam)
+            pores.append(0.)
+            bios.append(0.)
+        attrs = dict(
+            scute_plate=plates,
+            scute_seam=seams,
+            scute_pore=pores,
+            scute_bio=bios,
+        )
+        if mesh.attributes.get('scute_tone') is None:
+            attrs['scute_tone'] = tones
+        if mesh.attributes.get('scute_progress') is None:
+            attrs['scute_progress'] = progs
+        if mesh.attributes.get('scute_ridge') is None:
+            attrs['scute_ridge'] = ridges
+        if mesh.attributes.get('scute_damp') is None:
+            attrs['scute_damp'] = damps
+        if mesh.attributes.get('scute_sac_skin') is None:
+            attrs['scute_sac_skin'] = [0.] * len(mesh.vertices)
+        if mesh.attributes.get('scute_sac_mouth') is None:
+            attrs['scute_sac_mouth'] = [0.] * len(mesh.vertices)
+        _attributes(ob, attrs)
 
 
 BOW_FADE = 1.1
@@ -752,23 +1000,32 @@ def grow_sac_chitin(K, kit, domes):
             ridge = (.5 + .5 * math.cos(phase)) ** 2
             if weight > 0:
                 v.co += d.normalized() * (radius * weight * (.018 + .039 * ridge))
-            damp = max(ease((radius * .35 - axial) / (radius * .45)) * .75, (1. - ridge) * weight * .65) if not locked else 0.
-            samples.append((weight, ridge, damp))
+            damp = max(ease((radius * .35 - axial) / (radius * .45)) * .75, (1. - ridge) * weight * .65) if not locked else ease((radius * .40 - axial) / (radius * .45)) * .65
+            root_crease = ease((radius * .34 - axial) / (radius * .36))
+            seam = min(1., max(damp * .90, (1. - ridge) * weight * .72))
+            bio = .42 * ease((root_crease - .52) / .42) if not locked else .35 * ease((root_crease - .56) / .38)
+            samples.append((weight, ridge, damp, seam, bio))
         for f in mesh.polygons:
             if not locked or sum(samples[i][0] for i in f.vertices) > .25 * len(f.vertices):
                 f.material_index = idx
         mesh.update()
-        attrs = dict(scute_tone=[.47 + .12 * ridge for _, ridge, _ in samples],
-                     scute_progress=[1. - ridge for _, ridge, _ in samples],
-                     scute_ridge=[ridge * weight for weight, ridge, _ in samples])
+        attrs = dict(scute_tone=[.47 + .18 * ridge for _, ridge, _, _, _ in samples],
+                     scute_progress=[1. - ridge for _, ridge, _, _, _ in samples],
+                     scute_ridge=[ridge * weight for weight, ridge, _, _, _ in samples],
+                     scute_plate=[.88 * weight * (.45 + .55 * ridge) for weight, ridge, _, _, _ in samples],
+                     scute_seam=[seam for _, _, _, seam, _ in samples],
+                     scute_pore=[0.] * len(samples),
+                     scute_bio=[bio for _, _, _, _, bio in samples])
         if not locked:
-            attrs['scute_damp'] = [damp for _, _, damp in samples]
+            attrs['scute_damp'] = [damp for _, _, damp, _, _ in samples]
             # Bring the sac's companion root-roll collar (mount_flesh2) into the same carapace zone.
             collar = K.coll.objects.get(prefix + 'mount_flesh2')
             if collar is not None and collar.type == 'MESH':
                 for slot in collar.material_slots:
                     if slot.material and slot.material.name in ('flesh', 'flesh2'):
                         slot.material = carapace
+        else:
+            attrs['scute_damp'] = [damp for _, _, damp, _, _ in samples]
         _attributes(obj, attrs)
     K.mark('armour_caps', 'chitin', ('plate', 'rim', 'growth'), fid='sac_skin')
 
@@ -784,6 +1041,11 @@ def fuse_spines(K, body, variant):
     bm = bmesh.new()
     bm.from_mesh(body.data)
     tone, progress, ridge = (bm.verts.layers.float[k] for k in ('scute_tone', 'scute_progress', 'scute_ridge'))
+    damp_l = bm.verts.layers.float.get('scute_damp')
+    plate_l = bm.verts.layers.float.get('scute_plate')
+    seam_l = bm.verts.layers.float.get('scute_seam')
+    pore_l = bm.verts.layers.float.get('scute_pore')
+    bio_l = bm.verts.layers.float.get('scute_bio')
     shell = body.modifiers['shell']
     lining = body.vertex_groups.new(name='spine_liner_thickness')
     shell.vertex_group = lining.name
@@ -846,17 +1108,42 @@ def fuse_spines(K, body, variant):
             return face
 
         ring = boundary
+        # Issue 3551: subtly varied spine-quill bases (per-blade calcified tone + dark
+        # crimson-umber vascular root socket at the collar, transitioning to dark horn tip).
+        blade_tone = .28 + .52 * ((i * 37 + 11) % 7) / 6.0
+        for v in boundary:
+            if seam_l is not None:
+                v[seam_l] = max(v[seam_l], .85)
+            if damp_l is not None:
+                v[damp_l] = max(v[damp_l], .78)
+            if plate_l is not None:
+                v[plate_l] = .30
         # Ease out wide and low at the plate, then narrow into the swept tip.
         for t, radius in ((.06, .72), (.18, .52), (.36, .36), (.58, .24), (.78, .145), (.93, .052)):
             centre = root.lerp(tip, t) + aft * (sweep * (t ** 1.55 - t))
             inner = []
+            # Subtle flared organic quill-base collar at t <= 0.18 with alternating rib pinch.
+            collar_flare = 1.0 + (.085 if t <= .07 else .035 if t <= .20 else 0.)
             for v in boundary:
                 delta = v.co - root
                 a = math.atan2(delta.dot(across) / 1.38, delta.dot(aft) / 1.92)
+                rib_mod = 1.0 + (.06 * math.sin(4. * a + i * 1.1) if t <= .22 else 0.)
                 flare = width * (aft * (1.92 * math.cos(a)) + across * (1.38 * math.sin(a)))
-                offset = delta.lerp(flare, ease(t / .36)) * radius
+                offset = delta.lerp(flare, ease(t / .36)) * (radius * collar_flare * rib_mod)
                 u = bm.verts.new(centre + offset)
-                u[tone], u[progress], u[ridge] = v[tone], v[progress], 1.
+                u[tone] = blade_tone
+                u[progress] = min(1., .35 + .65 * t)
+                u[ridge] = .35 + .65 * ease((t - .12) / .55)
+                if damp_l is not None:
+                    u[damp_l] = .76 * (1. - ease((t - .04) / .24))
+                if plate_l is not None:
+                    u[plate_l] = .35 + .65 * ease((t - .06) / .26)
+                if seam_l is not None:
+                    u[seam_l] = .82 * (1. - ease((t - .03) / .22))
+                if pore_l is not None:
+                    u[pore_l] = 0.
+                if bio_l is not None:
+                    u[bio_l] = 0.
                 # Keep the inner offset inside the narrow blade instead of
                 # pushing a full hull-width liner through its opposite face.
                 u[weights][lining.index] = min(1., .65 * width * radius / shell.thickness)
@@ -866,9 +1153,19 @@ def fuse_spines(K, body, variant):
                 plate((a, ring[k], inner[k], inner[j]))
             ring = inner
         point = bm.verts.new(tip)
-        point[tone] = sum(v[tone] for v in boundary) / len(boundary)
-        point[progress] = sum(v[progress] for v in boundary) / len(boundary)
+        point[tone] = blade_tone
+        point[progress] = 1.
         point[ridge] = 1.
+        if damp_l is not None:
+            point[damp_l] = 0.
+        if plate_l is not None:
+            point[plate_l] = 1.
+        if seam_l is not None:
+            point[seam_l] = 0.
+        if pore_l is not None:
+            point[pore_l] = 0.
+        if bio_l is not None:
+            point[bio_l] = 0.
         point[weights][lining.index] = 0.
         for j, a in enumerate(ring):
             plate((a, ring[(j + 1) % len(ring)], point))
