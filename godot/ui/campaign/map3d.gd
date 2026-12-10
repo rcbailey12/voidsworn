@@ -119,6 +119,9 @@ var _queued_jump := false   # a Jump pressed during loading; it jumps to the con
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
+var reduce_motion := false
+var reduce_flashing := false
+var _sun_body := {}
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -154,11 +157,32 @@ func _ready() -> void:
 
 func _C(): return ui.C if is_instance_valid(ui) else null
 func _apply_quality() -> void:
-	var hi = quality != "low"
+	var hi = quality != "low" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_2X
 	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High: the Hollow Sun's light casts soft shadows
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	env.set_glow_level(4, hi)
+func _reduce_motion() -> bool:
+	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+	if shell != null and "settings" in shell:
+		return bool(shell.settings.get("reduce_motion", false))
+	return reduce_motion
+func _reduce_flashing() -> bool:
+	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+	if shell != null and "settings" in shell:
+		return bool(shell.settings.get("reduce_flashing", false))
+	return reduce_flashing
+func set_accessibility(motion: bool, flashing: bool) -> void:
+	reduce_motion = motion
+	reduce_flashing = flashing
+	_sync_accessibility()
+func _sync_accessibility() -> void:
+	var rm := _reduce_motion()
+	var rf := _reduce_flashing()
+	if sector_world != null and is_instance_valid(sector_world) and sector_world.has_method("set_sky_accessibility"):
+		sector_world.set_sky_accessibility(rm, rf, _t)
+	if not _sun_body.is_empty():
+		World.set_hollow_sun_accessibility(_sun_body, rm, rf)
 # Issue 3055 item 2 (Neon's moonshot): the host hides this map for a battle, but its full-screen SubViewport kept its 4X
 # MSAA buffers and the 4096 shadow atlas in video memory all battle. They go for the battle (a 2 x 2 target, no MSAA, no
 # atlas, no updates) and come back as they were when the campaign screens return.
@@ -216,6 +240,7 @@ func sync() -> void:
 		return
 	elif token != null and C.RUN.get("pos") != _last_pos and not _flying:
 		_last_pos = C.RUN.get("pos"); _arrive(false)
+	_sync_accessibility()
 	_refresh()
 
 func _load_sector(sig: String) -> void:
@@ -319,14 +344,31 @@ func _build(sig: String) -> void:
 	props = Props.new(sys); _spinners.clear(); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
-	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null else "max"
-	sector_world.prepare_sector(env, C.RUN, bake_quality)
-	env.background_energy_multiplier = BACKDROP_K   # the sky (nebula, stars, its sun) at about half: it stops fighting the routes and the words
-	# The baked nebula's broad red haze still competed with the routes in the first capture. Quiet just the gas again.
-	sys.approach_sky(env)
+	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null else ("low" if quality == "low" else "max")
+	var r_motion := _reduce_motion()
+	var r_flashing := _reduce_flashing()
+	# Issue 3114: share the live SKY-C battle sky (RGBA16F/RGBA8 shared sector bake, P1 galaxy, ST-B stars,
+	# stage 1/2/3), scaled to the map lens and dimmed by BACKDROP_K so routes, stops and words stay crisp.
+	sector_world.build_campaign_map_sky(env, C.RUN, {
+		"bake_quality": bake_quality,
+		"quality": quality,
+		"region": sys.region,
+		"fov": cam.fov,
+		"cam_dir": CAM_DIR,
+		"backdrop_k": BACKDROP_K,
+		"reduce_motion": r_motion,
+		"reduce_flashing": r_flashing,
+	})
+	env.background_energy_multiplier = BACKDROP_K
 	sys.sector_world = sector_world
-	sys.backdrop(root3, fac, max(1.0, ui.k))
-	var hs = sys.hollow_sun(root3, SUN_R); _debris = hs["debris"]
+	var hs = sys.hollow_sun(root3, SUN_R, {
+		"quality": quality,
+		"stage": int(C.RUN["sector"]),
+		"reduce_motion": r_motion,
+		"reduce_flashing": r_flashing,
+	})
+	_debris = hs["debris"]
+	_sun_body = hs.get("body", {})
 	_tier_lights(hs.get("light"))
 	_rng.seed = hash(base_sig) + 7
 	for col in m["cols"]:
@@ -917,6 +959,9 @@ func _process(delta: float) -> void:
 
 func _live_frame(delta: float) -> void:   # everything the map animates, only while it shows
 	_t += delta
+	var rm := _reduce_motion()
+	if not rm:
+		RenderingServer.global_shader_parameter_set(&"scene_t", _t)
 	# the frame is fitted again when the fleet leaves the sector's edge (the waiting fleet no longer has to be in it)
 	var fr = _free_rect(); var fk0 = str(size) + "|" + _sig + "|" + str(fr.position.round()) + str(fr.size.round()); var fk = fk0 + "|" + str(_C().RUN.get("pos") == null)
 	if fk != _fit_key:
@@ -936,7 +981,7 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	var target = base_t.lerp(_cam_focus, clamp((1.0 - _cam_zoom) / 0.4, 0.0, 1.0)) if _cam_focus != Vector3.ZERO else base_t
 	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
 	cam.look_at(target, Vector3.UP)
-	if _debris != null: _debris.rotate_y(delta * 0.012)
+	if _debris != null and not rm: _debris.rotate_y(delta * 0.012)
 	for sp in _spinners:
 		if is_instance_valid(sp[0]): sp[0].rotate_object_local(sp[1], delta * sp[2])
 	for dr in _drones:   # repair drones working round the hull

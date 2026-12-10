@@ -1,0 +1,438 @@
+extends SceneTree
+# Issue 3114 (Refs #3539, Refs #1502): verifies that the 3D campaign sector map (map3d.gd)
+# uses world.gd's live SKY-C battle sky (RGBA16F default-on on Forward+/Mobile, safe RGBA8
+# fallback on gl_compatibility and VS_SKY_HDR_BAKE=0, R517 P1 spiral galaxy framed inside
+# the map camera cone, ST-B pinpoint stars scaled to the 36-degree map lens, SKY-C stage
+# 1/2/3 matching sector, and zero duplicate sky bakes between map and battle in the same
+# sector), keeps BACKDROP_K = 0.5 dimming, _tier_lights layers, _debris animation, and
+# shares world.gd's lensed Hollow Sun core/disc/haze/lens shaders at map scale (SUN_R).
+# Run: godot --headless --path godot --script res://ui/test/campaign_map_sky_check.gd
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const Campaign := preload("res://campaign/campaign.gd")
+const UI := preload("res://ui/campaign/campaign_ui.gd")
+const Map3D := preload("res://ui/campaign/map3d.gd")
+const MapSystem := preload("res://ui/campaign/map3d_system.gd")
+const MapShaders := preload("res://ui/campaign/map3d_shaders.gd")
+const World := preload("res://world/world.gd")
+const SKY := preload("res://world/world_sky.gd")
+const WS := preload("res://world/world_shaders.gd")
+const HS := preload("res://world/sky/hollow_sun_shader.gd")
+const BAKE := preload("res://world/world_bake.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
+
+
+class ErrorCapture extends Logger:
+	var lines: Array[String] = []
+
+	func _log_error(method: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		var msg := "%s (%s:%d): %s %s" % [method, file, line, code, rationale]
+		# Headless checkouts without godot/gen log placeholder hull notices, and MockRendererBake triggers
+		# one expected compute-to-raster fallback warning; pre-import checkouts fall back to Image.load_from_file.
+		if error_type == Logger.ERROR_TYPE_SCRIPT or error_type == Logger.ERROR_TYPE_SHADER:
+			lines.append(msg)
+			return
+		if msg.contains("placeholder hull:") or msg.contains("World bake compute failed, trying raster:"):
+			return
+		if msg.contains(".godot/imported/") or msg.contains("res://world/sky/"):
+			return
+		lines.append(msg)
+
+
+class MockRendererBake extends BAKE:
+	var renderer := "forward_plus"
+	var raster_calls := 0
+	var sky_raster_calls := 0
+	var last_raster_half := false
+
+	func _display_renderer() -> String:
+		return renderer
+
+	func _create_local_device() -> RenderingDevice:
+		return null
+
+	func _canvas(_code: String, _params: Dictionary, size: Vector2i, job: Dictionary = {}) -> Image:
+		raster_calls += 1
+		var use_half: bool = bool(job.get("half_float", false)) and _display_renderer() != "gl_compatibility"
+		last_raster_half = use_half
+		if use_half or size.x == 4096 or size.x == 2048 or size.x == 768:
+			if _code.contains("galaxy_band"):
+				sky_raster_calls += 1
+		await get_tree().process_frame
+		# Keep headless mock images compact while preserving format, mipmaps and cache-key parity.
+		var w := mini(size.x, 32)
+		var h := mini(size.y, 16)
+		var img := Image.create_empty(w, h, false, Image.FORMAT_RGBAH if use_half else Image.FORMAT_RGBA8)
+		img.fill(Color(0.145, 0.213, 0.317, 0.72) if use_half else Color(0.25, 0.4, 0.55, 0.8))
+		return img
+
+
+var _failures := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "campaign_map_sky_check", 90.0)
+	_run.call_deferred()
+
+
+func _check(ok: bool, what: String) -> void:
+	if ok:
+		print("  ok: " + what)
+	else:
+		_failures += 1
+		printerr("  FAIL: " + what)
+
+
+func _wait_map(chart: Control) -> bool:
+	var deadline := Time.get_ticks_msec() + 30000
+	while chart.loading and Time.get_ticks_msec() < deadline:
+		await process_frame
+	for _i in 3:
+		await process_frame
+	return not chart.loading
+
+
+func _make_campaign(sector: int) -> RefCounted:
+	var c = Campaign.new()
+	var err: String = c.load_tables()
+	if err != "":
+		_check(false, "campaign tables load: " + err)
+		return null
+	c.persist_on = false
+	c.fixed_clock = true
+	c.teaching_tips = false
+	c.rng.rnd_seed(3114 + sector * 17)
+	c.newRun("vex", "voidsworn")
+	c.RUN["sector"] = sector
+	c.mapScreen()
+	return c
+
+
+func _battle_world_for(run: Dictionary, sector: int, quality_mode: String) -> Node3D:
+	var hw := func(q: int, r: int) -> Vector3: return Vector3(float(q) * 20.0, 0.0, float(r) * 20.0)
+	var view := {"round": 1, "map": {}, "terrain": {"0,0": "rock"}, "units": [{"q": 0, "r": 0}]}
+	var benv := Environment.new()
+	var bw = World.new()
+	root.add_child(bw)
+	await bw.build(view, {
+		"sector_setting": World.sector_setting(run),
+		"sky_stage": sector,
+		"fac": str(run["map"].get("fac", "voidsworn")),
+		"seed": 3114 + sector,
+		"hex_world": hw,
+		"environment": benv,
+		"quality": quality_mode,
+	})
+	await bw.wait_ready()
+	return bw
+
+
+func _check_live_sectors(svc: MockRendererBake) -> void:
+	OS.unset_environment("VS_SKY_HDR_BAKE")
+	svc.renderer = "forward_plus"
+	var shared_disc_sh: Shader = SKEEP.of(HS.shared_disc_shader(WS.DISC))
+	var shared_soft_sh: Shader = SKEEP.of(HS.shared_disc_shader(WS.disc_soft()))
+	var shared_haze_sh: Shader = SKEEP.of(HS.shared_haze_shader(WS.DISC_HAZE))
+	var shared_lens_sh: Shader = SKEEP.of(HS.shared_lens_shader(WS.LENS))
+	var prev_disc_gain := 0.0
+	var prev_arc_gain := 0.0
+
+	for sector in [1, 2, 3]:
+		var c = _make_campaign(sector)
+		if c == null:
+			return
+		var ui = UI.new()
+		ui.map_quality = "high"
+		root.add_child(ui)
+		ui.bind(c)
+		var chart = ui.map3d
+		chart.set_quality("high")
+		await process_frame
+		chart.sync()
+		var loaded := await _wait_map(chart)
+		_check(loaded and chart.sector_world != null and chart.root3 != null,
+			"sector %d live map3d loads cleanly" % sector)
+		if not loaded or chart.sector_world == null:
+			ui.queue_free()
+			await process_frame
+			continue
+
+		var sw = chart.sector_world
+		var smat: ShaderMaterial = chart.env.sky.sky_material as ShaderMaterial if chart.env.sky != null else null
+		_check(chart.env.background_mode == Environment.BG_SKY
+			and is_equal_approx(chart.env.background_energy_multiplier, Map3D.BACKDROP_K),
+			"sector %d keeps BG_SKY and BACKDROP_K = 0.5 dimming (%.3f)" % [sector, chart.env.background_energy_multiplier])
+		_check(sw.has_player_sky() and smat != null and smat == sw._sky_mat
+			and smat.shader == SKEEP.of(SKY.SKY_PREVIEW),
+			"sector %d binds shared SKY-C battle sky shader via world.gd" % sector)
+		_check(int(smat.get_shader_parameter("hs_stage")) == World.sky_stage(sector)
+			and float(smat.get_shader_parameter("hs_enabled")) > 0.5
+			and float(smat.get_shader_parameter("gal_enabled")) > 0.5
+			and smat.get_shader_parameter("gal_tex") is Texture2D
+			and float(smat.get_shader_parameter("star_style")) >= 0.5,
+			"sector %d wires SKY-C stage %d, P1 galaxy and ST-B pinpoint stars" % [sector, sector])
+		var expected_px := deg_to_rad(chart.cam.fov) / 1080.0
+		_check(is_equal_approx(float(smat.get_shader_parameter("px")), expected_px),
+			"sector %d scales sky pixel angle to the 36-degree map lens (px=%.6f)" % [sector, float(smat.get_shader_parameter("px"))])
+		_check(float(smat.get_shader_parameter("has_neb")) > 0.5
+			and sw.sky_bake_format == Image.FORMAT_RGBAH and sw._sky_hdr_enabled(),
+			"sector %d defaults to RGBA16F HDR sky bake on Forward+" % sector)
+
+		# Verify P1 galaxy sits inside the map camera cone and skybox Hollow Sun stays outside the downward view.
+		var fwd := -Map3D.CAM_DIR.normalized()
+		var right := fwd.cross(Vector3.UP).normalized()
+		var up := right.cross(fwd).normalized()
+		var tan_y := tan(deg_to_rad(chart.cam.fov * 0.5))
+		var tan_x := tan_y * (16.0 / 9.0)
+		var gal_dir: Vector3 = smat.get_shader_parameter("gal_dir")
+		var gal_z := gal_dir.dot(fwd)
+		var gal_nx := (gal_dir.dot(right) / maxf(gal_z, 0.001)) / tan_x
+		var gal_ny := (gal_dir.dot(up) / maxf(gal_z, 0.001)) / tan_y
+		_check(gal_z > 0.8 and gal_nx > -0.35 and gal_nx < 0.45 and gal_ny > 0.25 and gal_ny < 0.85,
+			"sector %d P1 galaxy frames inside open upper map space (nx=%.2f, ny=%.2f)" % [sector, gal_nx, gal_ny])
+		var hs_dir: Vector3 = smat.get_shader_parameter("hs_dir")
+		var hs_cos_cone := float(smat.get_shader_parameter("hs_cos_cone"))
+		var max_corner_dot := -1.0
+		for sx: float in [-1.0, 1.0]:
+			for sy: float in [-1.0, 1.0]:
+				var corner: Vector3 = (fwd + right * (sx * tan_x) + up * (sy * tan_y)).normalized()
+				max_corner_dot = maxf(max_corner_dot, corner.dot(hs_dir))
+		_check(max_corner_dot < hs_cos_cone and hs_dir.y > 0.5,
+			"sector %d skybox Hollow Sun stays in upper reflection hemisphere with zero duplicate 2D sun on screen (max_dot=%.2f < %.2f)" % [
+				sector, max_corner_dot, hs_cos_cone])
+
+		# Switching from campaign map to battle in the same sector MUST share world_bake key with ZERO duplicate sky bake.
+		var sky_bakes_before := svc.sky_raster_calls
+		var bw := await _battle_world_for(c.RUN, sector, "max")
+		_check(bw.sky_bake_key == sw.sky_bake_key and svc.sky_raster_calls == sky_bakes_before
+			and bw.sky_bake_source == "memory" and bw.sky_bake_format == Image.FORMAT_RGBAH,
+			"sector %d map -> battle reuses the exact RGBA16F world_bake cache key with 0 duplicate sky bakes (source=%s)" % [
+				sector, bw.sky_bake_source])
+		bw.queue_free()
+		await process_frame
+
+		# Verify shared 3D lensed Hollow Sun at SUN_R * sun_scale, shared shaders with world.gd, _tier_lights and _debris.
+		var hs_root := chart.root3.get_node_or_null("HollowSun") as Node3D
+		_check(hs_root != null, "sector %d creates HollowSun root under map root3" % sector)
+		if hs_root != null:
+			var core_mi := hs_root.get_child(0) as MeshInstance3D
+			var core_sphere := core_mi.mesh as SphereMesh if core_mi != null else null
+			var expected_r := Map3D.SUN_R * float(chart.sys.approach["sun_scale"])
+			_check(core_sphere != null and is_equal_approx(core_sphere.radius, expected_r),
+				"sector %d Hollow Sun black core scales to SUN_R * sun_scale (%.2f)" % [sector, expected_r])
+			var has_disc := false
+			var has_soft := false
+			var haze_count := 0
+			var has_lens := false
+			var disc_gain := 0.0
+			var arc_gain := 0.0
+			for child in hs_root.find_children("*", "MeshInstance3D", true, false):
+				var mi := child as MeshInstance3D
+				if mi.material_override is ShaderMaterial:
+					var mat := mi.material_override as ShaderMaterial
+					if mat.shader == shared_disc_sh:
+						has_disc = true
+						disc_gain = float(mat.get_shader_parameter("gain"))
+					elif mat.shader == shared_soft_sh:
+						has_soft = true
+					elif mat.shader == shared_haze_sh:
+						haze_count += 1
+					elif mat.shader == shared_lens_sh:
+						has_lens = true
+						arc_gain = float(mat.get_shader_parameter("arc_gain"))
+			_check(has_disc and has_soft and haze_count == 2 and has_lens,
+				"sector %d Hollow Sun shares world.gd disc, disc_soft, 2x haze and lens shaders" % sector)
+			_check(disc_gain > prev_disc_gain and arc_gain > prev_arc_gain,
+				"sector %d Hollow Sun disc/lens gains progress with stage (disc=%.3f, arc=%.3f)" % [sector, disc_gain, arc_gain])
+			prev_disc_gain = disc_gain
+			prev_arc_gain = arc_gain
+
+			# _tier_lights: 4 OmniLight3D nodes (primary + ahead + behind + scenery).
+			var lights := hs_root.find_children("*", "OmniLight3D", false, false)
+			var primary_mask := 0xFFFFF & ~(Map3D.LAYER_AHEAD | Map3D.LAYER_BEHIND | Map3D.LAYER_SCENERY)
+			var by_mask := {}
+			for node in lights:
+				var ol := node as OmniLight3D
+				by_mask[ol.light_cull_mask] = ol
+			var base_e := float(chart.sys.approach["sun_energy"])
+			_check(lights.size() == 4
+				and by_mask.has(primary_mask)
+				and by_mask.has(Map3D.LAYER_AHEAD)
+				and by_mask.has(Map3D.LAYER_BEHIND)
+				and by_mask.has(Map3D.LAYER_SCENERY)
+				and is_equal_approx((by_mask[primary_mask] as OmniLight3D).light_energy, base_e)
+				and is_equal_approx((by_mask[Map3D.LAYER_AHEAD] as OmniLight3D).light_energy, base_e * Map3D.TIER_LIGHT[1])
+				and is_equal_approx((by_mask[Map3D.LAYER_BEHIND] as OmniLight3D).light_energy, base_e * Map3D.TIER_LIGHT[2])
+				and is_equal_approx((by_mask[Map3D.LAYER_SCENERY] as OmniLight3D).light_energy, base_e * 0.5),
+				"sector %d preserves _tier_lights 4-layer omni lighting and ratios" % sector)
+
+			# _debris ring animation works when reduce_motion is off.
+			_check(chart._debris != null and chart._debris.get_parent() == hs_root,
+				"sector %d preserves orbiting _debris ring on HollowSun" % sector)
+			if chart._debris != null:
+				var rot0: float = chart._debris.rotation.y
+				chart._live_frame(0.5)
+				_check(not is_equal_approx(chart._debris.rotation.y, rot0),
+					"sector %d _debris ring rotates in _live_frame" % sector)
+
+		ui.queue_free()
+		await process_frame
+		await process_frame
+
+
+func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
+	# 1. VS_SKY_HDR_BAKE=0 forces RGBA8 cleanly and still shares cache key with battles.
+	OS.set_environment("VS_SKY_HDR_BAKE", "0")
+	svc.renderer = "forward_plus"
+	var c8 = _make_campaign(2)
+	var ui8 = UI.new()
+	ui8.map_quality = "high"
+	root.add_child(ui8)
+	ui8.bind(c8)
+	var chart8 = ui8.map3d
+	chart8.set_quality("high")
+	await process_frame
+	chart8.sync()
+	await _wait_map(chart8)
+	var sky_bakes_8 := svc.sky_raster_calls
+	var bw8 := await _battle_world_for(c8.RUN, 2, "max")
+	_check(not chart8.sector_world._sky_hdr_enabled()
+		and chart8.sector_world.sky_bake_format == Image.FORMAT_RGBA8
+		and bw8.sky_bake_key == chart8.sector_world.sky_bake_key
+		and svc.sky_raster_calls == sky_bakes_8,
+		"VS_SKY_HDR_BAKE=0 forces RGBA8 and shares battle cache key with 0 duplicate bakes")
+	bw8.queue_free()
+
+	# 2. reduce_flashing and reduce_motion modes on High quality.
+	var smat8: ShaderMaterial = chart8.sector_world._sky_mat
+	var peak_normal := float(smat8.get_shader_parameter("hs_ring_peak"))
+	var lens_mat: ShaderMaterial = chart8._sun_body["materials"]["lens"]
+	var arc_normal := float(lens_mat.get_shader_parameter("arc_gain"))
+	var photon_normal := float(lens_mat.get_shader_parameter("photon"))
+	chart8.set_accessibility(true, true)
+	_check(is_equal_approx(float(smat8.get_shader_parameter("hs_spin_speed")), 0.0)
+		and is_equal_approx(float(smat8.get_shader_parameter("hs_ring_peak")), peak_normal * 0.88)
+		and is_equal_approx(float(lens_mat.get_shader_parameter("spin")), 0.0)
+		and is_equal_approx(float(lens_mat.get_shader_parameter("arc_gain")), arc_normal * 0.88)
+		and is_equal_approx(float(lens_mat.get_shader_parameter("photon")), photon_normal * 0.88),
+		"reduce_motion + reduce_flashing stop spin and dim photon/arc peaks by 0.88 on sky and 3D Hollow Sun")
+	var rot_frozen: float = chart8._debris.rotation.y
+	chart8._live_frame(0.5)
+	_check(is_equal_approx(chart8._debris.rotation.y, rot_frozen),
+		"reduce_motion holds _debris rotation steady")
+	chart8.set_accessibility(false, false)
+	_check(float(smat8.get_shader_parameter("hs_spin_speed")) > 0.0
+		and is_equal_approx(float(smat8.get_shader_parameter("hs_ring_peak")), peak_normal)
+		and is_equal_approx(float(lens_mat.get_shader_parameter("arc_gain")), arc_normal),
+		"clearing reduce_motion + reduce_flashing restores spin and peak levels cleanly")
+
+	# 3. Low quality mode on live Map3D (skips screen-space lens & haze, keeps core + shared disc + BH_LENSED fallback).
+	OS.unset_environment("VS_SKY_HDR_BAKE")
+	ui8.map_quality = "low"
+	chart8.set_quality("low")
+	chart8.sync()
+	await _wait_map(chart8)
+	var low_smat: ShaderMaterial = chart8.sector_world._sky_mat
+	var low_mats: Dictionary = chart8._sun_body.get("materials", {})
+	var low_lens: ShaderMaterial = low_mats.get("low_lens", null) as ShaderMaterial
+	_check(int(low_smat.get_shader_parameter("hs_quality")) == 0
+		and is_equal_approx(float(low_smat.get_shader_parameter("gas_detail_k")), 0.0)
+		and chart8.vp.positional_shadow_atlas_size == 0
+		and chart8._sun_body.get("lens") == null
+		and low_lens != null and low_lens.shader != null and low_lens.shader.code == MapShaders.BH_LENSED
+		and is_equal_approx((chart8._sun_body["core"].mesh as SphereMesh).radius, Map3D.SUN_R * float(chart8.sys.approach["sun_scale"])),
+		"low quality disables gas detail, shadows and screen-copy lens while keeping shared core, disc and BH_LENSED fallback")
+	chart8.set_accessibility(true, true)
+	var low_base_gain := float(low_lens.get_meta("base_gain", 1.0))
+	_check(is_equal_approx(float(low_lens.get_shader_parameter("spin")), 0.0)
+		and is_equal_approx(float(low_lens.get_shader_parameter("gain")), low_base_gain * 0.88),
+		"low quality fallback respects reduce_motion and reduce_flashing cleanly")
+	ui8.queue_free()
+	await process_frame
+	await process_frame
+
+	# 4. gl_compatibility renderer fallback: RGBA8 bake key parity between map and battle, zero duplicate bakes.
+	OS.unset_environment("VS_SKY_HDR_BAKE")
+	svc.renderer = "gl_compatibility"
+	var run_compat := {"sector": 3, "map": {"fac": "deathless", "biome": {"rock": "carbon", "planet": 6}, "cols": []}}
+	var env_c := Environment.new()
+	var map_w = World.new()
+	root.add_child(map_w)
+	map_w.build_campaign_map_sky(env_c, run_compat, {"bake_quality": "low", "quality": "low", "fov": 36.0, "backdrop_k": Map3D.BACKDROP_K})
+	await map_w.wait_ready()
+	var compat_bakes_before := svc.sky_raster_calls
+	var bat_w := await _battle_world_for(run_compat, 3, "low")
+	_check(map_w.sky_bake_format == Image.FORMAT_RGBA8
+		and bat_w.sky_bake_format == Image.FORMAT_RGBA8
+		and map_w.sky_bake_key == bat_w.sky_bake_key
+		and svc.sky_raster_calls == compat_bakes_before
+		and is_equal_approx(env_c.background_energy_multiplier, Map3D.BACKDROP_K),
+		"gl_compatibility falls back to RGBA8 and shares cache key between map and battle with 0 duplicate bakes")
+	map_w.queue_free()
+	bat_w.queue_free()
+	await process_frame
+
+	# 5. Deep space region keeps neb_gain = 0.0 and gas_detail_k = 0.0 while sharing the sector bake cache key.
+	svc.renderer = "forward_plus"
+	var run_deep := {"sector": 2, "map": {"fac": "ithar", "region": "deep", "biome": {"rock": "ice", "planet": 4}, "cols": []}}
+	var env_d := Environment.new()
+	var map_wd = World.new()
+	root.add_child(map_wd)
+	map_wd.build_campaign_map_sky(env_d, run_deep, {"bake_quality": "max", "quality": "high", "fov": 36.0, "backdrop_k": Map3D.BACKDROP_K})
+	await map_wd.wait_ready()
+	var dmat: ShaderMaterial = env_d.sky.sky_material as ShaderMaterial
+	_check(dmat != null and is_zero_approx(float(dmat.get_shader_parameter("neb_gain")))
+		and is_zero_approx(float(dmat.get_shader_parameter("gas_detail_k")))
+		and float(dmat.get_shader_parameter("gal_enabled")) > 0.5,
+		"deep region sets neb_gain=0 and gas_detail_k=0 while keeping P1 galaxy and ST-B stars")
+	map_wd.queue_free()
+	await process_frame
+
+
+func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	var had_hdr := OS.has_environment("VS_SKY_HDR_BAKE")
+	var old_hdr := OS.get_environment("VS_SKY_HDR_BAKE")
+	var had_cache := OS.has_environment("VS_WORLD_CACHE")
+	var old_cache := OS.get_environment("VS_WORLD_CACHE")
+	var folder := OS.get_temp_dir().path_join("campaign_map_sky_check_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	DirAccess.make_dir_recursive_absolute(folder)
+	OS.set_environment("VS_WORLD_CACHE", folder)
+
+	var errors := ErrorCapture.new()
+	OS.add_logger(errors)
+
+	var svc := MockRendererBake.new()
+	svc.name = "WorldBakes"
+	root.add_child(svc)
+
+	print("=== campaign_map_sky_check (issues #3114, #3539, #1502) ===")
+	await _check_live_sectors(svc)
+	await _check_modes_and_compatibility(svc)
+
+	BAKE.clear_static()
+	World.clear_static()
+	svc.queue_free()
+	await process_frame
+	await process_frame
+
+	OS.remove_logger(errors)
+	_check(errors.lines.is_empty(), "zero Godot engine or runtime errors during campaign map sky checks (%d errors)" % errors.lines.size())
+	for line in errors.lines:
+		printerr("  LOGGED ERROR: " + line)
+
+	if had_hdr: OS.set_environment("VS_SKY_HDR_BAKE", old_hdr)
+	else: OS.unset_environment("VS_SKY_HDR_BAKE")
+	if had_cache: OS.set_environment("VS_WORLD_CACHE", old_cache)
+	else: OS.unset_environment("VS_WORLD_CACHE")
+	for f in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(f))
+	DirAccess.remove_absolute(folder)
+
+	if _failures == 0:
+		print("PASS: campaign_map_sky_check")
+		quit(0)
+	else:
+		printerr("FAIL: campaign_map_sky_check (%d failures)" % _failures)
+		quit(1)

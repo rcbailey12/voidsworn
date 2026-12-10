@@ -566,6 +566,73 @@ func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport
 		"viewport_height": viewport_height, "force_on_deadstar": true})
 
 
+## Issue 3114: the 3D campaign sector map uses the live SKY-C battle sky (shared sector RGBA16F/RGBA8 bake
+## cache key, P1 spiral galaxy framed inside the map camera cone, ST-B pinpoint stars scaled to the map lens,
+## and sector-matched SKY-C stage 1/2/3), dimmed by backdrop_k so routes, stop pins, ships and captions stay clear.
+func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary = {}) -> Dictionary:
+	var bake_q := String(opts.get("bake_quality", opts.get("quality", "max")))
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		bake_q = "low"
+	quality = bake_q
+	var shader_q := "low" if (quality == "low" or String(opts.get("quality", quality)) == "low") else quality
+	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
+	setting["deadstar"] = false
+	_yaw = 0.0
+	_sky_seed = int(setting["seed"])
+	_baker = BAKER.service(get_tree())
+	var stage := sky_stage(run.get("sector", opts.get("sky_stage", 1)))
+	var fov := float(opts.get("fov", 36.0))
+	var cam_dir: Vector3 = (opts.get("cam_dir", Vector3(0.0, 0.79, 0.62)) as Vector3).normalized()
+	var fwd := -cam_dir
+	var right := fwd.cross(Vector3.UP)
+	right = right.normalized() if right.length_squared() > 1e-6 else Vector3.RIGHT
+	var up := right.cross(fwd).normalized()
+	var grng := RandomNumberGenerator.new()
+	grng.seed = hash("%d|%d|map-sky" % [int(setting["seed"]), stage])
+	var tan_y := tan(deg_to_rad(fov * 0.5))
+	var tan_x := tan_y * (16.0 / 9.0)
+	# Place P1 cleanly in the upper open chart space, clear of the left briefing rail and the 3D Hollow Sun on the right.
+	var gal_dir_world := (fwd + right * (grng.randf_range(-0.14, 0.06) * tan_x) + up * (grng.randf_range(0.46, 0.60) * tan_y)).normalized()
+	var gal_roll_deg := grng.randf_range(-28.0, 22.0)
+	var fov_scale := clampf(fov / 45.0, 0.5, 1.5)
+	var gal_width_deg := grng.randf_range(SKY.GALAXY_WIDTH_MIN_DEG, SKY.GALAXY_WIDTH_MAX_DEG) * fov_scale
+	# Keep the sky shader's Hollow Sun in the upper reflection hemisphere, well outside the downward map frustum:
+	# zero duplicate 2D sun on screen and zero visible geodesic cost, while cubemap reflections keep stage 1/2/3 warmth.
+	var hs_dir_world := Vector3(0.55, 0.68, 0.48).normalized()
+	var map_dict: Dictionary = run["map"] if run.get("map") is Dictionary else {}
+	var region := String(opts.get("region", map_dict.get("region", "")))
+	var deep_region := region == "deep"
+	_sky_preview_cfg = {}
+	_sky_player_cfg = {
+		"stage": stage,
+		"companion": "P1",
+		"star_style": "STB",
+		"quality": shader_q,
+		"reduce_motion": bool(opts.get("reduce_motion", false)),
+		"reduce_flashing": bool(opts.get("reduce_flashing", false)),
+		"force_on_deadstar": true,
+		"gas_detail": not deep_region,
+		"viewport_height": float(opts.get("viewport_height", 0.0)),
+		"gal_dir_world": gal_dir_world,
+		"gal_roll_deg": gal_roll_deg,
+		"gal_width_deg": gal_width_deg,
+		"hs_dir_world": hs_dir_world,
+	}
+	_make_sky(env, bool(opts.get("bake", true)))
+	var lm := _configure_sky(_sky_player_cfg)
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("neb_gain", 0.0 if deep_region else float(opts.get("neb_gain", 1.0)))
+		if deep_region:
+			_sky_mat.set_shader_parameter("star_k", float(_sky_mat.get_shader_parameter("star_k")) * 0.67)
+		if fov > 0.0:
+			_sky_mat.set_shader_parameter("px", deg_to_rad(fov) / 1080.0)
+	if env != null and opts.has("backdrop_k"):
+		env.background_energy_multiplier = float(opts["backdrop_k"])
+	if bool(opts.get("prime_planet", true)):
+		surface_material(LOOK.sky_sun_direction())
+	return lm
+
+
 func _make_sky(env: Environment, bake := true) -> void:
 	var m := ShaderMaterial.new()
 	var sh: Shader = SKEEP.of(SKY.SKY if _sky_preview_cfg.is_empty() and _sky_player_cfg.is_empty() else SKY.SKY_PREVIEW)
@@ -774,7 +841,8 @@ func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> v
 	var sp := HS_SKY.stage_spec(int(_sky_player_cfg["stage"]))
 	if bool(_sky_player_cfg["reduce_motion"]) != motion:
 		_sky_player_cfg["reduce_motion"] = motion
-		var speed := 0.0 if (motion or quality == "low") else float(sp["spin_speed"])
+		var low_sky := String(_sky_player_cfg.get("quality", quality)) == "low"
+		var speed := 0.0 if (motion or low_sky) else float(sp["spin_speed"])
 		var old_speed := float(_sky_mat.get_shader_parameter("hs_spin_speed"))
 		var offset := float(_sky_mat.get_shader_parameter("hs_spin_offset"))
 		_sky_mat.set_shader_parameter("hs_spin_offset", offset + scene_time * (old_speed - speed))
@@ -1181,15 +1249,64 @@ func _rings(pos: Vector3, R: float, basis: Basis, P: Dictionary, r: RandomNumber
 
 # ---------------------------------------------------------------- the dead star
 
-func dead_star(c: Vector3, s: float) -> void:
-	_well = c
-	var root := Node3D.new()
-	root.name = "DeadStar"
-	root.position = c
-	add_child(root)
+## Shared 3D lensed Hollow Sun body (black core, seam-free inner/outer accretion disc, volumetric haze,
+## gravitational lens + photon ring). Used by battle dead_star(), flagship podium build_hollow_sun_backdrop(),
+## and the 3D campaign sector map (map3d_system.gd hollow_sun()) at each scene's own radius and tilt.
+static func build_hollow_sun_body(parent: Node3D, c: Vector3, core_r: float, opts: Dictionary = {}) -> Dictionary:
+	var w := new()
+	var merged := opts.duplicate()
+	merged["parent"] = parent
+	merged["core_r"] = core_r
+	merged["record_well"] = false
+	merged["add_light"] = false
+	var body := w.dead_star(c, core_r / (15.0 * HS_SKY.DEFAULT_SIZE_SCALE), merged)
+	w.free()
+	return body
+
+
+static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashing: bool) -> void:
+	var mats: Dictionary = body.get("materials", {})
+	if mats.is_empty():
+		return
+	var spin := 0.0 if motion else float(mats.get("base_spin", 0.35))
+	for key in ["disc", "disc_soft", "lens"]:
+		var mat: Variant = mats.get(key, null)
+		if mat is ShaderMaterial and is_instance_valid(mat):
+			(mat as ShaderMaterial).set_shader_parameter("spin", spin)
+	for hm in mats.get("haze", []):
+		if hm is ShaderMaterial and is_instance_valid(hm):
+			(hm as ShaderMaterial).set_shader_parameter("spin", spin)
+	var lm: Variant = mats.get("lens", null)
+	if lm is ShaderMaterial and is_instance_valid(lm):
+		var flash_k := 0.88 if flashing else 1.0
+		(lm as ShaderMaterial).set_shader_parameter("arc_gain", float(mats.get("base_arc_gain", 1.15)) * flash_k)
+		(lm as ShaderMaterial).set_shader_parameter("photon", float(mats.get("base_photon", 1.0)) * flash_k)
+	var low_lm: Variant = mats.get("low_lens", null)
+	if low_lm is ShaderMaterial and is_instance_valid(low_lm):
+		(low_lm as ShaderMaterial).set_shader_parameter("spin", 0.0 if motion else 0.3)
+		var base_g := float((low_lm as ShaderMaterial).get_meta("base_gain", 1.0))
+		(low_lm as ShaderMaterial).set_shader_parameter("gain", base_g * (0.88 if flashing else 1.0))
+
+
+func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
+	var parent: Node3D = opts.get("parent", self)
 	var base_radius := 15.0 * s
-	var Rsh := base_radius * HS_SKY.DEFAULT_SIZE_SCALE
-	_well_radius = Rsh
+	var Rsh := float(opts.get("core_r", base_radius * HS_SKY.DEFAULT_SIZE_SCALE))
+	var record_well := bool(opts.get("record_well", true))
+	var add_light := bool(opts.get("add_light", true))
+	if record_well:
+		_well = c
+		_well_radius = Rsh
+	var q := String(opts.get("quality", quality))
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		q = "low"
+	var low := q == "low"
+	var reduce_motion := bool(opts.get("reduce_motion", false))
+	var reduce_flashing := bool(opts.get("reduce_flashing", false))
+	var root := Node3D.new()
+	root.name = String(opts.get("name", "DeadStar"))
+	root.position = c
+	parent.add_child(root)
 	# the black core (writes depth: ships behind it are hidden, as they would be)
 	var core := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -1204,21 +1321,33 @@ func dead_star(c: Vector3, s: float) -> void:
 	root.add_child(core)
 	# the accretion disc, tilted, turning (opaque where dense, so the lens bends its far side over the shadow)
 	var tilt := Node3D.new()
-	tilt.rotation = Vector3(deg_to_rad(disc_tilt), 0.0, deg_to_rad(6.0))
+	tilt.rotation = Vector3(deg_to_rad(float(opts.get("tilt_deg", disc_tilt))), 0.0, deg_to_rad(float(opts.get("roll_deg", 6.0))))
 	root.add_child(tilt)
+	var disc_in_k := float(opts.get("disc_inner_k", 1.2))
+	var disc_out_k := float(opts.get("disc_outer_k", 3.8))
+	var r_in := Rsh * disc_in_k
+	var r_out := Rsh * disc_out_k
+	var base_spin := float(opts.get("spin", 0.35))
+	var spin := 0.0 if reduce_motion else base_spin
+	var disc_gain := float(opts.get("disc_gain", 0.62))
+	var haze_gain := float(opts.get("haze_gain", 0.35))
+	var base_arc_gain := float(opts.get("arc_gain", 1.15))
+	var base_photon := float(opts.get("photon", 1.0))
+	var seg := int(opts.get("disc_seg", 192))
+	var rings := int(opts.get("disc_rings", 16))
 	var disc := MeshInstance3D.new()
-	disc.mesh = _annulus(Rsh * 1.2, Rsh * 3.8, 192, 16)
+	disc.mesh = _annulus(r_in, r_out, seg, rings)
 	var dm := ShaderMaterial.new()
 	var dsh: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.DISC))   # issue 1434/2662: shared Hollow Sun library
 	dm.shader = dsh
-	dm.set_shader_parameter("r_in", Rsh * 1.2)
-	dm.set_shader_parameter("r_out", Rsh * 3.8)
-	dm.set_shader_parameter("spin", 0.35)
-	dm.set_shader_parameter("gain", 0.62)
+	dm.set_shader_parameter("r_in", r_in)
+	dm.set_shader_parameter("r_out", r_out)
+	dm.set_shader_parameter("spin", spin)
+	dm.set_shader_parameter("gain", disc_gain)
 	dm.set_shader_parameter("inner", 1.0)
-	_disc_mats.append({"mat": dm, "key": "gain", "gain": 0.62})
 	disc.material_override = dm
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	disc.extra_cull_margin = r_out
 	tilt.add_child(disc)
 	# the outer, thinning gas: see-through, drawn after the lens (render priority above it)
 	var disc2 := MeshInstance3D.new()
@@ -1228,34 +1357,41 @@ func dead_star(c: Vector3, s: float) -> void:
 	dm2.shader = dsh2
 	for pn in ["r_in", "r_out", "spin", "gain"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
-	_disc_mats.append({"mat": dm2, "key": "gain", "gain": 0.62})
 	dm2.render_priority = -10
 	disc2.material_override = dm2
 	disc2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	disc2.extra_cull_margin = r_out
 	tilt.add_child(disc2)
 	# r18: thin glowing haze just above and below the disc, so it has thickness up close (Muse audit B4.5)
-	if quality != "low":
+	var haze_mats: Array[ShaderMaterial] = []
+	var reach_k := disc_out_k * (4.2 / 3.8)
+	if not low:
 		var hsh: Shader = SKEEP.of(HS_SKY.shared_haze_shader(WS.DISC_HAZE))   # issue 1434/2662: shared Hollow Sun library
 		for k in 2:
 			var hz := MeshInstance3D.new()
-			hz.mesh = _annulus(Rsh * 1.15, Rsh * 4.2, 128, 10)
+			hz.mesh = _annulus(Rsh * 1.15, Rsh * reach_k, 128, 10)
 			var hm := ShaderMaterial.new()
 			hm.shader = hsh
 			hm.set_shader_parameter("r_in", Rsh * 1.15)
-			hm.set_shader_parameter("r_out", Rsh * 4.2)
-			hm.set_shader_parameter("spin", 0.35)
+			hm.set_shader_parameter("r_out", Rsh * reach_k)
+			hm.set_shader_parameter("spin", spin)
+			hm.set_shader_parameter("gain", haze_gain)
 			hm.set_shader_parameter("seed", 3.7 * float(k + 1))
 			hz.material_override = hm
 			hz.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			hz.position = Vector3(0.0, Rsh * (0.07 if k == 0 else -0.07), 0.0)
+			hz.extra_cull_margin = Rsh * reach_k
 			tilt.add_child(hz)
+			haze_mats.append(hm)
 	# the lens over everything behind the hole (max and high)
-	if quality != "low":
-		var lens := MeshInstance3D.new()
+	var lens: MeshInstance3D = null
+	var lm: ShaderMaterial = null
+	if not low:
+		lens = MeshInstance3D.new()
 		var qm := QuadMesh.new()
 		qm.size = Vector2(1, 1)
 		lens.mesh = qm
-		var lm := ShaderMaterial.new()
+		lm = ShaderMaterial.new()
 		var lsh: Shader = SKEEP.of(HS_SKY.shared_lens_shader(WS.LENS))   # issue 1434/2662: shared Hollow Sun library
 		lm.shader = lsh
 		var half := Rsh * 5.0
@@ -1263,34 +1399,60 @@ func dead_star(c: Vector3, s: float) -> void:
 		lm.set_shader_parameter("r_einstein", Rsh * 1.6 / half)
 		# the disc's lensed arcs and Doppler beaming are drawn in the lens (matching G3's map); it needs the disc's frame
 		lm.set_shader_parameter("disc_basis", tilt.global_transform.basis.orthonormalized() if tilt.is_inside_tree() else Basis.from_euler(tilt.rotation))
-		lm.set_shader_parameter("disc_r_mid", Rsh * 2.2)
-		lm.set_shader_parameter("disc_reach", Rsh * 4.2)
-		lm.set_shader_parameter("disc_r_solid", Rsh * (1.2 + 0.64 * 2.6))   # issue 3217: the inner disc's opaque edge (u 0.64)
-		lm.set_shader_parameter("spin", 0.35)
+		lm.set_shader_parameter("disc_r_mid", lerpf(r_in, r_out, 1.0 / 2.6))
+		lm.set_shader_parameter("disc_reach", Rsh * reach_k)
+		lm.set_shader_parameter("disc_r_solid", r_in + 0.64 * (r_out - r_in))   # issue 3217: the inner disc's opaque edge (u 0.64)
+		lm.set_shader_parameter("spin", spin)
 		# F4: the lensed far side of the disc over the shadow a little stronger (it read faint and smeared in r1)
-		lm.set_shader_parameter("arc_gain", 1.15)
-		_disc_mats.append({"mat": lm, "key": "arc_gain", "gain": 1.15})
+		var flash_k := 0.88 if reduce_flashing else 1.0
+		lm.set_shader_parameter("arc_gain", base_arc_gain * flash_k)
+		lm.set_shader_parameter("photon", base_photon * flash_k)
 		lm.render_priority = -30   # drawn first among the see-through things: it copies the opaque picture, so later effects (beams, trails in front of it) draw over it, not under it
 		lens.material_override = lm
 		lens.scale = Vector3.ONE * half
 		lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		lens.extra_cull_margin = half * 4.0
 		root.add_child(lens)
-	# the disc's warm light (the lit gas): an omni light, no shadows. r10 lighting pass: it reaches further and falls off
-	# more steeply, so ships near the well take a warm side light from the disc (the rocks' rim matches it) while the
-	# far side of the board keeps the plain key light
-	var l := OmniLight3D.new()
-	l.light_color = Color(1.0, 0.6, 0.3)
-	l.light_energy = 1.6
-	l.omni_range = base_radius * 14.0
-	l.omni_attenuation = 1.6
-	l.shadow_enabled = false
-	root.add_child(l)
-	_disc_light = l
-	notes.append("dead star: core, lensing %s, accretion disc" % ("on" if quality != "low" else "off"))
+	if record_well:
+		_disc_mats.append({"mat": dm, "key": "gain", "gain": disc_gain})
+		_disc_mats.append({"mat": dm2, "key": "gain", "gain": disc_gain})
+		if lm != null:
+			_disc_mats.append({"mat": lm, "key": "arc_gain", "gain": base_arc_gain})
+	if add_light:
+		# the disc's warm light (the lit gas): an omni light, no shadows. r10 lighting pass: it reaches further and falls off
+		# more steeply, so ships near the well take a warm side light from the disc (the rocks' rim matches it) while the
+		# far side of the board keeps the plain key light
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.6, 0.3)
+		l.light_energy = 1.6
+		l.omni_range = base_radius * 14.0
+		l.omni_attenuation = 1.6
+		l.shadow_enabled = false
+		root.add_child(l)
+		_disc_light = l
+		notes.append("dead star: core, lensing %s, accretion disc" % ("on" if lens != null else "off"))
+	return {
+		"root": root,
+		"core": core,
+		"tilt": tilt,
+		"disc": disc,
+		"disc_soft": disc2,
+		"lens": lens,
+		"core_r": Rsh,
+		"quality": q,
+		"materials": {
+			"disc": dm,
+			"disc_soft": dm2,
+			"haze": haze_mats,
+			"lens": lm,
+			"base_spin": base_spin,
+			"base_arc_gain": base_arc_gain,
+			"base_photon": base_photon,
+		},
+	}
 
 
-func _annulus(r0: float, r1: float, seg: int, rings: int) -> ArrayMesh:
+static func _annulus(r0: float, r1: float, seg: int, rings: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for j in rings:
