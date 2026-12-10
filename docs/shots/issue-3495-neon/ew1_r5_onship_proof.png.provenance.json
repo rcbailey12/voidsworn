@@ -1,0 +1,38 @@
+{
+  "source_commit": "b3fe85e7d3df0b9eecc97a7e8c15ae41b448fd9a",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "ew1_r5_onship_proof.png",
+  "date": "2026-12-10T04:55:47Z",
+  "sources": [
+    {
+      "source_commit": "b3fe85e7d3df0b9eecc97a7e8c15ae41b448fd9a",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "832656f0c695909460fc9578438aacc2533d7da5a4da73192132f21ef8ae30ba"
+  ],
+  "stamp_template_sha256": "832656f0c695909460fc9578438aacc2533d7da5a4da73192132f21ef8ae30ba",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAYAAAAxz4a6AAABlElEQVR4nO3VsQ3AIADAMMoBqHP//xN+YKki2Rdky/Oubw8AiJl/BwDADQMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAJAMDIMnAAEgyMACSDAyAUXQARZoB+zGxmmcAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "e2306bf151cb2fbea1b3b7953bf9792fbd745b5dedd52b5e337329af6188b406"
+}
