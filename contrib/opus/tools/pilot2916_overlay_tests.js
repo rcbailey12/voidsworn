@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,7 +23,7 @@ function bat(file, ...lines) {
   write(file, ['@echo off', ...lines, ''].join('\r\n'));
 }
 
-function run(test, { tmo = 'repo', noCopy = false, sidecar = '', importFailure = '' } = {}) {
+function run(test, { tmo = 'repo', noCopy = false, sidecar = '', importFailure = '', textureState = '' } = {}) {
   const fixture = path.join(root, test);
   const checkout = path.join(fixture, 'checkout');
   const staged = path.join(fixture, 'opus2916', 'OPUS2916_PILOT_overlay.bat');
@@ -30,6 +31,8 @@ function run(test, { tmo = 'repo', noCopy = false, sidecar = '', importFailure =
   const pilot = path.join(fixture, 'pilot');
   const source = path.join(pilot, code + '.glb');
   const dest = path.join(checkout, 'godot', 'assets', 'ships', code, code + '.glb');
+  const map = code + '_base.png';
+  const destMap = path.join(path.dirname(dest), map);
   const damage = dest.replace(/\.glb$/, '_damage.glb');
   const aside = path.join(checkout, 'overlay_aside', code + '_42');
   const list = path.join(fixture, 'pilots.txt');
@@ -43,13 +46,16 @@ function run(test, { tmo = 'repo', noCopy = false, sidecar = '', importFailure =
   write(path.join(fleet, 'gen', 'manifest.json'), '{}');
   write(path.join(fleet, 'assets', 'ships', 'manifest.json'), '{}');
   write(source, 'pilot');
-  write(dest, 'stale'); // Same length and time, but not the same bytes.
+  write(dest, textureState ? 'pilot' : 'stale'); // Same length and time, but not necessarily the same bytes.
+  write(path.join(pilot, map), textureState === 'source' ? 'old map' : 'new map');
+  if (textureState !== 'missing') write(destMap, textureState === 'source' ? 'new map' : 'old map');
   const date = new Date('2026-01-10T12:00:00Z');
   for (const file of [source, dest]) fs.utimesSync(file, date, date);
   if (sidecar) write(damage, 'old damage');
   if (sidecar === 'mkdir') write(path.dirname(aside), 'not a directory');
   if (sidecar === 'move') fs.mkdirSync(path.join(aside, path.basename(damage)), { recursive: true });
-  write(entry, '{}');
+  const deliverable = bytes => ({ bytes: Buffer.byteLength(bytes), sha256: createHash('sha256').update(bytes).digest('hex') });
+  write(entry, JSON.stringify({ files: { [code + '.glb']: deliverable('pilot'), [map]: deliverable('new map') } }));
   write(list, `${code};${pilot};${entry}\r\n`);
 
   // Use real robocopy in list-only mode to simulate a nonfatal copy that did not update the destination.
@@ -72,14 +78,14 @@ function run(test, { tmo = 'repo', noCopy = false, sidecar = '', importFailure =
   const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', path.join(checkout, 'launch.bat')], {
     cwd: fixture, encoding: 'utf8', windowsHide: true, timeout: 30000,
     env: {
-      ...process.env, NoDefaultCurrentDirectoryInExePath: '1', PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none',
+      ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none',
       RANDOM: '42', TMO: tmo === 'caller' ? callerTmo : '', LB_REPO: path.join(fixture, 'repo'),
       LB_SHIPS: fleet, G: 'fixture-godot', OV_PY: process.execPath, OPUS2916_LIST: list, FIX_OVERLAY: staged,
       FIX_MERGED: merged, FIX_TMO_LOG: invocations, FIX_IMPORT_FAILURE: importFailure
     }
   });
   assert.ifError(result.error);
-  return { result, dest, damage, aside, merged, invocations };
+  return { result, dest, destMap, damage, aside, merged, invocations };
 }
 
 function failed(run, message, { reachedImport = false } = {}) {
@@ -98,6 +104,7 @@ try {
     assert.equal(pass.result.status, 0, pass.result.stdout + pass.result.stderr);
     assert.match(pass.result.stdout, /OVERLAY PASS: every pilot/);
     assert.equal(fs.readFileSync(pass.dest, 'utf8'), 'pilot');
+    assert.equal(fs.readFileSync(pass.destMap, 'utf8'), 'new map');
     assert.ok(!fs.existsSync(pass.damage));
     assert.equal(fs.readFileSync(path.join(pass.aside, path.basename(pass.damage)), 'utf8'), 'old damage');
     assert.ok(fs.existsSync(pass.merged));
@@ -107,6 +114,14 @@ try {
   const stale = run('stale', { noCopy: true });
   failed(stale, /destination GLB differs or cannot be read/);
   assert.equal(fs.readFileSync(stale.dest, 'utf8'), 'stale');
+  for (const textureState of ['stale', 'missing', 'source']) {
+    const blocked = run('map-' + textureState, { noCopy: true, textureState });
+    failed(blocked, /destination deliverable verification/);
+    assert.match(blocked.result.stdout + blocked.result.stderr, /C14s_23_base\.png/);
+    assert.equal(fs.readFileSync(blocked.dest, 'utf8'), 'pilot');
+    if (textureState === 'missing') assert.ok(!fs.existsSync(blocked.destMap));
+    else assert.equal(fs.readFileSync(blocked.destMap, 'utf8'), textureState === 'source' ? 'new map' : 'old map');
+  }
   for (const sidecar of ['mkdir', 'move']) {
     const blocked = run(sidecar, { sidecar });
     failed(blocked, sidecar === 'mkdir' ? /could not create sidecar directory/ : /could not move aside/);
@@ -115,7 +130,7 @@ try {
   }
   failed(run('import-exit', { importFailure: 'exit' }), /import, see/, { reachedImport: true });
   failed(run('import-log', { importFailure: 'log' }), /import logged errors/, { reachedImport: true });
-  console.log('PASS OPUS2916 overlay: staged TMO, same-time copy, byte readback, sidecar and import guards');
+  console.log('PASS OPUS2916 overlay: staged TMO, same-time copy, GLB and texture verification, sidecar and import guards');
 } finally {
   // Only the fixture directory returned by mkdtemp, never the live PC tree.
   const target = fs.realpathSync(root);

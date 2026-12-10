@@ -76,6 +76,16 @@ for %%F in ("%~2\*.glb") do (
   fc.exe /b "%%~fF" "%CO%\assets\ships\%OV_CODE%\%%~nxF" > nul
   if errorlevel 1 (echo OVERLAY FAILED: destination GLB differs or cannot be read: %%~nxF & exit /b 1)
 )
+rem Check the exported file list against both the preview slot and the saved install before merging.
+set "OV_ENTRY=%~3"
+set "OV_SOURCE=%~2"
+set "OV_DEST=%CO%\assets\ships\%OV_CODE%"
+powershell -NoProfile -Command ^
+  "$ErrorActionPreference = 'Stop'; $entry = Get-Content -LiteralPath $env:OV_ENTRY -Raw | ConvertFrom-Json;" ^
+  "$files = @($entry.files.PSObject.Properties); if ($files.Name -cnotcontains ($env:OV_CODE + '.glb')) { throw 'missing GLB in manifest' };" ^
+  "foreach ($file in $files) { if ($file.Name -in @('.', '..') -or $file.Name.Contains(':') -or [IO.Path]::GetFileName($file.Name) -cne $file.Name -or $file.Value.sha256 -cnotmatch '\A[0-9a-f]{64}\z') { throw ('bad manifest deliverable: ' + $file.Name) };" ^
+  "foreach ($dir in @($env:OV_DEST, $env:OV_SOURCE)) { $path = Join-Path $dir $file.Name; $item = Get-Item -LiteralPath $path; if ($item.PSIsContainer -or $null -eq $file.Value.bytes -or $item.Length -ne $file.Value.bytes -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $file.Value.sha256) { throw ('wrong bytes for ' + $file.Name + ' in ' + $dir) } } }; exit 0"
+if errorlevel 1 (echo OVERLAY FAILED: destination deliverable verification for %OV_CODE% & exit /b 1)
 "%OV_PY%" "%CO%\..\tools\recipe\manifest_merge.py" "%~3" "%CO%" %OV_CODE%
 if errorlevel 1 (echo OVERLAY FAILED: the %OV_CODE% manifest entry was not merged & exit /b 1)
 echo laid %OV_CODE% from %~2
