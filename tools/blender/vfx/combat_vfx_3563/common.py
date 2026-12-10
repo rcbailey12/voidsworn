@@ -225,6 +225,9 @@ def setup_scene(
     denoise=True,
     cpu_denoise=False,
     seed=3563,
+    volume_step_rate=None,
+    volume_preview_step_rate=None,
+    volume_max_steps=None,
 ):
     """Create a clean Cycles orthographic top-down scene with AgX - Punchy and OIDN denoising."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -247,8 +250,18 @@ def setup_scene(
     sc.cycles.transmission_bounces = 6 if not allow_cpu_selftest else 2
     sc.cycles.volume_bounces = int(volume_bounces) if not allow_cpu_selftest else min(1, int(volume_bounces))
     sc.cycles.transparent_max_bounces = int(transparent_bounces)
-    sc.cycles.volume_step_rate = 0.45 if not allow_cpu_selftest else 1.15
-    sc.cycles.volume_max_steps = 512 if not allow_cpu_selftest else 96
+    sc.cycles.volume_step_rate = (
+        float(volume_step_rate)
+        if volume_step_rate is not None
+        else (0.45 if not allow_cpu_selftest else 1.15)
+    )
+    if volume_preview_step_rate is not None and hasattr(sc.cycles, "volume_preview_step_rate"):
+        sc.cycles.volume_preview_step_rate = float(volume_preview_step_rate)
+    sc.cycles.volume_max_steps = (
+        int(volume_max_steps)
+        if volume_max_steps is not None
+        else (512 if not allow_cpu_selftest else 96)
+    )
     sc.cycles.sample_clamp_direct = 0.0
     sc.cycles.sample_clamp_indirect = 10.0
 
@@ -1439,16 +1452,29 @@ def make_blackbody_mantaflow_mat(
     xy_safe_max=1.52,
     fire_ramp_stops=None,
     return_controls=False,
+    volume_interpolation="CUBIC",
+    volume_step_rate=0.55,
+    turb_strength=0.0,
+    turb_scale=3.4,
+    turb_warp=0.34,
+    turb_heat_boost=0.36,
+    turb_density_feather=0.24,
 ):
     """Physically-lit Mantaflow Cycles volume: backlit sculptural soot + forge-fire + organic radial fade.
 
-    Uses noise-warped ellipsoidal boundary attenuation (NEVER square max(|X|, |Y|)) and strips thin
-    Mantaflow diffusion haze so plumes stay jagged, organic, and completely free of flat box edges
-    while guaranteeing border_max_alpha == 0.
+    Uses tricubic volume interpolation (CUBIC) + optional 3D multi-octave domain-warped procedural
+    turbulence modulation so voxel cell boundaries dissolve completely into organic curling flames
+    and smoke billows, paired with noise-warped ellipsoidal boundary attenuation guaranteeing
+    border_max_alpha == 0.
     Returns (material, fire_scale_value_node) by default, or (material, controls_dict) when return_controls=True.
     """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
+    if hasattr(mat, "cycles"):
+        if hasattr(mat.cycles, "volume_interpolation") and volume_interpolation:
+            mat.cycles.volume_interpolation = str(volume_interpolation).upper()
+        if hasattr(mat.cycles, "volume_step_rate") and volume_step_rate is not None:
+            mat.cycles.volume_step_rate = float(volume_step_rate)
     nt = mat.node_tree
     nt.nodes.clear()
 
@@ -1596,19 +1622,138 @@ def make_blackbody_mantaflow_mat(
     nt.links.new(clean_den.outputs["Result"], eroded_den.inputs[0])
     nt.links.new(ew_keep.outputs["Value"], eroded_den.inputs[1])
 
-    # Combine flame with high-temperature inner pockets
-    temp_remap = nt.nodes.new("ShaderNodeMapRange")
-    temp_remap.clamp = True
-    temp_remap.inputs["From Min"].default_value = float(temp_min)
-    temp_remap.inputs["From Max"].default_value = float(temp_max)
-    temp_remap.inputs["To Min"].default_value = 0.0
-    temp_remap.inputs["To Max"].default_value = float(temp_weight)
-    nt.links.new(att_temp.outputs["Fac"], temp_remap.inputs["Value"])
+    # Optional 3D multi-octave domain-warped procedural turbulence modulation (dissolves any faint
+    # Mantaflow grid structure into silky curling flame filaments and feathered turbulent smoke!)
+    turb_w_node = nt.nodes.new("ShaderNodeValue")
+    turb_w_node.name = "TurbW"
+    turb_w_node.outputs[0].default_value = 0.0
 
-    raw_heat = nt.nodes.new("ShaderNodeMath")
-    raw_heat.operation = "MAXIMUM"
-    nt.links.new(att_fl.outputs["Fac"], raw_heat.inputs[0])
-    nt.links.new(temp_remap.outputs["Result"], raw_heat.inputs[1])
+    den_mod_sock = eroded_den.outputs["Value"]
+    turb_heat_mul_sock = None
+    if float(turb_strength) > 1e-4:
+        # Octave 1: lightweight 3D domain warp vector for genuine swirling fluid filaments
+        warp_nz = nt.nodes.new("ShaderNodeTexNoise")
+        warp_nz.noise_dimensions = "3D"
+        warp_nz.inputs["Scale"].default_value = float(turb_scale) * 0.58
+        warp_nz.inputs["Detail"].default_value = 2.0
+        warp_nz.inputs["Roughness"].default_value = 0.58
+        nt.links.new(pos_rel.outputs["Vector"], warp_nz.inputs["Vector"])
+
+        warp_c = nt.nodes.new("ShaderNodeVectorMath")
+        warp_c.operation = "SUBTRACT"
+        warp_c.inputs[1].default_value = (0.5, 0.5, 0.5)
+        nt.links.new(warp_nz.outputs["Color"], warp_c.inputs[0])
+
+        warp_sc = nt.nodes.new("ShaderNodeVectorMath")
+        warp_sc.operation = "SCALE"
+        warp_sc.inputs["Scale"].default_value = float(turb_warp)
+        nt.links.new(warp_c.outputs["Vector"], warp_sc.inputs[0])
+
+        warped_pos = nt.nodes.new("ShaderNodeVectorMath")
+        warped_pos.operation = "ADD"
+        nt.links.new(pos_rel.outputs["Vector"], warped_pos.inputs[0])
+        nt.links.new(warp_sc.outputs["Vector"], warped_pos.inputs[1])
+
+        # Octave 2: primary curling 4D turbulence (lean detail for fast Cycles raymarching)
+        t_nz1 = nt.nodes.new("ShaderNodeTexNoise")
+        t_nz1.noise_dimensions = "4D"
+        t_nz1.inputs["Scale"].default_value = float(turb_scale)
+        t_nz1.inputs["Detail"].default_value = 3.5
+        t_nz1.inputs["Roughness"].default_value = 0.66
+        t_nz1.inputs["Distortion"].default_value = 0.90
+        nt.links.new(warped_pos.outputs["Vector"], t_nz1.inputs["Vector"])
+        nt.links.new(turb_w_node.outputs[0], t_nz1.inputs["W"])
+
+        # Octave 3: fine high-frequency 3D wisp filaments advected smoothly with TurbW
+        t_adv = nt.nodes.new("ShaderNodeCombineXYZ")
+        t_adv.inputs["X"].default_value = 0.0
+        t_adv_y = nt.nodes.new("ShaderNodeMath")
+        t_adv_y.operation = "MULTIPLY"
+        t_adv_y.inputs[1].default_value = -0.18
+        nt.links.new(turb_w_node.outputs[0], t_adv_y.inputs[0])
+        nt.links.new(t_adv_y.outputs[0], t_adv.inputs["Y"])
+        t_adv.inputs["Z"].default_value = 0.0
+
+        t_pos2 = nt.nodes.new("ShaderNodeVectorMath")
+        t_pos2.operation = "ADD"
+        nt.links.new(warped_pos.outputs["Vector"], t_pos2.inputs[0])
+        nt.links.new(t_adv.outputs["Vector"], t_pos2.inputs[1])
+
+        t_nz2 = nt.nodes.new("ShaderNodeTexNoise")
+        t_nz2.noise_dimensions = "3D"
+        t_nz2.inputs["Scale"].default_value = float(turb_scale) * 2.25
+        t_nz2.inputs["Detail"].default_value = 2.5
+        t_nz2.inputs["Roughness"].default_value = 0.62
+        nt.links.new(t_pos2.outputs["Vector"], t_nz2.inputs["Vector"])
+
+        t_w_lo = nt.nodes.new("ShaderNodeMath")
+        t_w_lo.operation = "MULTIPLY"
+        t_w_lo.inputs[1].default_value = 0.64
+        nt.links.new(t_nz1.outputs["Fac"], t_w_lo.inputs[0])
+
+        t_w_hi = nt.nodes.new("ShaderNodeMath")
+        t_w_hi.operation = "MULTIPLY"
+        t_w_hi.inputs[1].default_value = 0.36
+        nt.links.new(t_nz2.outputs["Fac"], t_w_hi.inputs[0])
+
+        t_blend = nt.nodes.new("ShaderNodeMath")
+        t_blend.operation = "ADD"
+        nt.links.new(t_w_lo.outputs[0], t_blend.inputs[0])
+        nt.links.new(t_w_hi.outputs[0], t_blend.inputs[1])
+
+        # Organic density feathering multiplier (vanishes cleanly where density == 0)
+        df_amp = max(0.0, min(0.65, float(turb_density_feather) * (0.55 + 0.45 * float(turb_strength))))
+        den_turb_map = nt.nodes.new("ShaderNodeMapRange")
+        den_turb_map.interpolation_type = "SMOOTHSTEP"
+        den_turb_map.clamp = True
+        den_turb_map.inputs["From Min"].default_value = 0.24
+        den_turb_map.inputs["From Max"].default_value = 0.78
+        den_turb_map.inputs["To Min"].default_value = max(0.25, 1.0 - df_amp)
+        den_turb_map.inputs["To Max"].default_value = 1.0 + df_amp * 0.88
+        nt.links.new(t_blend.outputs[0], den_turb_map.inputs["Value"])
+
+        den_mod = nt.nodes.new("ShaderNodeMath")
+        den_mod.operation = "MULTIPLY"
+        nt.links.new(eroded_den.outputs["Value"], den_mod.inputs[0])
+        nt.links.new(den_turb_map.outputs["Result"], den_mod.inputs[1])
+        den_mod_sock = den_mod.outputs["Value"]
+
+        # Organic flame curling multiplier (breaks up any voxel cell uniformity before power curves!)
+        hf_amp = max(0.0, min(0.75, float(turb_heat_boost) * (0.60 + 0.40 * float(turb_strength))))
+        heat_turb_map = nt.nodes.new("ShaderNodeMapRange")
+        heat_turb_map.interpolation_type = "SMOOTHSTEP"
+        heat_turb_map.clamp = True
+        heat_turb_map.inputs["From Min"].default_value = 0.24
+        heat_turb_map.inputs["From Max"].default_value = 0.78
+        heat_turb_map.inputs["To Min"].default_value = max(0.22, 1.0 - hf_amp)
+        heat_turb_map.inputs["To Max"].default_value = 1.0 + hf_amp * 0.95
+        nt.links.new(t_blend.outputs[0], heat_turb_map.inputs["Value"])
+        turb_heat_mul_sock = heat_turb_map.outputs["Result"]
+
+    # Combine flame with optional high-temperature inner pockets (when temp_weight == 0, pure high-res flame!)
+    if float(temp_weight) > 1e-4:
+        temp_remap = nt.nodes.new("ShaderNodeMapRange")
+        temp_remap.clamp = True
+        temp_remap.inputs["From Min"].default_value = float(temp_min)
+        temp_remap.inputs["From Max"].default_value = float(temp_max)
+        temp_remap.inputs["To Min"].default_value = 0.0
+        temp_remap.inputs["To Max"].default_value = float(temp_weight)
+        nt.links.new(att_temp.outputs["Fac"], temp_remap.inputs["Value"])
+
+        raw_heat = nt.nodes.new("ShaderNodeMath")
+        raw_heat.operation = "MAXIMUM"
+        nt.links.new(att_fl.outputs["Fac"], raw_heat.inputs[0])
+        nt.links.new(temp_remap.outputs["Result"], raw_heat.inputs[1])
+        heat_in_sock = raw_heat.outputs["Value"]
+    else:
+        heat_in_sock = att_fl.outputs["Fac"]
+
+    if turb_heat_mul_sock is not None:
+        heat_mod = nt.nodes.new("ShaderNodeMath")
+        heat_mod.operation = "MULTIPLY"
+        nt.links.new(heat_in_sock, heat_mod.inputs[0])
+        nt.links.new(turb_heat_mul_sock, heat_mod.inputs[1])
+        heat_in_sock = heat_mod.outputs["Value"]
 
     hot_raw = nt.nodes.new("ShaderNodeMapRange")
     hot_raw.interpolation_type = "SMOOTHSTEP"
@@ -1617,7 +1762,7 @@ def make_blackbody_mantaflow_mat(
     hot_raw.inputs["From Max"].default_value = float(heat_max)
     hot_raw.inputs["To Min"].default_value = 0.0
     hot_raw.inputs["To Max"].default_value = 1.0
-    nt.links.new(raw_heat.outputs["Value"], hot_raw.inputs["Value"])
+    nt.links.new(heat_in_sock, hot_raw.inputs["Value"])
 
     # Carve opaque soot inside active flame pockets so internal fire roars cleanly
     carve_mul = nt.nodes.new("ShaderNodeMath")
@@ -1633,7 +1778,7 @@ def make_blackbody_mantaflow_mat(
 
     carved_den = nt.nodes.new("ShaderNodeMath")
     carved_den.operation = "MULTIPLY"
-    nt.links.new(eroded_den.outputs["Value"], carved_den.inputs[0])
+    nt.links.new(den_mod_sock, carved_den.inputs[0])
     nt.links.new(soot_keep.outputs["Value"], carved_den.inputs[1])
 
     soot_scale_node = nt.nodes.new("ShaderNodeValue")
@@ -1748,5 +1893,6 @@ def make_blackbody_mantaflow_mat(
             "smoke_glow": smoke_glow_node,
             "late_erode": late_erode_node,
             "late_erode_w": erode_w_node,
+            "turb_w": turb_w_node,
         }
     return mat, frame_scale
