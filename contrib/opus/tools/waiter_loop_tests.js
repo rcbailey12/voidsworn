@@ -1625,7 +1625,10 @@ try {
         assert.match(cancelRes.stdout, /already committed to start/i);
 
         const afterCancel = fx.readRegistry().waiters.find(x => x.id === 'w_rel_claim');
-        assert.equal(afterCancel.state, 'cancelled');
+        assert.equal(afterCancel.state, 'relaying', 'deferred-relay waiter cancelled during committed relay must stay in relaying to finish publishing');
+        assert.equal(afterCancel.stale_reason, 'cancelled');
+        assert.equal(afterCancel.result_collect_only, true);
+        assert.equal(afterCancel.skip_look, true);
         assert.equal(afterCancel.result.cancel_during_phase, 'relaying');
         assert.ok(fx.readEvents().some(l => l.includes("phase 'relaying' already committed to start")), fx.readEvents().join('\n'));
       } finally {
@@ -1637,9 +1640,12 @@ try {
       assert.equal(exitCode, 0, childOut);
 
       const finalW = fx.readRegistry().waiters.find(x => x.id === 'w_rel_claim');
-      assert.equal(finalW.state, 'cancelled', 'cancelled state must be preserved after committed relay finishes');
+      assert.equal(finalW.state, 'done', 'deferred-relay waiter cancelled during committed relay must finish publishing exact-pin results');
+      assert.equal(finalW.stale_reason, 'cancelled');
       assert.equal(finalW.phase_claimed, '', 'phase_claimed must be cleared when committed relay finishes');
-      assert.equal(finalW.result.relay_sha, relaySha, 'committed relay SHA should still be recorded for auditability');
+      assert.equal(finalW.result.cancel_during_phase, 'relaying');
+      assert.equal(finalW.result.relay_sha, relaySha, 'committed relay SHA must be recorded');
+      assert.equal(finalW.result.look_skipped, true, 'optional Neon look must be marked skipped after -Cancel during relay');
       assert.equal(fx.readState().t3Calls.length, 0, 'Neon look MUST NOT start after -Cancel during relay');
     }
 
@@ -1959,7 +1965,7 @@ try {
       'OJ_DEFER_RELAY=1 check must precede tail relay_push.ps1 call'
     );
 
-    // Verify waiter_loop.ps1 sets OJ_DEFER_RELAY=1 ONLY when waiter owns relay (or queue.defer_tail_relay=true).
+    // Verify waiter_loop.ps1 sets OJ_DEFER_RELAY=1 ONLY when waiter relay is enabled.
     const fx = createFixture(tmpRoot, 'codex-sol-1-defer-wrapper');
     const pin = '1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a';
     const localBat = path.join(fx.vt, 'opus_sol1', 'worker.bat');
@@ -2135,6 +2141,7 @@ try {
     fs.writeFileSync(path.join(dirA, '.waiter_attempt_w_s2_shaonly.txt'), outA + '\r\n', 'utf8');
     fs.writeFileSync(path.join(dirA, '.waiter_head_w_s2_shaonly.txt'), `${pin}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_s2_shaonly.bat'), '@echo off\r\n', 'ascii');
 
     // Case B: Starts directly in relaying with NO queue object + saved attempt_dir + SHA-only head receipt -> MUST fail closed without relay!
     const dirB = path.join(fx.vt, 'opus_s2_noq');
@@ -2154,6 +2161,7 @@ try {
     fs.writeFileSync(path.join(dirC, '.waiter_head_w_s2_forged.txt'), `${pin} ${outCReal}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outCReal, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(outCForged, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_s2_forged.bat'), '@echo off\r\n', 'ascii');
 
     // Case D: Starts directly in relaying with valid bound attempt receipt + valid bound head receipt + real done PASS -> MUST succeed!
     const dirD = path.join(fx.vt, 'opus_s2_valid');
@@ -2162,6 +2170,7 @@ try {
     fs.writeFileSync(path.join(dirD, '.waiter_attempt_w_s2_valid.txt'), outD + '\r\n', 'utf8');
     fs.writeFileSync(path.join(dirD, '.waiter_head_w_s2_valid.txt'), `${pin} ${outD}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outD, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_s2_valid.bat'), '@echo off\r\n', 'ascii');
 
     // Case E: Starts directly in relaying with forged result.done_line='done PASS' in JSON while done.txt is missing on disk -> must re-read disk and FAIL!
     const dirE = path.join(fx.vt, 'opus_s2_nodone');
@@ -2169,6 +2178,7 @@ try {
     fs.mkdirSync(outE, { recursive: true });
     fs.writeFileSync(path.join(dirE, '.waiter_attempt_w_s2_nodone.txt'), outE + '\r\n', 'utf8');
     fs.writeFileSync(path.join(dirE, '.waiter_head_w_s2_nodone.txt'), `${pin} ${outE}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_s2_nodone.bat'), '@echo off\r\n', 'ascii');
 
     const specs = [
       {
@@ -2619,6 +2629,7 @@ try {
     fs.writeFileSync(path.join(dirE2, '.waiter_attempt_w_stale_e2.txt'), outE2 + '\r\n', 'utf8');
     fs.writeFileSync(path.join(dirE2, '.waiter_head_w_stale_e2.txt'), `${pinE} ${outE2}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outE2, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_stale_e2.bat'), '@echo off\r\nset "OJ_DEFER_RELAY=1"\r\n', 'ascii');
     const spE2 = path.join(fx.dir, 'sp_stale_e2.json');
     fs.writeFileSync(spE2, JSON.stringify({
       id: 'w_stale_e2',
@@ -2739,6 +2750,475 @@ try {
     for (const evLine of fx.readEvents()) {
       assert.match(evLine, ISO_UTC_LINE_RE, 'every event line must carry ISO UTC timestamp: ' + evLine);
     }
+  });
+
+  // ------------------------------------------------------------------ 24. Codex Sol R2 (#1-#4): durable dispatch intent, strict OJ_DEFER_RELAY & cancel collection, finished queue receipt in relaying, unknown ls-remote hold
+  await check('Codex Sol R2 #1-#4: durable dispatch-intent recovery, strict OJ_DEFER_RELAY gating and deferred cancel, finished queue receipt in relaying, and unknown ls-remote hold', () => {
+    const fx = createFixture(tmpRoot, 'codex-sol-r2-all-four');
+    const pin1 = '1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e';
+    const pin2 = '2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e';
+    const pin3 = '3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e';
+    const pin4 = '4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e';
+    const movedPin = '9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e';
+    const relaySha = '5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e';
+    const t0Iso = '2026-12-09T00:00:00Z';
+
+    const localBat = path.join(fx.vt, 'opus_r2_jobs', 'worker.bat');
+    fs.mkdirSync(path.dirname(localBat), { recursive: true });
+    fs.writeFileSync(localBat, '@echo off\r\necho r2\r\nexit /b 0\r\n', 'ascii');
+
+    fx.updateState(s => {
+      s.branches['neon/r2-crash-live'] = pin1;
+      s.branches['neon/r2-crash-done'] = pin1;
+      s.branches['neon/r2-cancel-def'] = pin2;
+      s.branches['neon/r2-cancel-pre'] = pin2;
+      s.branches['neon/r2-cancel-nodef'] = pin2;
+      s.checkRuns[pin1] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.checkRuns[pin2] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['9401'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9402'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9403'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9409'] = { state: 'open', merged: false, merged_at: null };
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-r2-crash-live'] = relaySha;
+      s.relayBranches['pc-out-r2-crash-done'] = relaySha;
+      s.relayBranches['pc-out-r2-cancel-def'] = relaySha;
+      s.relayBranches['pc-out-r2-premature'] = relaySha;
+      s.relayBranches['pc-out-r2-no-receipt'] = relaySha;
+      s.relayBranches['pc-out-r2-forged-ok'] = relaySha;
+      s.relayBranches['pc-out-r2-relayonly'] = relaySha;
+      s.relayBranches['pc-out-r2-hold'] = 'FATAL';
+      s.t3StartThreadId = 'thr_r2_recovered_remote';
+    });
+
+    // -------- Finding 1: Durable dispatch intent + crash recovery before stale retirement --------
+    const spCrashLive = path.join(fx.dir, 'sp_crash_live.json');
+    fs.writeFileSync(spCrashLive, JSON.stringify({
+      id: 'w_r2_crash_live',
+      label: 'WR2CRASHLIVE',
+      branch: 'neon/r2-crash-live',
+      pin: pin1,
+      pr_number: 9401,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: { bat_name: 'q_r2_crash_live.bat', job_dir: 'opus_r2_crash_live', bat_source: 'direct', bat_local_path: 'opus_r2_jobs/worker.bat' },
+      relay: { enabled: true, tag: 'pc-out-r2-crash-live', mode: 'results' },
+      look: { enabled: true, branch: 'neon/r2-crash-live-look', brief: 'skip when stale after crash recovery' },
+    }), 'utf8');
+
+    const spCrashDone = path.join(fx.dir, 'sp_crash_done.json');
+    fs.writeFileSync(spCrashDone, JSON.stringify({
+      id: 'w_r2_crash_done',
+      label: 'WR2CRASHDONE',
+      branch: 'neon/r2-crash-done',
+      pin: pin1,
+      pr_number: 9402,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: { bat_name: 'q_r2_crash_done.bat', job_dir: 'opus_r2_crash_done', bat_source: 'direct', bat_local_path: 'opus_r2_jobs/worker.bat' },
+      relay: { enabled: true, tag: 'pc-out-r2-crash-done', mode: 'results' },
+      look: { enabled: true, branch: 'neon/r2-crash-done-look', brief: 'skip when PR closed before restart' },
+    }), 'utf8');
+
+    // 1a: Live crash between Move-Item and queued save while bat moves to queue/running/ + PR merges + branch moves + TTL expires
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spCrashLive, '-NowUtc', t0Iso]).status, 0);
+    let r = fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:05:00Z'], { PC_WAITER_TEST_CRASH_AFTER_QUEUE_MOVE: 'w_r2_crash_live' });
+    assert.equal(r.status, 0, r.out);
+    const crashedLive = fx.readRegistry().waiters.find(w => w.id === 'w_r2_crash_live');
+    assert.equal(crashedLive.state, 'waiting_deps', 'crash before queued save leaves waiter in waiting_deps');
+    assert.equal(crashedLive.queue.dispatch_intended, true, 'dispatch_intended must be persisted atomically BEFORE Move-Item');
+    assert.equal(crashedLive.queue.dispatch_bat, 'q_r2_crash_live.bat');
+    assert.equal(crashedLive.queue.dispatch_intended_utc, '2026-12-09T00:05:00Z');
+    assert.equal(crashedLive.queue.deferred_tail_relay, true);
+    const qCrashLivePath = path.join(fx.queueDir, 'q_r2_crash_live.bat');
+    assert.equal(fs.existsSync(qCrashLivePath), true, 'exposed bat must exist on disk after simulated crash');
+    assert.match(fs.readFileSync(qCrashLivePath, 'utf8'), /^set "OJ_DEFER_RELAY=1"\r?$/m);
+
+    const runCrashLivePath = path.join(fx.queueDir, 'running', 'q_r2_crash_live.bat');
+    fs.renameSync(qCrashLivePath, runCrashLivePath);
+    fx.updateState(s => {
+      s.branches['neon/r2-crash-live'] = movedPin;
+      s.pulls['9401'] = { state: 'closed', merged: true, merged_at: '2026-12-09T01:00:00Z' };
+    });
+
+    // Restart tick at T0 + 25h (past 24h TTL + PR merged + branch moved): must recover into collecting, NEVER expire!
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:00:00Z']).status, 0);
+    let byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    const recLive = byId.get('w_r2_crash_live');
+    assert.equal(recLive.state, 'collecting', 'crashed live bat must recover into collecting (NEVER expired)');
+    assert.equal(recLive.queue.dispatch_intended, false);
+    assert.equal(recLive.result_collect_only, true);
+    assert.equal(recLive.skip_look, true);
+    assert.equal(fs.existsSync(qCrashLivePath), false, 'recovery must NOT duplicate bat in queue/');
+    assert.equal(fs.existsSync(runCrashLivePath), true, 'running bat must remain untouched');
+    assert.ok(fx.readEvents().some(l => l.includes('WR2CRASHLIVE RECOVERED (w_r2_crash_live)')), fx.readEvents().join('\n'));
+
+    // Finish w_r2_crash_live -> must relay exact-pin results and skip optional look!
+    const dirLive = path.join(fx.vt, 'opus_r2_crash_live');
+    const outLive = path.join(dirLive, 'out_20261210_010500_1');
+    fs.mkdirSync(outLive, { recursive: true });
+    fs.writeFileSync(path.join(dirLive, '.waiter_attempt_w_r2_crash_live.txt'), outLive + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirLive, '.waiter_head_w_r2_crash_live.txt'), `${pin1} ${outLive}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outLive, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.renameSync(runCrashLivePath, path.join(fx.queueDir, 'done', 'q_r2_crash_live.bat'));
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:10:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_r2_crash_live').state, 'done');
+    assert.equal(byId.get('w_r2_crash_live').result.relay_sha, relaySha);
+    assert.equal(byId.get('w_r2_crash_live').result.look_skipped, true);
+
+    // 1b: Live crash between Move-Item and queued save where bat ALREADY finishes into queue/done/ BEFORE restart + PR closes!
+    // 1c: Plus an unexposed dispatch_intended entry (crashed BEFORE Move-Item -> no bat on disk) with closed PR -> expires cleanly!
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spCrashDone, '-NowUtc', t0Iso]).status, 0);
+    r = fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:06:00Z'], { PC_WAITER_TEST_CRASH_AFTER_QUEUE_MOVE: 'w_r2_crash_done' });
+    assert.equal(r.status, 0, r.out);
+    const crashedDone = fx.readRegistry().waiters.find(w => w.id === 'w_r2_crash_done');
+    assert.equal(crashedDone.state, 'waiting_deps');
+    assert.equal(crashedDone.queue.dispatch_intended, true);
+    const qCrashDonePath = path.join(fx.queueDir, 'q_r2_crash_done.bat');
+    assert.equal(fs.existsSync(qCrashDonePath), true);
+
+    const dirDone = path.join(fx.vt, 'opus_r2_crash_done');
+    const outDone = path.join(dirDone, 'out_20261209_001000_1');
+    fs.mkdirSync(outDone, { recursive: true });
+    fs.writeFileSync(path.join(dirDone, '.waiter_attempt_w_r2_crash_done.txt'), outDone + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirDone, '.waiter_head_w_r2_crash_done.txt'), `${pin1} ${outDone}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outDone, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.renameSync(qCrashDonePath, path.join(fx.queueDir, 'done', 'q_r2_crash_done.bat'));
+
+    const spUnexposed = path.join(fx.dir, 'sp_unexposed.json');
+    fs.writeFileSync(spUnexposed, JSON.stringify({
+      id: 'w_r2_unexposed',
+      label: 'WR2UNEXPOSED',
+      state: 'waiting_deps',
+      branch: 'neon/r2-crash-done',
+      pin: pin1,
+      pr_number: 9402,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_r2_unexposed.bat',
+        job_dir: 'opus_r2_unexposed',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r2_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r2_unexposed.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+      },
+      relay: { enabled: true, tag: 'pc-out-r2-crash-done', mode: 'results' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spUnexposed, '-NowUtc', t0Iso]).status, 0);
+
+    fx.updateState(s => {
+      s.branches['neon/r2-crash-done'] = movedPin;
+      s.pulls['9402'] = { state: 'closed', merged: false, merged_at: null };
+    });
+
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:15:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    const recDone = byId.get('w_r2_crash_done');
+    assert.equal(recDone.state, 'done', 'crashed waiter with finished receipt must recover, relay, and complete done despite PR close/TTL');
+    assert.equal(recDone.queue.dispatch_intended, false);
+    assert.equal(recDone.result.relay_sha, relaySha);
+    assert.equal(recDone.result.look_skipped, true);
+
+    const recUnexp = byId.get('w_r2_unexposed');
+    assert.equal(recUnexp.state, 'expired', 'dispatch_intended with no bat on disk must clear intent and expire cleanly');
+    assert.equal(recUnexp.queue.dispatch_intended, false);
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_r2_unexposed.bat')), false);
+
+    // -------- Finding 2: Strict OJ_DEFER_RELAY=1 gating + deferred-relay -Cancel keeps collecting --------
+    // 2a: queue.defer_tail_relay=true with relay.enabled=false MUST be rejected fail-closed by -Add
+    const spBadDefer = path.join(fx.dir, 'sp_bad_defer.json');
+    fs.writeFileSync(spBadDefer, JSON.stringify({
+      id: 'w_r2_bad_defer',
+      label: 'WR2BADDEFER',
+      skip_checks: true,
+      pin: pin2,
+      queue: { bat_name: 'q_r2_bad_defer.bat', job_dir: 'opus_r2_bad', bat_source: 'direct', bat_local_path: 'opus_r2_jobs/worker.bat', defer_tail_relay: true },
+      relay: { enabled: false },
+    }), 'utf8');
+    const badDeferAdd = fx.runWaiter(['-Add', '-SpecFile', spBadDefer]);
+    assert.notEqual(badDeferAdd.status, 0, 'queue.defer_tail_relay=true with relay.enabled=false must be rejected fail-closed');
+    assert.match(badDeferAdd.out, /defer_tail_relay=true with relay\.enabled=false/i);
+
+    // Defense-in-depth: direct Invoke-QueueStep with relay.enabled=false and defer_tail_relay=true must STILL emit ZERO OJ_DEFER_RELAY!
+    const spLibNoRel = path.join(fx.dir, 'sp_lib_norel.json');
+    fs.writeFileSync(spLibNoRel, JSON.stringify({
+      id: 'w_r2_lib_norel',
+      label: 'WR2LIBNOREL',
+      skip_checks: true,
+      pin: pin2,
+      deps: { min_free_gb: 0 },
+      queue: { bat_name: 'q_r2_lib_norel.bat', job_dir: 'opus_r2_lib', bat_source: 'direct', bat_local_path: 'opus_r2_jobs/worker.bat' },
+      relay: { enabled: false },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spLibNoRel, '-NowUtc', t0Iso]).status, 0);
+    const libCmd = `. "${WAITER_PS1}" -Library; $cfg = Get-WaiterConfig -Root "${fx.vt}" -NowOverride "${t0Iso}"; $reg = Read-WaiterRegistry -Path $cfg['RegistryPath'] -Cfg $cfg; $w = $reg['waiters'] | Where-Object { $_['id'] -eq 'w_r2_lib_norel' }; $w['queue']['defer_tail_relay'] = $true; $null = Invoke-QueueStep -Waiter $w -Cfg $cfg`;
+    const libRun = spawnSync(PS_EXE, [...(IS_WIN ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'] : ['-NoProfile', '-NonInteractive']), '-Command', libCmd], {
+      env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(libRun.status, 0, libRun.stdout + libRun.stderr);
+    const libBatTxt = fs.readFileSync(path.join(fx.queueDir, 'q_r2_lib_norel.bat'), 'utf8');
+    assert.doesNotMatch(libBatTxt, /OJ_DEFER_RELAY/, 'Invoke-QueueStep must NEVER emit OJ_DEFER_RELAY when relay.enabled=false');
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_r2_lib_norel').queue.deferred_tail_relay, false);
+
+    // 2b: -Cancel on already-dispatched deferred-relay waiter keeps it in collecting, relays exact-pin results, and suppresses look!
+    const spCancelDef = path.join(fx.dir, 'sp_cancel_def.json');
+    fs.writeFileSync(spCancelDef, JSON.stringify({
+      id: 'w_r2_cancel_def',
+      label: 'WR2CANCELDEF',
+      branch: 'neon/r2-cancel-def',
+      pin: pin2,
+      pr_number: 9403,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: { bat_name: 'q_r2_cancel_def.bat', job_dir: 'opus_r2_cancel_def', bat_source: 'direct', bat_local_path: 'opus_r2_jobs/worker.bat' },
+      relay: { enabled: true, tag: 'pc-out-r2-cancel-def', mode: 'results' },
+      look: { enabled: true, branch: 'neon/r2-cancel-def-look', brief: 'must NOT run after operator cancel' },
+    }), 'utf8');
+    const spCancelPre = path.join(fx.dir, 'sp_cancel_pre.json');
+    fs.writeFileSync(spCancelPre, JSON.stringify({
+      id: 'w_r2_cancel_pre',
+      label: 'WR2CANCELPRE',
+      branch: 'neon/r2-cancel-pre',
+      pin: pin2,
+      created_utc: t0Iso,
+      queue: { bat_name: 'q_r2_cancel_pre.bat', job_dir: 'opus_r2_cancel_pre', bat_source: 'direct', bat_local_path: 'opus_r2_jobs/worker.bat' },
+      relay: { enabled: true, tag: 'pc-out-r2-cancel-def', mode: 'results' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spCancelDef, '-NowUtc', t0Iso]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spCancelPre, '-NowUtc', t0Iso]).status, 0);
+
+    // Pre-dispatch cancel -> immediate terminal cancelled with zero queue bat!
+    const cancelPreRes = fx.runWaiter(['-Cancel', 'w_r2_cancel_pre']);
+    assert.equal(cancelPreRes.status, 0, cancelPreRes.out);
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_r2_cancel_pre').state, 'cancelled');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_r2_cancel_pre.bat')), false);
+
+    // Dispatch w_r2_cancel_def -> move bat to queue/running/ -> cancel while running!
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:10:00Z']).status, 0);
+    const runCancelDef = path.join(fx.queueDir, 'running', 'q_r2_cancel_def.bat');
+    fs.renameSync(path.join(fx.queueDir, 'q_r2_cancel_def.bat'), runCancelDef);
+
+    const cancelDefRes = fx.runWaiter(['-Cancel', 'w_r2_cancel_def', '-NowUtc', '2026-12-09T00:12:00Z']);
+    assert.equal(cancelDefRes.status, 0, cancelDefRes.out);
+    assert.match(cancelDefRes.stdout, /state=collecting/);
+    assert.match(cancelDefRes.stdout, /collecting deferred-relay results/i);
+    let wCancelDef = fx.readRegistry().waiters.find(w => w.id === 'w_r2_cancel_def');
+    assert.equal(wCancelDef.state, 'collecting', 'deferred-relay cancel must keep waiter collecting, not terminal cancelled');
+    assert.equal(wCancelDef.stale_reason, 'cancelled');
+    assert.equal(wCancelDef.result_collect_only, true);
+    assert.equal(wCancelDef.skip_look, true);
+    assert.equal(wCancelDef.result.finished_utc, '', 'collecting waiter must not be marked finished yet');
+    assert.equal(fs.existsSync(runCancelDef), true, 'running bat must remain untouched on cancel');
+
+    // Non-deferred already-dispatched cancel (w_r2_lib_norel has relay.enabled=false) still cancels terminally without pulling bat!
+    const cancelNoDefRes = fx.runWaiter(['-Cancel', 'w_r2_lib_norel']);
+    assert.equal(cancelNoDefRes.status, 0, cancelNoDefRes.out);
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_r2_lib_norel').state, 'cancelled');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_r2_lib_norel.bat')), true);
+
+    // Finish w_r2_cancel_def -> relays exact-pin results and suppresses optional look!
+    const dirCancelDef = path.join(fx.vt, 'opus_r2_cancel_def');
+    const outCancelDef = path.join(dirCancelDef, 'out_20261209_001500_1');
+    fs.mkdirSync(outCancelDef, { recursive: true });
+    fs.writeFileSync(path.join(dirCancelDef, '.waiter_attempt_w_r2_cancel_def.txt'), outCancelDef + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirCancelDef, '.waiter_head_w_r2_cancel_def.txt'), `${pin2} ${outCancelDef}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outCancelDef, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.renameSync(runCancelDef, path.join(fx.queueDir, 'done', 'q_r2_cancel_def.bat'));
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:16:00Z']).status, 0);
+    wCancelDef = fx.readRegistry().waiters.find(w => w.id === 'w_r2_cancel_def');
+    assert.equal(wCancelDef.state, 'done', 'cancelled deferred-relay waiter must finish done once exact-pin results relay');
+    assert.equal(wCancelDef.stale_reason, 'cancelled');
+    assert.equal(wCancelDef.result.relay_sha, relaySha);
+    assert.equal(wCancelDef.result.look_skipped, true);
+    assert.match(wCancelDef.result.look_skip_reason, /cancelled by operator/i);
+
+    // 2c: -Cancel on crashed pre-dispatch waiter with exposed deferred-relay bat on disk recovers into collecting!
+    const qExposedCancel = path.join(fx.queueDir, 'q_r2_exposed_cancel.bat');
+    fs.writeFileSync(qExposedCancel, '@echo off\r\nset "PC_WAITER_ID=w_r2_exposed_cancel"\r\nset "OJ_DEFER_RELAY=1"\r\nexit /b 0\r\n', 'ascii');
+    const spExposedCancel = path.join(fx.dir, 'sp_exposed_cancel.json');
+    fs.writeFileSync(spExposedCancel, JSON.stringify({
+      id: 'w_r2_exposed_cancel',
+      label: 'WR2EXPCANCEL',
+      state: 'waiting_deps',
+      pin: pin2,
+      created_utc: t0Iso,
+      queue: { bat_name: 'q_r2_exposed_cancel.bat', job_dir: 'opus_r2_expc', dispatch_intended: true, dispatch_bat: 'q_r2_exposed_cancel.bat', dispatch_intended_utc: t0Iso, deferred_tail_relay: true },
+      relay: { enabled: true, tag: 'pc-out-r2-cancel-def', mode: 'results' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spExposedCancel, '-NowUtc', t0Iso]).status, 0);
+    assert.equal(fx.runWaiter(['-Cancel', 'w_r2_exposed_cancel', '-NowUtc', '2026-12-09T00:20:00Z']).status, 0);
+    const wExpCancel = fx.readRegistry().waiters.find(w => w.id === 'w_r2_exposed_cancel');
+    assert.equal(wExpCancel.state, 'collecting', 'cancelling a crashed waiter with an exposed deferred-relay bat must keep collecting');
+    assert.equal(wExpCancel.stale_reason, 'cancelled');
+    assert.equal(wExpCancel.queue.dispatch_intended, false);
+
+    // -------- Finding 3: Require actual finished queue receipt when entering relaying directly --------
+    // 3a: Direct relaying with done.txt=PASS while bat is still in queue/running/ -> refuses premature relay!
+    const dirPrem = path.join(fx.vt, 'opus_r2_premature');
+    const outPrem = path.join(dirPrem, 'out_20261209_003000_1');
+    fs.mkdirSync(outPrem, { recursive: true });
+    fs.writeFileSync(path.join(dirPrem, '.waiter_attempt_w_r2_premature.txt'), outPrem + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirPrem, '.waiter_head_w_r2_premature.txt'), `${pin3} ${outPrem}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outPrem, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const runPremBat = path.join(fx.queueDir, 'running', 'q_r2_premature.bat');
+    fs.writeFileSync(runPremBat, '@echo off\r\nset "OJ_DEFER_RELAY=1"\r\n', 'ascii');
+    const spPrem = path.join(fx.dir, 'sp_premature.json');
+    fs.writeFileSync(spPrem, JSON.stringify({
+      id: 'w_r2_premature',
+      label: 'WR2PREM',
+      state: 'relaying',
+      pin: pin3,
+      created_utc: t0Iso,
+      queue: { bat_name: 'q_r2_premature.bat', job_dir: 'opus_r2_premature', queued_utc: t0Iso },
+      relay: { enabled: true, tag: 'pc-out-r2-premature', mode: 'results', stage_dir: 'stage_r2_premature' },
+      result: { attempt_dir: outPrem, done_line: 'done PASS', queue_failed: false },
+    }), 'utf8');
+
+    // 3b: Direct relaying with NO queue receipt anywhere on disk -> fails closed without relay!
+    const dirNoRec = path.join(fx.vt, 'opus_r2_norec');
+    const outNoRec = path.join(dirNoRec, 'out_20261209_003100_1');
+    fs.mkdirSync(outNoRec, { recursive: true });
+    fs.writeFileSync(path.join(dirNoRec, '.waiter_attempt_w_r2_no_receipt.txt'), outNoRec + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirNoRec, '.waiter_head_w_r2_no_receipt.txt'), `${pin3} ${outNoRec}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outNoRec, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const spNoRec = path.join(fx.dir, 'sp_norec.json');
+    fs.writeFileSync(spNoRec, JSON.stringify({
+      id: 'w_r2_no_receipt',
+      label: 'WR2NOREC',
+      state: 'relaying',
+      pin: pin3,
+      created_utc: t0Iso,
+      queue: { bat_name: 'q_r2_missing_rec.bat', job_dir: 'opus_r2_norec', queued_utc: t0Iso },
+      relay: { enabled: true, tag: 'pc-out-r2-no-receipt', mode: 'results' },
+      result: { attempt_dir: outNoRec, done_line: 'done PASS', queue_failed: false },
+    }), 'utf8');
+
+    // 3c: Direct relaying with queue/failed/<bat> on disk overriding forged result.queue_failed=false!
+    const dirForgedOk = path.join(fx.vt, 'opus_r2_forged_ok');
+    const outForgedOk = path.join(dirForgedOk, 'out_20261209_003200_1');
+    fs.mkdirSync(outForgedOk, { recursive: true });
+    fs.writeFileSync(path.join(dirForgedOk, '.waiter_attempt_w_r2_forged_ok.txt'), outForgedOk + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirForgedOk, '.waiter_head_w_r2_forged_ok.txt'), `${pin3} ${outForgedOk}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outForgedOk, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const failedForgedBat = path.join(fx.queueDir, 'failed', 'q_r2_forged_ok.bat');
+    fs.writeFileSync(failedForgedBat, '@echo off\r\n', 'ascii');
+    const spForgedOk = path.join(fx.dir, 'sp_forged_ok.json');
+    fs.writeFileSync(spForgedOk, JSON.stringify({
+      id: 'w_r2_forged_ok',
+      label: 'WR2FORGEDOK',
+      state: 'relaying',
+      pin: pin3,
+      created_utc: t0Iso,
+      queue: { bat_name: 'q_r2_forged_ok.bat', job_dir: 'opus_r2_forged_ok', queued_utc: t0Iso },
+      relay: { enabled: true, tag: 'pc-out-r2-forged-ok', mode: 'results' },
+      look: { enabled: true, pass_only: true, branch: 'neon/r2-forged-ok-look', brief: 'must NOT launch when queue/failed receipt exists' },
+      result: { attempt_dir: outForgedOk, done_line: 'done PASS', queue_failed: false },
+    }), 'utf8');
+
+    // 3d: Queue-less relay-only spec in relaying still works cleanly!
+    const dirRelOnly = path.join(fx.vt, 'opus_r2_relayonly');
+    const outRelOnly = path.join(dirRelOnly, 'out_20261209_003300_1');
+    fs.mkdirSync(outRelOnly, { recursive: true });
+    fs.writeFileSync(path.join(dirRelOnly, '.waiter_attempt_w_r2_relayonly.txt'), outRelOnly + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirRelOnly, '.waiter_head_w_r2_relayonly.txt'), `${pin3} ${outRelOnly}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outRelOnly, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const spRelOnly = path.join(fx.dir, 'sp_relayonly.json');
+    fs.writeFileSync(spRelOnly, JSON.stringify({
+      id: 'w_r2_relayonly',
+      label: 'WR2RELONLY',
+      state: 'relaying',
+      pin: pin3,
+      created_utc: t0Iso,
+      relay: { enabled: true, tag: 'pc-out-r2-relayonly', mode: 'results' },
+      result: { attempt_dir: outRelOnly, done_line: 'done PASS' },
+    }), 'utf8');
+
+    // -------- Finding 4: Hold on unknown remote lookup when reusing already-verified prevRelSha --------
+    const dirHold = path.join(fx.vt, 'opus_r2_hold');
+    const outHold = path.join(dirHold, 'out_20261209_003400_1');
+    fs.mkdirSync(outHold, { recursive: true });
+    fs.writeFileSync(path.join(dirHold, '.waiter_attempt_w_r2_hold_remote.txt'), outHold + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirHold, '.waiter_head_w_r2_hold_remote.txt'), `${pin4} ${outHold}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outHold, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_r2_hold_remote.bat'), '@echo off\r\n', 'ascii');
+    const spHold = path.join(fx.dir, 'sp_hold_remote.json');
+    fs.writeFileSync(spHold, JSON.stringify({
+      id: 'w_r2_hold_remote',
+      label: 'WR2HOLD',
+      state: 'relaying',
+      pin: pin4,
+      pr_number: 9409,
+      created_utc: t0Iso,
+      queue: { bat_name: 'q_r2_hold_remote.bat', job_dir: 'opus_r2_hold', queued_utc: t0Iso },
+      relay: { enabled: true, tag: 'pc-out-r2-hold', mode: 'results', verified_sha: relaySha },
+      look: { enabled: true, branch: 'neon/r2-hold-look', brief: 'launch once ls-remote recovers with zero re-push' },
+      result: { attempt_dir: outHold, done_line: 'done PASS', relay_sha: relaySha, relay_event_logged: true },
+    }), 'utf8');
+
+    for (const sp of [spPrem, spNoRec, spForgedOk, spRelOnly, spHold]) {
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp, '-NowUtc', '2026-12-09T00:35:00Z']).status, 0);
+    }
+
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:40:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    // Assert Finding 3 results:
+    const wPrem = byId.get('w_r2_premature');
+    assert.equal(wPrem.state, 'queued', 'direct relaying while bat is still in queue/running must hold in queued without publishing');
+    assert.equal(wPrem.result.relay_sha, '');
+    assert.equal(fs.readdirSync(fx.vt).some(n => n.startsWith('stage_r2_premature')), false, 'must NOT stage while bat still running');
+
+    const wNoRec = byId.get('w_r2_no_receipt');
+    assert.equal(wNoRec.state, 'failed', 'direct relaying with missing queue receipt must fail closed');
+    assert.equal(wNoRec.result.relay_sha, '');
+    assert.match(wNoRec.result.reason, /missing finished queue receipt/i);
+
+    const wForgedOk = byId.get('w_r2_forged_ok');
+    assert.equal(wForgedOk.state, 'failed', 'queue/failed receipt on disk must override forged result.queue_failed=false');
+    assert.equal(wForgedOk.result.queue_failed, true);
+    assert.equal(path.resolve(wForgedOk.result.finished_queue_bat), path.resolve(failedForgedBat));
+
+    const wRelOnly = byId.get('w_r2_relayonly');
+    assert.equal(wRelOnly.state, 'done', 'relay-only waiter without queue block must still succeed');
+    assert.equal(wRelOnly.result.relay_sha, relaySha);
+
+    // Assert Finding 4 (while relay ls-remote returns FATAL / Ok=false):
+    let wHold = byId.get('w_r2_hold_remote');
+    assert.equal(wHold.state, 'relaying', 'unknown remote lookup on already-verified prevRelSha must hold in relaying');
+    assert.equal(wHold.relay.verified_sha, relaySha, 'verified_sha must be preserved during transient ls-remote outage');
+    assert.equal(wHold.result.relay_sha, relaySha, 'result.relay_sha must be preserved during transient ls-remote outage');
+    assert.equal(fx.readRelayCalls().some(c => (c.job || c.branch) === 'r2-hold'), false, 'must NEVER re-push on transient ls-remote outage');
+    assert.equal(fx.readState().t3Calls.length, 0, 'ZERO Neon looks should have launched yet');
+
+    // Now finish q_r2_premature.bat into queue/done/ AND recover ls-remote for pc-out-r2-hold!
+    fs.renameSync(runPremBat, path.join(fx.queueDir, 'done', 'q_r2_premature.bat'));
+    fx.updateState(s => {
+      s.relayBranches['pc-out-r2-hold'] = relaySha;
+    });
+
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:45:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(byId.get('w_r2_premature').state, 'done', 'premature waiter must relay and finish once bat actually lands in queue/done/');
+    assert.equal(byId.get('w_r2_premature').result.relay_sha, relaySha);
+
+    wHold = byId.get('w_r2_hold_remote');
+    assert.equal(wHold.state, 'looking', 'held verified-relay waiter must resume cleanly and start look once ls-remote recovers');
+    assert.equal(wHold.relay.verified_sha, relaySha);
+    assert.equal(wHold.result.relay_sha, relaySha);
+    assert.equal(wHold.look.thread_id, 'thr_r2_recovered_remote');
+    assert.equal(fx.readRelayCalls().some(c => (c.job || c.branch) === 'r2-hold'), false, 'recovered verified-relay waiter must reuse prevRelSha with ZERO re-push calls');
+    assert.equal(fx.readState().t3Calls.length, 1, 'only the recovered verified-relay waiter may launch a Neon look');
   });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });

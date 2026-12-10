@@ -862,6 +862,30 @@ function Normalize-WaiterSpec {
     low_disk_logged         = ($depsIn.Contains('low_disk_logged') -and [bool]$depsIn['low_disk_logged'])
   }
 
+  $relayOut = [ordered]@{ enabled = $false; tag = ''; job = ''; mode = 'results'; stage_dir = ''; relay_repo_url = ''; verified_sha = '' }
+  if ($Raw.Contains('relay') -and ($Raw['relay'] -is [System.Collections.IDictionary])) {
+    $rIn = $Raw['relay']
+    $rTag = if ($rIn.Contains('tag')) { ([string]$rIn['tag']).Trim() } else { '' }
+    $rEnabled = if ($rIn.Contains('enabled')) { [bool]$rIn['enabled'] } else { (-not [string]::IsNullOrWhiteSpace($rTag)) }
+    if ($rEnabled) {
+      if ($rTag -cnotmatch '\Apc-out-[A-Za-z0-9._-]{1,80}\z' -or $rTag.Contains('..')) {
+        throw "Invalid relay.tag (expected pc-out-<name>): '$rTag'"
+      }
+      $rMode = if ($rIn.Contains('mode') -and -not [string]::IsNullOrWhiteSpace([string]$rIn['mode'])) { [string]$rIn['mode'] } else { 'results' }
+      if ($rMode -notin @('results', 'staged')) { throw "relay.mode must be 'results' or 'staged', got '$rMode'" }
+      $rJob = if ($rIn.Contains('job') -and -not [string]::IsNullOrWhiteSpace([string]$rIn['job'])) { [string]$rIn['job'] } else { $rTag.Substring(7) }
+      $relayOut = [ordered]@{
+        enabled        = $true
+        tag            = $rTag
+        job            = $rJob
+        mode           = $rMode
+        stage_dir      = if ($rIn.Contains('stage_dir')) { [string]$rIn['stage_dir'] } else { '' }
+        relay_repo_url = if ($rIn.Contains('relay_repo_url')) { [string]$rIn['relay_repo_url'] } else { '' }
+        verified_sha   = if ($rIn.Contains('verified_sha')) { [string]$rIn['verified_sha'] } else { '' }
+      }
+    }
+  }
+
   $queueOut = $null
   if ($Raw.Contains('queue') -and ($Raw['queue'] -is [System.Collections.IDictionary])) {
     $qIn = $Raw['queue']
@@ -889,6 +913,18 @@ function Normalize-WaiterSpec {
     if ($qIn.Contains('need_files') -and $null -ne $qIn['need_files']) {
       foreach ($nf in @($qIn['need_files'])) { $needFiles += [string]$nf }
     }
+    $qDeferTail = ($qIn.Contains('defer_tail_relay') -and [bool]$qIn['defer_tail_relay'])
+    if ($qDeferTail -and -not [bool]$relayOut['enabled']) {
+      throw "Waiter '$idVal' sets queue.defer_tail_relay=true with relay.enabled=false (cannot disable job tail relay without an enabled waiter relay publisher)"
+    }
+    $qDispatchBat = if ($qIn.Contains('dispatch_bat')) { [string]$qIn['dispatch_bat'] } else { '' }
+    if (-not [string]::IsNullOrWhiteSpace($qDispatchBat) -and ($qDispatchBat -cnotmatch '\A[A-Za-z0-9._-]+\.bat\z' -or $qDispatchBat.Contains('..'))) {
+      throw "Invalid queue.dispatch_bat: '$qDispatchBat'"
+    }
+    $qDispatchUtc = if ($qIn.Contains('dispatch_intended_utc') -and -not [string]::IsNullOrWhiteSpace([string]$qIn['dispatch_intended_utc'])) {
+      $null = Parse-IsoUtc ([string]$qIn['dispatch_intended_utc']) "$idVal.queue.dispatch_intended_utc"
+      [string]$qIn['dispatch_intended_utc']
+    } else { '' }
     $queueOut = [ordered]@{
       queue_dir             = $qDir
       bat_name              = $qBat
@@ -914,32 +950,11 @@ function Normalize-WaiterSpec {
       head_receipt_path     = if ($qIn.Contains('head_receipt_path')) { [string]$qIn['head_receipt_path'] } else { '' }
       control_receipt_path  = if ($qIn.Contains('control_receipt_path')) { [string]$qIn['control_receipt_path'] } else { '' }
       allow_unbound_attempt = ($qIn.Contains('allow_unbound_attempt') -and [bool]$qIn['allow_unbound_attempt'])
-      defer_tail_relay      = ($qIn.Contains('defer_tail_relay') -and [bool]$qIn['defer_tail_relay'])
+      defer_tail_relay      = $qDeferTail
       deferred_tail_relay   = ($qIn.Contains('deferred_tail_relay') -and [bool]$qIn['deferred_tail_relay'])
-    }
-  }
-
-  $relayOut = [ordered]@{ enabled = $false; tag = ''; job = ''; mode = 'results'; stage_dir = ''; relay_repo_url = ''; verified_sha = '' }
-  if ($Raw.Contains('relay') -and ($Raw['relay'] -is [System.Collections.IDictionary])) {
-    $rIn = $Raw['relay']
-    $rTag = if ($rIn.Contains('tag')) { ([string]$rIn['tag']).Trim() } else { '' }
-    $rEnabled = if ($rIn.Contains('enabled')) { [bool]$rIn['enabled'] } else { (-not [string]::IsNullOrWhiteSpace($rTag)) }
-    if ($rEnabled) {
-      if ($rTag -cnotmatch '\Apc-out-[A-Za-z0-9._-]{1,80}\z' -or $rTag.Contains('..')) {
-        throw "Invalid relay.tag (expected pc-out-<name>): '$rTag'"
-      }
-      $rMode = if ($rIn.Contains('mode') -and -not [string]::IsNullOrWhiteSpace([string]$rIn['mode'])) { [string]$rIn['mode'] } else { 'results' }
-      if ($rMode -notin @('results', 'staged')) { throw "relay.mode must be 'results' or 'staged', got '$rMode'" }
-      $rJob = if ($rIn.Contains('job') -and -not [string]::IsNullOrWhiteSpace([string]$rIn['job'])) { [string]$rIn['job'] } else { $rTag.Substring(7) }
-      $relayOut = [ordered]@{
-        enabled        = $true
-        tag            = $rTag
-        job            = $rJob
-        mode           = $rMode
-        stage_dir      = if ($rIn.Contains('stage_dir')) { [string]$rIn['stage_dir'] } else { '' }
-        relay_repo_url = if ($rIn.Contains('relay_repo_url')) { [string]$rIn['relay_repo_url'] } else { '' }
-        verified_sha   = if ($rIn.Contains('verified_sha')) { [string]$rIn['verified_sha'] } else { '' }
-      }
+      dispatch_intended     = ($qIn.Contains('dispatch_intended') -and [bool]$qIn['dispatch_intended'])
+      dispatch_bat          = $qDispatchBat
+      dispatch_intended_utc = $qDispatchUtc
     }
   }
 
@@ -1110,16 +1125,77 @@ function Cancel-Waiter {
     }
     $nowIso = Format-IsoUtc (Get-WaiterNowUtc $Cfg)
     $claimedPhase = if ($found.Contains('phase_claimed')) { [string]$found['phase_claimed'] } else { '' }
-    $found['state'] = 'cancelled'
-    $found['updated_utc'] = $nowIso
     if (-not $found.Contains('result') -or -not ($found['result'] -is [System.Collections.IDictionary])) {
       $found['result'] = [ordered]@{}
     }
+    $hasQueue = ($found.Contains('queue') -and ($found['queue'] -is [System.Collections.IDictionary]))
+    $relayEnabled = ($found.Contains('relay') -and ($found['relay'] -is [System.Collections.IDictionary]) -and [bool]$found['relay']['enabled'])
+    $deferredFlag = ($hasQueue -and $found['queue'].Contains('deferred_tail_relay') -and [bool]$found['queue']['deferred_tail_relay'])
+
+    # Issue 3517 (Codex sol #1/#2): If a pre-dispatch waiter already exposed a bat on disk before a crash,
+    # detect it under lock so cancellation never abandons a live deferred-relay bat without its sole publisher.
+    $preDispatchExposed = $null
+    if ($prevState -in @('waiting_checks', 'waiting_deps') -and $hasQueue) {
+      $preDispatchExposed = Find-ExposedDispatchedBat -Waiter $found -Cfg $Cfg
+      if (-not $preDispatchExposed['Found'] -and $found['queue'].Contains('dispatch_intended') -and [bool]$found['queue']['dispatch_intended']) {
+        $found['queue']['dispatch_intended'] = $false
+      }
+    }
+
+    $isAlreadyDispatched = ($prevState -in @('queued', 'collecting', 'relaying')) -or
+                           ($null -ne $preDispatchExposed -and [bool]$preDispatchExposed['Found'])
+    $isDeferredRelay = $isAlreadyDispatched -and ($claimedPhase -cne 'looking') -and
+                       ($deferredFlag -or $relayEnabled -or ($null -ne $preDispatchExposed -and [bool]$preDispatchExposed['DeferredByFile']))
+    $lbl = if ($found.Contains('label') -and -not [string]::IsNullOrWhiteSpace([string]$found['label'])) { [string]$found['label'] } else { $WaiterId }
+
+    if ($isDeferredRelay) {
+      $targetState = if ($prevState -ceq 'relaying') { 'relaying' } else { 'collecting' }
+      $found['state'] = $targetState
+      $found['stale_reason'] = 'cancelled'
+      $found['stale_detail'] = "cancelled by operator (was $prevState)"
+      if ([string]::IsNullOrWhiteSpace([string]$found['stale_utc'])) {
+        $found['stale_utc'] = $nowIso
+      }
+      $found['result_collect_only'] = $true
+      $found['skip_look'] = $true
+      $found['updated_utc'] = $nowIso
+      if ($hasQueue) {
+        $found['queue']['dispatch_intended'] = $false
+        if ($null -ne $preDispatchExposed -and [bool]$preDispatchExposed['Found']) {
+          if ([string]::IsNullOrWhiteSpace([string]$found['queue']['queued_utc'])) {
+            $found['queue']['queued_utc'] = if (-not [string]::IsNullOrWhiteSpace([string]$found['queue']['dispatch_intended_utc'])) {
+              [string]$found['queue']['dispatch_intended_utc']
+            } else {
+              $nowIso
+            }
+          }
+          if ([bool]$preDispatchExposed['DeferredByFile']) {
+            $found['queue']['deferred_tail_relay'] = $true
+          }
+        }
+      }
+      $extraNote = ''
+      if (-not [string]::IsNullOrWhiteSpace($claimedPhase)) {
+        $found['result']['cancel_during_phase'] = $claimedPhase
+        $extraNote = "; phase '$claimedPhase' already committed to start (in-flight external action was not aborted)"
+      } elseif ($hasQueue) {
+        $extraNote = "; dispatched bat $($found['queue']['bat_name']) left untouched (never pulled)"
+      }
+      $found['result']['reason'] = "cancelled by operator (was $prevState); keeping in $targetState to collect and relay deferred exact-pin results (optional look skipped)$extraNote"
+      if (-not $IsDryRun) {
+        Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $reg -Cfg $Cfg
+      }
+      $null = Write-WaiterEvent -Cfg $Cfg -Message "$lbl CANCELLED ($WaiterId): cancelled by operator (was $prevState); keeping in $targetState to collect deferred-relay results (optional look skipped)$extraNote" -IsDryRun:$IsDryRun
+      return $found
+    }
+
+    $found['state'] = 'cancelled'
+    $found['updated_utc'] = $nowIso
     $extraNote = ''
     if (-not [string]::IsNullOrWhiteSpace($claimedPhase)) {
       $found['result']['cancel_during_phase'] = $claimedPhase
       $extraNote = "; phase '$claimedPhase' already committed to start (in-flight external action was not aborted)"
-    } elseif ($prevState -in @('queued', 'collecting') -and $found.Contains('queue') -and ($found['queue'] -is [System.Collections.IDictionary])) {
+    } elseif ($isAlreadyDispatched -and $hasQueue) {
       $extraNote = "; queued bat $($found['queue']['bat_name']) left untouched (never pulled)"
     } elseif ($prevState -eq 'looking' -and $found.Contains('look') -and ($found['look'] -is [System.Collections.IDictionary]) -and -not [string]::IsNullOrWhiteSpace([string]$found['look']['thread_id'])) {
       $extraNote = "; look thread $($found['look']['thread_id']) already started (left running)"
@@ -1129,7 +1205,6 @@ function Cancel-Waiter {
     if (-not $IsDryRun) {
       Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $reg -Cfg $Cfg
     }
-    $lbl = if ($found.Contains('label') -and -not [string]::IsNullOrWhiteSpace([string]$found['label'])) { [string]$found['label'] } else { $WaiterId }
     $null = Write-WaiterEvent -Cfg $Cfg -Message "$lbl CANCELLED ($WaiterId): cancelled by operator (was $prevState)$extraNote" -IsDryRun:$IsDryRun
     return $found
   } finally {
@@ -1267,6 +1342,65 @@ function Get-QueueBatPresence {
     IsDone      = (Test-Path -LiteralPath $donePath -PathType Leaf)
     IsFailed    = (Test-Path -LiteralPath $failedPath -PathType Leaf)
   }
+}
+
+function Find-ExposedDispatchedBat {
+  param(
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg
+  )
+  $q = if ($Waiter.Contains('queue') -and ($Waiter['queue'] -is [System.Collections.IDictionary])) { $Waiter['queue'] } else { $null }
+  if ($null -eq $q) {
+    return [ordered]@{ Found = $false; Location = ''; BatName = ''; BatPath = ''; DeferredByFile = $false }
+  }
+  $batName = if ($q.Contains('dispatch_bat') -and -not [string]::IsNullOrWhiteSpace([string]$q['dispatch_bat'])) {
+    [string]$q['dispatch_bat']
+  } elseif ($q.Contains('bat_name')) {
+    [string]$q['bat_name']
+  } else { '' }
+  if ([string]::IsNullOrWhiteSpace($batName)) {
+    return [ordered]@{ Found = $false; Location = ''; BatName = ''; BatPath = ''; DeferredByFile = $false }
+  }
+  $queueRoot = Join-Path $Cfg['PcRoot'] ([string]$q['queue_dir'])
+  $pres = Get-QueueBatPresence -QueueRoot $queueRoot -BatName $batName
+  $dispatchIntended = ($q.Contains('dispatch_intended') -and [bool]$q['dispatch_intended'])
+  $idVal = [string]$Waiter['id']
+  $idPattern = '(?m)^set "PC_WAITER_ID=' + [regex]::Escape($idVal) + '"\r?$'
+
+  $candidates = New-Object 'System.Collections.Generic.List[object]'
+  if ($pres['IsFailed'])  { $candidates.Add([ordered]@{ Loc = 'failed';  Path = [string]$pres['FailedPath'];  IsFinished = $true }) }
+  if ($pres['IsDone'])    { $candidates.Add([ordered]@{ Loc = 'done';    Path = [string]$pres['DonePath'];    IsFinished = $true }) }
+  if ($pres['IsRunning']) { $candidates.Add([ordered]@{ Loc = 'running'; Path = [string]$pres['RunningPath']; IsFinished = $false }) }
+  if ($pres['IsPending']) { $candidates.Add([ordered]@{ Loc = 'pending'; Path = [string]$pres['PendingPath']; IsFinished = $false }) }
+
+  foreach ($c in $candidates) {
+    $cPath = [string]$c['Path']
+    $batText = ''
+    try { $batText = [IO.File]::ReadAllText($cPath) } catch { $batText = '' }
+    $matchesThisId = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch $idPattern))
+    $deferredByFile = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$'))
+    if ($dispatchIntended) {
+      return [ordered]@{
+        Found          = $true
+        Location       = [string]$c['Loc']
+        BatName        = $batName
+        BatPath        = $cPath
+        DeferredByFile = $deferredByFile
+      }
+    }
+    # Without dispatch_intended, only recover a live (pending/running) bat carrying this waiter's exact PC_WAITER_ID
+    # so an older unrelated or replaced run's done/failed bat can never hijack a fresh pre-dispatch waiter.
+    if (-not [bool]$c['IsFinished'] -and $matchesThisId) {
+      return [ordered]@{
+        Found          = $true
+        Location       = [string]$c['Loc']
+        BatName        = $batName
+        BatPath        = $cPath
+        DeferredByFile = $deferredByFile
+      }
+    }
+  }
+  return [ordered]@{ Found = $false; Location = ''; BatName = $batName; BatPath = ''; DeferredByFile = $false }
 }
 
 function Update-DispatchedWaiterStaleness {
@@ -1631,10 +1765,13 @@ function Invoke-QueueStep {
   if (-not [string]::IsNullOrWhiteSpace($ctrlReceiptPath)) {
     $wrapperLines += "set `"PC_WAITER_CONTROL_RECEIPT=$ctrlReceiptPath`""
   }
-  # Issue 3517: when the waiter owns publishing (or defer_tail_relay is set), tell opus_job_head.bat tail
-  # to skip its raw results relay_push.ps1 call so it cannot race waiter validation or publish unverified output.
-  $deferTailRelay = ($Waiter.Contains('relay') -and ($Waiter['relay'] -is [System.Collections.IDictionary]) -and [bool]$Waiter['relay']['enabled']) -or
-                    ($q.Contains('defer_tail_relay') -and [bool]$q['defer_tail_relay'])
+  # Issue 3517 (Codex sol #2): STRICTLY gate OJ_DEFER_RELAY=1 on waiter relay being enabled.
+  # Never disable opus_job_head.bat's tail publisher when relay.enabled is false (even if defer_tail_relay was set).
+  $relayEnabled = ($Waiter.Contains('relay') -and ($Waiter['relay'] -is [System.Collections.IDictionary]) -and [bool]$Waiter['relay']['enabled'])
+  if (-not $relayEnabled -and $q.Contains('defer_tail_relay')) {
+    $q['defer_tail_relay'] = $false
+  }
+  $deferTailRelay = $relayEnabled
   if ($deferTailRelay) {
     $wrapperLines += 'set "OJ_DEFER_RELAY=1"'
   }
@@ -1657,6 +1794,8 @@ function Invoke-QueueStep {
   $tmpBat = Join-Path $queueRoot ($batName + ".tmp.$PID.$([guid]::NewGuid().ToString('N'))")
   [IO.File]::WriteAllText($tmpBat, $wrapperText, $script:AsciiEnc)
   $commitLock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
+  $intentPersisted = $false
+  $batMoved = $false
   try {
     $liveReg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
     $liveEntry = $null
@@ -1672,6 +1811,14 @@ function Invoke-QueueStep {
       }
       return $false
     }
+    if ([string]$liveEntry['state'] -in @('queued', 'collecting', 'relaying')) {
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal queue launch aborted under lock: waiter already in $($liveEntry['state'])"
+      $Waiter['state'] = [string]$liveEntry['state']
+      if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
+        try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
+      }
+      return $false
+    }
 
     # SAFETY RULE (pc-harness #2): Never overwrite an already-queued or running .bat.
     if (Test-BatAlreadyQueued -QueueRoot $queueRoot -BatName $batName) {
@@ -1682,6 +1829,7 @@ function Invoke-QueueStep {
       $Waiter['updated_utc'] = $nowIso
       $q['adopted_existing'] = $true
       $q['queued_utc'] = $nowIso
+      $q['dispatch_intended'] = $false
       $q['attempt_receipt_path'] = $receiptPath
       $q['head_receipt_path'] = $headReceiptPath
       $q['control_receipt_path'] = $ctrlReceiptPath
@@ -1766,17 +1914,39 @@ function Invoke-QueueStep {
       }
     }
 
-    Move-Item -LiteralPath $tmpBat -Destination $queueBatPath -ErrorAction Stop
-
-    $Waiter['state'] = 'queued'
+    # Issue 3517 (Codex sol #1): Persist durable dispatch intent atomically under waiters.json.lock BEFORE
+    # Move-Item exposes $queueBatPath in queue\. If the daemon stops or the final save fails after Move-Item,
+    # restart recovers the exposed bat or finished receipt before stale auto-retire can run.
     $Waiter['updated_utc'] = $nowIso
-    $q['queued_utc'] = $nowIso
+    $q['dispatch_intended'] = $true
+    $q['dispatch_bat'] = $batName
+    $q['dispatch_intended_utc'] = $nowIso
     $q['bat_target'] = $targetBat
     $q['bat_args_expanded'] = $expandedArgs
     $q['attempt_receipt_path'] = $receiptPath
     $q['head_receipt_path'] = $headReceiptPath
     $q['control_receipt_path'] = $ctrlReceiptPath
     $q['deferred_tail_relay'] = [bool]$deferTailRelay
+
+    $intentList = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($cur in @($liveReg['waiters'])) {
+      if ([string]$cur['id'] -ceq $idVal) { $intentList.Add($Waiter) } else { $intentList.Add($cur) }
+    }
+    $liveReg['waiters'] = $intentList.ToArray()
+    Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $liveReg -Cfg $Cfg
+    $intentPersisted = $true
+
+    Move-Item -LiteralPath $tmpBat -Destination $queueBatPath -ErrorAction Stop
+    $batMoved = $true
+
+    if ($env:PC_RUNNER_TEST -eq '1' -and -not [string]::IsNullOrWhiteSpace($env:PC_WAITER_TEST_CRASH_AFTER_QUEUE_MOVE) -and $env:PC_WAITER_TEST_CRASH_AFTER_QUEUE_MOVE -ceq $idVal) {
+      throw "Simulated crash after queue Move-Item before queued save for $idVal"
+    }
+
+    $Waiter['state'] = 'queued'
+    $Waiter['updated_utc'] = $nowIso
+    $q['queued_utc'] = $nowIso
+    $q['dispatch_intended'] = $false
 
     # Persist queued state atomically under the same lock before releasing.
     $mergedList = New-Object 'System.Collections.Generic.List[object]'
@@ -1788,6 +1958,17 @@ function Invoke-QueueStep {
   } catch {
     if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
       try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
+    }
+    if ($intentPersisted -and -not $batMoved -and -not (Test-Path -LiteralPath $queueBatPath -PathType Leaf)) {
+      try {
+        $q['dispatch_intended'] = $false
+        $rollbackList = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($cur in @($liveReg['waiters'])) {
+          if ([string]$cur['id'] -ceq $idVal) { $rollbackList.Add($Waiter) } else { $rollbackList.Add($cur) }
+        }
+        $liveReg['waiters'] = $rollbackList.ToArray()
+        Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $liveReg -Cfg $Cfg
+      } catch { }
     }
     throw
   } finally {
@@ -1907,6 +2088,7 @@ function Start-NeonLook {
   param(
     [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
     [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg,
+    [bool]$JobOk = $true,
     [switch]$IsDryRun
   )
   $look = $Waiter['look']
@@ -1998,7 +2180,7 @@ function Start-NeonLook {
       if (-not $claimLook['Claimed']) {
         Write-WaiterLog -Cfg $Cfg -Message "$idVal Neon look launch aborted under lock: $($claimLook['Reason'])"
         $Waiter['state'] = [string]$claimLook['LiveState']
-        return [ordered]@{ ExistsLocal = $false; AbortedCancelled = $true; StartOut = $null }
+        return [ordered]@{ ExistsLocal = $false; AbortedCancelled = $true; SkipLook = [bool]$claimLook['SkipLook']; SkipDetail = [string]$claimLook['SkipDetail']; StartOut = $null }
       }
       $cmdOut = Invoke-ExternalCmd -Exe $t3Cmd -CmdArgs @(
         'thread', 'start',
@@ -2009,7 +2191,7 @@ function Start-NeonLook {
         '--branch', $lookBranch,
         '--json', '.', '-'
       ) -StdinText $brief -TimeoutSeconds 120
-      return [ordered]@{ ExistsLocal = $false; AbortedCancelled = $false; StartOut = $cmdOut }
+      return [ordered]@{ ExistsLocal = $false; AbortedCancelled = $false; SkipLook = $false; SkipDetail = ''; StartOut = $cmdOut }
     }
   } catch {
     Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "Neon look launch failed closed: $($_.Exception.Message)" `
@@ -2018,6 +2200,24 @@ function Start-NeonLook {
   }
 
   if ($startResult['AbortedCancelled']) {
+    if ([bool]$startResult['SkipLook']) {
+      $skipDetail = if (-not [string]::IsNullOrWhiteSpace([string]$startResult['SkipDetail'])) { [string]$startResult['SkipDetail'] } else { 'cancelled' }
+      $Waiter['result']['look_skipped'] = $true
+      $Waiter['result']['look_skip_reason'] = $skipDetail
+      $Waiter['skip_look'] = $true
+      $Waiter['result_collect_only'] = $true
+      $finalLookSkipState = if ($JobOk) { 'done' } else { 'failed' }
+      $finalLookSkipReason = if ($JobOk) {
+        "completed and verified (relay=$($Waiter['result']['relay_sha']); optional look skipped: $skipDetail)"
+      } else {
+        "job failed (queue_failed=$($Waiter['result']['queue_failed']), done=$($Waiter['result']['done_line']); optional look skipped: $skipDetail)"
+      }
+      Set-WaiterTerminal -Waiter $Waiter -NewState $finalLookSkipState `
+        -Reason $finalLookSkipReason `
+        -EventMessage "$labelVal $(if ($JobOk) { 'DONE' } else { 'FAILED' }) ($idVal): optional look skipped before start ($skipDetail)" `
+        -Cfg $Cfg -IsDryRun:$IsDryRun
+      return $true
+    }
     return $false
   }
   if ($startResult['ExistsLocal']) {
@@ -2069,7 +2269,32 @@ function Claim-WaiterPhaseAtomic {
         $found = $cur
         $curState = [string]$cur['state']
         if ($curState -in $script:TerminalStates) {
-          return [ordered]@{ Claimed = $false; LiveState = $curState; Reason = "waiter became terminal ($curState)" }
+          return [ordered]@{ Claimed = $false; LiveState = $curState; SkipLook = $false; SkipDetail = ''; Reason = "waiter became terminal ($curState)" }
+        }
+        $curStaleReason = if ($cur.Contains('stale_reason')) { [string]$cur['stale_reason'] } else { '' }
+        $curStaleDetail = if ($cur.Contains('stale_detail')) { [string]$cur['stale_detail'] } else { '' }
+        $curSkipLook = ($cur.Contains('skip_look') -and [bool]$cur['skip_look'])
+        if ($Phase -ceq 'looking' -and ($curSkipLook -or $curStaleReason -ceq 'cancelled')) {
+          $detailTxt = if (-not [string]::IsNullOrWhiteSpace($curStaleDetail)) { $curStaleDetail } elseif (-not [string]::IsNullOrWhiteSpace($curStaleReason)) { $curStaleReason } else { 'skip_look' }
+          return [ordered]@{ Claimed = $false; LiveState = $curState; SkipLook = $true; SkipDetail = $detailTxt; Reason = "waiter marked skip_look ($detailTxt)" }
+        }
+        # Preserve any concurrent collect-only / operator-cancel metadata written under lock.
+        if (-not [string]::IsNullOrWhiteSpace($curStaleReason) -and ([string]::IsNullOrWhiteSpace([string]$Waiter['stale_reason']) -or $curStaleReason -ceq 'cancelled')) {
+          $Waiter['stale_reason'] = $curStaleReason
+          $Waiter['stale_detail'] = $curStaleDetail
+          if ($cur.Contains('stale_utc') -and -not [string]::IsNullOrWhiteSpace([string]$cur['stale_utc'])) {
+            $Waiter['stale_utc'] = [string]$cur['stale_utc']
+          }
+          $Waiter['result_collect_only'] = $true
+          $Waiter['skip_look'] = $true
+        } elseif ($curSkipLook) {
+          $Waiter['skip_look'] = $true
+        }
+        if ($cur.Contains('result') -and ($cur['result'] -is [System.Collections.IDictionary]) -and
+            $cur['result'].Contains('cancel_during_phase') -and -not [string]::IsNullOrWhiteSpace([string]$cur['result']['cancel_during_phase']) -and
+            $Waiter.Contains('result') -and ($Waiter['result'] -is [System.Collections.IDictionary]) -and
+            [string]::IsNullOrWhiteSpace([string]$Waiter['result']['cancel_during_phase'])) {
+          $Waiter['result']['cancel_during_phase'] = [string]$cur['result']['cancel_during_phase']
         }
         $nowIso = Format-IsoUtc (Get-WaiterNowUtc $Cfg)
         $Waiter['phase_claimed'] = $Phase
@@ -2081,11 +2306,11 @@ function Claim-WaiterPhaseAtomic {
       }
     }
     if ($null -eq $found) {
-      return [ordered]@{ Claimed = $false; LiveState = 'missing'; Reason = "waiter '$WaiterId' removed from registry" }
+      return [ordered]@{ Claimed = $false; LiveState = 'missing'; SkipLook = $false; SkipDetail = ''; Reason = "waiter '$WaiterId' removed from registry" }
     }
     $freshReg['waiters'] = $list.ToArray()
     Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $freshReg -Cfg $Cfg
-    return [ordered]@{ Claimed = $true; LiveState = [string]$Waiter['state']; Reason = '' }
+    return [ordered]@{ Claimed = $true; LiveState = [string]$Waiter['state']; SkipLook = $false; SkipDetail = ''; Reason = '' }
   } finally {
     $lock.Dispose()
   }
@@ -2429,6 +2654,48 @@ function Step-SingleWaiter {
     return $false
   }
 
+  # Issue 3517 (Codex sol #1): Before stale auto-retire or new dispatch, recover any pre-dispatch waiter whose
+  # queue bat or finished receipt was already exposed on disk (e.g. crash between Move-Item and queued save).
+  if ([string]$Waiter['state'] -in @('waiting_checks', 'waiting_deps')) {
+    $qRec = if ($Waiter.Contains('queue') -and ($Waiter['queue'] -is [System.Collections.IDictionary])) { $Waiter['queue'] } else { $null }
+    if ($null -ne $qRec) {
+      $exposed = Find-ExposedDispatchedBat -Waiter $Waiter -Cfg $Cfg
+      $nowRecIso = Format-IsoUtc (Get-WaiterNowUtc $Cfg)
+      if ($exposed['Found']) {
+        $prevPreState = [string]$Waiter['state']
+        $Waiter['state'] = 'queued'
+        $Waiter['updated_utc'] = $nowRecIso
+        $qRec['dispatch_intended'] = $false
+        if ([string]::IsNullOrWhiteSpace([string]$qRec['queued_utc'])) {
+          $qRec['queued_utc'] = if (-not [string]::IsNullOrWhiteSpace([string]$qRec['dispatch_intended_utc'])) {
+            [string]$qRec['dispatch_intended_utc']
+          } else {
+            $nowRecIso
+          }
+        }
+        if ([bool]$exposed['DeferredByFile']) {
+          $qRec['deferred_tail_relay'] = $true
+        }
+        $changed = $true
+        $null = Write-WaiterEvent -Cfg $Cfg `
+          -Message "$labelVal RECOVERED ($idVal): found already-dispatched bat $($exposed['BatName']) ($($exposed['Location'])) from $prevPreState; resuming in queued" `
+          -IsDryRun:$IsDryRun
+        if (-not $IsDryRun) {
+          $recSave = Save-WaiterUpdateAtomic -UpdatedWaiter $Waiter -ExpectedPrevState $prevPreState -Cfg $Cfg
+          if ($recSave['PreservedTerminal']) {
+            $Waiter['state'] = [string]$recSave['LiveState']
+            return $false
+          }
+        }
+      } elseif ($qRec.Contains('dispatch_intended') -and [bool]$qRec['dispatch_intended']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal clearing stale dispatch_intended for $($exposed['BatName']) (no exposed bat or receipt on disk)"
+        $qRec['dispatch_intended'] = $false
+        $Waiter['updated_utc'] = $nowRecIso
+        $changed = $true
+      }
+    }
+  }
+
   # Evaluate pre-dispatch TTL, PR closed/merged, and branch-move guards first (fail closed: Hold stops dispatch).
   # Already-dispatched jobs (queued, collecting, relaying) are protected from early retirement and collect results first.
   $guard = Test-WaiterAutoRetire -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun
@@ -2436,7 +2703,7 @@ function Step-SingleWaiter {
     return $true
   }
   if ($guard['Hold']) {
-    return $false
+    return $changed
   }
 
   $checkedDispatchedStalenessThisTick = $false
@@ -2702,13 +2969,56 @@ function Step-SingleWaiter {
       $attemptDir = $savedAttemptDir
       $relay = $Waiter['relay']
       $q = if ($Waiter.Contains('queue') -and ($Waiter['queue'] -is [System.Collections.IDictionary])) { $Waiter['queue'] } else { $null }
-      $queueFailed = [bool]$Waiter['result']['queue_failed']
+      $queueFailed = $false
       $doneLine = [string]$Waiter['result']['done_line']
       $gateOver = [string]$Waiter['result']['gate_over']
       $needFiles = if ($null -ne $q) { @($q['need_files']) } else { @() }
       $failOnGateOver = ($null -ne $q -and [bool]$q['fail_on_gate_over'])
       $pcRootFull = [IO.Path]::GetFullPath($Cfg['PcRoot']).TrimEnd('\', '/')
       $pathCmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+
+      # Issue 3517 (Codex sol #3): Never trust saved result.queue_failed when entering or resuming 'relaying'.
+      # Whenever a queue bat is configured, require the actual finished queue receipt (queue/done or queue/failed)
+      # on disk and derive $queueFailed directly from it.
+      if ($null -ne $q -and -not [string]::IsNullOrWhiteSpace([string]$q['bat_name'])) {
+        $qRootRelay = Join-Path $Cfg['PcRoot'] ([string]$q['queue_dir'])
+        $batNameRelay = [string]$q['bat_name']
+        $batPresRelay = Get-QueueBatPresence -QueueRoot $qRootRelay -BatName $batNameRelay
+        if (-not [bool]$batPresRelay['IsDone'] -and -not [bool]$batPresRelay['IsFailed']) {
+          if ([bool]$batPresRelay['IsRunning'] -or [bool]$batPresRelay['IsPending']) {
+            $locLabelRelay = if ([bool]$batPresRelay['IsRunning']) { 'running' } else { 'queued' }
+            $holdStateRelay = if ([bool]$Waiter['result_collect_only'] -or -not [string]::IsNullOrWhiteSpace([string]$Waiter['stale_reason'])) { 'collecting' } else { 'queued' }
+            Write-WaiterLog -Cfg $Cfg -Message "$idVal refused premature relaying: bat $batNameRelay is still $locLabelRelay (no finished queue/done or queue/failed receipt yet); returning to $holdStateRelay"
+            $Waiter['state'] = $holdStateRelay
+            $Waiter['phase_claimed'] = ''
+            $Waiter['phase_claimed_utc'] = ''
+            $Waiter['updated_utc'] = $nowIso
+            $changed = $true
+            break
+          }
+          if (-not $IsDryRun) {
+            $stillLiveQRec = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
+            if (-not $stillLiveQRec['Ok']) {
+              Write-WaiterLog -Cfg $Cfg -Message "$idVal missing-queue-receipt failure aborted under lock: $($stillLiveQRec['Reason'])"
+              $Waiter['state'] = [string]$stillLiveQRec['LiveState']
+              $changed = $false
+              break
+            }
+          }
+          $Waiter['result']['attempt_dir'] = ''
+          $Waiter['result']['finished_queue_bat'] = ''
+          $Waiter['result']['relay_sha'] = ''
+          Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
+            -Reason "missing finished queue receipt ($($q['queue_dir'])/done/$batNameRelay or $($q['queue_dir'])/failed/$batNameRelay not found); NOT relayed" `
+            -EventMessage "$labelVal FAILED at $pin8 ($idVal): missing finished queue receipt for $batNameRelay; NOT relayed" `
+            -Cfg $Cfg -IsDryRun:$IsDryRun
+          $changed = $true
+          break
+        }
+        $queueFailed = [bool]$batPresRelay['IsFailed']
+        $Waiter['result']['queue_failed'] = $queueFailed
+        $Waiter['result']['finished_queue_bat'] = if ($queueFailed) { [string]$batPresRelay['FailedPath'] } else { [string]$batPresRelay['DonePath'] }
+      }
 
       # Revalidate BOTH the bound attempt dir (containment/ownership) AND commit/head/control receipts
       # on EVERY entry into relaying, including when resuming or starting directly in 'relaying' state.
@@ -2918,6 +3228,8 @@ function Step-SingleWaiter {
 
       # If an earlier tick already relayed and verified this exact attempt (for example while holding optional look
       # on a transient GitHub PR API error), confirm the verified SHA is still live on remote instead of re-pushing.
+      # Issue 3517 (Codex sol #4): On an unavailable remote lookup (Ok=false), hold in relaying and preserve the
+      # verified SHA instead of falling through to re-push or clearing relay_sha.
       $alreadyRelayed = $false
       $verifiedSha = ''
       if ([bool]$relay['enabled']) {
@@ -2925,7 +3237,11 @@ function Step-SingleWaiter {
         $prevResSha = [string]$Waiter['result']['relay_sha']
         if ($prevRelSha -cmatch '\A[0-9a-f]{40}\z' -and $prevResSha -ceq $prevRelSha) {
           $remReuse = Get-RemoteBranchSha -RemoteUrl (Get-RelayRepoUrl -Cfg $Cfg -RelayObj $relay) -BranchName ([string]$relay['tag'])
-          if ($remReuse['Ok'] -and $remReuse['Exists'] -and $remReuse['Sha'] -ceq $prevRelSha) {
+          if (-not $remReuse['Ok']) {
+            Write-WaiterLog -Cfg $Cfg -Message "$idVal relay remote check unavailable while verifying existing SHA $prevRelSha on $($relay['tag']) (holding in relaying, preserving verified SHA): $($remReuse['Error'])"
+            break
+          }
+          if ($remReuse['Exists'] -and $remReuse['Sha'] -ceq $prevRelSha) {
             $alreadyRelayed = $true
             $verifiedSha = $prevRelSha
           }
@@ -3151,8 +3467,31 @@ function Step-SingleWaiter {
               $changed = $false
               break
             }
+            if ([bool]$relaySave['SkipLook']) {
+              $skipDetail = if (-not [string]::IsNullOrWhiteSpace([string]$Waiter['stale_detail'])) {
+                [string]$Waiter['stale_detail']
+              } elseif (-not [string]::IsNullOrWhiteSpace([string]$Waiter['stale_reason'])) {
+                [string]$Waiter['stale_reason']
+              } else {
+                'cancelled'
+              }
+              Write-WaiterLog -Cfg $Cfg -Message "$idVal marked skip_look ($skipDetail) during committed relay; skipping Neon look launch"
+              $Waiter['result']['look_skipped'] = $true
+              $Waiter['result']['look_skip_reason'] = $skipDetail
+              $finalStateSkip = if ($jobOk) { 'done' } else { 'failed' }
+              $finalReasonSkip = if ($jobOk) {
+                "completed and verified (relay=$($Waiter['result']['relay_sha']); optional look skipped: $skipDetail)"
+              } else {
+                "job failed (queue_failed=$queueFailed, done=$doneLine, missing=$missTxt; optional look skipped: $skipDetail)"
+              }
+              Set-WaiterTerminal -Waiter $Waiter -NewState $finalStateSkip -Reason $finalReasonSkip `
+                -EventMessage "$labelVal $(if ($jobOk) { 'DONE' } else { 'FAILED' }) ($idVal): committed relay preserved at $verifiedSha; optional look skipped ($skipDetail)" `
+                -Cfg $Cfg -IsDryRun:$IsDryRun
+              $changed = $true
+              break
+            }
           }
-          if (Start-NeonLook -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun) {
+          if (Start-NeonLook -Waiter $Waiter -Cfg $Cfg -JobOk:$jobOk -IsDryRun:$IsDryRun) {
             $changed = $true
           }
           break
@@ -3283,6 +3622,31 @@ function Save-WaiterUpdateAtomic {
           $merged = $true
           continue
         }
+        # Preserve concurrent non-terminal collect-only / operator-cancel flags written while stepping outside the lock.
+        $curStaleReason = if ($cur.Contains('stale_reason')) { [string]$cur['stale_reason'] } else { '' }
+        $curStaleDetail = if ($cur.Contains('stale_detail')) { [string]$cur['stale_detail'] } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($curStaleReason) -and
+            ([string]::IsNullOrWhiteSpace([string]$UpdatedWaiter['stale_reason']) -or $curStaleReason -ceq 'cancelled')) {
+          $UpdatedWaiter['stale_reason'] = $curStaleReason
+          $UpdatedWaiter['stale_detail'] = $curStaleDetail
+          if ($cur.Contains('stale_utc') -and -not [string]::IsNullOrWhiteSpace([string]$cur['stale_utc'])) {
+            $UpdatedWaiter['stale_utc'] = [string]$cur['stale_utc']
+          }
+          $UpdatedWaiter['result_collect_only'] = $true
+          $UpdatedWaiter['skip_look'] = $true
+          if ([string]$UpdatedWaiter['state'] -ceq 'queued' -and [string]$cur['state'] -ceq 'collecting') {
+            $UpdatedWaiter['state'] = 'collecting'
+            $liveState = 'collecting'
+          }
+        } elseif ($cur.Contains('skip_look') -and [bool]$cur['skip_look']) {
+          $UpdatedWaiter['skip_look'] = $true
+        }
+        if ($cur.Contains('result') -and ($cur['result'] -is [System.Collections.IDictionary]) -and
+            $cur['result'].Contains('cancel_during_phase') -and -not [string]::IsNullOrWhiteSpace([string]$cur['result']['cancel_during_phase']) -and
+            $UpdatedWaiter.Contains('result') -and ($UpdatedWaiter['result'] -is [System.Collections.IDictionary]) -and
+            [string]::IsNullOrWhiteSpace([string]$UpdatedWaiter['result']['cancel_during_phase'])) {
+          $UpdatedWaiter['result']['cancel_during_phase'] = [string]$cur['result']['cancel_during_phase']
+        }
         $list.Add($UpdatedWaiter)
         $merged = $true
       } else {
@@ -3293,7 +3657,8 @@ function Save-WaiterUpdateAtomic {
       $freshReg['waiters'] = $list.ToArray()
       Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $freshReg -Cfg $Cfg
     }
-    return [ordered]@{ Saved = $merged; PreservedTerminal = $preservedTerminal; LiveState = $liveState }
+    $effectiveSkipLook = ($UpdatedWaiter.Contains('skip_look') -and [bool]$UpdatedWaiter['skip_look'])
+    return [ordered]@{ Saved = $merged; PreservedTerminal = $preservedTerminal; LiveState = $liveState; SkipLook = $effectiveSkipLook }
   } finally {
     $lock.Dispose()
   }
@@ -3523,6 +3888,8 @@ if (-not $Library) {
       } else { '' }
       if (-not [string]::IsNullOrWhiteSpace($committedPhase)) {
         Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state']) phase_committed=$committedPhase (phase '$committedPhase' already committed to start; in-flight external action was not aborted)"
+      } elseif ([string]$cancelled['state'] -in @('collecting', 'relaying')) {
+        Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state']) (collecting deferred-relay results; optional look skipped)"
       } else {
         Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state'])"
       }
