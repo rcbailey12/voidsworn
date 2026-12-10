@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { buildChecks, fastSelected, selectionSkips, ROOT } = require('./run_all_checks.js');
+const { buildChecks, fastSelected, selectionSkips, windowsSkipAllowed, ROOT } = require('./run_all_checks.js');
 const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks.js');
 
 const failures = [];
@@ -23,6 +23,14 @@ function check(label, ok) {
 const checks = buildChecks();
 const names = checks.map(c => c.name);
 check('row names are unique', new Set(names).size === names.length);
+
+const pilot3124 = checks.find(c => c.name === 'pilot3124_tests');
+const pilot3124Skip = 'SKIP PILOT3124 stand-ins require Windows cmd.exe and PowerShell 5.1';
+check('PILOT3124 accepts its Windows-only skip on Linux',
+  Boolean(pilot3124) && windowsSkipAllowed(pilot3124.file, pilot3124Skip, 'linux'));
+check('PILOT3124 rejects skips on Windows and unexpected skips on Linux',
+  Boolean(pilot3124) && !windowsSkipAllowed(pilot3124.file, pilot3124Skip, 'win32') &&
+  !windowsSkipAllowed(pilot3124.file, pilot3124Skip + '\nSKIP missing dependency', 'linux'));
 
 for (const n of ['nem_assign_enum', 'save_fuzz', 'softlock_sweep', 'fleet_invariants', 'table_xref', 'oracle_drift_guard']) {
   check('retired browser row absent: ' + n, !names.includes(n));
