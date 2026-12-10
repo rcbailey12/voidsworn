@@ -19,7 +19,7 @@ def box(lo, hi):
     return verts, [t for a, b, c, d in quads for t in ((a, b, c), (a, c, d))]
 
 
-def fixture(path, objects, *, closed=False):
+def fixture(path, objects, *, closed=False, liner=None):
     """One merged mesh, material/UV-style vertex splits, and a transformed movable child."""
     blob = bytearray()
     views, accessors, rows = [], [], []
@@ -31,14 +31,17 @@ def fixture(path, objects, *, closed=False):
         accessors.append(dict(bufferView=len(views) - 1, count=len(a), type=kind, componentType=component))
         return len(accessors) - 1
 
-    def primitive(items):
+    def primitive(items, material=None):
         verts, ids = [], []
         for tag, (v, f) in items:
             verts.extend(np.asarray(v)[np.asarray(f).reshape(-1)])
             ids.extend([tag] * (3 * len(f)))
-        return dict(attributes=dict(POSITION=put(verts, '<f4', 'VEC3', 5126),
+        prim = dict(attributes=dict(POSITION=put(verts, '<f4', 'VEC3', 5126),
                                     _CONTACT_PART=put(ids, '<f4', 'SCALAR', 5126)),
                     indices=put(range(len(ids)), '<u4', 'SCALAR', 5125))
+        if material is not None:
+            prim['material'] = material
+        return prim
 
     for i, (name, hosts, stations, _) in enumerate(objects):
         rows.append(dict(name=name, role='hull' if i == 0 else 'mount', group=name,
@@ -46,12 +49,17 @@ def fixture(path, objects, *, closed=False):
     if closed:
         rows[0]['closed'] = True
     geo = [(i + 1, row[3]) for i, row in enumerate(objects)]
-    meshes = [dict(primitives=[primitive(geo[:-1])]), dict(primitives=[primitive(geo[-1:])])]
+    prims0 = [primitive(geo[:-1], material=0 if liner is not None else None)]
+    if liner is not None:
+        prims0.append(primitive([(1, liner)], material=1))
+    meshes = [dict(primitives=prims0), dict(primitives=[primitive(geo[-1:])])]
     nodes = [dict(name='hull', mesh=0, extras=dict(length_world=14.5), children=[1]),
              dict(name='moving', mesh=1, translation=[0, 0, .25])]
     doc = dict(asset=dict(version='2.0', extras=dict(contact_parts=dict(version=1, parts=rows))),
                buffers=[dict(byteLength=len(blob))], bufferViews=views, accessors=accessors,
                meshes=meshes, nodes=nodes, scenes=[dict(nodes=[0])], scene=0)
+    if liner is not None:
+        doc['materials'] = [dict(name='hull'), dict(name='hull_inside_skin')]
     data = json.dumps(doc).encode()
     data += b' ' * (-len(data) % 4)
     path.write_bytes(struct.pack('<4sII', b'glTF', 2, 28 + len(data) + len(blob))
@@ -94,6 +102,122 @@ def test():
         assert skin['bad_edges'] == edges and skin['inside_out'] == (case == 'inside-out'), rows
         assert skin['failed'] == bool(edges or case == 'inside-out'), rows
         print(f'PASS {case} GLB edge control')
+
+    lv, lf = box((.0005, .0005, .0005), (.9995, .5995, .2995))
+    clipped_liner = (lv, [f[::-1] for f in lf[2:]])
+    path = work / 'clipped-liner.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris)),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=clipped_liner)
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+    path = work / 'open-with-liner.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(lv, [f[::-1] for f in lf]))
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 4 and skins[0]['failed'], rows
+
+    # Larger inside liner (one connected double-walled inner skin whose single-island area
+    # strictly exceeds the exterior hull) must stay contact-only: exterior hull remains primary,
+    # named host joins stay unambiguous, and the exterior inside-out guard still catches an inverted hull.
+    lv2, lf2 = box((.001, .001, .001), (.999, .599, .299))
+    n1 = len(lv)
+    big_liner_v = list(lv) + list(lv2)
+    big_liner_f = ([f[::-1] for f in lf[2:]]
+                   + [tuple(i + n1 for i in f[::-1]) for f in lf2[2:]]
+                   + [(0, 1, n1 + 1), (0, n1 + 1, n1)])
+    path = work / 'larger-liner-named.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris)),
+                   ('rib', ['hull'], 4, box((.1, .1, .03), (.9, .5, .13)))], closed=True, liner=(big_liner_v, big_liner_f))
+    parts, _ = check.read_parts(path)
+    hull_parts = [p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']
+    liner_parts = [p for p in parts if p.meta.get('liner')]
+    assert len(hull_parts) == 1 and len(liner_parts) == 1, (len(hull_parts), len(liner_parts))
+    assert liner_parts[0].area.sum() > hull_parts[0].area.sum(), (liner_parts[0].area.sum(), hull_parts[0].area.sum())
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+    assert any(r['part'] == 'rib' and r['host'] == 'hull' and not r['failed'] for r in rows), rows
+    path = work / 'larger-liner-inside-out.glb'
+    fixture(path, [('hull', [], 1, (vertices, [f[::-1] for f in tris])),
+                   ('rib', ['hull'], 4, box((.1, .1, .03), (.9, .5, .13)))], closed=True, liner=(big_liner_v, big_liner_f))
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['inside_out'] and skins[0]['failed'], rows
+
+    # Closed exterior shell whose closing rim uses the *_inside_skin material (export7.py
+    # material_offset_rim when open_cut is unset): rim faces share vertices with the exterior
+    # shell so they stay welded in the closed-skin topology audit (0 open edges), while any
+    # separate detached *_inside_skin liner island still stays contact-only.
+    path = work / 'closed-liner-rim.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(vertices, tris[:2]))
+    parts, _ = check.read_parts(path)
+    assert not any(p.meta.get('liner') for p in parts), parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+
+    n_ext = len(vertices)
+    rim_and_liner_v = list(vertices) + list(lv)
+    rim_and_liner_f = list(tris[:2]) + [tuple(i + n_ext for i in f[::-1]) for f in lf[2:]]
+    path = work / 'closed-liner-rim-and-clipped-liner.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(rim_and_liner_v, rim_and_liner_f))
+    parts, _ = check.read_parts(path)
+    assert len([p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']) == 1, parts
+    assert len([p for p in parts if p.meta.get('liner')]) == 1, parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+
+    path = work / 'closed-liner-rim-flipped.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(vertices, [f[::-1] for f in tris[:2]]))
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 4 and skins[0]['failed'], rows
+
+    # A triangle that collapses to zero area on weld must be filtered before component grouping
+    # so it cannot bridge a detached clipped liner back into the exterior closed-skin audit.
+    v_ext = vertices[0]
+    v_near = (v_ext[0] + 1e-7, v_ext[1], v_ext[2])
+    collapsed_liner_v = list(lv) + [v_ext, v_near]
+    collapsed_liner_f = [f[::-1] for f in lf[2:]] + [(0, len(lv), len(lv) + 1)]
+    path = work / 'clipped-liner-collapsed-tri.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris)),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))],
+            closed=True, liner=(collapsed_liner_v, collapsed_liner_f))
+    parts, _ = check.read_parts(path)
+    assert len([p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']) == 1, parts
+    assert len([p for p in parts if p.meta.get('liner')]) == 1, parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+
+    # Same guard for a collinear zero-area welded bridge triangle (3 distinct welded vertices)
+    # and a collapsed exterior triangle touching a liner vertex.
+    v_mid = tuple(0.5 * (a + b) for a, b in zip(lv[0], v_ext))
+    collinear_liner_v = list(lv) + [v_ext, v_mid]
+    collinear_liner_f = [f[::-1] for f in lf[2:]] + [(0, len(lv), len(lv) + 1)]
+    ext_v = list(vertices) + [lv[1], (lv[1][0] + 1e-7, lv[1][1], lv[1][2]), lv[2]]
+    ext_f = list(tris) + [(len(vertices), len(vertices) + 1, len(vertices) + 2)]
+    path = work / 'clipped-liner-collinear-tri.glb'
+    fixture(path, [('hull', [], 1, (ext_v, ext_f)),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))],
+            closed=True, liner=(collinear_liner_v, collinear_liner_f))
+    parts, _ = check.read_parts(path)
+    assert len([p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']) == 1, parts
+    assert len([p for p in parts if p.meta.get('liner')]) == 1, parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+    print('PASS clipped inside-skin liner, larger-liner, closed liner-rim, and collapsed-triangle controls')
 
     def part(name, hosts, lo, hi, role='mount'):
         v, f = box(lo, hi)
