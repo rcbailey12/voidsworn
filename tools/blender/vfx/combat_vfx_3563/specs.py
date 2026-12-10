@@ -41,6 +41,7 @@ ASSET_SPECS = {
         "key_frames": (1, 5, 11),
         "compute_flow": True,
         "extra_channels": ("normal",),
+        "requires_authored_normal": False,
         "replaces": [
             "weapons/impact",
             "weapons/lw_impact_embers",
@@ -70,6 +71,7 @@ ASSET_SPECS = {
         "key_frames": (1, 4, 11),
         "compute_flow": True,
         "extra_channels": (),
+        "requires_authored_normal": False,
         "replaces": [
             "weapons/lw_impact_glints",
             "weapons/lw_impact_wound",
@@ -97,6 +99,7 @@ ASSET_SPECS = {
         "key_frames": (1, 4, 10),
         "compute_flow": True,
         "extra_channels": (),
+        "requires_authored_normal": False,
         "replaces": [
             "weapons/muzzle",
             "weapons/lw_muzzle_kick_rockets",
@@ -124,6 +127,7 @@ ASSET_SPECS = {
         "key_frames": (2, 7, 13),
         "compute_flow": True,
         "extra_channels": (),
+        "requires_authored_normal": False,
         "replaces": [
             "weapons/lw_trail_exhaust_torp",
             "weapons/lw_trail_exhaust_rockets",
@@ -149,6 +153,7 @@ ASSET_SPECS = {
         "key_frames": (2, 6, 12),
         "compute_flow": True,
         "extra_channels": ("normal",),
+        "requires_authored_normal": False,
         "replaces": [
             "layer_pilots/lw_core_sunward_heavy_hit",
             "layer_pilots/lw_flash_sunward_heavy_hit",
@@ -174,6 +179,7 @@ ASSET_SPECS = {
         "key_frames": (1, 5, 11),
         "compute_flow": True,
         "extra_channels": ("normal",),
+        "requires_authored_normal": False,
         "replaces": [
             "shields/shield_ripple_atlas",
             "weapons/lw_shield_arc_sunward",
@@ -200,6 +206,7 @@ ASSET_SPECS = {
         "key_frames": (1, 6, 12),
         "compute_flow": True,
         "extra_channels": ("normal",),
+        "requires_authored_normal": True,
         "replaces": [
             "weapons/lw_shield_break_hex",
             "shields/shield_events_atlas",

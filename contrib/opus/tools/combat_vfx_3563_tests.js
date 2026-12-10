@@ -201,6 +201,13 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
   assert.match(text, /import PIL, numpy/i, 'must preflight PIL and numpy before checkout/sim/render');
   assert.match(text, /voidsworn-run-/i, 'must isolate Mantaflow/render bake scratch in owned TEMP voidsworn-run-* folder');
   assert.match(text, /scratch_done\.ps1/i, 'must clean TEMP bake scratch via scratch_done.ps1');
+  assert.match(
+    text,
+    /set "RUN_SCRATCH="\r\ncall :bake %PIN_NEW%\r\nset "BAKE_RC=%ERRORLEVEL%"\r\ncall "%HEAD%" tail\r\nset "TAIL_RC=%ERRORLEVEL%"\r\nset "FINAL_RC=%TAIL_RC%"\r\nif not "%BAKE_RC%"=="0" set "FINAL_RC=%BAKE_RC%"\r\ncall :finalize_scratch %FINAL_RC%\r\nexit \/b %FINAL_RC%/i,
+    'must clear RUN_SCRATCH before :bake and finalize scratch after head tail using FINAL_RC'
+  );
+  assert.match(text, /scratch_%OJ_LEAF%\.txt/i, 'must log post-tail scratch cleanup outside OJ_OUT');
+  assert.doesNotMatch(text, /scratch_done\.ps1[^\r\n]*%OJ_ST%/i, 'must not log post-tail scratch cleanup into OJ_OUT\\status.txt');
   assert.match(text, /set "B=%RUN_SCRATCH%\\bake"/i, 'must keep bake scratch under RUN_SCRATCH outside OJ_OUT');
   assert.equal(/set "B=%OJ_OUT%\\bake"/i.test(text), false, 'must NOT place bake scratch under OJ_OUT');
   assert.match(
@@ -325,6 +332,12 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
         ].join('\r\n') + '\r\n',
         'utf8'
       );
+      const statusPath = path.join(fakeOut, 'status.txt');
+      const clearTempScratches = () => {
+        for (const f of fs.readdirSync(fakeTemp)) {
+          fs.rmSync(path.join(fakeTemp, f), { recursive: true, force: true });
+        }
+      };
       const writeFullHead = (headPath, leaf, pilExe) => {
         fs.writeFileSync(
           headPath,
@@ -332,10 +345,12 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
             '@echo off',
             'if /i "%~1"=="init" (',
             '  set "JW=' + fakeJw + '"',
+            '  set "JW_TOOLS=' + path.join(ROOT, 'tools', 'pc') + '"',
             '  set "JW_BLENDER=cmd"',
             '  set "JW_PIL=' + pilExe + '"',
             '  set "OJ_REPO=' + fakeRepo + '"',
             '  set "OJ_OUT=' + fakeOut + '"',
+            '  set "OJ_ST=' + statusPath + '"',
             '  set "OJ_LEAF=' + leaf + '"',
             '  set "VT=' + fakeVt + '"',
             '  exit /b 0',
@@ -412,7 +427,8 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       }
       // Writable pointer succeeds, runs with bake scratch under TEMP, removes PASS scratch via scratch_done.ps1, and updates latest_run.txt atomically.
       fs.unlinkSync(fakeJwLog);
-      for (const f of fs.readdirSync(fakeTemp)) fs.rmSync(path.join(fakeTemp, f), { recursive: true, force: true });
+      clearTempScratches();
+      fs.writeFileSync(statusPath, 'TAIL_FROZEN\r\n', 'utf8');
       writeFullHead(fakeFullHead, 'run_leaf_ok_test', pyExe);
       const rOk = spawnSync(
         process.env.ComSpec || 'cmd.exe',
@@ -438,6 +454,13 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
         fs.readdirSync(fakeTemp).filter(f => f.startsWith('voidsworn-run-')),
         [],
         'scratch_done.ps1 must remove PASS voidsworn-run-* scratch folder under TEMP'
+      );
+      const okScratchLog = fs.readFileSync(path.join(tmpDir, 'scratch_run_leaf_ok_test.txt'), 'utf8');
+      assert.match(okScratchLog, /job scratch removed after PASS:/i, 'clean pass must log scratch removal outside OJ_OUT:\n' + okScratchLog);
+      assert.equal(
+        fs.readFileSync(statusPath, 'utf8'),
+        'TAIL_FROZEN\r\n',
+        'clean pass post-tail scratch cleanup must leave OJ_OUT\\status.txt untouched'
       );
       assert.match(fs.readFileSync(path.join(fakeOut, 'preflight_py.txt'), 'utf8'), /PIL_NUMPY_OK/, 'preflight_py.txt must record PIL_NUMPY_OK');
       assert.equal(
@@ -541,7 +564,8 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
         spawnSync('attrib', ['-R', packLogPath], { windowsHide: true });
       }
 
-      // Codex r4 fault probes: preserve non-1 preflight (node -B exit 9) and render watchdog (124) exit codes across tail, and surface tail failure when bake succeeds.
+      // Codex r4 + Artoo fault probes: preserve non-1 preflight (node -B exit 9) and render watchdog (124) exit codes across tail,
+      // clear RUN_SCRATCH before :bake, let bake failure win over tail exit 7, and keep scratch on tail-only exit 7 without mutating OJ_OUT\status.txt.
       fs.unlinkSync(fakeJwLog);
       const fakeExit9Head = path.join(tmpDir, 'fake_exit9_head.bat');
       writeFullHead(fakeExit9Head, 'run_leaf_preflight_9', process.execPath);
@@ -550,7 +574,15 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
         ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
         {
           cwd: tmpDir,
-          env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeExit9Head },
+          env: {
+            ...TEST_ENV,
+            TEMP: fakeTemp,
+            TMP: fakeTemp,
+            RUN_SCRATCH: path.join(fakeTemp, 'voidsworn-run-' + 'e'.repeat(32)),
+            PC_CLEANUP_PAUSE_FILE: pauseFile,
+            OPUS_JOB_HEAD_PREMERGE: '1',
+            OPUS_JOB_HEAD: fakeExit9Head,
+          },
           encoding: 'utf8',
           windowsHide: true,
           timeout: 30000,
@@ -559,8 +591,14 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       const jwLogPref9 = fs.readFileSync(fakeJwLog, 'utf8');
       assert.equal(rPref9.status, 9, 'preflight exit 9 must be preserved across tail (not collapsed to 1):\n' + rPref9.stdout + rPref9.stderr + jwLogPref9);
       assert.match(jwLogPref9, /HEAD_TAIL/, 'preflight exit 9 must still run head tail:\n' + jwLogPref9);
+      assert.equal(
+        fs.existsSync(path.join(tmpDir, 'scratch_run_leaf_preflight_9.txt')),
+        false,
+        'preflight failure must clear any inherited RUN_SCRATCH before :bake and skip finalize_scratch'
+      );
 
       fs.unlinkSync(fakeJwLog);
+      clearTempScratches();
       writeFullHead(fakeFullHead, 'run_leaf_render_124', pyExe);
       const rRender124 = spawnSync(
         process.env.ComSpec || 'cmd.exe',
@@ -576,8 +614,54 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       const jwLogR124 = fs.readFileSync(fakeJwLog, 'utf8');
       assert.equal(rRender124.status, 124, 'render watchdog exit 124 must be preserved across tail:\n' + rRender124.stdout + rRender124.stderr + jwLogR124);
       assert.match(jwLogR124, /HEAD_TAIL/, 'render watchdog exit 124 must still run head tail:\n' + jwLogR124);
+      const render124Scratches = fs.readdirSync(fakeTemp).filter(f => f.startsWith('voidsworn-run-'));
+      assert.equal(render124Scratches.length, 1, 'render watchdog exit 124 must keep scratch dir');
+      assert.equal(
+        fs.readFileSync(path.join(fakeTemp, render124Scratches[0], '.voidsworn-run-failed'), 'utf8').trim(),
+        'neon3563combat',
+        'render watchdog exit 124 scratch must record job key in .voidsworn-run-failed'
+      );
+      const render124ScratchLog = fs.readFileSync(path.join(tmpDir, 'scratch_run_leaf_render_124.txt'), 'utf8');
+      assert.match(
+        render124ScratchLog,
+        /job scratch kept for a day after exit 124 \(newest failure of neon3563combat\):/i,
+        'render watchdog exit 124 with tail exit 0 must finalize scratch with bake code 124:\n' + render124ScratchLog
+      );
 
       fs.unlinkSync(fakeJwLog);
+      clearTempScratches();
+      writeFullHead(fakeFullHead, 'run_leaf_render_124_tail_7', pyExe);
+      const rRender124Tail7 = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead, FAKE_JW_RENDER_EXIT: '124', FAKE_TAIL_EXIT: '7' },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogR124T7 = fs.readFileSync(fakeJwLog, 'utf8');
+      assert.equal(rRender124Tail7.status, 124, 'bake failure 124 must win over tail exit 7:\n' + rRender124Tail7.stdout + rRender124Tail7.stderr + jwLogR124T7);
+      assert.match(jwLogR124T7, /HEAD_TAIL/, 'bake failure 124 + tail exit 7 must still run head tail:\n' + jwLogR124T7);
+      const render124Tail7Scratches = fs.readdirSync(fakeTemp).filter(f => f.startsWith('voidsworn-run-'));
+      assert.equal(render124Tail7Scratches.length, 1, 'bake failure 124 + tail exit 7 must keep scratch dir');
+      assert.equal(
+        fs.readFileSync(path.join(fakeTemp, render124Tail7Scratches[0], '.voidsworn-run-failed'), 'utf8').trim(),
+        'neon3563combat',
+        'bake failure 124 + tail exit 7 scratch must carry .voidsworn-run-failed job key'
+      );
+      const render124Tail7ScratchLog = fs.readFileSync(path.join(tmpDir, 'scratch_run_leaf_render_124_tail_7.txt'), 'utf8');
+      assert.match(
+        render124Tail7ScratchLog,
+        /job scratch kept for a day after exit 124 \(newest failure of neon3563combat\):/i,
+        'bake failure 124 + tail exit 7 must finalize scratch with bake code 124:\n' + render124Tail7ScratchLog
+      );
+
+      fs.unlinkSync(fakeJwLog);
+      clearTempScratches();
+      fs.writeFileSync(statusPath, 'TAIL_FROZEN\r\n', 'utf8');
       writeFullHead(fakeFullHead, 'run_leaf_tail_fail_7', pyExe);
       const rTail7 = spawnSync(
         process.env.ComSpec || 'cmd.exe',
@@ -593,6 +677,25 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       const jwLogTail7 = fs.readFileSync(fakeJwLog, 'utf8');
       assert.equal(rTail7.status, 7, 'tail exit 7 must surface when bake succeeds:\n' + rTail7.stdout + rTail7.stderr + jwLogTail7);
       assert.match(jwLogTail7, /HEAD_TAIL/, 'tail exit 7 probe must run head tail:\n' + jwLogTail7);
+      const tail7Scratches = fs.readdirSync(fakeTemp).filter(f => f.startsWith('voidsworn-run-'));
+      assert.equal(tail7Scratches.length, 1, 'tail-only failure (exit 7) must keep raw render/sim scratch on disk');
+      assert.equal(
+        fs.readFileSync(path.join(fakeTemp, tail7Scratches[0], '.voidsworn-run-failed'), 'utf8').trim(),
+        'neon3563combat',
+        'tail-only failure scratch must be tagged with .voidsworn-run-failed job key'
+      );
+      const tail7ScratchLog = fs.readFileSync(path.join(tmpDir, 'scratch_run_leaf_tail_fail_7.txt'), 'utf8');
+      assert.match(
+        tail7ScratchLog,
+        /job scratch kept for a day after exit 7 \(newest failure of neon3563combat\):/i,
+        'tail exit 7 must log scratch kept after exit 7 outside OJ_OUT:\n' + tail7ScratchLog
+      );
+      assert.doesNotMatch(tail7ScratchLog, /job scratch removed after PASS/i, 'tail exit 7 must never remove scratch as PASS:\n' + tail7ScratchLog);
+      assert.equal(
+        fs.readFileSync(statusPath, 'utf8'),
+        'TAIL_FROZEN\r\n',
+        'tail exit 7 post-tail scratch finalization must leave OJ_OUT\\status.txt untouched'
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -695,6 +798,48 @@ r8 = QG.evaluate_sequence("x", hidden_rgb_frames, gpu_rec, allow_cpu_selftest=Fa
 assert not r8["passed"] and any("temporal motion delta" in e for e in r8["failures"]), r8["failures"]
 assert r8["metrics"]["mean_temporal_delta"] == 0.0, r8["metrics"]
 
+# 9. Alpha-weighted hero/peak frame picker must NOT pick dead trailing smoke f15 or faint low-alpha frames
+# even when f15 has the largest bounding box!
+hero_test_frames = []
+yy, xx = np.indices((64, 64))
+c = 31.5
+dist = np.hypot(xx - c, yy - c)
+for f in range(16):
+    arr = np.zeros((64, 64, 4), dtype=np.uint8)
+    if f == 3:
+        # True peak action frame: rich vivid opaque blast covering r <= 19 (bbox ~ 61%)
+        m = dist <= 19.0
+        arr[m, 0] = 255
+        arr[m, 1] = 210
+        arr[m, 2] = 110
+        arr[m, 3] = 240
+    elif f == 14:
+        # Faint low-alpha trap: pure white RGB=255 over huge bbox r <= 23, but alpha=24 (barely visible!)
+        m = dist <= 23.0
+        arr[m, 0] = 255
+        arr[m, 1] = 255
+        arr[m, 2] = 255
+        arr[m, 3] = 24
+    elif f == 15:
+        # Dead trailing grey smoke: largest bbox r <= 24 (75%), dim grey RGB=55, low alpha=70
+        m = dist <= 24.0
+        arr[m, 0] = 55
+        arr[m, 1] = 52
+        arr[m, 2] = 58
+        arr[m, 3] = 70
+    else:
+        r = 12.0 + 0.5 * f
+        m = dist <= r
+        arr[m, 0] = 140
+        arr[m, 1] = 110
+        arr[m, 2] = 90
+        arr[m, 3] = 140
+    hero_test_frames.append(arr)
+r9 = QG.evaluate_sequence("hero_test", hero_test_frames, gpu_rec, allow_cpu_selftest=False)
+assert r9["passed"], f"Expected hero_test sequence to pass: {r9['failures']}"
+assert r9["metrics"]["peak_bbox_frame"] == 15, f"Expected f15 to have largest bbox, got {r9['metrics']}"
+assert r9["metrics"]["hero_frame"] == 3, f"Hero picker must choose dramatic f03 over dead f15 / faint f14, got {r9['metrics']}"
+
 print("QUALITY_GATE_ALL_OK")
 `;
   const res = runPython(pyExe, pyCode);
@@ -712,7 +857,12 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(${JSON.stringify(ROOT.replace(/\\/g, '/'))}) / "tools/blender/vfx"))
 from combat_vfx_3563 import pack_and_sheets as PS
-from combat_vfx_3563.specs import ASSET_ORDER
+from combat_vfx_3563.specs import ASSET_ORDER, ASSET_SPECS
+
+assert ASSET_SPECS["shield_break_shatter"]["requires_authored_normal"] is True
+for aid in ASSET_ORDER:
+    if aid != "shield_break_shatter":
+        assert ASSET_SPECS[aid]["requires_authored_normal"] is False, aid
 
 def write_synthetic_bake(bake_dir, asset_ids, tile=64):
     bake_dir.mkdir(parents=True, exist_ok=True)
@@ -722,6 +872,7 @@ def write_synthetic_bake(bake_dir, asset_ids, tile=64):
     for idx, aid in enumerate(asset_ids):
         adir = bake_dir / aid
         adir.mkdir(parents=True, exist_ok=True)
+        needs_auth_norm = bool(ASSET_SPECS[aid].get("requires_authored_normal", False))
         for f in range(16):
             u = f / 15.0
             r = tile * (0.14 + 0.21 * math.sin(u * math.pi * 0.85))
@@ -735,6 +886,13 @@ def write_synthetic_bake(bake_dir, asset_ids, tile=64):
             ], axis=-1)
             rgba = np.uint8(np.clip(np.dstack([rgb, alpha]) * 255.0, 0, 255))
             Image.fromarray(rgba, mode="RGBA").save(adir / f"lit_{f:02d}.png")
+            if needs_auth_norm:
+                n_arr = np.zeros((tile, tile, 4), dtype=np.uint8)
+                n_arr[:, :] = (128, 128, 255, 0)
+                if f < 15:
+                    n_mask = dist <= max(r * 0.7, 2.0)
+                    n_arr[n_mask] = (180, 90, 220, 255)
+                Image.fromarray(n_arr, mode="RGBA").save(adir / f"normal_{f:02d}.png")
         records[aid] = {
             "asset_id": aid,
             "mode": "optix-full",
@@ -798,6 +956,90 @@ with tempfile.TemporaryDirectory(prefix="combat_vfx_pack_test_") as td:
         for ch in ("color", "flow", "thickness"):
             assert (pack_full / "atlases" / aid / f"{aid}_{ch}.png").is_file()
 
+    # Verify normal_source tracking in bake_manifest.json and authored Cycles normal preservation in atlas
+    saved_manifest = json.loads((pack_full / "bake_manifest.json").read_text(encoding="utf-8"))
+    assert saved_manifest["assets"]["shield_break_shatter"]["normal_source"] == "authored_cycles_normal"
+    assert saved_manifest["assets"]["shield_break_shatter"]["provenance"]["normal_source"] == "authored_cycles_normal"
+    for lit_aid in ("wpn_impact_kinetic_core", "heavy_hit_breach_plume", "shield_impact_ripple"):
+        assert saved_manifest["assets"][lit_aid]["normal_source"] == "lit_derived", lit_aid
+        assert saved_manifest["assets"][lit_aid]["provenance"]["normal_source"] == "lit_derived", lit_aid
+    for none_aid in ("wpn_impact_energy_core", "wpn_muzzle_flash_heavy", "wpn_trail_exhaust_plume"):
+        assert saved_manifest["assets"][none_aid]["normal_source"] == "none", none_aid
+        assert saved_manifest["assets"][none_aid]["provenance"]["normal_source"] == "none", none_aid
+
+    shatter_norm_atlas = np.array(Image.open(pack_full / "atlases" / "shield_break_shatter" / "shield_break_shatter_normal.png").convert("RGBA"))
+    assert tuple(shatter_norm_atlas[32, 32].tolist()) == (180, 90, 220, 255), "cell 0 must preserve authored Cycles normals (not lit-derived)"
+    cell15 = shatter_norm_atlas[192:256, 192:256]
+    assert np.all(cell15 == np.array([128, 128, 255, 0], dtype=np.uint8)), "cell 15 must preserve transparent neutral normal (128, 128, 255, 0)"
+
+    # Case D (Artoo Finding #2): pack_and_sheets MUST FAIL CLOSED if any authored normal_XX.png is missing or mismatched
+    shatter_dir = bake_full / "shield_break_shatter"
+    n15_bytes = (shatter_dir / "normal_15.png").read_bytes()
+    (shatter_dir / "normal_15.png").unlink()
+    threw_n15 = False
+    try:
+        PS.pack_all(bake_full, tmp / "pack_fail_n15", assets_arg="shield_break_shatter")
+    except FileNotFoundError as exc:
+        threw_n15 = "normal_15.png" in str(exc) and "incomplete authored normal" in str(exc)
+    assert threw_n15, "Deleting normal_15.png must fail closed instead of falling back to lit-derived normals"
+    (shatter_dir / "normal_15.png").write_bytes(n15_bytes)
+
+    n07_bytes = (shatter_dir / "normal_07.png").read_bytes()
+    (shatter_dir / "normal_07.png").unlink()
+    threw_n07 = False
+    try:
+        PS.pack_all(bake_full, tmp / "pack_fail_n07", assets_arg="shield_break_shatter")
+    except FileNotFoundError as exc:
+        threw_n07 = "normal_07.png" in str(exc)
+    assert threw_n07, "Deleting interior normal_07.png must fail closed"
+    (shatter_dir / "normal_07.png").write_bytes(n07_bytes)
+
+    # Wrong size normal_15.png must fail closed
+    Image.new("RGBA", (32, 32), (128, 128, 255, 0)).save(shatter_dir / "normal_15.png")
+    threw_size = False
+    try:
+        PS.pack_all(bake_full, tmp / "pack_fail_size", assets_arg="shield_break_shatter")
+    except ValueError as exc:
+        threw_size = "normal_15.png" in str(exc) and "expected (64, 64)" in str(exc)
+    assert threw_size, "Mismatched normal_15.png dimensions must fail closed"
+    (shatter_dir / "normal_15.png").write_bytes(n15_bytes)
+
+    # Deleting ALL 16 authored normals for shield_break_shatter must also fail closed
+    for fi in range(16):
+        (shatter_dir / f"normal_{fi:02d}.png").unlink()
+    threw_none = False
+    try:
+        PS.pack_all(bake_full, tmp / "pack_fail_all", assets_arg="shield_break_shatter")
+    except FileNotFoundError as exc:
+        threw_none = "requires authored Cycles normal" in str(exc)
+    assert threw_none, "Missing all 16 authored normals for shield_break_shatter must fail closed"
+
+    # Direct pack_asset_atlases call with requires_authored_normal=True and aux_normal_frames=None must fail closed
+    lit_frames = PS.load_sequence_frames(shatter_dir)
+    threw_direct = False
+    try:
+        PS.pack_asset_atlases(
+            "shield_break_shatter",
+            lit_frames,
+            tmp / "pack_fail_direct",
+            extra_channels=("normal",),
+            aux_normal_frames=None,
+            requires_authored_normal=True,
+        )
+    except RuntimeError as exc:
+        threw_direct = "refusing silent fallback" in str(exc)
+    assert threw_direct, "Direct pack_asset_atlases with requires_authored_normal=True and None aux normals must fail closed"
+
+    # Partial normal sequence on a non-required asset (1/16 present) must also fail closed
+    ripple_dir = bake_full / "shield_impact_ripple"
+    Image.new("RGBA", (64, 64), (128, 128, 255, 0)).save(ripple_dir / "normal_00.png")
+    threw_partial = False
+    try:
+        PS.pack_all(bake_full, tmp / "pack_fail_partial", assets_arg="shield_impact_ripple")
+    except FileNotFoundError as exc:
+        threw_partial = "incomplete authored normal" in str(exc)
+    assert threw_partial, "Partial 1/16 normal sequence must fail closed instead of silently discarding authored frames"
+
 print("PACK_SCOPE_ALL_OK")
 `;
   const res = runPython(pyExe, pyCode);
@@ -805,8 +1047,175 @@ print("PACK_SCOPE_ALL_OK")
   assert.match(res.stdout, /PACK_SCOPE_ALL_OK/);
 });
 
-// ------------------------------------------------------------------ 5. Live Blender 4.5 CPU selftest (64px samples=2 in TEMP)
-check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders and 16-frame framing gate in isolated TEMP', () => {
+// ------------------------------------------------------------------ 5. Color management (AgX - Punchy), OIDN/OPTIX denoiser, Raw aux save/restore, and 1-slot shared-mesh unit tests
+check('common.py enforces AgX - Punchy, OPENIMAGEDENOISE + OPTIX fallback, Raw aux save/restore, and 1-slot shared mesh discipline', () => {
+  const pyCode = `
+import sys, types
+from pathlib import Path
+
+# Mock minimal bpy/bmesh/mathutils so unit test runs cleanly in standalone Python too
+bpy_mod = types.ModuleType("bpy")
+bmesh_mod = types.ModuleType("bmesh")
+mu_mod = types.ModuleType("mathutils")
+mu_mod.Euler = lambda r, o="XYZ": (r, o)
+mu_mod.Vector = lambda v: v
+sys.modules.setdefault("bpy", bpy_mod)
+sys.modules.setdefault("bmesh", bmesh_mod)
+sys.modules.setdefault("mathutils", mu_mod)
+
+sys.path.insert(0, str(Path(${JSON.stringify(ROOT.replace(/\\/g, '/'))}) / "tools/blender/vfx"))
+from combat_vfx_3563 import common as C
+
+class FakeViewSettings:
+    def __init__(self, allowed_vt, allowed_look):
+        self._allowed_vt = set(allowed_vt)
+        self._allowed_look = set(allowed_look)
+        self._vt = "Standard"
+        self._look = "None"
+        self.exposure = 0.0
+        self.gamma = 1.0
+
+    @property
+    def view_transform(self):
+        return self._vt
+
+    @view_transform.setter
+    def view_transform(self, val):
+        if val not in self._allowed_vt:
+            raise TypeError(f"enum {val} not available")
+        self._vt = val
+
+    @property
+    def look(self):
+        return self._look
+
+    @look.setter
+    def look(self, val):
+        if val not in self._allowed_look:
+            raise TypeError(f"enum {val} not available")
+        self._look = val
+
+class FakeCycles:
+    def __init__(self, allowed_denoisers):
+        self._allowed = set(allowed_denoisers)
+        self.use_denoising = False
+        self._denoiser = "NONE"
+        self.denoising_input_passes = ""
+        self.denoising_prefilter = ""
+        self.samples = 32
+
+    @property
+    def denoiser(self):
+        return self._denoiser
+
+    @denoiser.setter
+    def denoiser(self, val):
+        if val not in self._allowed:
+            raise TypeError(f"denoiser {val} not available")
+        self._denoiser = val
+
+class FakeScene:
+    def __init__(self, allowed_vt, allowed_look, allowed_denoisers):
+        self.view_settings = FakeViewSettings(allowed_vt, allowed_look)
+        self.cycles = FakeCycles(allowed_denoisers)
+
+# A. AgX - Punchy selection + safe Filmic fallback when AgX is unavailable
+sc_agx = FakeScene(("AgX", "Raw", "Standard"), ("AgX - Punchy", "None"), ("OPENIMAGEDENOISE", "OPTIX"))
+vt, lk = C.configure_color_management(sc_agx)
+assert vt == "AgX" and lk == "AgX - Punchy", (vt, lk)
+
+sc_fallback = FakeScene(("Filmic", "Standard", "Raw"), ("None",), ("OPTIX",))
+vt2, lk2 = C.configure_color_management(sc_fallback)
+assert vt2 == "Filmic" and lk2 == "None", (vt2, lk2)
+
+# B. OPENIMAGEDENOISE (RGB_ALBEDO_NORMAL, ACCURATE) + safe OPTIX fallback
+dn1 = C.configure_cycles_denoiser(sc_agx, backend="OPTIX", denoise=True, allow_cpu_selftest=False)
+assert dn1 == "OPENIMAGEDENOISE" and sc_agx.cycles.use_denoising is True
+assert sc_agx.cycles.denoising_input_passes == "RGB_ALBEDO_NORMAL"
+assert sc_agx.cycles.denoising_prefilter == "ACCURATE"
+
+dn2 = C.configure_cycles_denoiser(sc_fallback, backend="OPTIX", denoise=True, allow_cpu_selftest=False)
+assert dn2 == "OPTIX" and sc_fallback.cycles.use_denoising is True, dn2
+
+# C. Raw aux save/restore cleanly restores AgX - Punchy + denoiser + samples even on exception!
+sc_agx.view_settings.exposure = 0.25
+sc_agx.cycles.samples = 32
+with C.raw_aux_render_settings(sc_agx, aux_samples=4):
+    assert sc_agx.view_settings.view_transform == "Raw"
+    assert sc_agx.view_settings.look == "None"
+    assert sc_agx.view_settings.exposure == 0.0
+    assert sc_agx.cycles.use_denoising is False
+    assert sc_agx.cycles.samples == 4
+assert sc_agx.view_settings.view_transform == "AgX"
+assert sc_agx.view_settings.look == "AgX - Punchy"
+assert sc_agx.view_settings.exposure == 0.25
+assert sc_agx.cycles.use_denoising is True
+assert sc_agx.cycles.samples == 32
+
+threw = False
+try:
+    with C.raw_aux_render_settings(sc_agx, aux_samples=6):
+        assert sc_agx.view_settings.view_transform == "Raw"
+        raise RuntimeError("boom")
+except RuntimeError:
+    threw = True
+assert threw
+assert sc_agx.view_settings.view_transform == "AgX"
+assert sc_agx.view_settings.look == "AgX - Punchy"
+assert sc_agx.cycles.use_denoising is True
+assert sc_agx.cycles.samples == 32
+
+# D. 1-slot shared-mesh discipline: different materials get separate 1-slot mesh datablocks
+class FakePoly:
+    def __init__(self):
+        self.material_index = 99
+
+class FakeMesh:
+    def __init__(self, name):
+        self.name = name
+        self.materials = []
+        self.polygons = [FakePoly(), FakePoly()]
+    def update(self):
+        pass
+
+class FakeMat:
+    def __init__(self, name):
+        self.name = name
+
+cache = {}
+m1 = FakeMat("hot_gold")
+m2 = FakeMat("cool_ember")
+me_a = C.get_or_create_shared_mesh(cache, "drop_v0", m1, lambda nm: FakeMesh(nm))
+me_b = C.get_or_create_shared_mesh(cache, "drop_v0", m2, lambda nm: FakeMesh(nm))
+me_a2 = C.get_or_create_shared_mesh(cache, "drop_v0", m1, lambda nm: FakeMesh(nm))
+assert me_a is me_a2, "same (shape, mat) pair should reuse its 1-slot shared mesh"
+assert me_a is not me_b, "different materials must NOT share the same mesh datablock"
+assert len(me_a.materials) == 1 and me_a.materials[0] is m1
+assert len(me_b.materials) == 1 and me_b.materials[0] is m2
+assert all(p.material_index == 0 for p in me_a.polygons)
+assert all(p.material_index == 0 for p in me_b.polygons)
+
+# E. Stdlib transparent neutral-normal RGBA PNG writer produces exact (128, 128, 255, 0) tile
+import tempfile
+import numpy as np
+from PIL import Image
+with tempfile.TemporaryDirectory(prefix="combat_vfx_png_test_") as td_png:
+    p_png = Path(td_png) / "normal_15.png"
+    C.write_solid_rgba_png(p_png, 64, 64, rgba=(128, 128, 255, 0))
+    with Image.open(p_png) as im_png:
+        assert im_png.mode == "RGBA" and im_png.size == (64, 64), (im_png.mode, im_png.size)
+        arr_png = np.array(im_png, dtype=np.uint8)
+        assert np.all(arr_png == np.array([128, 128, 255, 0], dtype=np.uint8))
+
+print("COMMON_UPGRADES_ALL_OK")
+`;
+  const res = runPython(pyExe, pyCode);
+  assert.equal(res.status, 0, 'common.py upgrades unit test failed:\n' + res.stdout + res.stderr);
+  assert.match(res.stdout, /COMMON_UPGRADES_ALL_OK/);
+});
+
+// ------------------------------------------------------------------ 6. Live Blender 4.5 CPU selftest (64px samples=2 in TEMP)
+check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders, AgX/Raw aux, and 16-frame framing + temporal gate in isolated TEMP', () => {
   if (!blenderExe) {
     console.log('NOTE: Blender 4.5 not installed on this host; Python/bat/gate/pack checks verified without live Blender');
     return;
@@ -827,6 +1236,8 @@ check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders and 16-fr
   const out = (r.stdout || '') + '\n' + (r.stderr || '');
   assert.equal(r.status, 0, 'Blender selftest_3563.py failed:\n' + out.slice(-3000));
   assert.match(out, /PASS selftest_3563: 7\/7 assets baked and passed full 16-frame gate/, out.slice(-2000));
+  assert.match(out, /PACKED shield_break_shatter .*normal_source=authored_cycles_normal/, out.slice(-3000));
+  assert.match(out, /PACKED shield_impact_ripple .*normal_source=lit_derived/, out.slice(-3000));
   const mLine = out.split(/\r?\n/).find(l => l.startsWith('SELFTEST_METRICS_JSON='));
   assert.ok(mLine, 'Missing SELFTEST_METRICS_JSON output from selftest_3563.py');
   const metrics = JSON.parse(mLine.slice('SELFTEST_METRICS_JSON='.length));
@@ -835,7 +1246,13 @@ check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders and 16-fr
     assert.ok(metrics[aid].peak_bbox_frac >= 0.55 && metrics[aid].peak_bbox_frac <= 0.80, `${aid} peak_bbox_frac out of range: ${metrics[aid].peak_bbox_frac}`);
     assert.ok(metrics[aid].peak_visible_area_pct >= 12.0, `${aid} peak_visible_area_pct < 12: ${metrics[aid].peak_visible_area_pct}`);
     assert.ok(metrics[aid].max_border_alpha <= 8, `${aid} max_border_alpha > 8: ${metrics[aid].max_border_alpha}`);
+    assert.ok(metrics[aid].mean_temporal_delta >= 0.012, `${aid} mean_temporal_delta < 0.012: ${metrics[aid].mean_temporal_delta}`);
+    assert.ok(metrics[aid].hero_frame >= 0 && metrics[aid].hero_frame < 15, `${aid} hero_frame should not be trailing f15: ${metrics[aid].hero_frame}`);
   }
+  assert.ok(
+    metrics.wpn_muzzle_flash_heavy.mean_temporal_delta >= 0.018,
+    `wpn_muzzle_flash_heavy temporal delta should clear 0.012 with margin: ${metrics.wpn_muzzle_flash_heavy.mean_temporal_delta}`
+  );
 });
 
 if (failed > 0) {

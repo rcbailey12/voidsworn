@@ -22,6 +22,8 @@ import tempfile
 import time
 
 import bpy
+import numpy as np
+from PIL import Image
 
 PACKAGE_PARENT = Path(__file__).resolve().parent.parent
 REPO_ROOT = PACKAGE_PARENT.parent.parent.parent
@@ -31,7 +33,7 @@ if str(PACKAGE_PARENT) not in sys.path:
 from combat_vfx_3563 import bake_combat_vfx
 from combat_vfx_3563 import pack_and_sheets
 from combat_vfx_3563 import quality_gate as QG
-from combat_vfx_3563.specs import ASSET_ORDER, ASSET_SPECS
+from combat_vfx_3563.specs import ASSET_ORDER, ASSET_SPECS, FRAMES
 
 
 def parse_args():
@@ -84,6 +86,32 @@ def main():
         )
         bake_manifest = bake_combat_vfx.run_bake(render_ns)
 
+        # Verify AgX color management persisted cleanly (including after Raw aux normal pass on shield_break_shatter)
+        for aid, rec in bake_manifest.get("records", {}).items():
+            vt = rec.get("view_transform", "")
+            if vt not in ("AgX", "Filmic"):
+                raise AssertionError(f"{aid} unexpected view_transform after bake: {vt!r}")
+        if "shield_break_shatter" in bake_manifest.get("records", {}):
+            shatter_dir = bake_dir / "shield_break_shatter"
+            for fi in range(FRAMES):
+                np_path = shatter_dir / f"normal_{fi:02d}.png"
+                if not np_path.is_file():
+                    raise AssertionError(f"shield_break_shatter missing Raw aux normal_{fi:02d}.png pass")
+                with Image.open(np_path) as nim:
+                    if nim.size != (args.tile, args.tile):
+                        raise AssertionError(
+                            f"shield_break_shatter normal_{fi:02d}.png size {nim.size} != ({args.tile}, {args.tile})"
+                        )
+                    narr = np.array(nim.convert("RGBA"), dtype=np.uint8)
+                if fi == 0 and int((narr[:, :, 3] > 0).sum()) == 0:
+                    raise AssertionError("shield_break_shatter normal_00.png unexpectedly has zero opaque shard pixels")
+                if fi == FRAMES - 1:
+                    expected_neutral = np.array([128, 128, 255, 0], dtype=np.uint8)
+                    if not np.all(narr == expected_neutral):
+                        raise AssertionError(
+                            f"shield_break_shatter empty trailing normal_15.png must be (128, 128, 255, 0), got min={narr.min(axis=(0, 1)).tolist()} max={narr.max(axis=(0, 1)).tolist()}"
+                        )
+
         # Verify O(1) cleanup left no runaway orphaned blocks in the final Blender scene
         orphan_meshes = sum(1 for m in bpy.data.meshes if m.users == 0)
         orphan_curves = sum(1 for c in bpy.data.curves if c.users == 0)
@@ -123,6 +151,7 @@ def main():
         summary = {}
         for asset_id in packed_manifest["packed_assets"]:
             entry = packed_manifest["assets"][asset_id]
+            spec = ASSET_SPECS[asset_id]
             if entry["strip"]["height"] > 720:
                 raise AssertionError(f"{asset_id} contact strip > 720 px: {entry['strip']}")
             if entry["crops_1to1"]["sheet"]["height"] > 720:
@@ -131,7 +160,34 @@ def main():
                 atlas_file = pack_dir / "atlases" / asset_id / entry["atlases"][ch]["path"]
                 if not atlas_file.is_file():
                     raise AssertionError(f"Missing packed atlas {atlas_file}")
+            if "normal" in spec.get("extra_channels", ()):
+                expected_nsrc = "authored_cycles_normal" if spec.get("requires_authored_normal") else "lit_derived"
+                if entry.get("normal_source") != expected_nsrc or entry.get("provenance", {}).get("normal_source") != expected_nsrc:
+                    raise AssertionError(
+                        f"{asset_id} expected normal_source={expected_nsrc!r}, got entry={entry.get('normal_source')!r} prov={entry.get('provenance', {}).get('normal_source')!r}"
+                    )
+            else:
+                if entry.get("normal_source") != "none":
+                    raise AssertionError(f"{asset_id} expected normal_source='none', got {entry.get('normal_source')!r}")
             summary[asset_id] = entry["metrics"]
+
+        # 4. Verify fail-closed enforcement: deleting a single authored normal frame must abort pack_all
+        if "shield_break_shatter" in packed_manifest["packed_assets"]:
+            missing_frame = bake_dir / "shield_break_shatter" / "normal_15.png"
+            missing_frame.unlink()
+            failed_closed = False
+            try:
+                pack_and_sheets.pack_all(
+                    bake_dir,
+                    tmp / "pack_missing_normal_fail",
+                    assets_arg="shield_break_shatter",
+                    atlas_size=args.tile * 4,
+                    allow_cpu_selftest=True,
+                )
+            except (FileNotFoundError, RuntimeError) as exc:
+                failed_closed = "normal_15.png" in str(exc) or "incomplete authored normal" in str(exc)
+            if not failed_closed:
+                raise AssertionError("pack_all failed to fail closed when shield_break_shatter normal_15.png was deleted")
 
         elapsed = round(time.monotonic() - started, 2)
         print("SELFTEST_METRICS_JSON=" + json.dumps(summary, sort_keys=True), flush=True)
