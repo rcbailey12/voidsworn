@@ -361,6 +361,52 @@ func _world_bake_vram_bounds() -> void:
 	WorldBake.evict_memory("eph_key_3055")
 	_check(not WorldBake.has_cached("eph_key_3055") and WorldBake.unsaved_count(self) == 0,
 		"evict_memory drops both cached images and pending unsaved entries")
+	# Codex catch: closing the title while an ephemeral bake is still pinned/in-flight must not leave
+	# the completed image in _cache on hand-back or last unpin.
+	var abort_key := "eph_inflight_abort_3055"
+	WorldBake._pin(abort_key)
+	svc._jobs[abort_key] = {"done": false, "maps": null}
+	WorldBake.evict_memory(abort_key)
+	svc._mutex.lock()
+	svc._finished.append({"work": {"key": abort_key, "size": Vector2i(4, 4), "started": 0, "worker_from": 0}, "value": {"maps": eph, "source": "baked"}})
+	svc._mutex.unlock()
+	svc._process(0.0)
+	WorldBake._unpin(abort_key)
+	_check(not WorldBake.has_cached(abort_key) and not WorldBake._pins.has(abort_key) and not WorldBake._evict_on_unpin.has(abort_key),
+		"closing title mid-bake does not retain ephemeral image in RAM after hand-back and unpin")
+	# Conversely, if a persistent caller claims the same key before hand-back (or before title exit),
+	# the completed image must stay cached.
+	var claimed_key := "eph_then_persist_3055"
+	WorldBake._pin(claimed_key)
+	svc._jobs[claimed_key] = {"done": false, "maps": null}
+	WorldBake.evict_memory(claimed_key)
+	WorldBake._pin(claimed_key)
+	WorldBake._keep_after_bake[claimed_key] = true
+	WorldBake._evict_on_unpin.erase(claimed_key)
+	svc._mutex.lock()
+	svc._finished.append({"work": {"key": claimed_key, "size": Vector2i(4, 4), "started": 0, "worker_from": 0}, "value": {"maps": eph, "source": "baked"}})
+	svc._mutex.unlock()
+	svc._process(0.0)
+	WorldBake._unpin(claimed_key)
+	WorldBake._unpin(claimed_key)
+	_check(WorldBake.has_cached(claimed_key) and not WorldBake._pins.has(claimed_key),
+		"persistent caller claiming an ephemeral in-flight key retains the completed bake in cache")
+	WorldBake.evict_memory(claimed_key)
+	var persist_first_key := "persist_then_eph_3055"
+	WorldBake._pin(persist_first_key)
+	WorldBake._keep_after_bake[persist_first_key] = true
+	WorldBake._pin(persist_first_key)
+	svc._jobs[persist_first_key] = {"done": false, "maps": null}
+	WorldBake.evict_memory(persist_first_key)
+	svc._mutex.lock()
+	svc._finished.append({"work": {"key": persist_first_key, "size": Vector2i(4, 4), "started": 0, "worker_from": 0}, "value": {"maps": eph, "source": "baked"}})
+	svc._mutex.unlock()
+	svc._process(0.0)
+	WorldBake._unpin(persist_first_key)
+	WorldBake._unpin(persist_first_key)
+	_check(WorldBake.has_cached(persist_first_key) and not WorldBake._pins.has(persist_first_key),
+		"ephemeral title exit never evicts an in-flight bake already claimed by a persistent caller")
+	WorldBake.evict_memory(persist_first_key)
 	var imgs: Array[Image] = []
 	for i in WorldBake.TEXTURE_CACHE_MAX + 4:
 		var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)

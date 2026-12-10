@@ -249,8 +249,14 @@ if (rows && rows.length >= 3) {
 
   if (repeatRows.every((r) => Number.isFinite(r.nodes))) {
     const backdropCount = repeatRows.filter((r) => Number.isFinite(r.backdrop_nodes)).length;
-    if (backdropCount > 0 && backdropCount < repeatRows.length) {
-      if (packaged) memFails.push('inconsistent backdrop_nodes measurements across repeat rows');
+    if (packaged && backdropCount < repeatRows.length) {
+      memFails.push(
+        backdropCount === 0
+          ? 'missing backdrop_nodes measurements on packaged repeat rows'
+          : `inconsistent backdrop_nodes measurements across packaged repeat rows (${backdropCount}/${repeatRows.length})`
+      );
+    } else if (!packaged && backdropCount > 0 && backdropCount < repeatRows.length) {
+      memFails.push(`inconsistent backdrop_nodes measurements across repeat rows (${backdropCount}/${repeatRows.length})`);
     } else {
       const useBackdrop = backdropCount === repeatRows.length;
       const sceneOf = (r) => (useBackdrop ? r.nodes - r.backdrop_nodes : r.nodes);

@@ -457,4 +457,30 @@ const FLAT_TEX_12 = [900, 2000, 2020, 1995, 2030, 2010, 2040, 2005, 2025, 2010, 
   }
 }
 
-console.log('PASS: stage_soak_report_selftest (12 cases)');
+// 13. Codex catch: packaged rows omitting backdrop_nodes entirely MUST fail closed (preventing a shrinking
+// backdrop from hiding leaked non-backdrop scene nodes), while non-packaged legacy logs keep fallback.
+{
+  const missingBackdropRows = makeRows(12, FLAT_VRAM_12, FLAT_RAM_12, FLAT_TEX_12, (row, i) => {
+    if (i >= 1) {
+      // Simulate shrinking backdrop hiding +44 leaked non-backdrop nodes when backdrop_nodes is omitted.
+      row.nodes = 700;
+    }
+    delete row.backdrop_nodes;
+  });
+  const rPackagedMissing = runCase('packaged-missing-backdrop', makeBattles(12, 1550), missingBackdropRows, ['--packaged']);
+  assert.strictEqual(
+    rPackagedMissing.status,
+    1,
+    `packaged rows missing backdrop_nodes must exit 1, got ${rPackagedMissing.status}:\n${rPackagedMissing.md}\n${rPackagedMissing.stdout}`
+  );
+  assert.match(rPackagedMissing.md, /missing backdrop_nodes measurements on packaged repeat rows/);
+
+  const rLegacyMissing = runCase('legacy-missing-backdrop', makeBattles(12, 1550), missingBackdropRows, []);
+  assert.strictEqual(
+    rLegacyMissing.status,
+    0,
+    `non-packaged legacy rows without backdrop_nodes should keep fallback, got ${rLegacyMissing.status}:\n${rLegacyMissing.md}\n${rLegacyMissing.stdout}`
+  );
+}
+
+console.log('PASS: stage_soak_report_selftest (13 cases)');

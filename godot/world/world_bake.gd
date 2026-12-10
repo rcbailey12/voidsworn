@@ -35,6 +35,8 @@ const USED_INDEX := "used.json"
 static var _cache := {}
 static var _textures := {}
 static var _sources := {}
+static var _evict_on_unpin := {}
+static var _keep_after_bake := {}
 
 
 static func cached_texture_count() -> int:
@@ -157,6 +159,8 @@ func _drop_queue() -> int:
 		_jobs[work.key].done = true
 		_jobs.erase(work.key)
 		_pins.erase(work.key)
+		_evict_on_unpin.erase(work.key)
+		_keep_after_bake.erase(work.key)
 	_refresh_worker()
 	_trim(CACHE_MAX)
 	return dropped.size()
@@ -236,6 +240,13 @@ static func _unpin(key: String) -> void:
 	if n > 0: _pins[key] = n
 	else:
 		_pins.erase(key)
+		var retained := _keep_after_bake.has(key)
+		_keep_after_bake.erase(key)
+		if _evict_on_unpin.has(key):
+			_evict_on_unpin.erase(key)
+			if not retained:
+				evict_memory(key)
+				return
 		_trim(CACHE_MAX)
 
 static func _record_source(key: String, source: String) -> void:
@@ -252,7 +263,12 @@ static func in_memory(key: String) -> bool:
 	return _cache.has(key)
 
 static func evict_memory(key: String) -> void:
-	if _pins.has(key): return
+	if _pins.has(key):
+		if not _keep_after_bake.has(key):
+			_evict_on_unpin[key] = true
+		return
+	_evict_on_unpin.erase(key)
+	_keep_after_bake.erase(key)
 	if _cache.has(key):
 		for img in _entry_images(_cache[key]):
 			_textures.erase(img.get_instance_id())
@@ -285,6 +301,8 @@ static func clear_static() -> void:
 	_cache.clear()
 	_sources.clear()
 	_pins.clear()
+	_evict_on_unpin.clear()
+	_keep_after_bake.clear()
 	if is_instance_valid(_pending) and not _pending.is_inside_tree(): _pending.free()
 	_pending = null
 	_pending_tree = null
@@ -454,6 +472,9 @@ func _result(key: String) -> Variant:
 func _request(key: String, work: Dictionary, urgent: bool) -> void:
 	if _exiting: return
 	_pin(key)
+	if bool(work.get("persist", true)):
+		_keep_after_bake[key] = true
+		_evict_on_unpin.erase(key)
 	if _cache.has(key):
 		_record_source(key, "memory")
 		return
@@ -642,9 +663,14 @@ func _process(_dt: float) -> void:
 		job.maps = value.get("maps")
 		job.done = true
 		if job.maps != null:
-			remember(key, job.maps)
-			_record_source(key, str(value.get("source", "")))
-			handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
+			if _evict_on_unpin.has(key) and not _keep_after_bake.has(key):
+				_drop_unsaved(key)
+				if not _pins.has(key):
+					_evict_on_unpin.erase(key)
+			else:
+				remember(key, job.maps)
+				_record_source(key, str(value.get("source", "")))
+				handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
 			var now := Time.get_ticks_msec()
 			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, handed back at %d ms)" % [
 				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.worker_from, now])
