@@ -216,6 +216,8 @@ def build(K):
     HP = _k.HP
     for k_, v_ in getattr(HP, 'MATS', {}).items():   # the Sunward colour zones live in the faction kit (tools/blender/kits/voidsworn)
         _k.MATS.setdefault(k_, v_)
+    for lens in ('vigil_lamp', 'vigil_core'):
+        _k.MATS[lens] = ((0.05, 0.044, 0.035), 0)  # stage 5 supplies the mapped light, never a flat emissive swatch
     K.hull_sections = [(r[0], r[1], r[1], r[3], r[2], 0.0, 0.0) for r in ST]
     K.hull_rounded = False
     xs = sorted({r[0] for r in ST} | {x / 4 for x in range(-25, 26)}, reverse=True)
@@ -557,18 +559,27 @@ def build(K):
                 pts.append(((fo[a_][0] + (fo[b_][0] - fo[a_][0]) * t0, fo[a_][1] + (fo[b_][1] - fo[a_][1]) * t0),
                             (fi[a_][0] + (fi[b_][0] - fi[a_][0]) * t0, fi[a_][1] + (fi[b_][1] - fi[a_][1]) * t0)))
         bands = zr or [(-99.0, 99.0)]
-        V, F = [], []
         m = len(pts)
-        for kk in range(m):
-            (oa, ia), (ob, ib) = pts[kk], pts[(kk + 1) % m]
-            zs_ = [oa[1], ob[1], ia[1], ib[1]]
-            if not any(all(lo_ <= z_ <= hi_ for z_ in zs_) for lo_, hi_ in bands):
+        V = [(x + d, y, z) for pair in pts for d in (0.04, -0.04) for y, z in pair]
+        keep = [any(all(lo_ <= z <= hi_ for pair in (pts[k], pts[(k + 1) % m]) for _, z in pair)
+                    for lo_, hi_ in bands) for k in range(m)]
+        F = []
+        # Weld neighboring wedges into one collar. End walls belong only at
+        # the ends of a partial collar, not between every pair of wedges.
+        for k in range(m):
+            if not keep[k]:
                 continue
-            q = [oa, ob, ib, ia]
-            o = len(V)
-            V += [(x + 0.04, y_, z_) for (y_, z_) in q] + [(x - 0.04, y_, z_) for (y_, z_) in q]
-            F += [(o, o + 1, o + 2, o + 3), (o + 7, o + 6, o + 5, o + 4), (o, o + 4, o + 5, o + 1), (o + 1, o + 5, o + 6, o + 2), (o + 2, o + 6, o + 7, o + 3), (o + 3, o + 7, o + 4, o)]
+            a, b = 4 * k, 4 * ((k + 1) % m)
+            F += [(a, b, b + 1, a + 1), (a + 3, b + 3, b + 2, a + 2),
+                  (a, a + 2, b + 2, b), (b + 1, b + 3, a + 3, a + 1)]
+            if not keep[k - 1]:
+                F.append((a + 1, a + 3, a + 2, a))
+            if not keep[(k + 1) % m]:
+                F.append((b, b + 2, b + 3, b + 1))
         if F:
+            used = sorted({i for face in F for i in face})
+            remap = {old: new for new, old in enumerate(used)}
+            V, F = [V[i] for i in used], [tuple(remap[i] for i in face) for face in F]
             K._obj('in_bh_' + name, V, F, 'frame', inside=True)
             if record:
                 K.inside.append(dict(kind='bulkhead', name=name.split('_')[0], x=x))
@@ -598,8 +609,9 @@ def build(K):
     side_room('gun_gallery', 'gallery', 2.6, -3.1, -0.31, 0.3, 0.78, note='the gun crews\' galleries behind the ports, ember-lit: the old manual gun deck (lore 2.5)')
     for suffix, y0, y1 in (('p', 0.5, 0.74), ('s', -0.74, -0.5)):
         K.room('shell_rooms_' + suffix, 'magazine', -3.0, 2.5, y0, y1, -0.3, 0.05, note='the battery shell room inboard of the gun gallery')
-    room('fire_plot', 'bridge', 1.0, -0.5, -0.31, 0.3, ymax=0.45, note='the broadside plotting room (no AI: plotted by hand)')
-    room('crew_mid', 'crew', -0.7, -3.1, -0.31, 0.3, ymax=0.45, note='crew berths between the galleries')
+    room('gun_deck_passage', 'crew', 2.6, -3.1, -0.31, 0.3, ymax=0.13, note='long centre passage between the crew bays')
+    K.room('fire_plot', 'bridge', -0.5, 1.0, 0.16, 0.45, -0.31, 0.3, note='the broadside plotting room (no AI: plotted by hand)')
+    K.room('crew_mid', 'crew', -3.1, -0.7, -0.45, -0.16, -0.31, 0.3, note='crew berths alongside the passage')
     room('upper_rooms', 'crew', 2.6, -1.2, 0.4, 0.62, note='the gunners\' mess and the chalk wall where the names go up before launch')
     room('command', 'bridge', -1.4, -2.2, 0.4, 0.62, note='the command deck under the spine block\'s slits')
     room('plenum', 'machinery', -2.3, -5.7, 0.4, 0.62, note='the heat plenum feeding the spire line')
@@ -740,6 +752,8 @@ def build(K):
              'factions.md "How it breaks" (lengthwise between deck rows, the spire line as one piece); the build contract keeps every long seam inside one transverse compartment, and the spire line overlaps the gun deck stations on this hull')
     K.change('B-3 peels the belly plating below the gun deck, the liner is relieved along that seam and at both joints, frames between the breaks stop above it, and the keel deck and ballast tanks are gone',
              'the first peel sat on the sloped lower hull and tore through the liner and the rooms behind it, so the death check found 411 inside faces on the outer hull; the S8 liner relief and a clear belly bring that to 0')
+    K.change('The gun crew bays open onto a centre passage. Room boxes give way to forged plates, bulkhead throats, machinery and service looms inside the original shell',
+             'INT-SUN (issue 2966): a cut or breach shows through the same physical rooms, not a filled-in section')
     K.change('The battery ports are S8\'s heavy broadside mount (forged surround, ball mantlet, a real barrel) scaled to the hull (14.5 / 27, then 1.2 times on Ryan\'s "slightly bigger")',
              'Ryan, Nov 20 2026: the concept\'s open tube ports read as torpedo tubes in game; he picked S8\'s gun mounts "sized appropriately for the ship size", which also ties the Vigil to S8\'s family')
     K.open_item('The belly is designed here; the concept shows no underside')

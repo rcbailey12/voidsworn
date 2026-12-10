@@ -352,6 +352,13 @@ function scanFiles(sources) {
     if (!call) return;
     const args = argsAt(expr, call[0].length - 1);
     const name = call[1];
+    // The hull shader cache compiles its first argument unchanged. Trace its
+    // source so only a sampled texture on the resulting material counts.
+    const shared = /^(\w+)\.shared_shader$/.exec(name);
+    if (kind === 'shader' && shared && scriptFile(shared[1], stmt) === FX + 'fx_hull.gd') {
+      yield* next(args[0]);
+      return;
+    }
     if (['load', 'preload', 'Image.load_from_file', 'ResourceLoader.load'].includes(name)) {
       for (const value of trace(args[0], stmt, 'path', env, budget - 1)) {
         if (kind === 'texture' && (isAuthoredTexture(value) || /(?:atlas|flipbook|bake)[^/]*\.tres$/i.test(value))) yield true;

@@ -2091,6 +2091,10 @@ func dark_interior(source: Material) -> Material:
 		var dark: Material = source.duplicate()
 		if dark is BaseMaterial3D:
 			dark.emission_enabled = false
+		# Issue 2966 r7: the wreck's v2 interior (HULL.interior_material_v2) reads the lit source through this, so the
+		# modelled lamp lenses and core keep their emission map and fixture_floor glow after the power-down.
+		if source != null:
+			dark.set_meta("fx_lit_source", source)
 		_dark_interiors[source] = dark
 	return _dark_interiors[source]
 
@@ -2376,7 +2380,10 @@ func _prepare_battle_hulls() -> bool:
 				if inside:
 					dark_interior(source)
 				if not inside:
-					hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					var power_mat: ShaderMaterial = hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					# Issue 2966 r8: a painted wreck copies this shader with a back-face depth line; make it now, not at death.
+					if DEATH._wreck_depth_copy(ship.faction):
+						HULL.wreck_copy_shader(power_mat.shader)
 				if not inside or original.resource_name.ends_with("_inside_skin"):
 					ship.damage_surface(self, mi, si, source)
 		pending.append(ship)

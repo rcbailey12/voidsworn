@@ -148,6 +148,19 @@ assert.deepEqual(scan(file, manual), []);
 assert.deepEqual(scan(file, manual.replace('texture(image, UV)', 'vec4(1.0)')).map(h => h.shape),
   ['inline shader code', 'ShaderMaterial']);
 
+const cached = `const HULL := preload("res://fx/fx_hull.gd")
+const CUT = "shader_type spatial; uniform sampler2D iron; void fragment() { ALBEDO = texture(iron, UV).rgb; }"
+func cut_material():
+\tvar m := ShaderMaterial.new()
+\tm.shader = HULL.shared_shader(CUT, "cut")
+\tm.set_shader_parameter("iron", preload("res://fx/color.webp"))
+`;
+assert.deepEqual(scan(file, cached), []);
+assert.deepEqual(scan(file, cached.replace('set_shader_parameter("iron"', 'set_shader_parameter("unused"')).map(h => h.shape),
+  ['inline shader CUT', 'ShaderMaterial']);
+assert.deepEqual(scan(file, cached.replace('res://fx/fx_hull.gd', 'res://fx/fake.gd')).map(h => h.shape),
+  ['inline shader CUT', 'ShaderMaterial']);
+
 const meshLayer = `const MESH = preload("res://fx/meshes/baked_mesh.tres")
 const FINISH = "shader_type spatial; void fragment() { ALBEDO = vec3(1.0); }"
 func draw(fx):

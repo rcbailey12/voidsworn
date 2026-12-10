@@ -936,6 +936,15 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		var inw: Vector3 = mid - (ed["kc"] as Vector3)
 		inw = (inw - na * inw.dot(na)).normalized()
 		var col := Color(PART_LIP, 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3)), 0, 1)
+		if E.v2 >= 0 and E.v2 <= 2:
+			# Issue 2966 r6: a metal cut edge is bevelled, not one flat strip: the torn face bulges a little into the
+			# opening between the outer and inner skin, so the plate's thickness catches light from both sides.
+			var bulge := inw * E.th * 0.3
+			var am := (a + a2) * 0.5 + bulge
+			var bm := (b + b2) * 0.5 + bulge
+			_quad(pt, a, b, bm, am, (inw + na).normalized(), col)
+			_quad(pt, am, bm, b2, a2, (inw - na).normalized(), col)
+			continue
 		_quad(pt, a, b, b2, a2, inw, col)
 		_quad(pt, a, b, b2, a2, -inw, col)
 	for i in ents.size():
@@ -1226,6 +1235,35 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 				NR[i] = nn
 				if has_n:
 					N2[i] = (back * nn).normalized()
+	# Issue 2966 r13: the step normal above samples the folded skin a fixed eps away, and across a buckle fold, a petal
+	# tooth or a finely split plate that step can land on the far side of the crease, so the vertex normal turned into
+	# the hull while the triangle still faced out (PC dump r12c: 633 hull and 91 part triangles round the breach). The
+	# outside plating then took the inside lamps head on and read as cool silver puddles. Check each moved vertex
+	# against the faces it really sits on (front faces wind clockwise) and take their normal when the two disagree.
+	if changed:
+		var FN := PackedVector3Array()
+		FN.resize(nv)
+		for t in cand:
+			var j0 := idx[t * 3]
+			var j1 := idx[t * 3 + 1]
+			var j2 := idx[t * 3 + 2]
+			if near[j0] == 0 and near[j1] == 0 and near[j2] == 0:
+				continue
+			# a triangle the cut removes below is left out: only the skin that stays sets the shading
+			if (near[j0] == 2 or near[j1] == 2 or near[j2] == 2) and removed_by((P[j0] + P[j1] + P[j2]) / 3.0, lists[tl[t]]) >= 0:
+				continue
+			var fn := (Dp[j2] - Dp[j0]).cross(Dp[j1] - Dp[j0])
+			FN[j0] += fn
+			FN[j1] += fn
+			FN[j2] += fn
+		for i in nv:
+			if near[i] == 0 or FN[i].length_squared() < 1e-24:
+				continue
+			var fv := FN[i].normalized()
+			if NR[i].dot(fv) < 0.2:
+				NR[i] = fv
+				if has_n:
+					N2[i] = (back * fv).normalized()
 	var nidx := idx.duplicate()
 	var removed_any := false
 	var tri_i := PackedInt32Array([0, 0, 0])
@@ -1309,6 +1347,27 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	na[Mesh.ARRAY_VERTEX] = xf.affine_inverse() * Dp
 	if has_n:
 		na[Mesh.ARRAY_NORMAL] = N2
+		# Issue 2966 r13: the hull is stored with compressed attributes, which pack the normal and tangent together and
+		# expect the tangent to lie across the normal. A moved vertex kept its old tangent, and where its new normal
+		# turned far from that tangent the packing came back with the normal flipped into the hull (cloud probe: about
+		# 1,450 of the V16_37 hull's normals round one breach), so the outside plating took the inside lamps and read as
+		# cool silver puddles (Neon r11 and r12c). Square each moved vertex's tangent to its new normal, keeping its sign.
+		var T = na[Mesh.ARRAY_TANGENT]
+		if T is PackedFloat32Array and (T as PackedFloat32Array).size() == nv * 4:
+			var T2: PackedFloat32Array = (T as PackedFloat32Array).duplicate()
+			for i in nv:
+				if near[i] == 0:
+					continue
+				var n := N2[i]
+				var tv := Vector3(T2[i * 4], T2[i * 4 + 1], T2[i * 4 + 2])
+				tv -= n * n.dot(tv)
+				if tv.length_squared() < 1e-8:
+					tv = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT)
+				tv = tv.normalized()
+				T2[i * 4] = tv.x
+				T2[i * 4 + 1] = tv.y
+				T2[i * 4 + 2] = tv.z
+			na[Mesh.ARRAY_TANGENT] = T2
 	na[Mesh.ARRAY_INDEX] = nidx
 	return na
 
@@ -1465,7 +1524,7 @@ static func _tube(pt: Part, pts: PackedVector3Array, r0: float, r1: float, col: 
 	var n := pts.size()
 	if n < 2:
 		return
-	var sides := 6
+	var sides := 8   # issue 2966 r6: six sides read as low-poly hoses at camera 26
 	var prev_ring: Array = []
 	for i in n:
 		var tng := (pts[mini(i + 1, n - 1)] - pts[maxi(i - 1, 0)]).normalized()
@@ -2096,7 +2155,7 @@ static func v2_on() -> bool:
 static func wound_of(faction: String) -> Dictionary:
 	var look := FL.of(faction)
 	var w: Dictionary = look.get("wound", {})
-	return w.merged({"interior": RUPTURE.interior_of(faction)})
+	return w.merged({"interior": RUPTURE.interior_of(faction), "faction": faction})
 
 
 static func wound_col(w: Dictionary, key: String, fb: Color) -> Color:
@@ -2249,6 +2308,12 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 			e.w = r * 0.22
 	var L: float = hull.L if hull != null else r * 20.0
 	e.th = minf(maxf(Dt * 0.14, L * 0.008), r * 0.24) if Dt < 1e8 else r * 0.24
+	if faction == "voidsworn" and absf(bend) > 0.05:
+		# Issue 2966 r12 (Neon look r11, FIX FIRST 2: the breach lip read as flat paper and origami triangles): the peeled
+		# plating bends across the hull's own coarse triangles, so each bent petal was one or two flat facets. Sunward
+		# plating is split finer round its holes (edges over a fifth of R, not two fifths), so the petals curl as bent
+		# plate with their real thickness behind them (the back of the skin, th in).
+		e.tess = r * 0.2
 	if bool(fp["thin"]):
 		# R416 4.1: a thin structure chips its outer layer over a frame strip; nothing cuts through to open space
 		e.thin_shear = true
@@ -2328,19 +2393,25 @@ static func count_holes(ents: Array, sec := -1) -> int:
 
 
 # A straight beam (box section) from a to b, w wide and h tall, its height along up.
+# Issue 2966 r6 (Neon on the r5 pilot: "a blocky unchamfered vertical beam"): a girder with its four long edges
+# chamfered, an eight-sided section of flat faces, closed at both ends.
 static func _beam(pt: Part, a: Vector3, b: Vector3, w: float, h: float, up: Vector3, col: Color) -> void:
 	var ax := (b - a).normalized()
 	var u := (up - ax * up.dot(ax)).normalized()
 	var v := ax.cross(u)
-	var cs := [u * h * 0.5 + v * w * 0.5, -u * h * 0.5 + v * w * 0.5, -u * h * 0.5 - v * w * 0.5, u * h * 0.5 - v * w * 0.5]
-	var ns := [u, -v, -u, v]
-	for k in 4:
+	var c := minf(w, h) * 0.18
+	var hu := h * 0.5
+	var hv := w * 0.5
+	var cs := [u * hu + v * (hv - c), u * (hu - c) + v * hv, -u * (hu - c) + v * hv, -u * hu + v * (hv - c),
+		-u * hu - v * (hv - c), -u * (hu - c) - v * hv, u * (hu - c) - v * hv, u * hu - v * (hv - c)]
+	for k in 8:
 		var c0: Vector3 = cs[k]
-		var c1: Vector3 = cs[(k + 1) % 4]
+		var c1: Vector3 = cs[(k + 1) % 8]
 		var nm: Vector3 = ((c0 + c1) * 0.5).normalized()
 		_quad(pt, a + c0, b + c0, b + c1, a + c1, nm, col)
-	_quad(pt, b + cs[0], b + cs[1], b + cs[2], b + cs[3], ax, col)
-	_quad(pt, a + cs[0], a + cs[1], a + cs[2], a + cs[3], -ax, col)
+	for k in range(1, 7):
+		_tri(pt, b + cs[0], b + cs[k], b + cs[k + 1], ax, ax, ax, ax, col)
+		_tri(pt, a + cs[0], a + cs[k], a + cs[k + 1], -ax, -ax, -ax, -ax, col)
 
 
 # A thin shard: a flat blade from base (width w) to tip.
@@ -2487,8 +2558,12 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 			for k in 6:
 				var an := a0 + k * 0.28
 				cp.append(E.c + (E.t1 * cos(an) + E.t2 * sin(an)) * R * 1.05 - n * (lid + R * 0.15))
-			var col := Color(PART_BONE, 0.6, 0.0, 1) if E.v2 == 3 else Color(PART_WALL, 0.4, 0.25, 1)
-			_tube(pt, cp, R * 0.06, R * 0.06, col)
+			if E.v2 == 3:
+				_tube(pt, cp, R * 0.06, R * 0.06, Color(PART_BONE, 0.6, 0.0, 1))
+			else:
+				# Issue 2966 r6: a metal collar is a bent frame of chamfered girder lengths, not a smooth round hose.
+				for k in cp.size() - 1:
+					_beam(pt, cp[k], cp[k + 1] + (cp[k + 1] - cp[k]) * 0.04, R * 0.07, R * 0.11, n, Color(PART_WALL, 0.4, 0.25, 1))
 	return ends
 
 
@@ -2549,3 +2624,5 @@ static func set_v2_look(m: ShaderMaterial, wv: Dictionary) -> void:
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
 	var acc := RUPTURE.light_colour(profile)
 	m.set_shader_parameter("glow", Vector3(acc.r, acc.g, acc.b))
+	if wv.has("faction"):
+		HULL.bind_plate(m, String(wv["faction"]), wv)   # issue 2966 r6: the hull finish on the rim and frames

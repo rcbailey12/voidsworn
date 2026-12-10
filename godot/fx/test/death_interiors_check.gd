@@ -49,11 +49,212 @@ func _run() -> void:
 	fx.free()
 	_authored_bay()
 	_generated_backing_clearance()
+	_open_bay_uv()
+	_open_bay_material()
+	_lip_leaves_skin()
+	_thick_petals()
 	_chorus_cap()
 	_chorus_cap_chord()
 	_chorus_cap_lobe_gap()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
+
+
+# Issue 2966 r6: the black triangles on the r5 bow piece were the cut lip lying in the skin's own plane on a cut across
+# the hull (the band ran from the skin along the cut normal, which is tangent to the plating). On an export with an
+# authored skin thickness the band must cross the plate's thickness and leave the skin plane by at least 20 degrees.
+func _lip_leaves_skin() -> void:
+	var ring := PackedVector3Array()
+	for i in 24:
+		var a := TAU * i / 24.0
+		ring.append(Vector3(0.0, cos(a) * 1.4, sin(a) * 1.1))
+	var bounds := AABB(Vector3(0, -1.4, -1.1), Vector3(6, 2.8, 2.2))
+	for skin in [0.0, 0.16]:
+		var pc := {"authored": true, "L": 14.5, "cap_loops": 0, "cap_fallbacks": 0, "faction": "voidsworn"}
+		if skin > 0.0: pc["wreck_skin"] = skin
+		var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+		DEATH._cap_outline(cap, ring, bounds, 0.000001, pc)
+		var flat := 0
+		var lips := 0
+		for t in range(0, cap.v.size(), 3):
+			if not is_equal_approx(cap.c[t].r, DEATH.CAP_LIP.r) or cap.c[t].g < 0.99: continue   # the outline lip band only
+			lips += 1
+			var p: Vector3 = cap.v[t]
+			var skin_n := Vector3(0.0, p.y / 1.96, p.z / 1.21).normalized()   # the elliptic ring's outward normal
+			if absf(cap.n[t].dot(skin_n)) > cos(deg_to_rad(20.0)): flat += 1
+		if skin > 0.0:
+			_check(lips > 0 and flat == 0, "with a skin thickness no lip triangle lies in the skin plane (%d of %d)" % [flat, lips])
+		else:
+			_check(lips > 0 and flat > 0, "the fixture reproduces the r5 lip on the skin without a thickness (%d of %d)" % [flat, lips])
+
+
+# Issue 2966 r6: Sunward petals are closed plates with the skin's thickness, never a single sheet ending in one spike.
+func _thick_petals() -> void:
+	var ring := PackedVector3Array()
+	for i in 48:
+		var a := TAU * i / 48.0
+		ring.append(Vector3(0.05 * sin(a * 7.0), cos(a) * 1.4, sin(a) * 1.1))
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_petals(cap, ring, Vector3.ZERO, Vector3.RIGHT, 1.4, 0.000001, 14.5, 0.16)
+	var sheet := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_petals(sheet, ring, Vector3.ZERO, Vector3.RIGHT, 1.4, 0.000001, 14.5, 0.0)
+	# Issue 2966 r8: a creased plate with three teeth: 9 triangles a side and 11 edge quads (40)
+	# Issue 2966 r11 (Neon look r10: the lower rim read as a sawtooth): thick petals are sparser and longer than the
+	# sheet ones, so the counts no longer match one to one; every thick petal is still a whole 40 triangle plate.
+	var thick: int = cap.v.size() / 3
+	_check(sheet.v.size() > 0 and thick > 0 and thick % 40 == 0 and thick / 40 <= sheet.v.size() / 9,
+		"each thick petal is a closed, creased plate of 40 triangles, no more of them than sheet petals (%d sheet petals, %d triangles)" % [sheet.v.size() / 9, thick])
+	var open_edges := {}
+	for t in range(0, cap.v.size(), 3):
+		for k in 3:
+			var a: Vector3 = cap.v[t + k]
+			var b: Vector3 = cap.v[t + (k + 1) % 3]
+			var key := [a.snapped(Vector3.ONE * 1e-5), b.snapped(Vector3.ONE * 1e-5)]
+			key.sort()
+			open_edges[str(key)] = int(open_edges.get(str(key), 0)) + 1
+	var single := 0
+	for k in open_edges:
+		if open_edges[k] == 1: single += 1
+	_check(single == 0, "thick petals are closed solids (%d open edges, %d petals)" % [single, sheet.v.size() / 9])
+	_wreck_r8()
+
+
+# Issue 2966 r8 (Neon look r7, FIX FIRST): the painted wreck copy keeps the back-face depth line, the torn plate is dull
+# forged iron, and an inside wall along the break keeps its triangles on the tear.
+func _wreck_r8() -> void:
+	var live := HULL.damage_material(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, 14.5)
+	_check(not live.shader.code.contains("DEPTH = FRAGCOORD.z"), "a live hull keeps early depth")
+	var copy := HULL.wreck_copy_shader(live.shader)
+	_check(copy.code.contains("DEPTH = FRAGCOORD.z * (fx_back_face ? " + HULL.BACK_FACE_DEPTH),
+		"the painted wreck copy pushes its back faces behind")
+	_check(HULL.wreck_copy_shader(copy) == copy, "the wreck copy is made once")
+	_check(SH.PLATE_FINISH.contains("q2 = q * 3.7") and SH.PLATE_FINISH.contains("rough = clamp(0.86"),
+		"the torn plate has the finer hammer octave and the grain's own roughness")
+	_check(DEATH.SLAG.contains("METALLIC = 0.6;") and DEATH.SLAG.contains("float scorch = lip"),
+		"torn plates keep a forged metal read with scorch on the petals (run 9; run 8's 0.4 read as rubber)")
+	var slag := DEATH._slag_material({"faction": "voidsworn"})
+	var metal := DEATH._slag_material({"faction": "corsair"})
+	_check(slag.get_shader_parameter("plate_on") == true and metal.get_shader_parameter("plate_on") != true
+		and slag.get_shader_parameter("plate_albedo") == preload("res://fx/atlases/death/sunward_torn_iron_surface.png")
+		and slag.get_shader_parameter("plate_normal") == preload("res://fx/atlases/death/sunward_torn_iron_normal.png"),
+		"only the Sunward iron cut binds the Blender-baked plate maps")
+	_check(not DEATH.SLAG.contains("plate_forged") and DEATH.SLAG.contains("mix(0.78, 0.92, scorch)")
+		and SH.HOLE.contains("part > 0.95 ? 0.78 : 0.55"), "split and breach lips keep a matte floor")
+	_check(HULL.FIXTURE_FLOOR >= 0.7, "a wreck lamp keeps a glow that reads at camera 26")
+	# a crosswise break at x = 0 and a bulkhead in its plane: the wall's triangle on the tear is kept, not blown away
+	var plan := {"L": 10.0, "breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0,
+		"waves": [[Vector3(0, 9.0, 0), 0.0, 0.05]]}], "bite": {}, "chips": {}, "n_main": 2}
+	var calm := DEATH._calm_plan(plan)
+	var wall := PackedVector3Array([Vector3(0.01, -0.2, 0.0), Vector3(0.01, 0.2, 0.0), Vector3(0.01, 0.0, 0.2)])
+	var vp := PackedInt32Array([-9, -9, -9])
+	_check(DEATH._torn(plan, wall, vp, 0, 1, 2), "the probe wall really straddles the wavy tear")
+	vp = PackedInt32Array([-9, -9, -9])
+	_check(DEATH._inside_piece(plan, calm, wall, vp, 0, 1, 2, true) >= 0, "a wall along the break keeps its torn triangles")
+	var deck := PackedVector3Array([Vector3(-0.1, 0.01, 0.0), Vector3(0.1, 0.01, 0.0), Vector3(0.0, 0.01, 0.1)])
+	vp = PackedInt32Array([-9, -9, -9])
+	_check(DEATH._inside_piece(plan, calm, deck, vp, 0, 1, 2, true) < 0, "a deck across the break still loses its torn strip")
+
+
+func _open_bay_material() -> void:
+	var source := ORMMaterial3D.new()
+	source.resource_name = "vigil_inside_fixture"
+	var mesh := BoxMesh.new()
+	mesh.material = source
+	var inst := MeshInstance3D.new()
+	inst.mesh = mesh
+	HULL._mark_interior(inst, {"interior_kit": 3, "interior_materials": [source.resource_name],
+		"interior_roles": {source.resource_name: "core"}})
+	var wound := BREACH.wound_of("voidsworn")
+	var liner := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5)
+	_check(liner.get_shader_parameter("stock_trim") != true, "an untextured liner keeps the fallback finish")
+	var map := ImageTexture.create_from_image(Image.create_empty(8, 8, true, Image.FORMAT_RGB8))
+	source.albedo_texture = map
+	source.normal_texture = map
+	source.normal_enabled = true
+	source.orm_texture = map
+	source.emission_enabled = true
+	source.emission = Color.WHITE
+	source.emission_texture = map
+	for wreck in [0.0, 1.0]:
+		var material := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, wreck)
+		_check(material.get_shader_parameter("stock_trim") == true
+			and material.get_shader_parameter("base_tex") == source.albedo_texture
+			and material.get_shader_parameter("base_normal") == source.normal_texture
+			and material.get_shader_parameter("base_orm") == source.orm_texture
+			and material.get_shader_parameter("base_em_tex") == source.emission_texture,
+			"the live and wreck routes bind all four maps from the open-bay kit")
+		# Issue 2966 r6: the modelled lens keeps a faint share of its own emission map on a dark wreck.
+		_check(is_equal_approx(float(material.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR),
+			"an open-bay lamp or core lens keeps its residual wreck glow")
+	# Issue 2966 r7 (Neon look r6): the real death route powers the room down through fx.dark_interior first (emission
+	# off on the copy), then the wreck builds its v2 interior from that copy. The lens must still bind its map and floor.
+	var fx_dark := FX.new()
+	var dark: Material = fx_dark.dark_interior(source)
+	_check(dark is BaseMaterial3D and not (dark as BaseMaterial3D).emission_enabled, "the power-down copy has its emission off")
+	var dead_lens := HULL.interior_material_v2(dark, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(dead_lens.get_shader_parameter("base_em_tex") == source.emission_texture
+		and is_equal_approx(float(dead_lens.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR),
+		"a lens powered down by dark_interior keeps its emission map and wreck glow floor")
+	fx_dark.free()
+	# Issue 2966 r10b (Board on R556/R555): a lamp lens (open-bay kit, role wall, own emission map) is a small HDR light
+	# like the core, so it reads as glowing under the battle key; the core keeps its own HDR band and no lamp scale.
+	_check(dead_lens.get_shader_parameter("lamp_hdr") == null or float(dead_lens.get_shader_parameter("lamp_hdr")) == 1.0,
+		"a core is not scaled as a lamp lens")
+	var lamp_src := source.duplicate() as ORMMaterial3D
+	lamp_src.resource_name = "vigil_inside_lamp"
+	var lamp_inst := MeshInstance3D.new()
+	var lamp_mesh := BoxMesh.new()
+	lamp_mesh.material = lamp_src
+	lamp_inst.mesh = lamp_mesh
+	HULL._mark_interior(lamp_inst, {"interior_kit": 3, "interior_materials": [lamp_src.resource_name],
+		"interior_roles": {lamp_src.resource_name: "wall"}})
+	var lamp := HULL.interior_material_v2(lamp_src, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(is_equal_approx(float(lamp.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR)
+		and is_equal_approx(float(lamp.get_shader_parameter("lamp_hdr")), HULL.LAMP_HDR) and HULL.LAMP_HDR > 1.0,
+		"a wreck lamp lens is a small HDR light (lamp_hdr), not held at R420's 0.25")
+	_check(SH.INTERIOR.contains("bool hdr_core = (role == 2 || lens > 0.0)"), "the lens joins the core's HDR band in the room shader")
+	lamp_inst.free()
+	source.emission_enabled = false
+	var wall := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(wall.get_shader_parameter("fixture_floor") == null or float(wall.get_shader_parameter("fixture_floor")) == 0.0,
+		"a wall with no emission map never glows on a wreck")
+	# Issue 2966 r6: torn plate wears the hull finish only where the faction names its plate tone (Sunward this run).
+	var slag := ShaderMaterial.new()
+	_check(HULL.bind_plate(slag, "voidsworn") and slag.get_shader_parameter("plate_grain") != null, "Sunward torn plate binds the hull grain")
+	# Issue 2966 r7 (Neon look r6, FIX FIRST 1): relief from the exterior's detail normal map, never a screen-derivative
+	# bump on the grain's height, and no edge albedo lift on lips or breach rims.
+	_check(slag.get_shader_parameter("plate_normal") != null and slag.get_shader_parameter("plate_has_normal") == true,
+		"Sunward torn plate binds the exterior's detail normal map")
+	var gm := float(slag.get_shader_parameter("plate_grain_mean"))
+	_check(gm > 0.5 and gm <= 1.0, "the grain mean keeps the plate at the exterior's tone (%.3f)" % gm)
+	_check(not SH.PLATE_FINISH.contains("dFdx(h)") and not SH.PLATE_FINISH.contains("dFdy(h)")
+		and SH.PLATE_FINISH.contains("texture(plate_normal"), "the plate relief is mip-filtered, not screen-space static")
+	_check(not DEATH.SLAG.contains("plate * 2.4"), "torn lips carry no edge albedo lift")
+	_check(not SH.HOLE.contains("plate * 2.2"), "breach lips carry no edge albedo lift")
+	# Issue 2966 r7 (Neon look r6, FIX FIRST 3): two-sided wreck and room faces put a back face behind a coplanar lit
+	# face, so back-to-back plates no longer draw black bands.
+	_check(not SH.INTERIOR.contains("DEPTH = FRAGCOORD.z") and SH.INTERIOR.contains(SH.WRECK_BACK_MARK), "the live room source keeps early depth")
+	var wreck_room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	var piece_room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": -1}, wound, 14.5)
+	var live_room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": 1, "mouths": [Vector4.ZERO], "axes": [Vector4(0, 1, 0, 1)]}, wound, 14.5)
+	_check(wreck_room.shader.code.contains("DEPTH = FRAGCOORD.z * (depth_back ? " + SH.BACK_FACE_DEPTH)
+		and piece_room.shader.code.contains("DEPTH = FRAGCOORD.z"), "wreck room back faces lose the depth tie")
+	_check(not live_room.shader.code.contains("DEPTH = FRAGCOORD.z"),
+		"a live breach room writes no depth (early depth test kept)")
+	var wreck_code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n", false, true)
+	var live_code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.9);\n}\n", false, false)
+	_check(wreck_code.contains("DEPTH = FRAGCOORD.z * (fx_back_face ? " + SH.BACK_FACE_DEPTH), "wreck piece back faces lose the depth tie")
+	_check(not live_code.contains("DEPTH = FRAGCOORD.z"), "a live hull keeps its early depth test")
+	_check(float(SH.BACK_FACE_DEPTH) < 1.0 and float(SH.BACK_FACE_DEPTH) > 0.999, "the back-face push is a hair, not a gap")
+	_check(not HULL.bind_plate(ShaderMaterial.new(), "hegemony"), "a faction without wound.plate keeps its old torn plate")
+	var hull_mat := ShaderMaterial.new()
+	HULL.set_v2(hull_mat, wound)
+	_check(hull_mat.get_shader_parameter("plate_on") == true, "the Sunward wound profile carries the plate finish to the hull back faces")
+	source.emission_enabled = true
+	source.remove_meta("fx_open_bay_trim")
+	var old := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(old.get_shader_parameter("stock_trim") != true, "untagged ships keep the existing section finish")
+	inst.free()
 
 
 func _authored_bay() -> void:
@@ -129,6 +330,67 @@ func _generated_backing_clearance() -> void:
 	for i in back.size():
 		_check(is_equal_approx(mouth[i].x, 0.0) and back[i].x < skin[i].x - 0.004 and back[i].x > 1.9,
 			"only the generated backing moves off the skin, retaining room depth")
+
+
+func _open_bay_uv() -> void:
+	var cut := Vector3(0.8, 2.0, 3.0)
+	var rim := PackedVector3Array([-cut, Vector3(-0.8, 2, -3), cut, Vector3(0.8, -2, 3)])
+	var bounds := AABB(Vector3(-1, -2, -3), Vector3(7, 4, 6))
+	var pc := {"authored": true, "L": 8.0, "wreck_skin": 0.09, "cap_loops": 0, "cap_fallbacks": 0}
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_outline(cap, rim, bounds, 0.000001, pc)
+	# Issue 2966 r11: the open bay's lip is the forged lip (4 triangles a segment, the outline cut to half a skin),
+	# still with no generated backing or liner: every triangle carries a lip colour.
+	var lip_only: bool = cap.v.size() > 0 and (cap.v.size() / 3) % 4 == 0
+	for c: Color in cap.c:
+		if not is_equal_approx(c.r, DEATH.CAP_LIP.r) or c.g < 0.29: lip_only = false
+	_check(lip_only, "the pilot keeps welded skin thickness without any generated backing or liner")
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = cap.v
+	arrays[Mesh.ARRAY_NORMAL] = cap.n
+	# The atlas has 960 px per hull unit. A 128 px repeating trim has to
+	# tile at least 7.5 times per unit in both directions on every face.
+	var floor_density := 960.0
+	DEATH._section_cap_charts(arrays, 7.6, null, true)
+	_check(_bad_cut_uv(arrays, 128.0, floor_density) == 0, "oblique lip has hull density and low UV stretch")
+	DEATH._section_cap_charts(arrays, 3.8, null, true)
+	_check(_bad_cut_uv(arrays, 128.0, floor_density) > 0, "half-density cut fails")
+	DEATH._section_cap_charts(arrays, 7.6, null, true)
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	for i in uv.size(): uv[i].x *= 2.0
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	_check(_bad_cut_uv(arrays, 128.0, floor_density) > 0, "two-to-one stretch fails even at full density")
+
+
+# The singular values of the local mapping are texels per unit along its
+# best and worst directions. Area alone misses a chart stretched in one axis.
+static func _bad_cut_uv(arr: Array, pixels: float, density: float) -> int:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	if not arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array: return 1
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	if uv.size() != v.size(): return 1
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+	var failed := 0
+	for i in range(0, idx.size(), 3):
+		var a := idx[i]
+		var b := idx[i + 1]
+		var c := idx[i + 2]
+		var ab := v[b] - v[a]
+		var ac := v[c] - v[a]
+		var area := ab.cross(ac).length()
+		if area <= 1e-12: continue
+		var run := ab.length()
+		var rise := area / run
+		var s := (uv[b] - uv[a]) * (pixels / run)
+		var t := ((uv[c] - uv[a]) * pixels - s * ac.dot(ab / run)) / rise
+		var det := absf(s.cross(t))
+		var sum_sq := s.length_squared() + t.length_squared()
+		var best_sq := 0.5 * (sum_sq + sqrt(maxf(0.0, sum_sq * sum_sq - 4.0 * det * det)))
+		var worst := det / sqrt(maxf(best_sq, 1e-24))
+		if not is_finite(worst) or worst <= 0.0 or worst < density or best_sq > worst * worst * 1.25 * 1.25:
+			failed += 1
+	return failed
 
 
 func _chorus_cap() -> void:

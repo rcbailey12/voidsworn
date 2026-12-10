@@ -2550,15 +2550,13 @@ func _anchor(i: int, kind: String) -> Dictionary:
 			h = hull.breach_point(i, 0)
 		elif kind == "b":
 			h = hull.breach_point(i, 1, Vector2(0.15, 0.75))
+		if h.is_empty() and kind == "b":
+			# Issue 2966 r11 (Neon look r10: the breach row's hole jumped onto the dorsal spine): the second hole was a
+			# draw from the weapon aim stream, so any change in the shots fired before it moved it. It has its own
+			# stream now, the same spot on the same hull every time.
+			h = hull.site_sample(i, 1, Vector2(0.15, 0.75), 0.0)
 		if h.is_empty():
 			h = hull.surface_sample(i, 2.5, "breach" if kind in ["a", "b"] else "scorch")
-			if kind == "b" and not h.is_empty():
-				for t in 32:
-					var c: Dictionary = hull.random_sample(i, 0.0)
-					var ny = (c["n"] as Vector3).y
-					if ny > 0.15 and ny < 0.75:
-						h = {"p": c["p"], "n": c["n"]}
-						break
 		if h.is_empty():
 			return {}
 		if kind in ["a", "b"]:

@@ -2514,10 +2514,105 @@ void fragment() {
 # point inside that the scene's lights cannot give; deeper is darker. Fires settle to a smoulder; a lance cut glows
 # white, then red, then goes black; acid keeps a faint green working glow.
 # HOLE and MARK share BreachStyle in fx.gd.
+# Issue 2966 r6 (Ryan Dec 4 2026: one model, never paint standing in for shape): torn plate, breach lips, rim frames and
+# hull back faces wear the hull's own finish: the faction's plate tone (faction_looks.json wound.plate, the exterior
+# plating's mean linear albedo) under the same micro grain and grain relief as the exterior detail layer (render/look.gd
+# _detail_layer), at the same grain size in game units. A faction without wound.plate keeps plate_on false (old look).
+# Issue 2966 r7 (Neon look r6, FIX FIRST 1): the r6 bump took screen derivatives of the grain's own height (dFdx(h)) at
+# full strength against a tiny view-space det, so every 2x2 pixel quad got a random normal: black and white static.
+# Now the relief is the hull's own detail normal map (render/look.gd detail_maps()[1], the map the exterior detail layer
+# uses), sampled triplanar with mipmaps (mip-safe: far away it flattens instead of aliasing), whiteout blended in model
+# space, then carried to view space through the surface's own geometric Jacobian (dFdx of the position, which is smooth;
+# never of a texture). The grain runs at the exterior's size in game units: the p to game scale k is read from the same
+# Jacobian, so no fitted scale has to be passed in. The albedo is the plate tone under the grain normalised to its mean:
+# the same dark forged iron as the exterior, with no edge brightening.
+# Issue 2966 r7: see INTERIOR's fragment and fx_hull.gd's wreck damage code: a back face's depth scale (a string so it
+# splices into shader source). 0.99985 moves it 0.015 percent of its distance farther, about 3 mm at camera 26.
+const BACK_FACE_DEPTH := "0.99985"
+
+const PLATE_FINISH := """
+uniform bool plate_on = false;
+uniform vec3 plate_tone = vec3(0.05);
+uniform sampler2D plate_grain : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plate_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool plate_has_normal = false;
+uniform float plate_tiles = 0.9;
+uniform float plate_relief = 0.6;
+uniform float plate_grain_mean = 0.85;
+vec3 plate_tn(vec2 uv) {
+	vec2 t = (texture(plate_normal, uv).rg * 2.0 - 1.0) * plate_relief;
+	return vec3(t, sqrt(max(1.0 - dot(t, t), 0.0)));
+}
+// Issue 2966 r8 (Neon look r7, FIX FIRST 2): one grain octave at the exterior's size left a torn petal (a few tenths
+// of a game unit) inside one smooth patch of grain, and metal 0.55 at roughness 0.5 lit every flat facet as one pale
+// sheen under the 6.9 key. A second, finer octave (hammer and scale marks) rides on the first in colour and relief, and
+// the grain also sets the roughness: forged iron is rough and dull, with only its worn high spots a little smoother.
+vec2 plate_t2(vec2 uv, vec2 uv2) {
+	return ((texture(plate_normal, uv).rg * 2.0 - 1.0) + (texture(plate_normal, uv2).rg * 2.0 - 1.0) * 0.8) * plate_relief;
+}
+vec3 plate_tn2(vec2 uv, vec2 uv2) {
+	vec2 t = plate_t2(uv, uv2);
+	t *= min(1.0, 0.92 / max(length(t), 1e-4));
+	return vec3(t, sqrt(max(1.0 - dot(t, t), 0.0)));
+}
+vec3 plate_forged(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n, inout float rough) {
+	vec3 dpx = dFdx(view_pos);
+	vec3 dpy = dFdy(view_pos);
+	vec3 dmx = dFdx(p);
+	vec3 dmy = dFdy(p);
+	float lm = length(dmx) + length(dmy);
+	float k = lm > 1e-9 ? (length(dpx) + length(dpy)) / lm : 1.0;
+	vec3 q = p * plate_tiles * k;
+	vec3 q2 = q * 3.7 + vec3(0.37, 0.11, 0.73);
+	vec3 nm = normalize(n_model);
+	vec3 w = pow(abs(nm), vec3(4.0));
+	w /= max(dot(w, vec3(1.0)), 1e-4);
+	vec4 g = texture(plate_grain, q.xy) * w.z + texture(plate_grain, q.xz) * w.y + texture(plate_grain, q.zy) * w.x;
+	vec4 g2 = texture(plate_grain, q2.xy) * w.z + texture(plate_grain, q2.xz) * w.y + texture(plate_grain, q2.zy) * w.x;
+	vec3 grain = mix(vec3(1.0), g.rgb, g.a) / max(plate_grain_mean, 0.2);
+	vec3 grain2 = mix(vec3(1.0), g2.rgb, g2.a) / max(plate_grain_mean, 0.2);
+	grain *= mix(vec3(1.0), grain2, 0.7);
+	float gl = dot(grain, vec3(0.3333));
+	rough = clamp(0.86 - 0.16 * smoothstep(0.85, 1.25, gl), 0.6, 0.9);
+	if (plate_has_normal && plate_relief > 0.0) {
+		vec3 tx = plate_tn2(q.zy, q2.zy);
+		vec3 ty = plate_tn2(q.xz, q2.xz);
+		vec3 tz = plate_tn2(q.xy, q2.xy);
+		tx = vec3(tx.xy + nm.zy, abs(tx.z) * nm.x);
+		ty = vec3(ty.xy + nm.xz, abs(ty.z) * nm.y);
+		tz = vec3(tz.xy + nm.xy, abs(tz.z) * nm.z);
+		vec3 bent = normalize(tx.zyx * w.x + ty.xzy * w.y + tz.xyz * w.z);
+		vec3 dn = bent - nm * dot(bent, nm);
+		// dn = a * dmx + b * dmy in the surface plane; the same a, b on dpx, dpy give it in view space
+		float e = dot(dmx, dmx);
+		float f = dot(dmx, dmy);
+		float gg = dot(dmy, dmy);
+		float det2 = e * gg - f * f;
+		if (det2 > 1e-24 * max(e * gg, 1e-30)) {
+			float r1 = dot(dn, dmx);
+			float r2 = dot(dn, dmy);
+			float a = (r1 * gg - r2 * f) / det2;
+			float b = (r2 * e - r1 * f) / det2;
+			vec3 dv = (a * dpx + b * dpy) / max(k, 1e-6);
+			// a back face (cull_disabled) or a mirrored hull flips the normal; the bend flips with it
+			float s = sign(dot(cross(dmx, dmy), nm)) * sign(dot(cross(dpx, dpy), view_n));
+			vec3 bn = view_n + dv * (s == 0.0 ? 1.0 : s);
+			view_n = dot(bn, bn) > 1e-8 ? normalize(bn) : view_n;
+		}
+	}
+	return plate_tone * grain;
+}
+vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
+	float rough = 0.8;
+	return plate_forged(p, n_model, view_pos, view_n, rough);
+}
+"""
+
+
 const HOLE := """
 shader_type spatial;
 render_mode cull_disabled, fog_disabled;
-""" + COMMON + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
+""" + COMMON + PLATE_FINISH + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
 uniform int wound_kind = 0;
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
@@ -2651,7 +2746,34 @@ void fragment() {
 			if (seam) { em += mix(v2_interior_accent, vec3(0.63, 0.49, 1.0), vC.g) * 0.25; }
 			em_hdr = vec3(0.0);
 		}
-		if (wound_v2 != 3 && style != 14) {
+		// Issue 2966 r6 (one model): with the faction's plate finish on, the cut thickness, the plate's back, the cavity and
+		// the frames are the hull's own iron under its grain, never the painted section layer below.
+		bool plate_part = plate_on && metalk && style != 14;
+		if (plate_part) {
+			vec3 plate_n = NORMAL;
+			float plate_r = 0.8;
+			vec3 plate = plate_forged(vL, vNl, VERTEX, plate_n, plate_r);
+			NORMAL = plate_n;
+			// Issue 2966 r7: the lip is the same iron as the plate (no 2.2x edge lift: it read chalky silver at cam 26)
+			// Issue 2966 r8: forged iron is dull (the grain's roughness, metal 0.35 to 0.45), and the torn lip is
+			// scorched darker than the plate behind it, never paler.
+			// Issue 2966 r10 (Neon look r9: the breach rows were pixel-identical to r8; r9 only changed the split's
+			// rims): the breach lip, plate back and struts take the split rim's dark forged iron too: metal 0.6 (0.4
+			// lit flat facets pale under the 6.9 key), scorched darker toward the torn lip, never paler than the plate.
+			float lip_n = clamp(0.55 + 0.3 * (n2 - 0.5), 0.0, 1.0);
+			if (part > 0.95) { base = plate * mix(1.0, 0.45, lip_n) * 0.85; rough = min(1.0, plate_r * 1.08); metal = 0.6; ao = 0.8; }
+			else if (part > 0.2 && part < 0.3) { base = plate * 0.7; rough = plate_r; metal = 0.6; }
+			else if (dress > 0.2 && dress < 0.3) { base = plate * 0.75; rough = min(1.0, plate_r * 1.05); metal = 0.6; ao = 0.8; }
+			else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = max(plate_r, 0.8); metal = 0.35; }
+			// Issue 2966 r10 (Neon: a harsh aliased silver streak on the pinched bevel, a white hotspot on the lip): a
+			// thin bevel's normal turns faster than a pixel, so its highlight sparkles. Widen the roughness by the
+			// normal's change across the pixel (geometric specular antialiasing) so it reads as a dull worked edge.
+			// Issue 2966 r11 (Neon look r10: two pure white blooms in the cavity): forged iron never goes under 0.55 rough,
+			// so a curved lip or strut cannot focus the 6.9 key into a 255 highlight.
+			// Neon look r13b still found a small glint on a torn lip, so keep the lip at the same matte floor as the split.
+			rough = max(rough, part > 0.95 ? 0.78 : 0.55);
+		}
+		if (wound_v2 != 3 && style != 14 && !plate_part) {
 			vec4 finish;
 			int layer_role = part > 0.95 ? 3 : (dress > 0.2 ? 2 : (part > 0.3 ? 1 : 0));
 			float depth = clamp(deep, 0.0, 1.0);
@@ -2694,6 +2816,11 @@ void fragment() {
 		em = vec3(0.0);
 		em_hdr = vec3(0.0);
 	}
+	// Issue 2966 r10/r11 (Neon look r10: an aliased white triangle on the pinched bevel beside the breach, outside the
+	// plate finish): a thin bevel's normal turns faster than a pixel, so its highlight sparkles. Every part of the wound
+	// widens its roughness by the normal's change across the pixel (geometric specular antialiasing), not only the plate.
+	vec3 dn = fwidth(NORMAL);
+	rough = sqrt(clamp(rough * rough + min(2.0 * dot(dn, dn), 0.25), 0.0, 1.0));
 	ALBEDO = base;
 	ROUGHNESS = rough;
 	METALLIC = metal;
@@ -3306,6 +3433,16 @@ void fragment() {
 	// a dark halo light grey on the PC frigate, so the darkening never showed
 	METALLIC = mix(0.35, 0.0, hs);
 	SPECULAR = mix(0.5, 0.1, hs);
+	if (wound_v2 == 0) {
+		// Issue 2966 r12b (PILOT2966R12, c478fafa: the last breach glints, 35 px over 220 on the apron below the mouth,
+		// were this overlay, not the plating): the Sunward slag skirt kept roughness 0.25 and metal 0.35, so the dark
+		// cooled crust mirrored the sky as a wet puddle. Burnt Sunward slag and soot are dull crust: rough, barely
+		// metallic, and specular antialiased where the overlay drapes over buckled plate.
+		vec3 mk_dn = fwidth(NORMAL);
+		ROUGHNESS = sqrt(clamp(max(rough, 0.8) * max(rough, 0.8) + min(2.0 * dot(mk_dn, mk_dn), 0.35), 0.0, 1.0));
+		METALLIC = min(METALLIC, 0.08);
+		SPECULAR = min(SPECULAR, 0.2);
+	}
 	EMISSION = em * fx_gain;
 }
 """
@@ -3320,14 +3457,22 @@ shader_type spatial;
 render_mode cull_disabled, fog_disabled;
 """ + COMMON + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 uniform vec4 base_albedo : source_color = vec4(0.5, 0.5, 0.5, 1.0);
-uniform sampler2D base_tex : source_color, hint_default_white;
+uniform sampler2D base_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 base_emission : source_color = vec4(0.0);
 uniform float base_emission_energy = 1.0;
-uniform sampler2D base_em_tex : source_color, hint_default_white;
-uniform sampler2D base_normal : hint_normal;
+uniform sampler2D base_em_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D base_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
-uniform sampler2D base_orm : hint_default_white;
+uniform sampler2D base_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_orm = false;
+uniform bool stock_trim = false;
+// Issue 2966 r6: a modelled lens or core keeps this share of its own emission map on a powered-down wreck.
+uniform float fixture_floor = 0.0;
+// Issue 2966 r10b (Board on R556/R555: R420's 0.25 is art direction, not flash comfort): an open-bay lamp lens is a
+// small HDR light like the core, so it reads as glowing even under the battle key. lamp_hdr scales its own emission map.
+uniform float lamp_hdr = 1.0;
+const vec3 LAMP_DEEPEN = vec3(1.0, 0.7, 0.45);
+const float WRECK_SHADOW_FILL = 0.3;   // issue 2966 r9: see the end of fragment()
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
 // Fable review B3: the surface's role (0 wall, deck, frame or machinery; 1 bone; 2 core; 3 glass; 4 organ or gland) and
@@ -3382,6 +3527,7 @@ void vertex() {
 	vN = normalize(mat3(fx_hull_frame) * NORMAL);
 }
 void fragment() {
+	// WRECK_BACK_DEPTH (INTERIOR_WRECK only; live rooms keep early depth)
 	// how open this spot is to the outside: near an open mouth and below it
 	float open_f = fx_mouth_count < 0 ? 1.0 : 0.0;
 	float near = 0.0;
@@ -3498,9 +3644,13 @@ void fragment() {
 	}
 	if (wound_v2 == 4) { wreck = mix(lit, v2_rim_metal * vec3(1.0, 0.97, 0.93) * 0.4 * (0.6 + 0.4 * r.x), 0.4); }   // pale frosted pearl glass, never dark grey (Ryan Nov 24)
 	lit = mix(lit, wreck, wr);
-	// Light the modeled kit's relief, not a second panel pattern projected over the slabs.
+	// The open-bay kit has real plates, ribs and lamps. Only shade its depth.
+	// Untagged rooms and unpainted liners keep the older section fallback.
 	vec4 section_finish = vec4(1.0, 0.5, 0.0, 0.0);
-	if (wound_v2 != 3 && open_f > 0.0) {
+	if (stock_trim && open_f > 0.0) {
+		float depth = section_depth(rupture_depth_plane, vP, live_depth);
+		lit *= mix(1.0, 0.52, depth);
+	} else if (wound_v2 != 3 && open_f > 0.0) {
 		float depth = section_depth(rupture_depth_plane, vP, live_depth);
 		bool hardware = section_role >= 4 || role == 2;
 		vec3 stock = section_role == 5 || role == 2 ? interior_hardware[1] : interior_hardware[0];
@@ -3533,7 +3683,7 @@ void fragment() {
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
 	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
-	float trim_weight = exposed_stock && section_role == 0 ? 0.55 : 1.0;
+	float trim_weight = exposed_stock && !stock_trim && section_role == 0 ? 0.55 : 1.0;
 	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
 		texture(base_orm, UV).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
 	// Keep even the exposed muscle satin. The light must not turn a torn lip into a mirror.
@@ -3554,6 +3704,10 @@ void fragment() {
 		ROUGHNESS = role == 1 ? 0.88 : 0.78;
 		METALLIC = 0.0;
 		SPECULAR = (role == 1 ? 0.04 : 0.12) * ao;
+	} else if (stock_trim) {
+		ROUGHNESS = orm.g;
+		METALLIC = orm.b;
+		SPECULAR = 0.5;
 	} else {
 		float rough = clamp(v2_rough + r.w, 0.04, 1.0);
 		if (has_orm) { rough = mix(rough, orm.g, 0.5); }
@@ -3588,7 +3742,7 @@ void fragment() {
 	float fade = wound_v2 == 4 ? mix(1.0, 0.25, wr) : (1.0 - wr * 0.85);
 	float pw = clamp(fx_power, 0.0, 1.0);
 	vec3 em = v2_interior_accent * r.z * pulse * fade * open_f * 0.35 * pw;
-	em += v2_interior_accent * near * 0.04 * (1.0 - wr);
+	if (!stock_trim) { em += v2_interior_accent * near * 0.04 * (1.0 - wr); }
 	em += glass_pearl * 0.08 * glass_reveal;
 	// The small physical core can retain light. Do not emit from the whole housing or wall.
 	if (wound_v2 == 4 && role == 2 && wr > 0.0) {
@@ -3599,22 +3753,57 @@ void fragment() {
 	// Cut full-face Directorate emission on the first wreck frame. A 0.8 s fade could still light the entire box.
 	// Keep the narrow blue strips above, which still pulse and fade on the death clock.
 	bool directorate_wreck = wound_v2 == 1 && fx_wreck > 0.0;
+	float lens = 0.0;   // issue 2966 r10b: how much of this texel is a lamp lens (open-bay kit only)
 	vec3 bem = vec3(0.0);
 	if (!directorate_wreck) {
 		// H3: legacy surfaces keep only authored brightness, in faction colour. Role-table colour is already correct.
 		vec3 bsrc = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb;
 		float bl = max(bsrc.r, max(bsrc.g, bsrc.b));
 		float am = max(v2_interior_accent.r, max(v2_interior_accent.g, v2_interior_accent.b));
-		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * pw * (1.0 - wr) * mix(0.15, 1.0, open_f);
+		// Issue 2966 r6: only an open-bay lens or core (fixture_floor > 0) keeps a faint glow once the wreck is dark.
+		float keep = max(pw * (1.0 - wr), fixture_floor);
+		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * keep * mix(0.15, 1.0, open_f);
+		// Issue 2966 r10b: a lamp lens (open-bay kit, role wall, its own emission map) joins the HDR band. Its diffuser
+		// takes little of the key (the map's lit texels only, so the bezel round it is unchanged), so it reads as a light,
+		// not as lit tan plastic.
+		if (role == 0 && fixture_floor > 0.0) {
+			lens = clamp(max(texture(base_em_tex, UV).r, max(texture(base_em_tex, UV).g, texture(base_em_tex, UV).b)) * 1.5, 0.0, 1.0);
+			// Issue 2966 r11 (Neon look r10: two 255-white blooms in the live breach cavity, a headlight at cam 60): on a
+			// powered live hull keep was 1, so the lens burned at 6x its map, 1.4x the wreck lamp Neon passed, and AgX
+			// and glow turned it white. A lens holds the passed wreck level (floor x lamp_hdr) whatever the power.
+			bem *= lamp_hdr * fixture_floor / max(keep, 1e-3) * mix(vec3(1.0), LAMP_DEEPEN, lens);   // deeper orange, so AgX keeps it amber
+			ALBEDO *= mix(1.0, 0.1, lens);
+		}
 	}
-	bool hdr_core = role == 2 && !directorate_wreck;
-	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes
+	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
+	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
+	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady)
 	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
 	float pk = max(soft.r, max(soft.g, soft.b));
 	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
 	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
+	// Issue 2966 r9 (Neon look r8: "pitch-black triangles" on the bow and a black panel across the starboard chunk wall).
+	// Traced per pixel on the pilot frame: no faces fight there. They are rib webs and walls of the open-bay kit turned
+	// edge-on or away from the battle key on a tumbling wreck piece. The hull's shadow side reads from the space
+	// reflections (look.gd V2, ambient only 0.025), but a room's dark, rough trim takes almost none of them, so its
+	// shadow side drew at 3 percent of a lit deck (pixel value 8 against 90), a black cut-out shape. A broken-open room
+	// is open to space and to the lit plating round it: its shadow side keeps a dim fill of its own colour, about a
+	// fifth of a lit deck, so a rib in shadow reads as dark iron, not as a hole. Open-bay kit trim on a wreck only.
+	// Issue 2966 r10 (Neon look r9, scope note): Sunward (wound_v2 0) only, so a later open-bay kit on another faction
+	// (the Glasswrights' pearl glass) never picks up this fill by accident.
+	if (stock_trim && fx_wreck > 0.0 && wound_v2 == 0) { EMISSION += ALBEDO * AO * WRECK_SHADOW_FILL * clamp(fx_wreck, 0.0, 1.0); }
 }
 """
+
+
+# Issue 2966 r7 (Neon look r6, FIX FIRST 3; Artoo on PR 3028: wreck rooms only): rooms draw both sides, and a deck's
+# underside or a wall's back can sit in the same plane as the next part's lit face (wreck_overlap_probe: opposite-facing
+# pairs under 1 mm apart). On a wreck the back face lost its light and won the depth tie on whole triangles (black bands
+# across a grey plate). In this wreck variant it sits a hair behind (reversed Z: a smaller depth is farther), so the lit
+# face always wins. A mirrored ship flips sides. Live breach rooms use INTERIOR and keep early depth.
+# fx_hull.gd interior_material_v2 swaps this mark in INTERIOR for the depth line on a wreck room.
+const WRECK_BACK_MARK := "\t// WRECK_BACK_DEPTH (INTERIOR_WRECK only; live rooms keep early depth)\n"
+const WRECK_BACK_LINES := "\tbool depth_back = FRONT_FACING == (determinant(mat3(MODEL_MATRIX)) < 0.0);\n\tDEPTH = FRAGCOORD.z * (depth_back ? " + BACK_FACE_DEPTH + " : 1.0);\n"
 
 # Issue 462, the tell: a tear along one or two break lines (a capital has two), drawn as an overlay on the dying hull. It
 # grows across the hull from the hit side (grow, half_span: -1 at the hit side, +1 across), white-hot at its moving tip

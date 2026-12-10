@@ -9,6 +9,7 @@ const FX = preload("res://fx/fx.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
 const ROOT = preload("res://tools/ci/world_root.gd")
 const CRAFT_GLB = preload("res://tools/ci/craft_glb.gd")
+const CUT_UV = preload("res://fx/test/death_interiors_check.gd")
 var failures := 0
 
 func _init() -> void:
@@ -85,10 +86,13 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"death_story": "off", "quality": "low", "camera": null, "shake": 0.0})
-	fx.add_ship("authored", holder, {"faction": "corsair", "cls": "Cruiser", "size": 0.8})
+	var pilot := not args.is_empty() and args[0].get_file().get_basename() == "V16_37"
+	fx.add_ship("authored", holder, {"faction": "voidsworn" if pilot else "corsair", "cls": "Cruiser", "size": 0.8})
 	var s = fx.ship("authored")
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "GLB extras reached hull reader")
+	if "--open-bays" in args or "--require-paint" in args:
+		check(pilot and s.hull.wreck_skin_ratio > 0.0, "V16_37 has the open bay export marker and authored skin thickness")
 	# issue 532 (R225 (c): a check reads the ship's own numbers): the seams the ship carries, counted from its own
 	# voidsworn_destruct record, never the fixture's two transverse and one longitudinal (A17 has two transverse, A16 three)
 	var own_seams := 0
@@ -117,16 +121,44 @@ func _run() -> void:
 	var interior_triangles := 0
 	var original_area := 0.0
 	var piece_area := 0.0
+	var cut_faces := 0
+	var metrics := Vector2.ZERO
+	var density := 0.0
+	if s.hull.wreck_skin_ratio > 0.0:
+		metrics = DEATH._cut_texel_maps(job.surfs)
+		density = DEATH._hull_texel_density(job.surfs, metrics.x)
+	if "--require-paint" in args:
+		check(density > 0.0 and metrics.y > 0.0, "painted proof has measured hull atlas and cut trim density")
+		var fixtures := {}
+		for sd in job.surfs:
+			var material := sd.mat as BaseMaterial3D
+			if not sd.interior or material == null or fixtures.has(material) or not material.emission_enabled:
+				continue
+			check(material.emission_texture != null, "each physical light has an emission map, never a flat fill")
+			fixtures[material] = int(HULL.interior_role(material)[0])
+		check(fixtures.size() == 2 and fixtures.values().has(2) and fixtures.values().has(0),
+			"only the Vigil's two mapped fixture materials emit, one for reactor lenses and one for service lamps")
 	for sd in job.surfs:
 		if sd.interior and not sd.has("joint_face"):
 			original_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], sd.xf)
 	for pc in job.out:
 		check(pc.authored, "cut retains authored interior ownership")
 		for sd in pc.surfs:
+			if sd.has("joint_face") and density > 0.0:
+				cut_faces += 1
+				check(CUT_UV._bad_cut_uv(sd.arrays, metrics.y, density) == 0, "joint trim meets hull texel density and stretch")
 			if sd.interior and not sd.has("joint_face"):
 				interior_triangles += sd.arrays[Mesh.ARRAY_INDEX].size() / 3
 				piece_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], Transform3D.IDENTITY)
 				check(HULL.interior_material(sd.mat), "cut retains authored material")
+		if pc.has("cap") and (s.hull.wreck_skin_ratio > 0.0):
+			cut_faces += 1
+			var pixels := metrics.y if metrics.y > 0.0 else 1.0
+			var floor_density := density if density > 0.0 else 0.98 * DEATH._section_texel_scale(s.hull.L)
+			check(CUT_UV._bad_cut_uv(pc.cap, pixels, floor_density) == 0, "cap trim meets hull texel density and stretch")
+	if s.hull.wreck_skin_ratio > 0.0:
+		check(cut_faces > 0, "the open bay cut still carries skin rims")
+		print("CUT_UV surfaces=%d hull_texels_per_unit=%.2f trim_px=%.0f" % [cut_faces, density, metrics.y])
 	check(interior_triangles > 0, "cut contains real interior triangles")
 	# issue 600: the insides tear with the hull (split along the tear, the strip it runs through blown away), so the pieces
 	# keep almost all of the authored inside area rather than every original triangle
@@ -152,7 +184,8 @@ func _run() -> void:
 	if args.is_empty(): check(not legacy.authored and legacy.seams.is_empty(), "legacy hull stays on fallback")
 	fx.remove_ship("authored")
 	world.queue_free()
-	print("AUTHORED_INTERIORS failures=%d interior_triangles=%d" % [failures, interior_triangles])
+	print("AUTHORED_INTERIORS failures=%d interior_triangles=%d retained_area=%.2f%%" % [failures, interior_triangles,
+		100.0 * piece_area / maxf(original_area, 1e-9)])
 	quit(1 if failures else 0)
 
 

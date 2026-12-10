@@ -179,6 +179,9 @@ uniform bool section_has_normal = false;
 uniform bool section_has_orm = false;
 uniform bool section_has_albedo = false;
 uniform float section_shadow_gap = 0.0;
+uniform bool plate_on = false;
+uniform sampler2D plate_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plate_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -249,6 +252,8 @@ void fragment() {
 		// The weld is sealed at the real edge. Sample light just off the
 		// backing/liner to keep the adjoining skin out of its own shadow lookup.
 		if (backing) { LIGHT_VERTEX = VERTEX + NORMAL * section_shadow_gap; }
+		// Torn lips, peeled plates and backing are dark Sunward iron, without room trim panel lines.
+		bool plate_face = plate_on && cap_kind == 0 && (lip || backing);
 		float nominal_depth = lip ? 0.06 : (rib ? 0.50 : (deck ? 0.30 : 0.90));
 		float plane_depth = section_depth(rupture_depth_plane, slag_p, nominal_depth);
 		// Each opening has its own fit. Do not let a plane for the opposite side of a middle piece
@@ -297,13 +302,29 @@ void fragment() {
 		}
 		// The trim supplies a fine finish, not the deck layout. Keep its panel edges
 		// out of broad backing faces and leave all silhouette detail to the kit.
-		float trim_weight = backing ? 0.32 : 0.70;
-		if (section_has_orm) {
+		float trim_weight = plate_face ? 0.0 : (backing ? 0.32 : 0.70);
+		if (plate_face) {
+			vec3 plate = texture(plate_albedo, UV).rgb;
+			NORMAL_MAP = texture(plate_normal, UV).rgb;
+			NORMAL_MAP_DEPTH = 0.30;
+			// Peeled plates have no hot edge. Keep the baseline scorch on those faces too.
+			float scorch = lip ? max(edge, 0.55 + 0.3 * coarse) : edge * 0.6;
+			ALBEDO = plate * (backing ? 0.7 : 1.0) * mix(1.0, 0.45, clamp(scorch, 0.0, 1.0));
+			AO = backing ? 0.7 : 0.8;
+			ROUGHNESS = mix(0.78, 0.92, scorch);
+			// Issue 2966 r10: geometric specular antialiasing (the breach's plate parts do the same, fx_shaders.gd), so
+			// a thin bent lip never sparkles silver where its normal turns faster than a pixel.
+			vec3 dn = fwidth(NORMAL);
+			ROUGHNESS = sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(dn, dn), 0.25), 0.0, 1.0));
+			METALLIC = 0.6;
+			SPECULAR = 0.35 * AO;
+		}
+		if (section_has_orm && !plate_face) {
 			vec3 orm = texture(section_orm, UV).rgb;
 			AO *= mix(1.0, max(orm.r, 0.45), trim_weight);
 			ROUGHNESS = mix(ROUGHNESS, orm.g, trim_weight);
 		}
-		if (section_has_normal) {
+		if (section_has_normal && !plate_face) {
 			NORMAL_MAP = texture(section_normal, UV).rgb;
 			NORMAL_MAP_DEPTH = trim_weight;
 		}
@@ -2143,6 +2164,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
 	inputs["seam_tell"] = (s.faction == "voidsworn" or MERIDIAN.active(s)) and s.death_big   # issue 3139: Meridian too
+	if s.hull.wreck_skin_ratio > 0.0:
+		inputs["wreck_skin"] = s.hull.wreck_skin_ratio * s.hull.L
+		inputs["cut_texel_maps"] = _cut_texel_maps(surfs)
 	if not label_layout.is_empty():
 		label_layout["faces"] = _label_faces(s, label_layout)
 		label_layout["scorch_r"] = minf(s.hull.W, s.hull.L * 0.12) * 0.5
@@ -2315,6 +2339,10 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	var job := work.inputs
 	var tc := Time.get_ticks_usec()
 	work.set_stage("cut")
+	if job.has("wreck_skin"):
+		var maps: Vector2 = job["cut_texel_maps"]
+		var density := _hull_texel_density(job["surfs"], maps.x, abort)
+		job = job.merged({"cut_uv_scale": maxf(_section_texel_scale(float(job["L"])), 1.02 * density / maxf(maps.y, 1.0))})
 	var pieces: Array = []
 	if job.has("labels"):
 		pieces = _split_labels(job, abort, work.use_helpers, share_lanes)
@@ -2344,7 +2372,8 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if abort.cancelled():
 				return
 			var site_plan: Dictionary = job["plan"] if work.split_route == "cut" else {}
-			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, site_plan, i)
+			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, site_plan, i,
+				SUNWARD_SITE_OFF_BREAK if str(job.get("faction", "")) == "voidsworn" else 0.0)
 	var tm := Time.get_ticks_usec()
 	var base_meshes: Array[ArrayMesh] = []
 	if work.build_live_meshes:
@@ -2679,6 +2708,12 @@ static func _keep_wreck_paint(faction: String) -> bool:
 	return faction in ["voidsworn", "ithar"]
 
 
+# Issue 2966 r8b (Artoo on eea5342f): the painted copy's back-face depth line is Sunward only until a matched Glasswright
+# wreck capture shows it; Glasswright keeps the live shader as it is.
+static func _wreck_depth_copy(faction: String) -> bool:
+	return faction == "voidsworn"
+
+
 const WRECK_PAINT_GRACE := 0.25
 
 
@@ -2724,6 +2759,10 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 	if source == null: return
 	var mat := source.duplicate() as Material
 	if mat is ShaderMaterial:
+		# Issue 2966 r8: the painted Sunward copy keeps the live shader but its back faces sit a hair behind, like the
+		# fixed wreck's (fx_hull.gd wreck_copy_shader), so back-to-back plates no longer draw black bands.
+		if _wreck_depth_copy(s.faction):
+			mat.shader = HULL.wreck_copy_shader(mat.shader)
 		if not shaders.has(mat.shader):
 			shaders[mat.shader] = mat.shader.code
 		var code: String = shaders[mat.shader]
@@ -2740,6 +2779,11 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 			mat.set_shader_parameter("wreck_part_space", true)
 			mat.set_shader_parameter("wreck_to_part", pose.affine_inverse())
 			mat.set_shader_parameter("wreck_normal_to_part", pose.basis.transposed())
+		# Issue 2966 r6: the copied live plating can still carry fx_v2 -1 (never damaged before death), which ran the
+		# legacy voxel ember grid over the engine pods and guns. A wreck piece always takes its faction's wound profile.
+		if WOUNDS.v2() and code.contains("uniform int fx_v2"):
+			var wv = BREACH.wound_of(String(pc.get("faction", s.faction)))
+			HULL.set_v2(mat, wv if wv is Dictionary else {})
 		var scorch: Array = pc.get("scorch", [])
 		if not scorch.is_empty() and code.contains("uniform vec4 fx_scorch[8]"):
 			var old: Variant = mat.get_shader_parameter("fx_scorch")
@@ -2793,6 +2837,10 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 		mat.set_shader_parameter("cap_albedo", RUPTURE.role_rgb(profile, "organ"))
 		mat.set_shader_parameter("cap_bone", RUPTURE.role_rgb(profile, "bone"))
 		_bind_chorus_trim(mat, pc)
+	if kind == CAP_METAL and str(pc.get("faction", "")) == "voidsworn":
+		mat.set_shader_parameter("plate_on", true)
+		mat.set_shader_parameter("plate_albedo", preload("res://fx/atlases/death/sunward_torn_iron_surface.png"))
+		mat.set_shader_parameter("plate_normal", preload("res://fx/atlases/death/sunward_torn_iron_normal.png"))
 	if kind != CAP_FLESH:
 		_bind_section_trim(mat, pc)
 		mat.set_shader_parameter("section_shadow_gap", clampf(float(pc.get("L", 1.0)) * 0.0005, 0.002, 0.02))
@@ -2880,7 +2928,7 @@ const REFINE_EPS_SKIN := 0.02
 const REFINE_CAP := 200000   # new points per surface at most (a guard; A16 needs a few thousand)
 
 
-static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null) -> Dictionary:
+static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null, whole_faces := false) -> Dictionary:
 	var vl := vl_in.duplicate()   # the source arrays are shared with the live ship: never grown in place
 	var n0 := vl.size()
 	var nrm := PackedVector3Array()
@@ -2904,20 +2952,33 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	var stack := PackedInt32Array()
 	var m := PackedInt32Array([-1, -1, -1])
 	var refined := 0
+	var calm := _calm_plan(plan) if interior and whole_faces else {}
+	var part_piece := _small_parts(plan, vl, idx, abort, calm) if interior and whole_faces else PackedInt32Array()
+	if interior and whole_faces and part_piece.is_empty() and idx.size() >= 3: return {}
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
 		var a0 := idx[t]
 		var b0 := idx[t + 1]
 		var c0 := idx[t + 2]
+		if not part_piece.is_empty():
+			var pp := part_piece[t / 3]
+			if pp == SMALL_PART_DROP: continue
+			if pp >= 0:
+				out_idx.append(a0)
+				out_idx.append(b0)
+				out_idx.append(c0)
+				out_piece.append(pp)
+				continue
 		var p0 := vl[a0]
 		var p1 := vl[b0]
 		var p2 := vl[c0]
 		if maxf(p0.distance_squared_to(p1), maxf(p1.distance_squared_to(p2), p2.distance_squared_to(p0))) < eps2:
-			if interior and _torn(plan, vl, vp, a0, b0, c0): continue
+			var pk0 := _inside_piece(plan, calm, vl, vp, a0, b0, c0, interior)
+			if pk0 < 0: continue
 			out_idx.append(a0)
 			out_idx.append(b0)
 			out_idx.append(c0)
-			out_piece.append(_piece_at(plan, (p0 + p1 + p2) / 3.0))
+			out_piece.append(pk0)
 			continue
 		# bisection can cycle on slivers at the tear (a split that leaves a child as long as its parent), so each triangle
 		# splits at most twice per halving of its longest edge down to eps; a triangle stopped there stays whole (a
@@ -2937,11 +2998,12 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 			var depth := stack[n - 1]
 			stack.resize(n - 4)
 			if depth >= dmax:
-				if interior and _torn(plan, vl, vp, a, b, c): continue
+				var pk := _inside_piece(plan, calm, vl, vp, a, b, c, interior)
+				if pk < 0: continue
 				out_idx.append(a)
 				out_idx.append(b)
 				out_idx.append(c)
-				out_piece.append(_piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0))
+				out_piece.append(pk)
 				continue
 			var marks := 0
 			var longest := 0.0
@@ -3006,11 +3068,12 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 						m[ei] = got
 					marks = 3
 			if marks == 0:
-				if interior and _torn(plan, vl, vp, a, b, c): continue
+				var pk := _inside_piece(plan, calm, vl, vp, a, b, c, interior)
+				if pk < 0: continue
 				out_idx.append(a)
 				out_idx.append(b)
 				out_idx.append(c)
-				out_piece.append(_piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0))
+				out_piece.append(pk)
 				continue
 			var mab := m[0]
 			var mbc := m[1]
@@ -3035,6 +3098,209 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	if not uv2.is_empty(): out[Mesh.ARRAY_TEX_UV2] = uv2
 	if not col.is_empty(): out[Mesh.ARRAY_COLOR] = col
 	return {"vl": vl, "arr": out, "idx": out_idx, "piece": out_piece}
+
+
+# Issue 2966 r9 (Neon look r8: the bow's "black triangles" and the starboard chunk wall). Traced to the triangle on the
+# PC pilot's own frame (contrib/opus/tools/issue2966/pixel_pick.py on a headless replay of the same bench row): no two
+# faces fight there. The black right triangles are frame webs (the Vigil's longitudinal girder plates, about 0.27 game
+# units) cut by the tear into split-step triangles, half of each little quad kept on the thrown bow fragment and half
+# dropped or sent to the next piece, then lit edge-on by the key so they read as holes in the deck behind them. The
+# room kit is built from small closed parts (frames median 0.27, deck plates 0.61; L is 14.5), smaller than a few
+# split steps, so the per-triangle tear could only shred them. A small part now breaks as a part: whole with its piece
+# when all of it lies on one piece, gone (blown out) when the tear runs through it, never left as shards. Big walls and
+# decks still tear along the wave as before. -1 for a triangle of a big part (the old path), SMALL_PART_DROP to drop.
+const SMALL_PART := 0.05            # of the length: a welded inside part no longer than this breaks whole
+const SMALL_PART_DROP := -2
+const SMALL_PART_WELD := 0.0005     # of the length: corners closer than this are one corner (flat-shaded parts)
+
+
+static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, abort: CutAbort, calm := {}) -> PackedInt32Array:
+	var L := float(plan["L"])
+	var q := maxf(L * SMALL_PART_WELD, 1e-6)
+	var weld := {}
+	var wid := PackedInt32Array()
+	wid.resize(vl.size())
+	var wpos := PackedVector3Array()
+	for i in vl.size():
+		if (i & 4095) == 0 and not is_same(abort, null) and abort.cancelled(): return PackedInt32Array()
+		var k := Vector3i(roundi(vl[i].x / q), roundi(vl[i].y / q), roundi(vl[i].z / q))
+		var w: int = int(weld.get(k, -1))
+		if w < 0:
+			w = wpos.size()
+			weld[k] = w
+			wpos.append(vl[i])
+		wid[i] = w
+	# union-find over welded corners: one root per closed part
+	var root := PackedInt32Array(range(wpos.size()))
+	for t in range(0, idx.size() - 2, 3):
+		var ra := _uf_find(root, wid[idx[t]])
+		for k: int in [1, 2]:
+			var rb := _uf_find(root, wid[idx[t + k]])
+			if ra != rb:
+				root[rb] = ra
+	var lo := {}
+	var hi := {}
+	for w in wpos.size():
+		var r := _uf_find(root, w)
+		if lo.has(r):
+			lo[r] = (lo[r] as Vector3).min(wpos[w])
+			hi[r] = (hi[r] as Vector3).max(wpos[w])
+		else:
+			lo[r] = wpos[w]
+			hi[r] = wpos[w]
+	# a small part's piece: the same for every corner and its middle, else it is torn through and dropped
+	var decided := {}
+	for w in wpos.size():
+		if (w & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return PackedInt32Array()
+		var r := _uf_find(root, w)
+		var ext: Vector3 = (hi[r] as Vector3) - (lo[r] as Vector3)
+		if maxf(ext.x, maxf(ext.y, ext.z)) > L * SMALL_PART:
+			continue
+		var pk := _piece_at(plan, wpos[w])
+		var got: int = int(decided.get(r, -9))
+		if got == -9:
+			pk = pk if _piece_at(plan, ((lo[r] as Vector3) + (hi[r] as Vector3)) * 0.5) == pk else SMALL_PART_DROP
+			decided[r] = pk
+		elif got != pk:
+			decided[r] = SMALL_PART_DROP
+	var out := PackedInt32Array()
+	out.resize(idx.size() / 3)
+	for t in range(0, idx.size() - 2, 3):
+		out[t / 3] = int(decided.get(_uf_find(root, wid[idx[t]]), -1))
+	_whole_quads(plan, calm, vl, idx, wid, wpos, out, abort)
+	return out
+
+
+# Issue 2966 r10 (Neon look r9: 8 to 10 dark right triangles still across the bow plate). After r9 the small parts break
+# whole, but a long frame web or wall (over SMALL_PART) was still bisected along the wavy tear, and the bisection leaves
+# half-square steps, each turned edge-on to the key on a tumbling fragment: a dark right triangle. The kit's faces are
+# small flat quads (frames: 99 percent under 0.055 L), so a long part now tears at its own quad joints: a quad whose four
+# corners lie on one piece goes whole to it, and a quad the tear runs through is blown out with the strip. A quad lying
+# along the break (a bulkhead the tear runs through edgewise) keeps the r8 path: sending it whole to the piece of its
+# middle left 2 inside triangles outside their piece (death_seam_check). Faces bigger than WHOLE_QUAD still tear by
+# bisection as before.
+const WHOLE_QUAD := 0.06            # of the length: a big part's flat quad (or lone triangle) at most this long tears whole
+
+
+static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, wid: PackedInt32Array,
+		wpos: PackedVector3Array, out: PackedInt32Array, abort: CutAbort) -> void:
+	var L := float(plan["L"])
+	var lim2 := L * WHOLE_QUAD * L * WHOLE_QUAD
+	var nt := idx.size() / 3
+	var diag := {}        # welded longest edge -> first triangle with it
+	var mate := PackedInt32Array()
+	mate.resize(nt)
+	mate.fill(-1)
+	for k in nt:
+		if out[k] != -1: continue
+		var w := [wid[idx[k * 3]], wid[idx[k * 3 + 1]], wid[idx[k * 3 + 2]]]
+		var best := -1.0
+		var key := 0
+		for e in 3:
+			var a: int = w[e]
+			var b: int = w[(e + 1) % 3]
+			var l2 := wpos[a].distance_squared_to(wpos[b])
+			if l2 > best:
+				best = l2
+				key = mini(a, b) * 16777216 + maxi(a, b)
+		if best > lim2: continue
+		var other: int = int(diag.get(key, -1))
+		if other < 0:
+			diag[key] = k
+		elif mate[other] < 0:
+			var n0 := (vl[idx[k * 3 + 1]] - vl[idx[k * 3]]).cross(vl[idx[k * 3 + 2]] - vl[idx[k * 3]])
+			var n1 := (vl[idx[other * 3 + 1]] - vl[idx[other * 3]]).cross(vl[idx[other * 3 + 2]] - vl[idx[other * 3]])
+			if n0.length_squared() > 1e-20 and n1.length_squared() > 1e-20 and absf(n0.normalized().dot(n1.normalized())) > 0.995:
+				mate[k] = other
+				mate[other] = k
+	var wp := PackedInt32Array()    # the piece of each welded corner, found once
+	wp.resize(wpos.size())
+	wp.fill(-9)
+	for k in nt:
+		if (k & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
+		if out[k] != -1: continue
+		var tri: PackedInt32Array = PackedInt32Array([k]) if mate[k] < 0 else PackedInt32Array([k, mate[k]])
+		var corners := PackedVector3Array()
+		var big := false
+		for q: int in tri:
+			for j in 3:
+				corners.append(vl[idx[q * 3 + j]])
+		for i in corners.size():
+			for j in range(i + 1, corners.size()):
+				if corners[i].distance_squared_to(corners[j]) > lim2 * 2.0: big = true
+		if big: continue      # a large face: the bisection tear as before
+		var pk := -9
+		var whole := true
+		for q: int in tri:
+			for j in 3:
+				var w: int = wid[idx[q * 3 + j]]
+				if wp[w] == -9: wp[w] = _piece_at(plan, wpos[w])
+				if pk == -9: pk = wp[w]
+				elif wp[w] != pk: whole = false
+		if not whole:
+			var along := false
+			if not calm.is_empty():
+				for q: int in tri:
+					if _along_break(calm, vl[idx[q * 3]], vl[idx[q * 3 + 1]], vl[idx[q * 3 + 2]]): along = true
+			if along: continue    # a bulkhead along the break keeps the r8 path below (its whole-to-middle send failed the seam check)
+			pk = SMALL_PART_DROP
+		for q: int in tri:
+			out[q] = pk
+
+
+static func _uf_find(root: PackedInt32Array, i: int) -> int:
+	while root[i] != i:
+		root[i] = root[root[i]]
+		i = root[i]
+	return i
+
+
+# Issue 2966 r8 (Neon look r7: five bands of black triangles across the bow's bulkhead): an inside face that lies along
+# the break (a bulkhead or deck the tear runs through edgewise, found on the break's calm surface) crosses the wavy tear
+# again and again, and every small triangle on the tear was dropped, so the wall was left in bands of holes. On such a
+# face no triangle is dropped: each goes to the piece its middle lies in, so the wall parts in whole torn patches along
+# the wave, the same as the plating (death_seam_check: no inside triangle outside its piece). -1: drop.
+static func _inside_piece(plan: Dictionary, calm: Dictionary, vl: PackedVector3Array, vp: PackedInt32Array, a: int, b: int, c: int, interior: bool) -> int:
+	if not calm.is_empty() and _along_break(calm, vl[a], vl[b], vl[c]):
+		return _piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0)
+	if interior and _torn(plan, vl, vp, a, b, c): return -1
+	return _piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0)
+
+
+# Issue 2966 r8: the plan with every break's waves taken out (the torn line's calm course), for faces along the break.
+static func _calm_plan(plan: Dictionary) -> Dictionary:
+	var calm := plan.duplicate()
+	var breaks: Array = []
+	for b: Dictionary in plan["breaks"]:
+		var c := b.duplicate()
+		c["waves"] = []
+		breaks.append(c)
+	calm["breaks"] = breaks
+	return calm
+
+
+# True when a triangle lies close to a break and nearly in its surface (its normal within about 30 degrees of the
+# break's), on the calm plan: the tear runs through it edgewise.
+static func _along_break(calm: Dictionary, p0: Vector3, p1: Vector3, p2: Vector3) -> bool:
+	var n := (p1 - p0).cross(p2 - p0)
+	if n.length_squared() < 1e-20: return false
+	n = n.normalized()
+	var c := (p0 + p1 + p2) / 3.0
+	var L := float(calm.get("L", 1.0))
+	var best: Dictionary = {}
+	var near := L * 0.03
+	for b: Dictionary in calm["breaks"]:
+		var f := absf(_break_f(b, c))
+		if f < near:
+			near = f
+			best = b
+	if best.is_empty(): return false
+	var h := L * 0.004
+	var g := Vector3(_break_f(best, c + Vector3(h, 0, 0)) - _break_f(best, c - Vector3(h, 0, 0)),
+		_break_f(best, c + Vector3(0, h, 0)) - _break_f(best, c - Vector3(0, h, 0)),
+		_break_f(best, c + Vector3(0, 0, h)) - _break_f(best, c - Vector3(0, 0, h)))
+	if g.length_squared() < 1e-20: return false
+	return absf(g.normalized().dot(n)) > 0.87
 
 
 # An inside triangle still across the tear at the finest split (its corners on different pieces): the strip the tear
@@ -3263,6 +3529,9 @@ static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: in
 			"cap_kind": int(job.get("cap_kind", CAP_FLESH if bool(job.get("organic", false)) else CAP_METAL)),
 			"ragged": bool(job.get("ragged", false)), "frag": c >= n_main, "scorch": plan.get("scorch", []), "plan": plan, "authored": bool(job.get("authored", false)),
 			"faction": str(job.get("faction", "")), "L": float(job.get("L", 1.0))})
+		if job.has("wreck_skin"):
+			pieces[-1]["wreck_skin"] = job["wreck_skin"]
+			pieces[-1]["cut_uv_scale"] = job.get("cut_uv_scale", _section_texel_scale(float(job["L"])))
 	return pieces
 
 
@@ -3413,7 +3682,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if (inside or bool(sd.get("skin", false))) and plan.has("mach"):
 				sp = plan.duplicate()
 				sp.erase("mach")
-			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort)
+			# Issue 2966 r8: Sunward only until Ryan OKs the pilot (the other factions keep their cut).
+			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort, str(job.get("faction", "")) == "voidsworn")
 			if rf.is_empty(): return
 			vl = rf["vl"]
 			arr = rf["arr"]
@@ -3529,7 +3799,9 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		var projected := bool(sd.get("room_finish", false)) or sd.has("joint_face")
 		var fmt := int(sd.get("fmt", 0))
 		if section:
-			if _section_room_charts(na, _section_texel_scale(float(job.get("L", 1.0))), projected, abort):
+			var cut_chart := job.has("wreck_skin") and sd.has("joint_face")
+			var scale := float(job.get("cut_uv_scale", _section_texel_scale(float(job.get("L", 1.0))))) if cut_chart else _section_texel_scale(float(job.get("L", 1.0)))
+			if _section_room_charts(na, scale, projected, abort, cut_chart):
 				# Mixed trim charts can have very different ranges. Quantizing
 				# them together can collapse the small triangles we just repaired.
 				fmt &= ~Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
@@ -3695,7 +3967,7 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 		arr[Mesh.ARRAY_VERTEX] = cap["v"]
 		arr[Mesh.ARRAY_NORMAL] = cap["n"]
 		arr[Mesh.ARRAY_COLOR] = cap["c"]
-		_section_cap_charts(arr, _section_texel_scale(float(pc.get("L", 1.0))), abort)
+		_section_cap_charts(arr, float(pc.get("cut_uv_scale", _section_texel_scale(float(pc.get("L", 1.0))))), abort, pc.has("wreck_skin"))
 		if not is_same(abort, null) and abort.cancelled(): return
 		pc["cap"] = arr
 
@@ -3729,12 +4001,31 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	var inset := PackedVector3Array()
 	var depth := minf(radius * 0.075, bounds.size.length() * 0.035)
 	var torn := hull_opening and _loop_torn(pc.get("plan", {}), outline)
+	# INT-SUN ships with actual decks and open room shells behind this lip.
+	# Sealing that volume across the mouth would hide the authored interior.
+	# Issue 2966 r11 (Neon look r10: smooth untextured slabs on the thrown fragments): a fragment that carries the
+	# ship's authored rooms opens on them like a main piece, instead of a flat backing seal across its torn face.
+	# Issue 2966 r12 (Neon look r11, FIX FIRST 4: a thrown armour fragment with no rooms still sealed its torn face with
+	# one flat untextured slab, the 0.9 backing). A metal fragment of an open-bay ship is a torn shell of the same plate:
+	# it opens too, with the forged lip's real skin thickness, and its inside reads as the back of that plate (the wreck
+	# shader's forged iron), never a flat seal across it.
+	var open_bay := torn and authored and pc.has("wreck_skin") and (not bool(pc.get("frag", false)) or _carries_rooms(pc) or kind == CAP_METAL)
+	if open_bay: depth = minf(float(pc["wreck_skin"]), radius * 0.35)
+	# Issue 2966 r6 (Neon on the r5 pilot: black triangles fighting across the bow plate): on a cut across the hull the
+	# lip ran from the skin straight along the cut normal, which lies in the skin's own plane, so the lip band sat on the
+	# plating and the two fought for depth and shadow. On an export with an authored skin thickness the inner edge also
+	# steps that thickness in from the skin, so the band crosses the plate's real cut thickness and leaves the skin plane.
+	var skin_step := float(pc["wreck_skin"]) if pc.has("wreck_skin") and kind == CAP_METAL else 0.0
 	for p in outline:
 		polygon.append(Vector2((p - centre).dot(x), (p - centre).dot(y)))
 		# Keep the outside welded to the skin. Bend the inside of the broken edge, not the whole section.
 		var rough := sin(p.dot(Vector3(3.1, 5.7, 2.3))) * sin(p.dot(Vector3(8.3, 2.1, 4.7)))
 		var bend := 0.42 if torn and kind == CAP_METAL else 0.12
-		inset.append(p + (centre - p) * 0.018 + inward * depth * (1.0 + rough * bend))
+		var step := Vector3.ZERO
+		if skin_step > 0.0:
+			var radial := (centre - p) - inward * (centre - p).dot(inward)
+			if radial.length_squared() > 1e-12: step = radial.normalized() * minf(skin_step, radial.length() * 0.5)
+		inset.append(p + (centre - p) * 0.018 + step + inward * depth * (1.0 + rough * bend))
 	var indices := Geometry2D.triangulate_polygon(polygon)
 	if not is_same(abort, null) and abort.cancelled(): return
 	if indices.is_empty():
@@ -3750,7 +4041,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 				indices.append_array(PackedInt32Array([lo, hi - 1, hi]))
 				hi -= 1
 	var kit := false
-	if (authored or kind != CAP_FLESH) and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
+	if not open_bay and (authored or kind != CAP_FLESH) and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		kit = _section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	if kind == CAP_FLESH and not kit and not is_same(cap.get("envelope"), null):
 		# A sliver may not fit the section kit. Even its shallow seal must hug the cut.
@@ -3761,17 +4052,20 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		for i in inset.size():
 			if (i & 63) == 0 and not is_same(abort, null) and abort.cancelled(): return
 			inset[i] = _inside_rim(fit, outline[i], inset[i])
-	if not kit and (torn or not authored):
+	if not open_bay and not kit and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
 			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
 	if not authored and kind == CAP_FLESH and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		_section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
-	for i in outline.size():
-		var j := (i + 1) % outline.size()
-		_cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
-		_cap_tri(cap, outline[i], inset[j], inset[i], edge_col, CAP_LIP_INSET, CAP_LIP_INSET)
+	if open_bay and skin_step > 0.0:
+		_forged_lip(cap, outline, centre, inward, depth, skin_step)
+	else:
+		for i in outline.size():
+			var j := (i + 1) % outline.size()
+			_cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
+			_cap_tri(cap, outline[i], inset[j], inset[i], edge_col, CAP_LIP_INSET, CAP_LIP_INSET)
 	# Only new tears get bent plates or fire sites, not existing kit openings.
 	var ragged := torn and bool(pc.get("ragged", false))
 	if ragged:
@@ -3785,8 +4079,90 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		pc["lip"] = lip
 	# Issue 484: a torn rim, not a clean outline: peel dark plates or skin outward from the real break.
 	if ragged and kind == CAP_METAL and outline.size() >= 6 and radius > bounds.size.length() * 0.05:
-		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length())
+		# Issue 2966 r6: Sunward petals are torn plate with the skin's real thickness, not paper (the other factions wait
+		# for Ryan's OK on the Sunward pilot and keep their sheet petals).
+		var thick := 0.0
+		if String(pc.get("faction", "")) == "voidsworn":
+			thick = float(pc.get("wreck_skin", depth * 0.3))
+		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length(), thick)
 	pc["cap_loops"] = int(pc["cap_loops"]) + 1
+
+
+static func _carries_rooms(pc: Dictionary) -> bool:
+	for sd: Dictionary in pc.get("surfs", []):
+		if bool(sd.get("interior", false)) and not (sd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+			return true
+	return false
+
+
+const LIP_MID := Color(0.25, 0.62, 0, 1)   # issue 2966 r11: the forged lip's crease ring, between CAP_LIP and the inset
+
+
+# Issue 2966 r11 (Neon looks r9 and r10: a smooth pale fold on the fore lower rim, a repeating sawtooth strip under it).
+# Traced on the cloud replay of the pilot row: both were the torn lip band of an open-bay piece. Its outline runs in
+# segments up to a unit long on the flat hull bottom, so each quad of the band was one flat facet as wide as the skin
+# (0.19 here) plus its step, lit as a pale wedge, and its inset wobble came from sines of position, periodic along a
+# straight cut, so it repeated as even teeth. The forged lip is the cut skin's real thickness bent once: the rim is
+# split into short lengths (about half the skin), the band bends at a crease part way across the plate, and the depth,
+# step and crease wander slowly along the rim by hashed value noise (no period), so light breaks across worked iron.
+static func _forged_lip(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, depth: float,
+		skin: float) -> void:
+	var seg := maxf(skin * 0.5, 0.0005)
+	var outer := PackedVector3Array()
+	var along := PackedFloat32Array()
+	var run := 0.0
+	var m := outline.size()
+	for i in m:
+		var a := outline[i]
+		var b := outline[(i + 1) % m]
+		var parts := clampi(ceili(a.distance_to(b) / seg), 1, 64)
+		for k in parts:
+			outer.append(a.lerp(b, float(k) / float(parts)))
+			along.append(run + a.distance_to(b) * float(k) / float(parts))
+		run += a.distance_to(b)
+	var wave := maxf(skin * 2.5, seg * 3.0)   # the length over which the tear wanders
+	var seed := _rand01(centre, 40.0) * 97.0
+	# The torn outline zigzags at its own vertex spacing (Neon look r10: a sawtooth lower rim); the lip's crease and
+	# inner edge follow a running mean of it over about one skin, so the plate's bend runs smooth and only its outer
+	# edge keeps the hull's torn line.
+	var n0 := outer.size()
+	var win := clampi(int(round(skin / seg)), 1, 8)
+	var smooth := PackedVector3Array()
+	for i in n0:
+		var acc := Vector3.ZERO
+		for k in range(-win, win + 1):
+			acc += outer[(i + k + n0) % n0]
+		smooth.append(acc / float(2 * win + 1))
+	var mid := PackedVector3Array()
+	var inner := PackedVector3Array()
+	for i in outer.size():
+		var p := smooth[i]
+		var u := along[i] / wave
+		var radial := (centre - p) - inward * (centre - p).dot(inward)
+		var rl := radial.length()
+		var rdir := radial / rl if rl > 1e-6 else Vector3.ZERO
+		var step := minf(skin, rl * 0.5)
+		var d := depth * lerpf(0.75, 1.3, _wander(u, seed + 1.0))
+		var q := p + (centre - p) * 0.018 + rdir * step * lerpf(0.7, 1.15, _wander(u, seed + 2.0)) + inward * d
+		inner.append(q)
+		# The crease: the plate bends part way across its cut, its middle standing a little out of the face.
+		var c := p.lerp(q, lerpf(0.35, 0.6, _wander(u, seed + 3.0)))
+		mid.append(c - inward * d * lerpf(0.06, 0.22, _wander(u, seed + 4.0)) - rdir * step * lerpf(0.0, 0.18, _wander(u, seed + 5.0)))
+	var n := outer.size()
+	for i in n:
+		var j := (i + 1) % n
+		_cap_tri(cap, outer[i], outer[j], mid[j], CAP_LIP, CAP_LIP, LIP_MID)
+		_cap_tri(cap, outer[i], mid[j], mid[i], CAP_LIP, LIP_MID, LIP_MID)
+		_cap_tri(cap, mid[i], mid[j], inner[j], LIP_MID, LIP_MID, CAP_LIP_INSET)
+		_cap_tri(cap, mid[i], inner[j], inner[i], LIP_MID, CAP_LIP_INSET, CAP_LIP_INSET)
+
+
+# Smooth hashed value noise along a rim (0..1): a new value each unit of u, eased between, never periodic.
+static func _wander(u: float, k: float) -> float:
+	var i := floorf(u)
+	var f := u - i
+	f = f * f * (3.0 - 2.0 * f)
+	return lerpf(_rand01(Vector3(i, k, 0.0), k), _rand01(Vector3(i + 1.0, k, 0.0), k), f)
 
 
 # True when a cap loop lies on the fracture plan's breaks or bite (a quarter of its points or more); with no plan
@@ -3817,17 +4193,21 @@ static func _rand01(p: Vector3, k: float) -> float:
 
 # Bent plates peeled out from the torn rim: each spans a stretch of the outline, leans out of the face and away from
 # its middle, and ends in a torn tooth. The peeled plates stay dark, leaving the heat on the welded edge.
-static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, radius: float, quantum: float, span_len: float) -> void:
+static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, radius: float, quantum: float, span_len: float, thick := 0.0) -> void:
 	var m := outline.size()
 	var step := maxi(1, m / 26)
 	var i := 0
 	var made := 0
 	while i < m and made < 28:
-		var span := step * (1 + int(_rand01(outline[i], 1.0) * 2.0))
+		# Issue 2966 r11 (Neon looks r9 and r10: a repeating sawtooth strip on the lower rim): a forged Sunward rim peels
+		# in fewer, uneven plates of one to four steps with bare runs between, not a petal every step or two.
+		var span := step * (1 + int(_rand01(outline[i], 1.0) * (4.0 if thick > 0.0 else 2.0)))
 		var j := (i + span) % m
 		var a := outline[i]
 		var b := outline[j]
-		if a.distance_to(b) > quantum * 3.0 and _rand01(a, 2.0) < 0.62:
+		# Issue 2966 r12 (Neon look r11: the fore lower rim still a ribbon of even pale teeth, six like spikes on the aft
+		# ridge): a forged rim peels a plate here and there, a quarter of the stretches, not a fringe.
+		if a.distance_to(b) > quantum * 3.0 and _rand01(a, 2.0) < (0.25 if thick > 0.0 else 0.62):
 			var mid := (a + b) * 0.5
 			var radial := mid - centre
 			radial -= inward * radial.dot(inward)
@@ -3835,6 +4215,11 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 			var out := (radial * lerpf(0.4, 0.9, _rand01(mid, 3.0)) - inward * lerpf(0.5, 1.0, _rand01(mid, 4.0))).normalized()
 			# bench round 1: long petals on a capital's big faces read as white lace; keep them short plates
 			var reach := minf(minf(radius * lerpf(0.06, 0.18, _rand01(b, 5.0)), a.distance_to(b) * 1.6 + radius * 0.03), span_len * 0.025)
+			if thick > 0.0:
+				# Issue 2966 r12: forged plates are uneven in length (a few long, most shorter), so no row of equal
+				# wedges stands along the rim and no big pale fold catches the key.
+				var rr := _rand01(mid, 22.0)
+				reach *= lerpf(0.5, 1.0, rr * rr)
 			# under a pixel and a half at the battle camera nobody sees it: skip the geometry
 			if reach < STAGING_UNITS_PER_PIXEL * 1.5:
 				i += maxi(span, 1)
@@ -3843,11 +4228,57 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 			var a2 := a + out * reach * lerpf(0.55, 1.0, _rand01(a, 6.0)) + along * 0.12
 			var b2 := b + out * reach * lerpf(0.35, 0.85, _rand01(b, 7.0)) - along * 0.18
 			var tooth := (a2 + b2) * 0.5 + out * reach * lerpf(0.15, 0.45, _rand01(mid, 8.0)) + along * (_rand01(mid, 9.0) - 0.5) * 0.4
+			if thick > 0.0:
+				# Issue 2966 r9 (Neon look r8: petals read as shoeboxes, their sides nearly as wide as the face): a peeled
+				# plate is the outer plate alone, about half the skin's built depth, never more than a tenth of its reach.
+				_thick_petal(cap, a, b, a2, b2, out, reach, mid, inward, minf(thick * 0.5, reach * 0.1))
+				made += 1
+				i += maxi(span, 1)
+				continue
 			_cap_tri(cap, a, b, b2, CAP_LIP_INSET)
 			_cap_tri(cap, a, b2, a2, CAP_LIP_INSET)
 			_cap_tri(cap, a2, b2, tooth, CAP_LIP_INSET)
 			made += 1
 		i += maxi(span, 1)
+
+
+# Issue 2966 r6 (Neon on the r5 pilot: razor sawtooth spikes and paper plates at the split): a peeled plate with the
+# skin's own thickness. Its torn end is uneven teeth with notches, not one spike, and its sides are closed, so it
+# reads as bent iron from any angle. The base stays welded to the lip.
+static func _thick_petal(cap: Dictionary, a: Vector3, b: Vector3, a2: Vector3, b2: Vector3, out: Vector3, reach: float, mid: Vector3, inward: Vector3, thick: float) -> void:
+	var pn := (b - a).cross(a2 - a)
+	if pn.length_squared() < 1e-20: return
+	pn = pn.normalized()
+	if pn.dot(inward) < 0.0: pn = -pn
+	# Issue 2966 r8 (Neon look r7: one big flat facet per petal read as pale origami): the plate bends once across its
+	# middle (a crease that curls it away from the opening), and its torn end has three uneven teeth, so the light
+	# breaks across it like bent iron instead of lighting one flat wedge.
+	var bend := -pn * reach * lerpf(0.12, 0.28, _rand01(mid, 15.0))
+	var ac := a.lerp(a2, lerpf(0.42, 0.55, _rand01(mid, 16.0))) + bend
+	var bc := b.lerp(b2, lerpf(0.4, 0.58, _rand01(mid, 17.0))) + bend * lerpf(0.6, 1.2, _rand01(mid, 18.0))
+	var a3 := a2 + bend * 1.6
+	var b3 := b2 + bend * 1.4
+	# Issue 2966 r12 (Neon look r11: even teeth read as a saw): the torn end's points sit anywhere along it and stand
+	# from nearly flush to well out, and some notches cut back into the plate, so no two ends match.
+	var t1 := a3.lerp(b3, lerpf(0.08, 0.3, _rand01(mid, 10.0))) + out * reach * lerpf(0.0, 0.32, _rand01(mid, 11.0))
+	var n1 := a3.lerp(b3, lerpf(0.32, 0.4, _rand01(mid, 19.0))) - out * reach * lerpf(0.0, 0.12, _rand01(mid, 23.0))
+	var t2 := a3.lerp(b3, lerpf(0.42, 0.6, _rand01(mid, 13.0))) + out * reach * lerpf(-0.04, 0.26, _rand01(mid, 14.0))
+	var n2 := a3.lerp(b3, lerpf(0.62, 0.74, _rand01(mid, 12.0))) - out * reach * lerpf(0.0, 0.1, _rand01(mid, 24.0))
+	var t3 := a3.lerp(b3, lerpf(0.76, 0.94, _rand01(mid, 20.0))) + out * reach * lerpf(-0.02, 0.2, _rand01(mid, 21.0))
+	# outline: base a b, crease bc, free end b3 .. a3 with its teeth, crease ac
+	var front := PackedVector3Array([a, b, bc, b3, t3, n2, t2, n1, t1, a3, ac])
+	var back := PackedVector3Array()
+	for k in front.size():
+		# The base slides along the cut into the hull; the rest is offset across the plate.
+		back.append(front[k] + (inward if k < 2 else pn) * thick)
+	var fan := [[0, 1, 2], [0, 2, 10], [10, 2, 3], [10, 3, 9], [9, 3, 7], [9, 7, 8], [7, 3, 5], [7, 5, 6], [5, 3, 4]]
+	for f: Array in fan:
+		_cap_tri(cap, front[f[0]], front[f[1]], front[f[2]], CAP_LIP_INSET)
+		_cap_tri(cap, back[f[0]], back[f[2]], back[f[1]], CAP_LIP_INSET)
+	for k in front.size():
+		var j := (k + 1) % front.size()
+		_cap_tri(cap, front[k], back[k], back[j], CAP_LIP_INSET)
+		_cap_tri(cap, front[k], back[j], front[j], CAP_LIP_INSET)
 
 
 # An opening's fit in the ship frame. Sample the real ragged surface at each kit vertex, then stop short of the
@@ -4422,6 +4853,49 @@ static func _section_texel_scale(length: float) -> float:
 	return 1.0 / maxf(length * 0.055, 0.001)
 
 
+static func _cut_texel_maps(surfs: Array) -> Vector2:
+	# Read texture sizes on the main thread. Cap charts must meet the hull
+	# atlas density even when the cap samples a smaller repeating trim.
+	var hull_pixels := 0.0
+	for sd: Dictionary in surfs:
+		if not sd.get("skin", false): continue
+		var mat: Material = sd["mat"]
+		if mat != null and mat.has_meta("fx_hull_source"): mat = mat.get_meta("fx_hull_source")
+		if mat is BaseMaterial3D and mat.albedo_texture != null:
+			var size: Vector2 = mat.albedo_texture.get_size()
+			hull_pixels = maxf(hull_pixels, sqrt(size.x * size.y))
+	var trim_pixels := INF
+	for tex in _section_finish_maps({"surfs": surfs}):
+		if tex != null: trim_pixels = minf(trim_pixels, minf(tex.get_width(), tex.get_height()))
+	return Vector2(hull_pixels, 0.0 if is_inf(trim_pixels) else trim_pixels)
+
+
+# RMS texels per unit over the hull skin's mapped world area. Ignore
+# degenerate triangles but count valid geometry with zero UV area.
+static func _hull_texel_density(surfs: Array, pixels: float, abort: CutAbort = null) -> float:
+	if pixels <= 0.0: return 0.0
+	var area := 0.0
+	var uv_area := 0.0
+	for sd: Dictionary in surfs:
+		if not bool(sd.get("skin", false)): continue
+		var arr: Array = sd["arrays"]
+		if not arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array: continue
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+		var xf: Transform3D = sd.get("xf", Transform3D.IDENTITY)
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array(range(v.size()))
+		for i in range(0, idx.size(), 3):
+			if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return 0.0
+			var a := idx[i]
+			var b := idx[i + 1]
+			var c := idx[i + 2]
+			var measure := (xf.basis * (v[b] - v[a])).cross(xf.basis * (v[c] - v[a])).length()
+			if measure <= 1e-12: continue
+			area += measure
+			uv_area += absf((uv[b] - uv[a]).cross(uv[c] - uv[a]))
+	return pixels * sqrt(uv_area / area) if area > 0.0 else 0.0
+
+
 # A dominant-axis chart cannot collapse on the face it describes. Keep the chart
 # in ship space, so neighbouring triangles on a flat deck sample the same trim.
 static func _section_chart(n: Vector3) -> Vector2i:
@@ -4436,7 +4910,7 @@ static func _section_frame(n: Vector3, u: Vector3, v: Vector3) -> Vector4:
 	return Vector4(t.x, t.y, t.z, -1.0 if n.cross(t).dot(v) < 0.0 else 1.0)
 
 
-static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort) -> void:
+static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact := false) -> void:
 	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var uv := PackedVector2Array()
@@ -4450,10 +4924,16 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort) -> vo
 		var v := Vector3.ZERO
 		u[axes.x] = 1.0
 		v[axes.y] = 1.0
+		var origin := Vector3.ZERO
+		if exact:
+			u = u.slide(normals[i]).normalized()
+			v = normals[i].cross(u)
+			origin = verts[i]
+		var phase := Vector2(fposmod(origin.dot(u) * scale, 1.0), fposmod(origin.dot(v) * scale, 1.0))
 		var t := _section_frame(normals[i], v.cross(normals[i]) * signf(v.cross(normals[i]).dot(u)), v)
 		for j in range(i, i + 3):
-			var p := verts[j]
-			uv[j] = Vector2(p[axes.x], p[axes.y]) * scale
+			var p := verts[j] - origin
+			uv[j] = (Vector2(p.dot(u), p.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])) * scale + phase
 			for k in 4: tangents[j * 4 + k] = t[k]
 	arr[Mesh.ARRAY_TEX_UV] = uv
 	arr[Mesh.ARRAY_TANGENT] = tangents
@@ -4462,7 +4942,7 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort) -> vo
 # Preserve the artist's trim on good triangles. Legacy exports with all-zero UVs,
 # and individual broken UV faces in newer exports, get a real local chart instead.
 # Split only the corners that need a different frame. Positions and triangle order stay put.
-static func _section_room_charts(arr: Array, scale: float, project: bool, abort: CutAbort) -> bool:
+static func _section_room_charts(arr: Array, scale: float, project: bool, abort: CutAbort, exact := false) -> bool:
 	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var count := verts.size()
 	var indices: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -4503,10 +4983,18 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 		if chart:
 			u[axes.x] = 1.0
 			v[axes.y] = 1.0
-			u = v.cross(n) * signf(v.cross(n).dot(u))
+			if exact:
+				u = u.slide(n).normalized()
+				v = n.cross(u)
+			else:
+				u = v.cross(n) * signf(v.cross(n).dot(u))
 		else:
 			u = (ab * uc.y - ac * ub.y) * signf(det)
 			v = (ac * ub.x - ab * uc.x) * signf(det)
+		var phase := Vector2.ZERO
+		if exact:
+			var origin := verts[ia]
+			phase = Vector2(fposmod(origin.dot(u) * scale, 1.0), fposmod(origin.dot(v) * scale, 1.0))
 		for j in range(i, i + 3):
 			var id := indices[j]
 			var p := verts[id]
@@ -4515,7 +5003,9 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 			indices[j] = verts.size()
 			verts.append(p)
 			normals.append(nn)
-			uv.append(Vector2(p[axes.x], p[axes.y]) * scale if chart else uv[id])
+			var q := p - verts[ia]
+			var projected_uv := Vector2(q.dot(u), q.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])
+			uv.append(projected_uv * scale + phase if chart else uv[id])
 			tangents.append_array(PackedFloat32Array([t.x, t.y, t.z, t.w]))
 			if not colors.is_empty(): colors.append(colors[id])
 			if not uv2.is_empty(): uv2.append(uv2[id])
@@ -6303,13 +6793,22 @@ static func _schedule_secondaries(fx, s, wreck: Dictionary, pieces: Array, seeds
 
 
 # Up to five sites on one piece's own plating, facing up toward the battle camera, spread apart.
-static func _piece_sites(h, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1) -> PackedVector3Array:
-	return _piece_sites_in(h.sp, h.sn, seeds, cen, count, plan, index)
+static func _piece_sites(h, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1, off_break := 0.0) -> PackedVector3Array:
+	return _piece_sites_in(h.sp, h.sn, seeds, cen, count, plan, index, off_break)
+
+
+# Issue 2966 r9 (Neon look r8: a pure-white orb in the open stern cavity, clipping hard across the fin). Traced on a
+# headless replay of the pilot row: the still at split + 2.0 s lands on a post-split secondary (_secondary_on), a staged
+# blast card up to 140 px at the battle camera (about 10 game units, two thirds of the Vigil's beam), whose plating site
+# was drawn next to the torn stern face after the rebake, so the card sat in the open rooms. Sunward secondaries now
+# keep off the breaks (this share of the length), so they go off on whole plating, and their card is capped (below).
+const SUNWARD_SITE_OFF_BREAK := 0.10
+const SUNWARD_SECONDARY_MAX_PX := 100.0
 
 
 # The same on plain arrays, so the worker cut can do it ahead of the death (issue 484 profiling: 2.4 ms per big break on
 # the death frame in the sandbox).
-static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1) -> PackedVector3Array:
+static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1, off_break := 0.0) -> PackedVector3Array:
 	var own := 0
 	var best := INF
 	for i in seeds.size():
@@ -6326,6 +6825,7 @@ static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seed
 		if not plan.is_empty():
 			# issue 484: the plan's own pieces; never a site in the bite (that plating is gone)
 			if _plan_assign(plan, q) != _plan_main(plan, q): continue
+			if off_break > 0.0 and _near_break(plan, q, float(plan["L"]) * off_break): continue
 			mine = _plan_main(plan, q)
 		else:
 			var bd := INF
@@ -6359,13 +6859,21 @@ static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seed
 	return out
 
 
+static func _near_break(plan: Dictionary, q: Vector3, reach: float) -> bool:
+	for b: Dictionary in plan["breaks"]:
+		if absf(_break_f(b, q)) < reach: return true
+	return false
+
+
 static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3) -> void:
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var p: Vector3 = frame * ship_p
 	# issue 484: secondaries vary plainly in size (the playbook floor is 75 px)
-	_blast(fx, s, p, frame.basis.y.normalized(), _death_rng(s).randf_range(76.0, 140.0),
+	var px := _death_rng(s).randf_range(76.0, 140.0)
+	if _sunward_tear(s): px = minf(px, SUNWARD_SECONDARY_MAX_PX)
+	_blast(fx, s, p, frame.basis.y.normalized(), px,
 		boom_col(s, "spark", FLOOK_W.core(s.faction)), frame, false, false)
 
 
@@ -6600,7 +7108,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		node.set_meta("piece_i", i)   # issue 1236 round 4: the plan's piece, whatever pieces were skipped (audit)
 		if float(pc.get("reach", -1.0)) >= 0.0: node.set_meta("reach_pre", float(pc["reach"]))   # issue 1395, _measure_reach
 		if s.death_big and not organic:
-			node.set_meta("sec_sites", pc["sec_sites"] if pc.has("sec_sites") else _piece_sites(h, seeds, cen, 5, plan, i))
+			node.set_meta("sec_sites", pc["sec_sites"] if pc.has("sec_sites") else _piece_sites(h, seeds, cen, 5, plan, i,
+				SUNWARD_SITE_OFF_BREAK if _sunward_tear(s) else 0.0))
 		if s.death_big or is_main: wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
 		if not plan.is_empty() and not (plan["breaks"] as Array).is_empty():
 			# issue 484: the seam this piece's torn face belongs to (the bite's break where it has one)

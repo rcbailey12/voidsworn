@@ -1424,7 +1424,13 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 					_check(finish.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("ithar", "glass", Vector3.ONE * 0.32),
 						"Glasswright uses the shared glass cut colour")
 				if finish == null or not finish.shader.code.contains("uniform vec4 hull_albedo"): continue
-				_check(finish.shader == before.shader, faction + " reuses the live hull shader at breakup")
+				# Issue 2966 r8b: Sunward's painted wreck uses the live shader's wreck copy (the same code plus the back-face
+				# depth line, fx_hull.gd wreck_copy_shader); Glasswright keeps the live shader itself.
+				var want: Shader = DEATH.HULL.wreck_copy_shader(before.shader) if DEATH._wreck_depth_copy(faction) else before.shader
+				_check(finish.shader == want, faction + " reuses the live hull shader (or its Sunward wreck copy) at breakup")
+				if DEATH._wreck_depth_copy(faction):
+					_check(finish.shader != before.shader and finish.shader.code.contains("DEPTH = FRAGCOORD.z"),
+						faction + " wreck copy pushes back faces behind")
 				_check(finish.get_shader_parameter("wreck_part_space") and
 					(finish.get_shader_parameter("wreck_to_part") as Transform3D).is_equal_approx(pose.affine_inverse()),
 					faction + " keeps original part-space detail on the moved vertices")

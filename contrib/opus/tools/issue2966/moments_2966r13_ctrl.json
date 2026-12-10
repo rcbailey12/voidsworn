@@ -1,0 +1,77 @@
+{
+ "about": "Issue 2966 run 13 control row only, benched at the run 12 head dc927222 for the before frame (the same row is in moments_2966r13.json for the after frame).",
+ "cameras": [
+  26,
+  60,
+  170
+ ],
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "26": [
+   1920,
+   1080
+  ],
+  "60": [
+   1920,
+   1080
+  ],
+  "170": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "expect_code": "H9_23",
+   "strict": true,
+   "id": "c2966_H9_23_breach_ctrl",
+   "group": "2966 r13 control",
+   "label": "H9_23 Meridian control: mid section held at 30% HP, fov 10 on the mid wound anchor (same framing as the V16_37 breach row)",
+   "do": "hold",
+   "focus": "wound",
+   "focus_site": "mid_wound",
+   "fov_by_camera": {
+    "26": 10,
+    "60": 10
+   },
+   "sync_t": {
+    "hp": 70,
+    "maxHp": 100,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "prow": {
+      "max": 100,
+      "hp": 100
+     },
+     "mid": {
+      "max": 100,
+      "hp": 30
+     },
+     "eng": {
+      "max": 100,
+      "hp": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     0.68,
+     1
+    ]
+   ]
+  }
+ ]
+}

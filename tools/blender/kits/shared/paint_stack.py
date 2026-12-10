@@ -1396,12 +1396,19 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         # Interior Kit V2 (issue 1743, R416 Layer 3): insides built with the kit's UVs take the faction's shared trim maps
         # (tools/blender/kits/shared/interior_trim.py); a blend built before it keeps the flat inside colours
         v2 = bool(I) and all(o.get('interior_kit', 0) >= 2 and o.data.uv_layers.get('UVMap') for o in I)
-        INFO['interior_kit'] = 2 if v2 else 0
+        INFO['interior_kit'] = max(o['interior_kit'] for o in I) if v2 else 0
+        open_bay = getattr(S, 'open_bay_material', None)
         for o in I:
+            stock = v2 and o.get('interior_kit') == 3 and open_bay is not None
             for i, sl in enumerate(o.material_slots):
                 z = sl.material.name if sl.material else 'room'
-                if z not in inside: inside[z] = S.inside_material(z, trim=True) if v2 else S.inside_material(z)
-                o.material_slots[i].material = inside[z]
+                key = (z, stock)
+                if key not in inside:
+                    if stock:
+                        inside[key] = open_bay(z)
+                    else:
+                        inside[key] = S.inside_material(z, trim=True) if v2 else S.inside_material(z)
+                o.material_slots[i].material = inside[key]
         INFO['inside_materials'] = sorted(m.name for m in inside.values())
     INFO['texel_density'] = texel_density(H, P, res, parts_res)
     INFO['stack_seconds'] = round(time.time() - t0, 1)

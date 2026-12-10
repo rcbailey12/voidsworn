@@ -1,0 +1,203 @@
+{
+ "about": "Issue 2966 run 11 pilot rows: the run 10 rows unchanged (r6_V16_37_split at split +0.8 and +2.0 s, fov 20 at cam 26; c2966_V16_37_split_fore, _split_aft and _breach at fov 10, cams 26, 60 and 170) and the Glasswright control c2966_I15_11_split_ctrl (I15_11 Prism split, the r6 framing). The PC bat reads this file from the pinned commit (git show <pin>:contrib/opus/tools/issue2966/moments_2966r11.json), never a PC-side copy. Earlier: Issue 2966 run 10 pilot rows: the run 9 rows unchanged (r6_V16_37_split at split +0.8 and +2.0 s, fov 20 at cam 26; c2966_V16_37_split_fore, _split_aft and _breach at fov 10, cams 26, 60 and 170), plus c2966_I15_11_split_ctrl: one Glasswright Prism I15_11 split (compare its cam 26 frames; the bench also draws it at 60 and 170), the same framing as the r6 split row, as the control that the Sunward-only wreck changes (depth copy, room fill, lamps, calm secondaries, rim finish) leave the Glasswrights as they were. Issue 2966 run 9 painted pilot (PC seat, Board 13:12Z Dec 6): the same rows as runs 6 to 8 (bow black triangles split fore, starboard chunk, split aft with the stern orb moment, breach rims, open bays). Cameras 26 and 60 as run 8 (paired), plus cam 170 (run 9 only: run 8 has no cam 170 frames). Issue 2966 run 8 painted pilot (PC seat, Board 09:43Z Dec 6), the same rows as runs 6 and 7: the r6 cloud row (contrib/opus/tools/issue2966/moments_2966r6_cloud.json at 38ca9f4e: V16_37 split +0.8 s and +2.0 s, fov 20 at cam 26) on the painted PC rebake, plus the run 5 close rows (moments_2966close.json, fov 10 at cams 26 and 60) for the r5 vs r6 pairs.",
+ "cameras": [
+  26,
+  60,
+  170
+ ],
+ "cell": [
+  1920,
+  1080
+ ],
+ "crop": {
+  "26": [
+   1920,
+   1080
+  ],
+  "60": [
+   1920,
+   1080
+  ],
+  "170": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "r6_V16_37_split",
+   "group": "2966 r6",
+   "label": "V16_37 Vigil split, unbaked geometry",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "do": "death",
+   "cause": "blast",
+   "focus": "target",
+   "fov_by_camera": {
+    "26": 20
+   },
+   "windows": [
+    [
+     "split",
+     0.8,
+     1
+    ],
+    [
+     "split",
+     2.0,
+     1
+    ]
+   ],
+   "strict": true
+  },
+  {
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "id": "c2966_V16_37_split_fore",
+   "group": "2966 r4 close: death split faces",
+   "label": "V16_37 Sunward Vigil: death (big) at split + 2.0 s, fov 10 on the death point, ship at facing 2 (the 2966 r4 framing), looking into the fore break face",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "tgt_facing": 2,
+   "fov_by_camera": {
+    "26": 10,
+    "60": 10
+   },
+   "windows": [
+    [
+     "split",
+     2,
+     1
+    ]
+   ]
+  },
+  {
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "id": "c2966_V16_37_split_aft",
+   "group": "2966 r4 close: death split faces",
+   "label": "V16_37 Sunward Vigil: death (big) at split + 2.0 s, fov 10 on the death point, ship turned 180 degrees (facing 5), looking into the aft break face",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "tgt_facing": 5,
+   "fov_by_camera": {
+    "26": 10,
+    "60": 10
+   },
+   "windows": [
+    [
+     "split",
+     2,
+     1
+    ]
+   ]
+  },
+  {
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "strict": true,
+   "id": "c2966_V16_37_breach",
+   "group": "2966 r4 close: breach",
+   "label": "V16_37 Sunward Vigil: mid section held at 30% HP, fov 10 on the mid wound anchor (focus_site mid_wound)",
+   "do": "hold",
+   "focus": "wound",
+   "focus_site": "mid_wound",
+   "fov_by_camera": {
+    "26": 10,
+    "60": 10
+   },
+   "sync_t": {
+    "hp": 70,
+    "maxHp": 100,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "prow": {
+      "max": 100,
+      "hp": 100
+     },
+     "mid": {
+      "max": 100,
+      "hp": 30
+     },
+     "eng": {
+      "max": 100,
+      "hp": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     0.68,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "c2966_I15_11_split_ctrl",
+   "group": "2966 r10 control",
+   "label": "I15_11 Glasswright Prism split (control: must match the run 9 build)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "do": "death",
+   "cause": "blast",
+   "focus": "target",
+   "fov_by_camera": {
+    "26": 20
+   },
+   "windows": [
+    [
+     "split",
+     0.8,
+     1
+    ],
+    [
+     "split",
+     2.0,
+     1
+    ]
+   ],
+   "strict": true
+  }
+ ]
+}
