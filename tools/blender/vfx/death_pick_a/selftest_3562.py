@@ -175,10 +175,10 @@ def _check_scenes_and_shaders_in_cwd():
                     if n.bl_idname == "ShaderNodeValToRGB":
                         for el in n.color_ramp.elements:
                             r, g, b, _ = el.color
-                            if max(r, g, b) > 0.14:
+                            if max(r, g, b) > 0.10:
                                 raise AssertionError(
                                     f"{label}: dark carapace/horn material {mat.name} has bright/pale ramp stop "
-                                    f"({r:.3f}, {g:.3f}, {b:.3f}) > 0.14 (no white/chalky bone!)"
+                                    f"({r:.3f}, {g:.3f}, {b:.3f}) > 0.10 (no white/chalky bone!)"
                                 )
                             if r > g * 1.6 and r > 0.04:
                                 raise AssertionError(
@@ -186,10 +186,10 @@ def _check_scenes_and_shaders_in_cwd():
                                 )
                     elif n.bl_idname == "ShaderNodeMix" and n.data_type == "RGBA":
                         r, g, b, _ = n.inputs[7].default_value
-                        if max(r, g, b) > 0.16:
+                        if max(r, g, b) > 0.10:
                             raise AssertionError(
                                 f"{label}: dark carapace/horn material {mat.name} has bright/pale edge tint "
-                                f"({r:.3f}, {g:.3f}, {b:.3f}) > 0.16 (no white/chalky bone!)"
+                                f"({r:.3f}, {g:.3f}, {b:.3f}) > 0.10 (no white/chalky bone!)"
                             )
 
     cr = build_chorus.build_scene_for_inspection(build_chorus.ASSET_RUPTURE, cpu_fast=True)
@@ -311,14 +311,30 @@ def check_fast_cpu_sanity_renders():
                     if not aux.is_file():
                         raise AssertionError(f"{asset_key}: missing aux pass {aux.name}")
             if asset_key in ("death_chorus_rupture", "death_chorus_ichor"):
-                # Chorus Run 4 guard: acid yellow-green / chartreuse-olive hue (never red blood) and 0 border alpha.
+                # Verify zero orphan aux-pass override materials leaked across the 3 rendered frames.
+                orphan_aux = [m.name for m in bpy.data.materials if m.name.startswith(("pick_a_norm_", "pick_a_rough_"))]
+                if orphan_aux:
+                    raise AssertionError(f"{asset_key}: render_mesh_aux_passes leaked override materials: {orphan_aux}")
+                expected_mats = 6 if asset_key == "death_chorus_rupture" else 4
+                if len(bpy.data.materials) != expected_mats:
+                    raise AssertionError(
+                        f"{asset_key}: unexpected material count after 3 rendered frames "
+                        f"({len(bpy.data.materials)} != {expected_mats}): {[m.name for m in bpy.data.materials]}"
+                    )
+
+                # Chorus Run 4 guard: bounded acid yellow-green hue (rejects red-dominant AND pure emerald green)
+                # plus zero border alpha across ALL THREE sampled frames (f00, f05, f15).
+                def _assert_chorus_yellow_green(frame_metrics: dict, f_idx: int):
+                    mr, mg, mb = frame_metrics["mean_rgb"]
+                    if not (mg > mr and mg > mb * 1.4 and mr >= mg * 0.45):
+                        raise AssertionError(
+                            f"{asset_key} f{f_idx:02d}: expected Chorus acid yellow-green hue "
+                            f"(G > R, G > 1.4*B, and R >= 0.45*G), got RGB={frame_metrics['mean_rgb']}"
+                        )
+
                 if m["border_max_alpha"] != 0:
                     raise AssertionError(f"{asset_key}: peak sanity frame touched tile border: {m}")
-                mr, mg, mb = m["mean_rgb"]
-                if mg <= mr or mg <= mb * 1.4:
-                    raise AssertionError(
-                        f"{asset_key}: expected Chorus acid yellow-green / chartreuse hue (G > R and G > 1.4*B), got RGB={m['mean_rgb']}"
-                    )
+                _assert_chorus_yellow_green(m, idx)
                 for extra_i in (0, 15):
                     ep = tmp / asset_key / f"lit_{extra_i:02d}.png"
                     if not ep.is_file():
@@ -326,6 +342,7 @@ def check_fast_cpu_sanity_renders():
                     em = quality_gate.measure_frame(np.array(Image.open(ep).convert("RGBA"), dtype=np.uint8))
                     if em["border_max_alpha"] != 0:
                         raise AssertionError(f"{asset_key}: f{extra_i:02d} touched tile border (need border_max_alpha == 0): {em}")
+                    _assert_chorus_yellow_green(em, extra_i)
                     for ch in ASSETS[asset_key]["channels"]:
                         if ch in ("normal", "roughness"):
                             aux_e = tmp / asset_key / f"{ch}_{extra_i:02d}.png"
@@ -348,6 +365,33 @@ def check_fast_cpu_sanity_renders():
                 f"maxA={m['max_alpha']} borderA={m['border_max_alpha']} luma95={m['luma_p95']:.1f}",
                 flush=True,
             )
+
+        # Direct per-frame material-count stability assertion across multiple render_mesh_aux_passes calls.
+        aux_dir = tmp / "aux_mat_leak_probe"
+        aux_dir.mkdir(parents=True, exist_ok=True)
+        for ak in (build_chorus.ASSET_RUPTURE, build_chorus.ASSET_ICHOR):
+            ctx = build_chorus.build_scene_for_inspection(ak, cpu_fast=True)
+            sc = ctx["scene"]
+            common.setup_cycles(sc, 32, cpu=True, samples=2, denoise=False, seed=3562)
+            base_mat_count = len(bpy.data.materials)
+            base_mat_names = {m.name for m in bpy.data.materials}
+            for fi in (0, 5):
+                ctx["pose"](fi)
+                common.render_mesh_aux_passes(
+                    sc,
+                    aux_dir,
+                    fi,
+                    ASSETS[ak]["channels"],
+                    solid_objects=ctx["state"]["solids"],
+                    volume_objects=ctx["volume_objects"],
+                    roughness_by_obj=ctx["state"]["rough_map"],
+                )
+                cur_names = {m.name for m in bpy.data.materials}
+                if len(bpy.data.materials) != base_mat_count or cur_names != base_mat_names:
+                    raise AssertionError(
+                        f"{ak} aux pass leaked materials at f{fi:02d}: "
+                        f"{len(bpy.data.materials)}!={base_mat_count}, extra={sorted(cur_names - base_mat_names)}"
+                    )
     print(f"PASS cpu_sanity_renders: all {len(results)} assets rendered cleanly at 64px samples=2 in TEMP", flush=True)
 
 
