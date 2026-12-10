@@ -330,8 +330,9 @@ func _check_projected_wear(ship: Dictionary, stage: Podium) -> void:
 
 
 func _check_authored_bay(stage: Podium) -> void:
-	# Issue 3296 (R362, RULEBOOK 6.9a): every bay solid is an authored kit mesh, never a BoxMesh truss from map3d_props.gd.
-	# Both MeshInstance3D and batched MultiMeshInstance3D are allowed as long as the source mesh is authored (no PrimitiveMesh).
+	# Issue 3598 (refs 3296, 2910): every bay solid is an authored zero-G orbital drydock kit mesh,
+	# with zero PrimitiveMesh fallbacks, zero gravity turntable/pedestal/hook crane parts, and Sunward Run 3B
+	# recessed multi-tone smoked-glass viewports on both control towers and the service gallery.
 	check(is_instance_valid(stage._bay_root), "shipyard bay root exists")
 	if not is_instance_valid(stage._bay_root):
 		return
@@ -341,23 +342,53 @@ func _check_authored_bay(stage: Podium) -> void:
 	var seen := {}
 	var bad_prim := 0
 	var bad_mat := 0
+	var forbidden_seen: Array[String] = []
 	var families := [
-		"bay_truss_unit", "bay_keel_rail", "bay_deck_pad", "bay_turntable", "bay_pedestal", "bay_strut",
-		"bay_control_tower", "bay_service_module", "bay_roof_plate", "bay_crane_trolley", "bay_crane_hook",
+		"bay_truss_unit", "bay_truss_joint", "bay_keel_rail", "bay_walkway_panel",
+		"bay_control_tower", "bay_service_module", "bay_roof_plate",
+		"bay_welder_gantry", "bay_umbilical_arm", "bay_mooring_pylon",
+		"bay_outrigger_arm", "bay_orbital_brace",
 		"bay_beacon_amber", "bay_beacon_red", "bay_floodlight",
 	]
+	var forbidden := [
+		"bay_turntable", "bay_pedestal", "bay_deck_pad", "bay_strut",
+		"bay_crane_trolley", "bay_hoist_cable", "bay_crane_hook",
+	]
+	var kit := Podium._bay_kit()
+	for banned in forbidden:
+		if kit.has(banned):
+			forbidden_seen.append("kit:" + banned)
+	var sun_win_parts := {}
+	var bay_node := stage._bay_root.get_node_or_null("ShipyardBay") as Node3D
+	var void_box := AABB(Vector3(-1.0, -1.65, -1.0), Vector3(2.0, 0.95, 2.0))
+	var void_hits := 0
 	for node in meshes:
 		var mi := node as MeshInstance3D
 		if mi.mesh == null or mi.mesh is PrimitiveMesh:
 			bad_prim += 1
 			continue
+		var nm := String(mi.name)
+		for banned in forbidden:
+			if nm.begins_with(banned):
+				forbidden_seen.append(nm)
 		for k in families:
-			if String(mi.name).begins_with(k):
+			if nm.begins_with(k):
 				seen[k] = true
+		if bay_node != null and mi.get_parent() == bay_node:
+			var local_box: AABB = mi.transform * mi.mesh.get_aabb()
+			if local_box.intersects(void_box):
+				void_hits += 1
 		for si in mi.mesh.get_surface_count():
 			var mat := mi.get_active_material(si)
 			if not (mat is BaseMaterial3D) or not mat.has_meta("look_hull"):
 				bad_mat += 1
+			elif mat.resource_name == "p3_sun_window" or mat.resource_name.begins_with("p3_sun_window."):
+				var bm := mat as BaseMaterial3D
+				if bm.emission_enabled and bm.emission_texture != null and bm.emission_energy_multiplier <= 1.05:
+					if nm.begins_with("bay_control_tower"):
+						sun_win_parts["bay_control_tower"] = true
+					elif nm.begins_with("bay_service_module"):
+						sun_win_parts["bay_service_module"] = true
 	for node in batches:
 		var mmi := node as MultiMeshInstance3D
 		var mm := mmi.multimesh
@@ -365,9 +396,19 @@ func _check_authored_bay(stage: Podium) -> void:
 			bad_prim += 1
 			continue
 		total_instances += mm.instance_count
+		var nm := String(mmi.name)
+		for banned in forbidden:
+			if nm.begins_with(banned):
+				forbidden_seen.append(nm)
 		for k in families:
-			if String(mmi.name).begins_with(k):
+			if nm.begins_with(k):
 				seen[k] = true
+		if bay_node != null and mmi.get_parent() == bay_node:
+			var mesh_aabb := mm.mesh.get_aabb()
+			for idx in mm.instance_count:
+				var inst_box: AABB = mm.get_instance_transform(idx) * mesh_aabb
+				if inst_box.intersects(void_box):
+					void_hits += 1
 		for si in mm.mesh.get_surface_count():
 			var mat := mmi.material_override if mmi.material_override != null else mm.mesh.surface_get_material(si)
 			if not (mat is BaseMaterial3D) or not mat.has_meta("look_hull"):
@@ -376,8 +417,12 @@ func _check_authored_bay(stage: Podium) -> void:
 	check(not batches.is_empty(), "shipyard bay batches repeated authored trusses (%d batches)" % batches.size())
 	check(bad_prim == 0, "shipyard bay contains zero PrimitiveMesh/BoxMesh fallbacks (%d)" % bad_prim)
 	check(bad_mat == 0, "every shipyard bay surface carries an authored hull-finish material (%d missing)" % bad_mat)
-	check(seen.size() == 14, "all key authored bay part families are placed (%d/14)" % seen.size())
-	# Run 2 framing check: all top-rail amber beacons and red tower beacons stay uncropped below y = 0 at rest pitch.
+	check(seen.size() == families.size(), "all zero-G orbital drydock part families are placed (%d/%d)" % [seen.size(), families.size()])
+	check(forbidden_seen.is_empty(), "no gravity turntable pedestal or hook crane parts remain (%s)" % str(forbidden_seen))
+	check(void_hits == 0, "central zero-G space void beneath the ship stays completely open (%d hits)" % void_hits)
+	check(sun_win_parts.has("bay_control_tower") and sun_win_parts.has("bay_service_module"),
+		"control tower and service gallery carry Run 3B multi-tone p3_sun_window emission textures (%s)" % str(sun_win_parts.keys()))
+	# Framing check: all top-rail amber beacons and red tower beacons stay uncropped below y = 0 at rest pitch.
 	var cam := stage._camera
 	var rect := cam.get_viewport().get_visible_rect()
 	if rect.size.x > 0.0 and rect.size.y > 0.0:

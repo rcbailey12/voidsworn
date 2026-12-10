@@ -412,7 +412,8 @@ static func _bay_kit() -> Dictionary:
 			var mat: Material = src.get_active_material(i)
 			if mat != null:
 				mat = Look.hull(mat, "voidsworn", true)
-				if mat is BaseMaterial3D and (mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
+				var is_window := mat is BaseMaterial3D and (mat.resource_name == "p3_sun_window" or mat.resource_name.begins_with("p3_sun_window."))
+				if mat is BaseMaterial3D and not is_window and (mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
 					(mat as BaseMaterial3D).vertex_color_use_as_albedo = true
 				mesh.surface_set_material(i, mat)
 			mats.append(mat)
@@ -476,15 +477,17 @@ static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vec
 	var scale_v := Vector3(ws, ws, seg_len)
 	for i in count:
 		var mid := a.lerp(b, (float(i) + 0.5) / float(count))
-		if batches != null and not batches.is_empty() or part_name in ["bay_truss_unit", "bay_keel_rail"]:
+		if batches != null and not batches.is_empty() or part_name in ["bay_truss_unit", "bay_keel_rail", "bay_orbital_brace"]:
 			_bay_batch_add(batches, part_name, mid, scale_v, basis_v)
 		else:
 			_bay_part(parent, kit, part_name, mid, scale_v, basis_v)
 
 
 func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
-	# Issue 3296 (R362, RULEBOOK 6.9a): authored Blender bay kit in the Sunward ship finish, placed at the exact
-	# layout positions passed in issue 3136 (look_3136_r3.md). No map3d_props.gd BoxMesh truss or slab remains.
+	# Issue 3598 (refs 3296, 2910, 2924): authored zero-G orbital drydock kit in Sunward Run 3B finish.
+	# No gravity turntable plate, floor pedestal, or planetary hoist crane: the ship floats free in open
+	# space inside the orbital truss cage, framed by cantilevered magnetic mooring pylons, a rail-mounted
+	# zero-G robotic welder gantry, and articulated umbilical booms.
 	var kit := _bay_kit()
 	var k := _bounds.get_longest_axis_size() / BAY_SHIP
 	if is_instance_valid(_bay_root):
@@ -502,9 +505,10 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 	var batches := {}
 	var floor_y := -1.7
 	var back := -3.6
-	var near := 4.6   # the slipway runs on toward the camera and out of the bottom of the frame
+	var near := 4.6   # outer orbital spine rails run forward toward camera out of the bottom frame
 	var mid_y := floor_y + (top - floor_y) * 0.56
-	# the back gantry: five posts, rails at the deck, mid level and top, with bolted intersection joints
+	var inner_rail_x := maxf(2.15, side - 0.82)
+	# Rear orbital bulkhead space-truss frame: five posts, three horizontal rails, and bolted joints
 	for i in 5:
 		var x := -side + i * side * 0.5
 		_bay_span(bay, kit, "bay_truss_unit", Vector3(x, floor_y, back), Vector3(x, top, back), 0.30, 0.26, 5, batches)
@@ -513,47 +517,53 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 			_bay_batch_add(batches, "bay_truss_joint", Vector3(x, jy, back), js)
 	for y: float in [floor_y, mid_y, top]:
 		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, y, back), Vector3(side, y, back), 0.26, 0.26, -1, batches)
-	# the side frames: a post each side at mid bay, the overhead rails running forward over the hull, cross girders
+	# Side orbital frames, overhead cross-girders, and diagonal corner space-frame braces
 	for sx in [-1.0, 1.0]:
 		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, floor_y, -1.0), Vector3(sx * side, top, -1.0), 0.26, 0.26, 5, batches)
 		_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, top, back), Vector3(sx * side, top, 1.6), 0.26, 0.26, -1, batches)
 		_bay_batch_add(batches, "bay_truss_joint", Vector3(sx * side, top, -1.0), Vector3.ONE * 0.90)
 		_bay_batch_add(batches, "bay_truss_joint", Vector3(sx * side, top, 1.2), Vector3.ONE * 0.85)
+		_bay_batch_add(batches, "bay_truss_joint", Vector3(sx * side, floor_y, -1.0), Vector3.ONE * 0.90)
+		_bay_span(bay, kit, "bay_orbital_brace", Vector3(sx * side, top - 0.65, -1.0), Vector3(sx * (side - 0.65), top, -1.0), 0.16, 0.16, 1, batches)
+		_bay_span(bay, kit, "bay_orbital_brace", Vector3(sx * side, floor_y + 0.72, -1.0), Vector3(sx * inner_rail_x, floor_y, -1.0), 0.16, 0.16, 1, batches)
 	for z: float in [-1.0, 1.2]:
 		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, top, z), Vector3(side, top, z), 0.22, 0.26, -1, batches)
-	# the slipway deck: heavy keel track rails, cross trusses and tiled ribbed walkways so nothing ends in mid air
-	var rails := [-side, -0.9, 0.0, 0.9, side]
-	if side > 4.2:
-		rails.append_array([-(side + 0.9) * 0.5, (side + 0.9) * 0.5])
-	for sx: float in rails:
-		_bay_span(bay, kit, "bay_keel_rail", Vector3(sx, floor_y, back), Vector3(sx, floor_y, near), 0.24, 0.26, -1, batches)
-	for z: float in [back, -1.0, 0.0, 1.4, 3.8]:
-		_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, floor_y, z), Vector3(side, floor_y, z), 0.22, 0.26, -1, batches)
+	# Open zero-G lower perimeter spine rails and flanking tie-beams (wide-open space void directly beneath the ship)
+	for sx in [-1.0, 1.0]:
+		_bay_span(bay, kit, "bay_keel_rail", Vector3(sx * side, floor_y, back), Vector3(sx * side, floor_y, near), 0.24, 0.26, -1, batches)
+		_bay_span(bay, kit, "bay_keel_rail", Vector3(sx * inner_rail_x, floor_y, back), Vector3(sx * inner_rail_x, floor_y, near), 0.22, 0.26, -1, batches)
+		for tz: float in [-1.8, -0.2, 1.4, 3.6]:
+			_bay_span(bay, kit, "bay_truss_unit", Vector3(sx * side, floor_y, tz), Vector3(sx * inner_rail_x, floor_y, tz), 0.20, 0.26, 1, batches)
+			_bay_batch_add(batches, "bay_truss_joint", Vector3(sx * inner_rail_x, floor_y, tz), Vector3.ONE * 0.76)
+	_bay_span(bay, kit, "bay_truss_unit", Vector3(-side, floor_y, 3.6), Vector3(side, floor_y, 3.6), 0.20, 0.26, -1, batches)
+	# Narrow zero-G perimeter mag-track service strips along rear gallery and outer flanks only
 	var nw_back := maxi(1, int(round(side * 2.0)))
 	var back_seg := (side * 2.0) / float(nw_back)
 	for i in nw_back:
 		var wx := -side + (float(i) + 0.5) * back_seg
-		_bay_batch_add(batches, "bay_walkway_panel", Vector3(wx, floor_y + 0.16, back + 0.5), Vector3(back_seg, 1.0, 0.72))
+		_bay_batch_add(batches, "bay_walkway_panel", Vector3(wx, floor_y + 0.14, back + 0.42), Vector3(back_seg, 1.0, 0.62))
 	var nw_side := maxi(1, int(round(near - back)))
 	var side_seg := (near - back) / float(nw_side)
+	var flank_mid_x := (side + inner_rail_x) * 0.5
+	var flank_w := clampf((side - inner_rail_x) * 0.68, 0.42, 0.58)
 	for sx in [-1.0, 1.0]:
 		for i in nw_side:
 			var wz := back + (float(i) + 0.5) * side_seg
-			_bay_batch_add(batches, "bay_walkway_panel", Vector3(sx * (side - 0.55), floor_y + 0.16, wz), Vector3(0.58, 1.0, side_seg))
+			_bay_batch_add(batches, "bay_walkway_panel", Vector3(sx * flank_mid_x, floor_y + 0.14, wz), Vector3(flank_w, 1.0, side_seg))
 	_bay_flush_batches(bay, kit, batches)
-	# the cradle: geared turntable with keel chocks and rim lamps on a fluted pedestal and four hydraulic struts,
-	# bolted to the armored deck pad over the inner keel rails and center spine
-	var keel := -_bounds.size.y * 0.5 / k
-	var table_y := keel - 0.07
-	var pad_y := floor_y + 0.17
-	_bay_part(bay, kit, "bay_deck_pad", Vector3(0.0, pad_y, 0.0))
-	_bay_part(bay, kit, "bay_turntable", Vector3(0.0, table_y, 0.0))
-	_bay_part(bay, kit, "bay_pedestal", Vector3(0.0, (table_y + pad_y) * 0.5, 0.0), Vector3(1.0, maxf(0.15, table_y - pad_y), 1.0))
-	for a in 4:
-		var d := Vector3(cos(PI * 0.25 + a * PI * 0.5), 0.0, sin(PI * 0.25 + a * PI * 0.5))
-		var foot := Vector3(signf(d.x) * 0.90, pad_y + 0.06, signf(d.z) * 0.75)
-		_bay_span(bay, kit, "bay_strut", Vector3(0.0, table_y - 0.08, 0.0) + d * 0.75, foot, 0.10, 0.10, 1)
-	# plated control towers with lit windows and caged red beacons mounted on the outboard front roof crown (clear of overhead rails)
+	# Four cantilevered zero-G magnetic mooring pylons anchored to the outer perimeter spine rails,
+	# reaching into the edge of the open space abyss below the free-floating ship (top y <= -1.05)
+	var outrigger_len := clampf(inner_rail_x - 2.20, 0.48, 0.85)
+	for sx in [-1.0, 1.0]:
+		for pz: float in [-1.80, 1.40]:
+			var rail_pt := Vector3(sx * inner_rail_x, floor_y, pz)
+			var tip_pt := Vector3(sx * (inner_rail_x - outrigger_len), floor_y, pz)
+			var out_basis := Basis.looking_at((tip_pt - rail_pt).normalized(), Vector3.UP)
+			_bay_part(bay, kit, "bay_outrigger_arm", rail_pt, Vector3(1.0, 1.0, outrigger_len), out_basis)
+			var pylon_pos := Vector3(sx * (inner_rail_x - outrigger_len * 0.94), floor_y + 0.10, pz)
+			var to_center := Vector3(-pylon_pos.x, 0.0, -pylon_pos.z).normalized()
+			_bay_part(bay, kit, "bay_mooring_pylon", pylon_pos, Vector3.ONE, Basis.looking_at(to_center, Vector3.UP))
+	# Plated control towers with Run 3B recessed multi-tone viewports and caged red beacons on outboard crowns
 	var tower_h := maxf(1.0, top - floor_y - 0.2)
 	for sx in [-1.0, 1.0]:
 		_bay_part(bay, kit, "bay_control_tower",
@@ -562,16 +572,29 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 		_bay_part(bay, kit, "bay_beacon_red",
 			Vector3(sx * (side + 0.62), top - 0.05, back + 0.18),
 			Vector3.ONE * 0.88)
-	_bay_part(bay, kit, "bay_service_module", Vector3(-0.9, mid_y, back - 0.4))
+	# Maintenance telemetry gallery seated cleanly above the mid-back girder so all Run 3B viewports stay unobstructed
+	_bay_part(bay, kit, "bay_service_module", Vector3(-0.9, mid_y + 0.22, back - 0.4))
 	for i in 3:
 		_bay_part(bay, kit, "bay_roof_plate", Vector3(-side * 0.6 + i * side * 0.6, top + 0.05, back + 0.7))
-	# overhead bridge crane trolley, twin hoist cables, and armored docking grapple block (clear of the Hollow Sun)
-	var cx := 1.3
-	var hoist_top := top - 0.30
-	var hoist_bot := top * 0.40
-	_bay_part(bay, kit, "bay_crane_trolley", Vector3(cx, top - 0.20, -1.0))
-	_bay_part(bay, kit, "bay_hoist_cable", Vector3(cx, (hoist_top + hoist_bot) * 0.5, -1.0), Vector3(1.0, maxf(0.1, hoist_top - hoist_bot), 1.0))
-	_bay_part(bay, kit, "bay_crane_hook", Vector3(cx, hoist_bot - 0.08, -1.0))
+	# Zero-G rail-mounted robotic orbital welder gantry (clamped to front overhead girder, leaning left away from Hollow Sun)
+	var welder_x := clampf(side * 0.29, 0.88, 1.12)
+	_bay_part(bay, kit, "bay_welder_gantry", Vector3(welder_x, top, -1.0))
+	# Articulated zero-G umbilical booms reaching inward from overhead, side posts, and lower-rear posts (strictly clear of orbit)
+	var up_origin := Vector3(-clampf(side * 0.39, 1.18, 1.52), top - 0.02, -1.0)
+	var up_target := Vector3(-clampf(side * 0.22, 0.68, 0.84), top - 0.88, -0.32)
+	var up_span := up_target - up_origin
+	_bay_part(bay, kit, "bay_umbilical_arm", up_origin, Vector3(0.92, 0.92, up_span.length()), Basis.looking_at(up_span.normalized(), Vector3.UP))
+	var side_reach := clampf(side - 2.95, 0.36, 0.94)
+	var left_origin := Vector3(-side, 0.22, -1.0)
+	var left_span := Vector3(-side + side_reach, 0.05, -0.78) - left_origin
+	_bay_part(bay, kit, "bay_umbilical_arm", left_origin, Vector3(0.92, 0.92, left_span.length()), Basis.looking_at(left_span.normalized(), Vector3.UP))
+	var right_origin := Vector3(side, -0.15, -1.0)
+	var right_span := Vector3(side - side_reach, -0.02, -0.78) - right_origin
+	_bay_part(bay, kit, "bay_umbilical_arm", right_origin, Vector3(0.92, 0.92, right_span.length()), Basis.looking_at(right_span.normalized(), Vector3.UP))
+	for sx in [-1.0, 1.0]:
+		var rear_origin := Vector3(sx * side * 0.5, -0.45, back)
+		var rear_span := Vector3(sx * side * 0.44, -0.38, back + 0.72) - rear_origin
+		_bay_part(bay, kit, "bay_umbilical_arm", rear_origin, Vector3(0.85, 0.85, rear_span.length()), Basis.looking_at(rear_span.normalized(), Vector3.UP))
 	# caged amber running lights seated flush on the top back rail joints so full domes and cage caps sit cleanly inside frame
 	for i in 3:
 		_bay_part(bay, kit, "bay_beacon_amber",
