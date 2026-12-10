@@ -295,7 +295,7 @@ func _dialog_box() -> StyleBoxFlat:
 # names wrap. Esc or Done saves and closes. Changing the UI scale rebuilds the panel and keeps focus on that row.
 const SETTINGS_LAYOUT := [   # [section, column, rows]
 	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["slider", "Effects volume", "effects_volume"], ["slider", "Tactical cues volume", "tactical_volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
-	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["toggle", "Teaching tips", "tips"]]],
+	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["choice", "Battle deck", "battle_deck_collapsed"], ["toggle", "Teaching tips", "tips"]]],
 	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "World texture compression", "world_bc7"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
 	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"], ["choice", "Height lines", "height_lines_always"]]],
 ]
@@ -315,6 +315,7 @@ const SETTINGS_CHOICES := {
 	# issue 1780: today's default first; TAA was its own toggle; FSR 2.2 draws the battle with its own temporal AA
 	"battle_aa": [["default", "Default"], ["taa", "Temporal AA"], ["fsr2_native", "FSR 2.2 Native AA"], ["fsr2_quality", "FSR 2.2 Quality"]],
 	"fps_cap": [[0.0, "Off"], [60.0, "60"], [120.0, "120"], [144.0, "144"]],
+	"battle_deck_collapsed": [[false, "Full"], [true, "Compact"]],
 }
 const SLIDER_DEFAULTS := {"effects_volume": 1.0, "tactical_volume": 1.0}   # issue 2034: the mix as it was; the others start at 0.7
 var _settings_focus := ""   # the setting whose control takes focus when the panel is rebuilt (the UI scale row)
@@ -408,7 +409,7 @@ func _settings() -> void:
 
 func _settings_column() -> VBoxContainer:
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", s(8))
+	col.add_theme_constant_override("separation", s(6))
 	col.custom_minimum_size.x = s(440)
 	col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	return col

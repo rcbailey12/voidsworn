@@ -2,11 +2,13 @@ extends Control
 ## Packs the full plates and pip markers near their ships without covering the HUD.
 
 const GS = preload("res://ui/theme/glass_shell.gd")
+const H5 = preload("res://ui/theme/h5_theme.gd")
 const Plate = preload("res://ui/battle/ship_plate.gd")
 
 var plates := {}
 var hidden_count := 0
 var _target := Rect2()
+var _target_firing := false
 
 
 func _init() -> void:
@@ -73,7 +75,7 @@ func overlap_count() -> int:
 	return count
 
 
-func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2()) -> void:
+func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2(), target_firing := false) -> void:
 	var gap := maxf(3.0, 5.0 * k)
 	var area := Rect2(Vector2.ONE * gap, viewport_size - Vector2.ONE * gap * 2.0)
 	var taken := blockers.duplicate()
@@ -104,8 +106,9 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 		else:
 			p.hide()
 			hidden_count += 1
-	if _target != target_box:
+	if _target != target_box or _target_firing != target_firing:
 		_target = target_box
+		_target_firing = target_firing
 		queue_redraw()
 
 
@@ -153,14 +156,19 @@ func _slide(r: Rect2, taken: Array, area: Rect2, axis: int, sign_dir: float, gap
 	return Rect2()
 
 
+func target_bracket_rect() -> Rect2:
+	return _target
+
+
+func is_target_bracket_firing() -> bool:
+	return _target.has_area() and _target_firing
+
+
 func _draw() -> void:
 	if not _target.has_area():
 		return
-	for dx in [0.0, 1.0]:
-		for dy in [0.0, 1.0]:
-			var corner := _target.position + _target.size * Vector2(dx, dy)
-			var arm := (_target.size * 0.22).clamp(Vector2(5, 5), Vector2(15, 15))
-			var ends := [corner + Vector2(arm.x * (1.0 - 2.0 * dx), 0), corner + Vector2(0, arm.y * (1.0 - 2.0 * dy))]
-			for end in ends:
-				draw_line(corner, end, GS.INK, 4.0)
-				draw_line(corner, end, GS.TEXT, 2.0)
+	var box := _target
+	if box.size.x < 32.0 or box.size.y < 32.0:
+		var sz := Vector2(maxf(32.0, box.size.x), maxf(32.0, box.size.y))
+		box = Rect2(box.get_center() - sz * 0.5, sz)
+	draw_style_box(H5.target_brackets_box(_target_firing), box)

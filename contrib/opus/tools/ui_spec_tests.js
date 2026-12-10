@@ -311,13 +311,15 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   for (const f of battleUi) check(!/#c8f53a/i.test(read(f)), `${f} writes no lime hex (the hidden shell is gone, issue 578)`);
   check(/const EMBER := GS\.MAP_EMBER/.test(led) && /const GLACIER := GS\.GLACIER/.test(led) && /const GLACIER := Color\("#92b8e8"\)/.test(gsh3), 'the sheet takes ember and Glacier (#92b8e8) from glass_shell.gd');
   check(!/GILT|GS\.SHIELD\b|#c8f53a|#4fc4ff|corner_radius|shadow/.test(led), 'no lime, no old shield cyan, no rounded corners and no shadows on the sheet');
-  const shieldReadouts = ['_integrity', '_target_block', '_fleet_bars'].map(name => (led.match(new RegExp(`func ${name}\\([\\s\\S]*?\\n(?=func )`)) || [''])[0]);
+  const shieldReadouts = ['_integrity_header', '_integrity', '_fleet_bars'].map(name => (led.match(new RegExp(`func ${name}\\([\\s\\S]*?\\n(?=func )`)) || [''])[0]);
   const glacierUses = led.split('\n').filter(l => /GLACIER/.test(l) && !/^\s*#|^const /.test(l));
-  check(glacierUses.length >= 2 && glacierUses.every(l => shieldReadouts.some(s => s.includes(l))), 'Glacier is used only for shields, including the target split and fleet bars');
+  check(glacierUses.length >= 2 && glacierUses.every(l => shieldReadouts.some(s => s.includes(l))), 'Glacier is used only for shields, including the ship header, bar and fleet bars');
   const brand = read('godot/ui/battle/brand.gd');
-  check(/Brand\.keel_faces\(\)/.test(led) && /GS\.sheet_name\(\).*GS\.sheet_body\(\).*GS\.sheet_medium\(\).*GS\.num\(\)/.test(brand), 'KEEL uses the brand faces (Big Shoulders, Barlow, Azeret Mono)');
-  check(/func _action_box\(/.test(led) && /px\(56\)/.test(led) && /maxf\(2\.0, px\(2\)\)/.test(led), 'the one box is the 56 px square ember action, a 2 px outline');
-  check(/func _paint_veil\(/.test(led) && /func dark_at\(/.test(led) && /KEEL_VEIL := 0\.94/.test(brand), 'the shelf sits on a smooth veil, and the check reads its strength');
+  check(/Brand\.keel_faces\(\)/.test(led) && /GS\.sheet_name\(\).*GS\.sheet_body\(\).*GS\.sheet_medium\(\).*GS\.num\(\)/.test(brand), 'H8 battle HUD uses the brand faces (Big Shoulders, Barlow, Azeret Mono)');
+  check(/func _action_box\(/.test(led) && /"ember"/.test(led) && /H5\.ember_box/.test(led), 'the one saturated ember action button uses authored machined bevel art (R570)');
+  check(/var deck_collapsed := false/.test(led) && /"deck_collapse"/.test(led) && /"deck_collapse":/.test(bg) && /"battle_deck_collapsed"/.test(read('godot/main/main.gd')), 'H8-1 collapses to H8-5 via deck_collapse and persists battle_deck_collapsed in settings (issue 3370)');
+  check(/func _paint_veil\(/.test(led) && /func dark_at\(/.test(led) && /KEEL_VEIL := 0\.94/.test(brand), 'the deck and log report their darkening for readability contrast checks');
+  check(fs.existsSync(path.join(ROOT, 'godot/ui/battle/target_card.gd')) && /headless\|ui\/battle\/test\/h5_h6b_hud_check\.gd\|/.test(read('godot/tools/ci/godot_checks.txt')), 'H6-B target card and its headless check exist and are registered (R570, issue 3350)');
   // issue 1374 (R362): board colours come from the one line style's role table (godot/render/line_style.gd)
   const lineStyle = read('godot/render/line_style.gd');
   check(/HOVER_RING: Color = LS\.ROLE\["hover"\]/.test(board) && /"hover": Color\(1\.0, 0\.541, 0\.227/.test(lineStyle) && !/0\.78, 0\.96, 0\.23/.test(board + sv + bg + lineStyle), 'the hovered hex and the ring under the ship that is up are ember on the 3D board (lime retired, R191)');

@@ -9,6 +9,7 @@ const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
+const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 
 # the orders sheet palette (glass_shell.gd, R176; Glacier R210)
@@ -67,6 +68,7 @@ var log_text: RichTextLabel
 var log_open := false
 var log_enabled := true
 var log_collapsed := false
+var deck_collapsed := false
 var _log_follow_folded := false
 var banner_lbl: Label
 var tip: PanelContainer
@@ -95,7 +97,8 @@ var legend: PanelContainer
 var legend_open := false
 var _legend := {}                   # {title, desc, rows: [[name, colour, effect]]}
 
-var ledger                          # the orders sheet (ledger.gd): what the player sees
+var ledger                          # the H8 split-corner deck and fleet rail (ledger.gd): what the player sees
+var target_card: TargetCard         # the H6-B hover readout and pinned target card (target_card.gd)
 const CommsBanner := preload("res://ui/battle/comms_banner.gd")
 var comms: CommsBanner
 var comms_still := false
@@ -150,6 +153,7 @@ func _build_all() -> void:
 	root.add_child(floats_root)
 	_build_log()
 	_build_ledger()
+	_build_target_card()
 	_build_banner()
 	_build_chip()
 	_build_legend()
@@ -162,7 +166,7 @@ func _build_all() -> void:
 		comms.get_parent().remove_child(comms)
 	root.add_child(comms)
 	# the full log (L) sits over the sheet's corner; the banner, toasts, tips and dialogs over everything
-	root.move_child(log_panel, ledger.get_index() + 1)
+	root.move_child(log_panel, target_card.get_index() + 1)
 
 
 # the orders sheet: every setter hands it its data (ledger.gd lays it out and draws it)
@@ -175,10 +179,23 @@ func _build_ledger() -> void:
 	ledger.log_enabled = log_enabled
 	ledger.log_collapsed = log_collapsed or _log_follow_folded
 	ledger.log_follow_folded = _log_follow_folded
+	ledger.deck_collapsed = deck_collapsed
 	ledger.act.connect(func(n: String, arg: Variant) -> void: action.emit(n, arg))
 	ledger.hover_tip.connect(_ledger_tip)
 	# the board's hover tip belongs to the board: it goes when the pointer comes onto the sheet (the board gets no motion there)
-	ledger.mouse_entered.connect(func() -> void: tip.visible = false)
+	ledger.mouse_entered.connect(func() -> void:
+		tip.visible = false
+		clear_hover_ship())
+
+
+func _build_target_card() -> void:
+	target_card = TargetCard.new()
+	target_card.name = "H6BTargetCard"
+	target_card.k = k
+	root.add_child(target_card)
+	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
+	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
+	target_card.hover_tip.connect(_ledger_tip)
 
 
 # The window changed size: build every part again at the new scale and put back what each part showed. The battle log's
@@ -195,6 +212,12 @@ func _rebuild() -> void:
 		"tip": tip_text.text if tip != null and tip.visible else ""}
 	var fleet_page: int = ledger.fleet_page
 	var fleet_id: String = ledger._fleet_id
+	var keep_pin := target_card.pinned_data.duplicate(true) if target_card != null and target_card.is_pinned() else {}
+	var keep_pin_at := target_card.pinned_anchor if target_card != null else Vector2.ZERO
+	var keep_pin_box := target_card.pinned_ship_rect if target_card != null else Rect2()
+	var keep_hov := target_card.hover_data.duplicate(true) if target_card != null and not target_card.hover_data.is_empty() else {}
+	var keep_hov_at := target_card.hover_anchor if target_card != null else Vector2.ZERO
+	var keep_hov_box := target_card.hovered_ship_rect if target_card != null else Rect2()
 	# N5 (#282): a rebuild while the menu is open keeps its keyboard row. Read the row before the menu is thrown away.
 	var keep_row := -1
 	if menu != null and is_instance_valid(menu):
@@ -221,6 +244,10 @@ func _rebuild() -> void:
 	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_nemesis", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
 		if _last.has(key):
 			callv(key, _last[key])
+	if not keep_pin.is_empty():
+		pin_target(keep_pin, keep_pin_at, keep_pin_box)
+	if not keep_hov.is_empty():
+		set_hover_ship(keep_hov, keep_hov_at, keep_hov_box)
 	if _last.has("show_tipcard"):
 		callv("show_tipcard", _last["show_tipcard"])
 	if _last.has("show_end"):
@@ -453,6 +480,8 @@ func set_playing(on: bool) -> void:
 		return
 	ledger.playing = on
 	ledger.mark()
+	if on and target_card != null:
+		target_card.clear_hover()
 
 
 func set_panel(info: Dictionary) -> void:
@@ -500,7 +529,7 @@ func _show_dtip() -> void:
 
 
 func keys_text() -> String:
-	return "[font_size=%d][color=#a7b09d]Plan the ship's turn on its ghost: click a blue hex to move the ghost, [b]Q[/b]/[b]E[/b] turn it, click enemies to aim the guns that bear from it. Click the hex or a target again (or [b]Enter[/b]) and it all plays out at once. [b]1[/b]-[b]6[/b] pick one weapon, [b]B[/b] brace, [b]X[/b] ram, [b]G[/b] board, [b]C[/b] Command, [b]Tab[/b] next ship, [b]Space[/b] end ship, [b]Backspace[/b] take back the plan's last step (after a move has played, the last move or turn, until the ship fires), [b]Esc[/b] clear the plan. In the enemy turn [b]Enter[/b] or [b]Space[/b] hurries. [b]K[/b] skips more cut-ins of the current routine shot kind or stops routine enemy camera follow for this battle. Right-drag orbit, left-drag or WASD pan, wheel zoom, [b]T[/b] top-down, [b]R[/b] threat map, [b]V[/b] firing arcs, [b]F[/b] focus, [b]Z[/b] tactical grid, [b]L[/b] full log, [b]Home[/b] reset view.[/color][/font_size]" % s(17)
+	return "[font_size=%d][color=#a7b09d]Plan the ship's turn on its ghost: click a blue hex to move the ghost, [b]Q[/b]/[b]E[/b] turn it, click an enemy to pin its target card and aim the guns that bear from it (close the card with X, [b]Esc[/b], empty space, or clicking that ship again). Click the planned hex again, click Fire, or press [b]Enter[/b] and it all plays out at once. [b]1[/b]-[b]6[/b] pick one weapon, [b]B[/b] brace, [b]X[/b] ram, [b]G[/b] board, [b]C[/b] Command, [b]Tab[/b] next ship, [b]Space[/b] end ship, [b]Backspace[/b] take back the plan's last step (after a move has played, the last move or turn, until the ship fires), [b]Esc[/b] clear the plan. In the enemy turn [b]Enter[/b] or [b]Space[/b] hurries. [b]K[/b] skips more cut-ins of the current routine shot kind or stops routine enemy camera follow for this battle. Right-drag orbit, left-drag or WASD pan, wheel zoom, [b]T[/b] top-down, [b]R[/b] threat map, [b]V[/b] firing arcs, [b]F[/b] focus, [b]Z[/b] tactical grid, [b]L[/b] full log, [b]Home[/b] reset view.[/color][/font_size]" % s(17)
 
 
 
@@ -511,6 +540,107 @@ func set_target(info: Dictionary) -> void:
 	_last["set_target"] = [info]
 	ledger.target = info
 	ledger.mark()
+	if target_card != null and target_card.is_pinned():
+		var tid := str(info.get("id", ""))
+		if tid != "" and tid == target_card.pinned_id:
+			target_card.set_pinned_ship(info, target_card.pinned_anchor, target_card.pinned_ship_rect)
+
+
+# ---------------------------------------------------------------- H6-B hover readout & pinned target card (R570)
+
+func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
+	if target_card == null:
+		return
+	var hid := str(info.get("id", ""))
+	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing \
+			or (target_card.is_pinned() and hid != "" and hid == target_card.pinned_id) \
+			or target_card.is_pointer_over_card():
+		target_card.clear_hover()
+		return
+	if tip != null:
+		tip.visible = false
+	target_card.set_hover_ship(info, anchor, ship_box)
+	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
+
+
+func clear_hover_ship() -> void:
+	if target_card != null:
+		target_card.clear_hover()
+
+
+func pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
+	if target_card == null:
+		return
+	if info.is_empty():
+		unpin_target()
+		return
+	if tip != null:
+		tip.visible = false
+	if dtip != null:
+		dtip.visible = false
+	target_card.set_pinned_ship(info, anchor, ship_box)
+	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
+
+
+func unpin_target() -> void:
+	if target_card != null:
+		target_card.unpin()
+
+
+func pinned_target_id() -> String:
+	return target_card.pinned_id if target_card != null else ""
+
+
+func is_target_pinned() -> bool:
+	return target_card != null and target_card.is_pinned()
+
+
+## H6-B ship click toggle: clicking a new ship pins its card (replacing any previous card);
+## clicking the same ship again closes it.
+func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
+	if target_card == null:
+		return false
+	var uid := str(info.get("id", ""))
+	if uid != "" and uid == target_card.pinned_id:
+		unpin_target()
+		return false
+	pin_target(info, anchor, ship_box)
+	return target_card.is_pinned()
+
+
+func handle_escape() -> bool:
+	if target_card != null and target_card.is_pinned():
+		unpin_target()
+		return true
+	return false
+
+
+func handle_empty_click(p: Vector2) -> bool:
+	if target_card != null and target_card.is_pinned() and not over_ui(p):
+		unpin_target()
+		return true
+	return false
+
+
+func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_box := Rect2(), hovered_box := Rect2()) -> void:
+	if target_card == null or not root:
+		return
+	if not target_card.is_pinned() and target_card.hover_data.is_empty():
+		return
+	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
+
+
+func _target_card_blockers() -> Array:
+	var out: Array = []
+	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
+		ledger.ensure_layout()
+		out.append_array(ledger.blockers)
+	for p in [log_panel, tipcard, legend] + bars:
+		if p != null and is_instance_valid(p) and (p as Control).is_visible_in_tree():
+			out.append((p as Control).get_global_rect())
+	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
+		out.append(comms.get_global_rect())
+	return out
 
 
 # ---------------------------------------------------------------- 1 Move and 3 End (from the activation card)
@@ -608,6 +738,17 @@ func set_log_preferences(enabled: bool, collapsed: bool) -> void:
 		ledger.mark()
 
 
+func set_deck_collapsed(collapsed: bool) -> void:
+	if deck_collapsed == collapsed and (ledger == null or ledger.deck_collapsed == collapsed):
+		return
+	deck_collapsed = collapsed
+	if ledger != null:
+		ledger.deck_collapsed = collapsed
+		ledger.mark()
+	if root != null:
+		_layout()
+
+
 func _full_log_visible() -> bool:
 	return log_open and not _log_follow_folded and not bool(_last.get("letterbox", false))
 
@@ -636,8 +777,9 @@ func _layout_log() -> void:
 		return
 	ledger.ensure_layout()
 	var vs := root.get_viewport_rect().size
-	var bottom: float = ledger.sheet_r.position.y - s(12)
-	var h := minf(vs.y * 0.54, bottom - s(154))
+	var right_top: float = ledger.right_deck_top()
+	var bottom: float = minf(ledger.sheet_r.position.y, right_top) - s(12)
+	var h := minf(vs.y * 0.54, maxf(float(s(140)), bottom - s(154)))
 	var margin := s(Ledger.MARGIN)
 	log_panel.offset_right = -margin
 	log_panel.offset_left = -margin - minf(s(LOG_W), vs.x * 0.75)
@@ -746,7 +888,7 @@ func _build_tip() -> void:
 	root.add_child(dtip)
 
 
-# Keep detail tips off the controls. Shelf tips open upward; corner tips face the board.
+# Keep detail tips off the controls and off any pinned H6-B target card. Shelf tips open upward; corner tips face the board.
 func _ledger_tip(t: String, at: Vector2) -> void:
 	if t == "" or bool(_last.get("letterbox", false)):
 		dtip.visible = false
@@ -755,17 +897,59 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	dtip.visible = true
 	dtip.reset_size()
 	var vs := root.get_viewport_rect().size
+	var pad := float(s(8))
+	var gap := float(s(10))
+	var max_x := maxf(pad, vs.x - dtip.size.x - pad)
+	var max_y := maxf(pad, vs.y - dtip.size.y - pad)
 	var p: Vector2
-	if at.y >= ledger.sheet_r.position.y:
-		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - s(10))
+	var right_top: float = ledger.right_deck_top()
+	if at.x >= vs.x * 0.5 and at.y >= right_top:
+		var top_y: float = right_top
+		if ledger.log_r.has_area() and at.x + dtip.size.x > ledger.log_r.position.x:
+			top_y = minf(top_y, ledger.log_r.position.y)
+		p = Vector2(at.x, top_y - dtip.size.y - gap)
+	elif at.y >= ledger.sheet_r.position.y:
+		p = Vector2(at.x, ledger.sheet_r.position.y - dtip.size.y - gap)
 		if p.x + dtip.size.x > vs.x * 0.67 and ledger.log_r.has_area():
-			p.y = ledger.log_r.position.y - dtip.size.y - s(10)
+			p.y = minf(p.y, ledger.log_r.position.y - dtip.size.y - gap)
 	elif at.x < vs.x * 0.5:
 		p = at + Vector2(s(20), s(28))
 	else:
 		p = Vector2(at.x - dtip.size.x - s(16), at.y - s(6))
-	p.y = clampf(p.y, float(s(8)), maxf(float(s(8)), vs.y - dtip.size.y - s(8)))
-	p.x = clampf(p.x, float(s(8)), maxf(float(s(8)), vs.x - dtip.size.x - s(8)))
+	p = Vector2(clampf(p.x, pad, max_x), clampf(p.y, pad, max_y))
+	var tc_rects: Array[Rect2] = []
+	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
+		tc_rects = target_card.visible_rects()
+	if not tc_rects.is_empty() and _tip_cover(Rect2(p, dtip.size), tc_rects) > 0.0:
+		var deck_avoid: Array = ledger.blockers.duplicate()
+		var cands: Array[Vector2] = [p]
+		for tr: Rect2 in tc_rects:
+			cands.append(Vector2(tr.position.x - dtip.size.x - gap, p.y))
+			cands.append(Vector2(tr.end.x + gap, p.y))
+			cands.append(Vector2(p.x, tr.position.y - dtip.size.y - gap))
+			cands.append(Vector2(p.x, tr.end.y + gap))
+			cands.append(Vector2(tr.position.x - dtip.size.x - gap, tr.position.y))
+			cands.append(Vector2(tr.end.x + gap, tr.position.y))
+		var best_p := p
+		var best_cost := INF
+		var least_p := p
+		var least_pen := INF
+		for raw_c: Vector2 in cands:
+			var cp := Vector2(clampf(raw_c.x, pad, max_x), clampf(raw_c.y, pad, max_y))
+			var cr := Rect2(cp, dtip.size)
+			var tc_cov := _tip_cover(cr, tc_rects)
+			var hud_cov := _tip_cover(cr, deck_avoid)
+			if tc_cov <= 0.0 and hud_cov <= 0.0:
+				var cost := cp.distance_to(p)
+				if cost < best_cost:
+					best_cost = cost
+					best_p = cp
+			else:
+				var pen := tc_cov * 100.0 + hud_cov
+				if pen < least_pen:
+					least_pen = pen
+					least_p = cp
+		p = best_p if best_cost < INF else least_p
 	dtip.position = p.round()
 
 
@@ -811,13 +995,27 @@ func _place_tip() -> void:
 	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
 	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
 		avoid.append_array(plates_root.visible_rects())
-	# Try the cursor's right side, then its left. At each, the candidate tops are the start and the spots just above and
-	# just below every blocker, kept inside the board (t to low). The nearest clear one wins; least covered only when
-	# no clear spot exists (Artoo on PR 3229: a single up-or-down pass could bounce between two plates).
+	# issue 3350 / 3370 (R570): never draw the KEEL hover tip on top of the H6-B target card or hover readout.
+	var tc_rects: Array[Rect2] = []
+	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
+		tc_rects = target_card.visible_rects()
+		avoid.append_array(tc_rects)
+	# Try the cursor's right side, its left side, and positions just clear of any H6-B target card. At each, the
+	# candidate tops are the start and the spots just above and just below every blocker, kept inside the board (t to low).
+	# The nearest clear one wins; least covered only when no clear spot exists (Artoo on PR 3229: a single up-or-down pass
+	# could bounce between two plates). If a card is pinned and no clear position avoids it, hide the tip rather than cover it.
 	var xs: Array = [p.x]
-	var left_x := clampf(_tip_at.x - w - s(18), col.x, maxf(col.x, col.y - w))
-	if absf(left_x - p.x) > 1.0:
-		xs.append(left_x)
+	var max_tip_x := maxf(col.x, col.y - w)
+	var add_x := func(cx: float) -> void:
+		var clamped := clampf(cx, col.x, max_tip_x)
+		for ex: float in xs:
+			if absf(ex - clamped) <= 1.0:
+				return
+		xs.append(clamped)
+	add_x.call(_tip_at.x - w - s(18))
+	for tr: Rect2 in tc_rects:
+		add_x.call(tr.position.x - w - gap)
+		add_x.call(tr.end.x + gap)
 	var hi := maxf(t, low)
 	var size := Vector2(w, h)
 	var best := p
@@ -841,7 +1039,14 @@ func _place_tip() -> void:
 			elif cover < least_cover:
 				least = q
 				least_cover = cover
-	tip.position = (best if best_cost < INF else least).round()
+	var chosen := (best if best_cost < INF else least).round()
+	if not tc_rects.is_empty():
+		var chosen_r := Rect2(chosen, size)
+		for tr: Rect2 in tc_rects:
+			if chosen_r.grow(-1.0).intersects(tr.grow(-1.0)):
+				tip.visible = false
+				return
+	tip.position = chosen
 
 
 func _tip_cover(r: Rect2, avoid: Array) -> float:
@@ -969,16 +1174,9 @@ func _draw_legend() -> void:
 
 # screen rects of the HUD panels a ship name must not sit under
 func hud_blockers() -> Array:
-	var out: Array = []
-	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
-		ledger.ensure_layout()
-		out.append_array(ledger.blockers)
-	for p in [log_panel, tipcard, legend] + bars:
-		if p != null and is_instance_valid(p) and (p as Control).is_visible_in_tree():
-			out.append((p as Control).get_global_rect())
-	# Ship labels can move out of the way, but the banner is never included in over_ui().
-	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
-		out.append(comms.get_global_rect())
+	var out: Array = _target_card_blockers()
+	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.5:
+		out.append_array(target_card.visible_rects())
 	return out
 
 
@@ -988,7 +1186,9 @@ func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
 	var pad := s(28) if padded else 0
 	var area := get_viewport().get_visible_rect().grow(-pad)
 	var covers: Array[Rect2] = []
-	var panels := hud_blockers()
+	# Use fixed HUD panels only (not the transient floating H6-B card) so off-screen enemy edge guides
+	# sit at the real board edge instead of sticking to the side of a pinned target card (issue 3350).
+	var panels := _target_card_blockers()
 	if reserve_shelf:
 		panels.append(ledger.sheet_r)
 	for rect: Rect2 in panels:
@@ -1212,10 +1412,11 @@ func show_menu(title: String, items: Array, row := -1, body := "") -> void:
 	sc.add_child(v)
 	var t := _label(title.to_upper(), 40, S_TEXT, font_name)
 	v.add_child(t)
+	var row_min_h := s(39) if items.size() >= 18 else s(44)
 	for it in items:
 		var bt := _button(str(it[0]), str(it[1]), it[2] if it.size() > 2 else null, it == items[0], true)
 		bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		bt.custom_minimum_size.y = s(44)
+		bt.custom_minimum_size.y = row_min_h
 		v.add_child(bt)
 	if body != "":
 		var bl := _rich(recol(body), 18)
@@ -1259,6 +1460,12 @@ func letterbox(on: bool) -> void:
 		if c != null:
 			c.modulate.a = 0.0 if on else 1.0
 			c.mouse_filter = Control.MOUSE_FILTER_IGNORE if on else Control.MOUSE_FILTER_STOP
+	if target_card != null:
+		target_card.modulate.a = 0.0 if on else 1.0
+		if target_card.pinned_card != null:
+			target_card.pinned_card.mouse_filter = Control.MOUSE_FILTER_IGNORE if on else Control.MOUSE_FILTER_STOP
+		if on:
+			target_card.clear_hover()
 	# the open full log's own Close and scroll bar would still take clicks under a transparent parent: it steps out of the
 	# cut-in whole and comes back open (Artoo on PR 1601)
 	if log_panel != null:
@@ -1416,9 +1623,10 @@ func _layout() -> void:
 		comms.place(ledger.comms_slot, k, comms_still, ledger.visible and not log_open
 			and not is_instance_valid(menu) and not is_instance_valid(endcard)
 			and not bool(_last.get("loading", false)) and ledger.ask.is_empty())
-	# top right, under the Nemesis line: the terrain key, right aligned at the sheet's right margin
-	var right := vs.x - s(52)
-	var below := float(s(150))
+	# top right, under the enemy faction card: the terrain key, right aligned at the sheet's right margin
+	ledger.ensure_layout()
+	var right := vs.x - s(Ledger.MARGIN)
+	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
 		legend.reset_size()
 		legend.position = Vector2(right - legend.size.x, below).round()
@@ -1431,6 +1639,8 @@ func _layout() -> void:
 		tipcard.position = Vector2(right - tipcard.size.x, below + s(6)).round()
 		if _full_log_visible() and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
 			tipcard.position.x = roundf(maxf(col.x, log_panel.get_global_rect().position.x - tipcard.size.x - s(16)))   # item 10
+		elif not _full_log_visible() and ledger != null and ledger.log_r.has_area() and tipcard.get_global_rect().intersects(ledger.log_r):
+			tipcard.position.x = roundf(maxf(col.x, ledger.log_r.position.x - tipcard.size.x - s(16)))
 	# toasts: centred in the clear part, near the top, below the tip card if they would meet
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""
@@ -1459,12 +1669,16 @@ func _layout() -> void:
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):
 			(m as Control).position.x = roundf(clampf((col.x + col.y) * 0.5 - (m as Control).size.x * 0.5, col.x, maxf(col.x, col.y - (m as Control).size.x)))
+	if target_card != null and (target_card.is_pinned() or not target_card.hover_data.is_empty()):
+		target_card.place(_target_card_blockers(), vs)
 	if tip.visible:
 		_place_tip()
 
 
 func over_ui(p: Vector2) -> bool:
 	if is_instance_valid(menu) or is_instance_valid(endcard):
+		return true
+	if target_card != null and target_card.is_visible_in_tree() and target_card.modulate.a > 0.5 and target_card.is_pinned_point(p):
 		return true
 	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and ledger._has_point(p):
 		return true
