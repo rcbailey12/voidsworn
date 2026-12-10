@@ -182,7 +182,42 @@ def test():
     _, rows = check.audit(parts)
     skins = [r for r in rows if r.get('kind') == 'closed_skin']
     assert len(skins) == 1 and skins[0]['bad_edges'] == 4 and skins[0]['failed'], rows
-    print('PASS clipped inside-skin liner, larger-liner, and closed liner-rim controls')
+
+    # A triangle that collapses to zero area on weld must be filtered before component grouping
+    # so it cannot bridge a detached clipped liner back into the exterior closed-skin audit.
+    v_ext = vertices[0]
+    v_near = (v_ext[0] + 1e-7, v_ext[1], v_ext[2])
+    collapsed_liner_v = list(lv) + [v_ext, v_near]
+    collapsed_liner_f = [f[::-1] for f in lf[2:]] + [(0, len(lv), len(lv) + 1)]
+    path = work / 'clipped-liner-collapsed-tri.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris)),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))],
+            closed=True, liner=(collapsed_liner_v, collapsed_liner_f))
+    parts, _ = check.read_parts(path)
+    assert len([p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']) == 1, parts
+    assert len([p for p in parts if p.meta.get('liner')]) == 1, parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+
+    # Same guard for a collinear zero-area welded bridge triangle (3 distinct welded vertices)
+    # and a collapsed exterior triangle touching a liner vertex.
+    v_mid = tuple(0.5 * (a + b) for a, b in zip(lv[0], v_ext))
+    collinear_liner_v = list(lv) + [v_ext, v_mid]
+    collinear_liner_f = [f[::-1] for f in lf[2:]] + [(0, len(lv), len(lv) + 1)]
+    ext_v = list(vertices) + [lv[1], (lv[1][0] + 1e-7, lv[1][1], lv[1][2]), lv[2]]
+    ext_f = list(tris) + [(len(vertices), len(vertices) + 1, len(vertices) + 2)]
+    path = work / 'clipped-liner-collinear-tri.glb'
+    fixture(path, [('hull', [], 1, (ext_v, ext_f)),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))],
+            closed=True, liner=(collinear_liner_v, collinear_liner_f))
+    parts, _ = check.read_parts(path)
+    assert len([p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']) == 1, parts
+    assert len([p for p in parts if p.meta.get('liner')]) == 1, parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+    print('PASS clipped inside-skin liner, larger-liner, closed liner-rim, and collapsed-triangle controls')
 
     def part(name, hosts, lo, hi, role='mount'):
         v, f = box(lo, hi)

@@ -330,7 +330,7 @@ def _mat_names(obj):
 
 
 def check_reserve_pod_vents(ship_name, fids):
-    """Verify every reserve-pod vent aperture is unobstructed (never covered by cowl or uncut core)."""
+    """Verify every reserve-pod vent opens into its pit and seals tightly around the collar."""
     trees = []
     for o in bpy.data.objects:
         if o.type != 'MESH' or o.get('role') == 'interior' or not o.data.polygons:
@@ -341,14 +341,21 @@ def check_reserve_pod_vents(ship_name, fids):
         trees.append((o.name, BVHTree.FromBMesh(bm)))
         bm.free()
 
+    perim_radii = (1.05, 1.15, 1.30, 1.50, 1.80, 2.05, 2.20, 2.35, 2.55, 2.80)
+    perim_angles = 24
     blocked = []
     shallow = []
+    leaked = []
     topo_bad = []
+    cut_bad = []
+    perim_rays = 0
+    max_perim_depth = 0.0
     for fid in fids:
         lip_ob = bpy.data.objects.get(f'{fid}_body_flesh2')
         pit_ob = bpy.data.objects.get(f'{fid}_body_pit')
-        if lip_ob is None or pit_ob is None or not lip_ob.data.vertices or not pit_ob.data.vertices:
-            blocked.append((fid, 'missing lip or pit mesh'))
+        sac_ob = bpy.data.objects.get(f'{fid}_mount_hide') or bpy.data.objects.get(f'{fid}_mount_flesh')
+        if lip_ob is None or pit_ob is None or sac_ob is None or not lip_ob.data.vertices or not pit_ob.data.vertices:
+            blocked.append((fid, 'missing lip, pit, or sac mesh'))
             continue
         for ob in (lip_ob, pit_ob):
             bm = bmesh.new()
@@ -374,9 +381,24 @@ def check_reserve_pod_vents(ship_name, fids):
         axial_lip = rel_lip @ np.array(axis)
         rad_lip = np.linalg.norm(rel_lip - axial_lip[:, None] * np.array(axis)[None, :], axis=1)
         r_bore = float(rad_lip.min())
+        r_collar = float(rad_lip.max())
         z_crest = float(axial_lip.max())
         u = axis.orthogonal().normalized()
         w = axis.cross(u).normalized()
+
+        # Verify the cut opening in the pod core fits tightly inside the collar wall (no exterior gap).
+        bm = bmesh.new()
+        bm.from_mesh(sac_ob.data)
+        bm.transform(sac_ob.matrix_world)
+        nm_interior = sum(1 for e in bm.edges if not e.is_manifold and not e.is_boundary)
+        cut_verts = {v for e in bm.edges if e.is_boundary for v in e.verts}
+        cut_rads = [((v.co - c_lip_v) - axis * (v.co - c_lip_v).dot(axis)).length for v in cut_verts]
+        bm.free()
+        if nm_interior or not cut_rads or min(cut_rads) < 1.05 * r_bore or max(cut_rads) > 0.96 * r_collar:
+            cut_bad.append((fid, nm_interior, round(min(cut_rads) / r_bore, 2) if cut_rads else None,
+                            round(max(cut_rads) / r_bore, 2) if cut_rads else None, round(r_collar / r_bore, 2)))
+
+        # Inner bore rays: center + 8 points at 0.55 * r_bore must enter the recessed throat cup cleanly.
         offsets = [(0.0, 0.0)] + [
             (0.55 * r_bore * math.cos(k * math.tau / 8.0), 0.55 * r_bore * math.sin(k * math.tau / 8.0))
             for k in range(8)
@@ -396,10 +418,35 @@ def check_reserve_pod_vents(ship_name, fids):
                 shallow.append((fid, round(recess, 4), round(r_bore, 4)))
                 break
 
-    check(not topo_bad,
-          f'{ship_name}: all {len(fids)} reserve-pod vent collars & pits watertight (bad={topo_bad[:3]})')
+        # Dense 360-deg perimeter ring rays across the collar lip and surrounding cut-face neighborhood:
+        # every ray outside the bore must hit this pod's own collar or outer shell at exterior surface depth,
+        # never leaking past the collar into the throat pit, ship hull, or void.
+        pod_leak = None
+        for r_mul in perim_radii:
+            for k in range(perim_angles):
+                perim_rays += 1
+                ang = k * math.tau / perim_angles
+                orig = c_lip_v + (u * math.cos(ang) + w * math.sin(ang)) * (r_mul * r_bore) + axis * 2.5
+                best_d, best_nm, best_pt = float('inf'), None, None
+                for nm, tr in trees:
+                    h = tr.ray_cast(orig, -axis, 5.0)
+                    if h[0] is not None and h[3] < best_d:
+                        best_d, best_nm, best_pt = h[3], nm, h[0]
+                depth_r = (z_crest - float((best_pt - c_lip_v).dot(axis))) / r_bore if best_pt is not None else float('inf')
+                if depth_r < float('inf'):
+                    max_perim_depth = max(max_perim_depth, depth_r)
+                if best_nm is None or not best_nm.startswith(f'{fid}_') or best_nm == pit_ob.name or depth_r > 2.6:
+                    if pod_leak is None:
+                        pod_leak = (fid, r_mul, k, best_nm, round(depth_r, 2) if math.isfinite(depth_r) else None)
+        if pod_leak is not None:
+            leaked.append(pod_leak)
+
+    check(not topo_bad and not cut_bad,
+          f'{ship_name}: all {len(fids)} reserve-pod vent collars, pits & fitted shell cuts clean (topo={topo_bad[:3]}, cut={cut_bad[:3]})')
     check(not blocked and not shallow,
           f'{ship_name}: all {len(fids)} reserve-pod vent apertures unobstructed into recessed pit (blocked={blocked[:3]}, shallow={shallow[:3]})')
+    check(not leaked,
+          f'{ship_name}: all {len(fids)} reserve-pod collars zero-leak ({perim_rays} perimeter rays across {len(perim_radii)} rings, max_depth={max_perim_depth:.2f}*r_bore; leaks={leaked[:3]})')
 
 
 def check_ship(ship_name):

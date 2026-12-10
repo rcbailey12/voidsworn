@@ -1411,57 +1411,198 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
         u_pore.normalize()
         w_pore = n_pore.cross(u_pore).normalized()
         r_bore = r * (0.088 if sleek else 0.105)
-        r_cut = r_bore * 1.24
+        # Fit the shell aperture tightly under the collar crest (r_bore * 1.54 sits well clear of
+        # the inner throat r_bore * 1.02 and deeply inside the collar outer skirt r_bore * 2.18,
+        # even after grow_sac_chitin shifts pod vertices).
+        r_cut = r_bore * 1.54
 
     nu, nv = (32, 36) if is_reserve else (24, 28)
-    SV = [tuple(Vector((x_fore + 0.02 * L, 0.0, -0.06 * H)))]
-    for i in range(1, nu):
-        s = i / nu
+    s_vals = [i / nu for i in range(1, nu)]
+    a_vals = [2.0 * math.pi * j / nv for j in range(nv)]
+    if is_reserve:
+        # Locally refine (s, a) spacing around the vent so clipped boundary chords hug the circle cleanly.
+        s_extra = [0.5 * (s_vals[i] + s_vals[i + 1]) for i in range(len(s_vals) - 1)
+                   if abs(0.5 * (s_vals[i] + s_vals[i + 1]) - s_pore) < 0.14]
+        s_vals = sorted(s_vals + s_extra)
+        a_extra = []
         for j in range(nv):
-            a = 2.0 * math.pi * j / nv
+            a0 = a_vals[j]
+            a1 = a_vals[(j + 1) % nv] + (2.0 * math.pi if j + 1 == nv else 0.0)
+            am = (0.5 * (a0 + a1)) % (2.0 * math.pi)
+            da = abs((am - a_pore + math.pi) % (2.0 * math.pi) - math.pi)
+            if da < 0.38:
+                a_extra.append(am)
+        a_vals = sorted(a_vals + a_extra)
+    n_s, n_a = len(s_vals), len(a_vals)
+    SV = [tuple(Vector((x_fore + 0.02 * L, 0.0, -0.06 * H)))]
+    for s in s_vals:
+        for a in a_vals:
             SV.append(tuple(pod_pt(s, a)))
     SV.append(tuple(Vector((x_aft - 0.04 * L, 0.0, -0.10 * H))))
-    SF = [(0, 1 + (j + 1) % nv, 1 + j) for j in range(nv)]
-    for i in range(nu - 2):
-        for j in range(nv):
-            a_ = 1 + i * nv + j
-            b_ = 1 + i * nv + (j + 1) % nv
-            SF.append((a_, b_, b_ + nv, a_ + nv))
+    SF = [(0, 1 + (j + 1) % n_a, 1 + j) for j in range(n_a)]
+    for i in range(n_s - 1):
+        for j in range(n_a):
+            a_ = 1 + i * n_a + j
+            b_ = 1 + i * n_a + (j + 1) % n_a
+            SF.append((a_, b_, b_ + n_a, a_ + n_a))
     tip_i = len(SV) - 1
-    o_last = 1 + (nu - 2) * nv
-    SF += [(o_last + j, o_last + (j + 1) % nv, tip_i) for j in range(nv)]
+    o_last = 1 + (n_s - 1) * n_a
+    SF += [(o_last + j, o_last + (j + 1) % n_a, tip_i) for j in range(n_a)]
 
     if is_reserve:
-        # Cut a real open aperture out of the pod core beneath the vent collar so uncut core skin
-        # never seals the bore (even after grow_sac_chitin sculpts the pod exterior).
-        def _poly_hits_bore(face):
-            pts_f = [Vector(SV[vi]) for vi in face]
-            if max((q - c_pore).dot(n_pore) for q in pts_f) < -0.30 * r:
-                return False
-            p2 = [((q - c_pore).dot(u_pore), (q - c_pore).dot(w_pore)) for q in pts_f]
-            if any(x * x + y * y < r_cut * r_cut for x, y in p2):
-                return True
-            # Check edge-to-origin distance and point-in-polygon for quads spanning the disk.
-            n_v = len(p2)
-            inside_pos = True
-            inside_neg = True
-            for k in range(n_v):
-                x0, y0 = p2[k]
-                x1, y1 = p2[(k + 1) % n_v]
-                dx, dy = x1 - x0, y1 - y0
-                cross = dx * (-y0) - dy * (-x0)
-                if cross < 0.0:
-                    inside_pos = False
-                if cross > 0.0:
-                    inside_neg = False
-                seg2 = dx * dx + dy * dy
-                t = max(0.0, min(1.0, -(x0 * dx + y0 * dy) / seg2)) if seg2 > 1e-12 else 0.0
-                px, py = x0 + t * dx, y0 + t * dy
-                if px * px + py * py < r_cut * r_cut:
-                    return True
-            return inside_pos or inside_neg
+        # Cut a clean circular aperture at rho == r_cut on the vent hemisphere by clipping local
+        # triangles along exact edge-circle intersections (shared cut vertices, zero T-junctions,
+        # zero exterior gap beside the collar).
+        pts_s = [Vector(v) for v in SV]
+        z_min = -0.25 * r
+        r_near = max(r_cut * 3.5, 0.45 * r)
 
-        SF = [f for f in SF if not _poly_hits_bore(f)]
+        def _proj_pore(vi):
+            d = pts_s[vi] - c_pore
+            return d.dot(u_pore), d.dot(w_pore), d.dot(n_pore)
+
+        def _is_in_cut(vi):
+            px, py, pz = _proj_pore(vi)
+            return pz > z_min and (px * px + py * py) < (r_cut - 1e-6) ** 2
+
+        kept_faces = []
+        local_tris = []
+        for f in SF:
+            ps = [_proj_pore(vi) for vi in f]
+            near = (max(pz for _, _, pz in ps) > z_min
+                    and min(px * px + py * py for px, py, _ in ps) < r_near * r_near)
+            if not near:
+                kept_faces.append(f)
+            elif len(f) == 3:
+                local_tris.append(f)
+            else:
+                for k in range(1, len(f) - 1):
+                    local_tris.append((f[0], f[k], f[k + 1]))
+
+        chord_mid = {}
+
+        def _chord_split(vi_u, vi_v):
+            key = (vi_u, vi_v) if vi_u < vi_v else (vi_v, vi_u)
+            if key in chord_mid:
+                return chord_mid[key]
+            if _is_in_cut(vi_u) or _is_in_cut(vi_v):
+                chord_mid[key] = None
+                return None
+            x0, y0, z0 = _proj_pore(vi_u)
+            x1, y1, z1 = _proj_pore(vi_v)
+            if max(z0, z1) <= z_min:
+                chord_mid[key] = None
+                return None
+            dx, dy = x1 - x0, y1 - y0
+            seg2 = dx * dx + dy * dy
+            if seg2 <= 1e-12:
+                chord_mid[key] = None
+                return None
+            t = -(x0 * dx + y0 * dy) / seg2
+            if t <= 0.02 or t >= 0.98:
+                chord_mid[key] = None
+                return None
+            mx, my = x0 + t * dx, y0 + t * dy
+            if mx * mx + my * my >= (r_cut - 1e-6) ** 2:
+                chord_mid[key] = None
+                return None
+            idx = len(pts_s)
+            pts_s.append(pts_s[vi_u].lerp(pts_s[vi_v], t))
+            chord_mid[key] = idx
+            return idx
+
+        split_tris = []
+        for a, b, c in local_tris:
+            mab = _chord_split(a, b)
+            mbc = _chord_split(b, c)
+            mca = _chord_split(c, a)
+            if mab is None and mbc is None and mca is None:
+                split_tris.append((a, b, c))
+            elif mab is not None and mbc is None and mca is None:
+                split_tris.extend([(a, mab, c), (mab, b, c)])
+            elif mab is None and mbc is not None and mca is None:
+                split_tris.extend([(a, b, mbc), (a, mbc, c)])
+            elif mab is None and mbc is None and mca is not None:
+                split_tris.extend([(a, b, mca), (mca, b, c)])
+            elif mab is not None and mbc is not None and mca is None:
+                split_tris.extend([(a, mab, c), (mab, b, mbc), (mab, mbc, c)])
+            elif mab is not None and mbc is None and mca is not None:
+                split_tris.extend([(a, mab, mca), (mab, b, c), (mab, c, mca)])
+            elif mab is None and mbc is not None and mca is not None:
+                split_tris.extend([(a, b, mbc), (a, mbc, mca), (mca, mbc, c)])
+            else:
+                split_tris.extend([(a, mab, mca), (mab, b, mbc), (mca, mbc, c), (mab, mbc, mca)])
+
+        edge_cut = {}
+
+        def _clip_edge(vi_in, vi_out):
+            key = (vi_in, vi_out)
+            if key in edge_cut:
+                return edge_cut[key]
+            x0, y0, _ = _proj_pore(vi_in)
+            x1, y1, _ = _proj_pore(vi_out)
+            dx, dy = x1 - x0, y1 - y0
+            A = dx * dx + dy * dy
+            B = 2.0 * (x0 * dx + y0 * dy)
+            C = x0 * x0 + y0 * y0 - r_cut * r_cut
+            if A <= 1e-14:
+                edge_cut[key] = vi_out
+                return vi_out
+            disc = max(0.0, B * B - 4.0 * A * C)
+            t = max(0.0, min(1.0, (-B + math.sqrt(disc)) / (2.0 * A)))
+            if t >= 1.0 - 1e-4:
+                edge_cut[key] = vi_out
+                return vi_out
+            idx = len(pts_s)
+            pts_s.append(pts_s[vi_in].lerp(pts_s[vi_out], t))
+            edge_cut[key] = idx
+            return idx
+
+        for a, b, c in split_tris:
+            ins = [_is_in_cut(a), _is_in_cut(b), _is_in_cut(c)]
+            n_in = sum(ins)
+            if n_in == 0:
+                kept_faces.append((a, b, c))
+            elif n_in == 3:
+                continue
+            elif n_in == 2:
+                if not ins[0]:
+                    v0, v1, v2 = b, c, a
+                elif not ins[1]:
+                    v0, v1, v2 = c, a, b
+                else:
+                    v0, v1, v2 = a, b, c
+                p0 = _clip_edge(v0, v2)
+                p1 = _clip_edge(v1, v2)
+                if p0 != p1 and p0 != v2 and p1 != v2:
+                    kept_faces.append((p0, p1, v2))
+            else:
+                if ins[0]:
+                    v0, v1, v2 = a, b, c
+                elif ins[1]:
+                    v0, v1, v2 = b, c, a
+                else:
+                    v0, v1, v2 = c, a, b
+                p1 = _clip_edge(v0, v1)
+                p2 = _clip_edge(v0, v2)
+                if p1 != v1 and p1 != v2 and v1 != v2:
+                    kept_faces.append((p1, v1, v2))
+                if p2 != p1 and p2 != v2 and p1 != v2:
+                    kept_faces.append((p2, p1, v2))
+
+        remap = {}
+        new_sv, new_sf = [], []
+        for f in kept_faces:
+            nf_ = []
+            for vi in f:
+                nv_i = remap.get(vi)
+                if nv_i is None:
+                    nv_i = len(new_sv)
+                    remap[vi] = nv_i
+                    new_sv.append(tuple(pts_s[vi]))
+                nf_.append(nv_i)
+            new_sf.append(tuple(nf_))
+        SV, SF = new_sv, new_sf
 
     p.add('sac', 'mount', mat_core, (SV, SF))
 
@@ -1628,12 +1769,12 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
         c_vent = c_pore + n_pore * (0.042 * r)
         m_vent = frame(c_vent, u_pore, n_pore)
         lip_prof = [
-            (-0.095 * r, r_bore * 2.15),
+            (-0.125 * r, r_bore * 2.18),
             ( 0.000 * r, r_bore * 2.02),
             ( 0.046 * r, r_bore * 1.48),
             ( 0.024 * r, r_bore * 1.02),
             (-0.085 * r, r_bore * 0.98),
-            (-0.115 * r, r_bore * 1.38),
+            (-0.135 * r, r_bore * 1.52),
         ]
         p.add('pore_lip', 'body', 'flesh2', moved(revolve(lip_prof, n=16, closed=True, axis='Z'), m_vent))
         cup_prof = [

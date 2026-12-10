@@ -71,6 +71,19 @@ def components(name, meta, xyz, faces, liner=None):
     _, first, inverse = np.unique(np.rint(xyz / WELD).astype(np.int64), axis=0,
                                   return_index=True, return_inverse=True)
     xyz, faces = xyz[first], inverse[faces]
+    # Discard degenerate welded faces (collapsed vertices or zero-area slivers) before grouping
+    # so they cannot bridge a detached *_inside_skin liner island back into the exterior audit.
+    tri = xyz[faces]
+    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    good = (
+        (faces[:, 0] != faces[:, 1])
+        & (faces[:, 1] != faces[:, 2])
+        & (faces[:, 2] != faces[:, 0])
+        & (np.linalg.norm(normals, axis=1) > 1e-12)
+    )
+    faces = faces[good]
+    if liner is not None:
+        liner = np.asarray(liner, dtype=bool)[good]
     parent = list(range(len(xyz)))
 
     def root(i):
