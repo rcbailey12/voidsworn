@@ -465,26 +465,43 @@ func _dead_hull_shader(split: bool) -> Shader:
 		_dead_hull_shaders[split] = sh
 	return _dead_hull_shaders[split]
 
+const WRECK_TIER_CLASSES := [
+	["Battleship", "Carrier", "Battle-barge", "Tomb-ark", "Ark", "Bio-titan", "Dreadnought", "Super-dreadnought", "Cruiser", "Destroyer", "Frigate"],
+	["Cruiser", "Carrier", "Battleship", "Destroyer", "Frigate"],
+	["Destroyer", "Cruiser", "Frigate"],
+	["Frigate", "Destroyer", "Cruiser"],
+]
+
 func _wreck_hull_authored(fac: String, cls: String) -> bool:
 	var code := _code_for(fac, cls)
 	if code == "":
 		return false
-	if ResourceLoader.exists(SHIP_VIEW):
-		var SV = load(SHIP_VIEW)
-		var man: Dictionary = SV.manifest()
-		if not man.is_empty():
-			var path: String = SV.hull_path({"fac": fac, "cls": cls}, false)
-			return path != "" and ResourceLoader.exists(path)
-	return true
+	if not ResourceLoader.exists(SHIP_VIEW):
+		return false
+	var SV = load(SHIP_VIEW)
+	var path: String = SV.hull_path({"fac": fac, "cls": cls}, false)
+	return path != "" and (ResourceLoader.exists(path) or FileAccess.file_exists(path))
+
+func _is_authored_hull_node(hull: Node3D) -> bool:
+	if hull == null or hull.get_child_count() == 0:
+		return false
+	var sv = hull.get_child(0)
+	if sv == null or not ("hull_source" in sv) or not ("hull_res" in sv):
+		return false
+	if str(sv.hull_source) == "" or str(sv.hull_res) == "":
+		return false
+	var has_mesh := false
+	for mi in hull.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if not m.visible or m.mesh == null:
+			continue
+		if m.mesh is PrimitiveMesh:
+			return false
+		has_mesh = true
+	return has_mesh
 
 func _resolve_wreck_class(fac: String, tier: int) -> String:
-	const TIER_CLASSES := [
-		["Battleship", "Carrier", "Battle-barge", "Tomb-ark", "Ark", "Bio-titan", "Dreadnought", "Super-dreadnought", "Cruiser", "Destroyer", "Frigate"],
-		["Cruiser", "Carrier", "Battleship", "Destroyer", "Frigate"],
-		["Destroyer", "Cruiser", "Frigate"],
-		["Frigate", "Destroyer", "Cruiser"],
-	]
-	var ladder: Array = TIER_CLASSES[posmod(tier, TIER_CLASSES.size())]
+	var ladder: Array = WRECK_TIER_CLASSES[posmod(tier, WRECK_TIER_CLASSES.size())]
 	for cand in ladder:
 		var cls_name := str(cand)
 		if _wreck_hull_authored(fac, cls_name):
@@ -505,7 +522,7 @@ func _boneyard_wreck_specs(sector_fac: String) -> Array:
 			if fac_pool.size() >= 4:
 				break
 	if fac_pool.is_empty():
-		fac_pool = ["hegemony"]
+		return []
 	var lengths := [9.4, 8.6, 7.6, 5.8, 7.2, 8.2, 6.2, 5.2, 6.8]
 	# Staggered slots along the lower scenic belt plus two upper-flank hulks, well clear of stops and the Hollow Sun.
 	var slots := [
@@ -604,13 +621,9 @@ func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Dic
 func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String = "hegemony", cls: String = "Battleship", opts: Dictionary = {}) -> Node3D:
 	if not _wreck_hull_authored(fac, cls):
 		var resolved := _resolve_wreck_class(fac, 0)
-		if resolved != "":
-			cls = resolved
-		else:
-			fac = "hegemony"
-			cls = _resolve_wreck_class(fac, 0)
-			if cls == "":
-				cls = "Battleship"
+		if resolved == "":
+			return null
+		cls = resolved
 	var body = Node3D.new(); parent.add_child(body)
 	var graveyard: bool = sys.region == "boneyard"
 	var scorch := _wreck_scorch_tint(fac)
@@ -618,10 +631,10 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	var accent := scorch.lerp(System.look(fac)["main"], 0.25) if graveyard else Color(0.24, 0.25, 0.27)
 	var arch: String = str(opts.get("archetype", "sheared_drift" if split else "hulk"))
 	var smoulder: bool = bool(opts.get("smoulder", false))
-	var wreck_meshes: Array = LIVING.wreck_pieces()
+	var wreck_meshes: Array = opts["wreck_kit"] if opts.has("wreck_kit") and opts["wreck_kit"] is Array else LIVING.wreck_pieces_strict()
 	var usable_wreck: Array = []
 	for wm in wreck_meshes:
-		if wm is Mesh and (wm as Mesh).get_surface_count() > 0:
+		if wm is Mesh and not (wm is PrimitiveMesh) and (wm as Mesh).get_surface_count() > 0:
 			usable_wreck.append(wm)
 	# One ShaderMaterial.new() per call (RULEBOOK 6.9a budget); shader cached per map instance and duplicated per texture.
 	var mat_tpl := ShaderMaterial.new(); mat_tpl.shader = _dead_hull_shader(split)
@@ -639,33 +652,38 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	if not split:
 		var anchor := Node3D.new(); anchor.name = "Hulk"; body.add_child(anchor)
 		var hull = _hull(fac, cls, length)
-		if hull != null:
-			anchor.add_child(hull)
-			var stack := [hull]
-			while not stack.is_empty():
-				var node = stack.pop_back(); stack.append_array(node.get_children())
-				if node is MeshInstance3D:
-					var mi := node as MeshInstance3D
-					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					if mi.mesh == null: continue
-					for s in mi.mesh.get_surface_count():
-						var src := mi.get_active_material(s)
-						if src is BaseMaterial3D and (src as BaseMaterial3D).albedo_texture != null:
-							var dm := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
-							dm.albedo_color = dm.albedo_color.darkened(0.56).lerp(scorch, 0.28)
-							dm.roughness = maxf(dm.roughness, 0.80)
-							dm.metallic *= 0.55
-							dm.emission_enabled = false
-							dm.emission_texture = null
-							dm.emission_energy_multiplier = 0.0
-							dm.rim_enabled = true
-							dm.rim = 0.16
-							dm.rim_tint = 0.25
-							mi.set_surface_override_material(s, dm)
-						else:
-							mi.set_surface_override_material(s, mat_tpl)
-				elif node is Sprite3D or node is Light3D:
-					node.visible = false
+		if not _is_authored_hull_node(hull):
+			if hull != null:
+				hull.free()
+			parent.remove_child(body)
+			body.queue_free()
+			return null
+		anchor.add_child(hull)
+		var stack := [hull]
+		while not stack.is_empty():
+			var node = stack.pop_back(); stack.append_array(node.get_children())
+			if node is MeshInstance3D:
+				var mi := node as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if mi.mesh == null: continue
+				for s in mi.mesh.get_surface_count():
+					var src := mi.get_active_material(s)
+					if src is BaseMaterial3D and (src as BaseMaterial3D).albedo_texture != null:
+						var dm := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
+						dm.albedo_color = dm.albedo_color.darkened(0.56).lerp(scorch, 0.28)
+						dm.roughness = maxf(dm.roughness, 0.80)
+						dm.metallic *= 0.55
+						dm.emission_enabled = false
+						dm.emission_texture = null
+						dm.emission_energy_multiplier = 0.0
+						dm.rim_enabled = true
+						dm.rim = 0.16
+						dm.rim_tint = 0.25
+						mi.set_surface_override_material(s, dm)
+					else:
+						mi.set_surface_override_material(s, mat_tpl)
+			elif node is Sprite3D or node is Light3D:
+				node.visible = false
 		piece_offsets.append(anchor.position)
 		piece_rotations.append(anchor.rotation)
 		# Battle-scarred flank fragments so intact hulks still read as crippled derelicts.
@@ -735,39 +753,44 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		pivot.rotation = rot
 		var anchor := Node3D.new(); anchor.position = -cm; pivot.add_child(anchor)
 		var hull = _hull(fac, cls, length)
-		if hull != null:
-			anchor.add_child(hull)
-			var norm_inv := Transform3D(Basis.from_scale(Vector3.ONE / maxf(length, 0.1)), Vector3.ZERO) * anchor.global_transform.affine_inverse()
-			var mat_cache := {}
-			var stack := [hull]
-			while not stack.is_empty():
-				var node = stack.pop_back(); stack.append_array(node.get_children())
-				if node is MeshInstance3D:
-					var mi := node as MeshInstance3D
-					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					if mi.mesh == null: continue
-					for s in mi.mesh.get_surface_count():
-						var src := mi.get_active_material(s)
-						var tex: Texture2D = (src as BaseMaterial3D).albedo_texture if src is BaseMaterial3D else null
-						var key := tex.get_instance_id() if tex != null else 0
-						if not mat_cache.has(key):
-							var sm := mat_tpl.duplicate() as ShaderMaterial
-							sm.set_shader_parameter("cut_side", float(sdef["side"]))
-							sm.set_shader_parameter("hull_inv", Projection(norm_inv))
-							sm.set_shader_parameter("cut_offset", cut_offset)
-							sm.set_shader_parameter("cut_dir", cut_dir)
-							sm.set_shader_parameter("cut_jag", cut_jag)
-							sm.set_shader_parameter("cut_seed", cut_seed)
-							sm.set_shader_parameter("ember_gain", 0.95 if smoulder else 0.0)
-							if tex != null:
-								sm.set_shader_parameter("hull_albedo", tex)
-								sm.set_shader_parameter("has_tex", 1.0)
-							else:
-								sm.set_shader_parameter("has_tex", 0.0)
-							mat_cache[key] = sm
-						mi.set_surface_override_material(s, mat_cache[key])
-				elif node is Sprite3D or node is Light3D:
-					node.visible = false
+		if not _is_authored_hull_node(hull):
+			if hull != null:
+				hull.free()
+			parent.remove_child(body)
+			body.queue_free()
+			return null
+		anchor.add_child(hull)
+		var norm_inv := Transform3D(Basis.from_scale(Vector3.ONE / maxf(length, 0.1)), Vector3.ZERO) * anchor.global_transform.affine_inverse()
+		var mat_cache := {}
+		var stack := [hull]
+		while not stack.is_empty():
+			var node = stack.pop_back(); stack.append_array(node.get_children())
+			if node is MeshInstance3D:
+				var mi := node as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if mi.mesh == null: continue
+				for s in mi.mesh.get_surface_count():
+					var src := mi.get_active_material(s)
+					var tex: Texture2D = (src as BaseMaterial3D).albedo_texture if src is BaseMaterial3D else null
+					var key := tex.get_instance_id() if tex != null else 0
+					if not mat_cache.has(key):
+						var sm := mat_tpl.duplicate() as ShaderMaterial
+						sm.set_shader_parameter("cut_side", float(sdef["side"]))
+						sm.set_shader_parameter("hull_inv", Projection(norm_inv))
+						sm.set_shader_parameter("cut_offset", cut_offset)
+						sm.set_shader_parameter("cut_dir", cut_dir)
+						sm.set_shader_parameter("cut_jag", cut_jag)
+						sm.set_shader_parameter("cut_seed", cut_seed)
+						sm.set_shader_parameter("ember_gain", 0.95 if smoulder else 0.0)
+						if tex != null:
+							sm.set_shader_parameter("hull_albedo", tex)
+							sm.set_shader_parameter("has_tex", 1.0)
+						else:
+							sm.set_shader_parameter("has_tex", 0.0)
+						mat_cache[key] = sm
+					mi.set_surface_override_material(s, mat_cache[key])
+			elif node is Sprite3D or node is Light3D:
+				node.visible = false
 		piece_offsets.append(pivot.position)
 		piece_rotations.append(pivot.rotation)
 
@@ -826,17 +849,21 @@ func _build_region() -> void:
 				if placement.is_empty():
 					continue
 				var at: Vector3 = placement["pos"]
-				placed.append({"pos": at, "radius": float(spec["radius"])})
 				var field = Node3D.new(); field.name = "Grave%d" % i; landmark.add_child(field)
 				field.global_position = at
 				field.rotation = Vector3(_rng.randf_range(-0.48, 0.48), _rng.randf_range(-PI, PI), _rng.randf_range(-0.52, 0.52))
 				var length_v: float = float(spec["length"])
 				var wfac: String = str(spec["fac"])
-				_dead_hull(field, length_v, bool(spec["split"]), wfac, str(spec["cls"]), {
+				var body := _dead_hull(field, length_v, bool(spec["split"]), wfac, str(spec["cls"]), {
 					"archetype": str(spec["archetype"]),
 					"major_sign": float(spec["major_sign"]),
 					"smoulder": bool(spec["smoulder"]),
 				})
+				if body == null:
+					landmark.remove_child(field)
+					field.queue_free()
+					continue
+				placed.append({"pos": at, "radius": float(spec["radius"])})
 				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac))
 		"nebula":
 			for i in 11:

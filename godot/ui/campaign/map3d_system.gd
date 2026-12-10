@@ -429,17 +429,16 @@ func belt(parent: Node3D, theta: float, r: float, node_pos: Vector3, kind: int) 
 		for i in 3:
 			items.append([Transform3D(rand_basis(rng.randf_range(0.5, 0.95)), Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(0.6, 1.8), rng.randf_range(-1.2, 1.2))), 0.0])
 		scatter(parent, lib[(k + kind) % lib.size()], mat("ROCK", {"tint": tints[kind % 3], "metal": 0.1 if kind != 1 else 0.5}), items)
-func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.20, 0.19, 0.19)) -> void:
+func wreck_scraps(parent: Node3D, n: int, spread: float, tint: Color = Color(0.20, 0.19, 0.19), kit_override = null) -> void:
 	if n <= 0:
 		return
-	var pieces: Array = LIVING.wreck_pieces()
+	var pieces: Array = kit_override if kit_override is Array else LIVING.wreck_pieces_strict()
 	var usable: Array = []
 	for p in pieces:
-		if p is Mesh and (p as Mesh).get_surface_count() > 0:
+		if p is Mesh and not (p is PrimitiveMesh) and (p as Mesh).get_surface_count() > 0:
 			usable.append(p)
 	if usable.is_empty():
-		var plate = BoxMesh.new(); plate.size = Vector3(1.0, 0.05, 0.45)
-		usable = [plate]
+		return
 	var mat_plate := mat("ROCK", {"tint": tint, "metal": 0.72, "ember": 0.28})
 	var mat_frame := mat("ROCK", {"tint": tint.darkened(0.18), "metal": 0.78, "ember": 0.14})
 	# Use distinct Blender hull plates, broken frames, truss girders and torn hull sections (never asteroid rocks).

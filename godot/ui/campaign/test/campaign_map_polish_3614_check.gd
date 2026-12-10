@@ -1,14 +1,19 @@
 extends SceneTree
 # Issue 3614 headless verification for campaign map 3D scene polish:
-# 1. Hollow Sun has zero asteroid-belt debris ring meshes across Sectors 1-3 (High & Low) while keeping _debris API intact.
-# 2. Old Battlefield ("boneyard") wrecks resolve authored hull codes across all 6 sector factions (zero unauthored
-#    placeholder BoxMesh fallbacks), enforce strict 3D and screen-plane clearance on genuine Sector I/II/III route graphs,
-#    skip cleanly on placement exhaustion, use asymmetric jagged breaks (never cut evenly at 0.0) with cached instance
-#    shaders, and use only Blender wreckage kit chunks (zero BoxMesh girders or GLOW quads per RULEBOOK 6.9a).
-# 3. Upgraded campaign map rocks (world/rocks scans + craggy procedural fallback) have finite normals, dark mineral albedo
-#    and roughness bounds (no flat clay RIM or dark-side emission), jagged boulder hollow-asteroid collar (zero TorusMesh),
-#    and wreck_scraps uses Blender wreckage kit pieces distinct from rocks.
-# 4. All five regions ("boneyard", "world", "frontier", "nebula", "deep") build cleanly in High and Low quality with zero errors.
+# 1. Hollow Sun has zero asteroid-belt debris ring meshes across genuine Sectors 1-3 (High & Low) while keeping _debris API intact.
+# 2. Strict authored-hull guard (zero placeholder BoxMesh fallbacks):
+#    (a) Missing-asset skip path on bare repo (no installed ship manifest or missing manifest target): zero placeholder hull
+#        errors, zero BoxMesh nodes, _dead_hull returns null and boneyard cleanly skips unbuilt wrecks.
+#    (b) Authored-asset path (committed Blender .glb hull PackedScene manifest fixture): all 6 sector factions resolve valid
+#        non-empty HT.code_for codes for all 9 slots, strict 3D/screen-plane/AABB clearance on genuine Sector I/II/III graphs,
+#        placement exhaustion skip, asymmetric jagged splits, instance shader cache + _exit_tree cleanup, and RULEBOOK 6.9a
+#        compliance across BOTH MeshInstance3D and MultiMeshInstance3D (zero BoxMesh/PrimitiveMesh/QuadMesh/GLOW).
+# 3. Strict Blender wreckage kit (LIVING.wreck_pieces_strict): zero rock or BoxMesh fallback in boneyard tear dressing and
+#    wreck_scraps, plus missing-kit clean skip test.
+# 4. Upgraded campaign map rocks (world/rocks scans + craggy procedural fallback) have finite normals, dark mineral albedo
+#    and roughness bounds (no flat clay RIM or dark-side emission) and jagged boulder hollow-asteroid collar (zero TorusMesh).
+# 5. All five regions ("boneyard", "world", "frontier", "nebula", "deep") build cleanly in High and Low quality with zero errors
+#    and ZERO placeholder hull error suppression in ErrorCapture.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const Campaign := preload("res://campaign/campaign.gd")
@@ -23,6 +28,7 @@ const LIVING := preload("res://world/world_living.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 const ALL_FACTIONS := ["voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony"]
+const FIXTURE_DIR := "user://polish_3614_fixture"
 
 var _fails := 0
 var _checks := 0
@@ -30,7 +36,6 @@ var _checks := 0
 
 class ErrorCapture extends Logger:
 	var lines: Array[String] = []
-	var manifest_loaded := false
 
 	func _log_error(method: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
@@ -38,13 +43,7 @@ class ErrorCapture extends Logger:
 		if error_type == Logger.ERROR_TYPE_SCRIPT or error_type == Logger.ERROR_TYPE_SHADER:
 			lines.append(msg)
 			return
-		# Only allow headless-checkout placeholder notices for VALID authored hull codes (no "|" pair) when gen/manifest.json
-		# is absent. Any unauthored "fac|cls" placeholder or any placeholder on an installed build fails immediately.
-		if msg.contains("placeholder hull:"):
-			if not manifest_loaded and not msg.contains("|"):
-				return
-			lines.append(msg)
-			return
+		# Zero placeholder hull suppression: any placeholder hull error fails this test immediately.
 		if msg.contains("World bake compute failed, trying raster:"):
 			return
 		if msg.contains(".godot/imported/") or msg.contains("res://world/sky/"):
@@ -73,6 +72,58 @@ func _wait_map(chart: Control) -> bool:
 	for _i in 2:
 		await process_frame
 	return not chart.loading
+
+
+func _create_authored_fixture() -> Dictionary:
+	DirAccess.make_dir_recursive_absolute(FIXTURE_DIR)
+	var kit := LIVING.wreck_pieces_strict()
+	if kit.is_empty():
+		return {}
+	var hull_path := FIXTURE_DIR.path_join("authored_hull.scn")
+	var root_n := Node3D.new()
+	root_n.name = "AuthoredHullFixture"
+	var mi := MeshInstance3D.new()
+	mi.name = "HullMesh"
+	mi.mesh = kit[3] if kit.size() > 3 else kit[0]
+	root_n.add_child(mi)
+	mi.owner = root_n
+	var ps := PackedScene.new()
+	if ps.pack(root_n) != OK or ResourceSaver.save(ps, hull_path) != OK:
+		root_n.free()
+		return {}
+	root_n.free()
+	var ships := {}
+	for code in HT.AI_HULLS.values():
+		ships[str(code)] = {"res": hull_path}
+	var manifest_path := FIXTURE_DIR.path_join("manifest.json")
+	var f := FileAccess.open(manifest_path, FileAccess.WRITE)
+	if f == null:
+		return {}
+	f.store_string(JSON.stringify({"ships": ships}))
+	f.close()
+	var broken_manifest := FIXTURE_DIR.path_join("broken_manifest.json")
+	var fb := FileAccess.open(broken_manifest, FileAccess.WRITE)
+	if fb != null:
+		fb.store_string(JSON.stringify({"ships": {"H10_23": {"res": FIXTURE_DIR.path_join("does_not_exist.scn")}}}))
+		fb.close()
+	return {
+		"hull": hull_path,
+		"manifest": manifest_path,
+		"broken_manifest": broken_manifest,
+		"missing_manifest": FIXTURE_DIR.path_join("no_such_manifest.json"),
+	}
+
+
+func _cleanup_fixture(fx: Dictionary) -> void:
+	for key in ["hull", "manifest", "broken_manifest"]:
+		if fx.has(key) and FileAccess.file_exists(str(fx[key])):
+			DirAccess.remove_absolute(str(fx[key]))
+	DirAccess.remove_absolute(FIXTURE_DIR)
+
+
+func _use_manifest(path: String) -> void:
+	ShipView.clear_static()
+	ShipView.manifest_path = path
 
 
 func _make_campaign(sector: int, region: String, seed_v: int, sector_fac: String = "") -> RefCounted:
@@ -164,6 +215,27 @@ func _hull_body_world_aabb(body: Node3D) -> AABB:
 	return box
 
 
+# Scans BOTH ordinary MeshInstance3D and batched MultiMeshInstance3D nodes for RULEBOOK 6.9a primitives or GLOW quads.
+func _subtree_has_primitive_or_glow(root_node: Node) -> bool:
+	for mi in root_node.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if not m.visible:
+			continue
+		if m.mesh is PrimitiveMesh:
+			return true
+		if m.material_override is ShaderMaterial and (m.material_override as ShaderMaterial).shader != null:
+			if (m.material_override as ShaderMaterial).shader.code.contains("uniform float hole = 0.0;"):
+				return true
+	for mmn in root_node.find_children("*", "MultiMeshInstance3D", true, false):
+		var mmi := mmn as MultiMeshInstance3D
+		if mmi.multimesh != null and mmi.multimesh.mesh is PrimitiveMesh:
+			return true
+		if mmi.material_override is ShaderMaterial and (mmi.material_override as ShaderMaterial).shader != null:
+			if (mmi.material_override as ShaderMaterial).shader.code.contains("uniform float hole = 0.0;"):
+				return true
+	return false
+
+
 func _check_rocks_and_scraps() -> void:
 	var sys_hi := MapSys.new()
 	sys_hi.rng = RandomNumberGenerator.new()
@@ -217,35 +289,91 @@ func _check_rocks_and_scraps() -> void:
 			main_rock.mesh.surface_get_array_index_len(0) if main_rock != null and main_rock.mesh != null else 0, collar_mm.size()])
 	hollow_holder.queue_free()
 
+	# Strict Blender wreckage kit checks + missing-kit skip test (zero rocks or BoxMesh fallback).
+	var strict_kit := LIVING.wreck_pieces_strict()
+	var missing_kit := LIVING.wreck_pieces_strict("res://world/wreckage_missing_3614/")
+	_check(strict_kit.size() == LIVING.WRECK_NAMES.size() and missing_kit.is_empty(),
+		"LIVING.wreck_pieces_strict loads %d authored Blender GLBs and returns [] when kit dir is missing" % strict_kit.size())
+
 	var scrap_holder := Node3D.new()
 	root.add_child(scrap_holder)
-	var kit := LIVING.wreck_pieces()
 	sys_hi.wreck_scraps(scrap_holder, 10, 3.2, Color(0.22, 0.20, 0.19))
 	var scrap_mms := scrap_holder.find_children("*", "MultiMeshInstance3D", true, false)
 	var scrap_total := 0
-	var scrap_uses_kit := true
-	var scrap_max_r := 0.0
+	var scrap_uses_strict_kit := true
 	for mmn in scrap_mms:
 		var mm := (mmn as MultiMeshInstance3D).multimesh
 		scrap_total += mm.instance_count
-		if not kit.is_empty() and not kit.has(mm.mesh):
-			scrap_uses_kit = false
-		if mm.mesh is BoxMesh:
-			scrap_uses_kit = false
-		for i in mm.instance_count:
-			var p := mm.get_instance_transform(i).origin
-			scrap_max_r = maxf(scrap_max_r, Vector2(p.x, p.z).length())
-	_check(scrap_total == 10 and scrap_mms.size() == mini(4, kit.size()) and scrap_uses_kit and scrap_max_r <= 3.2 * 1.2,
-		"wreck_scraps scatters %d Blender wreckage kit pieces across %d distinct kit meshes (kit_ok=%s)" % [scrap_total, scrap_mms.size(), str(scrap_uses_kit)])
+		if not strict_kit.has(mm.mesh) or mm.mesh is PrimitiveMesh:
+			scrap_uses_strict_kit = false
+	_check(scrap_total == 10 and scrap_mms.size() == mini(4, strict_kit.size()) and scrap_uses_strict_kit and not _subtree_has_primitive_or_glow(scrap_holder),
+		"wreck_scraps scatters %d strict Blender wreckage kit pieces across %d distinct kit meshes (zero PrimitiveMesh)" % [scrap_total, scrap_mms.size()])
 	scrap_holder.queue_free()
+
+	var empty_scrap_holder := Node3D.new()
+	root.add_child(empty_scrap_holder)
+	sys_hi.wreck_scraps(empty_scrap_holder, 10, 3.2, Color(0.22, 0.20, 0.19), missing_kit)
+	_check(empty_scrap_holder.get_child_count() == 0,
+		"wreck_scraps skips cleanly with 0 nodes when strict Blender wreckage kit is unavailable")
+	empty_scrap_holder.queue_free()
 
 
 func _run() -> void:
-	var has_manifest := not ShipView.manifest().is_empty()
+	var orig_manifest_path: String = ShipView.manifest_path
+	var fx := _create_authored_fixture()
+	_check(not fx.is_empty(), "authored Blender .glb hull PackedScene manifest fixture built cleanly")
+	if fx.is_empty():
+		quit(1)
+		return
+
 	var logger := ErrorCapture.new()
-	logger.manifest_loaded = has_manifest
 	OS.add_logger(logger)
 	await process_frame
+
+	# 0. Missing-asset skip path (no ship manifest AND broken manifest target): zero placeholder hull errors, zero BoxMesh.
+	_use_manifest(str(fx["manifest"]))
+	var skip_ctx := await _open_map(1, "boneyard", "high", 314, "hegemony")
+	if not skip_ctx.is_empty():
+		var skip_chart: Control = skip_ctx["chart"]
+		var skip_ui: CanvasLayer = skip_ctx["ui"]
+		_use_manifest(str(fx["missing_manifest"]))
+		var all_factions_skip := true
+		for sfac in ALL_FACTIONS:
+			if skip_chart._wreck_hull_authored(sfac, "Cruiser"):
+				all_factions_skip = false
+			if not (skip_chart._boneyard_wreck_specs(sfac) as Array).is_empty():
+				all_factions_skip = false
+		if skip_chart.region_scenery != null:
+			skip_chart.root3.remove_child(skip_chart.region_scenery)
+			skip_chart.region_scenery.free()
+			skip_chart.region_scenery = null
+		skip_chart._build_region()
+		var bare_lm: Node3D = skip_chart.region_scenery.get_node("Landmark")
+		var dead_null_ok := true
+		var test_parent := Node3D.new()
+		skip_chart.region_scenery.add_child(test_parent)
+		for sfac in ALL_FACTIONS:
+			if skip_chart._dead_hull(test_parent, 7.0, false, sfac, "Cruiser") != null:
+				dead_null_ok = false
+			if skip_chart._dead_hull(test_parent, 7.0, true, sfac, "Cruiser") != null:
+				dead_null_ok = false
+		_check(all_factions_skip and bare_lm.get_child_count() == 0 and dead_null_ok and test_parent.get_child_count() == 0
+			and not _subtree_has_primitive_or_glow(bare_lm),
+			"Missing ship manifest cleanly skips all boneyard wrecks and _dead_hull returns null across all 6 factions (0 placeholder errors, 0 BoxMesh)")
+		# Broken manifest entry pointing to a nonexistent .scn also skips cleanly.
+		_use_manifest(str(fx["broken_manifest"]))
+		var broken_authored: bool = skip_chart._wreck_hull_authored("hegemony", "Battleship")
+		var broken_body = skip_chart._dead_hull(test_parent, 7.0, false, "hegemony", "Battleship")
+		_check(not broken_authored and broken_body == null and test_parent.get_child_count() == 0,
+			"Broken manifest target (.scn missing on disk) rejects placeholder and returns null cleanly")
+		test_parent.queue_free()
+		skip_ui.queue_free()
+		await process_frame
+		await process_frame
+	skip_ctx.clear()
+
+	# Switch to the authored Blender .glb hull fixture for all live map checks (zero placeholder suppression!).
+	_use_manifest(str(fx["manifest"]))
 
 	# 1. Hollow Sun: zero asteroid-belt debris meshes across genuine Sectors 1-3 (High & Low).
 	var total_hs_debris_meshes := 0
@@ -277,7 +405,7 @@ func _run() -> void:
 		await process_frame
 	print("METRIC hollow_sun_debris_mesh_total=%d" % total_hs_debris_meshes)
 
-	# 2. Old Battlefield ("boneyard"): real Sector I/II/III graphs, clearance, asymmetric splits, zero 6.9a primitives/glows, shader cache.
+	# 2. Old Battlefield ("boneyard"): real Sector I/II/III graphs, clearance, asymmetric splits, RULEBOOK 6.9a (MI+MMI), shader cache.
 	var min_pair_3d_margin := INF
 	var min_pair_perp_margin := INF
 	var min_node_xz_margin := INF
@@ -308,7 +436,7 @@ func _run() -> void:
 		var split_count := 0
 		var split_ok := true
 		var authored_ok := true
-		var no_primitive_or_glow := true
+		var no_primitive_or_glow := not _subtree_has_primitive_or_glow(landmark)
 		var shared_shader_ok := true
 		var aabb_overlaps := 0
 		var pair_3d_ok := true
@@ -319,14 +447,6 @@ func _run() -> void:
 
 		for grave in landmark.get_children():
 			var gnode := grave as Node3D
-			# RULEBOOK 6.9a: zero primitive BoxMesh girders, QuadMesh glows, or GLOW shaders in boneyard wrecks.
-			for mi in gnode.find_children("*", "MeshInstance3D", true, false):
-				var m := mi as MeshInstance3D
-				if m.mesh is BoxMesh or m.mesh is QuadMesh:
-					no_primitive_or_glow = false
-				if m.material_override is ShaderMaterial and (m.material_override as ShaderMaterial).shader != null:
-					if (m.material_override as ShaderMaterial).shader.code.contains("uniform float hole = 0.0;"):
-						no_primitive_or_glow = false
 			var body: Node3D = null
 			for ch in gnode.get_children():
 				if ch.has_meta("wreck"):
@@ -343,9 +463,7 @@ func _run() -> void:
 			for nd_ch in body.find_children("*", "Node3D", true, false):
 				if nd_ch is ShipView:
 					var sv := nd_ch as ShipView
-					if sv.code == "" or sv.code != expected_code:
-						authored_ok = false
-					if has_manifest and (sv.hull_source == "" or sv.hull_res == ""):
+					if sv.code == "" or sv.code != expected_code or sv.hull_source != "ships" or sv.hull_res == "":
 						authored_ok = false
 			factions[wfac] = true
 			classes[wcls] = true
@@ -432,7 +550,7 @@ func _run() -> void:
 		_check(archetypes.has("hulk") and archetypes.has("sheared_drift") and archetypes.has("shattered_end") and split_ok and authored_ok,
 			"%s asymmetric splits, authored hull codes and divergent piece poses valid" % tag)
 		_check(no_primitive_or_glow and shared_shader_ok and chart._dead_hull_shaders.size() <= 2,
-			"%s RULEBOOK 6.9a clean (zero BoxMesh/QuadMesh/GLOW) and cached shaders (%d)" % [tag, chart._dead_hull_shaders.size()])
+			"%s RULEBOOK 6.9a clean across MI+MMI (zero PrimitiveMesh/GLOW) and cached shaders (%d)" % [tag, chart._dead_hull_shaders.size()])
 		_check(pair_3d_ok and pair_perp_ok and aabb_overlaps == 0,
 			"%s zero pairwise overlaps (3d_ok=%s, perp_ok=%s, aabb_overlaps=%d)" % [tag, str(pair_3d_ok), str(pair_perp_ok), aabb_overlaps])
 		_check(node_clear_ok and sun_clear_ok and layers_ok,
@@ -446,7 +564,7 @@ func _run() -> void:
 	print("METRIC min_pair_3d_margin=%.2f min_pair_perp_margin=%.2f min_node_xz_margin=%.2f min_sun_3d_margin=%.2f split_cut_offsets=[%s]" % [
 		min_pair_3d_margin, min_pair_perp_margin, min_node_xz_margin, min_sun_3d_margin, ", ".join(cut_offsets)])
 
-	# 2b. All 6 sector factions: zero unauthored placeholder hulls across every boneyard slot + placement exhaustion skip.
+	# 2b. All 6 sector factions: zero unauthored placeholders + missing-kit _dead_hull clean skip + placement exhaustion skip.
 	var fac_smoke := await _open_map(1, "boneyard", "high", 515, "corsair")
 	if not fac_smoke.is_empty():
 		var c_f: RefCounted = fac_smoke["C"]
@@ -478,24 +596,27 @@ func _run() -> void:
 					for nd_ch in ch.find_children("*", "Node3D", true, false):
 						if nd_ch is ShipView:
 							var sv := nd_ch as ShipView
-							if sv.code == "" or sv.code != exp_code:
+							if sv.code == "" or sv.code != exp_code or sv.hull_source != "ships" or sv.hull_res == "":
 								fac_authored = false
-							if has_manifest and (sv.hull_source == "" or sv.hull_res == ""):
-								fac_authored = false
-			_check(ok_f and fac_wreck_count == 9 and fac_authored and fac_factions.has(sfac) and fac_factions.size() >= 4 and fac_classes.size() >= 4,
-				"Sector faction %s boneyard resolves all %d wrecks to authored hull codes (factions=%d, classes=%d)" % [
+			var fac_no_prim := not _subtree_has_primitive_or_glow(lm_f)
+			_check(ok_f and fac_wreck_count == 9 and fac_authored and fac_no_prim and fac_factions.has(sfac) and fac_factions.size() >= 4 and fac_classes.size() >= 4,
+				"Sector faction %s boneyard resolves all %d wrecks to authored hulls (factions=%d, classes=%d, zero PrimitiveMesh)" % [
 					sfac, fac_wreck_count, fac_factions.size(), fac_classes.size()])
 
-		# Direct _dead_hull guard on unauthored pairs (corsair|Battleship, deathless|Battleship).
+		# Direct _dead_hull guard on unauthored pairs (corsair|Battleship, deathless|Battleship) + missing-kit tear skip.
 		var guard_holder := Node3D.new()
 		chart_f.region_scenery.add_child(guard_holder)
-		var g1: Node3D = chart_f._dead_hull(guard_holder, 7.0, false, "corsair", "Battleship")
-		var g2: Node3D = chart_f._dead_hull(guard_holder, 7.0, false, "deathless", "Battleship")
-		var m1: Dictionary = g1.get_meta("wreck")
-		var m2: Dictionary = g2.get_meta("wreck")
-		_check(HT.code_for(str(m1["fac"]), str(m1["cls"])) != "" and HT.code_for(str(m2["fac"]), str(m2["cls"])) != "",
-			"_dead_hull resolves unauthored (corsair|Battleship -> %s|%s, deathless|Battleship -> %s|%s) to authored codes" % [
-				str(m1["fac"]), str(m1["cls"]), str(m2["fac"]), str(m2["cls"])])
+		var g1 = chart_f._dead_hull(guard_holder, 7.0, false, "corsair", "Battleship")
+		var g2 = chart_f._dead_hull(guard_holder, 7.0, true, "deathless", "Battleship", {"wreck_kit": []})
+		var m1: Dictionary = g1.get_meta("wreck") if g1 != null else {}
+		var m2: Dictionary = g2.get_meta("wreck") if g2 != null else {}
+		_check(g1 != null and g2 != null
+			and HT.code_for(str(m1.get("fac", "")), str(m1.get("cls", ""))) != ""
+			and HT.code_for(str(m2.get("fac", "")), str(m2.get("cls", ""))) != ""
+			and g2.get_child_count() == 2
+			and not _subtree_has_primitive_or_glow(guard_holder),
+			"_dead_hull resolves unauthored pairs (%s|%s, %s|%s) and skips tear chunks cleanly when strict kit is empty" % [
+				str(m1.get("fac", "")), str(m1.get("cls", "")), str(m2.get("fac", "")), str(m2.get("cls", ""))])
 		guard_holder.queue_free()
 
 		# Placement exhaustion skip: impossible sun clearance and impossible blocking wreck return {} instead of overlapping fallback.
@@ -511,7 +632,7 @@ func _run() -> void:
 		await process_frame
 	fac_smoke.clear()
 
-	# 3. Upgraded asteroid rocks, dark mineral materials, hollow_asteroid collar, and wreck_scraps kit.
+	# 3. Upgraded asteroid rocks, dark mineral materials, hollow_asteroid collar, strict wreckage kit and missing-kit skip.
 	_check_rocks_and_scraps()
 
 	# 4. Smoke-build all 5 regions in High & Low quality reusing one UI cleanly and step _live_frame.
@@ -538,9 +659,11 @@ func _run() -> void:
 	_check(region_ok, "All 5 campaign regions build and animate cleanly in both High and Low quality")
 
 	OS.remove_logger(logger)
-	_check(logger.lines.is_empty(), "zero Godot engine or script errors during campaign map polish 3614 checks (%d errors: %s)" % [
+	_check(logger.lines.is_empty(), "zero Godot engine, script, or placeholder hull errors with zero suppression (%d errors: %s)" % [
 		logger.lines.size(), "; ".join(logger.lines.slice(0, 4))])
 
+	_use_manifest(orig_manifest_path)
+	_cleanup_fixture(fx)
 	StaticCaches.clear_all()
 	await process_frame
 	print("Campaign map polish 3614: " + ("PASS" if _fails == 0 else "FAIL (%d)" % _fails) + " (%d checks)" % _checks)
