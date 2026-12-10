@@ -290,13 +290,28 @@ func run(battle) -> void:
 	await get_tree().process_frame
 	var fo := get_viewport().gui_get_focus_owner()
 	var ring = fo.get_theme_stylebox("focus") if fo is Button else null
-	_note(fo is Button and b.hud.menu != null and b.hud.menu.is_ancestor_of(fo) and ring is StyleBoxFlat and not (ring as StyleBoxFlat).draw_center and (ring as StyleBoxFlat).get_border_width(SIDE_LEFT) >= 2,
+	var ring_ok := false
+	if ring is StyleBoxTexture:
+		var rt := ring as StyleBoxTexture
+		ring_ok = rt.texture != null and not rt.draw_center and rt.texture_margin_left >= 2.0 and rt.expand_margin_left > 0.0
+	elif ring is StyleBoxFlat:
+		var rf := ring as StyleBoxFlat
+		ring_ok = not rf.draw_center and rf.get_border_width(SIDE_LEFT) >= 2
+	_note(fo is Button and b.hud.menu != null and b.hud.menu.is_ancestor_of(fo) and ring_ok,
 		"7_menu_focus: the menu's first button has keyboard focus and a visible focus ring (%s)" % (str((fo as Button).text) if fo is Button else "no focus"))
 	await _shot("7_menu_focus")
 	var row: Button = null
-	for ch in b.hud.menu.get_child(0).get_children():
-		if ch is Button and str(ch.text).begins_with("Firing arcs"):
-			row = ch
+	var menu_rows: Node = null
+	var sc: Node = b.hud.menu.find_child("menu_scroll", true, false)
+	if sc != null and sc.get_child_count() > 0:
+		menu_rows = sc.get_child(0)
+	elif b.hud.menu.get_child_count() > 0:
+		menu_rows = b.hud.menu.get_child(0)
+	if menu_rows != null:
+		for ch in menu_rows.get_children():
+			if ch is Button and str(ch.text).begins_with("Firing arcs"):
+				row = ch
+				break
 	if row != null:
 		row.grab_focus()
 		row.pressed.emit()

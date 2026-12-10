@@ -44,6 +44,8 @@ static func build_export_sha(man: Dictionary, code: String, source: String) -> S
 
 
 static func needed(table: Dictionary, cfg: Dictionary, part: String, only: PackedStringArray) -> Array:
+	if part == "sky_hdr":
+		return []
 	if part in ["fleet", "props"]:
 		return table.values()
 	var codes := {table.get("voidsworn|Frigate", "voidsworn|Frigate"): true} # the warm-up ship

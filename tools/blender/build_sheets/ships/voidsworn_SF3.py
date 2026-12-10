@@ -104,7 +104,7 @@ def top_z(n, y=0.0):
 
 
 def radiator_fin(HP, station):
-    """SF3's R302 profile, using the Sunward socket and materials; no shared kit change."""
+    """SF3's R302 profile, using the Sunward socket and materials."""
     old = HP.craft_spire(U(0.115), U(0.075), U(0.012), U(0.04), fins=4)
     # Preserve the original plate keep-out exactly, so the surrounding armour does not change.
     keep_r = max(v.length for c in old.comps if c['role'] == 'mount' for v in c['verts']) * 1.05
@@ -139,7 +139,9 @@ def radiator_fin(HP, station):
             rib = [(x - 0.0006, zbase), (x + 0.0006, zbase), (x - 0.0084, ztop), (x - 0.0096, ztop)]
             part.add('column', 'body', 'siron', slab(rib, 0.0004, side * 0.0041))
     cap = [(-0.211, 0.1185), (-0.285, 0.1205), (-0.285, 0.122), (-0.211, 0.120)]
-    part.add('cap', 'body', 'sworn', slab(cap, 0.0048))
+    part.add('cap', 'body', 'sun_gold', slab(cap, 0.0048))
+    marker = [(-0.219, 0.1194), (-0.277, 0.1210), (-0.277, 0.1231), (-0.219, 0.1215)]
+    part.add('capmarker', 'body', 'sun_tip', slab(marker, 0.0026))
     return part, keep_r
 
 

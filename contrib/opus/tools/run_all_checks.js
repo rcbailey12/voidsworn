@@ -151,7 +151,7 @@ function buildChecks() {
   // Issue 975 timed fx_death_spawn_tests under 5 s with the real hull.
   // Re-time when a row's cost changes. Gate rows always run.
   const FAST_AUTO = new Set([
-    'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'build_manifest_tests',
+    'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'board_events_review_tests', 'build_manifest_tests',
     'campaign_saves_1556_tests', 'campaign_start_test', 'capstone_mastery_tests', 'checks_truth_tests',
     'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
     'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
@@ -280,7 +280,7 @@ function rowEnv(env = process.env) {
 }
 
 function usesPcFixtures(c) {
-  return /^(?:runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
+  return /^(?:board_events_review_tests|runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
 }
 
 function fixtureParent(env, currentTemp) {

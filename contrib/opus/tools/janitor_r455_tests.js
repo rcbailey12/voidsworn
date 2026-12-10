@@ -115,9 +115,9 @@ try {
   const github = fixtureGitHub(fixture, put);
   env.PC_TEST_GH = github.exe;
   const janitorArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(tools, 'janitor.ps1')];
-  const testNeon = () => testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedThreads, github,
+  const testNeon = () => testNeonDryRun({ git, workspace, t3, source, relay2, fixture, temp, tools, run, old, put, dateTree, seedThreads, github,
     simulate: (processLines, probe) => run(shell, [...janitorArgs.slice(0, -1), put(path.join(fixture, 'neon-preview.ps1'), probe)],
-      undefined, { PC_TEST_COMMAND_LINES: processLines, R455_TOOLS: tools }, tools) });
+      undefined, { PC_TEST_COMMAND_LINES: processLines, R455_TOOLS: tools }, fixture) });
   const testExports = () => {
     testExportCleanup({ root, put, dateTree, run, shell, tools, fixture, now, env });
     testVanishedTemp({ run, shell, tools, temp });
@@ -231,7 +231,7 @@ try {
 
   const eligible = thread(455, 'completed', old);
   publishAttachment(eligible);
-  const busy = thread(456, 'running', old);
+  const busy = thread(456, 'running', recent);
   const fresh = thread(457, 'completed', recent);
   const unpushed = thread(458, 'completed', old, false);
   const dirty = thread(459, 'completed', old);
@@ -389,7 +389,7 @@ try {
     unpushed].map(t => t.local)]) assert(!fs.existsSync(removed), `expected nightly removal ${removed}\n${log}`);
   const savedNeon = fs.readdirSync(path.join(root, 'board', 'saved_neon_patches'));
   assert(savedNeon.some(f => f.startsWith(path.basename(unpushed.local) + '-')), `work saved for ${unpushed.local}\n${log}`);
-  assert.match(log, /neon-issue-459-[0-9a-f]+ \(worktree files changed in the last 2 hours\)/);
+  assert.match(log, /neon-issue-459-[0-9a-f]+ \(worktree files changed in the last 3 hours\)/);
   for (const kept of [busy.local, fresh.local, dirty.local, settings, signIn, db, workspace, mirror, runnerStatus,
     notRelayed.attachment, changedAttachment.attachment, partialAttachment.attachment, extraPicture, staleAttachment.attachment]) {
     assert(fs.existsSync(kept), `expected nightly keep ${kept}\n${log}`);
