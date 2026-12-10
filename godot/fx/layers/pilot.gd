@@ -130,6 +130,7 @@ const SEAM_TELL := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, blend_add, depth_draw_never, shadows_disabled, fog_disabled;
 """ + SH.COMMON + """
+uniform sampler2D seam_tex : filter_linear, repeat_enable;
 uniform vec2 opening;
 uniform vec3 grow;
 uniform vec3 centre;
@@ -146,7 +147,7 @@ void vertex() {
 	vec2 tangent = (VIEW_MATRIX * MODEL_MATRIX * vec4(NORMAL, 0.0)).xy;
 	vec2 dir = tangent / max(length(tangent), 0.00001);
 	float pixel = px_world(1.0, max(-pv.z, 0.01), PROJECTION_MATRIX);
-	pv.xy += pixel * (vec2(-dir.y, dir.x) * UV.y * 1.65 + dir * UV.x * 0.55);
+	pv.xy += pixel * (vec2(-dir.y, dir.x) * UV.y * 2.10 + dir * UV.x * 0.55);
 	pv.z += min(pixel * lift_px, lift);
 	POSITION = PROJECTION_MATRIX * vec4(pv, 1.0);
 	across = UV.y;
@@ -156,10 +157,12 @@ void vertex() {
 void fragment() {
 	float opened = smoothstep(opening.x, opening.y, scene_t) * 1.18;
 	float passed = opened - along;
-	float mask = smoothstep(0.0, 0.09, passed) * (1.0 - smoothstep(0.22, 1.0, abs(across)));
+	vec4 crack = texture(seam_tex, vec2(clamp(0.5 + across * 0.46, 0.01, 0.99), fract(along * 2.4)));
+	float tex_mask = max(crack.r, max(crack.b * 0.70, crack.g * 0.55));
+	float mask = smoothstep(0.0, 0.09, passed) * tex_mask * (1.0 - smoothstep(0.72, 1.0, abs(across)));
 	float tip = 1.0 - smoothstep(0.03, 0.24, passed);
-	ALBEDO = mix(pigment, tip_col, tip * 0.6) * fx_gain;
-	ALPHA = mask * mix(0.65 + tip * 0.26, 0.55, fx_calm);
+	ALBEDO = mix(pigment, tip_col, max(tip * 0.65, crack.r * 0.45)) * fx_gain;
+	ALPHA = mask * mix(0.75 + tip * 0.25, 0.55, fx_calm);
 }
 """
 
@@ -520,18 +523,22 @@ varying float elapsed;
 			gas.a *= 0.76 * (1.0 - smoothstep(0.06, 0.20, elapsed));
 		}
 	} else if (glass_core) {
-		// Issue 3303 run 2: authored lw_core_glasswright_death stored-light core (drawn-cane opalescent prism).
+		// Issue 3376: authored lw_core_glasswright_death stored-light burst: pure blinding white core -> crisp diamond
+		// -> saturated spectral rainbow caustic dispersion (emerald, cyan, magenta, gold), zero pale grey-teal fog.
 		vec2 gc = UV - 0.5;
 		float gang = atan(gc.y, gc.x);
 		float grad = length(gc);
-		vec3 gbow = 0.50 + 0.50 * cos(gang * 2.0 + grad * 7.5 + vec3(0.2, 2.3, 4.4));
-		float gheat = clamp(keep * 2.1 * mix(1.0, 0.55, smoothstep(0.18, 0.92, age)) * mix(0.78, 1.12, clamp(lit, 0.0, 1.0)), 0.0, 1.0);
-		float gfringe = smoothstep(0.05, 0.42, gheat) * (1.0 - smoothstep(0.58, 0.95, gheat));
-		vec3 gcyan = vec3(0.42, 0.82, 1.08);
-		vec3 gopal = vec3(0.88, 0.96, 1.12);
-		vec3 gcol = mix(gcyan * (0.65 + 0.85 * gheat), gopal * 1.35, smoothstep(0.42, 0.88, gheat)) + gbow * gfringe * 0.85;
-		ALBEDO = gcol * mix(1.0, 0.58, softened) * fx_gain;
-		gas.a = pow(clamp(gas.a * 1.45, 0.0, 1.0), 1.15) * smoothstep(0.01, 0.10, gheat) * 0.92;
+		vec3 gbow = 0.50 + 0.50 * cos(gang * 3.0 + grad * 9.0 + vec3(0.0, 2.094, 4.189));
+		gbow = pow(clamp(gbow, 0.0, 1.0), vec3(1.4)) * 2.4;
+		float gheat = clamp(keep * 2.25 * mix(1.0, 0.46, smoothstep(0.18, 0.92, age)) * mix(0.80, 1.18, clamp(lit, 0.0, 1.0)), 0.0, 1.0);
+		float gfringe = smoothstep(0.06, 0.44, gheat) * (1.0 - smoothstep(0.62, 0.92, gheat));
+		vec3 gedge = vec3(0.22, 0.52, 0.95) * (0.45 + 0.85 * gheat);
+		vec3 gmid = vec3(1.65, 2.15, 2.55);
+		vec3 gwhite = vec3(5.2, 5.4, 5.6) * mix(1.0, 0.35, softened);
+		vec3 gcol = mix(gedge, gmid, smoothstep(0.30, 0.68, gheat)) + gbow * gfringe * 1.15;
+		gcol = mix(gcol, gwhite, smoothstep(0.68, 0.92, gheat) * (1.0 - smoothstep(0.25, 0.72, age) * 0.65));
+		ALBEDO = gcol * mix(1.0, 0.50, softened) * fx_gain;
+		gas.a = smoothstep(0.06, 0.30, gas.a * 1.45) * smoothstep(0.03, 0.14, gheat) * 0.94;
 	} else if (impact_cell_end > 0.0) {
 		// Only the flash is white. Tighten the hottest area and get it off
 		// the fire before its first visible roll, even on longer soft cards.
@@ -589,7 +596,9 @@ static func card_material(fx, maps: Dictionary, additive := false) -> ShaderMate
 
 
 static func tell_material(fx) -> ShaderMaterial:
-	return fx.mat(SEAM_TELL, 1, "", "Sunward cut tell")
+	var m: ShaderMaterial = fx.mat(SEAM_TELL, 1, "", "Sunward cut tell")
+	m.set_shader_parameter("seam_tex", load("res://fx/atlases/cores/death_seam_crack.png"))
+	return m
 
 
 static func set_impact_cells(m: ShaderMaterial, fire: bool, src = null, ordnance := false) -> void:

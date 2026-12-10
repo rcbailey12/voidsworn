@@ -447,7 +447,10 @@ static func station_sites(station: Node3D, count: int) -> Array[Dictionary]:
 	if station is MeshInstance3D: meshes.push_front(station)
 	meshes.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool:
 		return _world_span(a) > _world_span(b))
-	var sites: Array[Dictionary] = []
+	# Issue 3376: collect well-spread outward/upper surface candidates across the station perimeter and tower
+	# so cam 26 and cam 170 both see staggered deck blowouts instead of clustering behind the central tower.
+	var center := station.global_position
+	var candidates: Array[Dictionary] = []
 	for node in meshes:
 		var mi := node as MeshInstance3D
 		if mi.mesh == null: continue
@@ -459,17 +462,55 @@ static func station_sites(station: Node3D, count: int) -> Array[Dictionary]:
 			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 			var triangles := (indices.size() if not indices.is_empty() else v.size()) / 3
 			if triangles < 1: continue
-			for j in count - sites.size():
-				var t := mini(roundi((j + 0.5) * triangles / count), triangles - 1) * 3
+			var samples := mini(triangles, maxi(count * 8, 24))
+			for j in samples:
+				var t := mini(roundi((j + 0.5) * triangles / samples), triangles - 1) * 3
 				var a := indices[t] if not indices.is_empty() else t
 				var b := indices[t + 1] if not indices.is_empty() else t + 1
 				var c := indices[t + 2] if not indices.is_empty() else t + 2
 				var point := (v[a] + v[b] + v[c]) / 3.0
 				var axis := (mi.global_basis * (v[c] - v[a])).cross(mi.global_basis * (v[b] - v[a])).normalized()
 				if axis.is_zero_approx(): continue
-				sites.append({"p": mi.to_global(point), "n": axis,
+				var wp := mi.to_global(point)
+				var radial := wp - center
+				var r_len := radial.length()
+				var outward := radial.normalized().dot(axis) if r_len > 0.01 else 0.5
+				# Keep hero blowout sites on visible outer/mid-deck station faces rather than extreme high spire tips.
+				var spire_pen := maxf(absf(radial.y) - 6.0, 0.0) * 0.22
+				var up_score := axis.y * 0.65 + clampf(outward, -0.5, 1.0) * 0.70 + minf(r_len, 18.0) * 0.04 - spire_pen
+				candidates.append({"p": wp, "n": axis, "score": up_score, "az": atan2(radial.z, radial.x), "r": r_len,
 					"finish": _finish(mi.global_basis, arrays, material, Vector3i(t, t + 1, t + 2), point)})
-			if sites.size() >= count: return sites
+	if candidates.is_empty(): return []
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) > float(b["score"]))
+	var sites: Array[Dictionary] = []
+	var site_az: Array[float] = []
+	var used := {}
+	# First pick a hero mid-hub/inner-ring face visible in close-up (cam 26) and battle cam (170), then fan out around the ring.
+	for k in count:
+		var best_idx := -1
+		var best_val := -INF
+		for ci in candidates.size():
+			if used.has(ci): continue
+			var cand := candidates[ci]
+			var min_dist := INF
+			var min_ang := PI
+			for si in sites.size():
+				min_dist = minf(min_dist, (cand["p"] as Vector3).distance_to(sites[si]["p"] as Vector3))
+				var da := absf(wrapf(float(cand["az"]) - site_az[si], -PI, PI))
+				min_ang = minf(min_ang, da)
+			var val := float(cand["score"])
+			if sites.is_empty():
+				val -= maxf(float(cand["r"]) - 10.0, 0.0) * 0.20
+			else:
+				val += min_ang * 1.4 + minf(min_dist, 18.0) * 0.12
+			if val > best_val:
+				best_val = val
+				best_idx = ci
+		if best_idx < 0: break
+		used[best_idx] = true
+		var pick := candidates[best_idx]
+		sites.append({"p": pick["p"], "n": pick["n"], "finish": pick["finish"]})
+		site_az.append(float(pick["az"]))
 	return sites
 
 

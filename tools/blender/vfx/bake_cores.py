@@ -32,19 +32,20 @@ KINDS = {
         seed=33031,
         resolution=64,
         frames=32,
-        dissolve=10,
-        vorticity=0.72,
+        dissolve=18,
+        vorticity=0.78,
         noise=True,
-        fuel=2.6,
-        temperature=2.2,
-        density=2.2,
-        clumps=11,
-        reach=1.32,
-        travel=12,
-        inflow_on=4,
-        core_radius=0.34,
-        fire_strength=6.8,
-        fire_density=2.6,
+        fuel=3.2,
+        temperature=2.8,
+        density=2.8,
+        clumps=12,
+        reach=1.34,
+        travel=14,
+        inflow_on=7,
+        core_radius=0.38,
+        fire_strength=8.5,
+        fire_density=2.8,
+        soot_density=2.6,
         staggered=False,
     ),
     "core_wing": dict(
@@ -52,19 +53,20 @@ KINDS = {
         seed=33032,
         resolution=64,
         frames=32,
-        dissolve=7,
-        vorticity=0.58,
+        dissolve=13,
+        vorticity=0.62,
         noise=True,
-        fuel=2.3,
-        temperature=2.0,
-        density=2.0,
-        clumps=7,
-        reach=1.08,
-        travel=9,
-        inflow_on=2,
-        core_radius=0.25,
-        fire_strength=7.5,
-        fire_density=2.4,
+        fuel=2.8,
+        temperature=2.5,
+        density=2.4,
+        clumps=8,
+        reach=1.12,
+        travel=11,
+        inflow_on=5,
+        core_radius=0.28,
+        fire_strength=9.0,
+        fire_density=2.5,
+        soot_density=2.2,
         staggered=False,
     ),
     "core_station": dict(
@@ -72,19 +74,20 @@ KINDS = {
         seed=33033,
         resolution=64,
         frames=32,
-        dissolve=13,
-        vorticity=0.65,
+        dissolve=20,
+        vorticity=0.70,
         noise=True,
-        fuel=2.8,
-        temperature=2.4,
-        density=2.4,
-        clumps=13,
+        fuel=3.4,
+        temperature=3.0,
+        density=3.0,
+        clumps=14,
         reach=1.42,
-        travel=14,
-        inflow_on=5,
-        core_radius=0.40,
-        fire_strength=6.5,
-        fire_density=2.8,
+        travel=16,
+        inflow_on=8,
+        core_radius=0.42,
+        fire_strength=8.2,
+        fire_density=3.0,
+        soot_density=2.9,
         staggered=True,
     ),
     "core_eclipse": dict(
@@ -94,9 +97,25 @@ KINDS = {
 }
 
 
-def build_fire_volume_material(dom, fire_density=2.5, fire_strength=6.5):
-    """Volumetric fire core with crisp bright ridges and zero grey outer smoke halo."""
-    mat = bpy.data.materials.new("core_fire_vol")
+def _edge_feather_node(nt, r_min=1.42, r_max=1.90):
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    vec_len = nt.nodes.new("ShaderNodeVectorMath")
+    vec_len.operation = "LENGTH"
+    nt.links.new(geo.outputs["Position"], vec_len.inputs[0])
+    edge = nt.nodes.new("ShaderNodeMapRange")
+    edge.interpolation_type = "SMOOTHSTEP"
+    edge.clamp = True
+    edge.inputs["From Min"].default_value = r_min
+    edge.inputs["From Max"].default_value = r_max
+    edge.inputs["To Min"].default_value = 1.0
+    edge.inputs["To Max"].default_value = 0.0
+    nt.links.new(vec_len.outputs["Value"], edge.inputs["Value"])
+    return edge.outputs["Result"]
+
+
+def build_fire_volume_material(dom, fire_density=2.6, fire_strength=8.2, soot_density=2.4):
+    """Volumetric fire core PLUS billowing dark soot mantle (full 5-stop heat-to-soot contrast)."""
+    mat = bpy.data.materials.new("core_fire_soot_vol")
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
@@ -107,70 +126,105 @@ def build_fire_volume_material(dom, fire_density=2.5, fire_strength=6.5):
     fl.attribute_name = "flame"
     den = nt.nodes.new("ShaderNodeAttribute")
     den.attribute_name = "density"
+    edge_out = _edge_feather_node(nt)
 
-    # Combine flame with a crisp thresholded share of hot density so turbulent tendrils read clearly
-    # without leaving a muddy outer fog skirt.
-    den_trim = nt.nodes.new("ShaderNodeMapRange")
-    den_trim.clamp = True
-    den_trim.inputs["From Min"].default_value = 0.24
-    den_trim.inputs["From Max"].default_value = 1.0
-    den_trim.inputs["To Min"].default_value = 0.0
-    den_trim.inputs["To Max"].default_value = 0.42
-    nt.links.new(den.outputs["Fac"], den_trim.inputs["Value"])
+    # Full volume density combines turbulent smoke density (soot mantle) and hot flame pockets.
+    den_m = nt.nodes.new("ShaderNodeMath")
+    den_m.operation = "MULTIPLY"
+    den_m.inputs[1].default_value = soot_density
+    nt.links.new(den.outputs["Fac"], den_m.inputs[0])
 
-    heat = nt.nodes.new("ShaderNodeMath")
-    heat.operation = "MAXIMUM"
-    nt.links.new(fl.outputs["Fac"], heat.inputs[0])
-    nt.links.new(den_trim.outputs["Result"], heat.inputs[1])
+    fl_m = nt.nodes.new("ShaderNodeMath")
+    fl_m.operation = "MULTIPLY"
+    fl_m.inputs[1].default_value = fire_density
+    nt.links.new(fl.outputs["Fac"], fl_m.inputs[0])
 
-    # Soft domain edge feather so no cell ever clips against the box boundary.
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-    vec_len = nt.nodes.new("ShaderNodeVectorMath")
-    vec_len.operation = "LENGTH"
-    nt.links.new(geo.outputs["Position"], vec_len.inputs[0])
-    edge = nt.nodes.new("ShaderNodeMapRange")
-    edge.interpolation_type = "SMOOTHSTEP"
-    edge.clamp = True
-    edge.inputs["From Min"].default_value = 1.45
-    edge.inputs["From Max"].default_value = 1.92
-    edge.inputs["To Min"].default_value = 1.0
-    edge.inputs["To Max"].default_value = 0.0
-    nt.links.new(vec_len.outputs["Value"], edge.inputs["Value"])
+    vol_d = nt.nodes.new("ShaderNodeMath")
+    vol_d.operation = "MAXIMUM"
+    nt.links.new(den_m.outputs["Value"], vol_d.inputs[0])
+    nt.links.new(fl_m.outputs["Value"], vol_d.inputs[1])
 
-    masked_heat = nt.nodes.new("ShaderNodeMath")
-    masked_heat.operation = "MULTIPLY"
-    nt.links.new(heat.outputs["Value"], masked_heat.inputs[0])
-    nt.links.new(edge.outputs["Result"], masked_heat.inputs[1])
+    masked_d = nt.nodes.new("ShaderNodeMath")
+    masked_d.operation = "MULTIPLY"
+    nt.links.new(vol_d.outputs["Value"], masked_d.inputs[0])
+    nt.links.new(edge_out, masked_d.inputs[1])
+    nt.links.new(masked_d.outputs["Value"], vol.inputs["Density"])
 
-    # Density follows masked heat so cold smoke is transparent (shared plume owns gas).
-    dmul = nt.nodes.new("ShaderNodeMath")
-    dmul.operation = "MULTIPLY"
-    dmul.inputs[1].default_value = fire_density
-    nt.links.new(masked_heat.outputs["Value"], dmul.inputs[0])
-    nt.links.new(dmul.outputs["Value"], vol.inputs["Density"])
+    # Dark lit charcoal soot scatter so volumetric relief reads under the key light.
+    vol.inputs["Color"].default_value = (0.16, 0.14, 0.13, 1.0)
+    vol.inputs["Anisotropy"].default_value = 0.25
 
-    vol.inputs["Color"].default_value = (0.04, 0.03, 0.03, 1.0)
+    masked_fl = nt.nodes.new("ShaderNodeMath")
+    masked_fl.operation = "MULTIPLY"
+    nt.links.new(fl.outputs["Fac"], masked_fl.inputs[0])
+    nt.links.new(edge_out, masked_fl.inputs[1])
 
-    # Neutral high-dynamic-range fire luminance ramp (runtime grades via faction_looks.json).
+    # High-dynamic-range 5-stop fire ramp (crimson -> orange -> gold -> white-hot).
     ramp = nt.nodes.new("ShaderNodeValToRGB")
     els = ramp.color_ramp.elements
     els[0].position = 0.0
     els[0].color = (0.0, 0.0, 0.0, 1.0)
-    els[1].position = 0.92
-    els[1].color = (1.0, 0.98, 0.94, 1.0)
-    e1 = els.new(0.18)
-    e1.color = (0.48, 0.14, 0.04, 1.0)
-    e2 = els.new(0.45)
-    e2.color = (0.95, 0.48, 0.14, 1.0)
-    e3 = els.new(0.72)
-    e3.color = (1.0, 0.82, 0.52, 1.0)
-    nt.links.new(masked_heat.outputs["Value"], ramp.inputs["Fac"])
+    els[1].position = 0.88
+    els[1].color = (1.0, 0.99, 0.96, 1.0)
+    e1 = els.new(0.14)
+    e1.color = (0.55, 0.08, 0.015, 1.0)
+    e2 = els.new(0.38)
+    e2.color = (0.98, 0.40, 0.06, 1.0)
+    e3 = els.new(0.66)
+    e3.color = (1.0, 0.84, 0.34, 1.0)
+    nt.links.new(masked_fl.outputs["Value"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], vol.inputs["Emission Color"])
 
     emul = nt.nodes.new("ShaderNodeMath")
     emul.operation = "MULTIPLY"
     emul.inputs[1].default_value = fire_strength
-    nt.links.new(masked_heat.outputs["Value"], emul.inputs[0])
+    nt.links.new(masked_fl.outputs["Value"], emul.inputs[0])
+    nt.links.new(emul.outputs["Value"], vol.inputs["Emission Strength"])
+
+    nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    dom.data.materials.clear()
+    dom.data.materials.append(mat)
+    return mat
+
+
+def build_pure_heat_material(dom, fire_strength=6.5):
+    """Uncontaminated flame-only heat pass (black background, low absorption) for thickness.b."""
+    mat = bpy.data.materials.new("core_pure_heat_vol")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    vol = nt.nodes.new("ShaderNodeVolumePrincipled")
+    fl = nt.nodes.new("ShaderNodeAttribute")
+    fl.attribute_name = "flame"
+    den = nt.nodes.new("ShaderNodeAttribute")
+    den.attribute_name = "density"
+    edge_out = _edge_feather_node(nt)
+
+    # Light absorption so thick inner flame core reads brightest (never flat outer skin).
+    dmul = nt.nodes.new("ShaderNodeMath")
+    dmul.operation = "MULTIPLY"
+    dmul.inputs[1].default_value = 0.45
+    nt.links.new(den.outputs["Fac"], dmul.inputs[0])
+    nt.links.new(dmul.outputs["Value"], vol.inputs["Density"])
+    vol.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+
+    masked_fl = nt.nodes.new("ShaderNodeMath")
+    masked_fl.operation = "MULTIPLY"
+    nt.links.new(fl.outputs["Fac"], masked_fl.inputs[0])
+    nt.links.new(edge_out, masked_fl.inputs[1])
+
+    pwr = nt.nodes.new("ShaderNodeMath")
+    pwr.operation = "POWER"
+    pwr.inputs[1].default_value = 1.25
+    nt.links.new(masked_fl.outputs["Value"], pwr.inputs[0])
+
+    vol.inputs["Emission Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    emul = nt.nodes.new("ShaderNodeMath")
+    emul.operation = "MULTIPLY"
+    emul.inputs[1].default_value = fire_strength
+    nt.links.new(pwr.outputs["Value"], emul.inputs[0])
     nt.links.new(emul.outputs["Value"], vol.inputs["Emission Strength"])
 
     nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
@@ -300,19 +354,35 @@ def bake_mantaflow_kind(kind, cfg, out, args):
 
     devices = route.render_setup(sc, args.tile, cpu=args.cpu, samples=args.samples)
     sc.render.film_transparent = True
-    route.world(sc, lit=False)
-    build_fire_volume_material(dom, fire_density=cfg["fire_density"], fire_strength=cfg["fire_strength"])
+    route.world(sc, lit=True, tint=(0.14, 0.13, 0.15))
+    key = route.key_light(sc)
+    build_fire_volume_material(
+        dom,
+        fire_density=cfg["fire_density"],
+        fire_strength=cfg["fire_strength"],
+        soot_density=cfg.get("soot_density", 2.4),
+    )
 
-    # Map 16 rendered cells across frames 2..28 so frame 0 is crisp ignition and frame 15 snuffs out.
+    # Map 16 rendered cells across frames 2..29 so ignition peaks cleanly and cooling soot billows hold to cell 15.
     sample_frames = [
         2, 3, 4, 5,
-        6, 7, 9, 11,
-        13, 15, 17, 19,
-        21, 24, 27, 30,
+        6, 7, 8, 10,
+        12, 14, 16, 18,
+        20, 23, 26, 29,
     ]
     for i, fr in enumerate(sample_frames):
         sc.frame_set(fr)
         sc.render.filepath = str(folder / f"lit_{i:02d}.png")
+        bpy.ops.render.render(write_still=True)
+
+    # Pass 2: pure flame heat pass (black background, no key light) so thickness.b separates flame from cooling soot.
+    key.hide_render = True
+    route.world(sc, lit=False)
+    sc.render.film_transparent = False
+    build_pure_heat_material(dom, fire_strength=cfg["fire_strength"] * 0.72)
+    for i, fr in enumerate(sample_frames):
+        sc.frame_set(fr)
+        sc.render.filepath = str(folder / f"fire_{i:02d}.png")
         bpy.ops.render.render(write_still=True)
 
     print(f"BAKE_DONE {kind}", flush=True)
@@ -479,6 +549,30 @@ def bake_eclipse_kind(kind, cfg, out, args):
         env = max(0.0, flare * collapse)
         cavity = 0.22 + 0.52 * t
 
+        # 0. Dark obsidian void core behind the bright filaments (gives real black-to-white-gold contrast).
+        void_r = max(0.05, 0.52 * env * (1.0 - 0.35 * t))
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=void_r, location=(0, 0, -0.18))
+        void_ob = bpy.context.object
+        void_ob.name = f"eclipse_void_{i}"
+        vrng = random.Random(cfg["seed"] + 50 + i)
+        for v in void_ob.data.vertices:
+            v.co *= 1.0 + vrng.uniform(-0.22, 0.22)
+        vmat = bpy.data.materials.new(f"ec_void_{i}")
+        vmat.use_nodes = True
+        vnt = vmat.node_tree
+        vnt.nodes.clear()
+        vout = vnt.nodes.new("ShaderNodeOutputMaterial")
+        vem = vnt.nodes.new("ShaderNodeEmission")
+        vem.inputs["Color"].default_value = (0.04, 0.02, 0.08, 1.0)
+        vem.inputs["Strength"].default_value = 0.25
+        vtr = vnt.nodes.new("ShaderNodeBsdfTransparent")
+        vmix = vnt.nodes.new("ShaderNodeMixShader")
+        vmix.inputs["Fac"].default_value = max(0.0, min(1.0, 0.88 * fade))
+        vnt.links.new(vtr.outputs[0], vmix.inputs[1])
+        vnt.links.new(vem.outputs[0], vmix.inputs[2])
+        vnt.links.new(vmix.outputs[0], vout.inputs["Surface"])
+        void_ob.data.materials.append(vmat)
+
         # 1. Fractured 3D inner core shell (displaced icosphere with dark tearing holes).
         shell_r = max(0.06, 0.78 * env)
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=shell_r, location=(0, 0, 0))
@@ -550,6 +644,13 @@ def bake_eclipse_kind(kind, cfg, out, args):
 
         sc.render.filepath = str(folder / f"lit_{i:02d}.png")
         bpy.ops.render.render(write_still=True)
+
+        # Pass 2: pure bright filament/snap heat (hide obsidian void sphere so thickness.b marks hot arcs only).
+        void_ob.hide_render = True
+        sc.render.film_transparent = False
+        sc.render.filepath = str(folder / f"fire_{i:02d}.png")
+        bpy.ops.render.render(write_still=True)
+        sc.render.film_transparent = True
 
     print(f"BAKE_DONE {kind}", flush=True)
     return dict(kind=kind, mode="eclipse_3d", frames=16, device=devices, authored=True)

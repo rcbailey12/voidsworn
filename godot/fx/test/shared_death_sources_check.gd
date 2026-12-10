@@ -132,8 +132,9 @@ func _station_and_throw(fx: FX) -> void:
 	var pool := fx.pools["plate"] as FRAGMENTS.Pool
 	var before := pool.emitted
 	fx.station_fall(station, "hegemony")
+	var after_first := pool.emitted
 	fx.station_fall(station, "hegemony")
-	_check(pool.emitted == before + 12, "station falls once and throws shared fragments")
+	_check(after_first == before + 25 and pool.emitted == after_first, "station falls once and throws shared fragments")
 	_check(not (station.get_active_material(0) as BaseMaterial3D).emission_enabled and paint.emission_enabled,
 		"severed station lights go dark without touching the source material")
 	var errors := EngineErrors.new()

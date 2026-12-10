@@ -3673,6 +3673,7 @@ const TEAR := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
+uniform sampler2D seam_tex : filter_linear, repeat_enable;
 uniform mat4 frame;
 uniform vec2 open_a = vec2(0.3, 1.33);
 uniform vec3 cut_at = vec3(0.0);
@@ -3698,18 +3699,23 @@ vec3 tear_line(vec3 at, vec3 axis, vec2 open, float pxw) {
 	if (u <= 0.0) { return vec3(0.0); }
 	float w = max(width, pxw * 3.2);
 	float wig = (1.0 - straight) * (sin(dot(cut_p, vec3(1.7, 8.3, 5.1))) * 0.6 + sin(dot(cut_p, vec3(5.3, 2.9, 11.7))) * 0.4);
+	float d_signed = dot(cut_p - at, axis) + wig * w * 0.55;
 	float d = abs(dot(cut_p - at, axis) + wig * w * 0.9);
 	float s = dot(cut_p - at, grow) / max(half_span, 0.001);
 	float front = mix(-1.15, 1.15, clamp(u, 0.0, 1.0));
 	float behind = front - s;
 	if (behind < 0.0) { return vec3(0.0); }
-	float core = 1.0 - smoothstep(w * 0.3, w, d);
-	float halo = 1.0 - smoothstep(w, w * 4.0, d);
+	// Issue 3376 (RULEBOOK 6.9a): sample Blender-baked fractured armor seam texture (R molten core, G hairline fissures, B lip).
+	vec2 tuv = vec2(clamp(0.5 + d_signed / max(w * 6.0, 0.001), 0.01, 0.99), fract(s * 0.85 + 0.5));
+	vec4 crack = texture(seam_tex, tuv);
+	float in_band = 1.0 - smoothstep(w * 3.8, w * 5.6, d);
+	float core = crack.r * in_band * (1.0 - smoothstep(w * 0.6, w * 2.2, d));
+	float halo = (crack.b * 0.72 + crack.g * 0.55 * (1.0 - straight)) * in_band;
 	float hot = exp(-behind * behind / 0.04) * (1.0 - smoothstep(1.0, 1.25, u));
 	float age = clamp(behind / 2.3, 0.0, 1.0);
 	vec3 c = mix(ember * 1.4, ember * vec3(0.7, 0.45, 0.35), age);
 	c = mix(c, tip * 2.4, hot);
-	return c * (core * 3.6 + halo * 0.9) * smoothstep(0.0, 0.06, u);
+	return c * (core * 3.8 + halo * 1.15) * smoothstep(0.0, 0.06, u);
 }
 void fragment() {
 	float pxw = px_world(1.0, view_d, PROJECTION_MATRIX);

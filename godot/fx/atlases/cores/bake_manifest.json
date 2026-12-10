@@ -5,7 +5,7 @@
     "tile": 256,
     "flow_range_uv": 0.125,
     "max_alpha": 255,
-    "nonempty_frames": 14
+    "nonempty_frames": 16
   },
   "core_wing": {
     "frames": 16,
@@ -13,7 +13,7 @@
     "tile": 256,
     "flow_range_uv": 0.125,
     "max_alpha": 255,
-    "nonempty_frames": 15
+    "nonempty_frames": 16
   },
   "core_station": {
     "frames": 16,
@@ -40,7 +40,7 @@
         "frames": 16,
         "simulation_frames": 32,
         "device": [
-          "NVIDIA GeForce RTX 5080"
+          "CPU"
         ],
         "authored": true
       },
@@ -51,7 +51,7 @@
         "frames": 16,
         "simulation_frames": 32,
         "device": [
-          "NVIDIA GeForce RTX 5080"
+          "CPU"
         ],
         "authored": true
       },
@@ -71,12 +71,136 @@
         "mode": "eclipse_3d",
         "frames": 16,
         "device": [
-          "NVIDIA GeForce RTX 5080"
+          "CPU"
         ],
         "authored": true
       }
     ],
-    "seconds": 51.21
+    "seconds": 698.68
   },
-  "size_class": 1024
+  "size_class": 1024,
+  "death_arc": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 15
+  },
+  "death_cable": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "death_implode": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "flash_burst": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 15
+  },
+  "flash_prism": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 256,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 15
+  },
+  "death_seam_crack": {
+    "size": 512,
+    "authored": true,
+    "mode": "cycles_3d_tex"
+  },
+  "source_layers_3376": {
+    "records": [
+      {
+        "kind": "death_arc",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "death_implode",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "flash_burst",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "flash_prism",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      }
+    ],
+    "all_records": [
+      {
+        "kind": "death_arc",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "death_implode",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "flash_burst",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      },
+      {
+        "kind": "flash_prism",
+        "mode": "cycles_3d",
+        "frames": 16,
+        "device": [
+          "CPU"
+        ],
+        "authored": true
+      }
+    ],
+    "seconds": 10.28
+  }
 }
