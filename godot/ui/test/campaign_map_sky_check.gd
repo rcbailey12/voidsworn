@@ -259,10 +259,14 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 			var cld_mat := pl_clouds.material_override as ShaderMaterial
 			var atm_mat := pl_atmo.material_override as ShaderMaterial
 			_check(surf_mat != null and surf_mat.shader != null and surf_mat.shader.code.contains("render_mode unshaded")
+				and surf_mat.shader.code.contains("shadow_melt") and not surf_mat.shader.code.contains("abs(p.y)")
+				and is_equal_approx(float(surf_mat.get_shader_parameter("kind")), 1.0)
 				and (surf_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos)
 				and cld_mat != null and cld_mat.shader != null and cld_mat.shader.code.contains("render_mode unshaded")
+				and cld_mat.shader.code.contains("night_col")
 				and (cld_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos)
 				and atm_mat != null and atm_mat.shader != null and atm_mat.shader.code.contains("render_mode unshaded")
+				and float(atm_mat.get_shader_parameter("sun_ground")) > 0.5
 				and (atm_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos),
 				"sector %d planet surface, clouds and atmo use unshaded Hollow-Sun-grounded shaders pointed at sys.sun_pos" % sector)
 

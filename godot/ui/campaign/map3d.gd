@@ -491,14 +491,14 @@ func _build_region() -> void:
 				neb_amb = Color(clampf(avg.x, 0.02, 0.65), clampf(avg.y, 0.02, 0.65), clampf(avg.z, 0.03, 0.75))
 			var atmo_col := Color(0.34, 0.54, 0.76).lerp(neb_amb.lightened(0.28), 0.28)
 			var spin_mi: MeshInstance3D = planet.get_node("spin")
-			var surface := ShaderMaterial.new()
+			var surface: ShaderMaterial = sys.mat("PLANET")
 			var shader := Shader.new(); shader.code = System.SH.briefing_world()
 			surface.shader = shader
-			surface.set_meta("map_mat", true)
 			var surface_params := {
 				"a": Color(0.42, 0.48, 0.36),
 				"b": Color(0.09, 0.18, 0.30),
 				"atmo": atmo_col,
+				"kind": 1.0,
 				"seed": 17.0,
 				"q": sys.q,
 				"sun_pos": sys.sun_pos,
@@ -512,28 +512,30 @@ func _build_region() -> void:
 			spin_mi.material_override = surface
 			var cloud_shader := Shader.new(); cloud_shader.code = System.SH.briefing_clouds()
 			for cloud in spin_mi.get_children():
-				var cloud_mat := ShaderMaterial.new()
+				var cloud_mat: ShaderMaterial = cloud.material_override as ShaderMaterial
+				if cloud_mat == null:
+					cloud_mat = sys.mat("CLOUDS")
+					cloud.material_override = cloud_mat
+				var prev_seed: float = float(cloud_mat.get_shader_parameter("seed")) if cloud_mat.get_shader_parameter("seed") != null else 11.0
 				cloud_mat.shader = cloud_shader
-				cloud_mat.set_meta("map_mat", true)
 				cloud_mat.set_shader_parameter("cover", 0.48)
-				cloud_mat.set_shader_parameter("seed", float(cloud.material_override.get_shader_parameter("seed")) if cloud.material_override is ShaderMaterial else 11.0)
+				cloud_mat.set_shader_parameter("seed", prev_seed)
 				cloud_mat.set_shader_parameter("q", sys.q)
 				cloud_mat.set_shader_parameter("sun_pos", sys.sun_pos)
 				cloud_mat.set_shader_parameter("sun_col", sun_col)
 				cloud_mat.set_shader_parameter("neb_amb", neb_amb)
 				cloud_mat.set_shader_parameter("light", 1.15)
-				cloud.material_override = cloud_mat
 			var atmo_mi = planet.get_node_or_null("atmo")
 			if atmo_mi is MeshInstance3D:
-				var atmo_mat := ShaderMaterial.new()
-				var atmo_shader := Shader.new(); atmo_shader.code = System.SH.briefing_atmo()
-				atmo_mat.shader = atmo_shader
-				atmo_mat.set_meta("map_mat", true)
+				var atmo_mat: ShaderMaterial = atmo_mi.material_override as ShaderMaterial
+				if atmo_mat == null:
+					atmo_mat = sys.mat("ATMO")
+					atmo_mi.material_override = atmo_mat
 				atmo_mat.set_shader_parameter("atmo", atmo_col)
 				atmo_mat.set_shader_parameter("sun_pos", sys.sun_pos)
 				atmo_mat.set_shader_parameter("sun_col", sun_col)
 				atmo_mat.set_shader_parameter("gain", 1.25)
-				atmo_mi.material_override = atmo_mat
+				atmo_mat.set_shader_parameter("sun_ground", 1.0)
 			for i in 3:
 				var station = props.station(landmark, grey, lamp); station.scale = Vector3.ONE * 0.22
 				station.position = Vector3(-9.0 + i * 8.0, -0.6, 5.4 if i == 1 else -5.4)

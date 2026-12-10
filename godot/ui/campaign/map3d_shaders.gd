@@ -234,7 +234,9 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 uniform vec3 atmo : source_color = vec3(0.45, 0.7, 1.0);
 uniform vec3 sun_pos = vec3(0.0);
+uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
 uniform float gain = 1.0;
+uniform float sun_ground = 0.0;
 varying vec3 wn;
 varying vec3 wp;
 void vertex() { wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz); wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -242,9 +244,19 @@ void fragment() {
 	vec3 n = normalize(wn);
 	vec3 v = normalize(CAMERA_POSITION_WORLD - wp);
 	float f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
-	float lit = clamp(dot(n, normalize(sun_pos - wp)) * 0.9 + 0.2, 0.0, 1.0);
-	float rim = pow(f, 7.0) * (1.0 - smoothstep(0.93, 1.0, f));   // a thin bright limb, clear over the face
-	ALBEDO = atmo * rim * lit * 4.0 * gain;
+	vec3 L_raw = sun_pos - wp;
+	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
+	float ndl = dot(n, L);
+	if (sun_ground > 0.5) {
+		float lit = smoothstep(-0.18, 0.48, ndl);
+		float rim = pow(max(f, 0.0), 5.5) * (1.0 - smoothstep(0.92, 1.0, f));
+		vec3 rim_col = mix(atmo, sun_col, 0.35 * smoothstep(0.1, 0.7, ndl));
+		ALBEDO = rim_col * rim * lit * 3.0 * gain;
+	} else {
+		float lit = clamp(ndl * 0.9 + 0.2, 0.0, 1.0);
+		float rim = pow(f, 7.0) * (1.0 - smoothstep(0.93, 1.0, f));   // a thin bright limb, clear over the face
+		ALBEDO = atmo * rim * lit * 4.0 * gain;
+	}
 }
 """
 
@@ -668,46 +680,27 @@ void fragment() {
 """)
 
 # Issue 3114 Run 2: unshaded Hollow-Sun-grounded surface for the contested world landmark.
-# Crisp sunlit crescent facing sun_pos, warm twilight terminator scatter, deep shadowed night side
-# melting into the sector nebula backdrop (neb_amb), and a sun-facing atmospheric limb only.
+# Patches PLANET to give a crisp sunlit crescent facing sun_pos, warm twilight terminator scatter,
+# deep shadowed night side melting into the sector nebula backdrop (neb_amb), and sun-facing limb only.
 static func briefing_world() -> String:
-	return """
-shader_type spatial;
-render_mode unshaded, cull_back, shadows_disabled, fog_disabled;
-""" + NOISE + """
-uniform vec3 a : source_color = vec3(0.42, 0.48, 0.36);
-uniform vec3 b : source_color = vec3(0.09, 0.18, 0.30);
-uniform vec3 atmo : source_color = vec3(0.34, 0.54, 0.76);
-uniform vec3 sun_pos = vec3(0.0);
-uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
+	var code := PLANET
+	code = code.replace("render_mode shadows_disabled;", "render_mode unshaded, cull_back, shadows_disabled, fog_disabled;")
+	code = code.replace("uniform float night = 1.0;", """uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
 uniform vec3 neb_amb : source_color = vec3(0.08, 0.10, 0.16);
-uniform float seed = 17.0;
-uniform float q = 1.0;
 uniform float night = 0.16;
-uniform float light = 1.65;
-varying vec3 lp;
-varying vec3 wn;
-varying vec3 wp;
-void vertex() {
-	lp = VERTEX;
-	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
-	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-void fragment() {
-	vec3 p = normalize(lp);
-	vec3 N = normalize(wn);
+uniform float light = 1.65;""")
+	code = code.replace("float city = 0.0;", "float city = 0.0; float land_k = 0.0; float cloud_k = 0.0;")
+	code = code.replace("""			col = mix(col, vec3(0.92), cl * 0.75);
+			col = mix(col, vec3(0.95), smoothstep(0.78, 0.9, abs(p.y)));""", """			land_k = land; cloud_k = cl;
+			col = mix(col, vec3(0.26, 0.29, 0.33), cl * 0.62);""")
+	code = code.replace("""	ALBEDO = col;
+	ROUGHNESS = rough;
+	SPECULAR = 0.3;
+	float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + vec3(1.0, 0.72, 0.38) * city * dark * night * 2.4;""", """	vec3 N = normalize(wn);
 	vec3 L_raw = sun_pos - wp;
 	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - wp);
-	int o = q > 0.5 ? 6 : 4;
-	vec3 s = p * 2.3 + seed;
-	float h = mfbm(s + mfbm(s * 2.0, o) * 0.6, o);
-	float det = mfbm(p * 11.0 + seed, o);
-	float land = smoothstep(0.49, 0.53, h);
-	float city = land * step(0.74, mn3(p * 46.0 + seed)) * smoothstep(0.55, 0.62, det + 0.2);
-	vec3 col = mix(b, mix(a, a * 0.6, det), land);
-	float cl = smoothstep(0.5, 0.75, mfbm(p * 3.2 + vec3(TIME * 0.004, 0.0, seed), o));
-	col = mix(col, vec3(0.26, 0.29, 0.33), cl * 0.62);
 	float ndl = dot(N, L);
 	float day = smoothstep(-0.14, 0.24, ndl);
 	float lam = max(ndl, 0.0);
@@ -717,28 +710,25 @@ void fragment() {
 	vec3 lit = col * (diff * sun_col + twilight * mix(sun_col, vec3(1.0, 0.46, 0.18), 0.55));
 	vec3 H_raw = L + V;
 	vec3 H = dot(H_raw, H_raw) > 1e-6 ? normalize(H_raw) : N;
-	float ocean_glint = pow(max(dot(N, H), 0.0), 48.0) * (1.0 - land) * (1.0 - cl * 0.75) * day;
+	float ocean_glint = pow(max(dot(N, H), 0.0), 48.0) * (1.0 - land_k) * (1.0 - cloud_k * 0.75) * day;
 	lit += sun_col * ocean_glint * 0.12;
 	vec3 night_floor = col * max(neb_amb, vec3(0.012, 0.016, 0.024)) * 0.10;
-	float dark = 1.0 - smoothstep(-0.18, 0.06, ndl);
-	vec3 cities = vec3(1.0, 0.72, 0.36) * city * dark * night * 1.35;
+	float dark_side = 1.0 - smoothstep(-0.18, 0.06, ndl);
+	vec3 cities = vec3(1.0, 0.72, 0.36) * city * dark_side * night * 1.35;
 	float fres = 1.0 - clamp(dot(N, V), 0.0, 1.0);
 	float sun_rim = smoothstep(-0.20, 0.42, ndl);
 	vec3 limb = mix(atmo, sun_col, 0.32) * pow(max(fres, 0.0), 3.6) * sun_rim * 0.75;
 	vec3 shadow_melt = neb_amb * pow(max(fres, 0.0), 4.5) * (1.0 - sun_rim) * 0.06;
-	ALBEDO = (lit + night_floor + limb + shadow_melt + cities) * light;
-}
-"""
+	ALBEDO = (lit + night_floor + limb + shadow_melt + cities) * light;""")
+	return code
 
-# Sun-grounded cloud shell for the contested world landmark: lit strictly from sun_pos, dark past terminator.
+# Sun-grounded cloud shell for the contested world landmark: patches CLOUDS to light strictly from sun_pos.
 static func briefing_clouds() -> String:
-	return """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
-""" + NOISE + """
-uniform float cover = 0.48;
-uniform float seed = 0.0;
-uniform float q = 1.0;
+	var code := CLOUDS
+	code = code.replace("render_mode depth_draw_never, cull_back;", "render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;")
+	code = code.replace("""uniform float q = 1.0;
+varying vec3 lp;
+void vertex() { lp = VERTEX; }""", """uniform float q = 1.0;
 uniform vec3 sun_pos = vec3(0.0);
 uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
 uniform vec3 neb_amb : source_color = vec3(0.08, 0.10, 0.16);
@@ -750,13 +740,10 @@ void vertex() {
 	lp = VERTEX;
 	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-void fragment() {
-	vec3 p = normalize(lp);
-	int o = q > 0.5 ? 5 : 3;
-	float n = mfbm(p * 3.0 + vec3(TIME * 0.006, 0.0, seed) + mfbm(p * 6.0 + seed, 3) * 0.5, o);
-	float c = smoothstep(1.0 - cover, 1.0 - cover + 0.25, n);
-	vec3 N = normalize(wn);
+}""")
+	code = code.replace("""	ALBEDO = vec3(0.95);
+	ROUGHNESS = 0.9;
+	ALPHA = c * 0.85;""", """	vec3 N = normalize(wn);
 	vec3 L_raw = sun_pos - wp;
 	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
 	float ndl = dot(N, L);
@@ -765,38 +752,8 @@ void fragment() {
 	vec3 day_col = vec3(0.32, 0.34, 0.37) * sun_col * (0.06 + 0.94 * lam) * day;
 	vec3 night_col = max(neb_amb, vec3(0.01, 0.014, 0.02)) * 0.06;
 	ALBEDO = (day_col + night_col) * light;
-	ALPHA = c * mix(0.24, 0.72, day);
-}
-"""
-
-# Sun-grounded outer atmosphere shell for the contested world landmark: bright sunlit crescent, zero dark-side ring.
-static func briefing_atmo() -> String:
-	return """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
-uniform vec3 atmo : source_color = vec3(0.34, 0.54, 0.76);
-uniform vec3 sun_pos = vec3(0.0);
-uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
-uniform float gain = 1.25;
-varying vec3 wn;
-varying vec3 wp;
-void vertex() {
-	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-void fragment() {
-	vec3 n = normalize(wn);
-	vec3 v = normalize(CAMERA_POSITION_WORLD - wp);
-	float f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
-	vec3 L_raw = sun_pos - wp;
-	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
-	float ndl = dot(n, L);
-	float lit = smoothstep(-0.18, 0.48, ndl);
-	float rim = pow(max(f, 0.0), 5.5) * (1.0 - smoothstep(0.92, 1.0, f));
-	vec3 rim_col = mix(atmo, sun_col, 0.35 * smoothstep(0.1, 0.7, ndl));
-	ALBEDO = rim_col * rim * lit * 3.0 * gain;
-}
-"""
+	ALPHA = c * mix(0.24, 0.72, day);""")
+	return code
 
 static func hollow_rock() -> String:
 	return ROCK_HI.replace("void fragment() {", """

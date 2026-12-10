@@ -794,9 +794,9 @@ void sky() {
 		// Elliptical edge, never a box: the plate itself is black past 0.90 of its inscribed ellipse,
 		// so this only guards the warp. Linear light, no curve: a pow() below 1 lifted the faint
 		// halo into a visible rectangle (issue 3120). Only the bright core gets a gentle lift.
-		float r_gal = length((guv - 0.5) * 2.0);
-		float radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, r_gal));
+		float radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, length((guv - 0.5) * 2.0)));
 		if (!AT_CUBEMAP_PASS && map_gal_soft > 0.001) {
+			float r_gal = length((guv - 0.5) * 2.0);
 			radial_mask *= mix(1.0, 1.0 - smoothstep(0.32, 0.92, r_gal), map_gal_soft * 0.78);
 		}
 		if (radial_mask > 0.0) {
