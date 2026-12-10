@@ -442,14 +442,15 @@ def add_mesh_object(
     return add_instance_object(scene, name, mesh, location=location, rotation=rotation, scale=scale)
 
 
-def add_curve_object(scene, name, pts, bevel, mat, cyclic=False, radii=None, bevel_res=3):
-    """Create a 3D beveled spline curve object for plasma tongues, lightning arcs, or embers."""
+def add_curve_object(scene, name, pts, bevel, mat, cyclic=False, radii=None, bevel_res=3, spline_type="POLY", resolution_u=8):
+    """Create a 3D beveled spline curve object for plasma tongues, lightning arcs, or shock filaments."""
     cu = bpy.data.curves.new(name, "CURVE")
     cu.dimensions = "3D"
     cu.bevel_depth = float(bevel)
     cu.bevel_resolution = int(bevel_res)
     cu.use_fill_caps = True
-    sp = cu.splines.new("POLY")
+    st = str(spline_type).upper()
+    sp = cu.splines.new(st)
     sp.points.add(len(pts) - 1)
     for i, pt in enumerate(pts):
         sp.points[i].co = (float(pt[0]), float(pt[1]), float(pt[2]), 1.0)
@@ -458,6 +459,10 @@ def add_curve_object(scene, name, pts, bevel, mat, cyclic=False, radii=None, bev
         else:
             sp.points[i].radius = max(0.08, 1.0 - 0.85 * (i / max(1, len(pts) - 1)))
     sp.use_cyclic_u = bool(cyclic)
+    if st == "NURBS":
+        sp.order_u = min(4, max(2, len(pts)))
+        sp.use_endpoint_u = not bool(cyclic)
+        sp.resolution_u = int(resolution_u)
     ob = bpy.data.objects.new(name, cu)
     scene.collection.objects.link(ob)
     if mat is not None:
@@ -476,6 +481,8 @@ def add_layered_arc(
     radii=None,
     cyclic=False,
     bevel_res=3,
+    spline_type="POLY",
+    resolution_u=8,
 ):
     """Create a bold two-layer energy/lightning arc: crisp hot inner core + wider glowing aura sleeve."""
     ob_core = add_curve_object(
@@ -487,6 +494,8 @@ def add_layered_arc(
         cyclic=cyclic,
         radii=radii,
         bevel_res=bevel_res,
+        spline_type=spline_type,
+        resolution_u=resolution_u,
     )
     ob_halo = add_curve_object(
         scene,
@@ -497,6 +506,8 @@ def add_layered_arc(
         cyclic=cyclic,
         radii=radii,
         bevel_res=bevel_res,
+        spline_type=spline_type,
+        resolution_u=resolution_u,
     )
     return [ob_core, ob_halo]
 
@@ -929,10 +940,39 @@ def make_molten_shard_mat(
     return mat
 
 
+def _build_color_ramp_node(nt, fac_sock, stops):
+    """Build a multi-stop ValToRGB ramp from sorted (pos, (r, g, b)) tuples."""
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    el = ramp.color_ramp.elements
+    ordered = sorted(stops, key=lambda item: float(item[0]))
+    el[0].position = float(ordered[0][0])
+    c0 = ordered[0][1]
+    el[0].color = (float(c0[0]), float(c0[1]), float(c0[2]), 1.0)
+    el[1].position = float(ordered[-1][0])
+    c1 = ordered[-1][1]
+    el[1].color = (float(c1[0]), float(c1[1]), float(c1[2]), 1.0)
+    for pos, col in ordered[1:-1]:
+        e = el.new(float(pos))
+        e.color = (float(col[0]), float(col[1]), float(col[2]), 1.0)
+    nt.links.new(fac_sock, ramp.inputs["Fac"])
+    return ramp
+
+
+# High-saturation AgX-safe incandescent fire palette:
+# deep furnace crimson -> rich forge-orange -> molten amber -> scorching white-gold core (zero pale peach!)
+FORGE_FIRE_STOPS = (
+    (0.05, (0.36, 0.008, 0.0002)),
+    (0.36, (1.00, 0.095, 0.0012)),
+    (0.70, (1.00, 0.400, 0.0160)),
+    (0.94, (1.00, 0.900, 0.4400)),
+)
+
+
 def make_volumetric_cloud_mat(
     name,
     density_scale=5.0,
     smoke_color=(0.14, 0.13, 0.15),
+    smoke_rim_tint=None,
     emit_inner=(1.0, 0.94, 0.68),
     emit_mid=(1.0, 0.36, 0.03),
     emit_outer=(0.68, 0.06, 0.006),
@@ -959,6 +999,11 @@ def make_volumetric_cloud_mat(
     temp_low=1200.0,
     temp_high=4600.0,
     temp_power=2.2,
+    fire_ramp_stops=None,
+    billow_mix=0.0,
+    billow_scale=3.0,
+    advect_offset=(0.0, 0.0, 0.0),
+    heat_soot_carve=0.0,
 ):
     """High-detail 3D Cycles Principled Volume shader with billowing carving, cone shaping, swirl, and Mach bands.
 
@@ -1027,7 +1072,7 @@ def make_volumetric_cloud_mat(
     vec_len.operation = "LENGTH"
     nt.links.new(shape_vec, vec_len.inputs[0])
 
-    # Noise lookup coordinate: optionally stretched along Y or swirled around Z
+    # Noise lookup coordinate: optionally stretched along Y, swirled around Z, or advected
     noise_coord = local_vec
     if abs(swirl_strength) > 1e-4:
         rot_ang = nt.nodes.new("ShaderNodeMath")
@@ -1047,6 +1092,13 @@ def make_volumetric_cloud_mat(
         st.inputs[1].default_value = (1.0, float(stretch_y), 1.0)
         nt.links.new(noise_coord, st.inputs[0])
         noise_coord = st.outputs["Vector"]
+
+    if any(abs(float(v)) > 1e-5 for v in advect_offset):
+        adv = nt.nodes.new("ShaderNodeVectorMath")
+        adv.operation = "ADD"
+        adv.inputs[1].default_value = (float(advect_offset[0]), float(advect_offset[1]), float(advect_offset[2]))
+        nt.links.new(noise_coord, adv.inputs[0])
+        noise_coord = adv.outputs["Vector"]
 
     # Primary 4D billowing turbulence
     noise = nt.nodes.new("ShaderNodeTexNoise")
@@ -1119,6 +1171,53 @@ def make_volumetric_cloud_mat(
     blend_n.operation = "ADD"
     nt.links.new(n_lo_w.outputs[0], blend_n.inputs[0])
     nt.links.new(n_hi_w.outputs[0], blend_n.inputs[1])
+    wisp_src = blend_n.outputs[0]
+
+    # Optional crisp cauliflower billow cells (4D Voronoi F1 inverted + warped by primary curl noise)
+    bmix = max(0.0, min(0.85, float(billow_mix)))
+    if bmix > 1e-4:
+        vor_disp = nt.nodes.new("ShaderNodeVectorMath")
+        vor_disp.operation = "SCALE"
+        vor_disp.inputs["Scale"].default_value = 0.34
+        nt.links.new(noise.outputs["Color"], vor_disp.inputs[0])
+
+        vor_vec = nt.nodes.new("ShaderNodeVectorMath")
+        vor_vec.operation = "ADD"
+        nt.links.new(noise_coord, vor_vec.inputs[0])
+        nt.links.new(vor_disp.outputs["Vector"], vor_vec.inputs[1])
+
+        vor = nt.nodes.new("ShaderNodeTexVoronoi")
+        vor.voronoi_dimensions = "4D"
+        vor.feature = "F1"
+        vor.inputs["Scale"].default_value = float(billow_scale)
+        vor.inputs["Randomness"].default_value = 0.92
+        vor.inputs["W"].default_value = float(noise_w) * 0.65
+        nt.links.new(vor_vec.outputs["Vector"], vor.inputs["Vector"])
+
+        inv_vor = nt.nodes.new("ShaderNodeMapRange")
+        inv_vor.interpolation_type = "SMOOTHSTEP"
+        inv_vor.clamp = True
+        inv_vor.inputs["From Min"].default_value = 0.28
+        inv_vor.inputs["From Max"].default_value = 1.18
+        inv_vor.inputs["To Min"].default_value = 1.0
+        inv_vor.inputs["To Max"].default_value = 0.0
+        nt.links.new(vor.outputs["Distance"], inv_vor.inputs["Value"])
+
+        w_n = nt.nodes.new("ShaderNodeMath")
+        w_n.operation = "MULTIPLY"
+        w_n.inputs[1].default_value = 1.0 - bmix
+        nt.links.new(blend_n.outputs[0], w_n.inputs[0])
+
+        w_v = nt.nodes.new("ShaderNodeMath")
+        w_v.operation = "MULTIPLY"
+        w_v.inputs[1].default_value = bmix
+        nt.links.new(inv_vor.outputs["Result"], w_v.inputs[0])
+
+        w_sum = nt.nodes.new("ShaderNodeMath")
+        w_sum.operation = "ADD"
+        nt.links.new(w_n.outputs[0], w_sum.inputs[0])
+        nt.links.new(w_v.outputs[0], w_sum.inputs[1])
+        wisp_src = w_sum.outputs[0]
 
     wisp = nt.nodes.new("ShaderNodeMapRange")
     wisp.interpolation_type = "SMOOTHSTEP"
@@ -1127,7 +1226,7 @@ def make_volumetric_cloud_mat(
     wisp.inputs["From Max"].default_value = float(wisp_max)
     wisp.inputs["To Min"].default_value = 0.0
     wisp.inputs["To Max"].default_value = 1.0
-    nt.links.new(blend_n.outputs[0], wisp.inputs["Value"])
+    nt.links.new(wisp_src, wisp.inputs["Value"])
 
     dens_1 = nt.nodes.new("ShaderNodeMath")
     dens_1.operation = "MULTIPLY"
@@ -1138,11 +1237,6 @@ def make_volumetric_cloud_mat(
     dens_2.operation = "MULTIPLY"
     nt.links.new(dens_1.outputs[0], dens_2.inputs[0])
     nt.links.new(box_safe.outputs["Result"], dens_2.inputs[1])
-
-    dens_out = nt.nodes.new("ShaderNodeMath")
-    dens_out.operation = "MULTIPLY"
-    dens_out.inputs[1].default_value = float(density_scale)
-    nt.links.new(dens_2.outputs[0], dens_out.inputs[0])
 
     # Hot core emission concentrated inside turbulent inner pockets
     core_mask = nt.nodes.new("ShaderNodeMapRange")
@@ -1164,6 +1258,41 @@ def make_volumetric_cloud_mat(
     nt.links.new(heat_raw.outputs[0], heat_safe.inputs[0])
     nt.links.new(box_safe.outputs["Result"], heat_safe.inputs[1])
     heat_sock = heat_safe.outputs[0]
+
+    # Optional soot carving inside blazing fire cores while keeping fiery optical thickness intact
+    dens_base_sock = dens_2.outputs[0]
+    if float(heat_soot_carve) > 1e-4:
+        c_mul = nt.nodes.new("ShaderNodeMath")
+        c_mul.operation = "MULTIPLY"
+        c_mul.inputs[1].default_value = float(heat_soot_carve)
+        nt.links.new(heat_sock, c_mul.inputs[0])
+
+        c_keep = nt.nodes.new("ShaderNodeMath")
+        c_keep.operation = "SUBTRACT"
+        c_keep.use_clamp = True
+        c_keep.inputs[0].default_value = 1.0
+        nt.links.new(c_mul.outputs[0], c_keep.inputs[1])
+
+        c_den = nt.nodes.new("ShaderNodeMath")
+        c_den.operation = "MULTIPLY"
+        nt.links.new(dens_2.outputs[0], c_den.inputs[0])
+        nt.links.new(c_keep.outputs[0], c_den.inputs[1])
+
+        f_den = nt.nodes.new("ShaderNodeMath")
+        f_den.operation = "MULTIPLY"
+        f_den.inputs[1].default_value = 0.42
+        nt.links.new(heat_sock, f_den.inputs[0])
+
+        c_add = nt.nodes.new("ShaderNodeMath")
+        c_add.operation = "ADD"
+        nt.links.new(c_den.outputs[0], c_add.inputs[0])
+        nt.links.new(f_den.outputs[0], c_add.inputs[1])
+        dens_base_sock = c_add.outputs[0]
+
+    dens_out = nt.nodes.new("ShaderNodeMath")
+    dens_out.operation = "MULTIPLY"
+    dens_out.inputs[1].default_value = float(density_scale)
+    nt.links.new(dens_base_sock, dens_out.inputs[0])
 
     # Optional integrated Mach shock-crest standing waves along core centerline (+Y)
     if mach_bands > 1e-4:
@@ -1220,8 +1349,11 @@ def make_volumetric_cloud_mat(
         nt.links.new(m_gain.outputs[0], h_boost.inputs[1])
         heat_sock = h_boost.outputs[0]
 
-    # Emission color: physical Blackbody fire curve or 3-stop saturated plasma ramp under AgX - Punchy
-    if use_blackbody:
+    # Emission color: custom multi-stop ramp, physical Blackbody, or 3-stop saturated ramp under AgX - Punchy
+    if fire_ramp_stops is not None:
+        ramp = _build_color_ramp_node(nt, heat_sock, fire_ramp_stops)
+        em_col_sock = ramp.outputs["Color"]
+    elif use_blackbody:
         t_pow = nt.nodes.new("ShaderNodeMath")
         t_pow.operation = "POWER"
         t_pow.inputs[1].default_value = float(temp_power)
@@ -1260,7 +1392,15 @@ def make_volumetric_cloud_mat(
     em_mul.inputs[1].default_value = float(emit_strength)
     nt.links.new(h_pow.outputs[0], em_mul.inputs[0])
 
-    vol.inputs["Color"].default_value = (smoke_color[0], smoke_color[1], smoke_color[2], 1.0)
+    if smoke_rim_tint is not None:
+        smk_ramp = _build_color_ramp_node(
+            nt,
+            dens_2.outputs[0],
+            ((0.0, smoke_rim_tint), (0.58, smoke_color)),
+        )
+        nt.links.new(smk_ramp.outputs["Color"], vol.inputs["Color"])
+    else:
+        vol.inputs["Color"].default_value = (smoke_color[0], smoke_color[1], smoke_color[2], 1.0)
     vol.inputs["Anisotropy"].default_value = float(anisotropy)
     nt.links.new(dens_out.outputs[0], vol.inputs["Density"])
     nt.links.new(em_col_sock, vol.inputs["Emission Color"])
@@ -1297,13 +1437,15 @@ def make_blackbody_mantaflow_mat(
     fade_warp=0.14,
     xy_safe_min=1.34,
     xy_safe_max=1.52,
+    fire_ramp_stops=None,
+    return_controls=False,
 ):
-    """Physically-lit Mantaflow Cycles volume: backlit sculptural soot + blackbody fire + organic radial fade.
+    """Physically-lit Mantaflow Cycles volume: backlit sculptural soot + forge-fire + organic radial fade.
 
     Uses noise-warped ellipsoidal boundary attenuation (NEVER square max(|X|, |Y|)) and strips thin
     Mantaflow diffusion haze so plumes stay jagged, organic, and completely free of flat box edges
     while guaranteeing border_max_alpha == 0.
-    Returns (material, fire_scale_value_node) so per-frame cooling can modulate emission cleanly.
+    Returns (material, fire_scale_value_node) by default, or (material, controls_dict) when return_controls=True.
     """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -1341,9 +1483,9 @@ def make_blackbody_mantaflow_mat(
     nt.links.new(pos_norm.outputs["Vector"], ellip_r.inputs[0])
 
     edge_nz = nt.nodes.new("ShaderNodeTexNoise")
-    edge_nz.inputs["Scale"].default_value = 2.6
-    edge_nz.inputs["Detail"].default_value = 4.0
-    edge_nz.inputs["Roughness"].default_value = 0.60
+    edge_nz.inputs["Scale"].default_value = 2.8
+    edge_nz.inputs["Detail"].default_value = 5.0
+    edge_nz.inputs["Roughness"].default_value = 0.64
     nt.links.new(pos_rel.outputs["Vector"], edge_nz.inputs["Vector"])
 
     edge_warp = nt.nodes.new("ShaderNodeMapRange")
@@ -1368,7 +1510,7 @@ def make_blackbody_mantaflow_mat(
     org_fade.inputs["To Max"].default_value = 0.0
     nt.links.new(warped_r.outputs[0], org_fade.inputs["Value"])
 
-    # Absolute outer radial safety clamp at r = 1.88 in XY (tile border is 2.0)
+    # Absolute outer radial safety clamp in XY (tile border is 2.0)
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(geo.outputs["Position"], sep.inputs["Vector"])
     xy_vec = nt.nodes.new("ShaderNodeCombineXYZ")
@@ -1393,15 +1535,66 @@ def make_blackbody_mantaflow_mat(
     nt.links.new(org_fade.outputs["Result"], edge_mask.inputs[0])
     nt.links.new(xy_safe.outputs["Result"], edge_mask.inputs[1])
 
-    # Strip thin Mantaflow diffusion haze so late smoke billows keep jagged sculpted silhouettes
+    # Per-frame controllable density erosion threshold + optional late turbulent wisp breakup
+    density_min_node = nt.nodes.new("ShaderNodeValue")
+    density_min_node.name = "SootDensityMin"
+    density_min_node.outputs[0].default_value = float(density_min)
+
     clean_den = nt.nodes.new("ShaderNodeMapRange")
     clean_den.interpolation_type = "SMOOTHSTEP"
     clean_den.clamp = True
-    clean_den.inputs["From Min"].default_value = float(density_min)
     clean_den.inputs["From Max"].default_value = 1.0
     clean_den.inputs["To Min"].default_value = 0.0
     clean_den.inputs["To Max"].default_value = 1.0
     nt.links.new(att_den.outputs["Fac"], clean_den.inputs["Value"])
+    nt.links.new(density_min_node.outputs[0], clean_den.inputs["From Min"])
+
+    late_erode_node = nt.nodes.new("ShaderNodeValue")
+    late_erode_node.name = "LateErodeScale"
+    late_erode_node.outputs[0].default_value = 0.0
+
+    erode_nz = nt.nodes.new("ShaderNodeTexNoise")
+    erode_nz.noise_dimensions = "4D"
+    erode_nz.inputs["Scale"].default_value = 2.4
+    erode_nz.inputs["Detail"].default_value = 6.0
+    erode_nz.inputs["Roughness"].default_value = 0.70
+    erode_nz.inputs["Distortion"].default_value = 1.15
+    erode_w_node = nt.nodes.new("ShaderNodeValue")
+    erode_w_node.name = "LateErodeW"
+    erode_w_node.outputs[0].default_value = 0.0
+    nt.links.new(pos_rel.outputs["Vector"], erode_nz.inputs["Vector"])
+    nt.links.new(erode_w_node.outputs[0], erode_nz.inputs["W"])
+
+    erode_wisp = nt.nodes.new("ShaderNodeMapRange")
+    erode_wisp.interpolation_type = "SMOOTHSTEP"
+    erode_wisp.clamp = True
+    erode_wisp.inputs["From Min"].default_value = 0.40
+    erode_wisp.inputs["From Max"].default_value = 0.74
+    erode_wisp.inputs["To Min"].default_value = 0.0
+    erode_wisp.inputs["To Max"].default_value = 1.0
+    nt.links.new(erode_nz.outputs["Fac"], erode_wisp.inputs["Value"])
+
+    # Compute factor = 1.0 - LateErodeScale * (1.0 - erode_wisp) (exact 1.0 when LateErodeScale == 0.0)
+    inv_ew = nt.nodes.new("ShaderNodeMath")
+    inv_ew.operation = "SUBTRACT"
+    inv_ew.inputs[0].default_value = 1.0
+    nt.links.new(erode_wisp.outputs["Result"], inv_ew.inputs[1])
+
+    ew_amt = nt.nodes.new("ShaderNodeMath")
+    ew_amt.operation = "MULTIPLY"
+    nt.links.new(late_erode_node.outputs[0], ew_amt.inputs[0])
+    nt.links.new(inv_ew.outputs["Value"], ew_amt.inputs[1])
+
+    ew_keep = nt.nodes.new("ShaderNodeMath")
+    ew_keep.operation = "SUBTRACT"
+    ew_keep.use_clamp = True
+    ew_keep.inputs[0].default_value = 1.0
+    nt.links.new(ew_amt.outputs["Value"], ew_keep.inputs[1])
+
+    eroded_den = nt.nodes.new("ShaderNodeMath")
+    eroded_den.operation = "MULTIPLY"
+    nt.links.new(clean_den.outputs["Result"], eroded_den.inputs[0])
+    nt.links.new(ew_keep.outputs["Value"], eroded_den.inputs[1])
 
     # Combine flame with high-temperature inner pockets
     temp_remap = nt.nodes.new("ShaderNodeMapRange")
@@ -1440,13 +1633,17 @@ def make_blackbody_mantaflow_mat(
 
     carved_den = nt.nodes.new("ShaderNodeMath")
     carved_den.operation = "MULTIPLY"
-    nt.links.new(clean_den.outputs["Result"], carved_den.inputs[0])
+    nt.links.new(eroded_den.outputs["Value"], carved_den.inputs[0])
     nt.links.new(soot_keep.outputs["Value"], carved_den.inputs[1])
+
+    soot_scale_node = nt.nodes.new("ShaderNodeValue")
+    soot_scale_node.name = "SootDensityScale"
+    soot_scale_node.outputs[0].default_value = float(soot_density)
 
     den_boost = nt.nodes.new("ShaderNodeMath")
     den_boost.operation = "MULTIPLY"
-    den_boost.inputs[1].default_value = float(soot_density)
     nt.links.new(carved_den.outputs["Value"], den_boost.inputs[0])
+    nt.links.new(soot_scale_node.outputs[0], den_boost.inputs[1])
 
     flame_den = nt.nodes.new("ShaderNodeMath")
     flame_den.operation = "MULTIPLY"
@@ -1480,7 +1677,7 @@ def make_blackbody_mantaflow_mat(
     nt.links.new(soot_ramp.outputs["Color"], vol.inputs["Color"])
     vol.inputs["Anisotropy"].default_value = float(anisotropy)
 
-    # Nonlinear Blackbody fire curve for vivid crimson -> forge-orange -> solar gold -> white-gold
+    # High-contrast fire emission: custom AgX-safe forge ramp or Blackbody curve
     hot_masked = nt.nodes.new("ShaderNodeMath")
     hot_masked.operation = "MULTIPLY"
     nt.links.new(hot_raw.outputs["Result"], hot_masked.inputs[0])
@@ -1491,17 +1688,21 @@ def make_blackbody_mantaflow_mat(
     temp_curve.inputs[1].default_value = float(temp_power)
     nt.links.new(hot_masked.outputs["Value"], temp_curve.inputs[0])
 
-    temp_map = nt.nodes.new("ShaderNodeMapRange")
-    temp_map.clamp = True
-    temp_map.inputs["From Min"].default_value = 0.0
-    temp_map.inputs["From Max"].default_value = 1.0
-    temp_map.inputs["To Min"].default_value = float(temp_low)
-    temp_map.inputs["To Max"].default_value = float(temp_high)
-    nt.links.new(temp_curve.outputs["Value"], temp_map.inputs["Value"])
+    if fire_ramp_stops is not None:
+        fire_ramp = _build_color_ramp_node(nt, temp_curve.outputs["Value"], fire_ramp_stops)
+        nt.links.new(fire_ramp.outputs["Color"], vol.inputs["Emission Color"])
+    else:
+        temp_map = nt.nodes.new("ShaderNodeMapRange")
+        temp_map.clamp = True
+        temp_map.inputs["From Min"].default_value = 0.0
+        temp_map.inputs["From Max"].default_value = 1.0
+        temp_map.inputs["To Min"].default_value = float(temp_low)
+        temp_map.inputs["To Max"].default_value = float(temp_high)
+        nt.links.new(temp_curve.outputs["Value"], temp_map.inputs["Value"])
 
-    bb = nt.nodes.new("ShaderNodeBlackbody")
-    nt.links.new(temp_map.outputs["Result"], bb.inputs["Temperature"])
-    nt.links.new(bb.outputs["Color"], vol.inputs["Emission Color"])
+        bb = nt.nodes.new("ShaderNodeBlackbody")
+        nt.links.new(temp_map.outputs["Result"], bb.inputs["Temperature"])
+        nt.links.new(bb.outputs["Color"], vol.inputs["Emission Color"])
 
     heat_pow = nt.nodes.new("ShaderNodeMath")
     heat_pow.operation = "POWER"
@@ -1517,10 +1718,14 @@ def make_blackbody_mantaflow_mat(
     nt.links.new(heat_pow.outputs["Value"], em_fire.inputs[0])
     nt.links.new(frame_scale.outputs[0], em_fire.inputs[1])
 
+    smoke_glow_node = nt.nodes.new("ShaderNodeValue")
+    smoke_glow_node.name = "SmokeGlowScale"
+    smoke_glow_node.outputs[0].default_value = float(smoke_glow)
+
     em_smoke = nt.nodes.new("ShaderNodeMath")
     em_smoke.operation = "MULTIPLY"
-    em_smoke.inputs[1].default_value = float(smoke_glow)
     nt.links.new(clean_den.outputs["Result"], em_smoke.inputs[0])
+    nt.links.new(smoke_glow_node.outputs[0], em_smoke.inputs[1])
 
     em_smoke_m = nt.nodes.new("ShaderNodeMath")
     em_smoke_m.operation = "MULTIPLY"
@@ -1535,4 +1740,13 @@ def make_blackbody_mantaflow_mat(
     nt.links.new(em_sum.outputs["Value"], vol.inputs["Emission Strength"])
     vol.inputs["Blackbody Intensity"].default_value = 0.0
     nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    if return_controls:
+        return mat, {
+            "fire_scale": frame_scale,
+            "density_scale": soot_scale_node,
+            "density_min": density_min_node,
+            "smoke_glow": smoke_glow_node,
+            "late_erode": late_erode_node,
+            "late_erode_w": erode_w_node,
+        }
     return mat, frame_scale
