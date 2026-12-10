@@ -391,7 +391,7 @@ func _test_parallel_cut_batches(n_threads: int) -> void:
 				_check(pieces.size() == 3, "serial cut %s produced 3 pieces" % spec[0])
 				var row: Array = []
 				for pc: Dictionary in pieces:
-					row.append([int(pc["n"]), pc.has("cap"), pc.get("cut_uv_scale", 0.0), pc.get("sec_sites", PackedVector3Array())])
+					row.append([int(pc["n"]), pc.has("cap"), pc.get("cut_uv_scale", 0.0), pc.get("sec_sites", PackedVector3Array()), pc.get("tell_edges", PackedVector3Array())])
 				serial_counts.append(row)
 			DEATH.cut_serial = false
 		for i in specs.size():
@@ -407,6 +407,10 @@ func _test_parallel_cut_batches(n_threads: int) -> void:
 					var sites: PackedVector3Array = pc.get("sec_sites", PackedVector3Array())
 					_check(scale > DEATH._section_texel_scale(16.0) and is_equal_approx(scale, float(expected[p][2])), "parallel Sunward texel scale uses hull density and matches serial")
 					_check(not sites.is_empty() and sites == expected[p][3], "parallel Sunward sites match serial")
+					if p == 0:
+						var tell_edges: PackedVector3Array = pc.get("tell_edges", PackedVector3Array())
+						_check(not pc.has("tell_mesh"), "parallel Sunward _trace_tell never allocates ArrayMesh on worker threads")
+						_check(not tell_edges.is_empty() and tell_edges == expected[p][4], "parallel Sunward tell_edges match serial")
 	if DEATH.cut_lanes(3) > 0:
 		_check(total_helpers > 0, "parallel death cuts actually spawned helper worker lanes")
 	print("WORKER_RACE_3499 parallel_batches ok helpers=%d" % total_helpers)

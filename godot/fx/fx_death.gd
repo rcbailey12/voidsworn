@@ -3538,7 +3538,9 @@ static func _trace_tell(pieces: Array) -> void:
 					edges.append(edge.position * grid)
 					edges.append(edge.size * grid)
 					seen[edge] = -1
-	pieces[0]["tell_mesh"] = PILOT.seam_mesh(edges)
+	# Defer ArrayMesh creation to the main thread (_show_exact_tell) so concurrent worker cuts
+	# never race Godot's headless DummyMeshStorage RID_Owner.
+	pieces[0]["tell_edges"] = edges
 
 
 static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: int) -> Array:
@@ -6521,7 +6523,11 @@ static func _hold_for_exact_tell(fx, s, cause: String, tint: Color, deadline: fl
 static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	var pieces: Variant = job.get("out")
 	if not pieces is Array or pieces.is_empty(): return -INF
-	var mesh := pieces[0].get("tell_mesh") as ArrayMesh
+	var pc0: Dictionary = pieces[0]
+	var mesh := pc0.get("tell_mesh") as ArrayMesh
+	if not pc0.has("tell_mesh") and pc0.has("tell_edges"):
+		mesh = PILOT.seam_mesh(pc0["tell_edges"] as PackedVector3Array)
+		pc0["tell_mesh"] = mesh
 	if mesh == null: return -INF
 	var old := s.get_meta("death_tell_mesh") as MeshInstance3D if s.has_meta("death_tell_mesh") else null
 	if is_instance_valid(old):
