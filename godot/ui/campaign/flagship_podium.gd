@@ -462,7 +462,7 @@ static func _bay_flush_batches(parent: Node3D, kit: Dictionary, batches: Diction
 		parent.add_child(mmi)
 
 
-static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vector3, b: Vector3, width: float, base_w := 0.26, bays := -1, batches: Dictionary = {}) -> void:
+static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vector3, b: Vector3, width: float, base_w := 0.26, bays := -1, batches: Variant = null) -> void:
 	# Tile an authored unit-length member (local -Z along the run) from a to b so diagonal braces stay at true pitch.
 	var d := b - a
 	var span := d.length()
@@ -477,8 +477,8 @@ static func _bay_span(parent: Node3D, kit: Dictionary, part_name: String, a: Vec
 	var scale_v := Vector3(ws, ws, seg_len)
 	for i in count:
 		var mid := a.lerp(b, (float(i) + 0.5) / float(count))
-		if batches != null and not batches.is_empty() or part_name in ["bay_truss_unit", "bay_keel_rail", "bay_orbital_brace"]:
-			_bay_batch_add(batches, part_name, mid, scale_v, basis_v)
+		if batches is Dictionary and (not (batches as Dictionary).is_empty() or part_name in ["bay_truss_unit", "bay_keel_rail", "bay_orbital_brace"]):
+			_bay_batch_add(batches as Dictionary, part_name, mid, scale_v, basis_v)
 		else:
 			_bay_part(parent, kit, part_name, mid, scale_v, basis_v)
 

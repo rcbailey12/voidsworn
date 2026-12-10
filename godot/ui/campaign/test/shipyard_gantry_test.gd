@@ -139,6 +139,7 @@ func _run() -> void:
 	await _geometry()
 	var damaged := Podium.damage_snapshot({"hp": 10, "yard_sections": {"eng": {"broken": true, "hp": 0, "max": 20}}}, 100)
 	check(damaged["sec"]["eng"]["broken"] and damaged["sec"]["prow"].is_empty(), "wear never invents a broken section from total hull")
+	_check_bay_span_null_batches()
 	await _check_loaded_mesh()
 	print("SY-A Gantry: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(1 if fails > 0 else 0)
@@ -244,6 +245,19 @@ func _capture(out: String) -> void:
 		var file: String = "SY-A_" + podium.code + ".png"
 		check(preload("res://tools/picture_provenance.gd").save_png(image, out.path_join(file), Picture.capture_stage()) == OK, "saved " + file)
 		print("SY-A " + file)
+
+
+func _check_bay_span_null_batches() -> void:
+	var kit := Podium._bay_kit()
+	var holder := Node3D.new()
+	Podium._bay_span(holder, kit, "bay_truss_unit", Vector3.ZERO, Vector3(0.0, 2.0, 0.0), 0.26, 0.26, 2, null)
+	Podium._bay_span(holder, kit, "bay_orbital_brace", Vector3.ZERO, Vector3(1.0, 1.0, 0.0), 0.16, 0.16, 1)
+	var parts := holder.get_children().filter(func(n: Node): return n is MeshInstance3D)
+	var truss_count := parts.filter(func(n: Node): return String(n.name).begins_with("bay_truss_unit")).size()
+	var brace_count := parts.filter(func(n: Node): return String(n.name).begins_with("bay_orbital_brace")).size()
+	check(parts.size() == 3 and truss_count == 2 and brace_count == 1,
+		"_bay_span with null or omitted batches falls back cleanly to _bay_part (truss=%d, brace=%d)" % [truss_count, brace_count])
+	holder.free()
 
 
 func _check_loaded_mesh() -> void:
