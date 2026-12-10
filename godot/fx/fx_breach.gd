@@ -925,9 +925,12 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 	var sw_a := PackedVector3Array()
 	var sw_a2 := PackedVector3Array()
 	var sw_na := PackedVector3Array()
+	var sw_en := PackedVector3Array()
+	var sw_inw := PackedVector3Array()
 	var sw_bhi := PackedVector3Array()
 	var sw_blo := PackedVector3Array()
 	var sw_th := PackedFloat32Array()
+	var sw_own := PackedInt32Array()
 	var sw_cnt := PackedInt32Array()
 	var buckets := {}
 	for ei: int in n_raw:
@@ -972,15 +975,20 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 				sw_a.append(p)
 				sw_a2.append(p2)
 				sw_na.append(pn)
+				sw_en.append(pn)
+				sw_inw.append(inw)
 				sw_bhi.append(bulge_hi)
 				sw_blo.append(bulge_lo)
 				sw_th.append(E.th)
+				sw_own.append(own)
 				sw_cnt.append(1)
 				list.append(found)
 				buckets[key] = list
 			else:
 				sw_a[found] += p
 				sw_a2[found] += p2
+				sw_en[found] += pn
+				sw_inw[found] += inw
 				sw_bhi[found] += bulge_hi
 				sw_blo[found] += bulge_lo
 				sw_cnt[found] += 1
@@ -1031,6 +1039,137 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 		_quad(pt, a, b, b_hi, a_hi, (inw * 0.8 + en * 0.6).normalized(), col_out)
 		_quad(pt, a_hi, b_hi, b_lo, a_lo, inw, col_mid)
 		_quad(pt, a_lo, b_lo, b2, a2, (inw * 0.8 - en * 0.6).normalized(), col_in)
+	# Close crease inner-bevel joins where one welded lower bevel vertex meets distinct inner-skin endpoints
+	# (a2_1 != a2_2) across a hull crease, keeping each inner-skin endpoint anchored to its own skin.
+	var first_k2: Array[Vector3i] = []
+	first_k2.resize(n_pts)
+	var has_k2 := PackedByteArray()
+	has_k2.resize(n_pts)
+	var split_pts := PackedByteArray()
+	split_pts.resize(n_pts)
+	var any_split := false
+	for ei: int in n_edges:
+		for side: int in 2:
+			var pi: int = e_ia[ei] if side == 0 else e_ib[ei]
+			var p2: Vector3 = e_a2[ei] if side == 0 else e_b2[ei]
+			var k2: Vector3i = _qk(p2, SW_BEVEL_WELD)
+			if has_k2[pi] == 0:
+				has_k2[pi] = 1
+				first_k2[pi] = k2
+			elif first_k2[pi] != k2:
+				split_pts[pi] = 1
+				any_split = true
+	if not any_split:
+		return
+	var split_k2 := {}
+	var split_p2 := {}
+	var split_cnt := {}
+	for ei: int in n_edges:
+		for side: int in 2:
+			var pi: int = e_ia[ei] if side == 0 else e_ib[ei]
+			if split_pts[pi] == 0:
+				continue
+			var p2: Vector3 = e_a2[ei] if side == 0 else e_b2[ei]
+			var k2: Vector3i = _qk(p2, SW_BEVEL_WELD)
+			var klist: Array[Vector3i] = []
+			var plist := PackedVector3Array()
+			var clist := PackedInt32Array()
+			if split_k2.has(pi):
+				klist = split_k2[pi]
+				plist = split_p2[pi]
+				clist = split_cnt[pi]
+			var found: int = -1
+			for ki: int in klist.size():
+				if klist[ki] == k2:
+					found = ki
+					break
+			if found < 0:
+				klist.append(k2)
+				plist.append(p2)
+				clist.append(1)
+				split_k2[pi] = klist
+				split_p2[pi] = plist
+				split_cnt[pi] = clist
+			else:
+				clist[found] += 1
+				split_cnt[pi] = clist
+	for pi_key in split_p2:
+		var pi: int = int(pi_key)
+		var plist: PackedVector3Array = split_p2[pi]
+		var clist: PackedInt32Array = split_cnt[pi]
+		var open_p2 := PackedVector3Array()
+		for ki: int in clist.size():
+			if (clist[ki] & 1) == 1:
+				open_p2.append(plist[ki])
+		var n_open: int = open_p2.size()
+		if n_open < 2:
+			continue
+		var inv: float = 1.0 / float(sw_cnt[pi])
+		var avg_a: Vector3 = sw_a[pi] * inv
+		var avg_en: Vector3 = sw_en[pi]
+		avg_en = avg_en.normalized() if avg_en.length_squared() > 1e-8 else sw_na[pi]
+		var avg_inw: Vector3 = sw_inw[pi]
+		avg_inw = avg_inw.normalized() if avg_inw.length_squared() > 1e-8 else Vector3.ZERO
+		var want: Vector3 = (avg_inw * 0.8 - avg_en * 0.6).normalized()
+		if want.length_squared() < 1e-8:
+			want = -avg_en
+		var lo: Vector3 = sw_lo[pi]
+		if n_open > 2:
+			var t1: Vector3 = avg_en.cross(Vector3.UP if absf(avg_en.y) < 0.9 else Vector3.RIGHT).normalized()
+			var t2: Vector3 = avg_en.cross(t1)
+			var angs := PackedFloat32Array()
+			angs.resize(n_open)
+			for oi: int in n_open:
+				var d: Vector3 = open_p2[oi] - lo
+				angs[oi] = atan2(d.dot(t2), d.dot(t1))
+			for oi: int in range(1, n_open):
+				var cur_p: Vector3 = open_p2[oi]
+				var cur_a: float = angs[oi]
+				var jj: int = oi - 1
+				while jj >= 0 and angs[jj] > cur_a:
+					open_p2[jj + 1] = open_p2[jj]
+					angs[jj + 1] = angs[jj]
+					jj -= 1
+				open_p2[jj + 1] = cur_p
+				angs[jj + 1] = cur_a
+			if n_open == 4:
+				var d_even: float = open_p2[0].distance_to(open_p2[1]) + open_p2[2].distance_to(open_p2[3])
+				var d_odd: float = open_p2[1].distance_to(open_p2[2]) + open_p2[3].distance_to(open_p2[0])
+				if d_odd < d_even:
+					var rot: Vector3 = open_p2[0]
+					open_p2[0] = open_p2[1]
+					open_p2[1] = open_p2[2]
+					open_p2[2] = open_p2[3]
+					open_p2[3] = rot
+		var own: int = sw_own[pi]
+		var E: Ent = ents[own]
+		var pt: Part = parts[own]
+		var nz_v: float = 0.5 + 0.5 * _nz(avg_a * 9.0 / maxf(E.R, 1e-3))
+		var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
+		var pair_i: int = 0
+		while pair_i + 1 < n_open:
+			var p2_0: Vector3 = open_p2[pair_i]
+			var p2_1: Vector3 = open_p2[pair_i + 1]
+			var tri_n: Vector3 = (p2_1 - lo).cross(p2_0 - lo)
+			if tri_n.length_squared() > 1e-12:
+				tri_n = tri_n.normalized()
+				if tri_n.dot(want) < 0.0:
+					tri_n = -tri_n
+			else:
+				tri_n = want
+			_tri(pt, lo, p2_0, p2_1, tri_n, tri_n, tri_n, want, col_in)
+			pair_i += 2
+		if (n_open & 1) == 1:
+			var p2_prev: Vector3 = open_p2[n_open - 2]
+			var p2_last: Vector3 = open_p2[n_open - 1]
+			var tri_n: Vector3 = (p2_last - lo).cross(p2_prev - lo)
+			if tri_n.length_squared() > 1e-12:
+				tri_n = tri_n.normalized()
+				if tri_n.dot(want) < 0.0:
+					tri_n = -tri_n
+			else:
+				tri_n = want
+			_tri(pt, lo, p2_prev, p2_last, tri_n, tri_n, tri_n, want, col_in)
 
 
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
