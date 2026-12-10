@@ -39,6 +39,12 @@ function checkStaticContract() {
   const restoreIdx = bat.indexOf('\n:restore_slot\n');
   assert(restoreIdx > 0, 'bench3374r1.bat defines :restore_slot');
   const restoreSec = bat.slice(restoreIdx);
+  assert(restoreSec.includes('if not defined OVERLAY goto restore_finish'),
+    'skips hull_table.gd checkout when overlay never started');
+  assert(restoreSec.includes('if not exist "%OUT%\\slot_restore\\overlay_started.txt" if not exist "%OUT%\\slot_restore\\pending_hold.txt" goto restore_overlay'),
+    'gates hull_table.gd checkout so setup failure before arming hold cannot write hull_table.gd');
+  assert(restoreSec.indexOf('if not exist "%OUT%\\slot_restore\\overlay_started.txt"') < restoreSec.indexOf('git -C "%C%" checkout -q HEAD -- godot/render/hull_table.gd'),
+    'hull_table.gd checkout gate precedes git checkout');
   assert(restoreSec.includes('git -C "%C%" checkout -q HEAD -- godot/render/hull_table.gd'), 'checks hull_table.gd restore');
   assert(restoreSec.includes('hull_table.gd restore failed'), 'tracks hull_table.gd restore failure');
   assert(restoreSec.includes('if not "%RESTORE_RC%"=="0" goto restore_overlay_end'),
@@ -52,14 +58,16 @@ function checkStaticContract() {
     'nonzero RESTORE_RC branches to quarantine before slotrelease');
   assert(restoreSec.includes('if defined HOLD_CLEAR_ERR goto restore_hold_kept'),
     'keeps foreign or uncleared hold without stomping on it and skips slotrelease');
+  assert(restoreSec.includes('overlay3374.ps1" ensure-hold "%C%" "%OUT%" "%PIN%" "%RESTORE_WHY%"'),
+    'ensures a hold exists on clear-hold refusal without changing any foreign hold');
   assert(restoreSec.includes('overlay3374.ps1" quarantine "%C%" "%OUT%" "%PIN%" "%RESTORE_WHY%"'),
     'writes durable quarantine on exact owned slot');
   assert(/:failed\ncall :restore_slot\nif errorlevel 1 call "%JW%" fail /.test(bat),
     ':failed logs restore quarantine failures');
 
   const ps1 = rawPs1.replace(/\r\n/g, '\n');
-  assert(ps1.includes("ValidateSet('save','restore','quarantine','clear-hold')"),
-    'overlay3374.ps1 exposes save, restore, quarantine, and clear-hold actions');
+  assert(ps1.includes("ValidateSet('save','restore','quarantine','clear-hold','ensure-hold')"),
+    'overlay3374.ps1 exposes save, restore, quarantine, clear-hold, and ensure-hold actions');
   assert(ps1.includes('had_original_gen.txt'), 'overlay3374.ps1 records had_original_gen.txt before mutating godot/gen');
   assert(ps1.includes('pending_hold.txt'), 'overlay3374.ps1 records exact pending_hold.txt receipt for clear-hold verification');
   assert(ps1.includes('restore_completed.txt'), 'overlay3374.ps1 records restore_completed.txt after verified restoration');
@@ -68,19 +76,35 @@ function checkStaticContract() {
     'overlay3374.ps1 fails closed without deleting godot/gen on ambiguous retry state');
   assert(ps1.includes("Join-Path $slotDir.FullName 'hold.txt'"), 'overlay3374.ps1 writes hold.txt on owned slot');
   assert(ps1.includes("Join-Path $slotDir.FullName '.slot-reset'"), 'overlay3374.ps1 locks .slot-reset before touching hold.txt');
+  const quarantineBlock = ps1.slice(ps1.indexOf("if ($Action -eq 'quarantine')"), ps1.indexOf('$repoDir = Get-Item'));
+  assert(quarantineBlock.includes('[IO.File]::ReadAllBytes($owned.HoldPath)') && quarantineBlock.includes('Test-BytesEqual $existingBytes $pendingBytes'),
+    'quarantine compares raw hold bytes to pending_hold.txt receipt');
   const saveBlock = ps1.slice(ps1.indexOf("if ($Action -eq 'save')"), ps1.indexOf('# Action: restore'));
   assert(saveBlock.indexOf('had_original_gen') < saveBlock.indexOf('[IO.Directory]::Move($gen, $oldGen)'),
     'save records had_original_gen.txt before moving godot/gen');
   assert(saveBlock.indexOf("Open($owned.HoldPath, 'CreateNew'") < saveBlock.indexOf('[IO.Directory]::Move($gen, $oldGen)'),
     'save arms durable restore-pending hold.txt before mutating godot/gen');
   const restoreBlock = ps1.slice(ps1.indexOf('# Action: restore'));
+  assert(restoreBlock.includes("Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot 'restore' $true") &&
+         restoreBlock.includes("Invoke-UnderResetLock $owned 'restore'"),
+    'restore binds target repo to exact owned slot, attempt, and token under .slot-reset');
+  assert(restoreBlock.indexOf("Invoke-UnderResetLock $owned 'restore'") < restoreBlock.indexOf('Remove-Item -LiteralPath $projectGen.FullName'),
+    'restore verifies slot ownership under .slot-reset before deleting any godot/gen');
   assert(restoreBlock.indexOf('[IO.Directory]::Move($oldGen, $gen)') < restoreBlock.indexOf("':(glob)godot/**/*.import'"),
     'overlay3374.ps1 restores saved ship cache before import sidecar restoration');
   const clearBlock = ps1.slice(ps1.indexOf("if ($Action -eq 'clear-hold')"), ps1.indexOf("if ($Action -eq 'save')"));
   assert(clearBlock.includes('diff --quiet HEAD -- godot/render/hull_table.gd'),
     'clear-hold verifies godot/render/hull_table.gd matches HEAD before clearing hold.txt');
-  assert(clearBlock.includes('Test-OwnedPendingHold $actualText $owned $Pin'),
-    'clear-hold refuses to clear foreign or modified hold.txt');
+  assert(clearBlock.includes("ls-files -v -- godot/render/hull_table.gd ':(glob)godot/**/*.import'") &&
+         clearBlock.includes("ls-tree -r HEAD -- godot") &&
+         clearBlock.includes('hash-object --stdin-paths'),
+    'clear-hold refuses assume-unchanged/skip-worktree masked entries and verifies working tree blobs against HEAD');
+  assert(clearBlock.includes('[IO.File]::ReadAllBytes($owned.HoldPath)') &&
+         clearBlock.includes('Test-BytesEqual $actualBytes $expectedBytes'),
+    'clear-hold compares raw bytes of hold.txt and pending_hold.txt so BOM/byte edits cannot be cleared');
+  assert(clearBlock.indexOf('[IO.File]::Delete($pendingReceipt)') > 0 &&
+         clearBlock.indexOf('[IO.File]::Delete($pendingReceipt)') < clearBlock.indexOf('[IO.File]::Delete($owned.HoldPath)'),
+    'clear-hold deletes pending_hold.txt before deleting hold.txt as the final fallible step');
   console.log('PASS bench3374r1 static contract and PS 5.1 lint');
 }
 
@@ -234,9 +258,13 @@ function setupFixture(tmp) {
   const startLockPs1 = path.join(stubDir, 'start_file_lock.ps1');
   const stubGodot = path.join(stubDir, 'fake_godot.bat');
   const stubPil = path.join(stubDir, 'fake_pil.bat');
-  writeCrlf(lockHelperPs1, `param([string]$Target, [string]$PidFile, [string]$StopFile)
+  writeCrlf(lockHelperPs1, `param([string]$Target, [string]$PidFile, [string]$StopFile, [string]$Mode = 'exclusive')
 $ErrorActionPreference = 'Stop'
-$fs = [IO.File]::Open($Target, 'Open', 'ReadWrite', 'None')
+if ($Mode -eq 'shared-read') {
+  $fs = [IO.File]::Open($Target, 'Open', 'Read', 'Read')
+} else {
+  $fs = [IO.File]::Open($Target, 'Open', 'ReadWrite', 'None')
+}
 try {
   [IO.File]::WriteAllText($PidFile, "$PID")
   $deadline = [DateTime]::UtcNow.AddSeconds(60)
@@ -247,9 +275,9 @@ try {
   $fs.Dispose()
 }
 `);
-  writeCrlf(startLockPs1, `param([string]$Helper, [string]$Target, [string]$PidFile, [string]$StopFile)
+  writeCrlf(startLockPs1, `param([string]$Helper, [string]$Target, [string]$PidFile, [string]$StopFile, [string]$Mode = 'exclusive')
 $ErrorActionPreference = 'Stop'
-$argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Helper + '"'), ('"' + $Target + '"'), ('"' + $PidFile + '"'), ('"' + $StopFile + '"'))
+$argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Helper + '"'), ('"' + $Target + '"'), ('"' + $PidFile + '"'), ('"' + $StopFile + '"'), ('"' + $Mode + '"'))
 $null = Start-Process -WindowStyle Hidden -FilePath 'powershell.exe' -ArgumentList $argList
 $deadline = [DateTime]::UtcNow.AddSeconds(15)
 while ([DateTime]::UtcNow -lt $deadline -and -not (Test-Path -LiteralPath $PidFile)) {
@@ -272,8 +300,15 @@ if "%TEST_PAUSE_MID_OVERLAY%"=="1" (
   exit /b 1
 )
 if defined TEST_LOCK_REL (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "${startLockPs1}" "${lockHelperPs1}" "%C%\\%TEST_LOCK_REL%" "%OUT%\\locker.pid" "%OUT%\\unlock.txt"
+  powershell -NoProfile -ExecutionPolicy Bypass -File "${startLockPs1}" "${lockHelperPs1}" "%C%\\%TEST_LOCK_REL%" "%OUT%\\locker.pid" "%OUT%\\unlock.txt" "exclusive"
   if errorlevel 1 exit /b 1
+)
+if "%TEST_LOCK_PENDING_SHARED%"=="1" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "${startLockPs1}" "${lockHelperPs1}" "%OUT%\\slot_restore\\pending_hold.txt" "%OUT%\\locker.pid" "%OUT%\\unlock.txt" "shared-read"
+  if errorlevel 1 exit /b 1
+)
+if "%TEST_DELETE_HOLD_BEFORE_CLEAR%"=="1" (
+  if exist "%C%\\..\\hold.txt" del /f /q "%C%\\..\\hold.txt"
 )
 if "%TEST_FAIL_CAPTURE%"=="1" (
   echo LOOK_BENCH_FAILED
@@ -305,6 +340,15 @@ if not exist "%~1\\.godot" mkdir "%~1\\.godot"
 > "%~1\\.godot\\global_script_class_cache.cfg" echo list=[]
 echo %~2 | findstr /i /c:"import_cold.txt" > nul
 if not errorlevel 1 (
+  if "%TEST_FAIL_IMPORT_COLD%"=="1" (
+    >> "%~1\\render\\hull_table.gd" echo # pre_overlay_sentinel_3532
+    > "%~2" echo stub import cold failed
+    exit /b 1
+  )
+  if "%TEST_MANUAL_HOLD_BEFORE_SAVE%"=="1" (
+    >> "%~1\\render\\hull_table.gd" echo # pre_hold_sentinel_3532
+    > "%~1\\..\\..\\hold.txt" echo Manual Board hold before save
+  )
   if not exist "%~1\\gen" mkdir "%~1\\gen"
   > "%~1\\gen\\slot_own_sentinel.txt" echo ORIGINAL_SLOT_CACHE_3532
 )
@@ -381,9 +425,23 @@ exit /b 0
   const headScript = path.join(pcJobs, 'opus_job_head.ps1');
   const overlayScript = path.join(pjDir, 'overlay3374.ps1');
   const slotDir = path.join(vt, 'slots', 'slot_gpu_1');
+  const slot2Dir = path.join(vt, 'slots', 'slot_gpu_2');
   const sleepers = [];
   const asyncTrees = [];
   const lockOuts = [];
+
+  function startSharedReadLock(targetPath, lockDir) {
+    fs.mkdirSync(lockDir, { recursive: true });
+    lockOuts.push(lockDir);
+    const pidFile = path.join(lockDir, 'locker.pid');
+    const stopFile = path.join(lockDir, 'unlock.txt');
+    const r = spawnSync('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', startLockPs1,
+      lockHelperPs1, targetPath, pidFile, stopFile, 'shared-read',
+    ], { env: baseEnv, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    if (r.error) throw r.error;
+    assert.equal(r.status, 0, `shared-read locker failed:\n${r.stdout}\n${r.stderr}`);
+  }
 
   function startSleeper() {
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore', windowsHide: true });
@@ -414,6 +472,10 @@ exit /b 0
     const env = {
       ...baseEnv,
       TEST_LOCK_REL: '',
+      TEST_LOCK_PENDING_SHARED: '',
+      TEST_DELETE_HOLD_BEFORE_CLEAR: '',
+      TEST_FAIL_IMPORT_COLD: '',
+      TEST_MANUAL_HOLD_BEFORE_SAVE: '',
       TEST_FAIL_CAPTURE: '',
       TEST_PAUSE_MID_OVERLAY: '',
       ...extraEnv,
@@ -441,6 +503,10 @@ exit /b 0
     const env = {
       ...baseEnv,
       TEST_LOCK_REL: '',
+      TEST_LOCK_PENDING_SHARED: '',
+      TEST_DELETE_HOLD_BEFORE_CLEAR: '',
+      TEST_FAIL_IMPORT_COLD: '',
+      TEST_MANUAL_HOLD_BEFORE_SAVE: '',
       TEST_FAIL_CAPTURE: '',
       TEST_PAUSE_MID_OVERLAY: '',
       ...extraEnv,
@@ -478,10 +544,10 @@ exit /b 0
     return { status: r.status, out: (r.stdout || '') + '\n' + (r.stderr || '') };
   }
 
-  function claimAttempt(attemptDir, tag = 'lb3374r1') {
+  function claimAttempt(attemptDir, tag = 'lb3374r1', extraEnv = {}) {
     fs.mkdirSync(attemptDir, { recursive: true });
     const ownerPid = startSleeper();
-    const res = runHead(['slot', attemptDir, tag, pin], { PC_TEST_SLOT_OWNER_PID: String(ownerPid) });
+    const res = runHead(['slot', attemptDir, tag, pin], { PC_TEST_SLOT_OWNER_PID: String(ownerPid), ...extraEnv });
     return { ...res, attemptDir, ownerPid };
   }
 
@@ -505,16 +571,18 @@ exit /b 0
     for (const pid of sleepers) {
       if (testPidExists(pid)) killTestPid(pid, 'SIGKILL');
     }
-    const holderPid = parseHolderPid(slotDir);
-    if (holderPid && testPidExists(holderPid)) {
-      killTestPid(holderPid, 'SIGKILL');
-      waitFor(() => !testPidExists(holderPid), 5000);
+    for (const dir of [slotDir, slot2Dir]) {
+      const holderPid = parseHolderPid(dir);
+      if (holderPid && testPidExists(holderPid)) {
+        killTestPid(holderPid, 'SIGKILL');
+        waitFor(() => !testPidExists(holderPid), 5000);
+      }
     }
   }
 
   return {
-    vt, jp, pin, slotDir, origHullTable, origManifest, origImport,
-    runBench, spawnBenchAsync, runHead, runOverlay, claimAttempt, claimAsSecond, releaseAttempt, releaseFileLock, cleanup,
+    vt, jp, pin, slotDir, slot2Dir, origHullTable, origManifest, origImport,
+    runBench, spawnBenchAsync, runHead, runOverlay, claimAttempt, claimAsSecond, releaseAttempt, startSharedReadLock, releaseFileLock, cleanup,
   };
 }
 
@@ -969,7 +1037,313 @@ function runWindowsFixtures() {
       removeTestDir(tmp);
     }
   }
+
+  // Case 8 (Codex Finding 1):
+  // (a) Restoring slot A's had_original_gen=no attempt against same-pin slot B MUST fail closed
+  //     without deleting slot B's cache sentinel (while B's lease stays locked), and a stale released
+  //     attempt MUST NOT restore into a slot now owned by another attempt.
+  // (b) Setup failure in bench3374r1.bat BEFORE this attempt arms a hold (both import_cold failure
+  //     and pre-existing manual hold refusing overlay save) MUST NOT touch godot/render/hull_table.gd.
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-cross-slot-'));
+    const fx = setupFixture(tmp);
+    try {
+      const attemptA = path.join(fx.jp, 'bench_slot_a');
+      const attemptB = path.join(fx.jp, 'bench_slot_b');
+      const claimA = fx.claimAttempt(attemptA, 'lb3374r1', { OJ_SLOT_AVOID: 'slot_gpu_2' });
+      assert.equal(claimA.status, 0, `slot A claim failed:\n${claimA.out}`);
+      const claimB = fx.claimAttempt(attemptB, 'lb3374r1', { OJ_SLOT_AVOID: 'slot_gpu_1' });
+      assert.equal(claimB.status, 0, `slot B claim failed:\n${claimB.out}`);
+
+      const repoA = path.join(fx.slotDir, 'repo');
+      const repoB = path.join(fx.slot2Dir, 'repo');
+      const genA = path.join(repoA, 'godot', 'gen');
+      const genB = path.join(repoB, 'godot', 'gen');
+      if (fs.existsSync(genA)) fs.rmSync(genA, { recursive: true, force: true });
+      const sentinelB = path.join(genB, 'slot_b_sentinel.txt');
+      writeUtf8(sentinelB, 'SLOT_B_LIVE_CACHE_3532\n');
+
+      const saveA = fx.runOverlay(['save', repoA, attemptA, fx.pin]);
+      assert.equal(saveA.status, 0, `slot A save failed:\n${saveA.out}`);
+      assert.equal(readText(path.join(attemptA, 'slot_restore', 'had_original_gen.txt')).trim(), `no|${fx.pin}`);
+
+      // Cross-slot probe: restore slot A's had_original_gen=no attempt against same-pin slot B.
+      const crossRestore = fx.runOverlay(['restore', repoB, attemptA, fx.pin]);
+      assert.notEqual(crossRestore.status, 0, `cross-slot restore MUST fail closed:\n${crossRestore.out}`);
+      assert.match(crossRestore.out, /slot repo mismatch/, crossRestore.out);
+      assert.equal(readText(sentinelB).trim(), 'SLOT_B_LIVE_CACHE_3532',
+        'cross-slot restore MUST NOT delete slot B cache sentinel');
+      assert(!isLeaseUnlocked(path.join(fx.slot2Dir, '.slot-lease')), 'slot B lease must still be locked');
+
+      // Cleanly restore, clear-hold, and release slot A, then let claimant C take slot A and prove
+      // stale attempt A is refused from restoring into claimant C's slot A.
+      const restoreA = fx.runOverlay(['restore', repoA, attemptA, fx.pin]);
+      assert.equal(restoreA.status, 0, `slot A own restore failed:\n${restoreA.out}`);
+      const clearA = fx.runOverlay(['clear-hold', repoA, attemptA, fx.pin]);
+      assert.equal(clearA.status, 0, `slot A clear-hold failed:\n${clearA.out}`);
+      fx.releaseAttempt(attemptA);
+      waitHolderGoneAndLeaseFree(fx.slotDir, 'case8-slotA');
+
+      const attemptC = path.join(fx.jp, 'bench_slot_c');
+      const claimC = fx.claimAttempt(attemptC, 'lb3374r1', { OJ_SLOT_AVOID: 'slot_gpu_2' });
+      assert.equal(claimC.status, 0, `claimant C claim failed:\n${claimC.out}`);
+      const sentinelC = path.join(genA, 'slot_c_sentinel.txt');
+      writeUtf8(sentinelC, 'SLOT_C_OWNED_CACHE_3532\n');
+      const staleRestore = fx.runOverlay(['restore', repoA, attemptA, fx.pin]);
+      assert.notEqual(staleRestore.status, 0, `stale attempt restore MUST fail closed:\n${staleRestore.out}`);
+      assert.match(staleRestore.out, /refused to restore slot_gpu_1: owner\.txt no longer matches/, staleRestore.out);
+      assert.equal(readText(sentinelC).trim(), 'SLOT_C_OWNED_CACHE_3532',
+        'stale attempt restore MUST NOT delete current owner cache sentinel');
+
+      fx.releaseAttempt(attemptC);
+      fx.releaseAttempt(attemptB);
+      console.log('PASS case 8a: restore binds exact slot/attempt/token under .slot-reset and blocks cross-slot and stale cache deletion');
+    } finally {
+      fx.cleanup();
+      removeTestDir(tmp);
+    }
+
+    // Case 8b: Setup failure in bench3374r1.bat BEFORE arming a hold MUST NOT touch hull_table.gd.
+    const tmpPre = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-prehold-'));
+    const fxPre = setupFixture(tmpPre);
+    try {
+      const rImportFail = fxPre.runBench('bench_fail_import', { TEST_FAIL_IMPORT_COLD: '1' });
+      assert.notEqual(rImportFail.status, 0, 'bench must exit nonzero when cold import fails');
+      const hullPath = path.join(fxPre.slotDir, 'repo', 'godot', 'render', 'hull_table.gd');
+      assert.match(readText(hullPath), /# pre_overlay_sentinel_3532/,
+        'setup failure before OVERLAY MUST NOT run git checkout on hull_table.gd');
+
+      // Reset hull_table.gd cleanly and wait for slot_gpu_1 release, then test pre-existing manual
+      // hold blocking overlay save (after OVERLAY=1, before hold armed).
+      runGit(['-C', path.join(fxPre.slotDir, 'repo'), 'checkout', '-q', 'HEAD', '--', 'godot/render/hull_table.gd'], tmpPre);
+      waitHolderGoneAndLeaseFree(fxPre.slotDir, 'case8b-after-import-fail');
+
+      const rManualHold = fxPre.runBench('bench_fail_manual_before_save', { TEST_MANUAL_HOLD_BEFORE_SAVE: '1' });
+      assert.notEqual(rManualHold.status, 0, 'bench must fail closed when manual hold blocks overlay save');
+      assert.match(readText(hullPath), /# pre_hold_sentinel_3532/,
+        'overlay save refusal before arming hold MUST NOT run git checkout on hull_table.gd');
+      const holdPath = path.join(fxPre.slotDir, 'hold.txt');
+      assert.equal(readText(holdPath).trim(), 'Manual Board hold before save',
+        'pre-existing manual hold must remain completely untouched');
+      assert(!/slot .* let go/.test(rManualHold.checkout), 'slotrelease must be skipped when manual hold exists');
+      console.log('PASS case 8b: setup failure before arming hold leaves hull_table.gd and manual hold untouched');
+    } finally {
+      fxPre.cleanup();
+      removeTestDir(tmpPre);
+    }
+  }
+
+  // Case 9 (Codex Finding 2):
+  // (a) Locked pending_hold.txt (open for shared read) during clear-hold MUST exit nonzero while
+  //     keeping hold.txt intact on disk, and bench3374r1.bat MUST keep the slot held and block reuse.
+  // (b) Missing hold.txt during bench3374r1.bat clear-hold MUST re-arm quarantine without modifying
+  //     any foreign hold (also proves ensure-hold keeps foreign holds untouched and re-arms missing ones).
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-locked-receipt-'));
+    const fx = setupFixture(tmp);
+    try {
+      // 9a-i: Direct clear-hold probe with pending_hold.txt open for shared read.
+      const attemptDir = path.join(fx.jp, 'bench_locked_direct');
+      const claim = fx.claimAttempt(attemptDir, 'lb3374r1');
+      assert.equal(claim.status, 0, `claim failed:\n${claim.out}`);
+      const repoDir = path.join(fx.slotDir, 'repo');
+      const genDir = path.join(repoDir, 'godot', 'gen');
+      const holdPath = path.join(fx.slotDir, 'hold.txt');
+      const receiptPath = path.join(attemptDir, 'slot_restore', 'pending_hold.txt');
+      writeUtf8(path.join(genDir, 'slot_own_sentinel.txt'), 'ORIGINAL_SLOT_CACHE_3532\n');
+
+      assert.equal(fx.runOverlay(['save', repoDir, attemptDir, fx.pin]).status, 0);
+      const origHoldBytes = fs.readFileSync(holdPath);
+      writeUtf8(path.join(genDir, 'temp.txt'), 'tmp\n');
+      assert.equal(fx.runOverlay(['restore', repoDir, attemptDir, fx.pin]).status, 0);
+
+      const lockDir = path.join(tmp, 'shared_lock_direct');
+      fx.startSharedReadLock(receiptPath, lockDir);
+      const clearLocked = fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]);
+      fx.releaseFileLock(lockDir);
+      assert.notEqual(clearLocked.status, 0, 'clear-hold MUST exit nonzero when pending_hold.txt cannot be deleted');
+      assert(fs.existsSync(holdPath), 'hold.txt MUST stay intact on disk when pending_hold.txt deletion fails');
+      assert(fs.readFileSync(holdPath).equals(origHoldBytes), 'hold.txt bytes MUST remain completely intact');
+      assert(fs.existsSync(receiptPath), 'pending_hold.txt stays intact when locked');
+
+      // After unlocking, clear-hold succeeds and releases slot for 9a-ii.
+      assert.equal(fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]).status, 0);
+      fx.releaseAttempt(attemptDir);
+      waitHolderGoneAndLeaseFree(fx.slotDir, 'case9a-direct');
+
+      // 9a-ii: Full bench3374r1.bat run with pending_hold.txt open for shared read during :restore_slot.
+      const rLocked = fx.runBench('bench_locked_receipt_bat', { TEST_LOCK_PENDING_SHARED: '1' });
+      fx.releaseFileLock(rLocked.outDir);
+      assert.notEqual(rLocked.status, 0, 'bench3374r1.bat MUST exit nonzero when clear-hold fails on locked receipt');
+      assert(fs.existsSync(holdPath), 'hold.txt MUST still exist on disk after bench3374r1.bat exits');
+      assert.match(readText(holdPath), /^state: restore-pending\r?$/m, 'restore-pending hold stayed intact');
+      assert(!/slot .* let go/.test(rLocked.checkout), 'slotrelease must be skipped when clear-hold fails');
+
+      waitHolderGoneAndLeaseFree(fx.slotDir, 'case9a-bat');
+      const c2 = fx.claimAsSecond('out_20261210_010009_1');
+      assert.notEqual(c2.status, 0, `second claimant must be refused while hold remains:\n${c2.out}`);
+      assert.match(c2.out, /no free gpu slot after 0 minutes \(slot_gpu_1\)/, c2.out);
+      console.log('PASS case 9a: shared-read locked pending_hold.txt fails clear-hold while keeping hold.txt intact and blocking reuse');
+    } finally {
+      fx.cleanup();
+      removeTestDir(tmp);
+    }
+
+    // 9b: Missing hold.txt during clear-hold re-arms quarantine; ensure-hold never modifies a foreign hold.
+    const tmpMissing = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-missing-hold-'));
+    const fxMissing = setupFixture(tmpMissing);
+    try {
+      const rMissing = fxMissing.runBench('bench_missing_hold_before_clear', { TEST_DELETE_HOLD_BEFORE_CLEAR: '1' });
+      assert.notEqual(rMissing.status, 0, 'bench must fail closed if hold.txt disappeared before clear-hold');
+      const holdPath = path.join(fxMissing.slotDir, 'hold.txt');
+      assert(fs.existsSync(holdPath), 'missing hold.txt MUST be re-armed on clear-hold refusal');
+      assert.match(readText(holdPath), /^state: restore-failed\r?$/m, 're-armed hold records restore-failed state');
+      assert(!/slot .* let go/.test(rMissing.checkout), 'slotrelease must be skipped when hold was missing');
+
+      waitHolderGoneAndLeaseFree(fxMissing.slotDir, 'case9b-missing');
+      const c2 = fxMissing.claimAsSecond('out_20261210_010009_2');
+      assert.notEqual(c2.status, 0, `second claimant must be refused after missing hold re-arm:\n${c2.out}`);
+
+      // Also verify ensure-hold leaves a foreign hold byte-for-byte untouched.
+      const foreignBytes = Buffer.from('\uFEFFForeign manual hold: do not edit\r\n', 'utf8');
+      fs.writeFileSync(holdPath, foreignBytes);
+      const ensureRes = fxMissing.runOverlay(['ensure-hold', path.join(fxMissing.slotDir, 'repo'), rMissing.outDir, fxMissing.pin, 'clear failed']);
+      assert.equal(ensureRes.status, 0, `ensure-hold failed:\n${ensureRes.out}`);
+      assert(fs.readFileSync(holdPath).equals(foreignBytes), 'ensure-hold MUST NOT change a single byte of an existing/foreign hold');
+      console.log('PASS case 9b: missing hold.txt is re-armed on clear-hold refusal and ensure-hold leaves foreign markers untouched');
+    } finally {
+      fxMissing.cleanup();
+      removeTestDir(tmpMissing);
+    }
+  }
+
+  // Case 10 (Codex Finding 3): Adding a UTF-8 BOM to hold.txt MUST cause both clear-hold and
+  // quarantine to treat hold.txt as modified/foreign (refusing clear deletion and preserving BOM on quarantine).
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-bom-hold-'));
+    const fx = setupFixture(tmp);
+    try {
+      const attemptDir = path.join(fx.jp, 'bench_bom_hold');
+      const claim = fx.claimAttempt(attemptDir, 'lb3374r1');
+      assert.equal(claim.status, 0, `claim failed:\n${claim.out}`);
+      const repoDir = path.join(fx.slotDir, 'repo');
+      const genDir = path.join(repoDir, 'godot', 'gen');
+      const holdPath = path.join(fx.slotDir, 'hold.txt');
+      writeUtf8(path.join(genDir, 'slot_own_sentinel.txt'), 'ORIGINAL_SLOT_CACHE_3532\n');
+
+      assert.equal(fx.runOverlay(['save', repoDir, attemptDir, fx.pin]).status, 0);
+      const origHoldBytes = fs.readFileSync(holdPath);
+      assert(!(origHoldBytes[0] === 0xEF && origHoldBytes[1] === 0xBB && origHoldBytes[2] === 0xBF),
+        'save writes restore-pending hold.txt without UTF-8 BOM');
+
+      writeUtf8(path.join(genDir, 'temp.txt'), 'tmp\n');
+      assert.equal(fx.runOverlay(['restore', repoDir, attemptDir, fx.pin]).status, 0);
+
+      // Prepend UTF-8 BOM (EF BB BF) only, keeping exact same text characters.
+      const bomHoldBytes = Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), origHoldBytes]);
+      fs.writeFileSync(holdPath, bomHoldBytes);
+
+      const clearBom = fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]);
+      assert.notEqual(clearBom.status, 0, `clear-hold MUST refuse BOM-modified hold.txt:\n${clearBom.out}`);
+      assert.match(clearBom.out, /foreign or modified hold left intact/, clearBom.out);
+      assert(fs.existsSync(holdPath), 'BOM-modified hold.txt MUST remain on disk');
+      assert(fs.readFileSync(holdPath).equals(bomHoldBytes), 'BOM-modified hold.txt bytes MUST remain unchanged');
+      assert(fs.existsSync(path.join(attemptDir, 'slot_restore', 'pending_hold.txt')),
+        'pending_hold.txt MUST stay intact when clear-hold refuses BOM-modified hold');
+
+      // Quarantine must ALSO treat BOM-modified hold.txt as modified (append, never atomically replace).
+      const quarBom = fx.runOverlay(['quarantine', repoDir, attemptDir, fx.pin, 'bom check']);
+      assert.equal(quarBom.status, 0, `quarantine on BOM-modified hold failed:\n${quarBom.out}`);
+      assert.match(quarBom.out, /existing hold updated/, quarBom.out);
+      assert(!/upgraded restore-pending hold/.test(quarBom.out),
+        'quarantine MUST NOT replace a BOM-modified hold as an unmodified restore-pending hold');
+      const afterQuarBytes = fs.readFileSync(holdPath);
+      assert(afterQuarBytes.subarray(0, bomHoldBytes.length).equals(bomHoldBytes),
+        'quarantine MUST preserve the original BOM-modified hold bytes at the front of hold.txt');
+      assert.match(afterQuarBytes.toString('utf8'), /QUARANTINE: bench3374r1 restore failed: bom check/);
+
+      fx.releaseAttempt(attemptDir);
+      console.log('PASS case 10: UTF-8 BOM added to hold.txt is rejected by clear-hold and preserved (not replaced) by quarantine');
+    } finally {
+      fx.cleanup();
+      removeTestDir(tmp);
+    }
+  }
+
+  // Case 11 (Codex Finding 4): Marking a modified tracked godot/**/*.import (or hull_table.gd)
+  // --assume-unchanged or --skip-worktree MUST cause clear-hold to fail closed and keep hold.txt.
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-assume-unchanged-'));
+    const fx = setupFixture(tmp);
+    try {
+      const attemptDir = path.join(fx.jp, 'bench_assume_unchanged');
+      const claim = fx.claimAttempt(attemptDir, 'lb3374r1');
+      assert.equal(claim.status, 0, `claim failed:\n${claim.out}`);
+      const repoDir = path.join(fx.slotDir, 'repo');
+      const genDir = path.join(repoDir, 'godot', 'gen');
+      const holdPath = path.join(fx.slotDir, 'hold.txt');
+      const importRel = 'godot/assets/ships/tracked_sample.import';
+      const importAbs = path.join(repoDir, 'godot', 'assets', 'ships', 'tracked_sample.import');
+      const hullRel = 'godot/render/hull_table.gd';
+      const hullAbs = path.join(repoDir, 'godot', 'render', 'hull_table.gd');
+      writeUtf8(path.join(genDir, 'slot_own_sentinel.txt'), 'ORIGINAL_SLOT_CACHE_3532\n');
+
+      assert.equal(fx.runOverlay(['save', repoDir, attemptDir, fx.pin]).status, 0);
+      const origHoldBytes = fs.readFileSync(holdPath);
+      writeUtf8(path.join(genDir, 'temp.txt'), 'tmp\n');
+      assert.equal(fx.runOverlay(['restore', repoDir, attemptDir, fx.pin]).status, 0);
+
+      // 11a: Mutate tracked .import and mask it with --assume-unchanged.
+      writeUtf8(importAbs, '[remap]\nimporter="scene"\nuid="uid://dirty_assume_unchanged"\n');
+      runGit(['-C', repoDir, 'update-index', '--assume-unchanged', importRel], tmp);
+      // Confirm git diff --quiet HEAD alone would have missed this!
+      const rawDiff = spawnSync('git.exe', ['-C', repoDir, 'diff', '--quiet', 'HEAD', '--', ':(glob)godot/**/*.import'], {
+        encoding: 'utf8', windowsHide: true,
+      });
+      assert.equal(rawDiff.status, 0, 'precondition: git diff --quiet HEAD is fooled by --assume-unchanged');
+
+      const clearAssume = fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]);
+      assert.notEqual(clearAssume.status, 0, `clear-hold MUST fail closed on assume-unchanged .import:\n${clearAssume.out}`);
+      assert.match(clearAssume.out, /masked or non-standard git index entry:\s+h\s+godot\/assets\/ships\/tracked_sample\.import/, clearAssume.out);
+      assert(fs.existsSync(holdPath) && fs.readFileSync(holdPath).equals(origHoldBytes),
+        'hold.txt MUST stay intact when tracked .import is masked assume-unchanged');
+
+      // 11b: Switch mask to --skip-worktree on the dirty .import -> MUST also fail closed.
+      runGit(['-C', repoDir, 'update-index', '--no-assume-unchanged', importRel], tmp);
+      runGit(['-C', repoDir, 'update-index', '--skip-worktree', importRel], tmp);
+      const clearSkip = fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]);
+      assert.notEqual(clearSkip.status, 0, `clear-hold MUST fail closed on skip-worktree .import:\n${clearSkip.out}`);
+      assert.match(clearSkip.out, /masked or non-standard git index entry:\s+S\s+godot\/assets\/ships\/tracked_sample\.import/, clearSkip.out);
+      assert(fs.existsSync(holdPath) && fs.readFileSync(holdPath).equals(origHoldBytes),
+        'hold.txt MUST stay intact when tracked .import is masked skip-worktree');
+
+      // Unmask and restore .import cleanly; now test --assume-unchanged on dirty hull_table.gd.
+      runGit(['-C', repoDir, 'update-index', '--no-skip-worktree', importRel], tmp);
+      runGit(['-C', repoDir, 'checkout', '-q', 'HEAD', '--', importRel], tmp);
+
+      writeUtf8(hullAbs, fx.origHullTable + '# assume_unchanged_dirty_hull\n');
+      runGit(['-C', repoDir, 'update-index', '--assume-unchanged', hullRel], tmp);
+      const clearHullAssume = fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]);
+      assert.notEqual(clearHullAssume.status, 0, `clear-hold MUST fail closed on assume-unchanged hull_table.gd:\n${clearHullAssume.out}`);
+      assert.match(clearHullAssume.out, /masked or non-standard git index entry:\s+h\s+godot\/render\/hull_table\.gd/, clearHullAssume.out);
+      assert(fs.existsSync(holdPath) && fs.readFileSync(holdPath).equals(origHoldBytes),
+        'hold.txt MUST stay intact when hull_table.gd is masked assume-unchanged');
+
+      // Cleanly unmask and restore hull_table.gd -> clear-hold succeeds.
+      runGit(['-C', repoDir, 'update-index', '--no-assume-unchanged', hullRel], tmp);
+      runGit(['-C', repoDir, 'checkout', '-q', 'HEAD', '--', hullRel], tmp);
+      const clearClean = fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]);
+      assert.equal(clearClean.status, 0, `clear-hold after unmasking and restoring failed:\n${clearClean.out}`);
+      assert(!fs.existsSync(holdPath), 'hold.txt cleared cleanly once tracked files are unmasked and clean');
+
+      fx.releaseAttempt(attemptDir);
+      console.log('PASS case 11: assume-unchanged and skip-worktree masked .import and hull_table.gd fail clear-hold closed and keep hold.txt');
+    } finally {
+      fx.cleanup();
+      removeTestDir(tmp);
+    }
+  }
 }
 
 runWindowsFixtures();
-console.log('PASS: bench3374_restore_3532_tests passed static contract and all 7 Windows PS 5.1 warm-slot restore/quarantine fixtures');
+console.log('PASS: bench3374_restore_3532_tests passed static contract and all 11 Windows PS 5.1 warm-slot restore/quarantine fixtures');

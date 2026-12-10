@@ -191,7 +191,9 @@ exit /b 1
 set "RESTORE_RC=0"
 set "RESTORE_WHY="
 set "HOLD_CLEAR_ERR="
+if not defined OVERLAY goto restore_finish
 if not defined C goto restore_overlay
+if not exist "%OUT%\slot_restore\overlay_started.txt" if not exist "%OUT%\slot_restore\pending_hold.txt" goto restore_overlay
 git -C "%C%" checkout -q HEAD -- godot/render/hull_table.gd >> "%OUT%\checkout.txt" 2>&1
 if "%ERRORLEVEL%"=="0" goto restore_overlay
 set "RESTORE_RC=1"
@@ -226,6 +228,8 @@ if not "%ERRORLEVEL%"=="0" >> "%OUT%\checkout.txt" echo bench3374r1: ERROR: warm
 set "OWN_SLOT="
 exit /b 1
 :restore_hold_kept
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" ensure-hold "%C%" "%OUT%" "%PIN%" "%RESTORE_WHY%" >> "%OUT%\checkout.txt" 2>&1
+if not "%ERRORLEVEL%"=="0" >> "%OUT%\checkout.txt" echo bench3374r1: ERROR: warm slot hold verification or re-arm failed after clear-hold refusal
 >> "%OUT%\checkout.txt" echo bench3374r1: restore-pending hold was not cleared; keeping slot held and skipping slotrelease
 set "OWN_SLOT="
 exit /b 1
