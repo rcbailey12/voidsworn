@@ -32,7 +32,7 @@ const WORKER_FUNCS := [
 	"_section_faces", "_section_trimesh", "_section_shell", "_section_rooms", "_section_kit", "_inside_rim",
 	"_section_recess", "_section_clear_backing", "_section_inset_point", "_section_modules", "_section_members",
 	"_section_profile", "_section_loft", "_section_tri", "_section_bone", "_cap_lit_tri", "_cap_tri",
-	"_section_texel_scale", "_section_chart", "_section_frame", "_section_cap_charts", "_section_room_charts",
+	"_section_texel_scale", "_section_chart", "_section_frame", "_section_sliver_uvs", "_section_cap_charts", "_section_room_charts",
 	"_hull_texel_density", "_cap_bone", "_piece_sites_in", "_near_break", "CutWork", "CutAbort",
 ]
 

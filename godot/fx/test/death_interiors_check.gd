@@ -50,6 +50,7 @@ func _run() -> void:
 	_authored_bay()
 	_generated_backing_clearance()
 	_open_bay_uv()
+	_cap_sliver_uv_precision()
 	_open_bay_material()
 	_lip_leaves_skin()
 	_thick_petals()
@@ -361,6 +362,367 @@ func _open_bay_uv() -> void:
 	for i in uv.size(): uv[i].x *= 2.0
 	arrays[Mesh.ARRAY_TEX_UV] = uv
 	_check(_bad_cut_uv(arrays, 128.0, floor_density) > 0, "two-to-one stretch fails even at full density")
+
+
+# Issue 3599: sub-micron cap slivers pass _cap_tri (n.length_squared() >= 1e-20) and used to suffer float32 UV
+# quantization when _section_cap_charts / _section_room_charts added phase in [0, 1], breaking _bad_cut_uv even
+# with an orthonormal projection. Fix the UV phase purely without dropping any sealing geometry.
+func _cap_sliver_uv_precision() -> void:
+	var scale := 1.05097
+	var pixels := 1024.0
+	var floor_density := 109.62
+	var tight_density := scale * pixels / 1.02
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	# Base coordinates chosen so exact phase lands in ~0.55..0.99 where float32 ULP is largest.
+	var base := Vector3(0.0, 0.75, 0.88)
+	var base2 := Vector3(0.0, 0.94, 0.52)
+	# Artoo's counterexample (0.0062-unit boundary triangle with altitude 4e-7) plus V16_37-like sub-micron and
+	# high-aspect slivers must ALL be preserved by _cap_tri (zero dropped geometry).
+	DEATH._cap_tri(cap, base, base + Vector3(0.0, 0.0062, 0.0), base + Vector3(0.0, 0.0031, 4e-7), DEATH.CAP_LIP_INSET)
+	DEATH._cap_tri(cap, base, base + Vector3(0.0, 0.0062, 0.0), base + Vector3(0.0, 0.0031, 4e-8), DEATH.CAP_LIP_INSET)
+	DEATH._cap_tri(cap, base, base + Vector3(0.0, 1.0e-5, 0.0), base + Vector3(0.0, 0.0062, 8e-5), DEATH.CAP_LIP_INSET)
+	DEATH._cap_tri(cap, base2, base2 + Vector3(0.004, 0.004, 0.002), base2 + Vector3(0.002, 0.002, 0.001 + 1.2e-7), DEATH.CAP_LIP_INSET)
+	DEATH._cap_tri(cap, base, base + Vector3(0.0, 3.0, 0.0), base + Vector3(0.0, 1.5, 1e-5), DEATH.CAP_LIP_INSET)
+	_check((cap["v"] as PackedVector3Array).size() == 15,
+		"zero sealing triangles are dropped by _cap_tri for narrow boundary slivers (%d verts)" % (cap["v"] as PackedVector3Array).size())
+	# Narrow legal triangle (h_min = 9e-6, matching tapered/Chorus recess ears) plus coplanar neighbours and an oblique face.
+	var p0 := base
+	var p1 := base + Vector3(0.0, 0.18, 0.0)
+	var p2 := base + Vector3(0.0, 0.05, 0.14)
+	var p3 := base + Vector3(0.0, 0.22, 0.16)
+	DEATH._cap_tri(cap, base, base + Vector3(0.0, 0.22, 0.0), base + Vector3(0.0, 0.11, 9e-6), DEATH.CAP_LIP)
+	DEATH._cap_tri(cap, p0, p1, p2, DEATH.CAP_LIP)
+	DEATH._cap_tri(cap, p1, p3, p2, DEATH.CAP_LIP)
+	DEATH._cap_tri(cap, base2, base2 + Vector3(0.11, 0.14, 0.04), base2 + Vector3(-0.06, 0.09, 0.15), DEATH.CAP_LIP)
+	var verts: PackedVector3Array = cap["v"]
+	_check(verts.size() == 27, "all nine sliver and normal cap triangles survive _cap_tri intact (%d verts)" % verts.size())
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = cap["n"]
+	DEATH._section_cap_charts(arrays, scale, null, true)
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
+	_check(uv.size() == verts.size() and tangents.size() == verts.size() * 4, "cap sliver regression emits complete UV and tangent streams")
+	_check(_bad_cut_uv(arrays, pixels, floor_density) == 0, "preserved slivers and normal cap triangles pass _bad_cut_uv")
+	_check(_bad_cut_uv(arrays, pixels, tight_density) == 0, "preserved slivers and normal cap triangles hold precision at a tight 1.02 density floor")
+	var target_density := scale * pixels
+	var v16_cap_f64 := _cut_uv_array_stats_double(arrays, pixels)
+	_check(int(v16_cap_f64["checked"]) == 9
+		and float(v16_cap_f64["max_stretch"]) <= 1.001
+		and float(v16_cap_f64["min_s_min"]) >= target_density * 0.999
+		and float(v16_cap_f64["max_s_max"]) <= target_density * 1.001,
+		"V16_37-style boundary slivers and normal cap triangles hold scalar-double isometry (checked=%d/9 stretch=%.6f s_min=%.2f s_max=%.2f)" % [
+			int(v16_cap_f64["checked"]), float(v16_cap_f64["max_stretch"]),
+			float(v16_cap_f64["min_s_min"]), float(v16_cap_f64["max_s_max"])])
+	# Normal cap triangles (tri 6: verts 18..20, tri 7: verts 21..23) keep real UV area and mod-1.0 continuity.
+	var real_uv_area := absf((uv[19] - uv[18]).cross(uv[20] - uv[18]))
+	_check(real_uv_area > 0.01, "real cap triangle keeps intact UV area (%.5f)" % real_uv_area)
+	var du := absf(fposmod(uv[19].x - uv[21].x + 0.5, 1.0) - 0.5)
+	var dv := absf(fposmod(uv[19].y - uv[21].y + 0.5, 1.0) - 0.5)
+	_check(du < 1e-5 and dv < 1e-5, "coplanar cap neighbours keep seamless UV tiling mod 1.0 (du=%.6f dv=%.6f)" % [du, dv])
+	# Verify _section_room_charts(..., exact=true) also stabilizes narrow boundary slivers without breaking coplanar tiling.
+	var room_arr := []
+	room_arr.resize(Mesh.ARRAY_MAX)
+	room_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		base, base + Vector3(0.0, 0.0062, 0.0), base + Vector3(0.0, 0.0031, 4e-7),
+		p0, p1, p2, p3])
+	room_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3, 4, 5, 4, 6, 5])
+	DEATH._section_room_charts(room_arr, scale, true, null, true)
+	_check(_bad_cut_uv(room_arr, pixels, tight_density) == 0,
+		"exact room/joint charts pass strict _bad_cut_uv on a 0.0062x4e-7 sliver and normal neighbours")
+	var v16_room_f64 := _cut_uv_array_stats_double(room_arr, pixels)
+	_check(int(v16_room_f64["checked"]) == 3
+		and float(v16_room_f64["max_stretch"]) <= 1.001
+		and float(v16_room_f64["min_s_min"]) >= target_density * 0.999
+		and float(v16_room_f64["max_s_max"]) <= target_density * 1.001,
+		"exact room/joint charts hold scalar-double isometry on a 0.0062x4e-7 sliver (checked=%d/3 stretch=%.6f s_min=%.2f s_max=%.2f)" % [
+			int(v16_room_f64["checked"]), float(v16_room_f64["max_stretch"]),
+			float(v16_room_f64["min_s_min"]), float(v16_room_f64["max_s_max"])])
+	var room_uv: PackedVector2Array = room_arr[Mesh.ARRAY_TEX_UV]
+	var room_idx: PackedInt32Array = room_arr[Mesh.ARRAY_INDEX]
+	var rdu := absf(fposmod(room_uv[room_idx[4]].x - room_uv[room_idx[6]].x + 0.5, 1.0) - 0.5)
+	var rdv := absf(fposmod(room_uv[room_idx[4]].y - room_uv[room_idx[6]].y + 0.5, 1.0) - 0.5)
+	_check(rdu < 1e-5 and rdv < 1e-5, "coplanar room/joint neighbours keep seamless UV tiling mod 1.0 (du=%.6f dv=%.6f)" % [rdu, rdv])
+	# Also verify exact projection on a small-scale Battle-barge narrow triangle (h_min * scale < 1e-4).
+	var low_scale := 0.5
+	var low_arrays := []
+	low_arrays.resize(Mesh.ARRAY_MAX)
+	var low_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var b3 := Vector3(0.0, 1.85, 1.92)
+	DEATH._cap_tri(low_cap, b3, b3 + Vector3(0.0, 0.05, 0.0), b3 + Vector3(0.0, 0.025, 2e-5), DEATH.CAP_LIP)
+	low_arrays[Mesh.ARRAY_VERTEX] = low_cap["v"]
+	low_arrays[Mesh.ARRAY_NORMAL] = low_cap["n"]
+	DEATH._section_cap_charts(low_arrays, low_scale, null, true)
+	_check(_bad_cut_uv(low_arrays, pixels, low_scale * pixels / 1.02) == 0,
+		"sub-texel narrow cap triangle keeps exact UV ratio at low scale and high phase")
+	# Zigzagged forged-lip rim (including a 0.0062-unit / 4e-7-deflection micro-crease) preserves every rim segment
+	# with exact vertex count, watertight interior edge sharing (zero cracks), and zero bad cap UVs.
+	var zigzag := PackedVector3Array([
+		Vector3(0.0, -1.5, -2.0), Vector3(0.0, 0.0, -2.0),
+		Vector3(0.0, 0.0031, -2.0 + 4e-7), Vector3(0.0, 0.0062, -2.0),
+		Vector3(0.0, 0.00622, -2.00001), Vector3(0.0, 0.00621, -2.00002),
+		Vector3(0.0, 1.5, -2.0), Vector3(0.0, 1.5, 2.0), Vector3(0.0, -1.5, 2.0)])
+	var lip_skin := 0.18
+	var seg := maxf(lip_skin * 0.5, 0.0005)
+	var expected_segs := 0
+	for i in zigzag.size():
+		expected_segs += clampi(ceili(zigzag[i].distance_to(zigzag[(i + 1) % zigzag.size()]) / seg), 1, 64)
+	var lip_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var lip_pc := {"authored": true, "L": 17.3, "wreck_skin": lip_skin, "cap_loops": 0, "cap_fallbacks": 0}
+	DEATH._cap_outline(lip_cap, zigzag, AABB(Vector3(-4, -2, -2), Vector3(8, 4, 4)), 0.00001, lip_pc)
+	var lip_v: PackedVector3Array = lip_cap["v"]
+	_check(lip_v.size() == expected_segs * 4 * 3,
+		"zigzag forged lip preserves every rim segment without dropping triangles (%d of %d verts)" % [lip_v.size(), expected_segs * 4 * 3])
+	var lip_edges := _cap_edge_valences(lip_v)
+	_check(int(lip_edges["open"]) == expected_segs * 2 and int(lip_edges["shared"]) == expected_segs * 5 and int(lip_edges["nonman"]) == 0,
+		"zigzag forged lip stays fully closed with zero internal cracks (open=%d shared=%d nonman=%d segs=%d)" % [
+			int(lip_edges["open"]), int(lip_edges["shared"]), int(lip_edges["nonman"]), expected_segs])
+	var lip_arr := []
+	lip_arr.resize(Mesh.ARRAY_MAX)
+	lip_arr[Mesh.ARRAY_VERTEX] = lip_v
+	lip_arr[Mesh.ARRAY_NORMAL] = lip_cap["n"]
+	DEATH._section_cap_charts(lip_arr, scale, null, true)
+	_check(_bad_cut_uv(lip_arr, pixels, floor_density) == 0,
+		"zigzag forged lip rim passes strict _bad_cut_uv")
+	# Legacy sealed cap with a 0.0062-unit / 4e-7-altitude ear keeps full inset-to-rim closure (zero dropped faces).
+	var legacy_loop := PackedVector3Array([
+		Vector3(0.0, -1.0, -1.0), Vector3(0.0, 0.0, -1.0),
+		Vector3(0.0, 0.0031, -1.0 + 4e-7), Vector3(0.0, 0.0062, -1.0),
+		Vector3(0.0, 1.0, -1.0), Vector3(0.0, 1.0, 1.0), Vector3(0.0, -1.0, 1.0)])
+	var legacy_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var legacy_pc := {"authored": false, "L": 10.0, "cap_loops": 0, "cap_fallbacks": 0}
+	DEATH._cap_outline(legacy_cap, legacy_loop, AABB(Vector3(-4, -1, -1), Vector3(8, 2, 2)), 0.00001, legacy_pc)
+	var legacy_v: PackedVector3Array = legacy_cap["v"]
+	var expected_legacy_tris := (legacy_loop.size() - 2) + legacy_loop.size() * 2
+	var legacy_edges := _cap_edge_valences(legacy_v)
+	_check(legacy_v.size() == expected_legacy_tris * 3
+		and int(legacy_edges["open"]) == legacy_loop.size() and int(legacy_edges["nonman"]) == 0,
+		"legacy sealed cap keeps narrow 0.0062x4e-7 boundary ear closed (verts=%d/%d open=%d/%d nonman=%d)" % [
+			legacy_v.size(), expected_legacy_tris * 3, int(legacy_edges["open"]), legacy_loop.size(), int(legacy_edges["nonman"])])
+	# Codex sol regression: measure the stored positions and UVs independently in pure scalar 64-bit float
+	# (zero float32 Vector2/Vector3 arithmetic) alongside untouched float32 _bad_cut_uv.
+	var da := Vector3(0.0, 0.01, 0.01)
+	var db := Vector3(0.0, 1.01, 1.01)
+	var dc := Vector3(0.0, 0.51, 0.5100001)
+	var ma := Vector3(0.0, 0.01, 0.01)
+	var mb := Vector3(0.0, 1.01, 1.01)
+	var mc := Vector3(0.0, 0.51, 0.510002)
+	var rot_e1 := Vector3(1.0, 1.0, 1.0).normalized()
+	var rot_n1 := Vector3(1.0, -1.0, 0.0).normalized()
+	var rot_b1 := Vector3(0.73, -0.41, 0.89)
+	var rot_e2 := Vector3(1.0, 0.0, 1.0).normalized()
+	var rot_n2 := Vector3(-1.0, 0.0, 1.0).normalized()
+	var rot_b2 := Vector3(-1.12, 0.64, 0.37)
+	var rot_e3 := Vector3(1.0, 1.0, 0.0).normalized()
+	var rot_n3 := Vector3(-1.0, 1.0, 0.0).normalized()
+	var rot_b3 := Vector3(0.29, 1.31, -0.58)
+	# All 4 float32-compatible orderings of Codex sol's 2^24:1 diagonal repro, all 4 rotated 3D diagonal
+	# planes, and all 6 permutations of a 1e6:1 diagonal sliver must pass BOTH untouched _bad_cut_uv == 0
+	# and scalar-double stretch <= 1.001 (density within 0.1%).
+	var diag_tris: Array = [
+		[da, db, dc],
+		[db, da, dc],
+		[db, dc, da],
+		[dc, db, da],
+		[rot_b1, rot_b1 + rot_e1 * 1.414, rot_b1 + rot_e1 * (1.414 * 0.37) + rot_n1 * 8e-8],
+		[rot_b2, rot_b2 + rot_e2 * 2.5, rot_b2 + rot_e2 * (2.5 * 0.63) + rot_n2 * 1.2e-7],
+		[rot_b3, rot_b3 + rot_e3 * 1.8, rot_b3 + rot_e3 * (1.8 * 0.23) + rot_n3 * 9e-8],
+		[rot_b1, rot_b1 + rot_e1 * 20.0, rot_b1 + rot_e1 * (20.0 * 0.37) + rot_n1 * 1.5e-4],
+		[ma, mb, mc],
+		[ma, mc, mb],
+		[mb, ma, mc],
+		[mb, mc, ma],
+		[mc, ma, mb],
+		[mc, mb, ma],
+	]
+	var diag_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	for tri: Array in diag_tris:
+		DEATH._cap_tri(diag_cap, tri[0], tri[1], tri[2], DEATH.CAP_LIP_INSET)
+	var diag_cap_v: PackedVector3Array = diag_cap["v"]
+	_check(diag_cap_v.size() == diag_tris.size() * 3,
+		"zero diagonal sliver triangles dropped by _cap_tri (%d of %d verts)" % [diag_cap_v.size(), diag_tris.size() * 3])
+	var diag_cap_arr := []
+	diag_cap_arr.resize(Mesh.ARRAY_MAX)
+	diag_cap_arr[Mesh.ARRAY_VERTEX] = diag_cap_v
+	diag_cap_arr[Mesh.ARRAY_NORMAL] = diag_cap["n"]
+	DEATH._section_cap_charts(diag_cap_arr, scale, null, true)
+	var cap_stats := _cut_uv_array_stats_double(diag_cap_arr, pixels)
+	_check(_bad_cut_uv(diag_cap_arr, pixels, floor_density) == 0
+		and int(cap_stats["checked"]) == diag_tris.size()
+		and float(cap_stats["max_stretch"]) <= 1.001
+		and float(cap_stats["min_s_min"]) >= target_density * 0.999
+		and float(cap_stats["max_s_max"]) <= target_density * 1.001,
+		"cap charts pass untouched _bad_cut_uv and scalar-double isometry on diagonal slivers and 3D planes (checked=%d/%d stretch=%.9f s_min=%.2f s_max=%.2f target=%.2f)" % [
+			int(cap_stats["checked"]), diag_tris.size(), float(cap_stats["max_stretch"]),
+			float(cap_stats["min_s_min"]), float(cap_stats["max_s_max"]), target_density])
+	# Verify _section_room_charts on the same diagonal slivers plus a coplanar normal pair sharing vertices with (da, db).
+	var diag_room_v := PackedVector3Array()
+	var diag_room_i := PackedInt32Array()
+	for tri: Array in diag_tris:
+		var base_idx := diag_room_v.size()
+		diag_room_v.append(tri[0])
+		diag_room_v.append(tri[1])
+		diag_room_v.append(tri[2])
+		diag_room_i.append_array(PackedInt32Array([base_idx, base_idx + 1, base_idx + 2]))
+	var nb_c := Vector3(0.0, 0.01, 1.01)
+	var nb_d := Vector3(0.0, 1.01, 0.01)
+	var nb_c_idx := diag_room_v.size()
+	var nb_d_idx := nb_c_idx + 1
+	diag_room_v.append(nb_c)
+	diag_room_v.append(nb_d)
+	# Two coplanar normal triangles sharing edge (0, 1) = (da, db) directly with Codex's diagonal sliver.
+	diag_room_i.append_array(PackedInt32Array([0, 1, nb_c_idx, 0, nb_d_idx, 1]))
+	var diag_room_arr := []
+	diag_room_arr.resize(Mesh.ARRAY_MAX)
+	diag_room_arr[Mesh.ARRAY_VERTEX] = diag_room_v
+	diag_room_arr[Mesh.ARRAY_INDEX] = diag_room_i
+	DEATH._section_room_charts(diag_room_arr, scale, true, null, true)
+	var room_stats := _cut_uv_array_stats_double(diag_room_arr, pixels)
+	var expected_room_tris := diag_tris.size() + 2
+	_check(_bad_cut_uv(diag_room_arr, pixels, floor_density) == 0
+		and (diag_room_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() == expected_room_tris * 3
+		and int(room_stats["checked"]) == expected_room_tris
+		and float(room_stats["max_stretch"]) <= 1.001
+		and float(room_stats["min_s_min"]) >= target_density * 0.999
+		and float(room_stats["max_s_max"]) <= target_density * 1.001,
+		"room charts pass untouched _bad_cut_uv and scalar-double isometry on diagonal slivers, 3D planes, and shared-edge neighbours (checked=%d/%d stretch=%.9f s_min=%.2f s_max=%.2f)" % [
+			int(room_stats["checked"]), expected_room_tris, float(room_stats["max_stretch"]),
+			float(room_stats["min_s_min"]), float(room_stats["max_s_max"])])
+	var diag_ruv: PackedVector2Array = diag_room_arr[Mesh.ARRAY_TEX_UV]
+	var diag_ridx: PackedInt32Array = diag_room_arr[Mesh.ARRAY_INDEX]
+	var t_nb0 := diag_tris.size() * 3
+	var t_nb1 := (diag_tris.size() + 1) * 3
+	var shared_du := absf(fposmod(diag_ruv[diag_ridx[t_nb0]].x - diag_ruv[diag_ridx[t_nb1]].x + 0.5, 1.0) - 0.5)
+	var shared_dv := absf(fposmod(diag_ruv[diag_ridx[t_nb0]].y - diag_ruv[diag_ridx[t_nb1]].y + 0.5, 1.0) - 0.5)
+	_check(shared_du < 1e-5 and shared_dv < 1e-5,
+		"shared-edge normal room neighbours beside diagonal sliver keep mod-1.0 tiling (du=%.6f dv=%.6f)" % [shared_du, shared_dv])
+	# Remaining two 2^24:1 1-ULP orderings [da, dc, db] and [dc, da, db]: even exact infinite-precision UVs
+	# fail float32 _bad_cut_uv (3.12x / 1.63x) on those two 1-ULP orderings due to float32 Vector3 rounding
+	# inside _bad_cut_uv (ac.dot(ab / run) / run). Verify exact scalar-double isometry (stretch <= 1.001,
+	# density within 0.1%) in both _section_cap_charts and _section_room_charts without dropping geometry.
+	var ulp1_tris: Array = [
+		[da, dc, db],
+		[dc, da, db],
+	]
+	var ulp1_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	for tri: Array in ulp1_tris:
+		DEATH._cap_tri(ulp1_cap, tri[0], tri[1], tri[2], DEATH.CAP_LIP_INSET)
+	var ulp1_cap_v: PackedVector3Array = ulp1_cap["v"]
+	_check(ulp1_cap_v.size() == ulp1_tris.size() * 3,
+		"zero 1-ULP diagonal sliver triangles dropped by _cap_tri (%d of %d verts)" % [ulp1_cap_v.size(), ulp1_tris.size() * 3])
+	var ulp1_cap_arr := []
+	ulp1_cap_arr.resize(Mesh.ARRAY_MAX)
+	ulp1_cap_arr[Mesh.ARRAY_VERTEX] = ulp1_cap_v
+	ulp1_cap_arr[Mesh.ARRAY_NORMAL] = ulp1_cap["n"]
+	DEATH._section_cap_charts(ulp1_cap_arr, scale, null, true)
+	var ulp1_cap_stats := _cut_uv_array_stats_double(ulp1_cap_arr, pixels)
+	_check(int(ulp1_cap_stats["checked"]) == ulp1_tris.size()
+		and float(ulp1_cap_stats["max_stretch"]) <= 1.001
+		and float(ulp1_cap_stats["min_s_min"]) >= target_density * 0.999
+		and float(ulp1_cap_stats["max_s_max"]) <= target_density * 1.001,
+		"cap charts hold scalar-double isometry on [da, dc, db] and [dc, da, db] (checked=%d/%d stretch=%.9f s_min=%.2f s_max=%.2f)" % [
+			int(ulp1_cap_stats["checked"]), ulp1_tris.size(), float(ulp1_cap_stats["max_stretch"]),
+			float(ulp1_cap_stats["min_s_min"]), float(ulp1_cap_stats["max_s_max"])])
+	var ulp1_room_v := PackedVector3Array()
+	var ulp1_room_i := PackedInt32Array()
+	for tri: Array in ulp1_tris:
+		var base_idx := ulp1_room_v.size()
+		ulp1_room_v.append(tri[0])
+		ulp1_room_v.append(tri[1])
+		ulp1_room_v.append(tri[2])
+		ulp1_room_i.append_array(PackedInt32Array([base_idx, base_idx + 1, base_idx + 2]))
+	var ulp1_room_arr := []
+	ulp1_room_arr.resize(Mesh.ARRAY_MAX)
+	ulp1_room_arr[Mesh.ARRAY_VERTEX] = ulp1_room_v
+	ulp1_room_arr[Mesh.ARRAY_INDEX] = ulp1_room_i
+	DEATH._section_room_charts(ulp1_room_arr, scale, true, null, true)
+	var ulp1_room_stats := _cut_uv_array_stats_double(ulp1_room_arr, pixels)
+	_check((ulp1_room_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() == ulp1_tris.size() * 3
+		and int(ulp1_room_stats["checked"]) == ulp1_tris.size()
+		and float(ulp1_room_stats["max_stretch"]) <= 1.001
+		and float(ulp1_room_stats["min_s_min"]) >= target_density * 0.999
+		and float(ulp1_room_stats["max_s_max"]) <= target_density * 1.001,
+		"room charts hold scalar-double isometry on [da, dc, db] and [dc, da, db] (checked=%d/%d stretch=%.9f s_min=%.2f s_max=%.2f)" % [
+			int(ulp1_room_stats["checked"]), ulp1_tris.size(), float(ulp1_room_stats["max_stretch"]),
+			float(ulp1_room_stats["min_s_min"]), float(ulp1_room_stats["max_s_max"])])
+
+
+# Independent 2x2 UV-to-3D Jacobian singular values computed in pure 64-bit scalar float from stored
+# PackedVector3Array positions and PackedVector2Array UVs (zero float32 Vector2/Vector3 arithmetic).
+static func _cut_uv_stats_double(verts: PackedVector3Array, uvs: PackedVector2Array, i0: int, i1: int, i2: int, trim_px: float) -> Dictionary:
+	var a: Vector3 = verts[i0]
+	var b: Vector3 = verts[i1]
+	var c: Vector3 = verts[i2]
+	var ua: Vector2 = uvs[i0]
+	var ub: Vector2 = uvs[i1]
+	var uc: Vector2 = uvs[i2]
+	var abx: float = float(b.x) - float(a.x)
+	var aby: float = float(b.y) - float(a.y)
+	var abz: float = float(b.z) - float(a.z)
+	var acx: float = float(c.x) - float(a.x)
+	var acy: float = float(c.y) - float(a.y)
+	var acz: float = float(c.z) - float(a.z)
+	var cx: float = aby * acz - abz * acy
+	var cy: float = abz * acx - abx * acz
+	var cz: float = abx * acy - aby * acx
+	var area: float = sqrt(cx * cx + cy * cy + cz * cz)
+	var run: float = sqrt(abx * abx + aby * aby + abz * abz)
+	if area <= 1e-12 or run <= 1e-30:
+		return {"valid": false, "s_min": 0.0, "s_max": 0.0, "stretch": INF}
+	var rise: float = area / run
+	var alpha: float = (acx * abx + acy * aby + acz * abz) / (run * run)
+	var dubx: float = float(ub.x) - float(ua.x)
+	var duby: float = float(ub.y) - float(ua.y)
+	var ducx: float = float(uc.x) - float(ua.x)
+	var ducy: float = float(uc.y) - float(ua.y)
+	var sx: float = dubx * (trim_px / run)
+	var sy: float = duby * (trim_px / run)
+	var tx: float = (ducx - alpha * dubx) * (trim_px / rise)
+	var ty: float = (ducy - alpha * duby) * (trim_px / rise)
+	var det: float = absf(sx * ty - sy * tx)
+	var sum_sq: float = sx * sx + sy * sy + tx * tx + ty * ty
+	var best_sq: float = 0.5 * (sum_sq + sqrt(maxf(0.0, sum_sq * sum_sq - 4.0 * det * det)))
+	var s_max: float = sqrt(maxf(best_sq, 0.0))
+	var s_min: float = det / sqrt(maxf(best_sq, 1e-24))
+	return {"valid": true, "s_min": s_min, "s_max": s_max, "stretch": s_max / maxf(s_min, 1e-24)}
+
+
+static func _cut_uv_array_stats_double(arr: Array, trim_px: float) -> Dictionary:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+	var checked := 0
+	var max_stretch := 0.0
+	var min_s_min := INF
+	var max_s_max := 0.0
+	for i in range(0, idx.size(), 3):
+		var st := _cut_uv_stats_double(v, uv, idx[i], idx[i + 1], idx[i + 2], trim_px)
+		if not bool(st["valid"]): continue
+		checked += 1
+		max_stretch = maxf(max_stretch, float(st["stretch"]))
+		min_s_min = minf(min_s_min, float(st["s_min"]))
+		max_s_max = maxf(max_s_max, float(st["s_max"]))
+	return {"checked": checked, "max_stretch": max_stretch, "min_s_min": min_s_min, "max_s_max": max_s_max}
+
+
+static func _cap_edge_valences(verts: PackedVector3Array) -> Dictionary:
+	var counts := {}
+	for i in range(0, verts.size(), 3):
+		for e: Array in [[0, 1], [1, 2], [2, 0]]:
+			var a := verts[i + int(e[0])]
+			var b := verts[i + int(e[1])]
+			var swap := a.x > b.x or (a.x == b.x and (a.y > b.y or (a.y == b.y and a.z > b.z)))
+			var key := PackedVector3Array([b, a] if swap else [a, b]).to_byte_array().hex_encode()
+			counts[key] = int(counts.get(key, 0)) + 1
+	var open := 0
+	var shared := 0
+	var nonman := 0
+	for c: int in counts.values():
+		if c == 1: open += 1
+		elif c == 2: shared += 1
+		else: nonman += 1
+	return {"open": open, "shared": shared, "nonman": nonman}
 
 
 # The singular values of the local mapping are texels per unit along its
