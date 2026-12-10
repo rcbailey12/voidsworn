@@ -39,7 +39,7 @@ function stepArgs(rest, vars) {
   return args.replace(/--path\s+(?:"[^"]*"|\S+)/i, `--path "${project}"`);
 }
 
-function lintText(text, name = 'bat') {
+function lintText(text, name = 'bat', { checksSolo = true } = {}) {
   const lines = text.split(/\r?\n/);
   const vars = new Map();
   for (const line of lines) {
@@ -57,7 +57,12 @@ function lintText(text, name = 'bat') {
   let setsSharedWhy = false;
   lines.forEach((line, index) => {
     if (/^\s*@?(?:rem\b|::)/i.test(line)) return;
-    if (!RETIRED_SHIP_JOBS.has(name) && FROZEN_SHIP_JOB.test(line)) {
+    const expanded = line.replace(/%([A-Z0-9_]+)%/gi, (whole, variable) => {
+      const value = vars.get(variable.toUpperCase());
+      // A complete frozen path is already reported on its assignment. Still check a directory joined to the bat name.
+      return value !== undefined && !FROZEN_SHIP_JOB.test(value) ? value : whole;
+    });
+    if (!RETIRED_SHIP_JOBS.has(name) && (FROZEN_SHIP_JOB.test(line) || FROZEN_SHIP_JOB.test(expanded))) {
       frozen.push(name + ':' + (index + 1) + ': use tools_live pc/jobs/ship_job.bat, not the frozen ship_job folder');
     }
     const assignment = /(?:^|[&|(])\s*@?(?:if\s+.*?\s+)?set\s+(?:"(PC_GPU_MODE|PC_GPU_SHARED_WHY)=([^"]*)"|(PC_GPU_MODE|PC_GPU_SHARED_WHY)=([^&|<>)]*))/gi;
@@ -68,6 +73,7 @@ function lintText(text, name = 'bat') {
       if (variable === 'PC_GPU_SHARED_WHY' && value) setsSharedWhy = true;
     }
   });
+  if (!checksSolo) return frozen;
   if (!setsSharedWhy) {
     for (const index of sharedSets) {
       problems.set(index, `${name}:${index + 1}: PC_GPU_MODE=shared requires a nonempty PC_GPU_SHARED_WHY assignment`);
@@ -133,7 +139,7 @@ function lintFiles(files, { allSolo = true } = {}) {
     const name = path.relative(repo, file).replace(/\\/g, '/');
     const source = fs.readFileSync(file, 'utf8');
     const checksSolo = allSolo || /^(?:tools\/pc\/jobs|contrib\/[^/]+\/pc)\//i.test(name);
-    return [...(checksSolo && /\.bat$/i.test(name) ? lintText(source, name) : []), ...lintBooking(source, name)];
+    return [...lintText(source, name, { checksSolo: checksSolo && /\.bat$/i.test(name) }), ...lintBooking(source, name)];
   });
 }
 

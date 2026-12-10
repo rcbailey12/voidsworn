@@ -1,6 +1,6 @@
 @echo off
 rem Issue 3374 run 1 pilot (PC seat, Board 14:24Z Dec 8; Board review of PR 3378 at a77e9f09): D21_23 Zenith (deathless_E12) and D9_23
-rem (deathless_E13) rebaked through all seven recipe stages with the pin's own tools/pc/jobs/ship_job.bat (painted on the RTX 5080; stage 7
+rem (deathless_E13) rebaked at the pin through all seven recipe stages using tools_live's ship_job.bat (painted on the RTX 5080; stage 7
 rem installs only into each leased slot, never into build\godot), then bench3374r1.bat beside the E15 Gatehouse r20 export at the same light.
 rem Copied from the 1423 r20 pilot bat (job1423r8\RUN_1423R20_PILOT.bat.tmpl). Each hull's detail_check reading (normal relief, albedo
 rem contrast, roughness spread) is copied into result.txt. Nothing rebakes the fleet or installs.
@@ -41,13 +41,11 @@ if defined FAILS goto preflight_failed
 git -C "%SRC%" status --porcelain > "%RO%\src_status.txt" 2>&1
 for %%Z in ("%RO%\src_status.txt") do if %%~zZ GTR 0 set "FAILS=job3374\src is not clean, see src_status.txt"
 if defined FAILS goto preflight_failed
-set "PIN_BLOB="
-set "COPY_BLOB="
-for /f "delims=" %%H in ('git -C "%SRC%" rev-parse "%PIN1423%:tools/pc/jobs/ship_job.bat"') do set "PIN_BLOB=%%H"
-if not exist "%JP%\bin" mkdir "%JP%\bin"
-copy /y "%SRC%\tools\pc\jobs\ship_job.bat" "%JP%\bin\ship_job.bat" > nul
-for /f "delims=" %%H in ('git -C "%SRC%" hash-object "%JP%\bin\ship_job.bat"') do set "COPY_BLOB=%%H"
-if /i not "%PIN_BLOB%"=="%COPY_BLOB%" set "FAILS=bin\ship_job.bat is not the pin's ship_job.bat"
+set "TLV=%PC_PREPARED_TOOLS_VERSION%"
+if not defined TLV if exist "%V%\tools_live\current.txt" set /p TLV=<"%V%\tools_live\current.txt"
+set "SHIP_JOB=%V%\tools_live\%TLV%\pc\jobs\ship_job.bat"
+if not defined TLV set "FAILS=no selected tools_live version"
+if defined TLV if not exist "%SHIP_JOB%" set "FAILS=selected tools_live version is missing ship_job.bat"
 if not exist "%INSTALLED%\gen\ships\D21_23.scn" set "FAILS=build\godot has no generated D21_23 scene"
 if not exist "%INSTALLED%\gen\ships\D9_23.scn" set "FAILS=build\godot has no generated D9_23 scene"
 if defined FAILS goto preflight_failed
@@ -55,7 +53,7 @@ for %%S in (deathless_E12:D21_23 deathless_E13:D9_23) do (
   for /f "tokens=1,2 delims=:" %%A in ("%%S") do call :preflight_ship %%A %%B
 )
 if defined FAILS goto preflight_failed
->> "%LOG%" echo preflight PASS: clean src at %PIN1423%, ship_job blob %PIN_BLOB%
+>> "%LOG%" echo preflight PASS: clean src at %PIN1423%, ship job tools_live %TLV%
 for %%S in (deathless_E12:D21_23 deathless_E13:D9_23) do (
   for /f "tokens=1,2 delims=:" %%A in ("%%S") do call :ship %%A %%B
 )
@@ -89,7 +87,7 @@ set "PC_GPU_ISSUE=3374r1_%2"
 set "PAINT_BASE="
 set "SJ=%V%\job3374\ship_%2"
 >> "%LOG%" echo ship %2 (%1) start %TIME%
-call "%JP%\bin\ship_job.bat"
+call "%SHIP_JOB%"
 set "SJ_RC=%ERRORLEVEL%"
 >> "%LOG%" echo ship %2 exit %SJ_RC% at %TIME%
 set "WHY="

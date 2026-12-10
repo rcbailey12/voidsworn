@@ -59,6 +59,7 @@ if not defined TLV if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tool
 set "TL=%VT%\tools_live\%TLV%"
 if not defined TLV goto no_ship_tools
 if not exist "%TL%\pc\jobs\ship_job.bat" goto no_ship_tools
+if not "%D2_REUSE%"=="1" if not exist "%TL%\pc\jobs\ship_receipt_source.bat" goto no_ship_tools
 if not exist "%TL%\pc\relay_push.ps1" goto no_ship_tools
 set "RECEIPT_PATH=contrib/opus/tools/issue3155/forged_receipt.py"
 set "RECEIPT_ROOT=%TEMP%\voidsworn-pilotd2-receipt_%STAMP%_%RANDOM%"
