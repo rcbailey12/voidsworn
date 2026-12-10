@@ -104,11 +104,108 @@ func _check_theme(th: Theme, tag: String, k: float) -> void:
 			var cta_sb := th.get_stylebox("normal", bv) as StyleBoxTexture
 			check(cta_sb != null and is_equal_approx(cta_sb.texture_margin_left, cta_sb.texture_margin_right),
 				"%s: UiF2BtnCta has symmetric left/right 9-patch margins for dual caps" % tag)
-		elif bv == UiF2.VAR_BTN_PRIMARY or bv == UiF2.VAR_TAB_ACTIVE:
+			check(cta_sb != null and is_equal_approx(cta_sb.content_margin_left, cta_sb.content_margin_right)
+				and cta_sb.content_margin_left >= float(UiScale.px(32.0, k)),
+				"%s: UiF2BtnCta symmetric content padding clears dual caps (L=%.1f R=%.1f)" % [
+					tag, cta_sb.content_margin_left if cta_sb != null else 0.0,
+					cta_sb.content_margin_right if cta_sb != null else 0.0])
+		elif bv == UiF2.VAR_BTN_PRIMARY:
 			var pri_sb := th.get_stylebox("normal", bv) as StyleBoxTexture
 			check(pri_sb != null and pri_sb.texture_margin_left > pri_sb.texture_margin_right,
-				"%s: %s protects left ember bar and tight ombre in left 9-patch slice" % [tag, str(bv)])
+				"%s: UiF2BtnPrimary protects left ember bar and tight ombre in left 9-patch slice" % tag)
+			check(pri_sb != null and pri_sb.content_margin_left >= float(UiScale.px(26.0, k)),
+				"%s: UiF2BtnPrimary content_margin_left clears left ember ombre on narrow buttons (L=%.1f)" % [
+					tag, pri_sb.content_margin_left if pri_sb != null else 0.0])
+		elif bv == UiF2.VAR_TAB_ACTIVE:
+			var tab_sb := th.get_stylebox("normal", bv) as StyleBoxTexture
+			check(tab_sb != null and is_equal_approx(tab_sb.texture_margin_left, tab_sb.texture_margin_right),
+				"%s: UiF2TabActive has symmetric left/right 9-patch margins for full thin warm-orange outline" % tag)
 	check(fails == before, "%s: all 9 semantic variations and StyleBoxTextures valid" % tag)
+
+
+func _compare_stylebox(got: StyleBox, want: StyleBox, label: String) -> void:
+	if not (got is StyleBoxTexture) or not (want is StyleBoxTexture):
+		check(got.get_class() == want.get_class(), "%s class matches (%s vs %s)" % [label, got.get_class(), want.get_class()])
+		return
+	var g := got as StyleBoxTexture
+	var w := want as StyleBoxTexture
+	var gp := g.texture.resource_path if g.texture != null else ""
+	var wp := w.texture.resource_path if w.texture != null else ""
+	var ok := (
+		gp == wp
+		and g.draw_center == w.draw_center
+		and is_equal_approx(g.texture_margin_left, w.texture_margin_left)
+		and is_equal_approx(g.texture_margin_top, w.texture_margin_top)
+		and is_equal_approx(g.texture_margin_right, w.texture_margin_right)
+		and is_equal_approx(g.texture_margin_bottom, w.texture_margin_bottom)
+		and is_equal_approx(g.content_margin_left, w.content_margin_left)
+		and is_equal_approx(g.content_margin_top, w.content_margin_top)
+		and is_equal_approx(g.content_margin_right, w.content_margin_right)
+		and is_equal_approx(g.content_margin_bottom, w.content_margin_bottom)
+		and is_equal_approx(g.expand_margin_left, w.expand_margin_left)
+		and is_equal_approx(g.expand_margin_top, w.expand_margin_top)
+		and is_equal_approx(g.expand_margin_right, w.expand_margin_right)
+		and is_equal_approx(g.expand_margin_bottom, w.expand_margin_bottom)
+	)
+	if not ok:
+		check(false, "%s matches build_theme(1.0) spec (tex=%s vs %s, tex_m=[%.1f,%.1f,%.1f,%.1f] vs [%.1f,%.1f,%.1f,%.1f], pad=[%.1f,%.1f,%.1f,%.1f] vs [%.1f,%.1f,%.1f,%.1f])" % [
+			label, gp, wp,
+			g.texture_margin_left, g.texture_margin_top, g.texture_margin_right, g.texture_margin_bottom,
+			w.texture_margin_left, w.texture_margin_top, w.texture_margin_right, w.texture_margin_bottom,
+			g.content_margin_left, g.content_margin_top, g.content_margin_right, g.content_margin_bottom,
+			w.content_margin_left, w.content_margin_top, w.content_margin_right, w.content_margin_bottom])
+
+
+func _check_tres_parity(th_tres: Theme, th_ref: Theme) -> void:
+	var before := fails
+	for pv in [UiF2.VAR_PANEL, UiF2.VAR_TROUGH, UiF2.VAR_TOOLTIP, UiF2.VAR_MODAL, &"PanelContainer", &"TooltipPanel"]:
+		_compare_stylebox(th_tres.get_stylebox("panel", pv), th_ref.get_stylebox("panel", pv), "tres:%s.panel" % str(pv))
+	var btn_types := [
+		&"Button",
+		UiF2.VAR_BTN_PRIMARY,
+		UiF2.VAR_BTN_SECONDARY,
+		UiF2.VAR_BTN_CTA,
+		UiF2.VAR_TAB_ACTIVE,
+		UiF2.VAR_TAB_INACTIVE,
+	]
+	var btn_colors := [
+		"font_color",
+		"font_focus_color",
+		"font_hover_color",
+		"font_pressed_color",
+		"font_hover_pressed_color",
+		"font_disabled_color",
+	]
+	for bt in btn_types:
+		for st_raw in UiF2.BUTTON_STATES:
+			var st := str(st_raw)
+			_compare_stylebox(th_tres.get_stylebox(st, bt), th_ref.get_stylebox(st, bt), "tres:%s.%s" % [str(bt), st])
+		var gfs := th_tres.get_font_size("font_size", bt)
+		var wfs := th_ref.get_font_size("font_size", bt)
+		if gfs != wfs:
+			check(false, "tres:%s font_size matches build_theme(1.0) (%d vs %d)" % [str(bt), gfs, wfs])
+		for ck in btn_colors:
+			var gc := th_tres.get_color(ck, bt)
+			var wc := th_ref.get_color(ck, bt)
+			if not gc.is_equal_approx(wc):
+				check(false, "tres:%s.%s matches build_theme(1.0) (%s vs %s)" % [str(bt), ck, str(gc), str(wc)])
+	for st in ["normal", "read_only", "focus"]:
+		_compare_stylebox(th_tres.get_stylebox(st, &"LineEdit"), th_ref.get_stylebox(st, &"LineEdit"), "tres:LineEdit.%s" % st)
+	for st in ["scroll", "grabber", "grabber_highlight", "grabber_pressed"]:
+		_compare_stylebox(th_tres.get_stylebox(st, &"VScrollBar"), th_ref.get_stylebox(st, &"VScrollBar"), "tres:VScrollBar.%s" % st)
+	for pair in [
+		[&"Label", "font_color"],
+		[&"RichTextLabel", "default_color"],
+		[&"TooltipLabel", "font_color"],
+		[&"LineEdit", "font_color"],
+		[&"LineEdit", "font_placeholder_color"],
+		[&"LineEdit", "caret_color"],
+	]:
+		var gc := th_tres.get_color(pair[1], pair[0])
+		var wc := th_ref.get_color(pair[1], pair[0])
+		if not gc.is_equal_approx(wc):
+			check(false, "tres:%s.%s matches build_theme(1.0)" % [str(pair[0]), pair[1]])
+	check(fails == before, "ui_f2_theme.tres margins, texture paths, font sizes, and colors match ui_f2_theme.gd specs 100%")
 
 
 func _sample_img(file_name: String) -> Image:
@@ -151,6 +248,7 @@ func _run() -> void:
 	check(th_tres != null, "ui_f2_theme.tres loads as Theme")
 	if th_tres != null:
 		_check_theme(th_tres, "ui_f2_theme.tres", 1.0)
+		_check_tres_parity(th_tres, th_1080)
 
 	# 3. Pixel-level verification of Ryan's locked UI-F2 visual contract
 	var img_panel := _sample_img("panel_obsidian.png")
@@ -158,7 +256,13 @@ func _run() -> void:
 	var img_pri := _sample_img("btn_primary_normal.png")
 	var img_sec := _sample_img("btn_secondary_normal.png")
 	var img_cta := _sample_img("btn_cta_normal.png")
+	var img_tab_active := _sample_img("tab_active_normal.png")
 	var img_focus := _sample_img("focus_ring.png")
+
+	if img_panel == null or img_trough == null or img_pri == null or img_sec == null or img_cta == null or img_tab_active == null or img_focus == null:
+		check(false, "One or more sample images failed to load; aborting pixel-level checks.")
+		quit(1)
+		return
 
 	var panel_center := img_panel.get_pixel(img_panel.get_width() / 2, img_panel.get_height() / 2)
 	var trough_center := img_trough.get_pixel(img_trough.get_width() / 2, img_trough.get_height() / 2)
@@ -167,10 +271,14 @@ func _run() -> void:
 
 	var pri_left := img_pri.get_pixel(3, img_pri.get_height() / 2)
 	var pri_center := img_pri.get_pixel(img_pri.get_width() / 2, img_pri.get_height() / 2)
+	var pri_pad_x := int(UiF2.ASSET_SPECS["btn_primary_normal.png"]["pad"][0])
+	var pri_at_pad := img_pri.get_pixel(pri_pad_x, img_pri.get_height() / 2)
 	check(pri_left.r > 0.85 and pri_left.r > pri_left.g and pri_left.g > pri_left.b,
 		"primary button has bold warm-orange left bar (rgb=%.2f,%.2f,%.2f)" % [pri_left.r, pri_left.g, pri_left.b])
 	check(UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, pri_center) >= 10.0,
 		"primary button ember ombre fades to dark obsidian before center text (contrast %.2f:1)" % UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, pri_center))
+	check(UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, pri_at_pad) >= 12.0 and (pri_at_pad.r - pri_at_pad.b) <= 0.02,
+		"primary button content_margin_left (%d px) sits in clean smoked obsidian past left ombre (contrast %.2f:1)" % [pri_pad_x, UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, pri_at_pad)])
 
 	var sec_left := img_sec.get_pixel(3, img_sec.get_height() / 2)
 	var sec_center := img_sec.get_pixel(img_sec.get_width() / 2, img_sec.get_height() / 2)
@@ -182,10 +290,29 @@ func _run() -> void:
 	var cta_left := img_cta.get_pixel(3, img_cta.get_height() / 2)
 	var cta_right := img_cta.get_pixel(img_cta.get_width() - 4, img_cta.get_height() / 2)
 	var cta_center := img_cta.get_pixel(img_cta.get_width() / 2, img_cta.get_height() / 2)
+	var cta_pad_x := int(UiF2.ASSET_SPECS["btn_cta_normal.png"]["pad"][0])
+	var cta_at_l := img_cta.get_pixel(cta_pad_x, img_cta.get_height() / 2)
+	var cta_at_r := img_cta.get_pixel(img_cta.get_width() - 1 - cta_pad_x, img_cta.get_height() / 2)
 	check(cta_left.r > 0.85 and cta_right.r > 0.85 and absf(cta_left.r - cta_right.r) < 0.05,
 		"dual-cap CTA bar has matching glowing warm-orange left and right caps")
 	check(UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, cta_center) >= 10.0,
 		"dual-cap CTA center stays dark smoked obsidian for white text (contrast %.2f:1)" % UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, cta_center))
+	check(UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, cta_at_l) >= 12.0 and UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, cta_at_r) >= 12.0,
+		"dual-cap CTA symmetric content padding (%d px) sits in clean smoked obsidian past both caps" % cta_pad_x)
+
+	var tab_top := img_tab_active.get_pixel(img_tab_active.get_width() / 2, 2)
+	var tab_bot := img_tab_active.get_pixel(img_tab_active.get_width() / 2, img_tab_active.get_height() - 3)
+	var tab_left := img_tab_active.get_pixel(2, img_tab_active.get_height() / 2)
+	var tab_right := img_tab_active.get_pixel(img_tab_active.get_width() - 3, img_tab_active.get_height() / 2)
+	var tab_center := img_tab_active.get_pixel(img_tab_active.get_width() / 2, img_tab_active.get_height() / 2)
+	var is_warm_orange := func(c: Color) -> bool:
+		return c.r > 0.80 and c.r > c.g and c.g > c.b and (c.r - c.b) > 0.40
+	check(is_warm_orange.call(tab_top) and is_warm_orange.call(tab_bot) and is_warm_orange.call(tab_left) and is_warm_orange.call(tab_right),
+		"active tab carries full thin warm-orange perimeter outline on all 4 sides (T=%.2f,%.2f,%.2f B=%.2f,%.2f,%.2f L=%.2f,%.2f,%.2f R=%.2f,%.2f,%.2f)" % [
+			tab_top.r, tab_top.g, tab_top.b, tab_bot.r, tab_bot.g, tab_bot.b,
+			tab_left.r, tab_left.g, tab_left.b, tab_right.r, tab_right.g, tab_right.b])
+	check(UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, tab_center) >= 10.0,
+		"active tab center stays dark smoked obsidian for white text (contrast %.2f:1)" % UiF2.contrast_ratio(UiF2.TEXT_BRIGHT, tab_center))
 
 	var focus_center := img_focus.get_pixel(img_focus.get_width() / 2, img_focus.get_height() / 2)
 	var focus_edge := img_focus.get_pixel(img_focus.get_width() / 2, 2)
@@ -195,8 +322,15 @@ func _run() -> void:
 	# 4. Palette & WCAG 4.5:1 readability contract (RULEBOOK 9.4 and 9.5)
 	check(UiF2.SHIELD_GLACIER == GS.GLACIER, "SHIELD_GLACIER matches RULEBOOK 9.5 Glacier (#92b8e8)")
 	check(UiF2.EMBER == GS.MAP_EMBER, "EMBER matches RULEBOOK 9.1 ember accent (#ff8a3a)")
-	for bg_name in {"OBSIDIAN_BG": UiF2.OBSIDIAN_BG, "OBSIDIAN_TOP": UiF2.OBSIDIAN_TOP, "TROUGH_BG": UiF2.TROUGH_BG, "TOOLTIP_BG": UiF2.TOOLTIP_BG, "MODAL_BG": UiF2.MODAL_BG}:
-		var bg: Color = {"OBSIDIAN_BG": UiF2.OBSIDIAN_BG, "OBSIDIAN_TOP": UiF2.OBSIDIAN_TOP, "TROUGH_BG": UiF2.TROUGH_BG, "TOOLTIP_BG": UiF2.TOOLTIP_BG, "MODAL_BG": UiF2.MODAL_BG}[bg_name]
+	var bg_colors := {
+		"OBSIDIAN_BG": UiF2.OBSIDIAN_BG,
+		"OBSIDIAN_TOP": UiF2.OBSIDIAN_TOP,
+		"TROUGH_BG": UiF2.TROUGH_BG,
+		"TOOLTIP_BG": UiF2.TOOLTIP_BG,
+		"MODAL_BG": UiF2.MODAL_BG,
+	}
+	for bg_name in bg_colors:
+		var bg: Color = bg_colors[bg_name]
 		var r_pri := UiF2.contrast_ratio(UiF2.TEXT_PRIMARY, bg)
 		var r_sec := UiF2.contrast_ratio(UiF2.TEXT_SECONDARY, bg)
 		var r_mut := UiF2.contrast_ratio(UiF2.TEXT_MUTED, bg)
