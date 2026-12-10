@@ -308,11 +308,25 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 		var plane_n: Vector4 = smat.get_shader_parameter("map_plane_n")
 		var plane_w := float(smat.get_shader_parameter("map_plane_width"))
 		var plane_axis := Vector3(plane_n.x, plane_n.y, plane_n.z)
+		var b_up: Vector3 = (smat.get_shader_parameter("band_n") as Vector3).normalized()
+		var expected_plane_n: Vector3 = (neb_rot.transposed() * b_up).normalized()
+		var plane_align_err := plane_axis.distance_to(expected_plane_n)
+		var max_frustum_plane_err := 0.0
+		for gx: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+			for gy: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+				var ray: Vector3 = (fwd + right * (gx * tan_x) + up * (gy * tan_y)).normalized()
+				var d_plane := absf(ray.dot(plane_axis) - plane_n.w)
+				var d_bake := absf((neb_rot * ray).dot(b_up))
+				max_frustum_plane_err = maxf(max_frustum_plane_err, absf(d_plane - d_bake))
 		_check(absf(neb_rot.determinant() - 1.0) < 0.01
 			and not neb_rot.is_equal_approx(Basis.IDENTITY)
 			and absf(plane_axis.length() - 1.0) < 0.01
+			and absf(plane_n.w) < 1e-5
+			and plane_align_err < 1e-4
+			and max_frustum_plane_err < 1e-5
 			and plane_w >= 0.08 and plane_w <= 0.25,
-			"sector %d binds proper orthonormal map_neb_rot and unit map_plane_n (det=%.3f, w=%.2f)" % [sector, neb_rot.determinant(), plane_w])
+			"sector %d binds proper orthonormal map_neb_rot and exact great-circle map_plane_n (det=%.3f, off=%.6f, align_err=%.6f, frustum_err=%.6f, w=%.2f)" % [
+				sector, neb_rot.determinant(), plane_n.w, plane_align_err, max_frustum_plane_err, plane_w])
 		var gal_dir: Vector3 = smat.get_shader_parameter("gal_dir")
 		var gal_z := gal_dir.dot(fwd)
 		var gal_nx := (gal_dir.dot(right) / maxf(absf(gal_z), 0.001)) / tan_x
@@ -542,19 +556,29 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 
 	# Standard rollout (Sector I boneyard vs Sector II world vs Sector III frontier) + per-seed variation.
 	var rollout_setting := SKY.setting({"rock": "stone", "planet": 3}, "hegemony", "open", false, 0)
+	var rollout_b_up: Vector3 = (rollout_setting["band_n"] as Vector3).normalized()
 	var r1 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 1, "boneyard", 101, rollout_setting, Map3D.CAM_DIR, 36.0)
 	var r2 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 2, "world", 202, rollout_setting, Map3D.CAM_DIR, 36.0)
 	var r3 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 3, "frontier", 303, rollout_setting, Map3D.CAM_DIR, 36.0)
 	var r1_alt := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 1, "frontier", 9991, rollout_setting, Map3D.CAM_DIR, 36.0)
 	var r1_alt2 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 1, "frontier", 4242, rollout_setting, Map3D.CAM_DIR, 36.0)
+	var rollout_planes_aligned := true
+	for r_comp: Dictionary in [r1, r2, r3, r1_alt, r1_alt2]:
+		var r_rot: Basis = r_comp["map_neb_rot"]
+		var r_pn: Vector4 = r_comp["map_plane_n"]
+		var r_axis := Vector3(r_pn.x, r_pn.y, r_pn.z)
+		var r_exp: Vector3 = (r_rot.transposed() * rollout_b_up).normalized()
+		if absf(r_pn.w) >= 1e-5 or r_axis.distance_to(r_exp) >= 1e-4:
+			rollout_planes_aligned = false
 	_check(r1["companion"] == "P1" and r2["companion"] == "" and r3["companion"] == "P1"
+		and rollout_planes_aligned
 		and r1["slot_id"] != r3["slot_id"]
 		and absf(float(r1["plane_roll_deg"]) - float(r2["plane_roll_deg"])) > 35.0
 		and absf(float(r2["plane_roll_deg"]) - float(r3["plane_roll_deg"])) > 35.0
 		and absf(float(r1["neb_yaw_deg"]) - float(r2["neb_yaw_deg"])) > 65.0
 		and absf(float(r2["neb_yaw_deg"]) - float(r3["neb_yaw_deg"])) > 55.0
 		and not (r1_alt["map_neb_rot"] as Basis).is_equal_approx(r1_alt2["map_neb_rot"] as Basis),
-		"standard rollout (boneyard -> world -> frontier) and run seeds produce unmistakable sky/galaxy variety")
+		"standard rollout (boneyard -> world -> frontier) and run seeds produce unmistakable sky/galaxy variety with exact great-circle plane alignment")
 
 
 func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
@@ -884,7 +908,23 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	var prod_uniform_names: Array[String] = []
 	for u in prod_sky.get_shader_uniform_list():
 		prod_uniform_names.append(String(u.get("name", "")))
-	_check(not prod_uniform_names.has("map_cohesion")
+	_check(SKY.SKY == SKY.SKY_HEADER + SKY.SKY_BODY
+		and not SKY.SKY.contains("d_neb")
+		and not SKY.SKY.contains("map_cohesion")
+		and not SKY.SKY.contains("map_sun_glow")
+		and not SKY.SKY.contains("map_gal_soft")
+		and not SKY.SKY.contains("map_neb_rot")
+		and not SKY.SKY.contains("map_plane_n")
+		and not SKY.SKY.contains("map_plane_width")
+		and not SKY.SKY.contains("map_sky_atmosphere")
+		and not SKY.SKY.contains("use_local_t")
+		and not SKY.SKY.contains("local_t")
+		and SKY.SKY.contains("vec2 uv = vec2(atan(d_sample.x, -d_sample.z) / 6.28318530718 + 0.5, atan(length(d_sample.xz), d_sample.y) / 3.14159265359);")
+		and SKY.SKY.contains("float y = dot(d_sample, band_n);")
+		and SKY.SKY_PREVIEW.contains("d_neb = normalize(map_neb_rot * d_sample);")
+		and SKY.SKY_PREVIEW.contains("vec2 uv = vec2(atan(d_neb.x, -d_neb.z) / 6.28318530718 + 0.5, atan(length(d_neb.xz), d_neb.y) / 3.14159265359);")
+		and SKY.SKY_PREVIEW.contains("float y = dot(d_neb, band_n);")
+		and not prod_uniform_names.has("map_cohesion")
 		and not prod_uniform_names.has("map_sun_glow")
 		and not prod_uniform_names.has("map_gal_soft")
 		and not prod_uniform_names.has("map_neb_rot")
@@ -892,7 +932,7 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		and not prod_uniform_names.has("map_plane_width")
 		and not prod_uniform_names.has("use_local_t")
 		and not prod_uniform_names.has("local_t"),
-		"production SKY shader remains untouched by campaign map atmosphere, orientation and local clock uniforms")
+		"production SKY source and uniforms remain literally untouched while map orientation and cohesion are isolated to SKY_PREVIEW")
 
 	# (d) Contested world & battle map planet night lights: zero pinpoint/quantized static dots, integrated cloud-masked glow.
 	_check(not MapShaders.PLANET.contains("step(0.74, mn3(")
