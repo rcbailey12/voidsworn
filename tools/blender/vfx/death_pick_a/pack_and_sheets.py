@@ -275,8 +275,32 @@ def _build_native_1to1_crops(
     for role, fi in picks:
         comp = _composite_over_space(frames_rgba[fi])
         cpath = crops_dir / f"{asset_key}_{role}_f{fi:02d}_{tile}px.png"
-        comp.save(cpath)
-        crop_files[role] = dict(frame=fi, file=cpath.name, width=comp.width, height=comp.height)
+        # Burn stage + revision footer beneath the unscaled 1:1 native tile (zero tile pixels rescaled or altered).
+        footer_h = 28
+        stamped = Image.new("RGB", (comp.width, comp.height + footer_h), BG_DARK)
+        stamped.paste(comp, (0, 0))
+        sd = ImageDraw.Draw(stamped)
+        sd.line((0, comp.height, comp.width - 1, comp.height), fill=BORDER_COL)
+        if comp.width >= 380:
+            crop_lbl = f"RAW STAGE 1 | rev {rev_short} | {spec['code_name']} {role.upper()} f{fi:02d} (1:1 {tile}px)"
+            sd.text((6, comp.height + 6), crop_lbl, fill=TEXT_SUB, font=_load_font(12))
+        else:
+            crop_lbl = f"RAW STAGE 1 | rev {rev_short} | {role.upper()} f{fi:02d}"
+            f_sm = _load_font(9)
+            sd.text((2, comp.height + 2), f"r:{rev_short[:7]} S1", fill=TEXT_SUB, font=f_sm)
+            sd.text((2, comp.height + 14), f"{role[:4].upper()} f{fi:02d}", fill=TEXT_ACCENT, font=f_sm)
+        stamped.save(cpath)
+        crop_files[role] = dict(
+            frame=fi,
+            file=cpath.name,
+            width=stamped.width,
+            height=stamped.height,
+            tile_width=comp.width,
+            tile_height=comp.height,
+            label=crop_lbl,
+            source_commit=source_commit,
+            rev_short=rev_short,
+        )
         panels.append((role.upper(), fi, comp))
 
     # 3-up side-by-side true 1:1 native pixel sheet (at 512px tile: height = 608 px <= 720 px!).

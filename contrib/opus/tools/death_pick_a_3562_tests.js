@@ -387,7 +387,48 @@ try {
     const afterPassDirs = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
     const newRemaining = afterPassDirs.filter(d => !beforePassDirs.has(d));
     assert.deepEqual(newRemaining, [], 'scratch_done.ps1 must remove the PASS scratch directory immediately');
-    pass('Windows cmd.exe launcher tests (unquoted/quoted CSV, PIL+numpy preflight, TEMP scratch isolation, atomic latest_run.txt)');
+
+    // (iv) Codex review fault probe: if opening %RUN_SCRATCH%\.voidsworn-run-active fails (Access is denied),
+    // launcher MUST fail closed via job_wrap fail (never silent RUN_RC=0 PASS).
+    fs.unlinkSync(jwLog);
+    const lockedScratch = path.join(fakeTemp, 'voidsworn-run-' + 'd'.repeat(32));
+    fs.mkdirSync(lockedScratch, { recursive: true });
+    fs.writeFileSync(path.join(lockedScratch, '.voidsworn-run-owner'), 'd'.repeat(32), 'utf8');
+    const lockedActive = path.join(lockedScratch, '.voidsworn-run-active');
+    fs.writeFileSync(lockedActive, 'locked', 'utf8');
+    spawnSync('attrib', ['+R', lockedActive], { windowsHide: true });
+    const faultBat = path.join(batTestDir, 'fault_lease_death.bat');
+    fs.writeFileSync(
+      faultBat,
+      fs.readFileSync(BAT_PATH, 'utf8').replace(
+        /for \/f "usebackq delims=" %%D in \(`powershell\.exe[^\r\n]+\) do set "RUN_SCRATCH=%%D"/,
+        `set "RUN_SCRATCH=${lockedScratch}"`
+      ),
+      'utf8'
+    );
+    try {
+      const rLease = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `""${faultBat}" ${pin} voidsworn"`],
+        {
+          cwd: batTestDir,
+          env: { ...testEnv, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_lease_fail') },
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogLease = fs.readFileSync(jwLog, 'utf8');
+      assert.notEqual(rLease.status, 0, 'blocked scratch lease must exit nonzero:\n' + rLease.stdout + rLease.stderr + jwLogLease);
+      assert.match(jwLogLease, /JW fail "failed to open private TEMP scratch lease:/i,
+        'blocked scratch lease must record job_wrap fail before tail:\n' + jwLogLease);
+      assert.doesNotMatch(jwLogLease, /^STEP=|^JW run /m,
+        'blocked scratch lease must not run any sim/render/pack steps:\n' + jwLogLease);
+    } finally {
+      spawnSync('attrib', ['-R', lockedActive], { windowsHide: true });
+    }
+    pass('Windows cmd.exe launcher tests (unquoted/quoted CSV, PIL+numpy preflight, TEMP scratch isolation, lease fail-closed, atomic latest_run.txt)');
   }
 
   // 3b. Pure-Python compile + specs + quality_gate (incl. hidden-RGB) + packer (incl. peak-15 512px + rev stamp).
@@ -529,6 +570,16 @@ try {
     '    im_a = np.array(Image.open(rel_pair[0]))[:62, :, :]',
     '    im_b = np.array(Image.open(rel_pair[1]))[:62, :, :]',
     '    assert not np.array_equal(im_a, im_b), f"Header banner pixels did not stamp revision SHA: {rel_pair}"',
+    '# Codex regression: loose 1:1 crop PNGs must keep unscaled native tile pixels untouched AND stamp revision SHA in footer',
+    'for role, cinfo_a in man["assets"]["death_sunward_core"]["native_crops"]["crops"].items():',
+    '    cinfo_b = man_b["assets"]["death_sunward_core"]["native_crops"]["crops"][role]',
+    '    assert "RAW STAGE 1" in cinfo_a["label"] and sha_a[:10] in cinfo_a["label"], cinfo_a',
+    '    assert cinfo_a["tile_width"] == tile and cinfo_a["tile_height"] == tile and cinfo_a["height"] <= 720, cinfo_a',
+    '    ca = np.array(Image.open(dst / "crops" / cinfo_a["file"]))',
+    '    cb = np.array(Image.open(base / "pack_b" / "crops" / cinfo_b["file"]))',
+    '    assert ca.shape == cb.shape and ca.shape[1] == tile and ca.shape[0] > tile, (ca.shape, cb.shape)',
+    '    assert np.array_equal(ca[:tile, :, :], cb[:tile, :, :]), f"Loose crop tile pixels altered unexpectedly: {role}"',
+    '    assert not np.array_equal(ca[tile:, :, :], cb[tile:, :, :]), f"Loose crop footer did not stamp rev SHA: {role}"',
     '# Default --commit omission falls back to git HEAD SHA',
     'man_git = pack_and_sheets.pack_all(src, base / "pack_git", assets_arg="death_sunward_core", allow_cpu_selftest=True)',
     'assert len(man_git["source_commit"]) >= 7 and len(man_git["rev_short"]) >= 7 and man_git["source_commit"] != "unknown"',

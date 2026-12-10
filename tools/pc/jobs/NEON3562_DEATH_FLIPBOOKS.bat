@@ -85,8 +85,13 @@ set "RUN_SCRATCH="
 for /f "usebackq delims=" %%D in (`powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $id = [guid]::NewGuid().ToString('N'); $dir = Join-Path $env:TEMP ('voidsworn-run-' + $id); $null = [IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir '.voidsworn-run-owner'), $id, (New-Object Text.UTF8Encoding $false)); Write-Output $dir"`) do set "RUN_SCRATCH=%%D"
 if not defined RUN_SCRATCH (call "%JW%" fail "private TEMP scratch setup" & exit /b 1)
 
+set "RUN_STARTED="
 call :run_steps %1 9>"%RUN_SCRATCH%\.voidsworn-run-active"
 set "RUN_RC=%ERRORLEVEL%"
+if not defined RUN_STARTED (
+  set "RUN_RC=1"
+  call "%JW%" fail "failed to open private TEMP scratch lease: %RUN_SCRATCH%\.voidsworn-run-active"
+)
 
 set "SCRATCH_DONE="
 if defined JW_TOOLS if exist "%JW_TOOLS%\scratch_done.ps1" set "SCRATCH_DONE=%JW_TOOLS%\scratch_done.ps1"
@@ -102,6 +107,7 @@ if defined SCRATCH_DONE (
 exit /b %RUN_RC%
 
 :run_steps
+set "RUN_STARTED=1"
 set "B=%RUN_SCRATCH%\bake"
 set "P=%OJ_OUT%\pack"
 set "BOARD_DEST=%VT%\board\death_vfx_3562_stage1"
