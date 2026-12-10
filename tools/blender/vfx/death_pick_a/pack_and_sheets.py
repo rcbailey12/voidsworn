@@ -217,9 +217,10 @@ def _build_contact_strip_16f(
         if spec["requires_mantaflow"]
         else "Cycles 3D Raytraced"
     )
+    hero_idx = qreport.get("hero_frame", qreport["peak_frame"])
     sub = (
         f"{asset_key} | tile={qreport['tile']}px (4x4={qreport['atlas_size']}px) | {res_note} | "
-        f"backend={rec.get('backend')} | peak f{qreport['peak_frame']:02d} "
+        f"backend={rec.get('backend')} | hero f{hero_idx:02d} | peak f{qreport['peak_frame']:02d} "
         f"bbox={qreport['peak_bbox_fill'] * 100:.1f}% area={qreport['peak_area_fill'] * 100:.1f}% "
         f"borderA={qreport['border_max_alpha']}"
     )
@@ -234,12 +235,12 @@ def _build_contact_strip_16f(
         y = header_h + r * (cell + label_h + pad)
         tile_rgb = _composite_over_space(arr).resize((cell, cell), Image.Resampling.LANCZOS)
         sheet.paste(tile_rgb, (x, y))
-        is_peak = i == qreport["peak_frame"]
-        outline = TEXT_ACCENT if is_peak else BORDER_COL
-        draw.rectangle((x, y, x + cell - 1, y + cell - 1), outline=outline, width=2 if is_peak else 1)
+        is_hero = i == hero_idx
+        outline = TEXT_ACCENT if is_hero else BORDER_COL
+        draw.rectangle((x, y, x + cell - 1, y + cell - 1), outline=outline, width=2 if is_hero else 1)
         fm = qreport["frames"][i]
-        tag = f"f{i:02d}{'*' if is_peak else ''}  b:{fm['bbox_fill']*100:.0f}% a:{fm['area_fill']*100:.0f}%"
-        draw.text((x + 4, y + cell + 3), tag, fill=TEXT_ACCENT if is_peak else TEXT_SUB, font=f_cell)
+        tag = f"f{i:02d}{'*' if is_hero else ''}  b:{fm['bbox_fill']*100:.0f}% a:{fm['area_fill']*100:.0f}%"
+        draw.text((x + 4, y + cell + 3), tag, fill=TEXT_ACCENT if is_hero else TEXT_SUB, font=f_cell)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path)
@@ -267,7 +268,8 @@ def _build_native_1to1_crops(
     """Save 1:1 native tile PNG crops (3 distinct key frames) plus a 3-up side-by-side 1:1 strip <= 720 px."""
     spec = ASSETS[asset_key]
     tile = frames_rgba[0].shape[0]
-    picks = _select_crop_frames(spec, qreport["peak_frame"], len(frames_rgba))
+    hero_idx = qreport.get("hero_frame", qreport["peak_frame"])
+    picks = _select_crop_frames(spec, hero_idx, len(frames_rgba))
 
     crops_dir.mkdir(parents=True, exist_ok=True)
     crop_files = {}
@@ -402,10 +404,12 @@ def _build_master_overview(
         im = _composite_over_space(peak_rgba).resize((cell, cell), Image.Resampling.LANCZOS)
         board.paste(im, (x, y))
         draw.rectangle((x, y, x + cell - 1, y + cell - 1), outline=BORDER_COL, width=1)
+        hero_idx = qreport.get("hero_frame", qreport["peak_frame"])
+        hero_fm = qreport["frames"][hero_idx]
         draw.text((x + 4, y + cell + 4), spec["code_name"], fill=TEXT_ACCENT, font=f_lbl)
         draw.text(
             (x + 4, y + cell + 21),
-            f"{spec['faction_name']} | f{qreport['peak_frame']:02d} b:{qreport['peak_bbox_fill']*100:.0f}%",
+            f"{spec['faction_name']} | f{hero_idx:02d} b:{hero_fm['bbox_fill']*100:.0f}%",
             fill=TEXT_SUB,
             font=f_sub,
         )
@@ -575,7 +579,8 @@ def pack_all(
             source_commit=source_commit,
             rev_short=rev_short,
         )
-        asset_peaks.append((asset_key, frames_rgba[qreport["peak_frame"]], qreport))
+        hero_idx = qreport.get("hero_frame", qreport["peak_frame"])
+        asset_peaks.append((asset_key, frames_rgba[hero_idx], qreport))
 
         packed_assets[asset_key] = dict(
             faction_id=spec["faction_id"],
@@ -589,6 +594,8 @@ def pack_all(
             channels=list(spec["channels"]),
             nonempty_frames=qreport["nonempty_frames"],
             peak_frame=qreport["peak_frame"],
+            hero_frame=hero_idx,
+            hero_score=qreport.get("hero_score", 0.0),
             peak_bbox_fill=qreport["peak_bbox_fill"],
             peak_area_fill=qreport["peak_area_fill"],
             border_max_alpha=qreport["border_max_alpha"],

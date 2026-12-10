@@ -60,12 +60,44 @@ def _shader_types(mat) -> set[str]:
     return {n.bl_idname for n in mat.node_tree.nodes}
 
 
+def _polygon_material_counts(objects, label: str) -> dict[str, int]:
+    """Inspect actual polygon material assignments (mesh.materials[poly.material_index].name) for each object."""
+    counts: dict[str, int] = {}
+    for ob in objects:
+        me = ob.data
+        if me is None or not getattr(me, "polygons", None):
+            raise AssertionError(f"{label}: {ob.name} has no mesh polygons")
+        if len(me.materials) != 1:
+            raise AssertionError(
+                f"{label}: {ob.name} mesh {me.name} has {len(me.materials)} material slots (expected 1)"
+            )
+        face_mats = set()
+        for poly in me.polygons:
+            if poly.material_index < 0 or poly.material_index >= len(me.materials):
+                raise AssertionError(f"{label}: {ob.name} polygon material_index {poly.material_index} out of range")
+            mat = me.materials[poly.material_index]
+            if mat is None:
+                raise AssertionError(f"{label}: {ob.name} polygon resolved to None material")
+            face_mats.add(mat.name)
+        if len(face_mats) != 1:
+            raise AssertionError(f"{label}: {ob.name} resolved to multiple face materials: {face_mats}")
+        mname = next(iter(face_mats))
+        counts[mname] = counts.get(mname, 0) + 1
+    return counts
+
+
 def check_scenes_and_shaders():
     with tempfile.TemporaryDirectory(prefix="death_3562_inspect_") as td, chdir(td):
         _check_scenes_and_shaders_in_cwd()
 
 
 def _check_scenes_and_shaders_in_cwd():
+    # 0. Verify AgX color management helper works cleanly on Blender 4.5.
+    sc_cm = common.reset_scene(frame_end=16)
+    vt, lk = common.configure_color_management(sc_cm)
+    if vt != "AgX":
+        raise AssertionError(f"Expected AgX view_transform on Blender 4.5, got {vt} (look={lk})")
+
     # 1. Sunward Crusade
     sun = build_sunward.build_scene_for_inspection()
     _assert_camera(sun["scene"], "sunward")
@@ -97,18 +129,27 @@ def _check_scenes_and_shaders_in_cwd():
         raise AssertionError(f"eclipse expected >=30 faceted obsidian shards, got {len(ec['shards'])}")
     if not ec["volume_objects"]:
         raise AssertionError("eclipse missing volumetric dark-matter mist")
+    ec_streak_counts = _polygon_material_counts(ec["streaks"], "eclipse_streaks")
+    if ec_streak_counts != {"eclipse_infall_white_mat": 12, "eclipse_infall_violet_mat": 24}:
+        raise AssertionError(f"eclipse streak polygon materials mismatch: {ec_streak_counts}")
     ec["pose"](5)
 
-    # 4. Glasswrights (real multi-IOR chromatic dispersion glass!)
+    # 4. Glasswrights (true refractive jewel-toned Principled BSDF + Volume Absorption + Fresnel dispersion!)
     gw = build_glasswright.build_scene_for_inspection()
     _assert_camera(gw["scene"], "glasswright")
-    if len(gw["shards"]) < 40 or len(gw["rays"]) < 12 or len(gw["dust"]) < 100:
-        raise AssertionError("glasswright missing shards, caustic rays, or micro-shard dust")
+    if len(gw["shards"]) < 40 or len(gw["rays"]) < 12 or len(gw["dust"]) < 100 or not gw["volume_objects"]:
+        raise AssertionError("glasswright missing shards, refraction glints, mist veil, or prism dust")
+    gw_dust_counts = _polygon_material_counts(gw["dust"], "glasswright_dust")
+    expected_gw_dust = {f"gw_dust_mat_{k}": (34 if k < 2 else 33) for k in range(6)}
+    if gw_dust_counts != expected_gw_dust:
+        raise AssertionError(f"glasswright dust polygon materials mismatch: {gw_dust_counts} != {expected_gw_dust}")
     shard_mat = gw["shards"][0].data.materials[0]
-    glass_nodes = [n for n in shard_mat.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfGlass"]
-    iors = sorted(round(n.inputs["IOR"].default_value, 2) for n in glass_nodes)
-    if len(glass_nodes) < 3 or len(set(iors)) < 3:
-        raise AssertionError(f"glasswright must split chromatic dispersion across 3 glass IORs, got {iors}")
+    gw_types = _shader_types(shard_mat)
+    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeVolumeAbsorption", "ShaderNodeLayerWeight"}.issubset(gw_types):
+        raise AssertionError(f"glasswright must use refractive Principled BSDF + Volume Absorption + LayerWeight: {gw_types}")
+    p_nodes = [n for n in shard_mat.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"]
+    if not p_nodes or p_nodes[0].inputs["Transmission Weight"].default_value < 0.7:
+        raise AssertionError("glasswright shard shader must have high refractive Transmission Weight")
     gw["pose"](4)
 
     # 5. Chorus Rupture & Ichor
@@ -116,6 +157,10 @@ def _check_scenes_and_shaders_in_cwd():
     _assert_camera(cr["scene"], "chorus_rupture")
     if len(cr["state"]["solids"]) < 30 or not cr["volume_objects"]:
         raise AssertionError(f"chorus_rupture missing organic tissue strands/flaps or mist: {len(cr['state']['solids'])}")
+    cr_drops = [ob for ob in cr["state"]["solids"] if ob.name.startswith("chorus_aerosol_drop_")]
+    cr_drop_counts = _polygon_material_counts(cr_drops, "chorus_rupture_drops")
+    if cr_drop_counts != {"chorus_blood_drop_mat": 72}:
+        raise AssertionError(f"chorus_rupture droplet polygon materials mismatch: {cr_drop_counts}")
     flesh_nodes = _shader_types(cr["materials"][0])
     if not {"ShaderNodeBsdfPrincipled", "ShaderNodeBump", "ShaderNodeTexVoronoi"}.issubset(flesh_nodes):
         raise AssertionError(f"chorus_rupture missing wet cellular PBR nodes: {flesh_nodes}")
@@ -125,6 +170,23 @@ def _check_scenes_and_shaders_in_cwd():
     fluid_mesh = ci["state"]["solids"][0].data
     if len(fluid_mesh.polygons) < 100:
         raise AssertionError(f"chorus_ichor metaball fluid mesh too sparse ({len(fluid_mesh.polygons)} polys)")
+    ci_drops = [ob for ob in ci["state"]["solids"] if ob.name.startswith("chorus_ichor_drop_")]
+    ci_drop_counts = _polygon_material_counts(ci_drops, "chorus_ichor_drops")
+    if ci_drop_counts != {"chorus_bile_mat": 16, "chorus_ichor_mat": 80}:
+        raise AssertionError(f"chorus_ichor droplet polygon materials mismatch: {ci_drop_counts}")
+    ci_tear_drops = [ob for ob in ci_drops if int(ob.name.rsplit("_", 1)[1]) % 3 == 0]
+    ci_tear_counts = _polygon_material_counts(ci_tear_drops, "chorus_ichor_tear_drops")
+    if ci_tear_counts != {"chorus_bile_mat": 16, "chorus_ichor_mat": 16}:
+        raise AssertionError(f"chorus_ichor tear droplet polygon materials mismatch: {ci_tear_counts}")
+    base_obj_count = len(bpy.data.objects)
+    base_mesh_count = len(bpy.data.meshes)
+    for fi in (0, 5, 10, 15):
+        ci["pose"](fi)
+        if len(bpy.data.objects) != base_obj_count or len(bpy.data.meshes) != base_mesh_count:
+            raise AssertionError(
+                f"chorus_ichor leaked datablocks at pose {fi}: "
+                f"objects {len(bpy.data.objects)}!={base_obj_count}, meshes {len(bpy.data.meshes)}!={base_mesh_count}"
+            )
 
     # 6. Meridian Directorate (bold arcs + volumetric ozone + weld sparks)
     md = build_meridian.build_scene_for_inspection()

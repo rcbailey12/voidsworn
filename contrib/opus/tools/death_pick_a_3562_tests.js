@@ -125,6 +125,22 @@ assert.match(batNoRem, /\[IO\.File\]::Replace\(\$tmp,\s*\$dst,\s*\[NullString\]:
   'bat must atomically replace latest_run.txt via [IO.File]::Replace');
 assert.match(batNoRem, /call\s+"%JW%"\s+fail\s+"failed to atomically update latest_run\.txt pointer/i,
   'bat must fail closed via job_wrap fail if latest_run.txt update fails');
+assert.match(batNoRem, /set\s+"PREFLIGHT_RAN="/i,
+  'bat must prove preflight ran across redirected log');
+assert.match(batNoRem, /if\s+not\s+defined\s+PREFLIGHT_RAN\b/i,
+  'bat must fail closed if preflight log redirection is blocked');
+assert.match(batNoRem, /if\s+not\s+defined\s+STEP_RAN\b/i,
+  'bat must fail closed if sim/render/pack log redirection is blocked');
+assert.match(batNoRem, /set\s+"BAKE_RC=%ERRORLEVEL%"/i,
+  'bat must capture BAKE_RC before running head tail');
+assert.match(batNoRem, /set\s+"FINAL_RC=%TAIL_RC%"\r?\nif\s+not\s+"%BAKE_RC%"=="0"\s+set\s+"FINAL_RC=%BAKE_RC%"\r?\ncall\s+:finalize_scratch\s+%FINAL_RC%\r?\nexit\s+\/b\s+%FINAL_RC%/i,
+  'bat must finalize scratch after head tail using BAKE_RC when nonzero and TAIL_RC otherwise');
+assert.match(batNoRem, /copied board run missing bake_manifest\.json/i,
+  'bat must verify copied bake_manifest.json in BOARD_RUN before updating latest_run.txt');
+assert.match(batNoRem, /copied board run missing quality_report\.json/i,
+  'bat must verify copied quality_report.json in BOARD_RUN before updating latest_run.txt');
+assert.match(batNoRem, /copied board run missing or empty manifests or sheets/i,
+  'bat must verify copied manifests and sheets are nonempty in BOARD_RUN before updating latest_run.txt');
 assert.ok(!/godot[\\/]+fx[\\/]+atlases/i.test(batNoRem),
   'Stage 1 bat must not write to live godot/fx/atlases/');
 
@@ -229,22 +245,77 @@ try {
     fs.writeFileSync(ptrPath, 'C:\\old_death_run\\kept\r\n', 'utf8');
 
     const jwLog = path.join(batTestDir, 'jw_log.txt');
+    const fakeJwHelper = path.join(batTestDir, 'fake_jw_helper.js');
+    fs.writeFileSync(
+      fakeJwHelper,
+      [
+        `'use strict';`,
+        `const fs = require('node:fs');`,
+        `const path = require('node:path');`,
+        `const mode = process.argv[2];`,
+        `if (mode === 'run') {`,
+        `  const expect = (process.env.JW_EXPECT || '').split(';').filter(Boolean);`,
+        `  for (const p of expect) {`,
+        `    fs.mkdirSync(path.dirname(p), { recursive: true });`,
+        `    fs.writeFileSync(p, '{"ok":true}\\n', 'utf8');`,
+        `  }`,
+        `  if (process.env.JW_STEP === 'pack verify and signoff sheets' && process.env.P) {`,
+        `    const pDir = process.env.P;`,
+        `    const sDir = path.join(pDir, 'sheets');`,
+        `    fs.mkdirSync(sDir, { recursive: true });`,
+        `    const ov = path.join(sDir, 'partial_subset_overview.png');`,
+        `    const st = path.join(sDir, 'death_sunward_core_strip_16f.png');`,
+        `    const cr = path.join(sDir, 'death_sunward_core_crops_1to1_512.png');`,
+        `    for (const sp of [ov, st, cr]) fs.writeFileSync(sp, 'PNGSTUB', 'utf8');`,
+        `    fs.writeFileSync(path.join(pDir, 'bake_manifest.json'), JSON.stringify({`,
+        `      overview_sheet: { path: ov },`,
+        `      assets: { death_sunward_core: { contact_strip: { path: st }, native_crops: { sheet: { path: cr } } } },`,
+        `    }), 'utf8');`,
+        `    fs.writeFileSync(path.join(pDir, 'quality_report.json'), '{"passed":true}\\n', 'utf8');`,
+        `  }`,
+        `} else if (mode === 'copy') {`,
+        `  const src = process.argv[3];`,
+        `  const dst = process.argv[4];`,
+        `  if (process.env.FAKE_JW_SKIP_COPY === '1') process.exit(0);`,
+        `  if (src && fs.existsSync(src)) {`,
+        `    fs.mkdirSync(dst, { recursive: true });`,
+        `    fs.cpSync(src, dst, { recursive: true });`,
+        `    if (process.env.FAKE_JW_DROP_SHEETS === '1') {`,
+        `      const ov = path.join(dst, 'sheets', 'partial_subset_overview.png');`,
+        `      if (fs.existsSync(ov)) fs.unlinkSync(ov);`,
+        `    }`,
+        `    if (process.env.FAKE_JW_EMPTY_MANIFEST === '1') {`,
+        `      fs.writeFileSync(path.join(dst, 'quality_report.json'), '', 'utf8');`,
+        `    }`,
+        `  }`,
+        `}`,
+      ].join('\n') + '\n',
+      'utf8'
+    );
     const fakeJw = path.join(batTestDir, 'fake_jw.bat');
     fs.writeFileSync(
       fakeJw,
       [
         '@echo off',
         `>> "${jwLog}" echo JW %*`,
-        'if /i "%~1"=="run" (',
-        `  >> "${jwLog}" echo STEP=%JW_STEP% B=%B% P=%P% GPU=%PC_GPU_MODE% WEIGHT=%PC_GPU_WEIGHT%`,
-        '  exit /b 0',
-        ')',
+        'if /i "%~1"=="run" goto :jw_run',
+        'if /i "%~1"=="copy" goto :jw_copy',
         'exit /b 0',
+        ':jw_run',
+        `>> "${jwLog}" echo STEP=%JW_STEP% B=%B% P=%P% GPU=%PC_GPU_MODE% WEIGHT=%PC_GPU_WEIGHT%`,
+        'if defined FAKE_JW_SIM_EXIT if /i "%JW_STEP:~0,4%"=="sim " exit /b %FAKE_JW_SIM_EXIT%',
+        'if defined FAKE_JW_RENDER_EXIT if /i "%JW_STEP:~0,7%"=="render " exit /b %FAKE_JW_RENDER_EXIT%',
+        'if defined FAKE_JW_PACK_EXIT if /i "%JW_STEP%"=="pack verify and signoff sheets" exit /b %FAKE_JW_PACK_EXIT%',
+        `"${process.execPath}" "${fakeJwHelper}" run`,
+        'exit /b %ERRORLEVEL%',
+        ':jw_copy',
+        `"${process.execPath}" "${fakeJwHelper}" copy "%~2" "%~3"`,
+        'exit /b %ERRORLEVEL%',
       ].join('\r\n') + '\r\n',
       'utf8'
     );
 
-    const makeFullHead = leaf => {
+    const makeFullHead = (leaf, pilExe = pyExe) => {
       const p = path.join(batTestDir, `fake_full_head_${leaf}.bat`);
       fs.writeFileSync(
         p,
@@ -254,7 +325,7 @@ try {
           `  set "JW=${fakeJw}"`,
           `  set "JW_TOOLS=${path.join(ROOT, 'tools', 'pc')}"`,
           '  set "JW_BLENDER=blender.exe"',
-          `  set "JW_PIL=${pyExe}"`,
+          `  set "JW_PIL=${pilExe}"`,
           `  set "OJ_REPO=${fakeRepo}"`,
           `  set "OJ_OUT=${fakeOut}"`,
           `  set "OJ_ST=${path.join(fakeOut, 'status.txt')}"`,
@@ -262,8 +333,13 @@ try {
           `  set "VT=${fakeVt}"`,
           '  exit /b 0',
           ')',
-          'if /i "%~1"=="checkout" exit /b 0',
+          'if /i "%~1"=="checkout" (',
+          `  >> "${jwLog}" echo HEAD_CHECKOUT %2 %3`,
+          '  exit /b 0',
+          ')',
           'if /i "%~1"=="tail" (',
+          `  >> "${jwLog}" echo HEAD_TAIL`,
+          '  if defined FAKE_TAIL_EXIT exit /b %FAKE_TAIL_EXIT%',
           `  findstr /b /c:"JW fail " "${jwLog}" >nul 2>&1 && exit /b 1`,
           '  exit /b 0',
           ')',
@@ -272,6 +348,17 @@ try {
         'utf8'
       );
       return p;
+    };
+    const clearPackDir = () => {
+      const packDir = path.join(fakeOut, 'pack');
+      if (fs.existsSync(packDir)) {
+        for (const f of fs.readdirSync(packDir)) fs.rmSync(path.join(packDir, f), { recursive: true, force: true });
+      }
+    };
+    const clearTempScratches = () => {
+      for (const f of fs.readdirSync(fakeTemp)) {
+        if (f.startsWith('voidsworn-run-')) fs.rmSync(path.join(fakeTemp, f), { recursive: true, force: true });
+      }
     };
 
     // (i) Missing numpy preflight MUST fail closed BEFORE sim or render!
@@ -387,6 +474,11 @@ try {
     const afterPassDirs = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
     const newRemaining = afterPassDirs.filter(d => !beforePassDirs.has(d));
     assert.deepEqual(newRemaining, [], 'scratch_done.ps1 must remove the PASS scratch directory immediately');
+    const passScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_ok.txt'), 'utf8');
+    assert.match(passScratchLog, /job scratch removed after PASS:/i,
+      'clean pass must log scratch removal outside OJ_OUT:\n' + passScratchLog);
+    assert.equal(fs.existsSync(path.join(fakeOut, 'status.txt')), false,
+      'post-tail scratch cleanup must not mutate OJ_OUT\\status.txt after tail');
 
     // (iv) Codex review fault probe: if opening %RUN_SCRATCH%\.voidsworn-run-active fails (Access is denied),
     // launcher MUST fail closed via job_wrap fail (never silent RUN_RC=0 PASS).
@@ -428,7 +520,292 @@ try {
     } finally {
       spawnSync('attrib', ['-R', lockedActive], { windowsHide: true });
     }
-    pass('Windows cmd.exe launcher tests (unquoted/quoted CSV, PIL+numpy preflight, TEMP scratch isolation, lease fail-closed, atomic latest_run.txt)');
+
+    // (v) Artoo review fault probe 1: blocked preflight_py.txt redirect with bad JW_PIL must fail closed BEFORE checkout.
+    fs.unlinkSync(jwLog);
+    const prefLogPath = path.join(fakeOut, 'preflight_py.txt');
+    fs.writeFileSync(prefLogPath, 'blocked', 'utf8');
+    spawnSync('attrib', ['+R', prefLogPath], { windowsHide: true });
+    try {
+      const rBlockedPref = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+        {
+          cwd: batTestDir,
+          env: { ...testEnv, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_blocked_preflight', process.execPath) },
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogBP = fs.readFileSync(jwLog, 'utf8');
+      assert.notEqual(rBlockedPref.status, 0, 'blocked preflight log must exit nonzero:\n' + rBlockedPref.stdout + rBlockedPref.stderr + jwLogBP);
+      assert.match(jwLogBP, /JW fail "preflight: failed to open .*preflight_py\.txt"/i,
+        'blocked preflight log must call job_wrap fail:\n' + jwLogBP);
+      assert.doesNotMatch(jwLogBP, /HEAD_CHECKOUT|^STEP=|^JW run /m,
+        'blocked preflight log must stop before checkout/sim/render:\n' + jwLogBP);
+    } finally {
+      spawnSync('attrib', ['-R', prefLogPath], { windowsHide: true });
+    }
+
+    // (vi) Artoo review fault probe 2: blocked sim_sunward.txt redirect must fail closed before render/pack/copy and keep scratch.
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const prevPtrSim = fs.readFileSync(ptrPath, 'utf8').trim();
+    const simLogPath = path.join(fakeOut, 'sim_sunward.txt');
+    fs.writeFileSync(simLogPath, 'blocked', 'utf8');
+    spawnSync('attrib', ['+R', simLogPath], { windowsHide: true });
+    try {
+      const rBlockedSim = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+        {
+          cwd: batTestDir,
+          env: { ...testEnv, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_blocked_sim') },
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogBSim = fs.readFileSync(jwLog, 'utf8');
+      assert.notEqual(rBlockedSim.status, 0, 'blocked sim log must exit nonzero:\n' + rBlockedSim.stdout + rBlockedSim.stderr + jwLogBSim);
+      assert.match(jwLogBSim, /JW fail "failed to open sim log: .*sim_sunward\.txt"/i,
+        'blocked sim log must call job_wrap fail:\n' + jwLogBSim);
+      assert.doesNotMatch(jwLogBSim, /STEP=render |STEP=pack |JW copy /i,
+        'blocked sim log must not advance to render/pack/copy:\n' + jwLogBSim);
+      assert.equal(fs.readFileSync(ptrPath, 'utf8').trim(), prevPtrSim, 'blocked sim log must leave latest_run.txt untouched');
+      const keptSim = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
+      assert.equal(keptSim.length, 1, 'blocked sim log must keep failed scratch dir (never remove after failure)');
+    } finally {
+      spawnSync('attrib', ['-R', simLogPath], { windowsHide: true });
+    }
+
+    // (vii) Artoo review fault probe 3: blocked render_sunward.txt redirect must fail closed before pack/copy and keep scratch.
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const prevPtrRend = fs.readFileSync(ptrPath, 'utf8').trim();
+    const renderLogPath = path.join(fakeOut, 'render_sunward.txt');
+    fs.writeFileSync(renderLogPath, 'blocked', 'utf8');
+    spawnSync('attrib', ['+R', renderLogPath], { windowsHide: true });
+    try {
+      const rBlockedRender = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+        {
+          cwd: batTestDir,
+          env: { ...testEnv, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_blocked_render') },
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogBRend = fs.readFileSync(jwLog, 'utf8');
+      assert.notEqual(rBlockedRender.status, 0, 'blocked render log must exit nonzero:\n' + rBlockedRender.stdout + rBlockedRender.stderr + jwLogBRend);
+      assert.match(jwLogBRend, /JW fail "failed to open render log: .*render_sunward\.txt"/i,
+        'blocked render log must call job_wrap fail:\n' + jwLogBRend);
+      assert.doesNotMatch(jwLogBRend, /STEP=pack |JW copy /i,
+        'blocked render log must not advance to pack/copy:\n' + jwLogBRend);
+      assert.equal(fs.readFileSync(ptrPath, 'utf8').trim(), prevPtrRend, 'blocked render log must leave latest_run.txt untouched');
+      const keptRend = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
+      assert.equal(keptRend.length, 1, 'blocked render log must keep failed scratch dir');
+    } finally {
+      spawnSync('attrib', ['-R', renderLogPath], { windowsHide: true });
+    }
+
+    // (viii) Artoo review fault probe 4: blocked pack.txt redirect must fail closed without copying or updating latest_run.txt.
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const prevPtrPack = fs.readFileSync(ptrPath, 'utf8').trim();
+    const packLogPath = path.join(fakeOut, 'pack.txt');
+    fs.writeFileSync(packLogPath, 'blocked', 'utf8');
+    spawnSync('attrib', ['+R', packLogPath], { windowsHide: true });
+    try {
+      const rBlockedPack = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+        {
+          cwd: batTestDir,
+          env: { ...testEnv, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_blocked_pack') },
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogBPack = fs.readFileSync(jwLog, 'utf8');
+      assert.notEqual(rBlockedPack.status, 0, 'blocked pack log must exit nonzero:\n' + rBlockedPack.stdout + rBlockedPack.stderr + jwLogBPack);
+      assert.match(jwLogBPack, /JW fail "failed to open pack log: .*pack\.txt"/i,
+        'blocked pack log must call job_wrap fail:\n' + jwLogBPack);
+      assert.doesNotMatch(jwLogBPack, /JW copy |JW note "Stage 1 Pick A verified/i,
+        'blocked pack log must not copy or publish:\n' + jwLogBPack);
+      assert.equal(fs.existsSync(path.join(boardRoot, 'runs', 'leaf_blocked_pack')), false,
+        'blocked pack log must not create board run folder');
+      assert.equal(fs.readFileSync(ptrPath, 'utf8').trim(), prevPtrPack,
+        'blocked pack log must leave latest_run.txt untouched');
+      const keptPack = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
+      assert.equal(keptPack.length, 1, 'blocked pack log must keep failed scratch dir');
+    } finally {
+      spawnSync('attrib', ['-R', packLogPath], { windowsHide: true });
+    }
+
+    // (ix) Artoo review fault probe 5: skipped copy (missing manifests) or missing/empty copied sheets MUST fail closed BEFORE advancing latest_run.txt.
+    for (const [label, leaf, extraEnv, failRe] of [
+      ['skipped copy (no manifests)', 'leaf_skip_copy', { FAKE_JW_SKIP_COPY: '1' }, /JW fail "copied board run missing bake_manifest\.json:/i],
+      ['dropped copied sheet PNG', 'leaf_drop_sheet', { FAKE_JW_DROP_SHEETS: '1' }, /JW fail "copied board run missing or empty manifests or sheets:/i],
+      ['empty copied quality_report.json', 'leaf_empty_qrep', { FAKE_JW_EMPTY_MANIFEST: '1' }, /JW fail "copied board run missing or empty manifests or sheets:/i],
+    ]) {
+      fs.unlinkSync(jwLog);
+      clearPackDir();
+      clearTempScratches();
+      const prevPtrCheck = fs.readFileSync(ptrPath, 'utf8').trim();
+      const rBadCopy = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+        {
+          cwd: batTestDir,
+          env: { ...testEnv, ...extraEnv, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead(leaf) },
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogCopy = fs.readFileSync(jwLog, 'utf8');
+      assert.notEqual(rBadCopy.status, 0, `${label} must exit nonzero:\n` + jwLogCopy);
+      assert.match(jwLogCopy, failRe, `${label} must trigger expected fail:\n` + jwLogCopy);
+      assert.doesNotMatch(jwLogCopy, /JW note "Stage 1 Pick A verified/i, `${label} must not publish note:\n` + jwLogCopy);
+      assert.equal(fs.readFileSync(ptrPath, 'utf8').trim(), prevPtrCheck, `${label} must leave latest_run.txt untouched`);
+      const keptCopy = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
+      assert.equal(keptCopy.length, 1, `${label} must keep failed scratch dir`);
+    }
+
+    // (x) Exit code preservation across tail: preflight exit 9, render watchdog exit 124, pack exit 3, and tail exit 7 on PASS.
+    fs.unlinkSync(jwLog);
+    const rPref9 = spawnSync(
+      process.env.ComSpec || 'cmd.exe',
+      ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+      {
+        cwd: batTestDir,
+        env: { ...testEnv, FAKE_TAIL_EXIT: '0', OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_pref_9', process.execPath) },
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        timeout: 30000,
+      }
+    );
+    const jwLogPref9 = fs.readFileSync(jwLog, 'utf8');
+    assert.equal(rPref9.status, 9, 'preflight exit 9 must survive tail (even if tail returns 0):\n' + jwLogPref9);
+    assert.match(jwLogPref9, /HEAD_TAIL/, 'preflight exit 9 must still run head tail:\n' + jwLogPref9);
+
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const rRender124 = spawnSync(
+      process.env.ComSpec || 'cmd.exe',
+      ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+      {
+        cwd: batTestDir,
+        env: { ...testEnv, FAKE_JW_RENDER_EXIT: '124', FAKE_TAIL_EXIT: '0', OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_render_124') },
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        timeout: 30000,
+      }
+    );
+    const jwLogR124 = fs.readFileSync(jwLog, 'utf8');
+    assert.equal(rRender124.status, 124, 'render watchdog exit 124 must survive tail:\n' + jwLogR124);
+    assert.match(jwLogR124, /HEAD_TAIL/, 'render watchdog exit 124 must still run head tail:\n' + jwLogR124);
+    assert.equal(fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-')).length, 1,
+      'failed render 124 must keep failed scratch dir');
+
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const rPack3 = spawnSync(
+      process.env.ComSpec || 'cmd.exe',
+      ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+      {
+        cwd: batTestDir,
+        env: { ...testEnv, FAKE_JW_PACK_EXIT: '3', FAKE_TAIL_EXIT: '0', OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_pack_3') },
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        timeout: 30000,
+      }
+    );
+    const jwLogP3 = fs.readFileSync(jwLog, 'utf8');
+    assert.equal(rPack3.status, 3, 'pack exit 3 must survive tail:\n' + jwLogP3);
+    assert.match(jwLogP3, /HEAD_TAIL/, 'pack exit 3 must still run head tail:\n' + jwLogP3);
+    assert.equal(fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-')).length, 1,
+      'failed pack 3 must keep failed scratch dir');
+    const pack3ScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_pack_3.txt'), 'utf8');
+    assert.match(pack3ScratchLog, /job scratch kept for a day after exit 3 \(newest failure of neon3562death\):/i,
+      'pack exit 3 with tail exit 0 must finalize scratch with bake code 3:\n' + pack3ScratchLog);
+
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const rPack3Tail7 = spawnSync(
+      process.env.ComSpec || 'cmd.exe',
+      ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+      {
+        cwd: batTestDir,
+        env: { ...testEnv, FAKE_JW_PACK_EXIT: '3', FAKE_TAIL_EXIT: '7', OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_pack_3_tail_7') },
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        timeout: 30000,
+      }
+    );
+    const jwLogP3T7 = fs.readFileSync(jwLog, 'utf8');
+    assert.equal(rPack3Tail7.status, 3, 'pack exit 3 must take precedence over tail exit 7:\n' + jwLogP3T7);
+    assert.match(jwLogP3T7, /HEAD_TAIL/, 'pack exit 3 + tail exit 7 must still run head tail:\n' + jwLogP3T7);
+    assert.equal(fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-')).length, 1,
+      'pack exit 3 + tail exit 7 must keep failed scratch dir');
+    const pack3Tail7ScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_pack_3_tail_7.txt'), 'utf8');
+    assert.match(pack3Tail7ScratchLog, /job scratch kept for a day after exit 3 \(newest failure of neon3562death\):/i,
+      'pack exit 3 + tail exit 7 must finalize scratch with bake code 3:\n' + pack3Tail7ScratchLog);
+
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const rTail7 = spawnSync(
+      process.env.ComSpec || 'cmd.exe',
+      ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+      {
+        cwd: batTestDir,
+        env: { ...testEnv, FAKE_TAIL_EXIT: '7', OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_tail_7') },
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        timeout: 30000,
+      }
+    );
+    const jwLogT7 = fs.readFileSync(jwLog, 'utf8');
+    assert.equal(rTail7.status, 7, 'tail exit 7 must surface when bake succeeds:\n' + jwLogT7);
+    assert.match(jwLogT7, /HEAD_TAIL/, 'tail exit 7 probe must run head tail:\n' + jwLogT7);
+    const tail7ScratchDirs = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
+    assert.equal(tail7ScratchDirs.length, 1, 'tail-only failure (exit 7) must keep scratch directory');
+    assert.equal(
+      fs.readFileSync(path.join(fakeTemp, tail7ScratchDirs[0], '.voidsworn-run-failed'), 'utf8').trim(),
+      'neon3562death',
+      'tail-only failure scratch must carry .voidsworn-run-failed job key'
+    );
+    const tail7ScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_tail_7.txt'), 'utf8');
+    assert.match(tail7ScratchLog, /job scratch kept for a day after exit 7 \(newest failure of neon3562death\):/i,
+      'tail exit 7 must log scratch kept after exit 7:\n' + tail7ScratchLog);
+    assert.doesNotMatch(tail7ScratchLog, /job scratch removed after PASS/i,
+      'tail exit 7 must never log scratch removed after PASS:\n' + tail7ScratchLog);
+    assert.equal(fs.existsSync(path.join(fakeOut, 'status.txt')), false,
+      'tail exit 7 post-tail scratch cleanup must not mutate OJ_OUT\\status.txt');
+
+    pass('Windows cmd.exe launcher tests (CSV, preflight, blocked-log guards, copied manifest/sheet check, exit-code preservation, TEMP scratch isolation, atomic latest_run.txt)');
   }
 
   // 3b. Pure-Python compile + specs + quality_gate (incl. hidden-RGB) + packer (incl. peak-15 512px + rev stamp).
@@ -610,10 +987,62 @@ try {
     'm15 = json.loads((p15_dst / "bake_manifest.json").read_text(encoding="utf-8"))',
     'a15 = m15["assets"]["death_sunward_core"]',
     'assert a15["peak_frame"] == 15, a15["peak_frame"]',
+    'assert 2 <= a15["hero_frame"] <= 11, a15["hero_frame"]',
     'crop_frames = [v["frame"] for v in a15["native_crops"]["crops"].values()]',
-    'assert len(crop_frames) == 3 and len(set(crop_frames)) == 3 and 15 in crop_frames and all(0 <= f <= 15 for f in crop_frames), a15["native_crops"]',
+    'assert len(crop_frames) == 3 and len(set(crop_frames)) == 3 and a15["hero_frame"] in crop_frames and all(0 <= f <= 15 for f in crop_frames), a15["native_crops"]',
     'assert a15["native_crops"]["sheet"]["height"] <= 720 and a15["contact_strip"]["height"] <= 720 and m15["overview_sheet"]["height"] <= 720',
     'assert m15["source_commit"] == sha_a and f"rev {sha_a[:10]}" in a15["native_crops"]["sheet"]["title"]',
+    '# Hero drama regression: blazing mid-detonation blast MUST beat larger cold dark grey smoke on f14..f15',
+    'cooling_frames = []',
+    'for i in range(16):',
+    '    rad = 0.22 + 0.54 * (i / 15.0)',
+    '    al = np.clip(1.0 - (rr / max(rad, 0.05)) ** 2.6, 0.0, 1.0)',
+    '    al[rr > min(rad, 0.78)] = 0.0',
+    '    arr = np.zeros((tile, tile, 4), dtype=np.uint8)',
+    '    heat = max(0.0, 1.0 - max(0, i - 5) / 6.0)',
+    '    arr[:, :, 0] = np.uint8(np.clip((48 + 202 * heat) * (al > 0.02), 0, 255))',
+    '    arr[:, :, 1] = np.uint8(np.clip((46 + 150 * heat) * (al > 0.02), 0, 255))',
+    '    arr[:, :, 2] = np.uint8(np.clip((50 + 60 * heat) * (al > 0.02), 0, 255))',
+    '    arr[:, :, 3] = np.uint8(np.clip(al * 255, 0, 255))',
+    '    cooling_frames.append(arr)',
+    'rep_cool = quality_gate.evaluate_asset_frames("death_sunward_core", cooling_frames, allow_cpu_selftest=True)',
+    'assert rep_cool["pass"] and rep_cool["peak_frame"] == 15 and 3 <= rep_cool["hero_frame"] <= 7, rep_cool',
+    '# Codex Blocking #1 regression: white alpha-24 faint frame (f06, composited RGB 33,37,45) MUST NOT beat opaque bright frame (f00 or f03, RGB 140,140,140)',
+    'faint_src = base / "bake_faint_hero"; faint_dst = base / "pack_faint_hero"',
+    'ad_fh = faint_src / "death_sunward_core"; ad_fh.mkdir(parents=True, exist_ok=True)',
+    'faint_frames_f00 = []',
+    'disk_mask = rr5 <= 0.68',
+    'for i in range(16):',
+    '    arr = np.zeros((t512, t512, 4), dtype=np.uint8)',
+    '    if i == 0:',
+    '        arr[disk_mask] = (140, 140, 140, 255)',
+    '    else:',
+    '        arr[disk_mask] = (255, 255, 255, 24)',
+    '    faint_frames_f00.append(arr)',
+    '    Image.fromarray(arr, mode="RGBA").save(ad_fh / f"lit_{i:02d}.png")',
+    'rep_faint_f00 = quality_gate.evaluate_asset_frames("death_sunward_core", faint_frames_f00, allow_cpu_selftest=False)',
+    'assert rep_faint_f00["pass"], f"Expected production Sunward gate to pass without threshold changes: {rep_faint_f00}"',
+    'assert rep_faint_f00["hero_frame"] == 0, f"Opaque bright f00 must beat white alpha-24 f06: {rep_faint_f00}"',
+    'assert rep_faint_f00["frames"][6]["luma_p95"] == 255.0 and rep_faint_f00["frames"][6]["vis_luma_p95"] <= 25.0, rep_faint_f00["frames"][6]',
+    '(faint_src / "bake.json").write_text(json.dumps(dict(',
+    '    mode="optix-full", status="baked_gpu",',
+    '    records={"death_sunward_core": dict(asset="death_sunward_core", mode="optix-full", status="baked_gpu", backend="OPTIX", device=["NVIDIA GeForce RTX 5080"], resolution=192, noise_scale=2, tile=t512, samples=48)}',
+    '), indent=2), encoding="utf-8")',
+    'man_faint = pack_and_sheets.pack_all(faint_src, faint_dst, assets_arg="death_sunward_core", allow_cpu_selftest=False, commit=sha_a)',
+    'a_faint = man_faint["assets"]["death_sunward_core"]',
+    'assert a_faint["hero_frame"] == 0, a_faint',
+    'assert a_faint["native_crops"]["crops"]["peak"]["frame"] == 0, a_faint["native_crops"]',
+    'peak_crop_rgb = np.array(Image.open(faint_dst / "crops" / a_faint["native_crops"]["crops"]["peak"]["file"]))',
+    'assert tuple(int(v) for v in peak_crop_rgb[t512 // 2, t512 // 2, :3]) == (140, 140, 140), peak_crop_rgb[t512 // 2, t512 // 2, :3]',
+    '# Also verify mid-window opaque f03 beats faint white alpha-24 f06, and late opaque f14 beats faint white alpha-24 f00..f13',
+    'faint_frames_f03 = [faint_frames_f00[1].copy() for _ in range(16)]',
+    'faint_frames_f03[3] = faint_frames_f00[0].copy()',
+    'rep_faint_f03 = quality_gate.evaluate_asset_frames("death_sunward_core", faint_frames_f03, allow_cpu_selftest=False)',
+    'assert rep_faint_f03["pass"] and rep_faint_f03["hero_frame"] == 3, rep_faint_f03',
+    'faint_frames_f14 = [faint_frames_f00[1].copy() for _ in range(16)]',
+    'faint_frames_f14[14] = faint_frames_f00[0].copy()',
+    'rep_faint_f14 = quality_gate.evaluate_asset_frames("death_sunward_core", faint_frames_f14, allow_cpu_selftest=False)',
+    'assert rep_faint_f14["pass"] and rep_faint_f14["hero_frame"] == 14, rep_faint_f14',
     '# Full 7/7 unfiltered pack',
     'for asset_key in specs.ASSET_ORDER:',
     '    if asset_key in recs: continue',
