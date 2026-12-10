@@ -307,7 +307,21 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       const fakeJw = path.join(tmpDir, 'fake_jw.bat');
       fs.writeFileSync(
         fakeJw,
-        '@echo off\r\n>> "' + fakeJwLog + '" echo JW %1 %2 %3 B=%B%\r\nexit /b 0\r\n',
+        [
+          '@echo off',
+          '>> "' + fakeJwLog + '" echo JW %1 %2 %3 B=%B%',
+          'if /i "%~1"=="run" goto :jw_run',
+          'if /i "%~1"=="copy" goto :jw_copy',
+          'exit /b 0',
+          ':jw_run',
+          'if defined JW_EXPECT powershell.exe -NoProfile -Command "$ErrorActionPreference = \'Stop\'; foreach ($p in ($env:JW_EXPECT -split \';\')) { if (-not $p) { continue }; $d = Split-Path -Parent $p; if ($d) { $null = New-Item -ItemType Directory -Force -Path $d }; [IO.File]::WriteAllText($p, \'{\\"ok\\":true}\') }"',
+          'exit /b %ERRORLEVEL%',
+          ':jw_copy',
+          'set "ARG_SRC=%~2"',
+          'set "ARG_DST=%~3"',
+          'if exist "%~2" powershell.exe -NoProfile -Command "$ErrorActionPreference = \'Stop\'; $null = New-Item -ItemType Directory -Force -Path $env:ARG_DST; Copy-Item -Path (Join-Path $env:ARG_SRC \'*\') -Destination $env:ARG_DST -Recurse -Force"',
+          'exit /b %ERRORLEVEL%',
+        ].join('\r\n') + '\r\n',
         'utf8'
       );
       const writeFullHead = (headPath, leaf, pilExe) => {
@@ -465,6 +479,63 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
         assert.doesNotMatch(jwLogLease, /JW run /, 'blocked lease must not run any sim/render/pack step:\n' + jwLogLease);
       } finally {
         spawnSync('attrib', ['-R', lockedActive], { windowsHide: true });
+      }
+
+      // Codex r3 fault probe 1: blocked preflight_py.txt redirect with bad JW_PIL must fail closed BEFORE checkout.
+      fs.unlinkSync(fakeJwLog);
+      const prefLogPath = path.join(fakeOut, 'preflight_py.txt');
+      fs.writeFileSync(prefLogPath, 'blocked', 'utf8');
+      spawnSync('attrib', ['+R', prefLogPath], { windowsHide: true });
+      try {
+        writeFullHead(fakeBadPilHead, 'run_leaf_blocked_preflight', process.execPath);
+        const rBlockedPref = spawnSync(
+          process.env.ComSpec || 'cmd.exe',
+          ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+          {
+            cwd: tmpDir,
+            env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeBadPilHead },
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 30000,
+          }
+        );
+        const jwLogBP = fs.readFileSync(fakeJwLog, 'utf8');
+        assert.notEqual(rBlockedPref.status, 0, 'blocked preflight log must exit nonzero:\n' + rBlockedPref.stdout + rBlockedPref.stderr + jwLogBP);
+        assert.match(jwLogBP, /JW fail "preflight: failed to open .*preflight_py\.txt"/i, 'blocked preflight log must call job_wrap fail:\n' + jwLogBP);
+        assert.doesNotMatch(jwLogBP, /HEAD_CHECKOUT|JW run /i, 'blocked preflight log must stop before checkout/render:\n' + jwLogBP);
+      } finally {
+        spawnSync('attrib', ['-R', prefLogPath], { windowsHide: true });
+      }
+
+      // Codex r3 fault probe 2: blocked pack.txt redirect must fail closed without copying or updating latest_run.txt.
+      fs.unlinkSync(fakeJwLog);
+      const packDir = path.join(fakeOut, 'pack');
+      for (const f of fs.readdirSync(packDir)) fs.rmSync(path.join(packDir, f), { recursive: true, force: true });
+      const prevPtr = fs.readFileSync(ptrPath, 'utf8').trim();
+      const packLogPath = path.join(fakeOut, 'pack.txt');
+      fs.writeFileSync(packLogPath, 'blocked', 'utf8');
+      spawnSync('attrib', ['+R', packLogPath], { windowsHide: true });
+      try {
+        writeFullHead(fakeFullHead, 'run_leaf_blocked_pack', pyExe);
+        const rBlockedPack = spawnSync(
+          process.env.ComSpec || 'cmd.exe',
+          ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+          {
+            cwd: tmpDir,
+            env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 30000,
+          }
+        );
+        const jwLogBPack = fs.readFileSync(fakeJwLog, 'utf8');
+        assert.notEqual(rBlockedPack.status, 0, 'blocked pack log must exit nonzero:\n' + rBlockedPack.stdout + rBlockedPack.stderr + jwLogBPack);
+        assert.match(jwLogBPack, /JW fail "failed to open pack log: .*pack\.txt"/i, 'blocked pack log must call job_wrap fail:\n' + jwLogBPack);
+        assert.doesNotMatch(jwLogBPack, /JW copy |JW note "Stage 1 immutable run published/i, 'blocked pack log must not copy or publish:\n' + jwLogBPack);
+        assert.equal(fs.existsSync(path.join(boardRoot, 'runs', 'run_leaf_blocked_pack')), false, 'blocked pack log must not create board run folder');
+        assert.equal(fs.readFileSync(ptrPath, 'utf8').trim(), prevPtr, 'blocked pack log must leave latest_run.txt untouched');
+      } finally {
+        spawnSync('attrib', ['-R', packLogPath], { windowsHide: true });
       }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

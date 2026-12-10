@@ -75,8 +75,11 @@ exit /b %ERRORLEVEL%
 
 :bake
 if not defined JW_PIL (call "%JW%" fail "preflight: JW_PIL not set" & exit /b 1)
-"%JW_PIL%" -B -c "import PIL, numpy; print('PIL_NUMPY_OK', getattr(PIL, '__version__', 'ok'), getattr(numpy, '__version__', 'ok'))" > "%OJ_OUT%\preflight_py.txt" 2>&1
-if errorlevel 1 (call "%JW%" fail "preflight: JW_PIL missing PIL or numpy, see preflight_py.txt" & exit /b 1)
+set "PREFLIGHT_RAN="
+call :preflight_py > "%OJ_OUT%\preflight_py.txt" 2>&1
+set "PREFLIGHT_RC=%ERRORLEVEL%"
+if not defined PREFLIGHT_RAN (call "%JW%" fail "preflight: failed to open %OJ_OUT%\preflight_py.txt" & exit /b 1)
+if not "%PREFLIGHT_RC%"=="0" (call "%JW%" fail "preflight: JW_PIL missing PIL or numpy, see preflight_py.txt" & exit /b 1)
 
 call "%HEAD%" checkout new %1
 if errorlevel 1 exit /b 1
@@ -119,29 +122,68 @@ set "OMP_NUM_THREADS=4"
 pushd "%OJ_REPO%"
 
 if not "%NEED_SIM%"=="1" goto render_step
-set "PC_GPU_MODE=none"
-set "JW_STEP=combat vfx Mantaflow sim CPU" & set "JW_EXPECT=%B%\sim_receipt.json" & call "%JW%" run 3600 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase sim %ASSET_ARG% > "%OJ_OUT%\sim.txt" 2>&1
-if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
+set "STEP_RAN="
+call :step_sim > "%OJ_OUT%\sim.txt" 2>&1
+set "STEP_RC=%ERRORLEVEL%"
+if not defined STEP_RAN (call "%JW%" fail "failed to open sim log: %OJ_OUT%\sim.txt" & popd & exit /b 1)
+if not "%STEP_RC%"=="0" (popd & exit /b %STEP_RC%)
+if not exist "%B%\sim_receipt.json" (call "%JW%" fail "sim step produced no sim_receipt.json" & popd & exit /b 1)
 
 :render_step
-set "PC_GPU_SHARED_WHY=Stage 1 combat VFX 512px flipbook bake on RTX 5080 times nothing so it shares the GPU"
-set "PC_GPU_MODE=shared"
-set "JW_STEP=combat vfx Cycles render GPU" & set "JW_EXPECT=%B%\bake.json" & call "%JW%" run 7200 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase render --tile 512 --samples 32 %ASSET_ARG% > "%OJ_OUT%\render.txt" 2>&1
-if errorlevel 1 (set "PC_GPU_MODE=" & set "PC_GPU_SHARED_WHY=" & popd & exit /b 1)
-set "PC_GPU_MODE="
-set "PC_GPU_SHARED_WHY="
+set "STEP_RAN="
+call :step_render > "%OJ_OUT%\render.txt" 2>&1
+set "STEP_RC=%ERRORLEVEL%"
+if not defined STEP_RAN (call "%JW%" fail "failed to open render log: %OJ_OUT%\render.txt" & popd & exit /b 1)
+if not "%STEP_RC%"=="0" (popd & exit /b %STEP_RC%)
+if not exist "%B%\bake.json" (call "%JW%" fail "render step produced no bake.json" & popd & exit /b 1)
 
-set "PC_GPU_MODE=none"
-set "JW_STEP=combat vfx pack and quality gate" & set "JW_EXPECT=%P%\bake_manifest.json;%P%\quality_report.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/combat_vfx_3563/pack_and_sheets.py "%B%" "%P%" %ASSET_ARG% > "%OJ_OUT%\pack.txt" 2>&1
-if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
-set "PC_GPU_MODE="
+set "STEP_RAN="
+call :step_pack > "%OJ_OUT%\pack.txt" 2>&1
+set "STEP_RC=%ERRORLEVEL%"
+if not defined STEP_RAN (call "%JW%" fail "failed to open pack log: %OJ_OUT%\pack.txt" & popd & exit /b 1)
+if not "%STEP_RC%"=="0" (popd & exit /b %STEP_RC%)
+if not exist "%P%\bake_manifest.json" (call "%JW%" fail "pack step produced no bake_manifest.json" & popd & exit /b 1)
+if not exist "%P%\quality_report.json" (call "%JW%" fail "pack step produced no quality_report.json" & popd & exit /b 1)
 
 if not exist "%BOARD_ROOT%\runs" mkdir "%BOARD_ROOT%\runs"
 if exist "%BOARD_RUN%" (call "%JW%" fail "immutable board run folder already exists: %BOARD_RUN%" & popd & exit /b 1)
 call "%JW%" copy "%P%" "%BOARD_RUN%" "%OJ_OUT%\copy_board.txt"
 if errorlevel 1 (popd & exit /b 1)
-powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $dst = Join-Path $env:BOARD_ROOT 'latest_run.txt'; $tmp = Join-Path $env:BOARD_ROOT ('latest_run.' + [guid]::NewGuid().ToString('N') + '.tmp'); $val = $env:BOARD_RUN + [Environment]::NewLine; try { [IO.File]::WriteAllText($tmp, $val, (New-Object Text.UTF8Encoding $false)); if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }; $got = ([IO.File]::ReadAllText($dst)).Trim(); if ($got -cne $env:BOARD_RUN) { throw 'pointer content mismatch' } } catch { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }; Write-Error $_.Exception.Message; exit 1 }"
+if not exist "%BOARD_RUN%\bake_manifest.json" (call "%JW%" fail "copied board run missing bake_manifest.json: %BOARD_RUN%" & popd & exit /b 1)
+if not exist "%BOARD_RUN%\quality_report.json" (call "%JW%" fail "copied board run missing quality_report.json: %BOARD_RUN%" & popd & exit /b 1)
+powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; foreach ($req in @('bake_manifest.json','quality_report.json')) { $rp = Join-Path $env:BOARD_RUN $req; if (-not (Test-Path -LiteralPath $rp -PathType Leaf) -or (Get-Item -LiteralPath $rp).Length -le 0) { throw ('missing or empty copied manifest: ' + $rp) } }; $dst = Join-Path $env:BOARD_ROOT 'latest_run.txt'; $tmp = Join-Path $env:BOARD_ROOT ('latest_run.' + [guid]::NewGuid().ToString('N') + '.tmp'); $val = $env:BOARD_RUN + [Environment]::NewLine; try { [IO.File]::WriteAllText($tmp, $val, (New-Object Text.UTF8Encoding $false)); if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }; $got = ([IO.File]::ReadAllText($dst)).Trim(); if ($got -cne $env:BOARD_RUN) { throw 'pointer content mismatch' } } catch { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }; Write-Error $_.Exception.Message; exit 1 }"
 if errorlevel 1 (call "%JW%" fail "failed to atomically update latest_run.txt pointer to %BOARD_RUN%" & popd & exit /b 1)
 call "%JW%" note "Stage 1 immutable run published to %BOARD_RUN% and recorded in latest_run.txt"
 popd
 exit /b 0
+
+:preflight_py
+set "PREFLIGHT_RAN=1"
+"%JW_PIL%" -B -c "import PIL, numpy; print('PIL_NUMPY_OK', getattr(PIL, '__version__', 'ok'), getattr(numpy, '__version__', 'ok'))"
+exit /b %ERRORLEVEL%
+
+:step_sim
+set "STEP_RAN=1"
+set "PC_GPU_MODE=none"
+set "JW_STEP=combat vfx Mantaflow sim CPU" & set "JW_EXPECT=%B%\sim_receipt.json" & call "%JW%" run 3600 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase sim %ASSET_ARG%
+set "SIM_RC=%ERRORLEVEL%"
+set "PC_GPU_MODE="
+exit /b %SIM_RC%
+
+:step_render
+set "STEP_RAN=1"
+set "PC_GPU_SHARED_WHY=Stage 1 combat VFX 512px flipbook bake on RTX 5080 times nothing so it shares the GPU"
+set "PC_GPU_MODE=shared"
+set "JW_STEP=combat vfx Cycles render GPU" & set "JW_EXPECT=%B%\bake.json" & call "%JW%" run 7200 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase render --tile 512 --samples 32 %ASSET_ARG%
+set "RENDER_RC=%ERRORLEVEL%"
+set "PC_GPU_MODE="
+set "PC_GPU_SHARED_WHY="
+exit /b %RENDER_RC%
+
+:step_pack
+set "STEP_RAN=1"
+set "PC_GPU_MODE=none"
+set "JW_STEP=combat vfx pack and quality gate" & set "JW_EXPECT=%P%\bake_manifest.json;%P%\quality_report.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/combat_vfx_3563/pack_and_sheets.py "%B%" "%P%" %ASSET_ARG%
+set "PACK_RC=%ERRORLEVEL%"
+set "PC_GPU_MODE="
+exit /b %PACK_RC%
