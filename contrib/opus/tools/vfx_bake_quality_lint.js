@@ -598,24 +598,71 @@ function analyzeManifestText(relPath, rawText) {
   const units = [];
   const rootFallback = pickInherited(doc);
 
+  // Validate ALL declared collections before dispatch so a valid events or source.records
+  // collection can never mask a malformed sibling collection or bad owner/root fields.
+  const hasEventsKey = doc.events !== undefined;
+  const validEvents = hasEventsKey && isPlainObject(doc.events) && Object.keys(doc.events).length > 0;
+  const hasSourceRecordsKey = isPlainObject(doc.source) && doc.source.records !== undefined;
+  const validSourceRecords = hasSourceRecordsKey && (
+    (Array.isArray(doc.source.records) && doc.source.records.length > 0) ||
+    (isPlainObject(doc.source.records) && Object.keys(doc.source.records).length > 0)
+  );
+  const hasBakeRecordsKey = isPlainObject(doc.bake) && doc.bake.records !== undefined;
+  const validBakeRecords = hasBakeRecordsKey && (
+    (Array.isArray(doc.bake.records) && doc.bake.records.length > 0) ||
+    (isPlainObject(doc.bake.records) && Object.keys(doc.bake.records).length > 0)
+  );
+
+  const malformedCollections = [];
+  if (hasEventsKey && !validEvents) {
+    const got = doc.events === null ? 'null' : Array.isArray(doc.events) ? 'array' : (isPlainObject(doc.events) ? 'empty object' : typeof doc.events);
+    malformedCollections.push(`events: malformed events collection (expected non-empty JSON object, got ${got})`);
+  }
+  if (hasSourceRecordsKey && !validSourceRecords) {
+    const raw = doc.source.records;
+    const got = raw === null ? 'null' : Array.isArray(raw) ? 'empty array' : (isPlainObject(raw) ? 'empty object' : typeof raw);
+    malformedCollections.push(`source.records: malformed records collection (expected non-empty array or JSON object, got ${got})`);
+  }
+  if (hasBakeRecordsKey && !validBakeRecords) {
+    const raw = doc.bake.records;
+    const got = raw === null ? 'null' : Array.isArray(raw) ? 'empty array' : (isPlainObject(raw) ? 'empty object' : typeof raw);
+    malformedCollections.push(`bake.records: malformed records collection (expected non-empty array or JSON object, got ${got})`);
+  }
+
+  if (malformedCollections.length > 0) {
+    const violations = [
+      ...malformedCollections,
+      ...inspectObjectFields(doc, {}),
+    ];
+    if (isPlainObject(doc.source)) {
+      for (const v of inspectObjectFields(doc.source, rootFallback, 'source')) violations.push(v);
+    }
+    if (isPlainObject(doc.bake)) {
+      for (const v of inspectObjectFields(doc.bake, rootFallback, 'bake')) violations.push(v);
+    }
+    const nestedContainers = ['assets', 'atlases', 'flipbooks', 'surfaces', 'variants', 'sets'];
+    for (const containerKey of nestedContainers) {
+      const container = doc[containerKey];
+      if (!isPlainObject(container)) continue;
+      for (const childKey of Object.keys(container).sort()) {
+        for (const v of inspectObjectFields(container[childKey], {}, `${containerKey}.${childKey}`)) {
+          violations.push(v);
+        }
+      }
+    }
+    units.push({
+      id: posixPath,
+      relPath: posixPath,
+      kind: 'manifest',
+      sha256: sha256Canonical({ id: posixPath, doc }),
+      violations,
+    });
+    return units;
+  }
+
   // Case 1: Event registry (e.g. godot/fx/atlases/layer_pilots/registry.json)
   // Resolve mode/status/renderer per live event (event override wins over root fallback).
-  if (doc.events !== undefined) {
-    if (!isPlainObject(doc.events) || Object.keys(doc.events).length === 0) {
-      const got = doc.events === null ? 'null' : Array.isArray(doc.events) ? 'array' : (isPlainObject(doc.events) ? 'empty object' : typeof doc.events);
-      const violations = [
-        `events: malformed events collection (expected non-empty JSON object, got ${got})`,
-        ...inspectObjectFields(doc, {}),
-      ];
-      units.push({
-        id: posixPath,
-        relPath: posixPath,
-        kind: 'manifest',
-        sha256: sha256Canonical({ id: posixPath, doc }),
-        violations,
-      });
-      return units;
-    }
+  if (validEvents) {
     for (const eventKey of Object.keys(doc.events).sort()) {
       const eventObj = doc.events[eventKey];
       const id = `${posixPath}#${eventKey}`;
@@ -644,65 +691,43 @@ function analyzeManifestText(relPath, rawText) {
         violations,
       });
     }
-    return units;
-  }
-
-  // Case 2: Manifest with source.records or bake.records (Array or Object)
-  const recordOwner = isPlainObject(doc.source) && doc.source.records !== undefined
-    ? { owner: doc.source, key: 'source' }
-    : (isPlainObject(doc.bake) && doc.bake.records !== undefined ? { owner: doc.bake, key: 'bake' } : null);
-
-  if (recordOwner) {
-    const rawRecs = recordOwner.owner.records;
-    const hasRecords = (Array.isArray(rawRecs) && rawRecs.length > 0) ||
-      (isPlainObject(rawRecs) && Object.keys(rawRecs).length > 0);
-    if (!hasRecords) {
-      const got = rawRecs === null ? 'null' : Array.isArray(rawRecs) ? 'empty array' : (isPlainObject(rawRecs) ? 'empty object' : typeof rawRecs);
-      const violations = [
-        `${recordOwner.key}.records: malformed records collection (expected non-empty array or JSON object, got ${got})`,
-        ...inspectObjectFields(doc, {}),
-        ...inspectObjectFields(recordOwner.owner, rootFallback, recordOwner.key),
-      ];
-      const nestedContainers = ['assets', 'atlases', 'flipbooks', 'surfaces', 'variants', 'sets'];
-      for (const containerKey of nestedContainers) {
-        const container = doc[containerKey];
-        if (!isPlainObject(container)) continue;
-        for (const childKey of Object.keys(container).sort()) {
-          for (const v of inspectObjectFields(container[childKey], {}, `${containerKey}.${childKey}`)) {
-            violations.push(v);
-          }
-        }
+    if (!validSourceRecords && isPlainObject(doc.source)) {
+      const srcViolations = inspectObjectFields(doc.source, rootFallback, 'source');
+      if (srcViolations.length > 0) {
+        units.push({
+          id: `${posixPath}#source`,
+          relPath: posixPath,
+          kind: 'manifest',
+          sha256: sha256Canonical({ id: `${posixPath}#source`, entry: doc.source }),
+          violations: srcViolations,
+        });
       }
-      units.push({
-        id: posixPath,
-        relPath: posixPath,
-        kind: 'manifest',
-        sha256: sha256Canonical({ id: posixPath, doc }),
-        violations,
-      });
+    }
+    if (!validBakeRecords && isPlainObject(doc.bake)) {
+      const bakeViolations = inspectObjectFields(doc.bake, rootFallback, 'bake');
+      if (bakeViolations.length > 0) {
+        units.push({
+          id: `${posixPath}#bake`,
+          relPath: posixPath,
+          kind: 'manifest',
+          sha256: sha256Canonical({ id: `${posixPath}#bake`, entry: doc.bake }),
+          violations: bakeViolations,
+        });
+      }
+    }
+    if (!validSourceRecords && !validBakeRecords) {
       return units;
     }
+  }
 
-    const ownerFallback = { ...rootFallback, ...pickInherited(recordOwner.owner) };
-    const entries = [];
-    if (Array.isArray(rawRecs)) {
-      const baseCounts = new Map();
-      for (const rec of rawRecs) {
-        const b = isPlainObject(rec) ? String(rec.kind || rec.name || rec.variant || rec.id || '').trim() : '';
-        if (b) baseCounts.set(b, (baseCounts.get(b) || 0) + 1);
-      }
-      const usedKeys = new Set();
-      rawRecs.forEach((rec, idx) => {
-        entries.push([recordKeyFor(rec, idx, baseCounts, usedKeys), rec]);
-      });
-    } else {
-      for (const recKey of Object.keys(rawRecs).sort()) {
-        entries.push([recKey, rawRecs[recKey]]);
-      }
-    }
+  // Case 2: Manifest with source.records and/or bake.records (Array or Object)
+  const recordOwners = [];
+  if (validSourceRecords) recordOwners.push({ owner: doc.source, key: 'source' });
+  if (validBakeRecords) recordOwners.push({ owner: doc.bake, key: 'bake' });
 
+  if (recordOwners.length > 0) {
     const matchedSiblings = new Set();
-    const emittedIds = new Set();
+    const emittedIds = new Set(units.map(u => u.id));
     const pushUniqueUnit = (preferredId, unitBase) => {
       let finalId = preferredId;
       let violations = unitBase.violations;
@@ -716,24 +741,70 @@ function analyzeManifestText(relPath, rawText) {
       units.push({ ...unitBase, id: finalId, violations });
     };
 
-    for (const [recKey, rec] of entries) {
-      const id = `${posixPath}#${recKey}`;
-      const violations = inspectObjectFields(rec, ownerFallback);
-      const sibling = findSiblingAssetMeta(doc, recKey);
-      if (sibling) {
-        matchedSiblings.add(sibling);
-        for (const v of inspectObjectFields(sibling, {}, 'atlas')) violations.push(v);
+    for (let ownerIdx = 0; ownerIdx < recordOwners.length; ownerIdx++) {
+      const recordOwner = recordOwners[ownerIdx];
+      const rawRecs = recordOwner.owner.records;
+      const ownerFallback = { ...rootFallback, ...pickInherited(recordOwner.owner) };
+      const entries = [];
+      if (Array.isArray(rawRecs)) {
+        const baseCounts = new Map();
+        for (const rec of rawRecs) {
+          const b = isPlainObject(rec) ? String(rec.kind || rec.name || rec.variant || rec.id || '').trim() : '';
+          if (b) baseCounts.set(b, (baseCounts.get(b) || 0) + 1);
+        }
+        const usedKeys = new Set();
+        rawRecs.forEach((rec, idx) => {
+          entries.push([recordKeyFor(rec, idx, baseCounts, usedKeys), rec]);
+        });
+      } else {
+        for (const recKey of Object.keys(rawRecs).sort()) {
+          entries.push([recKey, rawRecs[recKey]]);
+        }
       }
-      const { resolved, inheritedFrom } = resolveWithFallback(rec, ownerFallback);
-      const appliedInherited = {};
-      for (const k of Object.keys(inheritedFrom)) appliedInherited[k] = resolved[k];
 
-      pushUniqueUnit(id, {
-        relPath: posixPath,
-        kind: 'manifest',
-        sha256: sha256Canonical({ id, inherited: appliedInherited, record: rec, atlas: sibling }),
-        violations,
-      });
+      for (const [recKey, rec] of entries) {
+        const qualifiedKey = ownerIdx === 0 && !validEvents ? recKey : `${recordOwner.key}:${recKey}`;
+        const id = `${posixPath}#${qualifiedKey}`;
+        const violations = inspectObjectFields(rec, ownerFallback);
+        const sibling = findSiblingAssetMeta(doc, recKey);
+        if (sibling) {
+          matchedSiblings.add(sibling);
+          for (const v of inspectObjectFields(sibling, {}, 'atlas')) violations.push(v);
+        }
+        const { resolved, inheritedFrom } = resolveWithFallback(rec, ownerFallback);
+        const appliedInherited = {};
+        for (const k of Object.keys(inheritedFrom)) appliedInherited[k] = resolved[k];
+
+        pushUniqueUnit(id, {
+          relPath: posixPath,
+          kind: 'manifest',
+          sha256: sha256Canonical({ id, inherited: appliedInherited, record: rec, atlas: sibling }),
+          violations,
+        });
+      }
+    }
+
+    if (!validSourceRecords && isPlainObject(doc.source)) {
+      const srcViolations = inspectObjectFields(doc.source, rootFallback, 'source');
+      if (srcViolations.length > 0) {
+        pushUniqueUnit(`${posixPath}#source`, {
+          relPath: posixPath,
+          kind: 'manifest',
+          sha256: sha256Canonical({ id: `${posixPath}#source`, entry: doc.source }),
+          violations: srcViolations,
+        });
+      }
+    }
+    if (!validBakeRecords && isPlainObject(doc.bake)) {
+      const bakeViolations = inspectObjectFields(doc.bake, rootFallback, 'bake');
+      if (bakeViolations.length > 0) {
+        pushUniqueUnit(`${posixPath}#bake`, {
+          relPath: posixPath,
+          kind: 'manifest',
+          sha256: sha256Canonical({ id: `${posixPath}#bake`, entry: doc.bake }),
+          violations: bakeViolations,
+        });
+      }
     }
 
     // Scan unmatched atlas/variant/surface/flipbook/asset/set entries even when record names do not match container keys
@@ -994,7 +1065,16 @@ function verifyAllowlistBaseline({ root, allowlist, baselinePath = '', gitPin = 
       };
     }
     baseCommit = parentCommit;
-    if (tryGitText(gitRoot, ['cat-file', '-t', `${resolvedBase}:${ALLOWLIST_REL}`]) === 'blob') {
+    const headTreeEntry = tryGitText(gitRoot, ['ls-tree', resolvedBase, '--', ALLOWLIST_REL]);
+    if (headTreeEntry === null) {
+      return {
+        errors: [
+          `[BASELINE-UNPROVABLE] cannot inspect ${ALLOWLIST_REL} in trusted commit ${resolvedBase.slice(0, 10)} tree`,
+        ],
+        mode: 'unreadable-baseline-tree',
+      };
+    }
+    if (headTreeEntry.length > 0) {
       headAllowCommit = resolvedBase;
     }
   }
@@ -1002,16 +1082,41 @@ function verifyAllowlistBaseline({ root, allowlist, baselinePath = '', gitPin = 
   const headErrors = [];
   if (headAllowCommit) {
     const headAllowBuf = tryGitBuffer(gitRoot, ['show', `${headAllowCommit}:${ALLOWLIST_REL}`]);
-    if (headAllowBuf) {
-      const headAllow = parseAllowlistDoc(JSON.parse(headAllowBuf.toString('utf8')), `${headAllowCommit.slice(0, 10)}:${ALLOWLIST_REL}`);
-      for (const e of compareAllowlistToBaseline(allowlist, headAllow, `${headAllowCommit.slice(0, 10)}:${ALLOWLIST_REL}`)) {
-        headErrors.push(e);
-      }
+    if (!headAllowBuf) {
+      return {
+        errors: [
+          `[BASELINE-UNPROVABLE] allowlist ${ALLOWLIST_REL} is listed in ${headAllowCommit.slice(0, 10)} tree ` +
+          `but its blob could not be read`,
+        ],
+        mode: 'unreadable-baseline-blob',
+      };
+    }
+    const headAllow = parseAllowlistDoc(JSON.parse(headAllowBuf.toString('utf8')), `${headAllowCommit.slice(0, 10)}:${ALLOWLIST_REL}`);
+    for (const e of compareAllowlistToBaseline(allowlist, headAllow, `${headAllowCommit.slice(0, 10)}:${ALLOWLIST_REL}`)) {
+      headErrors.push(e);
     }
   }
 
-  const baseAllowBuf = tryGitBuffer(gitRoot, ['show', `${baseCommit}:${ALLOWLIST_REL}`]);
-  if (baseAllowBuf) {
+  const baseTreeEntry = tryGitText(gitRoot, ['ls-tree', baseCommit, '--', ALLOWLIST_REL]);
+  if (baseTreeEntry === null) {
+    return {
+      errors: [
+        `[BASELINE-UNPROVABLE] cannot inspect ${ALLOWLIST_REL} in trusted base ${baseCommit.slice(0, 10)} tree`,
+      ],
+      mode: 'unreadable-baseline-tree',
+    };
+  }
+  if (baseTreeEntry.length > 0) {
+    const baseAllowBuf = tryGitBuffer(gitRoot, ['show', `${baseCommit}:${ALLOWLIST_REL}`]);
+    if (!baseAllowBuf) {
+      return {
+        errors: [
+          `[BASELINE-UNPROVABLE] allowlist ${ALLOWLIST_REL} is listed in trusted base ${baseCommit.slice(0, 10)} tree ` +
+          `but its blob could not be read`,
+        ],
+        mode: 'unreadable-baseline-blob',
+      };
+    }
     const baseAllow = parseAllowlistDoc(JSON.parse(baseAllowBuf.toString('utf8')), `${baseCommit.slice(0, 10)}:${ALLOWLIST_REL}`);
     const errors = [
       ...compareAllowlistToBaseline(allowlist, baseAllow, `${baseCommit.slice(0, 10)}:${ALLOWLIST_REL}`),

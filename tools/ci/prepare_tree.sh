@@ -17,9 +17,11 @@ if [ "$GITHUB_REF" = refs/heads/main ]; then
     }
     if ! fetch_main_parent; then sleep 5; fetch_main_parent; fi
   fi
-  if git rev-parse -q --verify "$PINNED_MAIN~1^{commit}" >/dev/null 2>&1 &&
-      git cat-file -e "$PINNED_MAIN~1:contrib/opus/tools/vfx_legacy_stub_allowlist.json" 2>/dev/null; then
-    git show "$PINNED_MAIN~1:contrib/opus/tools/vfx_legacy_stub_allowlist.json" >/dev/null
+  if git rev-parse -q --verify "$PINNED_MAIN~1^{commit}" >/dev/null 2>&1; then
+    allow_entry=$(git ls-tree "$PINNED_MAIN~1" -- contrib/opus/tools/vfx_legacy_stub_allowlist.json)
+    if [ -n "$allow_entry" ]; then
+      git show "$PINNED_MAIN~1:contrib/opus/tools/vfx_legacy_stub_allowlist.json" >/dev/null
+    fi
   fi
   merged=$PINNED_MAIN
 else

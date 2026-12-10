@@ -766,14 +766,37 @@ test('8e. Artoo & Codex regression: shallow main with CI_PLAN_MAIN=HEAD fails cl
     assert.equal(resBootstrapMain.ok, true, 'first-install commit on main must bootstrap-verify against HEAD~1: ' + resBootstrapMain.errors.join('\n'));
     assert.equal(resBootstrapMain.baselineMode, 'git-bootstrap-tree');
 
-    // 4. prepare_tree.sh on a depth-1 shallow refs/heads/main checkout fetches depth=2 and hydrates prior allowlist blob.
+    // 4. prepare_tree.sh on a depth-1 shallow refs/heads/main checkout fetches depth=2 and hydrates a DISTINCT
+    //    parent allowlist blob (burn-down commit), proving offline lint PASSES even with lazy fetch broken!
     git(originDir, 'checkout', '-q', 'main');
-    git(originDir, 'reset', '--hard', c2);
-    writeFixtureFile(originDir, 'README.md', 'clean follow-up commit on main\n');
-    git(originDir, 'add', 'README.md');
-    git(originDir, 'commit', '-qm', 'clean main push');
+    git(originDir, 'reset', '--hard', c1);
+    writeFixtureFile(originDir, 'godot/fx/atlases/death/second_stub/bake.json', JSON.stringify({ mode: 'cpu-smoke', tile_px: 128 }));
+    const secondUnit = lint.scanAtlases(originDir).unitsById.get('godot/fx/atlases/death/second_stub/bake.json');
+    assert.ok(secondUnit && secondUnit.violations.length > 0);
+    const twoStubAllow = {
+      schema_version: 1,
+      entries: [
+        { id: oldUnit.id, kind: 'manifest', issue: 3562, sha256: oldUnit.sha256, reason: 'legacy stub 1' },
+        { id: secondUnit.id, kind: 'manifest', issue: 3562, sha256: secondUnit.sha256, reason: 'legacy stub 2' },
+      ],
+    };
+    writeFixtureFile(originDir, allowRel, JSON.stringify(twoStubAllow, null, 2));
+    git(originDir, 'add', '.');
+    git(originDir, 'commit', '-qm', 'parent with 2 allowlist entries');
+    const cTwoAllow = git(originDir, 'rev-parse', 'HEAD');
+
+    // Follow-up burn-down commit replaces second_stub and shrinks the allowlist (distinct blob from HEAD~1!).
+    writeFixtureFile(originDir, 'godot/fx/atlases/death/second_stub/bake.json', JSON.stringify({ mode: 'optix-full', tile_px: 512, samples: 32 }));
+    writeFixtureFile(originDir, allowRel, JSON.stringify(baseAllowDoc, null, 2));
+    git(originDir, 'add', '.');
+    git(originDir, 'commit', '-qm', 'burn down second stub on main');
     const cClean = git(originDir, 'rev-parse', 'HEAD');
     const cCleanTree = git(originDir, 'rev-parse', 'HEAD^{tree}');
+    assert.notEqual(
+      git(originDir, 'rev-parse', `${cTwoAllow}:${allowRel}`),
+      git(originDir, 'rev-parse', `${cClean}:${allowRel}`),
+      'parent and child allowlist blobs must be distinct for partial-clone hydration proof'
+    );
     git(originDir, 'config', 'uploadpack.allowFilter', 'true');
     git(originDir, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
 
@@ -798,13 +821,29 @@ test('8e. Artoo & Codex regression: shallow main with CI_PLAN_MAIN=HEAD fails cl
     });
     assert.ifError(prepRes.error);
     assert.equal(prepRes.status, 0, 'prepare_tree.sh failed on shallow main:\n' + prepRes.stdout + prepRes.stderr);
+    // Break origin URL so any unhydrated lazy fetch MUST fail instead of masking missing hydration!
+    git(shallowPrep, 'remote', 'set-url', 'origin', pathToFileURL(path.join(tmpDir, 'missing_origin')).href);
     const resAfterPrep = lint.runLint({
       root: shallowPrep,
       allowlistPath: path.join(shallowPrep, ...allowRel.split('/')),
       gitPin: cClean,
     });
-    assert.equal(resAfterPrep.ok, true, 'after prepare_tree.sh, main push must pass against HEAD~1: ' + resAfterPrep.errors.join('\n'));
+    assert.equal(resAfterPrep.ok, true, 'after prepare_tree.sh, offline main burn-down must pass from hydrated HEAD~1 blob: ' + resAfterPrep.errors.join('\n'));
     assert.equal(resAfterPrep.baselineMode, 'git-allowlist');
+
+    // 5. Partial clone WITHOUT parent blob hydration and broken origin MUST fail closed [BASELINE-UNPROVABLE],
+    //    NEVER falling back to git-bootstrap-tree when ALLOWLIST_REL is listed in HEAD~1's tree!
+    const unhydratedClone = path.join(tmpDir, 'unhydrated_clone');
+    git(tmpDir, 'clone', '-q', '--no-local', '--depth=2', '--filter=blob:none', pathToFileURL(originDir).href, unhydratedClone);
+    git(unhydratedClone, 'remote', 'set-url', 'origin', pathToFileURL(path.join(tmpDir, 'missing_origin')).href);
+    const resUnhydrated = lint.runLint({
+      root: unhydratedClone,
+      allowlistPath: path.join(unhydratedClone, ...allowRel.split('/')),
+      gitPin: cClean,
+    });
+    assert.equal(resUnhydrated.ok, false, 'unreadable listed baseline allowlist blob must fail closed');
+    assert.equal(resUnhydrated.baselineMode, 'unreadable-baseline-blob');
+    assert.match(resUnhydrated.errors.join('\n'), /\[BASELINE-UNPROVABLE\]/i);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -882,6 +921,32 @@ test('8g. Codex regression: malformed null/empty events or records collections f
     const r4 = runCli(root, 'none');
     assert.equal(r4.status, 1, r4.output);
     assert.match(r4.output, /events: malformed events collection \(expected non-empty JSON object, got empty object\)/i, r4.output);
+  });
+  // Codex r3 regression: valid events must NOT mask malformed source.records (with bad source.mode),
+  // and valid source.records must NOT mask malformed bake.records (with bad bake.mode).
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify({
+      events: {
+        valid_ev: { mode: 'optix-full', tile_px: 512, samples: 32 },
+      },
+      source: { mode: 'cpu-smoke', records: null },
+    }));
+    const r5 = runCli(root, 'none');
+    assert.equal(r5.status, 1, r5.output);
+    assert.match(r5.output, /source\.records: malformed records collection/i, r5.output);
+    assert.match(r5.output, /source\.mode="cpu-smoke" forbidden/i, r5.output);
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/mixed_records_manifest.json', JSON.stringify({
+      source: {
+        records: [{ name: 'ok_rec', mode: 'optix-full', tile: 512, samples: 32 }],
+      },
+      bake: { mode: 'cpu-smoke', records: [] },
+    }));
+    const r6 = runCli(root, 'none');
+    assert.equal(r6.status, 1, r6.output);
+    assert.match(r6.output, /bake\.records: malformed records collection/i, r6.output);
+    assert.match(r6.output, /bake\.mode="cpu-smoke" forbidden/i, r6.output);
   });
 });
 
