@@ -928,6 +928,7 @@ void craters_ice_tier(vec3 d, vec4 ice_f, float scale, float dens_max, float off
 							float s_pr = sqrt(0.085);
 							peak += exp(-sqrt(ur * ur + 0.085) + s_pr) * r_arc * (0.48 + 0.82 * ice_f.z) * 0.105 * ring_k;
 						}
+						peak *= (1.0 - smoothstep(0.60, 0.72, u));
 					}
 
 					ch = (bowl + rim_h + terrace + wall_gully + floor_h + peak) * safe_fade;
