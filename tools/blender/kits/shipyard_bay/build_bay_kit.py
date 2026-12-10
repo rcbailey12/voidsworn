@@ -1,13 +1,16 @@
 """Build, paint, and export the authored zero-G orbital shipyard bay kit (issue 3598, refs 3296, 2910).
 
-Bakes repeating 1024x1024 PBR tiles directly from the Sunward Crusade Run 3B ship
+Bakes repeating seamless PBR tiles directly from the Sunward Crusade Run 3B ship
 paint stack (tools/blender/kits/voidsworn/stack.py via tools/blender/kits/shared/paint_stack.py),
-adds seamless forged-iron hammered grain, per-plate value contrast, riveted seams,
-brushed wear, and carbon soot streaks, bakes a 4x4 multi-tone Run 3B recessed viewport
-emission atlas directly through voidsworn/stack.py sun_window_nodes() (peak <= 0.70,
-smoked obsidian-bronze glass finish), builds all 15 zero-G orbital bay parts from
-tools/blender/kits/shipyard_bay/parts.py, computes per-part 3D BVH cavity AO and bevel
-edge wear into COLOR_0 (bay_wear), and exports godot/assets/shipyard/shipyard_bay_kit.glb.
+adds authentic seamless forged-iron hammered grain, brushed bronze/gold patina,
+and subtle micro-roughness/AO wear (zero texture-only construction stamps per R549;
+all seams, flanges, louvers, hatches, mullions, and bolts are real 3D geometry in parts.py),
+bakes a 4x4 multi-tone Run 3B recessed viewport emission atlas directly through
+voidsworn/stack.py sun_window_nodes() (peak <= 0.70, smoked obsidian-bronze glass finish),
+builds all 15 zero-G orbital bay parts from tools/blender/kits/shipyard_bay/parts.py,
+computes per-part 3D BVH cavity AO and bevel edge wear into COLOR_0 (bay_wear), and exports
+godot/assets/shipyard/shipyard_bay_kit.glb with lossless PNG normal, ORM, and window maps
+(RULEBOOK 3.14).
 
 Run strictly on CPU (PC_GPU_MODE=none) or via tmo.bat on Ryan's PC:
   Full bake + export (CPU):
@@ -21,6 +24,7 @@ import argparse
 import importlib.util
 import json
 import math
+import struct
 import sys
 from pathlib import Path
 
@@ -43,9 +47,10 @@ for p in (HERE, SHARED, R209):
 import paint_stack as PS  # noqa: E402
 import parts as BAY_PARTS  # noqa: E402
 
-RES = 1024
+ALBEDO_RES = 1024
+DATA_RES = 512   # lossless PNG resolution for seamless normal and packed ORM tiles (~410 texels/bay-unit)
 WIN_RES = 512
-TILE_WORLD = 1.25  # world repeat scale in bay units (~820 texels/unit)
+TILE_WORLD = 1.25  # world repeat scale in bay units
 
 # Each bay structural material maps to a real Sunward Run 3B voidsworn/stack.py zone.
 # Six PBR tile sets total (matching prior count so GLB size stays lean under ~3.0 MiB).
@@ -90,18 +95,6 @@ def load_voidsworn_stack():
     return mod
 
 
-def _periodic_blur(arr, passes=4):
-    """Fast wrap-around box blur in pure NumPy (zero external image library dependency)."""
-    out = arr.astype(np.float32, copy=True)
-    for _ in range(passes):
-        out = (
-            out
-            + np.roll(out, 1, axis=0) + np.roll(out, -1, axis=0)
-            + np.roll(out, 1, axis=1) + np.roll(out, -1, axis=1)
-        ) * 0.2
-    return out
-
-
 def _make_seamless(arr):
     """Blend a baked procedural coupon with its half-shifted copy via smooth raised-cosine weights."""
     n = arr.shape[0]
@@ -132,163 +125,89 @@ def _periodic_fbm(xx, yy, seed=0):
     return acc / max(total, 1e-6)
 
 
-def _add_service_details(zone_name, style, albedo, orm, normal, bare_lin):
-    """Layer Sunward Run 3B forged-iron hammered grain, per-plate contrast, seams, rivets, wear, and soot.
+def _add_forged_material_grain(zone_name, style, albedo, orm, normal, bare_lin):
+    """Layer authentic seamless Sunward Run 3B forged-iron grain, brushed patina, and micro-wear.
 
+    Strictly zero texture-only construction stamps (R549): no painted hatches, louvres,
+    panel grid lines, checkerboard plates, or painted rivets. Every structural seam, flange,
+    louvre, mullion, and bolt lives on the 3D geometry in parts.py.
     All procedural patterns are own work dedicated CC0 (RULEBOOK 5.13).
     """
-    n = albedo.shape[0]
-    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32) / float(n)
-    height = np.zeros((n, n), dtype=np.float32)
-    rivet_mask = np.zeros((n, n), dtype=np.float32)
-    plate_step = np.ones((n, n), dtype=np.float32)
+    n_alb = albedo.shape[0]
+    n_dat = orm.shape[0]
+    yy_a, xx_a = np.mgrid[0:n_alb, 0:n_alb].astype(np.float32) / float(n_alb)
+    yy_d, xx_d = np.mgrid[0:n_dat, 0:n_dat].astype(np.float32) / float(n_dat)
 
-    def h_line(y0, w_px, depth):
-        dist = np.abs(((yy - y0 + 0.5) % 1.0) - 0.5) * n
-        mask = np.clip(1.0 - dist / max(w_px, 1.0), 0.0, 1.0)
-        return -depth * (mask * mask)
-
-    def v_line(x0, w_px, depth):
-        dist = np.abs(((xx - x0 + 0.5) % 1.0) - 0.5) * n
-        mask = np.clip(1.0 - dist / max(w_px, 1.0), 0.0, 1.0)
-        return -depth * (mask * mask)
-
-    def rect_seam(x0, y0, x1, y1, w_px, depth):
-        dx0 = np.abs(xx - x0) * n
-        dx1 = np.abs(xx - x1) * n
-        dy0 = np.abs(yy - y0) * n
-        dy1 = np.abs(yy - y1) * n
-        in_x = (xx >= x0 - w_px / n) & (xx <= x1 + w_px / n)
-        in_y = (yy >= y0 - w_px / n) & (yy <= y1 + w_px / n)
-        edge = np.minimum(
-            np.where(in_y, np.minimum(dx0, dx1), 1e6),
-            np.where(in_x, np.minimum(dy0, dy1), 1e6),
-        )
-        m = np.clip(1.0 - edge / max(w_px, 1.0), 0.0, 1.0)
-        return -depth * (m * m)
-
-    def add_rivets(xs, ys, rad_px=3.2):
-        nonlocal height, rivet_mask
-        for rx in xs:
-            dx = (((xx - rx + 0.5) % 1.0) - 0.5) * n
-            for ry in ys:
-                dy = (((yy - ry + 0.5) % 1.0) - 0.5) * n
-                r = np.hypot(dx, dy)
-                dome = np.clip(1.0 - (r / rad_px) ** 2, 0.0, 1.0)
-                ring = np.exp(-((r - rad_px * 1.15) / 1.4) ** 2)
-                height += dome * 0.0032 - ring * 0.0016
-                rivet_mask = np.maximum(rivet_mask, dome)
-
-    # Hammered forged-iron breakup matching Sunward Run 3B colour_grain + fine relief grain
     seed = sum(ord(ch) for ch in zone_name)
-    hammer_macro = _periodic_fbm(xx, yy, seed=seed)
-    hammer_fine = _periodic_fbm((xx * 3.0) % 1.0, (yy * 3.0) % 1.0, seed=seed + 19)
 
-    # Primary forged plate courses & per-plate value stepping (Sunward Run 3B CONTRAST_PILOT feel)
-    if style == 'plate':
-        for y0 in (0.0, 0.5):
-            height = np.minimum(height, h_line(y0, 4.8, 0.0068))
-        for x0 in (0.0, 0.25, 0.5, 0.75):
-            height = np.minimum(height, v_line(x0, 4.2, 0.0060))
-        # Subtle interlocking forged-plate tonal stepping across the 4x2 plate grid
-        px_id = np.floor(xx * 4.0).astype(np.int32)
-        py_id = np.floor(yy * 2.0).astype(np.int32)
-        lut = np.array([
-            [0.90, 1.08, 0.94, 1.04],
-            [1.06, 0.91, 1.10, 0.95],
-        ], dtype=np.float32)
-        plate_step = lut[py_id % 2, px_id % 4]
-        # Recessed inspection hatches + louvre baffle slots inside alternate bays
-        height = np.minimum(height, rect_seam(0.05, 0.07, 0.20, 0.43, 3.4, 0.0052))
-        height = np.minimum(height, rect_seam(0.55, 0.57, 0.71, 0.91, 3.4, 0.0052))
-        for sy in np.linspace(0.61, 0.85, 7):
-            height = np.minimum(height, rect_seam(0.58, sy, 0.68, sy + 0.012, 2.2, 0.0046))
-        rx = np.linspace(0.025, 0.975, 16)
-        add_rivets(rx, (0.022, 0.478, 0.522, 0.978), rad_px=3.1)
-    elif style in ('girder', 'worked'):
-        for y0 in (0.0, 0.25, 0.5, 0.75):
-            height = np.minimum(height, h_line(y0, 3.8, 0.0050))
-        for x0 in (0.0, 0.5):
-            height = np.minimum(height, v_line(x0, 3.8, 0.0046))
-        py_id = np.floor(yy * 4.0).astype(np.int32)
-        px_id = np.floor(xx * 2.0).astype(np.int32)
-        lut = np.array([[0.93, 1.06], [1.05, 0.92], [0.96, 1.08], [1.04, 0.94]], dtype=np.float32)
-        plate_step = lut[py_id % 4, px_id % 2]
-        add_rivets(np.linspace(0.04, 0.96, 12), (0.03, 0.22, 0.53, 0.72), rad_px=3.2)
-    elif style in ('bronze', 'gold'):
-        # Cast & oil-rubbed Sunward bronze/gold hardware seams and fine chamfer grooves
-        for y0 in (0.0, 0.5):
-            height = np.minimum(height, h_line(y0, 3.6, 0.0046))
-        for x0 in (0.0, 0.5):
-            height = np.minimum(height, v_line(x0, 3.6, 0.0042))
-        px_id = np.floor(xx * 2.0).astype(np.int32)
-        py_id = np.floor(yy * 2.0).astype(np.int32)
-        lut = np.array([[0.94, 1.05], [1.04, 0.95]], dtype=np.float32)
-        plate_step = lut[py_id % 2, px_id % 2]
-        add_rivets(np.linspace(0.06, 0.94, 8), (0.03, 0.47, 0.53, 0.97), rad_px=2.8)
-    else:
-        for y0 in (0.0, 0.5):
-            height = np.minimum(height, h_line(y0, 3.5, 0.0040))
-        for x0 in (0.0, 0.5):
-            height = np.minimum(height, v_line(x0, 3.5, 0.0040))
+    def forged_fields(xx, yy):
+        macro = _periodic_fbm(xx, yy, seed=seed)
+        fine = _periodic_fbm((xx * 3.0) % 1.0, (yy * 3.0) % 1.0, seed=seed + 19)
+        patina = _periodic_fbm(xx, yy, seed=seed + 53)
+        brush = (
+            0.016 * np.sin(xx * math.tau * 84.0 + 0.55 * np.sin(yy * math.tau * 4.0))
+            + 0.009 * np.sin(xx * math.tau * 188.0 - 0.35 * np.sin(yy * math.tau * 8.0))
+        ).astype(np.float32)
+        return macro, fine, patina, brush
 
-    # Brushed directional forged grain + hammered iron normal relief
-    brush = (
-        0.018 * np.sin(xx * math.tau * 96.0 + 0.6 * np.sin(yy * math.tau * 4.0))
-        + 0.010 * np.sin(xx * math.tau * 210.0 - 0.4 * np.sin(yy * math.tau * 9.0))
+    macro_a, fine_a, patina_a, brush_a = forged_fields(xx_a, yy_a)
+    macro_d, fine_d, patina_d, brush_d = forged_fields(xx_d, yy_d)
+
+    # Continuous hammered forged-iron / brushed bronze-gold micro-relief (no painted seams or stamps)
+    hammer_amp = 0.0019 if style in ('plate', 'girder') else (
+        0.0013 if style in ('worked', 'bronze', 'gold') else 0.0009
+    )
+    height_d = (
+        brush_d * 0.00050
+        + macro_d * hammer_amp
+        + fine_d * (hammer_amp * 0.58)
     ).astype(np.float32)
-    hammer_amp = 0.0018 if style in ('plate', 'girder') else (0.0012 if style in ('worked', 'bronze', 'gold') else 0.0009)
-    height += brush * 0.00055 + hammer_macro * hammer_amp + hammer_fine * (hammer_amp * 0.55)
 
-    # Deeper carbon-soot shoulders along seams + sparse soot streaks trailing from joints
-    cavity = (height < -0.0016).astype(np.float32)
-    residue = _periodic_blur(cavity, passes=11)
-    residue = np.clip(residue * 2.6, 0.0, 1.0)
-
-    streaks = np.zeros((n, n), dtype=np.float32)
-    for sx, sy, amp in ((0.05, 0.43, 0.24), (0.25, 0.50, 0.18), (0.55, 0.91, 0.26), (0.75, 0.0, 0.18)):
-        dx = (((xx - sx + 0.5) % 1.0) - 0.5)
-        dy = (yy - sy) % 1.0
-        trail = np.exp(-((dx / 0.014) ** 2)) * np.exp(-dy * 4.8) * np.clip(dy * 18.0, 0.0, 1.0)
-        streaks += trail * amp
-    streaks = np.clip(streaks, 0.0, 0.48)
-
-    # Normal perturbation from seamless height gradient (rich Sunward Run 3B relief)
-    gx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) / (2.0 * TILE_WORLD / n)
-    gy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) / (2.0 * TILE_WORLD / n)
+    # Normal perturbation from seamless forged height gradient
+    gx = (np.roll(height_d, -1, axis=1) - np.roll(height_d, 1, axis=1)) / (2.0 * TILE_WORLD / n_dat)
+    gy = (np.roll(height_d, -1, axis=0) - np.roll(height_d, 1, axis=0)) / (2.0 * TILE_WORLD / n_dat)
     nv = normal[..., :3] * 2.0 - 1.0
-    nv[..., 0] -= gx * 1.15
-    nv[..., 1] -= gy * 1.15
+    nv[..., 0] -= gx * 1.12
+    nv[..., 1] -= gy * 1.12
     nv /= np.maximum(np.linalg.norm(nv, axis=2, keepdims=True), 1e-6)
     normal_out = normal.copy()
     normal_out[..., :3] = np.clip(nv * 0.5 + 0.5, 0.0, 1.0)
 
-    # Albedo: per-plate value stepping, forged hammer tone breakup, deep carbon soot, crisp seam-lip glints
-    albedo_out = albedo.copy()
-    recess_dark = cavity * 0.54
-    colour_grain_amp = 0.22 if style in ('plate', 'girder') else (0.14 if style in ('bronze', 'gold', 'worked') else 0.08)
-    hammer_tone = 1.0 + hammer_macro * colour_grain_amp
-    mod = plate_step * hammer_tone * (1.0 - recess_dark) * (1.0 - residue * 0.42) * (1.0 - streaks) + brush
-    albedo_out[..., :3] *= np.clip(mod, 0.10, 1.32)[..., None]
+    # Continuous micro-trough soot/tarnish and micro-crest burnish derived strictly from hammered grain
+    micro_dip_a = np.clip(-macro_a * 0.72 - fine_a * 0.28, 0.0, 1.0)
+    micro_crest_a = np.clip(macro_a * 0.68 + fine_a * 0.32, 0.0, 1.0)
+    micro_dip_d = np.clip(-macro_d * 0.72 - fine_d * 0.28, 0.0, 1.0)
+    micro_crest_d = np.clip(macro_d * 0.68 + fine_d * 0.32, 0.0, 1.0)
 
-    # Bare worked-metal lip wear along chamfered plate edges and domed rivet crowns
-    lip_wear = np.clip(np.hypot(gx, gy) * 0.11, 0.0, 0.24) + rivet_mask * 0.28
+    # Albedo: Run 3B forged colour_grain breakup + subtle brushed patina (zero stamped geometry)
+    albedo_out = albedo.copy()
+    colour_grain_amp = 0.22 if style in ('plate', 'girder') else (
+        0.15 if style in ('bronze', 'gold', 'worked') else 0.08
+    )
+    hammer_tone = 1.0 + macro_a * colour_grain_amp + fine_a * (colour_grain_amp * 0.28)
     if style in ('bronze', 'gold'):
-        # Oil-rubbed bronze/gold wears toward warm burnished highlight, never cold grey
-        bare_arr = np.clip(albedo_out[..., :3] * 1.38 + np.array([0.06, 0.035, 0.012], dtype=np.float32), 0.0, 1.0)
-        albedo_out[..., :3] = albedo_out[..., :3] * (1.0 - lip_wear[..., None] * 0.65) + bare_arr * (lip_wear[..., None] * 0.65)
+        # Oil-rubbed Sunward bronze/gold patina: deeper warm tarnish in micro-dips, burnished crests
+        patina_mod = 1.0 + patina_a * 0.10 - micro_dip_a * 0.14
+        albedo_out[..., :3] *= np.clip(hammer_tone * patina_mod + brush_a, 0.22, 1.24)[..., None]
+        burnish = micro_crest_a * 0.16
+        warm_hi = np.clip(albedo_out[..., :3] * 1.28 + np.array([0.045, 0.026, 0.008], dtype=np.float32), 0.0, 1.0)
+        albedo_out[..., :3] = albedo_out[..., :3] * (1.0 - burnish[..., None]) + warm_hi * burnish[..., None]
     else:
-        bare_arr = np.asarray(bare_lin, dtype=np.float32)
-        albedo_out[..., :3] = albedo_out[..., :3] * (1.0 - lip_wear[..., None]) + bare_arr * lip_wear[..., None]
+        soot_mod = 1.0 - micro_dip_a * (0.20 if style != 'dark' else 0.12)
+        albedo_out[..., :3] *= np.clip(hammer_tone * soot_mod + brush_a, 0.18, 1.24)[..., None]
+        if style in ('plate', 'girder', 'worked'):
+            crest_wear = micro_crest_a * (0.14 if style == 'worked' else 0.08)
+            bare_arr = np.asarray(bare_lin, dtype=np.float32)
+            albedo_out[..., :3] = albedo_out[..., :3] * (1.0 - crest_wear[..., None]) + bare_arr * crest_wear[..., None]
     albedo_out[..., :3] = np.clip(albedo_out[..., :3], 0.0, 1.0)
 
     # ORM: R=AO, G=Roughness, B=Metallic (Sunward Run 3B satin/worked PBR split)
     orm_out = orm.copy()
-    orm_out[..., 0] = np.clip(orm_out[..., 0] * (1.0 - cavity * 0.50 - residue * 0.34), 0.36, 1.0)
-    rough_plate_var = (1.0 - plate_step) * 0.45 + hammer_macro * 0.06
-    rough_shift = -0.10 if style in ('bronze', 'gold') else 0.0
-    orm_out[..., 1] = np.clip(orm_out[..., 1] + rough_shift + rough_plate_var + residue * 0.18 + streaks * 0.20 - lip_wear * 0.24, 0.16, 0.94)
-    orm_out[..., 2] = np.clip(orm_out[..., 2] * (1.0 - residue * 0.28) + rivet_mask * 0.22, 0.0, 0.96)
+    orm_out[..., 0] = np.clip(orm_out[..., 0] * (1.0 - micro_dip_d * 0.18), 0.62, 1.0)
+    rough_shift = -0.09 if style in ('bronze', 'gold') else 0.0
+    rough_var = micro_dip_d * 0.11 - micro_crest_d * 0.08 + patina_d * 0.045
+    orm_out[..., 1] = np.clip(orm_out[..., 1] + rough_shift + rough_var, 0.16, 0.94)
+    orm_out[..., 2] = np.clip(orm_out[..., 2] * (1.0 - micro_dip_d * 0.08) + micro_crest_d * 0.04, 0.0, 0.96)
     return albedo_out, orm_out, normal_out
 
 
@@ -418,7 +337,7 @@ def bake_tiles(tiles_dir: Path, samples: int = 8, use_cpu: bool = True):
     S = S_raw.for_ship('V18_51')
     S.LAYERS = dict(S.LAYERS, mottle_range=0.02, side_dark=0.0)
     dev = _set_cycles_device(samples, use_cpu)
-    print(f'[bay_kit] tile bake device: {dev}, res={RES}, samples={samples}', flush=True)
+    print(f'[bay_kit] tile bake device: {dev}, albedo={ALBEDO_RES}, data={DATA_RES}, samples={samples}', flush=True)
 
     trim_rows = S.trim_sheet()
     tiles = {k: PS.np_image(f'bay_trim_{k}', v, colour=True) for k, v in trim_rows.items()}
@@ -442,14 +361,14 @@ def bake_tiles(tiles_dir: Path, samples: int = 8, use_cpu: bool = True):
         plane.data.materials.clear()
         plane.data.materials.append(mat)
         baked = {}
-        for ch, out_lbl in (('albedo', 'ALBEDO'), ('orm', 'ORM'), ('normal', None)):
-            im = PS.new_image(f'raw_{vs_zone}_{ch}', RES, ch == 'albedo')
+        for ch, out_lbl, res in (('albedo', 'ALBEDO', ALBEDO_RES), ('orm', 'ORM', DATA_RES), ('normal', None, DATA_RES)):
+            im = PS.new_image(f'raw_{vs_zone}_{ch}', res, ch == 'albedo')
             PS._target([mat], im)
             PS._emit_switch(mat, out_lbl)
             PS.bake(plane, 'NORMAL' if ch == 'normal' else 'EMIT', 0)
-            px = np.empty(RES * RES * 4, dtype=np.float32)
+            px = np.empty(res * res * 4, dtype=np.float32)
             im.pixels.foreach_get(px)
-            arr = _make_seamless(px.reshape(RES, RES, 4))
+            arr = _make_seamless(px.reshape(res, res, 4))
             if ch == 'normal':
                 nv = arr[..., :3] * 2.0 - 1.0
                 nv /= np.maximum(np.linalg.norm(nv, axis=2, keepdims=True), 1e-6)
@@ -471,9 +390,17 @@ def bake_tiles(tiles_dir: Path, samples: int = 8, use_cpu: bool = True):
         if cfg['metal_floor'] > 0.0:
             orm[..., 2] = np.maximum(orm[..., 2], cfg['metal_floor'])
         nrm = raw['normal'].copy()
-        alb, orm, nrm = _add_service_details(zname, cfg['style'], alb, orm, nrm, bare_lin)
-        for ch, arr in (('albedo', alb), ('orm', orm), ('normal', nrm)):
-            im = PS.new_image(f'{zname}_{ch}', RES, ch == 'albedo')
+        alb, orm, nrm = _add_forged_material_grain(zname, cfg['style'], alb, orm, nrm, bare_lin)
+        # Save albedo as JPEG (sRGB) and ORM + normal strictly as lossless PNG (RULEBOOK 3.14)
+        # so glTF export_image_format='AUTO' preserves lossless PNG for all normal and ORM maps.
+        im_alb = PS.new_image(f'{zname}_albedo', ALBEDO_RES, True)
+        im_alb.pixels.foreach_set(alb.ravel())
+        im_alb.filepath_raw = str(tiles_dir / f'{zname}_albedo.jpg')
+        im_alb.file_format = 'JPEG'
+        im_alb.save()
+        bpy.data.images.remove(im_alb)
+        for ch, arr in (('orm', orm), ('normal', nrm)):
+            im = PS.new_image(f'{zname}_{ch}', DATA_RES, False)
             im.pixels.foreach_set(arr.ravel())
             PS.save(im, str(tiles_dir), f'{zname}_{ch}')
             bpy.data.images.remove(im)
@@ -481,6 +408,8 @@ def bake_tiles(tiles_dir: Path, samples: int = 8, use_cpu: bool = True):
         mean_srgb = (mean_lin ** (1.0 / 2.2)) * 255.0
         summary[zname] = dict(
             vs_zone=cfg['vs_zone'],
+            albedo_res=ALBEDO_RES,
+            data_res=DATA_RES,
             mean_srgb=round(mean_srgb, 1),
             mean_rough=round(float(orm[..., 1].mean()), 3),
             mean_metal=round(float(orm[..., 2].mean()), 3),
@@ -496,7 +425,8 @@ def load_tile_images(tiles_dir: Path):
     for zname in BAY_ZONES:
         loaded[zname] = {}
         for ch in ('albedo', 'orm', 'normal'):
-            fpath = tiles_dir / f'{zname}_{ch}.png'
+            ext = 'jpg' if ch == 'albedo' else 'png'
+            fpath = tiles_dir / f'{zname}_{ch}.{ext}'
             if not fpath.exists():
                 raise FileNotFoundError(f'Missing baked tile map: {fpath}')
             im = bpy.data.images.load(str(fpath))
@@ -796,6 +726,72 @@ def build_kit_scene(tiles_dir: Path):
     return root, objs, stats
 
 
+def verify_glb_image_formats(out_path: Path):
+    """Verify embedded GLB JSON mimeTypes and binary magic bytes (RULEBOOK 3.14 lossless normal/ORM)."""
+    data = out_path.read_bytes()
+    magic, version, total_len = struct.unpack_from('<4sII', data, 0)
+    if magic != b'glTF' or version != 2 or total_len != len(data):
+        raise RuntimeError(f'Invalid GLB header in {out_path}')
+    json_len, json_type = struct.unpack_from('<II', data, 12)
+    if json_type != 0x4E4F534A:
+        raise RuntimeError(f'Missing GLB JSON chunk in {out_path}')
+    gltf = json.loads(data[20:20 + json_len].decode('utf-8'))
+    bin_off = 20 + json_len
+    bin_len, bin_type = struct.unpack_from('<II', data, bin_off)
+    if bin_type != 0x004E4942:
+        raise RuntimeError(f'Missing GLB BIN chunk in {out_path}')
+    bin_start = bin_off + 8
+    bin_data = data[bin_start:bin_start + bin_len]
+
+    images = gltf.get('images', [])
+    textures = gltf.get('textures', [])
+    bviews = gltf.get('bufferViews', [])
+
+    def image_info(img_idx):
+        img = images[img_idx]
+        bv = bviews[img['bufferView']]
+        off = bv.get('byteOffset', 0)
+        raw = bin_data[off:off + bv['byteLength']]
+        is_png = raw.startswith(b'\x89PNG\r\n\x1a\n')
+        is_jpg = raw.startswith(b'\xff\xd8\xff')
+        return img.get('name', f'img_{img_idx}'), img.get('mimeType', ''), bv['byteLength'], is_png, is_jpg
+
+    lossless_slots = set()
+    for mat in gltf.get('materials', []):
+        pbr = mat.get('pbrMetallicRoughness', {})
+        for slot, ref in (
+            ('normal', mat.get('normalTexture')),
+            ('orm', pbr.get('metallicRoughnessTexture')),
+            ('occlusion', mat.get('occlusionTexture')),
+            ('emission', mat.get('emissiveTexture')),
+        ):
+            if ref is None:
+                continue
+            src = textures[ref['index']]['source']
+            lossless_slots.add((src, mat.get('name', ''), slot))
+
+    failures = []
+    for src, mname, slot in sorted(lossless_slots):
+        iname, mime, nbytes, is_png, _ = image_info(src)
+        if mime != 'image/png' or not is_png:
+            failures.append(f'{mname}.{slot} -> {iname} (mime={mime}, png_sig={is_png}, bytes={nbytes})')
+    if failures:
+        raise RuntimeError('RULEBOOK 3.14 violation: non-PNG data/emission map(s): ' + '; '.join(failures))
+
+    png_count = 0
+    jpg_count = 0
+    for idx in range(len(images)):
+        iname, mime, nbytes, is_png, is_jpg = image_info(idx)
+        if mime == 'image/png' and is_png:
+            png_count += 1
+        elif mime == 'image/jpeg' and is_jpg:
+            jpg_count += 1
+        else:
+            raise RuntimeError(f'Image [{idx}] {iname} mime/magic mismatch: mime={mime} png={is_png} jpg={is_jpg}')
+        print(f'[bay_kit]   img[{idx:2d}] {iname:24s} {mime:10s} {nbytes:7d} B', flush=True)
+    print(f'[bay_kit] GLB format audit PASS: {png_count} lossless PNG (100% normal/ORM/emission), {jpg_count} JPEG albedo', flush=True)
+
+
 def export_glb(root, objs, out_path: Path):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.object.select_all(action='DESELECT')
@@ -815,11 +811,14 @@ def export_glb(root, objs, out_path: Path):
         export_vertex_color='NAME',
         export_vertex_color_name='bay_wear',
         export_all_vertex_colors=False,
-        export_image_format='JPEG',
-        export_jpeg_quality=86,
+        export_image_format='AUTO',
+        export_jpeg_quality=92,
+        export_image_add_webp=False,
+        export_image_webp_fallback=False,
     )
     size_kb = out_path.stat().st_size / 1024.0
     print(f'[bay_kit] exported {out_path} ({size_kb:.1f} KiB)', flush=True)
+    verify_glb_image_formats(out_path)
 
 
 def render_preview(objs, preview_dir: Path, use_cpu: bool = True):
@@ -945,19 +944,29 @@ def render_preview(objs, preview_dir: Path, use_cpu: bool = True):
         for tz in (-1.8, -0.2, 1.4, 3.6):
             place_span('bay_truss_unit', (sx * side, floor_y, tz), (sx * inner_rail_x, floor_y, tz), 0.20, bays=1)
             place('bay_truss_joint', (sx * inner_rail_x, floor_y, tz), (0.76, 0.76, 0.76))
-    # Rear lower perimeter beam is already built above; add one far-front framing beam near bottom edge
-    place_span('bay_truss_unit', (-side, floor_y, 3.6), (side, floor_y, 3.6), 0.20)
+    # Rear lower perimeter beam is already built above; add far-front framing beam between inner rails (zero overlap)
+    place_span('bay_truss_unit', (-inner_rail_x, floor_y, 3.6), (inner_rail_x, floor_y, 3.6), 0.20)
 
-    # Narrow perimeter zero-G mag-track service strips along outer flanks and rear gallery ONLY
-    nw_back = max(1, int(round(side * 2.0)))
+    # Narrow perimeter zero-G mag-track service strips along outer flanks and rear gallery ONLY, meeting edge-to-edge
+    flank_mid_x = (side + inner_rail_x) * 0.5
+    flank_w = max(0.42, min(0.58, (side - inner_rail_x) * 0.68))
+    flank_outer_x = flank_mid_x + flank_w * 0.5
+    back_depth = 0.62
+    back_center_z = back + 0.46
+    back_front_z = back_center_z + back_depth * 0.5
+    back_span_x = flank_outer_x * 2.0
+    nw_back = max(1, int(round(back_span_x)))
+    back_seg = back_span_x / nw_back
     for i in range(nw_back):
-        wx = -side + (i + 0.5) * (side * 2.0 / nw_back)
-        place('bay_walkway_panel', (wx, floor_y + 0.14, back + 0.42), (side * 2.0 / nw_back, 1.0, 0.62))
-    nw_side = max(1, int(round(near - back)))
+        wx = -flank_outer_x + (i + 0.5) * back_seg
+        place('bay_walkway_panel', (wx, floor_y + 0.14, back_center_z), (back_seg, 1.0, back_depth))
+    flank_span_z = near - back_front_z
+    nw_side = max(1, int(round(flank_span_z)))
+    side_seg = flank_span_z / nw_side
     for sx in (-1.0, 1.0):
         for i in range(nw_side):
-            wz = back + (i + 0.5) * ((near - back) / nw_side)
-            place('bay_walkway_panel', (sx * (side - 0.41), floor_y + 0.14, wz), (0.56, 1.0, (near - back) / nw_side))
+            wz = back_front_z + (i + 0.5) * side_seg
+            place('bay_walkway_panel', (sx * flank_mid_x, floor_y + 0.14, wz), (flank_w, 1.0, side_seg))
 
     # 4. FOUR CANTILEVERED ZERO-G MAGNETIC MOORING PYLONS framing the open space void under the ship
     outrigger_len = 0.85
@@ -985,8 +994,8 @@ def render_preview(objs, preview_dir: Path, use_cpu: bool = True):
     # Upper-left articulated umbilical boom clamped to overhead girder reaching down-inward toward port-dorsal bay
     place_aimed('bay_umbilical_arm', (-1.52, top - 0.02, -1.0), (-0.84, top - 0.88, -0.32), (0.92, 0.92, 1.06))
     # Left & right side-post zero-G umbilical booms reaching horizontally inward (right boom at y=-0.15, well below Hollow Sun!)
-    place_aimed('bay_umbilical_arm', (-side, 0.22, -1.0), (-side + 0.92, 0.05, -0.78), (0.92, 0.92, 0.94))
-    place_aimed('bay_umbilical_arm', (side, -0.15, -1.0), (side - 0.92, -0.02, -0.78), (0.92, 0.92, 0.94))
+    place_aimed('bay_umbilical_arm', (-side, 0.22, -1.0), (-2.981, 0.05, -0.78), (0.92, 0.92, 0.916))
+    place_aimed('bay_umbilical_arm', (side, -0.15, -1.0), (2.981, -0.02, -0.78), (0.92, 0.92, 0.916))
     # Pair of rear lower-mid telemetry umbilical booms anchored cleanly below service gallery & Hollow Sun (clear of R=2.88)
     for sx in (-1.0, 1.0):
         place_aimed('bay_umbilical_arm', (sx * side * 0.5, -0.45, back), (sx * side * 0.44, -0.38, back + 0.72), (0.85, 0.85, 0.74))

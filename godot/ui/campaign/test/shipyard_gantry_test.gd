@@ -311,6 +311,7 @@ func _check_loaded_mesh() -> void:
 					stage._pivot.rotation_degrees.y = float(yaw)
 					_check_projection(stage, yaw == -23 and pitch == 18.0)
 			if ship == escort: await _check_projected_wear(ship, stage)
+			else: _check_bay_swept_clearance_and_corners(stage)
 	# The size law (RULEBOOK 7.10a, R491) narrows the gap between an escort and a dreadnought; the yard draws both through it.
 	var want := HullTable.drawn_length(codes[fleet[1]["uid"]], C.HULLS[fleet[1]["tpl"]]["cls"]) \
 		/ HullTable.drawn_length(codes[fleet[0]["uid"]], C.HULLS[fleet[0]["tpl"]]["cls"])
@@ -419,8 +420,8 @@ func _check_authored_bay(stage: Podium) -> void:
 				seen[k] = true
 		if bay_node != null and mmi.get_parent() == bay_node:
 			var mesh_aabb := mm.mesh.get_aabb()
-			for idx in mm.instance_count:
-				var inst_box: AABB = mm.get_instance_transform(idx) * mesh_aabb
+			for inst_xf: Transform3D in _batch_transforms(mmi):
+				var inst_box: AABB = inst_xf * mesh_aabb
 				if inst_box.intersects(void_box):
 					void_hits += 1
 		for si in mm.mesh.get_surface_count():
@@ -453,6 +454,216 @@ func _check_authored_bay(stage: Podium) -> void:
 				min_y = minf(min_y, pt.y)
 			check(min_y >= 2.0, "%s stays below top border y=0 (min_y=%.1f)" % [String(mi.name), min_y])
 		check(beacon_count == 5, "all five bay beacons checked for top-edge framing (%d)" % beacon_count)
+
+
+func _batch_transforms(mmi: MultiMeshInstance3D) -> Array:
+	if mmi.has_meta("instance_transforms"):
+		return mmi.get_meta("instance_transforms") as Array
+	var out: Array = []
+	var mm := mmi.multimesh
+	if mm != null:
+		for idx in mm.instance_count:
+			out.append(mm.get_instance_transform(idx))
+	return out
+
+
+func _check_bay_swept_clearance_and_corners(stage: Podium) -> void:
+	# Issue 3598 review fixes:
+	# 1) Deterministic 360-deg swept clearance of every transformed exported bay vertex against the
+	#    dreadnought box (yaw 0..358 deg, every 2 deg) and continuous swept yaw cylinder at narrow and wide aspects.
+	# 2) Zero coplanar deck/plate overlap at rear walkway corners (R549 edge-to-edge rule) and z=3.6 front rail.
+	var saved_side := stage._bay_side
+	var saved_top := stage._bay_top
+	var k := stage._bounds.get_longest_axis_size() / Podium.BAY_SHIP
+	var inv_k := 1.0 / maxf(k, 0.001)
+	var box_center_world := stage._bounds.get_center()
+	var box_half_world := stage._bounds.size * 0.5
+	var ship_swept_r := Vector2(box_half_world.x, box_half_world.z).length() * inv_k
+	var ship_half_h := box_half_world.y * inv_k
+	var cos_tab := PackedFloat32Array()
+	var sin_tab := PackedFloat32Array()
+	cos_tab.resize(180)
+	sin_tab.resize(180)
+	for yi in 180:
+		var rad := deg_to_rad(float(yi * 2))
+		cos_tab[yi] = cos(rad)
+		sin_tab[yi] = sin(rad)
+	var mesh_verts_cache := {}
+	var mesh_top_faces_cache := {}
+	var aspects := [
+		["narrow_0.816", Podium.BAY_ASPECT],
+		["narrow_1.050", Podium.BAY_FIT_MAX],
+		["wide_1044x771", 1044.0 / 771.0],
+		["wide_16x9", 16.0 / 9.0],
+	]
+	for spec in aspects:
+		var label: String = spec[0]
+		var aspect: float = spec[1]
+		var fit := clampf(aspect, Podium.BAY_ASPECT, Podium.BAY_FIT_MAX)
+		var side := Podium.BAY_SIDE * maxf(aspect, Podium.BAY_ASPECT) / fit
+		var top := Podium.BAY_TOP * Podium.BAY_ASPECT / fit
+		stage._build_gantry(stage._bay_world, side, top)
+		var bay_node := stage._bay_root.get_node_or_null("ShipyardBay") as Node3D
+		check(bay_node != null, "ShipyardBay exists for clearance check at " + label)
+		if bay_node == null:
+			continue
+		var bay_xf := bay_node.transform
+		var instances: Array = []
+		for node in stage._bay_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := node as MeshInstance3D
+			if mi.mesh != null and mi.get_parent() == bay_node:
+				instances.append([String(mi.name), mi.mesh, mi.transform])
+		for node in stage._bay_root.find_children("*", "MultiMeshInstance3D", true, false):
+			var mmi := node as MultiMeshInstance3D
+			if mmi.multimesh != null and mmi.multimesh.mesh != null and mmi.get_parent() == bay_node:
+				var base_name := String(mmi.name)
+				var xfs := _batch_transforms(mmi)
+				for idx in xfs.size():
+					instances.append(["%s[%d]" % [base_name, idx], mmi.multimesh.mesh, xfs[idx]])
+
+		var min_cyl_all := INF
+		var min_cyl_rig := INF
+		var min_box_all := INF
+		var worst_part := ""
+		var worst_yaw := 0
+		var worst_rig_part := ""
+		var walkway_boxes: Array[AABB] = []
+		var walkway_top_ys: Array = []
+		var front_truss_x_ranges: Array = []
+
+		for item in instances:
+			var part_name: String = item[0]
+			var mesh: Mesh = item[1]
+			var inst_xf: Transform3D = item[2]
+			var mid := mesh.get_instance_id()
+			if not mesh_verts_cache.has(mid):
+				var verts := PackedVector3Array()
+				var top_ys := PackedFloat32Array()
+				for si in mesh.get_surface_count():
+					var arr := mesh.surface_get_arrays(si)
+					if arr.is_empty():
+						continue
+					var sv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+					verts.append_array(sv)
+					var idx_arr: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+					if part_name.begins_with("bay_walkway_panel"):
+						var tri_count := (idx_arr.size() / 3) if not idx_arr.is_empty() else (sv.size() / 3)
+						for ti in tri_count:
+							var v0 := sv[idx_arr[ti * 3]] if not idx_arr.is_empty() else sv[ti * 3]
+							var v1 := sv[idx_arr[ti * 3 + 1]] if not idx_arr.is_empty() else sv[ti * 3 + 1]
+							var v2 := sv[idx_arr[ti * 3 + 2]] if not idx_arr.is_empty() else sv[ti * 3 + 2]
+							var fn := (v1 - v0).cross(v2 - v0)
+							if fn.length_squared() > 1e-10 and absf(fn.normalized().y) > 0.95:
+								top_ys.append((v0.y + v1.y + v2.y) / 3.0)
+				mesh_verts_cache[mid] = verts
+				mesh_top_faces_cache[mid] = top_ys
+
+			var verts: PackedVector3Array = mesh_verts_cache[mid]
+			var is_rig := (
+				part_name.begins_with("bay_umbilical_arm")
+				or part_name.begins_with("bay_mooring_pylon")
+				or part_name.begins_with("bay_welder_gantry")
+				or part_name.begins_with("bay_outrigger_arm")
+			)
+			for v_local in verts:
+				var v_bay: Vector3 = inst_xf * v_local
+				var dr := Vector2(v_bay.x, v_bay.z).length() - ship_swept_r
+				var dy := absf(v_bay.y) - ship_half_h
+				var cyl_d := maxf(dr, dy) if (dr <= 0.0 and dy <= 0.0) else Vector2(maxf(dr, 0.0), maxf(dy, 0.0)).length()
+				if cyl_d < min_cyl_all:
+					min_cyl_all = cyl_d
+				if is_rig and cyl_d < min_cyl_rig:
+					min_cyl_rig = cyl_d
+					worst_rig_part = part_name
+				if is_rig or cyl_d < 0.65:
+					var w_pt: Vector3 = bay_xf * v_bay
+					var qy := absf(w_pt.y - box_center_world.y) - box_half_world.y
+					for yi in 180:
+						var c := cos_tab[yi]
+						var s := sin_tab[yi]
+						var px := w_pt.x * c + w_pt.z * s
+						var pz := -w_pt.x * s + w_pt.z * c
+						var qx := absf(px - box_center_world.x) - box_half_world.x
+						var qz := absf(pz - box_center_world.z) - box_half_world.z
+						var bd: float
+						if qx <= 0.0 and qy <= 0.0 and qz <= 0.0:
+							bd = maxf(qx, maxf(qy, qz)) * inv_k
+						else:
+							bd = Vector3(maxf(qx, 0.0), maxf(qy, 0.0), maxf(qz, 0.0)).length() * inv_k
+						if bd < min_box_all:
+							min_box_all = bd
+							worst_part = part_name
+							worst_yaw = yi * 2
+
+			if part_name.begins_with("bay_walkway_panel"):
+				walkway_boxes.append(inst_xf * mesh.get_aabb())
+				var base_ys: PackedFloat32Array = mesh_top_faces_cache[mid]
+				var world_ys := PackedFloat32Array()
+				world_ys.resize(base_ys.size())
+				for fi in base_ys.size():
+					world_ys[fi] = (inst_xf * Vector3(0.0, base_ys[fi], 0.0)).y
+				walkway_top_ys.append(world_ys)
+			elif part_name.begins_with("bay_truss_unit"):
+				var tbox := inst_xf * mesh.get_aabb()
+				var tc := tbox.get_center()
+				if absf(tc.z - 3.6) < 0.15 and absf(tc.y - (-1.7)) < 0.15:
+					front_truss_x_ranges.append(Vector2(tbox.position.x, tbox.end.x))
+
+		print("SY-A clearance %s: min_box=%.4f (part=%s yaw=%d) min_cyl_all=%.4f min_cyl_rig=%.4f (rig=%s)"
+			% [label, min_box_all, worst_part, worst_yaw, min_cyl_all, min_cyl_rig, worst_rig_part])
+		check(min_box_all > 0.0, "dreadnought 360-deg yaw clearance > 0 at %s (min=%.4f part=%s yaw=%d)" % [label, min_box_all, worst_part, worst_yaw])
+		check(min_cyl_rig >= 0.08, "umbilical/pylon/welder/outrigger swept clearance >= 0.08 at %s (min=%.4f part=%s)" % [label, min_cyl_rig, worst_rig_part])
+		check(min_cyl_all >= 0.08, "all bay parts swept cylinder clearance >= 0.08 at %s (min=%.4f)" % [label, min_cyl_all])
+
+		# Rear corner walkway edge-to-edge zero coplanar overlap check (R549)
+		var walkway_aabb_overlaps := 0
+		var coplanar_deck_overlaps := 0
+		var rear_max_z := -INF
+		var flank_min_z := INF
+		var rear_count := 0
+		var flank_count := 0
+		for i in walkway_boxes.size():
+			var bi := walkway_boxes[i]
+			if bi.get_center().z < -2.85:
+				rear_count += 1
+				rear_max_z = maxf(rear_max_z, bi.end.z)
+			else:
+				flank_count += 1
+				flank_min_z = minf(flank_min_z, bi.position.z)
+			for j in range(i + 1, walkway_boxes.size()):
+				var bj := walkway_boxes[j]
+				var ox := minf(bi.end.x, bj.end.x) - maxf(bi.position.x, bj.position.x)
+				var oy := minf(bi.end.y, bj.end.y) - maxf(bi.position.y, bj.position.y)
+				var oz := minf(bi.end.z, bj.end.z) - maxf(bi.position.z, bj.position.z)
+				if ox > 0.002 and oy > 0.002 and oz > 0.002:
+					walkway_aabb_overlaps += 1
+					var yi_arr: PackedFloat32Array = walkway_top_ys[i]
+					var yj_arr: PackedFloat32Array = walkway_top_ys[j]
+					var found_coplanar := false
+					for ya in yi_arr:
+						for yb in yj_arr:
+							if absf(ya - yb) < 0.005:
+								found_coplanar = true
+								break
+						if found_coplanar:
+							break
+					if found_coplanar:
+						coplanar_deck_overlaps += 1
+		var front_truss_overlaps := 0
+		for i in front_truss_x_ranges.size():
+			var ri: Vector2 = front_truss_x_ranges[i]
+			for j in range(i + 1, front_truss_x_ranges.size()):
+				var rj: Vector2 = front_truss_x_ranges[j]
+				if minf(ri.y, rj.y) - maxf(ri.x, rj.x) > 0.005:
+					front_truss_overlaps += 1
+		check(rear_count >= 4 and flank_count >= 8, "rear and flank walkway runs present at %s (rear=%d flank=%d)" % [label, rear_count, flank_count])
+		check(walkway_aabb_overlaps == 0 and coplanar_deck_overlaps == 0,
+			"zero overlapping rear corner deck plates at %s (aabb=%d coplanar=%d)" % [label, walkway_aabb_overlaps, coplanar_deck_overlaps])
+		check(absf(flank_min_z - rear_max_z) <= 0.002,
+			"flank and rear walkway runs meet edge-to-edge at %s (rear_max_z=%.4f flank_min_z=%.4f)" % [label, rear_max_z, flank_min_z])
+		check(front_truss_overlaps == 0, "zero collinear truss overlap at z=3.6 for %s (%d)" % [label, front_truss_overlaps])
+
+	stage._build_gantry(stage._bay_world, saved_side, saved_top)
 
 
 func _check_projection(stage: Podium, check_fill: bool) -> void:
