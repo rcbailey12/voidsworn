@@ -33,6 +33,10 @@ which are lower.
 | Glasswrights (`ithar`) | 0.47 | 0.02 | 0.01 | CD5, GV2, GW4: least 0.59 / 0.030 / 0.013 (smooth pearl glass by design) |
 | any other | 1.34 | 0.13 | 0.14 | the Navy floor |
 
+**Meridian R540 pilot (issue 3124).** The O3_11 pilot measured 0.093 albedo contrast against the 0.130 floor.
+`RECIPE_DETAIL_PILOT=1` lets stage 5 continue to the camera 26/170 review only if the check reports
+`MEASURED FLOOR MISS:`. The failed verdict stays in the log, so the offer and publish tools still refuse the ship.
+
 **What tells clay from finished.** On the Navy, colour contrast is the number that separates. O2 and O3, the ships Ryan
 caught looking like clay, measure 0.095 and 0.070. The accepted Dominion and Iron Mandate measure 0.174 and 0.222. O2 and O3
 have as much relief (1.80, 1.71) as the accepted ships (1.68, 1.71).

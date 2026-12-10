@@ -1,0 +1,125 @@
+{
+ "code": "H7_23",
+ "game_ship": "h_picket",
+ "faction": "hegemony",
+ "ship_json": "tools/recipe/ships/hegemony_H7.json",
+ "env_flags": [],
+ "pass_r540_default": true,
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/hegemony_H7.py": "2c94221501f59fa6",
+  "tools/blender/kits/hegemony/parts.py": "f1266382b2c2e35e",
+  "tools/blender/kits/hegemony/stack.py": "1cc6bf70c2924f40"
+ },
+ "counts": {
+  "exterior_objects": 215,
+  "exterior_triangles_stage4": 37045,
+  "panel_jobs": 9,
+  "panel_jobs_skin_clipped": 9,
+  "panel_cells_laid": 398,
+  "panel_triangles": 20604
+ },
+ "detail": {
+  "job_0": {
+   "faces": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    15
+   ],
+   "skin_clipped": true,
+   "laid": 38,
+   "tris": 1716
+  },
+  "job_1": {
+   "faces": [
+    9,
+    13
+   ],
+   "skin_clipped": true,
+   "laid": 12,
+   "tris": 712
+  },
+  "job_2": {
+   "faces": [
+    10,
+    11,
+    12
+   ],
+   "skin_clipped": true,
+   "laid": 49,
+   "tris": 718
+  },
+  "job_3": {
+   "faces": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    13
+   ],
+   "skin_clipped": true,
+   "laid": 101,
+   "tris": 7322
+  },
+  "job_4": {
+   "faces": [
+    7,
+    11
+   ],
+   "skin_clipped": true,
+   "laid": 22,
+   "tris": 1560
+  },
+  "job_5": {
+   "faces": [
+    8,
+    9,
+    10
+   ],
+   "skin_clipped": true,
+   "laid": 87,
+   "tris": 3702
+  },
+  "job_6": {
+   "faces": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    13
+   ],
+   "skin_clipped": true,
+   "laid": 47,
+   "tris": 2230
+  },
+  "job_7": {
+   "faces": [
+    7,
+    11
+   ],
+   "skin_clipped": true,
+   "laid": 12,
+   "tris": 916
+  },
+  "job_8": {
+   "faces": [
+    8,
+    9,
+    10
+   ],
+   "skin_clipped": true,
+   "laid": 30,
+   "tris": 1728
+  }
+ }
+}

@@ -239,7 +239,12 @@ def build(K):
         F.append(((m - 1) * n + i, (m - 1) * n + j, (2 * m - 1) * n + j, (2 * m - 1) * n + i))
         F.append((j, i, m * n + i, m * n + j))
     bowf = K._obj(CODE + '_bowframe', V, F, 'hgrey', grp='hull')
-    panels('bow', BLOCK, None, tuple(reversed(xs_b)))
+    # Issue 3124 (R526): the bow module's panels clip to the bow frame's outer skin too, like the block and aft body. The
+    # frame's mesh also holds the trench lining, so the clip reads a skin of its outer rings only (no object, never exported).
+    bow_skin = bpy.data.meshes.new('H8_bow_skin')
+    bow_skin.from_pydata(V[:m * n], [], [f for f in F if max(f) < m * n])
+    bow_skin.update()
+    panels('bow', BLOCK, bow_skin, tuple(reversed(xs_b)))
     # open the accelerator's roof within the bow module (R287 run 2, as the Dominion and the Iron Mandate): the lens reads from above
     cutter = K.box('ion_roof_cutter', XB + 0.15, XF - 0.08, -tw + 0.06, tw - 0.06, tz + th - 0.02, 1.2, 'hgrey', grp='hull')
     cut = bowf.modifiers.new('ion roof window', 'BOOLEAN')
