@@ -986,6 +986,19 @@ static func _v2_read(m: BaseMaterial3D, response: Array) -> void:
 	m.metallic_specular *= float(response[2])
 
 
+# Issue 2910 (Sunward Run 3B): Sunward armored hull windows and Hearth approach lamps export on p3_glow_hull
+# (or p3_sun_window) with hull_surface = 1 and ps_glow = 1, baked to final brightness (< 0.80 bloom threshold)
+# and smoked glass finish. Preserve that authored finish untouched while leaving p3_glow (engines/spires/bores),
+# non-glow hull materials, and all other five factions unchanged.
+static func _is_sunward_window(m: BaseMaterial3D, faction: String, ex: Dictionary) -> bool:
+	if faction != "voidsworn":
+		return false
+	var nm := m.resource_name
+	if nm == "p3_glow_hull" or nm.begins_with("p3_glow_hull.") or nm == "p3_sun_window" or nm.begins_with("p3_sun_window."):
+		return true
+	return ex.get("hull_surface", 0) == 1 and ex.get("ps_glow", 0) == 1
+
+
 static func hull(mat: Material, faction: String, copy := false) -> Material:
 	var m := mat as BaseMaterial3D
 	if m == null:
@@ -1011,6 +1024,8 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	var r := read_of(faction)
 	if float(r.get("rim_light", 1.0)) <= 0.0:
 		m.set_meta("look_rim_none", true)
+	if _is_sunward_window(m, faction, ex):
+		return m
 	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():
 		var ao_light: float = r.get("ao_light", m.ao_light_affect)

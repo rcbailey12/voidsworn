@@ -1804,11 +1804,6 @@ def _build_strake_viewport_sockets(kit, viewports, terminations, solids, obstacl
             t_s.normalize()
             w_s = n_s.cross(t_s).normalized()
 
-            # Check whether this is a vertical (transverse band) termination on +v or -v of the viewport.
-            tv_dot = t_s.dot(vp['v'])
-            if abs(tv_dot) > 0.65:
-                vp_vertical_sockets[vp_tag].add(-1 if tv_dot > 0 else 1)
-
             # Compute exact forward bridge distance L_fwd into the viewport chassis while staying strictly outside aperture.
             origin = p_s + (cen - p_s) - n_s * (cen - p_s).dot(n_s)
             d0 = origin - vp['p']
@@ -1875,6 +1870,10 @@ def _build_strake_viewport_sockets(kit, viewports, terminations, solids, obstacl
             if chosen_mesh is None:
                 continue
             bronze_meshes.append(chosen_mesh)
+            # Mark a vertical (transverse band) termination on +v or -v only after its socket mesh is accepted.
+            tv_dot = t_s.dot(vp['v'])
+            if abs(tv_dot) > 0.65:
+                vp_vertical_sockets[vp_tag].add(-1 if tv_dot > 0 else 1)
 
             # Add 1 or 2 real 3D domed hex clamping bolts on the bronze socket crown.
             cuff_w = (w_hi + pad_w) - (w_lo - pad_w)
