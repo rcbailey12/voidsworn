@@ -714,7 +714,7 @@ try {
     assert.equal(fs.existsSync(existingBat), true, 'cancelled queued bat must NEVER be deleted');
     assert.equal(fs.readFileSync(existingBat, 'utf8'), sentinel, 'cancelled queued bat bytes must stay unchanged');
 
-    // Waiter 2 (already queued, PR merged) & Waiter 3 (already queued, 24h TTL exceeded) -> retire WITHOUT pulling bats
+    // Waiter 2 (already queued, PR merged) & Waiter 3 (already queued, 24h TTL exceeded) -> stay in collecting WITHOUT pulling bats
     const s2 = path.join(fx.dir, 's2.json');
     fs.writeFileSync(s2, JSON.stringify({
       id: 'w_q_merge',
@@ -739,8 +739,16 @@ try {
     assert.equal(fx.runWaiter(['-Add', '-SpecFile', s3]).status, 0);
     assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T12:00:00Z']).status, 0);
 
-    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_q_merge').state, 'expired');
-    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_q_ttl').state, 'expired');
+    const wqMerge = fx.readRegistry().waiters.find(w => w.id === 'w_q_merge');
+    const wqTtl = fx.readRegistry().waiters.find(w => w.id === 'w_q_ttl');
+    assert.equal(wqMerge.state, 'collecting', 'dispatched queued waiter must stay in result-collection when PR merges while bat is queued');
+    assert.equal(wqMerge.stale_reason, 'pr_merged');
+    assert.equal(wqMerge.result_collect_only, true);
+    assert.equal(wqMerge.skip_look, true);
+    assert.equal(wqTtl.state, 'collecting', 'dispatched queued waiter must stay in result-collection when TTL expires while bat is queued');
+    assert.equal(wqTtl.stale_reason, 'ttl_expired');
+    assert.equal(wqTtl.result_collect_only, true);
+    assert.equal(wqTtl.skip_look, true);
     assert.equal(fs.readFileSync(keepMergedBat, 'utf8'), sentinel, 'PR-merged queued bat must NEVER be pulled');
     assert.equal(fs.readFileSync(keepTtlBat, 'utf8'), sentinel, 'TTL-expired queued bat must NEVER be pulled');
   });
@@ -2390,6 +2398,347 @@ try {
 
     const relayJobs = fx.readRelayCalls().map(c => c.job || c.branch).sort();
     assert.deepEqual(relayJobs, ['s4-ok1', 's4-ok2'], 'only real anchored checkout success lines may invoke relay');
+  });
+
+  // ------------------------------------------------------------------ 23. Artoo PR #3547: Stale dispatched jobs stay in result-collection, relay exact-pin results, and skip optional look
+  await check('Artoo PR #3547: mid-bake PR merge/TTL keeps deferred-relay jobs collecting, preserves exact-pin relay, skips optional look, and retires pre-dispatch stale work', () => {
+    const fx = createFixture(tmpRoot, 'artoo-3547-stale-collect');
+    const pinA = 'a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0';
+    const pinB = 'b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0';
+    const pinC = 'c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0';
+    const pinD = 'd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0';
+    const pinE = 'e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0';
+    const relaySha = 'f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9';
+
+    const localBat = path.join(fx.vt, 'opus_stale_jobs', 'worker.bat');
+    fs.mkdirSync(path.dirname(localBat), { recursive: true });
+    fs.writeFileSync(localBat, '@echo off\r\necho bake\r\nexit /b 0\r\n', 'ascii');
+
+    fx.updateState(s => {
+      s.branches['neon/stale-a'] = pinA;
+      s.branches['neon/stale-b'] = pinB;
+      s.branches['neon/stale-c'] = pinC;
+      s.checkRuns[pinA] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.checkRuns[pinB] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.checkRuns[pinC] = [{ name: 'All checks', status: 'in_progress', conclusion: null }];
+      s.pulls['9101'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9102'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9103'] = { state: 'closed', merged: false, merged_at: null };
+      s.pulls['9104'] = { state: 'closed', merged: false, merged_at: null };
+      s.pulls['9105'] = { state: 'closed', merged: true, merged_at: '2026-12-09T12:00:00Z' };
+      s.pulls['9106'] = { _error: 'simulated transient 502 from GitHub API' };
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-stale-a'] = relaySha;
+      s.relayBranches['pc-out-stale-b'] = relaySha;
+      s.relayBranches['pc-out-stale-d'] = relaySha;
+      s.relayBranches['pc-out-stale-e2'] = relaySha;
+      s.relayBranches['pc-out-stale-e3'] = relaySha;
+    });
+
+    const t0Iso = '2026-12-09T00:00:00Z';
+
+    // Test A (PR merged mid-bake): dispatch with OJ_DEFER_RELAY=1, claim into queue/running/, merge PR, then finish PASS.
+    const spA = path.join(fx.dir, 'sp_stale_a.json');
+    fs.writeFileSync(spA, JSON.stringify({
+      id: 'w_stale_a',
+      label: 'WSTALEA',
+      branch: 'neon/stale-a',
+      pin: pinA,
+      pr_number: 9101,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_stale_a.bat',
+        job_dir: 'opus_stale_a',
+        bat_source: 'direct',
+        bat_local_path: 'opus_stale_jobs/worker.bat',
+        need_files: ['timing.json', 'shot.png'],
+      },
+      relay: { enabled: true, tag: 'pc-out-stale-a', mode: 'results', stage_dir: 'relay_stage_stale/a_{pin8}' },
+      look: { enabled: true, branch: 'neon/stale-a-look', brief: 'must skip when PR merged mid-bake' },
+    }), 'utf8');
+
+    // Test B (TTL expired mid-bake): dispatch with OJ_DEFER_RELAY=1, claim into queue/running/, pass 24h TTL, then finish PASS.
+    const spB = path.join(fx.dir, 'sp_stale_b.json');
+    fs.writeFileSync(spB, JSON.stringify({
+      id: 'w_stale_b',
+      label: 'WSTALEB',
+      branch: 'neon/stale-b',
+      pin: pinB,
+      pr_number: 9102,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_stale_b.bat',
+        job_dir: 'opus_stale_b',
+        bat_source: 'direct',
+        bat_local_path: 'opus_stale_jobs/worker.bat',
+        need_files: ['timing.json'],
+      },
+      relay: { enabled: true, tag: 'pc-out-stale-b', mode: 'results' },
+      look: { enabled: true, branch: 'neon/stale-b-look', brief: 'must skip when TTL expired mid-bake' },
+    }), 'utf8');
+
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spA, '-NowUtc', t0Iso]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spB, '-NowUtc', t0Iso]).status, 0);
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:05:00Z']).status, 0);
+
+    // Both A and B must be dispatched into queue/ with OJ_DEFER_RELAY=1 set in their wrappers!
+    const qBatA = path.join(fx.queueDir, 'q_stale_a.bat');
+    const qBatB = path.join(fx.queueDir, 'q_stale_b.bat');
+    assert.equal(fs.existsSync(qBatA), true, 'Test A bat must be queued');
+    assert.equal(fs.existsSync(qBatB), true, 'Test B bat must be queued');
+    const qBatAText = fs.readFileSync(qBatA, 'utf8');
+    const qBatBText = fs.readFileSync(qBatB, 'utf8');
+    assert.match(qBatAText, /^set "OJ_DEFER_RELAY=1"\r?$/m, 'Test A wrapper must set OJ_DEFER_RELAY=1');
+    assert.match(qBatBText, /^set "OJ_DEFER_RELAY=1"\r?$/m, 'Test B wrapper must set OJ_DEFER_RELAY=1');
+
+    // Simulate queue watcher claiming both bats into queue/running/!
+    const runBatA = path.join(fx.queueDir, 'running', 'q_stale_a.bat');
+    const runBatB = path.join(fx.queueDir, 'running', 'q_stale_b.bat');
+    fs.renameSync(qBatA, runBatA);
+    fs.renameSync(qBatB, runBatB);
+
+    // Mid-bake event 1: PR #9101 merges while q_stale_a.bat is in queue/running/!
+    fx.updateState(s => {
+      s.pulls['9101'] = { state: 'closed', merged: true, merged_at: '2026-12-09T01:00:00Z' };
+    });
+
+    // Tick at T0 + 2h: Test A becomes stale (pr_merged) while running; Test B is still fresh & running.
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T02:00:00Z']).status, 0);
+    let byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_stale_a').state, 'collecting', 'Test A must enter collecting (NOT expired) when PR merges mid-bake');
+    assert.equal(byId.get('w_stale_a').stale_reason, 'pr_merged');
+    assert.equal(byId.get('w_stale_a').result_collect_only, true);
+    assert.equal(byId.get('w_stale_a').skip_look, true);
+    assert.equal(byId.get('w_stale_a').queue.deferred_tail_relay, true);
+    assert.equal(fs.readFileSync(runBatA, 'utf8'), qBatAText, 'running bat A must stay untouched');
+    assert.equal(byId.get('w_stale_b').state, 'queued', 'Test B must stay queued before TTL');
+
+    // Repeat tick at T0 + 3h while A is still running -> stays collecting and does NOT duplicate COLLECTING event!
+    const evCountBeforeRepeat = fx.readEvents().filter(l => l.includes('WSTALEA COLLECTING')).length;
+    assert.equal(evCountBeforeRepeat, 1, 'Test A must emit exactly one COLLECTING event on transition');
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T03:00:00Z']).status, 0);
+    assert.equal(fx.readRegistry().waiters.find(w => w.id === 'w_stale_a').state, 'collecting');
+    assert.equal(fx.readEvents().filter(l => l.includes('WSTALEA COLLECTING')).length, 1, 'repeat tick must not spam COLLECTING events');
+
+    // Mid-bake event 2: Clock advances to T0 + 25h (past 24h TTL!) while Test B is still in queue/running/!
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:00:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_stale_b').state, 'collecting', 'Test B must enter collecting (NOT expired) when TTL expires mid-bake');
+    assert.equal(byId.get('w_stale_b').stale_reason, 'ttl_expired');
+    assert.equal(byId.get('w_stale_b').result_collect_only, true);
+    assert.equal(byId.get('w_stale_b').skip_look, true);
+    assert.equal(fs.readFileSync(runBatB, 'utf8'), qBatBText, 'running bat B must stay untouched');
+
+    // Check -List shows collecting + stale reason clearly
+    const listOut = fx.runWaiter(['-List']);
+    assert.equal(listOut.status, 0, listOut.out);
+    assert.match(listOut.stdout, /w_stale_a\tcollecting\t.*stale=pr_merged/);
+    assert.match(listOut.stdout, /w_stale_b\tcollecting\t.*stale=ttl_expired/);
+
+    // Now both A and B finish PASS with valid exact-pin receipts + need_files and move to queue/done/!
+    const dirA = path.join(fx.vt, 'opus_stale_a');
+    const outA = path.join(dirA, 'out_20261210_011500_1');
+    fs.mkdirSync(outA, { recursive: true });
+    fs.writeFileSync(path.join(dirA, '.waiter_attempt_w_stale_a.txt'), outA + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirA, '.waiter_head_w_stale_a.txt'), `${pinA} ${outA}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'timing.json'), '{"ms":8.4}\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'shot.png'), 'EXACT_PIN_A_PNG', 'utf8');
+    fs.renameSync(runBatA, path.join(fx.queueDir, 'done', 'q_stale_a.bat'));
+
+    const dirB = path.join(fx.vt, 'opus_stale_b');
+    const outB = path.join(dirB, 'out_20261210_012000_2');
+    fs.mkdirSync(outB, { recursive: true });
+    fs.writeFileSync(path.join(dirB, '.waiter_attempt_w_stale_b.txt'), outB + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirB, '.waiter_head_w_stale_b.txt'), `${pinB} ${outB}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outB, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outB, 'timing.json'), '{"ms":9.1}\r\n', 'utf8');
+    fs.renameSync(runBatB, path.join(fx.queueDir, 'done', 'q_stale_b.bat'));
+
+    // Also add Test C (PR closed BEFORE dispatch) and Test D (finished queue/done receipt already on disk at same tick PR closes)!
+    const spC = path.join(fx.dir, 'sp_stale_c.json');
+    fs.writeFileSync(spC, JSON.stringify({
+      id: 'w_stale_c',
+      label: 'WSTALEC',
+      branch: 'neon/stale-c',
+      pin: pinC,
+      pr_number: 9103,
+      created_utc: '2026-12-10T01:00:00Z',
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: { bat_name: 'q_stale_c.bat', job_dir: 'opus_stale_c', bat_source: 'direct', bat_local_path: 'opus_stale_jobs/worker.bat' },
+      relay: { enabled: true, tag: 'pc-out-stale-c', mode: 'results' },
+      look: { enabled: true, branch: 'neon/stale-c-look', brief: 'must never run' },
+    }), 'utf8');
+
+    const dirD = path.join(fx.vt, 'opus_stale_d');
+    const outD = path.join(dirD, 'out_20261210_012500_3');
+    fs.mkdirSync(outD, { recursive: true });
+    fs.writeFileSync(path.join(dirD, '.waiter_attempt_w_stale_d.txt'), outD + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirD, '.waiter_head_w_stale_d.txt'), `${pinD} ${outD}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outD, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outD, 'timing.json'), '{"ms":7.9}\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_stale_d.bat'), '@echo off\r\nset "OJ_DEFER_RELAY=1"\r\n', 'ascii');
+    const spD = path.join(fx.dir, 'sp_stale_d.json');
+    fs.writeFileSync(spD, JSON.stringify({
+      id: 'w_stale_d',
+      label: 'WSTALED',
+      state: 'queued',
+      pin: pinD,
+      pr_number: 9104,
+      created_utc: '2026-12-10T01:00:00Z',
+      ttl_hours: 24,
+      queue: { bat_name: 'q_stale_d.bat', job_dir: 'opus_stale_d', queued_utc: '2026-12-10T01:05:00Z', need_files: ['timing.json'] },
+      relay: { enabled: true, tag: 'pc-out-stale-d', mode: 'results' },
+      look: { enabled: true, branch: 'neon/stale-d-look', brief: 'must skip when PR closed at same tick receipt appeared' },
+    }), 'utf8');
+
+    // Bonus Test E1 (truly vanished bat with closed PR -> waits missing-bat grace then expires cleanly)
+    const spE1 = path.join(fx.dir, 'sp_stale_e1.json');
+    fs.writeFileSync(spE1, JSON.stringify({
+      id: 'w_stale_e1',
+      label: 'WSTALEE1',
+      state: 'queued',
+      pin: pinE,
+      pr_number: 9105,
+      created_utc: '2026-12-10T01:00:00Z',
+      ttl_hours: 24,
+      collect_missing_grace_minutes: 15,
+      queue: { bat_name: 'q_vanished_e1.bat', job_dir: 'opus_stale_e1', queued_utc: '2026-12-10T01:05:00Z' },
+      relay: { enabled: true, tag: 'pc-out-stale-e1', mode: 'results' },
+    }), 'utf8');
+
+    // Bonus Test E2 (already in relaying when PR merged -> still relays exact-pin results and skips optional look)
+    const dirE2 = path.join(fx.vt, 'opus_stale_e2');
+    const outE2 = path.join(dirE2, 'out_20261210_013000_4');
+    fs.mkdirSync(outE2, { recursive: true });
+    fs.writeFileSync(path.join(dirE2, '.waiter_attempt_w_stale_e2.txt'), outE2 + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirE2, '.waiter_head_w_stale_e2.txt'), `${pinE} ${outE2}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outE2, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const spE2 = path.join(fx.dir, 'sp_stale_e2.json');
+    fs.writeFileSync(spE2, JSON.stringify({
+      id: 'w_stale_e2',
+      label: 'WSTALEE2',
+      state: 'relaying',
+      pin: pinE,
+      pr_number: 9105,
+      created_utc: '2026-12-09T00:00:00Z',
+      ttl_hours: 24,
+      queue: { bat_name: 'q_stale_e2.bat', job_dir: 'opus_stale_e2', queued_utc: '2026-12-09T00:05:00Z' },
+      relay: { enabled: true, tag: 'pc-out-stale-e2', mode: 'results' },
+      look: { enabled: true, branch: 'neon/stale-e2-look', brief: 'must skip when relaying after PR merge/TTL' },
+      result: { attempt_dir: outE2, done_line: 'done PASS' },
+    }), 'utf8');
+
+    // Bonus Test E3 (transient GitHub PR API error when job finishes -> STILL relays immediately, holds look until PR API recovers, never double-relays)
+    const dirE3 = path.join(fx.vt, 'opus_stale_e3');
+    const outE3 = path.join(dirE3, 'out_20261210_013500_5');
+    fs.mkdirSync(outE3, { recursive: true });
+    fs.writeFileSync(path.join(dirE3, '.waiter_attempt_w_stale_e3.txt'), outE3 + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirE3, '.waiter_head_w_stale_e3.txt'), `${pinE} ${outE3}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outE3, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_stale_e3.bat'), '@echo off\r\nset "OJ_DEFER_RELAY=1"\r\n', 'ascii');
+    const spE3 = path.join(fx.dir, 'sp_stale_e3.json');
+    fs.writeFileSync(spE3, JSON.stringify({
+      id: 'w_stale_e3',
+      label: 'WSTALEE3',
+      state: 'queued',
+      pin: pinE,
+      pr_number: 9106,
+      created_utc: '2026-12-10T01:00:00Z',
+      ttl_hours: 24,
+      queue: { bat_name: 'q_stale_e3.bat', job_dir: 'opus_stale_e3', queued_utc: '2026-12-10T01:05:00Z' },
+      relay: { enabled: true, tag: 'pc-out-stale-e3', mode: 'results' },
+      look: { enabled: true, branch: 'neon/stale-e3-look', brief: 'hold look until PR status known, then skip when closed' },
+    }), 'utf8');
+
+    for (const sp of [spC, spD, spE1, spE2, spE3]) {
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp, '-NowUtc', '2026-12-10T01:40:00Z']).status, 0);
+    }
+
+    // Tick at T0 + 26h (2026-12-10T02:00:00Z):
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T02:00:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    // Verify Test A (PR merged mid-bake -> relayed, look skipped, done!)
+    const wA = byId.get('w_stale_a');
+    assert.equal(wA.state, 'done', 'Test A must finish done with exact-pin relay after PR merged mid-bake');
+    assert.equal(wA.stale_reason, 'pr_merged');
+    assert.equal(wA.result.relay_sha, relaySha, 'Test A must preserve verified relay_sha');
+    assert.equal(wA.relay.verified_sha, relaySha);
+    assert.equal(wA.result.look_skipped, true, 'Test A must record look_skipped=true');
+    assert.match(wA.result.look_skip_reason, /PR #9101 merged/);
+    assert.equal(fs.readFileSync(path.join(wA.result.stage_dir_resolved, 'shot.png'), 'utf8'), 'EXACT_PIN_A_PNG');
+
+    // Verify Test B (TTL expired mid-bake -> relayed at +26h, look skipped, done!)
+    const wB = byId.get('w_stale_b');
+    assert.equal(wB.state, 'done', 'Test B must finish done with exact-pin relay after TTL expired mid-bake');
+    assert.equal(wB.stale_reason, 'ttl_expired');
+    assert.equal(wB.result.relay_sha, relaySha, 'Test B must preserve verified relay_sha');
+    assert.equal(wB.relay.verified_sha, relaySha);
+    assert.equal(wB.result.look_skipped, true, 'Test B must record look_skipped=true');
+    assert.match(wB.result.look_skip_reason, /TTL expired/);
+
+    // Verify Test C (PR closed BEFORE dispatch -> retired immediately with ZERO queue bats!)
+    const wC = byId.get('w_stale_c');
+    assert.equal(wC.state, 'expired', 'Test C must retire immediately when PR closed before dispatch');
+    assert.match(wC.result.reason, /PR #9103 closed/);
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_stale_c.bat')), false, 'Test C must NEVER drop any bat into queue/');
+
+    // Verify Test D (Finished receipt already present on same tick PR closes -> checked first, relayed, look skipped, done!)
+    const wD = byId.get('w_stale_d');
+    assert.equal(wD.state, 'done', 'Test D must check finished receipt before stale handling, relay, and finish done');
+    assert.equal(wD.stale_reason, 'pr_closed');
+    assert.equal(wD.result.relay_sha, relaySha, 'Test D must preserve verified relay_sha');
+    assert.equal(wD.result.look_skipped, true, 'Test D must skip optional look');
+    assert.match(wD.result.look_skip_reason, /PR #9104 closed/);
+
+    // Verify Test E2 (already in relaying when PR merged / TTL expired -> relayed, look skipped, done!)
+    const wE2 = byId.get('w_stale_e2');
+    assert.equal(wE2.state, 'done', 'Test E2 must finish relaying exact-pin results even if PR merged / TTL expired');
+    assert.equal(wE2.result.relay_sha, relaySha);
+    assert.equal(wE2.result.look_skipped, true);
+
+    // Verify Test E1 (vanished bat starts missing-bat grace window instead of instant expiry)
+    assert.equal(byId.get('w_stale_e1').state, 'collecting', 'Test E1 vanished bat must enter collecting for grace window first');
+    assert.equal(byId.get('w_stale_e1').missing_bat_since_utc, '2026-12-10T02:00:00Z');
+
+    // Verify Test E3 (transient PR API failure still relayed immediately, held look in relaying)
+    const wE3Tick1 = byId.get('w_stale_e3');
+    assert.equal(wE3Tick1.state, 'relaying', 'Test E3 must hold optional look in relaying while PR status is unknown');
+    assert.equal(wE3Tick1.result.relay_sha, relaySha, 'Test E3 must still relay exact-pin results during PR API outage');
+    assert.equal(wE3Tick1.relay.verified_sha, relaySha);
+
+    // Tick at +5 min (still within 15m missing-bat grace): E1 still collecting; PR #9106 recovers as closed -> E3 skips look WITHOUT double-relay!
+    fx.updateState(s => {
+      s.pulls['9106'] = { state: 'closed', merged: false, merged_at: null };
+    });
+    const relayCallsBeforeE3Recover = fx.readRelayCalls().length;
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T02:05:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_stale_e1').state, 'collecting', 'Test E1 must stay collecting before 15m missing-bat grace elapses');
+    assert.equal(byId.get('w_stale_e3').state, 'done', 'Test E3 must finish done once PR status recovers as closed');
+    assert.equal(byId.get('w_stale_e3').result.relay_sha, relaySha);
+    assert.equal(byId.get('w_stale_e3').result.look_skipped, true);
+    assert.equal(fx.readRelayCalls().length, relayCallsBeforeE3Recover, 'Test E3 must NOT invoke relay a second time on PR recovery');
+
+    // Tick at +16 min (past 15m missing-bat grace): E1 expires cleanly!
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T02:16:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_stale_e1').state, 'expired', 'Test E1 must expire cleanly after missing-bat grace elapses');
+    assert.match(byId.get('w_stale_e1').result.reason, /absent from queue for 15m grace window/);
+
+    // Final invariant assertions across ALL cases in Group 23:
+    assert.equal(fx.readState().t3Calls.length, 0, 'ZERO Neon looks may start for any stale/closed/merged/TTL-expired waiter');
+    const relayJobs23 = fx.readRelayCalls().map(c => c.job || c.branch).sort();
+    assert.deepEqual(relayJobs23, ['stale-a', 'stale-b', 'stale-d', 'stale-e2', 'stale-e3'], 'each finished dispatched job must relay exactly once');
+    for (const evLine of fx.readEvents()) {
+      assert.match(evLine, ISO_UTC_LINE_RE, 'every event line must carry ISO UTC timestamp: ' + evLine);
+    }
   });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
