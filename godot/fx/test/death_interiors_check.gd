@@ -364,8 +364,9 @@ func _open_bay_uv() -> void:
 	_check(_bad_cut_uv(arrays, 128.0, floor_density) > 0, "two-to-one stretch fails even at full density")
 
 
-# Issue 3599: sub-micron cap slivers used to pass _cap_tri (n.length_squared() >= 1e-20) and then suffer float32 UV
-# quantization when _section_cap_charts added phase in [0, 1], breaking _bad_cut_uv even with an orthonormal projection.
+# Issue 3599: sub-micron cap slivers pass _cap_tri (n.length_squared() >= 1e-20) and used to suffer float32 UV
+# quantization when _section_cap_charts / _section_room_charts added phase in [0, 1], breaking _bad_cut_uv even
+# with an orthonormal projection. Fix the UV phase purely without dropping any sealing geometry.
 func _cap_sliver_uv_precision() -> void:
 	var scale := 1.05097
 	var pixels := 1024.0
@@ -375,12 +376,15 @@ func _cap_sliver_uv_precision() -> void:
 	# Base coordinates chosen so exact phase lands in ~0.55..0.99 where float32 ULP is largest.
 	var base := Vector3(0.0, 0.75, 0.88)
 	var base2 := Vector3(0.0, 0.94, 0.52)
-	# Sub-micron slivers matching V16_37's failing cases (long ab, short ab with long ac, oblique, and extreme aspect).
+	# Artoo's counterexample (0.0062-unit boundary triangle with altitude 4e-7) plus V16_37-like sub-micron and
+	# high-aspect slivers must ALL be preserved by _cap_tri (zero dropped geometry).
+	DEATH._cap_tri(cap, base, base + Vector3(0.0, 0.0062, 0.0), base + Vector3(0.0, 0.0031, 4e-7), DEATH.CAP_LIP_INSET)
 	DEATH._cap_tri(cap, base, base + Vector3(0.0, 0.0062, 0.0), base + Vector3(0.0, 0.0031, 4e-8), DEATH.CAP_LIP_INSET)
 	DEATH._cap_tri(cap, base, base + Vector3(0.0, 1.0e-5, 0.0), base + Vector3(0.0, 0.0062, 8e-5), DEATH.CAP_LIP_INSET)
 	DEATH._cap_tri(cap, base2, base2 + Vector3(0.004, 0.004, 0.002), base2 + Vector3(0.002, 0.002, 0.001 + 1.2e-7), DEATH.CAP_LIP_INSET)
 	DEATH._cap_tri(cap, base, base + Vector3(0.0, 3.0, 0.0), base + Vector3(0.0, 1.5, 1e-5), DEATH.CAP_LIP_INSET)
-	_check((cap["v"] as PackedVector3Array).is_empty(), "sub-micron and extreme-aspect cap slivers are rejected by _cap_tri")
+	_check((cap["v"] as PackedVector3Array).size() == 15,
+		"zero sealing triangles are dropped by _cap_tri for narrow boundary slivers (%d verts)" % (cap["v"] as PackedVector3Array).size())
 	# Narrow legal triangle (h_min = 9e-6, matching tapered/Chorus recess ears) plus coplanar neighbours and an oblique face.
 	var p0 := base
 	var p1 := base + Vector3(0.0, 0.18, 0.0)
@@ -391,7 +395,7 @@ func _cap_sliver_uv_precision() -> void:
 	DEATH._cap_tri(cap, p1, p3, p2, DEATH.CAP_LIP)
 	DEATH._cap_tri(cap, base2, base2 + Vector3(0.11, 0.14, 0.04), base2 + Vector3(-0.06, 0.09, 0.15), DEATH.CAP_LIP)
 	var verts: PackedVector3Array = cap["v"]
-	_check(verts.size() == 12, "real cap triangles survive _cap_tri intact (%d verts)" % verts.size())
+	_check(verts.size() == 27, "all nine sliver and normal cap triangles survive _cap_tri intact (%d verts)" % verts.size())
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
@@ -400,14 +404,29 @@ func _cap_sliver_uv_precision() -> void:
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 	var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
 	_check(uv.size() == verts.size() and tangents.size() == verts.size() * 4, "cap sliver regression emits complete UV and tangent streams")
-	_check(_bad_cut_uv(arrays, pixels, floor_density) == 0, "cap triangles with high-phase exact projection pass _bad_cut_uv")
-	_check(_bad_cut_uv(arrays, pixels, tight_density) == 0, "narrow and real cap triangles hold precision even at a tight 1.02 density floor")
-	# Real cap triangles must still carry real UV area and stay continuous mod 1.0 across coplanar neighbours.
-	var real_uv_area := absf((uv[4] - uv[3]).cross(uv[5] - uv[3]))
+	_check(_bad_cut_uv(arrays, pixels, floor_density) == 0, "preserved slivers and normal cap triangles pass _bad_cut_uv")
+	_check(_bad_cut_uv(arrays, pixels, tight_density) == 0, "preserved slivers and normal cap triangles hold precision at a tight 1.02 density floor")
+	# Normal cap triangles (tri 6: verts 18..20, tri 7: verts 21..23) keep real UV area and mod-1.0 continuity.
+	var real_uv_area := absf((uv[19] - uv[18]).cross(uv[20] - uv[18]))
 	_check(real_uv_area > 0.01, "real cap triangle keeps intact UV area (%.5f)" % real_uv_area)
-	var du := absf(fposmod(uv[4].x - uv[6].x + 0.5, 1.0) - 0.5)
-	var dv := absf(fposmod(uv[4].y - uv[6].y + 0.5, 1.0) - 0.5)
+	var du := absf(fposmod(uv[19].x - uv[21].x + 0.5, 1.0) - 0.5)
+	var dv := absf(fposmod(uv[19].y - uv[21].y + 0.5, 1.0) - 0.5)
 	_check(du < 1e-5 and dv < 1e-5, "coplanar cap neighbours keep seamless UV tiling mod 1.0 (du=%.6f dv=%.6f)" % [du, dv])
+	# Verify _section_room_charts(..., exact=true) also stabilizes narrow boundary slivers without breaking coplanar tiling.
+	var room_arr := []
+	room_arr.resize(Mesh.ARRAY_MAX)
+	room_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		base, base + Vector3(0.0, 0.0062, 0.0), base + Vector3(0.0, 0.0031, 4e-7),
+		p0, p1, p2, p3])
+	room_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3, 4, 5, 4, 6, 5])
+	DEATH._section_room_charts(room_arr, scale, true, null, true)
+	_check(_bad_cut_uv(room_arr, pixels, tight_density) == 0,
+		"exact room/joint charts pass strict _bad_cut_uv on a 0.0062x4e-7 sliver and normal neighbours")
+	var room_uv: PackedVector2Array = room_arr[Mesh.ARRAY_TEX_UV]
+	var room_idx: PackedInt32Array = room_arr[Mesh.ARRAY_INDEX]
+	var rdu := absf(fposmod(room_uv[room_idx[4]].x - room_uv[room_idx[6]].x + 0.5, 1.0) - 0.5)
+	var rdv := absf(fposmod(room_uv[room_idx[4]].y - room_uv[room_idx[6]].y + 0.5, 1.0) - 0.5)
+	_check(rdu < 1e-5 and rdv < 1e-5, "coplanar room/joint neighbours keep seamless UV tiling mod 1.0 (du=%.6f dv=%.6f)" % [rdu, rdv])
 	# Also verify exact projection on a small-scale Battle-barge narrow triangle (h_min * scale < 1e-4).
 	var low_scale := 0.5
 	var low_arrays := []
@@ -420,21 +439,69 @@ func _cap_sliver_uv_precision() -> void:
 	DEATH._section_cap_charts(low_arrays, low_scale, null, true)
 	_check(_bad_cut_uv(low_arrays, pixels, low_scale * pixels / 1.02) == 0,
 		"sub-texel narrow cap triangle keeps exact UV ratio at low scale and high phase")
-	# Zigzagged forged-lip rim (like V16_37's smoothed crease) produces zero bad cap UVs.
+	# Zigzagged forged-lip rim (including a 0.0062-unit / 4e-7-deflection micro-crease) preserves every rim segment
+	# with exact vertex count, watertight interior edge sharing (zero cracks), and zero bad cap UVs.
 	var zigzag := PackedVector3Array([
-		Vector3(0.0, -1.5, -2.0), Vector3(0.0, 0.0, -2.0), Vector3(0.0, 0.00002, -2.00001),
-		Vector3(0.0, 0.00001, -2.00002), Vector3(0.0, 1.5, -2.0), Vector3(0.0, 1.5, 2.0),
-		Vector3(0.0, -1.5, 2.0)])
+		Vector3(0.0, -1.5, -2.0), Vector3(0.0, 0.0, -2.0),
+		Vector3(0.0, 0.0031, -2.0 + 4e-7), Vector3(0.0, 0.0062, -2.0),
+		Vector3(0.0, 0.00622, -2.00001), Vector3(0.0, 0.00621, -2.00002),
+		Vector3(0.0, 1.5, -2.0), Vector3(0.0, 1.5, 2.0), Vector3(0.0, -1.5, 2.0)])
+	var lip_skin := 0.18
+	var seg := maxf(lip_skin * 0.5, 0.0005)
+	var expected_segs := 0
+	for i in zigzag.size():
+		expected_segs += clampi(ceili(zigzag[i].distance_to(zigzag[(i + 1) % zigzag.size()]) / seg), 1, 64)
 	var lip_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
-	var lip_pc := {"authored": true, "L": 17.3, "wreck_skin": 0.18, "cap_loops": 0, "cap_fallbacks": 0}
+	var lip_pc := {"authored": true, "L": 17.3, "wreck_skin": lip_skin, "cap_loops": 0, "cap_fallbacks": 0}
 	DEATH._cap_outline(lip_cap, zigzag, AABB(Vector3(-4, -2, -2), Vector3(8, 4, 4)), 0.00001, lip_pc)
+	var lip_v: PackedVector3Array = lip_cap["v"]
+	_check(lip_v.size() == expected_segs * 4 * 3,
+		"zigzag forged lip preserves every rim segment without dropping triangles (%d of %d verts)" % [lip_v.size(), expected_segs * 4 * 3])
+	var lip_edges := _cap_edge_valences(lip_v)
+	_check(int(lip_edges["open"]) == expected_segs * 2 and int(lip_edges["shared"]) == expected_segs * 5 and int(lip_edges["nonman"]) == 0,
+		"zigzag forged lip stays fully closed with zero internal cracks (open=%d shared=%d nonman=%d segs=%d)" % [
+			int(lip_edges["open"]), int(lip_edges["shared"]), int(lip_edges["nonman"]), expected_segs])
 	var lip_arr := []
 	lip_arr.resize(Mesh.ARRAY_MAX)
-	lip_arr[Mesh.ARRAY_VERTEX] = lip_cap["v"]
+	lip_arr[Mesh.ARRAY_VERTEX] = lip_v
 	lip_arr[Mesh.ARRAY_NORMAL] = lip_cap["n"]
 	DEATH._section_cap_charts(lip_arr, scale, null, true)
-	_check((lip_cap["v"] as PackedVector3Array).size() > 0 and _bad_cut_uv(lip_arr, pixels, floor_density) == 0,
+	_check(_bad_cut_uv(lip_arr, pixels, floor_density) == 0,
 		"zigzag forged lip rim passes strict _bad_cut_uv")
+	# Legacy sealed cap with a 0.0062-unit / 4e-7-altitude ear keeps full inset-to-rim closure (zero dropped faces).
+	var legacy_loop := PackedVector3Array([
+		Vector3(0.0, -1.0, -1.0), Vector3(0.0, 0.0, -1.0),
+		Vector3(0.0, 0.0031, -1.0 + 4e-7), Vector3(0.0, 0.0062, -1.0),
+		Vector3(0.0, 1.0, -1.0), Vector3(0.0, 1.0, 1.0), Vector3(0.0, -1.0, 1.0)])
+	var legacy_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var legacy_pc := {"authored": false, "L": 10.0, "cap_loops": 0, "cap_fallbacks": 0}
+	DEATH._cap_outline(legacy_cap, legacy_loop, AABB(Vector3(-4, -1, -1), Vector3(8, 2, 2)), 0.00001, legacy_pc)
+	var legacy_v: PackedVector3Array = legacy_cap["v"]
+	var expected_legacy_tris := (legacy_loop.size() - 2) + legacy_loop.size() * 2
+	var legacy_edges := _cap_edge_valences(legacy_v)
+	_check(legacy_v.size() == expected_legacy_tris * 3
+		and int(legacy_edges["open"]) == legacy_loop.size() and int(legacy_edges["nonman"]) == 0,
+		"legacy sealed cap keeps narrow 0.0062x4e-7 boundary ear closed (verts=%d/%d open=%d/%d nonman=%d)" % [
+			legacy_v.size(), expected_legacy_tris * 3, int(legacy_edges["open"]), legacy_loop.size(), int(legacy_edges["nonman"])])
+
+
+static func _cap_edge_valences(verts: PackedVector3Array) -> Dictionary:
+	var counts := {}
+	for i in range(0, verts.size(), 3):
+		for e: Array in [[0, 1], [1, 2], [2, 0]]:
+			var a := verts[i + int(e[0])]
+			var b := verts[i + int(e[1])]
+			var swap := a.x > b.x or (a.x == b.x and (a.y > b.y or (a.y == b.y and a.z > b.z)))
+			var key := PackedVector3Array([b, a] if swap else [a, b]).to_byte_array().hex_encode()
+			counts[key] = int(counts.get(key, 0)) + 1
+	var open := 0
+	var shared := 0
+	var nonman := 0
+	for c: int in counts.values():
+		if c == 1: open += 1
+		elif c == 2: shared += 1
+		else: nonman += 1
+	return {"open": open, "shared": shared, "nonman": nonman}
 
 
 # The singular values of the local mapping are texels per unit along its

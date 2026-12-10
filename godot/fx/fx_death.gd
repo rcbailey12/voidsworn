@@ -4838,20 +4838,10 @@ static func _cap_lit_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, fa
 		_cap_tri(cap, a, b, c, ca, cb, cc)
 
 
-const CAP_MIN_ALTITUDE := 2e-6   # issue 3599: reject sub-micron slivers before UV projection
-const CAP_MIN_ASPECT := 5e-6     # issue 3599: bound max_edge / altitude <= 2e5 for float32 UV precision
-
-
 static func _cap_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, color: Color,
 		color_b := Color.TRANSPARENT, color_c := Color.TRANSPARENT) -> void:
-	if not a.is_finite() or not b.is_finite() or not c.is_finite(): return
-	var ab := b - a
-	var ac := c - a
-	var n := ac.cross(ab)   # Godot's front face is clockwise.
-	var area_sq := n.length_squared()
-	var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (c - b).length_squared()))
-	var min_alt_sq := maxf(CAP_MIN_ALTITUDE * CAP_MIN_ALTITUDE, max_edge_sq * (CAP_MIN_ASPECT * CAP_MIN_ASPECT))
-	if area_sq < 1e-20 or area_sq < max_edge_sq * min_alt_sq: return
+	var n := (c - a).cross(b - a)   # Godot's front face is clockwise.
+	if not a.is_finite() or not b.is_finite() or not c.is_finite() or n.length_squared() < 1e-20: return
 	n = n.normalized()
 	cap["v"].append_array(PackedVector3Array([a, b, c]))
 	cap["n"].append_array(PackedVector3Array([n, n, n]))
@@ -5010,7 +5000,7 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 			u = (ab * uc.y - ac * ub.y) * signf(det)
 			v = (ac * ub.x - ab * uc.x) * signf(det)
 		var phase := Vector2.ZERO
-		if exact:
+		if exact and chart:
 			var origin := verts[ia]
 			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (verts[ic] - verts[ib]).length_squared()))
 			var area_sq := ac.cross(ab).length_squared()
