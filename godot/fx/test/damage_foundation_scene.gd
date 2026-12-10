@@ -132,7 +132,7 @@ func _maybe_capture(out_dir: String, shot_name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	if img != null:
-		img.save_png(out_dir.path_join(shot_name + ".png"))
+		preload("res://tools/picture_provenance.gd").save_png(img, out_dir.path_join(shot_name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage())
 
 
 func _make_battle_world(tag: String, quality: String, reduce_flashing: bool, seed_offset: int) -> Dictionary:
