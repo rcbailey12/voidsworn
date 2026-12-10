@@ -442,7 +442,7 @@ def build_exhaust_plume(
     inputs = gas_cache.fingerprint(
         {
             "asset_id": asset_id,
-            "run_rev": "r3_thrust_wake_v16",
+            "run_rev": "r4_cubic_smooth_v17",
             "resolution": sim_res,
             "use_noise": use_noise,
             "noise_scale": noise_scale,
@@ -470,12 +470,12 @@ def build_exhaust_plume(
             else:
                 cache.mkdir(parents=True, exist_ok=True)
 
-            # Enlarged tall open Mantaflow domain (X in [-2.8, +2.8], Y in [-3.2, +4.4]) so upward-rocketing
-            # exhaust smoke NEVER stalls or hits any ceiling through sim_frame=32!
-            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.60, 0.0))
+            # Open Mantaflow domain (X in [-2.5, +2.5], Y in [-2.7, +3.7]) far beyond camera +-2.0,
+            # giving ~19% finer voxels at res=128 while letting the exhaust wake rocket upward freely!
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.50, 0.0))
             dom = bpy.context.object
             dom.name = "exhaust_mantaflow_domain"
-            dom.scale = (5.6, 7.6, 4.4)
+            dom.scale = (5.0, 6.4, 3.8)
             bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
 
             mod = dom.modifiers.new("Mantaflow", "FLUID")
@@ -483,6 +483,8 @@ def build_exhaust_plume(
             ds = mod.domain_settings
             ds.domain_type = "GAS"
             ds.resolution_max = sim_res
+            if hasattr(ds, "display_interpolation"):
+                ds.display_interpolation = "CUBIC"
             use_adapt = sim_res >= 48
             ds.use_adaptive_domain = use_adapt
             if use_adapt:
@@ -498,9 +500,9 @@ def build_exhaust_plume(
             ds.use_noise = use_noise
             if use_noise:
                 ds.noise_scale = noise_scale
-                ds.noise_strength = 2.05
-                ds.noise_pos_scale = 2.8
-                ds.noise_time_anim = 0.52
+                ds.noise_strength = 1.25
+                ds.noise_pos_scale = 1.75
+                ds.noise_time_anim = 0.45
             ds.cache_type = "ALL"
             ds.cache_directory = str(cache)
             ds.cache_frame_start = 1
@@ -617,6 +619,9 @@ def build_exhaust_plume(
             volume_bounces=2,
             transparent_bounces=16,
             seed=spec["seed"],
+            volume_step_rate=0.42 if not allow_cpu_selftest else 1.15,
+            volume_preview_step_rate=0.42 if not allow_cpu_selftest else 1.15,
+            volume_max_steps=640 if not allow_cpu_selftest else 96,
         )
         dom, cached_sim_s = gas_cache.load(folder, cache, inputs)
         sim_seconds = cached_sim_s
@@ -624,7 +629,7 @@ def build_exhaust_plume(
         C.add_area_light(sc, "exhaust_key", (-3.2, 2.4, 5.4), (0.0, 0.1, 0.0), energy=2050.0, size=3.6, color=(1.0, 0.92, 0.82))
         C.add_area_light(sc, "exhaust_back", (3.2, -1.6, 4.0), (0.0, 0.2, 0.0), energy=2100.0, size=3.4, color=(0.50, 0.78, 1.0))
 
-        # Slender rocket-wake silhouette + luminous backlit gunmetal exhaust smoke + focused thruster fire
+        # Slender rocket-wake silhouette + smooth CUBIC-interpolated backlit gunmetal smoke + curling thruster fire
         dom_mat, controls = C.make_blackbody_mantaflow_mat(
             "exhaust_vol_mat",
             smoke_color=(0.165, 0.185, 0.235),
@@ -632,14 +637,14 @@ def build_exhaust_plume(
             soot_density=5.4,
             density_min=0.07,
             anisotropy=0.54,
-            temp_power=2.38,
+            temp_power=2.36,
             fire_strength=26.0,
-            flame_power=2.08,
-            heat_min=0.18,
-            heat_max=0.92,
+            flame_power=2.04,
+            heat_min=0.16,
+            heat_max=0.90,
             temp_min=2.25,
             temp_max=3.40,
-            temp_weight=0.08,
+            temp_weight=0.0,
             flame_density_boost=1.05,
             flame_soot_carve=0.72,
             smoke_glow=0.024,
@@ -652,6 +657,13 @@ def build_exhaust_plume(
             xy_safe_max=1.55,
             fire_ramp_stops=C.FORGE_FIRE_STOPS,
             return_controls=True,
+            volume_interpolation="CUBIC",
+            volume_step_rate=0.70 if not allow_cpu_selftest else 1.0,
+            turb_strength=0.40,
+            turb_scale=3.4,
+            turb_warp=0.34,
+            turb_heat_boost=0.38,
+            turb_density_feather=0.24,
         )
         dom.data.materials.clear()
         dom.data.materials.append(dom_mat)
@@ -683,6 +695,7 @@ def build_exhaust_plume(
             controls["smoke_glow"].outputs[0].default_value = float(0.034 * max(0.12, 1.0 - 0.88 * u))
             controls["late_erode"].outputs[0].default_value = float(0.54 * (late_thin ** 1.35))
             controls["late_erode_w"].outputs[0].default_value = float(u * 10.5)
+            controls["turb_w"].outputs[0].default_value = float(1.2 + u * 8.5)
 
             # Warm nozzle point light backlighting the gunmetal smoke column from below
             if thr_env > 0.04:

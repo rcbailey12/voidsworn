@@ -101,7 +101,7 @@ def build_heavy_hit_breach(
     inputs = gas_cache.fingerprint(
         {
             "asset_id": asset_id,
-            "run_rev": "r3_breach_asym_v16",
+            "run_rev": "r4_cubic_smooth_v17",
             "resolution": sim_res,
             "use_noise": use_noise,
             "noise_scale": noise_scale,
@@ -133,11 +133,11 @@ def build_heavy_hit_breach(
             else:
                 cache.mkdir(parents=True, exist_ok=True)
 
-            # Enlarged 6.6x6.6x4.6 open Mantaflow domain (walls far beyond camera +-2.0)
-            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.15, 0.0))
+            # Open 5.6x5.6x4.0 Mantaflow domain (walls far beyond camera +-2.0, ~18% finer voxels at res=160)
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.12, 0.0))
             dom = bpy.context.object
             dom.name = "breach_mantaflow_domain"
-            dom.scale = (6.6, 6.6, 4.6)
+            dom.scale = (5.6, 5.6, 4.0)
             bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
 
             mod = dom.modifiers.new("Mantaflow", "FLUID")
@@ -145,6 +145,8 @@ def build_heavy_hit_breach(
             ds = mod.domain_settings
             ds.domain_type = "GAS"
             ds.resolution_max = sim_res
+            if hasattr(ds, "display_interpolation"):
+                ds.display_interpolation = "CUBIC"
             use_adapt = sim_res >= 48
             ds.use_adaptive_domain = use_adapt
             if use_adapt:
@@ -160,9 +162,9 @@ def build_heavy_hit_breach(
             ds.use_noise = use_noise
             if use_noise:
                 ds.noise_scale = noise_scale
-                ds.noise_strength = 2.10
-                ds.noise_pos_scale = 2.7
-                ds.noise_time_anim = 0.48
+                ds.noise_strength = 1.30
+                ds.noise_pos_scale = 1.75
+                ds.noise_time_anim = 0.44
             ds.cache_type = "ALL"
             ds.cache_directory = str(cache)
             ds.cache_frame_start = 1
@@ -284,6 +286,9 @@ def build_heavy_hit_breach(
             volume_bounces=2,
             transparent_bounces=16,
             seed=spec["seed"],
+            volume_step_rate=0.42 if not allow_cpu_selftest else 1.15,
+            volume_preview_step_rate=0.42 if not allow_cpu_selftest else 1.15,
+            volume_max_steps=640 if not allow_cpu_selftest else 96,
         )
         dom, cached_sim_s = gas_cache.load(folder, cache, inputs)
         sim_seconds = cached_sim_s
@@ -292,7 +297,7 @@ def build_heavy_hit_breach(
         C.add_area_light(sc, "breach_key", (-3.4, -2.0, 5.2), (0.0, 0.0, 0.0), energy=2350.0, size=3.4, color=(1.0, 0.92, 0.82))
         C.add_area_light(sc, "breach_rim", (3.2, 2.4, 4.4), (0.0, 0.0, 0.0), energy=2950.0, size=3.4, color=(0.50, 0.78, 1.0))
 
-        # Deeper scorching white-gold-to-rich-forge-orange fire + crisp backlit charcoal soot
+        # Deeper scorching white-gold-to-rich-forge-orange fire + smooth CUBIC backlit charcoal soot
         dom_mat, controls = C.make_blackbody_mantaflow_mat(
             "breach_soot_fire_mat",
             smoke_color=(0.165, 0.162, 0.195),
@@ -300,14 +305,14 @@ def build_heavy_hit_breach(
             soot_density=6.0,
             density_min=0.07,
             anisotropy=0.54,
-            temp_power=2.48,
+            temp_power=2.42,
             fire_strength=26.0,
-            flame_power=2.12,
-            heat_min=0.16,
-            heat_max=0.92,
+            flame_power=2.08,
+            heat_min=0.15,
+            heat_max=0.90,
             temp_min=2.15,
             temp_max=3.40,
-            temp_weight=0.08,
+            temp_weight=0.0,
             flame_density_boost=1.20,
             flame_soot_carve=0.76,
             smoke_glow=0.024,
@@ -320,6 +325,13 @@ def build_heavy_hit_breach(
             xy_safe_max=1.55,
             fire_ramp_stops=C.FORGE_FIRE_STOPS,
             return_controls=True,
+            volume_interpolation="CUBIC",
+            volume_step_rate=0.70 if not allow_cpu_selftest else 1.0,
+            turb_strength=0.42,
+            turb_scale=3.6,
+            turb_warp=0.36,
+            turb_heat_boost=0.40,
+            turb_density_feather=0.25,
         )
         dom.data.materials.clear()
         dom.data.materials.append(dom_mat)
@@ -374,6 +386,7 @@ def build_heavy_hit_breach(
             controls["smoke_glow"].outputs[0].default_value = float(0.034 * max(0.12, 1.0 - 0.88 * u))
             controls["late_erode"].outputs[0].default_value = float(0.56 * (late_thin ** 1.35))
             controls["late_erode_w"].outputs[0].default_value = float(u * 11.0)
+            controls["turb_w"].outputs[0].default_value = float(2.1 + u * 9.0)
 
             flare_env = math.sin(min(1.0, (u + 0.01) * 14.0) * math.pi * 0.5) * max(0.0, 1.0 - u / 0.30) ** 1.45
             if flare_env > 0.02:
