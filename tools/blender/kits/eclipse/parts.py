@@ -228,30 +228,31 @@ WEAPONS = {
         name='Null cannon', rules='data.js gauss: 3 shots, 6 damage, range 5; ignores half of armour (WTRAITS gauss)',
         lore='Lore 7.5: "Null weapons ignore half of armour". Battle effect: capacitor coils light breech to muzzle in steps, a near '
              'invisible slug, a hard white flash and a pale shock ring, a punch-through with an exit spray.',
-        design=('EW-1 low faired teardrop carapace hood molded out of the hull band, roughly half the old height, with a crisp '
-                'razor violet-white brow line framing a dark recessed front embrasure, flush side capacitor ribs, and short '
-                'thick shrouded twin magnetic rail blocks banded by chamfered accelerator collars and steel muzzle frames.')),
+        design=('EW-1 hull-fused C1-faired teardrop carapace seated flush on a stationary concave-flared hull apron (zero '
+                'pinched neck or pedestal collar), with a continuous glowing cold violet-white horseshoe cowl rim framing '
+                'a deeply recessed dark embrasure throat, flush conformal cheek capacitor ribs, and compact heavy shrouded '
+                '2x2 twin magnetic rail blocks. Flank casemates (P/S) sit as flush teardrop cheek blisters with a glowing oval rim.')),
     'flak': dict(
         name='Null shredder', rules='data.js flak: 3 shots, 3 damage, range 2; point defence (vs squadrons x3)',
         lore='The Eclipse flak (FAC_WNAMES deathless flak). Battle effect (gflak): instant thin streaks to a spread of airbursts.',
-        design=('EW-1 wide low teardrop dome-blister molded into the hull band, carrying a broad curved 5-slit recessed mouth '
-                'divided by machined septa under a razor violet-white brow line, with five short thick collared flak emitters '
-                'splayed in a tight defensive fan (no upright sail, no wire needles).')),
+        design=('EW-1 wide low hull-fused teardrop dome-blister flaring smoothly into the hull seam on a stationary concave '
+                'apron, carrying a broad curved 5-slit recessed mouth divided by machined septa under a glowing cold '
+                'violet-white brow arch, housing five compact parallel collared flak emitters.')),
     'gsentry': dict(
         name='Null spire', rules='data.js gsentry: 2 shots, 4 damage, range 3; point defence (vs squadrons x3)',
         lore='Null sentries / Null spire (FAC_WNAMES deathless gsentry, lore 7.10): the zenith\'s picket against craft. Battle '
              'effect (gflak): instant thin streaks.',
-        design=('EW-1 wide low teardrop dome-blister hugging the spine or stern roof (no flagpole mast), carrying a dark '
-                'recessed optical visor slit with a thin cold violet-white hairline across the lower brow and short thick '
-                'shrouded twin PD emitters in the upper forward bay.')),
+        design=('EW-1 broad flat hull-fused teardrop dome-blister flaring smoothly straight into the dorsal spine or stern '
+                'roof (zero stalk or pedestal), carrying a conformal sunken dark horizontal optical visor trough with a '
+                'crisp cold violet-white hairline and stubby recessed twin PD emitters under a flush curved brow.')),
     'doom': dict(
         name='Corona arc', rules='data.js doom: lance, 1 shot, 40 damage, range 5, every other turn (cd 2)',
         lore='Lore 7.5: "the Corona arc lands one heavy blow every other turn". Battle effect: little crawling arcs gather on the '
              'emitter, then a re-striking arc of lightning. Crest (7.8): an eclipsed sun, a black disc with a thin ring.',
         design=('EW-1 recessed eclipsed-sun aperture inside a smooth beveled circular cowling and tapered housing with flush '
-                'capacitor ribs (no protruding wire horns): a deep dark throat holding a matte-black shade disc ringed by a '
-                'segmented cold violet-white corona and central emitter lens. Turreted Zenith mounts the same recessed disc '
-                'and segmented corona inside a low faired teardrop hood instead of a post.')),
+                'capacitor ribs (no protruding wire horns): a deep dark throat holding a matte-black shade disc ringed by an '
+                '8-segment cold violet-white corona and central emitter lens. Turreted Zenith mounts the same recessed disc '
+                'and 8-segment corona inside a hull-fused C1-faired teardrop carapace on a concave-flared saddle cradle.')),
     'nlance': dict(
         name='Null lance', rules='data.js nlance (issue 784, R256): the flare\'s one forward gun, a gauss kind (half of armour '
                                   'ignored), heavier and longer reaching than a null cannon, F arc only; its numbers are issue 784\'s',
@@ -259,7 +260,7 @@ WEAPONS = {
              'the center of the ring"). Battle effect: the null cannon\'s, from one big muzzle.',
         design=('EW-1 fixed spinal rail-aperture seated at the flare ring heart: a heavy smooth machined circular housing with '
                 'flush shrouded capacitor ribs and stepped accelerator bands, ending in a deep recessed dark bore holding a '
-                'matte-black shade disc ringed by a segmented cold violet-white corona and central glowing lens.')),
+                'matte-black shade disc ringed by an 8-segment cold violet-white corona and central glowing lens.')),
 }
 
 
@@ -278,64 +279,219 @@ def _ringloft(rings, cap=True):
     return V, F
 
 
+def _teardrop_surface_pt(u, a, rx_fore, rx_aft, ry, z_base, height, z_tail, nose_flat, tail_taper,
+                         crown_exp, aft_drop, x_off, inset=0.0, shape_p=1.46, apex_shift=0.18):
+    """Evaluate one point on a smooth, dent-free, zero-undercut C1-faired EW-1 teardrop carapace surface (u in [0, 1]).
+    The horizontal ring centre shifts smoothly forward toward the aerodynamic crown apex as u -> 1 so the aft back
+    sweeps in one unbroken convex fastback teardrop slope with zero crown dimple or vertical drum wall."""
+    if u >= 0.9999:
+        sc = 0.012
+        z_curve = 1.0
+    else:
+        sc = max(0.015, (1.0 - (u ** shape_p)) ** crown_exp)
+        z_curve = math.sin(u * math.pi * 0.5) ** 0.86
+    c, sn = math.cos(a), math.sin(a)
+    xc = x_off + apex_shift * rx_fore * (u ** 1.15)
+    # Aft underside clearance and subtle fastback drop both vanish smoothly at u -> 1 so the crown apex is strictly convex
+    u_fade = max(0.0, 1.0 - u) ** 1.15
+    if c >= 0.0:
+        rx = rx_fore * (1.0 - nose_flat * (c ** 3))
+        y_mul = 1.0
+        zb = z_base
+        drop = 0.0
+    else:
+        ac = -c
+        rx = rx_aft
+        y_mul = 1.0 - tail_taper * (ac ** 1.32) * (0.35 + 0.65 * u_fade)
+        zb = z_base + (z_tail - z_base) * (ac ** 1.35) * u_fade
+        drop = height * aft_drop * (ac ** 1.25) * math.sin(min(1.0, max(0.0, u)) * math.pi) * (max(0.0, 1.0 - u) ** 0.45)
+    rx_eff = max(0.006, rx * sc - inset)
+    ry_eff = max(0.006, ry * y_mul * sc - inset)
+    x = xc + rx_eff * c
+    y = ry_eff * sn
+    z = zb + (height - (zb - z_base)) * z_curve - drop - inset * 0.30 * z_curve
+    return (x, y, z)
+
+
 def _teardrop_hood(rx_fore, rx_aft, ry, z_base, height, z_tail=None, nose_flat=0.14, tail_taper=0.42,
-                   n=32, k=10, crown_exp=0.46, aft_drop=0.26, x_off=0.0):
-    """EW-1 sculpted C1-faired teardrop carapace hood (closed manifold solid).
-    Full muscular shoulders over the bearing ring, smooth rounded nose for the embrasure mouth, sleek tapering aft tail
-    with a chamfered underside sweep (z_tail) so 360-degree traverse clears curved decks and canted hoops."""
+                   n=36, k=10, crown_exp=0.56, aft_drop=0.18, x_off=0.0, u_lo=0.0, u_hi=1.0,
+                   inset=0.0, bevel_lo=0.0, bevel_hi=0.0, shape_p=1.46, apex_shift=0.18):
+    """EW-1 sculpted dent-free zero-undercut C1-faired teardrop carapace hood (closed manifold solid).
+    Slopes smoothly inward right from the flared hull-blended base (no vertical drum wall, no pinched mushroom neck)
+    and sweeps aft into a long continuous convex fastback teardrop spine."""
     zt = z_base if z_tail is None else z_tail
+    us = [u_lo + (u_hi - u_lo) * j / max(1, k) for j in range(k + 1)]
     rings = []
-    # First ring tucks inward above the bearing plate (clean chamfered undercut clearing curved deck camber like E11 F1
-    # and canted hoops like E15 TS while solidly overlapping the inner bearing ring).
-    us = [0.0, 0.13] + [0.13 + 0.80 * j / (k - 2) for j in range(1, k - 1)] + [1.0]
-    for idx_u, u in enumerate(us):
-        if idx_u == 0:
-            sc = 0.78
-            z_curve = 0.0
-        elif idx_u == len(us) - 1:
-            sc = 0.02
-            z_curve = 1.0
-        else:
-            t_u = max(0.0, (u - 0.10) / 0.90)
-            sc = max(0.08, (1.0 - t_u ** 1.85) ** crown_exp)
-            z_curve = math.sin(u * math.pi * 0.5) ** 0.84
+    if bevel_lo > 0.0:
+        rings.append([_teardrop_surface_pt(u_lo, 2.0 * math.pi * i / n, rx_fore, rx_aft, ry, z_base, height, zt,
+                                           nose_flat, tail_taper, crown_exp, aft_drop, x_off, inset=inset + bevel_lo,
+                                           shape_p=shape_p, apex_shift=apex_shift)
+                      for i in range(n)])
+    for u in us:
+        rings.append([_teardrop_surface_pt(u, 2.0 * math.pi * i / n, rx_fore, rx_aft, ry, z_base, height, zt,
+                                           nose_flat, tail_taper, crown_exp, aft_drop, x_off, inset=inset,
+                                           shape_p=shape_p, apex_shift=apex_shift)
+                      for i in range(n)])
+    if bevel_hi > 0.0:
+        rings.append([_teardrop_surface_pt(u_hi, 2.0 * math.pi * i / n, rx_fore, rx_aft, ry, z_base, height, zt,
+                                           nose_flat, tail_taper, crown_exp, aft_drop, x_off, inset=inset + bevel_hi,
+                                           shape_p=shape_p, apex_shift=apex_shift)
+                      for i in range(n)])
+    return _ringloft(rings, cap=True)
+
+
+def _add_machined_carapace(p, prefix, rx_fore, rx_aft, ry, z_base, height, z_tail,
+                           nose_flat=0.14, tail_taper=0.42, n=40, crown_exp=0.56, aft_drop=0.16,
+                           x_off=0.0, u_seam=0.22, groove_d=0.009, role='body',
+                           mat_skirt='violet', mat_upper='violet', mat_seam='dark',
+                           spine_rib=True, crown_name='housing_crown', s=1.0,
+                           shape_p=1.46, apex_shift=0.18, mat_rib='shade2'):
+    """Build a continuous Eclipse Gatehouse machined teardrop carapace with a real geometric recessed hairline armor
+    seam and a flush sculpted aft dorsal armor spine rib (dent-free, zero vertical drum wall, zero undercut)."""
+    kw = dict(rx_fore=rx_fore, rx_aft=rx_aft, ry=ry, z_base=z_base, height=height, z_tail=z_tail,
+              nose_flat=nose_flat, tail_taper=tail_taper, n=n, crown_exp=crown_exp, aft_drop=aft_drop,
+              x_off=x_off, shape_p=shape_p, apex_shift=apex_shift)
+    # 1. Lower flared carapace skirt (unified hull-matching armor tone, bevels cleanly into the recessed hairline seam)
+    p.add(prefix + '_skirt', role, mat_skirt, _teardrop_hood(
+        **kw, k=4, u_lo=0.0, u_hi=u_seam - 0.010, inset=0.0, bevel_hi=groove_d))
+    # 2. Recessed dark machined armor groove (clean Gatehouse cut seam catching real shadow)
+    p.add(prefix + '_seam', role, mat_seam, _teardrop_hood(
+        **kw, k=2, u_lo=u_seam - 0.014, u_hi=u_seam + 0.016, inset=groove_d))
+    # 3. Sculpted dusk-violet upper carapace dome (smooth convex fastback teardrop)
+    p.add(prefix, role, mat_upper, _teardrop_hood(
+        **kw, k=11, u_lo=u_seam + 0.010, u_hi=1.0, inset=0.0, bevel_lo=groove_d))
+    if spine_rib:
+        # Flush chamfered aft dorsal armor spine rib sweeping down the convex teardrop back (no blob cap)
+        rings = []
+        n_st = 10
+        for j in range(n_st + 1):
+            t = j / n_st
+            ang_u = 0.88 - 0.62 * t
+            pt_top = _teardrop_surface_pt(ang_u, math.pi, rx_fore, rx_aft, ry, z_base, height, z_tail,
+                                          nose_flat, tail_taper, crown_exp, aft_drop, x_off, inset=0.0,
+                                          shape_p=shape_p, apex_shift=apex_shift)
+            x_cur = pt_top[0]
+            z_cur = pt_top[2]
+            hw = ry * (0.16 * (1.0 - 0.48 * t))
+            proud = 0.010 * s * (0.35 + 0.65 * math.sin(math.pi * t) ** 0.55)
+            sink = 0.024 * s
+            rings.append([
+                (x_cur, -hw, z_cur - sink),
+                (x_cur, -hw * 0.86, z_cur + proud * 0.45),
+                (x_cur, -hw * 0.62, z_cur + proud),
+                (x_cur, hw * 0.62, z_cur + proud),
+                (x_cur, hw * 0.86, z_cur + proud * 0.45),
+                (x_cur, hw, z_cur - sink),
+            ])
+        p.add(crown_name, role, mat_rib, _ringloft(rings, cap=True))
+
+
+def _hull_fused_cradle(p, s, r_well, foot_fore, foot_aft, foot_y, z_lip=0.044, z_sink=-0.16,
+                       x_off=-0.02, tail_taper=0.38, n=40, mat_fairing='violet'):
+    """Stationary C1 concave-flared teardrop hull-blending fairing cradle (role='mount').
+    Sinks deeply into the hull (z_sink) and flares smoothly outward and aft into the hull band in matching hull armor
+    tone (violet) with a sweeping concave fillet so the turret flows straight out of the hull, converging at z_lip
+    to a flush circular traverse hairline (zero vertical collar step, zero skin twist, 360 deg traverse)."""
+    # Compact seated anchor plate kept strictly inside the immediate hull seat (satisfies SUBPARTS & avoids CROSS;
+    # offset above fairing's bottom cap so plate and fairing share zero coplanar fringe faces in contact_check)
+    r_plate = min(0.24 * s, r_well * 0.64)
+    p.add('plate', 'mount', 'shade2', _zrev([
+        ((z_sink + 0.025) * s, r_plate), (0.012 * s, r_plate), (0.012 * s, 0.001),
+    ], 24, cap0=True))
+    # Hidden inner traverse bearing drum tucked completely inside the rotating hood (connects mount to turn solidly)
+    p.add('ring', 'mount', 'gunv', _zrev([
+        (0.002 * s, r_well * 0.72), ((z_lip + 0.022) * s, r_well * 0.68), ((z_lip + 0.022) * s, 0.001),
+    ], 28))
+    # Wide stationary C1 concave-flared teardrop hull-blending fairing apron (role='mount', never triggers CROSS)
+    stations = [
+        (z_sink * s, 0.94, 1.00),
+        (-0.055 * s, 1.00, 1.00),
+        (-0.012 * s, 1.00, 1.00),
+    ]
+    for t in (0.14, 0.30, 0.48, 0.66, 0.84, 1.00):
+        flare = (1.0 - t) ** 1.75
+        zt = (-0.012 + (z_lip + 0.012) * (t ** 0.72)) * s
+        stations.append((zt, 1.0, flare))
+    rings = []
+    for zt, base_sc, flare in stations:
+        rx_f = (r_well + (foot_fore - r_well) * flare) * base_sc
+        rx_a = (r_well + (foot_aft - r_well) * flare) * base_sc
+        ry_t = (r_well + (foot_y - r_well) * flare) * base_sc
+        xc = x_off * s * (1.0 - 0.35 * flare)
         ring = []
         for i in range(n):
             a = 2.0 * math.pi * i / n
             c, sn = math.cos(a), math.sin(a)
             if c >= 0.0:
-                rx = rx_fore * (1.0 - nose_flat * (c ** 3))
-                y_mul = 1.0
-                zb = z_base
-                h_loc = height
+                x = xc + rx_f * c
+                y = ry_t * sn
             else:
                 ac = -c
-                rx = rx_aft
-                y_mul = 1.0 - tail_taper * (ac ** 1.45)
-                zb = z_base + (zt - z_base) * (ac ** 1.40)
-                h_loc = height * (1.0 - aft_drop * (ac ** 1.25))
-            x = x_off + rx * sc * c
-            y = ry * y_mul * sc * sn
-            z = zb + (h_loc - (zb - z_base)) * z_curve
-            ring.append((x, y, z))
+                y_mul = 1.0 - tail_taper * flare * (ac ** 1.32)
+                x = xc + rx_a * c
+                y = ry_t * y_mul * sn
+            ring.append((x, y, zt))
         rings.append(ring)
+    p.add('fairing', 'mount', mat_fairing, _ringloft(rings, cap=True))
+    # Hairline recessed dark traverse seam tucked cleanly inside the flush lip (minimal visual break)
+    p.add('fairing_seam', 'mount', 'dark', _zrev([
+        ((z_lip - 0.004) * s, r_well * 0.95), ((z_lip - 0.004) * s, r_well * 1.006),
+        ((z_lip + 0.003) * s, r_well * 1.006), ((z_lip + 0.003) * s, r_well * 0.95),
+    ], n, closed=True))
+
+
+def _conformal_band(rx_fore, rx_aft, ry, z_base, height, z_tail, nose_flat, tail_taper,
+                    crown_exp, aft_drop, x_off, shape_p, apex_shift,
+                    u_lo, u_hi, a_lo_deg, a_hi_deg, proud=0.010, depth=0.045, n_a=24, n_u=4, end_taper=True):
+    """Build a closed manifold conformal strip/rib/visor hugging _teardrop_surface_pt EXACTLY with zero grazing or
+    protruding corners. Evaluates both inner embedded floor (-depth) and outer surface (+proud) from the exact
+    parametric teardrop equation across u in [u_lo, u_hi] and azimuth a in [a_lo_deg, a_hi_deg]."""
+    rings = []
+    for i in range(n_a + 1):
+        t_a = i / n_a
+        a = math.radians(a_lo_deg + (a_hi_deg - a_lo_deg) * t_a)
+        fade = (math.sin(math.pi * t_a) ** 0.42) if end_taper else 1.0
+        p_out = proud * (0.15 + 0.85 * fade) if end_taper else proud
+        outer_pts = []
+        inner_pts = []
+        for j in range(n_u + 1):
+            u = u_lo + (u_hi - u_lo) * j / n_u
+            pt_o = _teardrop_surface_pt(u, a, rx_fore, rx_aft, ry, z_base, height, z_tail,
+                                        nose_flat, tail_taper, crown_exp, aft_drop, x_off,
+                                        inset=-p_out, shape_p=shape_p, apex_shift=apex_shift)
+            pt_i = _teardrop_surface_pt(u, a, rx_fore, rx_aft, ry, z_base, height, z_tail,
+                                        nose_flat, tail_taper, crown_exp, aft_drop, x_off,
+                                        inset=depth, shape_p=shape_p, apex_shift=apex_shift)
+            outer_pts.append(pt_o)
+            inner_pts.append(pt_i)
+        rings.append(outer_pts + list(reversed(inner_pts)))
     return _ringloft(rings, cap=True)
 
 
-def _cheek_rib(rx_fore, rx_aft, ry, z_lo, z_hi, side, x_off=0.0, tail_taper=0.42, proud=0.018, depth=0.04, n=12):
-    """A flush curved capacitor rib hugging one flank of a teardrop hood (follows the hood's taper instead of sticking out)."""
+def _cheek_rib(rx_fore, rx_aft, ry, z_lo, z_hi, side, x_off=0.0, tail_taper=0.42, proud=0.018, depth=0.04, n=12,
+               z_base=None, height=None, z_tail=None, nose_flat=0.14, crown_exp=0.55, aft_drop=0.15,
+               shape_p=1.44, apex_shift=0.20):
+    """A flush curved capacitor rib hugging one flank of a teardrop hood cleanly with zero grazing artifacts."""
+    a0 = 68.0 if side > 0 else -144.0
+    a1 = 144.0 if side > 0 else -68.0
+    if z_base is not None and height is not None:
+        zt = z_base if z_tail is None else z_tail
+        u_lo = max(0.06, min(0.85, (z_lo - z_base) / max(height, 1e-5)))
+        u_hi = max(u_lo + 0.06, min(0.92, (z_hi - z_base) / max(height, 1e-5)))
+        return _conformal_band(
+            rx_fore, rx_aft, ry, z_base, height, zt, nose_flat, tail_taper,
+            crown_exp, aft_drop, x_off, shape_p, apex_shift,
+            u_lo=u_lo, u_hi=u_hi, a_lo_deg=a0, a_hi_deg=a1,
+            proud=proud, depth=depth, n_a=n, n_u=2, end_taper=True)
     rings = []
-    a0 = math.radians(62.0 if side > 0 else -148.0)
-    a1 = math.radians(148.0 if side > 0 else -62.0)
     for i in range(n + 1):
-        a = a0 + (a1 - a0) * i / n
+        a = math.radians(a0 + (a1 - a0) * i / n)
         c, sn = math.cos(a), math.sin(a)
         if c >= 0.0:
             x0, y0 = x_off + rx_fore * c, ry * sn
         else:
             ac = -c
-            x0, y0 = x_off + rx_aft * c, ry * (1.0 - tail_taper * (ac ** 1.45)) * sn
-        # Taper thickness smoothly to zero at rib ends
+            x0, y0 = x_off + rx_aft * c, ry * (1.0 - tail_taper * (ac ** 1.32)) * sn
         end_fade = math.sin(math.pi * i / n) ** 0.55
         nx, ny = c, sn
         nl = math.hypot(nx, ny) or 1.0
@@ -371,28 +527,100 @@ def _curved_strip(rx, ry, z_lo, z_hi, x_off=0.0, half_deg=60.0, thick=0.015, til
     return _ringloft(rings, cap=True)
 
 
-def _brow_arch(x_base, y_rad, z_center, z_rad, thick=0.009, depth=0.04, sweep_back=0.14,
-               a_lo=-114.0, a_hi=114.0, n=28):
-    """EW-1 razor arched brow line framing the front embrasure of a teardrop hood.
-    Sweeps across Y-Z in a crisp horseshoe arch (angle 0 = top crown, +-90 = cheeks), curving aft along -X toward the cheeks
-    so it hugs the curved nose of the teardrop carapace with back faces bedded inside the hood."""
-    rings = []
-    for i in range(n + 1):
-        a = math.radians(a_lo + (a_hi - a_lo) * i / n)
+def _hood_nose_x(y, z, rx_fore, ry, z_base, height, nose_flat, crown_exp, x_off, shape_p=1.46, apex_shift=0.18):
+    """Exact forward (+X) surface coordinate of _teardrop_hood at (y, z) so front cowl bezels hug the hood without burying."""
+    u_z = max(0.0, min(0.95, (z - z_base) / max(height, 1e-5)))
+    # Invert z_curve = sin(u * pi / 2) ** 0.86
+    u = (2.0 / math.pi) * math.asin(max(0.0, min(0.999, u_z ** (1.0 / 0.86))))
+    sc = max(0.04, (1.0 - (u ** shape_p)) ** crown_exp)
+    xc = x_off + apex_shift * rx_fore * (u ** 1.15)
+    ry_loc = max(0.02, ry * sc)
+    sn = max(-0.96, min(0.96, y / ry_loc))
+    c = math.sqrt(max(0.04, 1.0 - sn * sn))
+    rx_loc = rx_fore * (1.0 - nose_flat * (c ** 3)) * sc
+    return xc + rx_loc * c
+
+
+def _horseshoe_cowl(p, rx_fore, ry, z_base, height, nose_flat, crown_exp, x_off,
+                    y_rad, z_center, z_rad_top, z_rad_bot, s, role='body', n=40,
+                    shape_p=1.46, apex_shift=0.18):
+    """EW-1 signature continuous U-shaped / horseshoe glowing violet-white embrasure rim + sleek sculpted outer cowl lip.
+    Evaluated directly against _hood_nose_x so 100% of the continuous horseshoe bezel (brow, both cheeks, and lower
+    chin curve) stands crisp and proud around the recessed dark embrasure throat with zero buried segments."""
+    frame_rings = []
+    glow_rings = []
+    depth = 0.095 * s
+    cowl_out = 0.012 * s
+    glow_w = 0.015 * s
+    frame_w = 0.018 * s
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
         ca, sa = math.cos(a), math.sin(a)   # ca = up (+Z), sa = side (+Y)
-        y0 = y_rad * sa
-        z0 = z_center + z_rad * ca
-        x0 = x_base - sweep_back * (sa * sa)
-        ny, nz = sa, ca
-        ri = -thick * 0.45
-        ro = thick * 0.70
-        rings.append([
-            (x0 - depth, y0 + ny * ri, z0 + nz * ri),
-            (x0 + thick * 0.55, y0 + ny * ri, z0 + nz * ri),
-            (x0 + thick * 0.55, y0 + ny * ro, z0 + nz * ro),
-            (x0 - depth, y0 + ny * ro, z0 + nz * ro),
+        # Sleek arched-horseshoe superellipse (generous shoulders clearing square shrouded rail blocks cleanly)
+        zr = z_rad_top if ca >= 0.0 else z_rad_bot
+        ca_sh = math.copysign(abs(ca) ** (0.68 if ca < 0.0 else 0.78), ca)
+        sa_sh = math.copysign(abs(sa) ** 0.72, sa)
+        y0 = y_rad * sa_sh
+        z0 = z_center + zr * ca_sh
+        x_surf = _hood_nose_x(y0, z0, rx_fore, ry, z_base, height, nose_flat, crown_exp, x_off,
+                              shape_p=shape_p, apex_shift=apex_shift)
+        # Sleek low-profile bezel hugging the curved teardrop nose (blends smoothly back into hood skin)
+        xf = x_surf + cowl_out
+        ny, nz = sa_sh / max(y_rad, 1e-5), ca_sh / max(zr, 1e-5)
+        nl = math.hypot(ny, nz) or 1.0
+        ny, nz = ny / nl, nz / nl
+        # Outer sculpted chamfered armor cowl lip (frames the glowing horseshoe rim seamlessly into the nose)
+        frame_rings.append([
+            (x_surf - depth, y0 + ny * 0.002 * s, z0 + nz * 0.002 * s),
+            (xf - 0.002 * s, y0 + ny * 0.002 * s, z0 + nz * 0.002 * s),
+            (xf - 0.004 * s, y0 + ny * (glow_w + frame_w * 0.50), z0 + nz * (glow_w + frame_w * 0.50)),
+            (xf - 0.018 * s, y0 + ny * (glow_w + frame_w), z0 + nz * (glow_w + frame_w)),
+            (x_surf - depth, y0 + ny * (glow_w + frame_w), z0 + nz * (glow_w + frame_w)),
         ])
-    return _ringloft(rings, cap=True)
+        # Proud continuous cold violet-white glowing horseshoe rim hugging the recessed mouth opening
+        glow_rings.append([
+            (xf - 0.024 * s, y0, z0),
+            (xf + 0.007 * s, y0 + ny * (glow_w * 0.14), z0 + nz * (glow_w * 0.14)),
+            (xf + 0.007 * s, y0 + ny * (glow_w * 0.88), z0 + nz * (glow_w * 0.88)),
+            (xf - 0.024 * s, y0 + ny * glow_w, z0 + nz * glow_w),
+        ])
+
+    def closed_tube(rings):
+        V, F = [], []
+        m = len(rings[0])
+        nn = len(rings)
+        for r in rings:
+            V.extend(r)
+        for j in range(nn):
+            jn = (j + 1) % nn
+            for k in range(m):
+                kn = (k + 1) % m
+                F.append((j * m + k, j * m + kn, jn * m + kn, jn * m + k))
+        return V, F
+
+    p.add('cowl_frame', role, 'shade2', closed_tube(frame_rings))
+    p.add('corona', role, 'corona', closed_tube(glow_rings))
+    # Conformal dark recessed embrasure mouth liner sitting strictly INSIDE the horseshoe rim and cleanly recessed
+    # behind the glowing bezel lip so the interior of the mouth reads as a deep matte-black shadowed throat (never purple hood skin)
+    liner_rings = []
+    for t_r in (0.03, 0.22, 0.42, 0.62, 0.80, 0.92, 0.99):
+        ring_f = []
+        for i in range(n):
+            a = 2.0 * math.pi * i / n
+            ca, sa = math.cos(a), math.sin(a)
+            zr = z_rad_top if ca >= 0.0 else z_rad_bot
+            ca_sh = math.copysign(abs(ca) ** (0.68 if ca < 0.0 else 0.78), ca)
+            sa_sh = math.copysign(abs(sa) ** 0.72, sa)
+            y0 = y_rad * sa_sh * t_r
+            z0 = z_center + zr * ca_sh * t_r
+            x_surf = _hood_nose_x(y0, z0, rx_fore, ry, z_base, height, nose_flat, crown_exp, x_off,
+                                  shape_p=shape_p, apex_shift=apex_shift)
+            ring_f.append((x_surf + 0.009 * s, y0, z0))
+        liner_rings.append(ring_f)
+    # Close the back of the conformal liner inside the hood so it is a solid watertight manifold
+    back_ring = [(pt[0] - 0.055 * s, pt[1], pt[2]) for pt in liner_rings[-1]]
+    liner_rings.append(back_ring)
+    p.add('cowl_throat', role, 'dark', _ringloft(liner_rings, cap=True))
 
 
 def _collar(x, r_in, r_out, w, n=20):
@@ -401,54 +629,46 @@ def _collar(x, r_in, r_out, w, n=20):
                     (x + w / 2, r_out * 0.92), (x + w / 2, r_in)], n, closed=True)
 
 
-def _turntable(p, s, rr, z_top=0.06, sides=32):
-    """Fixed hidden bearing ring every Eclipse EW-1 turret rotates on: a flush chamfered base collar sunk into the hull band
-    plus a slightly recessed inner bearing drum so the turning hood wraps cleanly over it with zero skin twist or fringe."""
-    p.add('plate', 'mount', 'shade2', _zrev([(-0.10 * s, rr * 1.04), (0.0, rr * 1.04), (0.026 * s, rr * 0.95),
-                                             (0.026 * s, 0.001)], sides, cap0=True))
-    p.add('ring', 'mount', 'gunv', _zrev([(0.012 * s, rr * 0.74), (z_top * s, rr * 0.70), (z_top * s, 0.001)], sides))
-
-
 def _shrouded_rail_unit(p, idx, T, x_breech, x_end, hw, hh, dual=False):
-    """EW-1 short thick shrouded twin magnetic rail block (replaces spindly thin rail rods).
-    Builds a heavy chamfered armor shroud, thick upper and lower magnetic rails around a dark recessed accelerator slot,
-    two stepped machined collars, and distinct chamfered steel twin-rail muzzle tips with open dark magnetic gaps."""
+    """EW-1 short thick shrouded twin magnetic rail block (matches EW-1 Close-up 1 heavy 2x2 chamfered rail blocks).
+    Builds a heavy chamfered armor shroud jacket with dorsal armor plates, recessed dark side cooling channels,
+    thick upper and lower magnetic rails, stepped machined collars, and distinct squared-off chamfered muzzle frames."""
     L = x_end - x_breech
-    x_sh = x_breech + L * 0.62
+    x_sh = x_breech + L * 0.68
     ch = min(hw, hh) * 0.28
     # Heavy outer armor shroud enclosing breech and mid-section
-    p.add('shroud%d' % idx, 'body', 'shade2', moved(block(x_breech, x_sh, hw, hh, ch, taper=0.93, ztaper=0.93), T))
-    # Flush dorsal spine rib along the shroud top
-    p.add('shroud_rib%d' % idx, 'body', 'violet', moved(block(x_breech + L * 0.06, x_sh - L * 0.04, hw * 0.36, hh * 0.16,
-                                                              ch * 0.35, zo=hh * 0.92, taper=0.88, ztaper=0.85), T))
-    # Recessed dark magnetic core recessed well behind the muzzle tips so the open rail-pair gap reads crisply
-    p.add('bore%d' % idx, 'body', 'dark', moved(block(x_sh - L * 0.10, x_end - L * 0.08, hw * 0.56, hh * 0.36,
+    p.add('shroud%d' % idx, 'body', 'shade2', moved(block(x_breech, x_sh, hw, hh, ch, taper=0.94, ztaper=0.94), T))
+    # Sculpted dusk-violet dorsal armor spine plate along the shroud top (matches Eclipse hull tone)
+    p.add('shroud_rib%d' % idx, 'body', 'violet', moved(block(x_breech + L * 0.05, x_sh - L * 0.03, hw * 0.52, hh * 0.20,
+                                                              ch * 0.35, zo=hh * 0.88, taper=0.90, ztaper=0.86), T))
+    # Recessed dark magnetic accelerator slot core behind the muzzle tips so the 2x2 rail gaps read crisply
+    p.add('bore%d' % idx, 'body', 'dark', moved(block(x_sh - L * 0.14, x_end - L * 0.10, hw * 0.62, hh * 0.42,
                                                       ch * 0.2), T))
-    # Thick upper and lower magnetic rail bars extending all the way to the muzzle with distinct steel muzzle tips
+    # Thick upper and lower squared-off magnetic rail bars extending all the way to the chamfered muzzle blocks
     y_offs = (-hw * 0.48, hw * 0.48) if dual else (0.0,)
-    r_hw = hw * (0.40 if dual else 0.76)
-    r_hh = hh * 0.36
-    mw = max(L * 0.13, hh * 0.65)
+    r_hw = hw * (0.44 if dual else 0.82)
+    r_hh = hh * 0.40
+    mw = max(L * 0.18, hh * 0.82)
     for yi, yo in enumerate(y_offs):
         for sz in (1, -1):
-            zo = sz * hh * 0.56
+            zo = sz * hh * 0.54
             p.add('rail%d_%d%d' % (idx, yi, sz > 0), 'body', 'gunv',
-                  moved(block(x_breech + L * 0.14, x_end - mw * 0.85, r_hw, r_hh, r_hh * 0.34,
-                              yo=yo, zo=zo, taper=0.95, ztaper=0.95), T))
-            # Chamfered steel muzzle tip per rail bar (matches EW-1 panel 1 paired square-chamfered twin muzzles)
+                  moved(block(x_breech + L * 0.14, x_end - mw * 0.80, r_hw, r_hh, r_hh * 0.32,
+                              yo=yo, zo=zo, taper=0.96, ztaper=0.96), T))
+            # Heavy chamfered steel/gunmetal squared muzzle block per rail bar (EW-1 Close-up 1 2x2 square muzzles)
             p.add('muzzle%d_%d%d' % (idx, yi, sz > 0), 'body', 'steel',
-                  moved(block(x_end - mw, x_end, r_hw * 1.06, r_hh * 1.06, r_hh * 0.38,
-                              yo=yo, zo=zo, taper=0.90, ztaper=0.90), T))
-            # Recessed dark rail-end aperture inside each muzzle tip
+                  moved(block(x_end - mw, x_end, r_hw * 1.07, r_hh * 1.07, r_hh * 0.36,
+                              yo=yo, zo=zo, taper=0.91, ztaper=0.91), T))
+            # Deep recessed dark square rail bore inside each muzzle block
             p.add('muzzle_gap%d_%d%d' % (idx, yi, sz > 0), 'body', 'dark',
-                  moved(block(x_end - mw * 0.35, x_end + 0.0025 * L, r_hw * 0.52, r_hh * 0.46, 0.0,
+                  moved(block(x_end - mw * 0.38, x_end + 0.003 * L, r_hw * 0.56, r_hh * 0.50, 0.0,
                               yo=yo, zo=zo), T))
-    # Two stepped machined accelerator collars wrapping the shrouded block
-    for j, (frac, k_rad) in enumerate(((0.32, 1.11), (0.60, 1.06))):
+    # Two stepped machined accelerator collars wrapping the heavy shrouded block (first collar sits cleanly clear of cowl throat)
+    for j, (frac, k_rad) in enumerate(((0.41, 1.10), (0.66, 1.05))):
         xc = x_breech + L * frac
-        cw = max(L * 0.095, hh * 0.52)
+        cw = max(L * 0.105, hh * 0.56)
         p.add('collar%d_%d' % (idx, j), 'body', 'violet' if j == 0 else 'gunv',
-              moved(block(xc - cw * 0.5, xc + cw * 0.5, hw * k_rad, hh * k_rad, ch * 1.1), T))
+              moved(block(xc - cw * 0.5, xc + cw * 0.5, hw * k_rad, hh * k_rad, ch * 1.05), T))
 
 
 def _eclipse_aperture(p, x_face, r_outer, r_disc, depth, role='body', prefix='', mat_outer='shade2',
@@ -559,65 +779,77 @@ def _fit_radius(p, exclude=('shroud', 'rail', 'bore', 'emitter', 'collar', 'muzz
 
 
 def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
-    """EW-1 Null cannon (data.js gauss): low C1-faired teardrop carapace hood (~half the old height) on a hidden circular
-    bearing ring, razor cold violet-white arched brow line over a recessed dark embrasure mouth, flush curved cheek
-    capacitor ribs, and short thick shrouded twin magnetic rail blocks. Zero upright sail, zero thin rods."""
-    rr = 0.36 * s
-    _turntable(p, s, rr, z_top=0.062)
-    zc = 0.20 * s
+    """EW-1 Null cannon (data.js gauss): long, low, dent-free C1-faired fastback teardrop carapace seated flush on a
+    stationary concave-flared hull-blending fairing cradle in unified Eclipse violet armor (360 deg traverse, zero
+    neck or pedestal collar), recessed machined armor seams, bold continuous glowing violet-white horseshoe cowl rim
+    framing a deeply recessed dark embrasure throat, flush cheek capacitor ribs, and compact heavy shrouded 2x2 rails."""
+    r_well = 0.390 * s
+    _hull_fused_cradle(p, s, r_well=r_well, foot_fore=0.47 * s, foot_aft=0.58 * s, foot_y=0.44 * s,
+                       z_lip=0.044, z_sink=-0.14, x_off=-0.02, tail_taper=0.38, n=40, mat_fairing='violet')
+    z_base = 0.038 * s
+    zc = 0.205 * s
     p_rad = math.radians(max(0.0, pitch))
     sp, cp = math.sin(p_rad), math.cos(p_rad)
     if barrels == 1:
-        hw = max(cal * 1.15, 0.098 * s)
-        hh = max(cal * 0.86, 0.074 * s)
+        hw = max(cal * 1.30, 0.112 * s)
+        hh = max(cal * 0.94, 0.082 * s)
         gap = 0.0
     else:
-        hw = max(cal * 0.74, 0.058 * s)
-        hh = max(cal * 0.74, 0.058 * s)
-        gap = max(cal * 2.55, hw * 2.65)
-    # Size recessed embrasure and brow height to rest pitch so elevated rail blocks + dorsal ribs stay cleanly inside
-    x_em_front = 0.30 * s
-    x_tr = 0.12 * s
+        hw = max(cal * 0.85, 0.071 * s)
+        hh = max(cal * 0.82, 0.068 * s)
+        gap = max(cal * 2.32, hw * 2.28)
+    # Recessed dark embrasure kept strictly BEHIND the glowing horseshoe rim (zero black box poking out of the nose)
+    x_tr = 0.14 * s
+    x_em_front = 0.25 * s
     dx_em = x_em_front - x_tr
-    em_hw = max(0.18 * s, cal * (1.85 if barrels == 1 else 2.55), (0.5 * (barrels - 1) * gap + hw * 1.15) if barrels > 1 else hw * 1.35)
-    em_z_hi = max(zc + 0.105 * s, zc + cal * 1.08, zc + dx_em * sp + (1.12 * hh) / cp + 0.014 * s)
-    em_z_lo = min(zc - 0.105 * s, zc - cal * 1.08, zc - (1.05 * hh) / cp - 0.010 * s)
+    em_hw = max(0.180 * s, cal * (1.92 if barrels == 1 else 2.50),
+                (0.5 * (barrels - 1) * gap + hw * 1.22) if barrels > 1 else hw * 1.32)
+    em_z_hi = max(zc + 0.104 * s, zc + cal * 1.10, zc + dx_em * sp + (1.20 * hh) / cp + 0.016 * s)
+    em_z_lo = max(z_base + 0.022 * s, min(zc - 0.098 * s, zc - (1.16 * hh) / cp - 0.012 * s))
     em_zc = 0.5 * (em_z_lo + em_z_hi)
     em_hh = 0.5 * (em_z_hi - em_z_lo)
-    # Main sculpted teardrop carapace hood: sleek sweeping aft tail, total crown height ~0.42 * s (less than half of old 0.97 * s)
-    z_base = 0.036 * s
-    hood_h = max(0.38 * s, (em_z_hi + 0.060 * s) - z_base)
-    p.add('hood', 'body', 'shade2', _teardrop_hood(
-        rx_fore=0.36 * s, rx_aft=0.58 * s, ry=0.37 * s,
-        z_base=z_base, height=hood_h, z_tail=0.11 * s,
-        nose_flat=0.18, tail_taper=0.46, n=32, k=10, crown_exp=0.46, aft_drop=0.28, x_off=-0.02 * s))
-    # Low integrated dusk-violet dorsal carapace ridge blended tightly along the teardrop crown (no muffin-top cap)
-    p.add('housing_crown', 'body', 'violet', _teardrop_hood(
-        rx_fore=0.30 * s, rx_aft=0.50 * s, ry=0.24 * s,
-        z_base=z_base + 0.15 * s, height=max(0.245 * s, hood_h - 0.135 * s), z_tail=z_base + 0.16 * s,
-        nose_flat=0.20, tail_taper=0.55, n=28, k=8, crown_exp=0.54, aft_drop=0.32, x_off=-0.04 * s))
-    # Flush curved capacitor cheek ribs hugging both teardrop flanks (zero protruding square boxes)
+    # Main sculpted zero-undercut convex fastback teardrop carapace (long sleek sweeping aft tail, dent-free crown)
+    rx_fore = 0.40 * s
+    rx_aft = 0.76 * s
+    ry = max(0.405 * s, em_hw + 0.145 * s)
+    hood_h = max(0.365 * s, (em_z_hi + 0.064 * s) - z_base)
+    x_off = -0.02 * s
+    shape_p = 1.44
+    apex_shift = 0.20
+    _add_machined_carapace(
+        p, 'hood', rx_fore=rx_fore, rx_aft=rx_aft, ry=ry,
+        z_base=z_base, height=hood_h, z_tail=z_base + 0.014 * s,
+        nose_flat=0.14, tail_taper=0.45, n=40, crown_exp=0.55, aft_drop=0.15,
+        x_off=x_off, u_seam=0.22, groove_d=0.009 * s, role='body',
+        mat_skirt='violet', mat_upper='violet', mat_seam='dark',
+        spine_rib=True, crown_name='housing_crown', s=s,
+        shape_p=shape_p, apex_shift=apex_shift, mat_rib='shade2')
+    # Flush curved capacitor cheek ribs evaluated directly on the exact teardrop carapace surface (zero grazing)
     for sgn in (1, -1):
         p.add('capacitor%d' % (sgn > 0), 'body', 'gunv', _cheek_rib(
-            rx_fore=0.35 * s, rx_aft=0.56 * s, ry=0.36 * s,
-            z_lo=0.11 * s, z_hi=0.195 * s, side=sgn, x_off=-0.02 * s,
-            tail_taper=0.46, proud=0.016 * s, depth=0.045 * s, n=12))
-    # Recessed dark front embrasure cavity (the twin rail blocks emerge cleanly from inside this dark throat)
-    p.add('embrasure', 'body', 'dark', block(0.06 * s, x_em_front, em_hw, em_hh, em_hh * 0.36, zo=em_zc, taper=0.92, ztaper=0.92))
-    # Crisp razor cold violet-white horseshoe brow line framing the teardrop hood mouth (signature EW-1 read)
-    p.add('corona', 'body', 'corona', _brow_arch(
-        x_base=0.295 * s, y_rad=min(0.305 * s, em_hw + 0.032 * s), z_center=em_zc + 0.012 * s,
-        z_rad=min(0.185 * s, em_hh + 0.034 * s), thick=0.009 * s, depth=0.055 * s, sweep_back=0.125 * s,
-        a_lo=-114.0, a_hi=114.0, n=28))
-    # Elevating shrouded twin-rail weapon blocks (short, thick, muscular; never long thin rods)
+            rx_fore=rx_fore, rx_aft=rx_aft, ry=ry,
+            z_lo=z_base + 0.036 * s, z_hi=z_base + 0.095 * s, side=sgn, x_off=x_off,
+            tail_taper=0.45, proud=0.011 * s, depth=0.045 * s, n=14,
+            z_base=z_base, height=hood_h, z_tail=z_base + 0.014 * s,
+            nose_flat=0.14, crown_exp=0.55, aft_drop=0.15, shape_p=shape_p, apex_shift=apex_shift))
+    # Deeply recessed dark front embrasure throat (strictly behind the glowing horseshoe bezel, never poking out)
+    p.add('embrasure', 'body', 'dark', block(0.02 * s, x_em_front, em_hw, em_hh, em_hh * 0.34, zo=em_zc, taper=0.95, ztaper=0.95))
+    # Bold continuous glowing cold violet-white horseshoe/U-arch cowl rim wrapping top brow, both cheeks, and lower chin
+    z_rad_top = em_hh + 0.020 * s
+    z_rad_bot = max(em_hh + 0.012 * s, min(em_hh + 0.020 * s, em_zc - z_base - 0.012 * s))
+    _horseshoe_cowl(
+        p, rx_fore=rx_fore, ry=ry, z_base=z_base, height=hood_h, nose_flat=0.14, crown_exp=0.55, x_off=x_off,
+        y_rad=em_hw + 0.020 * s, z_center=em_zc, z_rad_top=z_rad_top, z_rad_bot=z_rad_bot, s=s, role='body', n=40,
+        shape_p=shape_p, apex_shift=apex_shift)
+    # Compact heavy shrouded twin-rail weapon blocks (muscular, wide, squared-off 2x2 muzzles; never thin chopsticks)
     trunnion = Vector((x_tr, 0.0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
-    L_out = min(blen * 0.48, 0.80 * s)
+    L_out = min(blen * 0.36, 0.50 * s)
     x_breech = -0.06 * s
-    x_end = 0.16 * s + L_out
+    x_end = 0.18 * s + L_out
     muzzles = []
     if barrels == 1:
-        # Single-mount heavy twin-channel shrouded rail block (E15 TP/TS: matches EW-1 panel 1 2x2 twin-rail assembly)
+        # Single-mount heavy 2x2 twin-channel shrouded rail block (E15 TP/TS: matches EW-1 Close-up 1)
         _shrouded_rail_unit(p, 0, E, x_breech, x_end, hw, hh, dual=True)
         muzzles.append(P(E @ Vector((x_end, 0.0, 0.0))))
     else:
@@ -629,52 +861,130 @@ def _null_cannon(p, barrels, cal, blen, s, pitch, variant):
     return trunnion, muzzles, x_end, _fit_radius(p)
 
 
+def _null_cannon_casemate(p, barrels, cal, blen, s, pitch, variant):
+    """EW-1 Flank / Casemate Null cannon (data.js gauss, ARC P/S, matches EW-1 Close-up 2):
+    flush teardrop cheek blister molded smoothly into the flank armor band (+Z outward normal, +X bow, +Y vertical),
+    framed by a crisp continuous glowing cold violet-white oval/teardrop rim around a sunken dark broadside embrasure
+    housing compact heavy shrouded twin rails aimed along the train pitch."""
+    # Flush stationary teardrop cheek blister molded straight into the flank skin (sunk deeply to -0.14s)
+    rx_f, rx_a, ry_c = 0.54 * s, 0.72 * s, 0.42 * s
+    p.add('plate', 'mount', 'shade2', _teardrop_hood(
+        rx_fore=rx_f, rx_aft=rx_a, ry=ry_c, z_base=-0.14 * s, height=0.24 * s, z_tail=-0.14 * s,
+        nose_flat=0.06, tail_taper=0.40, n=36, k=6, crown_exp=0.52, aft_drop=0.22, x_off=-0.04 * s))
+    p.add('hood', 'mount', 'violet', _teardrop_hood(
+        rx_fore=rx_f * 0.88, rx_aft=rx_a * 0.88, ry=ry_c * 0.86, z_base=0.015 * s, height=0.145 * s, z_tail=0.015 * s,
+        nose_flat=0.08, tail_taper=0.44, n=36, k=6, crown_exp=0.56, aft_drop=0.26, x_off=-0.04 * s))
+    # Flush curved cheek capacitor rib along the aft blister flank
+    p.add('capacitor0', 'mount', 'gunv', _cheek_rib(
+        rx_fore=rx_f * 0.86, rx_aft=rx_a * 0.84, ry=ry_c * 0.84, z_lo=0.015 * s, z_hi=0.075 * s,
+        side=1, x_off=-0.04 * s, tail_taper=0.44, proud=0.014 * s, depth=0.04 * s, n=12))
+    # Continuous glowing cold violet-white oval/teardrop rim framing the sunken broadside embrasure
+    glow_rings = []
+    n_r = 36
+    rx_gf, rx_ga, ry_g = 0.34 * s, 0.44 * s, 0.25 * s
+    gw = 0.016 * s
+    for i in range(n_r):
+        a = 2.0 * math.pi * i / n_r
+        c, sn = math.cos(a), math.sin(a)
+        rx_l = rx_gf if c >= 0.0 else rx_ga
+        ym = 1.0 if c >= 0.0 else (1.0 - 0.24 * ((-c) ** 1.3))
+        x0 = -0.02 * s + rx_l * c
+        y0 = ry_g * ym * sn
+        nx, ny = c / max(rx_l, 1e-5), sn / max(ry_g * ym, 1e-5)
+        nl = math.hypot(nx, ny) or 1.0
+        nx, ny = nx / nl, ny / nl
+        z_top = 0.142 * s - 0.025 * s * (c * c + sn * sn) * 0.25
+        glow_rings.append([
+            (x0, y0, z_top - 0.032 * s),
+            (x0, y0, z_top + 0.010 * s),
+            (x0 + nx * gw, y0 + ny * gw, z_top + 0.010 * s),
+            (x0 + nx * gw, y0 + ny * gw, z_top - 0.032 * s),
+        ])
+    V_g, F_g = [], []
+    for r_ in glow_rings:
+        V_g.extend(r_)
+    for j in range(n_r):
+        jn = (j + 1) % n_r
+        for k in range(4):
+            kn = (k + 1) % 4
+            F_g.append((j * 4 + k, j * 4 + kn, jn * 4 + kn, jn * 4 + k))
+    p.add('corona', 'mount', 'corona', (V_g, F_g))
+    # Sunken matte-black broadside embrasure cavity
+    p.add('embrasure', 'mount', 'dark', _teardrop_hood(
+        rx_fore=rx_gf * 0.90, rx_aft=rx_ga * 0.90, ry=ry_g * 0.88, z_base=-0.02 * s, height=0.145 * s, z_tail=-0.02 * s,
+        nose_flat=0.05, tail_taper=0.22, n=28, k=4, crown_exp=0.35, aft_drop=0.05, x_off=-0.02 * s))
+    # Short heavy shrouded twin rails emerging along train axis E (pitch=90 aims straight out +Z)
+    trunnion = Vector((0.0, 0.0, 0.06 * s))
+    E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
+    hw = max(cal * 0.85, 0.068 * s)
+    hh = max(cal * 0.82, 0.064 * s)
+    gap = max(cal * 2.30, hw * 2.25) if barrels > 1 else 0.0
+    L_out = min(blen * 0.34, 0.44 * s)
+    x_breech = -0.06 * s
+    x_end = 0.12 * s + L_out
+    muzzles = []
+    if barrels == 1:
+        _shrouded_rail_unit(p, 0, E, x_breech, x_end, hw * 1.35, hh * 1.15, dual=True)
+        muzzles.append(P(E @ Vector((x_end, 0.0, 0.0))))
+    else:
+        for i in range(barrels):
+            off = (i - (barrels - 1) / 2.0) * gap
+            T = E @ Matrix.Translation((0.0, off, 0.0))
+            _shrouded_rail_unit(p, i, T, x_breech, x_end, hw, hh, dual=False)
+            muzzles.append(P(E @ Vector((x_end, off, 0.0))))
+    return trunnion, muzzles, x_end, _fit_radius(p)
+
+
 def _shredder(p, barrels, cal, blen, s, pitch, variant):
-    """EW-1 Null shredder (data.js flak): wide low teardrop dome-blister molded into the hull band with a curved 5-slit
-    recessed mouth, razor violet-white brow line, and five short thick collared flak emitters (no upright sail, no needles)."""
-    rr = 0.34 * s
-    _turntable(p, s, rr, z_top=0.058)
-    z_base = 0.034 * s
+    """EW-1 Null shredder (data.js flak): wide low dent-free hull-fused teardrop dome-blister on a concave-flared
+    violet hull apron (zero undercut, clears sloped E11 deck and aft step across 360 deg), curved 5-slit recessed
+    dark visor mouth, crisp glowing violet-white brow arch, and five compact parallel flak emitters."""
+    r_well = 0.415 * s
+    _hull_fused_cradle(p, s, r_well=r_well, foot_fore=0.49 * s, foot_aft=0.56 * s, foot_y=0.49 * s,
+                       z_lip=0.062, z_sink=-0.14, x_off=-0.02, tail_taper=0.34, n=40, mat_fairing='violet')
+    z_base = 0.056 * s
     n_em = max(barrels, 5)
-    L_em = min(blen * 0.27, 0.34 * s)
+    L_em = min(blen * 0.25, 0.32 * s)
     r_bar = max(cal * 0.50, 0.035 * s)
     p_rad = math.radians(max(0.0, pitch))
     sp, cp = math.sin(p_rad), math.cos(p_rad)
-    # Curved 5-slit mouth sized vertically to emitter radius, rest pitch, and curved-shell slant
+    # Curved 5-slit visor mouth sized vertically to emitter radius, rest pitch, and curved-shell slant
     zc = 0.172 * s
-    tilt = 0.20
+    tilt = 0.28
     mouth_hh = max(0.054 * s, r_bar / cp + 0.062 * s * sp + 0.014 * s)
     z_lo = zc - mouth_hh
     z_hi = zc + mouth_hh
-    blister_h = max(0.31 * s, (z_hi + 0.095 * s) - z_base)
-    # Wide low teardrop dome-blister: crown height ~0.34-0.37 * s (less than half of old 0.75 * s)
-    p.add('blister', 'body', 'shade2', _teardrop_hood(
-        rx_fore=0.39 * s, rx_aft=0.52 * s, ry=0.44 * s,
-        z_base=z_base, height=blister_h, z_tail=0.095 * s,
-        nose_flat=0.10, tail_taper=0.38, n=32, k=10, crown_exp=0.50, aft_drop=0.24, x_off=-0.02 * s))
-    # Subtle flush-blended crown seam band (dusk violet value step without a bulbous cap)
-    p.add('housing_cap', 'body', 'violet', _teardrop_hood(
-        rx_fore=0.33 * s, rx_aft=0.45 * s, ry=0.36 * s,
-        z_base=z_base + 0.13 * s, height=max(0.19 * s, blister_h - 0.12 * s), z_tail=z_base + 0.14 * s,
-        nose_flat=0.12, tail_taper=0.44, n=28, k=8, crown_exp=0.54, aft_drop=0.26, x_off=-0.04 * s))
-    # Space 5 parallel forward-aimed emitters evenly in Y across the curved mouth ellipse, with 4 parallel septa at their Y midpoints
+    blister_h = max(0.285 * s, (z_hi + 0.082 * s) - z_base)
+    rx_fore = 0.42 * s
+    rx_aft = 0.51 * s
+    ry = 0.45 * s
     x_off = -0.02 * s
-    rx_m = 0.352 * s
-    ry_m = 0.392 * s
+    # Wide low dent-free dome-blister (height ~0.34-0.36s, max radius <= 0.53s to clear E11 F1 aft step)
+    _add_machined_carapace(
+        p, 'blister', rx_fore=rx_fore, rx_aft=rx_aft, ry=ry,
+        z_base=z_base, height=blister_h, z_tail=0.072 * s,
+        nose_flat=0.08, tail_taper=0.36, n=40, crown_exp=0.58, aft_drop=0.14,
+        x_off=x_off, u_seam=0.20, groove_d=0.008 * s, role='body',
+        mat_skirt='violet', mat_upper='violet', mat_seam='dark',
+        spine_rib=True, crown_name='housing_cap', s=s,
+        shape_p=1.40, apex_shift=0.14, mat_rib='shade2')
+    # Space 5 parallel forward-aimed emitters evenly in Y across the curved mouth ellipse, with 4 parallel septa at Y midpoints
+    rx_m = 0.368 * s
+    ry_m = 0.402 * s
     rx_mid = rx_m - tilt * mouth_hh
     ry_mid = ry_m - tilt * mouth_hh
-    y_step = max(0.140 * s, 2.0 * (r_bar * 1.18 + 0.009 * s + 0.008 * s))
+    y_step = max(0.142 * s, 2.0 * (r_bar * 1.18 + 0.009 * s + 0.008 * s))
     y_max = 0.5 * (n_em - 1) * y_step
     ang_edge = math.degrees(math.asin(min(0.95, (y_max + r_bar + 0.008 * s) / max(ry_mid, 1e-6))))
     half_deg = max(58.0, ang_edge + 3.0)
     p.add('mouth', 'body', 'dark', _curved_strip(
         rx=rx_m, ry=ry_m, z_lo=z_lo, z_hi=z_hi,
         x_off=x_off, half_deg=half_deg, thick=0.022 * s, tilt=tilt, n=32))
-    # Razor thin cold violet-white brow line aligned cleanly along the upper lip of the 5-slit mouth
+    # Crisp glowing cold violet-white brow arch aligned cleanly along the upper lip of the 5-slit visor mouth
     brow_in = tilt * (z_hi - z_lo)
     p.add('corona', 'body', 'corona', _curved_strip(
-        rx=rx_m - brow_in, ry=ry_m - brow_in, z_lo=z_hi, z_hi=z_hi + 0.010 * s,
-        x_off=x_off, half_deg=half_deg - 2.0, thick=0.011 * s, tilt=tilt, n=32))
+        rx=rx_m - brow_in + 0.006 * s, ry=ry_m - brow_in + 0.006 * s, z_lo=z_hi, z_hi=z_hi + 0.012 * s,
+        x_off=x_off, half_deg=half_deg - 1.5, thick=0.013 * s, tilt=tilt, n=32))
     # Four machined vertical septa aligned along +X at the Y midpoints between adjacent parallel emitters
     sep_hw = 0.009 * s
     for k in range(n_em - 1):
@@ -690,7 +1000,7 @@ def _shredder(p, barrels, cal, blen, s, pitch, variant):
     R_pitch = Matrix.Rotation(-p_rad, 3, 'Y')
     d_fwd = (R_pitch @ Vector((1.0, 0.0, 0.0))).normalized()
     L_in = 0.14 * s
-    L_out = max(0.18 * s, L_em - 0.10 * s)
+    L_out = max(0.16 * s, L_em - 0.11 * s)
     muzzles = []
     for i in range(n_em):
         ey = (i - (n_em - 1) / 2.0) * y_step
@@ -701,74 +1011,96 @@ def _shredder(p, barrels, cal, blen, s, pitch, variant):
         p.add('emitter%d' % i, 'body', 'gunv', rod(root, tip - d_fwd * (L_out * 0.18), r_bar, 12, r_bar * 0.90))
         c_pos = p_mouth + d_fwd * (L_out * 0.48)
         p.add('collar%d' % i, 'body', 'violet',
-              moved(_collar(0.0, r_bar * 0.80, r_bar * 1.18, r_bar * 0.85, 12), frame(c_pos, d_fwd, Vector((0, 0, 1)))))
+              moved(_collar(0.0, r_bar * 0.80, r_bar * 1.15, r_bar * 0.80, 12), frame(c_pos, d_fwd, Vector((0, 0, 1)))))
         m_pos = tip - d_fwd * (r_bar * 0.55)
         p.add('muzzle%d' % i, 'body', 'steel',
-              moved(_collar(0.0, r_bar * 0.60, r_bar * 1.12, r_bar * 1.05, 12), frame(m_pos, d_fwd, Vector((0, 0, 1)))))
+              moved(_collar(0.0, r_bar * 0.60, r_bar * 1.10, r_bar * 1.00, 12), frame(m_pos, d_fwd, Vector((0, 0, 1)))))
         muzzles.append(P(tip))
     reach = max(m[1].x for m in muzzles) - trunnion.x
     return trunnion, muzzles, reach, _fit_radius(p)
 
 
 def _spire(p, barrels, cal, blen, s, pitch, variant):
-    """EW-1 Null spire (data.js gsentry): wide low teardrop dome-blister hugging the deck (no flagpole mast, no thin wire
-    needles), with a dark recessed optical visor slit and razor violet-white hairline across the lower brow, plus short thick
-    shrouded twin PD emitters in the upper forward embrasure."""
-    rr = 0.34 * s
-    _turntable(p, s, rr, z_top=0.056)
-    z_base = 0.032 * s
-    zc = 0.212 * s
+    """EW-1 Null spire (data.js gsentry, matches EW-1 Close-up 4): wide, ultra-low, dent-free hull-fused teardrop
+    dome-blister flaring smoothly straight into the hull seam in unified Eclipse violet armor (zero pinched neck,
+    zero vertical drum wall, zero square protruding box), with a sleek conformal curved dark horizontal visor bay,
+    thin cold violet-white optical hairline, and stubby recessed twin precision PD barrels."""
+    r_well = 0.455 * s
+    _hull_fused_cradle(p, s, r_well=r_well, foot_fore=0.52 * s, foot_aft=0.64 * s, foot_y=0.52 * s,
+                       z_lip=0.036, z_sink=-0.14, x_off=-0.02, tail_taper=0.36, n=40, mat_fairing='violet')
+    z_base = 0.030 * s
+    zc = 0.180 * s
     n_em = max(barrels, 2)
-    r_bar = max(cal * 0.54, 0.032 * s)
-    gap = max(cal * 2.4, r_bar * 3.0)
+    r_bar = max(cal * 0.50, 0.029 * s)
+    gap = max(cal * 2.15, r_bar * 2.65)
     p_rad = math.radians(max(0.0, pitch))
     sp, cp = math.sin(p_rad), math.cos(p_rad)
-    # Keep trunnion close to the embrasure exit and size the embrasure vertically to rest pitch so emitters never clip the hood
-    x_tr = 0.20 * s
-    x_em_front = 0.30 * s
+    # Keep internal embrasure strictly inside the curved dome surface so zero square box pokes through the purple dome
+    x_tr = 0.18 * s
+    x_em_front = 0.23 * s
     dx_em = x_em_front - x_tr
-    em_z_hi = zc + max(r_bar * 1.38, dx_em * sp + r_bar / cp + 0.014 * s)
-    em_z_lo = zc - max(r_bar * 1.38, 0.06 * s * sp + r_bar / cp + 0.010 * s)
+    em_z_hi = zc + max(r_bar * 1.32, dx_em * sp + r_bar / cp + 0.011 * s)
+    em_z_lo = zc - max(r_bar * 1.32, 0.05 * s * sp + r_bar / cp + 0.009 * s)
     em_zc = 0.5 * (em_z_lo + em_z_hi)
     em_hh = 0.5 * (em_z_hi - em_z_lo)
-    blister_h = max(0.305 * s, (em_z_hi + 0.065 * s) - z_base)
-    # Wide low teardrop dome-blister: crown height ~0.34-0.36 * s (down from 1.32 * s flagpole mast!)
-    p.add('blister', 'body', 'shade2', _teardrop_hood(
-        rx_fore=0.39 * s, rx_aft=0.52 * s, ry=0.42 * s,
-        z_base=z_base, height=blister_h, z_tail=0.09 * s,
-        nose_flat=0.10, tail_taper=0.40, n=32, k=10, crown_exp=0.50, aft_drop=0.22, x_off=-0.02 * s))
-    # Subtle flush-blended upper carapace panel (matches EW-1 panel 4 smooth dome seam)
-    p.add('housing_cap', 'body', 'violet', _teardrop_hood(
-        rx_fore=0.33 * s, rx_aft=0.44 * s, ry=0.34 * s,
-        z_base=z_base + 0.13 * s, height=max(0.185 * s, blister_h - 0.12 * s), z_tail=z_base + 0.14 * s,
-        nose_flat=0.12, tail_taper=0.46, n=28, k=8, crown_exp=0.54, aft_drop=0.24, x_off=-0.04 * s))
-    # Dark recessed optical visor slit curving across the lower forward brow (kept cleanly below the upper embrasure)
-    vis_hi = min(0.138 * s, em_z_lo - 0.008 * s)
-    vis_lo = vis_hi - 0.046 * s
-    vis_mid = 0.5 * (vis_lo + vis_hi)
-    p.add('visor', 'body', 'dark', _curved_strip(
-        rx=0.365 * s, ry=0.392 * s, z_lo=vis_lo, z_hi=vis_hi,
-        x_off=-0.02 * s, half_deg=56.0, thick=0.016 * s, tilt=0.26, n=26))
-    # Razor-thin cold violet-white optical hairline nestled inside the dark visor slit
-    p.add('corona', 'body', 'corona', _curved_strip(
-        rx=0.367 * s, ry=0.394 * s, z_lo=vis_mid - 0.004 * s, z_hi=vis_mid + 0.004 * s,
-        x_off=-0.02 * s, half_deg=48.0, thick=0.010 * s, tilt=0.26, n=26))
-    # Recessed dark upper embrasure bay for the short stout twin PD emitters
-    p.add('embrasure', 'body', 'dark', block(0.06 * s, x_em_front, gap * 0.68 + r_bar, em_hh, min(em_hh * 0.35, r_bar * 0.45), zo=em_zc))
+    blister_h = max(0.268 * s, (em_z_hi + 0.058 * s) - z_base)
+    rx_fore = 0.46 * s
+    rx_aft = 0.61 * s
+    ry = 0.48 * s
+    x_off = -0.02 * s
+    sp_p = 1.38
+    ap_sh = 0.14
+    # Wide flat dent-free teardrop dome-blister (~0.30-0.31s tall, ~0.96s wide, ~1.07s long: true low saucer blister)
+    _add_machined_carapace(
+        p, 'blister', rx_fore=rx_fore, rx_aft=rx_aft, ry=ry,
+        z_base=z_base, height=blister_h, z_tail=z_base + 0.014 * s,
+        nose_flat=0.08, tail_taper=0.38, n=40, crown_exp=0.60, aft_drop=0.12,
+        x_off=x_off, u_seam=0.20, groove_d=0.008 * s, role='body',
+        mat_skirt='violet', mat_upper='violet', mat_seam='dark',
+        spine_rib=True, crown_name='housing_cap', s=s,
+        shape_p=sp_p, apex_shift=ap_sh, mat_rib='shade2')
+    # Helper mapping local Z to exact teardrop dome parameter u so every visor/brow strip conforms seamlessly
+    def _z_to_u(z_val):
+        uz = max(0.02, min(0.94, (z_val - z_base) / max(blister_h, 1e-5)))
+        return (2.0 / math.pi) * math.asin(max(0.0, min(0.999, uz ** (1.0 / 0.86))))
+    dome_kw = dict(rx_fore=rx_fore, rx_aft=rx_aft, ry=ry, z_base=z_base, height=blister_h, z_tail=z_base + 0.014 * s,
+                   nose_flat=0.08, tail_taper=0.38, crown_exp=0.60, aft_drop=0.12, x_off=x_off,
+                   shape_p=sp_p, apex_shift=ap_sh)
+    # Wide conformal dark horizontal optical visor trough hugging the lower-mid dome slope cleanly
+    vis_hi = min(0.132 * s, em_z_lo - 0.006 * s)
+    vis_lo = vis_hi - 0.040 * s
+    u_vlo, u_vhi = _z_to_u(vis_lo), _z_to_u(vis_hi)
+    p.add('visor', 'body', 'dark', _conformal_band(
+        **dome_kw, u_lo=u_vlo, u_hi=u_vhi, a_lo_deg=-52.0, a_hi_deg=52.0,
+        proud=0.004 * s, depth=0.045 * s, n_a=28, n_u=2, end_taper=False))
+    # Razor-crisp cold violet-white optical hairline nestled cleanly along the lower visor shelf (EW-1 Close-up 4)
+    p.add('corona', 'body', 'corona', _conformal_band(
+        **dome_kw, u_lo=_z_to_u(vis_lo + 0.005 * s), u_hi=_z_to_u(vis_lo + 0.014 * s),
+        a_lo_deg=-44.0, a_hi_deg=44.0, proud=0.007 * s, depth=0.032 * s, n_a=24, n_u=1, end_taper=False))
+    # Conformal curved dark upper barrel recess + flush shade2 eyebrow hood hugging the exact dome curvature
+    p.add('bay_slot', 'body', 'dark', _conformal_band(
+        **dome_kw, u_lo=_z_to_u(em_z_lo + 0.003 * s), u_hi=_z_to_u(em_z_hi - 0.002 * s),
+        a_lo_deg=-34.0, a_hi_deg=34.0, proud=0.004 * s, depth=0.048 * s, n_a=22, n_u=2, end_taper=False))
+    p.add('bay_brow', 'body', 'shade2', _conformal_band(
+        **dome_kw, u_lo=_z_to_u(em_z_hi - 0.002 * s), u_hi=_z_to_u(em_z_hi + 0.015 * s),
+        a_lo_deg=-38.0, a_hi_deg=38.0, proud=0.009 * s, depth=0.040 * s, n_a=24, n_u=2, end_taper=True))
+    # Recessed internal embrasure floor strictly inside the dome (clean barrel pass-through, never pokes outside skin)
+    p.add('embrasure', 'body', 'dark', block(0.05 * s, x_em_front, gap * 0.68 + r_bar * 1.15, em_hh,
+                                             min(em_hh * 0.32, r_bar * 0.40), zo=em_zc))
     trunnion = Vector((x_tr, 0.0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
-    L_em = min(blen * 0.44, 0.48 * s)
+    L_em = min(blen * 0.34, 0.36 * s)
     x_root = -0.14 * s
-    x_tip = 0.04 * s + L_em
+    x_tip = 0.08 * s + L_em
     muzzles = []
     for i in range(n_em):
         off = (i - (n_em - 1) / 2.0) * gap
         T = E @ Matrix.Translation((0.0, off, 0.0))
-        # Short stout collared PD emitter (precision stepped collar, honed steel muzzle lip; never wire needles)
-        p.add('emitter%d' % i, 'body', 'gunv', moved(rod((x_root, 0.0, 0.0), (x_tip - r_bar * 0.8, 0.0, 0.0), r_bar, 14, r_bar * 0.90), T))
-        p.add('collar%d_0' % i, 'body', 'shade2', moved(_collar(0.11 * s + L_em * 0.16, r_bar * 0.80, r_bar * 1.28, r_bar * 1.45, 14), T))
-        p.add('collar%d_1' % i, 'body', 'violet', moved(_collar(0.11 * s + L_em * 0.56, r_bar * 0.80, r_bar * 1.20, r_bar * 0.95, 14), T))
-        p.add('muzzle%d' % i, 'body', 'steel', moved(_collar(x_tip - r_bar * 0.55, r_bar * 0.60, r_bar * 1.12, r_bar * 1.15, 14), T))
+        # Sleek stubby machined twin PD barrels emerging cleanly from inside the curved dark visor bay
+        p.add('emitter%d' % i, 'body', 'gunv', moved(rod((x_root, 0.0, 0.0), (x_tip - r_bar * 0.70, 0.0, 0.0), r_bar, 16, r_bar * 0.88), T))
+        p.add('collar%d_0' % i, 'body', 'shade2', moved(_collar(0.14 * s + L_em * 0.14, r_bar * 0.82, r_bar * 1.18, r_bar * 1.30, 16), T))
+        p.add('collar%d_1' % i, 'body', 'gunv', moved(_collar(0.14 * s + L_em * 0.56, r_bar * 0.82, r_bar * 1.12, r_bar * 0.80, 16), T))
+        p.add('muzzle%d' % i, 'body', 'steel', moved(_collar(x_tip - r_bar * 0.48, r_bar * 0.58, r_bar * 1.08, r_bar * 0.95, 16), T))
         muzzles.append(P(E @ Vector((x_tip, off, 0.0))))
     return trunnion, muzzles, x_tip, _fit_radius(p)
 
@@ -778,18 +1110,24 @@ GUN_BUILDERS = {'gauss': ('nullcannon', _null_cannon), 'flak': ('shredder', _shr
 
 def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, variant=0, seg=6, weapon='gauss'):
     """an Eclipse weapon mount, built from the weapon it carries (data.js id: gauss, flak, gsentry; WEAPONS says how each
-    works). Origin on the hull surface at the mount centre, local +Z the mount normal, +X the rest aim; gauss and gsentry
-    firing groups elevate by pitch about the trunnion, while flak (_shredder) elevates each emitter by pitch about its own
-    slit centre along the shared mount aim (fit.trunnion stays the turret pivot/reach reference). Fixed pieces (the bearing
-    foot) are 'mount'; everything that turns is 'turn' (R219)."""
-    assert mount == 'turret', 'Eclipse guns are turrets (the corona arc is the spinal mount)'
-    typ, fn = GUN_BUILDERS[weapon]
+    works). Origin on the hull surface at the mount centre, local +Z the mount normal, +X the rest aim (turret) or bow
+    (flank casemate, where pitch is train out from the hull axis); gauss and gsentry firing groups elevate by pitch about
+    the trunnion, while flak (_shredder) elevates each emitter by pitch about its own slit centre along the shared mount
+    aim (fit.trunnion stays the turret pivot/reach reference). Fixed pieces (the hull-fused fairing cradle and bearing
+    foot) are 'mount'; everything that turns is 'turn' (R219); casemate pieces stay 'mount'/'body' (fixed on the ship)."""
+    assert mount in ('turret', 'casemate'), 'Eclipse guns are turrets or flank casemates (corona arc is spinal)'
+    if mount == 'casemate':
+        assert weapon == 'gauss', 'Eclipse flank casemates carry gauss Null cannons'
+        typ, fn = 'nullcannon', _null_cannon_casemate
+    else:
+        typ, fn = GUN_BUILDERS[weapon]
     p = Part('gun')
     p.type = typ
     trunnion, muzzles, reach, radius = fn(p, barrels, cal, blen, size, pitch, variant)
-    for c in p.comps:
-        if c['role'] == 'body':
-            c['role'] = 'turn'
+    if mount == 'turret':
+        for c in p.comps:
+            if c['role'] == 'body':
+                c['role'] = 'turn'
     E = Matrix.Rotation(-math.radians(pitch), 3, 'Y')
     p.fit = dict(pivot=P((0, 0, trunnion.z)), trunnion=P(trunnion), muzzles=muzzles, reach=reach + trunnion.x,
                  aim=D(E @ Vector((1, 0, 0))), up=D((0, 0, 1)), mount=mount, radius=radius)
@@ -1244,19 +1582,67 @@ def lay_panels(K, name, rings, faces, inv, **_legacy):
     return len(entries)
 
 
+def _finish_weapons(K):
+    """Apply crisp smooth-with-38-deg-creases machined shading and local ps_frame grain onto every Eclipse weapon
+    object (matching Gatehouse r20 hull armor finish instead of flat-faceted unframed fallback)."""
+    domain = 'POINT' if getattr(K, 'own_surface_finish', False) else 'CORNER'
+    L = max(float(getattr(K, 'length', 14.5)), 1.0)
+    for ob in K.coll.objects:
+        if ob.type != 'MESH' or not ob.data.materials or ob.get('inside'):
+            continue
+        if ob.get('part_kind') not in ('gun', 'spinal'):
+            continue
+        me = ob.data
+        mnames = {m.name for m in me.materials if m}
+        if mnames <= {'corona', 'ecore', 'lens'}:
+            for poly in me.polygons:
+                poly.use_smooth = True
+            me.set_sharp_from_angle(angle=math.radians(42.0))
+            continue
+        # Smooth sculpted teardrop curves while preserving crisp machined armor steps and bevels
+        if me.attributes.get('ps_eclipse_cut') is None:
+            for poly in me.polygons:
+                poly.use_smooth = True
+            me.set_sharp_from_angle(angle=math.radians(38.0))
+        if me.attributes.get('ps_frame') is None:
+            # Align brushed satin grain along local +X (weapon teardrop axis) and around circumference
+            n_v = len(me.vertices)
+            if n_v == 0:
+                continue
+            cx = sum(v.co.x for v in me.vertices) / n_v
+            cy = sum(v.co.y for v in me.vertices) / n_v
+            cz = sum(v.co.z for v in me.vertices) / n_v
+            attr = me.attributes.new('ps_frame', 'FLOAT_VECTOR', domain)
+            flat = []
+            if domain == 'POINT':
+                for v in me.vertices:
+                    dx, dy, dz = v.co.x - cx, v.co.y - cy, v.co.z - cz
+                    r = max(math.hypot(dy, dz), 0.04)
+                    flat.extend((dx / L, abs(math.atan2(dz, dy)) * r / L, 1.0))
+            else:
+                for loop in me.loops:
+                    v = me.vertices[loop.vertex_index]
+                    dx, dy, dz = v.co.x - cx, v.co.y - cy, v.co.z - cz
+                    r = max(math.hypot(dy, dz), 0.04)
+                    flat.extend((dx / L, abs(math.atan2(dz, dy)) * r / L, 1.0))
+            attr.data.foreach_set('vector', flat)
+
+
 def finish_surfaces(K, *, audit=None):
     """Cut the machined register before unwrap, paint, LOD and damage export."""
     from eclipse.machining import machine
 
     if getattr(K, 'own_surface_finish', False):
-        # E15 already cuts its own courses, etches and port recesses into the skin.
+        # E15 already cuts its own courses, etches and port recesses into the skin; finish weapon carapaces to match.
+        _finish_weapons(K)
         return
 
     bands = getattr(K, '_eclipse_bands', {})
     for ob in K.coll.objects:
         if ob.type != 'MESH' or not ob.data.materials or ob.get('inside'):
             continue
-        if ob.get('part_kind') == 'engine':
+        if ob.get('part_kind') in ('engine', 'gun', 'spinal'):
             continue
         service = ob.get('part_kind') == 'core' or '_frame_' in ob.name
         machine(ob, K.length, bands.get(ob.name, {}), service=service, audit=audit)
+    _finish_weapons(K)
