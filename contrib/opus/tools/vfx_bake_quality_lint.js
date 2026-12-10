@@ -235,7 +235,7 @@ function measurePngCoverage(png, forceRgbMode = false) {
   let alphaActive = 0;
   let rgbActive = 0;
 
-  const canGrid = !forceRgbMode && width === height && width % 4 === 0;
+  const canGrid = !forceRgbMode && width % 4 === 0 && height % 4 === 0;
   const tileW = canGrid ? width / 4 : width;
   const tileH = canGrid ? height / 4 : height;
   const tilePixels = tileW * tileH;
@@ -365,13 +365,19 @@ function analyzePngBuffer(relPath, buf) {
       `(${metrics.mode}) < ${MIN_COVERAGE_PCT.toFixed(1)}% min`
     );
   }
-  if (role === 'flipbook' && metrics.canGrid) {
-    const minActive = Math.max(2, Math.ceil(metrics.totalTiles * MIN_ACTIVE_TILE_RATIO));
-    if (metrics.activeTiles < minActive) {
+  if (role === 'flipbook') {
+    if (!metrics.canGrid) {
       violations.push(
-        `sparse flipbook active_tiles=${metrics.activeTiles}/${metrics.totalTiles} ` +
-        `(< ${minActive} min at >=${MIN_ACTIVE_TILE_PCT.toFixed(1)}% tile fill)`
+        `unsupported flipbook grid dimensions ${metrics.width}x${metrics.height} (must be divisible by 4x4 grid)`
       );
+    } else {
+      const minActive = Math.max(2, Math.ceil(metrics.totalTiles * MIN_ACTIVE_TILE_RATIO));
+      if (metrics.activeTiles < minActive) {
+        violations.push(
+          `sparse flipbook active_tiles=${metrics.activeTiles}/${metrics.totalTiles} ` +
+          `(< ${minActive} min at >=${MIN_ACTIVE_TILE_PCT.toFixed(1)}% tile fill)`
+        );
+      }
     }
   }
 

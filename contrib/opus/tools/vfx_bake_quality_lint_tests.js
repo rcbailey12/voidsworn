@@ -498,6 +498,35 @@ test('7c. Non-animated *_surface.png with localized pattern (only 2 of 16 cells 
   });
 });
 
+test('7d. Artoo rectangular regression: 512x516 RGBA flipbook with 1 of 16 tiles (128x129) opaque FAILS exit 1', () => {
+  const rectOneTilePng = makePng(512, 516, 6, (x, y) => {
+    if (x < 128 && y < 129) return [255, 220, 120, 255];
+    return [0, 0, 0, 0];
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/rect_one_tile_color.png', rectOneTilePng);
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /sparse flipbook active_tiles=1\/16/i, res.output);
+  });
+});
+
+test('7e. Non-4x4-divisible flipbook dimensions (513x513) FAIL exit 1 while non-4x4 surface passes', () => {
+  const nonGridFlip = makePng(513, 513, 6, () => [255, 190, 90, 240]);
+  const nonGridSurf = makePng(513, 513, 2, () => [200, 160, 110]);
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/bad_grid_color.png', nonGridFlip);
+    const res1 = runCli(root, 'none');
+    assert.equal(res1.status, 1, res1.output);
+    assert.match(res1.output, /unsupported flipbook grid dimensions 513x513/i, res1.output);
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/shields/odd_surface.png', nonGridSurf);
+    const res2 = runCli(root, 'none');
+    assert.equal(res2.status, 0, res2.output);
+  });
+});
+
 console.log('---');
 if (failed > 0) {
   console.log(`FAIL: vfx_bake_quality_lint_tests had ${failed} failure(s) of ${passed + failed}`);
