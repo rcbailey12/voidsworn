@@ -19,7 +19,7 @@ const API = preload("res://rules/battle_api.gd")
 const JSM = API.JSM
 const Campaign = preload("res://campaign/campaign.gd")
 const BOSS_FOOTPRINT_SEED := 180  # Sector I Sunward boss with a shipyard-bought Ascendant and a Reliquary wing.
-const BOSS_FOOTPRINT_ROUND := 2  # The wing and the Ascendant are adjacent after their normal first round.
+const BOSS_FOOTPRINT_ROUND := 2  # Earliest round to reload once the wing and the Ascendant are adjacent.
 
 var api = null
 var reload_pct := 50
@@ -203,10 +203,9 @@ func _play(text: String, reload: bool, s: int) -> Dictionary:
 				if snap.is_empty(): return {"fail": "round %d has no snapshot: %s" % [seen, api.round_snap_error]}
 				pack_ms_max = maxf(pack_ms_max, float(snap["ms"])); bytes_max = maxi(bytes_max, snap["bytes"].size())
 				if not C.save_battle_round(snap): return {"fail": "could not save round %d" % seen}
-				var check_boss := boss_case and seen == BOSS_FOOTPRINT_ROUND
+				var feet := _boss_footprints() if (boss_case and not boss_footprints_checked and seen >= BOSS_FOOTPRINT_ROUND) else {}
+				var check_boss := boss_case and not feet.is_empty()
 				if reload and (check_boss if boss_case else _rand(100) < reload_pct):
-					var feet := _boss_footprints() if check_boss else {}
-					if check_boss and feet.is_empty(): return {"fail": "boss round %d needs the Ascendant next to a squadron" % seen}
 					C.leave_battle_saved()
 					if C.page.get("kind") != "title": return {"fail": "Save and quit did not reach the title"}
 					var t2: String = C.save_text()

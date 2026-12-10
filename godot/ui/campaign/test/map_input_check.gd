@@ -140,7 +140,8 @@ func _rail_and_chart(first: String, second: String) -> void:
 	var orders_at := orders.scroll_vertical
 	var fleet_at := fleet.scroll_vertical
 	var route_content := orders.get_child(0) as Control
-	var orders_overflow := route_content.size.y > orders.size.y + 1.0
+	var orders_bar := orders.get_v_scroll_bar()
+	var orders_overflow := route_content.size.y > orders.size.y + 1.0 or (orders_bar != null and orders_bar.max_value > orders_bar.page)
 	_check(fleet_at > 0 and (orders_at > 0 if orders_overflow else orders_at == 0),
 		"A4 the fleet scrolls and the Plain routes either fit or scroll")
 	chart.grab_focus()

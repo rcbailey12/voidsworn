@@ -96,15 +96,19 @@ func _run() -> void:
 	print("  battle log:")
 	for l in shown:
 		print("    ", l)
-	var hails := shown.filter(func(l): return str(l).begins_with(hail_prefix))
-	_check(hails.size() == 1, "exactly one Nemesis opening hail in the battle log (%d)" % hails.size())
-	_check(not shown.has(rules_hail_text), "the rules hail is not shown when the story voice gives its own")
-	var text: String = battle.hud.log_text.get_parsed_text()
-	_check(text.count(hail_prefix) == 1, "hud.log_text holds one Nemesis hail too")
 	var i_intro := _index(shown, func(l): return l.contains(" commands this fleet: your Nemesis."))
 	var i_hail := _index(shown, func(l): return l.begins_with(hail_prefix))
 	var i_adm := _index(shown, func(l): return l.begins_with("Admiral "))
 	var i_contact := _index(shown, func(l): return l.begins_with("Contact: "))
+	var opening_slice: Array = shown.slice(0, i_adm) if i_adm >= 0 else shown
+	var opening_hails := opening_slice.filter(func(l): return str(l).begins_with(hail_prefix))
+	var sig_count := 1 if (battle.voice != null and battle.voice.said.has("nem_signature")) else 0
+	var hails := shown.filter(func(l): return str(l).begins_with(hail_prefix))
+	_check(opening_hails.size() == 1 and hails.size() == 1 + sig_count,
+		"exactly one Nemesis opening hail in the battle log (%d opening, %d signature)" % [opening_hails.size(), sig_count])
+	_check(not shown.has(rules_hail_text), "the rules hail is not shown when the story voice gives its own")
+	var text: String = battle.hud.log_text.get_parsed_text()
+	_check(text.count(hail_prefix) == 1 + sig_count and not text.contains(rules_hail_text), "hud.log_text holds one Nemesis hail too")
 	_check(i_intro >= 0 and i_hail == i_intro + 1, "the hail follows the Nemesis intro (intro %d, hail %d)" % [i_intro, i_hail])
 	_check(i_adm == i_hail + 1, "the admiral's reply follows the hail (hail %d, admiral %d)" % [i_hail, i_adm])
 	_check(i_contact > i_adm, "the contact lines come after the exchange (admiral %d, contact %d)" % [i_adm, i_contact])

@@ -1370,6 +1370,7 @@ func genSector(s: int) -> Dictionary:
 			to_col[i]["id"] = str(c + 1) + "-" + str(i)
 		cols[c + 1] = to_col
 		var plan := _planar_gap_routes(from_col, to_col, (c % 2) == 1)
+		assert(not plan.is_empty(), "Planar gap routes solver failed to find a valid route plan between column %d and %d" % [c, c + 1])
 		for i in range(from_col.size()):
 			var a: Dictionary = from_col[i]
 			var stops: Array = []

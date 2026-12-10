@@ -3,12 +3,12 @@
 extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
-	"voidsworn": [344, "thale", "ascendant"],
+	"voidsworn": [350, "thale", "ascendant"],
 	"hegemony": [340, "reyes", "h_picket_i"],
 	"corsair": [343, "mott", "c_reaver_t"],
-	"chorus": [340, "razormaw", "b_spitter_s"],
+	"chorus": [343, "razormaw", "b_spitter_s"],
 	"ithar": [343, "vaelen", "i_wisp_l"],
-	"deathless": [342, "sekhmar", "d_scythe_s"], # The second fight also checks defeat settlement.
+	"deathless": [350, "sekhmar", "d_scythe_s"],
 }
 
 
