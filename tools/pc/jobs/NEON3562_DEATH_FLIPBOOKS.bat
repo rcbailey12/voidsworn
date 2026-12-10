@@ -1,31 +1,49 @@
 @echo off
-rem PC_GPU_QUEUE=staged 1 4
+rem PC_GPU_QUEUE=staged 2 8
 rem Issue 3562 Stage 1 (Pick A): high-res RTX 5080 Blender 4.5 per-faction death flipbook bakes.
 rem Builds all 7 Pick A assets across all 6 factions (Sunward Crusade, Ashfall Hullbreakers, Eclipse,
 rem The Glasswrights, The Chorus rupture + ichor, Meridian Directorate) at tile=512 (2048x2048 4x4),
 rem runs strict anti-stub quality assertions (ZERO cpu-smoke, ZERO placeholder, real GPU OPTIX/CUDA,
 rem verified alpha framing and clean borders), and copies raw <=720px contact strips + 1:1 native
 rem 512px tile crops to Downloads\voidsworn_test\board\death_vfx_3562_stage1\ for Ryan's sign-off.
-rem Does NOT modify godot/fx/* or live godot/fx/atlases/*. Nothing is deleted except the head's own
-rem checkout at the tail.
+rem GPU booking: staged 2 GiB RAM / 8 GiB VRAM matches Blender's default weight 2 (8 GiB VRAM) with
+rem no conflicting PC_GPU_WEIGHT override. Queueing via queue\ uses a parameterless staged outer
+rem .bat (also declaring rem PC_GPU_QUEUE=staged 2 8) passing the exact reviewed 40-char SHA.
+rem Bake scratch (Mantaflow caches + uncooked frames) stays in owned TEMP voidsworn-run-* scratch
+rem outside OJ_OUT under RULEBOOK 3.3 and is cleaned via scratch_done.ps1; only packed deliverables
+rem and receipts enter OJ_OUT\pack for relay and immutable board publication.
+rem Does NOT modify godot/fx/* or live godot/fx/atlases/*. Nothing else is deleted.
 rem
 rem Usage:
-rem   NEON3562_DEATH_FLIPBOOKS.bat <40-hex commit pin> [comma-separated assets or factions]
+rem   NEON3562_DEATH_FLIPBOOKS.bat <40-hex commit pin> [comma-separated assets, builders, or factions]
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=neon3562death"
 set "LABEL=3562"
 set "TOOLS=blender pil"
 set "PIN_NEW=%~1"
-set "ASSETS_RAW=%~2"
 
 powershell.exe -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: pass the reviewed 40-character commit pin & exit /b 2)
 
+set "ASSETS_RAW="
+shift
+:collect_assets
+if "%~1"=="" (
+  if [%1]==[] goto collect_assets_done
+  echo FAILED: empty asset argument
+  exit /b 2
+)
+if defined ASSETS_RAW (set "ASSETS_RAW=%ASSETS_RAW%,%~1") else (set "ASSETS_RAW=%~1")
+shift
+goto collect_assets
+:collect_assets_done
+
+set "ASSETS_NORM="
 set "ASSET_ARG="
 if not defined ASSETS_RAW goto assets_ok
-powershell.exe -NoProfile -Command "if ($env:ASSETS_RAW -notmatch '^[a-z0-9_]+(,[a-z0-9_]+)*$') { exit 2 }"
-if errorlevel 1 (echo FAILED: invalid asset filter "%ASSETS_RAW%" & exit /b 2)
-set "ASSET_ARG=--assets %ASSETS_RAW%"
+for /f "usebackq delims=" %%A in (`powershell.exe -NoProfile -Command "$valid = @('death_sunward_core','death_hullbreaker_core','death_eclipse_void','death_glasswright_shatter','death_chorus_rupture','death_chorus_ichor','death_meridian_arc_blast','voidsworn','corsair','deathless','ithar','chorus','hegemony','sunward','hullbreaker','eclipse','glasswright','chorus_rupture','chorus_ichor','meridian'); $out = New-Object System.Collections.Generic.List[string]; foreach ($raw in $env:ASSETS_RAW.Split(',')) { $tok = $raw.Trim().ToLowerInvariant(); if ($tok -eq '' -or ($valid -notcontains $tok)) { exit 2 }; if (-not $out.Contains($tok)) { $out.Add($tok) } }; if ($out.Count -eq 0) { exit 2 }; Write-Output ($out -join ',')"`) do set "ASSETS_NORM=%%A"
+if not defined ASSETS_NORM (echo FAILED: invalid asset filter & exit /b 2)
+set "ASSET_ARG=--assets %ASSETS_NORM%"
 :assets_ok
 
 rem Blender + Python only: no Godot start, so a CPU slot checkout is enough; each render step books the GPU via tmo.
@@ -53,12 +71,38 @@ call "%HEAD%" tail
 exit /b %ERRORLEVEL%
 
 :run_all
+if not defined JW_PIL (call "%JW%" fail "preflight: JW_PIL not set" & exit /b 1)
+"%JW_PIL%" -B -c "import PIL, numpy; print('PIL_NUMPY_OK', getattr(PIL, '__version__', 'ok'), getattr(numpy, '__version__', 'ok'))" > "%OJ_OUT%\preflight_py.txt" 2>&1
+if errorlevel 1 (call "%JW%" fail "preflight: JW_PIL missing PIL or numpy, see preflight_py.txt" & exit /b 1)
+
 call "%HEAD%" checkout new %1
 if errorlevel 1 exit /b 1
 if not exist "%OJ_REPO%\tools\blender\vfx\death_pick_a\bake_all.py" (call "%JW%" fail "commit %1 has no death_pick_a\bake_all.py" & exit /b 1)
 if not exist "%OJ_REPO%\tools\blender\vfx\death_pick_a\pack_and_sheets.py" (call "%JW%" fail "commit %1 has no death_pick_a\pack_and_sheets.py" & exit /b 1)
 
-set "B=%OJ_OUT%\bake"
+set "BASE_TEMP=%TEMP%"
+set "RUN_SCRATCH="
+for /f "usebackq delims=" %%D in (`powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $id = [guid]::NewGuid().ToString('N'); $dir = Join-Path $env:TEMP ('voidsworn-run-' + $id); $null = [IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir '.voidsworn-run-owner'), $id, (New-Object Text.UTF8Encoding $false)); Write-Output $dir"`) do set "RUN_SCRATCH=%%D"
+if not defined RUN_SCRATCH (call "%JW%" fail "private TEMP scratch setup" & exit /b 1)
+
+call :run_steps %1 9>"%RUN_SCRATCH%\.voidsworn-run-active"
+set "RUN_RC=%ERRORLEVEL%"
+
+set "SCRATCH_DONE="
+if defined JW_TOOLS if exist "%JW_TOOLS%\scratch_done.ps1" set "SCRATCH_DONE=%JW_TOOLS%\scratch_done.ps1"
+if not defined SCRATCH_DONE if exist "%OJ_REPO%\tools\pc\scratch_done.ps1" set "SCRATCH_DONE=%OJ_REPO%\tools\pc\scratch_done.ps1"
+if not defined SCRATCH_DONE if exist "%~dp0..\scratch_done.ps1" set "SCRATCH_DONE=%~dp0..\scratch_done.ps1"
+if defined SCRATCH_DONE (
+  if defined OJ_ST (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %RUN_RC% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" >> "%OJ_ST%" 2>&1
+  ) else (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %RUN_RC% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" > nul 2>&1
+  )
+)
+exit /b %RUN_RC%
+
+:run_steps
+set "B=%RUN_SCRATCH%\bake"
 set "P=%OJ_OUT%\pack"
 set "BOARD_DEST=%VT%\board\death_vfx_3562_stage1"
 set "PYTHONDONTWRITEBYTECODE=1"
@@ -69,16 +113,15 @@ pushd "%OJ_REPO%"
 rem ---- Phase 1: CPU-only Mantaflow high-res res=192 noise=2x simulations (never hold the GPU)
 set "PC_GPU_MODE=none"
 call :sim_one death_sunward_core sunward voidsworn
-if errorlevel 1 (popd & exit /b 1)
+if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
 call :sim_one death_hullbreaker_core hullbreaker corsair
-if errorlevel 1 (popd & exit /b 1)
+if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
 call :sim_one death_meridian_arc_blast meridian hegemony
-if errorlevel 1 (popd & exit /b 1)
+if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
 
-rem ---- Phase 2: RTX 5080 Cycles OPTIX/CUDA 512px tile renders (staged shared GPU slot per asset)
+rem ---- Phase 2: RTX 5080 Cycles OPTIX/CUDA 512px tile renders (staged shared GPU slot per asset; 8 GiB VRAM matches header and Blender default weight 2)
 set "PC_GPU_SHARED_WHY=offline Cycles death flipbook render that times nothing, so it shares the GPU"
 set "PC_GPU_MODE=shared"
-set "PC_GPU_WEIGHT=2"
 
 call :render_one death_sunward_core sunward voidsworn
 if errorlevel 1 goto render_fail
@@ -96,40 +139,40 @@ call :render_one death_meridian_arc_blast meridian hegemony
 if errorlevel 1 goto render_fail
 
 set "PC_GPU_MODE="
-set "PC_GPU_WEIGHT="
 set "PC_GPU_SHARED_WHY="
 
 rem ---- Phase 3: Pack 4x4 2048x2048 atlases, enforce anti-stub quality gate, build <=720px strips + 1:1 512px crops
 set "PC_GPU_MODE=none"
-set "JW_STEP=pack verify and signoff sheets" & set "JW_EXPECT=%P%\bake_manifest.json;%P%\quality_report.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/death_pick_a/pack_and_sheets.py "%B%" "%P%" %ASSET_ARG% > "%OJ_OUT%\pack.txt" 2>&1
-if errorlevel 1 (popd & exit /b 1)
+set "JW_STEP=pack verify and signoff sheets" & set "JW_EXPECT=%P%\bake_manifest.json;%P%\quality_report.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/death_pick_a/pack_and_sheets.py "%B%" "%P%" --commit %PIN_NEW% %ASSET_ARG% > "%OJ_OUT%\pack.txt" 2>&1
+if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
 set "PC_GPU_MODE="
 
 popd
 
 rem ---- Phase 4: Copy verified sign-off strips, 1:1 crops, manifests and atlases to immutable run folder only (no shared overlay, nothing deleted)
-if not exist "%BOARD_DEST%" mkdir "%BOARD_DEST%"
 if not exist "%BOARD_DEST%\runs" mkdir "%BOARD_DEST%\runs"
+if not exist "%BOARD_DEST%\runs" (call "%JW%" fail "cannot create %BOARD_DEST%\runs" & exit /b 1)
 set "BOARD_RUN=%BOARD_DEST%\runs\%OJ_LEAF%"
+if exist "%BOARD_RUN%" (call "%JW%" fail "immutable board run folder already exists: %BOARD_RUN%" & exit /b 1)
 call "%JW%" copy "%P%" "%BOARD_RUN%" "%OJ_OUT%\copy_board_run.txt"
 if errorlevel 1 exit /b 1
-> "%BOARD_DEST%\latest_run.txt" echo %BOARD_RUN%
-call "%JW%" note "Stage 1 Pick A verified raw strips and 1:1 512px crops ready in %BOARD_RUN%"
+powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $dst = Join-Path $env:BOARD_DEST 'latest_run.txt'; $tmp = Join-Path $env:BOARD_DEST ('latest_run.' + [guid]::NewGuid().ToString('N') + '.tmp'); $val = $env:BOARD_RUN + [Environment]::NewLine; try { [IO.File]::WriteAllText($tmp, $val, (New-Object Text.UTF8Encoding $false)); if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }; $got = ([IO.File]::ReadAllText($dst)).Trim(); if ($got -cne $env:BOARD_RUN) { throw 'pointer content mismatch' } } catch { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }; Write-Error $_.Exception.Message; exit 1 }"
+if errorlevel 1 (call "%JW%" fail "failed to atomically update latest_run.txt pointer to %BOARD_RUN%" & exit /b 1)
+call "%JW%" note "Stage 1 Pick A verified raw strips and 1:1 512px crops ready in %BOARD_RUN% and recorded in latest_run.txt"
 exit /b 0
 
 :render_fail
 set "PC_GPU_MODE="
-set "PC_GPU_WEIGHT="
 set "PC_GPU_SHARED_WHY="
 popd
 exit /b 1
 
 :wants_asset
-if not defined ASSETS_RAW exit /b 0
+if not defined ASSETS_NORM exit /b 0
 set "W_ASSET=%~1"
 set "W_BUILDER=%~2"
 set "W_FACTION=%~3"
-powershell.exe -NoProfile -Command "$items = @($env:ASSETS_RAW.ToLowerInvariant().Split(',')); if ($items -contains $env:W_ASSET -or $items -contains $env:W_BUILDER -or $items -contains $env:W_FACTION) { exit 0 } else { exit 1 }"
+powershell.exe -NoProfile -Command "$items = @($env:ASSETS_NORM.Split(',')); if ($items -contains $env:W_ASSET -or $items -contains $env:W_BUILDER -or $items -contains $env:W_FACTION) { exit 0 } else { exit 1 }"
 exit /b %ERRORLEVEL%
 
 :sim_one

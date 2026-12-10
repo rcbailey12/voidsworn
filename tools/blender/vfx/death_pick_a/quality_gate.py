@@ -141,13 +141,25 @@ def evaluate_asset_frames(
     peak_area_all = max(m["area_fill"] for m in metrics)
     peak_bbox_all = max(m["bbox_fill"] for m in metrics)
 
-    # Measure mean frame-to-frame evolution so frozen static frames fail immediately.
+    # Measure mean frame-to-frame visible evolution from both alpha and alpha-weighted RGB
+    # (rgb * alpha) so frozen static frames and hidden-RGB changes under alpha == 0 both yield 0.0,
+    # without diluting dark-smoke/obsidian silhouettes by 4x channel averaging.
     deltas = []
+    alpha_deltas = []
+    rgb_vis_deltas = []
     for i in range(FRAMES - 1):
-        a0 = frames_rgba[i][:, :, 3].astype(np.float32) / 255.0
-        a1 = frames_rgba[i + 1][:, :, 3].astype(np.float32) / 255.0
-        deltas.append(float(np.abs(a1 - a0).mean()))
+        f0 = frames_rgba[i].astype(np.float32) / 255.0
+        f1 = frames_rgba[i + 1].astype(np.float32) / 255.0
+        a0 = f0[:, :, 3:4]
+        a1 = f1[:, :, 3:4]
+        ad = float(np.abs(a1 - a0).mean())
+        rd = float(np.abs(f1[:, :, :3] * a1 - f0[:, :, :3] * a0).mean())
+        alpha_deltas.append(ad)
+        rgb_vis_deltas.append(rd)
+        deltas.append(max(ad, rd))
     mean_delta = float(np.mean(deltas)) if deltas else 0.0
+    mean_alpha_delta = float(np.mean(alpha_deltas)) if alpha_deltas else 0.0
+    mean_rgb_vis_delta = float(np.mean(rgb_vis_deltas)) if rgb_vis_deltas else 0.0
 
     if nonempty < spec["min_nonempty_frames"]:
         errors.append(
@@ -185,7 +197,7 @@ def evaluate_asset_frames(
         )
     if mean_delta < spec["min_temporal_delta"]:
         errors.append(
-            f"{asset_key}: mean frame-to-frame alpha delta {mean_delta:.4f} < {spec['min_temporal_delta']} (static/frozen)"
+            f"{asset_key}: mean frame-to-frame visible RGBA delta {mean_delta:.4f} < {spec['min_temporal_delta']} (static/frozen)"
         )
 
     return {
@@ -206,5 +218,7 @@ def evaluate_asset_frames(
         "border_max_alpha": max_border_all,
         "max_luma_p95": round(max_luma_p95, 2),
         "mean_temporal_delta": round(mean_delta, 4),
+        "mean_alpha_delta": round(mean_alpha_delta, 4),
+        "mean_rgb_vis_delta": round(mean_rgb_vis_delta, 4),
         "frames": metrics,
     }

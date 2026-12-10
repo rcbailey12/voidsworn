@@ -4,7 +4,7 @@ gates, and generate <=720px raw contact strips + 1:1 native 512px tile crops for
 Pure Python (numpy + Pillow, zero bpy). Never writes to live godot/fx/atlases/ during Stage 1.
 
 Usage:
-  python pack_and_sheets.py BAKE_OUT PACK_OUT [--assets ...] [--allow-cpu-selftest]
+  python pack_and_sheets.py BAKE_OUT PACK_OUT [--commit SHA] [--assets ...] [--allow-cpu-selftest]
 """
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
+import subprocess
 import sys
 
 import numpy as np
@@ -55,6 +57,58 @@ def _load_font(px: int):
 
 def _sha256(path: pathlib.Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _resolve_commit(commit: str | None = None, *, allow_cpu_selftest: bool = False) -> tuple[str, str]:
+    """Return (source_commit, rev_short10) from explicit --commit or git HEAD."""
+    raw = (commit or "").strip()
+    if raw:
+        if not re.fullmatch(r"[0-9a-fA-F]{7,40}", raw):
+            raise ValueError(f"Invalid --commit SHA '{raw}' (expected 7 to 40 hex characters)")
+        full = raw.lower()
+        return full, full[:10]
+    for git_args in (["git", "rev-parse", "HEAD"], ["git", "rev-parse", "--short=10", "HEAD"]):
+        try:
+            res = subprocess.run(
+                git_args,
+                cwd=str(HERE),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            got = res.stdout.strip().lower()
+            if re.fullmatch(r"[0-9a-f]{7,40}", got):
+                return got, got[:10]
+        except Exception:
+            continue
+    if allow_cpu_selftest:
+        return "unknown", "unknown"
+    raise ValueError("Unable to determine producing commit SHA; pass --commit <sha>")
+
+
+def _select_crop_frames(spec: dict, peak_i: int, frame_count: int) -> list[tuple[str, int]]:
+    """Select 3 distinct valid frame indices in [0, frame_count - 1], safely handling frame 0 or final-frame peaks."""
+    if frame_count <= 0:
+        raise ValueError("Cannot select crop frames from an empty frame list")
+    last_i = frame_count - 1
+    peak_clamped = max(0, min(last_i, int(peak_i)))
+    if frame_count < 3:
+        return [(f"f{i:02d}", i) for i in range(frame_count)]
+
+    kf0, kf1, kf2 = spec["key_frames"]
+    if peak_clamped >= last_i:
+        early_i = max(0, min(max(1, kf0), last_i - 2))
+        pre_peak_i = max(early_i + 1, min(kf2, last_i - 1))
+        return [("early", early_i), ("pre_peak", pre_peak_i), ("peak", last_i)]
+    if peak_clamped <= 0:
+        mid_i = max(1, min(kf1, last_i - 1))
+        late_i = min(last_i, max(mid_i + 1, min(last_i - 1, kf2)))
+        return [("peak", 0), ("mid", mid_i), ("late", late_i)]
+
+    early_i = max(0, min(max(1, kf0), peak_clamped - 1))
+    late_i = min(last_i, max(peak_clamped + 1, min(last_i - 1, kf2)))
+    return [("early", early_i), ("peak", peak_clamped), ("late", late_i)]
 
 
 def _blur(x: np.ndarray) -> np.ndarray:
@@ -135,6 +189,9 @@ def _build_contact_strip_16f(
     rec: dict,
     qreport: dict,
     out_path: pathlib.Path,
+    *,
+    source_commit: str,
+    rev_short: str,
 ):
     """Build a crisp 2x8 all-16-frame contact strip strictly <= 720 px tall for Ryan's visual sign-off."""
     spec = ASSETS[asset_key]
@@ -154,7 +211,7 @@ def _build_contact_strip_16f(
     f_sub = _load_font(14)
     f_cell = _load_font(12)
 
-    title = f"{spec['code_name']}  |  {spec['faction_name']}"
+    title = f"{spec['code_name']}  |  {spec['faction_name']}  |  RAW STAGE 1  |  rev {rev_short}"
     res_note = (
         f"Mantaflow res={rec.get('resolution')} noise={rec.get('noise_scale')}x"
         if spec["requires_mantaflow"]
@@ -186,7 +243,14 @@ def _build_contact_strip_16f(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path)
-    return dict(path=str(out_path), width=sheet.width, height=sheet.height)
+    return dict(
+        path=str(out_path),
+        width=sheet.width,
+        height=sheet.height,
+        title=title,
+        source_commit=source_commit,
+        rev_short=rev_short,
+    )
 
 
 def _build_native_1to1_crops(
@@ -196,16 +260,14 @@ def _build_native_1to1_crops(
     qreport: dict,
     sheet_path: pathlib.Path,
     crops_dir: pathlib.Path,
+    *,
+    source_commit: str,
+    rev_short: str,
 ):
-    """Save 1:1 native tile PNG crops (early, peak, late) plus a 3-up side-by-side 1:1 strip <= 720 px."""
+    """Save 1:1 native tile PNG crops (3 distinct key frames) plus a 3-up side-by-side 1:1 strip <= 720 px."""
     spec = ASSETS[asset_key]
     tile = frames_rgba[0].shape[0]
-    peak_i = qreport["peak_frame"]
-    early_i = min(max(1, spec["key_frames"][0]), peak_i)
-    late_i = max(peak_i + 1, min(14, spec["key_frames"][2]))
-    if early_i == peak_i and peak_i > 0:
-        early_i = peak_i - 1
-    picks = [("early", early_i), ("peak", peak_i), ("late", late_i)]
+    picks = _select_crop_frames(spec, qreport["peak_frame"], len(frames_rgba))
 
     crops_dir.mkdir(parents=True, exist_ok=True)
     crop_files = {}
@@ -217,12 +279,12 @@ def _build_native_1to1_crops(
         crop_files[role] = dict(frame=fi, file=cpath.name, width=comp.width, height=comp.height)
         panels.append((role.upper(), fi, comp))
 
-    # 3-up side-by-side true 1:1 native pixel sheet (at 512px tile: height = 604 px <= 720 px!).
+    # 3-up side-by-side true 1:1 native pixel sheet (at 512px tile: height = 608 px <= 720 px!).
     pad = 12
     header_h = 62
     label_h = 22
     panel_w = min(tile, 512)
-    width = pad + 3 * (panel_w + pad)
+    width = max(pad + 3 * (panel_w + pad), 1120)
     height = header_h + panel_w + label_h + pad
     if height > MAX_CONTACT_STRIP_HEIGHT:
         raise AssertionError(f"1:1 crop sheet height {height}px exceeds {MAX_CONTACT_STRIP_HEIGHT}px cap")
@@ -231,7 +293,8 @@ def _build_native_1to1_crops(
     draw = ImageDraw.Draw(board)
     f_title = _load_font(20)
     f_sub = _load_font(13)
-    draw.text((14, 8), f"{spec['code_name']}  |  1:1 NATIVE {tile}px CROPS", fill=TEXT_TITLE, font=f_title)
+    title = f"{spec['code_name']}  |  1:1 NATIVE {tile}px CROPS  |  RAW STAGE 1  |  rev {rev_short}"
+    draw.text((14, 8), title, fill=TEXT_TITLE, font=f_title)
     draw.text(
         (14, 36),
         f"{spec['faction_name']} | backend={rec.get('backend')} | samples={rec.get('samples')} | raw unscaled {tile}x{tile} tiles",
@@ -257,7 +320,17 @@ def _build_native_1to1_crops(
 
     sheet_path.parent.mkdir(parents=True, exist_ok=True)
     board.save(sheet_path)
-    return dict(sheet=dict(path=str(sheet_path), width=board.width, height=board.height), crops=crop_files)
+    return dict(
+        sheet=dict(
+            path=str(sheet_path),
+            width=board.width,
+            height=board.height,
+            title=title,
+            source_commit=source_commit,
+            rev_short=rev_short,
+        ),
+        crops=crop_files,
+    )
 
 
 def _build_master_overview(
@@ -265,6 +338,8 @@ def _build_master_overview(
     out_path: pathlib.Path,
     *,
     is_partial: bool = False,
+    source_commit: str,
+    rev_short: str,
 ):
     """Side-by-side overview of baked faction peak frames in one board <= 720 px tall."""
     if not asset_peaks:
@@ -272,25 +347,28 @@ def _build_master_overview(
     n = len(asset_peaks)
     cell = 236
     pad = 10
-    header_h = 56
+    header_h = 64
     label_h = 38
-    width = pad + n * (cell + pad)
+    width = max(pad + n * (cell + pad), 1220)
     height = header_h + cell + label_h + pad
     if height > MAX_CONTACT_STRIP_HEIGHT:
         raise AssertionError(f"Master overview height {height}px exceeds {MAX_CONTACT_STRIP_HEIGHT}px cap")
 
     board = Image.new("RGB", (width, height), BG_DARK)
     draw = ImageDraw.Draw(board)
-    f_title = _load_font(22)
+    f_title = _load_font(20)
+    f_hdr_sub = _load_font(13)
     f_lbl = _load_font(13)
     f_sub = _load_font(11)
     partial_run = is_partial or (n != len(ASSET_ORDER))
     heading = (
-        f"VOIDSWORN ISSUE 3562 STAGE 1 (PICK A)  |  PARTIAL SUBSET ({n}/{len(ASSET_ORDER)} ASSETS)"
+        f"VOIDSWORN ISSUE 3562  |  RAW STAGE 1 (PICK A)  |  PARTIAL SUBSET ({n}/{len(ASSET_ORDER)} ASSETS)  |  rev {rev_short}"
         if partial_run
-        else "VOIDSWORN ISSUE 3562 STAGE 1 (PICK A)  |  ALL 6 FACTION DEATH PEAK FRAMES (7/7 ASSETS)"
+        else f"VOIDSWORN ISSUE 3562  |  RAW STAGE 1 (PICK A)  |  ALL 6 FACTION DEATH PEAK FRAMES (7/7 ASSETS)  |  rev {rev_short}"
     )
-    draw.text((14, 14), heading, fill=TEXT_TITLE, font=f_title)
+    hdr_sub = f"source_commit={source_commit} | stage=raw_stage1 | sign-off review only (not wired to godot/fx/)"
+    draw.text((14, 10), heading, fill=TEXT_TITLE, font=f_title)
+    draw.text((14, 38), hdr_sub, fill=TEXT_SUB, font=f_hdr_sub)
     draw.line((10, header_h - 4, width - 10, header_h - 4), fill=BORDER_COL)
 
     for idx, (asset_key, peak_rgba, qreport) in enumerate(asset_peaks):
@@ -316,6 +394,8 @@ def _build_master_overview(
         height=board.height,
         scope="partial" if partial_run else "full",
         heading=heading,
+        source_commit=source_commit,
+        rev_short=rev_short,
     )
 
 
@@ -325,10 +405,12 @@ def pack_all(
     *,
     assets_arg: str = "",
     allow_cpu_selftest: bool = False,
+    commit: str = "",
 ) -> dict:
     src_dir = src_dir.resolve()
     dst_dir = dst_dir.resolve()
     dst_dir.mkdir(parents=True, exist_ok=True)
+    source_commit, rev_short = _resolve_commit(commit, allow_cpu_selftest=allow_cpu_selftest)
 
     bake_meta = json.loads((src_dir / "bake.json").read_text(encoding="utf-8"))
     prov_errors = validate_manifest_provenance(bake_meta, allow_cpu_selftest=allow_cpu_selftest)
@@ -451,7 +533,13 @@ def pack_all(
             )
 
         strip_info = _build_contact_strip_16f(
-            asset_key, frames_rgba, rec, qreport, sheets_dir / f"{asset_key}_strip_16f.png"
+            asset_key,
+            frames_rgba,
+            rec,
+            qreport,
+            sheets_dir / f"{asset_key}_strip_16f.png",
+            source_commit=source_commit,
+            rev_short=rev_short,
         )
         crop_info = _build_native_1to1_crops(
             asset_key,
@@ -460,6 +548,8 @@ def pack_all(
             qreport,
             sheets_dir / f"{asset_key}_crops_1to1_{tile}.png",
             crops_dir,
+            source_commit=source_commit,
+            rev_short=rev_short,
         )
         asset_peaks.append((asset_key, frames_rgba[qreport["peak_frame"]], qreport))
 
@@ -485,7 +575,18 @@ def pack_all(
 
     if all_errors:
         (dst_dir / "quality_report.json").write_text(
-            json.dumps(dict(passed=False, errors=all_errors, assets=quality_reports), indent=2) + "\n",
+            json.dumps(
+                dict(
+                    passed=False,
+                    source_commit=source_commit,
+                    rev_short=rev_short,
+                    stage_tag="raw_stage1",
+                    errors=all_errors,
+                    assets=quality_reports,
+                ),
+                indent=2,
+            )
+            + "\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -494,11 +595,18 @@ def pack_all(
     scope_label = "partial" if (is_partial or set(selected) != set(ASSET_ORDER)) else "full"
     overview_name = "partial_subset_overview.png" if scope_label == "partial" else "all_6_factions_overview.png"
     overview_info = _build_master_overview(
-        asset_peaks, sheets_dir / overview_name, is_partial=(scope_label == "partial")
+        asset_peaks,
+        sheets_dir / overview_name,
+        is_partial=(scope_label == "partial"),
+        source_commit=source_commit,
+        rev_short=rev_short,
     )
 
     quality_summary = dict(
         passed=True,
+        source_commit=source_commit,
+        rev_short=rev_short,
+        stage_tag="raw_stage1",
         gate_scope="peak_anti_stub_pass",
         scope=scope_label,
         selected_assets=selected,
@@ -514,6 +622,9 @@ def pack_all(
     manifest = dict(
         issue=3562,
         stage="stage1_pick_a",
+        stage_tag="raw_stage1",
+        source_commit=source_commit,
+        rev_short=rev_short,
         scope=scope_label,
         selected_assets=selected,
         expected_full_assets=list(ASSET_ORDER),
@@ -531,7 +642,7 @@ def pack_all(
     (dst_dir / "bake_manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    print(f"PACK_AND_VERIFY_PASS assets={len(packed_assets)} mode={manifest['mode']} out={dst_dir}", flush=True)
+    print(f"PACK_AND_VERIFY_PASS assets={len(packed_assets)} mode={manifest['mode']} rev={rev_short} out={dst_dir}", flush=True)
     return manifest
 
 
@@ -539,10 +650,17 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("src", type=pathlib.Path)
     p.add_argument("dst", type=pathlib.Path)
+    p.add_argument("--commit", default="")
     p.add_argument("--assets", default="")
     p.add_argument("--allow-cpu-selftest", action="store_true")
     args = p.parse_args()
-    pack_all(args.src, args.dst, assets_arg=args.assets, allow_cpu_selftest=args.allow_cpu_selftest)
+    pack_all(
+        args.src,
+        args.dst,
+        assets_arg=args.assets,
+        allow_cpu_selftest=args.allow_cpu_selftest,
+        commit=args.commit,
+    )
 
 
 if __name__ == "__main__":
