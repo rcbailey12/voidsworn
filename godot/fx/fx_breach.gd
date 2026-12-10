@@ -909,6 +909,33 @@ static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dic
 const SW_BEVEL_WELD := 0.00001
 
 
+static func _sw_tri_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, want: Vector3, col: Color) -> void:
+	var gn: Vector3 = (c - a).cross(b - a)
+	var nrm: Vector3 = want
+	if gn.length_squared() > 1e-12:
+		var gdir: Vector3 = gn.normalized()
+		if nrm.length_squared() < 1e-8 or gdir.dot(nrm) <= 0.25:
+			nrm = gdir
+	elif nrm.length_squared() < 1e-8:
+		nrm = Vector3.UP
+	pt.pos.append(a)
+	pt.pos.append(b)
+	pt.pos.append(c)
+	pt.nrm.append(nrm)
+	pt.nrm.append(nrm)
+	pt.nrm.append(nrm)
+	pt.col.append(col)
+	pt.col.append(col)
+	pt.col.append(col)
+
+
+static func _sw_quad_exact(pt: Part, a: Vector3, b: Vector3, c: Vector3, d: Vector3, want: Vector3, col: Color) -> void:
+	# (a -> b) follows the kept outer hull triangle's CW boundary, with (d, c) stepped inward along -na/-nb:
+	# (a, d, c) and (a, c, b) wind clockwise facing into the breach opening with opposite diagonal directions.
+	_sw_tri_exact(pt, a, d, c, want, col)
+	_sw_tri_exact(pt, a, c, b, want, col)
+
+
 # Issue 2966 polish: pre-accumulate Sunward 3-strip forged-bevel offsets per welded rim endpoint so every
 # adjacent rim edge reuses the exact same (hi, lo) bevel vertices with zero split bevel corners.
 static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: Array) -> void:
@@ -944,11 +971,11 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 		var kc: Vector3 = ed["kc"]
 		if not a.is_finite() or not b.is_finite() or not na.is_finite() or not nb.is_finite() or not kc.is_finite():
 			continue
+		var en: Vector3 = na + nb
+		en = en.normalized() if en.length_squared() > 1e-8 else na
 		var a2: Vector3 = a - na * E.th
 		var b2: Vector3 = b - nb * E.th
 		var mid: Vector3 = (a + b) * 0.5
-		var en: Vector3 = na + nb
-		en = en.normalized() if en.length_squared() > 1e-8 else na
 		var inw: Vector3 = mid - kc
 		inw = (inw - en * inw.dot(en)).normalized()
 		var rag: float = 0.24 + 0.26 * absf(_nz(mid * (11.0 / maxf(E.R, 1e-3))))
@@ -1036,11 +1063,12 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 		var col_out := Color(PART_LIP, clampf(0.22 + 0.20 * nz_v, 0.0, 1.0), 0, 1)
 		var col_mid := Color(PART_LIP, clampf(0.62 + 0.32 * nz_v, 0.0, 1.0), 0, 1)
 		var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
-		_quad(pt, a, b, b_hi, a_hi, (inw * 0.8 + en * 0.6).normalized(), col_out)
-		_quad(pt, a_hi, b_hi, b_lo, a_lo, inw, col_mid)
-		_quad(pt, a_lo, b_lo, b2, a2, (inw * 0.8 - en * 0.6).normalized(), col_in)
+		_sw_quad_exact(pt, a, b, b_hi, a_hi, (inw * 0.8 + en * 0.6).normalized(), col_out)
+		_sw_quad_exact(pt, a_hi, b_hi, b_lo, a_lo, inw, col_mid)
+		_sw_quad_exact(pt, a_lo, b_lo, b2, a2, (inw * 0.8 - en * 0.6).normalized(), col_in)
 	# Close crease inner-bevel joins where one welded lower bevel vertex meets distinct inner-skin endpoints
-	# (a2_1 != a2_2) across a hull crease, keeping each inner-skin endpoint anchored to its own skin.
+	# (a2_1 != a2_2) across a hull crease, orienting each closing miter triangle directly from the emitted
+	# directed half-edges (lo -> a2 outgoing on side 0, b2 -> lo incoming on side 1) so shared edges cancel.
 	var first_k2: Array[Vector3i] = []
 	first_k2.resize(n_pts)
 	var has_k2 := PackedByteArray()
@@ -1064,6 +1092,7 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 	var split_k2 := {}
 	var split_p2 := {}
 	var split_cnt := {}
+	var split_dir := {}
 	for ei: int in n_edges:
 		for side: int in 2:
 			var pi: int = e_ia[ei] if side == 0 else e_ib[ei]
@@ -1071,13 +1100,17 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 				continue
 			var p2: Vector3 = e_a2[ei] if side == 0 else e_b2[ei]
 			var k2: Vector3i = _qk(p2, SW_BEVEL_WELD)
+			# Inner-strip quad emits directed edge (lo -> a2) for side 0 (+1) and (b2 -> lo) for side 1 (-1).
+			var hdir: int = 1 if side == 0 else -1
 			var klist: Array[Vector3i] = []
 			var plist := PackedVector3Array()
 			var clist := PackedInt32Array()
+			var dlist := PackedInt32Array()
 			if split_k2.has(pi):
 				klist = split_k2[pi]
 				plist = split_p2[pi]
 				clist = split_cnt[pi]
+				dlist = split_dir[pi]
 			var found: int = -1
 			for ki: int in klist.size():
 				if klist[ki] == k2:
@@ -1087,22 +1120,33 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 				klist.append(k2)
 				plist.append(p2)
 				clist.append(1)
+				dlist.append(hdir)
 				split_k2[pi] = klist
 				split_p2[pi] = plist
 				split_cnt[pi] = clist
+				split_dir[pi] = dlist
 			else:
 				clist[found] += 1
+				dlist[found] += hdir
 				split_cnt[pi] = clist
+				split_dir[pi] = dlist
 	for pi_key in split_p2:
 		var pi: int = int(pi_key)
 		var plist: PackedVector3Array = split_p2[pi]
 		var clist: PackedInt32Array = split_cnt[pi]
-		var open_p2 := PackedVector3Array()
+		var dlist: PackedInt32Array = split_dir[pi]
+		var in_p2 := PackedVector3Array()
+		var out_p2 := PackedVector3Array()
 		for ki: int in clist.size():
-			if (clist[ki] & 1) == 1:
-				open_p2.append(plist[ki])
-		var n_open: int = open_p2.size()
-		if n_open < 2:
+			if (clist[ki] & 1) == 0:
+				continue
+			if dlist[ki] < 0:
+				in_p2.append(plist[ki])
+			elif dlist[ki] > 0:
+				out_p2.append(plist[ki])
+		var n_in: int = in_p2.size()
+		var n_out: int = out_p2.size()
+		if n_in == 0 or n_out == 0:
 			continue
 		var inv: float = 1.0 / float(sw_cnt[pi])
 		var avg_a: Vector3 = sw_a[pi] * inv
@@ -1114,62 +1158,32 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 		if want.length_squared() < 1e-8:
 			want = -avg_en
 		var lo: Vector3 = sw_lo[pi]
-		if n_open > 2:
-			var t1: Vector3 = avg_en.cross(Vector3.UP if absf(avg_en.y) < 0.9 else Vector3.RIGHT).normalized()
-			var t2: Vector3 = avg_en.cross(t1)
-			var angs := PackedFloat32Array()
-			angs.resize(n_open)
-			for oi: int in n_open:
-				var d: Vector3 = open_p2[oi] - lo
-				angs[oi] = atan2(d.dot(t2), d.dot(t1))
-			for oi: int in range(1, n_open):
-				var cur_p: Vector3 = open_p2[oi]
-				var cur_a: float = angs[oi]
-				var jj: int = oi - 1
-				while jj >= 0 and angs[jj] > cur_a:
-					open_p2[jj + 1] = open_p2[jj]
-					angs[jj + 1] = angs[jj]
-					jj -= 1
-				open_p2[jj + 1] = cur_p
-				angs[jj + 1] = cur_a
-			if n_open == 4:
-				var d_even: float = open_p2[0].distance_to(open_p2[1]) + open_p2[2].distance_to(open_p2[3])
-				var d_odd: float = open_p2[1].distance_to(open_p2[2]) + open_p2[3].distance_to(open_p2[0])
-				if d_odd < d_even:
-					var rot: Vector3 = open_p2[0]
-					open_p2[0] = open_p2[1]
-					open_p2[1] = open_p2[2]
-					open_p2[2] = open_p2[3]
-					open_p2[3] = rot
 		var own: int = sw_own[pi]
 		var E: Ent = ents[own]
 		var pt: Part = parts[own]
 		var nz_v: float = 0.5 + 0.5 * _nz(avg_a * 9.0 / maxf(E.R, 1e-3))
 		var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
-		var pair_i: int = 0
-		while pair_i + 1 < n_open:
-			var p2_0: Vector3 = open_p2[pair_i]
-			var p2_1: Vector3 = open_p2[pair_i + 1]
-			var tri_n: Vector3 = (p2_1 - lo).cross(p2_0 - lo)
-			if tri_n.length_squared() > 1e-12:
-				tri_n = tri_n.normalized()
-				if tri_n.dot(want) < 0.0:
-					tri_n = -tri_n
-			else:
-				tri_n = want
-			_tri(pt, lo, p2_0, p2_1, tri_n, tri_n, tri_n, want, col_in)
-			pair_i += 2
-		if (n_open & 1) == 1:
-			var p2_prev: Vector3 = open_p2[n_open - 2]
-			var p2_last: Vector3 = open_p2[n_open - 1]
-			var tri_n: Vector3 = (p2_last - lo).cross(p2_prev - lo)
-			if tri_n.length_squared() > 1e-12:
-				tri_n = tri_n.normalized()
-				if tri_n.dot(want) < 0.0:
-					tri_n = -tri_n
-			else:
-				tri_n = want
-			_tri(pt, lo, p2_prev, p2_last, tri_n, tri_n, tri_n, want, col_in)
+		var used_out := PackedByteArray()
+		used_out.resize(n_out)
+		for ii: int in n_in:
+			var p2_in: Vector3 = in_p2[ii]
+			var best_oi: int = -1
+			var best_d2: float = INF
+			for oi: int in n_out:
+				if used_out[oi] != 0:
+					continue
+				var d2: float = p2_in.distance_squared_to(out_p2[oi])
+				if d2 < best_d2:
+					best_d2 = d2
+					best_oi = oi
+			if best_oi < 0:
+				break
+			used_out[best_oi] = 1
+			var p2_out: Vector3 = out_p2[best_oi]
+			# Miter (lo, p2_in, p2_out) emits (lo -> p2_in) opposing (p2_in -> lo) and (p2_out -> lo) opposing (lo -> p2_out).
+			var tri_n: Vector3 = (p2_out - lo).cross(p2_in - lo)
+			var nrm: Vector3 = tri_n.normalized() if tri_n.length_squared() > 1e-12 else want
+			_sw_tri_exact(pt, lo, p2_in, p2_out, nrm, col_in)
 
 
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
