@@ -91,6 +91,16 @@ def collar(K, HP):
     v, f = annulus(HP, shell, BORE_Z)
     ob = K._obj('H9E_bow_collar', v, f, 'hgrey', grp='hull')
     K.mass('Bow collar', ob, 'pale plate', note='heavy chamfered octagon around a deep concentric bore')
+    # The collar carries the same milled register as the saddle, so the bow is not one bare casting.
+    import kit
+    rings = [octagon(HP, x, 1.17, 0.98, 0.46, BORE_Z) for x in (7.04, 6.86, 6.68, 6.51)]
+    floors = {}
+    acc, _ = HP.module_panels(rings, range(8), pv=0.36, gap=0.022, floor_faces=floors, line_returns=True,
+                              unit=0.75, service_half_width=.062)
+    for material, (v, f) in acc.items():
+        if v:
+            ob = K._obj(f'H9E_collar_panels_{material}', v, f, material, grp='hull', recalc_normals=False)
+            HP.finish_wells(ob, floors[material], kit.mat('dark'))
 
     # Retain the kit's emitter, lens, and I1 attachment and aim contract. The kit's
     # rectangular trench walls and coils give way to closed octagonal liner rings.
@@ -135,6 +145,7 @@ def collar(K, HP):
 
 
 def spine(K, HP):
+    import kit
     from mathutils import Vector
 
     def profile(x):
@@ -151,14 +162,17 @@ def spine(K, HP):
     ends += [(hi - HOOP_HALF_LENGTH, lo + HOOP_HALF_LENGTH) for hi, lo in zip(HOOPS, HOOPS[1:])]
     ends += [(HOOPS[-1] - HOOP_HALF_LENGTH, -2.84)]
     for i, (hi, lo) in enumerate(ends):
-        n = max(1, round((hi - lo) / 0.65))
+        n = max(1, round((hi - lo) / 0.45))
         rings = [profile(hi + (lo - hi) * j / n) for j in range(n + 1)]
         if i == len(ends) - 1:
             rings.extend(aft)
-        acc, _ = HP.module_panels(rings, (0, 1, 2, 3, 7), pv=0.49, gap=0.022, t_big=0.047, t_small=0.031)
+        floors = {}
+        acc, _ = HP.module_panels(rings, (0, 1, 2, 3, 7), pv=0.36, gap=0.022, t_big=0.047, t_small=0.031,
+                                  floor_faces=floors, line_returns=True, unit=0.75, service_half_width=.062)
         for material, (v, f) in acc.items():
             if v:
-                K._obj(f'H9E_jacket_panels_{i}_{material}', v, f, material, grp='hull')
+                ob = K._obj(f'H9E_jacket_panels_{i}_{material}', v, f, material, grp='hull', recalc_normals=False)
+                HP.finish_wells(ob, floors[material], kit.mat('dark'))
         for j in (1, 2):
             x0, y, z = profile(hi)[j]
             normal = Vector((0, y, z - JACKET_Z)).normalized()
@@ -187,6 +201,32 @@ def spine(K, HP):
                     w=0.07, t=0.014, normals=[normal] * 2, m='hblue', grp='hull')
 
 
+def viewport(K, HP, fid, x, side, slope):
+    # Keep the kit's glass and mullions, but seat them in one low, bevelled frame
+    # that beds into the flank. The panes sit below the frame's outer face.
+    w, h = 0.33, 0.065
+    part = HP.slit(w, h, depth=0.042, pane=-0.012)
+    part.comps = [c for c in part.comps if c['name'] in ('glass', 'mullion')]
+    for comp in part.comps:
+        if comp['name'] == 'mullion':
+            for v in comp['verts']:
+                v.x *= 0.94  # Lap onto the glass without a coincident edge face.
+                if v.z < 0:
+                    v.z -= 0.004
+    profiles = ((-0.025, 0.223, 0.081, 0.027), (0.004, 0.223, 0.081, 0.027),
+                (0.034, 0.189, 0.055, 0.017), (0.034, 0.164, 0.032, 0.010),
+                (0.005, 0.155, 0.026, 0.008), (-0.025, 0.155, 0.026, 0.008))
+    verts = [(-z, y, depth) for depth, hw, hh, chamfer in profiles for y, z in HP.octa(hw, hh, chamfer)]
+    faces = []
+    for i in range(len(profiles)):
+        a, b = i * 8, (i + 1) % len(profiles) * 8
+        faces.extend((a + j, a + (j + 1) % 8, b + (j + 1) % 8, b + j) for j in range(8))
+    part.add('sash', 'mount', 'htrim', (verts, faces))
+    K._surface_part(fid, part, (x, side * section(x)[0], -0.19), (slope, side, 0), (0, 0, 1),
+                    'windows', 'recessed crew viewport', 'slit', 'designed', 'kit panes in a bevelled flank sash',
+                    aperture=0.5)
+
+
 def fittings(K, HP):
     for i, y in enumerate((1.92, -1.92), 1):
         x = 2.43
@@ -195,6 +235,7 @@ def fittings(K, HP):
               'hgrey2', r1=0.51, n=8, grp='hull')
         K.gun(f'T{i}', (x, y, deck + 0.325), 0, barrels=2, cal=0.085, blen=0.49,
               size=0.72, slot='T', weapon='turbo', inv='lance', note='one of the rules-listed Plasma lances')
+    # The rectangular exhaust check tests each opening against its own rim.
     for i, y in enumerate((1.50, 0.50, -0.50, -1.50), 1):
         K.engine(f'E{i}', (STERN + 0.02, y, -0.02), 0.30, 0.70, bell=1.0, body_r=0.40,
                  kw=dict(w=0.74, h=0.62), inv='engines', note='rectangular blue-white nozzle in the transom row')
@@ -212,10 +253,14 @@ def fittings(K, HP):
                    inv='thrusters', r=0.10)
         for i, x in enumerate((1.27, -3.79), 1):
             slope = -0.28 if i == 1 else 0.14
-            K.slit(f'W{i}{tag}', (x, side * (section(x)[0] + 0.018), -0.19), (slope, side, 0),
-                   0.33, 0.065, inv='windows')
+            viewport(K, HP, f'W{i}{tag}', x, side, slope)
         x = -4.58
         K.vent('V1' + tag, (x, side * 0.84, section(x)[1]), (0, 0, 1), 0.27, 0.52, inv='vents')
+        # The forward shoulders beside the jacket: capacitor cooling louvres and a service hatch, as on Cordon's block.
+        x = 3.85
+        K.vent('V3' + tag, (x, side * 1.50, section(x)[1]), (0, 0, 1), 0.22, 0.36, inv='vents')
+        x = 5.30
+        K.hatch(f'H3{tag}', (x, side * 1.18, section(x)[1]), (0, 0, 1), 0.30, 0.24, inv='hatches')
         x = -1.26
         K.vent('V2' + tag, (x, side * 0.80, section(x)[2]), (0, 0, -1), 0.26, 0.51, inv='vents')
         for i, j in enumerate(JOINTS, 1):
@@ -235,7 +280,24 @@ def fittings(K, HP):
         K.hatch(f'H{i}', (x, 0, z), (0, 0, direction), 0.43, 0.34, inv='hatches')
 
 
+def flank_light(K, module, side, hi, lo):
+    # Fit a shallow channel into the flank. The metal lips follow the local
+    # hull stations and stand proud of the blue lens, not the other way round.
+    xs = stations(hi, lo)
+    center = -0.03
+    for sign in (-1, 1):
+        profile = ((0.025, -0.018), (0.069, -0.018), (0.069, 0.004),
+                   (0.047, 0.028), (0.034, 0.028), (0.025, 0.008))
+        rings = [[(x, side * (section(x)[0] + depth), center + sign * z) for z, depth in profile]
+                 for x in xs]
+        K.loft_rings(f'H9E_light_rim_{module}_{side}_{sign}', rings, 'htrim', grp='hull')
+    pts = [(x, side * (section(x)[0] - 0.012), center) for x in stations(hi - 0.022, lo + 0.022)]
+    K.strip(f'H9E_line_{module}_{side}', pts, w=0.062, t=0.024, normals=[(0, side, 0)] * len(pts),
+            m='hblue', grp='hull')
+
+
 def finish_shell(K, HP):
+    import kit
     for i, x in enumerate(JOINTS, 1):
         loop = [(y, z) for _, y, z in ring(x)]
         for j, (lo, hi) in enumerate(((x - 0.13, x - 0.036), (x + 0.036, x + 0.13))):
@@ -245,10 +307,7 @@ def finish_shell(K, HP):
     edges = (KEYS[0][0], *JOINTS, TRANSOM)
     for i, (hi, lo) in enumerate(zip(edges, edges[1:]), 1):
         for side in (1, -1):
-            pts = [(x, side * (section(x)[0] + 0.003), -0.03)
-                   for x in stations(hi - 0.25, lo + 0.23)]
-            K.strip(f'H9E_line_{i}_{side}', pts, w=0.059, t=0.022, normals=[(0, side, 0)] * len(pts),
-                    m='hblue', grp='hull')
+            flank_light(K, i, side, hi - (0.25 if i == 1 else 0.145), lo + (0.23 if i == 3 else 0.145))
         steps = int((hi - lo) / 0.45)
         grid = set(stations(hi - 0.15, lo + 0.15))
         grid.update(hi - 0.15 - j * (hi - lo - 0.30) / steps for j in range(1, steps))
@@ -260,10 +319,16 @@ def finish_shell(K, HP):
                     or any((p - c).length < r + radius * 0.6 for c, r in K.keepouts))
 
         for tag, faces in (('deck', (0, 9)), ('flank', (1, 3, 6, 8)), ('belly', (4, 5))):
-            acc, _ = HP.module_panels(rings, faces, pv=0.32, keep=keep, unit=0.74)
+            # R540/R551: the H7 and H8 register, with milled service slots whose dark
+            # floors and return walls are cut into the plate, never a decal.
+            floors = {}
+            acc, _ = HP.module_panels(rings, faces, pv=0.32, keep=keep, unit=0.74,
+                                      floor_faces=floors, line_returns=True)
             for material, (verts, faces_) in acc.items():
                 if verts:
-                    K._obj(f'H9E_{tag}_{i}_panels_{material}', verts, faces_, material, grp='hull')
+                    ob = K._obj(f'H9E_{tag}_{i}_panels_{material}', verts, faces_, material, grp='hull',
+                                recalc_normals=False)
+                    HP.finish_wells(ob, floors[material], kit.mat('dark'))
 
 
 def interior(K):
@@ -319,3 +384,7 @@ def build(K):
     K.change('Seat the octagonal cannon in the solid saddle.', 'Keep a clear muzzle and four distinct hoops in the Directorate trim.')
     K.change('Flatten the deep keel and segment the light line.', 'Picket and Cordon set the faceted belly and panel language.')
     K.change('Add launch origins to the two flush flank doors.', 'Both serve the one hangar already in the Vanguard rules.')
+    K.fix('2094 run 6: the saddle and jacket plates were bare raised tiles with no milled detail, unlike Picket H7 and Cordon H8',
+          '3122 run 1: the same R540/R551 register as H7 and H8: milled service slots and counterbores with dark well floors and return walls cut into each plate')
+    K.fix('2094 run 6: the 0.74 wide nozzles sat on a 1.0 pitch, so a doubled test mouth landed on its neighbour lip and the stage 7 self-test passed a broken export (failed on main too)',
+          '3122: restored 0.74 by 0.62 rectangular mouths on a 1.00 pitch, in one flat row of four filling the transom')

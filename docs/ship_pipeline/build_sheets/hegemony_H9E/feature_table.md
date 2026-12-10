@@ -18,17 +18,17 @@ Length 14.5 u. Stations below run from the bow tip. The saddle is 5.04 u wide at
 | T1 | Port twin Plasma lance | 1 | kit | 33%, 1.92 u port, rests forward, rules slot 1 |
 | T2 | Starboard twin Plasma lance | 1 | kit | 33%, 1.92 u starboard, rests forward, rules slot 2 |
 | C | Capacitor hoops | 4 | hand-built | 18%, 41%, 53%, 66%, centreline, raised over the jacket with recessed contacts |
-| E | Rectangular nozzles | 4 | kit | 100%, offsets 0.50 and 1.50 u each side, aft |
+| E | Rectangular nozzles | 4 | kit | 100%, offsets 0.50 and 1.50 u each side, aft (0.74 by 0.62 u mouths, 1.00 u pitch) |
 | A1 | Sensor fin | 1 | kit | 87%, centreline, points forward |
 | D | Flush drone doors | 2 | kit | 87%, one per flank, exit outward, serve one rules hangar |
 | Q | Retro thrusters | 2 | kit | 9%, mirrored on the forward shoulder, point forward and out |
-| W | Crew window slits | 4 | kit | 41% and 76%, mirrored in the flank band |
-| V | Cooling louvres | 4 | kit | Mirrored aft deck and mid belly, face respectively up and down |
-| H | Access hatches | 2 | kit | Aft deck and fore belly, centred and flush |
+| W | Crew window slits | 4 | kit | 41% and 76%, mirrored in the flank band with kit panes recessed in hand-built bevelled sashes |
+| V | Cooling louvres | 6 | kit | Mirrored aft deck, mid belly and (3122) forward shoulders beside the jacket |
+| H | Access hatches | 4 | kit | Aft deck and fore belly, centred and flush; (3122) a mirrored pair on the forward shoulders |
 | L | Module latch rows | 4 | kit | Mirrored pairs at the two bulkhead joints |
 | M | Bulkhead seam bands | 2 | hand-built | 46% and 73%, double steel-blue rings with a dark joint, using the Cordon section method |
-| S | Flank light runs | 6 | hand-built | One per side per module, interrupted at the joints |
-| P | Flush panel courses | 3 | kit | Deck, flank and belly, in two module sizes |
+| S | Flank light runs | 6 | hand-built | One recessed channel per side per module, keyed to the hull stations and clear of the joints |
+| P | Flush panel courses | 3 | kit | Deck, flank, belly, jacket and bow collar, in two module sizes, with milled service slots and dark well floors (3122, the H7/H8 register) |
 
 ## INSIDE
 

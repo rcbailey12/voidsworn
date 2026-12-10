@@ -24,6 +24,14 @@ const checks = buildChecks();
 const names = checks.map(c => c.name);
 check('row names are unique', new Set(names).size === names.length);
 
+const pilot3122 = checks.find(c => c.name === 'pilot3122_overlay_tests');
+const pilot3122Skip = 'SKIP PILOT3122 overlay fixture requires Windows';
+check('PILOT3122 accepts its Windows-only skip on Linux',
+  Boolean(pilot3122) && windowsSkipAllowed(pilot3122.file, pilot3122Skip, 'linux'));
+check('PILOT3122 rejects skips on Windows and unexpected skips on Linux',
+  Boolean(pilot3122) && !windowsSkipAllowed(pilot3122.file, pilot3122Skip, 'win32') &&
+  !windowsSkipAllowed(pilot3122.file, pilot3122Skip + '\nSKIP missing dependency', 'linux'));
+
 const pilot3124 = checks.find(c => c.name === 'pilot3124_tests');
 const pilot3124Skip = 'SKIP PILOT3124 stand-ins require Windows cmd.exe and PowerShell 5.1';
 check('PILOT3124 accepts its Windows-only skip on Linux',
