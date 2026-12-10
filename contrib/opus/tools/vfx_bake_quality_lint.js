@@ -15,14 +15,17 @@
 //     (e.g. Mantaflow CPU) is kept separate from final Cycles renderer/backend.
 //
 // Usage:
-//   node contrib/opus/tools/vfx_bake_quality_lint.js [--root <dir>] [--allowlist <file>]
+//   node contrib/opus/tools/vfx_bake_quality_lint.js [--root <dir>] [--allowlist <file|none>] [--baseline <file>]
 
+const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { pinIsHead } = require('./ci_diff_base');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '../../..');
+const ALLOWLIST_REL = 'contrib/opus/tools/vfx_legacy_stub_allowlist.json';
 const DEFAULT_ALLOWLIST = path.join(__dirname, 'vfx_legacy_stub_allowlist.json');
 const ATLASES_REL = 'godot/fx/atlases';
 
@@ -166,6 +169,12 @@ function decodePng(buf) {
   if (colorType === 3 && !palette) {
     throw new Error('indexed PNG missing PLTE chunk');
   }
+  if (trns && colorType === 0 && trns.length < 2) {
+    throw new Error(`invalid PNG tRNS chunk length ${trns.length} for grayscale image (expected >= 2)`);
+  }
+  if (trns && colorType === 2 && trns.length < 6) {
+    throw new Error(`invalid PNG tRNS chunk length ${trns.length} for RGB image (expected >= 6)`);
+  }
 
   const bytesPerSample = bitDepth / 8;
   const bpp = channels * bytesPerSample;
@@ -226,7 +235,14 @@ function measurePngCoverage(png, forceRgbMode = false) {
   const { width, height, colorType, channels, bytesPerSample, data, palette, trns } = png;
   const total = width * height;
   const step = channels * bytesPerSample;
-  const hasAlphaChannel = colorType === 4 || colorType === 6 || (colorType === 3 && Boolean(trns));
+  const hasAlphaChannel =
+    colorType === 4 ||
+    colorType === 6 ||
+    ((colorType === 0 || colorType === 2 || colorType === 3) && Boolean(trns));
+  const trnsGray = (trns && colorType === 0) ? trns.readUInt16BE(0) : -1;
+  const trnsR = (trns && colorType === 2) ? trns.readUInt16BE(0) : -1;
+  const trnsG = (trns && colorType === 2) ? trns.readUInt16BE(2) : -1;
+  const trnsB = (trns && colorType === 2) ? trns.readUInt16BE(4) : -1;
 
   // Pass 1: find alpha range and accumulate both alpha and RGB counts in one pass
   // so opaque-alpha additive sheets (minAlpha >= 250) cleanly fall back to RGB without re-scanning.
@@ -260,11 +276,21 @@ function measurePngCoverage(png, forceRgbMode = false) {
         r = data[i];
         g = data[i + bytesPerSample];
         b = data[i + 2 * bytesPerSample];
+        if (trns) {
+          const rawR = bytesPerSample === 2 ? data.readUInt16BE(i) : r;
+          const rawG = bytesPerSample === 2 ? data.readUInt16BE(i + 2) : g;
+          const rawB = bytesPerSample === 2 ? data.readUInt16BE(i + 4) : b;
+          if (rawR === trnsR && rawG === trnsG && rawB === trnsB) a = 0;
+        }
       } else if (colorType === 4) {
         r = g = b = data[i];
         a = data[i + bytesPerSample];
       } else if (colorType === 0) {
         r = g = b = data[i];
+        if (trns) {
+          const rawGray = bytesPerSample === 2 ? data.readUInt16BE(i) : r;
+          if (rawGray === trnsGray) a = 0;
+        }
       } else if (colorType === 3) {
         const idx = data[i];
         const pOff = idx * 3;
@@ -463,9 +489,14 @@ function resolveWithFallback(entryObj, fallback) {
 
 function inspectObjectFields(obj, fallback, prefix = '') {
   const violations = [];
-  if (!isPlainObject(obj)) return violations;
-  const { resolved, inheritedFrom } = resolveWithFallback(obj, fallback);
   const tag = prefix ? `${prefix}.` : '';
+  const malformed = !isPlainObject(obj);
+  if (malformed) {
+    const got = obj === null ? 'null' : Array.isArray(obj) ? 'array' : typeof obj;
+    violations.push(`${prefix ? `${prefix}: ` : ''}malformed entry (expected JSON object, got ${got})`);
+  }
+  const target = malformed ? {} : obj;
+  const { resolved, inheritedFrom } = resolveWithFallback(target, fallback);
 
   if (resolved.mode !== undefined && isForbiddenMode(resolved.mode)) {
     const note = inheritedFrom.mode ? ' (inherited from root)' : '';
@@ -477,7 +508,7 @@ function inspectObjectFields(obj, fallback, prefix = '') {
   }
 
   // Only inspect explicit final-renderer fields; NEVER simulation.solver / simulation.method.
-  const explicitGpu = hasExplicitGpuOverride(obj);
+  const explicitGpu = hasExplicitGpuOverride(target);
   for (const key of RENDERER_KEYS) {
     if (resolved[key] === undefined) continue;
     if (explicitGpu && inheritedFrom[key]) continue;
@@ -488,25 +519,25 @@ function inspectObjectFields(obj, fallback, prefix = '') {
   }
 
   for (const key of TILE_KEYS) {
-    const val = obj[key];
+    const val = target[key];
     if (typeof val === 'number' && Number.isFinite(val) && val < MIN_TILE_PX) {
       violations.push(`${tag}${key}=${val} < ${MIN_TILE_PX} min`);
     }
   }
 
-  if (typeof obj.resolution === 'number' && Number.isFinite(obj.resolution) && obj.resolution < MIN_RESOLUTION) {
-    violations.push(`${tag}resolution=${obj.resolution} < ${MIN_RESOLUTION} min`);
+  if (typeof target.resolution === 'number' && Number.isFinite(target.resolution) && target.resolution < MIN_RESOLUTION) {
+    violations.push(`${tag}resolution=${target.resolution} < ${MIN_RESOLUTION} min`);
   }
 
   for (const key of SAMPLE_KEYS) {
-    const val = obj[key];
+    const val = target[key];
     if (typeof val === 'number' && Number.isFinite(val) && val < MIN_CYCLES_SAMPLES) {
       violations.push(`${tag}${key}=${val} < ${MIN_CYCLES_SAMPLES} min`);
     }
   }
 
-  if (typeof obj.pixels === 'number' && Number.isFinite(obj.pixels) && obj.pixels < MIN_SHEET_PX) {
-    violations.push(`${tag}pixels=${obj.pixels} < ${MIN_SHEET_PX} min`);
+  if (typeof target.pixels === 'number' && Number.isFinite(target.pixels) && target.pixels < MIN_SHEET_PX) {
+    violations.push(`${tag}pixels=${target.pixels} < ${MIN_SHEET_PX} min`);
   }
 
   return violations;
@@ -578,16 +609,15 @@ function analyzeManifestText(relPath, rawText) {
       const appliedInherited = {};
       for (const k of Object.keys(inheritedFrom)) appliedInherited[k] = resolved[k];
 
-      if (isPlainObject(eventObj) && isPlainObject(eventObj.maps)) {
-        const eventFallback = { ...rootFallback, ...pickInherited(eventObj) };
-        for (const mapKey of Object.keys(eventObj.maps).sort()) {
-          const mapObj = eventObj.maps[mapKey];
-          if (!isPlainObject(mapObj)) continue;
-          // Only report map-level fields not already inherited as identical root violations.
-          const mapViolations = inspectObjectFields(mapObj, {}, `maps.${mapKey}`);
-          for (const v of mapViolations) violations.push(v);
-          // If the map itself explicitly overrides mode/status/renderer to a bad value, inspectObjectFields(..., {}) catches it.
-          void eventFallback;
+      if (isPlainObject(eventObj) && eventObj.maps !== undefined) {
+        if (!isPlainObject(eventObj.maps)) {
+          violations.push('maps: malformed maps container (expected JSON object)');
+        } else {
+          for (const mapKey of Object.keys(eventObj.maps).sort()) {
+            const mapObj = eventObj.maps[mapKey];
+            const mapViolations = inspectObjectFields(mapObj, {}, `maps.${mapKey}`);
+            for (const v of mapViolations) violations.push(v);
+          }
         }
       }
 
@@ -633,11 +663,15 @@ function analyzeManifestText(relPath, rawText) {
       }
     }
 
+    const matchedSiblings = new Set();
+    const emittedIds = new Set();
     for (const [recKey, rec] of entries) {
       const id = `${posixPath}#${recKey}`;
+      emittedIds.add(id);
       const violations = inspectObjectFields(rec, ownerFallback);
       const sibling = findSiblingAssetMeta(doc, recKey);
       if (sibling) {
+        matchedSiblings.add(sibling);
         for (const v of inspectObjectFields(sibling, {}, 'atlas')) violations.push(v);
       }
       const { resolved, inheritedFrom } = resolveWithFallback(rec, ownerFallback);
@@ -650,6 +684,51 @@ function analyzeManifestText(relPath, rawText) {
         kind: 'manifest',
         sha256: sha256Canonical({ id, inherited: appliedInherited, record: rec, atlas: sibling }),
         violations,
+      });
+    }
+
+    // Scan unmatched atlas/variant/surface/flipbook/asset/set entries even when record names do not match container keys
+    // (e.g. storm/bake_manifest.json where source.records uses "Forked" while variants uses "a").
+    const nestedContainers = ['assets', 'atlases', 'flipbooks', 'surfaces', 'variants', 'sets'];
+    for (const containerKey of nestedContainers) {
+      const container = doc[containerKey];
+      if (!isPlainObject(container)) continue;
+      for (const childKey of Object.keys(container).sort()) {
+        const childObj = container[childKey];
+        if (isPlainObject(childObj) && matchedSiblings.has(childObj)) continue;
+        const unitId = `${posixPath}#${containerKey}.${childKey}`;
+        if (emittedIds.has(unitId)) continue;
+        emittedIds.add(unitId);
+        const childViolations = inspectObjectFields(childObj, {}, `${containerKey}.${childKey}`);
+        units.push({
+          id: unitId,
+          relPath: posixPath,
+          kind: 'manifest',
+          sha256: sha256Canonical({ id: unitId, entry: childObj }),
+          violations: childViolations,
+        });
+      }
+    }
+
+    // Also scan any unmatched top-level plain-object atlas entries (excluding shared metadata blocks).
+    const reservedTopKeys = new Set([
+      'source', 'bake', 'events', 'assets', 'atlases', 'flipbooks', 'surfaces', 'variants', 'sets',
+      'size_class', 'size_classes', 'camera', 'layout', 'axes', 'channels',
+    ]);
+    for (const topKey of Object.keys(doc).sort()) {
+      if (reservedTopKeys.has(topKey)) continue;
+      const topVal = doc[topKey];
+      if (!isPlainObject(topVal) || matchedSiblings.has(topVal)) continue;
+      const unitId = `${posixPath}#${topKey}`;
+      if (emittedIds.has(unitId)) continue;
+      emittedIds.add(unitId);
+      const topViolations = inspectObjectFields(topVal, {}, topKey);
+      units.push({
+        id: unitId,
+        relPath: posixPath,
+        kind: 'manifest',
+        sha256: sha256Canonical({ id: unitId, entry: topVal }),
+        violations: topViolations,
       });
     }
 
@@ -683,13 +762,12 @@ function analyzeManifestText(relPath, rawText) {
 
   // Case 3: Flat / root-only manifest (e.g. death/chorus/bake_manifest.json or simple bake.json)
   const violations = inspectObjectFields(doc, {});
-  const nestedContainers = ['assets', 'atlases', 'flipbooks', 'surfaces', 'variants'];
+  const nestedContainers = ['assets', 'atlases', 'flipbooks', 'surfaces', 'variants', 'sets'];
   for (const containerKey of nestedContainers) {
     const container = doc[containerKey];
     if (!isPlainObject(container)) continue;
     for (const childKey of Object.keys(container).sort()) {
       const childObj = container[childKey];
-      if (!isPlainObject(childObj)) continue;
       for (const v of inspectObjectFields(childObj, {}, `${containerKey}.${childKey}`)) {
         violations.push(v);
       }
@@ -708,36 +786,219 @@ function analyzeManifestText(relPath, rawText) {
 
 // ---------- Allowlist loader & full tree scan ----------
 
+function parseAllowlistDoc(doc, label) {
+  if (!isPlainObject(doc) || !Array.isArray(doc.entries)) {
+    throw new Error(`invalid allowlist format in ${label}: expected object with entries[]`);
+  }
+  const byId = new Map();
+  for (let i = 0; i < doc.entries.length; i++) {
+    const e = doc.entries[i];
+    if (!isPlainObject(e)) throw new Error(`allowlist entry[${i}] in ${label} must be an object`);
+    if (typeof e.id !== 'string' || !e.id.trim()) throw new Error(`allowlist entry[${i}] in ${label} missing id`);
+    if (e.kind !== 'manifest' && e.kind !== 'png') {
+      throw new Error(`allowlist entry ${e.id} in ${label} has invalid kind "${e.kind}"`);
+    }
+    if (!Number.isSafeInteger(e.issue) || e.issue <= 0) {
+      throw new Error(`allowlist entry ${e.id} in ${label} has invalid issue "${e.issue}"`);
+    }
+    if (typeof e.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(e.sha256)) {
+      throw new Error(`allowlist entry ${e.id} in ${label} missing valid 64-hex sha256 pin`);
+    }
+    if (typeof e.reason !== 'string' || !e.reason.trim()) {
+      throw new Error(`allowlist entry ${e.id} in ${label} missing reason`);
+    }
+    if (byId.has(e.id)) throw new Error(`duplicate allowlist entry id in ${label}: ${e.id}`);
+    byId.set(e.id, e);
+  }
+  return { entries: doc.entries, byId };
+}
+
 function loadAllowlist(allowlistPath) {
   if (!allowlistPath || allowlistPath === 'none') {
     return { entries: [], byId: new Map() };
   }
   const raw = fs.readFileSync(allowlistPath, 'utf8');
   const doc = JSON.parse(raw);
-  if (!isPlainObject(doc) || !Array.isArray(doc.entries)) {
-    throw new Error(`invalid allowlist format in ${allowlistPath}: expected object with entries[]`);
+  return parseAllowlistDoc(doc, allowlistPath);
+}
+
+function tryGitText(cwd, args) {
+  try {
+    return execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch {
+    return null;
   }
-  const byId = new Map();
-  for (let i = 0; i < doc.entries.length; i++) {
-    const e = doc.entries[i];
-    if (!isPlainObject(e)) throw new Error(`allowlist entry[${i}] must be an object`);
-    if (typeof e.id !== 'string' || !e.id.trim()) throw new Error(`allowlist entry[${i}] missing id`);
-    if (e.kind !== 'manifest' && e.kind !== 'png') {
-      throw new Error(`allowlist entry ${e.id} has invalid kind "${e.kind}"`);
-    }
-    if (!Number.isSafeInteger(e.issue) || e.issue <= 0) {
-      throw new Error(`allowlist entry ${e.id} has invalid issue "${e.issue}"`);
-    }
-    if (typeof e.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(e.sha256)) {
-      throw new Error(`allowlist entry ${e.id} missing valid 64-hex sha256 pin`);
-    }
-    if (typeof e.reason !== 'string' || !e.reason.trim()) {
-      throw new Error(`allowlist entry ${e.id} missing reason`);
-    }
-    if (byId.has(e.id)) throw new Error(`duplicate allowlist entry id: ${e.id}`);
-    byId.set(e.id, e);
+}
+
+function tryGitBuffer(cwd, args) {
+  try {
+    return execFileSync('git', args, {
+      cwd,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    return null;
   }
-  return { entries: doc.entries, byId };
+}
+
+function compareAllowlistToBaseline(proposed, baseline, label) {
+  const errors = [];
+  for (const entry of proposed.entries) {
+    const base = baseline.byId.get(entry.id);
+    if (!base) {
+      errors.push(
+        `[UNAUTHORIZED-WAIVER] ${entry.id}: not present in trusted legacy baseline (${label}); ` +
+        `allowlist is burn-down only (new waivers are forbidden)`
+      );
+      continue;
+    }
+    if (base.kind !== entry.kind || base.sha256 !== entry.sha256 || base.issue !== entry.issue) {
+      errors.push(
+        `[REPINNED-WAIVER] ${entry.id}: modified from trusted legacy baseline (${label}; ` +
+        `expected kind=${base.kind} issue=#${base.issue} sha256=${base.sha256.slice(0, 12)}, ` +
+        `got kind=${entry.kind} issue=#${entry.issue} sha256=${entry.sha256.slice(0, 12)}); ` +
+        `re-pinning waivers is forbidden`
+      );
+    }
+  }
+  return errors;
+}
+
+function verifyAllowlistBaseline({ root, allowlist, baselinePath = '', gitPin = '' }) {
+  if (!allowlist || allowlist.entries.length === 0) {
+    return { errors: [], mode: 'empty' };
+  }
+
+  if (baselinePath) {
+    if (baselinePath === 'none') {
+      return {
+        errors: [
+          `[UNAUTHORIZED-WAIVER] allowlist contains ${allowlist.entries.length} waiver(s) but --baseline none forbids waiving any stub`,
+        ],
+        mode: 'explicit-none',
+      };
+    }
+    const base = loadAllowlist(baselinePath);
+    return {
+      errors: compareAllowlistToBaseline(allowlist, base, baselinePath),
+      mode: 'explicit-file',
+    };
+  }
+
+  // Auto-resolve trusted baseline from git outside the proposed changes.
+  const absRoot = path.resolve(root);
+  const gitRoot = tryGitText(absRoot, ['rev-parse', '--show-toplevel'])
+    || tryGitText(DEFAULT_ROOT, ['rev-parse', '--show-toplevel']);
+  if (!gitRoot) {
+    return {
+      errors: [
+        `[UNAUTHORIZED-WAIVER] cannot verify ${allowlist.entries.length} allowlist waiver(s): no trusted git baseline or --baseline file available`,
+      ],
+      mode: 'missing-git',
+    };
+  }
+
+  let baseCommit = null;
+  let mainPushPrev = null;
+  if (gitPin) {
+    const resolvedPin = tryGitText(gitRoot, ['rev-parse', '--verify', `${gitPin}^{commit}`]);
+    if (!resolvedPin) {
+      return {
+        errors: [`[UNAUTHORIZED-WAIVER] CI_PLAN_MAIN commit "${gitPin}" could not be resolved in ${gitRoot}`],
+        mode: 'bad-pin',
+      };
+    }
+    if (pinIsHead(gitRoot, resolvedPin)) {
+      baseCommit = resolvedPin;
+      const parentCommit = tryGitText(gitRoot, ['rev-parse', '--verify', `${resolvedPin}~1^{commit}`]);
+      if (parentCommit && tryGitText(gitRoot, ['cat-file', '-t', `${parentCommit}:${ALLOWLIST_REL}`]) === 'blob') {
+        mainPushPrev = parentCommit;
+      }
+    } else {
+      baseCommit = resolvedPin;
+    }
+  } else {
+    baseCommit = tryGitText(gitRoot, ['rev-parse', '--verify', 'origin/main^{commit}'])
+      || tryGitText(gitRoot, ['rev-parse', '--verify', 'main^{commit}']);
+  }
+
+  if (!baseCommit) {
+    return {
+      errors: [
+        `[UNAUTHORIZED-WAIVER] cannot verify ${allowlist.entries.length} allowlist waiver(s): no origin/main or main commit found in ${gitRoot}`,
+      ],
+      mode: 'missing-base-ref',
+    };
+  }
+
+  const baseAllowBuf = tryGitBuffer(gitRoot, ['show', `${baseCommit}:${ALLOWLIST_REL}`]);
+  if (baseAllowBuf) {
+    const baseAllow = parseAllowlistDoc(JSON.parse(baseAllowBuf.toString('utf8')), `${baseCommit.slice(0, 10)}:${ALLOWLIST_REL}`);
+    const errors = compareAllowlistToBaseline(allowlist, baseAllow, `${baseCommit.slice(0, 10)}:${ALLOWLIST_REL}`);
+    if (mainPushPrev) {
+      const prevAllowBuf = tryGitBuffer(gitRoot, ['show', `${mainPushPrev}:${ALLOWLIST_REL}`]);
+      if (prevAllowBuf) {
+        const prevAllow = parseAllowlistDoc(JSON.parse(prevAllowBuf.toString('utf8')), `${mainPushPrev.slice(0, 10)}:${ALLOWLIST_REL}`);
+        for (const e of compareAllowlistToBaseline(allowlist, prevAllow, `${mainPushPrev.slice(0, 10)}:${ALLOWLIST_REL}`)) {
+          errors.push(e);
+        }
+      }
+    }
+    return { errors, mode: 'git-allowlist' };
+  }
+
+  // Bootstrap mode (only before ALLOWLIST_REL exists on baseCommit):
+  // every proposed waiver must match an unchanged pre-existing failing stub in baseCommit's tree.
+  const errors = [];
+  const baseUnitCache = new Map();
+  for (const entry of allowlist.entries) {
+    const relPath = entry.id.split('#')[0];
+    if (!baseUnitCache.has(relPath)) {
+      const buf = tryGitBuffer(gitRoot, ['show', `${baseCommit}:${relPath}`]);
+      if (!buf) {
+        baseUnitCache.set(relPath, null);
+      } else if (entry.kind === 'png') {
+        const res = analyzePngBuffer(relPath, buf);
+        const m = new Map();
+        if (!res.skipped) m.set(res.id, res);
+        baseUnitCache.set(relPath, m);
+      } else {
+        const m = new Map();
+        for (const u of analyzeManifestText(relPath, buf.toString('utf8'))) m.set(u.id, u);
+        baseUnitCache.set(relPath, m);
+      }
+    }
+    const unitMap = baseUnitCache.get(relPath);
+    if (!unitMap) {
+      errors.push(
+        `[UNAUTHORIZED-WAIVER] ${entry.id}: ${relPath} does not exist in trusted base ${baseCommit.slice(0, 10)} ` +
+        `(new stubs cannot be added to the legacy allowlist)`
+      );
+      continue;
+    }
+    const baseUnit = unitMap.get(entry.id);
+    if (!baseUnit || baseUnit.kind !== entry.kind || baseUnit.violations.length === 0) {
+      errors.push(
+        `[UNAUTHORIZED-WAIVER] ${entry.id}: is not a pre-existing failing stub in trusted base ${baseCommit.slice(0, 10)}`
+      );
+      continue;
+    }
+    if (baseUnit.sha256 !== entry.sha256) {
+      errors.push(
+        `[REPINNED-WAIVER] ${entry.id}: sha256 does not match trusted base ${baseCommit.slice(0, 10)} ` +
+        `(expected ${baseUnit.sha256.slice(0, 12)}, got ${entry.sha256.slice(0, 12)}); re-pinning is forbidden`
+      );
+    }
+  }
+  return { errors, mode: 'git-bootstrap-tree' };
 }
 
 function scanAtlases(rootDir) {
@@ -794,11 +1055,13 @@ function scanAtlases(rootDir) {
   };
 }
 
-function runLint({ root = DEFAULT_ROOT, allowlistPath = DEFAULT_ALLOWLIST } = {}) {
+function runLint({ root = DEFAULT_ROOT, allowlistPath = DEFAULT_ALLOWLIST, baselinePath = '', gitPin = '' } = {}) {
   const scan = scanAtlases(root);
   const allowlist = loadAllowlist(allowlistPath);
+  const baselineCheck = verifyAllowlistBaseline({ root, allowlist, baselinePath, gitPin });
 
-  const errors = [];
+  const errors = [...baselineCheck.errors];
+  const unauthorizedWaiverCount = baselineCheck.errors.length;
   let newStubCount = 0;
   let changedStubCount = 0;
   let staleCount = 0;
@@ -854,11 +1117,13 @@ function runLint({ root = DEFAULT_ROOT, allowlistPath = DEFAULT_ALLOWLIST } = {}
     ok: errors.length === 0,
     scan,
     errors,
+    unauthorizedWaiverCount,
     newStubCount,
     changedStubCount,
     staleCount,
     waived,
     waivedByIssue,
+    baselineMode: baselineCheck.mode,
   };
 }
 
@@ -871,6 +1136,7 @@ function formatIssueCounts(map) {
 function parseCliArgs(argv) {
   let root = DEFAULT_ROOT;
   let allowlistPath = DEFAULT_ALLOWLIST;
+  let baselinePath = '';
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--root' && i + 1 < argv.length) {
@@ -878,23 +1144,27 @@ function parseCliArgs(argv) {
     } else if (a === '--allowlist' && i + 1 < argv.length) {
       const next = argv[++i];
       allowlistPath = next === 'none' ? 'none' : path.resolve(next);
+    } else if (a === '--baseline' && i + 1 < argv.length) {
+      const next = argv[++i];
+      baselinePath = next === 'none' ? 'none' : path.resolve(next);
     } else {
-      throw new Error(`Usage: node vfx_bake_quality_lint.js [--root <dir>] [--allowlist <file|none>] (unexpected arg: ${a})`);
+      throw new Error(`Usage: node vfx_bake_quality_lint.js [--root <dir>] [--allowlist <file|none>] [--baseline <file>] (unexpected arg: ${a})`);
     }
   }
-  return { root, allowlistPath };
+  return { root, allowlistPath, baselinePath };
 }
 
 function main() {
-  const { root, allowlistPath } = parseCliArgs(process.argv.slice(2));
-  const result = runLint({ root, allowlistPath });
-  const { scan, errors, newStubCount, changedStubCount, staleCount, waived, waivedByIssue } = result;
+  const { root, allowlistPath, baselinePath } = parseCliArgs(process.argv.slice(2));
+  const result = runLint({ root, allowlistPath, baselinePath, gitPin: process.env.CI_PLAN_MAIN || '' });
+  const { scan, errors, unauthorizedWaiverCount, newStubCount, changedStubCount, staleCount, waived, waivedByIssue } = result;
 
   if (!result.ok) {
     for (const err of errors) console.error('  ' + err);
     console.log(
       `FAIL: vfx_bake_quality_lint found ${errors.length} error(s) ` +
-      `(${newStubCount} new stub(s), ${changedStubCount} modified stub(s), ${staleCount} stale allowlist entry/entries; ` +
+      `(${unauthorizedWaiverCount} unauthorized/repinned waiver(s), ${newStubCount} new stub(s), ` +
+      `${changedStubCount} modified stub(s), ${staleCount} stale allowlist entry/entries; ` +
       `waived=${waived.length})`
     );
     process.exitCode = 1;

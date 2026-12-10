@@ -39,9 +39,9 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crc]);
 }
 
-// Encodes an 8-bit RGB (colorType 2) or RGBA (colorType 6) PNG using a generator callback.
-function makePng(width, height, colorType, pixelFn, filterType = 0) {
-  const channels = colorType === 6 ? 4 : 3;
+// Encodes an 8-bit grayscale (0), RGB (2), or RGBA (6) PNG using a generator callback and optional tRNS chunk.
+function makePng(width, height, colorType, pixelFn, filterType = 0, trnsBuf = null) {
+  const channels = colorType === 6 ? 4 : (colorType === 2 ? 3 : 1);
   const stride = width * channels;
   const raw = Buffer.alloc(height * (stride + 1));
   const recon = Buffer.alloc(height * stride);
@@ -50,10 +50,14 @@ function makePng(width, height, colorType, pixelFn, filterType = 0) {
     for (let x = 0; x < width; x++) {
       const px = pixelFn(x, y, width, height);
       const i = rOff + x * channels;
-      recon[i] = px[0] & 255;
-      recon[i + 1] = px[1] & 255;
-      recon[i + 2] = px[2] & 255;
-      if (channels === 4) recon[i + 3] = px[3] & 255;
+      if (channels === 1) {
+        recon[i] = (Array.isArray(px) ? px[0] : px) & 255;
+      } else {
+        recon[i] = px[0] & 255;
+        recon[i + 1] = px[1] & 255;
+        recon[i + 2] = px[2] & 255;
+        if (channels === 4) recon[i + 3] = px[3] & 255;
+      }
     }
     const rowStart = y * (stride + 1);
     raw[rowStart] = filterType;
@@ -77,12 +81,13 @@ function makePng(width, height, colorType, pixelFn, filterType = 0) {
   ihdr[11] = 0; // filter
   ihdr[12] = 0; // interlace
   const idat = zlib.deflateSync(raw, { level: 1 });
-  return Buffer.concat([
+  const chunks = [
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', idat),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]);
+  ];
+  if (trnsBuf) chunks.push(pngChunk('tRNS', trnsBuf));
+  chunks.push(pngChunk('IDAT', idat), pngChunk('IEND', Buffer.alloc(0)));
+  return Buffer.concat(chunks);
 }
 
 // Fills a centered square of side frac*tileSide inside every cell of a 4x4 grid (area ratio = frac^2).
@@ -119,8 +124,10 @@ function writeFixtureFile(rootDir, relPosix, content) {
   return abs;
 }
 
-function runCli(rootDir, allowlistPath = 'none') {
-  const r = spawnSync(process.execPath, [LINT_CLI, '--root', rootDir, '--allowlist', allowlistPath], {
+function runCli(rootDir, allowlistPath = 'none', baselinePath = '') {
+  const cliArgs = [LINT_CLI, '--root', rootDir, '--allowlist', allowlistPath];
+  if (baselinePath) cliArgs.push('--baseline', baselinePath);
+  const r = spawnSync(process.execPath, cliArgs, {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 60000,
@@ -340,7 +347,7 @@ test('6a. Frozen SHA-256 allowlisted legacy stub PASSES with burn-down count', (
         },
       ],
     }));
-    const res = runCli(root, allowPath);
+    const res = runCli(root, allowPath, allowPath);
     assert.equal(res.status, 0, res.output);
     assert.match(res.stdout, /legacy burn-down allowlist=1 \(#3563=1\)/, res.output);
   });
@@ -361,7 +368,7 @@ test('6b. Stale allowlist entry for DELETED file FAILS exit 1', () => {
         },
       ],
     }));
-    const res = runCli(root, allowPath);
+    const res = runCli(root, allowPath, allowPath);
     assert.equal(res.status, 1, res.output);
     assert.match(res.output, /\[STALE-ALLOWLIST\].*deleted_stub_color\.png.*no longer exists/i, res.output);
   });
@@ -383,7 +390,7 @@ test('6c. Stale allowlist entry for UPGRADED passing asset FAILS exit 1', () => 
         },
       ],
     }));
-    const res = runCli(root, allowPath);
+    const res = runCli(root, allowPath, allowPath);
     assert.equal(res.status, 1, res.output);
     assert.match(res.output, /\[STALE-ALLOWLIST\].*upgraded_color\.png.*now passes quality bar/i, res.output);
   });
@@ -405,7 +412,7 @@ test('6d. Replacing allowlisted stub with a DIFFERENT bad stub (SHA-256 mismatch
         },
       ],
     }));
-    const res = runCli(root, allowPath);
+    const res = runCli(root, allowPath, allowPath);
     assert.equal(res.status, 1, res.output);
     assert.match(res.output, /\[CHANGED-STUB\].*replaced_stub_color\.png.*bytes\/content changed/i, res.output);
   });
@@ -449,7 +456,7 @@ test('6e. Upgrading one event in registry.json does NOT invalidate unrelated fro
         },
       ],
     }));
-    const res = runCli(root, allowPath);
+    const res = runCli(root, allowPath, allowPath);
     assert.equal(res.status, 0, res.output);
     assert.match(res.stdout, /legacy burn-down allowlist=1 \(#3562=1\)/, res.output);
   });
@@ -524,6 +531,156 @@ test('7e. Non-4x4-divisible flipbook dimensions (513x513) FAIL exit 1 while non-
     writeFixtureFile(root, 'godot/fx/atlases/shields/odd_surface.png', nonGridSurf);
     const res2 = runCli(root, 'none');
     assert.equal(res2.status, 0, res2.output);
+  });
+});
+
+// ---------- Test 8: Codex review regressions (mixed manifests, baseline lock, PNG tRNS, malformed entries) ----------
+
+test('8a. Codex regression: mixed manifest scans unmatched variants/atlas entries (storm variants.a.status=placeholder FAILS)', () => {
+  withFixture(root => {
+    const mixedStorm = {
+      issue: 1360,
+      frames: 16,
+      grid: 4,
+      cell: 256,
+      variants: {
+        a: { code: 'STB-A', name: 'Forked', status: 'placeholder', file: 'bolt_a.png' },
+      },
+      source: {
+        records: [
+          { name: 'Forked', tile: 256, cycles_samples: 32, device: ['NVIDIA GeForce RTX 5080'] },
+        ],
+      },
+    };
+    writeFixtureFile(root, 'godot/fx/atlases/storm/bake_manifest.json', JSON.stringify(mixedStorm));
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /storm\/bake_manifest\.json#variants\.a.*variants\.a\.status="placeholder" forbidden/i, res.output);
+  });
+});
+
+test('8b. Codex regression: new waivers and re-pins against trusted baseline FAIL exit 1 while burn-down PASSES', () => {
+  withFixture(root => {
+    const legacyManifest = JSON.stringify({ mode: 'cpu-smoke', tile_px: 128 });
+    const newBadManifest = JSON.stringify({ mode: 'cpu-smoke', tile_px: 256 });
+    const repinnedBadManifest = JSON.stringify({ mode: 'cpu-smoke', tile_px: 128, note: 'changed' });
+    writeFixtureFile(root, 'godot/fx/atlases/death/old_stub/bake.json', legacyManifest);
+    const oldUnit = lint.scanAtlases(root).unitsById.get('godot/fx/atlases/death/old_stub/bake.json');
+    assert.ok(oldUnit && oldUnit.violations.length > 0);
+
+    const baseAllowPath = writeFixtureFile(root, 'baseline_allow.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        {
+          id: oldUnit.id,
+          kind: 'manifest',
+          issue: 3562,
+          sha256: oldUnit.sha256,
+          reason: 'legacy stub',
+        },
+      ],
+    }));
+
+    // Case 1: Add a brand-new cpu-smoke manifest AND try to add its waiver to the proposed allowlist.
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/sneaky/bake.json', newBadManifest);
+    const sneakyUnit = lint.scanAtlases(root).unitsById.get('godot/fx/atlases/weapons/sneaky/bake.json');
+    const addedAllowPath = writeFixtureFile(root, 'allow_added.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        { id: oldUnit.id, kind: 'manifest', issue: 3562, sha256: oldUnit.sha256, reason: 'legacy stub' },
+        { id: sneakyUnit.id, kind: 'manifest', issue: 3563, sha256: sneakyUnit.sha256, reason: 'sneaky new waiver' },
+      ],
+    }));
+    const rAddedExplicit = runCli(root, addedAllowPath, baseAllowPath);
+    assert.equal(rAddedExplicit.status, 1, rAddedExplicit.output);
+    assert.match(rAddedExplicit.output, /\[UNAUTHORIZED-WAIVER\].*weapons\/sneaky\/bake\.json/i, rAddedExplicit.output);
+
+    // Also fails WITHOUT --baseline (auto-checks against repo's trusted git baseline).
+    const rAddedAuto = runCli(root, addedAllowPath);
+    assert.equal(rAddedAuto.status, 1, rAddedAuto.output);
+    assert.match(rAddedAuto.output, /\[UNAUTHORIZED-WAIVER\].*weapons\/sneaky\/bake\.json/i, rAddedAuto.output);
+
+    // Case 2: Modify existing legacy stub and try to re-pin its sha256 in the proposed allowlist.
+    fs.unlinkSync(path.join(root, 'godot', 'fx', 'atlases', 'weapons', 'sneaky', 'bake.json'));
+    writeFixtureFile(root, 'godot/fx/atlases/death/old_stub/bake.json', repinnedBadManifest);
+    const repinnedUnit = lint.scanAtlases(root).unitsById.get('godot/fx/atlases/death/old_stub/bake.json');
+    const repinnedAllowPath = writeFixtureFile(root, 'allow_repinned.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        { id: repinnedUnit.id, kind: 'manifest', issue: 3562, sha256: repinnedUnit.sha256, reason: 'repinned' },
+      ],
+    }));
+    const rRepinned = runCli(root, repinnedAllowPath, baseAllowPath);
+    assert.equal(rRepinned.status, 1, rRepinned.output);
+    assert.match(rRepinned.output, /\[REPINNED-WAIVER\].*death\/old_stub\/bake\.json/i, rRepinned.output);
+
+    // Case 3: Pure burn-down (fix legacy stub and remove its entry from proposed allowlist) PASSES.
+    writeFixtureFile(root, 'godot/fx/atlases/death/old_stub/bake.json', JSON.stringify({ mode: 'optix-full', tile_px: 512, samples: 32 }));
+    const burnedAllowPath = writeFixtureFile(root, 'allow_burned.json', JSON.stringify({ schema_version: 1, entries: [] }));
+    const rBurned = runCli(root, burnedAllowPath, baseAllowPath);
+    assert.equal(rBurned.status, 0, rBurned.output);
+  });
+});
+
+test('8c. Codex regression: RGB and grayscale PNG tRNS transparency keys are honored', () => {
+  const trnsWhiteRgb = Buffer.from([0, 255, 0, 255, 0, 255]);
+  const transparentRgb = makePng(512, 512, 2, () => [255, 255, 255], 0, trnsWhiteRgb);
+  const trnsGray200 = Buffer.from([0, 200]);
+  const transparentGray = makePng(512, 512, 0, () => 200, 0, trnsGray200);
+  const trnsBlackRgb = Buffer.from([0, 0, 0, 0, 0, 0]);
+  const validTrnsRgb = makePng(512, 512, 2, (x, y) => {
+    const lx = x % 128;
+    const ly = y % 128;
+    if (lx >= 32 && lx < 96 && ly >= 32 && ly < 96) return [255, 190, 90];
+    return [0, 0, 0];
+  }, 0, trnsBlackRgb);
+
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/trns_empty_rgb_color.png', transparentRgb);
+    const r1 = runCli(root, 'none');
+    assert.equal(r1.status, 1, r1.output);
+    assert.match(r1.output, /low coverage mean=0\.00%.*\(alpha\)/i, r1.output);
+    assert.match(r1.output, /sparse flipbook active_tiles=0\/16/i, r1.output);
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/trns_empty_gray_color.png', transparentGray);
+    const r2 = runCli(root, 'none');
+    assert.equal(r2.status, 1, r2.output);
+    assert.match(r2.output, /low coverage mean=0\.00%.*\(alpha\)/i, r2.output);
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/trns_valid_rgb_color.png', validTrnsRgb);
+    const r3 = runCli(root, 'none');
+    assert.equal(r3.status, 0, r3.output);
+  });
+});
+
+test('8d. Codex regression: malformed null event and record entries fail and keep inherited root checks', () => {
+  withFixture(root => {
+    const badReg = {
+      mode: 'cpu-smoke',
+      events: {
+        broken_event: null,
+      },
+    };
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify(badReg));
+    const r1 = runCli(root, 'none');
+    assert.equal(r1.status, 1, r1.output);
+    assert.match(r1.output, /broken_event.*malformed entry/i, r1.output);
+    assert.match(r1.output, /mode="cpu-smoke" forbidden \(inherited from root\)/i, r1.output);
+  });
+  withFixture(root => {
+    const badRecs = {
+      mode: 'cpu-smoke',
+      source: {
+        records: [null],
+      },
+    };
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/bad_records_manifest.json', JSON.stringify(badRecs));
+    const r2 = runCli(root, 'none');
+    assert.equal(r2.status, 1, r2.output);
+    assert.match(r2.output, /record_0.*malformed entry/i, r2.output);
+    assert.match(r2.output, /mode="cpu-smoke" forbidden \(inherited from root\)/i, r2.output);
   });
 });
 
