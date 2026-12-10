@@ -124,6 +124,9 @@ func _check_theme(th: Theme, tag: String, k: float) -> void:
 
 
 func _compare_stylebox(got: StyleBox, want: StyleBox, label: String) -> void:
+	if got == null or want == null:
+		check(got == want, "%s null parity (%s vs %s)" % [label, str(got), str(want)])
+		return
 	if not (got is StyleBoxTexture) or not (want is StyleBoxTexture):
 		check(got.get_class() == want.get_class(), "%s class matches (%s vs %s)" % [label, got.get_class(), want.get_class()])
 		return
