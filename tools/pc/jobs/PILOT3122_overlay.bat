@@ -4,8 +4,8 @@ rem lb_overlay_ship.bat does one ship and refreshes every other hull from LB_SHI
 rem before it, so PILOT3122.bat uses this instead. look_bench.bat calls it with its checkout folder as %1.
 rem It writes only into that checkout and deletes nothing (anything it replaces is moved into overlay_aside\ there):
 rem   1. LB_SHIPS's gen and assets\ships over the checkout's, every file, except the folders of the listed pilots;
-rem   2. per pilot: an older damage or wreck glb moved aside, the pilot's saved install copied in, its manifest entry merged
-rem      (tools\recipe\manifest_merge.py, as stage 7);
+rem   2. per pilot: an older damage or wreck glb moved aside, the pilot's saved install copied in, the destination GLB
+rem      checked byte for byte against the saved GLB, then its manifest entry merged (tools\recipe\manifest_merge.py, as stage 7);
 rem   3. one import and one ships-only cache rebuild, then the install readback per pilot.
 rem Settings: PILOT3122_LIST, a file of lines "CODE;saved install folder;manifest_entry.json" (PILOT3122.bat writes it);
 rem OV_PY a python for the merge (default Blender's). Uses look_bench.bat's G, LB_SHIPS and TMO.
@@ -53,6 +53,11 @@ for %%S in (_damage _wreck) do (
   )
 )
 robocopy "%~2" "%CO%\assets\ships\%OV_CODE%" /E /NFL /NDL /NJH /NJS /R:1 /W:1
+if errorlevel 8 (echo OVERLAY FAILED: robocopy could not lay %OV_CODE% & exit /b 1)
+fc /b "%~2\%OV_CODE%.glb" "%CO%\assets\ships\%OV_CODE%\%OV_CODE%.glb" > nul 2>&1 || (
+  echo OVERLAY FAILED: destination %OV_CODE%.glb could not be verified against the saved GLB
+  exit /b 1
+)
 "%OV_PY%" "%CO%\..\tools\recipe\manifest_merge.py" "%~3" "%CO%" %OV_CODE%
 if errorlevel 1 (echo OVERLAY FAILED: the %OV_CODE% manifest entry was not merged & exit /b 1)
 echo laid %OV_CODE% from %~2
