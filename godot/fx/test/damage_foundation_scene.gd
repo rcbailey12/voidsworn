@@ -131,8 +131,12 @@ func _maybe_capture(out_dir: String, shot_name: String) -> void:
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	if img != null:
-		preload("res://tools/picture_provenance.gd").save_png(img, out_dir.path_join(shot_name + ".png"), preload("res://tools/picture_provenance.gd").capture_stage())
+	if img == null:
+		_check(false, "capture %s returned null image" % shot_name)
+		return
+	var stage := "cloud direction check" if preload("res://tools/picture_provenance.gd").capture_is_direction_check() else "pre-merge capture"
+	var err: Error = preload("res://tools/picture_provenance.gd").save_png(img, out_dir.path_join(shot_name + ".png"), stage)
+	_check(err == OK, "capture %s save_png failed (err=%d)" % [shot_name, err])
 
 
 func _make_battle_world(tag: String, quality: String, reduce_flashing: bool, seed_offset: int) -> Dictionary:
