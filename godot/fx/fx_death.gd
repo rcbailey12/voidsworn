@@ -4838,10 +4838,20 @@ static func _cap_lit_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, fa
 		_cap_tri(cap, a, b, c, ca, cb, cc)
 
 
+const CAP_MIN_ALTITUDE := 2e-6   # issue 3599: reject sub-micron slivers before UV projection
+const CAP_MIN_ASPECT := 5e-6     # issue 3599: bound max_edge / altitude <= 2e5 for float32 UV precision
+
+
 static func _cap_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, color: Color,
 		color_b := Color.TRANSPARENT, color_c := Color.TRANSPARENT) -> void:
-	var n := (c - a).cross(b - a)   # Godot's front face is clockwise.
-	if not a.is_finite() or not b.is_finite() or not c.is_finite() or n.length_squared() < 1e-20: return
+	if not a.is_finite() or not b.is_finite() or not c.is_finite(): return
+	var ab := b - a
+	var ac := c - a
+	var n := ac.cross(ab)   # Godot's front face is clockwise.
+	var area_sq := n.length_squared()
+	var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (c - b).length_squared()))
+	var min_alt_sq := maxf(CAP_MIN_ALTITUDE * CAP_MIN_ALTITUDE, max_edge_sq * (CAP_MIN_ASPECT * CAP_MIN_ASPECT))
+	if area_sq < 1e-20 or area_sq < max_edge_sq * min_alt_sq: return
 	n = n.normalized()
 	cap["v"].append_array(PackedVector3Array([a, b, c]))
 	cap["n"].append_array(PackedVector3Array([n, n, n]))
@@ -4925,11 +4935,19 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact
 		u[axes.x] = 1.0
 		v[axes.y] = 1.0
 		var origin := Vector3.ZERO
+		var phase := Vector2.ZERO
 		if exact:
 			u = u.slide(normals[i]).normalized()
 			v = normals[i].cross(u)
 			origin = verts[i]
-		var phase := Vector2(fposmod(origin.dot(u) * scale, 1.0), fposmod(origin.dot(v) * scale, 1.0))
+			var ab := verts[i + 1] - origin
+			var ac := verts[i + 2] - origin
+			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (verts[i + 2] - verts[i + 1]).length_squared()))
+			var area_sq := ac.cross(ab).length_squared()
+			# Issue 3599: center phase in [-0.5, 0.5) to halve float32 ULP, and skip phase on sub-texel
+			# slivers whose UV altitude (h_min * scale) would be quantized by an O(0.5) offset.
+			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8:
+				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
 		var t := _section_frame(normals[i], v.cross(normals[i]) * signf(v.cross(normals[i]).dot(u)), v)
 		for j in range(i, i + 3):
 			var p := verts[j] - origin
@@ -4994,7 +5012,10 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 		var phase := Vector2.ZERO
 		if exact:
 			var origin := verts[ia]
-			phase = Vector2(fposmod(origin.dot(u) * scale, 1.0), fposmod(origin.dot(v) * scale, 1.0))
+			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (verts[ic] - verts[ib]).length_squared()))
+			var area_sq := ac.cross(ab).length_squared()
+			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8:
+				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
 		for j in range(i, i + 3):
 			var id := indices[j]
 			var p := verts[id]
