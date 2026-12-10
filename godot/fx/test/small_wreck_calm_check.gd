@@ -9,7 +9,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # physics updates as pieces stopping sooner.
 const FX := preload("res://fx/fx.gd")
 const FAR_MAX := 0.7
-const SPIN_MAX := 0.3
+const SPIN_MAX := 0.35   # issue 3139: fx_death gives a calm small piece up to 0.35 rad/s (rdir * 0.35); 0.3 passed by random luck
 const SPEED_MAX := 0.02   # lengths a second at 10 s
 var failures := 0
 

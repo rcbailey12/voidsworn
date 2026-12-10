@@ -107,6 +107,18 @@ try {
   }
   console.log('PASS: child out and direct out/out_* attempts relay pictures, checkout files stay local');
 
+  // Issue 3155 (Neon on PR 3142): FINAL2851's relay of <job>\pc-out skipped its match and publish folders
+  const pcout = path.join(vt, 'final3155', 'pc-out');
+  write(path.join(pcout, 'result.txt'), 'all done PASS');
+  write(path.join(pcout, 'match', 'match_c26.png'), 'match sheet');
+  write(path.join(pcout, 'publish', 'result.txt'), 'publish PASS');
+  write(path.join(pcout, 'publish', 'manifest_row.json'), '{}');
+  r = run('final3155', pcout);
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(git(['--git-dir', relaySource, 'ls-tree', '-r', '--name-only', 'refs/heads/pc-out-final3155']).split('\n').sort(),
+    ['pc-out/match/match_c26.png', 'pc-out/publish/manifest_row.json', 'pc-out/publish/result.txt', 'pc-out/result.txt'], r.out);
+  console.log('PASS: a job pc-out folder relays its match and publish subfolders');
+
   // Artoo on PR 1672: pushes go in bounded batches (here 20 bytes, so one file each); a batch refused midway leaves an
   // incomplete tree that proves nothing, and a rerun sends the attempt whole
   const at5 = path.join(vt, 'opus1657b', 'out_20261122_180000_5');

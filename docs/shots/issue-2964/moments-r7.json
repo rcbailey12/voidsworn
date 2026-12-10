@@ -1,0 +1,30 @@
+{
+  "about": "Private issue 2964 cam 60 pilot proof. Match the run 6 rest rows and include both Prism lances.",
+  "cameras": [
+    60
+  ],
+  "cell": [
+    1920,
+    1080
+  ],
+  "crop": {
+    "60": [
+      1920,
+      1080
+    ]
+  },
+  "rows": [
+    {"group": "I15_11","att": ["ithar","Cruiser"],"att_code": "I15_11","expect_att_code": "I15_11","att_at": [-10,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [-12,40],"engine": 0.0,"do": "volley","kind": "battery","weapon": "turret","slot": 2,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 8},"strict": true,"id": "I15_11_O1_rest","windows": [["fire",0.1,1]],"label": "Prism I15_11 O1 mount at rest (fire +0.10 s, camera framed, mount barely turned), cam 60 fov 8"},
+    {"group": "I8_37","att": ["ithar","Ark"],"att_code": "I8_37","expect_att_code": "I8_37","att_at": [-10,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [-12,40],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 2,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 8},"strict": true,"id": "I8_37_O1_rest","windows": [["fire",0.1,1]],"label": "Ark I8_37 O1 mount at rest (fire +0.10 s, camera framed, mount barely turned), cam 60 fov 8"},
+    {"id": "I15_11_lance0_iris_closed","group": "I15_11","label": "Prism I15_11 lance (slot 0) Iris closed (fire +0.10 s, before it opens), cam 60 framed on the muzzle","att": ["ithar","Cruiser"],"att_code": "I15_11","expect_att_code": "I15_11","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 0,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["fire",0.1,1]]},
+    {"id": "I15_11_lance1_iris_closed","group": "I15_11","label": "Prism I15_11 L2 bow Iris closed, cam 60 fov 14","att": ["ithar","Cruiser"],"att_code": "I15_11","expect_att_code": "I15_11","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 1,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["fire",0.1,1]]},
+    {"id": "I15_11_lance0_iris_open","group": "I15_11","label": "Prism I15_11 lance (slot 0) Iris open (at release), cam 60 framed on the muzzle","att": ["ithar","Cruiser"],"att_code": "I15_11","expect_att_code": "I15_11","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 0,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["release",0.0,1]]},
+    {"id": "I15_11_lance1_iris_open","group": "I15_11","label": "Prism I15_11 L2 bow Iris open, cam 60 fov 14","att": ["ithar","Cruiser"],"att_code": "I15_11","expect_att_code": "I15_11","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 1,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["release",0.0,1]]},
+    {"id": "I8_37_lance0_iris_closed","group": "I8_37","label": "Ark I8_37 lance (slot 0) Iris closed (fire +0.10 s, before it opens), cam 60 framed on the muzzle","att": ["ithar","Ark"],"att_code": "I8_37","expect_att_code": "I8_37","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 0,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["fire",0.1,1]]},
+    {"id": "I8_37_lance0_iris_open","group": "I8_37","label": "Ark I8_37 lance (slot 0) Iris open (at release), cam 60 framed on the muzzle","att": ["ithar","Ark"],"att_code": "I8_37","expect_att_code": "I8_37","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 0,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["release",0.0,1]]},
+    {"id": "I16_11_lance0_iris_closed","group": "I16_11","label": "Aperture I16_11 lance (slot 0) Iris closed (fire +0.10 s, before it opens), cam 60 framed on the muzzle","att": ["ithar","Carrier"],"att_code": "I16_11","expect_att_code": "I16_11","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 0,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["fire",0.1,1]]},
+    {"id": "I16_11_lance0_iris_open","group": "I16_11","label": "Aperture I16_11 lance (slot 0) Iris open (at release), cam 60 framed on the muzzle","att": ["ithar","Carrier"],"att_code": "I16_11","expect_att_code": "I16_11","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 0,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["release",0.0,1]]},
+    {"id": "I8_37_lance1_iris_closed","group": "I8_37","label": "Ark I8_37 fixed lance (slot 1, aimed forward) Iris closed (fire +0.10 s, before it opens), cam 60 framed on the muzzle","att": ["ithar","Ark"],"att_code": "I8_37","expect_att_code": "I8_37","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 1,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["fire",0.1,1]]},
+    {"id": "I8_37_lance1_iris_open","group": "I8_37","label": "Ark I8_37 fixed lance (slot 1, aimed forward) Iris open (at release), cam 60 framed on the muzzle","att": ["ithar","Ark"],"att_code": "I8_37","expect_att_code": "I8_37","att_at": [-30,0],"tgt": ["hegemony","Cruiser"],"tgt_at": [40,0],"engine": 0.0,"do": "volley","kind": "lance","weapon": "pulsar","slot": 1,"shots": 1,"shot_focus": "muzzle","fov_by_camera": {"60": 14},"strict": true,"windows": [["release",0.0,1]]}
+  ]
+}

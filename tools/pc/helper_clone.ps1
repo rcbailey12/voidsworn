@@ -4,7 +4,8 @@
 #   helper_clone.ps1 <job folder> -Release        (helper_clone.bat <job folder> release)
 # Run mode:
 #   - Holds a lease on <job folder>\.voidsworn-run-active for the whole run, the job steps included, so a second run (or
-#     a release, or the janitor) cannot switch or clear this checkout while it is in use (Artoo on PR 1275).
+#     a release, or the janitor) cannot switch or clear this checkout while it is in use (Artoo on PR 1275). When working
+#     inside <job>\out_<stamp>\, also holds <job>\out_<stamp>\.voidsworn-attempt-active (sharing None) alongside it (issue 3431).
 #   - Refreshes only main and the job branch under the same lock as runner_common.ps1 and ship_job.bat.
 #   - Makes <job folder>\repo once with `git clone --shared` (issue 3180: it borrows the mirror's objects through
 #     objects\info\alternates; a `clone --local` hardlink became a private full copy of the history once the nightly
@@ -216,6 +217,32 @@ $null = [IO.Directory]::CreateDirectory($job)
 Assert-NotLinked $job
 try { $lease = [IO.File]::Open((Join-Path $job '.voidsworn-run-active'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch [IO.IOException] { Write-Output "STOP: another run is using $job right now; nothing changed"; exit 1 }
+$attemptLease = $null
+try {
+  $attemptDir = Find-CleanupAttemptDir $job $vt
+  if (-not $attemptDir -and $env:JW_ATTEMPT_LEASE_ACTIVE -ne '1') {
+    foreach ($candidate in @($env:OJ_OUT, $env:JW_OUT)) {
+      if (-not $candidate) { continue }
+      $candDir = Find-CleanupAttemptDir $candidate $vt
+      if ($candDir -and $candDir.FullName.StartsWith($job + $sep, [StringComparison]::OrdinalIgnoreCase)) {
+        $attemptDir = $candDir; break
+      }
+    }
+  }
+  if ($attemptDir) {
+    Assert-NotLinked $attemptDir.FullName
+    $attemptLeasePath = Join-Path $attemptDir.FullName '.voidsworn-attempt-active'
+    $attemptLeaseItem = Get-Item -LiteralPath $attemptLeasePath -Force -ErrorAction SilentlyContinue
+    if ($attemptLeaseItem -and ($attemptLeaseItem -isnot [IO.FileInfo] -or ($attemptLeaseItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw "attempt lease is not a plain file: $attemptLeasePath"
+    }
+    $attemptLease = [IO.File]::Open($attemptLeasePath, 'OpenOrCreate', 'ReadWrite', 'None')
+  }
+} catch {
+  $lease.Dispose()
+  Write-Output "STOP: another run is using the attempt lease right now ($($_.Exception.Message)); nothing changed"
+  exit 1
+}
 $attempt = $null; $code = 1; $stepsRan = $false
 try {
   if ($release) {
@@ -289,5 +316,6 @@ try {
   # "steps exit N" only when this attempt ran its job steps; a setup-only call or an early stop is never releasable.
   $line = if ($stepsRan) { "$attempt steps exit $code" } elseif ($code -eq 0) { "$attempt setup only" } else { "$attempt stopped exit $code" }
   if ($attempt) { [IO.File]::WriteAllText((Join-Path (Join-Path $job 'out') 'attempt_result.txt'), "$line`n") }
+  if ($attemptLease) { $attemptLease.Dispose() }
   $lease.Dispose()
 }

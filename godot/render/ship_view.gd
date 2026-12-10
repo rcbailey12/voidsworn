@@ -626,6 +626,20 @@ func _fit() -> void:
 		var bb := xf * mi.get_aabb()
 		box = bb if first else box.merge(bb)
 		first = false
+	# The fixed Iris replaces a projecting lance. Keep the original fitted
+	# envelope so the refit does not rescale the hull and every other socket.
+	if a4 and fac == "ithar":
+		for child in hull.find_children("*", "Node3D", true, false):
+			var asset := child as Node3D
+			var extra: Dictionary = asset.get_meta("extras", {})
+			var fit: Array = extra.get("weapon_fit_bounds", [])
+			if fit.size() == 6:
+				var low := Vector3(fit[0], fit[1], fit[2])
+				var high := Vector3(fit[3], fit[4], fit[5])
+				if low.is_finite() and high.is_finite() and (high - low).x > 0.0:
+					var xf := hull.global_transform.affine_inverse() * asset.global_transform if asset.is_inside_tree() else _rel(asset)
+					box = xf * AABB(low, high - low)
+					break
 	var k := L / maxf(box.size.x, 1e-3)
 	var yaw_fix := 0.0
 	if HT.AI_HULL_YAW.has(code) and not a4:
@@ -925,11 +939,13 @@ func _draw_drop() -> void:
 	top.z = _guard_local_offset.z
 	var plane := -position.y + 0.05   # the battle plane in this node's frame (a move over a rock lifts the root)
 	var h := top.y - plane
-	drop.visible = on and absf(h) >= DROP_MIN * 0.5
+	# issue 3067 (R554, RULEBOOK 7.10): hidden at rest, eased in only while hovered, selected or planning (render/line_style.gd)
+	var shown := LINE_STYLE.drop_k(drop_hot)
+	drop.visible = on and absf(h) >= DROP_MIN * 0.5 and shown > 0.0
 	drop_dot.visible = drop.visible
 	if not drop.visible:
 		return
-	var col := _drop_col(lerpf(DROP_A[0], DROP_A[1], drop_hot) * fade)
+	var col := _drop_col(lerpf(DROP_A[0], DROP_A[1], drop_hot) * fade * shown)
 	var lm := drop.material_override as ShaderMaterial
 	lm.set_shader_parameter("col", col)
 	lm.set_shader_parameter("wide", 1.0 + drop_hot * 0.6)

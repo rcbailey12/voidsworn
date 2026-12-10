@@ -184,6 +184,7 @@ mm_trial_check 1
 modal_focus_check 6
 movement_flight_check 1
 movement_stage2_check 9
+drop_line_3067_check 40
 moving_trail_anchor_check 2
 multi_death_check 12
 multi_kill_pace_check 6

@@ -102,6 +102,13 @@ var _sky_refl_logged := false
 var _sky_vp: Viewport = null
 var _sky_env: Environment = null
 var _sky_key: DirectionalLight3D = null
+var sky_bake_format := -1
+var sky_bake_key := ""
+var sky_bake_source := ""
+# Issue 3062 (R554 item 2): the board's landmark light (LOOK.landmark_rig) and the sky uniforms that follow it
+# (reflections of the planet and the dead-star disc, the dimmer starfield); kept so a sky shader swap keeps them.
+var _landmark := {}
+var _landmark_sky := {}
 
 
 # A sector's map and battles use the same inputs, including rival encounters and
@@ -221,6 +228,8 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_sky_key = opts.get("key_light") as DirectionalLight3D
 	_sky_preview_cfg = opts.get("sky_preview", {}).duplicate(true) if opts.get("sky_preview") is Dictionary else {}
 	_sky_landmarks = {}
+	_landmark = {}
+	_landmark_sky = {}
 	_sky_refl_logged = false
 	_rng.seed = bseed
 	var map: Dictionary = view.get("map", {}) if view.get("map") is Dictionary else {}
@@ -295,6 +304,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 			_configure_sky(_sky_preview_cfg)
 		elif not _sky_player_cfg.is_empty():
 			_configure_sky(_sky_player_cfg)
+	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
 	if slice_yield:
 		await get_tree().process_frame
@@ -552,7 +562,7 @@ func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport
 	_yaw = 0.0
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
-	_configure_sky({"stage": 1, "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
+	_configure_sky({"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
 		"viewport_height": viewport_height, "force_on_deadstar": true})
 
 
@@ -620,11 +630,16 @@ func _bake_sky(lamps: Array) -> void:
 
 
 func _sky_hdr_enabled() -> bool:
-	if OS.get_environment("VS_SKY_HDR_BAKE") == "1":
-		return true
-	if OS.get_environment("VS_SKY_HDR_BAKE") == "0":
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		return false
-	return not _sky_preview_cfg.is_empty() and bool(_sky_preview_cfg.get("hdr_sky_bake", true))
+	var flag := OS.get_environment("VS_SKY_HDR_BAKE")
+	if flag == "0":
+		return false
+	if flag == "1":
+		return true
+	if not _sky_preview_cfg.is_empty() and _sky_preview_cfg.has("hdr_sky_bake"):
+		return bool(_sky_preview_cfg["hdr_sky_bake"])
+	return true
 
 
 func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
@@ -643,19 +658,25 @@ func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
 func _load_sky(lamps: Array) -> void:
 	var inp := _sky_bake_inputs(lamps)
 	var mat := _sky_mat
-	# Issue 1502 / 2662 (Run 1 preview-only gate): ordinary battles keep RGBA8; preview or VS_SKY_HDR_BAKE=1 uses RGBA16F.
+	# Issue 1502 / 3539 (R556): default to RGBA16F on Forward+/Mobile; Compatibility and VS_SKY_HDR_BAKE=0 stay on RGBA8.
 	var use_hdr := _sky_hdr_enabled()
-	var img: Image = await _baker.bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
+	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
+	sky_bake_key = req_key
+	sky_bake_format = -1
+	sky_bake_source = ""
+	var img: Image = await _baker.result(req_key)
 	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat: return
 	var tex := BAKER.texture(img)
 	mat.set_shader_parameter("neb_tex", tex)
 	SKEEP.event("sky nebula map set (%dx%d)" % [img.get_width(), img.get_height()])
 	mat.set_shader_parameter("has_neb", 1.0)
+	sky_bake_format = img.get_format()
+	sky_bake_source = BAKER.last_source(req_key)
 	_sky_tex = tex
 	for k in _mats: _sky_into(_mats[k])
 
 
-# Issue 1502 / 2662 look-dev helper: rebake the active battle's sky in RGBA8 or RGBA16F and return timing/format stats.
+# Issue 1502 / 2662 / 3539 look-dev helper: rebake the active battle's sky in RGBA8 or RGBA16F and return timing/format stats.
 func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 	if _baker == null or _sky_mat == null: return {}
 	var inp := _sky_bake_inputs(_sky_lamps, key_tag)
@@ -667,6 +688,9 @@ func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 	var tex := BAKER.texture(img)
 	_sky_mat.set_shader_parameter("neb_tex", tex)
 	_sky_mat.set_shader_parameter("has_neb", 1.0)
+	sky_bake_key = req_key
+	sky_bake_format = img.get_format()
+	sky_bake_source = BAKER.last_source(req_key)
 	_sky_tex = tex
 	for k in _mats: _sky_into(_mats[k])
 	return {
@@ -674,6 +698,7 @@ func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 		"half_float_requested": half_float,
 		"format": img.get_format(),
 		"is_rgbah": img.get_format() == Image.FORMAT_RGBAH,
+		"source": sky_bake_source,
 		"width": img.get_width(),
 		"height": img.get_height(),
 		"has_mipmaps": img.has_mipmaps(),
@@ -872,11 +897,89 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	_sky_mat.set_shader_parameter("gas_detail_octs", 2 if q == "max" else 1)
 
 	_sky_landmarks = lm
+	_apply_landmark_sky()   # issue 3062: a preview shader swap above drops uniforms it does not carry
 	if not _sky_refl_logged:
 		_sky_refl_logged = true
 		print("[world] sky reflection capture: stage=%d companion=%s star=%s galaxy_res=%d quality=%s reduce_motion=%s" % [
 			stage if show_sun else 0, companion if companion != "" else "none", "ST-B" if stb else "legacy", gal_res, q, str(reduce_motion)])
 	return lm
+
+
+# ---------------------------------------------------------------- the landmark light (issue 3062, R554 item 2)
+
+# Points the battle's lights at this board's landmark (LOOK.landmark_rig says how) and gives the sky's reflection pass the
+# planet or the dead-star disc at its real bearing. Runs on every build, so a kept battle stage never carries the last
+# board's light.
+func _landmark_light(map: Dictionary, hw: Callable, deadstar: bool, bseed: int) -> void:
+	var ctx := {"quality": quality, "board_c": _center}
+	var board_planet: bool = map.get("planet") is Dictionary and (map["planet"] as Dictionary).has("q")
+	var planet_dir := Vector3.ZERO
+	var planet_col := Color(0.55, 0.65, 0.85)
+	var planet_ang := 0.0
+	if deadstar:
+		ctx["disc"] = _disc_light
+		ctx["well"] = _well
+		var far := 0.0
+		for c in [Vector3(_lo.x, 0, _lo.z), Vector3(_lo.x, 0, _hi.z), Vector3(_hi.x, 0, _lo.z), Vector3(_hi.x, 0, _hi.z)]:
+			far = maxf(far, (c as Vector3).distance_to(Vector3(_well.x, 0.0, _well.z)))
+		ctx["board_far"] = far
+	elif board_planet:
+		var pl: Dictionary = map["planet"]
+		var pp: Vector3 = hw.call(int(pl["q"]), int(pl["r"]))
+		var d := pp - _center
+		d.y = 0.0
+		var looks: Array = load("res://render/board.gd").PLANET_LOOKS
+		var L: Dictionary = PL.BOARD_LOOKS.get(int(looks[posmod(bseed, looks.size())]), PL.BOARD_LOOKS[0])
+		var c: Vector3 = L.get("a", L["flat"])
+		planet_col = Color(c.x, c.y, c.z).lerp(Color((L["atmo"] as Vector3).x, (L["atmo"] as Vector3).y, (L["atmo"] as Vector3).z), 0.25)
+		# the board planet is half sunk under the board: its light comes from its lit cap, a little below level
+		planet_dir = (d.normalized() + Vector3(0, -0.15, 0)).normalized() if d.length() > 1.0 else Vector3(0, -1, 0)
+		planet_ang = 0.6
+	elif _planet_dir != Vector3.ZERO:
+		var P: Dictionary = setting["planet"]
+		var a: Vector3 = P["a"]
+		var at: Vector3 = P.get("atmo", Vector3.ZERO)
+		planet_col = Color(a.x, a.y, a.z).lerp(Color(at.x, at.y, at.z), 0.25 if at.length() > 0.01 else 0.0)
+		planet_dir = _planet_dir
+		planet_ang = _planet_ang
+	var kind := LOOK.landmark_kind(deadstar, planet_dir != Vector3.ZERO)
+	ctx["kind"] = kind
+	ctx["planet_dir"] = planet_dir
+	ctx["planet_col"] = planet_col
+	_landmark = LOOK.landmark_rig(_sky_key, ctx)
+	# the sky's reflection pass (world_sky.gd LANDMARK_REFLECTIONS)
+	var R := LOOK.refl_of()
+	var sky := {"star_dim": LOOK.STAR_DIM, "refl_sky_gain": float(R["sky_gain"]),
+		"refl_planet_k": 0.0, "refl_well_k": 0.0}
+	if kind == "planet":
+		var lit := planet_col.srgb_to_linear()
+		sky["refl_planet_dir"] = planet_dir
+		sky["refl_planet_ang"] = clampf(planet_ang, 0.02, 0.9)
+		sky["refl_planet_col"] = Vector3(lit.r, lit.g, lit.b)
+		sky["refl_planet_k"] = float(R["planet_k"])
+	elif kind == "deadstar":
+		var to_well: Vector3 = _landmark.get("disc_dir", _landmark.get("key_dir", Vector3.ZERO))   # the true disc, not its lit angle
+		var wc: Color = R["well_col"]
+		sky["refl_well_dir"] = to_well
+		sky["refl_well_col"] = Vector3(wc.r, wc.g, wc.b)
+		sky["refl_well_k"] = float(R["well_k"])
+		# the #1679 sun lobe stays on the sky's Hollow Sun with the sky key (R512: visible Sun, key and reflection share one
+		# direction); the disc's own warm band above is the board's second light in the reflections
+	_landmark_sky = sky
+	_apply_landmark_sky()
+	notes.append("landmark light: %s" % kind)
+
+
+func _apply_landmark_sky() -> void:
+	if _sky_mat == null:
+		return
+	for k in _landmark_sky:
+		_sky_mat.set_shader_parameter(k, _landmark_sky[k])
+
+
+# What the landmark light did on this board (the probe reads it).
+func landmark_info() -> Dictionary:
+	return _landmark.duplicate()
 
 
 # ---------------------------------------------------------------- the system: planet, rings, moons

@@ -7,18 +7,31 @@ const CACHE_MAX := 24
 const CACHE_DIR := "user://world_bakes/v3"
 # R79: the sector map primes the same 4K surface the backdrop planet uses.
 # Size and shader source are part of cache_key, so older bakes cannot be reused.
+# Issue 3096 (PC run OPUS3096_BAKES r1, relay pc-out-3096r1 10f9d2c5, RTX 5080 at 4K): bakes are stored as RGBA8
+# (bc7_enabled is off), so one 4096x2048 planet is 44,739,244 bytes (42.7 MB) with mips, and a baked board planet's three
+# maps (RGBA8, RGBA8, R32F, BOARD_FORMATS) about 134 MB. Single backdrop bakes took 20 to 335 ms on the worker; peak graphics
+# memory 4.2 to 5.5 GB per battle; GPU frame 3.9 to 4.2 ms median. An 8192x4096 trial added 384 MB of held bakes with no
+# visible gain (sharpness 8K/4K 0.98 to 1.00). Run 2 (pc-out-3096r2 38314a24): a backdrop disc is smaller on screen than
+# its map (a 175 px moon samples mip ~2, the grey ice backdrop mip ~0.8), so screen size, the sphere bump step and the
+# recipe's own crater contrast set sharpness, not the bake size; board_job() cold bakes took 307 to 703 ms. Stays at 4K
+# for that reason (R556); raise it only with a picture that shows a gain.
 const PLANET_SIZE := Vector2i(4096, 2048)
 # Issue 1765: moons bake at 2K so craters and rays stay crisp when a moon sits large in the frame.
+# Issue 3096: one 2048x1024 moon is 11,184,812 bytes (10.7 MB) as RGBA8 with mips; the 4096x2048 trial showed no gain.
 const MOON_SIZE := Vector2i(2048, 1024)
-# Issue 1265: the disk cache on C: is capped. A sector bakes about three 4096 by 2048 maps (sky, planet a and b) plus
-# moons, so 500 MB holds the last several sectors (Neon audit P6). After a bake is saved, least recently used maps go
-# first; maps the running battle holds never go; a stray .tmp older than a day goes. Only rebuildable bakes are removed.
-const CACHE_CAP_BYTES := 500 * 1024 * 1024
+# Issue 1265 / 3539: the disk cache on C: is capped. With default RGBA16F sky bakes on Forward+ (~85.3 MiB per
+# 4096x2048 .bake16 with mips) plus a backdrop planet (~35 MiB), board planet (.bake ~128 MiB) and moons (~20 MiB),
+# one sector's working set is ~268 MiB; 768 MiB holds multiple recent sectors without thrashing while staying bounded.
+# After a bake is saved, least recently used maps go first; maps the running battle holds never go; a stray .tmp older
+# than a day goes. Only rebuildable bakes are removed.
+const CACHE_CAP_BYTES := 768 * 1024 * 1024
+const SOURCE_MAX := 256
 const TMP_MAX_AGE := 86400
 # Last use per key. Windows often leaves file access times frozen, so the game keeps its own stamps.
 const USED_INDEX := "used.json"
 static var _cache := {}
 static var _textures := {}
+static var _sources := {}
 # Tickets, pins and the image/texture cache belong to the main thread.
 var _jobs := {}
 var _thread: Thread
@@ -185,11 +198,25 @@ static func _unpin(key: String) -> void:
 		_pins.erase(key)
 		_trim(CACHE_MAX)
 
+static func _record_source(key: String, source: String) -> void:
+	if _sources.has(key):
+		_sources.erase(key)
+	elif _sources.size() >= SOURCE_MAX:
+		_sources.erase(_sources.keys()[0])
+	_sources[key] = source
+
+static func last_source(key: String) -> String:
+	return str(_sources.get(key, ""))
+
+static func in_memory(key: String) -> bool:
+	return _cache.has(key)
+
 static func evict_memory(key: String) -> void:
 	if _pins.has(key) or not _cache.has(key): return
 	for img in _entry_images(_cache[key]):
 		_textures.erase(img.get_instance_id())
 	_cache.erase(key)
+	_sources.erase(key)
 
 static func clear_static() -> void:
 	# Stop even if the service has not attached. Its deferred add will skip the freed node.
@@ -198,6 +225,7 @@ static func clear_static() -> void:
 	_bc7_encoder_available = null
 	_textures.clear()
 	_cache.clear()
+	_sources.clear()
 	_pins.clear()
 	if is_instance_valid(_pending) and not _pending.is_inside_tree(): _pending.free()
 	_pending = null
@@ -359,7 +387,9 @@ func _result(key: String) -> Variant:
 func _request(key: String, work: Dictionary, urgent: bool) -> void:
 	if _exiting: return
 	_pin(key)
-	if _cache.has(key): return
+	if _cache.has(key):
+		_record_source(key, "memory")
+		return
 	work["key"] = key
 	work["started"] = Time.get_ticks_msec()
 	_enqueue(work, urgent)
@@ -542,6 +572,7 @@ func _process(_dt: float) -> void:
 		job.done = true
 		if job.maps != null:
 			remember(key, job.maps)
+			_record_source(key, str(value.get("source", "")))
 			handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
 			var now := Time.get_ticks_msec()
 			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, handed back at %d ms)" % [

@@ -426,8 +426,13 @@ func _part_player_1080() -> void:
 		b.external = true
 		root.add_child(b)
 		b.start_scenario(scenario)
-		if not await _wait_battle(b) or b.world == null or not b.world.has_player_sky() or b.world._sky_hdr_enabled():
-			printerr("r512_player: ordinary Battle.start_scenario did not load the new RGBA8 sky")
+		var expect_hdr := RenderingServer.get_current_rendering_method() != "gl_compatibility" and OS.get_environment("VS_SKY_HDR_BAKE") != "0"
+		if not await _wait_battle(b) or b.world == null or not b.world.has_player_sky() or b.world._sky_hdr_enabled() != expect_hdr:
+			printerr("r512_player: ordinary Battle.start_scenario did not match expected sky HDR mode (%s)" % str(expect_hdr))
+			quit(1)
+			return
+		if not headless and expect_hdr and b.world.sky_bake_format != Image.FORMAT_RGBAH:
+			printerr("r512_player: ordinary Forward+ battle fell back from RGBA16F (bound format=%d)" % int(b.world.sky_bake_format))
 			quit(1)
 			return
 		var live: ShaderMaterial = b.env.sky.sky_material
@@ -443,7 +448,8 @@ func _part_player_1080() -> void:
 		var reflection_sun: Variant = live.get_shader_parameter("reflection_sun_dir")
 		var reflected := not LOOK.fleet_lighting_enabled() or \
 			(reflection_sun is Vector3 and (reflection_sun as Vector3).is_equal_approx(world_sun))
-		if not b.key_light.global_basis.z.is_equal_approx(world_sun) or not reflected:
+		# issue 3062: the key keeps the visible Sun's bearing from no lower than V2's grazing angle (LOOK.key_toward)
+		if not b.key_light.global_basis.z.normalized().is_equal_approx(LOOK.key_toward(world_sun)) or not reflected:
 			printerr("r512_player: visible Sun, key light and sky reflection must share a world direction")
 			quit(1)
 			return
@@ -466,7 +472,7 @@ func _part_player_1080() -> void:
 					return
 				frames[tag] = {"file": file, "pose": _pose_receipt(b.cam.applied_pose()), "dir": [dir.x, dir.y, dir.z]}
 			_write_json("player_default_1080.json", {"seed": 2662, "stage": 1, "sky_preview": false,
-				"sky_hdr_bake": false, "frames": frames})
+				"sky_hdr_bake": b.world._sky_hdr_enabled(), "sky_bake_format": int(b.world.sky_bake_format), "frames": frames})
 		print("r512_player: stage %d, player HS/P1/ST-B, tactical well=%s, no preview" % [scenario["sector"], str(is_deadstar)])
 		b.queue_free()
 		await _frames(4)

@@ -13,6 +13,10 @@ const CELL := Vector2i(640, 360)
 var _region := "world"
 var _station := false
 var _capital := ""
+# Issue 3062: --treat FLAG[,FLAG] makes the "after" side of every sheet turn on only those effects, so each effect is
+# shown on and off by itself (LUT, DOF, SSR, SHOCKWAVE, LENSING, DECALS, or WISPS for the gas wisps over hulls).
+# Without it the sheets keep issue 1779's grouping.
+var _treat: Array = []
 
 
 func _run() -> void:
@@ -27,6 +31,8 @@ func _run() -> void:
 		_fail("the picture and timing runs require Forward+ with a display")
 		return
 	build_wait_usec = 180_000_000
+	if args.has("treat"):
+		_treat = Array(str(args["treat"]).to_upper().split(",", false))
 	var ok := await _timings() if args.has("timing") else await _comparison_sheets()
 	await _finish_bench(ok)
 
@@ -93,6 +99,17 @@ func _frame(center: Vector3, radius: float, tilt: float) -> void:
 func _flags(active: Array) -> void:
 	for flag in FLAGS:
 		OS.set_environment("VS_BATTLE_" + flag, "1" if active.has(flag) else "0")
+	OS.set_environment("VS_GAS_WISPS", "1" if active.has("WISPS") else "0")
+
+
+# Issue 3062: the effects the "after" side turns on: --treat when given, else the sheet's own set.
+func _active(own: Array) -> Array:
+	return _treat if not _treat.is_empty() else own
+
+
+# The sheet's own check on an effect runs only when that effect is in the "after" side.
+func _wants(flag: String) -> bool:
+	return _treat.is_empty() or _treat.has(flag)
 
 
 func _advance(frame: int, fire := true) -> void:
@@ -132,7 +149,7 @@ func _pair(name: String, before: Image, after: Image) -> bool:
 
 
 func _comparison_sheets() -> bool:
-	for region in WorldSky.REGION:
+	for region in (WorldSky.REGION if _wants("LUT") else []):
 		_region = region
 		_flags([])
 		if not await _prepare_case():
@@ -173,12 +190,12 @@ func _action_stills(active: bool) -> Dictionary:
 	var rows := {}
 	_region = "deadstar"
 	_station = false
-	_flags(["LENSING", "SHOCKWAVE", "DOF", "SSR"] if active else [])
+	_flags(_active(["LENSING", "SHOCKWAVE", "DOF", "SSR"]) if active else [])
 	if not await _prepare_case():
 		return {}
 	b.env.ssr_enabled = false
 	rows["dead_star_lens"] = await _grab()
-	if active and not b._battle_lens.enabled:
+	if active and _wants("LENSING") and not b._battle_lens.enabled:
 		_fail("the Dead Star lens is outside the capture")
 		return {}
 	b._lens_well = false
@@ -203,7 +220,7 @@ func _action_stills(active: bool) -> Dictionary:
 	if core < 0.0:
 		_fail("the capital death never reached its staged core")
 		return {}
-	if active and not b._battle_lens.enabled:
+	if active and _wants("SHOCKWAVE") and not b._battle_lens.enabled:
 		_fail("the capital shockwave is outside the capture")
 		return {}
 	rows["capital_death"] = await _grab()
@@ -211,7 +228,7 @@ func _action_stills(active: bool) -> Dictionary:
 
 	_region = "world"
 	_station = true
-	_flags(["DECALS"] if active else [])
+	_flags(_active(["DECALS"]) if active else [])
 	var tumble := Rocks.rock_tumble_k
 	Rocks.rock_tumble_k = 0.0 # Keep the same seeded surface facing the camera in both stills.
 	var terrain_ready := await _prepare_case()
@@ -227,7 +244,7 @@ func _action_stills(active: bool) -> Dictionary:
 	if station == null or rocks.is_empty():
 		_fail("the fixture requires installed station_T2 and at least one asteroid")
 		return {}
-	if active and (station.find_children("*", "Decal", true, false).is_empty() or
+	if active and _wants("DECALS") and (station.find_children("*", "Decal", true, false).is_empty() or
 		b.world.find_children("*", "Decal", true, false).is_empty()):
 		_fail("the opt-in fixture installed no terrain scorch decals")
 		return {}
@@ -237,7 +254,7 @@ func _action_stills(active: bool) -> Dictionary:
 	_frame(b.board.hex_world(int(qr[0]), int(qr[1])), 30.0, 0.62)
 	rows["asteroid"] = await _grab()
 	var rules = b.api.R
-	_flags(["DOF"] if active else [])
+	_flags(_active(["DOF"]) if active else [])
 	var podium := Podium.new()
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -275,11 +292,32 @@ func _capital_core() -> float:
 func _timings() -> bool:
 	_region = "deadstar"
 	var samples := {}
-	for mode in ["baseline_a", "ssr", "well", "shock", "baseline_b"]:
-		_flags({"ssr": ["SSR"], "well": ["LENSING"], "shock": ["SHOCKWAVE"]}.get(mode, []))
+	# Issue 3062: one solo GPU timing per post effect; the 1779 modes keep their names and order. Then the render caps
+	# measured lifted (R555, R556: measure then raise): SSR on every faction, SSR at 64 steps, the Glasswright pearl glow
+	# uncapped, the sun shadow atlas at 8192; and "defaults", every approved effect on together (Look.POST_FX_APPROVED).
+	# Each mode also records the video memory in use, so each cap's GPU render time (not total frame time) can be read
+	# against 12.5 ms and its memory against 16 GB.
+	var effect := {"ssr": ["SSR"], "well": ["LENSING"], "shock": ["SHOCKWAVE"], "lut": ["LUT"], "dof": ["DOF"],
+		"decals": ["DECALS"], "wisps": ["WISPS"], "ssr_all": ["SSR"], "ssr_64": ["SSR"], "defaults": Look.POST_FX_APPROVED}
+	var tune_was: Dictionary = Look.tune.duplicate(true)
+	for mode in ["baseline_a", "ssr", "well", "shock", "lut", "dof", "decals", "wisps", "ssr_all", "ssr_64",
+			"pearl_free", "atlas_8192", "defaults", "baseline_b"]:
+		_flags(effect.get(mode, []))
+		Look.tune = tune_was.duplicate(true)
+		if mode == "ssr_all":
+			Look.tune["ssr_hulls"] = ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+		elif mode == "ssr_64":
+			Look.tune["ssr_steps"] = 64
+		elif mode == "pearl_free":
+			var v2: Dictionary = Look.tune.get("v2", {})
+			v2["pearl_glow_cap"] = 8.0
+			Look.tune["v2"] = v2
 		if not await _prepare_case():
+			Look.tune = tune_was
 			return false
-		if mode == "ssr" and not b.env.ssr_enabled:
+		if mode == "atlas_8192":
+			RenderingServer.directional_shadow_atlas_set_size(8192, true)
+		if mode in ["ssr", "ssr_all", "ssr_64"] and not b.env.ssr_enabled:
 			return _fail("half-resolution SSR did not activate")
 		b.cine = "off"
 		var capital_pos: Vector3 = b._pos(_capital)
@@ -306,10 +344,16 @@ func _timings() -> bool:
 			return _fail("missing GPU timestamps or capital core samples in " + mode)
 		if mode in ["well", "shock"] and lens_frames == 0:
 			return _fail("the compositor stayed idle for " + mode)
-		samples[mode] = {"all": _percentiles(gpu), "core": _percentiles(core_gpu), "lens_frames": lens_frames}
+		samples[mode] = {"all": _percentiles(gpu), "core": _percentiles(core_gpu), "lens_frames": lens_frames,
+			"vram_mb": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0}
 		print("[post_fx] ", mode, " ", samples[mode])
 		await _drop_battle()
-	for mode in ["ssr", "well", "shock"]:
+		if mode == "atlas_8192":
+			RenderingServer.directional_shadow_atlas_set_size(4096, true)   # the battle's Max quality size
+	Look.tune = tune_was
+	for mode in samples:
+		if mode.begins_with("baseline"):
+			continue
 		var window := "core" if mode == "shock" else "all"
 		var baseline: float = (samples["baseline_a"][window]["p50_ms"] + samples["baseline_b"][window]["p50_ms"]) * 0.5
 		samples[mode]["delta_p50_ms"] = samples[mode][window]["p50_ms"] - baseline
@@ -317,7 +361,8 @@ func _timings() -> bool:
 	if file == null:
 		return _fail("could not save the timing report")
 	file.store_string(JSON.stringify({"gpu": RenderingServer.get_video_adapter_name(), "seed": SEED,
-		"viewport": [RES.x, RES.y], "camera": 170, "ssr_half_size": true, "modes": samples}, "\t") + "\n")
+		"viewport": [RES.x, RES.y], "camera": 170, "ssr_half_size": true,
+		"targets": {"frame_ms": 12.5, "vram_mb": 16384.0}, "modes": samples}, "\t") + "\n")
 	file.close()
 	return true
 

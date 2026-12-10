@@ -195,6 +195,23 @@ def rod(a, b, r, n=8, r1=None):
     return moved(revolve([(0, r), (L, r if r1 is None else r1)], n, cap0=True, cap1=True), M)
 
 
+def _rivet_stud(a, b, r):
+    """Watertight 4-sided domed rivet/bolt stud from a to b (5 verts, 6 tris vs rod(..., 6)'s 24 tris).
+
+    Replaces over-subdivided 6-sided capped cylinders on sub-pixel rivets and bolt heads while
+    keeping a closed solid for outward normal recalculation and crisp specular bevel facets.
+    """
+    a, b = Vector(a), Vector(b); d = b - a
+    if d.length < 1e-9:
+        return [], []
+    n = d.normalized()
+    u = n.orthogonal().normalized() * r
+    v = n.cross(u).normalized() * r
+    V = [tuple(a - u), tuple(a - v), tuple(a + u), tuple(a + v), tuple(b)]
+    F = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
+    return V, F
+
+
 # ---------------------------------------------------------------------------------------------------- guns
 def barrel(L, cal, brake=True, sleeve=0.32, seg=14):
     """one barrel along +X from x=0 (the breech face of the mantlet): a recoil sleeve, a taper, a muzzle brake, a dark bore"""
@@ -347,7 +364,8 @@ def launch_tube(r, depth, lip=0.18, hood=0.0, bands=2, grille=False, seg=24, wal
     for i in range(nb):
         a = 2 * math.pi * (i + 0.5) / nb
         c, sn = math.cos(a), math.sin(a)
-        p.add('bolt%d' % i, 'mount', 'iron', rod((-r * 0.04, rb * c, rb * sn), (r * 0.06, rb * c, rb * sn), r * 0.045, 6))
+        hx = hood * r * max(0.0, sn) if hood else 0.0
+        p.add('bolt%d' % i, 'mount', 'iron', _rivet_stud((-r * 0.10 + hx, rb * c, rb * sn), (r * 0.06 + hx, rb * c, rb * sn), r * 0.045))
     for i in range(8):
         a = 2 * math.pi * (i + 0.25) / 8
         c, sn = math.cos(a), math.sin(a)
@@ -360,7 +378,7 @@ def launch_tube(r, depth, lip=0.18, hood=0.0, bands=2, grille=False, seg=24, wal
         for j in range(8):
             a = 2 * math.pi * (j + 0.75) / 8
             c, sn = math.cos(a), math.sin(a)
-            p.add('bolt_b%d_%d' % (i, j), 'mount', 'iron', rod((x, rr * c, rr * sn), (x, (rr + r * 0.05) * c, (rr + r * 0.05) * sn), r * 0.05, 6))
+            p.add('bolt_b%d_%d' % (i, j), 'mount', 'iron', _rivet_stud((x, rr * c, rr * sn), (x, (rr + r * 0.05) * c, (rr + r * 0.05) * sn), r * 0.05))
     if grille:
         n = 5
         for i in range(n):
@@ -615,7 +633,7 @@ def claw_arm(segs, w=0.42, hook=1.0, fork=0.45, rivets=4):
         for j in range(rivets):
             x = L * (0.24 + 0.48 * j / max(1, rivets - 1))
             for s_ in (1, -1):
-                p.add('rivet%d%d%d' % (i, j, s_ > 0), 'body', 'iron', moved(rod((x, s_ * w * 0.3 * k1, th * k0 * 1.12), (x, s_ * w * 0.3 * k1, th * k0 * 1.22), th * 0.13, 6), M))
+                p.add('rivet%d%d%d' % (i, j, s_ > 0), 'body', 'iron', moved(_rivet_stud((x, s_ * w * 0.3 * k1, th * k0 * 1.12), (x, s_ * w * 0.3 * k1, th * k0 * 1.22), th * 0.13), M))
         # the ram: a cylinder on the segment's top, its rod reaching back across the joint behind it
         r0 = M @ Vector((-rh * 0.4, 0, th * k0 * 1.9)); r1 = M @ Vector((L * 0.62, 0, th * k1 * 1.35))
         p.add('ram_cyl%d' % i, 'body', 'iron', rod(r0.lerp(r1, 0.42), r1, th * 0.36, 10))
@@ -829,7 +847,7 @@ def bay(w, l, leaves=2):
         f = (k + 0.5) / nr
         for s in (1, -1):
             for (x, y) in (((-l / 2 + l * f), s * (w / 2 + 0.07)), (s * (l / 2 + 0.07), (-w / 2 + w * f))):
-                p.add('rivet%d%s%d' % (k, 'a' if s > 0 else 'b', abs(x) > l / 2), 'body', 'iron', rod((x, y, 0.08), (x, y, 0.115), 0.025, 6))
+                p.add('rivet%d%s%d' % (k, 'a' if s > 0 else 'b', abs(x) > l / 2), 'body', 'iron', _rivet_stud((x, y, 0.08), (x, y, 0.115), 0.025))
     # rotate so +Z is out: the block axis (X) became Z above
     return p
 
@@ -844,10 +862,11 @@ def slit(w, h, depth=0.08):
     return p
 
 
-def plate_slab(bot, nrm, t, bevel=0.25, rivets=True, lift=0.0, rr=0.035):
+def plate_slab(bot, nrm, t, bevel=0.42, rivets=True, lift=0.0, rr=0.035):
     """one armour plate on a hull face: bot = the four corners on the surface (world), nrm = outward normal. A slab of
-    thickness t with a bevelled top edge (bevel as a fraction of t), rivets at the corners; lift raises one corner (a
-    torn patch). Returns (verts, faces) lists for the slab and the rivets."""
+    thickness t with a bold bevelled top edge (bevel as a fraction of t; lifted from 0.25 to 0.42 under issue 1684 for
+    crisper physical seam relief), welded 4-sided corner studs; lift raises one corner (a torn patch).
+    Returns (verts, faces) lists for the slab and the rivets."""
     bot = [Vector(q) for q in bot]; nrm = Vector(nrm)
     mid = sum(bot, Vector()) / 4
     top = []
@@ -861,7 +880,7 @@ def plate_slab(bot, nrm, t, bevel=0.25, rivets=True, lift=0.0, rr=0.035):
     if rivets:
         for i, q in enumerate(top):
             c = q + (mid + nrm * t - q) * 0.16
-            vv, ff = rod(c - nrm * 0.01, c + nrm * rr * 0.8, rr, 6)
+            vv, ff = _rivet_stud(c - nrm * 0.01, c + nrm * rr * 0.85, rr)
             o = len(RV); RV += vv; RF += [tuple(x + o for x in f) for f in ff]
     return (V, F), (RV, RF)
 
@@ -944,7 +963,7 @@ def bow_launcher(tubes=1, r=0.14, reach=1.0, w=None, h=None, depth=0.55, variant
             p.add('band%d_%d' % (i, j), 'body', 'iron', moved(ring_band(xb, r + t, r * 0.3, r * 0.12, seg), M))
             for k in range(6):
                 a = 2 * math.pi * (k + 0.5) / 6; c, sn = math.cos(a), math.sin(a); rr = r + t + r * 0.1
-                p.add('bolt_b%d_%d_%d' % (i, j, k), 'body', 'iron', moved(rod((xb, rr * c, rr * sn), (xb, (rr + r * 0.08) * c, (rr + r * 0.08) * sn), r * 0.06, 6), M))
+                p.add('bolt_b%d_%d_%d' % (i, j, k), 'body', 'iron', moved(_rivet_stud((xb, rr * c, rr * sn), (xb, (rr + r * 0.08) * c, (rr + r * 0.08) * sn), r * 0.06), M))
         exits.append(dict(pos=P((xm + 0.01, yo, zo)), axis=D((1, 0, 0)), radius=r))
     if tubes == 1:
         # the long tube's brace: a strut from the housing brow to a clamp collar two thirds out, and a blast collar at the housing
@@ -959,7 +978,7 @@ def bow_launcher(tubes=1, r=0.14, reach=1.0, w=None, h=None, depth=0.55, variant
     for k in range(nb):
         f = (k + 0.5) / nb; ang = 2 * math.pi * f
         y = (pw - 0.05) * max(-1.0, min(1.0, 1.4 * math.cos(ang))); z = (ph - 0.05) * max(-1.0, min(1.0, 1.4 * math.sin(ang)))
-        p.add('bolt%d' % k, 'mount', 'iron', rod((0.04, y, z), (0.08, y, z), 0.025, 6))
+        p.add('bolt%d' % k, 'mount', 'iron', _rivet_stud((0.04, y, z), (0.08, y, z), 0.025))
     p.fit = dict(exits=exits, housing=dict(hw=hw, hh=hh, depth=depth))
     return p
 

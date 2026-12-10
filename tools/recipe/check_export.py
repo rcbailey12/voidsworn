@@ -62,6 +62,39 @@ import destruct_v2 as DESTRUCT_V2  # noqa: E402 (issue 2404: the v2 payload's ch
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4, MAT4=16)
 
+
+CHORUS_SHELL_OPT_OUT = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5', 'A1', 'A2', 'A3', 'A3b')
+
+
+def chorus_shell_problems(ship, code, flank_seats, src=None, env=None, install=False):
+    """Issue 3018 run 3: the approved C1+A3b grown satin shell is the Chorus default. The B21_11 final bake on main
+    414b0fef silently built the old shell (no switch set, "turrets": []). A Chorus export fails here unless its stage 5
+    built the grown shell and the satin stack, and B21_11 unless it carries its six grown flank sac turrets. Only a
+    named private comparison (R209_LOOK_VARIANT, preview root only) may build another shell, and never for an install:
+    install=1 (stage 7's installer) needs the stage 5 log (src=) to show the kit default, not a named preview."""
+    env = os.environ if env is None else env
+    if ship.get('faction') != 'chorus':
+        return []
+    if not install and env.get('R209_LOOK_VARIANT', '') in CHORUS_SHELL_OPT_OUT:
+        return []
+    probs = []
+    if install and not src:
+        return [f'{code}: a Chorus install needs its stage 5 job folder (src=) to prove the grown shell and satin stack (issue 3018)']
+    if code == 'B21_11' and sorted(flank_seats) != list(range(1, 7)):
+        probs.append(f'B21_11 has {len(flank_seats)} grown flank sac turrets, not 6: the Chorus default C1+A3b shell did not build (issue 3018)')
+    if src:
+        log = os.path.join(src, 'log_bake.txt')
+        text = open(log, encoding='utf-8', errors='replace').read() if os.path.isfile(log) else ''
+        stem = ship['ship']
+        shell = (f'[3018] {stem} C1+A3b armour' in text) or (code == 'B21_11' and '[2878] B21_11 C1+A3b armour' in text)
+        paint = (f'[3018] {stem} Chorus default C1+A3b satin stack' in text) or (
+            not install and '[2878] B21_11 C1+A3b preview stack' in text)
+        if not (shell and paint):
+            probs.append(f'{code}: the stage 5 bake log ({log}) does not show the Chorus grown shell and satin stack (issue 3018)')
+        if install and re.search(r'\[2878\] \S+ \S+ preview stack', text):
+            probs.append(f'{code}: the stage 5 bake was a named look preview ({log}); rebake with R209_LOOK_VARIANT unset to install (issue 3018)')
+    return probs
+
 def accessor(g, blob, i):
     a = g['accessors'][i]; bv = g['bufferViews'][a['bufferView']]; dt = np.dtype(CT[a['componentType']]); nc = NC[a['type']]
     o = bv.get('byteOffset', 0) + a.get('byteOffset', 0); stride = bv.get('byteStride') or dt.itemsize * nc
@@ -497,6 +530,28 @@ def main():
             row['bomb_tube'] = tube
             if not tube['ok']:
                 probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}) and is not the centre of an open bomb tube: {tube["why"]}')
+        elif 'iris' in extras or 'iris_exit' in extras:
+            # The fixed socket frame stays fitted to the legacy lance. The
+            # visual muzzle must meet its own inset, animated blade mesh.
+            blades = [c for c in kids if nodes[c].get('name') == extras.get('iris')]
+            e = np.asarray(extras.get('iris_exit', []), dtype=float)
+            if (fac != 'ithar' or not m or m.group(2, 3) != ('pulsar', 'F') or under is not None or
+                    len(blades) != 1 or e.shape != (3,) or not np.isfinite(e).all()):
+                probs.append(f'{nm}: incomplete fixed bow Iris')
+            else:
+                bn = nodes[blades[0]]
+                bm = g.get('meshes', [])[bn['mesh']] if 'mesh' in bn else {}
+                if bm.get('extras', {}).get('targetNames') != ['IrisOpen'] or bn.get('extras', {}).get('gw_iris') != extras.get('socket'):
+                    probs.append(f'{nm}: no matching IrisOpen blade mesh')
+                else:
+                    mat = WM[blades[0]]
+                    pos = mat[:3, :3] @ e + mat[:3, 3]
+                    ix = [pr['attributes']['POSITION'] for pr in bm['primitives']]
+                    dist = min(float(np.linalg.norm(accessor(g, blob, i) @ mat[:3, :3].T + mat[:3, 3] - pos,
+                                                    axis=1).min()) for i in ix)
+                    row['iris_off_mesh'] = round(dist, 5)
+                    if dist > TOL:
+                        probs.append(f'{nm}: Iris exit is {dist:.4f} off the mesh of its blades (limit {TOL:.4f})')
         elif d > TOL: probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f})')
         if m:
             slot, wk, arc = int(m.group(1)), m.group(2), m.group(3); count['gun'] = count.get('gun', 0) + 1
@@ -568,19 +623,26 @@ def main():
                     moving.append(c)
             skin = g.get('skins', [])[nodes[moving[0]]['skin']] if len(moving) == 1 and 'skin' in nodes[moving[0]] else {}
             names = {nodes[j].get('name') for j in skin.get('joints', [])}
-            if code != 'B21_11' or len(mz) != 1 or names != {ex['skin_bone'], ex.get('skin_anchor')} or not 30 <= ex.get('skin_yaw', 0) <= 40:
-                probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and one fitted mouth')
-            flank_seats.append(ex.get('flank_seat', 0))
-            for c in mz:
-                point = nodes[c]; hx = point.get('extras') or {}
-                f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
-                if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
-                        or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
-                    probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
-                flank_muzzles.append(c)
-            tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
-            continue
-        has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
+            joints_ok = names == {ex['skin_bone'], ex.get('skin_anchor')} and len(skin.get('joints', [])) == 2
+            if ex.get('skin_role') != 'weapon':
+                if code != 'B21_11' or len(mz) != 1 or not joints_ok or not 30 <= ex.get('skin_yaw', 0) <= 40:
+                    probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and one fitted mouth')
+                flank_seats.append(ex.get('flank_seat', 0))
+                for c in mz:
+                    point = nodes[c]; hx = point.get('extras') or {}
+                    f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
+                    if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
+                            or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
+                        probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
+                    flank_muzzles.append(c)
+                tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
+                continue
+            has_mesh = joints_ok and nodes[moving[0]].get('name') == nm + '_turn'
+            # R1B and R2B still identify the run 2 comparison exports.
+            if fac != 'ithar' or ex.get('weapon_skin') not in ('R1B', 'R2B', 'ribbon_knot') or ex.get('skin_yaw') != 180.:
+                probs.append(f'{nm}: invalid tracking ribbon rig')
+        else:
+            has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
         trows.append(dict(name=nm, extras=ex, has_mesh=has_mesh, muzzles=len(mz)))
         d = float(tri_dist(p, A, B, C).min())
         if d > TOL: probs.append(f'{nm}: its pivot is {d:.4f} off the mesh (limit {TOL:.4f}): the turret must turn about its own ring')
@@ -593,6 +655,7 @@ def main():
     if flank_seats and (sorted(flank_seats) != list(range(1, 7)) or set(flank_muzzles) != {
             i for i, n in hps if (n.get('extras') or {}).get('weapon') == 'tendril'}):
         probs.append('B21_11 needs six unique flank seats and no tendril points away from their mouths')
+    probs += chorus_shell_problems(ship, code, flank_seats, kw.get('src'), install=kw.get('install') == '1')
     probs += HP_CONTRACT.turret_problems(trows)
     marked = set(g.get('asset', {}).get('extras', {}).get('turrets_marked') or [])
     for e in ship.get('parts', []):

@@ -94,6 +94,8 @@ var out := ""
 var vp: SubViewport
 var world: Node3D
 var env: Environment
+var moment_key: DirectionalLight3D
+var moment_key_bias: Vector2
 var cam
 var fx
 var wld = null
@@ -172,6 +174,17 @@ func _run() -> void:
 		get_tree().quit(2)
 		return
 	cfg = parsed
+	# Issue 3018 run 8: a rows file that judges the layered effects (the Chorus rupture death, issue 3019) says so with
+	# "layer_split": "all" (or a comma list). A run without those layers on draws the retired legacy effects instead and
+	# would be judged as if it were the real look (FINAL3018R7 did), so it stops here before anything is drawn.
+	var need_ls := str(cfg.get("layer_split", "")).strip_edges().to_lower()
+	if not need_ls.is_empty():
+		var want: Array = LSPLIT.LAYERS.duplicate() if need_ls == "all" else Array(need_ls.split(",", false)).map(func(x): return str(x).strip_edges())
+		var missing: Array = want.filter(func(l): return not LSPLIT.on(l))
+		if not missing.is_empty():
+			print("LOOK_BENCH_FAILED the rows file needs layer split %s, but these layers are off: %s (set VS_LAYER_SPLIT=%s)" % [need_ls, ", ".join(missing), need_ls])
+			get_tree().quit(4)
+			return
 	# Issue 426: a capital flash is 423 px, taller than the usual 216 px crop. Keep full source pixels at camera 170.
 	# Single hits and longer windows make the flash/body clocks measurable without the next shell hiding them.
 	if args.has("rebake"):
@@ -217,7 +230,7 @@ func _run() -> void:
 			return
 		W = HERO_SIZE.x
 		H = HERO_SIZE.y
-	var needed: Array = [] if part == "build" else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
+	var needed: Array = [] if part in ["build", "sky_hdr"] else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
 	if part == "anchors":
 		needed = cfg.get("rows", []).map(func(row: Dictionary): return str(row.get("code", "")))
 	for code in needed:
@@ -244,6 +257,8 @@ func _run() -> void:
 		# Keep the diagnostic out of standing capture and off the game's export path.
 		var overlay = load("res://bench/anchor_overlay.gd").new()
 		failed = await overlay.capture(self)
+	if part == "sky_hdr":
+		await _sky_hdr_part()
 	report["pipelines_compiled"] = _pipelines()
 	report["late_shaders_after_warmup"] = HULL.late_shader_count()
 	report["late_shader_names"] = HULL.late_shader_names()
@@ -352,6 +367,8 @@ func _setup_view() -> void:
 	# effects keep quality max. The PC never passes it.
 	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
+	moment_key = key
+	moment_key_bias = Vector2(key.shadow_bias, key.shadow_normal_bias)
 	key_light = key
 	cam = CAMRIG.new()
 	world.add_child(cam)
@@ -409,6 +426,15 @@ func _hex(q: int, r: int) -> Vector3:
 	return Vector3(HEX_W * (q + r / 2.0), 0, 1.5 * HEX_S * r)
 
 
+# Issue 3062: the bench's key light (the first plain DirectionalLight3D _setup_view adds; the fill is the second, the rim
+# lights carry a script), handed to the world so LOOK.landmark_rig lights the bench as the battle is lit.
+func _bench_key() -> DirectionalLight3D:
+	for c in world.get_children():
+		if c is DirectionalLight3D and c.get_script() == null and not String(c.name).begins_with("Look"):
+			return c as DirectionalLight3D
+	return null
+
+
 # Build the world twice: the first build bakes the sky and planet (seconds on the PC, cached after); then wait for the
 # frame grid; then the second build reuses the bakes inside one frame, and a fixed 120 frames pass. So the shader clock
 # (TIME) and the world's own clocks (world_living's storm and gas) stand at the same values on every run.
@@ -427,7 +453,8 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
+			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7,
+			"key_light": _bench_key()})   # issue 3062: the board's landmark aims the key, fill and rim, as in the battle
 		if args.has("battle-grade"):
 			LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))
 		if pass_i == 0:
@@ -501,7 +528,7 @@ func _clear() -> void:
 		if fx.has_method("clear_wreck"):
 			fx.clear_wreck(str(id))
 	for n in world.get_children():
-		if n is Node3D and String(n.name).begins_with("ship_"):
+		if n is Node3D and (String(n.name).begins_with("ship_") or String(n.name) == "prop_board"):
 			world.remove_child(n)
 			n.queue_free()
 	A = null
@@ -724,7 +751,13 @@ func _fleet_part() -> void:
 	var codes: Array = []
 	for key in HT.AI_HULLS:
 		codes.append([str(key), str(HT.AI_HULLS[key])])
+	# Issue 3062: --fleet-skies world and --fleet-codes C14s_23,O1_37 draw only those skies and hulls. The file numbers
+	# stay those of the whole sheet, so a frame box measured on a full run (12_C14s_23__c26.png) names the same frame.
+	var only_skies: Array = Array(str(args.get("fleet-skies", "")).split(",", false))
+	var only_codes: Array = Array(str(args.get("fleet-codes", "")).split(",", false))
 	for sky in SKIES:
+		if not only_skies.is_empty() and not only_skies.has(str(sky[0])):
+			continue
 		var terrain := {}
 		if bool(sky[2]):
 			for k in STORM_HEXES:
@@ -735,6 +768,9 @@ func _fleet_part() -> void:
 		DirAccess.make_dir_recursive_absolute(d)
 		var n := 0
 		for fc in codes:
+			if not only_codes.is_empty() and not only_codes.has(str(fc[1])):
+				n += 1
+				continue
 			_clear()
 			seed(2070)
 			fx.rng.seed = 11
@@ -813,6 +849,7 @@ func _moments_part() -> void:
 				return
 		_save_report()
 	_clear()
+	_reset_moment_probe()
 
 
 func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
@@ -863,6 +900,19 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	anchors["flight"] = t_ev + lerpf(fire, float(impacts[0]), 0.5)
 	var focus := muzzle
 	var shot_focus := str(row["shot_focus"])
+	if shot_focus == "aperture_front":
+		var points: Array[Node] = A.find_children("hp_w%d_*" % int(row["slot"]), "Node3D", true, false)
+		if points.size() != 1 or int(res["muzzles"][0].get("tur", -1)) != -1:
+			return _fail_moment(id, r, "front aperture framing needs one fixed socket in this slot")
+		var forward := -(points[0] as Node3D).global_basis.z.normalized()
+		var side := forward.cross(Vector3.UP).normalized()
+		var eye := (forward + side * 0.42 + Vector3.UP * 0.30).normalized()
+		cam.a = atan2(-eye.z, eye.x)
+		cam.b = acos(eye.y)
+		cam.r = r
+		cam.t = muzzle
+		cam.snap()
+		return true
 	if shot_focus == "ordnance" or shot_focus == "intercept":
 		var rounds: Array = fx.dstate.get("proj", [])
 		if rounds.is_empty():
@@ -880,6 +930,57 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 		focus = muzzle.lerp(res["points"][0], float(row.get("flight_focus", 0.5)))
 	_cam(focus, r)
 	return true
+
+
+func _reset_moment_probe() -> void:
+	moment_key.shadow_bias = moment_key_bias.x
+	moment_key.shadow_normal_bias = moment_key_bias.y
+	vp.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+
+
+# Scope the diagnostic to this bench row. Keep the original color pass in the
+# front-faces case, and draw a separate caster with the same rig and transform.
+func _moment_shadow_probe(mode: String) -> Array[Array]:
+	var casters: Array[Array] = []
+	if mode == "high_bias":
+		moment_key.shadow_bias = maxf(moment_key_bias.x * 2.5, 0.15)
+		moment_key.shadow_normal_bias = maxf(moment_key_bias.y * 2.0, 2.0)
+	elif mode == "normals":
+		vp.debug_draw = Viewport.DEBUG_DRAW_NORMAL_BUFFER
+	elif mode == "no_ship_shadows" or mode == "front_face_shadows":
+		for candidate in A.meshes:
+			var source := candidate as MeshInstance3D
+			if source == null or source.mesh == null or not source.is_visible_in_tree():
+				continue
+			if source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				continue
+			if mode == "no_ship_shadows":
+				source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
+			var materials: Array[BaseMaterial3D] = []
+			for i in source.mesh.get_surface_count():
+				var original := source.get_active_material(i) as BaseMaterial3D
+				if original == null:
+					break
+				var single := original.duplicate() as BaseMaterial3D
+				single.cull_mode = BaseMaterial3D.CULL_BACK
+				materials.append(single)
+			if materials.size() != source.mesh.get_surface_count():
+				continue
+			var caster := MeshInstance3D.new()
+			caster.mesh = source.mesh
+			caster.skin = source.skin
+			caster.layers = source.layers
+			caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			source.add_child(caster)
+			var rig := source.get_node_or_null(source.skeleton) as Skeleton3D
+			if rig != null:
+				caster.skeleton = caster.get_path_to(rig)
+			for i in materials.size():
+				caster.set_surface_override_material(i, materials[i])
+			source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			casters.append([source, caster])
+	return casters
 
 
 # Issue 3019 run 7: "crit_all" makes every shot of a crit row a heavy hit (run 6's rows left shots 2 and 3 as plain
@@ -1089,6 +1190,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
 	_clear()
+	_reset_moment_probe()
 	var deadstar := bool(row.get("deadstar", false))
 	if deadstar != moment_deadstar:
 		await _moment_world(deadstar)
@@ -1384,6 +1486,30 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			"sec": {"eng": {"hp": 10, "max": 100}, "mid": {"hp": 10, "max": 100}, "prow": {"hp": 10, "max": 100}}})
 	elif what == "build_d":
 		_build_d(row, str(row["event"]))
+	elif what == "station_fall":
+		# Issue 3303: fall a real 19-hex board station so look_bench captures station-loss cores at cams 170 and 26.
+		var st_kind := str(row.get("station_kind", "ring"))
+		var board: Node3D = _prop_board({}, [{"kind": "station", "cells": _bench_disk(2)}], {}, [], st_kind)
+		var st_node: Node3D = null
+		for n in board.find_children("*", "Node3D", true, false):
+			if n.has_meta("station_T2"):
+				st_node = n
+				break
+		if st_node == null:
+			for n in board.find_children("*", "Node3D", true, false):
+				if n.has_meta("station_kind") or n.name.begins_with("StationDock"):
+					st_node = n
+					break
+		if st_node == null:
+			return _fail_moment(id, r, "station_fall found no board station")
+		if is_instance_valid(A): A.visible = false
+		if is_instance_valid(T): T.visible = false
+		focus = st_node.global_position
+		_cam(focus, r)
+		for k in 4:
+			await _step()
+		t_ev = fx.now
+		fx.station_fall(st_node, str(row.get("station_faction", tgt[0])))
 	elif what == "wisp":
 		# Isolate the real turret/mount/nozzle picture without a nearby full wound or a spark hiding it.
 		var target = fx.ship("T")
@@ -1421,6 +1547,21 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var also: Array = row.get("also", [])
 	if what == "volley" and row.has("shot_focus") and not _frame_moment_volley(row, res, anchors, r):
 		return false
+	var shadow_probe := str(row.get("shadow_probe", ""))
+	if shadow_probe not in ["", "no_ship_shadows", "high_bias", "front_face_shadows", "normals"]:
+		return _fail_moment(id, r, "unknown shadow probe " + shadow_probe)
+	var casters := _moment_shadow_probe(shadow_probe)
+	if shadow_probe == "front_face_shadows" and casters.is_empty():
+		return _fail_moment(id, r, "no standard ship casters for the shadow face comparison")
+	var iris: MeshInstance3D
+	var iris_state := str(row.get("aperture_state", ""))
+	if not iris_state.is_empty():
+		for point in fx.ship("A").hull.points["gun"]:
+			if point["slot"] == int(row["slot"]) and point.has("iris"):
+				iris = point["iris"]
+				break
+		if iris == null or iris_state not in ["closed", "open"]:
+			return _fail_moment(id, r, "aperture state check needs a fixed Iris and an open or closed row")
 	var wins: Array = []
 	var total := 0
 	for wv in row.get("windows", [["impact", -0.07, 12]]):
@@ -1576,6 +1717,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				preload("res://bench/wreck_pixel_dump.gd").dump(self, vp, "%s/%s__c%d_w%d" % [OS.get_environment("VS_LB_DUMP"), id, int(r), wi])
 			var img := _grab() if keep and not headless else null
 			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
+			if iris != null:
+				var weight := iris.get_blend_shape_value(iris.find_blend_shape_by_name(&"IrisOpen"))
+				if not iris.is_visible_in_tree() or (weight < 0.99 if iris_state == "open" else weight > 0.01):
+					return _fail_moment(id, r, "Iris %s is not visibly %s (blend %.3f)" % [iris.name, iris_state, weight])
+				sample["aperture"] = {"node": str(iris.name), "open_weight": weight}
 			if track_sacs and flank_verified > 0 and first_shot_still.is_empty() and bool(row.get("flank_first_shot_still", false)) \
 					and int(r) == int(row.get("flank_sac_still_camera", -1)) and keep and not headless:
 				var name := "%s__c%d__first_shot.png" % [id, int(r)]
@@ -1646,6 +1792,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			T.global_position = start_pos + offset
 			_cam(focus + offset, r)
 		await _step()
+		for pair in casters:
+			var source: MeshInstance3D = pair[0]
+			var caster: MeshInstance3D = pair[1]
+			for i in source.get_blend_shape_count():
+				caster.set_blend_shape_value(i, source.get_blend_shape_value(i))
 		if hit_probe != null: hit_probe.sample_hit_origins(cam, fx, hit_ship)
 		guard += 1
 	if hit_probe != null and not hit_probe.finish_hit_origins(cam, hit_ship):
@@ -1940,3 +2091,8 @@ func _props_part() -> void:
 	world.remove_child(gy)
 	gy.queue_free()
 	_clear()
+
+
+# Issue 3539 / 1502 run 2: opt-in SKY-C HDR probe isolated in sky_hdr_probe.gd so picture look_bench stays shared.
+func _sky_hdr_part() -> void:
+	await load("res://bench/sky_hdr_probe.gd").run(self)
