@@ -1,4 +1,43 @@
 # R336 PC cleanup. PowerShell 5.1. With no trigger, preview cleanup only.
+# Issue 3475: redirect empty, relative, or checkout-local LOCALAPPDATA/PSModuleAnalysisCachePath to TEMP so child PowerShell runs never write tools\pc\Microsoft\Windows\PowerShell\ModuleAnalysisCache.
+function Set-JanitorSafeProfileEnv($scriptDir) {
+  $tempRoot = if ($env:PC_RUN_TEMP) { $env:PC_RUN_TEMP } else { [IO.Path]::GetTempPath() }
+  $tempRoot = $tempRoot.TrimEnd('\', '/')
+  $roots = [Collections.Generic.List[string]]::new()
+  if ($scriptDir) {
+    $sAbs = [IO.Path]::GetFullPath($scriptDir).TrimEnd('\', '/')
+    $roots.Add($sAbs)
+    $parent1 = Split-Path -Parent $sAbs
+    if ($parent1) {
+      $repoRoot = Split-Path -Parent $parent1
+      if ($repoRoot -and (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
+        $roots.Add([IO.Path]::GetFullPath($repoRoot).TrimEnd('\', '/'))
+      }
+    }
+  }
+  foreach ($pair in @(
+    @{ Name = 'LOCALAPPDATA'; Fallback = (Join-Path $tempRoot 'voidsworn-janitor-localappdata') }
+    @{ Name = 'PSModuleAnalysisCachePath'; Fallback = (Join-Path $tempRoot 'voidsworn-janitor-ModuleAnalysisCache') }
+  )) {
+    $val = [Environment]::GetEnvironmentVariable($pair.Name)
+    $needsRedirect = [string]::IsNullOrWhiteSpace($val)
+    if (-not $needsRedirect) {
+      try {
+        $needsRedirect = -not [IO.Path]::IsPathRooted($val)
+        if (-not $needsRedirect) {
+          $abs = [IO.Path]::GetFullPath($val).TrimEnd('\', '/')
+          foreach ($r in $roots) {
+            if ($abs -ieq $r -or $abs.StartsWith($r + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+              $needsRedirect = $true; break
+            }
+          }
+        }
+      } catch { $needsRedirect = $true }
+    }
+    if ($needsRedirect) { [Environment]::SetEnvironmentVariable($pair.Name, $pair.Fallback) }
+  }
+}
+Set-JanitorSafeProfileEnv $PSScriptRoot
 . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 . (Join-Path $PSScriptRoot 'janitor_salvage.ps1')
 . (Join-Path $PSScriptRoot 'janitor_neon.ps1')
@@ -7,6 +46,7 @@
 . (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
 . (Join-Path $PSScriptRoot 'janitor_shared_godot.ps1')
+. (Join-Path $PSScriptRoot 'janitor_ephemeral.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -1133,6 +1173,8 @@ function Invoke-FinishedOutputCleanup($dryRun, $limit) {
         }
         Remove-ProvenOutputFiles $dir $files
         $size = $size.Replace('would be freed', 'freed')
+      } elseif ($null -ne $script:dryRemovedOutputPaths) {
+        $null = $script:dryRemovedOutputPaths.Add($dir.FullName)
       }
       Add-WouldFree $stats
       Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $($dir.FullName) ($size; $($row.Kind): $why)"
@@ -1257,7 +1299,7 @@ function Write-FolderTime($dir, $since) {
 }
 function Write-CleanupKinds($mode) {
   $rows = @(foreach ($kind in (@('relayed jobs and pictures','Neon T3','Codex sandbox','other existing cleanup') +
-      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' } | Sort-Object))) {
+      @($script:freedByKind.Keys | Where-Object { $_ -like 'deep *' -or $_ -like 'finished *' -or $_ -eq 'ephemeral' } | Sort-Object))) {
     "cleanup $mode - $kind - {0:N3} GB ($([long]$script:freedByKind[$kind]) bytes)" -f ([long]$script:freedByKind[$kind] / 1GB)
   })
   foreach ($row in $rows) { Log $row }
@@ -2480,7 +2522,8 @@ if ($trigger -eq '--after-export') {
     Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
     $script:log = Open-JanitorLog $root
     $now = [DateTime]::UtcNow
-    if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+    if ($test -and $env:PC_TEST_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime }
+    elseif ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
     Log "janitor --after-export at $($now.ToString('o'))"
     if (Cleanup-Paused) { Log 'janitor skipped during the PC pause'; exit 0 }
     $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0; $script:freedByKind = @{}
@@ -2513,7 +2556,8 @@ $reportDisk = $false; $startedScan = $false
 try {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   if (-not $dryRun) { $script:log = Open-JanitorLog $root }
-  if ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
+  if ($test -and $env:PC_TEST_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_NOW, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime }
+  elseif ($test -and $env:PC_TEST_JANITOR_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_JANITOR_NOW).UtcDateTime }
   $mode = if ($dryRun) { 'dry run' } elseif ($automatic) { $trigger } else { 'manual' }
   Log "janitor $mode at $($now.ToString('o'))"
   if (-not $dryRun) { Log "janitor script: $PSCommandPath" }
@@ -2595,9 +2639,12 @@ try {
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
   $script:finishedOutputHolds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $script:dryRemovedOutputPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   if (-not (Test-DeepTarget)) {
     Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
+    Invoke-RelayStageCleanup $dryRun $capSeconds
+    Invoke-EphemeralCleanup $dryRun $mirror $capSeconds
   }
   # Neon can free several GB per checkout. Give it time before the deep scan uses the run budget.
   $script:cleanupKind = 'Neon T3'
@@ -2715,10 +2762,12 @@ try {
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
   }
-  # Issue 3192: its own logged step after every scan, outside the scan budget. Previews until the Board's switch file.
+  # Issue 3192 / 3397: local mirror trims after every scan, outside the scan budget. Each mirror has its own switch file.
   if ($dryRun -or $trigger -in @('--nightly','--live')) {
     try { Invoke-RelayMirrorTrim $dryRun }
     catch { Log "relay mirror trim skipped: $($_.Exception.Message)" }
+    try { Invoke-RelayMirrorTrim $dryRun -Second }
+    catch { Log "relay2 mirror trim skipped: $($_.Exception.Message)" }
   }
   # Dec 7 2026: voidsworn-relay-2's size every run; its retention prune with the trim (previews until the Board's switch).
   Write-Relay2Size

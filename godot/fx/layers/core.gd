@@ -18,6 +18,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const MERIDIAN := preload("res://fx/layers/meridian.gd")
 
 const FLAME := 0.0
 const GLASS := 1.0
@@ -334,7 +335,7 @@ static func warm_mats(fx) -> Array:
 	var m := _material(fx, "sunward_hit")
 	m.set_shader_parameter("born", fx.now)
 	m.set_shader_parameter("intensity", 0.01)
-	return [m] + RUPTURE.warm_mats(fx, ["tissue_tear"])
+	return [m] + MERIDIAN.warm_mats(fx) + RUPTURE.warm_mats(fx, ["tissue_tear"])
 
 
 # Issue 3019 run 4: the tear at the split is a spill of broken tissue chunks out of the gap, not one flat strand card.
@@ -481,6 +482,10 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
 		station := false) -> void:
 	if not station and (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
+	# Issue 3139 (Neon 3116 Gap A): a dying Meridian hull pops as its baked capacitor pop, never the GUTTER glow ball.
+	if MERIDIAN.active(src):
+		MERIDIAN.pop(fx, src, p, n, at, soft, frame, beat)
+		return
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
 	var vel: Vector3 = src.get_meta("death_velocity", Vector3.ZERO) * 0.5 if src != null else Vector3.ZERO

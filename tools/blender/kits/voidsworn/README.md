@@ -85,3 +85,18 @@ Scale hooks with unchanged defaults (the flagship builds the same, its fit check
 `plate_slab(sink=, inmax=)`, `vent(fr=)`, `slit(fr=)`; the louvre's back plate and the slit's pane now stay behind the slats and
 frame on a small part. `launcher` is a machine (it rides whole with one piece).
 
+## Warm identity on forged scale (R548, issue 2910)
+
+The charcoal iron hull and forged scale cladding (chevron lames, lapped clinker courses, clean bands, edge rails, domed rivets)
+stay dominant. Real forged metal trim (`sun_gold`, rough 0.26, metal 0.92) seats on selected clinker course lips, deck and chine
+edge rails, collar band crowns, and radiator fin caps. Rougher aged forged bronze (`sun_bronze`, rough 0.41, metal 0.88) builds
+the raised dorsal eight-point sun-disc crest, capital rib buttresses, and Hearth's hangar lintel and jamb trim. Warm amber
+emissives (`sun_window`, peak 0.70; `sun_tip`, peak 0.78; both under the 0.80 glow threshold with no blue over green) light the
+symmetric flank window clusters, radiator cap markers, and Hearth's flight-gallery approach lamps. All fixtures seat on the real
+skin after keep-outs and anchors are placed, without moving hard points or adding flat colour bands (R523, R558).
+
+Hammer (`V17_37`) reads by its five stepped gold-capped stern radiator spires with amber crown lights above a large central
+dorsal bronze sun crest. Hearth (`V18_51`) reads by its forged bronze and gold hangar lintel framing the dark flight bay with
+eleven recessed amber approach lights per side.
+
+

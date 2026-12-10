@@ -66,8 +66,8 @@ def sac_mouth(a, b):
 
 
 def flank_relief(point, seats):
-    """Rounded sac crowns on the run 9 roots, all in the loft's own skin."""
-    lift, damp, carry, skin, mouth = Vector((0, 0, 0)), 0., 0., 0., 0.
+    """Rounded sac crowns on the run 9 roots framed by sculpted chitin shoulder-hood collars."""
+    lift, damp, carry, skin, mouth, hood = Vector((0, 0, 0)), 0., 0., 0., 0., 0.
     for centre, n, u, v, radius in seats:
         d = (point - centre) / radius
         depth = d.dot(n)
@@ -83,6 +83,27 @@ def flank_relief(point, seats):
         # behind the sac without following the crown as a concentric ring.
         tail = (a + .37 + .26 * b) / 1.40
         root = max(0., 1 - tail * tail - ((b - .18) / 1.06) ** 2) ** 2
+
+        # Issue 3551 r2: sculpted ribbed chitin armor shoulder-hood collar arching over
+        # the upper-forward socket rim (outside the moving flank_sac_region boundary r=1.48
+        # so #2958 flank-sac turret tracking sweeps clear with zero interference).
+        r_mark = math.hypot(a + .12, b + .10)
+        hood_val = 0.
+        if 1.28 < r_mark < 2.08:
+            ang_c = math.atan2(b + .10, a + .12)
+            # Strongest across upper-dorsal and forward shoulder face of the sac socket.
+            upper_fwd = ease((math.sin(ang_c) + .25) / .55) * (.55 + .45 * ease((math.cos(ang_c) + .55) / .85))
+            if upper_fwd > 1e-4:
+                # Stepped overhanging chitin brow arch + inner socket crease groove + radial ribs.
+                cowl_arch = math.exp(-((r_mark - 1.66) / .17) ** 2)
+                cowl_groove = math.exp(-((r_mark - 1.46) / .085) ** 2)
+                ribs = 1. + .26 * math.sin(9. * ang_c)
+                hood_lift = (.145 * cowl_arch * ribs - .060 * cowl_groove) * upper_fwd
+                lift += n * (radius * facing * hood_lift)
+                hood_val = facing * upper_fwd * cowl_arch
+                damp = max(damp, facing * upper_fwd * cowl_groove * .92)
+                hood = max(hood, hood_val)
+
         if not (lobe or root):
             continue
         # Wrinkles start in the body, cross the thick root, and peter out on
@@ -110,7 +131,7 @@ def flank_relief(point, seats):
         # body colour at the root, with no painted edge or separate zone.
         skin = max(skin, facing * ease(lobe) * ease((.43 - t) / .88))
         mouth = max(mouth, facing * hollow)
-    return lift, damp, carry, skin, mouth
+    return lift, damp, carry, skin, mouth, hood
 
 
 def small_roots(K):
@@ -121,21 +142,35 @@ def small_roots(K):
 def root_relief(point, roots):
     lift = Vector((0, 0, 0))
     damp = 0.
+    collar = 0.
     for centre, normal, radius in roots:
         d = point - centre
-        if d.length < radius * 1.8:
+        if d.length < radius * 2.1:
             along = (Vector((1, 0, 0)) - normal * normal.x).normalized()
             a, b = d.dot(along) / radius, d.dot(normal.cross(along)) / radius
             across = math.hypot(.73 * a, b + .21 * a)
             cup = ease(1 - across / .72)
-            lift += normal * (.20 * ease(1 - across / 1.45) - .23 * cup)
+            # Crisp raised chitin socket collar around each siphon orifice (outside exhaust cone).
+            rim_c = math.exp(-((across - 1.42) / .20) ** 2)
+            ang = math.atan2(b, a)
+            rib = 1. + .20 * math.sin(6. * ang)
+            lift += normal * (.22 * ease(1 - across / 1.45) + .028 * rim_c * rib - .25 * cup)
             damp = max(damp, cup)
-    # A long muscle bed under the boarding tendrils. Bury the ends of the
-    # stock tendon roots rather than letting them sit on top of the crest.
+            collar = max(collar, rim_c)
+    # A sculpted armored collar bed under the boarding tendrils. Bury the ends of the
+    # stock tendon roots rather than letting them sit on top of the crest, while keeping
+    # the outboard bolster clear of the outward-sweeping tendril bases.
     x, y, z = point
     if z > .48:
-        lift.z += .16 * ease((x + 3.78) / .68) * ease((-.71 - x) / .50) * ease(1 - abs(y) / .58)
-    return lift, damp
+        mane_env = ease((x + 3.85) / .68) * ease((-.65 - x) / .50)
+        if mane_env > 0.:
+            bed = ease(1 - abs(y) / .58)
+            bolster = math.exp(-((abs(y) - .86) / .14) ** 2) * (1. + .24 * math.sin(5.2 * x))
+            bolster_groove = math.exp(-((abs(y) - .66) / .09) ** 2)
+            lift.z += mane_env * (.16 * bed + .045 * bolster - .044 * bolster_groove)
+            damp = max(damp, mane_env * bolster_groove * .85)
+            collar = max(collar, mane_env * bolster)
+    return lift, damp, collar
 
 
 def seat_filaments(obj, tree):
@@ -179,15 +214,22 @@ def finish_body(K, skin, old_face):
     if len(ends) != 2:
         bm.free()
         raise ValueError('B21_11 grown skin needs the two stock loft end rings')
-    fields = {key: bm.verts.layers.float[key] for key in ('scute_tone', 'scute_progress', 'scute_ridge', 'scute_damp')}
+    fields = {key: bm.verts.layers.float[key] for key in (
+        'scute_tone', 'scute_progress', 'scute_ridge', 'scute_damp',
+        'scute_plate', 'scute_seam', 'scute_pore', 'scute_bio')}
     weights = bm.verts.layers.deform.active
     liner = skin.vertex_groups['spine_liner_thickness'].index
 
-    def vertex(co, damp, thickness):
+    def vertex(co, damp, thickness, plate=0., seam=0., ridge=0., bio=0.):
         vert = bm.verts.new(co)
         vert[fields['scute_tone']] = .48 + .17 * math.sin(.94 * co.x + .61 * co.z)
         vert[fields['scute_progress']] = .76
+        vert[fields['scute_ridge']] = ridge
         vert[fields['scute_damp']] = damp
+        vert[fields['scute_plate']] = plate
+        vert[fields['scute_seam']] = seam
+        vert[fields['scute_pore']] = 0.
+        vert[fields['scute_bio']] = bio
         vert[weights][liner] = thickness
         return vert
 
@@ -216,14 +258,43 @@ def finish_body(K, skin, old_face):
     def end_surface(rim, centre, r, bow, eps=0.):
         y, z = centre.y + (rim.y - centre.y) * r, centre.z + (rim.z - centre.z) * r
         damp, thickness = 0., 1.
+        plate, seam, ridge, bio = 0., 0., 0., 0.
         if bow:
             # The old dome's overall projection, but it lands on the actual
             # loft edge. Compose the throat cuts into that piece of skin.
             x = rim.x + (stock_bow - rim.x) * nose_profile(r, eps)
             theta = math.atan2(z - centre.z, y - centre.y)
-            relief, _, wet = grown_scutes(rim.x + 1.45 * (1 - r), theta)
+            relief, s_ridge, wet = grown_scutes(rim.x + 1.45 * (1 - r), theta)
             x -= relief * ease((1 - r) / .16) * ease(r / .20)
             damp = wet * .58 * ease((1 - r) / .17)
+            # Hardened prow chitin brow-armor cresting over the upper/outer forehead dome
+            # (issue 3551 r2: stepped shingled brow tiers + central prow crest keel + brow arches).
+            brow_env = ease((1.0 - r) / .14) * ease(r / .16)
+            brow_upper = ease((math.sin(theta) + .26) / .48)
+            plate = ease((math.sin(theta) + .42) / .65) * ease((1.02 - r) / .14)
+            # Three concentric stepped shingled brow-armor plates arching over the forehead.
+            brow_step = 0.
+            brow_lip = 0.
+            brow_groove = 0.
+            for br_at, br_w, br_d in ((.44, .095, .125), (.66, .095, .135), (.85, .085, .110)):
+                dr = (r - br_at) / br_w
+                if dr >= 0.:
+                    rec = br_d * (1. - ease(dr / .85))
+                else:
+                    rec = br_d * (1. - ease((-dr) / .38))
+                lp = 1. - ease(abs(dr + .48) / .36)
+                gr = 1. - ease(abs(dr) / .34)
+                brow_step = max(brow_step, rec)
+                brow_lip = max(brow_lip, lp)
+                brow_groove = max(brow_groove, gr)
+            # Central prow armor ridge between the two throat maws + paramedian forehead flutes.
+            keel_c = math.exp(-((y) / .34) ** 2) * ease((z - centre.z + .55) / .65) * brow_env
+            cheek_flute = math.exp(-((abs(y) - 1.55) / .36) ** 2) * brow_upper * brow_env
+            x -= brow_env * brow_upper * (brow_step - .052 * brow_lip)
+            x += .092 * keel_c + .054 * cheek_flute
+            damp = max(damp, brow_env * brow_upper * brow_groove * .84)
+            ridge = max(s_ridge * .55, brow_env * brow_upper * brow_lip * .90, keel_c * .85, cheek_flute * .68)
+            seam = max(ease((damp - .28) / .48), brow_env * brow_upper * brow_groove * .88)
             for p, width, muzzle, bore in mouths:
                 reach = math.hypot(y - muzzle.y, z - muzzle.z) / bore
                 d = math.hypot(y - p.y, (z - p.z) * 1.08)
@@ -232,20 +303,28 @@ def finish_body(K, skin, old_face):
                 blend = ease((1.42 - d) / .54) * ease((1 - r) / .13) * ease(r / .04)
                 bowl = ease((1.01 - d) / .87)
                 lip = math.exp(-((d - .92) / .23) ** 2) * (.060 + .036 * math.sin(3 * angle + .2))
+                # Sculpted raised chitin brow-collar arch overhanging the upper-outer throat rim.
+                brow_arch = math.exp(-((d - 1.32) / .16) ** 2) * ease((math.sin(angle) + .22) / .55) * brow_env
                 # Issue 3018: r4's throats had ringed rims. Two grooves cut
                 # growth rings into the skin around the lip, broken a little
                 # around the mouth so they read grown, not turned. Grooves,
                 # not ridges, so the nose limit below never flattens them.
                 rings = sum(depth * (1 + .35 * math.sin(2 * angle + phase)) * math.exp(-((d - at) / .10) ** 2)
-                            for at, depth, phase in ((1.12, .075, .9), (1.36, .055, 2.3)))
+                            for at, depth, phase in ((1.12, .085, .9), (1.36, .062, 2.3)))
                 x += blend * (p.x + lip - .94 * bowl - x)
                 x -= rings * ease((1 - r) / .13) * ease(r / .04)
+                x += .072 * brow_arch
                 # Leave the fitted bore clear from the face of the gland.
                 # A rounded floor falls behind the muzzle and rolls into
                 # the lip outside its calibre, without an added collar.
                 floor = muzzle.x - .05 - .15 * max(0., 1 - reach * reach)
                 x += min(0., floor - x) * ease((1.42 - reach) / .42)
                 damp = max(damp, blend * bowl)
+                ring_groove = min(1., rings / .065) * ease((1 - r) / .13) * ease(r / .04)
+                plate = max(plate * (1. - .80 * blend * bowl), brow_arch * .92)
+                ridge = max(ridge, brow_arch * .88)
+                seam = max(seam, blend * bowl * .95, ring_groove * .88)
+                bio = max(bio, .40 * blend * ease((bowl - .62) / .34))
                 # Issue 3018: .80 still left the inward liner showing as
                 # teeth along the throat rim. Thin it like the sac mouths.
                 thickness = min(thickness, 1 - .92 * blend)
@@ -254,6 +333,8 @@ def finish_body(K, skin, old_face):
             # Roll the flank into the tail membrane before the vent mouths.
             # Each exit is a depression in that membrane, not a nozzle on a cap.
             x = rim.x - .32 * max(0., 1 - r * r) ** .50
+            theta = math.atan2(z - centre.z, y - centre.y)
+            plate = .35 * ease((math.sin(theta) - .10) / .55) * ease((r - .25) / .40)
             for p, width in vents:
                 dy, dz = y - p.y, z - p.z
                 angle = math.atan2(dz, dy)
@@ -263,8 +344,10 @@ def finish_body(K, skin, old_face):
                 lip = (.018 + .015 * math.cos(3 * angle)) * math.exp(-((d - .99) / .24) ** 2)
                 x += blend * (p.x - lip + .18 * hollow - x)
                 damp = max(damp, blend * hollow)
+                seam = max(seam, blend * hollow * .92)
+                bio = max(bio, .35 * blend * ease((hollow - .65) / .32))
                 thickness = min(thickness, 1 - .82 * blend)
-        return Vector((x, y, z)), damp, thickness
+        return Vector((x, y, z)), damp, thickness, plate, seam, ridge, bio
 
     for face, bow in zip(ends, (False, True)):
         rim = list(face.verts)

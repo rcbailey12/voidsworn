@@ -102,6 +102,9 @@ var _sky_refl_logged := false
 var _sky_vp: Viewport = null
 var _sky_env: Environment = null
 var _sky_key: DirectionalLight3D = null
+var sky_bake_format := -1
+var sky_bake_key := ""
+var sky_bake_source := ""
 # Issue 3062 (R554 item 2): the board's landmark light (LOOK.landmark_rig) and the sky uniforms that follow it
 # (reflections of the planet and the dead-star disc, the dimmer starfield); kept so a sky shader swap keeps them.
 var _landmark := {}
@@ -559,7 +562,7 @@ func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport
 	_yaw = 0.0
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
-	_configure_sky({"stage": 1, "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
+	_configure_sky({"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
 		"viewport_height": viewport_height, "force_on_deadstar": true})
 
 
@@ -627,11 +630,16 @@ func _bake_sky(lamps: Array) -> void:
 
 
 func _sky_hdr_enabled() -> bool:
-	if OS.get_environment("VS_SKY_HDR_BAKE") == "1":
-		return true
-	if OS.get_environment("VS_SKY_HDR_BAKE") == "0":
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		return false
-	return not _sky_preview_cfg.is_empty() and bool(_sky_preview_cfg.get("hdr_sky_bake", true))
+	var flag := OS.get_environment("VS_SKY_HDR_BAKE")
+	if flag == "0":
+		return false
+	if flag == "1":
+		return true
+	if not _sky_preview_cfg.is_empty() and _sky_preview_cfg.has("hdr_sky_bake"):
+		return bool(_sky_preview_cfg["hdr_sky_bake"])
+	return true
 
 
 func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
@@ -650,19 +658,25 @@ func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
 func _load_sky(lamps: Array) -> void:
 	var inp := _sky_bake_inputs(lamps)
 	var mat := _sky_mat
-	# Issue 1502 / 2662 (Run 1 preview-only gate): ordinary battles keep RGBA8; preview or VS_SKY_HDR_BAKE=1 uses RGBA16F.
+	# Issue 1502 / 3539 (R556): default to RGBA16F on Forward+/Mobile; Compatibility and VS_SKY_HDR_BAKE=0 stay on RGBA8.
 	var use_hdr := _sky_hdr_enabled()
-	var img: Image = await _baker.bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
+	var req_key: String = _baker.request_bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
+	sky_bake_key = req_key
+	sky_bake_format = -1
+	sky_bake_source = ""
+	var img: Image = await _baker.result(req_key)
 	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat: return
 	var tex := BAKER.texture(img)
 	mat.set_shader_parameter("neb_tex", tex)
 	SKEEP.event("sky nebula map set (%dx%d)" % [img.get_width(), img.get_height()])
 	mat.set_shader_parameter("has_neb", 1.0)
+	sky_bake_format = img.get_format()
+	sky_bake_source = BAKER.last_source(req_key)
 	_sky_tex = tex
 	for k in _mats: _sky_into(_mats[k])
 
 
-# Issue 1502 / 2662 look-dev helper: rebake the active battle's sky in RGBA8 or RGBA16F and return timing/format stats.
+# Issue 1502 / 2662 / 3539 look-dev helper: rebake the active battle's sky in RGBA8 or RGBA16F and return timing/format stats.
 func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 	if _baker == null or _sky_mat == null: return {}
 	var inp := _sky_bake_inputs(_sky_lamps, key_tag)
@@ -674,6 +688,9 @@ func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 	var tex := BAKER.texture(img)
 	_sky_mat.set_shader_parameter("neb_tex", tex)
 	_sky_mat.set_shader_parameter("has_neb", 1.0)
+	sky_bake_key = req_key
+	sky_bake_format = img.get_format()
+	sky_bake_source = BAKER.last_source(req_key)
 	_sky_tex = tex
 	for k in _mats: _sky_into(_mats[k])
 	return {
@@ -681,6 +698,7 @@ func rebake_sky_preview(half_float: bool, key_tag := "") -> Dictionary:
 		"half_float_requested": half_float,
 		"format": img.get_format(),
 		"is_rgbah": img.get_format() == Image.FORMAT_RGBAH,
+		"source": sky_bake_source,
 		"width": img.get_width(),
 		"height": img.get_height(),
 		"has_mipmaps": img.has_mipmaps(),

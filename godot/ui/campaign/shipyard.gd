@@ -52,12 +52,13 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	k = ui.k
 	state = shared_state
 	stock = C.page["data"]["node"]["stock"]
+	theme = load("res://ui/theme/ui_f2_theme.gd").build_theme(k)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	for side in ["top", "left", "right"]:
 		add_theme_constant_override("margin_" + side, px(24))
 	add_theme_constant_override("margin_bottom", px(86))
-	draw.connect(func(): draw_rect(Rect2(Vector2.ZERO, size), Color(GS.INK, 0.94)))
+	draw.connect(func(): draw_rect(Rect2(Vector2.ZERO, size), Color(Color("#0d1015"), 0.96)))
 	var page := _column(10)
 	add_child(page)
 	var available: float = ui.get_viewport().get_visible_rect().size.x / k - 48.0
@@ -192,8 +193,8 @@ func _roster_row(ship: Dictionary) -> Button:
 	var full: float = C.derive(ship)["maxHp"]
 	var hurt := float(ship["hp"]) < full
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
-	var b := Kit.button("", k, "quiet")
-	b.flat = true
+	var b := Kit.button("", k, "tab_active" if active else "quiet")
+	b.flat = not active
 	b.set_meta("yard_ship", id)
 	b.custom_minimum_size.y = px(74)
 	b.pressed.connect(_select.bind(ship, true))

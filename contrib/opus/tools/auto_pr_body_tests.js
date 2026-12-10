@@ -16,6 +16,11 @@ const step = run[1].replace(/\r\n/g, '\n').replace(/^ {10}/gm, '');
 const windows = process.platform === 'win32';
 const bash = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-pr-1098-'));
+fs.mkdirSync(path.join(tmp, 'trusted-main/tools/ci'), { recursive: true });
+fs.copyFileSync(
+  path.join(__dirname, '../../../tools/ci/pr_dedup.js'),
+  path.join(tmp, 'trusted-main/tools/ci/pr_dedup.js')
+);
 const event = path.join(tmp, 'event.json');
 const branch = 'work/issue-1098-openai';
 const branchSha = '1111111111111111111111111111111111111111';
@@ -38,7 +43,26 @@ const fakeGh = [
   '      if [ "$PR_ACTION" = edit ]; then echo 1; elif [ ! -f created ]; then echo 0;',
   '      elif [ "$PR_ACTION" = race ]; then echo 1; else return 1; fi ;;',
   '    "repos/example/voidsworn/pulls?state=open&head=example:$BRANCH --jq .[0].number") echo 42 ;;',
+  '    "--paginate --slurp repos/example/voidsworn/pulls?state=open&per_page=100")',
+  '      if [ "${OPEN_PRS_FAIL:-0}" = 1 ]; then echo "fixture API error" >&2; return 1; fi',
+  '      if [ -n "${OPEN_PRS_FILE:-}" ]; then cat "$OPEN_PRS_FILE"; else echo "[[]]"; fi ;;',
+  '    "--paginate --slurp repos/example/voidsworn/issues/"*"/comments?per_page=100")',
+  '      if [ "${COMMENTS_FAIL:-0}" = 1 ]; then echo "fixture comments API error" >&2; return 1; fi',
+  '      if [ -n "${COMMENTS_FILE:-}" ] && [ -f "$COMMENTS_FILE" ]; then cat "$COMMENTS_FILE"; else echo "[[]]"; fi ;;',
+  '    "-X POST repos/example/voidsworn/issues/"*"/comments")',
+  '      [ "$body_arg" = notice.md ] && [ "${!#}" = --silent ] || return 2',
+  '      if [ "${COMMENT_POST_FAIL:-0}" = 1 ]; then echo "fixture comment POST error" >&2; return 1; fi',
+  '      local target_pr="${4#repos/example/voidsworn/issues/}"',
+  '      target_pr="${target_pr%/comments}"',
+  '      if [ -n "${POSTED_COMMENT_FILE:-}" ]; then cp "$body_arg" "$POSTED_COMMENT_FILE"; fi',
+  '      if [ -n "${POSTED_PR_FILE:-}" ]; then printf "%s\\n" "$target_pr" >> "$POSTED_PR_FILE"; fi',
+  '      echo "sent comment $target_pr" >&2 ;;',
   '    "repos/example/voidsworn/issues/1098 --jq .title") echo "Fixture title" ;;',
+  '    "repos/example/voidsworn/issues/3055 --jq .title") echo "Battle stage alive" ;;',
+  '    "repos/example/voidsworn/issues/3139 --jq .title") echo "Meridian death" ;;',
+  '    "repos/example/voidsworn/issues/3374 --jq .title") echo "Eclipse plating" ;;',
+  '    "repos/example/voidsworn/issues/3503 --jq .title") echo "Child fix under Meridian death" ;;',
+  '    "repos/example/voidsworn/issues/3512 --jq .title") echo "Prevent duplicate auto_pr PRs" ;;',
   '    "repos/example/voidsworn/pulls/42 --jq .body") printf "%s\\n" "$EXISTING_PR_BODY" ;;',
   '    \'repos/example/voidsworn/pulls/42 --jq .body // ""\') printf "%s\\n" "$EXISTING_PR_BODY" ;;',
   '    "repos/example/voidsworn/commits/$BRANCH --jq .sha") echo "$BRANCH_SHA" ;;',
@@ -80,7 +104,8 @@ function launch(action, head, existingBody, extra = {}) {
     env: { ...process.env, PR_ACTION: action, BRANCH: head, REPO: 'example/voidsworn',
       STANDING: standingList, GITHUB_EVENT_PATH: 'event.json', GITHUB_EVENT_NAME: 'push',
       GITHUB_SHA: pushSha, BRANCH_SHA: branchSha, EXISTING_PR_BODY: existingBody, HEAD_PARENTS: '1', AHEAD: '3',
-      GITHUB_OUTPUT: path.join(tmp, 'github_output.txt'), ...extra },
+      GITHUB_OUTPUT: path.join(tmp, 'github_output.txt'),
+      GITHUB_STEP_SUMMARY: path.join(tmp, 'github_summary.txt'), ...extra },
   });
 }
 
@@ -239,4 +264,174 @@ if (duet) {
   console.log('PASS auto_pr handoff: dispatch, invalid branch and zero-ahead guards, merge-main text, and kept notes');
 }
 
+// Issue 3512: duplicate-PR guard and canonical PR notice comments for branches carrying an issue number N.
+{
+  const openPrsPath = path.join(tmp, 'fixture-open-prs.json');
+  const commentsPath = path.join(tmp, 'fixture-comments.json');
+  const postedCommentPath = path.join(tmp, 'posted-comment.md');
+  const postedPrPath = path.join(tmp, 'posted-pr.txt');
+  const summaryPath = path.join(tmp, 'github_summary.txt');
+  const outputPath = path.join(tmp, 'github_output.txt');
+  const makePr = (number, headRef, prTitle, extra = {}) => ({
+    number,
+    state: 'open',
+    draft: false,
+    html_url: `https://github.com/example/voidsworn/pull/${number}`,
+    title: prTitle,
+    head: { ref: headRef, repo: { full_name: 'example/voidsworn' } },
+    ...extra,
+  });
+  const runCase = (head, pages, extra = {}) => {
+    const { commentsPages = [[]], ...envExtra } = extra;
+    fs.rmSync(path.join(tmp, 'created'), { force: true });
+    fs.rmSync(postedCommentPath, { force: true });
+    fs.rmSync(postedPrPath, { force: true });
+    fs.writeFileSync(outputPath, '');
+    fs.writeFileSync(summaryPath, '');
+    fs.writeFileSync(event, JSON.stringify({ head_commit: { message: refreshMessage } }));
+    fs.writeFileSync(openPrsPath, JSON.stringify(pages));
+    fs.writeFileSync(commentsPath, JSON.stringify(commentsPages));
+    const r = launch('create', head, '', {
+      OPEN_PRS_FILE: openPrsPath,
+      COMMENTS_FILE: commentsPath,
+      POSTED_COMMENT_FILE: postedCommentPath,
+      POSTED_PR_FILE: postedPrPath,
+      ...envExtra,
+    });
+    assert.ifError(r.error);
+    return {
+      result: r,
+      out: fs.readFileSync(outputPath, 'utf8'),
+      summary: fs.readFileSync(summaryPath, 'utf8'),
+      comment: fs.existsSync(postedCommentPath) ? fs.readFileSync(postedCommentPath, 'utf8') : '',
+      commentedPrs: fs.existsSync(postedPrPath) ? fs.readFileSync(postedPrPath, 'utf8').trim().split(/\r?\n/).filter(Boolean) : [],
+    };
+  };
+
+  // (a) Brand-new issue opens PR even when other issues, prefix-colliding numbers, fork PRs, or look PRs are open.
+  const unrelatedPages = [[
+    makePr(3001, 'codex/issue-35120', 'Issue 35120: Prefix collision'),
+    makePr(3002, 'claude/project-thread-xyz', 'Issue 35120: Prefix collision on claude'),
+    makePr(3003, 'neon/issue-3512', 'Issue 3512: Fork spoof', { head: { ref: 'neon/issue-3512', repo: { full_name: 'outsider/voidsworn' } } }),
+    makePr(3501, 'neon/issue-3512-look-r1', 'Issue 3512: Prevent duplicate auto_pr PRs [look-r1 arm]'),
+  ]];
+  const brandNew = runCase('neon/issue-3512', unrelatedPages);
+  assert.equal(brandNew.result.status, 0, brandNew.result.stdout + brandNew.result.stderr);
+  assert.match(brandNew.result.stderr, /^sent create$/m, 'brand-new issue opens PR');
+  assert.match(brandNew.out, /^opened=42$/m, 'brand-new issue hands PR to late-pr');
+  assert.deepEqual(brandNew.commentedPrs, [], 'brand-new issue posts no skip comment');
+
+  // (a2) Different-issue child branch (neon/issue-3503) still opens its own PR while parent issue #3139 has an open PR.
+  const parentOpenPages = [[
+    makePr(3204, 'claude/project-thread-91x2ho', 'Issue 3139 run 1: Meridian death at the Sunward standard', { draft: true }),
+    makePr(3300, 'codex/issue-3139', 'Issue 3139: Meridian death'),
+    makePr(3509, 'neon/issue-3503-look', 'Issue 3503: Child look record [look arm]'),
+  ]];
+  const distinctChild = runCase('neon/issue-3503', parentOpenPages);
+  assert.equal(distinctChild.result.status, 0, distinctChild.result.stdout + distinctChild.result.stderr);
+  assert.match(distinctChild.result.stderr, /^sent create$/m, 'different-issue child branch opens its own PR');
+  assert.match(distinctChild.out, /^opened=42$/m, 'different-issue child hands PR to late-pr');
+  assert.deepEqual(distinctChild.commentedPrs, [], 'different-issue child posts no skip comment on parent PR');
+
+  // (b1) Open build PR matched by branch name (even if title was edited) skips duplicate on neon/issue-N, -r5, and -eclipse,
+  // and posts one notice comment naming the pushed branch and exact head SHA on the canonical PR.
+  const branchOpenPages = [[
+    makePr(3386, 'codex/issue-3055', 'Edited title without issue prefix'),
+    makePr(3506, 'neon/issue-3055-r4', 'Issue 3055: newer duplicate'),
+  ]];
+  let firstPostedComment = '';
+  for (const pushed of ['neon/issue-3055', 'neon/issue-3055-r5', 'neon/issue-3055-eclipse']) {
+    const skipped = runCase(pushed, branchOpenPages);
+    assert.equal(skipped.result.status, 0, pushed + '\n' + skipped.result.stdout + skipped.result.stderr);
+    assert.doesNotMatch(skipped.result.stdout + skipped.result.stderr, /sent create/, pushed + ': must skip duplicate');
+    assert.equal(skipped.out.trim(), '', pushed + ': skipped duplicate must not trigger late-pr');
+    assert.deepEqual(skipped.commentedPrs, ['3386'], pushed + ': posts notice on earliest canonical PR #3386');
+    assert.ok(skipped.comment.includes(pushed), pushed + ': notice names pushed branch');
+    assert.ok(skipped.comment.includes(pushSha), pushed + ': notice names exact pushed head SHA');
+    assert.ok(skipped.comment.includes('issue #3055'), pushed + ': notice names issue #3055');
+    assert.doesNotMatch(skipped.comment, /\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\s+#\d/i, pushed + ': no closing words in notice');
+    assert.ok(!/[\u2013\u2014]/.test(skipped.comment), pushed + ': no em or en dashes in notice');
+    assert.match(skipped.result.stdout, /Posted skip notice on PR #3386/, pushed);
+    assert.match(skipped.result.stdout, /Skipped duplicate PR.*#3386.*https:\/\/github\.com\/example\/voidsworn\/pull\/3386/, pushed);
+    assert.match(skipped.summary, /Skipped duplicate PR.*#3386.*https:\/\/github\.com\/example\/voidsworn\/pull\/3386/, pushed);
+    assert.match(skipped.summary, new RegExp(pushSha), pushed + ': summary names pushed head sha');
+    if (pushed === 'neon/issue-3055') firstPostedComment = skipped.comment;
+  }
+
+  // (b1-dedup) Re-running for the exact same branch+SHA skips posting a duplicate comment; a new SHA posts a fresh notice.
+  const repeatSameSha = runCase('neon/issue-3055', branchOpenPages, {
+    commentsPages: [
+      [{ id: 1, body: 'Earlier review comment' }],
+      [{ id: 2, body: firstPostedComment }],
+    ],
+  });
+  assert.equal(repeatSameSha.result.status, 0, repeatSameSha.result.stdout + repeatSameSha.result.stderr);
+  assert.doesNotMatch(repeatSameSha.result.stdout + repeatSameSha.result.stderr, /sent create|sent comment/);
+  assert.deepEqual(repeatSameSha.commentedPrs, [], 'duplicate notice comment skipped for same branch+SHA');
+  assert.match(repeatSameSha.result.stdout, /Skip notice already present on PR #3386/);
+
+  const newerSha = '3333333333333333333333333333333333333333';
+  const repeatNewSha = runCase('neon/issue-3055', branchOpenPages, {
+    GITHUB_SHA: newerSha,
+    commentsPages: [[{ id: 2, body: firstPostedComment }]],
+  });
+  assert.equal(repeatNewSha.result.status, 0, repeatNewSha.result.stdout + repeatNewSha.result.stderr);
+  assert.deepEqual(repeatNewSha.commentedPrs, ['3386'], 'new SHA on skipped branch posts a fresh notice comment');
+  assert.ok(repeatNewSha.comment.includes(newerSha), 'fresh notice names the new SHA');
+
+  // (b2) Open claude/* draft build PR matched by "Issue N run K:" title prefix on page 2 skips duplicate and comments on #3204.
+  const claudePages = [
+    [makePr(3100, 'codex/issue-9999', 'Issue 9999: Unrelated page 1 PR')],
+    [makePr(3204, 'claude/project-thread-91x2ho', 'Issue 3139 run 1: Meridian death at the Sunward standard', { draft: true })],
+  ];
+  const claudeSkipped = runCase('neon/issue-3139', claudePages);
+  assert.equal(claudeSkipped.result.status, 0, claudeSkipped.result.stdout + claudeSkipped.result.stderr);
+  assert.doesNotMatch(claudeSkipped.result.stdout + claudeSkipped.result.stderr, /sent create/);
+  assert.equal(claudeSkipped.out.trim(), '');
+  assert.deepEqual(claudeSkipped.commentedPrs, ['3204'], 'notice posted on canonical claude draft PR #3204');
+  assert.ok(claudeSkipped.comment.includes('neon/issue-3139') && claudeSkipped.comment.includes(pushSha));
+  assert.match(claudeSkipped.summary, /#3204.*https:\/\/github\.com\/example\/voidsworn\/pull\/3204.*claude\/project-thread-91x2ho/);
+
+  // (b3) API failures or malformed paginated payloads fail closed without opening a duplicate PR.
+  const apiFail = runCase('neon/issue-3055', [[]], { OPEN_PRS_FAIL: '1' });
+  assert.notEqual(apiFail.result.status, 0, 'API failure must fail closed');
+  assert.doesNotMatch(apiFail.result.stdout + apiFail.result.stderr, /sent create/);
+  const badPayload = runCase('neon/issue-3055', [{ message: 'unexpected object' }]);
+  assert.notEqual(badPayload.result.status, 0, 'malformed paginated response must fail closed');
+  assert.doesNotMatch(badPayload.result.stdout + badPayload.result.stderr, /sent create/);
+  const commentsFail = runCase('neon/issue-3055', branchOpenPages, { COMMENTS_FAIL: '1' });
+  assert.notEqual(commentsFail.result.status, 0, 'comments API failure must fail closed');
+  assert.doesNotMatch(commentsFail.result.stdout + commentsFail.result.stderr, /sent create|sent comment/);
+  const badComments = runCase('neon/issue-3055', branchOpenPages, { commentsPages: [{ message: 'bad comments' }] });
+  assert.notEqual(badComments.result.status, 0, 'malformed comments payload must fail closed');
+  assert.doesNotMatch(badComments.result.stdout + badComments.result.stderr, /sent create|sent comment/);
+  const postFail = runCase('neon/issue-3055', branchOpenPages, { COMMENT_POST_FAIL: '1' });
+  assert.notEqual(postFail.result.status, 0, 'comment POST failure must fail closed');
+  assert.doesNotMatch(postFail.result.stdout + postFail.result.stderr, /sent create/);
+
+  // (c) Explicit -look and -clips review-record arm branches still open their own PR while the build PR is open.
+  const buildOpenPages = [[
+    makePr(3378, 'codex/issue-3374', 'Issue 3374: Eclipse plating'),
+  ]];
+  for (const lookBranch of [
+    'neon/issue-3374-look',
+    'neon/issue-3374-look-r4',
+    'neon/issue-3374-r4-look',
+    'neon/issue-3374-death-look-r5',
+    'neon/issue-3374-clips-1',
+    'neon/issue-3374-clips-look',
+  ]) {
+    const lookRes = runCase(lookBranch, buildOpenPages);
+    assert.equal(lookRes.result.status, 0, lookBranch + '\n' + lookRes.result.stdout + lookRes.result.stderr);
+    assert.match(lookRes.result.stderr, /^sent create$/m, lookBranch + ': look/clips arm still opens its own PR');
+    assert.match(lookRes.out, /^opened=42$/m, lookBranch + ': hands look PR to late-pr');
+    assert.deepEqual(lookRes.commentedPrs, [], lookBranch + ': look/clips arm posts no skip comment');
+  }
+
+  // (d) muse/wip-* opt-out remains intact.
+  assert.equal(routes('muse/wip-experiment').auto_pr, false, 'muse/wip-* keeps opt-out');
+  console.log('PASS auto_pr duplicate guard: brand-new and child issues open, open build PR skips with deduped notice comment, look/clips arms still open, API errors fail closed');
+}
+
+fs.rmSync(tmp, { recursive: true, force: true });
 console.log('PASS auto_pr_body_tests: create and edit bound long bodies, and no PR body carries a closing word (Refs only)');

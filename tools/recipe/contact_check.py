@@ -61,11 +61,29 @@ class Part:
         self.tree = BVHTree.FromPolygons(self.xyz.tolist(), self.faces.tolist(), all_triangles=True)
 
 
-def components(name, meta, xyz, faces):
-    """Recover connected islands lost to UV/material splits, never weld across source objects."""
+def components(name, meta, xyz, faces, liner=None):
+    """Recover connected islands lost to UV/material splits, never weld across source objects.
+
+    When per-face liner flags are passed on a closed shell, welding runs across all faces first
+    so closing rims assigned the *_inside_skin material stay in the exterior topology audit,
+    while completely detached *_inside_skin liner islands are emitted as contact-only liners.
+    """
     _, first, inverse = np.unique(np.rint(xyz / WELD).astype(np.int64), axis=0,
                                   return_index=True, return_inverse=True)
     xyz, faces = xyz[first], inverse[faces]
+    # Discard degenerate welded faces (collapsed vertices or zero-area slivers) before grouping
+    # so they cannot bridge a detached *_inside_skin liner island back into the exterior audit.
+    tri = xyz[faces]
+    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    good = (
+        (faces[:, 0] != faces[:, 1])
+        & (faces[:, 1] != faces[:, 2])
+        & (faces[:, 2] != faces[:, 0])
+        & (np.linalg.norm(normals, axis=1) > 1e-12)
+    )
+    faces = faces[good]
+    if liner is not None:
+        liner = np.asarray(liner, dtype=bool)[good]
     parent = list(range(len(xyz)))
 
     def root(i):
@@ -77,13 +95,26 @@ def components(name, meta, xyz, faces):
     for a, b, c in faces.tolist():
         parent[root(b)] = parent[root(c)] = root(a)
     by_root = {}
-    for face in faces.tolist():
-        by_root.setdefault(root(face[0]), []).append(face)
-    for i, rows in enumerate(by_root.values(), 1):
-        ids, local = np.unique(rows, return_inverse=True)
-        p = Part(name if len(by_root) == 1 else f'{name}#{i}', meta, xyz[ids], local.reshape(-1, 3))
-        if len(p.faces):
-            yield p
+    for fi, face in enumerate(faces.tolist()):
+        by_root.setdefault(root(face[0]), []).append((face, bool(liner[fi]) if liner is not None else False))
+    exterior_groups = []
+    liner_groups = []
+    for rows in by_root.values():
+        group_faces = [face for face, _ in rows]
+        if liner is not None and meta.get('closed') and all(is_lin for _, is_lin in rows):
+            liner_groups.append(group_faces)
+        else:
+            exterior_groups.append(group_faces)
+    for suffix, group_meta, groups in (
+        ('', meta, exterior_groups),
+        ('_liner', {**meta, 'closed': False, 'liner': True, 'hosts': []}, liner_groups),
+    ):
+        for i, rows in enumerate(groups, 1):
+            ids, local = np.unique(rows, return_inverse=True)
+            p = Part(name + suffix if len(groups) == 1 else f'{name}{suffix}#{i}',
+                     group_meta, xyz[ids], local.reshape(-1, 3))
+            if len(p.faces):
+                yield p
 
 
 def read_parts(path):
@@ -132,6 +163,7 @@ def read_parts_fit(path, yaw=0.):
     if len(lengths) != 1 or not np.isfinite(lengths[0]) or lengths[0] <= 0:
         raise ValueError('invalid export length_world')
     length = board_length(lengths[0])
+    mats = [m.get('name', '') for m in doc.get('materials', [])]
     xmin, xmax = float('inf'), -float('inf')
     chunks = [[] for _ in rows]
     for idx, node in enumerate(doc['nodes']):
@@ -141,6 +173,8 @@ def read_parts_fit(path, yaw=0.):
         for p in doc['meshes'][node['mesh']]['primitives']:
             if p.get('mode', 4) != 4 or '_CONTACT_PART' not in p['attributes']:
                 raise ValueError(f'{node["name"]}: mesh has no tagged triangles')
+            mi = p.get('material')
+            is_liner = (mi is not None and 0 <= mi < len(mats) and mats[mi].endswith('_inside_skin'))
             def attr(k):
                 return accessor(doc, blob, p['attributes'][k])
             verts = (skin_pose(doc, blob, idx, attr, world, parent, yaw) if 'skin' in node
@@ -154,7 +188,7 @@ def read_parts_fit(path, yaw=0.):
             for id_ in np.unique(tags[:, 0]).astype(int):
                 selected = faces[tags[:, 0] == id_]
                 used, local = np.unique(selected, return_inverse=True)
-                chunks[id_ - 1].append((verts[used], local.reshape(-1, 3)))
+                chunks[id_ - 1].append((verts[used], local.reshape(-1, 3), is_liner))
                 xmin, xmax = min(xmin, verts[used, 0].min()), max(xmax, verts[used, 0].max())
     if not np.isfinite(xmax - xmin) or xmax <= xmin:
         raise ValueError('no measurable mesh length')
@@ -168,11 +202,17 @@ def read_parts_fit(path, yaw=0.):
             raise ValueError(f'{row["name"]}: part vanished from export')
         if row['role'] == 'interior':
             continue
-        offsets = np.cumsum([0] + [len(verts) for verts, _ in blocks[:-1]])
-        xyz = np.vstack([verts for verts, _ in blocks]) * scale
-        tris = np.vstack([tris + shift for shift, (_, tris) in zip(offsets, blocks)])
-        islands = list(components(row['name'], row, xyz, tris))
-        if not islands:
+        # Weld all faces of a source part first so closing rims assigned *_inside_skin stay in
+        # the closed exterior topology audit, while completely detached *_inside_skin liner islands
+        # (such as clipped B21_11 inner skins, PR #3360) remain contact-only for shank checks.
+        offsets = np.cumsum([0] + [len(verts) for verts, _, _ in blocks[:-1]])
+        xyz = np.vstack([verts for verts, _, _ in blocks]) * scale
+        tris = np.vstack([tris + shift for shift, (_, tris, _) in zip(offsets, blocks)])
+        liner_flags = np.concatenate([np.full(len(t), is_lin, dtype=bool) for _, t, is_lin in blocks])
+        if row.get('closed') and liner_flags.all():
+            raise ValueError(f'{row["name"]}: closed skin has no exterior surface')
+        islands = list(components(row['name'], row, xyz, tris, liner=liner_flags if row.get('closed') else None))
+        if not any(not p.meta.get('liner') for p in islands):
             raise ValueError(f'{row["name"]}: only degenerate triangles')
         parts.extend(islands)
     return parts, length, scale
@@ -410,12 +450,13 @@ def fixed_rim(a, b):
 
 
 def audit(parts):
-    if not parts or not any(p.meta['role'] == 'hull' for p in parts):
+    hulls = [i for i, p in enumerate(parts) if p.meta['role'] == 'hull' and not p.meta.get('liner')]
+    if not parts or not hulls:
         raise ValueError('no exterior hull')
     source = {}
     for i, p in enumerate(parts):
-        source.setdefault(p.meta['name'], []).append(i)
-    hulls = [i for i, p in enumerate(parts) if p.meta['role'] == 'hull']
+        if not p.meta.get('liner'):
+            source.setdefault(p.meta['name'], []).append(i)
     primary = max(hulls, key=lambda i: parts[i].area.sum())
     # A recessed solidify wall can have more area on the inner liner than
     # the exterior. Pick the outward-wound island when it shares the source.

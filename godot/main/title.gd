@@ -286,7 +286,7 @@ func _process(dt: float) -> void:
 
 # ---------------------------------------------------------------- settings (the game's options menu)
 
-func _dialog_box() -> StyleBoxFlat:
+func _dialog_box() -> StyleBox:
 	return Kit.sheet_box(k)
 
 
