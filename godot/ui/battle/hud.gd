@@ -305,13 +305,9 @@ func _theme() -> Theme:
 	return th
 
 
-# the one kind of box besides the action: a hover tip, the menu, the end card, the full log. Near-black, a quiet hairline
-# edge, square, no shadow, no glow (the map's hover tip, glass_shell.gd tip)
-func _tipbox(pad_x := 14.0, pad_y := 10.0) -> StyleBoxFlat:
-	var b := GS.flat(Color(GS.COLUMN, 0.96), pad_x, pad_y, k)
-	b.border_color = S_HAIR
-	b.set_border_width_all(maxi(1, s(1)))
-	return b
+# Authored UI-F2 tooltip plate (shared across hover tips, menu, end card, and full log).
+func _tipbox(pad_x := 14.0, pad_y := 10.0) -> StyleBox:
+	return load("res://ui/theme/ui_f2_theme.gd").tooltip_box(k, pad_x, pad_y)
 
 
 # the HUD's palette translation: the battle still writes some of its words in the previous build's colours (bbcode and
@@ -365,15 +361,16 @@ func _button(txt: String, act: String, arg: Variant = null, primary := false, ke
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.focus_mode = Control.FOCUS_ALL if keys else Control.FOCUS_NONE
 	if primary:
-		# the dialog's one action: the sheet's action box, a square ember outline that fills ember under the pointer
+		# Primary dialog action on the locked UI-F2 Dual-Cap Obsidian CTA bar with crisp white text.
 		var bx := GS.sheet_jump_boxes(k)
 		for st in ["normal", "hover", "pressed", "disabled"]:
 			b.add_theme_stylebox_override(st, bx[st])
-		b.add_theme_color_override("font_color", S_EMBER)
-		b.add_theme_color_override("font_focus_color", S_EMBER)
-		b.add_theme_color_override("font_hover_color", GS.ON_EMBER)
-		b.add_theme_color_override("font_pressed_color", GS.ON_EMBER)
-		b.add_theme_color_override("font_hover_pressed_color", GS.ON_EMBER)
+		var ink := Color("#ffffff")
+		b.add_theme_color_override("font_color", ink)
+		b.add_theme_color_override("font_focus_color", ink)
+		b.add_theme_color_override("font_hover_color", ink)
+		b.add_theme_color_override("font_pressed_color", ink)
+		b.add_theme_color_override("font_hover_pressed_color", ink)
 		b.add_theme_font_override("font", font_semi)
 	b.pressed.connect(func() -> void: action.emit(act, arg))
 	return b

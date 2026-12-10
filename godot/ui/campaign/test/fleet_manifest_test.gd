@@ -59,7 +59,7 @@ func readability(tag: String) -> void:
 	var boxed = 0
 	for b in page().find_children("*", "Button", true, false):
 		var sb = b.get_theme_stylebox("normal")
-		if sb is StyleBoxFlat and sb.border_color == GS.MAP_EMBER and sb.border_width_left > 0: boxed += 1
+		if b.theme_type_variation == &"UiF2BtnCta" and sb is StyleBoxTexture: boxed += 1
 	check(boxed == 1, tag + ": only Done has an ember box")
 	for n in page().find_children("*", "Control", true, false):
 		if not (n is Label or n is Button): continue

@@ -6,6 +6,10 @@ extends RefCounted
 
 const UiScale := preload("res://ui/ui_scale.gd")
 
+
+static func _uif2():
+	return load("res://ui/theme/ui_f2_theme.gd")
+
 # ---------------------------------------------------------------- legacy palette and materials (FINDINGS R149)
 const INK := Color("#090c09")
 const IRON := Color("#111611")
@@ -104,21 +108,10 @@ static func sheet_pips(k: float, n: float, col: Color, side := 10.0) -> Control:
 	return c
 
 static func sheet_jump_boxes(k: float) -> Dictionary:
-	var n := flat(Color(0, 0, 0, 0), 16.0, 0.0, k)
-	n.border_color = MAP_EMBER; n.set_border_width_all(maxi(2, px(2, k)))
-	var h := flat(MAP_EMBER, 16.0, 0.0, k)
-	h.border_color = MAP_EMBER; h.set_border_width_all(maxi(2, px(2, k)))
-	var d := n.duplicate() as StyleBoxFlat
-	d.border_color = SHEET_HAIR
-	return {"normal": n, "hover": h, "pressed": pressed_box(h), "disabled": d}
+	return _uif2().button_boxes("cta", k)
 
 static func sheet_theme(k: float) -> Theme:
-	var th := make_theme(k, sheet_body(), sheet_medium(), 17)
-	var track := flat(Color(0, 0, 0, 0), 0, 0, k)
-	var thumb := flat(Color(TEXT3, 0.5), 0, 0, k); thumb.content_margin_left = px(2, k); thumb.content_margin_right = px(2, k)
-	th.set_stylebox("scroll", "VScrollBar", track)
-	for state in ["grabber", "grabber_highlight", "grabber_pressed"]: th.set_stylebox(state, "VScrollBar", thumb)
-	return th
+	return _uif2().build_theme(k)
 
 # DB1 spans the page, so its smooth veil holds at least 94% black under every word.
 const LEDGER_VEIL_MIN := 0.94
@@ -286,40 +279,16 @@ static func num_bold() -> Font:
 
 # ---------------------------------------------------------------- frames and backings
 
-# The older matte panel, with a quiet edge and two chamfered corners.
-static func shell(k: float, pad := 8.0) -> StyleBoxFlat:
-	var g := StyleBoxFlat.new()
-	g.bg_color = SHELL
-	g.border_color = SHEET_HAIR
-	g.set_border_width_all(1)
-	g.set_corner_radius_all(0)
-	g.corner_detail = 1
-	g.corner_radius_top_left = px(CUT, k)
-	g.corner_radius_bottom_right = px(CUT, k)
-	g.content_margin_left = px(pad, k)
-	g.content_margin_right = px(pad, k)
-	g.content_margin_top = px(pad, k)
-	g.content_margin_bottom = px(pad, k)
-	return g
+# Shared UI-F2 modal panel frame (replaces legacy chamfered matte slab).
+static func shell(k: float, pad := 8.0) -> StyleBox:
+	return _uif2().modal_box(k, pad, pad)
 
 
-# A square well with a quiet left edge unless a specific bar or selection colour is supplied.
-static func well(k: float, accent := Color(0, 0, 0, 0), pad_x := 12.0, pad_y := 8.0, bar := Color(0, 0, 0, 0)) -> StyleBoxFlat:
-	var w := StyleBoxFlat.new()
-	w.bg_color = Color(WELL, WELL_A)
-	w.border_color = bar if bar.a > 0.0 else SHEET_HAIR
-	w.set_border_width_all(0)
-	w.border_width_left = maxi(2, px(3 if bar.a > 0.0 else 2, k))
-	w.set_corner_radius_all(0)
-	if accent.a > 0.0:
-		w.border_color = accent
-		w.set_border_width_all(1)
-		w.border_width_left = maxi(2, px(2, k))
-	w.content_margin_left = px(pad_x, k)
-	w.content_margin_right = px(pad_x, k)
-	w.content_margin_top = px(pad_y, k)
-	w.content_margin_bottom = px(pad_y, k)
-	return w
+# Recessed smoked-obsidian trough well (or framed panel when accented).
+static func well(k: float, accent := Color(0, 0, 0, 0), pad_x := 12.0, pad_y := 8.0, bar := Color(0, 0, 0, 0)) -> StyleBox:
+	if accent.a > 0.0 or bar.a > 0.0:
+		return _uif2().panel_box(k, pad_x, pad_y)
+	return _uif2().trough_box(k, pad_x, pad_y)
 
 
 # a text strip on the board (nameplates, the unacted chips, toasts): solid black-olive, a 3 px accent bar on the left
@@ -374,63 +343,19 @@ static func keycap(k: float) -> StyleBoxFlat:
 	return s
 
 
-# Buttons: a quiet edge, stronger under the pointer. A filled primary uses ember with dark text.
+# Buttons on the locked UI-F2 kit: primary uses the left-ember obsidian plate, secondary uses muted steel obsidian.
 static func button_boxes(k: float, primary := false) -> Dictionary:
-	var n := StyleBoxFlat.new()
-	n.bg_color = MAP_EMBER if primary else Color(CAREER_INK, 0.97)
-	n.border_color = MAP_EMBER if primary else SHEET_HAIR
-	n.set_border_width_all(1)
-	n.set_corner_radius_all(0)
-	if primary:
-		n.corner_detail = 1
-		n.corner_radius_top_left = px(BTN_CUT * 0.6, k)
-		n.corner_radius_bottom_right = px(BTN_CUT * 0.6, k)
-	n.content_margin_left = px(10, k)
-	n.content_margin_right = px(10, k)
-	n.content_margin_top = px(5, k)
-	n.content_margin_bottom = px(5, k)
-	var h := n.duplicate() as StyleBoxFlat
-	h.bg_color = MAP_EMBER.lerp(TEXT, 0.1) if primary else Color(CAREER_PICTURE, 0.97)
-	h.border_color = TEXT if primary else TEXT3
-	var d := n.duplicate() as StyleBoxFlat
-	d.bg_color = Color(CAREER_INK, 0.9)
-	d.border_color = LINE
-	return {"normal": n, "hover": h, "pressed": pressed_box(h), "disabled": d}
+	return _uif2().button_boxes("primary" if primary else "secondary", k)
 
 
-# The campaign's finishing action: ember and dark caps in the existing button shape.
+# The campaign's finishing action: Dual-Cap Obsidian CTA bar (no solid orange slab).
 static func finish_boxes(k: float) -> Dictionary:
-	var n := StyleBoxFlat.new()
-	n.bg_color = MAP_EMBER
-	n.border_color = MAP_EMBER
-	n.set_border_width_all(1)
-	n.set_corner_radius_all(0)
-	n.corner_detail = 1
-	n.corner_radius_top_left = px(BTN_CUT, k)
-	n.corner_radius_bottom_right = px(BTN_CUT, k)
-	n.anti_aliasing = true
-	for side in [SIDE_LEFT, SIDE_RIGHT]:
-		n.set_content_margin(side, px(12, k))
-	for side in [SIDE_TOP, SIDE_BOTTOM]:
-		n.set_content_margin(side, px(6, k))
-	var h := n.duplicate() as StyleBoxFlat
-	h.bg_color = MAP_EMBER.lerp(TEXT, 0.1)
-	h.border_color = TEXT
-	var d := n.duplicate() as StyleBoxFlat
-	d.bg_color = CAREER_PICTURE
-	d.border_color = SHEET_HAIR
-	return {"normal": n, "hover": h, "pressed": pressed_box(h), "disabled": d}
+	return _uif2().button_boxes("cta", k)
 
 
-# An outlined action or a neutral selected button, using the normal button's metrics.
+# Highlighted action or selected button on UI-F2.
 static func lit_boxes(k: float, accent: Color) -> Dictionary:
-	var bb := button_boxes(k)
-	var n := (bb["normal"] as StyleBoxFlat).duplicate() as StyleBoxFlat
-	n.bg_color = Color(CAREER_PICTURE, 0.97)
-	n.border_color = accent
-	var h := n.duplicate() as StyleBoxFlat
-	h.bg_color = n.bg_color.lerp(TEXT, 0.08)
-	return {"normal": n, "hover": h, "pressed": pressed_box(h), "disabled": bb["disabled"]}
+	return _uif2().button_boxes("primary" if accent == MAP_EMBER else "tab_active", k)
 
 
 static func pressed_box(hover: StyleBoxFlat) -> StyleBoxFlat:
@@ -457,7 +382,11 @@ static func sheet_action_colour(b: Button, idle: Color, filled_on_focus := false
 	if b.disabled: return TEXT3
 	if not button_highlighted(b) and not (filled_on_focus and b.has_focus()): return idle
 	var hover := b.get_theme_stylebox("hover") as StyleBoxFlat
-	return ON_EMBER if hover != null and hover.bg_color.get_luminance() > 0.35 else TEXT
+	if hover != null and hover.bg_color.get_luminance() > 0.35:
+		return ON_EMBER
+	if b.get_draw_mode() in [BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED]:
+		return b.get_theme_color("font_pressed_color")
+	return b.get_theme_color("font_hover_color")
 
 
 static func bind_sheet_label(b: Button, label: Label, idle: Color, filled_on_focus := false) -> void:
@@ -469,10 +398,10 @@ static func bind_sheet_label(b: Button, label: Label, idle: Color, filled_on_foc
 	b.draw.connect(paint)
 
 
-# The finish button's highlight: a thin light line along its top edge. Off while disabled.
+# The finish button's highlight: skipped on authored UI-F2 9-patch textures which already carry bevel highlights.
 static func finish_sheen(b: Button, k: float) -> void:
 	b.draw.connect(func() -> void:
-		if b.disabled:
+		if b.disabled or b.get_theme_stylebox("normal") is StyleBoxTexture:
 			return
 		var c := float(px(BTN_CUT, k))
 		var y := 1.5
@@ -491,80 +420,40 @@ static func keycap_on_ember(k: float) -> StyleBoxFlat:
 	return s
 
 
-# the focus ring every screen uses (ui_spec.md 6): no fill, a BONE (pale sage) border at least 2 px, 3 px outside the
-# button, square like everything else in Lime Tactical
-static func focus_ring(k: float) -> StyleBoxFlat:
-	var f := StyleBoxFlat.new()
-	f.draw_center = false
-	f.border_color = BONE
-	f.set_border_width_all(maxi(2, px(2, k)))
-	f.set_corner_radius_all(0)
-	f.expand_margin_left = px(3, k)
-	f.expand_margin_right = px(3, k)
-	f.expand_margin_top = px(3, k)
-	f.expand_margin_bottom = px(3, k)
-	return f
+# The shared focus ring every screen uses: authored UI-F2 focus_ring.png (transparent center, crisp perimeter).
+static func focus_ring(k: float) -> StyleBox:
+	return _uif2().focus_box(k)
 
 
-# the shared theme for any screen: body font and base size, buttons, labels, rich text ([code] uses the number face),
-# tooltips and the focus ring (focus_ring). Every screen takes its focus ring from here, the battle HUD included.
+# The shared theme for any screen: built on the locked UI-F2 9-patch theme kit (all 9 semantic variations, authored
+# buttons, tooltips, focus ring and scrollbars), with caller font and base size applied.
 static func make_theme(k: float, body_f: Font, body_semi: Font, base := 17) -> Theme:
-	var th := Theme.new()
+	var th: Theme = _uif2().build_theme(k)
 	th.default_font = body_f
 	th.default_font_size = px(base, k)
-	var bb := button_boxes(k)
-	for st in ["normal", "hover", "pressed", "disabled"]:
-		th.set_stylebox(st, "Button", bb[st])
+	th.set_font("font", &"Button", body_semi)
+	th.set_font_size("font_size", &"Button", px(base, k))
 	th.set_stylebox("focus", "Button", focus_ring(k))
-	th.set_color("font_color", "Button", BONE)
-	th.set_color("font_hover_color", "Button", BONE)
-	th.set_color("font_pressed_color", "Button", BONE)
-	th.set_color("font_disabled_color", "Button", BONE3)
-	th.set_font("font", "Button", body_semi)
-	th.set_font_size("font_size", "Button", px(17, k))
-	th.set_color("font_color", "Label", BONE)
-	th.set_color("default_color", "RichTextLabel", BONE)
-	th.set_font("normal_font", "RichTextLabel", body_f)
-	th.set_font("bold_font", "RichTextLabel", body_semi)
-	th.set_font("mono_font", "RichTextLabel", num())
-	th.set_font_size("normal_font_size", "RichTextLabel", px(17, k))
-	th.set_font_size("bold_font_size", "RichTextLabel", px(17, k))
-	th.set_font_size("mono_font_size", "RichTextLabel", px(17, k))
-	# Tooltips: a solid well with a quiet hairline edge.
-	var tp := well(k, Color(0, 0, 0, 0), 10, 7)
-	tp.border_color = SHEET_HAIR
-	tp.set_border_width_all(1)
-	th.set_stylebox("panel", "TooltipPanel", tp)
-	th.set_color("font_color", "TooltipLabel", BONE)
-	th.set_font("font", "TooltipLabel", body_f)
-	th.set_font_size("font_size", "TooltipLabel", px(17, k))
-	# scroll bars: thin, olive, out of the way
-	var sg := StyleBoxFlat.new()
-	sg.bg_color = Color(IRON3, 0.9)
-	sg.set_corner_radius_all(0)
-	sg.content_margin_left = px(2, k)
-	sg.content_margin_right = px(2, k)
-	var sbg := StyleBoxFlat.new()
-	sbg.bg_color = Color(0, 0, 0, 0.0)
-	sbg.content_margin_left = px(2, k)
-	sbg.content_margin_right = px(2, k)
-	th.set_stylebox("grabber", "VScrollBar", sg)
-	th.set_stylebox("grabber_highlight", "VScrollBar", sg)
-	th.set_stylebox("grabber_pressed", "VScrollBar", sg)
-	th.set_stylebox("scroll", "VScrollBar", sbg)
+	th.set_font("font", &"Label", body_f)
+	th.set_font("normal_font", &"RichTextLabel", body_f)
+	th.set_font("bold_font", &"RichTextLabel", body_semi)
+	th.set_font_size("normal_font_size", &"RichTextLabel", px(base, k))
+	th.set_font_size("bold_font_size", &"RichTextLabel", px(base, k))
+	th.set_font_size("mono_font_size", &"RichTextLabel", px(base, k))
+	th.set_font("font", &"TooltipLabel", body_f)
+	th.set_font_size("font_size", &"TooltipLabel", px(base, k))
 	return th
 
 
-# the panel's marks, drawn by the panel itself over its fill and under its children:
-#   - the fine scanline (SCAN, one 1 px line every 4 px, kept inside the two chamfers),
-#   - a 2 px bevel along the top-left chamfer (bevel; off on the flat top bar),
-#   - corner brackets, 18 px arms of 2 px, at the top right and bottom left (brackets).
+# Legacy flat panel marks: skipped on authored UI-F2 StyleBoxTexture panels.
 static func frame_marks(p: Control, k: float, brackets := true, bevel := true, col := SHEET_HAIR) -> void:
 	var cut := float(px(CUT, k))
 	var arm := float(px(BRACKET, k))
 	var w := maxf(2.0, float(px(2, k)))
 	var step := maxf(3.0, float(px(4, k)))
 	p.draw.connect(func() -> void:
+		if p.get_theme_stylebox("panel") is StyleBoxTexture:
+			return
 		var r := Rect2(Vector2.ZERO, p.size)
 		if r.size.x < cut * 2.0 or r.size.y < cut * 2.0:
 			return
@@ -695,12 +584,9 @@ static func plain_button(b: Button, k: float, size := 17.0, f: Font = null) -> v
 	button_pointer(b)
 
 
-# The filled variant of the Briefing jump button.
+# The Briefing jump CTA on the locked UI-F2 Dual-Cap Obsidian bar.
 static func jump_boxes(k: float) -> Dictionary:
-	var n := flat(MAP_EMBER, 20.0, 0.0, k)
-	var h := flat(MAP_EMBER.lerp(TEXT, 0.15), 20.0, 0.0, k)
-	var d := flat(CAREER_PICTURE, 20.0, 0.0, k)
-	return {"normal": n, "hover": h, "pressed": pressed_box(h), "disabled": d}
+	return _uif2().button_boxes("cta", k)
 
 
 # The key cap on the filled button: a dark wash, no edge.
@@ -709,12 +595,9 @@ static func keycap_flat(k: float) -> StyleBoxFlat:
 	return s
 
 
-# the map's hover tip, the only box on the map: the column's fill and a quiet edge
-static func tip(k: float) -> StyleBoxFlat:
-	var s := flat(COLUMN, 12.0, 8.0, k)
-	s.border_color = IRON3
-	s.set_border_width_all(maxi(1, px(1, k)))
-	return s
+# Authored UI-F2 tooltip plate (smoked obsidian with thin steel rim).
+static func tip(k: float) -> StyleBox:
+	return _uif2().tooltip_box(k)
 
 
 # pips: n of total lit (a half shows as a half), for the danger of a fight (four, sage) and the hunt clock (four, ALERT)

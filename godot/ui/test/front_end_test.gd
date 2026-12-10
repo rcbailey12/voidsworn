@@ -244,10 +244,14 @@ func kit_checks(snd: FakeSound) -> void:
 		GS.sheet_jump_boxes(1.0), GS.row_boxes(1.0, true), GS.jump_boxes(1.0), Kit.button_boxes(1.0)]
 	for i in banks.size():
 		var bank: Dictionary = banks[i]
-		check(bank["pressed"].bg_color != bank["hover"].bg_color or bank["pressed"].border_color != bank["hover"].border_color,
-			"button style %d has distinct pressed feedback" % i)
-	check(banks[2]["hover"].bg_color.get_luminance() > banks[2]["normal"].bg_color.get_luminance(), "outlined action brightens on hover")
-	check(banks[3]["disabled"].border_color == GS.SHEET_HAIR, "disabled sheet action has a muted border")
+		var distinct := false
+		if bank["pressed"] is StyleBoxTexture and bank["hover"] is StyleBoxTexture:
+			distinct = (bank["pressed"] as StyleBoxTexture).texture != (bank["hover"] as StyleBoxTexture).texture
+		else:
+			distinct = bank["pressed"].bg_color != bank["hover"].bg_color or bank["pressed"].border_color != bank["hover"].border_color
+		check(distinct, "button style %d has distinct pressed feedback" % i)
+	check((banks[2]["hover"] as StyleBoxTexture).texture != (banks[2]["normal"] as StyleBoxTexture).texture, "outlined action changes on hover")
+	check((banks[3]["disabled"] as StyleBoxTexture).texture != (banks[3]["normal"] as StyleBoxTexture).texture, "disabled sheet action uses muted disabled texture")
 	await choice_checks()
 	var box := VBoxContainer.new(); box.size = Vector2(200, 400); box.custom_minimum_size.x = 200; root.add_child(box)
 	var long := Kit.label("Temporal AA (smoother edges, softer motion) and a few more words to be sure", 18, 1.0)
@@ -273,10 +277,10 @@ func kit_checks(snd: FakeSound) -> void:
 
 func choice_checks() -> void:
 	var b := Choice.new()
-	var n := GS.well(1.0)
-	var h := GS.well(1.0, GS.TEXT3)
-	var down := h.duplicate() as StyleBoxFlat
-	down.bg_color = GS.ROW_HOVER
+	var cb := GS.button_boxes(1.0)
+	var n: StyleBox = cb["normal"]
+	var h: StyleBox = cb["hover"]
+	var down: StyleBox = cb["pressed"]
 	b.setup(n, h, down, false)
 	root.add_child(b)
 	b.size = Vector2(200, 100)
@@ -731,7 +735,7 @@ func map_input_checks(C, ui, snd: FakeSound) -> void:
 	rail_button.grab_focus()
 	check(ui.picked == chosen and rail_button.get_theme_stylebox("normal") is StyleBoxEmpty
 		and rail_button.get_theme_stylebox("hover") is StyleBoxFlat
-		and rail_button.get_theme_stylebox("focus") is StyleBoxFlat, "route keyboard focus preserves the pick and shows a ring")
+		and rail_button.get_theme_stylebox("focus") is StyleBoxTexture, "route keyboard focus preserves the pick and shows a ring")
 	chart.flown = ""
 	for down in [true, false]:
 		var space := InputEventKey.new(); space.keycode = KEY_SPACE; space.pressed = down

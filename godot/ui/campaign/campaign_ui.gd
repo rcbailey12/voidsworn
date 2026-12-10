@@ -20,6 +20,7 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (wrap-safe labels, sound)
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const View = preload("res://campaign/campaign_view.gd")   # read-only views of the run for the screens (audit pass 1, finding 12)
 # The colours come from glass_shell.gd. Keep the existing campaign text roles and use the orders-sheet strengths.
 const INK := GS.INK
@@ -172,21 +173,14 @@ func _sb(bgc: Color, border: Color, bw: int = 1, rad: int = 0, pad: float = 8.0)
 	return s
 # A backing with an accent bar on its left (the old "glass" panels): a solid well, its left bar in the accent colour.
 # Kept by name for the map's hover card and the older pages; side, aw, rad and shadow are no longer used (square, flat).
-func _glass(_bgc: Color, accent: Color, _side: String = "left", _aw: int = 3, _rad: int = 3, pad: float = 10.0, _shadow: float = 10.0) -> StyleBoxFlat:
+func _glass(_bgc: Color, accent: Color, _side: String = "left", _aw: int = 3, _rad: int = 3, pad: float = 10.0, _shadow: float = 10.0) -> StyleBox:
 	return GS.well(k, Color(0, 0, 0, 0), pad * 1.2, pad, accent)
 func _make_theme() -> Theme:
-	var t = GS.make_theme(k, font, font_semi, 17)   # campaign and menus keep base 17 (ui_spec.md 4.2; the default label was 18)
+	var t = GS.make_theme(k, font, font_semi, 17)   # locked UI-F2 9-patch theme kit via GS.make_theme at base 17
 	t.set_font_size("font_size", "Button", px(17))
 	for f in ["normal_font_size", "bold_font_size", "mono_font_size"]: t.set_font_size(f, "RichTextLabel", px(17))
-	for state in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
-		t.set_color(state, "Button", BONE)
-	t.set_color("font_disabled_color", "Button", BONE3)
-	t.set_color("font_color", "Label", BONE)
-	t.set_color("default_color", "RichTextLabel", BONE)
-	t.set_color("font_color", "TooltipLabel", BONE)
 	t.set_font_size("font_size", "TooltipLabel", px(17))
-	t.set_stylebox("panel", "PanelContainer", GS.well(k))
-	var sep = StyleBoxLine.new(); sep.color = GS.LINE; sep.thickness = max(1, px(1))
+	var sep = StyleBoxLine.new(); sep.color = UiF2.STEEL_MUTED; sep.thickness = max(1, px(1))
 	t.set_stylebox("separator", "HSeparator", sep)
 	return t
 
@@ -234,20 +228,26 @@ func flow(sep: float = 14) -> HFlowContainer:
 # bar (for example a core's colour). A box filled with its own border colour is a tag.
 func panel(border: Color = IRON3, bgc: Color = IRON, pad: float = 14) -> PanelContainer:
 	var p = PanelContainer.new()
-	var sb: StyleBoxFlat
+	var sb: StyleBox
 	if bgc.a > 0.9 and bgc == border: sb = GS.tag(k, border, true); sb.content_margin_left = px(pad); sb.content_margin_right = px(pad)
-	elif border == IRON3 or border.a == 0.0: sb = GS.well(k, Color(0, 0, 0, 0), pad, pad * 0.7)
-	elif border == BONE3: sb = GS.well(k, BONE3, pad, pad * 0.7)
-	else: sb = GS.well(k, Color(0, 0, 0, 0), pad, pad * 0.7, border)
+	elif border == IRON3 or border.a == 0.0:
+		p.theme_type_variation = UiF2.VAR_TROUGH
+		sb = UiF2.trough_box(k, pad, pad * 0.7)
+	else:
+		p.theme_type_variation = UiF2.VAR_PANEL
+		sb = UiF2.panel_box(k, pad, pad * 0.7)
 	p.add_theme_stylebox_override("panel", sb); return p
-# A card: a well with a neutral outline when selected or owned.
+# A card on the locked UI-F2 obsidian kit (selected cards take the full thin warm-orange perimeter outline).
 func card(sel: bool = false, width: float = 300) -> Array: # [PanelContainer, VBoxContainer]
 	var p = PanelContainer.new(); p.custom_minimum_size.x = px(width)
-	p.add_theme_stylebox_override("panel", GS.well(k, BONE3 if sel else Color.TRANSPARENT, 14, 12))
+	p.theme_type_variation = UiF2.VAR_PANEL
+	p.add_theme_stylebox_override("panel", UiF2.make_stylebox("tab_active_normal.png", k, 14.0, 12.0) if sel else UiF2.panel_box(k, 14.0, 12.0))
 	var v = vbox(6); p.add_child(v); return [p, v]
-# One panel per region (ui_style.md 2): the matte slab with its chamfers, scanline, bevel and brackets.
+# One modal panel per region on the locked UI-F2 modal frame.
 func shell_panel(pad: float = 14) -> PanelContainer:
-	var p = PanelContainer.new(); p.add_theme_stylebox_override("panel", GS.shell(k, pad)); GS.frame_marks(p, k); return p
+	var p = PanelContainer.new()
+	UiF2.style_panel(p, UiF2.VAR_MODAL, k, pad, pad)
+	return p
 # A section head inside a panel: neutral tracked caps (GS.caps).
 func sec_head(t: String, right: String = "", right_col: Color = BONE3) -> Control:
 	var h = hbox(8); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -303,10 +303,8 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 	GS.button_pointer(b)
 	if small: b.add_theme_font_size_override("font_size", px(17))
 	if primary:
-		var accent = BONE2 if act in ["pickFaction", "pickAdmiral", "progTab"] else GS.MAP_EMBER
-		var lb = GS.lit_boxes(k, accent)
-		for st in ["normal", "hover", "pressed", "disabled"]: b.add_theme_stylebox_override(st, lb[st])
-		for fc in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]: b.add_theme_color_override(fc, accent)
+		var ui_role := "tab_active" if act in ["pickFaction", "pickAdmiral", "progTab"] else "primary"
+		UiF2.style_button(b, ui_role, k, 17.0 if small else 18.0, cue_role(act, "primary" if ui_role == "primary" else "tab"))
 	# issue 1559 item 7: in a dialog its number key shows after the label, as on the choices and the finishing action (a
 	# boon's 4 and 5 ran Reroll and Decline with no cap shown, and Decline cannot be taken back)
 	var kk = _key_for(list, act, arg)
@@ -352,19 +350,19 @@ func fin(text: String, act: String, arg = "", list = null) -> Button:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var b = Button.new(); b.disabled = found[2] == 0; b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
+	b.theme_type_variation = UiF2.VAR_BTN_CTA
 	GS.button_pointer(b)
-	var fb = GS.finish_boxes(k)
-	for st in ["normal", "hover", "pressed", "disabled"]: b.add_theme_stylebox_override(st, fb[st])
+	var fb = UiF2.button_boxes("cta", k)
+	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, fb[st])
 	var h = hbox(10); h.alignment = BoxContainer.ALIGNMENT_CENTER; h.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var l = lbl(text.to_upper(), 17, BONE3 if b.disabled else GS.ON_EMBER, font_act, false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
+	var l = lbl(text.to_upper(), 17, UiF2.TEXT_DISABLED if b.disabled else UiF2.TEXT_BRIGHT, font_act, false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
 	var kk = _key_for(list, act, arg)
-	if kk != "": h.add_child(keycap(kk, not b.disabled))
+	if kk != "": h.add_child(keycap(kk, false))
 	b.add_child(h)
-	# the width from the faces' own metrics (a container's minimum size is not known before it is drawn; hud.gd _kb_width)
+	# Width clears both symmetric dual-cap CTA margins (34 px each at 1080p).
 	var tw = font_act.get_string_size(text.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x
 	if kk != "": tw += font_num_b.get_string_size(kk, HORIZONTAL_ALIGNMENT_LEFT, -1, px(13)).x + px(10) + px(10) + px(10)
-	b.custom_minimum_size = Vector2(ceil(tw) + px(24) + px(28), px(46))
-	GS.finish_sheen(b, k)
+	b.custom_minimum_size = Vector2(ceil(tw) + px(72), px(48))
 	var aa = found[1]
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
@@ -385,12 +383,8 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	if found.is_empty(): return null
 	var off = found[2] == 0
 	var b = ChoiceScript.new(); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var bar_c = accent if accent != null else Color(0, 0, 0, 0)
-	if off: bar_c = GS.LINE
-	var n = GS.well(k, BONE2 if sel and not off else Color.TRANSPARENT, 12, 9, bar_c)
-	var h = GS.well(k, BONE2 if sel else BONE3, 12, 9, bar_c)
-	h.bg_color = n.bg_color.lerp(BONE, 0.07)
-	b.setup(n, h, GS.pressed_box(h), off)
+	var cb := UiF2.button_boxes("tab_active" if sel and not off else ("primary" if accent != null and not off else "secondary"), k, 14.0, 9.0)
+	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
 	b.ring = GS.focus_ring(k)
 	var row = hbox(10); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v = vbox(2); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -845,17 +839,9 @@ func _crest_tab(f: String, w: float) -> Button:
 	var b = Button.new(); b.custom_minimum_size = Vector2(w, px(58)); b.focus_mode = Control.FOCUS_ALL; b.disabled = found[2] == 0
 	GS.button_pointer(b)
 	b.tooltip_text = str(C.FACTIONS[f]["n"])
-	var bx = Kit.button_boxes(k, "quiet")
-	for st in bx: b.add_theme_stylebox_override(st, bx[st])
-	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
-	if picked:
-		var pb = (bx["normal"] as StyleBoxFlat).duplicate(); pb.bg_color = Color(GS.CAREER_PICTURE, 0.97); pb.border_color = GS.TEXT3
-		pb.border_width_bottom = maxi(3, px(3)); pb.border_color = Kit.faction_accent(f)
-		var hi: StyleBoxFlat = pb.duplicate()
-		hi.bg_color = pb.bg_color.lerp(GS.TEXT, 0.08)
-		b.add_theme_stylebox_override("normal", pb)
-		b.add_theme_stylebox_override("hover", hi)
-		b.add_theme_stylebox_override("pressed", GS.pressed_box(hi))
+	var bx = UiF2.button_boxes("tab_active" if picked else "tab_inactive", k)
+	b.theme_type_variation = UiF2.VAR_TAB_ACTIVE if picked else UiF2.VAR_TAB_INACTIVE
+	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, bx[st])
 	var h = HBoxContainer.new(); h.set_anchors_preset(Control.PRESET_FULL_RECT); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", px(10)); h.alignment = BoxContainer.ALIGNMENT_CENTER
 	var crest_on = w / k >= 170.0   # a narrow strip drops the crest so the name keeps its words whole
@@ -1554,23 +1540,23 @@ func _jump_button() -> Button:
 		if r["id"] == picked: cur = r
 	var b = Button.new(); b.name = "JumpAction"; b.custom_minimum_size.y = px(56); b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
 	var jb = GS.sheet_jump_boxes(k)
-	for st in jb: b.add_theme_stylebox_override(st, jb[st])
-	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
+	b.theme_type_variation = UiF2.VAR_BTN_CTA
+	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, jb[st])
 	b.focus_entered.connect(func(): b.add_theme_stylebox_override("normal", jb["hover"]))
 	b.focus_exited.connect(func(): b.add_theme_stylebox_override("normal", jb["normal"]))
 	b.disabled = not _can_jump()
 	GS.button_pointer(b)
-	var h = row0(12); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = px(16); h.offset_right = -px(16)
+	var h = row0(12); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = px(32); h.offset_right = -px(32)
 	var text = "JUMPING WHEN READY" if map3d != null and map3d._queued_jump else "JUMP TO " + str(cur.get("name", "")).to_upper()
-	_jump_lbl = _plain(text, "Campaign map", "title", GS.MAP_EMBER, GS.sheet_name(), "display")
+	_jump_lbl = _plain(text, "Campaign map", "title", UiF2.TEXT_BRIGHT, GS.sheet_name(), "display")
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(_jump_lbl)
-	var arrow = tl("", 19, 56, GS.MAP_EMBER, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
-	GS.bind_sheet_label(b, _jump_lbl, GS.MAP_EMBER, true)
+	var arrow = tl("", 19, 56, UiF2.EMBER, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
+	GS.bind_sheet_label(b, _jump_lbl, UiF2.TEXT_BRIGHT, true)
 	b.draw.connect(arrow.queue_redraw)
 	arrow.draw.connect(func():
-		var col := GS.sheet_action_colour(b, GS.MAP_EMBER, true)
+		var col := GS.sheet_action_colour(b, UiF2.EMBER, true)
 		var ctr = arrow.size * 0.5; arrow.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-px(5), -px(6)), ctr + Vector2(px(6), 0), ctr + Vector2(-px(5), px(6))]), col))
 	b.pressed.connect(_jump); _jump_btn = b
 	Kit.wire_sound(b, "primary")
@@ -2288,19 +2274,23 @@ func _end_btn(text: String, act: String, arg = "", primary := false) -> Button:
 	if b != null:
 		b.set_meta("end_primary", primary)
 		b.add_theme_font_override("font", GS.sheet_medium())
-		b.add_theme_color_override("font_color", GS.MAP_EMBER if primary else GS.TEXT)
-		b.add_theme_color_override("font_focus_color", GS.MAP_EMBER if primary else GS.TEXT)
-		b.add_theme_color_override("font_hover_color", GS.ON_EMBER if primary else GS.TEXT)
-		b.add_theme_color_override("font_pressed_color", GS.ON_EMBER if primary else GS.TEXT)
+		b.add_theme_color_override("font_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		b.add_theme_color_override("font_focus_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		b.add_theme_color_override("font_hover_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		b.add_theme_color_override("font_pressed_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		var cta_boxes := UiF2.button_boxes("cta", k)
 		for state in ["normal", "hover", "pressed", "disabled"]:
-			b.add_theme_stylebox_override(state, GS.sheet_jump_boxes(k)[state] if primary else GS.flat(Color(0, 0, 0, 0), 10, 8, k))
+			b.add_theme_stylebox_override(state, cta_boxes[state] if primary else GS.flat(Color(0, 0, 0, 0), 10, 8, k))
+		b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+		if primary:
+			b.theme_type_variation = UiF2.VAR_BTN_CTA
 		b.custom_minimum_size.y = px(56 if primary else 40)
 	return b
 
 func _end_style(n: Node) -> void:
 	if n is Label and not n.get_meta("end_number", false): n.add_theme_font_override("font", GS.sheet_body())
 	if n is Button:
-		var focus = StyleBoxFlat.new(); focus.bg_color = Color(0, 0, 0, 0); focus.border_color = GS.TEXT2; focus.border_width_bottom = maxi(1, px(1)); n.add_theme_stylebox_override("focus", focus)
+		n.add_theme_stylebox_override("focus", UiF2.focus_box(k))
 	if n is Button and not n.get_meta("end_primary", false):
 		n.add_theme_color_override("font_color", GS.TEXT); n.add_theme_color_override("font_focus_color", GS.TEXT); n.add_theme_color_override("font_hover_color", GS.TEXT)
 		var boxes := GS.row_boxes(k, false, 10, 8)
@@ -2651,7 +2641,7 @@ func _modal(md: Dictionary) -> void:
 			var wreck = d["wrecks"][i]
 			if C.jt(wreck["yield"].get("tow")) and C.wreck_tow_over_cap(wreck):
 				acts.erase(_find(acts, "takeSalvage", str(i) + ":tow"))
-	var dim = ColorRect.new(); dim.color = GS.SHADE; dim.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(dim)
+	var dim = ColorRect.new(); dim.color = UiF2.BACKDROP_SHADE; dim.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(dim)
 	dim.mouse_force_pass_scroll_events = false
 	var cc = CenterContainer.new(); cc.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(cc)
 	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE

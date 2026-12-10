@@ -7,6 +7,7 @@ extends VBoxContainer
 const HT = preload("res://render/hull_table.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Rules = preload("res://rules/rules.gd")
 const PICK_WORDS := {"mod": "Strip for refit", "cred": "Strip for credits", "tow": "Tow it home"}
@@ -156,15 +157,15 @@ func _row(i: int) -> Control:
 
 
 func _style_row(b, on: bool) -> void:
-	var n := GS.well(ui.k, ui.BONE2 if on else Color.TRANSPARENT, 10, 6)
-	var h := GS.well(ui.k, ui.BONE2 if on else ui.BONE3, 10, 6)
-	h.bg_color = n.bg_color.lerp(ui.BONE, 0.07)
-	if on: n.bg_color = h.bg_color
-	if b.sb_normal == null: b.setup(n, h, GS.pressed_box(h), false)
+	var boxes := UiF2.button_boxes("tab_active" if on else "secondary", ui.k, 10.0, 6.0)
+	var n: StyleBox = boxes["normal"]
+	var h: StyleBox = boxes["hover"]
+	var p: StyleBox = boxes["pressed"]
+	if b.sb_normal == null: b.setup(n, h, p, false)
 	else:
 		# A row is a preview control, never a one-shot action: undo the press lock so it can be picked again.
 		b.disabled = false; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = GS.pressed_box(h); b._style()
+		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = p; b._style()
 	b.set_meta("selected", on)
 	var mark: Label = b.find_child("Mark", true, false)
 	if mark != null: mark.text = "■" if on else "□"
@@ -212,12 +213,7 @@ func _draw_detail() -> void:
 	confirm.name = "ConfirmSalvage"
 	confirm.text = "Confirm salvage"
 	confirm.disabled = pick == ""
-	confirm.focus_mode = Control.FOCUS_ALL
-	GS.button_pointer(confirm)
-	var lb = GS.lit_boxes(ui.k, GS.MAP_EMBER)
-	for st in ["normal", "hover", "pressed", "disabled"]: confirm.add_theme_stylebox_override(st, lb[st])
-	for fc in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-		confirm.add_theme_color_override(fc, GS.MAP_EMBER)
+	UiF2.style_button(confirm, "primary", ui.k, 18.0, ui.cue_role("takeSalvage", "primary"))
 	var enter := ui.keycap("Enter") as Label
 	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var row := ui.hbox(10) as HBoxContainer
@@ -225,7 +221,6 @@ func _draw_detail() -> void:
 	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(44))
 	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
 	confirm.pressed.connect(confirm_pick)
-	Kit.wire_sound(confirm, ui.cue_role("takeSalvage", "quiet"))
 	foot.add_child(confirm)
 	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	foot.add_child(enter)
@@ -240,11 +235,9 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	b.name = "Pick_" + kind
 	b.set_meta("salvage_pick", kind)
 	b.set_meta("selected", on)
-	var n := GS.well(ui.k, ui.BONE2 if on else Color.TRANSPARENT, 12, 8)
-	var h := GS.well(ui.k, ui.BONE2 if on else ui.BONE3, 12, 8)
-	h.bg_color = n.bg_color.lerp(ui.BONE, 0.07)
-	b.setup(n, h, GS.pressed_box(h), false)
-	b.ring = GS.focus_ring(ui.k)
+	var opt_boxes := UiF2.button_boxes("tab_active" if on else "secondary", ui.k, 12.0, 8.0)
+	b.setup(opt_boxes["normal"], opt_boxes["hover"], opt_boxes["pressed"], false)
+	b.ring = UiF2.focus_box(ui.k)
 	var row := ui.hbox(8) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(ui.lbl("■" if on else "□", 17, ui.BONE, null, false))
