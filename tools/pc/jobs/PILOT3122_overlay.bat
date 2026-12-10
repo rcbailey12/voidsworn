@@ -21,13 +21,20 @@ if not exist "%PILOT3122_LIST%" (echo OVERLAY FAILED: no pilot list at PILOT3122
 set "XD="
 for /f "usebackq tokens=1 delims=;" %%A in ("%PILOT3122_LIST%") do call set "XD=%%XD%% %%A"
 if not defined XD (echo OVERLAY FAILED: the pilot list is empty & exit /b 1)
-if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%CO%\gen" /E /NFL /NDL /NJH /NJS /R:1 /W:1
-if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%CO%\assets\ships" /E /XD %XD% /NFL /NDL /NJH /NJS /R:1 /W:1
+if exist "%LB_SHIPS%\gen" (
+  robocopy "%LB_SHIPS%\gen" "%CO%\gen" /E /NFL /NDL /NJH /NJS /R:1 /W:1
+  if errorlevel 8 (echo OVERLAY FAILED: could not copy "%LB_SHIPS%\gen" & exit /b 1)
+)
+if exist "%LB_SHIPS%\assets\ships" (
+  robocopy "%LB_SHIPS%\assets\ships" "%CO%\assets\ships" /E /XD %XD% /NFL /NDL /NJH /NJS /R:1 /W:1
+  if errorlevel 8 (echo OVERLAY FAILED: could not copy "%LB_SHIPS%\assets\ships" & exit /b 1)
+)
 for /f "usebackq tokens=1,2,3 delims=;" %%A in ("%PILOT3122_LIST%") do (
   call :lay "%%A" "%%B" "%%C"
   if errorlevel 1 exit /b 1
 )
 call "%TMO%" 1800 "%G%" --headless --path "%CO%" --import > "%~1\overlay_import.txt" 2>&1
+if errorlevel 1 (echo OVERLAY FAILED: import, see "%~1\overlay_import.txt" & exit /b 1)
 call "%TMO%" 1800 "%G%" --headless --path "%CO%" --script res://render/build_assets.gd -- --ships-only > "%~1\overlay_cache.txt" 2>&1
 findstr /c:"[assets] ships refreshed" "%~1\overlay_cache.txt" > nul || (echo OVERLAY FAILED: the ship cache was not refreshed, see %~1\overlay_cache.txt & exit /b 1)
 for /f "usebackq tokens=1 delims=;" %%A in ("%PILOT3122_LIST%") do (
@@ -45,10 +52,15 @@ set "OV_CODE=%~1"
 if not exist "%~2\%OV_CODE%.glb" (echo OVERLAY FAILED: no %OV_CODE%.glb in %~2 & exit /b 1)
 if not exist "%~3" (echo OVERLAY FAILED: no manifest entry at %~3 & exit /b 1)
 set "ASIDE=%CO%\..\overlay_aside\%OV_CODE%_%RANDOM%"
+set "OV_DST=%CO%\assets\ships\%OV_CODE%"
 for %%S in (_damage _wreck) do (
-  if exist "%CO%\assets\ships\%OV_CODE%\%OV_CODE%%%S.glb" (
-    if not exist "%ASIDE%" mkdir "%ASIDE%"
-    move /y "%CO%\assets\ships\%OV_CODE%\%OV_CODE%%%S.glb" "%ASIDE%\" > nul
+  if exist "%OV_DST%\%OV_CODE%%%S.glb" (
+    if not exist "%ASIDE%\" (
+      mkdir "%ASIDE%" || (echo OVERLAY FAILED: could not create "%ASIDE%" & exit /b 1)
+    )
+    move /y "%OV_DST%\%OV_CODE%%%S.glb" "%ASIDE%\" > nul
+    if errorlevel 1 (echo OVERLAY FAILED: could not move aside %OV_CODE%%%S.glb & exit /b 1)
+    if exist "%OV_DST%\%OV_CODE%%%S.glb" (echo OVERLAY FAILED: %OV_CODE%%%S.glb still exists after move & exit /b 1)
     echo moved aside %OV_CODE%%%S.glb into %ASIDE%
   )
 )

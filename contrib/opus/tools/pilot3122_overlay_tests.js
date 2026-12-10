@@ -35,6 +35,7 @@ function runOverlay(name, setup) {
   const list = path.join(checkout, 'pilots.txt');
   const tmo = path.join(checkout, 'tmo.bat');
   const importLog = path.join(checkout, 'overlay_import.txt');
+  const moments = path.join(checkout, 'look_moments_3122.started');
 
   write(path.join(godot, 'project.godot'), 'fixture');
   write(manifest, '{}');
@@ -48,24 +49,32 @@ const path = require('node:path');
 fs.copyFileSync(process.argv[2], path.join(process.argv[3], 'assets', 'ships', 'manifest.json'));
 `);
   write(tmo, '@echo off\r\necho [assets] ships refreshed\r\necho INSTALL READBACK PASS\r\nexit /b 0\r\n');
-  write(path.join(checkout, 'launch.bat'), '@echo off\r\ncall "%FIX_OVERLAY%" "%CD%"\r\nexit /b %ERRORLEVEL%\r\n');
-  setup(source, dest);
+  // Like look_bench, only proceed to moments if the pre-run succeeds.
+  const launch = path.join(checkout, 'launch.bat');
+  write(launch, [
+    '@echo off', 'call "%FIX_OVERLAY%" "%CD%"', 'if errorlevel 1 exit /b 1',
+    'echo started > "%CD%\\look_moments_3122.started"', 'exit /b 0', ''
+  ].join('\r\n'));
+  setup(source, dest, checkout);
 
-  const run = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'launch.bat'], {
+  const run = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${launch}""`], {
     cwd: checkout, encoding: 'utf8', windowsHide: true, timeout: 30000,
+    windowsVerbatimArguments: true,
     env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none', FIX_OVERLAY: overlay,
       G: 'fixture-godot', TMO: tmo, LB_SHIPS: path.join(checkout, 'no fleet'),
-      OV_PY: process.execPath, PILOT3122_LIST: list }
+      OV_PY: process.execPath, PILOT3122_LIST: list, RANDOM: '3122' }
   });
   assert.ifError(run.error);
   return { status: run.status, output: run.stdout + run.stderr, dest,
-    manifest: fs.readFileSync(manifest, 'utf8'), startedImport: fs.existsSync(importLog) };
+    manifest: fs.readFileSync(manifest, 'utf8'), startedImport: fs.existsSync(importLog),
+    startedMoments: fs.existsSync(moments) };
 }
 
 function assertStopped(run, diagnostic) {
   assert.equal(run.status, 1, run.output);
   assert.equal(run.manifest, '{}', 'manifest must not be merged');
   assert.equal(run.startedImport, false, 'Godot import must not start');
+  assert.equal(run.startedMoments, false, 'look_moments_3122.json must not run');
   assert.match(run.output, diagnostic);
 }
 
@@ -86,11 +95,25 @@ try {
   assert.equal(fs.readFileSync(stale.dest, 'utf8'), original);
   console.log('PASS PILOT3122 stale destination bytes stop before manifest merge and import');
 
+  for (const suffix of ['damage', 'wreck']) {
+    const sidecar = `${code}_${suffix}.glb`;
+    const failedMove = runOverlay(`blocked-${suffix}`, (_source, dest, checkout) => {
+      write(path.join(path.dirname(dest), sidecar), 'stale sidecar');
+      // The move cannot replace a directory at the exact destination filename.
+      write(path.join(checkout, 'overlay_aside', `${code}_3122`, sidecar, 'blocker'), 'occupied');
+    });
+    assertStopped(failedMove, new RegExp(`OVERLAY FAILED: could not move aside ${code}_${suffix}\\.glb`));
+    assert.doesNotMatch(failedMove.output, /^moved aside /m);
+    assert.equal(fs.readFileSync(path.join(path.dirname(failedMove.dest), sidecar), 'utf8'), 'stale sidecar');
+    console.log(`PASS PILOT3122 failed ${suffix} move stops before manifest merge, import and moments`);
+  }
+
   const clean = runOverlay('clean', () => {});
   assert.equal(clean.status, 0, clean.output);
   assert.equal(fs.readFileSync(clean.dest, 'utf8'), candidate);
   assert.deepEqual(JSON.parse(clean.manifest), { [code]: 'candidate' });
   assert.equal(clean.startedImport, true);
+  assert.equal(clean.startedMoments, true);
   console.log('PASS PILOT3122 matching destination allows manifest merge and import');
 } finally {
   // Remove only the owned fixture under TEMP.
