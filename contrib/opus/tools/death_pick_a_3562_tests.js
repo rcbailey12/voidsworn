@@ -133,8 +133,8 @@ assert.match(batNoRem, /if\s+not\s+defined\s+STEP_RAN\b/i,
   'bat must fail closed if sim/render/pack log redirection is blocked');
 assert.match(batNoRem, /set\s+"BAKE_RC=%ERRORLEVEL%"/i,
   'bat must capture BAKE_RC before running head tail');
-assert.match(batNoRem, /if\s+not\s+"%BAKE_RC%"=="0"\s+exit\s+\/b\s+%BAKE_RC%/i,
-  'bat must preserve BAKE_RC across head tail');
+assert.match(batNoRem, /set\s+"FINAL_RC=%TAIL_RC%"\r?\nif\s+not\s+"%BAKE_RC%"=="0"\s+set\s+"FINAL_RC=%BAKE_RC%"\r?\ncall\s+:finalize_scratch\s+%FINAL_RC%\r?\nexit\s+\/b\s+%FINAL_RC%/i,
+  'bat must finalize scratch after head tail using BAKE_RC when nonzero and TAIL_RC otherwise');
 assert.match(batNoRem, /copied board run missing bake_manifest\.json/i,
   'bat must verify copied bake_manifest.json in BOARD_RUN before updating latest_run.txt');
 assert.match(batNoRem, /copied board run missing quality_report\.json/i,
@@ -474,6 +474,11 @@ try {
     const afterPassDirs = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
     const newRemaining = afterPassDirs.filter(d => !beforePassDirs.has(d));
     assert.deepEqual(newRemaining, [], 'scratch_done.ps1 must remove the PASS scratch directory immediately');
+    const passScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_ok.txt'), 'utf8');
+    assert.match(passScratchLog, /job scratch removed after PASS:/i,
+      'clean pass must log scratch removal outside OJ_OUT:\n' + passScratchLog);
+    assert.equal(fs.existsSync(path.join(fakeOut, 'status.txt')), false,
+      'post-tail scratch cleanup must not mutate OJ_OUT\\status.txt after tail');
 
     // (iv) Codex review fault probe: if opening %RUN_SCRATCH%\.voidsworn-run-active fails (Access is denied),
     // launcher MUST fail closed via job_wrap fail (never silent RUN_RC=0 PASS).
@@ -739,6 +744,33 @@ try {
     assert.match(jwLogP3, /HEAD_TAIL/, 'pack exit 3 must still run head tail:\n' + jwLogP3);
     assert.equal(fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-')).length, 1,
       'failed pack 3 must keep failed scratch dir');
+    const pack3ScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_pack_3.txt'), 'utf8');
+    assert.match(pack3ScratchLog, /job scratch kept for a day after exit 3 \(newest failure of neon3562death\):/i,
+      'pack exit 3 with tail exit 0 must finalize scratch with bake code 3:\n' + pack3ScratchLog);
+
+    fs.unlinkSync(jwLog);
+    clearPackDir();
+    clearTempScratches();
+    const rPack3Tail7 = spawnSync(
+      process.env.ComSpec || 'cmd.exe',
+      ['/d', '/s', '/c', `""${BAT_PATH}" ${pin} voidsworn"`],
+      {
+        cwd: batTestDir,
+        env: { ...testEnv, FAKE_JW_PACK_EXIT: '3', FAKE_TAIL_EXIT: '7', OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: makeFullHead('leaf_pack_3_tail_7') },
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        timeout: 30000,
+      }
+    );
+    const jwLogP3T7 = fs.readFileSync(jwLog, 'utf8');
+    assert.equal(rPack3Tail7.status, 3, 'pack exit 3 must take precedence over tail exit 7:\n' + jwLogP3T7);
+    assert.match(jwLogP3T7, /HEAD_TAIL/, 'pack exit 3 + tail exit 7 must still run head tail:\n' + jwLogP3T7);
+    assert.equal(fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-')).length, 1,
+      'pack exit 3 + tail exit 7 must keep failed scratch dir');
+    const pack3Tail7ScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_pack_3_tail_7.txt'), 'utf8');
+    assert.match(pack3Tail7ScratchLog, /job scratch kept for a day after exit 3 \(newest failure of neon3562death\):/i,
+      'pack exit 3 + tail exit 7 must finalize scratch with bake code 3:\n' + pack3Tail7ScratchLog);
 
     fs.unlinkSync(jwLog);
     clearPackDir();
@@ -758,6 +790,20 @@ try {
     const jwLogT7 = fs.readFileSync(jwLog, 'utf8');
     assert.equal(rTail7.status, 7, 'tail exit 7 must surface when bake succeeds:\n' + jwLogT7);
     assert.match(jwLogT7, /HEAD_TAIL/, 'tail exit 7 probe must run head tail:\n' + jwLogT7);
+    const tail7ScratchDirs = fs.readdirSync(fakeTemp).filter(d => d.startsWith('voidsworn-run-'));
+    assert.equal(tail7ScratchDirs.length, 1, 'tail-only failure (exit 7) must keep scratch directory');
+    assert.equal(
+      fs.readFileSync(path.join(fakeTemp, tail7ScratchDirs[0], '.voidsworn-run-failed'), 'utf8').trim(),
+      'neon3562death',
+      'tail-only failure scratch must carry .voidsworn-run-failed job key'
+    );
+    const tail7ScratchLog = fs.readFileSync(path.join(batTestDir, 'scratch_leaf_tail_7.txt'), 'utf8');
+    assert.match(tail7ScratchLog, /job scratch kept for a day after exit 7 \(newest failure of neon3562death\):/i,
+      'tail exit 7 must log scratch kept after exit 7:\n' + tail7ScratchLog);
+    assert.doesNotMatch(tail7ScratchLog, /job scratch removed after PASS/i,
+      'tail exit 7 must never log scratch removed after PASS:\n' + tail7ScratchLog);
+    assert.equal(fs.existsSync(path.join(fakeOut, 'status.txt')), false,
+      'tail exit 7 post-tail scratch cleanup must not mutate OJ_OUT\\status.txt');
 
     pass('Windows cmd.exe launcher tests (CSV, preflight, blocked-log guards, copied manifest/sheet check, exit-code preservation, TEMP scratch isolation, atomic latest_run.txt)');
   }

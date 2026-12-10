@@ -66,12 +66,36 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
+set "BASE_TEMP=%TEMP%"
+set "RUN_SCRATCH="
 call :run_all %PIN_NEW%
 set "BAKE_RC=%ERRORLEVEL%"
 call "%HEAD%" tail
 set "TAIL_RC=%ERRORLEVEL%"
-if not "%BAKE_RC%"=="0" exit /b %BAKE_RC%
-exit /b %TAIL_RC%
+set "FINAL_RC=%TAIL_RC%"
+if not "%BAKE_RC%"=="0" set "FINAL_RC=%BAKE_RC%"
+call :finalize_scratch %FINAL_RC%
+exit /b %FINAL_RC%
+
+:finalize_scratch
+if not defined RUN_SCRATCH exit /b 0
+set "SCRATCH_CODE=%~1"
+if not defined SCRATCH_CODE set "SCRATCH_CODE=1"
+set "SCRATCH_DONE="
+if defined JW_TOOLS if exist "%JW_TOOLS%\scratch_done.ps1" set "SCRATCH_DONE=%JW_TOOLS%\scratch_done.ps1"
+if not defined SCRATCH_DONE if exist "%~dp0..\scratch_done.ps1" set "SCRATCH_DONE=%~dp0..\scratch_done.ps1"
+if not defined SCRATCH_DONE if defined OJ_REPO if exist "%OJ_REPO%\tools\pc\scratch_done.ps1" set "SCRATCH_DONE=%OJ_REPO%\tools\pc\scratch_done.ps1"
+if not defined SCRATCH_DONE exit /b 0
+rem Keep post-tail scratch logs outside OJ_OUT so relayed files (status.txt) stop changing after head tail.
+set "SCRATCH_LOG="
+if defined OJ_OUT if defined OJ_LEAF for %%D in ("%OJ_OUT%") do set "SCRATCH_LOG=%%~dpDscratch_%OJ_LEAF%.txt"
+if not defined SCRATCH_LOG if defined OJ_RELAY_LOG set "SCRATCH_LOG=%OJ_RELAY_LOG%"
+if not defined SCRATCH_LOG goto finalize_scratch_nul
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %SCRATCH_CODE% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" >> "%SCRATCH_LOG%" 2>&1
+if not errorlevel 1 exit /b 0
+:finalize_scratch_nul
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %SCRATCH_CODE% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" > nul 2>&1
+exit /b 0
 
 :run_all
 if not defined JW_PIL (call "%JW%" fail "preflight: JW_PIL not set" & exit /b 1)
@@ -98,18 +122,6 @@ set "RUN_RC=%ERRORLEVEL%"
 if not defined RUN_STARTED (
   set "RUN_RC=1"
   call "%JW%" fail "failed to open private TEMP scratch lease: %RUN_SCRATCH%\.voidsworn-run-active"
-)
-
-set "SCRATCH_DONE="
-if defined JW_TOOLS if exist "%JW_TOOLS%\scratch_done.ps1" set "SCRATCH_DONE=%JW_TOOLS%\scratch_done.ps1"
-if not defined SCRATCH_DONE if exist "%OJ_REPO%\tools\pc\scratch_done.ps1" set "SCRATCH_DONE=%OJ_REPO%\tools\pc\scratch_done.ps1"
-if not defined SCRATCH_DONE if exist "%~dp0..\scratch_done.ps1" set "SCRATCH_DONE=%~dp0..\scratch_done.ps1"
-if defined SCRATCH_DONE (
-  if defined OJ_ST (
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %RUN_RC% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" >> "%OJ_ST%" 2>&1
-  ) else (
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %RUN_RC% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" > nul 2>&1
-  )
 )
 exit /b %RUN_RC%
 
