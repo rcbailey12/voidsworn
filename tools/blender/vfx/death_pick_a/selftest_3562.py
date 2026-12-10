@@ -66,6 +66,12 @@ def check_scenes_and_shaders():
 
 
 def _check_scenes_and_shaders_in_cwd():
+    # 0. Verify AgX color management helper works cleanly on Blender 4.5.
+    sc_cm = common.reset_scene(frame_end=16)
+    vt, lk = common.configure_color_management(sc_cm)
+    if vt != "AgX":
+        raise AssertionError(f"Expected AgX view_transform on Blender 4.5, got {vt} (look={lk})")
+
     # 1. Sunward Crusade
     sun = build_sunward.build_scene_for_inspection()
     _assert_camera(sun["scene"], "sunward")
@@ -99,16 +105,18 @@ def _check_scenes_and_shaders_in_cwd():
         raise AssertionError("eclipse missing volumetric dark-matter mist")
     ec["pose"](5)
 
-    # 4. Glasswrights (real multi-IOR chromatic dispersion glass!)
+    # 4. Glasswrights (true refractive jewel-toned Principled BSDF + Volume Absorption + Fresnel dispersion!)
     gw = build_glasswright.build_scene_for_inspection()
     _assert_camera(gw["scene"], "glasswright")
-    if len(gw["shards"]) < 40 or len(gw["rays"]) < 12 or len(gw["dust"]) < 100:
-        raise AssertionError("glasswright missing shards, caustic rays, or micro-shard dust")
+    if len(gw["shards"]) < 40 or len(gw["rays"]) < 12 or len(gw["dust"]) < 100 or not gw["volume_objects"]:
+        raise AssertionError("glasswright missing shards, refraction glints, mist veil, or prism dust")
     shard_mat = gw["shards"][0].data.materials[0]
-    glass_nodes = [n for n in shard_mat.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfGlass"]
-    iors = sorted(round(n.inputs["IOR"].default_value, 2) for n in glass_nodes)
-    if len(glass_nodes) < 3 or len(set(iors)) < 3:
-        raise AssertionError(f"glasswright must split chromatic dispersion across 3 glass IORs, got {iors}")
+    gw_types = _shader_types(shard_mat)
+    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeVolumeAbsorption", "ShaderNodeLayerWeight"}.issubset(gw_types):
+        raise AssertionError(f"glasswright must use refractive Principled BSDF + Volume Absorption + LayerWeight: {gw_types}")
+    p_nodes = [n for n in shard_mat.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"]
+    if not p_nodes or p_nodes[0].inputs["Transmission Weight"].default_value < 0.7:
+        raise AssertionError("glasswright shard shader must have high refractive Transmission Weight")
     gw["pose"](4)
 
     # 5. Chorus Rupture & Ichor

@@ -107,6 +107,35 @@ def validate_manifest_provenance(manifest: dict, *, allow_cpu_selftest: bool = F
     return errors
 
 
+def select_hero_frame(metrics: list[dict]) -> tuple[int, float]:
+    """Select the peak visual-drama hero frame over active detonation frames f02..f11.
+
+    Weights both median and p95 luminance strongly against sub-linear area coverage so a
+    blazing mid-detonation fireball/shatter peak reliably beats cold dark late smoke (f12..f15),
+    while keeping peak_frame / peak_bbox_fill / peak_area_fill anti-stub gate fields untouched.
+    """
+    n = len(metrics)
+    if n == 0:
+        raise ValueError("Cannot select hero frame from an empty metrics list")
+    active = list(range(2, min(n - 4, 12))) if n >= 8 else (list(range(2, n - 1)) if n >= 4 else list(range(n)))
+
+    def _score(idx: int) -> float:
+        m = metrics[idx]
+        if m["max_alpha"] < 24 or m["area_fill"] < 0.01:
+            return -1.0
+        bright = 0.55 * (m["luma_p50"] / 255.0) + 0.45 * (m["luma_p95"] / 255.0)
+        luma_weight = 0.08 + 0.92 * (bright ** 1.35)
+        mid_bias = 1.0 - 0.18 * abs(idx - 6) / 6.0
+        return float((m["area_fill"] ** 0.65) * luma_weight * mid_bias)
+
+    best_idx = max(active, key=lambda idx: (_score(idx), metrics[idx]["luma_p50"], metrics[idx]["luma_p95"]))
+    best_score = _score(best_idx)
+    if best_score < 0.0:
+        best_idx = max(range(n), key=lambda idx: (metrics[idx]["area_fill"], metrics[idx]["luma_p95"]))
+        best_score = max(0.0, _score(best_idx))
+    return best_idx, round(best_score, 4)
+
+
 def evaluate_asset_frames(
     asset_key: str,
     frames_rgba: list[np.ndarray],
@@ -134,7 +163,7 @@ def evaluate_asset_frames(
     metrics = [measure_frame(arr) for arr in frames_rgba]
     nonempty = sum(1 for m in metrics if m["max_alpha"] >= 24 and m["area_fill"] >= 0.01)
     peak_idx = max(range(FRAMES), key=lambda idx: (metrics[idx]["bbox_fill"], metrics[idx]["area_fill"]))
-    peak = metrics[peak_idx]
+    hero_idx, hero_score = select_hero_frame(metrics)
     max_alpha_all = max(m["max_alpha"] for m in metrics)
     max_border_all = max(m["border_max_alpha"] for m in metrics)
     max_luma_p95 = max(m["luma_p95"] for m in metrics)
@@ -212,6 +241,8 @@ def evaluate_asset_frames(
         "errors": errors,
         "nonempty_frames": nonempty,
         "peak_frame": peak_idx,
+        "hero_frame": hero_idx,
+        "hero_score": hero_score,
         "peak_bbox_fill": round(peak_bbox_all, 4),
         "peak_area_fill": round(peak_area_all, 4),
         "peak_alpha": max_alpha_all,
