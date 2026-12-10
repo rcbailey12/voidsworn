@@ -538,6 +538,8 @@ uniform float map_gal_soft = 0.0;
 uniform vec3 map_neb_c1 = vec3(0.0);
 uniform vec3 map_neb_c2 = vec3(0.0);
 uniform vec3 map_neb_c3 = vec3(0.0);
+uniform float use_local_t = 0.0;
+uniform float local_t = 0.0;
 """ + HS.SKY_HOLLOW_SUN + """
 #endif
 """ + FLEET_REFLECTIONS + """
@@ -602,31 +604,67 @@ void preview_veil(vec3 d, float bank, float veil, float sun_light, float sun_sha
 	}
 }
 
-// Issue 3114 Run 2: continuous deep-space nebula bridge and warm Hollow Sun dust scatter for the campaign map.
+vec2 sky_neb_uv(vec3 dir) {
+	return vec2(
+		atan(dir.x, -dir.z) / 6.28318530718 + 0.5,
+		clamp(atan(length(dir.xz), dir.y) / 3.14159265359, 0.002, 0.998)
+	);
+}
+
+// Broad multi-tap sample of the sector's already-baked nebula and dust map (neb_tex).
+vec4 sample_neb_blur(vec3 dir, float spread) {
+	vec3 ref_axis = abs(dir.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	vec3 t1 = normalize(cross(ref_axis, dir));
+	vec3 t2 = cross(dir, t1);
+	vec4 s0 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (t1 + t2) * spread)), 0.0);
+	vec4 s1 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (t1 - t2) * spread)), 0.0);
+	vec4 s2 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (-t1 + t2) * spread)), 0.0);
+	vec4 s3 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (-t1 - t2) * spread)), 0.0);
+	return (s0 + s1 + s2 + s3) * 0.25;
+}
+
+// Issue 3114 Run 2: continuous deep-space nebula bridge and warm Hollow Sun dust scatter for the campaign map,
+// driven solely from blurred spherical samples of the sector's baked SKY-C nebula and dust panorama (neb_tex).
 // Defaults (map_cohesion = 0, map_sun_glow = 0) short-circuit immediately so battle skies stay bit-for-bit unchanged.
 void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
 		out vec3 bridge_gas, out vec3 sun_scatter, out float dust_veil) {
 	bridge_gas = vec3(0.0);
 	sun_scatter = vec3(0.0);
 	dust_veil = 0.0;
-	if (map_cohesion <= 0.001 && map_sun_glow <= 0.001) {
+	if ((map_cohesion <= 0.001 && map_sun_glow <= 0.001) || has_neb <= 0.5) {
 		return;
 	}
 	float sdir_len = length(map_sun_dir);
 	vec3 sdir = sdir_len > 1e-4 ? (map_sun_dir / sdir_len) : vec3(0.0, 0.0, -1.0);
 	float gdir_len = length(gal_dir);
 	vec3 gdir = gdir_len > 1e-4 ? (gal_dir / gdir_len) : vec3(0.0, 0.0, -1.0);
-	vec3 pm = d * 4.2 + vec3(seed * 0.09, 3.1, -5.4);
-	vec3 pw = vec3(
-		gas_vn3(pm + vec3(1.7, 4.3, 2.9)),
-		gas_vn3(pm + vec3(8.1, -2.4, 6.2)),
-		gas_vn3(pm + vec3(-4.6, 5.8, 1.3))
-	) - 0.5;
-	vec3 f_macro = preview_veil_field(pm * 0.85 + pw * 1.35);
-	vec3 f_mid = preview_veil_field(d * 11.5 + pw * 2.1 + vec3(seed * 0.13, 8.7, 4.3));
-	float wisp = clamp(f_macro.x * 0.58 + f_mid.x * 0.42, 0.0, 1.0);
-	float hue_mix = clamp(f_macro.y * 0.65 + f_mid.y * 0.35, 0.0, 1.0);
-	float dust = smoothstep(0.32, 0.78, f_macro.z * 0.52 + f_mid.z * 0.48);
+
+	// Orthonormal 3D sphere rotations reproject the downward map view across the baked equatorial
+	// nebula and galactic-band regions of neb_tex with zero seams and zero procedural noise.
+	mat3 rot_bridge = mat3(
+		vec3(0.61566148, 0.0, -0.78801075),
+		vec3(0.48514787, 0.78801075, 0.37903905),
+		vec3(0.62096095, -0.61566148, 0.48514787)
+	);
+	mat3 rot_dust = mat3(
+		vec3(0.37460659, 0.0, 0.92718385),
+		vec3(-0.73063084, 0.61566148, 0.29519402),
+		vec3(-0.57083138, -0.78801075, 0.23063084)
+	);
+	vec4 neb_local = sample_neb_blur(d, 0.085);
+	vec4 neb_bridge = sample_neb_blur(rot_bridge * d, 0.115);
+	vec4 neb_dust = sample_neb_blur(rot_dust * d, 0.135);
+
+	vec3 lin_local = pow(max(neb_local.rgb, vec3(0.0)), vec3(2.2)) * neb_gain;
+	vec3 lin_bridge = pow(max(neb_bridge.rgb, vec3(0.0)), vec3(2.2)) * neb_gain;
+	vec3 baked_gas = lin_local * 0.52 + lin_bridge * 0.48;
+	float local_wisp = clamp(dot(neb_local.rgb, vec3(0.299, 0.587, 0.114)) * 2.4, 0.0, 1.0);
+	float bridge_wisp = clamp(dot(neb_bridge.rgb, vec3(0.299, 0.587, 0.114)) * 2.6, 0.0, 1.0);
+	float dust_wisp = clamp(dot(neb_dust.rgb, vec3(0.299, 0.587, 0.114)) * 2.4, 0.0, 1.0);
+	float wisp = clamp(local_wisp * 0.42 + bridge_wisp * 0.38 + dust_wisp * 0.20, 0.0, 1.0);
+	float dust_raw = clamp((1.0 - neb_local.a) * 0.45 + (1.0 - neb_bridge.a) * 0.30 + (1.0 - neb_dust.a) * 0.25, 0.0, 1.0);
+	float dust = smoothstep(0.12, 0.68, dust_raw);
+	float baked_medium = clamp(wisp * 0.85 + dust_raw * 0.55, 0.0, 1.0);
 
 	if (map_cohesion > 0.001) {
 		vec3 bridge_axis = cross(gdir, sdir);
@@ -638,10 +676,14 @@ void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
 			band_w = 0.35 + 0.65 * plane_env;
 		}
 		float void_fill = mix(1.0, 0.38, smoothstep(0.015, 0.09, existing_gas_lum));
-		vec3 neb_col = max(mix(map_neb_c2, map_neb_c1, smoothstep(0.22, 0.78, hue_mix)), vec3(0.05, 0.06, 0.10));
-		neb_col = mix(neb_col, max(map_neb_c3, neb_col), smoothstep(0.62, 0.92, wisp) * 0.22);
-		float body = smoothstep(0.18, 0.84, wisp) * band_w * (1.0 - 0.68 * dust);
-		bridge_gas = neb_col * (0.014 + 0.048 * body) * void_fill * map_cohesion;
+		float baked_peak = max(baked_gas.r, max(baked_gas.g, baked_gas.b));
+		vec3 baked_chroma = baked_peak > 0.002 ? (baked_gas / baked_peak) : vec3(0.45, 0.55, 0.78);
+		vec3 neb_col = max(mix(map_neb_c2, map_neb_c1, smoothstep(0.16, 0.74, bridge_wisp)), vec3(0.05, 0.06, 0.10));
+		neb_col = mix(neb_col, max(map_neb_c3, neb_col), smoothstep(0.55, 0.90, local_wisp) * 0.22);
+		neb_col = mix(neb_col, baked_chroma * max(max(neb_col.r, max(neb_col.g, neb_col.b)), 0.18), 0.45);
+		float body = smoothstep(0.08, 0.80, wisp) * band_w * (1.0 - 0.65 * dust);
+		float mist_floor = smoothstep(0.02, 0.35, baked_medium) * band_w;
+		bridge_gas = (baked_gas * 0.38 * band_w + neb_col * (0.014 * mist_floor + 0.048 * body)) * void_fill * map_cohesion;
 		dust_veil = dust * 0.24 * map_cohesion * band_w;
 	}
 
@@ -651,13 +693,15 @@ void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
 		float mid = exp(-sang / 0.175);
 		float broad = exp(-sang / 0.42);
 		float core_clear = smoothstep(0.012, 0.038, sang);
-		float cloud_mod = (0.34 + 0.66 * wisp) * (1.0 - 0.52 * dust);
+		float medium_mask = smoothstep(0.02, 0.32, baked_medium);
+		float cloud_mod = medium_mask * (0.34 + 0.66 * wisp) * (1.0 - 0.52 * dust);
 		vec3 warm_core = vec3(1.0, 0.56, 0.22);
 		vec3 warm_outer = mix(vec3(0.68, 0.27, 0.10), max(map_neb_c1, vec3(0.12, 0.07, 0.05)), 0.42);
-		vec3 scatter = warm_core * inner * (0.14 + 0.12 * wisp) * core_clear
+		vec3 scatter = warm_core * inner * (0.12 + 0.14 * wisp) * medium_mask * core_clear
 			+ warm_outer * mid * cloud_mod * 0.105
-			+ mix(map_neb_c3 * 0.45, warm_outer, 0.55) * broad * (0.28 + 0.72 * wisp) * (1.0 - 0.45 * dust) * 0.036;
-		float gas_catch = min(existing_gas_lum, 0.09) * (mid * 0.95 + broad * 0.45);
+			+ mix(map_neb_c3 * 0.45, warm_outer, 0.55) * broad * medium_mask * (0.28 + 0.72 * wisp) * (1.0 - 0.45 * dust) * 0.036;
+		float baked_gas_lum = dot(baked_gas, vec3(0.299, 0.587, 0.114));
+		float gas_catch = min(existing_gas_lum + baked_gas_lum * 0.45, 0.09) * (mid * 0.95 + broad * 0.45);
 		scatter += vec3(1.05, 0.46, 0.15) * gas_catch;
 		sun_scatter = scatter * map_sun_glow;
 	}
@@ -749,6 +793,9 @@ void sky() {
 		float disc_r = length(hq / max(hs_disc_extent, vec2(1e-5)));
 		float theta_shadow = hs_ang / max(hs_r_out, 1.0);
 		float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
+		if (!AT_CUBEMAP_PASS && use_local_t > 0.5) {
+			disc_t = hs_spin_offset + local_t * hs_spin_speed;
+		}
 		hs_shadow_r = length(hq) / max(theta_shadow, 1e-5);
 		// Gas and point stars share the same source ray. Foreground dust is not deflected.
 		if (!AT_CUBEMAP_PASS && hs_lensing > 0.5) {

@@ -859,6 +859,8 @@ uniform float r_shadow = 0.25;
 uniform float gain = 1.0;
 uniform float exposure_gain = 1.0;
 uniform float spin = 0.3;
+uniform float use_local_t = 0.0;
+uniform float local_t = 0.0;
 uniform float tilt_dir = 0.0;   // screen angle of the disc's long axis (radians); arcs sit across it
 void vertex() {
 	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
@@ -875,7 +877,8 @@ void fragment() {
 	float w_out = mix(1.32, 1.44, up);   // a defined band, not a halo (NASA Goddard 2019: thin arcs hugging the shadow)
 	float band = smoothstep(1.035, 1.06, th) * (1.0 - smoothstep(w_out - 0.06, w_out, th));
 	float u = clamp((th - 1.05) / (w_out - 1.05), 0.0, 1.0);
-	float a2 = ang * 3.0 + TIME * spin * 2.0;
+	float t = use_local_t > 0.5 ? local_t : TIME;
+	float a2 = ang * 3.0 + t * spin * 2.0;
 	float sp = mfbm2(vec2(a2 * 4.0 + log(max(th, 1.0)) * 8.0, th * 7.0), 4);   // streaks along the arc, like the disc's own
 	vec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp, 0.35)) * (2.2 - 1.6 * u);
 	// the lower arc (the far side seen under the shadow) is thinner and a little fainter than the upper one

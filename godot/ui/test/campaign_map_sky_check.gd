@@ -283,9 +283,10 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 			and is_zero_approx(float(bmat.get_shader_parameter("map_cohesion")))
 			and is_zero_approx(float(bmat.get_shader_parameter("map_sun_glow")))
 			and is_zero_approx(float(bmat.get_shader_parameter("map_gal_soft")))
+			and is_zero_approx(float(bmat.get_shader_parameter("use_local_t")))
 			and is_equal_approx(float(bmat.get_shader_parameter("gal_gain")), 1.38)
 			and rad_to_deg(float(bmat.get_shader_parameter("gal_half_w")) * 2.0) <= SKY.GALAXY_WIDTH_MAX_DEG + 0.001,
-			"sector %d battle sky keeps map cohesion uniforms at 0 and battle gal_gain/width untouched" % sector)
+			"sector %d battle sky keeps map cohesion and use_local_t at 0 and battle gal_gain/width untouched" % sector)
 		bw.queue_free()
 		await process_frame
 
@@ -381,12 +382,30 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		"VS_SKY_HDR_BAKE=0 forces RGBA8 and shares battle cache key with 0 duplicate bakes")
 	bw8.queue_free()
 
-	# 2. reduce_flashing and reduce_motion modes on High quality.
+	# 2. reduce_flashing and reduce_motion modes + map-local clock isolation on High quality.
 	var smat8: ShaderMaterial = chart8.sector_world._sky_mat
 	var peak_normal := float(smat8.get_shader_parameter("hs_ring_peak"))
-	var lens_mat: ShaderMaterial = chart8._sun_body["materials"]["lens"]
+	var mats8: Dictionary = chart8._sun_body["materials"]
+	var disc_mat: ShaderMaterial = mats8["disc"]
+	var soft_mat: ShaderMaterial = mats8["disc_soft"]
+	var haze_mats: Array = mats8["haze"]
+	var lens_mat: ShaderMaterial = mats8["lens"]
 	var arc_normal := float(lens_mat.get_shader_parameter("arc_gain"))
 	var photon_normal := float(lens_mat.get_shader_parameter("photon"))
+	var all_map_mats: Array[ShaderMaterial] = [smat8, disc_mat, soft_mat, lens_mat]
+	for hm in haze_mats:
+		all_map_mats.append(hm as ShaderMaterial)
+	_check(all_map_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("use_local_t")), 1.0)),
+		"High quality campaign map sky and 3D Hollow Sun enable map-local clock (use_local_t=1.0)")
+	var saved_scene_t: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
+	RenderingServer.global_shader_parameter_set(&"scene_t", 123.45)
+	var t_before := float(lens_mat.get_shader_parameter("local_t"))
+	chart8._live_frame(0.5)
+	var scene_t_after_normal: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
+	var global_unchanged_normal := scene_t_after_normal == null or is_equal_approx(float(scene_t_after_normal), 123.45)
+	_check(global_unchanged_normal
+		and all_map_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), t_before + 0.5)),
+		"map3d _live_frame advances map local_t by delta without mutating global scene_t")
 	chart8.set_accessibility(true, true)
 	_check(is_equal_approx(float(smat8.get_shader_parameter("hs_spin_speed")), 0.0)
 		and is_equal_approx(float(smat8.get_shader_parameter("hs_ring_peak")), peak_normal * 0.88)
@@ -395,9 +414,17 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		and is_equal_approx(float(lens_mat.get_shader_parameter("photon")), photon_normal * 0.88),
 		"reduce_motion + reduce_flashing stop spin and dim photon/arc peaks by 0.88 on sky and 3D Hollow Sun")
 	var rot_frozen: float = chart8._debris.rotation.y
+	var frozen_local_t := float(lens_mat.get_shader_parameter("local_t"))
+	# Simulate flagship_podium.gd / fx.step(dt) advancing global scene_t while the map stays live behind the shipyard.
+	RenderingServer.global_shader_parameter_set(&"scene_t", 777.25)
 	chart8._live_frame(0.5)
-	_check(is_equal_approx(chart8._debris.rotation.y, rot_frozen),
-		"reduce_motion holds _debris rotation steady")
+	chart8._live_frame(0.75)
+	var scene_t_after_rm: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
+	var global_unchanged_rm := scene_t_after_rm == null or is_equal_approx(float(scene_t_after_rm), 777.25)
+	_check(is_equal_approx(chart8._debris.rotation.y, rot_frozen)
+		and global_unchanged_rm
+		and all_map_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), frozen_local_t)),
+		"reduce_motion freezes _debris and map local_t even when external FX mutates global scene_t")
 	chart8.set_accessibility(false, false)
 	_check(float(smat8.get_shader_parameter("hs_spin_speed")) > 0.0
 		and is_equal_approx(float(smat8.get_shader_parameter("hs_ring_peak")), peak_normal)
@@ -422,9 +449,19 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		"low quality disables gas detail, shadows and screen-copy lens while keeping shared core, disc and BH_LENSED fallback")
 	chart8.set_accessibility(true, true)
 	var low_base_gain := float(low_lens.get_meta("base_gain", 1.0))
+	var low_frozen_t := float(low_lens.get_shader_parameter("local_t"))
+	RenderingServer.global_shader_parameter_set(&"scene_t", 912.5)
+	chart8._live_frame(0.5)
+	var scene_t_after_low: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
+	var global_unchanged_low := scene_t_after_low == null or is_equal_approx(float(scene_t_after_low), 912.5)
 	_check(is_equal_approx(float(low_lens.get_shader_parameter("spin")), 0.0)
-		and is_equal_approx(float(low_lens.get_shader_parameter("gain")), low_base_gain * 0.88),
-		"low quality fallback respects reduce_motion and reduce_flashing cleanly")
+		and is_equal_approx(float(low_lens.get_shader_parameter("gain")), low_base_gain * 0.88)
+		and is_equal_approx(float(low_lens.get_shader_parameter("use_local_t")), 1.0)
+		and is_equal_approx(float(low_lens.get_shader_parameter("local_t")), low_frozen_t)
+		and is_equal_approx(float(low_smat.get_shader_parameter("local_t")), low_frozen_t)
+		and global_unchanged_low,
+		"low quality fallback respects reduce_motion, reduce_flashing and isolated local_t cleanly")
+	RenderingServer.global_shader_parameter_set(&"scene_t", float(saved_scene_t) if saved_scene_t != null else 0.0)
 	ui8.queue_free()
 	await process_frame
 	await process_frame
@@ -508,6 +545,72 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	map_wg.queue_free()
 	await process_frame
 	await process_frame
+
+	# 7. Codex sol PR #3574 technical review invariants:
+	# (a) map3d.gd never mutates global scene_t, and default battle Hollow Sun keeps use_local_t = 0.0.
+	var map3d_src := FileAccess.get_file_as_string("res://ui/campaign/map3d.gd")
+	var map_sys_src := FileAccess.get_file_as_string("res://ui/campaign/map3d_system.gd")
+	_check(not map3d_src.is_empty() and not map_sys_src.is_empty()
+		and not map3d_src.contains("scene_t")
+		and not map3d_src.contains("global_shader_parameter_set")
+		and not map_sys_src.contains("global_shader_parameter_set"),
+		"map3d.gd and map3d_system.gd never reference or mutate global shader parameter scene_t")
+	var shared_lens_code := HS.shared_lens_shader(WS.LENS)
+	_check(shared_lens_code.contains("uniform float use_local_t = 0.0;")
+		and shared_lens_code.contains("float t = use_local_t > 0.5 ? local_t : scene_t;")
+		and shared_lens_code.contains("sin(t * 0.7)")
+		and not shared_lens_code.contains("sin(scene_t * 0.7)"),
+		"shared Hollow Sun lens shader routes pulse and arc flow through map-local clock override")
+	var battle_holder := Node3D.new()
+	root.add_child(battle_holder)
+	var battle_hs := World.build_hollow_sun_body(battle_holder, Vector3.ZERO, 15.0, {"quality": "high"})
+	var battle_lens: ShaderMaterial = battle_hs["materials"]["lens"]
+	var battle_disc: ShaderMaterial = battle_hs["materials"]["disc"]
+	var battle_lens_local: Variant = battle_lens.get_shader_parameter("use_local_t") if battle_lens != null else null
+	var battle_disc_local: Variant = battle_disc.get_shader_parameter("use_local_t") if battle_disc != null else null
+	_check(battle_lens != null and battle_disc != null
+		and (battle_lens_local == null or is_zero_approx(float(battle_lens_local)))
+		and (battle_disc_local == null or is_zero_approx(float(battle_disc_local))),
+		"default battle/podium Hollow Sun keeps use_local_t=0.0 so battles stay on global scene_t")
+	battle_holder.queue_free()
+	await process_frame
+
+	# (c) world_sky.gd map_sky_atmosphere() uses baked neb_tex texture sampling and zero procedural noise calls.
+	var sky_code: String = SKY.SKY_PREVIEW
+	var fn_start := sky_code.find("void map_sky_atmosphere(")
+	var fn_body := ""
+	if fn_start >= 0:
+		var brace_start := sky_code.find("{", fn_start)
+		var depth := 0
+		for idx in range(brace_start, sky_code.length()):
+			var ch := sky_code.substr(idx, 1)
+			if ch == "{":
+				depth += 1
+			elif ch == "}":
+				depth -= 1
+				if depth == 0:
+					fn_body = sky_code.substr(fn_start, idx - fn_start + 1)
+					break
+	_check(not fn_body.is_empty()
+		and sky_code.contains("textureLod(neb_tex,")
+		and fn_body.contains("sample_neb_blur(")
+		and fn_body.contains("has_neb <= 0.5")
+		and not fn_body.contains("preview_veil_field")
+		and not fn_body.contains("gas_vn3")
+		and not fn_body.contains("sh31")
+		and not fn_body.contains("sh33"),
+		"world_sky.gd map_sky_atmosphere() drives bridge and scatter from baked neb_tex with zero procedural noise")
+	var prod_sky := Shader.new()
+	prod_sky.code = SKY.SKY
+	var prod_uniform_names: Array[String] = []
+	for u in prod_sky.get_shader_uniform_list():
+		prod_uniform_names.append(String(u.get("name", "")))
+	_check(not prod_uniform_names.has("map_cohesion")
+		and not prod_uniform_names.has("map_sun_glow")
+		and not prod_uniform_names.has("map_gal_soft")
+		and not prod_uniform_names.has("use_local_t")
+		and not prod_uniform_names.has("local_t"),
+		"production SKY shader remains untouched by campaign map atmosphere and local clock uniforms")
 
 
 func _run() -> void:

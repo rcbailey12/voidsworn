@@ -628,6 +628,8 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 		"map_neb_c1": setting["c1"],
 		"map_neb_c2": setting["c2"],
 		"map_neb_c3": setting["c3"],
+		"use_local_t": bool(opts.get("use_local_t", true)),
+		"local_t": float(opts.get("local_t", 0.0)),
 	}
 	_make_sky(env, bool(opts.get("bake", true)))
 	var lm := _configure_sky(_sky_player_cfg)
@@ -864,6 +866,11 @@ func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> v
 		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if flashing else 1.0))
 
 
+func set_sky_local_time(local_time: float) -> void:
+	if _sky_mat != null and is_instance_valid(_sky_mat) and _sky_mat.shader != null and _sky_mat.shader.code == SKY.SKY_PREVIEW:
+		_sky_mat.set_shader_parameter("local_t", local_time)
+
+
 func _configure_sky(cfg: Dictionary) -> Dictionary:
 	if _sky_mat == null: return {}
 	if _sky_mat.shader.code != SKY.SKY_PREVIEW:
@@ -984,6 +991,8 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	_sky_mat.set_shader_parameter("map_neb_c1", raw_c1 if raw_c1 is Vector3 else Vector3.ZERO)
 	_sky_mat.set_shader_parameter("map_neb_c2", raw_c2 if raw_c2 is Vector3 else Vector3.ZERO)
 	_sky_mat.set_shader_parameter("map_neb_c3", raw_c3 if raw_c3 is Vector3 else Vector3.ZERO)
+	_sky_mat.set_shader_parameter("use_local_t", 1.0 if bool(cfg.get("use_local_t", false)) else 0.0)
+	_sky_mat.set_shader_parameter("local_t", float(cfg.get("local_t", 0.0)))
 
 	_sky_landmarks = lm
 	_apply_landmark_sky()   # issue 3062: a preview shader swap above drops uniforms it does not carry
@@ -1309,6 +1318,19 @@ static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashin
 		(low_lm as ShaderMaterial).set_shader_parameter("gain", base_g * (0.88 if flashing else 1.0))
 
 
+static func set_hollow_sun_time(body: Dictionary, local_time: float) -> void:
+	var mats: Dictionary = body.get("materials", {})
+	if mats.is_empty():
+		return
+	for key in ["disc", "disc_soft", "lens", "low_lens"]:
+		var mat: Variant = mats.get(key, null)
+		if mat is ShaderMaterial and is_instance_valid(mat):
+			(mat as ShaderMaterial).set_shader_parameter("local_t", local_time)
+	for hm in mats.get("haze", []):
+		if hm is ShaderMaterial and is_instance_valid(hm):
+			(hm as ShaderMaterial).set_shader_parameter("local_t", local_time)
+
+
 func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var parent: Node3D = opts.get("parent", self)
 	var base_radius := 15.0 * s
@@ -1350,6 +1372,8 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var r_out := Rsh * disc_out_k
 	var base_spin := float(opts.get("spin", 0.35))
 	var spin := 0.0 if reduce_motion else base_spin
+	var use_local_t := bool(opts.get("use_local_t", false))
+	var local_t := float(opts.get("local_t", 0.0))
 	var disc_gain := float(opts.get("disc_gain", 0.62))
 	var haze_gain := float(opts.get("haze_gain", 0.35))
 	var base_arc_gain := float(opts.get("arc_gain", 1.15))
@@ -1366,6 +1390,9 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	dm.set_shader_parameter("spin", spin)
 	dm.set_shader_parameter("gain", disc_gain)
 	dm.set_shader_parameter("inner", 1.0)
+	if use_local_t:
+		dm.set_shader_parameter("use_local_t", 1.0)
+		dm.set_shader_parameter("local_t", local_t)
 	disc.material_override = dm
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	disc.extra_cull_margin = r_out
@@ -1378,6 +1405,9 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	dm2.shader = dsh2
 	for pn in ["r_in", "r_out", "spin", "gain"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
+	if use_local_t:
+		dm2.set_shader_parameter("use_local_t", 1.0)
+		dm2.set_shader_parameter("local_t", local_t)
 	dm2.render_priority = -10
 	disc2.material_override = dm2
 	disc2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1398,6 +1428,9 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 			hm.set_shader_parameter("spin", spin)
 			hm.set_shader_parameter("gain", haze_gain)
 			hm.set_shader_parameter("seed", 3.7 * float(k + 1))
+			if use_local_t:
+				hm.set_shader_parameter("use_local_t", 1.0)
+				hm.set_shader_parameter("local_t", local_t)
 			hz.material_override = hm
 			hz.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			hz.position = Vector3(0.0, Rsh * (0.07 if k == 0 else -0.07), 0.0)
@@ -1424,6 +1457,9 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 		lm.set_shader_parameter("disc_reach", Rsh * reach_k)
 		lm.set_shader_parameter("disc_r_solid", r_in + 0.64 * (r_out - r_in))   # issue 3217: the inner disc's opaque edge (u 0.64)
 		lm.set_shader_parameter("spin", spin)
+		if use_local_t:
+			lm.set_shader_parameter("use_local_t", 1.0)
+			lm.set_shader_parameter("local_t", local_t)
 		# F4: the lensed far side of the disc over the shadow a little stronger (it read faint and smeared in r1)
 		var flash_k := 0.88 if reduce_flashing else 1.0
 		lm.set_shader_parameter("arc_gain", base_arc_gain * flash_k)

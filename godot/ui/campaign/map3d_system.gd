@@ -305,6 +305,8 @@ func hollow_sun(parent: Node3D, core_r: float = 5.0, opts: Dictionary = {}) -> D
 		"quality": q_str,
 		"reduce_motion": reduce_motion,
 		"reduce_flashing": reduce_flashing,
+		"use_local_t": true,
+		"local_t": float(opts.get("local_t", 0.0)),
 	})
 	var root: Node3D = body["root"]
 	if body["lens"] == null:
@@ -315,6 +317,8 @@ func hollow_sun(parent: Node3D, core_r: float = 5.0, opts: Dictionary = {}) -> D
 			"gain": low_gain * (0.88 if reduce_flashing else 1.0),
 			"exposure_gain": 1.0,
 			"spin": 0.0 if reduce_motion else 0.3,
+			"use_local_t": 1.0,
+			"local_t": float(opts.get("local_t", 0.0)),
 		})
 		lz_mat.remove_meta("map_mat")
 		lz_mat.set_meta("base_gain", low_gain)
