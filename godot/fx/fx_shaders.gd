@@ -2770,7 +2770,8 @@ void fragment() {
 			// normal's change across the pixel (geometric specular antialiasing) so it reads as a dull worked edge.
 			// Issue 2966 r11 (Neon look r10: two pure white blooms in the cavity): forged iron never goes under 0.55 rough,
 			// so a curved lip or strut cannot focus the 6.9 key into a 255 highlight.
-			rough = max(rough, 0.55);
+			// Neon look r13b still found a small glint on a torn lip, so keep the lip at the same matte floor as the split.
+			rough = max(rough, part > 0.95 ? 0.78 : 0.55);
 		}
 		if (wound_v2 != 3 && style != 14 && !plate_part) {
 			vec4 finish;

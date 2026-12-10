@@ -179,6 +179,9 @@ uniform bool section_has_normal = false;
 uniform bool section_has_orm = false;
 uniform bool section_has_albedo = false;
 uniform float section_shadow_gap = 0.0;
+uniform bool plate_on = false;
+uniform sampler2D plate_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plate_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -187,9 +190,8 @@ uniform float heat_peak = 0.55;
 uniform float cool_pow = 3.0;
 varying vec3 slag_p;
 varying vec3 slag_band;
-varying vec3 slag_n;
-void vertex() { slag_p = VERTEX; slag_band = COLOR.rgb; slag_n = NORMAL; }
-""" + HULL.PLATE_FINISH + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
+void vertex() { slag_p = VERTEX; slag_band = COLOR.rgb; }
+""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 // Continuous waves break the seam into runs. No per-cell noise on the light.
 float bends(vec3 p) {
 	return 0.5 + 0.3 * sin(dot(p, vec3(19.0, 11.0, 23.0)))
@@ -250,8 +252,7 @@ void fragment() {
 		// The weld is sealed at the real edge. Sample light just off the
 		// backing/liner to keep the adjoining skin out of its own shadow lookup.
 		if (backing) { LIGHT_VERTEX = VERTEX + NORMAL * section_shadow_gap; }
-		// Issue 2966 r6: a torn lip, a peeled plate and a sealed fragment face are the hull's own plate, so they wear
-		// its finish (fx_hull.gd PLATE_FINISH), never a painted section layer or the room trim's panel lines.
+		// Torn lips, peeled plates and backing are dark Sunward iron, without room trim panel lines.
 		bool plate_face = plate_on && cap_kind == 0 && (lip || backing);
 		float nominal_depth = lip ? 0.06 : (rib ? 0.50 : (deck ? 0.30 : 0.90));
 		float plane_depth = section_depth(rupture_depth_plane, slag_p, nominal_depth);
@@ -303,23 +304,14 @@ void fragment() {
 		// out of broad backing faces and leave all silhouette detail to the kit.
 		float trim_weight = plate_face ? 0.0 : (backing ? 0.32 : 0.70);
 		if (plate_face) {
-			vec3 plate_n = NORMAL;
-			float plate_r = 0.8;
-			vec3 plate = plate_forged(slag_p, slag_n, VERTEX, plate_n, plate_r);
-			NORMAL = plate_n;
-			// Issue 2966 r7: the plate and its torn edge are one dark forged iron (the r6 2.4x edge lift read chalky
-			// silver). Issue 2966 r8 (Neon look r7: pale flat origami facets): dull, rough forged iron (the grain's own
-			// roughness, metal 0.4), scorched darker toward the torn edge, so a facet turned to the key light reads as
-			// dark worked plate, not a pale sheen.
-			// Issue 2966 r9 (Neon look r8: rims and peeled plates brighter and chalkier than r7): metal 0.4 raised the
-			// diffuse share by a third under the 6.9 key, and the scorch never reached a peeled plate (its vertex band
-			// is CAP_LIP_INSET, slag_band.y 0.30, so edge was 0 on every petal). Metal is back to forged iron's 0.6
-			// and every lip face is scorched: the inset and the peeled plates carry a baseline scorch broken by the
-			// seam's own waves, darkest at the torn edge.
+			vec3 plate = texture(plate_albedo, UV).rgb;
+			NORMAL_MAP = texture(plate_normal, UV).rgb;
+			NORMAL_MAP_DEPTH = 0.30;
+			// Peeled plates have no hot edge. Keep the baseline scorch on those faces too.
 			float scorch = lip ? max(edge, 0.55 + 0.3 * coarse) : edge * 0.6;
 			ALBEDO = plate * (backing ? 0.7 : 1.0) * mix(1.0, 0.45, clamp(scorch, 0.0, 1.0));
 			AO = backing ? 0.7 : 0.8;
-			ROUGHNESS = mix(plate_r, min(1.0, plate_r * 1.08), scorch);
+			ROUGHNESS = mix(0.78, 0.92, scorch);
 			// Issue 2966 r10: geometric specular antialiasing (the breach's plate parts do the same, fx_shaders.gd), so
 			// a thin bent lip never sparkles silver where its normal turns faster than a pixel.
 			vec3 dn = fwidth(NORMAL);
@@ -2845,8 +2837,10 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 		mat.set_shader_parameter("cap_albedo", RUPTURE.role_rgb(profile, "organ"))
 		mat.set_shader_parameter("cap_bone", RUPTURE.role_rgb(profile, "bone"))
 		_bind_chorus_trim(mat, pc)
-	if kind == CAP_METAL and String(pc.get("faction", "")) != "":
-		HULL.bind_plate(mat, String(pc["faction"]))   # issue 2966 r6: off unless the faction has wound.plate
+	if kind == CAP_METAL and str(pc.get("faction", "")) == "voidsworn":
+		mat.set_shader_parameter("plate_on", true)
+		mat.set_shader_parameter("plate_albedo", preload("res://fx/atlases/death/sunward_torn_iron.png"))
+		mat.set_shader_parameter("plate_normal", preload("res://fx/atlases/death/sunward_torn_iron_normal.png"))
 	if kind != CAP_FLESH:
 		_bind_section_trim(mat, pc)
 		mat.set_shader_parameter("section_shadow_gap", clampf(float(pc.get("L", 1.0)) * 0.0005, 0.002, 0.02))

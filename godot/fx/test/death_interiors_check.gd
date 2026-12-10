@@ -132,6 +132,14 @@ func _wreck_r8() -> void:
 		"the torn plate has the finer hammer octave and the grain's own roughness")
 	_check(DEATH.SLAG.contains("METALLIC = 0.6;") and DEATH.SLAG.contains("float scorch = lip"),
 		"torn plates keep a forged metal read with scorch on the petals (run 9; run 8's 0.4 read as rubber)")
+	var slag := DEATH._slag_material({"faction": "voidsworn"})
+	var metal := DEATH._slag_material({"faction": "corsair"})
+	_check(slag.get_shader_parameter("plate_on") == true and metal.get_shader_parameter("plate_on") != true
+		and slag.get_shader_parameter("plate_albedo") == preload("res://fx/atlases/death/sunward_torn_iron.png")
+		and slag.get_shader_parameter("plate_normal") == preload("res://fx/atlases/death/sunward_torn_iron_normal.png"),
+		"only the Sunward iron cut binds the Blender-baked plate maps")
+	_check(not DEATH.SLAG.contains("plate_forged") and DEATH.SLAG.contains("mix(0.78, 0.92, scorch)")
+		and SH.HOLE.contains("part > 0.95 ? 0.78 : 0.55"), "split and breach lips keep a matte floor")
 	_check(HULL.FIXTURE_FLOOR >= 0.7, "a wreck lamp keeps a glow that reads at camera 26")
 	# a crosswise break at x = 0 and a bulkhead in its plane: the wall's triangle on the tear is kept, not blown away
 	var plan := {"L": 10.0, "breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0,
