@@ -4144,6 +4144,559 @@ try {
       assert.equal(fs.readdirSync(path.join(fxR4.queueDir, 'failed')).some(f => f.startsWith('q_r4_unr_failed_old_') && f.endsWith('.bat.txt')), true);
     }
   });
+
+  // ------------------------------------------------------------------ 26. Artoo + Codex Sol R3 #1-#4: lock-bound legacy adoption, receipt consumption guard, atomic File.Replace, pending->running probe order, single-line escaped CLI errors
+  await check('Artoo + Codex Sol R3 #1-#4: exclusive lock-bound legacy adoption, receipt guard, atomic File.Replace, pending->running probe order, and single-line escaped CLI errors', async () => {
+    const t0Iso = '2026-12-10T01:00:00Z';
+    const pinA = 'a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6';
+    const pinB = 'b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6';
+    const relayShaA = 'c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6';
+    const relayShaB = 'd6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6';
+
+    // ---- 1a: Two ready waiters targeting ONE unowned pending bat AND two ready waiters targeting ONE unowned running bat ----
+    const fx1 = createFixture(tmpRoot, 'r3-lock-adopt');
+    const jobsDir1 = path.join(fx1.vt, 'opus_r3l_jobs');
+    fs.mkdirSync(jobsDir1, { recursive: true });
+    fs.writeFileSync(path.join(jobsDir1, 'worker.bat'), '@echo off\r\necho worker\r\nexit /b 0\r\n', 'ascii');
+    fx1.updateState(s => {
+      s.branches['neon/r3l-a'] = pinA;
+      s.branches['neon/r3l-b'] = pinB;
+      s.checkRuns[pinA] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.checkRuns[pinB] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['9600'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9601'] = { _error: 'simulated transient gh 503 for relaying waiter A' };
+      s.relayPushSha = relayShaA;
+      s.relayBranches['pc-out-r3l-codex1-a'] = relayShaA;
+      s.relayBranches['pc-out-r3l-codex1-b'] = relayShaB;
+      s.relayBranches['pc-out-r3l-cons-a'] = relayShaA;
+    });
+
+    const pendLegacyPath = path.join(fx1.queueDir, 'q_leg_pend.bat');
+    const pendLegacyTxt = '@echo off\r\nrem legacy unowned pending bat\r\nexit /b 0\r\n';
+    fs.writeFileSync(pendLegacyPath, pendLegacyTxt, 'ascii');
+
+    const runLegacyPath = path.join(fx1.queueDir, 'running', 'q_leg_run.bat');
+    const runLegacyTxt = '@echo off\r\nrem legacy unowned running bat\r\nexit /b 0\r\n';
+    fs.writeFileSync(runLegacyPath, runLegacyTxt, 'ascii');
+
+    const mkReadySpec = (id, label, branch, pin, batName, jobDir, tag) => {
+      const sp = path.join(fx1.dir, `sp_${id}.json`);
+      fs.writeFileSync(sp, JSON.stringify({
+        id,
+        label,
+        state: 'waiting_deps',
+        branch,
+        pin,
+        pr_number: 9600,
+        created_utc: t0Iso,
+        ttl_hours: 24,
+        deps: { min_free_gb: 0 },
+        queue: {
+          bat_name: batName,
+          job_dir: jobDir,
+          bat_source: 'direct',
+          bat_local_path: 'opus_r3l_jobs/worker.bat',
+        },
+        relay: { enabled: true, tag, mode: 'results' },
+      }), 'utf8');
+      return sp;
+    };
+
+    const spPendA = mkReadySpec('w_leg_pend_a', 'WLEGPENDA', 'neon/r3l-a', pinA, 'q_leg_pend.bat', 'opus_leg_pend_a', 'pc-out-leg-pa');
+    const spPendB = mkReadySpec('w_leg_pend_b', 'WLEGPENDB', 'neon/r3l-b', pinB, 'q_leg_pend.bat', 'opus_leg_pend_b', 'pc-out-leg-pb');
+    const spRunA = mkReadySpec('w_leg_run_a', 'WLEGRUNA', 'neon/r3l-a', pinA, 'q_leg_run.bat', 'opus_leg_run_a', 'pc-out-leg-ra');
+    const spRunB = mkReadySpec('w_leg_run_b', 'WLEGRUNB', 'neon/r3l-b', pinB, 'q_leg_run.bat', 'opus_leg_run_b', 'pc-out-leg-rb');
+
+    // ---- 1b: Codex sol #1 exact repro: untagged running bat + untagged done/ receipt while A is relaying ----
+    const dirCodexA = path.join(fx1.vt, 'opus_codex1_a');
+    const outCodexA = path.join(dirCodexA, 'out_20261210_010500_1');
+    fs.mkdirSync(outCodexA, { recursive: true });
+    fs.writeFileSync(path.join(dirCodexA, '.waiter_attempt_w_codex1_a.txt'), outCodexA + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirCodexA, '.waiter_head_w_codex1_a.txt'), `${pinA} ${outCodexA}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outCodexA, 'done.txt'), 'done PASS\r\n', 'utf8');
+
+    const codexDonePath = path.join(fx1.queueDir, 'done', 'q_codex1_shared.bat');
+    const codexDoneTxt = '@echo off\r\nrem untagged done receipt owned by relaying waiter A\r\nexit /b 0\r\n';
+    fs.writeFileSync(codexDonePath, codexDoneTxt, 'ascii');
+    const codexRunPath = path.join(fx1.queueDir, 'running', 'q_codex1_shared.bat');
+    const codexRunTxt = '@echo off\r\nrem untagged running bat still executing\r\nexit /b 0\r\n';
+    fs.writeFileSync(codexRunPath, codexRunTxt, 'ascii');
+
+    // Register B BEFORE A so B steps first while A is still relaying!
+    const spCodexB = mkReadySpec('w_codex1_b', 'WCODEX1B', 'neon/r3l-b', pinB, 'q_codex1_shared.bat', 'opus_codex1_b', 'pc-out-r3l-codex1-b');
+    const spCodexA = path.join(fx1.dir, 'sp_codex1_a.json');
+    fs.writeFileSync(spCodexA, JSON.stringify({
+      id: 'w_codex1_a',
+      label: 'WCODEX1A',
+      state: 'relaying',
+      pin: pinA,
+      pr_number: 9601,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_codex1_shared.bat',
+        job_dir: 'opus_codex1_a',
+        queued_utc: t0Iso,
+        adopted_existing: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r3l-codex1-a', mode: 'results' },
+      look: { enabled: true, pass_only: true, branch: 'neon/codex1-a-look', brief: 'skipped once PR closes' },
+      result: { attempt_dir: outCodexA, done_line: 'done PASS', queue_failed: false },
+    }), 'utf8');
+
+    // ---- 1c: Defense-in-depth receipt consumption guard: B pre-seeded in queued (adopted_existing) cannot consume A's untagged done/ receipt while A is relaying ----
+    const dirConsA = path.join(fx1.vt, 'opus_cons_a');
+    const outConsA = path.join(dirConsA, 'out_20261210_010600_1');
+    fs.mkdirSync(outConsA, { recursive: true });
+    fs.writeFileSync(path.join(dirConsA, '.waiter_attempt_w_cons_a.txt'), outConsA + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirConsA, '.waiter_head_w_cons_a.txt'), `${pinA} ${outConsA}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outConsA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const consDonePath = path.join(fx1.queueDir, 'done', 'q_cons_shared.bat');
+    fs.writeFileSync(consDonePath, '@echo off\r\nrem untagged done receipt for cons A\r\nexit /b 0\r\n', 'ascii');
+
+    const spConsB = path.join(fx1.dir, 'sp_cons_b.json');
+    fs.writeFileSync(spConsB, JSON.stringify({
+      id: 'w_cons_b',
+      label: 'WCONSB',
+      state: 'queued',
+      pin: pinB,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_cons_shared.bat',
+        job_dir: 'opus_cons_b',
+        queued_utc: '2026-12-10T01:05:00Z',
+        adopted_existing: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r3l-cons-b', mode: 'results' },
+    }), 'utf8');
+    const spConsA = path.join(fx1.dir, 'sp_cons_a.json');
+    fs.writeFileSync(spConsA, JSON.stringify({
+      id: 'w_cons_a',
+      label: 'WCONSA',
+      state: 'relaying',
+      pin: pinA,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_cons_shared.bat',
+        job_dir: 'opus_cons_a',
+        queued_utc: t0Iso,
+        adopted_existing: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r3l-cons-a', mode: 'results' },
+      result: { attempt_dir: outConsA, done_line: 'done PASS', queue_failed: false },
+    }), 'utf8');
+
+    for (const sp of [spPendA, spPendB, spRunA, spRunB, spCodexB, spCodexA, spConsB, spConsA]) {
+      assert.equal(fx1.runWaiter(['-Add', '-SpecFile', sp, '-NowUtc', t0Iso]).status, 0);
+    }
+
+    // Tick 1:
+    // - 1a: only w_leg_pend_a adopts pending bat and only w_leg_run_a adopts running bat; both B waiters stay in waiting_deps.
+    // - 1b: w_codex1_b holds in waiting_deps (does NOT adopt running bat while A owns done/ receipt in relaying); A relays cleanly.
+    // - 1c: w_cons_b (queued) holds without stealing A's untagged done/ receipt; A finishes terminal done.
+    const t1 = fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:10:00Z']);
+    assert.equal(t1.status, 0, t1.out);
+    assert.match(t1.stdout, /errors=0/);
+    let m1 = new Map(fx1.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(m1.get('w_leg_pend_a').state, 'queued', '1a pending: first waiter adopts unowned pending bat under lock');
+    assert.equal(m1.get('w_leg_pend_a').queue.adopted_existing, true);
+    assert.equal(m1.get('w_leg_pend_b').state, 'waiting_deps', '1a pending: second waiter MUST hold in waiting_deps and never double-adopt');
+    assert.equal(m1.get('w_leg_pend_b').queue.adopted_existing, false);
+    assert.equal(fs.readFileSync(pendLegacyPath, 'utf8'), pendLegacyTxt, '1a pending: legacy bat must stay untouched');
+
+    assert.equal(m1.get('w_leg_run_a').state, 'queued', '1a running: first waiter adopts unowned running bat under lock');
+    assert.equal(m1.get('w_leg_run_a').queue.adopted_existing, true);
+    assert.equal(m1.get('w_leg_run_b').state, 'waiting_deps', '1a running: second waiter MUST hold in waiting_deps and never double-adopt');
+    assert.equal(m1.get('w_leg_run_b').queue.adopted_existing, false);
+    assert.equal(fs.readFileSync(runLegacyPath, 'utf8'), runLegacyTxt, '1a running: legacy bat must stay untouched');
+
+    assert.equal(m1.get('w_codex1_b').state, 'waiting_deps', '1b Tick 1: B must NOT adopt running untagged bat while A is relaying done/ receipt');
+    assert.equal(m1.get('w_codex1_b').queue.adopted_existing, false);
+    assert.equal(m1.get('w_codex1_a').state, 'relaying', '1b Tick 1: A keeps its done/ receipt, relays, and stays in relaying on transient PR 503');
+    assert.equal(m1.get('w_codex1_a').result.relay_sha, relayShaA);
+    assert.equal(fs.readFileSync(codexDonePath, 'utf8'), codexDoneTxt);
+    assert.equal(fs.readFileSync(codexRunPath, 'utf8'), codexRunTxt);
+
+    assert.equal(m1.get('w_cons_b').state, 'queued', '1c Tick 1: queued B must hold and NOT consume/fail on A untagged done/ receipt while A is relaying');
+    assert.equal(m1.get('w_cons_a').state, 'done', '1c Tick 1: relaying A finishes cleanly to terminal done');
+    assert.equal(m1.get('w_cons_a').result.relay_sha, relayShaA);
+
+    // Tick 2: close PR 9601 so w_codex1_a finishes terminal done; B waiters for 1a STILL hold while live bats remain.
+    fx1.updateState(s => {
+      s.pulls['9601'] = { state: 'closed', merged: false, merged_at: null };
+    });
+    const t2 = fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:15:00Z']);
+    assert.equal(t2.status, 0, t2.out);
+    assert.match(t2.stdout, /errors=0/);
+    m1 = new Map(fx1.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(m1.get('w_leg_pend_b').state, 'waiting_deps', '1a Tick 2: second pending waiter still holds while first owns bat');
+    assert.equal(m1.get('w_leg_run_b').state, 'waiting_deps', '1a Tick 2: second running waiter still holds while first owns bat');
+    assert.equal(m1.get('w_codex1_a').state, 'done', '1b Tick 2: A reaches terminal done cleanly');
+    assert.equal(m1.get('w_codex1_b').state, 'waiting_deps', '1b Tick 2: B ran before A became terminal so B held cleanly');
+
+    // Tick 3: A is now terminal done -> B adopts the still-running untagged bat (queued, adopted_existing=true),
+    // even though the older untagged done/ receipt is still sitting in queue/done/.
+    const t3 = fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:20:00Z']);
+    assert.equal(t3.status, 0, t3.out);
+    assert.match(t3.stdout, /errors=0/);
+    m1 = new Map(fx1.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(m1.get('w_codex1_b').state, 'queued', '1b Tick 3: once A is terminal done, B adopts the running untagged bat');
+    assert.equal(m1.get('w_codex1_b').queue.adopted_existing, true);
+
+    // Tick 4: B is now in queued while BOTH running/q_codex1_shared.bat AND pre-existing done/q_codex1_shared.bat exist.
+    // B MUST NOT consume the pre-existing done/ receipt while its adopted running bat is still in queue/running/!
+    const t4 = fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:25:00Z']);
+    assert.equal(t4.status, 0, t4.out);
+    assert.match(t4.stdout, /errors=0/);
+    m1 = new Map(fx1.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(m1.get('w_codex1_b').state, 'queued', '1b Tick 4: adopted B must wait while live bat is still in queue/running/ and NEVER consume pre-existing done/ receipt');
+    assert.equal(fs.existsSync(codexRunPath), true);
+
+    // Tick 5: Running bat actually finishes (replaces done/ receipt) and writes B's bound attempt for pinB -> B completes done!
+    const dirCodexB = path.join(fx1.vt, 'opus_codex1_b');
+    const outCodexB = path.join(dirCodexB, 'out_20261210_012800_1');
+    fs.mkdirSync(outCodexB, { recursive: true });
+    fs.writeFileSync(path.join(dirCodexB, '.waiter_attempt_w_codex1_b.txt'), outCodexB + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirCodexB, '.waiter_head_w_codex1_b.txt'), `${pinB} ${outCodexB}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outCodexB, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.unlinkSync(codexDonePath);
+    fs.renameSync(codexRunPath, codexDonePath);
+    fx1.updateState(s => {
+      s.relayPushSha = relayShaB;
+    });
+    const t5 = fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:30:00Z']);
+    assert.equal(t5.status, 0, t5.out);
+    assert.match(t5.stdout, /errors=0/);
+    m1 = new Map(fx1.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(m1.get('w_codex1_b').state, 'done', '1b Tick 5: once running bat finishes into done/, adopted B consumes it and completes done');
+    assert.equal(m1.get('w_codex1_b').result.relay_sha, relayShaB);
+
+    // ---- 1d: Under-commit-lock adoption race: untagged running bat + adopting Waiter A appear mid-fetch -> B holds in waiting_deps, cleans .tmp, zero launcher files ----
+    const fx1d = createFixture(tmpRoot, 'r3-commit-lock-adopt');
+    const fetchMarker1d = path.join(fx1d.dir, 'mid_fetch.marker');
+    const fetchRelease1d = path.join(fx1d.dir, 'mid_fetch.release');
+    fx1d.updateState(s => {
+      s.branches['neon/r3l-mid'] = pinB;
+      s.checkRuns[pinB] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['9610'] = { state: 'open', merged: false, merged_at: null };
+      s.repoCommits[pinB] = true;
+      s.repoFiles[`${pinB}:tools/pc/jobs/R3_MID.bat`] = '@echo off\r\necho r3_mid\r\nexit /b 0\r\n';
+      s.gitFetchMarkerFile = fetchMarker1d;
+      s.gitFetchReleaseFile = fetchRelease1d;
+    });
+    const spMidB = path.join(fx1d.dir, 'sp_mid_b.json');
+    fs.writeFileSync(spMidB, JSON.stringify({
+      id: 'w_mid_b',
+      label: 'WMIDB',
+      state: 'waiting_deps',
+      branch: 'neon/r3l-mid',
+      pin: pinB,
+      pr_number: 9610,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_mid_shared.bat',
+        job_dir: 'opus_mid_b',
+        bat_source: 'repo',
+        bat_repo_path: 'tools/pc/jobs/R3_MID.bat',
+      },
+      relay: { enabled: true, tag: 'pc-out-mid-b', mode: 'results' },
+    }), 'utf8');
+    assert.equal(fx1d.runWaiter(['-Add', '-SpecFile', spMidB, '-NowUtc', t0Iso]).status, 0);
+
+    const psMidArgs = ['-NoProfile', '-NonInteractive'];
+    if (IS_WIN) psMidArgs.push('-ExecutionPolicy', 'Bypass');
+    psMidArgs.push('-File', WAITER_PS1, '-PcRoot', fx1d.vt, '-Once', '-NowUtc', '2026-12-10T01:35:00Z');
+    const sep1d = IS_WIN ? ';' : ':';
+    const env1d = {
+      ...process.env,
+      PC_RUNNER_TEST: '1',
+      PC_GPU_MODE: 'none',
+      PC_WAITER_FAKE_FREE_GB: '100',
+      FAKE_SHIM_STATE: fx1d.statePath,
+      PC_WAITER_GIT_EXE: fx1d.gitShim,
+      PC_WAITER_GH_EXE: fx1d.ghShim,
+      PATH: path.dirname(fx1d.ghShim) + sep1d + (process.env.PATH || ''),
+    };
+    const midChild = spawn(PS_EXE, psMidArgs, { cwd: fx1d.dir, env: env1d, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let midOut = '';
+    midChild.stdout.on('data', b => { midOut += b; });
+    midChild.stderr.on('data', b => { midOut += b; });
+    const midClose = new Promise(resolve => {
+      midChild.on('close', code => resolve(code));
+      midChild.on('error', err => resolve('ERR:' + err.message));
+    });
+    const midRunBat = path.join(fx1d.queueDir, 'running', 'q_mid_shared.bat');
+    const midRunTxt = '@echo off\r\nrem untagged live bat appeared mid-fetch\r\nexit /b 0\r\n';
+    try {
+      const ws = Date.now();
+      while (!fs.existsSync(fetchMarker1d) && Date.now() - ws < 15000) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+      assert.equal(fs.existsSync(fetchMarker1d), true, '1d: git fetch must have started');
+      fs.writeFileSync(midRunBat, midRunTxt, 'ascii');
+      const spMidA = path.join(fx1d.dir, 'sp_mid_a.json');
+      fs.writeFileSync(spMidA, JSON.stringify({
+        id: 'w_mid_a',
+        label: 'WMIDA',
+        state: 'queued',
+        pin: pinA,
+        created_utc: t0Iso,
+        queue: { bat_name: 'q_mid_shared.bat', job_dir: 'opus_mid_a', queued_utc: t0Iso, adopted_existing: true },
+        relay: { enabled: true, tag: 'pc-out-mid-a', mode: 'results' },
+      }), 'utf8');
+      assert.equal(fx1d.runWaiter(['-Add', '-SpecFile', spMidA, '-NowUtc', t0Iso]).status, 0);
+    } finally {
+      fs.writeFileSync(fetchRelease1d, 'release\n', 'utf8');
+    }
+    const midExit = await Promise.race([midClose, new Promise(r => setTimeout(() => r('TIMEOUT'), 20000))]);
+    if (midExit === 'TIMEOUT') { midChild.kill('SIGKILL'); assert.fail('1d mid-fetch child timed out'); }
+    assert.equal(midExit, 0, midOut);
+    assert.match(midOut, /errors=0/);
+    const midBState = fx1d.readRegistry().waiters.find(w => w.id === 'w_mid_b');
+    assert.equal(midBState.state, 'waiting_deps', '1d: under-commit-lock guard must hold B in waiting_deps when A already adopted the unowned running bat');
+    assert.equal(midBState.queue.adopted_existing, false);
+    assert.equal(fs.existsSync(path.join(fx1d.queueDir, 'q_mid_shared.bat')), false);
+    assert.equal(fs.readdirSync(fx1d.queueDir).some(f => f.includes('.tmp.')), false, '1d: staged .tmp wrapper must be cleaned up');
+    assert.equal(fs.existsSync(path.join(fx1d.vt, 'opus_mid_b')), false, '1d: held waiter must write zero launcher files');
+    assert.equal(fs.readFileSync(midRunBat, 'utf8'), midRunTxt);
+
+    // ---- 2: Atomic registry replace failure preserves existing waiters.json intact (Codex sol #2) ----
+    const fx2 = createFixture(tmpRoot, 'r3-atomic-replace');
+    assert.equal(fx2.runWaiter(['-Add', '-Id', 'w_keep_1', '-Label', 'KEEP1', '-Pin', pinA, '-Branch', 'neon/k1']).status, 0);
+    assert.equal(fx2.runWaiter(['-Add', '-Id', 'w_keep_2', '-Label', 'KEEP2', '-Pin', pinB, '-Branch', 'neon/k2']).status, 0);
+    const reg2Path = path.join(fx2.board, 'waiters.json');
+    const reg2Orig = fs.readFileSync(reg2Path, 'utf8');
+    assert.equal(fx2.readRegistry().waiters.length, 2);
+
+    // 2a: Direct Move-FileAtomicReplace happy paths (new file + existing file)
+    const happyNew = path.join(fx2.dir, 'atomic_new.json');
+    const happySrc1 = path.join(fx2.dir, 'atomic_src1.tmp');
+    const happySrc2 = path.join(fx2.dir, 'atomic_src2.tmp');
+    fs.writeFileSync(happySrc1, '{"v":1}\r\n', 'utf8');
+    fs.writeFileSync(happySrc2, '{"v":2}\r\n', 'utf8');
+    const happyCmd = `. "${WAITER_PS1}" -Library; Move-FileAtomicReplace -SourcePath "${happySrc1}" -DestinationPath "${happyNew}"; Move-FileAtomicReplace -SourcePath "${happySrc2}" -DestinationPath "${happyNew}"`;
+    const happyRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', happyCmd], {
+      env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(happyRes.status, 0, happyRes.stdout + happyRes.stderr);
+    assert.equal(fs.readFileSync(happyNew, 'utf8'), '{"v":2}\r\n');
+    assert.equal(fs.existsSync(happySrc1), false);
+    assert.equal(fs.existsSync(happySrc2), false);
+
+    // 2b: On Windows PS 5.1, lock $tmpPath with FileShare.None (and FileShare.Read) AND test Write-WaiterRegistryAtomic with locked temp file ->
+    // existing waiters.json MUST survive intact with zero waiter loss (Move-Item -Force used to delete waiters.json!).
+    if (IS_WIN) {
+      const lockedTmp = path.join(fx2.board, 'waiters.json.tmp.locked');
+      fs.writeFileSync(lockedTmp, '{"version":1,"waiters":[]}\r\n', 'utf8');
+      for (const shareMode of ['None', 'Read']) {
+        const accessMode = shareMode === 'None' ? 'ReadWrite' : 'Read';
+        const directLockCmd = `. "${WAITER_PS1}" -Library; $h = [IO.File]::Open("${lockedTmp}", 'Open', '${accessMode}', '${shareMode}'); try { Move-FileAtomicReplace -SourcePath "${lockedTmp}" -DestinationPath "${reg2Path}" } finally { $h.Dispose() }`;
+        const directLockRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', directLockCmd], {
+          env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        });
+        assert.notEqual(directLockRes.status, 0, `2b (${shareMode}): locked tmp replace must fail closed`);
+        assert.equal(fs.existsSync(reg2Path), true, `2b (${shareMode}): existing waiters.json MUST NOT vanish on locked tmp failure`);
+        assert.equal(fs.readFileSync(reg2Path, 'utf8'), reg2Orig, `2b (${shareMode}): existing waiters.json bytes must stay 100% intact`);
+      }
+      fs.unlinkSync(lockedTmp);
+
+      // End-to-end Write-WaiterRegistryAtomic with locked $tmpPath right before Move-FileAtomicReplace
+      const e2eLockCmd = `. "${WAITER_PS1}" -Library; $cfg = Get-WaiterConfig -Root "${fx2.vt}"; Write-WaiterRegistryAtomic -Path "${reg2Path}" -Registry @{ version = 1; waiters = @() } -Cfg $cfg`;
+      const e2eLockRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', e2eLockCmd], {
+        env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none', PC_WAITER_TEST_LOCK_REG_TMP: '1' },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 30000,
+      });
+      assert.notEqual(e2eLockRes.status, 0, '2b e2e: Write-WaiterRegistryAtomic with locked temp file must fail closed');
+      assert.equal(fs.existsSync(reg2Path), true, '2b e2e: waiters.json must still exist after failed atomic replace');
+      assert.equal(fs.readFileSync(reg2Path, 'utf8'), reg2Orig, '2b e2e: waiters.json must retain all original waiters untouched');
+      assert.equal(fx2.readRegistry().waiters.length, 2, '2b e2e: both waiters must still be readable after failed save');
+      assert.equal(fs.readdirSync(fx2.board).some(f => f.includes('.tmp.')), false, '2b e2e: temp sibling must be cleaned up');
+    } else if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+      // Cross-platform Linux check: unwritable directory fails Write-WaiterRegistryAtomic while keeping waiters.json intact.
+      fs.chmodSync(fx2.board, 0o555);
+      try {
+        const roCmd = `. "${WAITER_PS1}" -Library; $cfg = Get-WaiterConfig -Root "${fx2.vt}"; Write-WaiterRegistryAtomic -Path "${reg2Path}" -Registry @{ version = 1; waiters = @() } -Cfg $cfg`;
+        const roRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', roCmd], {
+          env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+          encoding: 'utf8',
+          timeout: 30000,
+        });
+        assert.notEqual(roRes.status, 0, '2b unix: read-only dir must fail Write-WaiterRegistryAtomic');
+        assert.equal(fs.readFileSync(reg2Path, 'utf8'), reg2Orig, '2b unix: existing waiters.json must stay intact');
+      } finally {
+        fs.chmodSync(fx2.board, 0o755);
+      }
+    }
+
+    // ---- 3: Pending -> running handoff probe ordering (Codex sol #3) ----
+    const fx3 = createFixture(tmpRoot, 'r3-handoff-order');
+    const handoffScript = path.join(fx3.dir, 'test_handoff_probes.ps1');
+    fs.writeFileSync(handoffScript, [
+      'param([string]$WaiterPs1, [string]$QueueRoot)',
+      '$ErrorActionPreference = "Stop"',
+      '. $WaiterPs1 -Library',
+      '$pendA = Join-Path $QueueRoot "q_ho_a.bat"',
+      '$runA  = Join-Path (Join-Path $QueueRoot "running") "q_ho_a.bat"',
+      '[IO.File]::WriteAllText($pendA, "@echo off`r`nset `"PC_WAITER_ID=w_owner_a`"`r`nexit /b 0`r`n")',
+      '$script:ProbesA = New-Object System.Collections.Generic.List[string]',
+      '$script:MovedA = $false',
+      'function Test-Path {',
+      '  param([string]$LiteralPath, [string]$PathType)',
+      '  $script:ProbesA.Add($LiteralPath)',
+      '  $r = Microsoft.PowerShell.Management\\Test-Path -LiteralPath $LiteralPath -PathType $PathType',
+      '  if (-not $script:MovedA -and $LiteralPath -eq $pendA) {',
+      '    $script:MovedA = $true',
+      '    [IO.File]::Move($pendA, $runA)',
+      '  }',
+      '  return $r',
+      '}',
+      '$resA = Get-LiveQueueBatOwnership -QueueRoot $QueueRoot -BatName "q_ho_a.bat" -WaiterId "w_other"',
+      '# Second case: pending -> running happens AFTER both Test-Path calls and BEFORE ReadAllText(pending)',
+      '$pendB = Join-Path $QueueRoot "q_ho_b.bat"',
+      '$runB  = Join-Path (Join-Path $QueueRoot "running") "q_ho_b.bat"',
+      '[IO.File]::WriteAllText($pendB, "@echo off`r`nset `"PC_WAITER_ID=w_owner_b`"`r`nexit /b 0`r`n")',
+      '$script:ProbesB = New-Object System.Collections.Generic.List[string]',
+      '$script:MovedB = $false',
+      'function Test-Path {',
+      '  param([string]$LiteralPath, [string]$PathType)',
+      '  $script:ProbesB.Add($LiteralPath)',
+      '  $r = Microsoft.PowerShell.Management\\Test-Path -LiteralPath $LiteralPath -PathType $PathType',
+      '  if (-not $script:MovedB -and $LiteralPath -eq $runB) {',
+      '    $script:MovedB = $true',
+      '    [IO.File]::Move($pendB, $runB)',
+      '  }',
+      '  return $r',
+      '}',
+      '$resB = Get-LiveQueueBatOwnership -QueueRoot $QueueRoot -BatName "q_ho_b.bat" -WaiterId "w_other"',
+      '# Third case: Get-QueueBatPresence probe order (pending -> running -> done -> failed) and forward handoffs',
+      '$pendC = Join-Path $QueueRoot "q_ho_c.bat"',
+      '$runC  = Join-Path (Join-Path $QueueRoot "running") "q_ho_c.bat"',
+      '$doneC = Join-Path (Join-Path $QueueRoot "done") "q_ho_c.bat"',
+      '[IO.File]::WriteAllText($pendC, "@echo off`r`nset `"PC_WAITER_ID=w_c`"`r`nexit /b 0`r`n")',
+      '$script:ProbesC = New-Object System.Collections.Generic.List[string]',
+      '$script:MovedC = $false',
+      'function Test-Path {',
+      '  param([string]$LiteralPath, [string]$PathType)',
+      '  $script:ProbesC.Add($LiteralPath)',
+      '  $r = Microsoft.PowerShell.Management\\Test-Path -LiteralPath $LiteralPath -PathType $PathType',
+      '  if (-not $script:MovedC -and $LiteralPath -eq $pendC) {',
+      '    $script:MovedC = $true',
+      '    [IO.File]::Move($pendC, $runC)',
+      '  }',
+      '  return $r',
+      '}',
+      '$resC = Get-QueueBatPresence -QueueRoot $QueueRoot -BatName "q_ho_c.bat" -WaiterId "w_c"',
+      '# Fourth case: running -> done handoff between probes in Get-QueueBatPresence',
+      '$script:ProbesD = New-Object System.Collections.Generic.List[string]',
+      '$script:MovedD = $false',
+      'function Test-Path {',
+      '  param([string]$LiteralPath, [string]$PathType)',
+      '  $script:ProbesD.Add($LiteralPath)',
+      '  $r = Microsoft.PowerShell.Management\\Test-Path -LiteralPath $LiteralPath -PathType $PathType',
+      '  if (-not $script:MovedD -and $LiteralPath -eq $runC) {',
+      '    $script:MovedD = $true',
+      '    [IO.File]::Move($runC, $doneC)',
+      '  }',
+      '  return $r',
+      '}',
+      '$resD = Get-QueueBatPresence -QueueRoot $QueueRoot -BatName "q_ho_c.bat" -WaiterId "w_c"',
+      '$out = [ordered]@{',
+      '  probesA = @($script:ProbesA)',
+      '  resA    = $resA',
+      '  probesB = @($script:ProbesB)',
+      '  resB    = $resB',
+      '  probesC = @($script:ProbesC)',
+      '  resC    = $resC',
+      '  probesD = @($script:ProbesD)',
+      '  resD    = $resD',
+      '}',
+      'Write-Output ($out | ConvertTo-Json -Depth 8)',
+    ].join('\r\n') + '\r\n', 'utf8');
+    const handoffPsArgs = ['-NoProfile', '-NonInteractive'];
+    if (IS_WIN) handoffPsArgs.push('-ExecutionPolicy', 'Bypass');
+    handoffPsArgs.push('-File', handoffScript, WAITER_PS1, fx3.queueDir);
+    const handoffRun = spawnSync(PS_EXE, handoffPsArgs, {
+      env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(handoffRun.status, 0, handoffRun.stdout + handoffRun.stderr);
+    const ho = JSON.parse(handoffRun.stdout);
+
+    assert.equal(ho.probesA[0], path.join(fx3.queueDir, 'q_ho_a.bat'), '3a: Get-LiveQueueBatOwnership MUST probe pending queue\\ first');
+    assert.equal(ho.probesA[1], path.join(fx3.queueDir, 'running', 'q_ho_a.bat'), '3a: Get-LiveQueueBatOwnership MUST probe queue\\running\\ second');
+    assert.equal(ho.resA.Exists, true, '3a: pending -> running handoff between probes MUST return Exists=true');
+    assert.equal(ho.resA.OwnedByOther, true);
+    assert.equal(ho.resA.OwnerId, 'w_owner_a');
+    assert.equal(ho.resA.Location, 'running');
+    assert.equal(ho.resA.Unreadable, false);
+
+    assert.equal(ho.resB.Exists, true, '3b: pending -> running handoff before ReadAllText MUST recover running bat and return Exists=true');
+    assert.equal(ho.resB.OwnedByOther, true);
+    assert.equal(ho.resB.OwnerId, 'w_owner_b');
+    assert.equal(ho.resB.Location, 'running');
+    assert.equal(ho.resB.Unreadable, false);
+
+    assert.equal(ho.probesC[0], path.join(fx3.queueDir, 'q_ho_c.bat'), '3c: Get-QueueBatPresence probe #1 must be pending');
+    assert.equal(ho.probesC[1], path.join(fx3.queueDir, 'running', 'q_ho_c.bat'), '3c: Get-QueueBatPresence probe #2 must be running');
+    assert.equal(ho.probesC[2], path.join(fx3.queueDir, 'done', 'q_ho_c.bat'), '3c: Get-QueueBatPresence probe #3 must be done');
+    assert.equal(ho.probesC[3], path.join(fx3.queueDir, 'failed', 'q_ho_c.bat'), '3c: Get-QueueBatPresence probe #4 must be failed');
+    assert.equal(ho.resC.IsRunning, true, '3c: pending -> running handoff in Get-QueueBatPresence must report IsRunning=true');
+    assert.equal(ho.resC.RunningOwnedBySelf, true);
+    assert.equal(ho.resC.HasUnreadable, false);
+
+    assert.equal(ho.resD.IsDone, true, '3d: running -> done handoff in Get-QueueBatPresence must report IsDone=true');
+    assert.equal(ho.resD.DoneOwnedBySelf, true);
+    assert.equal(ho.resD.HasUnreadable, false);
+
+    // ---- 4: Embedded newline in rejected ID emits strictly ONE escaped ERROR: line on stderr while keeping -Library throw intact (Codex sol #4) ----
+    const fx4 = createFixture(tmpRoot, 'r3-cli-error-newline');
+    for (const tc of [
+      { name: 'lf', badId: 'bad_id_line1\nbad_id_line2', expectEsc: 'bad_id_line1\\nbad_id_line2' },
+      { name: 'crlf', badId: 'bad_crlf_1\r\nbad_crlf_2', expectEsc: 'bad_crlf_1\\r\\nbad_crlf_2' },
+    ]) {
+      const spBadId = path.join(fx4.dir, `sp_bad_${tc.name}.json`);
+      fs.writeFileSync(spBadId, JSON.stringify({
+        id: tc.badId,
+        label: 'BADNL',
+        pin: pinA,
+        branch: 'neon/bad-nl',
+        queue: { bat_name: 'q_bad_nl.bat' },
+      }), 'utf8');
+      const cliBad = fx4.runWaiter(['-Add', '-SpecFile', spBadId]);
+      assert.equal(cliBad.status, 1, `4 (${tc.name}): CLI must exit 1 on newline-containing waiter id`);
+      const trimmedStderr = cliBad.stderr.replace(/\r?\n$/, '');
+      const stderrLines = trimmedStderr.split(/\r?\n/);
+      assert.equal(stderrLines.length, 1, `4 (${tc.name}): stderr MUST be strictly ONE single line, got ${stderrLines.length}: ${JSON.stringify(cliBad.stderr)}`);
+      assert.match(stderrLines[0], /^ERROR: .*Invalid waiter id/i, `4 (${tc.name}): single stderr line must start with ERROR:`);
+      assert.equal(stderrLines[0].includes(tc.expectEsc), true, `4 (${tc.name}): embedded newline must be escaped as ${tc.expectEsc}, got: ${stderrLines[0]}`);
+    }
+
+    // Verify -Library dot-source exception propagation stays completely untouched for the same invalid ID.
+    const libBadCmd = `. "${WAITER_PS1}" -Library; $cfg = Get-WaiterConfig -Root "${fx4.vt}"; $caught = $false; try { $null = Add-Waiter -Spec @{ id = "bad_lib\`nline2"; pin = "${pinA}" } -Cfg $cfg } catch { $caught = ($_.Exception.Message -like '*Invalid waiter id*') }; if (-not $caught) { exit 2 }; Write-Output 'LIB_THREW_OK'`;
+    const libBadRes = spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', libBadCmd], {
+      env: { ...process.env, PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(libBadRes.status, 0, libBadRes.stdout + libBadRes.stderr);
+    assert.match(libBadRes.stdout, /LIB_THREW_OK/);
+  });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
