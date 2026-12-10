@@ -858,17 +858,13 @@ func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> v
 		var low_sky := String(_sky_player_cfg.get("quality", quality)) == "low"
 		var speed := 0.0 if (motion or low_sky) else float(sp["spin_speed"])
 		var old_speed := float(_sky_mat.get_shader_parameter("hs_spin_speed"))
-		var offset := float(_sky_mat.get_shader_parameter("hs_spin_offset"))
-		_sky_mat.set_shader_parameter("hs_spin_offset", offset + scene_time * (old_speed - speed))
-		_sky_mat.set_shader_parameter("hs_spin_speed", speed)
+		if not is_equal_approx(old_speed, speed):
+			var offset := float(_sky_mat.get_shader_parameter("hs_spin_offset"))
+			_sky_mat.set_shader_parameter("hs_spin_offset", offset + scene_time * (old_speed - speed))
+			_sky_mat.set_shader_parameter("hs_spin_speed", speed)
 	if bool(_sky_player_cfg["reduce_flashing"]) != flashing:
 		_sky_player_cfg["reduce_flashing"] = flashing
 		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if flashing else 1.0))
-
-
-func set_sky_local_time(local_time: float) -> void:
-	if _sky_mat != null and is_instance_valid(_sky_mat) and _sky_mat.shader != null and _sky_mat.shader.code == SKY.SKY_PREVIEW:
-		_sky_mat.set_shader_parameter("local_t", local_time)
 
 
 func _configure_sky(cfg: Dictionary) -> Dictionary:

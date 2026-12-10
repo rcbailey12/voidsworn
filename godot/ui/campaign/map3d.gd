@@ -83,7 +83,7 @@ var _danger := {}             # id -> danger dict (cached per refresh)
 var _focus := 0
 var _kb := -1                 # the stop the arrow keys are on (an index into _kb_order)
 var _t := 0.0
-var _sun_t := 0.0             # map-local shader clock for Hollow Sun and sky (isolated from global FX clock)
+var _sun_t := 0.0             # map-local shader clock for the 3D Hollow Sun body (isolated from global FX clock; sky stays fixed)
 var _flying := false
 const FLIGHT_SECONDS := 2.4
 var _reachable := {}          # all descendants of the choices allowed by the campaign
@@ -184,14 +184,13 @@ func _sync_accessibility() -> void:
 	var rm := _reduce_motion()
 	var rf := _reduce_flashing()
 	if sector_world != null and is_instance_valid(sector_world) and sector_world.has_method("set_sky_accessibility"):
-		sector_world.set_sky_accessibility(rm, rf, _sun_t)
+		sector_world.set_sky_accessibility(rm, rf, 0.0)
 	if not _sun_body.is_empty():
 		World.set_hollow_sun_accessibility(_sun_body, rm, rf)
+# Update only the 3D Hollow Sun body per frame; writing the sky ShaderMaterial dirties the 256px incremental radiance cubemap.
 func _sync_map_shader_time() -> void:
 	if not _sun_body.is_empty():
 		World.set_hollow_sun_time(_sun_body, _sun_t)
-	if sector_world != null and is_instance_valid(sector_world) and sector_world.has_method("set_sky_local_time"):
-		sector_world.set_sky_local_time(_sun_t)
 # Issue 3055 item 2 (Neon's moonshot): the host hides this map for a battle, but its full-screen SubViewport kept its 4X
 # MSAA buffers and the 4096 shadow atlas in video memory all battle. They go for the battle (a 2 x 2 target, no MSAA, no
 # atlas, no updates) and come back as they were when the campaign screens return.
@@ -370,7 +369,7 @@ func _build(sig: String) -> void:
 		"reduce_motion": r_motion,
 		"reduce_flashing": r_flashing,
 		"use_local_t": true,
-		"local_t": _sun_t,
+		"local_t": 0.0,
 	})
 	# Match flagship_podium.gd: scale star angular size to the 36-degree map lens at the map caller so world.gd keeps battle px untouched.
 	if env.sky != null and env.sky.sky_material is ShaderMaterial and is_instance_valid(cam) and cam.fov > 0.0:

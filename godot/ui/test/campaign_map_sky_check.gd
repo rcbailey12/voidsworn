@@ -392,22 +392,47 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	var lens_mat: ShaderMaterial = mats8["lens"]
 	var arc_normal := float(lens_mat.get_shader_parameter("arc_gain"))
 	var photon_normal := float(lens_mat.get_shader_parameter("photon"))
-	var all_map_mats: Array[ShaderMaterial] = [smat8, disc_mat, soft_mat, lens_mat]
+	var sun_body_mats: Array[ShaderMaterial] = [disc_mat, soft_mat, lens_mat]
 	for hm in haze_mats:
-		all_map_mats.append(hm as ShaderMaterial)
-	_check(all_map_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("use_local_t")), 1.0)),
-		"High quality campaign map sky and 3D Hollow Sun enable map-local clock (use_local_t=1.0)")
+		sun_body_mats.append(hm as ShaderMaterial)
+	_check(is_equal_approx(float(smat8.get_shader_parameter("use_local_t")), 1.0)
+		and is_zero_approx(float(smat8.get_shader_parameter("local_t")))
+		and haze_mats.size() == 2
+		and sun_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("use_local_t")), 1.0)),
+		"High quality campaign map sky (local_t=0.0) and 3D Hollow Sun enable map-local clock (use_local_t=1.0)")
 	var saved_scene_t: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
 	RenderingServer.global_shader_parameter_set(&"scene_t", 123.45)
 	var t_before := float(lens_mat.get_shader_parameter("local_t"))
 	chart8._live_frame(0.5)
+	chart8._live_frame(0.25)
+	chart8._live_frame(0.4)
 	var scene_t_after_normal: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
 	var global_unchanged_normal := scene_t_after_normal == null or is_equal_approx(float(scene_t_after_normal), 123.45)
 	_check(global_unchanged_normal
-		and all_map_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), t_before + 0.5)),
-		"map3d _live_frame advances map local_t by delta without mutating global scene_t")
+		and sun_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), t_before + 1.15))
+		and is_zero_approx(float(smat8.get_shader_parameter("local_t"))),
+		"multiple normal-motion _live_frame steps advance 3D Hollow Sun local_t while sky local_t stays fixed at 0.0 and global scene_t is untouched")
+	smat8.set_shader_parameter("local_t", 42.25)
+	chart8._sync_map_shader_time()
+	chart8._live_frame(0.25)
+	var sky_local_sentinel_preserved := is_equal_approx(float(smat8.get_shader_parameter("local_t")), 42.25)
+	smat8.set_shader_parameter("local_t", 0.0)
+	_check(not chart8.sector_world.has_method("set_sky_local_time")
+		and sky_local_sentinel_preserved
+		and sun_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), t_before + 1.40)),
+		"_sync_map_shader_time and _live_frame never write _sky_mat local_t or dirty the sky radiance cubemap")
+	smat8.set_shader_parameter("hs_spin_offset", 9.5)
+	smat8.set_shader_parameter("hs_ring_peak", 7.25)
+	chart8._sync_accessibility()
+	var acc_noop_preserved := is_equal_approx(float(smat8.get_shader_parameter("hs_spin_offset")), 9.5) \
+		and is_equal_approx(float(smat8.get_shader_parameter("hs_ring_peak")), 7.25)
+	smat8.set_shader_parameter("hs_spin_offset", 0.0)
+	smat8.set_shader_parameter("hs_ring_peak", peak_normal)
+	_check(acc_noop_preserved,
+		"unchanged _sync_accessibility leaves _sky_mat uniforms untouched without dirtying the sky")
 	chart8.set_accessibility(true, true)
 	_check(is_equal_approx(float(smat8.get_shader_parameter("hs_spin_speed")), 0.0)
+		and is_zero_approx(float(smat8.get_shader_parameter("hs_spin_offset")))
 		and is_equal_approx(float(smat8.get_shader_parameter("hs_ring_peak")), peak_normal * 0.88)
 		and is_equal_approx(float(lens_mat.get_shader_parameter("spin")), 0.0)
 		and is_equal_approx(float(lens_mat.get_shader_parameter("arc_gain")), arc_normal * 0.88)
@@ -423,10 +448,12 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	var global_unchanged_rm := scene_t_after_rm == null or is_equal_approx(float(scene_t_after_rm), 777.25)
 	_check(is_equal_approx(chart8._debris.rotation.y, rot_frozen)
 		and global_unchanged_rm
-		and all_map_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), frozen_local_t)),
-		"reduce_motion freezes _debris and map local_t even when external FX mutates global scene_t")
+		and is_zero_approx(float(smat8.get_shader_parameter("local_t")))
+		and sun_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), frozen_local_t)),
+		"reduce_motion freezes _debris, sky local_t and 3D Hollow Sun local_t even when external FX mutates global scene_t")
 	chart8.set_accessibility(false, false)
 	_check(float(smat8.get_shader_parameter("hs_spin_speed")) > 0.0
+		and is_zero_approx(float(smat8.get_shader_parameter("hs_spin_offset")))
 		and is_equal_approx(float(smat8.get_shader_parameter("hs_ring_peak")), peak_normal)
 		and is_equal_approx(float(lens_mat.get_shader_parameter("arc_gain")), arc_normal),
 		"clearing reduce_motion + reduce_flashing restores spin and peak levels cleanly")
@@ -439,28 +466,53 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	await _wait_map(chart8)
 	var low_smat: ShaderMaterial = chart8.sector_world._sky_mat
 	var low_mats: Dictionary = chart8._sun_body.get("materials", {})
+	var low_disc: ShaderMaterial = low_mats.get("disc", null) as ShaderMaterial
+	var low_soft: ShaderMaterial = low_mats.get("disc_soft", null) as ShaderMaterial
 	var low_lens: ShaderMaterial = low_mats.get("low_lens", null) as ShaderMaterial
+	var low_body_mats: Array[ShaderMaterial] = []
+	if low_disc != null: low_body_mats.append(low_disc)
+	if low_soft != null: low_body_mats.append(low_soft)
+	if low_lens != null: low_body_mats.append(low_lens)
 	_check(int(low_smat.get_shader_parameter("hs_quality")) == 0
 		and is_equal_approx(float(low_smat.get_shader_parameter("gas_detail_k")), 0.0)
 		and chart8.vp.positional_shadow_atlas_size == 0
 		and chart8._sun_body.get("lens") == null
+		and low_body_mats.size() == 3
 		and low_lens != null and low_lens.shader != null and low_lens.shader.code == MapShaders.BH_LENSED
 		and is_equal_approx((chart8._sun_body["core"].mesh as SphereMesh).radius, Map3D.SUN_R * float(chart8.sys.approach["sun_scale"])),
 		"low quality disables gas detail, shadows and screen-copy lens while keeping shared core, disc and BH_LENSED fallback")
+	var low_t0 := float(low_lens.get_shader_parameter("local_t"))
+	chart8._live_frame(0.5)
+	chart8._live_frame(0.25)
+	_check(is_equal_approx(float(low_smat.get_shader_parameter("use_local_t")), 1.0)
+		and is_zero_approx(float(low_smat.get_shader_parameter("local_t")))
+		and low_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("use_local_t")), 1.0))
+		and low_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), low_t0 + 0.75)),
+		"low quality normal-motion _live_frame advances disc, disc_soft and low_lens local_t while sky local_t stays fixed at 0.0")
+	low_smat.set_shader_parameter("local_t", 19.75)
+	chart8._sync_map_shader_time()
+	chart8._live_frame(0.25)
+	var low_sky_sentinel_preserved := is_equal_approx(float(low_smat.get_shader_parameter("local_t")), 19.75)
+	low_smat.set_shader_parameter("local_t", 0.0)
+	_check(low_sky_sentinel_preserved
+		and low_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), low_t0 + 1.0)),
+		"low quality _sync_map_shader_time and _live_frame never write _sky_mat local_t")
 	chart8.set_accessibility(true, true)
 	var low_base_gain := float(low_lens.get_meta("base_gain", 1.0))
 	var low_frozen_t := float(low_lens.get_shader_parameter("local_t"))
 	RenderingServer.global_shader_parameter_set(&"scene_t", 912.5)
 	chart8._live_frame(0.5)
+	chart8._live_frame(0.4)
 	var scene_t_after_low: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
 	var global_unchanged_low := scene_t_after_low == null or is_equal_approx(float(scene_t_after_low), 912.5)
 	_check(is_equal_approx(float(low_lens.get_shader_parameter("spin")), 0.0)
 		and is_equal_approx(float(low_lens.get_shader_parameter("gain")), low_base_gain * 0.88)
-		and is_equal_approx(float(low_lens.get_shader_parameter("use_local_t")), 1.0)
-		and is_equal_approx(float(low_lens.get_shader_parameter("local_t")), low_frozen_t)
-		and is_equal_approx(float(low_smat.get_shader_parameter("local_t")), low_frozen_t)
+		and is_equal_approx(float(low_smat.get_shader_parameter("use_local_t")), 1.0)
+		and is_zero_approx(float(low_smat.get_shader_parameter("local_t")))
+		and low_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("use_local_t")), 1.0))
+		and low_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), low_frozen_t))
 		and global_unchanged_low,
-		"low quality fallback respects reduce_motion, reduce_flashing and isolated local_t cleanly")
+		"low quality fallback respects reduce_motion, reduce_flashing and isolated local_t across sky, disc, disc_soft and low_lens")
 	RenderingServer.global_shader_parameter_set(&"scene_t", float(saved_scene_t) if saved_scene_t != null else 0.0)
 	ui8.queue_free()
 	await process_frame
@@ -547,14 +599,36 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	await process_frame
 
 	# 7. Codex sol PR #3574 technical review invariants:
-	# (a) map3d.gd never mutates global scene_t, and default battle Hollow Sun keeps use_local_t = 0.0.
+	# (a) map3d.gd never mutates global scene_t, never writes _sky_mat per frame, and default battle Hollow Sun keeps use_local_t = 0.0.
 	var map3d_src := FileAccess.get_file_as_string("res://ui/campaign/map3d.gd")
 	var map_sys_src := FileAccess.get_file_as_string("res://ui/campaign/map3d_system.gd")
-	_check(not map3d_src.is_empty() and not map_sys_src.is_empty()
+	var world_src := FileAccess.get_file_as_string("res://world/world.gd")
+	_check(not map3d_src.is_empty() and not map_sys_src.is_empty() and not world_src.is_empty()
 		and not map3d_src.contains("scene_t")
 		and not map3d_src.contains("global_shader_parameter_set")
 		and not map_sys_src.contains("global_shader_parameter_set"),
 		"map3d.gd and map3d_system.gd never reference or mutate global shader parameter scene_t")
+	var sync_time_body := ""
+	var sync_time_start := map3d_src.find("func _sync_map_shader_time(")
+	if sync_time_start >= 0:
+		var sync_time_lines := map3d_src.substr(sync_time_start).split("\n")
+		var kept_lines: Array[String] = []
+		for li in sync_time_lines.size():
+			var ln := sync_time_lines[li]
+			if li > 0 and not ln.is_empty() and not ln.begins_with("\t") and not ln.begins_with(" "):
+				break
+			kept_lines.append(ln)
+		sync_time_body = "\n".join(kept_lines)
+	_check(not sync_time_body.is_empty()
+		and sync_time_body.contains("World.set_hollow_sun_time(")
+		and not sync_time_body.contains("sector_world")
+		and not sync_time_body.contains("_sky_mat")
+		and not sync_time_body.contains("sky_material")
+		and not sync_time_body.contains("set_sky_local_time")
+		and not map3d_src.contains("set_sky_local_time")
+		and not map_sys_src.contains("set_sky_local_time")
+		and not world_src.contains("set_sky_local_time"),
+		"_sync_map_shader_time updates only the 3D Hollow Sun body and never calls set_sky_local_time or dirties _sky_mat")
 	var shared_lens_code := HS.shared_lens_shader(WS.LENS)
 	_check(shared_lens_code.contains("uniform float use_local_t = 0.0;")
 		and shared_lens_code.contains("float t = use_local_t > 0.5 ? local_t : scene_t;")
