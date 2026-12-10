@@ -695,6 +695,48 @@ r8 = QG.evaluate_sequence("x", hidden_rgb_frames, gpu_rec, allow_cpu_selftest=Fa
 assert not r8["passed"] and any("temporal motion delta" in e for e in r8["failures"]), r8["failures"]
 assert r8["metrics"]["mean_temporal_delta"] == 0.0, r8["metrics"]
 
+# 9. Alpha-weighted hero/peak frame picker must NOT pick dead trailing smoke f15 or faint low-alpha frames
+# even when f15 has the largest bounding box!
+hero_test_frames = []
+yy, xx = np.indices((64, 64))
+c = 31.5
+dist = np.hypot(xx - c, yy - c)
+for f in range(16):
+    arr = np.zeros((64, 64, 4), dtype=np.uint8)
+    if f == 3:
+        # True peak action frame: rich vivid opaque blast covering r <= 19 (bbox ~ 61%)
+        m = dist <= 19.0
+        arr[m, 0] = 255
+        arr[m, 1] = 210
+        arr[m, 2] = 110
+        arr[m, 3] = 240
+    elif f == 14:
+        # Faint low-alpha trap: pure white RGB=255 over huge bbox r <= 23, but alpha=24 (barely visible!)
+        m = dist <= 23.0
+        arr[m, 0] = 255
+        arr[m, 1] = 255
+        arr[m, 2] = 255
+        arr[m, 3] = 24
+    elif f == 15:
+        # Dead trailing grey smoke: largest bbox r <= 24 (75%), dim grey RGB=55, low alpha=70
+        m = dist <= 24.0
+        arr[m, 0] = 55
+        arr[m, 1] = 52
+        arr[m, 2] = 58
+        arr[m, 3] = 70
+    else:
+        r = 12.0 + 0.5 * f
+        m = dist <= r
+        arr[m, 0] = 140
+        arr[m, 1] = 110
+        arr[m, 2] = 90
+        arr[m, 3] = 140
+    hero_test_frames.append(arr)
+r9 = QG.evaluate_sequence("hero_test", hero_test_frames, gpu_rec, allow_cpu_selftest=False)
+assert r9["passed"], f"Expected hero_test sequence to pass: {r9['failures']}"
+assert r9["metrics"]["peak_bbox_frame"] == 15, f"Expected f15 to have largest bbox, got {r9['metrics']}"
+assert r9["metrics"]["hero_frame"] == 3, f"Hero picker must choose dramatic f03 over dead f15 / faint f14, got {r9['metrics']}"
+
 print("QUALITY_GATE_ALL_OK")
 `;
   const res = runPython(pyExe, pyCode);
@@ -805,8 +847,163 @@ print("PACK_SCOPE_ALL_OK")
   assert.match(res.stdout, /PACK_SCOPE_ALL_OK/);
 });
 
-// ------------------------------------------------------------------ 5. Live Blender 4.5 CPU selftest (64px samples=2 in TEMP)
-check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders and 16-frame framing gate in isolated TEMP', () => {
+// ------------------------------------------------------------------ 5. Color management (AgX - Punchy), OIDN/OPTIX denoiser, Raw aux save/restore, and 1-slot shared-mesh unit tests
+check('common.py enforces AgX - Punchy, OPENIMAGEDENOISE + OPTIX fallback, Raw aux save/restore, and 1-slot shared mesh discipline', () => {
+  const pyCode = `
+import sys, types
+from pathlib import Path
+
+# Mock minimal bpy/bmesh/mathutils so unit test runs cleanly in standalone Python too
+bpy_mod = types.ModuleType("bpy")
+bmesh_mod = types.ModuleType("bmesh")
+mu_mod = types.ModuleType("mathutils")
+mu_mod.Euler = lambda r, o="XYZ": (r, o)
+mu_mod.Vector = lambda v: v
+sys.modules.setdefault("bpy", bpy_mod)
+sys.modules.setdefault("bmesh", bmesh_mod)
+sys.modules.setdefault("mathutils", mu_mod)
+
+sys.path.insert(0, str(Path(${JSON.stringify(ROOT.replace(/\\/g, '/'))}) / "tools/blender/vfx"))
+from combat_vfx_3563 import common as C
+
+class FakeViewSettings:
+    def __init__(self, allowed_vt, allowed_look):
+        self._allowed_vt = set(allowed_vt)
+        self._allowed_look = set(allowed_look)
+        self._vt = "Standard"
+        self._look = "None"
+        self.exposure = 0.0
+        self.gamma = 1.0
+
+    @property
+    def view_transform(self):
+        return self._vt
+
+    @view_transform.setter
+    def view_transform(self, val):
+        if val not in self._allowed_vt:
+            raise TypeError(f"enum {val} not available")
+        self._vt = val
+
+    @property
+    def look(self):
+        return self._look
+
+    @look.setter
+    def look(self, val):
+        if val not in self._allowed_look:
+            raise TypeError(f"enum {val} not available")
+        self._look = val
+
+class FakeCycles:
+    def __init__(self, allowed_denoisers):
+        self._allowed = set(allowed_denoisers)
+        self.use_denoising = False
+        self._denoiser = "NONE"
+        self.denoising_input_passes = ""
+        self.denoising_prefilter = ""
+        self.samples = 32
+
+    @property
+    def denoiser(self):
+        return self._denoiser
+
+    @denoiser.setter
+    def denoiser(self, val):
+        if val not in self._allowed:
+            raise TypeError(f"denoiser {val} not available")
+        self._denoiser = val
+
+class FakeScene:
+    def __init__(self, allowed_vt, allowed_look, allowed_denoisers):
+        self.view_settings = FakeViewSettings(allowed_vt, allowed_look)
+        self.cycles = FakeCycles(allowed_denoisers)
+
+# A. AgX - Punchy selection + safe Filmic fallback when AgX is unavailable
+sc_agx = FakeScene(("AgX", "Raw", "Standard"), ("AgX - Punchy", "None"), ("OPENIMAGEDENOISE", "OPTIX"))
+vt, lk = C.configure_color_management(sc_agx)
+assert vt == "AgX" and lk == "AgX - Punchy", (vt, lk)
+
+sc_fallback = FakeScene(("Filmic", "Standard", "Raw"), ("None",), ("OPTIX",))
+vt2, lk2 = C.configure_color_management(sc_fallback)
+assert vt2 == "Filmic" and lk2 == "None", (vt2, lk2)
+
+# B. OPENIMAGEDENOISE (RGB_ALBEDO_NORMAL, ACCURATE) + safe OPTIX fallback
+dn1 = C.configure_cycles_denoiser(sc_agx, backend="OPTIX", denoise=True, allow_cpu_selftest=False)
+assert dn1 == "OPENIMAGEDENOISE" and sc_agx.cycles.use_denoising is True
+assert sc_agx.cycles.denoising_input_passes == "RGB_ALBEDO_NORMAL"
+assert sc_agx.cycles.denoising_prefilter == "ACCURATE"
+
+dn2 = C.configure_cycles_denoiser(sc_fallback, backend="OPTIX", denoise=True, allow_cpu_selftest=False)
+assert dn2 == "OPTIX" and sc_fallback.cycles.use_denoising is True, dn2
+
+# C. Raw aux save/restore cleanly restores AgX - Punchy + denoiser + samples even on exception!
+sc_agx.view_settings.exposure = 0.25
+sc_agx.cycles.samples = 32
+with C.raw_aux_render_settings(sc_agx, aux_samples=4):
+    assert sc_agx.view_settings.view_transform == "Raw"
+    assert sc_agx.view_settings.look == "None"
+    assert sc_agx.view_settings.exposure == 0.0
+    assert sc_agx.cycles.use_denoising is False
+    assert sc_agx.cycles.samples == 4
+assert sc_agx.view_settings.view_transform == "AgX"
+assert sc_agx.view_settings.look == "AgX - Punchy"
+assert sc_agx.view_settings.exposure == 0.25
+assert sc_agx.cycles.use_denoising is True
+assert sc_agx.cycles.samples == 32
+
+threw = False
+try:
+    with C.raw_aux_render_settings(sc_agx, aux_samples=6):
+        assert sc_agx.view_settings.view_transform == "Raw"
+        raise RuntimeError("boom")
+except RuntimeError:
+    threw = True
+assert threw
+assert sc_agx.view_settings.view_transform == "AgX"
+assert sc_agx.view_settings.look == "AgX - Punchy"
+assert sc_agx.cycles.use_denoising is True
+assert sc_agx.cycles.samples == 32
+
+# D. 1-slot shared-mesh discipline: different materials get separate 1-slot mesh datablocks
+class FakePoly:
+    def __init__(self):
+        self.material_index = 99
+
+class FakeMesh:
+    def __init__(self, name):
+        self.name = name
+        self.materials = []
+        self.polygons = [FakePoly(), FakePoly()]
+    def update(self):
+        pass
+
+class FakeMat:
+    def __init__(self, name):
+        self.name = name
+
+cache = {}
+m1 = FakeMat("hot_gold")
+m2 = FakeMat("cool_ember")
+me_a = C.get_or_create_shared_mesh(cache, "drop_v0", m1, lambda nm: FakeMesh(nm))
+me_b = C.get_or_create_shared_mesh(cache, "drop_v0", m2, lambda nm: FakeMesh(nm))
+me_a2 = C.get_or_create_shared_mesh(cache, "drop_v0", m1, lambda nm: FakeMesh(nm))
+assert me_a is me_a2, "same (shape, mat) pair should reuse its 1-slot shared mesh"
+assert me_a is not me_b, "different materials must NOT share the same mesh datablock"
+assert len(me_a.materials) == 1 and me_a.materials[0] is m1
+assert len(me_b.materials) == 1 and me_b.materials[0] is m2
+assert all(p.material_index == 0 for p in me_a.polygons)
+assert all(p.material_index == 0 for p in me_b.polygons)
+
+print("COMMON_UPGRADES_ALL_OK")
+`;
+  const res = runPython(pyExe, pyCode);
+  assert.equal(res.status, 0, 'common.py upgrades unit test failed:\n' + res.stdout + res.stderr);
+  assert.match(res.stdout, /COMMON_UPGRADES_ALL_OK/);
+});
+
+// ------------------------------------------------------------------ 6. Live Blender 4.5 CPU selftest (64px samples=2 in TEMP)
+check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders, AgX/Raw aux, and 16-frame framing + temporal gate in isolated TEMP', () => {
   if (!blenderExe) {
     console.log('NOTE: Blender 4.5 not installed on this host; Python/bat/gate/pack checks verified without live Blender');
     return;
@@ -835,7 +1032,13 @@ check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders and 16-fr
     assert.ok(metrics[aid].peak_bbox_frac >= 0.55 && metrics[aid].peak_bbox_frac <= 0.80, `${aid} peak_bbox_frac out of range: ${metrics[aid].peak_bbox_frac}`);
     assert.ok(metrics[aid].peak_visible_area_pct >= 12.0, `${aid} peak_visible_area_pct < 12: ${metrics[aid].peak_visible_area_pct}`);
     assert.ok(metrics[aid].max_border_alpha <= 8, `${aid} max_border_alpha > 8: ${metrics[aid].max_border_alpha}`);
+    assert.ok(metrics[aid].mean_temporal_delta >= 0.012, `${aid} mean_temporal_delta < 0.012: ${metrics[aid].mean_temporal_delta}`);
+    assert.ok(metrics[aid].hero_frame >= 0 && metrics[aid].hero_frame < 15, `${aid} hero_frame should not be trailing f15: ${metrics[aid].hero_frame}`);
   }
+  assert.ok(
+    metrics.wpn_muzzle_flash_heavy.mean_temporal_delta >= 0.018,
+    `wpn_muzzle_flash_heavy temporal delta should clear 0.012 with margin: ${metrics.wpn_muzzle_flash_heavy.mean_temporal_delta}`
+  );
 });
 
 if (failed > 0) {

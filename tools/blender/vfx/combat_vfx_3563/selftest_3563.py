@@ -84,6 +84,15 @@ def main():
         )
         bake_manifest = bake_combat_vfx.run_bake(render_ns)
 
+        # Verify AgX color management persisted cleanly (including after Raw aux normal pass on shield_break_shatter)
+        for aid, rec in bake_manifest.get("records", {}).items():
+            vt = rec.get("view_transform", "")
+            if vt not in ("AgX", "Filmic"):
+                raise AssertionError(f"{aid} unexpected view_transform after bake: {vt!r}")
+        if "shield_break_shatter" in bake_manifest.get("records", {}):
+            if not (bake_dir / "shield_break_shatter" / "normal_00.png").is_file():
+                raise AssertionError("shield_break_shatter missing Raw aux normal_00.png pass")
+
         # Verify O(1) cleanup left no runaway orphaned blocks in the final Blender scene
         orphan_meshes = sum(1 for m in bpy.data.meshes if m.users == 0)
         orphan_curves = sum(1 for c in bpy.data.curves if c.users == 0)

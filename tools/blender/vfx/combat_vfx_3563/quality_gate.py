@@ -9,6 +9,10 @@ Enforces:
      - Zero tile-border clipping: border_max_alpha <= 8 on EVERY frame 0..15.
      - Active non-empty progression across 16 frames (rejects 1-frame / 15-empty atlases).
      - Temporal motion delta > threshold (rejects frozen/static sequences).
+  3. Alpha-weighted hero/peak frame scoring:
+     - Scores visual drama from dark-background-composited (alpha-weighted) perceptual
+       luminance and coverage so overview/crop sheets showcase the true peak action frame
+       instead of dead trailing smoke or faint low-alpha fadeout frames.
 """
 
 import numpy as np
@@ -75,7 +79,7 @@ def validate_provenance(record, allow_cpu_selftest=False):
 
 
 def measure_frame_rgba(rgba):
-    """Compute bounding-box coverage, visible area %, border alpha, and brightness for one frame."""
+    """Compute framing, border alpha, and alpha-weighted hero luminance metrics for one frame."""
     arr = np.asarray(rgba, dtype=np.uint8)
     if arr.ndim != 3 or arr.shape[2] != 4 or arr.shape[0] != arr.shape[1]:
         raise ValueError(f"Expected square HxWx4 RGBA frame, got shape {arr.shape}")
@@ -94,6 +98,19 @@ def measure_frame_rgba(rgba):
     vis_px = int(mask.sum())
     vis_pct = (vis_px * 100.0) / float(tile * tile)
 
+    rgb = arr[:, :, :3].astype(np.float32) / 255.0
+    alpha_f = alpha.astype(np.float32) / 255.0
+    # Perceptual luminance composited over dark space matte (premultiplied by alpha)
+    luma_px = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
+    # Also include peak-channel energy so rich saturated blues/cyans/oranges score strongly
+    chroma_max = rgb.max(axis=2)
+    percep_px = 0.65 * luma_px + 0.35 * chroma_max
+    comp_px = percep_px * alpha_f
+    alpha_weighted_luma = float(comp_px.mean())
+    # Emphasize vivid high-opacity drama over dim low-alpha haze
+    drama_px = comp_px * (0.45 + 0.55 * percep_px) * (0.35 + 0.65 * alpha_f)
+    drama_energy = float(drama_px.mean())
+
     if vis_px > 0:
         ys, xs = np.nonzero(mask)
         bbox_w = int(xs.max() - xs.min() + 1)
@@ -101,13 +118,17 @@ def measure_frame_rgba(rgba):
         bbox_w_frac = bbox_w / float(tile)
         bbox_h_frac = bbox_h / float(tile)
         bbox_max_frac = max(bbox_w_frac, bbox_h_frac)
-        rgb = arr[:, :, :3].astype(np.float32) / 255.0
         luma = float(rgb[mask].mean())
+        # Combine alpha-weighted visual energy with framing spread so tiny ignition dots
+        # and dim late smoke both lose cleanly to the peak dramatic action frame.
+        spread_weight = 0.35 + 0.65 * min(1.0, bbox_max_frac / 0.62)
+        hero_score = drama_energy * spread_weight
     else:
         bbox_w_frac = 0.0
         bbox_h_frac = 0.0
         bbox_max_frac = 0.0
         luma = 0.0
+        hero_score = 0.0
 
     return {
         "tile": tile,
@@ -119,7 +140,31 @@ def measure_frame_rgba(rgba):
         "bbox_max_frac": round(bbox_max_frac, 4),
         "border_max_alpha": border_max_alpha,
         "mean_visible_luma": round(luma, 4),
+        "alpha_weighted_luma": round(alpha_weighted_luma, 5),
+        "hero_score": round(hero_score, 6),
     }
+
+
+def pick_hero_frame(per_frame):
+    """Pick the most dramatic active hero frame using alpha-weighted luminance/drama score.
+
+    Avoids choosing dead trailing smoke (last frame) or faint low-alpha haze frames whenever
+    stronger active frames exist in the sequence.
+    """
+    n = len(per_frame)
+    if n == 0:
+        return 0
+    if n == 1:
+        return 0
+
+    best_idx = max(range(n), key=lambda i: per_frame[i].get("hero_score", 0.0))
+    # If the trailing fade frame tied or barely edged out due to numerical noise while
+    # interior frames carry real drama, prefer the best interior frame [0..n-2].
+    if best_idx == n - 1 and n >= 3:
+        inner_best = max(range(n - 1), key=lambda i: per_frame[i].get("hero_score", 0.0))
+        if per_frame[inner_best].get("hero_score", 0.0) >= per_frame[best_idx].get("hero_score", 0.0) * 0.85:
+            best_idx = inner_best
+    return int(best_idx)
 
 
 def evaluate_sequence(asset_id, frames_rgba, record, allow_cpu_selftest=False):
@@ -149,6 +194,9 @@ def evaluate_sequence(asset_id, frames_rgba, record, allow_cpu_selftest=False):
     peak_area_frame = max(range(16), key=lambda i: per_frame[i]["visible_area_pct"])
     peak_visible_area_pct = per_frame[peak_area_frame]["visible_area_pct"]
 
+    hero_frame = pick_hero_frame(per_frame)
+    hero_score = per_frame[hero_frame]["hero_score"]
+
     worst_border_frame = max(range(16), key=lambda i: per_frame[i]["border_max_alpha"])
     max_border_alpha = per_frame[worst_border_frame]["border_max_alpha"]
 
@@ -166,7 +214,7 @@ def evaluate_sequence(asset_id, frames_rgba, record, allow_cpu_selftest=False):
     mean_temporal_delta = float(sum(deltas) / len(deltas)) if deltas else 0.0
     max_temporal_delta = float(max(deltas)) if deltas else 0.0
 
-    # Framing & anti-stub gate assertions
+    # Framing & anti-stub gate assertions (thresholds strictly preserved)
     if peak_bbox_frac < MIN_PEAK_BBOX_FRAC:
         failures.append(
             f"peak bbox too small: {peak_bbox_frac * 100.0:.1f}% < {MIN_PEAK_BBOX_FRAC * 100.0:.0f}% "
@@ -204,6 +252,8 @@ def evaluate_sequence(asset_id, frames_rgba, record, allow_cpu_selftest=False):
         "peak_bbox_frame": peak_bbox_frame,
         "peak_visible_area_pct": round(peak_visible_area_pct, 2),
         "peak_area_frame": peak_area_frame,
+        "hero_frame": hero_frame,
+        "hero_score": round(hero_score, 6),
         "max_border_alpha": max_border_alpha,
         "worst_border_frame": worst_border_frame,
         "nonempty_frames": nonempty_frames,
