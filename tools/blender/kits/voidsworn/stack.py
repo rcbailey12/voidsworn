@@ -199,13 +199,13 @@ _Z = dict(
     sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
     sbronze=dict(rust=0, grime=.50, patchwork=1.0, rough=.34, metal=.86, wear=.95),
-    sun_bronze=dict(rust=0, grime=.25, wear=.33, patchwork=.70, rough=.41, metal=.88, rivets=0),
-    sun_gold=dict(rust=0, grime=.17, wear=.40, patchwork=.85, rough=.26, metal=.92, rivets=0),
+    sun_bronze=dict(rust=0, grime=.42, wear=.54, patchwork=1.0, rough=.41, metal=.88, rivets=0, handling_wear=.50),
+    sun_gold=dict(rust=0, grime=.30, wear=.58, patchwork=1.0, rough=.26, metal=.92, rivets=0, handling_wear=.50),
 )
 _BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot', sbronze='bronze')
 _FORGED_ACCENTS = {
-    'sun_bronze': ((116, 73, 39), (168, 111, 57)),
-    'sun_gold': ((140, 95, 49), (196, 143, 75)),
+    'sun_bronze': ((94, 58, 30), (174, 116, 60)),
+    'sun_gold': ((104, 68, 34), (186, 134, 68)),
 }
 # sunward.md 3 grime by place: gun decks .60, spire roots .20 (heat burns them cleaner), bells .30. A part kind's plates take
 # their own zone (ZONE_BY_KIND, read by the shared bake): the guns' ports and mantlets, the radiator spires' sockets and posts,
@@ -343,13 +343,13 @@ def for_ship(code):
     # a scale the 1024 detail check resolves; the finer 320 grain stays the relief), so a broad forged plate is never one
     # flat value. Real forging variation, no painted seams or rivets.
     layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
-                  parts_patchwork=1.0, colour_grain=.14, colour_grain_scale=70.)
+                  parts_patchwork=1.0, colour_grain=.24, colour_grain_scale=75.)
     panels = vigil_panel_nodes
     if code == 'V16_37':
         # the approved Vigil (2851 r22/r23, R547) keeps its recipe exactly: it passes the floor without the lift (0.246),
         # and the lift showed as a faint mottle in the no-drift crops (Artoo on b99ed299; board/1207/3155r2)
         layers = dict(layers, colour_grain=0.)
-        panels = partial(vigil_panel_nodes, span=.08, seat=.58)
+        panels = partial(vigil_panel_nodes, span=.08, seat=.58, lip_gain=.12)
     return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': panels,
                               'hull_bump_distance': lambda _: .0014,
                               'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
@@ -375,7 +375,7 @@ def vigil_decals():
     return [dict(r, **VIGIL_DECAL_AT.get(r['name'], {})) for r in DECALS]
 
 
-def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.16, seat=.75):
+def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.28, seat=.86, lip_gain=.22):
     """Keep the satin iron values and shade only modeled plates and recesses."""
     from paint_stack import node, math_, mixc, mulc, ramp
 
@@ -383,8 +383,8 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.16, seat=
     plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
                   attribute_name='ps_authored_panels').outputs['Fac']
     island = c.geo.outputs['Random Per Island']
-    # A small value change per real plate, not alternating blocks of paint (issue 3155 run 2: .08 to .16, so the light and
-    # dark plates interlock as clearly on the rolled-out hulls as on the Vigil's narrower courses)
+    # A small value change per real plate, not alternating blocks of paint (issue 3155 run 2: .08 to .16; issue 2910 r2:
+    # .24 with crisper bevel lip and deeper soot seat so Hearth's wide carrier flanks hold forged contrast above 0.245+)
     step = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', island, .5), span)
     col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
     # Darken occluded seats and expose a little bare iron on the actual cut
@@ -393,8 +393,8 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.16, seat=
     # separate plaques; a thinner lip and darker seats let the light and dark strakes interlock like the Hammer's.
     cavity = ramp(nt, c.ao, .97, .82)
     lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .30, .75), math_(nt, 'SUBTRACT', 1, cavity))
-    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .12 * amount))
-    cavity = math_(nt, 'MULTIPLY', cavity, seat * amount)   # issue 3155 run 2: .58 to .75, deeper seats under each lap
+    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, lip_gain * amount))
+    cavity = math_(nt, 'MULTIPLY', cavity, seat * amount)   # deeper carbon-soot seats under each lap and flute
     col = mixc(nt, col, GRIME, cavity)
     return col, None
 
