@@ -8,6 +8,7 @@ extends RefCounted
 
 const SH := preload("res://ui/campaign/map3d_shaders.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
+const World := preload("res://world/world.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 
@@ -30,6 +31,7 @@ const APPROACH := [
 		"fit_sun": true, "arrival_zoom": 0.88, "arrival_lean": 0.16, "arrival_seconds": 1.2},
 ]
 var approach: Dictionary = APPROACH[0]
+var sector_no := 1
 const REGION_SCENERY := {"boneyard": "fleet_graveyard", "nebula": "storm_core", "world": "contested_planet", "frontier": "hollow_asteroid", "deep": "far_derelicts"}
 var region := ""
 
@@ -63,6 +65,7 @@ static func stop_position(n: Dictionary, columns: int, sector: int) -> Vector3:
 		float(a["slope"]) * t + float(a["curve"]) * t * t + (float(n["y"]) - 0.5) * float(a["lane_width"]))
 
 func set_sector(sector: int) -> void:
+	sector_no = clampi(sector, 1, APPROACH.size())
 	approach = sector_look(sector)
 	sun_pos = approach["sun_pos"]
 
@@ -79,7 +82,14 @@ func approach_sky(env: Environment) -> void:
 	m.set_shader_parameter("lamp", PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]))
 
 func sky_direction(cam: Camera3D, env: Environment) -> void:
-	(env.sky.sky_material as ShaderMaterial).set_shader_parameter("map_sun_dir", (sun_pos - cam.global_position).normalized())
+	if not is_instance_valid(cam) or env == null or env.sky == null or not (env.sky.sky_material is ShaderMaterial):
+		return
+	var mat := env.sky.sky_material as ShaderMaterial
+	var dir := (sun_pos - cam.global_position).normalized()
+	var prev: Variant = mat.get_shader_parameter("map_sun_dir")
+	if prev is Vector3 and (prev as Vector3).is_equal_approx(dir):
+		return
+	mat.set_shader_parameter("map_sun_dir", dir)
 
 # Map halo animation only: 0 plain, 1 synchronized pulse, 2 rainbow edges, 3 corona.
 const HALO_STYLE := {"hegemony": 1, "ithar": 2, "deathless": 3}
@@ -266,28 +276,57 @@ func sun_core_radius(core_r: float) -> float:
 	return core_r * float(approach["sun_scale"])
 
 
-func hollow_sun(parent: Node3D, core_r: float = 5.0) -> Dictionary:
+func hollow_sun(parent: Node3D, core_r: float = 5.0, opts: Dictionary = {}) -> Dictionary:
 	core_r = sun_core_radius(core_r)
-	var root = Node3D.new(); root.name = "HollowSun"; root.position = sun_pos; parent.add_child(root)
-	var cm = StandardMaterial3D.new(); cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; cm.albedo_color = Color.BLACK
-	root.add_child(mi(sphere(core_r, 48, 24), cm))   # the shadow writes depth: what passes behind it is hidden
-	var tilt = Node3D.new(); tilt.rotation = Vector3(deg_to_rad(DISC_TILT), 0, deg_to_rad(6.0)); root.add_child(tilt)
-	var r_in = core_r * 1.25; var r_out = core_r * float(approach["disc_outer"])
-	var dmesh = arc_mesh((r_in + r_out) * 0.5, r_out - r_in, 0.0, TAU, 192 if q > 0.5 else 96)
-	var disc = mi(dmesh, mat("BH_DISC", {"r_in": r_in, "r_out": r_out, "spin": 0.3, "gain": approach["disc_gain"], "exposure_gain": approach["star_exposure"]}))
-	disc.extra_cull_margin = r_out; tilt.add_child(disc)
-	# the lensed arcs over and under the shadow and the photon ring (a camera-facing quad at the centre, behind the near
-	# half of the disc). G4's screen-space lens is not used here: on the map's free camera it folded the disc at the
-	# lens edge and would bend the stops round the hole.
-	var lz = mi(quad(1, 1), mat("BH_LENSED", {"r_shadow": 1.0 / 2.0, "gain": approach["lens_gain"], "exposure_gain": approach["star_exposure"]}), Vector3.ZERO, Vector3.ONE * core_r * 4.0)
-	lz.extra_cull_margin = core_r * 4.0; root.add_child(lz)
-	var front = mi(dmesh, mat("BH_FRONT", {"r_in": r_in, "r_out": r_out, "spin": 0.3, "hole_center": sun_pos, "gain": approach["disc_gain"], "exposure_gain": approach["star_exposure"]}))
-	front.material_override.render_priority = 10; front.extra_cull_margin = r_out; tilt.add_child(front)
-	glow(root, Color(1.0, 0.45, 0.15, 1.0), r_out * 2.6, Vector3.ZERO, 3.0, 0.1)
+	var stage := clampi(int(opts.get("stage", sector_no)), 1, 3)
+	var stage_gain := float(HS.stage_spec(stage)["gain"])
+	var q_str := String(opts.get("quality", "high" if q > 0.5 else "low"))
+	var reduce_motion := bool(opts.get("reduce_motion", false))
+	var reduce_flashing := bool(opts.get("reduce_flashing", false))
+	# Issue 3114: share world.gd's lensed Hollow Sun body (black core, seam-free inner/outer accretion disc,
+	# volumetric haze, gravitational lens + photon ring) at the campaign map's sector radius and tilt.
+	var body := World.build_hollow_sun_body(parent, sun_pos, core_r, {
+		"name": "HollowSun",
+		"tilt_deg": DISC_TILT,
+		"roll_deg": 6.0,
+		"disc_inner_k": 1.2,
+		"disc_outer_k": float(approach["disc_outer"]),
+		"disc_seg": 192 if q_str != "low" else 96,
+		"disc_rings": 16 if q_str != "low" else 8,
+		"spin": 0.35,
+		"disc_gain": 0.62 * stage_gain,
+		"haze_gain": 0.35 * stage_gain,
+		"arc_gain": 1.15 * stage_gain,
+		"photon": lerpf(0.65, 1.0, stage_gain),
+		"quality": q_str,
+		"reduce_motion": reduce_motion,
+		"reduce_flashing": reduce_flashing,
+		"use_local_t": true,
+		"local_t": float(opts.get("local_t", 0.0)),
+	})
+	var root: Node3D = body["root"]
+	if body["lens"] == null:
+		# Low quality / gl_compatibility fallback: additive lensed arcs + shared photon ring without screen-texture copy.
+		var low_gain := 1.15 * stage_gain
+		var lz_mat := mat("BH_LENSED", {
+			"r_shadow": 0.5,
+			"gain": low_gain * (0.88 if reduce_flashing else 1.0),
+			"exposure_gain": 1.0,
+			"spin": 0.0 if reduce_motion else 0.3,
+			"use_local_t": 1.0,
+			"local_t": float(opts.get("local_t", 0.0)),
+		})
+		lz_mat.remove_meta("map_mat")
+		lz_mat.set_meta("base_gain", low_gain)
+		var lz := mi(quad(1, 1), lz_mat, Vector3.ZERO, Vector3.ONE * core_r * 4.0)
+		lz.extra_cull_margin = core_r * 4.0
+		root.add_child(lz)
+		body["materials"]["low_lens"] = lz_mat
+	var low_q: bool = String(body["quality"]) == "low"
 	var l = OmniLight3D.new(); l.light_color = Color(1.0, 0.62, 0.34); l.light_energy = 5.0; l.omni_range = 150.0; l.omni_attenuation = 0.55
 	l.light_energy = approach["sun_energy"]
 	l.light_color = approach["sun_color"]
-	l.shadow_enabled = q > 0.5; l.shadow_blur = 2.0; l.shadow_bias = 0.08; l.shadow_normal_bias = 1.5   # High: soft shadows from the disc's light
+	l.shadow_enabled = not low_q; l.shadow_blur = 2.0; l.shadow_bias = 0.08; l.shadow_normal_bias = 1.5   # High: soft shadows from the disc's light
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE; root.add_child(l)
 	# the battlefield debris ring: rock, torn hull plates and girders, some still smouldering
 	var deb = Node3D.new(); deb.name = "debris"; deb.rotation = Vector3(deg_to_rad(-4.0), 0, deg_to_rad(3.0)); root.add_child(deb)
@@ -325,7 +364,7 @@ func hollow_sun(parent: Node3D, core_r: float = 5.0) -> Dictionary:
 			var a = rng.randf() * TAU; var r = rng.randf_range(r0, r1)
 			dust.append([Transform3D(rand_basis(rng.randf_range(0.03, 0.12)), Vector3(cos(a) * r, rng.randfn() * 1.2, sin(a) * r)), rng.randf()])
 		scatter(deb, plate, mat("INFALL", {"gain": approach["ember"], "centre": sun_pos}), dust)
-	return {"root": root, "debris": deb, "light": l}
+	return {"root": root, "debris": deb, "light": l, "body": body}
 
 # ---------------------------------------------------------------- orbits
 func orbit(parent: Node3D, r: float, col: Color, w: float = 0.3, ticks: float = 0.0) -> MeshInstance3D:
@@ -352,9 +391,12 @@ func planet(parent: Node3D, pal: Array, radius: float, at: Vector3, with_atmo: b
 	if q > 0.5: p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if int(pal[0]) in [0, 1, 3]:   # a cloud layer drifting over rock, ocean and ice worlds
 		var cl = mi(sphere(radius * 1.025, seg, seg / 2), mat("CLOUDS", {"cover": 0.5 if int(pal[0]) == 1 else 0.28, "seed": rng.randf() * 30.0, "q": q}))
+		cl.name = "clouds"
 		cl.rotation = p.rotation; p.add_child(cl); cl.rotation = Vector3.ZERO
 	if with_atmo:
-		body.add_child(mi(sphere(radius * 1.025, seg, seg / 2), mat("ATMO", {"atmo": pal[3], "sun_pos": sun_pos, "gain": 0.6 if int(pal[0]) == 5 else 1.0})))
+		var atmo_mi = mi(sphere(radius * 1.025, seg, seg / 2), mat("ATMO", {"atmo": pal[3], "sun_pos": sun_pos, "gain": 0.6 if int(pal[0]) == 5 else 1.0}))
+		atmo_mi.name = "atmo"
+		body.add_child(atmo_mi)
 	if int(pal[0]) == 2 and rng.randf() < 0.55:   # rings round some gas giants
 		var rg = mi(arc_mesh(radius * 1.75, radius * 0.9, 0.0, TAU, 96), mat("ORBIT", {"col": Color(pal[1].lerp(Color.WHITE, 0.3), 0.55)}))
 		rg.rotation = Vector3(deg_to_rad(rng.randf_range(12, 28)), 0, deg_to_rad(rng.randf_range(-20, 20))); body.add_child(rg)

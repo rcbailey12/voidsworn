@@ -473,7 +473,7 @@ const ANGULAR_PIXEL_1080 := "0.000727220521664304"
 
 const SKY_HEADER := "shader_type sky;\n"
 const SKY := SKY_HEADER + SKY_BODY
-const SKY_PREVIEW := SKY_HEADER + "#define SKY_LOOKDEV\n" + SKY_BODY
+static var SKY_PREVIEW: String = _build_sky_preview()
 const SKY_BODY := """
 render_mode use_debanding;
 #ifdef SKY_LOOKDEV
@@ -923,6 +923,268 @@ void sky() {
 """
 
 
+static func _replace_sky_once(code: String, old: String, rep: String) -> String:
+	var pos := code.find(old)
+	if pos < 0 or code.find(old, pos + old.length()) >= 0:
+		push_error("world_sky._build_sky_preview: missing or non-unique anchor: " + old.get_slice("\n", 0))
+		return code
+	return code.substr(0, pos) + rep + code.substr(pos + old.length())
+
+
+# Issue 3114 Run 2/3: isolate campaign-map-only deep-space cohesion, per-sector sky orientation
+# (map_neb_rot, d_neb, map_plane_n) and map-local clock strictly to SKY_PREVIEW so production
+# SKY and SKY_BODY remain byte-for-byte untouched.
+static func _build_sky_preview() -> String:
+	var code := SKY_HEADER + "#define SKY_LOOKDEV\n" + SKY_BODY
+	code = _replace_sky_once(
+		code,
+		"uniform float cubemap_probe_rev = 0.0;",
+		"""uniform float cubemap_probe_rev = 0.0;
+// Issue 3114 Run 2/3: campaign-map-only deep-space cohesion and per-sector sky orientation (defaults keep battle skies bit-for-bit untouched).
+uniform float map_cohesion = 0.0;
+uniform float map_sun_glow = 0.0;
+uniform float map_gal_soft = 0.0;
+uniform vec3 map_neb_c1 = vec3(0.0);
+uniform vec3 map_neb_c2 = vec3(0.0);
+uniform vec3 map_neb_c3 = vec3(0.0);
+uniform mat3 map_neb_rot = mat3(1.0);
+uniform vec4 map_plane_n = vec4(0.0);
+uniform float map_plane_width = 0.16;
+uniform float use_local_t = 0.0;
+uniform float local_t = 0.0;"""
+	)
+	code = _replace_sky_once(
+		code,
+		"\t\tgas += vec3(0.054, 0.023, 0.0095) * scatter * sun_light * smoothstep(1.03, 1.75, sun_shadow_r);\n\t}\n}",
+		"""\t\tgas += vec3(0.054, 0.023, 0.0095) * scatter * sun_light * smoothstep(1.03, 1.75, sun_shadow_r);
+	}
+}
+
+vec2 sky_neb_uv(vec3 dir) {
+	return vec2(
+		atan(dir.x, -dir.z) / 6.28318530718 + 0.5,
+		clamp(atan(length(dir.xz), dir.y) / 3.14159265359, 0.002, 0.998)
+	);
+}
+
+// Broad multi-tap sample of the sector's already-baked nebula and dust map (neb_tex).
+vec4 sample_neb_blur(vec3 dir, float spread) {
+	vec3 ref_axis = abs(dir.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	vec3 t1 = normalize(cross(ref_axis, dir));
+	vec3 t2 = cross(dir, t1);
+	vec4 s0 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (t1 + t2) * spread)), 0.0);
+	vec4 s1 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (t1 - t2) * spread)), 0.0);
+	vec4 s2 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (-t1 + t2) * spread)), 0.0);
+	vec4 s3 = textureLod(neb_tex, sky_neb_uv(normalize(dir + (-t1 - t2) * spread)), 0.0);
+	return (s0 + s1 + s2 + s3) * 0.25;
+}
+
+// Issue 3114 Run 2: continuous deep-space nebula bridge and warm Hollow Sun dust scatter for the campaign map,
+// driven solely from blurred spherical samples of the sector's baked SKY-C nebula and dust panorama (neb_tex).
+// Defaults (map_cohesion = 0, map_sun_glow = 0) short-circuit immediately so battle skies stay bit-for-bit unchanged.
+void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
+		out vec3 bridge_gas, out vec3 sun_scatter, out float dust_veil) {
+	bridge_gas = vec3(0.0);
+	sun_scatter = vec3(0.0);
+	dust_veil = 0.0;
+	if ((map_cohesion <= 0.001 && map_sun_glow <= 0.001) || has_neb <= 0.5) {
+		return;
+	}
+	float sdir_len = length(map_sun_dir);
+	vec3 sdir = sdir_len > 1e-4 ? (map_sun_dir / sdir_len) : vec3(0.0, 0.0, -1.0);
+	float gdir_len = length(gal_dir);
+	vec3 gdir = gdir_len > 1e-4 ? (gal_dir / gdir_len) : vec3(0.0, 0.0, -1.0);
+
+	// Orthonormal 3D sphere rotations reproject the downward map view across the baked equatorial
+	// nebula and galactic-band regions of neb_tex with zero seams and zero procedural noise.
+	mat3 rot_bridge = mat3(
+		vec3(0.61566148, 0.0, -0.78801075),
+		vec3(0.48514787, 0.78801075, 0.37903905),
+		vec3(0.62096095, -0.61566148, 0.48514787)
+	);
+	mat3 rot_dust = mat3(
+		vec3(0.37460659, 0.0, 0.92718385),
+		vec3(-0.73063084, 0.61566148, 0.29519402),
+		vec3(-0.57083138, -0.78801075, 0.23063084)
+	);
+	vec4 neb_local = sample_neb_blur(d, 0.085);
+	vec4 neb_bridge = sample_neb_blur(rot_bridge * d, 0.115);
+	vec4 neb_dust = sample_neb_blur(rot_dust * d, 0.135);
+
+	vec3 lin_local = pow(max(neb_local.rgb, vec3(0.0)), vec3(2.2)) * neb_gain;
+	vec3 lin_bridge = pow(max(neb_bridge.rgb, vec3(0.0)), vec3(2.2)) * neb_gain;
+	vec3 baked_gas = lin_local * 0.52 + lin_bridge * 0.48;
+	float local_wisp = clamp(dot(neb_local.rgb, vec3(0.299, 0.587, 0.114)) * 2.4, 0.0, 1.0);
+	float bridge_wisp = clamp(dot(neb_bridge.rgb, vec3(0.299, 0.587, 0.114)) * 2.6, 0.0, 1.0);
+	float dust_wisp = clamp(dot(neb_dust.rgb, vec3(0.299, 0.587, 0.114)) * 2.4, 0.0, 1.0);
+	float wisp = clamp(local_wisp * 0.42 + bridge_wisp * 0.38 + dust_wisp * 0.20, 0.0, 1.0);
+	float dust_raw = clamp((1.0 - neb_local.a) * 0.45 + (1.0 - neb_bridge.a) * 0.30 + (1.0 - neb_dust.a) * 0.25, 0.0, 1.0);
+	float dust = smoothstep(0.12, 0.68, dust_raw);
+	float baked_medium = clamp(wisp * 0.85 + dust_raw * 0.55, 0.0, 1.0);
+
+	if (map_cohesion > 0.001) {
+		vec3 plane_axis = map_plane_n.xyz;
+		float axis_len = length(plane_axis);
+		float plane_off = map_plane_n.w;
+		if (axis_len <= 1e-4) {
+			plane_axis = cross(gdir, sdir);
+			axis_len = length(plane_axis);
+			plane_off = 0.0;
+		}
+		float band_w = 0.55;
+		if (axis_len > 1e-4) {
+			float dist_plane = abs(dot(eye_dir, plane_axis / axis_len) - plane_off);
+			float plane_env = exp(-(dist_plane * dist_plane) / max(map_plane_width, 0.04));
+			band_w = 0.24 + 0.76 * plane_env;
+		}
+		float void_fill = mix(1.0, 0.26, smoothstep(0.015, 0.085, existing_gas_lum));
+		float baked_peak = max(baked_gas.r, max(baked_gas.g, baked_gas.b));
+		vec3 baked_chroma = baked_peak > 0.002 ? (baked_gas / baked_peak) : vec3(0.45, 0.55, 0.78);
+		vec3 neb_col = max(mix(map_neb_c2, map_neb_c1, smoothstep(0.16, 0.74, bridge_wisp)), vec3(0.05, 0.06, 0.10));
+		neb_col = mix(neb_col, max(map_neb_c3, neb_col), smoothstep(0.55, 0.90, local_wisp) * 0.22);
+		neb_col = mix(neb_col, baked_chroma * max(max(neb_col.r, max(neb_col.g, neb_col.b)), 0.18), 0.45);
+		float body = smoothstep(0.08, 0.80, wisp) * band_w * (1.0 - 0.65 * dust);
+		float mist_floor = smoothstep(0.02, 0.35, baked_medium) * band_w;
+		bridge_gas = (baked_gas * 0.26 * band_w + neb_col * (0.010 * mist_floor + 0.038 * body)) * void_fill * map_cohesion;
+		dust_veil = dust * 0.26 * map_cohesion * band_w;
+	}
+
+	if (map_sun_glow > 0.001) {
+		float sang = safe_ang(eye_dir, sdir);
+		float inner = exp(-(sang * sang) / 0.0095);
+		float mid = exp(-sang / 0.175);
+		float broad = exp(-sang / 0.42);
+		float core_clear = smoothstep(0.012, 0.038, sang);
+		float medium_mask = smoothstep(0.02, 0.32, baked_medium);
+		float cloud_mod = medium_mask * (0.34 + 0.66 * wisp) * (1.0 - 0.52 * dust);
+		vec3 warm_core = vec3(1.0, 0.56, 0.22);
+		vec3 warm_outer = mix(vec3(0.68, 0.27, 0.10), max(map_neb_c1, vec3(0.12, 0.07, 0.05)), 0.42);
+		vec3 scatter = warm_core * inner * (0.12 + 0.14 * wisp) * medium_mask * core_clear
+			+ warm_outer * mid * cloud_mod * 0.105
+			+ mix(map_neb_c3 * 0.45, warm_outer, 0.55) * broad * medium_mask * (0.28 + 0.72 * wisp) * (1.0 - 0.45 * dust) * 0.036;
+		float baked_gas_lum = dot(baked_gas, vec3(0.299, 0.587, 0.114));
+		float gas_catch = min(existing_gas_lum + baked_gas_lum * 0.45, 0.09) * (mid * 0.95 + broad * 0.45);
+		scatter += vec3(1.05, 0.46, 0.15) * gas_catch;
+		sun_scatter = scatter * map_sun_glow;
+	}
+}"""
+	)
+	code = _replace_sky_once(
+		code,
+		"\t\tfloat disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);",
+		"""\t\tfloat disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
+		if (!AT_CUBEMAP_PASS && use_local_t > 0.5) {
+			disc_t = hs_spin_offset + local_t * hs_spin_speed;
+		}"""
+	)
+	code = _replace_sky_once(
+		code,
+		"""\t\tfloat radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, length((guv - 0.5) * 2.0)));
+		if (radial_mask > 0.0) {
+			vec4 gs = AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0) : texture(gal_tex, guv);
+			float core_lift = 1.0 + 0.45 * smoothstep(0.25, 0.95, max(gs.r, max(gs.g, gs.b)));""",
+		"""\t\tfloat radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, length((guv - 0.5) * 2.0)));
+		if (!AT_CUBEMAP_PASS && map_gal_soft > 0.001) {
+			float r_gal = length((guv - 0.5) * 2.0);
+			radial_mask *= mix(1.0, 1.0 - smoothstep(0.32, 0.92, r_gal), map_gal_soft * 0.78);
+		}
+		if (radial_mask > 0.0) {
+			vec4 gs = AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0) : texture(gal_tex, guv);
+			if (!AT_CUBEMAP_PASS && map_gal_soft > 0.001) {
+				gs = mix(gs, textureLod(gal_tex, guv, 1.25), map_gal_soft * 0.72);
+			}
+			float core_lift = 1.0 + 0.45 * (1.0 - 0.75 * map_gal_soft) * smoothstep(0.25, 0.95, max(gs.r, max(gs.g, gs.b)));"""
+	)
+	code = _replace_sky_once(
+		code,
+		"""\tif (has_neb > 0.5) {
+		vec2 uv = vec2(atan(d_sample.x, -d_sample.z) / 6.28318530718 + 0.5, atan(length(d_sample.xz), d_sample.y) / 3.14159265359);""",
+		"""\tvec3 d_neb = d_sample;
+	if (map_cohesion > 0.001 || map_sun_glow > 0.001) {
+		d_neb = normalize(map_neb_rot * d_sample);
+	}
+	if (has_neb > 0.5) {
+		vec2 uv = vec2(atan(d_neb.x, -d_neb.z) / 6.28318530718 + 0.5, atan(length(d_neb.xz), d_neb.y) / 3.14159265359);"""
+	)
+	code = _replace_sky_once(
+		code,
+		"""\t\t\t\tfloat n1 = gas_vn3(d_sample * 34.0 + seed * 0.17) - 0.5;
+				float det = n1;
+				if (gas_detail_octs > 1) {
+					float n2 = gas_vn3(d_sample * 74.0 + vec3(7.3, seed * 0.29, 3.1)) - 0.5;""",
+		"""\t\t\t\tfloat n1 = gas_vn3(d_neb * 34.0 + seed * 0.17) - 0.5;
+				float det = n1;
+				if (gas_detail_octs > 1) {
+					float n2 = gas_vn3(d_neb * 74.0 + vec3(7.3, seed * 0.29, 3.1)) - 0.5;"""
+	)
+	code = _replace_sky_once(
+		code,
+		"""\tfloat gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
+	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
+	// Blend the outskirts into the same gas that covers them. Preserve the ivory bulge.
+	if (gal_dust > 0.0 || max(gal_col.r, max(gal_col.g, gal_col.b)) > 0.0) {
+		vec3 local_gas = col + near_gas;
+		float gas_peak = max(local_gas.r, max(local_gas.g, local_gas.b));
+		vec3 gas_tint = mix(vec3(0.79, 0.68, 0.76), local_gas / max(gas_peak, 0.01), smoothstep(0.012, 0.055, gas_peak));
+		float gas_mix = 0.36 * (1.0 - smoothstep(0.12, 0.85, gal_col.r));
+		col = col * (1.0 - 0.50 * gal_dust * gal_pass)
+			+ gal_col * mix(vec3(1.0), gas_tint, gas_mix) * through_bake * gal_pass;
+	}""",
+		"""\tvec3 map_bridge_gas = vec3(0.0);
+	vec3 map_sun_scatter = vec3(0.0);
+	float map_dust_veil = 0.0;
+	if (!AT_CUBEMAP_PASS && (map_cohesion > 0.001 || map_sun_glow > 0.001)) {
+		float cur_gas_lum = dot(col, vec3(0.299, 0.587, 0.114));
+		map_sky_atmosphere(d_neb, EYEDIR, cur_gas_lum, map_bridge_gas, map_sun_scatter, map_dust_veil);
+		col += map_bridge_gas;
+	}
+	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
+	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
+	// Blend the outskirts into the same gas that covers them. Preserve the ivory bulge.
+	if (gal_dust > 0.0 || max(gal_col.r, max(gal_col.g, gal_col.b)) > 0.0) {
+		vec3 local_gas = col + near_gas;
+		float gas_peak = max(local_gas.r, max(local_gas.g, local_gas.b));
+		vec3 gas_tint = mix(vec3(0.79, 0.68, 0.76), local_gas / max(gas_peak, 0.01), smoothstep(0.012, 0.055, gas_peak));
+		float gas_mix = 0.36 * (1.0 - smoothstep(0.12, 0.85, gal_col.r));
+		vec3 gal_emit = gal_col;
+		float gal_veil = 1.0;
+		if (!AT_CUBEMAP_PASS && map_gal_soft > 0.001) {
+			vec3 sector_amb = mix(map_neb_c2, map_neb_c1, 0.55);
+			float amb_peak = max(sector_amb.r, max(sector_amb.g, sector_amb.b));
+			vec3 sector_tint = amb_peak > 0.01 ? (sector_amb / amb_peak) : gas_tint;
+			gas_tint = mix(gas_tint, mix(gas_tint, sector_tint, 0.55), map_gal_soft);
+			float gal_lum = dot(gal_emit, vec3(0.299, 0.587, 0.114));
+			gas_mix = mix(gas_mix, mix(0.74, 0.28, smoothstep(0.06, 0.48, gal_lum)), map_gal_soft);
+			gal_emit = gal_emit / (vec3(1.0) + gal_emit * (0.45 * map_gal_soft));
+			gal_veil = 1.0 - map_dust_veil * 0.65;
+		}
+		col = col * (1.0 - 0.50 * gal_dust * gal_pass)
+			+ gal_emit * mix(vec3(1.0), gas_tint, gas_mix) * through_bake * gal_veil * gal_pass;
+	}"""
+	)
+	code = _replace_sky_once(
+		code,
+		"\tif (!AT_CUBEMAP_PASS) {\n\t\tfloat y = dot(d_sample, band_n);",
+		"\tif (!AT_CUBEMAP_PASS) {\n\t\tfloat y = dot(d_neb, band_n);"
+	)
+	code = _replace_sky_once(
+		code,
+		"""\tif (hs_enabled > 0.5) {
+		col = col * hs_bg_trans + hs_col;
+	}
+	col = col * near_trans * (1.0 - fore_dust) + near_gas;""",
+		"""\tif (hs_enabled > 0.5) {
+		col = col * hs_bg_trans + hs_col;
+	}
+	if (!AT_CUBEMAP_PASS && (map_cohesion > 0.001 || map_sun_glow > 0.001)) {
+		col += map_sun_scatter;
+		fore_dust = clamp(fore_dust + map_dust_veil, 0.0, 0.72);
+	}
+	col = col * near_trans * (1.0 - fore_dust) + near_gas;"""
+	)
+	return code
+
+
 # The sky's per-battle values beyond the bake: the lamps (embedded stars) and galaxies, from the setting's seed.
 static func lamps(s: Dictionary) -> Array:
 	var rng := RandomNumberGenerator.new()
@@ -1085,9 +1347,11 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		gal_roll = deg_to_rad(float(preview.get("gal_roll_deg", -8.0)))
 	var gal_basis := _tangent_basis(gal_sky, gal_roll)
 	var gal_width_deg := rng.randf_range(GALAXY_WIDTH_MIN_DEG, GALAXY_WIDTH_MAX_DEG)
-	gal_width_deg = clampf(float(preview.get("gal_width_deg", gal_width_deg)), 1.0, GALAXY_WIDTH_MAX_DEG)
+	var gal_max_deg := maxf(GALAXY_WIDTH_MAX_DEG, float(preview.get("gal_width_max_deg", GALAXY_WIDTH_MAX_DEG)))
+	gal_width_deg = clampf(float(preview.get("gal_width_deg", gal_width_deg)), 1.0, gal_max_deg)
 	var gal_half_w := deg_to_rad(gal_width_deg * 0.5)
-	var gal_half_h := gal_half_w * 0.5
+	var gal_aspect := clampf(float(preview.get("gal_aspect", 0.5)), 0.28, 0.82)
+	var gal_half_h := gal_half_w * gal_aspect
 	return {
 		"hs_world": hs_world,
 		"hs_dir": hs_sky,
@@ -1104,4 +1368,175 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		"gal_roll_deg": rad_to_deg(gal_roll),
 		"bank_world": bank_world,
 		"bank_dir": (turn_inv * bank_world).normalized(),
+	}
+
+
+# Issue 3114 Run 3: deterministic per-sector and per-seed campaign map sky composition.
+# Varies the baked neb_tex sky orientation (yaw, pitch offset, galactic plane roll and width)
+# plus curated spiral galaxy composition slots (position, roll, ellipticity, scale, dust-veiled
+# or cleanly omitted) across Sectors I, II and III while staying clear of the left briefing rail,
+# route graph, Contested World landmark and Hollow Sun. Never touches the rules PRNG or bake keys.
+static func campaign_map_sky_composition(sector_seed: int, stage: int, region: String,
+		layout_hash: int, setting: Dictionary, cam_dir: Vector3, fov: float) -> Dictionary:
+	var cdir := cam_dir.normalized() if cam_dir.length_squared() > 1e-6 else Vector3(0.0, 0.79, 0.62).normalized()
+	var fwd := -cdir
+	var right := fwd.cross(Vector3.UP)
+	right = right.normalized() if right.length_squared() > 1e-6 else Vector3.RIGHT
+	var up := right.cross(fwd).normalized()
+	var tan_y := tan(deg_to_rad(fov * 0.5))
+	var tan_x := tan_y * (16.0 / 9.0)
+
+	var st := clampi(stage, 1, 3)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d|%d|%s|%d|map-sky-r3" % [sector_seed, st, region, layout_hash])
+
+	var plane_roll_deg := 0.0
+	var neb_pitch_deg := 0.0
+	var neb_yaw_deg := 0.0
+	var plane_width := 0.16
+	var slot_id := ""
+	var gal_mode := "clear"
+	var nx := 0.0
+	var ny := 0.0
+	var gal_roll_deg := -18.0
+	var gal_width_deg := 16.0
+	var gal_aspect := 0.50
+	var gal_gain := 0.46
+	var map_gal_soft := 0.84
+
+	if st == 1:
+		# Sector I: airy rising-right galactic band sweeping across the upper-mid sky.
+		plane_roll_deg = rng.randf_range(16.0, 30.0)
+		neb_pitch_deg = rng.randf_range(-11.0, -4.0)
+		neb_yaw_deg = rng.randf_range(18.0, 78.0)
+		plane_width = rng.randf_range(0.18, 0.22)
+		var use_lower_right := region != "world" and region != "boneyard" and rng.randf() < 0.42
+		if use_lower_right:
+			slot_id = "lower_right_clear"
+			nx = rng.randf_range(0.36, 0.56)
+			ny = rng.randf_range(-0.62, -0.44)
+			gal_roll_deg = rng.randf_range(16.0, 36.0)
+			gal_width_deg = rng.randf_range(14.5, 17.0)
+			gal_aspect = rng.randf_range(0.42, 0.54)
+			gal_gain = rng.randf_range(0.42, 0.50)
+			map_gal_soft = 0.84
+		else:
+			slot_id = "upper_left_clear"
+			nx = rng.randf_range(-0.22, 0.02)
+			ny = rng.randf_range(0.54, 0.72)
+			gal_roll_deg = rng.randf_range(-28.0, -10.0)
+			gal_width_deg = rng.randf_range(15.2, 17.8)
+			gal_aspect = rng.randf_range(0.48, 0.62)
+			gal_gain = rng.randf_range(0.44, 0.52)
+			map_gal_soft = 0.82
+	elif st == 2:
+		# Sector II: opposite descending-right dust-cut nebula band in a different baked hemisphere.
+		plane_roll_deg = rng.randf_range(-40.0, -24.0)
+		neb_pitch_deg = rng.randf_range(4.0, 13.0)
+		neb_yaw_deg = rng.randf_range(145.0, 208.0)
+		plane_width = rng.randf_range(0.10, 0.14)
+		if region == "world":
+			# Contested World carries its own 3D planet landmark; omit the galaxy stamp cleanly.
+			slot_id = "omitted_nebula_open"
+			gal_mode = "omitted"
+		elif region == "deep":
+			slot_id = "upper_right_deep"
+			gal_mode = "clear"
+			nx = rng.randf_range(0.24, 0.48)
+			ny = rng.randf_range(0.58, 0.76)
+			gal_roll_deg = rng.randf_range(28.0, 50.0)
+			gal_width_deg = rng.randf_range(12.2, 14.8)
+			gal_aspect = rng.randf_range(0.36, 0.46)
+			gal_gain = rng.randf_range(0.38, 0.46)
+			map_gal_soft = 0.82
+		elif rng.randf() < 0.50:
+			slot_id = "omitted_nebula_open"
+			gal_mode = "omitted"
+		else:
+			slot_id = "upper_right_veiled"
+			gal_mode = "veiled"
+			nx = rng.randf_range(0.26, 0.50)
+			ny = rng.randf_range(0.58, 0.76)
+			gal_roll_deg = rng.randf_range(34.0, 56.0)
+			gal_width_deg = rng.randf_range(11.0, 13.2)
+			gal_aspect = rng.randf_range(0.32, 0.42)
+			gal_gain = rng.randf_range(0.18, 0.26)
+			map_gal_soft = 0.95
+	else:
+		# Sector III: steep dramatic slash across a third baked hemisphere around the looming Hollow Sun.
+		var steep_sign := 1.0 if (posmod(layout_hash + sector_seed, 2) == 0) else -1.0
+		plane_roll_deg = steep_sign * rng.randf_range(52.0, 68.0)
+		neb_pitch_deg = rng.randf_range(-15.0, -8.0) if steep_sign > 0.0 else rng.randf_range(9.0, 15.0)
+		neb_yaw_deg = rng.randf_range(260.0, 326.0)
+		plane_width = rng.randf_range(0.13, 0.17)
+		var use_high_right := rng.randf() < 0.45
+		if use_high_right:
+			slot_id = "high_right_veiled"
+			gal_mode = "veiled"
+			nx = rng.randf_range(0.28, 0.50)
+			ny = rng.randf_range(0.62, 0.77)
+			gal_roll_deg = rng.randf_range(-56.0, -36.0)
+			gal_width_deg = rng.randf_range(11.5, 13.8)
+			gal_aspect = rng.randf_range(0.32, 0.44)
+			gal_gain = rng.randf_range(0.24, 0.34)
+			map_gal_soft = 0.92
+		else:
+			slot_id = "lower_center_arch"
+			gal_mode = "veiled"
+			nx = rng.randf_range(-0.16, 0.16)
+			ny = rng.randf_range(-0.65, -0.46)
+			gal_roll_deg = rng.randf_range(22.0, 48.0)
+			gal_width_deg = rng.randf_range(12.2, 14.8)
+			gal_aspect = rng.randf_range(0.34, 0.46)
+			gal_gain = rng.randf_range(0.28, 0.38)
+			map_gal_soft = 0.90
+
+	# Align the baked sky's galactic equator (normal = band_n) to the chosen screen plane roll,
+	# vertical pitch offset, and baked longitude yaw with an exact proper orthonormal rotation.
+	var b_up: Vector3 = (setting.get("band_n", Vector3.UP) as Vector3)
+	b_up = b_up.normalized() if b_up.length_squared() > 1e-6 else Vector3.UP
+	var b_ref := Vector3.FORWARD if absf(b_up.z) < 0.9 else Vector3.RIGHT
+	var b_fwd := (b_ref - b_up * b_ref.dot(b_up)).normalized()
+	var b_right := b_fwd.cross(b_up).normalized()
+	var yaw_rad := deg_to_rad(neb_yaw_deg)
+	var pitch_rad := deg_to_rad(neb_pitch_deg)
+	var target_fwd := (b_fwd * cos(yaw_rad) + b_right * sin(yaw_rad)).normalized()
+	var target_right := (b_right * cos(yaw_rad) - b_fwd * sin(yaw_rad)).normalized()
+	var src_fwd := (target_fwd * cos(pitch_rad) + b_up * sin(pitch_rad)).normalized()
+	var src_up := (-target_fwd * sin(pitch_rad) + b_up * cos(pitch_rad)).normalized()
+	var bake_frame := Basis(target_right, src_up, -src_fwd)
+
+	var roll_rad := deg_to_rad(plane_roll_deg)
+	var cam_right := (right * cos(roll_rad) + up * sin(roll_rad)).normalized()
+	var cam_up := (-right * sin(roll_rad) + up * cos(roll_rad)).normalized()
+	var cam_frame := Basis(cam_right, cam_up, -fwd)
+	var map_neb_rot := (bake_frame * cam_frame.transposed()).orthonormalized()
+	var plane_n := (map_neb_rot.transposed() * b_up).normalized()
+	var map_plane_n := Vector4(plane_n.x, plane_n.y, plane_n.z, 0.0)
+
+	var companion := "P1"
+	var gal_dir_world := (fwd + right * (nx * tan_x) + up * (ny * tan_y)).normalized()
+	if gal_mode == "omitted":
+		companion = ""
+		# Park the unused galaxy/veil bearing behind the downward map camera cone (>100 deg from hs_dir) so preview_veil stays off-screen.
+		gal_dir_world = Vector3(-0.65, 0.60, -0.46).normalized()
+
+	return {
+		"companion": companion,
+		"gal_mode": gal_mode,
+		"slot_id": slot_id,
+		"gal_nx": nx,
+		"gal_ny": ny,
+		"gal_dir_world": gal_dir_world,
+		"gal_roll_deg": gal_roll_deg,
+		"gal_width_deg": gal_width_deg,
+		"gal_aspect": gal_aspect,
+		"gal_gain": gal_gain,
+		"map_gal_soft": map_gal_soft,
+		"map_neb_rot": map_neb_rot,
+		"map_plane_n": map_plane_n,
+		"map_plane_width": plane_width,
+		"plane_roll_deg": plane_roll_deg,
+		"neb_pitch_deg": neb_pitch_deg,
+		"neb_yaw_deg": neb_yaw_deg,
 	}

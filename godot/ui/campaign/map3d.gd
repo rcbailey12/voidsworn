@@ -32,6 +32,9 @@ const DRYDOCK_LEN := 5.2
 const FIELD_TENDER_LEN := 3.6
 const REGION_NEBULA_SPREAD := 10.0        # a nebula region's cloud bank
 const REGION_NEBULA_LANDMARK_SPREAD := 5.0
+const WORLD_PLANET_RADIUS := 5.8          # Issue 3114 Run 2: recessed background world (~51% Run 1 screen diameter)
+const WORLD_PLANET_DEPTH_PUSH := 28.0     # pushed deeper behind the chart plane along -CAM_DIR
+const WORLD_PLANET_OFFSET := Vector3(36.0, 0.0, 11.0)   # tucked into the outer lower-right chart framing margin
 const CAM_DIR := Vector3(0.0, 0.79, 0.62)
 const TOKEN_OFF := Vector3(0.0, 1.8, 3.0)   # where the fleet holds over a stop (above it, toward the camera)
 
@@ -80,6 +83,7 @@ var _danger := {}             # id -> danger dict (cached per refresh)
 var _focus := 0
 var _kb := -1                 # the stop the arrow keys are on (an index into _kb_order)
 var _t := 0.0
+var _sun_t := 0.0             # map-local shader clock for the 3D Hollow Sun body (isolated from global FX clock; sky stays fixed)
 var _flying := false
 const FLIGHT_SECONDS := 2.4
 var _reachable := {}          # all descendants of the choices allowed by the campaign
@@ -119,6 +123,9 @@ var _queued_jump := false   # a Jump pressed during loading; it jumps to the con
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
+var reduce_motion := false
+var reduce_flashing := false
+var _sun_body := {}
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -154,11 +161,36 @@ func _ready() -> void:
 
 func _C(): return ui.C if is_instance_valid(ui) else null
 func _apply_quality() -> void:
-	var hi = quality != "low"
+	var hi = quality != "low" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_2X
 	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High: the Hollow Sun's light casts soft shadows
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	env.set_glow_level(4, hi)
+func _reduce_motion() -> bool:
+	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+	if shell != null and "settings" in shell and shell.settings is Dictionary:
+		return bool(shell.settings.get("reduce_motion", false))
+	return reduce_motion
+func _reduce_flashing() -> bool:
+	var shell := get_tree().root.get_node_or_null("Main") if is_inside_tree() else null
+	if shell != null and "settings" in shell and shell.settings is Dictionary:
+		return bool(shell.settings.get("reduce_flashing", false))
+	return reduce_flashing
+func set_accessibility(motion: bool, flashing: bool) -> void:
+	reduce_motion = motion
+	reduce_flashing = flashing
+	_sync_accessibility()
+func _sync_accessibility() -> void:
+	var rm := _reduce_motion()
+	var rf := _reduce_flashing()
+	if sector_world != null and is_instance_valid(sector_world) and sector_world.has_method("set_sky_accessibility"):
+		sector_world.set_sky_accessibility(rm, rf, 0.0)
+	if not _sun_body.is_empty():
+		World.set_hollow_sun_accessibility(_sun_body, rm, rf)
+# Update only the 3D Hollow Sun body per frame; writing the sky ShaderMaterial dirties the 256px incremental radiance cubemap.
+func _sync_map_shader_time() -> void:
+	if not _sun_body.is_empty():
+		World.set_hollow_sun_time(_sun_body, _sun_t)
 # Issue 3055 item 2 (Neon's moonshot): the host hides this map for a battle, but its full-screen SubViewport kept its 4X
 # MSAA buffers and the 4096 shadow atlas in video memory all battle. They go for the battle (a 2 x 2 target, no MSAA, no
 # atlas, no updates) and come back as they were when the campaign screens return.
@@ -216,6 +248,7 @@ func sync() -> void:
 		return
 	elif token != null and C.RUN.get("pos") != _last_pos and not _flying:
 		_last_pos = C.RUN.get("pos"); _arrive(false)
+	_sync_accessibility()
 	_refresh()
 
 func _load_sector(sig: String) -> void:
@@ -319,14 +352,40 @@ func _build(sig: String) -> void:
 	props = Props.new(sys); _spinners.clear(); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
-	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null else "max"
-	sector_world.prepare_sector(env, C.RUN, bake_quality)
-	env.background_energy_multiplier = BACKDROP_K   # the sky (nebula, stars, its sun) at about half: it stops fighting the routes and the words
-	# The baked nebula's broad red haze still competed with the routes in the first capture. Quiet just the gas again.
-	sys.approach_sky(env)
+	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell and shell.settings is Dictionary else ("low" if quality == "low" else "max")
+	var r_motion := _reduce_motion()
+	var r_flashing := _reduce_flashing()
+	_sun_t = 0.0
+	# Issue 3114: share the live SKY-C battle sky (RGBA16F/RGBA8 shared sector bake, P1 galaxy, ST-B stars,
+	# stage 1/2/3), scaled to the map lens and dimmed by BACKDROP_K so routes, stops and words stay crisp.
+	sector_world.build_campaign_map_sky(env, C.RUN, {
+		"bake_quality": bake_quality,
+		"quality": quality,
+		"region": sys.region,
+		"layout_seed": hash(base_sig),
+		"fov": cam.fov,
+		"cam_dir": CAM_DIR,
+		"sun_dir": (sys.sun_pos - CAM_DIR.normalized() * 190.0).normalized(),
+		"backdrop_k": BACKDROP_K,
+		"reduce_motion": r_motion,
+		"reduce_flashing": r_flashing,
+		"use_local_t": true,
+		"local_t": 0.0,
+	})
+	# Match flagship_podium.gd: scale star angular size to the 36-degree map lens at the map caller so world.gd keeps battle px untouched.
+	if env.sky != null and env.sky.sky_material is ShaderMaterial and is_instance_valid(cam) and cam.fov > 0.0:
+		(env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(cam.fov) / 1080.0)
+	env.background_energy_multiplier = BACKDROP_K
 	sys.sector_world = sector_world
-	sys.backdrop(root3, fac, max(1.0, ui.k))
-	var hs = sys.hollow_sun(root3, SUN_R); _debris = hs["debris"]
+	var hs = sys.hollow_sun(root3, SUN_R, {
+		"quality": quality,
+		"stage": int(C.RUN["sector"]),
+		"reduce_motion": r_motion,
+		"reduce_flashing": r_flashing,
+		"local_t": _sun_t,
+	})
+	_debris = hs["debris"]
+	_sun_body = hs.get("body", {})
 	_tier_lights(hs.get("light"))
 	_rng.seed = hash(base_sig) + 7
 	for col in m["cols"]:
@@ -343,6 +402,10 @@ func _build(sig: String) -> void:
 	_make_wake()
 	_focus = 0; _kb = -1
 	_fit_key = ""
+	# Fit the initial framing camera and lock map_sun_dir once per sector build so live motion never dirties the sky cubemap.
+	if is_instance_valid(cam) and cam.is_inside_tree() and vp != null and vp.size.x > 2 and vp.size.y > 2 and size.x > 0.0 and size.y > 0.0:
+		_fit(_free_rect())
+		_sync_sky_direction()
 
 # The Hollow Sun lights the stops in three tiers. A light cannot be dimmer for one model than for the next, so each tier has
 # its own render layer and its own copy of the sun's light: the full one (with the shadows) for your stop and the next jumps,
@@ -429,19 +492,74 @@ func _build_region() -> void:
 			sys.glow(landmark, Color(0.28, 0.45, 0.85), 13, Vector3.ZERO, 3.5, 0.38, 0.1)
 			props.storm_core(landmark)
 		"world":
-			landmark.position.x += 22; landmark.position.z -= 2
-			var planet = sys.planet(landmark, System.PLANETS[1], 10.5, Vector3.ZERO)
-			# The contested planet uses the shared procedural surface with visible night settlements.
-			planet.get_node("spin").material_override = sys.mat("PLANET", {"a": Color(0.25, 0.3, 0.23), "b": Color(0.045, 0.09, 0.16), "atmo": Color(0.25, 0.38, 0.52), "kind": 1.0, "seed": 17.0, "sun_pos": sys.sun_pos, "night": 0.12})
-			var surface = planet.get_node("spin").material_override
-			var shader = Shader.new(); shader.code = System.SH.briefing_world()
+			# Issue 3114 Run 2: smaller, deeper contested planet tucked into the outer lower-right margin,
+			# lit directly by the 3D Hollow Sun with a shadowed night side melting into the sector nebula.
+			landmark.position += WORLD_PLANET_OFFSET - CAM_DIR.normalized() * WORLD_PLANET_DEPTH_PUSH
+			var planet = sys.planet(landmark, System.PLANETS[1], WORLD_PLANET_RADIUS, Vector3.ZERO)
+			var sun_col: Color = (sys.approach["sun_color"] as Color).lerp(Color(1.0, 0.78, 0.56), 0.65)
+			var neb_amb := Color(0.06, 0.09, 0.15)
+			if sector_world != null and sector_world.setting is Dictionary and sector_world.setting.has("c1") and sector_world.setting.has("c2"):
+				var c1: Vector3 = sector_world.setting["c1"]
+				var c2: Vector3 = sector_world.setting["c2"]
+				var avg := c1.lerp(c2, 0.5)
+				neb_amb = Color(clampf(avg.x, 0.02, 0.65), clampf(avg.y, 0.02, 0.65), clampf(avg.z, 0.03, 0.75))
+			var atmo_col := Color(0.34, 0.54, 0.76).lerp(neb_amb.lightened(0.28), 0.28)
+			var spin_mi: MeshInstance3D = planet.get_node("spin")
+			var cloud_seed := 11.0
+			for cloud in spin_mi.get_children():
+				var existing_cm: ShaderMaterial = cloud.material_override as ShaderMaterial
+				if existing_cm != null and existing_cm.get_shader_parameter("seed") != null:
+					cloud_seed = float(existing_cm.get_shader_parameter("seed"))
+					break
+			var surface: ShaderMaterial = sys.mat("PLANET")
+			var shader := Shader.new(); shader.code = System.SH.briefing_world()
 			surface.shader = shader
-			for cloud in planet.get_node("spin").get_children():
-				var cloud_shader = Shader.new(); cloud_shader.code = System.SH.CLOUDS.replace("vec3(0.95)", "vec3(0.22, 0.25, 0.28)")
-				cloud.material_override.shader = cloud_shader
+			var surface_params := {
+				"a": Color(0.42, 0.48, 0.36),
+				"b": Color(0.09, 0.18, 0.30),
+				"atmo": atmo_col,
+				"kind": 1.0,
+				"seed": 17.0,
+				"q": sys.q,
+				"sun_pos": sys.sun_pos,
+				"sun_col": sun_col,
+				"neb_amb": neb_amb,
+				"cloud_seed": cloud_seed,
+				"cloud_cover": 0.48,
+				"night": 0.26,
+				"light": 1.65,
+			}
+			for pk in surface_params:
+				surface.set_shader_parameter(pk, surface_params[pk])
+			spin_mi.material_override = surface
+			var cloud_shader := Shader.new(); cloud_shader.code = System.SH.briefing_clouds()
+			for cloud in spin_mi.get_children():
+				var cloud_mat: ShaderMaterial = cloud.material_override as ShaderMaterial
+				if cloud_mat == null:
+					cloud_mat = sys.mat("CLOUDS")
+					cloud.material_override = cloud_mat
+				cloud_mat.shader = cloud_shader
+				cloud_mat.set_shader_parameter("cover", 0.48)
+				cloud_mat.set_shader_parameter("seed", cloud_seed)
+				cloud_mat.set_shader_parameter("q", sys.q)
+				cloud_mat.set_shader_parameter("sun_pos", sys.sun_pos)
+				cloud_mat.set_shader_parameter("sun_col", sun_col)
+				cloud_mat.set_shader_parameter("neb_amb", neb_amb)
+				cloud_mat.set_shader_parameter("light", 1.15)
+			var atmo_mi = planet.get_node_or_null("atmo")
+			if atmo_mi is MeshInstance3D:
+				var atmo_mat: ShaderMaterial = atmo_mi.material_override as ShaderMaterial
+				if atmo_mat == null:
+					atmo_mat = sys.mat("ATMO")
+					atmo_mi.material_override = atmo_mat
+				atmo_mat.set_shader_parameter("atmo", atmo_col)
+				atmo_mat.set_shader_parameter("sun_pos", sys.sun_pos)
+				atmo_mat.set_shader_parameter("sun_col", sun_col)
+				atmo_mat.set_shader_parameter("gain", 1.25)
+				atmo_mat.set_shader_parameter("sun_ground", 1.0)
 			for i in 3:
-				var station = props.station(landmark, grey, lamp); station.scale = Vector3.ONE * 0.36
-				station.position = Vector3(-15 + i * 13, -1, 9 if i == 1 else -9)
+				var station = props.station(landmark, grey, lamp); station.scale = Vector3.ONE * 0.22
+				station.position = Vector3(-9.0 + i * 8.0, -0.6, 5.4 if i == 1 else -5.4)
 		"frontier":
 			props.hollow_asteroid(landmark)
 			for i in 14:
@@ -917,6 +1035,10 @@ func _process(delta: float) -> void:
 
 func _live_frame(delta: float) -> void:   # everything the map animates, only while it shows
 	_t += delta
+	var rm := _reduce_motion()
+	if not rm:
+		_sun_t += delta
+		_sync_map_shader_time()
 	# the frame is fitted again when the fleet leaves the sector's edge (the waiting fleet no longer has to be in it)
 	var fr = _free_rect(); var fk0 = str(size) + "|" + _sig + "|" + str(fr.position.round()) + str(fr.size.round()); var fk = fk0 + "|" + str(_C().RUN.get("pos") == null)
 	if fk != _fit_key:
@@ -936,7 +1058,7 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	var target = base_t.lerp(_cam_focus, clamp((1.0 - _cam_zoom) / 0.4, 0.0, 1.0)) if _cam_focus != Vector3.ZERO else base_t
 	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
 	cam.look_at(target, Vector3.UP)
-	if _debris != null: _debris.rotate_y(delta * 0.012)
+	if _debris != null and not rm: _debris.rotate_y(delta * 0.012)
 	for sp in _spinners:
 		if is_instance_valid(sp[0]): sp[0].rotate_object_local(sp[1], delta * sp[2])
 	for dr in _drones:   # repair drones working round the hull
@@ -1018,7 +1140,11 @@ func _fit(fr: Rect2) -> void:
 		tgt += Vector3(off.x, 0, off.z); dist *= clamp(lerp(1.0, k, 0.8), 0.6, 1.6)
 	_fit_target = tgt; _fit_dist = dist
 	cam.position = tgt + CAM_DIR * dist; cam.look_at(tgt, Vector3.UP)
-	sys.sky_direction(cam, env)
+
+# Called once per sector build from the initial framing camera; live motion never dirties the sky radiance cubemap.
+func _sync_sky_direction() -> void:
+	if sys != null and is_instance_valid(cam) and env != null:
+		sys.sky_direction(cam, env)
 # The words on the map (the Briefing build). Plain text with a dark halo, no strip or tag behind it (GS.halo_text; the
 # campaign map exception to ui_style.md 3). Current and next stops keep their captions. Every other stop has a type glyph;
 # a Nemesis meeting adds its red diamond above it. The tip card shows on hover or keyboard focus (_update_card).
