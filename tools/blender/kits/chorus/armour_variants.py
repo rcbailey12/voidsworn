@@ -394,7 +394,7 @@ def replace_after_finish(K, kit, shell, skirt, variant, skip=(), keep=(), span=N
             author_carapace_parts(K, kit, craft=(K.code == 'chorus_CS1BA2'))
         # Drop mass-table entries whose stock objects were replaced by the grown skin
         # (e.g. armour_shell, stock face/blade_row/sacs on B21_11) so build.py fit writes cleanly.
-        K.masses[:] = [m for m in K.masses if m.get('obj') in bpy.data.objects]
+        K.masses[:] = [m for m in K.masses if m.get('obj') is not None and m.get('obj') in bpy.data.objects]
         # Issue 3018 run 3: the guard in stack_cover_selftest and check_export
         # reads this, so a build that fell back to the stock shell is caught.
         body['grown_shell'] = variant
@@ -781,7 +781,7 @@ def finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked):
                 val_d = max(math.exp(-((a - av) / .050) ** 2) for av in valley_as)
                 # Measure how close the vertex sits to the hull surface so the root roll
                 # and bladder foot carry wet satin damp while outer gill ribs stay dry satin.
-                sec = kit.sec_at(K.hull_sections, w.x)
+                sec = kit.sec_at(K.hull_sections, max(aft, min(bow, w.x)))
                 middle = (sec[3] + sec[4]) * .5
                 hw = max(1e-6, sec[1] if w.y >= 0 else sec[2])
                 hz = max(1e-6, (sec[4] - sec[3]) * .5)
@@ -859,7 +859,7 @@ def author_carapace_parts(K, kit, craft=False):
         tones, progs, ridges, damps, plates, seams, pores, bios = [], [], [], [], [], [], [], []
         for v in mesh.vertices:
             w = ob.matrix_world @ v.co
-            sec = kit.sec_at(K.hull_sections, w.x)
+            sec = kit.sec_at(K.hull_sections, max(aft, min(bow, w.x)))
             mid = .5 * (sec[3] + sec[4])
             hw = max(1e-6, sec[1] if w.y >= 0 else sec[2])
             hz = max(1e-6, .5 * (sec[4] - sec[3]))
@@ -1000,8 +1000,10 @@ def grow_sac_chitin(K, kit, domes):
             ridge = (.5 + .5 * math.cos(phase)) ** 2
             if weight > 0:
                 v.co += d.normalized() * (radius * weight * (.018 + .039 * ridge))
-            damp = max(ease((radius * .35 - axial) / (radius * .45)) * .75, (1. - ridge) * weight * .65) if not locked else ease((radius * .40 - axial) / (radius * .45)) * .65
-            root_crease = ease((radius * .34 - axial) / (radius * .36))
+            r_denom45 = max(1e-6, radius * .45)
+            r_denom36 = max(1e-6, radius * .36)
+            damp = max(ease((radius * .35 - axial) / r_denom45) * .75, (1. - ridge) * weight * .65) if not locked else ease((radius * .40 - axial) / r_denom45) * .65
+            root_crease = ease((radius * .34 - axial) / r_denom36)
             seam = min(1., max(damp * .90, (1. - ridge) * weight * .72))
             bio = .42 * ease((root_crease - .52) / .42) if not locked else .35 * ease((root_crease - .56) / .38)
             samples.append((weight, ridge, damp, seam, bio))
