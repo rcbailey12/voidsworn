@@ -374,7 +374,7 @@ func _test_parallel_cut_batches(n_threads: int) -> void:
 					ready_sem.post()
 					go_sem.wait()
 				outputs[idx] = _run_cut_job(job, abort)
-			, false, "issue 3499 parallel cut"))
+			, idx < cold_workers, "issue 3499 parallel cut"))
 		var parked := cold_workers == 0 or _await_parked(ready_sem, go_sem, cold_workers, "cold Sunward cut")
 		for tid in tids:
 			WorkerThreadPool.wait_for_task_completion(tid)
