@@ -137,11 +137,13 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 	var shared_lens_sh: Shader = SKEEP.of(HS.shared_lens_shader(WS.LENS))
 	var prev_disc_gain := 0.0
 	var prev_arc_gain := 0.0
+	var prev_sun_glow := 0.0
 
 	for sector in [1, 2, 3]:
 		var c = _make_campaign(sector)
 		if c == null:
 			return
+		c.RUN["map"]["region"] = "world"
 		var ui = UI.new()
 		ui.map_quality = "high"
 		root.add_child(ui)
@@ -189,8 +191,25 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 		var gal_z := gal_dir.dot(fwd)
 		var gal_nx := (gal_dir.dot(right) / maxf(gal_z, 0.001)) / tan_x
 		var gal_ny := (gal_dir.dot(up) / maxf(gal_z, 0.001)) / tan_y
-		_check(gal_z > 0.8 and gal_nx > -0.35 and gal_nx < 0.45 and gal_ny > 0.25 and gal_ny < 0.85,
-			"sector %d P1 galaxy frames inside open upper map space (nx=%.2f, ny=%.2f)" % [sector, gal_nx, gal_ny])
+		var gal_width_deg := rad_to_deg(float(smat.get_shader_parameter("gal_half_w")) * 2.0)
+		var gal_gain := float(smat.get_shader_parameter("gal_gain"))
+		var map_cohesion := float(smat.get_shader_parameter("map_cohesion"))
+		var map_sun_glow := float(smat.get_shader_parameter("map_sun_glow"))
+		var map_gal_soft := float(smat.get_shader_parameter("map_gal_soft"))
+		_check(gal_z > 0.8 and gal_nx > -0.35 and gal_nx < 0.05 and gal_ny > 0.45 and gal_ny < 0.85,
+			"sector %d P1 galaxy frames recessed in open upper-left map space (nx=%.2f, ny=%.2f)" % [sector, gal_nx, gal_ny])
+		_check(gal_width_deg >= 14.5 and gal_width_deg <= 20.0
+			and gal_gain > 0.25 and gal_gain <= 0.65
+			and map_gal_soft >= 0.70 and map_cohesion >= 0.90
+			and map_sun_glow > prev_sun_glow,
+			"sector %d applies Run 2 deep-space cohesion (gal_w=%.1fdeg, gal_gain=%.2f, soft=%.2f, cohesion=%.2f, sun_glow=%.2f)" % [
+				sector, gal_width_deg, gal_gain, map_gal_soft, map_cohesion, map_sun_glow])
+		prev_sun_glow = map_sun_glow
+		chart._fit(chart._free_rect())
+		var expected_sun_dir: Vector3 = (chart.sys.sun_pos - chart.cam.global_position).normalized()
+		var bound_sun_dir: Vector3 = smat.get_shader_parameter("map_sun_dir")
+		_check(bound_sun_dir.distance_to(expected_sun_dir) < 0.01,
+			"sector %d sky map_sun_dir aligns with 3D Hollow Sun direction (err=%.4f)" % [sector, bound_sun_dir.distance_to(expected_sun_dir)])
 		var hs_dir: Vector3 = smat.get_shader_parameter("hs_dir")
 		var hs_cos_cone := float(smat.get_shader_parameter("hs_cos_cone"))
 		var max_corner_dot := -1.0
@@ -202,13 +221,67 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 			"sector %d skybox Hollow Sun stays in upper reflection hemisphere with zero duplicate 2D sun on screen (max_dot=%.2f < %.2f)" % [
 				sector, max_corner_dot, hs_cos_cone])
 
-		# Switching from campaign map to battle in the same sector MUST share world_bake key with ZERO duplicate sky bake.
+		# Run 2 planet cohesion: smaller recessed planet, clear of jump graph and HUD, lit strictly from Hollow Sun.
+		var lm_node := chart.region_scenery.get_node_or_null("Landmark") as Node3D
+		var pl_body := lm_node.get_node_or_null("body") as Node3D if lm_node != null else null
+		var pl_spin := pl_body.get_node_or_null("spin") as MeshInstance3D if pl_body != null else null
+		var pl_clouds := pl_spin.get_node_or_null("clouds") as MeshInstance3D if pl_spin != null else null
+		var pl_atmo := pl_body.get_node_or_null("atmo") as MeshInstance3D if pl_body != null else null
+		_check(lm_node != null and pl_spin != null and pl_clouds != null and pl_atmo != null,
+			"sector %d builds world planet body, spin, clouds and atmo meshes" % sector)
+		if lm_node != null and pl_spin != null and pl_clouds != null and pl_atmo != null:
+			var pl_sphere := pl_spin.mesh as SphereMesh
+			var pl_cam: Camera3D = chart.cam
+			var pl_pos: Vector3 = lm_node.global_position
+			var pl_sc: Vector2 = pl_cam.unproject_position(pl_pos)
+			var pl_diam: float = absf(pl_cam.unproject_position(pl_pos + pl_cam.global_basis.x * pl_sphere.radius).x - pl_sc.x) * 2.0
+			var run1_pos: Vector3 = (chart._region_point(0.53, 1, 14) as Vector3) + Vector3(22.0, 0.0, -2.0)
+			var run1_sc: Vector2 = pl_cam.unproject_position(run1_pos)
+			var run1_diam: float = absf(pl_cam.unproject_position(run1_pos + pl_cam.global_basis.x * 10.5).x - run1_sc.x) * 2.0
+			var diam_ratio: float = pl_diam / maxf(run1_diam, 1.0)
+			var max_node_y := -INF
+			for nid in chart._nodes:
+				max_node_y = maxf(max_node_y, pl_cam.unproject_position(chart._nodes[nid]["pos"]).y)
+			var pl_top: float = pl_sc.y - pl_diam * 0.5
+			var pl_bot: float = pl_sc.y + pl_diam * 0.5
+			var sun_world_pos: Vector3 = chart.sys.sun_pos
+			var to_sun: Vector3 = (sun_world_pos - pl_pos).normalized()
+			var to_cam: Vector3 = (pl_cam.global_position - pl_pos).normalized()
+			var phase_deg: float = rad_to_deg(acos(clampf(to_sun.dot(to_cam), -1.0, 1.0)))
+			_check(is_equal_approx(pl_sphere.radius, Map3D.WORLD_PLANET_RADIUS)
+				and pl_pos.y < -20.0
+				and diam_ratio >= 0.44 and diam_ratio <= 0.60
+				and pl_top > max_node_y + 16.0 and pl_bot < 960.0
+				and phase_deg >= 75.0 and phase_deg <= 115.0,
+				"sector %d planet scales to %.1f%% of Run 1 (%.0fpx), sits recessed below nodes (top=%.0f > %.0f) and above HUD (bot=%.0f) with %.1fdeg crescent phase" % [
+					sector, diam_ratio * 100.0, pl_diam, pl_top, max_node_y, pl_bot, phase_deg])
+			var surf_mat := pl_spin.material_override as ShaderMaterial
+			var cld_mat := pl_clouds.material_override as ShaderMaterial
+			var atm_mat := pl_atmo.material_override as ShaderMaterial
+			_check(surf_mat != null and surf_mat.shader != null and surf_mat.shader.code.contains("render_mode unshaded")
+				and (surf_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos)
+				and cld_mat != null and cld_mat.shader != null and cld_mat.shader.code.contains("render_mode unshaded")
+				and (cld_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos)
+				and atm_mat != null and atm_mat.shader != null and atm_mat.shader.code.contains("render_mode unshaded")
+				and (atm_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos),
+				"sector %d planet surface, clouds and atmo use unshaded Hollow-Sun-grounded shaders pointed at sys.sun_pos" % sector)
+
+		# Switching from campaign map to battle in the same sector MUST share world_bake key with ZERO duplicate sky bake
+		# and ZERO bleed of campaign-map cohesion uniforms into the battle sky.
 		var sky_bakes_before := svc.sky_raster_calls
 		var bw := await _battle_world_for(c.RUN, sector, "max")
+		var bmat: ShaderMaterial = bw._sky_mat
 		_check(bw.sky_bake_key == sw.sky_bake_key and svc.sky_raster_calls == sky_bakes_before
 			and bw.sky_bake_source == "memory" and bw.sky_bake_format == Image.FORMAT_RGBAH,
 			"sector %d map -> battle reuses the exact RGBA16F world_bake cache key with 0 duplicate sky bakes (source=%s)" % [
 				sector, bw.sky_bake_source])
+		_check(bmat != null
+			and is_zero_approx(float(bmat.get_shader_parameter("map_cohesion")))
+			and is_zero_approx(float(bmat.get_shader_parameter("map_sun_glow")))
+			and is_zero_approx(float(bmat.get_shader_parameter("map_gal_soft")))
+			and is_equal_approx(float(bmat.get_shader_parameter("gal_gain")), 1.38)
+			and rad_to_deg(float(bmat.get_shader_parameter("gal_half_w")) * 2.0) <= SKY.GALAXY_WIDTH_MAX_DEG + 0.001,
+			"sector %d battle sky keeps map cohesion uniforms at 0 and battle gal_gain/width untouched" % sector)
 		bw.queue_free()
 		await process_frame
 
@@ -373,7 +446,7 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	bat_w.queue_free()
 	await process_frame
 
-	# 5. Deep space region keeps neb_gain = 0.0 and gas_detail_k = 0.0 while sharing the sector bake cache key.
+	# 5. Deep space region keeps neb_gain = 0.0, gas_detail_k = 0.0 and map_cohesion = 0.0 while sharing the sector bake cache key.
 	svc.renderer = "forward_plus"
 	var run_deep := {"sector": 2, "map": {"fac": "ithar", "region": "deep", "biome": {"rock": "ice", "planet": 4}, "cols": []}}
 	var env_d := Environment.new()
@@ -384,9 +457,52 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	var dmat: ShaderMaterial = env_d.sky.sky_material as ShaderMaterial
 	_check(dmat != null and is_zero_approx(float(dmat.get_shader_parameter("neb_gain")))
 		and is_zero_approx(float(dmat.get_shader_parameter("gas_detail_k")))
+		and is_zero_approx(float(dmat.get_shader_parameter("map_cohesion")))
+		and float(dmat.get_shader_parameter("map_sun_glow")) > 0.0
 		and float(dmat.get_shader_parameter("gal_enabled")) > 0.5,
-		"deep region sets neb_gain=0 and gas_detail_k=0 while keeping P1 galaxy and ST-B stars")
+		"deep region sets neb_gain=0, gas_detail_k=0 and map_cohesion=0 while keeping subtle sun glow, P1 galaxy and ST-B stars")
 	map_wd.queue_free()
+	await process_frame
+
+	# 6. Defensive guards from PR #3574 review: non-Vector3 cam_dir, freed camera in sky_direction, shell without settings.
+	var env_guard := Environment.new()
+	var map_wg = World.new()
+	root.add_child(map_wg)
+	var lm_guard: Dictionary = map_wg.build_campaign_map_sky(env_guard, run_deep, {
+		"bake": false,
+		"prime_planet": false,
+		"cam_dir": "not_a_vector",
+	})
+	_check(not lm_guard.is_empty() and env_guard.sky != null,
+		"build_campaign_map_sky safely falls back when cam_dir is not a Vector3")
+	var sys_guard := MapSystem.new()
+	sys_guard.sky_direction(null, env_guard)
+	_check(true, "MapSystem.sky_direction safely ignores null Camera3D instances")
+	var fake_main := Node.new()
+	fake_main.name = "Main"
+	root.add_child(fake_main)
+	var c_shell = _make_campaign(1)
+	var ui_shell = UI.new()
+	ui_shell.map_quality = "high"
+	root.add_child(ui_shell)
+	ui_shell.bind(c_shell)
+	var chart_shell = ui_shell.map3d
+	chart_shell.set_quality("high")
+	await process_frame
+	chart_shell.sync()
+	var loaded_shell := await _wait_map(chart_shell)
+	var saved_cam = chart_shell.cam
+	var dead_cam := Camera3D.new()
+	chart_shell.cam = dead_cam
+	dead_cam.free()
+	chart_shell._sync_sky_direction()
+	chart_shell.cam = saved_cam
+	_check(loaded_shell and not chart_shell._reduce_motion() and not chart_shell._reduce_flashing(),
+		"Map3D safely handles a Main shell node lacking settings and a freed Camera3D in _sync_sky_direction")
+	ui_shell.queue_free()
+	fake_main.queue_free()
+	map_wg.queue_free()
+	await process_frame
 	await process_frame
 
 

@@ -531,6 +531,13 @@ uniform vec3 nebula_bank_dir = vec3(0.0, -0.4, -0.916515);
 // Probe-only cubemap refresh instrumentation (0.0 in production; enables live AT_CUBEMAP_PASS refresh counting).
 uniform float cubemap_probe_encode = 0.0;
 uniform float cubemap_probe_rev = 0.0;
+// Issue 3114 Run 2: campaign-map-only deep-space cohesion (all default 0.0 so battle skies are bit-for-bit untouched).
+uniform float map_cohesion = 0.0;
+uniform float map_sun_glow = 0.0;
+uniform float map_gal_soft = 0.0;
+uniform vec3 map_neb_c1 = vec3(0.0);
+uniform vec3 map_neb_c2 = vec3(0.0);
+uniform vec3 map_neb_c3 = vec3(0.0);
 """ + HS.SKY_HOLLOW_SUN + """
 #endif
 """ + FLEET_REFLECTIONS + """
@@ -592,6 +599,67 @@ void preview_veil(vec3 d, float bank, float veil, float sun_light, float sun_sha
 		trans *= exp(-(0.075 + 0.72 * lane) * sun_light * outer_dust);
 		float scatter = (0.08 + 0.92 * field.x) * (1.0 - 0.66 * lane);
 		gas += vec3(0.054, 0.023, 0.0095) * scatter * sun_light * smoothstep(1.03, 1.75, sun_shadow_r);
+	}
+}
+
+// Issue 3114 Run 2: continuous deep-space nebula bridge and warm Hollow Sun dust scatter for the campaign map.
+// Defaults (map_cohesion = 0, map_sun_glow = 0) short-circuit immediately so battle skies stay bit-for-bit unchanged.
+void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
+		out vec3 bridge_gas, out vec3 sun_scatter, out float dust_veil) {
+	bridge_gas = vec3(0.0);
+	sun_scatter = vec3(0.0);
+	dust_veil = 0.0;
+	if (map_cohesion <= 0.001 && map_sun_glow <= 0.001) {
+		return;
+	}
+	float sdir_len = length(map_sun_dir);
+	vec3 sdir = sdir_len > 1e-4 ? (map_sun_dir / sdir_len) : vec3(0.0, 0.0, -1.0);
+	float gdir_len = length(gal_dir);
+	vec3 gdir = gdir_len > 1e-4 ? (gal_dir / gdir_len) : vec3(0.0, 0.0, -1.0);
+	vec3 pm = d * 4.2 + vec3(seed * 0.09, 3.1, -5.4);
+	vec3 pw = vec3(
+		gas_vn3(pm + vec3(1.7, 4.3, 2.9)),
+		gas_vn3(pm + vec3(8.1, -2.4, 6.2)),
+		gas_vn3(pm + vec3(-4.6, 5.8, 1.3))
+	) - 0.5;
+	vec3 f_macro = preview_veil_field(pm * 0.85 + pw * 1.35);
+	vec3 f_mid = preview_veil_field(d * 11.5 + pw * 2.1 + vec3(seed * 0.13, 8.7, 4.3));
+	float wisp = clamp(f_macro.x * 0.58 + f_mid.x * 0.42, 0.0, 1.0);
+	float hue_mix = clamp(f_macro.y * 0.65 + f_mid.y * 0.35, 0.0, 1.0);
+	float dust = smoothstep(0.32, 0.78, f_macro.z * 0.52 + f_mid.z * 0.48);
+
+	if (map_cohesion > 0.001) {
+		vec3 bridge_axis = cross(gdir, sdir);
+		float axis_len = length(bridge_axis);
+		float band_w = 0.55;
+		if (axis_len > 1e-4) {
+			float dist_plane = abs(dot(eye_dir, bridge_axis / axis_len));
+			float plane_env = exp(-(dist_plane * dist_plane) / 0.16);
+			band_w = 0.35 + 0.65 * plane_env;
+		}
+		float void_fill = mix(1.0, 0.38, smoothstep(0.015, 0.09, existing_gas_lum));
+		vec3 neb_col = max(mix(map_neb_c2, map_neb_c1, smoothstep(0.22, 0.78, hue_mix)), vec3(0.05, 0.06, 0.10));
+		neb_col = mix(neb_col, max(map_neb_c3, neb_col), smoothstep(0.62, 0.92, wisp) * 0.22);
+		float body = smoothstep(0.18, 0.84, wisp) * band_w * (1.0 - 0.68 * dust);
+		bridge_gas = neb_col * (0.014 + 0.048 * body) * void_fill * map_cohesion;
+		dust_veil = dust * 0.24 * map_cohesion * band_w;
+	}
+
+	if (map_sun_glow > 0.001) {
+		float sang = safe_ang(eye_dir, sdir);
+		float inner = exp(-(sang * sang) / 0.0095);
+		float mid = exp(-sang / 0.175);
+		float broad = exp(-sang / 0.42);
+		float core_clear = smoothstep(0.012, 0.038, sang);
+		float cloud_mod = (0.34 + 0.66 * wisp) * (1.0 - 0.52 * dust);
+		vec3 warm_core = vec3(1.0, 0.56, 0.22);
+		vec3 warm_outer = mix(vec3(0.68, 0.27, 0.10), max(map_neb_c1, vec3(0.12, 0.07, 0.05)), 0.42);
+		vec3 scatter = warm_core * inner * (0.14 + 0.12 * wisp) * core_clear
+			+ warm_outer * mid * cloud_mod * 0.105
+			+ mix(map_neb_c3 * 0.45, warm_outer, 0.55) * broad * (0.28 + 0.72 * wisp) * (1.0 - 0.45 * dust) * 0.036;
+		float gas_catch = min(existing_gas_lum, 0.09) * (mid * 0.95 + broad * 0.45);
+		scatter += vec3(1.05, 0.46, 0.15) * gas_catch;
+		sun_scatter = scatter * map_sun_glow;
 	}
 }
 
@@ -726,10 +794,17 @@ void sky() {
 		// Elliptical edge, never a box: the plate itself is black past 0.90 of its inscribed ellipse,
 		// so this only guards the warp. Linear light, no curve: a pow() below 1 lifted the faint
 		// halo into a visible rectangle (issue 3120). Only the bright core gets a gentle lift.
-		float radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, length((guv - 0.5) * 2.0)));
+		float r_gal = length((guv - 0.5) * 2.0);
+		float radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, r_gal));
+		if (!AT_CUBEMAP_PASS && map_gal_soft > 0.001) {
+			radial_mask *= mix(1.0, 1.0 - smoothstep(0.32, 0.92, r_gal), map_gal_soft * 0.78);
+		}
 		if (radial_mask > 0.0) {
 			vec4 gs = AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0) : texture(gal_tex, guv);
-			float core_lift = 1.0 + 0.45 * smoothstep(0.25, 0.95, max(gs.r, max(gs.g, gs.b)));
+			if (!AT_CUBEMAP_PASS && map_gal_soft > 0.001) {
+				gs = mix(gs, textureLod(gal_tex, guv, 1.25), map_gal_soft * 0.72);
+			}
+			float core_lift = 1.0 + 0.45 * (1.0 - 0.75 * map_gal_soft) * smoothstep(0.25, 0.95, max(gs.r, max(gs.g, gs.b)));
 			gal_dust = gs.a * radial_mask;
 			gal_col = max(gs.rgb, vec3(0.0)) * gal_gain * core_lift * radial_mask * (1.0 - 0.50 * gal_dust);
 		}
@@ -811,6 +886,14 @@ void sky() {
 			preview_veil(d, bank, veil, hs_light, hs_shadow_r, near_gas, near_trans);
 		}
 	}
+	vec3 map_bridge_gas = vec3(0.0);
+	vec3 map_sun_scatter = vec3(0.0);
+	float map_dust_veil = 0.0;
+	if (!AT_CUBEMAP_PASS && (map_cohesion > 0.001 || map_sun_glow > 0.001)) {
+		float cur_gas_lum = dot(col, vec3(0.299, 0.587, 0.114));
+		map_sky_atmosphere(d_sample, EYEDIR, cur_gas_lum, map_bridge_gas, map_sun_scatter, map_dust_veil);
+		col += map_bridge_gas;
+	}
 	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
 	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
 	// Blend the outskirts into the same gas that covers them. Preserve the ivory bulge.
@@ -819,8 +902,20 @@ void sky() {
 		float gas_peak = max(local_gas.r, max(local_gas.g, local_gas.b));
 		vec3 gas_tint = mix(vec3(0.79, 0.68, 0.76), local_gas / max(gas_peak, 0.01), smoothstep(0.012, 0.055, gas_peak));
 		float gas_mix = 0.36 * (1.0 - smoothstep(0.12, 0.85, gal_col.r));
+		vec3 gal_emit = gal_col;
+		float gal_veil = 1.0;
+		if (!AT_CUBEMAP_PASS && map_gal_soft > 0.001) {
+			vec3 sector_amb = mix(map_neb_c2, map_neb_c1, 0.55);
+			float amb_peak = max(sector_amb.r, max(sector_amb.g, sector_amb.b));
+			vec3 sector_tint = amb_peak > 0.01 ? (sector_amb / amb_peak) : gas_tint;
+			gas_tint = mix(gas_tint, mix(gas_tint, sector_tint, 0.55), map_gal_soft);
+			float gal_lum = dot(gal_emit, vec3(0.299, 0.587, 0.114));
+			gas_mix = mix(gas_mix, mix(0.74, 0.28, smoothstep(0.06, 0.48, gal_lum)), map_gal_soft);
+			gal_emit = gal_emit / (vec3(1.0) + gal_emit * (0.45 * map_gal_soft));
+			gal_veil = 1.0 - map_dust_veil * 0.65;
+		}
 		col = col * (1.0 - 0.50 * gal_dust * gal_pass)
-			+ gal_col * mix(vec3(1.0), gas_tint, gas_mix) * through_bake * gal_pass;
+			+ gal_emit * mix(vec3(1.0), gas_tint, gas_mix) * through_bake * gal_veil * gal_pass;
 	}
 #endif
 
@@ -885,6 +980,10 @@ void sky() {
 	// Composite the disc/shadow over the bent background, then let unbent foreground dust veil it.
 	if (hs_enabled > 0.5) {
 		col = col * hs_bg_trans + hs_col;
+	}
+	if (!AT_CUBEMAP_PASS && (map_cohesion > 0.001 || map_sun_glow > 0.001)) {
+		col += map_sun_scatter;
+		fore_dust = clamp(fore_dust + map_dust_veil, 0.0, 0.72);
 	}
 	col = col * near_trans * (1.0 - fore_dust) + near_gas;
 	if (!AT_CUBEMAP_PASS && hs_bg_trans < 1.0) {
@@ -1085,7 +1184,8 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		gal_roll = deg_to_rad(float(preview.get("gal_roll_deg", -8.0)))
 	var gal_basis := _tangent_basis(gal_sky, gal_roll)
 	var gal_width_deg := rng.randf_range(GALAXY_WIDTH_MIN_DEG, GALAXY_WIDTH_MAX_DEG)
-	gal_width_deg = clampf(float(preview.get("gal_width_deg", gal_width_deg)), 1.0, GALAXY_WIDTH_MAX_DEG)
+	var gal_max_deg := maxf(GALAXY_WIDTH_MAX_DEG, float(preview.get("gal_width_max_deg", GALAXY_WIDTH_MAX_DEG)))
+	gal_width_deg = clampf(float(preview.get("gal_width_deg", gal_width_deg)), 1.0, gal_max_deg)
 	var gal_half_w := deg_to_rad(gal_width_deg * 0.5)
 	var gal_half_h := gal_half_w * 0.5
 	return {

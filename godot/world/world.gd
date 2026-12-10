@@ -582,7 +582,9 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	_baker = BAKER.service(get_tree())
 	var stage := sky_stage(run.get("sector", opts.get("sky_stage", 1)))
 	var fov := float(opts.get("fov", 36.0))
-	var cam_dir: Vector3 = (opts.get("cam_dir", Vector3(0.0, 0.79, 0.62)) as Vector3).normalized()
+	var raw_cam_dir: Variant = opts.get("cam_dir", Vector3(0.0, 0.79, 0.62))
+	var cam_dir: Vector3 = raw_cam_dir if raw_cam_dir is Vector3 else Vector3(0.0, 0.79, 0.62)
+	cam_dir = cam_dir.normalized() if cam_dir.length_squared() > 1e-6 else Vector3(0.0, 0.79, 0.62).normalized()
 	var fwd := -cam_dir
 	var right := fwd.cross(Vector3.UP)
 	right = right.normalized() if right.length_squared() > 1e-6 else Vector3.RIGHT
@@ -591,17 +593,18 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	grng.seed = hash("%d|%d|map-sky" % [int(setting["seed"]), stage])
 	var tan_y := tan(deg_to_rad(fov * 0.5))
 	var tan_x := tan_y * (16.0 / 9.0)
-	# Place P1 cleanly in the upper open chart space, clear of the left briefing rail and the 3D Hollow Sun on the right.
-	var gal_dir_world := (fwd + right * (grng.randf_range(-0.14, 0.06) * tan_x) + up * (grng.randf_range(0.46, 0.60) * tan_y)).normalized()
-	var gal_roll_deg := grng.randf_range(-28.0, 22.0)
-	var fov_scale := clampf(fov / 45.0, 0.5, 1.5)
-	var gal_width_deg := grng.randf_range(SKY.GALAXY_WIDTH_MIN_DEG, SKY.GALAXY_WIDTH_MAX_DEG) * fov_scale
+	# Issue 3114 Run 2: recess P1 deeper in the open upper-left sky along the diagonal galactic plane,
+	# wider and softer so it blends into the sector nebula instead of reading as a small crisp sticker.
+	var gal_dir_world := (fwd + right * (grng.randf_range(-0.24, -0.08) * tan_x) + up * (grng.randf_range(0.54, 0.66) * tan_y)).normalized()
+	var gal_roll_deg := grng.randf_range(-32.0, -14.0)
+	var gal_width_deg := grng.randf_range(15.5, 18.0)
 	# Keep the sky shader's Hollow Sun in the upper reflection hemisphere, well outside the downward map frustum:
 	# zero duplicate 2D sun on screen and zero visible geodesic cost, while cubemap reflections keep stage 1/2/3 warmth.
 	var hs_dir_world := Vector3(0.55, 0.68, 0.48).normalized()
 	var map_dict: Dictionary = run["map"] if run.get("map") is Dictionary else {}
 	var region := String(opts.get("region", map_dict.get("region", "")))
 	var deep_region := region == "deep"
+	var sun_glow_stage := 0.48 if stage == 1 else (0.76 if stage == 2 else 1.0)
 	_sky_preview_cfg = {}
 	_sky_player_cfg = {
 		"stage": stage,
@@ -616,14 +619,25 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 		"gal_dir_world": gal_dir_world,
 		"gal_roll_deg": gal_roll_deg,
 		"gal_width_deg": gal_width_deg,
+		"gal_width_max_deg": 20.0,
+		"gal_gain": float(opts.get("gal_gain", 0.48)),
 		"hs_dir_world": hs_dir_world,
+		"map_cohesion": 0.0 if deep_region else float(opts.get("map_cohesion", 1.0)),
+		"map_sun_glow": float(opts.get("map_sun_glow", sun_glow_stage * (0.55 if deep_region else 1.0))),
+		"map_gal_soft": float(opts.get("map_gal_soft", 0.85)),
+		"map_neb_c1": setting["c1"],
+		"map_neb_c2": setting["c2"],
+		"map_neb_c3": setting["c3"],
 	}
 	_make_sky(env, bool(opts.get("bake", true)))
 	var lm := _configure_sky(_sky_player_cfg)
 	if _sky_mat != null:
 		_sky_mat.set_shader_parameter("neb_gain", 0.0 if deep_region else float(opts.get("neb_gain", 1.0)))
-		if deep_region:
-			_sky_mat.set_shader_parameter("star_k", float(_sky_mat.get_shader_parameter("star_k")) * 0.67)
+		var map_star_k := float(_sky_mat.get_shader_parameter("star_k")) * 1.38
+		_sky_mat.set_shader_parameter("star_k", map_star_k * (0.67 if deep_region else 1.0))
+		var raw_sun_dir: Variant = opts.get("sun_dir", null)
+		if raw_sun_dir is Vector3 and (raw_sun_dir as Vector3).length_squared() > 1e-6:
+			_sky_mat.set_shader_parameter("map_sun_dir", (raw_sun_dir as Vector3).normalized())
 	if env != null and opts.has("backdrop_k"):
 		env.background_energy_multiplier = float(opts["backdrop_k"])
 	if bool(opts.get("prime_planet", true)):
@@ -961,6 +975,15 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	var gas_det := bool(cfg.get("gas_detail", true)) and not low
 	_sky_mat.set_shader_parameter("gas_detail_k", (0.20 if q == "max" else 0.14) if gas_det else 0.0)
 	_sky_mat.set_shader_parameter("gas_detail_octs", 2 if q == "max" else 1)
+	_sky_mat.set_shader_parameter("map_cohesion", float(cfg.get("map_cohesion", 0.0)))
+	_sky_mat.set_shader_parameter("map_sun_glow", float(cfg.get("map_sun_glow", 0.0)))
+	_sky_mat.set_shader_parameter("map_gal_soft", float(cfg.get("map_gal_soft", 0.0)))
+	var raw_c1: Variant = cfg.get("map_neb_c1", Vector3.ZERO)
+	var raw_c2: Variant = cfg.get("map_neb_c2", Vector3.ZERO)
+	var raw_c3: Variant = cfg.get("map_neb_c3", Vector3.ZERO)
+	_sky_mat.set_shader_parameter("map_neb_c1", raw_c1 if raw_c1 is Vector3 else Vector3.ZERO)
+	_sky_mat.set_shader_parameter("map_neb_c2", raw_c2 if raw_c2 is Vector3 else Vector3.ZERO)
+	_sky_mat.set_shader_parameter("map_neb_c3", raw_c3 if raw_c3 is Vector3 else Vector3.ZERO)
 
 	_sky_landmarks = lm
 	_apply_landmark_sky()   # issue 3062: a preview shader swap above drops uniforms it does not carry

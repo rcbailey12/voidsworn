@@ -81,10 +81,19 @@ func approach_sky(env: Environment) -> void:
 	m.set_shader_parameter("sun_k", 0.0)
 	m.set_shader_parameter("lamp", PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]))
 
+var _last_sky_mat: ShaderMaterial = null
+var _last_sky_sun_dir := Vector3.ZERO
+
 func sky_direction(cam: Camera3D, env: Environment) -> void:
 	if not is_instance_valid(cam) or env == null or env.sky == null or not (env.sky.sky_material is ShaderMaterial):
 		return
-	(env.sky.sky_material as ShaderMaterial).set_shader_parameter("map_sun_dir", (sun_pos - cam.global_position).normalized())
+	var mat := env.sky.sky_material as ShaderMaterial
+	var dir := (sun_pos - cam.global_position).normalized()
+	if mat == _last_sky_mat and dir.distance_to(_last_sky_sun_dir) < 0.006:
+		return
+	_last_sky_mat = mat
+	_last_sky_sun_dir = dir
+	mat.set_shader_parameter("map_sun_dir", dir)
 
 # Map halo animation only: 0 plain, 1 synchronized pulse, 2 rainbow edges, 3 corona.
 const HALO_STYLE := {"hegemony": 1, "ithar": 2, "deathless": 3}
@@ -382,9 +391,12 @@ func planet(parent: Node3D, pal: Array, radius: float, at: Vector3, with_atmo: b
 	if q > 0.5: p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if int(pal[0]) in [0, 1, 3]:   # a cloud layer drifting over rock, ocean and ice worlds
 		var cl = mi(sphere(radius * 1.025, seg, seg / 2), mat("CLOUDS", {"cover": 0.5 if int(pal[0]) == 1 else 0.28, "seed": rng.randf() * 30.0, "q": q}))
+		cl.name = "clouds"
 		cl.rotation = p.rotation; p.add_child(cl); cl.rotation = Vector3.ZERO
 	if with_atmo:
-		body.add_child(mi(sphere(radius * 1.025, seg, seg / 2), mat("ATMO", {"atmo": pal[3], "sun_pos": sun_pos, "gain": 0.6 if int(pal[0]) == 5 else 1.0})))
+		var atmo_mi = mi(sphere(radius * 1.025, seg, seg / 2), mat("ATMO", {"atmo": pal[3], "sun_pos": sun_pos, "gain": 0.6 if int(pal[0]) == 5 else 1.0}))
+		atmo_mi.name = "atmo"
+		body.add_child(atmo_mi)
 	if int(pal[0]) == 2 and rng.randf() < 0.55:   # rings round some gas giants
 		var rg = mi(arc_mesh(radius * 1.75, radius * 0.9, 0.0, TAU, 96), mat("ORBIT", {"col": Color(pal[1].lerp(Color.WHITE, 0.3), 0.55)}))
 		rg.rotation = Vector3(deg_to_rad(rng.randf_range(12, 28)), 0, deg_to_rad(rng.randf_range(-20, 20))); body.add_child(rg)
