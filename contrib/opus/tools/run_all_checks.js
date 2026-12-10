@@ -124,6 +124,7 @@ const WINDOWS_ONLY_SKIPS = new Map([
   ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
   ['contrib/opus/tools/pilotd2_tests.js', /^SKIP Windows PILOTD2 stub runs \(cmd\.exe only\)$/],
   ['contrib/opus/tools/pilot3124_tests.js', /^SKIP PILOT3124 stand-ins require Windows cmd\.exe and PowerShell 5\.1$/],
+  ['contrib/opus/tools/pilot2916_overlay_tests.js', /^SKIP OPUS2916 overlay fixture requires Windows cmd\.exe$/],
   ['contrib/opus/tools/bench3374_restore_3532_tests.js', /^SKIP Windows bench3374r1 restore fixtures \(Windows PowerShell 5\.1 and cmd\.exe only\)$/],
 ]);
 

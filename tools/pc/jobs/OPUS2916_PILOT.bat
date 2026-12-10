@@ -59,6 +59,8 @@ set "TL="
 if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
 if defined TLV if exist "%VT%\tools_live\%TLV%\pc\jobs\ship_job.bat" set "TL=%VT%\tools_live\%TLV%"
 if not defined TL for %%T in ("%~dp0..\..") do set "TL=%%~fT"
+set "TMO=%TL%\pc\tmo.bat"
+if not exist "%TMO%" (set "FAILED=preflight: no tmo.bat at %TMO%" & goto done)
 rem the overlay pre-run runs from this job's own copy (a queued bat is never edited; the bench reads it later)
 copy /y "%~dp0OPUS2916_PILOT_overlay.bat" "%J%\OPUS2916_PILOT_overlay.bat" > nul || (set "FAILED=preflight: no OPUS2916_PILOT_overlay.bat beside this file" & goto done)
 

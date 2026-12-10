@@ -54,13 +54,20 @@ def install(K, plan):
     K.finish = MethodType(finish, K)
 
 
-def _frame(n):
+def _frame(n, dorsal=False):
     n = Vector(n).normalized()
     u = Vector((1, 0, 0)) - n * n.x
     if u.length < 0.2:
         u = Vector((0, 0, 1)) - n * n.z
+        if dorsal:
+            v = u.normalized()
+            return n, v.cross(n), v
     u.normalize()
-    return n, u, n.cross(u)
+    v = n.cross(u)
+    if dorsal and v.z < 0:
+        # Flip both axes so the footprint and outward face winding stay the same.
+        return n, -u, -v
+    return n, u, v
 
 
 def _box(c, n, u, v, w, h, d0, d1, shrink=0.0):
@@ -144,14 +151,15 @@ def place(K, plan):
         r = rng.uniform(*MARKER['r'])
         if any((c - k).length < MARKER['spacing'] for k in kept) or not clear_of_points(c, r * 2):
             continue
-        n, u, v = _frame(n)
+        n, u, v = _frame(n, dorsal=True)
         if not open_spot(c, n, u, v, r * 3.2, r * 3.2):
             continue
         kept.append(c)
         acc.add('iron', _cyl(c, n, u, v, r * 1.45, -0.004, r * 0.55, 10, r * 1.3))          # the squat housing
         acc.add(MARKER['lens'], _cyl(c + n * (r * 0.5), n, u, v, r * 1.05, 0.0, r * 0.45, 10, r * 0.55))   # the dull red lens
         if rng.random() < MARKER['hood']:
-            acc.add('steel', _box(c + v * (r * 1.25) + n * (r * 0.55), n, u, v, r * 3.0, r * 0.35, 0.0, r * 0.9))   # a bent hood
+            # Sink the rear of the brow into the wider collar, above the lens.
+            acc.add('steel', _box(c + v * (r * 1.25), n, u, v, r * 3.0, r * 0.35, r * 0.1, r * 1.45))
         n_mark += 1
     # ---- small welded repair plates, crooked over the plating (flanks and deck)
     n_rep = 0; rkept = []
