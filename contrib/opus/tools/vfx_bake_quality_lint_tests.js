@@ -555,7 +555,7 @@ test('8a. Codex regression: mixed manifest scans unmatched variants/atlas entrie
     writeFixtureFile(root, 'godot/fx/atlases/storm/bake_manifest.json', JSON.stringify(mixedStorm));
     const res = runCli(root, 'none');
     assert.equal(res.status, 1, res.output);
-    assert.match(res.output, /storm\/bake_manifest\.json#variants\.a.*variants\.a\.status="placeholder" forbidden/i, res.output);
+    assert.match(res.output, /storm\/bake_manifest\.json#container:variants\.a.*variants\.a\.status="placeholder" forbidden/i, res.output);
   });
 });
 
@@ -681,6 +681,207 @@ test('8d. Codex regression: malformed null event and record entries fail and kee
     assert.equal(r2.status, 1, r2.output);
     assert.match(r2.output, /record_0.*malformed entry/i, r2.output);
     assert.match(r2.output, /mode="cpu-smoke" forbidden \(inherited from root\)/i, r2.output);
+  });
+});
+
+test('8e. Artoo & Codex regression: shallow main with CI_PLAN_MAIN=HEAD fails closed [BASELINE-UNPROVABLE]; 2-commit main verifies against HEAD~1 (bootstrap + burn-down + prepare_tree.sh)', () => {
+  const { execFileSync } = require('node:child_process');
+  const { pathToFileURL } = require('node:url');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vfx-lint-shallow-'));
+  try {
+    const originDir = path.join(tmpDir, 'origin');
+    fs.mkdirSync(originDir, { recursive: true });
+    const git = (cwd, ...args) => execFileSync('git', [
+      '-c', 'user.name=CI Fixture',
+      '-c', 'user.email=ci@example.invalid',
+      '-c', 'commit.gpgsign=false',
+      ...args,
+    ], { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+    git(originDir, 'init', '-q', '-b', 'main');
+    writeFixtureFile(originDir, 'godot/fx/atlases/death/old_stub/bake.json', JSON.stringify({ mode: 'cpu-smoke', tile_px: 128 }));
+    git(originDir, 'add', '.');
+    git(originDir, 'commit', '-qm', 'base with legacy stub');
+    const c1 = git(originDir, 'rev-parse', 'HEAD');
+
+    const oldUnit = lint.scanAtlases(originDir).unitsById.get('godot/fx/atlases/death/old_stub/bake.json');
+    assert.ok(oldUnit && oldUnit.violations.length > 0);
+    const baseAllowDoc = {
+      schema_version: 1,
+      entries: [
+        { id: oldUnit.id, kind: 'manifest', issue: 3562, sha256: oldUnit.sha256, reason: 'legacy stub' },
+      ],
+    };
+    const allowRel = 'contrib/opus/tools/vfx_legacy_stub_allowlist.json';
+    writeFixtureFile(originDir, allowRel, JSON.stringify(baseAllowDoc, null, 2));
+    git(originDir, 'add', '.');
+    git(originDir, 'commit', '-qm', 'install allowlist');
+    const c2 = git(originDir, 'rev-parse', 'HEAD');
+
+    // Commit 3 sneaks a brand-new stub + unauthorized waiver onto main.
+    writeFixtureFile(originDir, 'godot/fx/atlases/weapons/sneaky/bake.json', JSON.stringify({ mode: 'cpu-smoke', tile_px: 256 }));
+    const sneakyUnit = lint.scanAtlases(originDir).unitsById.get('godot/fx/atlases/weapons/sneaky/bake.json');
+    const sneakyAllowDoc = {
+      schema_version: 1,
+      entries: [
+        ...baseAllowDoc.entries,
+        { id: sneakyUnit.id, kind: 'manifest', issue: 3563, sha256: sneakyUnit.sha256, reason: 'sneaky waiver' },
+      ],
+    };
+    writeFixtureFile(originDir, allowRel, JSON.stringify(sneakyAllowDoc, null, 2));
+    git(originDir, 'add', '.');
+    git(originDir, 'commit', '-qm', 'rogue waiver on main');
+    const c3 = git(originDir, 'rev-parse', 'HEAD');
+
+    // 1. Depth-1 shallow checkout at c3 with CI_PLAN_MAIN=HEAD MUST FAIL CLOSED ([BASELINE-UNPROVABLE]), never HEAD-to-HEAD!
+    const shallowBad = path.join(tmpDir, 'shallow_bad');
+    git(tmpDir, 'clone', '-q', '--no-local', '--depth=1', pathToFileURL(originDir).href, shallowBad);
+    const resShallowBad = lint.runLint({
+      root: shallowBad,
+      allowlistPath: path.join(shallowBad, ...allowRel.split('/')),
+      gitPin: c3,
+    });
+    assert.equal(resShallowBad.ok, false, 'depth-1 shallow main must fail closed when ~1 is missing');
+    assert.equal(resShallowBad.baselineMode, 'shallow-head-unprovable');
+    assert.match(resShallowBad.errors.join('\n'), /\[BASELINE-UNPROVABLE\]/i);
+
+    // 2. Depth-2 checkout at c3 with CI_PLAN_MAIN=HEAD compares against c2 and rejects the rogue waiver!
+    const depth2Bad = path.join(tmpDir, 'depth2_bad');
+    git(tmpDir, 'clone', '-q', '--no-local', '--depth=2', pathToFileURL(originDir).href, depth2Bad);
+    const resDepth2Bad = lint.runLint({
+      root: depth2Bad,
+      allowlistPath: path.join(depth2Bad, ...allowRel.split('/')),
+      gitPin: c3,
+    });
+    assert.equal(resDepth2Bad.ok, false, '2-commit main with rogue waiver must fail against HEAD~1');
+    assert.match(resDepth2Bad.errors.join('\n'), /\[UNAUTHORIZED-WAIVER\].*weapons\/sneaky\/bake\.json/i);
+
+    // 3. First-install commit c2 (parent c1 has no allowlist yet) bootstrap-verifies against c1 and PASSES!
+    git(originDir, 'checkout', '-q', '--detach', c2);
+    const resBootstrapMain = lint.runLint({
+      root: originDir,
+      allowlistPath: path.join(originDir, ...allowRel.split('/')),
+      gitPin: c2,
+    });
+    assert.equal(resBootstrapMain.ok, true, 'first-install commit on main must bootstrap-verify against HEAD~1: ' + resBootstrapMain.errors.join('\n'));
+    assert.equal(resBootstrapMain.baselineMode, 'git-bootstrap-tree');
+
+    // 4. prepare_tree.sh on a depth-1 shallow refs/heads/main checkout fetches depth=2 and hydrates prior allowlist blob.
+    git(originDir, 'checkout', '-q', 'main');
+    git(originDir, 'reset', '--hard', c2);
+    writeFixtureFile(originDir, 'README.md', 'clean follow-up commit on main\n');
+    git(originDir, 'add', 'README.md');
+    git(originDir, 'commit', '-qm', 'clean main push');
+    const cClean = git(originDir, 'rev-parse', 'HEAD');
+    const cCleanTree = git(originDir, 'rev-parse', 'HEAD^{tree}');
+    git(originDir, 'config', 'uploadpack.allowFilter', 'true');
+    git(originDir, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+
+    const shallowPrep = path.join(tmpDir, 'shallow_prep');
+    git(tmpDir, 'clone', '-q', '--no-local', '--depth=1', '--filter=blob:none', pathToFileURL(originDir).href, shallowPrep);
+    const bashExe = process.platform === 'win32'
+      ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe')
+      : 'sh';
+    const prepScript = path.resolve(__dirname, '../../../tools/ci/prepare_tree.sh').replace(/\\/g, '/');
+    const prepRes = spawnSync(bashExe, [prepScript], {
+      cwd: shallowPrep,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+      env: {
+        ...process.env,
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: cClean,
+        PINNED_MAIN: cClean,
+        MERGED_TREE: cCleanTree,
+      },
+    });
+    assert.ifError(prepRes.error);
+    assert.equal(prepRes.status, 0, 'prepare_tree.sh failed on shallow main:\n' + prepRes.stdout + prepRes.stderr);
+    const resAfterPrep = lint.runLint({
+      root: shallowPrep,
+      allowlistPath: path.join(shallowPrep, ...allowRel.split('/')),
+      gitPin: cClean,
+    });
+    assert.equal(resAfterPrep.ok, true, 'after prepare_tree.sh, main push must pass against HEAD~1: ' + resAfterPrep.errors.join('\n'));
+    assert.equal(resAfterPrep.baselineMode, 'git-allowlist');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('8f. Codex regression: record named variants.a or container:variants.a NEVER hides distinct variants.a placeholder', () => {
+  withFixture(root => {
+    const colliding = {
+      variants: {
+        a: { status: 'placeholder', file: 'bolt_a.png' },
+      },
+      source: {
+        records: [
+          { name: 'variants.a', tile: 256, cycles_samples: 32, device: ['NVIDIA GeForce RTX 5080'] },
+        ],
+      },
+    };
+    writeFixtureFile(root, 'godot/fx/atlases/storm/collide_manifest.json', JSON.stringify(colliding));
+    const r1 = runCli(root, 'none');
+    assert.equal(r1.status, 1, r1.output);
+    assert.match(r1.output, /collide_manifest\.json#container:variants\.a.*variants\.a\.status="placeholder" forbidden/i, r1.output);
+  });
+  withFixture(root => {
+    const adversarial = {
+      variants: {
+        a: { status: 'placeholder', file: 'bolt_a.png' },
+      },
+      source: {
+        records: [
+          { name: 'container:variants.a', tile: 256, cycles_samples: 32, device: ['NVIDIA GeForce RTX 5080'] },
+        ],
+      },
+    };
+    writeFixtureFile(root, 'godot/fx/atlases/storm/adv_manifest.json', JSON.stringify(adversarial));
+    const r2 = runCli(root, 'none');
+    assert.equal(r2.status, 1, r2.output);
+    assert.match(r2.output, /unit id collision/i, r2.output);
+    assert.match(r2.output, /variants\.a\.status="placeholder" forbidden/i, r2.output);
+  });
+});
+
+test('8g. Codex regression: malformed null/empty events or records collections fail and keep owner/root diagnostics', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/null_records_manifest.json', JSON.stringify({
+      source: { mode: 'cpu-smoke', records: null },
+    }));
+    const r1 = runCli(root, 'none');
+    assert.equal(r1.status, 1, r1.output);
+    assert.match(r1.output, /source\.records: malformed records collection/i, r1.output);
+    assert.match(r1.output, /source\.mode="cpu-smoke" forbidden/i, r1.output);
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/empty_bake_records_manifest.json', JSON.stringify({
+      bake: { mode: 'cpu-smoke', records: [] },
+    }));
+    const r2 = runCli(root, 'none');
+    assert.equal(r2.status, 1, r2.output);
+    assert.match(r2.output, /bake\.records: malformed records collection/i, r2.output);
+    assert.match(r2.output, /bake\.mode="cpu-smoke" forbidden/i, r2.output);
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify({
+      mode: 'cpu-smoke',
+      events: null,
+    }));
+    const r3 = runCli(root, 'none');
+    assert.equal(r3.status, 1, r3.output);
+    assert.match(r3.output, /events: malformed events collection/i, r3.output);
+    assert.match(r3.output, /mode="cpu-smoke" forbidden/i, r3.output);
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify({
+      events: {},
+    }));
+    const r4 = runCli(root, 'none');
+    assert.equal(r4.status, 1, r4.output);
+    assert.match(r4.output, /events: malformed events collection \(expected non-empty JSON object, got empty object\)/i, r4.output);
   });
 });
 
