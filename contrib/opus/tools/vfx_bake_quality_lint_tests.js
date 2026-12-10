@@ -1,0 +1,463 @@
+#!/usr/bin/env node
+'use strict';
+// Issue 3563 (Workstream 1): Isolated TEMP fixture tests for contrib/opus/tools/vfx_bake_quality_lint.js.
+// Pure Node built-ins only (zero external npm deps, zero GPU usage).
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+
+const lint = require('./vfx_bake_quality_lint.js');
+const LINT_CLI = path.join(__dirname, 'vfx_bake_quality_lint.js');
+
+// ---------- Minimal pure-Node PNG encoder for synthetic TEMP fixtures ----------
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crc]);
+}
+
+// Encodes an 8-bit RGB (colorType 2) or RGBA (colorType 6) PNG using a generator callback.
+function makePng(width, height, colorType, pixelFn, filterType = 0) {
+  const channels = colorType === 6 ? 4 : 3;
+  const stride = width * channels;
+  const raw = Buffer.alloc(height * (stride + 1));
+  const recon = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const rOff = y * stride;
+    for (let x = 0; x < width; x++) {
+      const px = pixelFn(x, y, width, height);
+      const i = rOff + x * channels;
+      recon[i] = px[0] & 255;
+      recon[i + 1] = px[1] & 255;
+      recon[i + 2] = px[2] & 255;
+      if (channels === 4) recon[i + 3] = px[3] & 255;
+    }
+    const rowStart = y * (stride + 1);
+    raw[rowStart] = filterType;
+    if (filterType === 0) {
+      recon.copy(raw, rowStart + 1, rOff, rOff + stride);
+    } else if (filterType === 1) {
+      for (let x = 0; x < stride; x++) {
+        const a = x >= channels ? recon[rOff + x - channels] : 0;
+        raw[rowStart + 1 + x] = (recon[rOff + x] - a) & 255;
+      }
+    } else {
+      throw new Error('unsupported fixture filterType: ' + filterType);
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bitDepth
+  ihdr[9] = colorType;
+  ihdr[10] = 0; // compression
+  ihdr[11] = 0; // filter
+  ihdr[12] = 0; // interlace
+  const idat = zlib.deflateSync(raw, { level: 1 });
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+// Fills a centered square of side frac*tileSide inside every cell of a 4x4 grid (area ratio = frac^2).
+function makeFlipbookPng({ size = 1024, colorType = 6, fillFrac = 0.5, opaqueBgAlpha = 0, fg = [255, 190, 90, 240], filterType = 0 }) {
+  const tile = size / 4;
+  const half = (tile * fillFrac) / 2;
+  const c = tile / 2;
+  return makePng(size, size, colorType, (x, y) => {
+    const lx = x % tile;
+    const ly = y % tile;
+    const inside = Math.abs(lx - c) < half && Math.abs(ly - c) < half;
+    if (inside) return fg;
+    return [0, 0, 0, opaqueBgAlpha];
+  }, filterType);
+}
+
+// ---------- Fixture harness ----------
+
+function withFixture(fn) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vfx-lint-test-'));
+  const atlasesDir = path.join(tmpDir, 'godot', 'fx', 'atlases');
+  fs.mkdirSync(atlasesDir, { recursive: true });
+  try {
+    fn(tmpDir, atlasesDir);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function writeFixtureFile(rootDir, relPosix, content) {
+  const abs = path.join(rootDir, ...relPosix.split('/'));
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content);
+  return abs;
+}
+
+function runCli(rootDir, allowlistPath = 'none') {
+  const r = spawnSync(process.execPath, [LINT_CLI, '--root', rootDir, '--allowlist', allowlistPath], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 60000,
+  });
+  assert.ifError(r.error);
+  return {
+    status: r.status,
+    stdout: r.stdout || '',
+    stderr: r.stderr || '',
+    output: (r.stdout || '') + (r.stderr || ''),
+  };
+}
+
+let passed = 0;
+let failed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('ok   ' + name);
+  } catch (err) {
+    failed++;
+    console.log('BAD  ' + name + ': ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+// Pre-build reusable synthetic PNG buffers so the whole test suite runs in under 2 seconds.
+const GOOD_RGBA_1024 = makeFlipbookPng({ size: 1024, colorType: 6, fillFrac: 0.45, opaqueBgAlpha: 0, filterType: 1 }); // ~20.25%
+const GOOD_RGB_1024 = makeFlipbookPng({ size: 1024, colorType: 2, fillFrac: 0.45, fg: [240, 140, 60, 255] }); // ~20.25%
+const TINY_RGBA_256 = makeFlipbookPng({ size: 256, colorType: 6, fillFrac: 0.7, opaqueBgAlpha: 0 }); // 64px tiles, ~49%
+const EMPTY_DOT_RGBA_1024 = makeFlipbookPng({ size: 1024, colorType: 6, fillFrac: 0.1, opaqueBgAlpha: 0 }); // ~1.0%
+const EMPTY_DOT_RGBA_1024_ALT = makeFlipbookPng({ size: 1024, colorType: 6, fillFrac: 0.12, opaqueBgAlpha: 0 }); // ~1.44%
+const EMPTY_DOT_RGB_1024 = makeFlipbookPng({ size: 1024, colorType: 2, fillFrac: 0.1, fg: [255, 220, 180, 255] }); // ~1.0%
+const EMPTY_OPAQUE_RGBA_1024 = makeFlipbookPng({ size: 1024, colorType: 6, fillFrac: 0.1, opaqueBgAlpha: 255, fg: [255, 200, 100, 255] }); // a=255 everywhere, rgb=1%
+const TINY_EMPTY_AUX_64 = makeFlipbookPng({ size: 64, colorType: 6, fillFrac: 0.0, opaqueBgAlpha: 0 });
+const PREVIEW_STRIP = makePng(1536, 192, 2, () => [20, 20, 20, 255]);
+const SURFACE_SPARSE_ALPHA_512 = makePng(512, 512, 6, (x, y) => [180, 120, 220, (x < 32 && y < 32) ? 255 : 0]);
+
+// ---------- Test 1: Valid high-res flipbooks + GPU Cycles manifest PASS ----------
+
+test('1. Valid 1024px RGBA & RGB flipbooks + RTX 5080 Cycles manifest PASS exit 0', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/blast/blast_color.png', GOOD_RGBA_1024);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/additive/additive_color.png', GOOD_RGB_1024);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/bake_manifest.json', JSON.stringify({
+      blast: { frames: 16, grid: 4, tile_px: 256 },
+      source: {
+        records: [
+          {
+            kind: 'blast',
+            mode: 'optix-full',
+            backend: 'OPTIX',
+            device: ['NVIDIA GeForce RTX 5080'],
+            resolution: 192,
+            tile_px: 256,
+            cycles_samples: 64,
+            simulation: { solver: 'Mantaflow CPU', grid: 192 },
+          },
+        ],
+      },
+    }, null, 2));
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 0, res.output);
+    assert.match(res.stdout, /^PASS: vfx_bake_quality_lint /m, res.output);
+  });
+});
+
+// ---------- Test 2: Forbidden manifest markers FAIL ----------
+
+test('2a. Manifest with "mode": "cpu-smoke" FAILS exit 1', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/blast_color.png', GOOD_RGBA_1024);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/bake.json', JSON.stringify({
+      mode: 'cpu-smoke',
+      tile_px: 256,
+      resolution: 160,
+      cycles_samples: 32,
+    }));
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /\[NEW-STUB\] godot\/fx\/atlases\/weapons\/bake\.json:.*cpu-smoke/i, res.output);
+  });
+});
+
+test('2b. Manifest with "status": "placeholder" FAILS exit 1', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/death/chorus/tear_color.png', GOOD_RGBA_1024);
+    writeFixtureFile(root, 'godot/fx/atlases/death/chorus/bake_manifest.json', JSON.stringify({
+      status: 'placeholder',
+      tile: 256,
+    }));
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /\[NEW-STUB\] godot\/fx\/atlases\/death\/chorus\/bake_manifest\.json:.*placeholder/i, res.output);
+  });
+});
+
+test('2c. Manifest with "backend": "CPU", "tile_px" < 128, "resolution" < 128, or "cycles_samples" < 16 FAILS exit 1', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/bad.manifest.json', JSON.stringify({
+      backend: 'CPU',
+      tile_px: 64,
+      resolution: 64,
+      cycles_samples: 8,
+    }));
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /backend="CPU"/, res.output);
+    assert.match(res.output, /tile_px=64 < 128/, res.output);
+    assert.match(res.output, /resolution=64 < 128/, res.output);
+    assert.match(res.output, /cycles_samples=8 < 16/, res.output);
+  });
+});
+
+// ---------- Test 3: Per-event registry.json override + solver separation (Artoo review) ----------
+
+test('3a. registry.json resolves mode per event: meridian optix-full PASSES while sunward fallback FAILS', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify({
+      revision: 'r2',
+      mode: 'cpu-smoke',
+      events: {
+        meridian_death: {
+          faction: 'hegemony',
+          mode: 'optix-full',
+          simulation: { solver: 'Mantaflow CPU', grid: 96 },
+          maps: { flash: { kind: 'lw_flash_meridian_death', pixels: 1536 } },
+        },
+        sunward_heavy_hit: {
+          faction: 'voidsworn',
+          maps: { flash: { kind: 'lw_flash_sunward_heavy_hit', pixels: 1024 } },
+        },
+      },
+    }));
+    const res = lint.runLint({ root, allowlistPath: 'none' });
+    assert.equal(res.ok, false);
+    assert.equal(res.errors.length, 1, res.errors.join('\n'));
+    assert.match(res.errors[0], /registry\.json#sunward_heavy_hit:.*mode="cpu-smoke" forbidden \(inherited from root\)/);
+    const meridianUnit = res.scan.unitsById.get('godot/fx/atlases/layer_pilots/registry.json#meridian_death');
+    assert.ok(meridianUnit, 'meridian_death unit must be scanned');
+    assert.equal(meridianUnit.violations.length, 0, 'meridian_death optix-full + Mantaflow CPU solver must pass');
+  });
+});
+
+test('3b. Event with optix-full mode AND explicit CPU device still FAILS', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify({
+      mode: 'optix-full',
+      events: {
+        bogus_gpu_claim: {
+          mode: 'optix-full',
+          device: ['CPU'],
+        },
+      },
+    }));
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /registry\.json#bogus_gpu_claim:.*device=\["CPU"\]/, res.output);
+  });
+});
+
+// ---------- Test 4: Tiny 256x256 sheet & < 5% empty-dot PNGs FAIL ----------
+
+test('4a. Tiny 256x256 sheet (64px tiles) FAILS exit 1 even with 49% fill', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/death/tiny_color.png', TINY_RGBA_256);
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /tiny sheet 256x256 \(64px tiles on 4x4 < 128px min\)/, res.output);
+  });
+});
+
+test('4b. < 5% empty-dot RGBA, RGB additive, and opaque-alpha RGBA PNGs all FAIL exit 1', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/dot_rgba_color.png', EMPTY_DOT_RGBA_1024);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/dot_rgb_color.png', EMPTY_DOT_RGB_1024);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/dot_opaque_rgba_color.png', EMPTY_OPAQUE_RGBA_1024);
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /dot_rgba_color\.png: low coverage .* \(alpha\) < 5\.0% min/, res.output);
+    assert.match(res.output, /dot_rgb_color\.png: low coverage .* \(rgb\) < 5\.0% min/, res.output);
+    assert.match(res.output, /dot_opaque_rgba_color\.png: low coverage .* \(rgb\) < 5\.0% min/, res.output);
+  });
+});
+
+// ---------- Test 5: Auxiliary maps, previews, and packed surface maps do NOT false-positive ----------
+
+test('5. Auxiliary _flow/_normal/_thickness/_roughness, preview_*, and packed *_surface.png do NOT false-positive', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/shot_color.png', GOOD_RGBA_1024);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/shot_flow.png', TINY_EMPTY_AUX_64);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/shot_normal.png', TINY_EMPTY_AUX_64);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/shot_thickness.png', TINY_EMPTY_AUX_64);
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/shot_roughness.png', TINY_EMPTY_AUX_64);
+    writeFixtureFile(root, 'godot/fx/atlases/rebake/preview_flash_s0.png', PREVIEW_STRIP);
+    writeFixtureFile(root, 'godot/fx/atlases/shields/shield_glasswright_surface.png', SURFACE_SPARSE_ALPHA_512);
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 0, res.output);
+    assert.match(res.stdout, /2 live PNGs \(5 aux\/preview skipped\)/, res.output);
+  });
+});
+
+// ---------- Test 6: Strict burn-down allowlist (frozen PASS, deleted STALE, upgraded STALE, modified CHANGED) ----------
+
+test('6a. Frozen SHA-256 allowlisted legacy stub PASSES with burn-down count', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/old_dot_color.png', EMPTY_DOT_RGBA_1024);
+    const allowPath = writeFixtureFile(root, 'allow.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        {
+          id: 'godot/fx/atlases/weapons/old_dot_color.png',
+          kind: 'png',
+          issue: 3563,
+          sha256: lint.sha256Buffer(EMPTY_DOT_RGBA_1024),
+          reason: 'legacy empty-dot stub',
+        },
+      ],
+    }));
+    const res = runCli(root, allowPath);
+    assert.equal(res.status, 0, res.output);
+    assert.match(res.stdout, /legacy burn-down allowlist=1 \(#3563=1\)/, res.output);
+  });
+});
+
+test('6b. Stale allowlist entry for DELETED file FAILS exit 1', () => {
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/good_color.png', GOOD_RGBA_1024);
+    const allowPath = writeFixtureFile(root, 'allow.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        {
+          id: 'godot/fx/atlases/weapons/deleted_stub_color.png',
+          kind: 'png',
+          issue: 3562,
+          sha256: lint.sha256Buffer(EMPTY_DOT_RGBA_1024),
+          reason: 'deleted legacy stub',
+        },
+      ],
+    }));
+    const res = runCli(root, allowPath);
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /\[STALE-ALLOWLIST\].*deleted_stub_color\.png.*no longer exists/i, res.output);
+  });
+});
+
+test('6c. Stale allowlist entry for UPGRADED passing asset FAILS exit 1', () => {
+  withFixture(root => {
+    // Asset at the legacy path has now been upgraded to a real high-res 20% coverage flipbook!
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/upgraded_color.png', GOOD_RGBA_1024);
+    const allowPath = writeFixtureFile(root, 'allow.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        {
+          id: 'godot/fx/atlases/weapons/upgraded_color.png',
+          kind: 'png',
+          issue: 3563,
+          sha256: lint.sha256Buffer(EMPTY_DOT_RGBA_1024),
+          reason: 'previously low coverage',
+        },
+      ],
+    }));
+    const res = runCli(root, allowPath);
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /\[STALE-ALLOWLIST\].*upgraded_color\.png.*now passes quality bar/i, res.output);
+  });
+});
+
+test('6d. Replacing allowlisted stub with a DIFFERENT bad stub (SHA-256 mismatch) FAILS exit 1', () => {
+  withFixture(root => {
+    // Different bad PNG bytes written to the same allowlisted path.
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/replaced_stub_color.png', EMPTY_DOT_RGBA_1024_ALT);
+    const allowPath = writeFixtureFile(root, 'allow.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        {
+          id: 'godot/fx/atlases/weapons/replaced_stub_color.png',
+          kind: 'png',
+          issue: 3563,
+          sha256: lint.sha256Buffer(EMPTY_DOT_RGBA_1024),
+          reason: 'original frozen legacy stub',
+        },
+      ],
+    }));
+    const res = runCli(root, allowPath);
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /\[CHANGED-STUB\].*replaced_stub_color\.png.*bytes\/content changed/i, res.output);
+  });
+});
+
+test('6e. Upgrading one event in registry.json does NOT invalidate unrelated frozen legacy events', () => {
+  withFixture(root => {
+    const legacyEvent = { faction: 'voidsworn', maps: { flash: { pixels: 1024 } } };
+    const origReg = {
+      revision: 'r2',
+      mode: 'cpu-smoke',
+      events: {
+        sunward_death: legacyEvent,
+        sunward_heavy_hit: { faction: 'voidsworn', maps: { core: { pixels: 1024 } } },
+      },
+    };
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify(origReg));
+    const origScan = lint.scanAtlases(root);
+    const deathUnit = origScan.unitsById.get('godot/fx/atlases/layer_pilots/registry.json#sunward_death');
+    assert.ok(deathUnit && deathUnit.violations.length > 0);
+
+    // Upgrade sunward_heavy_hit to optix-full and remove its allowlist entry, keeping only sunward_death allowlisted.
+    const nextReg = {
+      revision: 'r2',
+      mode: 'cpu-smoke',
+      events: {
+        sunward_death: legacyEvent,
+        sunward_heavy_hit: { faction: 'voidsworn', mode: 'optix-full', maps: { core: { pixels: 1536 } } },
+      },
+    };
+    writeFixtureFile(root, 'godot/fx/atlases/layer_pilots/registry.json', JSON.stringify(nextReg));
+    const allowPath = writeFixtureFile(root, 'allow.json', JSON.stringify({
+      schema_version: 1,
+      entries: [
+        {
+          id: deathUnit.id,
+          kind: 'manifest',
+          issue: 3562,
+          sha256: deathUnit.sha256,
+          reason: deathUnit.violations.join('; '),
+        },
+      ],
+    }));
+    const res = runCli(root, allowPath);
+    assert.equal(res.status, 0, res.output);
+    assert.match(res.stdout, /legacy burn-down allowlist=1 \(#3562=1\)/, res.output);
+  });
+});
+
+console.log('---');
+if (failed > 0) {
+  console.log(`FAIL: vfx_bake_quality_lint_tests had ${failed} failure(s) of ${passed + failed}`);
+  process.exit(1);
+}
+console.log(`PASS: vfx_bake_quality_lint_tests passed all ${passed} isolated TEMP fixture test(s)`);
