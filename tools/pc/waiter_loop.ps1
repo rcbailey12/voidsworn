@@ -76,57 +76,6 @@ $script:AsciiEnc = [System.Text.Encoding]::ASCII
 $script:TerminalStates = @('done', 'expired', 'failed', 'cancelled')
 $script:ValidStates = @('waiting_checks', 'waiting_deps', 'queued', 'collecting', 'relaying', 'looking', 'done', 'expired', 'failed', 'cancelled')
 
-# Parse optional GNU-style --add / --list / --cancel / --once / --dry-run flags from ExtraArgs.
-if ($ExtraArgs -and $ExtraArgs.Count -gt 0) {
-  for ($ei = 0; $ei -lt $ExtraArgs.Count; $ei++) {
-    $tok = [string]$ExtraArgs[$ei]
-    switch ($tok) {
-      '--add' { $Add = $true }
-      '--list' { $List = $true }
-      '--once' { $Once = $true }
-      '--dry-run' { $DryRun = $true }
-      '--json' { $Json = $true }
-      '--exit-when-empty' { $ExitWhenEmpty = $true }
-      '--replace' { $Replace = $true }
-      '--cancel' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--cancel requires a waiter id' }
-        $Cancel = [string]$ExtraArgs[++$ei]
-      }
-      '--spec-file' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--spec-file requires a path' }
-        $SpecFile = [string]$ExtraArgs[++$ei]
-      }
-      '--spec-json' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--spec-json requires JSON text' }
-        $SpecJson = [string]$ExtraArgs[++$ei]
-      }
-      '--pc-root' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--pc-root requires a path' }
-        $PcRoot = [string]$ExtraArgs[++$ei]
-      }
-      '--registry' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--registry requires a path' }
-        $RegistryPath = [string]$ExtraArgs[++$ei]
-      }
-      '--events' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--events requires a path' }
-        $EventsPath = [string]$ExtraArgs[++$ei]
-      }
-      '--log' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--log requires a path' }
-        $LogPath = [string]$ExtraArgs[++$ei]
-      }
-      '--now-utc' {
-        if ($ei + 1 -ge $ExtraArgs.Count) { throw '--now-utc requires an ISO UTC timestamp' }
-        $NowUtc = [string]$ExtraArgs[++$ei]
-      }
-      default {
-        throw "Unknown argument: $tok"
-      }
-    }
-  }
-}
-
 function Resolve-DefaultPcRoot {
   if (-not [string]::IsNullOrWhiteSpace($PcRoot)) {
     return [IO.Path]::GetFullPath($PcRoot).TrimEnd('\', '/')
@@ -3837,71 +3786,140 @@ function Build-SpecFromCliArgs {
 
 # Main CLI entrypoint (skipped when dot-sourced with -Library).
 if (-not $Library) {
-  $cfg = Get-WaiterConfig
-  $modeCount = 0
-  if ($Add) { $modeCount++ }
-  if ($List) { $modeCount++ }
-  if (-not [string]::IsNullOrWhiteSpace($Cancel)) { $modeCount++ }
-  if ($Once) { $modeCount++ }
-  if ($modeCount -gt 1) {
-    throw 'Specify at most one of -Add, -List, -Cancel, or -Once'
-  }
-
-  if ($Add) {
-    $spec = Build-SpecFromCliArgs
-    $added = Add-Waiter -Spec $spec -Cfg $cfg -ReplaceTerminal:$Replace -IsDryRun:$DryRun
-    if ($Json) {
-      Write-Output ($added | ConvertTo-Json -Depth 12)
-    } else {
-      Write-Output "ADDED $($added['id']) state=$($added['state']) ttl=$($added['ttl_hours'])h"
-    }
-    exit 0
-  }
-
-  if ($List) {
-    $items = Get-Waiters -Cfg $cfg
-    if ($Json) {
-      Write-Output (([ordered]@{ version = 1; waiters = @($items) }) | ConvertTo-Json -Depth 12)
-    } else {
-      if (@($items).Count -eq 0) {
-        Write-Output 'No waiters registered.'
-      } else {
-        foreach ($w in @($items)) {
-          $pinShort = if ($w.Contains('pin') -and ([string]$w['pin']).Length -ge 8) { ([string]$w['pin']).Substring(0, 8) } else { '-' }
-          $prTxt = if ($w.Contains('pr_number') -and $null -ne $w['pr_number']) { "#$($w['pr_number'])" } else { '-' }
-          $staleTxt = if ($w.Contains('stale_reason') -and -not [string]::IsNullOrWhiteSpace([string]$w['stale_reason'])) { "`tstale=$($w['stale_reason'])" } else { '' }
-          $rsn = if ($w.Contains('result') -and ($w['result'] -is [System.Collections.IDictionary]) -and -not [string]::IsNullOrWhiteSpace([string]$w['result']['reason'])) { " | $($w['result']['reason'])" } else { '' }
-          Write-Output "$($w['id'])`t$($w['state'])`tpin=$pinShort`tpr=$prTxt`tcreated=$($w['created_utc'])$staleTxt$rsn"
+  try {
+    # Parse optional GNU-style --add / --list / --cancel / --once / --dry-run flags from ExtraArgs.
+    if ($ExtraArgs -and $ExtraArgs.Count -gt 0) {
+      for ($ei = 0; $ei -lt $ExtraArgs.Count; $ei++) {
+        $tok = [string]$ExtraArgs[$ei]
+        switch ($tok) {
+          '--add' { $Add = $true }
+          '--list' { $List = $true }
+          '--once' { $Once = $true }
+          '--dry-run' { $DryRun = $true }
+          '--json' { $Json = $true }
+          '--exit-when-empty' { $ExitWhenEmpty = $true }
+          '--replace' { $Replace = $true }
+          '--cancel' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--cancel requires a waiter id' }
+            $Cancel = [string]$ExtraArgs[++$ei]
+          }
+          '--spec-file' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--spec-file requires a path' }
+            $SpecFile = [string]$ExtraArgs[++$ei]
+          }
+          '--spec-json' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--spec-json requires JSON text' }
+            $SpecJson = [string]$ExtraArgs[++$ei]
+          }
+          '--pc-root' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--pc-root requires a path' }
+            $PcRoot = [string]$ExtraArgs[++$ei]
+          }
+          '--registry' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--registry requires a path' }
+            $RegistryPath = [string]$ExtraArgs[++$ei]
+          }
+          '--events' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--events requires a path' }
+            $EventsPath = [string]$ExtraArgs[++$ei]
+          }
+          '--log' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--log requires a path' }
+            $LogPath = [string]$ExtraArgs[++$ei]
+          }
+          '--now-utc' {
+            if ($ei + 1 -ge $ExtraArgs.Count) { throw '--now-utc requires an ISO UTC timestamp' }
+            $NowUtc = [string]$ExtraArgs[++$ei]
+          }
+          default {
+            throw "Unknown argument: $tok"
+          }
         }
       }
     }
-    exit 0
-  }
 
-  if (-not [string]::IsNullOrWhiteSpace($Cancel)) {
-    $cancelled = Cancel-Waiter -WaiterId $Cancel -Cfg $cfg -IsDryRun:$DryRun
-    if ($Json) {
-      Write-Output ($cancelled | ConvertTo-Json -Depth 12)
-    } else {
-      $committedPhase = if ($cancelled.Contains('result') -and ($cancelled['result'] -is [System.Collections.IDictionary]) -and $cancelled['result'].Contains('cancel_during_phase')) {
-        [string]$cancelled['result']['cancel_during_phase']
-      } else { '' }
-      if (-not [string]::IsNullOrWhiteSpace($committedPhase)) {
-        Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state']) phase_committed=$committedPhase (phase '$committedPhase' already committed to start; in-flight external action was not aborted)"
-      } elseif ([string]$cancelled['state'] -in @('collecting', 'relaying')) {
-        Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state']) (collecting deferred-relay results; optional look skipped)"
+    $cfg = Get-WaiterConfig
+    $modeCount = 0
+    if ($Add) { $modeCount++ }
+    if ($List) { $modeCount++ }
+    if (-not [string]::IsNullOrWhiteSpace($Cancel)) { $modeCount++ }
+    if ($Once) { $modeCount++ }
+    if ($modeCount -gt 1) {
+      throw 'Specify at most one of -Add, -List, -Cancel, or -Once'
+    }
+
+    if ($Add) {
+      $spec = Build-SpecFromCliArgs
+      $added = Add-Waiter -Spec $spec -Cfg $cfg -ReplaceTerminal:$Replace -IsDryRun:$DryRun
+      if ($Json) {
+        Write-Output ($added | ConvertTo-Json -Depth 12)
       } else {
-        Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state'])"
+        Write-Output "ADDED $($added['id']) state=$($added['state']) ttl=$($added['ttl_hours'])h"
       }
+      exit 0
+    }
+
+    if ($List) {
+      $items = Get-Waiters -Cfg $cfg
+      if ($Json) {
+        Write-Output (([ordered]@{ version = 1; waiters = @($items) }) | ConvertTo-Json -Depth 12)
+      } else {
+        if (@($items).Count -eq 0) {
+          Write-Output 'No waiters registered.'
+        } else {
+          foreach ($w in @($items)) {
+            $pinShort = if ($w.Contains('pin') -and ([string]$w['pin']).Length -ge 8) { ([string]$w['pin']).Substring(0, 8) } else { '-' }
+            $prTxt = if ($w.Contains('pr_number') -and $null -ne $w['pr_number']) { "#$($w['pr_number'])" } else { '-' }
+            $staleTxt = if ($w.Contains('stale_reason') -and -not [string]::IsNullOrWhiteSpace([string]$w['stale_reason'])) { "`tstale=$($w['stale_reason'])" } else { '' }
+            $rsn = if ($w.Contains('result') -and ($w['result'] -is [System.Collections.IDictionary]) -and -not [string]::IsNullOrWhiteSpace([string]$w['result']['reason'])) { " | $($w['result']['reason'])" } else { '' }
+            Write-Output "$($w['id'])`t$($w['state'])`tpin=$pinShort`tpr=$prTxt`tcreated=$($w['created_utc'])$staleTxt$rsn"
+          }
+        }
+      }
+      exit 0
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($Cancel)) {
+      $cancelled = Cancel-Waiter -WaiterId $Cancel -Cfg $cfg -IsDryRun:$DryRun
+      if ($Json) {
+        Write-Output ($cancelled | ConvertTo-Json -Depth 12)
+      } else {
+        $committedPhase = if ($cancelled.Contains('result') -and ($cancelled['result'] -is [System.Collections.IDictionary]) -and $cancelled['result'].Contains('cancel_during_phase')) {
+          [string]$cancelled['result']['cancel_during_phase']
+        } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($committedPhase)) {
+          Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state']) phase_committed=$committedPhase (phase '$committedPhase' already committed to start; in-flight external action was not aborted)"
+        } elseif ([string]$cancelled['state'] -in @('collecting', 'relaying')) {
+          Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state']) (collecting deferred-relay results; optional look skipped)"
+        } else {
+          Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state'])"
+        }
+      }
+      exit 0
+    }
+
+    $summary = Invoke-WaiterLoop -Cfg $cfg -RunOnce:$Once -IsDryRun:$DryRun -SleepSeconds $PollSeconds -TickLimit $MaxTicks -StopWhenEmpty:$ExitWhenEmpty
+    if ($Json) {
+      Write-Output ($summary | ConvertTo-Json -Depth 6)
+    } else {
+      Write-Output "TICK total=$($summary['Total']) active=$($summary['Active']) changed=$($summary['Changed']) errors=$(@($summary['Errors']).Count)"
     }
     exit 0
+  } catch {
+    # Emit an unwrapped single-line error directly to stderr so Windows PS 5.1 and Linux pwsh 7
+    # (ConciseView 80-col headless pipes) never split or truncate CLI rejection messages.
+    $errMsg = if ($_.ErrorDetails -and -not [string]::IsNullOrWhiteSpace($_.ErrorDetails.Message)) {
+      [string]$_.ErrorDetails.Message
+    } elseif ($_.Exception -and -not [string]::IsNullOrWhiteSpace($_.Exception.Message)) {
+      [string]$_.Exception.Message
+    } else {
+      [string]$_
+    }
+    $errLoc = if ($_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber -gt 0) {
+      " (line $($_.InvocationInfo.ScriptLineNumber))"
+    } else { '' }
+    [Console]::Error.WriteLine("ERROR: $errMsg$errLoc")
+    [Console]::Error.Flush()
+    exit 1
   }
-
-  $summary = Invoke-WaiterLoop -Cfg $cfg -RunOnce:$Once -IsDryRun:$DryRun -SleepSeconds $PollSeconds -TickLimit $MaxTicks -StopWhenEmpty:$ExitWhenEmpty
-  if ($Json) {
-    Write-Output ($summary | ConvertTo-Json -Depth 6)
-  } else {
-    Write-Output "TICK total=$($summary['Total']) active=$($summary['Active']) changed=$($summary['Changed']) errors=$(@($summary['Errors']).Count)"
-  }
-  exit 0
 }

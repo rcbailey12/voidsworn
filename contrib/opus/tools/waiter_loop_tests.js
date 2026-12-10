@@ -2943,6 +2943,7 @@ try {
     }), 'utf8');
     const badDeferAdd = fx.runWaiter(['-Add', '-SpecFile', spBadDefer]);
     assert.notEqual(badDeferAdd.status, 0, 'queue.defer_tail_relay=true with relay.enabled=false must be rejected fail-closed');
+    assert.match(badDeferAdd.stderr, /^ERROR: .*defer_tail_relay=true with relay\.enabled=false/im);
     assert.match(badDeferAdd.out, /defer_tail_relay=true with relay\.enabled=false/i);
 
     // Defense-in-depth: direct Invoke-QueueStep with relay.enabled=false and defer_tail_relay=true must STILL emit ZERO OJ_DEFER_RELAY!
