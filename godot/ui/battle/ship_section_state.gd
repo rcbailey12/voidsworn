@@ -50,7 +50,8 @@ static func read(unit: Dictionary, just_lost := "") -> Array[Dictionary]:
 				short = CELLS[i] + " LOST"
 				line = "%s lost." % NAMES[i]
 		sections.append({"fraction": fraction, "lost": lost, "cell": short if lost else CELLS[i],
-			"disabled_systems": disabled_systems, "loss": line})
+			"disabled_systems": disabled_systems, "loss": line,
+			"hp": 0 if impact else int(round(float(part["hp"]))), "max": int(round(float(part["max"])))})
 	return sections
 
 

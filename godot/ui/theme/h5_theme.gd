@@ -1,0 +1,352 @@
+extends RefCounted
+## Authored H6-B target card & angular target-bracket theme assets, 9-patch beveled frames,
+## tactical icons, and real-silhouette paper-doll compositor (R570, issue 3350).
+
+const GS := preload("res://ui/theme/glass_shell.gd")
+const Icons := preload("res://ui/battle/icons/keel_icons.gd")
+
+const THEME_DIR := "res://ui/theme/h5/"
+const ICON_DIR := "res://ui/battle/icons/h5/"
+
+# Warm iron-charcoal H5/H6-B surface and section-damage palette (aligned with glass_shell.gd).
+const DECK_BASE := Color("#141210")
+const WELL_BASE := Color("#0a0908")
+const SEC_INTACT := Color("#e8e1d3")
+const SEC_DAMAGED := Color("#d89448")
+const SEC_DAMAGED_BG := Color("#6a4a27")
+const SEC_BROKEN_EDGE := Color("#a83e33")
+const SEC_INK := Color("#120f0d")
+const LOS_BG := Color("#46231e")
+
+static var _tex := {}
+static var _boxes := {}
+static var _dolls := {}
+static var _hatch_img: Image = null
+
+
+static func clear_static() -> void:
+	_tex.clear()
+	_boxes.clear()
+	_dolls.clear()
+	_hatch_img = null
+
+
+static func theme_tex(name: String, svg_scale := 2.0) -> Texture2D:
+	return _load_svg(THEME_DIR + name + ".svg", svg_scale)
+
+
+static func icon_tex(name: String, svg_scale := 2.0) -> Texture2D:
+	return _load_svg(ICON_DIR + name + ".svg", svg_scale)
+
+
+static func _load_svg(path: String, svg_scale := 2.0) -> Texture2D:
+	var key := "%s@%.1f" % [path, svg_scale]
+	if _tex.has(key):
+		return _tex[key]
+	var tex: Texture2D = null
+	if FileAccess.file_exists(path):
+		var im := Image.new()
+		if im.load_svg_from_string(FileAccess.get_file_as_string(path), svg_scale) == OK:
+			im.generate_mipmaps()
+			tex = ImageTexture.create_from_image(im)
+	if tex == null and ResourceLoader.exists(path, "Texture2D"):
+		var loaded = load(path)
+		if loaded is Texture2D:
+			tex = loaded
+	_tex[key] = tex
+	return tex
+
+
+static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_scale := 2.0, draw_center := true) -> StyleBoxTexture:
+	var key := "%s:%.1f:%.1f:%.1f:%.1f:%d" % [name, margin, pad_x, pad_y, svg_scale, 1 if draw_center else 0]
+	if _boxes.has(key):
+		return _boxes[key]
+	var sb := StyleBoxTexture.new()
+	sb.texture = theme_tex(name, svg_scale)
+	sb.draw_center = draw_center
+	sb.texture_margin_left = margin
+	sb.texture_margin_right = margin
+	sb.texture_margin_top = margin
+	sb.texture_margin_bottom = margin
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	_boxes[key] = sb
+	return sb
+
+
+static func well_box() -> StyleBoxTexture:
+	return _box("well_recessed", 10.0)
+
+
+static func card_box(pad_x := 0.0, pad_y := 0.0) -> StyleBoxTexture:
+	return _box("card_frame", 14.0, pad_x, pad_y)
+
+
+static func btn_box(state := "normal") -> StyleBoxTexture:
+	match state:
+		"hover":
+			return _box("btn_raised_hover", 10.0)
+		"pressed":
+			return _box("btn_raised_pressed", 10.0)
+		_:
+			return _box("btn_raised", 10.0)
+
+
+static func chip_box() -> StyleBoxTexture:
+	return _box("chip_stat", 8.0)
+
+
+static func los_box() -> StyleBoxTexture:
+	return _box("badge_los", 8.0)
+
+
+static func target_brackets_box(firing := false) -> StyleBoxTexture:
+	return _box("target_brackets_fire" if firing else "target_brackets", 15.0, 0.0, 0.0, 1.0, false)
+
+
+static func shield_bar_track_box() -> StyleBoxTexture:
+	return _box("shield_bar_track", 4.0)
+
+
+static func shield_bar_fill_box() -> StyleBoxTexture:
+	return _box("shield_bar_fill", 4.0)
+
+
+static func section_plate_box() -> StyleBoxTexture:
+	return _box("section_plate", 4.0)
+
+
+static func _hatch() -> Image:
+	if _hatch_img == null:
+		var im := Image.new()
+		var p := THEME_DIR + "breach_hatch.svg"
+		if FileAccess.file_exists(p) and im.load_svg_from_string(FileAccess.get_file_as_string(p), 1.0) == OK:
+			im.convert(Image.FORMAT_RGBA8)
+			_hatch_img = im
+		else:
+			im = Image.create(32, 32, false, Image.FORMAT_RGBA8)
+			im.fill(Color("#260e0d"))
+			_hatch_img = im
+	return _hatch_img
+
+
+static func _source_silhouette_image(code: String) -> Image:
+	var use_code := code if code != "" else "V15_37"
+	# Prefer top-down silhouettes (H5/H6-B paper-doll) so ships never show side profiles.
+	var top_candidates := [
+		Icons.DIR + "ships_top/" + use_code + ".png",
+		Icons.DIR + "ships_top/V15_37.png",
+	]
+	for p: String in top_candidates:
+		if FileAccess.file_exists(p):
+			var raw := Image.new()
+			if raw.load_png_from_buffer(FileAccess.get_file_as_bytes(p)) == OK and not raw.is_empty():
+				raw.convert(Image.FORMAT_RGBA8)
+				return raw
+		if ResourceLoader.exists(p, "Texture2D"):
+			var loaded = load(p)
+			if loaded is Texture2D:
+				var im := (loaded as Texture2D).get_image()
+				if im != null and not im.is_empty():
+					im = im.duplicate()
+					if im.is_compressed():
+						im.decompress()
+					im.convert(Image.FORMAT_RGBA8)
+					return im
+	var tex := Icons.silhouette(use_code)
+	if tex != null:
+		var im := tex.get_image()
+		if im != null and not im.is_empty():
+			im = im.duplicate()
+			if im.is_compressed():
+				im.decompress()
+			im.convert(Image.FORMAT_RGBA8)
+			return im
+	var png_path := Icons.DIR + "ships/" + use_code + ".png"
+	if not FileAccess.file_exists(png_path):
+		png_path = Icons.DIR + "ships/V15_37.png"
+	if FileAccess.file_exists(png_path):
+		var raw := Image.new()
+		if raw.load_png_from_buffer(FileAccess.get_file_as_bytes(png_path)) == OK:
+			raw.convert(Image.FORMAT_RGBA8)
+			return raw
+	return null
+
+
+## Builds cached silhouette-accurate textures for a ship paper-doll (zero circles or shield halos):
+## - zones: {"prow", "mid", "eng"} white masks clipped to the ship's own silhouette
+## - broken: {"prow", "mid", "eng"} authored breach-hatch fill with crimson edge
+## - aspect: width / height of the padded image
+static func paper_doll(code: String, flip_x := false) -> Dictionary:
+	var use_code := code if code != "" else "V15_37"
+	var key := "%s:%d" % [use_code, 1 if flip_x else 0]
+	if _dolls.has(key):
+		return _dolls[key]
+	var src := _source_silhouette_image(use_code)
+	if src == null:
+		return {}
+	# Normalize silhouette resolution to ~220 px wide so outline dilation is uniform across all hulls.
+	var target_w := 220
+	var target_h := maxi(36, roundi(float(src.get_height()) * target_w / maxf(1.0, float(src.get_width()))))
+	src.resize(target_w, target_h, Image.INTERPOLATE_LANCZOS)
+	if flip_x:
+		src.flip_x()
+	var pad := 14
+	var w := target_w + pad * 2
+	var h := target_h + pad * 2
+	var mask := PackedByteArray()
+	mask.resize(w * h)
+	var base_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in target_h:
+		for x in target_w:
+			var a := src.get_pixel(x, y).a
+			if a > 0.12:
+				var px_x := x + pad
+				var px_y := y + pad
+				mask[px_y * w + px_x] = int(clampf(a * 255.0, 0.0, 255.0))
+				base_img.set_pixel(px_x, px_y, Color(1.0, 1.0, 1.0, a))
+
+	# Section X splits inside the hull bounds [pad, pad + target_w].
+	# Right-pointing (player): ENG left, MID center, PROW right.
+	# Left-pointing (target): PROW left, MID center, ENG right.
+	var cut1 := pad + int(round(target_w * 0.34))
+	var cut2 := pad + int(round(target_w * 0.66))
+	var seam := 2
+	var zone_imgs := {
+		"eng": Image.create(w, h, false, Image.FORMAT_RGBA8),
+		"mid": Image.create(w, h, false, Image.FORMAT_RGBA8),
+		"prow": Image.create(w, h, false, Image.FORMAT_RGBA8),
+	}
+	var broken_imgs := {
+		"eng": Image.create(w, h, false, Image.FORMAT_RGBA8),
+		"mid": Image.create(w, h, false, Image.FORMAT_RGBA8),
+		"prow": Image.create(w, h, false, Image.FORMAT_RGBA8),
+	}
+	var hatch := _hatch()
+	var hw := hatch.get_width()
+	var hh := hatch.get_height()
+	var zone_x0 := {"eng": pad + target_w, "mid": pad + target_w, "prow": pad + target_w}
+	var zone_x1 := {"eng": pad, "mid": pad, "prow": pad}
+	var zone_y0 := {"eng": pad + target_h, "mid": pad + target_h, "prow": pad + target_h}
+	var zone_y1 := {"eng": pad, "mid": pad, "prow": pad}
+	var zone_col_h := {"eng": PackedInt32Array(), "mid": PackedInt32Array(), "prow": PackedInt32Array()}
+	for zk in ["eng", "mid", "prow"]:
+		var arr: PackedInt32Array = zone_col_h[zk]
+		arr.resize(w)
+		zone_col_h[zk] = arr
+	for y in range(pad, pad + target_h):
+		for x in range(pad, pad + target_w):
+			var ma := float(mask[y * w + x]) / 255.0
+			if ma <= 0.0:
+				continue
+			# Leave a crisp bulkhead seam between hull zones.
+			if abs(x - cut1) < seam or abs(x - cut2) < seam:
+				continue
+			var zk := ""
+			if flip_x:
+				zk = "prow" if x < cut1 else ("mid" if x < cut2 else "eng")
+			else:
+				zk = "eng" if x < cut1 else ("mid" if x < cut2 else "prow")
+			if x < int(zone_x0[zk]):
+				zone_x0[zk] = x
+			if x > int(zone_x1[zk]):
+				zone_x1[zk] = x
+			if y < int(zone_y0[zk]):
+				zone_y0[zk] = y
+			if y > int(zone_y1[zk]):
+				zone_y1[zk] = y
+			if ma > 0.5:
+				var col_arr: PackedInt32Array = zone_col_h[zk]
+				col_arr[x] += 1
+				zone_col_h[zk] = col_arr
+			(zone_imgs[zk] as Image).set_pixel(x, y, Color(1.0, 1.0, 1.0, ma))
+			var edge := false
+			for ox: int in [-2, 0, 2]:
+				for oy: int in [-2, 0, 2]:
+					if ox == 0 and oy == 0:
+						continue
+					var nx: int = x + ox
+					var ny: int = y + oy
+					if nx < 0 or ny < 0 or nx >= w or ny >= h or mask[ny * w + nx] < 64:
+						edge = true
+						break
+				if edge:
+					break
+			var bc := SEC_BROKEN_EDGE if edge else hatch.get_pixel(x % hw, y % hh)
+			(broken_imgs[zk] as Image).set_pixel(x, y, Color(bc.r, bc.g, bc.b, ma))
+
+	var zone_rects := {}
+	var zone_centers := {}
+	var zone_solid := {}
+	for zk in ["eng", "mid", "prow"]:
+		var zx0 := int(zone_x0[zk])
+		var zx1 := int(zone_x1[zk])
+		var zy0 := int(zone_y0[zk])
+		var zy1 := int(zone_y1[zk])
+		if zx1 <= zx0 or zy1 <= zy0:
+			var idx := (0 if zk == "prow" else (1 if zk == "mid" else 2)) if flip_x else (0 if zk == "eng" else (1 if zk == "mid" else 2))
+			zx0 = pad + int(round(target_w * (idx / 3.0)))
+			zx1 = pad + int(round(target_w * ((idx + 1) / 3.0)))
+			zy0 = pad
+			zy1 = pad + target_h
+		zone_rects[zk] = Rect2(
+			float(zx0) / float(w),
+			float(zy0) / float(h),
+			float(maxi(1, zx1 - zx0 + 1)) / float(w),
+			float(maxi(1, zy1 - zy0 + 1)) / float(h))
+		var col_arr: PackedInt32Array = zone_col_h[zk]
+		var wsum := 0.0
+		var xsum := 0.0
+		var max_h := 0
+		for x in range(zx0, zx1 + 1):
+			var ch := int(col_arr[x])
+			if ch > max_h:
+				max_h = ch
+			if ch > 0:
+				var wt := float(ch * ch)
+				wsum += wt
+				xsum += float(x) * wt
+		var cx_px := (xsum / wsum) if wsum > 0.0 else (float(zx0 + zx1) * 0.5)
+		var cy_px := float(zy0 + zy1) * 0.5
+		zone_centers[zk] = Vector2(cx_px / float(w), cy_px / float(h))
+		# Measure hull mask coverage in the central label band around (cx_px, cy_px).
+		var box_rx := maxi(10, int(round((zx1 - zx0) * 0.28)))
+		var box_ry := maxi(8, int(round(float(target_h) * 0.18)))
+		var covered := 0
+		var total := 0
+		for py in range(maxi(0, int(round(cy_px)) - box_ry), mini(h, int(round(cy_px)) + box_ry + 1)):
+			for px_i in range(maxi(zx0, int(round(cx_px)) - box_rx), mini(zx1 + 1, int(round(cx_px)) + box_rx + 1)):
+				total += 1
+				if mask[py * w + px_i] >= 180:
+					covered += 1
+		zone_solid[zk] = total > 0 and (float(covered) / float(total)) >= 0.88 and max_h >= maxi(22, int(round(target_h * 0.42)))
+
+	var zones := {}
+	var broken := {}
+	for zk in ["eng", "mid", "prow"]:
+		var zi: Image = zone_imgs[zk]
+		zi.generate_mipmaps()
+		zones[zk] = ImageTexture.create_from_image(zi)
+		var bi: Image = broken_imgs[zk]
+		bi.generate_mipmaps()
+		broken[zk] = ImageTexture.create_from_image(bi)
+	base_img.generate_mipmaps()
+	var result := {
+		"base": ImageTexture.create_from_image(base_img),
+		"zones": zones,
+		"broken": broken,
+		"aspect": float(w) / maxf(1.0, float(h)),
+		"cut1_frac": float(cut1) / float(w),
+		"cut2_frac": float(cut2) / float(w),
+		"pad_frac": float(pad) / float(w),
+		"hull_frac": Rect2(float(pad) / float(w), float(pad) / float(h), float(target_w) / float(w), float(target_h) / float(h)),
+		"zone_rects": zone_rects,
+		"zone_centers": zone_centers,
+		"zone_solid": zone_solid,
+	}
+	_dolls[key] = result
+	return result
