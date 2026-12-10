@@ -455,6 +455,49 @@ test('6e. Upgrading one event in registry.json does NOT invalidate unrelated fro
   });
 });
 
+test('7a. Artoo regression: 512x512 RGBA flipbook with only 1 of 16 tiles opaque (mean 6.25%, peak 100%) FAILS exit 1', () => {
+  const oneTilePng = makePng(512, 512, 6, (x, y) => {
+    if (x < 128 && y < 128) return [255, 220, 120, 255];
+    return [0, 0, 0, 0];
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/one_tile_only_color.png', oneTilePng);
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 1, res.output);
+    assert.match(res.output, /sparse flipbook active_tiles=1\/16/i, res.output);
+  });
+});
+
+test('7b. Flipbook with intentional blank lead-in and fade frames (12 of 16 active tiles) PASSES exit 0', () => {
+  const leadFadePng = makePng(512, 512, 6, (x, y) => {
+    const col = Math.floor(x / 128);
+    const row = Math.floor(y / 128);
+    const tileIdx = row * 4 + col;
+    if (tileIdx < 2 || tileIdx >= 14) return [0, 0, 0, 0];
+    const lx = x % 128;
+    const ly = y % 128;
+    if (lx >= 32 && lx < 96 && ly >= 32 && ly < 96) return [255, 190, 90, 240];
+    return [0, 0, 0, 0];
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/weapons/lead_fade_color.png', leadFadePng);
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 0, res.output);
+  });
+});
+
+test('7c. Non-animated *_surface.png with localized pattern (only 2 of 16 cells bright, mean 12.5%) PASSES exit 0', () => {
+  const surfPng = makePng(512, 512, 2, (x, y) => {
+    if (x < 256 && y < 128) return [200, 160, 110];
+    return [0, 0, 0];
+  });
+  withFixture(root => {
+    writeFixtureFile(root, 'godot/fx/atlases/shields/custom_surface.png', surfPng);
+    const res = runCli(root, 'none');
+    assert.equal(res.status, 0, res.output);
+  });
+});
+
 console.log('---');
 if (failed > 0) {
   console.log(`FAIL: vfx_bake_quality_lint_tests had ${failed} failure(s) of ${passed + failed}`);

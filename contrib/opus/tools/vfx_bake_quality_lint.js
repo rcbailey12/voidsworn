@@ -31,6 +31,8 @@ const MIN_SHEET_PX = 512; // 4x4 grid * 128px tile = 512px (rejects <= 256x256 /
 const MIN_RESOLUTION = 128;
 const MIN_CYCLES_SAMPLES = 16;
 const MIN_COVERAGE_PCT = 5.0;
+const MIN_ACTIVE_TILE_PCT = 1.0;
+const MIN_ACTIVE_TILE_RATIO = 0.5; // >= 8 of 16 tiles on a 4x4 sheet (allows lead-in/fade blanks)
 const ALPHA_THRESHOLD = 16;
 const RGB_THRESHOLD = 12;
 const OPAQUE_ALPHA_FLOOR = 250;
@@ -293,13 +295,17 @@ function measurePngCoverage(png, forceRgbMode = false) {
   const meanPct = (active / total) * 100;
   let peakTilePct = meanPct;
   let nonemptyTiles = meanPct >= 0.5 ? 1 : 0;
+  let activeTiles = meanPct >= MIN_ACTIVE_TILE_PCT ? 1 : 0;
+  const totalTiles = canGrid ? 16 : 1;
   if (canGrid && tileCounts) {
     peakTilePct = 0;
     nonemptyTiles = 0;
+    activeTiles = 0;
     for (let t = 0; t < 16; t++) {
       const pct = (tileCounts[t] / tilePixels) * 100;
       if (pct > peakTilePct) peakTilePct = pct;
       if (pct >= 0.5) nonemptyTiles++;
+      if (pct >= MIN_ACTIVE_TILE_PCT) activeTiles++;
     }
   }
 
@@ -309,11 +315,14 @@ function measurePngCoverage(png, forceRgbMode = false) {
     colorType,
     bitDepth: png.bitDepth,
     mode: useAlpha ? 'alpha' : 'rgb',
+    canGrid,
+    totalTiles,
     minAlpha,
     maxAlpha,
     meanPct,
     peakTilePct,
     nonemptyTiles,
+    activeTiles,
   };
 }
 
@@ -355,6 +364,15 @@ function analyzePngBuffer(relPath, buf) {
       `low coverage mean=${metrics.meanPct.toFixed(2)}% peak_tile=${metrics.peakTilePct.toFixed(2)}% ` +
       `(${metrics.mode}) < ${MIN_COVERAGE_PCT.toFixed(1)}% min`
     );
+  }
+  if (role === 'flipbook' && metrics.canGrid) {
+    const minActive = Math.max(2, Math.ceil(metrics.totalTiles * MIN_ACTIVE_TILE_RATIO));
+    if (metrics.activeTiles < minActive) {
+      violations.push(
+        `sparse flipbook active_tiles=${metrics.activeTiles}/${metrics.totalTiles} ` +
+        `(< ${minActive} min at >=${MIN_ACTIVE_TILE_PCT.toFixed(1)}% tile fill)`
+      );
+    }
   }
 
   return {
