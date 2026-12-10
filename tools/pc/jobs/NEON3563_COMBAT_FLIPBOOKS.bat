@@ -1,0 +1,96 @@
+@echo off
+rem PC_GPU_QUEUE=staged 1 4
+rem Issue 3563 Workstream 2 (Stage 1 raw flipbook sign-off before Godot wiring):
+rem Bakes all 7 combat VFX flipbooks (or a validated comma-separated subset) at 512px tiles
+rem (2048x2048 4x4 atlases) on the RTX 5080 via OPTIX/CUDA Cycles + CPU Mantaflow sims, packs
+rem color/flow/thickness/normal atlases + <=720px contact strips + 1:1 512px key-frame crops,
+rem and publishes ONLY to an immutable run folder under board\combat_vfx_3563_stage1\runs\<leaf>
+rem with latest_run.txt pointing at that exact run folder (zero shared-latest overlay, zero edits
+rem to godot/fx/ until Ryan signs off Stage 1).
+rem
+rem Usage:
+rem   NEON3563_COMBAT_FLIPBOOKS.bat <40-character hex commit> [comma-separated asset subset]
+setlocal EnableExtensions DisableDelayedExpansion
+set "JOB=neon3563combat"
+set "LABEL=3563"
+set "TOOLS=blender pil"
+set "PIN_NEW=%~1"
+set "ASSETS=%~2"
+
+powershell.exe -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$') { exit 2 }"
+if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit /b 2)
+
+set "NEED_SIM=1"
+set "ASSET_ARG="
+if not defined ASSETS goto assets_ok
+powershell.exe -NoProfile -Command "$valid = @('wpn_impact_kinetic_core','wpn_impact_energy_core','wpn_muzzle_flash_heavy','wpn_trail_exhaust_plume','heavy_hit_breach_plume','shield_impact_ripple','shield_break_shatter'); $parts = @($env:ASSETS.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }); if ($parts.Count -eq 0) { exit 2 }; foreach ($p in $parts) { if ($valid -notcontains $p) { exit 2 } }"
+if errorlevel 1 (echo FAILED: invalid asset list "%ASSETS%" & exit /b 2)
+set "ASSET_ARG=--assets %ASSETS%"
+set "NEED_SIM=0"
+powershell.exe -NoProfile -Command "if ((',' + $env:ASSETS + ',') -match ',(wpn_trail_exhaust_plume|heavy_hit_breach_plume),') { exit 0 } else { exit 1 }"
+if not errorlevel 1 set "NEED_SIM=1"
+:assets_ok
+
+rem Blender-only bake: no Godot launch, so a CPU slot checkout is enough; the GPU render step claims shared GPU via tmo.
+set "OJ_SLOTS=1"
+set "OJ_SLOT_KIND=cpu"
+set "OJ_LEAN_SLOT=1"
+set "OJ_SHARED_WORLD=1"
+set "OJ_TEMPLATE_DEFAULTS=1"
+
+set "VT=%USERPROFILE%\Downloads\voidsworn_test"
+set "HEAD="
+if defined OPUS_JOB_HEAD if not "%OPUS_JOB_HEAD_PREMERGE%"=="1" (echo FAILED: OPUS_JOB_HEAD is only for a pre-merge smoke & exit /b 2)
+if "%OPUS_JOB_HEAD_PREMERGE%"=="1" set "HEAD=%OPUS_JOB_HEAD%"
+set "TLV="
+if not defined HEAD if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
+if not defined HEAD if defined TLV set "HEAD=%VT%\tools_live\%TLV%\pc\jobs\opus_job_head.bat"
+if not defined HEAD (echo FAILED: no tools_live\current.txt & exit /b 2)
+if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
+call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
+if errorlevel 1 exit /b %ERRORLEVEL%
+
+call :bake %PIN_NEW%
+call "%HEAD%" tail
+exit /b %ERRORLEVEL%
+
+:bake
+call "%HEAD%" checkout new %1
+if errorlevel 1 exit /b 1
+if not exist "%OJ_REPO%\tools\blender\vfx\combat_vfx_3563\bake_combat_vfx.py" (call "%JW%" fail "commit %1 has no combat_vfx_3563 builder" & exit /b 1)
+set "B=%OJ_OUT%\bake"
+set "P=%OJ_OUT%\pack"
+set "BOARD_ROOT=%VT%\board\combat_vfx_3563_stage1"
+set "BOARD_RUN=%BOARD_ROOT%\runs\%OJ_LEAF%"
+set "PYTHONDONTWRITEBYTECODE=1"
+set "OMP_NUM_THREADS=4"
+pushd "%OJ_REPO%"
+
+if not "%NEED_SIM%"=="1" goto render_step
+set "PC_GPU_MODE=none"
+set "JW_STEP=combat vfx Mantaflow sim CPU" & set "JW_EXPECT=%B%\sim_receipt.json" & call "%JW%" run 3600 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase sim %ASSET_ARG% > "%OJ_OUT%\sim.txt" 2>&1
+if errorlevel 1 (popd & exit /b 1)
+
+:render_step
+set "PC_GPU_SHARED_WHY=Stage 1 combat VFX 512px flipbook bake on RTX 5080 times nothing so it shares the GPU"
+set "PC_GPU_MODE=shared"
+set "PC_GPU_WEIGHT=2"
+set "JW_STEP=combat vfx Cycles render GPU" & set "JW_EXPECT=%B%\bake.json" & call "%JW%" run 7200 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase render --tile 512 --samples 32 %ASSET_ARG% > "%OJ_OUT%\render.txt" 2>&1
+if errorlevel 1 (set "PC_GPU_MODE=" & set "PC_GPU_WEIGHT=" & set "PC_GPU_SHARED_WHY=" & popd & exit /b 1)
+set "PC_GPU_MODE="
+set "PC_GPU_WEIGHT="
+set "PC_GPU_SHARED_WHY="
+
+set "PC_GPU_MODE=none"
+set "JW_STEP=combat vfx pack and quality gate" & set "JW_EXPECT=%P%\bake_manifest.json;%P%\quality_report.json" & call "%JW%" run 1800 "%JW_PIL%" -B tools/blender/vfx/combat_vfx_3563/pack_and_sheets.py "%B%" "%P%" %ASSET_ARG% > "%OJ_OUT%\pack.txt" 2>&1
+if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
+set "PC_GPU_MODE="
+
+if not exist "%BOARD_ROOT%\runs" mkdir "%BOARD_ROOT%\runs"
+if exist "%BOARD_RUN%" (call "%JW%" fail "immutable board run folder already exists: %BOARD_RUN%" & popd & exit /b 1)
+call "%JW%" copy "%P%" "%BOARD_RUN%" "%OJ_OUT%\copy_board.txt"
+if errorlevel 1 (popd & exit /b 1)
+> "%BOARD_ROOT%\latest_run.txt" echo %BOARD_RUN%
+call "%JW%" note "Stage 1 immutable run published to %BOARD_RUN% and recorded in latest_run.txt"
+popd
+exit /b 0

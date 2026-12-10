@@ -1,0 +1,436 @@
+'use strict';
+// Issue 3563 Workstream 2 (Stage 1): CI & isolated TEMP verification for combat_vfx_3563 builders,
+// anti-stub provenance/framing gate, full-vs-subset pack scope, staged RTX 5080 job bat, and
+// live Blender 4.5 CPU selftest (64px samples=2 in TEMP, PC_RUNNER_TEST=1, PC_GPU_MODE=none).
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '../../..');
+const VFX_DIR = path.join(ROOT, 'tools', 'blender', 'vfx', 'combat_vfx_3563');
+const BAT_PATH = path.join(ROOT, 'tools', 'pc', 'jobs', 'NEON3563_COMBAT_FLIPBOOKS.bat');
+const SELFTEST_PY = path.join(VFX_DIR, 'selftest_3563.py');
+const jobBatLint = require('./job_bat_lint.js');
+const soloStepsLint = require(path.join(ROOT, 'tools', 'pc', 'solo_steps_lint.js'));
+
+const TEST_ENV = {
+  ...process.env,
+  PC_RUNNER_TEST: '1',
+  PC_GPU_MODE: 'none',
+  PYTHONDONTWRITEBYTECODE: '1',
+};
+
+const ASSET_ORDER = [
+  'wpn_impact_kinetic_core',
+  'wpn_impact_energy_core',
+  'wpn_muzzle_flash_heavy',
+  'wpn_trail_exhaust_plume',
+  'heavy_hit_breach_plume',
+  'shield_impact_ripple',
+  'shield_break_shatter',
+];
+
+let passed = 0;
+let failed = 0;
+
+function check(label, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('PASS ' + label);
+  } catch (err) {
+    failed++;
+    console.error('FAIL ' + label + ': ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+function findBlenderExe() {
+  const candidates = [];
+  if (process.env.BLENDER_EXE) candidates.push(process.env.BLENDER_EXE);
+  const home = process.env.USERPROFILE || os.homedir();
+  const vtBlender = path.join(home, 'Downloads', 'voidsworn_test', 'blender');
+  if (fs.existsSync(vtBlender)) {
+    try {
+      for (const entry of fs.readdirSync(vtBlender, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          const exe = path.join(vtBlender, entry.name, 'blender.exe');
+          if (fs.existsSync(exe)) candidates.push(exe);
+        }
+      }
+    } catch {
+      // Ignore unreadable directories.
+    }
+  }
+  candidates.push('C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe');
+  for (const cand of candidates) {
+    if (cand && fs.existsSync(cand)) return cand;
+  }
+  const probe = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', ['blender'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+  });
+  if (!probe.error && probe.status === 0) {
+    const first = (probe.stdout || '').split(/\r?\n/).map(s => s.trim()).find(Boolean);
+    if (first && fs.existsSync(first)) return first;
+  }
+  return null;
+}
+
+function findPythonWithPil(blenderExe) {
+  const candidates = [];
+  if (blenderExe) {
+    const bDir = path.dirname(blenderExe);
+    const bundled = path.join(bDir, '4.5', 'python', 'bin', process.platform === 'win32' ? 'python.exe' : 'python3');
+    if (fs.existsSync(bundled)) candidates.push(bundled);
+  }
+  candidates.push(process.platform === 'win32' ? 'python' : 'python3', 'python');
+  for (const exe of candidates) {
+    const r = spawnSync(exe, ['-c', 'import PIL, numpy; print("OK")'], {
+      env: TEST_ENV,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+    });
+    if (!r.error && r.status === 0 && (r.stdout || '').includes('OK')) {
+      return exe;
+    }
+  }
+  return null;
+}
+
+function runPython(pyExe, code, extraArgs = []) {
+  const r = spawnSync(pyExe, ['-B', '-c', code, ...extraArgs], {
+    cwd: ROOT,
+    env: TEST_ENV,
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: 60000,
+  });
+  assert.ifError(r.error);
+  return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
+}
+
+const blenderExe = findBlenderExe();
+const pyExe = findPythonWithPil(blenderExe);
+
+// ------------------------------------------------------------------ 1. Python syntax, dash hygiene, and static code standards
+check('all combat_vfx_3563 Python modules compile cleanly and follow O(1)/addon/dash standards', () => {
+  assert.ok(pyExe, 'Python with PIL and numpy is required for combat_vfx_3563 tests');
+  const pyFiles = fs.readdirSync(VFX_DIR).filter(f => f.endsWith('.py')).sort();
+  assert.ok(pyFiles.length >= 9, `expected >= 9 python modules in combat_vfx_3563, got ${pyFiles.length}`);
+
+  const astAuditScript = [
+    'import ast, py_compile, sys',
+    'for p in sys.argv[1:]:',
+    '    py_compile.compile(p, doraise=True)',
+    '    tree = ast.parse(open(p, encoding="utf-8").read(), filename=p)',
+    '    for node in ast.walk(tree):',
+    '        if isinstance(node, ast.Call):',
+    '            fn = node.func',
+    '            name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")',
+    '            if name in ("purge_unused_data", "orphans_purge"):',
+    '                raise AssertionError(f"{p}:{node.lineno} calls forbidden global purge {name}()")',
+    '        if isinstance(node, (ast.For, ast.While)):',
+    '            for sub in ast.walk(node):',
+    '                if isinstance(sub, (ast.Import, ast.ImportFrom)):',
+    '                    raise AssertionError(f"{p}:{sub.lineno} has inline import inside loop")',
+    'print("COMPILED_AND_AUDITED", len(sys.argv) - 1)',
+  ].join('\n');
+  const fullPaths = pyFiles.map(f => path.join(VFX_DIR, f));
+  const res = runPython(pyExe, astAuditScript, fullPaths);
+  assert.equal(res.status, 0, 'py_compile / AST audit failed:\n' + res.stdout + res.stderr);
+
+  const allCheckedFiles = [...fullPaths, BAT_PATH, __filename];
+  const badDashes = /[\u2014\u2013]/;
+  for (const file of allCheckedFiles) {
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.equal(badDashes.test(raw), false, `em/en dash found in ${path.relative(ROOT, file)}`);
+  }
+
+  for (const file of fullPaths) {
+    const src = fs.readFileSync(file, 'utf8');
+    const base = path.basename(file);
+    assert.equal(/\baddons\s*\[\s*["']cycles["']\s*\]/.test(src), false, `${base} must use addons.get("cycles") safely`);
+    if (base !== 'selftest_3563.py') {
+      assert.equal(/godot\/fx\/atlases/.test(src), false, `${base} must not touch live godot/fx/atlases in Stage 1`);
+    }
+  }
+});
+
+// ------------------------------------------------------------------ 2. Staged PC GPU job bat lint & immutable folder contract
+check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/BOM, and immutable folder contract', () => {
+  const buf = fs.readFileSync(BAT_PATH);
+  assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, 'bat must be BOM-free');
+  const text = buf.toString('utf8');
+  assert.equal(/(?<!\r)\n/.test(text), false, 'bat must have CRLF line endings only');
+
+  const lines = text.split('\r\n');
+  assert.equal(lines[0], '@echo off', 'line 1 must be @echo off');
+  assert.equal(lines[1], 'rem PC_GPU_QUEUE=staged 1 4', 'line 2 must be rem PC_GPU_QUEUE=staged 1 4');
+
+  const jbl = jobBatLint.lintFiles([BAT_PATH], { preQueue: true, runSoloSteps: true });
+  assert.deepEqual(jbl.problems, [], 'job_bat_lint reported problems:\n' + jbl.problems.join('\n'));
+
+  const ssl = soloStepsLint.lintFiles([BAT_PATH]);
+  assert.deepEqual(ssl, [], 'solo_steps_lint reported problems:\n' + ssl.join('\n'));
+
+  assert.match(text, /opus_job_head\.bat/i, 'must use tools_live opus_job_head.bat');
+  assert.match(text, /set "PC_GPU_MODE=none"/i, 'must set PC_GPU_MODE=none for CPU sim and pack steps');
+  assert.match(text, /set "PC_GPU_MODE=shared"/i, 'must set PC_GPU_MODE=shared for GPU render step');
+  assert.match(text, /set "PC_GPU_WEIGHT=2"/i, 'must set PC_GPU_WEIGHT=2 for Cycles GPU render step');
+  assert.match(text, /set "PC_GPU_SHARED_WHY=.+"/i, 'must declare PC_GPU_SHARED_WHY');
+  assert.match(
+    text,
+    /set "BOARD_ROOT=%VT%\\board\\combat_vfx_3563_stage1"/i,
+    'must target board\\combat_vfx_3563_stage1'
+  );
+  assert.match(
+    text,
+    /set "BOARD_RUN=%BOARD_ROOT%\\runs\\%OJ_LEAF%"/i,
+    'must copy only into immutable runs\\%OJ_LEAF% folder'
+  );
+  assert.match(
+    text,
+    /> "%BOARD_ROOT%\\latest_run\.txt" echo %BOARD_RUN%/i,
+    'must record immutable run path into latest_run.txt'
+  );
+  // Zero shared-latest overlay copies!
+  const copyLines = lines.filter(l => /%JW%"\s+copy\b|\brobocopy\b/i.test(l) && !/^\s*rem\b/i.test(l));
+  assert.equal(copyLines.length, 1, 'expected exactly one copy command (immutable run folder only)');
+  assert.equal(/\\latest\b/i.test(copyLines[0]), false, 'must NOT overlay onto a shared latest folder');
+});
+
+// ------------------------------------------------------------------ 3. Anti-stub provenance & peak framing gate fixtures
+check('quality_gate rejects cpu-smoke, placeholder, CPU backend, dots, border clipping, static frames, and accepts valid sequences', () => {
+  const pyCode = `
+import json, math, sys
+from pathlib import Path
+import numpy as np
+
+sys.path.insert(0, str(Path(${JSON.stringify(ROOT)}) / "tools/blender/vfx"))
+from combat_vfx_3563 import quality_gate as QG
+
+def make_valid_frames(tile=64):
+    yy, xx = np.indices((tile, tile))
+    c = (tile - 1) * 0.5
+    frames = []
+    for f in range(16):
+        u = f / 15.0
+        r = tile * (0.14 + 0.21 * math.sin(u * math.pi * 0.85))
+        dist = np.hypot(xx - c, yy - c)
+        alpha = np.clip((1.0 - (dist / max(r, 1.0)) ** 2) * (0.4 + 0.6 * (1.0 - 0.5 * u)), 0.0, 1.0)
+        alpha[dist > tile * 0.36] = 0.0
+        rgb = np.stack([
+            np.clip(0.95 - 0.2 * u, 0.0, 1.0) * (alpha > 0.05),
+            np.clip(0.65 + 0.2 * u, 0.0, 1.0) * (alpha > 0.05),
+            np.clip(0.90, 0.0, 1.0) * (alpha > 0.05),
+        ], axis=-1)
+        rgba = np.uint8(np.clip(np.dstack([rgb, alpha]) * 255.0, 0, 255))
+        frames.append(rgba)
+    return frames
+
+valid_frames = make_valid_frames()
+gpu_rec = {
+    "asset_id": "wpn_impact_kinetic_core",
+    "mode": "optix-full",
+    "status": "baked",
+    "render_backend": "OPTIX",
+    "render_devices": ["NVIDIA GeForce RTX 5080"],
+    "sim_solver": "none",
+}
+
+ok = QG.evaluate_sequence("wpn_impact_kinetic_core", valid_frames, gpu_rec, allow_cpu_selftest=False)
+assert ok["passed"], f"Expected valid sequence to pass: {ok['failures']}"
+assert ok["gate_scope"] == "peak_anti_stub_pass"
+assert "peak" in ok["gate_note"].lower() and "55-80%" in ok["gate_note"]
+
+# 1. cpu-smoke rejected
+r1 = QG.evaluate_sequence("x", valid_frames, {**gpu_rec, "mode": "cpu-smoke"}, allow_cpu_selftest=False)
+assert not r1["passed"] and any("cpu-smoke" in e for e in r1["failures"]), r1["failures"]
+
+# 2. placeholder status rejected
+r2 = QG.evaluate_sequence("x", valid_frames, {**gpu_rec, "status": "placeholder"}, allow_cpu_selftest=False)
+assert not r2["passed"] and any("placeholder" in e for e in r2["failures"]), r2["failures"]
+
+# 3. CPU backend rejected without allow_cpu_selftest
+r3 = QG.evaluate_sequence("x", valid_frames, {**gpu_rec, "render_backend": "CPU", "render_devices": ["CPU"]}, allow_cpu_selftest=False)
+assert not r3["passed"] and any("not GPU" in e or "CPU" in e for e in r3["failures"]), r3["failures"]
+
+# 4. Tiny dot stub (0.3% area) rejected
+dot_frames = []
+for f in range(16):
+    arr = np.zeros((64, 64, 4), dtype=np.uint8)
+    arr[31:33, 31:33, :] = 255
+    dot_frames.append(arr)
+r4 = QG.evaluate_sequence("x", dot_frames, gpu_rec, allow_cpu_selftest=False)
+assert not r4["passed"] and any("peak bbox too small" in e for e in r4["failures"]) and any("peak visible area too low" in e for e in r4["failures"]), r4["failures"]
+
+# 5. Border clipping rejected
+clip_frames = [fr.copy() for fr in valid_frames]
+clip_frames[4][0, 32, 3] = 40
+r5 = QG.evaluate_sequence("x", clip_frames, gpu_rec, allow_cpu_selftest=False)
+assert not r5["passed"] and any("border clipping" in e for e in r5["failures"]), r5["failures"]
+
+# 6. Static zero-motion sequence rejected
+static_frames = [valid_frames[6].copy() for _ in range(16)]
+r6 = QG.evaluate_sequence("x", static_frames, gpu_rec, allow_cpu_selftest=False)
+assert not r6["passed"] and any("temporal motion delta" in e for e in r6["failures"]), r6["failures"]
+
+# 7. Single-frame / 15-empty-tile flipbook rejected
+sparse_frames = [np.zeros((64, 64, 4), dtype=np.uint8) for _ in range(16)]
+sparse_frames[3] = valid_frames[6].copy()
+r7 = QG.evaluate_sequence("x", sparse_frames, gpu_rec, allow_cpu_selftest=False)
+assert not r7["passed"] and any("insufficient active frames" in e for e in r7["failures"]), r7["failures"]
+
+print("QUALITY_GATE_ALL_OK")
+`;
+  const res = runPython(pyExe, pyCode);
+  assert.equal(res.status, 0, 'quality_gate fixture failed:\n' + res.stdout + res.stderr);
+  assert.match(res.stdout, /QUALITY_GATE_ALL_OK/);
+});
+
+// ------------------------------------------------------------------ 4. Full-vs-subset pack scope fixtures
+check('pack_and_sheets enforces full 7/7 requirement, partial subset labeling, <= 720px strips, and 1:1 crops', () => {
+  const pyCode = `
+import json, math, sys, tempfile
+from pathlib import Path
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(Path(${JSON.stringify(ROOT)}) / "tools/blender/vfx"))
+from combat_vfx_3563 import pack_and_sheets as PS
+from combat_vfx_3563.specs import ASSET_ORDER
+
+def write_synthetic_bake(bake_dir, asset_ids, tile=64):
+    bake_dir.mkdir(parents=True, exist_ok=True)
+    yy, xx = np.indices((tile, tile))
+    c = (tile - 1) * 0.5
+    records = {}
+    for idx, aid in enumerate(asset_ids):
+        adir = bake_dir / aid
+        adir.mkdir(parents=True, exist_ok=True)
+        for f in range(16):
+            u = f / 15.0
+            r = tile * (0.14 + 0.21 * math.sin(u * math.pi * 0.85))
+            dist = np.hypot(xx - c, yy - c)
+            alpha = np.clip((1.0 - (dist / max(r, 1.0)) ** 2) * (0.42 + 0.58 * (1.0 - 0.5 * u)), 0.0, 1.0)
+            alpha[dist > tile * 0.36] = 0.0
+            rgb = np.stack([
+                np.clip(0.95 - 0.1 * (idx % 3), 0.0, 1.0) * (alpha > 0.05),
+                np.clip(0.65 + 0.15 * u, 0.0, 1.0) * (alpha > 0.05),
+                np.clip(0.85, 0.0, 1.0) * (alpha > 0.05),
+            ], axis=-1)
+            rgba = np.uint8(np.clip(np.dstack([rgb, alpha]) * 255.0, 0, 255))
+            Image.fromarray(rgba, mode="RGBA").save(adir / f"lit_{f:02d}.png")
+        records[aid] = {
+            "asset_id": aid,
+            "mode": "optix-full",
+            "status": "baked",
+            "render_backend": "OPTIX",
+            "render_devices": ["NVIDIA GeForce RTX 5080"],
+            "sim_solver": "Mantaflow CPU" if aid in ("wpn_trail_exhaust_plume", "heavy_hit_breach_plume") else "none",
+            "tile": tile,
+            "samples": 32,
+            "frames": 16,
+        }
+    (bake_dir / "bake.json").write_text(json.dumps({
+        "blender": "4.5.14 LTS",
+        "mode": "optix-full",
+        "render_backend": "OPTIX",
+        "records": records,
+    }, indent=2), encoding="utf-8")
+
+with tempfile.TemporaryDirectory(prefix="combat_vfx_pack_test_") as td:
+    tmp = Path(td)
+
+    # Case A: unfiltered pack on incomplete 3/7 bake MUST fail with "missing record in bake.json"
+    bake_inc = tmp / "bake_inc"
+    write_synthetic_bake(bake_inc, ASSET_ORDER[:3], tile=64)
+    threw = False
+    try:
+        PS.pack_all(bake_inc, tmp / "pack_inc_fail", assets_arg="")
+    except RuntimeError as exc:
+        threw = "missing record in bake.json" in str(exc)
+    assert threw, "Expected unfiltered pack_all on 3/7 manifest to fail with 'missing record in bake.json'"
+
+    # Case B: filtered subset run produces scope="partial" and partial_subset_overview.png
+    pack_sub = tmp / "pack_sub"
+    sub_assets = "wpn_impact_kinetic_core,shield_impact_ripple"
+    bake_sub = tmp / "bake_sub"
+    write_synthetic_bake(bake_sub, ["wpn_impact_kinetic_core", "shield_impact_ripple"], tile=64)
+    man_sub, rep_sub = PS.pack_all(bake_sub, pack_sub, assets_arg=sub_assets)
+    assert man_sub["scope"] == "partial" and rep_sub["scope"] == "partial"
+    assert man_sub["packed_count"] == 2 and man_sub["expected_count"] == 7
+    assert (pack_sub / "sheets" / "partial_subset_overview.png").is_file()
+    assert not (pack_sub / "sheets" / "all_7_combat_vfx_overview.png").exists()
+    assert "PARTIAL SUBSET (2/7 ASSETS)" in man_sub["overview_sheet"]["heading"]
+    assert Image.open(pack_sub / "sheets" / "partial_subset_overview.png").height <= 720
+
+    # Case C: full 7/7 unfiltered run produces scope="full", all_7_combat_vfx_overview.png, strips <= 720, 1:1 crops
+    bake_full = tmp / "bake_full"
+    pack_full = tmp / "pack_full"
+    write_synthetic_bake(bake_full, ASSET_ORDER, tile=64)
+    man_full, rep_full = PS.pack_all(bake_full, pack_full, assets_arg="")
+    assert man_full["scope"] == "full" and rep_full["scope"] == "full"
+    assert rep_full["passed"] is True
+    assert rep_full["gate_scope"] == "peak_anti_stub_pass"
+    ov = pack_full / "sheets" / "all_7_combat_vfx_overview.png"
+    assert ov.is_file() and Image.open(ov).height <= 720
+    assert not (pack_full / "sheets" / "partial_subset_overview.png").exists()
+    for aid in ASSET_ORDER:
+        strip_p = pack_full / "sheets" / f"{aid}_strip.png"
+        crop_p = pack_full / "sheets" / f"{aid}_crops_1to1.png"
+        assert strip_p.is_file() and Image.open(strip_p).height <= 720
+        assert crop_p.is_file() and Image.open(crop_p).height <= 720
+        for ch in ("color", "flow", "thickness"):
+            assert (pack_full / "atlases" / aid / f"{aid}_{ch}.png").is_file()
+
+print("PACK_SCOPE_ALL_OK")
+`;
+  const res = runPython(pyExe, pyCode);
+  assert.equal(res.status, 0, 'pack_and_sheets fixture failed:\n' + res.stdout + res.stderr);
+  assert.match(res.stdout, /PACK_SCOPE_ALL_OK/);
+});
+
+// ------------------------------------------------------------------ 5. Live Blender 4.5 CPU selftest (64px samples=2 in TEMP)
+check('live Blender 4.5 selftest_3563.py verifies all 7 scenes/shaders and 16-frame framing gate in isolated TEMP', () => {
+  if (!blenderExe) {
+    console.log('NOTE: Blender 4.5 not installed on this host; Python/bat/gate/pack checks verified without live Blender');
+    return;
+  }
+  const r = spawnSync(
+    blenderExe,
+    ['-b', '-t', '0', '--python-exit-code', '1', '-P', SELFTEST_PY, '--', '--tile', '64', '--samples', '2', '--sim-res', '16'],
+    {
+      cwd: ROOT,
+      env: TEST_ENV,
+      encoding: 'utf8',
+      windowsHide: true,
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: 180000,
+    }
+  );
+  assert.ifError(r.error);
+  const out = (r.stdout || '') + '\n' + (r.stderr || '');
+  assert.equal(r.status, 0, 'Blender selftest_3563.py failed:\n' + out.slice(-3000));
+  assert.match(out, /PASS selftest_3563: 7\/7 assets baked and passed full 16-frame gate/, out.slice(-2000));
+  const mLine = out.split(/\r?\n/).find(l => l.startsWith('SELFTEST_METRICS_JSON='));
+  assert.ok(mLine, 'Missing SELFTEST_METRICS_JSON output from selftest_3563.py');
+  const metrics = JSON.parse(mLine.slice('SELFTEST_METRICS_JSON='.length));
+  for (const aid of ASSET_ORDER) {
+    assert.ok(metrics[aid], `Missing selftest metrics for ${aid}`);
+    assert.ok(metrics[aid].peak_bbox_frac >= 0.55 && metrics[aid].peak_bbox_frac <= 0.80, `${aid} peak_bbox_frac out of range: ${metrics[aid].peak_bbox_frac}`);
+    assert.ok(metrics[aid].peak_visible_area_pct >= 12.0, `${aid} peak_visible_area_pct < 12: ${metrics[aid].peak_visible_area_pct}`);
+    assert.ok(metrics[aid].max_border_alpha <= 8, `${aid} max_border_alpha > 8: ${metrics[aid].max_border_alpha}`);
+  }
+});
+
+if (failed > 0) {
+  console.log(`FAIL: combat_vfx_3563_tests (${passed} passed, ${failed} failed)`);
+  process.exit(1);
+}
+console.log(`PASS: combat_vfx_3563_tests (${passed} passed, 0 failed)`);
