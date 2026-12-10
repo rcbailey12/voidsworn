@@ -3122,7 +3122,7 @@ static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedIn
 	wid.resize(vl.size())
 	var wpos := PackedVector3Array()
 	for i in vl.size():
-		if (i & 4095) == 0 and abort != null and abort.cancelled(): return PackedInt32Array()
+		if (i & 4095) == 0 and not is_same(abort, null) and abort.cancelled(): return PackedInt32Array()
 		var k := Vector3i(roundi(vl[i].x / q), roundi(vl[i].y / q), roundi(vl[i].z / q))
 		var w: int = int(weld.get(k, -1))
 		if w < 0:
@@ -3134,7 +3134,7 @@ static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedIn
 	var root := PackedInt32Array(range(wpos.size()))
 	for t in range(0, idx.size() - 2, 3):
 		var ra := _uf_find(root, wid[idx[t]])
-		for k in [1, 2]:
+		for k: int in [1, 2]:
 			var rb := _uf_find(root, wid[idx[t + k]])
 			if ra != rb:
 				root[rb] = ra
@@ -3151,7 +3151,7 @@ static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedIn
 	# a small part's piece: the same for every corner and its middle, else it is torn through and dropped
 	var decided := {}
 	for w in wpos.size():
-		if (w & 1023) == 0 and abort != null and abort.cancelled(): return PackedInt32Array()
+		if (w & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return PackedInt32Array()
 		var r := _uf_find(root, w)
 		var ext: Vector3 = (hi[r] as Vector3) - (lo[r] as Vector3)
 		if maxf(ext.x, maxf(ext.y, ext.z)) > L * SMALL_PART:
@@ -3217,12 +3217,12 @@ static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Ar
 	wp.resize(wpos.size())
 	wp.fill(-9)
 	for k in nt:
-		if (k & 1023) == 0 and abort != null and abort.cancelled(): return
+		if (k & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
 		if out[k] != -1: continue
-		var tri := [k] if mate[k] < 0 else [k, mate[k]]
+		var tri: PackedInt32Array = PackedInt32Array([k]) if mate[k] < 0 else PackedInt32Array([k, mate[k]])
 		var corners := PackedVector3Array()
 		var big := false
-		for q in tri:
+		for q: int in tri:
 			for j in 3:
 				corners.append(vl[idx[q * 3 + j]])
 		for i in corners.size():
@@ -3231,7 +3231,7 @@ static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Ar
 		if big: continue      # a large face: the bisection tear as before
 		var pk := -9
 		var whole := true
-		for q in tri:
+		for q: int in tri:
 			for j in 3:
 				var w: int = wid[idx[q * 3 + j]]
 				if wp[w] == -9: wp[w] = _piece_at(plan, wpos[w])
@@ -3240,11 +3240,11 @@ static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Ar
 		if not whole:
 			var along := false
 			if not calm.is_empty():
-				for q in tri:
+				for q: int in tri:
 					if _along_break(calm, vl[idx[q * 3]], vl[idx[q * 3 + 1]], vl[idx[q * 3 + 2]]): along = true
 			if along: continue    # a bulkhead along the break keeps the r8 path below (its whole-to-middle send failed the seam check)
 			pk = SMALL_PART_DROP
-		for q in tri:
+		for q: int in tri:
 			out[q] = pk
 
 
@@ -4089,7 +4089,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 
 
 static func _carries_rooms(pc: Dictionary) -> bool:
-	for sd in pc.get("surfs", []):
+	for sd: Dictionary in pc.get("surfs", []):
 		if bool(sd.get("interior", false)) and not (sd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
 			return true
 	return false
@@ -4877,15 +4877,15 @@ static func _hull_texel_density(surfs: Array, pixels: float, abort: CutAbort = n
 	var area := 0.0
 	var uv_area := 0.0
 	for sd: Dictionary in surfs:
-		if not sd.get("skin", false): continue
+		if not bool(sd.get("skin", false)): continue
 		var arr: Array = sd["arrays"]
 		if not arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array: continue
 		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 		var xf: Transform3D = sd.get("xf", Transform3D.IDENTITY)
-		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array(range(v.size()))
 		for i in range(0, idx.size(), 3):
-			if (i & 1023) == 0 and abort != null and abort.cancelled(): return 0.0
+			if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return 0.0
 			var a := idx[i]
 			var b := idx[i + 1]
 			var c := idx[i + 2]
@@ -6860,7 +6860,7 @@ static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seed
 
 
 static func _near_break(plan: Dictionary, q: Vector3, reach: float) -> bool:
-	for b in plan["breaks"]:
+	for b: Dictionary in plan["breaks"]:
 		if absf(_break_f(b, q)) < reach: return true
 	return false
 

@@ -10,9 +10,9 @@ extends SceneTree
 ##    multi-thread barrier runs across high-priority WorkerThreadPool threads.
 ## 2. LOOK.table() / RUPTURE.interior_of() survive cold concurrent worker access.
 ## 3. Worker-reachable cut and seal functions contain no `!= null`, `== null`, or
-##    `not <Object>` regressions.
-## 4. Real parallel DEATH._cut batches (surfaces, edges, seals) across metal,
-##    glass, and flesh authored hulls match serial output with zero engine errors.
+##    `not <Object>` or unchecked dictionary truthiness regressions.
+## 4. Cold DEATH._run_cut workers and their helper batches (surfaces, edges,
+##    seals) match serial output across metal, glass, and flesh hull fixtures.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -24,14 +24,16 @@ const WORKER_FUNCS := [
 	"_wave_sum", "_break_f", "_path_f", "_break_x", "_machine_at", "_piece_at", "_plan_main", "_plan_assign",
 	"_run_cut", "_piece_surface_count", "_upload_piece_surface", "_piece_geometry", "_wreck_lods", "_open_edges",
 	"_refine", "_torn", "_cut_lane_budget", "cut_lanes", "_reserve_cut_lanes", "CutBatch", "_run_cut_batch",
+	"_small_parts", "_whole_quads", "_uf_find", "_inside_piece", "_calm_plan", "_along_break",
 	"_cut", "_trace_tell", "_blank_pieces", "_split_labels", "_label_surface", "_label_rim", "_cut_surface",
 	"_seal_piece", "_seal_edges", "_seal_loops", "_cap_outline", "_loop_torn", "_rand01", "_cap_petals",
+	"_carries_rooms", "_forged_lip", "_wander", "_thick_petal",
 	"SectionFit", "_section_envelope", "FleshCapFit", "_section_trim_flesh_face", "_section_trim_flesh",
 	"_section_faces", "_section_trimesh", "_section_shell", "_section_rooms", "_section_kit", "_inside_rim",
 	"_section_recess", "_section_clear_backing", "_section_inset_point", "_section_modules", "_section_members",
 	"_section_profile", "_section_loft", "_section_tri", "_section_bone", "_cap_lit_tri", "_cap_tri",
 	"_section_texel_scale", "_section_chart", "_section_frame", "_section_cap_charts", "_section_room_charts",
-	"_cap_bone", "_piece_sites_in", "CutWork", "CutAbort",
+	"_hull_texel_density", "_cap_bone", "_piece_sites_in", "_near_break", "CutWork", "CutAbort",
 ]
 
 
@@ -196,12 +198,15 @@ func _test_cold_faction_look(n_threads: int) -> void:
 
 
 func _test_static_worker_audit(src: String) -> void:
+	var before := failures
 	var re_header := RegEx.new()
 	re_header.compile("^(static func|func|class) ([A-Za-z0-9_]+)")
 	var re_null_op := RegEx.new()
 	re_null_op.compile("(!=|==)\\s*null\\b|\\bnull\\s*(!=|==)")
 	var re_not_obj := RegEx.new()
 	re_not_obj.compile("\\bnot\\s+(abort|mesh|shell|envelope|rooms|progress|fit\\.shell|fit\\.envelope|fit\\.rooms)\\b(?!\\.)")
+	var re_not_get := RegEx.new()
+	re_not_get.compile("\\bnot\\s+[A-Za-z_][A-Za-z0-9_]*\\.get\\s*\\(")
 	var re_untyped_size := RegEx.new()
 	re_untyped_size.compile("\\b(cap|patch)\\[\"v\"\\]\\.size\\(\\)")
 
@@ -220,6 +225,8 @@ func _test_static_worker_audit(src: String) -> void:
 			_check(false, "fx_death.gd:%d [%s] uses ==/!= null (emits racy OPCODE_OPERATOR on workers): %s" % [i + 1, in_func, line.strip_edges()])
 		if re_not_obj.search(code):
 			_check(false, "fx_death.gd:%d [%s] uses `not <Object>` (emits racy OPCODE_OPERATOR on workers): %s" % [i + 1, in_func, line.strip_edges()])
+		if re_not_get.search(code):
+			_check(false, "fx_death.gd:%d [%s] uses `not` on an unchecked .get() result: %s" % [i + 1, in_func, line.strip_edges()])
 		if re_untyped_size.search(code):
 			_check(false, "fx_death.gd:%d [%s] calls .size() on untyped dict value (emits racy OPCODE_OPERATOR): %s" % [i + 1, in_func, line.strip_edges()])
 
@@ -229,7 +236,8 @@ func _test_static_worker_audit(src: String) -> void:
 	var labels_src := FileAccess.get_file_as_string("res://fx/fx_destruct_labels.gd")
 	var labels_tris := _extract_func(labels_src, "static func triangles(")
 	_check(not labels_tris.is_empty() and not re_null_op.search(labels_tris), "fx_destruct_labels.triangles() has no ==/!= null")
-	print("WORKER_RACE_3499 static_audit ok")
+	if failures == before:
+		print("WORKER_RACE_3499 static_audit ok")
 
 
 func _extract_func(src: String, prefix: String) -> String:
@@ -267,8 +275,9 @@ func _make_cut_job(faction: String, cap_kind: int, authored: bool) -> Dictionary
 	detail_box.subdivide_height = 2
 	detail_box.subdivide_depth = 2
 
+	var skin_arrays := skin_box.get_mesh_arrays()
 	var surfs: Array = [
-		{"arrays": skin_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": null, "interior": false, "fmt": 0, "skin": true},
+		{"arrays": skin_arrays, "xf": Transform3D.IDENTITY, "mat": null, "interior": false, "fmt": 0, "skin": true},
 		{"arrays": room_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": null, "interior": true, "fmt": 0, "skin": false, "room_finish": true},
 		{"arrays": detail_box.get_mesh_arrays(), "xf": Transform3D(Basis.IDENTITY, Vector3(2.0, 0.0, 0.0)), "mat": null, "interior": true, "fmt": 0, "skin": false, "kit_detail": true},
 	]
@@ -290,7 +299,7 @@ func _make_cut_job(faction: String, cap_kind: int, authored: bool) -> Dictionary
 		"authored": authored,
 		"breakup": true,
 	}
-	return {
+	var job := {
 		"seeds": seeds,
 		"surfs": surfs,
 		"cause": "cut",
@@ -305,6 +314,22 @@ func _make_cut_job(faction: String, cap_kind: int, authored: bool) -> Dictionary
 		"sites": false,
 		"seam_tell": faction == "voidsworn",
 	}
+	if faction == "voidsworn":
+		job["wreck_skin"] = 0.2
+		# Make density beat the default trim scale even with the box's six-face UV atlas.
+		job["cut_texel_maps"] = Vector2(4096.0, 128.0)
+		job["sites"] = true
+		job["sp"] = skin_arrays[Mesh.ARRAY_VERTEX]
+		job["sn"] = skin_arrays[Mesh.ARRAY_NORMAL]
+	return job
+
+
+func _run_cut_job(job: Dictionary, abort: DEATH.CutAbort) -> Array:
+	var work := DEATH.CutWork.new()
+	work.inputs = job
+	work.skip_lods()
+	DEATH._run_cut(work, abort, true)
+	return work.pieces
 
 
 func _drain_helpers() -> int:
@@ -317,46 +342,55 @@ func _drain_helpers() -> int:
 	return count
 
 
-func _test_parallel_cut_batches() -> void:
+func _test_parallel_cut_batches(n_threads: int) -> void:
 	DEATH._init_dirs()
 	var specs := [
+		["voidsworn", DEATH.CAP_METAL, true],
 		["voidsworn", DEATH.CAP_METAL, true],
 		["ithar", DEATH.CAP_GLASS, true],
 		["chorus", DEATH.CAP_FLESH, true],
 		["corsair", DEATH.CAP_METAL, false],
 	]
 	var serial_counts: Array[Array] = []
-	DEATH.cut_serial = true
-	for spec in specs:
-		var job := _make_cut_job(spec[0], spec[1], spec[2])
-		var pieces := DEATH._cut(job, null, false, null)
-		_check(pieces.size() == 3, "serial cut %s produced 3 pieces" % spec[0])
-		var row: Array = []
-		for pc: Dictionary in pieces:
-			row.append([int(pc["n"]), pc.has("cap")])
-		serial_counts.append(row)
 	DEATH.cut_serial = false
 
-	# Run all four cuts concurrently on worker tasks so _cut spawns real helper batches
-	# for "death cut surfaces", "death cut edges", and "death cut seals".
+	# Start two Sunward jobs together before any serial warmup of the new cut path.
+	# Keep glass, flesh and legacy metal in the wave to exercise the other seal routes.
 	var total_helpers := 0
-	for _wave in 3:
+	for wave in 3:
 		var outputs := []
 		outputs.resize(specs.size())
 		var abort := DEATH.CutAbort.new()
 		var tids: Array[int] = []
+		var ready_sem := Semaphore.new()
+		var go_sem := Semaphore.new()
+		var cold_workers := mini(n_threads, 2) if wave == 0 else 0
 		for i in specs.size():
 			var idx := i
 			var spec: Array = specs[idx]
 			var job := _make_cut_job(spec[0], spec[1], spec[2])
 			tids.append(WorkerThreadPool.add_task(func() -> void:
-				var work := DEATH.CutWork.new()
-				work.use_helpers = true
-				outputs[idx] = DEATH._cut(job, abort, true, work)
+				if idx < cold_workers:
+					ready_sem.post()
+					go_sem.wait()
+				outputs[idx] = _run_cut_job(job, abort)
 			, false, "issue 3499 parallel cut"))
+		var parked := cold_workers == 0 or _await_parked(ready_sem, go_sem, cold_workers, "cold Sunward cut")
 		for tid in tids:
 			WorkerThreadPool.wait_for_task_completion(tid)
 		total_helpers += _drain_helpers()
+		if not parked:
+			return
+		if wave == 0:
+			DEATH.cut_serial = true
+			for spec in specs:
+				var pieces := _run_cut_job(_make_cut_job(spec[0], spec[1], spec[2]), abort)
+				_check(pieces.size() == 3, "serial cut %s produced 3 pieces" % spec[0])
+				var row: Array = []
+				for pc: Dictionary in pieces:
+					row.append([int(pc["n"]), pc.has("cap"), pc.get("cut_uv_scale", 0.0), pc.get("sec_sites", PackedVector3Array())])
+				serial_counts.append(row)
+			DEATH.cut_serial = false
 		for i in specs.size():
 			var pieces: Array = outputs[i]
 			_check(pieces.size() == 3, "parallel cut %s produced 3 pieces" % specs[i][0])
@@ -365,6 +399,11 @@ func _test_parallel_cut_batches() -> void:
 				var pc: Dictionary = pieces[p]
 				_check(int(pc["n"]) == int(expected[p][0]), "parallel %s piece %d vertex count matches serial" % [specs[i][0], p])
 				_check(pc.has("cap") == bool(expected[p][1]), "parallel %s piece %d cap presence matches serial" % [specs[i][0], p])
+				if specs[i][0] == "voidsworn":
+					var scale := float(pc.get("cut_uv_scale", 0.0))
+					var sites: PackedVector3Array = pc.get("sec_sites", PackedVector3Array())
+					_check(scale > DEATH._section_texel_scale(16.0) and is_equal_approx(scale, float(expected[p][2])), "parallel Sunward texel scale uses hull density and matches serial")
+					_check(not sites.is_empty() and sites == expected[p][3], "parallel Sunward sites match serial")
 	if DEATH.cut_lanes(3) > 0:
 		_check(total_helpers > 0, "parallel death cuts actually spawned helper worker lanes")
 	print("WORKER_RACE_3499 parallel_batches ok helpers=%d" % total_helpers)
@@ -376,7 +415,7 @@ func _run() -> void:
 	_test_static_worker_audit(src)
 	_test_cold_faction_look(n_threads)
 	_test_cold_sectionfit_race(src, n_threads)
-	_test_parallel_cut_batches()
+	_test_parallel_cut_batches(n_threads)
 
 	OS.remove_logger(sink)
 	sink.lock.lock()
