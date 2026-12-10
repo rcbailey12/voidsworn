@@ -123,9 +123,19 @@ func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
 		and nz_rect.has("aperture"),
 		"_kit_nozzles stays 100% compatible with Meridian aperture extras and infers rect shape")
 
-	for sid in ["v16_explicit", "v17_legacy_glb", "h9_aperture"]:
+	# 1D. Null/blank shape extras fall back cleanly (Gemini catch: no "null" literal shape).
+	var null_specs := [
+		{"pos": Vector3(-0.5, 0.0, -0.05), "extras": {"kind": "engine", "radius": 0.05, "shape": null}},
+		{"pos": Vector3(-0.5, 0.0, 0.05), "extras": {"kind": "engine", "radius": 0.05, "shape": "null", "aperture": [0.08, 0.03]}},
+	]
+	var rec_null := _build_fixture_ship(world, fx, "null_shape_guard", "voidsworn", 14.5, null_specs)
+	var nzs_null: Array = rec_null["ship"].hull.nozzles
+	_check(nzs_null.size() == 2 and String(nzs_null[0]["shape"]) == "circle" and String(nzs_null[1]["shape"]) == "rect",
+		"_kit_nozzles guards null/literal-null shape extras cleanly and falls back to circle/rect")
+
+	for sid in ["v16_explicit", "v17_legacy_glb", "h9_aperture", "null_shape_guard"]:
 		fx.remove_ship(sid)
-	for rec in [rec_sun, rec_leg, rec_rect]:
+	for rec in [rec_sun, rec_leg, rec_rect, rec_null]:
 		(rec["body"] as Node).free()
 
 
@@ -237,6 +247,73 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	for _i in 15:
 		fx.step(0.05)
 	_check(s._recoil_jets.is_empty(), "Sunward unified recoil RCS jets expire and free cleanly on the effect clock")
+
+	# Real ShipView.play_glide turn path (Artoo catch): hull actually rotates while _glide_thrusters fires
+	# twin-bore attitude thrusters and live jets stay locked onto the rotating authored hp_rcs_* nozzle.
+	const TURN_FIXTURE := "res://fx/test/fixtures/thruster_3140_turn_hull.tscn"
+	var turn_root := Node3D.new()
+	turn_root.name = "V16_37_TurnFixture"
+	var turn_mesh := MeshInstance3D.new()
+	var turn_box := BoxMesh.new()
+	turn_box.size = Vector3(1.0, 0.25, 0.35)
+	turn_mesh.mesh = turn_box
+	turn_root.add_child(turn_mesh)
+	turn_mesh.owner = turn_root
+	var turn_core := Node3D.new()
+	turn_core.name = "hp_core"
+	turn_root.add_child(turn_core)
+	turn_core.owner = turn_root
+	# Four corner twin-bore RCS hardpoints (-Z points outward from each flank).
+	var rcs_specs := [
+		["hp_rcs_0", Vector3(0.32, 0.02, 0.175), Vector3(0.0, 180.0, 0.0), "S"],
+		["hp_rcs_1", Vector3(0.32, 0.02, -0.175), Vector3(0.0, 0.0, 0.0), "P"],
+		["hp_rcs_2", Vector3(-0.32, 0.02, 0.175), Vector3(0.0, 180.0, 0.0), "S"],
+		["hp_rcs_3", Vector3(-0.32, 0.02, -0.175), Vector3(0.0, 0.0, 0.0), "P"],
+	]
+	for rs in rcs_specs:
+		var rcs_hp := Node3D.new()
+		rcs_hp.name = str(rs[0])
+		rcs_hp.position = rs[1]
+		rcs_hp.rotation_degrees = rs[2]
+		rcs_hp.set_meta("extras", {"kind": "rcs", "side": str(rs[3])})
+		turn_root.add_child(rcs_hp)
+		rcs_hp.owner = turn_root
+	var turn_scene := PackedScene.new()
+	turn_scene.pack(turn_root)
+	turn_root.free()
+	turn_scene.take_over_path(TURN_FIXTURE)
+	var prev_manifest = SV._manifest
+	SV._manifest = {"ships": {"V16_37": {"res": TURN_FIXTURE}}}
+	var sv_turn := SV.new()
+	world.add_child(sv_turn)
+	sv_turn.set_process(false)
+	sv_turn.setup({"id": "v16_turn", "fac": "voidsworn", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
+	SV._manifest = prev_manifest
+	sv_turn.fx_clock = fx
+	var yaw0: float = sv_turn.rotation.y
+	var live_nozzle: Vector3 = sv_turn._jet_analysed_point(Vector3(sv_turn.L * 0.4, 0.2, sv_turn.half_w), Vector3(0, 0, 1))
+	var rcs_counts: Dictionary = sv_turn.attach.attach_counts.get("rcs", {}) if sv_turn.attach != null else {}
+	var live_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.6, 0.35, 0.58, 0.75, 0.2)
+	live_jet.top_level = true
+	sv_turn.add_child(live_jet)
+	sv_turn.puffs.append({"n": live_jet, "rcs": true, "t": 0.0, "life": 0.6, "style": "gas",
+		"nozzle": live_nozzle, "out": Vector3(0, 0, 1)})
+	sv_turn.play_glide([{"kind": "turn", "yaw": yaw0 - deg_to_rad(60.0), "w": 1.0}], 0.65,
+		{"mass": 0.72, "thrusters": true, "duration": 0.90})
+	for _i in 18:
+		fx.step(1.0 / 60.0)
+		sv_turn._step_motion(1.0 / 60.0)
+	var turned_deg := rad_to_deg(absf(angle_difference(yaw0, sv_turn.rotation.y)))
+	var want_pos: Vector3 = sv_turn.to_global(sv_turn._jet_motion() * live_nozzle)
+	var want_dir: Vector3 = sv_turn.global_transform.basis.orthonormalized() * (sv_turn._jet_motion().basis * Vector3(0, 0, 1)).normalized()
+	_check(turned_deg > 10.0 and sv_turn.jet_count > 0
+		and int(rcs_counts.get("hp", 0)) >= 1 and int(rcs_counts.get("ray", 0)) == 0
+		and live_jet.global_position.distance_to(want_pos) < 0.002
+		and (live_jet.get_instance_shader_parameter("jet_dir") as Vector3).is_equal_approx(want_dir),
+		"Sunward real play_glide turn rotates hull (%.1f deg), fires couple jets (%d) from authored hp_rcs (hp=%d ray=%d), and keeps twin-bore jets locked to rotating nozzle"
+		% [turned_deg, sv_turn.jet_count, int(rcs_counts.get("hp", 0)), int(rcs_counts.get("ray", 0))])
+	sv_turn.clear_rcs_puffs()
+	sv_turn.free()
 
 	move_jet.free()
 	fx.remove_ship("v16_pilot")

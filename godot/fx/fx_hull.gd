@@ -2204,11 +2204,8 @@ func _kit_nozzles(root: Node3D) -> void:
 		d /= k
 		var ex_raw: Variant = n3.get_meta("extras", {})
 		var ex: Dictionary = ex_raw as Dictionary if ex_raw is Dictionary else {}
-		var r: float = 0.0
-		if ex.has("radius"):
-			r = float(ex["radius"]) * k
-		elif n3.has_meta("radius"):
-			r = float(n3.get_meta("radius")) * k
+		var raw_r: Variant = ex["radius"] if ex.has("radius") else (n3.get_meta("radius") if n3.has_meta("radius") else 0.0)
+		var r: float = float(raw_r) * k if (raw_r is float or raw_r is int) else 0.0
 		if r <= 0.0:
 			r = clampf(0.12 * minf(W, H), 0.05, 3.0)
 		var ap_w: float = 0.0
@@ -2218,46 +2215,28 @@ func _kit_nozzles(root: Node3D) -> void:
 			var ap_arr: Array = ap_raw as Array
 			ap_w = float(ap_arr[0]) * k
 			ap_h = float(ap_arr[1]) * k
-		var shape: String = ""
-		if ex.has("shape"):
-			shape = String(ex["shape"]).strip_edges().to_lower()
-		elif n3.has_meta("shape"):
-			shape = String(n3.get_meta("shape")).strip_edges().to_lower()
-		if shape.is_empty():
+		var raw_shape: Variant = ex["shape"] if ex.has("shape") else (n3.get_meta("shape") if n3.has_meta("shape") else "")
+		var shape: String = String(raw_shape).strip_edges().to_lower() if (raw_shape is String or raw_shape is StringName) else ""
+		if shape.is_empty() or shape == "null":
 			shape = "rect" if (ap_w > 0.0 and ap_h > 0.0) else "circle"
-		var width: float = 0.0
-		if ex.has("width"):
-			width = float(ex["width"]) * k
-		elif n3.has_meta("width"):
-			width = float(n3.get_meta("width")) * k
+		var raw_w: Variant = ex["width"] if ex.has("width") else (n3.get_meta("width") if n3.has_meta("width") else 0.0)
+		var width: float = float(raw_w) * k if (raw_w is float or raw_w is int) else 0.0
 		if width <= 0.0:
 			width = ap_w if ap_w > 0.0 else r * 2.0
-		var height: float = 0.0
-		if ex.has("height"):
-			height = float(ex["height"]) * k
-		elif n3.has_meta("height"):
-			height = float(n3.get_meta("height")) * k
+		var raw_h: Variant = ex["height"] if ex.has("height") else (n3.get_meta("height") if n3.has_meta("height") else 0.0)
+		var height: float = float(raw_h) * k if (raw_h is float or raw_h is int) else 0.0
 		if height <= 0.0:
 			height = ap_h if ap_h > 0.0 else r * 2.0
-		var aspect: float = 0.0
-		if ex.has("aspect"):
-			aspect = float(ex["aspect"])
-		elif n3.has_meta("aspect"):
-			aspect = float(n3.get_meta("aspect"))
+		var raw_aspect: Variant = ex["aspect"] if ex.has("aspect") else (n3.get_meta("aspect") if n3.has_meta("aspect") else 0.0)
+		var aspect: float = float(raw_aspect) if (raw_aspect is float or raw_aspect is int) else 0.0
 		if aspect <= 0.0:
 			aspect = width / maxf(height, 1e-4)
-		var recess: float = -1.0
-		if ex.has("recess"):
-			recess = float(ex["recess"]) * k
-		elif n3.has_meta("recess"):
-			recess = float(n3.get_meta("recess")) * k
+		var raw_recess: Variant = ex["recess"] if ex.has("recess") else (n3.get_meta("recess") if n3.has_meta("recess") else -1.0)
+		var recess: float = float(raw_recess) * k if (raw_recess is float or raw_recess is int) else -1.0
 		if recess < 0.0:
 			recess = r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)
-		var inner_r: float = 0.0
-		if ex.has("inner_r"):
-			inner_r = float(ex["inner_r"]) * k
-		elif n3.has_meta("inner_r"):
-			inner_r = float(n3.get_meta("inner_r")) * k
+		var raw_inner: Variant = ex["inner_r"] if ex.has("inner_r") else (n3.get_meta("inner_r") if n3.has_meta("inner_r") else 0.0)
+		var inner_r: float = float(raw_inner) * k if (raw_inner is float or raw_inner is int) else 0.0
 		if inner_r <= 0.0:
 			inner_r = minf(width, height) * 0.45 if shape == "rect" else r * 0.50
 		var entry: Dictionary = {

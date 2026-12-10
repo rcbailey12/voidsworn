@@ -2282,10 +2282,12 @@
    "cruise_engine": 1.6,
    "cruise_at": 0.35,
    "turn_at": 1.15,
+   "turn_deg": 60.0,
+   "turn_dur": 0.90,
    "move_speed": 20.0,
    "focus": "attacker_engines",
    "cameras": [170, 26],
-   "windows": [["event", 0.0, 3], ["event", 0.80, 4], ["event", 1.22, 4]],
+   "windows": [["event", 0.0, 3], ["event", 0.80, 4], ["event", 1.25, 6]],
    "key": 4
   },
   {
@@ -2301,10 +2303,12 @@
    "cruise_engine": 1.6,
    "cruise_at": 0.35,
    "turn_at": 1.15,
+   "turn_deg": 60.0,
+   "turn_dur": 0.90,
    "move_speed": 18.0,
    "focus": "attacker_engines",
    "cameras": [170, 26],
-   "windows": [["event", 0.0, 3], ["event", 0.80, 4], ["event", 1.22, 4]],
+   "windows": [["event", 0.0, 3], ["event", 0.80, 4], ["event", 1.25, 6]],
    "key": 4
   },
   {
@@ -2343,17 +2347,18 @@
   {
    "id": "t3140_V16_37_turn",
    "group": "thrusters (issue 3140)",
-   "label": "Sunward V16_37 Cruiser turn: compact twin-bore compressed-gas RCS puffs",
+   "label": "Sunward V16_37 Cruiser turn: real 60-degree yaw turn with compact twin-bore compressed-gas RCS puffs",
    "att": ["voidsworn", "Cruiser"],
    "att_code": "V16_37",
    "tgt": ["voidsworn", "Frigate"],
    "tgt_at": [140, 0],
-   "do": "jets",
-   "step_jets": true,
+   "do": "turn",
+   "turn_deg": 60.0,
+   "turn_dur": 0.90,
    "engine": 0.3,
    "focus": "attacker",
    "cameras": [170, 26],
-   "windows": [["event", 0.0, 6]],
+   "windows": [["event", 0.10, 6]],
    "key": 1
   },
   {
@@ -2392,17 +2397,18 @@
   {
    "id": "t3140_V17_37_turn",
    "group": "thrusters (issue 3140)",
-   "label": "Sunward V17_37 Battleship turn: compact twin-bore compressed-gas RCS puffs",
+   "label": "Sunward V17_37 Battleship turn: real 60-degree yaw turn with compact twin-bore compressed-gas RCS puffs",
    "att": ["voidsworn", "Battleship"],
    "att_code": "V17_37",
    "tgt": ["voidsworn", "Frigate"],
    "tgt_at": [140, 0],
-   "do": "jets",
-   "step_jets": true,
+   "do": "turn",
+   "turn_deg": 60.0,
+   "turn_dur": 0.90,
    "engine": 0.3,
    "focus": "attacker",
    "cameras": [170, 26],
-   "windows": [["event", 0.0, 6]],
+   "windows": [["event", 0.10, 6]],
    "key": 1
   }
  ]
