@@ -52,9 +52,9 @@ ASSET_SPECS = {
             "weapons/lw_impact_threads_rockets",
         ],
         "summary": (
-            "Cycles directional armor-impact blast: incandescent molten strike cone, "
-            "turbulent hot volumetric smoke puff, and 48 sharp 3D flying white-hot metal "
-            "spall shards and curved spark streaks."
+            "Cycles directional armor-impact blast: crisp molten-amber-to-forge-orange volumetric "
+            "fire and turbulent curling soot cloud plus a small handful of dark scorched solid "
+            "metallic hull chips (zero baked sparks)."
         ),
     },
     "wpn_impact_energy_core": {
@@ -80,9 +80,9 @@ ASSET_SPECS = {
             "weapons/lw_impact_threads_gauss",
         ],
         "summary": (
-            "Cycles plasma/beam/null/crystal impact: neutral bright white-cyan core flash, "
-            "volumetric expanding energy shock ring, crisp branching 3D plasma filaments, "
-            "and vaporized hull flare suitable for per-faction tinting."
+            "Cycles plasma/beam impact: lush turbulent ionized cyan-cobalt-violet volumetric "
+            "plasma burst with smooth curving electric plasma shock-filaments melting into a "
+            "swirling cobalt-violet afterglow (zero diamond specks)."
         ),
     },
     "wpn_muzzle_flash_heavy": {
@@ -109,8 +109,9 @@ ASSET_SPECS = {
             "weapons/lw_muzzle_flash_gauss",
         ],
         "summary": (
-            "Volumetric Cycles muzzle jet: directional flame cone, Mach shock diamonds, "
-            "bilateral vented breech gas puffs, and 30 directional hot spark needles."
+            "Volumetric Cycles muzzle jet: fierce upward propellant flame spear with hot "
+            "white-gold-to-amber Mach shock structure, two sharp lateral muzzle-brake fire jets, "
+            "and asymmetric billowing warm-lit charcoal gunsmoke (zero baked sparks)."
         ),
     },
     "wpn_trail_exhaust_plume": {
@@ -136,7 +137,8 @@ ASSET_SPECS = {
         ],
         "summary": (
             "Mantaflow res=128 + noise upres 2 directional rocket/torpedo exhaust wake: "
-            "incandescent orange-white thruster core rolling into dense backlit smoky curl eddies."
+            "white-gold-to-amber Mach thruster flame core surging upward into asymmetric "
+            "backlit gunmetal exhaust smoke that naturally thins and disperses (zero baked sparks)."
         ),
     },
     "heavy_hit_breach_plume": {
@@ -161,8 +163,9 @@ ASSET_SPECS = {
             "layer_pilots/lw_sparks_sunward_heavy_hit",
         ],
         "summary": (
-            "Mantaflow res=160 + noise upres 2 heavy armor-penetration blowout: asymmetric "
-            "molten hull-breach fireball jet, oily dark soot billowing plume, and 55 3D slag sparks."
+            "Mantaflow res=160 + noise upres 2 heavy armor-penetration blowout: scorching "
+            "white-gold-to-forge-orange molten fireball rolling into dense curling backlit "
+            "charcoal soot billows and dark tumbling scorched hull splinters (zero baked sparks)."
         ),
     },
     "shield_impact_ripple": {
