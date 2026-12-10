@@ -1548,6 +1548,45 @@ def _fault_arc_3d_pts(rng, pts_2d, rough=0.045, z_lift=0.035):
     return out
 
 
+def _shard_pose_at(sh, u):
+    """Compute a curved Voronoi shard's (pos, rot, tu) at normalized sequence time u in [0, 1].
+
+    At u == 0 (f00), keeps every shard at its exact intact dome origin pos0 with zero rotation so
+    shared Voronoi fracture edges stay seamlessly aligned; on later frames, bounds only outward
+    radial spread beyond orig_r while maintaining border_max_alpha == 0 across all 16 frames.
+    """
+    if u <= sh["delay"]:
+        tu = 0.0
+        # Hairline opening so individual fault cracks catch light on f01 without breaking the dome silhouette
+        pre_lift = (u / max(sh["delay"], 1e-4)) * 0.022
+        pos = sh["pos0"] + sh["dir"] * (pre_lift * 0.45) + Vector((0.0, 0.0, pre_lift))
+        rot = (
+            sh["spin"][0] * 0.015 * pre_lift,
+            sh["spin"][1] * 0.015 * pre_lift,
+            sh["spin"][2] * 0.010 * pre_lift,
+        )
+    else:
+        tu = (u - sh["delay"]) / max(sh["life"] - sh["delay"], 1e-4)
+        move = sh["burst"] * _ease_out(tu, 2.35)
+        pos = sh["pos0"] + sh["dir"] * move + Vector((0.0, 0.0, sh["vz"] * (tu ** 0.90)))
+        rot = (
+            sh["spin"][0] * (tu ** 1.15),
+            sh["spin"][1] * (tu ** 1.15),
+            sh["spin"][2] * (tu ** 1.10),
+        )
+
+    # Preserve exact intact f00 dome positions (never pull outer shards inward before rupture!)
+    # while clamping subsequent outward radial spread cleanly inside the tile safe zone.
+    if u > 0.0:
+        dist_xy = math.hypot(pos.x, pos.y)
+        max_center_r = max(sh["orig_r"], 1.42 - sh["local_r"] * 0.92)
+        if dist_xy > max_center_r and dist_xy > 1e-5:
+            sc_back = max_center_r / dist_xy
+            pos.x *= sc_back
+            pos.y *= sc_back
+    return pos, rot, tu
+
+
 def build_shield_break_shatter(out_dir, tile=512, samples=32, allow_cpu_selftest=False):
     """Bake 16 RGBA frames for shield_break_shatter (Run 4 curved hex-lattice dome shatter + Raw normal aux pass)."""
     asset_id = "shield_break_shatter"
@@ -1772,34 +1811,7 @@ def build_shield_break_shatter(out_dir, tile=512, samples=32, allow_cpu_selftest
         for idx, sh in enumerate(shards):
             if u > sh["life"]:
                 continue
-            # Pre-shatter hold on f00..f01 (slight hairline pressure lift) before explosive outward shatter f02+!
-            if u <= sh["delay"]:
-                tu = 0.0
-                # Hairline opening so individual fault cracks catch light on f00..f01 without breaking the dome silhouette
-                pre_lift = (u / max(sh["delay"], 1e-4)) * 0.022
-                pos = sh["pos0"] + sh["dir"] * (pre_lift * 0.45) + Vector((0.0, 0.0, pre_lift))
-                rot = (
-                    sh["spin"][0] * 0.015 * pre_lift,
-                    sh["spin"][1] * 0.015 * pre_lift,
-                    sh["spin"][2] * 0.010 * pre_lift,
-                )
-            else:
-                tu = (u - sh["delay"]) / max(sh["life"] - sh["delay"], 1e-4)
-                move = sh["burst"] * _ease_out(tu, 2.35)
-                pos = sh["pos0"] + sh["dir"] * move + Vector((0.0, 0.0, sh["vz"] * (tu ** 0.90)))
-                rot = (
-                    sh["spin"][0] * (tu ** 1.15),
-                    sh["spin"][1] * (tu ** 1.15),
-                    sh["spin"][2] * (tu ** 1.10),
-                )
-
-            # Strictly keep outer shard vertices inside r <= 1.44 so border_max_alpha == 0 on ALL 16 frames!
-            dist_xy = math.hypot(pos.x, pos.y)
-            max_center_r = max(0.20, 1.42 - sh["local_r"] * 0.92)
-            if dist_xy > max_center_r and dist_xy > 1e-5:
-                sc_back = max_center_r / dist_xy
-                pos.x *= sc_back
-                pos.y *= sc_back
+            pos, rot, tu = _shard_pose_at(sh, u)
             live_centers[idx] = pos.copy()
 
             # Edge-inward plasma erosion ramps up smoothly from tu = 0.34 -> 1.0
@@ -1915,7 +1927,7 @@ def build_shield_break_shatter(out_dir, tile=512, samples=32, allow_cpu_selftest
                     edge_power=1.95,
                 )
                 frame_mats.extend((m_c, m_h))
-                radii = [max(0.18, math.sin((k / float(len(pts) - 1)) * math.pi) ** 0.60) for k in range(len(pts))]
+                radii = [max(0.18, math.sin((k / float(max(1, len(pts) - 1))) * math.pi) ** 0.60) for k in range(len(pts))]
                 arc_obs = C.add_layered_arc(
                     sc,
                     f"sh_brk_arc_{fi}_{a_idx}",
