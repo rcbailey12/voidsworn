@@ -228,7 +228,7 @@ func _run() -> void:
 			return
 		W = HERO_SIZE.x
 		H = HERO_SIZE.y
-	var needed: Array = [] if part == "build" else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
+	var needed: Array = [] if part in ["build", "sky_hdr"] else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
 	if part == "anchors":
 		needed = cfg.get("rows", []).map(func(row: Dictionary): return str(row.get("code", "")))
 	for code in needed:
@@ -255,6 +255,8 @@ func _run() -> void:
 		# Keep the diagnostic out of standing capture and off the game's export path.
 		var overlay = load("res://bench/anchor_overlay.gd").new()
 		failed = await overlay.capture(self)
+	if part == "sky_hdr":
+		await _sky_hdr_part()
 	report["pipelines_compiled"] = _pipelines()
 	report["late_shaders_after_warmup"] = HULL.late_shader_count()
 	report["late_shader_names"] = HULL.late_shader_names()
@@ -1985,3 +1987,8 @@ func _props_part() -> void:
 	world.remove_child(gy)
 	gy.queue_free()
 	_clear()
+
+
+# Issue 3539 / 1502 run 2: opt-in SKY-C HDR probe isolated in sky_hdr_probe.gd so picture look_bench stays shared.
+func _sky_hdr_part() -> void:
+	await load("res://bench/sky_hdr_probe.gd").run(self)
