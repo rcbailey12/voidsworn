@@ -30,6 +30,15 @@ ASSET_ORDER = (
     "death_meridian_arc_blast",
 )
 
+# Per Ryan's Dec 9 CLIPS3303 review ("Why is the station exploding"), ordinary fleet death clips
+# do not destroy the station; if a station destruction ever occurs, Stage 2 reuses the heavy
+# capital blast sheets rather than shipping a separate 8th Stage 1 asset.
+STATION_DEATH_POLICY = {
+    "included_in_fleet_clips": False,
+    "reuses_assets": ["death_sunward_core", "death_hullbreaker_core"],
+    "note": "Station is excluded from ordinary fleet death clips; station destruction reuses death_sunward_core and death_hullbreaker_core.",
+}
+
 # Each asset declares its production build contract and strict anti-stub visual framing gate.
 # peak_bbox_fill: max(width, height) / tile of pixels with alpha > 16 on the peak frame.
 # peak_area_fill: fraction of pixels with alpha > 16 on the peak frame (blocks 0.3%-1% dots).

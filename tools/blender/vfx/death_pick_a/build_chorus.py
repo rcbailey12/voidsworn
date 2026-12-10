@@ -18,7 +18,7 @@ import time
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Euler, Vector
 
 import common
 from specs import ASSETS
@@ -379,7 +379,6 @@ def _build_ichor_frame_geometry(t: float, mball_res: float, mat_ichor, mat_mucus
             el.size_z = base_rad * 0.55
             el.rotation = Vector((0.0, 0.0, 1.0)).rotation_difference(Vector((math.cos(a), math.sin(a), 0.0)))
             # Keep yaw aligned along flow direction cleanly via Euler->Quaternion.
-            from mathutils import Euler
             el.rotation = Euler((0.0, 0.0, a + swirl), "XYZ").to_quaternion()
 
     # Convert metaball to evaluated mesh for crisp normal/roughness pass rendering as well.
@@ -390,6 +389,8 @@ def _build_ichor_frame_geometry(t: float, mball_res: float, mat_ichor, mat_mucus
     for poly in fluid_me.polygons:
         poly.use_smooth = True
     bpy.data.objects.remove(mb_obj, do_unlink=True)
+    if mb_data.users == 0:
+        bpy.data.metaballs.remove(mb_data)
     fluid_ob = bpy.data.objects.new("chorus_ichor_fluid_mesh", fluid_me)
     bpy.context.scene.collection.objects.link(fluid_ob)
     fluid_ob.data.materials.append(mat_ichor)
@@ -480,8 +481,13 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
         t = i / 15.0
         for ob in state["solids"]:
             if ob.name in bpy.data.objects:
+                data = ob.data
                 bpy.data.objects.remove(ob, do_unlink=True)
-        common.purge_unused_data()
+                if data is not None and data.users == 0:
+                    if data.id_type == "MESH":
+                        bpy.data.meshes.remove(data)
+                    elif data.id_type == "CURVE":
+                        bpy.data.curves.remove(data)
 
         if asset_key == ASSET_RUPTURE:
             solids, rmap = _build_rupture_frame_geometry(t, random.Random(SEED_RUPTURE + i), *materials)

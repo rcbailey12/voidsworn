@@ -79,7 +79,10 @@ def setup_cycles(
         backend = "CPU"
         devices = ["CPU"]
     else:
-        prefs = bpy.context.preferences.addons["cycles"].preferences
+        addon = bpy.context.preferences.addons.get("cycles")
+        if addon is None:
+            raise RuntimeError("Cycles addon is not enabled in this Blender environment")
+        prefs = addon.preferences
         chosen_backend = None
         chosen_devices = []
         for candidate in ("OPTIX", "CUDA"):

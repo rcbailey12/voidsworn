@@ -192,6 +192,8 @@ def evaluate_asset_frames(
         "asset": asset_key,
         "faction_id": spec["faction_id"],
         "faction_name": spec["faction_name"],
+        "gate_scope": "peak_anti_stub_pass",
+        "gate_note": "Peak-frame bbox/area framing plus non-empty progression across 16 frames (startup/fade frames may be smaller than peak).",
         "tile": tile,
         "atlas_size": tile * GRID,
         "pass": len(errors) == 0,

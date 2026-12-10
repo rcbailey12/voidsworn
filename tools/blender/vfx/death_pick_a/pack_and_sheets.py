@@ -22,7 +22,15 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from quality_gate import evaluate_asset_frames, validate_manifest_provenance
-from specs import ASSETS, ASSET_ORDER, FRAMES, GRID, MAX_CONTACT_STRIP_HEIGHT, resolve_assets
+from specs import (
+    ASSETS,
+    ASSET_ORDER,
+    FRAMES,
+    GRID,
+    MAX_CONTACT_STRIP_HEIGHT,
+    STATION_DEATH_POLICY,
+    resolve_assets,
+)
 
 
 BG_DARK = (10, 15, 24)
@@ -252,8 +260,13 @@ def _build_native_1to1_crops(
     return dict(sheet=dict(path=str(sheet_path), width=board.width, height=board.height), crops=crop_files)
 
 
-def _build_master_overview(asset_peaks: list[tuple[str, np.ndarray, dict]], out_path: pathlib.Path):
-    """Side-by-side overview of all baked faction peak frames in one board <= 720 px tall."""
+def _build_master_overview(
+    asset_peaks: list[tuple[str, np.ndarray, dict]],
+    out_path: pathlib.Path,
+    *,
+    is_partial: bool = False,
+):
+    """Side-by-side overview of baked faction peak frames in one board <= 720 px tall."""
     if not asset_peaks:
         return None
     n = len(asset_peaks)
@@ -271,7 +284,13 @@ def _build_master_overview(asset_peaks: list[tuple[str, np.ndarray, dict]], out_
     f_title = _load_font(22)
     f_lbl = _load_font(13)
     f_sub = _load_font(11)
-    draw.text((14, 14), "VOIDSWORN ISSUE 3562 STAGE 1 (PICK A)  |  ALL 6 FACTION DEATH PEAK FRAMES", fill=TEXT_TITLE, font=f_title)
+    partial_run = is_partial or (n != len(ASSET_ORDER))
+    heading = (
+        f"VOIDSWORN ISSUE 3562 STAGE 1 (PICK A)  |  PARTIAL SUBSET ({n}/{len(ASSET_ORDER)} ASSETS)"
+        if partial_run
+        else "VOIDSWORN ISSUE 3562 STAGE 1 (PICK A)  |  ALL 6 FACTION DEATH PEAK FRAMES (7/7 ASSETS)"
+    )
+    draw.text((14, 14), heading, fill=TEXT_TITLE, font=f_title)
     draw.line((10, header_h - 4, width - 10, header_h - 4), fill=BORDER_COL)
 
     for idx, (asset_key, peak_rgba, qreport) in enumerate(asset_peaks):
@@ -291,7 +310,13 @@ def _build_master_overview(asset_peaks: list[tuple[str, np.ndarray, dict]], out_
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     board.save(out_path)
-    return dict(path=str(out_path), width=board.width, height=board.height)
+    return dict(
+        path=str(out_path),
+        width=board.width,
+        height=board.height,
+        scope="partial" if partial_run else "full",
+        heading=heading,
+    )
 
 
 def pack_all(
@@ -310,11 +335,10 @@ def pack_all(
     if prov_errors:
         raise ValueError("Anti-stub provenance gate FAILED:\n  - " + "\n  - ".join(prov_errors))
 
-    selected = resolve_assets(assets_arg) if assets_arg else [
-        k for k in ASSET_ORDER if k in (bake_meta.get("records") or {})
-    ]
+    is_partial = bool(assets_arg and assets_arg.strip())
+    selected = resolve_assets(assets_arg) if is_partial else list(ASSET_ORDER)
     if not selected:
-        raise ValueError("No baked assets found in bake.json")
+        raise ValueError("No baked assets selected")
 
     atlases_root = dst_dir / "atlases"
     sheets_dir = dst_dir / "sheets"
@@ -467,9 +491,22 @@ def pack_all(
         )
         raise ValueError("Pick A anti-stub quality gate FAILED:\n  - " + "\n  - ".join(all_errors))
 
-    overview_info = _build_master_overview(asset_peaks, sheets_dir / "all_6_factions_overview.png")
+    scope_label = "partial" if (is_partial or set(selected) != set(ASSET_ORDER)) else "full"
+    overview_name = "partial_subset_overview.png" if scope_label == "partial" else "all_6_factions_overview.png"
+    overview_info = _build_master_overview(
+        asset_peaks, sheets_dir / overview_name, is_partial=(scope_label == "partial")
+    )
 
-    quality_summary = dict(passed=True, errors=[], assets=quality_reports)
+    quality_summary = dict(
+        passed=True,
+        gate_scope="peak_anti_stub_pass",
+        scope=scope_label,
+        selected_assets=selected,
+        expected_full_assets=list(ASSET_ORDER),
+        station_policy=STATION_DEATH_POLICY,
+        errors=[],
+        assets=quality_reports,
+    )
     (dst_dir / "quality_report.json").write_text(
         json.dumps(quality_summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
@@ -477,6 +514,11 @@ def pack_all(
     manifest = dict(
         issue=3562,
         stage="stage1_pick_a",
+        scope=scope_label,
+        selected_assets=selected,
+        expected_full_assets=list(ASSET_ORDER),
+        station_policy=STATION_DEATH_POLICY,
+        gate_scope="peak_anti_stub_pass",
         mode=bake_meta["mode"],
         status=bake_meta["status"],
         grid=GRID,

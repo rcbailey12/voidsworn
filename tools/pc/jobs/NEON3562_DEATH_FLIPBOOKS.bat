@@ -107,14 +107,14 @@ set "PC_GPU_MODE="
 
 popd
 
-rem ---- Phase 4: Copy verified sign-off strips, 1:1 crops, manifests and atlases to board folder (nothing deleted)
+rem ---- Phase 4: Copy verified sign-off strips, 1:1 crops, manifests and atlases to immutable run folder only (no shared overlay, nothing deleted)
 if not exist "%BOARD_DEST%" mkdir "%BOARD_DEST%"
 if not exist "%BOARD_DEST%\runs" mkdir "%BOARD_DEST%\runs"
-call "%JW%" copy "%P%" "%BOARD_DEST%\runs\%OJ_LEAF%" "%OJ_OUT%\copy_board_run.txt"
+set "BOARD_RUN=%BOARD_DEST%\runs\%OJ_LEAF%"
+call "%JW%" copy "%P%" "%BOARD_RUN%" "%OJ_OUT%\copy_board_run.txt"
 if errorlevel 1 exit /b 1
-call "%JW%" copy "%P%" "%BOARD_DEST%" "%OJ_OUT%\copy_board_latest.txt"
-if errorlevel 1 exit /b 1
-call "%JW%" note "Stage 1 Pick A raw strips and 1:1 512px crops ready in %BOARD_DEST%"
+> "%BOARD_DEST%\latest_run.txt" echo %BOARD_RUN%
+call "%JW%" note "Stage 1 Pick A verified raw strips and 1:1 512px crops ready in %BOARD_RUN%"
 exit /b 0
 
 :render_fail
