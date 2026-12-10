@@ -8,7 +8,7 @@ rem Give fewer to rerun only those. Hammer is the gate: if its ship job fails, t
 rem For each ship, in order (a failure stops that ship, writes its line, and the run goes on to the next):
 rem   1. the shared ship job (ship_job.bat), all seven stages at the pin, JOB_DIR d2r1_<code>. Stage 7 installs only into
 rem      the leased slot, then the readback, interiors and death seam checks run there.
-rem   2. the export receipt from the build pin in the mirror, clean environment (issue3155/forged_receipt.py):
+rem   2. the export receipt from the build pin, clean environment (issue3155/forged_receipt.py):
 rem      forged scale by default (lames and courses laid, no straight strakes) and its turning turrets against the game's
 rem      T slots. Both lines must read PASS.
 rem   3. the look bench, fleet at cameras 170 and 26: BEFORE the main commit (the installed hull from build\godot),
@@ -21,9 +21,9 @@ rem "all done FAILED", written before the relay so the relay carries it; a relay
 rem Known: V15_37 (Harrow) fails check_export on main too (two torpedo muzzle points 0.0122 off the mesh,
 rem limit 0.0120 in the cloud), so its ship job may stop at stage 7; that is not this rollout's change.
 rem D2_REUSE=1 rebuilds nothing: each ship's saved ship job in d2r1_<code> stands in for step 1 only if its result names
-rem this pin and passed, its export glb, the manifest entry's sha256 and the saved install (out\installed) all match, and
-rem a warm-slot checkout receipt is present; otherwise that ship fails with "rebuild it". Steps 2 and 3 run as usual.
-rem The look bench draws the saved install (out\installed\<code>, staged as d2r1\ov_<code>), never the shared slot checkout.
+rem this pin and passed, and the export and saved install match every asset hash in the manifest entry.
+rem Modern jobs need a warm-slot checkout receipt. Recovery can also use a legacy install in its own clone at this pin.
+rem The look bench draws the checked install staged as d2r1\ov_<code>, never the shared slot checkout.
 rem ship_job.bat clears its caller's inputs, CODE among them, on exit: :one sets CODE again right after the call (Neon on
 rem PR 3257, Artoo on 174449bc).
 rem Writes to d2r1, d2r1_<code>, the warm slot, and TEMP for receipt inputs. Deletes nothing.
@@ -59,7 +59,7 @@ if not defined TLV if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tool
 set "TL=%VT%\tools_live\%TLV%"
 if not defined TLV goto no_ship_tools
 if not exist "%TL%\pc\jobs\ship_job.bat" goto no_ship_tools
-if not exist "%TL%\pc\jobs\ship_receipt_source.bat" goto no_ship_tools
+if not exist "%TL%\pc\relay_push.ps1" goto no_ship_tools
 set "RECEIPT_PATH=contrib/opus/tools/issue3155/forged_receipt.py"
 set "RECEIPT_ROOT=%TEMP%\voidsworn-pilotd2-receipt_%STAMP%_%RANDOM%"
 set "RECEIPT_READY="
@@ -115,12 +115,12 @@ if "%D2_REUSE%"=="1" (
   goto one_saved
 )
 echo %CODE% 1 ship job %SHEET% stages 1-7 at %PIN_ARG% >> "%RES%"
-set "SHIP=%SHEET%" & set "JOB_DIR=d2r1_%CODE%" & set "BRANCH=%D2_BRANCH%" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=3155"
+set "SHIP=%SHEET%" & set "JOB_DIR=d2r1_%CODE%" & set "BRANCH=%D2_BRANCH%" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=3155" & set "EXPORT_CONTACT=1"
 call "%TL%\pc\jobs\ship_job.bat"
 set "SJX=%ERRORLEVEL%"
 rem ship_job clears SHIP, CODE, BRANCH, JOB_DIR, PIN and more in its caller on exit: set CODE again before any use.
 set "CODE=%~1"
-set "SHIP=" & set "JOB_DIR=" & set "BRANCH=" & set "PIN="
+set "SHIP=" & set "JOB_DIR=" & set "BRANCH=" & set "PIN=" & set "EXPORT_CONTACT="
 :one_saved
 set "SJ=%JD%\out\result.txt"
 if exist "%SJ%" copy /y "%SJ%" "%SD%\ship_job_result.txt" > nul
@@ -133,17 +133,31 @@ if not defined STEP findstr /b /c:"commit=%PIN_ARG%" "%SJ%" > nul || set "STEP=s
 if not defined STEP findstr /b /c:"done PASS" "%SJ%" > nul || set "STEP=ship job, see %CODE%\ship_job_result.txt"
 if not defined STEP if not exist "%JD%\out\recipe\export\%CODE%\%CODE%.glb" set "STEP=no exported %CODE%.glb"
 if not defined STEP if not exist "%JD%\out\recipe\export\%CODE%\manifest_entry.json" set "STEP=no manifest_entry.json for %CODE%"
-if not defined STEP if not exist "%JD%\out\installed\%CODE%\%CODE%.glb" set "STEP=no saved install out\installed\%CODE%"
-if not defined STEP if not exist "%JD%\out\slot_checkout.txt" set "STEP=no warm-slot checkout receipt: rebuild it"
 if defined STEP goto one_step1
-rem The export, its manifest entry and the saved install must match. The slot itself can already be reused.
-rem No ")" in any STEP text: it is echoed inside a parenthesised block below.
+set "INST=%JD%\out\installed\%CODE%"
+set "LEGACY="
+if exist "%INST%\%CODE%.glb" goto slot_install
+if not "%D2_REUSE%"=="1" (set "STEP=no saved install out\installed\%CODE%" & goto one_step1)
+rem A legacy clone is recovery input only. Never use it to stand in for a failed fresh build.
+set "INST=%JD%\repo\godot\assets\ships\%CODE%"
+if not exist "%INST%\%CODE%.glb" (set "STEP=no saved install or legacy clone install: rebuild it" & goto one_step1)
+set "HEADNOW="
+for /f "usebackq delims=" %%H in (`git -C "%JD%\repo" rev-parse HEAD 2^>nul`) do set "HEADNOW=%%H"
+if /i not "%HEADNOW%"=="%PIN_ARG%" (set "STEP=job checkout is at %HEADNOW%, not the pin: rebuild it" & goto one_step1)
+set "LEGACY=1"
+goto check_install
+
+:slot_install
+if not exist "%JD%\out\slot_checkout.txt" (set "STEP=no warm-slot checkout receipt: rebuild it" & goto one_step1)
+
+:check_install
+echo %CODE% 1 saved install %INST% >> "%RES%"
+rem Check every listed file, including maps, before the receipt or benchmark can reuse the install.
 set "D2_CODE=%CODE%"
-set "D2_EXP=%JD%\out\recipe\export\%CODE%\%CODE%.glb"
-set "D2_ENTRY=%JD%\out\recipe\export\%CODE%\manifest_entry.json"
-set "D2_INST=%JD%\out\installed\%CODE%\%CODE%.glb"
-powershell -NoProfile -Command "$e = [string](Get-Content -Raw -LiteralPath $env:D2_ENTRY | ConvertFrom-Json).files.($env:D2_CODE + '.glb').sha256; $a = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:D2_EXP).Hash; $b = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:D2_INST).Hash; Write-Output ('manifest ' + $e + ' export ' + $a + ' saved install ' + $b); if (-not $e -or $e -ne $a -or $a -ne $b) { exit 1 }" > "%SD%\glb_bytes.txt" 2>&1
-if errorlevel 1 set "STEP=export, manifest entry and saved install differ, see %CODE%\glb_bytes.txt: rebuild it"
+set "D2_EXP=%JD%\out\recipe\export\%CODE%"
+set "D2_ENTRY=%D2_EXP%\manifest_entry.json"
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $files = (Get-Content -Raw -LiteralPath $env:D2_ENTRY | ConvertFrom-Json).files; if (-not $files.($env:D2_CODE + '.glb')) { throw 'Manifest does not list the ship GLB' }; foreach ($file in $files.PSObject.Properties) { $name = $file.Name; if ($name -notmatch '^[\w.-]+$' -or $name -in '.', '..') { throw ('Invalid asset name: ' + $name) }; $hash = [string]$file.Value.sha256; $a = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:D2_EXP $name)).Hash; $b = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:INST $name)).Hash; Write-Output ($name + ' manifest ' + $hash + ' export ' + $a + ' saved install ' + $b); if (-not $hash -or $hash -ne $a -or $a -ne $b) { throw ('Asset hash mismatch: ' + $name) } }" > "%SD%\asset_bytes.txt" 2>&1
+if errorlevel 1 set "STEP=export, manifest entry and saved install differ, see %CODE%\asset_bytes.txt: rebuild it"
 :one_step1
 if defined STEP (
   echo %CODE% FAILED: %STEP% >> "%RES%"
@@ -154,15 +168,19 @@ if defined STEP (
 if exist "%JD%\out\shots" robocopy "%JD%\out\shots" "%SD%\ship_job_shots" *.png *.jpg /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
 
 echo %CODE% 2 export receipt >> "%RES%"
+set "SOURCE=%JD%\repo"
+if defined LEGACY goto run_receipt
 if not defined RECEIPT_READY call :receipt_source
 if not defined RECEIPT_READY (echo %CODE% FAILED: could not read inputs at %PIN_ARG%, see log_receipt_source.txt >> "%RES%" & set "ANYFAIL=1" & exit /b 1)
+set "SOURCE=%RECEIPT_ROOT%"
+:run_receipt
 setlocal
 for /f "delims==" %%V in ('set VS_ 2^>nul') do set "%%V="
 for /f "delims==" %%V in ('set R209_PAINT 2^>nul') do set "%%V="
 for /f "delims==" %%V in ('set PILOT 2^>nul') do set "%%V="
 set "SHIP_FILE="
-set "R209_SHIP=%RECEIPT_ROOT%\tools\recipe\ships\%SHEET%.json"
-call "%BL%" -b --python-exit-code 1 -P "%RECEIPT_ROOT%\%RECEIPT_PATH%" -- "%SD%\%CODE%_forged_receipt.json" > "%SD%\log_receipt.txt" 2>&1
+set "R209_SHIP=%SOURCE%\tools\recipe\ships\%SHEET%.json"
+call "%BL%" -b --python-exit-code 1 -P "%SOURCE%\%RECEIPT_PATH%" -- "%SD%\%CODE%_forged_receipt.json" > "%SD%\log_receipt.txt" 2>&1
 endlocal & set "RX=%ERRORLEVEL%"
 set "STEP="
 if not "%RX%"=="0" set "STEP=receipt exit %RX%, %CODE%\log_receipt.txt"
@@ -186,7 +204,7 @@ set "LB_RUN_NAME=d2r1_%CODE%"
 set "LB_PRE_RUN=%HERE%lb_overlay_ship.bat"
 set "OV_FROM=%J%\ov_%CODE%"
 if exist "%OV_FROM%" ren "%OV_FROM%" "ov_%CODE%_before_%STAMP%"
-robocopy "%JD%\out\installed\%CODE%" "%OV_FROM%\assets\ships\%CODE%" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
+robocopy "%INST%" "%OV_FROM%\assets\ships\%CODE%" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
 set "OV_CODE=%CODE%"
 set "OV_ENTRY=%JD%\out\recipe\export\%CODE%\manifest_entry.json"
 set "VS_SHIP_LOOK_V2=1"

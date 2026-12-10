@@ -122,6 +122,7 @@ const WINDOWS_ONLY_SKIPS = new Map([
   ['contrib/opus/tools/pc_jobs_1194_tests.js', /^SKIP Windows job_wrap, preflight, hand-off and doctor runs \(/],
   ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
   ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
+  ['contrib/opus/tools/pilotd2_tests.js', /^SKIP Windows PILOTD2 stub runs \(cmd\.exe only\)$/],
 ]);
 
 function windowsSkipAllowed(file, output, platform = process.platform) {
@@ -150,15 +151,15 @@ function buildChecks() {
   // Issue 975 timed fx_death_spawn_tests under 5 s with the real hull.
   // Re-time when a row's cost changes. Gate rows always run.
   const FAST_AUTO = new Set([
-    'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'build_manifest_tests',
+    'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'board_events_review_tests', 'build_manifest_tests',
     'campaign_saves_1556_tests', 'campaign_start_test', 'capstone_mastery_tests', 'checks_truth_tests',
     'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
     'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
     'fx_late_shader_tests', 'gpu_slots_tests',
-    'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests',
+    'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'job_bat_lint_tests',
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
     'look_template_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
-    'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
+    'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
     'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
     'ui_spec_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
@@ -170,6 +171,8 @@ function buildChecks() {
   // needs about 307 s for setup under load plus up to six 240 s scans. The job fixture allows 750 s for its probes
   // plus a separate claim race.
   const windowsRunnerTimeouts = {
+    'janitor_ephemeral_tests.js': 600,
+    'janitor_r505_tests.js': 900,
     'pc_jobs_1194_tests.js': 600,
     'relay_push_tests.js': 600,
     'run_all_checks_live_tests.js': 600,
@@ -179,10 +182,16 @@ function buildChecks() {
   // Hosted Linux rows that run within 100 s of the 300 s limit on a quiet day and time out under load (Dec 4 2026:
   // opus_job_head_tests hit 300 s, opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls,
   // r1_tests 253 s then a 300 s timeout on
-  // codex/issue-2914). Give only these headroom so a busy runner stops failing green work.
+  // codex/issue-2914; Dec 9 2026: janitor_r505_tests 207 s on a quiet run and 300 s timeouts on PRs 3386, 3412 and 3433,
+  // with the #3431 lease fixtures adding more PowerShell starts; 336 to 359 s on the PC; janitor_r455_tests 142 to 240 s
+  // on quiet runs, then a 300 s timeout on PR 3412; opus_job_slots_tests 587 s on PR 3085 and a 600 s timeout on PR 3381,
+  // janitor_r505_tests 565 s on PR 3085, after the #3423 and #3431 fixtures). Give only these headroom so a busy runner
+  // stops failing green work.
   const hostedRunnerTimeouts = {
+    'janitor_r455_tests.js': 600,
+    'janitor_r505_tests.js': 900,
     'opus_job_head_tests.js': 600,
-    'opus_job_slots_tests.js': 600,
+    'opus_job_slots_tests.js': 900,
     'r1_tests.js': 600,
     'runner_cleanup_tests.js': 600,
   };
@@ -212,11 +221,14 @@ function buildChecks() {
   add(OPUS + 'retired_names_lint.js', [], 'normal', 300, false, true); // #2339: live docs use current rules, seats and layouts
   add(OPUS + 'authored_fx_lint.js', [], 'normal', 300, true); // RULEBOOK 6.9a and 8.5a, authored effects and sound
   add(OPUS + 'look_template_check.js', [], 'normal', 300, true); // #3308: Ryan's bar on new or changed Neon reviews
+  add(OPUS + 'repo_media_warn.js', [], 'normal', 300, true); // #3396: warning-only media growth outside allowed roots
   add(OPUS + 'shader_pow_2092.js', [], 'normal', 300, false, true); // #2092: no shader pow(x, 2.0) on a base that can be negative (Vulkan undefined); write d * d
   add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
   add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
   add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
+  add(OPUS + 'pc_ephemeral_lint.js', ['--self-test'], 'normal', 300, false, true); // #3399: self-test row; warning-only lint prints below the table and never fails
+  add(OPUS + 'job_bat_lint.js', [], 'normal', 300, false, true); // #3513: pre-queue static and PS 5.1 lint over tracked PC job bats and sibling .ps1 helpers
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
   // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
   // Their coverage ledger is in docs/ci/checks_trust_2341.md. The hunter assertion moved to the Godot check list.
@@ -266,7 +278,7 @@ function rowEnv(env = process.env) {
 }
 
 function usesPcFixtures(c) {
-  return /^(?:runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
+  return /^(?:board_events_review_tests|runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
 }
 
 function fixtureParent(env, currentTemp) {
@@ -458,6 +470,22 @@ async function main() {
     const big = spawnSync(process.execPath, [path.join(ROOT, 'tools/ci/big_files.js')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
     const lines = ascii(big.stdout || '').split(/\r?\n/).filter(l => /^(WARN|SKIP) /.test(l));
     console.log('\nbig files (warning only):' + (lines.length ? '' : ' none over 2 MB outside godot/ and assets/'));
+    for (const l of lines) console.log(l);
+  }
+  // Issue 3396: media added or grown outside allowed roots warns without failing the run.
+  const mediaRow = report.find(r => r.check === 'repo_media_warn' && r.result === 'PASS');
+  if (mediaRow) {
+    const warnLines = ascii(mediaRow.output || '').split(/\r?\n/).filter(l => /^WARN /.test(l));
+    if (warnLines.length) {
+      console.log('\nrepo media (warning only):');
+      for (const l of warnLines) console.log(l);
+    }
+  }
+  // Issue 3399: new or changed PC job scripts creating top-level voidsworn_test folders warn, never fail.
+  if (report.some(r => r.check === 'pc_ephemeral_lint' && r.result === 'PASS')) {
+    const eph = spawnSync(process.execPath, [path.join(ROOT, 'contrib/opus/tools/pc_ephemeral_lint.js')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+    const lines = ascii(eph.stdout || '').split(/\r?\n/).filter(l => /^(WARN|SKIP) /.test(l));
+    console.log('\npc ephemeral lint (warning only):' + (lines.length ? '' : ' no new top-level voidsworn_test scratch paths'));
     for (const l of lines) console.log(l);
   }
   if (args.includes('--json')) fs.writeFileSync(path.join(ROOT, 'checks_report.json'), JSON.stringify(report, null, 2) + '\n');

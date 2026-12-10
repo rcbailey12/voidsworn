@@ -5,14 +5,15 @@ extends Control
 signal closed
 
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: the shared ui cues
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
-const INK := Color("#0f1626")
-const IRON := Color("#182133")
-const IRON3 := Color("#2d3a56")
-const BONE := Color("#e6dcc4")
-const BONE2 := Color("#b3aa95")
-const GILT := Color("#d0a64b")
-const GILT2 := Color("#8c6d2c")
+const INK := UiF2.TROUGH_BG
+const IRON := UiF2.OBSIDIAN_BG
+const IRON3 := UiF2.STEEL_BORDER
+const BONE := UiF2.TEXT_PRIMARY
+const BONE2 := UiF2.TEXT_SECONDARY
+const GILT := UiF2.EMBER
+const GILT2 := UiF2.EMBER_DEEP
 
 var story = null
 var edit: LineEdit
@@ -89,20 +90,21 @@ func relayout() -> void:
 func _build(name_text: String) -> void:
 	_layout_size = get_viewport_rect().size
 	k = UiScale.k_for(_layout_size)
+	theme = UiF2.build_theme(k)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var regular := _font("res://ui/theme/fonts/Barlow-Regular.ttf")
 	var semi := _font("res://ui/theme/fonts/Barlow-Medium.ttf")
 	var goth: Font = load("res://ui/battle/brand.gd").display()  # Big Shoulders Display (R436 C28)
 	var dimr := ColorRect.new()
-	dimr.color = Color(0.024, 0.035, 0.063, 0.7)
+	dimr.color = UiF2.BACKDROP_SHADE
 	dimr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dimr)
 	var cc := CenterContainer.new()
 	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(cc)
 	var box := PanelContainer.new()
-	box.add_theme_stylebox_override("panel", _sb(IRON, GILT2, 1, 6, 24))
+	UiF2.style_panel(box, UiF2.VAR_MODAL, k, 24.0, 20.0)
 	cc.add_child(box)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", px(12))
@@ -133,9 +135,10 @@ func _build(name_text: String) -> void:
 	edit.select_all_on_focus = true
 	edit.add_theme_font_override("font", semi)
 	Kit.set_text_role(edit, "Modals", "field", k)
-	edit.add_theme_color_override("font_color", BONE)
-	edit.add_theme_stylebox_override("normal", _sb(INK, IRON3, 1, 4, 10))
-	edit.add_theme_stylebox_override("focus", _sb(INK, GILT, 1, 4, 10))
+	edit.add_theme_color_override("font_color", UiF2.TEXT_PRIMARY)
+	edit.add_theme_color_override("caret_color", UiF2.EMBER)
+	edit.add_theme_stylebox_override("normal", UiF2.trough_box(k, 12.0, 10.0))
+	edit.add_theme_stylebox_override("focus", UiF2.focus_box(k))
 	edit.text_submitted.connect(func(_t: String) -> void: _save())
 	v.add_child(edit)
 	var row := HBoxContainer.new()
@@ -150,20 +153,11 @@ func _build(name_text: String) -> void:
 	v.add_child(row)
 
 
-func _btn(txt: String, cb: Callable, f: Font, primary: bool) -> Button:
+func _btn(txt: String, cb: Callable, _f: Font, primary: bool) -> Button:
 	var b := Button.new()
 	b.text = txt
-	b.add_theme_font_override("font", f)
+	UiF2.style_button(b, "primary" if primary else "secondary", k, 18.0, "primary" if primary else "back")
 	Kit.set_text_role(b, "Modals", "action", k)
-	b.add_theme_color_override("font_color", INK if primary else BONE)
-	b.add_theme_color_override("font_hover_color", INK if primary else GILT)
-	b.add_theme_color_override("font_focus_color", INK if primary else BONE)
-	b.add_theme_color_override("font_pressed_color", INK if primary else GILT)
-	b.add_theme_color_override("font_hover_pressed_color", INK if primary else GILT)
-	b.add_theme_stylebox_override("normal", _sb(GILT if primary else IRON, GILT2 if primary else IRON3, 1, 4, 10))
-	b.add_theme_stylebox_override("hover", _sb(Color("#e0b85c") if primary else IRON, GILT, 1, 4, 10))
-	b.add_theme_stylebox_override("pressed", _sb(GILT.lerp(GILT2, 0.45) if primary else INK, GILT, 1, 4, 10))
-	b.add_theme_stylebox_override("focus", _sb(Color(0, 0, 0, 0), GILT, 1, 4, 10))
 	b.pressed.connect(cb)
 	return b
 

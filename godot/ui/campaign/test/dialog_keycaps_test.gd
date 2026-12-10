@@ -69,11 +69,19 @@ func _boon_footer_layout(ui: CampaignUI) -> void:
 		accept.pressed = true
 		root.push_input(accept)
 		await process_frame
-		var pressed := button.get_theme_stylebox("pressed") as StyleBoxFlat
+		var pressed := button.get_theme_stylebox("pressed")
 		var ink := hint.get_theme_color("font_color").srgb_to_linear().get_luminance()
-		var fill := pressed.bg_color.srgb_to_linear().get_luminance()
-		_ok(button.get_draw_mode() == BaseButton.DRAW_PRESSED and (ink + 0.05) / (fill + 0.05) >= 4.5,
-			"B1 %s keeps the shortcut legible during a keyboard press" % act)
+		var fill_col := Color("#12151a")
+		if pressed is StyleBoxFlat:
+			fill_col = (pressed as StyleBoxFlat).bg_color
+		elif pressed is StyleBoxTexture and (pressed as StyleBoxTexture).texture != null:
+			var img := (pressed as StyleBoxTexture).texture.get_image()
+			if img != null and not img.is_empty():
+				fill_col = img.get_pixel(img.get_width() / 2, img.get_height() / 2)
+		var fill := fill_col.srgb_to_linear().get_luminance()
+		var ratio := (maxf(ink, fill) + 0.05) / (minf(ink, fill) + 0.05)
+		_ok(button.get_draw_mode() == BaseButton.DRAW_PRESSED and ratio >= 4.5,
+			"B1 %s keeps the shortcut legible during a keyboard press (%.2f:1)" % [act, ratio])
 		_ok(hint.get_theme_color("font_color") == button.get_theme_color("font_pressed_color"),
 			"B1 %s shortcut follows the button's pressed text colour" % act)
 		root.gui_release_focus()

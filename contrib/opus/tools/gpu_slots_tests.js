@@ -14,7 +14,9 @@ const { EventEmitter } = require('events');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, JOB_WAIT_SECONDS } = require(helper);
+const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction,
+  JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory,
+  readPeakHistory, recordPeakHistory, lastPeakForBat, checkStagedRamAsk, timingClaimPresent } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
 class Slots extends RealSlots {
   constructor(root, identify, options) { super(root, identify, { measure: () => readings(root), ...options }); }
@@ -60,6 +62,9 @@ const used = slots => slots.names().filter(name => /^gpu_slot_/.test(name) && sl
 const waitingSolo = slots => slots.names().some(name => name.startsWith('gpu_wait_') && slots.read(name)?.mode === 'solo');
 async function main() {
   if (process.argv.includes('--timing-queue-only')) { await soloWarmQueue3280(); return; }
+  await oldToolsAfterProgress();
+  await peakRamHistory3471();
+  await timingClaimGate3471();
   const fakeRoot = path.join(root, 'fake');
   const live = new Set([1, 2, 3, 4]);
   const replacements = new Map();
@@ -489,6 +494,216 @@ async function main() {
   if (process.platform === 'win32') await windowsWatchdog();
   else console.log('SKIP Windows watchdog integration (runs on Windows standing checks)');
   console.log(`PASS GPU slot checks (${passed} groups)`);
+}
+
+async function oldToolsAfterProgress() {
+  const home = path.join(root, 'old-tools-progress');
+  const current = path.join(home, 'tools_live', 'current.txt');
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  put(current, 'v1');
+  capacity(home, 2);
+  const live = new Set([1, 2, 3, 4]);
+  const identify = pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)]));
+  let now = 0;
+  const openSlots = () => new Slots(home, identify, { now: () => now });
+  const slots = openSlots();
+  const queueToken = '00000000-0000-0000-0000-000000000001';
+  const job = { jobKey: 'two-step.bat', toolsVersion: 'v1', queueToken };
+  const first = { ...holder(1), ...job }, second = { ...holder(2), ...job };
+  assert(await slots.step(first));
+  await slots.trackProcess(first.token, 3);
+  live.delete(3); // Step 1's command passed and its watchdog released the claim.
+  await slots.release(first.token);
+  assert.deepEqual(used(slots), []);
+
+  // Separate watchdogs open independent Slots instances and share only the on-disk state.
+  const waiting = openSlots(), options = { waiting: true };
+  capacity(home, 0);
+  assert.equal(await waiting.step(second, second, options), null);
+  put(current, 'v2');
+  now += OLD_TOOLS_WAIT_MS + 1;
+  assert.equal(await waiting.step(second, second, options), null, 'step 2 waits on the original tools');
+  assert.equal(waiting.requeueReceipt(queueToken), null, 'the queue worker has no receipt to replay step 1');
+  capacity(home, 2);
+  assert.equal((await waiting.step(second, second, options)).toolsVersion, 'v1');
+  await waiting.release(second.token);
+
+  // Even the same batch filename may yield on a fresh attempt with no GPU progress.
+  const single = { ...holder(4), ...job, queueToken: '00000000-0000-0000-0000-000000000002' };
+  capacity(home, 0);
+  assert.equal(await waiting.step(single, single, options), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  await fails(admit(waiting, single, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
+  assert.equal(waiting.read('gpu_wait_' + single.token), null);
+  assert.deepEqual(waiting.requeueReceipt(single.queueToken), { jobKey: job.jobKey, from: 'v1', to: 'v2' });
+  assert.equal(await waiting.recordProgress(single, { step: 'late cpu step', kind: 'cpu' }), false,
+    'recording progress after a requeue receipt does not undo the requeue');
+
+  // Issue 3394 run 2: a passed gpu=none step (import, ship cache, export, CPU check) also pins the batch.
+  live.add(5);
+  live.add(6);
+  const cpuToken = '00000000-0000-0000-0000-000000000003';
+  const cpuJob = { jobKey: 'cpu-then-solo.bat', toolsVersion: 'v1', queueToken: cpuToken };
+  const cliRecord = await client(['record-progress', home, 'head import', 'cpu'], {
+    PC_GPU_QUEUE_JOB: cpuJob.jobKey, PC_GPU_QUEUE_TOKEN: cpuToken,
+  }).result;
+  assert.equal(cliRecord.code, 0, cliRecord.error);
+  const soloAfterCpu = { ...holder(5, 'solo'), ...cpuJob };
+  capacity(home, 0);
+  assert.equal(await waiting.step(soloAfterCpu, soloAfterCpu, options), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  assert.equal(await waiting.step(soloAfterCpu, soloAfterCpu, options), null,
+    'step 2 (solo) stays pinned on v1 after step 1 (gpu=none) passed');
+  assert.equal(waiting.requeueReceipt(cpuToken), null,
+    'no requeue receipt is written once a gpu=none step passed');
+  capacity(home, 2);
+  assert.equal((await waiting.step(soloAfterCpu, soloAfterCpu, options)).toolsVersion, 'v1');
+  await waiting.release(soloAfterCpu.token);
+
+  // A fresh attempt of the same batch with no passed step still yields after OLD_TOOLS_WAIT_MS.
+  const noProgressSolo = { ...holder(6, 'solo'), ...cpuJob, queueToken: '00000000-0000-0000-0000-000000000004' };
+  capacity(home, 0);
+  assert.equal(await waiting.step(noProgressSolo, noProgressSolo, options), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  await fails(admit(waiting, noProgressSolo, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
+  assert.equal(waiting.read('gpu_wait_' + noProgressSolo.token), null);
+  assert.deepEqual(waiting.requeueReceipt(noProgressSolo.queueToken), { jobKey: cpuJob.jobKey, from: 'v1', to: 'v2' });
+  pass('3394: a batch with any passed GPU or gpu=none step stays pinned, while a no-progress waiter still yields');
+}
+
+async function peakRamHistory3471() {
+  const home = path.join(root, 'peak-history-3471');
+  const tx = fn => fn();
+  assert.deepEqual(parsePeakHistory(''), { bats: {} });
+  assert.deepEqual(parsePeakHistory('{not valid json'), { bats: {} });
+  assert.deepEqual(parsePeakHistory('{"bats":"bad"}'), { bats: {} });
+  assert.equal(normalizeBatKey('C:\\q\\BAKE3139R6.BAT'), 'bake3139r6.bat');
+  assert.equal(normalizeBatKey('not-a-bat.txt'), '');
+
+  const parsed = parsePeakHistory(JSON.stringify({
+    bats: {
+      'BAKE3139R6.BAT': [
+        { at: 't1', peak_ws_mb: 100, peak_private_mb: 80, duration_s: 10 },
+        { at: 't2', peak_ws_mb: 200, peak_private_mb: 180, duration_s: 20 },
+        { at: 't3', peak_ws_mb: 300, peak_private_mb: 280, duration_s: 30 },
+        { at: 't4', peak_ws_mb: 400, peak_private_mb: 380, duration_s: 40 },
+        { at: 't5', peak_ws_mb: 500, peak_private_mb: 480, duration_s: 50 },
+        { at: 't6', peak_ws_mb: 600, peak_private_mb: 580, duration_s: 60 },
+        { at: 'bad', peak_ws_mb: -5, peak_private_mb: 10, duration_s: 1 }
+      ]
+    }
+  }));
+  assert.equal(parsed.bats['bake3139r6.bat'].length, PEAK_HISTORY_LIMIT);
+  assert.deepEqual(parsed.bats['bake3139r6.bat'].map(row => row.peak_ws_mb), [200, 300, 400, 500, 600]);
+
+  for (let i = 1; i <= 7; i++) {
+    await recordPeakHistory(home, 'BAKE3139R6.bat', {
+      at: `2026-12-09T06:0${i}:00.000Z`,
+      peak_ws_mb: i * 300,
+      peak_private_mb: i * 250,
+      duration_s: i * 15,
+      samples: i + 1,
+      ask_ram_gb: 6
+    }, { tx });
+  }
+  assert(fs.existsSync(path.join(home, PEAK_HISTORY_FILE)));
+  const stored = readPeakHistory(home);
+  assert.deepEqual(stored.bats['bake3139r6.bat'].map(row => row.peak_ws_mb), [900, 1200, 1500, 1800, 2100]);
+  assert.equal(lastPeakForBat(home, 'bake3139r6.bat').peak_ws_mb, 2100);
+  assert.equal(lastPeakForBat(home, 'bake3139r6.bat').samples, 8);
+  assert.equal(await recordPeakHistory(home, 'BAKE3139R6.bat', {
+    at: '2026-12-09T06:09:00.000Z', peak_ws_mb: 0, peak_private_mb: 0, duration_s: 0.2
+  }, { tx }), null);
+  assert.equal(await recordPeakHistory(home, 'BAKE3139R6.bat', {
+    at: '2026-12-09T06:10:00.000Z', peak_ws_mb: 45, peak_private_mb: 30, duration_s: 1.0, samples: MIN_PEAK_SAMPLES - 1
+  }, { tx }), null);
+  assert.equal(lastPeakForBat(home, 'BAKE3139R6.bat').peak_ws_mb, 2100, 'zero-peak and too-few-samples entries must not overwrite measured history');
+  assert.equal(checkStagedRamAsk(home, 'too-few.bat', 6, {
+    mode: 'staged',
+    history: { bats: { 'too-few.bat': [{ at: 't', peak_ws_mb: 45, peak_private_mb: 30, duration_s: 1, samples: 1 }] } }
+  }), null, 'history entry with too few samples must not trigger a >2x warning');
+
+  const over = checkStagedRamAsk(home, 'BAKE3139R6.bat', 6, { mode: 'staged' });
+  assert(over && over.warning.includes('BAKE3139R6.bat') && over.warning.includes('2100 MB'));
+  assert.equal(checkStagedRamAsk(home, 'BAKE3139R6.bat', 4, { mode: 'staged' }), null, '4 GiB (4096 MB) is <= 2x 2100 MB');
+  assert.equal(checkStagedRamAsk(home, 'BAKE3139R6.bat', 6, { mode: 'shared' }), null, 'only staged asks warn');
+  assert.equal(checkStagedRamAsk(home, 'exact2x.bat', 6, {
+    mode: 'staged',
+    history: { bats: { 'exact2x.bat': [{ at: 't', peak_ws_mb: 3072, peak_private_mb: 2500, duration_s: 10 }] } }
+  }), null, 'exact 2x must not warn');
+
+  // Admission must remain unchanged: 8 GiB floor + 6 GiB ask = 14 GiB still holds at 10.6 GiB free RAM.
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  put(path.join(home, 'gpu_test_resources.json'), JSON.stringify({ ram: 10.6, vram: 16, disk: 500, diskFloor: 60 }));
+  const slots = new Slots(home, pids => new Map(pids.map(pid => [pid, identity(pid)])));
+  assert.equal(slots.ramFloorGiB, 8, '8 GiB RAM floor stays unchanged (R539)');
+  const reports = [];
+  const stagedHolder = { ...holder(1), queueMode: 'staged', jobKey: 'BAKE3139R6.bat', needs: { ram: 6, vram: 8 } };
+  await fails(admit(slots, stagedHolder, { waitSeconds: 1, clock: fakeClock(), tx, report: line => reports.push(line) }),
+    /admission timed out after 1 seconds/);
+  assert(reports.some(line => /GPU RAM ask warning BAKE3139R6\.bat:.*2100 MB/.test(line)), 'staged ask >2x peak warns during admission');
+  assert(reports.some(line => /GPU hold .*RAM/.test(line)), 'admission still holds at 8 GiB floor + 6 GiB ask');
+
+  put(path.join(home, 'gpu_test_resources.json'), JSON.stringify({ ram: 14.5, vram: 16, disk: 500, diskFloor: 60 }));
+  const okReports = [];
+  const admitted = await admit(slots, { ...stagedHolder, token: 'admit-ok' }, {
+    waitSeconds: 5, clock: fakeClock(), tx, report: line => okReports.push(line)
+  });
+  assert.equal(admitted.token, 'admit-ok');
+  assert.equal(okReports.filter(line => /GPU RAM ask warning/.test(line)).length, 1);
+  await slots.release('admit-ok', { tx });
+
+  // Corrupt history file must fail safe and never block admission.
+  fs.writeFileSync(path.join(home, PEAK_HISTORY_FILE), '{corrupt');
+  assert.equal(slots.checkStagedRamAsk('BAKE3139R6.bat', 6, 'staged'), null);
+  assert(await slots.step({ ...holder(2), queueMode: 'staged', jobKey: 'BAKE3139R6.bat', needs: { ram: 6, vram: 8 } }, undefined, { tx }));
+  await slots.release('2', { tx });
+  pass('3471: peak RAM history keeps last 5 per bat, warns on staged ask >2x without changing admission or 8 GiB floor');
+}
+
+// Issue 3471 run 3: the RAM sampler reads the same claim files admission reads and skips while any timing claim exists.
+async function timingClaimGate3471() {
+  const home = path.join(root, 'timing-gate-3471');
+  fs.mkdirSync(home, { recursive: true });
+  const slots = new Slots(home, pids => new Map(pids.map(pid => [pid, identity(pid)])));
+  assert.equal(timingClaimPresent(home), '', 'no claim files: no timing claim');
+  slots.write('gpu_slot_1', { ...holder(11), issue: 'picture render' });
+  assert.equal(timingClaimPresent(home), '', 'a shared picture claim is not a timing claim');
+  slots.write('gpu_slot_2', { ...holder(12, 'solo'), issue: 'frame-time bench' });
+  assert.match(timingClaimPresent(home), /timing claim gpu_slot_2 \(frame-time bench\)/);
+  slots.write('gpu_slot_2', null);
+  slots.write('gpu_solo', null);
+  assert.equal(timingClaimPresent(home), '', 'a released (empty) solo file is not a claim');
+  slots.write('gpu_solo', { ...holder(13, 'solo'), issue: 'older tools solo' });
+  assert.match(timingClaimPresent(home), /timing claim gpu_solo/);
+  slots.write('gpu_solo', null);
+  slots.write('gpu_wait_bench', { ...holder(14, 'solo'), issue: 'waiting bench', heldAt: 1, order: 1 });
+  assert.match(timingClaimPresent(home), /timing claim gpu_wait_bench/, 'a waiting timing step counts too');
+  fs.unlinkSync(path.join(home, 'gpu_wait_bench'));
+  slots.write('gpu_timing_window', { tokens: ['next-bench'] });
+  assert.equal(timingClaimPresent(home), 'gpu_timing_window open', 'an open timing window counts while the card drains');
+  slots.write('gpu_timing_window', null);
+  assert.equal(timingClaimPresent(home), '');
+  put(path.join(home, 'gpu_slot_3'), '{not json');
+  assert.equal(timingClaimPresent(home), 'unreadable claim gpu_slot_3', 'an unreadable claim fails closed');
+  fs.unlinkSync(path.join(home, 'gpu_slot_3'));
+  put(path.join(home, 'gpu_timing_window'), '{not json');
+  assert.equal(timingClaimPresent(home), 'unreadable gpu_timing_window');
+  fs.unlinkSync(path.join(home, 'gpu_timing_window'));
+  assert.equal(timingClaimPresent(path.join(home, 'missing')), '', 'a missing root has no claims');
+
+  // A peak whose sampler skipped ticks may have missed the real peak: kept in history, never used for the 2x warning.
+  const tx = fn => fn();
+  await recordPeakHistory(home, 'partial.bat', { at: 'a', peak_ws_mb: 1000, peak_private_mb: 900, duration_s: 60, samples: 6 }, { tx });
+  await recordPeakHistory(home, 'partial.bat', { at: 'b', peak_ws_mb: 200, peak_private_mb: 150, duration_s: 60, samples: 3,
+    skipped_ticks: 4 }, { tx });
+  assert.equal(lastPeakForBat(home, 'partial.bat').skipped_ticks, 4);
+  assert.equal(lastPeakForBat(home, 'partial.bat', null, { fullOnly: true }).peak_ws_mb, 1000);
+  const warned = checkStagedRamAsk(home, 'partial.bat', 6, { mode: 'staged' });
+  assert(warned && warned.peakWsMb === 1000, 'the 2x check uses the last fully sampled peak, not the partial one');
+  assert.equal(parsePeakHistory(JSON.stringify({ bats: { 'x.bat': [{ at: 't', peak_ws_mb: 1, peak_private_mb: 1, duration_s: 1,
+    skipped_ticks: -1 }] } })).bats['x.bat'], undefined, 'a negative skipped count is not a valid entry');
+  pass('3471 run 3: timing claim gate reads slot, solo, wait and window files (fail closed) and partial peaks never drive the 2x warning');
 }
 
 async function liveClaimWaits() {
@@ -1090,6 +1305,48 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
   await client(['release', home, next.text]).result;
   assert.equal(rs.read('gpu_solo'), null); assert.equal(rs.read('gpu_slot_1'), null);
   pass('Windows automatic timing claim waits solo, blocks arrivals, excludes queue time and releases after measurement');
+
+  // Issue 3394 run 2: real Windows watchdog records passed gpu=none steps and ignores failed ones.
+  const cpuHome = path.join(root, 'watchdog-cpu-progress');
+  const cpuCurrent = path.join(cpuHome, 'tools_live', 'current.txt');
+  put(path.join(cpuHome, 'gpu_go.txt'), 'GPU cleared');
+  put(cpuCurrent, 'v1');
+  const passToken = '00000000-0000-0000-0000-000000000011';
+  const failToken = '00000000-0000-0000-0000-000000000012';
+  const cpuBatch = 'trim3065-watchdog.bat';
+  const passedCpu = await run(process.execPath, '-e "process.exit(0)"', {
+    PC_TEST_GPU_ROOT: cpuHome, PC_GPU_MODE: 'none', TMO_STEP: 'head ship cache',
+    PC_GPU_QUEUE_JOB: cpuBatch, PC_GPU_QUEUE_TOKEN: passToken, PC_PREPARED_TOOLS_VERSION: 'v1',
+  });
+  assert.equal(passedCpu.code, 0, passedCpu.output);
+  const progressFile = path.join(cpuHome, 'queue', 'logs', `${cpuBatch}.gpu-started.json`);
+  assert.equal(JSON.parse(fs.readFileSync(progressFile, 'utf8')).queueToken, passToken,
+    'passed gpu=none step writes attempt progress receipt through the watchdog');
+  const failedCpu = await run(process.execPath, '-e "process.exit(1)"', {
+    PC_TEST_GPU_ROOT: cpuHome, PC_GPU_MODE: 'none', TMO_STEP: 'failed cpu step',
+    PC_GPU_QUEUE_JOB: cpuBatch, PC_GPU_QUEUE_TOKEN: failToken, PC_PREPARED_TOOLS_VERSION: 'v1',
+  });
+  assert.equal(failedCpu.code, 1, failedCpu.output);
+  assert.equal(JSON.parse(fs.readFileSync(progressFile, 'utf8')).queueToken, passToken,
+    'failed gpu=none step must not overwrite progress with the failed attempt token');
+  let now = 0;
+  const live = new Set([1, 2]);
+  const identify = pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)]));
+  const checkSlots = new Slots(cpuHome, identify, { now: () => now });
+  capacity(cpuHome, 0);
+  const pinnedSolo = { ...holder(1, 'solo'), jobKey: cpuBatch, toolsVersion: 'v1', queueToken: passToken };
+  assert.equal(await checkSlots.step(pinnedSolo, pinnedSolo, { waiting: true }), null);
+  put(cpuCurrent, 'v2');
+  now += OLD_TOOLS_WAIT_MS + 1;
+  assert.equal(await checkSlots.step(pinnedSolo, pinnedSolo, { waiting: true }), null,
+    'watchdog-recorded gpu=none step keeps solo waiter pinned past OLD_TOOLS_WAIT_MS');
+  assert.equal(checkSlots.requeueReceipt(passToken), null);
+  const unpinnedSolo = { ...holder(2, 'solo'), jobKey: cpuBatch, toolsVersion: 'v1', queueToken: failToken };
+  assert.equal(await checkSlots.step(unpinnedSolo, unpinnedSolo, { waiting: true }), null);
+  now += OLD_TOOLS_WAIT_MS + 1;
+  await fails(admit(checkSlots, unpinnedSolo, { waitSeconds: 5, clock: fakeClock() }), /requeued on current tools/);
+  assert.deepEqual(checkSlots.requeueReceipt(failToken), { jobKey: cpuBatch, from: 'v1', to: 'v2' });
+  pass('Windows watchdog pins a batch after a passed gpu=none step and still yields after a failed one');
 }
 function reportFailure(error) { console.error(error.stack); process.exitCode = 1; }
 main().catch(reportFailure).finally(async () => {

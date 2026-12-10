@@ -59,8 +59,15 @@ func run() -> void:
 	var dr = ui.page_box.find_child("RunOptionsDrawer", true, false)
 	var dim = ui.page_box.find_child("RunOptionsDim", true, false)
 	check(dr != null and dim != null, "the drawer and its dim are on the desk")
-	var sb: StyleBoxFlat = dr.get_theme_stylebox("panel")
-	check(sb != null and is_equal_approx(sb.bg_color.a, 1.0), "the drawer panel is solid (alpha %.2f)" % (sb.bg_color.a if sb != null else -1.0))
+	var sb: StyleBox = dr.get_theme_stylebox("panel")
+	var solid_alpha := -1.0
+	if sb is StyleBoxFlat:
+		solid_alpha = (sb as StyleBoxFlat).bg_color.a
+	elif sb is StyleBoxTexture and (sb as StyleBoxTexture).texture != null:
+		var img := (sb as StyleBoxTexture).texture.get_image()
+		if img != null and not img.is_empty():
+			solid_alpha = img.get_pixel(img.get_width() / 2, img.get_height() / 2).a
+	check(sb != null and solid_alpha >= 0.95, "the drawer panel is solid (alpha %.2f)" % solid_alpha)
 	check(dim != null and dim.color.a >= 0.6 and dim.color.a < 1.0, "the page behind is dimmed (alpha %.2f)" % (dim.color.a if dim != null else -1.0))
 	var tg: CheckBox = dr.find_child("MapTrialToggle", true, false)
 	var drawer_text: String = _texts(dr)

@@ -98,11 +98,12 @@ static func read(contract: Dictionary, seam_count: int) -> Dictionary:
 
 
 static func _id(value: Variant, limit: int) -> int:
-	if not (value is int or value is float) or not is_finite(float(value)):
+	if not (value is int or value is float):
 		return -1
-	if value < 0 or value >= limit or value != floorf(value):
+	var f := float(value)
+	if not is_finite(f) or f < 0.0 or f >= float(limit) or f != floorf(f):
 		return -1
-	return int(value)
+	return int(f)
 
 
 # Connected components after removing the open edges. Pieces are in stern-to-bow
@@ -186,18 +187,25 @@ static func triangles(arr: Array, fmt: int, piece: PackedInt32Array, cancelled: 
 		return out
 	if ((fmt >> Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) & Mesh.ARRAY_FORMAT_CUSTOM_MASK) != Mesh.ARRAY_CUSTOM_RG_FLOAT:
 		return out
-	var count: int = arr[Mesh.ARRAY_VERTEX].size()
-	var labels = arr[Mesh.ARRAY_CUSTOM0]
-	if not labels is PackedFloat32Array or labels.size() != count * 2:
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var count: int = verts.size()
+	var raw_labels: Variant = arr[Mesh.ARRAY_CUSTOM0]
+	if not raw_labels is PackedFloat32Array:
 		return out
-	var idx = arr[Mesh.ARRAY_INDEX]
-	var indexed: bool = idx is PackedInt32Array and not idx.is_empty()
+	var labels: PackedFloat32Array = raw_labels
+	if labels.size() != count * 2:
+		return out
+	var raw_idx: Variant = arr[Mesh.ARRAY_INDEX]
+	var idx := PackedInt32Array()
+	if raw_idx is PackedInt32Array:
+		idx = raw_idx
+	var indexed: bool = not idx.is_empty()
 	var corners: int = idx.size() if indexed else count
 	if corners == 0 or corners % 3 != 0:
 		return out
 	out.resize(corners / 3)
 	for t in range(0, corners, 3):
-		if (t & 1023) == 0 and cancelled.is_valid() and cancelled.call():
+		if (t & 1023) == 0 and cancelled.is_valid() and bool(cancelled.call()):
 			return PackedInt32Array()
 		var a: int = idx[t] if indexed else t
 		var b: int = idx[t + 1] if indexed else t + 1
@@ -205,7 +213,8 @@ static func triangles(arr: Array, fmt: int, piece: PackedInt32Array, cancelled: 
 		if mini(a, mini(b, c)) < 0 or maxi(a, maxi(b, c)) >= count:
 			return PackedInt32Array()
 		var id := _id(labels[a * 2], piece.size())
-		if id < 0 or labels[b * 2] != id or labels[c * 2] != id:
+		var id_f := float(id)
+		if id < 0 or labels[b * 2] != id_f or labels[c * 2] != id_f:
 			return PackedInt32Array()
 		out[t / 3] = -1 if a == b or b == c or c == a else piece[id]   # breach's removed triangles
 	return out

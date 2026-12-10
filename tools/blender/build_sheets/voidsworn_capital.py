@@ -18,6 +18,7 @@ class Capital:
         self.skin = skin
         self.bay = bay
         self.code = K.code
+        self.bodies = []   # (name, rings) of every armour mass, for covered()
 
     def x(self, station):
         return self.K.length * (0.5 - station / 100)
@@ -75,15 +76,25 @@ class Capital:
         K.mass('Faceted pressure hull', ob, 'forged iron over a dark liner')
         return ob
 
-    def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1):
+    def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1, bands=None,
+               quarters='auto', max_courses=None, force_clinker=False, unit=None):
         K = self.K
 
-        def keep(p, hd):
-            return any((p - c).length < r + hd * 0.6 for c, r in K.keepouts)
-
-        acc, (rv, rf), laid = self.HP.forged_plates(
+        # issue 3155: the Vigil's approved forged scale (2851 r22) is the Sunward kit default; the capitals lay it from
+        # their own rings at unit 0.78, cut round every fitting (keepouts)
+        # issue 3155 (Ryan Dec 8 2026, Hammer pilot: "weird overlapping or jutting plates" at the bow): the cladding of the
+        # hull, or of one mass, is cut where another armour mass sits on it, so no course runs on under a mass and pokes out
+        # where the mass narrows; the course ends at the mass's side, flush against it
+        # and the scale follows the mass it clads: a small mass (the bow blades, the crown and sill lips) takes proportionally
+        # smaller lames and courses, so its forged run follows its own curve instead of a few hull-sized blocks stepping
+        # along it (Ryan: "stacked boxes" at the bow)
+        if unit is None:
+            girth = max(max(abs(p[1] - q[1]) for p in r for q in r) + max(abs(p[2] - q[2]) for p in r for q in r) for r in rings)
+            unit = 0.78 * min(1.0, max(0.5, girth / 4.0))
+        acc, (rv, rf), laid = self.HP.forged_scale(
             rings, faces, pitch, (0.018, 0.040), {'siron': 4, 'siron2': 3},
-            seed=seed, keep=keep, rr=0.018, closed=closed, unit=0.78,
+            seed=seed, closed=closed, unit=unit, clear=K.plate_clear() + [self.covered(skip=label)], bands=bands,
+            seats=K.plate_seats(), quarters=quarters, max_courses=max_courses, force_clinker=force_clinker,
         )
         for mat, (v, f) in acc.items():
             if v:
@@ -91,7 +102,7 @@ class Capital:
         if rv:
             K._obj(f'{self.code}_{label}_rivets', rv, rf, 'sworn', grp='hull')
         K.built.append(dict(id=label, kind='plate', type='plate', inv=[label],
-                            shaped=True, detailed=laid > 0, subs=['strake', 'rib', 'rivet']))
+                            shaped=True, detailed=laid > 0, subs=['slab', 'step', 'bevel', 'rivet']))
 
     def skin_courses(self, runs):
         for i, (lo, hi, faces) in enumerate(runs):
@@ -111,7 +122,58 @@ class Capital:
             rings.append([(self.x(s), y + py, z) for py, z in yz])
         ob = self.K.loft_rings(f'{self.code}_{name}', rings, mat)
         self.K.mass(name, ob, 'keyed armour')
+        self.bodies.append((name, rings))
         return rings
+
+    def covered(self, skip=None, pad=0.01):
+        """a clear-zone test for the forged cladding (parts.py _blocked takes a callable): is a hull point inside an armour
+        mass's section (padded by pad), other than the mass named skip? Masses are chamfered boxes lofted along the ship,
+        so each section is a convex polygon at that x."""
+        boxes = []
+        for name, rings in self.bodies:
+            if name == skip:
+                continue
+            pts = [p for r in rings for p in r]
+            lo = [min(p[i] for p in pts) - pad for i in range(3)]
+            hi = [max(p[i] for p in pts) + pad for i in range(3)]
+            rs = sorted(rings, key=lambda r: -r[0][0])
+            boxes.append((lo, hi, rs))
+
+        def section(rs, x):
+            for a, b in zip(rs, rs[1:]):
+                if a[0][0] >= x >= b[0][0]:
+                    d = a[0][0] - b[0][0]
+                    t = (a[0][0] - x) / d if d > 1e-9 else 0.
+                    return [(pa[1] + (pb[1] - pa[1]) * t, pa[2] + (pb[2] - pa[2]) * t) for pa, pb in zip(a, b)]
+            return None
+
+        def inside(poly, y, z):
+            n = len(poly)
+            cy = sum(p[0] for p in poly) / n
+            cz = sum(p[1] for p in poly) / n
+            for i in range(n):
+                (ay, az), (by, bz) = poly[i], poly[(i + 1) % n]
+                ey, ez = by - ay, bz - az
+                ln = math.hypot(ey, ez)
+                if ln < 1e-9:
+                    continue
+                # outward normal of this edge (away from the centre of the convex section)
+                ny, nz = ez / ln, -ey / ln
+                if (cy - ay) * ny + (cz - az) * nz > 0:
+                    ny, nz = -ny, -nz
+                if (y - ay) * ny + (z - az) * nz > pad:
+                    return False
+            return True
+
+        def zone(p):
+            for lo, hi, rs in boxes:
+                if not (lo[0] <= p[0] <= hi[0] and lo[1] <= p[1] <= hi[1] and lo[2] <= p[2] <= hi[2]):
+                    continue
+                poly = section(rs, p[0])
+                if poly and inside(poly, p[1], p[2]):
+                    return True
+            return False
+        return zone
 
     def engine_bank(self, offset, centre_diameter, outer_diameter, z):
         for i, y in enumerate((0, offset, -offset)):
@@ -121,7 +183,7 @@ class Capital:
                           note='Deep ember bell seated in the aft drive block.')
 
     def brace(self, fid, a, b, note):
-        brace = self.K.cyl(fid, a, b, 0.074, 'sworn', n=6, grp=fid)
+        brace = self.K.cyl(fid, a, b, 0.074, 'sun_bronze', n=6, grp=fid)
         brace['part_kind'] = 'strut'
         brace['machine'] = 0
         self.K.features.append(dict(id=fid, kind='strut', what='Solid forged tie', count=1,

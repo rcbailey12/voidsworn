@@ -379,7 +379,12 @@ func _play_battle() -> void:
 	var po := {"bot": bot, "can_retreat": C.can_retreat()}
 	if a.round_saves:
 		po["on_round"] = _save_round
+	var map3d = ui.get("map3d") if ui != null else null
+	if map3d != null and is_instance_valid(map3d) and map3d.has_method("release_for_battle"):
+		map3d.release_for_battle()   # issue 3055: the hidden map's full-screen buffers go for the battle
 	var r: Dictionary = await main.play_api(a, po)
+	if map3d != null and is_instance_valid(map3d) and map3d.has_method("restore_after_battle"):
+		map3d.restore_after_battle()
 	if str(r.get("result", "")) == "recovery_quit":
 		# Do not settle the fight, save the live state or rewrite the last on-disk checkpoint.
 		in_battle = false
