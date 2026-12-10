@@ -3,9 +3,10 @@
 Dark visceral living-hull rupture matching R542 Chorus ships under Cycles AgX:
 - death_chorus_rupture: turbulent multi-layered asymmetric 3D volumetric spore and dark blood-vapor
   blast cloud (dark venous crimson-black outer mist + smoldering deep murky olive-amber core glow)
-  bursting through jagged broken dark calcified chitin carapace plates and bone-ridge hull splinters,
-  trailed by dark shredded organic membrane wisps and fine dark crimson aerosol droplets.
-  ZERO bright salmon/orange spaghetti tubes, ZERO symmetrical wreaths, ZERO flat green circle.
+  bursting through jagged broken dark calcified chitin carapace plates, chunky bone-ridge hull
+  fragments, and tattered dark organic membrane flaps.
+  ZERO baked radial red aerosol dash-lines or flying spark streaks, ZERO bright salmon/orange
+  spaghetti tubes, ZERO symmetrical wreaths, ZERO flat green circle.
 - death_chorus_ichor: chaotic pressurized biological fluid/ichor splatter burst breaking symmetry
   completely: irregular asymmetric dark-crimson aerosol puff at core, curved whipping thin fluid
   ligaments breaking cleanly into droplets, and 90+ varied dark venous burgundy-crimson droplets,
@@ -416,41 +417,45 @@ def _build_droplet_mesh(name: str, rng: random.Random, rx: float, ry: float, rz:
     return me
 
 
-def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane, mat_blood):
-    """Build asymmetric broken calcified chitin carapace plates, bone splinters, tattered membranes, and blood spray."""
+def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane):
+    """Build asymmetric broken calcified chitin carapace plates, chunky bone fragments, and tattered membrane flaps.
+
+    ZERO baked radial aerosol dash-lines or flying streak droplets (runtime 3D hit-linked effects live in Godot).
+    """
     solids = []
     rough_map = {}
 
-    # Three asymmetric rupture vent corridors (deliberately unequal angles and weights).
+    # Three asymmetric rupture vent corridors (strongly unequal reach breaks circular ring silhouette).
     corridors = (0.42, 2.38, 4.18)
-    corridor_bias = (1.18, 0.96, 0.80)
-    drag = (1.0 - math.exp(-2.35 * t)) / (1.0 - math.exp(-2.35))
+    corridor_bias = (1.28, 1.02, 0.80)
+    drag = (1.0 - math.exp(-2.45 * t)) / (1.0 - math.exp(-2.45))
 
-    # 1. 22 jagged broken calcified chitin carapace plates & 14 bone-ridge hull splinters.
-    for i in range(36):
+    # 1. 24 jagged broken calcified chitin carapace plates & 14 chunky broken bone-ridge hull fragments.
+    for i in range(38):
         sr = random.Random(SEED_RUPTURE + 100 + i)
-        is_plate = i < 22
-        if i < 28:
+        is_plate = i < 24
+        if i < 30:
             c_idx = i % len(corridors)
-            ang = corridors[c_idx] + sr.gauss(0.0, 0.42)
+            ang = corridors[c_idx] + sr.gauss(0.0, 0.44)
             r_mult = corridor_bias[c_idx]
         else:
             ang = sr.uniform(0.0, math.tau)
-            r_mult = sr.uniform(0.68, 1.02)
+            r_mult = sr.uniform(0.66, 1.06)
 
         if is_plate:
-            length = sr.uniform(0.24, 0.48)
-            width = length * sr.uniform(0.45, 0.78)
-            thick = width * sr.uniform(0.22, 0.38)
+            length = sr.uniform(0.24, 0.52)
+            width = length * sr.uniform(0.50, 0.82)
+            thick = width * sr.uniform(0.24, 0.40)
             me = _build_carapace_plate_mesh(f"chorus_carapace_{i:02d}", sr, length, width, thick)
             mat = mat_chitin
             r_val = 0.26
         else:
+            # Chunky fractured calcified bone-ridge/rib fragments (broad ratio, never thin radial needle lines).
             length = sr.uniform(0.20, 0.42)
-            width = length * sr.uniform(0.16, 0.30)
-            thick = width * sr.uniform(0.45, 0.75)
+            width = length * sr.uniform(0.30, 0.48)
+            thick = width * sr.uniform(0.48, 0.78)
             me = common.build_faceted_shard_mesh(
-                f"chorus_bone_splinter_{i:02d}", sr, length, width, thick, asym=0.45, bevel_width=0.004
+                f"chorus_bone_splinter_{i:02d}", sr, length, width, thick, asym=0.46, bevel_width=0.004
             )
             mat = mat_bone
             r_val = 0.30
@@ -459,81 +464,61 @@ def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane, 
         bpy.context.scene.collection.objects.link(ob)
         ob.data.materials.append(mat)
 
-        start_r = sr.uniform(0.05, 0.22)
-        # Keep ~30% of chitin & bone fragments tumbling across inner/mid radii (breaks hollow ring).
-        if i % 3 == 0:
-            end_r = min(0.95, sr.uniform(0.28, 0.78) * r_mult)
+        # Start plates/bone chunks already rupturing across the opening hull footprint (f00 >= 58% framing),
+        # while preserving crisp outward burst travel through f01..f14 and zero border clipping through f15.
+        if i % 5 in (0, 2):
+            start_r = min(0.58, sr.uniform(0.16, 0.48) * r_mult)
+            end_r = min(0.94, max(start_r + 0.24, sr.uniform(0.44, 0.82) * r_mult))
         else:
-            end_r = min(1.48, sr.uniform(0.74, 1.34) * r_mult)
-        delay = sr.uniform(0.0, 0.12)
-        u = max(0.0, min(1.0, (t - delay * 0.5) / max(0.2, 1.0 - delay * 0.5)))
-        udrag = (1.0 - math.exp(-2.25 * u)) / (1.0 - math.exp(-2.25))
+            start_r = min(0.96, sr.uniform(0.38, 0.80) * r_mult)
+            end_r = min(1.42, max(start_r + 0.32, sr.uniform(0.92, 1.36) * r_mult))
+        delay = sr.uniform(0.0, 0.10)
+        u = max(0.0, min(1.0, (t - delay * 0.45) / max(0.2, 1.0 - delay * 0.45)))
+        udrag = (1.0 - math.exp(-2.45 * u)) / (1.0 - math.exp(-2.45))
         rr = start_r + (end_r - start_r) * udrag
         elev = sr.uniform(0.04, 0.32)
         ob.location = (math.cos(ang) * rr, math.sin(ang) * rr, elev * (0.4 + 0.6 * udrag))
         ob.rotation_euler = (
-            sr.uniform(0.0, math.tau) + sr.uniform(-3.6, 3.6) * u,
-            sr.uniform(0.0, math.tau) + sr.uniform(-3.6, 3.6) * u,
-            ang + sr.uniform(-0.8, 0.8) + sr.uniform(-4.0, 4.0) * u,
+            sr.uniform(0.0, math.tau) + sr.uniform(-3.8, 3.8) * u,
+            sr.uniform(0.0, math.tau) + sr.uniform(-3.8, 3.8) * u,
+            sr.uniform(0.0, math.tau) + sr.uniform(-4.2, 4.2) * u,
         )
-        sc_k = (0.80 + 0.26 * min(1.0, t * 2.5)) * (1.0 - 0.22 * (u ** 1.9))
+        # Bold fractured chunks on opening rupture, tumble richly at peak, then shrink/scatter cleanly through f12..f15.
+        late_fade = 1.0 if u < 0.62 else max(0.26, 1.0 - ((u - 0.62) / 0.38) ** 1.35 * 0.74)
+        sc_k = (0.80 + 0.30 * min(1.0, t * 2.8)) * late_fade
         ob.scale = (sc_k, sc_k, sc_k)
         solids.append(ob)
         rough_map[ob.name] = r_val
 
-    # 2. 18 dark shredded organic membrane wisps trailing asymmetrically behind the carapace plates.
-    for j in range(18):
+    # 2. 16 broad dark tattered organic membrane flaps trailing asymmetrically behind the carapace plates.
+    for j in range(16):
         mr = random.Random(SEED_RUPTURE + 300 + j)
         c_idx = j % len(corridors)
-        ang = corridors[c_idx] + mr.gauss(0.0, 0.48)
+        ang = corridors[c_idx] + mr.gauss(0.0, 0.50)
         r_mult = corridor_bias[c_idx]
         me = _build_shredded_membrane_mesh(
             f"chorus_membrane_{j:02d}",
             mr,
-            length=mr.uniform(0.24, 0.50),
-            width=mr.uniform(0.065, 0.145),
+            length=mr.uniform(0.22, 0.44),
+            width=mr.uniform(0.090, 0.175),
             curl=mr.uniform(-1.0, 1.0),
         )
         ob = bpy.data.objects.new(me.name, me)
         bpy.context.scene.collection.objects.link(ob)
         ob.data.materials.append(mat_membrane)
-        rr = mr.uniform(0.10, 0.34) + mr.uniform(0.28, 0.88) * r_mult * drag
-        rr = min(1.42, rr)
+        start_m = min(0.72, mr.uniform(0.18, 0.56) * r_mult)
+        rr = min(1.36, start_m + mr.uniform(0.30, 0.74) * r_mult * drag)
         ob.location = (math.cos(ang) * rr, math.sin(ang) * rr, mr.uniform(0.04, 0.26))
         ob.rotation_euler = (
-            mr.uniform(-0.6, 0.6) + 1.4 * t,
-            mr.uniform(-0.6, 0.6) - 1.1 * t,
-            ang + mr.uniform(-0.5, 0.5) + 0.8 * t,
+            mr.uniform(-0.7, 0.7) + 1.5 * t,
+            mr.uniform(-0.7, 0.7) - 1.2 * t,
+            mr.uniform(0.0, math.tau) + 0.9 * t,
         )
-        sc_k = (0.72 + 0.35 * math.sin(min(1.0, t * 1.4) * math.pi * 0.5)) * (1.0 - 0.38 * (t ** 1.7))
-        ob.scale = (max(0.2, sc_k), max(0.2, sc_k), max(0.2, sc_k))
+        late_m = 1.0 if t < 0.58 else max(0.16, 1.0 - ((t - 0.58) / 0.42) ** 1.3 * 0.84)
+        sc_k = (0.76 + 0.34 * math.sin(min(1.0, t * 1.6) * math.pi * 0.5)) * late_m
+        ob.scale = (max(0.16, sc_k), max(0.16, sc_k), max(0.16, sc_k))
         solids.append(ob)
         rough_map[ob.name] = 0.12
-
-    # 3. 72 fine dark crimson arterial aerosol droplets spraying asymmetrically outward.
-    shared_drop = _build_droplet_mesh("chorus_rupture_drop_base", random.Random(SEED_RUPTURE + 501), 1.5, 0.72, 0.65)
-    shared_drop.materials.append(mat_blood)
-    for k in range(72):
-        dr = random.Random(SEED_RUPTURE + 600 + k)
-        if k < 54:
-            c_idx = k % len(corridors)
-            ang = corridors[c_idx] + dr.gauss(0.0, 0.52)
-            r_mult = corridor_bias[c_idx]
-        else:
-            ang = dr.uniform(0.0, math.tau)
-            r_mult = dr.uniform(0.65, 1.05)
-        delay = dr.uniform(0.0, 0.15)
-        u = max(0.0, min(1.0, (t - delay * 0.5) / max(0.2, 1.0 - delay * 0.5)))
-        udrag = (1.0 - math.exp(-2.1 * u)) / (1.0 - math.exp(-2.1))
-        rr = min(1.52, (dr.uniform(0.12, 0.36) + dr.uniform(0.58, 1.24) * udrag) * r_mult)
-        ob = bpy.data.objects.new(f"chorus_aerosol_drop_{k:02d}", shared_drop)
-        bpy.context.scene.collection.objects.link(ob)
-        ob.location = (math.cos(ang) * rr, math.sin(ang) * rr, dr.uniform(-0.14, 0.22))
-        ob.rotation_euler = (dr.uniform(-0.4, 0.4), dr.uniform(-0.4, 0.4), ang)
-        rad = dr.uniform(0.016, 0.044) * (1.0 - 0.32 * u)
-        ob.scale = (rad * (1.2 + 0.5 * (1.0 - u)), rad, rad)
-        solids.append(ob)
-        rough_map[ob.name] = 0.07
 
     return solids, rough_map
 
@@ -701,15 +686,17 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
             "chorus_rupture_aerosol",
             seed_offset=2.3,
             lobe_specs=[
-                ((-0.14, 0.12, 0.0), 0.98),
-                ((0.36, -0.18, 0.03), 0.78),
-                ((-0.18, -0.34, -0.04), 0.66),
+                ((-0.14, 0.12, 0.0), 1.12),
+                ((0.46, -0.14, 0.03), 0.94),
+                ((-0.26, -0.38, -0.04), 0.82),
+                ((0.20, 0.40, 0.02), 0.76),
+                ((-0.44, 0.20, -0.03), 0.72),
             ],
-            outer_color=(0.18, 0.026, 0.028),
-            mid_color=(0.42, 0.052, 0.046),
-            core_emit_color=(0.68, 0.54, 0.065),
-            den_base=5.2,
-            emit_base=11.0,
+            outer_color=(0.22, 0.030, 0.032),
+            mid_color=(0.50, 0.058, 0.050),
+            core_emit_color=(0.78, 0.58, 0.070),
+            den_base=7.2,
+            emit_base=14.5,
         )
         # Blackened calcified chitin (#1e1615) with pale cracked bone-ridge fracture rims.
         mat_chitin = _make_wet_organic_material(
@@ -725,7 +712,7 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
             bump_scale=18.0,
             bump_strength=0.58,
         )
-        # Calcified bone-ridge hull splinters.
+        # Calcified bone-ridge hull fragments.
         mat_bone = _make_wet_organic_material(
             "chorus_bone_mat",
             dark_color=(0.028, 0.018, 0.014),
@@ -738,7 +725,7 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
             bump_scale=20.0,
             bump_strength=0.50,
         )
-        # Dark crimson-umber (#3b1114) shredded organic membrane wisps.
+        # Dark crimson-umber (#3b1114) tattered organic membrane flaps.
         mat_membrane = _make_wet_organic_material(
             "chorus_membrane_mat",
             dark_color=(0.026, 0.003, 0.004),
@@ -751,20 +738,7 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
             bump_scale=15.0,
             bump_strength=0.42,
         )
-        # Dried-blood burgundy (#6e181d) aerosol droplets.
-        mat_blood = _make_wet_organic_material(
-            "chorus_blood_drop_mat",
-            dark_color=(0.038, 0.003, 0.004),
-            mid_color=(0.115, 0.008, 0.011),
-            accent_color=(0.195, 0.016, 0.018),
-            subsurface_weight=0.24,
-            roughness=0.06,
-            coat_weight=1.0,
-            coat_roughness=0.02,
-            bump_scale=12.0,
-            bump_strength=0.20,
-        )
-        materials = (mat_chitin, mat_bone, mat_membrane, mat_blood)
+        materials = (mat_chitin, mat_bone, mat_membrane)
     else:
         vol_ob, vol_ctrl = _build_turbulent_bio_volume(
             "chorus_ichor_aerosol",
@@ -830,13 +804,16 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
 
         if asset_key == ASSET_RUPTURE:
             solids, rmap = _build_rupture_frame_geometry(t, *materials)
-            vol_ctrl["spread"].outputs[0].default_value = 0.56 + 0.72 * (1.0 - (1.0 - t) ** 1.75)
+            # Wide opening breach envelope (f00 >= 58% longest-axis framing) expanding crisply through f01..f14.
+            vol_ctrl["spread"].outputs[0].default_value = 1.00 + 0.34 * (1.0 - (1.0 - t) ** 1.85)
+            # Bold opening rupture cloud at f00, surging to peak density at f03..f06, then dissipating smoothly through f15.
+            env_den = math.sin(min(1.0, t * 1.08 + 0.22) * math.pi)
             vol_ctrl["den"].outputs[0].default_value = max(
-                1.2, 5.8 * (0.55 + 0.45 * math.sin(min(1.0, t * 1.45) * math.pi)) * (1.0 - 0.52 * (t ** 1.4))
+                0.28, 8.8 * (0.30 + 0.70 * max(0.0, env_den)) * max(0.03, 1.0 - 0.96 * (t ** 1.80))
             )
-            vol_ctrl["em"].outputs[0].default_value = max(0.35, 13.5 * math.exp(-2.2 * t))
-            vol_ctrl["w"].outputs[0].default_value = 2.3 + t * 3.6
-            lights[-1].data.energy = max(40.0, 520.0 * math.exp(-2.4 * t))
+            vol_ctrl["em"].outputs[0].default_value = max(0.14, 16.5 * math.exp(-2.35 * t))
+            vol_ctrl["w"].outputs[0].default_value = 2.3 + t * 5.2
+            lights[-1].data.energy = max(20.0, 580.0 * math.exp(-2.5 * t))
         else:
             mball_res = 0.075 if cpu_fast else 0.036
             solids, rmap = _build_ichor_frame_geometry(t, mball_res, *materials)
