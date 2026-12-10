@@ -4921,12 +4921,16 @@ try {
       s.relayBranches['pc-out-inv-a3'] = relayShaA;
       s.relayBranches['pc-out-inv-a5'] = relayShaA;
       s.relayBranches['pc-out-inv-a6'] = relayShaA;
+      s.relayBranches['pc-out-inv-a7'] = relayShaA;
+      s.relayBranches['pc-out-inv-a8'] = relayShaA;
       s.relayBranches['pc-out-inv-b1'] = relayShaB;
       s.relayBranches['pc-out-inv-b2'] = relayShaB;
       s.relayBranches['pc-out-inv-b3'] = relayShaB;
       s.relayBranches['pc-out-inv-b4'] = relayShaB;
       s.relayBranches['pc-out-inv-b5'] = relayShaB;
       s.relayBranches['pc-out-inv-b6'] = relayShaB;
+      s.relayBranches['pc-out-inv-c7'] = relayShaB;
+      s.relayBranches['pc-out-inv-c8'] = relayShaB;
     });
 
     const pendLegacyPath = path.join(fx1.queueDir, 'q_leg_pend.bat');
@@ -5078,6 +5082,14 @@ try {
     const inv6Done = path.join(fx1.queueDir, 'done', 'q_inv_6.bat');
     fs.writeFileSync(inv6Run, '@echo off\r\nrem untagged running bat for A6 looking->cancelled\r\nexit /b 0\r\n', 'ascii');
 
+    const inv7Run = path.join(fx1.queueDir, 'running', 'q_inv_7.bat');
+    const inv7Done = path.join(fx1.queueDir, 'done', 'q_inv_7.bat');
+    fs.writeFileSync(inv7Run, '@echo off\r\nrem untagged running bat for A7 looking->expired later adopter\r\nexit /b 0\r\n', 'ascii');
+
+    const inv8Run = path.join(fx1.queueDir, 'running', 'q_inv_8.bat');
+    const inv8Done = path.join(fx1.queueDir, 'done', 'q_inv_8.bat');
+    fs.writeFileSync(inv8Run, '@echo off\r\nrem untagged running bat for A8 looking->cancelled later adopter\r\nexit /b 0\r\n', 'ascii');
+
     const mkInvAdoptSpec = (id, label, batName, jobDir, prNum, relayObj, lookObj) => {
       const sp = path.join(fx1.dir, `sp_${id}.json`);
       const body = {
@@ -5128,8 +5140,18 @@ try {
       { enabled: true, tag: 'pc-out-inv-a6', mode: 'results' },
       { enabled: true, pass_only: true, branch: 'neon/inv-a6-look', brief: 'cancelled by operator while looking', look_ttl_hours: 4 }
     );
+    const spInvA7 = mkInvAdoptSpec(
+      'w_inv_a7', 'WINVA7', 'q_inv_7.bat', 'opus_inv_a7', 9620,
+      { enabled: true, tag: 'pc-out-inv-a7', mode: 'results' },
+      { enabled: true, pass_only: true, branch: 'neon/inv-a7-look', brief: 'expires via look_ttl_hours before later adopter', look_ttl_hours: 0.05 }
+    );
+    const spInvA8 = mkInvAdoptSpec(
+      'w_inv_a8', 'WINVA8', 'q_inv_8.bat', 'opus_inv_a8', 9620,
+      { enabled: true, tag: 'pc-out-inv-a8', mode: 'results' },
+      { enabled: true, pass_only: true, branch: 'neon/inv-a8-look', brief: 'cancelled while looking before later adopter', look_ttl_hours: 4 }
+    );
 
-    const addBatch26 = await fx1.addSpecsBatch([spPendA, spPendB, spRunA, spRunB, spCodexB, spCodexA, spConsB, spConsA, spInvA1, spInvA3, spInvA4, spInvA5, spInvA6], t0Iso);
+    const addBatch26 = await fx1.addSpecsBatch([spPendA, spPendB, spRunA, spRunB, spCodexB, spCodexA, spConsB, spConsA, spInvA1, spInvA3, spInvA4, spInvA5, spInvA6, spInvA7, spInvA8], t0Iso);
     assert.equal(addBatch26.status, 0, addBatch26.out);
 
     // Tick 1:
@@ -5165,14 +5187,14 @@ try {
     assert.equal(m1.get('w_cons_a').state, 'done', '1c Tick 1: relaying A finishes cleanly to terminal done');
     assert.equal(m1.get('w_cons_a').result.relay_sha, relayShaA);
 
-    for (const aid of ['w_inv_a1', 'w_inv_a3', 'w_inv_a4', 'w_inv_a5', 'w_inv_a6']) {
+    for (const aid of ['w_inv_a1', 'w_inv_a3', 'w_inv_a4', 'w_inv_a5', 'w_inv_a6', 'w_inv_a7', 'w_inv_a8']) {
       assert.equal(m1.get(aid).state, 'queued', `1e Tick 0: ${aid} must lock-adopt running bat into queued`);
       assert.equal(m1.get(aid).queue.adopted_existing, true, `1e Tick 0: ${aid} must persist adopted_existing=true`);
     }
 
-    // Prepare 1e/1f Tick 1 on fx1: switch A1's PR to 9621 (transient 503), write bound attempts for A1..A6 and B1..B6,
+    // Prepare 1e/1f/1g Tick 1 on fx1: switch A1's PR to 9621 (transient 503), write bound attempts for A1..A8, B1..B6, and C7..C8,
     // batch-register non-adopting B1/B3/B4/B5/B6 + reverse-order B2 (before collecting A2, even with crafted phase_claimed='relaying'!),
-    // and move A1/A3/A4/A5/A6 running bats into done/ and failed/ (all untagged!).
+    // and move A1/A3/A4/A5/A6/A7/A8 running bats into done/ and failed/ (all untagged!).
     const reg1Obj = fx1.readRegistry();
     reg1Obj.waiters.find(w => w.id === 'w_inv_a1').pr_number = 9621;
     fs.writeFileSync(path.join(fx1.board, 'waiters.json'), JSON.stringify(reg1Obj, null, 2) + '\r\n', 'utf8');
@@ -5183,6 +5205,8 @@ try {
     mkBoundAttempt1e('opus_inv_a4', 'w_inv_a4', pinA, 'done FAILED');
     mkBoundAttempt1e('opus_inv_a5', 'w_inv_a5', pinA, 'done PASS');
     mkBoundAttempt1e('opus_inv_a6', 'w_inv_a6', pinA, 'done PASS');
+    mkBoundAttempt1e('opus_inv_a7', 'w_inv_a7', pinA, 'done PASS');
+    mkBoundAttempt1e('opus_inv_a8', 'w_inv_a8', pinA, 'done PASS');
 
     const outInvB1 = mkBoundAttempt1e('opus_inv_b1', 'w_inv_b1', pinB, 'done PASS');
     const outInvB2 = mkBoundAttempt1e('opus_inv_b2', 'w_inv_b2', pinB, 'done PASS');
@@ -5190,6 +5214,8 @@ try {
     const outInvB4 = mkBoundAttempt1e('opus_inv_b4', 'w_inv_b4', pinB, 'done PASS');
     const outInvB5 = mkBoundAttempt1e('opus_inv_b5', 'w_inv_b5', pinB, 'done PASS');
     const outInvB6 = mkBoundAttempt1e('opus_inv_b6', 'w_inv_b6', pinB, 'done PASS');
+    mkBoundAttempt1e('opus_inv_c7', 'w_inv_c7', pinB, 'done PASS');
+    mkBoundAttempt1e('opus_inv_c8', 'w_inv_c8', pinB, 'done PASS');
 
     const mkDirectRelayingSpec1e = (id, label, batName, jobDir, outDir, tag, extraFields) => {
       const sp = path.join(fx1.dir, `sp_${id}.json`);
@@ -5254,6 +5280,8 @@ try {
     fs.renameSync(inv4Run, inv4Fail);
     fs.renameSync(inv5Run, inv5Done);
     fs.renameSync(inv6Run, inv6Done);
+    fs.renameSync(inv7Run, inv7Done);
+    fs.renameSync(inv8Run, inv8Done);
 
     // Tick 2:
     // - 1a/1b: close PR 9601 so w_codex1_a finishes terminal done; B waiters for 1a STILL hold while live bats remain.
@@ -5314,15 +5342,29 @@ try {
     assert.equal(m1.get('w_inv_b6').result.relay_sha, '');
     assert.equal(m1.get('w_inv_b6').result.finished_queue_bat, '');
 
+    const a7Sig = m1.get('w_inv_a7').result.finished_queue_bat_sig;
+    const a8Sig = m1.get('w_inv_a8').result.finished_queue_bat_sig;
+    assert.equal(m1.get('w_inv_a7').state, 'looking', '1g-exp Tick 1: adopting A7 must relay and enter looking');
+    assert.equal(m1.get('w_inv_a7').result.relay_sha, relayShaA);
+    assert.ok(a7Sig, '1g-exp Tick 1: A7 must record consumed receipt fingerprint');
+    assert.equal(m1.get('w_inv_a8').state, 'looking', '1g-can Tick 1: adopting A8 must relay and enter looking');
+    assert.equal(m1.get('w_inv_a8').result.relay_sha, relayShaA);
+    assert.ok(a8Sig, '1g-can Tick 1: A8 must record consumed receipt fingerprint');
+
     const invRelaysT1 = fx1.readRelayCalls().map(c => c.job || c.branch);
     assert.equal(invRelaysT1.some(j => j.startsWith('inv-b')), false, '1e/1f Tick 1: ZERO non-adopting B waiters may relay: ' + JSON.stringify(invRelaysT1));
 
-    // Cancel A6 while it is in looking (looking -> cancelled) before Tick 3.
+    // Cancel A6 and A8 while they are in looking (looking -> cancelled) before Tick 3.
     const cancelA6 = await fx1.runWaiter(['-Cancel', 'w_inv_a6', '-NowUtc', '2026-12-10T01:17:00Z']);
     assert.equal(cancelA6.status, 0, cancelA6.out);
+    const cancelA8 = await fx1.runWaiter(['-Cancel', 'w_inv_a8', '-NowUtc', '2026-12-10T01:17:00Z']);
+    assert.equal(cancelA8.status, 0, cancelA8.out);
     const a6AfterCancel = fx1.readRegistry().waiters.find(w => w.id === 'w_inv_a6');
     assert.equal(a6AfterCancel.state, 'cancelled', '1f-can: -Cancel must transition A6 from looking -> cancelled');
     assert.equal(a6AfterCancel.result.finished_queue_bat_sig, a6Sig, '1f-can: cancelled A6 must retain finished_queue_bat_sig');
+    const a8AfterCancel = fx1.readRegistry().waiters.find(w => w.id === 'w_inv_a8');
+    assert.equal(a8AfterCancel.state, 'cancelled', '1g-can: -Cancel must transition A8 from looking -> cancelled');
+    assert.equal(a8AfterCancel.result.finished_queue_bat_sig, a8Sig, '1g-can: cancelled A8 must retain finished_queue_bat_sig');
 
     // Tick 3:
     // - 1b: A is now terminal done -> B adopts the still-running untagged bat (queued, adopted_existing=true), even though the older untagged done/ receipt is still sitting in queue/done/.
@@ -5345,6 +5387,10 @@ try {
     assert.equal(m1.get('w_inv_a5').result.finished_queue_bat_sig, a5Sig, '1f-exp Tick 2: expired A5 must retain finished_queue_bat_sig');
     assert.equal(m1.get('w_inv_a6').state, 'cancelled', '1f-can Tick 2: A6 stays cancelled');
     assert.equal(m1.get('w_inv_a6').result.finished_queue_bat_sig, a6Sig, '1f-can Tick 2: cancelled A6 must retain finished_queue_bat_sig');
+    assert.equal(m1.get('w_inv_a7').state, 'expired', '1g-exp Tick 2: A7 must transition looking -> expired when look_ttl_hours elapses');
+    assert.equal(m1.get('w_inv_a7').result.finished_queue_bat_sig, a7Sig, '1g-exp Tick 2: expired A7 must retain finished_queue_bat_sig');
+    assert.equal(m1.get('w_inv_a8').state, 'cancelled', '1g-can Tick 2: A8 stays cancelled');
+    assert.equal(m1.get('w_inv_a8').result.finished_queue_bat_sig, a8Sig, '1g-can Tick 2: cancelled A8 must retain finished_queue_bat_sig');
     for (const bid of ['w_inv_b1', 'w_inv_b2', 'w_inv_b3', 'w_inv_b4', 'w_inv_b5', 'w_inv_b6']) {
       assert.equal(m1.get(bid).state, 'relaying', `1e/1f Tick 2: ${bid} must STILL hold on A's untouched consumed receipt after A reaches terminal state`);
       assert.equal(m1.get(bid).result.relay_sha, '', `1e/1f Tick 2: ${bid} must have empty relay_sha`);
@@ -5352,9 +5398,19 @@ try {
     const invRelaysT2 = fx1.readRelayCalls().map(c => c.job || c.branch);
     assert.equal(invRelaysT2.some(j => j.startsWith('inv-b')), false, '1e/1f Tick 2: ZERO B waiters may relay on A consumed receipts: ' + JSON.stringify(invRelaysT2));
 
+    // 1g (Codex sol Run 8): After A7 (expired) and A8 (cancelled) leave their exact untagged done/ receipts unchanged,
+    // introduce new live untagged running bats and later adopters C7/C8 (adopted_existing=true with queued_utc >= finished_utc).
+    fs.writeFileSync(inv7Run, '@echo off\r\nrem second live bat adopted by C7 after A7 expired\r\nexit /b 0\r\n', 'ascii');
+    fs.writeFileSync(inv8Run, '@echo off\r\nrem second live bat adopted by C8 after A8 cancelled\r\nexit /b 0\r\n', 'ascii');
+    const spInvC7 = mkReadySpec('w_inv_c7', 'WINVC7', 'neon/r4inv-b', pinB, 'q_inv_7.bat', 'opus_inv_c7', 'pc-out-inv-c7');
+    const spInvC8 = mkReadySpec('w_inv_c8', 'WINVC8', 'neon/r4inv-b', pinB, 'q_inv_8.bat', 'opus_inv_c8', 'pc-out-inv-c8');
+    const addBatch1g = await fx1.addSpecsBatch([spInvC7, spInvC8], '2026-12-10T01:22:00Z');
+    assert.equal(addBatch1g.status, 0, addBatch1g.out);
+
     // Tick 4: B is now in queued while BOTH running/q_codex1_shared.bat AND pre-existing done/q_codex1_shared.bat exist.
     // B MUST NOT consume the pre-existing done/ receipt while its adopted running bat is still in queue/running/!
-    // Also verify B5 (after A5 expired) and B6 (after A6 cancelled) STILL hold on a subsequent tick while their on-disk receipts remain unchanged.
+    // Also verify B5 (after A5 expired) and B6 (after A6 cancelled) STILL hold on a subsequent tick while their on-disk receipts remain unchanged,
+    // and later adopters C7/C8 adopt the live running bats (queued_utc=01:25:00Z >= A7/A8 finished_utc).
     const t4 = await fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:25:00Z']);
     assert.equal(t4.status, 0, t4.out);
     assert.match(t4.stdout, /errors=0/);
@@ -5365,13 +5421,20 @@ try {
       assert.equal(m1.get(bid).state, 'relaying', `1f Tick 4: ${bid} must STILL hold on subsequent tick while unchanged receipt matches expired/cancelled owner`);
       assert.equal(m1.get(bid).result.relay_sha, '', `1f Tick 4: ${bid} must still have empty relay_sha`);
     }
+    for (const cid of ['w_inv_c7', 'w_inv_c8']) {
+      assert.equal(m1.get(cid).state, 'queued', `1g Tick 4: later adopter ${cid} must adopt live running bat into queued`);
+      assert.equal(m1.get(cid).queue.adopted_existing, true, `1g Tick 4: later adopter ${cid} must persist adopted_existing=true`);
+      assert.equal(m1.get(cid).queue.queued_utc, '2026-12-10T01:25:00Z', `1g Tick 4: ${cid} queued_utc must be after A7/A8 finished_utc`);
+    }
     const invRelaysT4 = fx1.readRelayCalls().map(c => c.job || c.branch);
-    assert.equal(invRelaysT4.some(j => j.startsWith('inv-b')), false, '1f Tick 4: ZERO B waiters may relay before receipt replacement: ' + JSON.stringify(invRelaysT4));
+    assert.equal(invRelaysT4.some(j => j.startsWith('inv-b') || j.startsWith('inv-c')), false, '1f/1g Tick 4: ZERO B or C waiters may relay before receipt replacement: ' + JSON.stringify(invRelaysT4));
 
     // Tick 5:
     // - 1b: Running bat actually finishes (replaces done/ receipt) and writes B's bound attempt for pinB -> B completes done!
     // - 1e/1f Tick 3: once A1/A5/A6 are terminal (done/expired/cancelled) AND fresh receipts replace done/q_inv_{1,5,6}.bat,
     //   B1, B5, and B6 complete cleanly while B2/B3/B4 still hold on A2/A3/A4's untouched receipts!
+    // - 1g Tick 5: adopted running bats for C7/C8 disappear WITHOUT replacing unchanged done/q_inv_{7,8}.bat ->
+    //   later adopters C7 (expired owner) and C8 (cancelled owner) MUST stay held in queued and NEVER consume A7/A8's unchanged receipts!
     const dirCodexB = path.join(fx1.vt, 'opus_codex1_b');
     const outCodexB = path.join(dirCodexB, 'out_20261210_012800_1');
     fs.mkdirSync(outCodexB, { recursive: true });
@@ -5383,6 +5446,8 @@ try {
     fs.writeFileSync(inv1Done, '@echo off\r\nrem fresh receipt for B1 after A1 terminal\r\nexit /b 0\r\n', 'ascii');
     fs.writeFileSync(inv5Done, '@echo off\r\nrem fresh receipt for B5 after A5 expired\r\nexit /b 0\r\n', 'ascii');
     fs.writeFileSync(inv6Done, '@echo off\r\nrem fresh receipt for B6 after A6 cancelled\r\nexit /b 0\r\n', 'ascii');
+    fs.unlinkSync(inv7Run);
+    fs.unlinkSync(inv8Run);
     fx1.updateState(s => {
       s.relayPushSha = relayShaB;
     });
@@ -5403,6 +5468,25 @@ try {
       assert.equal(m1.get(bid).state, 'relaying', `1e Tick 3: ${bid} must still hold on untouched consumed receipt`);
       assert.equal(m1.get(bid).result.relay_sha, '');
     }
+    for (const cid of ['w_inv_c7', 'w_inv_c8']) {
+      assert.equal(m1.get(cid).state, 'queued', `1g Tick 5: later adopter ${cid} whose bat vanished without replacing done/ receipt MUST stay held on expired/cancelled owner receipt`);
+      assert.equal(m1.get(cid).result.relay_sha, '', `1g Tick 5: later adopter ${cid} must have empty relay_sha`);
+      assert.equal(m1.get(cid).result.finished_queue_bat, '', `1g Tick 5: later adopter ${cid} must not record unchanged owner receipt`);
+    }
+    const invRelaysT5 = fx1.readRelayCalls().map(c => c.job || c.branch);
+    assert.equal(invRelaysT5.some(j => j.startsWith('inv-c')), false, '1g Tick 5: ZERO C later-adopter waiters may relay on unchanged expired/cancelled receipts: ' + JSON.stringify(invRelaysT5));
+
+    // Tick 6: replace done/q_inv_7.bat and done/q_inv_8.bat with fresh receipts (new fingerprints) -> C7 and C8 now release and complete done cleanly!
+    fs.writeFileSync(inv7Done, '@echo off\r\nrem fresh receipt for later adopter C7 after A7 expired\r\nexit /b 0\r\n', 'ascii');
+    fs.writeFileSync(inv8Done, '@echo off\r\nrem fresh receipt for later adopter C8 after A8 cancelled\r\nexit /b 0\r\n', 'ascii');
+    const t6 = await fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:35:00Z']);
+    assert.equal(t6.status, 0, t6.out);
+    assert.match(t6.stdout, /errors=0/);
+    m1 = new Map(fx1.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(m1.get('w_inv_c7').state, 'done', '1g-exp Tick 6: once done/q_inv_7.bat is replaced with a new fingerprint, later adopter C7 completes cleanly');
+    assert.equal(m1.get('w_inv_c7').result.relay_sha, relayShaB);
+    assert.equal(m1.get('w_inv_c8').state, 'done', '1g-can Tick 6: once done/q_inv_8.bat is replaced with a new fingerprint, later adopter C8 completes cleanly');
+    assert.equal(m1.get('w_inv_c8').result.relay_sha, relayShaB);
 
     // ---- 1d: Under-commit-lock adoption race: untagged running bat + adopting Waiter A appear mid-fetch -> B holds in waiting_deps, cleans .tmp, zero launcher files ----
     const fx1d = createFixture(tmpRoot, 'r3-commit-lock-adopt');
@@ -5565,6 +5649,20 @@ try {
       '} catch {',
       '  $libCaught = ($_.Exception.Message -like "*Invalid waiter id*")',
       '}',
+      '# 1g (-Library): Direct Get-UnownedFinishedReceiptConsumerHold check for later adopter across looking -> expired / looking -> cancelled',
+      '$r8Done = Join-Path (Join-Path $QueueRoot "done") "q_r8_later.bat"',
+      '[IO.File]::WriteAllText($r8Done, "@echo off`r`nrem owner receipt unchanged`r`nexit /b 0`r`n")',
+      '$r8Sig = [string](Get-FileReceiptFingerprint -Path $r8Done)["Sig"]',
+      '$r8Later = [ordered]@{ id = "w_r8_later"; state = "queued"; queue = [ordered]@{ queue_dir = "queue"; bat_name = "q_r8_later.bat"; adopted_existing = $true; queued_utc = "2026-12-10T01:25:00Z" }; result = [ordered]@{} }',
+      '$mkOwnerR8 = { param([string]$st) [ordered]@{ id = "w_r8_owner"; state = $st; queue = [ordered]@{ queue_dir = "queue"; bat_name = "q_r8_later.bat"; adopted_existing = $true; queued_utc = "2026-12-10T01:10:00Z" }; result = [ordered]@{ finished_queue_bat = $r8Done; finished_queue_bat_sig = $r8Sig; finished_utc = "2026-12-10T01:20:00Z" } } }',
+      '$r8HoldLooking   = [bool](Get-UnownedFinishedReceiptConsumerHold -QueueDirName "queue" -BatName "q_r8_later.bat" -WaiterId "w_r8_later" -WaiterState "queued" -FinishedBatPath $r8Done -RegistryWaiters @((& $mkOwnerR8 "looking"), $r8Later))["Hold"]',
+      '$r8HoldExpired   = [bool](Get-UnownedFinishedReceiptConsumerHold -QueueDirName "queue" -BatName "q_r8_later.bat" -WaiterId "w_r8_later" -WaiterState "queued" -FinishedBatPath $r8Done -RegistryWaiters @((& $mkOwnerR8 "expired"), $r8Later))["Hold"]',
+      '$r8HoldCancelled = [bool](Get-UnownedFinishedReceiptConsumerHold -QueueDirName "queue" -BatName "q_r8_later.bat" -WaiterId "w_r8_later" -WaiterState "queued" -FinishedBatPath $r8Done -RegistryWaiters @((& $mkOwnerR8 "cancelled"), $r8Later))["Hold"]',
+      '$r8HoldDone      = [bool](Get-UnownedFinishedReceiptConsumerHold -QueueDirName "queue" -BatName "q_r8_later.bat" -WaiterId "w_r8_later" -WaiterState "queued" -FinishedBatPath $r8Done -RegistryWaiters @((& $mkOwnerR8 "done"), $r8Later))["Hold"]',
+      '$r8HoldFailed    = [bool](Get-UnownedFinishedReceiptConsumerHold -QueueDirName "queue" -BatName "q_r8_later.bat" -WaiterId "w_r8_later" -WaiterState "queued" -FinishedBatPath $r8Done -RegistryWaiters @((& $mkOwnerR8 "failed"), $r8Later))["Hold"]',
+      '[IO.File]::WriteAllText($r8Done, "@echo off`r`nrem replaced receipt new fingerprint`r`nexit /b 0`r`n")',
+      '$r8HoldExpAfterReplace = [bool](Get-UnownedFinishedReceiptConsumerHold -QueueDirName "queue" -BatName "q_r8_later.bat" -WaiterId "w_r8_later" -WaiterState "queued" -FinishedBatPath $r8Done -RegistryWaiters @((& $mkOwnerR8 "expired"), $r8Later))["Hold"]',
+      '$r8HoldCanAfterReplace = [bool](Get-UnownedFinishedReceiptConsumerHold -QueueDirName "queue" -BatName "q_r8_later.bat" -WaiterId "w_r8_later" -WaiterState "queued" -FinishedBatPath $r8Done -RegistryWaiters @((& $mkOwnerR8 "cancelled"), $r8Later))["Hold"]',
       '# 3: Pending -> running and running -> done handoff probe ordering (overrides Test-Path after 2a, 2b, and 4)',
       '$pendA = Join-Path $QueueRoot "q_ho_a.bat"',
       '$runA  = Join-Path (Join-Path $QueueRoot "running") "q_ho_a.bat"',
@@ -5641,6 +5739,13 @@ try {
       '  roFailed   = $roFailed',
       '  roIntact   = $roIntact',
       '  libCaught  = $libCaught',
+      '  r8HoldLooking         = $r8HoldLooking',
+      '  r8HoldExpired         = $r8HoldExpired',
+      '  r8HoldCancelled       = $r8HoldCancelled',
+      '  r8HoldDone            = $r8HoldDone',
+      '  r8HoldFailed          = $r8HoldFailed',
+      '  r8HoldExpAfterReplace = $r8HoldExpAfterReplace',
+      '  r8HoldCanAfterReplace = $r8HoldCanAfterReplace',
       '  probesA    = @($script:ProbesA)',
       '  resA       = $resA',
       '  probesB    = @($script:ProbesB)',
@@ -5692,6 +5797,13 @@ try {
     assert.equal(fs.existsSync(happySrc1), false);
     assert.equal(fs.existsSync(happySrc2), false);
     assert.equal(ho.libCaught, true, '4 (-Library): Add-Waiter must still throw Invalid waiter id');
+    assert.equal(ho.r8HoldLooking, true, '1g (-Library): later adopter MUST hold while owner is looking on unchanged receipt');
+    assert.equal(ho.r8HoldExpired, true, '1g (-Library): later adopter MUST stay held after owner transitions looking -> expired on unchanged receipt');
+    assert.equal(ho.r8HoldCancelled, true, '1g (-Library): later adopter MUST stay held after owner transitions looking -> cancelled on unchanged receipt');
+    assert.equal(ho.r8HoldDone, false, '1g (-Library): later adopter after done owner still retains prior done allowance');
+    assert.equal(ho.r8HoldFailed, false, '1g (-Library): later adopter after failed owner still retains prior failed allowance');
+    assert.equal(ho.r8HoldExpAfterReplace, false, '1g (-Library): later adopter releases cleanly after expired owner receipt is replaced');
+    assert.equal(ho.r8HoldCanAfterReplace, false, '1g (-Library): later adopter releases cleanly after cancelled owner receipt is replaced');
 
     assert.equal(ho.probesA[0], path.join(fx3.queueDir, 'q_ho_a.bat'), '3a: Get-LiveQueueBatOwnership MUST probe pending queue\\ first');
     assert.equal(ho.probesA[1], path.join(fx3.queueDir, 'running', 'q_ho_a.bat'), '3a: Get-LiveQueueBatOwnership MUST probe queue\\running\\ second');

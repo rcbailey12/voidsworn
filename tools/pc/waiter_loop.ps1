@@ -1957,7 +1957,7 @@ function Get-UnownedFinishedReceiptConsumerHold {
         return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName could not be fingerprinted ($($curFinFp['Error']))" }
       }
       if ([string]$curFinFp['Sig'] -cne $rwFinBatSig) { continue }
-      $adoptedAfterTerminal = ($selfAdopted -and ($rwState -in $script:TerminalStates) -and $selfHasQueuedUtc -and -not [string]::IsNullOrWhiteSpace($rwFinishedUtc) -and ([string]::Compare($selfQueuedUtc, $rwFinishedUtc, [StringComparison]::Ordinal) -ge 0))
+      $adoptedAfterTerminal = ($selfAdopted -and ($rwState -in @('done', 'failed')) -and $selfHasQueuedUtc -and -not [string]::IsNullOrWhiteSpace($rwFinishedUtc) -and ([string]::Compare($selfQueuedUtc, $rwFinishedUtc, [StringComparison]::Ordinal) -ge 0))
       if (-not $adoptedAfterTerminal) {
         $ownerKind = if ($rwAdopted) { 'adopting waiter' } else { 'waiter' }
         return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName was already consumed by $ownerKind '$rwId' (state=$rwState)" }
