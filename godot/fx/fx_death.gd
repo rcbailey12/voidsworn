@@ -4926,23 +4926,47 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact
 		v[axes.y] = 1.0
 		var origin := Vector3.ZERO
 		var phase := Vector2.ZERO
+		var local_frame := false
+		var sliver_uv1 := Vector2.ZERO
+		var sliver_uv2 := Vector2.ZERO
 		if exact:
 			u = u.slide(normals[i]).normalized()
 			v = normals[i].cross(u)
 			origin = verts[i]
 			var ab := verts[i + 1] - origin
 			var ac := verts[i + 2] - origin
-			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (verts[i + 2] - verts[i + 1]).length_squared()))
-			var area_sq := ac.cross(ab).length_squared()
-			# Issue 3599: center phase in [-0.5, 0.5) to halve float32 ULP, and skip phase on sub-texel
-			# slivers whose UV altitude (h_min * scale) would be quantized by an O(0.5) offset.
-			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8:
+			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (ac - ab).length_squared()))
+			var cross_v := ab.cross(ac)
+			var area_sq := cross_v.length_squared()
+			# Issue 3599: center phase in [-0.5, 0.5) on normal triangles, and project sub-texel or
+			# extreme-aspect slivers onto an edge-aligned orthonormal 2D frame so diagonal long runs
+			# never cancel the short altitude in float32 UV storage.
+			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8 and area_sq >= max_edge_sq * max_edge_sq * 1e-8:
 				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
+			else:
+				local_frame = true
+				var run := ab.length()
+				if run > 1e-30:
+					u = ab / run
+					var vn := normals[i].cross(u)
+					if vn.length_squared() > 1e-12: v = vn.normalized()
+					var rise := cross_v.length() / run
+					var sign_h := 1.0 if cross_v.dot(normals[i]) >= 0.0 else -1.0
+					sliver_uv1 = Vector2(run * scale, 0.0)
+					var rate := sliver_uv1 * (1.0 / run)
+					sliver_uv2 = Vector2((rate * ac.dot(u)).x, sign_h * rise * scale)
 		var t := _section_frame(normals[i], v.cross(normals[i]) * signf(v.cross(normals[i]).dot(u)), v)
-		for j in range(i, i + 3):
-			var p := verts[j] - origin
-			uv[j] = (Vector2(p.dot(u), p.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])) * scale + phase
-			for k in 4: tangents[j * 4 + k] = t[k]
+		if local_frame:
+			uv[i] = Vector2.ZERO
+			uv[i + 1] = sliver_uv1
+			uv[i + 2] = sliver_uv2
+			for j in range(i, i + 3):
+				for k in 4: tangents[j * 4 + k] = t[k]
+		else:
+			for j in range(i, i + 3):
+				var p := verts[j] - origin
+				uv[j] = (Vector2(p.dot(u), p.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])) * scale + phase
+				for k in 4: tangents[j * 4 + k] = t[k]
 	arr[Mesh.ARRAY_TEX_UV] = uv
 	arr[Mesh.ARRAY_TANGENT] = tangents
 
@@ -5000,12 +5024,28 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 			u = (ab * uc.y - ac * ub.y) * signf(det)
 			v = (ac * ub.x - ab * uc.x) * signf(det)
 		var phase := Vector2.ZERO
+		var local_frame := false
+		var sliver_uv1 := Vector2.ZERO
+		var sliver_uv2 := Vector2.ZERO
 		if exact and chart:
 			var origin := verts[ia]
-			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (verts[ic] - verts[ib]).length_squared()))
-			var area_sq := ac.cross(ab).length_squared()
-			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8:
+			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (ac - ab).length_squared()))
+			var cross_v := ab.cross(ac)
+			var area_sq := cross_v.length_squared()
+			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8 and area_sq >= max_edge_sq * max_edge_sq * 1e-8:
 				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
+			else:
+				local_frame = true
+				var run := ab.length()
+				if run > 1e-30:
+					u = ab / run
+					var vn := n.cross(u)
+					if vn.length_squared() > 1e-12: v = vn.normalized()
+					var rise := cross_v.length() / run
+					var sign_h := 1.0 if cross_v.dot(n) >= 0.0 else -1.0
+					sliver_uv1 = Vector2(run * scale, 0.0)
+					var rate := sliver_uv1 * (1.0 / run)
+					sliver_uv2 = Vector2((rate * ac.dot(u)).x, sign_h * rise * scale)
 		for j in range(i, i + 3):
 			var id := indices[j]
 			var p := verts[id]
@@ -5014,9 +5054,13 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 			indices[j] = verts.size()
 			verts.append(p)
 			normals.append(nn)
-			var q := p - verts[ia]
-			var projected_uv := Vector2(q.dot(u), q.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])
-			uv.append(projected_uv * scale + phase if chart else uv[id])
+			if local_frame:
+				var corner := j - i
+				uv.append(Vector2.ZERO if corner == 0 else (sliver_uv1 if corner == 1 else sliver_uv2))
+			else:
+				var q := p - verts[ia]
+				var projected_uv := Vector2(q.dot(u), q.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])
+				uv.append(projected_uv * scale + phase if chart else uv[id])
 			tangents.append_array(PackedFloat32Array([t.x, t.y, t.z, t.w]))
 			if not colors.is_empty(): colors.append(colors[id])
 			if not uv2.is_empty(): uv2.append(uv2[id])

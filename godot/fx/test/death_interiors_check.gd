@@ -483,6 +483,126 @@ func _cap_sliver_uv_precision() -> void:
 		and int(legacy_edges["open"]) == legacy_loop.size() and int(legacy_edges["nonman"]) == 0,
 		"legacy sealed cap keeps narrow 0.0062x4e-7 boundary ear closed (verts=%d/%d open=%d/%d nonman=%d)" % [
 			legacy_v.size(), expected_legacy_tris * 3, int(legacy_edges["open"]), legacy_loop.size(), int(legacy_edges["nonman"])])
+	# Codex sol regression: diagonal sub-texel slivers whose long edge runs at 45 degrees in (u_ax, v_ax),
+	# all three longest-edge permutations (ab, ac, bc), and rotated 3D diagonal planes must pass both
+	# _section_cap_charts and _section_room_charts with stretch ratio <= 1.001, exact density, zero dropped
+	# triangles, and zero neighbor UV clobbering.
+	var da := Vector3(0.0, 0.01, 0.01)
+	var db := Vector3(0.0, 1.01, 1.01)
+	var dc := Vector3(0.0, 0.51, 0.5100001)
+	var rot_e1 := Vector3(1.0, 1.0, 1.0).normalized()
+	var rot_n1 := Vector3(1.0, -1.0, 0.0).normalized()
+	var rot_b1 := Vector3(0.73, -0.41, 0.89)
+	var rot_e2 := Vector3(1.0, 0.0, 1.0).normalized()
+	var rot_n2 := Vector3(-1.0, 0.0, 1.0).normalized()
+	var rot_b2 := Vector3(-1.12, 0.64, 0.37)
+	var rot_e3 := Vector3(1.0, 1.0, 0.0).normalized()
+	var rot_n3 := Vector3(-1.0, 1.0, 0.0).normalized()
+	var rot_b3 := Vector3(0.29, 1.31, -0.58)
+	var diag_tris: Array = [
+		[da, db, dc],
+		[da, dc, db],
+		[dc, da, db],
+		[db, da, dc],
+		[rot_b1, rot_b1 + rot_e1 * 1.414, rot_b1 + rot_e1 * (1.414 * 0.37) + rot_n1 * 8e-8],
+		[rot_b2, rot_b2 + rot_e2 * 2.5, rot_b2 + rot_e2 * (2.5 * 0.63) + rot_n2 * 1.2e-7],
+		[rot_b3, rot_b3 + rot_e3 * 1.8, rot_b3 + rot_e3 * (1.8 * 0.23) + rot_n3 * 9e-8],
+		[rot_b1, rot_b1 + rot_e1 * 20.0, rot_b1 + rot_e1 * (20.0 * 0.37) + rot_n1 * 1.5e-4],
+	]
+	var diag_cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	for tri: Array in diag_tris:
+		DEATH._cap_tri(diag_cap, tri[0], tri[1], tri[2], DEATH.CAP_LIP_INSET)
+	var diag_cap_v: PackedVector3Array = diag_cap["v"]
+	_check(diag_cap_v.size() == diag_tris.size() * 3,
+		"zero diagonal sliver triangles dropped by _cap_tri (%d of %d verts)" % [diag_cap_v.size(), diag_tris.size() * 3])
+	var diag_cap_arr := []
+	diag_cap_arr.resize(Mesh.ARRAY_MAX)
+	diag_cap_arr[Mesh.ARRAY_VERTEX] = diag_cap_v
+	diag_cap_arr[Mesh.ARRAY_NORMAL] = diag_cap["n"]
+	DEATH._section_cap_charts(diag_cap_arr, scale, null, true)
+	var cap_stats := _cut_uv_stats(diag_cap_arr, pixels)
+	var target_density := scale * pixels
+	_check(_bad_cut_uv(diag_cap_arr, pixels, floor_density) == 0
+		and int(cap_stats["checked"]) == diag_tris.size()
+		and float(cap_stats["max_ratio"]) <= 1.001
+		and float(cap_stats["min_worst"]) >= target_density * 0.999
+		and float(cap_stats["max_best"]) <= target_density * 1.001,
+		"cap charts keep exact isometry on diagonal slivers and 3D planes (checked=%d/%d ratio=%.6f worst=%.2f best=%.2f target=%.2f)" % [
+			int(cap_stats["checked"]), diag_tris.size(), float(cap_stats["max_ratio"]),
+			float(cap_stats["min_worst"]), float(cap_stats["max_best"]), target_density])
+	# Verify _section_room_charts on the same diagonal slivers plus a coplanar normal pair sharing vertices with (da, db).
+	var diag_room_v := PackedVector3Array()
+	var diag_room_i := PackedInt32Array()
+	for tri: Array in diag_tris:
+		var base_idx := diag_room_v.size()
+		diag_room_v.append(tri[0])
+		diag_room_v.append(tri[1])
+		diag_room_v.append(tri[2])
+		diag_room_i.append_array(PackedInt32Array([base_idx, base_idx + 1, base_idx + 2]))
+	var nb_c := Vector3(0.0, 0.01, 1.01)
+	var nb_d := Vector3(0.0, 1.01, 0.01)
+	var nb_c_idx := diag_room_v.size()
+	var nb_d_idx := nb_c_idx + 1
+	diag_room_v.append(nb_c)
+	diag_room_v.append(nb_d)
+	# Two coplanar normal triangles sharing edge (0, 1) = (da, db) directly with Codex's diagonal sliver.
+	diag_room_i.append_array(PackedInt32Array([0, 1, nb_c_idx, 0, nb_d_idx, 1]))
+	var diag_room_arr := []
+	diag_room_arr.resize(Mesh.ARRAY_MAX)
+	diag_room_arr[Mesh.ARRAY_VERTEX] = diag_room_v
+	diag_room_arr[Mesh.ARRAY_INDEX] = diag_room_i
+	DEATH._section_room_charts(diag_room_arr, scale, true, null, true)
+	var room_stats := _cut_uv_stats(diag_room_arr, pixels)
+	var expected_room_tris := diag_tris.size() + 2
+	_check(_bad_cut_uv(diag_room_arr, pixels, floor_density) == 0
+		and (diag_room_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() == expected_room_tris * 3
+		and int(room_stats["checked"]) == expected_room_tris
+		and float(room_stats["max_ratio"]) <= 1.001
+		and float(room_stats["min_worst"]) >= target_density * 0.999
+		and float(room_stats["max_best"]) <= target_density * 1.001,
+		"room charts keep exact isometry on diagonal slivers, 3D planes, and shared-edge neighbours (checked=%d/%d ratio=%.6f worst=%.2f best=%.2f)" % [
+			int(room_stats["checked"]), expected_room_tris, float(room_stats["max_ratio"]),
+			float(room_stats["min_worst"]), float(room_stats["max_best"])])
+	var diag_ruv: PackedVector2Array = diag_room_arr[Mesh.ARRAY_TEX_UV]
+	var diag_ridx: PackedInt32Array = diag_room_arr[Mesh.ARRAY_INDEX]
+	var t_nb0 := diag_tris.size() * 3
+	var t_nb1 := (diag_tris.size() + 1) * 3
+	var shared_du := absf(fposmod(diag_ruv[diag_ridx[t_nb0]].x - diag_ruv[diag_ridx[t_nb1]].x + 0.5, 1.0) - 0.5)
+	var shared_dv := absf(fposmod(diag_ruv[diag_ridx[t_nb0]].y - diag_ruv[diag_ridx[t_nb1]].y + 0.5, 1.0) - 0.5)
+	_check(shared_du < 1e-5 and shared_dv < 1e-5,
+		"shared-edge normal room neighbours beside diagonal sliver keep mod-1.0 tiling (du=%.6f dv=%.6f)" % [shared_du, shared_dv])
+
+
+static func _cut_uv_stats(arr: Array, pixels: float) -> Dictionary:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+	var checked := 0
+	var max_ratio := 0.0
+	var min_worst := INF
+	var max_best := 0.0
+	for i in range(0, idx.size(), 3):
+		var a := idx[i]
+		var b := idx[i + 1]
+		var c := idx[i + 2]
+		var ab := v[b] - v[a]
+		var ac := v[c] - v[a]
+		var area := ab.cross(ac).length()
+		if area <= 1e-12: continue
+		checked += 1
+		var run := ab.length()
+		var rise := area / run
+		var s := (uv[b] - uv[a]) * (pixels / run)
+		var t := ((uv[c] - uv[a]) * pixels - s * ac.dot(ab / run)) / rise
+		var det := absf(s.cross(t))
+		var sum_sq := s.length_squared() + t.length_squared()
+		var best_sq := 0.5 * (sum_sq + sqrt(maxf(0.0, sum_sq * sum_sq - 4.0 * det * det)))
+		var best := sqrt(maxf(best_sq, 0.0))
+		var worst := det / sqrt(maxf(best_sq, 1e-24))
+		max_ratio = maxf(max_ratio, best / maxf(worst, 1e-24))
+		min_worst = minf(min_worst, worst)
+		max_best = maxf(max_best, best)
+	return {"checked": checked, "max_ratio": max_ratio, "min_worst": min_worst, "max_best": max_best}
 
 
 static func _cap_edge_valences(verts: PackedVector3Array) -> Dictionary:
