@@ -401,6 +401,10 @@ func _build(sig: String) -> void:
 	_make_wake()
 	_focus = 0; _kb = -1
 	_fit_key = ""
+	# Fit the initial framing camera and lock map_sun_dir once per sector build so live motion never dirties the sky cubemap.
+	if is_instance_valid(cam) and cam.is_inside_tree() and vp != null and vp.size.x > 2 and vp.size.y > 2 and size.x > 0.0 and size.y > 0.0:
+		_fit(_free_rect())
+		_sync_sky_direction()
 
 # The Hollow Sun lights the stops in three tiers. A light cannot be dimmer for one model than for the next, so each tier has
 # its own render layer and its own copy of the sun's light: the full one (with the shadows) for your stop and the next jumps,
@@ -1046,7 +1050,6 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 	var target = base_t.lerp(_cam_focus, clamp((1.0 - _cam_zoom) / 0.4, 0.0, 1.0)) if _cam_focus != Vector3.ZERO else base_t
 	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
 	cam.look_at(target, Vector3.UP)
-	_sync_sky_direction()
 	if _debris != null and not rm: _debris.rotate_y(delta * 0.012)
 	for sp in _spinners:
 		if is_instance_valid(sp[0]): sp[0].rotate_object_local(sp[1], delta * sp[2])
@@ -1129,8 +1132,8 @@ func _fit(fr: Rect2) -> void:
 		tgt += Vector3(off.x, 0, off.z); dist *= clamp(lerp(1.0, k, 0.8), 0.6, 1.6)
 	_fit_target = tgt; _fit_dist = dist
 	cam.position = tgt + CAM_DIR * dist; cam.look_at(tgt, Vector3.UP)
-	_sync_sky_direction()
 
+# Called once per sector build from the initial framing camera; live motion never dirties the sky radiance cubemap.
 func _sync_sky_direction() -> void:
 	if sys != null and is_instance_valid(cam) and env != null:
 		sys.sky_direction(cam, env)

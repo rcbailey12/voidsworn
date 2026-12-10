@@ -81,18 +81,14 @@ func approach_sky(env: Environment) -> void:
 	m.set_shader_parameter("sun_k", 0.0)
 	m.set_shader_parameter("lamp", PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]))
 
-var _last_sky_mat: ShaderMaterial = null
-var _last_sky_sun_dir := Vector3.ZERO
-
 func sky_direction(cam: Camera3D, env: Environment) -> void:
 	if not is_instance_valid(cam) or env == null or env.sky == null or not (env.sky.sky_material is ShaderMaterial):
 		return
 	var mat := env.sky.sky_material as ShaderMaterial
 	var dir := (sun_pos - cam.global_position).normalized()
-	if mat == _last_sky_mat and dir.distance_to(_last_sky_sun_dir) < 0.006:
+	var prev: Variant = mat.get_shader_parameter("map_sun_dir")
+	if prev is Vector3 and (prev as Vector3).is_equal_approx(dir):
 		return
-	_last_sky_mat = mat
-	_last_sky_sun_dir = dir
 	mat.set_shader_parameter("map_sun_dir", dir)
 
 # Map halo animation only: 0 plain, 1 synchronized pulse, 2 rainbow edges, 3 corona.

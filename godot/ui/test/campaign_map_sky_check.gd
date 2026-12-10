@@ -93,6 +93,116 @@ func _wait_map(chart: Control) -> bool:
 	return not chart.loading
 
 
+func _extract_func_body(src: String, sig: String) -> String:
+	var start := src.find(sig)
+	if start < 0:
+		return ""
+	var lines := src.substr(start).split("\n")
+	var kept: Array[String] = []
+	for li in lines.size():
+		var ln := lines[li]
+		if li > 0 and not ln.is_empty() and not ln.begins_with("\t") and not ln.begins_with(" "):
+			break
+		kept.append(ln)
+	return "\n".join(kept)
+
+
+func _shader_param_same(a: Variant, b: Variant) -> bool:
+	if typeof(a) != typeof(b):
+		return false
+	if a is float:
+		return is_equal_approx(a as float, b as float)
+	if a is Vector2:
+		return (a as Vector2).is_equal_approx(b as Vector2)
+	if a is Vector3:
+		return (a as Vector3).is_equal_approx(b as Vector3)
+	if a is Color:
+		return (a as Color).is_equal_approx(b as Color)
+	return a == b
+
+
+func _check_moving_camera_pan(chart: Control, label: String) -> void:
+	var smat: ShaderMaterial = chart.env.sky.sky_material as ShaderMaterial if chart.env.sky != null else null
+	_check(smat != null and smat == chart.sector_world._sky_mat,
+		"%s moving-camera pan test has live sky ShaderMaterial" % label)
+	if smat == null:
+		return
+	var initial_sun_dir: Vector3 = smat.get_shader_parameter("map_sun_dir")
+	chart._fit(chart._free_rect())
+	var framed_sun_dir: Vector3 = (chart.sys.sun_pos - chart.cam.global_position).normalized()
+	_check(initial_sun_dir.distance_to(framed_sun_dir) < 0.01,
+		"%s map_sun_dir is set once at sector build pointing toward sys.sun_pos (err=%.4f)" % [
+			label, initial_sun_dir.distance_to(framed_sun_dir)])
+
+	var sentinel_dir := Vector3(0.28, 0.96, 0.0).normalized()
+	if sentinel_dir.distance_to(initial_sun_dir) < 0.25:
+		sentinel_dir = Vector3(-0.6, 0.8, 0.0).normalized()
+	var sentinel_t := 42.25
+	smat.set_shader_parameter("map_sun_dir", sentinel_dir)
+	smat.set_shader_parameter("local_t", sentinel_t)
+	var before_params := {}
+	for u in smat.shader.get_shader_uniform_list():
+		var uname := String(u.get("name", ""))
+		if not uname.is_empty():
+			before_params[uname] = smat.get_shader_parameter(uname)
+
+	var dt := 1.0 / 60.0
+	var sun_mats: Dictionary = chart._sun_body.get("materials", {})
+	var disc_mat: ShaderMaterial = sun_mats.get("disc", null) as ShaderMaterial
+	var sun_t0 := float(disc_mat.get_shader_parameter("local_t")) if disc_mat != null else 0.0
+	chart._live_frame(dt)
+	var cam_start: Vector3 = chart.cam.global_position
+	var dir_start: Vector3 = (chart.sys.sun_pos - cam_start).normalized()
+	var max_cam_travel := 0.0
+	var max_dir_delta := 0.0
+	for step in 60:
+		chart.pan_by(Vector3(-1.0, 0.0, 0.0) * dt * 45.0 * chart._uz_t)
+		if step == 20:
+			chart.zoom_by(0.88)
+		elif step == 45:
+			chart.zoom_by(1.0 / 0.88)
+		chart._live_frame(dt)
+		max_cam_travel = maxf(max_cam_travel, chart.cam.global_position.distance_to(cam_start))
+		var live_dir: Vector3 = (chart.sys.sun_pos - chart.cam.global_position).normalized()
+		max_dir_delta = maxf(max_dir_delta, live_dir.distance_to(dir_start))
+
+	var saved_pos: Variant = chart._C().RUN.get("pos")
+	var first_node: Variant = chart._nodes.keys()[0] if not chart._nodes.is_empty() else null
+	if first_node != null:
+		chart._C().RUN["pos"] = first_node
+	chart._arrive(false)
+	chart._live_frame(dt)
+	chart._cancel_arrival_tween()
+	chart.reset_view()
+	chart._live_frame(dt)
+	chart._C().RUN["pos"] = saved_pos
+	chart._fit_key = ""
+
+	var changed_params: Array[String] = []
+	for uname in before_params:
+		var after_val: Variant = smat.get_shader_parameter(uname)
+		if not _shader_param_same(before_params[uname], after_val):
+			changed_params.append(uname)
+	var after_dir: Vector3 = smat.get_shader_parameter("map_sun_dir")
+	var after_t := float(smat.get_shader_parameter("local_t"))
+	var sun_t_after := float(disc_mat.get_shader_parameter("local_t")) if disc_mat != null else 0.0
+
+	smat.set_shader_parameter("map_sun_dir", initial_sun_dir)
+	smat.set_shader_parameter("local_t", 0.0)
+
+	_check(max_cam_travel > 10.0 and max_dir_delta > 0.04,
+		"%s camera pan moves across 60 _live_frame steps (travel=%.2f, sun_dir_delta=%.4f)" % [
+			label, max_cam_travel, max_dir_delta])
+	_check(after_dir.is_equal_approx(sentinel_dir)
+		and is_equal_approx(after_t, sentinel_t)
+		and changed_params.is_empty(),
+		"%s 60-frame pan, zoom, refit and arrival never write map_sun_dir, local_t or any sky shader uniform (changed=%s)" % [
+			label, str(changed_params)])
+	_check(disc_mat != null and absf(sun_t_after - (sun_t0 + 63.0 * dt)) < 0.001,
+		"%s 3D Hollow Sun local_t keeps animating during 60-frame camera pan (delta=%.3f)" % [
+			label, sun_t_after - sun_t0])
+
+
 func _make_campaign(sector: int) -> RefCounted:
 	var c = Campaign.new()
 	var err: String = c.load_tables()
@@ -421,6 +531,7 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		and sky_local_sentinel_preserved
 		and sun_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), t_before + 1.40)),
 		"_sync_map_shader_time and _live_frame never write _sky_mat local_t or dirty the sky radiance cubemap")
+	_check_moving_camera_pan(chart8, "High quality")
 	smat8.set_shader_parameter("hs_spin_offset", 9.5)
 	smat8.set_shader_parameter("hs_ring_peak", 7.25)
 	chart8._sync_accessibility()
@@ -497,6 +608,7 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	_check(low_sky_sentinel_preserved
 		and low_body_mats.all(func(m: ShaderMaterial) -> bool: return is_equal_approx(float(m.get_shader_parameter("local_t")), low_t0 + 1.0)),
 		"low quality _sync_map_shader_time and _live_frame never write _sky_mat local_t")
+	_check_moving_camera_pan(chart8, "Low quality")
 	chart8.set_accessibility(true, true)
 	var low_base_gain := float(low_lens.get_meta("base_gain", 1.0))
 	var low_frozen_t := float(low_lens.get_shader_parameter("local_t"))
@@ -608,17 +720,7 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		and not map3d_src.contains("global_shader_parameter_set")
 		and not map_sys_src.contains("global_shader_parameter_set"),
 		"map3d.gd and map3d_system.gd never reference or mutate global shader parameter scene_t")
-	var sync_time_body := ""
-	var sync_time_start := map3d_src.find("func _sync_map_shader_time(")
-	if sync_time_start >= 0:
-		var sync_time_lines := map3d_src.substr(sync_time_start).split("\n")
-		var kept_lines: Array[String] = []
-		for li in sync_time_lines.size():
-			var ln := sync_time_lines[li]
-			if li > 0 and not ln.is_empty() and not ln.begins_with("\t") and not ln.begins_with(" "):
-				break
-			kept_lines.append(ln)
-		sync_time_body = "\n".join(kept_lines)
+	var sync_time_body := _extract_func_body(map3d_src, "func _sync_map_shader_time(")
 	_check(not sync_time_body.is_empty()
 		and sync_time_body.contains("World.set_hollow_sun_time(")
 		and not sync_time_body.contains("sector_world")
@@ -629,6 +731,21 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		and not map_sys_src.contains("set_sky_local_time")
 		and not world_src.contains("set_sky_local_time"),
 		"_sync_map_shader_time updates only the 3D Hollow Sun body and never calls set_sky_local_time or dirties _sky_mat")
+	var live_frame_body := _extract_func_body(map3d_src, "func _live_frame(")
+	var fit_body := _extract_func_body(map3d_src, "func _fit(")
+	var build_body := _extract_func_body(map3d_src, "func _build(")
+	_check(not live_frame_body.is_empty()
+		and not live_frame_body.contains("_sync_sky_direction")
+		and not live_frame_body.contains("sky_direction")
+		and not live_frame_body.contains("sky_material")
+		and not live_frame_body.contains("_sky_mat")
+		and not live_frame_body.contains("map_sun_dir")
+		and not fit_body.is_empty()
+		and not fit_body.contains("_sync_sky_direction")
+		and not fit_body.contains("sky_direction")
+		and not build_body.is_empty()
+		and build_body.contains("_sync_sky_direction()"),
+		"_live_frame and _fit never call _sync_sky_direction or touch sky_material; _build locks map_sun_dir once per sector")
 	var shared_lens_code := HS.shared_lens_shader(WS.LENS)
 	_check(shared_lens_code.contains("uniform float use_local_t = 0.0;")
 		and shared_lens_code.contains("float t = use_local_t > 0.5 ? local_t : scene_t;")
