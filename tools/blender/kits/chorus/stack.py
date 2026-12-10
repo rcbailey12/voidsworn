@@ -595,14 +595,15 @@ def _satin_scutes(c, zone, layers):
         flank_col = mixc(nt, flank_col, (.122, .088, .048), math_(nt, 'MULTIPLY', crest_hi, .18))
 
         # Branch B: Hardened calcified dorsal & prow chitin carapace plates (darker warm-umber + ochre rims).
-        # Per-plate tone shift via scute_tone keeps overlapping shields visually separated.
+        # Per-plate tone shift via scute_tone keeps overlapping shields visually separated; subtle clean
+        # keratin grain supports the real 3D physical armor geometry without relying on paint to mask texture.
         plate_col = mixc(nt, PLATE_DARK, PLATE_MID, plate_tone)
-        plate_col = mixc(nt, plate_col, (.052, .037, .019), math_(nt, 'MULTIPLY', mottle, .34))
-        plate_col = mixc(nt, plate_col, PLATE_DARK, math_(nt, 'MULTIPLY', horn_bands, .50))
-        plate_col = mixc(nt, plate_col, (.015, .010, .006), math_(nt, 'MULTIPLY', horn_pits, .46))
-        plate_col = mixc(nt, plate_col, PLATE_RIDGE, math_(nt, 'MULTIPLY', crest_hi, .42))
+        plate_col = mixc(nt, plate_col, (.052, .037, .019), math_(nt, 'MULTIPLY', mottle, .28))
+        plate_col = mixc(nt, plate_col, PLATE_DARK, math_(nt, 'MULTIPLY', horn_bands, .38))
+        plate_col = mixc(nt, plate_col, (.015, .010, .006), math_(nt, 'MULTIPLY', horn_pits, .26))
+        plate_col = mixc(nt, plate_col, PLATE_RIDGE, math_(nt, 'MULTIPLY', crest_hi, .48))
         plate_col = mixc(nt, plate_col, PLATE_RIDGE, math_(nt, 'MULTIPLY', ridges, .20))
-        plate_col = mixc(nt, plate_col, (.018, .011, .006), math_(nt, 'MULTIPLY', pores, .52))
+        plate_col = mixc(nt, plate_col, (.018, .011, .006), math_(nt, 'MULTIPLY', pores, .36))
 
         # Blend flank skin and hardened dorsal/prow chitin plates by real geometric plate mask.
         col = mixc(nt, flank_col, plate_col, plate)
@@ -621,11 +622,15 @@ def _satin_scutes(c, zone, layers):
         inner = ramp(nt, mouth, .16, .90)
         col = mixc(nt, tint.outputs[0], SEAM_DEEP, inner)
 
-        # Multi-material micro-height (normal relief): fibrous flank vs calcified horn vs sinew seam.
+        # Multi-material micro-height (normal relief): clean unclamped blend (flank_h*(1-plate) + plate_h*plate)
+        # so negative displacement heights are never clamped.
         flank_h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', grain, -.18), math_(nt, 'MULTIPLY', fibres, -.18))
         plate_h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', horn_bands, -.10), math_(nt, 'MULTIPLY', horn_pits, -.15))
         plate_h = math_(nt, 'ADD', plate_h, math_(nt, 'MULTIPLY', ridges, KERATIN['lift'] * 1.10))
-        height = _satin_roughness(nt, flank_h, plate, plate_h)
+        one_minus_plate = math_(nt, 'SUBTRACT', 1.0, plate)
+        height = math_(nt, 'ADD',
+                       math_(nt, 'MULTIPLY', flank_h, one_minus_plate),
+                       math_(nt, 'MULTIPLY', plate_h, plate))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth'] * 1.10))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', vein_strand, seam), .18))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pore_cup, -.35))

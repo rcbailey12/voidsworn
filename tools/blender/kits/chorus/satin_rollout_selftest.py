@@ -100,7 +100,7 @@ def check_scute_math():
     damps = []
     ridges = []
     for u in np.linspace(-5.0, 7.0, 240):
-        _, ridge, damp = AV.fleet_scutes(float(u), math.pi * 0.5, -5.45, 7.90, 2.35)
+        _, ridge, damp, _ = AV.fleet_scutes(float(u), math.pi * 0.5, -5.45, 7.90, 2.35)
         damps.append(damp)
         ridges.append(ridge)
     check(max(damps) > 0.75 and float(np.percentile(damps, 90)) > 0.45,
@@ -131,22 +131,33 @@ def check_scute_math():
     check(abs(d_mid) > 1e-6 and abs(d_bow / d_mid - 0.25) < 1e-4,
           f'craft_scutes scales relief proportionally with local_r (ratio={d_bow / max(1e-9, d_mid):.3f})')
 
-    # Issue 3551: bio_surface_features separates dorsal/prow plates from flanks, sculpts pores, and obeys R259 on craft.
-    _, pl_dorsal, _, _, _, _ = AV.bio_surface_features(0.5, math.pi * 0.5, 2.35, 0.5, 0.2, craft=False)
-    _, pl_flank, _, _, _, _ = AV.bio_surface_features(0.5, -0.35, 2.35, 0.5, 0.2, craft=False)
-    _, pl_prow, _, _, _, _ = AV.bio_surface_features(6.5, 0.0, 2.35, 0.5, 0.2, craft=False)
+    # Issue 3551 r2: bio_surface_features separates dorsal/prow shields, interlocking flank chevrons,
+    # lower fibrous hide, fluted dorsal keel ribs, sculpted pores, and obeys R259 on craft.
+    _, pl_dorsal, _, _, _, _, r_dorsal = AV.bio_surface_features(0.5, math.pi * 0.5, 2.35, 0.5, 0.2, craft=False)
+    _, pl_flank, _, _, _, _, _ = AV.bio_surface_features(0.5, -0.35, 2.35, 0.5, 0.2, craft=False)
+    _, pl_prow, _, _, _, _, _ = AV.bio_surface_features(6.5, 0.0, 2.35, 0.5, 0.2, craft=False)
     check(pl_dorsal > 0.90 and pl_flank < 0.10 and pl_prow > 0.85,
           f'bio_surface_features plate separation (dorsal={pl_dorsal:.2f}, prow={pl_prow:.2f}, flank={pl_flank:.2f})')
-    pore_d, _, pore_seam, pore_val, pore_bio, _ = AV.bio_surface_features(
+    # Verify interlocking lateral flank chevrons between dorsal margin and lower flank.
+    chev_th = math.asin(max(-0.99, min(0.99, AV.dorsal_plate_margin(0.5) - 0.28)))
+    chev_ds = [AV.bio_surface_features(float(u), chev_th, 2.35, 0.2, 0.1, craft=False)[0] for u in np.linspace(-3.0, 4.0, 120)]
+    check(max(chev_ds) - min(chev_ds) > 0.08,
+          f'bio_surface_features interlocking flank chevron 3D step relief (span={max(chev_ds) - min(chev_ds):.4f})')
+    # Verify asymmetric sawtooth shingle step: steeper drop on fore side (d>0) than aft ramp (d<0).
+    rec_fore, _, _, _ = AV._shingle_fold(0.25, 0.0, 0.5, 0.14, 1.0)
+    rec_aft, _, _, _ = AV._shingle_fold(-0.25, 0.0, 0.5, 0.14, 1.0)
+    check(rec_aft > rec_fore * 1.4,
+          f'_shingle_fold asymmetric sawtooth step (aft_ramp={rec_aft:.4f} > fore_cliff={rec_fore:.4f})')
+    pore_d, _, pore_seam, pore_val, pore_bio, _, _ = AV.bio_surface_features(
         -0.25, math.asin(max(-0.99, min(0.99, AV.dorsal_plate_margin(-0.25) - 0.10))), 2.35, 0.0, 0.0, craft=False)
     check(pore_val > 0.85 and pore_d > 0.015 and pore_seam > 0.55 and pore_bio > 0.80,
           f'bio_surface_features sculpted breathing pore + bio node (pore={pore_val:.2f}, depth={pore_d:.4f}, bio={pore_bio:.2f})')
-    _, _, _, craft_pore, craft_bio, _ = AV.bio_surface_features(
+    _, _, _, craft_pore, craft_bio, _, _ = AV.bio_surface_features(
         -0.25, math.asin(max(-0.99, min(0.99, AV.dorsal_plate_margin(-0.25) - 0.10))), 0.16, 0.0, 0.0, craft=True)
     check(craft_pore == 0.0 and craft_bio == 0.0,
           'bio_surface_features keeps craft pores/bioluminescence strictly 0 (R259)')
-    d_d, d_r, d_dm = AV.dorsal_crown_scutes(1.35, math.pi * 0.5)
-    check(d_d > 0.02 and d_dm > 0.50,
+    d_d, d_r, d_dm, _ = AV.dorsal_crown_scutes(1.35, math.pi * 0.5)
+    check(d_d > 0.04 and d_dm > 0.50,
           f'dorsal_crown_scutes active on sunlit B21_11/B22_11 dorsal crown (depth={d_d:.4f}, damp={d_dm:.2f})')
 
 
@@ -264,6 +275,11 @@ def check_run2_geometry_and_roughness():
                   f'chorus.stack carapace: plate ({S.PLATE_ROUGH_BASE}), dry flank ({S.FLANK_ROUGH_BASE}), seam ({S.SEAM_ROUGH_WET}) roughness nodes wired')
             check(len(layers) == 5 and layers[4] is not None,
                   'chorus.stack carapace: emits controlled murky olive-amber EMISSIVE_ATLAS layer')
+            # Height blending uses clean unclamped math nodes (never clamped via roughness helper).
+            height_sock = layers[1]
+            h_clamped = [n.name for n in _ancestors(height_sock) if n.type == 'MATH' and n.use_clamp]
+            check(not h_clamped,
+                  f'chorus.stack carapace: height displacement math nodes stay unclamped ({h_clamped})')
         bpy.data.materials.remove(m)
         bpy.data.images.remove(masks)
     # Hide zones stay drier matte (>= 0.78), while vascular tissue/vein zones read slicker (<= 0.54, wet >= 0.30).
@@ -389,11 +405,23 @@ def check_ship(ship_name):
 
     if ship_name == 'chorus_C10':
         for nm in ('head_folds_p', 'head_folds_s', 'tail_folds', 'flank_fold_p', 'flank_fold_s',
-                   'flank_fold_edge_p', 'flank_fold_edge_s', 'T1_mount_flesh', 'T1_mount_flesh2',
-                   'G1_mount_carapace', 'G2_mount_carapace', 'G3_mount_carapace'):
+                   'flank_fold_edge_p', 'flank_fold_edge_s', 'prow_and_crown_collars',
+                   'T1_mount_flesh', 'T1_mount_flesh2',
+                   'G1_mount_carapace', 'G2_mount_carapace', 'G3_mount_carapace',
+                   'B1p_mount_carapace', 'B1s_mount_carapace', 'B2p_mount_carapace', 'B2s_mount_carapace',
+                   'B3p_mount_carapace', 'B3s_mount_carapace'):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C10: {nm} joined into carapace zone')
+        # Issue 3551 r2: brood pods are streamlined elongated hull-hugging flank pods (dx > dz), never dangling globes.
+        for fid in ('B1p', 'B1s', 'B2p', 'B2s', 'B3p', 'B3s'):
+            pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
+            if pod_ob is not None:
+                wpts = np.array([tuple(pod_ob.matrix_world @ v.co) for v in pod_ob.data.vertices])
+                dx = float(wpts[:, 0].max() - wpts[:, 0].min())
+                dz = float(wpts[:, 2].max() - wpts[:, 2].min())
+                check(dx > dz * 1.15,
+                      f'chorus_C10: {fid} reshaped into streamlined elongated hull-hugging pod (dx={dx:.2f} > 1.15*dz={1.15*dz:.2f})')
         # Recessed maw glow only on M1/M2 mount bilewet, not on outer body funnel.
         check(bpy.data.objects.get('M1_body_bilewet') is None and bpy.data.objects.get('M2_body_bilewet') is None,
               'chorus_C10: M1/M2 outer mouth funnels are dark wet throat, not bilewet glow')
@@ -401,10 +429,18 @@ def check_ship(ship_name):
               'chorus_C10: M1/M2 keep recessed bilewet throat cores')
 
     elif ship_name == 'chorus_C12':
-        for nm in ('M1_mount_tissue', 'T1_mount_flesh', 'T1_mount_flesh2'):
+        for nm in ('M1_mount_tissue', 'T1_mount_flesh', 'T1_mount_flesh2', 'R1p_mount_carapace', 'R2s_mount_carapace'):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C12: {nm} joined into carapace zone')
+        for fid in ('R1p', 'R2s'):
+            pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
+            if pod_ob is not None:
+                wpts = np.array([tuple(pod_ob.matrix_world @ v.co) for v in pod_ob.data.vertices])
+                dx = float(wpts[:, 0].max() - wpts[:, 0].min())
+                dz = float(wpts[:, 2].max() - wpts[:, 2].min())
+                check(dx > dz * 1.15,
+                      f'chorus_C12: {fid} reshaped into streamlined hull-hugging pod (dx={dx:.2f} > 1.15*dz={1.15*dz:.2f})')
         check(bpy.data.objects.get('T1_body_bilewet') is None and bpy.data.objects.get('T1_body_pore') is not None,
               'chorus_C12: T1 tendril tips use matte pore instead of bilewet caps')
         for k in range(1, 5):
@@ -417,10 +453,19 @@ def check_ship(ship_name):
 
     elif ship_name == 'chorus_C13':
         for nm in ('W1_mount_flesh', 'W2_mount_flesh', 'W3_mount_flesh', 'SB1_mount_flesh',
-                   'knolls_flesh', 'knolls_flesh2', 'H1_mount_flesh'):
+                   'knolls_flesh', 'knolls_flesh2', 'H1_mount_flesh',
+                   'H1_mount_carapace', 'H2_mount_carapace', 'H3_mount_carapace'):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C13: {nm} joined into carapace zone')
+        for fid in ('H1', 'H2', 'H3'):
+            pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
+            if pod_ob is not None:
+                wpts = np.array([tuple(pod_ob.matrix_world @ v.co) for v in pod_ob.data.vertices])
+                dx = float(wpts[:, 0].max() - wpts[:, 0].min())
+                dz = float(wpts[:, 2].max() - wpts[:, 2].min())
+                check(dx > dz * 1.15,
+                      f'chorus_C13: {fid} reshaped into streamlined ventral pod (dx={dx:.2f} > 1.15*dz={1.15*dz:.2f})')
         for k in range(1, 4):
             ob = bpy.data.objects.get(f'E{k}_body_membrane')
             bm = bmesh.new(); bm.from_mesh(ob.data)

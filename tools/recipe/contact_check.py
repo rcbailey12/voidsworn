@@ -132,8 +132,10 @@ def read_parts_fit(path, yaw=0.):
     if len(lengths) != 1 or not np.isfinite(lengths[0]) or lengths[0] <= 0:
         raise ValueError('invalid export length_world')
     length = board_length(lengths[0])
+    mats = [m.get('name', '') for m in doc.get('materials', [])]
     xmin, xmax = float('inf'), -float('inf')
     chunks = [[] for _ in rows]
+    liner_chunks = [[] for _ in rows]
     for idx, node in enumerate(doc['nodes']):
         if 'mesh' not in node or node.get('extras', {}).get('kind') == 'joint_face':
             continue
@@ -141,6 +143,8 @@ def read_parts_fit(path, yaw=0.):
         for p in doc['meshes'][node['mesh']]['primitives']:
             if p.get('mode', 4) != 4 or '_CONTACT_PART' not in p['attributes']:
                 raise ValueError(f'{node["name"]}: mesh has no tagged triangles')
+            mi = p.get('material')
+            is_liner = (mi is not None and 0 <= mi < len(mats) and mats[mi].endswith('_inside_skin'))
             def attr(k):
                 return accessor(doc, blob, p['attributes'][k])
             verts = (skin_pose(doc, blob, idx, attr, world, parent, yaw) if 'skin' in node
@@ -154,24 +158,32 @@ def read_parts_fit(path, yaw=0.):
             for id_ in np.unique(tags[:, 0]).astype(int):
                 selected = faces[tags[:, 0] == id_]
                 used, local = np.unique(selected, return_inverse=True)
-                chunks[id_ - 1].append((verts[used], local.reshape(-1, 3)))
+                target = liner_chunks if (is_liner and rows[id_ - 1].get('closed')) else chunks
+                target[id_ - 1].append((verts[used], local.reshape(-1, 3)))
                 xmin, xmax = min(xmin, verts[used, 0].min()), max(xmax, verts[used, 0].max())
     if not np.isfinite(xmax - xmin) or xmax <= xmin:
         raise ValueError('no measurable mesh length')
     scale = length / (xmax - xmin)   # ShipView._fit, not just length_world times raw vertices
     parts = []
-    for row, blocks in zip(rows, chunks):
-        if not blocks:
+    for row, blocks, lblocks in zip(rows, chunks, liner_chunks):
+        if not blocks and not lblocks:
             raise ValueError(f'{row["name"]}: part vanished from export')
         if row['role'] == 'interior':
             continue
-        offsets = np.cumsum([0] + [len(verts) for verts, _ in blocks[:-1]])
-        xyz = np.vstack([verts for verts, _ in blocks]) * scale
-        tris = np.vstack([tris + shift for shift, (_, tris) in zip(offsets, blocks)])
-        islands = list(components(row['name'], row, xyz, tris))
-        if not islands:
-            raise ValueError(f'{row["name"]}: only degenerate triangles')
-        parts.extend(islands)
+        if row.get('closed') and not blocks:
+            raise ValueError(f'{row["name"]}: closed skin has no exterior surface')
+        # Keep internal *_inside_skin liner islands for shank contact checks, but do not require
+        # clipped internal liners (e.g. flank_rig.clip_wells on B21_11, PR #3360) to stay closed.
+        for suffix, meta_row, blk in (('', row, blocks), ('_liner', {**row, 'closed': False}, lblocks)):
+            if not blk:
+                continue
+            offsets = np.cumsum([0] + [len(verts) for verts, _ in blk[:-1]])
+            xyz = np.vstack([verts for verts, _ in blk]) * scale
+            tris = np.vstack([tris + shift for shift, (_, tris) in zip(offsets, blk)])
+            islands = list(components(row['name'] + suffix, meta_row, xyz, tris))
+            if not islands and not suffix:
+                raise ValueError(f'{row["name"]}: only degenerate triangles')
+            parts.extend(islands)
     return parts, length, scale
 
 

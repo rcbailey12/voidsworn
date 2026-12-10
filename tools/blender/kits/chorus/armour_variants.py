@@ -56,9 +56,8 @@ def ease(value):
     return t * t * (3 - 2 * t)
 
 
-# Issue 3551: real sculpted anatomical relief and zone masks for Chorus exteriors
-# (R558 one model, zero painted-on detail; R542 palette bounds).
-# Breathing/sensory pore stations along the scalloped dorsal-shoulder plate margin:
+# Issue 3551 run 2: real 3D physical chitin armor detailing (R558 one model, zero paint masking; R542 palette bounds).
+# Breathing/sensory pore sockets along the scalloped dorsal-shoulder plate margin:
 # (normalized station u in [-5.45, 7.90], angular offset below plate margin, radius, bio_lit).
 BIO_PORES = (
     (-4.15, -.11, .28, False),
@@ -73,18 +72,56 @@ BIO_PORES = (
 )
 
 # Segmented dorsal carapace plate stations (wrapping across the sunlit dorsal crown
-# and prow shield so B21_11 / B22_11 and fleet hulls share crisp stepped chitin shields).
+# and prow shield so B21_11 / B22_11 and fleet hulls share crisp stepped shingled shields).
 DORSAL_PLATES = (
-    (-4.55, .44, .058),
-    (-3.20, .48, .064),
-    (-1.75, .52, .068),
-    (-.20, .50, .066),
-    (1.35, .48, .065),
-    (2.85, .52, .068),
-    (4.35, .46, .062),
-    (5.75, .42, .054),
-    (6.95, .36, .044),
+    (-4.55, .44, .118),
+    (-3.20, .48, .132),
+    (-1.75, .50, .140),
+    (-.20, .49, .136),
+    (1.35, .48, .134),
+    (2.85, .50, .138),
+    (4.35, .46, .128),
+    (5.75, .42, .112),
+    (6.95, .36, .092),
 )
+
+# Staggered (half-step offset) interlocking lateral flank armor chevron stations
+# framing the boundary between dorsal carapace shields and lower muscular flank hide.
+FLANK_CHEVRONS = (
+    (-4.95, .44, .112),
+    (-3.85, .46, .124),
+    (-2.45, .48, .132),
+    (-.95, .48, .136),
+    (.58, .47, .132),
+    (2.10, .48, .134),
+    (3.60, .46, .126),
+    (5.05, .44, .116),
+    (6.35, .40, .100),
+)
+
+
+def _shingle_fold(along, root, width, depth, weight, cliff=.38, ramp_aft=1.18, lip_at=.48, lip_w=.34, damp_w=.40):
+    """Asymmetric shingled chitin plate step (bow +along over stern -along).
+
+    Returns (recess, lip, damp, tuck):
+      - recess: sharp cliff drop at the seam (d=0) from the fore plate's overhanging rear lip (d>0),
+        and a longer smooth ramp outward across the next plate's tucked forward root (d<0).
+      - lip: crisp beveled overhanging rear rim ridge just fore of the seam.
+      - damp: recessed armor seam trough mask.
+      - tuck: signed longitudinal overhang shift (<0 pulls raised lip aft, >0 tucks seam root fore).
+    """
+    d = (along - root) / max(1e-6, width)
+    if d < -ramp_aft - .1 or d > lip_at + lip_w + .2:
+        return 0., 0., 0., 0.
+    if d >= 0.:
+        recess = weight * depth * (1. - ease(d / cliff))
+    else:
+        recess = weight * depth * ((1. - ease((-d) / ramp_aft)) ** 1.15)
+    lip = weight * (1. - ease(abs(d - lip_at) / lip_w))
+    damp = weight * (1. - ease(abs(d) / damp_w))
+    # Subtle aft overhang on the raised beveled lip and fore tuck inside the recessed seam.
+    tuck = weight * (-.022 * lip + .012 * (1. - ease(abs(d + .06) / .24)))
+    return recess, lip, damp, tuck
 
 
 def dorsal_plate_margin(u):
@@ -95,41 +132,92 @@ def dorsal_plate_margin(u):
 
 
 def bio_surface_features(u, th, local_r, ridge, damp, craft=False):
-    """Compute real sculpted surface relief and anatomical attributes for Chorus skin.
+    """Compute real 3D sculpted armor relief and anatomical attributes for Chorus skin.
 
-    Returns (extra_depth, plate, seam, pore, bio, plate_tone):
-      - extra_depth: signed radial recess (>0 recesses inward, <0 raises subtle lip)
-        combining the scalloped shoulder-margin groove/lip, deeper narrow inter-plate
-        vascular channel, and recessed breathing/sensory pore cups (R558).
+    Returns (extra_depth, plate, seam, pore, bio, plate_tone, extra_ridge):
+      - extra_depth: signed radial recess (>0 recesses inward, <0 raises proud armor lip/rib)
+        combining the overhanging scalloped dorsal shield ledge, staggered interlocking
+        lateral flank armor chevrons, fluted dorsal keel-crest ribs, deeper narrow
+        inter-plate armor seams, and sculpted breathing/sensory pore sockets (R558).
       - plate: 0..1 mask separating hardened calcified dorsal & prow chitin armor
-        plates (1.0) from drier striated fibrous flank skin (0.0).
-      - seam: 0..1 mask for deep recessed dark crimson-umber vascular/sinew seams
-        between shell plates and along the dorsal-to-flank margin.
+        plates (1.0) and interlocking flank chevrons (0.65..0.82) from drier fibrous flank hide.
+      - seam: 0..1 mask for deep recessed dark crimson-umber vascular/sinew seams.
       - pore: 0..1 mask for sculpted breathing/sensory pore cups.
       - bio: 0..1 mask for controlled sparse murky olive-amber bioluminescent nodes
         nestled deep inside selected pore centers (strictly 0 on craft per R259).
       - plate_tone: 0..1 stepped per-plate tonal shift so neighboring shields read as
         distinct overlapping plates rather than one continuous smeared gradient.
+      - extra_ridge: 0..1 geometric crest/bevel highlight from dorsal keel flutes,
+        overhanging shoulder ledge, and interlocking flank chevron rims.
     """
     s = math.sin(th)
+    c_abs = abs(math.cos(th))
     margin = dorsal_plate_margin(u)
     dist_margin = s - margin
-    # Hardened dorsal & prow chitin plate shield vs drier striated flank skin.
-    plate = ease((dist_margin + .06) / .16)
-    # Sculpted overhanging carapace lip just above the margin + recessed vascular groove along it.
-    margin_groove = math.exp(-((dist_margin + .025) / .055) ** 2)
-    margin_lip = math.exp(-((dist_margin - .075) / .070) ** 2)
+    # Hardened dorsal & prow chitin plate shield vs interlocking lateral flank chevrons vs lower hide.
+    dorsal_plate = ease((dist_margin + .04) / .13)
+    # Crisp physical stepped overhanging dorsal shield ledge + deep recessed lateral armor groove.
+    margin_groove = math.exp(-((dist_margin + .022) / .042) ** 2)
+    margin_lip = math.exp(-((dist_margin - .062) / .056) ** 2)
 
-    # Stepped per-plate tonal ID aligned with scute/plate intervals along u.
-    band_pos = (u + .42 * (1. - s) + .12 * math.sin(2. * th + .3)) / 1.48
+    # Raised fluted dorsal keel-crest ribs (central dorsal spine keel + paired paramedian armor keels +
+    # secondary shoulder flutes) segmented cleanly by inter-plate damp troughs so each shingled shield
+    # reads as crisp faceted 3D armor in pure grey clay without relying on paint.
+    # Recess the plate flats/channels inward relative to the datum so proud ribs sit flush with the envelope.
+    plate_body = ease((.62 - damp) / .45)
+    flute_spine = math.exp(-((c_abs) / .105) ** 2)
+    flute_inner = math.exp(-((c_abs - .34) / .115) ** 2)
+    flute_outer = math.exp(-((c_abs - .66) / .115) ** 2)
+    flute_mask = dorsal_plate * plate_body * ease((s - .18) / .26)
+    flute_base = flute_mask * .072
+    dorsal_flutes = flute_mask * (.054 * flute_spine + .076 * flute_inner + .056 * flute_outer)
+    # Crisp bevel channels flanking the dorsal armor keels so ribs cast bold clay shadow.
+    flute_channel = flute_mask * (.038 * math.exp(-((c_abs - .19) / .068) ** 2)
+                                  + .044 * math.exp(-((c_abs - .50) / .078) ** 2))
+    # Subtle transverse sub-plate growth bevel stepping across broad dorsal shields.
+    sub_u = (u + .42 * (1. - s)) / .72
+    sub_f = sub_u - math.floor(sub_u)
+    sub_step = flute_mask * .026 * (1. - ease(sub_f / .45)) * ease((.92 - sub_f) / .18)
+
+    # Interlocking staggered lateral flank armor chevrons framing the dorsal-to-flank boundary.
+    chev_band = ease((dist_margin + .54) / .14) * ease((.06 - dist_margin) / .12)
+    chev_hollow = 0.
+    chev_lip = 0.
+    chev_damp = 0.
+    chev_lower_groove = 0.
+    chev_lower_lip = 0.
+    if not craft and chev_band > 1e-4:
+        # Sharp V-swept aft chevron angle along the flank.
+        along_chev = u + .96 * (1. - s) + .10 * math.sin(3. * th + .4)
+        for i, (station, width, depth) in enumerate(FLANK_CHEVRONS):
+            root = station + .12 * math.sin(2. * th + .67 * i)
+            w = width * (1. + .12 * math.cos(2. * th + .51 * i))
+            rc, lp, dm, _ = _shingle_fold(along_chev, root, w, depth, chev_band, cliff=.36, ramp_aft=1.10, lip_at=.46, lip_w=.32)
+            if rc > chev_hollow:
+                chev_hollow = rc
+            if lp > chev_lip:
+                chev_lip = lp
+            if dm > chev_damp:
+                chev_damp = dm
+        # Crisp lower armored chevron edge stepping down to the muscular lower flank hide.
+        chev_lower_groove = math.exp(-((dist_margin + .53) / .048) ** 2)
+        chev_lower_lip = math.exp(-((dist_margin + .45) / .058) ** 2)
+
+    # Combine dorsal shield mask with raised interlocking flank chevron armor faces.
+    chev_face = chev_band * (.62 + .34 * chev_lip) * (1. - .72 * chev_damp)
+    plate = max(dorsal_plate, .78 * chev_face)
+
+    # Stepped per-plate tonal ID aligned with scute/plate intervals along u (half-shifted on chevrons).
+    band_shift = .5 if (not craft and chev_band > .5 and dorsal_plate < .35) else 0.
+    band_pos = (u + .44 * (1. - s) + .11 * math.sin(2. * th + .3)) / 1.46 + band_shift
     cell = math.floor(band_pos)
     frac = band_pos - cell
-    t0 = .5 + .42 * math.sin(1.73 * cell + .61)
-    t1 = .5 + .42 * math.sin(1.73 * (cell + 1.) + .61)
-    blend_cell = ease((frac - .88) / .12)
+    t0 = .5 + .44 * math.sin(1.73 * cell + .61)
+    t1 = .5 + .44 * math.sin(1.73 * (cell + 1.) + .61)
+    blend_cell = ease((frac - .90) / .10)
     plate_tone = t0 + (t1 - t0) * blend_cell
 
-    # Real recessed breathing/sensory pore cups along the shoulder margin and aft scute corners.
+    # Real sculpted breathing/sensory pore sockets with raised chitin collars along the shoulder ledge.
     pore = 0.
     pore_rim = 0.
     bio = 0.
@@ -139,12 +227,12 @@ def bio_surface_features(u, th, local_r, ridge, damp, craft=False):
             if abs(du) > 2.4:
                 continue
             target_s = margin + p_off
-            ds = (s - target_s) / .085
+            ds = (s - target_s) / .082
             if abs(ds) > 2.4:
                 continue
             r2 = du * du + ds * ds
-            cup = math.exp(-r2 * 1.45)
-            rim_band = math.exp(-((math.sqrt(r2) - 1.05) / .34) ** 2)
+            cup = math.exp(-r2 * 1.55)
+            rim_band = math.exp(-((math.sqrt(r2) - 1.04) / .30) ** 2)
             if cup > pore:
                 pore = cup
             if rim_band > pore_rim:
@@ -154,37 +242,49 @@ def bio_surface_features(u, th, local_r, ridge, damp, craft=False):
                 if node_core > bio:
                     bio = node_core
 
-    # Deep recessed vascular/sinew seam: inter-plate trough peak + scalloped shoulder groove + pore pits.
-    trough_seam = ease((damp - .34) / .52)
-    seam = min(1., max(trough_seam * .95, margin_groove * .92, pore * .70))
+    # Deep recessed armor seams: inter-plate trough + dorsal ledge groove + chevron seams + pore pits.
+    trough_seam = ease((max(damp, chev_damp) - .30) / .48)
+    seam = min(1., max(trough_seam * .96, margin_groove * .95, chev_lower_groove * .78, pore * .76))
+    extra_ridge = min(1., max(margin_lip * .92, chev_lip * .86, chev_lower_lip * .68,
+                              flute_mask * max(flute_inner, .8 * flute_outer) * .85, pore_rim * .65))
 
     # Scale geometric displacement proportionally to local radius (safe on 1.6-unit craft to 28-unit titan).
+    # Keep proud armor lips/ribs flush with the hull envelope while carving seams/cliffs deeply inward
+    # so fittings, turrets and siphons never clash with expanded skin.
     scale_r = local_r / 2.35 if craft else max(.08, local_r / 2.35)
-    groove_d = .034 * margin_groove - .015 * margin_lip
-    trough_d = .018 * trough_seam * (1. - .35 * ridge)
-    pore_d = .028 * pore - .009 * pore_rim
-    extra_depth = (groove_d + trough_d + pore_d) * scale_r
-    return extra_depth, plate, seam, pore, bio, plate_tone
+    groove_d = .094 * margin_groove - .026 * margin_lip
+    chev_d = (chev_hollow + .052 * chev_band - .056 * chev_lip) * .92 + .048 * chev_lower_groove - .018 * chev_lower_lip
+    trough_d = .042 * trough_seam * (1. - .35 * ridge)
+    flute_d = flute_base + flute_channel + sub_step - dorsal_flutes
+    pore_d = .052 * pore - .016 * pore_rim
+    extra_depth = (groove_d + chev_d + trough_d + flute_d + pore_d) * scale_r
+    return extra_depth, plate, seam, pore, bio, plate_tone, extra_ridge
 
 
 def dorsal_crown_scutes(u, th):
-    """Segmented dorsal chitin plate ridges for B21_11 / B22_11 across their sunlit back (issue 3551)."""
+    """Shingled stepped overlapping dorsal chitin shields across sunlit back and upper shoulders (issue 3551 r2)."""
     s = math.sin(th)
-    crown = ease((s - .42) / .30)
+    crown = ease((s - .16) / .28)
     if crown <= 0.:
-        return 0., 0., 0.
-    along = u + .36 * (1. - s) + .11 * math.sin(2. * th + .35)
+        return 0., 0., 0., 0.
+    along = u + .40 * (1. - s) + .11 * math.sin(2. * th + .35)
     hollow = 0.
     lip = 0.
     damp = 0.
+    tuck = 0.
     for i, (station, width, depth) in enumerate(DORSAL_PLATES):
-        root = station + .14 * math.sin(2. * th + .71 * i)
-        w = width * (1. + .16 * math.cos(2. * th + .83 * i))
-        d = (along - root) / w
-        hollow = max(hollow, depth * (1. - ease(abs(d) / (1. if d < 0 else .55))))
-        lip = max(lip, 1. - ease(abs(d - .86) / .46))
-        damp = max(damp, 1. - ease(abs(d) / .40))
-    return crown * (hollow - .022 * lip), crown * lip, crown * damp
+        root = station + .13 * math.sin(2. * th + .71 * i)
+        w = width * (1. + .15 * math.cos(2. * th + .83 * i))
+        rc, lp, dm, tk = _shingle_fold(along, root, w, depth, 1.0, cliff=.36, ramp_aft=1.18, lip_at=.48, lip_w=.34, damp_w=.44)
+        if rc > hollow:
+            hollow = rc
+        if lp > lip:
+            lip = lp
+        if dm > damp:
+            damp = dm
+        if abs(tk) > abs(tuck):
+            tuck = tk
+    return crown * (.054 + hollow - .060 * lip), crown * lip, crown * damp, crown * tuck
 
 
 # Root station, spread, and depth along the curved flank. Wider spaces leave
@@ -193,85 +293,92 @@ SCUTES = ((-4.70, .33, .12), (-3.68, .49, .17), (-2.50, .40, .15),
           (-.80, .51, .18), (.88, .42, .15), (1.90, .34, .13),
           (3.60, .53, .17), (4.81, .43, .16), (6.58, .50, .14), (7.83, .36, .12))
 FORKS = ((2, .28, .20), (3, -.88, .06), (6, .52, .40))
-# Extended scute stations spanning the full loft of non-C11/C14 Chorus hulls (issue 3451).
-FLEET_SCUTES = ((-5.55, .36, .13), (-4.55, .44, .16), (-3.45, .48, .17), (-2.25, .42, .16),
-                (-.85, .50, .18), (.65, .43, .16), (1.95, .38, .14), (3.45, .51, .17),
-                (4.85, .44, .16), (6.30, .48, .15), (7.60, .38, .13))
-FLEET_FORKS = ((3, .28, .20), (4, -.88, .06), (7, .52, .40))
+# Extended scute stations spanning the full loft of non-C11/C14 Chorus hulls (issue 3451 / 3551 r2):
+# 15 tightly-shingled overlapping carapace bands so long titans (B16_23) read as richly plated in clay.
+FLEET_SCUTES = (
+    (-5.55, .36, .165), (-4.75, .38, .185), (-3.90, .40, .195), (-3.00, .41, .205),
+    (-2.05, .42, .210), (-1.10, .42, .215), (-.15, .42, .212), (.80, .41, .208),
+    (1.75, .41, .205), (2.70, .42, .208), (3.65, .42, .210), (4.60, .40, .198),
+    (5.55, .40, .192), (6.50, .38, .182), (7.45, .36, .162),
+)
+FLEET_FORKS = ((3, .28, .20), (6, -.88, .06), (10, .52, .40))
 
 
 def fleet_scutes(x, th, aft, bow, local_r):
-    """Overlapping curved scutes wrapping continuously over dorsal back and flanks (issue 3451)."""
+    """Shingled stepped overlapping chitin armor plates wrapping dorsal back and flanks (issue 3551 r2)."""
     s = math.sin(th)
-    # Keep 88%..100% relief across the sunlit dorsal crown instead of zeroing it above sin(th)=0.68.
-    wrap = .88 + .12 * (1 - ease((s - .68) / .23))
+    wrap = .92 + .08 * (1. - ease((s - .68) / .23))
     u = -5.45 + 13.35 * (x - aft) / max(1e-6, bow - aft)
-    along = u + .57 * (1 - s) + .14 * math.sin(2 * th + .45)
+    along = u + .56 * (1. - s) + .13 * math.sin(2. * th + .45)
     hollow = 0.
     lip = 0.
     damp = 0.
+    tuck = 0.
 
     def fold(root, width, depth, weight):
-        nonlocal hollow, lip, damp
-        d = (along - root) / width
-        hollow = max(hollow, weight * depth * (1 - ease(abs(d) / (1. if d < 0 else .59))))
-        lip = max(lip, weight * (1 - ease(abs(d - .87) / .52)))
-        damp = max(damp, weight * (1 - ease(abs(d) / .38)))
+        nonlocal hollow, lip, damp, tuck
+        rc, lp, dm, tk = _shingle_fold(along, root, width, depth, weight, cliff=.36, ramp_aft=1.18, lip_at=.48, lip_w=.34, damp_w=.42)
+        if rc > hollow:
+            hollow = rc
+        if lp > lip:
+            lip = lp
+        if dm > damp:
+            damp = dm
+        if abs(tk) > abs(tuck):
+            tuck = tk
 
     roots = []
     for i, (station, width, depth) in enumerate(FLEET_SCUTES):
-        root = station + .18 * math.sin(2 * th + .79 * i) + .10 * math.cos(3 * th - .46 * i)
-        width *= 1 + .20 * math.cos(2 * th + .91 * i)
-        weight = .72 + .28 * ease((math.cos(th - .83 * i) + .4) / 1.2)
+        root = station + .16 * math.sin(2. * th + .79 * i) + .09 * math.cos(3. * th - .46 * i)
+        width *= 1. + .16 * math.cos(2. * th + .91 * i)
+        weight = .78 + .22 * ease((math.cos(th - .83 * i) + .4) / 1.2)
         roots.append(root)
         fold(root, width, depth, weight)
     for i, centre, lean in FLEET_FORKS:
         angle = math.atan2(math.sin(th - centre), abs(math.cos(th - centre)))
-        split = ease(1 - abs(angle) / 1.08)
+        split = ease(1. - abs(angle) / 1.08)
         fold(roots[i] + .34 + .52 * split + lean * math.sin(angle) * split,
-             .34, .13, split)
+             .34, .145, split)
     scale_r = max(.08, local_r / 2.35)
-    return wrap * (.022 + hollow - .052 * lip) * scale_r, lip, wrap * damp
+    return wrap * (.022 + hollow - .038 * lip) * scale_r, lip, wrap * damp, wrap * tuck * scale_r
 
 
-# Craft-scaled overlapping scutes for chorus_CS1BA2 (issue 3484): six bold aft-swept
-# plates proportioned to a 1.6-unit squadron craft so the ridged rhythm reads at
-# squadron size instead of blurring into capital-scale stripes.
+# Craft-scaled overlapping scutes for chorus_CS1BA2 (issue 3484 / 3551 r2): six bold aft-swept
+# shingled chitin plates proportioned to a 1.6-unit squadron craft.
 CRAFT_SCUTES = (
-    (-4.35, .64, .115),
-    (-2.25, .74, .135),
-    (-.05, .78, .140),
-    (2.15, .76, .138),
-    (4.25, .68, .125),
-    (6.15, .56, .105),
+    (-4.35, .64, .128),
+    (-2.25, .74, .148),
+    (-.05, .78, .155),
+    (2.15, .76, .152),
+    (4.25, .68, .138),
+    (6.15, .56, .118),
 )
 
 
 def craft_scutes(x, th, aft, bow, local_r):
-    """Bold craft-scaled overlapping scutes wrapping dorsal back, flanks and belly (issue 3484)."""
+    """Bold craft-scaled shingled overlapping chitin plates wrapping dorsal back, flanks and belly."""
     s = math.sin(th)
-    wrap = .88 + .12 * (1 - ease((s - .68) / .23))
+    wrap = .90 + .10 * (1. - ease((s - .68) / .23))
     u = -5.45 + 13.35 * (x - aft) / max(1e-6, bow - aft)
-    along = u + .92 * (1 - s) + .16 * math.sin(2 * th + .45)
+    along = u + .92 * (1. - s) + .15 * math.sin(2. * th + .45)
     hollow = 0.
     lip = 0.
     damp = 0.
 
-    def fold(root, width, depth, weight):
-        nonlocal hollow, lip, damp
-        d = (along - root) / width
-        hollow = max(hollow, weight * depth * (1 - ease(abs(d) / (1. if d < 0 else .58))))
-        lip = max(lip, weight * (1 - ease(abs(d - .86) / .50)))
-        damp = max(damp, weight * (1 - ease(abs(d) / .44)))
-
     for i, (station, width, depth) in enumerate(CRAFT_SCUTES):
-        root = station + .22 * math.sin(2 * th + .79 * i) + .11 * math.cos(3 * th - .46 * i)
-        width *= 1 + .16 * math.cos(2 * th + .91 * i)
-        weight = .78 + .22 * ease((math.cos(th - .83 * i) + .4) / 1.2)
-        fold(root, width, depth, weight)
+        root = station + .20 * math.sin(2. * th + .79 * i) + .10 * math.cos(3. * th - .46 * i)
+        w = width * (1. + .15 * math.cos(2. * th + .91 * i))
+        weight = .80 + .20 * ease((math.cos(th - .83 * i) + .4) / 1.2)
+        rc, lp, dm, _ = _shingle_fold(along, root, w, depth, weight, cliff=.42, ramp_aft=1.12, lip_at=.50, lip_w=.36, damp_w=.46)
+        if rc > hollow:
+            hollow = rc
+        if lp > lip:
+            lip = lp
+        if dm > damp:
+            damp = dm
     # Scale relief proportionally to the local spindle radius (no capital-ship floor clamp)
-    # so midbody ridges read boldly at squadron scale while bow and stern taper cleanly.
-    return wrap * (.014 + .72 * hollow - .034 * lip) * local_r, lip, wrap * damp
+    # so midbody stepped plates read boldly at squadron scale with zero self-overlaps.
+    return wrap * (.012 + .70 * hollow - .046 * lip) * local_r, lip, wrap * damp
 
 
 def grown_scutes(x, th):
@@ -464,8 +571,8 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
     fade = BOW_FADE * s
     fore, rear = (bow, aft) if (locked or variant == 'C1+A3b' or span is None) else (
         min(bow, span[0] + .5 * fade), max(aft, span[1] - .5 * fade))
-    sacs = [(Vector(centre), Vector(axis), radius) for _, centre, axis, radius, *_ in
-            getattr(K, 'armour_sac_roots', ())]
+    sacs = [(Vector(centre), Vector(axis), radius, (prefixes[0] + 'mount_carapace') in K.coll.objects)
+            for prefixes, centre, axis, radius, *_ in getattr(K, 'armour_sac_roots', ())]
     if c11 and variant == 'C1+A3b':
         from chorus.grown_body import flank_relief, flank_seats, root_relief, small_roots
         seats = flank_seats(K)
@@ -529,17 +636,21 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                 if variant == 'C1+A3b':
                     if locked:
                         depth, ridge, damp = scaled_scutes(x, th, s)
-                        d_depth, d_ridge, d_damp = dorsal_crown_scutes(u_norm, th)
+                        d_depth, d_ridge, d_damp, d_tuck = dorsal_crown_scutes(u_norm, th)
                         depth += d_depth * s
                         ridge = max(ridge, d_ridge)
                         damp = max(damp, d_damp)
+                        tuck = d_tuck * s
                     elif craft:
                         depth, ridge, damp = craft_scutes(x, th, aft, bow, local_r)
+                        tuck = 0.
                     else:
-                        depth, ridge, damp = fleet_scutes(x, th, aft, bow, local_r)
-                    extra_d, plate, seam, pore, bio, plate_tone = bio_surface_features(
+                        depth, ridge, damp, f_tuck = fleet_scutes(x, th, aft, bow, local_r)
+                        tuck = f_tuck * s
+                    extra_d, plate, seam, pore, bio, plate_tone, extra_ridge = bio_surface_features(
                         u_norm, th, local_r, ridge, damp, craft=craft)
-                    tuck, growth, seam_flag = 0., .76, False
+                    ridge = max(ridge, extra_ridge)
+                    growth, seam_flag = .76, False
                 else:
                     depth, tuck, growth, ridge, seam_flag = profile(variant, x, th, math.hypot(vy, vz) - 1.)
                     extra_d = 0.
@@ -566,23 +677,33 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                     shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
                     if variant == 'C1+A3b':
                         if locked:
-                            # Blend back to the run 2 seat around fittings. In open
-                            # skin the trough wraps across the flank, including the
-                            # beam where a vertical-only recess gives no relief.
+                            # Blend back to the run 2 seat around fittings. In open skin,
+                            # recess/sculpt radially across both dorsal crown and flanks
+                            # so shingled plates, shoulder ledges and flank chevrons read in clay.
                             stock_depth = profile('A3b', x / s, th, 0.)[0] * s
                             blend = 0. if fitting else ease((clearance - .55) / .45)
+                            eff_d = (stock_depth + blend * (depth - stock_depth)) * clear
                             eff_extra = 0. if fitting else (blend * clear * extra_d)
-                            base_z = -(stock_depth + blend * (depth - stock_depth)) * clear * f
-                            shift = (0., -eff_extra * .35 * math.cos(th), base_z - eff_extra * f)
-                            damp = max(damp * blend * clear * abs(f), seam * .65 * blend * clear)
+                            # Never push skin outward past the datum near fittings or on the carrier deck.
+                            if clearance < .99 or carrier:
+                                if eff_d + eff_extra < 0.:
+                                    eff_extra = max(eff_extra, -eff_d)
+                                    if eff_d + eff_extra < 0.:
+                                        eff_d = max(0., eff_d)
+                            # Lateral Y relief on upper flanks and chevrons, safely faded near fittings.
+                            lat_y = -(blend * clear * max(0., depth) * .42 + eff_extra * .62) * math.cos(th)
+                            shift = (tuck * blend * clear * max(.25, abs(f)), lat_y, -eff_d * f - eff_extra * f)
+                            damp = max(damp * blend * clear * max(.35, abs(f)), seam * .72 * blend * clear)
                             pore *= blend * clear
                             bio *= blend * clear
                         else:
-                            # Issue 3451/3551: recess radially inward on both dorsal crown and flanks so
-                            # transverse scute ridges, scalloped shoulder seams, pores and wet troughs read.
+                            # Issue 3451/3551 r2: recess/sculpt radially on dorsal crown and flanks
+                            # with shingled beveled overhanging lips, flank chevrons and fluted dorsal ribs.
                             blend = 0. if fitting else ease((clearance - .35) / .65)
                             # Never push outward into attached parts; inward troughs still approach softly.
                             total_d = depth + extra_d
+                            if clearance < .99 and total_d < 0.:
+                                total_d = 0.
                             eff = 0. if fitting else ((blend if total_d < 0. else (.25 + .75 * blend)) * clear)
                             if craft:
                                 # Keep the narrow dorsal midline directly under CS_spine flush so the
@@ -592,7 +713,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                                     eff *= ease((abs(vy) - .06) / .10)
                                 shift = (0., -total_d * eff * .65 * math.cos(th), -total_d * eff * f)
                             else:
-                                shift = (0., -total_d * eff * .55 * math.cos(th), -total_d * eff * f)
+                                shift = (tuck * blend * clear, -total_d * eff * .64 * math.cos(th), -total_d * eff * f)
                             damp *= (.35 + .65 * blend) * clear
                             pore *= blend * clear
                             bio *= blend * clear
@@ -600,36 +721,46 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
                     crest = .11 * band * ease((f - .94) / .06) * clear if c11 else 0.
-                    # Issue 3451 (Artoo on PR 3459): keep the rollout hulls' lateral flank recess; every
-                    # locked (B21_11, B22_11) and older path above sets shift[1] = 0, so they are unchanged.
+                    # Issue 3551 r2: radial flank armor relief active across all Chorus hulls.
                     shift = (shift[0], shift[1], shift[2] + crest)
                     shoulder = Vector(shift)
-                    for centre, axis, radius in sacs:
+                    for centre, axis, radius, is_pod in sacs:
                         d = Vector((x, y, z)) - centre
                         depth_at_seat = d.dot(axis)
-                        if d.length > 1.5 * radius or depth_at_seat < -.55 * radius:
+                        if d.length > 1.65 * radius or depth_at_seat < -.55 * radius:
                             continue
-                        r = (d - axis * depth_at_seat).length / radius
-                        bulge = ease((1.24 - r) / .50) * ease((r - .28) / .46)
-                        shoulder += axis * (.20 * radius * bulge)
-                        sac_fold = bulge * ease((1.10 - r) / .24)
+                        r = (d - axis * depth_at_seat).length / max(1e-6, radius)
+                        # Sculpted ribbed chitin socket-collar framing each pod/sac root (kept clear of neighbor fittings).
+                        # Reshaped armoured_pods carry their own 3D ribbed collar & cowls, so keep skin bulge subtle.
+                        bulge = ease((1.36 - r) / .48) * ease((r - .26) / .42)
+                        az_s = math.atan2(d.z, d.x)
+                        rib_c = 1. + .22 * math.sin(6. * az_s)
+                        rim_clear = 0. if fitting else ease((clearance - .35) / .65)
+                        outer_rim = math.exp(-((r - 1.05) / .20) ** 2) * rib_c * rim_clear
+                        inner_groove = math.exp(-((r - .74) / .14) ** 2) * rim_clear
+                        if is_pod:
+                            shoulder += axis * (radius * (.035 * bulge + .025 * outer_rim - .030 * inner_groove))
+                        else:
+                            shoulder += axis * (radius * (.22 * bulge + .075 * outer_rim - .042 * inner_groove))
+                        sac_fold = max(bulge * ease((1.14 - r) / .24), inner_groove * .90)
                         damp = max(damp, sac_fold)
-                        seam = max(seam, sac_fold * .88)
-                        if not craft:
+                        seam = max(seam, sac_fold * .90)
+                        plate = max(plate, .85 * outer_rim)
+                        ridge = max(ridge, .82 * outer_rim)
+                        if not craft and not is_pod:
                             bio = max(bio, .55 * ease((sac_fold - .52) / .38))
                     shift = shoulder
                     if c11 and variant == 'C1+A3b':
                         point = Vector((x, y, z))
-                        lift, fold, carry, sac_skin, sac_mouth = flank_relief(point, seats)
-                        root_lift, root_fold = root_relief(point, roots)
-                        # Retain the run 4 plates, but let their lips get
-                        # shallower where they run down into soft tissue.
-                        shift = Vector(shift) * (1 - .69 * carry) + lift + root_lift
+                        lift, fold, carry, sac_skin, sac_mouth, hood = flank_relief(point, seats)
+                        root_lift, root_fold, root_collar = root_relief(point, roots)
+                        # Retain the shingled plates, letting lips ease down cleanly into moving sac tissue
+                        # while sculpted chitin shoulder-hoods frame the upper-forward socket rims.
+                        shift = Vector(shift) * (1 - .74 * carry) + lift + root_lift
                         damp = max(damp * (1 - carry), fold, root_fold)
-                        # Soft flank sacs stay fibrous hide with crimson-umber root creases and
-                        # dim murky olive-amber bioluminescent traces deep in sac seams/mouths.
-                        plate *= (1. - .85 * carry)
-                        seam = max(seam * (1. - .55 * carry), .90 * fold, .85 * root_fold)
+                        plate = max(plate * (1. - .85 * carry), .94 * hood, .82 * root_collar)
+                        ridge = max(ridge * (1. - .60 * carry), .90 * hood, .78 * root_collar)
+                        seam = max(seam * (1. - .55 * carry), .90 * fold, .86 * root_fold)
                         pore *= (1. - carry)
                         bio = max(bio * (1. - carry),
                                   .52 * ease((fold - .45) / .40),
@@ -678,6 +809,8 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
 
     if craft:
         finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked)
+    elif variant == 'C1+A3b' and not locked:
+        _seat_surface_pores(K, body)
 
     coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items() if total}
     if min(coverage.values()) < 80:
@@ -687,6 +820,53 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
     else:
         print(f'[3018] {K.code} {variant} armour {json.dumps(coverage)}', flush=True)
     return body, face
+
+
+def _seat_surface_pores(K, body):
+    """Seat hull-detail pore islands flush onto the sculpted C1+A3b skin so none float over deep armor seams."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    skin = BVHTree.FromPolygons([body.matrix_world @ v.co for v in body.data.vertices],
+                                [f.vertices[:] for f in body.data.polygons])
+    for ob in K.coll.objects:
+        if ob.type != 'MESH' or ob.get('inside') or not ob.name.startswith('pores_'):
+            continue
+        mesh = ob.data
+        if not mesh.vertices:
+            continue
+        links = [[] for _ in mesh.vertices]
+        for e in mesh.edges:
+            a, b = e.vertices
+            links[a].append(b)
+            links[b].append(a)
+        seen = [False] * len(mesh.vertices)
+        mw = ob.matrix_world
+        inv = mw.inverted()
+        moved = False
+        for i in range(len(mesh.vertices)):
+            if seen[i]:
+                continue
+            comp = []
+            stack = [i]
+            seen[i] = True
+            while stack:
+                u = stack.pop()
+                comp.append(u)
+                for w in links[u]:
+                    if not seen[w]:
+                        seen[w] = True
+                        stack.append(w)
+            pts = [mw @ mesh.vertices[u].co for u in comp]
+            cen = sum(pts, Vector()) / len(pts)
+            hit, nrm, _, gap = skin.find_nearest(cen)
+            if hit is not None and gap > .012 and (cen - hit).dot(nrm) > 0.:
+                delta = (hit - cen) - nrm * .006
+                for u in comp:
+                    mesh.vertices[u].co = inv @ (mw @ mesh.vertices[u].co + delta)
+                moved = True
+        if moved:
+            mesh.update()
 
 
 def finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked):
@@ -856,6 +1036,8 @@ def author_carapace_parts(K, kit, craft=False):
         mesh = ob.data
         if mesh.attributes.get('scute_plate') is not None:
             continue
+        is_armour_part = (ob.name.endswith(('_mount_carapace', '_turn_carapace'))
+                          or ob.name.startswith(('flank_fold', 'prow_and_crown_collars', 'head_folds')))
         tones, progs, ridges, damps, plates, seams, pores, bios = [], [], [], [], [], [], [], []
         for v in mesh.vertices:
             w = ob.matrix_world @ v.co
@@ -868,12 +1050,14 @@ def author_carapace_parts(K, kit, craft=False):
             u_norm = -5.45 + 13.35 * (w.x - aft) / span_x
             margin = dorsal_plate_margin(u_norm)
             s = math.sin(th)
-            # Dorsal/prow folds & hoods carry hardened chitin plates; lower collars stay fibrous flank hide.
-            pl = ease((s - margin + .12) / .24)
             # Root contact against the hull surface reads as a recessed crimson-umber sinew seam.
             rho = math.hypot(vy, vz)
             root_seam = ease((1.06 - rho) / .14)
-            r_val = ease((rho - 1.04) / .16) * pl
+            # Dorsal/prow folds, sculpted chitin pod cowls & armor collars carry hardened chitin plates.
+            pl = ease((s - margin + .12) / .24)
+            if is_armour_part:
+                pl = max(pl, .92 * (1. - .42 * root_seam))
+            r_val = ease((rho - 1.03) / .16) * pl
             tones.append(.48 + .20 * math.sin(.87 * w.x + .53 * w.z))
             progs.append(.76)
             ridges.append(r_val)
@@ -996,15 +1180,19 @@ def grow_sac_chitin(K, kit, domes):
                 # flank domes and hanging sacs never wear dark charcoal gasket rings.
                 weight = ease((polar - start) / .14) * ease((stop + .35 - polar) / .28)
                 weight *= ease((axial + radius * .15) / (radius * .45))
-            phase = (polar - start) * math.tau / .38
-            ridge = (.5 + .5 * math.cos(phase)) ** 2
+            # Issue 3551 r2: asymmetric shingled overlapping chitin cowl bands (steep bevel step)
+            # instead of symmetric sine ripples so pods/sacs show crisp physical armor steps in clay.
+            cyc = ((polar - start) / .36) % 1.0
+            shingle = ease(cyc / .72) * (1. - ease((cyc - .80) / .18))
+            ridge = ease((cyc - .56) / .22) * (1. - ease((cyc - .84) / .14))
+            groove = 1. - ease(min(cyc, 1. - cyc) / .16)
             if weight > 0:
-                v.co += d.normalized() * (radius * weight * (.018 + .039 * ridge))
+                v.co += d.normalized() * (radius * weight * (.014 + .056 * shingle - .026 * groove))
             r_denom45 = max(1e-6, radius * .45)
             r_denom36 = max(1e-6, radius * .36)
-            damp = max(ease((radius * .35 - axial) / r_denom45) * .75, (1. - ridge) * weight * .65) if not locked else ease((radius * .40 - axial) / r_denom45) * .65
+            damp = max(ease((radius * .35 - axial) / r_denom45) * .75, groove * weight * .82) if not locked else max(ease((radius * .40 - axial) / r_denom45) * .65, groove * weight * .70)
             root_crease = ease((radius * .34 - axial) / r_denom36)
-            seam = min(1., max(damp * .90, (1. - ridge) * weight * .72))
+            seam = min(1., max(damp * .90, groove * weight * .88))
             bio = .42 * ease((root_crease - .52) / .42) if not locked else .35 * ease((root_crease - .56) / .38)
             samples.append((weight, ridge, damp, seam, bio))
         for f in mesh.polygons:
@@ -1120,16 +1308,17 @@ def fuse_spines(K, body, variant):
                 v[damp_l] = max(v[damp_l], .78)
             if plate_l is not None:
                 v[plate_l] = .30
-        # Ease out wide and low at the plate, then narrow into the swept tip.
-        for t, radius in ((.06, .72), (.18, .52), (.36, .36), (.58, .24), (.78, .145), (.93, .052)):
+        # Ease out wide and low at the plate, then narrow into the swept faceted tip.
+        for t, radius in ((.06, .74), (.18, .54), (.36, .36), (.58, .24), (.78, .145), (.93, .052)):
             centre = root.lerp(tip, t) + aft * (sweep * (t ** 1.55 - t))
             inner = []
-            # Subtle flared organic quill-base collar at t <= 0.18 with alternating rib pinch.
-            collar_flare = 1.0 + (.085 if t <= .07 else .035 if t <= .20 else 0.)
+            # Sculpted flared chitin socket-collar bolster at t <= 0.18 with crisp radial ribs
+            # and sharper fore/aft dorsal-keel faceting along the swept blade.
+            collar_flare = 1.0 + (.135 if t <= .07 else .060 if t <= .20 else 0.)
             for v in boundary:
                 delta = v.co - root
                 a = math.atan2(delta.dot(across) / 1.38, delta.dot(aft) / 1.92)
-                rib_mod = 1.0 + (.06 * math.sin(4. * a + i * 1.1) if t <= .22 else 0.)
+                rib_mod = 1.0 + (.10 * math.sin(6. * a + i * 1.1) if t <= .22 else .08 * (abs(math.cos(a)) - .45))
                 flare = width * (aft * (1.92 * math.cos(a)) + across * (1.38 * math.sin(a)))
                 offset = delta.lerp(flare, ease(t / .36)) * (radius * collar_flare * rib_mod)
                 u = bm.verts.new(centre + offset)

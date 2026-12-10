@@ -19,7 +19,7 @@ def box(lo, hi):
     return verts, [t for a, b, c, d in quads for t in ((a, b, c), (a, c, d))]
 
 
-def fixture(path, objects, *, closed=False):
+def fixture(path, objects, *, closed=False, liner=None):
     """One merged mesh, material/UV-style vertex splits, and a transformed movable child."""
     blob = bytearray()
     views, accessors, rows = [], [], []
@@ -31,14 +31,17 @@ def fixture(path, objects, *, closed=False):
         accessors.append(dict(bufferView=len(views) - 1, count=len(a), type=kind, componentType=component))
         return len(accessors) - 1
 
-    def primitive(items):
+    def primitive(items, material=None):
         verts, ids = [], []
         for tag, (v, f) in items:
             verts.extend(np.asarray(v)[np.asarray(f).reshape(-1)])
             ids.extend([tag] * (3 * len(f)))
-        return dict(attributes=dict(POSITION=put(verts, '<f4', 'VEC3', 5126),
+        prim = dict(attributes=dict(POSITION=put(verts, '<f4', 'VEC3', 5126),
                                     _CONTACT_PART=put(ids, '<f4', 'SCALAR', 5126)),
                     indices=put(range(len(ids)), '<u4', 'SCALAR', 5125))
+        if material is not None:
+            prim['material'] = material
+        return prim
 
     for i, (name, hosts, stations, _) in enumerate(objects):
         rows.append(dict(name=name, role='hull' if i == 0 else 'mount', group=name,
@@ -46,12 +49,17 @@ def fixture(path, objects, *, closed=False):
     if closed:
         rows[0]['closed'] = True
     geo = [(i + 1, row[3]) for i, row in enumerate(objects)]
-    meshes = [dict(primitives=[primitive(geo[:-1])]), dict(primitives=[primitive(geo[-1:])])]
+    prims0 = [primitive(geo[:-1], material=0 if liner is not None else None)]
+    if liner is not None:
+        prims0.append(primitive([(1, liner)], material=1))
+    meshes = [dict(primitives=prims0), dict(primitives=[primitive(geo[-1:])])]
     nodes = [dict(name='hull', mesh=0, extras=dict(length_world=14.5), children=[1]),
              dict(name='moving', mesh=1, translation=[0, 0, .25])]
     doc = dict(asset=dict(version='2.0', extras=dict(contact_parts=dict(version=1, parts=rows))),
                buffers=[dict(byteLength=len(blob))], bufferViews=views, accessors=accessors,
                meshes=meshes, nodes=nodes, scenes=[dict(nodes=[0])], scene=0)
+    if liner is not None:
+        doc['materials'] = [dict(name='hull'), dict(name='hull_inside_skin')]
     data = json.dumps(doc).encode()
     data += b' ' * (-len(data) % 4)
     path.write_bytes(struct.pack('<4sII', b'glTF', 2, 28 + len(data) + len(blob))
@@ -94,6 +102,24 @@ def test():
         assert skin['bad_edges'] == edges and skin['inside_out'] == (case == 'inside-out'), rows
         assert skin['failed'] == bool(edges or case == 'inside-out'), rows
         print(f'PASS {case} GLB edge control')
+
+    lv, lf = box((.0005, .0005, .0005), (.9995, .5995, .2995))
+    clipped_liner = (lv, [f[::-1] for f in lf[2:]])
+    path = work / 'clipped-liner.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris)),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=clipped_liner)
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+    path = work / 'open-with-liner.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(lv, [f[::-1] for f in lf]))
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 4 and skins[0]['failed'], rows
+    print('PASS clipped inside-skin liner control')
 
     def part(name, hosts, lo, hi, role='mount'):
         v, f = box(lo, hi)
