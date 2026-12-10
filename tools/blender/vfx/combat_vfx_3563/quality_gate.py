@@ -160,7 +160,9 @@ def evaluate_sequence(asset_id, frames_rgba, record, allow_cpu_selftest=False):
     for i in range(15):
         a = np.asarray(frames_rgba[i], dtype=np.float32) / 255.0
         b = np.asarray(frames_rgba[i + 1], dtype=np.float32) / 255.0
-        deltas.append(float(np.abs(b - a).mean()))
+        a_vis = np.concatenate((a[..., :3] * a[..., 3:4], a[..., 3:4]), axis=-1)
+        b_vis = np.concatenate((b[..., :3] * b[..., 3:4], b[..., 3:4]), axis=-1)
+        deltas.append(float(np.abs(b_vis - a_vis).mean()))
     mean_temporal_delta = float(sum(deltas) / len(deltas)) if deltas else 0.0
     max_temporal_delta = float(max(deltas)) if deltas else 0.0
 

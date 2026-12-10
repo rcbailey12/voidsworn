@@ -195,8 +195,13 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
   );
   assert.match(
     text,
-    /> "%BOARD_ROOT%\\latest_run\.txt" echo %BOARD_RUN%/i,
-    'must record immutable run path into latest_run.txt'
+    /\[IO\.File\]::Replace\(\$tmp,\s*\$dst,\s*\[NullString\]::Value\)/i,
+    'must atomically replace latest_run.txt via IO.File::Replace'
+  );
+  assert.match(
+    text,
+    /call "%JW%" fail "failed to atomically update latest_run\.txt pointer to %BOARD_RUN%"/i,
+    'must fail closed through job_wrap if latest_run.txt update fails'
   );
   // Zero shared-latest overlay copies!
   const copyLines = lines.filter(l => /%JW%"\s+copy\b|\brobocopy\b/i.test(l) && !/^\s*rem\b/i.test(l));
@@ -242,6 +247,99 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       );
       const rBad = runBat('wpn_impact_kinetic_core, bogus_asset');
       assert.equal(rBad.status, 2, 'invalid asset in spaced subset must exit 2:\n' + rBad.stdout + rBad.stderr);
+
+      // Codex launcher check: read-only latest_run.txt must fail closed via job_wrap fail without announcing publish.
+      const fakeVt = path.join(tmpDir, 'fake_vt');
+      const fakeRepo = path.join(tmpDir, 'fake_repo');
+      const fakeOut = path.join(tmpDir, 'fake_out');
+      const boardRoot = path.join(fakeVt, 'board', 'combat_vfx_3563_stage1');
+      fs.mkdirSync(path.join(fakeRepo, 'tools', 'blender', 'vfx', 'combat_vfx_3563'), { recursive: true });
+      fs.writeFileSync(path.join(fakeRepo, 'tools', 'blender', 'vfx', 'combat_vfx_3563', 'bake_combat_vfx.py'), '# stub\n', 'utf8');
+      fs.mkdirSync(path.join(fakeOut, 'pack'), { recursive: true });
+      fs.mkdirSync(path.join(boardRoot, 'runs'), { recursive: true });
+      const ptrPath = path.join(boardRoot, 'latest_run.txt');
+      fs.writeFileSync(ptrPath, 'C:\\old_run\\kept\r\n', 'utf8');
+
+      const fakeJwLog = path.join(tmpDir, 'jw_log.txt');
+      const fakeJw = path.join(tmpDir, 'fake_jw.bat');
+      fs.writeFileSync(
+        fakeJw,
+        '@echo off\r\n>> "' + fakeJwLog + '" echo JW %1 %2 %3\r\nexit /b 0\r\n',
+        'utf8'
+      );
+      const fakeFullHead = path.join(tmpDir, 'fake_full_head.bat');
+      fs.writeFileSync(
+        fakeFullHead,
+        [
+          '@echo off',
+          'if /i "%~1"=="init" (',
+          '  set "JW=' + fakeJw + '"',
+          '  set "JW_BLENDER=cmd"',
+          '  set "JW_PIL=cmd"',
+          '  set "OJ_REPO=' + fakeRepo + '"',
+          '  set "OJ_OUT=' + fakeOut + '"',
+          '  set "OJ_LEAF=run_leaf_ro_test"',
+          '  set "VT=' + fakeVt + '"',
+          '  exit /b 0',
+          ')',
+          'if /i "%~1"=="checkout" exit /b 0',
+          'if /i "%~1"=="tail" (',
+          '  findstr /b /c:"JW fail " "' + fakeJwLog + '" >nul 2>&1 && exit /b 1',
+          '  exit /b 0',
+          ')',
+          'exit /b 0',
+        ].join('\r\n') + '\r\n',
+        'utf8'
+      );
+      spawnSync('attrib', ['+R', ptrPath], { windowsHide: true });
+      try {
+        const rRo = spawnSync(
+          process.env.ComSpec || 'cmd.exe',
+          ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+          {
+            cwd: tmpDir,
+            env: { ...TEST_ENV, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 30000,
+          }
+        );
+        const jwLogRo = fs.readFileSync(fakeJwLog, 'utf8');
+        assert.notEqual(rRo.status, 0, 'read-only latest_run.txt must exit nonzero:\n' + rRo.stdout + rRo.stderr + jwLogRo);
+        assert.match(jwLogRo, /JW fail "failed to atomically update latest_run\.txt pointer/, 'must record job_wrap fail:\n' + jwLogRo);
+        assert.doesNotMatch(jwLogRo, /JW note "Stage 1 immutable run published/, 'must not announce publish on pointer failure:\n' + jwLogRo);
+        assert.equal(fs.readFileSync(ptrPath, 'utf8').trim(), 'C:\\old_run\\kept', 'old pointer must stay intact');
+        const leftoverTmps = fs.readdirSync(boardRoot).filter(f => f.endsWith('.tmp'));
+        assert.deepEqual(leftoverTmps, [], 'failed pointer update must clean up temp files');
+      } finally {
+        spawnSync('attrib', ['-R', ptrPath], { windowsHide: true });
+      }
+      // Writable pointer succeeds and updates latest_run.txt atomically to the new immutable run folder.
+      fs.unlinkSync(fakeJwLog);
+      fs.writeFileSync(
+        fakeFullHead,
+        fs.readFileSync(fakeFullHead, 'utf8').replace('run_leaf_ro_test', 'run_leaf_ok_test'),
+        'utf8'
+      );
+      const rOk = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogOk = fs.readFileSync(fakeJwLog, 'utf8');
+      assert.equal(rOk.status, 0, 'writable latest_run.txt should succeed:\n' + rOk.stdout + rOk.stderr + jwLogOk);
+      assert.match(jwLogOk, /JW note "Stage 1 immutable run published/, 'must record publish note on success:\n' + jwLogOk);
+      assert.equal(
+        fs.readFileSync(ptrPath, 'utf8').trim(),
+        path.join(boardRoot, 'runs', 'run_leaf_ok_test'),
+        'latest_run.txt must point to the new immutable run folder'
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -255,7 +353,7 @@ import json, math, sys
 from pathlib import Path
 import numpy as np
 
-sys.path.insert(0, str(Path(${JSON.stringify(ROOT)}) / "tools/blender/vfx"))
+sys.path.insert(0, str(Path(${JSON.stringify(ROOT.replace(/\\/g, '/'))}) / "tools/blender/vfx"))
 from combat_vfx_3563 import quality_gate as QG
 
 def make_valid_frames(tile=64):
@@ -330,6 +428,20 @@ sparse_frames[3] = valid_frames[6].copy()
 r7 = QG.evaluate_sequence("x", sparse_frames, gpu_rec, allow_cpu_selftest=False)
 assert not r7["passed"] and any("insufficient active frames" in e for e in r7["failures"]), r7["failures"]
 
+# 8. Frozen visible frame with changing hidden RGB under alpha == 0 MUST be rejected (Codex review catch)
+hidden_rgb_frames = []
+base_fr = valid_frames[6].copy()
+for f in range(16):
+    fr = base_fr.copy()
+    zero_mask = fr[..., 3] == 0
+    fr[zero_mask, 0] = 255 if (f % 2 == 0) else 0
+    fr[zero_mask, 1] = 0 if (f % 2 == 0) else 255
+    fr[zero_mask, 2] = 255 if (f % 2 == 0) else 0
+    hidden_rgb_frames.append(fr)
+r8 = QG.evaluate_sequence("x", hidden_rgb_frames, gpu_rec, allow_cpu_selftest=False)
+assert not r8["passed"] and any("temporal motion delta" in e for e in r8["failures"]), r8["failures"]
+assert r8["metrics"]["mean_temporal_delta"] == 0.0, r8["metrics"]
+
 print("QUALITY_GATE_ALL_OK")
 `;
   const res = runPython(pyExe, pyCode);
@@ -345,7 +457,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(${JSON.stringify(ROOT)}) / "tools/blender/vfx"))
+sys.path.insert(0, str(Path(${JSON.stringify(ROOT.replace(/\\/g, '/'))}) / "tools/blender/vfx"))
 from combat_vfx_3563 import pack_and_sheets as PS
 from combat_vfx_3563.specs import ASSET_ORDER
 

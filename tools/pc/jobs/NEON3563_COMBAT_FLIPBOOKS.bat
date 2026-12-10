@@ -91,7 +91,8 @@ if not exist "%BOARD_ROOT%\runs" mkdir "%BOARD_ROOT%\runs"
 if exist "%BOARD_RUN%" (call "%JW%" fail "immutable board run folder already exists: %BOARD_RUN%" & popd & exit /b 1)
 call "%JW%" copy "%P%" "%BOARD_RUN%" "%OJ_OUT%\copy_board.txt"
 if errorlevel 1 (popd & exit /b 1)
-> "%BOARD_ROOT%\latest_run.txt" echo %BOARD_RUN%
+powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $dst = Join-Path $env:BOARD_ROOT 'latest_run.txt'; $tmp = Join-Path $env:BOARD_ROOT ('latest_run.' + [guid]::NewGuid().ToString('N') + '.tmp'); $val = $env:BOARD_RUN + [Environment]::NewLine; try { [IO.File]::WriteAllText($tmp, $val, (New-Object Text.UTF8Encoding $false)); if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }; $got = ([IO.File]::ReadAllText($dst)).Trim(); if ($got -cne $env:BOARD_RUN) { throw 'pointer content mismatch' } } catch { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }; Write-Error $_.Exception.Message; exit 1 }"
+if errorlevel 1 (call "%JW%" fail "failed to atomically update latest_run.txt pointer to %BOARD_RUN%" & popd & exit /b 1)
 call "%JW%" note "Stage 1 immutable run published to %BOARD_RUN% and recorded in latest_run.txt"
 popd
 exit /b 0
