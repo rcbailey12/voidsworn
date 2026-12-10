@@ -966,7 +966,8 @@ function Normalize-WaiterSpec {
     reason             = if ($resIn.Contains('reason')) { [string]$resIn['reason'] } else { '' }
     attempt_dir        = if ($resIn.Contains('attempt_dir')) { [string]$resIn['attempt_dir'] } else { '' }
     stage_dir_resolved = if ($resIn.Contains('stage_dir_resolved')) { [string]$resIn['stage_dir_resolved'] } else { '' }
-    finished_queue_bat = if ($resIn.Contains('finished_queue_bat')) { [string]$resIn['finished_queue_bat'] } else { '' }
+    finished_queue_bat     = if ($resIn.Contains('finished_queue_bat')) { [string]$resIn['finished_queue_bat'] } else { '' }
+    finished_queue_bat_sig = if ($resIn.Contains('finished_queue_bat_sig')) { [string]$resIn['finished_queue_bat_sig'] } else { '' }
     queue_failed       = ($resIn.Contains('queue_failed') -and [bool]$resIn['queue_failed'])
     done_line          = if ($resIn.Contains('done_line')) { [string]$resIn['done_line'] } else { '' }
     gate_over          = if ($resIn.Contains('gate_over')) { [string]$resIn['gate_over'] } else { '' }
@@ -1794,13 +1795,40 @@ function Find-ActiveQueueBatClaimant {
   return [ordered]@{ Found = $false; WaiterId = ''; State = ''; Adopted = $false; Intended = $false; Reason = '' }
 }
 
+function Get-FileReceiptFingerprint {
+  param(
+    [Parameter(Mandatory)][string]$Path
+  )
+  if ([string]::IsNullOrWhiteSpace($Path)) {
+    return [ordered]@{ Ok = $false; Sig = ''; Error = 'empty receipt path' }
+  }
+  try {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+      return [ordered]@{ Ok = $false; Sig = ''; Error = "receipt file not found: $Path" }
+    }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $fi = New-Object System.IO.FileInfo($Path)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      $hashBytes = $sha.ComputeHash($bytes)
+    } finally {
+      $sha.Dispose()
+    }
+    $hex = ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+    return [ordered]@{ Ok = $true; Sig = "$($bytes.Length):$($fi.LastWriteTimeUtc.Ticks):$hex"; Error = '' }
+  } catch {
+    return [ordered]@{ Ok = $false; Sig = ''; Error = $_.Exception.Message }
+  }
+}
+
 function Get-UnownedFinishedReceiptConsumerHold {
   param(
     [Parameter(Mandatory)][string]$QueueDirName,
     [Parameter(Mandatory)][string]$BatName,
     [Parameter(Mandatory)][string]$WaiterId,
     [Parameter(Mandatory)][string]$WaiterState,
-    [AllowEmptyCollection()][object[]]$RegistryWaiters = @()
+    [AllowEmptyCollection()][object[]]$RegistryWaiters = @(),
+    [string]$FinishedBatPath = ''
   )
   $pathCmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
   $waiterList = @($RegistryWaiters)
@@ -1814,13 +1842,23 @@ function Get-UnownedFinishedReceiptConsumerHold {
       break
     }
   }
+  $selfQ = if ($null -ne $selfEntry -and $selfEntry.Contains('queue') -and ($selfEntry['queue'] -is [System.Collections.IDictionary])) { $selfEntry['queue'] } else { $null }
+  $selfAdopted = ($null -ne $selfQ -and $selfQ.Contains('adopted_existing') -and [bool]$selfQ['adopted_existing'])
+  $selfIsRelaying = ($WaiterState -ceq 'relaying')
   $selfPhase = if ($null -ne $selfEntry -and $selfEntry.Contains('phase_claimed')) { [string]$selfEntry['phase_claimed'] } else { '' }
+  $selfPhaseRelaying = ($selfPhase -ceq 'relaying')
   $selfFinBat = if ($null -ne $selfEntry -and $selfEntry.Contains('result') -and ($selfEntry['result'] -is [System.Collections.IDictionary]) -and $selfEntry['result'].Contains('finished_queue_bat')) {
     [string]$selfEntry['result']['finished_queue_bat']
   } else { '' }
-  $selfQueuedUtc = if ($null -ne $selfEntry -and $selfEntry.Contains('queue') -and ($selfEntry['queue'] -is [System.Collections.IDictionary]) -and $selfEntry['queue'].Contains('queued_utc')) {
-    [string]$selfEntry['queue']['queued_utc']
-  } else { '' }
+  $selfHasFinBat = -not [string]::IsNullOrWhiteSpace($selfFinBat)
+  $selfQueuedUtc = if ($null -ne $selfQ -and $selfQ.Contains('queued_utc')) { [string]$selfQ['queued_utc'] } else { '' }
+  $selfHasQueuedUtc = -not [string]::IsNullOrWhiteSpace($selfQueuedUtc)
+
+  $curFinFull = ''
+  if (-not [string]::IsNullOrWhiteSpace($FinishedBatPath)) {
+    try { $curFinFull = [IO.Path]::GetFullPath($FinishedBatPath) } catch { $curFinFull = $FinishedBatPath }
+  }
+  $curFinFp = $null
 
   for ($i = 0; $i -lt $waiterList.Count; $i++) {
     $rw = $waiterList[$i]
@@ -1828,7 +1866,6 @@ function Get-UnownedFinishedReceiptConsumerHold {
     $rwId = if ($rw.Contains('id')) { [string]$rw['id'] } else { '' }
     if ([string]::IsNullOrWhiteSpace($rwId) -or $rwId -ceq $WaiterId) { continue }
     $rwState = if ($rw.Contains('state')) { [string]$rw['state'] } else { '' }
-    if ($rwState -in $script:TerminalStates) { continue }
     $rwQ = if ($rw.Contains('queue') -and ($rw['queue'] -is [System.Collections.IDictionary])) { $rw['queue'] } else { $null }
     if ($null -eq $rwQ) { continue }
     $rwQDir = if ($rwQ.Contains('queue_dir') -and -not [string]::IsNullOrWhiteSpace([string]$rwQ['queue_dir'])) { [string]$rwQ['queue_dir'] } else { 'queue' }
@@ -1839,45 +1876,90 @@ function Get-UnownedFinishedReceiptConsumerHold {
                   (-not [string]::IsNullOrWhiteSpace($rwDispatchBat) -and [string]::Equals($rwDispatchBat, $BatName, $pathCmp))
     if (-not $matchesBat) { continue }
 
-    $rwPhase = if ($rw.Contains('phase_claimed')) { [string]$rw['phase_claimed'] } else { '' }
-    $rwFinBat = if ($rw.Contains('result') -and ($rw['result'] -is [System.Collections.IDictionary]) -and $rw['result'].Contains('finished_queue_bat')) {
-      [string]$rw['result']['finished_queue_bat']
-    } else { '' }
-    $rwQueuedUtc = if ($rwQ.Contains('queued_utc')) { [string]$rwQ['queued_utc'] } else { '' }
+    $rwAdopted = ($rwQ.Contains('adopted_existing') -and [bool]$rwQ['adopted_existing'])
+    $rwRes = if ($rw.Contains('result') -and ($rw['result'] -is [System.Collections.IDictionary])) { $rw['result'] } else { $null }
+    $rwFinBat = if ($null -ne $rwRes -and $rwRes.Contains('finished_queue_bat')) { [string]$rwRes['finished_queue_bat'] } else { '' }
+    $rwFinBatSig = if ($null -ne $rwRes -and $rwRes.Contains('finished_queue_bat_sig')) { [string]$rwRes['finished_queue_bat_sig'] } else { '' }
+    $rwHasFinBat = -not [string]::IsNullOrWhiteSpace($rwFinBat)
+    $rwFinishedUtc = if ($null -ne $rwRes -and $rwRes.Contains('finished_utc')) { [string]$rwRes['finished_utc'] } else { '' }
 
-    if ($WaiterState -in @('queued', 'collecting')) {
-      if ($rwState -ceq 'relaying') {
+    if ($rwState -in @('queued', 'collecting', 'relaying')) {
+      # Issue 3517 (Codex sol R4): Persisted adoption claim (adopted_existing=true) is authoritative across
+      # all three active receipt-consumer states (queued, collecting, relaying). A strict total order over
+      # (adopted_existing, relaying, phase_claimed=relaying, finished_queue_bat, queued_utc, registry index)
+      # guarantees unique ownership without circular deadlocks.
+      if ($rwAdopted -and -not $selfAdopted) {
+        return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is owned by adopting waiter '$rwId' (state=$rwState, adopted_existing=true)" }
+      }
+      if ($selfAdopted -and -not $rwAdopted) {
+        continue
+      }
+
+      $rwIsRelaying = ($rwState -ceq 'relaying')
+      if ($rwIsRelaying -and -not $selfIsRelaying) {
         return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is still owned by active waiter '$rwId' (state=$rwState)" }
       }
-      if ($rwState -in @('queued', 'collecting')) {
-        $rwHasPriority = $false
-        if (-not [string]::IsNullOrWhiteSpace($rwFinBat) -and [string]::IsNullOrWhiteSpace($selfFinBat)) {
-          $rwHasPriority = $true
-        } elseif (-not [string]::IsNullOrWhiteSpace($rwQueuedUtc) -and -not [string]::IsNullOrWhiteSpace($selfQueuedUtc)) {
-          $cmpQ = [string]::Compare($rwQueuedUtc, $selfQueuedUtc, [StringComparison]::Ordinal)
-          if ($cmpQ -lt 0 -or ($cmpQ -eq 0 -and ($selfIdx -lt 0 -or $i -lt $selfIdx))) {
-            $rwHasPriority = $true
-          }
-        } elseif ($selfIdx -lt 0 -or $i -lt $selfIdx) {
-          $rwHasPriority = $true
-        }
-        if ($rwHasPriority) {
+      if ($selfIsRelaying -and -not $rwIsRelaying) {
+        continue
+      }
+
+      $rwPhase = if ($rw.Contains('phase_claimed')) { [string]$rw['phase_claimed'] } else { '' }
+      $rwPhaseRelaying = ($rwPhase -ceq 'relaying')
+      if ($rwPhaseRelaying -and -not $selfPhaseRelaying) {
+        return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is already owned by relaying waiter '$rwId'" }
+      }
+      if ($selfPhaseRelaying -and -not $rwPhaseRelaying) {
+        continue
+      }
+
+      if ($rwHasFinBat -and -not $selfHasFinBat) {
+        return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is already claimed by active waiter '$rwId' (state=$rwState)" }
+      }
+      if ($selfHasFinBat -and -not $rwHasFinBat) {
+        continue
+      }
+
+      $rwQueuedUtc = if ($rwQ.Contains('queued_utc')) { [string]$rwQ['queued_utc'] } else { '' }
+      $rwHasQueuedUtc = -not [string]::IsNullOrWhiteSpace($rwQueuedUtc)
+      if ($rwHasQueuedUtc -and -not $selfHasQueuedUtc) {
+        return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is already claimed by active waiter '$rwId' (state=$rwState)" }
+      }
+      if ($selfHasQueuedUtc -and -not $rwHasQueuedUtc) {
+        continue
+      }
+      if ($rwHasQueuedUtc -and $selfHasQueuedUtc) {
+        $cmpQ = [string]::Compare($rwQueuedUtc, $selfQueuedUtc, [StringComparison]::Ordinal)
+        if ($cmpQ -lt 0) {
           return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is already claimed by active waiter '$rwId' (state=$rwState)" }
         }
+        if ($cmpQ -gt 0) {
+          continue
+        }
       }
-    } elseif ($WaiterState -ceq 'relaying') {
-      if ($rwState -ceq 'relaying') {
-        $rwHasPriority = $false
-        if ($rwPhase -ceq 'relaying' -and $selfPhase -cne 'relaying') {
-          $rwHasPriority = $true
-        } elseif (-not [string]::IsNullOrWhiteSpace($rwFinBat) -and [string]::IsNullOrWhiteSpace($selfFinBat)) {
-          $rwHasPriority = $true
-        } elseif ($rwPhase -ceq $selfPhase -and ([string]::IsNullOrWhiteSpace($rwFinBat) -eq [string]::IsNullOrWhiteSpace($selfFinBat)) -and ($selfIdx -lt 0 -or $i -lt $selfIdx)) {
-          $rwHasPriority = $true
-        }
-        if ($rwHasPriority) {
-          return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is already owned by relaying waiter '$rwId'" }
-        }
+
+      if ($selfIdx -lt 0 -or $i -lt $selfIdx) {
+        return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName is already claimed by active waiter '$rwId' (state=$rwState)" }
+      }
+      continue
+    }
+
+    # Prevent a non-adopting or earlier waiter from re-consuming the exact untagged finished receipt file
+    # that another waiter already consumed before advancing to looking/done/failed (including same-tick ordering).
+    if ($rwState -in @('looking', 'done', 'failed') -and $rwHasFinBat -and -not [string]::IsNullOrWhiteSpace($rwFinBatSig) -and -not [string]::IsNullOrWhiteSpace($curFinFull)) {
+      $rwFinFull = ''
+      try { $rwFinFull = [IO.Path]::GetFullPath($rwFinBat) } catch { $rwFinFull = $rwFinBat }
+      if (-not [string]::Equals($rwFinFull, $curFinFull, $pathCmp)) { continue }
+      if ($null -eq $curFinFp) {
+        $curFinFp = Get-FileReceiptFingerprint -Path $FinishedBatPath
+      }
+      if (-not $curFinFp['Ok']) {
+        return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName could not be fingerprinted ($($curFinFp['Error']))" }
+      }
+      if ([string]$curFinFp['Sig'] -cne $rwFinBatSig) { continue }
+      $adoptedAfterTerminal = ($selfAdopted -and ($rwState -in @('done', 'failed')) -and $selfHasQueuedUtc -and -not [string]::IsNullOrWhiteSpace($rwFinishedUtc) -and ([string]::Compare($selfQueuedUtc, $rwFinishedUtc, [StringComparison]::Ordinal) -ge 0))
+      if (-not $adoptedAfterTerminal) {
+        $ownerKind = if ($rwAdopted) { 'adopting waiter' } else { 'waiter' }
+        return [ordered]@{ Hold = $true; OwnerId = $rwId; OwnerState = $rwState; Reason = "unowned finished receipt for $QueueDirName/$BatName was already consumed by $ownerKind '$rwId' (state=$rwState)" }
       }
     }
   }
@@ -3541,8 +3623,10 @@ function Step-SingleWaiter {
         break
       }
 
-      # Issue 3517 (Codex sol #1): Before consuming an unowned (no PC_WAITER_ID) done/ or failed/ receipt,
-      # verify under waiters.json.lock that no other active waiter still owns/needs that receipt.
+      $finishedBat = if ($isFailed) { [string]$batPres['FailedPath'] } else { [string]$batPres['DonePath'] }
+
+      # Issue 3517 (Codex sol #1 / R4): Before consuming an unowned (no PC_WAITER_ID) done/ or failed/ receipt,
+      # verify under waiters.json.lock that no other active or adopting waiter owns/consumed that receipt.
       if (-not $finOwnedBySelf) {
         $consReg = $null
         $consLock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
@@ -3552,11 +3636,17 @@ function Step-SingleWaiter {
           $consLock.Dispose()
         }
         $consHold = Get-UnownedFinishedReceiptConsumerHold -QueueDirName ([string]$q['queue_dir']) -BatName $batName `
-          -WaiterId $idVal -WaiterState $state -RegistryWaiters @($consReg['waiters'])
+          -WaiterId $idVal -WaiterState $state -FinishedBatPath $finishedBat -RegistryWaiters @($consReg['waiters'])
         if ($consHold['Hold']) {
           Write-WaiterLog -Cfg $Cfg -Message "$idVal holding in ${state}: $($consHold['Reason']); leaving finished receipt untouched"
           break
         }
+      }
+
+      $finBatFp = Get-FileReceiptFingerprint -Path $finishedBat
+      if (-not $finBatFp['Ok']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal holding in ${state}: finished receipt $finishedBat is unreadable ($($finBatFp['Error']))"
+        break
       }
 
       if (-not [string]::IsNullOrWhiteSpace([string]$Waiter['missing_bat_since_utc'])) {
@@ -3568,9 +3658,9 @@ function Step-SingleWaiter {
         Write-WaiterLog -Cfg $Cfg -Message "$idVal finished queue receipt detected after $($lastStaleCheck['StaleDetail']); collecting/relaying exact-pin results and skipping optional look"
       }
 
-      $finishedBat = if ($isFailed) { [string]$batPres['FailedPath'] } else { [string]$batPres['DonePath'] }
       $Waiter['result']['queue_failed'] = $isFailed
       $Waiter['result']['finished_queue_bat'] = $finishedBat
+      $Waiter['result']['finished_queue_bat_sig'] = [string]$finBatFp['Sig']
 
       # Locate the out_* attempt directory bound to THIS queue job (Artoo #3: never blindly pick newest $outs[-1]).
       $jobDirFull = if (-not [string]::IsNullOrWhiteSpace([string]$q['job_dir'])) {
@@ -3679,6 +3769,7 @@ function Step-SingleWaiter {
           }
           $Waiter['result']['attempt_dir'] = ''
           $Waiter['result']['finished_queue_bat'] = ''
+          $Waiter['result']['finished_queue_bat_sig'] = ''
           $Waiter['result']['relay_sha'] = ''
           Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
             -Reason "missing finished queue receipt ($($q['queue_dir'])/done/$batNameRelay or $($q['queue_dir'])/failed/$batNameRelay not found); NOT relayed" `
@@ -3687,6 +3778,7 @@ function Step-SingleWaiter {
           $changed = $true
           break
         }
+        $finishedBatRelay = if ($isFailedRelay) { [string]$batPresRelay['FailedPath'] } else { [string]$batPresRelay['DonePath'] }
         if (-not $finOwnedBySelfRelay) {
           $consRegRelay = $null
           $consLockRelay = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
@@ -3696,15 +3788,21 @@ function Step-SingleWaiter {
             $consLockRelay.Dispose()
           }
           $consHoldRelay = Get-UnownedFinishedReceiptConsumerHold -QueueDirName ([string]$q['queue_dir']) -BatName $batNameRelay `
-            -WaiterId $idVal -WaiterState 'relaying' -RegistryWaiters @($consRegRelay['waiters'])
+            -WaiterId $idVal -WaiterState 'relaying' -FinishedBatPath $finishedBatRelay -RegistryWaiters @($consRegRelay['waiters'])
           if ($consHoldRelay['Hold']) {
             Write-WaiterLog -Cfg $Cfg -Message "$idVal holding in relaying: $($consHoldRelay['Reason']); leaving finished receipt untouched"
             break
           }
         }
+        $finBatRelayFp = Get-FileReceiptFingerprint -Path $finishedBatRelay
+        if (-not $finBatRelayFp['Ok']) {
+          Write-WaiterLog -Cfg $Cfg -Message "$idVal holding in relaying: finished receipt $finishedBatRelay is unreadable ($($finBatRelayFp['Error']))"
+          break
+        }
         $queueFailed = $isFailedRelay
         $Waiter['result']['queue_failed'] = $queueFailed
-        $Waiter['result']['finished_queue_bat'] = if ($queueFailed) { [string]$batPresRelay['FailedPath'] } else { [string]$batPresRelay['DonePath'] }
+        $Waiter['result']['finished_queue_bat'] = $finishedBatRelay
+        $Waiter['result']['finished_queue_bat_sig'] = [string]$finBatRelayFp['Sig']
       }
 
       # Revalidate BOTH the bound attempt dir (containment/ownership) AND commit/head/control receipts

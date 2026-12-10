@@ -4641,6 +4641,258 @@ try {
     assert.equal(fs.existsSync(path.join(fx1d.vt, 'opus_mid_b')), false, '1d: held waiter must write zero launcher files');
     assert.equal(fs.readFileSync(midRunBat, 'utf8'), midRunTxt);
 
+    // ---- 1e: Codex sol R4 inverse case: persisted adopted_existing=true owns untagged done/ and failed/ receipts across queued, collecting, and relaying against non-adopting relaying waiters ----
+    const fx1e = createFixture(tmpRoot, 'r4-inverse-adopted-vs-relaying');
+    const jobsDir1e = path.join(fx1e.vt, 'opus_r4inv_jobs');
+    fs.mkdirSync(jobsDir1e, { recursive: true });
+    fs.writeFileSync(path.join(jobsDir1e, 'worker.bat'), '@echo off\r\necho worker\r\nexit /b 0\r\n', 'ascii');
+    fx1e.updateState(s => {
+      s.branches['neon/r4inv-a'] = pinA;
+      s.branches['neon/r4inv-b'] = pinB;
+      s.checkRuns[pinA] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.checkRuns[pinB] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['9620'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9621'] = { _error: 'simulated transient gh 503 for adopting waiter A1 optional look' };
+      s.relayPushSha = relayShaA;
+      s.relayBranches['pc-out-inv-a1'] = relayShaA;
+      s.relayBranches['pc-out-inv-a2'] = relayShaA;
+      s.relayBranches['pc-out-inv-a3'] = relayShaA;
+      s.relayBranches['pc-out-inv-b1'] = relayShaB;
+      s.relayBranches['pc-out-inv-b2'] = relayShaB;
+      s.relayBranches['pc-out-inv-b3'] = relayShaB;
+      s.relayBranches['pc-out-inv-b4'] = relayShaB;
+    });
+
+    const mkBoundAttempt = (jobDirRel, waiterId, shaVal, doneText) => {
+      const jd = path.join(fx1e.vt, jobDirRel);
+      const outDir = path.join(jd, `out_20261210_014000_${waiterId}`);
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(jd, `.waiter_attempt_${waiterId}.txt`), outDir + '\r\n', 'utf8');
+      fs.writeFileSync(path.join(jd, `.waiter_head_${waiterId}.txt`), `${shaVal} ${outDir}\r\n`, 'utf8');
+      fs.writeFileSync(path.join(outDir, 'done.txt'), `${doneText}\r\n`, 'utf8');
+      return outDir;
+    };
+
+    // Untagged running bats for real lock-adoption by A1 (multi-tick), A3 (single-tick straight-to-done), and A4 (failed/ receipt)
+    const inv1Run = path.join(fx1e.queueDir, 'running', 'q_inv_1.bat');
+    const inv1Done = path.join(fx1e.queueDir, 'done', 'q_inv_1.bat');
+    const inv1Txt = '@echo off\r\nrem untagged running bat for A1\r\nexit /b 0\r\n';
+    fs.writeFileSync(inv1Run, inv1Txt, 'ascii');
+
+    const inv3Run = path.join(fx1e.queueDir, 'running', 'q_inv_3.bat');
+    const inv3Done = path.join(fx1e.queueDir, 'done', 'q_inv_3.bat');
+    const inv3Txt = '@echo off\r\nrem untagged running bat for A3\r\nexit /b 0\r\n';
+    fs.writeFileSync(inv3Run, inv3Txt, 'ascii');
+
+    const inv4Run = path.join(fx1e.queueDir, 'running', 'q_inv_4.bat');
+    const inv4Fail = path.join(fx1e.queueDir, 'failed', 'q_inv_4.bat');
+    const inv4Txt = '@echo off\r\nrem untagged running bat for A4 failed receipt\r\nexit /b 1\r\n';
+    fs.writeFileSync(inv4Run, inv4Txt, 'ascii');
+
+    const mkInvAdoptSpec = (id, label, batName, jobDir, prNum, relayObj, lookObj) => {
+      const sp = path.join(fx1e.dir, `sp_${id}.json`);
+      const body = {
+        id,
+        label,
+        state: 'waiting_deps',
+        branch: 'neon/r4inv-a',
+        pin: pinA,
+        pr_number: prNum,
+        created_utc: t0Iso,
+        ttl_hours: 24,
+        deps: { min_free_gb: 0 },
+        queue: {
+          bat_name: batName,
+          job_dir: jobDir,
+          bat_source: 'direct',
+          bat_local_path: 'opus_r4inv_jobs/worker.bat',
+        },
+        relay: relayObj,
+      };
+      if (lookObj) body.look = lookObj;
+      fs.writeFileSync(sp, JSON.stringify(body), 'utf8');
+      return sp;
+    };
+
+    const spInvA1 = mkInvAdoptSpec(
+      'w_inv_a1', 'WINVA1', 'q_inv_1.bat', 'opus_inv_a1', 9620,
+      { enabled: true, tag: 'pc-out-inv-a1', mode: 'results' },
+      { enabled: true, pass_only: true, branch: 'neon/inv-a1-look', brief: 'held on 503 then skipped when PR closes' }
+    );
+    const spInvA3 = mkInvAdoptSpec(
+      'w_inv_a3', 'WINVA3', 'q_inv_3.bat', 'opus_inv_a3', 9620,
+      { enabled: true, tag: 'pc-out-inv-a3', mode: 'results' },
+      null
+    );
+    const spInvA4 = mkInvAdoptSpec(
+      'w_inv_a4', 'WINVA4', 'q_inv_4.bat', 'opus_inv_a4', 9620,
+      { enabled: false },
+      null
+    );
+    const addBatch1eAdopt = await fx1e.addSpecsBatch([spInvA1, spInvA3, spInvA4], t0Iso);
+    assert.equal(addBatch1eAdopt.status, 0, addBatch1eAdopt.out);
+
+    // Tick 0: A1, A3, and A4 lock-adopt their running untagged bats -> queued + adopted_existing=true persisted under lock.
+    const invT0 = await fx1e.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:40:00Z']);
+    assert.equal(invT0.status, 0, invT0.out);
+    assert.match(invT0.stdout, /errors=0/);
+    let m1e = new Map(fx1e.readRegistry().waiters.map(w => [w.id, w]));
+    for (const aid of ['w_inv_a1', 'w_inv_a3', 'w_inv_a4']) {
+      assert.equal(m1e.get(aid).state, 'queued', `1e Tick 0: ${aid} must lock-adopt running bat into queued`);
+      assert.equal(m1e.get(aid).queue.adopted_existing, true, `1e Tick 0: ${aid} must persist adopted_existing=true`);
+    }
+
+    // Switch A1's PR to 9621 (transient 503) before Tick 1 so A1 pauses in relaying on Tick 1 and completes on Tick 2.
+    const reg1eObj = fx1e.readRegistry();
+    reg1eObj.waiters.find(w => w.id === 'w_inv_a1').pr_number = 9621;
+    fs.writeFileSync(path.join(fx1e.board, 'waiters.json'), JSON.stringify(reg1eObj, null, 2) + '\r\n', 'utf8');
+
+    // Bound attempts + pin proofs for ALL A waiters AND ALL B waiters (every B has its own valid bound attempt, head receipt, and done PASS!).
+    mkBoundAttempt('opus_inv_a1', 'w_inv_a1', pinA, 'done PASS');
+    mkBoundAttempt('opus_inv_a2', 'w_inv_a2', pinA, 'done PASS');
+    mkBoundAttempt('opus_inv_a3', 'w_inv_a3', pinA, 'done PASS');
+    mkBoundAttempt('opus_inv_a4', 'w_inv_a4', pinA, 'done FAILED');
+
+    const outInvB1 = mkBoundAttempt('opus_inv_b1', 'w_inv_b1', pinB, 'done PASS');
+    const outInvB2 = mkBoundAttempt('opus_inv_b2', 'w_inv_b2', pinB, 'done PASS');
+    const outInvB3 = mkBoundAttempt('opus_inv_b3', 'w_inv_b3', pinB, 'done PASS');
+    const outInvB4 = mkBoundAttempt('opus_inv_b4', 'w_inv_b4', pinB, 'done PASS');
+
+    // Register non-adopting B1, B3, B4 directly in relaying (after A1, A3, A4), plus reverse-order B2 (before collecting A2, even with crafted phase_claimed='relaying'!).
+    const mkDirectRelayingSpec = (id, label, batName, jobDir, outDir, tag, extraFields) => {
+      const sp = path.join(fx1e.dir, `sp_${id}.json`);
+      fs.writeFileSync(sp, JSON.stringify({
+        id,
+        label,
+        state: 'relaying',
+        pin: pinB,
+        created_utc: t0Iso,
+        ttl_hours: 24,
+        queue: {
+          bat_name: batName,
+          job_dir: jobDir,
+          queued_utc: t0Iso,
+          adopted_existing: false,
+        },
+        relay: { enabled: true, tag, mode: 'results' },
+        result: { attempt_dir: outDir, done_line: 'done PASS', queue_failed: false },
+        ...(extraFields || {}),
+      }), 'utf8');
+      return sp;
+    };
+
+    const spInvB1 = mkDirectRelayingSpec('w_inv_b1', 'WINVB1', 'q_inv_1.bat', 'opus_inv_b1', outInvB1, 'pc-out-inv-b1');
+    const spInvB3 = mkDirectRelayingSpec('w_inv_b3', 'WINVB3', 'q_inv_3.bat', 'opus_inv_b3', outInvB3, 'pc-out-inv-b3');
+    const spInvB4 = mkDirectRelayingSpec('w_inv_b4', 'WINVB4', 'q_inv_4.bat', 'opus_inv_b4', outInvB4, 'pc-out-inv-b4');
+
+    // Pair 2: B2 registered BEFORE A2 in state='relaying' (with crafted phase_claimed='relaying'), while A2 is in state='collecting' with adopted_existing=true.
+    const inv2Done = path.join(fx1e.queueDir, 'done', 'q_inv_2.bat');
+    fs.writeFileSync(inv2Done, '@echo off\r\nrem untagged done receipt for collecting waiter A2\r\nexit /b 0\r\n', 'ascii');
+    const spInvB2 = mkDirectRelayingSpec('w_inv_b2', 'WINVB2', 'q_inv_2.bat', 'opus_inv_b2', outInvB2, 'pc-out-inv-b2', {
+      phase_claimed: 'relaying',
+    });
+    const spInvA2 = path.join(fx1e.dir, 'sp_w_inv_a2.json');
+    fs.writeFileSync(spInvA2, JSON.stringify({
+      id: 'w_inv_a2',
+      label: 'WINVA2',
+      state: 'collecting',
+      pin: pinA,
+      stale_reason: 'pr_closed',
+      stale_detail: 'PR closed mid-bake',
+      result_collect_only: true,
+      skip_look: true,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_inv_2.bat',
+        job_dir: 'opus_inv_a2',
+        queued_utc: '2026-12-10T01:40:00Z',
+        adopted_existing: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-inv-a2', mode: 'results' },
+      look: { enabled: true, pass_only: true, branch: 'neon/inv-a2-look', brief: 'skipped in collecting' },
+    }), 'utf8');
+
+    const addBatch1eRelay = await fx1e.addSpecsBatch([spInvB1, spInvB3, spInvB4, spInvB2, spInvA2], t0Iso);
+    assert.equal(addBatch1eRelay.status, 0, addBatch1eRelay.out);
+
+    // Move A1, A3 running bats to queue/done/ and A4 running bat to queue/failed/ (all untagged!).
+    fs.renameSync(inv1Run, inv1Done);
+    fs.renameSync(inv3Run, inv3Done);
+    fs.renameSync(inv4Run, inv4Fail);
+
+    // Tick 1:
+    // - Pair 1 (A1 queued adopted vs B1 relaying non-adopting): A1 advances queued -> relaying (holds on PR 503); B1 holds in relaying without consuming A1's receipt!
+    // - Pair 2 (B2 relaying non-adopting BEFORE A2 collecting adopted): B2 runs first and holds; A2 advances collecting -> relaying -> done without deadlock!
+    // - Pair 3 (A3 queued adopted BEFORE B3 relaying non-adopting, straight-to-done in one tick): A3 finishes done; B3 STILL holds in relaying and does NOT steal A3's consumed receipt in the same tick!
+    // - Pair 4 (A4 queued adopted vs B4 relaying non-adopting on untagged failed/ receipt): A4 consumes failed/ receipt -> terminal failed; B4 holds in relaying!
+    const invT1 = await fx1e.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:45:00Z']);
+    assert.equal(invT1.status, 0, invT1.out);
+    assert.match(invT1.stdout, /errors=0/);
+    m1e = new Map(fx1e.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(m1e.get('w_inv_a1').state, 'relaying', '1e-1 Tick 1: adopting A1 must advance out of queued into relaying instead of stalling behind B1');
+    assert.equal(m1e.get('w_inv_a1').result.relay_sha, relayShaA);
+    assert.ok(m1e.get('w_inv_a1').result.finished_queue_bat_sig, '1e-1 Tick 1: A1 must record consumed receipt fingerprint');
+    assert.equal(m1e.get('w_inv_b1').state, 'relaying', '1e-1 Tick 1: non-adopting B1 MUST hold in relaying and NOT consume A1 receipt');
+    assert.equal(m1e.get('w_inv_b1').result.relay_sha, '', '1e-1 Tick 1: B1 must NOT relay on A1 receipt');
+    assert.equal(m1e.get('w_inv_b1').result.finished_queue_bat, '', '1e-1 Tick 1: B1 must NOT record A1 finished receipt');
+
+    assert.equal(m1e.get('w_inv_b2').state, 'relaying', '1e-2 Tick 1: B2 before A2 (even with crafted phase_claimed=relaying) MUST hold for adopting A2 in collecting');
+    assert.equal(m1e.get('w_inv_b2').result.relay_sha, '', '1e-2 Tick 1: B2 must NOT relay on A2 receipt');
+    assert.equal(m1e.get('w_inv_a2').state, 'done', '1e-2 Tick 1: adopting A2 in collecting must advance cleanly to done without deadlock');
+    assert.equal(m1e.get('w_inv_a2').result.relay_sha, relayShaA);
+    assert.equal(m1e.get('w_inv_a2').result.look_skipped, true);
+
+    assert.equal(m1e.get('w_inv_a3').state, 'done', '1e-3 Tick 1: adopting A3 completes straight to done on its untagged receipt');
+    assert.equal(m1e.get('w_inv_a3').result.relay_sha, relayShaA);
+    assert.equal(m1e.get('w_inv_b3').state, 'relaying', '1e-3 Tick 1: B3 MUST hold in relaying even in the same tick after A3 finished done');
+    assert.equal(m1e.get('w_inv_b3').result.relay_sha, '', '1e-3 Tick 1: B3 must NOT report PASS or relay using A3 consumed receipt');
+
+    assert.equal(m1e.get('w_inv_a4').state, 'failed', '1e-4 Tick 1: adopting A4 consumes its untagged failed/ receipt and reaches terminal failed');
+    assert.equal(m1e.get('w_inv_a4').result.queue_failed, true);
+    assert.equal(m1e.get('w_inv_b4').state, 'relaying', '1e-4 Tick 1: non-adopting B4 MUST hold and NOT consume A4 untagged failed/ receipt');
+    assert.equal(m1e.get('w_inv_b4').result.relay_sha, '');
+
+    const invRelaysT1 = fx1e.readRelayCalls().map(c => c.job || c.branch);
+    assert.equal(invRelaysT1.some(j => j.startsWith('inv-b')), false, '1e Tick 1: ZERO non-adopting B waiters may relay: ' + JSON.stringify(invRelaysT1));
+
+    // Tick 2: close PR 9621 so A1 finishes terminal done; verify all four B waiters STILL hold while A's consumed receipts remain untouched.
+    fx1e.updateState(s => {
+      s.pulls['9621'] = { state: 'closed', merged: false, merged_at: null };
+    });
+    const invT2 = await fx1e.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:50:00Z']);
+    assert.equal(invT2.status, 0, invT2.out);
+    assert.match(invT2.stdout, /errors=0/);
+    m1e = new Map(fx1e.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(m1e.get('w_inv_a1').state, 'done', '1e-1 Tick 2: adopting A1 reaches terminal done cleanly');
+    assert.equal(m1e.get('w_inv_a1').result.relay_sha, relayShaA);
+    assert.equal(m1e.get('w_inv_a1').result.look_skipped, true);
+    for (const bid of ['w_inv_b1', 'w_inv_b2', 'w_inv_b3', 'w_inv_b4']) {
+      assert.equal(m1e.get(bid).state, 'relaying', `1e Tick 2: ${bid} must STILL hold on A's untouched consumed receipt after A reaches terminal state`);
+      assert.equal(m1e.get(bid).result.relay_sha, '', `1e Tick 2: ${bid} must have empty relay_sha`);
+    }
+    const invRelaysT2 = fx1e.readRelayCalls().map(c => c.job || c.branch);
+    assert.equal(invRelaysT2.some(j => j.startsWith('inv-b')), false, '1e Tick 2: ZERO B waiters may relay on A consumed receipts: ' + JSON.stringify(invRelaysT2));
+
+    // Tick 3: once A1 is terminal done AND a fresh receipt replaces queue/done/q_inv_1.bat, B1 completes cleanly while B2/B3/B4 still hold on A2/A3/A4's untouched receipts!
+    fs.writeFileSync(inv1Done, '@echo off\r\nrem fresh receipt for B1 after A1 terminal\r\nexit /b 0\r\n', 'ascii');
+    fx1e.updateState(s => {
+      s.relayPushSha = relayShaB;
+    });
+    const invT3 = await fx1e.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:55:00Z']);
+    assert.equal(invT3.status, 0, invT3.out);
+    assert.match(invT3.stdout, /errors=0/);
+    m1e = new Map(fx1e.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(m1e.get('w_inv_b1').state, 'done', '1e-1 Tick 3: once A1 is terminal and a fresh receipt replaces done/, B1 completes cleanly');
+    assert.equal(m1e.get('w_inv_b1').result.relay_sha, relayShaB);
+    for (const bid of ['w_inv_b2', 'w_inv_b3', 'w_inv_b4']) {
+      assert.equal(m1e.get(bid).state, 'relaying', `1e Tick 3: ${bid} must still hold on untouched consumed receipt`);
+      assert.equal(m1e.get(bid).result.relay_sha, '');
+    }
+
     // ---- 2: Atomic registry replace failure preserves existing waiters.json intact (Codex sol #2) ----
     const fx2 = createFixture(tmpRoot, 'r3-atomic-replace');
     assert.equal((await fx2.runWaiter(['-Add', '-Id', 'w_keep_1', '-Label', 'KEEP1', '-Pin', pinA, '-Branch', 'neon/k1'])).status, 0);
