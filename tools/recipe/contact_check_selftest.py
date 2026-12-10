@@ -236,6 +236,19 @@ def test():
     assert check.fixed_rim(moved_rim, fuselage)[0] > check.WELD
     print('PASS fixed-rim pose and torn-rim controls')
 
+    old = work / 'lifted.glb'
+    parts, _, scale = check.read_parts_fit(old)
+    _, rows = check.audit(parts)
+    check.unchanged_joins(rows, parts, scale, old)
+    assert any(r.get('unchanged_stock') for r in rows)
+    moved = work / 'lifted-further.glb'
+    fixture(moved, [hull, ('rib', ['hull'], 4, box((.1, .1, .09), (.9, .5, .19)))])
+    parts, _, scale = check.read_parts_fit(moved)
+    _, rows = check.audit(parts)
+    check.unchanged_joins(rows, parts, scale, old)
+    assert any(r['failed'] and not r.get('unchanged_stock') for r in rows)
+    print('PASS stock join comparison rejects a new gap on the same part')
+
     left = part('left', [], (0, 0, .8), (1, 1, 2))
     right = part('right', [], (2, 0, .8), (3, 1, 2))
     bridge = part('bridge', ['left', 'right'], (.5, .25, 1.5), (1.9, .75, 1.8))
