@@ -174,7 +174,7 @@ func _run() -> void:
 	_rock_buffers()
 	_clean_cut_stock(b.gfx)
 	_hull_cache_pruning()
-	_world_bake_vram_bounds()
+	await _world_bake_vram_bounds()
 	_surface_stock_pruning()
 	if seen_after_reset.size() >= 3:
 		_check(int(seen_after_reset[-1]) <= int(seen_after_reset[1]), "the first-draw stager's keys do not grow battle over battle (%s)" % str(seen_after_reset))
@@ -391,13 +391,16 @@ func _world_bake_vram_bounds() -> void:
 	WorldBake._unpin(claimed_key)
 	_check(WorldBake.has_cached(claimed_key) and not WorldBake._pins.has(claimed_key),
 		"persistent caller claiming an ephemeral in-flight key retains the completed bake in cache")
+	WorldBake.evict_ephemeral(claimed_key)
+	_check(WorldBake.has_cached(claimed_key),
+		"ephemeral title cleanup after unpin never evicts a bake claimed by a persistent caller")
 	WorldBake.evict_memory(claimed_key)
 	var persist_first_key := "persist_then_eph_3055"
 	WorldBake._pin(persist_first_key)
 	WorldBake._keep_after_bake[persist_first_key] = true
 	WorldBake._pin(persist_first_key)
 	svc._jobs[persist_first_key] = {"done": false, "maps": null}
-	WorldBake.evict_memory(persist_first_key)
+	WorldBake.evict_ephemeral(persist_first_key)
 	svc._mutex.lock()
 	svc._finished.append({"work": {"key": persist_first_key, "size": Vector2i(4, 4), "started": 0, "worker_from": 0}, "value": {"maps": eph, "source": "baked"}})
 	svc._mutex.unlock()
@@ -406,7 +409,55 @@ func _world_bake_vram_bounds() -> void:
 	WorldBake._unpin(persist_first_key)
 	_check(WorldBake.has_cached(persist_first_key) and not WorldBake._pins.has(persist_first_key),
 		"ephemeral title exit never evicts an in-flight bake already claimed by a persistent caller")
+	WorldBake.evict_ephemeral(persist_first_key)
+	_check(WorldBake.has_cached(persist_first_key),
+		"later ephemeral cleanup after unpin still leaves a persistent bake cached")
 	WorldBake.evict_memory(persist_first_key)
+	# Codex r2 regression 1: real request_bake + result + late ephemeral evict_ephemeral flow (map A collected
+	# by both title and a persistent caller before title cleanup runs).
+	var cache_dir := ProjectSettings.globalize_path(WorldBake._folder())
+	DirAccess.make_dir_recursive_absolute(cache_dir)
+	var raw_a := "planet|title_shared_3055|a"
+	var expected_a := WorldBake.cache_key(raw_a, "shader_3055_a", {}, Vector2i(4, 4))
+	var png_a := cache_dir.path_join(expected_a + ".png")
+	_check(eph.save_png(png_a) == OK, "wrote temporary 4x4 fixture PNG for request_bake regression")
+	var req_title: String = svc.request_bake(raw_a, "shader_3055_a", {}, Vector2i(4, 4), 1, false, false, false, false)
+	var req_persist: String = svc.request_bake(raw_a, "shader_3055_a", {}, Vector2i(4, 4), 1, false, false, false, true)
+	_check(req_title == req_persist, "title and persistent callers share the same bake key")
+	var got_title: Image = await svc.result(req_title)
+	var got_persist: Image = await svc.result(req_persist)
+	_check(got_title != null and got_persist != null and not WorldBake._pins.has(req_title),
+		"both title and persistent callers collected the baked map and released pins")
+	WorldBake.evict_ephemeral(req_title)
+	_check(WorldBake.has_cached(req_title),
+		"title cleanup calling evict_ephemeral(map A) after unpin must not evict persistent map A")
+	WorldBake.evict_memory(req_title)
+	_check(not WorldBake.has_cached(req_title) and not WorldBake._keep_after_bake.has(req_title),
+		"explicit evict_memory cleans up persistent regression key")
+	DirAccess.remove_absolute(png_a)
+	# Codex r2 regression 2: two ephemeral callers pin the same key; one aborts via evict_ephemeral() mid-bake;
+	# hand-back erases _jobs[key], yet the second pinned caller calling result() AFTER hand-back still gets
+	# a valid Image, and the map is evicted immediately once the last pin is released.
+	var two_key := "eph_two_readers_after_handback_3055"
+	svc._jobs[two_key] = {"done": false, "maps": null}
+	svc._request(two_key, {"persist": false, "size": Vector2i(4, 4)}, false)
+	svc._request(two_key, {"persist": false, "size": Vector2i(4, 4)}, false)
+	var first_reader := [null]
+	var await_first := func() -> void:
+		first_reader[0] = await svc.result(two_key)
+	await_first.call()
+	WorldBake.evict_ephemeral(two_key)
+	svc._mutex.lock()
+	svc._finished.append({"work": {"key": two_key, "size": Vector2i(4, 4), "started": 0, "worker_from": 0}, "value": {"maps": eph, "source": "baked"}})
+	svc._mutex.unlock()
+	await process_frame
+	await process_frame
+	_check(first_reader[0] is Image and not svc._jobs.has(two_key) and WorldBake._pins.get(two_key, 0) == 1,
+		"first pinned caller received image while second caller still holds pin after hand-back")
+	var second_reader: Image = await svc.result(two_key)
+	_check(second_reader != null and not WorldBake.has_cached(two_key)
+		and not WorldBake._pins.has(two_key) and not WorldBake._evict_on_unpin.has(two_key),
+		"second pinned caller calling result() after hand-back gets valid image and last unpin evicts it")
 	var imgs: Array[Image] = []
 	for i in WorldBake.TEXTURE_CACHE_MAX + 4:
 		var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)

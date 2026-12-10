@@ -225,7 +225,7 @@ func begin_world_slice() -> void:
 
 func _exit_tree() -> void:
 	for k in _ephemeral_bakes:
-		BAKER.evict_memory(k)
+		BAKER.evict_ephemeral(k)
 	_ephemeral_bakes.clear()
 
 
@@ -699,12 +699,12 @@ func _load_sky(lamps: Array) -> void:
 	var img: Image = await _baker.result(req_key)
 	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat:
 		if ephemeral:
-			BAKER.evict_memory(req_key)
+			BAKER.evict_ephemeral(req_key)
 		return
 	var tex := BAKER.texture(img, not title_backdrop)
 	var src := BAKER.last_source(req_key)
 	if ephemeral:
-		BAKER.evict_memory(req_key)
+		BAKER.evict_ephemeral(req_key)
 		if not BAKER.has_cached(req_key):
 			_ephemeral_bakes.erase(req_key)
 	mat.set_shader_parameter("neb_tex", tex)
@@ -1196,7 +1196,7 @@ func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 	var a: Image = await _baker.result(key_a)
 	if not is_inside_tree() or a == null or not is_instance_valid(m) or not is_instance_valid(_baker):
 		if eph_a:
-			BAKER.evict_memory(key_a)
+			BAKER.evict_ephemeral(key_a)
 		return
 	params["pass_id"] = 1
 	var key_b: String = _baker.request_bake(key + "|b", code, params, size, 16, false, false, false, not title_backdrop)
@@ -1206,18 +1206,18 @@ func _load_planet(m: ShaderMaterial, key: String, P: Dictionary, bake_seed: int,
 	var b: Image = await _baker.result(key_b)
 	if not is_inside_tree() or b == null or not is_instance_valid(m):
 		if eph_a:
-			BAKER.evict_memory(key_a)
+			BAKER.evict_ephemeral(key_a)
 		if eph_b:
-			BAKER.evict_memory(key_b)
+			BAKER.evict_ephemeral(key_b)
 		return
 	m.set_shader_parameter("tex_a", BAKER.texture(a, not title_backdrop))
 	m.set_shader_parameter("tex_b", BAKER.texture(b, not title_backdrop))
 	if eph_a:
-		BAKER.evict_memory(key_a)
+		BAKER.evict_ephemeral(key_a)
 		if not BAKER.has_cached(key_a):
 			_ephemeral_bakes.erase(key_a)
 	if eph_b:
-		BAKER.evict_memory(key_b)
+		BAKER.evict_ephemeral(key_b)
 		if not BAKER.has_cached(key_b):
 			_ephemeral_bakes.erase(key_b)
 	m.set_shader_parameter("has_tex", 1.0)

@@ -226,6 +226,7 @@ static func _trim(cap: int) -> void:
 			_textures.erase(img.get_instance_id())
 			count -= 1
 		_cache.erase(oldest)
+		_keep_after_bake.erase(oldest)
 
 static func _pin(key: String) -> void:
 	_pins[key] = int(_pins.get(key, 0)) + 1
@@ -240,13 +241,13 @@ static func _unpin(key: String) -> void:
 	if n > 0: _pins[key] = n
 	else:
 		_pins.erase(key)
-		var retained := _keep_after_bake.has(key)
-		_keep_after_bake.erase(key)
 		if _evict_on_unpin.has(key):
 			_evict_on_unpin.erase(key)
-			if not retained:
+			if not _keep_after_bake.has(key):
 				evict_memory(key)
 				return
+		if not _cache.has(key) and _keep_after_bake.has(key):
+			_keep_after_bake.erase(key)
 		_trim(CACHE_MAX)
 
 static func _record_source(key: String, source: String) -> void:
@@ -279,6 +280,12 @@ static func evict_memory(key: String) -> void:
 		node = _pending
 	if node != null:
 		node._drop_unsaved(key)
+
+
+static func evict_ephemeral(key: String) -> void:
+	if _keep_after_bake.has(key):
+		return
+	evict_memory(key)
 
 
 func _drop_unsaved(key: String) -> void:
@@ -665,7 +672,12 @@ func _process(_dt: float) -> void:
 		if job.maps != null:
 			if _evict_on_unpin.has(key) and not _keep_after_bake.has(key):
 				_drop_unsaved(key)
-				if not _pins.has(key):
+				if _pins.has(key):
+					# Keep the completed map reachable for any pinned caller that calls result()
+					# after _jobs.erase(key); last _unpin() immediately drops it via evict_memory().
+					_cache[key] = job.maps
+					_record_source(key, str(value.get("source", "")))
+				else:
 					_evict_on_unpin.erase(key)
 			else:
 				remember(key, job.maps)
