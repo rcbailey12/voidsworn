@@ -362,6 +362,7 @@ func _build(sig: String) -> void:
 		"bake_quality": bake_quality,
 		"quality": quality,
 		"region": sys.region,
+		"layout_seed": hash(base_sig),
 		"fov": cam.fov,
 		"cam_dir": CAM_DIR,
 		"sun_dir": (sys.sun_pos - CAM_DIR.normalized() * 190.0).normalized(),
@@ -504,6 +505,12 @@ func _build_region() -> void:
 				neb_amb = Color(clampf(avg.x, 0.02, 0.65), clampf(avg.y, 0.02, 0.65), clampf(avg.z, 0.03, 0.75))
 			var atmo_col := Color(0.34, 0.54, 0.76).lerp(neb_amb.lightened(0.28), 0.28)
 			var spin_mi: MeshInstance3D = planet.get_node("spin")
+			var cloud_seed := 11.0
+			for cloud in spin_mi.get_children():
+				var existing_cm: ShaderMaterial = cloud.material_override as ShaderMaterial
+				if existing_cm != null and existing_cm.get_shader_parameter("seed") != null:
+					cloud_seed = float(existing_cm.get_shader_parameter("seed"))
+					break
 			var surface: ShaderMaterial = sys.mat("PLANET")
 			var shader := Shader.new(); shader.code = System.SH.briefing_world()
 			surface.shader = shader
@@ -517,7 +524,9 @@ func _build_region() -> void:
 				"sun_pos": sys.sun_pos,
 				"sun_col": sun_col,
 				"neb_amb": neb_amb,
-				"night": 0.16,
+				"cloud_seed": cloud_seed,
+				"cloud_cover": 0.48,
+				"night": 0.26,
 				"light": 1.65,
 			}
 			for pk in surface_params:
@@ -529,10 +538,9 @@ func _build_region() -> void:
 				if cloud_mat == null:
 					cloud_mat = sys.mat("CLOUDS")
 					cloud.material_override = cloud_mat
-				var prev_seed: float = float(cloud_mat.get_shader_parameter("seed")) if cloud_mat.get_shader_parameter("seed") != null else 11.0
 				cloud_mat.shader = cloud_shader
 				cloud_mat.set_shader_parameter("cover", 0.48)
-				cloud_mat.set_shader_parameter("seed", prev_seed)
+				cloud_mat.set_shader_parameter("seed", cloud_seed)
 				cloud_mat.set_shader_parameter("q", sys.q)
 				cloud_mat.set_shader_parameter("sun_pos", sys.sun_pos)
 				cloud_mat.set_shader_parameter("sun_col", sun_col)

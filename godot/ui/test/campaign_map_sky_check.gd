@@ -16,6 +16,7 @@ const MapSystem := preload("res://ui/campaign/map3d_system.gd")
 const MapShaders := preload("res://ui/campaign/map3d_shaders.gd")
 const World := preload("res://world/world.gd")
 const SKY := preload("res://world/world_sky.gd")
+const PL := preload("res://world/world_planet.gd")
 const WS := preload("res://world/world_shaders.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const BAKE := preload("res://world/world_bake.gd")
@@ -116,6 +117,10 @@ func _shader_param_same(a: Variant, b: Variant) -> bool:
 		return (a as Vector2).is_equal_approx(b as Vector2)
 	if a is Vector3:
 		return (a as Vector3).is_equal_approx(b as Vector3)
+	if a is Vector4:
+		return (a as Vector4).is_equal_approx(b as Vector4)
+	if a is Basis:
+		return (a as Basis).is_equal_approx(b as Basis)
 	if a is Color:
 		return (a as Color).is_equal_approx(b as Color)
 	return a == b
@@ -248,6 +253,7 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 	var prev_disc_gain := 0.0
 	var prev_arc_gain := 0.0
 	var prev_sun_glow := 0.0
+	var sector_skies := {}
 
 	for sector in [1, 2, 3]:
 		var c = _make_campaign(sector)
@@ -278,12 +284,13 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 		_check(sw.has_player_sky() and smat != null and smat == sw._sky_mat
 			and smat.shader == SKEEP.of(SKY.SKY_PREVIEW),
 			"sector %d binds shared SKY-C battle sky shader via world.gd" % sector)
+		var gal_enabled := float(smat.get_shader_parameter("gal_enabled"))
+		var expect_gal: bool = int(sector) != 2
 		_check(int(smat.get_shader_parameter("hs_stage")) == World.sky_stage(sector)
 			and float(smat.get_shader_parameter("hs_enabled")) > 0.5
-			and float(smat.get_shader_parameter("gal_enabled")) > 0.5
-			and smat.get_shader_parameter("gal_tex") is Texture2D
+			and ((gal_enabled > 0.5 and smat.get_shader_parameter("gal_tex") is Texture2D) if expect_gal else is_zero_approx(gal_enabled))
 			and float(smat.get_shader_parameter("star_style")) >= 0.5,
-			"sector %d wires SKY-C stage %d, P1 galaxy and ST-B pinpoint stars" % [sector, sector])
+			"sector %d wires SKY-C stage %d, ST-B stars and curated galaxy presence (gal_enabled=%.1f)" % [sector, sector, gal_enabled])
 		var expected_px := deg_to_rad(chart.cam.fov) / 1080.0
 		_check(is_equal_approx(float(smat.get_shader_parameter("px")), expected_px),
 			"sector %d scales sky pixel angle to the 36-degree map lens (px=%.6f)" % [sector, float(smat.get_shader_parameter("px"))])
@@ -291,29 +298,59 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 			and sw.sky_bake_format == Image.FORMAT_RGBAH and sw._sky_hdr_enabled(),
 			"sector %d defaults to RGBA16F HDR sky bake on Forward+" % sector)
 
-		# Verify P1 galaxy sits inside the map camera cone and skybox Hollow Sun stays outside the downward view.
+		# Verify Run 3 per-sector sky orientation (map_neb_rot, map_plane_n) and curated galaxy framing.
 		var fwd := -Map3D.CAM_DIR.normalized()
 		var right := fwd.cross(Vector3.UP).normalized()
 		var up := right.cross(fwd).normalized()
 		var tan_y := tan(deg_to_rad(chart.cam.fov * 0.5))
 		var tan_x := tan_y * (16.0 / 9.0)
+		var neb_rot: Basis = smat.get_shader_parameter("map_neb_rot")
+		var plane_n: Vector4 = smat.get_shader_parameter("map_plane_n")
+		var plane_w := float(smat.get_shader_parameter("map_plane_width"))
+		var plane_axis := Vector3(plane_n.x, plane_n.y, plane_n.z)
+		_check(absf(neb_rot.determinant() - 1.0) < 0.01
+			and not neb_rot.is_equal_approx(Basis.IDENTITY)
+			and absf(plane_axis.length() - 1.0) < 0.01
+			and plane_w >= 0.08 and plane_w <= 0.25,
+			"sector %d binds proper orthonormal map_neb_rot and unit map_plane_n (det=%.3f, w=%.2f)" % [sector, neb_rot.determinant(), plane_w])
 		var gal_dir: Vector3 = smat.get_shader_parameter("gal_dir")
 		var gal_z := gal_dir.dot(fwd)
-		var gal_nx := (gal_dir.dot(right) / maxf(gal_z, 0.001)) / tan_x
-		var gal_ny := (gal_dir.dot(up) / maxf(gal_z, 0.001)) / tan_y
-		var gal_width_deg := rad_to_deg(float(smat.get_shader_parameter("gal_half_w")) * 2.0)
-		var gal_gain := float(smat.get_shader_parameter("gal_gain"))
+		var gal_nx := (gal_dir.dot(right) / maxf(absf(gal_z), 0.001)) / tan_x
+		var gal_ny := (gal_dir.dot(up) / maxf(absf(gal_z), 0.001)) / tan_y
+		var raw_hw: Variant = smat.get_shader_parameter("gal_half_w")
+		var raw_hh: Variant = smat.get_shader_parameter("gal_half_h")
+		var raw_gg: Variant = smat.get_shader_parameter("gal_gain")
+		var gal_half_w := float(raw_hw) if raw_hw != null else 0.0
+		var gal_half_h := float(raw_hh) if raw_hh != null else 0.0
+		var gal_width_deg := rad_to_deg(gal_half_w * 2.0)
+		var gal_aspect := gal_half_h / maxf(gal_half_w, 0.0001)
+		var gal_gain := float(raw_gg) if raw_gg != null else 0.0
 		var map_cohesion := float(smat.get_shader_parameter("map_cohesion"))
 		var map_sun_glow := float(smat.get_shader_parameter("map_sun_glow"))
 		var map_gal_soft := float(smat.get_shader_parameter("map_gal_soft"))
-		_check(gal_z > 0.8 and gal_nx > -0.35 and gal_nx < 0.05 and gal_ny > 0.45 and gal_ny < 0.85,
-			"sector %d P1 galaxy frames recessed in open upper-left map space (nx=%.2f, ny=%.2f)" % [sector, gal_nx, gal_ny])
-		_check(gal_width_deg >= 14.5 and gal_width_deg <= 20.0
-			and gal_gain > 0.25 and gal_gain <= 0.65
-			and map_gal_soft >= 0.70 and map_cohesion >= 0.90
-			and map_sun_glow > prev_sun_glow,
-			"sector %d applies Run 2 deep-space cohesion (gal_w=%.1fdeg, gal_gain=%.2f, soft=%.2f, cohesion=%.2f, sun_glow=%.2f)" % [
-				sector, gal_width_deg, gal_gain, map_gal_soft, map_cohesion, map_sun_glow])
+		if gal_enabled > 0.5:
+			_check(gal_z > 0.75 and gal_nx >= -0.34 and gal_nx <= 0.62 and gal_ny >= -0.70 and gal_ny <= 0.80,
+				"sector %d P1 galaxy sits in curated deep-space slot clear of briefing rail, HUD and Hollow Sun (nx=%.2f, ny=%.2f)" % [sector, gal_nx, gal_ny])
+			_check(gal_width_deg >= 10.5 and gal_width_deg <= 20.0
+				and gal_aspect >= 0.28 and gal_aspect <= 0.82
+				and gal_gain > 0.15 and gal_gain <= 0.65
+				and map_gal_soft >= 0.70 and map_cohesion >= 0.90
+				and map_sun_glow > prev_sun_glow,
+				"sector %d applies Run 3 deep-space cohesion (gal_w=%.1fdeg, aspect=%.2f, gal_gain=%.2f, soft=%.2f, cohesion=%.2f, sun_glow=%.2f)" % [
+					sector, gal_width_deg, gal_aspect, gal_gain, map_gal_soft, map_cohesion, map_sun_glow])
+		else:
+			_check(gal_z < 0.0 and map_cohesion >= 0.90 and map_sun_glow > prev_sun_glow,
+				"sector %d cleanly omits P1 galaxy with parked veil bearing behind camera (gal_z=%.2f, sun_glow=%.2f)" % [sector, gal_z, map_sun_glow])
+		sector_skies[sector] = {
+			"neb_rot": neb_rot,
+			"plane_axis": plane_axis,
+			"plane_off": plane_n.w,
+			"gal_enabled": gal_enabled,
+			"gal_nx": gal_nx,
+			"gal_ny": gal_ny,
+			"gal_aspect": gal_aspect,
+			"gal_width_deg": gal_width_deg,
+		}
 		prev_sun_glow = map_sun_glow
 		chart._fit(chart._free_rect())
 		var expected_sun_dir: Vector3 = (chart.sys.sun_pos - chart.cam.global_position).normalized()
@@ -368,8 +405,16 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 			var surf_mat := pl_spin.material_override as ShaderMaterial
 			var cld_mat := pl_clouds.material_override as ShaderMaterial
 			var atm_mat := pl_atmo.material_override as ShaderMaterial
+			var surf_cloud_seed := float(surf_mat.get_shader_parameter("cloud_seed")) if surf_mat != null else -1.0
+			var cld_seed := float(cld_mat.get_shader_parameter("seed")) if cld_mat != null else -2.0
 			_check(surf_mat != null and surf_mat.shader != null and surf_mat.shader.code.contains("render_mode unshaded")
 				and surf_mat.shader.code.contains("shadow_melt") and not surf_mat.shader.code.contains("abs(p.y)")
+				and not surf_mat.shader.code.contains("step(0.74, mn3(")
+				and surf_mat.shader.code.contains("city_halo")
+				and surf_mat.shader.code.contains("city_limb")
+				and surf_mat.shader.code.contains("clear_sky")
+				and surf_mat.shader.code.contains("under_cloud")
+				and is_equal_approx(surf_cloud_seed, cld_seed)
 				and is_equal_approx(float(surf_mat.get_shader_parameter("kind")), 1.0)
 				and (surf_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos)
 				and cld_mat != null and cld_mat.shader != null and cld_mat.shader.code.contains("render_mode unshaded")
@@ -378,7 +423,7 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 				and atm_mat != null and atm_mat.shader != null and atm_mat.shader.code.contains("render_mode unshaded")
 				and float(atm_mat.get_shader_parameter("sun_ground")) > 0.5
 				and (atm_mat.get_shader_parameter("sun_pos") as Vector3).is_equal_approx(chart.sys.sun_pos),
-				"sector %d planet surface, clouds and atmo use unshaded Hollow-Sun-grounded shaders pointed at sys.sun_pos" % sector)
+				"sector %d planet surface, clouds and atmo use unshaded Hollow-Sun-grounded shaders with cloud-masked integrated night glow (no static specks)" % sector)
 
 		# Switching from campaign map to battle in the same sector MUST share world_bake key with ZERO duplicate sky bake
 		# and ZERO bleed of campaign-map cohesion uniforms into the battle sky.
@@ -393,10 +438,12 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 			and is_zero_approx(float(bmat.get_shader_parameter("map_cohesion")))
 			and is_zero_approx(float(bmat.get_shader_parameter("map_sun_glow")))
 			and is_zero_approx(float(bmat.get_shader_parameter("map_gal_soft")))
+			and (bmat.get_shader_parameter("map_neb_rot") as Basis).is_equal_approx(Basis.IDENTITY)
+			and (bmat.get_shader_parameter("map_plane_n") as Vector4).is_equal_approx(Vector4.ZERO)
 			and is_zero_approx(float(bmat.get_shader_parameter("use_local_t")))
 			and is_equal_approx(float(bmat.get_shader_parameter("gal_gain")), 1.38)
 			and rad_to_deg(float(bmat.get_shader_parameter("gal_half_w")) * 2.0) <= SKY.GALAXY_WIDTH_MAX_DEG + 0.001,
-			"sector %d battle sky keeps map cohesion and use_local_t at 0 and battle gal_gain/width untouched" % sector)
+			"sector %d battle sky keeps map cohesion, sky rotation and use_local_t at neutral defaults and battle gal_gain/width untouched" % sector)
 		bw.queue_free()
 		await process_frame
 
@@ -467,6 +514,47 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 		ui.queue_free()
 		await process_frame
 		await process_frame
+
+	# Cross-sector Run 3 composition variety: Sector 1 vs 2 vs 3 must have genuinely distinct baked sky
+	# orientations, distinct galactic plane angles/offsets, and non-cloned galaxy placement/visibility.
+	if sector_skies.size() == 3:
+		var fwd_v := -Map3D.CAM_DIR.normalized()
+		for pair in [[1, 2], [2, 3], [1, 3]]:
+			var a: Dictionary = sector_skies[pair[0]]
+			var b: Dictionary = sector_skies[pair[1]]
+			var dir_a: Vector3 = (a["neb_rot"] as Basis) * fwd_v
+			var dir_b: Vector3 = (b["neb_rot"] as Basis) * fwd_v
+			var neb_sep_deg := rad_to_deg(dir_a.angle_to(dir_b))
+			var pa: Vector3 = a["plane_axis"]
+			var pb: Vector3 = b["plane_axis"]
+			var plane_sep_deg := rad_to_deg(acos(clampf(absf(pa.dot(pb)), 0.0, 1.0)))
+			_check(neb_sep_deg > 35.0 and plane_sep_deg > 22.0,
+				"sector %d vs %d have distinct baked panorama orientation (%.1fdeg) and galactic plane angle (%.1fdeg)" % [
+					pair[0], pair[1], neb_sep_deg, plane_sep_deg])
+		var s1: Dictionary = sector_skies[1]
+		var s2: Dictionary = sector_skies[2]
+		var s3: Dictionary = sector_skies[3]
+		var s1_to_s3_gal := Vector2(float(s1["gal_nx"]) - float(s3["gal_nx"]), float(s1["gal_ny"]) - float(s3["gal_ny"])).length()
+		_check(float(s1["gal_enabled"]) > 0.5 and is_zero_approx(float(s2["gal_enabled"])) and float(s3["gal_enabled"]) > 0.5
+			and s1_to_s3_gal > 0.30 and absf(float(s1["gal_aspect"]) - float(s3["gal_aspect"])) > 0.02,
+			"sectors 1/2/3 vary galaxy presence, screen slot (s1-s3 dist=%.2f) and aspect (%.2f vs %.2f)" % [
+				s1_to_s3_gal, float(s1["gal_aspect"]), float(s3["gal_aspect"])])
+
+	# Standard rollout (Sector I boneyard vs Sector II world vs Sector III frontier) + per-seed variation.
+	var rollout_setting := SKY.setting({"rock": "stone", "planet": 3}, "hegemony", "open", false, 0)
+	var r1 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 1, "boneyard", 101, rollout_setting, Map3D.CAM_DIR, 36.0)
+	var r2 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 2, "world", 202, rollout_setting, Map3D.CAM_DIR, 36.0)
+	var r3 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 3, "frontier", 303, rollout_setting, Map3D.CAM_DIR, 36.0)
+	var r1_alt := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 1, "frontier", 9991, rollout_setting, Map3D.CAM_DIR, 36.0)
+	var r1_alt2 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 1, "frontier", 4242, rollout_setting, Map3D.CAM_DIR, 36.0)
+	_check(r1["companion"] == "P1" and r2["companion"] == "" and r3["companion"] == "P1"
+		and r1["slot_id"] != r3["slot_id"]
+		and absf(float(r1["plane_roll_deg"]) - float(r2["plane_roll_deg"])) > 35.0
+		and absf(float(r2["plane_roll_deg"]) - float(r3["plane_roll_deg"])) > 35.0
+		and absf(float(r1["neb_yaw_deg"]) - float(r2["neb_yaw_deg"])) > 65.0
+		and absf(float(r2["neb_yaw_deg"]) - float(r3["neb_yaw_deg"])) > 55.0
+		and not (r1_alt["map_neb_rot"] as Basis).is_equal_approx(r1_alt2["map_neb_rot"] as Basis),
+		"standard rollout (boneyard -> world -> frontier) and run seeds produce unmistakable sky/galaxy variety")
 
 
 func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
@@ -799,9 +887,30 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	_check(not prod_uniform_names.has("map_cohesion")
 		and not prod_uniform_names.has("map_sun_glow")
 		and not prod_uniform_names.has("map_gal_soft")
+		and not prod_uniform_names.has("map_neb_rot")
+		and not prod_uniform_names.has("map_plane_n")
+		and not prod_uniform_names.has("map_plane_width")
 		and not prod_uniform_names.has("use_local_t")
 		and not prod_uniform_names.has("local_t"),
-		"production SKY shader remains untouched by campaign map atmosphere and local clock uniforms")
+		"production SKY shader remains untouched by campaign map atmosphere, orientation and local clock uniforms")
+
+	# (d) Contested world & battle map planet night lights: zero pinpoint/quantized static dots, integrated cloud-masked glow.
+	_check(not MapShaders.PLANET.contains("step(0.74, mn3(")
+		and not MapShaders.briefing_world().contains("step(0.74, mn3(")
+		and MapShaders.briefing_world().contains("city_halo")
+		and MapShaders.briefing_world().contains("city_limb")
+		and MapShaders.briefing_world().contains("under_cloud")
+		and MapShaders.briefing_clouds().contains("mix(0.55, 0.74, day)"),
+		"campaign map planet shaders replace binary pinpoint specks with integrated cloud-masked night glow")
+	_check(not PL.BAKE_BODY.contains("hh(floor(d * 900.0))")
+		and PL.BAKE_BODY.contains("artery_ridge")
+		and PL.BOARD_SURFACE.contains("city_blur")
+		and PL.BOARD_SURFACE.contains("city_limb")
+		and PL.BOARD_SURFACE.contains("cloud_diff")
+		and PL.SPHERE.contains("city_blur")
+		and PL.SPHERE.contains("city_limb")
+		and PL.SPHERE.contains("cloud_diff"),
+		"battle map planet shaders (BAKE_BODY, BOARD_SURFACE, SPHERE) replace quantized dot static with integrated scatter and cloud occlusion")
 
 
 func _run() -> void:

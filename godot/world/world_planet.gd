@@ -631,9 +631,21 @@ void fragment() {
 	vec3 hv = normalize(l + v);
 	float sp = max(dot(mix(n, nb, 0.35), hv), 0.0);
 	col += vec3(1.0, 0.95, 0.86) * glint * ocean * (1.0 - cloud) * pow(sp, 260.0) * 1.1 * day;
-	// night side: city lights and lava
+	// night side: integrated metropolitan basins with atmospheric scatter, cloud occlusion, limb fade, and lava
 	float night = (1.0 - smoothstep(-0.2, 0.06, ndl));
-	col += city * b.g * night * 0.85 * (1.0 - cloud * 0.7);
+	float city_night = 1.0 - smoothstep(-0.24, 0.02, ndl);
+	if (has_tex > 0.5 && city_night > 0.001) {
+		float ndv = clamp(dot(n, v), 0.0, 1.0);
+		float city_limb = smoothstep(0.10, 0.52, ndv);
+		float halo_limb = smoothstep(0.05, 0.38, ndv);
+		float city_blur = bp_sample(tex_b, d, min(lod + 2.2, 10.0)).g;
+		float city_core = smoothstep(0.18, 0.88, b.g) * (1.0 - smoothstep(0.16, 0.68, cloud));
+		float city_scatter = smoothstep(0.03, 0.52, max(b.g * 0.65, city_blur)) * (1.0 - smoothstep(0.42, 0.92, cloud) * 0.72);
+		float cloud_diff = city_blur * smoothstep(0.14, 0.52, cloud) * (1.0 - smoothstep(0.55, 0.95, cloud)) * 0.34;
+		vec3 glow_core = city * city_core * city_limb * 0.72;
+		vec3 glow_halo = (city * vec3(0.84, 0.58, 0.37)) * (city_scatter * 0.30 + cloud_diff) * halo_limb;
+		col += (glow_core + glow_halo) * city_night;
+	}
 	// lava glows by its heat (issue 1939): deep ember red at the cooling edges, orange, then a yellow-white core
 	vec3 hot = mix(lava_col * vec3(0.6, 0.25, 0.3), lava_col, smoothstep(0.08, 0.45, b.a));
 	hot = mix(hot, vec3(1.0, 0.86, 0.6), smoothstep(0.55, 0.95, b.a) * 0.8);
@@ -1104,10 +1116,19 @@ void fragment() {
 			alb = mix(alb, cc * 1.05, (1.0 - smoothstep(0.0, 0.012, h - sea)) * 0.5);
 			// fine hills and valleys in the relief too, so raking light finds ground everywhere, not only on the ridges
 			relief = 0.45 + e * 0.3 + ridge * 0.3 + (grain - 0.5) * 0.2 * smoothstep(0.0, 0.03, h - sea);
-			// cities: hive sprawl along coasts and in clusters (a contested, crowded world)
-			float coast = (1.0 - smoothstep(0.0, 0.08, h - sea));
-			float cl = smoothstep(0.55, 0.8, fb(q * 18.0 + 2.0, 4)) * (0.4 + coast);
-			lights = clamp(cl * (1.0 - smoothstep(0.6, 0.75, lat)) * (0.6 + 0.6 * hh(floor(d * 900.0))), 0.0, 1.0);
+			// cities: soft connected metropolitan basins and coastal arterial sprawl (continuous multi-scale field, no quantized static dots)
+			float coast = 1.0 - smoothstep(0.0, 0.075, h - sea);
+			float lowland = 1.0 - smoothstep(0.22, 0.58, e);
+			float lat_band = 1.0 - smoothstep(0.52, 0.74, lat);
+			float habitable = (0.32 * lowland + 0.68 * coast) * lowland * lat_band;
+			vec3 uw = vec3(fb(q * 3.2 + 13.0, 3), fb(q * 3.2 + 29.0, 3), fb(q * 3.2 + 47.0, 3)) - 0.5;
+			float basin_raw = fb(q * 5.0 + uw * 0.9 + 2.0, 4);
+			float basin = smoothstep(0.44, 0.62, basin_raw);
+			float artery_ridge = 1.0 - abs(fb(q * 10.5 + uw * 1.1 + 7.0, 4) * 2.0 - 0.94);
+			float artery = smoothstep(0.84, 0.985, artery_ridge) * smoothstep(0.38, 0.56, basin_raw);
+			float core_med = smoothstep(0.46, 0.64, fb(q * 14.0 + uw * 0.7 + 19.0, 4));
+			float core_fine = smoothstep(0.36, 0.58, fb(q * 28.0 + uw * 0.5 + 37.0, 3));
+			lights = clamp(habitable * (basin * 0.30 + artery * 0.40 + basin * core_med * (0.45 + 0.55 * core_fine) * 0.95), 0.0, 1.0);
 		}
 		// Latitude in radians keeps the cap's edge soft instead of pinching at the poles.
 		float ice = smoothstep(1.05, 1.40, asin(clamp(lat, 0.0, 1.0)) + (fb(q * 6.0, 3) - 0.5) * 0.1);
@@ -1404,9 +1425,21 @@ void fragment() {
 			}
 		}
 	}
-	// night side: city lights and lava
+	// night side: integrated metropolitan basins with atmospheric scatter, cloud occlusion, limb fade, and lava
 	float night = (1.0 - smoothstep(-0.18, 0.08, ndl));
-	col += city * b.g * night * 0.9 * (1.0 - b.r * 0.7);
+	float city_night = 1.0 - smoothstep(-0.24, 0.02, ndl);
+	if (has_tex > 0.5 && city_night > 0.001) {
+		float ndv = clamp(dot(N, V), 0.0, 1.0);
+		float city_limb = smoothstep(0.10, 0.52, ndv);
+		float halo_limb = smoothstep(0.05, 0.38, ndv);
+		float city_blur = textureGrad(tex_b, uv_of(ds), gx * 4.0, gy * 4.0).g;
+		float city_core = smoothstep(0.18, 0.88, b.g) * (1.0 - smoothstep(0.16, 0.68, b.r));
+		float city_scatter = smoothstep(0.03, 0.52, max(b.g * 0.65, city_blur)) * (1.0 - smoothstep(0.42, 0.92, b.r) * 0.72);
+		float cloud_diff = city_blur * smoothstep(0.14, 0.52, b.r) * (1.0 - smoothstep(0.55, 0.95, b.r)) * 0.34;
+		vec3 glow_core = city * city_core * city_limb * 0.76;
+		vec3 glow_halo = (city * vec3(0.84, 0.58, 0.37)) * (city_scatter * 0.32 + cloud_diff) * halo_limb;
+		col += (glow_core + glow_halo) * city_night;
+	}
 	col += lava_col * b.a * (0.25 + night * 1.2);
 	// the lit limb glows with the atmosphere
 	float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);

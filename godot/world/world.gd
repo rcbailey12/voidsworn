@@ -585,30 +585,29 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	var raw_cam_dir: Variant = opts.get("cam_dir", Vector3(0.0, 0.79, 0.62))
 	var cam_dir: Vector3 = raw_cam_dir if raw_cam_dir is Vector3 else Vector3(0.0, 0.79, 0.62)
 	cam_dir = cam_dir.normalized() if cam_dir.length_squared() > 1e-6 else Vector3(0.0, 0.79, 0.62).normalized()
-	var fwd := -cam_dir
-	var right := fwd.cross(Vector3.UP)
-	right = right.normalized() if right.length_squared() > 1e-6 else Vector3.RIGHT
-	var up := right.cross(fwd).normalized()
-	var grng := RandomNumberGenerator.new()
-	grng.seed = hash("%d|%d|map-sky" % [int(setting["seed"]), stage])
-	var tan_y := tan(deg_to_rad(fov * 0.5))
-	var tan_x := tan_y * (16.0 / 9.0)
-	# Issue 3114 Run 2: recess P1 deeper in the open upper-left sky along the diagonal galactic plane,
-	# wider and softer so it blends into the sector nebula instead of reading as a small crisp sticker.
-	var gal_dir_world := (fwd + right * (grng.randf_range(-0.24, -0.08) * tan_x) + up * (grng.randf_range(0.54, 0.66) * tan_y)).normalized()
-	var gal_roll_deg := grng.randf_range(-32.0, -14.0)
-	var gal_width_deg := grng.randf_range(15.5, 18.0)
-	# Keep the sky shader's Hollow Sun in the upper reflection hemisphere, well outside the downward map frustum:
-	# zero duplicate 2D sun on screen and zero visible geodesic cost, while cubemap reflections keep stage 1/2/3 warmth.
-	var hs_dir_world := Vector3(0.55, 0.68, 0.48).normalized()
 	var map_dict: Dictionary = run["map"] if run.get("map") is Dictionary else {}
 	var region := String(opts.get("region", map_dict.get("region", "")))
 	var deep_region := region == "deep"
+	var edges_val: Variant = map_dict.get("edges", [])
+	var default_layout_hash: int = edges_val.hash() if edges_val is Array else 0
+	var layout_hash := int(opts.get("layout_seed", default_layout_hash))
+	# Issue 3114 Run 3: per-sector and per-seed sky orientation + curated galaxy composition
+	# (varied baked neb_tex yaw/pitch/roll, distinct galactic plane angle/height, and distinct
+	# galaxy slot/tilt/aspect/scale or clean dust-veiled/omitted sky per sector).
+	var comp: Dictionary = SKY.campaign_map_sky_composition(int(setting["seed"]), stage, region, layout_hash, setting, cam_dir, fov)
+	var companion := String(opts.get("companion", comp["companion"]))
+	var gal_dir_world: Vector3 = opts["gal_dir_world"] if opts.get("gal_dir_world") is Vector3 else comp["gal_dir_world"]
+	var gal_roll_deg := float(opts.get("gal_roll_deg", comp["gal_roll_deg"]))
+	var gal_width_deg := float(opts.get("gal_width_deg", comp["gal_width_deg"]))
+	var gal_aspect := float(opts.get("gal_aspect", comp["gal_aspect"]))
+	# Keep the sky shader's Hollow Sun in the upper reflection hemisphere, well outside the downward map frustum:
+	# zero duplicate 2D sun on screen and zero visible geodesic cost, while cubemap reflections keep stage 1/2/3 warmth.
+	var hs_dir_world := Vector3(0.55, 0.68, 0.48).normalized()
 	var sun_glow_stage := 0.48 if stage == 1 else (0.76 if stage == 2 else 1.0)
 	_sky_preview_cfg = {}
 	_sky_player_cfg = {
 		"stage": stage,
-		"companion": "P1",
+		"companion": companion,
 		"star_style": "STB",
 		"quality": shader_q,
 		"reduce_motion": bool(opts.get("reduce_motion", false)),
@@ -620,19 +619,24 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 		"gal_roll_deg": gal_roll_deg,
 		"gal_width_deg": gal_width_deg,
 		"gal_width_max_deg": 20.0,
-		"gal_gain": float(opts.get("gal_gain", 0.48)),
+		"gal_aspect": gal_aspect,
+		"gal_gain": float(opts.get("gal_gain", comp["gal_gain"])),
 		"hs_dir_world": hs_dir_world,
 		"map_cohesion": 0.0 if deep_region else float(opts.get("map_cohesion", 1.0)),
 		"map_sun_glow": float(opts.get("map_sun_glow", sun_glow_stage * (0.55 if deep_region else 1.0))),
-		"map_gal_soft": float(opts.get("map_gal_soft", 0.85)),
+		"map_gal_soft": float(opts.get("map_gal_soft", comp["map_gal_soft"])),
 		"map_neb_c1": setting["c1"],
 		"map_neb_c2": setting["c2"],
 		"map_neb_c3": setting["c3"],
+		"map_neb_rot": opts["map_neb_rot"] if opts.get("map_neb_rot") is Basis else comp["map_neb_rot"],
+		"map_plane_n": opts["map_plane_n"] if opts.get("map_plane_n") is Vector4 else comp["map_plane_n"],
+		"map_plane_width": float(opts.get("map_plane_width", comp["map_plane_width"])),
 		"use_local_t": bool(opts.get("use_local_t", true)),
 		"local_t": float(opts.get("local_t", 0.0)),
 	}
 	_make_sky(env, bool(opts.get("bake", true)))
 	var lm := _configure_sky(_sky_player_cfg)
+	lm["map_sky_comp"] = comp
 	if _sky_mat != null:
 		_sky_mat.set_shader_parameter("neb_gain", 0.0 if deep_region else float(opts.get("neb_gain", 1.0)))
 		var map_star_k := float(_sky_mat.get_shader_parameter("star_k")) * 1.38
@@ -844,9 +848,10 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 
 
 func has_player_sky() -> bool:
+	var wants_gal := String(_sky_player_cfg.get("companion", "")) == "P1"
 	return not _sky_player_cfg.is_empty() and _sky_preview_cfg.is_empty() and _sky_mat != null \
 		and _sky_mat.shader.code == SKY.SKY_PREVIEW and float(_sky_mat.get_shader_parameter("hs_enabled")) > 0.5 \
-		and float(_sky_mat.get_shader_parameter("gal_enabled")) > 0.5
+		and (not wants_gal or float(_sky_mat.get_shader_parameter("gal_enabled")) > 0.5)
 
 
 func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> void:
@@ -987,6 +992,11 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	_sky_mat.set_shader_parameter("map_neb_c1", raw_c1 if raw_c1 is Vector3 else Vector3.ZERO)
 	_sky_mat.set_shader_parameter("map_neb_c2", raw_c2 if raw_c2 is Vector3 else Vector3.ZERO)
 	_sky_mat.set_shader_parameter("map_neb_c3", raw_c3 if raw_c3 is Vector3 else Vector3.ZERO)
+	var raw_neb_rot: Variant = cfg.get("map_neb_rot", Basis.IDENTITY)
+	_sky_mat.set_shader_parameter("map_neb_rot", raw_neb_rot if raw_neb_rot is Basis else Basis.IDENTITY)
+	var raw_plane_n: Variant = cfg.get("map_plane_n", Vector4.ZERO)
+	_sky_mat.set_shader_parameter("map_plane_n", raw_plane_n if raw_plane_n is Vector4 else Vector4.ZERO)
+	_sky_mat.set_shader_parameter("map_plane_width", float(cfg.get("map_plane_width", 0.16)))
 	_sky_mat.set_shader_parameter("use_local_t", 1.0 if bool(cfg.get("use_local_t", false)) else 0.0)
 	_sky_mat.set_shader_parameter("local_t", float(cfg.get("local_t", 0.0)))
 

@@ -186,8 +186,11 @@ void vertex() { lp = VERTEX; wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz; wp = (
 void fragment() {
 	vec3 p = normalize(lp);
 	int o = q > 0.5 ? 6 : 4;
-	float dark = smoothstep(0.05, -0.3, dot(normalize(wn), normalize(sun_pos - wp)));   // the night side
+	float dark = 1.0 - smoothstep(-0.3, 0.05, dot(normalize(wn), normalize(sun_pos - wp)));   // the night side
 	float city = 0.0;
+	float city_halo = 0.0;
+	float land_k = 0.0;
+	float cloud_k = 0.0;
 	vec3 s = p * 2.3 + seed;
 	vec3 col; float rough = 0.85; vec3 em = vec3(0.0);
 	if (kind > 1.5 && kind < 2.5) {
@@ -201,10 +204,23 @@ void fragment() {
 		float det = mfbm(p * 11.0 + seed, o);
 		if (kind > 0.5 && kind < 1.5) {
 			float land = smoothstep(0.49, 0.53, h);
-			city = land * step(0.74, mn3(p * 46.0 + seed)) * smoothstep(0.55, 0.62, det + 0.2);
+			float coast = 1.0 - smoothstep(0.0, 0.08, max(h - 0.50, 0.0));
+			float lowland = 1.0 - smoothstep(0.57, 0.66, h);
+			float lat_band = 1.0 - smoothstep(0.38, 0.68, p.y * p.y);
+			float habitable = land * lat_band * clamp(coast * 0.82 + lowland * 0.48, 0.0, 1.0);
+			vec3 uw = vec3(mfbm(p * 3.0 + seed + 3.1, 3), mfbm(p * 3.0 + seed + 9.7, 3), mfbm(p * 3.0 + seed + 17.3, 3)) - 0.5;
+			float basin_raw = mfbm(p * 4.4 + uw * 0.7 + seed + 5.2, 4);
+			float basin = smoothstep(0.44, 0.62, basin_raw);
+			float artery_n = 1.0 - abs(mfbm(p * 8.2 + uw * 0.85 + seed + 13.7, 4) * 2.0 - 0.94);
+			float artery = smoothstep(0.84, 0.985, artery_n) * smoothstep(0.38, 0.56, basin_raw);
+			float sprawl = smoothstep(0.46, 0.64, mfbm(p * 11.5 + uw * 0.5 + seed + 23.1, 4));
+			float cl = smoothstep(0.5, 0.75, mfbm(p * 3.2 + vec3(TIME * 0.004, 0.0, seed), o));
+			land_k = land;
+			cloud_k = cl;
+			city_halo = habitable * clamp(basin * 0.75 + artery * 0.45, 0.0, 1.0);
+			city = habitable * clamp(basin * sprawl * 0.92 + artery * 0.48, 0.0, 1.0);
 			col = mix(b, mix(a, a * 0.6, det), land);
 			rough = mix(0.3, 0.9, land);
-			float cl = smoothstep(0.5, 0.75, mfbm(p * 3.2 + vec3(TIME * 0.004, 0.0, seed), o));
 			col = mix(col, vec3(0.92), cl * 0.75);
 			col = mix(col, vec3(0.95), smoothstep(0.78, 0.9, abs(p.y)));
 		} else if (kind > 2.5 && kind < 3.5) {
@@ -224,7 +240,13 @@ void fragment() {
 	ROUGHNESS = rough;
 	SPECULAR = 0.3;
 	float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + vec3(1.0, 0.72, 0.38) * city * dark * night * 2.4;
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float city_limb = smoothstep(0.12, 0.56, ndv);
+	float halo_limb = smoothstep(0.06, 0.42, ndv);
+	float clear_sky = 1.0 - smoothstep(0.16, 0.66, cloud_k);
+	float halo_sky = 1.0 - smoothstep(0.40, 0.90, cloud_k) * 0.72;
+	vec3 city_glow = vec3(1.0, 0.68, 0.34) * city * clear_sky * city_limb * 1.15 + vec3(0.84, 0.42, 0.14) * city_halo * halo_sky * halo_limb * 0.46;
+	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + city_glow * dark * night;
 }
 """
 
@@ -679,25 +701,34 @@ void fragment() {
 	if (dot(world - cut_origin, cut_normal) * cut_side < 0.0) discard;
 """)
 
-# Issue 3114 Run 2: unshaded Hollow-Sun-grounded surface for the contested world landmark.
+# Issue 3114 Run 2/3: unshaded Hollow-Sun-grounded surface for the contested world landmark.
 # Patches PLANET to give a crisp sunlit crescent facing sun_pos, warm twilight terminator scatter,
-# deep shadowed night side melting into the sector nebula backdrop (neb_amb), and sun-facing limb only.
+# deep shadowed night side melting into the sector nebula backdrop (neb_amb), sun-facing limb only,
+# and physically integrated coastal/arterial night-side basins masked through the synchronized cloud deck.
 static func briefing_world() -> String:
 	var code := PLANET
 	code = code.replace("render_mode shadows_disabled;", "render_mode unshaded, cull_back, shadows_disabled, fog_disabled;")
 	code = code.replace("uniform float night = 1.0;", """uniform vec3 sun_col : source_color = vec3(1.0, 0.76, 0.54);
 uniform vec3 neb_amb : source_color = vec3(0.08, 0.10, 0.16);
-uniform float night = 0.16;
+uniform float cloud_seed = 11.0;
+uniform float cloud_cover = 0.48;
+uniform float night = 0.26;
 uniform float light = 1.65;""")
-	code = code.replace("float city = 0.0;", "float city = 0.0; float land_k = 0.0; float cloud_k = 0.0;")
+	code = code.replace("float cl = smoothstep(0.5, 0.75, mfbm(p * 3.2 + vec3(TIME * 0.004, 0.0, seed), o));", """float cn = mfbm(p * 3.0 + vec3(TIME * 0.006, 0.0, cloud_seed) + mfbm(p * 6.0 + cloud_seed, 3) * 0.5, q > 0.5 ? 5 : 3);
+			float cl = smoothstep(1.0 - cloud_cover, 1.0 - cloud_cover + 0.25, cn);""")
 	code = code.replace("""			col = mix(col, vec3(0.92), cl * 0.75);
-			col = mix(col, vec3(0.95), smoothstep(0.78, 0.9, abs(p.y)));""", """			land_k = land; cloud_k = cl;
-			col = mix(col, vec3(0.26, 0.29, 0.33), cl * 0.62);""")
+			col = mix(col, vec3(0.95), smoothstep(0.78, 0.9, abs(p.y)));""", """			col = mix(col, vec3(0.26, 0.29, 0.33), cl * 0.62);""")
 	code = code.replace("""	ALBEDO = col;
 	ROUGHNESS = rough;
 	SPECULAR = 0.3;
 	float f = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + vec3(1.0, 0.72, 0.38) * city * dark * night * 2.4;""", """	vec3 N = normalize(wn);
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float city_limb = smoothstep(0.12, 0.56, ndv);
+	float halo_limb = smoothstep(0.06, 0.42, ndv);
+	float clear_sky = 1.0 - smoothstep(0.16, 0.66, cloud_k);
+	float halo_sky = 1.0 - smoothstep(0.40, 0.90, cloud_k) * 0.72;
+	vec3 city_glow = vec3(1.0, 0.68, 0.34) * city * clear_sky * city_limb * 1.15 + vec3(0.84, 0.42, 0.14) * city_halo * halo_sky * halo_limb * 0.46;
+	EMISSION = em * (0.35 + 0.65 * dark) + atmo * pow(f, 4.0) * 0.18 + city_glow * dark * night;""", """	vec3 N = normalize(wn);
 	vec3 L_raw = sun_pos - wp;
 	vec3 L = dot(L_raw, L_raw) > 1e-6 ? normalize(L_raw) : vec3(1.0, 0.0, 0.0);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - wp);
@@ -713,9 +744,17 @@ uniform float light = 1.65;""")
 	float ocean_glint = pow(max(dot(N, H), 0.0), 48.0) * (1.0 - land_k) * (1.0 - cloud_k * 0.75) * day;
 	lit += sun_col * ocean_glint * 0.12;
 	vec3 night_floor = col * max(neb_amb, vec3(0.012, 0.016, 0.024)) * 0.10;
-	float dark_side = 1.0 - smoothstep(-0.18, 0.06, ndl);
-	vec3 cities = vec3(1.0, 0.72, 0.36) * city * dark_side * night * 1.35;
-	float fres = 1.0 - clamp(dot(N, V), 0.0, 1.0);
+	float dark_side = 1.0 - smoothstep(-0.24, 0.02, ndl);
+	float ndv = clamp(dot(N, V), 0.0, 1.0);
+	float city_limb = smoothstep(0.12, 0.56, ndv);
+	float halo_limb = smoothstep(0.06, 0.42, ndv);
+	float clear_sky = 1.0 - smoothstep(0.16, 0.66, cloud_k);
+	float halo_sky = 1.0 - smoothstep(0.40, 0.90, cloud_k) * 0.72;
+	float under_cloud = smoothstep(0.14, 0.52, cloud_k) * (1.0 - smoothstep(0.56, 0.94, cloud_k)) * 0.32;
+	vec3 city_core_col = vec3(1.0, 0.68, 0.34) * city * clear_sky * city_limb * 0.92;
+	vec3 city_halo_col = vec3(0.84, 0.42, 0.14) * city_halo * (halo_sky * 0.38 + under_cloud) * halo_limb;
+	vec3 cities = (city_core_col + city_halo_col) * dark_side * night;
+	float fres = 1.0 - ndv;
 	float sun_rim = smoothstep(-0.20, 0.42, ndl);
 	vec3 limb = mix(atmo, sun_col, 0.32) * pow(max(fres, 0.0), 3.6) * sun_rim * 0.75;
 	vec3 shadow_melt = neb_amb * pow(max(fres, 0.0), 4.5) * (1.0 - sun_rim) * 0.06;
@@ -750,9 +789,9 @@ void vertex() {
 	float day = smoothstep(-0.12, 0.28, ndl);
 	float lam = max(ndl, 0.0);
 	vec3 day_col = vec3(0.32, 0.34, 0.37) * sun_col * (0.06 + 0.94 * lam) * day;
-	vec3 night_col = max(neb_amb, vec3(0.01, 0.014, 0.02)) * 0.06;
+	vec3 night_col = max(neb_amb, vec3(0.01, 0.014, 0.02)) * 0.045;
 	ALBEDO = (day_col + night_col) * light;
-	ALPHA = c * mix(0.24, 0.72, day);""")
+	ALPHA = c * mix(0.55, 0.74, day);""")
 	return code
 
 static func hollow_rock() -> String:
