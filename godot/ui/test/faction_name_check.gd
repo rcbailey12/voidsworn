@@ -132,10 +132,14 @@ func _run() -> void:
 		for s in vals:
 			if says_retired(s):
 				jbad.append(path + ": " + s.left(80))
-			if s.begins_with("Placeholder:"):
+			if is_placeholder(s):
 				pbad.append(path + ": " + s.left(80))
 	_check(js.size() > 3 and jbad.is_empty(), "no data table text says a retired faction name (%d files, %d hits %s)" % [js.size(), jbad.size(), str(jbad.slice(0, 5))])
 	_check(pbad.is_empty(), "no data value starts with Placeholder: (%d hits %s)" % [pbad.size(), str(pbad.slice(0, 5))])
+	_check(is_placeholder(" Placeholder: unfinished")
+		and is_placeholder("Placeholder: unfinished")
+		and not is_placeholder("Actual text"),
+		"placeholder guard trims leading whitespace before checking prefix")
 	# scenes
 	var sc: Array = []
 	_files("res://", ["tscn", "tres"], sc)
@@ -148,6 +152,10 @@ func _run() -> void:
 	_check(sbad.is_empty(), "no scene text says a retired faction name (%d files, %d hits)" % [sc.size(), sbad.size()])
 	print("faction_name_check: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)
+
+
+static func is_placeholder(s: String) -> bool:
+	return s.strip_edges().begins_with("Placeholder:")
 
 
 func _init() -> void:
