@@ -2,8 +2,8 @@
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
   "fac": "deathless",
   "arc": "The Homecoming",
-  "charge": "Recover the scattered Lattice cores, guard the siphon corridors, and ignite Ardent's successor at the heart of the dead system.",
-  "prior_loss": "The Archive logs an earlier Homecoming attempt without listing your failure code, a rare gesture of restraint.",
+  "charge": "Recover the scattered cores and ignite Ardent's successor at the dead system's heart.",
+  "prior_loss": "The Archive logs your prior attempt without its failure code, a rare restraint.",
   "prior_win": "",
   "beats": {
     "1": {
@@ -13,15 +13,16 @@
         "rival_line": "",
         "skim": "",
         "text": [
-          "Your fleet cycles awake on schedule, chassis by chassis, just as Eclipse has done every century since Ardent collapsed. The Archive tracks all six cores: Kovar is ours, Calyx feeds the Chorus, and four remain in contested hands. The stellar frame waits dark.",
-          "One urgent alert breaks the routine. An outer siphon relay was boarded before your jump, its keeper's chassis carefully stripped for its access ciphers. The keeper's last clean Archive stamp is eight years old. {rival} took the codes. {rival_deed} Pursue now, before the ciphers spread, or repair and dissect what {he} left behind. Your Shades and Umbras wait on the order."
+          "Your fleet cycles awake on schedule. Kovar is ours, Calyx feeds the Chorus, and four cores remain contested. The stellar frame waits dark.",
+          "An outer siphon relay was boarded and its keeper stripped for access ciphers by {rival}. {rival_deed}",
+          "Pursue now before the ciphers spread, or repair and dissect the stripped frame. Your Umbras await the order."
         ],
         "options": [
           {
             "k": "writ",
             "l": "Pursue immediately",
-            "s": "Combat routines sharpen: every captain gains 20 XP. {He} reads your high-burn intercept: Nemesis clock moves on 1.",
-            "out": "Your pursuit order streams to every hull. Behind you, the restored keeper wakes eight years short and asks why the fleet is armed.",
+            "s": "Every captain gains 20 XP. High-burn intercept moves the Nemesis clock on 1.",
+            "out": "Pursuit orders stream to every hull. Behind you, the restored keeper wakes eight years short.",
             "r": {
               "xp": 20,
               "nemClock": 1
@@ -33,9 +34,9 @@
           },
           {
             "k": "patient",
-            "l": "Repair and analyze the dismantled frame",
-            "s": "Repair swarms restore 15% hull across the fleet while your Umbras examine the tool marks.",
-            "out": "Your Umbras lay the stripped chassis across a quiet maintenance bay and trace every cut to find the cipher flaw.",
+            "l": "Repair and dissect the dismantled frame",
+            "s": "Every hull restores 15% while your Umbras trace the tool marks.",
+            "out": "Your Umbras lay the stripped chassis on deck and trace every cut to find a cipher flaw.",
             "r": {
               "healAll": 0.15
             },
@@ -51,9 +52,9 @@
         "rival_line": "open",
         "skim": "",
         "text": [
-          "The stolen siphon codes resurface across sector II as {rival}'s flagship broadcasts them openly, tripping Eclipse relay locks one by one.",
+          "Stolen siphon codes resurface across sector II as {rival} broadcasts them openly, tripping Eclipse relay locks one by one.",
           "{rival_line}",
-          "Directly beneath your jump lane hangs a sealed pre-collapse hull yard full of uncrewed mote frames. You could upload fresh copies from the Archive to crew them immediately, yet every active mind in the Archive is already running somewhere; running two copies of a living mind simultaneously is the single prohibition the Upload never broke.",
+          "Below your lane sits a sealed yard of uncrewed mote frames. Uploading duplicate living minds would crew them fast, breaking the Upload's one unbroken prohibition.",
           {
             "t": "Your Umbras isolated a checksum flaw buried inside the stolen codes.",
             "if": "flag:dd_patient"
@@ -61,15 +62,14 @@
           {
             "t": "{rival} anticipated your chase and already tagged your hull codes across {his} net.",
             "if": "flag:dd_writ"
-          },
-          "Choose whether to keep the Upload's one law or break it for extra hulls."
+          }
         ],
         "options": [
           {
             "k": "broke",
-            "l": "Break the law and upload duplicate minds",
-            "s": "An Eclipse mote joins your fleet. Nemesis clock moves on 1, and the Sector III guard frames will refuse your hail.",
-            "out": "The newly awakened mote crew checks the fleet roster, spots its own originals three hexes over, and cuts open comms completely.",
+            "l": "Break the law and upload duplicates",
+            "s": "An Eclipse mote joins your fleet. Nemesis clock moves on 1; Sector III guards refuse your hail.",
+            "out": "The awakened mote crew spots its own originals three hexes over and cuts open comms.",
             "r": {
               "ship": "d_scythe",
               "nemClock": 1
@@ -88,9 +88,9 @@
           },
           {
             "k": "flaw",
-            "l": "Trigger the checksum flaw (costs one spare refit)",
-            "s": "Every stolen relay slams shut in front of {his} fleet: Nemesis weakness revealed and Nemesis clock back 1.",
-            "out": "Half a dozen hijacked arrays lock {his} fleet out at once, scattering {his} pickets. You leave the uncrewed yard dark behind you.",
+            "l": "Trigger the checksum flaw (1 spare refit)",
+            "s": "Stolen relays slam shut: Nemesis weakness revealed and Nemesis clock back 1.",
+            "out": "Six hijacked arrays lock {his} fleet out at once, scattering {his} pickets as you leave the yard dark.",
             "r": {
               "payMod": 1,
               "nemIntel": 1,
