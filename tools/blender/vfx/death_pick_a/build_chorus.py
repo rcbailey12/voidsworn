@@ -464,12 +464,14 @@ def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane):
         bpy.context.scene.collection.objects.link(ob)
         ob.data.materials.append(mat)
 
-        start_r = sr.uniform(0.04, 0.16)
-        # Keep ~40% of chitin & bone fragments tumbling across inner/mid radii (breaks hollow ring cleanly).
+        # Start plates/bone chunks already rupturing across the opening hull footprint (f00 >= 58% framing),
+        # while preserving crisp outward burst travel through f01..f14 and zero border clipping through f15.
         if i % 5 in (0, 2):
-            end_r = min(0.92, sr.uniform(0.22, 0.74) * r_mult)
+            start_r = min(0.58, sr.uniform(0.16, 0.48) * r_mult)
+            end_r = min(0.94, max(start_r + 0.24, sr.uniform(0.44, 0.82) * r_mult))
         else:
-            end_r = min(1.52, sr.uniform(0.76, 1.42) * r_mult)
+            start_r = min(0.96, sr.uniform(0.38, 0.80) * r_mult)
+            end_r = min(1.42, max(start_r + 0.32, sr.uniform(0.92, 1.36) * r_mult))
         delay = sr.uniform(0.0, 0.10)
         u = max(0.0, min(1.0, (t - delay * 0.45) / max(0.2, 1.0 - delay * 0.45)))
         udrag = (1.0 - math.exp(-2.45 * u)) / (1.0 - math.exp(-2.45))
@@ -481,9 +483,9 @@ def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane):
             sr.uniform(0.0, math.tau) + sr.uniform(-3.8, 3.8) * u,
             sr.uniform(0.0, math.tau) + sr.uniform(-4.2, 4.2) * u,
         )
-        # Grow rapidly on early rupture, tumble richly at peak, then shrink/scatter cleanly through f12..f15.
+        # Bold fractured chunks on opening rupture, tumble richly at peak, then shrink/scatter cleanly through f12..f15.
         late_fade = 1.0 if u < 0.62 else max(0.26, 1.0 - ((u - 0.62) / 0.38) ** 1.35 * 0.74)
-        sc_k = (0.64 + 0.46 * min(1.0, t * 2.8)) * late_fade
+        sc_k = (0.80 + 0.30 * min(1.0, t * 2.8)) * late_fade
         ob.scale = (sc_k, sc_k, sc_k)
         solids.append(ob)
         rough_map[ob.name] = r_val
@@ -504,8 +506,8 @@ def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane):
         ob = bpy.data.objects.new(me.name, me)
         bpy.context.scene.collection.objects.link(ob)
         ob.data.materials.append(mat_membrane)
-        rr = mr.uniform(0.08, 0.28) + mr.uniform(0.28, 0.94) * r_mult * drag
-        rr = min(1.42, rr)
+        start_m = min(0.72, mr.uniform(0.18, 0.56) * r_mult)
+        rr = min(1.36, start_m + mr.uniform(0.30, 0.74) * r_mult * drag)
         ob.location = (math.cos(ang) * rr, math.sin(ang) * rr, mr.uniform(0.04, 0.26))
         ob.rotation_euler = (
             mr.uniform(-0.7, 0.7) + 1.5 * t,
@@ -513,7 +515,7 @@ def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane):
             mr.uniform(0.0, math.tau) + 0.9 * t,
         )
         late_m = 1.0 if t < 0.58 else max(0.16, 1.0 - ((t - 0.58) / 0.42) ** 1.3 * 0.84)
-        sc_k = (0.64 + 0.46 * math.sin(min(1.0, t * 1.6) * math.pi * 0.5)) * late_m
+        sc_k = (0.76 + 0.34 * math.sin(min(1.0, t * 1.6) * math.pi * 0.5)) * late_m
         ob.scale = (max(0.16, sc_k), max(0.16, sc_k), max(0.16, sc_k))
         solids.append(ob)
         rough_map[ob.name] = 0.12
@@ -802,15 +804,16 @@ def build_scene_for_inspection(asset_key: str = ASSET_RUPTURE, cpu_fast: bool = 
 
         if asset_key == ASSET_RUPTURE:
             solids, rmap = _build_rupture_frame_geometry(t, *materials)
-            vol_ctrl["spread"].outputs[0].default_value = 0.40 + 0.94 * (1.0 - (1.0 - t) ** 2.15)
-            # Peak visceral cloud around f04..f08, then thin and dissipate smoothly through f15!
-            env_den = math.sin(min(1.0, t * 1.18 + 0.12) * math.pi)
+            # Wide opening breach envelope (f00 >= 58% longest-axis framing) expanding crisply through f01..f14.
+            vol_ctrl["spread"].outputs[0].default_value = 1.00 + 0.34 * (1.0 - (1.0 - t) ** 1.85)
+            # Bold opening rupture cloud at f00, surging to peak density at f03..f06, then dissipating smoothly through f15.
+            env_den = math.sin(min(1.0, t * 1.08 + 0.22) * math.pi)
             vol_ctrl["den"].outputs[0].default_value = max(
-                0.45, 8.6 * (0.28 + 0.72 * max(0.0, env_den)) * max(0.06, 1.0 - 0.90 * (t ** 1.85))
+                0.28, 8.8 * (0.30 + 0.70 * max(0.0, env_den)) * max(0.03, 1.0 - 0.96 * (t ** 1.80))
             )
-            vol_ctrl["em"].outputs[0].default_value = max(0.18, 16.5 * math.exp(-2.45 * t))
-            vol_ctrl["w"].outputs[0].default_value = 2.3 + t * 4.8
-            lights[-1].data.energy = max(25.0, 580.0 * math.exp(-2.6 * t))
+            vol_ctrl["em"].outputs[0].default_value = max(0.14, 16.5 * math.exp(-2.35 * t))
+            vol_ctrl["w"].outputs[0].default_value = 2.3 + t * 5.2
+            lights[-1].data.energy = max(20.0, 580.0 * math.exp(-2.5 * t))
         else:
             mball_res = 0.075 if cpu_fast else 0.036
             solids, rmap = _build_ichor_frame_geometry(t, mball_res, *materials)

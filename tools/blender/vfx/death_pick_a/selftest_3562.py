@@ -220,7 +220,7 @@ def check_fast_cpu_sanity_renders():
             ("death_hullbreaker_core", lambda: build_hullbreaker.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[5])),
             ("death_eclipse_void", lambda: build_eclipse.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
             ("death_glasswright_shatter", lambda: build_glasswright.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[4])),
-            ("death_chorus_rupture", lambda: build_chorus.run("death_chorus_rupture", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
+            ("death_chorus_rupture", lambda: build_chorus.run("death_chorus_rupture", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5])),
             ("death_chorus_ichor", lambda: build_chorus.run("death_chorus_ichor", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
             ("death_meridian_arc_blast", lambda: build_meridian.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[4])),
         ]
@@ -242,6 +242,29 @@ def check_fast_cpu_sanity_renders():
                     aux = tmp / asset_key / f"{ch}_{idx:02d}.png"
                     if not aux.is_file():
                         raise AssertionError(f"{asset_key}: missing aux pass {aux.name}")
+            if asset_key == "death_chorus_rupture":
+                # Regression guard (PR #3596 Codex sol finding): opening f00 must fill >= 55% and < 96% with zero border touch.
+                img0_path = tmp / asset_key / "lit_00.png"
+                if not img0_path.is_file():
+                    raise AssertionError(f"{asset_key}: missing CPU sanity opening render {img0_path}")
+                arr0 = np.array(Image.open(img0_path).convert("RGBA"), dtype=np.uint8)
+                m0 = quality_gate.measure_frame(arr0)
+                if m0["max_alpha"] < 150 or m0["bbox_fill"] < 0.55 or m0["bbox_fill"] >= 0.96 or m0["area_fill"] < 0.08:
+                    raise AssertionError(
+                        f"{asset_key}: opening f00 framing out of bounds (need 0.55 <= bbox_fill < 0.96): {m0}"
+                    )
+                if m0["border_max_alpha"] != 0:
+                    raise AssertionError(f"{asset_key}: opening f00 touched tile border (need border_max_alpha == 0): {m0}")
+                for ch in ASSETS[asset_key]["channels"]:
+                    if ch in ("normal", "roughness"):
+                        aux0 = tmp / asset_key / f"{ch}_00.png"
+                        if not aux0.is_file():
+                            raise AssertionError(f"{asset_key}: missing opening aux pass {aux0.name}")
+                print(
+                    f"SANITY_FRAME {asset_key} f00: bbox={m0['bbox_fill']*100:.1f}% area={m0['area_fill']*100:.1f}% "
+                    f"maxA={m0['max_alpha']} borderA={m0['border_max_alpha']} luma95={m0['luma_p95']:.1f}",
+                    flush=True,
+                )
             results[asset_key] = dict(bbox=m["bbox_fill"], area=m["area_fill"], maxA=m["max_alpha"], borderA=m["border_max_alpha"])
             print(
                 f"SANITY_FRAME {asset_key}: bbox={m['bbox_fill']*100:.1f}% area={m['area_fill']*100:.1f}% "
