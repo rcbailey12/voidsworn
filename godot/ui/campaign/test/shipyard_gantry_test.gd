@@ -156,7 +156,7 @@ func _check_partial_repair(ship: Dictionary) -> void:
 	var rows := _preview_labels(_yard()).map(func(l): return l.get_meta("preview_row"))
 	var mark := _button("upgradeMk", uid)
 	var quote: Dictionary = C.preview_op("upgradeMk", uid)[0]
-	check(mark.text == "Mk II for " + C.numstr(quote["cost"]) and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote and disabled reason")
+	check(mark.text == "Hull to Mk II\n" + C.numstr(quote["cost"]) + " credits" and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote with unit and disabled reason")
 	repair.pressed.emit()
 	check(rows.size() == 1 and ship["hp"] == rows[0]["new"] and 9.0 - C.RUN["credits"] == rows[0]["cost"], "the partial repair matches its visible hover row and bill")
 
@@ -201,16 +201,14 @@ func _geometry() -> void:
 		# issue 3225 item 6 (RULEBOOK 9.8): the raw hull code is developer surface, shown only with --dev
 		check(not yard._bay_code.text.is_empty() and not yard._bay_code.visible, "ship code stays behind the dev flag (--dev)")
 		check(yard._roster.get_child_count() == C.RUN["fleet"].size(), "whole fleet reachable in roster at %s" % str(specimen))
-		check(yard.market_scroll.get_v_scroll_bar().max_value > yard.market_scroll.size.y, "long roster scrolls at %s" % str(specimen))
+		check(yard._fleet_scroll.get_h_scroll_bar().max_value > yard._fleet_scroll.size.x, "long roster scrolls at %s" % str(specimen))
 		check(bay.size.x > ui.px(200) and bay.size.y > ui.px(220), "bay gets useful room at %s: %s" % [str(specimen), str(bay)])
 		if not yard._compact:
-			check(screen.encloses(bay) and not bay.intersects(yard._inspector.get_global_rect()), "bay and inspector do not overlap at %s" % str(specimen))
-			# issue 3225 item 5: the rail and the inspector keep their own widths; the gantry gets the rest
-			var left_w: float = yard.market_scroll.get_parent().size.x
-			var insp_w: float = yard._inspector.size.x
-			check(bay.size.x > left_w and bay.size.x > insp_w and absf(left_w - yard.market_scroll.get_parent().custom_minimum_size.x) <= 1.0
-				and absf(insp_w - yard._inspector.custom_minimum_size.x) <= 1.0,
-				"gantry is the widest column at %s (rail %d, bay %d, inspector %d)" % [str(specimen), left_w, bay.size.x, insp_w])
+			check(screen.encloses(bay) and not bay.intersects(yard._inspector_panel.get_global_rect()), "bay and inspector do not overlap at %s" % str(specimen))
+			# R6 layout (issue 3352): inspector keeps its width and the gantry bay takes the remaining canvas
+			var insp_w: float = yard._inspector_panel.size.x
+			check(bay.size.x > insp_w and absf(insp_w - yard._inspector_panel.custom_minimum_size.x) <= 1.0,
+				"gantry is the widest column at %s (bay %d, inspector %d)" % [str(specimen), bay.size.x, insp_w])
 			var repair_box: Control = yard.repair_all.get_parent()
 			check(repair_box.size.x <= ui.px(310) + 1.0, "the fleet repair button keeps its own width at %s (%d px)" % [str(specimen), repair_box.size.x])
 		else:

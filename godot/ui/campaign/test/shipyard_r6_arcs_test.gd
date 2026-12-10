@@ -1,0 +1,384 @@
+extends SceneTree
+## Headless rules-verification check for Shipyard R6 (issue #3352).
+## Compares every drawn firing cone angle, overlap wedge, hex range ring, stat tile,
+## and labelled armament row directly against godot/rules/rules.gd (_in_arc_angle and
+## _wide_fixed_arc) and godot/rules/data/tables.json for Sunward Bastion (cathedral / V17_37)
+## and one multi-weapon hull of each other faction.
+
+const Campaign := preload("res://campaign/campaign.gd")
+const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
+const Tips := preload("res://ui/campaign/campaign_tips.gd")
+const Yard := preload("res://ui/campaign/shipyard.gd")
+const BattleAPI := preload("res://rules/battle_api.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
+
+const TEST_HULLS := [
+	{"fac": "voidsworn", "tpl": "cathedral", "expect_overlap": true, "expect_armor": "30%"},
+	{"fac": "voidsworn", "tpl": "ascendant", "expect_overlap": false, "expect_two_hex": true},
+	{"fac": "corsair", "tpl": "c_marauder", "expect_overlap": true},
+	{"fac": "hegemony", "tpl": "h_dominion", "expect_overlap": true},
+	{"fac": "ithar", "tpl": "i_song", "expect_overlap": false},
+	{"fac": "deathless", "tpl": "d_harvester", "expect_overlap": false},
+	{"fac": "chorus", "tpl": "b_razor", "expect_overlap": false},
+]
+
+var C := Campaign.new()
+var ui: CampaignUI
+var rules
+var tables: Dictionary = {}
+var fails := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var err := C.load_tables()
+	if not err.is_empty():
+		printerr("FAIL: load_tables: " + err)
+		quit(1)
+		return
+	var raw_tables = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	if not (raw_tables is Dictionary) or not (raw_tables.get("tables") is Dictionary):
+		printerr("FAIL: cannot parse tables.json")
+		quit(1)
+		return
+	tables = raw_tables["tables"]
+	rules = BattleAPI.RulesScript.new()
+	var rerr: String = rules.load_tables("res://rules/data/tables.json")
+	if not rerr.is_empty():
+		printerr("FAIL: rules.load_tables: " + rerr)
+		quit(1)
+		return
+
+	C.fixed_clock = true
+	C.seed_rng(3352)
+	C.newRun("vex", "voidsworn")
+	C.RUN["credits"] = 212
+	C.RUN["cpCap"] = 40
+	C.RUN["inventory"] = ["prow"]
+
+	# Build a test fleet containing Bastion (cathedral / V17_37) plus one hull of each other faction
+	C.RUN["fleet"].clear()
+	for spec in TEST_HULLS:
+		var sh: Dictionary = C.newShip(spec["tpl"])
+		sh["mods"] = []
+		sh["cap"]["perks"] = []
+		C.RUN["fleet"].append(sh)
+	C.RUN["flagUid"] = C.RUN["fleet"][0]["uid"]
+	C.RUN["aspect"] = null
+
+	var stop := {"id": "R6-CHECK", "type": "shipyard", "stock": {"hulls": ["warden", "penitent"], "cap": [], "mods": ["prow"], "sold": []}}
+	C.shipyardScreen(stop)
+
+	ui = CampaignUI.new()
+	root.add_child(ui)
+	ui.C = C
+	ui.use_3d_map = false
+	ui.set_process(false)
+	ui.teaching = Tips.new()
+	ui.teaching.disabled = true
+	ui.add_child(ui.teaching)
+
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	ui._rescale()
+	ui.render()
+	await _frames()
+
+	var yard := _yard()
+	check(yard != null, "Shipyard R6 mounted cleanly")
+	if yard == null:
+		quit(1)
+		return
+
+	var snap_before := _snapshot()
+
+	# 1. Verify every ship across all 6 factions
+	for idx in TEST_HULLS.size():
+		var spec: Dictionary = TEST_HULLS[idx]
+		var ship: Dictionary = C.RUN["fleet"][idx]
+		_pick_ship(yard, ship["uid"])
+		await _frames()
+		_verify_ship(yard, ship, spec)
+
+	# 2. Verify Swivel Arc Mounts (chaser) widens cones to match rules.gd _wide_fixed_arc
+	var chaser_mod := _find_chaser_mod()
+	check(not chaser_mod.is_empty(), "tables.json has a chaser (Swivel Arc Mounts) module")
+	if not chaser_mod.is_empty():
+		var bastion: Dictionary = C.RUN["fleet"][0]
+		bastion["mods"] = [chaser_mod]
+		_pick_ship(yard, bastion["uid"])
+		await _frames()
+		var geom: Dictionary = yard.diagram.get_diagram_geometry()
+		var d: Dictionary = C.derive(bastion)
+		check(C.jt(d["fx"].get("chaser")), "chaser module activates fx.chaser on Bastion")
+		for wi in geom["weapons"].size():
+			var dw: Dictionary = geom["weapons"][wi]
+			var arc: String = dw["arc"]
+			var wide: bool = dw["kind"] != "turret" and arc != "T"
+			var mismatch := _arc_degree_mismatch(dw, arc, wide)
+			check(mismatch.is_empty(), "Swivel Arc Mounts weapon %s matches rules.gd _wide_fixed_arc (%s)" % [dw["id"], mismatch])
+		bastion["mods"] = []
+		_pick_ship(yard, bastion["uid"])
+		await _frames()
+
+	# 3. Verify tabs switch cleanly and leave run/save/RNG untouched (RULEBOOK 9.9)
+	for tab_id in ["broker", "market", "drydock"]:
+		_click_tab(yard, tab_id)
+		await _frames()
+		check(yard._active_tab == tab_id, "tab switched to " + tab_id)
+		check(yard._tab_drawer.visible == (tab_id != "drydock"), "tab drawer visibility matches " + tab_id)
+		check(yard._fleet_scroll.visible == (tab_id == "drydock"), "fleet cards visibility matches " + tab_id)
+
+	check(_snapshot() == snap_before, "inspecting all 6 factions and switching tabs leaves run, RNG and UID untouched")
+
+	# 4. Verify 1920x1080 readability floor (>= 17 px), authored chrome, hover card clearance, and zero overlaps
+	var screen := Rect2(Vector2.ZERO, Vector2(root.size))
+	var bay_rect: Rect2 = yard._stage.get_global_rect()
+	var insp_rect: Rect2 = yard._inspector_panel.get_global_rect()
+	check(screen.encloses(bay_rect), "bay fits inside 1920x1080 viewport")
+	check(screen.encloses(insp_rect), "inspector fits inside 1920x1080 viewport")
+	check(not bay_rect.intersects(insp_rect), "bay and inspector do not overlap at 1920x1080")
+	for l: Label in yard.find_children("*", "Label", true, false):
+		if l.is_visible_in_tree():
+			check(l.get_theme_font_size("font_size") >= ui.px(17), "font floor >= 17 px for label: " + l.text)
+
+	# 5. Verify Run 2 look fixes on Bastion (cathedral):
+	#    (a) hover card opens on authored opaque StyleBoxTexture, clear of all armament rows, action buttons, diagram, and fleet cards, and clears on mouse-out
+	#    (b) diagram ship size matches R6 concept (~54-70 px wide) with authored shield_ring.png and authored bar_track/bar_fill meters
+	#    (c) both Port and Starboard flank battery rows are visible inside inspector_scroll with their numbers
+	#    (d) Hull to Mk II button carries its credits unit and active fleet card has no white focus ring
+	_pick_ship(yard, C.RUN["fleet"][0]["uid"])
+	await _frames()
+	var bastion_geom: Dictionary = yard.diagram.get_diagram_geometry()
+	var ship_sz: Vector2 = bastion_geom.get("ship_draw_size", Vector2.ZERO)
+	check(ship_sz.x >= 50.0 and ship_sz.x <= 74.0 and ship_sz.y >= 24.0,
+		"Bastion diagram ship scales to R6 concept proportion (~60x26 px, got %.1fx%.1f)" % [ship_sz.x, ship_sz.y])
+	check(bool(bastion_geom.get("shield_ring_authored", false)), "Bastion diagram uses authored shield_ring.png (no code blur halo)")
+	check(not bool(bastion_geom.get("nominal_two_hex", true)), "1-hex Bastion is not marked as two-hex nominal")
+
+	var rows := yard._live_stats.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_weapon_row"))
+	var scroll_rect: Rect2 = yard.inspector_scroll.get_global_rect()
+	var saw_port := false
+	var saw_stbd := false
+	for r_node in rows:
+		var rc: Control = r_node
+		var r_info: Dictionary = rc.get_meta("weapon_summary")
+		if str(r_info["arc"]) == "P": saw_port = true
+		if str(r_info["arc"]) == "S": saw_stbd = true
+		check(scroll_rect.encloses(rc.get_global_rect().grow(-1.0)),
+			"Bastion weapon row %s fits visibly without clipping at 1920x1080" % str(r_info["name"]))
+	check(saw_port and saw_stbd, "Bastion lists both Port and Starboard flank battery rows")
+
+	# Hover Row 0 and check RowHoverCard frame, placement, zero overlap with live controls, and mouse-out clear
+	var row0: Control = rows[0]
+	row0.mouse_entered.emit()
+	await _frames()
+	var card: PanelContainer = yard._hover_card
+	check(card != null and card.is_visible_in_tree(), "RowHoverCard opens when hovering armament row 0")
+	var card_sb := card.get_theme_stylebox("panel")
+	check(card_sb is StyleBoxTexture and (card_sb as StyleBoxTexture).texture != null, "RowHoverCard uses authored StyleBoxTexture (not plain StyleBoxFlat)")
+	if card_sb is StyleBoxTexture and (card_sb as StyleBoxTexture).texture != null:
+		var img: Image = (card_sb as StyleBoxTexture).texture.get_image()
+		var center_a: float = img.get_pixel(img.get_width() / 2, img.get_height() / 2).a if img != null else 0.0
+		check(center_a >= 0.99, "RowHoverCard frame texture is fully opaque (alpha=%.2f)" % center_a)
+	var card_rect := card.get_global_rect()
+	check(screen.encloses(card_rect), "RowHoverCard stays inside 1920x1080 viewport (%s)" % str(card_rect))
+	check(not card_rect.intersects(insp_rect), "RowHoverCard sits clear of InspectorConsole rows and action buttons (%s vs %s)" % [str(card_rect), str(insp_rect)])
+	check(not card_rect.intersects(yard.diagram.get_global_rect()), "RowHoverCard never covers firing-arc diagram")
+	check(not card_rect.intersects(yard._fleet_scroll.get_global_rect()), "RowHoverCard never covers fleet card strip")
+	for btn: Button in yard.find_children("*", "Button", true, false):
+		if btn.is_visible_in_tree():
+			check(not card_rect.intersects(btn.get_global_rect()), "RowHoverCard never covers button: " + btn.text.replace("\n", " "))
+	row0.mouse_exited.emit()
+	await _frames()
+	check(not card.is_visible_in_tree(), "RowHoverCard clears immediately on mouse-out")
+
+	# Verify authored meters and Hull to Mk II unit label
+	check(yard._meters.has("hull") and yard._meters["hull"].get_meta("authored_meter", false), "Hull meter uses authored bar_track/bar_fill art")
+	check(yard._meters.has("shield_pool") and yard._meters["shield_pool"].get_meta("authored_meter", false), "Shield meter uses authored bar_track/bar_fill art")
+	var mk_btn: Button = null
+	for b: Button in yard.find_children("*", "Button", true, false):
+		if b.get_meta("press_act", "") == "upgradeMk":
+			mk_btn = b
+			break
+	check(mk_btn != null and mk_btn.text.contains("Hull to Mk II") and mk_btn.text.contains("credits"),
+		"Upgrade Mark button names hull upgrade and credits unit (%s)" % (mk_btn.text.replace("\n", " ") if mk_btn != null else "null"))
+	var active_card_btn: Button = null
+	for b: Button in yard._roster.find_children("*", "Button", true, false):
+		if b.get_meta("yard_ship", "") == C.RUN["fleet"][0]["uid"]:
+			active_card_btn = b
+			break
+	check(active_card_btn != null and active_card_btn.get_theme_stylebox("focus") is StyleBoxEmpty,
+		"Active fleet card has no stark white focus box doubling over its ember border")
+
+	ui.queue_free()
+	await _frames()
+	preload("res://render/static_caches.gd").clear_all()
+	print("Shipyard R6 arcs & rules check: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
+	quit(1 if fails > 0 else 0)
+
+
+func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
+	var tpl: String = spec["tpl"]
+	var fac: String = spec["fac"]
+	var hull_tbl: Dictionary = tables["HULLS"][tpl]
+	var w_tbl: Dictionary = tables["W"]
+	var derived: Dictionary = C.derive(ship)
+	var weapons: Array = derived["weapons"]
+	var geom: Dictionary = yard.diagram.get_diagram_geometry()
+
+	check(yard.selected["uid"] == ship["uid"], "%s (%s) selected" % [tpl, fac])
+	check(geom["weapons"].size() == hull_tbl["w"].size() and geom["weapons"].size() == weapons.size(),
+		"%s draws one cone/ring per rules weapon (%d vs %d)" % [tpl, geom["weapons"].size(), weapons.size()])
+
+	var px_per_hex: float = float(geom["px_per_hex"])
+	check(px_per_hex > 1.0, "%s diagram has positive shared hex scale (%.2f px/hex)" % [tpl, px_per_hex])
+
+	var expected_max_hex := 2
+	for i in weapons.size():
+		var w: Dictionary = weapons[i]
+		var dw: Dictionary = geom["weapons"][i]
+		var tbl_entry: Array = hull_tbl["w"][i]
+		var tbl_w: Dictionary = w_tbl[tbl_entry[0]]
+		var expected_arc: String = str(tbl_entry[1])
+		var expected_r: int = int(round(float(w["r"])))
+		var expected_opt: int = int(round(float(w["opt"])))
+		expected_max_hex = maxi(expected_max_hex, expected_r)
+
+		# Compare range against tables.json (no range refits fitted on these base hulls)
+		check(expected_r == int(round(float(tbl_w["r"]))),
+			"%s weapon %s range matches tables.json (%d vs %d)" % [tpl, w["id"], expected_r, int(round(float(tbl_w["r"])))])
+		check(int(dw["max_range"]) == expected_r and int(dw["opt_range"]) == expected_opt,
+			"%s weapon %s drawn range/opt (%d/%d) equals rules (%d/%d)" % [tpl, w["id"], int(dw["max_range"]), int(dw["opt_range"]), expected_r, expected_opt])
+		check(absf(float(dw["radius_px"]) - float(expected_r) * px_per_hex) < 0.5,
+			"%s weapon %s drawn radius scales linearly on shared hex grid" % [tpl, w["id"]])
+		check(absf(float(dw["opt_radius_px"]) - float(expected_opt) * px_per_hex) < 0.5,
+			"%s weapon %s optimal arc scales linearly on shared hex grid" % [tpl, w["id"]])
+
+		# Compare drawn cone angle against rules.gd _in_arc_angle across all 360 degrees
+		var mismatch := _arc_degree_mismatch(dw, expected_arc, false)
+		check(mismatch.is_empty(), "%s weapon %s (%s) drawn arc matches rules.gd _in_arc_angle (%s)" % [tpl, w["id"], expected_arc, mismatch])
+
+		# Flak must draw as full 360 deg point-defence ring at its real range (2 hexes)
+		if w["k"] == "flak":
+			check(dw["all_round"] and int(dw["max_range"]) == int(round(float(tbl_w["r"]))),
+				"%s flak draws as full %d-hex all-round point-defence ring" % [tpl, int(round(float(tbl_w["r"])))])
+
+	# Verify shared concentric hex rings
+	check(int(geom["max_hex"]) == expected_max_hex, "%s shared hex scale max (%d) matches furthest weapon (%d)" % [tpl, int(geom["max_hex"]), expected_max_hex])
+	check(geom["rings"].size() == expected_max_hex, "%s draws %d concentric hex rings" % [tpl, expected_max_hex])
+	for ring: Dictionary in geom["rings"]:
+		check(absf(float(ring["radius_px"]) - float(ring["hex"]) * px_per_hex) < 0.5,
+			"%s hex ring %d lies on exact shared scale" % [tpl, int(ring["hex"])])
+
+	# Verify Fore + Flank 30-60 deg overlap wedges
+	var overlaps: Array = geom["overlaps"]
+	if spec["expect_overlap"]:
+		check(overlaps.size() == 2, "%s computes both Fore+Starboard and Fore+Port overlap wedges (got %d)" % [tpl, overlaps.size()])
+		for ov: Dictionary in overlaps:
+			var lo := int(round(minf(absf(float(ov["start_deg"])), absf(float(ov["end_deg"])))))
+			var hi := int(round(maxf(absf(float(ov["start_deg"])), absf(float(ov["end_deg"])))))
+			check(lo == 30 and hi == 60, "%s overlap wedge spans exact 30-60 deg (got %d-%d)" % [tpl, lo, hi])
+	else:
+		check(overlaps.is_empty(), "%s has no false overlap wedges (got %d)" % [tpl, overlaps.size()])
+
+	# Verify armament rows have labelled figures matching rules (no unlabelled raw numbers)
+	var rows := yard._live_stats.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_weapon_row"))
+	check(rows.size() == weapons.size(), "%s has %d labelled armament rows" % [tpl, weapons.size()])
+	for i in mini(rows.size(), weapons.size()):
+		var w: Dictionary = weapons[i]
+		var summary: Dictionary = rows[i].get_meta("weapon_summary")
+		var line: String = str(summary["summary_line"])
+		var expected_volley: String = C.numstr(snappedf(float(w["shots"]) * float(w["dmg"]) * float(derived["dmg"]), 0.1))
+		var expected_hit: int = clampi(int(round(float(w["acc"]) + float(derived["aim"]))), 5, 99)
+		check(line.contains(expected_volley + " dmg"), "%s row %d labels volley damage (%s)" % [tpl, i, line])
+		check(line.contains("Range %d" % int(round(float(w["r"])))), "%s row %d labels range (%s)" % [tpl, i, line])
+		check(line.contains("%d%% hit" % expected_hit), "%s row %d labels base hit %% (%s)" % [tpl, i, line])
+		if tpl == "cathedral" and w["id"] == "lance":
+			check(line.contains("60% shield pierce"), "cathedral Oath lance labels 60% shield pierce (not armor pierce): " + line)
+		if tpl == "cathedral" and w["id"] == "flak":
+			check(line.contains("3x vs wings") and not line.contains("wings/torp"),
+				"cathedral Spark flak labels 3x vs wings (never wings/torp): " + line)
+			var tip_s: String = str(summary["tooltip"])
+			check(tip_s.contains("Vs wings: 3x damage") and tip_s.contains("Point defence: 2 intercepts/round") and not tip_s.contains("fighters and torpedoes"),
+				"cathedral Spark flak tooltip separates wings damage multiplier from torpedo/rocket interception: " + tip_s.replace("\n", " | "))
+	if bool(spec.get("expect_two_hex", false)):
+		check(bool(geom.get("nominal_two_hex", false)), "%s marks diagram as nominal range for two-hex hull" % tpl)
+
+	# Verify stat tiles match derived/tables values (specifically ARMOR 30% on cathedral, never 20%)
+	var tiles := _stat_tiles(yard)
+	check(tiles.get("ARMOR", "") == C.pct(derived["armor"]), "%s ARMOR tile equals rules (%s)" % [tpl, tiles.get("ARMOR", "")])
+	check(tiles.get("SPEED", "") == C.numstr(derived["speed"]), "%s SPEED tile equals rules (%s)" % [tpl, tiles.get("SPEED", "")])
+	check(tiles.get("TURNS", "") == C.numstr(derived["turns"]), "%s TURNS tile equals rules (%s)" % [tpl, tiles.get("TURNS", "")])
+	check(tiles.get("COMMAND", "") == C.numstr(hull_tbl["cp"]), "%s COMMAND tile equals rules (%s)" % [tpl, tiles.get("COMMAND", "")])
+	if spec.has("expect_armor"):
+		check(tiles.get("ARMOR", "") == spec["expect_armor"], "%s ARMOR tile is exact %s (got %s)" % [tpl, spec["expect_armor"], tiles.get("ARMOR", "")])
+
+
+func _arc_degree_mismatch(dw: Dictionary, arc: String, chaser: bool) -> String:
+	for deg in range(-180, 180):
+		var rules_ok: bool = rules._in_arc_angle(float(deg), arc)
+		if not rules_ok and chaser:
+			rules_ok = rules._wide_fixed_arc(float(deg), arc)
+		var drawn_ok: bool = bool(dw["all_round"]) or (float(deg) >= float(dw["start_deg"]) - 0.01 and float(deg) <= float(dw["end_deg"]) + 0.01)
+		if rules_ok != drawn_ok:
+			return "deg=%d rules=%s drawn=%s [%.1f..%.1f]" % [deg, str(rules_ok), str(drawn_ok), float(dw["start_deg"]), float(dw["end_deg"])]
+	return ""
+
+
+func _stat_tiles(yard: Yard) -> Dictionary:
+	var out := {}
+	for p in yard.find_children("*", "PanelContainer", true, false):
+		if not p.has_meta("yard_stat_tile"):
+			continue
+		var labels := p.find_children("*", "Label", true, false)
+		if labels.size() >= 2:
+			out[str(p.get_meta("yard_stat_tile"))] = str(labels[1].text)
+	return out
+
+
+func _find_chaser_mod() -> String:
+	for id in C.MODULES.keys():
+		var fx = C.MODULES[id].get("fx")
+		if fx is Dictionary and C.jt(fx.get("chaser")):
+			return str(id)
+	return ""
+
+
+func _pick_ship(yard: Yard, uid: String) -> void:
+	for b in yard.find_children("*", "Button", true, false):
+		if b.get_meta("yard_ship", "") == uid:
+			b.pressed.emit()
+			return
+
+
+func _click_tab(yard: Yard, tab_id: String) -> void:
+	for b in yard.find_children("*", "Button", true, false):
+		if b.get_meta("yard_tab", "") == tab_id:
+			b.pressed.emit()
+			return
+
+
+func _yard() -> Yard:
+	for child in ui.page_box.get_children():
+		if child is Yard and not child.is_queued_for_deletion():
+			return child
+	return null
+
+
+func _snapshot() -> String:
+	return C.save_text() + "|" + str(C.rng.rng_s) + "|" + str(C.UID)
+
+
+func _frames() -> void:
+	for i in 5:
+		await process_frame
+
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		fails += 1
+		printerr("FAIL: " + message)

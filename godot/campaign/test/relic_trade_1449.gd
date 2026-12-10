@@ -181,6 +181,12 @@ func _page(must: String, code: String, scales: String, spec_key := "") -> bool:
 		if spec_key != "": ui.spec_open.erase(spec_key)
 		ui.render()
 		for i in range(4): await process_frame
+		if code.begins_with("SHIP-1"):
+			for tab: Button in ui.find_children("*", "Button", true, false):
+				if tab.get_meta("yard_tab", "") == "broker":
+					tab.pressed.emit()
+					for j in range(3): await process_frame
+					break
 		if spec_key != "":
 			if not _open_specs(spec_key):
 				_fail(code + ": could not open Full specs for " + spec_key); return false
