@@ -11,10 +11,14 @@ extends RefCounted
 #   - the squadron wing selector (render/squadron_wing.gd) still reads res://assets/ships/manifest.json and every wing
 #     model it picks is a loadable scene;
 #   - no source ship GLB went into the package (the size win this issue made stays).
+# Issue 3081: many generated scenes embed their paint, but some damage and wreck scenes reference external imports.
+# Keep those imports and reject unreferenced ship pictures. Detail maps are also kept because look.gd loads them by path.
+# Check the whole gen folder and its dependency graph, not just the manifest rows.
 # Static functions only; nothing here changes an asset. check() returns {"fails": [...], "notes": [...]}.
 
 const GEN_MANIFEST := "res://gen/manifest.json"
-const SHIP_SOURCES := "res://assets/ships"
+const GRAPH := preload("res://main/ship_export_graph.gd")
+const SHIP_SOURCES := GRAPH.SHIP_SOURCES
 const WING := preload("res://render/squadron_wing.gd")
 
 
@@ -24,21 +28,11 @@ static func _read(path: String) -> Variant:
 	return JSON.parse_string(FileAccess.get_file_as_string(path))
 
 
-# The path part of a ResourceLoader.get_dependencies entry ("uid://...::Type::res://path", or a plain path).
-static func dep_path(dep: String) -> String:
-	if not dep.contains("::"):
-		return dep
-	var p := dep.get_slice("::", 2)
-	if p == "":
-		p = ResourceUID.ensure_path(dep.get_slice("::", 0))
-	return p
-
-
 # Every dependency of `path` that the package cannot provide.
 static func missing_deps(path: String) -> Array:
 	var out: Array = []
 	for d in ResourceLoader.get_dependencies(path):
-		var p := dep_path(str(d))
+		var p := GRAPH.dep_path(str(d))
 		if p == "" or not ResourceLoader.exists(p):
 			out.append(p if p != "" else str(d))
 	return out
@@ -88,14 +82,15 @@ static func _load_one(path: String, kind: String, want_paint := false) -> String
 
 # gen_manifest and sources move the cache and the ship folders for the fixture test (main/test/export_ship_check_test.gd); the
 # wing part reads WING.ship_manifest_path and WING.ship_cache_dir, the same statics the selector reads.
-static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dictionary:
+static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir := "") -> Dictionary:
 	var fails: Array = []
 	var notes: Array = []
 	var m = _read(gen_manifest)
 	if not (m is Dictionary):
 		fails.append("missing or unreadable: " + gen_manifest)
 		return {"fails": fails, "notes": notes}
-	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "rocks": 0}
+	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "rocks": 0, "gen": 0}
+	var checked := {}   # gen files the manifest rows already checked
 	var ships: Dictionary = m.get("ships", {}) if m.get("ships") is Dictionary else {}
 	for code in ships:
 		var row = ships[code]
@@ -105,6 +100,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 		for part in ["res", "damage", "wreck"]:
 			if part != "res" and not row.has(part):
 				continue
+			checked[str(row.get(part, ""))] = true
 			var why := _load_one(str(row.get(part, "")), "scene", part == "res")
 			if why != "":
 				fails.append("ships/%s %s %s: %s" % [code, part, str(row.get(part, "")), why])
@@ -121,6 +117,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 			continue
 		for code in t:
 			var p := str(t[code].get("res", "")) if t[code] is Dictionary else ""
+			checked[p] = true
 			var why := _load_one(p, sec[1])
 			if why != "":
 				fails.append("%s/%s %s: %s" % [sec[0], code, p, why])
@@ -132,6 +129,47 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 			fails.append("sky %s: %s" % [m["sky"], why])
 	if str(m.get("field", "")) != "" and not FileAccess.file_exists(str(m["field"])):
 		fails.append("field %s: not in the package" % m["field"])
+	# Validate every generated resource, including damage and wrecks not listed in the manifest.
+	var gen_roots := GRAPH.resource_roots(gen_dir if gen_dir != "" else gen_manifest.get_base_dir())
+	var graph := {}
+	GRAPH.collect_dependencies(gen_roots + checked.keys(), graph)
+	for p in gen_roots:
+		if not graph.has(p):
+			fails.append("gen %s: not in the package" % p)
+		elif not checked.has(p) and missing_deps(p).is_empty():
+			n["gen"] += 1
+	for p in graph:
+		if checked.has(p):
+			continue # _load_one already checked the direct edges of manifest rows.
+		var gone: Array = []
+		for dep in graph[p]:
+			if not ResourceLoader.exists(dep):
+				gone.append(dep)
+		if not gone.is_empty():
+			fails.append("gen %s: missing dependencies %s" % [p, JSON.stringify(gone)])
+
+	var gen_pictures := GRAPH.referenced_ship_pictures(graph, sources)
+	# A picture may also be needed by a packed resource outside gen.
+	if sources == SHIP_SOURCES:
+		var packed: Array = []
+		GRAPH.files_under("res://", packed)
+		GRAPH.collect_dependencies(packed.filter(func(p: String) -> bool: return not GRAPH.ship_picture(p)), graph)
+	var needed := GRAPH.referenced_ship_pictures(graph, sources)
+	var resolved := 0
+	for p in needed:
+		if ResourceLoader.exists(p):
+			if ResourceLoader.load(p) is Texture2D:
+				resolved += 1
+			else:
+				fails.append("referenced ship picture does not load as a texture: " + p)
+		elif not gen_pictures.has(p):
+			fails.append("referenced ship picture not in the package: " + p)
+	var src_files: Array = []
+	GRAPH.files_under(sources, src_files)
+	for p in src_files:
+		if GRAPH.ship_picture(p, sources) and not needed.has(p):
+			fails.append("source ship picture shipped: " + p)
+	notes.append("referenced ship picture imports loaded: %d" % resolved)
 	# the squadron wing selector reads the tracked ship manifest, then loads gen/ships/<code>.scn for each wing it picks
 	var ship_manifest := WING.ship_manifest_path
 	var sm = _read(ship_manifest)
@@ -163,4 +201,5 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES) -> Dict
 		notes.append("wing models loaded: %d" % wings)
 	notes.append("loaded: ships %d (each painted), damage %d, wreck %d, hi %d, hulls %d, rocks %d" % [n["ships"], n["damage"],
 		n["wreck"], n["hi"], n["hulls"], n["rocks"]])
+	notes.append("other gen resources with every dependency packed: %d" % n["gen"])
 	return {"fails": fails, "notes": notes}

@@ -1,0 +1,317 @@
+"""Fast CPU Blender 4.5 selftest for Issue 3562 Stage 1 (Pick A) per-faction death flipbook builders.
+
+Run headless in Blender (CPU only, isolated TEMP only, NEVER writes into godot/fx/atlases/):
+  blender.exe -b --python-exit-code 1 -P tools/blender/vfx/death_pick_a/selftest_3562.py
+
+Validates:
+  1. Scene setup, camera orthographic framing (DOMAIN=4.0), lighting, and shader node graphs for ALL 7 assets
+     across all 6 factions (Sunward, Hullbreakers, Eclipse, Glasswrights, Chorus Rupture + Ichor, Meridian).
+  2. Structural anti-regression checks:
+     - Sunward / Hullbreaker / Meridian default to Mantaflow res=192 + noise_scale=2;
+     - Eclipse uses ZERO CURVE Bezier spaghetti objects and has real volumetric mist + >=30 obsidian shards;
+     - Glasswright uses real multi-IOR Glass BSDF chromatic dispersion + >=40 faceted shards + caustic rays;
+     - Chorus builds sculpted fibrous tendons / metaball fluid sheets + wet subsurface/coat PBR + aerosol mist;
+     - Meridian arcs use bold camera-170 radius (>=0.025) + volumetric ionized ozone + weld sparks.
+  3. Fast CPU sanity render (64px, samples=2, in TEMP only) of a peak frame for ALL 7 assets, proving zero
+     Blender 4.5 / Cycles runtime crashes and genuine non-empty framed pixel output!
+  4. Strict anti-stub quality gate unit assertions (rejects cpu-smoke, rejects placeholder, rejects 1% dot,
+     rejects edge clipping, accepts well-framed 4x4 packed sheets and verifies <=720px strip height + 1:1 crops).
+"""
+from __future__ import annotations
+
+from contextlib import chdir
+import json
+import math
+import pathlib
+import sys
+import tempfile
+import time
+
+import bpy
+import numpy as np
+from PIL import Image
+
+HERE = pathlib.Path(__file__).resolve().parent
+VFX_DIR = HERE.parent
+for p in (str(HERE), str(VFX_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import build_chorus
+import build_eclipse
+import build_glasswright
+import build_hullbreaker
+import build_meridian
+import build_sunward
+import common
+import pack_and_sheets
+import quality_gate
+from specs import ASSETS, ASSET_ORDER, DOMAIN_SIZE, MAX_CONTACT_STRIP_HEIGHT
+
+
+def _assert_camera(sc, label: str):
+    if sc.camera is None or sc.camera.data.type != "ORTHO":
+        raise AssertionError(f"{label}: expected ORTHO camera")
+    if abs(sc.camera.data.ortho_scale - DOMAIN_SIZE) > 1e-4:
+        raise AssertionError(f"{label}: ortho_scale={sc.camera.data.ortho_scale} != {DOMAIN_SIZE}")
+
+
+def _shader_types(mat) -> set[str]:
+    return {n.bl_idname for n in mat.node_tree.nodes}
+
+
+def _polygon_material_counts(objects, label: str) -> dict[str, int]:
+    """Inspect actual polygon material assignments (mesh.materials[poly.material_index].name) for each object."""
+    counts: dict[str, int] = {}
+    for ob in objects:
+        me = ob.data
+        if me is None or not getattr(me, "polygons", None):
+            raise AssertionError(f"{label}: {ob.name} has no mesh polygons")
+        if len(me.materials) != 1:
+            raise AssertionError(
+                f"{label}: {ob.name} mesh {me.name} has {len(me.materials)} material slots (expected 1)"
+            )
+        face_mats = set()
+        for poly in me.polygons:
+            if poly.material_index < 0 or poly.material_index >= len(me.materials):
+                raise AssertionError(f"{label}: {ob.name} polygon material_index {poly.material_index} out of range")
+            mat = me.materials[poly.material_index]
+            if mat is None:
+                raise AssertionError(f"{label}: {ob.name} polygon resolved to None material")
+            face_mats.add(mat.name)
+        if len(face_mats) != 1:
+            raise AssertionError(f"{label}: {ob.name} resolved to multiple face materials: {face_mats}")
+        mname = next(iter(face_mats))
+        counts[mname] = counts.get(mname, 0) + 1
+    return counts
+
+
+def check_scenes_and_shaders():
+    with tempfile.TemporaryDirectory(prefix="death_3562_inspect_") as td, chdir(td):
+        _check_scenes_and_shaders_in_cwd()
+
+
+def _check_scenes_and_shaders_in_cwd():
+    # 0. Verify AgX color management helper works cleanly on Blender 4.5.
+    sc_cm = common.reset_scene(frame_end=16)
+    vt, lk = common.configure_color_management(sc_cm)
+    if vt != "AgX":
+        raise AssertionError(f"Expected AgX view_transform on Blender 4.5, got {vt} (look={lk})")
+
+    # 1. Sunward Crusade
+    sun = build_sunward.build_scene_for_inspection()
+    _assert_camera(sun["scene"], "sunward")
+    if sun["domain_settings"].resolution_max != 192 or sun["domain_settings"].noise_scale != 2:
+        raise AssertionError("sunward must default to Mantaflow res=192, noise_scale=2")
+    stypes = _shader_types(sun["material"])
+    if not {"ShaderNodeVolumePrincipled", "ShaderNodeBlackbody"}.issubset(stypes):
+        raise AssertionError(f"sunward missing blackbody volume nodes: {stypes}")
+    if len(sun["sources"]) < 14:
+        raise AssertionError(f"sunward needs multi-jet sources, got {len(sun['sources'])}")
+
+    # 2. Ashfall Hullbreakers
+    hb = build_hullbreaker.build_scene_for_inspection()
+    _assert_camera(hb["scene"], "hullbreaker")
+    if hb["domain_settings"].resolution_max != 192 or hb["domain_settings"].noise_scale != 2:
+        raise AssertionError("hullbreaker must default to Mantaflow res=192, noise_scale=2")
+    if len(hb["sparks"]) < 50:
+        raise AssertionError(f"hullbreaker expected >=50 3D Cycles ember sparks, got {len(hb['sparks'])}")
+    if "ShaderNodeBlackbody" not in _shader_types(hb["material"]):
+        raise AssertionError("hullbreaker missing Blackbody node")
+
+    # 3. Eclipse (NO Bezier spaghetti curves!)
+    ec = build_eclipse.build_scene_for_inspection()
+    _assert_camera(ec["scene"], "eclipse")
+    curves = [o.name for o in bpy.data.objects if o.type == "CURVE"]
+    if curves:
+        raise AssertionError(f"eclipse must not use Bezier spaghetti curves, found: {curves}")
+    if len(ec["shards"]) < 30:
+        raise AssertionError(f"eclipse expected >=30 faceted obsidian shards, got {len(ec['shards'])}")
+    if not ec["volume_objects"]:
+        raise AssertionError("eclipse missing volumetric dark-matter mist")
+    ec_streak_counts = _polygon_material_counts(ec["streaks"], "eclipse_streaks")
+    if ec_streak_counts != {"eclipse_infall_white_mat": 12, "eclipse_infall_violet_mat": 24}:
+        raise AssertionError(f"eclipse streak polygon materials mismatch: {ec_streak_counts}")
+    ec["pose"](5)
+
+    # 4. Glasswrights (true refractive jewel-toned Principled BSDF + Volume Absorption + Fresnel dispersion!)
+    gw = build_glasswright.build_scene_for_inspection()
+    _assert_camera(gw["scene"], "glasswright")
+    if len(gw["shards"]) < 40 or len(gw["rays"]) < 12 or len(gw["dust"]) < 100 or not gw["volume_objects"]:
+        raise AssertionError("glasswright missing shards, refraction glints, mist veil, or prism dust")
+    gw_dust_counts = _polygon_material_counts(gw["dust"], "glasswright_dust")
+    expected_gw_dust = {f"gw_dust_mat_{k}": (34 if k < 2 else 33) for k in range(6)}
+    if gw_dust_counts != expected_gw_dust:
+        raise AssertionError(f"glasswright dust polygon materials mismatch: {gw_dust_counts} != {expected_gw_dust}")
+    shard_mat = gw["shards"][0].data.materials[0]
+    gw_types = _shader_types(shard_mat)
+    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeVolumeAbsorption", "ShaderNodeLayerWeight"}.issubset(gw_types):
+        raise AssertionError(f"glasswright must use refractive Principled BSDF + Volume Absorption + LayerWeight: {gw_types}")
+    p_nodes = [n for n in shard_mat.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"]
+    if not p_nodes or p_nodes[0].inputs["Transmission Weight"].default_value < 0.7:
+        raise AssertionError("glasswright shard shader must have high refractive Transmission Weight")
+    gw["pose"](4)
+
+    # 5. Chorus Rupture & Ichor
+    cr = build_chorus.build_scene_for_inspection(build_chorus.ASSET_RUPTURE, cpu_fast=True)
+    _assert_camera(cr["scene"], "chorus_rupture")
+    if len(cr["state"]["solids"]) < 30 or not cr["volume_objects"]:
+        raise AssertionError(f"chorus_rupture missing organic tissue strands/flaps or mist: {len(cr['state']['solids'])}")
+    cr_drops = [ob for ob in cr["state"]["solids"] if ob.name.startswith("chorus_aerosol_drop_")]
+    cr_drop_counts = _polygon_material_counts(cr_drops, "chorus_rupture_drops")
+    if cr_drop_counts != {"chorus_blood_drop_mat": 72}:
+        raise AssertionError(f"chorus_rupture droplet polygon materials mismatch: {cr_drop_counts}")
+    flesh_nodes = _shader_types(cr["materials"][0])
+    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeBump", "ShaderNodeTexVoronoi"}.issubset(flesh_nodes):
+        raise AssertionError(f"chorus_rupture missing wet cellular PBR nodes: {flesh_nodes}")
+
+    ci = build_chorus.build_scene_for_inspection(build_chorus.ASSET_ICHOR, cpu_fast=True)
+    _assert_camera(ci["scene"], "chorus_ichor")
+    fluid_mesh = ci["state"]["solids"][0].data
+    if len(fluid_mesh.polygons) < 100:
+        raise AssertionError(f"chorus_ichor metaball fluid mesh too sparse ({len(fluid_mesh.polygons)} polys)")
+    ci_drops = [ob for ob in ci["state"]["solids"] if ob.name.startswith("chorus_ichor_drop_")]
+    ci_drop_counts = _polygon_material_counts(ci_drops, "chorus_ichor_drops")
+    if ci_drop_counts != {"chorus_bile_mat": 16, "chorus_ichor_mat": 80}:
+        raise AssertionError(f"chorus_ichor droplet polygon materials mismatch: {ci_drop_counts}")
+    ci_tear_drops = [ob for ob in ci_drops if int(ob.name.rsplit("_", 1)[1]) % 3 == 0]
+    ci_tear_counts = _polygon_material_counts(ci_tear_drops, "chorus_ichor_tear_drops")
+    if ci_tear_counts != {"chorus_bile_mat": 16, "chorus_ichor_mat": 16}:
+        raise AssertionError(f"chorus_ichor tear droplet polygon materials mismatch: {ci_tear_counts}")
+    base_obj_count = len(bpy.data.objects)
+    base_mesh_count = len(bpy.data.meshes)
+    for fi in (0, 5, 10, 15):
+        ci["pose"](fi)
+        if len(bpy.data.objects) != base_obj_count or len(bpy.data.meshes) != base_mesh_count:
+            raise AssertionError(
+                f"chorus_ichor leaked datablocks at pose {fi}: "
+                f"objects {len(bpy.data.objects)}!={base_obj_count}, meshes {len(bpy.data.meshes)}!={base_mesh_count}"
+            )
+
+    # 6. Meridian Directorate (bold arcs + volumetric ozone + weld sparks)
+    md = build_meridian.build_scene_for_inspection()
+    _assert_camera(md["scene"], "meridian")
+    if md["domain_settings"].resolution_max != 192 or md["domain_settings"].noise_scale != 2:
+        raise AssertionError("meridian must default to Mantaflow res=192, noise_scale=2")
+    main_arcs = [a for a in md["arc_specs"] if a["level"] == 0]
+    if len(main_arcs) < 4 or any(a["core"].data.bevel_depth < 0.025 for a in main_arcs):
+        raise AssertionError("meridian primary arcs must be bold enough for cam 170 (bevel_depth >= 0.025)")
+    if len(md["sparks"]) < 50:
+        raise AssertionError(f"meridian expected >=50 hot weld sparks, got {len(md['sparks'])}")
+
+    print("PASS scene_and_shader_audit: all 7 assets (6 factions) verified", flush=True)
+
+
+def check_fast_cpu_sanity_renders():
+    """Render one fast 64px samples=2 CPU sanity frame per asset in TEMP only, proving zero crashes."""
+    with tempfile.TemporaryDirectory(prefix="death_3562_selftest_") as td:
+        tmp = pathlib.Path(td)
+        results = {}
+        # Run 1 peak frame per asset at 64px samples=2 (Mantaflow res=24 for <2s CPU sim!).
+        jobs = [
+            ("death_sunward_core", lambda: build_sunward.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[5])),
+            ("death_hullbreaker_core", lambda: build_hullbreaker.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[5])),
+            ("death_eclipse_void", lambda: build_eclipse.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
+            ("death_glasswright_shatter", lambda: build_glasswright.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[4])),
+            ("death_chorus_rupture", lambda: build_chorus.run("death_chorus_rupture", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
+            ("death_chorus_ichor", lambda: build_chorus.run("death_chorus_ichor", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
+            ("death_meridian_arc_blast", lambda: build_meridian.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[4])),
+        ]
+        for asset_key, fn in jobs:
+            rec = fn()
+            idx = 4 if asset_key in ("death_glasswright_shatter", "death_meridian_arc_blast") else 5
+            img_path = tmp / asset_key / f"lit_{idx:02d}.png"
+            if not img_path.is_file():
+                raise AssertionError(f"{asset_key}: missing CPU sanity render {img_path}")
+            arr = np.array(Image.open(img_path).convert("RGBA"), dtype=np.uint8)
+            m = quality_gate.measure_frame(arr)
+            if m["max_alpha"] < 150 or m["bbox_fill"] < 0.35 or m["area_fill"] < 0.08:
+                raise AssertionError(f"{asset_key}: CPU sanity frame looks empty or dot-like: {m}")
+            if m["border_max_alpha"] > 24:
+                raise AssertionError(f"{asset_key}: CPU sanity frame clipped border: {m}")
+            # Verify aux normal/roughness passes rendered where declared.
+            for ch in ASSETS[asset_key]["channels"]:
+                if ch in ("normal", "roughness"):
+                    aux = tmp / asset_key / f"{ch}_{idx:02d}.png"
+                    if not aux.is_file():
+                        raise AssertionError(f"{asset_key}: missing aux pass {aux.name}")
+            results[asset_key] = dict(bbox=m["bbox_fill"], area=m["area_fill"], maxA=m["max_alpha"], borderA=m["border_max_alpha"])
+            print(
+                f"SANITY_FRAME {asset_key}: bbox={m['bbox_fill']*100:.1f}% area={m['area_fill']*100:.1f}% "
+                f"maxA={m['max_alpha']} borderA={m['border_max_alpha']} luma95={m['luma_p95']:.1f}",
+                flush=True,
+            )
+    print(f"PASS cpu_sanity_renders: all {len(results)} assets rendered cleanly at 64px samples=2 in TEMP", flush=True)
+
+
+def check_anti_stub_gate_and_packer():
+    """Verify anti-stub rejections (cpu-smoke, placeholder, 1% dots, clipped edges) and valid packing."""
+    # 1. Must reject cpu-smoke and placeholder manifests in production mode.
+    bad_smoke = dict(mode="cpu-smoke", status="baked_gpu", records={"death_sunward_core": dict(mode="cpu-smoke", backend="CPU", device=["CPU"], tile=512, resolution=192, noise_scale=2)})
+    if not quality_gate.validate_manifest_provenance(bad_smoke, allow_cpu_selftest=False):
+        raise AssertionError("Quality gate failed to reject cpu-smoke manifest!")
+
+    bad_placeholder = dict(mode="optix-full", status="placeholder", records={"death_chorus_ichor": dict(mode="optix-full", status="placeholder", backend="OPTIX", device=["RTX 5080"], tile=512)})
+    if not quality_gate.validate_manifest_provenance(bad_placeholder, allow_cpu_selftest=False):
+        raise AssertionError("Quality gate failed to reject placeholder status!")
+
+    # 2. Must reject 1% dot frames.
+    tile = 64
+    dot_frames = []
+    for _ in range(16):
+        a = np.zeros((tile, tile, 4), dtype=np.uint8)
+        a[30:34, 30:34] = (255, 255, 255, 255)  # ~0.4% dot!
+        dot_frames.append(a)
+    rep_dot = quality_gate.evaluate_asset_frames("death_sunward_core", dot_frames, allow_cpu_selftest=True)
+    if rep_dot["pass"]:
+        raise AssertionError("Quality gate failed to reject 0.4% dot frames!")
+
+    # 3. Must accept well-framed evolving synthetic frames and pack <=720px strips + 1:1 crops.
+    with tempfile.TemporaryDirectory(prefix="death_3562_packtest_") as td:
+        tmp = pathlib.Path(td)
+        src = tmp / "bake"
+        dst = tmp / "pack"
+        (src / "death_sunward_core").mkdir(parents=True)
+        yy, xx = np.indices((tile, tile))
+        cx = cy = (tile - 1) * 0.5
+        rr = np.hypot(xx - cx, yy - cy) / (tile * 0.5)
+        for i in range(16):
+            rad = 0.25 + 0.45 * math.sin((i + 1) / 16.0 * math.pi)
+            alpha = np.clip(1.0 - (rr / max(rad, 0.05)) ** 2.2, 0.0, 1.0)
+            arr = np.zeros((tile, tile, 4), dtype=np.uint8)
+            arr[:, :, 0] = np.uint8(np.clip(240 * alpha, 0, 255))
+            arr[:, :, 1] = np.uint8(np.clip(170 * alpha, 0, 255))
+            arr[:, :, 2] = np.uint8(np.clip(80 * alpha, 0, 255))
+            arr[:, :, 3] = np.uint8(np.clip(alpha * 255, 0, 255))
+            Image.fromarray(arr, mode="RGBA").save(src / "death_sunward_core" / f"lit_{i:02d}.png")
+        bake_json = dict(
+            mode="cpu-selftest",
+            status="selftest_cpu",
+            records={
+                "death_sunward_core": dict(
+                    asset="death_sunward_core", mode="cpu-selftest", status="selftest_cpu",
+                    backend="CPU", device=["CPU"], resolution=24, noise_scale=0, tile=tile, samples=2,
+                )
+            },
+        )
+        (src / "bake.json").write_text(json.dumps(bake_json, indent=2), encoding="utf-8")
+        manifest = pack_and_sheets.pack_all(src, dst, assets_arg="death_sunward_core", allow_cpu_selftest=True)
+        strip_h = manifest["assets"]["death_sunward_core"]["contact_strip"]["height"]
+        if strip_h > MAX_CONTACT_STRIP_HEIGHT:
+            raise AssertionError(f"Strip height {strip_h} > {MAX_CONTACT_STRIP_HEIGHT}")
+        crop_sheet_h = manifest["assets"]["death_sunward_core"]["native_crops"]["sheet"]["height"]
+        if crop_sheet_h > MAX_CONTACT_STRIP_HEIGHT:
+            raise AssertionError(f"1:1 crop sheet height {crop_sheet_h} > {MAX_CONTACT_STRIP_HEIGHT}")
+    print("PASS anti_stub_gate_and_packer: rejected cpu-smoke/placeholder/dots, verified <=720px strips", flush=True)
+
+
+def main():
+    t0 = time.monotonic()
+    check_scenes_and_shaders()
+    check_fast_cpu_sanity_renders()
+    check_anti_stub_gate_and_packer()
+    print(f"PASS selftest_3562: all checks green in {time.monotonic() - t0:.2f}s", flush=True)
+
+
+if __name__ == "__main__":
+    main()

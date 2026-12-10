@@ -1,0 +1,159 @@
+{
+  "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+  "source_dirty": true,
+  "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+  "source_dirty_files": {
+    "docs/playbooks/ships.md": "5dbcdaa42be5da1c8ca4002c210f5576ce523dcc",
+    "docs/shots/issue-2964/README.md": "a22a317f9e6c64f34a618bcd0599f5b6186017d9",
+    "tools/blender/kits/ithar/hull.py": "de834911c55bd21fe72065fa68809fde42ca1a88",
+    "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "e52f506fc518ff4784302cc63c1e3cdaa70148fc",
+    "tools/blender/kits/ithar/weapons.py": "571455ddc19809bebec3ce79732bd16a154c68cb",
+    "tools/recipe/check_export.py": "76a1a5a2b4aa16e55dd410ad5bfe6f4fd6e1582b",
+    "tools/recipe/check_export_selftest.py": "b6f9c7fc6f7323d151a46ab61625ea8453a2b8bd"
+  },
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "I8_37_lances_r4.png",
+  "date": "2026-12-05T02:44:07Z",
+  "sources": [
+    {
+      "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+      "source_dirty": true,
+      "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+      "source_dirty_files": {
+        "docs/playbooks/ships.md": "5dbcdaa42be5da1c8ca4002c210f5576ce523dcc",
+        "docs/shots/issue-2964/README.md": "a22a317f9e6c64f34a618bcd0599f5b6186017d9",
+        "tools/blender/kits/ithar/hull.py": "de834911c55bd21fe72065fa68809fde42ca1a88",
+        "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "e52f506fc518ff4784302cc63c1e3cdaa70148fc",
+        "tools/blender/kits/ithar/weapons.py": "571455ddc19809bebec3ce79732bd16a154c68cb",
+        "tools/recipe/check_export.py": "76a1a5a2b4aa16e55dd410ad5bfe6f4fd6e1582b",
+        "tools/recipe/check_export_selftest.py": "b6f9c7fc6f7323d151a46ab61625ea8453a2b8bd"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "I8_37_L1_closed.png",
+      "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+      "source_dirty": true,
+      "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+      "stage": "pre-merge capture",
+      "date": "2026-12-05T02:41:51Z",
+      "image_sha256": "ad6aa9f78f63491a3939859673e59683b0f646ee17eab22254f90b5bbf6b8a82",
+      "sources": [
+        {
+          "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+          "source_dirty": true,
+          "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+          "source_dirty_files": {
+            "docs/playbooks/ships.md": "5dbcdaa42be5da1c8ca4002c210f5576ce523dcc",
+            "docs/shots/issue-2964/README.md": "a22a317f9e6c64f34a618bcd0599f5b6186017d9",
+            "tools/blender/kits/ithar/hull.py": "de834911c55bd21fe72065fa68809fde42ca1a88",
+            "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "e52f506fc518ff4784302cc63c1e3cdaa70148fc",
+            "tools/blender/kits/ithar/weapons.py": "571455ddc19809bebec3ce79732bd16a154c68cb",
+            "tools/recipe/check_export.py": "76a1a5a2b4aa16e55dd410ad5bfe6f4fd6e1582b",
+            "tools/recipe/check_export_selftest.py": "b6f9c7fc6f7323d151a46ab61625ea8453a2b8bd"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "I8_37_L1_open.png",
+      "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+      "source_dirty": true,
+      "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+      "stage": "pre-merge capture",
+      "date": "2026-12-05T02:41:52Z",
+      "image_sha256": "302c6e45204b0f624b63fdbda26fef185abcfe56ff2a848a3d80c30925f44efa",
+      "sources": [
+        {
+          "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+          "source_dirty": true,
+          "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+          "source_dirty_files": {
+            "docs/playbooks/ships.md": "5dbcdaa42be5da1c8ca4002c210f5576ce523dcc",
+            "docs/shots/issue-2964/README.md": "a22a317f9e6c64f34a618bcd0599f5b6186017d9",
+            "tools/blender/kits/ithar/hull.py": "de834911c55bd21fe72065fa68809fde42ca1a88",
+            "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "e52f506fc518ff4784302cc63c1e3cdaa70148fc",
+            "tools/blender/kits/ithar/weapons.py": "571455ddc19809bebec3ce79732bd16a154c68cb",
+            "tools/recipe/check_export.py": "76a1a5a2b4aa16e55dd410ad5bfe6f4fd6e1582b",
+            "tools/recipe/check_export_selftest.py": "b6f9c7fc6f7323d151a46ab61625ea8453a2b8bd"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "I8_37_L2_closed.png",
+      "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+      "source_dirty": true,
+      "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+      "stage": "pre-merge capture",
+      "date": "2026-12-05T02:41:52Z",
+      "image_sha256": "87815aada63e884f7214323ff868c25960a094859c0313a85ad1d6222e30e9b8",
+      "sources": [
+        {
+          "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+          "source_dirty": true,
+          "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+          "source_dirty_files": {
+            "docs/playbooks/ships.md": "5dbcdaa42be5da1c8ca4002c210f5576ce523dcc",
+            "docs/shots/issue-2964/README.md": "a22a317f9e6c64f34a618bcd0599f5b6186017d9",
+            "tools/blender/kits/ithar/hull.py": "de834911c55bd21fe72065fa68809fde42ca1a88",
+            "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "e52f506fc518ff4784302cc63c1e3cdaa70148fc",
+            "tools/blender/kits/ithar/weapons.py": "571455ddc19809bebec3ce79732bd16a154c68cb",
+            "tools/recipe/check_export.py": "76a1a5a2b4aa16e55dd410ad5bfe6f4fd6e1582b",
+            "tools/recipe/check_export_selftest.py": "b6f9c7fc6f7323d151a46ab61625ea8453a2b8bd"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "I8_37_L2_open.png",
+      "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+      "source_dirty": true,
+      "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+      "stage": "pre-merge capture",
+      "date": "2026-12-05T02:41:52Z",
+      "image_sha256": "3c4372412b420258e61c62970602586104999611f4742d1e4c4e69ae8aea1b7f",
+      "sources": [
+        {
+          "source_commit": "d320b918d28e892823eb5bd897ac1ca394b3266a",
+          "source_dirty": true,
+          "source_diff_sha256": "f1c07a56bd71a8a0ba097b9ff4165bbcda9411053865dbc9e2506b14ba3b672c",
+          "source_dirty_files": {
+            "docs/playbooks/ships.md": "5dbcdaa42be5da1c8ca4002c210f5576ce523dcc",
+            "docs/shots/issue-2964/README.md": "a22a317f9e6c64f34a618bcd0599f5b6186017d9",
+            "tools/blender/kits/ithar/hull.py": "de834911c55bd21fe72065fa68809fde42ca1a88",
+            "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "e52f506fc518ff4784302cc63c1e3cdaa70148fc",
+            "tools/blender/kits/ithar/weapons.py": "571455ddc19809bebec3ce79732bd16a154c68cb",
+            "tools/recipe/check_export.py": "76a1a5a2b4aa16e55dd410ad5bfe6f4fd6e1582b",
+            "tools/recipe/check_export_selftest.py": "b6f9c7fc6f7323d151a46ab61625ea8453a2b8bd"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    402,
+    636,
+    500
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "5c2d2a23cc6a2dc0d784418f0602cd3b085e71d72f34f5fc44e29813baf8e746"
+  ],
+  "stamp_template_sha256": "5c2d2a23cc6a2dc0d784418f0602cd3b085e71d72f34f5fc44e29813baf8e746",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMcADGzv+HaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMB8AcBHK6+Dn8AAAAASUVORK5CYII="
+  ],
+  "image_sha256": "87c53c9f326badae8d837730efc4f95ff1698167aad6e4522216c8d0509940b6"
+}

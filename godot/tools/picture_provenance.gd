@@ -28,10 +28,12 @@ static func save_build_jpg(image: Image, path: String, build_capture: Dictionary
 	image.blit_rect(caption, Rect2i(Vector2i.ZERO, caption.get_size()), Vector2i(24, 24))
 	return _save(image, path, "pre-merge capture", true, 0.95, false, build_capture)
 
-## Direction checks keep their stage. A game-quality checkout capture needs to be on main to count as installed.
+## Direction checks keep their stage. A game-quality capture needs an installed asset and game code from main.
 static func capture_stage() -> String:
 	if capture_is_direction_check():
 		return "cloud direction check"
+	if OS.get_environment("PICTURE_PREVIEW_ASSET") == "1":
+		return "pre-merge capture"
 	return "pre-merge capture" if _context().get("_pre_merge", false) else "installed in game"
 
 static func capture_is_direction_check() -> bool:

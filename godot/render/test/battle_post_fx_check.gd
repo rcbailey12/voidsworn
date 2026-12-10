@@ -54,15 +54,31 @@ func _check_post_fx_flags() -> void:
 	_check(Look.post_fx_enabled("LUT", windowed, forward_plus), "only 0 turns off the Forward+ grade")
 	_restore_post_fx_env(saved)
 
+	# issue 3062 (R554 item 8): a flag in Look.POST_FX_ON is on by default in Forward+ with its own off switch; the rest
+	# (the approved effects until their PC look passes, and LENSING and DECALS until Ryan picks) stay opt in
 	saved = _save_post_fx_env()
+	var on_flags: Array = Look.POST_FX_ON.filter(func(f): return f != "LUT")
 	for flag in ["DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
 		var variable := "VS_BATTLE_" + str(flag)
 		OS.unset_environment(variable)
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults off in Forward+")
-		OS.set_environment(variable, "0")
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at 0")
-		OS.set_environment(variable, "other")
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at other values")
+		if flag in on_flags:
+			_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults on in Forward+")
+			OS.set_environment(variable, "0")
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns off at 0")
+			for other in on_flags:
+				if other != flag:
+					_check(Look.post_fx_enabled(other, windowed, forward_plus), other + " stays on when only " + flag + " is off")
+			OS.unset_environment(variable)
+		else:
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults off in Forward+")
+			OS.set_environment(variable, "0")
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at 0")
+			OS.set_environment(variable, "other")
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at other values")
+			OS.set_environment(variable, "1")
+			_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns on at 1")
+			OS.unset_environment(variable)
+	_check(Look.POST_FX_APPROVED == ["LUT", "DOF", "SSR", "SHOCKWAVE"], "Ryan's approved post effects are listed (R554)")
 	_restore_post_fx_env(saved)
 
 	saved = _save_post_fx_env()
@@ -106,12 +122,13 @@ func _run() -> void:
 			textures[lut.resource_path] = true
 	_check(textures.size() == WorldSky.REGION.size(), "each region needs its own grade")
 	_check(Look.battle_lut("unknown") == Look.battle_lut("frontier"), "unknown regions fall back to Frontier")
-	for faction in ["ithar", "deathless", "chorus"]:
+	for faction in ["ithar", "deathless"]:
 		_check(Look.ssr_candidate("max", [{"fac": faction}]), faction + " qualifies for Max SSR")
 		_check(not Look.ssr_candidate("high", [{"fac": faction}]), "High does not qualify")
 		_check(not Look.ssr_candidate("max", [{"fac": faction, "dead": true}, {"fac": faction, "fled": true},
 			{"fac": faction, "squadron": true}]), "dead, fled and squadron hulls do not qualify")
 	_check(not Look.ssr_candidate("max", [{"fac": "voidsworn"}]), "opaque metal fleet leaves SSR off")
+	_check(not Look.ssr_candidate("max", [{"fac": "chorus"}]), "satin Chorus shell leaves SSR off (issue 3018)")
 
 	var lens := Lens.new()
 	_check(not lens.enabled, "a fresh compositor is idle")
@@ -123,6 +140,31 @@ func _run() -> void:
 	var surface := TerrainScorch.surface_hit(BoxMesh.new(), pose)
 	_check(not surface.is_empty() and is_equal_approx(surface["position"].y, 6.5) and surface["normal"].is_equal_approx(Vector3.UP),
 		"a mark attaches on the real transformed surface")
+	# Neon r2 note 3: a station mark lands on a face a camera above can see, never under a covering part
+	var st := Node3D.new()
+	root.add_child(st)
+	var base := MeshInstance3D.new()
+	base.mesh = BoxMesh.new()
+	base.scale = Vector3(20, 2, 20)
+	st.add_child(base)
+	var deck := MeshInstance3D.new()
+	deck.mesh = BoxMesh.new()
+	deck.scale = Vector3(8, 1, 8)
+	deck.position = Vector3(0, 1.5, 0)
+	st.add_child(deck)
+	var hidden := MeshInstance3D.new()
+	hidden.mesh = BoxMesh.new()
+	hidden.scale = Vector3(4, 0.2, 4)
+	hidden.position = Vector3(0, -0.5, 0)
+	st.add_child(hidden)
+	TerrainScorch.station(st)
+	var marks := st.find_children("*", "Decal", true, false)
+	var marks_ok := marks.size() >= 2 and hidden.find_children("*", "Decal", true, false).is_empty()
+	for m in marks:
+		var d := m as Decal
+		marks_ok = marks_ok and d.global_basis.y.normalized().y > 0.3 and d.global_position.y >= 0.99
+	_check(marks_ok, "station marks sit on top faces a camera above can see, none on a covered part (%d marks)" % marks.size())
+	st.queue_free()
 
 	var b = Battle.instantiate()
 	b.external = true

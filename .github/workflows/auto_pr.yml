@@ -58,6 +58,13 @@ jobs:
       sha: ${{ steps.open.outputs.sha }}
       branch: ${{ steps.open.outputs.branch }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
       - name: Open the PR if there isn't one (the push itself starts the checks)
         id: open
         env:
@@ -174,9 +181,11 @@ jobs:
           fi
           # A Muse branch without issue-<n> in its name (Nov 17 audit fix D) gets a PR titled from its commit and no closing word.
           n=""; arm=""
-          if printf '%s' "$BRANCH" | grep -qE 'issue-[0-9]+'; then
-            n=$(printf '%s' "$BRANCH" | sed -E 's/.*issue-([0-9]+).*/\1/')
-            arm=$(printf '%s' "$BRANCH" | sed -E 's/.*issue-[0-9]+-?//')
+          # Only issue-<n> that ends the name or is followed by -<letter>... is an issue number (issue 3308:
+          # neon/issue-6-9a-sweep is issue-less; PR 3295 got issue 6's title).
+          if [[ $BRANCH =~ ^[^/]+/issue-([0-9]+)(-([A-Za-z][^/]*))?$ ]]; then
+            n="${BASH_REMATCH[1]}"
+            arm="${BASH_REMATCH[3]}"
           fi
           # REST calls only, never the GraphQL-backed gh pr commands (RULEBOOK 2.5, issue 1488).
           open_prs() { gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$BRANCH" --jq "$1"; }
@@ -185,6 +194,36 @@ jobs:
             if [ "$(gh api "repos/$REPO/compare/main...$BRANCH" --jq .ahead_by)" = 0 ]; then
               echo "branch $BRANCH has no commits ahead of main yet: no pull request"
               exit 0
+            fi
+            # Issue 3512: before opening a new PR for an issue-N branch (except explicit look/clips review-record arms),
+            # check open same-repo PRs via REST using the shared helper in tools/ci/pr_dedup.js. If an open non-look
+            # PR already tracks issue N, post one notice comment per branch+SHA on that canonical PR and skip opening
+            # a duplicate PR.
+            should_check=$(node trusted-main/tools/ci/pr_dedup.js --should-check "$BRANCH")
+            case "$should_check" in yes|no) ;; *) echo "Unexpected pr_dedup.js --should-check result: $should_check" >&2; exit 1 ;; esac
+            if [ "$should_check" = "yes" ]; then
+              gh api --paginate --slurp "repos/$REPO/pulls?state=open&per_page=100" > open-prs.json
+              existing=$(node trusted-main/tools/ci/pr_dedup.js --find-open "$REPO" "$BRANCH" < open-prs.json)
+              if [ -n "$existing" ]; then
+                IFS=$'\t' read -r existing_num existing_url existing_head <<< "$existing"
+                case "$existing_num" in ''|*[!0-9]*) echo "Unexpected PR number from pr_dedup.js: $existing_num" >&2; exit 1 ;; esac
+                gh api --paginate --slurp "repos/$REPO/issues/$existing_num/comments?per_page=100" > existing-comments.json
+                has_notice=$(node trusted-main/tools/ci/pr_dedup.js --has-notice "$BRANCH" "$HEAD_SHA" < existing-comments.json)
+                case "$has_notice" in yes|no) ;; *) echo "Unexpected pr_dedup.js --has-notice result: $has_notice" >&2; exit 1 ;; esac
+                if [ "$has_notice" = "no" ]; then
+                  node trusted-main/tools/ci/pr_dedup.js --format-notice "$BRANCH" "$HEAD_SHA" "$n" > notice.md
+                  gh api -X POST "repos/$REPO/issues/$existing_num/comments" -F body=@notice.md --silent
+                  echo "Posted skip notice on PR #$existing_num for $BRANCH ($HEAD_SHA)"
+                else
+                  echo "Skip notice already present on PR #$existing_num for $BRANCH ($HEAD_SHA)"
+                fi
+                echo "Skipped duplicate PR for $BRANCH ($HEAD_SHA): issue #$n already has open PR #$existing_num ($existing_url, branch $existing_head)"
+                if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                  printf 'Skipped duplicate PR for `%s` (`%s`): issue #%s already has open PR #%s (%s, branch `%s`).\n' \
+                    "$BRANCH" "$HEAD_SHA" "$n" "$existing_num" "$existing_url" "$existing_head" >> "$GITHUB_STEP_SUMMARY"
+                fi
+                exit 0
+              fi
             fi
             ititle=""
             [ -n "$n" ] && ititle=$(gh api "repos/$REPO/issues/$n" --jq .title 2>/dev/null || true)

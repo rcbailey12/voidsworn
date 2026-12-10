@@ -3,7 +3,10 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1777 (Ship Exteriors V2, RULEBOOK 3.14 law 6; the global cohesion standard's exterior gate, section 6.2 item 2):
 #   1. Off (the default today): the hull material, the key light, the ambient and the rim light are exactly as before.
 #   2. On: the space reflections and per-faction ao_light_affect are on (graduating #1679), key.shadow_normal_bias <= 0.5,
-#      the ambient is lower, the rim light's specular is tamed, and the hot accents gain glow.
+#      the ambient is lower but keeps a shadow floor (issue 3020; run 2 adds a cool specular floor for metal, eases SSAO
+#      and blends the shadow cascades; run 3 floors the baked AO map, also on a damaged hull, and keeps every smoothstep
+#      in the sky reflections with its edges in order; run 5 keeps a share of the sky floor in every direction), the rim
+#      light's specular is tamed, and the hot accents gain glow.
 #   3. On: all six faction micro-detail maps load (normal map plus grain), import with mipmaps (normal maps as normal
 #      maps), tile with no seam, and every faction's hull material carries its own pair on object-space triplanar UVs.
 #   4. On: a damaged hull keeps the layer (fx_hull.gd damage material), and the fitted grain size follows the hull scale.
@@ -59,6 +62,15 @@ func _hull(faction: String) -> StandardMaterial3D:
 	m.emission_energy_multiplier = 4.0
 	m.metallic = 0.5
 	return LOOK.hull(m, faction, true) as StandardMaterial3D
+
+
+# issue 3020 r3: a hull material with a baked AO map in red, through the hull pass
+func _ao_hull() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.ao_enabled = true
+	m.ao_texture = ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_RGB8))
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	return LOOK.hull(m, "hegemony", true) as StandardMaterial3D
 
 
 func _import_param(path: String, key: String) -> String:
@@ -117,6 +129,13 @@ func _run() -> void:
 	check(not m0.detail_enabled and not m0.has_meta("look_detail"), "off: no detail layer")
 	check(is_equal_approx(m0.emission_energy_multiplier, 4.0 * float(LOOK.READ["voidsworn"]["emit"])), "off: glow unchanged")
 	check(LOOK.fleet_lighting_enabled() == (OS.get_environment("VS_FLEET_LIGHTING") != "0"), "off: fleet lighting follows its own option (on by default, R433)")
+	check(LOOK.shade_spec_floor() == Vector3.ZERO and is_equal_approx((off[1] as Environment).ssao_intensity, 1.6)
+		and not (off[2] as DirectionalLight3D).directional_shadow_blend_splits,
+		"off: no specular shade floor, SSAO and shadow splits as before (issue 3020 r2)")
+	var ao_off := _ao_hull()
+	var p_off = RenderingServer.material_get_param(ao_off.get_rid(), "ao_texture_channel")   # null on the dummy renderer
+	check((p_off == null or Vector4(p_off.x, p_off.y, p_off.z, p_off.w if p_off is Vector4 else p_off.d) == Vector4(1, 0, 0, 0)) and not ao_off.has_meta("look_ao_floor"),
+		"off: the baked AO map reads as before (issue 3020 r3)")
 	(off[0] as Node).queue_free()
 
 	# 2. on: lights
@@ -127,8 +146,64 @@ func _run() -> void:
 	check(key.shadow_normal_bias <= 0.5, "on: key.shadow_normal_bias <= 0.5 (is %.2f)" % key.shadow_normal_bias)
 	var amb := (on[1] as Environment).ambient_light_energy
 	var fill := on[3] as DirectionalLight3D
-	check(amb > 0.0 and amb < 0.15 and fill.light_energy < 0.25,
-		"on: preserve a low shadow floor without an opposing key (ambient %.3f, fill %.3f)" % [amb, fill.light_energy])
+	# issue 3020: the shade floor (ambient plus the opposing fill) is a real floor, so broad shadow sides and turret wells
+	# never crush to #000000, but stays far under the old flat look (35 percent of the key) so R545's contrast holds
+	var floor_share := (amb + fill.light_energy) / key.light_energy
+	check(floor_share >= 0.04 and floor_share <= 0.10 and fill.light_energy < 0.1 * key.light_energy,
+		"on: shadow floor between 4 and 10 percent of the key, fill under a tenth of it (ambient %.3f, fill %.3f, key %.2f)"
+		% [amb, fill.light_energy, key.light_energy])
+	check(fill.basis.z.dot(key.basis.z) < -0.8, "on: the fill lights the key's shadow side")
+	check(key.shadow_blur > 1.0, "on: the key's shadow edge is softened on broad hulls (blur %.2f)" % key.shadow_blur)
+	# issue 3020 r2: shadowed metal gets a cool specular floor from the sky reflections (metal takes almost no diffuse
+	# ambient), SSAO eases off the baked AO in deep recesses, and cascade edges blend
+	var ssf := LOOK.shade_spec_floor()
+	check(ssf.x > 0.0 and ssf.z > ssf.x and ssf.z < 0.3, "on: a cool, low specular shade floor (%s)" % str(ssf))
+	var env_on := on[1] as Environment
+	check(env_on.ssao_intensity < 1.6 and env_on.ssao_detail < 0.5,
+		"on: SSAO eased in recesses (intensity %.2f, detail %.2f)" % [env_on.ssao_intensity, env_on.ssao_detail])
+	check(key.directional_shadow_blend_splits, "on: the key's cascades blend at their edges")
+	# issue 3020 r3: Godot scales ambient and sky reflections by the baked AO map at full strength, and O1_37's and the
+	# Corsair's maps bake 0 in their deepest pockets (pure black under any floor). The hull pass folds a floor into the AO
+	# channel mask (AO = floor + (1 - floor) x map, alpha 1 on the RGB maps), and a damaged hull keeps it.
+	var aof := float(LOOK.v2_of("ao_floor"))
+	check(aof >= 0.15 and aof <= 0.45, "on: the baked AO floor keeps recesses dark but off black (%.2f)" % aof)
+	var ao_on := _ao_hull()
+	var want := Vector4(1.0 - aof, 0, 0, aof)
+	check(LOOK.ao_floor_mask(BaseMaterial3D.TEXTURE_CHANNEL_RED, aof) == want
+		and is_equal_approx(float(ao_on.get_meta("look_ao_floor", 0.0)), aof), "on: the hull's AO mask folds in the floor")
+	# the dummy renderer (headless) keeps no material params; a real renderer must hold the mask on the material
+	var p_on = RenderingServer.material_get_param(ao_on.get_rid(), "ao_texture_channel")
+	check(p_on == null or Vector4(p_on.x, p_on.y, p_on.z, p_on.w if p_on is Vector4 else p_on.d) == want, "on: the material holds the floored AO mask (%s)" % str(p_on))
+	# issue 3020 r4: ShipView draws LOOK.fitted()'s copy, not the hull() result, and a duplicate() drops the RenderingServer
+	# mask while it keeps the meta (the PC drew run 3 unfloored). The mask must sit on the fitted copy itself: the copy
+	# carries its own instance id in "look_ao_floor_id" (the dummy renderer keeps no params) and, on a real renderer, the mask.
+	var ao_fit := LOOK.fitted(ao_on, 2.0) as BaseMaterial3D
+	var p_fit = RenderingServer.material_get_param(ao_fit.get_rid(), "ao_texture_channel")
+	check(ao_fit != ao_on and ao_fit.detail_enabled and ao_fit.get_meta("look_ao_floor_id", 0) == ao_fit.get_instance_id()
+		and (p_fit == null or Vector4(p_fit.x, p_fit.y, p_fit.z, p_fit.w if p_fit is Vector4 else p_fit.d) == want),
+		"on: ShipView's fitted hull copy holds the AO floor itself (id %s, own %d, mask %s)"
+		% [str(ao_fit.get_meta("look_ao_floor_id", 0)), ao_fit.get_instance_id(), str(p_fit)])
+	var ao_dup := ao_on.duplicate() as BaseMaterial3D
+	check(ao_dup.get_meta("look_ao_floor_id", 0) != ao_dup.get_instance_id(), "on: a bare duplicate() is caught as unfloored")
+	var ao_cp: BaseMaterial3D = LOOK.hull_copy(ao_on)
+	check(ao_cp.get_meta("look_ao_floor_id", 0) == ao_cp.get_instance_id(), "on: LOOK.hull_copy() keeps the AO floor")
+	var ao_dmg := HULL.damage_material(ao_on, Transform3D.IDENTITY, {}, 10.0)
+	check(ao_dmg.get_shader_parameter("hull_ao_channel") == want,
+		"on: a damaged hull keeps the AO floor (%s)" % str(ao_dmg.get_shader_parameter("hull_ao_channel")))
+	var sky_src: String = load("res://world/world_sky.gd").FLEET_REFLECTIONS
+	var rx := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var reversed := []
+	for mt in rx.search_all(sky_src):
+		if float(mt.get_string(1)) >= float(mt.get_string(2)):
+			reversed.append(mt.get_string(0))
+	check(reversed.is_empty(), "on: sky reflection smoothsteps have edges in order (SPIR-V undefined otherwise) %s" % str(reversed))
+	# issue 3020 r5: the shade floor keeps a minimum share in every direction (straight up the V2 sun sits at +0.13, where the
+	# sun-side gate was 0: shadowed upward metal reflected black), and only the cubemap pass draws it
+	var rm := RegEx.create_from_string("uniform float fleet_shade_min = ([0-9.]+);")
+	var mm := rm.search(sky_src)
+	var shade_min := float(mm.get_string(1)) if mm != null else 0.0
+	check(shade_min >= 0.35 and shade_min <= 0.5 and sky_src.contains("max(fr_away, fleet_shade_min)"),
+		"on: the sky shade floor keeps 0.35 to 0.5 of itself in every direction, zenith included (%.2f)" % shade_min)
 	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
 		"on: key and sky reflection lobe share the grazing sun")
 	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())
@@ -213,6 +288,19 @@ func _run() -> void:
 	var seam := LOOK.hull(authored, "ithar", true) as BaseMaterial3D
 	check(is_equal_approx(seam.emission_energy_multiplier, authored.emission_energy_multiplier)
 		and seam.emission == authored.emission, "R545: seam-glass atlas keeps its authored emission")
+	# issue 3018 run 2: an authored Chorus shell keeps its baked satin roughness (no coat) but keeps the backlight
+	var shell := StandardMaterial3D.new()
+	shell.set_meta("extras", {"authored_look": 1})
+	var satin := LOOK.hull(shell, "chorus", true) as BaseMaterial3D
+	check(not satin.clearcoat_enabled and satin.backlight_enabled, "chorus authored shell: no coat, backlight kept")
+	# issue 1423 run 16: an authored surface that bakes its own coat (glTF extras) keeps it; other Eclipse hulls keep the faction coat
+	var e15 := StandardMaterial3D.new()
+	e15.clearcoat_enabled = true   # an inherited coat (imported or copied) must go too
+	e15.set_meta("extras", {"authored_look": 1, "coat": 0.0})
+	var eclipse_plain := StandardMaterial3D.new()
+	eclipse_plain.set_meta("extras", {"authored_look": 1})
+	check(not (LOOK.hull(e15, "deathless", true) as BaseMaterial3D).clearcoat_enabled
+		and (LOOK.hull(eclipse_plain, "deathless", true) as BaseMaterial3D).clearcoat_enabled, "eclipse: a baked coat 0 drops the faction coat; others keep it")
 	authored.resource_name = "chorus_light_membrane"
 	var membrane := LOOK.hull(authored, "chorus", true) as BaseMaterial3D
 	authored.resource_name = "chorus_light_bile"
@@ -257,6 +345,7 @@ func _run() -> void:
 	LOOK.v2_force = -1
 	check(LOOK.ship_look_v2_enabled() == (OS.get_environment("VS_SHIP_LOOK_V2") != "0"),
 		"V2 is the default look (Ryan, Nov 23 2026, R426); only VS_SHIP_LOOK_V2=0 turns it off")
+	_check_sunward_windows()
 	check(_shader_errors.count == 0, "no shader compile error anywhere in the run (damage and death shaders included): %d" % _shader_errors.count)
 
 	if fails.is_empty():
@@ -265,3 +354,174 @@ func _run() -> void:
 	else:
 		print("SHIP LOOK V2 FAIL: %d" % fails.size())
 		quit(1)
+
+
+func _sunward_window_emission_image() -> Image:
+	# Linear R = 0.7011, G = 0.435, B = 0.115 (Hearth Stage 5 baked window peak, under 0.80 bloom threshold).
+	var img := Image.create(2, 2, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.7011, 0.435, 0.115, 1.0).linear_to_srgb())
+	return img
+
+
+func _check_sunward_windows() -> void:
+	# Issue 2910 (Sunward Run 3B): Sunward hull windows (p3_glow_hull / p3_sun_window) keep their authored
+	# smoked-glass finish and 1.0 emission under LOOK.hull, while p3_glow engines/spires/bores, non-glow
+	# Sunward hull materials, and all other five factions stay unchanged.
+	var prev_force: int = LOOK.v2_force
+	LOOK.v2_force = -1
+	var win_img := _sunward_window_emission_image()
+	var win_tex := ImageTexture.create_from_image(win_img)
+	var win_src := StandardMaterial3D.new()
+	win_src.resource_name = "p3_glow_hull"
+	win_src.albedo_color = Color(0.012, 0.007, 0.003, 1.0).linear_to_srgb()
+	win_src.roughness = 0.15
+	win_src.metallic = 0.0
+	win_src.metallic_specular = 0.58
+	win_src.clearcoat_enabled = true
+	win_src.clearcoat = 0.26
+	win_src.clearcoat_roughness = 0.06
+	win_src.emission_enabled = true
+	win_src.emission = Color.WHITE
+	win_src.emission_energy_multiplier = 1.0
+	win_src.emission_texture = win_tex
+	win_src.set_meta("extras", {"rim_soft": 1.0, "hull_surface": 1.0, "ps_glow": 1.0})
+
+	var win := LOOK.hull(win_src, "voidsworn", true) as BaseMaterial3D
+	var sampled_r := win_img.get_pixel(0, 0).srgb_to_linear().r * win.emission_energy_multiplier
+	check(is_equal_approx(win.emission_energy_multiplier, 1.0) and sampled_r < 0.80 and absf(sampled_r - 0.7011) < 0.01,
+		"voidsworn p3_glow_hull keeps 1.0 emission so baked 0.701 window stays below 0.80 bloom (mult=%.3f, sampled=%.4f)"
+		% [win.emission_energy_multiplier, sampled_r])
+	check(is_equal_approx(win.roughness, 0.15) and is_equal_approx(win.metallic_specular, 0.58)
+		and win.albedo_color.is_equal_approx(win_src.albedo_color)
+		and win.clearcoat_enabled and is_equal_approx(win.clearcoat, 0.26) and is_equal_approx(win.clearcoat_roughness, 0.06),
+		"voidsworn p3_glow_hull keeps authored smoked-glass roughness, specular, clearcoat and base color")
+	check(win.disable_fog and win.get_meta("look_hull", "") == "voidsworn" and win.has_meta("look_rim_soft")
+		and not win.detail_enabled and not win.rim_enabled and LOOK.fitted(win, 2.0) == win,
+		"voidsworn p3_glow_hull keeps hull marks/fog guard without adding iron detail grain or rim lift")
+	var win_dmg := HULL.damage_material(win, Transform3D.IDENTITY, {}, 10.0)
+	check(is_equal_approx(float(win_dmg.get_shader_parameter("hull_emission_energy")), 1.0)
+		and is_equal_approx(float(win_dmg.get_shader_parameter("hull_roughness")), 0.15)
+		and is_equal_approx(float(win_dmg.get_shader_parameter("hull_specular")), 0.58)
+		and is_equal_approx(float(win_dmg.get_shader_parameter("hull_coat")), 0.26),
+		"voidsworn p3_glow_hull keeps authored window finish on damaged hulls")
+
+	# Fallback flat window name (p3_sun_window) and renamed hull_surface+ps_glow material both keep authored finish.
+	var flat_win_src := win_src.duplicate() as StandardMaterial3D
+	flat_win_src.resource_name = "p3_sun_window"
+	flat_win_src.remove_meta("extras")
+	var flat_win := LOOK.hull(flat_win_src, "voidsworn", true) as BaseMaterial3D
+	check(is_equal_approx(flat_win.emission_energy_multiplier, 1.0)
+		and is_equal_approx(flat_win.roughness, 0.15) and is_equal_approx(flat_win.metallic_specular, 0.58),
+		"voidsworn p3_sun_window keeps authored window finish")
+
+	var renamed_src := win_src.duplicate() as StandardMaterial3D
+	renamed_src.resource_name = "V18_51_glow"
+	renamed_src.set_meta("extras", {"rim_soft": 1.0, "hull_surface": 1.0, "ps_glow": 1.0})
+	var renamed_win := LOOK.hull(renamed_src, "voidsworn", true) as BaseMaterial3D
+	check(is_equal_approx(renamed_win.emission_energy_multiplier, 1.0)
+		and is_equal_approx(renamed_win.metallic_specular, 0.58),
+		"voidsworn hull_surface+ps_glow extras preserve window finish regardless of exported material name")
+
+	# Sunward p3_glow (engines/spires/bores) still receives the 1.6 V2 emit gain and standard hull pass.
+	var eng_src := StandardMaterial3D.new()
+	eng_src.resource_name = "p3_glow"
+	eng_src.roughness = 0.85
+	eng_src.metallic = 0.0
+	eng_src.metallic_specular = 0.5
+	eng_src.emission_enabled = true
+	eng_src.emission = Color.WHITE
+	eng_src.emission_energy_multiplier = 1.0
+	eng_src.set_meta("extras", {"rim_soft": 1.0, "ps_glow": 1.0})
+	var eng := LOOK.hull(eng_src, "voidsworn", true) as BaseMaterial3D
+	var want_v_emit: float = float(LOOK.READ["voidsworn"]["emit"]) * (float(LOOK.V2["emit"]["voidsworn"]) if LOOK.ship_look_v2_enabled() else 1.0)
+	check(is_equal_approx(eng.emission_energy_multiplier, want_v_emit) and eng.rim_enabled,
+		"voidsworn p3_glow keeps standard V2 emit gain (got %.3f, want %.3f)" % [eng.emission_energy_multiplier, want_v_emit])
+
+	# Sunward non-glow hull material stays unchanged.
+	var hull_src := StandardMaterial3D.new()
+	hull_src.resource_name = "V18_51_hull"
+	hull_src.emission_enabled = true
+	hull_src.emission_energy_multiplier = 1.0
+	hull_src.set_meta("extras", {"authored_look": 1.0, "rim_soft": 1.0})
+	var hull_mat := LOOK.hull(hull_src, "voidsworn", true) as BaseMaterial3D
+	check(is_equal_approx(hull_mat.emission_energy_multiplier, want_v_emit) and hull_mat.rim_enabled
+		and (hull_mat.detail_enabled == LOOK.ship_look_v2_enabled()),
+		"voidsworn non-glow authored hull stays unchanged")
+
+	# Other five factions' p3_glow_hull (Eclipse corona, Meridian trim, etc.) remain 100 percent unchanged.
+	for fac in ["deathless", "hegemony", "corsair", "chorus", "ithar"]:
+		var o_src := win_src.duplicate() as StandardMaterial3D
+		o_src.resource_name = "p3_glow_hull"
+		o_src.set_meta("extras", {"rim_soft": 1.0, "hull_surface": 1.0, "ps_glow": 1.0})
+		var o_mat := LOOK.hull(o_src, fac, true) as BaseMaterial3D
+		var o_emit: float = float(LOOK.READ[fac]["emit"]) * (float(LOOK.V2["emit"][fac]) if LOOK.ship_look_v2_enabled() else 1.0)
+		var o_spec: float = float(LOOK.READ[fac]["spec"]) * (float((LOOK.V2["read"][fac] as Array)[2]) if LOOK.ship_look_v2_enabled() else 1.0)
+		check(is_equal_approx(o_mat.emission_energy_multiplier, o_emit)
+			and is_equal_approx(o_mat.metallic_specular, o_spec) and o_mat.rim_enabled,
+			fac + " p3_glow_hull stays unchanged (emit=%.3f/%.3f, spec=%.3f/%.3f)"
+			% [o_mat.emission_energy_multiplier, o_emit, o_mat.metallic_specular, o_spec])
+
+	# Real glTF import probe under the default look: import p3_glow + p3_glow_hull via GLTFDocument and run LOOK.hull.
+	var verts := PackedFloat32Array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]).to_byte_array()
+	var png_b64 := Marshalls.raw_to_base64(win_img.save_png_to_buffer())
+	var gltf := {
+		"asset": {"version": "2.0"},
+		"buffers": [{"uri": "data:application/octet-stream;base64," + Marshalls.raw_to_base64(verts), "byteLength": verts.size()}],
+		"bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": verts.size()}],
+		"accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
+		"images": [{"mimeType": "image/png", "uri": "data:image/png;base64," + png_b64}],
+		"textures": [{"source": 0}],
+		"materials": [
+			{
+				"name": "p3_glow",
+				"pbrMetallicRoughness": {"baseColorFactor": [0.02, 0.012, 0.008, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.85},
+				"emissiveFactor": [1.0, 1.0, 1.0],
+				"emissiveTexture": {"index": 0},
+				"extras": {"rim_soft": 1, "ps_glow": 1},
+			},
+			{
+				"name": "p3_glow_hull",
+				"pbrMetallicRoughness": {"baseColorFactor": [0.012, 0.007, 0.003, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.15},
+				"emissiveFactor": [1.0, 1.0, 1.0],
+				"emissiveTexture": {"index": 0},
+				"extras": {"rim_soft": 1, "ps_glow": 1, "hull_surface": 1},
+			},
+		],
+		"meshes": [{"primitives": [
+			{"attributes": {"POSITION": 0}, "material": 0},
+			{"attributes": {"POSITION": 0}, "material": 1},
+		]}],
+		"nodes": [{"mesh": 0}],
+		"scenes": [{"nodes": [0]}],
+		"scene": 0,
+	}
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	st.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
+	var err := doc.append_from_buffer(JSON.stringify(gltf).to_utf8_buffer(), "", st)
+	check(err == OK, "glTF probe loads cleanly (err=%d)" % err)
+	if err == OK:
+		var by_name := {}
+		for m in st.get_materials():
+			var bm := m as BaseMaterial3D
+			if bm != null:
+				by_name[bm.resource_name] = bm
+		check(by_name.has("p3_glow_hull") and by_name.has("p3_glow"), "glTF probe imported both p3_glow_hull and p3_glow")
+		if by_name.has("p3_glow_hull"):
+			var imp_w: BaseMaterial3D = by_name["p3_glow_hull"]
+			var out_w := LOOK.hull(imp_w, "voidsworn", true) as BaseMaterial3D
+			var tex_img: Image = out_w.emission_texture.get_image() if out_w.emission_texture != null else null
+			var lin_r := (tex_img.get_pixel(0, 0).srgb_to_linear().r if tex_img != null else 0.0) * out_w.emission_energy_multiplier
+			check(is_equal_approx(out_w.emission_energy_multiplier, 1.0) and lin_r > 0.65 and lin_r < 0.80,
+				"imported voidsworn p3_glow_hull keeps baked emission under 0.80 (mult=%.3f, sampled=%.4f)"
+				% [out_w.emission_energy_multiplier, lin_r])
+			check(is_equal_approx(out_w.roughness, 0.15)
+				and is_equal_approx(out_w.metallic_specular, imp_w.metallic_specular)
+				and out_w.albedo_color.is_equal_approx(imp_w.albedo_color),
+				"imported voidsworn p3_glow_hull preserves authored glass roughness, specular and base color")
+		if by_name.has("p3_glow"):
+			var imp_e: BaseMaterial3D = by_name["p3_glow"]
+			var out_e := LOOK.hull(imp_e, "voidsworn", true) as BaseMaterial3D
+			check(is_equal_approx(out_e.emission_energy_multiplier, want_v_emit),
+				"imported voidsworn p3_glow keeps V2 emit gain (got %.3f, want %.3f)" % [out_e.emission_energy_multiplier, want_v_emit])
+	LOOK.v2_force = prev_force

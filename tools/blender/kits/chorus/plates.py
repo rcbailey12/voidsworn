@@ -1,6 +1,7 @@
 """Grown shell and bone for rounded Chorus sheets, in the build sheet's frame."""
 
 import math
+import os
 import random
 
 from mathutils import Vector
@@ -399,6 +400,18 @@ def dome_caps(K, kit_module, domes, seed, name='armour_caps', note='', inv='hide
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     register(kit_module)
+    # Issue 3018 run 3: the grown shell is the Chorus default on every hull. Its
+    # sacs carry their chitin in their own skin, not as loose caps. B21_11's
+    # flank sacs go further: the hull skin itself grows them (grown_body.py).
+    from chorus.armour_variants import FUSED_SPINE, active_variant, grow_sac_chitin
+    variant = active_variant()
+    if variant in FUSED_SPINE:
+        K.armour_sac_roots = domes
+        if variant == 'C1+A3b' and K.code == 'chorus_C11':
+            K.mark('armour_caps', 'chitin', ('plate', 'rim', 'growth'), fid='sac_skin')
+        else:
+            grow_sac_chitin(K, kit_module, domes)
+        return None
     rng = random.Random(seed)
     mesh, attrs = ([], []), dict(scute_tone=[], scute_progress=[], scute_ridge=[])
     for dome in domes:
@@ -620,12 +633,10 @@ def armadillo(K, kit_module, x_bow, x_aft, seed, lo=None, band=0.42, lap=1.4, th
         K.mass('Armour shell', shell, 'grown chitin bands', note=note or 'armadillo bands of grown chitin over the back, lips aft (issue 1291)')
         _attributes(shell, attrs)
     sk = K.hull_detail('armour_skirt', skirt, 'flesh2') if skirt[1] else None
-    if K.code == 'chorus_C11':
-        import os
-        variant = os.environ.get('R209_LOOK_VARIANT', '')
-        if variant.startswith('A') or variant == 'C1+A3b':
-            from chorus.armour_variants import replace_after_finish
-            replace_after_finish(K, kit_module, shell, sk)
+    from chorus.armour_variants import active_variant, replace_after_finish
+    variant = active_variant()
+    if variant:
+        replace_after_finish(K, kit_module, shell, sk, variant, skip=skip, keep=keep, span=(x_bow, x_aft))
     return shell, sk
 
 

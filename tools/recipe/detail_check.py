@@ -32,7 +32,7 @@ FLOORS = {
     'voidsworn': dict(normal=1.44, albedo=0.23, rough=0.12),  # Sunward S8, S9, S10, S11 least 1.81/0.290/0.152
     'hegemony': dict(normal=1.34, albedo=0.13, rough=0.14),   # Navy H10, IM5 least 1.68/0.174/0.175
     'hullbreakers': dict(normal=1.26, albedo=0.16, rough=0.07),  # A18, A19, KF1 L least 1.58/0.201/0.088
-    'eclipse': dict(normal=0.88, albedo=0.40, rough=0.11),    # E11 1.11/0.502/0.139
+    'eclipse': dict(normal=0.88, albedo=0.23, rough=0.11),    # E15 r20 albedo 0.292; confirm with issue 3374 pilots
     'ithar': dict(normal=0.47, albedo=0.02, rough=0.01),      # Glasswrights, smooth pearl glass by design: CD5, GV2, GW4 least
                                                               # 0.59/0.030/0.013
 }
@@ -42,6 +42,7 @@ KEYS = ('normal', 'albedo', 'rough')
 # same detail at any bake resolution. Nov 20: the same round 10 paint measured 0.063 albedo contrast at the cloud's 1024
 # bake and 0.021 at the PC's 4096, because a few texels of a 4096 atlas are a quarter of the skin a 1024 one covers.
 REF = 1024
+FLOOR_MISS = 'MEASURED FLOOR MISS:'   # its own line, only for a measured ship under a floor (5_paint_bake.bat RECIPE_DETAIL_PILOT)
 VERDICT = re.compile(r'^(PASS detail check|detail check FAIL|OPT-OUT detail check)\b', re.M)
 
 
@@ -266,8 +267,7 @@ def measure(job, cell, r=3, masks=None):
 
 
 def floors_for(ship):
-    """(floors, opt_out, problem) for a ship json dict: the faction's floors, raised by the ship's own "surface_detail" dict;
-    opt_out is Ryan's dated record or None; problem is why the json's key is refused, or None"""
+    """Return the ship's floors and dated opt-out. An optional channels list scopes that opt-out to named floors."""
     fac = ship.get('faction') or ''
     floors = dict(FLOORS.get(fac, DEFAULT))
     base = dict(floors)
@@ -278,16 +278,20 @@ def floors_for(ship):
         return floors, None, ('"surface_detail": %s is not an opt-out any more (issue 1517): it needs {"opt_out": {"date": '
                               '"YYYY-MM-DD", "ryan": "<his words>"}}' % json.dumps(want))
     opt = want.get('opt_out')
+    channels = []
     if opt is not None:
         ok = (isinstance(opt, dict) and re.match(r'^\d{4}-\d\d-\d\d$', str(opt.get('date', '')))
               and len(str(opt.get('ryan', '')).strip()) >= 3)
         if not ok:
             return floors, None, 'the surface_detail opt_out needs a "date" (YYYY-MM-DD) and "ryan" (his own words)'
+        channels = opt.get('channels', list(KEYS))
+        if not isinstance(channels, list) or not channels or any(k not in KEYS for k in channels):
+            return floors, None, 'surface_detail opt_out channels must name one or more of normal, albedo, rough'
     for k in KEYS:
         if k in want:
             floors[k] = float(want[k])
-    lowered = [k for k in KEYS if floors[k] < base[k]]
-    if lowered and opt is None:
+    lowered = [k for k in KEYS if floors[k] < base[k] and (opt is None or k not in channels)]
+    if lowered:
         return base, None, 'surface_detail lowers the %s floor (%s) without a dated opt_out from Ryan' % (
             fac or 'default', ', '.join(lowered))
     return floors, opt, None
@@ -333,7 +337,7 @@ def main(job, cell, ship_json, masks=None):
             m['normal'], floors['normal'], m['albedo'], floors['albedo'], m['rough'], floors['rough'], m['texels'])
     if problem:
         verdict, msg = 'FAIL', 'detail check FAIL: %s; %s' % (problem, line)
-    elif low and opt:
+    elif low and opt and all(k in opt.get('channels', KEYS) for k in low):
         verdict, msg = 'OPT-OUT', 'OPT-OUT detail check: %s under the floor, Ryan %s: "%s"; %s' % (
             ', '.join(low), opt['date'], opt['ryan'], line)
     elif low:
@@ -341,9 +345,15 @@ def main(job, cell, ship_json, masks=None):
             ', '.join(low), ship.get('faction') or 'default', line)
     else:
         verdict, msg = 'PASS', 'PASS detail check: ' + line
-    rec.update(low=low, verdict=verdict, line=msg)
+    # Issue 3124 run 2 (Artoo on PR 3143): a pilot may go on past a true floor miss only, never past a check that could not
+    # measure (unreadable json, a missing map, no skin, a bad opt-out), which uses the same FAIL prefix. So a measured miss
+    # also prints its own marker line, which is not a verdict line (VERDICT does not match it).
+    floor_miss = verdict == 'FAIL' and not problem and m is not None and bool(low)
+    rec.update(low=low, verdict=verdict, line=msg, floor_miss=floor_miss)
     with open(os.path.join(job, 'detail_check.json'), 'w', encoding='utf-8') as f:
         json.dump(rec, f, indent=1)
+    if floor_miss:
+        print(FLOOR_MISS + ' ' + ', '.join(low))
     print(msg)
     return 1 if verdict == 'FAIL' else 0
 

@@ -105,7 +105,7 @@ set "PROBE_OUT=%OUT%\look"
 set "PROBE_CLIP=1"
 set "PROBE_COST="
 if not "%S1078_SUBJECTS%"=="" set "PROBE_SUBJECTS=%S1078_SUBJECTS%"
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%TMO%" 2400 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://fx/test/shield_fail_probe.gd > "%OUT%\look_log.txt" 2>&1
 findstr /c:"SHIELD1078_DONE" "%OUT%\look_log.txt" > nul
 if errorlevel 1 (
@@ -150,7 +150,7 @@ set "PROBE_OUT=%OUT%\flash"
 set "PROBE_CLIP="
 set "PROBE_COST="
 set "PROBE_FLASH=1"
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%TMO%" 900 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://fx/test/shield_fail_probe.gd > "%OUT%\flash_log.txt" 2>&1
 set "PROBE_FLASH="
 copy /y "%OUT%\flash_log.txt" "%RES%\" > nul 2>&1

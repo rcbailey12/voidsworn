@@ -6,18 +6,23 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const CORE := preload("res://fx/layers/core.gd")
+const LOOK := preload("res://fx/faction_look.gd")
+const PLUME := preload("res://fx/fx_damage_plume.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const WW := preload("res://fx/weapon_weight.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SV := preload("res://render/ship_view.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL_INTERIOR := preload("res://fx/fx_hull.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
-const MAPS := {"sunward_death": ["flash", "core", "smoke"],
+const MAPS := {"sunward_death": ["flash", "core", "sparks"],
 	"glasswright_death": ["flash", "core"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const SUNWARD_PLATES := 12
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const LUMA := Vector3(0.2126, 0.7152, 0.0722)
+const PILOT_SOOT_PER_WARM := 2.5  # Issue 2908 run 7: soot pixels per warm flame pixel, at most
 
 var fails := 0
 var hit_contact := Vector3.INF  # Hull-local point from the volley, independent of the effects it spawns.
@@ -158,7 +163,8 @@ func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material
 func _drawn(root: Node, field: String) -> Dictionary:
 	var found := {}
 	for child in root.get_children():
-		if child.has_meta(field) and child is Node3D and child.is_visible_in_tree():
+		# Issue 2908 run 5: the split's side lobes and second scrap burst are extra cards of the same layer.
+		if child.has_meta(field) and child is Node3D and child.is_visible_in_tree() and not child.get_meta("split_extra", false):
 			var key: String = child.get_meta(field)
 			_check(not found.has(key), "duplicate " + key)
 			found[key] = child
@@ -220,54 +226,194 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 	var end := float(mat.get_shader_parameter("impact_cell_end"))
 	var roll := float(mat.get_shader_parameter("fire_roll_end"))
 	var peak := float(mat.get_shader_parameter("split_fire_peak_s"))
-	_check(life > 0.5 and roll > 0.0 and roll < 1.0, "Sunward cruiser keeps a fire roll through half a second")
-	if life <= 0.5 or roll <= 0.0 or roll >= 1.0: return
+	var clock := float(mat.get_shader_parameter("split_fire_clock_s"))
+	var hold := float(mat.get_shader_parameter("split_fire_hold_s"))
+	_check(is_equal_approx(clock, CORE.sunward_scale("cruiser", false, 1.0).y) and roll > 0.0 and roll < 1.0,
+		"Sunward cruiser keeps the existing opening flipbook clock")
+	if clock <= 0.15 or life <= hold or roll <= 0.0 or roll >= 1.0: return
 	_check(peak > 0.10 and peak < 0.25, "the opening gap's fire swells after ignition")
 	var gain: float = RENDER_LOOK.FX_GAIN[RENDER_LOOK.TONEMAP]
+	# Run 9: the heart and the +0.1 s streak top are white-gold (fire_flame at the ramp's top), not the ramp's cream.
+	var heart := _flame(ramp, 1.0, 2.0, 4.0, gain)
 	var soft := float(mat.get_shader_parameter("soft_flash"))
 	var white_max := 0.0
-	for age_s: float in [0.05, 0.10, 0.16, 0.20, 0.25, 0.30, 0.40, 0.50]:
-		var age := age_s / life
+	var late_white := 0
+	for age_s: float in [0.05, 0.10, 0.15, 0.16, 0.20, 0.30, 0.40, 0.45, 0.50, 0.60, 0.65, 0.70]:
+		var old_age := clampf(age_s / clock, 0.0, 1.0)
+		var held_age := lerpf(0.15 / clock, roll * 0.86, clampf((age_s - 0.15) / (life - 0.15), 0.0, 1.0))
+		var age := lerpf(old_age, held_age, smoothstep(0.15, 0.24, age_s))
 		var frame := lerpf(1.0, 3.0, smoothstep(0.0, roll, age)) + (end - 3.0) * smoothstep(roll, 1.0, age)
 		var a := floori(frame)
 		var b := a + 1
 		var blend := frame - a
 		var uv_a := Vector2i(a % 4, a >> 2) * cell + lo
 		var uv_b := Vector2i(b % 4, b >> 2) * cell + lo
-		var cooling := lerpf(1.0, 0.56, smoothstep(0.14, 0.52, age_s))
+		var cooling := smoothstep(0.13, 0.25, minf(age_s, 0.15))
 		var fade := (1.0 - smoothstep(0.70, 1.0, age)) * lerpf(1.0, 0.45 * sin(age * PI), soft)
 		var lit := 0
 		var warm := 0
-		var pale := 0
 		var white := 0
-		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * lerpf(1.0, 0.65, smoothstep(peak, 0.40, age_s)) if peak > 0.0 else 1.0
+		var dark := 0
+		var thin := 0
+		var soot := 0
+		var soot_far := 0
+		var warm_gr := 0.0
+		var power := 0.0
+		var tongue_max := 0.0
+		var tongue_blue := 0.0
+		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * (1.0 - smoothstep(hold, life, age_s))
+		var heart_r := lerpf(0.075, 0.035, smoothstep(0.15, 0.40, age_s))
+		var burn := 1.0 - smoothstep(0.38, hold, age_s)
+		var glow_r := lerpf(0.16, 0.10, smoothstep(0.15, 0.45, age_s))
+		# Run 9: mean noise (0.5) and mean volume light (0.5) on the tongue relief and the late soot breakup.
+		var relief_f := lerpf(0.82, 1.18, 0.5) * lerpf(0.90, 1.08, 0.5)
+		# Run 10: the cut rises from +0.30 s, so the late flame shrinks to its hot ridges; it thins to embers by +0.56 s.
+		var late_cut := 0.08 * smoothstep(0.30, 0.56, age_s)
+		var ember_fade := lerpf(1.0, 0.30, smoothstep(0.40, 0.56, age_s))
+		var late := smoothstep(0.34, 0.52, age_s)
+		# Run 7: mean billow (0.5) and mean lit (0.5) for the soot's dark-to-lit relief.
+		var relief := 0.5 * lerpf(0.70, 1.20, 0.5)
+		var soot_base := Color(PILOT.SPLIT_SOOT_DARK, PILOT.SPLIT_SOOT_DARK, PILOT.SPLIT_SOOT_DARK).lerp(
+			Color(PILOT.SPLIT_SOOT_LIT, PILOT.SPLIT_SOOT_LIT, PILOT.SPLIT_SOOT_LIT), relief * relief) * Color(1.0, 0.92, 0.86) * gain
 		for y in range(0, w, 2):
 			for x in range(0, w, 2):
 				var p := Vector2i(x, y)
 				var density := lerpf(images[0].get_pixelv(uv_a + p).a, images[0].get_pixelv(uv_b + p).a, blend)
 				var keep := lerpf(images[1].get_pixelv(uv_a + p).b, images[1].get_pixelv(uv_b + p).b, blend)
-				var coverage := smoothstep(0.015, 0.38, density)
-				var alpha := coverage * fade * swell
-				var pigment := ramp.gradient.sample(minf(sqrt(keep) * 1.13, 1.0) * cooling)
-				var rgb := pigment * gain * lerpf(1.0, 0.46, soft)
-				if peak > 0.0:
-					var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
-					var hot := smoothstep(0.35, 0.62, keep) * coverage * (1.0 - smoothstep(0.065, 0.19, radius)) \
-						* (1.0 - smoothstep(0.07, 0.17, age_s)) * (1.0 - soft)
-					rgb = rgb.lerp(Color(3.1, 2.95, 2.58) * gain, hot)
-				if alpha * rgb.r < 0.025: continue
+				var ridge := smoothstep(0.11, 0.43, keep)
+				var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
+				var hot_open := smoothstep(0.26, 0.52, keep) * (1.0 - smoothstep(0.03, 0.11, radius)) \
+					* (1.0 - smoothstep(0.09, 0.15, age_s)) * (1.0 - soft)
+				var open_white := smoothstep(0.46, 0.62, keep)
+				var glow := smoothstep(0.34, 0.48, keep) * (1.0 - smoothstep(glow_r * 0.45, glow_r, radius)) \
+					* smoothstep(0.11, 0.17, age_s) * (1.0 - smoothstep(0.36, 0.50, age_s)) * (1.0 - soft)
+				var hot_late := smoothstep(0.40, 0.52, keep) * (1.0 - smoothstep(heart_r * 0.40, heart_r, radius)) \
+					* smoothstep(0.11, 0.17, age_s) * (1.0 - smoothstep(0.30, 0.42, age_s)) * (1.0 - soft)
+				var flame := _vivid(ramp, lerpf(0.30, 0.60, ridge), lerpf(0.60, 1.30, ridge))
+				var embers := _vivid(ramp, 0.28, 0.36 * ridge)
+				var deep := smoothstep(0.22, 0.62, keep)
+				var tongue := _flame(ramp, lerpf(0.40, 0.66, deep) * lerpf(0.90, 1.0, burn),
+					lerpf(PILOT.SPLIT_TONGUE_GAIN[0] * 0.80, PILOT.SPLIT_TONGUE_GAIN[1], deep) * lerpf(0.80, 1.0, burn) * relief_f,
+					PILOT.SPLIT_FLAME_CAP, gain)
+				var cooling_flame := (flame * gain).lerp(embers * gain, cooling).lerp(tongue, smoothstep(0.15, 0.22, age_s)) * lerpf(1.0, 0.46, soft)
+				cooling_flame = cooling_flame.lerp(_flame(ramp, 0.80, PILOT.SPLIT_GLOW_GAIN, PILOT.SPLIT_GLOW_CAP, gain), glow * 0.85)
+				# Run 10: the hot gold filaments, at mean noise (0.5).
+				var filament := smoothstep(0.30, 0.48, keep) * smoothstep(0.46, 0.66, 0.5) \
+					* smoothstep(0.13, 0.19, age_s) * (1.0 - smoothstep(0.36, 0.50, age_s)) * (1.0 - soft)
+				cooling_flame = cooling_flame.lerp(_flame(ramp, 0.80, PILOT.SPLIT_RIDGE_GAIN, PILOT.SPLIT_RIDGE_CAP, gain), filament * 0.80)
+				cooling_flame = cooling_flame.lerp(heart, hot_late)
+				var fire := cooling_flame.lerp(_flame(ramp, 0.85, 1.5, 4.0, gain).lerp(heart * 1.1, open_white), hot_open)
+				# Run 8: mean edge noise (0.5) leaves the flame density as baked.
+				var tongues := smoothstep(0.12, 0.30, density) * lerpf(0.34, 1.0, ridge)
+				# Run 9: mean noise leaves keep and the cut as baked; the cut itself is narrower.
+				# Run 10: mean noise erodes nothing; the cut is wider, with a translucent fringe, and rises late.
+				var held := maxf(smoothstep(0.24, 0.29, density) * smoothstep(0.27 + late_cut, 0.35 + late_cut, keep),
+					smoothstep(0.18 + late_cut, 0.28 + late_cut, keep) * smoothstep(0.12, 0.24, density) * 0.28)
+				var fire_a := maxf(maxf(lerpf(tongues, held, smoothstep(0.15, 0.24, age_s)), hot_open * 0.9), hot_late * 0.9) * ember_fade
+				# Run 8: mean billow (0.5) on the multiplicative soot breakup.
+				var soot_a := smoothstep(PILOT.SPLIT_SOOT_FROM, PILOT.SPLIT_SOOT_FULL, density) \
+					* lerpf(PILOT.SPLIT_SOOT_BILLOW, 1.0, 0.5) * lerpf(1.0, smoothstep(0.38, 0.62, 0.5), late) \
+					* (1.0 - smoothstep(PILOT.SPLIT_SOOT_REACH - 0.10, PILOT.SPLIT_SOOT_REACH, radius)) \
+					* smoothstep(0.10, 0.18, age_s) * (1.0 - smoothstep(0.46, 0.70, age_s)) * PILOT.SPLIT_SOOT_ALPHA
+				var soot_rgb := soot_base * lerpf(1.0, 0.65, smoothstep(0.45, 0.85, density)) \
+					+ _vivid(ramp, 0.30, 0.14) * (gain * smoothstep(0.20, 0.30, keep) * burn)
+				if soot_a * fade * swell >= 0.35 and radius > PILOT.SPLIT_SOOT_REACH: soot_far += 1
+				var cover := fire_a + soot_a * (1.0 - fire_a)
+				# Run 10: flame is light, so its colour wins the mix sooner than its cover does.
+				var fire_w := minf(fire_a * 1.8, 1.0)
+				var rgb := (fire * fire_w + soot_rgb * (soot_a * (1.0 - fire_w))) / maxf(fire_w + soot_a * (1.0 - fire_w), 0.0001)
+				var alpha := cover * fade * swell
+				var light := alpha * rgb.r
+				power += light
+				if density >= 0.10 and density < 0.20:
+					thin += 1
+					# Run 6: thin gas reads dark either as a gap or as soot (value well under the flame's).
+					if light < 0.025 or maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: dark += 1
+				if alpha >= 0.35 and maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: soot += 1
+				if alpha >= 0.25 and hot_late < 0.05 and hot_open < 0.05 and glow < 0.05 and filament < 0.05 and fire_a > 0.5:
+					tongue_max = maxf(tongue_max, rgb.r)
+					if age_s >= 0.20: tongue_blue = maxf(tongue_blue, rgb.b / maxf(rgb.r, 0.0001))
+				# Soot is dark cover, not lit flame.
+				if light < 0.025 or maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: continue
 				lit += 1
-				if rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045: warm += 1
-				if rgb.b > 0.50 and rgb.b > rgb.r * 0.75: pale += 1
-				if alpha * rgb.b > 0.20 and rgb.g > rgb.r * 0.86 and rgb.b > rgb.r * 0.66: white += 1
+				# Run 9: the heart is white-gold (blue pulled down so AgX does not cream it); it is the only fire past
+				# the flame's cap, well into AgX's highlights.
+				# Run 10: past the hottest gold filament (SPLIT_RIDGE_CAP), not a share of the body cap.
+				if alpha * rgb.r > PILOT.SPLIT_RIDGE_CAP and rgb.g > rgb.r * 0.45: white += 1
+				elif rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045:
+					warm += 1
+					warm_gr += rgb.g / maxf(rgb.r, 0.0001)
 		var share := float(white) / maxi(lit, 1)
-		if age_s < 0.25: white_max = maxf(white_max, share)
-		else: _check(white == 0, "no white-hot pixels after the full-heat window")
-		if age_s in [0.10, 0.20, 0.30, 0.40, 0.50]:
-			_check(lit >= 20 and warm >= lit * 0.75 and pale <= lit * 0.10,
-				"Sunward core at +%.2f s has visible, warm lit pixels (%d lit, %d warm, %d near-white)" % [age_s, lit, warm, pale])
-		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm, %d near-white (%.1f%% yellow-white)" % [age_s, lit, warm, pale, share * 100.0])
-	_check(white_max >= 0.02 and white_max <= 0.14, "early split fire has a small yellow-white core (%.1f%% of lit pixels)" % (white_max * 100.0))
+		if age_s <= 0.10:
+			white_max = maxf(white_max, share)
+		if age_s in [0.20, 0.30]:
+			late_white += white
+			# Run 6: the white heart is small. Broad cream lobes were the haze Ryan and Neon saw.
+			_check(share <= 0.06, "Sunward +%.2f s white-hot heart stays small, not cream lobes (%.1f%% of lit pixels)" % [age_s, share * 100.0])
+		if age_s >= 0.20:
+			# Run 9 (Neon on 2403284b): AgX turns linear red past about 0.9, or blue past about 0.05 of red, to cream.
+			# The tongues stay under the knee (red at most SPLIT_FLAME_CAP linear, blue near zero).
+			_check(tongue_max <= PILOT.SPLIT_FLAME_CAP + 0.001 and tongue_blue <= 0.06,
+				"Sunward +%.2f s orange tongues stay below AgX's cream knee (red %.2f of %.2f, blue %.3f of red)" %
+				[age_s, tongue_max, PILOT.SPLIT_FLAME_CAP, tongue_blue])
+		if age_s >= 0.45: _check(white == 0, "no white-hot fire from +0.45 s onward (+%.2f s)" % age_s)
+		if age_s in [0.10, 0.20]:
+			_check(warm >= 20 and warm >= lit * 0.60 and thin >= 20 and dark >= thin * 0.70,
+				"Sunward +%.2f s flame ridges stay warm with dark gaps (%d warm, %d/%d thin pixels dark)" % [age_s, warm, dark, thin])
+		if age_s in [0.30, 0.40]:
+			_check(warm >= 20 and soot >= 20 and dark >= thin * 0.70,
+				"Sunward +%.2f s has bright orange tongues against dark soot, not haze (%d warm, %d soot, %d/%d thin dark)" % [age_s, warm, soot, dark, thin])
+			# Run 7: run 6's soot was a flat ink blot several times the flame's area, out to the card's rim.
+			_check(soot <= warm * PILOT_SOOT_PER_WARM and soot_far == 0,
+				"Sunward +%.2f s soot stays compact round the flame, not an ink blot (%d soot for %d warm, %d past the reach)" % [age_s, soot, warm, soot_far])
+		if age_s >= 0.20 and age_s <= 0.40:
+			# Run 7: tongues read saturated orange, not beige (green at most about 0.42 of red in linear light).
+			var gr := warm_gr / maxi(warm, 1)
+			_check(warm > 0 and gr <= 0.42, "Sunward +%.2f s tongues are saturated orange, not beige (green %.2f of red)" % [age_s, gr])
+		if age_s == 0.60:
+			_check(warm >= 20, "the Sunward flame is still visible at +0.60 s (%d warm)" % warm)
+		if age_s == 0.70:
+			_check(is_zero_approx(power), "only the shared vent gas remains by +0.70 s")
+		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm (g/r %.2f), %d soot (%d far), %d/%d thin dark, %.1f%% white-hot, %.1f light" %
+			[age_s, lit, warm, warm_gr / maxi(warm, 1), soot, soot_far, dark, thin, share * 100.0, power])
+	# Run 8 (Neon on f5267e7b): three lobes at 0.80 stacked to about 0.99 soot where they overlap.
+	var stacked := 1.0 - pow(1.0 - PILOT.SPLIT_SOOT_ALPHA * lerpf(PILOT.SPLIT_SOOT_BILLOW, 1.0, 0.5), 3.0)
+	_check(stacked <= 0.90, "three overlapping Sunward lobes stack to %.2f soot at mean billow, not an opaque blot" % stacked)
+	# Run 10 (Neon on 54a2b1f2): R529 order, fire then gas. By +0.60 s the flame is faint translucent embers while the
+	# soot it sits in is still there; run 9 faded the soot first and left opaque rust-brown flame in bare space.
+	var ember_06 := lerpf(1.0, 0.30, smoothstep(0.40, 0.56, 0.60))
+	var soot_06 := 1.0 - smoothstep(0.46, 0.70, 0.60)
+	_check(ember_06 <= 0.301 and soot_06 > ember_06,
+		"Sunward +0.60 s flame is faint embers (cover x%.2f) under soot that outlives it (x%.2f)" % [ember_06, soot_06])
+	_check(white_max >= 0.02 and white_max <= 0.20, "early split fire has a small white-orange core (%.1f%% of lit pixels)" % (white_max * 100.0))
+	_check(late_white > 0, "a white-hot heart stays in the flame after the opening flash (%d pixels at +0.20 and +0.30 s)" % late_white)
+
+
+# Mirror of the split shader's fire_vivid: the shared ramp, with green and blue as a power of their share of red.
+static func _vivid(ramp: GradientTexture1D, heat: float, gain := 1.0) -> Color:
+	var c := ramp.gradient.sample(clampf(heat, 0.0, 1.0)) * gain
+	var m := maxf(c.r, 0.0001)
+	return Color(m, m * pow(clampf(c.g / m, 0.0, 1.0), PILOT.SPLIT_VIVID), m * pow(clampf(c.b / m, 0.0, 1.0), PILOT.SPLIT_VIVID))
+
+
+# Run 9: mirror of fire_flame, in final linear light (fx_gain included): green and blue pulled harder, then the red
+# rolled off softly from SPLIT_FLAME_KNEE to at most cap.
+static func _flame(ramp: GradientTexture1D, heat: float, gain: float, cap: float, fx_gain: float) -> Color:
+	var c := ramp.gradient.sample(clampf(heat, 0.0, 1.0)) * (gain * fx_gain)
+	var m := maxf(c.r, 0.0001)
+	var knee := minf(PILOT.SPLIT_FLAME_KNEE, cap)
+	var r := m if m <= knee else knee + (cap - knee) * tanh((m - knee) / maxf(cap - knee, 0.0001))
+	var k := r / m
+	return Color(m * k, m * pow(clampf(c.g / m, 0.0, 1.0), PILOT.SPLIT_FLAME_G) * k, m * pow(clampf(c.b / m, 0.0, 1.0), PILOT.SPLIT_FLAME_B) * k)
+
+
+func _split_sparks(sparks: MeshInstance3D, source, p: Vector3) -> void:
+	if sparks == null: return # The shared map check reports missing cards.
+	var mat := sparks.material_override as ShaderMaterial
+	_check(sparks.global_position.is_equal_approx(p) and (mat.get_shader_parameter("velocity") as Vector3).x > 0.0,
+		"Sunward split sparks fly outward from the cut")
+	_check(float(mat.get_shader_parameter("intensity")) > 1.0 and mat.get_shader_parameter("metal_mote_tint") ==
+		DEATH.dcol(source, "spark", LOOK.core(source.faction)), "the split sparks stay bright in the shared spark colour")
 
 
 func _death(root: Node, key: String, code: String, faction: String) -> void:
@@ -317,19 +463,60 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	if key == PILOT.SUNWARD:
 		var live := _drawn(world, "pilot_kind")
 		var core := live.get("lw_core_sunward_heavy_hit") as MeshInstance3D
-		var smoke := live.get("lw_smoke_sunward_heavy_hit") as MeshInstance3D
-		_check(core != null and smoke != null and core.get_parent() == s._dmg_root and smoke.get_parent() == s._dmg_root,
+		var plume := s._dmg_root.get_node_or_null("fx_shared_gas") as MeshInstance3D
+		_split_sparks(live.get("lw_sparks_sunward_heavy_hit") as MeshInstance3D, s, p)
+		_check(core != null and plume != null and core.get_parent() == s._dmg_root and plume.global_position == p,
 			"Sunward core and cooled vapour ride the torn face")
-		if core != null and smoke != null:
+		if core != null and plume != null:
 			var hot := core.material_override as ShaderMaterial
-			var gas := smoke.material_override as ShaderMaterial
+			var gas := plume.material_override as ShaderMaterial
 			var life := float(hot.get_shader_parameter("lifetime"))
-			_check(life > PILOT.HIT_FLAME_LIFE and life <= 0.70 and hot.get_shader_parameter("impact_fire") == true
-				and gas.get_shader_parameter("metal_death_vapour") and not gas.get_shader_parameter("metal_hit_vapour")
-				and float(gas.get_shader_parameter("born")) > float(hot.get_shader_parameter("born")),
-				"Sunward draws a short fireball before dark vapour, not an orange jet")
+			var split_at := float(hot.get_shader_parameter("born"))
+			var gas_at := float(gas.get_shader_parameter("born"))
+			var gas_life := float(gas.get_shader_parameter("life_s"))
+			var fade_at := gas_life * 0.42  # the shared loop's own fade start (DAMAGE_PLUME)
+			var tint := PLUME.gas(s.faction)
+			var atlas := gas.get_shader_parameter("colour_atlas") as Texture2D
+			_check(is_equal_approx(life, 0.70) and hot.get_shader_parameter("impact_fire") == true
+				and is_equal_approx(gas_at - split_at, 0.52) and gas.get_shader_parameter("split_stream") == false
+				and gas.get_shader_parameter("core_power") == 0.0 and not gas.get_shader_parameter("heated_sheath")
+				and atlas != null and atlas.resource_path == PLUME.ATLAS + "color.png"
+				and gas.get_shader_parameter("colour_sheath") == Vector3(tint.r, tint.g, tint.b),
+				"Sunward keeps the short fireball, then uses the shared curling gas loop and faction tint without heat")
+			# Run 5: two compact puffs at the cut leaning opposite ways along the seam, not one long cone off the ship.
+			var puffs: Array[MeshInstance3D] = []
+			for child in s._dmg_root.get_children():
+				if child is MeshInstance3D and child.get_meta("fx_picture_kind", "") == "gas": puffs.append(child)
+			var compact := true
+			var fire_span := float(hot.get_shader_parameter("extent")) / PILOT.SPLIT_LOBE_MAX * CORE.sunward_split_growth("cruiser")
+			for puff in puffs:
+				var pm := puff.material_override as ShaderMaterial
+				var reach := (pm.get_shader_parameter("dimensions") as Vector2).y
+				# Run 7: run 6's puffs at 0.34 of the footprint bent into a floating wishbone; now at most half.
+				compact = compact and puff.global_position == p and reach <= fire_span * 0.50
+				# Run 6: each puff leaves the gap toward the hull's top, leaning a little along the tear, never across the
+				# hull through the far half (run 5's detached ")" arc), and rolls with the wider split curl.
+				var lean := (puff.global_basis * (pm.get_shader_parameter("axis_local") as Vector3)).normalized()
+				compact = compact and lean.dot(frame.basis.y.normalized()) >= 0.9 \
+					and is_equal_approx(float(pm.get_shader_parameter("loop_curl")), PILOT.SPLIT_GAS_CURL) \
+					and float(pm.get_shader_parameter("loop_tip")) <= 0.25 \
+					and float(pm.get_shader_parameter("loop_tip_end")) <= 0.50
+			_check(puffs.size() == 2 and compact,
+				"Sunward split gas is two compact puffs at the cut, each at most half the fire footprint, only their root left (run 8)")
 			_check(gas.render_priority < hot.render_priority, "the cooled vapour sorts behind the fire")
 			_fire_pixels(hot)
+			fx.step(0.35)
+			var held_at_06: bool = is_equal_approx(fx.now - split_at, 0.60) and core.is_visible_in_tree() \
+				and not core.is_queued_for_deletion() and float(hot.get_shader_parameter("split_fire_hold_s")) >= 0.60
+			fx.step(0.60)
+			var age: float = fx.now - gas_at
+			var thinning_at_12: bool = is_equal_approx(fx.now - split_at, 1.20) and core.is_queued_for_deletion() \
+				and plume.is_visible_in_tree() and not plume.is_queued_for_deletion() and age > fade_at and age < gas_life \
+				and float(gas.get_shader_parameter("density")) > 0.0
+			fx.step(0.81)
+			var gone_by_20 := is_equal_approx(gas_at + gas_life - split_at, 2.00) and plume.is_queued_for_deletion()
+			_check(held_at_06 and thinning_at_12 and gone_by_20,
+				"Sunward flame holds through +0.60 s, only thinning gas at +1.20 s, gas gone by +2.00 s")
 		DEATH._blast(fx, s, p, Vector3.UP, 100.0, Color.WHITE, frame)
 		var chain := fx.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
 		var chain_flash := fx.get_node_or_null("lw_flash_sunward_heavy_hit") as MeshInstance3D
@@ -338,14 +525,18 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 			"Sunward chain blast shares the weapon flash and core at its contact, with no broad haze card")
 	var pieces := _drawn(world, "pilot_piece")
 	if key == PILOT.GLASS:
-		_check(pieces.is_empty() and fx.dstate["debris"].is_empty(), "Glasswright makes no whole-hull debris outside its actual break")
+		# Issue 3064 run 2: beside the real cut, only a few Jolt panes in the hull's own finish (never a whole pilot hull).
+		_check(pieces.is_empty() and _hull_plates(fx, DEATH.PILOT_PLATES), "Glasswright makes no whole-hull debris outside its actual break")
 		# Artoo on PR 2826: a cold or empty cut still throws the one fallback shard, never light and smoke alone.
 		_check(DEATH._glass_shard_death(s), "Glasswright pilot takes the glass shard route")
-		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0)
-		_check(fx.dstate["debris"].is_empty(), "Glasswright plate call with a cut throws nothing generic")
+		var thrown: int = fx.dstate["debris"].size()
+		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 8, 0.3, 0.0)
+		_check(fx.dstate["debris"].size() - thrown <= DEATH.PILOT_PLATES and _hull_plates(fx, thrown + DEATH.PILOT_PLATES),
+			"Glasswright plate call with a cut throws at most a few plates, all in the hull's own finish")
+		thrown = fx.dstate["debris"].size()
 		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0, true)
 		var fallback := _drawn(world, "pilot_fallback_scrap")
-		_check(fallback.size() == 1 and fx.dstate["debris"].is_empty(), "Glasswright empty-cut fallback still throws one painted physical shard")
+		_check(fallback.size() == 1 and fx.dstate["debris"].size() == thrown, "Glasswright empty-cut fallback still throws one painted physical shard")
 		if fallback.has(PILOT.GLASS): _scrap_paint(fallback[PILOT.GLASS], "Glasswright empty-cut fallback")
 		world.free()
 		return
@@ -369,7 +560,8 @@ func _metal_core_palettes(root: Node) -> void:
 		_check(ramp != null and m.get_shader_parameter("metal_fire"), faction + " fallback hit uses the shared fire grade")
 		if ramp != null:
 			var mid := ramp.gradient.sample(0.54)
-			_check(mid.r > mid.b * 2.0 if faction == "corsair" else mid.b > mid.r * 1.4,
+			_check(mid.is_equal_approx(LOOK.core(faction) * 0.92)
+				and (mid.r > mid.b * 2.0 if faction == "corsair" else mid.b > mid.r * 1.4),
 				faction + " fallback hit retains its own fire colour")
 		fx.step(0.60)
 	world.free()
@@ -377,11 +569,13 @@ func _metal_core_palettes(root: Node) -> void:
 
 func _scrap_paint(node: Node3D, path: String) -> void:
 	var actual := _mesh(node)
-	var src := node.get_meta("pilot_paint_source", null) as Material
+	var src := node.get_meta("pilot_paint_source") as Material if node.has_meta("pilot_paint_source") else null
 	if path in PILOT.GLASS_RIBS and not node.has_meta("pilot_piece_fallback"):
-		var inside := node.get_meta("pilot_interior", null) as Material
-		_check(actual != null and inside != null and src != null and actual.mesh.get_surface_count() > 0,
-			path + " has source-backed interior structure")
+		var inside := node.get_meta("pilot_interior", null) as ShaderMaterial
+		_check(actual != null and inside != null and actual.mesh.get_surface_count() > 0
+			and inside.get_shader_parameter("interior_roles") == RUPTURE.section_roles(RUPTURE.interior_of("ithar"))
+			and (src == null or HULL_INTERIOR.interior_material(src)),
+			path + " uses the shared glass interior, never the exterior paint patch")
 		if actual != null:
 			for i in actual.mesh.get_surface_count():
 				_check(actual.get_active_material(i) == inside, path + " never takes a pane's colour")
@@ -438,27 +632,28 @@ func _fallback_finishes(root: Node) -> void:
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0})
 	var pool = fx.pools["plate"]
-	for spec in [["voidsworn", -3.0], ["ithar", 0.0], ["corsair", 0.0]]:
-		var faction: String = spec[0]
+	for faction: String in ["voidsworn", "ithar", "corsair"]:
 		var s = _ship(world, fx, "fallback_" + faction, faction, StandardMaterial3D.new())
 		var before: int = pool.particles.size()
 		var plates: int = fx.dstate["debris"].size()
 		LAYERS.mod("debris").death_cloud(fx, DEATH, s, Vector3(0, 1.5, 0), Vector3.RIGHT, Vector3.ZERO, false)
 		if faction == "ithar":
-			_check(pool.particles.size() == before and fx.dstate["debris"].size() == plates, "Glasswright never adds a generic shard cloud")
+			_check(pool.particles.size() == before and fx.dstate["debris"].size() - plates <= DEATH.PILOT_PLATES and _hull_plates(fx, 999),
+				"Glasswright never adds a generic shard cloud, only a few panes in its own finish")
 			continue
 		if faction == "voidsworn":
 			_check(pool.particles.size() == before and fx.dstate["debris"].size() == plates + 1,
 				"Sunward with no prepared paint throws one shared physical fallback, not a cloud")
 			if fx.dstate["debris"].size() > plates:
 				var shard = fx.dstate["debris"].back()
-				var finish: Material = s.get_meta("pilot_fallback_finish") if s.has_meta("pilot_fallback_finish") else null
-				_check(finish != null and shard.get_node("mesh").get_active_material(0) == finish,
-					"the rigid fallback draws the cached hull finish, not fragment_paint")
+				var mesh := shard.get_node("mesh") as MeshInstance3D
+				# Issue 3064: the rigid fallback wears the hull it tore from, never the faction paint.
+				_check(mesh.get_meta("debris_finish", "") == "hull_solid" and mesh.material_override is ShaderMaterial,
+					"the rigid fallback draws the hull's own finish, not fragment_paint")
 			continue
 		_check(pool.particles.size() > before, faction + " non-pilot death emits shared fragments")
 		for row in pool.particles.slice(before):
-			_check(is_equal_approx(row[-1], spec[1]), faction + " fragment carries only its own death finish")
+			_check(int(row[FRAGMENTS.INTERIOR_ROW]) == RUPTURE.INTERIOR_FACTIONS.find(faction), faction + " fragment carries its victim interior")
 	# Like the simultaneous-death fixture, this hull uses Godot's default surface material.
 	var plain = _ship(world, fx, "fallback_unpainted", "voidsworn")
 	var plates: int = fx.dstate["debris"].size()
@@ -467,8 +662,8 @@ func _fallback_finishes(root: Node) -> void:
 	if fx.dstate["debris"].size() > plates:
 		var shard: RigidBody3D = fx.dstate["debris"].back()
 		var mesh := shard.get_node("mesh") as MeshInstance3D
-		_check(not plain.has_meta("pilot_fallback_finish") and mesh.get_active_material(0) == null,
-			"the unpainted plate keeps the hull's default finish instead of drawing generic pigment")
+		_check(mesh.get_meta("debris_finish", "") == "hull_solid",
+			"the unpainted plate wears the hull's default surface instead of generic pigment")
 	world.free()
 
 
@@ -547,7 +742,7 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 	_check(_drawn(world, "pilot_kind").is_empty(), "hit waits for its own contact time")
 	fx.step(0.075)
 	for row in fx.pools["plate"].particles:
-		_check(is_zero_approx(row[-1]), "hits never use a death finish")
+		_check(int(row[FRAGMENTS.INTERIOR_ROW]) == RUPTURE.INTERIOR_FACTIONS.find(faction), "hit debris uses the same victim interior as death debris")
 	if expected:
 		_bound_maps(world, PILOT.HIT)
 		var live := _drawn(world, "pilot_kind")
@@ -570,16 +765,16 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 			if child.has_meta("metal_hit_ejecta"):
 				kinds.append(child.get_meta("metal_hit_ejecta"))
 				var m := (child as MeshInstance3D).material_override as ShaderMaterial
-				var vapour: bool = child.get_meta("metal_hit_ejecta") == "vapour"
-				var maps := PILOT.bindings(PILOT.HIT, "smoke" if vapour else "sparks")
+				_check(child.get_meta("metal_hit_ejecta") != "vapour", "the legacy hit vapour card is not also emitted")
+				var maps := PILOT.bindings(PILOT.HIT, "sparks")
 				_check(not maps.is_empty(), "metal ejecta has its authored maps")
 				for uniform in CHANNELS:
 					_check(m.get_shader_parameter(uniform) == maps.get(uniform), "metal ejecta binds its own baked " + uniform)
-				_check(m.get_shader_parameter("metal_hit_vapour") == vapour, "only the gas layer uses the hot-to-grey finish")
+				_check(not m.get_shader_parameter("metal_hit_vapour"), "only the gas layer uses the hot-to-grey finish")
 		var label := "%s %s %s" % [mode, faction, look]
 		_check("droplets" in kinds, label + " throws authored droplets")
 		if look in ["macro", "plasma"] and hd.get("hull", 0.0) >= 25.0:
-			_check("vapour" in kinds, label + " has a hot-to-grey gas pass")
+			_check(_shared_vapour(fx, faction, label), label + " has a hot-to-grey gas pass")
 			_check(not fx.pools["plate"].particles.is_empty(), label + " throws metal flakes")
 		for i in 36: fx.step(0.025)
 		_check(fx.pools["stk"].emitted == stock, label + " no analytic line sparks, including the delayed crit")
@@ -588,6 +783,29 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 		for rec in fx.dstate.get("impact_layer_log", []):
 			_check(not str(rec[0]).contains("threads") and rec[0] != "lw_impact_gauss_jet", label + " no baked line sparks")
 	world.free()
+
+
+func _shared_vapour(fx: FX, faction: String, label: String) -> bool:
+	var found := false
+	var scorch := LOOK.scorch(faction)
+	var hot := LOOK.core(faction)
+	var source := PLUME.material(fx)
+	var colour := source.get_shader_parameter("colour_atlas") as Texture2D
+	var heat := source.get_shader_parameter("heat_atlas") as Texture2D
+	for child in fx.get_children():
+		if not child is MeshInstance3D or child.get_meta("fx_picture_kind", "") != "gas" or not child.visible:
+			continue
+		found = true
+		var mat := child.material_override as ShaderMaterial
+		_check(mat != null and mat.shader == source.shader and colour != null and heat != null
+			and mat.get_shader_parameter("colour_atlas") == colour and mat.get_shader_parameter("heat_atlas") == heat,
+			label + " gas binds the shared baked maps")
+		_check(mat != null and mat.get_shader_parameter("heated_sheath") == true
+			and mat.get_shader_parameter("colour_core") == Vector3(hot.r, hot.g, hot.b)
+			and mat.get_shader_parameter("colour_sheath") == Vector3(scorch.r, scorch.g, scorch.b)
+			and mat.get_shader_parameter("core_power") == 0.0,
+			label + " gas cools from the hit hue to wound scorch without a second core")
+	return found
 
 
 func _missing_hit_droplets(root: Node) -> void:
@@ -646,7 +864,8 @@ func _default_atlas_fallback(root: Node) -> void:
 		"default hit keeps its stock fireball when the pilot core is unbound")
 	for node in fx.get_children():
 		_check(node.get_meta("metal_hit_ejecta", "") != "vapour", "missing vapour never installs an unbound card")
-	_check(int(fx.spr_kinds.get(27, 0)) > 0, "missing default vapour draws the stock metal soot")
+	_check(PILOT.bindings(PILOT.HIT, "smoke").is_empty() and _shared_vapour(fx, s.faction, "missing pilot vapour"),
+		"missing pilot vapour still draws the stock metal soot from the shared atlas")
 	_check(fx.get_node_or_null("fx_staged_flash") != null, "default hit still draws its flash without the vapour atlas")
 	death_maps["flash"] = flash
 	hit_maps["smoke"] = smoke
@@ -655,7 +874,7 @@ func _default_atlas_fallback(root: Node) -> void:
 	_check(DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame),
 		"default death binds the shared impact flash when restored")
 	var authored := _drawn(world, "pilot_kind").get("lw_flash_sunward_heavy_hit") as MeshInstance3D
-	_check(authored != null and authored != stock and not stock.visible and authored.name == &"fx_baked_flash"
+	_check(authored != null and stock != null and authored != stock and not stock.visible and authored.name == &"fx_baked_flash"
 		and authored.get_meta("pic_key", "") == stock.get_meta("pic_key", ""),
 		"the shared and stock core materials use separate banks for the same staged picture")
 	print("PILOT_DEFAULT_ATLAS_FALLBACK checked missing vapour, unbound death flash, and restored atlas")
@@ -737,23 +956,35 @@ func _hit_survives_target_removal(root: Node, before_impact: bool) -> void:
 	WEAP._impact(fx, "macro", 3, s, {"p": hint, "n": n, "through": {}, "breaking": true},
 		fx.now, Color.WHITE, -n, {"hull": 30.0, "crit": true}, 1.0, 0.15)
 	if before_impact:
+		var booked_point := frame * lp
+		await root.get_tree().process_frame
+		hull_root.position += Vector3(4.0, -1.0, 2.0)
+		hull_root.rotate_y(0.65)
 		fx.step(0.04)
+		await root.get_tree().process_frame
+		frame = s.xf()
+		_check(not (frame * lp).is_equal_approx(booked_point) and not s.dir_world(Vector3.UP).is_equal_approx(n),
+			"removed target fixture changes both the booked point and normal on a live frame")
 		_check(_drawn(world, "pilot_kind").is_empty(), "removed target fixture still waits for the shield-break beat")
 	else:
 		hull_root.position.x += 4.0
-		var saw_core := false
+		var saw_flash := false
 		while fx.now < at + 0.03:
 			# Scheduled beats read the pose before this step applies the ship's reaction.
 			var pre_step: Transform3D = s.xf()
 			fx.step(0.01)
-			if not saw_core and s._dmg_root.has_node("lw_core_sunward_heavy_hit"):
+			if not saw_flash and s._dmg_root.has_node("lw_flash_sunward_heavy_hit"):
 				frame = pre_step
-				saw_core = true
-		_check(saw_core, "the fireball lands on the moved hull before it is removed")
+				saw_flash = true
+		_check(saw_flash and s._dmg_root.has_node("lw_core_sunward_heavy_hit"),
+			"the flash and fireball land on the moved hull before it is removed")
+		hull_root.position.z += 3.0
+		hull_root.rotate_y(-0.55)
+		fx.step(0.01) # A later live pose must not move the resolved crit after removal.
 	var p := frame * lp
 	var normal := (frame.basis * Vector3.UP).normalized()
 	var label := "removed before impact" if before_impact else "removed before crit"
-	hull_root.position.x += 10.0 # This pose was never seen by the hit.
+	hull_root.position.x += 10.0 # This pose was never displayed.
 	fx.remove_ship(s.id)
 	hull_root.free()
 	while fx.now < at + 0.03: fx.step(0.01)
@@ -900,6 +1131,164 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 	world.free()
 
 
+func _ordnance_debris(fx: FX, pose: Transform3D, contact: Vector3, limit: float, first: int, label: String) -> int:
+	var plate: Array = fx.pools["plate"].particles
+	var inv := pose.affine_inverse()
+	var far := 0.0
+	for i in range(first, plate.size()):
+		var row: PackedFloat32Array = plate[i]
+		var origin := inv * Vector3(row[4], row[5], row[6])
+		far = maxf(far, origin.distance_to(contact))
+	_check(plate.size() > first and far <= limit,
+		"%s physical debris must start at the wound (%d pieces, max %.5f, limit %.5f)" % [label, plate.size() - first, far, limit])
+	print("ORDNANCE_DEBRIS %s pieces=%d max=%.5f margin=%.5f" % [label, plate.size() - first, far, limit])
+	return plate.size()
+
+
+func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	fx.surface_origins = []
+	fx.dstate["hit_logging"] = true
+	# Glass ricochets throw physical shards instead of the metal target's spark motes.
+	var s = _ship(world, fx, look, "ithar" if glance else "voidsworn", StandardMaterial3D.new(),
+		Transform3D(Basis(Vector3.FORWARD, 0.24), Vector3(2, 3, -1)))
+	var faces: PackedVector3Array = s.hull.tm.get_faces()
+	var ray: Dictionary = s.hull.ray(s.hull.c + Vector3.UP * s.hull.L, Vector3.DOWN)
+	var contact: Vector3 = ray.p
+	var bad_point := contact + Vector3.UP * 0.10 * float(s.hull.L)
+	var limit: float = s.hull.L * 0.001
+	_check(_distance_to_hull(faces, bad_point) > limit, look + " fixture starts off the hull")
+	var at := 0.5
+	var tg := {"p": s.to_world(bad_point), "n": s.dir_world(Vector3.UP), "lp": bad_point, "ln": Vector3.UP}
+	var hd := {"hull": 0.0, "armorFraction": 1.0} if glance else {"hull": 30.0, "crit": true}
+	var shield_beat := at
+	if look == "rockets" and not glance:
+		tg["through"] = s.shield_point(s.to_world(bad_point + Vector3.UP * 30.0), contact)
+		tg["breaking"] = true
+		hd["shield"] = 10.0
+		shield_beat -= WEAP.BREAK_HULL_BEAT
+	WEAP._impact(fx, look, 3, s, tg, shield_beat, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
+	fx.now = at - 0.01
+	fx._run_later()
+	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty(), look + " waits for contact")
+	# The hull has moved a full ship width since aim. The burst must use the new hull pose, not the stale world aim.
+	s.root.position += Vector3(8.0, 2.0, -12.0)
+	s.root.rotation.y = 0.61
+	fx.now = at
+	fx._run_later()
+	if glance:
+		_ordnance_debris(fx, s.xf(), contact, limit, 0, look + " ricochet")
+		world.free()
+		return
+	fx.now = at + 0.04
+	fx._run_later()
+	var inv: Transform3D = s.xf().affine_inverse()
+	var cards := _drawn(s._dmg_root, "pilot_kind")
+	for layer in ["flash", "core"]:
+		var kind: String = PILOT.event(PILOT.HIT)["maps"][layer]["kind"]
+		var pic := (cards.get(kind) if layer == "flash" else s._dmg_root.get_node_or_null("fx_staged_body")) as MeshInstance3D
+		_check(pic != null and (inv * pic.global_position).distance_to(contact) <= limit, look + " draws shared " + layer + " at the live wound")
+		if pic == null: continue
+		var mat := pic.material_override as ShaderMaterial
+		var hot_until := float(mat.get_shader_parameter("born")) + float(mat.get_shader_parameter("lifetime")) - at
+		var shared: bool
+		if layer == "flash":
+			shared = (mat.get_shader_parameter("atlas") == PILOT.bindings(PILOT.HIT, "flash")["atlas"]
+				and mat.get_shader_parameter("ordnance_contact") == true)
+		else:
+			shared = (mat.shader == CORE._material(fx).shader
+				and mat.get_shader_parameter("impact_tight") == true and mat.get_shader_parameter("metal_fire") == true)
+		_check(shared and hot_until <= 0.25,
+			look + " uses the capped shared " + layer + " with no full heat after 0.25 s")
+	_check(not s._marks.is_empty(), look + " leaves a hull mark")
+	var burst_pieces := _ordnance_debris(fx, s.xf(), contact, limit, 0, look + " burst")
+	fx.now = at + 0.11
+	fx._run_later()
+	var puffs: Array = s._dmg_root.get_children().filter(func(n): return n.get_meta("fx_picture_kind", "") == "gas")
+	_check(puffs.size() == 1, look + " has exactly one hull-attached puff")
+	_check(fx.get_children().all(func(n): return (n.get_meta("fx_picture_kind", "") != "gas"
+		and n.get_meta("metal_hit_ejecta", "") != "vapour")),
+		look + " has no detached vapour")
+	var puff: MeshInstance3D = puffs[0] if not puffs.is_empty() else null
+	if puff != null:
+		var mat := puff.material_override as ShaderMaterial
+		var extent: float = (mat.get_shader_parameter("dimensions") as Vector2).y
+		var life: float = mat.get_shader_parameter("life_s")
+		var drift: Vector3 = mat.get_shader_parameter("world_velocity")
+		_check((inv * puff.global_position).distance_to(contact) <= limit, look + " smoke starts at the wound")
+		_check(extent <= s.hull.L * 0.18 + limit and life <= 1.9 and drift.length() * life <= extent * 0.35,
+			look + " smoke remains compact and drifts less than one third of its width")
+		var hot := LOOK.core(s.faction)
+		var cold := LOOK.scorch(s.faction)
+		_check(mat.get_shader_parameter("heated_sheath") == true
+			and mat.get_shader_parameter("colour_core") == Vector3(hot.r, hot.g, hot.b)
+			and mat.get_shader_parameter("colour_sheath") == Vector3(cold.r, cold.g, cold.b),
+			look + " smoke carries the ember and soot grade")
+	# Check the late debris against a different hull pose than the original burst.
+	s.root.position += Vector3(-2.0, 3.0, 4.0)
+	s.root.rotation.y -= 0.28
+	fx.now = at + WEAP.CRIT_BEAT + 0.16
+	fx._run_later()
+	_ordnance_debris(fx, s.xf(), contact, limit, burst_pieces, look + " critical")
+	if puff != null:
+		_check((s.xf().affine_inverse() * puff.global_position).distance_to(contact) <= limit, look + " smoke follows the moving hull")
+	var gas: Array = fx.dstate.get("hit_log", []).filter(func(e): return e.what == "gas")
+	_check(gas.size() == 1, look + " has no smoke sheets or extra crit haze")
+	var counts := {}
+	var far := 0.0
+	for entry in fx.surface_origins:
+		var point: Vector3 = entry[2]
+		if detach and entry[1] == "hit flash": point = bad_point
+		var d := _distance_to_hull(faces, point)
+		far = maxf(far, d)
+		counts[entry[1]] = counts.get(entry[1], 0) + 1
+		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [look, entry[1], d, limit])
+	for kind in ["hit pop", "hit flash", "hit fireball", "hit puff", "hit debris", "hit heat"]:
+		_check(counts.has(kind), "%s logs the %s origin" % [look, kind])
+	_check(counts.get("hit flash", 0) == 1 and counts.get("hit fireball", 0) == 1 and not counts.has("hit vent"),
+		look + " has one flash and one fireball with no delayed relight")
+	fx.now = at + 2.0
+	fx._run_later()
+	if puff != null: _check(puff.is_queued_for_deletion(), look + " smoke retires within two seconds of impact")
+	print("ORDNANCE_SURFACE %s origins=%d max=%.5f margin=%.5f %s" % [look, fx.surface_origins.size(), far, limit, counts])
+	world.free()
+
+
+func _ordnance_shield(root: Node, look: String) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	fx.surface_origins = []
+	var s = _ship(world, fx, look, "voidsworn")
+	var from := Vector3.UP * 30.0
+	var hd := {"shield": 10.0, "hull": 0.0, "section": "mid"}
+	var tg := WEAP._target(fx, s, s.to_world(s.hull.c), from, true, hd, -1, 1.0, {}, null, {}, true, true)
+	WEAP._impact(fx, look, 3, s, tg, fx.now, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
+	fx._run_later()
+	var hits: Vector4 = s._hits[s._hit_i]
+	var ripple: Vector4 = s._hitw[s._hit_i]
+	var arc_kind := "lw_shield_arc_star" if look == "star" else "lw_shield_arc_torp"
+	var arc := fx.get_node_or_null("fx_weapon_" + arc_kind) as MeshInstance3D
+	var faces: PackedVector3Array = s.hull.tm.get_faces()
+	_check(arc != null and arc.global_position.distance_to(tg["p"]) <= 0.16
+		and _distance_to_hull(faces, s.xf().affine_inverse() * tg["p"]) > s.hull.L * 0.001,
+		look + " arcs on the raised shield, not the hull")
+	_check(ripple.z > 0.0 and Vector3(hits.x, hits.y, hits.z).is_equal_approx(tg["local"]),
+		look + " sends a ripple along the bubble from the impact")
+	_check(fx.surface_origins.size() == 1 and fx.surface_origins[0][1] == "shield arrival"
+		and fx.pools["plate"].particles.is_empty()
+		and s._marks.is_empty() and _drawn(s._dmg_root, "pilot_kind").is_empty(), look + " shield block makes no hull wound or fire")
+	world.free()
+
+
 func _luma(arr: Array, mat: ShaderMaterial, image: Image) -> Vector2:
 	var points: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
@@ -999,11 +1388,12 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 	_check(not live.visible and before != null and job.get("built", false), faction + " swaps a textured hull into built wrecks")
 	_check(paint_ahead and swap_paint == 0, faction + " prepares wreck paint before the breakup frame")
 	if miss_scrap:
-		var cached := s.get_meta("pilot_fallback_finish") as Material if s.has_meta("pilot_fallback_finish") else null
 		var chip := world.find_child("pilot_cold_cut_chip", true, false) as MeshInstance3D
-		var rigid: bool = fx.dstate["debris"].any(func(node): return node.get_node("mesh").material_override == cached)
-		_check(dropped_scrap and cached != null and (rigid or (chip != null and chip.material_override == cached)),
-			"unprepared Glasswright breakup uses the cached shell finish without a live paint lookup")
+		var hull_finish := func(node: MeshInstance3D) -> bool:
+			return node != null and str(node.get_meta("debris_finish", "")).begins_with("hull_")
+		var rigid: bool = fx.dstate["debris"].any(func(node): return hull_finish.call(node.get_node("mesh")))
+		_check(dropped_scrap and (rigid or hull_finish.call(chip)),
+			"unprepared Glasswright breakup throws a plate in the hull's own finish (issue 3064)")
 		print("PILOT_SWAP_CPU ithar unprepared peak fx step %d us, swap %d us, swap paint preparation %d us" %
 			[peak_cpu, swap_cpu, swap_paint])
 		world.free()
@@ -1168,6 +1558,14 @@ func _glass_cut_overlaps(world: Node3D, wreck: Dictionary, negative: bool) -> vo
 	quad.free()
 
 
+# Issue 3064 run 2: the Jolt plates beside a pilot death are few and every one wears the hull's own finish.
+func _hull_plates(fx, most: int) -> bool:
+	var plates: Array = fx.dstate.get("debris", []).filter(func(b): return is_instance_valid(b) and b.visible)
+	for b in plates:
+		if not str((b.get_node("mesh") as MeshInstance3D).get_meta("debris_finish", "")).begins_with("hull_"): return false
+	return plates.size() <= most
+
+
 func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 	var cast := world.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
 	_check(cast != null and cast.born == wreck["t0"], "Glasswright debris begins at the split, before the core")
@@ -1191,7 +1589,8 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 		else:
 			panes += 1
 			sizes[row["scale"]] = true
-	_check(panes == 18 and ribs == 3 and sizes.size() == 3 and fx.dstate["debris"].is_empty(),
+	# Issue 3064 run 2: the whole death adds a few Jolt panes in the hull finish (two throws, at most PILOT_PLATES each).
+	_check(panes == 18 and ribs == 3 and sizes.size() == 3 and _hull_plates(fx, 2 * DEATH.PILOT_PLATES),
 		"Glasswright throws broad panes, small glass shards and three lattice ribs, not generic plates")
 	for i in 5: fx.step(1.0 / 60.0)
 	cast._process(0.0)
@@ -1314,7 +1713,7 @@ func _blast_scale() -> void:
 		and chain.y > PILOT.HIT_FLAME_LIFE and cruiser.y > chain.y and capital.y > cruiser.y and flagship.y > capital.y
 		and flagship.y <= 0.70 and flagship.z <= 0.25,
 		"chain, split, capital and flagship scale up from the strongest hit within the flame and flash caps")
-	print("PILOT_BLAST_SCALE cruiser peak coverage at camera 60 %.1f px, flame %.2f s" % [near_px, cruiser.y])
+	print("PILOT_BLAST_SCALE cruiser peak coverage at camera 60 %.1f px, opening clock %.2f s" % [near_px, cruiser.y])
 
 
 func run(root: Node, unbound: bool) -> int:
@@ -1340,10 +1739,10 @@ func run(root: Node, unbound: bool) -> int:
 	_hit_surface_fallback(root, false)
 	_hit_surface_fallback(root, true)
 	_hit_survives_shield_break_kill(root)
-	_hit_survives_target_removal(root, true)
+	await _hit_survives_target_removal(root, true)
 	OS.set_environment("VS_LAYER_SPLIT", "all")
 	LAYERS.reset()
-	_hit_survives_target_removal(root, false)
+	await _hit_survives_target_removal(root, false)
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "torp")
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "star")
 	_missing_hit_droplets(root)
@@ -1362,6 +1761,13 @@ func run(root: Node, unbound: bool) -> int:
 		_installed_paint(root, "V17_37", "voidsworn", SUNWARD_PLATES)
 		_installed_paint(root, "V18_51", "voidsworn", SUNWARD_PLATES)
 		_installed_paint(root, "I15_11", "ithar", 21)
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	for look in ["torp", "rockets"]:
+		_ordnance_surface(root, look, "--ordnance-detached" in OS.get_cmdline_user_args())
+		_ordnance_surface(root, look, false, true)
+	for look in ["rockets", "torp", "star"]:
+		_ordnance_shield(root, look)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PILOT_LAYER_ATLAS %s: live flipbooks, 12 Sunward plates, real glass cuts, no metal line sparks, two paint swaps, %d failures" %

@@ -26,6 +26,20 @@ $branch = 'codex/issue-500'
 $run = [guid]::NewGuid().ToString('N')
 try {
   $board = Join-Path $fixture 'board'
+  $gpuQueue = Join-Path $fixture 'queue'
+  $null = New-Item -ItemType Directory -Path (Join-Path $gpuQueue 'running')
+  $facts = Get-PcFacts
+  Put (Join-Path $gpuQueue 'unmarked.bat') '@exit /b 0'
+  Assert-Test (-not (Get-GpuGuard $fixture)) 'an unmarked batch has no effect on Codex'
+  Put (Join-Path $gpuQueue 'staged.bat') 'rem PC_GPU_QUEUE=staged'
+  Assert-Test (Get-GpuGuard $fixture) 'a marked queued batch engages the GPU guard'
+  [IO.File]::Move((Join-Path $gpuQueue 'staged.bat'), (Join-Path $gpuQueue 'running/staged.bat'))
+  Assert-Test (Get-GpuGuard $fixture) 'a marked running batch engages the GPU guard'
+  foreach ($lane in $facts.lanes.ids.ToCharArray()) {
+    Assert-Test ((Test-GpuGuardHold ([string]$lane) $facts $true) -eq ($lane -in 'A','B')) "wrong GPU guard on lane $lane"
+    Assert-Test (-not (Test-GpuGuardHold ([string]$lane) $facts $false)) "lane $lane is held without GPU work"
+  }
+  Write-Output 'PASS queued or running GPU work guards A and B only'
   $earlier = Join-Path $fixture 'board\issue-500'
   $null = New-Item -ItemType Directory -Path $earlier
   Put (Join-Path $board 'lane_dispatch_1201.txt') $legacy

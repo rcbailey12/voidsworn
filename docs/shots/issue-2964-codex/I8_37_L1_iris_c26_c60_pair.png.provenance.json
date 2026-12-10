@@ -1,0 +1,54 @@
+{
+  "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+  "source_dirty": true,
+  "source_diff_sha256": "808b814482d2d98efb71859f62090978387059e1cf496fde74933a7fcc06650d",
+  "source_dirty_files": {
+    "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+    "docs/shots/issue-2964/README.md": "f9e4033f63f5e4a80fcb5e5eef1e47aeb9bff9c9",
+    "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+    "tools/blender/kits/ithar/ark_ridge_selftest.py": "4fee26460ecb8e867557b3f146338dc97d7f6665",
+    "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+    "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "b258a2767ed9ca6b4466c4d862ba811ff4c44c95",
+    "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "I8_37_L1_iris_c26_c60_pair.png",
+  "date": "2026-12-05T04:52:30Z",
+  "sources": [
+    {
+      "source_commit": "ded12f96f53c2d3ee70edf73e4bd3eba3de9d544",
+      "source_dirty": true,
+      "source_diff_sha256": "808b814482d2d98efb71859f62090978387059e1cf496fde74933a7fcc06650d",
+      "source_dirty_files": {
+        "docs/playbooks/ships.md": "4368f8899a23f3952f967f854dfb5afc2bfc0ee9",
+        "docs/shots/issue-2964/README.md": "f9e4033f63f5e4a80fcb5e5eef1e47aeb9bff9c9",
+        "tools/blender/build_sheets/ships/ithar_CD5.py": "baae86f9acb85c5f0528c657628aae83b668012f",
+        "tools/blender/kits/ithar/ark_ridge_selftest.py": "4fee26460ecb8e867557b3f146338dc97d7f6665",
+        "tools/blender/kits/ithar/hull.py": "ae6ca555615a4662ec7586564a6578c6a09e61cf",
+        "tools/blender/kits/ithar/weapon_hardpoints_selftest.py": "b258a2767ed9ca6b4466c4d862ba811ff4c44c95",
+        "tools/blender/kits/ithar/weapons.py": "be2d613bffa8183bd6d480705a6ae15f37b5a87e"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    461,
+    684,
+    559
+  ],
+  "strip_size": [
+    684,
+    98
+  ],
+  "strip_sha256": [
+    "6b20348a19360fff0ec70c9d6da23af71eb5894e25d6d27281d153ce689a815a"
+  ],
+  "stamp_template_sha256": "6b20348a19360fff0ec70c9d6da23af71eb5894e25d6d27281d153ce689a815a",
+  "covered_pixels": [
+    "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"
+  ],
+  "image_sha256": "1c2125a6fb40a0b2139852a7fcf1d2b79972d9d39b187af539b62e4bb184cb36"
+}

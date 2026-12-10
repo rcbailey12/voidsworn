@@ -9,7 +9,7 @@
 #     through fx/layers/book.gd at the contact, a little outside the skin, its +Y on the shield normal, so the arms run
 #     out along the skin from the contact and curl back as the bubble falls away. Torpedo and rockets: the big, slow tree
 #     (lw_shield_arc_torp); macro and every other round: lw_shield_arc_shell; gauss: a tight, fast one
-#     (lw_shield_arc_gauss) leaning along the slug's travel. The tree's hot root is the contact flare: it rides today's
+#     (lw_shield_arc_gauss) leaning along the slug's travel. The star fans out its own glass arc. The hot root is the flare: it rides today's
 #     booking (flash_at with the arc's own centre, size and life and today's pixel floor), soft when refused
 #     or under Reduce Flashing. Tinted with the contact colour from faction_looks.json (crisp white on the Directorate).
 #     Sized by the weight stand-in (R493) and kept inside the ripple's own cap on the bubble.
@@ -26,6 +26,7 @@ const FLAK := ["flak", "pflak", "gflak", "gsentry", "mflak", "spores", "guns"]
 # per look: ripple strength, spread (world, times k), life; the arc piece, its reach (share of the spread), its life,
 # how far it leans along the shot (gauss)
 const TORP := {"s": 2.2, "spread": 26.0, "life": 1.15, "kind": "lw_shield_arc_torp", "reach": 0.70, "alife": 0.78, "lean": 0.0, "lit": 0.606}
+const STAR := {"kind": "lw_shield_arc_star", "lit": 0.553}
 const SHELL := {"s": 1.4, "spread": 16.0, "life": 0.66, "kind": "lw_shield_arc_shell", "reach": 0.58, "alife": 0.60, "lean": 0.0, "lit": 0.462}
 const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_gauss", "reach": 0.95, "alife": 0.62, "lean": 0.55, "lit": 0.251}
 # "lit": the bake's widest lit extent as a share of its cell, measured on the committed atlas at full resolution: every
@@ -51,32 +52,130 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	var n: Vector3 = tg["n"]
 	var core: Color = FXW._shield_contact_color(Tg)
 	var spec: Dictionary = TORP if torp else (GAUSS if lk == "gauss" else SHELL)
+	if lk == "star" and BOOK.has(STAR["kind"]):
+		spec = spec.merged(STAR, true)
 	var strength: float = float(spec["s"])
 	if not torp and lk != "gauss" and w <= 2:
 		strength = 1.0
 	strength *= 1.3
-	var spread: float = float(spec["spread"]) * k * (0.8 if lk == "rockets" else 1.0)
+	var rung: float = FXW.ORDNANCE_RUNGS.get(lk, 1.0)
+	var spread: float = float(spec["spread"]) * k * (0.76 if torp else 1.0) * rung
 	var life: float = float(spec["life"])
 	var breaking := bool(tg.get("breaking", false))
-	if Tg != null:
+	if FXW._surface_hull_present(Tg):
 		Tg.shield_hit(fx, tg["local"], T, strength, spread, life, fraction)
 	# The ladder sizes, as today.
 	var gt: float = float(tg.get("gk", 1.0)) * float(tg.get("tk", 1.0))
 	var spx: float = 46.0 if w <= 2 else 56.0
 	var rpx: float = spx * 1.3
 	if torp:
-		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * (0.65 if lk == "rockets" else 1.0)
-		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * (0.65 if lk == "rockets" else 1.0)
+		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * rung * 0.62
+		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * rung * 0.76
 	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking, _hit_of(tg))
 	FXW._note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	FXW._note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
-	# The failure path keeps today's response.
+	# The failure path uses authored Blender flipbooks (RULEBOOK 6.9a, issue 3323): no code sparks or distortion.
 	if breaking:
-		FXW._throw_sparks(fx, p, n, n, T, k, FXW._spark_faction(Tg), 16 if torp else 10, 12.0, 0.8, "shield")
+		break_sparks(fx, p, n, T, k, FXW._spark_faction(Tg), 16 if torp else 10, torp, core)
 		if torp:
-			fx.dst(p, T, 0.4, 2.0*k, 14.0*k, 0, 0.5)
+			break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28)
 			fx.shake(T, 0.12, p)
-	fx.light(p + n*2.0*k, T, 0.3, FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+	fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
+		1.35 * rung if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+
+
+# Additive emissive shader for shield flashes, break rings, hex tiles, and shield threads (issue 3323 run 2):
+# avoids blend_mix smoke discs, keeps saturated faction tint without neutral white bleaching, and draws at exact extent.
+static func _emissive_shader(fx) -> Shader:
+	if not fx.dstate.has("shield_emissive_shader"):
+		FXW._weapon_shader(fx)
+		var code: String = fx.dstate["weapon_flipbook_code"]
+		code = SH.patch(code, "render_mode unshaded,", "render_mode unshaded, blend_add,")
+		code = SH.patch(code, "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX)) * 1.45;",
+			"float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));")
+		code = SH.patch(code, "vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);",
+			"vec3 core = mix(weapon_tint, weapon_tint * 0.78 + vec3(0.22), (1.0 - age) * 0.25);")
+		code = SH.patch(code, "ALBEDO = smoke * (1.0 - plasma) * power * fx_gain;", "ALBEDO = vec3(0.0);")
+		code = SH.patch(code, "ALBEDO += core * (0.9 + gas.r * 1.6) * pulse * power * fx_gain;",
+			"ALBEDO += core * (0.45 + gas.r * 1.35) * (1.0 - smoothstep(0.10, 0.95, age)) * power * fx_gain;")
+		code = SH.patch(code, "ALPHA *= mix(fac_smoke, 1.0, keep);",
+			"ALBEDO *= clamp(ALPHA, 0.0, 1.0); ALPHA = 1.0;")
+		var sh := Shader.new()
+		sh.code = ("#define COMPAT\n" if fx.compat else "") + code
+		fx.dstate["shield_emissive_shader"] = sh
+	return fx.dstate["shield_emissive_shader"]
+
+
+static func _emissive_material(fx, kind: String) -> ShaderMaterial:
+	var m: ShaderMaterial = FXW._weapon_gas_material(fx, kind)
+	m.shader = _emissive_shader(fx)
+	return m
+
+
+# One additive emissive Blender flipbook piece for shield flashes, shatter rings, hex tiles, and shield threads.
+static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> bool:
+	if not BOOK.has(kind):
+		return BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src, flash)
+	var seed: float = fx.rng.randf()
+	fx.record_spawn(src, p, true)
+	fx.later(T, func l_sgas() -> void:
+		var mi: MeshInstance3D = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return _emissive_material(fx, kind), "fx_weapon_" + kind)
+		mi.extra_cull_margin = size * 3.0 + velocity.length() * life
+		var m := mi.material_override as ShaderMaterial
+		m.set_shader_parameter("born", T)
+		m.set_shader_parameter("lifetime", life)
+		m.set_shader_parameter("extent", size * fx.unit)
+		m.set_shader_parameter("intensity", strength)
+		m.set_shader_parameter("plasma", 1.0)
+		m.set_shader_parameter("hot", 1.0)
+		m.set_shader_parameter("directional", directional)
+		m.set_shader_parameter("tear_normal", axis)
+		m.set_shader_parameter("velocity", velocity)
+		m.set_shader_parameter("min_pixels", px)
+		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
+		m.set_shader_parameter("opacity", opacity)
+		m.set_shader_parameter("spin", seed * TAU)
+		m.set_shader_parameter("soft_flash", maxf(flash, 0.0))
+		m.set_shader_parameter("calm_intensity", FXW.SOFT_FLASH_POWER if flash >= 0.0 else 0.0)
+		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
+		mi.global_position = p + axis * size * 0.42 * directional
+		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+	)
+	return true
+
+
+# Authored Blender flipbook burst for breaking shield impacts and collapse knots (RULEBOOK 6.9a, issue 3323).
+static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction: String, count: int, torp: bool,
+		fallback_col: Color) -> void:
+	var tint: Color = fx.spark_colour(faction, fx.SparkRole.SHIELD)
+	if tint.a <= 0.0:
+		tint = fallback_col
+	var glass := faction == "ithar"
+	var kind := "lw_impact_glints" if glass else ("lw_impact_threads_torp" if torp else "lw_impact_threads_macro")
+	var sprays := 1 if fx.quality == "low" else (2 if torp or count >= 12 else 1)
+	var life := 0.46 if glass else (0.42 if torp else 0.34)
+	var size := (3.2 if torp else 2.2) * k
+	var power := (1.5 if glass else 1.7) * (0.65 if fx.reduce_flashing else 1.0)
+	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	var t2 := n.cross(t1)
+	for j in sprays:
+		var axis := n if j == 0 else (n + (t1 if j % 2 == 1 else t2) * 0.45).normalized()
+		draw_emissive(fx, kind, p + n * 0.12 * k, axis, T + 0.02 * j, size * (1.0 - 0.12 * j), life, tint, power,
+			Vector3.ZERO, 1.0, 1.0, 4.0)
+	FXW._note(fx, "spark", "shield", n * 6.0 * k, n, life)
+
+
+# Authored Blender radial shatter ring replacing legacy shield distortion and straight-line knot sparks.
+static func break_shock(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 3.0, life := 0.24) -> void:
+	var power := 1.45 * (0.6 if fx.reduce_flashing else 1.0)
+	draw_emissive(fx, "lw_shield_break_ring", p + n * 0.14 * k, n, T, size, life, col, power, Vector3.ZERO, 0.9, 0.0, 5.0)
+
+
+# Authored Blender 3D hexagonal tile shatter flipbook for Meridian shield breaks (replaces Pillow lit_flake sprite 16).
+static func hex_shards(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, size := 2.4, life := 0.50) -> void:
+	var power := 1.65 * (0.65 if fx.reduce_flashing else 1.0)
+	draw_emissive(fx, "lw_shield_break_hex", p + n * 0.12 * k, n, T, size, life, col, power, n * 2.5 * k, 1.0, 0.0, 5.0)
 
 
 # Today's contact booking (the same centre, size, pixel floor and refusals as fx_weapons._shield_crackle), drawn as the
@@ -111,7 +210,7 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 	# Codex on PR 2461: one footprint. At the pixel floor the lit tree (its measured share of the quad, with the quad's 1.45
 	# growth) is exactly the booked row, so nothing lit reaches past the booking; refused or under Reduce Flashing it draws
 	# as the soft lift (BOOK.draw_flash)
-	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 1.6, 13,
+	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 0.85 if torp else 1.6, 13,
 		floor_px(spec, row_px), Tg, not torp, hero, row_px)
 
 

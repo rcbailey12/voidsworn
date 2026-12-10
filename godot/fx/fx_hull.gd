@@ -2,7 +2,9 @@ extends RefCounted
 const SHD := preload("res://fx/fx_shaders.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const HT := preload("res://render/hull_table.gd")
+const LOOK := preload("res://render/look.gd")   # issue 3020 r3: ao_floor_mask
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -92,16 +94,8 @@ static func clear_static() -> void:
 
 
 # Shared by live hulls, wreck backs and slag. Stable embers, never lit compartments.
-const BURNT := """
+const SCORCH_GRAIN := """
 float burnt_hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-vec3 hull_inside(vec3 Pe, vec3 D, float depth, vec3 cell, float heat, vec3 glow, float tm) {
-	vec3 q = Pe / max(abs(cell), vec3(0.001));
-	float grain = burnt_hash(floor(q * 23.0));
-	float ember = smoothstep(0.982, 1.0, grain);
-	float occlusion = exp(-clamp(depth / max(abs(cell.x), 0.001), 0.0, 20.0));
-	return clamp(vec3(0.004, 0.003, 0.0025) * (0.65 + grain * 0.35)
-		+ vec3(0.16, 0.032, 0.006) * ember * clamp(heat, 0.0, 1.0) * (0.25 + occlusion * 0.75), 0.0, 0.2);
-}
 """
 
 const MOUTHS := 64
@@ -197,6 +191,7 @@ const DAMAGE_UNIFORMS := """
 uniform float fx_weather = 0.0;
 uniform mat4 fx_hull_frame;
 uniform int fx_mouth_count = 0;
+uniform int fx_bowl_count = 0; // issue 3019 run 2: the first mouths are heavy-wound bowls (every face cut, torn lip)
 uniform vec4 fx_mouths[64]; // centre, radius
 uniform vec4 fx_axes[64]; // outward normal, cut depth
 uniform vec4 fx_tangents[64]; // tangent, slot half-length
@@ -211,8 +206,6 @@ uniform float fx_scorch_heat = 0.0;
 uniform vec3 fx_scorch_col = vec3(1.0, 0.30, 0.05);   // R367: the scorch heat in the faction's death colour
 uniform int fx_v2 = -1;   // R416 Wounds V2: the faction's wound kind (0 Sunward .. 5 Eclipse); -1 off
 uniform float fx_v2_soot = 1.0;
-uniform vec3 fx_v2_lift = vec3(0.3);
-uniform vec3 fx_v2_accent = vec3(1.0, 0.5, 0.15);
 varying vec3 fx_hull_p;
 varying vec3 fx_hull_n;
 float fx_scorch_at(vec3 p) {
@@ -224,7 +217,8 @@ float fx_scorch_at(vec3 p) {
 		// The three wobble terms can move the stain out by at most 0.37 R.
 		if (dot(d, d) >= (1.38 * R) * (1.38 * R)) { continue; }
 		vec3 q = d / R;
-		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.10 * (burnt_hash(floor(q * 14.0)) - 0.5);
+		// Issue 3047: the third wobble is smooth (it was a hash of a 3D grid, which stepped the soot edge in blocks)
+		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.05 * sin(dot(q, vec3(11.3, -6.1, 15.7)) + 1.3);
 		s = max(s, 1.0 - smoothstep(0.2, 1.0, length(q) + wob));
 	}
 	return s;
@@ -255,6 +249,92 @@ float fx_mouth_edge(int i, float x, float y, float R) {
 	}
 	float a = length(vec2(x, y)) > 0.00001 ? atan(y, x) : 0.0;
 	return length(vec2(x, y)) - R * (1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w));
+}
+// Issue 3019 run 7: the carapace round a heavy Chorus wound is broken armour, and every break is real (Neon look r6: no
+// paper-thin cut, no ink cracks). Run 8: the skin is cut on run 5's curved mouth less small seeded inward bites (two per plate,
+// fx_tears.x plates); the wound mesh stands the plate's own thickness on that same outline (wound_mesh.gd, which
+// evaluates these same functions). Cracks are real splits: the skin is cut along them and a V groove in the wound mesh
+// shows below. Each crack was marched along the hull on the CPU and stops where the skin turns, steps or leaves the plate
+// (never over a raised fin); its stop and branch are packed in fx_tears.zw and fx_tangents.w, two cracks to a float.
+float fx_sh(float x) { return 0.5 + 0.5 * sin(x * 7.13 + 2.0 * sin(x * 3.31)); }
+vec2 fx_dir(float a) { return vec2(cos(a), sin(a)); }
+// Run 8: run 5's curved mouth less small inward bites (two per plate) and a fine jag (wound_mesh.gd bite, outline_r).
+float fx_bite(int i, float a, float cells) {
+	float nc = cells * 2.0;
+	float u = mod(a + 3.14159265, 6.2831853) / 6.2831853 * nc;
+	float c = floor(u);
+	float f = u - c;
+	float d = fx_sh(mod(c, nc) * 1.37 + fx_shapes[i].y * 2.11);
+	return 0.06 * d * d * (1.0 - abs(2.0 * f - 1.0)) + 0.008 * (0.5 + 0.5 * sin(a * 29.0 + fx_shapes[i].z * 3.0));
+}
+float fx_outline_r(int i, float a, float cells, float R) {
+	vec4 s = fx_shapes[i];
+	float f = 1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w);
+	return R * (f - 0.035 - fx_bite(i, a, cells));
+}
+vec2 fx_seg(vec2 p, vec2 a, vec2 b) {
+	vec2 e = b - a;
+	float t = clamp(dot(p - a, e) / max(dot(e, e), 1e-10), 0.0, 1.0);
+	return vec2(length(p - a - e * t), t);
+}
+float fx_crack_w(float s, float stop, float R) { return R * (0.030 * pow(max(1.0 - s / max(stop, 1e-5), 0.0), 0.8) + 0.004); }
+// One crack run: cut the skin inside its open width; the plates on both sides bend down into it. Run 8 (Neon look r7:
+// "1 px pitch-black pixel staircases"): the skin is cut only where the split is wider than about a pixel (px, the hull's
+// size of one pixel here); a thinner split stays a soft shaded chipped bevel with no hard cut edge.
+void fx_crack_run(vec2 p, vec2 a, vec2 b, float s0, float len, float stop, float R, float scale, float px,
+		inout float crack, inout vec2 tilt, inout bool gone) {
+	vec2 d = fx_seg(p, a, b);
+	float s = s0 + d.y * len;
+	if (s > stop) { return; }
+	float w = scale * fx_crack_w(s, stop, R);
+	if (d.x < w - px * 0.75) { gone = true; }
+	float band = 1.0 - smoothstep(max(w - px, 0.0), w * 2.6 + px * 1.5, d.x);
+	// Run 9 (Neon look r8: cracks near invisible at native size): about halfway back toward run 7's contrast, still a
+	// soft chipped bevel: a darker core a pixel or so wide inside the shaded band, never a hard black line.
+	float core = 1.0 - smoothstep(max(w * 0.5 - px * 0.5, 0.0), w + px * 1.25, d.x);
+	crack = max(crack, min(band * 0.62 + core * 0.30, 1.0));
+	vec2 e = normalize(b - a);
+	vec2 across = vec2(-e.y, e.x);
+	tilt -= across * sign(dot(p - a, across)) * 0.22 * band;
+}
+// Returns the signed distance to the broken outline less the cut margin (the skin is cut where it is under -0.035 R).
+float fx_armour(int i, float x, float y, float R, float px, inout float crack, inout vec2 tilt, out bool gone) {
+	gone = false;
+	vec2 p = vec2(x, y);
+	float cells = max(fx_tears[i].x, 3.0);
+	float sd = fx_shapes[i].y;
+	float a = length(p) > 0.00001 ? atan(p.y, p.x) : 0.0;
+	float plate = length(p) - fx_outline_r(i, a, cells, R);
+	float count = min(fx_tears[i].y, 6.0);
+	for (int k = 0; k < 6; k++) {
+		float fk = float(k);
+		if (fk >= count) { break; }
+		float code = k < 2 ? fx_tears[i].z : (k < 4 ? fx_tears[i].w : fx_tangents[i].w);
+		float c = (k % 2 == 0) ? mod(code, 512.0) : mod(floor(code / 512.0), 512.0);
+		float stop = mod(c, 128.0) / 60.0 * R;
+		if (stop <= 0.0) { continue; }
+		float L = R * (0.55 + 1.0 * fx_sh(fk * 4.3 + sd * 0.37));
+		float hk = fx_sh(fk * 2.71 + sd * 1.93);
+		float ak = mod(sd + (fk + 0.2 + 0.6 * hk) / count * 6.2831853 + 3.14159265, 6.2831853) - 3.14159265;
+		vec2 q0 = fx_dir(ak) * fx_outline_r(i, ak, cells, R) * 0.985;
+		if (length(p - q0) > stop + R * 0.12) { continue; }
+		float t0 = ak + (fx_sh(fk * 3.1 + sd * 0.7) - 0.5) * 0.9;
+		float t1 = ak + (fx_sh(fk * 5.3 + sd * 1.1) - 0.5) * 1.2;
+		float t2 = ak + (fx_sh(fk * 7.7 + sd * 1.7) - 0.5) * 1.2;
+		vec2 q1 = q0 + fx_dir(t0) * L * 0.30;
+		vec2 q2 = q1 + fx_dir(t1) * L * 0.35;
+		vec2 q3 = q2 + fx_dir(t2) * L * 0.35;
+		fx_crack_run(p, q0, q1, 0.0, L * 0.30, stop, R, 1.0, px, crack, tilt, gone);
+		fx_crack_run(p, q1, q2, L * 0.30, L * 0.35, stop, R, 1.0, px, crack, tilt, gone);
+		fx_crack_run(p, q2, q3, L * 0.65, L * 0.35, stop, R, 1.0, px, crack, tilt, gone);
+		float bq = floor(c / 128.0);
+		if (bq > 0.0) {
+			float tb = t0 + (hk > 0.5 ? 1.0 : -1.0) * (0.55 + 0.4 * fx_sh(fk * 9.1 + sd));
+			float bl = L * 0.42;
+			fx_crack_run(p, q1, q1 + fx_dir(tb) * bl, 0.0, bl, bl * bq / 3.0, R, 0.6, px, crack, tilt, gone);
+		}
+	}
+	return plate - 0.035 * R;
 }
 """
 
@@ -364,6 +444,7 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 			mat.set_shader_parameter(param, value)
 	mat.set_meta("fx_hull_source", src)
 	mat.set_shader_parameter("fx_organic", organic)
+	RUPTURE.bind_interior(mat, RUPTURE.interior_of("chorus" if organic else "voidsworn"))
 	mat.set_shader_parameter("fx_burnt_cell", Vector3.ONE * maxf(L * 0.05, 0.001))
 	if not fixed_wreck:
 		set_damage_pose(mat, frame, mouths)
@@ -408,15 +489,13 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 		return
 	mat.set_shader_parameter("fx_v2", int(wv.get("kind", 0)))
 	mat.set_shader_parameter("fx_v2_soot", float(wv.get("soot_weight", 1.0)))
-	for k in [["interior_lift", "fx_v2_lift"], ["interior_accent", "fx_v2_accent"]]:
-		var v = wv.get(k[0])
-		if v is Array and (v as Array).size() >= 3:
-			mat.set_shader_parameter(k[1], Vector3(float(v[0]), float(v[1]), float(v[2])))
+	RUPTURE.bind_interior(mat, wv.get("interior", {}))
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
 	mat.set_shader_parameter("fx_hull_frame", frame)
 	mat.set_shader_parameter("fx_mouth_count", int(mouths.get("count", 0)))
+	mat.set_shader_parameter("fx_bowl_count", int(mouths.get("bowls", 0)))
 	for key in ["mouths", "axes", "tangents", "shapes", "tears"]:
 		if mouths.has(key):
 			mat.set_shader_parameter("fx_" + key, mouths[key])
@@ -452,18 +531,27 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + BURNT + DAMAGE_UNIFORMS + flick)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + flick)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
 	code = _inject(code, "vertex", "", "\nfx_hull_p = %s;\nfx_hull_n = mat3(fx_hull_frame) * NORMAL;\n" % hull_pos)
 	var soot := """
 float fx_soot = 0.0;
-float fx_near = 0.0;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
+float fx_lip = 0.0;   // issue 3019 run 2: the hull's own skin at a heavy wound's torn edge
+float fx_crack = 0.0;   // issue 3019 run 6: cracks and fragment seams in the broken armour round a heavy wound
+vec3 fx_tilt = vec3(0.0);   // run 6: hull-frame lean of the broken plates round a heavy wound
+float fx_near = 0.0;
+float fx_inner_depth = 0.78;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
 bool fx_mirrored = determinant(mat3(MODEL_MATRIX)) < 0.0;
 bool fx_back_face = FRONT_FACING == fx_mirrored;
 if (fx_mirrored) { NORMAL = -NORMAL; }
+// Issue 3019 run 8: the hull's size of one pixel here (taken before any branch), so thin crack splits shade, not alias.
+float fx_px = length(fwidth(fx_hull_p));
+float fx_wound_back = 0.0;   // run 8: the hull's inside seen through a heavy wound stays dark (B21_11 pale pod bulge)
+float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where grazing sheen is held off (white speckle)
+float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where it curves off (matte, no sheen, rim or coat)
 """
 	if not fixed_wreck:
 		soot += """for (int i = 0; i < 64; i++) {
@@ -472,35 +560,121 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	float R = max(fx_mouths[i].w, 0.0001);
 	float d2 = dot(d, d);
 	if (fx_v2 >= 0 && fx_back_face && d2 < (3.0 * R) * (3.0 * R)) {
-		fx_near = max(fx_near, 1.0 - smoothstep(R * 1.2, R * 3.0, sqrt(d2)));
+		float near_mouth = 1.0 - smoothstep(R * 1.2, R * 3.0, sqrt(d2));
+		if (near_mouth > fx_near) { fx_inner_depth = clamp(-dot(d, fx_axes[i].xyz) / R, 0.0, 1.0); }
+		fx_near = max(fx_near, near_mouth);
 	}
 	float h = dot(d, fx_axes[i].xyz);
-	if (h < -fx_axes[i].w || h > R * 0.8) { continue; }
+	if (i < fx_bowl_count && fx_back_face) {
+		// Issue 3019 run 8 (Neon look r7: a bright pale bulge in B21_11's pod at 7:30): any inner face of the hull seen
+		// through a heavy wound's mouth is the body's own dark inside, never a lit pale surface.
+		vec3 fx_pd = d - fx_axes[i].xyz * h;
+		if (dot(fx_pd, fx_pd) < (R * 1.4) * (R * 1.4) && h < R * 0.5) { fx_wound_back = 1.0; }
+	}
+	// Issue 3019 run 3: a heavy wound's bowl cuts everything standing over its mouth up to 1.6 R (a raised rib or shelf
+	// above the hit was left as a straight glossy bar across the top of the wound in run 2, Neon look r2).
+	bool fx_bowl = i < fx_bowl_count;
+	if (h < -fx_axes[i].w || h > R * (fx_bowl ? 1.6 : 0.8)) { continue; }
 	float x = dot(d, fx_tangents[i].xyz);
 	float y = dot(d, cross(fx_axes[i].xyz, fx_tangents[i].xyz));
 	float plane2 = x * x + y * y;
 	// Even the square corners are within sqrt(2) * (1.10 + 0.65) R, including the soot rim.
 	// A slot can extend its half-length beyond that. Far plating needs none of the cut's trig.
-	float reach = 2.5 * R + (fx_shapes[i].x == 2.0 ? fx_tangents[i].w : 0.0);
+	// Issue 3019 run 7: a bowl's cracks run out past 3 R.
+	float reach = (fx_bowl ? 3.4 : 2.5) * R + (fx_shapes[i].x == 2.0 ? fx_tangents[i].w : 0.0);
 	if (plane2 >= reach * reach) { continue; }
 	// R416 4.2: only plating facing along the cut (or straight against it: the inner liner) is cut, never a wall at
 	// right angles or a face standing above the hole. The facing test holds only out past 0.6 R from the centre, so the
 	// side faces of raised plates inside the mouth are cut with it, not left as strips across it (Fable review M3)
 	vec3 plane_d = d - fx_axes[i].xyz * h;
-	if (fx_v2 >= 0 && (h > R * 0.45 || (dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
+	// Issue 3019 run 2: a heavy wound's bowl lies under its mouth, so every face inside the mouth down to the cut depth
+	// goes, rib sides and walls included; a wall left standing crossed the bowl and z-fought with it.
+	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
+	// Issue 3019 run 9 (Neon look r8: B21_11's pale pod bulge at 7:30): where the skin falls well below the hit plane and
+	// turns away from it (a tight pod curving off), the wound mesh finds no skin and draws no bowl, so the cut there only
+	// opened a hole onto the pale surface behind. That skin stays; the bowl's edge is the hull there. Only the outer skin
+	// round the mouth's edge: inside it the bowl covers everything, and walls there are still cut (run 2's z-fight).
+	// Run 10 (Neon look r9: white blades on B16_23's rib walls): only skin curving outward, away from the wound centre (a
+	// silhouette falling off), never a rib's side wall, and the kept skin still gets the lip's matte, no-sheen finish below.
+	// Run 11 (Neon look r10: one white bar left across B16_23 wound 1 at 12:00, an upward rib ledge inside the mouth that
+	// passed that test): only a thin band just inside the outline is kept, and it is fully matte with no sheen, rim or coat
+	// (fx_kept below), so a ledge left there reads as the dark torn lip, never a lit bar. The rest is cut.
+	// Run 11b (Artoo on PR 3045): the cut is decided in hull space only (no view term), so skin never pops in and out as the
+	// camera turns: the kept skin must curve off the wound's plane (its normal between the plane and the axis, mostly
+	// outward along the plane), not stand as a wall facing back across it.
 	float edge = fx_mouth_edge(i, x, y, R);
-	if (edge < -R * 0.035) { discard; }
+	float fx_ax = dot(normalize(fx_hull_n), fx_axes[i].xyz);
+	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
+			&& fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75
+			&& edge > -R * 0.12 && edge < -R * 0.035;
+	// Run 12 (Neon look r11: dark stripes on the intact back above B16_23 wound 3): only skin the cut would otherwise take
+	// is kept; healthy skin outside the outline never gets the kept lip's dark matte.
+	if (fx_keep_skin) { fx_kept = 1.0; }
+	if (fx_bowl && !fx_keep_skin && h > -R * 0.5 && h < R * 0.5) {
+		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
+		bool fx_gone;
+		vec2 fx_lean = vec2(0.0);
+		float fx_seam = 0.0;
+		edge = fx_armour(i, x, y, R, fx_px, fx_seam, fx_lean, fx_gone);
+		// A crack splits plating that faces out along the wound, never a wall standing across it.
+		if (fx_gone && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) > 0.35) { discard; }
+		fx_crack = max(fx_crack, fx_seam);
+		fx_tilt += fx_tangents[i].xyz * fx_lean.x + cross(fx_axes[i].xyz, fx_tangents[i].xyz) * fx_lean.y;
+	}
+	if (edge < -R * 0.035 && !fx_keep_skin) { discard; }
+	if (fx_bowl) {
+		fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0)));
+		fx_lip_wide = max(fx_lip_wide, 1.0 - smoothstep(R * 0.1, R * 0.5, max(edge + R * 0.035, 0.0)));
+	}
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
 }
 """
 	var inside := """
 float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
+// Issue 3019 run 2: the torn lip of a heavy wound is the ship's own skin, its grain and finish kept, darker and wet
+// where it broke. No patch is laid over it.
+// Run 8: only a little darker (r7's 0.45 drew a dark band, and with the plate's dark top a double black outline).
+fx_surface_tone *= 1.0 - 0.15 * fx_lip;
+// Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
+ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Run 7: no sheen right at the broken edge either (white 1 px speckle at grazing view on B21_11, Neon look r6).
+SPECULAR *= 1.0 - 0.8 * fx_lip;
+// Run 8: the curved skin round a heavy wound (B21_11's pod rim) loses its sheen at grazing view, where one pixel's
+// normal swings past the sun and sparkled white (Neon look r7).
+SPECULAR *= mix(1.0, smoothstep(0.06, 0.32, abs(dot(NORMAL, VIEW))), fx_lip_wide);
+if (fx_kept > 0.0) {
+	// Issue 3019 run 11: kept edge skin is the dark matte torn lip, never a lit ledge.
+	ALBEDO *= 0.45;
+	SPECULAR = 0.0;
+	ROUGHNESS = 1.0;
+	RIM = 0.0;
+	CLEARCOAT = 0.0;
+}
+if (fx_wound_back > 0.0) {
+	ALBEDO *= 0.22;
+	SPECULAR = 0.0;
+	ROUGHNESS = max(ROUGHNESS, 0.85);
+}
+// Run 6: the broken armour round it: dark open seams, and each loose plate leaning its own way, so the shell catches the
+// light as broken fragments. The skin's own normal is bent, nothing is painted on.
+if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
+	// Run 8: a shaded chipped bevel, not ink (r7's 0.85 made every crack a pitch-black line).
+	// Run 9: halfway back (r8's 0.55 times its 0.45 cap left about 25%, near invisible, Neon look r8).
+	fx_surface_tone *= 1.0 - 0.72 * fx_crack;
+	// A seam is a shadowed gap: no sheen in it (a rough seam spread the light and read as a pale outline).
+	SPECULAR *= 1.0 - 0.9 * fx_crack;
+	vec3 fx_lean_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * (inverse(mat3(fx_hull_frame)) * fx_tilt));
+	NORMAL = normalize(NORMAL + fx_lean_view);
+	// Run 10 (Neon look r9: a white dashed seam above B21_11 wound 3): a leaning plate keeps the lip's grazing-sheen hold,
+	// so a bent normal never swings a glossy seam into the sun.
+	SPECULAR *= mix(1.0, smoothstep(0.06, 0.32, abs(dot(NORMAL, VIEW))), clamp(length(fx_tilt) / 0.08, 0.0, 1.0));
+}
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
 if (fx_v2 == 4 || fx_v2 == 5) {
 	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
-	EMISSION += fx_v2_accent * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
+	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
 }
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces
@@ -510,38 +684,41 @@ if (fx_scorch_count > 0) {
 	float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);
 	ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.72, 0.70), smoothstep(0.0, 0.35, fx_sc) * fx_sw) * (1.0 - 0.9 * smoothstep(0.25, 0.75, fx_sc) * fx_sw);
 	ROUGHNESS = mix(ROUGHNESS, 1.0, fx_sc * fx_sw);
-	float fx_em = smoothstep(0.65, 1.0, fx_sc) * step(0.72, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 5.0)));
-	// issue 1741 (JOINT_B): a quarter of tiny cells lit read as glitter at camera 26 and 170; with V2, embers stay only
-	// on steel (Sunward, Hullbreakers), one cell in twenty, each cell two and a half times bigger
-	if (fx_v2 >= 0) { fx_em = (fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.65, 1.0, fx_sc) * step(0.95, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 2.0))) * 0.6 : 0.0; }
-	EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
+	// Issue 3047: the plating itself never glows. Its old embers lit whole cubes of a 3D hash grid in flat rim colour,
+	// cut by the hull into blocky orange patches (sin hash clusters on big coordinates). The heat lives on the real torn
+	// faces (fx_death SLAG lip), so the plating keeps only its soot and heat stain round the wound.
 }
 // Mirrored ship models reverse raster winding; keep their outside as the outside.
 if (fx_back_face) {
 	ALBEDO = vec3(0.0); METALLIC = 0.0; SPECULAR = 0.0; ROUGHNESS = 1.0;
 	RIM = 0.0; CLEARCOAT = 0.0; SSS_STRENGTH = 0.0; BACKLIGHT = vec3(0.0);
-	// R416 (Nov 24, Ryan's yes): the orange ember speckle on the back of the plating stays on steel only (Sunward,
-	// Hullbreakers); every other faction's backface is its own matter, never orange
-	EMISSION = hull_inside(fx_hull_p, vec3(0.0), 0.0, fx_burnt_cell, (fx_v2 == 0 || fx_v2 == 2) ? 0.35 : 0.0, vec3(1.0), 0.0);
 	vec3 section = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
-	float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
-	float beam = 1.0 - smoothstep(0.015, 0.045, abs(fract(section.z * 0.5) - 0.5));
-	vec3 structure = mix(vec3(0.008, 0.006, 0.007), vec3(0.032, 0.025, 0.021), max(rib, beam));
+	float depth = section_depth(rupture_depth_plane, fx_hull_p, fx_inner_depth);
+	vec4 finish;
+	mat3 roles = mat3(interior_hardware[2], interior_roles[1], interior_roles[2]);
+	vec3 pigment = section_colour(section, depth, 0, roles, interior_cut, interior_light_depth, interior_wall_max, finish);
+	float opening = max(fx_near, step(0.00001, dot(rupture_depth_plane.xyz, rupture_depth_plane.xyz)));
+	ALBEDO = pigment * mix(0.26, 1.0, opening);
+	ROUGHNESS = mix(0.95, interior_roughness, finish.y * opening);
+	METALLIC = (fx_organic || fx_v2 == 4) ? 0.0 : 0.38 * opening;
+	SPECULAR = 0.36 * finish.x * opening;
+	AO = finish.x;
+	EMISSION = vec3(0.0);
 	if (fx_organic) {
-		// R416: umber, never magenta (the old magenta flesh is retired, Nov 24)
+		// Keep the Chorus liner's dry rib and umber fibre finish, sourced from the same kit palette.
+		float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
+		float beam = 1.0 - smoothstep(0.015, 0.045, abs(fract(section.z * 0.5) - 0.5));
 		float fibre = pow(abs(sin(section.x * 6.0 + sin(section.y * 3.0))), 8.0);
-		structure = mix(vec3(0.016, 0.008, 0.004), vec3(0.036, 0.016, 0.008), fibre);
-		structure = mix(structure, vec3(0.085, 0.062, 0.033), rib * 0.7);
-	}
-	EMISSION = max(EMISSION, structure);
-	if (fx_v2 >= 0 && fx_near > 0.0) {
-		// R416: the back of the plating seen through a cut is the faction's own lit matter, never a flat black (only
-		// round the wounds: a single-sided fin or sail seen from behind keeps its old look)
-		ALBEDO = mix(ALBEDO, fx_v2_lift * (0.45 + 0.55 * max(rib, beam)), fx_near);
-		ROUGHNESS = mix(ROUGHNESS, fx_v2 == 4 ? 0.1 : (fx_v2 == 3 ? 0.25 : 0.6), fx_near);
-		METALLIC = mix(METALLIC, (fx_v2 <= 2 || fx_v2 == 5) ? 0.4 : 0.0, fx_near);   // mixed, so no ring at 3 R (M3)
-		SPECULAR = 0.4 * fx_near;
-		EMISSION = mix(EMISSION, fx_v2_lift * 0.03 + fx_v2_accent * (fx_v2 == 4 ? 0.05 : 0.01), fx_near);
+		vec3 liner = mix(mix(interior_cut[2], interior_cut[0], fibre), interior_cut[1], rib * 0.7);
+		float live = fx_v2 >= 0 ? fx_near : 0.0;
+		ALBEDO = interior_roles[0] * (0.45 + 0.55 * max(rib, beam)) * live;
+		ROUGHNESS = mix(1.0, 0.25, live);
+		SPECULAR = 0.4 * live;
+		AO = 1.0;
+		EMISSION = mix(liner, interior_roles[0] * 0.03 + interior_light * 0.01, live);
+	} else if (fx_v2 == 0 || fx_v2 == 2) {
+		float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
+		EMISSION += section_light(interior_light, ember, 0.055);
 	}
 }
 """
@@ -604,6 +781,9 @@ static func _exterior(src: Material) -> ShaderMaterial:
 		if int(pair[1]) < 4: channel[int(pair[1])] = 1.0
 		else: channel = Vector4(0.333333, 0.333333, 0.333333, 0.0)
 		mat.set_shader_parameter("hull_" + pair[0] + "_channel", channel)
+	# issue 3020 r3: a wounded hull keeps LOOK.ao_floor's floor under its baked AO (the same channel mask trick)
+	if m.ao_enabled and m.has_meta("look_ao_floor"):
+		mat.set_shader_parameter("hull_ao_channel", LOOK.ao_floor_mask(m.ao_texture_channel, float(m.get_meta("look_ao_floor"))))
 	return mat
 
 
@@ -628,6 +808,15 @@ static func interior_material(mat: Material) -> bool:
 	return mat != null and bool(mat.get_meta("fx_authored_interior", false))
 
 
+# Stage 7's glTF packs AO, roughness and metal in R, G and B, respectively.
+static func interior_orm(m: BaseMaterial3D) -> Texture2D:
+	if m is ORMMaterial3D:
+		return m.orm_texture
+	if m.roughness_texture != null: return m.roughness_texture
+	if m.metallic_texture != null: return m.metallic_texture
+	return m.ao_texture if m.ao_enabled else null
+
+
 # R416 5.3 (issue 1741, Wounds V2): the shared interior shader (fx_shaders INTERIOR) for one authored inside surface,
 # with the source's own colour and glow kept underneath. It keeps the source as fx_hull_source, so interior_material()
 # still knows it for an inside surface. wreck 1: a dead hull's piece (every surface open, settled into the wreck look).
@@ -639,6 +828,18 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	var rl := interior_role(src)
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
+	m.set_shader_parameter("section_role", _section_role(src))
+	if src != null and wreck > 0.0 and int(wv.get("kind", 0)) == 3:
+		# The role table groups several organic parts under "organ". Keep the authored zone for their finish.
+		var zone := String(src.get_meta("interior_zone", src.resource_name)).to_lower()
+		var structure := 0
+		if "septum" in zone or "membrane" in zone:
+			structure = 1
+		elif "gland" in zone or "vat" in zone or "brood" in zone:
+			structure = 2
+		elif "vein" in zone or "vessel" in zone:
+			structure = 3
+		m.set_shader_parameter("rupture_structure", structure)
 	if src is BaseMaterial3D:
 		var b := src as BaseMaterial3D
 		m.set_shader_parameter("base_albedo", b.albedo_color)
@@ -650,7 +851,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		if b.normal_enabled and b.normal_texture != null:
 			m.set_shader_parameter("base_normal", b.normal_texture)
 			m.set_shader_parameter("has_normal", true)
-		var orm: Texture2D = b.roughness_texture if b.roughness_texture != null else b.metallic_texture
+		var orm := interior_orm(b)
 		if orm != null:
 			m.set_shader_parameter("base_orm", orm)
 			m.set_shader_parameter("has_orm", true)
@@ -661,14 +862,21 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
 	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
-	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
+	for key in ["scorch_col", "rim_metal"]:
 		var v = wv.get(key)
 		if v is Array and (v as Array).size() >= 3:
 			m.set_shader_parameter("v2_" + key, Vector3(float(v[0]), float(v[1]), float(v[2])))
-	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
+	var profile: Dictionary = wv.get("interior", {})
+	RUPTURE.bind_interior(m, profile)
+	RUPTURE.bind_tissue(m, RUPTURE.palette(profile) if RUPTURE.enabled() else {}, "v2_")
+	m.set_shader_parameter("v2_bone", RUPTURE.role_rgb(profile, "bone"))
+	m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(profile, "tendon"))
+	m.set_shader_parameter("v2_interior_lift", RUPTURE.role_rgb(profile, "deck" if int(wv.get("kind", 0)) == 4 else "wall"))
+	m.set_shader_parameter("v2_interior_accent", RUPTURE.light_rgb(profile))
+	m.set_shader_parameter("v2_rough", float(profile.get("cut", {}).get("roughness", 0.6)))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
-	m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
+	m.set_shader_parameter("v2_wall_max", float(profile.get("wall_max", 0.11)))
 	m.set_shader_parameter("fx_wreck", wreck)
 	if wreck > 0.0:
 		mouths = {"count": -1}
@@ -710,10 +918,21 @@ static func interior_role(src: Material) -> Array:
 	return [0, false]
 
 
+static func _section_role(src: Material) -> int:
+	if src == null: return 0
+	var name := str(src.get_meta("interior_role", src.resource_name)).to_lower()
+	if "frame" in name or "rib" in name or "strut" in name: return 2
+	if "deck" in name or "glass" in name: return 1
+	if "machinery" in name or "rack" in name or "turbine" in name: return 4
+	if "core" in name or "reactor" in name: return 5
+	return 0
+
+
 static func set_interior_pose(m: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
 	m.set_shader_parameter("fx_hull_frame", frame)
 	m.set_shader_parameter("fx_mouth_count", int(mouths.get("count", 0)))
-	for key in ["mouths", "axes"]:
+	m.set_shader_parameter("fx_bowl_count", int(mouths.get("bowls", 0)))
+	for key in ["mouths", "axes"] + (["tangents", "shapes"] if int(mouths.get("bowls", 0)) > 0 else []):
 		if mouths.has(key):
 			m.set_shader_parameter("fx_" + key, mouths[key])
 
@@ -1198,6 +1417,15 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	mounts = (samples["mounts"] as Dictionary).duplicate(true)
 	nozzles = (geo["nozzles"] as Array).duplicate(true)
 	_kit_nozzles(root)
+	# These two installed hulls have legacy seats behind their bells. Seat the drive at the
+	# first surface down the same bore, keeping its centreline and the authored plume direction.
+	if code in ["H10_23", "C14s_23"]:
+		for nozzle: Dictionary in nozzles:
+			var p: Vector3 = nozzle["p"]
+			var d: Vector3 = nozzle["d"]
+			var hit := ray(p + d * 0.01 * L, -d)
+			if not hit.is_empty() and p.distance_to(hit["p"]) <= float(nozzle["r"]) * 1.1:
+				nozzle["p"] = hit["p"]
 	_find_core(geo["faces"], geo)
 	for k in turrets.size():
 		(turrets[k] as Dictionary).merge((geo["turrets"][k] as Dictionary).duplicate(true), true)
@@ -1319,7 +1547,8 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		resources.append(mesh)
 	var mounts_at_rest: Array = []
 	for t in turrets:
-		mounts_at_rest.append({"xf": t["xf"], "lo": t["lo"], "hi": t["hi"], "name": t["name"], "id": t["id"], "blocked": []})
+		mounts_at_rest.append({"xf": t["xf"], "lo": t["lo"], "hi": t["hi"], "name": t["name"], "id": t["id"],
+			"blocked": [], "skin_yaw": t.get("skin_yaw", 0.0)})
 	var muzzles: Array = []
 	for p in points["gun"]:
 		if p.has("tur"):
@@ -1917,7 +2146,7 @@ func hit_point(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO) ->
 # Routine fire chooses real plating from the cached section. Prefer points first seen
 # from the approach side and keep close shots in the same patch of plating.
 func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, near := Vector3.INF,
-		volley_aim := false, hero := false) -> Dictionary:
+		volley_aim := false, hero := false, avoid := PackedVector3Array()) -> Dictionary:
 	if sp.is_empty():
 		return {"p": c, "n": (from - c).normalized()}
 	var section := PackedInt32Array()
@@ -1952,6 +2181,10 @@ func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, 
 			s += n.dot(incoming) * 0.65 + (p - c).dot(incoming) / reach + entry.dot(approach) * 0.8
 		if clustered:
 			s -= minf(p.distance_squared_to(near) / patch_radius_sq, 4.0)
+		# Issue 3019 run 9 (Neon look r8: two of B21_11's three heavy hits on its aft ventral pod): a heavy hit keeps
+		# clear of the ship's earlier heavy wounds, so each tears its own place. Scores only; the draws are unchanged.
+		for q: Vector3 in avoid:
+			s -= 3.0 * maxf(1.0 - p.distance_squared_to(q) / (L * L * 0.03), 0.0)
 		# A sample shot from the other side of a hollow hull can be hidden by
 		# its near rim. Prefer first-entry samples from this approach before
 		# taking view, clumping or the rolled facing into account.
@@ -2056,6 +2289,12 @@ func _read_points(root: Node3D) -> void:
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
 				row["arc"] = str(ex.get("arc", m.get_string(3)))
 				row["i"] = int(m.get_string(4))
+				if ex.has("iris") and ex.has("iris_exit"):
+					var blades := root.find_child(str(ex["iris"]), true, false) as MeshInstance3D
+					var exit_: Array = ex["iris_exit"]
+					if blades != null and blades.find_blend_shape_by_name(&"IrisOpen") >= 0 and exit_.size() == 3:
+						row["iris"] = blades
+						row["iris_p"] = inv * blades.global_transform * Vector3(exit_[0], exit_[1], exit_[2])
 				# issue 560: a muzzle under a turret node turns with it; keep it in the turret's own frame (at rest)
 				var tk := _turret_above(n3, root)
 				if tk >= 0:
@@ -2064,6 +2303,10 @@ func _read_points(root: Node3D) -> void:
 					row["lp"] = ti * xf.origin
 					row["lf"] = (ti.basis * f).normalized()
 					row["ln"] = (ti.basis * u).normalized()
+					if tk in flank_sacs:
+						# Chorus mouths are posed attachment nodes. Glasswright
+						# authoring points stay fixed and muzzle_at poses their FX.
+						(turrets[tk]["mouth_nodes"] as Array).append([n3, n3.transform])
 					(turrets[tk]["muzzles"] as Array).append(nm)
 			elif k != "core":
 				row["i"] = int(m.get_string(1))
@@ -2194,9 +2437,20 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 					aims[tk] = turret_aim(tk, target_local, turret_clock)
 				out.append(_turned(pt, aims[tk]))
 			else:
-				out.append(_hp(pt))
+				var muzzle := _hp(pt)
+				if pt.has("iris"):
+					muzzle["p"] = pt["iris_p"]
+					muzzle["iris"] = pt["iris"]
+				out.append(muzzle)
 			_took("gun", "hp")
 		_gun_turn[key] = off + 1
+		return out
+	if not flank_sacs.is_empty() or uses_fitted_weapon(slot, weapon):
+		# A missing or jammed flexing muzzle must not turn into a gun on the skin.
+		_attach_note("gun", "skip", "hp_w on %s: no authored flex-skin muzzle bears; no surface ray" % _who())
+		for i in n:
+			out.append({})
+			_took("gun", "skip")
 		return out
 	# no usable authored point: the plating found by the station rays (cast once at analyse, the same each shot)
 	# (the bow is a ray hit too: _find_bow's ray from ahead, or the foremost surface sample when that ray finds a hole)
@@ -2230,15 +2484,31 @@ func _unjammed_points(pts: Array) -> Array:
 	return pts.filter(func(pt: Dictionary) -> bool: return not (pt.has("tur") and turret_jammed(int(pt["tur"]))))
 
 
+func uses_fitted_weapon(slot: int, weapon: String) -> bool:
+	for t in turrets:
+		if t.get("fitted_weapon", false) and (t["slot"] == slot if slot >= 0 else t["weapon"] == weapon):
+			return true
+	return false
+
+
 # Every tier checks bearing and reach. The exact slot and weapon win among usable muzzles, followed by the weapon on
 # another slot, then another weapon on the requested slot. An empty list sends guns() to the plating fallback.
 func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -> Array:
 	var same: Array = []
 	var by_weapon: Array = []
 	var by_slot: Array = []
+	var fitted := uses_fitted_weapon(slot, weapon)
 	for pt in points.get("gun", []):
 		var ws: bool = weapon != "" and str(pt["weapon"]) == weapon
 		var matches_slot: bool = slot >= 0 and int(pt["slot"]) == slot
+		var k := int(pt.get("tur", -1))
+		var weapon_skin: bool = k >= 0 and turrets[k].get("fitted_weapon", false)
+		if fitted and (not weapon_skin or k not in flex_mounts):
+			continue
+		if (fitted or weapon_skin) and slot >= 0 and not matches_slot:
+			continue  # do not borrow a different socket, including a fixed lance with the same weapon id
+		if not flank_sacs.is_empty() and str(pt["weapon"]) == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
+			continue  # refuse obsolete deck points on earlier versions of this rig
 		if not (ws or matches_slot) or not _bears(pt, target_local, d):
 			continue
 		if matches_slot:
@@ -2256,7 +2526,13 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 
 func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 	if pt.has("tur"):
-		return turret_reaches(int(pt["tur"]), target_local)
+		var k: int = pt["tur"]
+		if k in flank_sacs:
+			var side: float = (pt["p"] as Vector3).z - core.z
+			# A rules-approved shot can use either flank on the centreline. The sac
+			# clamps its visual aim, even outside the idle tracking cone.
+			return side * d.z >= -0.001
+		return turret_reaches(k, target_local)
 	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
 
 
@@ -2412,14 +2688,25 @@ const TURN_ACC := 900.0      # degrees a second squared: the most a traverse spe
 const BARREL_KICK_T := 0.19  # seconds from shot to the barrel returning to battery
 const TURN_HOLD := 0.9       # seconds a turret holds its aim after its last shot before it trains back to rest
 const CLEAR_STEP := 2.0      # degrees between the barrel clearance samples at analyse
+const FLANK_TRACK_ARC := 92.0  # keep far-side sacs at rest
 var turrets: Array = []      # {node, name, id, rest (its local transform), xf (root frame at rest), lo, hi, ymin, ymax, full, segs, ...}
 var turret_clock := 0.0      # the effect clock now (fx.now): fx_ship.update and every volley set it before guns()
 var _turret_of := {}         # turret node instance id -> index
+var flank_sacs: Array[int] = []
+var flex_mounts: Array[int] = []
+var _iris_fire := {}
+var _flank_target := Callable()
+var _flank_until := -INF
+var _flank_next := -INF
 
 
 func _read_turrets(root: Node3D) -> void:
 	turrets = []
 	_turret_of = {}
+	flank_sacs.clear()
+	flex_mounts.clear()
+	_iris_fire.clear()
+	_flank_target = Callable()
 	var inv := root.global_transform.affine_inverse()
 	var re := RegEx.new()
 	re.compile(TURRET_RE)
@@ -2437,10 +2724,35 @@ func _read_turrets(root: Node3D) -> void:
 	for row in found:
 		var n3: Node3D = row[1]
 		var ex: Dictionary = row[2]
+		var skin := {}
+		if ex.has("skin_bone"):
+			var rigs := n3.find_children("*", "Skeleton3D", true, false)
+			var rig := rigs[0] as Skeleton3D if rigs.size() == 1 else null
+			var bone := rig.find_bone(str(ex["skin_bone"])) if rig != null else -1
+			var limit := float(ex.get("skin_yaw", 0.0))
+			var fitted := str(ex.get("skin_role", "")) == "weapon"
+			var valid_limit := is_equal_approx(limit, 180.0) if fitted else (limit >= 30.0 and limit <= 40.0)
+			if bone < 0 or not valid_limit:
+				push_error("Invalid flexing mount rig %s on %s" % [n3.name, code])
+			else:
+				var bind := rig.get_bone_rest(bone).basis
+				var axis := (bind.inverse() * rig.global_basis.inverse() * n3.global_basis.y).normalized()
+				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": axis, "skin_yaw": limit,
+					"full": fitted, "ymin": -limit, "ymax": limit, "mouth_nodes": [], "seat": int(ex.get("flank_seat", 0))}
+				if ex.has("skin_contact") and ex.has("skin_normal"):
+					var p: Array = ex["skin_contact"]
+					var n: Array = ex["skin_normal"]
+					skin["contact"] = Vector3(p[0], p[1], p[2])
+					skin["normal"] = Vector3(n[0], n[1], n[2])
+				flex_mounts.append(turrets.size())
+				if not fitted:
+					flank_sacs.append(turrets.size())
 		_turret_of[n3.get_instance_id()] = turrets.size()
 		turrets.append({"node": n3, "name": String(n3.name), "id": str(ex.get("id", n3.name)), "rest": n3.transform,
+			"fitted_weapon": str(ex.get("skin_role", "")) == "weapon", "slot": int(ex.get("slot", -1)), "weapon": str(ex.get("weapon", "")),
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
+		(turrets[-1] as Dictionary).merge(skin, true)
 
 
 # The turret a node hangs under (its nearest turret ancestor below the root), or -1.
@@ -2470,6 +2782,64 @@ func turret_xf(k: int, yaw: float) -> Transform3D:
 	return (turrets[k]["xf"] as Transform3D) * Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), Vector3.ZERO)
 
 
+# A strike near the crown uses the existing Chorus wound decal and leak. Pick
+# in the same bind frame as the hull hit solver, then follow the drawn bone.
+func flank_contact_near(point: Vector3) -> int:
+	var nearest := -1
+	var best := pow(L * 0.038, 2)
+	for k in flex_mounts:
+		var t: Dictionary = turrets[k]
+		if not t.has("contact"):
+			continue
+		var d := point.distance_squared_to((t["xf"] as Transform3D) * (t["contact"] as Vector3))
+		if d < best:
+			best = d
+			nearest = k
+	return nearest
+
+
+func flank_contact(k: int, at_rest := false) -> Dictionary:
+	var t: Dictionary = turrets[k]
+	var pose := turret_xf(k, 0.0 if at_rest else float(t["yaw"]))
+	return {"p": pose * (t["contact"] as Vector3), "n": (pose.basis * (t["normal"] as Vector3)).normalized()}
+
+
+func flank_delta(k: int) -> Transform3D:
+	var t: Dictionary = turrets[k]
+	return turret_xf(k, float(t["yaw"])) * (t["xf"] as Transform3D).affine_inverse()
+
+
+func drops_from_wreck(mi: MeshInstance3D, root: Node3D) -> bool:
+	return _turret_above(mi, root) in flex_mounts or mi.has_meta("extras") and (mi.get_meta("extras") as Dictionary).has("gw_iris")
+
+
+# Same effect clock as the lance. The original hard point and the shot's
+# scheduled fire time are unchanged, but the flash comes out of the skin.
+func iris_fire(blades: MeshInstance3D, t: float) -> void:
+	if not is_instance_valid(blades):
+		return
+	if not _iris_fire.has(blades):
+		_iris_fire[blades] = []
+	(_iris_fire[blades] as Array).append(t)
+
+
+func _iris_step(t: float) -> void:
+	for blades in _iris_fire.keys():
+		if not is_instance_valid(blades):
+			_iris_fire.erase(blades)
+			continue
+		var times: Array = _iris_fire[blades]
+		var aperture := 0.0
+		for at in times:
+			aperture = maxf(aperture, smoothstep(at - 0.10, at, t) * (1.0 - smoothstep(at + 0.10, at + 0.28, t)))
+		blades.set_blend_shape_value(blades.find_blend_shape_by_name(&"IrisOpen"), aperture)
+		times = times.filter(func(at: float) -> bool: return t < at + 0.28)
+		if times.is_empty():
+			_iris_fire.erase(blades)
+		else:
+			_iris_fire[blades] = times
+
+
 # Where a turret muzzle is, and where it points, with its turret at a yaw: {"p", "n", "f"} in the root frame.
 func muzzle_at(pt: Dictionary, yaw: float) -> Dictionary:
 	var T := turret_xf(int(pt["tur"]), yaw)
@@ -2483,6 +2853,8 @@ func _turned(pt: Dictionary, aim: Dictionary) -> Dictionary:
 	m["yaw"] = float(aim["yaw"])
 	m["arrive"] = float(aim["arrive"])
 	m["clamped"] = bool(aim["clamped"])
+	if m["tur"] in flank_sacs:
+		m["seat"] = turrets[m["tur"]]["seat"]
 	return m
 
 
@@ -2508,6 +2880,13 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 		if cancel != null and cancel.stopped():
 			return
 		var t: Dictionary = turrets[k]
+		var flex := float(t.get("skin_yaw", 0.0))
+		if flex > 0.0:
+			# No rigid barrel to probe. The skin travel is checked on the exported mesh.
+			t["full"] = is_equal_approx(flex, 180.0)
+			t["ymin"] = -flex
+			t["ymax"] = flex
+			continue
 		var ok_at := func(yaw: float) -> bool: return _turret_ok(k, yaw, tmf)
 		if not ok_at.call(0.0):
 			print("[turret] %s on %s: its barrels touch the ship at rest; it stays at rest" % [t["name"], _who()])
@@ -2641,11 +3020,18 @@ func gun_turrets(slot: int, weapon: String, target_local: Vector3, n: int) -> Ar
 func turret_need(k: int, target_local: Vector3, now: float) -> float:
 	var t: Dictionary = turrets[k]
 	var want := _want_yaw(k, target_local)
+	if t.has("rig") and not bool(t["full"]):
+		want = clampf(want, float(t["ymin"]), float(t["ymax"]))
 	var y0 := turret_yaw(k, now)
 	var goal := want + 360.0 * roundf((y0 - want) / 360.0) if bool(t["full"]) else want
 	if absf(goal - y0) <= 0.25:
 		return 0.0
-	return _traverse_time(goal - y0, _turret_speed(k, now))
+	return _turret_traverse(t, goal - y0, _turret_speed(k, now))
+
+
+func _turret_traverse(t: Dictionary, dy: float, v0: float) -> float:
+	var dur := _traverse_time(dy, v0)
+	return maxf(dur, absf(dy) / 64.0) if t.has("rig") and not bool(t["full"]) else dur
 
 
 func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
@@ -2659,7 +3045,10 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	var v0 := _turret_speed(k, now)
 	var goal := want
 	var clamped := false
-	if bool(t["full"]):
+	if k in flank_sacs:
+		goal = clampf(want, float(t["ymin"]), float(t["ymax"]))
+		clamped = goal != want
+	elif bool(t["full"]):
 		goal = want + 360.0 * roundf((y0 - want) / 360.0)      # the nearest turn to where it already points
 	else:
 		var lo: float = t["ymin"]
@@ -2683,13 +3072,54 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 		segs.pop_back()
 	var arrive := now
 	if absf(goal - y0) > 0.25 or absf(v0) > 1.0:
-		var dur := _traverse_time(goal - y0, v0)
+		var dur := _turret_traverse(t, goal - y0, v0)
 		segs.append({"t0": now, "t1": now + dur, "y0": y0, "y1": goal, "v0": v0})
 		arrive = now + dur
 	elif not segs.is_empty():
 		arrive = maxf(now, float(segs[-1]["t1"]))
 	t["aims"] = int(t["aims"]) + 1
 	return {"yaw": goal, "arrive": arrive, "clamped": clamped}
+
+
+# Free sacs follow the volley target. A firing sac first finishes its normal
+# turret shot lock so its drawn mouth is still on the planned release pose.
+func follow_flank_target(target: Callable, until: float) -> void:
+	_flank_target = target
+	_flank_until = until
+	_flank_next = -INF
+
+
+func step_flank_target(t: float, world_to_hull: Transform3D) -> void:
+	if not _flank_target.is_valid():
+		return
+	if t > _flank_until:
+		_flank_target = Callable()
+		return
+	if t < _flank_next:
+		return
+	_flank_next = t + 0.10
+	var target: Vector3 = world_to_hull * (_flank_target.call() as Vector3)
+	for k in flank_sacs:
+		var want := _want_yaw(k, target)
+		if absf(want) > FLANK_TRACK_ARC or t < float(turrets[k].get("busy", -INF)):
+			continue
+		var goal := clampf(want, float(turrets[k]["ymin"]), float(turrets[k]["ymax"]))
+		var state: Dictionary = turrets[k]
+		var segs: Array = state["segs"]
+		if not segs.is_empty() and absf(goal - float(state.get("flank_goal", INF))) < 1.0:
+			# Keep the current traverse. Only extend its hold before home begins.
+			if float(segs[-1]["t0"]) > t:
+				var home: Dictionary = segs[-1]
+				var wait := maxf(t + TURN_HOLD - float(home["t0"]), 0.0)
+				home["t0"] = float(home["t0"]) + wait
+				home["t1"] = float(home["t1"]) + wait
+				continue
+		state["flank_goal"] = goal
+		var aim := turret_aim(k, target, t)
+		# Schedule home even if the target disappears between samples. Unlike a
+		# firing mount, visual tracking has no shot lock during this hold.
+		turret_release(k, maxf(t, float(aim["arrive"]) - TURN_HOLD))
+		turrets[k].erase("busy")
 
 
 # After its shots: turret k holds its aim through its last shot (fired at `last`) and TURN_HOLD more, then trains back to rest
@@ -2751,6 +3181,8 @@ func _seg_at(k: int, t: float) -> Dictionary:
 # leaves from the turned muzzle; the heavy kick moves them with the barrels.
 func turret_fire(k: int, t: float, travel: float, sockets := true) -> void:
 	var tt: Dictionary = turrets[k]
+	if tt.has("rig"):
+		return  # the thorn already squeezes the gland, with no mechanical kick
 	if not tt.has("kick_parts"):
 		var muzzle := _first_muzzle(k)
 		var axis: Vector3 = muzzle.get("lf", Vector3.FORWARD)
@@ -2810,6 +3242,7 @@ func _turret_kick(tt: Dictionary, t: float) -> void:
 # Every frame (fx_ship.update): put each turret's node at its pose for the effect clock and drop finished segments.
 func turret_step(t: float) -> void:
 	turret_clock = t
+	_iris_step(t)
 	for k in turrets.size():
 		var tt: Dictionary = turrets[k]
 		var n = tt["node"]
@@ -2830,7 +3263,19 @@ func turret_step(t: float) -> void:
 		var bs := Basis(Vector3.UP, deg_to_rad(y))
 		if droop != 0.0:
 			bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
-		(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
+		if tt.has("rig"):
+			var rig: Skeleton3D = tt["rig"]
+			var pose := wrapf(y, -180.0, 180.0) if bool(tt["full"]) else clampf(y, float(tt["ymin"]), float(tt["ymax"]))
+			tt["yaw"] = pose
+			if pose != float(tt.get("applied_yaw", INF)):
+				rig.set_bone_pose_rotation(int(tt["bone"]), (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose)))
+				# The skin joint and its socket share the same yaw about the fixed root.
+				var turn := Transform3D(Basis(Vector3.UP, deg_to_rad(pose)), Vector3.ZERO)
+				for socket in tt["mouth_nodes"]:
+					(socket[0] as Node3D).transform = turn * (socket[1] as Transform3D)
+				tt["applied_yaw"] = pose
+		else:
+			(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
 		if tt.has("kicks"):
 			_turret_kick(tt, t)   # issue 1690 (Wave 1A): the barrel kick, on top of 1587's jam sag
 

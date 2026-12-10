@@ -85,7 +85,10 @@ check(!/set_stylebox\("focus", "Button", StyleBoxEmpty/.test(hud), 'battle theme
 // theme and does not set a focus stylebox of its own
 const gsh = read('godot/ui/theme/glass_shell.gd');
 const ringFn = (/static func focus_ring\([^)]*\)[^\n]*\n([\s\S]*?)\n\n/.exec(gsh) || [])[1] || '';
-check(/f\.draw_center = false/.test(ringFn) && /f\.border_color = BONE/.test(ringFn) && /set_border_width_all\(maxi\(2,/.test(ringFn), 'battle theme focus ring is the title screen ring: no fill, bone border, at least 2 px (glass_shell.gd focus_ring)');
+const uif2Theme = read('godot/ui/theme/ui_f2_theme.gd');
+const focusOk = (/f\.draw_center = false/.test(ringFn) && /f\.border_color = BONE/.test(ringFn) && /set_border_width_all\(maxi\(2,/.test(ringFn)) ||
+  (/_uif2\(\)\.focus_box\(k\)/.test(ringFn) && /"focus_ring\.png"[\s\S]*?"center": false/.test(uif2Theme));
+check(focusOk, 'battle theme focus ring is the shared ring: no fill, crisp perimeter (glass_shell.gd focus_ring / ui_f2_theme.gd)');
 check(/th\.set_stylebox\("focus", "Button", focus_ring\(k\)\)/.test(gsh) && /GS\.make_theme\(/.test(hud), 'the battle theme takes its focus ring from glass_shell.gd make_theme');
 check(!/set_stylebox\("focus"/.test(hud), 'hud.gd sets no focus stylebox of its own (one source for the ring)');
 check(/func _button\([^)]*keys := false\)/.test(hud) && /Control\.FOCUS_ALL if keys else Control\.FOCUS_NONE/.test(hud), 'battle buttons take focus only when asked (keys)');
@@ -200,7 +203,9 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(!/\bGILT\b|\bGILT2\b|GS\.jump_boxes|GS\.keycap_flat|GS\.thin_bar/.test(orders + m3), 'no lime, key badges or hull bars on the orders sheet or map');
   check(/sheet_jump_boxes/.test(fn('_jump_button')) && /px\(56\)/.test(fn('_jump_button')) && /focus/.test(fn('_jump_button')), 'the jump action is a 56 px square ember outline with a filled hover and focus state');
   const jumpStyle = gsh2.slice(gsh2.indexOf('static func sheet_jump_boxes'), gsh2.indexOf('# ---------------------------------------------------------------- type', gsh2.indexOf('static func sheet_jump_boxes')));
-  check(/set_border_width_all\(maxi\(2/.test(jumpStyle) && !/corner_radius|shadow/.test(jumpStyle), 'the action has a 2 px edge, no rounded corners and no shadow');
+  const jumpStyleOk = (/set_border_width_all\(maxi\(2/.test(jumpStyle) && !/corner_radius|shadow/.test(jumpStyle)) ||
+    /_uif2\(\)\.button_boxes\("cta", k\)/.test(jumpStyle);
+  check(jumpStyleOk, 'the action uses the shared non-rounded CTA chrome (sheet_jump_boxes)');
   for (const [file, family] of [['BigShouldersDisplay-VF.ttf','Big Shoulders'], ['Barlow-Regular.ttf','Barlow'], ['Barlow-Medium.ttf','Barlow'], ['AzeretMono-VF.ttf','Azeret Mono']]) {
     check(fs.existsSync(path.join(ROOT,'godot/ui/theme/fonts',file)) && fs.statSync(path.join(ROOT,'godot/ui/theme/fonts',file)).size > 50000, family + ' font exists: ' + file);
   }

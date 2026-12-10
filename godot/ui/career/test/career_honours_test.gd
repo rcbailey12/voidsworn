@@ -162,8 +162,7 @@ func _run() -> void:
 			geometry(scr, tag + " " + scenario)
 			var boxes := 0
 			for button: Button in descendants(scr, "Button"):
-				var style := button.get_theme_stylebox("normal") as StyleBoxFlat
-				if style != null and style.border_width_left > 0 and style.border_width_right > 0:
+				if button.theme_type_variation == &"UiF2BtnCta" and button.get_theme_stylebox("normal") is StyleBoxTexture:
 					boxes += 1
 			check(boxes == 1, tag + ": Close is the one action box")
 			if scenario == "empty" and sz.y == 1080:

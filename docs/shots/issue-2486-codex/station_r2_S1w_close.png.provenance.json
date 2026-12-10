@@ -1,0 +1,143 @@
+{
+  "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "station_r2_S1w_close.png",
+  "date": "2026-12-04T12:31:10Z",
+  "sources": [
+    {
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "S1w generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "97df15c13c09c2c09e1c1aee6fcdd14f71276a2a0fbbb2ccf09b1a511e4cfc09",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "S1 generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "41d5502f4cfc6fb1eec5bc5c88c963a163adbb1537e8ee174149de97f589d5d8",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    1182,
+    552,
+    1280
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "4fd6831f4d1b07beff77648ec3d330e9165fdd0034a242e0f7732fb09a85eca9"
+  ],
+  "stamp_template_sha256": "4fd6831f4d1b07beff77648ec3d330e9165fdd0034a242e0f7732fb09a85eca9",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFlJT4V4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gfM7wEMi/2QzgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "988da4d8c98b9de94637d75da23706351334514bd02fcf688cb4c4778ef9790f",
+  "review_stage": "concept, not built",
+  "variants": [
+    "S1w"
+  ],
+  "size_px": [
+    1600,
+    1280
+  ],
+  "generation": [
+    {
+      "variant": "S1w",
+      "tool": "Codex built-in image generation",
+      "prompt": "Use case: stylized-concept. Edit the input image into a directly comparable derelict variant of this SAME structure. Match camera, orientation, position, framing, image dimensions, remaining parts, scale, light direction and weathered neutral materials. Preserve the outer span across farthest surviving extremities so its size can be compared without reframing. This is aged structural damage, not an event. Local blackened scorch, warped and peeled plate edges, cut supporting ribs and bent pipes around one or two major breaks. Keep most of the mass intact and identifiable next to its original. Several visible small floating fragments close to the breaks, all inside the original silhouette envelope, localized and sparse. Lights almost entirely dead, at most a few tiny desaturated cold-white failed service lamps, not fire. Absolutely no flames, sparks, smoke, glowing hot metal or red/orange damage glow. Use real transparent background and open negative spaces, no environment, no textures outside the silhouette, text, frame or captions. Do not add extra stations, ships or weapons. Clear realistic materials readable on a near-black battle map. Retain the whole distinctive open drum, two tall paired towers, and the long docking spine. Break one large arc segment out of the lower front-left sweep of the ring, distinct from the existing front-right entrance. Expose twisted frames and hollow decks at the two severed ends, bend one local radial truss, and float a few torn pieces within the gap. Black soot radiates onto the bottom of the drum from the break, with the spine and drum silhouette otherwise preserved.",
+      "original_size_px": [
+        1536,
+        1024
+      ],
+      "original_sha256": "97df15c13c09c2c09e1c1aee6fcdd14f71276a2a0fbbb2ccf09b1a511e4cfc09",
+      "references": [
+        "S1 generated original"
+      ],
+      "visible_art_bounds": [
+        72,
+        11,
+        1429,
+        997
+      ]
+    }
+  ],
+  "design_reference_captures": [
+    {
+      "repo_path": "docs/shots/look_bench/station/station_T2_compare170.png",
+      "picture_name": "station_T2_compare170.png",
+      "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+      "source_dirty": true,
+      "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+      "stage": "installed in game",
+      "date": "2026-11-17T18:34:00Z",
+      "image_sha256": "6e1bfa2aace934cd3ed501df4dab311b0cf19aee4823ab264ac7ff95e76b3889",
+      "sources": [
+        {
+          "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+          "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/shots/look_bench/station/station_T2_compare60.png",
+      "picture_name": "station_T2_compare60.png",
+      "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+      "source_dirty": true,
+      "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+      "stage": "installed in game",
+      "date": "2026-11-17T18:34:00Z",
+      "image_sha256": "341a108d7765155ce4150e9b6ade214710c53c5a0ff252e5c201897177f4d246",
+      "sources": [
+        {
+          "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+          "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    }
+  ]
+}

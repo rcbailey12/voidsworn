@@ -1,0 +1,544 @@
+extends SceneTree
+# Refs #2866. Measure the input to the lit draw. Godot's headless dummy renderer has no pixels.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const FX := preload("res://fx/fx.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
+const SH := preload("res://fx/fx_shaders.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+
+var failures := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "death_interiors_check")
+	_run.call_deferred()
+
+
+func _check(ok: bool, what: String) -> void:
+	if not ok:
+		failures += 1
+		push_error("DEATH_INTERIORS: " + what)
+
+
+func _run() -> void:
+	_check(not RUPTURE.SECTION.contains("fract(") and not RUPTURE.SECTION.contains("floor(")
+		and not RUPTURE.SECTION.contains("fwidth(") and not RUPTURE.SECTION.contains("section_line"),
+		"the shared finish no longer projects deck, frame or conduit tiles")
+	_check(SH.INTERIOR.contains("if (open_f > 0.0 && wound_v2 == 3) {")
+		and not SH.INTERIOR.contains("vec4 pat("), "only Chorus flesh gets the existing projected fibre")
+	_check(SH.INTERIOR.contains("texture(base_orm, UV)")
+		and SH.INTERIOR.contains("texture(base_normal, UV)")
+		and SH.INTERIOR.contains("mix(1.0, stock_value, relief)"),
+		"the exposed room samples its original AO, roughness and normal maps")
+	var debris := ShaderMaterial.new()
+	debris.shader = HULL.shared_shader(SH.hit_fragment_code(1), "interior proof fragments")
+	FRAGMENTS.bind_interiors(debris)
+	var fx := FX.new()
+	fx.death_story = true
+	var trim := _normal_fixture(false)
+	var flat_trim := _normal_fixture(true)
+	for faction: String in RUPTURE.INTERIOR_FACTIONS:
+		if faction == "chorus":
+			_check(RUPTURE.role_rgb(RUPTURE.interior_of(faction), "bone").is_equal_approx(Vector3(0.17, 0.15, 0.11)),
+				"Chorus bone stays dark ochre")
+			continue
+		_measure_break(faction, debris, fx, trim, flat_trim)
+	fx.free()
+	_authored_bay()
+	_generated_backing_clearance()
+	_chorus_cap()
+	_chorus_cap_chord()
+	_chorus_cap_lobe_gap()
+	print("DEATH_INTERIORS failures=", failures)
+	quit(1 if failures else 0)
+
+
+func _authored_bay() -> void:
+	# Keep the authored end plate and rack. The seal must stay behind the rack,
+	# even where the end plate is in front of it.
+	var skin := []
+	skin.resize(Mesh.ARRAY_MAX)
+	skin[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0, -2, -3), Vector3(0, 2, -3), Vector3(0, 2, 3), Vector3(0, -2, 3),
+		Vector3(5, -2, -3), Vector3(5, 2, -3), Vector3(5, 2, 3), Vector3(5, -2, 3)])
+	skin[Mesh.ARRAY_INDEX] = PackedInt32Array([4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+		1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7])
+	var rack := BoxMesh.new()
+	rack.size = Vector3(0.24, 2.25, 3.8)
+	var rack_arrays := rack.get_mesh_arrays()
+	rack_arrays[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, Vector3(2.02, 0.0, 0.0)) * rack_arrays[Mesh.ARRAY_VERTEX]
+	var mat := ORMMaterial3D.new()
+	mat.orm_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGB8))
+	mat.normal_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGB8))
+	mat.normal_enabled = true
+	mat.set_meta("interior_role", "machinery")
+	var room_end := []
+	room_end.resize(Mesh.ARRAY_MAX)
+	room_end[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0.6, -1.5, -1.5), Vector3(0.6, 1.5, -1.5), Vector3(0.6, 0, 1.5)])
+	room_end[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var pc := {"surfs": [{"arrays": skin, "skin": true},
+		{"arrays": rack_arrays, "interior": true, "kit_detail": true, "mat": mat},
+		{"arrays": room_end, "interior": true, "mat": mat}],
+		"authored": true, "faction": "hegemony", "L": 20.0, "cap_kind": DEATH.CAP_METAL}
+	DEATH._seal_piece(pc)
+	_check(pc.surfs.size() == 3 and pc.surfs[1].kit_detail
+		and pc.surfs[2].arrays[Mesh.ARRAY_INDEX] == PackedInt32Array([0, 1, 2]),
+		"fitting the generated cap preserves the modeled rack and untagged end plate")
+	_check(pc.has("cap"), "the deeper authored bay still closes the tear")
+	if not pc.has("cap"): return
+	var cap := TriangleMesh.new()
+	_check(cap.create_from_faces(pc.cap[Mesh.ARRAY_VERTEX]), "the cap is still ray-testable")
+	var hit := cap.intersect_segment(Vector3(-1, 0, 0), Vector3(5, 0, 0))
+	_check(not hit.is_empty() and hit.position.x > 2.14,
+		"the tear stays open past the real rack, with no second rack or slab in front")
+	var verts: PackedVector3Array = pc.cap[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = pc.cap[Mesh.ARRAY_NORMAL]
+	var tags: PackedColorArray = pc.cap[Mesh.ARRAY_COLOR]
+	var backing := 0
+	for i in range(0, verts.size(), 3):
+		if is_equal_approx(tags[i].b, 0.88):
+			backing += 1
+			_check(norms[i].dot(Vector3.LEFT) > 0.90, "the backing normal faces the opening for shadow bias")
+	_check(backing > 0, "the authored bay has a physical backing")
+	var slab := DEATH._slag_material(pc)
+	var room := HULL.interior_material_v2(mat, Transform3D.IDENTITY, {}, BREACH.wound_of("hegemony"), 20.0, 1.0)
+	_check(slab.get_shader_parameter("section_normal") == mat.normal_texture
+		and slab.get_shader_parameter("section_orm") == mat.orm_texture
+		and room.get_shader_parameter("base_normal") == mat.normal_texture
+		and room.get_shader_parameter("base_orm") == mat.orm_texture,
+		"the fitted section and wreck room both get the kit's real map resources")
+	print("DEATH_INTERIORS authored rack front=1.90 seal=", hit.get("position", Vector3.ZERO), " backing_faces=", backing)
+
+
+func _generated_backing_clearance() -> void:
+	# H10_23's backing can nearly share a plane with the outer skin. Move the
+	# backing and its joined liner away without moving the mouth or the skin.
+	var mouth := PackedVector3Array([Vector3(0, -2, -2), Vector3(0, 2, -2), Vector3(0, 0, 2)])
+	var skin := Transform3D(Basis.IDENTITY, Vector3.RIGHT * 2.0) * mouth
+	var back := skin.duplicate()
+	var fit := DEATH.SectionFit.new()
+	fit.inward = Vector3.RIGHT
+	fit.bounds = AABB(Vector3(0, -2, -2), Vector3(3, 4, 4))
+	fit.shell = TriangleMesh.new()
+	_check(fit.shell.create_from_faces(skin), "backing clearance fixture has a shell plane")
+	DEATH._section_clear_backing(fit, back, mouth, PackedInt32Array([0, 1, 2]), null)
+	for i in back.size():
+		_check(is_equal_approx(mouth[i].x, 0.0) and back[i].x < skin[i].x - 0.004 and back[i].x > 1.9,
+			"only the generated backing moves off the skin, retaining room depth")
+
+
+func _chorus_cap() -> void:
+	# A cut at the wide end of a taper. A slab moved straight inward would
+	# cross the shell before getting far enough back to leave the room visible.
+	var verts := PackedVector3Array()
+	var faces := PackedInt32Array()
+	var sides := 24
+	for x: float in [0.0, 2.0]:
+		for i in sides:
+			var a := TAU * i / sides
+			verts.append(Vector3(x, cos(a) * (2.0 - 0.74 * x), sin(a) * (2.0 - 0.74 * x)))
+	for i in sides:
+		var j := (i + 1) % sides
+		faces.append_array(PackedInt32Array([i, j + sides, j, i, i + sides, j + sides]))
+	for i in range(1, sides - 1):
+		faces.append_array(PackedInt32Array([sides, sides + i + 1, sides + i]))
+	var skin := []
+	skin.resize(Mesh.ARRAY_MAX)
+	skin[Mesh.ARRAY_VERTEX] = verts
+	skin[Mesh.ARRAY_INDEX] = faces
+	var flesh := ORMMaterial3D.new()
+	flesh.albedo_color = Color(0.39, 0.25, 0.18)
+	flesh.albedo_texture = _normal_fixture(true)
+	flesh.normal_enabled = true
+	flesh.normal_texture = _normal_fixture(false)
+	flesh.orm_texture = _normal_fixture(true)
+	flesh.set_meta("interior_role", "organ")
+	var pc := {"surfs": [{"arrays": skin, "skin": true}, {"interior": true, "mat": flesh}],
+		"authored": true, "faction": "chorus", "L": 8.0, "cap_kind": DEATH.CAP_FLESH, "ragged": true}
+	# Match the clockwise export winding and the uncut envelope. The piece
+	# has an open wide end, while the fit reference includes the other side.
+	var whole := skin.duplicate()
+	var closed_faces := faces.duplicate()
+	for i in range(1, sides - 1):
+		closed_faces.append_array(PackedInt32Array([0, i, i + 1]))
+	whole[Mesh.ARRAY_INDEX] = closed_faces
+	var envelope := DEATH._section_envelope([{"surfs": [{"arrays": whole, "skin": true}]}], null)
+	# The trim stub is only a material source. It has no faces for the sealer.
+	var empty := skin.duplicate()
+	empty[Mesh.ARRAY_INDEX] = PackedInt32Array()
+	pc.surfs[1]["arrays"] = empty
+	DEATH._seal_piece(pc, null, envelope)
+	_check(pc.has("cap"), "Chorus has a seal on the wide end of the taper")
+	if not pc.has("cap"): return
+	var arrays: Array = pc.cap
+	var sealed: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var tags: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var deepest := 0.0
+	var outside := 0
+	var backing := 0
+	for v in sealed:
+		deepest = maxf(deepest, v.x)
+		if v.x < -0.001 or Vector2(v.y, v.z).length() > 2.001 - 0.74 * v.x:
+			outside += 1
+	for tag in tags:
+		if is_equal_approx(tag.b, 0.88): backing += 1
+	_check(outside == 0 and backing > 0, "Chorus cap has a recessed backing without a slab or petals outside")
+	_check((arrays[Mesh.ARRAY_TEX_UV] as PackedVector2Array).size() == sealed.size()
+		and (arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == sealed.size() * 4,
+		"Chorus cap has a UV and tangent for every vertex")
+	var mat := DEATH._slag_material(pc)
+	_check(mat.get_shader_parameter("section_albedo") == flesh.albedo_texture
+		and mat.get_shader_parameter("section_albedo_tint") == flesh.albedo_color
+		and mat.get_shader_parameter("section_normal") == flesh.normal_texture
+		and mat.get_shader_parameter("section_orm") == flesh.orm_texture,
+		"Chorus cap uses the three matching authored flesh maps and the organ's albedo tint")
+	_check(mat.shader.code.contains("texture(section_albedo, UV).rgb * section_albedo_tint.rgb"),
+		"the neutral trim is tinted before it contributes to the visible cap")
+	print("DEATH_INTERIORS Chorus tapered cap outside=", outside, " depth=", deepest)
+
+
+func _chorus_cap_chord() -> void:
+	# The recessed flank is bridged only above the sample triangle. All corners
+	# fit, but the edge midpoint and face span the open notch.
+	var box := BoxMesh.new()
+	var shell := PackedVector3Array()
+	for offset: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.UP * 0.75]:
+		for p: Vector3 in box.get_faces(): shell.append(p + offset)
+	var hull := DEATH._section_trimesh(shell)
+	_check(hull != null, "the Chorus chord test has hull faces")
+	if hull == null: return
+	var fit := DEATH.FleshCapFit.new(hull, 3.0)
+	var a := Vector3.LEFT
+	var b := Vector3.RIGHT
+	var c := Vector3(1.0, 0.2, 0.35)
+	_check(fit.inside(a) and fit.inside(b) and fit.inside(c), "all Chorus chord vertices are inside")
+	_check(not fit.face_inside(a, b, c), "the cap triangle fails when its chord crosses the flank")
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var color := DEATH.CAP_LIP_INSET
+	DEATH._cap_tri(cap, a, b, c, color)
+	DEATH._section_trim_flesh(cap, hull, 3.0, null)
+	var trimmed: PackedVector3Array = cap["v"]
+	_check(trimmed.size() > 3, "trimming retains the valid parts of the cap triangle")
+	for i in range(0, trimmed.size(), 3):
+		_check(fit.face_inside(trimmed[i], trimmed[i + 1], trimmed[i + 2]), "the trimmed Chorus cap stays inside")
+
+
+func _chorus_cap_lobe_gap() -> void:
+	# Tilt two closed lobes so opposing X and Y rays hit both, but every first
+	# hit enters a lobe from the gap rather than leaving one.
+	var box := BoxMesh.new()
+	box.size = Vector3(3.0, 1.0, 1.0)
+	var tilt := Basis(Vector3.BACK, PI / 4.0)
+	var shell := PackedVector3Array()
+	for offset: Vector3 in [Vector3.DOWN, Vector3.UP]:
+		for p: Vector3 in box.get_faces(): shell.append(tilt * (p + offset))
+	var hull := DEATH._section_trimesh(shell)
+	_check(hull != null, "the Chorus lobe gap test has hull faces")
+	if hull == null: return
+	var fit := DEATH.FleshCapFit.new(hull, 3.0)
+	var a := tilt * Vector3(-0.2, -0.2, -0.2)
+	var b := tilt * Vector3(0.2, 0.2, -0.2)
+	var c := tilt * Vector3(0.1, 0.1, 0.2)
+	for dir: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT]:
+		_check(not hull.intersect_ray(a, dir).is_empty(), "the gap point sees a lobe in direction %s" % dir)
+	_check(fit.inside(tilt * Vector3.DOWN) and fit.inside(tilt * Vector3.UP), "both closed Chorus lobes have a valid interior")
+	var weld := tilt * Vector3(0.1, 0.5, 0.2)
+	var away := tilt * Vector3.DOWN * fit.weld_epsilon
+	_check(fit.inside(weld) and fit.inside(weld + away * 0.5),
+		"the Chorus weld keeps points on the skin within numerical tolerance")
+	_check(not fit.inside(weld + away * 4.0),
+		"the weld tolerance does not extend into the lobe gap")
+	_check(not fit.inside(a), "a point between closed Chorus lobes is outside")
+	_check(not fit.face_inside(a, b, c), "a cap triangle in the Chorus lobe gap is outside")
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_tri(cap, a, b, c, DEATH.CAP_LIP_INSET)
+	DEATH._section_trim_flesh(cap, hull, 3.0, null)
+	var trimmed: PackedVector3Array = cap["v"]
+	_check(trimmed.is_empty(), "trimming drops the whole cap triangle in the Chorus lobe gap")
+	print("DEATH_INTERIORS Chorus lobe gap retained_faces=", trimmed.size() / 3)
+
+
+func _normal_fixture(flat: bool) -> ImageTexture:
+	var image := Image.create_empty(32, 32, false, Image.FORMAT_RGB8)
+	for y in image.get_height():
+		for x in image.get_width():
+			var d := 0.0 if flat else 0.25 * sin(float(x + 2 * y) * TAU / 32.0)
+			image.set_pixel(x, y, Color(0.5 + d, 0.5 - d * 0.5, 1.0))
+	return ImageTexture.create_from_image(image)
+
+
+func _cut_room_trim(faction: String, fx, stock: ORMMaterial3D, flat_trim: ImageTexture) -> void:
+	var rack := BoxMesh.new()
+	rack.size = Vector3(0.30, 0.68, 0.91)
+	var seeds := PackedVector3Array([Vector3.ZERO])
+	for legacy in [false, true]:
+		var arrays := rack.get_mesh_arrays()
+		var mat := ORMMaterial3D.new() if legacy else stock
+		if legacy:
+			# Several older exports have a tangent stream despite every UV being zero.
+			var collapsed: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+			collapsed.fill(Vector2.ZERO)
+			arrays[Mesh.ARRAY_TEX_UV] = collapsed
+			arrays[Mesh.ARRAY_TANGENT] = null
+		var piece := {"surfs": [], "n": 0, "pts": PackedVector3Array(), "edge": PackedVector3Array(),
+			"faction": faction, "L": 8.0}
+		var sd := {"arrays": arrays, "xf": Transform3D.IDENTITY, "mat": mat,
+			"interior": true, "room_finish": legacy, "kit_detail": true}
+		DEATH._cut_surface({"faction": faction, "L": 8.0}, sd, [piece], 1, {}, [], seeds, null)
+		piece.surfs.append({"arrays": rack.get_mesh_arrays(), "mat": stock, "skin": true})
+		var mesh := DEATH._piece_mesh(piece, false, fx)
+		var room := mesh.surface_get_material(0) as ShaderMaterial
+		_check_trim(faction + (" legacy rack" if legacy else " authored rack"), mesh.surface_get_arrays(0),
+			room.get_shader_parameter("base_normal"), flat_trim)
+
+
+func _check_trim(label: String, arrays: Array, normal: Texture2D, flat: Texture2D) -> void:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uv = arrays[Mesh.ARRAY_TEX_UV]
+	var tangents = arrays[Mesh.ARRAY_TANGENT]
+	_check(uv is PackedVector2Array and uv.size() == verts.size(), label + ": UV stream is present")
+	_check(tangents is PackedFloat32Array and tangents.size() == verts.size() * 4, label + ": tangent stream is present")
+	_check(normal != null, label + ": the draw has the normal map to sample")
+	if uv == null or tangents == null: return
+	var ns: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(verts.size()))
+	var mapped := 0
+	var count := 0
+	var varied := 0
+	var flat_varied := 0
+	var image := normal.get_image() if normal != null else null
+	var flat_image := flat.get_image()
+	for i in range(0, idx.size(), 3):
+		var a := idx[i]
+		var b := idx[i + 1]
+		var c := idx[i + 2]
+		if (verts[b] - verts[a]).cross(verts[c] - verts[a]).length_squared() < 1e-16: continue
+		count += 1
+		if absf((uv[b] - uv[a]).cross(uv[c] - uv[a])) <= 1e-10: continue
+		var valid := true
+		for j: int in [a, b, c]:
+			var at := j * 4
+			var t := Vector3(tangents[at], tangents[at + 1], tangents[at + 2])
+			valid = (valid and t.is_finite() and absf(t.length_squared() - 1.0) < 0.02
+				and absf(t.dot(ns[j])) < 0.02 and is_equal_approx(absf(tangents[at + 3]), 1.0))
+		if not valid: continue
+		mapped += 1
+		var p: Vector2 = uv[a] * 0.64 + uv[b] * 0.21 + uv[c] * 0.15
+		var q: Vector2 = uv[a] * 0.17 + uv[b] * 0.30 + uv[c] * 0.53
+		var r: Vector2 = uv[a] * 0.27 + uv[b] * 0.62 + uv[c] * 0.11
+		if image != null and _sample_varies(image, p, q, r): varied += 1
+		if _sample_varies(flat_image, p, q, r): flat_varied += 1
+	_check(count > 0 and mapped == count, label + ": every nondegenerate face has UV area and a valid tangent frame")
+	_check(varied > 0 and varied * 10 >= mapped and flat_varied == 0,
+		label + ": bound normal varies across faces and the flat trim is rejected")
+	print("DEATH_INTERIORS %s mapped=%d/%d varying=%d flat=%d" % [label, mapped, count, varied, flat_varied])
+
+
+func _sample_varies(image: Image, p: Vector2, q: Vector2, r: Vector2) -> bool:
+	var a := _sample_normal(image, p)
+	return (a.distance_squared_to(_sample_normal(image, q)) > 0.000016
+		or a.distance_squared_to(_sample_normal(image, r)) > 0.000016)
+
+
+func _sample_normal(image: Image, uv: Vector2) -> Vector2:
+	# Match repeat sampling. Only X/Y are stored by Godot's compressed normal maps.
+	var x := floori(fposmod(uv.x, 1.0) * image.get_width())
+	var y := floori(fposmod(uv.y, 1.0) * image.get_height())
+	var c := image.get_pixel(x, y)
+	return Vector2(c.r, c.g)
+
+
+# A torn test hull with a bounded room and no authored trim. Run the production cap and finish paths, not a test mesh of
+# pre-coloured layers. The real asset checks cover crossings with authored trim and actual release nodes.
+func _measure_break(faction: String, debris: ShaderMaterial, fx, trim: ImageTexture, flat_trim: ImageTexture) -> void:
+	var skin := []
+	skin.resize(Mesh.ARRAY_MAX)
+	skin[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0, -2, -3), Vector3(0, 2, -3), Vector3(0, 2, 3), Vector3(0, -2, 3),
+		Vector3(3, -2, -3), Vector3(3, 2, -3), Vector3(3, 2, 3), Vector3(3, -2, 3)])
+	skin[Mesh.ARRAY_INDEX] = PackedInt32Array([4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+		1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7])
+	var stock := ORMMaterial3D.new()
+	stock.normal_texture = trim
+	stock.normal_enabled = true
+	var pc := {"surfs": [{"arrays": skin, "skin": true, "mat": stock}], "authored": true, "faction": faction,
+		"ragged": true, "L": 8.0, "section_scale": 3.0, "split_at": Vector3.ZERO, "split_axis": Vector3.RIGHT,
+		"cap_kind": DEATH.CAP_GLASS if faction == "ithar" else DEATH.CAP_METAL}
+	DEATH._seal_piece(pc)
+	_check(pc.has("cap"), faction + ": the production cut emits a cap")
+	if not pc.has("cap"): return
+	var cap := DEATH._slag_material(pc)
+	var plane := DEATH._rupture_depth_plane(pc, Vector3(1.5, 0, 0), PackedVector3Array(), 0, Vector3.ZERO, 8.0)
+	var room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": 1,
+		"mouths": [Vector4(0, 0, 0, 1)], "axes": [Vector4(-1, 0, 0, 1)]}, BREACH.wound_of(faction), 8.0)
+	var wreck := HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, BREACH.wound_of(faction), 8.0, 1.0)
+	var roles: Basis = cap.get_shader_parameter("interior_roles")
+	var cols: PackedVector3Array = debris.get_shader_parameter("fragment_roles")
+	var row := RUPTURE.INTERIOR_FACTIONS.find(faction) * 3
+	_check(cap.shader.code.contains(RUPTURE.SECTION) and room.shader.code.contains(RUPTURE.SECTION)
+		and wreck.shader.code.contains(RUPTURE.SECTION) and debris.shader.code.contains(RUPTURE.SECTION)
+		and room.get_shader_parameter("interior_roles") == roles and wreck.get_shader_parameter("interior_roles") == roles
+		and cols[row] == roles.x and cols[row + 1] == roles.y and cols[row + 2] == roles.z,
+		faction + ": break, live wound, wreck room and fragment share the bound role palette")
+	var geom: Array = pc["cap"]
+	_check_trim(faction + " cap", geom, cap.get_shader_parameter("section_normal"), flat_trim)
+	_cut_room_trim(faction, fx, stock, flat_trim)
+	var finish := {
+		"roles": roles, "cut": cap.get_shader_parameter("interior_cut"),
+		"hardware": cap.get_shader_parameter("interior_hardware"),
+		"max_rgb": cap.get_shader_parameter("interior_wall_max"),
+		"scale": cap.get_shader_parameter("section_scale"),
+	}
+	var open := _measure(geom, plane, finish, false)
+	var flat := _measure(geom, plane, finish, true)
+	_check(open.counts[0] > 10 and open.counts[1] > 10 and open.counts[2] > 20 and open.counts[3] > 0
+		and open.counts[4] > 0 and open.counts[5] > 0
+		and open.nearest[2] > maxf(open.nearest[0], open.nearest[1]) + 0.10
+		and open.nearest[4] > open.nearest[0] + 0.08,
+		faction + ": rays see the liner, open deck and frame fronts, collared core and deeper backing")
+	_check(open.variance > 0.000016 and flat.variance < 0.00000001,
+		faction + ": visible material and depth vary when the same geometry in flat paint does not")
+	if faction == "ithar":
+		_check(open.front > 0.50 and open.front < 0.90, "glass panes cover most of the mouth without closing it")
+	var solid_wall := _measure(_flat_wall(), plane, finish, false)
+	_check(solid_wall.counts[0] == 0 and solid_wall.counts[4] == 0 and solid_wall.front == 0.0,
+		faction + ": a painted flat cross-section cannot deliver the layer coverage")
+	var tile := _tile_score(finish, false)
+	if faction == "hegemony":
+		var grid := _tile_score(finish, true)
+		_check(grid > 0.002 and tile < grid * 0.20, "the run 3 Meridian tile fails with the same geometry and palette")
+		print("DEATH_INTERIORS run3_grid_edge=%.6f live_edge=%.6f" % [grid, tile])
+	_check(tile < 0.001, faction + ": no repeated perpendicular step on a single material at one depth")
+	print("DEATH_INTERIORS %s hits=%s depths=%s rgb_var=%.7f flat_var=%.7f front=%.2f"
+		% [faction, open.counts, open.nearest, open.variance, flat.variance, open.front])
+
+
+func _layer(c: Color) -> int:
+	if is_equal_approx(c.r, DEATH.CAP_DECK.r): return 0
+	if is_equal_approx(c.r, DEATH.CAP_RIB.r): return 1
+	if is_equal_approx(c.r, DEATH.CAP_MACHINERY.r): return 3
+	if is_equal_approx(c.r, DEATH.CAP_CORE.r): return 4
+	if is_equal_approx(c.r, DEATH.CAP_WALL.r): return 2 if c.b >= 0.87 else 5
+	return -1
+
+
+func _flat_wall() -> Array:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	var a := Vector3(0.3, -2, -3)
+	var b := Vector3(0.3, 2, -3)
+	var c := Vector3(0.3, 2, 3)
+	var d := Vector3(0.3, -2, 3)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([a, b, c, a, c, d])
+	var colours := PackedColorArray()
+	colours.resize(6)
+	colours.fill(Color(DEATH.CAP_WALL.r, 0.0, 0.9))
+	arr[Mesh.ARRAY_COLOR] = colours
+	return arr
+
+
+# Sample what rays actually reach rather than counting triangles hidden behind a backing slab.
+func _measure(arr: Array, plane: Vector4, finish: Dictionary, flat: bool) -> Dictionary:
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var paint: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+	var faces: Array[PackedVector3Array] = []
+	for i in 6: faces.append(PackedVector3Array())
+	for i in range(0, verts.size(), 3):
+		var layer := _layer(paint[i])
+		if layer >= 0: faces[layer].append_array(verts.slice(i, i + 3))
+	var surfaces: Array[TriangleMesh] = []
+	for group in faces:
+		var mesh := TriangleMesh.new()
+		surfaces.append(mesh if not group.is_empty() and mesh.create_from_faces(group) else null)
+	var counts := [0, 0, 0, 0, 0, 0]
+	var nearest := [INF, INF, INF, INF, INF, INF]
+	var total := 0
+	var sum := Vector3.ZERO
+	var energy := 0.0
+	var cut: Basis = finish.cut
+	for v in 35:
+		for u in 49:
+			var start := Vector3(-1.0, lerpf(-1.92, 1.92, v / 34.0), lerpf(-2.92, 2.92, u / 48.0))
+			var end := start + Vector3.RIGHT * 4.0
+			var hit := Vector3(INF, start.y, start.z)
+			var first := -1
+			for i in surfaces.size():
+				if surfaces[i] == null: continue
+				var result := surfaces[i].intersect_segment(start, end)
+				if not result.is_empty() and (result.position as Vector3).x < hit.x:
+					hit = result.position
+					first = i
+			if first < 0: continue
+			counts[first] += 1
+			var measured := plane.dot(Vector4(hit.x, hit.y, hit.z, 1.0))
+			nearest[first] = minf(nearest[first], measured)
+			var depth := lerpf(float([0.32, 0.55, 0.90, 0.72, 0.65, 0.60][first]), clampf(measured, 0.0, 1.0), 0.26)
+			# Variance is shift-invariant. Subtract the control colour before summing,
+			# so its exactly zero variance isn't lost to float cancellation.
+			var pigment := cut.z if flat else _colour_model(hit * (7.0 / float(finish.scale)), depth, first, finish)
+			var c := pigment - cut.z
+			total += 1
+			sum += c
+			energy += c.length_squared()
+	var mean := sum / maxi(total, 1)
+	var variance := maxf(0.0, energy / maxi(total, 1) - mean.length_squared())
+	var front := float(total - counts[2] - counts[5]) / maxi(total - counts[5], 1)
+	return {"counts": counts, "nearest": nearest, "variance": variance, "front": front}
+
+
+# CPU reference for the shared pigment, without the renderer's highlights, fire, or reflections.
+func _colour_model(p: Vector3, depth: float, layer: int, finish: Dictionary) -> Vector3:
+	var rooms: Basis = finish.roles
+	var cut: Basis = finish.cut
+	var hw: Basis = finish.hardware
+	var mottle := 0.5 + 0.5 * sin(p.dot(Vector3(0.47, 0.83, 0.62)) + depth * 1.7) * sin(p.dot(Vector3(-0.91, 0.38, 0.54)))
+	var stock: Vector3 = [rooms.y, rooms.z, hw.z, hw.x, hw.y, hw.z][layer]
+	var tint := (0.08 + 0.26 * mottle) * (1.0 - smoothstep(0.10, 0.75, depth))
+	var occ := lerpf(1.0, 0.43, depth)
+	var out := stock.lerp(cut.z, tint) * (0.88 + 0.20 * mottle) * lerpf(0.45, 1.0, occ)
+	if layer == 2 or layer == 5: out *= 0.34
+	var avg := (out.x + out.y + out.z) / 3.0
+	return out * minf(1.0, float(finish.max_rgb) / maxf(avg, 0.00001))
+
+
+# Sweep through the edges of multiple tiles on each axis, at fixed depth and material.
+# The control freezes the run 3 Meridian pitch and shader; use the same palette and sampling for both.
+func _tile_score(finish: Dictionary, control: bool) -> float:
+	var pitch := Vector2(4.5, 4.1)
+	var strength := Vector2.ZERO
+	for axis in 2:
+		for line in range(-8, 9):
+			for offset in [-0.35, 0.27, 0.44]:
+				var a := Vector2.ZERO
+				a[axis] = (line + 0.08) / pitch[axis]
+				a[1 - axis] = float(offset) / pitch[1 - axis]
+				var b := a
+				b[axis] += 0.10 / pitch[axis]
+				var p := Vector3(0, a.x, a.y)
+				var q := Vector3(0, b.x, b.y)
+				var c := _run3_grid(p, finish) if control else _colour_model(p, 0.42, 0, finish)
+				var d := _run3_grid(q, finish) if control else _colour_model(q, 0.42, 0, finish)
+				strength[axis] += c.distance_to(d)
+	return minf(strength.x, strength.y) / 51.0
+
+
+func _run3_grid(p: Vector3, finish: Dictionary) -> Vector3:
+	var depth := 0.42
+	var rooms: Basis = finish.roles
+	var cut: Basis = finish.cut
+	var deck := _run3_line(p.y * 4.5, 0.12)
+	var frame := _run3_line(p.z * 4.1, 0.10)
+	var band := sin(p.dot(Vector3(1.7, 2.9, 3.4)) + depth * 5.3)
+	var mottle := 0.5 + 0.5 * band * sin(p.dot(Vector3(3.1, -2.1, 0.7)))
+	var occ := lerpf(0.98, 0.40, depth) * lerpf(0.52, 1.0, maxf(deck, frame))
+	var pigment := rooms.y.lerp(cut.x, maxf(deck * 0.38, frame * 0.55) * (0.36 + 0.64 * mottle))
+	pigment = pigment.lerp(cut.z, (1.0 - smoothstep(0.20, 0.82, depth)) * (0.12 + 0.53 * mottle))
+	return pigment * (0.72 + 0.40 * mottle) * lerpf(0.46, 1.0, occ)
+
+
+func _run3_line(at: float, width: float) -> float:
+	return 1.0 - smoothstep(width, width + 0.005, absf(fposmod(at + 0.5, 1.0) - 0.5))

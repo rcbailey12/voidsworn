@@ -18,6 +18,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 import route_common as route
 import gas_cache
 import fracture_pilots as fracture
+import meridian_recipe as meridian
 
 LOOK_FILE = ROOT / 'godot/fx/faction_looks.json'
 LOOKS = json.loads(LOOK_FILE.read_text(encoding='utf-8'))
@@ -28,7 +29,92 @@ PILOTS = {
                              anchor=(0, .02), review_frame=2),
     'sunward_heavy_hit': dict(faction='voidsworn', hull='V16_37', seed=25333, pixels=1024, seconds=1.28,
                               anchor=(.234, -.23), review_frame=2),
+    # Issue 3139 run 5 (Neon spec meridian_detail_3139.md, Option B): five authored layers, each with its own life and
+    # contact (meridian_recipe.py). No hull or fracture: the game's own cut gives the pieces.
+    'meridian_death': dict(faction='hegemony', hull='H10_23', seed=31390, pixels=1536, seconds=meridian.LIFE['smoke'],
+                           review_frame=3, layer_set=('flash', 'arc', 'pop', 'sparks', 'smoke')),
 }
+STANDARD = ('sunward_death', 'glasswright_death', 'sunward_heavy_hit')   # the r2 set publish_pilots.py packs
+
+
+MERIDIAN_SEED_OFFSET = dict(flash=101, arc=202, pop=303, sparks=404)
+
+
+def parse_layers(raw, valid):
+    if not raw:
+        return tuple(valid)
+    picks = [item.strip() for item in raw.split(',') if item.strip()]
+    bad = [item for item in picks if item not in valid]
+    if not picks or bad:
+        raise ValueError(f'Unknown layer(s) {bad}; expected a subset of {list(valid)}')
+    return tuple(layer for layer in valid if layer in set(picks))
+
+
+def bake_meridian(args, name, recipe):
+    """The Meridian death set (meridian_recipe.py): Mantaflow coolant on the CPU (phase sim), then each layer rendered
+    in Cycles over its own life, 16 cells, transparent film, on the same camera and key light as the other pilots."""
+    start = time.monotonic()
+    folder = args.out / name
+    folder.mkdir(exist_ok=True)
+    selected = parse_layers(args.layers, recipe['layer_set'])
+    if args.phase == 'sim' and ('smoke' not in selected or args.no_gas):
+        print(f'SKIP_SIM {name}: smoke not in requested layers {list(selected)}', flush=True)
+        return None
+    cpu = args.cpu
+    samples = 12 if cpu else 64
+    tile = args.tile or (256 if cpu else recipe['pixels'] // 4)
+    end = 16 if cpu else 32
+    frames = list(range(1, 17)) if cpu else list(range(2, 33, 2))
+    sc = route.reset(end)
+    sc.render.fps = round(end / recipe['seconds'])
+    sc.cycles.seed = recipe['seed']
+    look = LOOKS[recipe['faction']]
+    layers, sim = {}, dict(solver=None)
+    if 'smoke' in selected and not args.no_gas:
+        inputs = gas_cache.fingerprint(dict(name=name, recipe=recipe, smoke=cpu),
+                                       [__file__, meridian.__file__, gas_cache.__file__, route.__file__, LOOK_FILE])
+        gas, sim = meridian.smoke(sc, look, random.Random(recipe['seed'] + 5), folder, cpu, args.phase, inputs, gas_cache)
+        if args.phase == 'sim':
+            return None
+        layers['smoke'] = gas
+    for layer in ('flash', 'arc', 'pop', 'sparks'):
+        if layer in selected:
+            layers[layer] = getattr(meridian, layer)(look, random.Random(recipe['seed'] + MERIDIAN_SEED_OFFSET[layer]))
+    for objects, _ in layers.values():
+        for obj in objects:
+            obj.hide_render = True
+    dev = route.render_setup(sc, tile, cpu=cpu, samples=samples)
+    route.world(sc, True, scale(look['death']['light'], .23))
+    route.key_light(sc)
+    sc.cycles.max_bounces = 5
+    sc.cycles.transparent_max_bounces = 16
+    sc.cycles.volume_bounces = 1
+    sc.render.film_transparent = True
+    times = {}
+    for layer, (objects, pose) in layers.items():
+        # Fine arcs and sparks stay crisp without the denoiser (weapon_layers/shield.py); the gas is denoised.
+        sc.cycles.use_denoising = layer == 'smoke' and not cpu
+        sc.cycles.samples = (24 if cpu else 96) if layer == 'smoke' else samples
+        out = folder / layer
+        out.mkdir(exist_ok=True)
+        for obj in objects:
+            obj.hide_render = False
+        life = meridian.LIFE[layer]
+        # The gas cache runs on the scene clock (sim frames); the hand-built layers pose by their own life.
+        times[layer] = round(route.render_frames(sc, out, 'lit', True, frames,
+                                                 (lambda i, p=pose, l=life: p(i * l / 15))), 2)
+        for obj in objects:
+            obj.hide_render = True
+        print(f'LAYER_BAKED {name}/{layer} in {times[layer]} seconds', flush=True)
+    return dict(**recipe, source=dict(hull=recipe['hull'], length_world=None), origin_uv=[.5, .5],
+                origins={layer: meridian.origin_uv(layer) for layer in layers},
+                arc_ends_uv=[.5 + x / route.DOMAIN for x in meridian.ARC_ENDS],
+                life={layer: meridian.LIFE[layer] for layer in layers},
+                variants={layer: meridian.ARC_VARIANTS for layer in layers if layer == 'arc'},
+                requested_layers=list(selected) if args.layers else None,
+                simulation=sim, simulation_frames=end, solver_fps=sc.render.fps, render_frames=frames,
+                render_tile=tile, samples=samples, device=dev, denoising='smoke only',
+                layer_seconds=times, layers=list(layers), pieces=[], bake_seconds=round(time.monotonic()-start, 2))
 
 def mix(a, b, t):
     return tuple(x * (1 - t) + y * t for x, y in zip(a, b))
@@ -48,12 +134,19 @@ def ramp(stops, t):
     return mix(stops[i], stops[i + 1], x - i)
 
 
+def death_fire(look):
+    """R546 (issue 2886): damage_glow is the one shared core hue; fire_mid is it, fire is it lifted toward white."""
+    glow = look['damage_glow']
+    return tuple(c + .55 * (1 - c) for c in glow), tuple(glow)
+
+
 def cooling(look):
     death = look['death']
-    red = tuple(c * k for c, k in zip(death['fire_mid'], (.43, .10, .28)))
+    fire, fire_mid = death_fire(look)
+    red = tuple(c * k for c, k in zip(fire_mid, (.43, .10, .28)))
     ash = mix(scale(look['fragment_paint'], .095), scale(look['accent'], .055), .35)
     violet = tuple(c * k for c, k in zip(ash, (.95, .65, 1.22)))
-    return death['fire'], death['spark'], red, violet
+    return fire, death['spark'], red, violet
 
 
 def emission(name, rgb, strength=1, opacity=1, radial=False):
@@ -279,7 +372,7 @@ def gas_pass(sc, origin, look, rng, folder, smoke, hit, phase, inputs):
         if phase == 'sim':
             gas_cache.save(folder, cache, dom, ds, inputs, elapsed)
             return None, None
-    tint = mix(look['death']['fire_mid'], look['fragment_paint'], .40)
+    tint = mix(death_fire(look)[1], look['fragment_paint'], .40)
     density = look['death']['smoke'] * (6.9 if hit else 7.5)
     route.smoke_material(dom, colour=scale(tint, .83), density=density, soft_bounds=True, glow=.78)
     return ([dom], lambda t: None), dict(solver='Mantaflow CPU', grid=res, noise=not smoke,
@@ -312,6 +405,8 @@ def contact_on_skin(surface, anchor):
 
 
 def bake_one(args, name, recipe):
+    if name == 'meridian_death':
+        return bake_meridian(args, name, recipe)
     start = time.monotonic()
     folder = args.out / name
     folder.mkdir(exist_ok=True)
@@ -351,8 +446,8 @@ def bake_one(args, name, recipe):
     else:
         gas, sim = None, dict(solver=None, smoke_share=0, flame=False)
 
-    flash_tint = (look['death']['fire'] if hit or glass else mix(look['accent'], (1, 1, 1), .72))
-    core_tint = look['death']['fire'] if glass else mix(flash_tint, look['death']['fire_mid'], .17 if hit else .05)
+    flash_tint = (death_fire(look)[0] if hit or glass else mix(look['accent'], (1, 1, 1), .72))
+    core_tint = death_fire(look)[0] if glass else mix(flash_tint, death_fire(look)[1], .17 if hit else .05)
     delay = 0 if hit else .058 if glass else .095
     layers = {
         'flash': light_pass('White stored light' if glass else 'Contact flash' if hit else 'Blue-white reactor',
@@ -361,7 +456,7 @@ def bake_one(args, name, recipe):
     }
     if glass or hit:
         layers['core'] = light_pass('Stored-light core' if glass else 'Cooling core',
-                           point, core_tint, look['death']['rim'] if not glass else look['death']['fire_mid'],
+                           point, core_tint, look['death']['rim'] if not glass else death_fire(look)[1],
                            .34 if glass else .43, delay+.035, core=True, shatter=glass, heat=not glass)
     if hit:
         layers['sparks'] = hit_droplets(point, cooling(look), rng)
@@ -416,19 +511,25 @@ def main():
     p.add_argument('--cpu', action='store_true', help='256 px renders, short CPU sim')
     p.add_argument('--ship-root', type=Path, required=True)
     p.add_argument('--phase', choices=('all', 'sim', 'render', 'pieces'), default='all')
+    p.add_argument('--only', choices=tuple(PILOTS), help='bake one pilot (meridian_death bakes alone: pack_meridian.py)')
+    p.add_argument('--layers', default='', help='comma-separated Meridian layer subset (e.g. arc) to rebake without touching others')
+    p.add_argument('--tile', type=int, default=0, help='cell size override (a cloud proof)')
+    p.add_argument('--no-gas', action='store_true', help='skip the Mantaflow layer (Mantaflow does not run in pip bpy)')
     a = p.parse_args(sys.argv[sys.argv.index('--')+1:])
     a.out = a.out.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
+    chosen = {a.only: PILOTS[a.only]} if a.only else {k: PILOTS[k] for k in STANDARD}
     if a.phase == 'pieces':
-        records = {name: bake_one(a, name, recipe) for name, recipe in PILOTS.items() if not name.endswith('_hit')}
+        records = {name: bake_one(a, name, recipe) for name, recipe in chosen.items() if name.endswith('_death')
+                   and name != 'meridian_death'}
         (a.out / 'pieces.json').write_text(json.dumps(records, indent=2) + '\n', encoding='utf-8')
         return
     if a.phase == 'sim':
-        for name, recipe in PILOTS.items():
-            if name.endswith('_hit'):
+        for name, recipe in chosen.items():
+            if name.endswith('_hit') or name == 'meridian_death':
                 bake_one(a, name, recipe)
         return
-    records = {name: bake_one(a, name, recipe) for name, recipe in PILOTS.items()}
+    records = {name: bake_one(a, name, recipe) for name, recipe in chosen.items()}
     manifest = dict(revision='r2', mode='cpu-smoke' if a.cpu else 'optix-full', blender=bpy.app.version_string,
                     palette_sha256=hashlib.sha256(LOOK_FILE.read_bytes()).hexdigest(),
                     camera=dict(projection='orthographic', width=route.DOMAIN, normalized_ship_to_card=fracture.CARD_SCALE),

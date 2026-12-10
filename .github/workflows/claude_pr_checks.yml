@@ -1,0 +1,38 @@
+# Issue 3050: checks.yml does not run on claude/ pushes (a worker's claude/ push usually has no PR: the Board moves the job
+# branch to the same commit, and that branch runs the real checks). When a PR from a claude/ branch opens or gets a new
+# push, start checks.yml for its head with base main, the same selection a push gets. Until that run reports, the
+# required All checks shows as expected (pending), never as passed. Never checks out PR code.
+# On pull_request, not pull_request_target: GitHub blocks pull_request_target on public repos by default (startup
+# failure on PR 3071, Dec 6). A same-repo PR gets the write token below; a fork PR is skipped by the job's if.
+name: claude-pr-checks
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    # No branches filter (issue 3215, Dec 9): a stacked claude/ PR whose base is another PR branch gets checks too.
+concurrency:
+  group: claude-pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  actions: write
+  contents: read
+jobs:
+  start-checks:
+    if: ${{ startsWith(github.event.pull_request.head.ref, 'claude/') && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start checks.yml for the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          gh api -X POST "repos/$REPO/actions/workflows/checks.yml/dispatches" -f ref="$BRANCH" -f 'inputs[base]=main'
+          echo "Started checks.yml on $BRANCH for PR #$PR (head $SHA, base main)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$PR_BASE" != "main" ]; then
+            # Artoo on PR 3460: a stacked result is only as fresh as the parent revision the child carries.
+            echo "Stacked PR (base $PR_BASE): tested against main with the parent revision carried by this head. If $PR_BASE moves before integration, update this branch and rerun checks." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

@@ -2,7 +2,7 @@
 rem Issue 1194: the shared step helper for PC job bats. Every step runs under the canonical watchdog (tools_live\<version>\pc
 rem \tmo.bat), a failed step stops the job unless marked optional or continue, declared outputs must be fresh, and the job
 rem ends with "done PASS" or "done FAILED: <steps>" then "all done" in status.txt, done.txt says PASS or FAILED, and the
-rem exit code is non-zero after any failure.
+rem exit code is non-zero after any failure. Exit 129 from a superseded watchdog ends as REQUEUED, not FAILED.
 rem Use it from a job bat, after the job's own setlocal (the JW_ settings must not outlive the job):
 rem   set "JW=<clone>\tools\pc\job_wrap.bat"
 rem   call "%JW%" init "<out folder>" "<GPU label>" "<tools: godot blender ffmpeg node pil>"
@@ -32,6 +32,7 @@ if /i "%~1"=="copy" goto jw_copy
 if /i "%~1"=="fail" goto jw_fail
 if /i "%~1"=="note" goto jw_note
 if /i "%~1"=="end" goto jw_end
+if /i "%~1"=="release-lease" goto jw_release_attempt_lease
 echo job_wrap: unknown command "%~1"
 exit /b 2
 
@@ -41,12 +42,15 @@ set "JW_OUT=%~2"
 set "JW_FAILED="
 set "JW_FAILURE_EXIT="
 set "JW_STOP="
+set "JW_REQUEUED="
 set "JW_VER="
 set "JW_STEP="
 set "JW_OPTIONAL="
 set "JW_CONTINUE="
 set "JW_EXPECT="
 set "JW_RC=1"
+set "JW_ATTEMPT_LEASE_ACTIVE="
+set "JW_KEEP_ATTEMPT_LEASE="
 if not defined JW_OUT echo job_wrap: init needs an output folder
 if not defined JW_OUT exit /b 2
 if not exist "%JW_OUT%" mkdir "%JW_OUT%"
@@ -120,6 +124,11 @@ set "JW_FAILED=preflight: missing tool"
 set "JW_RC=2"
 goto jw_init_fail
 :jw_tools_ok
+call :jw_start_attempt_lease
+if errorlevel 1 (
+  set "JW_FAILED=attempt lease"
+  goto jw_init_fail
+)
 if exist "%JW_OUT%\tools.cmd" call "%JW_OUT%\tools.cmd"
 >> "%JW_ST%" echo [%date% %time%] ready: GPU label %PC_GPU_ISSUE%
 exit /b 0
@@ -172,6 +181,7 @@ if errorlevel 1 (
 if "%JW_OPTIONAL%"=="1" set "PC_CODEX_GPU_FAILURE="
 call "%JW_TOOLS%\tmo.bat" %JW_RAW:~4%
 set "JW_RC=%ERRORLEVEL%"
+if "%JW_RC%"=="129" goto jw_run_requeued
 if not "%JW_RC%"=="0" goto jw_run_bad
 >> "%JW_ST%" echo [%date% %time%] step %JW_NAME% ok
 goto jw_run_out
@@ -180,6 +190,9 @@ goto jw_run_out
 if not "%JW_OPTIONAL%"=="1" goto jw_run_fail
 >> "%JW_ST%" echo optional step %JW_NAME% failed; the job goes on
 goto jw_run_out
+:jw_run_requeued
+>> "%JW_ST%" echo [%date% %time%] %JW_NAME% skipped: requeued on current tools
+endlocal & set "JW_REQUEUED=1" & set "JW_STOP=1" & set "JW_STEP=" & set "JW_OPTIONAL=" & set "JW_CONTINUE=" & set "JW_EXPECT=" & exit /b 129
 :jw_run_fail
 if not defined JW_FAILED for %%C in (126 127 128) do if "%JW_RC%"=="%%C" set "JW_RETRY_EXIT=%%C"
 >> "%JW_ST%" echo FAILED: %JW_NAME%
@@ -226,6 +239,7 @@ endlocal & set "JW_FAILED=%JW_F%" & set "JW_STOP=%JW_S%" & set "JW_CONTINUE=" & 
 
 rem ------------------------------------------------------------------ fail "<step>", note "<text>"
 :jw_fail
+if defined JW_REQUEUED exit /b 129
 >> "%JW_ST%" echo FAILED: %~2
 if defined JW_FAILED set "JW_FAILED=%JW_FAILED%, %~2"
 if not defined JW_FAILED set "JW_FAILED=%~2"
@@ -241,17 +255,26 @@ rem ------------------------------------------------------------------ end
 :jw_end
 if not defined JW_ST echo job_wrap: end before init
 if not defined JW_ST exit /b 2
+if defined JW_REQUEUED goto jw_end_requeued
 call :jw_janitor
 if not defined JW_FAILED goto jw_pass
 >> "%JW_ST%" echo done FAILED: %JW_FAILED%
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo FAILED: %JW_FAILED%
+if not "%JW_KEEP_ATTEMPT_LEASE%"=="1" call :jw_release_attempt_lease
 if defined JW_FAILURE_EXIT exit /b %JW_FAILURE_EXIT%
 exit /b 1
+:jw_end_requeued
+>> "%JW_ST%" echo done: requeued on current tools
+>> "%JW_ST%" echo all done %date% %time%
+> "%JW_OUT%\done.txt" echo REQUEUED: requeued on current tools
+if not "%JW_KEEP_ATTEMPT_LEASE%"=="1" call :jw_release_attempt_lease
+exit /b 129
 :jw_pass
 >> "%JW_ST%" echo done PASS
 >> "%JW_ST%" echo all done %date% %time%
 > "%JW_OUT%\done.txt" echo PASS
+if not "%JW_KEEP_ATTEMPT_LEASE%"=="1" call :jw_release_attempt_lease
 exit /b 0
 
 rem Issue 1180: start the janitor's after-job cleanup in its own hidden window, so the job ends now and the queue never
@@ -263,4 +286,20 @@ if not exist "%JW_TOOLS%\janitor.ps1" exit /b 0
 set "JW_JANITOR=%JW_TOOLS%\janitor.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -WindowStyle Hidden -FilePath powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\" --after-job' -f $env:JW_JANITOR)" > nul 2>&1
 set "JW_JANITOR="
+exit /b 0
+
+:jw_start_attempt_lease
+set "JW_OUT_CHK=%JW_OUT:/=\%"
+if /i "%JW_OUT_CHK:\out_=%"=="%JW_OUT_CHK%" (set "JW_OUT_CHK=" & exit /b 0)
+set "JW_OUT_CHK="
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" attempt-lease-start "%JW_OUT%" >> "%JW_ST%" 2>&1
+if errorlevel 1 exit /b 1
+set "JW_ATTEMPT_LEASE_ACTIVE=1"
+exit /b 0
+
+:jw_release_attempt_lease
+set "JW_KEEP_ATTEMPT_LEASE="
+if not "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" exit /b 0
+set "JW_ATTEMPT_LEASE_ACTIVE="
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" attempt-lease-release "%JW_OUT%" > nul 2>&1
 exit /b 0

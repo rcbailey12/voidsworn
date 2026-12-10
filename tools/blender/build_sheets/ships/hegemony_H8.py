@@ -9,14 +9,14 @@
 # Read off the cordon sheet (top view on the right, BOW AT THE TOP; port side view lower left, BOW ON THE LEFT; 850 px = 9.5
 # units in the top view): the anvil. A deep ion block with slab sides at the full beam, its bow corners chamfered in plan; a hard
 # step where the beam comes in 0.65 a side and the deck drops in the same face; a narrower aft body to a flat transom. Both
-# views draw the step near half length (the table says 35 percent); this sheet puts it at 48 percent (see the changes).
-# +X bow, +Y port, +Z up. Bow face x = +4.75, transom x = -4.75; the flank bands straddle z 0.
+# views draw the step near half length. The approved 35 percent station in the feature table governs.
+# +X bow, +Y port, +Z up. The 9.5 length runs from the bow fittings to the nozzle exits.
 import math
 from ships.hegemony_H10 import ion_trench
 
 CODE = 'hegemony_H8'
-NAME = 'Cordon destroyer (Hegemony Navy escort)'
-FACTION = 'Hegemony Navy (hegemony)'
+NAME = 'Cordon destroyer (Meridian Directorate Navy escort)'
+FACTION = 'Meridian Directorate (hegemony)'
 CLASS = 'Destroyer'
 LENGTH = 9.5
 GAME = "data.js h_interdictor (cls 'Destroyer', 'Cordon destroyer'; the Godot rules table godot/rules/data/tables.json carries it); length from godot/render/hull_table.gd CLS_LEN['Destroyer'] = 9.5; game folder H8_23 (AI_HULLS hegemony|Destroyer)"
@@ -26,19 +26,22 @@ CONCEPT_SHEET = 'docs/ship_pipeline/build_sheets/hegemony_H8/concept_sheet.jpg'
 CONCEPT_VIEWS = dict(top=dict(box=(1140, 105, 1510, 1040), largest=True, flip=False, rot=90), side=dict(box=(55, 795, 1060, 995), largest=True, flip=False))
 CROPS = [('bow (the ion block and the trench)', (170, 420, 960, 1010)), ('midships (the lance turret, the step, the fin)', (700, 300, 1400, 950)),
          ('stern (the aft body, the transom and the nozzle pods)', (1250, 230, 1920, 760))]
-SHEET = dict(version=1, round='first sheet', date='2026-11-22', blend='opus1412',
-             blend_where='rendered in the issue 1412 cloud copy (Blender 4.5 as the bpy module, Cycles CPU); `build.py hegemony_H8 <out> render` rebuilds it from this file',
+SHEET = dict(version=2, round='35 percent anvil with the approved Meridian surface (R540)', date='2026-12-05', blend='1412-pilot',
+             blend_where='Blender 4.5, Cycles CPU build-sheet proof; `build.py hegemony_H8 <out> render` rebuilds it from this file',
              before='First full layout', before_note='The first complete layout, built with the Hegemony kit and run through the fit check before any fix.',
              during='The table above is every finding, in the order the check made them.')
 
-XF, XS = 4.75, -4.75            # the bow face and the stern transom
+XF = 4.75                       # bow face behind the forward retro fittings
+TIP = XF + 0.071
+ENGINE_SETBACK = 0.40           # exits aft of the transom so the housings seat without clipping the bells
+XS = TIP - LENGTH + ENGINE_SETBACK
 XB = 3.8                        # the trench's back wall: the block's loft ends here, the bow frame runs on to the face
-STEP = 0.2                      # the step: the ion block's aft face, the aft body starts here
+STEP = TIP - LENGTH * 0.35      # the step: the ion block's aft face, the aft body starts here
 TRENCH = dict(w=1.1, h=0.6, zc=-0.05)
 BANDS_B = (2.75,)               # module band on the ion block
-BANDS_A = (STEP - 0.12, -2.3)   # the step's band on the aft body, and the second bulkhead ring
-TURRET = 1.15                   # the lance turret on the block's aft deck
-FIN = (-0.75, 0.28, 1.2)        # the sensor fin on the aft body: x, height, length
+BANDS_A = (STEP - 0.12, TIP - LENGTH * 0.70)
+TURRET = 2.55                   # the lance stays on the high deck and clear of the forward break
+FIN = (0.45, 0.24, 0.88)        # the sensor fin on the aft body: x, height, length
 SHELL = 0.12
 C1, C2 = 0.1, 0.12
 
@@ -185,11 +188,14 @@ def build(K):
            note='the deep forward block: slab sides at the full beam, a flat deck, chamfered deck edges, upper facets, the tall flank band in two tiers, lower facets, a flat belly; its aft face is the step')
     K.mark('ion_block', 'hull', ['facet', 'step', 'chamfer'])
     K.mark('step', 'hull', ['facet', 'step', 'chamfer'])
-    grid = [XB - 0.06 - 0.36 * i for i in range(12)]
-    grid = [x for x in grid if x >= STEP + 0.06 and not any(abs(x - b) < 0.16 for b in BANDS_B)] + [STEP + 0.06]
-    plate_jobs.append(('block_deck', [ring(x, m=BLOCK) for x in grid], dict(faces=[0, 1, 2, 15, 16, 17], inv='deck_panels')))
-    plate_jobs.append(('block_flank', [ring(x, m=BLOCK) for x in grid], dict(faces=[4, 13, 6, 11], inv='flank_panels')))
-    plate_jobs.append(('block_belly', [ring(x, m=BLOCK) for x in grid], dict(faces=[8, 9], inv='belly_panels')))
+    def panels(name, m, skin, stations):
+        rs = [ring(x, m=m) for x in stations]
+        for group, faces in (('deck', (0, 1, 2, 15, 16, 17)),
+                             ('flank', (3, 4, 6, 7, 10, 11, 13, 14)),
+                             ('belly', (8, 9))):
+            plate_jobs.append((name+'_'+group, rs, dict(faces=faces, inv=group+'_panels', skin_mesh=skin)))
+
+    panels('block', BLOCK, blk.data, (XB, *BANDS_B, STEP))
 
     # ---------------- the aft body: one narrower loft from the step to the transom ----------------
     xa = [STEP] + [STEP - 0.25 * i for i in range(1, 40) if STEP - 0.25 * i > XS] + [XS]
@@ -197,11 +203,7 @@ def build(K):
     md = aft.modifiers.new('shell', 'SOLIDIFY'); md.thickness = SHELL; md.offset = -1; md.use_rim = True
     K.mass('Hull: the aft body', aft, 'pale grey module plate', note='one narrower hull, sides parallel to a flat transom, the same faceted section with one flank band')
     K.mark('aft_body', 'hull', ['facet', 'step', 'chamfer'])
-    grid = [STEP - 0.3 - 0.36 * i for i in range(14)]
-    grid = [x for x in grid if x >= XS + 0.06 and not any(abs(x - b) < 0.16 for b in BANDS_A)] + [XS + 0.06]
-    plate_jobs.append(('aft_deck', [ring(x, m=AFT) for x in grid], dict(faces=[0, 1, 2, 15, 16, 17], inv='deck_panels')))
-    plate_jobs.append(('aft_flank', [ring(x, m=AFT) for x in grid], dict(faces=[4, 13, 6, 11], inv='flank_panels')))
-    plate_jobs.append(('aft_belly', [ring(x, m=AFT) for x in grid], dict(faces=[8, 9], inv='belly_panels')))
+    panels('aft', AFT, aft.data, (STEP, *BANDS_A, XS))
     # the step face: a trim frame round the aft body where it leaves the block, armour plates on the face either side
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
@@ -217,7 +219,7 @@ def build(K):
             k = min(tw / abs(dy) if abs(dy) > 1e-9 else 1e9, th / abs(dz) if abs(dz) > 1e-9 else 1e9)
             out.append((dy * k, tz + dz * k))
         return out
-    xs_b = [XB, 4.2, 4.5, XF]
+    xs_b = [XB, 4.35, XF]
     loops = [[(y, z) for (_, y, z) in ring(x, m=BLOCK)] for x in xs_b]
     inner = rect_match(loops[-1])
     n = len(inner)
@@ -237,6 +239,12 @@ def build(K):
         F.append(((m - 1) * n + i, (m - 1) * n + j, (2 * m - 1) * n + j, (2 * m - 1) * n + i))
         F.append((j, i, m * n + i, m * n + j))
     bowf = K._obj(CODE + '_bowframe', V, F, 'hgrey', grp='hull')
+    # Issue 3124 (R526): the bow module's panels clip to the bow frame's outer skin too, like the block and aft body. The
+    # frame's mesh also holds the trench lining, so the clip reads a skin of its outer rings only (no object, never exported).
+    bow_skin = bpy.data.meshes.new('H8_bow_skin')
+    bow_skin.from_pydata(V[:m * n], [], [f for f in F if max(f) < m * n])
+    bow_skin.update()
+    panels('bow', BLOCK, bow_skin, tuple(reversed(xs_b)))
     # open the accelerator's roof within the bow module (R287 run 2, as the Dominion and the Iron Mandate): the lens reads from above
     cutter = K.box('ion_roof_cutter', XB + 0.15, XF - 0.08, -tw + 0.06, tw - 0.06, tz + th - 0.02, 1.2, 'hgrey', grp='hull')
     cut = bowf.modifiers.new('ion roof window', 'BOOLEAN')
@@ -287,7 +295,13 @@ def build(K):
     K.mark('blue_line', 'band', ['band', 'seam', 'strip'], fid='blue_line')
 
     # ---------------- the Plasma lance: one low turret on the block's aft deck ----------------
-    K.gun('T1', (TURRET, 0.0, deck_z(TURRET)), 0.0, 0.0, barrels=2, cal=0.1, blen=1.0, size=0.95, slot='T', weapon='turbo', inv='lance',
+    z_deck = deck_z(TURRET)
+    rim = [(TURRET + .52 * math.cos(math.pi * i / 6), .52 * math.sin(math.pi * i / 6))
+           for i in range(12)]
+    v, f = HP._poly_prism(rim, z_deck - .022, z_deck + .092, inset=.024)
+    K.mass('Lance terrace', K._obj('H8_lance_terrace', v, f, 'hgrey', grp='hull'), 'pale grey machined plate')
+    K.keepouts.append((Vector((TURRET, 0, z_deck)), .54))
+    K.gun('T1', (TURRET, 0.0, z_deck + .092), 0.0, 0.0, barrels=2, cal=0.085, blen=0.82, size=0.73, slot='T', weapon='turbo', inv='lance',
           note='the Plasma lance (turbo T, 2 shots over 2 barrels, one each volley): one low turret on the centreline, on the ion block\'s aft deck over the step')
 
     # ---------------- the sensor fin: one, low, on the aft body just aft of the step ----------------
@@ -298,7 +312,8 @@ def build(K):
 
     # ---------------- the drives: two rectangular nozzle pods on the transom ----------------
     for k, side in enumerate((1, -1)):
-        K.engine('E%d' % (k + 1), (XS - 0.4, side * 0.45, -0.1), 0.3, 0.6, bell=1.0, body_r=0.36, kw=dict(w=0.68, h=0.56),
+        K.engine('E%d' % (k + 1), (XS - ENGINE_SETBACK, side * 0.45, -0.1), 0.3, 0.6, bell=1.0, body_r=0.36,
+                 kw=dict(w=0.68, h=0.56, vane_start=0.15),
                  inv='engines', note='%s nozzle pod: a rectangular nozzle, blue-white throat, on the transom' % ('port' if side > 0 else 'starboard'))
         K.features[-1]['what'] = 'engine, rectangular nozzle 0.68 x 0.56'
     h0 = half_ring(XS, m=AFT)
@@ -314,42 +329,39 @@ def build(K):
         p, nrm = facet(3.3, 4, side)
         K.thruster('Q2' + sn, tuple(p + nrm * 0.004), tuple(nrm), inv='thrusters', r=0.14, note='bow attitude thruster on the upper facet')
         K.features[-1]['what'] = 'attitude thruster, two rectangular nozzles'
-        p, nrm = facet(-3.95, 4, side)
+        p, nrm = facet(-3.55, 4, side)
         K.thruster('Q3' + sn, tuple(p + nrm * 0.004), tuple(nrm), inv='thrusters', r=0.13, note='stern attitude thruster on the upper facet')
         K.features[-1]['what'] = 'attitude thruster, two rectangular nozzles'
         p, nrm = facet(-3.0, 4, side, 0.5)
         K._surface_part('D1' + sn, HP.bay(0.2, 0.55), tuple(p + nrm * 0.02), tuple(nrm), (1, 0, 0), 'drone_doors', 'flush drone doors 0.55 x 0.2', 'bay', 'picture',
                         'the faction\'s small drone bay: flush armoured doors on the aft body\'s upper facet (designs.md); no hangar in the rules, so no craft fly', aperture=0.8)
-        for i, x in enumerate((3.55, 3.15, 2.2, 1.75, 1.3, 0.85)):
+        for i, x in enumerate((3.55, 3.15, 2.2, 1.75)):
             h = half_ring(x)
             K.slit('W%d%s' % (i + 1, sn), (x, side * (h[5][0] + 0.01), -0.07), (0, side, 0), 0.28, 0.06, inv='windows', note='blue-white window of the block\'s crew decks, between the blue lines')
-        K.vent('V1' + sn, (3.3, side * 0.45, deck_z(3.3) + 0.004), (0, 0, 1), 0.18, 0.55, slats=6, inv='vents', note='heat louvre over the ion capacitors')
-        K.vent('V2' + sn, (2.05, side * 0.55, deck_z(2.05) + 0.004), (0, 0, 1), 0.18, 0.4, slats=6, inv='vents', note='heat louvre over the reactor')
-        K.vent('V3' + sn, (-1.55, side * 0.42, deck_z(-1.55) + 0.004), (0, 0, 1), 0.16, 0.5, slats=5, inv='vents', note='heat louvre over the crew decks')
+        K.vent('V1' + sn, (3.48, side * 0.87, deck_z(3.48) + 0.004), (0, 0, 1), 0.18, 0.42, slats=6, inv='vents', note='heat louvre over the ion capacitors')
+        K.vent('V2' + sn, (2.07, side * 0.99, deck_z(2.07) + 0.004), (0, 0, 1), 0.18, 0.4, slats=6, inv='vents', note='heat louvre over the reactor')
+        K.vent('V3' + sn, (-0.78, side * 0.42, deck_z(-0.78) + 0.004), (0, 0, 1), 0.16, 0.5, slats=5, inv='vents', note='heat louvre over the crew decks')
         K.vent('V4' + sn, (-3.25, side * 0.42, deck_z(-3.25) + 0.004), (0, 0, 1), 0.16, 0.5, slats=5, inv='vents', note='heat louvre over the engine room')
-        for xb_ in BANDS_B:
-            for d in (0.3, -0.3):
-                K.organ('LB%s%s' % (sn, 'f' if d > 0 else 'a'), HP.latch(n=4, pitch=0.18, w=0.12), (xb_ + d, side * 0.95, deck_z(xb_ + d) + 0.004), (0, 0, 1), fwd=(1, 0, 0),
-                        inv='latches', what='module latch row (4 clamps)', kind='latch', note='locks the two block modules together across the band')
         for d in (0.3, -0.3):
             K.organ('LA%s%s' % (sn, 'f' if d > 0 else 'a'), HP.latch(n=3, pitch=0.16, w=0.1), (BANDS_A[1] + d, side * 0.45, deck_z(BANDS_A[1] + d) + 0.03), (0, 0, 1), fwd=(1, 0, 0),
                     inv='latches', what='module latch row (3 clamps)', kind='latch', note='locks two aft body modules together across the band')
         for i, x in enumerate((1.7, -3.5)):
             p, nrm = facet(x, 6, side)
             K.hatch('H5%d%s' % (i, sn), tuple(p + nrm * 0.004), tuple(nrm), 0.36, 0.16, inv='hatches', note='flank hatch on the lower facet: stores to the lower deck')
-    K.hatch('H1', (3.3, 0.0, deck_z(3.3) + 0.004), (0, 0, 1), 0.36, 0.3, inv='hatches', note='deck hatch over the ion capacitor room')
+    K.hatch('H1', (3.61, 0.0, deck_z(3.61) + 0.004), (0, 0, 1), 0.28, 0.26, inv='hatches', note='deck hatch over the ion capacitor room')
     K.hatch('H2', (-3.0, 0.0, deck_z(-3.0) + 0.004), (0, 0, 1), 0.34, 0.26, inv='hatches', note='deck hatch to the aft crew decks')
     K.hatch('H3', (-3.75, 0.0, deck_z(-3.75) + 0.004), (0, 0, 1), 0.34, 0.26, inv='hatches', note='deck hatch to the engine room')
-    K.hatch('H4', (2.0, 0.0, belly_z(2.0) - 0.06), (0, 0, -1), 0.5, 0.34, inv='hatches', note='belly hatch on the armour step: the reactor\'s service hatch')
+    K.hatch('H4', (2.0, 0.0, belly_z(2.0) - 0.055), (0, 0, -1), 0.5, 0.34, inv='hatches', note='belly hatch on the armour step: the reactor\'s service hatch')
     K.hatch('H6', (-1.5, 0.0, belly_z(-1.5) - 0.004), (0, 0, -1), 0.4, 0.3, inv='hatches', note='aft belly hatch: stores')
 
     # ---------------- the belly: an armour step under the ion block ----------------
     belly = []
-    for x, k in ((4.2, 0.0), (3.95, 1.0), (0.8, 1.0), (0.5, 0.0)):
+    for x, k in ((4.2, 0.0), (3.95, 1.0), (STEP + 0.3, 1.0), (STEP + 0.08, 0.0)):
         zb = belly_z(x); bw = st_at(x, BLOCK)[7] - 0.4
         belly.append([(x, bw, zb + 0.01), (x, bw - 0.06 * k, zb - 0.06 * k), (x, -bw + 0.06 * k, zb - 0.06 * k), (x, -bw, zb + 0.01)])
-    K.mass('Belly armour step', K.loft_rings('H8_belly', belly, 'hgrey2'), 'recessed grey', note='a second armour layer under the ion block (a worked belly, R185 (5))')
-    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False)))
+    belly_skin = K.loft_rings('H8_belly', belly, 'hgrey2')
+    K.mass('Belly armour step', belly_skin, 'recessed grey', note='a second armour layer under the ion block (a worked belly, R185 (5))')
+    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False, skin_mesh=belly_skin.data)))
 
     # ---------------- colour zones ----------------
     K.colour('pale grey module plate, steel-blue trim (paint stage)', XF, XS, 'whole hull')
@@ -402,20 +414,20 @@ def build(K):
     room('fwd_corridor', 'hcorr', XB - 0.1, BANDS_B[0] + G, 0.18, 0.5, BLOCK, note='white corridors of the forward crew deck')
     # the block's aft compartment (the band to the step): the command deck, the lance magazine, the reactor
     slab('mid_main', 0.12, BANDS_B[0] - G, STEP + 0.1, 'main', BLOCK)
-    frame_at('F2', 2.0, BLOCK); frame_at('F3', 0.6, BLOCK)
-    room('command', 'bridge', BANDS_B[0] - G, 1.95, 0.18, 0.52, BLOCK, ymax=0.9, note='the command deck: the Registry link room')
-    room('lance_room', 'magazine', 1.85, 0.45, 0.18, 0.5, BLOCK, ymax=0.75, note='the lance\'s capacitor room under the turret')
-    room('reactor', 'core', 2.5, 0.35, -0.55, 0.06, BLOCK, ymax=0.85, note='the reactor (hp_core): its power runs forward to the trench and up to the lance')
-    for k in range(3):
-        x0 = 2.5 - k * 0.7
-        room('rack_%d' % k, 'hrack', x0, x0 - 0.5, -0.5, 0.04, BLOCK, y0=0.95, note='racks of identical equipment beside the reactor (factions.md "Inside")')
+    frame_at('F2', 2.45, BLOCK); frame_at('F3', 1.65, BLOCK)
+    room('command', 'bridge', 2.6, 2.25, 0.18, 0.52, BLOCK, ymax=0.9, note='the command deck: the Registry link room')
+    room('lance_room', 'magazine', 2.23, 1.62, 0.18, 0.5, BLOCK, ymax=0.75, note='the lance capacitor room')
+    room('reactor', 'core', 2.55, 1.63, -0.49, 0.06, BLOCK, ymax=0.70, note='the reactor (hp_core) feeds the trench and lance')
+    for k, x0 in enumerate((2.55, 2.07)):
+        room('rack_%d' % k, 'hrack', x0, x0 - 0.39, -0.42, 0.04, BLOCK, y0=0.78, note='paired equipment racks beside the reactor')
     room('emerg_mid', 'hemerg', BANDS_B[0] - G, STEP + 0.1, 0.5, 0.53, BLOCK, ymax=0.08, note='the blue emergency light strip along the corridor ceiling')
     # the aft body's forward compartment (the step band to the second ring): crew decks and stores
     slab('aft_main', -0.1, BANDS_A[0] - G, BANDS_A[1] + G, 'main', AFT)
-    frame_at('F4', -1.2, AFT)
+    frame_at('F4a', 0.95, AFT); frame_at('F4b', -1.2, AFT)
     room('aft_crew', 'hcorr', BANDS_A[0] - G, BANDS_A[1] + G, -0.05, 0.2, AFT, note='crew decks and corridors in the aft body, white, numbered')
     room('aft_stores', 'machinery', BANDS_A[0] - G, BANDS_A[1] + G, -0.42, -0.15, AFT, note='coolant and fuel plant under the crew deck')
     # the stern compartment: the engine room
+    slab('engine_main', -0.1, BANDS_A[1] - G, XS + 0.25, 'engine', AFT)
     frame_at('F5', -3.5, AFT)
     room('engine_room', 'engroom', BANDS_A[1] - G, XS + 0.25, -0.42, 0.2, AFT, note='the engine room: the feeds to the two nozzle pods')
     K.armour('deck and facets', 0.12, 'machined plate in modules, flush panels over it')
@@ -428,7 +440,7 @@ def build(K):
     K.break_line('B-2', BANDS_A[1], 'the stern module falls away at the second bulkhead ring, the nozzles and the engine room with it',
                  path=[(BANDS_A[1], R), (BANDS_A[1], 1.1), (BANDS_A[1] - 0.08, 0.45), (BANDS_A[1] + 0.07, 0.0), (BANDS_A[1] - 0.06, -0.45), (BANDS_A[1], -1.1), (BANDS_A[1], -R)])
     K.inside.append(dict(kind='note', name='insides', note='Full interiors throughout the hull (R215), hidden until a piece breaks: the ion capacitors, white corridors with blue emergency light, the command deck, the lance room, the reactor and racks of identical equipment, the aft crew decks, the engine room. The Hegemony breaks in modules at the bulkhead rings (factions.md).'))
-    K.point('core', 'hp_core', (1.4, 0, -0.25))
+    K.point('core', 'hp_core', (2.06, 0, -0.25))
     for i, (x, sec, side, m) in enumerate(((BANDS_B[0], 'prow', 1, BLOCK), (BANDS_A[0], 'mid', -1, AFT), (BANDS_A[1], 'eng', 1, AFT))):
         h = half_ring(x, m=m)
         K.point('breach', 'hp_breach_%d' % i, (x, side * (h[5][0] + 0.07), (h[5][1] + h[6][1]) / 2 + 0.15), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
@@ -441,23 +453,38 @@ def build(K):
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.35
 
     # ---------- the flush panel grid, laid last so every mount has claimed its ground (keep-outs) ----------
-    def keep(pc, hd):
-        if XB + 0.1 < pc.x < XF and abs(pc.y) < tw + 0.05 and pc.z > 0.0:
+    def keep(pc, hd, region):
+        reach = hd * 0.6
+        if pc.x + reach > XB + 0.15 and abs(pc.y) < tw + reach and pc.z > 0.0:
             return True   # the trench's roof window
-        return any((pc - c).length < r * 0.85 + max(hd * 0.3, 0.06) for c, r in K.keepouts)   # the narrow decks are crowded with fittings: a tighter margin keeps the grid
+        if region in ('bow_belly', 'block_belly') and STEP + 0.08 - reach < pc.x < 4.2 + reach:
+            if abs(pc.y) < st_at(pc.x, BLOCK)[7] - 0.4 + reach:
+                return True   # the machined outer step replaces this part of the parent belly
+        if any(abs(pc.x - x) < 0.115 for x in (*BANDS_B, *BANDS_A, STEP)):
+            return True
+        return any((pc - c).length < r + reach for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.28 if nm_.endswith('deck') else 0.36, keep=keep, closed=spec.get('closed', True), unit=0.75)
+        floors = {}
+        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.36, mats=('hgrey', 'htrim'), floor_faces=floors,
+                                    service_half_width=.062, line_returns=True,
+                                    keep=lambda p, h: keep(p, h, nm_),
+                                    closed=spec.get('closed', True), unit=0.75, skin_mesh=spec.get('skin_mesh'))
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('H8_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                obj = K._obj('H8_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
+                HP.finish_wells(obj, floors[m_], _k.mat('dark'))
         K.built.append(dict(id='H8_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
-    K.change('The step sits at 48 percent (x 0.2), where both views draw it, not at the table\'s 35 percent; the ion block is 4.55 long, the aft body 4.95',
-             'the sheet\'s top and side views and the beauty all put the step near half length (the anvil Ryan saw); designs.md says the step reads as tabled, a slip in the table\'s number')
-    K.change('The lance turret sits on the ion block\'s aft deck at 38 percent, just ahead of the step (the top view\'s and the three-quarter view\'s place), and the sensor fin on the lower aft body just aft of the step',
-             'R240: the fin stays below the turret\'s firing plane, so no gun aims through a sensor (designs.md: the fin aft of the step so it clears the arc); the table\'s turret at 48 percent would sit on the aft body behind the fin')
+    K.change('The same transverse station steps both beam and deck at 35 percent from the bow. The aft break is at 70 percent.',
+             'Use the approved anvil feature table over the salvaged draft and picture proportions.')
+    K.change('The transom sits inside the 9.5 length, which includes both nozzles and the retro fittings.',
+             'The assembled ship and its two orthographic views share the Godot destroyer class length.')
+    K.change('One centreline turret stays above and ahead of the step, with one low sensor aft of it.',
+             'The high deck keeps the turret clear of the step and the fin out of its firing plane (R240).')
+    K.change('The close-up reference supplies recessed service patterns and blue-grey trim, not its split tail or extra guns.',
+             'Use concept_round5_2026_11/hegemony_H8_sheet.jpg for the finish, and the approved anvil table for the masses and weapon count.')
     K.change('The ion trench is the Dominion\'s accelerator at 1.1 by 0.6: three stepped capacitor rings, a broad blue lens block at the back, an inner glow and a muzzle lip, its roof opened within the bow module',
              'designs.md: three stepped capacitor rings, a blue lens, an inset lip; R287 and R289: the same accelerator on every Navy trench, the roof window so the lens reads at the whole-ship camera')
     K.change('Two nozzle pods on the transom; the top view\'s third and fourth pods and the side view\'s ventral fin are not built',
@@ -468,12 +495,20 @@ def build(K):
              'designs.md: flush flank doors only, the faction\'s small drone bays; nothing launches from them in the game')
     K.change('Four retro thrusters on the bow face corners (the concept\'s four small blocks), attitude thrusters on the facets, louvres, hatches, module latch rows and a belly armour step added',
              'a ship in space needs thrusters and access (lore 3.4); every part has a job (R221); a worked belly (R185 (5))')
-    K.change('Even panel grid of two module sizes, bulkhead rings as raised bands with a deep seam: one on the block, one round the aft body at the step, one at 74 percent',
-             'paint direction hegemony.md; designs.md break lines (the step carries the forward break)')
+    K.change('Run the shared H10_23 machined cell register over the real facets on the bow, deck, flanks and worked belly.',
+             'R540 and approved 86dfc36f: flush lips, cut slots and hardware seats, ending at bands and fittings. The step carries the forward break.')
+    K.change('Smaller replaceable plates use the same bare steel-blue finish as the joint collars.',
+             'The real plate register gets a readable value step without painted edges or a new palette.')
+    K.change('Full armour cells carry wider recessed service slots with dark milled floors and return walls.',
+             'Bring the anvil\'s small access features into view without turning any of the flush plates into bumps.')
     # ---------- the fit report's fix column: every finding the check made while this sheet was designed (issue 1412) ----------
     K.fix('Nozzle pods E1 and E2: their inner walls inside the aft body, then inside the transom frame', 'the exits moved to 0.4 aft of the transom; the housings still sit in the stern block')
+    K.fix('The shorter transom brought the engine housings into the aft thruster mounts, and the aft latch row touched the crew louvre',
+          'move the thrusters and crew louvres forward onto clear skin')
+    K.fix('The small nozzle openings put their exit markers too far from the deep guide vanes',
+          'Run the kit vanes closer to the mouth, still recessed behind the open lip and clear of the exhaust.')
     K.fix('Windows W1 inside the bow frame, where the block tapers in plan', 'the forward windows moved aft to 3.55 and 3.15, where the sides run parallel')
-    K.fix('Deck louvres V1, V2 and V3 against the module latch rows', 'the block\'s latch rows out to 0.95 off the axis, V2 forward to 2.05 and shortened, V3 forward to 1.55 aft of middle')
+    K.fix('Forward fittings shared the new turret seat near the step', 'move the louvres to the deck edges, move the hatch forward, keep latches at the aft break and seat the compact lance on a low machined terrace')
     K.fix('Aft latch row LA against the deck hatch H2', 'H2 aft to 3.0')
     K.fix('The aft deck took no panels and the block deck few: the deck fittings\' keep-outs covered the narrow decks', 'a tighter keep-out margin and a finer deck grid (0.28); the aft louvre pair over the drive feeds left out')
     K.fix('The aft latch rows\' clamps inside the new deck panels', 'the aft latch rows set 0.03 proud, on the panels')

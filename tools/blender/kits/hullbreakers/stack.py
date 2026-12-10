@@ -50,8 +50,8 @@ CONTRAST_PILOT = dict(
         'soot': (.02, .10), 'rust': (.02, .10), 'blood': (.02, .10),
         'iron': (.80, .95), 'slit_frame': (.80, .95),
     },
-    seam_relief_boost=1.65,
-    seam_dark_boost=1.10,
+    seam_relief_boost=1.20,
+    seam_dark_boost=1.06,
     seam_rough_add=.20,
     wear_boost=1.68,
     edge_glint=.68,
@@ -121,17 +121,17 @@ def pair(k):
 # ------------------------------------------------------------------------------------------------------------ the layers
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
-    ao_short=.004, ao_long=.025, edge_radius=.0018, edge_gain=22.0,      # the masks (about 10 cm, 65 cm, 4.7 cm on the 26 unit barge)
-    patch_scale=4.0, side_dark=.25, grain_scale=260.0, mottle_scale=40.0, grain=.12,
+    ao_short=.004, ao_long=.025, edge_radius=.0022, edge_gain=22.0,      # the masks (issue 1684: wider edge_radius catches deeper 0.42 plate bevels)
+    patch_scale=4.0, side_dark=.25, grain_scale=260.0, mottle_scale=40.0, grain=.14,
     rough=.78, metal=.05, wear=1.25, grime=.90, ao_dark=.88,
     rough_floor=.32, mottle_range=.10, rough_grain=.10, coat_roughness=.16,
     # the plate patchwork (issue 601 Board review: the concept's hull is a quilt of small plates, each its own tone): a grid of
     # panels at the concept's plate size, staggered, each panel and each modelled plate picks a family; black seams between them
     patch_big=(.052, .034, .028), patch_small=(.021, .015, .012), patch_over=(.044, .030, .024), patch_over_share=.10,
-    patch_region=7.0, patch_seam=.0011, seam_dark=.85,
-    # Wave 1 step 2 (issue 2409): sharper seam relief, so the plate quilt reads as heavy separate plates at camera 26 (was the
-    # shared default .5)
-    panel_relief=.80,
+    patch_region=7.0, patch_seam=.0015, seam_dark=.90,
+    # Issue 1684 run 2: lift panel seam relief and normal depth cleanly above the detail floor (was .80 / .0008 / .55)
+    # while keeping R228/KF1's rust-weld scavenger look and real geometry bevels (R558)
+    panel_relief=1.35,
     bare_roughness=.24, cavity_roughness=.14, scuff_roughness=.22, recess_streaks=1.2,
     # R240 (Ryan, Nov 13 2026): the patchwork is never even or ordered. Cell sizes wander along every axis, roughly two thirds to
     # twice the mean (patch_warp), rows come in bands of about 2.3 whose edges step every few columns (patch_band), and 55 percent of the plates
@@ -143,8 +143,15 @@ LAYERS = dict(
     trim_size=dict(stripes=.03, tread=.02, weld=.03), trim_aspect=dict(stripes=1.0, tread=1.0, weld=4.0),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # rust: long vertical streaks, blotches about 4 percent across
     grime_z=(-.12, -.04), soot_x=(-.50, -.25), soot_aft=.35,              # grime gathers low and soot toward the engines
-    wear_scale=70.0, wear_patch=5.0, bump_distance=.0008, bump_strength=.55,
+    wear_scale=70.0, wear_patch=5.0, bump_distance=.0014, bump_strength=.72,
 )
+
+
+def hull_bump_distance(length_world):
+    """Keep seam relief legible on 26-unit battle-barges without changing craft or escort bump scale (issue 1684)."""
+    if 0 < length_world <= CRAFT_SIZE['max_length'] + 1e-6:
+        return LAYERS['bump_distance']
+    return LAYERS['bump_distance'] * (1.20 if length_world >= 21.0 else 1.0)
 # zone: base pair, then what the layers do to it. rust 0 keeps a trophy plate's own paint clean of new rust (it came off a
 # ship that kept it painted); scuff and wear still mark it.
 # Wave 1 step 1 (issue 2409): the two-sided PBR split. Every zone is either oily bare salvage iron (metal .80 to .95, rough .30 to
@@ -231,7 +238,7 @@ PATCH_FAMILIES = armour_families(pair('rust'), pair('blood'), pair('scrape'))
 # edge wear of the later layers still mark it), and its own dark seam. share scales with the zone's patchwork amount, so the
 # rust and blood zones carry fewer trophy plates and none goes half transparent. A zone with its own trophy_share (the sheet's
 # pale zone) takes only the trophy layer, at that share, over its own tones.
-TROPHY = dict(cell=(.130, .085, .060), share=.32, cluster=(.45, 1.55), warp=.55, band=2.0, split=.22, seam=.0013,
+TROPHY = dict(cell=(.130, .085, .060), share=.32, cluster=(.45, 1.55), warp=.55, band=2.0, split=.22, seam=.0016,
               dirt=.15, dirt_scale=34.0, gain=1.5,
               families=[(.65, pair('trophy_grey')), (.35, pair('trophy_violet'))])
 # gain: the later layers (grime, rust, ambient occlusion, side darkening) take a plate's value down after the patchwork; at gain 1
@@ -282,6 +289,8 @@ CONCEPT_REGISTERS = {
 # the per-ship registers) is held under VIOLET's value cap and over its saturation floor (HSV of the sRGB show-tone), keeping
 # its hue. Rev 2 of the cloud proof (cap .46, floor .40) still read lilac on A19, so the cap is .40 and the floor .48; the
 # lit tone of a pair sets one scale for both, so a pair keeps its shadow-to-lit range (violet_pair).
+# Issue 3095: value_max .40 is an authored palette value (the deep stolen violet Ryan's council picked), not a cap (R555);
+# a tone it darkens prints its before and after value, so a brighter violet is a palette change made in plain sight.
 VIOLET = dict(value_max=.40, sat_min=.48)
 
 
@@ -297,6 +306,9 @@ def violet_pair(p):
     """a (shadow, lit) violet pair held deep: both scaled by the one factor that brings the lit tone under the value cap, so
     the pair keeps its own tone range"""
     k = min(1.0, VIOLET['value_max'] / (max(p[-1]) / 255.0))
+    if k < 1.0:
+        print(f'Hullbreakers violet: lit tone value {max(p[-1]) / 255.0:.3f} set to the palette value {VIOLET["value_max"]:.2f} '
+              f'(authored palette value, not a cap; R555)')
     return tuple(deep_violet(c, k) for c in p)
 
 
@@ -498,7 +510,7 @@ def glow_material(zone):
 # so the game still knows its insides (export7 lists them as interior materials), in the liner's dark, a faint tint per room so a
 # broken ship's spaces are not all one; the reactor core keeps its light.
 INSIDE_BASE = (.035, .028, .022)
-INSIDE_TINT = .18
+INSIDE_TINT = .55  # R416 interior cohesion note (Refs #1684, Refs #1741): richer baked room contrast through breaches/wrecks
 # Interior Kit V2 (issue 1743, R416 Layer 3) under R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 3):
 # dark oil-stained scavenged steel, mismatched plates, rust and soot pockets (theirs alone), sparse dim red-orange cage lamps
 # (factions.md, Hullbreakers: scavenged frames, loot holds; never bright light). Each zone takes its role's colour here, inside
@@ -573,8 +585,9 @@ LAMP_STRENGTH = .9          # linear red channel 0.80 x 0.9 = 0.72: lit, under t
 # enforced in the kit (their Never list bans bright light)", never a clean lit window cluster). plating.py cuts them into a few
 # flank plates: each a framed housing in bevelled oily iron, a recess with a dark back wall, and a narrow lens set deep in it.
 # They never line up: sizes, tilt, spacing and colour differ, and some are dead (no light). Each tint below is (sRGB, strength);
-# a lit lens's brightest linear channel times its strength must stay under CAP (well under the running lights' 0.77 and the
-# game's 0.8 glow threshold, so a slit never blooms). slit_material refuses a tint over the cap.
+# a lit lens's brightest linear channel times its strength sits under CAP (well under the running lights' 0.77 and the
+# game's 0.8 glow threshold, so a slit never blooms). R555 (Ryan Dec 6 2026): CAP is a look guide; slit_material warns on a
+# tint over it (slit_warnings) and builds it anyway, never refuses it.
 SLITS = dict(cap=.32, tints=dict(slit_a=((214, 120, 52), .34),     # dim salvage amber
                                  slit_b=((170, 46, 24), .40),      # dull red, an old warship's battle lamp
                                  slit_c=((150, 138, 96), .26)),    # a tired yellow-white work lamp, the dimmest
@@ -589,11 +602,16 @@ def slit_brightness(zone):
     return max(_lin(rgb)) * LIGHT_GAIN * k
 
 
+def slit_warnings(zones=None):
+    """R555: the slit lenses over the SLITS cap, as warning lines for the sheet (a look number, never a fail)"""
+    return [f'WARNING: hullbreakers slit {z} at {slit_brightness(z):.3f} is over the {SLITS["cap"]} brightness guide (R472; judge by eye)'
+            for z in (zones or SLITS['tints']) if slit_brightness(z) > SLITS['cap']]
+
+
 def slit_material(zone):
-    """one salvaged slit lens (SLITS): emissive, dim, under the kit's cap"""
+    """one salvaged slit lens (SLITS): emissive, dim, about the kit's guide (a brighter tint is built, with a warning)"""
     rgb, k = SLITS['tints'][zone]
-    if slit_brightness(zone) > SLITS['cap']:
-        raise SystemExit(f'hullbreakers stack: slit {zone} at {slit_brightness(zone):.3f} is over the brightness cap {SLITS["cap"]} (R472)')
+    for w in slit_warnings([zone]): print('[hullbreakers stack]', w, flush=True)
     m = bpy.data.materials.new(f'p3_{zone}'); m.use_nodes = True
     b = m.node_tree.nodes['Principled BSDF']; col = [c * LIGHT_GAIN for c in _lin(rgb)]
     b.inputs['Base Color'].default_value = (col[0] * .04, col[1] * .04, col[2] * .04, 1); b.inputs['Roughness'].default_value = .5

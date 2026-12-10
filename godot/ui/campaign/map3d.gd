@@ -159,6 +159,29 @@ func _apply_quality() -> void:
 	vp.positional_shadow_atlas_size = 4096 if hi else 0   # High: the Hollow Sun's light casts soft shadows
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	env.set_glow_level(4, hi)
+# Issue 3055 item 2 (Neon's moonshot): the host hides this map for a battle, but its full-screen SubViewport kept its 4X
+# MSAA buffers and the 4096 shadow atlas in video memory all battle. They go for the battle (a 2 x 2 target, no MSAA, no
+# atlas, no updates) and come back as they were when the campaign screens return.
+var _battle_released := {}
+func release_for_battle() -> void:
+	if not _battle_released.is_empty() or vp == null or vpc == null:
+		return
+	_battle_released = {"stretch": vpc.stretch, "update": vp.render_target_update_mode}
+	vpc.stretch = false
+	vp.size = Vector2i(2, 2)
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.positional_shadow_atlas_size = 0
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+func restore_after_battle() -> void:
+	if _battle_released.is_empty() or vp == null or vpc == null:
+		return
+	var was := _battle_released
+	_battle_released = {}
+	vp.render_target_update_mode = was["update"]
+	_apply_quality()
+	vpc.stretch = bool(was["stretch"])   # stretch back on sizes the target to the container again
+func released_for_battle() -> bool:
+	return not _battle_released.is_empty()
 func set_quality(qv: String) -> void:
 	if qv == quality: return
 	quality = qv; _sig = ""   # rebuild with the new detail
@@ -1107,7 +1130,7 @@ func _draw_overlay() -> void:
 			overlay.draw_rect(body.grow(3.0 * s), color, false, max(2.0, 2.0 * s))
 
 func _sun_rect() -> Rect2:
-	var r = SUN_R * float(sys.approach["sun_scale"]) * float(sys.approach["disc_outer"])
+	var r = sys.sun_core_radius(SUN_R) * float(sys.approach["disc_outer"])
 	var centre = _screen(sys.sun_pos)
 	var rx = absf(_screen(sys.sun_pos + Vector3(r, 0, 0)).x - centre.x)
 	var ry = absf(_screen(sys.sun_pos + Vector3(0, 0, r)).y - centre.y)

@@ -1,0 +1,69 @@
+extends SceneTree
+# Issue 2984: Main's Quick Battle must apply Standard before rolling the fleet and start with Undo on.
+# Run with -- --seed 1001 --fac hegemony --map open.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const MAIN := preload("res://main/main.gd")
+const BATTLE := preload("res://scenes/battle/battle.gd")
+const API := preload("res://rules/battle_api.gd")
+
+class TestMain extends MAIN:
+	func _ready() -> void:
+		pass  # Skip startup and disk settings, but use the real Quick Battle entry point.
+
+var failures := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "quick_battle_settings_check")
+	_run.call_deferred()
+
+
+func _check(ok: bool, message: String) -> void:
+	print(("PASS: " if ok else "FAIL: ") + message)
+	if not ok:
+		failures += 1
+
+
+func _enemy_fleet(a: API) -> Array[String]:
+	var ships: Array[String] = []
+	for unit in a.view()["units"]:
+		if unit["side"] == "enemy" and not unit["squadron"]:
+			ships.append(str(unit["tpl"]))
+	return ships
+
+
+func _run() -> void:
+	var main := TestMain.new()
+	main.settings["ai"] = "standard"
+	main.settings["sound"] = false
+	root.add_child(main)
+	main.quick_battle()
+	var battle := main.battle as BATTLE
+	var actual: API = null
+	if battle != null:
+		actual = battle._deployment_api if battle._deployment_api != null else battle.api
+	_check(actual != null, "Quick Battle built a battle through Main")
+	if actual != null:
+		var sc := battle.battle_cfg.duplicate(true)
+		_check(int(sc["seed"]) == 1001 and sc["fac"] == "hegemony" and sc["map"] == "open",
+			"the fixed Quick Battle is seeded (run with -- --seed 1001 --fac hegemony --map open)")
+		var expected := {}
+		for level in ["standard", "veteran"]:
+			var reference := API.new()
+			if reference.load_rules() != "":
+				_check(false, "reference rules loaded")
+				break
+			reference.interactive_deployment = true
+			sc["ai"] = level
+			reference.new_battle_scenario(sc)
+			expected[level] = _enemy_fleet(reference)
+		var fleet := _enemy_fleet(actual)
+		var standard: Array = expected.get("standard", [])
+		var veteran: Array = expected.get("veteran", [])
+		_check(not standard.is_empty() and not veteran.is_empty() and standard != veteran,
+			"the seed gives different Standard and Veteran fleets")
+		_check(fleet == standard, "Quick Battle built the Standard fleet (got %s, expected %s)" % [fleet, standard])
+		_check(actual.R.UNDO_ON, "Quick Battle has Undo enabled")
+	main.queue_free()
+	await process_frame
+	quit(1 if failures else 0)

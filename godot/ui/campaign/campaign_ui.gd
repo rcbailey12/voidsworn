@@ -11,6 +11,7 @@ const CampaignTips = preload("res://ui/campaign/campaign_tips.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
 var teaching: Node
 const Map3D = preload("res://ui/campaign/map3d.gd")
+const LoadClock = preload("res://main/load_clock.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
 const CaptainFace := preload("res://ui/captain_face.gd")
@@ -19,6 +20,7 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (wrap-safe labels, sound)
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const View = preload("res://campaign/campaign_view.gd")   # read-only views of the run for the screens (audit pass 1, finding 12)
 # The colours come from glass_shell.gd. Keep the existing campaign text roles and use the orders-sheet strengths.
 const INK := GS.INK
@@ -171,21 +173,14 @@ func _sb(bgc: Color, border: Color, bw: int = 1, rad: int = 0, pad: float = 8.0)
 	return s
 # A backing with an accent bar on its left (the old "glass" panels): a solid well, its left bar in the accent colour.
 # Kept by name for the map's hover card and the older pages; side, aw, rad and shadow are no longer used (square, flat).
-func _glass(_bgc: Color, accent: Color, _side: String = "left", _aw: int = 3, _rad: int = 3, pad: float = 10.0, _shadow: float = 10.0) -> StyleBoxFlat:
+func _glass(_bgc: Color, accent: Color, _side: String = "left", _aw: int = 3, _rad: int = 3, pad: float = 10.0, _shadow: float = 10.0) -> StyleBox:
 	return GS.well(k, Color(0, 0, 0, 0), pad * 1.2, pad, accent)
 func _make_theme() -> Theme:
-	var t = GS.make_theme(k, font, font_semi, 17)   # campaign and menus keep base 17 (ui_spec.md 4.2; the default label was 18)
+	var t = GS.make_theme(k, font, font_semi, 17)   # locked UI-F2 9-patch theme kit via GS.make_theme at base 17
 	t.set_font_size("font_size", "Button", px(17))
 	for f in ["normal_font_size", "bold_font_size", "mono_font_size"]: t.set_font_size(f, "RichTextLabel", px(17))
-	for state in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
-		t.set_color(state, "Button", BONE)
-	t.set_color("font_disabled_color", "Button", BONE3)
-	t.set_color("font_color", "Label", BONE)
-	t.set_color("default_color", "RichTextLabel", BONE)
-	t.set_color("font_color", "TooltipLabel", BONE)
 	t.set_font_size("font_size", "TooltipLabel", px(17))
-	t.set_stylebox("panel", "PanelContainer", GS.well(k))
-	var sep = StyleBoxLine.new(); sep.color = GS.LINE; sep.thickness = max(1, px(1))
+	var sep = StyleBoxLine.new(); sep.color = UiF2.STEEL_MUTED; sep.thickness = max(1, px(1))
 	t.set_stylebox("separator", "HSeparator", sep)
 	return t
 
@@ -233,20 +228,26 @@ func flow(sep: float = 14) -> HFlowContainer:
 # bar (for example a core's colour). A box filled with its own border colour is a tag.
 func panel(border: Color = IRON3, bgc: Color = IRON, pad: float = 14) -> PanelContainer:
 	var p = PanelContainer.new()
-	var sb: StyleBoxFlat
+	var sb: StyleBox
 	if bgc.a > 0.9 and bgc == border: sb = GS.tag(k, border, true); sb.content_margin_left = px(pad); sb.content_margin_right = px(pad)
-	elif border == IRON3 or border.a == 0.0: sb = GS.well(k, Color(0, 0, 0, 0), pad, pad * 0.7)
-	elif border == BONE3: sb = GS.well(k, BONE3, pad, pad * 0.7)
-	else: sb = GS.well(k, Color(0, 0, 0, 0), pad, pad * 0.7, border)
+	elif border == IRON3 or border.a == 0.0:
+		p.theme_type_variation = UiF2.VAR_TROUGH
+		sb = UiF2.trough_box(k, pad, pad * 0.7)
+	else:
+		p.theme_type_variation = UiF2.VAR_PANEL
+		sb = UiF2.panel_box(k, pad, pad * 0.7)
 	p.add_theme_stylebox_override("panel", sb); return p
-# A card: a well with a neutral outline when selected or owned.
+# A card on the locked UI-F2 obsidian kit (selected cards take the full thin warm-orange perimeter outline).
 func card(sel: bool = false, width: float = 300) -> Array: # [PanelContainer, VBoxContainer]
 	var p = PanelContainer.new(); p.custom_minimum_size.x = px(width)
-	p.add_theme_stylebox_override("panel", GS.well(k, BONE3 if sel else Color.TRANSPARENT, 14, 12))
+	p.theme_type_variation = UiF2.VAR_PANEL
+	p.add_theme_stylebox_override("panel", UiF2.make_stylebox("tab_active_normal.png", k, 14.0, 12.0) if sel else UiF2.panel_box(k, 14.0, 12.0))
 	var v = vbox(6); p.add_child(v); return [p, v]
-# One panel per region (ui_style.md 2): the matte slab with its chamfers, scanline, bevel and brackets.
+# One modal panel per region on the locked UI-F2 modal frame.
 func shell_panel(pad: float = 14) -> PanelContainer:
-	var p = PanelContainer.new(); p.add_theme_stylebox_override("panel", GS.shell(k, pad)); GS.frame_marks(p, k); return p
+	var p = PanelContainer.new()
+	UiF2.style_panel(p, UiF2.VAR_MODAL, k, pad, pad)
+	return p
 # A section head inside a panel: neutral tracked caps (GS.caps).
 func sec_head(t: String, right: String = "", right_col: Color = BONE3) -> Control:
 	var h = hbox(8); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -278,11 +279,18 @@ func _arg_of(list: Array, act: String) -> String:   # the arg of the first butto
 	for x in list:
 		if x[0] == act: return x[1]
 	return ""
-# The number key that picks this action in a dialog (1 to 9 pick the dialog's enabled actions in order, _unhandled_input)
+# These dialogs require a button press. Keep the hints and dispatch on the same rule.
+const NO_NUMBER_KEYS := ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec",
+	"retreat", "eatCore", "relic_pick"]
+
+func _number_actions(list: Array) -> Array:
+	if C.modal_d == null or C.modal_d["kind"] in NO_NUMBER_KEYS: return []
+	return list.filter(func(a): return a[2] == 1)
+
+# The number key that picks this action in a dialog (1 to 9 pick the numbered actions in order).
 func _key_for(list, act: String, arg) -> String:
 	if list == null or C.modal_d == null or list != _modal_acts: return ""
-	if C.modal_d["kind"] in ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec"]: return ""
-	var on = list.filter(func(a): return a[2] == 1)
+	var on := _number_actions(list)
 	var a0 = "" if arg == null else str(arg)
 	for i in range(min(9, on.size())):
 		if on[i][0] == act and on[i][1] == a0: return str(i + 1)
@@ -295,10 +303,8 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 	GS.button_pointer(b)
 	if small: b.add_theme_font_size_override("font_size", px(17))
 	if primary:
-		var accent = BONE2 if act in ["pickFaction", "pickAdmiral", "progTab"] else GS.MAP_EMBER
-		var lb = GS.lit_boxes(k, accent)
-		for st in ["normal", "hover", "pressed", "disabled"]: b.add_theme_stylebox_override(st, lb[st])
-		for fc in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]: b.add_theme_color_override(fc, accent)
+		var ui_role := "tab_active" if act in ["pickFaction", "pickAdmiral", "progTab"] else "primary"
+		UiF2.style_button(b, ui_role, k, 17.0 if small else 18.0, cue_role(act, "primary" if ui_role == "primary" else "tab"))
 	# issue 1559 item 7: in a dialog its number key shows after the label, as on the choices and the finishing action (a
 	# boon's 4 and 5 ran Reroll and Decline with no cap shown, and Decline cannot be taken back)
 	var kk = _key_for(list, act, arg)
@@ -344,19 +350,19 @@ func fin(text: String, act: String, arg = "", list = null) -> Button:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var b = Button.new(); b.disabled = found[2] == 0; b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
+	b.theme_type_variation = UiF2.VAR_BTN_CTA
 	GS.button_pointer(b)
-	var fb = GS.finish_boxes(k)
-	for st in ["normal", "hover", "pressed", "disabled"]: b.add_theme_stylebox_override(st, fb[st])
+	var fb = UiF2.button_boxes("cta", k)
+	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, fb[st])
 	var h = hbox(10); h.alignment = BoxContainer.ALIGNMENT_CENTER; h.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var l = lbl(text.to_upper(), 17, BONE3 if b.disabled else GS.ON_EMBER, font_act, false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
+	var l = lbl(text.to_upper(), 17, UiF2.TEXT_DISABLED if b.disabled else UiF2.TEXT_BRIGHT, font_act, false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
 	var kk = _key_for(list, act, arg)
-	if kk != "": h.add_child(keycap(kk, not b.disabled))
+	if kk != "": h.add_child(keycap(kk, false))
 	b.add_child(h)
-	# the width from the faces' own metrics (a container's minimum size is not known before it is drawn; hud.gd _kb_width)
+	# Width clears both symmetric dual-cap CTA margins (34 px each at 1080p).
 	var tw = font_act.get_string_size(text.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x
 	if kk != "": tw += font_num_b.get_string_size(kk, HORIZONTAL_ALIGNMENT_LEFT, -1, px(13)).x + px(10) + px(10) + px(10)
-	b.custom_minimum_size = Vector2(ceil(tw) + px(24) + px(28), px(46))
-	GS.finish_sheen(b, k)
+	b.custom_minimum_size = Vector2(ceil(tw) + px(72), px(48))
 	var aa = found[1]
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
@@ -377,12 +383,8 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	if found.is_empty(): return null
 	var off = found[2] == 0
 	var b = ChoiceScript.new(); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var bar_c = accent if accent != null else Color(0, 0, 0, 0)
-	if off: bar_c = GS.LINE
-	var n = GS.well(k, BONE2 if sel and not off else Color.TRANSPARENT, 12, 9, bar_c)
-	var h = GS.well(k, BONE2 if sel else BONE3, 12, 9, bar_c)
-	h.bg_color = n.bg_color.lerp(BONE, 0.07)
-	b.setup(n, h, GS.pressed_box(h), off)
+	var cb := UiF2.button_boxes("tab_active" if sel and not off else ("primary" if accent != null and not off else "secondary"), k, 14.0, 9.0)
+	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
 	b.ring = GS.focus_ring(k)
 	var row = hbox(10); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v = vbox(2); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -837,17 +839,9 @@ func _crest_tab(f: String, w: float) -> Button:
 	var b = Button.new(); b.custom_minimum_size = Vector2(w, px(58)); b.focus_mode = Control.FOCUS_ALL; b.disabled = found[2] == 0
 	GS.button_pointer(b)
 	b.tooltip_text = str(C.FACTIONS[f]["n"])
-	var bx = Kit.button_boxes(k, "quiet")
-	for st in bx: b.add_theme_stylebox_override(st, bx[st])
-	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
-	if picked:
-		var pb = (bx["normal"] as StyleBoxFlat).duplicate(); pb.bg_color = Color(GS.CAREER_PICTURE, 0.97); pb.border_color = GS.TEXT3
-		pb.border_width_bottom = maxi(3, px(3)); pb.border_color = Kit.faction_accent(f)
-		var hi: StyleBoxFlat = pb.duplicate()
-		hi.bg_color = pb.bg_color.lerp(GS.TEXT, 0.08)
-		b.add_theme_stylebox_override("normal", pb)
-		b.add_theme_stylebox_override("hover", hi)
-		b.add_theme_stylebox_override("pressed", GS.pressed_box(hi))
+	var bx = UiF2.button_boxes("tab_active" if picked else "tab_inactive", k)
+	b.theme_type_variation = UiF2.VAR_TAB_ACTIVE if picked else UiF2.VAR_TAB_INACTIVE
+	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, bx[st])
 	var h = HBoxContainer.new(); h.set_anchors_preset(Control.PRESET_FULL_RECT); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", px(10)); h.alignment = BoxContainer.ALIGNMENT_CENTER
 	var crest_on = w / k >= 170.0   # a narrow strip drops the crest so the name keeps its words whole
@@ -1427,9 +1421,8 @@ func _briefing_column() -> Control:
 func _objective_line(r: Dictionary) -> String:
 	var short = {"Engagement": "Break their fleet to make it flee.", "Ambush": "Break the fleets closing in from both sides.", "Hold the station": "Keep enemies off the station through round 6.", "Hunt": "Destroy their flagship before round 6 ends.", "Intercept": "Destroy the transports before they escape.", "Breakthrough": "Get your ships onto the far jump hexes.", "Relay": "Hold the relay, unopposed, for 3 rounds.", "Decapitation": "Destroy their flagship to scatter the fleet.", "Sector flagship": "Beat the command ship to end the sector."}
 	var be := str(r.get("boss_enc", ""))
-	if be != "" and short.has(be):   # issue 1175: the flagship stop names the fight it rolled with the map
-		var o := str(short[be]).trim_suffix(".")
-		return be + ": " + o.substr(0, 1).to_lower() + o.substr(1) + ", or destroy the command ship."
+	if be != "":   # Keep the rolled encounter name, but only the command ship's death wins.
+		return be + ": destroy the command ship to win."
 	return str(short.get(r["name"], str(r["objective"]).split(". ")[0].trim_suffix(".") + ".")) if r["objective"] != "" else ""
 
 func _route_row(r: Dictionary) -> Control:
@@ -1480,7 +1473,7 @@ func _route_row(r: Dictionary) -> Control:
 			_route_click_rect = b.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, b.size)
 		elif e is InputEventKey and e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			b.accept_event()
-			if e.pressed and not e.echo: _confirm_map_jump())
+			if e.pressed and not e.echo: _confirm_map_jump(id))   # issue 3000 (UX03): Enter jumps to the focused route
 	b.tooltip_text = _wrap_words(_detail_text(r)); v.add_child(b)
 	if on:
 		if r.get("nemesis", false):
@@ -1547,23 +1540,23 @@ func _jump_button() -> Button:
 		if r["id"] == picked: cur = r
 	var b = Button.new(); b.name = "JumpAction"; b.custom_minimum_size.y = px(56); b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
 	var jb = GS.sheet_jump_boxes(k)
-	for st in jb: b.add_theme_stylebox_override(st, jb[st])
-	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
+	b.theme_type_variation = UiF2.VAR_BTN_CTA
+	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, jb[st])
 	b.focus_entered.connect(func(): b.add_theme_stylebox_override("normal", jb["hover"]))
 	b.focus_exited.connect(func(): b.add_theme_stylebox_override("normal", jb["normal"]))
 	b.disabled = not _can_jump()
 	GS.button_pointer(b)
-	var h = row0(12); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = px(16); h.offset_right = -px(16)
+	var h = row0(12); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = px(32); h.offset_right = -px(32)
 	var text = "JUMPING WHEN READY" if map3d != null and map3d._queued_jump else "JUMP TO " + str(cur.get("name", "")).to_upper()
-	_jump_lbl = _plain(text, "Campaign map", "title", GS.MAP_EMBER, GS.sheet_name(), "display")
+	_jump_lbl = _plain(text, "Campaign map", "title", UiF2.TEXT_BRIGHT, GS.sheet_name(), "display")
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(_jump_lbl)
-	var arrow = tl("", 19, 56, GS.MAP_EMBER, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
-	GS.bind_sheet_label(b, _jump_lbl, GS.MAP_EMBER, true)
+	var arrow = tl("", 19, 56, UiF2.EMBER, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
+	GS.bind_sheet_label(b, _jump_lbl, UiF2.TEXT_BRIGHT, true)
 	b.draw.connect(arrow.queue_redraw)
 	arrow.draw.connect(func():
-		var col := GS.sheet_action_colour(b, GS.MAP_EMBER, true)
+		var col := GS.sheet_action_colour(b, UiF2.EMBER, true)
 		var ctr = arrow.size * 0.5; arrow.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-px(5), -px(6)), ctr + Vector2(px(6), 0), ctr + Vector2(-px(5), px(6))]), col))
 	b.pressed.connect(_jump); _jump_btn = b
 	Kit.wire_sound(b, "primary")
@@ -1618,13 +1611,19 @@ func cover_confirm() -> void:
 	if C == null or C.page.get("kind") != "map" or C.modal_d != null or _overlay != "" or not is_same(C.modal_d, _shown_modal): return
 	_confirm_map_jump()
 
-func _confirm_map_jump() -> void:
+# route_id: the route row that had the keyboard when Enter or Space was pressed. It becomes the pick first, so the
+# Jump goes where the focus is, not to the route picked before (issue 3000, Astra UX03).
+func _confirm_map_jump(route_id := "") -> void:
+	if route_id != "" and route_id != picked:
+		pick_route(route_id)
+		if picked != route_id: return   # the pick was refused (the fleet is already flying): no Jump to the old pick
 	if not _can_jump(): return
 	Kit.play("ui_confirm")
 	_jump()
 
 func _jump() -> void:
 	if not _can_jump(): return
+	LoadClock.click("campaign")   # issue 3010: the map's Jump starts the clock (off unless VS_LOAD_CLOCK is set)
 	if _overlay != "": _close_overlay()   # issue 1559 item 25: Jump on the rail works with a slide-over open
 	if map3d != null and map3d.visible and not map3d.backdrop: map3d.fly_to(picked)   # the fleet flies the route, then the campaign enters the stop
 	else: C.act("enterNode", picked)
@@ -2052,7 +2051,10 @@ func _legacy() -> Control:
 						for e in hull["w"]:
 							specs.add_child(_plain("%s · %s" % [C.W_[e[0]]["n"], C.ARC_NAME.get(e[1], e[1])], "Full specs", "weapon", BONE2))
 					if own: cv[1].add_child(lbl("In your shipyards", 18, VERD))
-					elif C.jt(hv.get("arc")): cv[1].add_child(lbl("Finish the " + str(C.FACTIONS[hv["arc"]]["n"]) + " story to unlock", 17, BONE3))
+					elif C.jt(hv.get("arc")):
+						var arc_name := str(C.FACTIONS[hv["arc"]]["n"])
+						var arc_prefix := "" if arc_name.to_lower().begins_with("the ") else "the "
+						cv[1].add_child(lbl("Finish " + arc_prefix + arc_name + " story to unlock", 17, BONE3))
 					else: add(cv[1], abtn("Unlock for " + C.numstr(hv["cost"]) + " renown", "buyVariant", vid))
 					cards.add_child(cv[0])
 				v.add_child(cards)
@@ -2184,9 +2186,9 @@ const HELP := [
 	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press 1 to 6 first to aim one gun alone; nothing fires until you commit."],
 	["Priority sections", "After you aim at an enemy, pick Any, Weapons, Midship or Engines. Calling a section sends hull damage there and makes critical hull hits damage its system. The odds show the trade: -10 to hit, +15 crit. Veteran enemies call Engines on runners and Weapons on your hardest-hitting ship."],
 	["Shields and flanking", "Each shielded ship shares one shield pool across four quadrants (fore catches the highest share, aft the least). Repeated hits on one side route extra power at a drain penalty, and once the pool empties, shields drop everywhere at once. Shields recharge at the start of your turn. Aft hits halve armor and boost crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons cut through both shields and armor."],
-	["Different fights", "Every battle stop shows its objective on the star map: Engagement and Ambush end when one fleet breaks; Hold the station defends an ally through round 6; Hunt destroys a fleeing flagship before round 6; Intercept stops escaping transports; Breakthrough gets half your fleet onto the far jump edge; Relay holds the central beacon unopposed for 3 rounds; and Decapitation breaks the enemy fleet by killing its flagship."],
+	["Different fights", "Every battle stop shows its objective on the star map: Engagement and Ambush end when one fleet breaks; Hold the station defends an ally through round 6; Hunt destroys a fleeing flagship before round 6 ends; Intercept stops escaping transports; Breakthrough gets half your fleet onto the far jump edge; Relay holds the central beacon unopposed for 3 rounds; and Decapitation breaks the enemy fleet by killing its flagship."],
 	["", "Some battles shift mid-fight with jump-in reinforcements or a solar flare that knocks shields offline for a round. You always receive one full round of warning."],
-	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright; enemy boarders can cripple your systems, never steal your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command; holding it until round 3 (or losing a ship) raises it to full power."],
+	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright; enemy boarders can cripple your systems, never steal your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command; holding it until round 3 raises it to full power, and losing a ship adds one tier."],
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Duo protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
 	["Keys", "Plan each ship's turn on its ghost: click a blue hex to move it, Q/E to turn it, click enemies to aim. Enter (or a second click on the hex or a target) plays the plan, Space ends the ship. Tab next ship, Backspace take back the plan's last step (with no plan, the last move, until the ship fires), 1 to 6 aim one weapon, B brace, V firing arcs, Esc clears the plan. On campaign screens: Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog, 1 to 9 pick a dialog's choices."]]
@@ -2275,19 +2277,23 @@ func _end_btn(text: String, act: String, arg = "", primary := false) -> Button:
 	if b != null:
 		b.set_meta("end_primary", primary)
 		b.add_theme_font_override("font", GS.sheet_medium())
-		b.add_theme_color_override("font_color", GS.MAP_EMBER if primary else GS.TEXT)
-		b.add_theme_color_override("font_focus_color", GS.MAP_EMBER if primary else GS.TEXT)
-		b.add_theme_color_override("font_hover_color", GS.ON_EMBER if primary else GS.TEXT)
-		b.add_theme_color_override("font_pressed_color", GS.ON_EMBER if primary else GS.TEXT)
+		b.add_theme_color_override("font_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		b.add_theme_color_override("font_focus_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		b.add_theme_color_override("font_hover_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		b.add_theme_color_override("font_pressed_color", UiF2.TEXT_BRIGHT if primary else GS.TEXT)
+		var cta_boxes := UiF2.button_boxes("cta", k)
 		for state in ["normal", "hover", "pressed", "disabled"]:
-			b.add_theme_stylebox_override(state, GS.sheet_jump_boxes(k)[state] if primary else GS.flat(Color(0, 0, 0, 0), 10, 8, k))
+			b.add_theme_stylebox_override(state, cta_boxes[state] if primary else GS.flat(Color(0, 0, 0, 0), 10, 8, k))
+		b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
+		if primary:
+			b.theme_type_variation = UiF2.VAR_BTN_CTA
 		b.custom_minimum_size.y = px(56 if primary else 40)
 	return b
 
 func _end_style(n: Node) -> void:
 	if n is Label and not n.get_meta("end_number", false): n.add_theme_font_override("font", GS.sheet_body())
 	if n is Button:
-		var focus = StyleBoxFlat.new(); focus.bg_color = Color(0, 0, 0, 0); focus.border_color = GS.TEXT2; focus.border_width_bottom = maxi(1, px(1)); n.add_theme_stylebox_override("focus", focus)
+		n.add_theme_stylebox_override("focus", UiF2.focus_box(k))
 	if n is Button and not n.get_meta("end_primary", false):
 		n.add_theme_color_override("font_color", GS.TEXT); n.add_theme_color_override("font_focus_color", GS.TEXT); n.add_theme_color_override("font_hover_color", GS.TEXT)
 		var boxes := GS.row_boxes(k, false, 10, 8)
@@ -2599,7 +2605,7 @@ func _lineage(id) -> Control:
 func _capstone_effect(i: int) -> String:
 	var value = C.CAPSTONE_MASTERY_PERKS[i].get("d")
 	var effect := value.strip_edges() as String if value is String else ""
-	return "" if effect.begins_with("Placeholder:") else effect
+	return effect
 
 # Job 7 step 14: the mastery levels on the chosen capstone evolution, in the same block as the evolution choice.
 func _capstone_mastery(id) -> Control:
@@ -2638,7 +2644,7 @@ func _modal(md: Dictionary) -> void:
 			var wreck = d["wrecks"][i]
 			if C.jt(wreck["yield"].get("tow")) and C.wreck_tow_over_cap(wreck):
 				acts.erase(_find(acts, "takeSalvage", str(i) + ":tow"))
-	var dim = ColorRect.new(); dim.color = GS.SHADE; dim.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(dim)
+	var dim = ColorRect.new(); dim.color = UiF2.BACKDROP_SHADE; dim.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(dim)
 	dim.mouse_force_pass_scroll_events = false
 	var cc = CenterContainer.new(); cc.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(cc)
 	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3040,6 +3046,6 @@ func _unhandled_input(e: InputEvent) -> void:
 		var n = e.keycode - KEY_1
 		if n < 0 or n >= 9: n = e.keycode - KEY_KP_1   # the keypad's digits too, as on the map (item 26)
 		if n >= 0 and n < 9:
-			var on = acts.filter(func(a): return a[2] == 1)
+			var on := _number_actions(acts)
 			if n < on.size():
 				Kit.play(Kit.press_cue(cue_role(str(on[n][0]), "quiet"))); C.act(on[n][0], on[n][1]); get_viewport().set_input_as_handled()

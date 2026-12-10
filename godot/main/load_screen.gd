@@ -19,7 +19,7 @@ static func pipelines() -> int:
 func _ready() -> void:
 	layer = 100
 	var cover := ColorRect.new()
-	cover.color = Color(0.02, 0.025, 0.04)
+	cover.color = Color("#0a0c10")
 	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	cover.focus_mode = Control.FOCUS_ALL
 	add_child(cover)
@@ -49,7 +49,9 @@ func _process(_dt: float) -> void:
 	if _load_label == null: return
 	if get_viewport().get_visible_rect().size != _load_vs: _apply_load_size()
 
-static func settle(tree: SceneTree) -> void:
+# quiet_frames and min_ms: issue 3055 asks for fewer on a battle stage that warmed nothing new (a pipeline compile still
+# resets the count and holds the cover); the defaults are every other load's
+static func settle(tree: SceneTree, quiet_frames := 12, min_ms := 500) -> void:
 	if DisplayServer.get_name() == "headless": return
 	var previous := -1
 	var quiet := 0
@@ -58,7 +60,7 @@ static func settle(tree: SceneTree) -> void:
 	# Hard cap (Opus review, Nov 3): on a slow PC every frame can take over 100 ms,
 	# so "quiet" may never build up. The cover must lift after 12 s whatever happens.
 	var start := since
-	while (quiet < 12 or Time.get_ticks_msec() - since < 500) and Time.get_ticks_msec() - start < 12000:
+	while (quiet < quiet_frames or Time.get_ticks_msec() - since < min_ms) and Time.get_ticks_msec() - start < 12000:
 		await RenderingServer.frame_post_draw
 		var now := Time.get_ticks_msec()
 		var count := pipelines()

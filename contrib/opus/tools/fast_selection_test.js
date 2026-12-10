@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { buildChecks, fastSelected, selectionSkips, ROOT } = require('./run_all_checks.js');
+const { buildChecks, fastSelected, selectionSkips, windowsSkipAllowed, ROOT } = require('./run_all_checks.js');
 const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks.js');
 
 const failures = [];
@@ -23,6 +23,14 @@ function check(label, ok) {
 const checks = buildChecks();
 const names = checks.map(c => c.name);
 check('row names are unique', new Set(names).size === names.length);
+
+const pilot3124 = checks.find(c => c.name === 'pilot3124_tests');
+const pilot3124Skip = 'SKIP PILOT3124 stand-ins require Windows cmd.exe and PowerShell 5.1';
+check('PILOT3124 accepts its Windows-only skip on Linux',
+  Boolean(pilot3124) && windowsSkipAllowed(pilot3124.file, pilot3124Skip, 'linux'));
+check('PILOT3124 rejects skips on Windows and unexpected skips on Linux',
+  Boolean(pilot3124) && !windowsSkipAllowed(pilot3124.file, pilot3124Skip, 'win32') &&
+  !windowsSkipAllowed(pilot3124.file, pilot3124Skip + '\nSKIP missing dependency', 'linux'));
 
 for (const n of ['nem_assign_enum', 'save_fuzz', 'softlock_sweep', 'fleet_invariants', 'table_xref', 'oracle_drift_guard']) {
   check('retired browser row absent: ' + n, !names.includes(n));
@@ -87,7 +95,8 @@ check('CLI: a skip outside the selection fails before any row runs', badProbe.st
 // This always runs in the standing suite, including when either the selector or the runner changes.
 const branch = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/codex/issue-2788' };
 const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
-  'janitor_r455_tests', 'runner_job_tests'];
+  'janitor_r455_tests', 'runner_job_tests', 'janitor_r505_tests', 'helper_clone_tests', 'relay_push_tests', 'mirror_lock_tests',
+  'lane_tools_refresh_selftest'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
 // This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
 const browserRows = [
@@ -107,7 +116,8 @@ try {
     ['docs only', 'docs/fixture.md', [...pcRows, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
     ['live plan', 'docs/plans/pc/guard.md', [...pcRows, 'r1_tests', 'naming_lint_game', ...browserRows]],
     ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, 'r1_tests', ...bookkeepingRows, ...browserRows]],
-    ['tools only', 'tools/pc/runner.ps1', ['naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['browser rules', 'battle.js', [...pcRows, ...bookkeepingRows]],
   ]) {
     fs.writeFileSync(changedFile, changed + '\n');

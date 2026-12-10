@@ -135,10 +135,6 @@ func _case(fx: FX, target, lk: String, route: String) -> void:
 		var local := frame.affine_inverse() * p
 		_check(box.grow(EPS).has_point(local) and not box.grow(-EPS).has_point(local), label + " is on the hull surface")
 	_check(_packets(fx, p, at, label) == int(spec[3]), label + " all moving pooled layers end at contact")
-	_check(_has_pop(fx, p, at), label + " has a pop at the projectile's exact point and time")
-	if lk == "tendril":
-		_check(fx.pools["plate"].emitted == plate_count, label + " has no metal plating debris")
-		_check_thorn_shards(fx.pools["shd"], label, at, 3 if shield_only else 4)
 	var solid_key := "thorn_proj" if lk == "tendril" else "proj"
 	var bodies: Array = fx.dstate.get(solid_key, []).duplicate()
 	_check(bodies.size() == int(spec[4]), label + " number of solid bodies")
@@ -166,6 +162,14 @@ func _case(fx: FX, target, lk: String, route: String) -> void:
 			var middle: Vector3 = body["b"]
 			_check(middle.y >= minf(a.y, p.y) - EPS and middle.y <= maxf(a.y, p.y) + EPS, label + " flight does not arc upward")
 	fx.now = at
+	# Play the arrival without flushing the pop and shards from the pools.
+	var landing_frame: Transform3D = target.xf()
+	p = landing_frame * (frame.affine_inverse() * p)
+	fx._run_later()
+	_check(_has_pop(fx, p, at), label + " has a pop at the projectile's exact point and time")
+	if lk == "tendril":
+		_check(fx.pools["plate"].emitted == plate_count, label + " has no metal plating debris")
+		_check_thorn_shards(fx.pools["shd"], label, at, 3 if shield_only else 4)
 	fx.step(0.0)
 	if shield_only:
 		_check(target._mark_n == marks and not target._show_rcs and target._power_dip == 0.0 and target._stutter_until < at,
@@ -174,7 +178,7 @@ func _case(fx: FX, target, lk: String, route: String) -> void:
 	else:
 		_check(target._mark_n > marks, label + " marks the hull on contact")
 		var last_hit: Array = target.get_meta("last_hit", [])
-		_check(not last_hit.is_empty() and (frame * (last_hit[0] as Vector3)).distance_to(p) < EPS, label + " uses the same point as the hull hit")
+		_check(not last_hit.is_empty() and (landing_frame * (last_hit[0] as Vector3)).distance_to(p) < EPS, label + " uses the same point as the hull hit")
 		if lk == "tendril":
 			var acid := false
 			for mark in target._marks:
@@ -253,9 +257,17 @@ func _packets(fx: FX, contact: Vector3, at: float, label: String) -> int:
 
 
 func _has_pop(fx: FX, contact: Vector3, at: float) -> bool:
-	var pool: POOLS.Pool = fx.pools["spr"]
-	for j in range(0, pool.pending.size(), pool.vpp * POOLS.STRIDE):
-		var p := Vector3(pool.pending[j + 4], pool.pending[j + 5], pool.pending[j + 6])
-		if pool.pending[j + 18] == 0.0 and absf(pool.pending[j + 7] - at) < EPS and p.distance_to(contact) < EPS:
+	for child in fx.get_children():
+		if not (child is MeshInstance3D):
+			continue
+		if str(child.get_meta("pic_key", "")) != "wgas|lw_muzzle_pop" or not bool(child.get_meta("pic_live", false)):
+			continue
+		var mat := (child as MeshInstance3D).material_override as ShaderMaterial
+		if mat == null:
+			continue
+		var born: Variant = mat.get_shader_parameter("born")
+		if born == null:
+			continue
+		if absf(float(born) - at) < EPS and (child as MeshInstance3D).global_position.distance_to(contact) < EPS:
 			return true
 	return false

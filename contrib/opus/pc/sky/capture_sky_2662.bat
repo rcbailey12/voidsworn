@@ -56,12 +56,13 @@ set "OJ_NEED_HULLS=V16_37 D20_23 D21_23"
 set "JW_CAPTURE_FIRST=1"
 call "%HEAD%" init sky2662 2662 "godot pil"
 if errorlevel 1 exit /b %ERRORLEVEL%
-if defined PC_GPU_QUEUE_TOKEN (call "%JW%" fail "queue sky with PC_GPU_QUEUE=staged" & goto tail)
+if defined PC_GPU_QUEUE_MODE if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (call "%JW%" fail "queue sky with PC_GPU_QUEUE=staged" & goto tail)
 if defined CODEX_SLOT_ATTEMPT (call "%JW%" fail "queue sky separately from a Codex slot" & goto tail)
 
 set "RAW=%OJ_OUT%\raw"
 if not defined SKY_REVIEW_ROOT set "SKY_REVIEW_ROOT=%VT%\board\issue-2662\shots"
 set "SKY_FILES=%~dp0sky_2662_files.py"
+if not exist "%SKY_FILES%" (call "%JW%" fail "sky_2662_files.py missing next to this launcher; queue the launcher with its companion files (Artoo, PR 2746)" & goto tail)
 set "CACHE_NEW=%OJ_OUT%\world_cache_new"
 set "CACHE_OLD=%OJ_OUT%\world_cache_old"
 set "BUILDER=%OJ_OUT%\build_sky_2662_sheets.py"
@@ -122,7 +123,9 @@ if %SKY_SHEET_RUN% GEQ 16 (
 set "VS_SKY_HDR_BAKE=0"
 
 rem 1. Sheet H uses native 1080p HUD frames of both heroes at both radii plus the unsearched Home view in three seeds.
-call :shot "context_1080" 1920x1080 "%RAW%\spread_1080.json;%RAW%\context_1080.json;%RAW%\spread_2662_default_c170.png;%RAW%\spread_2663_default_c170.png;%RAW%\spread_2664_default_c170.png"
+set "CONTEXT_EXPECT=%RAW%\spread_1080.json;%RAW%\context_1080.json;%RAW%\spread_2662_default_c170.png;%RAW%\spread_2663_default_c170.png;%RAW%\spread_2664_default_c170.png"
+if %SKY_SHEET_RUN% GEQ 19 set "CONTEXT_EXPECT=%CONTEXT_EXPECT%;%RAW%\seeded_sun_1080.json"
+call :shot "context_1080" 1920x1080 "%CONTEXT_EXPECT%"
 if errorlevel 1 goto tail
 
 rem Extra 4K native 1:1 hero crops (HS1..3, P1 export A/B, ST-B stars, gas detail, motion, variants, orbit).
@@ -233,7 +236,7 @@ if /i "%S_PART%"=="player_1080" (
   set "S_DONE=SKY_R512_PLAYER_DONE"
   set "S_QUALITY="
 )
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%JW%" run 1800 "%JW_GODOT%" --path "%NEW_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %S_RES% --script res://world/stop_sky_shots.gd -- --mode %S_MODE% --part %S_PART% --res %S_RES% %S_QUALITY% --out "%RAW%" > "%S_LOG%" 2>&1
 set "S_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
@@ -250,7 +253,7 @@ set "MP_PREFIX=%~2"
 set "JW_EXPECT=%~3"
 set "JW_STEP=map_podium_%MP_PREFIX%"
 set "MP_LOG=%OJ_OUT%\log_map_podium_%MP_PREFIX%.txt"
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%JW%" run 900 "%JW_GODOT%" --path "%MP_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1280x720 --script "%MP_SCRIPT%" -- --out "%RAW%" --prefix %MP_PREFIX% > "%MP_LOG%" 2>&1
 set "MP_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
@@ -267,7 +270,7 @@ set "BD_PREFIX=%~2"
 set "JW_EXPECT=%~3"
 set "JW_STEP=banding_ab_%BD_PREFIX%"
 set "BD_LOG=%OJ_OUT%\log_banding_ab_%BD_PREFIX%.txt"
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%JW%" run 1200 "%JW_GODOT%" --path "%BD_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 --script "%BAND_SCRIPT%" -- --out "%RAW%" --prefix %BD_PREFIX% --quality max --legacy-sky-control > "%BD_LOG%" 2>&1
 set "BD_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="

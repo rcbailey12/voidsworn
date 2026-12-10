@@ -28,6 +28,11 @@ static func size(fx, hd := {}, force := -1.0) -> float:
 	return clampf(pow(f / REF, 0.3), 0.5, 2.4)
 
 
+# The round carries its shot's force and visual pulse through to the pictures drawn later in flight.
+static func flight_size(fx, shot: Dictionary) -> float:
+	return size(fx, {}, float(shot["force"])) * float(shot["layer_pulse"])
+
+
 static func has(kind: String) -> bool:
 	return ResourceLoader.exists(DIR + kind + "/" + kind + "_color.png")
 

@@ -69,7 +69,7 @@ Call it after the events that changed a ship have been animated (or simply after
 
 - R80 owner rulings govern this ladder. Stage 3 and every weapon mark stay sealed. Squadrons keep stage 0 surfaces and trail a baked ribbon from one craft's exhaust below half total HP.
 - Issue 2044 uses one shared baked vent for wound, wisp, wing and hulk plumes. A wound combines a short core and a longer sheath with a small nearby light that does not scatter into fog. Wounds V2 keeps its separate cavity lights and their fog and falloff. Meridian vents cold blue, Eclipse stays violet, Chorus vents ochre organic mist and Glasswrights get pale vapour without fire or soot. Hulk smoke thins for about a minute and stays as a cold wisp until the wreck is cleared (R458).
-- `DAMAGE_PLUME.build(..., fac, phase, name, tint, profile)` takes two optional trailing arguments. `tint = Color.TRANSPARENT` falls back to `fac.damage_glow`. An explicit tint sets the core colour and feeds the faction or profile's coloured sheath. `profile = Profile.BASE` keeps the base material response. The electric and violet profiles tune sheath colour or core power without changing the attachment. Wisp and breach emitters share the same tint and profile selection as wounds, wings and hulks. A hulk keeps zero core power.
+- `DAMAGE_PLUME.build(..., fac, phase, name, tint, profile, faction)` shares one atlas between wounds, wings and hulks. `tint = Color.TRANSPARENT` falls back to `fac.damage_glow` for the core. `profile = Profile.BASE` keeps the base response, while the electric and violet profiles tune the live core power and keep their wing sheath tint. Other sheaths use `wound.scorch_col`. Pass the faction ID for a hulk to size its cold, unlit gas by `death.smoke`.
 - A stage that goes up while shots are still flying at that ship waits until they land, so holes open when the hit lands, not before.
 - Repair seals a stage 4 break with a material-specific patch and keeps dents, scorch and weapon scars. Removed emitters fade within 0.8 effect seconds. Chorus knits over 3 seconds.
 - `burning` shares the section emitter allocator. The per-ship caps for fire and smoke/vent are 4 and 8 for light hulls, 8 and 12 for medium hulls, and 12 and 16 for heavy and capital hulls. Persistent emission spends zero counted flashes. Safe mode keeps flat marks and drops deformation, breaks and emitters. A broken `eng` section makes the engines sputter. Shields rising play a short faction-coloured regen shimmer.
@@ -106,7 +106,7 @@ parked torpedo and next-turn strike (`torp_lane`, `torp_launch`, `torp_strike`, 
 ## 4. Shields
 
 - Shield hits come with `volley` (`hits[i].shield > 0`). A fully absorbed hit transfers 0.12 of its impulse to the hull.
-- `fx.shield_break(id, quad, hit_lp)` handles the `shield_down` event. By default the fitted skin flashes once, then one band closes onto the breaking hit over 1.225 effect seconds. This also works with the optional egg shape. `hit_lp` is the hit point in the shield frame. Omit it to aim the collapse using the facing. The earlier faction-specific failures are selectable for dev comparisons with `VS_SHIELD_FAILURE=today`.
+- `fx.shield_break(id, quad, hit_lp)` handles the `shield_down` event. By default the shield cage (issue 3061, R554) flares at the breach, then one band closes onto the breaking hit over 1.225 effect seconds. This also works with the optional egg shape. `hit_lp` is the hit point in the shield frame. Omit it to aim the collapse using the facing. The earlier faction-specific failures are selectable for dev comparisons with `VS_SHIELD_FAILURE=today`.
 
 ## 5. Death and wrecks
 
@@ -284,8 +284,7 @@ slow rim arcs, coolant, dark smoke and violet plasma. Repair seals every break.
 the setting `rendering/effects/wounds_v2` false turns it off and gives a plain neutral wound, since the old faction wound
 looks (Eclipse square grid, Glasswright sine web, Chorus magenta flesh, orange backfaces on non-steel factions) are
 retired; read by `fx/fx_wounds_flag.gd` `v2()`).** Each faction's `wound` profile in faction_looks.json (kind 0 Sunward to 5 Eclipse,
-rim_style, scorch_col, rim_metal, interior_lift, interior_accent, interior_pattern, interior_rough, soot_weight,
-wreck_soot) drives every wound shader. On an authored-interior hull a section opens a real cutout from stage 2 (0.026 L,
+rim_style, scorch_col, rim_metal, soot_weight, wreck_soot) sets the wound edge and soot. On an authored-interior hull a section opens a real cutout from stage 2 (0.026 L,
 0.038 L at stage 3, 0.052 L at stage 4; a second one at stage 3 and up on medium hulls), and a heavy hit (torpedo, lance,
 null lance, star, gauss exit, weight 3+) on a section under 80% HP opens one where it struck; at most 6 per ship and 2 per
 section, clear of turrets and bay doors (`fx_ship._clear_spot`). Every cutout goes through
@@ -295,14 +294,15 @@ surface mark) and `place_hole` (faction rim, plate thickness `clamp(Dt * 0.14, 0
 real cavity, so layered armour opens). Overlays skip faces turned more than about 70 degrees from the hit and
 sit in a tighter slab; the hull shader's cut skips walls at right angles to it. `fx_breach.dress` puts the faction's own
 3D dressing inside each mouth (beams and cables, bone ribs and tendons, crystal shards, obsidian truss and violet bus),
-`inside_lights` adds at most 2 soft lights per ship (8 in the battle, `BATTLE_HOLE_LIGHTS`) in `interior_accent`, and
+`inside_lights` adds at most 2 soft lights per ship (8 in the battle, `BATTLE_HOLE_LIGHTS`) in `interior.cut.light`, and
 the built interior takes the shared `fx_shaders.INTERIOR` shader (`fx_hull.interior_material_v2`) once a mouth is open.
 That shader multiplies the faction pattern over the surface: a surface whose glTF material extras name an
 `interior_role` (Interior Kit V2) keeps its own colour and trim maps; an older one keeps only its texture's light and dark
-in the faction's `interior_lift`, and its own glow keeps only its brightness, in `interior_accent`
-(`fx_hull.interior_role`: wall, bone, core, glass, organ). Walls are held to the faction ceiling (`wound_of(...).wall_max`: 0.11, the Glasswrights 0.45, pale pearl glass; a 1743 `interior.wall_max` wins and must agree) and non-core glow to 0.25 by scaling
+in the faction's `interior.roles` colours, and its own glow keeps only its brightness, in `interior.cut.light`
+(`fx_hull.interior_role`: wall, bone, core, glass, organ). Walls are held to the faction ceiling (`interior.wall_max` defaults to 0.11, or 0.45 for Glasswright pearl glass) and non-core glow to 0.25 by scaling
 the colour, never per channel; cores, rim heat, bus tips and fresh burns pass. `fx.wreck_interior(source, faction)`
-hands the same shader to the wreck pieces, settling into the wreck look over 4 s from the death. Over the caps the
+hands the same shader to the wreck pieces, settling into the wreck look over 4 s from the death.
+R544 and R546 use the same role table, layered finish and depth falloff for wound faces, wreck rooms, cut caps and fragment insides. Chorus tissue and ichor pigments also live in `interior.roles`. Over the caps the
 oldest cutouts stay open (`cap_holes`). `fx_breach.open_mouths(s)` lists a ship's open mouths ({c, n, R}, hull
 frame, after the caps) for vents and embers. With V2 on, prism, star and null lance hits leave `S_PRISM`, `S_STAR` and `S_NLANCE` marks.
 Proof: `fx/test/wounds_v2_check.gd`, look-bench rows `bench/look_moments_wounds_v2.json` (cameras 170 and 26).

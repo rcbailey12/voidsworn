@@ -48,6 +48,38 @@ func _len(name: String) -> float:
 		return -1.0
 	return float(v.end) - float(v.start) - 0.05
 
+func _tail_check(name: String, label: String, minimum: float) -> void:
+	var cue: Dictionary = s.cues[name]
+	var length := 0.0
+	# Keep the authored rate and delay, but apply no random pitch multiplier.
+	# Use the shortest take in each layer so no random take can decide the result.
+	for layer in cue.layers:
+		var takes: Array = s.clips.get(layer.s, [])
+		var shortest := INF
+		for stream: AudioStream in takes:
+			shortest = minf(shortest, stream.get_length())
+		if not takes.is_empty():
+			length = maxf(length, float(layer.d) + shortest / float(layer.r))
+	_ok(length >= minimum, "%s carries a tail (length %.2f s, needs %.1f)" % [label, length, minimum])
+
+	# Check live pitch separately against each layer's own jitter setting.
+	# The resolved mix also includes take reprise rates and the added body layer.
+	s.stop_all()
+	seed(9182)
+	var layers: Array = s._mixed_layers(name, cue, "")
+	_ok(s._start_voice(name, {}, layers), "%s starts a voice" % label)
+	var players: Array = _voice(name).get("players", [])
+	_ok(players.size() == layers.size(), "%s starts all its layers" % label)
+	for i in mini(players.size(), layers.size()):
+		var layer: Dictionary = layers[i]
+		var jitter := float(layer.pj)
+		var rate := float(layer.r)
+		var pitch := float(players[i].pitch_scale)
+		var lo := maxf(0.25, rate * (1.0 - jitter))
+		var hi := maxf(0.25, rate * (1.0 + jitter))
+		_ok(pitch >= lo - 0.00001 and pitch <= hi + 0.00001,
+			"%s layer %d pitch %.4f is within its declared bounds" % [label, i + 1, pitch])
+
 func _bus_db(name: String) -> float:
 	var i := AudioServer.get_bus_index(name)
 	return AudioServer.get_bus_volume_db(i) if i >= 0 else 0.0
@@ -71,19 +103,9 @@ func _run() -> void:
 				dry = false
 	_ok(dry, "weapon shots stay dry (no gun cue has a delayed tail layer)")
 
-	# (3) capital hits and shield breaks get a tail: their real scheduled length grows.
-	s.stop_all()
-	s.last.clear()
-	s.play("shield_break")
-	await create_timer(0.03).timeout
-	var sl := _len("shield_break")
-	_ok(sl >= 1.8, "shield break carries a tail (length %.2f s, needs 1.8)" % sl)
-	s.stop_all()
-	s.last.clear()
-	s.play("hit_heavy")
-	await create_timer(0.03).timeout
-	var hl := _len("hit_heavy")
-	_ok(hl >= 2.4, "capital (heavy) hull hit carries a tail (length %.2f s, needs 2.4)" % hl)
+	# (3) capital hits and shield breaks get a tail at their authored pitch.
+	_tail_check("shield_break", "shield break", 1.8)
+	_tail_check("hit_heavy", "capital (heavy) hull hit", 2.4)
 	await _hit_tier_audio()
 
 	# (5) death cues vary a little in pitch each time, reproducibly under a seed.
@@ -151,8 +173,8 @@ func _run() -> void:
 	_ok(heard.has("bass_drop"), "the sub-bass lands with the core flash")
 	var duck := _bus_db("battle_sfx")
 	var death_db := _bus_db("death")
-	_ok(duck <= -6.0, "the rest of the mix ducks under the core flash (%.1f dB)" % duck)
-	_ok(is_zero_approx(death_db), "the death itself is not ducked under the core flash (%.1f dB)" % death_db)
+	_ok(duck - Sfx.EFFECTS_LIFT_DB <= -6.0, "the rest of the mix ducks under the core flash (%.1f dB)" % (duck - Sfx.EFFECTS_LIFT_DB))
+	_ok(is_equal_approx(death_db, Sfx.EFFECTS_LIFT_DB), "the death itself is not ducked under the core flash (%.1f dB)" % (death_db - Sfx.EFFECTS_LIFT_DB))
 	fx.now = float(tl.cut) + 0.4
 	d._process(0.0)
 	await create_timer(0.03).timeout

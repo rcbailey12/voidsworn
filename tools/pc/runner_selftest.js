@@ -45,6 +45,8 @@ for (const name of ['work_issue', 'codex_issue']) {
 // Issue 873: the Codex task must forbid workflow edits, because the PC token has no workflow scope and a full run is
 // refused at push time. The CI change goes in the report instead.
 assert(read(path.join(here, 'codex_issue.ps1')).includes('Never edit anything under .github/workflows'), 'codex_issue.ps1 prompt must forbid .github/workflows edits');
+assert(read(path.join(here, 'stop_run.ps1')).includes('function Test-DispatchWrapperCommandLine'), 'stop_run.ps1 must validate wrapper command lines for queue dispatches');
+assert(!read(path.join(here, 'stop_run.ps1')).includes('\u2014'), 'stop_run.ps1 must not contain em dashes');
 pass('Codex task prompt forbids .github/workflows edits (issue 873)');
 assert(read(path.join(here, 'chain_issue.bat')).includes('set "PC_WAIT_FOR=%~1"'));
 assert(read(path.join(here, 'work_issue.bat')).includes('min_free_gb and janitor_free_gb optionally override the disk defaults in facts.json'));
@@ -173,6 +175,7 @@ if (smokeRange !== null) {
   const launcher = has('codex_issue.bat', 'codex_issue.ps1', 'work_issue.bat', 'work_issue.ps1');
   smokeCases = [
     [sharedFixture || launcher, testSmokeDryRun],
+    [sharedFixture || launcher, testSparseDelivery],
     [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSmokePreflight],
     [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSandboxHandoff],
     [sharedFixture || launcher || has('chain_issue.bat'), testChainRelease],
@@ -206,9 +209,9 @@ function recordTiming(step, start, code) {
   timings.push(timing);
   fs.appendFileSync(path.join(root, 'timings.jsonl'), JSON.stringify(timing) + '\n');
 }
-function run(exe, args, env = {}, cwd = root) {
+function run(exe, args, env = {}, cwd = root, timeout = 90000) {
   const start = Date.now();
-  const p = spawnSync(exe, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: /cmd\.exe$/i.test(exe), timeout: 90000 });
+  const p = spawnSync(exe, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: /cmd\.exe$/i.test(exe), timeout });
   const script = args.indexOf('-File');
   const step = script >= 0 ? path.basename(args[script + 1]) + ':' + args[script + 2] :
     /^git(?:\.exe)?$/i.test(path.basename(exe)) ? 'git:' + (args[0] === '-C' ? args[2] : args[0]) : path.basename(exe);
@@ -453,6 +456,12 @@ if (probe) {
     fs.appendFileSync('.git/info/exclude', '\\n/ignored-work.txt\\n');
     fs.writeFileSync('ignored-work.txt', 'only in the checkout');
   }
+  if (process.env.STUB_SPARSE_DELIVERY === '1') {
+    const dir = 'docs/ship_pipeline/build_sheets/neutral_shipyard';
+    if (fs.existsSync(dir + '/old.md')) process.exit(37);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(dir + '/README.md', 'new build sheet\\n');
+  }
   if (process.env.STUB_REFUSED_WORK === '1') {
     fs.mkdirSync('godot/gen', { recursive: true });
     fs.writeFileSync('godot/gen/refused.txt', 'built on the PC\\n');
@@ -561,7 +570,7 @@ function gitEnvironment(env) {
 // Only the agent watchdog is replaced. Its preflight kill path and the separate
 // runner_stall_tests row still exercise the real timeout code.
 const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 'work_issue.bat', 'work_issue.ps1', 'review_evidence.ps1', 'run_timeout.ps1', 'tmo.bat', 'gpu_slots.js', 'facts.json', 'disk_space.ps1', 'janitor.ps1', 'janitor_salvage.ps1',
-    'janitor_neon.ps1', 'janitor_relay.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
+    'janitor_neon.ps1', 'janitor_relay.ps1', 'janitor_export.ps1', 'janitor_relay_trim.ps1', 'janitor_relay2_retention.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
 const parkScratch = path.join(root, 'park-scratch.js');
 write(parkScratch, `
 const fs = require('fs'), path = require('path'), assert = require('assert');
@@ -719,11 +728,20 @@ async function job(arm, label, extra = {}) {
       { id: 41, user: { login: db.login }, body: 'Runner status: running\n- Run: fake' },
       { id: 42, user: { login: 'someone-else' }, body: '<!-- voidsworn-runner-status branch=codex/issue-687 -->\nRunner status: running\n- Run: copied' }
     ];
-    if (['other-pr', 'other-branch', 'other-branch-base'].includes(label)) {
-      const branch = 'opus/issue-687';
+    if (label === 'other-pr' || label.startsWith('other-branch')) {
+      const branch = label === 'other-branch-reviews' ? 'neon/issue-687-look-partial' : 'opus/issue-687';
       db.branches.push({ name: branch, commit: { sha: otherSeatTip } });
-      db.comparisons[otherSeatTip] = { status: 'ahead' };
-      if (label !== 'other-branch') db.issue.body = db.issue.body.replace('Done when:', `Base: ${branch}\nDone when:`);
+      const note = { filename: 'contrib/neon/reviews/look.md', status: 'added' };
+      const files = {
+        'other-branch': [note, { filename: 'tools/pc/facts.json', status: 'modified' }],
+        'other-branch-reviews': [note, { filename: 'contrib/opus/reviews/battle/look.md', status: 'modified' }],
+        'other-branch-empty': [],
+        'other-branch-capped': Array.from({ length: 300 }, (_, i) => ({ ...note, filename: `contrib/neon/reviews/${i}.md` })),
+        'other-branch-rename': [{ ...note, status: 'renamed', previous_filename: 'tools/pc/facts.json' }],
+        'other-pr': [note],
+      }[label];
+      db.comparisons[otherSeatTip] = { status: 'ahead', files };
+      if (label === 'other-branch-base' || label === 'other-pr') db.issue.body = db.issue.body.replace('Done when:', `Base: ${branch}\nDone when:`);
       if (label === 'other-pr') db.pulls = [{ number: 700, head: { ref: branch } }];
     }
     if (label.startsWith('pr-comment-')) {
@@ -1321,10 +1339,14 @@ async function testKeptCheckoutHistory() {
 }
 async function testClaimRules() {
   // R468: trust only the REST issue opener, never labels, collaborator badges, or even a trusted author's comment.
+  const branchRefusal = 'delivery branch opus/issue-687 from another seat exists';
   await parallel(['codex', 'deepseek', 'kimi', 'kimicode'], async arm => {
     await parallel([['closed', 'not an open job'], ['claimed', 'already carries running'],
       ['outside-opener', 'was not opened by the owner or Board'],
-      ['other-pr', 'open PR #700'], ['other-branch', 'delivery branch opus/issue-687 from another seat exists'], ['no-current', 'found 0'], ['two-current', 'found 2'],
+      ['other-pr', 'open PR #700'], ['other-branch', branchRefusal],
+      ['other-branch-missing', branchRefusal], ['other-branch-empty', branchRefusal],
+      ['other-branch-capped', branchRefusal], ['other-branch-rename', branchRefusal],
+      ['no-current', 'found 0'], ['two-current', 'found 2'],
       ['two-fixed', 'fixed blocks: 2']], async ([scenario, reason]) => {
       const r = await job(arm, scenario);
       assert.equal(r.code, 14, r.text + '\n' + r.result);
@@ -1347,6 +1369,11 @@ async function testClaimRules() {
     assert.equal(read(path.join(fromBase.repo, 'other-seat.txt')), 'from the other seat\n');
     assert(fs.existsSync(path.join(fromBase.repo, 'agent_started.txt')), fromBase.result);
     pass(arm + ': other-seat branch named as Base passes validation, merges and starts the agent');
+    const reviews = await job(arm, 'other-branch-reviews');
+    assert.equal(reviews.code, 0, reviews.text + '\n' + reviews.result);
+    assert(reviews.result.includes('review notes only: neon/issue-687-look-partial does not block issue #687'), reviews.result);
+    assert(fs.existsSync(path.join(reviews.repo, 'agent_started.txt')), reviews.result);
+    pass(arm + ': review-only branch from another seat logs the exception and starts the agent');
     const rerun = await job(arm, 'same-seat');
     assert.equal(rerun.code, 0, rerun.text + '\n' + rerun.result);
     assert(fs.existsSync(path.join(rerun.repo, 'agent_started.txt')), rerun.result);
@@ -1834,6 +1861,41 @@ async function testPublishedLaneReuse() {
   assert.equal(readTip(first.env.PC_TEST_MIRROR, 'refs/voidsworn/published/' + firstTip), firstTip);
   assert.equal(read(path.join(second.out, 'confirmed_commit.txt')).trim(), readTip(remote, 'refs/heads/' + branches[1]));
   pass(`two fixture pushes reuse one lane after squash and branch deletion (${first.state.started}, ${second.state.started})`);
+}
+async function testSparseDelivery() {
+  const remote = fixtureSource('sparse-delivery');
+  const branch = 'codex/issue-687';
+  const dir = 'docs/ship_pipeline/build_sheets/neutral_shipyard';
+  const file = dir + '/README.md';
+  const old = dir + '/old.md';
+  const tip = fixtureCommit({ 'progress.txt': 'from partial\n', [old]: 'existing build sheet\n' }, base, '', remote);
+  write(path.join(remote, 'refs/heads/main'), tip + '\n');
+  const removePartial = run('git', ['--git-dir', remote, 'update-ref', '-d', 'refs/heads/' + branch + '-partial']);
+  assert.equal(removePartial.code, 0, removePartial.text);
+  const r = await job('codex', 'sparse-delivery', {
+    CODEX_TEST_ROOT: path.join(root, 'sparse-delivery', 'board_e'), PC_TEST_SOURCE: remote,
+    PC_TEST_STOP_BEFORE_PUBLISH: '0', STUB_RUNNER_TOOLS: deliveryTools, WORK_SKIP_CHECKS: '0',
+    STUB_EXPECT_FRESH: '1', STUB_SPARSE_DELIVERY: '1'
+  });
+  assert.equal(r.code, 0, r.text + r.result);
+  assert.equal(r.state.status, 'checked_push', r.result);
+  assert.match(r.result, /code checkout excludes: .*docs\/ship_pipeline\/build_sheets/);
+  assert(r.result.includes('widened checkout for ' + file), r.result);
+  assert.match(r.result, /restored normal sparse checkout profile/);
+  const git = (...args) => {
+    const result = run('git', args);
+    assert.equal(result.code, 0, result.text);
+    return result.text.trim();
+  };
+  assert.equal(git('--git-dir', remote, 'show', branch + ':' + file), 'new build sheet');
+  assert.equal(git('--git-dir', remote, 'show', branch + ':agent_started.txt'), 'fresh start verified');
+  assert.equal(git('--git-dir', remote, 'show', branch + ':' + old), 'existing build sheet');
+  assert.equal(git('-C', r.repo, 'status', '--porcelain', '--untracked-files=all'), '');
+  assert.deepEqual(git('-C', r.repo, 'ls-files', '-t', '--', dir).split(/\r?\n/), ['S ' + file, 'S ' + old]);
+  assert(!fs.existsSync(path.join(r.repo, file)) && !fs.existsSync(path.join(r.repo, old)));
+  assert.deepEqual(read(path.join(r.repo, '.git/info/sparse-checkout')).trim().split(/\r?\n/),
+    ['/*', '!/docs/shots/', '!/docs/ship_pipeline/build_sheets/', '!/contrib/muse/design/', '!/hulls_hi/', '!/rocks_hi/']);
+  pass('code lane delivers an excluded README with ordinary work to a local remote, then restores its sparse profile and stays clean');
 }
 async function testNoEditRerun() {
   await parallel(['codex', 'deepseek'], async arm => {
@@ -2794,6 +2856,213 @@ function testStopRun() {
   exerciseStopRun(false);
   exerciseStopRun(true);
   exerciseStopRun(true, true);
+  exerciseStopRunQueueNoPid();
+}
+function exerciseStopRunQueueNoPid() {
+  const profile = path.join(root, 'stop-q1202-nopid');
+  const pc = path.join(profile, 'Downloads', 'voidsworn_test');
+  const board = path.join(pc, 'board');
+  const laneBoard = path.join(pc, 'board_c');
+  const laneRepo = path.join(laneBoard, 'repo');
+  const out = path.join(laneBoard, 'issue-3411');
+  const runs = path.join(board, 'lane_dispatch_1201.txt');
+  const db = path.join(board, 'gh.json');
+  const trace = path.join(board, 'trace.jsonl');
+  const lock = path.join(board, 'issue-3411.lock');
+  const branch = 'codex/issue-3411';
+  const id = 'e'.repeat(32);
+  const comment = { id: 52, user: { login: 'fixture-runner' },
+    body: `<!-- voidsworn-runner-status branch=${branch} -->\nRunner status: running\n- Run: ${id}\n- Finished (UTC): \n- Result: running` };
+  write(db, JSON.stringify(gh.database(3411, '', { running: true, comments: [comment] })));
+  write(lock + '.claim.json', JSON.stringify({ run: id, comment: 52, branch }));
+  write(path.join(out, 'run_checkout.txt'), id);
+  write(path.join(laneRepo, 'tracked.txt'), 'base\n');
+  const git = (...args) => {
+    const result = run('git.exe', ['-C', laneRepo, '-c', 'commit.gpgsign=false', ...args]);
+    assert.equal(result.code, 0, result.text);
+    return result.text.trim();
+  };
+  git('init', '-qb', branch); git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+  write(path.join(out, 'base_commit.txt'), base + '\n');
+  write(path.join(laneRepo, 'tracked.txt'), 'staged-q1202\n');
+  git('add', 'tracked.txt');
+  write(path.join(laneRepo, 'tracked.txt'), 'unstaged-q1202\n');
+
+  const fixtureRunner = path.join(pc, 'build_d', 'tools', 'pc', 'codex_issue.ps1');
+  const lit = s => "'" + s.replaceAll("'", "''") + "'";
+  write(fixtureRunner, `
+$ErrorActionPreference = 'Stop'
+$lock = [IO.File]::Open(${lit(lock)}, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+$lane = [IO.File]::Open(${lit(laneRepo + '.checkout.lock')}, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+$child = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru
+$parentId = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+$state = @{
+  status = 'running'; branch = '${branch}'; run = '${id}'; queue_run = $null; started = [DateTime]::UtcNow.ToString('o')
+  reason = ''; finished = ''; github = @{
+    issue = '3411'; seat = 'codex'; folder = ${lit(laneRepo)}; claimed = $true; author = 'fixture-runner'; comment = 52
+  }
+}
+[IO.File]::WriteAllText(${lit(path.join(out, 'status.json'))}, ($state | ConvertTo-Json -Depth 4))
+[IO.File]::WriteAllText(${lit(path.join(out, 'wrapper.txt'))}, [string]$parentId)
+[IO.File]::WriteAllText(${lit(path.join(out, 'runner.txt'))}, [string]$PID)
+[IO.File]::WriteAllText(${lit(path.join(out, 'child.txt'))}, [string]$child.Id)
+try { $child.WaitForExit() } finally { $lane.Dispose(); $lock.Dispose() }
+`);
+  const wrapper = path.join(pc, 'CODEX_SOL_3411Q_3.bat');
+  write(wrapper, `@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "${fixtureRunner}" run "3411" "${laneRepo}"\r\nexit /b %ERRORLEVEL%\r\n`);
+  const otherWrapper = path.join(pc, 'CODEX_SOL_3411Q_2.bat');
+  write(otherWrapper, '@echo off\r\npowershell.exe -NoProfile -Command Start-Sleep -Seconds 90\r\nexit /b 0\r\n');
+
+  const exercise = path.join(root, 'stop-q1202-exercise.ps1');
+  write(exercise, `
+$ErrorActionPreference = 'Stop'
+$pcRoot = ${lit(pc)}
+$wrapper = ${lit(wrapper)}
+$otherWrapper = ${lit(otherWrapper)}
+$stopPs1 = ${lit(path.join(here, 'stop_run.ps1'))}
+$queuePs1 = ${lit(path.join(here, 'queue_1202.ps1'))}
+$events = ${lit(runs)}
+$wrapperFile = ${lit(path.join(out, 'wrapper.txt'))}
+$runnerFile = ${lit(path.join(out, 'runner.txt'))}
+$childFile = ${lit(path.join(out, 'child.txt'))}
+$trace = ${lit(trace)}
+$db = ${lit(db)}
+
+# 1. Unit checks on the unified matcher (dot-sourced, no side effects).
+. $queuePs1 -PcRoot $pcRoot -Library
+. $stopPs1
+$now = [DateTime]::UtcNow
+$stamp = $now.ToString('s') + 'Z'
+$laneCRunner = Join-Path $pcRoot 'build_d\\tools\\pc\\codex_issue.ps1'
+$laneCRepo = Join-Path $pcRoot 'board_c\\repo'
+$laneERunner = Join-Path $pcRoot 'build_e\\tools\\pc\\codex_issue.ps1'
+$laneERepo = Join-Path $pcRoot 'board_d\\repo'
+if (-not (Test-DispatchWrapperCommandLine ('cmd  /c "' + $wrapper + '"') $wrapper)) { throw 'Single-quoted cmd /c wrapper did not match' }
+if (-not (Test-DispatchWrapperCommandLine ('"C:\\Windows\\system32\\cmd.exe" /d /s /c ""' + $wrapper + '"" ') $wrapper)) { throw 'Double-quoted cmd /d /s /c wrapper did not match' }
+if ((Test-DispatchWrapperCommandLine ('cmd /c start "Board: Codex lane C: 3411 r3" /min cmd /c "' + $wrapper + '"') $wrapper)) { throw 'Outer cmd /c start launcher must not match' }
+if ((Test-DispatchWrapperCommandLine ('cmd /c echo "' + $wrapper + '"') $wrapper)) { throw 'Unrelated cmd echo must not match' }
+$outerProc = [pscustomobject]@{ ProcessId = 1000; ParentProcessId = 1; Name = 'cmd.exe'; CommandLine = ('cmd /c start "Board: Codex lane C: 3411 r3" /min cmd /c "' + $wrapper + '"'); CreationDate = $now.ToLocalTime() }
+$innerProc = [pscustomobject]@{ ProcessId = 1001; ParentProcessId = 1000; Name = 'cmd.exe'; CommandLine = ('cmd  /c "' + $wrapper + '"'); CreationDate = $now.ToLocalTime() }
+$innerProc2 = [pscustomobject]@{ ProcessId = 1002; ParentProcessId = 1000; Name = 'cmd.exe'; CommandLine = ('cmd  /c "' + $wrapper + '"'); CreationDate = $now.ToLocalTime() }
+$runnerProc = [pscustomobject]@{ ProcessId = 1003; ParentProcessId = 1001; Name = 'powershell.exe'; CommandLine = ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $laneCRunner + '" run "3411" "' + $laneCRepo + '"'); CreationDate = $now.AddSeconds(1).ToLocalTime() }
+$wrongLaneRunner = [pscustomobject]@{ ProcessId = 1004; ParentProcessId = 1001; Name = 'powershell.exe'; CommandLine = ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $laneERunner + '" run "3411" "' + $laneERepo + '"'); CreationDate = $now.AddSeconds(1).ToLocalTime() }
+$noPidLine = "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, fast False, log codex_sol_3411q3.txt, WMI 0, free RAM 9.8 GB [q1202]"
+$hit = @(Get-LiveDispatch $noPidLine @($outerProc, $innerProc, $runnerProc) $pcRoot '3411' '3' $lanes)
+if ($hit.Count -ne 1 -or $hit[0].Process.ProcessId -ne 1001 -or $hit[0].Runner.ProcessId -ne 1003 -or $hit[0].Lane -cne 'C') { throw 'PID-less q1202 dispatch line did not match inner wrapper and runner' }
+$noteLine = "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, WMI 0 [pcop: rerun, PID missing]"
+if (@(Get-LiveDispatch $noteLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 1) { throw 'Bracket note mentioning PID should not break PID-less dispatch match' }
+$wmiFailLine = "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, WMI 2, free RAM 9.8 GB [q1202]"
+if (@(Get-LiveDispatch $wmiFailLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw 'Nonzero WMI launch line must be ignored' }
+foreach ($badPidLine in @(
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID 9999 [q1202]",
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID 0 [q1202]",
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID abc [q1202]",
+  "$stamp STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, PID 1001, PID 1001 [q1202]"
+)) {
+  if (@(Get-LiveDispatch $badPidLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw "Invalid or mismatched PID line must fail closed: $badPidLine" }
+}
+$oldLine = "$($now.AddSeconds(-45).ToString('s'))Z STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, WMI 0 [q1202]"
+if (@(Get-LiveDispatch $oldLine @($innerProc, $runnerProc) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw 'Stale timestamp outside 30 s must not match' }
+if (@(Get-LiveDispatch $noPidLine @($innerProc, $wrongLaneRunner) $pcRoot '3411' '3' $lanes).Count -ne 0) { throw 'Runner on a different lane must not match' }
+$ambiguousThrew = $false
+try { $null = Get-LiveDispatch $noPidLine @($innerProc, $innerProc2, $runnerProc) $pcRoot '3411' '3' $lanes }
+catch { if ($_.Exception.Message -match 'Ambiguous live run') { $ambiguousThrew = $true } else { throw } }
+if (-not $ambiguousThrew) { throw 'Two live wrappers for one PID-less dispatch must fail closed as ambiguous' }
+'Unit matcher checks passed'
+
+# 2. Live TEMP fixture using the exact board\\queue_1202.ps1 launch shape (cmd /c start /min cmd /c, no PID field).
+$other = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru
+$otherRun = Start-Process -FilePath $env:COMSPEC -ArgumentList ('/c "' + $otherWrapper + '"') -WindowStyle Hidden -PassThru
+$target = $null
+$runner = $null
+$child = $null
+function Invoke-StopPs1([string]$issueArg, [string]$runArg) {
+  $old = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $lines = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $stopPs1 -Issue $issueArg -Run $runArg 2>&1)
+  } finally { $ErrorActionPreference = $old }
+  return @{ code = $LASTEXITCODE; text = $lines -join [Environment]::NewLine }
+}
+try {
+  $launch = Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{
+    CommandLine = ('cmd /c start "Fixture: Codex lane C: 3411 r3" /min cmd /c "' + $wrapper + '"')
+  }
+  if ($launch.ReturnValue -ne 0) { throw "WMI Create failed: $($launch.ReturnValue)" }
+  $row = "$([DateTime]::UtcNow.ToString('s'))Z STARTED 3411 r3 on lane C (build_d, board_c\\repo), model gpt-6.2-sol, fast False, log codex_sol_3411q3.txt, WMI 0, free RAM 9.8 GB [q1202]"
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  do {
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'Fixture queue runner did not signal ready' }
+    Start-Sleep -Milliseconds 100
+  } until ((Test-Path -LiteralPath $childFile) -and (Test-Path -LiteralPath $wrapperFile) -and (Test-Path -LiteralPath $runnerFile))
+  $target = Get-Process -Id ([int](Get-Content -LiteralPath $wrapperFile))
+  $runner = Get-Process -Id ([int](Get-Content -LiteralPath $runnerFile))
+  $child = Get-Process -Id ([int](Get-Content -LiteralPath $childFile))
+
+  [IO.File]::WriteAllLines($events, [string[]]@($row))
+  $result = Invoke-StopPs1 '3411' '2'
+  if ($result.code -eq 0 -or $result.text -notmatch 'No matching live run' -or $target.HasExited -or $runner.HasExited -or
+      $child.HasExited -or $other.HasExited -or $otherRun.HasExited -or (Test-Path -LiteralPath $trace) -or
+      [IO.File]::ReadAllText($events).Trim() -cne $row) {
+    throw "Wrong run number changed state: $($result.text)"
+  }
+  'Wrong run refused'
+
+  [IO.File]::WriteAllLines($events, [string[]]@($row, $row))
+  $result = Invoke-StopPs1 '3411' '3'
+  if ($result.code -eq 0 -or $result.text -notmatch 'Ambiguous live run' -or $target.HasExited -or $runner.HasExited -or
+      $child.HasExited -or $other.HasExited -or $otherRun.HasExited -or (Test-Path -LiteralPath $trace)) {
+    throw "Duplicate PID-less dispatch changed state: $($result.text)"
+  }
+  'Duplicate PID-less dispatch refused'
+
+  [IO.File]::WriteAllLines($events, [string[]]@($row))
+  $result = Invoke-StopPs1 '3411' '3'
+  if ($result.code -ne 0 -or -not $target.HasExited -or -not $runner.HasExited -or -not $child.HasExited -or
+      $other.HasExited -or $otherRun.HasExited) {
+    throw "Expected only the PID-less queue tree to stop: $($result.text)"
+  }
+  'PID-less queue run stopped'
+  $result.text
+
+  $after = [IO.File]::ReadAllText($events)
+  $result = Invoke-StopPs1 '3411' '3'
+  if ($result.code -eq 0 -or $result.text -notmatch 'No matching live run' -or [IO.File]::ReadAllText($events) -cne $after) {
+    throw "Already-stopped PID-less run was not refused: $($result.text)"
+  }
+} finally {
+  foreach ($p in @($target, $runner, $child, $otherRun)) {
+    if ($p -and -not $p.HasExited) { & taskkill.exe /PID $p.Id /T /F | Out-Null }
+  }
+  if ($other -and -not $other.HasExited) { $other.Kill(); $other.WaitForExit() }
+}
+`);
+  const result = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', exercise], {
+    USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_GH: gh.fake, PC_TEST_GH_DB: db, PC_TEST_GH_TRACE: trace,
+    PC_TEST_GH_FAIL: '', PC_TEST_TASKKILL: '', PC_TEST_FAIL_KILL: '', PC_TEST_GIT: '',
+  });
+  assert.equal(result.code, 0, result.text);
+  assert.match(result.text, /Unit matcher checks passed/);
+  assert.match(result.text, /Wrong run refused/);
+  assert.match(result.text, /Duplicate PID-less dispatch refused/);
+  assert.match(result.text, /PID-less queue run stopped/);
+  const saved = fs.readdirSync(board).filter(name => name.startsWith('saved_3411r3_stopped_'));
+  assert.equal(saved.length, 1);
+  const savedDir = path.join(board, saved[0]);
+  assert.match(read(path.join(savedDir, 'staged.patch')), /\+staged-q1202/);
+  assert.match(read(path.join(savedDir, 'uncommitted.patch')), /\+unstaged-q1202/);
+  assert.equal(read(path.join(laneRepo, 'tracked.txt')), 'unstaged-q1202\n');
+  assert.match(read(runs), /STOPPED 3411 r3 on lane C, exited PIDs \d+(?:,\d+){2,}/);
+  assert.equal(read(runs).match(/ STOPPED 3411 r3 /g).length, 1);
+  assert.equal(JSON.parse(read(path.join(savedDir, 'stop.json'))).phase, 'tree verified stopped');
+  const after = JSON.parse(read(db));
+  assert.equal(after.running, false);
+  assert.match(after.comments[0].body, /Runner status: stopped by Ryan/);
+  assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'stopped');
+  assert.deepEqual(JSON.parse(read(lock + '.claim.json')), {});
+  pass('stop_run finds and stops a PID-less q1202 queue-started Codex run on lane C without touching unrelated processes');
 }
 function exerciseStopRun(warm, committed = false) {
   const profile = path.join(root, committed ? 'stop-committed' : warm ? 'stop-warm' : 'stop-cold');
@@ -3051,12 +3320,13 @@ try {
   const smokeOnly = process.argv.includes('--issue-2731');
   if (!smokeOnly) {
     testR466KeyScope();
-    if (!process.argv.includes('--r466') && !process.argv.includes('--issue-2731-status')) testLaneRouting();
+    if (!['--r466', '--issue-2731-status', '--issue-2941'].some(flag => process.argv.includes(flag))) testLaneRouting();
   }
   if (process.argv.includes('--lane-routing')) return;
   shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools, canaryTools, smokeTools]);
   if (process.argv.includes('--r466')) { await testR466UsageLimit(); await testR466StatusAuthor(); shell.assertHealthy(); return; }
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2941')) { await testSparseDelivery(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2731-status')) { await testDeliveryCleanup('failed-checks'); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
@@ -3079,6 +3349,10 @@ try {
   if (process.argv.includes('--issue-2721')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2458')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2731')) { await testProfileGuard(); await testSmokeDryRun(); await testChainRelease(); shell.assertHealthy(); return; }
+  // Real Git fetches and multiple janitor launches need the entry budget on a busy PC.
+  const mirrorTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'mirror_storage_selftest.ps1')], {}, root, entryTimeout);
+  assert.equal(mirrorTest.code, 0, mirrorTest.text);
+  console.log(mirrorTest.text.trim());
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.
   await testLaneOwnership();
   await testWorkhorseSlots();
@@ -3088,7 +3362,7 @@ try {
     testAccounting, testAccountingFaults, testProfileGuard, testSmokeDryRun,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
-    testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testPublishedLaneReuse, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
+    testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testPublishedLaneReuse, testSparseDelivery, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
     testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout, testGpuWaitRetry,
     testMirrorAndConfirmation, testRunnerStartChecks, testNarrowMirrorAndFetchCleanup, testPRCommentDelivery
   ], check => check());

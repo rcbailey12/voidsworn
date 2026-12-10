@@ -136,8 +136,8 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 			label + " lenses run down the shaft instead of a broad screen wash")
 		last = at.x
 	if glass:
-		_check(fx.pools["dst"].n_pending == 0 and not SH.RIBBON.contains("hint_screen_texture") and not SH.RING.contains("hint_screen_texture"),
-			label + " dispersion and shimmer emit light without screen refraction")
+		_check(SH.RIBBON.contains("unshaded") and SH.RING.contains("unshaded"),
+			label + " Glasswright dispersion and shimmer emit light; refraction is allowed (R555)")
 	if LYM == null:
 		await _advance(fire + 0.70)
 	else:
@@ -195,10 +195,26 @@ func _shield_flares(weapon: String, faction: String) -> void:
 		if _position(row).is_equal_approx(muzzle) and _tint(row).normalized().is_equal_approx(firing):
 			muzzle_ok = true
 	_check(muzzle_ok, tag + " keeps the firing colour at the muzzle")
-	for kind in ([0] if thorn else [13, 18]):
-		var ends := _rows("spr", 18, kind).filter(func(row): return _position(row).is_equal_approx(p))
-		_check(not ends.is_empty() and ends.all(func(row): return _tint(row).is_equal_approx(expected)),
-			"%s: shield flare %d uses the shield contact tint" % [tag, kind])
+	if thorn:
+		fx.now += float(result.impacts[0]) + 0.001
+		fx._run_later()
+		var pops := fx.get_children().filter(func(n):
+			if not (n is MeshInstance3D): return false
+			if str(n.get_meta("pic_key", "")) != "wgas|lw_muzzle_pop" or not bool(n.get_meta("pic_live", false)): return false
+			return (n as MeshInstance3D).global_position.is_equal_approx(p))
+		_check(not pops.is_empty() and pops.all(func(n):
+			var m := (n as MeshInstance3D).material_override as ShaderMaterial
+			if m == null: return false
+			var tint: Variant = m.get_shader_parameter("weapon_tint")
+			return tint is Vector3 and (tint as Vector3).is_equal_approx(expected)),
+			"%s: shield flare 0 uses the shield contact tint" % tag)
+	else:
+		fx.now += float(result.done)
+		fx._run_later()
+		for kind in [13, 18]:
+			var ends := _rows("spr", 18, kind).filter(func(row): return _position(row).is_equal_approx(p))
+			_check(not ends.is_empty() and ends.all(func(row): return _tint(row).is_equal_approx(expected)),
+				"%s: shield flare %d uses the shield contact tint" % [tag, kind])
 	await _release()
 
 
@@ -213,10 +229,13 @@ func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 	var result := fx.volley("A", "lance", "T", {"weapon_id": "nlance", "shots": [true],
 		"hits": [{"shield": 5 if absorbed else 0, "hull": 0 if absorbed else 9, "section": "mid"}]})
 	_check((result.get("impacts", []) as Array).size() == 1, "real null lance volley reaches the target")
+	var wet := not FX.DEATH.rupture_palette(target).is_empty()
 	if faction == "chorus" and not absorbed:
-		var flares := _rows("spr", 18, 13)
-		_check(not flares.is_empty() and fx.pools["smk"].n_pending == 0,
-			"null lance hits tissue without adding green mist")
+		fx.now += float(result.impacts[0])
+		fx._run_later()
+		var flares := _rows("spr", 18, 13).filter(func(row): return _position(row).distance_to(TARGET) < target.hull.L)
+		_check(flares.is_empty() == wet and fx.pools["smk"].n_pending == 0,
+			"null lance hits tissue without mist, and rupture replaces the older flare")
 		for flare in flares:
 			_check(flare[14] > flare[12] and flare[14] > flare[13], "null lance contact flares stay violet on tissue")
 	await _advance(1.3)
@@ -232,8 +251,10 @@ func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 		label + " leaves %d distinct cuts (got %d)" % [count, target._marks.size()])
 	var hit_notes: Array = fx.dstate.get("hit_log", [])
 	_check(not hit_notes.any(func(note): return note.what == "heat"), "null lance does not apply the orange heat overlay")
-	_check(hit_notes.filter(func(note): return note.what == "vent").size() == (0 if absorbed else 1),
-		"only a penetrating null lance leaves one pressure vent in the shared impact pool")
+	_check(hit_notes.filter(func(note): return note.what == "vent").size() == (0 if absorbed or wet else 1),
+		"only a penetrating null lance on the legacy path leaves a pressure vent")
+	if wet and not absorbed and FX.FX_LAYERS.on("debris"):
+		_check(hit_notes.any(func(note): return note.what == "drop"), "null lance reaches organic debris")
 	await _release()
 	if old_v2.is_empty():
 		OS.unset_environment("VS_WOUNDS_V2")
@@ -268,5 +289,5 @@ func _run() -> void:
 	await _null_contact(false, "hegemony", true)
 	await _null_contact(true, "hegemony", true)
 	if failures == 0:
-		print("PASS: layered beam routing, charge, timing, harmonics, lenses, Glasswright no-refraction and null contact")
+		print("PASS: layered beam routing, charge, timing, harmonics, lenses, Glasswright emitted dispersion and null contact")
 	quit(1 if failures else 0)

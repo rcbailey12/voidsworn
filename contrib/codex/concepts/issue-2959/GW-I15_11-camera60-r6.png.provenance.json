@@ -1,0 +1,106 @@
+{
+  "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I15_11-camera60-r6.png",
+  "date": "2026-12-04T22:27:23Z",
+  "sources": [
+    {
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-I15_11-camera60-r5.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:55Z",
+      "image_sha256": "db2ae9507d3442e38e943edc23cd2fcf99514ef3a190f4de97c90fc04988959b",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "73c7e2a762823652d182e054f85cdc654da70b927f15f3f3a05775af28b662ad"
+  ],
+  "stamp_template_sha256": "73c7e2a762823652d182e054f85cdc654da70b927f15f3f3a05775af28b662ad",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgFLMz4d/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2A+seAQi5u2qrAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "67ff110a5f434de39ed1e2a23f160620863b02896cf08819c184769294a0f72c",
+  "concept_source": {
+    "method": "Run 5 camera and mount coordinates retained. Local dome-cap retouch and unlit 3D pearl rib bud concept at the same socket. Callout rings are review ink.",
+    "art_plate_sha256": "8491ceb1b3a5a888f3be497f2c2097c0e2d79c322af88cce548853b6d14e2a8b",
+    "art_prompt": "Existing GW-R1 and GW-R2 sheet references. Isolated unlit pearl fluted rib tip, compact rib bud, closed spiral Iris and a silver edge sample on transparent background.",
+    "hard_point_sources": [
+      "godot/gen/ships/I15_11.scn",
+      "godot/rules/data/tables.json"
+    ],
+    "camera": 60,
+    "capture_sha256": "69e31daa4b49a76bd770b8cdf5254eedc24854fbae25fd4f1c7effe4b820f73e",
+    "approved_prism_scene_sha256": "cf7b8cf345c7c09a2fdaf1336c2f7c02f4ff35fb838852708b20ad1b435051a2",
+    "mounts": [
+      {
+        "id": "L1",
+        "design": "GW-W1b",
+        "node": "hp_w0_pulsar_F_0",
+        "source_frame_xy": [
+          1474.61047363281,
+          551.636779785156
+        ]
+      },
+      {
+        "id": "L2",
+        "design": "GW-W1b",
+        "node": "hp_w1_pulsar_F_0",
+        "source_frame_xy": [
+          1486.01208496094,
+          604.852478027344
+        ]
+      },
+      {
+        "id": "O1",
+        "design": "GW-R2",
+        "node": "hp_w2_turret_T_0",
+        "source_frame_xy": [
+          1329.81896972656,
+          545.737976074219
+        ],
+        "replaces": "Needle dome"
+      }
+    ],
+    "approved_lattice_reference": "PR 2921, run 2914 r4, checked G3s cache",
+    "dome_replacement_socket": "O1",
+    "projected_socket_on_sheet": [
+      746,
+      326
+    ],
+    "overlay_sha256": "492f4bc79851e256ab8bd22bea11166890733703c415760f73b1b4833021f5ee"
+  }
+}

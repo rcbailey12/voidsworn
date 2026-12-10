@@ -9,6 +9,8 @@ set "ROOT=%CD%\"
 set /p G=<"%ROOT%..\godot_path.txt"
 set "TMO=%ROOT%tools\pc\tmo.bat"
 set "LOG=%ROOT%..\shots\g2_export_log.txt"
+rem Issue 3081 (Artoo on PR 3088): G2_LOG names another log, so two comparison exports keep both receipts.
+if defined G2_LOG set "LOG=%G2_LOG%"
 set "PROJ=%ROOT%godot"
 if not "%~1"=="" set "PROJ=%ROOT%%~1"
 rem Issue 1663: the overnight export passes its checkout's full path (C:\...).
@@ -43,6 +45,9 @@ set "CANDIDATE_EXPORT=%ROOT%export-candidate-%BUILD_ID%"
 set "BACKUP_EXPORT=%ROOT%export-previous-%BUILD_ID%"
 mkdir "%CANDIDATE_EXPORT%" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
+rem Issue 3076: a candidate kept as evidence (set G2_KEEP_ISSUE=<issue number>) gets a KEEP note, so no cleanup
+rem removes it while that issue is open. The redirect comes first so a final digit is never read as a handle.
+if defined G2_KEEP_ISSUE (>"%CANDIDATE_EXPORT%\KEEP_%G2_KEEP_ISSUE%.txt" echo held as evidence for issue #%G2_KEEP_ISSUE%)
 echo exporting >> "%LOG%"
 set "PC_GODOT_EXPORT_TEMPLATES=%TPL%"
 call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --export-release "Windows Desktop" "%CANDIDATE_EXPORT%\Voidsworn.exe" >> "%LOG%" 2>&1
@@ -52,10 +57,12 @@ copy /y "%~dp0..\Play_Voidsworn.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn.bat" >> 
 if errorlevel 1 goto failed
 copy /y "%~dp0..\Play_Voidsworn_Safe.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn_Safe.bat" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
+rem issue 3081: the package size goes in the log, so two exports compare by their logs alone
+for %%F in ("%CANDIDATE_EXPORT%\Voidsworn.pck") do echo pck bytes %%~zF >> "%LOG%"
 rem what is in the package: no test folders, the real campaign UI, fx, story and music player
 call "%TMO%" 300 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --check-export >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
-rem a quick headless smoke of the exported build: 2 bot battles. Its exit code alone is not proof (issue 1365, Nov 20:
+rem A headless smoke of the exported build runs 2 bot campaigns. Its exit code alone is not proof (issue 1365, Nov 20:
 rem a parse error ran no battle, exited 0, and the previous run's report was still on disk), so the report must be new
 rem and show 2 runs with no errors or softlocks, and the smoke output must hold no script or parse error.
 rem The report and output are named by this candidate's id, so a second export at the same time never shares them;
@@ -67,7 +74,10 @@ set "SMOKE_OK=0"
 set "SMOKE_START="
 for /f %%T in ('powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"') do set "SMOKE_START=%%T"
 if not defined SMOKE_START goto failed
-call "%TMO%" 900 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --bot-runs 2 --fast 40 --report "%SMOKE_REPORT%" > "%SMOKE_OUT%" 2>&1
+rem Issue 3256: seed 1000 was still playing battle 9 at the old 600 s cap. Allow 1800 s per campaign,
+rem matching the dedicated PC smoke job. The outer limit allows both full budgets plus startup and shutdown.
+rem Keep the battle's 60 s no-progress check and tmo's 300 s output-idle check unchanged.
+call "%TMO%" 4000 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --bot-runs 2 --fast 40 --report "%SMOKE_REPORT%" --run-timeout 1800 > "%SMOKE_OUT%" 2>&1
 set "SMOKE_RC=%ERRORLEVEL%"
 type "%SMOKE_OUT%" >> "%LOG%"
 if not "%SMOKE_RC%"=="0" goto smoke_done
@@ -86,6 +96,18 @@ rem the latest smoke under fixed names for people (no report this run: the old c
 if exist "%SMOKE_REPORT%" (move /y "%SMOKE_REPORT%" "%SHOTS%\g2_export_smoke.json" >nul) else (if exist "%SHOTS%\g2_export_smoke.json" del /f /q "%SHOTS%\g2_export_smoke.json")
 if exist "%SMOKE_OUT%" move /y "%SMOKE_OUT%" "%SHOTS%\g2_export_smoke_output.txt" >nul
 if not "%SMOKE_OK%"=="1" goto failed
+rem Issue 3055: G2_EXPORT_TO names a new folder for a test build that must not replace build\export (Ryan's exe). After
+rem the same export, check and smoke, the candidate moves there and nothing is promoted; a folder already there fails.
+rem G2_NO_PROMOTE=1 (issue 3081, Artoo on PR 3088) is the same switch without a folder: the checked candidate stays in
+rem build\export-candidate-<id> for the janitor. Neither replaces the playable export.
+if not defined G2_EXPORT_TO goto g2_to_done
+if exist "%G2_EXPORT_TO%" (echo FAIL: %G2_EXPORT_TO% already exists, so the candidate stays in %CANDIDATE_EXPORT% >> "%LOG%" & exit /b 1)
+move "%CANDIDATE_EXPORT%" "%G2_EXPORT_TO%" >> "%LOG%" 2>&1
+if errorlevel 1 goto failed
+echo OK, not promoted: %G2_EXPORT_TO%\Voidsworn.exe >> "%LOG%"
+exit /b 0
+:g2_to_done
+if "%G2_NO_PROMOTE%"=="1" goto keep_candidate
 rem Issue 1663: the overnight export never replaces the live folder while the game runs (Ryan playing it).
 if not "%G2_PROMOTE_ONLY_IDLE%"=="1" goto promote
 tasklist /fo csv /nh 2>nul | findstr /i /c:"\"Voidsworn.exe\"" /c:"\"Voidsworn.console.exe\"" >nul
@@ -106,6 +128,13 @@ powershell -NoProfile -Command ^
   "} finally { $lock.Dispose() }" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
 echo OK: %LIVE_EXPORT%\Voidsworn.exe >> "%LOG%"
+rem Issue 3076: old export-candidate-* folders and all but the newest export-previous-* go now (KEEP_*.txt naming an open
+rem issue keeps a folder); the janitor logs each removal with its size. Its result never changes this job's.
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0..\janitor.ps1" --after-export "%ROOT%." "export-candidate-%BUILD_ID%" >> "%LOG%" 2>&1
+exit /b 0
+
+:keep_candidate
+echo OK: candidate checked and kept in %CANDIDATE_EXPORT%; the live export was not replaced >> "%LOG%"
 exit /b 0
 
 :failed

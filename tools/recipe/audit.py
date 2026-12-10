@@ -61,6 +61,19 @@ else:
     au = PB.audit(hull, parts, guns, t_lines=tuple(sc['r209_t_lines']), l_line=L_LINE, t_paths=T_PATHS, l_lines=L_LINES)
     au['guns'] = len(guns); au['break_lines'] = dict(t_lines=list(sc['r209_t_lines']), l_line=list(L_LINE), l_lines=[list(v) for v in L_LINES])
     au['result'] = 'FAIL' if (au['problems'] or au['crossing_break_lines']) else 'PASS'
+# issue 3155 (Ryan Dec 8 2026, every faction): plate runs that stop short of their neighbour with bare hull between. A
+# warning, never a stage failure (R555: look checks warn; plate_ends.py, self-test plate_ends_selftest.py).
+sys.path.insert(0, HERE)
+import plate_ends as PE
+try:
+    pe = PE.check(objs)
+    au['plate_ends'] = dict(share=round(pe['share'], 4), short_area=round(pe['short_area'], 5), samples=pe['samples'],
+                            limit=PE.LIMIT, clusters=pe['clusters'][:12], note=pe.get('note', ''))
+    if pe['share'] > PE.LIMIT:
+        print('[audit] WARNING plate runs ending short: %.2f percent of the hull masses (limit %.2f), largest at %s'
+              % (100 * pe['share'], 100 * PE.LIMIT, pe['clusters'][0]['at'] if pe['clusters'] else '-'), flush=True)
+except Exception as e:   # the warning never stops the stage
+    au['plate_ends'] = dict(error=repr(e))
 json.dump(au, open(out, 'w'), indent=1)
 print('[audit]', json.dumps(au)[:2000], flush=True)
 print('[audit]', au['result'], flush=True)

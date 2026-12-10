@@ -37,9 +37,25 @@ rem Hullbreaker kit builds is a stack zone (seconds; the PC pilot of C14s_23 fai
 set "TMO_STEP=recipe 5 stack cover selftest"
 if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 -P "%RC%\stack_cover_selftest.py" -- %FACTION% > "%JOB%\log_stack_cover.txt" 2>&1
 if /i "%BAKE%"=="bake_sheet.py" if not "%ERRORLEVEL%"=="0" (findstr /b /c:"FAIL" "%JOB%\log_stack_cover.txt" & echo Stage 5 FAILED: a paint stack surface would read as unpainted. See %JOB%\log_stack_cover.txt & goto bad)
+rem R555 (issue 3095): 4096 is the default bake size, not a cap. A ship json's "bake_res" bakes larger; the size is printed.
+set BAKE_RES=
+for /f "usebackq delims=" %%L in (`""%BPY%" "%RC%\ship.py" %SHIP% get bake_res"`) do set BAKE_RES=%%L
+if not defined BAKE_RES set BAKE_RES=4096
+echo Stage 5: baking at %BAKE_RES% px
+rem Issue 3095 follow-up: with no GPU job-count ceiling the declared VRAM need is the guard, so a bake above 4096 declares
+rem 4 GiB per 4096 squared (8192 = 16, capped at 14 on the 16 GB card) unless the caller already set PC_GPU_VRAM_GB.
+set "BAKE_OLD_VRAM=%PC_GPU_VRAM_GB%"
+set /a BAKE_RES_N=BAKE_RES 2>nul
+rem Round once at the end (Artoo on PR 3109): in units of 64 px, 4 GiB at 64x64 units is 4096 px; ceil(4*R*R/4096).
+set /a BAKE_RES_U=(BAKE_RES_N+63)/64
+set /a BAKE_VRAM=(4*BAKE_RES_U*BAKE_RES_U+4095)/4096
+if %BAKE_VRAM% GTR 14 set BAKE_VRAM=14
+if not defined PC_GPU_VRAM_GB if %BAKE_RES_N% GTR 4096 set "PC_GPU_VRAM_GB=%BAKE_VRAM%"
 set "TMO_STEP=recipe 5 paint bake"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_BAKE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\%BAKE%" -- "%JOB%" "%B0%" none %CELL% 4096 64 > "%JOB%\log_bake.txt" 2>&1
-if not "%ERRORLEVEL%"=="0" (echo Stage 5 FAILED: the bake ^(%BAKE%^) exited code %ERRORLEVEL%. See %JOB%\log_bake.txt & goto bad)
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_BAKE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\%BAKE%" -- "%JOB%" "%B0%" none %CELL% %BAKE_RES% 64 > "%JOB%\log_bake.txt" 2>&1
+set "BAKE_ERR=%ERRORLEVEL%"
+set "PC_GPU_VRAM_GB=%BAKE_OLD_VRAM%"
+if not "%BAKE_ERR%"=="0" (echo Stage 5 FAILED: the bake ^(%BAKE%^) exited code %BAKE_ERR%. See %JOB%\log_bake.txt & goto bad)
 rem Issue 726: Cycles can fail shader compilation while Blender still exits zero and writes the completion marker.
 findstr /i /c:"out of SVM stack space" /c:"failed to compile" /c:"shader compilation failed" /c:"shader compilation error" /c:"shader compile error" /c:"error compiling" "%JOB%\log_bake.txt" > nul
 if not errorlevel 1 (echo Stage 5 FAILED: Cycles could not compile a bake shader. See %JOB%\log_bake.txt & goto bad)
@@ -56,10 +72,29 @@ rem the outside skin's texels against the faction's floors. A FAIL fails the sta
 rem json passes a ship under its floor (tools/recipe/detail_check.py). Its one verdict line must be in log_detail.txt: the pick
 rem and publish sheets (offer_sheet.py) and the publish (publish_ship.py) refuse a job without a PASS or OPT-OUT line there.
 set "TMO_STEP=recipe 5 detail check"
-if /i not "%BAKE%"=="bake_sheet.py" (echo detail check NOT RUN: bake %BAKE% is not the paint stack, so this ship cannot be offered or published> "%JOB%\log_detail.txt" & type "%JOB%\log_detail.txt")
-if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 "%JOB%\%CELL%.blend" -P "%RC%\detail_check.py" -- "%JOB%" %CELL% "%R209_SHIP%" > "%JOB%\log_detail.txt" 2>&1
-if /i "%BAKE%"=="bake_sheet.py" if not "%ERRORLEVEL%"=="0" (findstr /c:"detail check" "%JOB%\log_detail.txt" & echo Stage 5 FAILED: the surface-detail check failed: a flat clay surface. See %JOB%\log_detail.txt & goto bad)
-if /i "%BAKE%"=="bake_sheet.py" (findstr /b /c:"PASS detail check" /c:"OPT-OUT detail check" "%JOB%\log_detail.txt" || (echo Stage 5 FAILED: the surface-detail check wrote no PASS line. See %JOB%\log_detail.txt & goto bad))
+if /i not "%BAKE%"=="bake_sheet.py" (
+  echo detail check NOT RUN: bake %BAKE% is not the paint stack, so this ship cannot be offered or published> "%JOB%\log_detail.txt"
+  type "%JOB%\log_detail.txt"
+  goto detail_done
+)
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 "%JOB%\%CELL%.blend" -P "%RC%\detail_check.py" -- "%JOB%" %CELL% "%R209_SHIP%" > "%JOB%\log_detail.txt" 2>&1
+set "DETAIL_ERR=%ERRORLEVEL%"
+if "%DETAIL_ERR%"=="0" goto detail_pass
+rem Pilot review only (R547, issue 3124). Keep the FAIL verdict so the offer and publish tools refuse the ship.
+rem A watchdog failure or a check that could not measure must still stop the stage.
+if not "%DETAIL_ERR%"=="1" goto detail_failed
+if not "%RECIPE_DETAIL_PILOT%"=="1" goto detail_failed
+findstr /b /l /c:"MEASURED FLOOR MISS:" "%JOB%\log_detail.txt" > nul || goto detail_failed
+findstr /b /l /c:"detail check FAIL: a flat clay surface" "%JOB%\log_detail.txt" || goto detail_failed
+echo Stage 5: measured floor miss kept for pilot review ^(RECIPE_DETAIL_PILOT=1^): this ship cannot be offered or published
+goto detail_done
+:detail_failed
+findstr /c:"detail check" "%JOB%\log_detail.txt"
+echo Stage 5 FAILED: the surface-detail check failed. See %JOB%\log_detail.txt
+goto bad
+:detail_pass
+findstr /b /c:"PASS detail check" /c:"OPT-OUT detail check" "%JOB%\log_detail.txt" || (echo Stage 5 FAILED: the surface-detail check wrote no PASS line. See %JOB%\log_detail.txt & goto bad)
+:detail_done
 if /i "%BAKE%"=="bake_sheet.py" if exist "%JOB%\density.json" "%BPY%" -c "import json,sys;d=json.load(open(sys.argv[1]))['summary'];print('Stage 5 R224 density (reported, not a pass bar): paint flags',len(d['paint_flags']),'mesh flags',len(d['mesh_flags']));[print('  ',f) for f in d['paint_flags']+d['mesh_flags']]" "%JOB%\density.json"
 :baked
 rem the ship's own fitted concept camera (stage 3), so the concept side still belongs to this ship and not to C15s_23

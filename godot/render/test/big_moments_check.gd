@@ -1,5 +1,7 @@
 extends SceneTree
 
+const CORE := preload("res://fx/layers/core.gd")
+
 const RIG := preload("res://render/camera_rig.gd")
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
@@ -129,14 +131,14 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 	_check(cards.size() == 4, "the fourth core has a soft picture")
 	for i in cards.size():
 		var mat := cards[i]
-		var floor_px := float(mat.get_shader_parameter("read_pixels"))
+		var floor_px := float(mat.get_shader_parameter("min_pixels"))
 		var life := float(mat.get_shader_parameter("lifetime"))
 		var bright := float(mat.get_shader_parameter("soft_flash")) == 0.0
-		var expected_floor := float(DEATH.CORE_READ_PX[bands[i]]) * (DEATH.REACTOR_FLASH_SCALE if bands[i] == "capital" else 1.0)
+		var expected_floor := CORE.death_pixels(bands[i])
 		_check(is_equal_approx(floor_px, expected_floor) and life <= 0.70, "post-calibration core floor and flame cap")
-		_check(bright == (i < 3) and (not bright or life <= 0.25), "refusal softens the core, bright phase stays short")
-		_check(float(mat.get_shader_parameter("fac_smoke")) == (0.0 if bands[i] == "capital" else 1.0),
-			"the capital core picture keeps the hot cell without its baked soot")
+		_check(bright == (i < 3) and float(mat.get_shader_parameter("heat_hold")) <= 0.20, "refusal softens the core, bright phase stays short")
+		_check(float(mat.get_shader_parameter("soot")) == 0.0,
+			"the core picture contains no baked smoke")
 	for band in DEATH.CORE_READ_PX:
 		fx.now += 1.0
 		var first: int = fx.flash_area_log.size()
@@ -148,9 +150,7 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 		var mat := _core_cards(fx).back() as ShaderMaterial
 		var px := float(mat.get_shader_parameter("min_pixels"))
 		var extent := float(mat.get_shader_parameter("extent"))
-		var read_px := float(mat.get_shader_parameter("read_pixels"))
-		var divisor := float(mat.get_shader_parameter("size_divisor"))
-		var expected: float = fx._flash_disc(p, extent, maxf(px, read_px * divisor))[2]
+		var expected: float = fx._flash_disc(p, extent, px)[2]
 		_check(fx.flash_area_log[first][6] == 1 and is_equal_approx(float(fx.flash_area_log[first][3]), expected),
 			"M1: the %s bright core books its full screen diameter, including bloom on the read floor" % band)
 	# R518 (issue 2669): no death tier emits a circular front ring; core flash cards and lights stay.
@@ -172,7 +172,7 @@ func _flash_checks(viewport: SubViewport, cam: Camera3D) -> void:
 func _core_cards(fx: Node) -> Array[ShaderMaterial]:
 	var mats: Array[ShaderMaterial] = []
 	for node in fx.get_children():
-		if node is MeshInstance3D and node.get_meta("fx_picture_kind", "") == "flash":
+		if node is MeshInstance3D and node.has_meta("death_core_tier"):
 			mats.append(node.material_override)
 	return mats
 

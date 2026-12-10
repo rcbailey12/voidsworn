@@ -5,21 +5,34 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { isMainThread, Worker, workerData } = require('node:worker_threads');
 const windows = process.platform === 'win32';
 const common = path.resolve(__dirname, '../../../tools/pc/runner_common.ps1');
 const janitor = path.join(path.dirname(common), 'janitor.ps1');
 const ownerFile = '.voidsworn-run-owner';
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-cleanup-proof-'));
+const root = isMainThread ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'runner-cleanup-proof-'));
 // PR 1813 measured a 2.1x slowdown with overlapping PC lanes. Allow 65 s instead of 30 s per child.
 const childTimeout = 65000;
 // Issue 1739: with overlapping lanes the dry scan was still checking kept folders at 140 s.
-const janitorTimeout = windows ? 240000 : childTimeout;
+// One janitor dry run took over 65 s on a hosted Linux runner while the slot fixtures ran beside it (main 5f620737).
+const janitorTimeout = windows ? 240000 : 150000;
 const temp = path.join(root, 'temp'), board = path.join(root, 'board');
 const mirror = path.join(root, 'mirror.git'), repo = path.join(board, 'repo');
 const legacyOrigin = path.join(root, 'legacy-origin.git');
 const profile = path.join(root, 'profile'), flag = path.join(profile, 'Downloads', 'voidsworn_test', 'gpu_go.txt');
 const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_RUN_TEMP: temp, PC_TEST_MIRROR: mirror, PC_TEST_SOURCE: legacyOrigin, PC_TEST_GIT: '' };
 const fixtureNow = new Date();
+const lockPath = path.join(temp, 'voidsworn-runner-issue-302.lock');
+const janitorLogName = /^janitor_\d{8}-\d{4}-[0-9a-f]{32}\.txt$/;
+const showTimings = process.env.PC_TEST_CLEANUP_TIMINGS === '1';
+function timed(label, action) {
+  if (!showTimings) return action();
+  const since = performance.now();
+  try { return action(); }
+  finally {
+    console.log(`cleanup timing: [${workerData}] ${label} ${((performance.now() - since) / 1000).toFixed(2)} s`);
+  }
+}
 function write(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, value);
@@ -29,9 +42,11 @@ function execute(exe, args, input, extra = {}, timeout = childTimeout, expected 
   const merged = { ...env, ...extra };
   for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
   // Janitor can start another PowerShell. Its working directory must survive fixture cleanup if its parent times out.
-  const r = spawnSync(exe, args, {
+  const label = exe === 'git' ? `git ${args[0]}` : args.includes(common) ? args[args.indexOf(common) + 1] : '-Command';
+  const spawn = () => spawnSync(exe, args, {
     input, cwd: path.dirname(root), env: merged, encoding: 'utf8', windowsHide: true, timeout
   });
+  const r = extra.JANITOR_PROOF_SCRIPT ? spawn() : timed(label, spawn);
   assert.equal(r.status, expected, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
   return r.stdout.trim();
 }
@@ -98,8 +113,9 @@ function finish(run, { code = '0', partial = '', push = 'real', checks = '1', co
 const keep = run => assert(fs.existsSync(path.join(run.scratch, 'nested', 'proof.txt')), run.out);
 function makeCopy(name, age, lane = board) {
   const dir = path.join(lane, name);
+  // Sample hooks from Git's default template do not exercise cleanup and would be scanned in every clone.
   // Dating fixture metadata must never change a hardlinked object in another checkout.
-  git(['clone', '-q', '--no-hardlinks', '-c', 'core.autocrlf=false', mirror, dir]);
+  git(['clone', '-q', '--template=', '--no-hardlinks', '-c', 'core.autocrlf=false', mirror, dir]);
   const date = new Date(Date.UTC(2026, 0, age));
   fs.utimesSync(dir, date, date);
   return dir;
@@ -123,6 +139,11 @@ function scratch(parent, name, hours) {
   write(file, name);
   dateTree(dir, hours);
   return dir;
+}
+function markOwned(dir, hours, token = 'f'.repeat(32)) {
+  write(path.join(dir, ownerFile), token);
+  dated(path.join(dir, ownerFile), hours);
+  dated(dir, hours);
 }
 function checkSandboxAcl() {
   if (!windows) return;
@@ -163,6 +184,30 @@ function checkSandboxAcl() {
   }), /sandbox ACL handoff verified/);
 }
 function shellName() { return windows ? 'powershell.exe' : 'pwsh'; }
+function scanJanitor(trigger = '', heldPath = lockPath, extra = {}) {
+  const command = `$lock = [IO.File]::Open($env:JANITOR_PROOF_LOCK, 'OpenOrCreate', 'ReadWrite', 'None'); ` +
+    `if ($env:JANITOR_PROOF_ACTIVE) { $active = [IO.File]::Open($env:JANITOR_PROOF_ACTIVE, 'Open', 'Read', 'None') }; ` +
+    `if ($env:JANITOR_PROOF_HELPER) { $helper = [IO.File]::Open($env:JANITOR_PROOF_HELPER, 'OpenOrCreate', 'ReadWrite', 'None') }; ` +
+    `try { & $env:JANITOR_PROOF_SCRIPT ${trigger}; exit $LASTEXITCODE } finally { $lock.Dispose(); if ($helper) { $helper.Dispose() }; if ($active) { $active.Dispose() } }`;
+  const cap = extra.PC_JANITOR_CAP_SECONDS;
+  const label = `janitor ${trigger || '(default)'}${cap === undefined ? '' : ` cap=${cap}`}`;
+  const output = timed(label, () =>
+    execute(shellName(), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], undefined,
+      { JANITOR_PROOF_SCRIPT: janitor, JANITOR_PROOF_LOCK: heldPath, PC_TEST_JANITOR_TEMP_BASE: root, PC_RUN_SCRATCH: '', PC_TEST_GH_DB: '',
+        JANITOR_PROOF_ACTIVE: '', JANITOR_PROOF_HELPER: '', PC_TEST_COMMAND_LINES: 'fixture.exe',
+        PC_TEST_JANITOR_NOW: fixtureNow.toISOString(), ...extra }, janitorTimeout));
+  if (showTimings) {
+    for (const row of output.split(/\r?\n/)) {
+      if (/^(?:folder )?time: /.test(row)) console.log(`[${workerData}] ${label} ${row}`);
+    }
+  }
+  return output;
+}
+function decision(report, dir, word) {
+  const row = report.split(/\r?\n/).find(line => line.includes(`${dir} (`));
+  assert(row?.includes(word) && /\d+ bytes/.test(row), `missing ${word} and size for ${dir}: ${row || report}`);
+  return row;
+}
 function checkSandboxHandoffTargets() {
   const pcRoot = path.join(profile, 'Downloads', 'voidsworn_test');
   const lane = path.join(pcRoot, 'board_j');
@@ -294,9 +339,19 @@ function checkProfileCache() {
   }
   console.log('PASS runner profile caches: per-run redirects and append-only slot excludes on clone and reuse');
 }
-try {
-  fs.mkdirSync(temp);
-  proveChecksScratch();
+function initMirror() {
+  git(['init', '--bare', '-q', mirror]);
+  const blob = git(['--git-dir', mirror, 'hash-object', '-w', '--stdin'], 'shared file\n');
+  const tree = git(['--git-dir', mirror, 'mktree'], `100644 blob ${blob}\ttracked.txt\n`);
+  const author = 'author Fixture <fixture@example.invalid> 1700000000 +0000\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000';
+  const commit = (dir, message, parent = '') => git(['--git-dir', dir, 'hash-object', '-t', 'commit', '-w', '--stdin'],
+    `tree ${tree}\n${parent ? `parent ${parent}\n` : ''}${author}\n\n${message}\n`);
+  const main = commit(mirror, 'shared history');
+  git(['--git-dir', mirror, 'update-ref', 'refs/heads/main', main]);
+  git(['--git-dir', mirror, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  return { main, commit };
+}
+function checkRunnerCleanup() {
   const other = path.join(temp, 'voidsworn-run-other');
   write(path.join(other, 'proof.txt'), 'unrelated scratch');
   const real = start('checked');
@@ -322,18 +377,7 @@ try {
   assert.match(finish(changed), /run scratch kept: .*ownership token file changed/);
   keep(changed);
   fs.mkdirSync(board);
-  git(['init', '--bare', '-q', mirror]);
-  const blob = git(['--git-dir', mirror, 'hash-object', '-w', '--stdin'], 'shared file\n');
-  const tree = git(['--git-dir', mirror, 'mktree'], `100644 blob ${blob}\ttracked.txt\n`);
-  const author = 'author Fixture <fixture@example.invalid> 1700000000 +0000\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000';
-  const commit = (dir, message, parent = '') => git(['--git-dir', dir, 'hash-object', '-t', 'commit', '-w', '--stdin'],
-    `tree ${tree}\n${parent ? `parent ${parent}\n` : ''}${author}\n\n${message}\n`);
-  const main = commit(mirror, 'shared history');
-  git(['--git-dir', mirror, 'update-ref', 'refs/heads/main', main]);
-  git(['--git-dir', mirror, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
-  checkProfileCache();
-  checkSandboxAcl();
-  checkSandboxHandoffTargets();
+  const { main, commit } = initMirror();
   makeCopy('repo', 1);
   const rebuildable = makeCopy('repo-kept-caches', 1);
   write(path.join(rebuildable, '.git', 'info', 'exclude'), '/godot/.godot/\n');
@@ -402,10 +446,39 @@ try {
   keep(timeout);
   write(flag, 'GPU cleared');
   console.log('PASS runner cleanup: scratch ownership, failed-run retention, pause, and rebuildable kept checkouts');
+}
 
+function checkJanitorResume() {
+  const resumeProfile = path.join(root, 'resume-profile');
+  const pc = path.join(resumeProfile, 'Downloads', 'voidsworn_test');
+  const preview = () => scanJanitor('--dry-run', lockPath, { USERPROFILE: resumeProfile });
+  // Resume only needs real candidate names in ordinal order. Fresh folders avoid relay and checkout proofs.
+  for (const name of ['opus1211_run6', 'opus1396relay', 'opus1373probe2', 'opus1434o', 'pt1120c']) scratch(pc, name, 1);
+  const resumeFile = path.join(pc, 'janitor_resume.txt');
+  const ordinalTwin = scratch(pc, 'opus12110', 1);
+  const jobTimes = report => report.split(/\r?\n/).filter(l => l.startsWith('folder time: ' + pc + path.sep)).map(l => l.slice(13).replace(/ \d+ s$/, ''));
+  // Each resumed scan must use the same inventory as the baseline.
+  const allJobs = jobTimes(preview());
+  assert(allJobs.includes(ordinalTwin), 'the baseline holds the new folder: ' + allJobs);
+  assert(allJobs.includes(path.join(pc, 'opus1396relay')) && allJobs.length > 5, 'every job folder has a folder time line in test mode: ' + allJobs);
+  write(resumeFile, 'root opus1396relay\r\n');
+  const resumed = jobTimes(preview());
+  assert.equal(resumed[0], path.join(pc, 'opus1396relay'), 'the job folders start at the resume name: ' + resumed);
+  assert.deepEqual([...resumed].sort(), [...allJobs].sort(), 'and wrap around to reach every job folder once');
+  assert.equal(read(resumeFile), 'root opus1396relay\r\n', 'a dry run leaves the resume file as it was');
+  // Review of PR 1592: one ordering for the walk and the lookup. Sort-Object put opus1211_run6 before opus12110 while the
+  // ordinal lookup judged it greater, so a cursor at opus12110 restarted at opus1211_run6.
+  write(resumeFile, 'root opus12110\r\n');
+  const resumedAt = jobTimes(preview());
+  assert.equal(resumedAt[0], ordinalTwin, 'an exact resume name starts there: ' + resumedAt);
+  assert.deepEqual([...resumedAt].sort(), [...allJobs].sort());
+}
+
+function checkJanitorCleanup() {
+  const { main, commit } = initMirror();
   const pc = path.dirname(flag);
   const laneB = path.join(pc, 'board_b');
-  fs.mkdirSync(laneB);
+  fs.mkdirSync(laneB, { recursive: true });
   const caches = makeCopy('repo-kept-r336', 1, laneB);
   const generatedShip = 'godot/gen/ships/cache 1.scn';
   const ignored = ['godot/campaign/test/out/c1.jsonl', 'godot/audio/build/test.gd.uid',
@@ -415,6 +488,28 @@ try {
   write(path.join(caches, '.git', 'info', 'exclude'), rules.join('\n') + '\n');
   for (const file of ignored) write(path.join(caches, file), 'generated cache');
   write(path.join(pc, 'build', generatedShip), 'generated cache');
+  const localHistory = makeCopy('repo-kept-local-history', 2, laneB);
+  const unpushed = commit(path.join(localHistory, '.git'), 'local history for janitor', main);
+  git(['-C', localHistory, 'update-ref', 'refs/heads/main', unpushed]);
+  git(['-C', localHistory, 'update-ref', 'refs/heads/main', main]);
+  const laneNewest = makeCopy('repo-kept-newest', 30, laneB);
+  fs.utimesSync(laneNewest, new Date(2030, 0, 1), new Date(2030, 0, 1));
+  // Recent Git bookkeeping must affect neither the three-hour nor the one-day cutoff.
+  const oldCopies = [caches, localHistory];
+  for (const dir of oldCopies) {
+    dateTree(dir, 26);
+    dated(path.join(dir, '.git', 'index'), 1);
+    dated(path.join(dir, '.git', 'logs', 'HEAD'), 1);
+    const fetchHead = path.join(dir, '.git', 'FETCH_HEAD');
+    write(fetchHead, `${main}\t\tfixture main\n`);
+    dated(fetchHead, 1);
+  }
+  // The default-trigger proof needs these same two checkout decisions, not a second scan of every fixture.
+  const beforeScan = oldCopies.map(checkoutSnapshot);
+  const secondDry = scanJanitor();
+  assert.match(secondDry, /^janitor dry run at /m, 'no trigger must default to a preview');
+  assert.deepEqual(oldCopies.map(checkoutSnapshot), beforeScan);
+
   // Issue 2091: the repo .gitignore ignores a flat manifest backup, and it is unique, so the janitor keeps that checkout.
   // Reuse accepts the same file (the profile cache check above covers that).
   const flatBackup = makeCopy('repo-kept-flat-backup', 2, laneB);
@@ -489,10 +584,6 @@ try {
   fs.utimesSync(path.join(shipOldTime, 'godot/assets/ships/T4_11/T4_11.glb'), new Date(Date.UTC(1990, 0, 1)), new Date(Date.UTC(1990, 0, 1)));
   const edited = makeCopy('repo-kept-hand-edit', 2, laneB);
   write(path.join(edited, 'tracked.txt'), 'hand edit');
-  const localHistory = makeCopy('repo-kept-local-history', 2, laneB);
-  const unpushed = commit(path.join(localHistory, '.git'), 'local history for janitor', main);
-  git(['-C', localHistory, 'update-ref', 'refs/heads/main', unpushed]);
-  git(['-C', localHistory, 'update-ref', 'refs/heads/main', main]);
   const trashUntracked = makeCopy('repo-kept-untracked', 2, laneB);
   write(path.join(trashUntracked, 'notes.txt'), 'hand notes');
   const trashStaged = makeCopy('repo-kept-staged', 2, laneB);
@@ -503,19 +594,8 @@ try {
   write(path.join(invalidRepo, 'proof.txt'), 'unreadable checkout');
   const failedSalvage = makeCopy('repo-kept-failed-salvage', 2, laneB);
   makeCopy('nested', 2, failedSalvage);
-  for (const dir of [caches, localHistory, trashUntracked, trashStaged, wrongGen, invalidRepo, failedSalvage]) dateTree(dir, 26);
-  // Recent Git bookkeeping must affect neither the three-hour nor the one-day cutoff.
-  const oldCopies = [caches, localHistory];
-  for (const dir of oldCopies) {
-    dated(path.join(dir, '.git', 'index'), 1);
-    dated(path.join(dir, '.git', 'logs', 'HEAD'), 1);
-    const fetchHead = path.join(dir, '.git', 'FETCH_HEAD');
-    write(fetchHead, `${main}\t\tfixture main\n`);
-    dated(fetchHead, 1);
-  }
+  for (const dir of [trashUntracked, trashStaged, wrongGen, invalidRepo, failedSalvage]) dateTree(dir, 26);
   dateTree(edited, 8);
-  const laneNewest = makeCopy('repo-kept-newest', 30, laneB);
-  fs.utimesSync(laneNewest, new Date(2030, 0, 1), new Date(2030, 0, 1));
   const newLaneKeeps = ['board_e', 'board_f', 'board_g', 'board_h', 'board_i', 'board_j', 'board_k', 'board_l'].map(lane => {
     const dir = path.join(pc, lane, 'repo-kept-newest');
     write(path.join(dir, 'tracked.txt'), lane);
@@ -527,11 +607,6 @@ try {
   const activeOwned = scratch(temp, ownerName(302, 'b'), 4);
   const oldRetry = scratch(temp, ownerName(303, 'c'), 26);
   const freshRetry = scratch(temp, ownerName(304, 'd'), 4);
-  function markOwned(dir, hours, token = 'f'.repeat(32)) {
-    write(path.join(dir, ownerFile), token);
-    dated(path.join(dir, ownerFile), hours);
-    dated(dir, hours);
-  }
   const tokenOnly = scratch(temp, 'owned-tool-output', 4);
   // The Board keep list (issue 1180, Nov 20): an owned scratch that would otherwise go stays when listed by exact path.
   const boardKept = scratch(temp, ownerName(309, 'a'), 26);
@@ -618,7 +693,7 @@ try {
   relay(path.join(helperSibling, 'out', 'result.txt'));
   dateTree(helperSibling, 30);
   const helperNoOut = scratch(pc, 'opus904', 30);
-  // A relayed helper whose lease a helper_clone run holds: the janitor cannot take it, so the folder stays (Artoo, PR 1275).
+  // A helper with a relayed result and a stamped attempt below. Its held lease guards both checkout cleanup paths.
   const helperLeased = helperFolder('opus910', { 'out/result.txt': 'opus910 result relayed', '.voidsworn-run-active': '' });
   relay(path.join(helperLeased, 'out', 'result.txt'));
   makeCopy('repo', 2, helperLeased);
@@ -749,7 +824,6 @@ try {
     .map(name => scratch(pc, name, 26));
   never.push(jobLookalike, jobRecentRepo, relayCheckout);
   never.push(makeCopy('repo', 1, laneB), scratch(temp, 'ordinary-folder', 26), scratch(root, 'issue-910-out-of-scope', 26));
-  const lockPath = path.join(temp, 'voidsworn-runner-issue-302.lock');
   const work = path.join(pc, 'work217');
   function workCopy(issue, status, hours) {
     const run = path.join(work, `issue-${issue}-openai`, '20260102_031000');
@@ -778,26 +852,16 @@ try {
   never.push(previousBackup);
 
   function runJanitor(trigger = '', heldPath = lockPath, extra = {}) {
-    const command = `$lock = [IO.File]::Open($env:JANITOR_PROOF_LOCK, 'OpenOrCreate', 'ReadWrite', 'None'); ` +
-      `if ($env:JANITOR_PROOF_ACTIVE) { $active = [IO.File]::Open($env:JANITOR_PROOF_ACTIVE, 'Open', 'Read', 'None') }; ` +
-      `$helper = [IO.File]::Open($env:JANITOR_PROOF_HELPER, 'OpenOrCreate', 'ReadWrite', 'None'); ` +
-      `try { & $env:JANITOR_PROOF_SCRIPT ${trigger}; exit $LASTEXITCODE } finally { $lock.Dispose(); $helper.Dispose(); if ($active) { $active.Dispose() } }`;
-    return execute(windows ? 'powershell.exe' : 'pwsh',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], undefined,
-      { JANITOR_PROOF_SCRIPT: janitor, JANITOR_PROOF_LOCK: heldPath, PC_RUN_SCRATCH: '', PC_TEST_GH_DB: '',
-        JANITOR_PROOF_ACTIVE: activeMarker, JANITOR_PROOF_HELPER: path.join(helperLeased, '.voidsworn-run-active'), PC_TEST_JANITOR_NOW: fixtureNow.toISOString(),
-        PC_TEST_COMMAND_LINES: `fixture.exe --work "${legacyProcess}${path.sep}nested"\nfixture.exe ${legacyNear}-other`, ...extra }, janitorTimeout);
+    return scanJanitor(trigger, heldPath, {
+      JANITOR_PROOF_ACTIVE: activeMarker, JANITOR_PROOF_HELPER: path.join(helperLeased, '.voidsworn-run-active'),
+      PC_TEST_COMMAND_LINES: `fixture.exe --work "${legacyProcess}${path.sep}nested"\nfixture.exe ${legacyNear}-other`, ...extra
+    });
   }
   const recover = [localHistory, trashUntracked, trashStaged, workDirty];
   const remove = [caches, golden, parityLog, shipSuperseded, shipSupersededTwin, genSuperseded, shipNoTwin, genNoTwin, worktreeStale, oldOwned, oldRetry, tokenOnly, recordedFull, opus, helperRelayed,
     legacyOld, legacyIssue, legacyParity, legacyStage7, legacyLinked, ownedLinked, legacyNear, oldStage7, workClean, suffixRelayed, ...jobCheckoutsGone, ...recover];
   const preserve = [boardKept, worktreeLive, flatBackup, helperLeased, helperUnrelayed, helperLoose, helperSibling, helperShip, helperWorktree, helperNoOut, nestDirty, nestLocal, nestDirtyRepo, nestLocalRepo, shipJob, shipClone, jobKeptOut, playtest, jobRecent, jobWork, ...jobCheckoutsKept, legacyRecent, legacyLocked, legacyProcess, legacyLookalike, edited, laneNewest, wrongGen, shipNewer, shipMissing, shipOldTime, invalidRepo, goldenNotes, ...localWork, activeOwned, recordedActive, pathOnly, survivorBare,
     ...lookalikes, replaced, ...(windows ? [survivorCopied] : []), freshRetry, recent, recentOpus, invalidOwner, liveHelper, workLive, workLocked, workNew];
-  function decision(report, dir, word) {
-    const row = report.split(/\r?\n/).find(line => line.includes(`${dir} (`));
-    assert(row?.includes(word) && /\d+ bytes/.test(row), `missing ${word} and size for ${dir}: ${row || report}`);
-    return row;
-  }
   function checkoutSnapshot(dir) {
     const files = ['tracked.txt', '.git/index', '.git/logs/HEAD', '.git/FETCH_HEAD'];
     return files.map(file => {
@@ -806,21 +870,18 @@ try {
     });
   }
   for (const [file, hours] of buildTimes) dated(file, hours);
-  const beforeScan = oldCopies.map(checkoutSnapshot);
   const dry = runJanitor('--dry-run');
-  assert.deepEqual(oldCopies.map(checkoutSnapshot), beforeScan);
-  const secondDry = runJanitor();
-  assert.match(secondDry, /^janitor dry run at /m, 'no trigger must default to a preview');
   assert.deepEqual(oldCopies.map(checkoutSnapshot), beforeScan);
   for (const dir of oldCopies) {
     assert.equal(decision(secondDry, dir, 'would remove'), decision(dry, dir, 'would remove'));
   }
   for (const dir of remove) {
     decision(dry, dir, 'would remove');
-    assert(fs.existsSync(dir), `no-arg preview removed ${dir}`);
+    assert(fs.existsSync(dir), `dry-run preview removed ${dir}`);
   }
   for (const dir of newLaneKeeps) assert(dry.includes(`kept checkout retained (newest): ${dir} (`), `janitor skipped ${dir}`);
-  for (const dir of preserve) decision(dry, dir, dir.startsWith(temp + path.sep) || /[\\/](?:opus\d+|pt\d{4})[^\\/]*$/.test(dir) ? 'would keep' : (jobCheckoutsKept.includes(dir) ? 'retained' : 'kept'));
+  // Stamped attempts are decided independently, with no size decision for the parent job folder.
+  for (const dir of preserve.filter(dir => dir !== helperLeased)) decision(dry, dir, dir.startsWith(temp + path.sep) || /[\\/](?:opus\d+|pt\d{4})[^\\/]*$/.test(dir) ? 'would keep' : (jobCheckoutsKept.includes(dir) ? 'retained' : 'kept'));
   for (const dir of lookalikes) {
     assert.match(decision(dry, dir, 'would keep'), /name match without owner record/);
   }
@@ -856,7 +917,12 @@ try {
   assert.match(decision(dry, helperSibling, 'would keep'), /1 files outside out are not in a rebuildable checkout/);
   assert(dry.includes(`helper file outside out and outside a checkout: ${path.join(helperSibling, 'work.blend')} (`), 'working file is listed');
   assert.match(decision(dry, helperNoOut, 'would keep'), /no out folder to prove the results were relayed/);
-  assert.match(decision(dry, helperLeased, 'would keep'), /a helper run holds this folder's lease/);
+  const guardedAttempt = dir => path.join(dir, 'out_20261122_020202_2');
+  const assertAttemptGuards = report => {
+    assert(report.includes(`relayed results kept: ${guardedAttempt(relayGuarded[0])} (on the Board keep list)`));
+    assert(report.includes(`relayed results kept: ${guardedAttempt(helperLeased)} (a helper run holds this folder's lease)`));
+  };
+  assertAttemptGuards(dry);
   // Issue 1396: the checkout-only path, its record lines and its refusals.
   assert(dry.includes(`job relay: checkouts kept: ${relayAttempt} (results not relayed yet: board/pc-out-opus1396relay:out_20261122_010101_1: branch board/pc-out-opus1396relay (from the job name) is not on origin`), 'the dry run lists the relay proof refusal: ' + dry);
   assert(dry.includes(`job relay check exit 0 in ${path.join(pc, 'opus1396relay')}`), 'the head ran for the unguarded job');
@@ -928,11 +994,8 @@ try {
   assert.equal(rows.length, +total[2], 'one count per would-remove row: ' + rows.length + ' vs ' + total[2]);
   assert.equal(+total[1] - rows.reduce((a, b) => a + b, 0), sharedSize, 'the total adds the cross-folder file once');
   assert.deepEqual(fs.readdirSync(salvageRoot), ['earlier']);
-  // Issue 1396 (the first PC dry run ran 1 h 47 min unfinished): the time cap stops before the next folder and says where;
-  // a dry run never writes janitor_resume.txt; a resume file makes the job folders start at its name and wrap around.
+  // Issue 1396 (the first PC dry run ran 1 h 47 min unfinished): the time cap stops before the next folder and says where.
   const resumeFile = path.join(pc, 'janitor_resume.txt');
-  const ordinalTwin = scratch(pc, 'opus12110', 30);
-  const jobTimes = report => report.split(/\r?\n/).filter(l => l.startsWith('folder time: ' + pc + path.sep)).map(l => l.slice(13).replace(/ \d+ s$/, ''));
   const capDry = runJanitor('--dry-run', lockPath, { PC_JANITOR_CAP_SECONDS: '0' });
   assert.match(capDry, /time cap: stopped the temp folders at \S+ after \d+ s \(cap 0 s\); the next run starts there/);
   assert.match(capDry, /time cap: stopped the root folders at (?:opus|pt)\S* after \d+ s \(cap 0 s\); the next run starts there/);
@@ -941,25 +1004,8 @@ try {
   assert.match(capDry, /time cap: stopped the lane folders at \S+ after \d+ s \(cap 0 s\); the next run starts there/);
   assert(!/kept checkout (?:would remove|retained|removed)/.test(capDry), 'a capped run reaches no lane checkout: ' + capDry);
   assert(!fs.existsSync(resumeFile), 'a dry run never writes janitor_resume.txt');
-  // A fresh baseline with the same inventory as the resumed runs (Artoo on PR 1592: opus12110 is made after the first dry run).
-  const allJobs = jobTimes(runJanitor('--dry-run'));
-  assert(allJobs.includes(ordinalTwin), 'the baseline holds the new folder: ' + allJobs);
-  assert(allJobs.includes(path.join(pc, 'opus1396relay')) && allJobs.length > 5, 'every job folder has a folder time line in test mode: ' + allJobs);
-  write(resumeFile, 'root opus1396relay\r\n');
-  const resumed = jobTimes(runJanitor('--dry-run'));
-  assert.equal(resumed[0], path.join(pc, 'opus1396relay'), 'the job folders start at the resume name: ' + resumed);
-  assert.deepEqual([...resumed].sort(), [...allJobs].sort(), 'and wrap around to reach every job folder once');
-  assert.equal(read(resumeFile), 'root opus1396relay\r\n', 'a dry run leaves the resume file as it was');
-  // Review of PR 1592: one ordering for the walk and the lookup. Sort-Object put opus1211_run6 before opus12110 while the
-  // ordinal lookup judged it greater, so a cursor at opus12110 restarted at opus1211_run6.
-  write(resumeFile, 'root opus12110\r\n');
-  const resumedAt = jobTimes(runJanitor('--dry-run'));
-  assert.equal(resumedAt[0], ordinalTwin, 'an exact resume name starts there: ' + resumedAt);
-  assert.deepEqual([...resumedAt].sort(), [...allJobs].sort());
-  fs.rmSync(resumeFile);
   const live = runJanitor('--low-space');
   assert(!fs.existsSync(resumeFile), 'a run that reached every folder leaves no resume file');
-  const janitorLogName = /^janitor_\d{8}-\d{4}-[0-9a-f]{32}\.txt$/;
   const reportFile = fs.readdirSync(pc).find(name => janitorLogName.test(name));
   assert(reportFile && read(path.join(pc, reportFile)).includes('all done'));
   for (const dir of remove) {
@@ -973,7 +1019,8 @@ try {
   }
   assert(live.includes(`job relay: checkouts kept: ${relayAttempt} (`) && live.includes(`job relay check exit 0 in ${path.join(pc, 'opus1396relay')}`), 'the live run runs the relay proof and keeps an unrelayed checkout: ' + live);
   assert(live.includes(`job relay checkouts kept in ${relayGuarded[0]} (kept: on the Board keep list)`) && live.includes(`job relay checkouts kept in ${relayGuarded[1]} (a helper run holds this folder's lease)`), 'guards hold in the live run too');
-  for (const dir of relayGuarded) assert(fs.existsSync(path.join(dir, 'out_20261122_020202_2', 'new', 'godot', 'project.godot')), `guarded checkout stays in ${dir}`);
+  assertAttemptGuards(live);
+  for (const dir of relayGuarded) assert(fs.existsSync(path.join(guardedAttempt(dir), 'new', 'godot', 'project.godot')), `guarded checkout stays in ${dir}`);
   // The missing-lease case (Artoo on PR 1592): the live run created and held a lease in each folder that had none, so a
   // helper_clone start (OpenOrCreate, no sharing) during the removal would have stopped instead of overlapping.
   for (const dir of [jobKeptOut, playtest]) assert(fs.existsSync(path.join(dir, '.voidsworn-run-active')), `live run took no lease in ${dir}`);
@@ -1024,6 +1071,7 @@ try {
   fs.rmSync(resumeFile);
   assert(fs.existsSync(failedSalvage));
   const historyBackup = path.join(salvageRoot, 'board_b_repo-kept-local-history', 'salvage.bundle');
+  fs.mkdirSync(board);
   const restored = makeCopy('restored', 2);
   git(['-C', restored, 'bundle', 'verify', historyBackup]);
   git(['-C', restored, 'fetch', '-q', historyBackup, `refs/salvage/${unpushed}`]);
@@ -1041,10 +1089,16 @@ try {
   markOwned(nightly, 4);
   assert.match(runJanitor('--low-space'), /janitor skipped: hourly allowance already used/);
   assert(fs.existsSync(nightly));
+  console.log('PASS janitor: dry and live decisions, retained edits and history, issue locks, age, and safe paths');
+}
+
+function checkJanitorSchedule() {
+  const pc = path.dirname(flag);
+  fs.mkdirSync(pc, { recursive: true });
   const nightTemp = path.join(root, 'night-temp');
   const nightVt = path.join(root, 'night-profile', 'Downloads', 'voidsworn_test');
   fs.mkdirSync(nightTemp);
-  const nightRun = now => runJanitor('--nightly', lockPath, {
+  const nightRun = now => scanJanitor('--nightly', lockPath, {
     PC_TEST_JANITOR_NOW: now, PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
   fs.mkdirSync(nightVt, { recursive: true });
@@ -1054,87 +1108,108 @@ try {
   assert.match(nightRun('2026-11-19T09:00:00Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor skipped: nightly allowance already used/);
-  // Issue 1907: a solo timing leaves the nightly date and the hourly allowance available for a retry.
+  // Issue 3192 (replaces issue 1907's deferral): removing files does not need the GPU. A solo claim no longer defers any
+  // run or pass; the janitor notes it, drops to idle priority and spends its allowance like any other run.
   const nightLock = path.join(nightVt, 'janitor.lock');
-  const previousAdmission = read(nightLock);
   const soloPath = path.join(nightVt, 'gpu_solo');
   const soloClaim = '{"token":"t","issue":"bench","pid":1,"mode":"solo"}\n';
   const slotPath = path.join(nightVt, 'gpu_slot_2');
   const sharedClaim = '{"token":"u","issue":"render","pid":2,"mode":"shared"}\n';
-  const deferral = 'deferred nightly: a GPU solo claim is active';
+  const soloNote = /^GPU solo claim active: cleanup continues at .*; heavy Git upkeep waits for a run without one/m;
   write(soloPath, soloClaim);
-  assert(nightRun('2026-11-20T09:30:00Z').includes(deferral));
+  const soloNight = nightRun('2026-11-20T09:30:00Z');
+  assert.match(soloNight, soloNote);
+  assert.doesNotMatch(soloNight, /deferred nightly|disk scans: a GPU solo claim/);
+  assert.match(soloNight, /^all done$/m, 'a solo claim does not stop the nightly run');
+  assert.match(read(nightLock), / 20261120$/, 'the run spent the nightly allowance');
   const janitorLogLines = () => fs.readdirSync(nightVt).filter(name => janitorLogName.test(name))
     .flatMap(name => read(path.join(nightVt, name)).split(/\r?\n/));
-  assert.equal(janitorLogLines().filter(line => line === deferral).length, 1, 'the nightly deferral is saved once');
-  assert.match(runJanitor('--low-space', lockPath, {
-    PC_TEST_JANITOR_NOW: '2026-11-20T09:30:00Z', PC_RUN_TEMP: nightTemp,
-    JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
-  }), /deferred low-space disk scans: a GPU solo claim is active/m);
-  assert.equal(read(nightLock), previousAdmission, 'the solo claim spends neither allowance');
+  assert(janitorLogLines().some(line => soloNote.test(line)), 'the solo note is saved to the janitor log');
+  assert.match(nightRun('2026-11-20T09:45:00Z'), /janitor skipped: nightly allowance already used/);
   write(soloPath, '');
   write(slotPath, sharedClaim);
-  assert.match(nightRun('2026-11-20T09:45:00Z'), /^all done$/m, 'a shared claim allows the same-night retry');
-  assert.match(read(nightLock), / 20261120$/);
   assert.match(nightRun('2026-11-20T10:00:00Z'), /janitor skipped: nightly allowance already used/);
   write(slotPath, '');
-  // --after-job logs GPU deferrals and still checks TEMP during shared GPU work.
+  // --after-job runs every pass during solo and shared GPU work alike.
   const afterTime = seconds => new Date(fixtureNow.getTime() + seconds * 1000).toISOString();
-  const afterJob = seconds => runJanitor('--after-job', lockPath, {
+  const afterJob = seconds => scanJanitor('--after-job', lockPath, {
     PC_TEST_JANITOR_NOW: afterTime(seconds), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
   write(soloPath, soloClaim);
   write(path.join(nightVt, 'gpu_slot_1'), '');
   const sharedScratch = scratch(nightTemp, 'issue-311-gpu-shared', 4);
   markOwned(sharedScratch, 4);
-  assert.match(afterJob(0), /deferred after-job disk scans: a GPU solo claim is active/);
-  assert(fs.existsSync(sharedScratch), 'solo timing defers TEMP cleanup too');
+  const soloAfter = afterJob(0);
+  assert.match(soloAfter, soloNote);
+  assert.match(soloAfter, /time: job folders done/, 'a solo claim does not defer the job-folder pass');
+  assert(!fs.existsSync(sharedScratch), 'a solo claim does not defer TEMP cleanup');
   write(soloPath, '');
   write(slotPath, sharedClaim);
   const legacyJob = path.join(nightVt, 'opus311legacy');
   const legacyRepos = [path.join(legacyJob, 'repo'), path.join(legacyJob, 'out', 'run_old', 'repo')];
   for (const repo of legacyRepos) fs.mkdirSync(repo, { recursive: true });
-  const inventory = runJanitor('--dry-run', lockPath, {
+  const inventory = scanJanitor('--dry-run', lockPath, {
     PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
   for (const repo of legacyRepos) assert(inventory.includes(`legacy job repo (inventory only): ${repo}`), inventory);
-  const sharedRun = afterJob(1);
-  assert.match(sharedRun, /deferred after-job job-folder pass: a GPU claim is active/);
-  assert(!sharedRun.includes(legacyJob), 'shared GPU work defers the job-folder pass');
-  assert(!fs.existsSync(sharedScratch), 'shared GPU work allows TEMP cleanup');
-  assert(janitorLogLines().includes('deferred after-job job-folder pass: a GPU claim is active'), 'the deferral is saved to the janitor log');
+  const sharedRun = afterJob(3602);
+  assert.match(sharedRun, /time: job folders done/, 'shared GPU work does not defer the job-folder pass');
+  assert.doesNotMatch(sharedRun, /deferred after-job|GPU solo claim active/);
   write(slotPath, '');
-  assert.match(afterJob(1800), /janitor skipped: hourly allowance already used/, 'once an hour');
-  assert.match(runJanitor('--low-space', lockPath, {
-    PC_TEST_JANITOR_NOW: afterTime(2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
+  assert.match(afterJob(3602 + 1800), /janitor skipped: hourly allowance already used/, 'once an hour');
+  assert.match(scanJanitor('--low-space', lockPath, {
+    PC_TEST_JANITOR_NOW: afterTime(3602 + 2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   }), /janitor skipped: hourly allowance already used/, 'the low-space trigger shares the hour');
-  assert.match(afterJob(3602), /time: job folders done/, 'empty claim files: the next admitted run checks job folders');
+  assert.match(afterJob(7204), /time: job folders done/, 'the next admitted run checks job folders');
   const heldLock = path.join(nightVt, 'janitor.lock');
-  assert.match(runJanitor('--after-job', heldLock, {
+  assert.match(scanJanitor('--after-job', heldLock, {
     PC_TEST_JANITOR_NOW: afterTime(10800), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   }), /janitor lock in use or unavailable/, 'a busy janitor lock skips cleanup');
   if (windows) {
     const inUse = scratch(temp, 'issue-309-in-use', 4);
     markOwned(inUse, 4);
     const heldFile = path.join(inUse, 'nested', 'proof.txt');
-    decision(runJanitor('--live', heldFile), inUse, 'kept');
+    decision(scanJanitor('--live', heldFile), inUse, 'kept');
     assert.equal(read(heldFile), 'issue-309-in-use');
   }
   const pausedTemp = scratch(temp, 'issue-310-pause', 4);
   markOwned(pausedTemp, 4);
   write(flag, 'GPU not cleared: paused by the Board at 12:30');
-  assert.match(runJanitor('--live'), /janitor skipped during the PC pause/);
+  assert.match(scanJanitor('--live'), /janitor skipped during the PC pause/);
   assert(fs.existsSync(pausedTemp));
-  console.log('PASS janitor: dry and live decisions, retained edits and history, issue locks, age, safe paths, and the automatic rate limit');
-} catch (error) {
-  // Print the check failure before teardown so a Windows sharing error cannot hide it.
-  console.error(error);
-  process.exitCode = 1;
-} finally {
-  for (const dir of fs.readdirSync(path.join(root, 'temp'), { withFileTypes: true })) {
-    const locked = path.join(root, 'temp', dir.name, 'nested', 'sandbox-owned');
-    if (fs.existsSync(locked)) fs.chmodSync(locked, 0o755);
+  console.log('PASS janitor schedule: resume, GPU deferrals, pause, locks, and the automatic rate limit');
+}
+
+const suites = {
+  'janitor cleanup': [checkJanitorCleanup],
+  'runner cleanup': [proveChecksScratch, checkRunnerCleanup],
+  'runner setup': [initMirror, checkProfileCache, checkSandboxAcl, checkSandboxHandoffTargets],
+  'janitor schedule': [checkJanitorResume, checkJanitorSchedule]
+};
+if (isMainThread) {
+  // Each suite owns its TEMP, profile, and locks. Only scans that check the same state run in order.
+  Promise.all(Object.keys(suites).map(suite => new Promise(resolve => {
+    const worker = new Worker(__filename, { workerData: suite });
+    worker.on('error', error => console.error(`${suite}:`, error));
+    worker.on('exit', resolve);
+  }))).then(codes => {
+    if (codes.some(code => code !== 0)) process.exitCode = 1;
+    else console.log('PASS runner cleanup and janitor fixtures');
+  });
+} else {
+  try {
+    fs.mkdirSync(temp);
+    for (const check of suites[workerData]) timed(check.name, check);
+  } catch (error) {
+    // Print the check failure before teardown so a Windows sharing error cannot hide it.
+    console.error(error);
+    process.exitCode = 1;
+  } finally {
+    for (const dir of fs.readdirSync(temp, { withFileTypes: true })) {
+      const locked = path.join(temp, dir.name, 'nested', 'sandbox-owned');
+      if (fs.existsSync(locked)) fs.chmodSync(locked, 0o755);
+    }
+    // Lane A exhausted the old 600 ms retry window. Six 100 ms backoff steps allow up to 2.1 s on a busy path.
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
   }
-  // Lane A exhausted the old 600 ms retry window. Six 100 ms backoff steps allow up to 2.1 s on a busy path.
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
 }

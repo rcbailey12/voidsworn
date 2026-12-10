@@ -1,0 +1,21 @@
+SHADOW FLOOR PROBE (issue 3020, cloud direction check, lavapipe Forward+)
+before view 0: ambient 0.0250 fill 0.0470 key 6.90 blur 1.00
+before v0 | O1_37 station (sphere stand-in) | pixels 8601 | pure black 0.0% | darkest third mean 51.5 | top tenth mean 191.7 | whole mean 129.1
+before v0 | H10 Meridian turret well | pixels 5641 | pure black 0.0% | darkest third mean 11.7 | top tenth mean 147.5 | whole mean 65.5
+before v0 | C14s Corsair stern slots | pixels 5587 | pure black 11.3% | darkest third mean 8.9 | top tenth mean 100.8 | whole mean 47.1
+before v0 | I15 Glasswright pearl | pixels 7422 | pure black 0.0% | darkest third mean 99.7 | top tenth mean 196.7 | whole mean 154.3
+after view 0: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60
+after v0 | O1_37 station (sphere stand-in) | pixels 8601 | pure black 0.0% | darkest third mean 73.7 | top tenth mean 192.8 | whole mean 137.9
+after v0 | H10 Meridian turret well | pixels 5641 | pure black 0.0% | darkest third mean 33.0 | top tenth mean 149.7 | whole mean 77.5
+after v0 | C14s Corsair stern slots | pixels 5587 | pure black 0.0% | darkest third mean 17.6 | top tenth mean 102.7 | whole mean 52.6
+after v0 | I15 Glasswright pearl | pixels 7422 | pure black 0.0% | darkest third mean 115.6 | top tenth mean 198.2 | whole mean 161.1
+before view 1: ambient 0.0250 fill 0.0470 key 6.90 blur 1.00
+before v1 | O1_37 station (sphere stand-in) | pixels 17333 | pure black 0.0% | darkest third mean 4.6 | top tenth mean 155.6 | whole mean 25.0
+before v1 | H10 Meridian turret well | pixels 7843 | pure black 0.0% | darkest third mean 2.9 | top tenth mean 162.2 | whole mean 66.1
+before v1 | C14s Corsair stern slots | pixels 5229 | pure black 9.1% | darkest third mean 0.8 | top tenth mean 154.9 | whole mean 40.9
+before v1 | I15 Glasswright pearl | pixels 4175 | pure black 0.0% | darkest third mean 7.2 | top tenth mean 101.9 | whole mean 17.7
+after view 1: ambient 0.2760 fill 0.2208 key 6.90 blur 1.60
+after v1 | O1_37 station (sphere stand-in) | pixels 17333 | pure black 0.0% | darkest third mean 38.3 | top tenth mean 159.2 | whole mean 55.9
+after v1 | H10 Meridian turret well | pixels 7843 | pure black 0.0% | darkest third mean 28.9 | top tenth mean 164.9 | whole mean 81.5
+after v1 | C14s Corsair stern slots | pixels 5229 | pure black 0.0% | darkest third mean 10.8 | top tenth mean 156.6 | whole mean 49.1
+after v1 | I15 Glasswright pearl | pixels 4175 | pure black 0.0% | darkest third mean 49.2 | top tenth mean 115.2 | whole mean 57.4

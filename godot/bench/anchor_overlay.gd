@@ -1,6 +1,7 @@
 extends RefCounted
 # Issue 2861. Diagnostic only. Draw a faint x-ray marker below its bright, depth-tested pass.
 const PROBE := preload("res://tools/ci/placement_probe.gd")
+const WORLD_ROOT := preload("res://tools/ci/world_root.gd")
 const PICTURE := preload("res://tools/picture_provenance.gd")
 const SV := preload("res://render/ship_view.gd")
 const CELL := Vector2i(640, 300)
@@ -30,7 +31,9 @@ void fragment() {
 """
 
 
-func capture(bench) -> String:
+# Private preview callers supply a roster after checking the cache against their GLB receipts.
+# The public bench still requires all six installed pilots, exactly once.
+func capture(bench, pilots: Dictionary = PROBE.PILOTS) -> String:
 	if bench.headless:
 		return "anchor overlays need a renderer"
 	var out: String = str(bench.args.get("anchor-out", bench.out.path_join("anchors")))
@@ -38,8 +41,8 @@ func capture(bench) -> String:
 		return "cannot create anchor sheet directory " + out
 	var rows: Array = bench.cfg.get("rows", [])
 	var codes: Array = rows.map(func(row): return str(row.get("code", "")))
-	if codes.size() != PROBE.PILOTS.size() or not PROBE.PILOTS.keys().all(func(code): return codes.count(code) == 1):
-		return "anchor rows must name each installed pilot exactly once"
+	if codes.size() != pilots.size() or not pilots.keys().all(func(code): return codes.count(code) == 1):
+		return "anchor rows must name each requested pilot exactly once"
 	# JSON numbers load as floats, so compare as ints.
 	if (bench.cfg.get("cameras", []) as Array).map(func(c): return int(c)) != CAMS:
 		return "anchor rows need cameras 26, 60 and 170"
@@ -57,12 +60,12 @@ func capture(bench) -> String:
 	var bright := _marker_material(false)
 	for code: String in codes:
 		bench._clear()
-		var spec: Array = PROBE.PILOTS[code]
+		var spec: Array = pilots[code]
 		var view: SV = bench._ship("P", spec[0], spec[1], Vector3.ZERO, 0, code)
 		var ship = bench.fx.ship("P")
-		if view == null or ship == null or not PROBE.game_sized(ship, code):
+		if view == null or ship == null or not WORLD_ROOT.at_game_size(ship, WORLD_ROOT.game_length(code, spec[1])):
 			canvas.queue_free()
-			return "no game-sized installed pilot " + code
+			return "no game-sized pilot " + code
 		view.set_fallback_drive(0.0)  # The held bench view does not run its usual hide-fallback update.
 		var surface := PROBE.hull_surface(ship)
 		if surface.faces.is_empty():
@@ -73,6 +76,7 @@ func capture(bench) -> String:
 		var markers := _markers(ship, view)
 		var off_hull := 0
 		var lights := 0
+		var outside: Array[Dictionary] = []
 		var frame_xf: Transform3D = ship.xf()
 		for mark: Dictionary in markers:
 			var distance := PROBE.point_distance(surface, mark.p, frame_xf)
@@ -83,6 +87,8 @@ func capture(bench) -> String:
 			off_hull += int(off)
 			lights += int(mark.kind == "light")
 			mark["callout"] = "%s %.3f u" % [mark.kind, distance] if off else ""
+			if off:
+				outside.append({"kind": mark.kind, "distance": distance, "world": [mark.p.x, mark.p.y, mark.p.z]})
 			var dot := _dot(overlay, quad, faint, mark, off, 0.28)
 			_dot(dot, quad, bright, mark, off, 1.0)
 			mark["dot"] = dot
@@ -131,13 +137,15 @@ func capture(bench) -> String:
 			var panel_origin := Vector2i((i % 2) * CELL.x, (i / 2) * CELL.y)
 			sheet.blit_rect(bench._crop(frame, crop, CELL), Rect2i(Vector2i.ZERO, CELL), panel_origin)
 		var name := code + "_anchors.png"
-		var saved := preload("res://tools/picture_provenance.gd").save_png(sheet, out.path_join(name), PICTURE.capture_stage(), true)
+		var stage := PICTURE.capture_stage() if pilots == PROBE.PILOTS else "pre-merge capture"
+		var saved := preload("res://tools/picture_provenance.gd").save_png(sheet, out.path_join(name), stage, true)
 		if saved != OK:
 			canvas.queue_free()
 			return "could not save " + name
 		bench._log("%s: %s" % [code, summary])
 		bench.report.stills.append({"part": "anchors", "id": code, "code": code, "file": name,
-			"cameras": CAMS, "views": PANELS, "marks": markers.size(), "off_hull": off_hull, "light_marks": lights})
+			"cameras": CAMS, "views": PANELS, "marks": markers.size(), "off_hull": off_hull,
+			"outside": outside, "light_marks": lights})
 	canvas.queue_free()
 	return ""
 
@@ -163,7 +171,10 @@ func _markers(ship, view: SV) -> Array[Dictionary]:
 	for turret: Dictionary in ship.hull.turrets:
 		var pivot: Node3D = turret.node
 		if is_instance_valid(pivot):
-			marks.append({"kind": "turret", "ink": "mount", "p": pivot.global_position})
+			# Issue 3018: a grown flank sac's pivot is its rotation centre inside the body by design. Measure it where
+			# export7 seats its FX on the crown skin (skin_contact, in the pivot's own frame), not at the pivot.
+			var at: Vector3 = pivot.to_global(turret["contact"]) if turret.has("contact") else pivot.global_position
+			marks.append({"kind": "turret", "ink": "mount", "p": at})
 	var jets := {}
 	for kind in ["retro", "aft", "side", "couple", "lift"]:
 		for side in [-1.0, 1.0]:

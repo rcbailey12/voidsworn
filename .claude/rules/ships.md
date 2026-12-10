@@ -65,7 +65,7 @@ housing, barrel and muzzle), never a shared silhouette; a gun in another weapon'
 Ryan on the Hullbreakers: "let's get rid of the chains randomly around the ship. There's no purpose" and "a gun directly
 behind the rocket pods on a16 ... seems like it conflicts"; on Eclipse: "their turrets look the same as hullbreakers" (R221).
 Set: Ryan, Nov 12 (R221). Parts carry the hull's detail density: triangles and edge features per square unit, per part
-type, within 25 percent of the hull's, reported on every sheet (R224: "They also just look smoother and less detailed, maybe
+type, at least the hull's (R555: a part may be more detailed than the hull, never less), reported on every sheet (R224: "They also just look smoother and less detailed, maybe
 slightly less poly than the rest of the ship").
 
 ## 5. Ship build pipeline
@@ -80,12 +80,12 @@ identity (mass, outline from above, character, palette, where the big features s
 object, takes guns from the hull's Godot rules table slots as batteries that make sense, carries every tier and change of height the
 picture shows, and lists every change on the sheet. Why: "Use it to guide, not the very final exact design" (R207); "The guns
 look randomly placed and don't make sense... the builds look like square blocks basically" and "The concept should inform and
-guide but it's not a final play by play guide" (R213). Set: Ryan, Nov 11. Ids: R25 (concepts are inspiration), R207, R213.
+guide but it's not a final play by play guide" (R213). Set: Ryan, Nov 11. Ids: R25 (concepts are inspiration), R207, R213. The silhouette and look follow the concept; structure and logic are the builder's (R337: "very far from the concepts... looks pretty bad"; settled R569).
 The Board is the final designer and director (R233). Muse supplies written design and research; Codex makes concept pictures
 (R451). Between an accepted concept and the build the Board makes
 the design calls, family distinctness included (a class that reads as a small copy of another class from above is changed in
 the build), lists them on the sheet and shows Ryan the result instead of asking first. Ryan's picks of concepts and his
-verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Nov 24 (R451).
+verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Nov 24 (R451). The Board decides how; Ryan sees the final look of every ship before its rebake (R547), and docs/RYANS_BAR.md says what good means (R569).
 
 5.3 **The settled build method is binding** (docs/playbooks/ships.md section 0; docs/ship_pipeline/RECIPE.md): the hull designed
 on the approved build sheet (5.1, 5.2), which the recipe builds as it is and never traces again (issue 592), with the stage 2
@@ -102,7 +102,7 @@ with modeled interior modules (ribbed decks, framed arch bulkheads, cylindrical 
 and bone struts, collared crystal waveguides), UV-mapped to a shared per-faction interior trim atlas (`albedo`, `normal`, `orm`,
 optional `emission`, supported by `tools/recipe/export7.py`) and verified by a build-sheet cutaway render while staying 0 px
 clean on `surface_check.py`. Glasswright thick panes (`kits/ithar/hull.py` mosaic_core) carry the smoked lining
-(`gw_smoke`, walls at most 0.11) on their inner face, so a cut shows dark glass, not the bright mosaic (R427 Wave 0). Glasswright insides are pale pearl glass, not dark: their own wall ceiling (`wall_max` 0.45 in faction_looks.json ithar interior) replaces the 0.11 one, and the light cores and room crystals glow amber, violet and green inside the area light budget (Ryan, Nov 24 2026: dark grey "will look extremely odd as wreckage"; his pick "Pearl glass with glowing colour"). Hulls built before this rule rely on the runtime Wounds V2 triplanar interior shader and breach-mouth
+(`gw_smoke`, walls about 0.11, a sheet warning per R555) on their inner face, so a cut shows dark glass, not the bright mosaic (R427 Wave 0). Glasswright insides are pale pearl glass, not dark: their own wall value (`wall_max` 0.45, a sheet warning per R555 in faction_looks.json ithar interior) replaces the 0.11 one, and the light cores and room crystals glow amber, violet and green inside the area light budget (Ryan, Nov 24 2026: dark grey "will look extremely odd as wreckage"; his pick "Pearl glass with glowing colour"). Hulls built before this rule rely on the runtime Wounds V2 triplanar interior shader and breach-mouth
 3D dressing (issue 1741) or, for legacy hollow hulls, the game-side interior fallback (issue 167). Why: "the broken open pieces
 are visibly empty" (R98); "so we don't run into the issues of before with just empty looking husks" (R209); "I think it's
 better to be comprehensive with internal if we can without performance issues" (R215); auditing all 45 ships under R416 showed
@@ -169,10 +169,11 @@ gun reads as sliced, a torn plate as blown apart (R186, "blown apart, never slic
 of the broken A16 as big flat squares (Ryan, Nov 12, issue 600). Set: Board, Nov 12 (R226; insides added from Ryan's eye,
 issue 600). Ids: ships-2c.
 
-5.18 **The ship detail standard: textures by size, AO and LODs on import, one authored look, full hard points.** For every
+5.18 **The ship detail standard: textures by size (as floors, never ceilings, R555), AO and LODs on import, one authored look, full hard points.** For every
 ship from now on: (1) stage 7 exports maps by the ship's length band, flagships and battleships (length 21 and up) at 4096
-(stage 5 already bakes 4096), cruisers, carriers, destroyers and frigates (6.5 to 16.5) at 2048, strike craft (1.6) at 1024
-(issue 1680); (2) every hull gets a calibrated `ao_light_affect` (never Godot's default 0.0; per faction in look.gd READ, 0.35
+(stage 5 bakes 4096 by default, larger when the ship json sets `bake_res`; a map above 4096 adds its VRAM to the scene total, which stays inside the 16 GB card, RULEBOOK 3.4), cruisers, carriers, destroyers and frigates (6.5 to 16.5) at 2048, strike craft (1.6) at 1024
+(issue 1680; R555, Ryan Dec 6 2026: these are minimums, any ship may go larger, cruisers and destroyers 4096 included; R554: a shared faction trim sheet plus one small per-ship mask is piloted on V16_37 and I15_11 only and may
+break these bands; the fleet standard changes only after Ryan sees that pilot); (2) every hull gets a calibrated `ao_light_affect` (never Godot's default 0.0; per faction in look.gd READ, 0.35
 to 0.55, Glasswrights 0.2) and automatic Godot mesh LODs on import (issues 1678, 1679); (3) each faction's paint stack moves
 to `authored_look = 1`, calibrated to the one battle light rig, the next time that faction is baked or repainted, and its
 look.gd READ albedo lift (Navy 0.4x, Eclipse 2.2x and the rest) retires with it; (4) every new destroyer and larger carries

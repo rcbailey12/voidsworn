@@ -1,0 +1,81 @@
+{
+  "source_commit": "95bdfebee737e2235df2b768f4a28ae4053a142b",
+  "source_dirty": true,
+  "source_diff_sha256": "fd448f6389d7a9a2d9aefa3db9a253b7c6eb6e112a3eed6e58341dfa6dce9310",
+  "source_dirty_files": {
+    "docs/ship_pipeline/detail_floors.md": "11c958d8afebb79c7bc07fd0cf1a726de5a07cca",
+    "tools/blender/build_sheets/kit.py": "902c7b7f588cec7ef76f1b42eb716ad7f22e13a5",
+    "tools/blender/build_sheets/ships/deathless_E15.py": "1edd3cf839a59ae8ee432e02076c01daad188746",
+    "tools/blender/kits/eclipse/stack.py": "cc865c21abdf8ae115f912397b9151df447878d7",
+    "tools/recipe/detail_check.py": "e12ad5355284383148c96a0ecd87cf9693cebc40",
+    "tools/recipe/ships/deathless_E15.json": "8705bf2b0f5f91f3555178f3475c3d8134223153",
+    "tools/recipe/test/detail_check_selftest.py": "7124a0b243abdcb0370797b28f122c86093ec92a"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15_r20_c26_midship_native.png",
+  "date": "2026-12-08T10:53:55Z",
+  "sources": [
+    {
+      "source_commit": "95bdfebee737e2235df2b768f4a28ae4053a142b",
+      "source_dirty": true,
+      "source_diff_sha256": "fd448f6389d7a9a2d9aefa3db9a253b7c6eb6e112a3eed6e58341dfa6dce9310",
+      "source_dirty_files": {
+        "docs/ship_pipeline/detail_floors.md": "11c958d8afebb79c7bc07fd0cf1a726de5a07cca",
+        "tools/blender/build_sheets/kit.py": "902c7b7f588cec7ef76f1b42eb716ad7f22e13a5",
+        "tools/blender/build_sheets/ships/deathless_E15.py": "1edd3cf839a59ae8ee432e02076c01daad188746",
+        "tools/blender/kits/eclipse/stack.py": "cc865c21abdf8ae115f912397b9151df447878d7",
+        "tools/recipe/detail_check.py": "e12ad5355284383148c96a0ecd87cf9693cebc40",
+        "tools/recipe/ships/deathless_E15.json": "8705bf2b0f5f91f3555178f3475c3d8134223153",
+        "tools/recipe/test/detail_check_selftest.py": "7124a0b243abdcb0370797b28f122c86093ec92a"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "E15_r20_CPU_c26.png",
+      "source_commit": "95bdfebee737e2235df2b768f4a28ae4053a142b",
+      "source_dirty": true,
+      "source_diff_sha256": "fd448f6389d7a9a2d9aefa3db9a253b7c6eb6e112a3eed6e58341dfa6dce9310",
+      "stage": "cloud direction check",
+      "date": "2026-12-08T10:53:40Z",
+      "image_sha256": "efa858bb4d10e86fe62ad1edbfa2e8ab6d367e9fdfce0fd997b09ee3c695dbb9",
+      "sources": [
+        {
+          "source_commit": "95bdfebee737e2235df2b768f4a28ae4053a142b",
+          "source_dirty": true,
+          "source_diff_sha256": "fd448f6389d7a9a2d9aefa3db9a253b7c6eb6e112a3eed6e58341dfa6dce9310",
+          "source_dirty_files": {
+            "docs/ship_pipeline/detail_floors.md": "11c958d8afebb79c7bc07fd0cf1a726de5a07cca",
+            "tools/blender/build_sheets/kit.py": "902c7b7f588cec7ef76f1b42eb716ad7f22e13a5",
+            "tools/blender/build_sheets/ships/deathless_E15.py": "1edd3cf839a59ae8ee432e02076c01daad188746",
+            "tools/blender/kits/eclipse/stack.py": "cc865c21abdf8ae115f912397b9151df447878d7",
+            "tools/recipe/detail_check.py": "e12ad5355284383148c96a0ecd87cf9693cebc40",
+            "tools/recipe/ships/deathless_E15.json": "8705bf2b0f5f91f3555178f3475c3d8134223153",
+            "tools/recipe/test/detail_check_selftest.py": "7124a0b243abdcb0370797b28f122c86093ec92a"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    418,
+    342,
+    467
+  ],
+  "strip_size": [
+    342,
+    49
+  ],
+  "strip_sha256": [
+    "2a6679b83119cca9b12f2c1a4bd2732bf2932e63772ad3970d244832fa5aed93"
+  ],
+  "stamp_template_sha256": "2a6679b83119cca9b12f2c1a4bd2732bf2932e63772ad3970d244832fa5aed93",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAVYAAAAxCAIAAAAOSxaCAAAAs0lEQVR4nO3UQQEAEADAQJQggP4ZxfDYXYK9Ns++A6havwOAnywA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwA0iwARtkDJacAtdtcUGUAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "23bbf139c819a83eea5c54ce1959c4e852f5dbc90182eb47aeb569697325d188"
+}

@@ -5,7 +5,7 @@
 //   A. the Codex build model named in a doc differs from the one pin (CODEX_MODEL in tools/pc/codex_issue.bat);
 //   B. a Codex lane count or lane range differs from facts.json;
 //   C. LOOP.md or a LATEST file does not follow the Board log format;
-//   D. a line in LOOP.md "The seats" holds a seat OFF or paused past a date, or a ruling or RULEBOOK expiry has passed;
+//   D. a line in LOOP.md "The seats" or HANDOFF.md section 0 holds a seat OFF or paused past a date, or a ruling or RULEBOOK expiry has passed;
 //   E. a FINDINGS row from R281 on says it overrides, replaces or supersedes R<n>, and R<n>'s status cell does
 //      not say SUPERSEDED (RULEBOOK 0.10). From R537 on, this also covers narrowing and qualified replacements;
 //   F. a workflow stops delegating push routing, a branch prefix is missing from RULEBOOK 2.4, or a seat label
@@ -98,6 +98,18 @@ function loopSection(text, heading) {
   return { body, offset: text.slice(0, start).split('\n').length - 1 };
 }
 
+function checkSeatDates(file, body, offset, today) {
+  const fails = [];
+  body.split('\n').forEach((line, i) => {
+    if (!/\b(OFF|off|paused|pause)\b/.test(line)) return;
+    for (const m of line.matchAll(/\b(?:until|till|reset|refresh)\b[^.;]{0,60}?\b(?:about |around )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})\b/g)) {
+      const when = new Date(Date.UTC(today.getUTCFullYear(), MONTHS[m[1].toLowerCase()], Number(m[2])));
+      if (when < today) fails.push('D ' + file + ':' + (offset + i + 1) + ' holds a seat "' + m[0].slice(0, 60) + '"; that date has passed: rewrite the seat line from the live state');
+    }
+  });
+  return fails;
+}
+
 function checkLoop(root, today) {
   const fails = [];
   let loop;
@@ -106,13 +118,12 @@ function checkLoop(root, today) {
   } catch (error) { return ['C ' + error.message]; }
   try { readLatest(root); } catch (error) { fails.push('C ' + error.message); }
   const { body, offset } = loopSection(unquote(loop), 'The seats');
-  body.split('\n').forEach((line, i) => {
-    if (!/\b(OFF|off|paused|pause)\b/.test(line)) return;
-    for (const m of line.matchAll(/\b(?:until|till|reset|refresh)\b[^.;]{0,60}?\b(?:about |around )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})\b/g)) {
-      const when = new Date(Date.UTC(today.getUTCFullYear(), MONTHS[m[1].toLowerCase()], Number(m[2])));
-      if (when < today) fails.push('D contrib/opus/LOOP.md:' + (offset + i + 1) + ' holds a seat "' + m[0].slice(0, 60) + '"; that date has passed: rewrite the seat line from the live state');
-    }
-  });
+  fails.push(...checkSeatDates('contrib/opus/LOOP.md', body, offset, today));
+  const handoff = readIf(root, 'HANDOFF.md');
+  if (handoff !== null) {
+    const s0 = loopSection(unquote(handoff), '0\\.');
+    fails.push(...checkSeatDates('HANDOFF.md', s0.body, s0.offset, today));
+  }
   return fails;
 }
 
@@ -159,7 +170,8 @@ function checkBoardShapes(root, facts) {
   const fails = [];
   for (const file of Object.values(WORKFLOWS)) {
     const yaml = readIf(root, file) || '';
-    if (!/^on:\r?\n  push:\r?\n    branches-ignore: \[main\][ \t]*(?:#[^\r\n]*)?\r?$/m.test(yaml)) {
+    // Issue 3050: checks.yml may also leave out claude/** (claude_pr_checks.yml starts it for a claude/ PR instead).
+    if (!/^on:\r?\n  push:\r?\n(?:    #[^\r\n]*\r?\n)*    branches-ignore: \[main(?:, 'claude\/\*\*')?\][ \t]*(?:#[^\r\n]*)?\r?$/m.test(yaml)) {
       fails.push('F ' + file + ' must leave branch routing to tools/ci/plan.js via the static push envelope');
     }
   }
@@ -189,10 +201,10 @@ function checkPolicy(root, facts) {
     ['ramFloorGb', /(\d+)\s*Gi?B (?:of )?(?:free (?:physical )?RAM|of RAM free)\b|\b(?:free RAM is under|(?:free )?RAM floor (?:is|of))\s*(\d+)\s*Gi?B\b/gi, facts.ramFloorGb, Number],
     ['disk.floorGb', /\b(?:below (?:the )?|over (?:the )?|default )?(\d+)\s*GB (?:job|disk) floor\b/gi, facts.disk.floorGb, Number],
     ['disk.targetGb', /\b(?:janitor_free_gb\s*=\s*(\d+)|(?:aims? for|goes for) (?:about )?(\d+)\s*GB free|\(default (\d+) GB, R505\))/gi, facts.disk.targetGb, Number],
-    ['gpu.maxJobs', /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)-job ceiling\b[^\n]*\bfacts\.json\b/gi, facts.gpu.maxJobs, number],
+    ['gpu.warmSlots', /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+) warm slots\b[^\n]*\bfacts\.json\b/gi, (facts.gpu.warmSlots || []).length, number],
     ['gpu.directWaitSeconds', /\bdirect GPU admission defaults to (\d+) seconds\b/gi, facts.gpu.directWaitSeconds, Number],
     ['gpu.agentWaitSeconds', /\bdefaults to (\d+) seconds in the agent runners\b/gi, facts.gpu.agentWaitSeconds, Number],
-    ['gpu.maxWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.maxWaitSeconds, Number],
+    ['gpu.jobWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.jobWaitSeconds, Number],
     ['lanes.waitForSolo', /\b([A-Z]) to ([A-Z]) also wait while a solo GPU bench\b/g, range(facts.lanes.waitForSolo), (a, b) => a + '-' + b],
     ['lanes.defaultActive', /\bdefaults to (\d+) active jobs\b/gi, facts.lanes.defaultActive, Number],
     ['review.maxRounds', /\b(one|two|three|four|\d+) rounds at most\b/gi, facts.review.maxRounds, number],
@@ -256,7 +268,7 @@ function fixture(bad, opts = {}) {
   return plant({
     [FACTS]: JSON.stringify({
       ramFloorGb: 7, disk: { floorGb: 50, targetGb: 200 },
-      gpu: { maxJobs: 3, directWaitSeconds: 80, agentWaitSeconds: 120, maxWaitSeconds: 600 },
+      gpu: { warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, jobWaitSeconds: 600 },
       lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD' },
       codexEffort: ['high', 'xhigh'],
       review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex sol',
@@ -270,13 +282,15 @@ function fixture(bad, opts = {}) {
     [TEMPLATE]: (bad ? 'Owner: codex | muse\n' : 'Owner: codex | muse | neon\n') + 'Effort (Codex): high | xhigh\n',
     'docs/plans/pc/guard.md': 'Every Codex lane waits before claiming an issue if free RAM is under ' + (bad ? 6 : 7) + ' GB.\n'
       + (bad ? 'Muse for visuals, audio and effects.\n' : 'Neon for visuals, audio and effects.\n'),
-    'docs/playbooks/pc.md': (bad ? 'The RAM floor is 8 GiB.\nA four-job ceiling' : 'The RAM floor is 7 GiB.\nA three-job ceiling')
-      + ' is set in `tools/pc/facts.json`.\n',
+    'docs/playbooks/pc.md': (bad ? 'The RAM floor is 8 GiB.\nFour warm slots' : 'The RAM floor is 7 GiB.\nThree warm slots')
+      + ' are listed in `tools/pc/facts.json`.\n',
     'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to four lanes, C to D code only.\n',
     [RULEBOOK]: '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
       + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
       + 'A temporary rule. Expires: ' + (bad ? '2026-11-24' : '2026-11-25') + '\n',
     'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and E are code only).\n' : '- **Lane**: a queue (lanes C to D are code only).\n',
+    'HANDOFF.md': '## 0. Start here\n' + (bad ? '- **Neon: paused** until Nov 20.\n' : '- **Neon: on.**\n')
+      + '## 1. Older\n- **Old: paused** until Nov 1.\n',
     'contrib/opus/LOOP.md': '## The seats\n' + (bad ? '- **API arms: OFF** until the monthly refresh, about Nov 21.\n' : '- **API arms: on** (R446).\n')
       + '## Current state\n<!-- latest -->\n',
     'contrib/opus/findings/R300.md': '| R300 | old seat rule | ' + (bad ? 'STANDING' : 'SUPERSEDED by R449') + ' |\n',
@@ -301,12 +315,13 @@ if (require.main === module) {
     ok = ok && fired;
   }
   for (const [label, expected] of [
+    ['D reports a passed seat pause in HANDOFF section 0', /^D HANDOFF\.md:2 holds a seat "until Nov 20"/],
     ['D reports a passed ruling expiry', /^D contrib\/opus\/findings\/R537\.md:1 expiry 2026-11-24/],
     ['D reports a passed RULEBOOK expiry', /^D docs\/RULEBOOK\.md:\d+ expiry 2026-11-24/],
     ['E catches a narrowing with an unmarked target', /^E contrib\/opus\/findings\/R301\.md:1 R301 is overridden by R537/],
     ['E catches a replacement with an unmarked target', /^E contrib\/opus\/findings\/R302\.md:1 R302 is overridden by R538/],
     ['G catches a GPU RAM floor mismatch', /^G docs\/playbooks\/pc\.md:1 says 8 for ramFloorGb/],
-    ['G catches a GPU job ceiling mismatch', /^G docs\/playbooks\/pc\.md:2 says 4 for gpu\.maxJobs/],
+    ['G catches a GPU warm slot count mismatch', /^G docs\/playbooks\/pc\.md:2 says 4 for gpu\.warmSlots/],
   ]) {
     const fired = bad.some(f => expected.test(f));
     console.log((fired ? 'PASS' : 'FAIL') + ' fixture check ' + label);

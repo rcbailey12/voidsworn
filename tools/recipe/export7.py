@@ -27,10 +27,13 @@
 # godot/assets/ships/manifest.json.
 # usage: blender -b CELL.blend -P export7.py -- SHIP_JSON OUT_DIR [maps=N] [unbaked=1]
 # Issue 2651: only the private pilot capture uses preview=1, with both paths under its preview root.
-#   maps: by default the R411 band rule (hardpoints.map_size: 4096 flagships and battleships, 2048 escorts, 1024 strike
-#   craft, issue 1680); maps=N overrides it for a test or a hand run and the log says so.
+#   maps: by default the R411 band rule is a FLOOR (hardpoints.map_size: 4096 flagships and battleships, 2048 escorts, 1024
+#   strike craft, issue 1680; R555, Ryan Dec 6 2026: bands are minimums, never ceilings), so the stage 5 bake's own size is
+#   written, never shrunk to the band (a 4096 cruiser bake exports at 4096); maps=N resizes every map down to N for a test
+#   or a hand run and the log says so.
 #   unbaked=1 is for testing the geometry and hard points on a build that has not been baked (no maps are written and the
 #   export json says so; check_export.py fails such a folder unless it is told the same).
+#   contact=1 retains source part IDs for contact_check.py. Private preview exports do this by default.
 import os, sys, json, math, struct, hashlib, shutil, time, random, re
 import bpy, bmesh
 import numpy as np
@@ -67,6 +70,7 @@ sys.path.insert(0, HERE)
 import paint_guard
 sc = bpy.context.scene
 PREVIEW = kw.get('preview') == '1'
+CONTACT = kw.get('contact', '1' if PREVIEW else '0') == '1'
 try:
     PAINT_VARIANT = paint_guard.export_variant(bpy.data.filepath, sc, OUT, preview=PREVIEW)
 except (OSError, ValueError) as e:
@@ -79,10 +83,11 @@ try: WEAPONS = gamedata.weapons(GAME)      # [(kind, arc), ...] in slot order, f
 except ValueError as e: die(str(e))
 CLS = gamedata.ship_attr(GAME, 'cls', default='Cruiser')
 if 'maps' in kw:
-    MAPS = int(kw['maps']); MAPS_WHY = 'maps=%d given on the command line' % MAPS
+    MAPS = int(kw['maps']); MAPS_WHY = 'maps=%d given on the command line (maps over it are resized down)' % MAPS
 else:
     MAPS = HP_CONTRACT.map_size(CLS, ship.get('length_world'))
-    MAPS_WHY = 'R411 band rule: %s, length %s' % (CLS, ship.get('length_world') or HP_CONTRACT.CLASS_LENGTH.get(CLS))
+    MAPS_WHY = 'R411 band floor (R555: larger bakes are kept): %s, length %s' % (CLS, ship.get('length_world') or HP_CONTRACT.CLASS_LENGTH.get(CLS))
+RESIZE_DOWN = 'maps' in kw      # R555: only a hand-given maps=N shrinks a map; the band itself is a floor
 print('[export7] maps %d (%s)' % (MAPS, MAPS_WHY), flush=True)
 FAC = gamedata.ship_attr(GAME, 'fac', default=ship.get('faction'))
 WING = CLS == 'Squadron'
@@ -157,6 +162,24 @@ def door_frame(o):
     dv = lambda d: Vector((np.array(list(d) + [0.0]) @ X).tolist()).normalized()
     return dict(hinge=pt(o['door_hinge']), centre=pt(o['door_centre']), axis=dv(o['door_axis']), out=dv(o['door_out']))
 DOOR_LOBES = {o.name for _, obs in DOORS for o in obs}
+SAC_SEATS = sorted((o for o in sc.objects if o.get('flank_sac')), key=lambda o: o['flank_sac'])
+if SAC_SEATS:
+    sys.path.insert(0, os.path.dirname(SHARED))
+    from chorus import flank_rig
+    if CODE != 'B21_11' or [o['flank_sac'] for o in SAC_SEATS] != list(range(1, 7)):
+        die('B21_11 flank skin needs all six authored seats')
+SAC_SKINS = []
+SAC_WELLS = []   # the hollow under each sac skin (flank_rig.clip_wells)
+GW_FLEX = any(pv.get('gw_flex_mount') for pv, _ in PIVOTS)
+ARK_BREACH_FRAMES = {}
+if GW_FLEX and CODE == 'I8_37':
+    # Removing the projecting optics changes the nearest-clear-point search.
+    # Keep the Ark's fitted breach marks, but still prove their real clearance.
+    path = os.path.join(os.path.dirname(SHARED), 'ithar', 'weapon_hardpoints_2964.json')
+    with open(path, encoding='utf-8') as f:
+        ARK_BREACH_FRAMES = {name: xf for name, xf in json.load(f)['node_frames'][CODE].items()
+                             if name.startswith('hp_breach_')}
+SAC_SLOT = WEAPONS.index(('tendril', 'T')) if SAC_SEATS else -1
 
 # ---------------------------------------------------------------------------------------------------------------- the ship mesh
 src = [o for o in sc.objects if o.type == 'MESH' and not o.hide_render and not o.get('proxy')
@@ -334,6 +357,16 @@ else:
     REQUIRED = HP_CONTRACT.required_points(WEAPONS, CLS, FAC, HANGAR)
     RCS = origin_points('rcs', .16, .36, .000) if REQUIRED['rcs'] else []
     BOARD = origin_points('board', -.12, .14, -.030) if REQUIRED['board'] else []
+for i, anchor in enumerate(BREACH):
+    if f'hp_breach_{i}' not in ARK_BREACH_FRAMES:
+        continue
+    x, y, z = ARK_BREACH_FRAMES[f'hp_breach_{i}']['translation']
+    p = Vector((x, -z, y))
+    _, normal, _, off = HT.find_nearest(p)
+    clear = PT.find_nearest(p)[3] if PT else 9.0
+    if off is None or off > 1e-5 or clear < BREACH_CLEAR - 1e-5:
+        die(f'locked Ark breach {i} no longer fits the side skin')
+    anchor.update(p=p, n=normal, clear=round(clear, 4))
 hbm.free()
 if pbm: pbm.free()
 
@@ -362,6 +395,11 @@ def inside_material(srcmat, liner=False):
 def prep(o):
     """a copy of a source mesh with its modifiers applied and its export materials set"""
     c = o.copy(); c.data = o.data.copy(); sc.collection.objects.link(c); bpy.context.view_layer.objects.active = c
+    if SAC_SEATS and c.data.attributes.get(flank_rig.REGION):
+        if SAC_SKINS:
+            die('more than one flank rig source mesh')
+        try: SAC_SKINS.extend(flank_rig.separate(c, SAC_SEATS, SAC_WELLS))
+        except ValueError as e: die(str(e))
     if o.get('role') == 'interior':
         for i, m in enumerate(c.data.materials): c.data.materials[i] = inside_material(m)
         if not c.data.materials: c.data.materials.append(inside_material(None))
@@ -388,6 +426,9 @@ def prep(o):
         if interior_faces:
             c.data.materials.append(inside_material(None, liner=True))
             for i in interior_faces: c.data.polygons[i].material_index = 1
+    if CONTACT:
+        tag = c.data.attributes.new('_CONTACT_PART', 'FLOAT', 'POINT')
+        tag.data.foreach_set('value', np.full(len(c.data.vertices), contact_id[o.name], dtype=np.float32))
     return c
 
 def join(objs, name):
@@ -401,11 +442,38 @@ def join(objs, name):
     for k in list(j.keys()): del j[k]
     return j
 
-keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES]   # the ship mesh: not the turrets' turning parts, not the door lobes
+if CONTACT:
+    contact_id = {o.name: i + 1 for i, o in enumerate(src)}
+    contact_parts = [dict(name=o.name, role=o.get('role', ''), group=o.get('grp', ''),
+                          hosts=o.get('contact_hosts', '').split(),
+                          stations=int(o.get('contact_stations', 1))) for o in src]
+    for o, row in zip(src, contact_parts):
+        if o.get('contact_closed'):
+            row['closed'] = True
+IRIS_SRC = {str(o['gw_iris']): o for o in src if o.get('gw_iris')}
+keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES and not o.get('gw_iris')]
+if SAC_SEATS and not SAC_SKINS:
+    die('missing flank rig source mesh')
+if SAC_WELLS:
+    # issue 3018 run 4: no liner or room corner may stand in the hollow under a sac skin, outside the rigid hull
+    _liner = lambda ob, f: not ob.data.materials[f.material_index].name.endswith('_inside_skin') if ob.get('role') != 'interior' else False
+    SAC_CLIPPED = flank_rig.clip_wells([c for c in keep if c.get('role') in ('hull', 'interior')], SAC_WELLS, _liner)
+    print('[export7] flank sac wells: %d liner and room faces removed' % SAC_CLIPPED, flush=True)
 J = join(keep, CODE)
 TURN_OBJS = [join([prep(o) for o in ms], f'turret_{k}_turn') for k, (pv, ms) in enumerate(PIVOTS)]
 DOOR_OBJS = [[join([prep(o)], f'door_{n}_lobe_{k}_mesh') for k, o in enumerate(obs)] for n, (fid, obs) in enumerate(DOORS)]
-used_materials = {slot.material.name for o in [J] + TURN_OBJS + [d for ds in DOOR_OBJS for d in ds] for slot in o.material_slots if slot.material}
+IRIS_OBJS = {}
+for fid, source in IRIS_SRC.items():
+    obj = prep(source)
+    obj.name = 'iris_' + fid
+    delta = [v.vector.copy() for v in obj.data.attributes['gw_iris_open'].data]
+    obj.shape_key_add(name='Basis')
+    key = obj.shape_key_add(name='IrisOpen')
+    for v, d in zip(key.data, delta):
+        v.co += d
+    obj.parent = J
+    IRIS_OBJS[fid] = obj
+used_materials = {slot.material.name for o in [J] + TURN_OBJS + list(IRIS_OBJS.values()) + [d for ds in DOOR_OBJS for d in ds] for slot in o.material_slots if slot.material}
 destruction['interior_materials'] = [m for m in destruction['interior_materials'] if m in used_materials]
 # Interior Kit V2 (issue 1743, R416 Layer 3): insides built by the kit carry its mark; check_export.py then holds a painted export
 # to the shared interior trim maps (albedo, ORM, normal) and its interior UVs
@@ -415,6 +483,9 @@ if _roles:
     destruction['interior_roles'] = _roles
 destruction['interior_kit'] = 2 if any(o.get('role') == 'interior' and o.get('interior_kit', 0) >= 2 for o in src) else 0
 J.data.calc_loop_triangles(); TRIS = len(J.data.loop_triangles)
+for iris in IRIS_OBJS.values():
+    iris.data.calc_loop_triangles()
+    TRIS += len(iris.data.loop_triangles)
 TURRET_TRIS = 0
 for t in TURN_OBJS:
     t.data.calc_loop_triangles(); TURRET_TRIS += len(t.data.loop_triangles)
@@ -451,7 +522,7 @@ def resize_atlas(image, role):
     image.update()
 
 
-MAP_SIZES = {}      # each hull and parts atlas's real size after the resize (never upscaled; a smaller older bake stays small)
+MAP_SIZES = {}      # each hull and parts atlas's real size as written (never upscaled, and over the band floor kept, R555)
 if UNBAKED:      # test only: the plain role materials set before the join (<CODE>_hull, <CODE>_parts) so the glb still loads; no maps
     for s in J.material_slots: s.material.use_nodes = True
 else:
@@ -471,7 +542,7 @@ else:
         em = bs.inputs['Emission Color'].links      # issue 1183: a stack's hull emission atlas goes to the same map size
         if em and em[0].from_node.type == 'TEX_IMAGE': role['emission'] = em[0].from_node.image
         for r, im in role.items():
-            if max(im.size) > MAPS:
+            if RESIZE_DOWN and max(im.size) > MAPS:
                 resize_atlas(im, r)
             MAP_SIZES[f'{pre}_{r}'] = int(max(im.size))     # Artoo on PR 1724: what is written, never only the target
     glow = next((s.material for s in J.material_slots if s.material and s.material.name.startswith('p3_glow')), None)
@@ -512,6 +583,7 @@ def turret_of(m):
 for m in HP['muzzles']:
     if m.get('slot') is None: continue
     slot = int(m['slot'])
+    if slot == SAC_SLOT: continue  # the grown mouths replace these old deck muzzles
     if slot >= len(WEAPONS): die(f'socket {m["socket"]} names weapon slot {slot}, but {GAME} has {len(WEAPONS)} weapons in data.js')
     wk, arc = WEAPONS[slot]; key = f'hp_w{slot}_{wk}_{arc}'; k = cnt.get(key, 0); cnt[key] = k + 1
     e = part_of.get(m['socket']) or part_of.get(m['socket'][:-2], {})
@@ -519,6 +591,12 @@ for m in HP['muzzles']:
               radius=float(m.get('radius') or 0), socket=m['socket'])
     tk = turret_of(m)
     if tk is not None: ex['turret'] = tk
+    if m['socket'] in IRIS_SRC:
+        if tk is not None or (wk, arc) != ('pulsar', 'F'):
+            die(f'{m["socket"]}: an Iris needs a fixed forward pulsar socket')
+        ex['iris'] = IRIS_OBJS[m['socket']].name
+        x, y, z = IRIS_SRC[m['socket']]['gw_iris_exit']
+        ex['iris_exit'] = [x, z, -y]
     HPS.append(dict(name=f'{key}_{k}', p=m['tip'], fwd=m['aim'], up=m['normal'], extras=ex, turret=tk)); by_slot.setdefault(slot, []).append(f'{key}_{k}')
 for k, e in enumerate(sorted(HP['engines'], key=lambda e: (-e['radius'], -e['pos'][1]))):
     ex = dict(kind='engine', radius=float(e['radius']), engine=e['name'])
@@ -546,12 +624,63 @@ for k, (pv, ms) in enumerate(PIVOTS):
     ex = dict(kind='turret', id=TURRETS_MARKED[k], socket=str(pv.get('socket') or TURRETS_MARKED[k]), slot=slot, weapon=str(pv.get('weapon') or wk),
               arc_lo=float(lo), arc_hi=float(hi), rest_yaw=float(pv.get('rest_yaw', math.degrees(math.atan2(fw.y, fw.x)))),
               rest_pitch=float(pv.get('rest_pitch', 0.0)), turns_about='local +Y (the mount normal)', arc_frame='bearing from the bow, + to port')
+    if pv.get('gw_flex_mount'):
+        ex.update(skin_bone='RibbonAim', skin_anchor='RibbonSkinAnchor', skin_yaw=180., skin_role='weapon',
+                  weapon_skin=str(pv['gw_flex_mount']))
     E = empty(f'turret_{k}', list(W.translation), list(fw), list(ax), ex)
     t = TURN_OBJS[k]                                  # the turning mesh, written in the turret's own frame
-    t.data.transform(E.matrix_world.inverted() @ t.matrix_world); t.parent = E; t.matrix_parent_inverse = Matrix.Identity(4); t.matrix_basis = Matrix.Identity(4)
+    if pv.get('gw_flex_mount'):
+        from flex_root import bind
+        bpy.context.view_layer.update()
+        inv = E.matrix_world.inverted()
+        q, n = inv @ Vector(pv['gw_skin_contact']), inv.to_3x3() @ ax
+        E['skin_contact'], E['skin_normal'] = [q.x, q.z, -q.y], [n.x, n.z, -n.y]
+        data = t.data
+        weights = [v.value for v in data.attributes['gw_flex'].data]
+        if min(weights) != 0. or max(weights) != 1.:
+            die(f'{pv.name}: flexing root needs a fixed rim and a rigid crown')
+        data.transform(t.matrix_world)
+        bpy.data.objects.remove(t, do_unlink=True)
+        t = bind(sc, E, data, weights, ex['skin_anchor'], ex['skin_bone'])
+    else:
+        t.data.transform(E.matrix_world.inverted() @ t.matrix_world); t.parent = E; t.matrix_parent_inverse = Matrix.Identity(4); t.matrix_basis = Matrix.Identity(4)
     TURRET_NODES.append(dict(name=f'turret_{k}', p=[round(v, 5) for v in W.translation], up=[round(v, 4) for v in ax], fwd=[round(v, 4) for v in fw],
                              triangles=len(t.data.loop_triangles), muzzles=[h['name'] for h in HPS if h.get('turret') == k], **ex))
     if not TURRET_NODES[-1]['muzzles']: die(f'turret {pv.name} has no registered muzzle on its barrels: its flash could not follow the turn')
+for seat, data, weights, mouth, mouth_forward, radius in SAC_SKINS:
+    k = len(TURRET_NODES)
+    outward = Vector(seat['flank_normal'])
+    fw = Vector((max(0., outward.x), outward.y, 0.)).normalized()
+    up = Vector((0, 0, 1))
+    p = seat.matrix_world.translation
+    ex = dict(kind='turret', id=seat.name, skin_bone=flank_rig.BONE, skin_anchor=flank_rig.ANCHOR, skin_yaw=flank_rig.YAW,
+              flank_seat=int(seat['flank_sac']))
+    E = empty(f'turret_{k}', p, fw, up, ex)
+    bpy.context.view_layer.update()
+    # An FX attachment, not a hard point. Put it on solid crown skin beside
+    # the mouth, where its transform follows the bone at full weight.
+    crown = max((v for v, w in zip(data.vertices, weights) if w == 1.), key=lambda v: (v.co - p).dot(outward))
+    inv = E.matrix_world.inverted()
+    q, n = inv @ crown.co, inv.to_3x3() @ crown.normal
+    E['skin_contact'] = [q.x, q.z, -q.y]
+    E['skin_normal'] = [n.x, n.z, -n.y]
+    t = flank_rig.bind(sc, E, data, weights)
+    if CONTACT:
+        source_hull = next(o.name for o in hull_src if o.data.attributes.get(flank_rig.REGION))
+        contact_parts.append(dict(name=data.name, role='part', group=seat.name, hosts=[source_hull], stations=1, fixed_rim=True))
+        tag = data.attributes.new('_CONTACT_PART', 'FLOAT', 'POINT')
+        tag.data.foreach_set('value', np.full(len(data.vertices), len(contact_parts), dtype=np.float32))
+    data.calc_loop_triangles()
+    TURRET_TRIS += len(data.loop_triangles)
+    TURRETS_MARKED.append(seat.name)
+    wk, arc = WEAPONS[SAC_SLOT]
+    name = f'hp_w{SAC_SLOT}_{wk}_{arc}_{ex["flank_seat"] - 1}'
+    HPS.append(dict(name=name, p=mouth, fwd=mouth_forward, up=up, turret=k,
+                    extras=dict(kind='gun', size='M', arc=arc, arc_deg=ARC_DEG[arc], slot=SAC_SLOT, weapon=wk,
+                                radius=radius, socket=seat.name, turret=k)))
+    by_slot.setdefault(SAC_SLOT, []).append(name)
+    TURRET_NODES.append(dict(name=E.name, p=list(p), up=list(up), fwd=list(fw),
+                             triangles=len(data.loop_triangles), muzzles=[name], **ex))
 DOOR_NODES = []
 DOOR_OPEN_DEG = -100.0      # parts.py door_lobes: each lobe folds down into the bore against its wall, about 100 degrees
 for n, (fid, obs) in enumerate(DOORS):
@@ -584,6 +713,8 @@ if req_probs: die('; '.join(req_probs))
 missing = [f'slot {i} ({wk} {arc})' for i, (wk, arc) in enumerate(WEAPONS) if i not in by_slot]
 J['length_world'] = LENGTH_WORLD; J['recipe_cell'] = ship.get('cell', ''); J['faction'] = ship.get('faction', '')
 J['cls'] = CLS; J['band'] = HP_CONTRACT.band(CLS)
+if IRIS_OBJS:
+    J['weapon_fit_bounds'] = sc['gw_fit_bounds']
 if not WING:
     J['voidsworn_destruct'] = destruction
 
@@ -591,13 +722,19 @@ if not WING:
 tmp = os.path.join(OUT, '_gltf_source'); os.makedirs(tmp, exist_ok=True)      # the exporter's own files; kept (nothing is deleted)
 bpy.ops.object.select_all(action='DESELECT'); J.select_set(True)
 for c in J.children_recursive: c.select_set(True)      # turret meshes and turret muzzles sit one level down
-bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True, export_apply=True,
+bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True,
+                          export_apply=not (SAC_SKINS or GW_FLEX or IRIS_OBJS),
                           export_yup=True, export_extras=True, export_image_format='NONE' if UNBAKED else 'AUTO', export_jpeg_quality=92, export_image_quality=92,
                           export_image_add_webp=False, export_image_webp_fallback=False,
-                          export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)
+                          export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)
 # AUTO lets Blender gather the packed channels without JPEG compression. The
 # ship material roles below decide which of the gathered images become JPEG.
 g = json.load(open(os.path.join(tmp, CODE + '.gltf')))
+for node in g['nodes']:
+    if node.get('name') in ARK_BREACH_FRAMES:
+        frame = ARK_BREACH_FRAMES[node['name']]
+        for key in ('translation', 'rotation'):
+            node[key] = frame[key]
 # AUTO can emit EXT_texture_webp for source WebP images. The final maps here
 # use core glTF formats, so promote those image references to core sources.
 for tex in g.get('textures', []):
@@ -701,6 +838,8 @@ g.setdefault('asset', {}).setdefault('extras', {}).update(recipe='tools/recipe/7
                                                          unbaked=UNBAKED, turrets_marked=TURRETS_MARKED)
 if PAINT_VARIANT:
     g['asset']['extras']['paint_variant'] = PAINT_VARIANT
+if CONTACT:
+    g['asset']['extras']['contact_parts'] = dict(version=1, parts=contact_parts)
 js = json.dumps(g, separators=(',', ':')).encode('utf-8'); js += b' ' * (-len(js) % 4); blob += b'\0' * (-len(blob) % 4)
 with open(os.path.join(OUT, CODE + '.glb'), 'wb') as f:      # glb: header, the JSON chunk, the binary chunk (images by URI)
     f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(js) + 8 + len(blob)))

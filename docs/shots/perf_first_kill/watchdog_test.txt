@@ -1,0 +1,4 @@
+[scene_gate] STALLED: no frame drawn for 5 s (limit --stall-s 5), 0 frames before it, while a test stall (--test-stall)
+[scene_gate] STALLED: no frame drawn for 5 s (limit --stall-s 5), 0 frames before it, while a test stall (--test-stall)
+ERROR: [scene_gate] STALLED: no frame drawn for 5 s (limit --stall-s 5), 0 frames before it, while a test stall (--test-stall)
+exit 134 (godot ... res://bench/scene_gate.tscn -- --out /tmp/sg_stall --test-stall --stall-s 5); stalled.txt written

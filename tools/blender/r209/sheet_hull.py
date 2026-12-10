@@ -32,12 +32,19 @@ def build_geometry(hero=(), G=None):
     sp = importlib.util.spec_from_file_location(code, os.path.join(SHEETS, 'ships', code + '.py'))
     design = importlib.util.module_from_spec(sp); sp.loader.exec_module(design)
     K = variants.build(design, ship.get('game_ship')); bpy.context.view_layer.update()
-    if code.startswith('ithar_'):   # R431: no Glasswright hull exports with more bare glass than the kit allows
+    if code.startswith('ithar_'):   # R431 measure, R555 report: the bare-glass share is printed, never capped
         hp = importlib.util.spec_from_file_location('ithar_hull', os.path.join(SHEETS, '..', 'kits', 'ithar', 'hull.py'))
         hm = importlib.util.module_from_spec(hp); hp.loader.exec_module(hm)
         hm.mosaic_gate(K, code)
     rec = contract.to_recipe(K, ship); RECORD.clear(); RECORD.update(rec)
     sc = bpy.context.scene
+    if code.startswith('ithar_'):
+        # The picked weapon skins keep the sheet's exact socket and scale
+        # frames. Replace the visible hardware before audit, paint and export.
+        kit_path = os.path.join(SHEETS, '..', 'kits', 'ithar', 'weapons.py')
+        spec = importlib.util.spec_from_file_location('ithar_weapons', kit_path)
+        weapons = importlib.util.module_from_spec(spec); spec.loader.exec_module(weapons)
+        weapons.fit(K, sc)
     GUNS[:] = [tuple(g) for g in json.loads(sc['r209_guns'])]
     BREAK.clear(); BREAK.update(t_lines=list(sc['r209_t_lines']), l_line=list(sc['r209_l_line']))
     meshes = [o for o in sc.objects if o.type == 'MESH']

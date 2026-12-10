@@ -1,45 +1,63 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main 587e60b1, Dec 3 2026 18:15 UTC; Board thread "Run the board Dec 3", handing off)
+## 0. Start here (true at main 75e124b9, Dec 9 2026 15:45 UTC; Board thread "Run the board Dec 9")
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is followed. **Order of
-all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
-**Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
-(R532). Muse may give an outside review of finished work, design especially (Ryan Dec 3 14:18 UTC); Neon is key visual
-re-checks only (last account). Ryan's sign-off lets pictures and sounds merge (R536). Ruleset 28588337 needs All checks
-and one approval, stale approvals dismissed; the Board merges with `gh api -X PUT .../pulls/N/merge -f merge_method=squash
--f sha=<head>` (admin bypass). Small fixes go on the branch, not a new run (R534).
+seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is followed. Order of all
+open work: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).
 
-**This page does not copy the queue.** Live state is the open PRs, each PR's newest Board comment, the issue bodies (the
-runner reads only the "THIS IS THE JOB NOW" heading) and the roadmap. Full playtest after phases 0 to 3 plus finite
-content (R515).
+**Who runs the board now (Ryan Dec 9 12:57 and 15:41 UTC).** Claude usage is spent until Saturday's reset (6 PM CT).
+Neon (Gemini, one T3 thread in the t3_neon project) runs the board and watches the PC until then; Opus on Antigravity is for code reviews only (Ryan 15:44 UTC), following contrib/neon/BOARD_BRIEF.md. When Claude is
+back, a new Opus Board starts from this page.
 
-**PC (Remote Control session in the Board thread).** New root watcher since Dec 3 15:38 UTC; tools_live c469902b (main
-30719591): staged GPU mode is live (a job books the GPU only for renders) and two GPU jobs can run side by side. GPU use
-was 16.5 percent before staged; the RC is measuring the first staged jobs (sky 2662 r16 was the first). Smoke timeouts
-are warnings now (PR 2867); issue 2864 stays open until a busy run shows one. Capture waiters wait for checked_push, then
-All checks, then queue the capture staged and relay to pc-out-<issue>r<run>. Stopping a run needs Ryan's typed words;
-2870 builds the one stop command (it must clear the running label too). 8 GB free-RAM floor; Codex lane count follows board\queue_max_lanes.txt and free RAM.
+**Board mechanics.** Ruleset 28588337 needs All checks and one approval. Merge with `gh api -X PUT .../pulls/N/merge -f
+merge_method=squash -f sha=<head>`; Neon look-record PRs use merge_method=merge; a draft goes ready_for_review first.
+Confirm the newest "All checks" on that exact head is `success` before merging. Merges need Ryan's words or card tap, or
+an Artoo approval of that head; while Neon runs the board (to Sat Dec 12), Neon may merge on an Opus-lane MERGE of that head
+plus green All checks and no open Artoo change request (Ryan's card, Dec 9 15:45 UTC). Small fixes go on the branch, not a new run (R534). Pushing a neon/ branch makes auto_pr
+open a duplicate PR: close it and move the job's real PR branch to the new commit. A Board PR must not say "Refs #N" for
+an issue with a queued job (runner exit 14).
 
-**Phase 0:** done except the 2698 three-death timing row (queued GPU-solo before 2851 r1). 2569 contrast moved to
-lighting (R545): run 6 tunes render/look.gd and look_rim.gd, no paint; PR 2836 becomes the lighting PR.
+**Ryan's standing tests.** One model (R558): detail and damage come from geometry and kit, never paint. Ryan's bar
+(docs/RYANS_BAR.md, R569). R547: he sees final cam 26/170 of every ship before its final rebake or install. R553 no
+triangle budget; R555 texture sizes are floors; R556 every cap names a real reason or goes. RULEBOOK 6.9a: every effect
+authored or baked, never code-drawn; a worker's 6.9a flag stops the job.
 
-**Effects merge order (hot file fx_death.gd):** 2826 (2533 r18 running: Glasswright debris, cracking, stray patch;
-Sunward signed off by Ryan 17:27 UTC), then 2831 (2827 r9 running: heavy hit torn pocket, streak; r10 = Chorus debris in
-the ship's own colours; death signed off 17:47 UTC) rebased on it (five files conflict), then 2824 (2822 r3 clips; it
-now carries 2533 r16, never merge it first). Then 2863 (hits re-resolve contacts at play time) and 2866 (the one
-interior owner for every faction but the Chorus, R544; Ryan 17:27 and 17:29 UTC: "one thread together").
+**Reviews (Ryan Dec 9 13:44 UTC).** Neon (Gemini) never reviews its own builds. The review lane is claude-opus-5-5 on
+Antigravity (a separate Google quota, not Claude usage); its comments start "Opus via Antigravity (review):". Every
+finished Neon head goes on its list. If that quota runs out the lane stops (no Gemini fallback): then Artoo reviews and
+Muse takes outside reviews. Neon still does the looks at every visual relay before Ryan, and every PASS goes to Ryan the
+same hour with pictures.
 
-**Ships:** 2851 r1 (per-faction surfaces, Base main, GPU-solo starter armed), then 2483 r9 (PR 2849 Bastion and Hearth;
-re-check it against 2851's surfaces). Sky 2662 r16 (PR 2746): Sun size A/B and gradual lensing; Ryan signs off.
+**PC (Downloads\voidsworn_test).** Deletes outside the janitor's rules need Ryan's own typed "@PC ..." line. Neon lanes:
+start one only if free RAM minus its size stays >= 8 GB and C: free minus about 4 GB per lane stays >= 42 GB; if a GPU
+picture job waits over 60 min with Neon running, pause NEW Neon starts until it runs. Hold every ship publish while a
+paired (head vs control) job runs (issue 3504 is the real fix). Disk: C: about 116-123 GB at 15:30 UTC after Ryan's
+three @PC cleanups; janitor trigger 250 GB, target 400. A waiter (board\repack_relay2_gap_1209.ps1) repacks
+relay2-mirror.git (53 GB of loose objects) in the next GPU-idle gap.
 
-**Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat (scene godot/bench/anchor_overlay.gd) shows
-every fitted hit, gun, engine, RCS and light anchor on a ship at cameras 26, 60 and 170 with off-hull marks ringed. Effects, damage,
-interior and exterior jobs that move anchors show it for their ships; rebuilt ships show 0 off the hull. It checks fitted anchors, not every live effect spawn: live
-placement is 2863's play-time check.
-**Pictures the Board owes Ryan (runs still going; deliver labelled crops when each capture relays):** 2533 r18, 2827 r9,
-2822 r3 clips, sky r16, 2569 r6 before/after. **Waiting on Ryan now:** nothing.
-**Board to-dos:** merge PR 2868 (R545, interiors owner, ruleset line); review 2869 (workflow edits, PC seat) and 2870;
-close 2858 after tonight's janitor proof and 2777 after the staged numbers; a daily runner_timing_report.js run and GPU
-job timing are still open (2792 follow-up); refresh the roadmap page (it still shows Nov 30).
+**In flight (each PR's newest Board/Opus comment and issue body win):**
+- PR 3508 merged (b1e51465, 3499 closed). PRs 3378 and 3500 now conflict with main in fx_death.gd: merge main into
+  codex/issue-3374, then into neon/issue-3495 after 3495 run 3 pushes.
+- PR 3485 (3394 requeue keeps passed steps): card waits on Ryan; on yes merge e827dc45, close 3394.
+- PR 3500 (3495 Eclipse EW-1 weapons): run 3 running (flak aim + proof output). BAKE3495 (E15 + D21_23) running at
+  4a765fab, then Neon look, then Ryan R547. Merge after PR 3378.
+- 3139 Meridian death, PR 3204: BAKE3139R8 then install from relay pc-out-opus3139bake-r8, DEATH3139R8 with the receipt
+  gate, Neon look, Ryan. PR 3204 waits for 3503 r2 (PR 3505: Meridian hard core passes blast_shadow) to land on it.
+- 3376 deaths one note, PR 3381: run 3 GATED until PR 3204 merges (Opus FIX FIRST at 97935f85).
+- 3374 Eclipse Gatehouse, PR 3378: PILOT3374R4B Neon look (record PR 3501), then show Ryan.
+- 3055 battle stage kept alive, PRs 3386/3493/3506: run 6 (Neon) then EXE3055R10.
+- 3123 layered weapons, PR 3153: R3 running; then main merge 399bb736 pushed and OPUS3123_FRAMETIME3 (GPU solo) after R3
+  relays.
+- 3475 janitor Neon worktrees, PR 3477: run 2; then 3507 (janitor proves and clears relay stages).
+- 3504 freeze one ship set per paired job: Neon. BAKES3458R2 rerun when disk allows.
+- UI captures 3350/3352/3370 get Neon looks when they run.
+
+**Waiting on Ryan:** PR 3485 card; R547 looks as 3495, 3374 and 3139 land.
+
+**Stale-work sweep (issue 3222)** runs only about twice a day on GitHub; the Board checks green PRs and finished PC jobs
+itself each turn.
+
+
+**Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat shows every
+fitted anchor at cameras 26, 60 and 170 with off-hull marks ringed; jobs that move anchors show it for their ships.

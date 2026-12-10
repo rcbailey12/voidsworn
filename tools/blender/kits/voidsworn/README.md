@@ -85,3 +85,32 @@ Scale hooks with unchanged defaults (the flagship builds the same, its fit check
 `plate_slab(sink=, inmax=)`, `vent(fr=)`, `slit(fr=)`; the louvre's back plate and the slit's pane now stay behind the slats and
 frame on a small part. `launcher` is a machine (it rides whole with one piece).
 
+## Warm identity on forged scale (R548, issue 2910)
+
+The charcoal iron hull and forged scale cladding (chevron lames, lapped clinker courses, clean bands, edge rails, domed rivets)
+stay dominant. Real forged metal trim (`sun_gold`, rough 0.26, metal 0.92) seats on selected clinker course lips, deck and chine
+edge rails, collar band crowns, and radiator fin caps. Rougher aged forged bronze (`sun_bronze`, rough 0.41, metal 0.88) builds
+the layered dorsal forged sunburst medallion (stepped bolted mounting collar, eight fluted central-ridge rays with gold spine
+inlays, shadowed dentil moat, and faceted engraved inner solar boss with cap finial), capital rib buttresses, and Hearth's
+hangar lintel and jamb trim. Warm amber emissives (`sun_window`, peak 0.70; `sun_tip`, peak 0.78; both under the 0.80 glow
+threshold with no blue over green) light the deeply recessed symmetric flank viewport galleries, radiator cap markers, and
+Hearth's armored flight-gallery approach lamp cages.
+
+Flank viewports (`sun_flank_*`) and Hearth approach lamps (`sun_flight_*`) are real multi-part 3D armored cathedral-foundry
+housings (never flat protruding boxes): a seated dark-iron coaming skirt with four splayed armored embrasure walls and bolted
+corner mounting ears (`siron2`), a shadowed inner cavity reveal (`dark`), a cantilevered forged-bronze blast visor hood with
+burnished gold crown bevel, cheek gussets, stepped sill bolster, and underside corbels (`sun_bronze` + `sun_gold`), worked-iron
+structural mullions and upper transom bar (or three protective vertical blast-cage guard bars on Hearth lamps) with 3D domed hex
+bolts (`sworn`), and warm-amber armored glass (`sun_window`) recessed deep inside the embrasure shadow. Every strake meeting a
+flank viewport terminates flush into a bolted forged-bronze junction socket collar (`*_strake_sockets`, with stepped iron skirts
+on two-tier transverse bands and twin forged tie-ribs to adjacent parallel strakes) so the hull trim and viewports read as one
+cohesive engineered assembly, while strakes meeting port bezels, hatches, vents, turrets, fin lights, and the dorsal sunburst
+medallion break cleanly with chamfered 3D end-caps (`warm_shell_selftest.py` enforces zero geometric clashes, recessed glass
+depth, closed manifold geometry, and flush socket seating across all 9 Sunward hulls). All fixtures seat on the real skin after
+keep-outs and anchors are placed, without moving hard points or adding flat colour bands (R523, R558).
+
+Hammer (`V17_37`) reads by its five stepped gold-capped stern radiator spires with amber crown lights above a large central
+dorsal bronze sun crest. Hearth (`V18_51`) reads by its forged bronze and gold hangar lintel framing the forged-iron-clad dark
+flight bay with continuous dark-iron gallery track rails and eleven deeply recessed armored approach lamp cages per side.
+
+

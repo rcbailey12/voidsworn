@@ -62,18 +62,25 @@ def glow_zone(o, fallback='glow'):
     return o.get('emissive_zone') or (o.data.materials[0].name if o.data.materials else fallback)
 
 
-def unwrap(objs, margin):
-    """one atlas for these objects: smart projection, islands packed together at one texel density"""
+def unwrap(objs, margin, pad_px=0, res=0):
+    """one atlas for these objects: smart projection, islands packed together at one texel density.
+    pad_px (a stack's UV_PAD_PX, issue 2964 run 9): that many texels of the bake size on every side of every island (an
+    'ADD' margin of pad / res keeps that much clear on each side; measured on the Ark at 4096), so mipmaps and filtering
+    never pull a neighbour's colour or the black fill onto an island"""
+    method = 'SCALED'
+    if pad_px and res:
+        margin, method = float(pad_px) / res, 'ADD'
+
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs:
         o.hide_set(False); o.select_set(True)
         if not o.data.uv_layers: o.data.uv_layers.new(name='UVMap')
     bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
-    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=margin)
+    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=margin, margin_method=method)
     # a sheet hull is thousands of small islands (plates, steps, rivet heads): a second, tighter pack takes the atlas from about
     # a third used to more than half (issue 601, sandbox: hull 0.34 to 0.58 of the atlas at a margin of 0.0003)
-    bpy.ops.uv.select_all(action='SELECT'); bpy.ops.uv.pack_islands(margin=margin, rotate=True)
+    bpy.ops.uv.select_all(action='SELECT'); bpy.ops.uv.pack_islands(margin=margin, margin_method=method, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
@@ -128,6 +135,32 @@ def new_image(name, res, colour=True, fill=(0, 0, 0, 1), float_buffer=False):
     im = bpy.data.images.new(name, res, res, alpha=False, float_buffer=float_buffer)
     im.colorspace_settings.name = 'sRGB' if colour else 'Non-Color'; im.generated_color = fill
     return im
+
+
+def fill_unbaked(im, fill):
+    """issue 2964 run 9: every texel the bake left at its fill colour (between the islands, and under UV slivers too thin
+    to own a texel, such as a ribbon's tapered tip) takes the colour of the baked texels around it, by a push-pull
+    pyramid, so no filter or mip level can read the black fill onto an island. Baked texels are not changed."""
+    w, h = im.size
+    px = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(px); px = px.reshape(h, w, 4)
+    known = np.any(np.abs(px[..., :3] - np.asarray(fill[:3], np.float32)) > 1e-6, axis=2).astype(np.float32)
+    if known.all() or not known.any():
+        return 0
+    levels = [(px[..., :3] * known[..., None], known)]
+    while min(levels[-1][1].shape) > 1:
+        c, k = levels[-1]
+        hh, ww = (k.shape[0] + 1) // 2 * 2, (k.shape[1] + 1) // 2 * 2
+        c = np.pad(c, ((0, hh - c.shape[0]), (0, ww - c.shape[1]), (0, 0))); k = np.pad(k, ((0, hh - k.shape[0]), (0, ww - k.shape[1])))
+        levels.append((c.reshape(hh // 2, 2, ww // 2, 2, 3).sum((1, 3)), k.reshape(hh // 2, 2, ww // 2, 2).sum((1, 3))))
+    colour = levels[-1][0] / np.maximum(levels[-1][1], 1e-9)[..., None]
+    for c, k in reversed(levels[:-1]):
+        up = np.repeat(np.repeat(colour, 2, 0), 2, 1)[:k.shape[0], :k.shape[1]]
+        mine = c / np.maximum(k, 1e-9)[..., None]
+        colour = np.where((k > 0)[..., None], mine, up)
+    missing = known == 0
+    px[..., :3][missing] = colour[missing]
+    im.pixels.foreach_set(px.ravel())
+    return int(missing.sum())
 
 
 def save(im, out, name):
@@ -476,6 +509,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     m = bpy.data.materials.new(f'ps_{zone}_{group}'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
     out = node(nt, 'ShaderNodeOutputMaterial'); bs = node(nt, 'ShaderNodeBsdfPrincipled'); nt.links.new(bs.outputs[0], out.inputs[0])
     c = Ctx(nt, masks, S.SCALE, mirror=S.LAYERS.get('mirror', False))
+    c.zone = zone       # issue 1423 run 15: a stack's finish may differ per zone (eclipse/stack.py frame_finish)
     L = S.LAYERS
     if base_image is None and hasattr(S, 'surface_layers'):
         # a stack that builds its own surface (PR 1083's hook; no module finish, no wear). Issue 1183: a fifth value, when the
@@ -528,6 +562,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     # 2. the trim sheet: scuffs everywhere, rivet rows set back from plate edges, the zone's own rows (grille, tread, stripes)
     sc_c, sc_a = c.tile(tiles['scuffs'], L['scuff_size'])
     scuff = math_(nt, 'MULTIPLY', sc_a, z.get('scuff', L['scuff']))
+    if base_image is None and L.get('scuffs_on_edges'):
+        scuff = math_(nt, 'MULTIPLY', scuff, ramp(nt, c.edge, .32, .75))
     col = mixc(nt, col, S.BARE, math_(nt, 'MULTIPLY', scuff, .55))
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', scuff, -.25))
     if L.get('scuff_roughness'):
@@ -615,6 +651,10 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     col = mixc(nt, col, S.BARE, wear)
     if bare_roughness is None:
         rough = math_(nt, 'SUBTRACT', rough, math_(nt, 'MULTIPLY', wear, .30))
+    if getattr(c, 'tool_profiles', None) is not None:
+        col, height, rough, c.tool_ao = c.tool_profiles.apply(col, height, rough)
+    if base_image is None and hasattr(S, 'authored_albedo'):
+        col = S.authored_albedo(c, col)
     rough = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', rough, 1.0), L.get('rough_floor', .05))
     if bare_roughness is not None:
         # Coat and exposed metal have separate finishes. The paint's
@@ -652,6 +692,10 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     if group == 'H' and normal_image is None and hasattr(S, 'hull_bump_distance'):
         distance = S.hull_bump_distance(float(bpy.context.scene.get('r209_length_world', 0)))
     bp = node(nt, 'ShaderNodeBump'); bp.inputs['Distance'].default_value = distance; bp.inputs['Strength'].default_value = L['bump_strength']
+    # issue 2964 run 11: a stack may vary the detail normal's strength over the surface (the Glasswright crowns)
+    strength = S.bump_strength(c, zone, L['bump_strength']) if hasattr(S, 'bump_strength') else None
+    if strength is not None:
+        nt.links.new(strength, bp.inputs['Strength'])
     if normal_image is not None:
         original_normal = node(nt, 'ShaderNodeNormalMap')
         original_normal.inputs['Strength'].default_value = getattr(S, 'LEGACY_COAT', {}).get(
@@ -662,6 +706,13 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     # the bake's labelled outputs (paint3's names, so the same emit switch bakes them)
     orm = node(nt, 'ShaderNodeCombineColor'); orm.label = 'ORM'
     occ = math_(nt, 'MULTIPLY', c.ao, math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', c.aol, .5)))
+    if getattr(c, 'tool_ao', None) is not None:
+        occ = math_(nt, 'MULTIPLY', occ, c.tool_ao)
+        occ.node.label = 'TOOL_PROFILE_AO'
+    if getattr(S, 'AO_FLOOR', 0.0) > 0:
+        # issue 2964 run 10 (Neon r9 look): the mask floor alone left the ORM's occlusion at 0.4 x 0.7 and the zones'
+        # own occlusion ramps took island texels down to 3 of 255. The stack's floor holds for the baked occlusion too.
+        occ = math_(nt, 'MAXIMUM', occ, S.AO_FLOOR)
     nt.links.new(occ, orm.inputs[0])
     if isinstance(rough, float): orm.inputs[1].default_value = rough
     else: nt.links.new(rough, orm.inputs[1])
@@ -693,7 +744,13 @@ def mask_material(name, S):
     dot = node(nt, 'ShaderNodeVectorMath', operation='DOT_PRODUCT'); nt.links.new(geo.outputs['Normal'], dot.inputs[0]); nt.links.new(bv.outputs['Normal'], dot.inputs[1])
     e = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, dot.outputs['Value']), L['edge_gain'], clamp=True)
     e = math_(nt, 'MULTIPLY', e, ramp(nt, a1.outputs['AO'], .45, .85))     # convex edges only: a concave corner is occluded
-    cc = node(nt, 'ShaderNodeCombineColor'); nt.links.new(a1.outputs['AO'], cc.inputs[0]); nt.links.new(e, cc.inputs[1]); nt.links.new(a2.outputs['AO'], cc.inputs[2])
+    ao_short, ao_long = a1.outputs['AO'], a2.outputs['AO']
+    floor = getattr(S, 'AO_FLOOR', 0.0)
+    if floor > 0:
+        # issue 2964 run 9: a texel whose rays start inside a crossing or buried surface bakes AO 0, a black speck in the
+        # albedo's contact shading and the ORM. A stack's floor keeps every texel above it (the edges keep the raw AO).
+        ao_short, ao_long = math_(nt, 'MAXIMUM', ao_short, floor), math_(nt, 'MAXIMUM', ao_long, floor)
+    cc = node(nt, 'ShaderNodeCombineColor'); nt.links.new(ao_short, cc.inputs[0]); nt.links.new(e, cc.inputs[1]); nt.links.new(ao_long, cc.inputs[2])
     nt.links.new(cc.outputs[0], em.inputs['Color']); em.inputs['Strength'].default_value = 1
     return m
 
@@ -721,9 +778,14 @@ def _target(mats, im):
         tn.image = im; nt.nodes.active = tn
 
 
-def bake(obj, kind, margin):
+def bake(obj, kind, margin, extend=False):
     sc = bpy.context.scene; rb = sc.render.bake
     rb.use_selected_to_active = False; rb.margin = margin; rb.target = 'IMAGE_TEXTURES'
+    # issue 2964 run 10: a padded stack extends each island's own edge texels into its margin. The default (adjacent
+    # faces) margin sampled across the UV seams and faded the Glasswright margins to near black (43 percent of the
+    # I16_11 hull ORM under the 0.4 occlusion floor), which mipmaps read back onto the pearl edges.
+    if extend:
+        rb.margin_type = 'EXTEND'
     bpy.ops.object.select_all(action='DESELECT'); obj.select_set(True); bpy.context.view_layer.objects.active = obj
     t0 = time.time()
     if kind == 'NORMAL':
@@ -1157,6 +1219,25 @@ def _throat_glow(nt, E, r, e, d, a, tc, noise):
 
 
 # ------------------------------------------------------------------------------------------------------------ the whole stack
+def _apply_hull_glow_finish(mat, E):
+    """Apply optional base/roughness/glass sheen overrides on p3_glow_hull when requested by a faction's ENGINE_GLOW."""
+    if not mat or not mat.use_nodes:
+        return
+    b = mat.node_tree.nodes.get('Principled BSDF')
+    if b is None:
+        return
+    if 'hull_base' in E:
+        b.inputs['Base Color'].default_value = (*E['hull_base'], 1)
+    if 'hull_rough' in E:
+        b.inputs['Roughness'].default_value = E['hull_rough']
+    if 'hull_spec' in E and 'Specular IOR Level' in b.inputs:
+        b.inputs['Specular IOR Level'].default_value = E['hull_spec']
+    if 'hull_coat' in E and 'Coat Weight' in b.inputs:
+        b.inputs['Coat Weight'].default_value = E['hull_coat']
+    if 'hull_coat_rough' in E and 'Coat Roughness' in b.inputs:
+        b.inputs['Coat Roughness'].default_value = E['hull_coat_rough']
+
+
 def mark_glow(materials):
     """issue 2431: mark each glow material the stack hands out (ps_glow), so tools/recipe/surface_rule.py reads it as a glow"""
     for m in materials: m['ps_glow'] = 1
@@ -1206,7 +1287,9 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         plug = [o for o in P if o.get('part_kind') == 'engine' and o.get('grp') in lit and o.data.materials and o.data.materials[0].name in S.ENGINE_GLOW.get('plug', ())]
         for o in plug: o['emissive_zone'] = 'plug'
         P = [o for o in P if o not in plug]; G = G + plug
-    unwrap(H, .0003); unwrap(P, .0004)
+    pad = getattr(S, 'UV_PAD_PX', 0)
+    unwrap(H, .0003, pad, res); unwrap(P, .0004, pad, parts_res)
+    margin = max(8, pad)
     scene = bpy.context.scene
     if hasattr(S, 'paint_joints'):
         joints = [(x, None) for x in sorted(S.paint_joints())]
@@ -1226,7 +1309,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         zones = [s.material.name if s.material else 'soot' for s in J.material_slots]
         for i in range(len(J.material_slots)): J.material_slots[i].material = mm
         masks = new_image(f'{cell}_{group}_masks', R, colour=False, fill=(1, 0, 1, 1))
-        _target([mm], masks); INFO[f'bake_{group}_masks_s'] = bake(J, 'EMIT', 8); save(masks, out, f'{cell}_{"hull" if group == "H" else "parts"}_masks')
+        _target([mm], masks); INFO[f'bake_{group}_masks_s'] = bake(J, 'EMIT', margin, bool(pad)); save(masks, out, f'{cell}_{"hull" if group == "H" else "parts"}_masks')
         mats = {}
         for i, z in enumerate(zones):
             zz = z if z in S.ZONES else S.FALLBACK
@@ -1240,11 +1323,14 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
             im = new_image(f'{cell}_{"hull" if group == "H" else "parts"}_{kind}', R, colour=cs)
             _target(ml, im)
             for m in ml: _emit_switch(m, {'albedo': 'ALBEDO', 'orm': 'ORM', 'emission': 'EMIT'}[kind])
-            INFO[f'bake_{group}_{kind}_s'] = bake(J, 'EMIT', 8); save(im, out, im.name); imgs[kind] = im
+            INFO[f'bake_{group}_{kind}_s'] = bake(J, 'EMIT', margin, bool(pad))
+            if pad and kind in ('albedo', 'orm'):
+                INFO[f'bake_{group}_{kind}_filled'] = fill_unbaked(im, (0, 0, 0, 1))
+            save(im, out, im.name); imgs[kind] = im
         for m in ml: _emit_switch(m, None)
         atlas = 'hull' if group == 'H' else 'parts'
         im = new_image(f'{cell}_{atlas}_normal', R, colour=False, fill=(.5, .5, 1, 1))
-        _target(ml, im); INFO[f'bake_{group}_normal_s'] = bake(J, 'NORMAL', 8); save(im, out, im.name); imgs['normal'] = im
+        _target(ml, im); INFO[f'bake_{group}_normal_s'] = bake(J, 'NORMAL', margin, bool(pad)); save(im, out, im.name); imgs['normal'] = im
         maps[group] = imgs
         for o in objs: o.hide_render = hid[o.name]
         bpy.data.objects.remove(J)
@@ -1283,6 +1369,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
             if trim:
                 glow['engine_hull'] = glow['engine'].copy(); glow['engine_hull'].name = 'p3_glow_hull'
                 glow['engine_hull']['hull_surface'] = 1
+                _apply_hull_glow_finish(glow['engine_hull'], S.ENGINE_GLOW)
         else:
             trim = []
         for o in eng:

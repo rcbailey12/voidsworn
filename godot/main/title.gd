@@ -235,11 +235,12 @@ func _playtest_on() -> Variant:
 	if main == null or not main.has_campaign():
 		return null
 	var on := true
-	var p := "user://voidsworn_campaign.json"
-	if FileAccess.file_exists(p):
-		var d = JSON.parse_string(FileAccess.get_file_as_string(p))
-		if d is Dictionary and d.get("meta") is Dictionary and d["meta"].get("opts") is Dictionary and d["meta"]["opts"].has("playtestAll"):
-			on = bool(d["meta"]["opts"]["playtestAll"])
+	# Issue 3000 (Astra QA-07): read the save the way the campaign loads it (campaign.gd _read_save), so a damaged main
+	# save that the campaign restores from its .bak shows the backup's switch here too.
+	var camp: GDScript = load("res://campaign/campaign.gd")
+	var d: Dictionary = camp._read_save(camp.SAVE_PATH)
+	if d.get("meta") is Dictionary and d["meta"].get("opts") is Dictionary and d["meta"]["opts"].has("playtestAll"):
+		on = bool(d["meta"]["opts"]["playtestAll"])
 	return on
 
 
@@ -285,7 +286,7 @@ func _process(dt: float) -> void:
 
 # ---------------------------------------------------------------- settings (the game's options menu)
 
-func _dialog_box() -> StyleBoxFlat:
+func _dialog_box() -> StyleBox:
 	return Kit.sheet_box(k)
 
 
@@ -296,7 +297,7 @@ const SETTINGS_LAYOUT := [   # [section, column, rows]
 	["Sound and music", 0, [["toggle", "Sound", "sound"], ["slider", "Volume", "volume"], ["slider", "Effects volume", "effects_volume"], ["slider", "Tactical cues volume", "tactical_volume"], ["toggle", "Music", "music"], ["slider", "Music volume", "music_volume"]]],
 	["Battle", 0, [["choice", "Speed", "speed"], ["choice", "Movement", "movement"], ["choice", "Enemy AI", "ai"], ["toggle", "Follow enemy activations", "follow"], ["choice", "Cut-ins", "cine"], ["toggle", "Brisk camera", "brisk_camera"], ["toggle", "Teaching tips", "tips"]]],
 	["Display", 1, [["choice", "UI scale", "ui_scale"], ["toggle", "Full screen", "fullscreen"], ["choice", "Graphics", "quality"], ["choice", "World texture compression", "world_bc7"], ["choice", "Battle AA", "battle_aa"], ["toggle", "Nebula wakes (ships stir the clouds)", "nebula_wake_on"], ["choice", "Render scale", "render_scale"], ["choice", "Frame cap", "fps_cap"], ["toggle", "V-Sync", "vsync"]]],
-	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"]]],
+	["Comfort", 1, [["toggle", "Reduce motion", "reduce_motion"], ["toggle", "Reduce flashing", "reduce_flashing"], ["choice", "Screen shake", "shake"], ["choice", "Height lines", "height_lines_always"]]],
 ]
 const SETTINGS_CHOICES := {
 	"speed": [[1.0, "Normal"], [0.45, "Fast"]],
@@ -304,6 +305,8 @@ const SETTINGS_CHOICES := {
 	"ai": [["veteran", "Veteran"], ["standard", "Standard"]],
 	"ui_scale": [[0.9, "Small"], [1.0, "Normal"], [1.15, "Large"], [1.3, "Larger"]],
 	"shake": [[1.0, "Full"], [0.5, "Reduced"], [0.0, "Off"]],
+	# issue 3067 (Neon on PR 3084): the drop-line under a raised hull, hover only (today) or always
+	"height_lines_always": [[false, "On hover"], [true, "Always"]],
 	"cine": [["key", "Key moments"], ["all", "Every attack"], ["off", "Off"]],
 	"quality": [["max", "Max"], ["high", "High"], ["low", "Low"]],
 	"world_bc7": [[false, "Off"], [true, "BC7"]],
@@ -353,7 +356,7 @@ func _settings() -> void:
 	var dw := minf(float(s(1080)), vs.x - float(s(24)))
 	settings_panel = _drawer(dw, _settings_focus == "")   # a rebuild for a new UI scale does not slide in again
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", s(18))
+	v.add_theme_constant_override("separation", s(8))
 	settings_panel.add_child(v)
 	v.add_child(Kit.heading("Settings", 34, k))
 	# the columns scroll only if a window's shape leaves no room (a very narrow or very short window); the heading and

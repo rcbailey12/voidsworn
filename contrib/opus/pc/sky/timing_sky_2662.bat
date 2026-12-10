@@ -25,8 +25,9 @@ set "JW_CAPTURE_FIRST=1"
 set "SLOT_RELEASED="
 call "%HEAD%" init sky2662_timing 2662 "godot pil"
 if errorlevel 1 exit /b %ERRORLEVEL%
-if defined PC_GPU_QUEUE_TOKEN (call "%JW%" fail "queue sky timing with PC_GPU_QUEUE=staged" & goto tail)
+if defined PC_GPU_QUEUE_MODE if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (call "%JW%" fail "queue sky timing with PC_GPU_QUEUE=staged" & goto tail)
 if defined CODEX_SLOT_ATTEMPT (call "%JW%" fail "queue sky timing separately from a Codex slot" & goto tail)
+if not exist "%~dp0sky_2662_files.py" (call "%JW%" fail "sky_2662_files.py missing next to this launcher; queue the launcher with its companion files (Artoo, PR 2746)" & goto tail)
 
 set "CAPTURE=%VT%\sky2662\%CAPTURE_ATTEMPT%"
 set "RAW=%OJ_OUT%\raw"
@@ -105,7 +106,11 @@ set "PC_GPU_MODE=solo"
 set "JW_STEP=sky_timing_%~1"
 set "JW_EXPECT=%RAW%\timing_%~1.json"
 set "TIMING_LOG=%OJ_OUT%\log_timing_%~1.txt"
-call "%JW%" run 1800 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %~1 --script res://world/stop_sky_shots.gd -- --mode r512_lookdev --part timing --res %~1 --quality max --out "%RAW%" > "%TIMING_LOG%" 2>&1
+rem Older capture pins have the stop timer but still keep the look-dev timing part in the picture script.
+set "TIMING_SCRIPT=res://world/stop_sky_timing.gd"
+findstr /l /b /c:"func _part_timing()" "%OJ_REPO%\godot\world\stop_sky_timing.gd" > nul 2>&1
+if errorlevel 1 set "TIMING_SCRIPT=res://world/stop_sky_shots.gd"
+call "%JW%" run 1800 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %~1 --script %TIMING_SCRIPT% -- --mode r512_lookdev --part timing --res %~1 --quality max --out "%RAW%" > "%TIMING_LOG%" 2>&1
 if errorlevel 1 exit /b %ERRORLEVEL%
 call :check_log "SKY_R512_DONE" "%TIMING_LOG%"
 exit /b %ERRORLEVEL%

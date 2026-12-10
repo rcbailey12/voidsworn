@@ -34,6 +34,12 @@
 #   - an Interior Kit V2 export (issue 1743: voidsworn_destruct.interior_kit 2) has a room surface without interior UVs, a painted
 #     room material without the shared trim maps (base colour, ORM, normal, occlusion), or a room off the faction's interior
 #     table in godot/fx/faction_looks.json (R420); interior triangles over INTERIOR_SHARE_MAX of the ship are reported only (rule 3.9).
+#     Look numbers never fail (R555, R556, Ryan Dec 6 2026): a wall over the WALL_MAX value or trim light over the emission area
+#     guide is a WARNING line (judged by eye on the sheet), exit 0.
+#   - a hull or parts map is smaller than its R411 band (hardpoints.map_size, the floor; RULEBOOK 5.18). A map LARGER than the
+#     band passes (R555: bands are minimums, never ceilings). A trim+mask pilot ship (issue 3065: the ship json sets trim_mask,
+#     R554, on V16_37 or I15_11 only: TRIM_MASK_PILOTS; the mark on any other hull fails) is checked for its trim sheet and mask
+#     instead of the per-ship floor (trim_mask_problems).
 #   - turrets (issue 560, RULEBOOK 6.17; docs/ship_pipeline/HARDPOINTS.md "Turrets"): a turret the kit marks (a ship json part
 #     whose part is 'turret', or the asset extras turrets_marked the export recorded from the blend) has no turret_<n> node of its
 #     own (the export merged it into the ship mesh), or one of its muzzles hangs on the ship node instead of under its turret; a
@@ -54,7 +60,40 @@ import lossless_maps as LOSSLESS  # noqa: E402 (issue 2391: normal and ORM maps 
 import destruct_v2 as DESTRUCT_V2  # noqa: E402 (issue 2404: the v2 payload's check)
 
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
-NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4)
+NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4, MAT4=16)
+
+
+CHORUS_SHELL_OPT_OUT = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5', 'A1', 'A2', 'A3', 'A3b')
+
+
+def chorus_shell_problems(ship, code, flank_seats, src=None, env=None, install=False):
+    """Issue 3018 run 3: the approved C1+A3b grown satin shell is the Chorus default. The B21_11 final bake on main
+    414b0fef silently built the old shell (no switch set, "turrets": []). A Chorus export fails here unless its stage 5
+    built the grown shell and the satin stack, and B21_11 unless it carries its six grown flank sac turrets. Only a
+    named private comparison (R209_LOOK_VARIANT, preview root only) may build another shell, and never for an install:
+    install=1 (stage 7's installer) needs the stage 5 log (src=) to show the kit default, not a named preview."""
+    env = os.environ if env is None else env
+    if ship.get('faction') != 'chorus':
+        return []
+    if not install and env.get('R209_LOOK_VARIANT', '') in CHORUS_SHELL_OPT_OUT:
+        return []
+    probs = []
+    if install and not src:
+        return [f'{code}: a Chorus install needs its stage 5 job folder (src=) to prove the grown shell and satin stack (issue 3018)']
+    if code == 'B21_11' and sorted(flank_seats) != list(range(1, 7)):
+        probs.append(f'B21_11 has {len(flank_seats)} grown flank sac turrets, not 6: the Chorus default C1+A3b shell did not build (issue 3018)')
+    if src:
+        log = os.path.join(src, 'log_bake.txt')
+        text = open(log, encoding='utf-8', errors='replace').read() if os.path.isfile(log) else ''
+        stem = ship['ship']
+        shell = (f'[3018] {stem} C1+A3b armour' in text) or (code == 'B21_11' and '[2878] B21_11 C1+A3b armour' in text)
+        paint = (f'[3018] {stem} Chorus default C1+A3b satin stack' in text) or (
+            not install and '[2878] B21_11 C1+A3b preview stack' in text)
+        if not (shell and paint):
+            probs.append(f'{code}: the stage 5 bake log ({log}) does not show the Chorus grown shell and satin stack (issue 3018)')
+        if install and re.search(r'\[2878\] \S+ \S+ preview stack', text):
+            probs.append(f'{code}: the stage 5 bake was a named look preview ({log}); rebake with R209_LOOK_VARIANT unset to install (issue 3018)')
+    return probs
 
 def accessor(g, blob, i):
     a = g['accessors'][i]; bv = g['bufferViews'][a['bufferView']]; dt = np.dtype(CT[a['componentType']]); nc = NC[a['type']]
@@ -151,15 +190,21 @@ def open_rectangular_exhaust(p, fwd, up, aperture, vertices, tol):
     quadrants = len(set(map(tuple, span[corners] > 0)))
     throat = int(((axis < -plane) & (axis > -2 * height) & (extent < .9)).sum())
     plug = int(((axis > plane) & (axis < 2 * height) & (extent < .8)).sum())
+    # Issue 3124: a thin slice at the mouth, as open_bell's clear mouth. Nozzle pods side by side (H4_11's six) let an
+    # opening recorded too wide find its neighbour's rim at every corner; the pod walls inside the claimed opening still
+    # give it away. Every true Meridian aperture (H4_11, H7, H8, H10) has 0 points there, a doubled one 30 or more.
+    mouth = int(((np.abs(axis) <= plane * .25) & (extent < .7)).sum())
     why = []
     if quadrants != 4:
         why.append(f'its rectangular rim covers {quadrants} of 4 corners on the exit plane')
+    if mouth:
+        why.append(f'{mouth} mesh points inside the claimed opening on the exit plane')
     if not throat:
         why.append('no throat upstream of the exit')
     if plug:
         why.append(f'{plug} mesh points in the exhaust path')
     return dict(ok=not why, why='; '.join(why), aperture=list(aperture), rim_corners=quadrants,
-                plane_tolerance=round(plane, 6), throat_vertices=throat, exhaust_vertices=plug)
+                plane_tolerance=round(plane, 6), throat_vertices=throat, exhaust_vertices=plug, mouth_vertices=mouth)
 
 def image_size(path):
     """(width, height) read from a PNG or JPEG header, without decoding; None when the header cannot be read
@@ -203,9 +248,10 @@ def _map_mean(g, out, contract, tex):
 
 def interior_palette(g, out, contract, fac, mats, notes):
     """R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 6.1): every painted V2 room material names its role
-    (interior_role, from the faction's role table, never a kit.py zone colour); walls stay under the shared value ceiling; no
-    surface but the core carries a constant light and trim light stays inside the area budget; the faction guards hold
-    (Chorus: no metal, no glowing bone, no magenta or neon lime; Glasswrights: no metal; Eclipse: no green)."""
+    (interior_role, from the faction's role table, never a kit.py zone colour); no surface but the core carries a constant light;
+    the faction guards hold (Chorus: no metal, no glowing bone, no magenta or neon lime; Glasswrights: no metal; Eclipse: no green).
+    R555 (Ryan Dec 6 2026): a wall over the value guide (WALL_MAX) or trim light over the area guide (EMISSION_AREA_MAX) is a
+    look number, so it goes to notes as a WARNING line for the sheet and never fails the export."""
     import interior_trim as IT
     probs = []; rows = []
     chorus = fac in ('chorus',); glass = fac in ('ithar', 'glasswright', 'glasswrights'); eclipse = fac in ('deathless', 'eclipse')
@@ -242,8 +288,8 @@ def interior_palette(g, out, contract, fac, mats, notes):
         orm = _map_mean(g, out, contract, pbr.get('metallicRoughnessTexture'))
         metal = float(pbr.get('metallicFactor', 1.0)) * (orm[2] if orm is not None else 1.0)
         rows.append(f'{name} {role} albedo {alb.mean():.3f} light {light.mean():.3f}')
-        if role not in IT.EXEMPT and alb.mean() > table.get('wall_max', IT.WALL_MAX) + .005:
-            probs.append(f'interior palette: {name} ({role}) albedo {alb.mean():.3f} is over the {table.get("wall_max", IT.WALL_MAX)} wall ceiling')
+        if role not in IT.EXEMPT and alb.mean() > table.get('wall_max', IT.WALL_MAX) + .005:      # R555: a warning, never a fail
+            notes.append(f'WARNING: interior palette: {name} ({role}) albedo {alb.mean():.3f} is over the {table.get("wall_max", IT.WALL_MAX)} wall value guide (judge by eye)')
         if role not in table['roles']:
             probs.append(f'interior palette: {name} role {role} is not in this faction\'s interior table')
         else:      # the albedo is the table's colour for that role and zone, within the zone shift (and the map's rounding)
@@ -256,8 +302,8 @@ def interior_palette(g, out, contract, fac, mats, notes):
                 probs.append(f'interior palette: {name} ({role}) has a constant light; only the core may')
             elif role in table.get('unlit', []) and light.max() > 1e-4:
                 probs.append(f'interior palette: {name} ({role}) is lit; the faction table keeps {role} unlit')
-            elif light.mean() > area_max + .005:
-                probs.append(f'interior palette: {name} ({role}) light {light.mean():.3f} is over the faction\'s {area_max} emission budget')
+            elif light.mean() > area_max + .005:      # R555: a warning, never a fail
+                notes.append(f'WARNING: interior palette: {name} ({role}) light {light.mean():.3f} is over the faction\'s {area_max} emission guide (judge by eye)')
         if chorus:
             if metal > .01: probs.append(f'interior palette: Chorus {name} carries metal ({metal:.2f})')
             if role == 'bone' and light.max() > 0: probs.append(f'interior palette: Chorus bone {name} glows')
@@ -269,6 +315,57 @@ def interior_palette(g, out, contract, fac, mats, notes):
                 if green(c): probs.append(f'interior palette: Eclipse {name} {what} is green')
     notes.append('interior palette (R420): ' + '; '.join(rows))
     return probs
+
+def map_floor_split(sizes, floor):
+    """R411 floors (R555: never ceilings): the maps with a side under the floor (fail) and those over it (passed, reported)"""
+    return sorted(u for u, v in sizes.items() if min(v) < floor), sorted(u for u, v in sizes.items() if max(v) > floor)
+
+
+# R554 (Ryan Dec 6 2026): the trim+mask pilot runs on these two hulls only (Artoo on PR 3074: a copied ship json must not opt
+# another hull out of the R411 floor). A third hull joins only when the fleet standard changes after Ryan sees the pilot.
+TRIM_MASK_PILOTS = ('V16_37', 'I15_11')
+
+
+def trim_mask_ship(ship):
+    """issue 3065 (R554 pilot): the ship json marks a trim+mask pilot ship (one shared faction trim sheet plus one small mask
+    per ship) and the hull is one of TRIM_MASK_PILOTS, so the per-ship R411 map floor does not apply to it"""
+    return bool(ship.get('trim_mask')) and (ship.get('game_code') or ship.get('ship')) in TRIM_MASK_PILOTS
+
+
+def trim_mask_refused(ship):
+    """a trim_mask mark on a hull outside the R554 pilot: a problem (the normal floor still applies to it)"""
+    code = ship.get('game_code') or ship.get('ship')
+    if ship.get('trim_mask') and code not in TRIM_MASK_PILOTS:
+        return [f'trim+mask pilot: {code} sets trim_mask but R554 pilots it on {" and ".join(TRIM_MASK_PILOTS)} only']
+    return []
+
+
+def trim_mask_problems(ship, out, code, imgs):
+    """the trim+mask pilot (issue 3065, R554): stage 7's report (<code>_export.json) lists the shared trim sheet maps and the
+    ship's mask maps under "trim_mask": {"sheet": [uri, ...], "mask": [uri, ...]}. Each list holds at least one map, every map
+    is one the glb names, is in the folder and has a readable size. No size floor or ceiling binds a pilot map (R556); the
+    sizes are reported. Returns (problems, notes)."""
+    probs, notes = [], []
+    rep = os.path.join(out, code + '_export.json')
+    tm = (json.load(open(rep)).get('trim_mask') if os.path.exists(rep) else None) or {}
+    if not isinstance(tm, dict):
+        return ['trim+mask pilot: the export report\'s "trim_mask" is not a {"sheet": [...], "mask": [...]} block'], notes
+    named = {u for u in imgs if u}
+    for part in ('sheet', 'mask'):
+        uris = tm.get(part) or []
+        if not uris:
+            probs.append(f'trim+mask pilot: the export report lists no trim_mask {part} maps (the ship json sets trim_mask)'); continue
+        rows = []
+        for u in uris:
+            if u not in named: probs.append(f'trim+mask pilot: {part} map {u} is not named by the glb'); continue
+            if not os.path.exists(os.path.join(out, u)): probs.append(f'trim+mask pilot: {part} map {u} is not in the folder'); continue
+            wh = image_size(os.path.join(out, u))
+            if not wh: probs.append(f'trim+mask pilot: {part} map {u} size could not be read from its header'); continue
+            rows.append(f'{u} {wh[0]}x{wh[1]}')
+        if rows: notes.append(f'trim+mask pilot {part} maps: ' + ', '.join(rows))
+    notes.append('trim+mask pilot (issue 3065): the per-ship R411 map floor is not applied to this ship')
+    return probs, notes
+
 
 def main():
     a = sys.argv[1:]; shipj, out = a[0], a[1]; kw = dict(x.split('=', 1) for x in a[2:] if '=' in x)
@@ -310,13 +407,19 @@ def main():
     T = []; PT = []; IT = []; rooms = []; interior_seen = set(); hull_seen = False
     WM, parent = world_matrices(g)
     turret_ids = [i for i, n in enumerate(nodes) if re.fullmatch(HP_CONTRACT.TURRET_PATTERN, str(n.get('name', ''))) or (n.get('extras') or {}).get('kind') == 'turret']
-    turn_meshes = [(i, nodes[i]) for i, n in enumerate(nodes) if 'mesh' in n and parent.get(i) in turret_ids]
-    prims = [(pr, None) for pr in g['meshes'][nodes[root]['mesh']]['primitives']]
+    def turret_parent(i):
+        while i in parent:
+            i = parent[i]
+            if i in turret_ids:
+                return i
+        return None
+    turn_meshes = [(i, n) for i, n in enumerate(nodes) if 'mesh' in n and turret_parent(i) is not None]
+    prims = [(pr, None, False) for pr in g['meshes'][nodes[root]['mesh']]['primitives']]
     # issue 1543: a door lobe's mesh hangs under its hinge node (HARDPOINTS.md "Doors"); shut, it is part of the ship's surface
     lobe_ids = {i for i, n in enumerate(nodes) if re.fullmatch(r'door_\d+_lobe_\d+', str(n.get('name', '')))}
     turn_meshes += [(i, nodes[i]) for i, n in enumerate(nodes) if 'mesh' in n and parent.get(i) in lobe_ids]
-    for i, n in turn_meshes: prims += [(pr, WM[i]) for pr in g['meshes'][n['mesh']]['primitives']]
-    for pr, M in prims:
+    for i, n in turn_meshes: prims += [(pr, WM[i], 'skin' in n) for pr in g['meshes'][n['mesh']]['primitives']]
+    for pr, M, flex in prims:
         pos = accessor(g, blob, pr['attributes']['POSITION']).astype(np.float64)
         if M is not None: pos = pos @ M[:3, :3].T + M[:3, 3]
         idx = accessor(g, blob, pr['indices']).reshape(-1, 3).astype(np.int64) if 'indices' in pr else np.arange(len(pos)).reshape(-1, 3)
@@ -330,6 +433,9 @@ def main():
         T.append(pos[idx])
         trim = 'material' in pr and (g['materials'][pr['material']].get('extras') or {}).get('hull_surface')
         if mat == code + '_hull' and M is None: hull_seen = True
+        # This is the same hull plating under its original UVs, not a new
+        # obstacle for fitted points. Live holes use the turret footprint.
+        elif flex and code == 'B21_11': pass
         elif trim and M is None: pass                 # issue 642: the hull's own glowing trim (the Eclipse rim line), marked by the paint stack
         else: PT.append(pos[idx])                     # every surface but the hull is a part surface (parts, glow, turrets)
     if not hull_seen: probs.append(f'no {code}_hull surface: the hull cannot be told from the parts, so breach clearance cannot be measured')
@@ -356,7 +462,7 @@ def main():
         n_in = sum(len(t) for t in IT); n_all = n_in + len(T)
         share = n_in / max(n_all, 1)
         kit_v = int(contract.get('interior_kit', 0) or 0)
-        room_prims = [pr for pr, M in prims if 'material' in pr and g['materials'][pr['material']].get('name', '') in interiors
+        room_prims = [pr for pr, _, _ in prims if 'material' in pr and g['materials'][pr['material']].get('name', '') in interiors
                       and g['materials'][pr['material']].get('name', '') != code + '_inside_skin']
         uv = sum(1 for pr in room_prims if 'TEXCOORD_0' in pr['attributes'])
         trimmed = []
@@ -430,6 +536,28 @@ def main():
             row['bomb_tube'] = tube
             if not tube['ok']:
                 probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}) and is not the centre of an open bomb tube: {tube["why"]}')
+        elif 'iris' in extras or 'iris_exit' in extras:
+            # The fixed socket frame stays fitted to the legacy lance. The
+            # visual muzzle must meet its own inset, animated blade mesh.
+            blades = [c for c in kids if nodes[c].get('name') == extras.get('iris')]
+            e = np.asarray(extras.get('iris_exit', []), dtype=float)
+            if (fac != 'ithar' or not m or m.group(2, 3) != ('pulsar', 'F') or under is not None or
+                    len(blades) != 1 or e.shape != (3,) or not np.isfinite(e).all()):
+                probs.append(f'{nm}: incomplete fixed bow Iris')
+            else:
+                bn = nodes[blades[0]]
+                bm = g.get('meshes', [])[bn['mesh']] if 'mesh' in bn else {}
+                if bm.get('extras', {}).get('targetNames') != ['IrisOpen'] or bn.get('extras', {}).get('gw_iris') != extras.get('socket'):
+                    probs.append(f'{nm}: no matching IrisOpen blade mesh')
+                else:
+                    mat = WM[blades[0]]
+                    pos = mat[:3, :3] @ e + mat[:3, 3]
+                    ix = [pr['attributes']['POSITION'] for pr in bm['primitives']]
+                    dist = min(float(np.linalg.norm(accessor(g, blob, i) @ mat[:3, :3].T + mat[:3, 3] - pos,
+                                                    axis=1).min()) for i in ix)
+                    row['iris_off_mesh'] = round(dist, 5)
+                    if dist > TOL:
+                        probs.append(f'{nm}: Iris exit is {dist:.4f} off the mesh of its blades (limit {TOL:.4f})')
         elif d > TOL: probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f})')
         if m:
             slot, wk, arc = int(m.group(1)), m.group(2), m.group(3); count['gun'] = count.get('gun', 0) + 1
@@ -483,24 +611,57 @@ def main():
         else: probs.append(f'{nm}: not a hard point name the contract defines')
         rows.append(row)
     # turrets (issue 560): every turret the kit marks reaches the glb as its own node with its turning mesh and its muzzles
-    trows = []; tinfo = []
+    trows = []; tinfo = []; flank_seats = []; flank_muzzles = []
     for t in turret_ids:
         n = nodes[t]; nm = str(n.get('name', '')); ex = n.get('extras') or {}; M = WM[t]; p = M[:3, 3]
         R3 = M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)[None, :]; fwd = R3 @ np.array((0, 0, -1.0)); ax = R3 @ np.array((0, 1.0, 0))
         if parent.get(t) != root: probs.append(f'{nm} is not a child of the ship node')
         ch = n.get('children', [])
         mz = [c for c in ch if str(nodes[c].get('name', '')).startswith('hp_w')]
-        has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
+        k = re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm)
+        if ex.get('skin_bone'):
+            pending = list(ch)
+            moving = []
+            while pending:
+                c = pending.pop()
+                pending.extend(nodes[c].get('children', []))
+                if 'mesh' in nodes[c]:
+                    moving.append(c)
+            skin = g.get('skins', [])[nodes[moving[0]]['skin']] if len(moving) == 1 and 'skin' in nodes[moving[0]] else {}
+            names = {nodes[j].get('name') for j in skin.get('joints', [])}
+            joints_ok = names == {ex['skin_bone'], ex.get('skin_anchor')} and len(skin.get('joints', [])) == 2
+            if ex.get('skin_role') != 'weapon':
+                if code != 'B21_11' or len(mz) != 1 or not joints_ok or not 30 <= ex.get('skin_yaw', 0) <= 40:
+                    probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and one fitted mouth')
+                flank_seats.append(ex.get('flank_seat', 0))
+                for c in mz:
+                    point = nodes[c]; hx = point.get('extras') or {}
+                    f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
+                    if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
+                            or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
+                        probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
+                    flank_muzzles.append(c)
+                tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
+                continue
+            has_mesh = joints_ok and nodes[moving[0]].get('name') == nm + '_turn'
+            # R1B and R2B still identify the run 2 comparison exports.
+            if fac != 'ithar' or ex.get('weapon_skin') not in ('R1B', 'R2B', 'ribbon_knot') or ex.get('skin_yaw') != 180.:
+                probs.append(f'{nm}: invalid tracking ribbon rig')
+        else:
+            has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
         trows.append(dict(name=nm, extras=ex, has_mesh=has_mesh, muzzles=len(mz)))
         d = float(tri_dist(p, A, B, C).min())
         if d > TOL: probs.append(f'{nm}: its pivot is {d:.4f} off the mesh (limit {TOL:.4f}): the turret must turn about its own ring')
         if fwd[0] < -.05: probs.append(f'{nm} rests aimed backward (x {fwd[0]:+.2f}): no gun faces backward (RULEBOOK 4.2)')
-        k = re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm)
         for c in mz:
             if k and (nodes[c].get('extras') or {}).get('turret') != int(k.group(1)):
                 probs.append(f'{nodes[c]["name"]}: extras.turret is {(nodes[c].get("extras") or {}).get("turret")!r}, its turret is {nm}')
         tinfo.append(dict(name=nm, id=ex.get('id'), socket=ex.get('socket'), p=[round(v, 4) for v in p], fwd=[round(v, 3) for v in fwd],
                           axis=[round(v, 3) for v in ax], arc=[ex.get('arc_lo'), ex.get('arc_hi')], muzzles=[nodes[c]['name'] for c in mz], off_mesh=round(d, 4)))
+    if flank_seats and (sorted(flank_seats) != list(range(1, 7)) or set(flank_muzzles) != {
+            i for i, n in hps if (n.get('extras') or {}).get('weapon') == 'tendril'}):
+        probs.append('B21_11 needs six unique flank seats and no tendril points away from their mouths')
+    probs += chorus_shell_problems(ship, code, flank_seats, kw.get('src'), install=kw.get('install') == '1')
     probs += HP_CONTRACT.turret_problems(trows)
     marked = set(g.get('asset', {}).get('extras', {}).get('turrets_marked') or [])
     for e in ship.get('parts', []):
@@ -537,11 +698,16 @@ def main():
     if not unb:
         sp, sn = LOSSLESS.source_problems(kw.get('src'), ship.get('cell') or ship['ship'], code, need=bool(kw.get('src')) and ship.get('bake') == 'stack')
         probs.extend(sp); notes.extend(sn)
-    # Artoo on PR 1724: the hull and parts maps are measured as written, against the R411 band target (stage 7's own report
+    # Artoo on PR 1724: the hull and parts maps are measured as written, against the R411 band floor (stage 7's own report
     # target when it ran with maps=); a smaller older bake is never upscaled, so it fails here until stage 5 rebakes it
     # Board audit on PR 1724: strike craft are checked too (their band is 1024, the point of R411 for craft), and both sides of
-    # every map count: a 4096 x 2048 map is under a 4096 target, and anything over the target was not resized
-    if not unb:
+    # every map count: a 4096 x 2048 map is under a 4096 target. R555 (Ryan Dec 6 2026): the band is a floor, never a ceiling,
+    # so a map larger than its band passes (reported in the notes). A trim+mask pilot ship (issue 3065) is checked for its
+    # trim sheet and mask instead (trim_mask_problems).
+    if not unb and trim_mask_ship(ship):
+        tp, tn = trim_mask_problems(ship, out, code, imgs); probs.extend(tp); notes.extend(tn)
+    elif not unb:
+        probs.extend(trim_mask_refused(ship))
         rep = os.path.join(out, code + '_export.json')
         target = json.load(open(rep)).get('maps_target') if os.path.exists(rep) else None
         target = target or HP_CONTRACT.map_size(cls, ship.get('length_world'))
@@ -552,11 +718,10 @@ def main():
                 # Artoo on PR 1724: a map whose size cannot be read fails loudly, never skipped
                 if wh: sizes[u] = tuple(wh)
                 else: probs.append(f'map {u} size could not be read from its header (not a readable PNG or JPEG)')
-        under = sorted(u for u, v in sizes.items() if min(v) < target)
-        over = sorted(u for u, v in sizes.items() if max(v) > target)
-        notes.append(f'maps measured: {", ".join(f"{u} {v[0]}x{v[1]}" for u, v in sorted(sizes.items())) or "none"} (target {target})')
-        if under: probs.append(f'maps under the {target} target on a side (a smaller source bake; rebake at stage 5): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in under))
-        if over: probs.append(f'maps over the {target} target (stage 7 did not resize them): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in over))
+        under, over = map_floor_split(sizes, target)
+        notes.append(f'maps measured: {", ".join(f"{u} {v[0]}x{v[1]}" for u, v in sorted(sizes.items())) or "none"} (floor {target})')
+        if under: probs.append(f'maps under the {target} floor on a side (a smaller source bake; rebake at stage 5): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in under))
+        if over: notes.append(f'maps over the {target} floor (allowed, R555: bands are minimums): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in over))
     mp = os.path.join(out, 'manifest_entry.json')
     if not os.path.exists(mp):
         probs.append('no manifest_entry.json: the export must write the point counts into the ship\'s manifest entry')

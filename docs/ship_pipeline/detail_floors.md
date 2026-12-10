@@ -29,9 +29,13 @@ which are lower.
 | Sunward (`voidsworn`) | 1.44 | 0.23 | 0.12 | S8, S9, S10, S11: least 1.81 / 0.290 / 0.152 |
 | Navy (`hegemony`) | 1.34 | 0.13 | 0.14 | H10, IM5: least 1.68 / 0.174 / 0.175 |
 | Hullbreakers (`hullbreakers`) | 1.26 | 0.16 | 0.07 | A18, A19, KF1 L: least 1.58 / 0.201 / 0.088 |
-| Eclipse (`eclipse`) | 0.88 | 0.40 | 0.11 | E11: 1.11 / 0.502 / 0.139 |
+| Eclipse (`eclipse`) | 0.88 | 0.23 | 0.11 | E15 Gatehouse r20 PC bake: 1.086 / 0.292 / 0.150. Albedo uses 80% of 0.292 rounded down, pending the D21_23 and D9_23 pilot readings (issue 3374). Normal and roughness still use E11. |
 | Glasswrights (`ithar`) | 0.47 | 0.02 | 0.01 | CD5, GV2, GW4: least 0.59 / 0.030 / 0.013 (smooth pearl glass by design) |
 | any other | 1.34 | 0.13 | 0.14 | the Navy floor |
+
+**Meridian R540 pilot (issue 3124).** The O3_11 pilot measured 0.093 albedo contrast against the 0.130 floor.
+`RECIPE_DETAIL_PILOT=1` lets stage 5 continue to the camera 26/170 review only if the check reports
+`MEASURED FLOOR MISS:`. The failed verdict stays in the log, so the offer and publish tools still refuse the ship.
 
 **What tells clay from finished.** On the Navy, colour contrast is the number that separates. O2 and O3, the ships Ryan
 caught looking like clay, measure 0.095 and 0.070. The accepted Dominion and Iron Mandate measure 0.174 and 0.222. O2 and O3
@@ -80,6 +84,8 @@ not for the Chorus or Glasswright ones, whose unwraps differ between the two bui
   and colour contrast was within 0.05. A floor near a ship's number can therefore flip between the two.
 - An atlas with visible skin must have all three baked maps in the blend. If one is missing the check fails and names it,
   and an opt-out does not excuse it (Artoo on PR 1521). An atlas with no visible skin is skipped.
+- A dated `surface_detail.opt_out` can name just the floors it covers with `"channels": ["albedo"]`. Unlisted floors still fail
+  the check when missed. E15 no longer needs its albedo opt-out now that the satin finish sets the faction floor.
 - Torpedo and rocket bodies have no stage 5 bake and are not measured.
 
 ## How the self-test fixtures were made

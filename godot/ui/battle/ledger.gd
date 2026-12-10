@@ -293,6 +293,12 @@ func layout() -> void:
 		return
 	var ship_w := room * (0.245 if compact else 0.325)
 	var gun_w := room * 0.248
+	# issue 3225 item 7: the weapon column widens (out of the ship block's spare room) until every gun name fits whole
+	var gun_need := _gun_need()
+	if gun_need > gun_w:
+		var extra := minf(gun_need - gun_w, maxf(0.0, ship_w - room * 0.245))
+		gun_w += extra
+		ship_w -= extra
 	var target_w := room * (0.235 if compact else 0.187)
 	var action_w := room - ship_w - gun_w - target_w
 	var gun_x := pad + ship_w + gap
@@ -312,8 +318,9 @@ func layout() -> void:
 		# odds or status height can push them off the sheet
 		var keys := plain(str(card.get("keys", "")))
 		if keys != "" and str(primary.get("act", "")) == "confirm":
-			var kl := _trim(keys, f_body, 16, action_w)
-			_text(roundf(action_x + (action_w - _width(kl, f_body, 16)) * 0.5), action_y + px(57), kl, f_body, 16, TEXT2, "keys")
+			# issue 3001 (UX07): at the 17 px floor like every other word on the sheet (it was 16)
+			var kl := _trim(keys, f_body, 17, action_w)
+			_text(roundf(action_x + (action_w - _width(kl, f_body, 17)) * 0.5), action_y + px(57), kl, f_body, 17, TEXT2, "keys")
 	if mine_turn() and ask.is_empty():
 		_orders(action_x, action_y + px(77), action_w, foot, primary)
 	_fleet(pad, foot, usable)
@@ -542,6 +549,9 @@ func _captain_card(x: float, shelf_y: float, ship_w: float) -> void:
 	var call := str(cap.get("callsign", ""))
 	var full_name := str(cap.get("full_name", "Captain"))
 	var trait_line := str(cap.get("trait_line", ""))
+	# issue 3225 item 4: no perk, no floating card; the captain's name stays on the ship name's hover (_captain_hover)
+	if trait_line.is_empty():
+		return
 	var card_r := Rect2(x, shelf_y - px(98), width, px(86))
 	# Attach to the existing selected-ship shelf. If its ST-A loss strip is present, stack above that strip.
 	for i in blockers.size():
@@ -560,22 +570,26 @@ func _captain_card(x: float, shelf_y: float, ship_w: float) -> void:
 	var ty := card_r.position.y + px(7)
 	_text(tx, ty, _trim(call if not call.is_empty() else full_name, f_med, 19, copy_w), f_med, 19, TEXT)
 	var trait_y := ty + ceilf(_text_h(f_med, 19)) + px(2)
-	if trait_line.is_empty():
-		_text(tx, trait_y, _trim("No captain perk yet", f_body, 17, copy_w), f_body, 17, TEXT2)
-	else:
-		_paragraph(tx, trait_y, trait_line, copy_w, 2)
+	_paragraph(tx, trait_y, trait_line, copy_w, 2)
 	var tip := full_name + (" / " + call if not call.is_empty() else "")
-	_hit(card_r, "", null, tip + ("\n" + trait_line if not trait_line.is_empty() else ""))
+	_hit(card_r, "", null, tip + "\n" + trait_line)
 	blockers.append(card_r)
+
+
+# The captain line for the ship name's hover when the shelf shows no captain card (no perk yet).
+func _captain_hover() -> String:
+	var cap = ship.get("captain_data")
+	if not cap is Dictionary or cap.is_empty() or str(cap.get("trait_line", "")) != "":
+		return ""
+	var call := str(cap.get("callsign", ""))
+	return "\nCaptain %s%s. No captain perk yet." % [str(cap.get("full_name", "Captain")), (" / " + call) if call != "" else ""]
 
 
 func _ship_block(r: Rect2, compact: bool) -> void:
 	var x := r.position.x
 	var y := r.position.y
 	if ship.is_empty():
-		if mine_turn() and not card.is_empty():
-			_paragraph(x, y + px(7), "Pick one of your ships.", r.size.x, 2, TEXT)
-		return
+		return   # issue 3225 item 3: the status line already says "Pick a ship: click one of yours or press Tab."
 	var nm := str(ship.get("name", ""))
 	var left := r.size.x if compact else r.size.x * 0.52
 	var bars_x := x if compact else x + left + px(14)
@@ -583,7 +597,7 @@ func _ship_block(r: Rect2, compact: bool) -> void:
 	_name(Rect2(x, y, left, px(41)), nm, 36, NEM if _is_nem(nm) else TEXT)
 	var cls := str(ship.get("cls", ""))
 	_text(x, y + px(43), _trim(cls, f_body, 18, left), f_body, 18, TEXT2)
-	_hit(Rect2(x, y, left, px(65)), "", null, detail_bb)
+	_hit(Rect2(x, y, left, px(65)), "", null, detail_bb + _captain_hover())
 	var mv: Array = ship.get("move", [])
 	if ship.get("side") == "player" and mv.size() == 2:
 		_glyph("move", Vector2(x, y + px(69)), 20, TEXT2)
@@ -750,6 +764,22 @@ func _guns(x: float, y: float, w: float) -> float:
 		_hit(Rect2(x, y, w, step), "arm" if mine and not is_flak else "", wi, tip)
 		y += step
 	return y
+
+
+# The weapon column width that shows the longest gun name untrimmed (the same layout sums as _guns).
+func _gun_need() -> float:
+	var widest := 0.0
+	for gun in ship.get("weapons", []):
+		widest = maxf(widest, _width(str(gun.get("name", "")), f_med, 17))
+	if widest <= 0.0:
+		return 0.0
+	var rw := maxf(maxf(_width("Defense", f_num, 17), _width("No shot", f_num, 17)), px(46))
+	var fixed := rw + px(19) + px(53) + px(31) + 1.0
+	# band_w = w * 0.25 clamped to 40..170 px: solve w - band_w - fixed >= widest for each piece of the clamp
+	var w := maxf(widest + fixed + px(40), (widest + fixed) / 0.75)
+	if w * 0.25 > px(170):
+		w = widest + fixed + px(170)
+	return ceilf(w)
 
 
 func _range_band(x: float, y: float, w: float, cap: int, dist: int, col: Color, can_fire: bool) -> void:

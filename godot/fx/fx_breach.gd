@@ -23,6 +23,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FL := preload("res://fx/faction_look.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const PART_CUP := 0.0
 const PART_SKIN := 0.25
@@ -1746,13 +1747,14 @@ static func apply(fx, s, job: Dictionary) -> bool:
 			_restore_overrides(mi, orig, ks)
 	clear_nodes(s)
 	var ents: Array = job["ents"]
+	s.set_meta("fx_drawn_ents", ents)
 	var ends_by: Array = res.get("ends", [])
 	var glow: Color = s.fac.get("damage_glow", Color(1.0, 0.45, 0.12))
 	# R416 (issue 1741): with Wounds V2 on, every wound shader reads the faction's own profile (faction_looks.json "wound")
 	var wv: Dictionary = wound_of("" if s.get("faction") == null else str(s.get("faction"))) if WOUNDS.v2() else {}
 	var v2k: int = int(wv.get("kind", 0)) if not wv.is_empty() else -1
 	if v2k >= 0:
-		glow = wound_col(wv, "interior_accent", glow)
+		glow = RUPTURE.light_colour(wv.interior)
 	t_b = fx.pend("ba_swap", t_b)
 	_inside_overlay(fx, s, by_mi.keys(), ents, glow)
 	t_b = fx.pend("ba_overlay", t_b)
@@ -1767,8 +1769,12 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
 		if v2k >= 0:
 			set_v2_look(m, wv)
+			RUPTURE.bind_interior(m, wv.interior)
+			RUPTURE.bind_tissue(m, RUPTURE.palette(wv.interior) if RUPTURE.enabled() else {}, "v2_")
+			m.set_shader_parameter("v2_bone", RUPTURE.role_rgb(wv.interior, "bone"))
+			m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(wv.interior, "tendon"))
 			if v2k == 4:
-				m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
+				m.set_shader_parameter("v2_wall_max", float(wv.interior.get("wall_max", 0.11)))
 		mi.material_override = m
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		s._dmg_root.add_child(mi)
@@ -1809,12 +1815,29 @@ static func _reaches(aabb: AABB, ents: Array) -> bool:
 	return false
 
 
+# Issue 3019: open (or close) the skin over the ship's heavy Chorus wounds without rebuilding any geometry. The same
+# meshes a rebuild would gather take their damage surfaces with the drawn cutouts plus the wound mouths.
+static func refresh_skin(fx, s) -> void:
+	if s.dead or s.gone or not is_instance_valid(s.root) or not s.root.is_inside_tree() or not is_instance_valid(s._dmg_root):
+		return
+	var mis: Array = []
+	for m in s.meshes:
+		var mi := m as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion() or not mi.is_inside_tree():
+			continue
+		var am := mi.mesh as ArrayMesh
+		if am == null or am.get_blend_shape_count() > 0 or is_moving_damage_mesh(s, mi):
+			continue
+		mis.append(mi)
+	_inside_overlay(fx, s, mis, s.get_meta("fx_drawn_ents", []), Color.WHITE)
+
+
 # The actual surface material owns discard and burnt back faces. Overlays cannot
 # remove the opaque skin below them. Work in the damage root frame, including mirrors.
 static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void:
 	if s.dead or (fx != null and fx.compat):
 		return
-	var mouths := _mouth_uniforms(ents)
+	var mouths := _mouth_uniforms(ents, RUPTURE.skin_mouths(s))
 	var wv: Dictionary = wound_of("" if s.get("faction") == null else str(s.get("faction"))) if WOUNDS.v2() else {}
 	var wear_on: bool = "hull_wear" in s
 	var wear_p: Array = s.wear_patches() if wear_on else []
@@ -1872,8 +1895,20 @@ static func _interior_v2(s, mi: MeshInstance3D, si: int, base: Material, frame: 
 	return m
 
 
-static func _mouth_uniforms(ents: Array) -> Dictionary:
+static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 	var out := {"count": 0, "mouths": [], "axes": [], "tangents": [], "shapes": [], "tears": []}
+	# Issue 3019: a heavy Chorus wound's bowl is cut through the skin with the same mouth (rupture.gd skin_mouths).
+	for spec: Array in skin:
+		if int(out["count"]) >= HULL.MOUTHS:
+			break
+		for k in 4:
+			out[["mouths", "axes", "tangents", "shapes"][k]].append(spec[k])
+		# Run 7: a bowl's broken shell (outline plates, cracks and their stops) rides in the spare tear slot.
+		out["tears"].append(spec[4] if spec.size() > 4 else Vector4.ZERO)
+		out["count"] = int(out["count"]) + 1
+	# Issue 3019 run 2: the first `bowls` mouths are heavy-wound bowls. Inside them the hull cuts every face of its skin and
+	# its built interior down to the cut depth, so no rib, deck or frame stands across the bowl.
+	out["bowls"] = int(out["count"])
 	for e in ents:
 		var E: Ent = e
 		if not E.has_cut():
@@ -2057,23 +2092,11 @@ static func v2_on() -> bool:
 	return WOUNDS.v2()
 
 
-# The faction's V2 wound profile (faction_looks.json "wound"); {} for an unknown faction.
+# The wound keeps its geometry and soot tuning. Every exposed finish comes from the kit profile.
 static func wound_of(faction: String) -> Dictionary:
-	var w = FL.of(faction).get("wound", {})
-	if not w is Dictionary:
-		return {}
-	# Ryan's Glasswright interiors pick (Nov 24: "it's just....dark grey? it will look extremely odd as wreckage"): a
-	# faction's interior wall ceiling is its wound wall_max (Glasswrights 0.45, pale pearl glass); every other faction
-	# keeps the R420 0.11. A built-interior table entry (issue 1743, interior.wall_max) wins where it is set; the
-	# check holds the two equal
-	var iv = FL.of(faction).get("interior", {})
-	var wm: float = float((w as Dictionary).get("wall_max", 0.11))
-	if iv is Dictionary and (iv as Dictionary).has("wall_max"):
-		wm = float(iv["wall_max"])
-	if not (w as Dictionary).has("wall_max") or float(w["wall_max"]) != wm:
-		w = (w as Dictionary).duplicate()
-		w["wall_max"] = wm
-	return w
+	var look := FL.of(faction)
+	var w: Dictionary = look.get("wound", {})
+	return w.merged({"interior": RUPTURE.interior_of(faction)})
 
 
 static func wound_col(w: Dictionary, key: String, fb: Color) -> Color:
@@ -2482,6 +2505,9 @@ static func inside_lights(fx, s, mi: Node3D, ents: Array, accent: Color) -> int:
 	var cuts: Array = []
 	for x in ents:
 		var e: Ent = x
+		# Layered Chorus wounds get their wet catches from scene light, not a green cavity lamp.
+		if e.v2 == 3 and RUPTURE.enabled():
+			continue
 		if e.has_cut() and e.v2 >= 0 and not e.thin_shear:
 			cuts.append(e)
 	cuts.sort_custom(func(a: Ent, b: Ent) -> bool: return a.R > b.R)
@@ -2512,11 +2538,14 @@ static func inside_lights(fx, s, mi: Node3D, ents: Array, accent: Color) -> int:
 # repair patch), the faction's own colours on.
 static func set_v2_look(m: ShaderMaterial, wv: Dictionary) -> void:
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
-	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
+	for key in ["scorch_col", "rim_metal"]:
 		var c := wound_col(wv, key, Color(0.5, 0.5, 0.5))
 		m.set_shader_parameter("v2_" + key, Vector3(c.r, c.g, c.b))
-	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
+	var profile: Dictionary = wv.get("interior", {})
+	m.set_shader_parameter("v2_interior_lift", RUPTURE.role_rgb(profile, "deck" if int(wv.get("kind", 0)) == 4 else "wall"))
+	m.set_shader_parameter("v2_interior_accent", RUPTURE.light_rgb(profile))
+	m.set_shader_parameter("v2_rough", float(profile.get("cut", {}).get("roughness", 0.6)))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
-	var acc := wound_col(wv, "interior_accent", Color(1.0, 0.45, 0.12))
+	var acc := RUPTURE.light_colour(profile)
 	m.set_shader_parameter("glow", Vector3(acc.r, acc.g, acc.b))

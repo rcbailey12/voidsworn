@@ -4,10 +4,14 @@
 #   helper_clone.ps1 <job folder> -Release        (helper_clone.bat <job folder> release)
 # Run mode:
 #   - Holds a lease on <job folder>\.voidsworn-run-active for the whole run, the job steps included, so a second run (or
-#     a release, or the janitor) cannot switch or clear this checkout while it is in use (Artoo on PR 1275).
+#     a release, or the janitor) cannot switch or clear this checkout while it is in use (Artoo on PR 1275). When working
+#     inside <job>\out_<stamp>\, also holds <job>\out_<stamp>\.voidsworn-attempt-active (sharing None) alongside it (issue 3431).
 #   - Refreshes only main and the job branch under the same lock as runner_common.ps1 and ship_job.bat.
-#   - Makes <job folder>\repo once with `git clone --local` (Git objects are hardlinked from the mirror, near zero bytes),
-#     then reuses it on later runs: fetch the branch and switch to it. A clone with local changes or local-only commits
+#   - Makes <job folder>\repo once with `git clone --shared` (issue 3180: it borrows the mirror's objects through
+#     objects\info\alternates; a `clone --local` hardlink became a private full copy of the history once the nightly
+#     mirror repack replaced the shared packs), then reuses it on later runs: fetch the branch and switch to it. Under the
+#     same lock the mirror keeps refs/voidsworn/helpers/<job>-<path key>/<commit> on every commit the clone's refs name, so no
+#     branch prune or mirror gc can take an object the clone borrows. gc and maintenance are off in the clone. A clone with local changes or local-only commits
 #     is never reset; the run stops and says so.
 #   - With "ships": first checks every ship or gen file the copy would replace. A file that differs from the shared build
 #     and from this folder's own last copy (ships_copied.txt) is local work: nothing is copied and the run stops (Artoo
@@ -144,10 +148,12 @@ function Assert-Relayed {
   if (@(Run-Git --git-dir $mirror for-each-ref '--format=%(objectname)' 'refs/heads/board/pc-out-*').Count) {
     foreach ($line in @(Run-Git --git-dir $mirror rev-list --objects '--glob=refs/heads/board/pc-out-*')) { $null = $receipts.Add(($line -split ' ', 2)[0]) }
   }
-  # Issue 1657: blobs on the private relay repo (its own mirror, branches pc-out-*) count the same way.
-  $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
-  if ((Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD')) -and @(Run-Git --git-dir $relayMirror for-each-ref '--format=%(objectname)' 'refs/heads/pc-out-*').Count) {
-    foreach ($line in @(Run-Git --git-dir $relayMirror rev-list --objects '--glob=refs/heads/pc-out-*')) { $null = $receipts.Add(($line -split ' ', 2)[0]) }
+  # Issue 1657: blobs on the private relay repo (its own mirror, branches pc-out-*) count the same way, on both relay
+  # repos since Dec 7 2026 (voidsworn-relay and the new voidsworn-relay-2).
+  foreach ($relayMirror in @('relay-mirror.git', 'relay2-mirror.git' | ForEach-Object { Join-Path (Split-Path -Parent $mirror) $_ })) {
+    if ((Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD')) -and @(Run-Git --git-dir $relayMirror for-each-ref '--format=%(objectname)' 'refs/heads/pc-out-*').Count) {
+      foreach ($line in @(Run-Git --git-dir $relayMirror rev-list --objects '--glob=refs/heads/pc-out-*')) { $null = $receipts.Add(($line -split ' ', 2)[0]) }
+    }
   }
   $missing = @()
   foreach ($f in $files) { if (-not $receipts.Contains((Run-Git --git-dir $mirror hash-object --no-filters -- $f.FullName))) { $missing += $f.FullName } }
@@ -181,10 +187,62 @@ function Release-Copies {
   }
 }
 
+function Set-HelperHoldRefs {
+  # Issue 3180 (Artoo on PR 3181): a clone that borrows the mirror's objects (objects/info/alternates) needs every commit
+  # its refs name kept in the mirror. Under the mirror writer lock, refs/voidsworn/helpers/<job>-<key>/<commit> is set for each
+  # of them and this job's stale ones go; the mirror fetches only prune refs/heads and refs/tags. A hardlinked clone
+  # from before issue 3180 owns its objects and needs none. The janitor removing a helper folder leaves its few refs,
+  # which only keep those commits in the mirror.
+  if (-not (Test-Path -LiteralPath (Join-Path $repo '.git/objects/info/alternates') -PathType Leaf)) { return }
+  # Keyed by the whole job folder below voidsworn_test (Artoo on PR 3184): wave-a\opus901 and wave-b\opus901 lease
+  # apart, so they must hold apart too. Windows paths ignore case, so the key does too.
+  $rel = $job.Substring($vt.Length + 1).Replace('\', '/').ToLowerInvariant()
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { $key = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($rel)) | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 16) }
+  finally { $sha.Dispose() }
+  $leaf = (Split-Path -Leaf $job) -replace '[^A-Za-z0-9_-]', '_'
+  if ($leaf.Length -gt 60) { $leaf = $leaf.Substring(0, 60) }
+  $prefix = "refs/voidsworn/helpers/$leaf-$key/"
+  $tips = @(@((Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1) + @(Run-Git -C $repo for-each-ref '--format=%(objectname)') |
+    Where-Object { "$_" -match '\A[0-9a-f]{40,64}\z' } | Sort-Object -Unique)
+  foreach ($t in $tips) { Run-Git --git-dir $mirror update-ref "$prefix$t" $t | Out-Null }
+  foreach ($ref in @(Run-Git --git-dir $mirror for-each-ref '--format=%(refname)' $prefix | Where-Object { $_ })) {
+    $sha = "$ref".Substring($prefix.Length)
+    if ($tips -notcontains $sha) { Run-Git --git-dir $mirror update-ref -d $ref $sha | Out-Null }
+  }
+  Write-Output "mirror holds $($tips.Count) commit(s) for this clone under $prefix"
+}
+
 $null = [IO.Directory]::CreateDirectory($job)
 Assert-NotLinked $job
 try { $lease = [IO.File]::Open((Join-Path $job '.voidsworn-run-active'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch [IO.IOException] { Write-Output "STOP: another run is using $job right now; nothing changed"; exit 1 }
+$attemptLease = $null
+try {
+  $attemptDir = Find-CleanupAttemptDir $job $vt
+  if (-not $attemptDir -and $env:JW_ATTEMPT_LEASE_ACTIVE -ne '1') {
+    foreach ($candidate in @($env:OJ_OUT, $env:JW_OUT)) {
+      if (-not $candidate) { continue }
+      $candDir = Find-CleanupAttemptDir $candidate $vt
+      if ($candDir -and $candDir.FullName.StartsWith($job + $sep, [StringComparison]::OrdinalIgnoreCase)) {
+        $attemptDir = $candDir; break
+      }
+    }
+  }
+  if ($attemptDir) {
+    Assert-NotLinked $attemptDir.FullName
+    $attemptLeasePath = Join-Path $attemptDir.FullName '.voidsworn-attempt-active'
+    $attemptLeaseItem = Get-Item -LiteralPath $attemptLeasePath -Force -ErrorAction SilentlyContinue
+    if ($attemptLeaseItem -and ($attemptLeaseItem -isnot [IO.FileInfo] -or ($attemptLeaseItem.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw "attempt lease is not a plain file: $attemptLeasePath"
+    }
+    $attemptLease = [IO.File]::Open($attemptLeasePath, 'OpenOrCreate', 'ReadWrite', 'None')
+  }
+} catch {
+  $lease.Dispose()
+  Write-Output "STOP: another run is using the attempt lease right now ($($_.Exception.Message)); nothing changed"
+  exit 1
+}
 $attempt = $null; $code = 1; $stepsRan = $false
 try {
   if ($release) {
@@ -211,7 +269,9 @@ try {
     $prepared = Receive-JobMirror $mirror $source $refs $refs 1
     if ($fresh) {
       Write-Output "local clone $repo (objects shared with the mirror)"
-      Run-Git -c core.autocrlf=false clone --local -q --no-checkout --single-branch --branch main --no-tags $mirror $repo | Out-Null
+      Run-Git -c core.autocrlf=false clone --shared -q --no-checkout --single-branch --branch main --no-tags $mirror $repo | Out-Null
+      Run-Git -C $repo config gc.auto 0 | Out-Null
+      Run-Git -C $repo config maintenance.auto false | Out-Null
     }
     $tip = $prepared.tips[$Branch]
     if ((Run-Git -C $repo rev-parse --is-shallow-repository) -eq 'true') {
@@ -225,6 +285,7 @@ try {
       Copy-PreparedGitObjects $mirror (Join-Path $repo '.git') @($tip, $prepared.tips['main']) $known
     }
     foreach ($name in $refs) { Run-Git -C $repo update-ref "refs/remotes/origin/$name" $prepared.tips[$name] | Out-Null }
+    Set-HelperHoldRefs
   } finally { $lock.Dispose() }
   # Never reset someone's work: stop if the clone has tracked edits, staged changes or commits not on any mirror branch.
   if (-not $fresh) {
@@ -255,5 +316,6 @@ try {
   # "steps exit N" only when this attempt ran its job steps; a setup-only call or an early stop is never releasable.
   $line = if ($stepsRan) { "$attempt steps exit $code" } elseif ($code -eq 0) { "$attempt setup only" } else { "$attempt stopped exit $code" }
   if ($attempt) { [IO.File]::WriteAllText((Join-Path (Join-Path $job 'out') 'attempt_result.txt'), "$line`n") }
+  if ($attemptLease) { $attemptLease.Dispose() }
   $lease.Dispose()
 }

@@ -18,11 +18,23 @@ call "%REPO%\tools\pc\tmo.bat" %RECIPE_LOD_CAP% "%B%" -b "%JOB%\%CELL%.blend" -P
 if errorlevel 1 (echo Stage 6 FAILED: the LOD export exited %ERRORLEVEL%. See %JOB%\log_lod.txt & goto bad)
 endlocal
 findstr /L /c:"[209] export" "%JOB%\log_lod.txt" > nul || (echo Stage 6 FAILED: the LOD export wrote nothing. See %JOB%\log_lod.txt & goto bad)
+rem RECIPE_SKIP_LOD_BENCH=1 (a pilot, issue 3124 run 2): export the chain, skip the bench. Its frame times are only ever
+rem reported (R111) and it books the GPU solo (gpu_slots.js reads bench209 as a timing step), so a pilot that never reads
+rem them would hold every other GPU job, or wait out the 3600 s admission ceiling, for nothing. Stage 7 does not read it.
+if "%RECIPE_SKIP_LOD_BENCH%"=="1" (
+  echo LOD bench skipped: RECIPE_SKIP_LOD_BENCH=1, no frame times wanted for this run> "%JOB%\log_godot.txt"
+  echo Stage 6 done: %JOB%\glb\%CELL%.glb, LOD bench skipped ^(RECIPE_SKIP_LOD_BENCH=1^)
+  if "%RECIPE_NOPAUSE%"=="" pause
+  exit /b 0
+)
 copy /y "%R%\godot\project.godot" "%JOB%\godot\proj\" > nul
 copy /y "%R%\godot\bench209r3.gd" "%JOB%\godot\proj\" > nul
 rem The isolated LOD project is a paint preview, not an installed-game capture.
 if not exist "%JOB%\godot\proj\tools" mkdir "%JOB%\godot\proj\tools"
 copy /y "%REPO%\godot\tools\picture_provenance.gd" "%JOB%\godot\proj\tools\" > nul
+rem picture_provenance.gd preloads render/placeholder_guard.gd (since 4394057a); the isolated project needs it too.
+if not exist "%JOB%\godot\proj\render" mkdir "%JOB%\godot\proj\render"
+copy /y "%REPO%\godot\render\placeholder_guard.gd" "%JOB%\godot\proj\render\" > nul
 set "PICTURE_SOURCE_REPO=%REPO%"
 set "PICTURE_STAMP_TOOL=%REPO%\tools\picture_provenance.py"
 set "PICTURE_PYTHON=%BPY%"

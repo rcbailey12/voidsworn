@@ -11,6 +11,18 @@ test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
 if [ "$GITHUB_REF" = refs/heads/main ]; then
   test "$GITHUB_SHA" = "$PINNED_MAIN"
+  if [ "$(git rev-parse --is-shallow-repository)" = true ] && ! git rev-parse -q --verify "$PINNED_MAIN~1^{commit}" >/dev/null 2>&1; then
+    fetch_main_parent() {
+      git fetch -q --no-tags --filter=blob:none --depth=2 origin "$PINNED_MAIN"
+    }
+    if ! fetch_main_parent; then sleep 5; fetch_main_parent; fi
+  fi
+  if git rev-parse -q --verify "$PINNED_MAIN~1^{commit}" >/dev/null 2>&1; then
+    allow_entry=$(git ls-tree "$PINNED_MAIN~1" -- contrib/opus/tools/vfx_legacy_stub_allowlist.json)
+    if [ -n "$allow_entry" ]; then
+      git show "$PINNED_MAIN~1:contrib/opus/tools/vfx_legacy_stub_allowlist.json" >/dev/null
+    fi
+  fi
   merged=$PINNED_MAIN
 else
   fetch_main() {

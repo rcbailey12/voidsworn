@@ -28,9 +28,9 @@ for (const [tool, command] of [['godot', 'unzip -q '], ['blender', 'tar -xJf ']]
 
 // GitHub requires static push filters. Both workflows use the same broad envelope, and the
 // runtime table owns all policy. The auto-PR writer only starts after its read-only route job.
-for (const [name, workflow] of [['auto_pr', autoPr], ['checks', checks]]) {
-  assert.match(workflow, /^on:\n  push:\n    branches-ignore: \[main\]/m, name + ' push envelope');
-}
+// Issue 3050: checks.yml also leaves out claude/ pushes; claude_pr_checks.yml starts it for a claude/ PR's head instead.
+assert.match(autoPr, /^on:\n  push:\n    branches-ignore: \[main\]/m, 'auto_pr push envelope');
+assert.match(checks, /^on:\n  push:\n(?:    #.*\n)*    branches-ignore: \[main(?:, 'claude\/\*\*')?\]/m, 'checks push envelope');
 assert.match(autoPr, /run: node trusted-main\/tools\/ci\/plan\.js --auto-pr "\$BRANCH"\n  open-pr:\n    needs: route\n    if: needs\.route\.outputs\.open_pr == 'true'/);
 const routeJob = autoPr.split('\n  open-pr:')[0];
 assert.doesNotMatch(routeJob, /: write\b/, 'routing must stay read-only');
@@ -43,6 +43,7 @@ const cases = [
   ['opus/issue-12', true, true],
   ['opus/issue-12-arm', true, true],
   ['neon/issue-12', true, true],
+  ['neon/issue-6-9a-sweep', true, true], // Issue-less, but it still gets a PR and checks.
   ['muse/issue-12', true, true],
   ['muse/look-pass-726', true, true],
   // Scratch and partial branches: no pull request and no checks (the issue 1488 fix).
@@ -63,6 +64,29 @@ const cases = [
 for (const [branch, wantPr, wantChecks] of cases) {
   assert.deepEqual(routes(branch), { auto_pr: wantPr, checks: wantChecks }, branch);
   assert.ok(!wantPr || wantChecks, 'A PR must get its checks: ' + branch);
+}
+
+// Issue #3308: the PC runner cannot edit workflows. Test the Board's exact
+// replacement while the old parser is installed, then read the live pattern.
+const oldIssueParse = "if printf '%s' \"$BRANCH\" | grep -qE 'issue-[0-9]+'; then";
+const boardIssueRule = '^[^/]+/issue-([0-9]+)(-([A-Za-z][^/]*))?$';
+const bashIssueRule = /if \[\[ \$BRANCH =~ (\^\S+) \]\]; then/.exec(autoPr)?.[1];
+if (!bashIssueRule) assert.ok(autoPr.includes(oldIssueParse), 'Unexpected auto_pr issue parser');
+const issueBranch = new RegExp(bashIssueRule || boardIssueRule);
+for (const [branch, issue, arm] of [
+  ['neon/issue-6-9a-sweep', '', ''],
+  ['neon/issue-6', '6', ''],
+  ['neon/issue-3303-look-2', '3303', 'look-2'],
+  ['work/issue-12-openai', '12', 'openai'],
+  ['muse/look-issue-12', '', ''],
+  ['muse/look-pass-726', '', ''],
+]) {
+  const match = issueBranch.exec(branch);
+  assert.deepEqual([match?.[1] || '', match?.[3] || ''], [issue, arm], branch);
+}
+if (bashIssueRule) {
+  assert.ok(autoPr.includes('n="${BASH_REMATCH[1]}"'));
+  assert.ok(autoPr.includes('arm="${BASH_REMATCH[3]}"'));
 }
 
 // checks.yml runs with a read-only token.
@@ -86,7 +110,9 @@ if (duet) {
   assert.match(stale, /workflow_dispatch:/);
   assert.match(stale, /args=\(--github --dispatch\)/);
   assert.match(stale, /^  checks: read\b/m);
-  assert.match(stale, /STALE_ISSUE: \$\{\{ vars\.STALE_ISSUE \}\}/);
+  assert.match(stale, /STALE_ISSUE: \$\{\{ vars\.STALE_ISSUE \|\| '3222' \}\}/);
+  assert.match(stale, /cron: '17 \* \* \* \*'/);  // hourly (Ryan, Dec 7 2026)
+  assert.match(stale, /contrib\/opus\/tools\/waiting_work\.js/);
   const main = read('main_checks.yml');
   assert.match(main, /push:\n    branches: \[main\]\n    paths-ignore:\n      - 'contrib\/opus\/LOOP\.md'\n      - 'contrib\/opus\/FINDINGS\.md'/);
   assert.match(main, /uses: \.\/\.github\/workflows\/checks\.yml/);
@@ -234,4 +260,18 @@ if (duet) {
 assert.match(checks, /- name: Require exact PR head\n(?: +#.*\n)* +if: \$\{\{ github\.ref != 'refs\/heads\/main' && needs\.changes\.result == 'success' \}\}/,
   'checks.yml: Require exact PR head must skip on main and when the changes job failed');
 assert.match(autoPr, /node tools\/ci\/late_pr_retry\.js "\$REPO" "\$BRANCH" "\$SHA" "\$PR"/, 'auto_pr.yml must call late_pr_retry.js');
+// Issue 3512: auto_pr checks out tools/ci from main, uses the shared pr_dedup.js helper via paginated REST calls
+// before opening a duplicate PR, and posts one notice comment per branch+SHA on the existing canonical PR.
+const openPrJob = autoPr.split('\n  open-pr:\n')[1].split('\n  late-pr:\n')[0];
+assert.match(openPrJob, /ref: refs\/heads\/main\n +path: trusted-main\n +filter: blob:none\n +sparse-checkout: tools\/ci\n +persist-credentials: false/,
+  'auto_pr.yml open-pr must check out trusted-main tools/ci with persist-credentials: false');
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --should-check "\$BRANCH"/);
+assert.match(openPrJob, /gh api --paginate --slurp "repos\/\$REPO\/pulls\?state=open&per_page=100"/,
+  'auto_pr.yml must check paginated open PRs via REST before opening a duplicate PR');
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --find-open "\$REPO" "\$BRANCH"/);
+assert.match(openPrJob, /gh api --paginate --slurp "repos\/\$REPO\/issues\/\$existing_num\/comments\?per_page=100"/);
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --has-notice "\$BRANCH" "\$HEAD_SHA"/);
+assert.match(openPrJob, /node trusted-main\/tools\/ci\/pr_dedup\.js --format-notice "\$BRANCH" "\$HEAD_SHA" "\$n"/);
+assert.match(openPrJob, /gh api -X POST "repos\/\$REPO\/issues\/\$existing_num\/comments" -F body=@notice\.md --silent/);
+assert.match(read('stale_work.yml'), /^\s+tools\/ci\s*$/m, 'stale_work.yml must check out tools/ci for pr_dedup.js');
 console.log('PASS workflow_config_tests: auto_pr and checks branch lists agree, read-only checks token, REST only, 5 min auto_pr timeout, rules job inputs all listed for the PR check selection');

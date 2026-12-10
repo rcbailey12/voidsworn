@@ -34,7 +34,9 @@ set "PC_GPU_MODE=none"
 set "TMO_STEP=recipe 7 game export"
 set "EXPORT_MAPS_ARG="
 if defined EXPORT_MAPS set "EXPORT_MAPS_ARG=maps=%EXPORT_MAPS%"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_EXPORT_CAP% "%B%" -b "%JOB%\%CELL%.blend" --python-exit-code 1 -P "%RC%\export7.py" -- "%R209_SHIP%" "%EX%" %EXPORT_MAPS_ARG% %UNB% > "%JOB%\log_export.txt" 2>&1
+set "EXPORT_CONTACT_ARG="
+if "%EXPORT_CONTACT%"=="1" set "EXPORT_CONTACT_ARG=contact=1"
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_EXPORT_CAP% "%B%" -b "%JOB%\%CELL%.blend" --python-exit-code 1 -P "%RC%\export7.py" -- "%R209_SHIP%" "%EX%" %EXPORT_MAPS_ARG% %EXPORT_CONTACT_ARG% %UNB% > "%JOB%\log_export.txt" 2>&1
 if errorlevel 1 (echo Stage 7 FAILED: the game export exited %ERRORLEVEL%. See %JOB%\log_export.txt & goto bad)
 endlocal
 findstr /c:"[export7]" "%JOB%\log_export.txt"
@@ -57,6 +59,12 @@ goto done
 rem The installer owns rollback. Its Godot commands return to it on timeout so it can restore the checked backup.
 "%BPY%" -B "%RC%\manifest_merge.py" --install "%EX%" "%INSTALL_TO%" "%CODE%" "%RC%\install_godot.bat" "%JOB%" "%R209_SHIP%" %UNB%
 if errorlevel 1 goto bad
+rem Issue 3056: an install straight into the shared game (build\godot) makes no publish patch, so report the manifest
+rem drift against main and relay a patch per drifting row (manifest_drift.bat; a report, never a stage 7 failure)
+set "INSTALLED_AT="
+for %%I in ("%INSTALL_TO%") do set "INSTALLED_AT=%%~fI"
+if "%INSTALLED_AT:~-1%"=="\" set "INSTALLED_AT=%INSTALLED_AT:~0,-1%"
+if /i "%INSTALLED_AT%"=="%USERPROFILE%\Downloads\voidsworn_test\build\godot" call "%REPO%\tools\pc\manifest_drift.bat" install-%CODE%
 :done
 echo Stage 7 done: PASS. The game's ship folder is %EX%
 if "%RECIPE_NOPAUSE%"=="" pause

@@ -11,12 +11,14 @@ rem   STAGES      optional: the recipe stages, in order (default 1_concept_in to
 rem   SETS        optional: the a4_shots sets (default battle,close)
 rem   FACS        optional: the a4_shots faction (default the part of SHIP before its first underscore)
 rem   PAINT_BASE  optional: a branch merged in after the checkout; the pictures are then a labelled PREVIEW of that stack
+rem   PIN         optional: a 40-char commit sha on BRANCH (head or ancestor); checks out and builds that exact sha
 rem   PC_GPU_WAIT_SECONDS  optional: how long each GPU step waits for its claim (default 3600, the most gpu_slots.js
 rem               allows; the old 300 s default failed 1155, 1157 and 1158 on Nov 19 when several helpers queued at once)
+rem   SHIP_LOCK_WAIT_SECONDS  optional: wait for this recipe folder before leasing a slot (default and maximum 3600)
 rem
 rem What it does, in order. Any failure skips the remaining build steps (step 7 still collects logs and other deliverables),
 rem and the last two lines of out\result.txt are "done PASS" or "done FAILED: <step>" and then "all done".
-rem   1. runs from its own copy in JOB_DIR (cmd reads a .bat as it goes, so a checkout must never rewrite the running file)
+rem   1. locks JOB_DIR, then runs from its own copy there (cmd reads a .bat as it goes)
 rem   2. leases an existing warm GPU slot at the exact branch pin. PAINT_BASE previews apply without making a local commit.
 rem   3. the headless import, then each stage logged with its exit code (stage 7 installs into the clone's own godot folder,
 rem      never into Ryan's game)
@@ -27,10 +29,12 @@ rem   7. reports, shots and export\CODE this run wrote copied into out\recipe, o
 rem      (1516: a failed mirror fetch once collected an earlier build's files and looked like a build of the new pin);
 rem      older reports go to out\recipe_from_earlier_runs, older pictures and exports stay behind, all listed
 rem   8. after a PASS, keeps the warm import cache unless disk space is below the floor. Publish reads the checked install
-rem      saved in out\installed, and can take its own slot at the reviewed pin later.
+rem      saved in out\installed, and can take its own slot at the reviewed pin later. Verify the saved install before
+rem      releasing the lease so reset can discard only writes whose hashes still match the ledger.
 rem The earlier out folder becomes out_before_<time>. Backups older than the newest two are listed for the janitor.
-if "%~1"=="ship" goto ship
-setlocal EnableExtensions
+if "%~1"=="lock-job" goto lock_job
+if "%~1"=="run-job" goto run_job
+setlocal EnableExtensions DisableDelayedExpansion
 set "V=%USERPROFILE%\Downloads\voidsworn_test"
 set MISSING=
 if not defined SHIP set MISSING=SHIP
@@ -41,28 +45,57 @@ if defined MISSING (
   echo ship_job.bat: set %MISSING% first. See docs\ship_pipeline\ship_job\README.md for the three-line wrapper.
   exit /b 2
 )
-set "J=%V%\%JOB_DIR%"
-if not exist "%J%" mkdir "%J%"
-rem 1. run from this job's own copy
+for %%J in ("%V%\%JOB_DIR%") do set "J=%%~fJ"
+set "SHIP_PC_TOOLS="
+if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS=%~dp0.."
+if defined SHIP_PC_TOOLS goto launch_job
+set "JOB_TLV="
+if exist "%V%\tools_live\current.txt" set /p JOB_TLV=<"%V%\tools_live\current.txt"
+if defined JOB_TLV set "SHIP_PC_TOOLS=%V%\tools_live\%JOB_TLV%\pc"
+:launch_job
+rem A dedicated cmd owns both locks, even when the wrapper runs from an interactive cmd.
+cmd /d /c ""%~f0" lock-job"
 rem Nov 19 chain 1119B: a wrapper's inputs, STAGES above all, stayed set in the calling chain and the next ship ran
 rem with them; 1157 and 1183 started at stage 4 with no stage 1 to 3 outputs. The launcher clears them in the caller on exit.
-if /i not "%~f0"=="%J%\ship_job_running.bat" (
-  set "SHIP_PC_TOOLS="
-  if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS=%~dp0.."
-  copy /y "%~f0" "%J%\ship_job_running.bat" > nul || exit /b 1
-  call "%J%\ship_job_running.bat"
-  if errorlevel 1 (
-    endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
-  )
-  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 0
+if errorlevel 1 (
+  endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
 )
+endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 0
+
+:lock_job
+setlocal EnableExtensions DisableDelayedExpansion
+set "JOB_LOCK_TOOL="
+if defined SHIP_PC_TOOLS set "JOB_LOCK_TOOL=%SHIP_PC_TOOLS%\ship_recipe_lock.js"
+if not exist "%JOB_LOCK_TOOL%" (
+  echo Ship job folder lock: no lock helper; refresh tools_live
+  exit /b 1
+)
+set "JOB_LOCK_NODE=node.exe"
+if exist "%V%\node\node.exe" set "JOB_LOCK_NODE=%V%\node\node.exe"
+set "JOB_SOURCE=%~f0"
+"%JOB_LOCK_NODE%" "%JOB_LOCK_TOOL%" acquire-job
+if errorlevel 1 exit /b 1
+call :copy_job
+set "JOB_RUN_EL=%ERRORLEVEL%"
+"%JOB_LOCK_NODE%" "%JOB_LOCK_TOOL%" release-job
+exit /b %JOB_RUN_EL%
+
+:copy_job
+if /i "%JOB_SOURCE%"=="%J%\ship_job_running.bat" goto run_copy
+copy /y "%JOB_SOURCE%" "%J%\ship_job_running.bat" > nul || exit /b 1
+:run_copy
+call "%J%\ship_job_running.bat" run-job
+exit /b %ERRORLEVEL%
+
+:run_job
+setlocal EnableExtensions DisableDelayedExpansion
 if not defined STAGES set "STAGES=1_concept_in 2_shape_ref 3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export"
 if not defined SETS set "SETS=battle,close"
 if not defined FACS for /f "delims=_" %%F in ("%SHIP%") do set "FACS=%%F"
 if not defined PC_GPU_WAIT_SECONDS set PC_GPU_WAIT_SECONDS=3600
 if not defined PC_GPU_ISSUE set "PC_GPU_ISSUE=%JOB_DIR%"
-rem The Nov 19 cold Godot imports on this PC took up to about 1150 s (opus1077\out\log_import.txt).
-set "SHIP_IMPORT_CAP=2400"
+rem The shared watchdog uses the cold budget unless this slot has a completed import for these inputs.
+set "SHIP_IMPORT_CAP=600"
 set "SHIP_CHECK_CAP=600"
 set "SHIP_SHOTS_CAP=600"
 set "C="
@@ -70,6 +103,7 @@ set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "TMO_COPY="
 set "PAINT_STAGED="
+set "STAGE7_WRITES="
 set "O=%J%\out"
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss_fffffff')"`) do set "STAMP=%%T"
@@ -80,7 +114,6 @@ if exist "%O%" (
 mkdir "%O%" || exit /b 1
 set "RES=%O%\result.txt"
 set "SHIP_SLOT=%J%\out_slot_%STAMP%"
-for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"`) do set "START_TICKS=%%T"
 set FAILED=
 set STAGES_RAN=
 rem The installed copy runs on its own. Keep its inherited tool scratch under a named, owned TEMP directory.
@@ -101,8 +134,8 @@ if not defined PYSITE if exist "%V%\tools_live\current.txt" set /p PS_TLV=<"%V%\
 if defined PS_TLV if exist "%V%\tools_live\%PS_TLV%\pc\pysite\sitecustomize.py" set "PYSITE=%V%\tools_live\%PS_TLV%\pc\pysite"
 if defined PYSITE if defined PYTHONPATH set "PYTHONPATH=%PYSITE%;%PYTHONPATH%"
 if defined PYSITE if not defined PYTHONPATH set "PYTHONPATH=%PYSITE%"
-rem The redirection holds the marker open until the tools finish.
-call :run_tools 9>"%TEMP%\.voidsworn-run-active"
+rem Keep the scratch marker open through the recipe run in the lock-owning cmd.
+call :locked_tools 9>"%TEMP%\.voidsworn-run-active"
 set "RUN_EL=%ERRORLEVEL%"
 rem (1180) The scratch goes on PASS; on FAILED the newest one per job stays a day (tools_live scratch_done.ps1).
 set "RUN_SCRATCH=%TEMP%"
@@ -114,6 +147,14 @@ set "SD_TLV="
 if exist "%V%\tools_live\current.txt" set /p SD_TLV=<"%V%\tools_live\current.txt"
 if defined SD_TLV if exist "%V%\tools_live\%SD_TLV%\pc\scratch_done.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%V%\tools_live\%SD_TLV%\pc\scratch_done.ps1" -Scratch "%RUN_SCRATCH%" -Code %RUN_EL% -BaseTemp "%BASE_TEMP%" -JobKey "ship_job %J%" >> "%RES%" 2>&1
 exit /b %RUN_EL%
+
+:locked_tools
+setlocal EnableExtensions DisableDelayedExpansion
+set "SHIP_LOCK_HELD="
+call :run_tools
+set "SHIP_RUN_EL=%ERRORLEVEL%"
+if defined SHIP_LOCK_HELD "%SHIP_LOCK_NODE%" "%SHIP_LOCK_TOOL%" release
+exit /b %SHIP_RUN_EL%
 
 :run_tools
 echo start %SHIP% %CODE% %BRANCH% %DATE% %TIME% > "%RES%"
@@ -132,6 +173,8 @@ if not defined SHIP_PC_TOOLS if defined TLV set "SHIP_PC_TOOLS=%V%\tools_live\%T
 set "OJ_HEAD=%SHIP_PC_TOOLS%\jobs\opus_job_head.ps1"
 set "SLOT_COMMON=%SHIP_PC_TOOLS%\runner_common.ps1"
 set "RECIPE=%V%\recipe\%SHIP%"
+if defined R209_PAINT_ROOT for %%R in ("%R209_PAINT_ROOT%") do set "R209_PAINT_ROOT=%%~fR"
+if defined R209_PAINT_ROOT set "RECIPE=%R209_PAINT_ROOT%\%SHIP%"
 
 rem Keep the newest two out_before folders out of the janitor list. Listing carries no permission to delete.
 powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; Get-ChildItem -LiteralPath $env:J -Directory -Filter 'out_before_*' | Sort-Object Name -Descending | Select-Object -Skip 2 -ExpandProperty FullName" > "%O%\out_before_for_janitor.txt" 2>> "%RES%"
@@ -139,16 +182,32 @@ if errorlevel 1 set "FAILED=could not list old out folders for the janitor"
 if exist "%V%\tools_live\" if not defined TMO_OK set "FAILED=tools_live is installed but names no usable watchdog"
 if defined FAILED goto collect
 
-rem 2. Pin the branch before leasing or importing anything.
-rem A normal build needs its own checkout. The internal ship stage entry above is how contrast reuses its lane's slot.
+rem 2. Lock the recipe before pinning or taking a warm slot.
+rem A normal build needs its own checkout.
 if defined CODEX_SLOT_ATTEMPT set "FAILED=already inside a Codex GPU slot; queue the full ship job separately"
 if defined FAILED goto collect
 if defined PIN if defined PAINT_BASE set "FAILED=PIN cannot be combined with PAINT_BASE; nothing was built"
 if not defined STAMP set "FAILED=could not name the slot attempt"
 if not exist "%OJ_HEAD%" set "FAILED=no warm slot helper; refresh tools_live"
 if defined FAILED goto collect
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=mirror fetch: could not pin %BRANCH% and paint base"
+set "SHIP_LOCK_TOOL=%SHIP_PC_TOOLS%\ship_recipe_lock.js"
+set "SHIP_LOCK_NODE=node.exe"
+if exist "%V%\node\node.exe" set "SHIP_LOCK_NODE=%V%\node\node.exe"
+if not exist "%SHIP_LOCK_TOOL%" set "FAILED=no ship recipe lock helper; refresh tools_live"
+if defined FAILED goto collect
+"%SHIP_LOCK_NODE%" "%SHIP_LOCK_TOOL%" acquire
+if errorlevel 1 set "FAILED=ship recipe lock (see the Ship recipe lock line above)"
+if defined FAILED goto collect
+set "SHIP_LOCK_HELD=1"
+rem Do not mistake the previous holder's outputs for our own.
+set "START_TICKS="
+for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"`) do set "START_TICKS=%%T"
+if not defined START_TICKS set "FAILED=could not record the recipe start time"
+if defined FAILED goto collect
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" "%PIN%" >> "%RES%" 2>&1
+set "PINS_EL=%ERRORLEVEL%"
+if "%PINS_EL%"=="15" if exist "%O%\ship_pin_error.txt" set /p FAILED=<"%O%\ship_pin_error.txt"
+if not "%PINS_EL%"=="0" if not defined FAILED set "FAILED=mirror fetch: could not pin %BRANCH% and paint base"
 if defined FAILED goto collect
 set "PIN_HEAD="
 set /p PIN_HEAD=<"%O%\ship_pin.txt"
@@ -194,21 +253,22 @@ if errorlevel 1 set "FAILED=could not record the slot watchdog hash"
 if defined FAILED goto collect
 
 :import
-rem 3. import, then the stages, each in a fresh cmd so the variables the stages set end with them
+rem 3. import, then the stages with their own local environment in the lock-owning cmd
 cd /d "%C%" || set "FAILED=could not enter the slot repo"
 if defined FAILED goto collect
-if exist "%C%\godot\.godot\global_script_class_cache.cfg" set "SHIP_IMPORT_CAP=120"
-echo import start %TIME% ceiling=%SHIP_IMPORT_CAP%s >> "%RES%"
+echo import start %TIME% >> "%RES%"
 set "TMO_STEP_OUT=%C%\godot\.godot"
 set "TMO_STEP=ship import"
 set "JW_ST=%RES%"
+set "TMO_SLOT_ATTEMPT=%SHIP_SLOT%"
 call "%TMO%" %SHIP_IMPORT_CAP% "%GD%" --headless --path "%C%\godot" --import > "%O%\log_import.txt" 2>&1
 set EL=%ERRORLEVEL%
+set "TMO_SLOT_ATTEMPT="
 echo import exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=import"
 if defined FAILED goto collect
 set "STAGES_RAN=1"
-cmd /c ""%~f0" ship"
+call :ship
 set EL=%ERRORLEVEL%
 echo stages exit %EL% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=a stage (see the SKIPPED line above)"
@@ -284,6 +344,8 @@ rem (1516, Artoo on PR 1520) Only files this run wrote go to out\recipe: reports
 rem under clay, r, close, surface, godot, shots, shots_*; jpg anywhere) and export\CODE without *.blend, b0.npz, sil\ and
 rem godot\proj. An older report (a stage this run skipped or never reached) goes to out\recipe_from_earlier_runs for
 rem diagnosis; an older picture or export is not copied. Every older file is listed in recipe_from_earlier_runs.txt.
+rem The stage 5 source maps (<CELL>_hull/parts_normal/orm.png at the recipe top) come too: publish_ship's install check
+rem reads them as stage 5 proof (issue 3018, PR 3419).
 powershell -NoProfile -Command ^
   "$ErrorActionPreference = 'Stop'; $src = $env:RECIPE; $t = [long]$env:START_TICKS; $exp = 'export\' + $env:CODE.ToLower() + '\';" ^
   "$pics = @('clay', 'r', 'close', 'surface', 'godot', 'shots'); $old = @(); $copied = 0;" ^
@@ -293,6 +355,7 @@ powershell -NoProfile -Command ^
   "  if ($low.StartsWith('godot\proj\')) { continue };" ^
   "  if ($top -eq 'export') { if ($low.StartsWith($exp) -and -not $low.StartsWith($exp + 'godot\proj\') -and $ext -ne '.blend' -and $e.File.Name -ne 'b0.npz') { $kind = 'export' } }" ^
   "  elseif (@('.txt', '.json', '.md') -contains $ext) { $kind = 'report' }" ^
+  "  elseif (-not $low.Contains('\') -and ($low -match '_(hull|parts)_(normal|orm)\.png$')) { $kind = 'stage 5 map' }" ^
   "  elseif (($ext -eq '.jpg') -or ((@('.png', '.jpeg', '.gif') -contains $ext) -and $low.Contains('\') -and (($pics -contains $top) -or ($top -like 'shots_*')))) { $kind = 'picture' };" ^
   "  if (-not $kind) { continue }; $dest = $null;" ^
   "  if ($e.File.LastWriteTimeUtc.Ticks -ge $t) { $dest = Join-Path (Join-Path $env:O 'recipe') $e.Rel; $copied++ }" ^
@@ -317,6 +380,12 @@ if defined FAILED goto finish_failed
 if exist "%O%\recipe\export\%CODE%\%CODE%.glb" (
   robocopy "%C%\godot\assets\ships\%CODE%" "%O%\installed\%CODE%" /E /XJ /R:1 /W:1 > "%O%\log_installed_copy.txt" 2>&1
   if errorlevel 8 set "FAILED=could not keep the checked install for publish"
+)
+if defined FAILED goto finish_failed
+rem The checked install and manifest are now outside the checkout. Verify their bytes before sealing the writes.
+if exist "%O%\recipe\export\%CODE%\%CODE%.glb" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" saved stage7 "%O%" -Evidence "godot/assets/ships/%CODE%=installed/%CODE%;godot/assets/ships/manifest.json=installed_manifest.json" >> "%RES%" 2>&1
+  if errorlevel 1 set "FAILED=could not verify the saved install for slot cleanup"
 )
 if defined FAILED goto finish_failed
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-cache "%SHIP_SLOT%" "%C%" >> "%RES%" 2>&1
@@ -359,7 +428,8 @@ if exist "%SHIP_SLOT%\slot.txt" powershell -NoProfile -ExecutionPolicy Bypass -F
 exit /b 0
 
 :ship
-rem the stages, in their own cmd (called above as: this file ship); SHIP, C, O, RES and STAGES come from the caller
+rem The stages can change their environment without affecting collection and slot cleanup.
+setlocal
 set RECIPE_NOPAUSE=1
 set "INSTALL_TO=%C%\godot"
 set CAMJ=
@@ -376,9 +446,23 @@ if defined FAILED (
   echo %1 SKIPPED: stage %FAILED% failed >> "%RES%"
   exit /b 0
 )
+if /i "%1"=="7_export" (
+  rem Bound the transaction to the installer's output and rollback paths, before calling the pinned writer.
+  set "STAGE7_WRITES=godot/assets/ships/%CODE%;godot/assets/ships/manifest.json;godot/gen/manifest.json;godot/gen/ships/%CODE%.scn;godot/gen/damage/%CODE%_damage.scn;godot/gen/wreck/%CODE%_wreck.scn;godot/.stage7.lock;godot/.stage7-replaced-*"
+  call :begin_slot_install
+  if errorlevel 1 (set "FAILED=stage 7 write ledger start" & exit /b 0)
+)
 echo %1 start %TIME% >> "%RES%"
 call "%C%\tools\recipe\%1.bat" > "%O%\log_%1.txt" 2>&1
 set EL=%ERRORLEVEL%
 echo %1 exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set FAILED=%1
+if /i "%1"=="7_export" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" end stage7 >> "%RES%" 2>&1
+  if errorlevel 1 if not defined FAILED set "FAILED=stage 7 write ledger record"
+)
 exit /b 0
+
+:begin_slot_install
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" begin stage7 "%STAGE7_WRITES%" >> "%RES%" 2>&1
+exit /b %ERRORLEVEL%

@@ -64,8 +64,9 @@ def build(K):
     plating = []
     for side, suffix in ((1, 'P'), (-1, 'S')):
         flight_gallery(ship, side, suffix, plating)
-    ship.body('flight_control', [(15, 0, 0.53, 0.56, 0.78), (19, 0, 0.76, 0.65, 0.90),
-                                (25, 0, 0.78, 0.80, 1.01), (29, 0, 0.50, 0.91, 1.02)])
+    fc = ship.body('flight_control', [(15, 0, 0.53, 0.56, 0.78), (19, 0, 0.76, 0.65, 0.90),
+                                      (25, 0, 0.78, 0.80, 1.01), (29, 0, 0.50, 0.91, 1.02)])
+    plating.append(('flight_control', fc, (0, 1, 5, 6, 7), {}))
     ship.window_pair(22, 0.383, 0.993)
     ship.turret_pair('DT', 29, 0.88, 'turret', 1, 0.54, 0.067, 0.36, rise=0.077)
     ship.turret_pair('FL', 51, 1.28, 'flak', 2, 0.53, 0.049, 0.31, pitch=4)
@@ -73,7 +74,7 @@ def build(K):
                                        (73, 0, 1.75, 0.94, 1.14),
                                        (84, 0, 1.67, 0.86, 1.13),
                                        (85.5, 0, 0.95, 0.87, 1.08)])
-    plating.append(('cowl_cradle', cradle, (2, 5)))
+    plating.append(('cowl_cradle', cradle, (0, 1, 5, 6, 7), dict(bands=())))
     for side, suffix in ((1, 'P'), (-1, 'S')):
         name = 'cowl_' + suffix
         cheek = ship.body(name, [(72, side * 0.54, 0.36, 1.06, 1.27),
@@ -86,9 +87,10 @@ def build(K):
             a, b = (x, side * 0.60, 1.43), (x, side * 0.73, 1.09)
             ship.brace(f'COWL{suffix}{i}', a, b, 'Joins the cheek lug to the cradle flange.')
     ship.radiator('RAD', 78, 1.12, 0.79, 1.20, 1, 0.33)
-    ship.body('flattened_belly_step', [(19, 0, 0.82, -0.72, -0.61), (28, 0, 1.45, -0.97, -0.80),
-                                     (49, 0, 2.19, -1.20, -1.04), (67, 0, 2.23, -1.24, -1.06),
-                                     (86, 0, 1.26, -1.04, -0.88)])
+    belly = ship.body('flattened_belly_step', [(19, 0, 0.82, -0.72, -0.61), (28, 0, 1.45, -0.97, -0.80),
+                                               (49, 0, 2.19, -1.20, -1.04), (67, 0, 2.23, -1.24, -1.06),
+                                               (86, 0, 1.26, -1.04, -0.88)])
+    plating.append(('flattened_belly_step', belly, (1, 2, 3, 4, 5), dict(unit=0.58, accent_mat=None)))
     ship.engine_bank(1.26, 1.20, 1.02, -0.13)
     ship.fittings(18, 76, (13, 22, 30, 34, 66, 78, 89), (34, 66),
                   ((23, 1.03), (42, 0.68), (88, 0.70)), ((74, 1.41), (84, 1.41)))
@@ -122,9 +124,45 @@ def build(K):
     K.point('core', 'hp_core', (ship.x(51), 0, -0.12))
     ship.skin_courses(((4, 34, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17)),
                        (34, 66, (0, 2, 6, 8, 9, 11, 15, 17)),
-                       (66, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))))
-    for i, (name, rings, faces) in enumerate(plating):
-        ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=71 + i)
+                       (66, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))), unit=0.60)
+    # Clad the recessed open hangar back walls, flight floors, and overhead ceilings in dark forged iron
+    # (no gold trim inside the bay so the outer bronze lintel and amber approach lamps own the bay read).
+    bay_st = (37.6, 50, 62.4)
+    ship.plates('bay_wall', [ship.ring(s) for s in bay_st], (4, 13),
+                pitch=(0.23, 0.68), seed=68, bands=(), quarters=False, force_clinker=True,
+                unit=0.58, accent_mat=None)
+    for side, suffix in ((1, 'P'), (-1, 'S')):
+        for kind, is_roof, face_idx, seed_off in (('bay_floor', False, 7, 0), ('bay_roof', True, 3, 2)):
+            rings = []
+            for s in bay_st:
+                w = ship.dims(s)[0]
+                flank = w - 1.62
+                y_in, y_out = flank + 0.04, w - 0.46
+                z_a = (0.595 if is_roof else -0.455) + (0.025 if is_roof else -0.025) * ((y_in - flank) / 1.62)
+                z_b = (0.595 if is_roof else -0.455) + (0.025 if is_roof else -0.025) * ((y_out - flank) / 1.62)
+                dz = 0.12 if is_roof else -0.12
+                c = 0.004
+                if side > 0:
+                    y_hi, z_hi, y_lo, z_lo = y_out, z_b, y_in, z_a
+                else:
+                    y_hi, z_hi, y_lo, z_lo = -y_in, z_a, -y_out, z_b
+                if is_roof:
+                    t_hi, t_lo, b_hi, b_lo = z_hi + dz, z_lo + dz, z_hi, z_lo
+                else:
+                    t_hi, t_lo, b_hi, b_lo = z_hi, z_lo, z_hi + dz, z_lo + dz
+                yz = [(y_hi - c, t_hi), (y_hi, t_hi - c), (y_hi, b_hi + c), (y_hi - c, b_hi),
+                      (y_lo + c, b_lo), (y_lo, b_lo + c), (y_lo, t_lo - c), (y_lo + c, t_lo)]
+                rings.append([(ship.x(s), py, pz) for py, pz in yz])
+            ship.plates(f'{kind}_{suffix}', rings, (face_idx,),
+                        pitch=(0.23, 0.68), seed=85 + seed_off + (0 if side > 0 else 1),
+                        bands=(), quarters=False, force_clinker=True, max_courses=2,
+                        unit=0.58, accent_mat=None)
+    for i, entry in enumerate(plating):
+        name, rings, faces, *rest = entry
+        opts = rest[0] if rest else {}
+        ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=71 + i, **opts)
+    K.change('Flattened belly step, flight control, cowl cradle, and open hangar bays clad in forged scale.',
+             'Remove bare hull masses and scale Hearth courses proportionally to length so surface contrast matches Hammer (issue 2910).')
     K.change('The D hull carries the chosen G cowl over one slatted radiator.',
              'Leave the slot visibly open and keep one flight floor per side.')
     K.change('The deck carries two Sear turrets and two twin Spark flak mounts.',
