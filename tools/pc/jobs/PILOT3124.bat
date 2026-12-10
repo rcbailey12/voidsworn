@@ -98,17 +98,23 @@ if errorlevel 1 (set "FAILED=look bench: could not create fleet scratch" & goto 
 set "FLEET_SCRATCH="
 set /p FLEET_SCRATCH=<"%LB_PAIR_HOME%\scratch_path.txt"
 if not defined FLEET_SCRATCH (set "FAILED=look bench: no fleet scratch path" & goto done)
+set "BENCH_PAIR_RAN="
 call :bench_pair 8>"%FLEET_SCRATCH%\.voidsworn-run-active"
-set "PAIR_EXIT=%ERRORLEVEL%"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\scratch_done.ps1" "%FLEET_SCRATCH%" %PAIR_EXIT% "%TEMP%" "PILOT3124 fleet" > "%D%\log_fleet_cleanup.txt" 2>&1
-if not "%PAIR_EXIT%"=="0" (
-  if not defined FAILED set "FAILED=look bench: fleet scratch lock or capture failed"
+set "BENCH_RC=%ERRORLEVEL%"
+if not "%BENCH_PAIR_RAN%"=="1" (
+  set "BENCH_RC=1"
+  set "FAILED=look bench: could not open fleet scratch lease"
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\scratch_done.ps1" "%FLEET_SCRATCH%" %BENCH_RC% "%TEMP%" "PILOT3124 fleet" > "%D%\log_fleet_cleanup.txt" 2>&1
+if not "%BENCH_RC%"=="0" (
+  if not defined FAILED set "FAILED=look bench: capture failed"
   goto done
 )
 echo 3 bench sheets in pc-out\sheets, close stills in pc-out\cam_26 >> "%RES%"
 goto done
 
 :bench_pair
+set "BENCH_PAIR_RAN=1"
 rem Copy the installed fleet once. Both private benches read this same source, never each other's checkout.
 set "PILOT3124_FLEET=%FLEET_SCRATCH%\godot"
 set "LB_SHIPS=%PILOT3124_FLEET%"

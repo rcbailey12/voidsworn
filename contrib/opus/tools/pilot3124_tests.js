@@ -184,6 +184,27 @@ try {
     assert.ok(fs.existsSync(path.join(out, 'cam_26', name, 'fixture__c26.png.provenance.json')));
   }
   console.log('PASS PILOT3124 cmd.exe stand-ins: stale mirror, trailing-space reuse, frozen fleet, isolated overlays and paired evidence');
+
+  // Inject only a blocked lease path into scratch setup. Real cmd.exe handles the redirect.
+  const blockedPilot = path.join(root, 'PILOT3124.bat');
+  const scratchOutput = ',$id); $dir"';
+  const pilotSource = read(pilot);
+  assert.equal(pilotSource.split(scratchOutput).length, 2, 'expected one scratch setup command');
+  write(blockedPilot, pilotSource.replace(scratchOutput,
+    `,$id); $null=[IO.Directory]::CreateDirectory((Join-Path $dir '.voidsworn-run-active')); $dir"`));
+  fs.copyFileSync(path.join(pc, 'jobs', 'PILOT3124_overlay.bat'), path.join(root, 'PILOT3124_overlay.bat'));
+  const blocked = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'launch.bat'], {
+    cwd: root, env: { ...env, FIX_PILOT: blockedPilot, BENCH_PAIR_RAN: '1' },
+    encoding: 'utf8', windowsHide: true, timeout: 120000
+  });
+  assert.ifError(blocked.error);
+  const blockedResult = read(path.join(out, 'result.txt'));
+  assert.equal(blocked.status, 1, [blocked.stdout, blocked.stderr, blockedResult].join('\n'));
+  assert.match(blockedResult, /^all done FAILED: look bench: could not open fleet scratch lease[ \t]*\r?$/m);
+  assert.doesNotMatch(blockedResult + '\n' + blocked.stdout, /all done PASS|bench sheets in/);
+  assert.ok(!fs.existsSync(path.join(out, 'log_fleet_snapshot.txt')), 'bench_pair must not start');
+  assert.ok(!fs.existsSync(path.join(out, 'sheets')), 'no paired proof should be produced');
+  console.log('PASS PILOT3124 cmd.exe stand-ins: blocked fleet lease fails closed without paired proof');
 } finally {
   // Only the fixture directory returned by mkdtemp, never the live PC tree.
   fs.rmSync(root, { recursive: true, force: true });
