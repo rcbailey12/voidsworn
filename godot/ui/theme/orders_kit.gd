@@ -86,6 +86,7 @@ static func theme(k: float) -> Theme:
 # use separate blocks rather than taking space away from their opener or action.
 const TEXT_ROLES := {
 	"title": [44, 48, 2], "display": [34, 36, 2], "heading": [24, 36, 2],
+	"choice": [19, 48, 2],
 	"label": [18, 42, 2], "body": [18, 144, 4], "hint": [17, 72, 2],
 	"detail": [18, 180, 5], "action": [18, 32, 2], "value": [30, 8, 1],
 	"number": [17, 12, 1], "key": [17, 18, 1],

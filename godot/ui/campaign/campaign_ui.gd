@@ -383,21 +383,32 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	if found.is_empty(): return null
 	var off = found[2] == 0
 	var b = ChoiceScript.new(); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var cb := UiF2.button_boxes("tab_active" if sel and not off else ("primary" if accent != null and not off else "secondary"), k, 14.0, 9.0)
+	var screen := "Prizes" if act == "prizeSet" else "Modals"
+	var role := "tab_active" if sel and not off else ("primary" if accent != null and not off else "secondary")
+	var pad_x := 14.0 if screen == "Prizes" else (-1.0 if role == "primary" else 18.0)
+	var pad_y := 9.0 if screen == "Prizes" else 12.0
+	var cb := UiF2.button_boxes(role, k, pad_x, pad_y)
 	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
 	b.ring = GS.focus_ring(k)
-	var row = hbox(10); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v = vbox(2); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var screen := "Prizes" if act == "prizeSet" else "Modals"
+	var row = hbox(12); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v = vbox(3 if screen == "Prizes" else 5); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, font_caps, "hint"))
-	v.add_child(_plain(title, screen, "choice", BONE3 if off else BONE, font_semi))
+	var title_col := BONE3 if off else (UiF2.TEXT_BRIGHT if screen != "Prizes" else BONE)
+	v.add_child(_plain(title, screen, "choice", title_col, font_semi))
 	var detail_col := BONE3 if off else BONE2
 	if act == "takeBoon":
 		# Keep the complete effect and the read-only fleet fit in separate roles.
 		v.add_child(_plain(small, screen, "detail", detail_col, null, "body"))
 		if not fleet_fit.is_empty(): v.add_child(_plain(fleet_fit, screen, "fleet fit", detail_col, null, "body"))
 	elif small != "":
-		Kit.append_text(v, small, screen, ("reason" if off else "quote") if screen == "Prizes" else "consequence", k, detail_col)
+		var c_role := ("reason" if off else "quote") if screen == "Prizes" else "consequence"
+		if screen == "Modals":
+			for block in Kit.text_blocks(small, Kit.text_cap(screen, c_role)[0]):
+				var cl := _plain(block, screen, c_role, detail_col, null, "hint")
+				cl.add_theme_constant_override("line_spacing", px(3))
+				v.add_child(cl)
+		else:
+			Kit.append_text(v, small, screen, c_role, k, detail_col)
 	for l in v.get_children():
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(v)
@@ -2636,8 +2647,9 @@ const Killmail = preload("res://ui/campaign/killmail.gd")
 func _modal(md: Dictionary) -> void:
 	_modal_acts = md["acts"].duplicate(); var acts = _modal_acts; var d = md["data"]
 	var report: bool = md["kind"] in ["victory", "defeat_report"]
+	var narrative_modal: bool = md["kind"] in ["event", "event_result", "relic_pick"]
 	var view_size := get_viewport().get_visible_rect().size
-	var width := minf(1040.0 if report else 700.0, maxf(160.0, view_size.x / k - 72.0))
+	var width := minf(1040.0 if report else (640.0 if narrative_modal else 700.0), maxf(160.0, view_size.x / k - 72.0))
 	if md["kind"] == "victory":
 		# Taking a prize can fill the room a tow had when the battle ended.
 		for i in range(d["wrecks"].size()):
@@ -2731,22 +2743,34 @@ func _modal(md: Dictionary) -> void:
 				if opt["credits"] > 0: detail += " and +" + C.numstr(opt["credits"]) + " credits"
 				add(v, choice("Repairs and credits" if i else "Take the full service", detail + ".", "repairStop", "stipend" if i else "service", acts))
 		"event":
-			var ev = d["ev"]; h2.call(ev["t"])
-			if str(ev.get("charge", "")) != "": p.call(str(ev["charge"]), BONE3)   # issue 1990: a story arc's one-line charge sits above beat 1
-			p.call(ev["b"])
+			var ev = d["ev"]
+			v.add_child(_event_header(ev, screen))
+			var ev_body := str(ev.get("b", ""))
+			if not ev_body.strip_edges().is_empty():
+				v.add_child(_event_story_well(ev_body, screen))
+			v.add_child(_modal_rule(6.0, 2.0))
+			var choices := vbox(10); choices.set_meta("keep", true); choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			for i in range(ev["o"].size()):
-				var o = ev["o"][i]; var cost = o["r"].get("cost") if o["r"] is Dictionary else null; var ok = not C.jt(cost) or float(R["credits"]) >= float(cost)
+				var o = ev["o"][i]
+				var r_val = o.get("r")
+				var cost = r_val.get("cost") if r_val is Dictionary else null
+				var ok = not C.jt(cost) or float(R["credits"]) >= float(cost)
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(v, choice(o["l"], str(o["s"]) + C.relicTradeNote(o) + ("" if ok else " (not enough credits)"), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE))
+				add(choices, choice(str(o.get("l", "")), str(o.get("s", "")) + C.relicTradeNote(o) + ("" if ok else " (not enough credits)"), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE))
+			v.add_child(choices)
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
-			h2.call(d["ev"]["t"]); p.call("Which piece of salvage do you give up?")
+			v.add_child(_event_header(d["ev"], screen, false))
+			v.add_child(_event_story_well("Which piece of salvage do you give up?", screen))
+			v.add_child(_modal_rule(4.0, 2.0))
+			var pick_choices := vbox(10); pick_choices.set_meta("keep", true); pick_choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			for j in range(d["relics"].size()):
 				var rl = d["relics"][j]
-				add(v, choice(C.relicName(rl), C.relicText(rl), "eventChoice", str(d["i"]) + ":" + str(j), acts))
+				add(pick_choices, choice(C.relicName(rl), C.relicText(rl), "eventChoice", str(d["i"]) + ":" + str(j), acts))
+			v.add_child(pick_choices)
 			v.add_child(foot([abtn("Back", "eventBack", "", false, false, acts)]))
 		"event_result":
-			h2.call(d["ev"]["t"])
-			for l in d["lines"]: p.call(l)
+			v.add_child(_event_header(d["ev"], screen, false))
+			v.add_child(_event_result_well(d["lines"], screen))
 			v.add_child(foot([fin("Continue", "storyCore" if R.get("reward") != null and R["reward"].get("kind") == "story" else "closeModal", "", acts)]))
 		"victory", "defeat_report":
 			var sm: Dictionary = d.get("summary", {})
@@ -2951,8 +2975,105 @@ func _well_text(v: VBoxContainer) -> void:
 		var words = (ch is Label or ch is RichTextLabel) and not ch.has_meta("keep")
 		if not words: cur = null; continue
 		if cur == null:
-			var w = blk(Color(0, 0, 0, 0), 6, 14, 10); v.add_child(w[0]); v.move_child(w[0], ch.get_index()); cur = w[1]
+			var w = blk(Color(0, 0, 0, 0), 8, 16, 12); v.add_child(w[0]); v.move_child(w[0], ch.get_index()); cur = w[1]
 		v.remove_child(ch); cur.add_child(ch)
+
+# Narrative modal layout helpers (issue 3597): clear header/directive hierarchy,
+# paragraph breathing room, and subtle comms-quote indentation without changing copy.
+func _event_header(ev: Dictionary, screen: String, show_charge := true) -> Control:
+	var box := vbox(6); box.set_meta("keep", true); box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var arc_name := str(ev.get("arc_name", "")).strip_edges()
+	if arc_name != "":
+		var kicker := _plain(arc_name.to_upper(), screen, "requirement", BONE3, font_caps, "hint")
+		kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(kicker)
+	var title_txt := str(ev.get("t", "")).strip_edges()
+	if title_txt != "":
+		var heading := _plain(title_txt.to_upper(), screen, "title", UiF2.TEXT_BRIGHT, font_goth, "display")
+		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(heading)
+	var charge := str(ev.get("charge", "")).strip_edges() if show_charge else ""
+	if charge != "":
+		box.add_child(gap(2))
+		box.add_child(_event_callout(charge, screen, "body", BONE2, UiF2.EMBER_DEEP, "hint", 3))
+	box.add_child(gap(2))
+	return box
+
+func _event_callout(text: String, screen: String, role: String, col: Color, bar_col: Color, style := "body", line_sp: int = 4) -> Control:
+	var p := PanelContainer.new(); p.set_meta("keep", true)
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color.TRANSPARENT
+	sb.border_color = bar_col
+	sb.set_border_width_all(0)
+	sb.border_width_left = maxi(2, px(2))
+	sb.set_corner_radius_all(0)
+	sb.content_margin_left = px(12)
+	sb.content_margin_right = px(2)
+	sb.content_margin_top = px(2)
+	sb.content_margin_bottom = px(2)
+	p.add_theme_stylebox_override("panel", sb)
+	var inner := vbox(6); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for block in Kit.text_blocks(text, Kit.text_cap(screen, role)[0]):
+		var l := _plain(block, screen, role, col, null, style)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.add_theme_constant_override("line_spacing", px(line_sp))
+		inner.add_child(l)
+	p.add_child(inner)
+	return p
+
+func _is_comms_quote(line: String) -> bool:
+	if not line.ends_with("\""): return false
+	var sep := line.find(": \"")
+	return sep > 0 and sep <= 64 and not line.left(sep).contains(".")
+
+func _event_story_well(body: String, screen: String) -> Control:
+	var w = blk(Color.TRANSPARENT, 14, 20, 16)
+	w[0].set_meta("keep", true)
+	w[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var inner: VBoxContainer = w[1]
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for raw in body.split("\n", false):
+		var para_txt := raw.strip_edges()
+		if para_txt.is_empty(): continue
+		if _is_comms_quote(para_txt):
+			inner.add_child(_event_callout(para_txt, screen, "story", UiF2.TEXT_BRIGHT, UiF2.STEEL_BORDER, "body", 5))
+		else:
+			for block in Kit.text_blocks(para_txt, Kit.text_cap(screen, "story")[0]):
+				var l := _plain(block, screen, "story", BONE, null, "body")
+				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				l.add_theme_constant_override("line_spacing", px(5))
+				inner.add_child(l)
+	return w[0]
+
+func _event_result_well(lines: Array, screen: String) -> Control:
+	var w = blk(Color.TRANSPARENT, 12, 20, 16)
+	w[0].set_meta("keep", true)
+	w[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var inner: VBoxContainer = w[1]
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for i in range(lines.size()):
+		var txt := str(lines[i]).strip_edges()
+		if txt.is_empty(): continue
+		var col := BONE if i == 0 else BONE2
+		for block in Kit.text_blocks(txt, Kit.text_cap(screen, "body")[0]):
+			var l := _plain(block, screen, "body", col, null, "body")
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l.add_theme_constant_override("line_spacing", px(5))
+			inner.add_child(l)
+	return w[0]
+
+func _modal_rule(top_gap: float = 4.0, bot_gap: float = 4.0) -> Control:
+	var box := vbox(0); box.set_meta("keep", true); box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if top_gap > 0.0: box.add_child(gap(top_gap))
+	var r := ColorRect.new(); r.color = GS.SHEET_HAIR
+	r.custom_minimum_size = Vector2(0, maxi(1, px(1)))
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(r)
+	if bot_gap > 0.0: box.add_child(gap(bot_gap))
+	return box
 
 # Esc goes Back on the start pages (issue 1217): the first enabled action of the page's list below, the same action its
 # Back button runs. The flagship aspect page has no back action yet (phase 4 adds one to both twins), so Esc does nothing
