@@ -1,0 +1,425 @@
+extends SceneTree
+# Issue 3614 headless verification for campaign map 3D scene polish:
+# 1. Hollow Sun has zero asteroid-belt debris ring meshes across Sectors 1-3 (High & Low) while keeping _debris API intact.
+# 2. Old Battlefield ("boneyard") wrecks have zero pairwise 3D or camera-plane overlaps, strict clearance from route stops
+#    and the Hollow Sun, asymmetric jagged breaks (never cut evenly at 0.0), varied classes/factions/archetypes, and distinct
+#    drifted/tumbled section poses.
+# 3. Upgraded campaign map rocks (world/rocks scans + craggy procedural fallback) have finite normals, dark mineral albedo
+#    and roughness bounds (no flat clay RIM or dark-side emission), jagged boulder hollow-asteroid collar (zero TorusMesh),
+#    and wreck_scraps uses Blender wreckage kit pieces distinct from rocks.
+# 4. All five regions ("boneyard", "world", "frontier", "nebula", "deep") build cleanly in High and Low quality with zero errors.
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const Campaign := preload("res://campaign/campaign.gd")
+const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
+const Map3D := preload("res://ui/campaign/map3d.gd")
+const MapSys := preload("res://ui/campaign/map3d_system.gd")
+const MapProps := preload("res://ui/campaign/map3d_props.gd")
+const MapSH := preload("res://ui/campaign/map3d_shaders.gd")
+const LIVING := preload("res://world/world_living.gd")
+const StaticCaches := preload("res://render/static_caches.gd")
+
+var _fails := 0
+var _checks := 0
+
+
+class ErrorCapture extends Logger:
+	var lines: Array[String] = []
+
+	func _log_error(method: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		var msg := "%s (%s:%d): %s %s" % [method, file, line, code, rationale]
+		if error_type == Logger.ERROR_TYPE_SCRIPT or error_type == Logger.ERROR_TYPE_SHADER:
+			lines.append(msg)
+			return
+		if msg.contains("placeholder hull:") or msg.contains("World bake compute failed, trying raster:"):
+			return
+		if msg.contains(".godot/imported/") or msg.contains("res://world/sky/"):
+			return
+		lines.append(msg)
+
+
+func _init() -> void:
+	GUARD.arm(self, "campaign_map_polish_3614_check", 150.0)
+	_run.call_deferred()
+
+
+func _check(cond: bool, label: String) -> void:
+	_checks += 1
+	if not cond:
+		_fails += 1
+		printerr("FAIL: " + label)
+	else:
+		print("PASS: " + label)
+
+
+func _wait_map(chart: Control) -> bool:
+	var deadline := Time.get_ticks_msec() + 30000
+	while chart.loading and Time.get_ticks_msec() < deadline:
+		await process_frame
+	for _i in 2:
+		await process_frame
+	return not chart.loading
+
+
+func _make_campaign(sector: int, region: String, seed_v: int) -> RefCounted:
+	var c := Campaign.new()
+	var err: String = c.load_tables()
+	if err != "":
+		_check(false, "campaign tables load: " + err)
+		return null
+	c.persist_on = false
+	c.fixed_clock = true
+	c.teaching_tips = false
+	c.rng.rnd_seed(seed_v)
+	c.newRun("vex", "voidsworn")
+	c.RUN["sector"] = sector
+	c.RUN["map"]["region"] = region
+	c.mapScreen()
+	return c
+
+
+func _open_map(sector: int, region: String, quality: String, seed_v: int) -> Dictionary:
+	var c := _make_campaign(sector, region, seed_v)
+	if c == null:
+		return {}
+	var ui := CampaignUI.new()
+	ui.map_quality = quality
+	root.add_child(ui)
+	ui.bind(c)
+	var chart: Control = ui.map3d
+	chart.set_quality(quality)
+	await process_frame
+	chart.sync()
+	var loaded := await _wait_map(chart)
+	return {"C": c, "ui": ui, "chart": chart, "loaded": loaded}
+
+
+func _check_mesh_geometry(mesh: Mesh, label: String) -> Dictionary:
+	var ok_surf := mesh != null and mesh.get_surface_count() > 0
+	if not ok_surf:
+		_check(false, label + ": missing mesh surface")
+		return {"verts": 0, "tris": 0}
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var idx_raw = arrays[Mesh.ARRAY_INDEX]
+	var idx: PackedInt32Array = idx_raw if idx_raw is PackedInt32Array else PackedInt32Array()
+	var cols = arrays[Mesh.ARRAY_COLOR]
+	var aabb := mesh.get_aabb()
+	var bad_v := 0
+	var bad_n := 0
+	var step := maxi(1, verts.size() / 256)
+	for i in range(0, verts.size(), step):
+		if not verts[i].is_finite():
+			bad_v += 1
+		if i < norms.size():
+			var n := norms[i]
+			if not n.is_finite() or absf(n.length() - 1.0) > 0.08:
+				bad_n += 1
+	var col_ok := true
+	if cols is PackedColorArray and (cols as PackedColorArray).size() == verts.size():
+		for i in range(0, verts.size(), step):
+			var col_v: Color = (cols as PackedColorArray)[i]
+			if not is_finite(col_v.r) or not is_finite(col_v.b) or not is_finite(col_v.a) or col_v.r < -0.01 or col_v.r > 1.01:
+				col_ok = false
+				break
+	var tris := idx.size() / 3 if not idx.is_empty() else verts.size() / 3
+	_check(verts.size() >= 24 and norms.size() == verts.size() and bad_v == 0 and bad_n == 0 and aabb.size.length() > 0.1 and col_ok,
+		"%s geometry valid (verts=%d, tris=%d, aabb=(%.2f,%.2f,%.2f), bad_v=%d, bad_n=%d)" % [
+			label, verts.size(), tris, aabb.size.x, aabb.size.y, aabb.size.z, bad_v, bad_n])
+	return {"verts": verts.size(), "tris": tris}
+
+
+func _hull_body_world_aabb(body: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	for child in body.get_children():
+		if child.name in ["Hulk", "MajorSection", "ShearedSection"]:
+			for mi in child.find_children("*", "MeshInstance3D", true, false):
+				var m := mi as MeshInstance3D
+				if not m.visible or m.mesh == null:
+					continue
+				var wb := m.global_transform * m.get_aabb()
+				box = wb if first else box.merge(wb)
+				first = false
+	return box
+
+
+func _check_rocks_and_scraps() -> void:
+	var sys_hi := MapSys.new()
+	sys_hi.rng = RandomNumberGenerator.new()
+	sys_hi.rng.seed = 3614
+	sys_hi.q = 1.0
+	var props_hi := MapProps.new(sys_hi)
+	var rock_hi := props_hi.rock_meshes(false)
+	var rock_lm := props_hi.rock_meshes(true)
+	_check(rock_hi.size() == 6 and rock_lm.size() == 6, "Props rock_meshes returns 6 field and 6 landmark meshes")
+	for i in rock_hi.size():
+		_check_mesh_geometry(rock_hi[i], "rock_hi[%d]" % i)
+	_check_mesh_geometry(rock_lm[2], "rock_landmark[2]")
+	_check_mesh_geometry(props_hi._craggy_rock_mesh(3, 0), "craggy_fallback_rock")
+	var lib := sys_hi.rocks_lib()
+	_check(lib.size() == 4, "System rocks_lib returns 4 meshes")
+	for i in lib.size():
+		_check_mesh_geometry(lib[i], "sys_rock[%d]" % i)
+	_check_mesh_geometry(sys_hi.rock_mesh(1000), "sys_fallback_rock")
+
+	var tints_dark := true
+	for tint in MapProps.ROCK_TINTS:
+		var c: Color = tint
+		var luma := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+		if luma > 0.32 or luma < 0.12:
+			tints_dark = false
+	_check(tints_dark, "ROCK_TINTS stay in realistic dark mineral luminance bounds (0.12..0.32)")
+	_check(MapSH.ROCK_HI.contains("EMISSION = vec3(0.0);")
+		and not MapSH.ROCK_HI.contains("RIM =")
+		and MapSH.ROCK_HI.contains("vc.r")
+		and MapSH.ROCK_HI.contains("vc.b")
+		and MapSH.ROCK_HI.contains("ridge_n")
+		and MapSH.ROCK_HI.contains("crack"),
+		"ROCK_HI shader uses crevice AO, ridge/crack bump, zero clay RIM and zero dark-side emission")
+
+	var hollow_holder := Node3D.new()
+	root.add_child(hollow_holder)
+	props_hi.hollow_asteroid(hollow_holder)
+	var main_rock := hollow_holder.get_child(0) as MeshInstance3D
+	var torus_count := 0
+	for mi in hollow_holder.find_children("*", "MeshInstance3D", true, false):
+		if (mi as MeshInstance3D).mesh is TorusMesh:
+			torus_count += 1
+	var collar_mm := hollow_holder.find_children("*", "MultiMeshInstance3D", true, false)
+	_check(main_rock != null
+		and main_rock.material_override is ShaderMaterial
+		and (main_rock.material_override as ShaderMaterial).shader.code.contains("discard")
+		and main_rock.mesh.surface_get_array_index_len(0) >= 20480 * 3
+		and torus_count == 0
+		and collar_mm.size() >= 3,
+		"hollow_asteroid uses scanned rock >=20480 tris (idx=%d), jagged bore discard, boulder collar (mm=%d) and zero TorusMesh" % [
+			main_rock.mesh.surface_get_array_index_len(0) if main_rock != null and main_rock.mesh != null else 0, collar_mm.size()])
+	hollow_holder.queue_free()
+
+	var scrap_holder := Node3D.new()
+	root.add_child(scrap_holder)
+	var kit := LIVING.wreck_pieces()
+	sys_hi.wreck_scraps(scrap_holder, 10, 3.2, Color(0.22, 0.20, 0.19))
+	var scrap_mms := scrap_holder.find_children("*", "MultiMeshInstance3D", true, false)
+	var scrap_total := 0
+	var scrap_uses_kit := true
+	var scrap_max_r := 0.0
+	for mmn in scrap_mms:
+		var mm := (mmn as MultiMeshInstance3D).multimesh
+		scrap_total += mm.instance_count
+		if not kit.is_empty() and not kit.has(mm.mesh):
+			scrap_uses_kit = false
+		if mm.mesh is BoxMesh:
+			scrap_uses_kit = false
+		for i in mm.instance_count:
+			var p := mm.get_instance_transform(i).origin
+			scrap_max_r = maxf(scrap_max_r, Vector2(p.x, p.z).length())
+	_check(scrap_total == 10 and scrap_mms.size() == mini(4, kit.size()) and scrap_uses_kit and scrap_max_r <= 3.2 * 1.2,
+		"wreck_scraps scatters %d Blender wreckage kit pieces across %d distinct kit meshes (kit_ok=%s)" % [scrap_total, scrap_mms.size(), str(scrap_uses_kit)])
+	scrap_holder.queue_free()
+
+
+func _run() -> void:
+	var logger := ErrorCapture.new()
+	OS.add_logger(logger)
+	await process_frame
+
+	# 1. Hollow Sun: zero asteroid-belt debris meshes across Sectors 1-3 (High & Low).
+	var total_hs_debris_meshes := 0
+	for sector in [1, 2, 3]:
+		var built := await _open_map(sector, "world", "high", 700 + sector * 11)
+		if built.is_empty():
+			continue
+		var chart: Control = built["chart"]
+		var ui: CanvasLayer = built["ui"]
+		for qv in ["high", "low"]:
+			if qv == "low":
+				ui.map_quality = "low"
+				chart.set_quality("low")
+				await _wait_map(chart)
+			var hs_root: Node3D = chart.root3.get_node_or_null("HollowSun") if chart.root3 != null else null
+			var deb: Node3D = chart._debris
+			var mi_list: Array = deb.find_children("*", "MeshInstance3D", true, false) if deb != null else []
+			var mm_list: Array = deb.find_children("*", "MultiMeshInstance3D", true, false) if deb != null else []
+			total_hs_debris_meshes += mi_list.size() + mm_list.size()
+			_check(bool(built["loaded"]) and hs_root != null and deb != null and deb.get_parent() == hs_root and deb.get_child_count() == 0 and mi_list.is_empty() and mm_list.is_empty(),
+				"Sector %d (%s) HollowSun has zero asteroid-belt debris meshes (children=%d, mi=%d, mm=%d)" % [
+					sector, qv, deb.get_child_count() if deb != null else -1, mi_list.size(), mm_list.size()])
+		ui.queue_free()
+		await process_frame
+		await process_frame
+	print("METRIC hollow_sun_debris_mesh_total=%d" % total_hs_debris_meshes)
+
+	# 2. Old Battlefield ("boneyard"): strict pairwise clearance, node/sun clearance, asymmetric non-halved breaks.
+	var min_pair_3d_margin := INF
+	var min_pair_perp_margin := INF
+	var min_node_xz_margin := INF
+	var min_sun_3d_margin := INF
+	var cut_offsets: Array[String] = []
+	var boneyard_cases := [
+		{"sector": 1, "quality": "high", "seed": 42},
+		{"sector": 1, "quality": "low", "seed": 42},
+		{"sector": 2, "quality": "high", "seed": 107},
+		{"sector": 3, "quality": "high", "seed": 219},
+	]
+	for cfg in boneyard_cases:
+		var built := await _open_map(int(cfg["sector"]), "boneyard", str(cfg["quality"]), int(cfg["seed"]))
+		if built.is_empty():
+			continue
+		var chart: Control = built["chart"]
+		var ui: CanvasLayer = built["ui"]
+		var scenery: Node3D = chart.region_scenery
+		var landmark: Node3D = scenery.get_node("Landmark")
+		var graves: Array = []
+		var factions := {}
+		var classes := {}
+		var archetypes := {}
+		var split_count := 0
+		var split_ok := true
+		var aabb_overlaps := 0
+		var pair_3d_ok := true
+		var pair_perp_ok := true
+		var node_clear_ok := true
+		var sun_clear_ok := true
+		var sun_r: float = float(chart.sys.sun_core_radius(Map3D.SUN_R)) * float(chart.sys.approach["disc_outer"])
+
+		for grave in landmark.get_children():
+			var gnode := grave as Node3D
+			var body: Node3D = null
+			for ch in gnode.get_children():
+				if ch.has_meta("wreck"):
+					body = ch
+					break
+			if body == null:
+				continue
+			var meta: Dictionary = body.get_meta("wreck")
+			factions[str(meta["fac"])] = true
+			classes[str(meta["cls"])] = true
+			archetypes[str(meta.get("archetype", ""))] = true
+			var r_v := float(meta.get("radius", float(meta["length"]) * 0.6))
+			var wb := _hull_body_world_aabb(body)
+			graves.append({"name": gnode.name, "pos": gnode.global_position, "rot": gnode.rotation, "r": r_v, "meta": meta, "body": body, "aabb": wb})
+
+			for id in chart._nodes:
+				var nd: Dictionary = chart._nodes[id]
+				var np: Vector3 = nd["pos"]
+				var rr: float = float(nd.get("ring_r", Map3D.RING_R))
+				var xz := Vector2(gnode.global_position.x - np.x, gnode.global_position.z - np.z).length()
+				var margin := xz - (r_v + rr)
+				min_node_xz_margin = minf(min_node_xz_margin, margin)
+				if margin < 5.95:
+					node_clear_ok = false
+			var sun_m := gnode.global_position.distance_to(chart.sys.sun_pos) - (r_v + sun_r)
+			min_sun_3d_margin = minf(min_sun_3d_margin, sun_m)
+			if sun_m < 7.95:
+				sun_clear_ok = false
+
+			if bool(meta["split"]):
+				split_count += 1
+				var coff := absf(float(meta.get("cut_offset", 0.0)))
+				if int(cfg["sector"]) == 1 and str(cfg["quality"]) == "high":
+					cut_offsets.append("%.3f" % float(meta.get("cut_offset", 0.0)))
+				var cdir: Vector3 = meta.get("cut_dir", Vector3.ZERO)
+				if coff < 0.10 or body.get_child_count() < 8 or absf(cdir.length() - 1.0) > 0.02:
+					split_ok = false
+				var arch := str(meta.get("archetype", ""))
+				var offs: Array = meta.get("piece_offsets", [])
+				var rots: Array = meta.get("piece_rotations", [])
+				if arch == "sheared_drift":
+					if offs.size() != 2 or rots.size() != 2:
+						split_ok = false
+					else:
+						var sep: float = (offs[1] as Vector3).distance_to(offs[0] as Vector3)
+						var rdiff: float = ((rots[1] as Vector3) - (rots[0] as Vector3)).length()
+						if sep < float(meta["length"]) * 0.45 or rdiff < 0.35:
+							split_ok = false
+				elif arch == "shattered_end":
+					if offs.size() != 1:
+						split_ok = false
+				var found_split_mat := false
+				for mi in body.find_children("*", "MeshInstance3D", true, false):
+					var m := mi as MeshInstance3D
+					if m.mesh == null:
+						continue
+					for s in m.mesh.get_surface_count():
+						var ov := m.get_surface_override_material(s)
+						if ov is ShaderMaterial and (ov as ShaderMaterial).shader != null:
+							var code := (ov as ShaderMaterial).shader.code
+							if code.contains("cut_jag") and code.contains("hull_inv") and code.contains("discard") and code.contains("cull_disabled"):
+								found_split_mat = true
+				if not found_split_mat:
+					split_ok = false
+
+		for i in graves.size():
+			for j in range(i + 1, graves.size()):
+				var gi: Dictionary = graves[i]
+				var gj: Dictionary = graves[j]
+				var d3: float = (gi["pos"] as Vector3).distance_to(gj["pos"] as Vector3)
+				var dp: float = chart._cam_perp_dist(gi["pos"], gj["pos"])
+				var sum_r: float = float(gi["r"]) + float(gj["r"])
+				min_pair_3d_margin = minf(min_pair_3d_margin, d3 - sum_r)
+				min_pair_perp_margin = minf(min_pair_perp_margin, dp - sum_r)
+				if d3 < sum_r + 5.45:
+					pair_3d_ok = false
+				if dp < sum_r + 4.15:
+					pair_perp_ok = false
+				var bi: AABB = gi["aabb"]
+				var bj: AABB = gj["aabb"]
+				if bi.size != Vector3.ZERO and bj.size != Vector3.ZERO and bi.intersects(bj):
+					aabb_overlaps += 1
+
+		var parts: Dictionary = chart._parts(scenery)
+		var layers_ok: bool = parts["vis"].all(func(v): return v.layers == Map3D.LAYER_SCENERY) and parts["lights"].all(func(l): return l[0].light_cull_mask == Map3D.LAYER_SCENERY)
+		var tag := "Boneyard S%d %s seed=%d" % [int(cfg["sector"]), str(cfg["quality"]), int(cfg["seed"])]
+		_check(graves.size() >= 8 and graves.size() <= 12 and factions.size() >= 3 and classes.size() >= 4 and split_count >= 4,
+			"%s variety ok (wrecks=%d, factions=%d, classes=%d, splits=%d)" % [tag, graves.size(), factions.size(), classes.size(), split_count])
+		_check(archetypes.has("hulk") and archetypes.has("sheared_drift") and archetypes.has("shattered_end") and split_ok,
+			"%s asymmetric split archetypes, jagged shader and divergent piece poses valid" % tag)
+		_check(pair_3d_ok and pair_perp_ok and aabb_overlaps == 0,
+			"%s zero pairwise overlaps (3d_ok=%s, perp_ok=%s, aabb_overlaps=%d)" % [tag, str(pair_3d_ok), str(pair_perp_ok), aabb_overlaps])
+		_check(node_clear_ok and sun_clear_ok and layers_ok,
+			"%s clears all stops and Hollow Sun and isolates LAYER_SCENERY" % tag)
+		ui.queue_free()
+		await process_frame
+		await process_frame
+
+	print("METRIC min_pair_3d_margin=%.2f min_pair_perp_margin=%.2f min_node_xz_margin=%.2f min_sun_3d_margin=%.2f split_cut_offsets=[%s]" % [
+		min_pair_3d_margin, min_pair_perp_margin, min_node_xz_margin, min_sun_3d_margin, ", ".join(cut_offsets)])
+
+	# 3. Upgraded asteroid rocks, dark mineral materials, hollow_asteroid collar, and wreck_scraps kit.
+	_check_rocks_and_scraps()
+
+	# 4. Smoke-build all 5 regions in High & Low quality reusing one UI cleanly and step _live_frame.
+	var smoke := await _open_map(1, "boneyard", "high", 901)
+	var region_ok := not smoke.is_empty() and bool(smoke["loaded"])
+	if not smoke.is_empty():
+		var c_s: RefCounted = smoke["C"]
+		var ui_s: CanvasLayer = smoke["ui"]
+		var chart_s: Control = smoke["chart"]
+		for reg in ["boneyard", "world", "frontier", "nebula", "deep"]:
+			for qv in ["high", "low"]:
+				c_s.RUN["map"]["region"] = reg
+				ui_s.map_quality = qv
+				chart_s.set_quality(qv)
+				chart_s.sync()
+				var ok_r := await _wait_map(chart_s)
+				chart_s._live_frame(0.1)
+				if not ok_r or chart_s.region_scenery == null or str(chart_s.region_scenery.get_meta("region", "")) != reg:
+					region_ok = false
+		ui_s.queue_free()
+		await process_frame
+		await process_frame
+	smoke.clear()
+	_check(region_ok, "All 5 campaign regions build and animate cleanly in both High and Low quality")
+
+	OS.remove_logger(logger)
+	_check(logger.lines.is_empty(), "zero Godot engine or script errors during campaign map polish 3614 checks (%d errors: %s)" % [
+		logger.lines.size(), "; ".join(logger.lines.slice(0, 4))])
+
+	StaticCaches.clear_all()
+	await process_frame
+	print("Campaign map polish 3614: " + ("PASS" if _fails == 0 else "FAIL (%d)" % _fails) + " (%d checks)" % _checks)
+	quit(0 if _fails == 0 else 1)
