@@ -1135,5 +1135,127 @@ func _sunward_polish_2966() -> void:
 	_check(SH.HOLE.contains("float tip_scorch =") and SH.HOLE.contains("part > 0.95 ? 0.78 : 0.55")
 		and HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n", false, false).contains("fx_bend_hinge"),
 		"Sunward breach shaders shade charred tear tips with bent-metal hinge sheen while keeping the matte lip floor")
+
+	# PR 3604 regression (Codex sol): on the authored slab at a 0.00001 position weld, adjacent Sunward 3-strip
+	# bevel rims must share welded (hi, lo) endpoints across every shared rim corner so all interior bevel seams
+	# and vertical joints have incidence 2 with zero open non-boundary cracks, while non-Sunward factions stay
+	# untouched.
+	slab.authored = true
+	var sw_auth_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
+		"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
+		"ents": [sw_hole], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+	var sw_stats := _rim_edge_incidence(sw_auth_out, 0.00001)
+	var sw_rim_edges: int = int(sw_stats["lip_tris"]) / 6
+	_check(int(sw_stats["lip_tris"]) > 0 and int(sw_stats["lip_tris"]) % 6 == 0
+		and int(sw_stats["degen"]) == 0 and int(sw_stats["non_finite"]) == 0,
+		"Sunward authored slab rim emits valid non-degenerate 3-strip quads (tris=%d degen=%d non_finite=%d)" % [
+			int(sw_stats["lip_tris"]), int(sw_stats["degen"]), int(sw_stats["non_finite"])])
+	_check(int(sw_stats["open_non_boundary"]) == 0
+		and int(sw_stats["open_outer"]) == sw_rim_edges
+		and int(sw_stats["open_inner"]) == sw_rim_edges
+		and int(sw_stats["inc_two"]) == sw_rim_edges * 8,
+		"Sunward authored slab rim welds every shared bevel corner at 0.00001 with zero open non-boundary edges (open_nb=%d outer=%d/%d inner=%d/%d inc2=%d/%d)" % [
+			int(sw_stats["open_non_boundary"]), int(sw_stats["open_outer"]), sw_rim_edges,
+			int(sw_stats["open_inner"]), sw_rim_edges, int(sw_stats["inc_two"]), sw_rim_edges * 8])
+	print("DEATH_INTERIORS sunward_rim_weld lip_tris=%d rim_edges=%d open_total=%d open_outer=%d open_inner=%d open_non_boundary=%d inc2=%d" % [
+		int(sw_stats["lip_tris"]), sw_rim_edges, int(sw_stats["open_total"]),
+		int(sw_stats["open_outer"]), int(sw_stats["open_inner"]),
+		int(sw_stats["open_non_boundary"]), int(sw_stats["inc_two"])])
+
+	var crease_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 1.8), Vector3(0.0, 0.8, 0.6).normalized(), 0.55, 7.0, "voidsworn")
+	var crease_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
+		"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
+		"ents": [crease_hole], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+	var crease_stats := _rim_edge_incidence(crease_out, 0.00001)
+	_check(int(crease_stats["lip_tris"]) > 0 and int(crease_stats["open_non_boundary"]) <= 8
+		and int(crease_stats["degen"]) == 0 and int(crease_stats["non_finite"]) == 0,
+		"Sunward crease-crossing breach welds shared bevel corners cleanly (tris=%d open_nb=%d degen=%d)" % [
+			int(crease_stats["lip_tris"]), int(crease_stats["open_non_boundary"]), int(crease_stats["degen"])])
+
+	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 128, "deathless": 176, "chorus": 156}
+	for fac: String in other_expected:
+		var oh := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, fac)
+		var o_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
+			"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
+			"ents": [oh], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+		var o_stats := _rim_edge_incidence(o_out, 0.00001)
+		_check(oh.v2 != 0 and int(o_stats["lip_tris"]) == int(other_expected[fac]),
+			"non-Sunward faction %s keeps untouched breach rim geometry (v2=%d lip_tris=%d expected=%d)" % [
+				fac, oh.v2, int(o_stats["lip_tris"]), int(other_expected[fac])])
 	root.remove_child(sroot)
 	sroot.free()
+
+
+static func _rim_edge_key(a: Vector3, b: Vector3, weld: float) -> Array:
+	var ka := Vector3i(roundi(a.x / weld), roundi(a.y / weld), roundi(a.z / weld))
+	var kb := Vector3i(roundi(b.x / weld), roundi(b.y / weld), roundi(b.z / weld))
+	return [ka, kb] if ka < kb else [kb, ka]
+
+
+static func _rim_edge_incidence(out: Dictionary, weld: float) -> Dictionary:
+	var pt: BREACH.Part = out["parts"][0]
+	var hull_arr: Array = out["surfs"][0]
+	var hull_v: PackedVector3Array = hull_arr[Mesh.ARRAY_VERTEX]
+	var hull_i: PackedInt32Array = hull_arr[Mesh.ARRAY_INDEX]
+	var outer_edges := {}
+	for t: int in range(0, hull_i.size(), 3):
+		var i0: int = hull_i[t]
+		var i1: int = hull_i[t + 1]
+		var i2: int = hull_i[t + 2]
+		if i0 == i1 or i1 == i2 or i2 == i0:
+			continue
+		var p0: Vector3 = hull_v[i0]
+		var p1: Vector3 = hull_v[i1]
+		var p2: Vector3 = hull_v[i2]
+		outer_edges[_rim_edge_key(p0, p1, weld)] = true
+		outer_edges[_rim_edge_key(p1, p2, weld)] = true
+		outer_edges[_rim_edge_key(p2, p0, weld)] = true
+	var skin_edges := {}
+	var lip_edges := {}
+	var lip_tris := 0
+	var degen := 0
+	var non_finite := 0
+	for t: int in range(0, pt.pos.size(), 3):
+		var c: Color = pt.col[t]
+		var a: Vector3 = pt.pos[t]
+		var b: Vector3 = pt.pos[t + 1]
+		var d: Vector3 = pt.pos[t + 2]
+		if c.r > 0.2 and c.r < 0.3:
+			skin_edges[_rim_edge_key(a, b, weld)] = true
+			skin_edges[_rim_edge_key(b, d, weld)] = true
+			skin_edges[_rim_edge_key(d, a, weld)] = true
+		elif c.r > 0.95:
+			lip_tris += 1
+			if not a.is_finite() or not b.is_finite() or not d.is_finite():
+				non_finite += 1
+			if (b - a).cross(d - a).length_squared() < 1e-12:
+				degen += 1
+			for ek: Array in [_rim_edge_key(a, b, weld), _rim_edge_key(b, d, weld), _rim_edge_key(d, a, weld)]:
+				lip_edges[ek] = int(lip_edges.get(ek, 0)) + 1
+	var open_total := 0
+	var open_outer := 0
+	var open_inner := 0
+	var open_non_boundary := 0
+	var inc_two := 0
+	for ek in lip_edges:
+		var n: int = int(lip_edges[ek])
+		if n == 2:
+			inc_two += 1
+		elif n == 1:
+			open_total += 1
+			if outer_edges.has(ek):
+				open_outer += 1
+			elif skin_edges.has(ek):
+				open_inner += 1
+			else:
+				open_non_boundary += 1
+	return {
+		"lip_tris": lip_tris,
+		"open_total": open_total,
+		"open_outer": open_outer,
+		"open_inner": open_inner,
+		"open_non_boundary": open_non_boundary,
+		"inc_two": inc_two,
+		"degen": degen,
+		"non_finite": non_finite,
+	}

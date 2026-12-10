@@ -906,6 +906,133 @@ static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dic
 	return active
 
 
+const SW_BEVEL_WELD := 0.00001
+
+
+# Issue 2966 polish: pre-accumulate Sunward 3-strip forged-bevel offsets per welded rim endpoint so every
+# adjacent rim edge reuses the exact same (hi, lo) bevel vertices with zero split bevel corners.
+static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: Array) -> void:
+	var n_raw: int = sw_edges.size()
+	var e_own := PackedInt32Array()
+	var e_ia := PackedInt32Array()
+	var e_ib := PackedInt32Array()
+	var e_a := PackedVector3Array()
+	var e_b := PackedVector3Array()
+	var e_a2 := PackedVector3Array()
+	var e_b2 := PackedVector3Array()
+	var e_en := PackedVector3Array()
+	var e_inw := PackedVector3Array()
+	var sw_a := PackedVector3Array()
+	var sw_a2 := PackedVector3Array()
+	var sw_na := PackedVector3Array()
+	var sw_bhi := PackedVector3Array()
+	var sw_blo := PackedVector3Array()
+	var sw_th := PackedFloat32Array()
+	var sw_cnt := PackedInt32Array()
+	var buckets := {}
+	for ei: int in n_raw:
+		var ed: Dictionary = sw_edges[ei]
+		var own: int = int(ed["own"])
+		var E: Ent = ents[own]
+		var a: Vector3 = ed["a"]
+		var b: Vector3 = ed["b"]
+		var na: Vector3 = ed["na"]
+		var nb: Vector3 = ed["nb"]
+		var kc: Vector3 = ed["kc"]
+		if not a.is_finite() or not b.is_finite() or not na.is_finite() or not nb.is_finite() or not kc.is_finite():
+			continue
+		var a2: Vector3 = a - na * E.th
+		var b2: Vector3 = b - nb * E.th
+		var mid: Vector3 = (a + b) * 0.5
+		var en: Vector3 = na + nb
+		en = en.normalized() if en.length_squared() > 1e-8 else na
+		var inw: Vector3 = mid - kc
+		inw = (inw - en * inw.dot(en)).normalized()
+		var rag: float = 0.24 + 0.26 * absf(_nz(mid * (11.0 / maxf(E.R, 1e-3))))
+		var bulge_hi: Vector3 = inw * E.th * (0.20 + rag * 0.45)
+		var bulge_lo: Vector3 = inw * E.th * (0.34 + rag * 0.55)
+		var ia_w: int = -1
+		var ib_w: int = -1
+		for side: int in 2:
+			var p: Vector3 = a if side == 0 else b
+			var p2: Vector3 = a2 if side == 0 else b2
+			var pn: Vector3 = na if side == 0 else nb
+			var key: Vector3i = _qk(p, SW_BEVEL_WELD)
+			var list := PackedInt32Array()
+			if buckets.has(key):
+				list = buckets[key]
+			var found: int = -1
+			for li: int in list.size():
+				var idx: int = list[li]
+				if sw_na[idx].dot(pn) >= -0.25 and absf(sw_th[idx] - E.th) <= 1e-4:
+					found = idx
+					break
+			if found < 0:
+				found = sw_cnt.size()
+				sw_a.append(p)
+				sw_a2.append(p2)
+				sw_na.append(pn)
+				sw_bhi.append(bulge_hi)
+				sw_blo.append(bulge_lo)
+				sw_th.append(E.th)
+				sw_cnt.append(1)
+				list.append(found)
+				buckets[key] = list
+			else:
+				sw_a[found] += p
+				sw_a2[found] += p2
+				sw_bhi[found] += bulge_hi
+				sw_blo[found] += bulge_lo
+				sw_cnt[found] += 1
+			if side == 0:
+				ia_w = found
+			else:
+				ib_w = found
+		e_own.append(own)
+		e_ia.append(ia_w)
+		e_ib.append(ib_w)
+		e_a.append(a)
+		e_b.append(b)
+		e_a2.append(a2)
+		e_b2.append(b2)
+		e_en.append(en)
+		e_inw.append(inw)
+	var n_pts: int = sw_cnt.size()
+	var sw_hi := PackedVector3Array()
+	var sw_lo := PackedVector3Array()
+	sw_hi.resize(n_pts)
+	sw_lo.resize(n_pts)
+	for pi: int in n_pts:
+		var inv: float = 1.0 / float(sw_cnt[pi])
+		var avg_a: Vector3 = sw_a[pi] * inv
+		var avg_a2: Vector3 = sw_a2[pi] * inv
+		sw_hi[pi] = avg_a.lerp(avg_a2, 0.32) + sw_bhi[pi] * inv
+		sw_lo[pi] = avg_a.lerp(avg_a2, 0.72) + sw_blo[pi] * inv
+	var n_edges: int = e_own.size()
+	for ei: int in n_edges:
+		var own: int = e_own[ei]
+		var E: Ent = ents[own]
+		var pt: Part = parts[own]
+		var a: Vector3 = e_a[ei]
+		var b: Vector3 = e_b[ei]
+		var a2: Vector3 = e_a2[ei]
+		var b2: Vector3 = e_b2[ei]
+		var en: Vector3 = e_en[ei]
+		var inw: Vector3 = e_inw[ei]
+		var a_hi: Vector3 = sw_hi[e_ia[ei]]
+		var b_hi: Vector3 = sw_hi[e_ib[ei]]
+		var a_lo: Vector3 = sw_lo[e_ia[ei]]
+		var b_lo: Vector3 = sw_lo[e_ib[ei]]
+		var mid: Vector3 = (a + b) * 0.5
+		var nz_v: float = 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3))
+		var col_out := Color(PART_LIP, clampf(0.22 + 0.20 * nz_v, 0.0, 1.0), 0, 1)
+		var col_mid := Color(PART_LIP, clampf(0.62 + 0.32 * nz_v, 0.0, 1.0), 0, 1)
+		var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
+		_quad(pt, a, b, b_hi, a_hi, (inw * 0.8 + en * 0.6).normalized(), col_out)
+		_quad(pt, a_hi, b_hi, b_lo, a_lo, inw, col_mid)
+		_quad(pt, a_lo, b_lo, b2, a2, (inw * 0.8 - en * 0.6).normalized(), col_in)
+
+
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
 static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HULL.GeometryCancel = null) -> Dictionary:
@@ -931,12 +1058,17 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		return {}
 	var t_surf := Time.get_ticks_msec() - t_ms
 	# the cut edge: the skin's thickness along every edge between a kept and a removed triangle
+	var sw_edges: Array[Dictionary] = []
 	for key in edges:
 		var ed: Dictionary = edges[key]
 		if int(ed.get("k", 0)) < 1 or int(ed.get("r", 0)) < 1:
 			continue
-		var E: Ent = ents[int(ed["own"])]
-		var pt: Part = parts[int(ed["own"])]
+		var own: int = int(ed["own"])
+		var E: Ent = ents[own]
+		if E.v2 == 0:
+			sw_edges.append(ed)
+			continue
+		var pt: Part = parts[own]
 		var a: Vector3 = ed["a"]
 		var b: Vector3 = ed["b"]
 		var na: Vector3 = ed["na"]
@@ -947,24 +1079,6 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		var inw: Vector3 = mid - (ed["kc"] as Vector3)
 		inw = (inw - na * inw.dot(na)).normalized()
 		var col := Color(PART_LIP, 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3)), 0, 1)
-		if E.v2 == 0:
-			# Issue 2966 polish: Sunward heavy forged armor gets a 3-strip rolled bevel with hammered variation
-			# and heat-darkened inner/outer tear seams encoded in COLOR.g.
-			var rag := 0.24 + 0.26 * absf(_nz(mid * (11.0 / maxf(E.R, 1e-3))))
-			var bulge_hi := inw * E.th * (0.20 + rag * 0.45)
-			var bulge_lo := inw * E.th * (0.34 + rag * 0.55)
-			var a_hi := a.lerp(a2, 0.32) + bulge_hi
-			var b_hi := b.lerp(b2, 0.32) + bulge_hi
-			var a_lo := a.lerp(a2, 0.72) + bulge_lo
-			var b_lo := b.lerp(b2, 0.72) + bulge_lo
-			var nz_v := 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3))
-			var col_out := Color(PART_LIP, clampf(0.22 + 0.20 * nz_v, 0.0, 1.0), 0, 1)
-			var col_mid := Color(PART_LIP, clampf(0.62 + 0.32 * nz_v, 0.0, 1.0), 0, 1)
-			var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
-			_quad(pt, a, b, b_hi, a_hi, (inw * 0.8 + na * 0.6).normalized(), col_out)
-			_quad(pt, a_hi, b_hi, b_lo, a_lo, inw, col_mid)
-			_quad(pt, a_lo, b_lo, b2, a2, (inw * 0.8 - na * 0.6).normalized(), col_in)
-			continue
 		if E.v2 >= 1 and E.v2 <= 2:
 			# Issue 2966 r6: a metal cut edge is bevelled, not one flat strip: the torn face bulges a little into the
 			# opening between the outer and inner skin, so the plate's thickness catches light from both sides.
@@ -976,6 +1090,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 			continue
 		_quad(pt, a, b, b2, a2, inw, col)
 		_quad(pt, a, b, b2, a2, -inw, col)
+	if not sw_edges.is_empty():
+		_emit_sunward_rim(sw_edges, ents, parts)
 	for i in ents.size():
 		var E: Ent = ents[i]
 		var authored := bool(job.get("hull").get("authored")) if job.get("hull") is Object else false
