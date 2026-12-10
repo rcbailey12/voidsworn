@@ -79,11 +79,12 @@ set "GD=%V%\godot\Godot_v4.7.2-stable_win64_console.exe"
 set "BPY=%V%\blender\blender-4.5.14-windows-x64\4.5\python\bin\python.exe"
 set "B=%GAME%\_replaced\%CODE%_%STAMP%"
 
-rem the canonical watchdog and publish tool only
-set "TLV="
-if exist "%V%\tools_live\current.txt" set /p TLV=<"%V%\tools_live\current.txt"
+rem Keep the caller's prepared tools for the whole publish, or pin current.txt once on a direct run.
+set "TLV=%PC_PREPARED_TOOLS_VERSION%"
+if not defined TLV if exist "%V%\tools_live\current.txt" set /p TLV=<"%V%\tools_live\current.txt"
 if not defined TLV set "FAILED=tools_live\current.txt is missing or empty"
 if defined FAILED goto finish
+set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 set "TMO=%V%\tools_live\%TLV%\pc\tmo.bat"
 set "PUB=%V%\tools_live\%TLV%\recipe\publish_ship.py"
 if not exist "%TMO%" set "FAILED=no watchdog at %TMO%"

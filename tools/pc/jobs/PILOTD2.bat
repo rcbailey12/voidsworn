@@ -61,6 +61,7 @@ if not defined TLV goto no_ship_tools
 if not exist "%TL%\pc\jobs\ship_job.bat" goto no_ship_tools
 if not "%D2_REUSE%"=="1" if not exist "%TL%\pc\jobs\ship_receipt_source.bat" goto no_ship_tools
 if not exist "%TL%\pc\relay_push.ps1" goto no_ship_tools
+set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 set "RECEIPT_PATH=contrib/opus/tools/issue3155/forged_receipt.py"
 set "RECEIPT_ROOT=%TEMP%\voidsworn-pilotd2-receipt_%STAMP%_%RANDOM%"
 set "RECEIPT_READY="
@@ -150,6 +151,7 @@ goto check_install
 
 :slot_install
 if not exist "%JD%\out\slot_checkout.txt" (set "STEP=no warm-slot checkout receipt: rebuild it" & goto one_step1)
+if not exist "%TL%\pc\jobs\ship_receipt_source.bat" (set "STEP=selected tools_live version is missing ship_receipt_source.bat" & goto one_step1)
 
 :check_install
 echo %CODE% 1 saved install %INST% >> "%RES%"

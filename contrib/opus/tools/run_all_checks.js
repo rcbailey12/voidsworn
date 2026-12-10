@@ -123,6 +123,7 @@ const WINDOWS_ONLY_SKIPS = new Map([
   ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
   ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
   ['contrib/opus/tools/pilotd2_tests.js', /^SKIP Windows PILOTD2 stub runs \(cmd\.exe only\)$/],
+  ['tools/pc/ship_job_callers_selftest.js', /^SKIP ship job caller smoke \(cmd\.exe only\)$/],
 ]);
 
 function windowsSkipAllowed(file, output, platform = process.platform) {
@@ -214,6 +215,7 @@ function buildChecks() {
   add('tools/pc/g2_export_selftest.js', [], 'normal', process.platform === 'win32' ? 600 : 300); // #1100: eleven Windows export cases, up to 45 s each
   add('tools/pc/pause_all_selftest.js'); // #944: pause waits for runners and verifies each saved commit on GitHub
   add('tools/pc/lane_tools_refresh_selftest.js'); // #1018: lane tools refresh safety checks
+  add('tools/pc/ship_job_callers_selftest.js'); // #3305: Windows ship build and publish routing under an isolated profile
   add('tools/recipe/stage5_fail_selftest.js', [], 'normal', 600); // #873: stage 5 and bench 207 stop on a failed step; fake executables, static contract on other hosts
   add(OPUS + 'nem_direct_reads_report.js', [], 'normal', 300, false, true); // #364: report only, the count of direct save reads outside godot/campaign/
   add(OPUS + 'naming_lint_game.test.js', [], 'normal', 300, false, true);
@@ -278,7 +280,7 @@ function rowEnv(env = process.env) {
 }
 
 function usesPcFixtures(c) {
-  return /^(?:board_events_review_tests|runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
+  return /^(?:board_events_review_tests|runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests|pilotd2_tests|ship_job_tests|ship_job_callers_selftest)$/.test(c.name);
 }
 
 function fixtureParent(env, currentTemp) {

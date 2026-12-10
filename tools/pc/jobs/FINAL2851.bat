@@ -64,6 +64,7 @@ set "TL=%VT%\tools_live\%TLV%"
 if not defined TLV goto no_ship_tools
 if not exist "%TL%\pc\jobs\ship_job.bat" goto no_ship_tools
 if not exist "%TL%\pc\jobs\ship_receipt_source.bat" goto no_ship_tools
+set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 set "FAILED="
 
 rem ---- 0. preflight before any bake: the run 22 stills and a Python with Pillow for the match must be here now, so a missing
@@ -86,7 +87,9 @@ if defined REUSE goto ship_reused
 echo 1 ship job V16_37 stages 1-7 at %PIN_ARG% >> "%RES%"
 set "SHIP=voidsworn_S10" & set "CODE=V16_37" & set "BRANCH=codex/issue-2851" & set "JOB_DIR=final2851" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=2851"
 call "%TL%\pc\jobs\ship_job.bat"
-if errorlevel 1 (set "FAILED=ship job returned failure, see final2851\out\result.txt" & goto done)
+set "SJX=%ERRORLEVEL%"
+if not "%SJX%"=="0" if exist "%SJ%" copy /y "%SJ%" "%D%\ship_job_result.txt" > nul
+if not "%SJX%"=="0" (set "FAILED=ship job returned failure, see final2851\out\result.txt" & goto done)
 goto ship_checked
 :ship_reused
 echo 1 ship job REUSED: final2851\out\result.txt is a passed run of %BUILT% for pin %PIN_ARG% >> "%RES%"

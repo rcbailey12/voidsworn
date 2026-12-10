@@ -46,13 +46,15 @@ if defined MISSING (
   exit /b 2
 )
 for %%J in ("%V%\%JOB_DIR%") do set "J=%%~fJ"
-set "SHIP_PC_TOOLS="
-if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS=%~dp0.."
-if defined SHIP_PC_TOOLS goto launch_job
-set "JOB_TLV="
-if exist "%V%\tools_live\current.txt" set /p JOB_TLV=<"%V%\tools_live\current.txt"
-if defined JOB_TLV set "SHIP_PC_TOOLS=%V%\tools_live\%JOB_TLV%\pc"
-:launch_job
+rem Resolve the helper bundle before copying this bat. Every child inherits it, including watchdog calls inside the slot.
+if defined PC_PREPARED_TOOLS_VERSION set "SHIP_PC_TOOLS=%V%\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc"
+if not defined SHIP_PC_TOOLS if exist "%V%\tools_live\current.txt" set /p PC_PREPARED_TOOLS_VERSION=<"%V%\tools_live\current.txt"
+if not defined SHIP_PC_TOOLS if defined PC_PREPARED_TOOLS_VERSION set "SHIP_PC_TOOLS=%V%\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc"
+if not defined SHIP_PC_TOOLS if not exist "%V%\tools_live\" if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS=%~dp0.."
+set "SHIP_TOOLS="
+if defined SHIP_PC_TOOLS for %%T in ("%SHIP_PC_TOOLS%") do set "SHIP_PC_TOOLS=%%~fT"
+if defined SHIP_PC_TOOLS for %%T in ("%SHIP_PC_TOOLS%\..") do set "SHIP_TOOLS=%%~fT"
+if defined SHIP_TOOLS if not defined PC_PREPARED_TOOLS_VERSION for %%T in ("%SHIP_TOOLS%") do if /i "%%~dpT"=="%V%\tools_live\" set "PC_PREPARED_TOOLS_VERSION=%%~nxT"
 rem A dedicated cmd owns both locks, even when the wrapper runs from an interactive cmd.
 cmd /d /c ""%~f0" lock-job"
 rem Nov 19 chain 1119B: a wrapper's inputs, STAGES above all, stayed set in the calling chain and the next ship ran
@@ -128,10 +130,7 @@ rem (1535) Python tools make their temporary folders with inherited ACLs (tools\
 rem scratch cleanup can remove them; mkdtemp on Python 3.12.4+ for Windows made private folders it could not delete.
 set "BASE_PYTHONPATH=%PYTHONPATH%"
 set "PYSITE="
-if exist "%~dp0..\pysite\sitecustomize.py" set "PYSITE=%~dp0..\pysite"
-set "PS_TLV="
-if not defined PYSITE if exist "%V%\tools_live\current.txt" set /p PS_TLV=<"%V%\tools_live\current.txt"
-if defined PS_TLV if exist "%V%\tools_live\%PS_TLV%\pc\pysite\sitecustomize.py" set "PYSITE=%V%\tools_live\%PS_TLV%\pc\pysite"
+if defined SHIP_PC_TOOLS if exist "%SHIP_PC_TOOLS%\pysite\sitecustomize.py" set "PYSITE=%SHIP_PC_TOOLS%\pysite"
 if defined PYSITE if defined PYTHONPATH set "PYTHONPATH=%PYSITE%;%PYTHONPATH%"
 if defined PYSITE if not defined PYTHONPATH set "PYTHONPATH=%PYSITE%"
 rem Keep the scratch marker open through the recipe run in the lock-owning cmd.
@@ -143,9 +142,7 @@ set "TEMP=%BASE_TEMP%"
 set "TMP=%BASE_TEMP%"
 set "TMPDIR=%BASE_TEMP%"
 set "PYTHONPATH=%BASE_PYTHONPATH%"
-set "SD_TLV="
-if exist "%V%\tools_live\current.txt" set /p SD_TLV=<"%V%\tools_live\current.txt"
-if defined SD_TLV if exist "%V%\tools_live\%SD_TLV%\pc\scratch_done.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%V%\tools_live\%SD_TLV%\pc\scratch_done.ps1" -Scratch "%RUN_SCRATCH%" -Code %RUN_EL% -BaseTemp "%BASE_TEMP%" -JobKey "ship_job %J%" >> "%RES%" 2>&1
+if defined SHIP_PC_TOOLS if exist "%SHIP_PC_TOOLS%\scratch_done.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%SHIP_PC_TOOLS%\scratch_done.ps1" -Scratch "%RUN_SCRATCH%" -Code %RUN_EL% -BaseTemp "%BASE_TEMP%" -JobKey "ship_job %J%" >> "%RES%" 2>&1
 exit /b %RUN_EL%
 
 :locked_tools
@@ -164,12 +161,9 @@ set "GD=%V%\godot\Godot_v4.7.2-stable_win64_console.exe"
 rem (1194) The installed main watchdog in tools_live, never the job clone's own copy. Once tools_live is installed, a
 rem blank pointer or a version without a watchdog fails the job before any step (fail closed, Artoo on PR 1254).
 set "TMO="
-set "TLV="
-if exist "%V%\tools_live\current.txt" set /p TLV=<"%V%\tools_live\current.txt"
 set "TMO_OK="
-if defined TLV if exist "%V%\tools_live\%TLV%\pc\run_timeout.ps1" set "TMO_OK=1"
-if defined TMO_OK set "TMO=%V%\tools_live\%TLV%\pc\tmo.bat"
-if not defined SHIP_PC_TOOLS if defined TLV set "SHIP_PC_TOOLS=%V%\tools_live\%TLV%\pc"
+if defined SHIP_PC_TOOLS if exist "%SHIP_PC_TOOLS%\run_timeout.ps1" if exist "%SHIP_PC_TOOLS%\tmo.bat" set "TMO_OK=1"
+if defined TMO_OK set "TMO=%SHIP_PC_TOOLS%\tmo.bat"
 set "OJ_HEAD=%SHIP_PC_TOOLS%\jobs\opus_job_head.ps1"
 set "SLOT_COMMON=%SHIP_PC_TOOLS%\runner_common.ps1"
 set "RECIPE=%V%\recipe\%SHIP%"
@@ -179,7 +173,7 @@ if defined R209_PAINT_ROOT set "RECIPE=%R209_PAINT_ROOT%\%SHIP%"
 rem Keep the newest two out_before folders out of the janitor list. Listing carries no permission to delete.
 powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; Get-ChildItem -LiteralPath $env:J -Directory -Filter 'out_before_*' | Sort-Object Name -Descending | Select-Object -Skip 2 -ExpandProperty FullName" > "%O%\out_before_for_janitor.txt" 2>> "%RES%"
 if errorlevel 1 set "FAILED=could not list old out folders for the janitor"
-if exist "%V%\tools_live\" if not defined TMO_OK set "FAILED=tools_live is installed but names no usable watchdog"
+if defined SHIP_PC_TOOLS if not defined TMO_OK set "FAILED=selected ship tools name no usable watchdog"
 if defined FAILED goto collect
 
 rem 2. Lock the recipe before pinning or taking a warm slot.
@@ -310,7 +304,7 @@ if defined FAILED goto collect
 rem (1517) stamp the shots with the installed main picture_provenance.py, which lists the dirty files, so offer_sheet.py
 rem can tell this job's own install (assets\ships, .import, .uid) from a source edit even when the pin predates the list
 rem A pre-merge proof (OPUS1539_PROOF.bat) sets PICTURE_STAMP_TOOL to its branch copy first; otherwise tools_live's.
-if not defined PICTURE_STAMP_TOOL if defined TLV if exist "%V%\tools_live\%TLV%\picture_provenance.py" set "PICTURE_STAMP_TOOL=%V%\tools_live\%TLV%\picture_provenance.py"
+if not defined PICTURE_STAMP_TOOL if defined SHIP_TOOLS if exist "%SHIP_TOOLS%\picture_provenance.py" set "PICTURE_STAMP_TOOL=%SHIP_TOOLS%\picture_provenance.py"
 if defined PICTURE_STAMP_TOOL echo shots stamped with %PICTURE_STAMP_TOOL% >> "%RES%"
 rem (1539) record the install the shots are taken with, so offer_sheet.py can match each dirty file in their stamps:
 rem the watchdog hand-off hash and the manifest before and after this job's install (only its own row may differ)

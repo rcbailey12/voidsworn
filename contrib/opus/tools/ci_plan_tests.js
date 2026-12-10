@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
-const { selectionSkips } = require('./run_all_checks');
+const { buildChecks, selectionSkips, usesPcFixtures, windowsSkipAllowed } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
 
@@ -20,7 +20,8 @@ const policyFiles = [...planFiles, 'tools/pc/facts.json',
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5]';
 const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,' +
-  'runner_job_tests,janitor_r505_tests,helper_clone_tests,relay_push_tests,mirror_lock_tests,lane_tools_refresh_selftest';
+  'runner_job_tests,janitor_r505_tests,helper_clone_tests,relay_push_tests,mirror_lock_tests,' +
+  'lane_tools_refresh_selftest,ship_job_callers_selftest';
 const bookRows = 'seat_facts_tests,retired_names_lint';
 const browserRows = BROWSER_ROWS.join(',');
 const python = process.platform === 'win32' ? 'python' : 'python3';
@@ -47,6 +48,14 @@ function runPlan(args, options = {}) {
 }
 
 function samples() {
+  const callerRows = buildChecks().filter(row => row.name === 'ship_job_callers_selftest');
+  assert.equal(callerRows.length, 1);
+  const [caller] = callerRows;
+  assert(usesPcFixtures(caller), 'the ship caller fixture gets its own profile and TEMP');
+  const skip = 'SKIP ship job caller smoke (cmd.exe only)';
+  assert(windowsSkipAllowed(caller.file, skip, 'linux'));
+  assert(!windowsSkipAllowed(caller.file, skip, 'win32'));
+
   const cases = [
     ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,seat_facts_tests'],
     ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game'],

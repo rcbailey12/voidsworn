@@ -107,6 +107,9 @@ function fixture() {
     const baseEnv = {
       ...process.env,
       PC_RUNNER_TEST: '1',
+      // This fixture exercises current.txt, never the surrounding lane's prepared bundle.
+      PC_PREPARED_TOOLS_VERSION: '',
+      SHIP_PC_TOOLS: '',
       PC_TEST_SOURCE: origin,
       PC_TEST_MIRROR: mirror,
       USERPROFILE: root,

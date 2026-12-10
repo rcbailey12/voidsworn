@@ -49,6 +49,7 @@ if defined TLV if not exist "%SHIP_JOB%" set "FAILS=selected tools_live version 
 if not exist "%INSTALLED%\gen\ships\D21_23.scn" set "FAILS=build\godot has no generated D21_23 scene"
 if not exist "%INSTALLED%\gen\ships\D9_23.scn" set "FAILS=build\godot has no generated D9_23 scene"
 if defined FAILS goto preflight_failed
+set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 for %%S in (deathless_E12:D21_23 deathless_E13:D9_23) do (
   for /f "tokens=1,2 delims=:" %%A in ("%%S") do call :preflight_ship %%A %%B
 )
