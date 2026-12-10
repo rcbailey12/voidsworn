@@ -1944,7 +1944,7 @@ function Read-CommitReceipt {
     return [ordered]@{ Exists = $false; Valid = $false; Sha = ''; Error = '' }
   }
   $raw = ([IO.File]::ReadAllText($ReceiptPath, $script:Utf8NoBom)).Trim()
-  if ($raw -cnotmatch '\A([0-9a-f]{40})(?:\s+(.+))?\z') {
+  if ($raw -cnotmatch '\A([0-9a-f]{40})(?:[ \t]+([^\r\n]+))?\z') {
     return [ordered]@{ Exists = $true; Valid = $false; Sha = $raw; Error = "$Label receipt has invalid format '$raw': $ReceiptPath" }
   }
   $recSha = $Matches[1]
@@ -1952,13 +1952,18 @@ function Read-CommitReceipt {
   if ($recSha -cne $ExpectedSha) {
     return [ordered]@{ Exists = $true; Valid = $false; Sha = $recSha; Error = "$Label receipt SHA '$recSha' does not match expected '$ExpectedSha'" }
   }
-  if (-not [string]::IsNullOrWhiteSpace($recAttempt)) {
+  if ([string]::IsNullOrWhiteSpace($recAttempt)) {
+    return [ordered]@{ Exists = $true; Valid = $false; Sha = $recSha; Error = "$Label receipt is missing bound attempt path (SHA-only receipt rejected): $ReceiptPath" }
+  }
+  try {
     $resolvedRecAttempt = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $recAttempt -Label "${Label}_receipt_attempt"
     $resolvedBound = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $BoundAttemptPath -Label 'bound_attempt'
-    $cmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
-    if (-not [string]::Equals($resolvedRecAttempt, $resolvedBound, $cmp)) {
-      return [ordered]@{ Exists = $true; Valid = $false; Sha = $recSha; Error = "$Label receipt attempt '$resolvedRecAttempt' does not match bound attempt '$resolvedBound'" }
-    }
+  } catch {
+    return [ordered]@{ Exists = $true; Valid = $false; Sha = $recSha; Error = "$Label receipt attempt path invalid: $($_.Exception.Message)" }
+  }
+  $cmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+  if (-not [string]::Equals($resolvedRecAttempt, $resolvedBound, $cmp)) {
+    return [ordered]@{ Exists = $true; Valid = $false; Sha = $recSha; Error = "$Label receipt attempt '$resolvedRecAttempt' does not match bound attempt '$resolvedBound'" }
   }
   return [ordered]@{ Exists = $true; Valid = $true; Sha = $recSha; Error = '' }
 }
@@ -2392,6 +2397,49 @@ function Step-SingleWaiter {
       $needFiles = if ($q -is [System.Collections.IDictionary]) { @($q['need_files']) } else { @() }
       $failOnGateOver = ($q -is [System.Collections.IDictionary] -and [bool]$q['fail_on_gate_over'])
 
+      # Verify required output files directly in the current bound attempt folder BEFORE claiming, staging, or relaying
+      # so a stale prior stage folder can never satisfy a missing required file (Artoo/Muse Blocking 1).
+      $missing = New-Object 'System.Collections.Generic.List[string]'
+      if ($needFiles.Count -gt 0) {
+        foreach ($nf in $needFiles) {
+          if ([string]::IsNullOrWhiteSpace($attemptDir)) {
+            $missing.Add($nf)
+            continue
+          }
+          $nfFull = ''
+          try {
+            $nfFull = Resolve-InsideRoot -Root $attemptDir -Candidate $nf -Label 'queue.need_files'
+          } catch {
+            $missing.Add($nf)
+            continue
+          }
+          if (-not (Test-Path -LiteralPath $nfFull -PathType Leaf)) {
+            $missing.Add($nf)
+          }
+        }
+      }
+      $Waiter['result']['missing_files'] = $missing.ToArray()
+      $missTxt = if ($missing.Count -gt 0) { ($missing.ToArray() -join ', ') } else { 'none' }
+
+      if ($missing.Count -gt 0) {
+        if (-not $IsDryRun) {
+          $stillLiveMissing = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
+          if (-not $stillLiveMissing['Ok']) {
+            Write-WaiterLog -Cfg $Cfg -Message "$idVal missing-file failure aborted under lock: $($stillLiveMissing['Reason'])"
+            $Waiter['state'] = [string]$stillLiveMissing['LiveState']
+            $changed = $false
+            break
+          }
+        }
+        $Waiter['result']['relay_sha'] = ''
+        Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
+          -Reason "missing required output file(s) in current attempt ($missTxt); NOT relayed" `
+          -EventMessage "$labelVal FAILED at $pin8 ($idVal): missing required file(s) ($missTxt); NOT relayed" `
+          -Cfg $Cfg -IsDryRun:$IsDryRun
+        $changed = $true
+        break
+      }
+
       if (-not $IsDryRun) {
         if ([bool]$relay['enabled']) {
           # Artoo #2 (R3): Atomically claim 'relaying' phase under waiters.json.lock before staging or external relay push,
@@ -2414,32 +2462,64 @@ function Step-SingleWaiter {
         }
       }
 
-      # Optional staging folder copy
+      # Optional staging folder copy into a fresh attempt-specific folder (never reuse or overlay a prior stage folder).
       $relaySrc = $attemptDir
       if ([bool]$relay['enabled'] -and -not [string]::IsNullOrWhiteSpace([string]$relay['stage_dir'])) {
-        $tokens = [ordered]@{ pin = $pin; pin8 = $pin8; id = $idVal; label = $labelVal }
-        $stageRel = Expand-WaiterTokens -Template ([string]$relay['stage_dir']) -Tokens $tokens
+        $attemptLeaf = if (-not [string]::IsNullOrWhiteSpace($attemptDir)) { Split-Path -Path $attemptDir -Leaf } else { '' }
+        $safeAttempt = if (-not [string]::IsNullOrWhiteSpace($attemptLeaf)) { ($attemptLeaf -replace '[^A-Za-z0-9._-]', '_') } else { '' }
+        $stageTpl = [string]$relay['stage_dir']
+        $tokens = [ordered]@{
+          pin     = $pin
+          pin8    = $pin8
+          id      = $idVal
+          label   = $labelVal
+          attempt = $safeAttempt
+        }
+        $stageRel = (Expand-WaiterTokens -Template $stageTpl -Tokens $tokens).TrimEnd('\', '/')
+        if (-not $stageTpl.Contains('{attempt}')) {
+          $attemptTag = if (-not [string]::IsNullOrWhiteSpace($safeAttempt)) {
+            $safeAttempt
+          } else {
+            (Get-WaiterNowUtc $Cfg).ToString('yyyyMMdd_HHmmss') + '_' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+          }
+          $stageRel = "${stageRel}_${attemptTag}"
+        }
         $stageFull = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $stageRel -Label 'relay.stage_dir'
+        $pcRootFull = [IO.Path]::GetFullPath($Cfg['PcRoot']).TrimEnd('\', '/')
+        if ([string]::Equals($stageFull, $pcRootFull, [StringComparison]::OrdinalIgnoreCase)) {
+          throw "relay.stage_dir must name a subfolder inside PcRoot, not PcRoot itself"
+        }
+        # Never reuse or overlay an existing stage folder: leave any prior stage folder untouched and allocate a fresh sibling.
+        $suffixAttempt = 0
+        while (Test-Path -LiteralPath $stageFull) {
+          $suffixAttempt++
+          if ($suffixAttempt -gt 8) {
+            throw "Could not allocate a fresh unused stage directory from '$stageRel'"
+          }
+          $uniq = (Get-WaiterNowUtc $Cfg).ToString('yyyyMMdd_HHmmss') + '_' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+          $stageFull = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ("${stageRel}_${uniq}") -Label 'relay.stage_dir'
+        }
         $Waiter['result']['stage_dir_resolved'] = $stageFull
         $relaySrc = $stageFull
         if (-not $IsDryRun) {
           $null = [IO.Directory]::CreateDirectory($stageFull)
           if (-not [string]::IsNullOrWhiteSpace($attemptDir) -and (Test-Path -LiteralPath $attemptDir -PathType Container)) {
+            $attemptNorm = $attemptDir.TrimEnd('\', '/')
             $allowedExt = @('.md', '.jsonl', '.txt', '.json', '.png', '.jpg', '.csv', '.log')
-            $allFiles = [System.IO.Directory]::EnumerateFiles($attemptDir, '*', [System.IO.SearchOption]::AllDirectories)
+            $allFiles = [System.IO.Directory]::EnumerateFiles($attemptNorm, '*', [System.IO.SearchOption]::AllDirectories)
             foreach ($fPath in $allFiles) {
-              if ($fPath -match '[\\/](godot|repo|\.godot)[\\/]') { continue }
+              $relPath = $fPath.Substring($attemptNorm.Length + 1)
+              if ($relPath -match '(?:^|[\\/])(godot|repo|\.godot)[\\/]') { continue }
               $ext = [System.IO.Path]::GetExtension($fPath)
               if ([string]::IsNullOrWhiteSpace($ext) -or $ext.ToLowerInvariant() -notin $allowedExt) { continue }
               $fInfo = New-Object System.IO.FileInfo($fPath)
               if ($fInfo.Length -ge 20MB) { continue }
-              $relPath = $fPath.Substring($attemptDir.Length + 1)
               $dst = Join-Path $stageFull $relPath
               $dstParent = Split-Path -Path $dst -Parent
               if (-not (Test-Path -LiteralPath $dstParent -PathType Container)) {
                 $null = [IO.Directory]::CreateDirectory($dstParent)
               }
-              Copy-Item -LiteralPath $fPath -Destination $dst -Force -ErrorAction Stop
+              Copy-Item -LiteralPath $fPath -Destination $dst -ErrorAction Stop
             }
           }
           $readmeLines = @(
@@ -2448,21 +2528,32 @@ function Step-SingleWaiter {
             "queue_failed: $queueFailed; done: $doneLine; gate_over: $(if ($gateOver) { $gateOver } else { 'none' })"
           )
           [IO.File]::WriteAllText((Join-Path $stageFull 'README_pc.md'), (($readmeLines -join "`r`n") + "`r`n"), $script:Utf8NoBom)
-        }
-      }
 
-      # Check required output files
-      $missing = New-Object 'System.Collections.Generic.List[string]'
-      if ($needFiles.Count -gt 0) {
-        $checkBase = if (-not [string]::IsNullOrWhiteSpace($relaySrc)) { $relaySrc } else { $attemptDir }
-        foreach ($nf in $needFiles) {
-          if ([string]::IsNullOrWhiteSpace($checkBase) -or -not (Test-Path -LiteralPath (Join-Path $checkBase $nf) -PathType Leaf)) {
-            $missing.Add($nf)
+          # Confirm every required file was actually copied into the fresh attempt stage before relaying.
+          if ($needFiles.Count -gt 0) {
+            $missingStaged = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($nf in $needFiles) {
+              $nfStaged = Resolve-InsideRoot -Root $stageFull -Candidate $nf -Label 'staged_need_files'
+              if (-not (Test-Path -LiteralPath $nfStaged -PathType Leaf)) {
+                $missingStaged.Add($nf)
+              }
+            }
+            if ($missingStaged.Count -gt 0) {
+              $missStagedTxt = ($missingStaged.ToArray() -join ', ')
+              $Waiter['result']['missing_files'] = $missingStaged.ToArray()
+              $Waiter['result']['relay_sha'] = ''
+              $Waiter['phase_claimed'] = ''
+              $Waiter['phase_claimed_utc'] = ''
+              Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
+                -Reason "required output file(s) not staged from current attempt ($missStagedTxt); NOT relayed" `
+                -EventMessage "$labelVal FAILED at $pin8 ($idVal): required file(s) not staged ($missStagedTxt); NOT relayed" `
+                -Cfg $Cfg -IsDryRun:$IsDryRun
+              $changed = $true
+              break
+            }
           }
         }
       }
-      $Waiter['result']['missing_files'] = $missing.ToArray()
-      $missTxt = if ($missing.Count -gt 0) { ($missing.ToArray() -join ', ') } else { 'none' }
 
       # Artoo #3: Require an explicit positive PASS receipt (never accept missing done.txt via -notmatch 'FAILED').
       $hasPositivePass = ($doneLine -cmatch '\A(?:done\s+)?PASS(?:\b|$)') -and ($doneLine -cnotmatch '\bFAILED\b')

@@ -250,9 +250,12 @@ if (state.t3StartReleaseFile && args[0] === 'thread' && args[1] === 'start') {
 finishT3();
 `, 'utf8');
 
-  // Fake relay_push.ps1 and relay2_push_1207.ps1 helpers (supports optional deterministic release gate)
+  // Fake relay_push.ps1 and relay2_push_1207.ps1 helpers (supports optional deterministic release gate + call log)
+  const relayCallsPath = path.join(dir, 'relay_calls.jsonl');
   const relay1Ps1 = path.join(dir, 'fake_relay_push.ps1');
   fs.writeFileSync(relay1Ps1, `param([string]$Job, [string]$Attempt, [string]$Mode = 'results')
+$callObj = [ordered]@{ helper = 'relay1'; job = $Job; attempt = $Attempt; mode = $Mode }
+[IO.File]::AppendAllText($env:FAKE_RELAY_CALLS, (($callObj | ConvertTo-Json -Compress) + "\`n"), (New-Object System.Text.UTF8Encoding($false)))
 $st = Get-Content -LiteralPath $env:FAKE_SHIM_STATE -Raw | ConvertFrom-Json
 if ($st.relayReleaseFile) {
   if ($st.relayMarkerFile) { [IO.File]::WriteAllText([string]$st.relayMarkerFile, [string]$PID) }
@@ -279,6 +282,8 @@ exit 0
 
   const relay2Ps1 = path.join(dir, 'fake_relay2_push.ps1');
   fs.writeFileSync(relay2Ps1, `param([string]$Src, [string]$Branch)
+$callObj = [ordered]@{ helper = 'relay2'; src = $Src; branch = $Branch }
+[IO.File]::AppendAllText($env:FAKE_RELAY_CALLS, (($callObj | ConvertTo-Json -Compress) + "\`n"), (New-Object System.Text.UTF8Encoding($false)))
 $st = Get-Content -LiteralPath $env:FAKE_SHIM_STATE -Raw | ConvertFrom-Json
 if ($st.relay2PushMode -eq 'fail') {
   Write-Output "RELAY2 FAILED $Branch simulated"
@@ -320,6 +325,7 @@ exit 0
       PC_WAITER_RELAY2_PUSH: relay2Ps1,
       PC_WAITER_T3_CMD: t3Shim,
       FAKE_SHIM_STATE: statePath,
+      FAKE_RELAY_CALLS: relayCallsPath,
       PATH: fakeBin + sep + (process.env.PATH || ''),
       ...extraEnv,
     };
@@ -345,7 +351,12 @@ exit 0
     return fs.readFileSync(p, 'utf8').split(/\r?\n/).filter(Boolean);
   }
 
-  return { dir, vt, board, queueDir, t3Repo, statePath, ghShim, gitShim, t3Shim, readState, updateState, runWaiter, readRegistry, readEvents };
+  function readRelayCalls() {
+    if (!fs.existsSync(relayCallsPath)) return [];
+    return fs.readFileSync(relayCallsPath, 'utf8').split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l));
+  }
+
+  return { dir, vt, board, queueDir, t3Repo, statePath, relayCallsPath, ghShim, gitShim, t3Shim, readState, updateState, runWaiter, readRegistry, readEvents, readRelayCalls };
 }
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'waiter-loop-3517-'));
@@ -503,7 +514,7 @@ try {
     const outDir = path.join(fx.vt, 'opus3517', 'out_20261209_231800_1');
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(fx.vt, 'opus3517', '.waiter_attempt_job_3517_r1.txt'), outDir + '\r\n', 'utf8');
-    fs.writeFileSync(path.join(fx.vt, 'opus3517', '.waiter_control_job_3517_r1.txt'), ctrl + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.vt, 'opus3517', '.waiter_control_job_3517_r1.txt'), `${ctrl} ${outDir}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outDir, 'waiter_id.txt'), 'job_3517_r1\r\n', 'utf8');
     fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(outDir, 'status.txt'), `slot checkout head ${pin}\r\nslot checkout control ${ctrl}\r\n`, 'utf8');
@@ -517,8 +528,10 @@ try {
     assert.equal(w.relay.verified_sha, relaySha);
     assert.equal(w.result.relay_sha, relaySha);
     assert.equal(w.look.thread_id, 'thr_happy_3517');
-    assert.ok(fs.existsSync(path.join(fx.vt, 'relay_stage_3517', 'run_11111111', 'summary.txt')), 'staged summary.txt must exist');
-    assert.ok(fx.readState().t3Calls.some(c => c.args.includes('start') && c.stdin.includes(relaySha)), 't3 start must receive expanded relay SHA');
+    const expectedStageLeaf = 'run_11111111_out_20261209_231800_1';
+    assert.equal(path.basename(w.result.stage_dir_resolved), expectedStageLeaf, 'stage folder must be attempt-specific');
+    assert.ok(fs.existsSync(path.join(fx.vt, 'relay_stage_3517', expectedStageLeaf, 'summary.txt')), 'staged summary.txt must exist in attempt-specific folder');
+    assert.ok(fx.readState().t3Calls.some(c => c.args.includes('start') && c.stdin.includes(relaySha) && c.stdin.includes(expectedStageLeaf)), 't3 start must receive expanded relay SHA and attempt-specific stage_folder');
 
     // Tick while look running -> stays looking
     r = fx.runWaiter(['-Once']);
@@ -1200,15 +1213,15 @@ try {
     fs.utimesSync(outRun1, tOld, tOld);
     fs.utimesSync(outRun2, tNew, tNew);
 
-    // Per-waiter attempt + control receipts bind run 1 and run 2 unambiguously.
+    // Per-waiter attempt + bound control receipts bind run 1 and run 2 unambiguously.
     fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_r1.txt'), outRun1 + '\r\n', 'utf8');
-    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_r1.txt'), ctrlPin + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_r1.txt'), `${ctrlPin} ${outRun1}\r\n`, 'utf8');
     fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_r2.txt'), outRun2 + '\r\n', 'utf8');
-    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_r2.txt'), ctrlPin + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_r2.txt'), `${ctrlPin} ${outRun2}\r\n`, 'utf8');
     // Paired waiter missing control receipt + paired waiter with mismatched control receipt:
     fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_noctrl.txt'), outRun1 + '\r\n', 'utf8');
     fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_badctrl.txt'), outRun1 + '\r\n', 'utf8');
-    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_badctrl.txt'), wrongCtrl + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_badctrl.txt'), `${wrongCtrl} ${outRun1}\r\n`, 'utf8');
 
     for (const qn of ['q_sp_r1.bat', 'q_sp_r2.bat', 'q_sp_unbound.bat', 'q_sp_noctrl.bat', 'q_sp_badctrl.bat']) {
       fs.writeFileSync(path.join(fx.queueDir, 'done', qn), '@echo off\r\n', 'ascii');
@@ -1365,10 +1378,11 @@ try {
     assert.match(w.result.reason, /Command timed out after 2s/i);
   });
 
-  // ------------------------------------------------------------------ 16. Artoo R3 #1: require positive candidate checkout proof from same attempt
-  await check('Artoo R3-1: valid attempt receipt + done PASS without candidate checkout proof fails closed and never relays', () => {
+  // ------------------------------------------------------------------ 16. Artoo R3 #1 + Blocking 2: require positive bound candidate proof (reject SHA-only receipts)
+  await check('Artoo R3-1 + B2: missing proof, wrong-attempt receipt, and SHA-only receipt all fail closed while bound receipt and status.txt fallback pass', () => {
     const fx = createFixture(tmpRoot, 'artoo-r3-candidate-proof');
     const pin = '9191919191919191919191919191919191919191';
+    const ctrlPin = '9393939393939393939393939393939393939393';
     const relaySha = '9292929292929292929292929292929292929292';
 
     fx.updateState(s => {
@@ -1376,6 +1390,9 @@ try {
       s.relayBranches['pc-out-noproof'] = relaySha;
       s.relayBranches['pc-out-headrec'] = relaySha;
       s.relayBranches['pc-out-wrongdir'] = relaySha;
+      s.relayBranches['pc-out-shaonly'] = relaySha;
+      s.relayBranches['pc-out-statusfb'] = relaySha;
+      s.relayBranches['pc-out-ctrlshaonly'] = relaySha;
     });
 
     // Case A: valid attempt receipt + done PASS + status.txt WITHOUT any candidate checkout line + NO PC_WAITER_HEAD_RECEIPT -> MUST fail closed and NEVER stage/relay!
@@ -1408,6 +1425,34 @@ try {
     fs.writeFileSync(path.join(outC, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_wrongdir.bat'), '@echo off\r\n', 'ascii');
 
+    // Case D (Blocking 2): valid attempt receipt + done PASS + SHA-only PC_WAITER_HEAD_RECEIPT (missing attempt path) -> MUST fail closed and NOT stage/relay!
+    const dirD = path.join(fx.vt, 'opus_shaonly');
+    const outD = path.join(dirD, 'out_20261210_020300_1');
+    fs.mkdirSync(outD, { recursive: true });
+    fs.writeFileSync(path.join(dirD, '.waiter_attempt_w_shaonly.txt'), outD + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirD, '.waiter_head_w_shaonly.txt'), `${pin}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outD, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_shaonly.bat'), '@echo off\r\n', 'ascii');
+
+    // Case E: valid attempt receipt + done PASS + bound status.txt checkout line with NO PC_WAITER_HEAD_RECEIPT -> bound status-line fallback MUST still pass & relay!
+    const dirE = path.join(fx.vt, 'opus_statusfb');
+    const outE = path.join(dirE, 'out_20261210_020400_1');
+    fs.mkdirSync(outE, { recursive: true });
+    fs.writeFileSync(path.join(dirE, '.waiter_attempt_w_statusfb.txt'), outE + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(outE, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outE, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_statusfb.bat'), '@echo off\r\n', 'ascii');
+
+    // Case F (Blocking 2 paired): valid candidate proof + SHA-only PC_WAITER_CONTROL_RECEIPT (missing attempt path) -> MUST fail closed and NOT stage/relay!
+    const dirF = path.join(fx.vt, 'opus_ctrlshaonly');
+    const outF = path.join(dirF, 'out_20261210_020500_1');
+    fs.mkdirSync(outF, { recursive: true });
+    fs.writeFileSync(path.join(dirF, '.waiter_attempt_w_ctrlshaonly.txt'), outF + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirF, '.waiter_head_w_ctrlshaonly.txt'), `${pin} ${outF}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(dirF, '.waiter_control_w_ctrlshaonly.txt'), `${ctrlPin}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outF, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_ctrlshaonly.bat'), '@echo off\r\n', 'ascii');
+
     const specs = [
       {
         id: 'w_noproof', label: 'WNOPROOF', state: 'queued', pin,
@@ -1424,6 +1469,22 @@ try {
         id: 'w_wrongdir', label: 'WWRONGDIR', state: 'queued', pin,
         queue: { bat_name: 'q_wrongdir.bat', job_dir: 'opus_wrongdir', queued_utc: '2026-12-09T00:00:00Z' },
         relay: { enabled: true, tag: 'pc-out-wrongdir', mode: 'results', stage_dir: 'stage_wrongdir' },
+      },
+      {
+        id: 'w_shaonly', label: 'WSHAONLY', state: 'queued', pin,
+        queue: { bat_name: 'q_shaonly.bat', job_dir: 'opus_shaonly', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-shaonly', mode: 'results', stage_dir: 'stage_shaonly' },
+        look: { enabled: true, branch: 'neon/shaonly-look', brief: 'must not run' },
+      },
+      {
+        id: 'w_statusfb', label: 'WSTATUSFB', state: 'queued', pin,
+        queue: { bat_name: 'q_statusfb.bat', job_dir: 'opus_statusfb', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-statusfb', mode: 'results' },
+      },
+      {
+        id: 'w_ctrlshaonly', label: 'WCTRLSHAONLY', state: 'queued', pin, control_pin: ctrlPin,
+        queue: { bat_name: 'q_ctrlshaonly.bat', job_dir: 'opus_ctrlshaonly', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-ctrlshaonly', mode: 'results', stage_dir: 'stage_ctrlshaonly' },
       },
     ];
     for (const sp of specs) {
@@ -1453,6 +1514,29 @@ try {
     assert.equal(wC.result.relay_sha, '', 'must NOT relay when head receipt points to a different attempt');
     assert.match(wC.result.reason, /does not match bound attempt/i);
     assert.equal(fs.existsSync(path.join(fx.vt, 'stage_wrongdir')), false);
+
+    const wD = byId.get('w_shaonly');
+    assert.equal(wD.state, 'failed', 'SHA-only candidate head receipt must fail closed');
+    assert.equal(wD.result.attempt_dir, '');
+    assert.equal(wD.result.relay_sha, '', 'must NOT relay on SHA-only candidate head receipt');
+    assert.match(wD.result.reason, /missing bound attempt path/i);
+    assert.match(wD.result.reason, /SHA-only receipt rejected/i);
+    assert.match(wD.result.reason, /NOT relayed/);
+    assert.equal(fs.readdirSync(fx.vt).some(n => n.startsWith('stage_shaonly')), false, 'must NOT create stage_dir on SHA-only receipt');
+
+    const wE = byId.get('w_statusfb');
+    assert.equal(wE.state, 'done', 'bound status.txt checkout line fallback must still pass without PC_WAITER_HEAD_RECEIPT');
+    assert.equal(wE.result.relay_sha, relaySha);
+
+    const wF = byId.get('w_ctrlshaonly');
+    assert.equal(wF.state, 'failed', 'SHA-only paired control receipt must fail closed');
+    assert.equal(wF.result.relay_sha, '', 'must NOT relay on SHA-only control receipt');
+    assert.match(wF.result.reason, /missing bound attempt path/i);
+    assert.equal(fs.readdirSync(fx.vt).some(n => n.startsWith('stage_ctrlshaonly')), false);
+
+    const relayJobs = fx.readRelayCalls().map(c => c.job || c.branch);
+    assert.deepEqual(relayJobs.sort(), ['headrec', 'statusfb'], 'only w_headrec and w_statusfb may invoke relay');
+    assert.equal(fx.readState().t3Calls.length, 0, 'no failed candidate proof case may start Neon look');
   });
 
   // ------------------------------------------------------------------ 17. Artoo R3 #2: atomic phase-claim and -Cancel reporting at relay and look boundaries
@@ -1504,6 +1588,7 @@ try {
         PC_WAITER_RELAY2_PUSH: path.join(fx.dir, 'fake_relay2_push.ps1'),
         PC_WAITER_T3_CMD: fx.t3Shim,
         FAKE_SHIM_STATE: fx.statePath,
+        FAKE_RELAY_CALLS: fx.relayCallsPath,
         PATH: path.dirname(fx.ghShim) + sep + (process.env.PATH || ''),
       };
 
@@ -1701,6 +1786,156 @@ try {
       assert.equal(finalW.state, 'cancelled');
       assert.equal(fx.readState().t3Calls.length, 0, 'pre-claim cancel MUST abort before t3 thread start');
     }
+  });
+
+  // ------------------------------------------------------------------ 18. Artoo/Muse Blocking 1: stale-stage relay prevention
+  await check('Artoo/Muse B1: prior stage folder cannot satisfy missing required files, fails closed without relay, and fresh retries isolate stage folders', () => {
+    const fx = createFixture(tmpRoot, 'artoo-b1-stale-stage');
+    const pin = 'e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4';
+    const pin8 = pin.slice(0, 8);
+    const relaySha = 'f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4';
+
+    fx.updateState(s => {
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-b1-miss'] = relaySha;
+      s.relayBranches['pc-out-b1-retry'] = relaySha;
+      s.relayBranches['pc-out-b1-collide'] = relaySha;
+    });
+
+    // Seed a prior stage folder at the legacy non-attempt path containing required files + an extra stale picture.
+    const stageRoot = path.join(fx.vt, 'relay_stage_b1');
+    const priorStage = path.join(stageRoot, `run_${pin8}`);
+    const priorTiming = '{"ms":9.9,"run":"prior"}\r\n';
+    const priorShot = 'PRIOR_RUN_STALE_SHOT_BYTES';
+    const priorExtra = 'PRIOR_RUN_STALE_EXTRA_BYTES';
+    fs.mkdirSync(priorStage, { recursive: true });
+    fs.writeFileSync(path.join(priorStage, 'timing.json'), priorTiming, 'utf8');
+    fs.writeFileSync(path.join(priorStage, 'shot.png'), priorShot, 'utf8');
+    fs.writeFileSync(path.join(priorStage, 'stale_only.png'), priorExtra, 'utf8');
+
+    // Sub-case A: New attempt is MISSING required shot.png while prior stage has shot.png -> MUST fail closed, NOT relay, and leave prior stage untouched!
+    const dirMiss = path.join(fx.vt, 'opus_b1_miss');
+    const outMiss = path.join(dirMiss, 'out_20261210_030000_2');
+    fs.mkdirSync(outMiss, { recursive: true });
+    fs.writeFileSync(path.join(dirMiss, '.waiter_attempt_w_b1_miss.txt'), outMiss + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirMiss, '.waiter_head_w_b1_miss.txt'), `${pin} ${outMiss}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outMiss, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outMiss, 'timing.json'), '{"ms":11.1,"run":"missing_shot"}\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_b1_miss.bat'), '@echo off\r\n', 'ascii');
+
+    const spMiss = path.join(fx.dir, 'sp_b1_miss.json');
+    fs.writeFileSync(spMiss, JSON.stringify({
+      id: 'w_b1_miss',
+      label: 'WB1MISS',
+      state: 'queued',
+      pin,
+      queue: {
+        bat_name: 'q_b1_miss.bat',
+        job_dir: 'opus_b1_miss',
+        queued_utc: '2026-12-09T00:00:00Z',
+        need_files: ['timing.json', 'shot.png'],
+      },
+      relay: { enabled: true, tag: 'pc-out-b1-miss', mode: 'results', stage_dir: 'relay_stage_b1/run_{pin8}' },
+      look: { enabled: true, branch: 'neon/b1-miss-look', brief: 'must NOT start on missing shot.png' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spMiss]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+
+    const wMiss = fx.readRegistry().waiters.find(x => x.id === 'w_b1_miss');
+    assert.equal(wMiss.state, 'failed', 'attempt missing required shot.png must fail closed despite prior stage having shot.png');
+    assert.deepEqual(wMiss.result.missing_files, ['shot.png']);
+    assert.equal(wMiss.result.relay_sha, '', 'must NOT relay when required file is missing in current attempt');
+    assert.equal(wMiss.result.stage_dir_resolved, '', 'must NOT stage when required file is missing in current attempt');
+    assert.match(wMiss.result.reason, /missing required output file\(s\) in current attempt \(shot\.png\); NOT relayed/i);
+    assert.equal(fx.readRelayCalls().length, 0, 'relay helper must NEVER be invoked when current attempt is missing a required file');
+    assert.equal(fx.readState().t3Calls.length, 0, 'Neon look must NEVER start when current attempt is missing a required file');
+    // Verify prior stage folder and contents were left completely untouched and no new stage folder was created.
+    assert.deepEqual(fs.readdirSync(stageRoot), [`run_${pin8}`], 'no new stage directory may be created on missing-file failure');
+    assert.equal(fs.readFileSync(path.join(priorStage, 'timing.json'), 'utf8'), priorTiming, 'prior stage timing.json must stay untouched');
+    assert.equal(fs.readFileSync(path.join(priorStage, 'shot.png'), 'utf8'), priorShot, 'prior stage shot.png must stay untouched');
+    assert.equal(fs.readFileSync(path.join(priorStage, 'stale_only.png'), 'utf8'), priorExtra, 'prior stage extra file must stay untouched');
+    assert.equal(fs.existsSync(path.join(priorStage, 'README_pc.md')), false, 'prior stage must not be modified');
+
+    // Sub-case B: Valid retry with same pin and stage_dir template -> stages into fresh attempt-specific folder, leaving prior stage untouched and zero stale files relayed!
+    const dirRetry = path.join(fx.vt, 'opus_b1_retry');
+    const outRetry = path.join(dirRetry, 'out_20261210_030500_3');
+    fs.mkdirSync(outRetry, { recursive: true });
+    fs.writeFileSync(path.join(dirRetry, '.waiter_attempt_w_b1_retry.txt'), outRetry + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirRetry, '.waiter_head_w_b1_retry.txt'), `${pin} ${outRetry}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outRetry, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outRetry, 'timing.json'), '{"ms":10.2,"run":"retry_fresh"}\r\n', 'utf8');
+    fs.writeFileSync(path.join(outRetry, 'shot.png'), 'FRESH_RETRY_SHOT_BYTES', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_b1_retry.bat'), '@echo off\r\n', 'ascii');
+
+    const spRetry = path.join(fx.dir, 'sp_b1_retry.json');
+    fs.writeFileSync(spRetry, JSON.stringify({
+      id: 'w_b1_retry',
+      label: 'WB1RETRY',
+      state: 'queued',
+      pin,
+      queue: {
+        bat_name: 'q_b1_retry.bat',
+        job_dir: 'opus_b1_retry',
+        queued_utc: '2026-12-09T00:00:00Z',
+        need_files: ['timing.json', 'shot.png'],
+      },
+      relay: { enabled: true, tag: 'pc-out-b1-retry', mode: 'results', stage_dir: 'relay_stage_b1/run_{pin8}' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spRetry]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+
+    const wRetry = fx.readRegistry().waiters.find(x => x.id === 'w_b1_retry');
+    assert.equal(wRetry.state, 'done', 'valid retry with all required files must succeed');
+    assert.equal(wRetry.result.relay_sha, relaySha);
+    const expectedRetryStage = path.join(stageRoot, `run_${pin8}_out_20261210_030500_3`);
+    assert.equal(path.resolve(wRetry.result.stage_dir_resolved), path.resolve(expectedRetryStage), 'retry must stage into fresh attempt-specific folder');
+    assert.equal(fs.readFileSync(path.join(expectedRetryStage, 'shot.png'), 'utf8'), 'FRESH_RETRY_SHOT_BYTES');
+    assert.equal(fs.existsSync(path.join(expectedRetryStage, 'stale_only.png')), false, 'fresh stage must contain zero stale files from prior stage');
+    assert.equal(fs.readFileSync(path.join(priorStage, 'shot.png'), 'utf8'), priorShot, 'prior stage folder must remain untouched after valid retry');
+
+    // Sub-case C: Even if an attempt-specific stage folder name already exists on disk, daemon leaves it untouched and allocates a fresh sibling!
+    const dirCol = path.join(fx.vt, 'opus_b1_collide');
+    const outCol = path.join(dirCol, 'out_20261210_031000_4');
+    const preExistingAttemptStage = path.join(stageRoot, `run_${pin8}_out_20261210_031000_4`);
+    fs.mkdirSync(preExistingAttemptStage, { recursive: true });
+    fs.writeFileSync(path.join(preExistingAttemptStage, 'collision_stale.png'), 'COLLISION_STALE_BYTES', 'utf8');
+    fs.mkdirSync(outCol, { recursive: true });
+    fs.writeFileSync(path.join(dirCol, '.waiter_attempt_w_b1_collide.txt'), outCol + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirCol, '.waiter_head_w_b1_collide.txt'), `${pin} ${outCol}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outCol, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outCol, 'timing.json'), '{"ms":10.3,"run":"collide_fresh"}\r\n', 'utf8');
+    fs.writeFileSync(path.join(outCol, 'shot.png'), 'FRESH_COLLIDE_SHOT_BYTES', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_b1_collide.bat'), '@echo off\r\n', 'ascii');
+
+    const spCol = path.join(fx.dir, 'sp_b1_collide.json');
+    fs.writeFileSync(spCol, JSON.stringify({
+      id: 'w_b1_collide',
+      label: 'WB1COL',
+      state: 'queued',
+      pin,
+      queue: {
+        bat_name: 'q_b1_collide.bat',
+        job_dir: 'opus_b1_collide',
+        queued_utc: '2026-12-09T00:00:00Z',
+        need_files: ['timing.json', 'shot.png'],
+      },
+      relay: { enabled: true, tag: 'pc-out-b1-collide', mode: 'results', stage_dir: 'relay_stage_b1/run_{pin8}' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spCol]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+
+    const wCol = fx.readRegistry().waiters.find(x => x.id === 'w_b1_collide');
+    assert.equal(wCol.state, 'done', 'retry facing pre-existing attempt-stage path must allocate a fresh unused sibling');
+    assert.notEqual(path.resolve(wCol.result.stage_dir_resolved), path.resolve(preExistingAttemptStage));
+    assert.match(path.basename(wCol.result.stage_dir_resolved), new RegExp(`^run_${pin8}_out_20261210_031000_4_\\d{8}_\\d{6}_[0-9a-f]{8}$`));
+    assert.equal(fs.readFileSync(path.join(wCol.result.stage_dir_resolved, 'shot.png'), 'utf8'), 'FRESH_COLLIDE_SHOT_BYTES');
+    assert.equal(fs.existsSync(path.join(wCol.result.stage_dir_resolved, 'collision_stale.png')), false);
+    assert.equal(fs.readFileSync(path.join(preExistingAttemptStage, 'collision_stale.png'), 'utf8'), 'COLLISION_STALE_BYTES', 'pre-existing stage folder must remain untouched');
+
+    const calls = fx.readRelayCalls();
+    assert.equal(calls.length, 2, 'only the two valid retries may call relay');
+    assert.equal(path.resolve(calls[0].attempt), path.resolve(expectedRetryStage));
+    assert.equal(path.resolve(calls[1].attempt), path.resolve(wCol.result.stage_dir_resolved));
   });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
