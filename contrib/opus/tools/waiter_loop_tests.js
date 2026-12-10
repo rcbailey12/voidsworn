@@ -3649,6 +3649,500 @@ try {
       assert.equal(fs.readFileSync(recAtt, 'utf8'), 'C:\\temp\\out_20261210_120000_98765\r\n');
       assert.equal(fs.readFileSync(recHead, 'utf8'), `${pinA} C:\\temp\\out_20261210_120000_98765\r\n`);
     }
+
+    // ---- 4: Artoo PR #3547 R4: preserve finished done/ and failed/ receipts while a non-terminal owner still needs them ----
+    const fxR4 = createFixture(tmpRoot, 'artoo-3547-r4-receipt-preserve');
+    const localBatR4 = path.join(fxR4.vt, 'opus_r4_jobs', 'worker.bat');
+    fs.mkdirSync(path.dirname(localBatR4), { recursive: true });
+    fs.writeFileSync(localBatR4, '@echo off\r\necho r4\r\nexit /b 0\r\n', 'ascii');
+
+    fxR4.updateState(s => {
+      s.branches['neon/r4-fresh'] = pinA;
+      s.checkRuns[pinA] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['9501'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9505'] = { _error: 'simulated transient gh 503 for waiter A' };
+      s.pulls['9506'] = { _error: 'simulated transient gh 503 for failed-receipt waiter A' };
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-r4-a'] = relaySha;
+      s.relayBranches['pc-out-r4-afail'] = relaySha;
+      s.relayBranches['pc-out-r4-adopted'] = relaySha;
+    });
+
+    // 4a: Two-waiter done/ receipt case (B registered BEFORE A):
+    // Waiter A has defer_tail_relay=true in relaying with its finished receipt at queue/done/q_r4_shared.bat;
+    // Waiter B is ready in waiting_deps with the exact same bat_name.
+    const dirR4A = path.join(fxR4.vt, 'opus_r4_a');
+    const outR4A = path.join(dirR4A, 'out_20261209_010000_1');
+    fs.mkdirSync(outR4A, { recursive: true });
+    fs.writeFileSync(path.join(dirR4A, '.waiter_attempt_w_r4_a_relay.txt'), outR4A + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirR4A, '.waiter_head_w_r4_a_relay.txt'), `${pinA} ${outR4A}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outR4A, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const doneR4Shared = path.join(fxR4.queueDir, 'done', 'q_r4_shared.bat');
+    const doneR4SharedTxt = '@echo off\r\nset "PC_WAITER_ID=w_r4_a_relay"\r\nset "OJ_DEFER_RELAY=1"\r\nrem WAITER_A_RECEIPT_SENTINEL\r\nexit /b 0\r\n';
+    fs.writeFileSync(doneR4Shared, doneR4SharedTxt, 'ascii');
+
+    const spR4B = path.join(fxR4.dir, 'sp_r4_b.json');
+    fs.writeFileSync(spR4B, JSON.stringify({
+      id: 'w_r4_b_reuse',
+      label: 'WR4BREUSE',
+      state: 'waiting_deps',
+      branch: 'neon/r4-fresh',
+      pin: pinA,
+      pr_number: 9501,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r4_shared.bat',
+        job_dir: 'opus_r4_b',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r4_jobs/worker.bat',
+        defer_tail_relay: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-b', mode: 'results' },
+    }), 'utf8');
+
+    const spR4A = path.join(fxR4.dir, 'sp_r4_a.json');
+    fs.writeFileSync(spR4A, JSON.stringify({
+      id: 'w_r4_a_relay',
+      label: 'WR4ARELAY',
+      state: 'relaying',
+      pin: pinA,
+      pr_number: 9505,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_r4_shared.bat',
+        job_dir: 'opus_r4_a',
+        queued_utc: t0Iso,
+        defer_tail_relay: true,
+        deferred_tail_relay: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-a', mode: 'results' },
+      look: { enabled: true, branch: 'neon/r4-a-look', brief: 'skipped once PR closes' },
+      result: { attempt_dir: outR4A, done_line: 'done PASS', queue_failed: false },
+    }), 'utf8');
+
+    // 4b: Two-waiter failed/ receipt case (A registered BEFORE B):
+    // Waiter A owns queue/failed/q_r4_failed_shared.bat in relaying; Waiter B wants the same bat_name.
+    const dirR4AFail = path.join(fxR4.vt, 'opus_r4_afail');
+    const outR4AFail = path.join(dirR4AFail, 'out_20261209_010500_1');
+    fs.mkdirSync(outR4AFail, { recursive: true });
+    fs.writeFileSync(path.join(dirR4AFail, '.waiter_attempt_w_r4_afail_relay.txt'), outR4AFail + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirR4AFail, '.waiter_head_w_r4_afail_relay.txt'), `${pinA} ${outR4AFail}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outR4AFail, 'done.txt'), 'done FAILED\r\n', 'utf8');
+    const failedR4Shared = path.join(fxR4.queueDir, 'failed', 'q_r4_failed_shared.bat');
+    const failedR4SharedTxt = '@echo off\r\nset "PC_WAITER_ID=w_r4_afail_relay"\r\nset "OJ_DEFER_RELAY=1"\r\nrem WAITER_A_FAILED_RECEIPT\r\nexit /b 1\r\n';
+    fs.writeFileSync(failedR4Shared, failedR4SharedTxt, 'ascii');
+
+    const spR4AFail = path.join(fxR4.dir, 'sp_r4_afail.json');
+    fs.writeFileSync(spR4AFail, JSON.stringify({
+      id: 'w_r4_afail_relay',
+      label: 'WR4AFAIL',
+      state: 'relaying',
+      pin: pinA,
+      pr_number: 9506,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_r4_failed_shared.bat',
+        job_dir: 'opus_r4_afail',
+        queued_utc: t0Iso,
+        defer_tail_relay: true,
+        deferred_tail_relay: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-afail', mode: 'results' },
+      look: { enabled: true, pass_only: false, branch: 'neon/r4-afail-look', brief: 'skipped once PR closes' },
+      result: { attempt_dir: outR4AFail, done_line: 'done FAILED', queue_failed: true },
+    }), 'utf8');
+
+    const spR4BFail = path.join(fxR4.dir, 'sp_r4_bfail.json');
+    fs.writeFileSync(spR4BFail, JSON.stringify({
+      id: 'w_r4_bfail_reuse',
+      label: 'WR4BFAIL',
+      state: 'waiting_deps',
+      branch: 'neon/r4-fresh',
+      pin: pinA,
+      pr_number: 9501,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r4_failed_shared.bat',
+        job_dir: 'opus_r4_bfail',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r4_jobs/worker.bat',
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-bfail', mode: 'results' },
+    }), 'utf8');
+
+    // 4c: Two-waiter unowned (adopted) done/ receipt case (no PC_WAITER_ID in bat; B registered BEFORE A):
+    const dirR4Adopt = path.join(fxR4.vt, 'opus_r4_adopted');
+    const outR4Adopt = path.join(dirR4Adopt, 'out_20261209_010700_1');
+    fs.mkdirSync(outR4Adopt, { recursive: true });
+    fs.writeFileSync(path.join(dirR4Adopt, '.waiter_attempt_w_r4_a_adopted.txt'), outR4Adopt + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirR4Adopt, '.waiter_head_w_r4_a_adopted.txt'), `${pinA} ${outR4Adopt}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outR4Adopt, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const doneR4Adopted = path.join(fxR4.queueDir, 'done', 'q_r4_adopted.bat');
+    const doneR4AdoptedTxt = '@echo off\r\nrem manual adopted bat with no PC_WAITER_ID\r\nexit /b 0\r\n';
+    fs.writeFileSync(doneR4Adopted, doneR4AdoptedTxt, 'ascii');
+
+    const spR4BAdopt = path.join(fxR4.dir, 'sp_r4_b_adopted.json');
+    fs.writeFileSync(spR4BAdopt, JSON.stringify({
+      id: 'w_r4_b_adopted',
+      label: 'WR4BADOPT',
+      state: 'waiting_deps',
+      branch: 'neon/r4-fresh',
+      pin: pinA,
+      pr_number: 9501,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r4_adopted.bat',
+        job_dir: 'opus_r4_b_adopted',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r4_jobs/worker.bat',
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-b-adopted', mode: 'results' },
+    }), 'utf8');
+
+    const spR4AAdopt = path.join(fxR4.dir, 'sp_r4_a_adopted.json');
+    fs.writeFileSync(spR4AAdopt, JSON.stringify({
+      id: 'w_r4_a_adopted',
+      label: 'WR4AADOPT',
+      state: 'relaying',
+      pin: pinA,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      queue: {
+        bat_name: 'q_r4_adopted.bat',
+        job_dir: 'opus_r4_adopted',
+        queued_utc: t0Iso,
+        adopted_existing: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-adopted', mode: 'results' },
+      result: { attempt_dir: outR4Adopt, done_line: 'done PASS', queue_failed: false },
+    }), 'utf8');
+
+    // Register 4a (B before A), 4b (A before B), and 4c (B before A)
+    for (const sp of [spR4B, spR4A, spR4AFail, spR4BFail, spR4BAdopt, spR4AAdopt]) {
+      assert.equal(fxR4.runWaiter(['-Add', '-SpecFile', sp, '-NowUtc', t0Iso]).status, 0);
+    }
+
+    // DryRun check: pre-lock guard must NOT claim it would queue any bat whose finished receipt belongs to a relaying waiter
+    const dryR4 = fxR4.runWaiter(['-Once', '-DryRun', '-NowUtc', '2026-12-09T01:10:00Z']);
+    assert.equal(dryR4.status, 0, dryR4.out);
+    assert.equal(dryR4.stdout.includes('q_r4_shared.bat'), false, 'DryRun must hold q_r4_shared.bat while waiter A is relaying');
+    assert.equal(dryR4.stdout.includes('q_r4_failed_shared.bat'), false, 'DryRun must hold q_r4_failed_shared.bat while waiter A is relaying');
+    assert.equal(dryR4.stdout.includes('q_r4_adopted.bat'), false, 'DryRun must hold q_r4_adopted.bat while adopted waiter A is relaying');
+
+    // Tick 1:
+    // - 4a: B steps FIRST while A has not relayed yet -> B holds in waiting_deps, A's done/ receipt stays untouched;
+    //       A steps SECOND -> relays successfully, holds in relaying on transient PR 9505 error.
+    // - 4b: A steps FIRST -> relays failure, holds in relaying on transient PR 9506 error;
+    //       B steps SECOND -> holds in waiting_deps, A's failed/ receipt stays untouched.
+    // - 4c: B steps FIRST -> holds in waiting_deps on unowned adopted done/ receipt;
+    //       A steps SECOND -> relays cleanly and finishes terminal done.
+    const r4Tick1 = fxR4.runWaiter(['-Once', '-NowUtc', '2026-12-09T01:15:00Z']);
+    assert.equal(r4Tick1.status, 0, r4Tick1.out);
+    assert.match(r4Tick1.stdout, /errors=0/);
+    let r4ById = new Map(fxR4.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(r4ById.get('w_r4_b_reuse').state, 'waiting_deps', '4a Tick 1: B must hold in waiting_deps while A is relaying');
+    assert.equal(r4ById.get('w_r4_a_relay').state, 'relaying', '4a Tick 1: A must keep its intact receipt, relay, and stay in relaying');
+    assert.equal(r4ById.get('w_r4_a_relay').result.relay_sha, relaySha, '4a Tick 1: A must relay cleanly instead of failing NOT relayed');
+    assert.equal(fs.existsSync(path.join(fxR4.queueDir, 'q_r4_shared.bat')), false, '4a Tick 1: B must not write queue/q_r4_shared.bat while A is relaying');
+    assert.equal(fs.readFileSync(doneR4Shared, 'utf8'), doneR4SharedTxt, '4a Tick 1: A done/ receipt must remain untouched');
+    assert.equal(fs.readdirSync(path.join(fxR4.queueDir, 'done')).some(f => f.startsWith('q_r4_shared_old_')), false, '4a Tick 1: A done/ receipt must not be archived yet');
+
+    assert.equal(r4ById.get('w_r4_afail_relay').state, 'relaying', '4b Tick 1: failed-receipt waiter A stays in relaying');
+    assert.equal(r4ById.get('w_r4_bfail_reuse').state, 'waiting_deps', '4b Tick 1: B must hold while A owns failed/ receipt in relaying');
+    assert.equal(fs.existsSync(path.join(fxR4.queueDir, 'q_r4_failed_shared.bat')), false);
+    assert.equal(fs.readFileSync(failedR4Shared, 'utf8'), failedR4SharedTxt, '4b Tick 1: A failed/ receipt must remain untouched');
+
+    assert.equal(r4ById.get('w_r4_b_adopted').state, 'waiting_deps', '4c Tick 1: B must hold while adopted waiter A is still relaying');
+    assert.equal(r4ById.get('w_r4_a_adopted').state, 'done', '4c Tick 1: adopted waiter A keeps its unowned receipt and finishes done');
+    assert.equal(r4ById.get('w_r4_a_adopted').result.relay_sha, relaySha);
+
+    // Tick 2: simulate transient relay ls-remote outage for A (4a) so A retries in relaying across another tick -> B STILL holds!
+    // Meanwhile 4c's waiter A is now terminal done -> 4c's waiter B archives the old adopted receipt and dispatches cleanly!
+    fxR4.updateState(s => {
+      s.relayBranches['pc-out-r4-a'] = 'FATAL';
+    });
+    const r4Tick2 = fxR4.runWaiter(['-Once', '-NowUtc', '2026-12-09T01:20:00Z']);
+    assert.equal(r4Tick2.status, 0, r4Tick2.out);
+    assert.match(r4Tick2.stdout, /errors=0/);
+    r4ById = new Map(fxR4.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(r4ById.get('w_r4_b_reuse').state, 'waiting_deps', '4a Tick 2: B must still hold while A retries in relaying');
+    assert.equal(r4ById.get('w_r4_a_relay').state, 'relaying', '4a Tick 2: A stays in relaying during transient ls-remote outage');
+    assert.equal(fs.existsSync(path.join(fxR4.queueDir, 'q_r4_shared.bat')), false);
+    assert.equal(fs.readFileSync(doneR4Shared, 'utf8'), doneR4SharedTxt, '4a Tick 2: A done/ receipt must still be untouched');
+
+    assert.equal(r4ById.get('w_r4_b_adopted').state, 'queued', '4c Tick 2: once adopted waiter A reaches terminal done, B dispatches cleanly');
+    assert.match(fs.readFileSync(path.join(fxR4.queueDir, 'q_r4_adopted.bat'), 'utf8'), /^set "PC_WAITER_ID=w_r4_b_adopted"\r?$/m);
+    assert.equal(fs.readdirSync(path.join(fxR4.queueDir, 'done')).some(f => f.startsWith('q_r4_adopted_old_') && f.endsWith('.bat.txt')), true);
+
+    // Tick 3: recover ls-remote and close PRs 9505/9506 so both 4a and 4b waiter As finish relaying and reach terminal state.
+    // - 4a (B before A): B holds once more while A is still relaying at tick start; A completes terminal done.
+    // - 4b (A before B): A completes terminal failed first, then B sees A terminal in the same tick, archives failed/ receipt, and dispatches!
+    fxR4.updateState(s => {
+      s.relayBranches['pc-out-r4-a'] = relaySha;
+      s.pulls['9505'] = { state: 'closed', merged: false, merged_at: null };
+      s.pulls['9506'] = { state: 'closed', merged: false, merged_at: null };
+    });
+    const r4Tick3 = fxR4.runWaiter(['-Once', '-NowUtc', '2026-12-09T01:25:00Z']);
+    assert.equal(r4Tick3.status, 0, r4Tick3.out);
+    assert.match(r4Tick3.stdout, /errors=0/);
+    r4ById = new Map(fxR4.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(r4ById.get('w_r4_a_relay').state, 'done', '4a Tick 3: A reaches terminal done with intact receipt');
+    assert.equal(r4ById.get('w_r4_a_relay').result.relay_sha, relaySha);
+    assert.equal(r4ById.get('w_r4_a_relay').result.look_skipped, true);
+    assert.equal(r4ById.get('w_r4_b_reuse').state, 'waiting_deps', '4a Tick 3: B ran before A transitioned to done so B held cleanly');
+
+    assert.equal(r4ById.get('w_r4_afail_relay').state, 'failed', '4b Tick 3: failed-receipt waiter A reaches terminal failed');
+    assert.equal(r4ById.get('w_r4_bfail_reuse').state, 'queued', '4b Tick 3: once A reaches terminal failed, B archives failed/ receipt and dispatches');
+    assert.match(fs.readFileSync(path.join(fxR4.queueDir, 'q_r4_failed_shared.bat'), 'utf8'), /^set "PC_WAITER_ID=w_r4_bfail_reuse"\r?$/m);
+    const archivedFailFiles = fs.readdirSync(path.join(fxR4.queueDir, 'failed')).filter(f => f.startsWith('q_r4_failed_shared_old_') && f.endsWith('.bat.txt'));
+    assert.equal(archivedFailFiles.length, 1, '4b Tick 3: A old failed/ receipt must be archived');
+    assert.equal(fs.readFileSync(path.join(fxR4.queueDir, 'failed', archivedFailFiles[0]), 'utf8'), failedR4SharedTxt);
+
+    // Tick 4: 4a waiter A is now terminal done -> B cleanly archives A's old done/ receipt and dispatches B!
+    const r4Tick4 = fxR4.runWaiter(['-Once', '-NowUtc', '2026-12-09T01:30:00Z']);
+    assert.equal(r4Tick4.status, 0, r4Tick4.out);
+    assert.match(r4Tick4.stdout, /errors=0/);
+    r4ById = new Map(fxR4.readRegistry().waiters.map(w => [w.id, w]));
+
+    assert.equal(r4ById.get('w_r4_b_reuse').state, 'queued', '4a Tick 4: once A is terminal done, B must archive A receipt and dispatch cleanly');
+    const qR4SharedPath = path.join(fxR4.queueDir, 'q_r4_shared.bat');
+    assert.equal(fs.existsSync(qR4SharedPath), true, '4a Tick 4: B wrapper must be written to queue/q_r4_shared.bat');
+    const qR4SharedTxt = fs.readFileSync(qR4SharedPath, 'utf8');
+    assert.match(qR4SharedTxt, /^set "PC_WAITER_ID=w_r4_b_reuse"\r?$/m);
+    assert.match(qR4SharedTxt, /^set "OJ_DEFER_RELAY=1"\r?$/m);
+    assert.equal(fs.existsSync(doneR4Shared), false, '4a Tick 4: original done/ path must be archived before B dispatches');
+    const archivedDoneFiles = fs.readdirSync(path.join(fxR4.queueDir, 'done')).filter(f => f.startsWith('q_r4_shared_old_') && f.endsWith('.bat.txt'));
+    assert.equal(archivedDoneFiles.length, 1, '4a Tick 4: A old done/ receipt must be archived');
+    assert.equal(fs.readFileSync(path.join(fxR4.queueDir, 'done', archivedDoneFiles[0]), 'utf8'), doneR4SharedTxt, '4a Tick 4: archived receipt must preserve A original content');
+
+    // 4d: Under-lock race proof: done/ receipt + non-terminal relaying owner arrive AFTER pre-lock check while B is in git fetch ->
+    // dispatch lock holds B cleanly, cleans up .tmp wrapper, creates ZERO launcher files, and leaves A's done/ receipt untouched!
+    const fxR4Lock = createFixture(tmpRoot, 'artoo-3547-r4-under-lock');
+    const fetchMarkerR4 = path.join(fxR4Lock.dir, 'r4_lock_fetch.marker');
+    const fetchReleaseR4 = path.join(fxR4Lock.dir, 'r4_lock_fetch.release');
+    fxR4Lock.updateState(s => {
+      s.branches['neon/r4-lock'] = pinA;
+      s.checkRuns[pinA] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['9510'] = { state: 'open', merged: false, merged_at: null };
+      s.repoCommits[pinA] = true;
+      s.repoFiles[`${pinA}:tools/pc/jobs/R4_LOCK.bat`] = '@echo off\r\necho r4_lock\r\nexit /b 0\r\n';
+      s.gitFetchMarkerFile = fetchMarkerR4;
+      s.gitFetchReleaseFile = fetchReleaseR4;
+    });
+    const spR4LockB = path.join(fxR4Lock.dir, 'sp_r4_lock_b.json');
+    fs.writeFileSync(spR4LockB, JSON.stringify({
+      id: 'w_r4_lock_b',
+      label: 'WR4LOCKB',
+      state: 'waiting_deps',
+      branch: 'neon/r4-lock',
+      pin: pinA,
+      pr_number: 9510,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r4_lock_shared.bat',
+        job_dir: 'opus_r4_lock_b',
+        bat_source: 'repo',
+        bat_repo_path: 'tools/pc/jobs/R4_LOCK.bat',
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-lock-b', mode: 'results' },
+    }), 'utf8');
+    assert.equal(fxR4Lock.runWaiter(['-Add', '-SpecFile', spR4LockB, '-NowUtc', t0Iso]).status, 0);
+
+    const psLockArgs = ['-NoProfile', '-NonInteractive'];
+    if (IS_WIN) psLockArgs.push('-ExecutionPolicy', 'Bypass');
+    psLockArgs.push('-File', WAITER_PS1, '-PcRoot', fxR4Lock.vt, '-Once', '-NowUtc', '2026-12-09T01:32:00Z');
+    const sepR4 = IS_WIN ? ';' : ':';
+    const envR4Lock = {
+      ...process.env,
+      PC_RUNNER_TEST: '1',
+      PC_GPU_MODE: 'none',
+      PC_WAITER_FAKE_FREE_GB: '100',
+      FAKE_SHIM_STATE: fxR4Lock.statePath,
+      PC_WAITER_GIT_EXE: fxR4Lock.gitShim,
+      PC_WAITER_GH_EXE: fxR4Lock.ghShim,
+      PATH: path.dirname(fxR4Lock.ghShim) + sepR4 + (process.env.PATH || ''),
+    };
+    const lockChild = spawn(PS_EXE, psLockArgs, { cwd: fxR4Lock.dir, env: envR4Lock, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let lockChildOut = '';
+    lockChild.stdout.on('data', b => { lockChildOut += b; });
+    lockChild.stderr.on('data', b => { lockChildOut += b; });
+    const lockClosePromise = new Promise(resolve => {
+      lockChild.on('close', code => resolve(code));
+      lockChild.on('error', err => resolve('ERR:' + err.message));
+    });
+    const doneR4LockPath = path.join(fxR4Lock.queueDir, 'done', 'q_r4_lock_shared.bat');
+    const doneR4LockTxt = '@echo off\r\nset "PC_WAITER_ID=w_r4_lock_a"\r\nset "OJ_DEFER_RELAY=1"\r\nrem UNDER_LOCK_SENTINEL\r\nexit /b 0\r\n';
+    try {
+      const wStart = Date.now();
+      while (!fs.existsSync(fetchMarkerR4) && Date.now() - wStart < 15000) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+      assert.equal(fs.existsSync(fetchMarkerR4), true, '4d: git fetch preflight must have started after pre-lock check');
+      // Materialize Waiter A's finished receipt and register Waiter A in relaying while B is mid-fetch!
+      fs.writeFileSync(doneR4LockPath, doneR4LockTxt, 'ascii');
+      const spR4LockA = path.join(fxR4Lock.dir, 'sp_r4_lock_a.json');
+      fs.writeFileSync(spR4LockA, JSON.stringify({
+        id: 'w_r4_lock_a',
+        label: 'WR4LOCKA',
+        state: 'relaying',
+        pin: pinA,
+        created_utc: t0Iso,
+        queue: { bat_name: 'q_r4_lock_shared.bat', job_dir: 'opus_r4_lock_a', queued_utc: t0Iso, defer_tail_relay: true, deferred_tail_relay: true },
+        relay: { enabled: true, tag: 'pc-out-r4-lock-a', mode: 'results' },
+      }), 'utf8');
+      assert.equal(fxR4Lock.runWaiter(['-Add', '-SpecFile', spR4LockA, '-NowUtc', t0Iso]).status, 0);
+    } finally {
+      fs.writeFileSync(fetchReleaseR4, 'release\n', 'utf8');
+    }
+    const lockExit = await Promise.race([lockClosePromise, new Promise(r => setTimeout(() => r('TIMEOUT'), 20000))]);
+    if (lockExit === 'TIMEOUT') { lockChild.kill('SIGKILL'); assert.fail('4d under-lock child timed out'); }
+    assert.equal(lockExit, 0, lockChildOut);
+    assert.match(lockChildOut, /errors=0/);
+    const lockBState = fxR4Lock.readRegistry().waiters.find(w => w.id === 'w_r4_lock_b');
+    assert.equal(lockBState.state, 'waiting_deps', '4d: under-lock guard must hold B in waiting_deps when A finished receipt arrived mid-fetch');
+    assert.equal(fs.existsSync(path.join(fxR4Lock.queueDir, 'q_r4_lock_shared.bat')), false, '4d: B must not expose queue bat when held under lock');
+    assert.equal(fs.readdirSync(fxR4Lock.queueDir).some(f => f.includes('.tmp.')), false, '4d: staged .tmp wrapper must be cleaned up on under-lock hold');
+    assert.equal(fs.existsSync(path.join(fxR4Lock.vt, 'opus_r4_lock_b')), false, '4d: under-lock hold must write ZERO launcher files');
+    assert.equal(fs.readFileSync(doneR4LockPath, 'utf8'), doneR4LockTxt, '4d: A done/ receipt must stay untouched under dispatch lock');
+    const lockLogTxt = fs.readFileSync(path.join(fxR4Lock.board, 'waiter_loop.log'), 'utf8');
+    assert.match(lockLogTxt, /holding dispatch under lock for q_r4_lock_shared\.bat/);
+
+    // ---- 5: Unreadable done/ and failed/ finished receipts hold ready waiter B fail-closed in waiting_deps ----
+    const unrDoneRecPath = path.join(fxR4.queueDir, 'done', 'q_r4_unr_done.bat');
+    const unrDoneRecTxt = '@echo off\r\nset "PC_WAITER_ID=w_old_absent_done"\r\nexit /b 0\r\n';
+    fs.writeFileSync(unrDoneRecPath, unrDoneRecTxt, 'ascii');
+    const unrFailRecPath = path.join(fxR4.queueDir, 'failed', 'q_r4_unr_failed.bat');
+    const unrFailRecTxt = '@echo off\r\nset "PC_WAITER_ID=w_old_absent_fail"\r\nexit /b 1\r\n';
+    fs.writeFileSync(unrFailRecPath, unrFailRecTxt, 'ascii');
+
+    const spR4UnrDone = path.join(fxR4.dir, 'sp_r4_unr_done.json');
+    fs.writeFileSync(spR4UnrDone, JSON.stringify({
+      id: 'w_r4_unr_done_b',
+      label: 'WR4UNRDONE',
+      state: 'waiting_deps',
+      branch: 'neon/r4-fresh',
+      pin: pinA,
+      pr_number: 9501,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r4_unr_done.bat',
+        job_dir: 'opus_r4_unr_done_b',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r4_jobs/worker.bat',
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-unr-done', mode: 'results' },
+    }), 'utf8');
+
+    const spR4UnrFail = path.join(fxR4.dir, 'sp_r4_unr_fail.json');
+    fs.writeFileSync(spR4UnrFail, JSON.stringify({
+      id: 'w_r4_unr_fail_b',
+      label: 'WR4UNRFAIL',
+      state: 'waiting_deps',
+      branch: 'neon/r4-fresh',
+      pin: pinA,
+      pr_number: 9501,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r4_unr_failed.bat',
+        job_dir: 'opus_r4_unr_fail_b',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r4_jobs/worker.bat',
+      },
+      relay: { enabled: true, tag: 'pc-out-r4-unr-fail', mode: 'results' },
+    }), 'utf8');
+
+    assert.equal(fxR4.runWaiter(['-Add', '-SpecFile', spR4UnrDone, '-NowUtc', t0Iso]).status, 0);
+    assert.equal(fxR4.runWaiter(['-Add', '-SpecFile', spR4UnrFail, '-NowUtc', t0Iso]).status, 0);
+
+    if (!isUnixRoot) {
+      let lockerProcR4 = null;
+      const readyR4 = path.join(fxR4.dir, 'unr_fin_lock.ready');
+      const releaseR4 = path.join(fxR4.dir, 'unr_fin_lock.release');
+      try {
+        if (IS_WIN) {
+          const lockScriptR4 = path.join(fxR4.dir, 'hold_fin_locks.ps1');
+          fs.writeFileSync(lockScriptR4, [
+            'param([string]$P1, [string]$P2, [string]$Ready, [string]$Release)',
+            '$h1 = [IO.File]::Open($P1, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)',
+            '$h2 = [IO.File]::Open($P2, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)',
+            'try {',
+            "  [IO.File]::WriteAllText($Ready, 'LOCKED')",
+            '  $deadline = [DateTime]::UtcNow.AddSeconds(45)',
+            '  while (-not [IO.File]::Exists($Release) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }',
+            '} finally {',
+            '  $h2.Dispose()',
+            '  $h1.Dispose()',
+            '}',
+          ].join('\r\n') + '\r\n', 'utf8');
+          lockerProcR4 = spawn(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', lockScriptR4, unrDoneRecPath, unrFailRecPath, readyR4, releaseR4], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          const waitStart = Date.now();
+          while (!fs.existsSync(readyR4)) {
+            if (lockerProcR4.exitCode !== null) throw new Error(`finished-receipt locker exited prematurely with code ${lockerProcR4.exitCode}`);
+            if (Date.now() - waitStart > 15000) throw new Error('timed out waiting for Windows FileShare.None finished-receipt lock helper');
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+        } else {
+          fs.chmodSync(unrDoneRecPath, 0o000);
+          fs.chmodSync(unrFailRecPath, 0o000);
+        }
+
+        const unrHoldTick = fxR4.runWaiter(['-Once', '-NowUtc', '2026-12-09T01:35:00Z']);
+        assert.equal(unrHoldTick.status, 0, unrHoldTick.out);
+        assert.match(unrHoldTick.stdout, /errors=0/, 'unreadable finished receipt must hold cleanly with zero step errors');
+        r4ById = new Map(fxR4.readRegistry().waiters.map(w => [w.id, w]));
+        assert.equal(r4ById.get('w_r4_unr_done_b').state, 'waiting_deps', '5a: unreadable done/ receipt must hold ready waiter B in waiting_deps');
+        assert.equal(r4ById.get('w_r4_unr_fail_b').state, 'waiting_deps', '5b: unreadable failed/ receipt must hold ready waiter B in waiting_deps');
+        assert.equal(fs.existsSync(path.join(fxR4.queueDir, 'q_r4_unr_done.bat')), false, '5a: must not dispatch while done/ receipt is unreadable');
+        assert.equal(fs.existsSync(path.join(fxR4.queueDir, 'q_r4_unr_failed.bat')), false, '5b: must not dispatch while failed/ receipt is unreadable');
+        assert.equal(fs.existsSync(unrDoneRecPath), true, '5a: unreadable done/ receipt must remain at original path');
+        assert.equal(fs.existsSync(unrFailRecPath), true, '5b: unreadable failed/ receipt must remain at original path');
+      } finally {
+        if (IS_WIN) {
+          try { fs.writeFileSync(releaseR4, 'RELEASE', 'utf8'); } catch {}
+          if (lockerProcR4 && lockerProcR4.exitCode === null) {
+            await new Promise(resolve => {
+              const timer = setTimeout(() => { try { lockerProcR4.kill(); } catch {} resolve(); }, 5000);
+              lockerProcR4.once('exit', () => { clearTimeout(timer); resolve(); });
+            });
+          }
+        } else {
+          try { fs.chmodSync(unrDoneRecPath, 0o644); } catch {}
+          try { fs.chmodSync(unrFailRecPath, 0o644); } catch {}
+        }
+      }
+
+      // Once readable again (owned by absent older waiters), both waiters archive old receipts and dispatch cleanly!
+      const unrReleaseTick = fxR4.runWaiter(['-Once', '-NowUtc', '2026-12-09T01:40:00Z']);
+      assert.equal(unrReleaseTick.status, 0, unrReleaseTick.out);
+      assert.match(unrReleaseTick.stdout, /errors=0/);
+      r4ById = new Map(fxR4.readRegistry().waiters.map(w => [w.id, w]));
+      assert.equal(r4ById.get('w_r4_unr_done_b').state, 'queued', '5a: once done/ receipt is readable (absent owner), waiter B dispatches cleanly');
+      assert.equal(r4ById.get('w_r4_unr_fail_b').state, 'queued', '5b: once failed/ receipt is readable (absent owner), waiter B dispatches cleanly');
+      assert.match(fs.readFileSync(path.join(fxR4.queueDir, 'q_r4_unr_done.bat'), 'utf8'), /^set "PC_WAITER_ID=w_r4_unr_done_b"\r?$/m);
+      assert.match(fs.readFileSync(path.join(fxR4.queueDir, 'q_r4_unr_failed.bat'), 'utf8'), /^set "PC_WAITER_ID=w_r4_unr_fail_b"\r?$/m);
+      assert.equal(fs.readdirSync(path.join(fxR4.queueDir, 'done')).some(f => f.startsWith('q_r4_unr_done_old_') && f.endsWith('.bat.txt')), true);
+      assert.equal(fs.readdirSync(path.join(fxR4.queueDir, 'failed')).some(f => f.startsWith('q_r4_unr_failed_old_') && f.endsWith('.bat.txt')), true);
+    }
   });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });

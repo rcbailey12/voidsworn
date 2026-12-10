@@ -1650,6 +1650,116 @@ function Get-LiveQueueBatOwnership {
   return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $false; OwnerId = ''; Location = [string]$firstUnowned['Loc']; Path = [string]$firstUnowned['Path']; DeferredByFile = [bool]$firstUnowned['DeferredByFile']; Error = '' }
 }
 
+function Get-ProtectedFinishedQueueReceipt {
+  param(
+    [Parameter(Mandatory)][string]$QueueRoot,
+    [Parameter(Mandatory)][string]$QueueDirName,
+    [Parameter(Mandatory)][string]$BatName,
+    [Parameter(Mandatory)][string]$WaiterId,
+    [AllowEmptyCollection()][object[]]$RegistryWaiters = @()
+  )
+  $finishedPaths = New-Object 'System.Collections.Generic.List[object]'
+  foreach ($sub in @('done', 'failed')) {
+    $p = Join-Path (Join-Path $QueueRoot $sub) $BatName
+    if (Test-Path -LiteralPath $p -PathType Leaf) {
+      $finishedPaths.Add([ordered]@{ Loc = $sub; Path = $p })
+    }
+  }
+  if ($finishedPaths.Count -eq 0) {
+    return [ordered]@{ Hold = $false; Unreadable = $false; OwnerId = ''; OwnerState = ''; Location = ''; Path = ''; Reason = ''; Error = '' }
+  }
+
+  $waiterById = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
+  foreach ($rw in @($RegistryWaiters)) {
+    if ($rw -is [System.Collections.IDictionary] -and $rw.Contains('id') -and -not [string]::IsNullOrWhiteSpace([string]$rw['id'])) {
+      $rwId = [string]$rw['id']
+      if (-not $waiterById.ContainsKey($rwId)) {
+        $waiterById.Add($rwId, $rw)
+      }
+    }
+  }
+
+  $pathCmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+  foreach ($fp in $finishedPaths) {
+    $p = [string]$fp['Path']
+    $loc = [string]$fp['Loc']
+    $txt = ''
+    $readOk = $false
+    $readErr = ''
+    try {
+      $txt = [IO.File]::ReadAllText($p)
+      $readOk = $true
+    } catch {
+      $readOk = $false
+      $readErr = $_.Exception.Message
+    }
+    if (-not $readOk) {
+      return [ordered]@{
+        Hold       = $true
+        Unreadable = $true
+        OwnerId    = ''
+        OwnerState = ''
+        Location   = $loc
+        Path       = $p
+        Reason     = "finished queue receipt in $loc/ is unreadable ($readErr)"
+        Error      = $readErr
+      }
+    }
+
+    if ($txt -cmatch '(?m)^set "PC_WAITER_ID=([^"\r\n]+)"\r?$') {
+      $ownerId = [string]$Matches[1]
+      if ($ownerId -cne $WaiterId -and $waiterById.ContainsKey($ownerId)) {
+        $ownerEntry = $waiterById[$ownerId]
+        $ownerState = if ($ownerEntry.Contains('state')) { [string]$ownerEntry['state'] } else { '' }
+        if ($ownerState -notin $script:TerminalStates) {
+          return [ordered]@{
+            Hold       = $true
+            Unreadable = $false
+            OwnerId    = $ownerId
+            OwnerState = $ownerState
+            Location   = $loc
+            Path       = $p
+            Reason     = "finished queue receipt in $loc/ is still owned by non-terminal waiter '$ownerId' (state=$ownerState)"
+            Error      = ''
+          }
+        }
+      }
+      continue
+    }
+
+    # Unowned finished receipt (no PC_WAITER_ID, e.g. an adopted existing queue bat):
+    # hold if another active dispatched waiter (queued/collecting/relaying) still references this queue_dir/bat_name.
+    foreach ($rw in @($RegistryWaiters)) {
+      if (-not ($rw -is [System.Collections.IDictionary])) { continue }
+      $rwId = if ($rw.Contains('id')) { [string]$rw['id'] } else { '' }
+      if ([string]::IsNullOrWhiteSpace($rwId) -or $rwId -ceq $WaiterId) { continue }
+      $rwState = if ($rw.Contains('state')) { [string]$rw['state'] } else { '' }
+      if ($rwState -notin @('queued', 'collecting', 'relaying')) { continue }
+      $rwQ = if ($rw.Contains('queue') -and ($rw['queue'] -is [System.Collections.IDictionary])) { $rw['queue'] } else { $null }
+      if ($null -eq $rwQ) { continue }
+      $rwQDir = if ($rwQ.Contains('queue_dir') -and -not [string]::IsNullOrWhiteSpace([string]$rwQ['queue_dir'])) { [string]$rwQ['queue_dir'] } else { 'queue' }
+      $rwBat = if ($rwQ.Contains('bat_name')) { [string]$rwQ['bat_name'] } else { '' }
+      $rwDispatchBat = if ($rwQ.Contains('dispatch_bat')) { [string]$rwQ['dispatch_bat'] } else { '' }
+      if ([string]::Equals($rwQDir, $QueueDirName, $pathCmp) -and
+          ([string]::Equals($rwBat, $BatName, $pathCmp) -or
+           (-not [string]::IsNullOrWhiteSpace($rwDispatchBat) -and [string]::Equals($rwDispatchBat, $BatName, $pathCmp)))) {
+        return [ordered]@{
+          Hold       = $true
+          Unreadable = $false
+          OwnerId    = $rwId
+          OwnerState = $rwState
+          Location   = $loc
+          Path       = $p
+          Reason     = "unowned finished queue receipt in $loc/ is still referenced by active waiter '$rwId' (state=$rwState)"
+          Error      = ''
+        }
+      }
+    }
+  }
+
+  return [ordered]@{ Hold = $false; Unreadable = $false; OwnerId = ''; OwnerState = ''; Location = ''; Path = ''; Reason = ''; Error = '' }
+}
+
 function ConvertTo-Crlf([string]$Text) {
   $norm = $Text -replace "`r`n", "`n" -replace "`r", "`n"
   if (-not $norm.EndsWith("`n")) { $norm += "`n" }
@@ -1716,6 +1826,25 @@ function Invoke-QueueStep {
     }
     $null = Write-WaiterEvent -Cfg $Cfg -Message "$labelVal adopted already-queued bat ($idVal): $batName (left untouched)" -IsDryRun:$IsDryRun
     return $true
+  }
+
+  # Issue 3517 (Artoo PR #3547): Pre-lock check so a waiter blocked by another non-terminal waiter's
+  # finished receipt in done/ or failed/ (or an unreadable receipt) holds cleanly before git fetch or DryRun.
+  $preDonePath = Join-Path (Join-Path $queueRoot 'done') $batName
+  $preFailedPath = Join-Path (Join-Path $queueRoot 'failed') $batName
+  if ((Test-Path -LiteralPath $preDonePath -PathType Leaf) -or (Test-Path -LiteralPath $preFailedPath -PathType Leaf)) {
+    $preReg = $null
+    $preLock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
+    try {
+      $preReg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
+    } finally {
+      $preLock.Dispose()
+    }
+    $preFin = Get-ProtectedFinishedQueueReceipt -QueueRoot $queueRoot -QueueDirName ([string]$q['queue_dir']) -BatName $batName -WaiterId $idVal -RegistryWaiters @($preReg['waiters'])
+    if ($preFin['Hold']) {
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $batName ($($preFin['Location'])): $($preFin['Reason']); leaving finished receipt untouched"
+      return $false
+    }
   }
 
   $pin = [string]$Waiter['pin']
@@ -1969,6 +2098,17 @@ function Invoke-QueueStep {
       return $true
     }
 
+    # Issue 3517 (Artoo PR #3547): Under the dispatch lock, hold reuse if done/ or failed/ still holds a
+    # finished receipt owned by a different non-terminal waiter (or referenced by one, or unreadable).
+    $finLock = Get-ProtectedFinishedQueueReceipt -QueueRoot $queueRoot -QueueDirName ([string]$q['queue_dir']) -BatName $batName -WaiterId $idVal -RegistryWaiters @($liveReg['waiters'])
+    if ($finLock['Hold']) {
+      if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
+        try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
+      }
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch under lock for $batName ($($finLock['Location'])): $($finLock['Reason']); leaving finished receipt untouched"
+      return $false
+    }
+
     # Immutable per-waiter launcher rule (Artoo #2): refuse to overwrite an existing launcher with different content.
     if ($null -ne $preparedBatText) {
       if (-not (Test-Path -LiteralPath $jobDirFull -PathType Container)) {
@@ -2022,6 +2162,16 @@ function Invoke-QueueStep {
           }
         }
       }
+    }
+
+    # Re-check finished receipts under lock right before clearing receipts or archiving done/ and failed/.
+    $finPreArchive = Get-ProtectedFinishedQueueReceipt -QueueRoot $queueRoot -QueueDirName ([string]$q['queue_dir']) -BatName $batName -WaiterId $idVal -RegistryWaiters @($liveReg['waiters'])
+    if ($finPreArchive['Hold']) {
+      if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
+        try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
+      }
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch under lock before archive for $batName ($($finPreArchive['Location'])): $($finPreArchive['Reason']); leaving finished receipt untouched"
+      return $false
     }
 
     # Clear stale receipt files for this waiter id before queueing a fresh run (never touching queue/*.bat).
