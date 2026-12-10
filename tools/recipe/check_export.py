@@ -577,6 +577,7 @@ def main():
             count['engine'] = count.get('engine', 0) + 1
             if fwd[0] > -.7: probs.append(f'{nm}: an engine exit must point aft')
             if not n.get('extras', {}).get('radius'): probs.append(f'{nm} has no extras.radius')
+            probs.extend(HP_CONTRACT.engine_metadata_problems(nm, n.get('extras') or {}))
         elif nm.startswith('hp_breach_'):
             count['breach'] = count.get('breach', 0) + 1; row['normal'] = [round(v, 3) for v in up]; ex = n.get('extras', {})
             sec, side = ex.get('section'), ex.get('side')

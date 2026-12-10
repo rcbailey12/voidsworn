@@ -595,7 +595,8 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
         c, s = math.cos(a), math.sin(a)
         r1 = rt + (r_exit - rt) * 0.55 ** 1.5 + t
         p.add('strut%d' % i, 'mount', 'sworn', rod((bl + r_exit * 0.25, br * 0.97 * c, br * 0.97 * s), (bl * 0.45, r1 * c, r1 * s), 0.045, 6))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.2, front=P((xf, 0, 0)), body_r=br)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r_exit + t * 1.2, front=P((xf, 0, 0)), body_r=br,
+                 shape='circle', width=2.0 * r_exit, height=2.0 * r_exit, aspect=1.0, recess=bl * 0.48, inner_r=rt)
     return p
 
 
@@ -1959,7 +1960,8 @@ def craft_drive(r_exit, body_len, bell_len=None, cowl_r=None, throat=0.55, reces
         a = 2 * math.pi * (i + 0.5) / 8 + ph
         st.append(_stud((xa, (rb + cr) / 2 * math.cos(a), (rb + cr) / 2 * math.sin(a)), (-1, 0, 0), r * 0.06))
     p.add('facestud', 'mount', 'sworn', _join(st))
-    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t * 1.1, front=P((body_len, 0, 0)), body_r=cr)
+    p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=r + t * 1.1, front=P((body_len, 0, 0)), body_r=cr,
+                 shape='circle', width=2.0 * r, height=2.0 * r, aspect=1.0, recess=bl * 0.48, inner_r=rt)
     return p
 
 

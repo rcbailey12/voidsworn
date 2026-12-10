@@ -110,8 +110,13 @@ func _jets() -> void:
 		s._rcs(fx)
 		var added: int = fx.pools["spr"].emitted + fx.pools["smk"].emitted - sprites
 		var ring_count: int = fx.pools["rng"].emitted - rings
-		var jets := 0 if faction in ["deathless", "chorus"] else (2 if faction == "ithar" else 4)
-		_check(added == jets and ring_count == (2 if faction == "deathless" else 0), faction + " uses its own correction effect")
+		if faction == "voidsworn":
+			# Issue 3140: Sunward recoil RCS routes through the unified twin-bore SH.RCS_JET emitter (zero legacy round sprites).
+			_check(added == 0 and ring_count == 0 and s.recoil_rcs_count == 2 and s._recoil_jets.size() == 2,
+				"voidsworn uses its own correction effect (unified twin-bore RCS_JET)")
+		else:
+			var jets := 0 if faction in ["deathless", "chorus"] else (2 if faction == "ithar" else 4)
+			_check(added == jets and ring_count == (2 if faction == "deathless" else 0), faction + " uses its own correction effect")
 		if faction in ["ithar", "chorus"]:
 			var gas := false
 			for data in [[glow, glow_start], [smoke, smoke_start]]:

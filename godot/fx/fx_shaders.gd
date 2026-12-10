@@ -434,6 +434,8 @@ render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shado
 """ + COMMON + WEAPON_MASKS.SPRITE + ("\nconst int SPR_NOVA_LEGACY = %d;\n" % SPR_NOVA_LEGACY) + """
 uniform float gate = 1.0;
 uniform bool hit_vent = false; // only the hull-local hit pool, never the death jet
+uniform float throat_mode = 0.0; // issue 3140: 1.0 for recessed Sunward furnace throat glow
+uniform float throat_burn = 0.0; // 0 parked banked coal-bed -> 1 full cruise furnace heart
 uniform sampler2D kit_flake : filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
@@ -498,7 +500,7 @@ void vertex() {
 		else if (k == 1) { flo = 8.0; }
 		else if (k == 22) { flo = 6.0; }
 		else if (k == 19 || k == 21 || k == 38) { flo = 4.5; }
-		else if (k == 4 || k == 11) { flo = 3.0; }
+		else if (k == 4 || k == 11) { flo = throat_mode > 0.5 ? 2.0 : 3.0; }
 		if (wet_drop) { flo = 3.0; }
 		bool own = fpx > flo;
 		bool glob = k == 15 || k == 39; // Bio globs and acid droplets have the same vertex motion and floor response.
@@ -640,7 +642,27 @@ void fragment() {
 		// the white centre can never add up to a general flash at the close cameras (60 and 26) with many engines on screen
 		float fl = flick(0.95 + 0.05 * vnoise(vec2(scene_t * 31.0, seed * 9.0)), scene_t, seed);
 		if (k == 11) { fl *= mix(cough(scene_t, seed), 0.7, fx_calm); }
-		add = (vCol.rgb * exp(-r * r * 4.0) + mix(vec3(1.0), vCol.rgb, 0.12) * exp(-r * r * 14.0) * 1.6) * I * fl;
+		vec3 std_add = (vCol.rgb * exp(-r * r * 4.0) + mix(vec3(1.0), vCol.rgb, 0.12) * exp(-r * r * 14.0) * 1.6) * I * fl;
+		if (throat_mode > 0.5) {
+			// Issue 3140: Sunward recessed coal-bed furnace throat (banked deep-amber coals when parked -> white-gold heart at cruise).
+			// Multi-stop thermal rings + subtle ribbed liner falloff; drops cleanly to zero inside the dark scorched iron lip.
+			float ang = atan(p.y, p.x);
+			float coal = fbm(p * 3.8 + vec2(seed * 7.3, -scene_t * mix(0.45, 2.6, throat_burn)));
+			float ribs = 0.88 + 0.12 * cos(r * 19.0 - 0.6) * (0.75 + 0.25 * cos(ang * 4.0 + seed * 6.283185));
+			float mask = 1.0 - smoothstep(0.62, 0.96, r);
+			float rim_drop = 1.0 - smoothstep(0.55, 0.92, r);
+			float heart = exp(-r * r * mix(8.5, 5.2, throat_burn));
+			float liner = exp(-r * r * 2.8) * mask * ribs * (0.76 + 0.36 * coal);
+			vec3 deep_coal = vec3(0.42, 0.09, 0.015);
+			vec3 ember_liner = vec3(0.96, 0.34, 0.05);
+			vec3 hot_amber = mix(vec3(1.0, 0.62, 0.16), vec3(1.0, 0.92, 0.72), throat_burn);
+			vec3 furnace = deep_coal * (liner * 0.95) + ember_liner * (liner * mix(0.85, 1.35, throat_burn)) + hot_amber * (heart * mix(0.95, 1.85, throat_burn));
+			alpha = clamp(rim_drop * 0.38 * (1.0 - throat_burn * 0.5), 0.0, 0.45);
+			base = vec3(0.05, 0.025, 0.015);
+			add = furnace * I * fl * rim_drop;
+		} else {
+			add = std_add;
+		}
 	} else if (k == 5) {
 		float f = (1.0 - t) * (1.0 - t) * I;
 		add = vec3(1.0, 0.6, 0.25) * exp(-r * r * 6.0) * f + vec3(exp(-r * r * 30.0)) * f + vec3(1.0, 0.7, 0.4) * star * f * 0.6;
@@ -732,7 +754,8 @@ void fragment() {
 	add *= win * win;
 #ifdef SOFT
 	float scene_z = -scene_view_pos(SCREEN_UV, INV_PROJECTION_MATRIX).z;
-	float soft = clamp((scene_z - vDepth) / 0.6, 0.0, 1.0);
+	float soft = clamp((scene_z - vDepth) / mix(0.6, 0.08, throat_mode), 0.0, 1.0);
+	soft = mix(soft, max(soft, 0.38), throat_mode);
 	add *= soft;
 	alpha *= soft;
 #endif
@@ -1562,7 +1585,33 @@ void fragment() {
 			}
 			float sputter = k == 3 ? mix(cough(scene_t - s * 0.2, seed), 0.8, fx_calm) : 1.0;
 			float plume_end = 1.0 - smoothstep(0.72, 1.0, s);
-			colour = (core_col * inner_core * 1.65 + tint * mid_stream * (0.75 + 0.45 * flow_fast) + wash_col * outer_wash * 0.95) * sputter * plume_end;
+			if (pstyle == 0) {
+				// Issue 3140: Sunward forged-iron combustion plume:
+				// hot white-gold inner shock core -> molten forge-orange combustion sheath -> ember-red taper -> cooling soot tip.
+				float s_core = clamp(s * 1.45, 0.0, 1.0);
+				float sun_bell = smoothstep(0.0, 0.05 + x * 0.22, s) * (1.0 - smoothstep(0.76, 0.98, x));
+				float shock_wave = spow(0.5 + 0.5 * sin(s * 34.0 - scene_t * 16.0 + seed * 4.0), 4.0);
+				float diamonds = 0.72 + 0.65 * shock_wave * (1.0 - s_core);
+				float c_w = mix(0.28, 0.05, spow(s_core, 0.68));
+				float xsc = x / max(c_w, 0.04);
+				float sun_core = exp(-xsc * xsc * 2.8) * spow(1.0 - s_core, 1.35) * sun_bell * mix(1.0, diamonds, 1.0 - fx_calm * 0.72) * (0.78 + 0.52 * tk);
+				float m_w = mix(0.52, 0.14, spow(s, 0.78));
+				float xsm = x / max(m_w, 0.06);
+				float sun_sheath = exp(-xsm * xsm * 2.5) * spow(1.0 - s, 1.15) * (0.62 + 0.52 * flow_fast) * smoothstep(0.14, 0.66, turbulence + 0.24) * sun_bell;
+				float e_w = mix(0.78, 0.28, spow(s, 0.88));
+				float xse = x / max(e_w, 0.10);
+				float sun_ember = exp(-xse * xse * 2.8) * spow(1.0 - s, 1.05) * (0.52 + 0.48 * flow_slow) * sun_bell * (0.42 + 0.30 * tk);
+				float soot_tip = smoothstep(0.56, 0.96, s);
+				float cool_end = 1.0 - smoothstep(0.68, 1.0, s);
+				vec3 forge_orange = mix(tint, vec3(1.0, 0.44, 0.08), 0.52);
+				vec3 ember_red = mix(wash_col, vec3(0.68, 0.13, 0.025), 0.55);
+				vec3 tip_soot = vec3(0.16, 0.04, 0.015);
+				vec3 sheath_col = mix(forge_orange, ember_red, smoothstep(0.22, 0.74, s));
+				vec3 outer_col = mix(ember_red, tip_soot, soot_tip);
+				colour = (core_col * sun_core * 1.75 + sheath_col * sun_sheath * 1.05 + outer_col * sun_ember * 0.88) * sputter * cool_end;
+			} else {
+				colour = (core_col * inner_core * 1.65 + tint * mid_stream * (0.75 + 0.45 * flow_fast) + wash_col * outer_wash * 0.95) * sputter * plume_end;
+			}
 		} else if (k == 0 || k == 3) {
 			// One-shot light shafts and tethers keep the original ribbon profile and lifetime envelope.
 			float turbulence = fbm(vec2(s * 9.0 - age * 8.0, vSide * 3.0 + seed));
@@ -1631,6 +1680,7 @@ instance uniform float alpha_k = 1.0;
 instance uniform float jet_seed = 0.0;
 instance uniform vec3 core_col = vec3(1.0, 0.96, 0.88);
 instance uniform vec3 wash_col = vec3(0.85, 0.9, 1.0);
+instance uniform float bore_split = 0.0; // issue 3140: 1.0 for Sunward twin-bore compressed-gas RCS blocks
 varying vec2 vUv;
 void vertex() {
 	vec3 origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -1650,7 +1700,9 @@ void vertex() {
 	} else {
 		float ext = jet_len;
 		if (kind == 0) {
-			ext = jet_len * (0.62 + 0.48 * smoothstep(0.0, 0.22, u)) * (1.0 - 0.14 * u);
+			float ext_std = jet_len * (0.62 + 0.48 * smoothstep(0.0, 0.22, u)) * (1.0 - 0.14 * u);
+			float ext_twin = jet_len * (0.72 + 0.36 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
+			ext = mix(ext_std, ext_twin, bore_split);
 		} else if (kind == 1) {
 			ext = jet_len * 0.72;
 		} else {
@@ -1667,8 +1719,9 @@ void vertex() {
 		float px1 = max(px_world(1.0, depth, PROJECTION_MATRIX), frame_world(1.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y));
 		float w = w_root;
 		if (kind == 0) {
-			w = mix(w_root, w_tip * (1.0 + 0.32 * u), spow(s, 0.85));
-			w = max(w, mix(4.0, 9.5, s) * px1);
+			float w_std = max(mix(w_root, w_tip * (1.0 + 0.32 * u), spow(s, 0.85)), mix(4.0, 9.5, s) * px1);
+			float w_twin = max(mix(w_root, w_tip * (1.0 + 0.22 * u), spow(s, 0.9)), mix(3.2, 6.2, s) * px1);
+			w = mix(w_std, w_twin, bore_split);
 		} else if (kind == 1) {
 			w = mix(w_root * 0.85, w_tip * 0.45, s);
 			w = max(w, 6.0 * px1);
@@ -1697,7 +1750,19 @@ void fragment() {
 		float wash_r = x / mix(0.72, 0.96, s);
 		float wash = exp(-wash_r * wash_r * 2.6) * tip_out * root_in * (0.55 + 0.65 * turb);
 		float env = spow(1.0 - u, 1.65);
-		col = (core_col * core * 2.1 + wash_col * wash * 1.15) * env;
+		vec3 cone_col = (core_col * core * 2.1 + wash_col * wash * 1.15) * env;
+		// Issue 3140: Sunward twin-bore compressed-gas RCS: two crisp parallel high-pressure jet bores
+		// emerging from the twin-bore thruster block with a brief cream-white throat kick + tight industrial steam.
+		float bore_sep = mix(0.36, 0.14, smoothstep(0.05, 0.65, s));
+		float yb = abs(abs(vUv.y * 2.0) - bore_sep);
+		float twin_core_r = yb / mix(0.16, 0.07, spow(s, 0.65));
+		float twin_kick = spow(1.0 - clamp(u * 2.2, 0.0, 1.0), 1.4);
+		float twin_core = exp(-twin_core_r * twin_core_r * 2.8) * spow(1.0 - clamp(s * 2.4, 0.0, 1.0), 1.4) * root_in * (0.45 + 0.85 * twin_kick);
+		float twin_steam_r = yb / mix(0.30, 0.72, spow(s, 0.8));
+		float twin_steam = exp(-twin_steam_r * twin_steam_r * 2.6) * spow(1.0 - s, 1.55) * root_in * (0.42 + 0.68 * turb);
+		float twin_env = spow(1.0 - u, 1.9);
+		vec3 twin_col = (core_col * twin_core * 1.45 + wash_col * twin_steam * 0.72) * twin_env;
+		col = mix(cone_col, twin_col, bore_split);
 	} else if (kind == 1) {
 		// Glasswrights: prismatic crystal vane shimmer, no white cold gas.
 		float diamond = exp(-abs(s - 0.22) * 5.5 - x * 6.5);

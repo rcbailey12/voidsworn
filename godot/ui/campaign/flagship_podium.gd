@@ -168,23 +168,49 @@ func _light_engines(view: Ship) -> void:
 	# A4 glows sit at the authored engine exits, never on a fin or on an edited hull material.
 	# Legacy hulls keep the battle renderer's stern glows.
 	view.set_fallback_drive(DRIVE_LEVEL)
+	if not _place_nozzle_glows(view, false):
+		return
+	for engine: Sprite3D in view.engines:
+		engine.hide()
+
+
+func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 	var nozzles := view.hull.find_children("hp_eng*", "Node3D", true, false)
 	if nozzles.is_empty() or view.engines.is_empty():
-		return
+		return false
 	var template: Sprite3D = view.engines[0]
+	var sunward: bool = view.fac == "voidsworn"
 	for node in nozzles:
 		var nozzle := node as Node3D
 		var glow := template.duplicate() as Sprite3D
 		glow.name = "EngineGlow_" + str(nozzle.name)
 		var out := -nozzle.global_basis.z
+		var k := out.length()
+		var out_dir := out / k if k > 1e-6 else Vector3(-1.0, 0.0, 0.0)
 		var extras: Dictionary = nozzle.get_meta("extras", {})
-		var radius := float(extras.get("radius", nozzle.get_meta("radius", 0.0))) * out.length()
-		var diameter := clampf(radius * 2.8, view.L * 0.032, view.L * 0.09)
-		glow.pixel_size = diameter / float(glow.texture.get_width())
-		view.add_child(glow)
-		glow.global_position = nozzle.global_position + out.normalized() * diameter * 0.10
-	for engine: Sprite3D in view.engines:
-		engine.hide()
+		var radius := float(extras.get("radius", nozzle.get_meta("radius", 0.0))) * k
+		if sunward:
+			# Issue 3140: recessed deep-amber coal-bed furnace throat inside the bell (strictly inside the dark iron rim,
+			# never a white HDR stern flare in podium or shipyard gantry views).
+			var inner_r := float(extras.get("inner_r", nozzle.get_meta("inner_r", 0.0))) * k
+			if inner_r <= 0.0:
+				inner_r = radius * 0.50
+			var recess := float(extras.get("recess", nozzle.get_meta("recess", -1.0))) * k if (extras.has("recess") or nozzle.has_meta("recess")) else radius * 0.44
+			var diameter := clampf(inner_r * 1.9, view.L * 0.016, minf(radius * 1.48, view.L * 0.062) if radius > 0.0 else view.L * 0.036)
+			glow.pixel_size = diameter / float(glow.texture.get_width())
+			glow.modulate = Color(0.88, 0.30, 0.06, 0.62) if sunward_bay else Color(0.95, 0.36, 0.08, 0.72)
+			glow.render_priority = 0
+			glow.visible = true
+			view.add_child(glow)
+			var inset := minf(recess * 0.40, view.L * 0.012) if radius > 0.0 else 0.0
+			glow.global_position = nozzle.global_position - out_dir * inset
+		else:
+			var diameter := clampf(radius * 2.8, view.L * 0.032, view.L * 0.09)
+			glow.pixel_size = diameter / float(glow.texture.get_width())
+			glow.visible = true
+			view.add_child(glow)
+			glow.global_position = nozzle.global_position + out_dir * diameter * 0.10
+	return true
 
 
 func _show_silhouette(hull_code: String, accent: Color) -> void:
@@ -259,6 +285,9 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	view.fx_engines = true
 	for glow: Sprite3D in view.engines:
 		glow.hide()
+	if fac == "voidsworn":
+		# Issue 3140: banked deep-amber coal-bed inside Sunward bells in the yard (zero white flare, no gray interior).
+		_place_nozzle_glows(view, true)
 	_bounds = _mesh_bounds(view)
 	_pivot.rotation_degrees.y = GANTRY_YAW
 	var L = float(view.L)

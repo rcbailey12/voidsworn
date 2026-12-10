@@ -934,6 +934,13 @@ class Kit:
                        pos=tuple(p), aim=(180.0, 0.0), src=src, note=note, exit=tuple(p), radius=rad, inv=[inv] if isinstance(inv, str) else list(inv))
         if ((kw or {}).get('craft') or part.fit.get('rectangular_exit')) and 'w' in part.fit and 'h' in part.fit:
             feature['aperture'] = [part.fit['w'], part.fit['h']]
+        if 'shape' in part.fit:
+            feature['shape'] = str(part.fit['shape'])
+        elif feature.get('aperture'):
+            feature['shape'] = 'rect'
+        for key in ('width', 'height', 'aspect', 'recess', 'inner_r'):
+            if key in part.fit:
+                feature[key] = float(part.fit[key])
         self.features.append(feature)
 
     def tube(self, fid, pos, r, depth, hood=0.0, grille=False, src='picture', note='', inv=(), what='front tube', bands=2, yaw=0.0, pitch=0.0):

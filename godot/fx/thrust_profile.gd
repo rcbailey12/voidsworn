@@ -21,9 +21,9 @@ const DEFAULT := {"style": "gas", "tint": Color(0.85, 0.88, 0.95), "ign": 1.0, "
 	"speed": 1.0, "sparks": 0, "jitter": 0.0, "drive_pulse": 0.0}
 
 const TABLE := {
-	# Sunward Crusade: heavy industrial inertia, a clear spool-up lag, chunky white compressed-gas puffs, radiator pulse
-	"voidsworn": {"style": "gas", "tint": Color(0.96, 0.95, 0.92), "ign": 1.6, "size": 1.35, "life": 1.35, "spread": 6.5,
-		"speed": 0.8, "drive_pulse": 0.18},
+	# Sunward Crusade: heavy industrial inertia, clear spool-up lag, compact twin-bore compressed-gas puffs, radiator pulse
+	"voidsworn": {"style": "gas", "tint": Color(0.96, 0.92, 0.86), "ign": 1.6, "size": 0.72, "life": 0.72, "spread": 3.4,
+		"speed": 1.15, "drive_pulse": 0.18},
 	# Meridian Directorate: crisp blue-white, computer-timed, tidy and short; no wasted rattle
 	"hegemony": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.6, "spread": 3.0,
 		"speed": 1.25},
@@ -75,8 +75,9 @@ static func palette(faction: String) -> Dictionary:
 			var core: Color = eng.lerp(Color.WHITE, 0.62)
 			var wash: Color = eng.lerp(Color.WHITE, 0.28)
 			if fid == "voidsworn" and acc is Color:
-				core = (acc as Color).lerp(Color(1.0, 0.94, 0.86), 0.45)
-				wash = eng.lerp(acc as Color, 0.52)
+				# Issue 3140: Sunward twin-bore RCS uses a brief cream-white throat kick + dissipating warm industrial steam.
+				core = eng.lerp(Color(1.0, 0.95, 0.86), 0.78)
+				wash = (acc as Color).lerp(Color(0.84, 0.76, 0.66), 0.65)
 			elif fid == "corsair" and acc is Color:
 				core = eng.lerp(Color(1.0, 0.92, 0.78), 0.5)
 				wash = eng.lerp(acc as Color, 0.25)

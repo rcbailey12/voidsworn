@@ -15,7 +15,8 @@ TYPES = (
          required='at least one per weapon slot of data.js (slot order), as many as the hull has barrels'),
     dict(kind='engine', pattern=r'hp_eng_(\d+)',
          what='engine exit', axes='-Z out of the bell along the plume (aft), +Y ship up',
-         extras=('kind', 'radius', 'engine'), required='at least one on every ship that has an engine'),
+         extras=('kind', 'radius', 'engine', 'shape', 'width', 'height', 'aspect', 'recess', 'inner_r', 'aperture'),
+         required='at least one on every ship that has an engine'),
     dict(kind='bay', pattern=r'hp_bay_(\d+)',
          what='hangar mouth and launch point', axes='-Z out of the mouth along the launch direction, +Y ship up',
          extras=('kind', 'hangar'), required='at least one when data.js gives the ship a hangar'),
@@ -55,8 +56,97 @@ FACTION_ALIAS = {
     'ithar': 'ithar', 'glasswrights': 'ithar', 'the glasswrights': 'ithar',
     'deathless': 'deathless', 'eclipse': 'deathless', 'the eclipse': 'deathless',
     'chorus': 'chorus', 'the chorus': 'chorus',
-    'hegemony': 'hegemony', 'hegemony navy': 'hegemony',
+    'hegemony': 'hegemony', 'hegemony navy': 'hegemony', 'meridian': 'hegemony', 'meridian directorate': 'hegemony',
 }
+
+# Issue 3140: physical engine nozzle shapes carried on hp_eng_* extras so Godot fits throat glows and plumes
+# to each faction's real geometry instead of circular billboard approximations.
+ENGINE_SHAPES = {
+    'voidsworn': 'circle',
+    'corsair': 'circle',
+    'hegemony': 'rect',
+    'deathless': 'ring',
+    'ithar': 'optic',
+    'chorus': 'vent',
+}
+VALID_ENGINE_SHAPES = tuple(sorted(set(ENGINE_SHAPES.values())))
+ENGINE_META_KEYS = ('shape', 'width', 'height', 'aspect', 'recess', 'inner_r')
+
+
+def engine_shape(faction):
+    """Canonical physical engine nozzle shape for a faction: circle, rect, ring, optic, or vent."""
+    return ENGINE_SHAPES.get(faction_key(faction), 'circle')
+
+
+def engine_nozzle_extras(entry, faction):
+    """Build hp_eng_* node extras from a recipe engine record, keeping full compatibility with aperture/radius."""
+    radius = float(entry['radius'])
+    ex = dict(kind='engine', radius=radius, engine=entry['name'])
+    aperture = entry.get('aperture')
+    if aperture is not None:
+        ex['aperture'] = [float(v) for v in aperture]
+    raw_shape = entry.get('shape')
+    shape = str(raw_shape).strip().lower() if raw_shape else ('rect' if aperture is not None else engine_shape(faction))
+    if shape not in VALID_ENGINE_SHAPES:
+        raise ValueError(f'engine {entry.get("name", "?")}: unknown nozzle shape {shape!r} (valid: {", ".join(VALID_ENGINE_SHAPES)})')
+    ex['shape'] = shape
+    if 'width' in entry and entry['width'] is not None:
+        width = float(entry['width'])
+    elif aperture is not None and len(aperture) >= 2:
+        width = float(aperture[0])
+    else:
+        width = 2.0 * radius
+    if 'height' in entry and entry['height'] is not None:
+        height = float(entry['height'])
+    elif aperture is not None and len(aperture) >= 2:
+        height = float(aperture[1])
+    else:
+        height = 2.0 * radius
+    if 'aspect' in entry and entry['aspect'] is not None:
+        aspect = float(entry['aspect'])
+    else:
+        aspect = width / max(height, 1e-6)
+    if 'recess' in entry and entry['recess'] is not None:
+        recess = float(entry['recess'])
+    else:
+        recess = radius * (0.25 if shape in ('optic', 'vent') else 0.44)
+    if 'inner_r' in entry and entry['inner_r'] is not None:
+        inner_r = float(entry['inner_r'])
+    else:
+        inner_r = min(width, height) * 0.45 if shape == 'rect' else radius * 0.50
+    ex['width'] = round(width, 6)
+    ex['height'] = round(height, 6)
+    ex['aspect'] = round(aspect, 6)
+    ex['recess'] = round(recess, 6)
+    ex['inner_r'] = round(inner_r, 6)
+    return ex
+
+
+def engine_metadata_problems(name, extras):
+    """Validate optional issue 3140 nozzle geometry extras when present on an hp_eng_* node (legacy exports pass)."""
+    probs = []
+    if 'shape' in extras:
+        shape = str(extras.get('shape', '')).strip().lower()
+        if shape not in VALID_ENGINE_SHAPES:
+            probs.append(f'{name}: extras.shape is {extras.get("shape")!r}, not one of {", ".join(VALID_ENGINE_SHAPES)}')
+    for key in ('width', 'height', 'aspect', 'inner_r'):
+        if key in extras:
+            try:
+                val = float(extras[key])
+            except (TypeError, ValueError):
+                probs.append(f'{name}: extras.{key} is not a number ({extras[key]!r})')
+                continue
+            if not (val > 0.0):
+                probs.append(f'{name}: extras.{key} must be positive ({val})')
+    if 'recess' in extras:
+        try:
+            rec = float(extras['recess'])
+        except (TypeError, ValueError):
+            probs.append(f'{name}: extras.recess is not a number ({extras["recess"]!r})')
+        else:
+            if rec < 0.0:
+                probs.append(f'{name}: extras.recess must be non-negative ({rec})')
+    return probs
 
 # The faction theme on top of the class base (factions.md, each faction sheet's "How it breaks"). These are the only
 # adjustments; everything else is the base count.

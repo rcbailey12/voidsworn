@@ -174,6 +174,15 @@ def to_recipe(K, ship):
             engine = dict(name=f['id'], pos=P(f['exit']), dir=[-1.0, 0.0, 0.0], radius=float(f['radius']) * s)
             if 'aperture' in f:
                 engine['aperture'] = [float(size) * s for size in f['aperture']]
+            if 'shape' in f:
+                engine['shape'] = str(f['shape'])
+            for key in ('width', 'height', 'recess', 'inner_r'):
+                if key in f:
+                    engine[key] = float(f[key]) * s
+            if 'aspect' in f:
+                engine['aspect'] = float(f['aspect'])
+            elif 'width' in engine and 'height' in engine and engine['height'] > 0.0:
+                engine['aspect'] = engine['width'] / engine['height']
             hp['engines'].append(engine)
     # the sheet's own hard points: core, breach anchors, braking and boarding origins, bays
     pts = []

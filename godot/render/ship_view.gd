@@ -1012,11 +1012,14 @@ func _engines() -> void:
 
 # The campaign token flies as a parent formation and feeds its burn here directly.
 func set_fallback_drive(burn: float) -> void:
-	var level := lerpf(PILOT_GLOW, 1.0, clampf(burn, 0.0, 1.0))
+	var b := clampf(burn, 0.0, 1.0)
+	var level := lerpf(PILOT_GLOW, 1.0, b)
+	# Issue 3140: parked Sunward hulls never show detached floating fallback stern dots.
+	var parked_sunward := fac == "voidsworn" and b <= 0.01
 	for e: Sprite3D in engines:
-		e.visible = not fx_engines and not dead
+		e.visible = not fx_engines and not dead and not parked_sunward
 		e.pixel_size = L * 0.0014 * level
-		e.modulate.a = level
+		e.modulate.a = 0.0 if parked_sunward else level
 
 
 static var _gt: Texture2D = null
@@ -3327,7 +3330,42 @@ static func _rcs_jet_mat(kind: int) -> ShaderMaterial:
 	return mat
 
 
-# Issue 2042: shared directional RCS cone-jet builder (hot core, soft wash, quick fade) tinted from faction_looks.json.
+# Issue 3140: shared RCS sizing contract for movement turns (_puff) and weapon/hit recoil (fx_ship._rcs).
+static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, active_move: bool,
+		mk := 0.0, esc := 0.0, use_glide := false, rough := 1.0) -> Dictionary:
+	var fid := fac_id.to_lower()
+	var prof: Dictionary = THRUST.of(fid)
+	var style := str(prof.get("style", "gas"))
+	var k := maxf(strength, lerpf(strength, 0.6, esc))
+	var fk := float(prof.get("size", 1.0)) * rough
+	var jet_len := clampf(hull_len * lerpf(0.16, 0.24, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if use_glide else 1.4,
+		maxf(lerpf(4.8, 7.6, mk), PUFF_MIN_ESCORT * 1.4) * maxf(fk, 1.0)) * (0.65 + 0.35 * k)
+	if not active_move:
+		jet_len *= 0.55
+	var w_root := jet_len * (0.20 if style == "gas" else 0.28)
+	var w_tip := jet_len * (0.58 if style == "gas" else (0.34 if style == "glint" else 0.52))
+	var alpha := minf(0.88 * k + esc * 0.16, 1.15)
+	if style == "pulse":
+		alpha = minf(0.68 * k + 0.22, 0.95)
+	elif style == "ripple":
+		alpha = minf(0.45 * k + 0.16, 0.65)
+	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if use_glide else 0.22
+	var life := base_life * float(prof.get("life", 1.0)) * rough
+	if style == "glint":
+		life = 0.16 * float(prof.get("life", 1.0))
+	var bore_split := 0.0
+	if fid == "voidsworn":
+		# Compact high-pressure twin-bore compressed-gas jet anchored to the physical twin-bore thruster block.
+		jet_len = minf(jet_len, maxf(hull_len * 0.13, 1.25))
+		w_root = jet_len * 0.22
+		w_tip = jet_len * 0.36
+		alpha = minf(0.76 * k + esc * 0.10, 0.92)
+		bore_split = 1.0
+	return {"len": jet_len, "w_root": w_root, "w_tip": w_tip, "alpha": alpha, "life": life,
+		"style": style, "bore_split": bore_split, "fk": fk, "k": k}
+
+
+# Issue 2042 / 3140: shared directional RCS cone-jet builder (hot core, soft wash, quick fade; Sunward twin-bore split) tinted from faction_looks.json.
 static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
 	var pal: Dictionary = THRUST.palette(fac_id)
 	var core: Color = pal["core"]
@@ -3346,6 +3384,7 @@ static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: f
 	mi.set_instance_shader_parameter("jet_seed", seed_val)
 	mi.set_instance_shader_parameter("core_col", Vector3(core.r, core.g, core.b))
 	mi.set_instance_shader_parameter("wash_col", Vector3(wash.r, wash.g, wash.b))
+	mi.set_instance_shader_parameter("bore_split", 1.0 if fac_id.to_lower() == "voidsworn" else 0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 16.0
 	return mi
@@ -3369,23 +3408,17 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var at := motion * nozzle
 	# issue 1581: an escort's movement jets read at r 170: a floor on their strength, brighter and bigger at the nozzle
 	var esc := (1.0 - clampf(mass, 0.0, 1.0)) if glide else 0.0
-	k = maxf(k, lerpf(k, 0.6, esc))
 	# issue 1582: the faction's jet (fx/thrust_profile.gd): its gas or light, size, life, spread and roughness
 	var jit := float(tp.get("jitter", 0.0))
 	var rough := 1.0 + jit * (_jet_rng.randf() * 2.0 - 1.0)
 	var mk := clampf(mass / MASS_MAX, 0.0, 1.0) if glide else 0.0
-	var fk := float(tp.get("size", 1.0)) * rough
-	var jet_len := clampf(L * lerpf(0.16, 0.24, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
-		maxf(lerpf(4.8, 7.6, mk), PUFF_MIN_ESCORT * 1.4) * maxf(fk, 1.0)) * (0.65 + 0.35 * k)
-	if path_dur <= 0.0:  # station-keeping puffs are smaller than a movement jet
-		jet_len *= 0.55
-	var w_root := jet_len * (0.20 if style == "gas" else 0.28)
-	var w_tip := jet_len * (0.58 if style == "gas" else (0.34 if style == "glint" else 0.52))
-	var alpha := minf(0.88 * k + esc * 0.16, 1.15)
-	if style == "pulse":
-		alpha = minf(0.68 * k + 0.22, 0.95)
-	elif style == "ripple":
-		alpha = minf(0.45 * k + 0.16, 0.65)
+	var spec := rcs_jet_spec(fac, L, k, path_dur > 0.0, mk, esc, glide, rough)
+	var jet_len: float = float(spec["len"])
+	var w_root: float = float(spec["w_root"])
+	var w_tip: float = float(spec["w_tip"])
+	var alpha: float = float(spec["alpha"])
+	var fk: float = float(spec["fk"])
+	k = float(spec["k"])
 	var jet_dir := (motion.basis * dir).normalized()
 	var vw: Vector3 = global_transform.basis.orthonormalized() * jet_dir
 	var seed_val := _jet_rng.randf()
@@ -3393,11 +3426,8 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	mi.top_level = true
 	add_child(mi)
 	mi.global_position = to_global(at)
-	# Issue 2042: short, crisp directional fade anchored to the live nozzle (no floating string of dots).
-	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if glide else 0.22
-	var life := base_life * float(tp.get("life", 1.0)) * rough
-	if style == "glint":
-		life = 0.16 * float(tp.get("life", 1.0))
+	# Issue 2042 / 3140: short, crisp directional fade anchored to the live nozzle (no floating string of dots).
+	var life: float = float(spec["life"])
 	var entry := {"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
 		"nozzle": nozzle, "out": dir}
 	puffs.append(entry)

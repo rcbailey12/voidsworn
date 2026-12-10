@@ -1,0 +1,339 @@
+extends SceneTree
+# Issue 3140 (Refs #3245): Sunward thrusters, recessed furnace engine insides, unified twin-bore RCS,
+# shared hp_eng nozzle metadata contract, and non-Sunward regression guard (headless).
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const SH := preload("res://fx/fx_shaders.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const SV := preload("res://render/ship_view.gd")
+const TP := preload("res://fx/thrust_profile.gd")
+const PODIUM := preload("res://ui/campaign/flagship_podium.gd")
+
+var failures := 0
+var checks := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "thruster_nozzle_3140_check")
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _check(ok: bool, msg: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		printerr("FAIL: " + msg)
+	else:
+		print("  ok: " + msg)
+
+
+func _box_mesh(size: Vector3) -> ArrayMesh:
+	var bm := BoxMesh.new()
+	bm.size = size
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bm.get_mesh_arrays())
+	return am
+
+
+func _build_fixture_ship(world: Node3D, fx: FX, sid: String, faction: String, hull_len: float,
+		bell_specs: Array, include_rcs := true) -> Dictionary:
+	var body := Node3D.new()
+	body.name = "fixture_" + sid
+	world.add_child(body)
+	var hull_root := Node3D.new()
+	hull_root.name = "hull"
+	hull_root.scale = Vector3.ONE * hull_len
+	body.add_child(hull_root)
+	var mi := MeshInstance3D.new()
+	mi.name = "hull_mesh"
+	mi.mesh = _box_mesh(Vector3(1.0, 0.24, 0.34))
+	hull_root.add_child(mi)
+	for i in bell_specs.size():
+		var spec: Dictionary = bell_specs[i]
+		var hp := Node3D.new()
+		hp.name = "hp_eng_%d" % i
+		hp.position = spec["pos"]
+		# Local -Z points aft along -X (+90 deg yaw about +Y rotates -Z -> -X).
+		hp.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		if spec.has("extras"):
+			hp.set_meta("extras", spec["extras"])
+		if spec.has("radius"):
+			hp.set_meta("radius", spec["radius"])
+		hull_root.add_child(hp)
+	if include_rcs:
+		for i in 2:
+			var sgn := -1.0 if i == 0 else 1.0
+			var rcs := Node3D.new()
+			rcs.name = "hp_rcs_%d" % i
+			rcs.position = Vector3(0.30, 0.02, sgn * 0.17)
+			rcs.set_meta("extras", {"kind": "rcs", "side": "P" if sgn < 0.0 else "S"})
+			hull_root.add_child(rcs)
+	fx.add_ship(sid, body, {"faction": faction, "cls": "Cruiser" if hull_len < 18.0 else "Battleship",
+		"size": 1.0, "meshes": [mi], "shielded": faction in ["voidsworn", "hegemony", "corsair", "ithar"]})
+	return {"body": body, "ship": fx.ships[sid]}
+
+
+func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
+	# 1A. Fresh Sunward V16_37 export carrying full hp_eng_* nozzle geometry extras.
+	var sun_specs := [
+		{"pos": Vector3(-0.5, 0.0, -0.08), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
+			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
+		{"pos": Vector3(-0.5, 0.0, 0.08), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
+			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
+	]
+	var rec_sun := _build_fixture_ship(world, fx, "v16_explicit", "voidsworn", 14.5, sun_specs)
+	var s_sun = rec_sun["ship"]
+	_check(s_sun.hull.nozzles_from_kit and s_sun.hull.nozzles.size() == 2,
+		"_kit_nozzles parses explicit Sunward hp_eng_* metadata")
+	var nz0: Dictionary = s_sun.hull.nozzles[0]
+	_check(String(nz0["shape"]) == "circle"
+		and is_equal_approx(float(nz0["r"]), 0.055 * 14.5)
+		and is_equal_approx(float(nz0["width"]), 0.10 * 14.5)
+		and is_equal_approx(float(nz0["height"]), 0.10 * 14.5)
+		and is_equal_approx(float(nz0["aspect"]), 1.0)
+		and is_equal_approx(float(nz0["recess"]), 0.026 * 14.5)
+		and is_equal_approx(float(nz0["inner_r"]), 0.0275 * 14.5),
+		"_kit_nozzles scales radius/width/height/recess/inner_r by hull scale and keeps aspect dimensionless")
+
+	# 1B. Backwards-compatible fallback when an already-installed GLB carries only radius.
+	var legacy_specs := [
+		{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.06}},
+	]
+	var rec_leg := _build_fixture_ship(world, fx, "v17_legacy_glb", "voidsworn", 21.0, legacy_specs)
+	var nz_leg: Dictionary = rec_leg["ship"].hull.nozzles[0]
+	var r_leg: float = 0.06 * 21.0
+	_check(String(nz_leg["shape"]) == "circle"
+		and is_equal_approx(float(nz_leg["width"]), r_leg * 2.0)
+		and is_equal_approx(float(nz_leg["height"]), r_leg * 2.0)
+		and is_equal_approx(float(nz_leg["aspect"]), 1.0)
+		and is_equal_approx(float(nz_leg["recess"]), r_leg * 0.44)
+		and is_equal_approx(float(nz_leg["inner_r"]), r_leg * 0.50),
+		"_kit_nozzles infers circle shape, recess and inner_r cleanly on installed radius-only GLBs")
+
+	# 1C. Meridian rectangular aperture compatibility.
+	var rect_specs := [
+		{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.04, "aperture": [0.09, 0.03]}},
+	]
+	var rec_rect := _build_fixture_ship(world, fx, "h9_aperture", "hegemony", 14.5, rect_specs)
+	var nz_rect: Dictionary = rec_rect["ship"].hull.nozzles[0]
+	_check(String(nz_rect["shape"]) == "rect"
+		and is_equal_approx(float(nz_rect["width"]), 0.09 * 14.5)
+		and is_equal_approx(float(nz_rect["height"]), 0.03 * 14.5)
+		and is_equal_approx(float(nz_rect["aspect"]), 3.0)
+		and nz_rect.has("aperture"),
+		"_kit_nozzles stays 100% compatible with Meridian aperture extras and infers rect shape")
+
+	for sid in ["v16_explicit", "v17_legacy_glb", "h9_aperture"]:
+		fx.remove_ship(sid)
+	for rec in [rec_sun, rec_leg, rec_rect]:
+		(rec["body"] as Node).free()
+
+
+func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
+	# Shader contracts for recessed furnace throat and multi-stop forged-iron combustion plume.
+	_check(SH.SPRITE.contains("uniform float throat_mode") and SH.SPRITE.contains("uniform float throat_burn")
+		and SH.SPRITE.contains("deep_coal") and SH.SPRITE.contains("ember_liner") and SH.SPRITE.contains("rim_drop"),
+		"SH.SPRITE carries recessed Sunward furnace throat multi-stop coal-bed glow and dark rim dropoff")
+	_check(SH.RIBBON.contains("if (pstyle == 0)") and SH.RIBBON.contains("forge_orange")
+		and SH.RIBBON.contains("ember_red") and SH.RIBBON.contains("tip_soot") and SH.RIBBON.contains("sun_core"),
+		"SH.RIBBON carries Sunward 4-stop forged-iron combustion plume (white-gold -> orange -> ember -> soot)")
+
+	var specs := [
+		{"pos": Vector3(-0.5, 0.0, -0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
+			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
+		{"pos": Vector3(-0.5, 0.0, 0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
+			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
+	]
+	var rec := _build_fixture_ship(world, fx, "v16_pilot", "voidsworn", 14.5, specs)
+	var s = rec["ship"]
+
+	# Layout invariants: recessed inside the bell, zero r*5.0 corona, bounded inside bell diameter.
+	_check(s._sunward_nozzle_layout.size() == 2, "Sunward builds nozzle layout records for every bell")
+	var lay: Dictionary = s._sunward_nozzle_layout[0]
+	var r: float = float(lay["r"])
+	var recess: float = float(lay["recess"])
+	var nd: Vector3 = lay["d"]
+	var throat_along: float = ((lay["throat_p"] as Vector3) - (lay["p"] as Vector3)).dot(nd)
+	var plume_along: float = ((lay["plume_p"] as Vector3) - (lay["p"] as Vector3)).dot(nd)
+	_check(throat_along < -recess * 0.25 and plume_along < -recess * 0.25,
+		"Sunward throat glow and plume root sit strictly recessed inside the bell (%.3f, %.3f vs recess %.3f)"
+		% [throat_along, plume_along, recess])
+	_check(float(lay["throat_d"]) < r * 1.60 and not bool(lay["has_corona"]),
+		"Sunward throat stays strictly inside the dark iron bell rim (d=%.3f < 1.6*r=%.3f) with zero white corona"
+		% [float(lay["throat_d"]), r * 1.60])
+	_check(float(lay["w0"]) < r * 1.75 and float(lay["w1"]) < float(lay["w0"]),
+		"Sunward cruise plume stays bounded inside the circular bell diameter (w0=%.3f, w1=%.3f, 2r=%.3f)"
+		% [float(lay["w0"]), float(lay["w1"]), r * 2.0])
+	_check(is_equal_approx(float(s._eng_mat.get_shader_parameter("throat_mode")), 1.0),
+		"Sunward engine core material activates recessed throat_mode = 1.0")
+
+	# Parked state: zero external tail ribbon, zero flying embers, zero trail, banked amber throat glow on.
+	fx.set_engine("v16_pilot", 0.3)
+	for _i in 40:
+		fx.step(0.05)
+	var p_throat_gate := float(s._eng_mat.get_shader_parameter("gate"))
+	var p_throat_burn := float(s._eng_mat.get_shader_parameter("throat_burn"))
+	var p_rib_gate := float(s._eng_rib_mat.get_shader_parameter("gate"))
+	var p_rib_len := float(s._eng_rib_mat.get_shader_parameter("lenk"))
+	var p_rib_tk := float(s._eng_rib_mat.get_shader_parameter("throttle_k"))
+	var p_spark_gate := float(s._eng_spark_mat.get_shader_parameter("gate")) if s._eng_spark_mat != null else 0.0
+	var parked_trail_vis := false
+	for tr in s._trails:
+		if (tr["mi"] as MeshInstance3D).visible or not (tr["hist"] as Array).is_empty():
+			parked_trail_vis = true
+	_check(p_throat_gate > 0.45 and p_throat_gate < 0.90 and is_zero_approx(p_throat_burn),
+		"Sunward parked holds banked coal-bed furnace throat glow (gate=%.2f, burn=%.2f)" % [p_throat_gate, p_throat_burn])
+	_check(is_zero_approx(p_rib_gate) and is_zero_approx(p_rib_len) and is_zero_approx(p_rib_tk)
+		and is_zero_approx(p_spark_gate) and not parked_trail_vis,
+		"Sunward parked has zero external plume tail, zero ember leaks, and zero idle trail")
+
+	# Cruise state: roaring white-gold throat + full layered combustion plume + moving trail.
+	fx.set_engine("v16_pilot", 1.6)
+	for _i in 30:
+		(rec["body"] as Node3D).position.x += 0.9
+		fx.step(0.05)
+	var c_throat_gate := float(s._eng_mat.get_shader_parameter("gate"))
+	var c_throat_burn := float(s._eng_mat.get_shader_parameter("throat_burn"))
+	var c_rib_gate := float(s._eng_rib_mat.get_shader_parameter("gate"))
+	var c_rib_len := float(s._eng_rib_mat.get_shader_parameter("lenk"))
+	var c_spark_ok := (s._eng_spark_mat == null) or (float(s._eng_spark_mat.get_shader_parameter("gate")) > 1.3)
+	var cruise_trail_vis := false
+	for tr in s._trails:
+		if (tr["mi"] as MeshInstance3D).visible and (tr["hist"] as Array).size() >= 3:
+			cruise_trail_vis = true
+	_check(c_throat_gate > 1.3 and c_throat_burn > 0.95 and c_rib_gate > 1.3 and c_rib_len > 1.0
+		and c_spark_ok and cruise_trail_vis,
+		"Sunward cruise ramps throat, combustion plume, and nozzle-anchored trail (throat=%.2f/%.2f, rib=%.2f/%.2f)"
+		% [c_throat_gate, c_throat_burn, c_rib_gate, c_rib_len])
+
+	# Unified twin-bore RCS check: movement turn spec vs weapon/hit recoil path.
+	_check(SH.RCS_JET.contains("instance uniform float bore_split") and SH.RCS_JET.contains("twin_core")
+		and SH.RCS_JET.contains("twin_steam"),
+		"SH.RCS_JET carries Sunward twin-bore compressed-gas mode on shared jet_kind 0 material")
+	var move_spec := SV.rcs_jet_spec("voidsworn", 14.5, 1.0, true, 0.5, 0.0, true, 1.0)
+	var move_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), float(move_spec["len"]),
+		float(move_spec["w_root"]), float(move_spec["w_tip"]), float(move_spec["alpha"]), 0.25)
+	_check(is_equal_approx(float(move_jet.get_instance_shader_parameter("bore_split")), 1.0)
+		and float(move_spec["w_tip"]) / maxf(float(move_spec["len"]), 1e-4) <= 0.40
+		and float(move_spec["len"]) <= 14.5 * 0.13 + 0.01,
+		"Sunward movement RCS uses compact twin-bore jet (len=%.2f, w_tip/len=%.2f, bore_split=1)"
+		% [float(move_spec["len"]), float(move_spec["w_tip"]) / maxf(float(move_spec["len"]), 1e-4)])
+
+	# Trigger a real hull-hit recoil reaction on the Sunward ship so fx_ship._rcs fires through the unified twin-bore emitter.
+	s.hit_react(fx, 6.0, Vector3(4.5, 0.4, 2.0), Vector3(0.0, 0.0, -1.0), "hull")
+	for _i in 6:
+		fx.step(0.05)
+	_check(s.recoil_rcs_count > 0 and not s._recoil_jets.is_empty(),
+		"Sunward recoil RCS fires through unified twin-bore emitter (count=%d, live=%d)"
+		% [s.recoil_rcs_count, s._recoil_jets.size()])
+	if not s._recoil_jets.is_empty():
+		var rec_mi := s._recoil_jets[0]["n"] as MeshInstance3D
+		_check(rec_mi != null and rec_mi.mesh == SV._rcs_quad_mesh()
+			and rec_mi.material_override == move_jet.material_override
+			and is_equal_approx(float(rec_mi.get_instance_shader_parameter("bore_split")), 1.0),
+			"Sunward movement and recoil RCS share the exact same mesh, ShaderMaterial, and bore_split=1.0")
+	# Stop further recoil bursts and step past jet lifetime to confirm recoil jets age and free cleanly.
+	s._show_rcs = false
+	for _i in 15:
+		fx.step(0.05)
+	_check(s._recoil_jets.is_empty(), "Sunward unified recoil RCS jets expire and free cleanly on the effect clock")
+
+	move_jet.free()
+	fx.remove_ship("v16_pilot")
+	(rec["body"] as Node).free()
+
+
+func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
+	# Flagship podium / shipyard gantry recessed amber throat glow on Sunward A4 hull with radius metadata.
+	var sv := SV.new()
+	world.add_child(sv)
+	sv.set_process(false)
+	sv.fac = "voidsworn"
+	sv.L = 14.5
+	sv.hull_pivot = Node3D.new()
+	sv.add_child(sv.hull_pivot)
+	sv.hull = Node3D.new()
+	sv.hull_pivot.add_child(sv.hull)
+	sv._engines()
+	var hp := Node3D.new()
+	hp.name = "hp_eng_0"
+	hp.position = Vector3(-7.25, 0.0, 0.0)
+	hp.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	hp.set_meta("extras", {"radius": 0.8, "recess": 0.36, "inner_r": 0.42})
+	sv.hull.add_child(hp)
+	var pod := PODIUM.new()
+	pod._place_nozzle_glows(sv, true)
+	var glow := sv.get_node_or_null("EngineGlow_hp_eng_0") as Sprite3D
+	var out_dir := -hp.global_basis.z.normalized()
+	_check(glow != null and glow.visible and glow.modulate.r <= 1.0 and glow.modulate.r > glow.modulate.g
+		and glow.modulate.g > glow.modulate.b
+		and (glow.global_position - hp.global_position).dot(out_dir) < -0.05,
+		"Shipyard/podium Sunward EngineGlow is recessed inside the bell and deep amber with zero white HDR blowout")
+	pod.free()
+	sv.free()
+
+	# Non-Sunward factions keep zero regressions (no Sunward throat_mode, bore_split == 0, parked idle gate > 0).
+	for fac in ["hegemony", "corsair", "ithar", "chorus", "deathless"]:
+		var rec := _build_fixture_ship(world, fx, "reg_" + fac, fac, 14.5,
+			[{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.05}}])
+		var sh = rec["ship"]
+		fx.set_engine("reg_" + fac, 0.3)
+		for _i in 30:
+			fx.step(0.05)
+		var tm: Variant = sh._eng_mat.get_shader_parameter("throat_mode")
+		var tm_val := 0.0 if tm == null else float(tm)
+		var rib_g := float(sh._eng_rib_mat.get_shader_parameter("gate"))
+		var rcs_mi := SV.build_rcs_jet(fac, Vector3(0, 0, 1), 2.0, 0.4, 1.0, 0.8, 0.5)
+		var bs := float(rcs_mi.get_instance_shader_parameter("bore_split"))
+		_check(is_zero_approx(tm_val) and is_zero_approx(bs) and rib_g > 0.01,
+			"Non-Sunward faction %s stays untouched (throat_mode=%.1f, bore_split=%.1f, idle_gate=%.3f)"
+			% [fac, tm_val, bs, rib_g])
+		rcs_mi.free()
+		fx.remove_ship("reg_" + fac)
+		(rec["body"] as Node).free()
+
+
+func _check_look_bench_rows() -> void:
+	var raw := FileAccess.get_file_as_string("res://bench/look_moments.json")
+	var parsed: Variant = JSON.parse_string(raw)
+	_check(parsed is Dictionary, "look_moments.json parses cleanly as JSON")
+	if not (parsed is Dictionary):
+		return
+	var by_id := {}
+	for row in (parsed as Dictionary).get("rows", []):
+		if row is Dictionary and row.has("id"):
+			by_id[String(row["id"])] = row
+	for id in ["t3140_V16_37", "t3140_V17_37", "t3140_V16_37_parked", "t3140_V16_37_cruise",
+			"t3140_V16_37_turn", "t3140_V17_37_parked", "t3140_V17_37_cruise", "t3140_V17_37_turn"]:
+		var has_row := by_id.has(id)
+		var cams_ok := false
+		if has_row:
+			var cams: Array = (by_id[id] as Dictionary).get("cameras", [])
+			var cam_ints: Array[int] = []
+			for c in cams:
+				cam_ints.append(int(c))
+			cams_ok = cam_ints.has(170) and cam_ints.has(26)
+		_check(has_row and cams_ok, "look_moments.json defines %s at cameras 170 and 26" % id)
+
+
+func _run() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "shake": 0.0})
+
+	_check_nozzle_metadata_contract(world, fx)
+	_check_sunward_parked_and_cruise(world, fx)
+	_check_podium_and_non_sunward(world, fx)
+	_check_look_bench_rows()
+
+	fx.queue_free()
+	await process_frame
+	world.queue_free()
+	await process_frame
+	SV.clear_static()
+	FX.clear_static()
+	print("THRUSTER_NOZZLE_3140_CHECK %s: %d checks, %d failures" % ["PASS" if failures == 0 else "FAIL", checks, failures])
+	quit(1 if failures > 0 else 0)

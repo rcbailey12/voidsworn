@@ -2187,13 +2187,13 @@ func _find_nozzles() -> void:
 
 
 # A4's kit ships carry an empty node per engine exit, hp_eng_<n> (tools/blender/a4/K1_DECISIONS.md: -Z points out of the
-# bell along the plume, extras.radius is the bell radius). When a hull has them, the engines and trails come out of those
-# real nozzles instead of the stern-face guess above (Ryan, r12: trails did not line up with the engines).
+# bell along the plume, extras.radius is the bell radius; issue 3140 adds optional shape, width, height, aspect, recess,
+# inner_r with backwards-compatible inference for already-installed GLBs that only carry radius or aperture).
 func _kit_nozzles(root: Node3D) -> void:
-	var inv = root.global_transform.affine_inverse()
+	var inv: Transform3D = root.global_transform.affine_inverse()
 	var found: Array = []
 	for nd in root.find_children("hp_eng*", "Node3D", true, false):
-		var n3 = nd as Node3D
+		var n3: Node3D = nd as Node3D
 		if n3 == null or String(n3.name).begins_with("fx_"):
 			continue
 		var xf: Transform3D = inv * n3.global_transform
@@ -2202,15 +2202,72 @@ func _kit_nozzles(root: Node3D) -> void:
 		if k < 1e-6:
 			continue
 		d /= k
-		var r = 0.0
-		var ex = n3.get_meta("extras", {})
-		if ex is Dictionary and (ex as Dictionary).has("radius"):
+		var ex_raw: Variant = n3.get_meta("extras", {})
+		var ex: Dictionary = ex_raw as Dictionary if ex_raw is Dictionary else {}
+		var r: float = 0.0
+		if ex.has("radius"):
 			r = float(ex["radius"]) * k
 		elif n3.has_meta("radius"):
 			r = float(n3.get_meta("radius")) * k
 		if r <= 0.0:
 			r = clampf(0.12 * minf(W, H), 0.05, 3.0)
-		found.append({"p": xf.origin, "r": r, "d": d})
+		var ap_w: float = 0.0
+		var ap_h: float = 0.0
+		var ap_raw: Variant = ex.get("aperture", n3.get_meta("aperture", null) if n3.has_meta("aperture") else null)
+		if ap_raw is Array and (ap_raw as Array).size() >= 2:
+			var ap_arr: Array = ap_raw as Array
+			ap_w = float(ap_arr[0]) * k
+			ap_h = float(ap_arr[1]) * k
+		var shape: String = ""
+		if ex.has("shape"):
+			shape = String(ex["shape"]).strip_edges().to_lower()
+		elif n3.has_meta("shape"):
+			shape = String(n3.get_meta("shape")).strip_edges().to_lower()
+		if shape.is_empty():
+			shape = "rect" if (ap_w > 0.0 and ap_h > 0.0) else "circle"
+		var width: float = 0.0
+		if ex.has("width"):
+			width = float(ex["width"]) * k
+		elif n3.has_meta("width"):
+			width = float(n3.get_meta("width")) * k
+		if width <= 0.0:
+			width = ap_w if ap_w > 0.0 else r * 2.0
+		var height: float = 0.0
+		if ex.has("height"):
+			height = float(ex["height"]) * k
+		elif n3.has_meta("height"):
+			height = float(n3.get_meta("height")) * k
+		if height <= 0.0:
+			height = ap_h if ap_h > 0.0 else r * 2.0
+		var aspect: float = 0.0
+		if ex.has("aspect"):
+			aspect = float(ex["aspect"])
+		elif n3.has_meta("aspect"):
+			aspect = float(n3.get_meta("aspect"))
+		if aspect <= 0.0:
+			aspect = width / maxf(height, 1e-4)
+		var recess: float = -1.0
+		if ex.has("recess"):
+			recess = float(ex["recess"]) * k
+		elif n3.has_meta("recess"):
+			recess = float(n3.get_meta("recess")) * k
+		if recess < 0.0:
+			recess = r * (0.25 if (shape == "optic" or shape == "vent") else 0.44)
+		var inner_r: float = 0.0
+		if ex.has("inner_r"):
+			inner_r = float(ex["inner_r"]) * k
+		elif n3.has_meta("inner_r"):
+			inner_r = float(n3.get_meta("inner_r")) * k
+		if inner_r <= 0.0:
+			inner_r = minf(width, height) * 0.45 if shape == "rect" else r * 0.50
+		var entry: Dictionary = {
+			"p": xf.origin, "r": r, "d": d, "shape": shape,
+			"width": width, "height": height, "aspect": aspect,
+			"recess": recess, "inner_r": inner_r,
+		}
+		if ap_w > 0.0 and ap_h > 0.0:
+			entry["aperture"] = Vector2(ap_w, ap_h)
+		found.append(entry)
 	if not found.is_empty():
 		nozzles = found
 		nozzles_from_kit = true

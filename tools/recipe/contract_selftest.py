@@ -120,7 +120,9 @@ def build(ship, out):
                 node(f'hp_w{slot}_{wk}_{arc}_{k}', [-.10 - .10 * k, .08, 0], [1, 0, 0], [0, 0, 1],
                      dict(kind='gun', size='S', arc=arc, arc_deg=135, slot=slot, weapon=wk, radius=.02, socket=f's{slot}'))
     for k in range(3):
-        node(f'hp_eng_{k}', [-.5, .02, -.10 + .10 * k], [-1, 0, 0], [0, 0, 1], dict(kind='engine', radius=.05, engine=f'e{k}'))
+        ex_eng = H.engine_nozzle_extras(dict(name=f'e{k}', radius=.05, shape=H.engine_shape(fac),
+                                             width=.092, height=.092, aspect=1.0, recess=.022, inner_r=.025), fac)
+        node(f'hp_eng_{k}', [-.5, .02, -.10 + .10 * k], [-1, 0, 0], [0, 0, 1], ex_eng)
     if hangar:
         node('hp_bay_0', [.2, .08, 0], [1, 0, 0], [0, 1, 0], dict(kind='bay', hangar=hangar))
     for k, (sec, side) in enumerate(H.breach_layout(H.expected_breach(cls, fac))):
@@ -245,6 +247,40 @@ def main():
         rc, txt = run_check(SHIPJ, b)
         ok = rc != 0 and '6 written' in txt; bad += not ok
         print(('ok  ' if ok else 'WRONG'), 'the round 7 six-anchor export: the check', 'refused it (the table counts 5)' if ok else 'let it through')
+        # issue 3140: hp_eng_* nozzle metadata contract across all 6 factions, Sunward explicit geometry,
+        # Meridian aperture compatibility, and rejection of invalid nozzle shape extras
+        shape_table = [('voidsworn', 'circle'), ('corsair', 'circle'), ('hegemony', 'rect'),
+                       ('deathless', 'ring'), ('ithar', 'optic'), ('chorus', 'vent')]
+        for f_name, want_shape in shape_table:
+            got_shape = H.engine_shape(f_name)
+            ok = got_shape == want_shape; bad += not ok
+            print(('ok  ' if ok else 'WRONG'), f'engine shape {f_name}: {got_shape}, expected {want_shape}')
+        sun_ex = H.engine_nozzle_extras(dict(name='eng_main', radius=0.055, shape='circle', width=0.10, height=0.10,
+                                             aspect=1.0, recess=0.026, inner_r=0.0275), 'voidsworn')
+        ok = (sun_ex['shape'] == 'circle' and abs(sun_ex['width'] - 0.10) < 1e-6 and abs(sun_ex['height'] - 0.10) < 1e-6
+              and abs(sun_ex['aspect'] - 1.0) < 1e-6 and abs(sun_ex['recess'] - 0.026) < 1e-6
+              and abs(sun_ex['inner_r'] - 0.0275) < 1e-6 and not H.engine_metadata_problems('hp_eng_0', sun_ex))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'Sunward hp_eng extras preserve shape, width, height, aspect, recess, inner_r')
+        mer_ex = H.engine_nozzle_extras(dict(name='eng_rect', radius=0.04, aperture=[0.08, 0.03]), 'hegemony')
+        ok = (mer_ex['shape'] == 'rect' and mer_ex['aperture'] == [0.08, 0.03] and abs(mer_ex['width'] - 0.08) < 1e-6
+              and abs(mer_ex['height'] - 0.03) < 1e-6 and abs(mer_ex['aspect'] - (0.08 / 0.03)) < 1e-5
+              and not H.engine_metadata_problems('hp_eng_0', mer_ex))
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'Meridian hp_eng extras stay 100% compatible with aperture + rect shape')
+        g_good, _ = CE.read_glb(os.path.join(d, code + '.glb'))
+        eng_nodes = [n for n in g_good['nodes'] if str(n.get('name', '')).startswith('hp_eng_')]
+        ok = bool(eng_nodes) and all(all(k in (n.get('extras') or {}) for k in ('shape', 'width', 'height', 'aspect', 'recess', 'inner_r', 'radius')) for n in eng_nodes)
+        bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'exported GLB preserves all hp_eng nozzle metadata keys alongside radius')
+        b = os.path.join(tmp, 'bad_eng_shape'); shutil.copytree(d, b)
+        g, blob = CE.read_glb(os.path.join(b, code + '.glb'))
+        next(n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_eng_'))['extras']['shape'] = 'hex_prism'
+        put(b, g, blob)
+        rc, txt = run_check(SHIPJ, b)
+        ok = rc != 0 and 'extras.shape' in txt; bad += not ok
+        print(('ok  ' if ok else 'WRONG'), 'invalid hp_eng extras.shape: the check', 'refused it' if ok else 'let it through')
+        if not ok: print(txt)
         print('PASS the hard point contract is proved on the round 7 ship' if not bad else f'FAIL {bad} case(s) did not behave')
         return 0 if not bad else 1
     finally:

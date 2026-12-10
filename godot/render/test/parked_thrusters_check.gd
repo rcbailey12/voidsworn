@@ -122,6 +122,22 @@ func _run() -> void:
 	for ship in map_ships:
 		_check(is_equal_approx(ship.engines[0].modulate.a, 0.3), "every map engine returns to pilot glow")
 
+	# Issue 3140: parked Sunward hulls suppress detached floating fallback stern dots while still lighting on burn.
+	SHIP._manifest["ships"]["V16_37"] = {"res": HULL_FIXTURE}
+	var sunward := SHIP.new()
+	root.add_child(sunward)
+	sunward.set_process(false)
+	sunward.setup({"fac": "voidsworn", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
+	_check(not sunward.engines.is_empty() and not sunward.engines[0].visible and is_zero_approx(sunward.engines[0].modulate.a),
+		"parked Sunward hull hides detached floating fallback stern dots")
+	sunward.set_fallback_drive(1.0)
+	_check(sunward.engines[0].visible and is_equal_approx(sunward.engines[0].modulate.a, 1.0),
+		"burning Sunward fallback drive still lights cleanly during map travel")
+	sunward.set_fallback_drive(0.0)
+	_check(not sunward.engines[0].visible and is_zero_approx(sunward.engines[0].modulate.a),
+		"Sunward fallback dots return hidden when parked again")
+	sunward.free()
+
 	chart.free()
 	lead.free()
 	wing.free()
