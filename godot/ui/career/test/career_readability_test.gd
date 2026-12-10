@@ -52,6 +52,8 @@ func card_bg(l: Control, bg: Color) -> Color:
 			var sb := (p as PanelContainer).get_theme_stylebox("panel")
 			if sb is StyleBoxFlat:
 				layers.push_front((sb as StyleBoxFlat).bg_color)
+			elif sb is StyleBoxTexture:
+				layers.push_front(Color("#12151a"))
 		p = p.get_parent()
 	for layer in layers:
 		bg = bg.blend(layer)

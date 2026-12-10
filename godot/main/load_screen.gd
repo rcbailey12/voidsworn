@@ -19,7 +19,7 @@ static func pipelines() -> int:
 func _ready() -> void:
 	layer = 100
 	var cover := ColorRect.new()
-	cover.color = Color(0.02, 0.025, 0.04)
+	cover.color = Color("#0a0c10")
 	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	cover.focus_mode = Control.FOCUS_ALL
 	add_child(cover)

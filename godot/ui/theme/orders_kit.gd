@@ -13,6 +13,7 @@ extends RefCounted
 # Every size is written at the 1080 design height and scaled by k (ui_scale.gd); no text is set below UiScale.MIN_TEXT.
 
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
 # The sound node (godot/audio/sfx.gd loaded with only the ui_* cues), set by main.gd. A test may put any node with
@@ -73,24 +74,9 @@ static func credits_fonts() -> String:
 	return ", ".join(PackedStringArray(names.slice(0, names.size() - 1))) + " and " + str(names[-1])
 
 
-# The theme a kit screen sets on its root: the orders sheet's theme, kit buttons and the shared focus ring.
+# The theme a kit screen sets on its root: the shared UI-F2 9-patch theme kit.
 static func theme(k: float) -> Theme:
-	var th := GS.sheet_theme(k)
-	var q := button_boxes(k, "quiet")
-	for st in q:
-		th.set_stylebox(st, "Button", q[st])
-	th.set_stylebox("focus", "Button", GS.focus_ring(k))
-	th.set_font("font", "Button", medium_font())
-	th.set_font_size("font_size", "Button", px(18, k))
-	for st in ["font_color", "font_focus_color"]:
-		th.set_color(st, "Button", GS.TEXT2)
-	for st in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
-		th.set_color(st, "Button", GS.TEXT)
-	th.set_color("font_disabled_color", "Button", GS.TEXT3)
-	th.set_color("font_color", "Label", GS.TEXT)
-	th.set_font("font", "Label", body_font())
-	th.set_font_size("font_size", "Label", px(18, k))
-	return th
+	return UiF2.build_theme(k)
 
 
 # ---------------------------------------------------------------- words
@@ -341,29 +327,18 @@ static func section(text: String, k: float) -> Control:
 
 # ---------------------------------------------------------------- buttons
 
-# role: "primary" (the one ember action on a screen: filled, dark caps), "quiet" (secondary, dark with a hairline),
-# "back" (quiet, plays the back cue), "tab" (quiet; a picked tab gets an ember underline from tab_picked).
+# role: "primary" (left-ember obsidian button), "cta" (dual-cap obsidian CTA bar), "quiet" (secondary obsidian button),
+# "back" (secondary, plays the back cue), "tab" / "tab_active" / "tab_inactive" (full thin warm-orange outline when active).
 static func button_boxes(k: float, role := "quiet") -> Dictionary:
+	if role == "cta":
+		return UiF2.button_boxes("cta", k)
 	if role == "primary":
-		var fb := GS.finish_boxes(k)
-		for st in fb:
-			var b := (fb[st] as StyleBoxFlat).duplicate() as StyleBoxFlat
-			b.content_margin_left = px(22, k)
-			b.content_margin_right = px(22, k)
-			b.content_margin_top = px(8, k)
-			b.content_margin_bottom = px(8, k)
-			fb[st] = b
-		return fb
-	var n := GS.flat(Color(GS.CAREER_INK, 0.92), 16, 6, k)
-	n.border_color = GS.SHEET_HAIR
-	n.set_border_width_all(maxi(1, px(1, k)))
-	var h := n.duplicate() as StyleBoxFlat
-	h.bg_color = Color(GS.CAREER_PICTURE, 0.97)
-	h.border_color = GS.TEXT3
-	var d := n.duplicate() as StyleBoxFlat
-	d.bg_color = Color(GS.CAREER_INK, 0.8)
-	d.border_color = GS.LINE
-	return {"normal": n, "hover": h, "pressed": GS.pressed_box(h), "disabled": d}
+		return UiF2.button_boxes("primary", k)
+	if role == "tab_active":
+		return UiF2.button_boxes("tab_active", k)
+	if role == "tab" or role == "tab_inactive":
+		return UiF2.button_boxes("tab_inactive", k)
+	return UiF2.button_boxes("secondary", k)
 
 
 static func button(text: String, k: float, role := "quiet", cb := Callable(), size := 18.0) -> Button:
@@ -376,26 +351,18 @@ static func button(text: String, k: float, role := "quiet", cb := Callable(), si
 
 
 static func style_button(b: Button, k: float, role := "quiet", size := 18.0) -> void:
-	var bx := button_boxes(k, role)
-	for st in bx:
-		b.add_theme_stylebox_override(st, bx[st])
-	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
-	b.focus_mode = Control.FOCUS_ALL
-	GS.button_pointer(b)
-	b.add_theme_font_size_override("font_size", px(maxf(size, UiScale.MIN_TEXT), k))
+	var ui_role := "secondary"
 	if role == "primary":
-		b.add_theme_font_override("font", GS.action_font(k))
-		for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-			b.add_theme_color_override(st, GS.ON_EMBER)
-		b.add_theme_color_override("font_disabled_color", GS.TEXT3)
-	else:
-		b.add_theme_font_override("font", medium_font())
-		for st in ["font_color", "font_focus_color"]:
-			b.add_theme_color_override(st, GS.TEXT2)
-		for st in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
-			b.add_theme_color_override(st, GS.TEXT)
-		b.add_theme_color_override("font_disabled_color", GS.TEXT3)
-	wire_sound(b, role)
+		ui_role = "primary"
+	elif role == "cta":
+		ui_role = "cta"
+	elif role == "tab_active":
+		ui_role = "tab_active"
+	elif role == "tab" or role == "tab_inactive":
+		ui_role = "tab_inactive"
+	var sound_role := "primary" if role == "cta" else ("tab" if role in ["tab_active", "tab_inactive"] else role)
+	var pad_y := 6.0 if ui_role == "secondary" else -1.0
+	UiF2.style_button(b, ui_role, k, size, sound_role, -1.0, pad_y)
 
 
 # A plain text link (no box): glass_shell's plain_button in the kit's face, with the kit's sound.
@@ -511,14 +478,16 @@ static func fit_width(texts: Array, k: float, size := 18.0, f: Font = null) -> f
 	return ceilf(w) + px(16, k) * 2 + px(8, k)
 
 
-# A card: an orders-sheet well (no chamfers, no brackets) at a fixed width. Returns [panel, body, foot]: words go in body,
-# actions in foot. A spacer between them keeps the foot at the card's bottom, so in a row of cards (equal_heights) every
-# card's actions sit on one line.
-static func card(k: float, width: float, picked := false, bar := Color(0, 0, 0, 0)) -> Array:
+# A card on the locked UI-F2 obsidian kit (active cards use the full thin warm-orange outline).
+# Returns [panel, body, foot]: words go in body, actions in foot.
+static func card(k: float, width: float, picked := false, _bar := Color(0, 0, 0, 0)) -> Array:
 	var p := PanelContainer.new()
 	p.custom_minimum_size.x = px(width, k)
-	var sb := GS.well(k, GS.TEXT3 if picked else Color.TRANSPARENT, 14, 12, bar)
-	p.add_theme_stylebox_override("panel", sb)
+	if picked:
+		p.theme_type_variation = UiF2.VAR_PANEL
+		p.add_theme_stylebox_override("panel", UiF2.make_stylebox("tab_active_normal.png", k, 14.0, 12.0))
+	else:
+		UiF2.style_panel(p, UiF2.VAR_PANEL, k, 14.0, 12.0)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", px(6, k))
 	p.add_child(v)
@@ -558,22 +527,9 @@ static func card_grid(cards: Array, width: float, k: float, gap := 14.0) -> Grid
 	return g
 
 
-# A tab in a strip of tabs: quiet, and the picked one lifts with an underline in the accent (the desk's crest tabs, the
-# Progression tabs).
-static func tab_button(text: String, k: float, picked: bool, accent: Color, cb := Callable()) -> Button:
-	var b := button(text, k, "tab", cb, 18)
-	if picked:
-		var pb: StyleBoxFlat = (button_boxes(k, "quiet")["normal"] as StyleBoxFlat).duplicate()
-		pb.bg_color = Color(GS.CAREER_PICTURE, 0.97)
-		pb.border_color = accent
-		pb.border_width_bottom = maxi(3, px(3, k))
-		var hover := pb.duplicate() as StyleBoxFlat
-		hover.bg_color = pb.bg_color.lerp(GS.TEXT, 0.08)
-		b.add_theme_stylebox_override("normal", pb)
-		b.add_theme_stylebox_override("hover", hover)
-		b.add_theme_stylebox_override("pressed", GS.pressed_box(hover))
-		b.add_theme_color_override("font_color", GS.TEXT)
-	return b
+# A tab in a strip of tabs: UI-F2 active tab carries the full thin warm-orange outline; inactive stays muted steel obsidian.
+static func tab_button(text: String, k: float, picked: bool, _accent: Color, cb := Callable()) -> Button:
+	return button(text, k, "tab_active" if picked else "tab_inactive", cb, 18.0)
 
 
 # Gives every card in the list the height of the tallest, so their bottoms (and their foot actions) line up.
@@ -609,24 +565,15 @@ static func action_bar(k: float, left: Array, primary: Control = null, mid: Cont
 	return r
 
 
-# A modal backing for Settings and Credits: the orders-sheet well with a hairline edge, opaque under the words.
-static func sheet_box(k: float, pad_x := 32.0, pad_y := 24.0) -> StyleBoxFlat:
-	var box := GS.flat(Color(GS.CAREER_INK, 0.97), pad_x, pad_y, k)
-	box.border_color = GS.SHEET_HAIR
-	box.set_border_width_all(maxi(1, px(1, k)))
-	return box
+# A modal backing for Settings, Credits and drawers: authored UI-F2 obsidian modal frame.
+static func sheet_box(k: float, pad_x := 32.0, pad_y := 24.0) -> StyleBox:
+	return UiF2.modal_box(k, pad_x, pad_y)
 
 
-# A drawer: an opaque orders-sheet panel on the right edge of parent, full height, w pixels wide, with a hairline on its
-# open side. It slides in unless slide is false or the player asked for reduced motion; it plays the open cue. The title's
-# Settings and Credits and the desk's Run options use it.
+# A drawer: an opaque UI-F2 modal panel on the right edge of parent, full height, w pixels wide.
 static func drawer(parent: Control, k: float, w: float, slide := true, reduce_motion := false) -> PanelContainer:
 	var p := PanelContainer.new()
-	var box := sheet_box(k, 40, 36)
-	box.bg_color.a = 1.0   # issue 2029 item 2: solid, so no card text or button behind it shows through
-	box.set_border_width_all(0)
-	box.border_width_left = maxi(1, px(1, k))
-	p.add_theme_stylebox_override("panel", box)
+	UiF2.style_panel(p, UiF2.VAR_MODAL, k, 40.0, 36.0)
 	p.anchor_left = 1.0
 	p.anchor_right = 1.0
 	p.anchor_bottom = 1.0

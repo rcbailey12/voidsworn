@@ -99,7 +99,7 @@ func readability(tag: String) -> void:
 	var boxes_in_ember = 0
 	for b in L.find_children("*", "Button", true, false):
 		var style = b.get_theme_stylebox("normal")
-		if style is StyleBoxFlat and style.border_color == GS.MAP_EMBER and style.border_width_left > 0: boxes_in_ember += 1
+		if b.theme_type_variation == &"UiF2BtnCta" and style is StyleBoxTexture: boxes_in_ember += 1
 	check(boxes_in_ember == 1, tag + ": one ember action box")
 	check(strengths.has(GS.TEXT) and strengths.has(GS.TEXT2) and strengths.has(GS.TEXT3), tag + ": three text strengths")
 	check(worst >= 4.5, tag + ": contrast over black and white: " + str(worst))
@@ -221,7 +221,7 @@ func run() -> void:
 	ui.debrief.primary.grab_focus()
 	root.push_input(enter); await frames()
 	var action_words: Label = ui.debrief.primary.find_children("*", "Label", true, false)[0]
-	check(action_words.get_theme_color("font_color") == GS.ON_EMBER, "debrief action uses dark text while pressed by keyboard (mode %s, colour %s)" % [
+	check(action_words.get_theme_color("font_color") == ui.debrief.primary.get_theme_color("font_pressed_color"), "debrief action keeps bright text on obsidian while pressed by keyboard (mode %s, colour %s)" % [
 		ui.debrief.primary.get_draw_mode(), action_words.get_theme_color("font_color")])
 	enter.pressed = false
 	root.push_input(enter); await frames()
