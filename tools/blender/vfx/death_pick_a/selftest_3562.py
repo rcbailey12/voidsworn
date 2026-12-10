@@ -10,7 +10,9 @@ Validates:
      - Sunward / Hullbreaker / Meridian default to Mantaflow res=192 + noise_scale=2;
      - Eclipse uses ZERO CURVE Bezier spaghetti objects and has real volumetric mist + >=30 obsidian shards;
      - Glasswright uses real multi-IOR Glass BSDF chromatic dispersion + >=40 faceted shards + caustic rays;
-     - Chorus builds sculpted fibrous tendons / metaball fluid sheets + wet subsurface/coat PBR + aerosol mist;
+     - Chorus builds dark olive-charcoal carapace/horn debris + vacuum flash-frozen acid yellow-green
+       crystalline bio-ice shards/crusts + sublimating bio-vapor mist (ZERO metaball blood globules,
+       ZERO smooth liquid droplets, ZERO bright white bone, ZERO red/crimson lighting);
      - Meridian arcs use bold camera-170 radius (>=0.025) + volumetric ionized ozone + weld sparks.
   3. Fast CPU sanity render (64px, samples=2, in TEMP only) of a peak frame for ALL 7 assets, proving zero
      Blender 4.5 / Cycles runtime crashes and genuine non-empty framed pixel output!
@@ -160,31 +162,97 @@ def _check_scenes_and_shaders_in_cwd():
         raise AssertionError("glasswright shard shader must have high refractive Transmission Weight")
     gw["pose"](4)
 
-    # 5. Chorus Rupture & Ichor
+    # 5. Chorus Rupture & Ichor (vacuum flash-frozen acid yellow-green bio-ice + dark olive-charcoal carapace;
+    # ZERO red blood, ZERO metaball globules, ZERO smooth liquid droplets, ZERO bright white bone)
+    def _assert_chorus_no_red_lights_or_white_bone(ctx, label: str):
+        for lo in ctx["lights"]:
+            r, g, b = lo.data.color
+            if r > g * 1.15 and r > b * 1.4:
+                raise AssertionError(f"{label}: light {lo.name} is red-dominant ({r:.2f}, {g:.2f}, {b:.2f})")
+        for mat in ctx["materials"]:
+            if any(tok in mat.name for tok in ("chitin", "horn_rib", "membrane", "husk")):
+                for n in mat.node_tree.nodes:
+                    if n.bl_idname == "ShaderNodeValToRGB":
+                        for el in n.color_ramp.elements:
+                            r, g, b, _ = el.color
+                            if max(r, g, b) > 0.14:
+                                raise AssertionError(
+                                    f"{label}: dark carapace/horn material {mat.name} has bright/pale ramp stop "
+                                    f"({r:.3f}, {g:.3f}, {b:.3f}) > 0.14 (no white/chalky bone!)"
+                                )
+                            if r > g * 1.6 and r > 0.04:
+                                raise AssertionError(
+                                    f"{label}: material {mat.name} has crimson/red stop ({r:.3f}, {g:.3f}, {b:.3f})"
+                                )
+                    elif n.bl_idname == "ShaderNodeMix" and n.data_type == "RGBA":
+                        r, g, b, _ = n.inputs[7].default_value
+                        if max(r, g, b) > 0.16:
+                            raise AssertionError(
+                                f"{label}: dark carapace/horn material {mat.name} has bright/pale edge tint "
+                                f"({r:.3f}, {g:.3f}, {b:.3f}) > 0.16 (no white/chalky bone!)"
+                            )
+
     cr = build_chorus.build_scene_for_inspection(build_chorus.ASSET_RUPTURE, cpu_fast=True)
     _assert_camera(cr["scene"], "chorus_rupture")
-    if len(cr["state"]["solids"]) < 30 or not cr["volume_objects"]:
-        raise AssertionError(f"chorus_rupture missing organic chitin/bone/membrane debris or mist: {len(cr['state']['solids'])}")
-    cr_drops = [ob.name for ob in cr["state"]["solids"] if ob.name.startswith("chorus_aerosol_drop_")]
+    _assert_chorus_no_red_lights_or_white_bone(cr, "chorus_rupture")
+    if len(bpy.data.metaballs) != 0:
+        raise AssertionError(f"chorus_rupture must not use metaballs, found {len(bpy.data.metaballs)}")
+    if len(cr["state"]["solids"]) < 60 or not cr["volume_objects"]:
+        raise AssertionError(
+            f"chorus_rupture missing dark carapace/horn/membrane + frozen bio-ice debris or mist: {len(cr['state']['solids'])}"
+        )
+    cr_drops = [ob.name for ob in cr["state"]["solids"] if ob.name.startswith(("chorus_aerosol_drop_", "chorus_ichor_drop_"))]
     if cr_drops:
-        raise AssertionError(f"chorus_rupture must not bake radial aerosol dash-lines (Ryan Dec 10): {cr_drops[:5]}")
-    flesh_nodes = _shader_types(cr["materials"][0])
-    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeBump", "ShaderNodeTexVoronoi"}.issubset(flesh_nodes):
-        raise AssertionError(f"chorus_rupture missing wet cellular PBR nodes: {flesh_nodes}")
+        raise AssertionError(f"chorus_rupture must not bake radial dash-lines or droplets: {cr_drops[:5]}")
+    cr_counts = _polygon_material_counts(cr["state"]["solids"], "chorus_rupture_solids")
+    expected_cr = {
+        "chorus_chitin_mat": 22,
+        "chorus_horn_rib_mat": 12,
+        "chorus_membrane_mat": 12,
+        "chorus_cryo_ice_mat": 16,
+        "chorus_frost_crust_mat": 12,
+    }
+    if cr_counts != expected_cr:
+        raise AssertionError(f"chorus_rupture polygon materials mismatch: {cr_counts} != {expected_cr}")
+    chitin_nodes = _shader_types(cr["materials"][0])
+    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeBump", "ShaderNodeTexVoronoi"}.issubset(chitin_nodes):
+        raise AssertionError(f"chorus_rupture chitin shader missing cellular PBR nodes: {chitin_nodes}")
+    ice_nodes = _shader_types(cr["materials"][3])
+    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeVolumeAbsorption", "ShaderNodeLayerWeight", "ShaderNodeTexVoronoi"}.issubset(ice_nodes):
+        raise AssertionError(f"chorus_rupture cryo-ice shader missing crystalline ice nodes: {ice_nodes}")
+
+    cr_base_obj = len(bpy.data.objects)
+    cr_base_mesh = len(bpy.data.meshes)
+    for fi in (0, 5, 10, 15):
+        cr["pose"](fi)
+        if len(bpy.data.objects) != cr_base_obj or len(bpy.data.meshes) != cr_base_mesh:
+            raise AssertionError(
+                f"chorus_rupture leaked datablocks at pose {fi}: "
+                f"objects {len(bpy.data.objects)}!={cr_base_obj}, meshes {len(bpy.data.meshes)}!={cr_base_mesh}"
+            )
 
     ci = build_chorus.build_scene_for_inspection(build_chorus.ASSET_ICHOR, cpu_fast=True)
     _assert_camera(ci["scene"], "chorus_ichor")
-    fluid_mesh = ci["state"]["solids"][0].data
-    if len(fluid_mesh.polygons) < 100:
-        raise AssertionError(f"chorus_ichor metaball fluid mesh too sparse ({len(fluid_mesh.polygons)} polys)")
-    ci_drops = [ob for ob in ci["state"]["solids"] if ob.name.startswith("chorus_ichor_drop_")]
-    ci_drop_counts = _polygon_material_counts(ci_drops, "chorus_ichor_drops")
-    if ci_drop_counts != {"chorus_bile_mat": 16, "chorus_ichor_mat": 80}:
-        raise AssertionError(f"chorus_ichor droplet polygon materials mismatch: {ci_drop_counts}")
-    ci_tear_drops = [ob for ob in ci_drops if int(ob.name.rsplit("_", 1)[1]) % 3 == 0]
-    ci_tear_counts = _polygon_material_counts(ci_tear_drops, "chorus_ichor_tear_drops")
-    if ci_tear_counts != {"chorus_bile_mat": 16, "chorus_ichor_mat": 16}:
-        raise AssertionError(f"chorus_ichor tear droplet polygon materials mismatch: {ci_tear_counts}")
+    _assert_chorus_no_red_lights_or_white_bone(ci, "chorus_ichor")
+    if len(bpy.data.metaballs) != 0:
+        raise AssertionError(f"chorus_ichor must not use metaball liquid blobs (Ryan Dec 10), found {len(bpy.data.metaballs)}")
+    ci_old_drops = [ob.name for ob in ci["state"]["solids"] if ob.name.startswith(("chorus_ichor_drop_", "chorus_ichor_fluid"))]
+    if ci_old_drops:
+        raise AssertionError(f"chorus_ichor must not contain smooth liquid droplets/metaballs: {ci_old_drops[:5]}")
+    for ob in ci["state"]["solids"]:
+        if any(poly.use_smooth for poly in ob.data.polygons):
+            raise AssertionError(f"chorus_ichor solid {ob.name} has smooth-shaded polygons (expected crisp faceted vacuum ice)")
+    ci_counts = _polygon_material_counts(ci["state"]["solids"], "chorus_ichor_solids")
+    expected_ci = {
+        "chorus_bio_ice_mat": 88,      # 48 shards + 40 ice frost chips
+        "chorus_frozen_crust_mat": 54, # 34 frozen bile-crust flakes + 20 crust frost chips
+        "chorus_frosted_husk_mat": 24, # 24 dark smoked olive-charcoal spore husks
+    }
+    if ci_counts != expected_ci:
+        raise AssertionError(f"chorus_ichor polygon materials mismatch: {ci_counts} != {expected_ci}")
+    ci_ice_nodes = _shader_types(ci["materials"][0])
+    if not {"ShaderNodeBsdfPrincipled", "ShaderNodeVolumeAbsorption", "ShaderNodeLayerWeight", "ShaderNodeTexVoronoi"}.issubset(ci_ice_nodes):
+        raise AssertionError(f"chorus_ichor bio-ice shader missing crystalline ice nodes: {ci_ice_nodes}")
     base_obj_count = len(bpy.data.objects)
     base_mesh_count = len(bpy.data.meshes)
     for fi in (0, 5, 10, 15):
@@ -220,8 +288,8 @@ def check_fast_cpu_sanity_renders():
             ("death_hullbreaker_core", lambda: build_hullbreaker.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[5])),
             ("death_eclipse_void", lambda: build_eclipse.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
             ("death_glasswright_shatter", lambda: build_glasswright.run(tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[4])),
-            ("death_chorus_rupture", lambda: build_chorus.run("death_chorus_rupture", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5])),
-            ("death_chorus_ichor", lambda: build_chorus.run("death_chorus_ichor", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[5])),
+            ("death_chorus_rupture", lambda: build_chorus.run("death_chorus_rupture", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5, 15])),
+            ("death_chorus_ichor", lambda: build_chorus.run("death_chorus_ichor", tmp, phase="all", tile=64, samples=2, cpu=True, frame_indices=[0, 5, 15])),
             ("death_meridian_arc_blast", lambda: build_meridian.run(tmp, phase="all", tile=64, samples=2, resolution=24, cpu=True, frame_indices=[4])),
         ]
         for asset_key, fn in jobs:
@@ -242,29 +310,38 @@ def check_fast_cpu_sanity_renders():
                     aux = tmp / asset_key / f"{ch}_{idx:02d}.png"
                     if not aux.is_file():
                         raise AssertionError(f"{asset_key}: missing aux pass {aux.name}")
-            if asset_key == "death_chorus_rupture":
-                # Regression guard (PR #3596 Codex sol finding): opening f00 must fill >= 55% and < 96% with zero border touch.
-                img0_path = tmp / asset_key / "lit_00.png"
-                if not img0_path.is_file():
-                    raise AssertionError(f"{asset_key}: missing CPU sanity opening render {img0_path}")
-                arr0 = np.array(Image.open(img0_path).convert("RGBA"), dtype=np.uint8)
-                m0 = quality_gate.measure_frame(arr0)
-                if m0["max_alpha"] < 150 or m0["bbox_fill"] < 0.55 or m0["bbox_fill"] >= 0.96 or m0["area_fill"] < 0.08:
+            if asset_key in ("death_chorus_rupture", "death_chorus_ichor"):
+                # Chorus Run 4 guard: acid yellow-green / chartreuse-olive hue (never red blood) and 0 border alpha.
+                if m["border_max_alpha"] != 0:
+                    raise AssertionError(f"{asset_key}: peak sanity frame touched tile border: {m}")
+                mr, mg, mb = m["mean_rgb"]
+                if mg <= mr or mg <= mb * 1.4:
                     raise AssertionError(
-                        f"{asset_key}: opening f00 framing out of bounds (need 0.55 <= bbox_fill < 0.96): {m0}"
+                        f"{asset_key}: expected Chorus acid yellow-green / chartreuse hue (G > R and G > 1.4*B), got RGB={m['mean_rgb']}"
                     )
-                if m0["border_max_alpha"] != 0:
-                    raise AssertionError(f"{asset_key}: opening f00 touched tile border (need border_max_alpha == 0): {m0}")
-                for ch in ASSETS[asset_key]["channels"]:
-                    if ch in ("normal", "roughness"):
-                        aux0 = tmp / asset_key / f"{ch}_00.png"
-                        if not aux0.is_file():
-                            raise AssertionError(f"{asset_key}: missing opening aux pass {aux0.name}")
-                print(
-                    f"SANITY_FRAME {asset_key} f00: bbox={m0['bbox_fill']*100:.1f}% area={m0['area_fill']*100:.1f}% "
-                    f"maxA={m0['max_alpha']} borderA={m0['border_max_alpha']} luma95={m0['luma_p95']:.1f}",
-                    flush=True,
-                )
+                for extra_i in (0, 15):
+                    ep = tmp / asset_key / f"lit_{extra_i:02d}.png"
+                    if not ep.is_file():
+                        raise AssertionError(f"{asset_key}: missing CPU sanity frame f{extra_i:02d}: {ep}")
+                    em = quality_gate.measure_frame(np.array(Image.open(ep).convert("RGBA"), dtype=np.uint8))
+                    if em["border_max_alpha"] != 0:
+                        raise AssertionError(f"{asset_key}: f{extra_i:02d} touched tile border (need border_max_alpha == 0): {em}")
+                    for ch in ASSETS[asset_key]["channels"]:
+                        if ch in ("normal", "roughness"):
+                            aux_e = tmp / asset_key / f"{ch}_{extra_i:02d}.png"
+                            if not aux_e.is_file():
+                                raise AssertionError(f"{asset_key}: missing f{extra_i:02d} aux pass {aux_e.name}")
+                    if asset_key == "death_chorus_rupture" and extra_i == 0:
+                        # Regression guard (PR #3596 Codex sol finding): opening f00 must fill >= 55% and < 96% with zero border touch.
+                        if em["max_alpha"] < 150 or em["bbox_fill"] < 0.55 or em["bbox_fill"] >= 0.96 or em["area_fill"] < 0.08:
+                            raise AssertionError(
+                                f"{asset_key}: opening f00 framing out of bounds (need 0.55 <= bbox_fill < 0.96): {em}"
+                            )
+                        print(
+                            f"SANITY_FRAME {asset_key} f00: bbox={em['bbox_fill']*100:.1f}% area={em['area_fill']*100:.1f}% "
+                            f"maxA={em['max_alpha']} borderA={em['border_max_alpha']} luma95={em['luma_p95']:.1f}",
+                            flush=True,
+                        )
             results[asset_key] = dict(bbox=m["bbox_fill"], area=m["area_fill"], maxA=m["max_alpha"], borderA=m["border_max_alpha"])
             print(
                 f"SANITY_FRAME {asset_key}: bbox={m['bbox_fill']*100:.1f}% area={m['area_fill']*100:.1f}% "
