@@ -170,7 +170,26 @@ foreach ($skyName in @('nebula_storm', 'deep_storm')) {
 }
 
 $null = [IO.Directory]::CreateDirectory($destDir)
-Copy-Item -LiteralPath (Join-Path $srcDir '*') -Destination $destDir -Recurse -Force
+$copyFiles = @($summaryPath)
+foreach ($exp in $expectedRows) {
+  foreach ($cam in @('c26', 'c170')) {
+    $fpath = Join-Path $srcDir "$($exp.sky)_$($exp.arm)_$cam.png"
+    $copyFiles += $fpath
+    $copyFiles += "$fpath.provenance.json"
+  }
+}
+foreach ($extra in @(Get-ChildItem -LiteralPath $srcDir -File -ErrorAction Stop)) {
+  if ($copyFiles -notcontains $extra.FullName) {
+    $copyFiles += $extra.FullName
+  }
+}
+foreach ($srcFile in $copyFiles) {
+  $dstFile = Join-Path $destDir (Split-Path -Leaf $srcFile)
+  Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force -ErrorAction Stop
+  if (-not (Test-Path -LiteralPath $dstFile -PathType Leaf)) {
+    throw "Failed to copy verified artifact to destination: $dstFile"
+  }
+}
 $reportPath = Join-Path $destDir 'report.txt'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($reportPath, ($reportLines -join [Environment]::NewLine) + [Environment]::NewLine, $utf8NoBom)
