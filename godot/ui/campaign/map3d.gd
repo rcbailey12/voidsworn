@@ -127,6 +127,10 @@ var _fill: DirectionalLight3D
 var reduce_motion := false
 var reduce_flashing := false
 var _sun_body := {}
+var _dead_hull_shaders := {}
+
+func _exit_tree() -> void:
+	_dead_hull_shaders.clear()
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -454,17 +458,54 @@ func _wreck_scorch_tint(fac: String) -> Color:
 		"ithar": return Color(0.22, 0.24, 0.27)
 		_: return Color(0.23, 0.21, 0.19)
 
+func _dead_hull_shader(split: bool) -> Shader:
+	if not _dead_hull_shaders.has(split):
+		var sh := Shader.new()
+		sh.code = System.SH.dead_hull(split)
+		_dead_hull_shaders[split] = sh
+	return _dead_hull_shaders[split]
+
+func _wreck_hull_authored(fac: String, cls: String) -> bool:
+	var code := _code_for(fac, cls)
+	if code == "":
+		return false
+	if ResourceLoader.exists(SHIP_VIEW):
+		var SV = load(SHIP_VIEW)
+		var man: Dictionary = SV.manifest()
+		if not man.is_empty():
+			var path: String = SV.hull_path({"fac": fac, "cls": cls}, false)
+			return path != "" and ResourceLoader.exists(path)
+	return true
+
+func _resolve_wreck_class(fac: String, tier: int) -> String:
+	const TIER_CLASSES := [
+		["Battleship", "Carrier", "Battle-barge", "Tomb-ark", "Ark", "Bio-titan", "Dreadnought", "Super-dreadnought", "Cruiser", "Destroyer", "Frigate"],
+		["Cruiser", "Carrier", "Battleship", "Destroyer", "Frigate"],
+		["Destroyer", "Cruiser", "Frigate"],
+		["Frigate", "Destroyer", "Cruiser"],
+	]
+	var ladder: Array = TIER_CLASSES[posmod(tier, TIER_CLASSES.size())]
+	for cand in ladder:
+		var cls_name := str(cand)
+		if _wreck_hull_authored(fac, cls_name):
+			return cls_name
+	return ""
+
 func _cam_perp_dist(a: Vector3, b: Vector3) -> float:
 	var view_dir := CAM_DIR.normalized()
 	var d := b - a
 	return (d - view_dir * d.dot(view_dir)).length()
 
 func _boneyard_wreck_specs(sector_fac: String) -> Array:
-	var fac_pool: Array[String] = [sector_fac]
-	for cand in ["corsair", "hegemony", "voidsworn", "deathless"]:
-		if not fac_pool.has(cand):
-			fac_pool.append(cand)
-	var classes := ["Battleship", "Cruiser", "Destroyer", "Frigate"]
+	var fac_pool: Array[String] = []
+	for cand in [sector_fac, "corsair", "hegemony", "voidsworn", "deathless", "ithar", "chorus"]:
+		var f := str(cand)
+		if f != "" and not fac_pool.has(f) and _resolve_wreck_class(f, 0) != "":
+			fac_pool.append(f)
+			if fac_pool.size() >= 4:
+				break
+	if fac_pool.is_empty():
+		fac_pool = ["hegemony"]
 	var lengths := [9.4, 8.6, 7.6, 5.8, 7.2, 8.2, 6.2, 5.2, 6.8]
 	# Staggered slots along the lower scenic belt plus two upper-flank hulks, well clear of stops and the Hollow Sun.
 	var slots := [
@@ -485,10 +526,20 @@ func _boneyard_wreck_specs(sector_fac: String) -> Array:
 		if is_split:
 			arch = "sheared_drift" if i in [0, 5] else "shattered_end"
 		var len_v: float = lengths[i]
+		var wfac: String = fac_pool[i % fac_pool.size()]
+		var wcls: String = _resolve_wreck_class(wfac, i % 4)
+		if wcls == "":
+			for alt_fac in fac_pool:
+				wcls = _resolve_wreck_class(alt_fac, i % 4)
+				if wcls != "":
+					wfac = alt_fac
+					break
+		if wcls == "":
+			continue
 		out.append({
 			"idx": i,
-			"fac": fac_pool[i % fac_pool.size()],
-			"cls": classes[i % classes.size()],
+			"fac": wfac,
+			"cls": wcls,
 			"length": len_v,
 			"split": is_split,
 			"archetype": arch,
@@ -524,7 +575,8 @@ func _boneyard_pos_clear(pos: Vector3, radius: float, placed: Array, sun_r: floa
 		return false
 	return true
 
-func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Vector3:
+# Returns {"ok": true, "pos": Vector3} when a non-overlapping spot is found, or {} when exhausted so the caller skips cleanly.
+func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Dictionary:
 	var slot: Dictionary = spec["slot"]
 	var r: float = float(spec["radius"])
 	var base_t: float = float(slot["t"])
@@ -537,7 +589,7 @@ func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Vec
 		var p := _region_point(clampf(base_t + jt, 0.12, 1.02), base_side, base_gap + jg)
 		p.y = base_y + _rng.randf_range(-0.9, 0.9)
 		if _boneyard_pos_clear(p, r, placed, sun_r):
-			return p
+			return {"ok": true, "pos": p}
 	for side_val in [base_side, -base_side]:
 		for ring in range(0, 12):
 			var gap_v := 11.0 + float(ring) * 5.0
@@ -546,12 +598,19 @@ func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Vec
 				var p := _region_point(t_v, side_val, gap_v)
 				p.y = base_y - float(ring) * 0.5
 				if _boneyard_pos_clear(p, r, placed, sun_r):
-					return p
-	var fallback := _region_point(base_t, 1.0, base_gap + 38.0 + float(placed.size()) * 6.0)
-	fallback.y = base_y - 4.0
-	return fallback
+					return {"ok": true, "pos": p}
+	return {}
 
 func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String = "hegemony", cls: String = "Battleship", opts: Dictionary = {}) -> Node3D:
+	if not _wreck_hull_authored(fac, cls):
+		var resolved := _resolve_wreck_class(fac, 0)
+		if resolved != "":
+			cls = resolved
+		else:
+			fac = "hegemony"
+			cls = _resolve_wreck_class(fac, 0)
+			if cls == "":
+				cls = "Battleship"
 	var body = Node3D.new(); parent.add_child(body)
 	var graveyard: bool = sys.region == "boneyard"
 	var scorch := _wreck_scorch_tint(fac)
@@ -564,9 +623,8 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	for wm in wreck_meshes:
 		if wm is Mesh and (wm as Mesh).get_surface_count() > 0:
 			usable_wreck.append(wm)
-	# One ShaderMaterial.new() per call (RULEBOOK 6.9a budget); duplicated per surface texture as needed.
-	var shader := Shader.new(); shader.code = System.SH.dead_hull(split)
-	var mat_tpl := ShaderMaterial.new(); mat_tpl.shader = shader
+	# One ShaderMaterial.new() per call (RULEBOOK 6.9a budget); shader cached per map instance and duplicated per texture.
+	var mat_tpl := ShaderMaterial.new(); mat_tpl.shader = _dead_hull_shader(split)
 	mat_tpl.set_shader_parameter("base", base)
 	mat_tpl.set_shader_parameter("accent", accent)
 	mat_tpl.set_shader_parameter("windows", 0.0)
@@ -625,7 +683,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 				var ch: MeshInstance3D = props.part(body, wm, scar_mat, cpos, Vector3(_rng.randf_range(-85, 85), _rng.randf_range(-180, 180), _rng.randf_range(-85, 85)))
 				ch.scale = Vector3.ONE * length * _rng.randf_range(0.045, 0.085)
 		body.set_meta("wreck", {
-			"fac": fac, "cls": cls, "length": length, "split": false, "archetype": "hulk",
+			"fac": fac, "cls": cls, "code": _code_for(fac, cls), "length": length, "split": false, "archetype": "hulk",
 			"cut_offset": 0.0, "cut_dir": cut_dir,
 			"piece_offsets": piece_offsets, "piece_rotations": piece_rotations,
 			"radius": length * 0.58,
@@ -700,7 +758,7 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 							sm.set_shader_parameter("cut_dir", cut_dir)
 							sm.set_shader_parameter("cut_jag", cut_jag)
 							sm.set_shader_parameter("cut_seed", cut_seed)
-							sm.set_shader_parameter("ember_gain", 0.85 if smoulder else 0.0)
+							sm.set_shader_parameter("ember_gain", 0.95 if smoulder else 0.0)
 							if tex != null:
 								sm.set_shader_parameter("hull_albedo", tex)
 								sm.set_shader_parameter("has_tex", 1.0)
@@ -713,35 +771,32 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		piece_offsets.append(pivot.position)
 		piece_rotations.append(pivot.rotation)
 
-	# Exposed bent internal girders and torn Blender wreckage chunks at the jagged break (never a flat sealed box).
-	var tear_center := Vector3(cut_offset * length, 0.0, 0.0) + (section_defs[0]["drift"] as Vector3)
-	var girder_mat: ShaderMaterial = props.hull_mat(scorch.darkened(0.28), scorch.darkened(0.10), 6.0, 0.0, 0.55)
-	for g in 4:
-		var root_off := Vector3(
-			_rng.randf_range(-0.04, 0.03) * length * major_sign,
-			_rng.randf_range(-0.075, 0.075) * length,
-			_rng.randf_range(-0.11, 0.11) * length
-		)
-		var jut := blast_dir * length * _rng.randf_range(0.08, 0.20) + Vector3(
-			0.0,
-			_rng.randf_range(-0.06, 0.06) * length,
-			_rng.randf_range(-0.09, 0.09) * length
-		)
-		props.beam(body, tear_center + root_off, tear_center + root_off + jut, clampf(length * 0.013, 0.07, 0.13), girder_mat)
-	var chunk_count := 6 if arch == "shattered_end" else 4
-	var chunk_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.14), "metal": 0.74, "ember": 0.22 if smoulder else 0.0})
-	for k in chunk_count:
-		var t_plume := float(k + 1) / float(chunk_count + 1)
-		var along := length * (lerpf(0.05, 0.44, t_plume) if arch == "shattered_end" else lerpf(0.04, 0.24, t_plume))
-		var spread_lat := length * (0.18 if arch == "shattered_end" else 0.13)
-		var cpos := tear_center + blast_dir * along + lat_dir * _rng.randf_range(-spread_lat, spread_lat) + Vector3(0.0, _rng.randf_range(-0.08, 0.10) * length, 0.0)
-		var cmesh: Mesh = usable_wreck[k % usable_wreck.size()] if not usable_wreck.is_empty() else props.box(0.55, 0.16, 0.38)
-		var ch: MeshInstance3D = props.part(body, cmesh, chunk_mat, cpos, Vector3(_rng.randf_range(-180, 180), _rng.randf_range(-180, 180), _rng.randf_range(-180, 180)))
-		var cscale := length * _rng.randf_range(0.06, 0.125) * (1.0 - t_plume * 0.35)
-		ch.scale = Vector3(cscale * _rng.randf_range(0.85, 1.3), cscale * _rng.randf_range(0.75, 1.15), cscale * _rng.randf_range(0.8, 1.25))
+	# Authored Blender wreckage kit chunks at the jagged tear and trailing plume (RULEBOOK 6.9a: zero BoxMesh girders or glow quads).
+	if not usable_wreck.is_empty():
+		var tear_center := Vector3(cut_offset * length, 0.0, 0.0) + (section_defs[0]["drift"] as Vector3)
+		var chunk_count := 8 if arch == "shattered_end" else 7
+		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {"tint": scorch.darkened(0.14), "metal": 0.74, "ember": 0.22 if smoulder else 0.0})
+		for k in chunk_count:
+			var lip_piece := k < 3
+			var t_plume := float(k - 2) / float(maxi(1, chunk_count - 2)) if not lip_piece else float(k) / 3.0
+			var along: float
+			var spread_lat: float
+			var cscale: float
+			if lip_piece:
+				along = length * _rng.randf_range(0.015, 0.11)
+				spread_lat = length * 0.11
+				cscale = length * _rng.randf_range(0.065, 0.115)
+			else:
+				along = length * (lerpf(0.10, 0.44, t_plume) if arch == "shattered_end" else lerpf(0.07, 0.25, t_plume))
+				spread_lat = length * (0.18 if arch == "shattered_end" else 0.14)
+				cscale = length * _rng.randf_range(0.055, 0.115) * (1.0 - t_plume * 0.30)
+			var cpos := tear_center + blast_dir * along + lat_dir * _rng.randf_range(-spread_lat, spread_lat) + Vector3(0.0, _rng.randf_range(-0.08, 0.09) * length, 0.0)
+			var cmesh: Mesh = usable_wreck[k % usable_wreck.size()]
+			var ch: MeshInstance3D = props.part(body, cmesh, chunk_mat, cpos, Vector3(_rng.randf_range(-180, 180), _rng.randf_range(-180, 180), _rng.randf_range(-180, 180)))
+			ch.scale = Vector3(cscale * _rng.randf_range(0.85, 1.3), cscale * _rng.randf_range(0.75, 1.15), cscale * _rng.randf_range(0.8, 1.25))
 
 	body.set_meta("wreck", {
-		"fac": fac, "cls": cls, "length": length, "split": true, "archetype": arch,
+		"fac": fac, "cls": cls, "code": _code_for(fac, cls), "length": length, "split": true, "archetype": arch,
 		"cut_offset": cut_offset, "cut_dir": cut_dir,
 		"piece_offsets": piece_offsets, "piece_rotations": piece_rotations,
 		"radius": length * 0.85,
@@ -759,7 +814,7 @@ func _build_region() -> void:
 	var grey = Color(0.28, 0.3, 0.33); var lamp = Color(0.55, 0.65, 0.72)
 	match sys.region:
 		"boneyard":
-			# Nine distinct, well-separated battle wrecks across opposing fleets and all four classes.
+			# Nine distinct, well-separated battle wrecks across opposing fleets and authored classes.
 			# Every wreck enforces strict 3D and screen-plane clearance from other wrecks, stops and the Hollow Sun.
 			var sector_fac := str(_C().RUN["map"].get("fac", "hegemony"))
 			var sun_r: float = float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
@@ -767,7 +822,10 @@ func _build_region() -> void:
 			var placed: Array = []
 			for spec in specs:
 				var i: int = int(spec["idx"])
-				var at := _place_boneyard_wreck(spec, placed, sun_r)
+				var placement := _place_boneyard_wreck(spec, placed, sun_r)
+				if placement.is_empty():
+					continue
+				var at: Vector3 = placement["pos"]
 				placed.append({"pos": at, "radius": float(spec["radius"])})
 				var field = Node3D.new(); field.name = "Grave%d" % i; landmark.add_child(field)
 				field.global_position = at
@@ -780,8 +838,6 @@ func _build_region() -> void:
 					"smoulder": bool(spec["smoulder"]),
 				})
 				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac))
-				if bool(spec["smoulder"]):
-					sys.glow(field, Color(0.75, 0.22, 0.04), 0.65, Vector3(0, 0.3, 0), 3.2, 0.16, 0.2)
 		"nebula":
 			for i in 11:
 				var bank = sys.clouds(region_scenery, Color(0.32, 0.16, 0.65), Color(0.08, 0.32, 0.65), 3 if quality != "low" else 2, REGION_NEBULA_SPREAD, _region_point(float(i) / 10.0, 1, 4), 0.55, 0.12)

@@ -1,9 +1,10 @@
 extends SceneTree
 # Issue 3614 headless verification for campaign map 3D scene polish:
 # 1. Hollow Sun has zero asteroid-belt debris ring meshes across Sectors 1-3 (High & Low) while keeping _debris API intact.
-# 2. Old Battlefield ("boneyard") wrecks have zero pairwise 3D or camera-plane overlaps, strict clearance from route stops
-#    and the Hollow Sun, asymmetric jagged breaks (never cut evenly at 0.0), varied classes/factions/archetypes, and distinct
-#    drifted/tumbled section poses.
+# 2. Old Battlefield ("boneyard") wrecks resolve authored hull codes across all 6 sector factions (zero unauthored
+#    placeholder BoxMesh fallbacks), enforce strict 3D and screen-plane clearance on genuine Sector I/II/III route graphs,
+#    skip cleanly on placement exhaustion, use asymmetric jagged breaks (never cut evenly at 0.0) with cached instance
+#    shaders, and use only Blender wreckage kit chunks (zero BoxMesh girders or GLOW quads per RULEBOOK 6.9a).
 # 3. Upgraded campaign map rocks (world/rocks scans + craggy procedural fallback) have finite normals, dark mineral albedo
 #    and roughness bounds (no flat clay RIM or dark-side emission), jagged boulder hollow-asteroid collar (zero TorusMesh),
 #    and wreck_scraps uses Blender wreckage kit pieces distinct from rocks.
@@ -16,8 +17,12 @@ const Map3D := preload("res://ui/campaign/map3d.gd")
 const MapSys := preload("res://ui/campaign/map3d_system.gd")
 const MapProps := preload("res://ui/campaign/map3d_props.gd")
 const MapSH := preload("res://ui/campaign/map3d_shaders.gd")
+const HT := preload("res://render/hull_table.gd")
+const ShipView := preload("res://render/ship_view.gd")
 const LIVING := preload("res://world/world_living.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+
+const ALL_FACTIONS := ["voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony"]
 
 var _fails := 0
 var _checks := 0
@@ -25,6 +30,7 @@ var _checks := 0
 
 class ErrorCapture extends Logger:
 	var lines: Array[String] = []
+	var manifest_loaded := false
 
 	func _log_error(method: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
@@ -32,7 +38,14 @@ class ErrorCapture extends Logger:
 		if error_type == Logger.ERROR_TYPE_SCRIPT or error_type == Logger.ERROR_TYPE_SHADER:
 			lines.append(msg)
 			return
-		if msg.contains("placeholder hull:") or msg.contains("World bake compute failed, trying raster:"):
+		# Only allow headless-checkout placeholder notices for VALID authored hull codes (no "|" pair) when gen/manifest.json
+		# is absent. Any unauthored "fac|cls" placeholder or any placeholder on an installed build fails immediately.
+		if msg.contains("placeholder hull:"):
+			if not manifest_loaded and not msg.contains("|"):
+				return
+			lines.append(msg)
+			return
+		if msg.contains("World bake compute failed, trying raster:"):
 			return
 		if msg.contains(".godot/imported/") or msg.contains("res://world/sky/"):
 			return
@@ -40,7 +53,7 @@ class ErrorCapture extends Logger:
 
 
 func _init() -> void:
-	GUARD.arm(self, "campaign_map_polish_3614_check", 150.0)
+	GUARD.arm(self, "campaign_map_polish_3614_check", 180.0)
 	_run.call_deferred()
 
 
@@ -62,7 +75,7 @@ func _wait_map(chart: Control) -> bool:
 	return not chart.loading
 
 
-func _make_campaign(sector: int, region: String, seed_v: int) -> RefCounted:
+func _make_campaign(sector: int, region: String, seed_v: int, sector_fac: String = "") -> RefCounted:
 	var c := Campaign.new()
 	var err: String = c.load_tables()
 	if err != "":
@@ -73,14 +86,19 @@ func _make_campaign(sector: int, region: String, seed_v: int) -> RefCounted:
 	c.teaching_tips = false
 	c.rng.rnd_seed(seed_v)
 	c.newRun("vex", "voidsworn")
-	c.RUN["sector"] = sector
+	if sector > 1:
+		c.RUN["sector"] = sector
+		c.RUN["map"] = c.genSector(sector)
+		c.RUN["pos"] = null
+	if sector_fac != "":
+		c.RUN["map"]["fac"] = sector_fac
 	c.RUN["map"]["region"] = region
 	c.mapScreen()
 	return c
 
 
-func _open_map(sector: int, region: String, quality: String, seed_v: int) -> Dictionary:
-	var c := _make_campaign(sector, region, seed_v)
+func _open_map(sector: int, region: String, quality: String, seed_v: int, sector_fac: String = "") -> Dictionary:
+	var c := _make_campaign(sector, region, seed_v, sector_fac)
 	if c == null:
 		return {}
 	var ui := CampaignUI.new()
@@ -223,18 +241,24 @@ func _check_rocks_and_scraps() -> void:
 
 
 func _run() -> void:
+	var has_manifest := not ShipView.manifest().is_empty()
 	var logger := ErrorCapture.new()
+	logger.manifest_loaded = has_manifest
 	OS.add_logger(logger)
 	await process_frame
 
-	# 1. Hollow Sun: zero asteroid-belt debris meshes across Sectors 1-3 (High & Low).
+	# 1. Hollow Sun: zero asteroid-belt debris meshes across genuine Sectors 1-3 (High & Low).
 	var total_hs_debris_meshes := 0
 	for sector in [1, 2, 3]:
 		var built := await _open_map(sector, "world", "high", 700 + sector * 11)
 		if built.is_empty():
 			continue
+		var c_sec: RefCounted = built["C"]
 		var chart: Control = built["chart"]
 		var ui: CanvasLayer = built["ui"]
+		if sector > 1:
+			var col0_type := str(c_sec.RUN["map"]["cols"][0][0]["type"])
+			_check(col0_type == "shipyard", "Sector %d uses genuine regenerated genSector route graph (col0=%s)" % [sector, col0_type])
 		for qv in ["high", "low"]:
 			if qv == "low":
 				ui.map_quality = "low"
@@ -253,7 +277,7 @@ func _run() -> void:
 		await process_frame
 	print("METRIC hollow_sun_debris_mesh_total=%d" % total_hs_debris_meshes)
 
-	# 2. Old Battlefield ("boneyard"): strict pairwise clearance, node/sun clearance, asymmetric non-halved breaks.
+	# 2. Old Battlefield ("boneyard"): real Sector I/II/III graphs, clearance, asymmetric splits, zero 6.9a primitives/glows, shader cache.
 	var min_pair_3d_margin := INF
 	var min_pair_perp_margin := INF
 	var min_node_xz_margin := INF
@@ -269,8 +293,12 @@ func _run() -> void:
 		var built := await _open_map(int(cfg["sector"]), "boneyard", str(cfg["quality"]), int(cfg["seed"]))
 		if built.is_empty():
 			continue
+		var c_by: RefCounted = built["C"]
 		var chart: Control = built["chart"]
 		var ui: CanvasLayer = built["ui"]
+		if int(cfg["sector"]) > 1:
+			var c0 := str(c_by.RUN["map"]["cols"][0][0]["type"])
+			_check(c0 == "shipyard", "Boneyard S%d uses genuine genSector(%d) graph (col0=%s)" % [int(cfg["sector"]), int(cfg["sector"]), c0])
 		var scenery: Node3D = chart.region_scenery
 		var landmark: Node3D = scenery.get_node("Landmark")
 		var graves: Array = []
@@ -279,6 +307,9 @@ func _run() -> void:
 		var archetypes := {}
 		var split_count := 0
 		var split_ok := true
+		var authored_ok := true
+		var no_primitive_or_glow := true
+		var shared_shader_ok := true
 		var aabb_overlaps := 0
 		var pair_3d_ok := true
 		var pair_perp_ok := true
@@ -288,6 +319,14 @@ func _run() -> void:
 
 		for grave in landmark.get_children():
 			var gnode := grave as Node3D
+			# RULEBOOK 6.9a: zero primitive BoxMesh girders, QuadMesh glows, or GLOW shaders in boneyard wrecks.
+			for mi in gnode.find_children("*", "MeshInstance3D", true, false):
+				var m := mi as MeshInstance3D
+				if m.mesh is BoxMesh or m.mesh is QuadMesh:
+					no_primitive_or_glow = false
+				if m.material_override is ShaderMaterial and (m.material_override as ShaderMaterial).shader != null:
+					if (m.material_override as ShaderMaterial).shader.code.contains("uniform float hole = 0.0;"):
+						no_primitive_or_glow = false
 			var body: Node3D = null
 			for ch in gnode.get_children():
 				if ch.has_meta("wreck"):
@@ -296,8 +335,20 @@ func _run() -> void:
 			if body == null:
 				continue
 			var meta: Dictionary = body.get_meta("wreck")
-			factions[str(meta["fac"])] = true
-			classes[str(meta["cls"])] = true
+			var wfac := str(meta["fac"])
+			var wcls := str(meta["cls"])
+			var expected_code := HT.code_for(wfac, wcls)
+			if expected_code == "" or str(meta.get("code", "")) != expected_code:
+				authored_ok = false
+			for nd_ch in body.find_children("*", "Node3D", true, false):
+				if nd_ch is ShipView:
+					var sv := nd_ch as ShipView
+					if sv.code == "" or sv.code != expected_code:
+						authored_ok = false
+					if has_manifest and (sv.hull_source == "" or sv.hull_res == ""):
+						authored_ok = false
+			factions[wfac] = true
+			classes[wcls] = true
 			archetypes[str(meta.get("archetype", ""))] = true
 			var r_v := float(meta.get("radius", float(meta["length"]) * 0.6))
 			var wb := _hull_body_world_aabb(body)
@@ -347,9 +398,11 @@ func _run() -> void:
 					for s in m.mesh.get_surface_count():
 						var ov := m.get_surface_override_material(s)
 						if ov is ShaderMaterial and (ov as ShaderMaterial).shader != null:
-							var code := (ov as ShaderMaterial).shader.code
-							if code.contains("cut_jag") and code.contains("hull_inv") and code.contains("discard") and code.contains("cull_disabled"):
+							var sh := (ov as ShaderMaterial).shader
+							if sh.code.contains("cut_jag") and sh.code.contains("hull_inv") and sh.code.contains("discard") and sh.code.contains("cull_disabled"):
 								found_split_mat = true
+								if sh != chart._dead_hull_shaders.get(true):
+									shared_shader_ok = false
 				if not found_split_mat:
 					split_ok = false
 
@@ -376,18 +429,87 @@ func _run() -> void:
 		var tag := "Boneyard S%d %s seed=%d" % [int(cfg["sector"]), str(cfg["quality"]), int(cfg["seed"])]
 		_check(graves.size() >= 8 and graves.size() <= 12 and factions.size() >= 3 and classes.size() >= 4 and split_count >= 4,
 			"%s variety ok (wrecks=%d, factions=%d, classes=%d, splits=%d)" % [tag, graves.size(), factions.size(), classes.size(), split_count])
-		_check(archetypes.has("hulk") and archetypes.has("sheared_drift") and archetypes.has("shattered_end") and split_ok,
-			"%s asymmetric split archetypes, jagged shader and divergent piece poses valid" % tag)
+		_check(archetypes.has("hulk") and archetypes.has("sheared_drift") and archetypes.has("shattered_end") and split_ok and authored_ok,
+			"%s asymmetric splits, authored hull codes and divergent piece poses valid" % tag)
+		_check(no_primitive_or_glow and shared_shader_ok and chart._dead_hull_shaders.size() <= 2,
+			"%s RULEBOOK 6.9a clean (zero BoxMesh/QuadMesh/GLOW) and cached shaders (%d)" % [tag, chart._dead_hull_shaders.size()])
 		_check(pair_3d_ok and pair_perp_ok and aabb_overlaps == 0,
 			"%s zero pairwise overlaps (3d_ok=%s, perp_ok=%s, aabb_overlaps=%d)" % [tag, str(pair_3d_ok), str(pair_perp_ok), aabb_overlaps])
 		_check(node_clear_ok and sun_clear_ok and layers_ok,
 			"%s clears all stops and Hollow Sun and isolates LAYER_SCENERY" % tag)
+		root.remove_child(ui)
+		_check(chart._dead_hull_shaders.is_empty(), "%s clears _dead_hull_shaders on _exit_tree" % tag)
 		ui.queue_free()
 		await process_frame
 		await process_frame
 
 	print("METRIC min_pair_3d_margin=%.2f min_pair_perp_margin=%.2f min_node_xz_margin=%.2f min_sun_3d_margin=%.2f split_cut_offsets=[%s]" % [
 		min_pair_3d_margin, min_pair_perp_margin, min_node_xz_margin, min_sun_3d_margin, ", ".join(cut_offsets)])
+
+	# 2b. All 6 sector factions: zero unauthored placeholder hulls across every boneyard slot + placement exhaustion skip.
+	var fac_smoke := await _open_map(1, "boneyard", "high", 515, "corsair")
+	if not fac_smoke.is_empty():
+		var c_f: RefCounted = fac_smoke["C"]
+		var ui_f: CanvasLayer = fac_smoke["ui"]
+		var chart_f: Control = fac_smoke["chart"]
+		for sfac in ALL_FACTIONS:
+			c_f.RUN["map"]["fac"] = sfac
+			c_f.RUN["map"]["region"] = "boneyard"
+			chart_f.sync()
+			var ok_f := await _wait_map(chart_f)
+			var lm_f: Node3D = chart_f.region_scenery.get_node("Landmark")
+			var fac_wreck_count := 0
+			var fac_authored := true
+			var fac_factions := {}
+			var fac_classes := {}
+			for grave in lm_f.get_children():
+				for ch in grave.get_children():
+					if not ch.has_meta("wreck"):
+						continue
+					fac_wreck_count += 1
+					var wm: Dictionary = ch.get_meta("wreck")
+					var wf := str(wm["fac"])
+					var wc := str(wm["cls"])
+					var exp_code := HT.code_for(wf, wc)
+					fac_factions[wf] = true
+					fac_classes[wc] = true
+					if exp_code == "" or str(wm.get("code", "")) != exp_code:
+						fac_authored = false
+					for nd_ch in ch.find_children("*", "Node3D", true, false):
+						if nd_ch is ShipView:
+							var sv := nd_ch as ShipView
+							if sv.code == "" or sv.code != exp_code:
+								fac_authored = false
+							if has_manifest and (sv.hull_source == "" or sv.hull_res == ""):
+								fac_authored = false
+			_check(ok_f and fac_wreck_count == 9 and fac_authored and fac_factions.has(sfac) and fac_factions.size() >= 4 and fac_classes.size() >= 4,
+				"Sector faction %s boneyard resolves all %d wrecks to authored hull codes (factions=%d, classes=%d)" % [
+					sfac, fac_wreck_count, fac_factions.size(), fac_classes.size()])
+
+		# Direct _dead_hull guard on unauthored pairs (corsair|Battleship, deathless|Battleship).
+		var guard_holder := Node3D.new()
+		chart_f.region_scenery.add_child(guard_holder)
+		var g1: Node3D = chart_f._dead_hull(guard_holder, 7.0, false, "corsair", "Battleship")
+		var g2: Node3D = chart_f._dead_hull(guard_holder, 7.0, false, "deathless", "Battleship")
+		var m1: Dictionary = g1.get_meta("wreck")
+		var m2: Dictionary = g2.get_meta("wreck")
+		_check(HT.code_for(str(m1["fac"]), str(m1["cls"])) != "" and HT.code_for(str(m2["fac"]), str(m2["cls"])) != "",
+			"_dead_hull resolves unauthored (corsair|Battleship -> %s|%s, deathless|Battleship -> %s|%s) to authored codes" % [
+				str(m1["fac"]), str(m1["cls"]), str(m2["fac"]), str(m2["cls"])])
+		guard_holder.queue_free()
+
+		# Placement exhaustion skip: impossible sun clearance and impossible blocking wreck return {} instead of overlapping fallback.
+		var sample_specs: Array = chart_f._boneyard_wreck_specs("hegemony")
+		var ex_sun: Dictionary = chart_f._place_boneyard_wreck(sample_specs[0], [], 5000.0)
+		var ex_crowd: Dictionary = chart_f._place_boneyard_wreck(sample_specs[0], [{"pos": Vector3.ZERO, "radius": 5000.0}], 10.0)
+		_check(ex_sun.is_empty() and ex_crowd.is_empty(),
+			"_place_boneyard_wreck returns {} and skips cleanly on placement exhaustion (sun=%s, crowd=%s)" % [
+				str(ex_sun.is_empty()), str(ex_crowd.is_empty())])
+
+		ui_f.queue_free()
+		await process_frame
+		await process_frame
+	fac_smoke.clear()
 
 	# 3. Upgraded asteroid rocks, dark mineral materials, hollow_asteroid collar, and wreck_scraps kit.
 	_check_rocks_and_scraps()
