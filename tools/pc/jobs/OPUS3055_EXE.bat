@@ -7,9 +7,10 @@ rem    so candidate and control consume identical ship glbs and scenes even if a
 rem    (Artoo, PR 3386 comment 7553003440). Optional OPUS3055_SHIPS_SNAPSHOT reuses an already-frozen snapshot folder.
 rem 1. g2_export.bat with G2_NO_PROMOTE: export, check and bot smoke on a separate candidate. The installed exe stays.
 rem 2. That exe, windowed, GPU solo, fresh profile: 12 Quick Battles, seed 1001, with PR 3015's load clock drive.
-rem    stage_soak_report.js checks the first four repeats and writes the full memory and timing series to exe.md.
+rem    stage_soak_report.js checks cold timing, the first four repeats, memory/node bounds and writes exe.md.
 rem    When a second commit is given, it runs the control side against the same snapshot (default 2 Quick Battles into
-rem    control\, overridable via OPUS3055_CONTROL_BATTLES) and verifies both sides copied identical ship bytes.
+rem    control\, overridable via OPUS3055_CONTROL_BATTLES), validates positive cold timing and matched workload against
+rem    exe\exe.jsonl (candidate-only speed and memory bounds exempt), and verifies both sides copied identical ship bytes.
 rem The export folder is about 7 GB: rebuildable, the janitor's once the Board has the numbers.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3055exe"
@@ -169,16 +170,19 @@ if "%JW_REQUEUED%"=="1" exit /b 129
 set "PC_GPU_MODE="
 set "VS_LOAD_CLOCK="
 set "VS_LOAD_CLOCK_DRIVE="
+rem Prefer the candidate stage_soak_report.js on both sides so a main control checkout runs the paired validation.
 set "REP_JS=%OJ_REPO%\tools\pc\jobs\stage_soak_report.js"
-if not exist "%REP_JS%" if defined NEW_REPO set "REP_JS=%NEW_REPO%\tools\pc\jobs\stage_soak_report.js"
+if defined NEW_REPO if exist "%NEW_REPO%\tools\pc\jobs\stage_soak_report.js" set "REP_JS=%NEW_REPO%\tools\pc\jobs\stage_soak_report.js"
+if not exist "%REP_JS%" (call "%JW%" fail "%SIDE_NAME% missing stage_soak_report.js: %REP_JS%" & exit /b 1)
 set "REPORT_RC=0"
 if not "%SIDE_GATE%"=="1" goto side_control_report
 set "JW_STEP=%SIDE_NAME% exe report" & set "JW_EXPECT=%O%\exe.md" & call "%JW%" run 120 "%JW_NODE%" "%REP_JS%" "%O%" exe %SIDE_N% --packaged > "%O%\exe_report_console.txt" 2>&1
 set "REPORT_RC=%ERRORLEVEL%"
 goto side_report_done
 :side_control_report
-set "JW_STEP=%SIDE_NAME% exe report" & set "JW_OPTIONAL=1" & set "JW_EXPECT=%O%\exe.md" & call "%JW%" run 120 "%JW_NODE%" "%REP_JS%" "%O%" exe %SIDE_N% > "%O%\exe_report_console.txt" 2>&1
-set "JW_OPTIONAL="
+rem Artoo on PR 3506: control validation is required and folded into REPORT_RC (exempt from candidate-only speed/memory bounds).
+set "JW_STEP=%SIDE_NAME% exe report" & set "JW_EXPECT=%O%\exe.md" & call "%JW%" run 120 "%JW_NODE%" "%REP_JS%" "%O%" exe %SIDE_N% --control --pair "%OJ_OUT%\exe\exe.jsonl" > "%O%\exe_report_console.txt" 2>&1
+set "REPORT_RC=%ERRORLEVEL%"
 :side_report_done
 rem Artoo on PR 3386: a nonzero or timed-out exe launch fails the job even when its rows made a valid report.
 if not "%EXE_RC%"=="0" exit /b 1
