@@ -22,13 +22,14 @@ if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit 
 
 set "NEED_SIM=1"
 set "ASSET_ARG="
+set "ASSETS_NORM="
 if not defined ASSETS goto assets_ok
-powershell.exe -NoProfile -Command "$valid = @('wpn_impact_kinetic_core','wpn_impact_energy_core','wpn_muzzle_flash_heavy','wpn_trail_exhaust_plume','heavy_hit_breach_plume','shield_impact_ripple','shield_break_shatter'); $parts = @($env:ASSETS.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }); if ($parts.Count -eq 0) { exit 2 }; foreach ($p in $parts) { if ($valid -notcontains $p) { exit 2 } }"
-if errorlevel 1 (echo FAILED: invalid asset list "%ASSETS%" & exit /b 2)
-set "ASSET_ARG=--assets %ASSETS%"
-set "NEED_SIM=0"
-powershell.exe -NoProfile -Command "if ((',' + $env:ASSETS + ',') -match ',(wpn_trail_exhaust_plume|heavy_hit_breach_plume),') { exit 0 } else { exit 1 }"
-if not errorlevel 1 set "NEED_SIM=1"
+for /f "usebackq tokens=1,2 delims=|" %%A in (`powershell.exe -NoProfile -Command "$valid = @('wpn_impact_kinetic_core','wpn_impact_energy_core','wpn_muzzle_flash_heavy','wpn_trail_exhaust_plume','heavy_hit_breach_plume','shield_impact_ripple','shield_break_shatter'); $sim = @('wpn_trail_exhaust_plume','heavy_hit_breach_plume'); $parts = @($env:ASSETS.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }); if ($parts.Count -eq 0) { exit 2 }; foreach ($p in $parts) { if ($valid -notcontains $p) { exit 2 } }; $norm = ($parts -join ','); $need = if (@($parts | Where-Object { $sim -contains $_ }).Count -gt 0) { '1' } else { '0' }; Write-Output ($norm + '|' + $need)"`) do (
+  set "ASSETS_NORM=%%A"
+  set "NEED_SIM=%%B"
+)
+if not defined ASSETS_NORM (echo FAILED: invalid asset list "%ASSETS%" & exit /b 2)
+set "ASSET_ARG=--assets %ASSETS_NORM%"
 :assets_ok
 
 rem Blender-only bake: no Godot launch, so a CPU slot checkout is enough; the GPU render step claims shared GPU via tmo.

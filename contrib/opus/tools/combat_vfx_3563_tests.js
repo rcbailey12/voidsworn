@@ -202,6 +202,50 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
   const copyLines = lines.filter(l => /%JW%"\s+copy\b|\brobocopy\b/i.test(l) && !/^\s*rem\b/i.test(l));
   assert.equal(copyLines.length, 1, 'expected exactly one copy command (immutable run folder only)');
   assert.equal(/\\latest\b/i.test(copyLines[0]), false, 'must NOT overlay onto a shared latest folder');
+
+  // Artoo launcher check: spaced subset with a Mantaflow asset after the comma normalizes once for both NEED_SIM and ASSET_ARG.
+  assert.match(text, /set "ASSET_ARG=--assets %ASSETS_NORM%"/i, 'must forward normalized space-free ASSETS_NORM');
+  if (process.platform === 'win32') {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bat3563-norm-'));
+    try {
+      const fakeHead = path.join(tmpDir, 'fake_head.bat');
+      fs.writeFileSync(
+        fakeHead,
+        '@echo off\r\nif /i "%~1"=="init" (echo CAPTURED NEED_SIM=%NEED_SIM% ASSET_ARG=%ASSET_ARG% & exit /b 99)\r\nexit /b 99\r\n',
+        'utf8'
+      );
+      const pin = '0'.repeat(40);
+      const runBat = subset => spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, subset],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeHead },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      const rSim = runBat('wpn_impact_kinetic_core, heavy_hit_breach_plume');
+      assert.equal(rSim.status, 99, 'spaced Mantaflow subset should reach head init:\n' + rSim.stdout + rSim.stderr);
+      assert.match(
+        rSim.stdout,
+        /CAPTURED NEED_SIM=1 ASSET_ARG=--assets wpn_impact_kinetic_core,heavy_hit_breach_plume/,
+        'spaced Mantaflow subset must set NEED_SIM=1 and trimmed space-free ASSET_ARG:\n' + rSim.stdout
+      );
+      const rNoSim = runBat('wpn_impact_kinetic_core, shield_impact_ripple');
+      assert.equal(rNoSim.status, 99, 'spaced non-sim subset should reach head init:\n' + rNoSim.stdout + rNoSim.stderr);
+      assert.match(
+        rNoSim.stdout,
+        /CAPTURED NEED_SIM=0 ASSET_ARG=--assets wpn_impact_kinetic_core,shield_impact_ripple/,
+        'spaced non-sim subset must set NEED_SIM=0 and trimmed space-free ASSET_ARG:\n' + rNoSim.stdout
+      );
+      const rBad = runBat('wpn_impact_kinetic_core, bogus_asset');
+      assert.equal(rBad.status, 2, 'invalid asset in spaced subset must exit 2:\n' + rBad.stdout + rBad.stderr);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
 });
 
 // ------------------------------------------------------------------ 3. Anti-stub provenance & peak framing gate fixtures
