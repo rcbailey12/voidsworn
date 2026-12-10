@@ -935,12 +935,94 @@ func _sunward_polish_2966() -> void:
 	_check(max_z_in <= 1.56, "protruding exterior interior slivers are clipped inside the hull envelope (max_z=%.3f)" % max_z_in)
 	_check(not saw_orphan, "tiny detached floating interior sliver shard is culled")
 	var near_pt := Vector3(-0.08, 0.5, 0.8)
-	var bent := DEATH._open_bay_bend_vertex(plan, near_pt, AABB(Vector3(-6.0, -1.2, -1.5), Vector3(6.2, 2.4, 3.0)),
-		{"nbins": 1, "x0": -6.0, "inv_dx": 0.1, "cnt": PackedInt32Array([1]),
+	var bend_box := AABB(Vector3(-6.0, -1.2, -1.5), Vector3(6.2, 2.4, 3.0))
+	var bend_slices := {"nbins": 1, "x0": -6.0, "inv_dx": 0.1, "cnt": PackedInt32Array([1]),
 		"ylo": PackedFloat32Array([-1.2]), "yhi": PackedFloat32Array([1.2]),
-		"zlo": PackedFloat32Array([-1.5]), "zhi": PackedFloat32Array([1.5])}, null, 12.0)
+		"zlo": PackedFloat32Array([-1.5]), "zhi": PackedFloat32Array([1.5])}
+	var bent := DEATH._open_bay_bend_vertex(plan, near_pt, bend_box, bend_slices, null, 12.0)
 	_check(bent.x < near_pt.x - 0.05 and absf(bent.z) <= absf(near_pt.z),
 		"break-plane interior edge fractures and steps strictly inward (%.3f -> %.3f)" % [near_pt.x, bent.x])
+	# Bent break-plane deck strips keep non-flipped orientation and unstretched repeating trim UVs.
+	var deck_arr := []
+	deck_arr.resize(Mesh.ARRAY_MAX)
+	deck_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-0.08, 0.4, -0.6), Vector3(-0.08, 0.4, 0.6),
+		Vector3(-0.75, 0.4, 0.6), Vector3(-0.75, 0.4, -0.6)])
+	deck_arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	deck_arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2(-0.08, -0.6), Vector2(-0.08, 0.6), Vector2(-0.75, 0.6), Vector2(-0.75, -0.6)])
+	deck_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var bent_deck := DEATH._open_bay_compact_surface(deck_arr, PackedInt32Array([0, 1, 2, 0, 2, 3]),
+		plan, bend_box, bend_slices, null, 12.0, true, true)
+	var bd_v: PackedVector3Array = bent_deck[Mesh.ARRAY_VERTEX]
+	_check(bd_v[0].x < -0.13 and bd_v[1].x < -0.13 and _bad_cut_uv(bent_deck, 1024.0, 900.0) == 0,
+		"bent break-plane interior deck steps inward while keeping repeating trim UVs unstretched")
+
+	# Artoo regression on PR 3604: a shell piece whose ONLY interior surface(s) have every triangle rejected
+	# outside the hull/slice envelope (nw == 0) must still drop those interior surfaces and recompute pc["n"].
+	var shell_only_hull := BoxMesh.new()
+	shell_only_hull.size = Vector3(12.0, 2.4, 3.0)
+	shell_only_hull.subdivide_width = 8
+	shell_only_hull.subdivide_height = 2
+	shell_only_hull.subdivide_depth = 2
+	var shell_arr := shell_only_hull.get_mesh_arrays()
+	var hull_verts: int = (shell_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var strip_arr := []
+	strip_arr.resize(Mesh.ARRAY_MAX)
+	strip_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-2.5, 0.0, 2.6), Vector3(-1.5, 0.0, 2.6), Vector3(-1.5, 0.0, 3.3),
+		Vector3(1.5, 0.0, 2.6), Vector3(2.5, 0.0, 2.6), Vector3(2.5, 0.0, 3.3)])
+	strip_arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([
+		Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	strip_arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE])
+	strip_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3, 4, 5])
+	var direct_pc := {
+		"surfs": [
+			{"arrays": shell_arr, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": strip_arr, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+		],
+		"n": hull_verts + 6,
+		"pts": PackedVector3Array([Vector3.ZERO, Vector3(-2.0, 0.0, 3.0)]),
+		"L": 12.0, "authored": true, "faction": "voidsworn", "frag": false,
+	}
+	DEATH._polish_open_bay_piece(direct_pc, plan, null, null)
+	var direct_in_surfs := 0
+	for sd: Dictionary in direct_pc["surfs"]:
+		if bool(sd.get("interior", false)):
+			direct_in_surfs += 1
+	var direct_pts_ok := true
+	for p: Vector3 in (direct_pc["pts"] as PackedVector3Array):
+		if absf(p.z) > 1.55:
+			direct_pts_ok = false
+	_check((direct_pc["surfs"] as Array).size() == 1 and direct_in_surfs == 0 and int(direct_pc["n"]) == hull_verts and direct_pts_ok,
+		"direct _polish_open_bay_piece removes all-rejected interior surface and recomputes n=%d (got surfs=%d in=%d n=%d)" % [
+			hull_verts, (direct_pc["surfs"] as Array).size(), direct_in_surfs, int(direct_pc["n"])])
+	var strip_job := {
+		"seeds": PackedVector3Array([Vector3(-3.0, 0.0, 0.0), Vector3(3.0, 0.0, 0.0)]),
+		"plan": plan, "authored": true, "faction": "voidsworn", "L": 12.0, "wreck_skin": 0.16,
+		"cap_kind": DEATH.CAP_METAL, "organic": false, "ragged": true, "warp": [],
+		"surfs": [
+			{"arrays": hull_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": strip_arr, "xf": Transform3D.IDENTITY, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+		],
+	}
+	var strip_pieces := DEATH._cut(strip_job, null)
+	var strip_in_surfs := 0
+	var strip_in_tris := 0
+	var strip_n_ok := true
+	for spc: Dictionary in strip_pieces:
+		var expected_n := 0
+		for sd: Dictionary in spc["surfs"]:
+			expected_n += (sd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+			if bool(sd.get("interior", false)):
+				strip_in_surfs += 1
+				strip_in_tris += (sd["arrays"][Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+		if int(spc["n"]) != expected_n:
+			strip_n_ok = false
+	_check(strip_pieces.size() >= 2 and strip_in_surfs == 0 and strip_in_tris == 0 and strip_n_ok,
+		"cut pipeline removes shell-only all-rejected interior strip completely (in_surfs=%d in_tris=%d n_ok=%s)" % [
+			strip_in_surfs, strip_in_tris, str(strip_n_ok)])
 
 	# 3. Sunward mid-hull breach rim polish + zero regression on Meridian modular breaches.
 	var slab := HULL.new()
