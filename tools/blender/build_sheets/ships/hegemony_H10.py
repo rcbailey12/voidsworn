@@ -305,12 +305,14 @@ def build(K):
     K.mass('Hull: the wedge', hull, 'pale grey module plate',
            note='the heavy thick wedge: a flat deck, chamfered deck edges, upper facets out to the knuckle, the flank band with the blue line, lower facets, a flat worked belly; the shoulder terraces where the lance turrets sit low')
     K.mark('wedge', 'hull', ['facet', 'step', 'chamfer'])
-    # panels on an even grid: rings laid at the module pitch (0.6) from the bow, so seams run straight and line up across faces
+    # Keep the 0.6 pitch from the bow. Clip each module to the wedge skin so it
+    # follows shoulder and deck breaks between the grid stations.
     grid = [XB - 0.1 - 0.6 * i for i in range(17)]
     grid = [x for x in grid if x >= XA + 0.05] + [XA + 0.05]
-    plate_jobs.append(('wedge_deck', [ring(x) for x in grid], dict(faces=[0, 17, 2, 15], inv='deck_panels')))
-    plate_jobs.append(('wedge_flank', [ring(x) for x in grid], dict(faces=[4, 13, 6, 11], inv='flank_panels')))
-    plate_jobs.append(('wedge_belly', [ring(x) for x in grid], dict(faces=[8, 9], inv='belly_panels')))
+    module_rings = [ring(x) for x in grid]
+    plate_jobs.append(('wedge_deck', module_rings, dict(faces=[0, 17, 2, 15], inv='deck_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('wedge_flank', module_rings, dict(faces=[4, 13, 6, 11], inv='flank_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('wedge_belly', module_rings, dict(faces=[8, 9], inv='belly_panels', skin_mesh=hull.data)))
 
     # ---------------- the bow: a blunt armoured face round the ion trench (R183 (1)) ----------------
     tw, th, tz = TRENCH['w'] / 2, TRENCH['h'] / 2, TRENCH['zc']
@@ -377,7 +379,8 @@ def build(K):
         rails[side] = ob
         K.mass('Rail, %s' % nm, ob, 'pale grey module plate', note='one of the twin rails: a chamfered block in two module tiers (a recessed band at mid height), the drives at its end')
         gr = [RX0 - 0.05 - 0.6 * i for i in range(16) if RX0 - 0.05 - 0.6 * i > RX1 + 0.05] + [RX1 + 0.05]
-        plate_jobs.append(('rail_%s' % nm[0], [rail_ring(x, side) for x in gr], dict(faces=[0, 2, 6, 8, 10, 14], inv='rail_panels')))
+        plate_jobs.append(('rail_%s' % nm[0], [rail_ring(x, side) for x in gr],
+                           dict(faces=[0, 2, 6, 8, 10, 14], inv='rail_panels', skin_mesh=ob.data)))
     K.mark('rails', 'rail', ['facet', 'step', 'strip'])
     bx = [BAY['x0'], BAY['x0'] - 0.3, BAY['x1'] + 0.3, BAY['x1']]
     hb = BAY['hw']
@@ -464,8 +467,9 @@ def build(K):
     for x, k in ((8.6, 0.0), (8.2, 1.0), (6.7, 1.0), (5.0, 1.0), (4.15, 1.0), (3.55, 1.0), (0.85, 1.0), (0.25, 1.0), (-0.2, 0.0)):
         zb = belly_z(x); bw = st_at(x)[7] - 0.55
         belly.append([(x, bw, zb + 0.02), (x, bw - 0.1 * k, zb - 0.1 * k), (x, -bw + 0.1 * k, zb - 0.1 * k), (x, -bw, zb + 0.02)])
-    K.mass('Belly armour step', K.loft_rings('H10_belly', belly, 'hgrey2'), 'recessed grey', note='a second armour layer under the wedge (a worked belly, R185 (5))')
-    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False)))
+    belly_skin = K.loft_rings('H10_belly', belly, 'hgrey2')
+    K.mass('Belly armour step', belly_skin, 'recessed grey', note='a second armour layer under the wedge (a worked belly, R185 (5))')
+    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False, skin_mesh=belly_skin.data)))
 
     # ---------------- fittings ----------------
     for side in (1, -1):
@@ -665,14 +669,80 @@ def build(K):
             pass
         return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.45, keep=keep, closed=spec.get('closed', True))
+        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.45, keep=keep, closed=spec.get('closed', True),
+                                    skin_mesh=spec.get('skin_mesh'))
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('H10_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                K._obj('H10_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
         K.built.append(dict(id='H10_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 
+    # Freeze the stock R540 interior before exterior-only fittings and pockets change the skin used by the dresser.
+    K.finish()
+    K.interior_kit_off = True
+
+    # ---------------- FS-hegemony (issue 2916 run 3): window groups and blue-steel seam inlay ----------------
+    # Ryan, Dec 5 2026 01:52 UTC: build "blue-white window rows, thin blue-steel seam inlay, no badge" as real hull detail. The
+    # kit (tools/blender/kits/hegemony/identity.py) draws them; this sheet says where: one window cluster centred in each module
+    # of the flank band's upper tier (at most one a 0.6 panel module) and of the rails' lower tier (at most one a band-delimited rail
+    # module, nearest its centre), on the lines the crew windows W1 to W6 already set, and the inlay
+    # in the seams the hull already has (the flank band's two edges, the deck-edge chamfer, the rails' top chamfer).
+    import importlib.util as _ilu, os as _os
+    _sp = _ilu.spec_from_file_location('hegemony_identity', _os.path.join(_os.path.dirname(_os.path.abspath(HP.__file__)), 'identity.py'))
+    FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
+
+    def hw_slope(x):
+        return (half_ring(x + 0.05)[5][0] - half_ring(x - 0.05)[5][0]) / 0.1
+
+    def flank_at(side, zfn, out=0.004, steep=0.12):
+        def at(x):
+            k = hw_slope(x)
+            if steep is not None and abs(k) > steep:
+                return None, None
+            h = half_ring(x); nrm = Vector((-k, side, 0)).normalized()
+            return Vector((x, side * h[5][0], zfn(h))) + nrm * out, nrm
+        return at
+    wedge_stops = [(8.9, 0.2), (8.2, 0.2), (7.5, 0.2), (-0.55, 0.3)]        # the W1 to W3 crew windows, seam B-2
+    rail_stops = [(-1.6, 0.25), (-4.3, 0.25), (-0.55, 0.3)]               # W4, W5, seam B-2
+    rail_stops += [(x, 0.33) for x in (-2.5, -5.1, -7.7)]                 # the rail flank hatches H60 to H62 under the row
+    wedge_pockets = []
+    rail_pockets = {1: [], -1: []}
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # the breach anchors on this side's rail (hp_breach_3 to 5 below) keep open hull round them: export7 looks for a spot
+        # 0.03 of the length clear of every part within 0.04 of the authored point
+        anchors = [(x, 1.2) for x, s_ in ((-3.0, -1), (-5.6, 1), (-8.2, -1)) if s_ == side]
+        FS.window_groups(K, HP, 'FW%s' % sn, FS.group_stations(0.2, XB - 0.1, BANDS_W, wedge_stops, per_group=1),
+                         flank_at(side, lambda h: h[5][1] - 0.13, out=0.0, steep=0.04), wedge_pockets,
+                         note='FS-hegemony: crew windows along the flank band\'s upper tier, at most one cluster a 0.6 panel module (issue 2916 run 3)')
+        rail_modules = []
+        FS.window_groups(K, HP, 'FR%s' % sn, FS.group_stations(RX1 + 0.2, RX0, BANDS_R, rail_stops + anchors, per_group=1, per_band=True,
+                                                           report=rail_modules),
+                         lambda x, side=side: (Vector((x, side * (RY + RHW), -0.55)), Vector((0, side, 0))), rail_pockets[side],
+                         note='FS-hegemony: crew windows along the rail\'s lower tier, at most one cluster a rail module (issue 2916 run 3)')
+        print('[2916] FS-hegemony rail %s modules (lo, hi, window x or None when blocked):' % sn, rail_modules, flush=True)
+        # the inlay: the flank band's top and bottom edges on the wedge
+        FS.seam_inlay(K, 'H10_fs_inlay_kt%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[5][1] - 0.03, out=0.001, steep=None))
+        FS.seam_inlay(K, 'H10_fs_inlay_kb%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[6][1] + 0.03, out=0.001, steep=None))
+
+        def chamfer(x, side=side):
+            h = half_ring(x); a, b = Vector((side * h[3][0], h[3][1])), Vector((side * h[4][0], h[4][1]))
+            m = (a + b) / 2; d = (b - a).normalized()
+            nrm = Vector((0, side * abs(d.y), abs(d.x))).normalized()
+            return Vector((x, m.x, m.y)) + nrm * 0.001, nrm
+        FS.seam_inlay(K, 'H10_fs_inlay_ch%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(TURRET[0], 1.55), (8.0, 0.35), (-0.55, 0.3)], chamfer)
+        a_ = RHW
+        FS.seam_inlay(K, 'H10_fs_inlay_rc%s' % sn, RX1 + 0.15, RX0 - 0.15, BANDS_R, [(-0.55, 0.3)],
+                      lambda x, side=side: (Vector((x, side * (RY + a_ - 0.15 + 0.0007), RZT - 0.15 + 0.0007)), Vector((0, side * 0.7071, 0.7071))))
+    K.mark('fs_inlay', 'band', ['band', 'seam', 'strip'], fid='fs_inlay')
+
+    FS.cut_window_pockets(HP, hull, wedge_pockets)
+    for side, pockets in rail_pockets.items():
+        FS.cut_window_pockets(HP, rails[side], pockets)
+
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
+    K.change('The FS viewport panes sit in blind pockets in the flank and lower rail tiers, behind shallow alloy rims',
+             'Ryan Dec 10: windows and trim read as part of one engineered hull, never boxes stuck to the surface')
     K.change('H10\'s two tall box turrets with long thin twin barrels become low wide lance mounts sunk in shoulder terraces: a faceted housing with a sloped glacis, armoured cheeks, a capacitor bustle, two short thick containment barrels with coil rings and vented shrouds',
              'Ryan, R185 (4): "The hegemony guns look weird and almost cartoonish"; factions.md: low armoured mounts sunk into the shoulder armour, short thick barrels, never tall round turrets with long thin barrels. The turret top stands 0.1 over the deck; the barrels sit at deck level')
     K.change('One shoulder turret a side, each one data.js slot: the port turret is hturbo P, the starboard hturbo S; each turns through its own broadside arc (30 to 150 degrees off the bow)',

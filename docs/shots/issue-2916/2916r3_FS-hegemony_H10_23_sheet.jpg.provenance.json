@@ -1,0 +1,38 @@
+{
+  "source_commit": "bdb3c4b692c87a57611a9215fcf602a3bee50373",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "2916r3_FS-hegemony_H10_23_sheet.jpg",
+  "date": "2026-12-07T17:13:59Z",
+  "sources": [
+    {
+      "source_commit": "bdb3c4b692c87a57611a9215fcf602a3bee50373",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "e6cf96a41a95d6abeaf8c812071a04cc1dda6f6548ce3f82718356ecf6d796ee"
+  ],
+  "stamp_template_sha256": "b9be9ad2b964b756f5027f3ed0ef935129792cbe274c8b16dbcc299762803ab0",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3VMQHAIADAMEABBx/+fc5FOZYo6Ne5zx0AUFmvAwD4F+MBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AqQ9+2gED2aB9pAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "1710f84f8aa05847001d57e351928e7b6b58d7e78c192bc25869626cbda0bb80"
+}

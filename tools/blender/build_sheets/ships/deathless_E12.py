@@ -22,7 +22,7 @@ CONCEPT_SHEET = 'contrib/muse/design/concept_round8c_2026_11/deathless_E12_sheet
 CONCEPT_VIEWS = dict(top=dict(box=(116, 40, 1376, 770), largest=False, flip=True), side=dict(box=(100, 850, 1395, 1080), largest=False, flip=True))
 CROPS = [('bow (fore arcs, emitter, fore battery)', (1150, 40, 2000, 1000)), ('midships (core and centre arcs)', (620, 40, 1300, 1000)),
          ('stern (engine block, aft arcs)', (150, 200, 780, 900))]
-SHEET = dict(version=5, round='R289 armoured reactor (issue 877)', date='2026-11-16', blend='issue-877 (rebuilt base and turreted variant)',
+SHEET = dict(version=6, round='ZC-H2 Split-Arch Magnetic Couplers (issue 3518)', date='2026-12-09', blend='issue-3518 (ZC-H2 split-arch magnetic couplers, base and turreted variant)',
              alt_cameras=dict(fwd='best ring overlap (forward of the starboard beam, high): the ring layout lines up, the bells cannot show'),
              before='First full layout', before_note='The first complete E12 layout, built with the Eclipse kit and run through the check before any fix.',
              during='While designing, the check also caught (and the design fixed): the sentry twin sweeping through the block roof thrusters (moved forward), a roof hatch on a '
@@ -31,11 +31,24 @@ SHEET = dict(version=5, round='R289 armoured reactor (issue 877)', date='2026-11
 XC, AR, BR, WR = 0.97, 6.5, 4.07, 1.4    # the ring: centre x, outer semi-axes (along, across), radial depth
 ZR, HR = 0.15, 0.42                      # the ring plane (on the spine's axis, issue 618: the core shows above and below it) and its depth
 ZS = 0.15                                # the spine axis
-# the struts (R207, issue 2460): (arc, spine angle, angle where the end grips the arc's floor lip); the bay frame nearest each
-# strut end gives way to the strut's end lug, which takes its place as that bay's cross member
-FRAME_GIVE = 3.0    # degrees: a bay frame this close to a strut end is left out (the lug is 0.36 wide)
-STRUTS = [('fore', 48.0, 48.0), ('centre', 77.0, 77.0), ('centre', 103.0, 101.0), ('aft', 130.0, 130.0)]
+# ZC-H2 Split-Arch Magnetic Couplers (Ryan's pick Dec 9 2026, issue #3510 / #3518):
+# Replaces R207's eight industrial truss girders with eight sculpted split crescent arches
+# (spine half-arch + crescent-flared ring inner-lip half-arch + opposing faceted lock-claw jaws
+# bridged by parallel cold violet-white authored magnetic lock filaments), plus six outer ring
+# arc-to-arc magnetic lock couplers (keeping the forward bow firing mouth completely open) and
+# a sculpted central core equatorial gyro-band.
+FRAME_GIVE = 6.2    # degrees: bay frames cleared where the crescent half-arch root grips the arc's inner floor lip
+STRUTS = [('fore', 48.0, 48.0), ('centre', 77.0, 77.0), ('centre', 103.5, 98.0), ('aft', 131.0, 130.0)]
 ARCS_T = [('fore', 15.0, 62.0), ('centre', 66.0, 104.0), ('aft', 108.0, 146.0), ('stern', 150.0, 168.0)]   # parametric angle, from the bow to port
+RING_GAPS = [
+    # (id_num, fore_arc, t_fore, aft_arc, t_aft, r_lo, r_hi)
+    # Bow mouth (-15..+15) stays completely open; stern arcs seat directly into the stern block.
+    # R3 stays on r 0.08..0.38 so every claw and filament sits cleanly aft of B-2 (-3.4..-3.9) on both sides.
+    (1, 'fore', 62.0, 'centre', 66.0, 0.08, 0.44),
+    (2, 'centre', 104.0, 'aft', 108.0, 0.08, 0.44),
+    (3, 'aft', 146.0, 'stern', 150.0, 0.08, 0.38),
+]
+SPLIT_ARCH_GAP = 0.34   # world units: deliberate floating air gap between opposing lock-claw emitter faces
 # the stern spine and block, one loft (x, half-beam port, starboard, bottom, top, top chamfer, bottom chamfer): the hull.
 # Issue 618 (the Board's R224 pick): the block is the concept's faceted box, chamfered at every long edge, its front a short
 # stepped neck face (the green light panel) then a facet wedge into the full block, never the long round cone of the sheet.
@@ -62,22 +75,22 @@ def build(K):
     import kit as _k
     from mathutils import Vector
 
-    hull = K.hull(HULL, 'shade', shell=0.12, plates=dict(PL, seed=51, inv='spine_plates'))
+    hull = K.hull(HULL, 'shade2', shell=0.12, plates=dict(PL, seed=51, inv='spine_plates'))
     K.mass('Hull: the stern block and the aft spine', hull, 'deep violet plate', note='a faceted box, chamfered on every long edge, stepping down to the spine through a neck face (issue 618)')
     K.mass('Block roof step', K.loft('E12_roofstep', [(-3.95, 0.34, 0.34, 0.6, 0.92, 0.08, 0.0), (-4.2, 0.42, 0.42, 0.6, 0.98, 0.1, 0.0), (-5.75, 0.42, 0.42, 0.6, 0.98, 0.1, 0.0),
-                                                     (-5.95, 0.34, 0.34, 0.6, 0.93, 0.08, 0.0)], 'violet', plates=dict(PL, seed=53, faces=[0, 1, 2, 3], size=(0.2, 0.4))),
-           'violet plate', note='a raised plate step on the block roof, the sentry on it')
-    K.mass('Block flank cheeks', K.loft('E12_cheeks', [(-3.95, 0.72, 0.72, -0.26, 0.4, 0.08, 0.08), (-4.15, 0.78, 0.78, -0.3, 0.44, 0.08, 0.08), (-5.75, 0.8, 0.8, -0.3, 0.44, 0.08, 0.08)], 'violet',
-                                        plates=dict(PL, seed=54, faces=[6, 7, 0, 2, 3, 4], size=(0.2, 0.4))), 'violet plate', note='armour cheeks on the block flanks, the lights in them')
-    K.mass('Block neck face', K.loft('E12_neckface', [(-2.9, 0.38, 0.38, -0.24, 0.47, 0.1, 0.08), (-3.05, 0.47, 0.47, -0.3, 0.52, 0.12, 0.1)], 'violet',
-                                     plates=dict(PL, seed=55, faces=[0, 1, 2, 7], size=(0.18, 0.3))), 'violet plate', note='the stepped neck face where the spine enters the block, the green light panel on it')
+                                                     (-5.95, 0.34, 0.34, 0.6, 0.93, 0.08, 0.0)], 'shade2', plates=dict(PL, seed=53, faces=[0, 1, 2, 3], size=(0.2, 0.4))),
+           'deep violet plate', note='a raised plate step on the block roof, the sentry on it')
+    K.mass('Block flank cheeks', K.loft('E12_cheeks', [(-3.95, 0.72, 0.72, -0.26, 0.4, 0.08, 0.08), (-4.15, 0.78, 0.78, -0.3, 0.44, 0.08, 0.08), (-5.75, 0.8, 0.8, -0.3, 0.44, 0.08, 0.08)], 'shade2',
+                                        plates=dict(PL, seed=54, faces=[6, 7, 0, 2, 3, 4], size=(0.2, 0.4))), 'deep violet plate', note='armour cheeks on the block flanks, the lights in them')
+    K.mass('Block neck face', K.loft('E12_neckface', [(-2.9, 0.38, 0.38, -0.24, 0.47, 0.1, 0.08), (-3.05, 0.47, 0.47, -0.3, 0.52, 0.12, 0.1)], 'shade2',
+                                     plates=dict(PL, seed=55, faces=[0, 1, 2, 7], size=(0.18, 0.3))), 'deep violet plate', note='the stepped neck face where the spine enters the block, the green light panel on it')
     K.mark('stern_block', 'tier', ['face', 'roof', 'opening'])
     fore = K.loft('E12_spine_fore', [(5.35, 0.17, 0.17, ZS - 0.15, ZS + 0.15, 0.05, 0.05), (4.9, 0.18, 0.18, ZS - 0.16, ZS + 0.16, 0.05, 0.05),
                                      (1.82, 0.18, 0.18, ZS - 0.16, ZS + 0.16, 0.05, 0.05)], 'shade2', plates=dict(PL, seed=52, inv='spine_plates'))
     K.mass('Spine, fore', fore, 'deep violet plate', note='the plated beam from the core to the emitter')
     # spine collars where fittings meet it (the steps)
     for i, x in enumerate((5.0, 2.25, -0.75, -1.95)):
-        K.loft('E12_collar%d' % i, [(x + 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07), (x - 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07)], 'violet')
+        K.loft('E12_collar%d' % i, [(x + 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07), (x - 0.1, 0.25, 0.25, ZS - 0.22, ZS + 0.22, 0.07, 0.07)], 'shade2')
     K.mark('spine', 'hull', ['bevel', 'step', 'overhang'])
     K.mark('spine_plates', 'plate', ['slab', 'step', 'bevel', 'fastener'])
 
@@ -96,11 +109,26 @@ def build(K):
                 for r, z in sec:
                     x, y = ring_pt(t, r); pts.append((x, y, z))
                 rings.append(pts if side > 0 else pts[::-1])
-            ob = K.loft_rings('E12_arc_%s_%s' % (nm, 'p' if side > 0 else 's'), rings, 'shade',
+            ob = K.loft_rings('E12_arc_%s_%s' % (nm, 'p' if side > 0 else 's'), rings, 'shade2',
                               plates=dict(PL, seed=60 + narc, faces=[6, 7, 0] if side > 0 else [0, 7, 6], size=(0.25, 0.5), inv='arc_plates'))
+            # Match E15 Gatehouse's upper-armour value ladder at real geometric edges:
+            # dusk violet on the top crown, deep satin violet on outer walls, near-black on the belly.
+            crown_j, belly_j = (6, 0) if side > 0 else (0, 6)
+            ob.data.materials.append(_k.mat('violet'))
+            ob.data.materials.append(_k.mat('shade'))
+            for fi, poly in enumerate(ob.data.polygons):
+                if fi >= n * len(sec):
+                    break
+                fj = fi % len(sec)
+                if fj == crown_j:
+                    poly.material_index = 1
+                elif fj == belly_j:
+                    poly.material_index = 2
+            # One smoked inspection bezel sits in the crown of each arc, away from the rim light.
+            ob['eclipse_band_bezel'] = ((n // 2) * len(sec) + crown_j, .69 if side > 0 else .31)
             K.mass('Arc, %s %s' % (nm, 'port' if side > 0 else 'starboard'), ob, 'deep violet plate', note='box-section shade arc, the inner bay open')
-            # the corona line along the outer rim
-            K.strip('E12_corona_%s_%s' % (nm, 'p' if side > 0 else 's'), [(*ring_pt(t, 0.02), zt + 0.002) for t in ts], w=0.034, t=0.022)
+            # the corona line along the outer rim (dimmed to E15's restrained violet rim level)
+            K.strip('E12_corona_%s_%s' % (nm, 'p' if side > 0 else 's'), [(*ring_pt(t, 0.02), zt + 0.002) for t in ts], w=0.034, t=0.022)['corona_gain'] = 0.65
             # frames across the open bay and the machinery running along it
             nf = max(2, int((t1 - t0) / 7))
             for j in range(nf + 1):
@@ -128,29 +156,429 @@ def build(K):
             narc += 1
     K.mark('arc_plates', 'plate', ['slab', 'step', 'bevel', 'fastener'])
 
-    # ---------------- the struts: every arc on its own truss (R207) ----------------
+    # ---------------- FS-deathless (issue 2916 run 3): smoked glass, faint edge light and violet ports in the arcs' lower band ----------------
+    # Ryan, Dec 5 2026 01:52 UTC: build "violet port rows, faint edge light, smoked glass in the existing bands" as real hull
+    # detail. The kit (tools/blender/kits/eclipse/identity.py) draws them; this sheet says where: along each arc's outer wall, in
+    # the lower outer wall. The Gatehouse bezels stay up in the crown and the ZC-H2 couplers start inboard at r=0.08.
+    import importlib.util as _ilu, os as _os
+    _sp = _ilu.spec_from_file_location('eclipse_identity', _os.path.join(_os.path.dirname(_os.path.abspath(_k.HP.__file__)), 'identity.py'))
+    FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
+    zg = zb + 0.042
+    # The ports are lens glow, a part surface in the baked export, so none may sit near a breach anchor (export check: at
+    # least 0.03 of the ship's length from every part). PILOT2916R3 measured 0.026 to 0.028 with every port kept, and a 0.05
+    # skip radius still left 0.0295 (the model runs longer than LENGTH and a lens has a radius): skip each port whose centre
+    # is within 0.075 of LENGTH of an anchor (the same four anchors as below, on the arc tops).
+    breach_slots = ((40.0, 'prow', 'port'), (-85.0, 'mid', 'stbd'), (95.0, 'mid', 'port'), (-135.0, 'eng', 'stbd'))
+    breach_at = [Vector((*ring_pt(t, 0.3), zt + 0.01)) for t, _, _ in breach_slots]
+    PORT_CLEAR = 0.075 * LENGTH
+    for side in (1, -1):
+        for nm, t0, t1 in ARCS_T:
+            n = max(4, int((t1 - t0) / 4.5))
+            ts = [side * (t0 + (t1 - t0) * i / n) for i in range(n + 1)]
+            pts, nrms = [], []
+            for t in ts:
+                x, y = ring_pt(t, 0.0)
+                a_, b_ = AR, BR
+                nrms.append(tuple(Vector(((x - XC) / a_ ** 2, y / b_ ** 2, 0.0)).normalized()))
+                pts.append((x, y, zg))
+            ups = [(0.0, 0.0, 1.0)] * len(pts)
+            tag = 'E12_fs_%s_%s' % (nm, 'p' if side > 0 else 's')
+            FS.glass_band(K, tag, pts, nrms, ups)
+            FS.edge_light(K, tag + '_edge', pts, nrms, ups)
+            # two ports a wall face, at its thirds (a row of small lights, under each clamp's two shoulders)
+            mids = [tuple(Vector(a).lerp(Vector(b), f)) for a, b in zip(pts, pts[1:]) for f in (1 / 3, 2 / 3)]
+            mn = [tuple(Vector(a).lerp(Vector(b), f).normalized()) for a, b in zip(nrms, nrms[1:]) for f in (1 / 3, 2 / 3)]
+            keep = [k for k, m in enumerate(mids) if min((Vector(m) - b).length for b in breach_at) >= PORT_CLEAR]
+            FS.ports(K, tag + '_port', [mids[k] for k in keep], [mn[k] for k in keep])
+    K.mark('fs_glass', 'belt', ['band', 'plate'], fid='fs_glass')
+    K.mark('fs_ports', 'lamp', ['housing', 'lens'], fid='fs_ports')
+
+    # ---------------- ZC-H2 Split-Arch Magnetic Couplers (Ryan's pick Dec 9 2026, issue #3510 / #3518) ----------------
+    # Replaces R207's eight industrial truss girders with eight sculpted satin dark violet-obsidian split crescent arches
+    # (spine half-arch + flared crescent ring inner-lip half-arch + opposing faceted lock-claw jaws), bridged across a
+    # deliberate floating air gap by three parallel cold violet-white authored magnetic lock filaments. Also adds six
+    # matching outer ring arc-to-arc magnetic lock couplers across the side/aft segment gaps (keeping the forward bow
+    # firing mouth completely open) and a sculpted dark-violet equatorial collar with restrained violet-white gyro-band
+    # hugging the central armoured reactor core.
     def spine_y(x):
         if x > 1.8:
             return 0.18
         return abs(K.surf(x, 1, ZS))
-    # issue 2460 (Ryan's Nov 30 playtest: "support beams touching nothing"): the arc is open on the inside, so each strut end,
-    # at the old top-rail height (zt - 0.05), hung 0.2 to 0.3 above the floor flange, the only metal at r 0.96. The plan line is
-    # kept (the same spine point and arc point at r 0.96); the truss now drops gently from the spine so its centre line lands in
-    # the floor plate: the end lug sits across the floor's inner lip in place of that bay's frame, the upper rail over the
-    # floor, the lower rail under it. The fit check's STRUT test holds every strut end to hull metal. S3 keeps its spine end at
-    # 103 (clear of the core hubs) and meets the centre arc at 101, so its 0.36-wide lug stays inside the arc (which ends at 104).
+
+    def _apply_gatehouse_ladder(ob):
+        """Match Gatehouse value ladder on machined hull lofts: violet top crown, shade2 flanks, shade belly."""
+        ob.data.materials.append(_k.mat('violet'))
+        ob.data.materials.append(_k.mat('shade'))
+        ob.data.update()
+        for poly in ob.data.polygons:
+            if poly.normal.z > 0.65:
+                poly.material_index = 1
+            elif poly.normal.z < -0.65:
+                poly.material_index = 2
+
+    def _arch_ring(centre, side_v, up_v, hw, hh_bot, hh_top, rib_hw=0.055, rib_h=0.022):
+        """12-point stepped-crown arch section: raised chamfered dorsal spine rib flanked by bevelled crescent wings."""
+        rw = min(rib_hw, hw * 0.46)
+        rt = min(rw * 0.42, rib_h * 0.8)
+        sh = hh_top - rib_h
+        ct = min(hw * 0.28, max(0.014, sh * 0.45))
+        cb = min(hw * 0.38, hh_bot * 0.58)
+        pts = [
+            (hw, sh - ct),
+            (hw - ct, sh),
+            (rw + rt, sh),
+            (rw, hh_top),
+            (-rw, hh_top),
+            (-rw - rt, sh),
+            (-hw + ct, sh),
+            (-hw, sh - ct),
+            (-hw, -hh_bot + cb),
+            (-hw + cb, -hh_bot),
+            (hw - cb, -hh_bot),
+            (hw, -hh_bot + cb),
+        ]
+        return [centre + side_v * s_ + up_v * z_ for s_, z_ in pts]
+
+    def _oct_ring(centre, tangent, side_v, up_v, hw, hh_bot, hh_top, ch_t=None, ch_b=None):
+        """Chamfered 8-point section ring perpendicular to tangent."""
+        ct = min(hw * 0.45, hh_top * 0.65) if ch_t is None else min(ch_t, hw * 0.45, hh_top * 0.8)
+        cb = min(hw * 0.45, hh_bot * 0.65) if ch_b is None else min(ch_b, hw * 0.45, hh_bot * 0.8)
+        pts = [
+            (hw, hh_top - ct), (hw - ct, hh_top), (-hw + ct, hh_top), (-hw, hh_top - ct),
+            (-hw, -hh_bot + cb), (-hw + cb, -hh_bot), (hw - cb, -hh_bot), (hw, -hh_bot + cb),
+        ]
+        return [centre + side_v * s_ + up_v * z_ for s_, z_ in pts]
+
+    def _segmented_filament(a, b, r, segs=4, sides=6):
+        """Authored closed hexagonal filament prism subdivided axially into segs so breakup seams split it cleanly."""
+        a, b = Vector(a), Vector(b)
+        d = b - a
+        L = d.length
+        ax = d.normalized()
+        up = Vector((0, 0, 1))
+        if abs(ax.dot(up)) > 0.9:
+            up = Vector((1, 0, 0))
+        u = ax.cross(up).normalized()
+        v = u.cross(ax).normalized()
+        V, F = [], []
+        for s_i in range(segs + 1):
+            p = a + ax * (L * s_i / segs)
+            for k_ in range(sides):
+                ang = 2.0 * math.pi * k_ / sides + math.pi / sides
+                V.append(tuple(p + (u * math.cos(ang) + v * math.sin(ang)) * r))
+        for s_i in range(segs):
+            for k_ in range(sides):
+                i0 = s_i * sides + k_
+                i1 = s_i * sides + (k_ + 1) % sides
+                F.append((i0, i1, i1 + sides, i0 + sides))
+        F.append(tuple(range(sides))[::-1])
+        o_end = segs * sides
+        F.append(tuple(range(o_end, o_end + sides)))
+        return V, F
+
+    def _merge_vfs(vfs):
+        V, F = [], []
+        for vv, ff in vfs:
+            o = len(V)
+            V.extend(vv)
+            F.extend(tuple(idx + o for idx in f) for f in ff)
+        return V, F
+
+    def _claw_jaws(name, origin, axis_out, side_v, up_v, hw, hh_bot, hh_top, jaw_len=0.075, embed=0.055):
+        """Sculpted faceted dark-violet obsidian lock-claw housing with twin side prongs and recessed emitter throat."""
+        # Twin angled cheek prongs framing the parallel magnetic lock filaments on +/- side_v
+        parts = []
+        for sgn in (1.0, -1.0):
+            rings = []
+            # Embedded root inside arch head -> outer faceted claw tip tapering inward toward gap
+            for u_, s_off, s_hw, h_b, h_t in (
+                (-embed, sgn * hw * 0.72, hw * 0.34, hh_bot * 0.96, hh_top * 0.96),
+                (0.00,   sgn * hw * 0.80, hw * 0.32, hh_bot * 1.04, hh_top * 1.04),
+                (jaw_len * 0.55, sgn * hw * 0.76, hw * 0.24, hh_bot * 0.84, hh_top * 0.84),
+                (jaw_len, sgn * hw * 0.66, hw * 0.14, hh_bot * 0.46, hh_top * 0.46),
+            ):
+                c = origin + axis_out * u_ + side_v * s_off
+                rings.append(_oct_ring(c, axis_out, side_v, up_v, s_hw, h_b, h_t, ch_t=s_hw * 0.35, ch_b=s_hw * 0.35))
+            # Build closed loft for this prong
+            vv = [tuple(q) for r_ in rings for q in r_]
+            nv = len(rings[0])
+            ff = []
+            for ri in range(len(rings) - 1):
+                for j_ in range(nv):
+                    a0, b0 = ri * nv + j_, ri * nv + (j_ + 1) % nv
+                    ff.append((a0, b0, b0 + nv, a0 + nv))
+            ff.append(tuple(range(nv))[::-1])
+            o_ = (len(rings) - 1) * nv
+            ff.append(tuple(range(o_, o_ + nv)))
+            parts.append((vv, ff))
+        # Central faceted emitter bar recessed slightly behind the cheek prongs, where the filaments seat.
+        # Back cap offset by +0.012 from -embed so no coplanar fringe exists against the cheek prongs.
+        bar_rings = []
+        for u_, s_hw, h_b, h_t in (
+            (-embed + 0.012, hw * 0.72, hh_bot * 0.74, hh_top * 0.74),
+            (jaw_len * 0.28, hw * 0.62, hh_bot * 0.58, hh_top * 0.58),
+        ):
+            c = origin + axis_out * u_
+            bar_rings.append(_oct_ring(c, axis_out, side_v, up_v, s_hw, h_b, h_t, ch_t=h_t * 0.35, ch_b=h_b * 0.35))
+        vv = [tuple(q) for r_ in bar_rings for q in r_]
+        nv = len(bar_rings[0])
+        ff = [(j_, (j_ + 1) % nv, (j_ + 1) % nv + nv, j_ + nv) for j_ in range(nv)]
+        ff.append(tuple(range(nv))[::-1])
+        ff.append(tuple(range(nv, 2 * nv)))
+        parts.append((vv, ff))
+        V, F = _merge_vfs(parts)
+        ob = K._obj(name, V, F, 'shade2', grp='hull')
+        _apply_gatehouse_ladder(ob)
+        # Assign gunv to the central recessed emitter bar (last part)
+        ob.data.materials.append(_k.mat('gunv'))
+        bar_face_start = len(F) - len(ff)
+        for fi in range(bar_face_start, len(F)):
+            ob.data.polygons[fi].material_index = 3
+        return ob
+
+    arc_bounds = {nm: (t0, t1) for nm, t0, t1 in ARCS_T}
+    K._zc_h2_couplers = []
+
     for side in (1, -1):
-        for i, (nm, t, ta) in enumerate(STRUTS):
-            xs, _ys = ring_pt(side * t, 0.96)
-            x, y = ring_pt(side * ta, 0.96)
-            a = (xs, side * (spine_y(xs) - 0.02), ZS - 0.02)
-            b = (x, y, zb + tp / 2)
-            K.strut('S%d%s' % (i + 1, 'p' if side > 0 else 's'), a, b, w=0.2, r=0.03, up=(0, 0, 1), src='picture' if nm in ('fore', 'aft') else 'designed',
-                    inv='struts', note='truss from the spine to the %s %s arc' % (nm, 'port' if side > 0 else 'starboard'))
+        sn = 'p' if side > 0 else 's'
+        for i, (nm, t_sp, t_arc) in enumerate(STRUTS):
+            fid = 'S%d%s' % (i + 1, sn)
+            xs, _ys = ring_pt(side * t_sp, 0.96)
+            xa, ya = ring_pt(side * t_arc, 0.96)
+            # Spine anchor embedded 0.07 inside spine hull; ring anchor embedded into arc floor flange at r=0.92..1.00
+            p_spine = Vector((xs, side * (spine_y(xs) - 0.07), ZS))
+            p_arc = Vector((xa, ya, zb + tp * 0.5))
+            span_v = p_arc - p_spine
+            L = span_v.length
+            dir_v = span_v.normalized()
+            up_v = Vector((0.0, 0.0, 1.0))
+            side_v = up_v.cross(dir_v).normalized()
+            # Ensure side_v points roughly +X (bowward) for clean symmetric left/right math
+            if side_v.x < 0:
+                side_v = -side_v
+            up_ortho = dir_v.cross(side_v).normalized()
+            if up_ortho.z < 0:
+                up_ortho = -up_ortho
+
+            # Deliberate split-arch air gap centered at 45% of span (generous sweeping crescent buttress on ring side)
+            u_mid = 0.45
+            u_gap0 = u_mid - (SPLIT_ARCH_GAP * 0.5) / L
+            u_gap1 = u_mid + (SPLIT_ARCH_GAP * 0.5) / L
+
+            def arch_z(u_):
+                return p_spine.z * (1.0 - u_) + p_arc.z * u_ + 0.042 * math.sin(math.pi * u_)
+
+            def arch_pt(u_):
+                q = p_spine.lerp(p_arc, u_)
+                q.z = arch_z(u_)
+                return q
+
+            # 1) Spine half-arch: sculpted collar flare at spine -> sleek tapering satin dark-violet arm -> faceted claw head
+            in_steps = 10
+            in_rings = []
+            for k_ in range(in_steps + 1):
+                s_ = k_ / in_steps
+                u_ = s_ * u_gap0
+                c = arch_pt(u_)
+                # Concave flare at spine root (hw 0.155 -> 0.095 neck -> stepped 0.165 lock-claw collar head)
+                root_flare = 0.060 * ((1.0 - s_) ** 2.5)
+                head_flare = 0.070 * (max(0.0, (s_ - 0.68) / 0.32) ** 1.45)
+                cuff_bump = 0.016 if 0.82 <= s_ <= 0.94 else 0.0
+                hw = 0.095 + root_flare + head_flare + cuff_bump
+                hh_top = 0.082 + 0.038 * ((1.0 - s_) ** 2.2) + 0.024 * (max(0.0, (s_ - 0.68) / 0.32) ** 1.4) + cuff_bump * 0.6
+                hh_bot = 0.072 + 0.032 * ((1.0 - s_) ** 2.2) + 0.020 * (max(0.0, (s_ - 0.68) / 0.32) ** 1.4) + cuff_bump * 0.5
+                in_rings.append(_arch_ring(c, side_v, up_ortho, hw, hh_bot, hh_top, rib_hw=0.052, rib_h=0.022))
+            arch_in_name = 'E12_arch_in_%s' % fid
+            ob_in = K.loft_rings(arch_in_name, in_rings, 'shade2', grp='hull')
+            _apply_gatehouse_ladder(ob_in)
+
+            tip_in = arch_pt(u_gap0)
+            claw_in_name = 'E12_claw_in_%s' % fid
+            _claw_jaws(claw_in_name, tip_in, dir_v, side_v, up_ortho, hw=0.165, hh_bot=0.092, hh_top=0.104, jaw_len=0.084)
+
+            # 2) Outer ring half-arch: wide concave-swept crescent buttress hugging the curved arc inner floor lip
+            t0_a, t1_a = arc_bounds[nm]
+            dt_max = min(7.6, t_arc - (t0_a + 1.3), (t1_a - 1.3) - t_arc)
+            out_steps = 12
+            out_rings = []
+            for k_ in range(out_steps + 1):
+                s_ = k_ / out_steps   # 0 at lock-claw head (u_gap1), 1 at deep ring floor root (u=1.025)
+                u_ = u_gap1 + (1.025 - u_gap1) * s_
+                c = arch_pt(min(u_, 1.0))
+                if u_ > 1.0:
+                    # Embed smoothly 0.06 into the solid arc floor plate (r=0.92..1.00, clear of r=0.80 pipe)
+                    c = Vector((*ring_pt(side * t_arc, 0.915), zb + tp * 0.5))
+                # Sweeping concave crescent buttress curve toward the ring lip
+                crescent = s_ ** 2.25
+                head_flare = 0.070 * (max(0.0, (0.30 - s_) / 0.30) ** 1.45)
+                cuff_bump = 0.016 if 0.06 <= s_ <= 0.16 else 0.0
+                # Blend from straight lock-claw section to arc-conforming curved crescent wings at the ring lip
+                dt_now = dt_max * crescent
+                if dt_now > 0.25:
+                    r_now = 1.02 - 0.105 * (s_ ** 1.4)
+                    r_now = max(0.915, min(1.0, r_now)) if s_ > 0.72 else 1.0
+                    p_lo = Vector((*ring_pt(side * (t_arc - dt_now), r_now), c.z))
+                    p_hi = Vector((*ring_pt(side * (t_arc + dt_now), r_now), c.z))
+                    wing_vec = p_hi - p_lo
+                    hw = max(0.095 + head_flare + cuff_bump, wing_vec.length * 0.5)
+                    # Blend centre slightly toward true chord midpoint of the curved arc lip
+                    chord_mid = (p_lo + p_hi) * 0.5
+                    c = c.lerp(chord_mid, crescent * 0.75)
+                    local_side = wing_vec.normalized()
+                    if local_side.dot(side_v) < 0:
+                        local_side = -local_side
+                else:
+                    hw = 0.095 + head_flare + cuff_bump
+                    local_side = side_v
+                # Height steps cleanly into the arc floor flange at the root (zb .. zb+tp+0.062) so zero metal hangs in air
+                hh_bot = 0.072 + 0.020 * (max(0.0, (0.30 - s_) / 0.30) ** 1.4) + cuff_bump * 0.5
+                hh_top = 0.082 + 0.024 * (max(0.0, (0.30 - s_) / 0.30) ** 1.4) + 0.026 * (s_ ** 1.7) + cuff_bump * 0.6
+                if s_ > 0.78:
+                    # Clamp belly tightly to arc floor zb so the crescent seats flush on the floor lip
+                    t_lip = (s_ - 0.78) / 0.22
+                    z_bot = (c.z - hh_bot) * (1.0 - t_lip) + (zb + 0.002) * t_lip
+                    z_top = (c.z + hh_top) * (1.0 - t_lip) + (zb + tp + 0.062) * t_lip
+                    c.z = 0.5 * (z_bot + z_top)
+                    hh_bot = c.z - z_bot
+                    hh_top = z_top - c.z
+                rib_w = 0.052 + 0.048 * (s_ ** 1.6)
+                out_rings.append(_arch_ring(c, local_side, up_ortho, hw, hh_bot, hh_top, rib_hw=rib_w, rib_h=0.024))
+            arch_out_name = 'E12_arch_out_%s' % fid
+            ob_out = K.loft_rings(arch_out_name, out_rings, 'shade2', grp='hull')
+            _apply_gatehouse_ladder(ob_out)
+
+            tip_out = arch_pt(u_gap1)
+            claw_out_name = 'E12_claw_out_%s' % fid
+            _claw_jaws(claw_out_name, tip_out, -dir_v, side_v, up_ortho, hw=0.165, hh_bot=0.092, hh_top=0.104, jaw_len=0.084)
+
+            # 3) Three tight, parallel, razor-crisp cold violet-white authored magnetic lock filaments seated directly into both emitter bars
+            fil_a = tip_in - dir_v * 0.008
+            fil_b = tip_out + dir_v * 0.008
+            fil_parts = []
+            for f_off, f_z, f_rad in ((0.0, 0.012, 0.0115), (0.068, -0.004, 0.0095), (-0.068, -0.004, 0.0095)):
+                off = side_v * f_off + up_ortho * f_z
+                fil_parts.append(_segmented_filament(fil_a + off, fil_b + off, f_rad, segs=4, sides=6))
+            V_f, F_f = _merge_vfs(fil_parts)
+            fil_name = '%s_filament' % fid
+            ob_fil = K._obj(fil_name, V_f, F_f, 'corona', grp=fid, role='mount')
+            ob_fil['corona_gain'] = 0.95
+            ob_fil['part_kind'] = 'strut'
+            ob_fil['machine'] = 0
+            K.features.append(dict(
+                id=fid, kind='strut',
+                what='ZC-H2 split-arch magnetic lock coupler, %.2f gap' % SPLIT_ARCH_GAP,
+                count=1, pos=tuple(fil_a), end=tuple(fil_b), aim=None,
+                src='designed',
+                note='split crescent arch (%s + %s) with opposing lock-claws and 3 parallel violet-white filaments to %s %s arc' % (
+                    arch_in_name, arch_out_name, nm, 'port' if side > 0 else 'starboard'),
+                inv=['struts'],
+            ))
+            K.built.append(dict(id=fid, kind='strut', inv=['struts'], shaped=True, detailed=True,
+                                subs=['arch_in', 'arch_out', 'claw', 'filament']))
+            K._zc_h2_couplers.append(dict(
+                id=fid, kind='split_arch', side=sn, arc=nm,
+                arch_in=arch_in_name, arch_out=arch_out_name,
+                claw_in=claw_in_name, claw_out=claw_out_name,
+                filament=fil_name,
+                spine_host='E12_spine_fore' if xs > 1.0 else 'deathless_E12_hull',
+                arc_host='E12_arc_%s_%s' % (nm, sn),
+                gap_a=tuple(tip_in), gap_b=tuple(tip_out),
+                fil_a=tuple(fil_a), fil_b=tuple(fil_b),
+            ))
+
+    # ---------------- Outer Ring Arc-to-Arc Magnetic Lock Couplers (bow mouth stays completely open) ----------------
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        for g_num, nm_a, t_a, nm_b, t_b, r_lo, r_hi in RING_GAPS:
+            fid = 'R%d%s' % (g_num, sn)
+            r_mid = 0.5 * (r_lo + r_hi)
+            z_mid = 0.5 * (zb + zt) + 0.03
+            p_fore = Vector((*ring_pt(side * t_a, r_mid), z_mid))
+            p_aft = Vector((*ring_pt(side * t_b, r_mid), z_mid))
+            gap_dir = (p_aft - p_fore).normalized()
+            # Radial vector across the ring crown from outer rim (r_lo) toward inner crown (r_hi)
+            p_out = Vector((*ring_pt(side * (0.5 * (t_a + t_b)), r_lo), z_mid))
+            p_inn = Vector((*ring_pt(side * (0.5 * (t_a + t_b)), r_hi), z_mid))
+            rad_v = (p_inn - p_out)
+            rad_span = rad_v.length
+            rad_v.normalize()
+            up_v = Vector((0.0, 0.0, 1.0))
+            # Orthogonalize rad_v against gap_dir so claws sit cleanly square across the gap
+            rad_v = (rad_v - gap_dir * rad_v.dot(gap_dir)).normalized()
+            up_ortho = gap_dir.cross(rad_v).normalized()
+            if up_ortho.z < 0:
+                up_ortho = -up_ortho
+
+            claw_hw = rad_span * 0.50
+            hh_top = (zt - z_mid) + 0.010
+            hh_bot = (z_mid - (zb + 0.05))
+
+            claw_f_name = 'E12_ringclaw_%s_fore' % fid
+            claw_a_name = 'E12_ringclaw_%s_aft' % fid
+            _claw_jaws(claw_f_name, p_fore, gap_dir, rad_v, up_ortho, hw=claw_hw, hh_bot=hh_bot, hh_top=hh_top, jaw_len=0.088, embed=0.075)
+            _claw_jaws(claw_a_name, p_aft, -gap_dir, rad_v, up_ortho, hw=claw_hw, hh_bot=hh_bot, hh_top=hh_top, jaw_len=0.088, embed=0.075)
+
+            # Three parallel razor-crisp cold violet-white magnetic lock filaments seated directly into both arc-to-arc emitter bars
+            fil_a = p_fore - gap_dir * 0.008
+            fil_b = p_aft + gap_dir * 0.008
+            fil_parts = []
+            spread = claw_hw * 0.42
+            for f_off, f_z, f_rad in ((0.0, 0.025, 0.013), (spread, 0.010, 0.0105), (-spread, 0.010, 0.0105)):
+                off = rad_v * f_off + up_ortho * f_z
+                fil_parts.append(_segmented_filament(fil_a + off, fil_b + off, f_rad, segs=4, sides=6))
+            V_rf, F_rf = _merge_vfs(fil_parts)
+            fil_name = '%s_filament' % fid
+            ob_rf = K._obj(fil_name, V_rf, F_rf, 'corona', grp=fid, role='mount')
+            ob_rf['corona_gain'] = 0.95
+            ob_rf['part_kind'] = 'strut'
+            ob_rf['machine'] = 0
+            K.features.append(dict(
+                id=fid, kind='strut',
+                what='ZC-H2 outer ring arc-to-arc magnetic lock coupler',
+                count=1, pos=tuple(fil_a), end=tuple(fil_b), aim=None,
+                src='designed',
+                note='opposing lock-claws and 3 parallel violet-white filaments locking %s to %s %s arc' % (
+                    nm_a, nm_b, 'port' if side > 0 else 'starboard'),
+                inv=['arcs'],
+            ))
+            K._zc_h2_couplers.append(dict(
+                id=fid, kind='ring_gap', side=sn, arc_a=nm_a, arc_b=nm_b,
+                claw_in=claw_f_name, claw_out=claw_a_name,
+                filament=fil_name,
+                host_a='E12_arc_%s_%s' % (nm_a, sn),
+                host_b='E12_arc_%s_%s' % (nm_b, sn),
+                fil_a=tuple(fil_a), fil_b=tuple(fil_b),
+            ))
 
     # ---------------- the core, caged at the ring's centre ----------------
     K.core('C1', (XC, 0.0, ZS), 0.85, inv='core', part=_k.HP.reactor_core(0.85),
            note='R289: faceted reactor, cooling rings and hot seams behind three courses of shade armour; about a quarter peeks through; the spine enters its hubs')
+    if 'C1_reactor_ecore' in K.coll.objects:
+        K.coll.objects['C1_reactor_ecore']['core_gain'] = 0.65
+    if 'C1_body_corona' in K.coll.objects:
+        K.coll.objects['C1_body_corona']['corona_gain'] = 0.65
+
+    # Central core equatorial gyro-band (ZC-H2 concept): crisp sculpted dark-violet obsidian collar hugging
+    # the equatorial gimbal ring (x = XC) with a restrained cold violet-white authored equatorial band,
+    # keeping R289's armoured core petals intact and clear of the core hub collars.
+    from mathutils import Matrix as _Mat
+    core_xf = _Mat.Translation((XC, 0.0, ZS))
+    gyro_profile = [
+        (-0.072, 0.802), (-0.072, 0.884), (-0.052, 0.904), (-0.025, 0.904),
+        (-0.021, 0.888), (0.021, 0.888), (0.025, 0.904), (0.052, 0.904),
+        (0.072, 0.884), (0.072, 0.802),
+    ]
+    gc_v, gc_f = _k.HP.moved(_k.HP.revolve(gyro_profile, 36, closed=True), core_xf)
+    ob_gc = K._obj('E12_core_gyro_collar', gc_v, gc_f, 'shade2', grp='C1', role='body')
+    ob_gc['part_kind'] = 'core'
+    ob_gc['machine'] = 0
+    _apply_gatehouse_ladder(ob_gc)
+    band_profile = [(-0.020, 0.885), (-0.020, 0.916), (0.020, 0.916), (0.020, 0.885)]
+    gb_v, gb_f = _k.HP.moved(_k.HP.revolve(band_profile, 36, closed=True), core_xf)
+    ob_gb = K._obj('E12_core_gyro_band', gb_v, gb_f, 'corona', grp='C1', role='body')
+    ob_gb['part_kind'] = 'core'
+    ob_gb['machine'] = 0
+    ob_gb['corona_gain'] = 0.85
 
     # ---------------- weapons, by data.js slot ----------------
     # issue 618 (the Board's R224 pick): bulkier saddles, the concept's long hexagonal platforms: a wide sloped lower plinth
@@ -158,12 +586,12 @@ def build(K):
     for i, (x, nm) in enumerate(((3.2, 'fore'), (-1.35, 'aft'))):
         sad = K.loft('E12_saddle%d' % (i + 1), [(x + 0.85, 0.2, 0.2, ZS - 0.06, ZS + 0.2, 0.08, 0.0), (x + 0.42, 0.52, 0.52, ZS - 0.1, ZS + 0.3, 0.17, 0.04),
                                                  (x - 0.42, 0.52, 0.52, ZS - 0.1, ZS + 0.3, 0.17, 0.04), (x - 0.85, 0.2, 0.2, ZS - 0.06, ZS + 0.2, 0.08, 0.0)],
-                     'violet', plates=dict(PL, seed=80 + i, faces=[0, 1, 2, 3], size=(0.2, 0.35)))
-        K.mass('Saddle, %s battery' % nm, sad, 'violet plate', note='the long hexagonal plinth the battery stands on')
+                     'shade2', plates=dict(PL, seed=80 + i, faces=[0, 1, 2, 3], size=(0.2, 0.35)))
+        K.mass('Saddle, %s battery' % nm, sad, 'deep violet plate', note='the long hexagonal plinth the battery stands on')
         sad2 = K.loft('E12_saddle%d_deck' % (i + 1), [(x + 0.58, 0.24, 0.24, ZS + 0.22, ZS + 0.4, 0.06, 0.0), (x + 0.32, 0.38, 0.38, ZS + 0.22, ZS + 0.46, 0.09, 0.0),
                                                        (x - 0.32, 0.38, 0.38, ZS + 0.22, ZS + 0.46, 0.09, 0.0), (x - 0.58, 0.24, 0.24, ZS + 0.22, ZS + 0.4, 0.06, 0.0)],
-                      'mauve', plates=dict(PL, seed=84 + i, faces=[0, 1, 2, 3], size=(0.16, 0.3)))
-        K.mass('Saddle deck, %s battery' % nm, sad2, 'mauve plate', note='the stepped upper deck of the saddle, the turret on it')
+                      'shade2', plates=dict(PL, seed=84 + i, faces=[0, 1, 2, 3], size=(0.16, 0.3)))
+        K.mass('Saddle deck, %s battery' % nm, sad2, 'deep violet plate', note='the stepped upper deck of the saddle, the turret on it')
         if not (K.variant == 'd_harvester_t' and i == 0):
             K.gun('T%d' % (i + 1), (x, 0.0, ZS + 0.46), 0, 4, barrels=2, cal=0.08, blen=1.3, size=0.86, slot='T', weapon='gauss', inv='main_guns',
                   variant=i, note='%s null cannon: twin rail pairs through a crescent shade, on its saddle' % nm)
@@ -201,9 +629,9 @@ def build(K):
 
     # ---------------- colour zones ----------------
     K.colour('deep violet plate, violet-black shade (paint stage)', 7.25, -7.25, 'whole ship')
-    K.colour('green-white corona line', 7.2, -5.6, 'every arc\'s outer rim')
+    K.colour('cold violet-white corona line and magnetic lock filaments', 7.2, -5.6, 'arc outer rims, split-arch couplers, ring lock gaps and core gyro-band')
     K.colour('core light', 1.8, 0.2, 'the caged core')
-    K.colour('emitter green', 6.4, 6.2, 'the bow lens')
+    K.colour('emitter corona', 6.4, 6.2, 'the bow lens')
 
     # ---------- INSIDE ----------
     for nm_, z_ in (('block_lower', -0.3), ('block_upper', 0.38)):
@@ -220,7 +648,8 @@ def build(K):
         K.inside.append(dict(kind='bulkhead', name='F%d' % i, x=x))
     K.room('conduit_aft', 'machinery', -3.2, 0.0, -0.1, 0.1, ZS - 0.09, ZS + 0.09, note='the spine\'s power conduits from the core to the drives')
     K.room('conduit_fore', 'machinery', 2.0, 5.2, -0.1, 0.1, ZS - 0.09, ZS + 0.09, note='conduits to the emitter and the fore battery')
-    K.room('archive_vault', 'archive', -4.0, -3.4, -0.34, 0.34, -0.3, 0.4, note='the archive vault in the block\'s forward taper')
+    # Leave the low corner of the B-2 tear clear without moving the cut or its machines.
+    K.room('archive_vault', 'archive', -4.0, -3.4, -0.34, 0.34, -0.26, 0.4, note='the archive vault in the block\'s forward taper')
     K.room('dark_decks', 'darkdeck', -4.8, -4.05, -0.4, 0.4, 0.4, 0.6, note='dark decks: machine crew stations')
     K.room('sentry_magazine', 'magazine', -5.8, -4.85, -0.34, 0.34, 0.4, 0.6, note='under the null spire')
     K.room('engine_room', 'engroom', -6.0, -4.4, -0.44, 0.44, -0.45, 0.3, note='engine room and the three drives\' feeds')
@@ -237,7 +666,7 @@ def build(K):
     K.inside.append(dict(kind='note', name='insides', note='Eclipse breaks in layers (factions.md): the ring arcs peel away first, band by band, as their struts snap, their open bays spilling frames and machinery; then the bare spine parts at the core and the block tears away. Full interiors throughout (R215), hidden until a piece breaks.'))
     K.point('core', 'hp_core', (XC, 0, ZS))
     # four breach anchors on the shade arcs (Cruiser base 4, Eclipse +0): prow 1, mid 2, engine 1, alternating sides
-    for i, (t, sec, side) in enumerate(((40.0, 'prow', 'port'), (-85.0, 'mid', 'stbd'), (95.0, 'mid', 'port'), (-135.0, 'eng', 'stbd'))):
+    for i, (t, sec, side) in enumerate(breach_slots):
         x, y = ring_pt(t, 0.3)
         K.point('breach', 'hp_breach_%d' % i, (x, y, zt + 0.01), side=side, section=sec, note='on a shade arc')
     for i, (x, y, z) in enumerate(((-4.3, 0.585, 0.72), (-4.3, -0.585, 0.72), (-4.3, 0.6, -0.52), (-4.3, -0.6, -0.52))):
@@ -249,7 +678,8 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, (x, y, ZR), side='port' if t > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
-    K.change('Every arc has its own truss struts (eight)', 'R207: the picture leaves four of seven arcs floating; the centre arcs get two struts each, clear of the core cage, the stern arcs sit into the block')
+    K.change('ZC-H2 Split-Arch Magnetic Couplers replace R207 industrial truss girders (issue 3510 / 3518, Ryan Dec 9 2026)',
+             'eight sculpted satin dark violet-obsidian split crescent arches (spine root + crescent-flared arc inner-lip root + opposing faceted lock-claw jaws bridged across a 0.30 air gap by three parallel cold violet-white authored filaments), six matching outer ring arc-to-arc magnetic lock couplers (forward bow firing mouth kept completely open), and a sculpted central core equatorial gyro-band')
     K.change('Eight arcs, the stern pair matched', 'the picture has one stern arc on the starboard side only; matched pairs (factions.md) unless a break is drawn on purpose')
     K.change('The spine slimmed to a rod (0.36 across); the block made compact and low (1.4 tall), its aft face carrying the three bells, standing out 0.95 behind it', 'the Board on the first sheet: the concept\'s spine is a thin rod carrying the fittings, and its three large dark bells are the stern\'s most prominent feature')
     K.change('Three engines stacked one over another, each about a third of the stern\'s height (issue 618, the Board\'s massing round)', 'the concept\'s side view stacks three big round nozzles filling the stern; the sheet\'s row of three read small, and the narrower block (below) cannot carry three across')

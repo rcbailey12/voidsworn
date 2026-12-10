@@ -1,0 +1,38 @@
+{
+  "source_commit": "bdb3c4b692c87a57611a9215fcf602a3bee50373",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "2916r3_FS-deathless_D21_23_sheet.jpg",
+  "date": "2026-12-07T17:13:59Z",
+  "sources": [
+    {
+      "source_commit": "bdb3c4b692c87a57611a9215fcf602a3bee50373",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "d08f35f44aa6264e6b21bb2aee59d0514ed70429d734d3104f2d5558acdb859b"
+  ],
+  "stamp_template_sha256": "5e68170558edd2f66d14732c48c366ec93d3e00041f500bd6e46d103d11ac717",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3VMQHAIADAMEABBx/+fc5FOZYo6Ne5zx0AUFmvAwD4F+MBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AKeMBIGU8AKSMB4CU8QCQMh4AUsYDQMp4AEgZDwAp4wEgZTwApIwHgJTxAJAyHgBSxgNAyngASBkPACnjASBlPACkjAeAlPEAkDIeAFLGA0DKeABIGQ8AqQ9+2gED2aB9pAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "b7184c3105e0d970abc62b7bfbf20193701c8e907644bd5529e4e9f08799b92e"
+}
