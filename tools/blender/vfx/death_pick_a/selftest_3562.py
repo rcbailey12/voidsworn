@@ -108,14 +108,22 @@ def _check_scenes_and_shaders_in_cwd():
         raise AssertionError(f"sunward missing blackbody volume nodes: {stypes}")
     if len(sun["sources"]) < 14:
         raise AssertionError(f"sunward needs multi-jet sources, got {len(sun['sources'])}")
+    sun_streaks = [o.name for o in bpy.data.objects if o.name.startswith("sunward_ember_")]
+    if sun_streaks:
+        raise AssertionError(f"sunward must not bake radial spark lines (Ryan Dec 10): {sun_streaks[:5]}")
+    if not (10 <= len(sun["embers"]) <= 16):
+        raise AssertionError(f"sunward expected 10..16 bold tumbling armor plates, got {len(sun['embers'])}")
 
     # 2. Ashfall Hullbreakers
     hb = build_hullbreaker.build_scene_for_inspection()
     _assert_camera(hb["scene"], "hullbreaker")
     if hb["domain_settings"].resolution_max != 192 or hb["domain_settings"].noise_scale != 2:
         raise AssertionError("hullbreaker must default to Mantaflow res=192, noise_scale=2")
-    if len(hb["sparks"]) < 50:
-        raise AssertionError(f"hullbreaker expected >=50 3D Cycles ember sparks, got {len(hb['sparks'])}")
+    hb_streaks = [o.name for o in bpy.data.objects if o.name.startswith("hullbreaker_spark_")]
+    if hb_streaks:
+        raise AssertionError(f"hullbreaker must not bake radial spark lines (Ryan Dec 10): {hb_streaks[:5]}")
+    if not (10 <= len(hb["sparks"]) <= 16):
+        raise AssertionError(f"hullbreaker expected 10..16 bold tumbling slag hull plates, got {len(hb['sparks'])}")
     if "ShaderNodeBlackbody" not in _shader_types(hb["material"]):
         raise AssertionError("hullbreaker missing Blackbody node")
 
@@ -156,11 +164,10 @@ def _check_scenes_and_shaders_in_cwd():
     cr = build_chorus.build_scene_for_inspection(build_chorus.ASSET_RUPTURE, cpu_fast=True)
     _assert_camera(cr["scene"], "chorus_rupture")
     if len(cr["state"]["solids"]) < 30 or not cr["volume_objects"]:
-        raise AssertionError(f"chorus_rupture missing organic tissue strands/flaps or mist: {len(cr['state']['solids'])}")
-    cr_drops = [ob for ob in cr["state"]["solids"] if ob.name.startswith("chorus_aerosol_drop_")]
-    cr_drop_counts = _polygon_material_counts(cr_drops, "chorus_rupture_drops")
-    if cr_drop_counts != {"chorus_blood_drop_mat": 72}:
-        raise AssertionError(f"chorus_rupture droplet polygon materials mismatch: {cr_drop_counts}")
+        raise AssertionError(f"chorus_rupture missing organic chitin/bone/membrane debris or mist: {len(cr['state']['solids'])}")
+    cr_drops = [ob.name for ob in cr["state"]["solids"] if ob.name.startswith("chorus_aerosol_drop_")]
+    if cr_drops:
+        raise AssertionError(f"chorus_rupture must not bake radial aerosol dash-lines (Ryan Dec 10): {cr_drops[:5]}")
     flesh_nodes = _shader_types(cr["materials"][0])
     if not {"ShaderNodeBsdfPrincipled", "ShaderNodeBump", "ShaderNodeTexVoronoi"}.issubset(flesh_nodes):
         raise AssertionError(f"chorus_rupture missing wet cellular PBR nodes: {flesh_nodes}")
