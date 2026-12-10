@@ -428,6 +428,44 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
         path.join(boardRoot, 'runs', 'run_leaf_ok_test'),
         'latest_run.txt must point to the new immutable run folder'
       );
+
+      // Codex fault probe: blocked .voidsworn-run-active scratch lease must fail closed via job_wrap fail (never silent PASS).
+      fs.unlinkSync(fakeJwLog);
+      const lockedScratch = path.join(fakeTemp, 'voidsworn-run-' + 'c'.repeat(32));
+      fs.mkdirSync(lockedScratch, { recursive: true });
+      fs.writeFileSync(path.join(lockedScratch, '.voidsworn-run-owner'), 'c'.repeat(32), 'utf8');
+      const lockedActive = path.join(lockedScratch, '.voidsworn-run-active');
+      fs.writeFileSync(lockedActive, 'locked', 'utf8');
+      spawnSync('attrib', ['+R', lockedActive], { windowsHide: true });
+      const faultBat = path.join(tmpDir, 'fault_lease_combat.bat');
+      fs.writeFileSync(
+        faultBat,
+        fs.readFileSync(BAT_PATH, 'utf8').replace(
+          /for \/f "usebackq delims=" %%D in \(`powershell\.exe[^\r\n]+\) do set "RUN_SCRATCH=%%D"/,
+          `set "RUN_SCRATCH=${lockedScratch}"`
+        ),
+        'utf8'
+      );
+      try {
+        writeFullHead(fakeFullHead, 'run_leaf_lease_fail', pyExe);
+        const rLease = spawnSync(
+          process.env.ComSpec || 'cmd.exe',
+          ['/d', '/c', faultBat, pin, 'wpn_impact_kinetic_core'],
+          {
+            cwd: tmpDir,
+            env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 30000,
+          }
+        );
+        const jwLogLease = fs.readFileSync(fakeJwLog, 'utf8');
+        assert.notEqual(rLease.status, 0, 'blocked scratch lease must exit nonzero:\n' + rLease.stdout + rLease.stderr + jwLogLease);
+        assert.match(jwLogLease, /JW fail "failed to open private TEMP scratch lease:/i, 'blocked lease must trigger job_wrap fail:\n' + jwLogLease);
+        assert.doesNotMatch(jwLogLease, /JW run /, 'blocked lease must not run any sim/render/pack step:\n' + jwLogLease);
+      } finally {
+        spawnSync('attrib', ['-R', lockedActive], { windowsHide: true });
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
