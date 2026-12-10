@@ -1003,7 +1003,7 @@ def _detail_obstacles(kit, clearance):
         mat = _mat_name(obj)
         pk = obj.get('part_kind', '')
         is_crest = name.startswith('sun_crest_')
-        is_window = name.startswith('sun_flank_') or mat in ('sun_window', 'glow', 'frost')
+        is_window = name.startswith(('sun_flank_', 'sun_flight_')) or mat in ('sun_window', 'glow', 'frost')
         is_fitting = pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')
         if not (is_crest or is_window or is_fitting):
             continue
@@ -1065,7 +1065,14 @@ def _clip_strake_object(obj, obstacles, solids, clearance, length, *, siron_sadd
             if split is None:
                 used = sorted({v for f in isl_faces for v in f})
                 remap = {v: idx for idx, v in enumerate(used)}
-                out_meshes.append(([tuple(verts[v]) for v in used], [tuple(remap[v] for v in f) for f in isl_faces]))
+                iv = [verts[v] for v in used]
+                if_ = [tuple(remap[v] for v in f) for f in isl_faces]
+                ibvh = BVHTree.FromPolygons(iv, if_)
+                if any(ibvh.overlap(o[2]) for o in hit_obs):
+                    changed = True
+                    cut_zones.append((ilo, ihi))
+                else:
+                    out_meshes.append(([tuple(v) for v in iv], if_))
             else:
                 changed = True
                 zone_pad = extra_pad + min_run + 0.08
