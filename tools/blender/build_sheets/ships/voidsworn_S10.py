@@ -548,7 +548,7 @@ def build(K):
 
     def frame_at(name, x, zr=None, record=True):
         """a frame ring inside the skin at station x; zr: the heights it keeps, so a frame never straddles a peel plane"""
-        ho = half_ring(x, IN); hi = half_ring(x, IN + 0.08)
+        ho = half_ring(x, IN); hi = half_ring(x, IN + 0.16)
         fo = ho + [(-y, z) for (y, z) in reversed(ho[1:-1])]
         fi = hi + [(-y, z) for (y, z) in reversed(hi[1:-1])]
         n = len(fo); pts = []
@@ -595,15 +595,72 @@ def build(K):
             w = min(hw_at(x, z, IN) for x in (x0, x1, (x0 + x1) / 2) for z in (z0, z1)) - 0.03
             ya, yb = (y_in, w) if side > 0 else (-w, -y_in)
             K.room('%s_%s' % (name, 'p' if side > 0 else 's'), kind, min(x0, x1), max(x0, x1), ya, yb, z0, z1, note=note)
+    def hull_braces(name, x, z_lo, z_hi, y_in):
+        """forged radial web gussets bridging internal decks and bays directly into the inner hull skin (clear of B-3)"""
+        V, F = [], []
+        for side in (1, -1):
+            y_out_lo = hw_at(x, z_lo, IN) - 0.025
+            y_out_hi = hw_at(x, z_hi, IN) - 0.025
+            y_out = min(y_out_lo, y_out_hi)
+            if y_out <= y_in + 0.05:
+                continue
+            ya, yb = (y_in, y_out) if side > 0 else (-y_out, -y_in)
+            o = len(V)
+            for dx_ in (-0.045, 0.045):
+                for y_ in (ya, yb):
+                    for z_ in (z_lo, z_hi):
+                        V.append((x + dx_, y_, z_))
+            F += [
+                (o + 0, o + 2, o + 3, o + 1), (o + 4, o + 5, o + 7, o + 6),
+                (o + 0, o + 4, o + 6, o + 2), (o + 1, o + 3, o + 7, o + 5),
+                (o + 0, o + 1, o + 5, o + 4), (o + 2, o + 6, o + 7, o + 3),
+            ]
+        if F:
+            K._obj('in_bh_' + name, V, F, 'frame', inside=True)
+
+    def reactor_cradles():
+        """forged lower pedestals, upper tie piers, and lateral saddles anchoring the reactor barrel to the decks and webs"""
+        V, F = [], []
+
+        def add_box(x0_, x1_, y0_, y1_, z0_, z1_):
+            o = len(V)
+            for x_ in (x0_, x1_):
+                for y_ in (y0_, y1_):
+                    for z_ in (z0_, z1_):
+                        V.append((x_, y_, z_))
+            F.extend([
+                (o + 0, o + 2, o + 3, o + 1), (o + 4, o + 5, o + 7, o + 6),
+                (o + 0, o + 4, o + 6, o + 2), (o + 1, o + 3, o + 7, o + 5),
+                (o + 0, o + 1, o + 5, o + 4), (o + 2, o + 6, o + 7, o + 3),
+            ])
+
+        for rx in (-3.88, -4.23, -4.57, -4.92):
+            add_box(rx - 0.045, rx + 0.045, -0.22, 0.22, -0.36, -0.17)
+            add_box(rx - 0.04, rx + 0.04, -0.15, 0.15, 0.09, 0.34)
+            for side in (1, -1):
+                ya, yb = (0.19, 0.72) if side > 0 else (-0.72, -0.19)
+                add_box(rx - 0.04, rx + 0.04, ya, yb, -0.13, 0.04)
+        if F:
+            K._obj('in_bh_reactor_cradles', V, F, 'frame', inside=True)
+
     # decks: the bow deck (the lance's capacitor room over it), the gun deck and the upper deck between the seams, clear of both
     deck_slab('bow', -0.1, 5.5, 3.1)
-    deck_slab('upper', 0.36, 2.8, -5.9); deck_slab('gun', -0.36, 2.8, -3.3, inset=0.12)
+    deck_slab('upper', 0.36, 2.8, -5.9); deck_slab('gun', -0.36, 2.8, -3.3, inset=0.04)
     deck_slab('main_aft', -0.36, -3.5, -5.9)
     for i, x in enumerate((5.4, 4.5, 3.6, 3.15, 2.75, 1.1, -0.2, -1.5, -2.8, -3.6, -4.4, -5.2, -5.85)):
         if B2 < x < B1:   # the whole B-1 to B-2 compartment the peel weakens: the frames stop well above it
             frame_at('F%d_upper' % i, x, zr=[(PEEL + 0.35, 99.0)])
         else:
             frame_at('F%d' % i, x)
+    # Structural radial tie webs and reactor cradles anchoring midship galleries, upper bays, and reactor to the inner hull
+    # skin (all strictly above PEEL + 0.35 so nothing straddles the B-3 belly peel plane).
+    for i, x in enumerate((2.35, 1.45, 0.7, -0.2, -1.1, -2.1, -2.85)):
+        hull_braces('web_mid_%d' % i, x, -0.32, 0.32, 0.72)
+    for i, x in enumerate((-3.75, -4.4, -5.05)):
+        hull_braces('web_react_%d' % i, x, -0.34, 0.30, 0.68)
+    for i, x in enumerate((2.0, 0.4, -1.2, -2.8, -4.4)):
+        hull_braces('web_up_%d' % i, x, 0.38, 0.54, 0.52)
+    reactor_cradles()
     room('lance_capacitors', 'machinery', 5.4, 3.2, -0.04, 0.42, note='the Oath lance\'s capacitor room: the trunk\'s charge banks behind the emitter')
     room('bow_stores', 'hold', 5.2, 3.2, -0.6, -0.15, note='bow stores and the bow thrusters\' feeds')
     side_room('gun_gallery', 'gallery', 2.6, -3.1, -0.31, 0.3, 0.78, note='the gun crews\' galleries behind the ports, ember-lit: the old manual gun deck (lore 2.5)')

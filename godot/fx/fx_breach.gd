@@ -371,9 +371,19 @@ static func peel_at(P: Vector3, ents: Array) -> Vector3:
 			continue
 		var a := atan2(ly, lx)
 		var s := clampf(E.w - e, 0.0, E.w * 1.25)
-		var ang := E.bend * E.petal(a) * (s / E.w)
 		var rad := (E.t1 * lx + E.t2 * ly) / r
-		out += E.n * (s * sin(ang)) + rad * (s * (1.0 - cos(ang)))
+		if E.v2 == 0:
+			# Issue 2966 polish: Sunward heavy forged armor rolls progressively from its hinge rather than tilting
+			# linearly as stiff flat triangles, with slight hammered lip rollover at the sheared edge.
+			var u := clampf(s / maxf(E.w, 1e-4), 0.0, 1.25)
+			var curl := u * (0.30 + 0.70 * u)
+			var twist := 0.88 + 0.24 * _nz(P * (7.0 / maxf(E.R, 1e-3)) + Vector3(E.p[2], E.p[4], E.p[6]))
+			var ang := clampf(E.bend * E.petal(a) * curl * twist, -1.35, 1.35)
+			var lip_roll := maxf(0.0, u - 0.65) * E.th * 0.35
+			out += E.n * (s * sin(ang) * 0.82 + lip_roll) + rad * (s * (1.0 - cos(ang)) * 0.65)
+		else:
+			var ang := E.bend * E.petal(a) * (s / E.w)
+			out += E.n * (s * sin(ang)) + rad * (s * (1.0 - cos(ang)))
 	return out
 
 
@@ -487,8 +497,9 @@ static func removed_by(Q: Vector3, ents: Array) -> int:
 		if e < 0.0:
 			return i
 		if E.kind == K_HOLE and E.bend > 0.3:
-			var tw := E.w * 0.85
-			if e < tw and E.tear(atan2(ly, lx)) < 0.1 * (1.0 - e / tw) + 0.01:
+			var tw := E.w * (0.48 if E.v2 == 0 else 0.85)
+			var tear_lim := (0.065 * (1.0 - e / tw) + 0.008) if E.v2 == 0 else (0.1 * (1.0 - e / tw) + 0.01)
+			if e < tw and E.tear(atan2(ly, lx)) < tear_lim:
 				return i
 	return -1
 
@@ -936,7 +947,25 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		var inw: Vector3 = mid - (ed["kc"] as Vector3)
 		inw = (inw - na * inw.dot(na)).normalized()
 		var col := Color(PART_LIP, 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3)), 0, 1)
-		if E.v2 >= 0 and E.v2 <= 2:
+		if E.v2 == 0:
+			# Issue 2966 polish: Sunward heavy forged armor gets a 3-strip rolled bevel with hammered variation
+			# and heat-darkened inner/outer tear seams encoded in COLOR.g.
+			var rag := 0.24 + 0.26 * absf(_nz(mid * (11.0 / maxf(E.R, 1e-3))))
+			var bulge_hi := inw * E.th * (0.20 + rag * 0.45)
+			var bulge_lo := inw * E.th * (0.34 + rag * 0.55)
+			var a_hi := a.lerp(a2, 0.32) + bulge_hi
+			var b_hi := b.lerp(b2, 0.32) + bulge_hi
+			var a_lo := a.lerp(a2, 0.72) + bulge_lo
+			var b_lo := b.lerp(b2, 0.72) + bulge_lo
+			var nz_v := 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3))
+			var col_out := Color(PART_LIP, clampf(0.22 + 0.20 * nz_v, 0.0, 1.0), 0, 1)
+			var col_mid := Color(PART_LIP, clampf(0.62 + 0.32 * nz_v, 0.0, 1.0), 0, 1)
+			var col_in := Color(PART_LIP, clampf(0.16 + 0.18 * nz_v, 0.0, 1.0), 0, 1)
+			_quad(pt, a, b, b_hi, a_hi, (inw * 0.8 + na * 0.6).normalized(), col_out)
+			_quad(pt, a_hi, b_hi, b_lo, a_lo, inw, col_mid)
+			_quad(pt, a_lo, b_lo, b2, a2, (inw * 0.8 - na * 0.6).normalized(), col_in)
+			continue
+		if E.v2 >= 1 and E.v2 <= 2:
 			# Issue 2966 r6: a metal cut edge is bevelled, not one flat strip: the torn face bulges a little into the
 			# opening between the outer and inner skin, so the plate's thickness catches light from both sides.
 			var bulge := inw * E.th * 0.3
@@ -1338,6 +1367,11 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		# the back of the skin round the cut (and of the peeled plates), a plate's thickness in
 		var pt: Part = parts[ow]
 		var shade := 0.35 + 0.3 * _nz(Q * 5.0 / maxf(Eo.R, 1e-3))
+		if Eo.v2 == 0:
+			var qd := Q - Eo.c
+			var qe := maxf(Eo.edge(qd.dot(Eo.t1), qd.dot(Eo.t2)), 0.0)
+			var tip := clampf(1.0 - qe / maxf(Eo.w, 1e-4), 0.0, 1.0)
+			shade = clampf((1.0 - tip * 0.82) * (0.65 + 0.35 * _nz(Q * 5.0 / maxf(Eo.R, 1e-3))), 0.05, 1.0)
 		_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
 		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not bool(sd.get("authored", false)):
 			_cup_tri(pt, Eo, lents, a, b, c, nsum)
@@ -2309,11 +2343,16 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 	var L: float = hull.L if hull != null else r * 20.0
 	e.th = minf(maxf(Dt * 0.14, L * 0.008), r * 0.24) if Dt < 1e8 else r * 0.24
 	if faction == "voidsworn" and absf(bend) > 0.05:
-		# Issue 2966 r12 (Neon look r11, FIX FIRST 2: the breach lip read as flat paper and origami triangles): the peeled
-		# plating bends across the hull's own coarse triangles, so each bent petal was one or two flat facets. Sunward
-		# plating is split finer round its holes (edges over a fifth of R, not two fifths), so the petals curl as bent
-		# plate with their real thickness behind them (the back of the skin, th in).
-		e.tess = r * 0.2
+		# Issue 2966 r12 + polish: refine Sunward plating around breaches so peeled armor rolls smoothly as thick
+		# bent forged plate rather than 1 to 2 coarse angular triangles.
+		e.tess = r * 0.13
+		e.w = r * 0.56
+		e.bend = 0.88
+		e.buckle = 0.16
+		e.th = minf(maxf(Dt * 0.18, L * 0.011), r * 0.24) if Dt < 1e8 else r * 0.24
+		var cr_sw := r * 1.35 + e.w
+		e.cutr2 = cr_sw * cr_sw
+		e.treach = cr_sw
 	if bool(fp["thin"]):
 		# R416 4.1: a thin structure chips its outer layer over a frame strip; nothing cuts through to open space
 		e.thin_shear = true

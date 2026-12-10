@@ -8,6 +8,7 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
 
 var failures := 0
 
@@ -56,6 +57,7 @@ func _run() -> void:
 	_chorus_cap()
 	_chorus_cap_chord()
 	_chorus_cap_lobe_gap()
+	_sunward_polish_2966()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
@@ -804,3 +806,180 @@ func _run3_grid(p: Vector3, finish: Dictionary) -> Vector3:
 
 func _run3_line(at: float, width: float) -> float:
 	return 1.0 - smoothstep(width, width + 0.005, absf(fposmod(at + 0.5, 1.0) - 0.5))
+
+
+# Issue 2966 polish pass (Dec 10 Ryan showcase feedback):
+# 1. Dark forged-iron Sunward open-bay interior shading (no 2.07x LOOK.hull lift, break-edge char, low shadow fill).
+# 2. Detached bite/chip fragments carry zero floating room boxes or wall slivers; main pieces clip protrusions,
+#    cull tiny floating orphan shards, keep lamp lenses, and fracture/bend break-plane edges strictly inward.
+# 3. Sunward mid-hull breach rim uses finer tessellation, progressive heavy curl, 3-strip hammered bevel lip,
+#    and tip-scorched curled plate underside, with zero regression on Meridian (hegemony) modular breaches.
+func _sunward_polish_2966() -> void:
+	# 1. LOOK.hull preserves Sunward open-bay interior authored linear albedo and avoids full exterior rim glare.
+	var in_mat := ORMMaterial3D.new()
+	in_mat.resource_name = "V16_37_inside_3"
+	in_mat.albedo_color = Color(0.088, 0.078, 0.070).linear_to_srgb()
+	in_mat.set_meta("fx_authored_interior", true)
+	in_mat.set_meta("fx_open_bay_trim", true)
+	var looked_in := RENDER_LOOK.hull(in_mat, "voidsworn", true) as BaseMaterial3D
+	_check(looked_in != null
+		and looked_in.albedo_color.srgb_to_linear().is_equal_approx(in_mat.albedo_color.srgb_to_linear())
+		and bool(looked_in.get_meta("look_rim_soft", false))
+		and not looked_in.rim_enabled and looked_in.metallic_specular <= 0.35,
+		"Sunward open-bay interior keeps authored dark albedo without double lift or full exterior rim")
+	# Exterior Sunward authored hull still receives its normal V2 read lift unchanged.
+	var ext_mat := ORMMaterial3D.new()
+	ext_mat.resource_name = "V16_37_hull"
+	ext_mat.albedo_color = Color(0.5, 0.5, 0.5).linear_to_srgb()
+	ext_mat.set_meta("extras", {"authored_look": 1, "rim_soft": 1})
+	var looked_ext := RENDER_LOOK.hull(ext_mat, "voidsworn", true) as BaseMaterial3D
+	_check(looked_ext != null and looked_ext.albedo_color.srgb_to_linear().r > 0.65,
+		"Sunward exterior authored hull keeps its Run 3B V2 read response unchanged")
+	_check(SH.INTERIOR.contains("WRECK_SHADOW_FILL = 0.075")
+		and SH.INTERIOR.contains("tear_char =")
+		and SH.INTERIOR.contains("vec3 in_dn = fwidth(NORMAL);"),
+		"Sunward open-bay interior shader applies break-edge charring, forged-iron specular AA, and restrained shadow fill")
+	var sw_roles: Dictionary = RUPTURE.interior_of("voidsworn").get("roles", {})
+	var sw_mach: Array = sw_roles.get("machinery", [1.0, 1.0, 1.0])
+	var sw_mach_mean: float = (float(sw_mach[0]) + float(sw_mach[1]) + float(sw_mach[2])) / 3.0
+	_check(sw_mach_mean >= 0.025 and sw_mach_mean <= 0.045,
+		"Sunward machinery/reactor linear role albedo stays dark forged iron (%.4f)" % sw_mach_mean)
+
+	# 2. Sunward open-bay cut keeps fragments interior-free, clips protruding slivers, culls floating orphan shards,
+	# preserves lamp lenses, and bends break-plane interior edges strictly inward.
+	var hull_box := BoxMesh.new()
+	hull_box.size = Vector3(12.0, 2.4, 3.0)
+	hull_box.subdivide_width = 12
+	hull_box.subdivide_height = 4
+	hull_box.subdivide_depth = 4
+	var room_box := BoxMesh.new()
+	room_box.size = Vector3(10.0, 1.4, 2.0)
+	room_box.subdivide_width = 16
+	room_box.subdivide_height = 4
+	room_box.subdivide_depth = 4
+	# Add a protruding horizontal sliver outside the hull + a tiny floating orphan shard to the room mesh.
+	var r_arr := room_box.get_mesh_arrays()
+	var rv: PackedVector3Array = (r_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	var rn: PackedVector3Array = (r_arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
+	var ruv: PackedVector2Array = (r_arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).duplicate()
+	var ri: PackedInt32Array = (r_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).duplicate()
+	var base_idx := rv.size()
+	# Protruding horizontal blade sticking far past hull Z = 1.5 (at Z = 2.5..3.2).
+	rv.append_array(PackedVector3Array([Vector3(-2.0, 0.0, 2.5), Vector3(-1.5, 0.0, 2.5), Vector3(-1.5, 0.0, 3.2)]))
+	rn.append_array(PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP]))
+	ruv.append_array(PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE]))
+	ri.append_array(PackedInt32Array([base_idx, base_idx + 1, base_idx + 2]))
+	# Tiny floating orphan wall sliver inside hull AABB but detached (2 tris, ~0.0005 area).
+	var o_idx := rv.size()
+	rv.append_array(PackedVector3Array([Vector3(-3.0, 0.9, 0.0), Vector3(-2.96, 0.9, 0.0), Vector3(-2.96, 0.9, 0.02)]))
+	rn.append_array(PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP]))
+	ruv.append_array(PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE]))
+	ri.append_array(PackedInt32Array([o_idx, o_idx + 1, o_idx + 2]))
+	r_arr[Mesh.ARRAY_VERTEX] = rv
+	r_arr[Mesh.ARRAY_NORMAL] = rn
+	r_arr[Mesh.ARRAY_TEX_UV] = ruv
+	r_arr[Mesh.ARRAY_INDEX] = ri
+
+	# Small lamp lens inside the room (marked fixture_lens so orphan culling preserves glowing accents).
+	var lens_box := BoxMesh.new()
+	lens_box.size = Vector3(0.08, 0.04, 0.04)
+	var l_arr := lens_box.get_mesh_arrays()
+	var lv: PackedVector3Array = l_arr[Mesh.ARRAY_VERTEX]
+	for k in lv.size():
+		lv[k] += Vector3(-2.0, 0.65, 0.0)
+	l_arr[Mesh.ARRAY_VERTEX] = lv
+
+	var plan := {
+		"L": 12.0, "authored": true, "n_main": 2, "n_frag": 3, "scorch": [],
+		"breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.BACK, "zk": 0.0, "k": 0.0,
+			"waves": [[Vector3(0.0, 3.0, 0.0), 0.0, 0.04]]}],
+		"bite": {"c": Vector3(0.5, 0.0, -1.5), "out": Vector3(0.0, 0.0, -1.0), "rx": 1.6, "ry": 1.8,
+			"drill": 1.4, "waves": [], "subs": PackedVector3Array([Vector3(0.2, 0.2, -1.3), Vector3(0.8, -0.2, -1.3)]),
+			"first": 2},
+		"chips": {"band": 0.9, "per": 1, "reach": 1.4, "seeds": PackedVector3Array([Vector3(0.0, 1.0, 0.8)]), "first": 4},
+	}
+	var job := {
+		"seeds": PackedVector3Array([Vector3(-3.0, 0.0, 0.0), Vector3(3.0, 0.0, 0.0)]),
+		"plan": plan, "authored": true, "faction": "voidsworn", "L": 12.0, "wreck_skin": 0.16,
+		"cap_kind": DEATH.CAP_METAL, "organic": false, "ragged": true, "warp": [],
+		"surfs": [
+			{"arrays": hull_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": r_arr, "xf": Transform3D.IDENTITY, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+			{"arrays": l_arr, "xf": Transform3D.IDENTITY, "mat": in_mat, "interior": true, "skin": false, "fixture_lens": true, "fmt": 0},
+		],
+	}
+	var pieces := DEATH._cut(job, null)
+	var frag_in_tris := 0
+	var main_in_tris := 0
+	var lens_tris := 0
+	var max_z_in := -INF
+	var saw_orphan := false
+	for pi in pieces.size():
+		var pc: Dictionary = pieces[pi]
+		for sd: Dictionary in pc["surfs"]:
+			if not bool(sd.get("interior", false)): continue
+			var idx_a: PackedInt32Array = sd["arrays"][Mesh.ARRAY_INDEX]
+			var vs_a: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
+			if bool(pc.get("frag", false)):
+				frag_in_tris += idx_a.size() / 3
+			else:
+				main_in_tris += idx_a.size() / 3
+				if bool(sd.get("fixture_lens", false)):
+					lens_tris += idx_a.size() / 3
+				for v: Vector3 in vs_a:
+					max_z_in = maxf(max_z_in, absf(v.z))
+					if v.distance_to(Vector3(-3.0, 0.9, 0.0)) < 0.01:
+						saw_orphan = true
+	_check(frag_in_tris == 0, "Sunward detached bite and chip fragments carry zero floating room boxes or wall shards (%d)" % frag_in_tris)
+	_check(main_in_tris > 0 and lens_tris > 0, "main pieces keep modeled bays and fixture lenses (main=%d lens=%d)" % [main_in_tris, lens_tris])
+	_check(max_z_in <= 1.56, "protruding exterior interior slivers are clipped inside the hull envelope (max_z=%.3f)" % max_z_in)
+	_check(not saw_orphan, "tiny detached floating interior sliver shard is culled")
+	var near_pt := Vector3(-0.08, 0.5, 0.8)
+	var bent := DEATH._open_bay_bend_vertex(plan, near_pt, AABB(Vector3(-6.0, -1.2, -1.5), Vector3(6.2, 2.4, 3.0)),
+		{"nbins": 1, "x0": -6.0, "inv_dx": 0.1, "cnt": PackedInt32Array([1]),
+		"ylo": PackedFloat32Array([-1.2]), "yhi": PackedFloat32Array([1.2]),
+		"zlo": PackedFloat32Array([-1.5]), "zhi": PackedFloat32Array([1.5])}, null, 12.0)
+	_check(bent.x < near_pt.x - 0.05 and absf(bent.z) <= absf(near_pt.z),
+		"break-plane interior edge fractures and steps strictly inward (%.3f -> %.3f)" % [near_pt.x, bent.x])
+
+	# 3. Sunward mid-hull breach rim polish + zero regression on Meridian modular breaches.
+	var slab := HULL.new()
+	var sb := BoxMesh.new()
+	sb.size = Vector3(14.5, 3.0, 4.0)
+	var smi := MeshInstance3D.new()
+	smi.mesh = sb
+	var sroot := Node3D.new()
+	sroot.add_child(smi)
+	root.add_child(sroot)
+	slab.analyse(sroot, [smi], 11)
+	var sw_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "voidsworn")
+	var hg_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "hegemony")
+	_check(sw_hole.has_cut() and sw_hole.tess <= sw_hole.R * 0.15 and sw_hole.th >= 0.12 and sw_hole.w >= sw_hole.R * 0.54,
+		"Sunward breach rim uses fine tessellation (%.3f) and heavy forged plate thickness (%.3f)" % [sw_hole.tess, sw_hole.th])
+	_check(hg_hole.has_cut() and hg_hole.square and is_equal_approx(hg_hole.bend, 0.0) and is_equal_approx(hg_hole.buckle, 0.02),
+		"Meridian modular breach rim parameters remain untouched")
+	var peel_near := BREACH.peel_at(sw_hole.c + sw_hole.t1 * (sw_hole.R * 1.05), [sw_hole])
+	var peel_hinge := BREACH.peel_at(sw_hole.c + sw_hole.t1 * (sw_hole.R * 1.48), [sw_hole])
+	_check(peel_near.dot(sw_hole.n) > peel_hinge.dot(sw_hole.n) and peel_near.length() > 0.02,
+		"Sunward breach curl rises progressively from hinge to sheared lip")
+	var b_arr := sb.get_mesh_arrays()
+	var b_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(), "mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false}],
+		"ents": [sw_hole], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
+	var b_pt: BREACH.Part = b_out["parts"][0]
+	var lip_shades := {}
+	var skin_min := 1.0
+	var skin_max := 0.0
+	for k in b_pt.col.size():
+		var col: Color = b_pt.col[k]
+		if col.r > 0.95:
+			lip_shades[roundi(col.g * 10.0)] = true
+		elif col.r > 0.2 and col.r < 0.3:
+			skin_min = minf(skin_min, col.g)
+			skin_max = maxf(skin_max, col.g)
+	_check(lip_shades.size() >= 2 and skin_max > skin_min + 0.15,
+		"Sunward breach emits 3-strip forged bevel lip shades (%d bands) and tip-to-hinge scorch gradient (%.2f..%.2f)" % [lip_shades.size(), skin_min, skin_max])
+	_check(SH.HOLE.contains("float tip_scorch =") and SH.HOLE.contains("part > 0.95 ? 0.78 : 0.55")
+		and HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n", false, false).contains("fx_bend_hinge"),
+		"Sunward breach shaders shade charred tear tips with bent-metal hinge sheen while keeping the matte lip floor")
+	root.remove_child(sroot)
+	sroot.free()

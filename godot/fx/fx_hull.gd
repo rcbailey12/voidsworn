@@ -719,11 +719,24 @@ ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
 // soot and buckle push it toward rough, less metallic iron, and geometric specular antialiasing (roughness rises where
 // the normal turns within a pixel) covers the buckled ring. Plating away from a wound is unchanged (both terms 0).
 vec3 fx_dn = fwidth(NORMAL);
-float fx_matte = max(fx_soot, fx_buckle * 0.75);
-ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
-METALLIC *= 1.0 - 0.6 * fx_matte;
-CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away
-ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), fx_buckle);
+if (fx_v2 == 0) {
+	// Issue 2966 polish: Sunward torn tear lips char dark matte soot while the bent armor hinge keeps controlled
+	// forged-iron metallic sheen (still widened by geometric specular AA so curved edges never sparkle white).
+	float fx_bend_hinge = clamp(fx_buckle * (1.0 - fx_soot * 0.85), 0.0, 1.0);
+	float fx_lip_char = smoothstep(0.18, 0.85, fx_soot);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.62), fx_bend_hinge);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.86), fx_lip_char);
+	METALLIC = mix(METALLIC, max(METALLIC, 0.68), fx_bend_hinge * 0.65);
+	METALLIC *= 1.0 - 0.72 * fx_lip_char;
+	CLEARCOAT *= 1.0 - max(fx_soot, fx_buckle * 0.75);
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_lip_char));
+} else {
+	float fx_matte = max(fx_soot, fx_buckle * 0.75);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
+	METALLIC *= 1.0 - 0.6 * fx_matte;
+	CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), fx_buckle);
+}
 // Run 7: no sheen right at the broken edge either (white 1 px speckle at grazing view on B21_11, Neon look r6).
 SPECULAR *= 1.0 - 0.8 * fx_lip;
 // Run 8: the curved skin round a heavy wound (B21_11's pod rim) loses its sheen at grazing view, where one pixel's
