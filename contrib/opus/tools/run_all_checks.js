@@ -123,6 +123,7 @@ const WINDOWS_ONLY_SKIPS = new Map([
   ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
   ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
   ['contrib/opus/tools/pilotd2_tests.js', /^SKIP Windows PILOTD2 stub runs \(cmd\.exe only\)$/],
+  ['contrib/opus/tools/bench3374_restore_3532_tests.js', /^SKIP Windows bench3374r1 restore fixtures \(Windows PowerShell 5\.1 and cmd\.exe only\)$/],
 ]);
 
 function windowsSkipAllowed(file, output, platform = process.platform) {
