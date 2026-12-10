@@ -283,7 +283,7 @@ function rowEnv(env = process.env) {
 }
 
 function usesPcFixtures(c) {
-  return /^(?:board_events_review_tests|runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests)$/.test(c.name);
+  return /^(?:board_events_review_tests|runner_.*(?:tests?|selftest)|.*relay.*_tests|lane_tools_refresh_selftest|pc_jobs_1194_tests|issue2320_bats_tests|waiter_loop_tests)$/.test(c.name);
 }
 
 function fixtureParent(env, currentTemp) {
