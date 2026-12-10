@@ -79,11 +79,9 @@ def _check_zero_strake_overlaps(kit):
         if warm_shell.is_strake_object(obj) or (
                 obj.get('role') == 'hull' and '_rivets' in name and not name.startswith('sun_crest_')):
             strakes.append(obj)
-        if name.startswith('sun_flight_'):
-            continue
         mat = _mat_name(obj)
         pk = obj.get('part_kind', '')
-        if (name.startswith('sun_crest_') or name.startswith('sun_flank_')
+        if (name.startswith('sun_crest_') or name.startswith('sun_flank_') or name.startswith('sun_flight_')
                 or mat in ('sun_window', 'glow', 'frost')
                 or pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')):
             details.append(obj)
@@ -108,12 +106,16 @@ def _check_zero_strake_overlaps(kit):
                  if o.type == 'MESH' and o.get('role') == 'hull' and len(o.data.polygons)]
     pane_hits = []
     for obj, ob in hull_bvhs:
-        if not obj.name.endswith('_amber_panes') or obj.name.startswith('sun_flight_') or ob is None:
+        if not obj.name.endswith('_amber_panes') or ob is None:
             continue
         olo, ohi, obvh = ob
         frame_name = obj.name.replace('_amber_panes', '_forged_frame')
+        exempt = {frame_name}
+        if obj.name.startswith('sun_flight_'):
+            side_ch = obj.name[len('sun_flight_'):len('sun_flight_') + 1]
+            exempt.add(f'sun_lintel_{side_ch}_bronze')
         for hobj, hb in hull_bvhs:
-            if hobj is obj or hobj.name == frame_name or hb is None:
+            if hobj is obj or hobj.name in exempt or hb is None:
                 continue
             hlo, hhi, hbvh = hb
             if _aabb_hit(olo, ohi, hlo, hhi) and obvh.overlap(hbvh):

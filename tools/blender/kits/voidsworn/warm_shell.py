@@ -1000,8 +1000,6 @@ def _detail_obstacles(kit, clearance):
         if obj.type != 'MESH' or not len(obj.data.polygons):
             continue
         name = obj.name
-        if name.startswith('sun_flight_'):
-            continue
         mat = _mat_name(obj)
         pk = obj.get('part_kind', '')
         is_crest = name.startswith('sun_crest_')
