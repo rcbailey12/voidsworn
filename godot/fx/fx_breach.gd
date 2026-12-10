@@ -497,7 +497,7 @@ static func removed_by(Q: Vector3, ents: Array) -> int:
 		if e < 0.0:
 			return i
 		if E.kind == K_HOLE and E.bend > 0.3:
-			var tw := E.w * (0.48 if E.v2 == 0 else 0.85)
+			var tw := maxf(E.w * (0.48 if E.v2 == 0 else 0.85), 1e-4)
 			var tear_lim := (0.065 * (1.0 - e / tw) + 0.008) if E.v2 == 0 else (0.1 * (1.0 - e / tw) + 0.01)
 			if e < tw and E.tear(atan2(ly, lx)) < tear_lim:
 				return i

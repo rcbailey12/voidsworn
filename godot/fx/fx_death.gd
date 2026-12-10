@@ -3924,6 +3924,8 @@ static func _open_bay_hull_slices(pc: Dictionary, abort: CutAbort) -> Dictionary
 		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		for i: int in vs.size():
 			var p: Vector3 = vs[i]
+			if not p.is_finite():
+				continue
 			var bi: int = clampi(int(floor((p.x - x0) * inv_dx)), 0, nbins - 1)
 			if p.y < ylo[bi]: ylo[bi] = p.y
 			if p.y > yhi[bi]: yhi[bi] = p.y
@@ -4087,7 +4089,95 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 	return out_p
 
 
-static func _open_bay_compact_surface(arr: Array, keep_tris: PackedInt32Array, plan: Dictionary, hbox: AABB, slices: Dictionary, envelope: TriangleMesh, L: float, do_bend: bool, shift_uv: bool = true) -> Array:
+static func _open_bay_solve_bends(surf_verts: Array, tris_per_surf: Array, plan: Dictionary, hbox: AABB, slices: Dictionary, envelope: TriangleMesh, L: float, abort: CutAbort) -> Dictionary:
+	var q_bend: float = maxf(L * 0.000001, 1e-6)
+	var bweld := {}
+	var bend_orig := PackedVector3Array()
+	var bend_pos := PackedVector3Array()
+	var surf_bwid: Array = []
+	var any_moved := false
+	for k: int in surf_verts.size():
+		if not is_same(abort, null) and abort.cancelled():
+			return {}
+		var vs: PackedVector3Array = surf_verts[k]
+		var tris: PackedInt32Array = tris_per_surf[k]
+		var bwid := PackedInt32Array()
+		bwid.resize(vs.size())
+		bwid.fill(-1)
+		for i: int in tris.size():
+			var vi: int = tris[i]
+			if bwid[vi] >= 0:
+				continue
+			var p: Vector3 = vs[vi]
+			if not p.is_finite():
+				var wu: int = bend_orig.size()
+				bend_orig.append(p)
+				bend_pos.append(p)
+				bwid[vi] = wu
+				continue
+			var wk := Vector3i(roundi(p.x / q_bend), roundi(p.y / q_bend), roundi(p.z / q_bend))
+			var w: int = int(bweld.get(wk, -1))
+			if w < 0:
+				w = bend_orig.size()
+				bweld[wk] = w
+				bend_orig.append(p)
+				var q: Vector3 = _open_bay_bend_vertex(plan, p, hbox, slices, envelope, L)
+				bend_pos.append(q)
+				if q != p:
+					any_moved = true
+			bwid[vi] = w
+		surf_bwid.append(bwid)
+	# Guard bent interior triangles against flips, collapses, or steep folds (>30 deg) on one shared
+	# welded vertex table across all surviving interior surfaces so adjacent materials stay closed at seams.
+	if any_moved:
+		var converged := false
+		for pass_i: int in 32:
+			if not is_same(abort, null) and abort.cancelled():
+				return {}
+			var relax := {}
+			for k: int in surf_verts.size():
+				var vs: PackedVector3Array = surf_verts[k]
+				var tris: PackedInt32Array = tris_per_surf[k]
+				var bwid: PackedInt32Array = surf_bwid[k]
+				for t: int in range(0, tris.size() - 2, 3):
+					var ia: int = tris[t]
+					var ib: int = tris[t + 1]
+					var ic: int = tris[t + 2]
+					var wa: int = bwid[ia]
+					var wb: int = bwid[ib]
+					var wc: int = bwid[ic]
+					var da: Vector3 = bend_pos[wa] - bend_orig[wa]
+					var db: Vector3 = bend_pos[wb] - bend_orig[wb]
+					var dc: Vector3 = bend_pos[wc] - bend_orig[wc]
+					if da == Vector3.ZERO and db == Vector3.ZERO and dc == Vector3.ZERO:
+						continue
+					var oa: Vector3 = vs[ia]
+					var ob: Vector3 = vs[ib]
+					var oc: Vector3 = vs[ic]
+					var n0: Vector3 = (ob - oa).cross(oc - oa)
+					var a0_sq: float = n0.length_squared()
+					if a0_sq <= 1e-22:
+						continue
+					var pa: Vector3 = (bend_pos[wa] if oa == bend_orig[wa] else oa + da) if da != Vector3.ZERO else oa
+					var pb: Vector3 = (bend_pos[wb] if ob == bend_orig[wb] else ob + db) if db != Vector3.ZERO else ob
+					var pc_v: Vector3 = (bend_pos[wc] if oc == bend_orig[wc] else oc + dc) if dc != Vector3.ZERO else oc
+					var n1: Vector3 = (pb - pa).cross(pc_v - pa)
+					var a1_sq: float = n1.length_squared()
+					if a1_sq < a0_sq * 0.09 or n0.dot(n1) < sqrt(a0_sq * a1_sq) * 0.86:
+						relax[wa] = true
+						relax[wb] = true
+						relax[wc] = true
+			if relax.is_empty():
+				converged = true
+				break
+			for w: int in relax:
+				bend_pos[w] = bend_orig[w] if pass_i >= 4 else bend_orig[w].lerp(bend_pos[w], 0.5)
+		if not converged:
+			bend_pos = bend_orig.duplicate()
+	return {"bwid": surf_bwid, "orig": bend_orig, "pos": bend_pos}
+
+
+static func _open_bay_compact_surface(arr: Array, keep_tris: PackedInt32Array, plan: Dictionary, hbox: AABB, slices: Dictionary, envelope: TriangleMesh, L: float, do_bend: bool, shift_uv: bool = true, bwid: PackedInt32Array = PackedInt32Array(), bend_orig: PackedVector3Array = PackedVector3Array(), bend_pos: PackedVector3Array = PackedVector3Array()) -> Array:
 	var old_v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var nv: int = old_v.size()
 	var remap := PackedInt32Array()
@@ -4109,38 +4199,34 @@ static func _open_bay_compact_surface(arr: Array, keep_tris: PackedInt32Array, p
 	var pv := PackedVector3Array()
 	orig_v.resize(n_ord)
 	pv.resize(n_ord)
+	var use_bwid: PackedInt32Array = bwid
+	var use_orig: PackedVector3Array = bend_orig
+	var use_pos: PackedVector3Array = bend_pos
+	if do_bend and use_bwid.size() != nv:
+		var solved: Dictionary = _open_bay_solve_bends([old_v], [keep_tris], plan, hbox, slices, envelope, L, null)
+		var bwid_arr: Array = solved.get("bwid", [])
+		if not bwid_arr.is_empty():
+			use_bwid = bwid_arr[0]
+			use_orig = solved["orig"]
+			use_pos = solved["pos"]
 	var any_moved := false
+	var has_solved: bool = do_bend and use_bwid.size() == nv and not use_orig.is_empty()
 	for i: int in n_ord:
-		var p: Vector3 = old_v[order[i]]
+		var o: int = order[i]
+		var p: Vector3 = old_v[o]
 		orig_v[i] = p
-		var q: Vector3 = _open_bay_bend_vertex(plan, p, hbox, slices, envelope, L) if do_bend else p
+		var q: Vector3 = p
+		if has_solved:
+			var w: int = use_bwid[o]
+			if w >= 0:
+				var bo: Vector3 = use_orig[w]
+				var bp: Vector3 = use_pos[w]
+				var disp: Vector3 = bp - bo
+				if disp != Vector3.ZERO:
+					q = bp if p == bo else p + disp
 		pv[i] = q
 		if q != p:
 			any_moved = true
-	# Guard bent interior triangles against flips, collapses, or steep folds (>30 deg) so broken edges stay clean.
-	if any_moved:
-		for pass_i: int in 24:
-			var relax := {}
-			for t: int in range(0, nidx.size() - 2, 3):
-				var ia: int = nidx[t]
-				var ib: int = nidx[t + 1]
-				var ic: int = nidx[t + 2]
-				if pv[ia] == orig_v[ia] and pv[ib] == orig_v[ib] and pv[ic] == orig_v[ic]:
-					continue
-				var n0: Vector3 = (orig_v[ib] - orig_v[ia]).cross(orig_v[ic] - orig_v[ia])
-				var a0_sq: float = n0.length_squared()
-				if a0_sq <= 1e-22:
-					continue
-				var n1: Vector3 = (pv[ib] - pv[ia]).cross(pv[ic] - pv[ia])
-				var a1_sq: float = n1.length_squared()
-				if a1_sq < a0_sq * 0.09 or n0.dot(n1) < sqrt(a0_sq * a1_sq) * 0.86:
-					relax[ia] = true
-					relax[ib] = true
-					relax[ic] = true
-			if relax.is_empty():
-				break
-			for vi: int in relax:
-				pv[vi] = orig_v[vi] if pass_i >= 4 else orig_v[vi].lerp(pv[vi], 0.5)
 	var na: Array = []
 	na.resize(Mesh.ARRAY_MAX)
 	var dn := PackedVector3Array()
@@ -4403,6 +4489,10 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 			if is_tiny or is_strip or is_floating_orphan:
 				drop_comp[r] = true
 	var remove_surfs := {}
+	var final_per_surf: Array = []
+	var live_k := PackedInt32Array()
+	var live_verts: Array = []
+	var live_tris: Array = []
 	var total_n: int = 0
 	for k: int in in_surfs.size():
 		if not is_same(abort, null) and abort.cancelled():
@@ -4420,11 +4510,31 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 				final_tris.append(kept[t])
 				final_tris.append(kept[t + 1])
 				final_tris.append(kept[t + 2])
+		final_per_surf.append(final_tris)
 		if final_tris.is_empty():
 			remove_surfs[si] = true
 		else:
+			var arr_f: Array = sd["arrays"]
+			live_k.append(k)
+			live_verts.append(arr_f[Mesh.ARRAY_VERTEX])
+			live_tris.append(final_tris)
+	if not live_k.is_empty():
+		var solved: Dictionary = _open_bay_solve_bends(live_verts, live_tris, plan, hbox, slices, piece_tm, L, abort)
+		if not is_same(abort, null) and abort.cancelled():
+			return
+		var bend_bwids: Array = solved.get("bwid", [])
+		var bend_orig: PackedVector3Array = solved.get("orig", PackedVector3Array())
+		var bend_pos: PackedVector3Array = solved.get("pos", PackedVector3Array())
+		for li: int in live_k.size():
+			if not is_same(abort, null) and abort.cancelled():
+				return
+			var k: int = live_k[li]
+			var si: int = in_surfs[k]
+			var sd: Dictionary = surfs[si]
+			var final_tris: PackedInt32Array = final_per_surf[k]
+			var bwid_li: PackedInt32Array = bend_bwids[li] if li < bend_bwids.size() else PackedInt32Array()
 			var shift_uv: bool = not bool(sd.get("fixture_lens", false))
-			sd["arrays"] = _open_bay_compact_surface(sd["arrays"], final_tris, plan, hbox, slices, piece_tm, L, true, shift_uv)
+			sd["arrays"] = _open_bay_compact_surface(sd["arrays"], final_tris, plan, hbox, slices, piece_tm, L, true, shift_uv, bwid_li, bend_orig, bend_pos)
 	if not remove_surfs.is_empty():
 		var next_surfs: Array = []
 		for si: int in surfs.size():

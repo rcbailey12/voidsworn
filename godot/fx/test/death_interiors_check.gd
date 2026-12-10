@@ -1024,6 +1024,78 @@ func _sunward_polish_2966() -> void:
 		"cut pipeline removes shell-only all-rejected interior strip completely (in_surfs=%d in_tris=%d n_ok=%s)" % [
 			strip_in_surfs, strip_in_tris, str(strip_n_ok)])
 
+	# Artoo blocking regression on PR 3604: two adjacent interior surfaces with different materials sharing seam
+	# vertices A and B near a planar x = 0 break must solve bend and fold-relaxation on one shared welded table
+	# so both copies of A and B stay strictly coincident with zero flipped or collapsed triangles.
+	var seam_a := Vector3(-0.08, 0.4, -0.65)
+	var seam_b := Vector3(-0.73, 0.4, 0.62)
+	var seam_c1 := Vector3(-0.405, 0.4, -0.013)
+	var seam_c2 := Vector3(-0.9, 0.4, -0.65)
+	var seam_mat_b := ORMMaterial3D.new()
+	seam_mat_b.resource_name = "V16_37_inside_4"
+	var seam_s1 := []
+	seam_s1.resize(Mesh.ARRAY_MAX)
+	seam_s1[Mesh.ARRAY_VERTEX] = PackedVector3Array([seam_a, seam_b, seam_c1])
+	seam_s1[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	seam_s1[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(seam_a.x, seam_a.z), Vector2(seam_b.x, seam_b.z), Vector2(seam_c1.x, seam_c1.z)])
+	seam_s1[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var seam_s2 := []
+	seam_s2.resize(Mesh.ARRAY_MAX)
+	seam_s2[Mesh.ARRAY_VERTEX] = PackedVector3Array([seam_b, seam_a, seam_c2])
+	seam_s2[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	seam_s2[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(seam_b.x, seam_b.z), Vector2(seam_a.x, seam_a.z), Vector2(seam_c2.x, seam_c2.z)])
+	seam_s2[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var seam_plan := {
+		"L": 12.0, "authored": true, "n_main": 2, "n_frag": 0, "scorch": [],
+		"breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.BACK, "zk": 0.0, "k": 0.0, "waves": []}],
+		"bite": {}, "chips": {},
+	}
+	var seam_pc := {
+		"surfs": [
+			{"arrays": shell_arr, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
+			{"arrays": seam_s1, "mat": in_mat, "interior": true, "skin": false, "fmt": 0},
+			{"arrays": seam_s2, "mat": seam_mat_b, "interior": true, "skin": false, "fmt": 0},
+		],
+		"n": hull_verts + 6,
+		"pts": PackedVector3Array([Vector3.ZERO]),
+		"L": 12.0, "authored": true, "faction": "voidsworn", "frag": false,
+	}
+	var seam_slices := DEATH._open_bay_hull_slices(seam_pc, null)
+	var raw_bent_a := DEATH._open_bay_bend_vertex(seam_plan, seam_a, seam_slices["box"], seam_slices, null, 12.0)
+	_check(raw_bent_a.distance_to(seam_a) > 0.05,
+		"two-material seam repro raw bend moves A significantly (dist=%.4f)" % raw_bent_a.distance_to(seam_a))
+	DEATH._polish_open_bay_piece(seam_pc, seam_plan, null, null)
+	var seam_surfs: Array = seam_pc["surfs"]
+	_check(seam_surfs.size() == 3, "two-material seam repro retains both interior surfaces (%d)" % seam_surfs.size())
+	if seam_surfs.size() == 3:
+		var out_s1: Array = (seam_surfs[1] as Dictionary)["arrays"]
+		var out_s2: Array = (seam_surfs[2] as Dictionary)["arrays"]
+		var v1: PackedVector3Array = out_s1[Mesh.ARRAY_VERTEX]
+		var i1: PackedInt32Array = out_s1[Mesh.ARRAY_INDEX]
+		var v2: PackedVector3Array = out_s2[Mesh.ARRAY_VERTEX]
+		var i2: PackedInt32Array = out_s2[Mesh.ARRAY_INDEX]
+		_check(i1.size() == 3 and i2.size() == 3, "both two-material seam triangles survive (%d, %d)" % [i1.size(), i2.size()])
+		if i1.size() == 3 and i2.size() == 3:
+			var a1: Vector3 = v1[i1[0]]
+			var b1: Vector3 = v1[i1[1]]
+			var c1_out: Vector3 = v1[i1[2]]
+			var b2: Vector3 = v2[i2[0]]
+			var a2: Vector3 = v2[i2[1]]
+			var c2_out: Vector3 = v2[i2[2]]
+			var gap_a: float = a1.distance_to(a2)
+			var gap_b: float = b1.distance_to(b2)
+			_check(gap_a < 1e-6 and gap_b < 1e-6,
+				"two-material seam vertices stay coincident across materials (gap_a=%.7f gap_b=%.7f)" % [gap_a, gap_b])
+			_check(a2.distance_to(raw_bent_a) > 0.05,
+				"adjacent surface inherits fold relaxation instead of splitting at full bend (diff=%.4f)" % a2.distance_to(raw_bent_a))
+			var n1_0: Vector3 = (seam_b - seam_a).cross(seam_c1 - seam_a)
+			var n1_1: Vector3 = (b1 - a1).cross(c1_out - a1)
+			var n2_0: Vector3 = (seam_a - seam_b).cross(seam_c2 - seam_b)
+			var n2_1: Vector3 = (a2 - b2).cross(c2_out - b2)
+			var ok1: bool = n1_1.length_squared() >= n1_0.length_squared() * 0.09 and n1_0.dot(n1_1) >= sqrt(n1_0.length_squared() * n1_1.length_squared()) * 0.86
+			var ok2: bool = n2_1.length_squared() >= n2_0.length_squared() * 0.09 and n2_0.dot(n2_1) >= sqrt(n2_0.length_squared() * n2_1.length_squared()) * 0.86
+			_check(ok1 and ok2, "two-material seam triangles keep valid non-flipped non-collapsed orientation")
+
 	# 3. Sunward mid-hull breach rim polish + zero regression on Meridian modular breaches.
 	var slab := HULL.new()
 	var sb := BoxMesh.new()
