@@ -3,18 +3,21 @@
 #   overlay3374.ps1 save|restore|quarantine|clear-hold|ensure-hold <slot repo> <bench folder under job3374> <full pin> [reason]
 # It never reads or writes build\godot; the caller copies from there.
 # Issue 3532:
-# - save records had_original_gen.txt and arms a durable restore-pending hold.txt on the exact owned warm GPU slot under .slot-reset
-#   BEFORE mutating godot/gen, manifest.json, or hull_table.gd.
-# - restore binds target repo and mutations to this attempt's exact slot.txt + active unreleased owner.txt under .slot-reset, checks
-#   had_original_gen.txt, slot_restore/gen, godot/gen, and gen_restored.txt, never deletes godot/gen when the state is ambiguous
-#   (leaving both intact and failing closed so the slot stays held), restores saved ship cache before manifest/sidecar restoration,
-#   and fails closed on any error.
-# - clear-hold compares raw bytes of hold.txt and pending_hold.txt, verifies restore_completed.txt, manifest.json, hull_table.gd,
-#   and tracked godot/**/*.import against HEAD (refusing masked assume-unchanged/skip-worktree index entries and checking working
-#   tree blob hashes), deletes pending_hold.txt BEFORE deleting hold.txt as the final fallible step, and never clears a foreign or
-#   modified hold.txt.
-# - quarantine compares raw bytes before atomically upgrading this attempt's unmodified restore-pending hold.txt (or appends on any
-#   foreign/modified hold.txt) under .slot-reset; ensure-hold keeps any existing hold untouched and re-arms a missing hold under .slot-reset.
+# - save verifies the live warm-slot lease (.slot-lease locked, live holder_<token>.txt, live unreleased owner.txt) under .slot-reset,
+#   records had_original_gen.txt, and arms a durable restore-pending hold.txt BEFORE mutating godot/gen, manifest.json, or hull_table.gd.
+# - restore binds target repo and all mutations (godot/gen, manifest.json, godot/render/hull_table.gd, tracked godot/**/*.import) to
+#   this attempt's exact slot.txt under .slot-reset, requiring either a genuinely active live lease OR (for post-crash/quarantined
+#   same-attempt recovery only) an unmodified hold.txt on that slot matching pending_hold.txt or quarantine_hold.txt raw bytes while
+#   holding .slot-lease + .slot-reset. Refuses stale attempts once both lease and matching hold are gone, enforces the pre-hold no-write
+#   gate (overlay_started.txt, pending_hold.txt, or quarantine_hold.txt required before touching repo files), never deletes godot/gen on
+#   ambiguous state, restores saved ship cache before manifest/hull_table/sidecar restoration, and fails closed on any error.
+# - clear-hold requires an active live lease, compares raw bytes of hold.txt and pending_hold.txt, verifies restore_completed.txt,
+#   manifest.json, hull_table.gd, and tracked godot/**/*.import against HEAD (refusing masked assume-unchanged/skip-worktree index
+#   entries and checking working tree blob hashes), deletes pending_hold.txt BEFORE deleting hold.txt as the final fallible step,
+#   and never clears a foreign or modified hold.txt.
+# - quarantine and ensure-hold require an active live lease under .slot-reset; quarantine compares raw bytes before atomically
+#   upgrading this attempt's unmodified restore-pending hold.txt (writing quarantine_hold.txt receipt, or appending on any foreign/
+#   modified hold.txt); ensure-hold keeps any existing hold untouched and re-arms a missing hold under .slot-reset.
 param(
   [ValidateSet('save','restore','quarantine','clear-hold','ensure-hold')][string]$Action,
   [string]$Repo,
@@ -64,6 +67,17 @@ function Test-BytesEqual([byte[]]$a, [byte[]]$b) {
   return $true
 }
 
+function Get-ProcStart($id) {
+  if ($id -le 0) { return [long]0 }
+  try { return (Get-Process -Id $id -ErrorAction Stop).StartTime.ToUniversalTime().Ticks } catch { return [long]0 }
+}
+
+function Test-SameProcess($id, $start) {
+  if ($id -le 0 -or $start -le 0) { return $false }
+  $now = Get-ProcStart $id
+  return [bool]($now -gt 0 -and [Math]::Abs($now - $start) -lt 20000000)
+}
+
 function Get-HoldClearingMarkers($slotDir) {
   return @(Get-ChildItem -LiteralPath $slotDir.FullName -Force -File -Filter 'hold.txt.*.clearing' -ErrorAction SilentlyContinue)
 }
@@ -106,27 +120,147 @@ function Get-OwnedWarmSlot($outDir, $repoArg, $warmSlots, $slotsRootPath, $actio
     Token = $token
     OwnerPath = (Join-Path $slotDir.FullName 'owner.txt')
     HoldPath = (Join-Path $slotDir.FullName 'hold.txt')
+    LeasePath = (Join-Path $slotDir.FullName '.slot-lease')
+    HolderPath = (Join-Path $slotDir.FullName ("holder_" + $token + '.txt'))
+    ReleasePath = (Join-Path $slotDir.FullName ("release_" + $token))
     ResetPath = (Join-Path $slotDir.FullName '.slot-reset')
   }
 }
 
-function Assert-OwnedSlot($owned, $actionName) {
+function Get-SlotOwnerRecord($owned) {
   $ownerItem = Get-Item -LiteralPath $owned.OwnerPath -Force -ErrorAction SilentlyContinue
   if (-not $ownerItem -or -not ($ownerItem -is [IO.FileInfo])) {
-    throw "cannot $actionName warm slot: missing $($owned.OwnerPath)"
+    return $null
   }
   Assert-PlainPath $ownerItem
   $ownerText = [IO.File]::ReadAllText($owned.OwnerPath)
   $attemptOk = $ownerText -imatch ('(?m)^attempt ' + [regex]::Escape($owned.AttemptPath) + '\r?$')
   $tokenOk = $ownerText -cmatch ('(?m)^token ' + [regex]::Escape($owned.Token) + '\r?$')
   $unreleased = $ownerText -notmatch '(?m)^released\b'
-  if (-not ($attemptOk -and $tokenOk -and $unreleased)) {
-    throw "refused to $actionName $($owned.SlotDir.Name): owner.txt no longer matches this active attempt and token"
+  $jobPid = 0
+  $jobStart = [long]0
+  if ($ownerText -cmatch '(?m)^job process ([0-9]+) ([0-9]+)\r?$') {
+    $jobPid = [int]$Matches[1]
+    $jobStart = [long]$Matches[2]
+  }
+  $holderPid = 0
+  if ($ownerText -cmatch '(?m)^holder ([0-9]+)\r?$') {
+    $holderPid = [int]$Matches[1]
+  }
+  return @{
+    MatchesOwner = ($attemptOk -and $tokenOk -and $unreleased)
+    JobPid = $jobPid
+    JobStart = $jobStart
+    HolderPid = $holderPid
   }
 }
 
-function Invoke-UnderResetLock($owned, $actionName, [scriptblock]$Body) {
-  Assert-OwnedSlot $owned $actionName
+function Test-LiveSlotLease($owned, $ownerRec) {
+  if (-not $ownerRec -or -not $ownerRec.MatchesOwner) { return $false }
+  if ($ownerRec.JobPid -le 0 -or $ownerRec.JobStart -le 0 -or $ownerRec.HolderPid -le 0) { return $false }
+  if (-not (Test-SameProcess $ownerRec.JobPid $ownerRec.JobStart)) { return $false }
+  if (Get-Item -LiteralPath $owned.ReleasePath -Force -ErrorAction SilentlyContinue) { return $false }
+  $holderItem = Get-Item -LiteralPath $owned.HolderPath -Force -ErrorAction SilentlyContinue
+  if (-not $holderItem -or -not ($holderItem -is [IO.FileInfo])) { return $false }
+  Assert-PlainPath $holderItem
+  $holderText = [IO.File]::ReadAllText($owned.HolderPath).Trim()
+  if ($holderText -cnotmatch '\Aheld ([0-9]+) ([0-9]+)\z') { return $false }
+  $liveHolderPid = [int]$Matches[1]
+  $liveHolderStart = [long]$Matches[2]
+  if ($liveHolderPid -ne $ownerRec.HolderPid) { return $false }
+  if (-not (Test-SameProcess $liveHolderPid $liveHolderStart)) { return $false }
+  $leaseItem = Get-Item -LiteralPath $owned.LeasePath -Force -ErrorAction SilentlyContinue
+  if (-not $leaseItem -or -not ($leaseItem -is [IO.FileInfo])) { return $false }
+  Assert-PlainPath $leaseItem
+  try {
+    $probe = [IO.File]::Open($owned.LeasePath, 'Open', 'ReadWrite', 'None')
+    $probe.Dispose()
+    return $false
+  } catch [IO.IOException] {
+    return $true
+  }
+}
+
+function Test-OwnedPendingHold($holdText, $owned, $pinValue) {
+  if (-not $holdText) { return $false }
+  if ($holdText -cnotmatch '\Abench3374r1 restore pending: overlay active\r?\n') { return $false }
+  if ($holdText -cnotmatch '(?m)^state: restore-pending\r?$') { return $false }
+  if ($holdText -inotmatch ('(?m)^attempt: ' + [regex]::Escape($owned.AttemptPath) + '\r?$')) { return $false }
+  if ($holdText -cnotmatch ('(?m)^slot: ' + [regex]::Escape($owned.SlotDir.Name) + '\r?$')) { return $false }
+  if ($holdText -cnotmatch ('(?m)^token: ' + [regex]::Escape($owned.Token) + '\r?$')) { return $false }
+  if ($holdText -cnotmatch ('(?m)^pin: ' + [regex]::Escape($pinValue) + '\r?$')) { return $false }
+  if ($holdText -match '(?m)^QUARANTINE:') { return $false }
+  if ($holdText -match '(?m)^bench3374r1 restore failed:') { return $false }
+  return $true
+}
+
+function Test-OwnedQuarantineHold($holdText, $owned, $pinValue) {
+  if (-not $holdText) { return $false }
+  if ($holdText -cnotmatch '\Abench3374r1 restore failed: .+\r?\n') { return $false }
+  if ($holdText -cnotmatch '(?m)^state: restore-failed\r?$') { return $false }
+  if ($holdText -inotmatch ('(?m)^attempt: ' + [regex]::Escape($owned.AttemptPath) + '\r?$')) { return $false }
+  if ($holdText -cnotmatch ('(?m)^slot: ' + [regex]::Escape($owned.SlotDir.Name) + '\r?$')) { return $false }
+  if ($holdText -cnotmatch ('(?m)^token: ' + [regex]::Escape($owned.Token) + '\r?$')) { return $false }
+  if ($holdText -cnotmatch ('(?m)^pin: ' + [regex]::Escape($pinValue) + '\r?$')) { return $false }
+  if ($holdText -match '(?m)^QUARANTINE:') { return $false }
+  return $true
+}
+
+function Test-RecoveryHoldClaim($owned, $ownerRec, $pinValue, $pendingReceiptPath, $quarantineReceiptPath) {
+  if (-not $ownerRec -or -not $ownerRec.MatchesOwner) { return $false }
+  if (Get-Item -LiteralPath $owned.ReleasePath -Force -ErrorAction SilentlyContinue) { return $false }
+  if ((Get-HoldClearingMarkers $owned.SlotDir).Count -gt 0) { return $false }
+  $holdItem = Get-Item -LiteralPath $owned.HoldPath -Force -ErrorAction SilentlyContinue
+  if (-not $holdItem -or -not ($holdItem -is [IO.FileInfo])) { return $false }
+  Assert-PlainPath $holdItem
+  $actualBytes = [IO.File]::ReadAllBytes($owned.HoldPath)
+  $actualText = $null
+  try { $actualText = $utf8NoBomStrict.GetString($actualBytes) } catch { return $false }
+
+  $pendingItem = Get-Item -LiteralPath $pendingReceiptPath -Force -ErrorAction SilentlyContinue
+  if ($pendingItem -and ($pendingItem -is [IO.FileInfo])) {
+    Assert-PlainPath $pendingItem
+    $pendingBytes = [IO.File]::ReadAllBytes($pendingReceiptPath)
+    if ((Test-BytesEqual $actualBytes $pendingBytes) -and (Test-OwnedPendingHold $actualText $owned $pinValue)) {
+      return $true
+    }
+  }
+
+  $quarantineItem = Get-Item -LiteralPath $quarantineReceiptPath -Force -ErrorAction SilentlyContinue
+  if ($quarantineItem -and ($quarantineItem -is [IO.FileInfo])) {
+    Assert-PlainPath $quarantineItem
+    $quarantineBytes = [IO.File]::ReadAllBytes($quarantineReceiptPath)
+    if ((Test-BytesEqual $actualBytes $quarantineBytes) -and (Test-OwnedQuarantineHold $actualText $owned $pinValue)) {
+      return $true
+    }
+  }
+
+  return $false
+}
+
+function Get-SlotAccessMode($owned, $actionName, $pinValue, [bool]$allowRecoveryHold, $pendingReceiptPath, $quarantineReceiptPath) {
+  $ownerItem = Get-Item -LiteralPath $owned.OwnerPath -Force -ErrorAction SilentlyContinue
+  if (-not $ownerItem -or -not ($ownerItem -is [IO.FileInfo])) {
+    throw "cannot $actionName warm slot: missing $($owned.OwnerPath)"
+  }
+  Assert-PlainPath $ownerItem
+  $ownerRec = Get-SlotOwnerRecord $owned
+  if (-not $ownerRec -or -not $ownerRec.MatchesOwner) {
+    throw "refused to $actionName $($owned.SlotDir.Name): owner.txt no longer matches this active attempt and token"
+  }
+  if (Test-LiveSlotLease $owned $ownerRec) {
+    return 'live'
+  }
+  if ($allowRecoveryHold -and (Test-RecoveryHoldClaim $owned $ownerRec $pinValue $pendingReceiptPath $quarantineReceiptPath)) {
+    return 'recovery'
+  }
+  if ($allowRecoveryHold) {
+    throw "refused to $actionName $($owned.SlotDir.Name): warm-slot live lease is no longer active and no matching hold.txt reserves this slot for this attempt"
+  }
+  throw "refused to $actionName $($owned.SlotDir.Name): warm-slot live lease is no longer active for this attempt and token"
+}
+
+function Open-SlotResetLock($owned) {
   $resetItem = Get-Item -LiteralPath $owned.ResetPath -Force -ErrorAction SilentlyContinue
   if ($resetItem) {
     Assert-PlainPath $resetItem
@@ -141,11 +275,64 @@ function Invoke-UnderResetLock($owned, $actionName, [scriptblock]$Body) {
       Start-Sleep -Milliseconds 250
     }
   }
+  return $resetLock
+}
+
+function Invoke-UnderResetLock($owned, $actionName, $pinValue, [bool]$allowRecoveryHold, $pendingReceiptPath, $quarantineReceiptPath, [scriptblock]$Body) {
+  $mode = Get-SlotAccessMode $owned $actionName $pinValue $allowRecoveryHold $pendingReceiptPath $quarantineReceiptPath
+  if ($mode -eq 'live') {
+    $resetLock = Open-SlotResetLock $owned
+    try {
+      $lockedMode = Get-SlotAccessMode $owned $actionName $pinValue $false $pendingReceiptPath $quarantineReceiptPath
+      if ($lockedMode -cne 'live') {
+        throw "refused to $actionName $($owned.SlotDir.Name): warm-slot live lease was lost before lock verification"
+      }
+      & $Body
+      $afterMode = Get-SlotAccessMode $owned $actionName $pinValue $false $pendingReceiptPath $quarantineReceiptPath
+      if ($afterMode -cne 'live') {
+        throw "refused to $actionName $($owned.SlotDir.Name): warm-slot live lease was lost during $actionName"
+      }
+    } finally {
+      if ($resetLock) { $resetLock.Dispose() }
+    }
+    return
+  }
+
+  # Same-attempt recovery (restore only): take .slot-lease BEFORE .slot-reset (opus_job_head.ps1 lock order)
+  # so no other claimant or review job can touch the slot while recovery runs.
+  $leaseItem = Get-Item -LiteralPath $owned.LeasePath -Force -ErrorAction SilentlyContinue
+  if ($leaseItem) {
+    Assert-PlainPath $leaseItem
+    if (-not ($leaseItem -is [IO.FileInfo])) { throw 'slot lease lock is not a plain file' }
+  }
+  $leaseLock = $null
+  $leaseDeadline = [DateTime]::UtcNow.AddSeconds(5)
+  while (-not $leaseLock) {
+    $hadOwnHolder = [bool](Get-Item -LiteralPath $owned.HolderPath -Force -ErrorAction SilentlyContinue)
+    try {
+      $leaseLock = [IO.File]::Open($owned.LeasePath, 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch [IO.IOException] {
+      $recheckMode = Get-SlotAccessMode $owned $actionName $pinValue $true $pendingReceiptPath $quarantineReceiptPath
+      if ($recheckMode -cne 'recovery') {
+        throw "refused to $actionName $($owned.SlotDir.Name): slot ownership changed while acquiring recovery lease"
+      }
+      if (-not $hadOwnHolder -or [DateTime]::UtcNow -ge $leaseDeadline) {
+        throw "refused to $actionName $($owned.SlotDir.Name): .slot-lease is held by another process during recovery"
+      }
+      Start-Sleep -Milliseconds 150
+    }
+  }
+  $resetLock = $null
   try {
-    Assert-OwnedSlot $owned $actionName
+    $resetLock = Open-SlotResetLock $owned
+    $ownerRec = Get-SlotOwnerRecord $owned
+    if (-not (Test-RecoveryHoldClaim $owned $ownerRec $pinValue $pendingReceiptPath $quarantineReceiptPath)) {
+      throw "refused to $actionName $($owned.SlotDir.Name): recovery hold claim is no longer valid under lock"
+    }
     & $Body
   } finally {
     if ($resetLock) { $resetLock.Dispose() }
+    if ($leaseLock) { $leaseLock.Dispose() }
   }
 }
 
@@ -164,20 +351,20 @@ function New-PendingHoldText($owned, $pinValue, $backupPath) {
   return (($lines -join "`r`n") + "`r`n")
 }
 
-function Test-OwnedPendingHold($holdText, $owned, $pinValue) {
-  if (-not $holdText) { return $false }
-  if ($holdText -cnotmatch '\Abench3374r1 restore pending: overlay active\r?\n') { return $false }
-  if ($holdText -cnotmatch '(?m)^state: restore-pending\r?$') { return $false }
-  if ($holdText -inotmatch ('(?m)^attempt: ' + [regex]::Escape($owned.AttemptPath) + '\r?$')) { return $false }
-  if ($holdText -cnotmatch ('(?m)^slot: ' + [regex]::Escape($owned.SlotDir.Name) + '\r?$')) { return $false }
-  if ($holdText -cnotmatch ('(?m)^token: ' + [regex]::Escape($owned.Token) + '\r?$')) { return $false }
-  if ($holdText -cnotmatch ('(?m)^pin: ' + [regex]::Escape($pinValue) + '\r?$')) { return $false }
-  if ($holdText -match '(?m)^QUARANTINE:') { return $false }
-  if ($holdText -match '(?m)^bench3374r1 restore failed:') { return $false }
-  return $true
+function Write-QuarantineReceiptIfBackup($backupPath, $receiptPath, [byte[]]$bytes) {
+  if (-not $receiptPath) { return }
+  $backupItem = Get-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
+  if (-not $backupItem -or -not ($backupItem -is [IO.DirectoryInfo])) { return }
+  Assert-PlainPath $backupItem
+  $existing = Get-Item -LiteralPath $receiptPath -Force -ErrorAction SilentlyContinue
+  if ($existing) {
+    Assert-PlainPath $existing
+    if (-not ($existing -is [IO.FileInfo])) { throw "quarantine hold receipt path is not a plain file: $receiptPath" }
+  }
+  [IO.File]::WriteAllBytes($receiptPath, $bytes)
 }
 
-function Write-NewQuarantineHold($owned, $pinValue, $backupPath, $reasonText) {
+function Write-NewQuarantineHold($owned, $pinValue, $backupPath, $reasonText, $quarantineReceiptPath = '') {
   $cleanReason = if ($reasonText) { ($reasonText -replace '[\r\n]+', ' ').Trim() } else { 'restore failed' }
   if (-not $cleanReason) { $cleanReason = 'restore failed' }
   $lines = @(
@@ -198,6 +385,7 @@ function Write-NewQuarantineHold($owned, $pinValue, $backupPath, $reasonText) {
   } finally {
     $stream.Dispose()
   }
+  Write-QuarantineReceiptIfBackup $backupPath $quarantineReceiptPath $bytes
 }
 
 function Read-PinnedFlagFile($path, $pinValue, $label) {
@@ -224,10 +412,11 @@ $facts = Get-Content -Raw -LiteralPath (Join-Path $vtFull "tools_live\$tlv\pc\fa
 $warmSlots = @($facts.gpu.warmSlots)
 $backup = Join-Path $outDir.FullName 'slot_restore'
 $pendingReceipt = Join-Path $backup 'pending_hold.txt'
+$quarantineReceipt = Join-Path $backup 'quarantine_hold.txt'
 
 if ($Action -eq 'ensure-hold') {
   $owned = Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot 'ensure-hold' $false
-  Invoke-UnderResetLock $owned 'ensure-hold' {
+  Invoke-UnderResetLock $owned 'ensure-hold' $Pin $false $pendingReceipt $quarantineReceipt {
     $holdItem = Get-Item -LiteralPath $owned.HoldPath -Force -ErrorAction SilentlyContinue
     $clearing = Get-HoldClearingMarkers $owned.SlotDir
     if ($holdItem) {
@@ -237,7 +426,7 @@ if ($Action -eq 'ensure-hold') {
     } elseif ($clearing.Count -gt 0) {
       Write-Output "slot hold review marker kept untouched on $($owned.SlotDir.Name)"
     } else {
-      Write-NewQuarantineHold $owned $Pin $backup $Reason
+      Write-NewQuarantineHold $owned $Pin $backup $Reason $quarantineReceipt
       Write-Output "slot quarantined (re-armed missing hold): $($owned.HoldPath)"
     }
   }
@@ -246,7 +435,7 @@ if ($Action -eq 'ensure-hold') {
 
 if ($Action -eq 'quarantine') {
   $owned = Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot 'quarantine' $false
-  Invoke-UnderResetLock $owned 'quarantine' {
+  Invoke-UnderResetLock $owned 'quarantine' $Pin $false $pendingReceipt $quarantineReceipt {
     $cleanReason = if ($Reason) { ($Reason -replace '[\r\n]+', ' ').Trim() } else { 'restore failed' }
     if (-not $cleanReason) { $cleanReason = 'restore failed' }
     $holdItem = Get-Item -LiteralPath $owned.HoldPath -Force -ErrorAction SilentlyContinue
@@ -299,6 +488,7 @@ if ($Action -eq 'quarantine') {
             try { [IO.File]::Delete($tmpHold) } catch { }
           }
         }
+        Write-QuarantineReceiptIfBackup $backup $quarantineReceipt $bytes
         try {
           if (Test-Path -LiteralPath $pendingReceipt -PathType Leaf) {
             [IO.File]::Delete($pendingReceipt)
@@ -311,13 +501,14 @@ if ($Action -eq 'quarantine') {
         Write-Output "slot quarantined (existing hold updated): $($owned.HoldPath)"
       }
     } else {
-      Write-NewQuarantineHold $owned $Pin $backup $cleanReason
+      Write-NewQuarantineHold $owned $Pin $backup $cleanReason $quarantineReceipt
       Write-Output "slot quarantined: $($owned.HoldPath)"
     }
   }
   return
 }
 
+$owned = Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot $Action $true
 $repoDir = Get-Item -LiteralPath $Repo -Force
 if (-not ($repoDir -is [IO.DirectoryInfo])) { throw 'slot repo is not a directory' }
 Assert-PlainPath $repoDir
@@ -327,7 +518,7 @@ if (-not $repoDir.Parent -or -not $repoDir.Parent.Parent -or
   throw 'not a warm GPU slot repo and a job3374 bench folder'
 }
 $head = & git -C $Repo rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $head -ne $Pin) { throw 'slot checkout changed; no files restored' }
+if ($LASTEXITCODE -ne 0 -or $head -cne $Pin) { throw 'slot checkout changed; no files restored' }
 $game = Get-Item -LiteralPath (Join-Path $repoDir.FullName 'godot') -Force
 Assert-PlainPath $game
 $gen = Join-Path $game.FullName 'gen'
@@ -346,10 +537,9 @@ $hadOriginalGenFile = Join-Path $backup 'had_original_gen.txt'
 $restoreCompletedMarker = Join-Path $backup 'restore_completed.txt'
 
 if ($Action -eq 'clear-hold') {
-  $owned = Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot 'clear-hold' $true
-  Invoke-UnderResetLock $owned 'clear-hold' {
+  Invoke-UnderResetLock $owned 'clear-hold' $Pin $false $pendingReceipt $quarantineReceipt {
     $headLocked = & git -C $Repo rev-parse HEAD
-    if ($LASTEXITCODE -ne 0 -or $headLocked -ne $Pin) { throw 'slot checkout changed; hold not cleared' }
+    if ($LASTEXITCODE -ne 0 -or $headLocked -cne $Pin) { throw 'slot checkout changed; hold not cleared' }
     $holdItem = Get-Item -LiteralPath $owned.HoldPath -Force -ErrorAction SilentlyContinue
     $clearing = Get-HoldClearingMarkers $owned.SlotDir
     $pendingItem = Get-Item -LiteralPath $pendingReceipt -Force -ErrorAction SilentlyContinue
@@ -361,7 +551,7 @@ if ($Action -eq 'clear-hold') {
         Write-Output "no restore-pending hold was armed on $($owned.SlotDir.Name)"
         return
       }
-      Write-NewQuarantineHold $owned $Pin $backup 'missing pending_hold.txt receipt and hold.txt during clear-hold'
+      Write-NewQuarantineHold $owned $Pin $backup 'missing pending_hold.txt receipt and hold.txt during clear-hold' $quarantineReceipt
       throw "refused to clear hold.txt on $($owned.SlotDir.Name): missing pending_hold.txt receipt; re-armed quarantine hold"
     }
     Assert-PlainPath $pendingItem
@@ -376,7 +566,7 @@ if ($Action -eq 'clear-hold') {
       throw "refused to clear hold.txt on $($owned.SlotDir.Name): hold review marker is in flight"
     }
     if (-not $holdItem) {
-      Write-NewQuarantineHold $owned $Pin $backup 'restore-pending hold.txt missing during clear-hold'
+      Write-NewQuarantineHold $owned $Pin $backup 'restore-pending hold.txt missing during clear-hold' $quarantineReceipt
       throw "refused to clear hold.txt on $($owned.SlotDir.Name): hold.txt was missing; re-armed quarantine hold"
     }
     if (-not ($holdItem -is [IO.FileInfo])) {
@@ -515,11 +705,10 @@ if ($Action -eq 'save') {
   if (-not $manifestItem) { throw 'missing ship manifest to save' }
   $tracked = & git -C $Repo ls-files -- godot/gen
   if ($LASTEXITCODE -ne 0 -or $tracked) { throw 'the overlay requires an untracked godot/gen folder' }
-  $owned = Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot 'save' $true
   $script:savedHadOrig = 'no'
-  Invoke-UnderResetLock $owned 'save' {
+  Invoke-UnderResetLock $owned 'save' $Pin $false $pendingReceipt $quarantineReceipt {
     $headLocked = & git -C $Repo rev-parse HEAD
-    if ($LASTEXITCODE -ne 0 -or $headLocked -ne $Pin) { throw 'slot checkout changed; overlay save refused' }
+    if ($LASTEXITCODE -ne 0 -or $headLocked -cne $Pin) { throw 'slot checkout changed; overlay save refused' }
     if ((Get-Item -LiteralPath $owned.HoldPath -Force -ErrorAction SilentlyContinue) -or
         ((Get-HoldClearingMarkers $owned.SlotDir).Count -gt 0)) {
       throw "cannot start overlay on $($owned.SlotDir.Name): slot already has a hold marker"
@@ -567,10 +756,9 @@ if ($Action -eq 'save') {
 }
 
 # Action: restore
-$owned = Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot 'restore' $true
-Invoke-UnderResetLock $owned 'restore' {
+Invoke-UnderResetLock $owned 'restore' $Pin $true $pendingReceipt $quarantineReceipt {
   $headLocked = & git -C $Repo rev-parse HEAD
-  if ($LASTEXITCODE -ne 0 -or $headLocked -ne $Pin) { throw 'slot checkout changed; no files restored' }
+  if ($LASTEXITCODE -ne 0 -or $headLocked -cne $Pin) { throw 'slot checkout changed; no files restored' }
 
   $backupDir = Get-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
   if (-not $backupDir) { Write-Output 'overlay restore: nothing saved'; return }
@@ -585,6 +773,32 @@ Invoke-UnderResetLock $owned 'restore' {
     $markerPin = [IO.File]::ReadAllText($marker).Trim()
     if ($markerPin -cne $Pin) { throw 'overlay marker pin does not match; slot restore refused' }
     $markerMatches = $true
+  }
+
+  $pendingItem = Get-Item -LiteralPath $pendingReceipt -Force -ErrorAction SilentlyContinue
+  $hasValidPendingReceipt = $false
+  if ($pendingItem) {
+    Assert-PlainPath $pendingItem
+    if (-not ($pendingItem -is [IO.FileInfo])) { throw 'pending_hold.txt receipt is not a plain file' }
+    $pendingText = $null
+    try { $pendingText = $utf8NoBomStrict.GetString([IO.File]::ReadAllBytes($pendingReceipt)) } catch { $pendingText = $null }
+    if ($null -eq $pendingText -or -not (Test-OwnedPendingHold $pendingText $owned $Pin)) {
+      throw 'pending_hold.txt receipt is invalid or does not match this attempt and token; slot restore refused'
+    }
+    $hasValidPendingReceipt = $true
+  }
+
+  $quarantineItem = Get-Item -LiteralPath $quarantineReceipt -Force -ErrorAction SilentlyContinue
+  $hasValidQuarantineReceipt = $false
+  if ($quarantineItem) {
+    Assert-PlainPath $quarantineItem
+    if (-not ($quarantineItem -is [IO.FileInfo])) { throw 'quarantine_hold.txt receipt is not a plain file' }
+    $quarantineText = $null
+    try { $quarantineText = $utf8NoBomStrict.GetString([IO.File]::ReadAllBytes($quarantineReceipt)) } catch { $quarantineText = $null }
+    if ($null -eq $quarantineText -or -not (Test-OwnedQuarantineHold $quarantineText $owned $Pin)) {
+      throw 'quarantine_hold.txt receipt is invalid or does not match this attempt and token; slot restore refused'
+    }
+    $hasValidQuarantineReceipt = $true
   }
 
   $genAlreadyRestored = $false
@@ -630,6 +844,12 @@ Invoke-UnderResetLock $owned 'restore' {
     }
     Write-Output 'overlay restored: already completed cleanly'
     return
+  }
+
+  # Pre-hold no-write gate: never modify godot/gen, manifest.json, hull_table.gd, or tracked
+  # import sidecars unless this attempt actually armed an overlay hold or started the overlay.
+  if (-not ($markerMatches -or $hasValidPendingReceipt -or $hasValidQuarantineReceipt)) {
+    throw 'refused to restore warm slot: neither overlay_started.txt nor pending_hold.txt exists for this attempt; no slot files modified'
   }
 
   if (-not $hadOriginalGen) {
@@ -707,7 +927,23 @@ Invoke-UnderResetLock $owned 'restore' {
     $restoreErrors += "could not restore ship manifest: $($_.Exception.Message)"
   }
   try {
-    & git -C $Repo restore --source=HEAD --worktree -- ':(glob)godot/**/*.import'
+    $hullPath = Join-Path $game.FullName 'render\hull_table.gd'
+    $hullDir = Get-Item -LiteralPath (Split-Path -Parent $hullPath) -Force
+    Assert-PlainPath $hullDir
+    $hullItem = Get-Item -LiteralPath $hullPath -Force -ErrorAction SilentlyContinue
+    if ($hullItem) {
+      Assert-PlainPath $hullItem
+      if (-not ($hullItem -is [IO.FileInfo])) { throw 'hull_table.gd path is not a plain file' }
+    }
+    & git -C $Repo restore --staged --worktree --source=HEAD -- godot/render/hull_table.gd
+    if ($LASTEXITCODE -ne 0) {
+      $restoreErrors += 'could not restore godot/render/hull_table.gd'
+    }
+  } catch {
+    $restoreErrors += "could not restore godot/render/hull_table.gd: $($_.Exception.Message)"
+  }
+  try {
+    & git -C $Repo restore --staged --worktree --source=HEAD -- ':(glob)godot/**/*.import'
     if ($LASTEXITCODE -ne 0) {
       $restoreErrors += 'could not restore tracked Godot import sidecars'
     }
@@ -725,5 +961,5 @@ Invoke-UnderResetLock $owned 'restore' {
   if (Get-Item -LiteralPath $genRestoredMarker -Force -ErrorAction SilentlyContinue) {
     [IO.File]::Delete($genRestoredMarker)
   }
-  Write-Output 'overlay restored: slot gen and ship manifest are the slot''s own again'
+  Write-Output 'overlay restored: slot gen, hull_table.gd, and ship manifest are the slot''s own again'
 }

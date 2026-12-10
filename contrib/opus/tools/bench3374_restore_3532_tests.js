@@ -40,15 +40,13 @@ function checkStaticContract() {
   assert(restoreIdx > 0, 'bench3374r1.bat defines :restore_slot');
   const restoreSec = bat.slice(restoreIdx);
   assert(restoreSec.includes('if not defined OVERLAY goto restore_finish'),
-    'skips hull_table.gd checkout when overlay never started');
-  assert(restoreSec.includes('if not exist "%OUT%\\slot_restore\\overlay_started.txt" if not exist "%OUT%\\slot_restore\\pending_hold.txt" goto restore_overlay'),
-    'gates hull_table.gd checkout so setup failure before arming hold cannot write hull_table.gd');
-  assert(restoreSec.indexOf('if not exist "%OUT%\\slot_restore\\overlay_started.txt"') < restoreSec.indexOf('git -C "%C%" checkout -q HEAD -- godot/render/hull_table.gd'),
-    'hull_table.gd checkout gate precedes git checkout');
-  assert(restoreSec.includes('git -C "%C%" checkout -q HEAD -- godot/render/hull_table.gd'), 'checks hull_table.gd restore');
-  assert(restoreSec.includes('hull_table.gd restore failed'), 'tracks hull_table.gd restore failure');
+    'skips overlay restore when overlay never started');
+  assert(!/git\s+-C\s+"%C%"\s+checkout/i.test(restoreSec) && !restoreSec.includes('hull_table.gd'),
+    'bench3374r1.bat must not run standalone git checkout on hull_table.gd outside PowerShell ownership lock');
+  assert(restoreSec.includes('overlay3374.ps1" restore "%C%" "%OUT%" "%PIN%"'),
+    'delegates gen, manifest, hull_table.gd, and sidecar restore to ownership-checked overlay3374.ps1');
   assert(restoreSec.includes('if not "%RESTORE_RC%"=="0" goto restore_overlay_end'),
-    'skips clear-hold unless both hull_table.gd and overlay3374 restore succeeded');
+    'skips clear-hold unless overlay3374 restore succeeded');
   assert(restoreSec.includes('overlay3374.ps1" clear-hold "%C%" "%OUT%" "%PIN%"'),
     'clears restore-pending hold only after verified restore');
   assert(restoreSec.indexOf('clear-hold "%C%" "%OUT%" "%PIN%"') < restoreSec.indexOf('slotrelease "%OUT%"'),
@@ -70,13 +68,22 @@ function checkStaticContract() {
     'overlay3374.ps1 exposes save, restore, quarantine, clear-hold, and ensure-hold actions');
   assert(ps1.includes('had_original_gen.txt'), 'overlay3374.ps1 records had_original_gen.txt before mutating godot/gen');
   assert(ps1.includes('pending_hold.txt'), 'overlay3374.ps1 records exact pending_hold.txt receipt for clear-hold verification');
+  assert(ps1.includes('quarantine_hold.txt'), 'overlay3374.ps1 records exact quarantine_hold.txt receipt for held recovery');
   assert(ps1.includes('restore_completed.txt'), 'overlay3374.ps1 records restore_completed.txt after verified restoration');
   assert(ps1.includes('gen_restored.txt'), 'overlay3374.ps1 guards saved ship cache against repeat restore deletion');
   assert(ps1.includes('ambiguous restore state: original godot/gen existed (had_original_gen=yes)'),
     'overlay3374.ps1 fails closed without deleting godot/gen on ambiguous retry state');
   assert(ps1.includes("Join-Path $slotDir.FullName 'hold.txt'"), 'overlay3374.ps1 writes hold.txt on owned slot');
   assert(ps1.includes("Join-Path $slotDir.FullName '.slot-reset'"), 'overlay3374.ps1 locks .slot-reset before touching hold.txt');
-  const quarantineBlock = ps1.slice(ps1.indexOf("if ($Action -eq 'quarantine')"), ps1.indexOf('$repoDir = Get-Item'));
+  assert(ps1.includes('function Test-LiveSlotLease') &&
+         ps1.includes("Join-Path $slotDir.FullName '.slot-lease'") &&
+         ps1.includes('Test-SameProcess'),
+    'overlay3374.ps1 verifies the live warm-slot lease (.slot-lease, holder process, job process) instead of unreleased owner.txt alone');
+  assert(ps1.includes('function Test-RecoveryHoldClaim') &&
+         ps1.includes('Test-BytesEqual $actualBytes $pendingBytes') &&
+         ps1.includes('Test-BytesEqual $actualBytes $quarantineBytes'),
+    'overlay3374.ps1 allows post-lease recovery only while an exact matching hold.txt still reserves the slot');
+  const quarantineBlock = ps1.slice(ps1.indexOf("if ($Action -eq 'quarantine')"), ps1.indexOf('$owned = Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot $Action $true'));
   assert(quarantineBlock.includes('[IO.File]::ReadAllBytes($owned.HoldPath)') && quarantineBlock.includes('Test-BytesEqual $existingBytes $pendingBytes'),
     'quarantine compares raw hold bytes to pending_hold.txt receipt');
   const saveBlock = ps1.slice(ps1.indexOf("if ($Action -eq 'save')"), ps1.indexOf('# Action: restore'));
@@ -85,11 +92,18 @@ function checkStaticContract() {
   assert(saveBlock.indexOf("Open($owned.HoldPath, 'CreateNew'") < saveBlock.indexOf('[IO.Directory]::Move($gen, $oldGen)'),
     'save arms durable restore-pending hold.txt before mutating godot/gen');
   const restoreBlock = ps1.slice(ps1.indexOf('# Action: restore'));
-  assert(restoreBlock.includes("Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot 'restore' $true") &&
+  assert(ps1.includes('Get-OwnedWarmSlot $outDir $Repo $warmSlots $slotsRoot $Action $true') &&
          restoreBlock.includes("Invoke-UnderResetLock $owned 'restore'"),
     'restore binds target repo to exact owned slot, attempt, and token under .slot-reset');
   assert(restoreBlock.indexOf("Invoke-UnderResetLock $owned 'restore'") < restoreBlock.indexOf('Remove-Item -LiteralPath $projectGen.FullName'),
     'restore verifies slot ownership under .slot-reset before deleting any godot/gen');
+  assert(restoreBlock.includes('if (-not ($markerMatches -or $hasValidPendingReceipt -or $hasValidQuarantineReceipt))'),
+    'restore enforces the pre-hold no-write gate before modifying repo files');
+  assert(restoreBlock.includes('restore --staged --worktree --source=HEAD -- godot/render/hull_table.gd'),
+    'restore resets staged and working hull_table.gd inside the ownership-checked lock');
+  assert(restoreBlock.indexOf('if (-not ($markerMatches -or $hasValidPendingReceipt -or $hasValidQuarantineReceipt))') <
+         restoreBlock.indexOf('restore --staged --worktree --source=HEAD -- godot/render/hull_table.gd'),
+    'pre-hold no-write gate precedes hull_table.gd restore');
   assert(restoreBlock.indexOf('[IO.Directory]::Move($oldGen, $gen)') < restoreBlock.indexOf("':(glob)godot/**/*.import'"),
     'overlay3374.ps1 restores saved ship cache before import sidecar restoration');
   const clearBlock = ps1.slice(ps1.indexOf("if ($Action -eq 'clear-hold')"), ps1.indexOf("if ($Action -eq 'save')"));
@@ -581,7 +595,7 @@ exit /b 0
   }
 
   return {
-    vt, jp, pin, slotDir, slot2Dir, origHullTable, origManifest, origImport,
+    vt, jp, pjDir, headScript, benchBat, baseEnv, pin, slotDir, slot2Dir, origHullTable, origManifest, origImport,
     runBench, spawnBenchAsync, runHead, runOverlay, claimAttempt, claimAsSecond, releaseAttempt, startSharedReadLock, releaseFileLock, cleanup,
   };
 }
@@ -739,7 +753,8 @@ function runWindowsFixtures() {
       assert.notEqual(r.status, 0, 'bench must fail closed on hull_table.gd restore error');
       assert.match(r.done, /^FAILED:/, `done.txt must record failure, got: ${r.done}`);
       assert.match(r.checkout, /unable to unlink old 'godot\/render\/hull_table\.gd'/, r.checkout);
-      assert.match(r.checkout, /bench3374r1: restore failed: hull_table\.gd restore failed; quarantining warm slot and skipping slotrelease/, r.checkout);
+      assert.match(r.checkout, /could not restore godot\/render\/hull_table\.gd/, r.checkout);
+      assert.match(r.checkout, /bench3374r1: restore failed: overlay3374 restore failed; quarantining warm slot and skipping slotrelease/, r.checkout);
       assert(!/restore-pending hold cleared: /.test(r.checkout), `clear-hold must NOT run when hull_table.gd restore fails:\n${r.checkout}`);
       assert(!/slot .* let go/.test(r.checkout), `slotrelease must NOT run when hull_table.gd restore fails:\n${r.checkout}`);
       assert.equal(readText(path.join(fx.slotDir, 'repo', 'godot', 'gen', 'slot_own_sentinel.txt')).trim(), 'ORIGINAL_SLOT_CACHE_3532',
@@ -747,7 +762,7 @@ function runWindowsFixtures() {
 
       const holdPath = path.join(fx.slotDir, 'hold.txt');
       assert(fs.existsSync(holdPath), 'durable hold.txt must exist on hull_table.gd restore failure');
-      assert.match(readText(holdPath), /^bench3374r1 restore failed: hull_table\.gd restore failed\r?$/m);
+      assert.match(readText(holdPath), /^bench3374r1 restore failed: overlay3374 restore failed\r?$/m);
 
       waitHolderGoneAndLeaseFree(fx.slotDir, 'case3-hull');
 
@@ -999,9 +1014,12 @@ function runWindowsFixtures() {
       assert.match(clearBeforeRestore.out, /overlay_started\.txt is still present/, clearBeforeRestore.out);
       assert.equal(readText(holdPath), exactPendingHold, 'hold.txt must remain intact');
 
-      // Restore overlay cleanly, leaving hull_table.gd STILL mutated -> clear-hold MUST refuse!
+      // Restore overlay cleanly (which also restores hull_table.gd), then re-dirty hull_table.gd -> clear-hold MUST refuse!
       const restoreOk = fx.runOverlay(['restore', repoDir, attemptDir, fx.pin]);
       assert.equal(restoreOk.status, 0, `overlay restore failed:\n${restoreOk.out}`);
+      assert.equal(readText(path.join(repoDir, 'godot', 'render', 'hull_table.gd')).replace(/\r\n/g, '\n'), fx.origHullTable,
+        'overlay restore cleans hull_table.gd inside the ownership-checked lock');
+      writeUtf8(path.join(repoDir, 'godot', 'render', 'hull_table.gd'), fx.origHullTable + '# dirty_hull_after_restore\n');
       const clearDirtyHull = fx.runOverlay(['clear-hold', repoDir, attemptDir, fx.pin]);
       assert.notEqual(clearDirtyHull.status, 0, 'clear-hold must refuse when hull_table.gd is still mutated');
       assert.match(clearDirtyHull.out, /hull_table\.gd does not match HEAD/, clearDirtyHull.out);
@@ -1204,12 +1222,25 @@ function runWindowsFixtures() {
       const c2 = fxMissing.claimAsSecond('out_20261210_010009_2');
       assert.notEqual(c2.status, 0, `second claimant must be refused after missing hold re-arm:\n${c2.out}`);
 
-      // Also verify ensure-hold leaves a foreign hold byte-for-byte untouched.
+      // Verify stale expired attempt is refused by ensure-hold and leaves foreign hold untouched,
+      // and live-leased attempt ensure-hold also leaves a foreign hold byte-for-byte untouched.
       const foreignBytes = Buffer.from('\uFEFFForeign manual hold: do not edit\r\n', 'utf8');
       fs.writeFileSync(holdPath, foreignBytes);
-      const ensureRes = fxMissing.runOverlay(['ensure-hold', path.join(fxMissing.slotDir, 'repo'), rMissing.outDir, fxMissing.pin, 'clear failed']);
-      assert.equal(ensureRes.status, 0, `ensure-hold failed:\n${ensureRes.out}`);
+      const staleEnsure = fxMissing.runOverlay(['ensure-hold', path.join(fxMissing.slotDir, 'repo'), rMissing.outDir, fxMissing.pin, 'clear failed']);
+      assert.notEqual(staleEnsure.status, 0, `stale expired attempt must be refused by ensure-hold:\n${staleEnsure.out}`);
+      assert.match(staleEnsure.out, /warm-slot live lease is no longer active/, staleEnsure.out);
+      assert(fs.readFileSync(holdPath).equals(foreignBytes), 'refused ensure-hold MUST NOT change foreign hold');
+
+      fs.unlinkSync(holdPath);
+      const liveEnsureDir = path.join(fxMissing.jp, 'bench_live_ensure');
+      const liveClaim = fxMissing.claimAttempt(liveEnsureDir, 'lb3374r1');
+      assert.equal(liveClaim.status, 0, `live ensure claim failed:\n${liveClaim.out}`);
+      fs.writeFileSync(holdPath, foreignBytes);
+      const ensureRes = fxMissing.runOverlay(['ensure-hold', path.join(fxMissing.slotDir, 'repo'), liveEnsureDir, fxMissing.pin, 'clear failed']);
+      assert.equal(ensureRes.status, 0, `live ensure-hold failed:\n${ensureRes.out}`);
       assert(fs.readFileSync(holdPath).equals(foreignBytes), 'ensure-hold MUST NOT change a single byte of an existing/foreign hold');
+      fs.unlinkSync(holdPath);
+      fxMissing.releaseAttempt(liveEnsureDir);
       console.log('PASS case 9b: missing hold.txt is re-armed on clear-hold refusal and ensure-hold leaves foreign markers untouched');
     } finally {
       fxMissing.cleanup();
@@ -1343,7 +1374,318 @@ function runWindowsFixtures() {
       removeTestDir(tmp);
     }
   }
+
+  // Case 12 (Codex sol r2 Finding 1):
+  // (a) Running bench3374r1.bat's exact :restore_slot subroutine with slot A's restore markers
+  //     targeting same-pin slot B (with staged + working edits in godot/render/hull_table.gd and
+  //     slot B's lease held) MUST exit nonzero AND leave slot B's staged + working hull_table.gd
+  //     (and gen/manifest/sidecar/lease) 100% untouched.
+  // (b) Pre-hold no-write gate inside overlay3374.ps1 restore: when slot_restore/ exists without
+  //     overlay_started.txt, pending_hold.txt, or quarantine_hold.txt, restore MUST exit nonzero
+  //     and leave staged + working hull_table.gd and manifest.json untouched.
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-bat-cross-hull-'));
+    const fx = setupFixture(tmp);
+    try {
+      const attemptA = path.join(fx.jp, 'bench_cross_bat_a');
+      const attemptB = path.join(fx.jp, 'bench_cross_bat_b');
+      const claimA = fx.claimAttempt(attemptA, 'lb3374r1', { OJ_SLOT_AVOID: 'slot_gpu_2' });
+      assert.equal(claimA.status, 0, `slot A claim failed:\n${claimA.out}`);
+      const claimB = fx.claimAttempt(attemptB, 'lb3374r1', { OJ_SLOT_AVOID: 'slot_gpu_1' });
+      assert.equal(claimB.status, 0, `slot B claim failed:\n${claimB.out}`);
+
+      const repoA = path.join(fx.slotDir, 'repo');
+      const repoB = path.join(fx.slot2Dir, 'repo');
+      assert.equal(runGit(['-C', repoA, 'rev-parse', 'HEAD'], tmp), fx.pin);
+      assert.equal(runGit(['-C', repoB, 'rev-parse', 'HEAD'], tmp), fx.pin);
+
+      // Arm slot A's restore markers (overlay_started.txt + pending_hold.txt + hold.txt on slot A).
+      writeUtf8(path.join(repoA, 'godot', 'gen', 'slot_a_orig.txt'), 'SLOT_A_ORIG\n');
+      const saveA = fx.runOverlay(['save', repoA, attemptA, fx.pin]);
+      assert.equal(saveA.status, 0, `slot A save failed:\n${saveA.out}`);
+      const holdAPath = path.join(fx.slotDir, 'hold.txt');
+      const holdABytes = fs.readFileSync(holdAPath);
+
+      // Put BOTH staged AND working-tree edits on slot B's hull_table.gd, plus distinct gen/manifest/sidecar.
+      const hullB = path.join(repoB, 'godot', 'render', 'hull_table.gd');
+      const manifestB = path.join(repoB, 'godot', 'assets', 'ships', 'manifest.json');
+      const importB = path.join(repoB, 'godot', 'assets', 'ships', 'tracked_sample.import');
+      const sentinelB = path.join(repoB, 'godot', 'gen', 'slot_b_live.txt');
+      const stagedHullB = fx.origHullTable + '# slot_b_staged_edit_3532\n';
+      const workingHullB = stagedHullB + '# slot_b_working_edit_3532\n';
+      const manifestBText = '{"ships":{"slot_b_live":true}}\n';
+      const importBText = '[remap]\nimporter="scene"\nuid="uid://slot_b_live_3532"\n';
+      writeUtf8(hullB, stagedHullB);
+      runGit(['-C', repoB, 'add', 'godot/render/hull_table.gd'], tmp);
+      writeUtf8(hullB, workingHullB);
+      writeUtf8(manifestB, manifestBText);
+      writeUtf8(importB, importBText);
+      writeUtf8(sentinelB, 'SLOT_B_LIVE_CACHE_3532\n');
+      assert(!isLeaseUnlocked(path.join(fx.slot2Dir, '.slot-lease')), 'precondition: slot B lease is locked');
+
+      // Invoke the EXACT :restore_slot subroutine from bench3374r1.bat with OUT=attemptA and C=repoB.
+      const rawBat = fs.readFileSync(fx.benchBat, 'utf8');
+      const restoreMarkerIdx = rawBat.indexOf('\r\n:restore_slot\r\n');
+      assert(restoreMarkerIdx > 0, 'bench3374r1.bat must contain CRLF :restore_slot label');
+      const exactRestoreSub = rawBat.slice(restoreMarkerIdx + 2);
+      const harnessBat = path.join(tmp, 'invoke_restore_slot_case12.bat');
+      writeCrlf(harnessBat, [
+        '@echo off',
+        'setlocal EnableExtensions DisableDelayedExpansion',
+        `set "OUT=${attemptA}"`,
+        `set "C=${repoB}"`,
+        `set "PIN=${fx.pin}"`,
+        `set "PJ=${fx.pjDir}"`,
+        `set "HEAD=${fx.headScript}"`,
+        'set "OVERLAY=1"',
+        'set "OWN_SLOT=1"',
+        'call :restore_slot',
+        'exit /b %ERRORLEVEL%',
+        '',
+      ].join('\r\n') + exactRestoreSub);
+
+      const probe = spawnSync('cmd.exe', ['/d', '/c', harnessBat], {
+        env: fx.baseEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 60000,
+      });
+      if (probe.error) throw probe.error;
+      const checkoutA = fs.existsSync(path.join(attemptA, 'checkout.txt')) ? readText(path.join(attemptA, 'checkout.txt')) : '';
+      assert.notEqual(probe.status, 0, `:restore_slot MUST exit nonzero on cross-slot mismatch:\n${checkoutA}`);
+      assert.match(checkoutA, /slot repo mismatch/, checkoutA);
+
+      // Verify slot B's staged + working hull_table.gd, manifest, sidecar, gen, hold, and lease are 100% untouched.
+      const stagedAfter = runGit(['-C', repoB, 'show', ':godot/render/hull_table.gd'], tmp).replace(/\r\n/g, '\n') + '\n';
+      assert.equal(stagedAfter, stagedHullB, 'cross-slot :restore_slot MUST NOT touch slot B staged hull_table.gd');
+      assert.equal(readText(hullB).replace(/\r\n/g, '\n'), workingHullB,
+        'cross-slot :restore_slot MUST NOT touch slot B working hull_table.gd');
+      assert.equal(readText(manifestB).replace(/\r\n/g, '\n'), manifestBText,
+        'cross-slot :restore_slot MUST NOT touch slot B manifest.json');
+      assert.equal(readText(importB).replace(/\r\n/g, '\n'), importBText,
+        'cross-slot :restore_slot MUST NOT touch slot B tracked .import');
+      assert.equal(readText(sentinelB).trim(), 'SLOT_B_LIVE_CACHE_3532',
+        'cross-slot :restore_slot MUST NOT touch slot B godot/gen');
+      assert(!fs.existsSync(path.join(fx.slot2Dir, 'hold.txt')),
+        'cross-slot :restore_slot MUST NOT write hold.txt on slot B');
+      assert(!isLeaseUnlocked(path.join(fx.slot2Dir, '.slot-lease')),
+        'slot B lease MUST remain locked');
+      assert(fs.readFileSync(holdAPath).equals(holdABytes),
+        'slot A restore-pending hold MUST remain intact');
+
+      // 12b: Pre-hold no-write gate inside overlay3374.ps1 restore (slot_restore exists without
+      // overlay_started.txt / pending_hold.txt / quarantine_hold.txt -> must not touch hull_table.gd).
+      const preHoldDir = path.join(attemptB, 'slot_restore');
+      writeUtf8(path.join(preHoldDir, 'had_original_gen.txt'), `yes|${fx.pin}`);
+      writeUtf8(path.join(preHoldDir, 'manifest.json'), fx.origManifest);
+      const preHoldRes = fx.runOverlay(['restore', repoB, attemptB, fx.pin]);
+      assert.notEqual(preHoldRes.status, 0, `restore without overlay/hold receipt MUST fail closed:\n${preHoldRes.out}`);
+      assert.match(preHoldRes.out, /neither overlay_started\.txt nor pending_hold\.txt exists/, preHoldRes.out);
+      assert.equal(runGit(['-C', repoB, 'show', ':godot/render/hull_table.gd'], tmp).replace(/\r\n/g, '\n') + '\n',
+        stagedHullB, 'pre-hold no-write gate MUST leave staged hull_table.gd untouched');
+      assert.equal(readText(hullB).replace(/\r\n/g, '\n'), workingHullB,
+        'pre-hold no-write gate MUST leave working hull_table.gd untouched');
+      assert.equal(readText(manifestB).replace(/\r\n/g, '\n'), manifestBText,
+        'pre-hold no-write gate MUST leave manifest.json untouched');
+
+      // Cleanly restore slot A and release both slots.
+      assert.equal(fx.runOverlay(['restore', repoA, attemptA, fx.pin]).status, 0);
+      assert.equal(fx.runOverlay(['clear-hold', repoA, attemptA, fx.pin]).status, 0);
+      fx.releaseAttempt(attemptA);
+      fx.releaseAttempt(attemptB);
+      console.log('PASS case 12: cross-slot :restore_slot and pre-hold gate leave staged and working hull_table.gd 100% untouched');
+    } finally {
+      fx.cleanup();
+      removeTestDir(tmp);
+    }
+  }
+
+  // Case 13 (Codex sol r2 Finding 2):
+  // (a) Stale attempt whose live lease AND hold.txt are gone (even when old owner.txt lacks
+  //     `released`) runs overlay3374.ps1 restore -> MUST exit nonzero and leave manifest.json,
+  //     hull_table.gd, godot/gen, and .import sidecars 100% untouched (also refused with a
+  //     foreign or BOM-modified hold.txt, and refused for clear-hold/quarantine/ensure-hold/save).
+  // (b) Same-attempt recovery after owner process exits and .slot-lease is dropped STILL PASSES
+  //     while this attempt's exact hold.txt (matching pending_hold.txt OR quarantine_hold.txt raw
+  //     bytes) still reserves the slot, keeping hold.txt intact, and fails closed once hold.txt is gone.
+  // (c) Normal active-lease restore + clear-hold STILL PASSES cleanly (including staged + working hull_table.gd).
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench3374-stale-lease-'));
+    const fx = setupFixture(tmp);
+    try {
+      const repoDir = path.join(fx.slotDir, 'repo');
+      const genDir = path.join(repoDir, 'godot', 'gen');
+      const hullPath = path.join(repoDir, 'godot', 'render', 'hull_table.gd');
+      const manifestPath = path.join(repoDir, 'godot', 'assets', 'ships', 'manifest.json');
+      const importPath = path.join(repoDir, 'godot', 'assets', 'ships', 'tracked_sample.import');
+      const holdPath = path.join(fx.slotDir, 'hold.txt');
+      const ownerPath = path.join(fx.slotDir, 'owner.txt');
+
+      // 13a: Stale attempt with expired lease AND removed hold.txt, old owner.txt still lacking `released`.
+      const staleAttempt = path.join(fx.jp, 'bench_stale_unreleased');
+      const claimStale = fx.claimAttempt(staleAttempt, 'lb3374r1');
+      assert.equal(claimStale.status, 0, `stale setup claim failed:\n${claimStale.out}`);
+      writeUtf8(path.join(genDir, 'slot_own_sentinel.txt'), 'ORIGINAL_STALE_CACHE_3532\n');
+      assert.equal(fx.runOverlay(['save', repoDir, staleAttempt, fx.pin]).status, 0);
+      const savedPendingBytes = fs.readFileSync(holdPath);
+
+      // Kill owner WITHOUT slotrelease, wait for slothold to drop .slot-lease, then remove hold.txt.
+      killTestPid(claimStale.ownerPid, 'SIGKILL');
+      waitFor(() => !testPidExists(claimStale.ownerPid), 5000);
+      waitHolderGoneAndLeaseFree(fx.slotDir, 'case13a-stale');
+      assert(!/^released\b/m.test(readText(ownerPath)), 'precondition: old owner.txt lacks released');
+      fs.unlinkSync(holdPath);
+
+      // Write distinct current slot state to prove stale restore touches NOTHING.
+      const newerManifest = '{"ships":{"newer_slot_state":true}}\n';
+      const newerStagedHull = fx.origHullTable + '# newer_staged_hull_3532\n';
+      const newerWorkingHull = newerStagedHull + '# newer_working_hull_3532\n';
+      const newerImport = '[remap]\nimporter="scene"\nuid="uid://newer_sidecar_3532"\n';
+      const newerGenFile = path.join(genDir, 'newer_cache_sentinel.txt');
+      writeUtf8(newerGenFile, 'NEWER_SLOT_CACHE_3532\n');
+      writeUtf8(manifestPath, newerManifest);
+      writeUtf8(hullPath, newerStagedHull);
+      runGit(['-C', repoDir, 'add', 'godot/render/hull_table.gd'], tmp);
+      writeUtf8(hullPath, newerWorkingHull);
+      writeUtf8(importPath, newerImport);
+
+      const staleRestore = fx.runOverlay(['restore', repoDir, staleAttempt, fx.pin]);
+      assert.notEqual(staleRestore.status, 0, `stale restore without lease or hold MUST fail closed:\n${staleRestore.out}`);
+      assert.match(staleRestore.out, /warm-slot live lease is no longer active and no matching hold\.txt reserves this slot/, staleRestore.out);
+      assert.equal(readText(manifestPath).replace(/\r\n/g, '\n'), newerManifest, 'stale restore MUST NOT overwrite manifest.json');
+      assert.equal(runGit(['-C', repoDir, 'show', ':godot/render/hull_table.gd'], tmp).replace(/\r\n/g, '\n') + '\n',
+        newerStagedHull, 'stale restore MUST NOT overwrite staged hull_table.gd');
+      assert.equal(readText(hullPath).replace(/\r\n/g, '\n'), newerWorkingHull, 'stale restore MUST NOT overwrite working hull_table.gd');
+      assert.equal(readText(newerGenFile).trim(), 'NEWER_SLOT_CACHE_3532', 'stale restore MUST NOT touch godot/gen');
+      assert.equal(readText(importPath).replace(/\r\n/g, '\n'), newerImport, 'stale restore MUST NOT overwrite tracked .import');
+      assert(!fs.existsSync(holdPath), 'stale restore MUST NOT create hold.txt');
+
+      // Stale non-restore actions MUST ALSO fail closed without a live lease.
+      for (const act of [
+        ['clear-hold', repoDir, staleAttempt, fx.pin],
+        ['quarantine', repoDir, staleAttempt, fx.pin, 'stale'],
+        ['ensure-hold', repoDir, staleAttempt, fx.pin, 'stale'],
+      ]) {
+        const res = fx.runOverlay(act);
+        assert.notEqual(res.status, 0, `stale ${act[0]} MUST fail closed:\n${res.out}`);
+        assert.match(res.out, /warm-slot live lease is no longer active/, res.out);
+        assert(!fs.existsSync(holdPath), `stale ${act[0]} MUST NOT create hold.txt`);
+      }
+
+      // Foreign or BOM-modified hold.txt on disk without a live lease MUST ALSO refuse stale restore.
+      const bomPending = Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), savedPendingBytes]);
+      fs.writeFileSync(holdPath, bomPending);
+      const staleBomRestore = fx.runOverlay(['restore', repoDir, staleAttempt, fx.pin]);
+      assert.notEqual(staleBomRestore.status, 0, `stale restore with BOM-modified hold MUST fail closed:\n${staleBomRestore.out}`);
+      assert.equal(readText(manifestPath).replace(/\r\n/g, '\n'), newerManifest, 'BOM-modified hold must not authorize stale restore');
+      assert.equal(readText(importPath).replace(/\r\n/g, '\n'), newerImport, 'BOM-modified hold must not authorize stale sidecar restore');
+      fs.unlinkSync(holdPath);
+
+      // Reset slot repo to clean HEAD for 13b/13c.
+      runGit(['-C', repoDir, 'restore', '--staged', '--worktree', '--source=HEAD', '--', 'godot/render/hull_table.gd', 'godot/assets/ships/manifest.json', 'godot/assets/ships/tracked_sample.import'], tmp);
+      if (fs.existsSync(genDir)) fs.rmSync(genDir, { recursive: true, force: true });
+
+      // 13b-i: Pending-hold same-attempt recovery after process exit + lease drop PASSES while exact hold.txt remains.
+      const recPending = path.join(fx.jp, 'bench_recovery_pending');
+      const claimRecPending = fx.claimAttempt(recPending, 'lb3374r1');
+      assert.equal(claimRecPending.status, 0, `recovery pending claim failed:\n${claimRecPending.out}`);
+      writeUtf8(path.join(genDir, 'slot_own_sentinel.txt'), 'RECOVER_PENDING_CACHE_3532\n');
+      assert.equal(fx.runOverlay(['save', repoDir, recPending, fx.pin]).status, 0);
+      const pendingHoldBytes = fs.readFileSync(holdPath);
+      writeUtf8(path.join(genDir, 'temp_crash.txt'), 'temp\n');
+      writeUtf8(manifestPath, '{"ships":{"crashed":true}}\n');
+      writeUtf8(hullPath, fx.origHullTable + '# crash_staged\n');
+      runGit(['-C', repoDir, 'add', 'godot/render/hull_table.gd'], tmp);
+      writeUtf8(hullPath, fx.origHullTable + '# crash_working\n');
+      writeUtf8(importPath, '[remap]\nimporter="scene"\nuid="uid://crashed_sidecar"\n');
+
+      killTestPid(claimRecPending.ownerPid, 'SIGKILL');
+      waitFor(() => !testPidExists(claimRecPending.ownerPid), 5000);
+      waitHolderGoneAndLeaseFree(fx.slotDir, 'case13b-pending');
+
+      const recPendingRes = fx.runOverlay(['restore', repoDir, recPending, fx.pin]);
+      assert.equal(recPendingRes.status, 0, `held pending-hold recovery MUST pass:\n${recPendingRes.out}`);
+      assert.equal(readText(path.join(genDir, 'slot_own_sentinel.txt')).trim(), 'RECOVER_PENDING_CACHE_3532');
+      assert.equal(readText(manifestPath).replace(/\r\n/g, '\n'), fx.origManifest);
+      assert.equal(readText(hullPath).replace(/\r\n/g, '\n'), fx.origHullTable);
+      assert.equal(runGit(['-C', repoDir, 'diff', '--cached', '--name-only'], tmp), '', 'recovery restore cleans staged hull_table.gd');
+      assert.equal(readText(importPath).replace(/\r\n/g, '\n'), fx.origImport);
+      assert(fs.readFileSync(holdPath).equals(pendingHoldBytes), 'recovery restore MUST keep hold.txt intact');
+      const recClearRefused = fx.runOverlay(['clear-hold', repoDir, recPending, fx.pin]);
+      assert.notEqual(recClearRefused.status, 0, 'clear-hold MUST still refuse without a live lease');
+      assert(fs.readFileSync(holdPath).equals(pendingHoldBytes), 'refused clear-hold MUST keep hold.txt intact');
+      fs.unlinkSync(holdPath);
+
+      // 13b-ii: Quarantined-hold same-attempt recovery after process exit + lease drop PASSES while exact
+      // quarantine hold.txt remains, then FAILS CLOSED once hold.txt is removed.
+      const recQuar = path.join(fx.jp, 'bench_recovery_quarantine');
+      const claimRecQuar = fx.claimAttempt(recQuar, 'lb3374r1');
+      assert.equal(claimRecQuar.status, 0, `recovery quarantine claim failed:\n${claimRecQuar.out}`);
+      writeUtf8(path.join(genDir, 'slot_own_sentinel.txt'), 'RECOVER_QUAR_CACHE_3532\n');
+      assert.equal(fx.runOverlay(['save', repoDir, recQuar, fx.pin]).status, 0);
+      writeUtf8(path.join(genDir, 'temp_quar.txt'), 'temp\n');
+      writeUtf8(manifestPath, '{"ships":{"quarantined_dirty":true}}\n');
+      writeUtf8(hullPath, fx.origHullTable + '# quar_dirty_hull\n');
+      writeUtf8(importPath, '[remap]\nimporter="scene"\nuid="uid://quar_dirty_sidecar"\n');
+      const quarRes = fx.runOverlay(['quarantine', repoDir, recQuar, fx.pin, 'simulated restore failure']);
+      assert.equal(quarRes.status, 0, `quarantine upgrade failed:\n${quarRes.out}`);
+      assert(!fs.existsSync(path.join(recQuar, 'slot_restore', 'pending_hold.txt')), 'quarantine deleted pending_hold.txt');
+      assert(fs.existsSync(path.join(recQuar, 'slot_restore', 'quarantine_hold.txt')), 'quarantine wrote quarantine_hold.txt receipt');
+      const quarHoldBytes = fs.readFileSync(holdPath);
+
+      killTestPid(claimRecQuar.ownerPid, 'SIGKILL');
+      waitFor(() => !testPidExists(claimRecQuar.ownerPid), 5000);
+      waitHolderGoneAndLeaseFree(fx.slotDir, 'case13b-quarantine');
+
+      const recQuarRes = fx.runOverlay(['restore', repoDir, recQuar, fx.pin]);
+      assert.equal(recQuarRes.status, 0, `held quarantine recovery MUST pass:\n${recQuarRes.out}`);
+      assert.equal(readText(path.join(genDir, 'slot_own_sentinel.txt')).trim(), 'RECOVER_QUAR_CACHE_3532');
+      assert.equal(readText(manifestPath).replace(/\r\n/g, '\n'), fx.origManifest);
+      assert.equal(readText(hullPath).replace(/\r\n/g, '\n'), fx.origHullTable);
+      assert.equal(readText(importPath).replace(/\r\n/g, '\n'), fx.origImport);
+      assert(fs.readFileSync(holdPath).equals(quarHoldBytes), 'quarantine recovery MUST keep hold.txt intact');
+
+      // Remove hold.txt -> subsequent stale restore for recQuar MUST now fail closed.
+      fs.unlinkSync(holdPath);
+      writeUtf8(manifestPath, '{"ships":{"post_hold_removal":true}}\n');
+      const afterHoldRemoved = fx.runOverlay(['restore', repoDir, recQuar, fx.pin]);
+      assert.notEqual(afterHoldRemoved.status, 0, 'restore MUST fail closed once quarantine hold.txt is removed');
+      assert.equal(readText(manifestPath).replace(/\r\n/g, '\n'), '{"ships":{"post_hold_removal":true}}\n',
+        'failed restore after hold removal MUST leave manifest.json untouched');
+      runGit(['-C', repoDir, 'restore', '--source=HEAD', '--worktree', '--', 'godot/assets/ships/manifest.json'], tmp);
+
+      // 13c: Normal active-lease restore + clear-hold PASSES cleanly (including staged + working hull_table.gd).
+      const liveAttempt = path.join(fx.jp, 'bench_live_active');
+      const claimLive = fx.claimAttempt(liveAttempt, 'lb3374r1');
+      assert.equal(claimLive.status, 0, `live claim failed:\n${claimLive.out}`);
+      writeUtf8(path.join(genDir, 'slot_own_sentinel.txt'), 'LIVE_ACTIVE_CACHE_3532\n');
+      assert.equal(fx.runOverlay(['save', repoDir, liveAttempt, fx.pin]).status, 0);
+      writeUtf8(path.join(genDir, 'temp_live.txt'), 'temp\n');
+      writeUtf8(manifestPath, '{"ships":{"live_dirty":true}}\n');
+      writeUtf8(hullPath, fx.origHullTable + '# live_staged\n');
+      runGit(['-C', repoDir, 'add', 'godot/render/hull_table.gd'], tmp);
+      writeUtf8(hullPath, fx.origHullTable + '# live_working\n');
+      writeUtf8(importPath, '[remap]\nimporter="scene"\nuid="uid://live_dirty"\n');
+
+      const liveRestore = fx.runOverlay(['restore', repoDir, liveAttempt, fx.pin]);
+      assert.equal(liveRestore.status, 0, `active-lease restore failed:\n${liveRestore.out}`);
+      assert.equal(readText(path.join(genDir, 'slot_own_sentinel.txt')).trim(), 'LIVE_ACTIVE_CACHE_3532');
+      assert.equal(readText(manifestPath).replace(/\r\n/g, '\n'), fx.origManifest);
+      assert.equal(readText(hullPath).replace(/\r\n/g, '\n'), fx.origHullTable);
+      assert.equal(runGit(['-C', repoDir, 'diff', '--cached', '--name-only'], tmp), '', 'active-lease restore cleans staged hull_table.gd');
+      assert.equal(readText(importPath).replace(/\r\n/g, '\n'), fx.origImport);
+
+      const liveClear = fx.runOverlay(['clear-hold', repoDir, liveAttempt, fx.pin]);
+      assert.equal(liveClear.status, 0, `active-lease clear-hold failed:\n${liveClear.out}`);
+      assert(!fs.existsSync(holdPath), 'active-lease clear-hold removes hold.txt');
+      fx.releaseAttempt(liveAttempt);
+      console.log('PASS case 13: stale attempt without live lease or matching hold is refused; held recovery and active-lease restore both pass');
+    } finally {
+      fx.cleanup();
+      removeTestDir(tmp);
+    }
+  }
 }
 
 runWindowsFixtures();
-console.log('PASS: bench3374_restore_3532_tests passed static contract and all 11 Windows PS 5.1 warm-slot restore/quarantine fixtures');
+console.log('PASS: bench3374_restore_3532_tests passed static contract and all 13 Windows PS 5.1 warm-slot restore/quarantine fixtures');

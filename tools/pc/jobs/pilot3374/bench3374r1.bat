@@ -192,18 +192,10 @@ set "RESTORE_RC=0"
 set "RESTORE_WHY="
 set "HOLD_CLEAR_ERR="
 if not defined OVERLAY goto restore_finish
-if not defined C goto restore_overlay
-if not exist "%OUT%\slot_restore\overlay_started.txt" if not exist "%OUT%\slot_restore\pending_hold.txt" goto restore_overlay
-git -C "%C%" checkout -q HEAD -- godot/render/hull_table.gd >> "%OUT%\checkout.txt" 2>&1
-if "%ERRORLEVEL%"=="0" goto restore_overlay
-set "RESTORE_RC=1"
-set "RESTORE_WHY=hull_table.gd restore failed"
-:restore_overlay
-if not defined OVERLAY goto restore_finish
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" restore "%C%" "%OUT%" "%PIN%" >> "%OUT%\checkout.txt" 2>&1
 if "%ERRORLEVEL%"=="0" goto restore_overlay_done
 set "RESTORE_RC=1"
-if defined RESTORE_WHY (set "RESTORE_WHY=hull_table.gd and overlay3374 restore failed") else (set "RESTORE_WHY=overlay3374 restore failed")
+set "RESTORE_WHY=overlay3374 restore failed"
 :restore_overlay_done
 if not "%RESTORE_RC%"=="0" goto restore_overlay_end
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" clear-hold "%C%" "%OUT%" "%PIN%" >> "%OUT%\checkout.txt" 2>&1
