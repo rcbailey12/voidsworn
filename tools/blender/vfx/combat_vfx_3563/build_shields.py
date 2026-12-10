@@ -1250,15 +1250,20 @@ def build_shield_break_shatter(out_dir, tile=512, samples=32, allow_cpu_selftest
         sc.render.filepath = str(folder / f"lit_{fi:02d}.png")
         bpy.ops.render.render(write_still=True)
 
-        # Render Raw auxiliary normal pass of the 3D faceted crystal shards (restores AgX - Punchy cleanly!)
+        # Render Raw auxiliary normal pass of the 3D faceted crystal shards (restores AgX - Punchy cleanly!).
+        # When a trailing frame has zero solid shards (e.g. f15 at u=1.0), emit a valid transparent neutral-normal
+        # RGBA PNG (128, 128, 255, 0) at exact tile x tile dimensions so all 16 normal_00..15.png frames exist.
+        normal_path = folder / f"normal_{fi:02d}.png"
         if solid_shard_objs:
             C.render_aux_normal_pass(
                 sc,
-                folder / f"normal_{fi:02d}.png",
+                normal_path,
                 solid_objects=solid_shard_objs,
                 hide_objects=non_shard_objs,
                 aux_samples=2 if allow_cpu_selftest else 4,
             )
+        else:
+            C.write_solid_rgba_png(normal_path, tile, tile, rgba=(128, 128, 255, 0))
 
         C.remove_objects_o1(frame_objs)
         C.remove_materials_o1(frame_mats)

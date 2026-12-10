@@ -18,7 +18,9 @@ import math
 import os
 from pathlib import Path
 import random
+import struct
 import tempfile
+import zlib
 
 import bmesh
 import bpy
@@ -680,6 +682,28 @@ def make_normal_override_material(name="combat_vfx_normal_aov"):
     em.inputs["Strength"].default_value = 1.0
     nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     return mat
+
+
+def write_solid_rgba_png(filepath, width, height, rgba=(128, 128, 255, 0)):
+    """Write a valid 8-bit RGBA PNG filled with a constant pixel (exact bytes, no PIL or color-management dependency)."""
+    w = int(width)
+    h = int(height)
+    if w <= 0 or h <= 0:
+        raise ValueError(f"Invalid PNG dimensions: {w}x{h}")
+    r, g, b, a = (int(ch) & 0xFF for ch in rgba)
+    row = b"\x00" + bytes((r, g, b, a)) * w
+    raw = row * h
+
+    def _chunk(tag, payload):
+        body = tag + payload
+        return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    idat = zlib.compress(raw, level=6)
+    png_bytes = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+    path = Path(filepath)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png_bytes)
 
 
 def render_aux_normal_pass(scene, filepath, solid_objects, hide_objects=(), aux_samples=4):

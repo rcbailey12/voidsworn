@@ -157,6 +157,38 @@ def load_optional_sequence_frames(asset_dir, prefix):
     return frames
 
 
+def load_aux_normal_frames(asset_dir, asset_id, required=False, expected_size=None):
+    """Load authored Cycles normal_00.png .. normal_15.png frames; fail closed on missing or partial sequences."""
+    asset_dir = Path(asset_dir)
+    paths = [asset_dir / f"normal_{i:02d}.png" for i in range(FRAMES)]
+    present = [p for p in paths if p.is_file()]
+    missing = [p.name for p in paths if not p.is_file()]
+
+    if not present:
+        if required:
+            raise FileNotFoundError(
+                f"{asset_id} requires authored Cycles normal frames (0/{FRAMES} found in {asset_dir}); "
+                f"missing: {missing}"
+            )
+        return None
+
+    if missing:
+        raise FileNotFoundError(
+            f"{asset_id} has incomplete authored normal sequence ({len(present)}/{FRAMES} found in {asset_dir}); "
+            f"missing: {missing}"
+        )
+
+    frames = []
+    for p in paths:
+        with Image.open(p) as im:
+            if expected_size is not None and im.size != tuple(expected_size):
+                raise ValueError(
+                    f"{asset_id} authored normal frame {p.name} has size {im.size}, expected {tuple(expected_size)}"
+                )
+            frames.append(np.array(im.convert("RGBA"), dtype=np.uint8))
+    return frames
+
+
 def composite_on_matte(rgba_u8, target_size=None):
     """Composite one straight-RGBA uint8 frame onto MATTE_BG for visual inspection sheets."""
     im = Image.fromarray(rgba_u8, mode="RGBA")
@@ -167,13 +199,36 @@ def composite_on_matte(rgba_u8, target_size=None):
     return bg.convert("RGB")
 
 
-def pack_asset_atlases(asset_id, frames_rgba, out_asset_dir, atlas_size=0, extra_channels=(), aux_normal_frames=None):
+def pack_asset_atlases(
+    asset_id,
+    frames_rgba,
+    out_asset_dir,
+    atlas_size=0,
+    extra_channels=(),
+    aux_normal_frames=None,
+    requires_authored_normal=False,
+):
     """Pack 4x4 color, flow, thickness (and optional normal) atlases into out_asset_dir."""
     out_asset_dir = Path(out_asset_dir)
     out_asset_dir.mkdir(parents=True, exist_ok=True)
     tile = int(frames_rgba[0].shape[0])
     target_atlas = int(atlas_size) if int(atlas_size) > 0 else tile * GRID
     cell = target_atlas // GRID
+
+    use_normal = "normal" in extra_channels
+    if requires_authored_normal:
+        if not use_normal:
+            raise ValueError(f"{asset_id} sets requires_authored_normal=True without 'normal' in extra_channels")
+        if aux_normal_frames is None or len(aux_normal_frames) != FRAMES:
+            got = 0 if aux_normal_frames is None else len(aux_normal_frames)
+            raise RuntimeError(
+                f"{asset_id} requires {FRAMES} authored Cycles normal frames (got {got}); "
+                "refusing silent fallback to lit-derived normals"
+            )
+    if aux_normal_frames is not None and len(aux_normal_frames) != FRAMES:
+        raise ValueError(
+            f"{asset_id} aux_normal_frames must have {FRAMES} frames (got {len(aux_normal_frames)})"
+        )
 
     # Detail-weighted signal for Horn-Schunck optical flow
     signals = []
@@ -188,7 +243,6 @@ def pack_asset_atlases(asset_id, frames_rgba, out_asset_dir, atlas_size=0, extra
     color_atlas = Image.new("RGBA", (cell * GRID, cell * GRID), (0, 0, 0, 0))
     flow_atlas = Image.new("RGBA", (cell * GRID, cell * GRID), (127, 127, 127, 127))
     thick_atlas = Image.new("RGBA", (cell * GRID, cell * GRID), (0, 0, 0, 0))
-    use_normal = "normal" in extra_channels
     normal_atlas = Image.new("RGBA", (cell * GRID, cell * GRID), (128, 128, 255, 0)) if use_normal else None
 
     for i, arr in enumerate(frames_rgba):
@@ -522,7 +576,22 @@ def pack_all(bake_dir, out_dir, assets_arg="", atlas_size=0, allow_cpu_selftest=
         spec = ASSET_SPECS[asset_id]
         record = records[asset_id]
         frames_rgba = load_sequence_frames(bake_dir / asset_id)
-        aux_normal = load_optional_sequence_frames(bake_dir / asset_id, "normal") if "normal" in spec.get("extra_channels", ()) else None
+        extra_channels = spec.get("extra_channels", ())
+        requires_authored_normal = bool(spec.get("requires_authored_normal", False))
+        tile_shape = (int(frames_rgba[0].shape[1]), int(frames_rgba[0].shape[0]))
+        if "normal" in extra_channels:
+            aux_normal = load_aux_normal_frames(
+                bake_dir / asset_id,
+                asset_id,
+                required=requires_authored_normal,
+                expected_size=tile_shape,
+            )
+            normal_source = "authored_cycles_normal" if aux_normal is not None else "lit_derived"
+        else:
+            if requires_authored_normal:
+                raise ValueError(f"{asset_id} sets requires_authored_normal=True without 'normal' in extra_channels")
+            aux_normal = None
+            normal_source = "none"
         eval_res = QG.evaluate_sequence(
             asset_id,
             frames_rgba,
@@ -538,8 +607,9 @@ def pack_all(bake_dir, out_dir, assets_arg="", atlas_size=0, allow_cpu_selftest=
             frames_rgba,
             atlases_root / asset_id,
             atlas_size=atlas_size,
-            extra_channels=spec.get("extra_channels", ()),
+            extra_channels=extra_channels,
             aux_normal_frames=aux_normal,
+            requires_authored_normal=requires_authored_normal,
         )
         strip_info = render_contact_strip(
             asset_id,
@@ -561,6 +631,7 @@ def pack_all(bake_dir, out_dir, assets_arg="", atlas_size=0, allow_cpu_selftest=
             "code_name": spec["code_name"],
             "category": spec["category"],
             "replaces": list(spec["replaces"]),
+            "normal_source": normal_source,
             "provenance": {
                 "mode": record.get("mode", ""),
                 "status": record.get("status", "baked"),
@@ -574,6 +645,7 @@ def pack_all(bake_dir, out_dir, assets_arg="", atlas_size=0, allow_cpu_selftest=
                 "view_transform": record.get("view_transform", ""),
                 "look": record.get("look", ""),
                 "denoiser": record.get("denoiser", ""),
+                "normal_source": normal_source,
             },
             "metrics": eval_res["metrics"],
             "gate_passed": eval_res["passed"],
@@ -586,7 +658,7 @@ def pack_all(bake_dir, out_dir, assets_arg="", atlas_size=0, allow_cpu_selftest=
         print(
             f"PACKED {asset_id} pass={eval_res['passed']} peak_bbox={m.get('peak_bbox_pct')}% "
             f"peak_area={m.get('peak_visible_area_pct')}% border_a={m.get('max_border_alpha')} "
-            f"active={m.get('nonempty_frames')}/16",
+            f"active={m.get('nonempty_frames')}/16 normal_source={normal_source}",
             flush=True,
         )
 
