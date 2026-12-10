@@ -62,6 +62,119 @@ def _shader_types(mat) -> set[str]:
     return {n.bl_idname for n in mat.node_tree.nodes}
 
 
+def _validate_chorus_bile_pixels(
+    rgba: np.ndarray,
+    label: str,
+    *,
+    min_bile_pixels: int = 12,
+    min_bile_share: float = 0.80,
+    max_red_share: float = 0.02,
+    max_emerald_share: float = 0.02,
+) -> dict:
+    """Validate visible Chorus bile pixels per pixel (not frame mean_rgb).
+
+    Rejects red-blood hues (r > 1.35*g and r > 1.4*b), pure emerald green (g > 0.15 and r/g < 0.22),
+    synthetic red+green mixes whose average looks yellow-green, and near-neutral yellow (r/g > 0.92),
+    while accepting authentic Chorus acid yellow-green bile (g > r, g > 1.4*b, 0.22 <= r/g <= 0.92)
+    alongside dark weathered olive-brown carapace plates (r/g ~ 1.05..1.30).
+    """
+    raw = np.asarray(rgba)
+    if raw.ndim != 3 or raw.shape[2] != 4:
+        raise AssertionError(f"{label}: expected HxWx4 RGBA array, got {raw.shape}")
+    arr = raw.astype(np.float32)
+    if np.issubdtype(raw.dtype, np.integer) or float(arr.max()) > 1.0:
+        arr = arr / 255.0
+
+    r = arr[:, :, 0]
+    g = arr[:, :, 1]
+    b = arr[:, :, 2]
+    a = arr[:, :, 3]
+    mx = np.maximum(np.maximum(r, g), b)
+    rg = r / np.maximum(g, 1e-6)
+
+    vis = (a > 0.08) & (mx > 0.12)
+    n_vis = int(vis.sum())
+    if n_vis == 0:
+        raise AssertionError(f"{label}: no visible pixels above alpha/dark floor")
+
+    qual_bile = vis & (g > r) & (g > b * 1.4) & (rg >= 0.22) & (rg <= 0.92)
+    red_blood = vis & (r > g * 1.35) & (r > b * 1.4)
+    pure_emerald = vis & (g > 0.15) & (rg < 0.22)
+    bile_pool = vis & (((g > b * 1.4) & (g >= r * 0.98)) | red_blood | pure_emerald)
+
+    n_qual = int(qual_bile.sum())
+    n_pool = int(bile_pool.sum())
+    n_red = int(red_blood.sum())
+    n_emerald = int(pure_emerald.sum())
+
+    bile_share = n_qual / max(1, n_pool)
+    red_share = n_red / n_vis
+    emerald_share = n_emerald / n_vis
+    stats = dict(
+        vis=n_vis,
+        pool=n_pool,
+        bile=n_qual,
+        bile_share=round(bile_share, 4),
+        red=n_red,
+        red_share=round(red_share, 4),
+        emerald=n_emerald,
+        emerald_share=round(emerald_share, 4),
+    )
+
+    if n_qual < min_bile_pixels:
+        raise AssertionError(f"{label}: too few qualifying acid yellow-green bile pixels ({n_qual} < {min_bile_pixels}): {stats}")
+    if bile_share < min_bile_share:
+        raise AssertionError(
+            f"{label}: qualifying acid yellow-green bile share {bile_share:.3f} < {min_bile_share:.2f}: {stats}"
+        )
+    if red_share >= max_red_share:
+        raise AssertionError(f"{label}: red-blood pixel share {red_share:.4f} >= {max_red_share:.2f}: {stats}")
+    if emerald_share >= max_emerald_share:
+        raise AssertionError(f"{label}: pure-emerald pixel share {emerald_share:.4f} >= {max_emerald_share:.2f}: {stats}")
+    return stats
+
+
+def _check_chorus_pixel_hue_validator_unit():
+    """Unit-test _validate_chorus_bile_pixels against adversarial synthetic pixel arrays."""
+    def _solid(rgb, n=8):
+        a = np.zeros((n, n, 4), dtype=np.uint8)
+        a[:, :, :3] = rgb
+        a[:, :, 3] = 255
+        return a
+
+    # 1. Mixed red (100, 10, 0) + pure green (0, 150, 0) must be REJECTED (even though mean is yellow-green).
+    mixed = _solid((100, 10, 0), 8)
+    mixed[:, 4:, :3] = (0, 150, 0)
+    try:
+        _validate_chorus_bile_pixels(mixed, "synthetic_red_green_mix")
+        raise AssertionError("pixel validator failed to reject synthetic red + pure-green mix")
+    except AssertionError as exc:
+        if "failed to reject" in str(exc):
+            raise
+
+    # 2. Nearly neutral yellow (99, 100, 0) must be REJECTED (r/g = 0.99 > 0.92).
+    try:
+        _validate_chorus_bile_pixels(_solid((99, 100, 0), 8), "synthetic_near_neutral_yellow")
+        raise AssertionError("pixel validator failed to reject synthetic near-neutral yellow (99, 100, 0)")
+    except AssertionError as exc:
+        if "failed to reject" in str(exc):
+            raise
+
+    # 3. Pure emerald green (0, 150, 0) must be REJECTED (r/g = 0.0 < 0.22).
+    try:
+        _validate_chorus_bile_pixels(_solid((0, 150, 0), 8), "synthetic_pure_emerald")
+        raise AssertionError("pixel validator failed to reject synthetic pure emerald (0, 150, 0)")
+    except AssertionError as exc:
+        if "failed to reject" in str(exc):
+            raise
+
+    # 4. In-range acid yellow-green (30, 100, 0) and (65, 100, 15) must be ACCEPTED.
+    s_acid = _validate_chorus_bile_pixels(_solid((30, 100, 0), 8), "synthetic_acid_30_100_0")
+    s_bile = _validate_chorus_bile_pixels(_solid((65, 100, 15), 8), "synthetic_bile_65_100_15")
+    if s_acid["bile_share"] != 1.0 or s_bile["bile_share"] != 1.0:
+        raise AssertionError(f"unexpected accepted bile stats: {s_acid}, {s_bile}")
+
+
 def _polygon_material_counts(objects, label: str) -> dict[str, int]:
     """Inspect actual polygon material assignments (mesh.materials[poly.material_index].name) for each object."""
     counts: dict[str, int] = {}
@@ -322,27 +435,34 @@ def check_fast_cpu_sanity_renders():
                         f"({len(bpy.data.materials)} != {expected_mats}): {[m.name for m in bpy.data.materials]}"
                     )
 
-                # Chorus Run 4 guard: bounded acid yellow-green hue (rejects red-dominant AND pure emerald green)
+                # Chorus Run 4 guard: explicit per-pixel acid yellow-green bile validation
                 # plus zero border alpha across ALL THREE sampled frames (f00, f05, f15).
-                def _assert_chorus_yellow_green(frame_metrics: dict, f_idx: int):
-                    mr, mg, mb = frame_metrics["mean_rgb"]
-                    if not (mg > mr and mg > mb * 1.4 and mr >= mg * 0.45):
-                        raise AssertionError(
-                            f"{asset_key} f{f_idx:02d}: expected Chorus acid yellow-green hue "
-                            f"(G > R, G > 1.4*B, and R >= 0.45*G), got RGB={frame_metrics['mean_rgb']}"
-                        )
-
                 if m["border_max_alpha"] != 0:
                     raise AssertionError(f"{asset_key}: peak sanity frame touched tile border: {m}")
-                _assert_chorus_yellow_green(m, idx)
+                b5 = _validate_chorus_bile_pixels(arr, f"{asset_key} f{idx:02d}", min_bile_share=0.80)
+                print(
+                    f"BILE_PIXELS {asset_key} f{idx:02d}: bile={b5['bile']}/{b5['pool']} ({b5['bile_share']*100:.1f}%) "
+                    f"vis={b5['vis']} red={b5['red']} ({b5['red_share']*100:.2f}%) em={b5['emerald']} ({b5['emerald_share']*100:.2f}%)",
+                    flush=True,
+                )
                 for extra_i in (0, 15):
                     ep = tmp / asset_key / f"lit_{extra_i:02d}.png"
                     if not ep.is_file():
                         raise AssertionError(f"{asset_key}: missing CPU sanity frame f{extra_i:02d}: {ep}")
-                    em = quality_gate.measure_frame(np.array(Image.open(ep).convert("RGBA"), dtype=np.uint8))
+                    arr_e = np.array(Image.open(ep).convert("RGBA"), dtype=np.uint8)
+                    em = quality_gate.measure_frame(arr_e)
                     if em["border_max_alpha"] != 0:
                         raise AssertionError(f"{asset_key}: f{extra_i:02d} touched tile border (need border_max_alpha == 0): {em}")
-                    _assert_chorus_yellow_green(em, extra_i)
+                    be = _validate_chorus_bile_pixels(
+                        arr_e,
+                        f"{asset_key} f{extra_i:02d}",
+                        min_bile_share=0.80 if extra_i == 0 else 0.70,
+                    )
+                    print(
+                        f"BILE_PIXELS {asset_key} f{extra_i:02d}: bile={be['bile']}/{be['pool']} ({be['bile_share']*100:.1f}%) "
+                        f"vis={be['vis']} red={be['red']} ({be['red_share']*100:.2f}%) em={be['emerald']} ({be['emerald_share']*100:.2f}%)",
+                        flush=True,
+                    )
                     for ch in ASSETS[asset_key]["channels"]:
                         if ch in ("normal", "roughness"):
                             aux_e = tmp / asset_key / f"{ch}_{extra_i:02d}.png"
@@ -458,6 +578,7 @@ def check_anti_stub_gate_and_packer():
 
 def main():
     t0 = time.monotonic()
+    _check_chorus_pixel_hue_validator_unit()
     check_scenes_and_shaders()
     check_fast_cpu_sanity_renders()
     check_anti_stub_gate_and_packer()

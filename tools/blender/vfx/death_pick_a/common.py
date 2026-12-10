@@ -717,8 +717,11 @@ def render_mesh_aux_passes(
                 for m in saved_mats[obj.name]:
                     obj.data.materials.append(m)
         for tm in temp_mats:
-            if tm.name in bpy.data.materials:
-                bpy.data.materials.remove(tm)
+            try:
+                if tm.name in bpy.data.materials:
+                    bpy.data.materials.remove(tm)
+            except ReferenceError:
+                pass
         for vobj in (volume_objects or []):
             if vobj.name in saved_vol_hide:
                 vobj.hide_render = saved_vol_hide[vobj.name]
