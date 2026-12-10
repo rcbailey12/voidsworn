@@ -119,7 +119,36 @@ def test():
     _, rows = check.audit(parts)
     skins = [r for r in rows if r.get('kind') == 'closed_skin']
     assert len(skins) == 1 and skins[0]['bad_edges'] == 4 and skins[0]['failed'], rows
-    print('PASS clipped inside-skin liner control')
+
+    # Larger inside liner (one connected double-walled inner skin whose single-island area
+    # strictly exceeds the exterior hull) must stay contact-only: exterior hull remains primary,
+    # named host joins stay unambiguous, and the exterior inside-out guard still catches an inverted hull.
+    lv2, lf2 = box((.001, .001, .001), (.999, .599, .299))
+    n1 = len(lv)
+    big_liner_v = list(lv) + list(lv2)
+    big_liner_f = ([f[::-1] for f in lf[2:]]
+                   + [tuple(i + n1 for i in f[::-1]) for f in lf2[2:]]
+                   + [(0, 1, n1 + 1), (0, n1 + 1, n1)])
+    path = work / 'larger-liner-named.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris)),
+                   ('rib', ['hull'], 4, box((.1, .1, .03), (.9, .5, .13)))], closed=True, liner=(big_liner_v, big_liner_f))
+    parts, _ = check.read_parts(path)
+    hull_parts = [p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']
+    liner_parts = [p for p in parts if p.meta.get('liner')]
+    assert len(hull_parts) == 1 and len(liner_parts) == 1, (len(hull_parts), len(liner_parts))
+    assert liner_parts[0].area.sum() > hull_parts[0].area.sum(), (liner_parts[0].area.sum(), hull_parts[0].area.sum())
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+    assert any(r['part'] == 'rib' and r['host'] == 'hull' and not r['failed'] for r in rows), rows
+    path = work / 'larger-liner-inside-out.glb'
+    fixture(path, [('hull', [], 1, (vertices, [f[::-1] for f in tris])),
+                   ('rib', ['hull'], 4, box((.1, .1, .03), (.9, .5, .13)))], closed=True, liner=(big_liner_v, big_liner_f))
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['inside_out'] and skins[0]['failed'], rows
+    print('PASS clipped inside-skin liner and larger-liner controls')
 
     def part(name, hosts, lo, hi, role='mount'):
         v, f = box(lo, hi)

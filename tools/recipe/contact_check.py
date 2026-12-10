@@ -172,9 +172,10 @@ def read_parts_fit(path, yaw=0.):
             continue
         if row.get('closed') and not blocks:
             raise ValueError(f'{row["name"]}: closed skin has no exterior surface')
-        # Keep internal *_inside_skin liner islands for shank contact checks, but do not require
-        # clipped internal liners (e.g. flank_rig.clip_wells on B21_11, PR #3360) to stay closed.
-        for suffix, meta_row, blk in (('', row, blocks), ('_liner', {**row, 'closed': False}, lblocks)):
+        # Keep internal *_inside_skin liner islands for shank contact checks, but mark them
+        # contact-only (not eligible as exterior hull root or named host, and not required closed
+        # after clip_wells on B21_11, PR #3360).
+        for suffix, meta_row, blk in (('', row, blocks), ('_liner', {**row, 'closed': False, 'liner': True, 'hosts': []}, lblocks)):
             if not blk:
                 continue
             offsets = np.cumsum([0] + [len(verts) for verts, _ in blk[:-1]])
@@ -310,12 +311,13 @@ def fixed_rim(a, b):
 
 
 def audit(parts):
-    if not parts or not any(p.meta['role'] == 'hull' for p in parts):
+    hulls = [i for i, p in enumerate(parts) if p.meta['role'] == 'hull' and not p.meta.get('liner')]
+    if not parts or not hulls:
         raise ValueError('no exterior hull')
     source = {}
     for i, p in enumerate(parts):
-        source.setdefault(p.meta['name'], []).append(i)
-    hulls = [i for i, p in enumerate(parts) if p.meta['role'] == 'hull']
+        if not p.meta.get('liner'):
+            source.setdefault(p.meta['name'], []).append(i)
     primary = max(hulls, key=lambda i: parts[i].area.sum())
     # A recessed solidify wall can have more area on the inner liner than
     # the exterior. Pick the outward-wound island when it shares the source.
