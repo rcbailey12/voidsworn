@@ -1,0 +1,121 @@
+{
+  "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+  "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FS-hegemony-after-full.jpg",
+  "date": "2026-12-04T12:59:56Z",
+  "sources": [
+    {
+      "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "03_H10_23__c26.png",
+      "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+      "source_dirty": true,
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T10:44:44Z",
+      "image_sha256": "4c3fcfbc432953f4065f963b3afc6d6a1f95ce3db7ca946435fad580295a76f3",
+      "sources": [
+        {
+          "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+          "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "03_H10_23.png",
+      "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+      "source_dirty": true,
+      "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T10:44:44Z",
+      "image_sha256": "dfd9c5cef8c16c7134ae9ad4ec899ff1216a421365466abef7c1e0d1c8453289",
+      "sources": [
+        {
+          "source_commit": "99a59ad0ff448cda79e175b46401c41a52655d27",
+          "source_diff_sha256": "f561111ad40667ffc047cdcdb6531a53dda6c0595014e31f8cf7d275e8105ff6",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "87533afdfe7b8f92d620ad7eeb0d5ea5761e1c2b"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    818,
+    636,
+    916
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "41154801b7cf3ac344c9b9576d0639aabf5695a71950fa9567f3e8c37850931b"
+  ],
+  "stamp_template_sha256": "3cee9c74b32a250f0cea1ded21d91cfc19bbf717cc7a7db3e4ec12f6d06531e5",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMcABIzP+PaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMBh54BEZDy7NkAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "37d957342edfae0158ad5d92d6f19105d905ec5538b9963fe282c9b53b876bd7",
+  "issue": 2916,
+  "run": 2,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "hegemony",
+  "ship": "H10_23",
+  "code": "FS-hegemony",
+  "baseline": "2851 r6 surface pilot",
+  "generator": "OpenAI built-in imagegen input-image paint-over",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "native_base_sizes": [
+    [
+      1210,
+      440
+    ],
+    [
+      400,
+      240
+    ]
+  ],
+  "generated_image_sha256": "6472dd537ab37dd2982ce04c18d9092c3fb79896f531105888f5cfb88c1e6a8a",
+  "review_view": "after",
+  "camera_boxes": [
+    [
+      24,
+      86,
+      1210,
+      440
+    ],
+    [
+      24,
+      571,
+      400,
+      240
+    ]
+  ]
+}

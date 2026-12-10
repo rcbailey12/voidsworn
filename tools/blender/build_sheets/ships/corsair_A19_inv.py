@@ -58,6 +58,16 @@ INVENTORY = [
     dict(id='vents', job='shed engine-room heat', type='vent', what='louvre panels on the stern block flanks', count=2, cells=['stern/side'], reads='frames, slats', src='designed'),
     dict(id='antenna', job='comms: hears the Sniffer\'s calls and the pack\'s orders', type='antenna', what='an antenna array on the stern block', count=1,
          cells=['stern/top', 'stern/side'], reads='a base, a mast, whips, a pod (never a crossbar mast)', src='designed'),
+    # FS-corsair (issue 2916 run 3; Ryan Dec 5 2026 01:52 UTC "Build those three"): the identity supplement, placed by the kit
+    dict(id='fs_markers', job='FS-corsair: dim red marker lamps scattered over the flanks, salvage lamps never matched (Ryan Dec 5 2026; the Never list bans bright light)', type='lamp',
+         what='small mismatched marker lamps: an iron housing, a dull red lens, a bent hood on some', count=1, cells=['mid/side'],
+         reads='a housing, a hood, a dull red lens', src='designed'),
+    dict(id='fs_repairs', job='FS-corsair: small welded repair plates over the plating, the patched-up wear of a salvaged hull (Ryan Dec 5 2026)', type='patch',
+         what='small crooked salvage plates welded on over the plating, a weld bead round each', count=1, cells=['mid/side'],
+         reads='a slab standing proud, a weld bead at its foot', src='designed'),
+    dict(id='fs_scrapes', job='FS-corsair: scraped bare-metal edges where hulls are rammed and grappled (Ryan Dec 5 2026)', type='rib',
+         what='short ragged runs of worn bare metal along the hull\'s and the blocks\' top chamfers', count=1, cells=['mid/top'],
+         reads='a thin raised worn strip', src='designed'),
 ]
 STRUCTURE = {'bow/top': 3, 'bow/side': 4, 'mid/top': 5, 'mid/side': 5, 'stern/top': 4, 'stern/side': 4}
 STRUCTURE_NOTE = ('A19 sheet: bow, the foredeck plate, the face, the chin and the belly; midships, two spine blocks, the main body and the '

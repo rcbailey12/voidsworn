@@ -224,6 +224,10 @@ ZONES = dict(
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
     sglass=dict(rust=0, patchwork=0, metal=0, rough=.33, wear=0, grime=0, scuff=0, rivets=0),
+    # FS-deathless (issue 2916 run 3, Ryan Dec 5 2026 01:52 UTC "Build those three"): the smoked glass set in the arcs' lower
+    # band (identity.py glass_band): near black violet, very smooth and not metal, so it reads as dark glass by its sharp
+    # reflection of the key light, never by a painted tone
+    esmoke=dict(rust=0, grime=.05, wear=.05, scuff=.03, rivets=0, patchwork=0, metal=.04, rough=.07),
 )
 # The satin coat from the reviewed E15 r20 bake.
 FRAME_COAT_LAYERS = dict(
@@ -246,7 +250,7 @@ ZONES.update({k: dict(z) for k, z in FRAME_COAT_ZONES.items()})
 LAYERS.update(SHIP_FINISH['layers'])
 CONTRAST_PILOT.update(SHIP_FINISH.get('contrast', {}))
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
-             dark='grime', bell='gunv', sglass='sglass')
+             dark='grime', bell='gunv', sglass='sglass', esmoke='grime')
 # Apply the Gatehouse zone values and any ship-specific adjustments.
 for _k, _o in SHIP_FINISH.get('zones', {}).items():
     ZONES[_k] = {**ZONES[_k], **_o}
@@ -260,7 +264,7 @@ MODULE_TONES = dict(body=1.0, shaded=.96, machinery=.98)
 HULL_FAMILIES = ('body', 'shaded')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery')
 SURFACE_DUTIES = dict(shade='panel', shade2='panel', violet='panel', mauve='band', lilac='band',
-                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery', sglass='recess')
+                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery', sglass='recess', esmoke='recess')
 ZONE_BY_KIND = {('engine', 'gunv'): 'bell', ('engine', 'shade'): 'bell', ('engine', 'shade2'): 'bell'}
 BARE = lin(CONCEPT['bare'][1])
 GRIME = lin(CONCEPT['grime'][0])

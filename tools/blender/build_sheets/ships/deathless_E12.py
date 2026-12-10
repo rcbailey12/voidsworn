@@ -156,6 +156,43 @@ def build(K):
             narc += 1
     K.mark('arc_plates', 'plate', ['slab', 'step', 'bevel', 'fastener'])
 
+    # ---------------- FS-deathless (issue 2916 run 3): smoked glass, faint edge light and violet ports in the arcs' lower band ----------------
+    # Ryan, Dec 5 2026 01:52 UTC: build "violet port rows, faint edge light, smoked glass in the existing bands" as real hull
+    # detail. The kit (tools/blender/kits/eclipse/identity.py) draws them; this sheet says where: along each arc's outer wall, in
+    # the lower outer wall. The Gatehouse bezels stay up in the crown and the ZC-H2 couplers start inboard at r=0.08.
+    import importlib.util as _ilu, os as _os
+    _sp = _ilu.spec_from_file_location('eclipse_identity', _os.path.join(_os.path.dirname(_os.path.abspath(_k.HP.__file__)), 'identity.py'))
+    FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
+    zg = zb + 0.042
+    # The ports are lens glow, a part surface in the baked export, so none may sit near a breach anchor (export check: at
+    # least 0.03 of the ship's length from every part). PILOT2916R3 measured 0.026 to 0.028 with every port kept, and a 0.05
+    # skip radius still left 0.0295 (the model runs longer than LENGTH and a lens has a radius): skip each port whose centre
+    # is within 0.075 of LENGTH of an anchor (the same four anchors as below, on the arc tops).
+    breach_slots = ((40.0, 'prow', 'port'), (-85.0, 'mid', 'stbd'), (95.0, 'mid', 'port'), (-135.0, 'eng', 'stbd'))
+    breach_at = [Vector((*ring_pt(t, 0.3), zt + 0.01)) for t, _, _ in breach_slots]
+    PORT_CLEAR = 0.075 * LENGTH
+    for side in (1, -1):
+        for nm, t0, t1 in ARCS_T:
+            n = max(4, int((t1 - t0) / 4.5))
+            ts = [side * (t0 + (t1 - t0) * i / n) for i in range(n + 1)]
+            pts, nrms = [], []
+            for t in ts:
+                x, y = ring_pt(t, 0.0)
+                a_, b_ = AR, BR
+                nrms.append(tuple(Vector(((x - XC) / a_ ** 2, y / b_ ** 2, 0.0)).normalized()))
+                pts.append((x, y, zg))
+            ups = [(0.0, 0.0, 1.0)] * len(pts)
+            tag = 'E12_fs_%s_%s' % (nm, 'p' if side > 0 else 's')
+            FS.glass_band(K, tag, pts, nrms, ups)
+            FS.edge_light(K, tag + '_edge', pts, nrms, ups)
+            # two ports a wall face, at its thirds (a row of small lights, under each clamp's two shoulders)
+            mids = [tuple(Vector(a).lerp(Vector(b), f)) for a, b in zip(pts, pts[1:]) for f in (1 / 3, 2 / 3)]
+            mn = [tuple(Vector(a).lerp(Vector(b), f).normalized()) for a, b in zip(nrms, nrms[1:]) for f in (1 / 3, 2 / 3)]
+            keep = [k for k, m in enumerate(mids) if min((Vector(m) - b).length for b in breach_at) >= PORT_CLEAR]
+            FS.ports(K, tag + '_port', [mids[k] for k in keep], [mn[k] for k in keep])
+    K.mark('fs_glass', 'belt', ['band', 'plate'], fid='fs_glass')
+    K.mark('fs_ports', 'lamp', ['housing', 'lens'], fid='fs_ports')
+
     # ---------------- ZC-H2 Split-Arch Magnetic Couplers (Ryan's pick Dec 9 2026, issue #3510 / #3518) ----------------
     # Replaces R207's eight industrial truss girders with eight sculpted satin dark violet-obsidian split crescent arches
     # (spine half-arch + flared crescent ring inner-lip half-arch + opposing faceted lock-claw jaws), bridged across a
@@ -629,7 +666,7 @@ def build(K):
     K.inside.append(dict(kind='note', name='insides', note='Eclipse breaks in layers (factions.md): the ring arcs peel away first, band by band, as their struts snap, their open bays spilling frames and machinery; then the bare spine parts at the core and the block tears away. Full interiors throughout (R215), hidden until a piece breaks.'))
     K.point('core', 'hp_core', (XC, 0, ZS))
     # four breach anchors on the shade arcs (Cruiser base 4, Eclipse +0): prow 1, mid 2, engine 1, alternating sides
-    for i, (t, sec, side) in enumerate(((40.0, 'prow', 'port'), (-85.0, 'mid', 'stbd'), (95.0, 'mid', 'port'), (-135.0, 'eng', 'stbd'))):
+    for i, (t, sec, side) in enumerate(breach_slots):
         x, y = ring_pt(t, 0.3)
         K.point('breach', 'hp_breach_%d' % i, (x, y, zt + 0.01), side=side, section=sec, note='on a shade arc')
     for i, (x, y, z) in enumerate(((-4.3, 0.585, 0.72), (-4.3, -0.585, 0.72), (-4.3, 0.6, -0.52), (-4.3, -0.6, -0.52))):

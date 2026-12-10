@@ -1,0 +1,95 @@
+{
+  "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+  "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FI-corsair-sheet.jpg",
+  "date": "2026-12-04T12:24:51Z",
+  "sources": [
+    {
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "12_C14s_23__c26.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "912941f04247ba705205310f794e1400a23080bc925323d2e904a0b80dda156a",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "12_C14s_23.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "8e6cb64849a2a76cfcb27dbf963915a0d55a3921bc7c51d240239a55a4e19e7b",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    610,
+    636,
+    708
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "358215c4116ca6e8add1f425d2f6e4ebabdc7dc69d88b97b513e09cbe72104d8"
+  ],
+  "stamp_template_sha256": "5674a7af599c28b5b2983d98f6fc061b5e82943cc9e2a15d49373bd7038899c8",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMcAAEzP+XaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMB+h0BB8Uk95EAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "4ac27097519d0592fe4b17af101d7cdb25f62eee934a37f24b97ec3bc0509547",
+  "issue": 2916,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "corsair",
+  "ship": "C14s_23",
+  "code": "sheet",
+  "generation_method": "OpenAI built-in imagegen using the real cam 26 and cam 170 views as edit targets",
+  "reference_detail": "Frontier installed-hull baseline",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "concept_thumbnails": true
+}
