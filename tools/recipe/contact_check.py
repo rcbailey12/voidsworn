@@ -61,8 +61,13 @@ class Part:
         self.tree = BVHTree.FromPolygons(self.xyz.tolist(), self.faces.tolist(), all_triangles=True)
 
 
-def components(name, meta, xyz, faces):
-    """Recover connected islands lost to UV/material splits, never weld across source objects."""
+def components(name, meta, xyz, faces, liner=None):
+    """Recover connected islands lost to UV/material splits, never weld across source objects.
+
+    When per-face liner flags are passed on a closed shell, welding runs across all faces first
+    so closing rims assigned the *_inside_skin material stay in the exterior topology audit,
+    while completely detached *_inside_skin liner islands are emitted as contact-only liners.
+    """
     _, first, inverse = np.unique(np.rint(xyz / WELD).astype(np.int64), axis=0,
                                   return_index=True, return_inverse=True)
     xyz, faces = xyz[first], inverse[faces]
@@ -77,13 +82,26 @@ def components(name, meta, xyz, faces):
     for a, b, c in faces.tolist():
         parent[root(b)] = parent[root(c)] = root(a)
     by_root = {}
-    for face in faces.tolist():
-        by_root.setdefault(root(face[0]), []).append(face)
-    for i, rows in enumerate(by_root.values(), 1):
-        ids, local = np.unique(rows, return_inverse=True)
-        p = Part(name if len(by_root) == 1 else f'{name}#{i}', meta, xyz[ids], local.reshape(-1, 3))
-        if len(p.faces):
-            yield p
+    for fi, face in enumerate(faces.tolist()):
+        by_root.setdefault(root(face[0]), []).append((face, bool(liner[fi]) if liner is not None else False))
+    exterior_groups = []
+    liner_groups = []
+    for rows in by_root.values():
+        group_faces = [face for face, _ in rows]
+        if liner is not None and meta.get('closed') and all(is_lin for _, is_lin in rows):
+            liner_groups.append(group_faces)
+        else:
+            exterior_groups.append(group_faces)
+    for suffix, group_meta, groups in (
+        ('', meta, exterior_groups),
+        ('_liner', {**meta, 'closed': False, 'liner': True, 'hosts': []}, liner_groups),
+    ):
+        for i, rows in enumerate(groups, 1):
+            ids, local = np.unique(rows, return_inverse=True)
+            p = Part(name + suffix if len(groups) == 1 else f'{name}{suffix}#{i}',
+                     group_meta, xyz[ids], local.reshape(-1, 3))
+            if len(p.faces):
+                yield p
 
 
 def read_parts(path):
@@ -135,7 +153,6 @@ def read_parts_fit(path, yaw=0.):
     mats = [m.get('name', '') for m in doc.get('materials', [])]
     xmin, xmax = float('inf'), -float('inf')
     chunks = [[] for _ in rows]
-    liner_chunks = [[] for _ in rows]
     for idx, node in enumerate(doc['nodes']):
         if 'mesh' not in node or node.get('extras', {}).get('kind') == 'joint_face':
             continue
@@ -158,33 +175,30 @@ def read_parts_fit(path, yaw=0.):
             for id_ in np.unique(tags[:, 0]).astype(int):
                 selected = faces[tags[:, 0] == id_]
                 used, local = np.unique(selected, return_inverse=True)
-                target = liner_chunks if (is_liner and rows[id_ - 1].get('closed')) else chunks
-                target[id_ - 1].append((verts[used], local.reshape(-1, 3)))
+                chunks[id_ - 1].append((verts[used], local.reshape(-1, 3), is_liner))
                 xmin, xmax = min(xmin, verts[used, 0].min()), max(xmax, verts[used, 0].max())
     if not np.isfinite(xmax - xmin) or xmax <= xmin:
         raise ValueError('no measurable mesh length')
     scale = length / (xmax - xmin)   # ShipView._fit, not just length_world times raw vertices
     parts = []
-    for row, blocks, lblocks in zip(rows, chunks, liner_chunks):
-        if not blocks and not lblocks:
+    for row, blocks in zip(rows, chunks):
+        if not blocks:
             raise ValueError(f'{row["name"]}: part vanished from export')
         if row['role'] == 'interior':
             continue
-        if row.get('closed') and not blocks:
+        # Weld all faces of a source part first so closing rims assigned *_inside_skin stay in
+        # the closed exterior topology audit, while completely detached *_inside_skin liner islands
+        # (such as clipped B21_11 inner skins, PR #3360) remain contact-only for shank checks.
+        offsets = np.cumsum([0] + [len(verts) for verts, _, _ in blocks[:-1]])
+        xyz = np.vstack([verts for verts, _, _ in blocks]) * scale
+        tris = np.vstack([tris + shift for shift, (_, tris, _) in zip(offsets, blocks)])
+        liner_flags = np.concatenate([np.full(len(t), is_lin, dtype=bool) for _, t, is_lin in blocks])
+        if row.get('closed') and liner_flags.all():
             raise ValueError(f'{row["name"]}: closed skin has no exterior surface')
-        # Keep internal *_inside_skin liner islands for shank contact checks, but mark them
-        # contact-only (not eligible as exterior hull root or named host, and not required closed
-        # after clip_wells on B21_11, PR #3360).
-        for suffix, meta_row, blk in (('', row, blocks), ('_liner', {**row, 'closed': False, 'liner': True, 'hosts': []}, lblocks)):
-            if not blk:
-                continue
-            offsets = np.cumsum([0] + [len(verts) for verts, _ in blk[:-1]])
-            xyz = np.vstack([verts for verts, _ in blk]) * scale
-            tris = np.vstack([tris + shift for shift, (_, tris) in zip(offsets, blk)])
-            islands = list(components(row['name'] + suffix, meta_row, xyz, tris))
-            if not islands and not suffix:
-                raise ValueError(f'{row["name"]}: only degenerate triangles')
-            parts.extend(islands)
+        islands = list(components(row['name'], row, xyz, tris, liner=liner_flags if row.get('closed') else None))
+        if not any(not p.meta.get('liner') for p in islands):
+            raise ValueError(f'{row["name"]}: only degenerate triangles')
+        parts.extend(islands)
     return parts, length, scale
 
 

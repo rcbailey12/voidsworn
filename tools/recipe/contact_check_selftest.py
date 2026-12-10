@@ -148,7 +148,41 @@ def test():
     _, rows = check.audit(parts)
     skins = [r for r in rows if r.get('kind') == 'closed_skin']
     assert len(skins) == 1 and skins[0]['inside_out'] and skins[0]['failed'], rows
-    print('PASS clipped inside-skin liner and larger-liner controls')
+
+    # Closed exterior shell whose closing rim uses the *_inside_skin material (export7.py
+    # material_offset_rim when open_cut is unset): rim faces share vertices with the exterior
+    # shell so they stay welded in the closed-skin topology audit (0 open edges), while any
+    # separate detached *_inside_skin liner island still stays contact-only.
+    path = work / 'closed-liner-rim.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(vertices, tris[:2]))
+    parts, _ = check.read_parts(path)
+    assert not any(p.meta.get('liner') for p in parts), parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+
+    n_ext = len(vertices)
+    rim_and_liner_v = list(vertices) + list(lv)
+    rim_and_liner_f = list(tris[:2]) + [tuple(i + n_ext for i in f[::-1]) for f in lf[2:]]
+    path = work / 'closed-liner-rim-and-clipped-liner.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(rim_and_liner_v, rim_and_liner_f))
+    parts, _ = check.read_parts(path)
+    assert len([p for p in parts if not p.meta.get('liner') and p.meta['role'] == 'hull']) == 1, parts
+    assert len([p for p in parts if p.meta.get('liner')]) == 1, parts
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 0 and not skins[0]['failed'] and not any(r['failed'] for r in rows), rows
+
+    path = work / 'closed-liner-rim-flipped.glb'
+    fixture(path, [('hull', [], 1, (vertices, tris[2:])),
+                   ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True, liner=(vertices, [f[::-1] for f in tris[:2]]))
+    parts, _ = check.read_parts(path)
+    _, rows = check.audit(parts)
+    skins = [r for r in rows if r.get('kind') == 'closed_skin']
+    assert len(skins) == 1 and skins[0]['bad_edges'] == 4 and skins[0]['failed'], rows
+    print('PASS clipped inside-skin liner, larger-liner, and closed liner-rim controls')
 
     def part(name, hosts, lo, hi, role='mount'):
         v, f = box(lo, hi)

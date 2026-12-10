@@ -329,6 +329,79 @@ def _mat_names(obj):
     return {m.name for m in obj.data.materials if m is not None}
 
 
+def check_reserve_pod_vents(ship_name, fids):
+    """Verify every reserve-pod vent aperture is unobstructed (never covered by cowl or uncut core)."""
+    trees = []
+    for o in bpy.data.objects:
+        if o.type != 'MESH' or o.get('role') == 'interior' or not o.data.polygons:
+            continue
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.transform(o.matrix_world)
+        trees.append((o.name, BVHTree.FromBMesh(bm)))
+        bm.free()
+
+    blocked = []
+    shallow = []
+    topo_bad = []
+    for fid in fids:
+        lip_ob = bpy.data.objects.get(f'{fid}_body_flesh2')
+        pit_ob = bpy.data.objects.get(f'{fid}_body_pit')
+        if lip_ob is None or pit_ob is None or not lip_ob.data.vertices or not pit_ob.data.vertices:
+            blocked.append((fid, 'missing lip or pit mesh'))
+            continue
+        for ob in (lip_ob, pit_ob):
+            bm = bmesh.new()
+            bm.from_mesh(ob.data)
+            nm = sum(1 for e in bm.edges if not e.is_manifold)
+            bd = sum(1 for e in bm.edges if e.is_boundary)
+            bm.free()
+            if nm or bd:
+                topo_bad.append((ob.name, nm, bd))
+        lip_pts = np.array([tuple(lip_ob.matrix_world @ v.co) for v in lip_ob.data.vertices], dtype=np.float64)
+        pit_pts = np.array([tuple(pit_ob.matrix_world @ v.co) for v in pit_ob.data.vertices], dtype=np.float64)
+        c_lip = lip_pts.mean(axis=0)
+        c_pit = pit_pts.mean(axis=0)
+        # Revolution symmetry axis of the collar ring is its smallest principal component,
+        # oriented outward from the recessed pit floor toward the lip mouth.
+        _, _, vt = np.linalg.svd(lip_pts - c_lip, full_matrices=False)
+        axis_np = vt[-1]
+        if float(np.dot(axis_np, c_lip - c_pit)) < 0.0:
+            axis_np = -axis_np
+        axis = Vector(axis_np).normalized()
+        c_lip_v = Vector(c_lip)
+        rel_lip = lip_pts - c_lip
+        axial_lip = rel_lip @ np.array(axis)
+        rad_lip = np.linalg.norm(rel_lip - axial_lip[:, None] * np.array(axis)[None, :], axis=1)
+        r_bore = float(rad_lip.min())
+        z_crest = float(axial_lip.max())
+        u = axis.orthogonal().normalized()
+        w = axis.cross(u).normalized()
+        offsets = [(0.0, 0.0)] + [
+            (0.55 * r_bore * math.cos(k * math.tau / 8.0), 0.55 * r_bore * math.sin(k * math.tau / 8.0))
+            for k in range(8)
+        ]
+        for du, dw in offsets:
+            orig = c_lip_v + u * du + w * dw + axis * 2.5
+            best_d, best_nm, best_pt = float('inf'), None, None
+            for nm, tr in trees:
+                h = tr.ray_cast(orig, -axis, 5.0)
+                if h[0] is not None and h[3] < best_d:
+                    best_d, best_nm, best_pt = h[3], nm, h[0]
+            if best_nm != pit_ob.name:
+                blocked.append((fid, best_nm, round(best_d, 4) if best_pt is not None else None))
+                break
+            recess = z_crest - float((best_pt - c_lip_v).dot(axis))
+            if recess < 0.5 * r_bore:
+                shallow.append((fid, round(recess, 4), round(r_bore, 4)))
+                break
+
+    check(not topo_bad,
+          f'{ship_name}: all {len(fids)} reserve-pod vent collars & pits watertight (bad={topo_bad[:3]})')
+    check(not blocked and not shallow,
+          f'{ship_name}: all {len(fids)} reserve-pod vent apertures unobstructed into recessed pit (blocked={blocked[:3]}, shallow={shallow[:3]})')
+
+
 def check_ship(ship_name):
     ship_path = str(RECIPE / 'ships' / f'{ship_name}.json')
     os.environ['R209_SHIP'] = ship_path
@@ -450,6 +523,7 @@ def check_ship(ship_name):
             bd = sum(1 for e in bm.edges if e.is_boundary)
             bm.free()
             check(nm == 0 and bd == 0, f'chorus_C12: E{k}_body_membrane watertight (non_man={nm}, bound={bd})')
+        check_reserve_pod_vents('chorus_C12', ('R1p', 'R2s'))
 
     elif ship_name == 'chorus_C13':
         for nm in ('W1_mount_flesh', 'W2_mount_flesh', 'W3_mount_flesh', 'SB1_mount_flesh',
@@ -483,6 +557,10 @@ def check_ship(ship_name):
             bm.free()
             check(dups == 0 and nm == 0 and bd == 0,
                   f'chorus_C13: {wid}_mount_pit watertight with 0 dup faces (dups={dups}, non_man={nm}, bound={bd})')
+        check_reserve_pod_vents('chorus_C13', ('H1', 'H2', 'H3'))
+
+    elif ship_name == 'chorus_C14':
+        check_reserve_pod_vents('chorus_C14', tuple(f'S{i}{s}' for i in range(1, 10) for s in ('p', 's')))
 
     elif ship_name == 'chorus_CS1BA2':
         # Issue 3484: legacy callus pads removed under C1+A3b; stern folds, gill bladders and

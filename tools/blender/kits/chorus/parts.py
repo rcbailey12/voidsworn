@@ -1386,7 +1386,34 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
         return Vector((x, y + ca * r * n_amp * nval, z + max(0.0, sa) * r * n_amp * nval))
 
     # 1. Core hull-hugging swept-aft pod mesh (role='mount', mat=mat_core -> upgraded by grow_sac_chitin).
-    nu, nv = 24, 28
+    is_reserve = kind != 'brood'
+    if is_reserve:
+        # Place the reserve-pod vent at the proudest mid-pod crest region cleanly clear of both
+        # the hull belly and the cowls: on the exposed outer-lower flank for flank/keel-rim pods
+        # (dorsal_sign != 0), or centered between twin lateral cheek-shields on symmetric belly
+        # pods (dorsal_sign == 0).
+        if dorsal_sign < 0:
+            s_pore, a_pore = 0.45, 0.35 * math.pi
+        elif dorsal_sign > 0:
+            s_pore, a_pore = 0.45, 0.65 * math.pi
+        else:
+            s_pore, a_pore = 0.46, 0.50 * math.pi
+        c_pore = pod_pt(s_pore, a_pore)
+        t_s = pod_pt(min(0.98, s_pore + 0.02), a_pore) - pod_pt(max(0.02, s_pore - 0.02), a_pore)
+        t_a = pod_pt(s_pore, a_pore + 0.04) - pod_pt(s_pore, a_pore - 0.04)
+        n_pore = t_a.cross(t_s)
+        if n_pore.dot(Vector((0.0, math.cos(a_pore), max(0.2, math.sin(a_pore))))) < 0.0:
+            n_pore = -n_pore
+        n_pore.normalize()
+        u_pore = Vector((1.0, 0.0, 0.0)) - n_pore * n_pore.x
+        if u_pore.length < 1e-4:
+            u_pore = n_pore.orthogonal()
+        u_pore.normalize()
+        w_pore = n_pore.cross(u_pore).normalized()
+        r_bore = r * (0.088 if sleek else 0.105)
+        r_cut = r_bore * 1.24
+
+    nu, nv = (32, 36) if is_reserve else (24, 28)
     SV = [tuple(Vector((x_fore + 0.02 * L, 0.0, -0.06 * H)))]
     for i in range(1, nu):
         s = i / nu
@@ -1403,6 +1430,39 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
     tip_i = len(SV) - 1
     o_last = 1 + (nu - 2) * nv
     SF += [(o_last + j, o_last + (j + 1) % nv, tip_i) for j in range(nv)]
+
+    if is_reserve:
+        # Cut a real open aperture out of the pod core beneath the vent collar so uncut core skin
+        # never seals the bore (even after grow_sac_chitin sculpts the pod exterior).
+        def _poly_hits_bore(face):
+            pts_f = [Vector(SV[vi]) for vi in face]
+            if max((q - c_pore).dot(n_pore) for q in pts_f) < -0.30 * r:
+                return False
+            p2 = [((q - c_pore).dot(u_pore), (q - c_pore).dot(w_pore)) for q in pts_f]
+            if any(x * x + y * y < r_cut * r_cut for x, y in p2):
+                return True
+            # Check edge-to-origin distance and point-in-polygon for quads spanning the disk.
+            n_v = len(p2)
+            inside_pos = True
+            inside_neg = True
+            for k in range(n_v):
+                x0, y0 = p2[k]
+                x1, y1 = p2[(k + 1) % n_v]
+                dx, dy = x1 - x0, y1 - y0
+                cross = dx * (-y0) - dy * (-x0)
+                if cross < 0.0:
+                    inside_pos = False
+                if cross > 0.0:
+                    inside_neg = False
+                seg2 = dx * dx + dy * dy
+                t = max(0.0, min(1.0, -(x0 * dx + y0 * dy) / seg2)) if seg2 > 1e-12 else 0.0
+                px, py = x0 + t * dx, y0 + t * dy
+                if px * px + py * py < r_cut * r_cut:
+                    return True
+            return inside_pos or inside_neg
+
+        SF = [f for f in SF if not _poly_hits_bore(f)]
+
     p.add('sac', 'mount', mat_core, (SV, SF))
 
     # 2. Ribbed sculpted chitin socket-collar gripping the hull-pod junction.
@@ -1438,20 +1498,37 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
         p_top = pod_pt(max(0.08, min(0.92, s_r - 0.03)), a_end, lift=-0.01 * r)
         p.add('root_rib%d' % k, 'mount', 'carapace', tube([p_foot, p_mid, p_top], [rib_rad * 1.10, rib_rad * 0.90, rib_rad * 0.45], n=6, flat=0.70))
 
-    # 3. Four overlapping sculpted 3D chitin armor shoulder-hoods (closed thick shingled cowl shields)
+    # 3. Overlapping sculpted 3D chitin armor shoulder-hoods (closed thick shingled cowl shields)
     # wrapping solidly over the upper/dorsal, outer and forward face of the pod.
     if dorsal_sign < 0:
         # Port flank: dorsal is -Y (a=pi), outer crest is +Z (a=pi/2), launch slit sits proud at a~0.32*pi.
-        a_start, a_end = 0.39 * math.pi, 1.15 * math.pi
+        a_start, a_end = (0.48 if is_reserve else 0.39) * math.pi, 1.15 * math.pi
     elif dorsal_sign > 0:
         # Starboard flank: dorsal is +Y (a=0), outer crest is +Z (a=pi/2), launch slit sits proud at a~0.68*pi.
-        a_start, a_end = -0.15 * math.pi, 0.61 * math.pi
+        a_start, a_end = -0.15 * math.pi, (0.52 if is_reserve else 0.61) * math.pi
     else:
         # Symmetric belly keel pod: armored chitin carapace wrapping forward and lateral arches.
         a_start, a_end = -0.06 * math.pi, 1.06 * math.pi
 
-    cowls = ((0.02, 0.34, 0.092), (0.24, 0.56, 0.108), (0.46, 0.78, 0.102), (0.68, 0.97, 0.082))
-    for ci, (s0, s1, thick_k) in enumerate(cowls):
+    if is_reserve and dorsal_sign == 0:
+        # Four shingled armor courses: full prow hood, twin symmetrical lateral cheek-shields
+        # framing the open mid-ventral vent aperture at (s=0.46, a=0.50*pi), and a full aft hood.
+        cowl_specs = (
+            ('cowl0', 0.02, 0.28, 0.092, -0.06 * math.pi, 1.06 * math.pi),
+            ('cowl1p', 0.22, 0.52, 0.108, -0.06 * math.pi, 0.33 * math.pi),
+            ('cowl1s', 0.22, 0.52, 0.108, 0.67 * math.pi, 1.06 * math.pi),
+            ('cowl2p', 0.42, 0.72, 0.102, -0.06 * math.pi, 0.33 * math.pi),
+            ('cowl2s', 0.42, 0.72, 0.102, 0.67 * math.pi, 1.06 * math.pi),
+            ('cowl3', 0.66, 0.97, 0.082, -0.06 * math.pi, 1.06 * math.pi),
+        )
+    else:
+        cowl_specs = (
+            ('cowl0', 0.02, 0.34, 0.092, a_start, a_end),
+            ('cowl1', 0.24, 0.56, 0.108, a_start, a_end),
+            ('cowl2', 0.46, 0.78, 0.102, a_start, a_end),
+            ('cowl3', 0.68, 0.97, 0.082, a_start, a_end),
+        )
+    for cname, s0, s1, thick_k, ca0, ca1 in cowl_specs:
         cu, cv = 8, 12
         row = cv + 1
         CV, CF = [], []
@@ -1465,7 +1542,7 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
                 for j in range(row):
                     v_frac = j / cv
                     edge = 2.0 * v_frac - 1.0
-                    a_cur = a_start + (a_end - a_start) * v_frac
+                    a_cur = ca0 + (ca1 - ca0) * v_frac
                     # Sharp armored keel ridge + twin flanking bevel ribs along each cowl shield.
                     keel = (1.0 - abs(edge)) ** 1.45 + 0.35 * math.exp(-((abs(edge) - 0.52) / 0.16) ** 2)
                     edge_taper = 1.0 - 0.50 * (edge ** 4)
@@ -1488,16 +1565,17 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
                list(range(sheet - 2, sheet - row - 1, -1)) + list(range(sheet - 2 * row, 0, -row)))
         for qa, qb in zip(rim, rim[1:] + rim[:1]):
             CF.append((qb, qa, qa + sheet, qb + sheet))
-        p.add('cowl%d' % ci, 'mount', 'carapace', (CV, CF))
+        p.add(cname, 'mount', 'carapace', (CV, CF))
 
     # 4. Recessed tension creases and subtle veins on the exposed outer muscular face (mount-bound so
     # hull-hugging geometry never triggers false hull clashes on tight flanks).
     seat_pod = seat_on(SV, SF)
     a_exp = (0.28 * math.pi if dorsal_sign < 0 else 0.72 * math.pi if dorsal_sign > 0 else 0.50 * math.pi)
+    s_strip_lo, s_strip_hi = (0.62, 0.84) if (is_reserve and dorsal_sign != 0) else ((0.14, 0.30) if is_reserve else (0.26, 0.72))
     for i in range(2):
         pts, nrm = [], []
         for j in range(7):
-            s_c = 0.26 + 0.46 * j / 6.0
+            s_c = s_strip_lo + (s_strip_hi - s_strip_lo) * j / 6.0
             a_c = a_exp + (0.08 if i == 0 else -0.06) * (1.0 if dorsal_sign >= 0 else -1.0)
             q = pod_pt(s_c, a_c)
             nn = Vector((-0.10, math.cos(a_c) / max(1e-5, W), max(0.15, math.sin(a_c)) / max(1e-5, H))).normalized()
@@ -1508,14 +1586,14 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
         pts, nrm = [], []
         a_v = a_exp + (i - 1) * 0.11
         for j in range(7):
-            s_c = 0.28 + 0.44 * j / 6.0
+            s_c = s_strip_lo + (s_strip_hi - s_strip_lo) * j / 6.0
             q = pod_pt(s_c, a_v + 0.03 * math.sin(j * 1.1 + i))
             nn = Vector((-0.10, math.cos(a_v) / max(1e-5, W), max(0.15, math.sin(a_v)) / max(1e-5, H))).normalized()
             pts.append(seat_pod(q, nn, r * 0.25))
             nrm.append(nn)
         p.add('vein%d' % i, 'mount', 'vein', welt(pts, nrm, r * 0.020, r * 0.010, n=4))
 
-    # 5. Functional birth slit (kind='brood', hangar 3) or recessed aft vent pore (kind='sac').
+    # 5. Functional birth slit (kind='brood', hangar 3) or recessed open vent aperture (kind='sac').
     if kind == 'brood':
         # Predatory recessed launch-bay birth slit tucked cleanly beneath the overhanging armor cowl.
         a_slit = 0.36 * math.pi if dorsal_sign < 0 else (0.64 * math.pi if dorsal_sign > 0 else 0.50 * math.pi)
@@ -1545,17 +1623,31 @@ def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', 
         exit_c = slit_pts[4] + n_slit * (0.08 * r)
         p.fit = dict(exit=P(exit_c), axis=D(n_slit), radius=r * 0.60)
     else:
-        # Recessed armored vent pore tucked proudly on the exposed outer-aft flank (well clear of hull).
-        a_pore = 0.42 * math.pi if dorsal_sign < 0 else (0.58 * math.pi if dorsal_sign > 0 else 0.50 * math.pi)
-        n_pore = Vector((-0.14, math.cos(a_pore) * 0.55, math.sin(a_pore) * 0.98)).normalized()
-        c_pore = seat_pod(pod_pt(0.46, a_pore), n_pore, r * 0.25)
-        p.add('pore_lip', 'body', 'flesh2', pore(c_pore, n_pore, r * 0.12, depth=r * 0.05, n=10))
-        if glow and window != 'slit':
-            p.add('glow0', 'body', 'bile', moved(blob(r * 0.12, r * 0.02, r * 0.02, nu=8, nv=5, seed=seed), frame(c_pore + n_pore * (0.01 * r), Vector((1, 0, 0)), n_pore)))
-        else:
-            # Keep a tiny recessed dark throat pit inside the lip (required subpart 'glow' or pit).
-            p.add('glow0', 'body', 'pit', moved(blob(r * 0.08, r * 0.06, r * 0.025, nu=8, nv=5, seed=seed), frame(c_pore - n_pore * (0.015 * r), Vector((1, 0, 0)), n_pore)))
-        p.fit = dict(top=P(pod_pt(0.45, 0.5 * math.pi)), radius=r * 0.85)
+        # Real open recessed vent aperture cut into the pod core, clear of all cowls, creases, and veins:
+        # closed thick rolled collar ring ('pore_lip') framing a closed watertight recessed throat cup ('glow0').
+        c_vent = c_pore + n_pore * (0.042 * r)
+        m_vent = frame(c_vent, u_pore, n_pore)
+        lip_prof = [
+            (-0.095 * r, r_bore * 2.15),
+            ( 0.000 * r, r_bore * 2.02),
+            ( 0.046 * r, r_bore * 1.48),
+            ( 0.024 * r, r_bore * 1.02),
+            (-0.085 * r, r_bore * 0.98),
+            (-0.115 * r, r_bore * 1.38),
+        ]
+        p.add('pore_lip', 'body', 'flesh2', moved(revolve(lip_prof, n=16, closed=True, axis='Z'), m_vent))
+        cup_prof = [
+            (-0.155 * r, r_bore * 0.88),
+            (-0.138 * r, r_bore * 1.18),
+            (-0.072 * r, r_bore * 1.18),
+            (-0.072 * r, r_bore * 0.96),
+            (-0.104 * r, r_bore * 0.86),
+            (-0.126 * r, r_bore * 0.46),
+        ]
+        pit_mat = 'bile' if (glow and window != 'slit') else 'pit'
+        p.add('glow0', 'body', pit_mat, moved(revolve(cup_prof, n=14, cap0=True, cap1=True, axis='Z'), m_vent))
+        p.fit = dict(top=P(pod_pt(0.45, 0.5 * math.pi)), radius=r * 0.85,
+                     vent=P(c_vent), vent_axis=D(n_pore), vent_radius=r_bore)
     return p
 
 
