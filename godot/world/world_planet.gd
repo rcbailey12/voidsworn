@@ -29,7 +29,7 @@ static func rocky_available() -> bool:
 const BOARD_LOOKS := {
 	0: {"bake": -1, "flat": Vector3(0.42, 0.33, 0.25), "clouds": true, "atmo": Vector3(0.72, 0.39, 0.19), "atmo_k": 0.32, "tints": [Vector3(1.0, 0.97, 0.93), Vector3(1.06, 0.95, 0.84), Vector3(0.96, 0.96, 0.98)], "gain": 1.5, "stand_gain": 0.3, "stand_clouds": 0.25},
 	1: {"bake": 2, "flat": Vector3(0.12, 0.2, 0.22), "a": Vector3(0.3, 0.36, 0.2), "b": Vector3(0.03, 0.09, 0.18), "c": Vector3(0.66, 0.58, 0.44), "atmo": Vector3(0.38, 0.62, 1.0), "atmo_k": 0.55, "bump": 0.095, "glint": 1.0, "stand_gain": 0.65, "detail": 0.08, "detail_grain": 0.35, "cloud_detail": 0.85},
-	3: {"bake": 5, "flat": Vector3(0.52, 0.54, 0.56), "a": Vector3(0.6, 0.63, 0.66), "b": Vector3(0.46, 0.27, 0.16), "c": Vector3(0.42, 0.6, 0.8), "atmo": Vector3(0.6, 0.8, 1.0), "atmo_k": 0.22, "bump": 0.034, "glint": 0.5, "detail": 0.04, "detail_grain": 0.15, "stand_gain": 0.58, "stand_clouds": 0.2, "stand_b": Vector3(0.4, 0.47, 0.54)},
+	3: {"bake": 5, "flat": Vector3(0.52, 0.54, 0.56), "a": Vector3(0.6, 0.63, 0.66), "b": Vector3(0.46, 0.27, 0.16), "c": Vector3(0.42, 0.6, 0.8), "atmo": Vector3(0.6, 0.8, 1.0), "atmo_k": 0.22, "bump": 0.034, "glint": 0.5, "detail": 0.04, "detail_grain": 0.15, "smooth_bump": 1.0, "stand_gain": 0.58, "stand_clouds": 0.2, "stand_b": Vector3(0.4, 0.47, 0.54)},
 	4: {"bake": 3, "flat": Vector3(0.3, 0.26, 0.23), "a": Vector3(0.56, 0.47, 0.4), "b": Vector3(0.15, 0.135, 0.125), "c": Vector3(0.8, 0.66, 0.42), "atmo": Vector3(1.0, 0.45, 0.2), "atmo_k": 0.3, "bump": 0.07, "glint": 0.0, "detail": 0.1, "detail_grain": 0.4, "cloud_col": Vector3(0.5, 0.43, 0.37), "stand_gain": 0.3, "stand_clouds": 0.25},
 	5: {"bake": -1, "flat": Vector3(0.36, 0.35, 0.34), "clouds": false, "desat": 0.65, "atmo": Vector3(0.6, 0.62, 0.7), "atmo_k": 0.0, "tints": [Vector3(0.9, 0.9, 0.92), Vector3(0.98, 0.9, 0.82), Vector3(0.82, 0.84, 0.88)], "gain": 1.35, "stand_gain": 0.33},
 }
@@ -95,6 +95,7 @@ static func install_board(planet: MeshInstance3D, air: MeshInstance3D, look_kind
 	stand_in.set_shader_parameter("detail", float(L.get("detail", 0.0)))
 	stand_in.set_shader_parameter("detail_grain", float(L.get("detail_grain", 0.0)))
 	stand_in.set_shader_parameter("cloud_detail", float(L.get("cloud_detail", 0.0)))
+	stand_in.set_shader_parameter("smooth_bump", float(L.get("smooth_bump", 0.0)))
 	stand_in.set_shader_parameter("turn", r.randf() * TAU)
 	# equator toward the camera (issue 1939); its own draw, so the R01 looks below keep their turn, window and tint
 	stand_in.set_shader_parameter("tilt", PI * 0.5 + (float(posmod(hash(["board_tilt", seed_v, look_kind]), 1000)) / 999.0 - 0.5) * 0.5)
@@ -416,6 +417,9 @@ uniform bool mm_detail = false;
 // solid, and each cloud is shaded by its own thickness toward the sun, so its sunward edge is bright and its far side
 // falls into shade. Same fade as the ground detail. 0 turns it off.
 uniform float cloud_detail = 0.0;
+// Issue 3458 (Neon run 2): per-pixel tangent finite differences for BAKE5 ice so steep crater walls never break into
+// 2x2 dFdx/dFdy pixel blocks or shimmer in motion. 0 keeps every other board planet pixel-identical.
+uniform float smooth_bump = 0.0;
 // the procedural stand-in (cold cache, a bake that missed the loading cover, no bake possible): the look's own palette
 uniform vec3 col_a = vec3(0.4);
 uniform vec3 col_b = vec3(0.15);
@@ -443,6 +447,13 @@ vec4 bp_detail_tile(vec3 p, vec3 dx, vec3 dy, vec3 weight) {
 		 + textureGrad(mm_detail_tile, p.xz, dx.xz, dy.xz) * weight.y
 		 + textureGrad(mm_detail_tile, p.xy, dx.xy, dy.xy) * weight.z;
 }
+float bp_detail_noise(vec3 dir, float w1, float w2, float w3) {
+	vec3 dp = dir * map_scale;
+	float n1 = w1 > 0.0 ? (wvn3(dp * 1.3 + 5.1) - 0.5) * w1 : 0.0;
+	float n2 = w2 > 0.0 ? (wvn3(dp * 3.4 + 11.7) - 0.5) * w2 : 0.0;
+	float n3 = w3 > 0.0 ? (wvn3(dp * 8.9 + 23.3) - 0.5) * w3 : 0.0;
+	return n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
+}
 void vertex() {
 	local_direction = normalize(VERTEX);
 	world_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -465,12 +476,18 @@ void fragment() {
 	float cloud = 0.0;
 	float cloud_lit = 0.5;
 	float shadow = 0.0;
+	float det_w1 = 0.0;
+	float det_w2 = 0.0;
+	float det_w3 = 0.0;
+	float det_dh = 0.0;
 	if (has_tex > 0.5) {
 		vec4 a = bp_sample(tex_a, d, lod);
 		alb = a.rgb;
 		ocean = a.a;
 		b = bp_sample(tex_b, d, lod);
-		h = bp_sample(tex_h, d, lod).r;
+		if (smooth_bump <= 0.5) {
+			h = bp_sample(tex_h, d, lod).r;
+		}
 		cloud = bp_sample(tex_b, bp_spin(d, TIME * cloud_rate), lod).r;
 		vec3 toward_light = bp_spin(bp_tilt(normalize(normalize(local_direction) + normalize(local_light) * 0.012)), turn);
 		shadow = bp_sample(tex_b, bp_spin(toward_light, TIME * cloud_rate), lod).r;
@@ -526,16 +543,16 @@ void fragment() {
 			float n1 = 0.0;
 			float n2 = 0.0;
 			float n3 = 0.0;
-			float w1 = 1.0 - smoothstep(0.25, 0.5, cells * 1.3);
-			float w2 = 1.0 - smoothstep(0.25, 0.5, cells * 3.4);
-			float w3 = 1.0 - smoothstep(0.25, 0.5, cells * 8.9);
-			if (w1 > 0.0) n1 = (wvn3(dp * 1.3 + 5.1) - 0.5) * w1;
-			if (w2 > 0.0) n2 = (wvn3(dp * 3.4 + 11.7) - 0.5) * w2;
-			if (w3 > 0.0) n3 = (wvn3(dp * 8.9 + 23.3) - 0.5) * w3;
+			det_w1 = 1.0 - smoothstep(0.25, 0.5, cells * 1.3);
+			det_w2 = 1.0 - smoothstep(0.25, 0.5, cells * 3.4);
+			det_w3 = 1.0 - smoothstep(0.25, 0.5, cells * 8.9);
+			if (det_w1 > 0.0) n1 = (wvn3(dp * 1.3 + 5.1) - 0.5) * det_w1;
+			if (det_w2 > 0.0) n2 = (wvn3(dp * 3.4 + 11.7) - 0.5) * det_w2;
+			if (det_w3 > 0.0) n3 = (wvn3(dp * 8.9 + 23.3) - 0.5) * det_w3;
 			float land = 1.0 - ocean;
-			float dh = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
-			h += dh * detail * land;
-			alb *= 1.0 + dh * detail_grain * land;
+			det_dh = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
+			h += det_dh * detail * land;
+			alb *= 1.0 + det_dh * detail_grain * land;
 		}
 	} else {
 		// warped noise continents, a second field for highlands or ice, detail fading where the sphere is small on screen
@@ -553,16 +570,54 @@ void fragment() {
 		float cf = wfbm3(vec3(q.x * 4.0, q.y * 11.0, q.z * 4.0) + w * 2.5 + stand_seed + 31.0);
 		cloud = smoothstep(0.52, 0.72, cf) * stand_clouds;
 	}
-	// relief from the surface derivatives (stable at the poles and across the wrap); seas stay flat
-	vec3 dpdx = dFdx(world_point);
-	vec3 dpdy = dFdy(world_point);
-	vec3 r1 = cross(dpdy, n);
-	vec3 r2 = cross(n, dpdx);
-	float det = dot(dpdx, r1);
-	float radius = length(world_point - world_centre);
-	vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
-	vec3 bv = abs(det) * n - grad * radius * bump * (1.0 - ocean * 0.85);
-	vec3 nb = dot(bv, bv) > 1e-20 ? normalize(bv) : n;   // grazing limb: no NaN into the glow (audit, PR 1776)
+	vec3 nb;
+	if (smooth_bump > 0.5 && has_tex > 0.5) {
+		// Issue 3458 (Neon run 2): per-pixel central tangent finite differences of tex_h (plus live detail when zoomed
+		// in), matching SPHERE's smooth per-pixel relief shading without 2x2 dFdx/dFdy quad stair-stepping or motion
+		// shimmer. Orthonormal basis around local_direction has no singularity on the visible cap.
+		vec3 n0 = normalize(local_direction);
+		float sy = n0.y >= 0.0 ? 1.0 : -1.0;
+		float oa = -1.0 / (sy + n0.y);
+		float ob = n0.x * n0.z * oa;
+		vec3 t_o = vec3(1.0 + sy * n0.x * n0.x * oa, -sy * n0.x, sy * ob);
+		vec3 b_o = vec3(ob, -n0.z, sy + n0.z * n0.z * oa);
+		vec3 td = bp_spin(bp_tilt(t_o), turn);
+		vec3 bd = bp_spin(bp_tilt(b_o), turn);
+		float hs = min(0.5 * exp2(lod) / map_scale, 0.05);
+		float h_xp = bp_sample(tex_h, normalize(d + td * hs), lod).r;
+		float h_xm = bp_sample(tex_h, normalize(d - td * hs), lod).r;
+		float h_yp = bp_sample(tex_h, normalize(d + bd * hs), lod).r;
+		float h_ym = bp_sample(tex_h, normalize(d - bd * hs), lod).r;
+		float inv_span = 0.5 / hs;
+		float hx = (h_xp - h_xm) * inv_span;
+		float hy = (h_yp - h_ym) * inv_span;
+		if (detail > 0.0 && !mm_detail && det_w1 > 0.0) {
+			float hd = min(hs, max(length(d_dx), length(d_dy)) * 0.5);
+			if (hd > 1e-6) {
+				float dl = detail * (1.0 - ocean) / hd;
+				hx += (bp_detail_noise(normalize(d + td * hd), det_w1, det_w2, det_w3) - det_dh) * dl;
+				hy += (bp_detail_noise(normalize(d + bd * hd), det_w1, det_w2, det_w3) - det_dh) * dl;
+			}
+		}
+		mat3 m3 = mat3(MODEL_MATRIX[0].xyz, MODEL_MATRIX[1].xyz, MODEL_MATRIX[2].xyz);
+		vec3 tx = normalize(m3 * t_o);
+		tx = normalize(tx - n * dot(tx, n));
+		vec3 ty = normalize(m3 * b_o);
+		ty = normalize(ty - n * dot(ty, n) - tx * dot(ty, tx));
+		vec3 bv = n - (tx * hx + ty * hy) * bump * (1.0 - ocean * 0.85);
+		nb = dot(bv, bv) > 1e-20 ? normalize(bv) : n;
+	} else {
+		// relief from the surface derivatives (stable at the poles and across the wrap); seas stay flat
+		vec3 dpdx = dFdx(world_point);
+		vec3 dpdy = dFdy(world_point);
+		vec3 r1 = cross(dpdy, n);
+		vec3 r2 = cross(n, dpdx);
+		float det = dot(dpdx, r1);
+		float radius = length(world_point - world_centre);
+		vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+		vec3 bv = abs(det) * n - grad * radius * bump * (1.0 - ocean * 0.85);
+		nb = dot(bv, bv) > 1e-20 ? normalize(bv) : n;   // grazing limb: no NaN into the glow (audit, PR 1776)
+	}
 	float ndl = dot(n, l);
 	float lambert = max(dot(nb, l), 0.0);
 	float day = atmo_k > 0.0 ? smoothstep(-0.1, 0.22, ndl) : smoothstep(-0.04, 0.14, ndl);
@@ -655,6 +710,281 @@ float craters_r(vec3 d, float scale, float dens, inout float ray) {
 float craters(vec3 d, float scale, float dens) {
 	float unused = 0.0;
 	return craters_r(d, scale, dens, unused);
+}
+// Issue 3458 (Neon run 1 + run 3 + run 4): slash-free, geologically natural crater field for kind 5 ice worlds.
+// craters_r() above stays untouched so kind 4 barren moons and kind 3 volcanic pits remain pixel-identical to base.
+// Run 4 lifts rim and interior shape detail beyond run 3's smooth low-order harmonics: (1) tight rotated fracture warp
+// ice_warp() without smooth bean distortion, (2) irregular crustal fault-plane facets + concave scalloped wall-slump
+// alcoves + high-frequency crest-focused rim chipping using precomputed domain-warped 3D ice-fracture ridges (zero
+// axis-aligned lattice waffle), (3) sharp asymmetric rim crests (steep inner scarp + rougher outer slope) with serrated
+// crest heights, (4) discontinuous patchy wall-slump terrace blocks, radial inner-wall gullies, hummocky ice-rubble
+// floors, and fractured multi-knoll central peak complexes (+ broken peak-ring arcs on giant basins), and (5) braided
+// asymmetric radial ejecta lobes, secondary micro-pits, bright fresh frost rays, and subtle basin stress micro-grooves,
+// all strictly faded to 0 before safe_r inside unique 3x3x3 cell ownership (pc == ic).
+float ice_ridge(float v, float e) {
+	float t = v * 2.0 - 1.0;
+	return 1.0 - sqrt(t * t + e);
+}
+vec3 ice_warp(vec3 d, float scale, float off) {
+	// Tight rotated fracture warp only: breaks compass-circle perfection along local crustal faults
+	// without bending small or medium craters into smooth rubbery beans or teardrops.
+	vec3 p = (OCT_ROT * d) * (scale * 4.8) + seed * 0.37 + off;
+	vec3 w = vec3(wvn3(p), wvn3(p + 7.3), wvn3(p + 14.9)) - 0.5;
+	return normalize(d + (w * 0.020) / scale);
+}
+void craters_ice_tier(vec3 d, vec4 ice_f, float scale, float dens_max, float off, int tier, inout float h_old, inout float h_young, inout float ejecta, inout float rim_rough) {
+	vec3 dw = ice_warp(d, scale, off);
+	vec3 p = dw * scale;
+	ivec3 ib = ivec3(floor(p));
+	float safe_r = 0.94 / scale;
+	float cos_cut = cos(safe_r);
+	for (int dx = -1; dx <= 1; dx++) {
+		for (int dy = -1; dy <= 1; dy++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				ivec3 ic = ib + ivec3(dx, dy, dz);
+				vec3 c = vec3(ic);
+				float k = hh(c + seed + off);
+				if (k > dens_max) continue;
+				vec3 cp = normalize(c + 0.25 + 0.5 * vec3(hh(c + 1.3), hh(c + 2.9), hh(c + 5.1)));
+				ivec3 pc = ivec3(floor(cp * scale));
+				if (pc.x != ic.x || pc.y != ic.y || pc.z != ic.z) continue;
+				float dot_dc = dot(dw, cp);
+				if (dot_dc <= cos_cut) continue;
+
+				// Regional glacial-plain/chaos resurfacing and impact clustering evaluated strictly at cp (zero cut craters)
+				vec3 qc = cp + seed * 0.37;
+				float p_res = smoothstep(0.57, 0.71, fb(qc * 1.45 + 47.0, 2));
+				float c_res = smoothstep(0.58, 0.70, fb(qc * 2.2 + 31.0, 2));
+				float resurf_c = max(p_res, c_res);
+				float local_dens = dens_max;
+				if (tier == 0) {
+					float cl_m = smoothstep(0.24, 0.66, fb(qc * 2.2 + 61.0, 2));
+					local_dens = mix(dens_max, 0.025, resurf_c) * mix(0.55, 1.0, cl_m);
+				} else if (tier == 1) {
+					float cl_m = smoothstep(0.26, 0.66, fb(qc * 2.5 + 61.0, 2));
+					local_dens = mix(mix(0.18, dens_max, cl_m), 0.055, resurf_c);
+				} else {
+					float cl_u = smoothstep(0.42, 0.72, wvn3(qc * 3.0 + 61.0) * 0.52 + wvn3(qc * 7.6 + 83.0) * 0.48);
+					local_dens = mix(mix(0.04, dens_max, cl_u), 0.03, resurf_c * 0.85);
+				}
+				if (k > local_dens) continue;
+
+				float theta = acos(clamp(dot_dc, -1.0, 1.0));
+				float s_raw = hh(c + 7.7 + off * 0.37);
+				// Power-law skew: more small-to-mid impacts than giants, spanning a wide size range across tiers
+				float size = tier == 0 ? (s_raw * (0.45 + 0.55 * s_raw)) : (tier == 1 ? (s_raw * (0.30 + 0.70 * s_raw)) : (s_raw * s_raw));
+				float r_min = tier == 0 ? 0.19 : (tier == 1 ? 0.13 : 0.12);
+				float r_max = tier == 0 ? 0.42 : (tier == 1 ? 0.41 : 0.38);
+				float r = mix(r_min, r_max, size) / scale;
+				float complex_k = clamp(smoothstep(0.10, 0.68, size) + (tier == 0 ? 0.55 : 0.0), 0.0, 1.0);
+
+				// Per-crater geological age (0 fresh/sharp, 1 ancient/relaxed); post-resurfacing plain hits bias younger
+				float age_raw = hh(c + 19.1 + off);
+				float age = tier == 0 ? mix(0.45, 0.92, age_raw) : (tier == 1 ? age_raw : mix(0.0, 0.52, age_raw));
+				age *= (1.0 - resurf_c * 0.50);
+
+				// Geodesic tangent vector around cp
+				vec3 ref_v = abs(cp.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+				vec3 e1 = normalize(cross(ref_v, cp));
+				vec3 e2 = cross(cp, e1);
+				vec2 tv = vec2(dot(dw, e1), dot(dw, e2));
+				float tv_len = length(tv);
+				vec2 lv = tv_len > 1e-6 ? tv * (theta / tv_len) : vec2(0.0);
+
+				// Mild oblique impact eccentricity (aspect ratio 1.0 to 1.08:1, no cartoon stretched eggs)
+				float phi = hh(c + 11.3 + off) * 6.2831853;
+				float cp_a = cos(phi);
+				float sp_a = sin(phi);
+				vec2 rv = vec2(cp_a * lv.x + sp_a * lv.y, -sp_a * lv.x + cp_a * lv.y);
+				float ecc = 1.0 + 0.042 * hh(c + 13.7 + off);
+				vec2 ev = vec2(rv.x / ecc, rv.y * ecc);
+				float r_ell = length(ev);
+				float u_raw = r_ell / max(r, 1e-5);
+
+				// Zero-branch-cut unit azimuth vector and low Chebyshev harmonics
+				vec2 u2 = r_ell > 1e-6 ? (ev / r_ell) : vec2(1.0, 0.0);
+				float c2 = u2.x * u2.x - u2.y * u2.y;
+				float s2 = 2.0 * u2.x * u2.y;
+				float c3 = c2 * u2.x - s2 * u2.y;
+				float s3 = s2 * u2.x + c2 * u2.y;
+
+				// 1. Irregular crustal fault-plane facets (straightish fractured sides + crisp corners, not puffy pentagons)
+				float fa1 = hh(c + 21.1 + off) * 3.14159265;
+				float fa2 = fa1 + mix(0.72, 1.38, hh(c + 23.3 + off));
+				float fa3 = fa2 + mix(0.72, 1.25, hh(c + 25.7 + off));
+				float d1 = u2.x * cos(fa1) + u2.y * sin(fa1);
+				float d2 = u2.x * cos(fa2) + u2.y * sin(fa2);
+				float d3 = u2.x * cos(fa3) + u2.y * sin(fa3);
+				float poly_mix = hh(c + 27.9 + off);
+				float facet =
+					(sqrt(d1 * d1 + 0.024) - 0.65) * mix(0.032, 0.095, poly_mix) +
+					(sqrt(d2 * d2 + 0.024) - 0.65) * mix(0.028, 0.085, 1.0 - poly_mix * 0.65) +
+					(sqrt(d3 * d3 + 0.028) - 0.65) * (0.048 * hh(c + 29.3 + off));
+				float asym_low = ((hh(c + 31.7 + off) - 0.5) * c3 + (hh(c + 33.1 + off) - 0.5) * s3) * 0.032;
+
+				// 2. Concave scalloped wall-slump alcoves separated by sharp inward-jutting rocky spurs
+				float f_sc = clamp(r * 58.0, 1.9, 4.4);
+				float sc_n = wvn3(vec3(u2 * f_sc, hh(c + 57.1 + off) * 43.0 + 3.1));
+				float sc_t = sc_n * 2.0 - 1.0;
+				float scallop_raw = sqrt(sc_t * sc_t + 0.018) - 0.52;
+				float scallop = scallop_raw * mix(0.095, 0.138, complex_k);
+
+				// 3. High-frequency serrated rim chipping (crater-local jagged notches + domain-warped 3D ice fractures)
+				float f_ch = clamp(r * 135.0, 3.0, 9.2);
+				float ch_n = wvn3(vec3(u2 * f_ch, hh(c + 59.3 + off) * 59.0 + 11.7));
+				float ch_ridge = ice_ridge(ch_n, 0.020);
+				float local_chip = (ch_ridge - 0.44) * (tier == 2 ? 0.058 : 0.070);
+				float world_chip = (ice_f.y - 0.46) * 0.058 + (ice_f.z - 0.46) * 0.036;
+
+				// Smooth radial damping to 0 inside the floor center (zero pinwheel) and faded past crest (zero outer spokes)
+				float rad_env = smoothstep(0.14, 0.48, u_raw);
+				float fine_env = smoothstep(0.36, 0.78, u_raw) * (1.0 - smoothstep(1.16, 1.58, u_raw));
+				float shape = clamp(1.0 + (facet + asym_low + scallop) * rad_env + (local_chip + world_chip) * fine_env, 0.72, 1.30);
+				float u = r_ell / (r * shape);
+
+				// Uneven rim height around the circumference (tall crisp sunlit crags vs slumped/breached notches)
+				float rim_arc = clamp(
+					0.82
+					+ ((hh(c + 37.3 + off) - 0.5) * u2.x + (hh(c + 39.7 + off) - 0.5) * u2.y) * 0.64 * rad_env
+					+ ((hh(c + 41.1 + off) - 0.5) * c2 + (hh(c + 43.9 + off) - 0.5) * s2) * 0.42 * rad_env
+					+ ((hh(c + 45.3 + off) - 0.5) * c3 + (hh(c + 47.7 + off) - 0.5) * s3) * 0.34 * rad_env
+					- max(scallop_raw, 0.0) * 0.55 * rad_env,
+					0.20, 1.36
+				);
+				// High-frequency serrated crest height: angular notches tightly focused on crest, 3D fracture carries outer slope
+				float crest_focus = smoothstep(0.65, 0.92, u_raw) * (1.0 - smoothstep(1.10, 1.42, u_raw));
+				float rim_serr = clamp(0.74 + (ice_f.y - 0.45) * 0.54 + (ice_f.z - 0.45) * 0.40 + (ch_ridge - 0.44) * 0.56 * crest_focus, 0.30, 1.52);
+
+				float safe_fade = 1.0 - smoothstep(safe_r * 0.84, safe_r, theta);
+				float ch = 0.0;
+				if (u < 2.08) {
+					float u2p = u * u;
+					float u4p = u2p * u2p;
+					float simple_prof = 1.0 - u2p * (0.52 + 0.48 * u);
+					float complex_prof = 1.0 - u4p * (0.34 + 0.66 * u2p);
+					float bowl_prof = mix(simple_prof, complex_prof, complex_k);
+					float depth_k = mix(0.76, 0.39, age) * (tier == 0 ? 0.92 : 1.0);
+					float bowl = u < 1.0 ? -bowl_prof * depth_k : 0.0;
+
+					// Sharp asymmetric rim crest: steep inner scarp + rougher wider outer slope (never a puffy Gaussian donut)
+					float rim_in = mix(0.056, 0.15, age) * mix(1.24, 0.86, clamp(rim_arc, 0.22, 1.25));
+					float rim_out = mix(0.24, 0.39, age) * mix(1.14, 0.90, clamp(rim_arc, 0.22, 1.25));
+					float du = u - 1.0;
+					float uc = du < 0.0 ? (du / rim_in) : (du / rim_out);
+					float crest_s = mix(0.026, 0.24, age);
+					float rim_prof = exp(-sqrt(uc * uc + crest_s) + sqrt(crest_s));
+					float rim_fade = 1.0 - smoothstep(1.36, 1.96, u);
+					float rim_h = rim_prof * mix(0.44, 0.20, age) * rim_arc * rim_serr * rim_fade;
+
+					// Patchy, discontinuous angular wall-slump terrace blocks (never a continuous uniform ring)
+					float t_shift1 = (sc_n - 0.5) * 0.14 + (ice_f.w - 0.5) * 0.08;
+					float t_shift2 = (ch_n - 0.5) * 0.11 - (ice_f.w - 0.5) * 0.08;
+					float tb1 = smoothstep(0.46, 0.74, wvn3(vec3(u2 * 2.4, hh(c + 61.7 + off) * 31.0)) * 0.64 + ice_f.w * 0.36);
+					float tb2 = smoothstep(0.48, 0.78, wvn3(vec3(u2 * 3.5 + vec2(4.3, -2.1), hh(c + 63.9 + off) * 37.0)) * 0.60 + (1.0 - ice_f.w) * 0.40);
+					float du1 = u - (0.66 + t_shift1);
+					float ut1 = du1 < 0.0 ? (du1 / 0.032) : (du1 / 0.086);
+					float du2 = u - (0.83 + t_shift2);
+					float ut2 = du2 < 0.0 ? (du2 / 0.028) : (du2 / 0.070);
+					float s_t = sqrt(0.065);
+					float terrace = (exp(-sqrt(ut1 * ut1 + 0.065) + s_t) * tb1 * 0.120
+						+ exp(-sqrt(ut2 * ut2 + 0.065) + s_t) * tb2 * 0.105)
+						* complex_k * mix(1.0, 0.55, age) * (0.48 + 0.52 * rim_arc) * (0.60 + 0.70 * ice_f.y);
+
+					// Crisp radial inner-wall gullies, chutes, and protruding icy spurs
+					float wall_band = smoothstep(0.52, 0.76, u) * (1.0 - smoothstep(0.96, 1.05, u));
+					float wall_gully = wall_band * ((ch_ridge - 0.44) * 0.68 + (ice_f.z - 0.46) * 0.45) * mix(0.095, 0.042, age) * (0.45 + 0.55 * complex_k);
+
+					// Uneven fractured hummocky ice-rubble crater floor (pure 3D world-space noise, zero center pinch)
+					float floor_mask = 1.0 - smoothstep(0.44, 0.76, u);
+					float rubble = (ice_f.y - 0.46) * 0.55 + (ice_f.z - 0.46) * 0.42 + (ice_f.w - 0.50) * 0.38;
+					float floor_h = floor_mask * rubble * mix(0.098, 0.058, age) * (0.48 + 0.52 * complex_k);
+
+					// Fractured multi-knoll central peak cluster + broken inner peak-ring arcs on largest basins (zero u2 at center)
+					float pk_size = smoothstep(0.28, 0.82, size);
+					float peak = 0.0;
+					if (pk_size > 0.01 && u < 0.72) {
+						vec2 ev_n = ev / max(r, 1e-5);
+						vec2 pk_off = vec2(hh(c + 67.1 + off) - 0.5, hh(c + 69.3 + off) - 0.5) * 0.16;
+						vec2 pk_perp = vec2(-pk_off.y, pk_off.x);
+						vec2 pk_off2 = -pk_off * 1.15 + pk_perp * 0.65;
+						vec2 pk_off3 = pk_off * 0.55 - pk_perp * 0.95;
+						float up1 = length(ev_n - pk_off) / mix(0.15, 0.23, age);
+						float up2 = length(ev_n - pk_off2) / mix(0.10, 0.16, age);
+						float up3 = length(ev_n - pk_off3) / mix(0.09, 0.14, age);
+						float knoll = clamp(0.28 + ice_f.y * 0.86 + ice_f.z * 0.54, 0.12, 1.52);
+						float s_pk = sqrt(0.075);
+						float pk_core = max(
+							exp(-sqrt(up1 * up1 + 0.075) + s_pk),
+							max(
+								exp(-sqrt(up2 * up2 + 0.075) + s_pk) * 0.72,
+								exp(-sqrt(up3 * up3 + 0.075) + s_pk) * 0.56
+							)
+						);
+						peak = pk_core * knoll * mix(0.26, 0.16, age) * pk_size;
+						float ring_k = tier == 0 ? smoothstep(0.40, 0.86, size) : (smoothstep(0.74, 0.96, size) * 0.58);
+						if (ring_k > 0.01) {
+							float ur = (u - (0.41 + (sc_n - 0.5) * 0.09)) / 0.048;
+							float r_arc = smoothstep(0.46, 0.76, wvn3(vec3(u2 * 2.8 + vec2(9.1, -5.3), hh(c + 71.7 + off) * 41.0)) * 0.58 + ice_f.y * 0.42);
+							float s_pr = sqrt(0.085);
+							peak += exp(-sqrt(ur * ur + 0.085) + s_pr) * r_arc * (0.48 + 0.82 * ice_f.z) * 0.105 * ring_k;
+						}
+						peak *= (1.0 - smoothstep(0.60, 0.72, u));
+					}
+
+					ch = (bowl + rim_h + terrace + wall_gully + floor_h + peak) * safe_fade;
+
+					float rr_val = (rim_prof * rim_fade * 0.58 + wall_band * 0.38 + floor_mask * 0.25 * complex_k) * mix(0.95, 0.35, age) * safe_fade;
+					rim_rough = max(rim_rough, rr_val);
+				}
+
+				// Outer braided asymmetric radial ejecta lobes, hummock apron, secondary micro-pits, and bright fresh frost streaks
+				float apron_k = (1.0 - smoothstep(0.26, 0.86, age)) * (tier == 2 ? 0.28 : (0.55 + 0.45 * complex_k));
+				if (apron_k > 0.01 && u > 0.94 && u < 2.02) {
+					float ej_phi = hh(c + 51.3 + off) * 6.2831853;
+					vec2 ej_dir = vec2(cos(ej_phi), sin(ej_phi));
+					float asym = 0.30 + 0.70 * smoothstep(-0.35, 0.85, dot(u2, ej_dir));
+					float f_ej1 = clamp(r * 52.0, 2.2, 5.2);
+					float f_ej2 = clamp(r * 98.0, 3.8, 8.8);
+					float tw = (ice_f.w - 0.5) * 0.34 * max(u - 0.96, 0.0);
+					vec2 u2_br = normalize(u2 + vec2(-u2.y, u2.x) * tw);
+					float ray_n1 = wvn3(vec3(u2_br * f_ej1, hh(c + 53.7 + off) * 37.0 + u * 0.52));
+					float ray_n2 = wvn3(vec3(u2_br * f_ej2, hh(c + 55.9 + off) * 47.0 + u * 0.78));
+					float ray_r1 = ice_ridge(ray_n1, 0.036);
+					float ray_r2 = ice_ridge(ray_n2, 0.042);
+					float lobe_gate = smoothstep(0.32, 0.76, ray_n1 * 0.58 + ice_f.w * 0.42);
+					float ej_env = smoothstep(0.94, 1.12, u) * (1.0 - smoothstep(1.22, 1.72 + lobe_gate * 0.28, u));
+					float braid = (ray_r1 * 0.50 + ray_r2 * 0.25 + ice_f.y * 0.25 - 0.44) * lobe_gate;
+					float collar_hummock = (ice_f.y - 0.46) * 0.45 + (ice_f.z - 0.46) * 0.35;
+					float sec_pit = -smoothstep(0.76, 0.92, ice_f.z * (0.45 + 0.55 * ray_n2)) * 0.040 * smoothstep(1.08, 1.26, u) * lobe_gate;
+					ch += ((braid * 0.056 * asym + collar_hummock * 0.036) * apron_k * (0.50 + 0.50 * rim_arc) + sec_pit * apron_k) * ej_env * safe_fade;
+
+					float fresh_ej = (tier == 1 ? 1.0 : (tier == 2 ? 0.52 : 0.42)) * (1.0 - smoothstep(0.10, 0.46, age));
+					if (fresh_ej > 0.01) {
+						float fine_streak = smoothstep(0.48, 0.88, ray_r1 * 0.55 + ray_r2 * 0.45) * (0.45 + 0.55 * lobe_gate);
+						float lobe_margin = smoothstep(0.38, 0.74, ray_n1) * (1.0 - smoothstep(1.14, 1.56 + ray_r1 * 0.42, u));
+						float ray_body = max(lobe_margin * 0.36, fine_streak * (1.0 - smoothstep(1.22, 2.02, u)));
+						float ej = fresh_ej * asym * ray_body * smoothstep(0.94, 1.07, u) * safe_fade;
+						ejecta += ej;
+						ch += ej * 0.038;
+					}
+				}
+
+				// Subtle broken concentric stress micro-grooves around larger complex basins
+				float basin_stress = (tier == 0 ? 1.0 : smoothstep(0.55, 0.92, size) * 0.65) * (1.0 - age * 0.40);
+				if (basin_stress > 0.01 && u > 1.08 && u < 1.82) {
+					float stress_env = smoothstep(1.08, 1.20, u) * (1.0 - smoothstep(1.58, 1.82, u));
+					float conc = ice_ridge(fract(u * 4.2 + (ice_f.x - 0.5) * 0.45 + hh(c + 73.1 + off)), 0.028);
+					float arc_gate = smoothstep(0.48, 0.78, ice_f.w * 0.65 + sc_n * 0.35);
+					ch += -smoothstep(0.68, 0.92, conc) * arc_gate * 0.042 * basin_stress * stress_env * safe_fade;
+				}
+
+				float tier_w = tier == 0 ? 1.05 : (tier == 1 ? 1.02 : 0.58);
+				float fresh_w = 1.0 - smoothstep(0.24, 0.56, age);
+				h_old += ch * tier_w * (1.0 - fresh_w);
+				h_young += ch * tier_w * fresh_w;
+			}
+		}
+	}
 }
 // turn v about the unit axis k by a (Rodrigues)
 vec3 about(vec3 v, vec3 k, float a) { return v * cos(a) + cross(k, v) * sin(a) + k * dot(k, v) * (1.0 - cos(a)); }
@@ -871,10 +1201,67 @@ void fragment() {
 		alb = mix(alb, mix(cc * 0.85, cb * 0.85, smoothstep(0.55, 0.85, blocks)), chaos * 0.7);
 		float frac = rg(q * 9.0 + 4.0, 4);
 		alb = mix(alb, cc, smoothstep(0.86, 0.96, frac) * 0.45);
-		float cr = craters(d, 10.0, 0.25) * 0.3;
-		alb *= 1.0 + cr * 0.2;
-		relief = 0.5 - band * 0.03 + (base - 0.5) * 0.2 - chaos * 0.1 + blocks * chaos * 0.12 + cr * 0.2;
-		ocean = 0.55 * (1.0 - band * 0.3) * (1.0 - chaos * 0.5);   // the glossy sheen on clean ice
+		// Issue 3458 (Neon run 3): smooth glacial plains, sinuous tectonic ice grooves/sulci crossing older eroded rims,
+		// and power-law irregular crater hierarchy (ancient relaxed basins, mixed-age medium craters with asymmetric
+		// frosty ejecta, and clustered micro-impacts), keeping the Nov 23 frosted palette, bands, chaos blocks and sheen.
+		float plains = smoothstep(0.57, 0.71, fb(q * 1.45 + 47.0, 4));
+		alb = mix(alb, mix(ca, cc, 0.14) * (0.95 + 0.06 * base), plains * 0.32 * (1.0 - chaos));
+		// Sinuous planetary ice rifts / double-ridge grooves (Europa/Ganymede sulci): zero-crossing of warped fBm always
+		// reaches 1.0 along continuous curved fault arcs so sculpted troughs and flanking frost ridges read cleanly in
+		// relief without painting dark crack lines; the independent belt envelope opens closed contours into natural arcs.
+		vec3 qw = q + (vec3(fb(q * 1.8 + 19.0, 3), fb(q * 1.8 + 37.0, 3), fb(q * 1.8 + 53.0, 3)) - 0.5) * 0.26;
+		float rv1 = 1.0 - abs(fb(qw * 2.3 + 11.0, 3) * 2.0 - 1.0);
+		float rv2 = 1.0 - abs(fb(qw * 4.5 + 29.0, 3) * 2.0 - 1.0);
+		float rift_env = smoothstep(0.36, 0.68, fb(q * 1.6 + 71.0, 3));
+		float rift_k = 0.12 + 0.88 * rift_env;
+		float rift_trough = (smoothstep(0.92, 0.992, rv1) * 0.85 + smoothstep(0.935, 0.995, rv2) * 0.48) * rift_k;
+		float rift_ridge = (smoothstep(0.83, 0.925, rv1) * (1.0 - smoothstep(0.925, 0.985, rv1)) * 0.70 + smoothstep(0.86, 0.94, rv2) * (1.0 - smoothstep(0.94, 0.99, rv2)) * 0.36) * rift_k;
+		float frac_groove = smoothstep(0.76, 0.90, frac);
+		alb = mix(alb, mix(cc * 0.92, ca * 0.88, 0.45), clamp(rift_trough * 0.24, 0.0, 0.26));
+		alb = mix(alb, mix(ca * 1.04, vec3(0.92, 0.95, 0.98), 0.35), clamp(rift_ridge * 0.22, 0.0, 0.22));
+		// Domain-warped, multi-rotated isotropic 3D fracture signals shared across all crater tiers (zero grid waffle)
+		vec3 qf1 = OCT_ROT * q;
+		vec3 qf2 = OCT_ROT * qf1;
+		vec3 qf3 = OCT_ROT * qf2;
+		vec3 fw = vec3(wvn3(qf1 * 18.0 + 5.3), wvn3(qf2 * 18.0 + 19.7), wvn3(qf3 * 18.0 + 37.1)) - 0.5;
+		vec3 fw2 = OCT_ROT * fw;
+		vec3 fw3 = OCT_ROT * fw2;
+		vec3 qfw1 = qf1 + fw * 0.032;
+		vec3 qfw2 = qf2 + fw2 * 0.022;
+		vec3 qfw3 = qf3 + fw3 * 0.015;
+		float fn_med = wvn3(qfw1 * 32.0 + 13.7) * 0.65 + wvn3(qfw2 * 62.0 + 21.3) * 0.35;
+		float fn_fine = wvn3(qfw2 * 64.0 + 29.3) * 0.60 + wvn3(qfw3 * 124.0 + 47.1) * 0.40;
+		float fn_micro = wvn3(qfw3 * 118.0 + 61.7) * 0.55 + wvn3(qfw1 * 168.0 + 83.9) * 0.45;
+		float fn_patch = wvn3(qfw1 * 48.0 + 71.9);
+		vec4 ice_f = vec4(
+			ice_ridge(fn_med, 0.028),
+			ice_ridge(fn_fine, 0.030),
+			ice_ridge(fn_micro, 0.036),
+			fn_patch
+		);
+		float cr_old = 0.0;
+		float cr_young = 0.0;
+		float ej = 0.0;
+		float rim_rough = 0.0;
+		craters_ice_tier(d, ice_f, 4.2, 0.22, 0.0, 0, cr_old, cr_young, ej, rim_rough);
+		craters_ice_tier(d, ice_f, 9.2, 0.48, 17.3, 1, cr_old, cr_young, ej, rim_rough);
+		craters_ice_tier(d, ice_f, 23.0, 0.56, 41.9, 2, cr_old, cr_young, ej, rim_rough);
+		float resurf = clamp(max(plains * 0.72, chaos * 0.85), 0.0, 1.0);
+		float rift_cut = clamp(rift_trough * 1.15 + frac_groove * 0.35, 0.0, 1.0);
+		float cr_old_mod = cr_old * (1.0 - resurf * 0.62) * (1.0 - rift_cut * 0.62);
+		float young_mask = clamp(abs(cr_young) * 2.4, 0.0, 1.0);
+		float rift_h = (-rift_trough * 0.13 + rift_ridge * 0.058 - frac_groove * 0.028) * (1.0 - young_mask * 0.85);
+		// Fine icy hummock relief on ancient cratered crust, smoothed away on resurfaced glacial plains
+		float crust_h = ((fb(q * 16.0 + 7.0, 3) - 0.5) * 0.040 + (ice_f.x - 0.46) * 0.014 + (ice_f.y - 0.46) * 0.010) * (1.0 - plains * 0.82);
+		float cr_sum = cr_old_mod + cr_young;
+		// Smooth C1 compression keeps deep overlapping crater-in-basin floors safely above 0.0 without flat clamping
+		float cr = cr_sum / (1.0 + abs(cr_sum) * 0.20);
+		alb *= 1.0 + clamp(cr, -0.75, 0.75) * 0.08;
+		float frost_crest = smoothstep(0.14, 0.42, cr) * rim_rough;
+		alb = mix(alb, mix(ca * 1.10, vec3(0.92, 0.95, 0.98), 0.38), clamp(frost_crest * 0.28, 0.0, 0.28));
+		alb = mix(alb, mix(ca * 1.12, vec3(0.94, 0.96, 0.99), 0.45), clamp(ej, 0.0, 1.0) * 0.48);
+		relief = 0.56 - band * 0.03 + (base - 0.5) * 0.18 * (1.0 - plains * 0.55) + crust_h - chaos * 0.1 + blocks * chaos * 0.12 + rift_h + cr * 0.42;
+		ocean = 0.55 * (1.0 - band * 0.3) * (1.0 - chaos * 0.5) * (1.0 + plains * 0.18) * (1.0 - clamp(ej, 0.0, 1.0) * 0.48) * (1.0 - clamp(rim_rough, 0.0, 1.0) * 0.32);   // glossy sheen damped on broken frost/ejecta
 	}
 	vec4 o;
 	if (pass_id == 2) {
