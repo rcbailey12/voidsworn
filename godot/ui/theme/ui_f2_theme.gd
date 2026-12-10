@@ -6,7 +6,6 @@ extends RefCounted
 ## zero script-level GPU statics (issue 1204 safe: textures are cached per Theme or per instance).
 
 const GS := preload("res://ui/theme/glass_shell.gd")
-const Kit := preload("res://ui/theme/orders_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
 const ART_DIR := "res://ui/theme/ui_f2/"
@@ -95,25 +94,25 @@ const ASSET_SPECS := {
 	"btn_primary_normal.png": {
 		"margins": [36.0, 12.0, 12.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [18.0, 8.0, 16.0, 8.0],
+		"pad": [28.0, 8.0, 18.0, 8.0],
 		"center": true,
 	},
 	"btn_primary_hover.png": {
 		"margins": [36.0, 12.0, 12.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [18.0, 8.0, 16.0, 8.0],
+		"pad": [28.0, 8.0, 18.0, 8.0],
 		"center": true,
 	},
 	"btn_primary_pressed.png": {
 		"margins": [36.0, 12.0, 12.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [18.0, 9.0, 16.0, 7.0],
+		"pad": [28.0, 9.0, 18.0, 7.0],
 		"center": true,
 	},
 	"btn_primary_disabled.png": {
 		"margins": [36.0, 12.0, 12.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [18.0, 8.0, 16.0, 8.0],
+		"pad": [28.0, 8.0, 18.0, 8.0],
 		"center": true,
 	},
 	"btn_secondary_normal.png": {
@@ -143,47 +142,47 @@ const ASSET_SPECS := {
 	"btn_cta_normal.png": {
 		"margins": [36.0, 14.0, 36.0, 14.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [24.0, 10.0, 24.0, 10.0],
+		"pad": [34.0, 10.0, 34.0, 10.0],
 		"center": true,
 	},
 	"btn_cta_hover.png": {
 		"margins": [36.0, 14.0, 36.0, 14.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [24.0, 10.0, 24.0, 10.0],
+		"pad": [34.0, 10.0, 34.0, 10.0],
 		"center": true,
 	},
 	"btn_cta_pressed.png": {
 		"margins": [36.0, 14.0, 36.0, 14.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [24.0, 11.0, 24.0, 9.0],
+		"pad": [34.0, 11.0, 34.0, 9.0],
 		"center": true,
 	},
 	"btn_cta_disabled.png": {
 		"margins": [36.0, 14.0, 36.0, 14.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
-		"pad": [24.0, 10.0, 24.0, 10.0],
+		"pad": [34.0, 10.0, 34.0, 10.0],
 		"center": true,
 	},
 	"tab_active_normal.png": {
-		"margins": [34.0, 12.0, 12.0, 12.0],
+		"margins": [16.0, 12.0, 16.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
 		"pad": [20.0, 8.0, 20.0, 8.0],
 		"center": true,
 	},
 	"tab_active_hover.png": {
-		"margins": [34.0, 12.0, 12.0, 12.0],
+		"margins": [16.0, 12.0, 16.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
 		"pad": [20.0, 8.0, 20.0, 8.0],
 		"center": true,
 	},
 	"tab_active_pressed.png": {
-		"margins": [34.0, 12.0, 12.0, 12.0],
+		"margins": [16.0, 12.0, 16.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
 		"pad": [20.0, 9.0, 20.0, 7.0],
 		"center": true,
 	},
 	"tab_active_disabled.png": {
-		"margins": [34.0, 12.0, 12.0, 12.0],
+		"margins": [16.0, 12.0, 16.0, 12.0],
 		"expand": [0.0, 0.0, 0.0, 0.0],
 		"pad": [20.0, 8.0, 20.0, 8.0],
 		"center": true,
@@ -422,6 +421,21 @@ static func build_theme(k := 1.0) -> Theme:
 	th.set_font_size("font_size", &"TooltipLabel", px(17.0, k))
 	th.set_color("font_color", &"TooltipLabel", TEXT_PRIMARY)
 
+	var edit_sb := trough_box(k, 12.0, 8.0, cache)
+	th.set_stylebox("normal", &"LineEdit", edit_sb)
+	th.set_stylebox("read_only", &"LineEdit", edit_sb)
+	th.set_stylebox("focus", &"LineEdit", focus_box(k, cache))
+	th.set_font("font", &"LineEdit", body_f)
+	th.set_font_size("font_size", &"LineEdit", px(18.0, k))
+	th.set_color("font_color", &"LineEdit", TEXT_PRIMARY)
+	th.set_color("font_placeholder_color", &"LineEdit", TEXT_MUTED)
+	th.set_color("caret_color", &"LineEdit", EMBER)
+
+	var sep := StyleBoxLine.new()
+	sep.color = STEEL_MUTED
+	sep.thickness = maxi(1, px(1.0, k))
+	th.set_stylebox("separator", &"HSeparator", sep)
+
 	var scroll_track := StyleBoxEmpty.new()
 	var scroll_grab := make_stylebox("btn_secondary_normal.png", k, 3.0, 6.0, cache)
 	var scroll_grab_hl := make_stylebox("btn_secondary_hover.png", k, 3.0, 6.0, cache)
@@ -507,7 +521,7 @@ static func style_button(
 			cue_role = "tab"
 		else:
 			cue_role = "quiet"
-	Kit.wire_sound(b, cue_role)
+	load("res://ui/theme/orders_kit.gd").wire_sound(b, cue_role)
 
 
 # WCAG 2.1 relative luminance and contrast ratio (RULEBOOK 9.4 >= 4.5:1 readability checks).

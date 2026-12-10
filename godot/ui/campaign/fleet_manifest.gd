@@ -3,6 +3,7 @@ extends Control
 # All changes still go through the campaign's existing equip, unequip and verb actions.
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const View = preload("res://campaign/campaign_view.gd")
 const Portrait = preload("res://ui/campaign/fleet_portrait.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
@@ -122,8 +123,9 @@ func build() -> void:
 	workspace = Control.new(); at(workspace, Rect2(middle_x, 216, middle_w, height - 330))
 	detail = Control.new(); at(detail, Rect2(sheet_x, 210, sheet_w, height - 330))
 	primary = link("", Rect2(sheet_x, height - 80, sheet_w, 56), done)
+	primary.theme_type_variation = UiF2.VAR_BTN_CTA
 	var boxes := GS.sheet_jump_boxes(k)
-	for style in boxes: primary.add_theme_stylebox_override(style, boxes[style])
+	for style in UiF2.BUTTON_STATES: primary.add_theme_stylebox_override(style, boxes[style])
 	var footer := HBoxContainer.new()
 	footer.mouse_filter = MOUSE_FILTER_IGNORE
 	primary.add_child(footer)

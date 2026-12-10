@@ -7,6 +7,7 @@ extends Control
 signal closed
 
 const GS := preload("res://ui/theme/glass_shell.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Portraits := preload("res://portraits/portraits.gd")
 const INK := GS.CAREER_INK
 const IRON := INK
@@ -54,22 +55,9 @@ func lbl(t: String, size := 17.0, col := BONE, f: Font = null, wrap := true) -> 
 func _btn(txt: String, cb: Callable, sel := false, action := false) -> Button:
 	var b := Button.new()
 	b.text = txt
-	b.focus_mode = Control.FOCUS_ALL
-	b.add_theme_font_override("font", semi)
-	b.add_theme_font_size_override("font_size", px(18))
-	b.add_theme_color_override("font_color", BONE if sel or action else BONE2)
-	b.add_theme_color_override("font_hover_color", GS.ON_EMBER if action else BONE)
-	b.add_theme_color_override("font_pressed_color", GS.ON_EMBER if action else BONE)
-	b.add_theme_color_override("font_hover_pressed_color", GS.ON_EMBER if action else BONE)
-	b.add_theme_color_override("font_focus_color", BONE)
-	var boxes := GS.sheet_jump_boxes(k) if action else GS.row_boxes(k, false, 0, 8)
-	for state in boxes:
-		if sel and not action:
-			boxes[state].border_color = BONE
-			boxes[state].border_width_bottom = maxi(1, px(1))
-		b.add_theme_stylebox_override(state, boxes[state])
-	b.add_theme_stylebox_override("focus", GS.ledger_focus(k))
-	GS.button_pointer(b)
+	var ui_role := "cta" if action else ("tab_active" if sel else "tab_inactive")
+	var sound_role := "back" if action else "tab"
+	UiF2.style_button(b, ui_role, k, 18.0, sound_role)
 	b.pressed.connect(cb)
 	return b
 

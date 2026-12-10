@@ -2,6 +2,7 @@ extends Control
 # DB1, The Ledger Page. Presentation only: the paid receipt remains the source.
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const ShipPortrait = preload("res://ui/campaign/ledger_ship.gd")
 const Killmail = preload("res://ui/campaign/killmail.gd")
@@ -357,13 +358,13 @@ func _build_heirs(x: float, w: float) -> void:
 	if current == "" and not ui._end_confirmed: note = "No priority admiral set. Confirm selection to continue."
 	words(note, Rect2(x, 823, w, 26), 17)
 	primary = Button.new(); primary.name = "ConfirmHeir"; primary.set_meta("end_primary", true)
-	var boxes := GS.sheet_jump_boxes(k)
-	for state in boxes: primary.add_theme_stylebox_override(state, boxes[state])
-	primary.add_theme_stylebox_override("focus", GS.ledger_focus(k))
+	primary.theme_type_variation = UiF2.VAR_BTN_CTA
+	var boxes := UiF2.button_boxes("cta", k)
+	for state in UiF2.BUTTON_STATES: primary.add_theme_stylebox_override(state, boxes[state])
 	GS.button_pointer(primary)
 	_at(primary, Rect2(x, 851, w, 56))
 	var label = "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
-	var action_words = words(label, Rect2(22, 0, w - 44, 56), 20, GS.TEXT, GS.sheet_medium(), primary)
+	var action_words = words(label, Rect2(34, 0, w - 68, 56), 20, GS.TEXT, GS.sheet_medium(), primary)
 	action_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	GS.bind_sheet_label(primary, action_words, GS.TEXT)
 	primary.pressed.connect(advance)
@@ -437,7 +438,7 @@ func open_detail(which: String) -> void:
 	if which == "hulls": ui._campaign_action("progTab", "variants"); return
 	overlay = Control.new(); overlay.name = "LedgerDetail"; overlay.set_anchors_preset(Control.PRESET_FULL_RECT); add_child(overlay)
 	var shade = ColorRect.new(); shade.color = Color(GS.INK, 0.96); shade.set_anchors_preset(Control.PRESET_FULL_RECT); overlay.add_child(shade)
-	var panel = PanelContainer.new(); panel.add_theme_stylebox_override("panel", GS.tip(k))
+	var panel = PanelContainer.new(); UiF2.style_panel(panel, UiF2.VAR_MODAL, k, 22.0, 18.0)
 	var panel_w := minf(width - 48, 1080)
 	var panel_h := minf(get_viewport_rect().size.y / k - 48, 860)
 	_at(panel, Rect2((width - panel_w) / 2, 24 if _compact else 110, panel_w, panel_h), overlay)
