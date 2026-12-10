@@ -1,5 +1,10 @@
 # Hegemony station kit: station_T2 production paint
 
+## Issue 2486: neutral station pilot
+
+Use [the neutral build sheet](NEUTRAL_BUILD.md) and `neutral_pilot.bat` for the neutral T2, outpost and broken ring. This is a
+scratch-only route. The old paint installer now forwards to the scratch checks. The legacy debris and shape-review routes below do not install this pilot.
+
 ## Issue 863: detached damage-side debris
 
 After installing the approved issue 975 run 3 paint, double-click `debris_run.bat` from the checkout. It builds the
@@ -22,44 +27,11 @@ vertical separation from fitted roster and boss hulls and verifies the PBR chann
 Review evidence and measured placement: `docs/shots/look_bench/station/debris_README.md`. The recipe entry is still
 `tools/recipe/stations/station_T2.json`; the station paint route and debris route can be reproduced separately.
 
-## Issue 975: production paint
+## Issue 975: installed baseline
 
-Issue 975 authorizes painting and installing the PR 700 shape approved by Ryan Nov 17. Double-click
-`tools/recipe/station_paint.bat` for the station adapter to recipe stages 5 to 7, two capture passes and the station-map
-frame gate. It retains every evaluated triangle and inside, preserves replaced T2 files, and changes no rules cells.
-The existing ship GLBs and import/cache files must first be present in this checkout, as for every PC look bench.
+The issue 975 export is the installed comparison baseline. Its five repeating Meridian tiles and private station finish are retired. `tools/recipe/station_paint.bat` now runs the neutral scratch check and does not install. The original report and pictures are under `docs/shots/look_bench/station/`.
 
-`production.py` uses the actual Hegemony faction stack and shared bake machinery for five 2048 PBR tile sets at a fixed
-two-unit repeat. It adds normal/roughness service covers, flush fasteners, vents and low-contrast stencils, and masks
-wear with rays against the real geometry and its bevel normals. `production_check.py` reads the exported GLB's PBR
-channels, vertex colours, triangle count, bounds, animation and UV areas independently. It compares those densities
-with the actual installed C15s_23 cruiser and rejects incomplete paint or lost geometry.
-
-Run 2's `production_finish.py` configures a privately loaded Hegemony stack with T2's accepted pale and warm-metal
-direction. It keeps ordered seams, blue hwin emission and no rust. The fleet stack is unchanged. Connected mesh
-islands receive stable panel tones, with a minority in blue; cavity rays, the retained bevels and world-space
-damaged-side soot supply wear. Fine directional residue also enters the albedo and roughness tiles. Existing
-window geometry takes reflective framed glazing with a room/sill mask in hwin emission, including the broad
-observation pane. Dark panels are more frequent toward the damaged side. The original 90 marker lights remain.
-Solar-cell glazing stays dark. Glass filters the hwin light blue without raising its original emission peak.
-The production export explicitly names `T2_geometry_wear` as `COLOR_0`. Blender's default material inference inserted
-a white `COLOR_0` and put the real wear in `COLOR_1`, which Godot does not multiply into the hull. The independent
-GLB check now rejects that white substitute; the actual run 1 GLB proves the rejection.
-
-`install.gd` writes a compressed, mipmapped station cache and reads it through the board's real prop loader.
-`production_capture.gd` loads that same cache, production lighting/camera and real ShipView cruiser; its closest
-comparisons put the cruiser at the same camera depth as the inspected fitting. `production_pictures.py` produces
-1920 x 720 crops without resizing their native 1920 x 1080 pixels, plus 1280 x 720 camera 170/60 concept comparisons.
-Every review picture carries its stage, source revision and provenance sidecar. The frame gate takes a solo GPU claim
-and requires three 1080p frame and 4K GPU medians below 12.5 ms on the actual 20-ship station-map scene.
-
-Production output: the checkout's parent `issue-975/shots` folder, lane B in this run. Scratch logs and native source captures: TEMP.
-The default recipe entry is `tools/recipe/stations/station_T2.json`. Do not pass it to the ship hardpoint export.
-After a capture interruption, `STATION_START_STAGE=7` resumes from the painted export. The independent check first
-requires its baked source hashes to match the current production, design, faction and shared paint files.
-Shape review scripts below remain for reproducing PR 700. Their preview palette is not the production paint.
-Run 1's five stamped pictures are retained under `docs/shots/look_bench/station/run1`. The compositor puts each
-beside its run 2 counterpart, preserving native close pixels, camera settings, revision stamps and the concept views.
+The station and yard outside metal is painted by the ships' stage 5 bake (`kits/shared/paint_stack.py` through `kits/shared/prop_finish.py`, neutral stack `kits/neutral/stack.py`, issue 2924 run 7). The modelled insides keep the interior kit trim. The stage 5 check measures the visible steel, and the export check reads back the same maps and fitted anchors. Run 6 in issue 2924 uses the joint Board capture described in the [neutral build sheet](NEUTRAL_BUILD.md).
 
 ## PR 700 shape review route
 
@@ -131,9 +103,7 @@ station from this kit instead of a shrunken T2; the big 19-hex cluster keeps T2 
 Outpost row).
 - `outpost.py`: the shape. Four stacked drums, two docking arms, one dish tower, two radiators, emergency lights, all
   from `parts.py` and the Hegemony stack. Pictures only (`--out DIR`).
-- `outpost_production.py`: T2's paint route on that shape: production.py's masks, glass and wear, at T2's kit-to-world
-  factor, with T2's own painted tiles read from the installed station_T2.glb (`--t2-glb`). Writes station_outpost.glb.
-  Its own tile bake (no `--t2-glb`) goes through the newer shared paint stack and is not the accepted T2 look.
+- `neutral_bake.py` paints the outpost with the same neutral profiles as T2, using the original kit-to-world scale.
 - `outpost_install.gd`: caches gen/ships/station_outpost.scn and reads back the two small spots (they must pick it) and
   the big one (it must keep T2). a4_props.station() uses the outpost for any cluster under 19 hexes once it exists.
 - The PC job (build, install, look bench props capture, nothing published) is OPUS1791_OUTPOST_<letter>.bat on the board.

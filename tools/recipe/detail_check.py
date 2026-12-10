@@ -37,6 +37,7 @@ FLOORS = {
                                                               # 0.59/0.030/0.013
 }
 DEFAULT = dict(FLOORS['hegemony'])                            # a faction with no accepted new-format ship: the Navy floor
+FLOORS['neutral'] = dict(FLOORS['hegemony'])                  # stations and yards hold the Meridian bar
 KEYS = ('normal', 'albedo', 'rough')
 # Every atlas is measured at this size, whatever the bake's own (a box downsample), so the numbers and the floors mean the
 # same detail at any bake resolution. Nov 20: the same round 10 paint measured 0.063 albedo contrast at the cloud's 1024
@@ -169,16 +170,17 @@ def skin_texels(cell, res, info=None):
             continue
         uv = np.zeros(len(me.loops) * 2, dtype=np.float32)
         me.uv_layers.active.data.foreach_get('uv', uv)
-        tris.append((atlas, uv.reshape(-1, 2)[li].reshape(nt, 3, 2)[keep].astype(np.float64), ln[keep] / 2.0))
+        tris.append((atlas, uv.reshape(-1, 2)[li].reshape(nt, 3, 2)[keep].astype(np.float64),
+                     ln[keep] / 2.0, bool(o.get('detail_wrap_uv'))))
     if info is not None:
         info.update(triangles=seen, covered=hidden)
-    total = sum(float(a.sum()) for _, _, a in tris)
+    total = sum(float(a.sum()) for _, _, a, _ in tris)
     out = {}
     if total <= 0:
         return out
     rng = np.random.default_rng(1517)
     per = SAMPLES / total
-    for atlas, t, area in tris:
+    for atlas, t, area, wrap in tris:
         n = np.maximum(1, np.round(area * per)).astype(np.int64)
         which = np.repeat(np.arange(len(t)), n)
         r1, r2 = rng.random(len(which)), rng.random(len(which))
@@ -186,6 +188,8 @@ def skin_texels(cell, res, info=None):
         r1[flip], r2[flip] = 1 - r1[flip], 1 - r2[flip]
         tt = t[which]
         p = tt[:, 0] + (tt[:, 1] - tt[:, 0]) * r1[:, None] + (tt[:, 2] - tt[:, 0]) * r2[:, None]
+        if wrap:  # Sample the repeating trim as the material does, after interpolation.
+            p %= 1.0
         col = np.clip((p[:, 0] * res).astype(np.int64), 0, res - 1)
         row = np.clip(((1.0 - p[:, 1]) * res).astype(np.int64), 0, res - 1)
         w = np.bincount(row * res + col, weights=(area / n)[which], minlength=res * res).reshape(res, res)
@@ -197,7 +201,7 @@ class MissingMap(Exception):
     """a map of an atlas with visible skin on it is missing: the check fails rather than measure the rest alone"""
 
 
-def measure(job, cell, r=3, masks=None):
+def measure(job, cell, r=3, masks=None, weights_out=None):
     """the three numbers over the skin, each texel weighted by the visible area it carries. masks: {atlas: weight array
     REF x REF} instead of the open blend's UVs (the
     self-test's fixtures); without either, outside Blender, every texel of the atlas counts. An atlas with visible skin
@@ -212,6 +216,8 @@ def measure(job, cell, r=3, masks=None):
             inside = False
         cover = {}
         texel_idx = skin_texels(cell, REF, cover) if inside else None
+        if weights_out is not None and texel_idx:
+            np.savez_compressed(weights_out, **texel_idx)
     else:
         inside, texel_idx, cover = 'mask', None, {}
     sums = dict(normal=[], albedo=[], lum=[], rough=[], w=[])
@@ -312,7 +318,7 @@ def detail_line(text):
     return None
 
 
-def main(job, cell, ship_json, masks=None):
+def main(job, cell, ship_json, masks=None, weights_out=None):
     try:
         with open(ship_json, encoding='utf-8') as f:
             ship = json.load(f)
@@ -321,7 +327,7 @@ def main(job, cell, ship_json, masks=None):
         return 1
     floors, opt, problem = floors_for(ship)
     try:
-        m = measure(job, cell, masks=masks)
+        m = measure(job, cell, masks=masks, weights_out=weights_out)
     except MissingMap as e:     # never excused by an opt-out: the check could not see the whole skin
         m, problem = None, 'a map is missing (%s)' % e
     rec = dict(faction=ship.get('faction'), floors=floors, opt_out=opt, problem=problem, measured=m)
@@ -353,4 +359,8 @@ def main(job, cell, ship_json, masks=None):
 
 if __name__ == '__main__':
     args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
+    if args[:1] == ['--station']:
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'blender', 'kits', 'hegemony_station'))
+        from neutral_checks import detail
+        sys.exit(detail(args[1]))
     sys.exit(main(*args[:3]))
