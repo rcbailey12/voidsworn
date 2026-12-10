@@ -4910,6 +4910,148 @@ static func _section_frame(n: Vector3, u: Vector3, v: Vector3) -> Vector4:
 	return Vector4(t.x, t.y, t.z, -1.0 if n.cross(t).dot(v) < 0.0 else 1.0)
 
 
+# Issue 3599: compute scalar-double longest-edge residual-cancelled UVs for sub-texel and
+# extreme-aspect slivers so 32-bit PackedVector2Array storage keeps ~15 digits of along-edge
+# apex precision (exact double-precision stretch ~1.000000). A bounded 5-entry 1-ULP parity
+# tie-break resolves float32 subtraction ties on 1-ULP triangles without moving away from
+# exact isometry or running on normal slivers.
+static func _section_sliver_uvs(va: Vector3, vb: Vector3, vc: Vector3, ref_n: Vector3, scale: float, out_uv: PackedVector2Array) -> Vector3:
+	var ax: float = float(va.x)
+	var ay: float = float(va.y)
+	var az: float = float(va.z)
+	var bx: float = float(vb.x)
+	var by: float = float(vb.y)
+	var bz: float = float(vb.z)
+	var cx: float = float(vc.x)
+	var cy: float = float(vc.y)
+	var cz: float = float(vc.z)
+	var abx: float = bx - ax
+	var aby: float = by - ay
+	var abz: float = bz - az
+	var acx: float = cx - ax
+	var acy: float = cy - ay
+	var acz: float = cz - az
+	var bcx: float = cx - bx
+	var bcy: float = cy - by
+	var bcz: float = cz - bz
+	var d_ab2: float = abx * abx + aby * aby + abz * abz
+	var d_ac2: float = acx * acx + acy * acy + acz * acz
+	var d_bc2: float = bcx * bcx + bcy * bcy + bcz * bcz
+	var k0: int = 0
+	var k1: int = 1
+	var k2: int = 2
+	var e1x: float = abx
+	var e1y: float = aby
+	var e1z: float = abz
+	var e2x: float = acx
+	var e2y: float = acy
+	var e2z: float = acz
+	var max_e2: float = d_ab2
+	if d_bc2 > max_e2 and d_bc2 >= d_ac2:
+		k0 = 1
+		k1 = 2
+		k2 = 0
+		e1x = bcx
+		e1y = bcy
+		e1z = bcz
+		e2x = -abx
+		e2y = -aby
+		e2z = -abz
+		max_e2 = d_bc2
+	elif d_ac2 > max_e2:
+		k0 = 2
+		k1 = 0
+		k2 = 1
+		e1x = -acx
+		e1y = -acy
+		e1z = -acz
+		e2x = -bcx
+		e2y = -bcy
+		e2z = -bcz
+		max_e2 = d_ac2
+	if max_e2 <= 1e-60:
+		out_uv[0] = Vector2.ZERO
+		out_uv[1] = Vector2.ZERO
+		out_uv[2] = Vector2.ZERO
+		return Vector3.ZERO
+	var run: float = sqrt(max_e2)
+	var ux: float = e1x / run
+	var uy: float = e1y / run
+	var uz: float = e1z / run
+	var d0: float = e2x * ux + e2y * uy + e2z * uz
+	var d1: float = run - d0
+	var alpha: float = d0 / run
+	var rx: float = e1y * e2z - e1z * e2y
+	var ry: float = e1z * e2x - e1x * e2z
+	var rz: float = e1x * e2y - e1y * e2x
+	var rise: float = sqrt(rx * rx + ry * ry + rz * rz) / run
+	var sign_h: float = 1.0 if (rx * float(ref_n.x) + ry * float(ref_n.y) + rz * float(ref_n.z)) >= 0.0 else -1.0
+	var v_apex: float = sign_h * rise * scale
+	var base_uv0: Vector2 = Vector2(-d0 * scale, 0.0)
+	var base_uv1: Vector2 = Vector2(d1 * scale, 0.0)
+	var u0_f32: float = float(base_uv0.x)
+	var u1_f32: float = float(base_uv1.x)
+	var u_apex0: float = (u1_f32 - u0_f32) * alpha + u0_f32
+	var base_uv2: Vector2 = Vector2(u_apex0, v_apex)
+	out_uv[k0] = base_uv0
+	out_uv[k1] = base_uv1
+	out_uv[k2] = base_uv2
+	var ab32: Vector3 = vb - va
+	var ac32: Vector3 = vc - va
+	var area32: float = ab32.cross(ac32).length()
+	if area32 <= 1e-12 or scale <= 0.0:
+		return Vector3(ux, uy, uz)
+	var run32: float = ab32.length()
+	var rise32: float = area32 / run32
+	var inv_run32: float = 1.0 / run32
+	var proj32: float = ac32.dot(ab32 / run32)
+	# 0.75 * 2^-23 lies strictly inside [0.75, 1.5) ULPs for every normal float32 mantissa in [1, 2).
+	var step0: float = absf(u0_f32) * 8.940696716308594e-8
+	var step1: float = absf(u1_f32) * 8.940696716308594e-8
+	var best_r: float = INF
+	var best_uv0: Vector2 = base_uv0
+	var best_uv1: Vector2 = base_uv1
+	var best_uv2: Vector2 = base_uv2
+	for step: int in 5:
+		var cand_uv0: Vector2 = base_uv0
+		var cand_uv1: Vector2 = base_uv1
+		var cand_uv2: Vector2 = base_uv2
+		if step > 0:
+			var s0: float = 0.0
+			var s1: float = 0.0
+			if step == 1: s1 = 1.0
+			elif step == 2: s0 = 1.0
+			elif step == 3: s1 = -1.0
+			else: s0 = -1.0
+			cand_uv0 = Vector2(u0_f32 + s0 * step0, 0.0)
+			cand_uv1 = Vector2(u1_f32 + s1 * step1, 0.0)
+			var cl: float = -float(cand_uv0.x)
+			var cr: float = float(cand_uv1.x)
+			var ca: float = (cl + cr) * alpha - cl
+			cand_uv2 = Vector2(ca, v_apex)
+			out_uv[k0] = cand_uv0
+			out_uv[k1] = cand_uv1
+			out_uv[k2] = cand_uv2
+		var sv: Vector2 = (out_uv[1] - out_uv[0]) * inv_run32
+		var tv: Vector2 = ((out_uv[2] - out_uv[0]) - sv * proj32) / rise32
+		var det: float = absf(sv.cross(tv))
+		var sum_sq: float = sv.length_squared() + tv.length_squared()
+		var best_sq: float = 0.5 * (sum_sq + sqrt(maxf(0.0, sum_sq * sum_sq - 4.0 * det * det)))
+		var worst: float = det / sqrt(maxf(best_sq, 1e-24))
+		var ratio: float = sqrt(maxf(best_sq, 0.0)) / maxf(worst, 1e-24)
+		if is_finite(worst) and worst >= scale * 0.5 and ratio < best_r:
+			best_r = ratio
+			best_uv0 = cand_uv0
+			best_uv1 = cand_uv1
+			best_uv2 = cand_uv2
+			if best_r <= 1.15 and worst >= scale * 0.90:
+				break
+	out_uv[k0] = best_uv0
+	out_uv[k1] = best_uv1
+	out_uv[k2] = best_uv2
+	return Vector3(ux, uy, uz)
+
+
 static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact := false) -> void:
 	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
@@ -4917,6 +5059,7 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact
 	var tangents := PackedFloat32Array()
 	uv.resize(verts.size())
 	tangents.resize(verts.size() * 4)
+	var sliver_uv := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 	for i in range(0, verts.size(), 3):
 		if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
 		var axes := _section_chart(normals[i])
@@ -4927,8 +5070,6 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact
 		var origin := Vector3.ZERO
 		var phase := Vector2.ZERO
 		var local_frame := false
-		var sliver_uv1 := Vector2.ZERO
-		var sliver_uv2 := Vector2.ZERO
 		if exact:
 			u = u.slide(normals[i]).normalized()
 			v = normals[i].cross(u)
@@ -4939,27 +5080,22 @@ static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact
 			var cross_v := ab.cross(ac)
 			var area_sq := cross_v.length_squared()
 			# Issue 3599: center phase in [-0.5, 0.5) on normal triangles, and project sub-texel or
-			# extreme-aspect slivers onto an edge-aligned orthonormal 2D frame so diagonal long runs
-			# never cancel the short altitude in float32 UV storage.
+			# extreme-aspect slivers onto a scalar-double longest-edge residual-cancelled UV frame so
+			# diagonal long runs never cancel the short altitude or introduce along-edge shear.
 			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8 and area_sq >= max_edge_sq * max_edge_sq * 1e-8:
 				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
 			else:
 				local_frame = true
-				var run := ab.length()
-				if run > 1e-30:
-					u = ab / run
+				var sliver_u: Vector3 = _section_sliver_uvs(origin, verts[i + 1], verts[i + 2], normals[i], scale, sliver_uv)
+				if sliver_u.length_squared() > 0.5:
+					u = sliver_u
 					var vn := normals[i].cross(u)
 					if vn.length_squared() > 1e-12: v = vn.normalized()
-					var rise := cross_v.length() / run
-					var sign_h := 1.0 if cross_v.dot(normals[i]) >= 0.0 else -1.0
-					sliver_uv1 = Vector2(run * scale, 0.0)
-					var rate := sliver_uv1 * (1.0 / run)
-					sliver_uv2 = Vector2((rate * ac.dot(u)).x, sign_h * rise * scale)
 		var t := _section_frame(normals[i], v.cross(normals[i]) * signf(v.cross(normals[i]).dot(u)), v)
 		if local_frame:
-			uv[i] = Vector2.ZERO
-			uv[i + 1] = sliver_uv1
-			uv[i + 2] = sliver_uv2
+			uv[i] = sliver_uv[0]
+			uv[i + 1] = sliver_uv[1]
+			uv[i + 2] = sliver_uv[2]
 			for j in range(i, i + 3):
 				for k in 4: tangents[j * 4 + k] = t[k]
 		else:
@@ -4988,6 +5124,7 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 	normals.resize(verts.size())
 	uv.resize(verts.size())
 	tangents.resize(verts.size() * 4)
+	var sliver_uv := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 	for i in range(0, indices.size(), 3):
 		if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return false
 		var ia := indices[i]
@@ -5025,8 +5162,6 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 			v = (ac * ub.x - ab * uc.x) * signf(det)
 		var phase := Vector2.ZERO
 		var local_frame := false
-		var sliver_uv1 := Vector2.ZERO
-		var sliver_uv2 := Vector2.ZERO
 		if exact and chart:
 			var origin := verts[ia]
 			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (ac - ab).length_squared()))
@@ -5036,16 +5171,11 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
 			else:
 				local_frame = true
-				var run := ab.length()
-				if run > 1e-30:
-					u = ab / run
+				var sliver_u: Vector3 = _section_sliver_uvs(origin, verts[ib], verts[ic], n, scale, sliver_uv)
+				if sliver_u.length_squared() > 0.5:
+					u = sliver_u
 					var vn := n.cross(u)
 					if vn.length_squared() > 1e-12: v = vn.normalized()
-					var rise := cross_v.length() / run
-					var sign_h := 1.0 if cross_v.dot(n) >= 0.0 else -1.0
-					sliver_uv1 = Vector2(run * scale, 0.0)
-					var rate := sliver_uv1 * (1.0 / run)
-					sliver_uv2 = Vector2((rate * ac.dot(u)).x, sign_h * rise * scale)
 		for j in range(i, i + 3):
 			var id := indices[j]
 			var p := verts[id]
@@ -5055,8 +5185,7 @@ static func _section_room_charts(arr: Array, scale: float, project: bool, abort:
 			verts.append(p)
 			normals.append(nn)
 			if local_frame:
-				var corner := j - i
-				uv.append(Vector2.ZERO if corner == 0 else (sliver_uv1 if corner == 1 else sliver_uv2))
+				uv.append(sliver_uv[j - i])
 			else:
 				var q := p - verts[ia]
 				var projected_uv := Vector2(q.dot(u), q.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])
