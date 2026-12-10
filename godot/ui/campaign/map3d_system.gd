@@ -82,7 +82,7 @@ func approach_sky(env: Environment) -> void:
 	m.set_shader_parameter("lamp", PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]))
 
 func sky_direction(cam: Camera3D, env: Environment) -> void:
-	if env == null or env.sky == null or not (env.sky.sky_material is ShaderMaterial):
+	if not is_instance_valid(cam) or env == null or env.sky == null or not (env.sky.sky_material is ShaderMaterial):
 		return
 	(env.sky.sky_material as ShaderMaterial).set_shader_parameter("map_sun_dir", (sun_pos - cam.global_position).normalized())
 

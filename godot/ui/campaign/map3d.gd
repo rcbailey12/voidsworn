@@ -344,7 +344,7 @@ func _build(sig: String) -> void:
 	props = Props.new(sys); _spinners.clear(); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
-	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null else ("low" if quality == "low" else "max")
+	var bake_quality := str(shell.settings.get("quality", "max")) if shell != null and "settings" in shell else ("low" if quality == "low" else "max")
 	var r_motion := _reduce_motion()
 	var r_flashing := _reduce_flashing()
 	# Issue 3114: share the live SKY-C battle sky (RGBA16F/RGBA8 shared sector bake, P1 galaxy, ST-B stars,
@@ -359,6 +359,9 @@ func _build(sig: String) -> void:
 		"reduce_motion": r_motion,
 		"reduce_flashing": r_flashing,
 	})
+	# Match flagship_podium.gd: scale star angular size to the 36-degree map lens at the map caller so world.gd keeps battle px untouched.
+	if env.sky != null and env.sky.sky_material is ShaderMaterial and is_instance_valid(cam) and cam.fov > 0.0:
+		(env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(cam.fov) / 1080.0)
 	env.background_energy_multiplier = BACKDROP_K
 	sys.sector_world = sector_world
 	var hs = sys.hollow_sun(root3, SUN_R, {

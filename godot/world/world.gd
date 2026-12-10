@@ -624,8 +624,6 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 		_sky_mat.set_shader_parameter("neb_gain", 0.0 if deep_region else float(opts.get("neb_gain", 1.0)))
 		if deep_region:
 			_sky_mat.set_shader_parameter("star_k", float(_sky_mat.get_shader_parameter("star_k")) * 0.67)
-		if fov > 0.0:
-			_sky_mat.set_shader_parameter("px", deg_to_rad(fov) / 1080.0)
 	if env != null and opts.has("backdrop_k"):
 		env.background_energy_multiplier = float(opts["backdrop_k"])
 	if bool(opts.get("prime_planet", true)):
