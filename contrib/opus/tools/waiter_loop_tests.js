@@ -4,9 +4,11 @@
 // PC SAFETY: uses ONLY an isolated TEMP root with PC_RUNNER_TEST=1 and PC_GPU_MODE=none;
 // never reads or writes live queue/, tools_live/, board/, or running waiters.
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { PassThrough } = require('node:stream');
 const { spawn } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -549,10 +551,14 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'waiter-loop-3517-'));
 // Loads tools/pc/waiter_loop.ps1 -Library ONCE per suite run instead of cold-starting
 // PowerShell ~39 times for non-CLI fixture registration. Every real CLI -Add / -Once /
 // -Cancel / -List contract test still spawns a fresh CLI process via runWaiter().
-let batchWorkerState = null;
+// Fail-closed protocol: every request carries a monotonic positive integer reqId that the
+// worker echoes on its __BATCH_ADD_RESP__ line. On timeout, unexpected exit, or missing /
+// mismatched reqId, the worker is retired (handlers disconnected, pipes destroyed, child
+// killed, batchWorker cleared) BEFORE pumping the next queued request on a fresh worker.
+let batchWorkerScriptPath = null;
 
-function ensureBatchAddWorker() {
-  if (batchWorkerState) return batchWorkerState.readyPromise;
+function ensureBatchWorkerScript() {
+  if (batchWorkerScriptPath && fs.existsSync(batchWorkerScriptPath)) return batchWorkerScriptPath;
   const scriptPath = path.join(tmpRoot, 'batch_add_worker.ps1');
   // Parameter names MUST NOT shadow waiter_loop.ps1 top-level param names ($PcRoot, $NowUtc) when dot-sourced.
   fs.writeFileSync(scriptPath, [
@@ -568,8 +574,12 @@ function ensureBatchAddWorker() {
     '  $line = $inReader.ReadLine()',
     '  if ($null -eq $line) { break }',
     '  if ([string]::IsNullOrWhiteSpace($line)) { continue }',
+    '  $reqId = $null',
     '  try {',
     '    $req = ConvertFrom-JsonStrict -Text $line -Context "batch_add_worker_req"',
+    '    if (-not $req.Contains("reqId") -or $null -eq $req["reqId"]) { throw "reqId is required" }',
+    '    $reqId = [int64]$req["reqId"]',
+    '    if ($reqId -le 0) { throw "reqId must be a positive integer" }',
     '    $targetRoot = [string]$req["root"]',
     '    $targetNow = if ($req.Contains("nowUtc")) { [string]$req["nowUtc"] } else { "" }',
     '    if ([string]::IsNullOrWhiteSpace($targetRoot)) { throw "TargetRoot is required" }',
@@ -581,18 +591,23 @@ function ensureBatchAddWorker() {
     '      $spec = ConvertFrom-JsonStrict -Text $raw -Context $spStr',
     '      $null = Add-Waiter -Spec $spec -Cfg $cfg',
     '    }',
-    '    $outWriter.WriteLine("__BATCH_ADD_RESP__:" + (([ordered]@{ ok = $true }) | ConvertTo-Json -Compress))',
+    '    $outWriter.WriteLine("__BATCH_ADD_RESP__:" + (([ordered]@{ reqId = $reqId; ok = $true }) | ConvertTo-Json -Compress))',
     '  } catch {',
     '    $errMsg = ($_.Exception.Message -replace "[\\r\\n]+", " ")',
-    '    $outWriter.WriteLine("__BATCH_ADD_RESP__:" + (([ordered]@{ ok = $false; error = $errMsg }) | ConvertTo-Json -Compress))',
+    '    $outWriter.WriteLine("__BATCH_ADD_RESP__:" + (([ordered]@{ reqId = $reqId; ok = $false; error = $errMsg }) | ConvertTo-Json -Compress))',
     '  }',
     '}',
   ].join('\r\n') + '\r\n', 'utf8');
+  batchWorkerScriptPath = scriptPath;
+  return scriptPath;
+}
 
+function spawnDefaultBatchAddWorker() {
+  const scriptPath = ensureBatchWorkerScript();
   const psArgs = ['-NoProfile', '-NonInteractive'];
   if (IS_WIN) psArgs.push('-ExecutionPolicy', 'Bypass');
   psArgs.push('-File', scriptPath, '-WaiterPs1', WAITER_PS1);
-  const child = spawn(PS_EXE, psArgs, {
+  return spawn(PS_EXE, psArgs, {
     cwd: tmpRoot,
     env: {
       ...process.env,
@@ -604,137 +619,369 @@ function ensureBatchAddWorker() {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+}
 
-  const state = {
-    child,
-    buf: '',
-    stderr: '',
-    closed: false,
-    pending: null,
-    queue: Promise.resolve(),
-    readyPromise: null,
-  };
+function createBatchAddWorkerPool(opts = {}) {
+  const spawnWorker = opts.spawnWorker || spawnDefaultBatchAddWorker;
+  const defaultReadyTimeoutMs = Number.isFinite(opts.readyTimeoutMs) ? opts.readyTimeoutMs : 120000;
+  const defaultRequestTimeoutMs = Number.isFinite(opts.requestTimeoutMs) ? opts.requestTimeoutMs : 120000;
+  const retireGraceMs = Number.isFinite(opts.retireGraceMs) ? opts.retireGraceMs : 3000;
 
-  let resolveReady;
-  let rejectReady;
-  state.readyPromise = new Promise((resolve, reject) => {
-    resolveReady = resolve;
-    rejectReady = reject;
-  });
+  let batchWorker = null;
+  let poolQueue = Promise.resolve();
+  let nextReqId = 0;
+  let nextWorkerId = 0;
+  const retiringWorkers = new Set();
 
-  const readyTimer = setTimeout(() => {
-    if (rejectReady) {
-      const rj = rejectReady;
-      resolveReady = null;
-      rejectReady = null;
-      rj(new Error('batch_add_worker timed out waiting for READY; stderr=' + state.stderr));
+  function detachListeners(state) {
+    if (state.child.stdout && state.onStdout) {
+      state.child.stdout.off('data', state.onStdout);
+      state.onStdout = null;
     }
-  }, 120000);
-
-  const failPending = (err) => {
-    if (rejectReady) {
-      clearTimeout(readyTimer);
-      const rj = rejectReady;
-      resolveReady = null;
-      rejectReady = null;
-      rj(err);
+    if (state.child.stderr && state.onStderr) {
+      state.child.stderr.off('data', state.onStderr);
+      state.onStderr = null;
     }
+    if (state.child.stdin && state.onStdinError) {
+      state.child.stdin.off('error', state.onStdinError);
+      state.onStdinError = null;
+    }
+    if (state.onError) {
+      state.child.off('error', state.onError);
+      state.onError = null;
+    }
+    if (state.onClose) {
+      state.child.off('close', state.onClose);
+      state.onClose = null;
+    }
+    // Keep harmless no-op error listeners so post-retirement kill/destroy cannot raise uncaught errors.
+    if (!state.errorMuted) {
+      state.errorMuted = true;
+      state.child.on('error', () => {});
+      if (state.child.stdin) state.child.stdin.on('error', () => {});
+      if (state.child.stdout) state.child.stdout.on('error', () => {});
+      if (state.child.stderr) state.child.stderr.on('error', () => {});
+    }
+  }
+
+  function retireWorker(state, err) {
+    if (!state) return Promise.resolve();
+    if (state.retirePromise) return state.retirePromise;
+
+    state.retired = true;
+    state.closed = true;
+    if (batchWorker === state) {
+      batchWorker = null;
+    }
+
+    // Disconnect stdout/stderr/lifecycle handlers synchronously before killing or yielding.
+    detachListeners(state);
+
+    let pendingRejectReady = null;
+    if (state.rejectReady) {
+      clearTimeout(state.readyTimer);
+      pendingRejectReady = state.rejectReady;
+      state.resolveReady = null;
+      state.rejectReady = null;
+    }
+
+    let pendingReq = null;
     if (state.pending) {
-      const p = state.pending;
+      pendingReq = state.pending;
       state.pending = null;
-      clearTimeout(p.timer);
-      p.reject(err);
+      clearTimeout(pendingReq.timer);
     }
-  };
 
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    state.buf += chunk;
-    let nl;
-    while ((nl = state.buf.indexOf('\n')) !== -1) {
-      const line = state.buf.slice(0, nl).replace(/\r$/, '');
-      state.buf = state.buf.slice(nl + 1);
-      if (line === '__BATCH_ADD_READY__' && resolveReady) {
-        clearTimeout(readyTimer);
-        const rs = resolveReady;
-        resolveReady = null;
-        rejectReady = null;
-        rs(state);
-      } else if (line.startsWith('__BATCH_ADD_RESP__:') && state.pending) {
+    try { if (state.child.stdin) state.child.stdin.destroy(); } catch {}
+    try { if (state.child.stdout) state.child.stdout.destroy(); } catch {}
+    try { if (state.child.stderr) state.child.stderr.destroy(); } catch {}
+
+    const alreadyDead = state.exited || state.child.exitCode != null || state.child.signalCode != null;
+    if (!alreadyDead) {
+      try { state.child.kill('SIGKILL'); } catch {}
+    }
+
+    const canWaitExit = !state.exited
+      && state.child.exitCode == null
+      && state.child.signalCode == null
+      && state.child.pid !== undefined;
+
+    const waitForTermination = canWaitExit
+      ? new Promise((resolve) => {
+          const grace = setTimeout(resolve, retireGraceMs);
+          state.exitPromise.then(() => {
+            clearTimeout(grace);
+            resolve();
+          });
+        })
+      : Promise.resolve();
+
+    const finalErr = err || new Error('batch_add_worker retired');
+    const p = waitForTermination.then(() => {
+      if (pendingRejectReady) pendingRejectReady(finalErr);
+      if (pendingReq) pendingReq.reject(finalErr);
+    });
+
+    state.retirePromise = p;
+    retiringWorkers.add(p);
+    p.finally(() => { retiringWorkers.delete(p); });
+    return p;
+  }
+
+  function ensureWorker() {
+    if (batchWorker && !batchWorker.retired && !batchWorker.closed) {
+      return batchWorker.readyPromise;
+    }
+
+    const child = spawnWorker();
+    let resolveExit;
+    const exitPromise = new Promise((resolve) => { resolveExit = resolve; });
+
+    const state = {
+      id: ++nextWorkerId,
+      child,
+      buf: '',
+      stderr: '',
+      closed: false,
+      retired: false,
+      exited: false,
+      exitCode: null,
+      signalCode: null,
+      errorMuted: false,
+      pending: null,
+      readyPromise: null,
+      resolveReady: null,
+      rejectReady: null,
+      readyTimer: null,
+      retirePromise: null,
+      exitPromise,
+      onStdout: null,
+      onStderr: null,
+      onStdinError: null,
+      onError: null,
+      onClose: null,
+    };
+
+    const markExited = (code, signal) => {
+      if (state.exited) return;
+      state.exited = true;
+      state.exitCode = code;
+      state.signalCode = signal;
+      resolveExit();
+    };
+    child.once('exit', (code, signal) => markExited(code, signal));
+    child.once('close', (code, signal) => markExited(code, signal));
+
+    state.readyPromise = new Promise((resolve, reject) => {
+      state.resolveReady = resolve;
+      state.rejectReady = reject;
+    });
+
+    state.readyTimer = setTimeout(() => {
+      if (state.retired || !state.rejectReady) return;
+      const err = new Error(`batch_add_worker timed out waiting for READY after ${defaultReadyTimeoutMs} ms; stderr=${state.stderr}`);
+      err.code = 'ETIMEDOUT';
+      retireWorker(state, err);
+    }, defaultReadyTimeoutMs);
+
+    state.onStdout = (chunk) => {
+      if (state.retired) return;
+      state.buf += chunk;
+      let nl;
+      while (!state.retired && (nl = state.buf.indexOf('\n')) !== -1) {
+        const line = state.buf.slice(0, nl).replace(/\r$/, '');
+        state.buf = state.buf.slice(nl + 1);
+        if (line === '__BATCH_ADD_READY__' && state.resolveReady) {
+          clearTimeout(state.readyTimer);
+          const rs = state.resolveReady;
+          state.resolveReady = null;
+          state.rejectReady = null;
+          rs(state);
+        } else if (line.startsWith('__BATCH_ADD_RESP__:')) {
+          const payload = line.slice('__BATCH_ADD_RESP__:'.length);
+          if (!state.pending) {
+            retireWorker(state, new Error(`batch_add_worker protocol error: unsolicited response with no pending request: ${payload}`));
+            return;
+          }
+          let parsed;
+          try {
+            parsed = JSON.parse(payload);
+          } catch (parseErr) {
+            retireWorker(state, new Error(`batch_add_worker protocol error: invalid JSON response for reqId=${state.pending.reqId}: ${parseErr.message}`));
+            return;
+          }
+          if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(parsed.reqId) || parsed.reqId !== state.pending.reqId) {
+            const gotId = (parsed && typeof parsed === 'object') ? JSON.stringify(parsed.reqId) : String(parsed);
+            retireWorker(state, new Error(`batch_add_worker protocol error: response reqId mismatch (expected ${state.pending.reqId}, got ${gotId})`));
+            return;
+          }
+          const p = state.pending;
+          state.pending = null;
+          clearTimeout(p.timer);
+          if (parsed.ok === true) {
+            p.resolve({ status: 0, stdout: payload, stderr: '', out: payload });
+          } else {
+            const msg = (parsed.error !== undefined && parsed.error !== null) ? String(parsed.error) : payload;
+            p.resolve({ status: 1, stdout: '', stderr: msg, out: msg });
+          }
+        }
+      }
+    };
+
+    state.onStderr = (chunk) => {
+      if (state.retired) return;
+      state.stderr += chunk;
+    };
+
+    state.onStdinError = (err) => {
+      if (state.retired) return;
+      retireWorker(state, new Error(`batch_add_worker stdin error: ${err.message}`));
+    };
+
+    state.onError = (err) => {
+      if (state.child.pid === undefined) markExited(null, null);
+      if (state.retired) return;
+      retireWorker(state, err);
+    };
+
+    state.onClose = (code, signal) => {
+      markExited(code, signal);
+      if (state.retired) return;
+      retireWorker(state, new Error(`batch_add_worker exited unexpectedly (code=${code}, signal=${signal}): ${state.stderr}`));
+    };
+
+    if (child.stdout) {
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', state.onStdout);
+    }
+    if (child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', state.onStderr);
+    }
+    if (child.stdin) {
+      child.stdin.on('error', state.onStdinError);
+    }
+    child.on('error', state.onError);
+    child.on('close', state.onClose);
+
+    batchWorker = state;
+    return state.readyPromise;
+  }
+
+  function sendOnWorker(state, targetRoot, specPaths, nowUtc, reqOpts = {}) {
+    return new Promise((resolve, reject) => {
+      if (state.retired || state.closed) {
+        reject(new Error('batch_add_worker is already retired or closed'));
+        return;
+      }
+      if (state.pending) {
+        reject(new Error('batch_add_worker already has an in-flight request'));
+        return;
+      }
+      const reqId = ++nextReqId;
+      const effectiveTimeoutMs = Number.isFinite(reqOpts.timeoutMs) ? reqOpts.timeoutMs : defaultRequestTimeoutMs;
+      const pendingEntry = {
+        reqId,
+        timer: null,
+        resolve,
+        reject,
+      };
+      pendingEntry.timer = setTimeout(() => {
+        if (state.retired || state.pending !== pendingEntry) return;
+        const timeoutErr = new Error(`batch_add_worker request #${reqId} timed out after ${effectiveTimeoutMs} ms for ${targetRoot}`);
+        timeoutErr.code = 'ETIMEDOUT';
+        retireWorker(state, timeoutErr);
+      }, effectiveTimeoutMs);
+      state.pending = pendingEntry;
+
+      const wireLine = JSON.stringify({ reqId, root: targetRoot, specs: specPaths, nowUtc: nowUtc || '' }) + '\n';
+      try {
+        state.child.stdin.write(wireLine, 'utf8', (writeErr) => {
+          if (writeErr && !state.retired && state.pending === pendingEntry) {
+            retireWorker(state, new Error(`batch_add_worker stdin write failed for reqId=${reqId}: ${writeErr.message}`));
+          }
+        });
+      } catch (writeErr) {
+        retireWorker(state, new Error(`batch_add_worker stdin write threw for reqId=${reqId}: ${writeErr.message}`));
+      }
+    });
+  }
+
+  function request(targetRoot, specPaths, nowUtc = '', reqOpts = {}) {
+    const runOne = async () => {
+      if (retiringWorkers.size > 0) {
+        await Promise.allSettled(Array.from(retiringWorkers));
+      }
+      let state = await ensureWorker();
+      if (state.retired || state.closed) {
+        if (retiringWorkers.size > 0) {
+          await Promise.allSettled(Array.from(retiringWorkers));
+        }
+        state = await ensureWorker();
+      }
+      return sendOnWorker(state, targetRoot, specPaths, nowUtc, reqOpts);
+    };
+    const next = poolQueue.then(runOne, runOne);
+    poolQueue = next.catch(() => {});
+    return next;
+  }
+
+  async function close() {
+    const state = batchWorker;
+    batchWorker = null;
+    if (state && !state.retired && !state.closed) {
+      state.retired = true;
+      state.closed = true;
+      detachListeners(state);
+      if (state.rejectReady) {
+        clearTimeout(state.readyTimer);
+        const rj = state.rejectReady;
+        state.resolveReady = null;
+        state.rejectReady = null;
+        rj(new Error('batch_add_worker closed before READY'));
+      }
+      if (state.pending) {
         const p = state.pending;
         state.pending = null;
         clearTimeout(p.timer);
-        p.resolve(line.slice('__BATCH_ADD_RESP__:'.length));
+        p.reject(new Error('batch_add_worker closed while request pending'));
       }
+      await new Promise((resolve) => {
+        if (state.exited || state.child.exitCode != null || state.child.signalCode != null || state.child.pid === undefined) {
+          resolve();
+          return;
+        }
+        const timer = setTimeout(() => {
+          try { state.child.kill('SIGKILL'); } catch {}
+          const killGrace = setTimeout(resolve, 1000);
+          state.exitPromise.then(() => {
+            clearTimeout(killGrace);
+            resolve();
+          });
+        }, 5000);
+        state.exitPromise.then(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+        try { if (state.child.stdin) state.child.stdin.end(); } catch {}
+      });
     }
-  });
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk) => { state.stderr += chunk; });
-  child.on('error', (err) => {
-    state.closed = true;
-    failPending(err);
-  });
-  child.on('close', (code, signal) => {
-    state.closed = true;
-    failPending(new Error(`batch_add_worker exited unexpectedly (code=${code}, signal=${signal}): ${state.stderr}`));
-  });
+    if (retiringWorkers.size > 0) {
+      await Promise.allSettled(Array.from(retiringWorkers));
+    }
+  }
 
-  batchWorkerState = state;
-  return state.readyPromise;
+  return { request, close };
 }
 
-async function runBatchAddRequest(targetRoot, specPaths, nowUtc = '') {
-  const state = await ensureBatchAddWorker();
-  const runOne = () => new Promise((resolve, reject) => {
-    if (state.closed) {
-      reject(new Error('batch_add_worker is already closed'));
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (state.pending) {
-        state.pending = null;
-        reject(new Error(`batch_add_worker request timed out after 120000 ms for ${targetRoot}`));
-      }
-    }, 120000);
-    state.pending = {
-      timer,
-      resolve: (payload) => {
-        try {
-          const parsed = JSON.parse(payload);
-          if (parsed && parsed.ok) {
-            resolve({ status: 0, stdout: payload, stderr: '', out: payload });
-          } else {
-            const msg = (parsed && parsed.error) ? String(parsed.error) : payload;
-            resolve({ status: 1, stdout: '', stderr: msg, out: msg });
-          }
-        } catch (err) {
-          reject(err);
-        }
-      },
-      reject,
-    };
-    state.child.stdin.write(JSON.stringify({ root: targetRoot, specs: specPaths, nowUtc: nowUtc || '' }) + '\n', 'utf8');
-  });
-  const next = state.queue.then(runOne, runOne);
-  state.queue = next.catch(() => {});
-  return next;
+const defaultBatchWorkerPool = createBatchAddWorkerPool();
+
+async function runBatchAddRequest(targetRoot, specPaths, nowUtc = '', reqOpts = {}) {
+  return defaultBatchWorkerPool.request(targetRoot, specPaths, nowUtc, reqOpts);
 }
 
 async function closeBatchAddWorker() {
-  const state = batchWorkerState;
-  batchWorkerState = null;
-  if (!state || state.closed) return;
-  await new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      try { state.child.kill('SIGKILL'); } catch {}
-      resolve();
-    }, 5000);
-    state.child.once('close', () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    try { state.child.stdin.end(); } catch {}
-  });
+  return defaultBatchWorkerPool.close();
 }
 
 async function main() {
@@ -5344,6 +5591,319 @@ try {
       assert.equal(stderrLines[0].includes(tc.expectEsc), true, `4 (${tc.name}): embedded newline must be escaped as ${tc.expectEsc}, got: ${stderrLines[0]}`);
     }
   }, 10);
+
+  // ------------------------------------------------------------------ 27. Artoo PR #3547 test-driver regression: batch_add_worker timeout retirement + reqId correlation
+  check('Artoo PR #3547 test-driver: batch_add_worker fails closed on timeout/reqId mismatch, retires child before queued successor, and never leaks stale replies', async () => {
+    const regDir = path.join(tmpRoot, 'batch-worker-timeout-reg');
+    fs.mkdirSync(regDir, { recursive: true });
+    const stubScript = path.join(regDir, 'stub_batch_worker.js');
+    fs.writeFileSync(stubScript, `'use strict';
+const fs = require('node:fs');
+const workerNum = Number(process.env.STUB_WORKER_NUM || '0');
+const mode = String(process.env.STUB_MODE || 'normal');
+const sentinelPath = process.env.STUB_SENTINEL || '';
+const logPath = process.env.STUB_IN_LOG || '';
+
+process.stdout.write('__BATCH_ADD_READY__\\n');
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  let nl;
+  while ((nl = buf.indexOf('\\n')) !== -1) {
+    const line = buf.slice(0, nl).replace(/\\r$/, '');
+    buf = buf.slice(nl + 1);
+    if (!line.trim()) continue;
+    const req = JSON.parse(line);
+    if (logPath) {
+      fs.appendFileSync(logPath, JSON.stringify({ workerNum, pid: process.pid, reqId: req.reqId, root: req.root }) + '\\n', 'utf8');
+    }
+    if (mode === 'delay_on_target' && req.root === 'delay_A') {
+      setTimeout(() => {
+        if (sentinelPath) fs.writeFileSync(sentinelPath, 'LEAKED:' + req.reqId, 'utf8');
+        process.stdout.write('__BATCH_ADD_RESP__:' + JSON.stringify({
+          reqId: req.reqId,
+          ok: true,
+          workerNum,
+          pid: process.pid,
+          tag: 'STALE_DELAYED_A',
+        }) + '\\n');
+      }, 10000);
+      return;
+    }
+    if (mode === 'wrong_reqid') {
+      process.stdout.write('__BATCH_ADD_RESP__:' + JSON.stringify({
+        reqId: req.reqId + 999,
+        ok: true,
+        workerNum,
+        pid: process.pid,
+        tag: 'WRONG_REQID',
+      }) + '\\n');
+      continue;
+    }
+    if (mode === 'missing_reqid') {
+      process.stdout.write('__BATCH_ADD_RESP__:' + JSON.stringify({
+        ok: true,
+        workerNum,
+        pid: process.pid,
+        tag: 'MISSING_REQID',
+      }) + '\\n');
+      continue;
+    }
+    process.stdout.write('__BATCH_ADD_RESP__:' + JSON.stringify({
+      reqId: req.reqId,
+      ok: true,
+      workerNum,
+      pid: process.pid,
+      tag: 'FRESH_OK_' + req.root,
+    }) + '\\n');
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`, 'utf8');
+
+    function trackSpawned(modes, opts = {}) {
+      const spawned = [];
+      const spawnWorker = () => {
+        const idx = spawned.length;
+        const mode = modes[Math.min(idx, modes.length - 1)];
+        const child = spawn(process.execPath, [stubScript], {
+          cwd: regDir,
+          env: {
+            ...process.env,
+            STUB_WORKER_NUM: String(idx + 1),
+            STUB_MODE: mode,
+            STUB_SENTINEL: opts.sentinelPath || '',
+            STUB_IN_LOG: opts.logPath || '',
+          },
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        const rec = { num: idx + 1, mode, child, pid: child.pid, exited: false };
+        child.once('exit', () => { rec.exited = true; });
+        spawned.push(rec);
+        return child;
+      };
+      return { spawned, spawnWorker };
+    }
+
+    // ---- 1. Real OS child process: delayed A times out -> worker #1 killed -> queued B runs on fresh worker #2 ----
+    const sentinel1 = path.join(regDir, 'delayed_a_sentinel.txt');
+    const log1 = path.join(regDir, 'stub_in_log1.ndjson');
+    const t1 = trackSpawned(['delay_on_target', 'normal'], { sentinelPath: sentinel1, logPath: log1 });
+    const pool1 = createBatchAddWorkerPool({ spawnWorker: t1.spawnWorker, readyTimeoutMs: 15000, requestTimeoutMs: 15000 });
+    try {
+      const warmRes = await pool1.request('warmup_1', [], '');
+      assert.equal(warmRes.status, 0, warmRes.out);
+      const warmJson = JSON.parse(warmRes.stdout);
+      assert.equal(warmJson.reqId, 1, '1: warmup request must receive reqId 1');
+      assert.equal(warmJson.workerNum, 1, '1: warmup request must run on worker #1');
+      assert.equal(t1.spawned.length, 1);
+
+      // Queue B immediately behind A while A is in-flight and will time out.
+      const pA = pool1.request('delay_A', ['a.json'], '', { timeoutMs: 250 });
+      const pB = pool1.request('fresh_B', ['b.json'], '', { timeoutMs: 15000 });
+      const [resA, resB] = await Promise.allSettled([pA, pB]);
+
+      assert.equal(resA.status, 'rejected', '1: timed-out request A must reject');
+      assert.equal(resA.reason && resA.reason.code, 'ETIMEDOUT', '1: request A error must have ETIMEDOUT code');
+      assert.match(String(resA.reason && resA.reason.message), /timed out/i, '1: request A error must mention timeout');
+
+      assert.equal(t1.spawned.length, 2, '1: queued request B must spawn a fresh worker #2 after worker #1 times out');
+      assert.notEqual(t1.spawned[0].pid, t1.spawned[1].pid, '1: worker #2 must have a distinct OS PID from retired worker #1');
+      assert.equal(t1.spawned[0].exited, true, '1: timed-out worker #1 must have exited before B completed');
+      assert.equal(t1.spawned[0].child.killed, true, '1: timed-out worker #1 must have been killed');
+      assert.equal(fs.existsSync(sentinel1), false, '1: killed worker #1 must never survive to write its delayed reply');
+
+      assert.equal(resB.status, 'fulfilled', '1: queued request B must succeed on fresh worker #2');
+      assert.equal(resB.value.status, 0, resB.value.out);
+      const jsonB = JSON.parse(resB.value.stdout);
+      assert.equal(jsonB.reqId, 3, '1: reqId must remain monotonic across worker replacement');
+      assert.equal(jsonB.ok, true);
+      assert.equal(jsonB.workerNum, 2, '1: request B must be served by fresh worker #2');
+      assert.equal(jsonB.pid, t1.spawned[1].pid, '1: request B response PID must match worker #2');
+      assert.equal(jsonB.tag, 'FRESH_OK_fresh_B', '1: request B must receive its own response, never stale A output');
+
+      // Follow-up request C should reuse healthy worker #2.
+      const resC = await pool1.request('reuse_C', ['c.json'], '');
+      assert.equal(resC.status, 0, resC.out);
+      const jsonC = JSON.parse(resC.stdout);
+      assert.equal(t1.spawned.length, 2, '1: healthy worker #2 must be reused for request C');
+      assert.equal(jsonC.reqId, 4);
+      assert.equal(jsonC.workerNum, 2);
+      assert.equal(jsonC.tag, 'FRESH_OK_reuse_C');
+
+      const logEntries = fs.readFileSync(log1, 'utf8').trim().split(/\r?\n/).map(l => JSON.parse(l));
+      const w1Logs = logEntries.filter(e => e.workerNum === 1);
+      const w2Logs = logEntries.filter(e => e.workerNum === 2);
+      assert.equal(w1Logs.some(e => e.root === 'fresh_B' || e.root === 'reuse_C'), false, '1: retired worker #1 must never receive B or C');
+      assert.deepEqual(w2Logs.map(e => ({ reqId: e.reqId, root: e.root })), [
+        { reqId: 3, root: 'fresh_B' },
+        { reqId: 4, root: 'reuse_C' },
+      ]);
+    } finally {
+      await pool1.close();
+    }
+
+    // ---- 2. Deterministic in-memory stream test: late delayed stdout emitted AFTER timeout never leaks into B ----
+    const events = [];
+    const fakeWorkers = [];
+    const pool2 = createBatchAddWorkerPool({
+      readyTimeoutMs: 5000,
+      requestTimeoutMs: 5000,
+      spawnWorker: () => {
+        const num = fakeWorkers.length + 1;
+        const fake = new EventEmitter();
+        fake.pid = 90000 + num;
+        fake.exitCode = null;
+        fake.signalCode = null;
+        fake.killed = false;
+        fake.stdin = new PassThrough();
+        fake.stdout = new PassThrough();
+        fake.stderr = new PassThrough();
+        fake.received = [];
+        fake.stdoutListenersAtKill = null;
+        fake.stderrListenersAtKill = null;
+        fake.kill = () => {
+          fake.killed = true;
+          events.push(`w${num}_killed`);
+          fake.stdoutListenersAtKill = fake.stdout.listenerCount('data');
+          fake.stderrListenersAtKill = fake.stderr.listenerCount('data');
+          setTimeout(() => {
+            if (num === 1) {
+              // Simulate a delayed reply flushing onto w1 stdout AFTER timeout and kill.
+              events.push('w1_late_stdout_before_exit');
+              fake.stdout.emit('data', '__BATCH_ADD_RESP__:' + JSON.stringify({ reqId: 1, ok: true, tag: 'LATE_A_LEAK' }) + '\n');
+              fake.stdout.emit('data', '__BATCH_ADD_RESP__:' + JSON.stringify({ reqId: 2, ok: true, tag: 'LATE_FORGED_B_LEAK' }) + '\n');
+            }
+            fake.signalCode = 'SIGKILL';
+            events.push(`w${num}_exited`);
+            fake.emit('exit', null, 'SIGKILL');
+            fake.emit('close', null, 'SIGKILL');
+          }, 15);
+          return true;
+        };
+
+        events.push(`w${num}_spawned`);
+        let inBuf = '';
+        fake.stdin.setEncoding('utf8');
+        fake.stdin.on('data', (chunk) => {
+          inBuf += chunk;
+          let nl;
+          while ((nl = inBuf.indexOf('\n')) !== -1) {
+            const line = inBuf.slice(0, nl).replace(/\r$/, '');
+            inBuf = inBuf.slice(nl + 1);
+            if (!line.trim()) continue;
+            const req = JSON.parse(line);
+            fake.received.push(req);
+            if (num === 1) {
+              events.push('w1_received_A');
+              // Deliberately do not reply before A's timeout fires.
+            } else {
+              events.push('w2_received_B');
+              // Even while B is actively pending on w2, emit another late data chunk on w1 stdout.
+              setTimeout(() => {
+                fakeWorkers[0].stdout.emit('data', '__BATCH_ADD_RESP__:' + JSON.stringify({ reqId: req.reqId, ok: true, tag: 'LATE_CROSS_WORKER_LEAK' }) + '\n');
+                events.push('w2_reply_B');
+                fake.stdout.write('__BATCH_ADD_RESP__:' + JSON.stringify({ reqId: req.reqId, ok: true, tag: 'CLEAN_B_ON_W2' }) + '\n');
+              }, 15);
+            }
+          }
+        });
+        fake.stdin.on('end', () => {
+          if (fake.exitCode === null && fake.signalCode === null) {
+            fake.exitCode = 0;
+            fake.emit('exit', 0, null);
+            fake.emit('close', 0, null);
+          }
+        });
+
+        setImmediate(() => {
+          fake.stdout.write('__BATCH_ADD_READY__\n');
+        });
+        fakeWorkers.push(fake);
+        return fake;
+      },
+    });
+    try {
+      const pA2 = pool2.request('stall_A', ['a.json'], '', { timeoutMs: 40 });
+      const pB2 = pool2.request('queued_B', ['b.json'], '', { timeoutMs: 5000 });
+      const [resA2, resB2] = await Promise.allSettled([pA2, pB2]);
+
+      assert.equal(resA2.status, 'rejected', '2: stalled A must reject on timeout');
+      assert.equal(resA2.reason && resA2.reason.code, 'ETIMEDOUT');
+      assert.equal(resB2.status, 'fulfilled', '2: queued B must succeed on fresh w2');
+      assert.equal(resB2.value.status, 0);
+      const parsedB2 = JSON.parse(resB2.value.stdout);
+      assert.equal(parsedB2.reqId, 2);
+      assert.equal(parsedB2.tag, 'CLEAN_B_ON_W2', '2: late stdout from retired w1 must never leak into B');
+      assert.equal(fakeWorkers.length, 2);
+      assert.equal(fakeWorkers[0].stdoutListenersAtKill, 0, '2: w1 stdout listener must be detached before kill');
+      assert.equal(fakeWorkers[0].stderrListenersAtKill, 0, '2: w1 stderr listener must be detached before kill');
+      assert.equal(fakeWorkers[0].received.length, 1);
+      assert.equal(fakeWorkers[0].received[0].root, 'stall_A');
+      assert.equal(fakeWorkers[1].received.length, 1);
+      assert.equal(fakeWorkers[1].received[0].root, 'queued_B');
+
+      const idxKill = events.indexOf('w1_killed');
+      const idxExit = events.indexOf('w1_exited');
+      const idxW2Spawn = events.indexOf('w2_spawned');
+      assert.equal(idxKill !== -1 && idxExit !== -1 && idxW2Spawn !== -1, true, '2: missing lifecycle events: ' + events.join(','));
+      assert.equal(idxKill < idxExit && idxExit < idxW2Spawn, true, '2: w1 must be retired, killed, and exited BEFORE w2 spawns: ' + events.join(' -> '));
+    } finally {
+      await pool2.close();
+    }
+
+    // ---- 3. Defense-in-depth reqId validation: mismatched & missing reqId reject, retire worker, and recover cleanly ----
+    for (const badCase of [
+      { mode: 'wrong_reqid', nextRoot: 'after_mismatch' },
+      { mode: 'missing_reqid', nextRoot: 'after_missing' },
+    ]) {
+      const t3 = trackSpawned([badCase.mode, 'normal']);
+      const pool3 = createBatchAddWorkerPool({ spawnWorker: t3.spawnWorker, readyTimeoutMs: 15000, requestTimeoutMs: 15000 });
+      try {
+        const pBad = pool3.request('bad_req', [], '');
+        const pGood = pool3.request(badCase.nextRoot, [], '');
+        const [rBad, rGood] = await Promise.allSettled([pBad, pGood]);
+
+        assert.equal(rBad.status, 'rejected', `3 (${badCase.mode}): bad reqId response must fail closed`);
+        assert.match(String(rBad.reason && rBad.reason.message), /reqId mismatch/i, `3 (${badCase.mode}): error must report reqId mismatch`);
+        assert.equal(t3.spawned.length, 2, `3 (${badCase.mode}): misbehaving worker must be retired before successor`);
+        assert.equal(t3.spawned[0].exited, true, `3 (${badCase.mode}): retired worker #1 must have exited`);
+
+        assert.equal(rGood.status, 'fulfilled', `3 (${badCase.mode}): queued successor must succeed on fresh worker`);
+        assert.equal(rGood.value.status, 0);
+        const goodJson = JSON.parse(rGood.value.stdout);
+        assert.equal(goodJson.reqId, 2);
+        assert.equal(goodJson.workerNum, 2);
+        assert.equal(goodJson.tag, 'FRESH_OK_' + badCase.nextRoot);
+      } finally {
+        await pool3.close();
+      }
+    }
+
+    // ---- 4. Real PowerShell batch_add_worker.ps1 echoes strictly monotonic reqId on both ok and error responses ----
+    const fxPs = createFixture(tmpRoot, 'batch-worker-reqid-ps');
+    const psOk1 = await runBatchAddRequest(fxPs.vt, [], '');
+    assert.equal(psOk1.status, 0, psOk1.out);
+    const psJson1 = JSON.parse(psOk1.stdout);
+    assert.equal(Number.isSafeInteger(psJson1.reqId) && psJson1.reqId > 0, true, '4: real PS worker must echo positive integer reqId');
+    assert.equal(psJson1.ok, true);
+
+    const psOk2 = await runBatchAddRequest(fxPs.vt, [], '');
+    assert.equal(psOk2.status, 0, psOk2.out);
+    const psJson2 = JSON.parse(psOk2.stdout);
+    assert.equal(psJson2.reqId > psJson1.reqId, true, '4: real PS worker reqId must strictly increase');
+
+    const psErr = await runBatchAddRequest(fxPs.vt, [path.join(fxPs.dir, 'nonexistent_spec_3547.json')], '');
+    assert.equal(psErr.status, 1, '4: real PS worker error branch must echo matching reqId and resolve status 1 without crashing worker');
+    assert.match(psErr.out, /nonexistent_spec_3547|Could not find|does not exist/i);
+
+    const psOk3 = await runBatchAddRequest(fxPs.vt, [], '');
+    assert.equal(psOk3.status, 0, psOk3.out);
+    const psJson3 = JSON.parse(psOk3.stdout);
+    assert.equal(psJson3.reqId > psJson2.reqId, true, '4: real PS worker must stay healthy after normal spec error');
+  }, 1);
   ({ passed, failed } = await runRegisteredTests());
 } finally {
   await closeBatchAddWorker();
