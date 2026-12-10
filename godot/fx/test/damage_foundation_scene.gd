@@ -473,30 +473,40 @@ func _live_wreck_skin_matches_pieces(wreck: Dictionary, pieces: Array, label: St
 			"%s: live WreckHull piece %d surface count matches expected pieces (%d vs %d)" % [label, pi, live_surf_count, surfs.size()])
 		var count := mini(live_surf_count, surfs.size())
 		for si in count:
-			if not bool(surfs[si].get("skin", false)):
-				continue
+			var is_skin := bool(surfs[si].get("skin", false))
 			var arr := am.surface_get_arrays(si)
 			if arr.is_empty() or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
 				_check(false, "%s: live WreckHull piece %d surf %d returned invalid vertex arrays" % [label, pi, si])
 				continue
 			var cpu_arr: Array = surfs[si]["arrays"]
 			var cpu_v: PackedVector3Array = cpu_arr[Mesh.ARRAY_VERTEX]
-			var cpu_idx: PackedInt32Array = cpu_arr[Mesh.ARRAY_INDEX]
+			var cpu_idx: Variant = cpu_arr[Mesh.ARRAY_INDEX]
 			var live_v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var live_idx: Variant = arr[Mesh.ARRAY_INDEX]
 			var same_count := live_v.size() == cpu_v.size()
-			var same_idx := live_idx is PackedInt32Array and (live_idx as PackedInt32Array) == cpu_idx
-			_check(same_count and same_idx,
-				"%s: live WreckHull piece %d surf %d topology matches wounded piece (verts %d vs %d)" % [label, pi, si, live_v.size(), cpu_v.size()])
+			var cpu_has_idx := cpu_idx is PackedInt32Array and not (cpu_idx as PackedInt32Array).is_empty()
+			var live_has_idx := live_idx is PackedInt32Array and not (live_idx as PackedInt32Array).is_empty()
+			var same_idx := (cpu_has_idx == live_has_idx) and (not cpu_has_idx or (live_idx as PackedInt32Array) == (cpu_idx as PackedInt32Array))
+			var surf_err := 0.0
 			if same_count:
 				for k in live_v.size():
-					max_vertex_err = maxf(max_vertex_err, live_v[k].distance_to(cpu_v[k]))
-			matched_surfs += 1
-			if live_idx is PackedInt32Array and not (live_idx as PackedInt32Array).is_empty():
-				for k in (live_idx as PackedInt32Array):
-					out.append(live_v[k])
-			else:
-				out.append_array(live_v)
+					surf_err = maxf(surf_err, live_v[k].distance_to(cpu_v[k]))
+				max_vertex_err = maxf(max_vertex_err, surf_err)
+			var surf_matches := same_count and same_idx and surf_err <= 0.005
+			_check(surf_matches,
+				"%s: live WreckHull piece %d surf %d (%s) matches expected piece (verts %d vs %d, idx_ok=%s, err=%.5f)" % [
+					label, pi, si, "skin" if is_skin else "interior", live_v.size(), cpu_v.size(), str(same_idx), surf_err])
+			if is_skin:
+				matched_surfs += 1
+			# Always include live skin triangles in the wound-ray test; keep matching authored interior geometry
+			# out of the skin-ray test, but feed any mismatched non-skin replacement triangles into it so a
+			# wound-sealing edit in a non-skin slot cannot evade ray occlusion.
+			if is_skin or not surf_matches:
+				if live_has_idx:
+					for k in (live_idx as PackedInt32Array):
+						out.append(live_v[k])
+				else:
+					out.append_array(live_v)
 		for extra_si in range(surfs.size(), live_surf_count):
 			var extra_arr := am.surface_get_arrays(extra_si)
 			if extra_arr.is_empty() or not (extra_arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):

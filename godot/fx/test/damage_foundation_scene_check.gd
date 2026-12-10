@@ -189,7 +189,68 @@ func _verify_strict_live_wreck_guards(scene: Node) -> void:
 	_check(int(scene.failures) > 0, "strict live wreck guard rejects extra unexpected live WreckHull surface")
 	_check(faces_extra.size() == 9, "strict live wreck guard includes extra live surface triangles in ray-check faces (got %d verts)" % faces_extra.size())
 
+	# Case 3 (Codex r2 regression): Same-count replacement inside an expected non-skin slot with an otherwise
+	# unobstructed ray MUST fail guard AND feed the blocking triangle into _ray_passes_open_wound, while matching
+	# authored interior geometry stays out of the skin-ray test.
+	var open_skin_arr := []
+	open_skin_arr.resize(Mesh.ARRAY_MAX)
+	open_skin_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(3.0, -1.0, 0.0), Vector3(4.0, -1.0, 0.0), Vector3(3.5, 1.0, 0.0),
+	])
+	open_skin_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var interior_arr := []
+	interior_arr.resize(Mesh.ARRAY_MAX)
+	interior_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-0.5, -0.5, 0.0), Vector3(0.5, -0.5, 0.0), Vector3(0.0, 0.5, 0.0),
+	])
+	interior_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var shifted_interior_arr := []
+	shifted_interior_arr.resize(Mesh.ARRAY_MAX)
+	shifted_interior_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-0.6, -0.6, 0.02), Vector3(0.6, -0.6, 0.02), Vector3(0.0, 0.6, 0.02),
+	])
+	shifted_interior_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var hole = scene.BREACH.Ent.new()
+	hole.c = Vector3.ZERO
+	hole.n = Vector3(0.0, 0.0, 1.0)
+	hole.R = 0.6
+	hole.cut = 0.4
+	var pieces_ns := [
+		{"surfs": [{"skin": true, "arrays": open_skin_arr}, {"skin": false, "arrays": interior_arr}]},
+	]
+	var n_match := Node3D.new()
+	n_match.set_meta("piece_i", 0)
+	var mi_match := MeshInstance3D.new()
+	mi_match.name = "WreckHull"
+	var m_match := ArrayMesh.new()
+	m_match.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, open_skin_arr)
+	m_match.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, interior_arr)
+	mi_match.mesh = m_match
+	n_match.add_child(mi_match)
+	scene.failures = 0
+	var faces_match: PackedVector3Array = scene._live_wreck_skin_matches_pieces({"nodes": [n_match]}, pieces_ns, "guard_matching_interior")
+	_check(int(scene.failures) == 0, "matching authored non-skin surface passes strict guard (failures=%d)" % int(scene.failures))
+	_check(faces_match.size() == 3, "matching authored non-skin surface stays out of skin-ray faces (got %d verts)" % faces_match.size())
+	_check(scene._ray_passes_open_wound(faces_match, hole), "open wound ray passes when authored non-skin surface matches expected output")
+
+	var n_bad_ns := Node3D.new()
+	n_bad_ns.set_meta("piece_i", 0)
+	var mi_bad_ns := MeshInstance3D.new()
+	mi_bad_ns.name = "WreckHull"
+	var m_bad_ns := ArrayMesh.new()
+	m_bad_ns.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, open_skin_arr)
+	m_bad_ns.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shifted_interior_arr)
+	mi_bad_ns.mesh = m_bad_ns
+	n_bad_ns.add_child(mi_bad_ns)
+	scene.failures = 0
+	var faces_bad_ns: PackedVector3Array = scene._live_wreck_skin_matches_pieces({"nodes": [n_bad_ns]}, pieces_ns, "guard_replaced_nonskin")
+	_check(int(scene.failures) > 0, "strict live wreck guard rejects same-count replacement in non-skin surface slot")
+	_check(faces_bad_ns.size() == 6, "mismatched non-skin surface triangles are fed into wound-ray faces (got %d verts)" % faces_bad_ns.size())
+	_check(not scene._ray_passes_open_wound(faces_bad_ns, hole), "wound-sealing triangle in replaced non-skin slot blocks open-wound ray")
+
 	n0.free()
 	n1.free()
+	n_match.free()
+	n_bad_ns.free()
 	scene.failures = saved_failures
 	scene.failure_messages = saved_msgs
