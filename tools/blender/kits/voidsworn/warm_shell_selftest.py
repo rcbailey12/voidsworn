@@ -30,6 +30,15 @@ CREST_PARTS = (
     ('finial', 'sun_gold'),
 )
 
+VIEWPORT_PARTS = (
+    ('forged_frame', 'siron2'),
+    ('reveal', 'dark'),
+    ('bronze_trim', 'sun_bronze'),
+    ('gold_accent', 'sun_gold'),
+    ('mullions_bolts', 'sworn'),
+    ('amber_panes', 'sun_window'),
+)
+
 
 def uses(obj, zone):
     return obj.type == 'MESH' and bool(obj.data.materials) and obj.data.materials[0].name == zone
@@ -68,6 +77,104 @@ def _is_manifold(obj):
     return ok
 
 
+def _check_armored_viewports_and_sockets(kit, strakes, details):
+    """Verify every flank viewport and Hearth approach lamp has real 3D recessed armored housings and that every
+    strake-to-viewport socket collar is manifold, clear of glass/fittings, and flush-seated onto both strake and frame."""
+    objs = kit.coll.objects
+    pane_objs = sorted([o for o in objs if o.type == 'MESH' and o.name.endswith('_amber_panes')
+                        and o.name.startswith(('sun_flank_', 'sun_flight_'))], key=lambda o: o.name)
+    assert pane_objs, f'{kit.code}: no armored viewports found'
+    recessed_count = 0
+    for pane in pane_objs:
+        prefix = pane.name[:-len('_amber_panes')]
+        for suffix, zone in VIEWPORT_PARTS:
+            nm = f'{prefix}_{suffix}'
+            assert nm in objs, f'{kit.code}: missing armored viewport part {nm}'
+            ob = objs[nm]
+            assert uses(ob, zone), f'{kit.code}: {nm} expected {zone}, got {_mat_name(ob)}'
+            assert _is_manifold(ob), f'{kit.code}: {nm} is not closed manifold geometry'
+
+        # Verify amber glass is genuinely recessed BEHIND the armored frame and bronze visor hood (never a protruding box).
+        frame_ob = objs[f'{prefix}_forged_frame']
+        bronze_ob = objs[f'{prefix}_bronze_trim']
+        side_sign = 1.0 if f'_P' in prefix else -1.0
+        # Measure outward extent along the pane's mean face normal (pointing outboard).
+        mw_p = pane.matrix_world
+        p_normals = [mw_p.to_3x3() @ poly.normal for poly in pane.data.polygons if (mw_p.to_3x3() @ poly.normal).y * side_sign > 0.35]
+        assert p_normals, f'{kit.code}: {pane.name} has no outward-facing glass polygons'
+        n_out = sum(p_normals, p_normals[0] * 0.0).normalized()
+        p_max = max((mw_p @ v.co).dot(n_out) for v in pane.data.vertices)
+        f_max = max((frame_ob.matrix_world @ v.co).dot(n_out) for v in frame_ob.data.vertices)
+        b_max = max((bronze_ob.matrix_world @ v.co).dot(n_out) for v in bronze_ob.data.vertices)
+        min_recess = max(0.0006, kit.length * 0.00020)
+        min_visor = max(0.0003, kit.length * 0.00008)
+        assert f_max > p_max + min_recess, (
+            f'{kit.code}: {pane.name} is not recessed behind forged frame ({p_max:.4f} vs {f_max:.4f})')
+        assert b_max > f_max + min_visor, (
+            f'{kit.code}: {prefix}_bronze_trim visor does not stand proud of frame ({b_max:.4f} vs {f_max:.4f})')
+        recessed_count += 1
+
+    # Verify Hearth continuous gallery track rails.
+    if kit.code == 'voidsworn_V18':
+        for side_ch in ('P', 'S'):
+            rn = f'sun_flight_{side_ch}_gallery_rail'
+            assert rn in objs, f'{kit.code}: missing {rn}'
+            assert uses(objs[rn], 'siron2') and _is_manifold(objs[rn]), f'{kit.code}: {rn} invalid'
+
+    # Verify every strake-to-viewport socket collar is closed manifold, clear of glass/fittings, and engages BOTH a strake and its viewport frame.
+    strake_set_bvhs = [_bvh(o) for o in objs
+                       if (warm_shell.is_strake_object(o)
+                           or (o.type == 'MESH' and o.get('role') == 'hull' and '_plates_siron2' in o.name))]
+    strake_set_bvhs = [b for b in strake_set_bvhs if b is not None]
+    forbidden_for_sockets = []
+    for do in details:
+        if do.name.startswith('sun_flank_') and not do.name.endswith(('_amber_panes', '_reveal')):
+            continue
+        db = _bvh(do)
+        if db is not None:
+            forbidden_for_sockets.append((do.name, db))
+
+    socket_objs = sorted([o for o in objs if o.type == 'MESH' and o.name.endswith('_strake_sockets')],
+                         key=lambda o: o.name)
+    socket_islands = 0
+    for sob in socket_objs:
+        assert uses(sob, 'sun_bronze'), f'{kit.code}: {sob.name} expected sun_bronze'
+        assert _is_manifold(sob), f'{kit.code}: {sob.name} is not closed manifold'
+        prefix = sob.name[:-len('_strake_sockets')]
+        vp_hosts = [_bvh(objs[f'{prefix}_{s}']) for s in ('forged_frame', 'bronze_trim') if f'{prefix}_{s}' in objs]
+        vp_hosts = [b for b in vp_hosts if b is not None]
+        assert vp_hosts, f'{kit.code}: {sob.name} missing host viewport meshes'
+
+        # Check every individual socket island bridges both viewport housing and a hull strake with zero glass/fitting clash.
+        mw = sob.matrix_world
+        verts = [mw @ v.co for v in sob.data.vertices]
+        faces = [tuple(poly.vertices) for poly in sob.data.polygons]
+        for isl_faces in warm_shell._mesh_islands(verts, faces):
+            used = sorted({v for f in isl_faces for v in f})
+            remap = {v: idx for idx, v in enumerate(used)}
+            iv = [verts[v] for v in used]
+            if_ = [tuple(remap[v] for v in f) for f in isl_faces]
+            ilo = (min(v.x for v in iv), min(v.y for v in iv), min(v.z for v in iv))
+            ihi = (max(v.x for v in iv), max(v.y for v in iv), max(v.z for v in iv))
+            ibvh = BVHTree.FromPolygons(iv, if_)
+            for fnm, (flo, fhi, fbvh) in forbidden_for_sockets:
+                assert not (_aabb_hit(ilo, ihi, flo, fhi) and ibvh.overlap(fbvh)), (
+                    f'{kit.code}: socket {sob.name} overlaps forbidden detail {fnm}')
+            hits_vp = any(_aabb_hit(ilo, ihi, hlo, hhi) and ibvh.overlap(hbvh) for hlo, hhi, hbvh in vp_hosts)
+            hits_strake = any(_aabb_hit(ilo, ihi, slo, shi) and ibvh.overlap(sbvh) for slo, shi, sbvh in strake_set_bvhs)
+            assert hits_vp, f'{kit.code}: socket island in {sob.name} is not seated onto its viewport housing'
+            assert hits_strake, f'{kit.code}: socket island in {sob.name} does not engage any hull strake'
+            socket_islands += 1
+
+    for extra_sfx, extra_mat in (('_strake_socket_base', 'siron2'), ('_strake_socket_bolts', 'sworn')):
+        for ob in objs:
+            if ob.type == 'MESH' and ob.name.endswith(extra_sfx):
+                assert uses(ob, extra_mat), f'{kit.code}: {ob.name} expected {extra_mat}'
+                assert _is_manifold(ob), f'{kit.code}: {ob.name} is not closed manifold'
+
+    return recessed_count, len(socket_objs), socket_islands
+
+
 def _check_zero_strake_overlaps(kit):
     objs = list(kit.coll.objects)
     strakes = []
@@ -82,6 +189,7 @@ def _check_zero_strake_overlaps(kit):
         mat = _mat_name(obj)
         pk = obj.get('part_kind', '')
         is_crest = name.startswith('sun_crest_')
+        is_socket = name.endswith(('_strake_sockets', '_strake_socket_base', '_strake_socket_bolts'))
         is_portbezel = ('portbezel' in name_lo) or ('bezel' in name_lo and not is_crest)
         is_fin_light = (mat == 'sun_tip')
         assert is_portbezel == warm_shell.is_port_bezel(obj), (
@@ -91,10 +199,10 @@ def _check_zero_strake_overlaps(kit):
         if warm_shell.is_strake_object(obj) or (
                 obj.get('role') == 'hull' and '_rivets' in name and not is_crest):
             strakes.append(obj)
-        if (is_crest or name.startswith('sun_flank_') or name.startswith('sun_flight_')
-                or mat in ('sun_window', 'glow', 'frost', 'sun_tip')
-                or pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')
-                or is_portbezel):
+        if not is_socket and (is_crest or name.startswith('sun_flank_') or name.startswith('sun_flight_')
+                              or mat in ('sun_window', 'glow', 'frost', 'sun_tip')
+                              or pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')
+                              or is_portbezel):
             details.append(obj)
             if is_portbezel:
                 portbezels.append(obj)
@@ -116,7 +224,7 @@ def _check_zero_strake_overlaps(kit):
                 clashes.append((so.name, do.name))
     assert not clashes, f'{kit.code}: bronze strake/rivet overlap with hull details: {clashes[:10]}'
 
-    # Also verify no amber flank window pane is pierced by any other hull mesh (except its own frame).
+    # Also verify no amber flank/flight window pane is pierced by any other hull mesh (except its own dark reveal backing).
     hull_bvhs = [(o, _bvh(o)) for o in objs
                  if o.type == 'MESH' and o.get('role') == 'hull' and len(o.data.polygons)]
     pane_hits = []
@@ -124,11 +232,8 @@ def _check_zero_strake_overlaps(kit):
         if not obj.name.endswith('_amber_panes') or ob is None:
             continue
         olo, ohi, obvh = ob
-        frame_name = obj.name.replace('_amber_panes', '_forged_frame')
-        exempt = {frame_name}
-        if obj.name.startswith('sun_flight_'):
-            side_ch = obj.name[len('sun_flight_'):len('sun_flight_') + 1]
-            exempt.add(f'sun_lintel_{side_ch}_bronze')
+        prefix = obj.name[:-len('_amber_panes')]
+        exempt = {prefix + '_reveal'}
         for hobj, hb in hull_bvhs:
             if hobj is obj or hobj.name in exempt or hb is None:
                 continue
@@ -136,7 +241,8 @@ def _check_zero_strake_overlaps(kit):
             if _aabb_hit(olo, ohi, hlo, hhi) and obvh.overlap(hbvh):
                 pane_hits.append((obj.name, hobj.name))
     assert not pane_hits, f'{kit.code}: amber window pane pierced by hull geometry: {pane_hits[:10]}'
-    return len(strakes), len(details), portbezels, fin_lights
+    recessed_count, socket_vp_count, socket_islands = _check_armored_viewports_and_sockets(kit, strakes, details)
+    return len(strakes), len(details), portbezels, fin_lights, recessed_count, socket_vp_count, socket_islands
 
 
 def check(design):
@@ -191,19 +297,22 @@ def check(design):
     assert len(lintels) == (4 if design is voidsworn_V18 else 0)
     assert len(jambs) == (4 if design is voidsworn_V18 else 0)
 
-    n_strakes, n_details, portbezels, fin_lights = _check_zero_strake_overlaps(kit)
+    n_strakes, n_details, portbezels, fin_lights, n_recessed, n_sock_vp, n_sock_isl = _check_zero_strake_overlaps(kit)
     if design is voidsworn_S10:
         bezel_names = sorted(o.name for o in portbezels)
         expected_bezels = sorted(f'S10_portbezel_{s}{i}' for s in ('p', 's') for i in range(1, 5))
         assert bezel_names == expected_bezels, f'{kit.code}: checked portbezels mismatch: {bezel_names}'
+        assert n_sock_vp >= 4 and n_sock_isl >= 8, (
+            f'{kit.code}: expected integrated strake-to-viewport sockets on Vigil, got {n_sock_vp} vps / {n_sock_isl} sockets')
     if design is not voidsworn_SB4:
         assert len(fin_lights) > 0 and len(fin_lights) == len(tips), (
             f'{kit.code}: sun_tip fin lights checked ({len(fin_lights)}) != lit caps ({len(tips)})')
     print(f'PASS {kit.code}: forged crest (10 parts), {len(rows["P"])} window pairs, '
+          f'{n_recessed} recessed armored viewports/lamps, {n_sock_isl} flush strake sockets ({n_sock_vp} vps), '
           f'0 strake/detail overlaps ({n_strakes} strakes x {n_details} details; '
           f'{len(portbezels)} portbezels, {len(flight)} bay lamps, {len(fin_lights)} sun_tip fin lights), '
           f'{len(tips)} lit caps, {len(lintels) + len(jambs)} lintel/jamb trim', flush=True)
-    return len(portbezels), len(flight), len(fin_lights)
+    return len(portbezels), len(flight), len(fin_lights), n_recessed, n_sock_isl
 
 
 assert stack.ZONES['sun_bronze']['rough'] > stack.ZONES['sun_gold']['rough']
@@ -220,15 +329,21 @@ for code in ('V16_37', 'V17_37', 'V18_51'):
 total_portbezels = 0
 total_bay_lamps = 0
 total_fin_lights = 0
+total_recessed = 0
+total_sockets = 0
 for design in (voidsworn_S8, voidsworn_S9, voidsworn_S9O, voidsworn_S10, voidsworn_S11,
                voidsworn_SF3, voidsworn_SB4, voidsworn_V17, voidsworn_V18):
-    n_pb, n_fl, n_ft = check(design)
+    n_pb, n_fl, n_ft, n_rec, n_sk = check(design)
     total_portbezels += n_pb
     total_bay_lamps += n_fl
     total_fin_lights += n_ft
+    total_recessed += n_rec
+    total_sockets += n_sk
 assert total_portbezels == 8, f'expected 8 checked Vigil portbezels across fleet, got {total_portbezels}'
 assert total_bay_lamps == 22, f'expected 22 checked Hearth sun_flight_ bay lamps across fleet, got {total_bay_lamps}'
 assert total_fin_lights > 0, f'expected non-zero sun_tip fin lights checked across fleet, got {total_fin_lights}'
-print(f'PASS warm_shell_selftest: all 9 Sunward hulls, forged crest, and zero-strake-overlap checks verified '
+assert total_sockets >= 12, f'expected >= 12 flush strake-to-viewport sockets across fleet, got {total_sockets}'
+print(f'PASS warm_shell_selftest: all 9 Sunward hulls, forged crest, recessed armored viewports ({total_recessed}), '
+      f'integrated flush strake sockets ({total_sockets}), and zero-strake-overlap checks verified '
       f'(totals checked: {total_portbezels} portbezels, {total_bay_lamps} sun_flight_ bay lamps, '
       f'{total_fin_lights} sun_tip fin lights)', flush=True)
