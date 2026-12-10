@@ -49,8 +49,12 @@ MATS = {
     'embar': ((1.0, 0.36, 0.07), 1.2),       # ember radiator fins and hot lenses (the spires shed the reactor's heat); 1.2 keeps it ember, not lemon
     'frost': ((0.9, 0.92, 0.92), 0.6),       # frost-white running points (paint direction 5), never blue over green
     'gallery': ((0.72, 0.36, 0.13), 0),      # inside: the gun crews' galleries, ember-lit (factions.md "Inside")
+    'sun_bronze': ((0.28, 0.13, 0.048), 0),  # R548: aged forged bronze (dorsal sun-disc crest, rib buttresses, hangar lintel)
+    'sun_gold': ((0.42, 0.24, 0.086), 0),    # R548: burnished gold-bronze trim (strake edges, chine rails, collar crowns, fin caps)
+    'sun_window': ((0.67, 0.25, 0.049), 1),  # R548: restrained warm amber hull windows and flight approach lamps
+    'sun_tip': ((0.77, 0.36, 0.069), 1),     # R548: warm amber radiator fin-tip running lights
 }
-METALLIC = ('sworn',)
+METALLIC = ('sworn', 'sbronze', 'sun_bronze', 'sun_gold')
 
 SUBPARTS = {
     'engine': ['housing', 'band', 'collar', 'bell', 'lining', 'throat', 'plug', 'bellring'],
@@ -279,6 +283,13 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                                       (v1 - v0) * width, 'fitting')
                             continue
                         save(mat, armour(corners, normal, rise, sink))
+                        if normal.z > .1 and row % 3 == 0 and (u1 - u0) * span > 4 * rise:
+                            # R548: restrained forged gold edge fillet on accented strakes (strike craft).
+                            acc.setdefault('sun_gold', ([], []))
+                            fw = min(.035 * unit / max(width, 1e-6), (v1 - v0) * .14)
+                            fillet = [point(u0 + lead * .5, v0), point(u1, v0),
+                                      point(u1 - lead * .5, v0 + fw), point(u0 + lead * .5, v0 + fw)]
+                            save('sun_gold', armour(fillet, normal, rise + .005 * unit, sink))
                         if audit:
                             # plate_slab draws the bevel into the cap on both ends.
                             cap = acc[mat][0][-4:]
@@ -1419,19 +1430,20 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
             V = [(a0, -hy0, zz(a0, dz0)), (b0, -hy0, zz(b0, dz0)), (b0, hy0, zz(b0, dz0)), (a0, hy0, zz(a0, dz0)),
                  (a1, -hy1, zz(a1, dz1)), (b1, -hy1, zz(b1, dz1)), (b1, hy1, zz(b1, dz1)), (a1, hy1, zz(a1, dz1))]
             return V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-        p.add('cap%d' % ci, 'body', 'sworn', _join([course(-0.14, -0.085), course(-0.04, -0.025)]))
+        p.add('cap%d' % ci, 'body', 'sun_bronze', course(-0.14, -0.085))
+        p.add('capband%d' % ci, 'body', 'sun_gold', course(-0.04, -0.025))
         # the crown's heat vent: above a thin iron crown band, the whole top of the cap between two forged end blocks is an
         # ember grille whose sloped sides follow the old cap's own slope (the end blocks carry the old cap's top corners, so the
         # outline is unchanged). The lit crown is the "burning spires" read at the battle camera (R360 brighter ember), as
         # large as the old cap-top glow, which came from the core standing up through the cap by accident. The flat caps
         # (stepped, twin) keep a cross bar over the middle; the swept caps (blade, raked) leave their sloped top lit end to end.
         ey = env(0.04)[1] + 0.006
-        p.add('capcrown%d' % ci, 'body', 'embar', course(-0.025, 0.034, env(-0.025)[1] - 0.004, env(0.034)[1], x0=xa + 0.035, x1=xb - 0.035))
+        p.add('capcrown%d' % ci, 'body', 'sun_tip', course(-0.025, 0.034, env(-0.025)[1] - 0.004, env(0.034)[1], x0=xa + 0.035, x1=xb - 0.035))
         xm = (xa + xb) / 2
         cb = [course(-0.04, 0.04, ey, ey, x0=xa - 0.01, x1=xa + 0.035), course(-0.04, 0.04, ey, ey, x0=xb - 0.035, x1=xb + 0.01)]
         if profile in (1, 2):
             cb.append(course(-0.005, 0.04, ey, ey, x0=xm - 0.018, x1=xm + 0.018))
-        p.add('capbar%d' % ci, 'body', 'sworn', _join(cb))
+        p.add('capbar%d' % ci, 'body', 'sun_gold', _join(cb))
         wy = th * 0.82
         p.add('capwaist%d' % ci, 'body', 'siron', course(-0.09, -0.035, wy, wy, 0.0))
         vx0, vx1 = xa + 0.05, xb - 0.05
@@ -1962,7 +1974,8 @@ def craft_spire(h, L, t, spread, fins=4):
     p.add('rootglow', 'body', 'embar', block(-L * 0.42, L * 0.42, t * 1.22, h * 0.012, 0.0, zo=h * 0.155))
     p.add('bar', 'body', 'siron2', _vslab(-L * 0.36, L * 0.36, t * 0.42, h * 0.14, h * 0.9, 0.85))
     p.add('column', 'body', 'siron', _join([_vslab(-L * 0.5, -L * 0.32, t * 0.55, h * 0.14, h * 0.9, 1.0), _vslab(L * 0.32, L * 0.5, t * 0.55, h * 0.14, h * 0.9, 1.0)]))
-    p.add('cap', 'body', 'sworn', block(-L * 0.55, L * 0.55, t * 0.85, h * 0.045, h * 0.02, zo=h * 0.93))
+    p.add('cap', 'body', 'sun_gold', block(-L * 0.55, L * 0.55, t * 0.85, h * 0.045, h * 0.02, zo=h * 0.93))
+    p.add('capmarker', 'body', 'sun_tip', block(-L * 0.33, L * 0.33, t * 0.38, h * 0.022, h * 0.015, zo=h * 0.968))
     fv = []
     for i in range(fins):
         z = h * (0.28 + 0.56 * i / max(1, fins - 1))
@@ -2326,7 +2339,7 @@ def scale_lames(rings, faces, pitch, mats, *, bays=None, angle=26., closed=True,
 
 def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clear=(), margin=.02, min_piece=.10,
             seed=0, audit=None, rivets=True, stations=None, merge_lips=False, vrange=None, splits=None, skip=(),
-            sub_courses=1):
+            sub_courses=1, accent_mat=None):
     """Lapped forged courses along the ship over the given facets: `courses` per facet, each tucked under the one above
     with its lower edge standing proud over the one below, cut into strakes about `length` long with butt joints staggered
     course by course. stations: x positions where every course breaks (frames); a strake never runs across one. clear: true
@@ -2357,12 +2370,17 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
         nc = len(edges) - 1
         g = spec['gap'] / 2
         r0, r1 = vrange or (0., 1.)
+        mid_n = ch.normal((xs[0] + xs[-1]) / 2, .5)
         for c in range(nc):
             # course c counts from the top: its back edge up, its lip down
             ua, ub = edges[c], edges[c + 1]
             va, vb = (1 - ua, 1 - ub) if low == 0. else (ua, ub)
             va, vb = r0 + (r1 - r0) * va, r0 + (r1 - r0) * vb
             mat = names[(c + seed + j) % len(names)]
+            # R548 (SW-A forged trim): the outermost/top course of a multi-course upper or flank facet carries
+            # its real-geometry lap lip bead in forged gold-bronze (restrained edge highlight, charcoal iron stays dominant).
+            use_accent = bool(accent_mat and merge_lips and nc >= 2 and c == 0 and mid_n.z > -.25)
+            lip_dst = body.setdefault(accent_mat, ([], [])) if use_accent else (body[mat] if merge_lips else lip)
             for sa, sb in zip(stops, stops[1:]):
                 span = sa - sb
                 if span < .05 or any(lo_ < (sa + sb) / 2 < hi_ for hi_, lo_ in skip):
@@ -2458,7 +2476,7 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                                 for f in fs:
                                     x_, d_ = a - (a - b) * f, sa_ + (sb_ - sa_) * f
                                     rows.append(((x_ + d_, vback), (x_ - d_, vlip)))
-                                _lame_mesh(ch, rows, spec, body[mat], body[mat] if merge_lips else lip, studs, rivets)
+                                _lame_mesh(ch, rows, spec, body[mat], lip_dst, studs, rivets)
                                 laid += 1
                                 if audit:
                                     audit(j, (b, a), a - b, abs(vlip - vback) * w, 'plate')
@@ -2510,8 +2528,7 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                                         continue
                                     rows2 = [((xq, vb_), (xq, va_)) if flip_v else ((xq, va_), (xq, vb_))
                                              for xq, va_, vb_ in st]
-                                    _lame_mesh(ch, rows2, spec, body[mat],
-                                               body[mat] if merge_lips else lip, studs, rivets)
+                                    _lame_mesh(ch, rows2, spec, body[mat], lip_dst, studs, rivets)
                                     laid += 1
                                     any_laid = True
                                     if audit:
@@ -2548,7 +2565,7 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                         for f in fs:
                             x_, d_ = a - (a - b) * f, sa_ + (sb_ - sa_) * f
                             rows.append(((x_ + d_, vback), (x_ - d_, vlip)))
-                        _lame_mesh(ch, rows, spec, body[mat], body[mat] if merge_lips else lip, studs, rivets)
+                        _lame_mesh(ch, rows, spec, body[mat], lip_dst, studs, rivets)
                         laid += 1
                         if audit:
                             audit(j, (b, a), a - b, abs(vlip - vback) * w, 'plate')
@@ -2871,7 +2888,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
                 if max_courses is not None:
                     courses = min(courses, max_courses)
                 emit(clinker(sub, [j], 1.1 * s, courses, names, spec=c_spec, stations=edges, skip=skip,
-                             sub_courses=3, **common))
+                             sub_courses=3, accent_mat='sun_gold', **common))
     # issue 3155 run 2: the Vigil's riveted steel rail (voidsworn_S10.py: edge_rail down the deck edge and the chine chamfers)
     # on every narrow chamfer that follows a clad face, so the rolled-out hulls carry it too (their chamfers were bare shell
     # strips: V18_51's long chines read as the flat clay the detail check flags). Each chamfer is railed once (by the job
@@ -2904,7 +2921,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
             if free[q] and a - b >= .12 * s:
                 rail, rv = edge_rail(rings, j, a - .015, b + .015, rivet_r=.02 * s, rivet_pitch=.34 * s, closed=closed, dome=True,
                                      share=.94 if wmax > .1 * s else .7)
-                save('sworn', rail)
+                save('sun_gold', rail)
                 if rv[1]:
                     studs.append(rv)
                 railed += 1
@@ -2923,7 +2940,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
             tiers, rv = collar_band(section, b, bw, BAND_RISE * s, run, tiers=2, rivet_r=.022 * s, rivet_pitch=.15 * s,
                                     dome=True)
             save('siron2', tiers[0])
-            save('sworn', tiers[1])
+            save('sun_gold', tiers[1])
             if rv[1]:
                 studs.append(rv)
     return acc, _join(studs) if studs else ([], []), laid
@@ -3147,3 +3164,13 @@ def bronze_ring(centre, normal, r_in, r_out, height, n=24, sink=.02, up=None, re
 MATS['sbronze'] = ((0.11, 0.072, 0.038), 0)   # Direction A: dark foundry bronze, weapon collars and spire roots only
 SUBPARTS['lame'] = ['slab', 'lip', 'rivet']
 SUBPARTS['band'] = ['saddle', 'band', 'rivet']
+
+
+def finish_exterior(kit):
+    """R548 (issue 2910): seat the Sunward warm identity crest, flank windows, and signature ship trim."""
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location('sunward_warm_shell', os.path.join(os.path.dirname(__file__), 'warm_shell.py'))
+    shell = module_from_spec(spec)
+    spec.loader.exec_module(shell)
+    shell.dress(kit)
