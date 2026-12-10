@@ -734,6 +734,19 @@ function Resolve-InsideRoot {
   return $full
 }
 
+function Test-PathNestedOrEqual {
+  param(
+    [Parameter(Mandatory)][string]$ChildPath,
+    [Parameter(Mandatory)][string]$ParentPath
+  )
+  $childNorm = [IO.Path]::GetFullPath($ChildPath).TrimEnd('\', '/')
+  $parentNorm = [IO.Path]::GetFullPath($ParentPath).TrimEnd('\', '/')
+  $cmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+  if ([string]::Equals($childNorm, $parentNorm, $cmp)) { return $true }
+  $sep = [IO.Path]::DirectorySeparatorChar
+  return $childNorm.StartsWith($parentNorm + $sep, $cmp)
+}
+
 function Expand-WaiterTokens {
   param(
     [AllowEmptyString()][string]$Template,
@@ -889,6 +902,7 @@ function Normalize-WaiterSpec {
       head_receipt_path     = if ($qIn.Contains('head_receipt_path')) { [string]$qIn['head_receipt_path'] } else { '' }
       control_receipt_path  = if ($qIn.Contains('control_receipt_path')) { [string]$qIn['control_receipt_path'] } else { '' }
       allow_unbound_attempt = ($qIn.Contains('allow_unbound_attempt') -and [bool]$qIn['allow_unbound_attempt'])
+      defer_tail_relay      = ($qIn.Contains('defer_tail_relay') -and [bool]$qIn['defer_tail_relay'])
     }
   }
 
@@ -1480,6 +1494,13 @@ function Invoke-QueueStep {
   if (-not [string]::IsNullOrWhiteSpace($ctrlReceiptPath)) {
     $wrapperLines += "set `"PC_WAITER_CONTROL_RECEIPT=$ctrlReceiptPath`""
   }
+  # Issue 3517: when the waiter owns publishing (or defer_tail_relay is set), tell opus_job_head.bat tail
+  # to skip its raw results relay_push.ps1 call so it cannot race waiter validation or publish unverified output.
+  $deferTailRelay = ($Waiter.Contains('relay') -and ($Waiter['relay'] -is [System.Collections.IDictionary]) -and [bool]$Waiter['relay']['enabled']) -or
+                    ($q.Contains('defer_tail_relay') -and [bool]$q['defer_tail_relay'])
+  if ($deferTailRelay) {
+    $wrapperLines += 'set "OJ_DEFER_RELAY=1"'
+  }
   $wrapperLines += $callLine
   $wrapperLines += 'exit /b %ERRORLEVEL%'
   $wrapperText = ($wrapperLines -join "`r`n") + "`r`n"
@@ -1999,16 +2020,18 @@ function Resolve-BoundAttemptDir {
   )
   $idVal = [string]$Waiter['id']
   $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
-  $q = $Waiter['queue']
+  $q = if ($Waiter.Contains('queue') -and ($Waiter['queue'] -is [System.Collections.IDictionary])) { $Waiter['queue'] } else { $null }
   $pin = [string]$Waiter['pin']
   $ctrlPin = [string]$Waiter['control_pin']
-  $batName = [string]$q['bat_name']
+  $batName = if ($null -ne $q) { [string]$q['bat_name'] } else { '' }
+  $pcRootFull = [IO.Path]::GetFullPath($Cfg['PcRoot']).TrimEnd('\', '/')
+  $pathCmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
 
   $boundPath = ''
   $boundMethod = ''
 
   # Priority 1: Explicit per-waiter attempt receipt file written by opus_job_head.bat via PC_WAITER_ATTEMPT_RECEIPT.
-  $receiptPath = if ($q.Contains('attempt_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['attempt_receipt_path'])) {
+  $receiptPath = if ($null -ne $q -and $q.Contains('attempt_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['attempt_receipt_path'])) {
     [string]$q['attempt_receipt_path']
   } elseif (-not [string]::IsNullOrWhiteSpace($JobDirFull)) {
     Join-Path $JobDirFull ".waiter_attempt_${safeId}.txt"
@@ -2020,7 +2043,15 @@ function Resolve-BoundAttemptDir {
       return [ordered]@{ Found = $false; Path = ''; Method = 'receipt_file'; Error = "attempt receipt is empty: $receiptPath" }
     }
     $candPath = if ([IO.Path]::IsPathRooted($rawRec)) { $rawRec } else { Join-Path $JobDirFull $rawRec }
-    $resolvedCand = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $candPath -Label 'attempt_receipt_path'
+    $resolvedCand = ''
+    try {
+      $resolvedCand = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $candPath -Label 'attempt_receipt_path'
+    } catch {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'receipt_file'; Error = "attempt receipt path invalid: $($_.Exception.Message)" }
+    }
+    if ([string]::Equals($resolvedCand, $pcRootFull, $pathCmp)) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'receipt_file'; Error = "attempt receipt must name a subfolder inside PcRoot, not PcRoot itself: $resolvedCand" }
+    }
     if (-not (Test-Path -LiteralPath $resolvedCand -PathType Container)) {
       return [ordered]@{ Found = $false; Path = ''; Method = 'receipt_file'; Error = "attempt receipt names missing folder: $resolvedCand" }
     }
@@ -2034,7 +2065,7 @@ function Resolve-BoundAttemptDir {
     if ([string]::IsNullOrWhiteSpace($JobDirFull) -or -not (Test-Path -LiteralPath $JobDirFull -PathType Container)) {
       return [ordered]@{ Found = $false; Path = ''; Method = 'none'; Error = "job directory does not exist: $JobDirFull" }
     }
-    $queuedAt = if (-not [string]::IsNullOrWhiteSpace([string]$q['queued_utc'])) {
+    $queuedAt = if ($null -ne $q -and -not [string]::IsNullOrWhiteSpace([string]$q['queued_utc'])) {
       (Parse-IsoUtc ([string]$q['queued_utc']) "$idVal.queued_utc").AddMinutes(-1).UtcDateTime
     } else {
       [DateTime]::MinValue
@@ -2087,7 +2118,7 @@ function Resolve-BoundAttemptDir {
       $boundMethod = 'waiter_marker'
     } elseif ($waiterMatched.Count -gt 1) {
       return [ordered]@{ Found = $false; Path = ''; Method = 'ambiguous'; Error = "multiple out_* directories matched waiter '$idVal' in $JobDirFull" }
-    } elseif ([bool]$q['allow_unbound_attempt'] -and $unboundClean.Count -eq 1) {
+    } elseif ($null -ne $q -and [bool]$q['allow_unbound_attempt'] -and $unboundClean.Count -eq 1) {
       $boundPath = $unboundClean[0]
       $boundMethod = 'unbound_explicit'
     } else {
@@ -2101,18 +2132,21 @@ function Resolve-BoundAttemptDir {
   }
 
   # Verify the bound attempt's status.txt (if present) and require positive candidate commit proof (Artoo R3 #1).
+  # Match ONLY real opus_job_head.ps1 success lines anchored strictly at line start:
+  #   "checkout <name> <40-hex> [<repo>]" or "slot checkout <name> <40-hex> [<repo>]"
+  # Reject error lines such as "FAILED: checkout head <pin>" (job_wrap.bat:243) and 41+ hex prefixes.
   $statusProvesPin = $false
   $boundStatus = Join-Path $boundPath 'status.txt'
   if (Test-Path -LiteralPath $boundStatus -PathType Leaf) {
     $stText = [IO.File]::ReadAllText($boundStatus, $script:Utf8NoBom)
     foreach ($sLine in @($stText -split '\r?\n')) {
-      if (-not [string]::IsNullOrWhiteSpace($pin) -and $sLine -cmatch '(?:slot )?checkout (head|candidate|new|bench) ([0-9a-f]{40})') {
+      if (-not [string]::IsNullOrWhiteSpace($pin) -and $sLine -cmatch '\A(?:slot )?checkout ((?i:head|candidate|new|bench)) ([0-9a-f]{40})(?:\s|\z)') {
         if ($Matches[2] -cne $pin) {
           return [ordered]@{ Found = $false; Path = ''; Method = 'pin_mismatch'; Error = "bound attempt $boundPath checked out $($Matches[1]) $($Matches[2]), expected $pin" }
         }
         $statusProvesPin = $true
       }
-      if (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $ctrlPin -cmatch '\A[0-9a-f]{40}\z' -and $sLine -cmatch '(?:slot )?checkout (?:control|old) ([0-9a-f]{40})' -and $Matches[1] -cne $ctrlPin) {
+      if (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $ctrlPin -cmatch '\A[0-9a-f]{40}\z' -and $sLine -cmatch '\A(?:slot )?checkout (?i:control|old) ([0-9a-f]{40})(?:\s|\z)' -and $Matches[1] -cne $ctrlPin) {
         return [ordered]@{ Found = $false; Path = ''; Method = 'control_mismatch'; Error = "bound attempt $boundPath checked out control $($Matches[1]), expected $ctrlPin" }
       }
     }
@@ -2120,7 +2154,7 @@ function Resolve-BoundAttemptDir {
 
   # Positive candidate commit proof (status.txt checkout line OR PC_WAITER_HEAD_RECEIPT for this same attempt).
   if (-not [string]::IsNullOrWhiteSpace($pin) -and $pin -cmatch '\A[0-9a-f]{40}\z') {
-    $headRecPath = if ($q.Contains('head_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['head_receipt_path'])) {
+    $headRecPath = if ($null -ne $q -and $q.Contains('head_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['head_receipt_path'])) {
       [string]$q['head_receipt_path']
     } elseif (-not [string]::IsNullOrWhiteSpace($JobDirFull)) {
       Join-Path $JobDirFull ".waiter_head_${safeId}.txt"
@@ -2142,7 +2176,7 @@ function Resolve-BoundAttemptDir {
 
   # Paired runs (control_pin set to a 40-hex commit) MUST present a matching PC_WAITER_CONTROL_RECEIPT!
   if (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $ctrlPin -cmatch '\A[0-9a-f]{40}\z') {
-    $ctrlRecPath = if ($q.Contains('control_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['control_receipt_path'])) {
+    $ctrlRecPath = if ($null -ne $q -and $q.Contains('control_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['control_receipt_path'])) {
       [string]$q['control_receipt_path']
     } elseif (-not [string]::IsNullOrWhiteSpace($JobDirFull)) {
       Join-Path $JobDirFull ".waiter_control_${safeId}.txt"
@@ -2157,6 +2191,88 @@ function Resolve-BoundAttemptDir {
   }
 
   return [ordered]@{ Found = $true; Path = $boundPath; Method = $boundMethod; Error = '' }
+}
+
+function Read-AttemptDoneAndGate {
+  param(
+    [AllowEmptyString()][string]$AttemptDir
+  )
+  $doneLine = 'no done.txt'
+  $gateOver = ''
+  if (-not [string]::IsNullOrWhiteSpace($AttemptDir)) {
+    $doneFile = Join-Path $AttemptDir 'done.txt'
+    if (Test-Path -LiteralPath $doneFile -PathType Leaf) {
+      $dLines = @([IO.File]::ReadAllLines($doneFile, $script:Utf8NoBom))
+      $dMatch = @($dLines | Where-Object { $_ -match '^done ' })
+      if ($dMatch.Count -gt 0) { $doneLine = $dMatch[-1].Trim() }
+      elseif ($dLines.Count -gt 0) { $doneLine = $dLines[0].Trim() }
+    }
+    $goFile = Join-Path $AttemptDir 'gate_over.txt'
+    if (Test-Path -LiteralPath $goFile -PathType Leaf) {
+      $gateOver = ((@([IO.File]::ReadAllLines($goFile, $script:Utf8NoBom))) -join '; ').Trim()
+    }
+  }
+  return [ordered]@{ DoneLine = $doneLine; GateOver = $gateOver }
+}
+
+function Test-WaiterHeadReceipts {
+  param(
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg,
+    [AllowEmptyString()][string]$AttemptDir,
+    [AllowEmptyString()][string]$FinishedBat
+  )
+  $q = $Waiter['queue']
+  $pin = [string]$Waiter['pin']
+  $ctrlPin = [string]$Waiter['control_pin']
+  $expArgs = if ($q -is [System.Collections.IDictionary]) { [string]$q['bat_args_expanded'] } else { '' }
+
+  $resolvedFinBat = ''
+  if (-not [string]::IsNullOrWhiteSpace($FinishedBat)) {
+    try {
+      $resolvedFinBat = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $FinishedBat -Label 'result.finished_queue_bat'
+    } catch {
+      $resolvedFinBat = ''
+    }
+  } elseif ($q -is [System.Collections.IDictionary] -and -not [string]::IsNullOrWhiteSpace([string]$q['bat_name'])) {
+    $qRoot = Join-Path $Cfg['PcRoot'] ([string]$q['queue_dir'])
+    $bn = [string]$q['bat_name']
+    $candDone = Join-Path (Join-Path $qRoot 'done') $bn
+    $candFail = Join-Path (Join-Path $qRoot 'failed') $bn
+    if (Test-Path -LiteralPath $candFail -PathType Leaf) { $resolvedFinBat = $candFail }
+    elseif (Test-Path -LiteralPath $candDone -PathType Leaf) { $resolvedFinBat = $candDone }
+  }
+
+  $argOk = $true
+  if (-not [string]::IsNullOrWhiteSpace($expArgs)) {
+    if ([string]::IsNullOrWhiteSpace($resolvedFinBat) -or -not (Test-Path -LiteralPath $resolvedFinBat -PathType Leaf)) {
+      $argOk = $false
+    } else {
+      $qfText = [IO.File]::ReadAllText($resolvedFinBat)
+      $argOk = $qfText.Contains("`" $expArgs")
+    }
+  }
+
+  $rc8 = New-Object 'System.Collections.Generic.List[string]'
+  $statusPath = if (-not [string]::IsNullOrWhiteSpace($AttemptDir)) { Join-Path $AttemptDir 'status.txt' } else { '' }
+  if (-not [string]::IsNullOrWhiteSpace($statusPath) -and (Test-Path -LiteralPath $statusPath -PathType Leaf)) {
+    foreach ($sLine in @([IO.File]::ReadAllLines($statusPath, $script:Utf8NoBom))) {
+      if ($sLine -cmatch '\A(?:slot )?checkout ((?i:head|candidate|new|bench|control|old)) ([0-9a-f]{40})(?:\s|\z)') {
+        $rc8.Add("$($Matches[1].ToLowerInvariant())=$($Matches[2])")
+      }
+    }
+  }
+  $hasHead = (@($rc8 | Where-Object { $_ -match '^(head|candidate|new|bench)=' }).Count -gt 0)
+  $badHead = @($rc8 | Where-Object {
+    ($_ -match '^(head|candidate|new|bench)=' -and $_ -notmatch "=$([regex]::Escape($pin))$") -or
+    (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $_ -match '^(control|old)=' -and $_ -notmatch "=$([regex]::Escape($ctrlPin))$")
+  }).Count
+  $rcSummary = ($rc8.ToArray() -join ', ')
+  return [ordered]@{
+    Ok      = ($argOk -and $hasHead -and $badHead -eq 0)
+    ArgOk   = $argOk
+    Summary = $rcSummary
+  }
 }
 
 function Step-SingleWaiter {
@@ -2333,48 +2449,18 @@ function Step-SingleWaiter {
       }
 
       # Read done.txt and gate_over.txt
-      $doneLine = 'no done.txt'
-      $gateOver = ''
-      if (-not [string]::IsNullOrWhiteSpace($attemptDir)) {
-        $doneFile = Join-Path $attemptDir 'done.txt'
-        if (Test-Path -LiteralPath $doneFile -PathType Leaf) {
-          $dLines = @([IO.File]::ReadAllLines($doneFile, $script:Utf8NoBom))
-          $dMatch = @($dLines | Where-Object { $_ -match '^done ' })
-          if ($dMatch.Count -gt 0) { $doneLine = $dMatch[-1].Trim() }
-          elseif ($dLines.Count -gt 0) { $doneLine = $dLines[0].Trim() }
-        }
-        $goFile = Join-Path $attemptDir 'gate_over.txt'
-        if (Test-Path -LiteralPath $goFile -PathType Leaf) {
-          $gateOver = ((@([IO.File]::ReadAllLines($goFile, $script:Utf8NoBom))) -join '; ').Trim()
-        }
-      }
+      $dg = Read-AttemptDoneAndGate -AttemptDir $attemptDir
+      $doneLine = [string]$dg['DoneLine']
+      $gateOver = [string]$dg['GateOver']
       $Waiter['result']['done_line'] = $doneLine
       $Waiter['result']['gate_over'] = $gateOver
 
       # Optional head-receipt verification (matching bakes3458r2/r3)
       if ([bool]$q['verify_head_receipts']) {
-        $qfText = [IO.File]::ReadAllText($finishedBat)
-        $expArgs = [string]$q['bat_args_expanded']
-        $argOk = ([string]::IsNullOrWhiteSpace($expArgs) -or $qfText.Contains("`" $expArgs"))
-        $rc8 = New-Object 'System.Collections.Generic.List[string]'
-        $statusPath = if (-not [string]::IsNullOrWhiteSpace($attemptDir)) { Join-Path $attemptDir 'status.txt' } else { '' }
-        if (-not [string]::IsNullOrWhiteSpace($statusPath) -and (Test-Path -LiteralPath $statusPath -PathType Leaf)) {
-          foreach ($sLine in @([IO.File]::ReadAllLines($statusPath, $script:Utf8NoBom))) {
-            if ($sLine -cmatch '(?:slot )?checkout (head|candidate|new|bench|control|old) ([0-9a-f]{40})') {
-              $rc8.Add("$($Matches[1])=$($Matches[2])")
-            }
-          }
-        }
-        $hasHead = (@($rc8 | Where-Object { $_ -match '^(head|candidate|new|bench)=' }).Count -gt 0)
-        $ctrlPin = [string]$Waiter['control_pin']
-        $badHead = @($rc8 | Where-Object {
-          ($_ -match '^(head|candidate|new|bench)=' -and $_ -notmatch "=$([regex]::Escape($pin))$") -or
-          (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $_ -match '^(control|old)=' -and $_ -notmatch "=$([regex]::Escape($ctrlPin))$")
-        }).Count
-        if (-not ($argOk -and $hasHead -and $badHead -eq 0)) {
-          $rcSummary = ($rc8.ToArray() -join ', ')
-          Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "head receipts mismatch (argOk=$argOk, checkouts=$rcSummary); NOT relayed" `
-            -EventMessage "$labelVal FAILED at $pin8 ($idVal): head receipts mismatch (argOk=$argOk; checkouts=$rcSummary); NOT relayed" `
+        $hr = Test-WaiterHeadReceipts -Waiter $Waiter -Cfg $Cfg -AttemptDir $attemptDir -FinishedBat $finishedBat
+        if (-not $hr['Ok']) {
+          Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "head receipts mismatch (argOk=$($hr['ArgOk']), checkouts=$($hr['Summary'])); NOT relayed" `
+            -EventMessage "$labelVal FAILED at $pin8 ($idVal): head receipts mismatch (argOk=$($hr['ArgOk']); checkouts=$($hr['Summary'])); NOT relayed" `
             -Cfg $Cfg -IsDryRun:$IsDryRun
           $changed = $true
           break
@@ -2388,14 +2474,109 @@ function Step-SingleWaiter {
     }
 
     if ($state -ceq 'relaying') {
-      $attemptDir = [string]$Waiter['result']['attempt_dir']
+      $savedAttemptDir = [string]$Waiter['result']['attempt_dir']
+      $attemptDir = $savedAttemptDir
       $relay = $Waiter['relay']
-      $q = $Waiter['queue']
+      $q = if ($Waiter.Contains('queue') -and ($Waiter['queue'] -is [System.Collections.IDictionary])) { $Waiter['queue'] } else { $null }
       $queueFailed = [bool]$Waiter['result']['queue_failed']
       $doneLine = [string]$Waiter['result']['done_line']
       $gateOver = [string]$Waiter['result']['gate_over']
-      $needFiles = if ($q -is [System.Collections.IDictionary]) { @($q['need_files']) } else { @() }
-      $failOnGateOver = ($q -is [System.Collections.IDictionary] -and [bool]$q['fail_on_gate_over'])
+      $needFiles = if ($null -ne $q) { @($q['need_files']) } else { @() }
+      $failOnGateOver = ($null -ne $q -and [bool]$q['fail_on_gate_over'])
+      $pcRootFull = [IO.Path]::GetFullPath($Cfg['PcRoot']).TrimEnd('\', '/')
+      $pathCmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+
+      # Revalidate BOTH the bound attempt dir (containment/ownership) AND commit/head/control receipts
+      # on EVERY entry into relaying, including when resuming or starting directly in 'relaying' state.
+      if ($null -ne $q -or [bool]$relay['enabled']) {
+        $revalidateErr = ''
+        $resolvedSaved = ''
+        if (-not [string]::IsNullOrWhiteSpace($savedAttemptDir)) {
+          try {
+            $resolvedSaved = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $savedAttemptDir -Label 'result.attempt_dir'
+          } catch {
+            $revalidateErr = "saved attempt_dir invalid: $($_.Exception.Message)"
+          }
+          if ([string]::IsNullOrWhiteSpace($revalidateErr)) {
+            if ([string]::Equals($resolvedSaved, $pcRootFull, $pathCmp)) {
+              $revalidateErr = "saved attempt_dir must name a subfolder inside PcRoot, not PcRoot itself: $resolvedSaved"
+            } elseif (-not (Test-Path -LiteralPath $resolvedSaved -PathType Container)) {
+              $revalidateErr = "saved attempt_dir does not exist: $resolvedSaved"
+            }
+          }
+        }
+
+        $jobDirFull = ''
+        if ([string]::IsNullOrWhiteSpace($revalidateErr)) {
+          if ($null -ne $q -and -not [string]::IsNullOrWhiteSpace([string]$q['job_dir'])) {
+            try {
+              $jobDirFull = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['job_dir']) -Label 'queue.job_dir'
+            } catch {
+              $revalidateErr = "queue.job_dir invalid: $($_.Exception.Message)"
+            }
+          } elseif ($null -ne $q) {
+            $jobDirFull = $Cfg['BoardDir']
+          } elseif (-not [string]::IsNullOrWhiteSpace($resolvedSaved)) {
+            $savedParent = Split-Path -Path $resolvedSaved -Parent
+            try {
+              $jobDirFull = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $savedParent -Label 'attempt_parent'
+            } catch {
+              $revalidateErr = "attempt parent invalid: $($_.Exception.Message)"
+            }
+          } else {
+            $revalidateErr = 'relaying waiter has no queue.job_dir or bound attempt_dir'
+          }
+        }
+
+        if ([string]::IsNullOrWhiteSpace($revalidateErr)) {
+          $boundCheck = Resolve-BoundAttemptDir -Waiter $Waiter -Cfg $Cfg -JobDirFull $jobDirFull
+          if (-not $boundCheck['Found']) {
+            $revalidateErr = [string]$boundCheck['Error']
+          } else {
+            $boundResolved = [IO.Path]::GetFullPath([string]$boundCheck['Path']).TrimEnd('\', '/')
+            if (-not [string]::IsNullOrWhiteSpace($resolvedSaved) -and -not [string]::Equals($resolvedSaved, $boundResolved, $pathCmp)) {
+              $revalidateErr = "saved attempt_dir '$resolvedSaved' does not match bound attempt '$boundResolved'"
+            } else {
+              $attemptDir = $boundResolved
+              $Waiter['result']['attempt_dir'] = $attemptDir
+            }
+          }
+        }
+
+        if ([string]::IsNullOrWhiteSpace($revalidateErr)) {
+          $dgRelay = Read-AttemptDoneAndGate -AttemptDir $attemptDir
+          $doneLine = [string]$dgRelay['DoneLine']
+          $gateOver = [string]$dgRelay['GateOver']
+          $Waiter['result']['done_line'] = $doneLine
+          $Waiter['result']['gate_over'] = $gateOver
+
+          if ($null -ne $q -and [bool]$q['verify_head_receipts']) {
+            $hrRelay = Test-WaiterHeadReceipts -Waiter $Waiter -Cfg $Cfg -AttemptDir $attemptDir -FinishedBat ([string]$Waiter['result']['finished_queue_bat'])
+            if (-not $hrRelay['Ok']) {
+              $revalidateErr = "head receipts mismatch (argOk=$($hrRelay['ArgOk']), checkouts=$($hrRelay['Summary']))"
+            }
+          }
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($revalidateErr)) {
+          if (-not $IsDryRun) {
+            $stillLiveReval = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
+            if (-not $stillLiveReval['Ok']) {
+              Write-WaiterLog -Cfg $Cfg -Message "$idVal relay revalidation failure aborted under lock: $($stillLiveReval['Reason'])"
+              $Waiter['state'] = [string]$stillLiveReval['LiveState']
+              $changed = $false
+              break
+            }
+          }
+          $Waiter['result']['attempt_dir'] = ''
+          $Waiter['result']['relay_sha'] = ''
+          Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "${revalidateErr}; NOT relayed" `
+            -EventMessage "$labelVal FAILED at $pin8 ($idVal): ${revalidateErr}; NOT relayed" `
+            -Cfg $Cfg -IsDryRun:$IsDryRun
+          $changed = $true
+          break
+        }
+      }
 
       # Verify required output files directly in the current bound attempt folder BEFORE claiming, staging, or relaying
       # so a stale prior stage folder can never satisfy a missing required file (Artoo/Muse Blocking 1).
@@ -2440,6 +2621,70 @@ function Step-SingleWaiter {
         break
       }
 
+      # Pre-validate relay.stage_dir BEFORE claiming phase or creating any directory:
+      # stage_dir MUST live inside PcRoot and strictly OUTSIDE $attemptDir (never equal to or nested inside it).
+      $stageConfigured = ([bool]$relay['enabled'] -and -not [string]::IsNullOrWhiteSpace([string]$relay['stage_dir']))
+      $stageTpl = ''
+      $stageTokens = $null
+      $stageRelBase = ''
+      $stageRel = ''
+      $stageFull = ''
+      if ($stageConfigured) {
+        $stageErr = ''
+        $attemptLeaf = if (-not [string]::IsNullOrWhiteSpace($attemptDir)) { Split-Path -Path $attemptDir -Leaf } else { '' }
+        $safeAttempt = if (-not [string]::IsNullOrWhiteSpace($attemptLeaf)) { ($attemptLeaf -replace '[^A-Za-z0-9._-]', '_') } else { '' }
+        $stageTpl = [string]$relay['stage_dir']
+        $stageTokens = [ordered]@{
+          pin     = $pin
+          pin8    = $pin8
+          id      = $idVal
+          label   = $labelVal
+          attempt = $safeAttempt
+        }
+        $stageRelBase = (Expand-WaiterTokens -Template $stageTpl -Tokens $stageTokens).TrimEnd('\', '/')
+        $stageRel = $stageRelBase
+        if (-not $stageTpl.Contains('{attempt}')) {
+          $attemptTag = if (-not [string]::IsNullOrWhiteSpace($safeAttempt)) {
+            $safeAttempt
+          } else {
+            (Get-WaiterNowUtc $Cfg).ToString('yyyyMMdd_HHmmss') + '_' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+          }
+          $stageRel = "${stageRel}_${attemptTag}"
+        }
+        try {
+          $stageFull = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $stageRel -Label 'relay.stage_dir'
+        } catch {
+          $stageErr = "relay.stage_dir invalid: $($_.Exception.Message)"
+        }
+        if ([string]::IsNullOrWhiteSpace($stageErr)) {
+          if ([string]::Equals($stageFull, $pcRootFull, $pathCmp)) {
+            $stageErr = 'relay.stage_dir must name a subfolder inside PcRoot, not PcRoot itself'
+          } elseif (-not [string]::IsNullOrWhiteSpace($attemptDir) -and
+                    ((Test-PathNestedOrEqual -ChildPath $stageFull -ParentPath $attemptDir) -or
+                     (Test-PathNestedOrEqual -ChildPath $attemptDir -ParentPath $stageFull))) {
+            $stageErr = "relay.stage_dir '$stageFull' must live outside attempt folder '$attemptDir'"
+          }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($stageErr)) {
+          if (-not $IsDryRun) {
+            $stillLiveStage = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
+            if (-not $stillLiveStage['Ok']) {
+              Write-WaiterLog -Cfg $Cfg -Message "$idVal stage_dir validation failure aborted under lock: $($stillLiveStage['Reason'])"
+              $Waiter['state'] = [string]$stillLiveStage['LiveState']
+              $changed = $false
+              break
+            }
+          }
+          $Waiter['result']['stage_dir_resolved'] = ''
+          $Waiter['result']['relay_sha'] = ''
+          Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "${stageErr}; NOT relayed" `
+            -EventMessage "$labelVal FAILED at $pin8 ($idVal): ${stageErr}; NOT relayed" `
+            -Cfg $Cfg -IsDryRun:$IsDryRun
+          $changed = $true
+          break
+        }
+      }
+
       if (-not $IsDryRun) {
         if ([bool]$relay['enabled']) {
           # Artoo #2 (R3): Atomically claim 'relaying' phase under waiters.json.lock before staging or external relay push,
@@ -2464,31 +2709,7 @@ function Step-SingleWaiter {
 
       # Optional staging folder copy into a fresh attempt-specific folder (never reuse or overlay a prior stage folder).
       $relaySrc = $attemptDir
-      if ([bool]$relay['enabled'] -and -not [string]::IsNullOrWhiteSpace([string]$relay['stage_dir'])) {
-        $attemptLeaf = if (-not [string]::IsNullOrWhiteSpace($attemptDir)) { Split-Path -Path $attemptDir -Leaf } else { '' }
-        $safeAttempt = if (-not [string]::IsNullOrWhiteSpace($attemptLeaf)) { ($attemptLeaf -replace '[^A-Za-z0-9._-]', '_') } else { '' }
-        $stageTpl = [string]$relay['stage_dir']
-        $tokens = [ordered]@{
-          pin     = $pin
-          pin8    = $pin8
-          id      = $idVal
-          label   = $labelVal
-          attempt = $safeAttempt
-        }
-        $stageRel = (Expand-WaiterTokens -Template $stageTpl -Tokens $tokens).TrimEnd('\', '/')
-        if (-not $stageTpl.Contains('{attempt}')) {
-          $attemptTag = if (-not [string]::IsNullOrWhiteSpace($safeAttempt)) {
-            $safeAttempt
-          } else {
-            (Get-WaiterNowUtc $Cfg).ToString('yyyyMMdd_HHmmss') + '_' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
-          }
-          $stageRel = "${stageRel}_${attemptTag}"
-        }
-        $stageFull = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $stageRel -Label 'relay.stage_dir'
-        $pcRootFull = [IO.Path]::GetFullPath($Cfg['PcRoot']).TrimEnd('\', '/')
-        if ([string]::Equals($stageFull, $pcRootFull, [StringComparison]::OrdinalIgnoreCase)) {
-          throw "relay.stage_dir must name a subfolder inside PcRoot, not PcRoot itself"
-        }
+      if ($stageConfigured) {
         # Never reuse or overlay an existing stage folder: leave any prior stage folder untouched and allocate a fresh sibling.
         $suffixAttempt = 0
         while (Test-Path -LiteralPath $stageFull) {
@@ -2499,17 +2720,63 @@ function Step-SingleWaiter {
           $uniq = (Get-WaiterNowUtc $Cfg).ToString('yyyyMMdd_HHmmss') + '_' + ([Guid]::NewGuid().ToString('N').Substring(0, 8))
           $stageFull = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ("${stageRel}_${uniq}") -Label 'relay.stage_dir'
         }
+        if (-not [string]::IsNullOrWhiteSpace($attemptDir) -and
+            ((Test-PathNestedOrEqual -ChildPath $stageFull -ParentPath $attemptDir) -or
+             (Test-PathNestedOrEqual -ChildPath $attemptDir -ParentPath $stageFull))) {
+          throw "Allocated stage directory '$stageFull' must live outside attempt folder '$attemptDir'"
+        }
         $Waiter['result']['stage_dir_resolved'] = $stageFull
         $relaySrc = $stageFull
         if (-not $IsDryRun) {
           $null = [IO.Directory]::CreateDirectory($stageFull)
           if (-not [string]::IsNullOrWhiteSpace($attemptDir) -and (Test-Path -LiteralPath $attemptDir -PathType Container)) {
-            $attemptNorm = $attemptDir.TrimEnd('\', '/')
+            $attemptNorm = [IO.Path]::GetFullPath($attemptDir).TrimEnd('\', '/')
+            $stageBaseLeaf = [IO.Path]::GetFileName($stageRelBase.Replace('/', [IO.Path]::DirectorySeparatorChar))
+            $stageResolvedLeaf = [IO.Path]::GetFileName($stageFull)
+            $stageTplLeafPrefix = ''
+            if ($stageTpl.Contains('{attempt}')) {
+              $tplLeaf = [IO.Path]::GetFileName($stageTpl.Replace('/', [IO.Path]::DirectorySeparatorChar))
+              $idxAt = $tplLeaf.IndexOf('{attempt}')
+              if ($idxAt -gt 0) {
+                $stageTplLeafPrefix = (Expand-WaiterTokens -Template $tplLeaf.Substring(0, $idxAt) -Tokens $stageTokens).TrimEnd('_', '-', '.')
+              }
+            }
             $allowedExt = @('.md', '.jsonl', '.txt', '.json', '.png', '.jpg', '.csv', '.log')
             $allFiles = [System.IO.Directory]::EnumerateFiles($attemptNorm, '*', [System.IO.SearchOption]::AllDirectories)
             foreach ($fPath in $allFiles) {
               $relPath = $fPath.Substring($attemptNorm.Length + 1)
-              if ($relPath -match '(?:^|[\\/])(godot|repo|\.godot)[\\/]') { continue }
+              $relParts = @($relPath -split '[\\/]')
+              $skipNested = $false
+              if ($relParts.Count -gt 1) {
+                for ($pi = 0; $pi -lt ($relParts.Count - 1); $pi++) {
+                  $seg = $relParts[$pi]
+                  if ($seg -imatch '\A(?:godot|repo|\.godot|relay[_-]?stage.*|stage(?:[._-].*)?)\z') {
+                    $skipNested = $true
+                    break
+                  }
+                  if (-not [string]::IsNullOrWhiteSpace($stageBaseLeaf) -and $stageBaseLeaf.Length -ge 3 -and
+                      $stageBaseLeaf -inotmatch '\Aout(?:_|\z)' -and
+                      ($seg -ieq $stageBaseLeaf -or
+                       $seg.StartsWith($stageBaseLeaf + '_', [StringComparison]::OrdinalIgnoreCase) -or
+                       $seg.StartsWith($stageBaseLeaf + '-', [StringComparison]::OrdinalIgnoreCase))) {
+                    $skipNested = $true
+                    break
+                  }
+                  if (-not [string]::IsNullOrWhiteSpace($stageResolvedLeaf) -and $seg -ieq $stageResolvedLeaf) {
+                    $skipNested = $true
+                    break
+                  }
+                  if (-not [string]::IsNullOrWhiteSpace($stageTplLeafPrefix) -and $stageTplLeafPrefix.Length -ge 3 -and
+                      $stageTplLeafPrefix -inotmatch '\Aout(?:_|\z)' -and
+                      ($seg -ieq $stageTplLeafPrefix -or
+                       $seg.StartsWith($stageTplLeafPrefix + '_', [StringComparison]::OrdinalIgnoreCase) -or
+                       $seg.StartsWith($stageTplLeafPrefix + '-', [StringComparison]::OrdinalIgnoreCase))) {
+                    $skipNested = $true
+                    break
+                  }
+                }
+              }
+              if ($skipNested) { continue }
               $ext = [System.IO.Path]::GetExtension($fPath)
               if ([string]::IsNullOrWhiteSpace($ext) -or $ext.ToLowerInvariant() -notin $allowedExt) { continue }
               $fInfo = New-Object System.IO.FileInfo($fPath)

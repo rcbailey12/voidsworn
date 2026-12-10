@@ -501,6 +501,7 @@ try {
     assert.match(qRaw, /PC_WAITER_ATTEMPT_RECEIPT=/, 'queue wrapper must export PC_WAITER_ATTEMPT_RECEIPT');
     assert.match(qRaw, /PC_WAITER_HEAD_RECEIPT=/, 'queue wrapper must export PC_WAITER_HEAD_RECEIPT');
     assert.match(qRaw, /PC_WAITER_CONTROL_RECEIPT=/, 'paired queue wrapper must export PC_WAITER_CONTROL_RECEIPT');
+    assert.match(qRaw, /^set "OJ_DEFER_RELAY=1"\r?$/m, 'waiter-owned relay queue wrapper must export OJ_DEFER_RELAY=1');
     const destBatPath = path.join(fx.vt, 'opus3517', 'TEST_JOB_11111111.bat');
     assert.deepEqual(jobBatLint.checkLineEndings(fs.readFileSync(destBatPath, 'utf8'), 'TEST_JOB_11111111.bat'), [], 'extracted bat must be normalized to CRLF');
 
@@ -1936,6 +1937,459 @@ try {
     assert.equal(calls.length, 2, 'only the two valid retries may call relay');
     assert.equal(path.resolve(calls[0].attempt), path.resolve(expectedRetryStage));
     assert.equal(path.resolve(calls[1].attempt), path.resolve(wCol.result.stage_dir_resolved));
+  });
+
+  // ------------------------------------------------------------------ 19. Codex Sol #1: OJ_DEFER_RELAY=1 defers job-tail relay_push.ps1 when waiter owns publishing
+  await check('Codex Sol #1: OJ_DEFER_RELAY=1 skips opus_job_head.bat tail relay_push.ps1 while normal jobs still call it', () => {
+    const headPath = path.join(ROOT, 'tools/pc/jobs/opus_job_head.bat');
+    const headSrc = fs.readFileSync(headPath, 'utf8');
+    assert.match(headSrc, /if "%OJ_DEFER_RELAY%"=="1" goto oj_relay_deferred/, 'opus_job_head.bat must branch on OJ_DEFER_RELAY=1');
+    assert.match(headSrc, /:oj_relay_deferred[\r\n]+>> "%OJ_ST%" echo \[%date% %time%\] relay deferred: waiter owns publishing \(OJ_DEFER_RELAY=1\)/, 'opus_job_head.bat must log deferral note to status.txt');
+    assert.match(headSrc, /> "%OJ_RELAY_LOG%" echo \[%date% %time%\] relay deferred: waiter owns publishing \(OJ_DEFER_RELAY=1\)/, 'opus_job_head.bat must log deferral note to relay log');
+    assert.ok(
+      headSrc.indexOf('if "%OJ_DEFER_RELAY%"=="1" goto oj_relay_deferred') < headSrc.indexOf('relay_push.ps1" "%OJ_JOB%" "%OJ_OUT%" results'),
+      'OJ_DEFER_RELAY=1 check must precede tail relay_push.ps1 call'
+    );
+
+    // Verify waiter_loop.ps1 sets OJ_DEFER_RELAY=1 ONLY when waiter owns relay (or queue.defer_tail_relay=true).
+    const fx = createFixture(tmpRoot, 'codex-sol-1-defer-wrapper');
+    const pin = '1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a';
+    const localBat = path.join(fx.vt, 'opus_sol1', 'worker.bat');
+    fs.mkdirSync(path.dirname(localBat), { recursive: true });
+    fs.writeFileSync(localBat, '@echo off\r\necho ok\r\nexit /b 0\r\n', 'ascii');
+
+    const spWithRelay = path.join(fx.dir, 'sp_with_relay.json');
+    fs.writeFileSync(spWithRelay, JSON.stringify({
+      id: 'w_sol1_rel', label: 'WSOL1REL', skip_checks: true, pin,
+      deps: { min_free_gb: 0 },
+      queue: { bat_name: 'q_sol1_rel.bat', job_dir: 'opus_sol1', bat_source: 'direct', bat_local_path: 'opus_sol1/worker.bat' },
+      relay: { enabled: true, tag: 'pc-out-sol1', mode: 'results' },
+    }), 'utf8');
+    const spNoRelay = path.join(fx.dir, 'sp_no_relay.json');
+    fs.writeFileSync(spNoRelay, JSON.stringify({
+      id: 'w_sol1_norel', label: 'WSOL1NOREL', skip_checks: true, pin,
+      deps: { min_free_gb: 0 },
+      queue: { bat_name: 'q_sol1_norel.bat', job_dir: 'opus_sol1', bat_source: 'direct', bat_local_path: 'opus_sol1/worker.bat' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spWithRelay]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spNoRelay]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+
+    const qRelTxt = fs.readFileSync(path.join(fx.queueDir, 'q_sol1_rel.bat'), 'utf8');
+    const qNoRelTxt = fs.readFileSync(path.join(fx.queueDir, 'q_sol1_norel.bat'), 'utf8');
+    assert.match(qRelTxt, /^set "OJ_DEFER_RELAY=1"\r?$/m, 'waiter with relay.enabled=true must set OJ_DEFER_RELAY=1');
+    assert.doesNotMatch(qNoRelTxt, /OJ_DEFER_RELAY/, 'waiter without relay ownership must not set OJ_DEFER_RELAY=1');
+
+    // On Windows, execute the REAL tools/pc/jobs/opus_job_head.bat tail inside an isolated TEMP fake USERPROFILE!
+    if (IS_WIN) {
+      const fakeProfile = path.join(tmpRoot, 'codex-sol-1-head-tail-win');
+      const fakeVt = path.join(fakeProfile, 'Downloads', 'voidsworn_test');
+      const tlRoot = path.join(fakeVt, 'tools_live');
+      const pcDir = path.join(tlRoot, 'vtest', 'pc');
+      const jobsDir = path.join(pcDir, 'jobs');
+      fs.mkdirSync(jobsDir, { recursive: true });
+      fs.writeFileSync(path.join(tlRoot, 'current.txt'), 'vtest\r\n', 'ascii');
+      fs.copyFileSync(headPath, path.join(jobsDir, 'opus_job_head.bat'));
+
+      const psLog = path.join(fakeProfile, 'ps_calls.log');
+      const relayLog = path.join(fakeProfile, 'relay_calls.log');
+      const jwLog = path.join(fakeProfile, 'jw_calls.log');
+
+      // Isolated stub opus_job_head.ps1 inside TEMP: logs every call and writes deterministic hashes.
+      fs.writeFileSync(path.join(jobsDir, 'opus_job_head.ps1'), [
+        'param([string]$Action, [string]$A = "", [string]$B = "")',
+        '[IO.File]::AppendAllText($env:TEST_PS_LOG, "$Action|$A|$B`r`n")',
+        'if ($Action -eq "hashes") { [IO.File]::WriteAllText($A, "opts-ok`r`n") }',
+        'exit 0',
+      ].join('\r\n') + '\r\n', 'utf8');
+
+      // Isolated stub relay_push.ps1 inside TEMP: logs every call (proving deferral skips it and normal jobs call it).
+      fs.writeFileSync(path.join(pcDir, 'relay_push.ps1'), [
+        'param([string]$Job, [string]$Attempt, [string]$Mode)',
+        '[IO.File]::AppendAllText($env:TEST_RELAY_LOG, "$Job|$Attempt|$Mode`r`n")',
+        'Write-Output "relayed: stub on pc-out-$Job at 1111111111111111111111111111111111111111"',
+        'exit 0',
+      ].join('\r\n') + '\r\n', 'utf8');
+
+      // Isolated stub job_wrap.bat inside TEMP: writes done.txt, status.txt, and logs end/release-lease.
+      fs.writeFileSync(path.join(pcDir, 'job_wrap.bat'), [
+        '@echo off',
+        '>> "%TEST_JW_LOG%" echo %~1',
+        'if /i "%~1"=="end" (',
+        '  >> "%OJ_ST%" echo done PASS',
+        '  > "%OJ_OUT%\\done.txt" echo PASS',
+        '  exit /b 0',
+        ')',
+        'if /i "%~1"=="release-lease" (',
+        '  set "JW_ATTEMPT_LEASE_ACTIVE="',
+        '  exit /b 0',
+        ')',
+        'exit /b 0',
+      ].join('\r\n') + '\r\n', 'ascii');
+
+      const runHeadTail = (attemptLeaf, deferVal) => {
+        const jobName = 'opus_sol1_tail';
+        const attemptDir = path.join(fakeVt, jobName, attemptLeaf);
+        fs.mkdirSync(attemptDir, { recursive: true });
+        fs.writeFileSync(path.join(attemptDir, 'real_options_before.txt'), 'opts-ok\r\n', 'ascii');
+        fs.writeFileSync(path.join(attemptDir, 'status.txt'), 'init ok\r\n', 'ascii');
+        for (const lf of [psLog, relayLog, jwLog]) {
+          if (fs.existsSync(lf)) fs.unlinkSync(lf);
+        }
+        const driverBat = path.join(fakeProfile, `driver_${attemptLeaf}.bat`);
+        const lines = [
+          '@echo off',
+          'setlocal',
+          `set "USERPROFILE=${fakeProfile}"`,
+          'set "PC_PREPARED_TOOLS_VERSION=vtest"',
+          'set "PC_TEST_HELPER="',
+          'set "OJ_PRE=0"',
+          'set "OJ_TLV=vtest"',
+          'set "OJ_SLOTS=1"',
+          'set "OJ_NO_DROPWAIT=1"',
+          `set "OJ_VT=${fakeVt}"`,
+          `set "OJ_JOB=${jobName}"`,
+          `set "OJ_OUT=${attemptDir}"`,
+          `set "OJ_LEAF=${attemptLeaf}"`,
+          `set "OJ_ST=${path.join(attemptDir, 'status.txt')}"`,
+          `set "OJ_HERE=${jobsDir}\\"`,
+          `set "OJ_PS=${path.join(jobsDir, 'opus_job_head.ps1')}"`,
+          `set "JW=${path.join(pcDir, 'job_wrap.bat')}"`,
+          'set "JW_ATTEMPT_LEASE_ACTIVE=1"',
+          `set "TEST_PS_LOG=${psLog}"`,
+          `set "TEST_RELAY_LOG=${relayLog}"`,
+          `set "TEST_JW_LOG=${jwLog}"`,
+          deferVal ? `set "OJ_DEFER_RELAY=${deferVal}"` : 'set "OJ_DEFER_RELAY="',
+          `call "${path.join(jobsDir, 'opus_job_head.bat')}" tail`,
+          'exit /b %ERRORLEVEL%',
+        ];
+        fs.writeFileSync(driverBat, lines.join('\r\n') + '\r\n', 'ascii');
+        const run = spawnSync('cmd.exe', ['/d', '/c', driverBat], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+          env: {
+            ...process.env,
+            USERPROFILE: fakeProfile,
+            PC_RUNNER_TEST: '1',
+            PC_GPU_MODE: 'none',
+          },
+        });
+        assert.equal(run.status, 0, `opus_job_head.bat tail (${attemptLeaf}) failed: ${run.stdout}\n${run.stderr}`);
+        return {
+          attemptDir,
+          statusText: fs.readFileSync(path.join(attemptDir, 'status.txt'), 'utf8'),
+          doneText: fs.readFileSync(path.join(attemptDir, 'done.txt'), 'utf8'),
+          relayLogText: fs.readFileSync(path.join(fakeVt, jobName, `relay_${attemptLeaf}.txt`), 'utf8'),
+          psCalls: fs.existsSync(psLog) ? fs.readFileSync(psLog, 'utf8').trim().split(/\r?\n/).filter(Boolean) : [],
+          relayCalls: fs.existsSync(relayLog) ? fs.readFileSync(relayLog, 'utf8').trim().split(/\r?\n/).filter(Boolean) : [],
+          jwCalls: fs.existsSync(jwLog) ? fs.readFileSync(jwLog, 'utf8').trim().split(/\r?\n/).filter(Boolean) : [],
+        };
+      };
+
+      // Case A: OJ_DEFER_RELAY=1 -> skips relay_push.ps1, still writes done.txt, runs slotrelease & release-lease, logs deferral note!
+      const deferred = runHeadTail('out_20261210_040000_1', '1');
+      assert.equal(deferred.relayCalls.length, 0, 'OJ_DEFER_RELAY=1 must skip tail relay_push.ps1 call');
+      assert.match(deferred.doneText, /\bPASS\b/, 'deferred tail must still write done.txt');
+      assert.ok(deferred.psCalls.some(l => l.startsWith('slotrelease|')), 'deferred tail must still call slotrelease');
+      assert.ok(deferred.jwCalls.includes('end') && deferred.jwCalls.includes('release-lease'), 'deferred tail must still run job_wrap end and release-lease');
+      assert.match(deferred.statusText, /relay deferred: waiter owns publishing \(OJ_DEFER_RELAY=1\)/, 'status.txt must record deferral note');
+      assert.match(deferred.relayLogText, /relay deferred: waiter owns publishing \(OJ_DEFER_RELAY=1\)/, 'relay log must record deferral note');
+
+      // Case B: standard non-waiter job (OJ_DEFER_RELAY unset) -> still calls relay_push.ps1 for results!
+      const normal = runHeadTail('out_20261210_040100_2', '');
+      assert.equal(normal.relayCalls.length, 1, 'normal non-waiter tail must still call relay_push.ps1 once');
+      assert.equal(normal.relayCalls[0], `opus_sol1_tail|${normal.attemptDir}|results`, 'normal tail must pass <job> <attempt> results to relay_push.ps1');
+      assert.ok(normal.psCalls.some(l => l.startsWith('slotrelease|')), 'normal tail must call slotrelease');
+      assert.ok(normal.jwCalls.includes('end') && normal.jwCalls.includes('release-lease'), 'normal tail must run job_wrap end and release-lease');
+    }
+  });
+
+  // ------------------------------------------------------------------ 20. Codex Sol #2: Spec starting directly in 'relaying' revalidates bound attempt and commit receipts
+  await check('Codex Sol #2: spec entering directly in relaying state revalidates bound attempt and commit receipts and fails closed on SHA-only receipt', () => {
+    const fx = createFixture(tmpRoot, 'codex-sol-2-relaying-reval');
+    const pin = '2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b';
+    const relaySha = '3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b';
+
+    fx.updateState(s => {
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-s2-shaonly'] = relaySha;
+      s.relayBranches['pc-out-s2-noq'] = relaySha;
+      s.relayBranches['pc-out-s2-forged'] = relaySha;
+      s.relayBranches['pc-out-s2-valid'] = relaySha;
+      s.relayBranches['pc-out-s2-nodone'] = relaySha;
+    });
+
+    // Case A: Starts directly in relaying with queue + saved attempt_dir + SHA-only head receipt -> MUST fail closed without relay!
+    const dirA = path.join(fx.vt, 'opus_s2_shaonly');
+    const outA = path.join(dirA, 'out_20261210_041000_1');
+    fs.mkdirSync(outA, { recursive: true });
+    fs.writeFileSync(path.join(dirA, '.waiter_attempt_w_s2_shaonly.txt'), outA + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirA, '.waiter_head_w_s2_shaonly.txt'), `${pin}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+
+    // Case B: Starts directly in relaying with NO queue object + saved attempt_dir + SHA-only head receipt -> MUST fail closed without relay!
+    const dirB = path.join(fx.vt, 'opus_s2_noq');
+    const outB = path.join(dirB, 'out_20261210_041100_1');
+    fs.mkdirSync(outB, { recursive: true });
+    fs.writeFileSync(path.join(dirB, '.waiter_attempt_w_s2_noq.txt'), outB + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirB, '.waiter_head_w_s2_noq.txt'), `${pin}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outB, 'done.txt'), 'done PASS\r\n', 'utf8');
+
+    // Case C: Starts directly in relaying with forged result.attempt_dir pointing to a DIFFERENT folder than bound receipt -> MUST fail closed without relay!
+    const dirC = path.join(fx.vt, 'opus_s2_forged');
+    const outCReal = path.join(dirC, 'out_20261210_041200_1');
+    const outCForged = path.join(dirC, 'out_20261210_041200_9');
+    fs.mkdirSync(outCReal, { recursive: true });
+    fs.mkdirSync(outCForged, { recursive: true });
+    fs.writeFileSync(path.join(dirC, '.waiter_attempt_w_s2_forged.txt'), outCReal + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirC, '.waiter_head_w_s2_forged.txt'), `${pin} ${outCReal}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outCReal, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outCForged, 'done.txt'), 'done PASS\r\n', 'utf8');
+
+    // Case D: Starts directly in relaying with valid bound attempt receipt + valid bound head receipt + real done PASS -> MUST succeed!
+    const dirD = path.join(fx.vt, 'opus_s2_valid');
+    const outD = path.join(dirD, 'out_20261210_041300_1');
+    fs.mkdirSync(outD, { recursive: true });
+    fs.writeFileSync(path.join(dirD, '.waiter_attempt_w_s2_valid.txt'), outD + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirD, '.waiter_head_w_s2_valid.txt'), `${pin} ${outD}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outD, 'done.txt'), 'done PASS\r\n', 'utf8');
+
+    // Case E: Starts directly in relaying with forged result.done_line='done PASS' in JSON while done.txt is missing on disk -> must re-read disk and FAIL!
+    const dirE = path.join(fx.vt, 'opus_s2_nodone');
+    const outE = path.join(dirE, 'out_20261210_041400_1');
+    fs.mkdirSync(outE, { recursive: true });
+    fs.writeFileSync(path.join(dirE, '.waiter_attempt_w_s2_nodone.txt'), outE + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirE, '.waiter_head_w_s2_nodone.txt'), `${pin} ${outE}\r\n`, 'utf8');
+
+    const specs = [
+      {
+        id: 'w_s2_shaonly', label: 'WS2SHAONLY', state: 'relaying', pin,
+        queue: { bat_name: 'q_s2_shaonly.bat', job_dir: 'opus_s2_shaonly', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-s2-shaonly', mode: 'results', stage_dir: 'stage_s2_shaonly' },
+        look: { enabled: true, branch: 'neon/s2-shaonly-look', brief: 'must NOT start' },
+        result: { attempt_dir: outA, done_line: 'done PASS' },
+      },
+      {
+        id: 'w_s2_noq', label: 'WS2NOQ', state: 'relaying', pin,
+        relay: { enabled: true, tag: 'pc-out-s2-noq', mode: 'results', stage_dir: 'stage_s2_noq' },
+        result: { attempt_dir: outB, done_line: 'done PASS' },
+      },
+      {
+        id: 'w_s2_forged', label: 'WS2FORGED', state: 'relaying', pin,
+        queue: { bat_name: 'q_s2_forged.bat', job_dir: 'opus_s2_forged', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-s2-forged', mode: 'results', stage_dir: 'stage_s2_forged' },
+        result: { attempt_dir: outCForged, done_line: 'done PASS' },
+      },
+      {
+        id: 'w_s2_valid', label: 'WS2VALID', state: 'relaying', pin,
+        queue: { bat_name: 'q_s2_valid.bat', job_dir: 'opus_s2_valid', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-s2-valid', mode: 'results' },
+        result: { attempt_dir: outD, done_line: 'done PASS' },
+      },
+      {
+        id: 'w_s2_nodone', label: 'WS2NODONE', state: 'relaying', pin,
+        queue: { bat_name: 'q_s2_nodone.bat', job_dir: 'opus_s2_nodone', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: false },
+        result: { attempt_dir: outE, done_line: 'done PASS' },
+      },
+    ];
+    for (const sp of specs) {
+      const p = path.join(fx.dir, sp.id + '.json');
+      fs.writeFileSync(p, JSON.stringify(sp), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', p]).status, 0);
+    }
+
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    const wA = byId.get('w_s2_shaonly');
+    assert.equal(wA.state, 'failed', 'spec entering relaying with SHA-only head receipt must fail closed');
+    assert.equal(wA.result.attempt_dir, '');
+    assert.equal(wA.result.relay_sha, '', 'must NOT relay on SHA-only receipt when starting in relaying');
+    assert.match(wA.result.reason, /SHA-only receipt rejected/i);
+    assert.match(wA.result.reason, /NOT relayed/);
+    assert.equal(fs.readdirSync(fx.vt).some(n => n.startsWith('stage_s2_shaonly')), false, 'must NOT create stage_dir');
+
+    const wB = byId.get('w_s2_noq');
+    assert.equal(wB.state, 'failed', 'queue-less spec entering relaying with SHA-only receipt must fail closed');
+    assert.equal(wB.result.relay_sha, '');
+    assert.match(wB.result.reason, /SHA-only receipt rejected/i);
+    assert.match(wB.result.reason, /NOT relayed/);
+
+    const wC = byId.get('w_s2_forged');
+    assert.equal(wC.state, 'failed', 'spec entering relaying with forged attempt_dir mismatch must fail closed');
+    assert.equal(wC.result.relay_sha, '');
+    assert.match(wC.result.reason, /does not match bound attempt/i);
+    assert.match(wC.result.reason, /NOT relayed/);
+
+    const wD = byId.get('w_s2_valid');
+    assert.equal(wD.state, 'done', 'valid resuming relaying spec with bound attempt and head receipt must succeed');
+    assert.equal(wD.result.relay_sha, relaySha);
+
+    const wE = byId.get('w_s2_nodone');
+    assert.equal(wE.state, 'failed', 'spec entering relaying with forged done_line when done.txt is absent must fail');
+    assert.equal(wE.result.done_line, 'no done.txt');
+
+    const relayJobs = fx.readRelayCalls().map(c => c.job || c.branch);
+    assert.deepEqual(relayJobs, ['s2-valid'], 'only valid relaying spec may invoke fake relay');
+    assert.equal(fx.readState().t3Calls.length, 0, 'failed relaying spec must never start Neon look');
+  });
+
+  // ------------------------------------------------------------------ 21. Codex Sol #3: Nested prior stage folder exclusion and outside-attempt stage enforcement
+  await check('Codex Sol #3: nested legacy stage folder inside attempt dir never leaks stale PNGs, and stage_dir nested inside attempt fails closed', () => {
+    const fx = createFixture(tmpRoot, 'codex-sol-3-nested-stage');
+    const pin = '4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c';
+    const pin8 = pin.slice(0, 8);
+    const relaySha = '5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c';
+
+    fx.updateState(s => {
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-s3-clean'] = relaySha;
+      s.relayBranches['pc-out-s3-inside'] = relaySha;
+    });
+
+    // Sub-case A: Attempt folder contains nested legacy stage folders with stale PNGs -> MUST NOT be copied or relayed!
+    const dirA = path.join(fx.vt, 'opus_s3_clean');
+    const outA = path.join(dirA, 'out_20261210_042000_1');
+    fs.mkdirSync(path.join(outA, 'shots'), { recursive: true });
+    fs.mkdirSync(path.join(outA, 'relay_stage_old'), { recursive: true });
+    fs.mkdirSync(path.join(outA, 'stage_prev'), { recursive: true });
+    fs.mkdirSync(path.join(outA, 'sub', 'relay_stage'), { recursive: true });
+    fs.mkdirSync(path.join(outA, `run_${pin8}`), { recursive: true });
+    fs.writeFileSync(path.join(dirA, '.waiter_attempt_w_s3_clean.txt'), outA + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirA, '.waiter_head_w_s3_clean.txt'), `${pin} ${outA}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'shot.png'), 'FRESH_TOP_PNG', 'utf8');
+    fs.writeFileSync(path.join(outA, 'shots', 'stage_boss.png'), 'FRESH_LEGIT_FILENAME_PNG', 'utf8');
+    fs.writeFileSync(path.join(outA, 'relay_stage_old', 'stale_leak.png'), 'STALE_LEAK_BYTES_1', 'utf8');
+    fs.writeFileSync(path.join(outA, 'stage_prev', 'stale_stage.png'), 'STALE_LEAK_BYTES_2', 'utf8');
+    fs.writeFileSync(path.join(outA, 'sub', 'relay_stage', 'deep_stale.png'), 'STALE_LEAK_BYTES_3', 'utf8');
+    fs.writeFileSync(path.join(outA, `run_${pin8}`, 'prefix_stale.png'), 'STALE_LEAK_BYTES_4', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_s3_clean.bat'), '@echo off\r\n', 'ascii');
+
+    // Sub-case B: Spec configures relay.stage_dir resolving INSIDE $attemptDir -> MUST fail closed BEFORE creating directory or calling relay!
+    const dirB = path.join(fx.vt, 'opus_s3_inside');
+    const outB = path.join(dirB, 'out_20261210_042100_2');
+    fs.mkdirSync(outB, { recursive: true });
+    fs.writeFileSync(path.join(dirB, '.waiter_attempt_w_s3_inside.txt'), outB + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirB, '.waiter_head_w_s3_inside.txt'), `${pin} ${outB}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outB, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outB, 'shot.png'), 'FRESH_INSIDE_PNG', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_s3_inside.bat'), '@echo off\r\n', 'ascii');
+
+    const spA = path.join(fx.dir, 'sp_s3_clean.json');
+    fs.writeFileSync(spA, JSON.stringify({
+      id: 'w_s3_clean', label: 'WS3CLEAN', state: 'queued', pin,
+      queue: { bat_name: 'q_s3_clean.bat', job_dir: 'opus_s3_clean', queued_utc: '2026-12-09T00:00:00Z', need_files: ['shot.png'] },
+      relay: { enabled: true, tag: 'pc-out-s3-clean', mode: 'results', stage_dir: 'relay_stage_s3/run_{pin8}' },
+    }), 'utf8');
+    const spB = path.join(fx.dir, 'sp_s3_inside.json');
+    fs.writeFileSync(spB, JSON.stringify({
+      id: 'w_s3_inside', label: 'WS3INSIDE', state: 'queued', pin,
+      queue: { bat_name: 'q_s3_inside.bat', job_dir: 'opus_s3_inside', queued_utc: '2026-12-09T00:00:00Z', need_files: ['shot.png'] },
+      relay: { enabled: true, tag: 'pc-out-s3-inside', mode: 'results', stage_dir: 'opus_s3_inside/{attempt}/nested_stage' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spA]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spB]).status, 0);
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    const wA = byId.get('w_s3_clean');
+    assert.equal(wA.state, 'done', 'attempt with nested legacy stage folders must still stage fresh files and succeed');
+    assert.equal(wA.result.relay_sha, relaySha);
+    const stagedA = wA.result.stage_dir_resolved;
+    assert.equal(fs.readFileSync(path.join(stagedA, 'shot.png'), 'utf8'), 'FRESH_TOP_PNG');
+    assert.equal(fs.readFileSync(path.join(stagedA, 'shots', 'stage_boss.png'), 'utf8'), 'FRESH_LEGIT_FILENAME_PNG', 'legitimate filename starting with stage_ must still be copied');
+    assert.equal(fs.existsSync(path.join(stagedA, 'relay_stage_old', 'stale_leak.png')), false, 'relay_stage_old PNG must NEVER be copied');
+    assert.equal(fs.existsSync(path.join(stagedA, 'stage_prev', 'stale_stage.png')), false, 'stage_prev PNG must NEVER be copied');
+    assert.equal(fs.existsSync(path.join(stagedA, 'sub', 'relay_stage', 'deep_stale.png')), false, 'deep relay_stage PNG must NEVER be copied');
+    assert.equal(fs.existsSync(path.join(stagedA, `run_${pin8}`, 'prefix_stale.png')), false, 'stage basename prefix folder PNG must NEVER be copied');
+
+    const wB = byId.get('w_s3_inside');
+    assert.equal(wB.state, 'failed', 'stage_dir resolving inside attempt dir must fail closed');
+    assert.equal(wB.result.relay_sha, '');
+    assert.equal(wB.result.stage_dir_resolved, '');
+    assert.match(wB.result.reason, /must live outside attempt folder/i);
+    assert.match(wB.result.reason, /NOT relayed/);
+    assert.equal(fs.existsSync(path.join(outB, 'nested_stage')), false, 'must NOT create nested stage dir inside attempt folder');
+
+    const calls = fx.readRelayCalls();
+    assert.equal(calls.length, 1, 'only clean outside-staged attempt may call fake relay');
+    assert.equal(path.resolve(calls[0].attempt), path.resolve(stagedA));
+  });
+
+  // ------------------------------------------------------------------ 22. Codex Sol #4: Anchored checkout log matcher rejects FAILED: prefix and 41+ hex prefixes
+  await check('Codex Sol #4: anchored checkout matcher rejects FAILED: checkout head <pin> and 41-hex tokens while accepting real opus_job_head.ps1 success lines', () => {
+    const fx = createFixture(tmpRoot, 'codex-sol-4-anchored-checkout');
+    const pin = '6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d';
+    const relaySha = '7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d';
+
+    fx.updateState(s => {
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-s4-fail1'] = relaySha;
+      s.relayBranches['pc-out-s4-fail2'] = relaySha;
+      s.relayBranches['pc-out-s4-hex41'] = relaySha;
+      s.relayBranches['pc-out-s4-vhr'] = relaySha;
+      s.relayBranches['pc-out-s4-vhr-rec'] = relaySha;
+      s.relayBranches['pc-out-s4-ok1'] = relaySha;
+      s.relayBranches['pc-out-s4-ok2'] = relaySha;
+    });
+
+    const mkCase = (id, jobName, batName, statusContent, verifyHeadReceipts = false, withHeadReceipt = false) => {
+      const dir = path.join(fx.vt, jobName);
+      const out = path.join(dir, 'out_20261210_043000_1');
+      fs.mkdirSync(out, { recursive: true });
+      fs.writeFileSync(path.join(dir, `.waiter_attempt_${id}.txt`), out + '\r\n', 'utf8');
+      if (withHeadReceipt) {
+        fs.writeFileSync(path.join(dir, `.waiter_head_${id}.txt`), `${pin} ${out}\r\n`, 'utf8');
+      }
+      fs.writeFileSync(path.join(out, 'status.txt'), statusContent, 'utf8');
+      fs.writeFileSync(path.join(out, 'done.txt'), 'done PASS\r\n', 'utf8');
+      fs.writeFileSync(path.join(fx.queueDir, 'done', batName), '@echo off\r\n', 'ascii');
+      const sp = path.join(fx.dir, `${id}.json`);
+      fs.writeFileSync(sp, JSON.stringify({
+        id, label: id.toUpperCase(), state: 'queued', pin,
+        queue: { bat_name: batName, job_dir: jobName, queued_utc: '2026-12-09T00:00:00Z', verify_head_receipts: verifyHeadReceipts },
+        relay: { enabled: true, tag: `pc-out-${id.replace(/^w_/, '').replace(/_/g, '-')}`, mode: 'results' },
+      }), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp]).status, 0);
+    };
+
+    // Negative cases: MUST ALL fail closed and NEVER reach relay!
+    mkCase('w_s4_fail1', 'opus_s4_fail1', 'q_s4_fail1.bat', `init ok\r\nFAILED: checkout head ${pin}\r\n`);
+    mkCase('w_s4_fail2', 'opus_s4_fail2', 'q_s4_fail2.bat', `init ok\r\nFAILED: slot checkout head ${pin}\r\n`);
+    mkCase('w_s4_hex41', 'opus_s4_hex41', 'q_s4_hex41.bat', `checkout head ${pin}a C:\\repo\\head\r\n`);
+    mkCase('w_s4_vhr', 'opus_s4_vhr', 'q_s4_vhr.bat', `FAILED: checkout head ${pin}\r\n`, true);
+    mkCase('w_s4_vhr_rec', 'opus_s4_vhr_rec', 'q_s4_vhr_rec.bat', `FAILED: checkout head ${pin}\r\n`, true, true);
+
+    // Positive cases matching real opus_job_head.ps1 output (lines 3489 & 3525): MUST pass & relay!
+    mkCase('w_s4_ok1', 'opus_s4_ok1', 'q_s4_ok1.bat', `init ok\r\ncheckout head ${pin} C:\\vt\\opus_s4_ok1\\out_1\\head\r\n`, true);
+    mkCase('w_s4_ok2', 'opus_s4_ok2', 'q_s4_ok2.bat', `init ok\r\nslot checkout head ${pin} C:\\vt\\slots\\slot_gpu_1\\repo\r\n`, true);
+
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    for (const negId of ['w_s4_fail1', 'w_s4_fail2', 'w_s4_hex41', 'w_s4_vhr']) {
+      const w = byId.get(negId);
+      assert.equal(w.state, 'failed', `${negId} must be rejected by anchored checkout matcher`);
+      assert.equal(w.result.relay_sha, '', `${negId} must NOT reach relay`);
+      assert.match(w.result.reason, /no positive candidate checkout proof/i, `${negId} reason: ${w.result.reason}`);
+      assert.match(w.result.reason, /NOT relayed/);
+    }
+    const wVhrRec = byId.get('w_s4_vhr_rec');
+    assert.equal(wVhrRec.state, 'failed', 'verify_head_receipts must reject FAILED: checkout head line even when head receipt exists');
+    assert.equal(wVhrRec.result.relay_sha, '');
+    assert.match(wVhrRec.result.reason, /head receipts mismatch/i);
+    assert.match(wVhrRec.result.reason, /NOT relayed/);
+    for (const posId of ['w_s4_ok1', 'w_s4_ok2']) {
+      const w = byId.get(posId);
+      assert.equal(w.state, 'done', `${posId} must pass on real opus_job_head.ps1 checkout success line`);
+      assert.equal(w.result.relay_sha, relaySha);
+    }
+
+    const relayJobs = fx.readRelayCalls().map(c => c.job || c.branch).sort();
+    assert.deepEqual(relayJobs, ['s4-ok1', 's4-ok2'], 'only real anchored checkout success lines may invoke relay');
   });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });

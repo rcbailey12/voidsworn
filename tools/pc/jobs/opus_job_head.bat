@@ -33,6 +33,8 @@ rem                                   dropcheckouts: the checkouts of this job's
 rem                                   relayed go, small leftovers saved first into out_<name>\checkout_leftovers (issue
 rem                                   1497); the Board runs the same step right after each relay; the GB freed and C:
 rem                                   free go to status.txt (out_* and logs stay; OJ_KEEP_CHECKOUTS=1 skips it).
+rem                                   OJ_DEFER_RELAY=1 defers tail relay_push.ps1 when a waiter owns publishing
+rem                                   (issue 3517); receipts, slotrelease, lease release, and logs still run.
 rem Every Godot start in the job goes through: set "JW_STEP=<name>" & call "%JW%" run <seconds> "%JW_GODOT%" ...
 rem The tail removes only the job's own pinned checkouts (RULEBOOK 3.3, R326); nothing else is deleted. The after-job janitor runs only when OPUS_JOB_JANITOR=1 (off by default; Ryan approves turning it on).
 rem Older wrappers may still choose the head via current.txt. Forward every action to the dispatch pin.
@@ -243,6 +245,7 @@ if not "%OJ_RC%"=="0" set "JW_KEEP_ATTEMPT_LEASE="
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%
 set "OJ_RELAY_LOG=%OJ_VT%\%OJ_JOB%\relay_%OJ_LEAF%.txt"
 set "OJ_SENT="
+if "%OJ_DEFER_RELAY%"=="1" goto oj_relay_deferred
 if "%OJ_PRE%"=="1" goto oj_relay_done
 if defined PC_TEST_HELPER goto oj_relay_done
 if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay start gpu=none
@@ -250,6 +253,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HERE%..\relay_push.ps1"
 set "OJ_RELAY_RC=%ERRORLEVEL%"
 if not errorlevel 1 set "OJ_SENT=1"
 if "%OJ_SLOTS%"=="1" >> "%OJ_RELAY_LOG%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
+goto oj_relay_done
+:oj_relay_deferred
+>> "%OJ_ST%" echo [%date% %time%] relay deferred: waiter owns publishing (OJ_DEFER_RELAY=1)
+> "%OJ_RELAY_LOG%" echo [%date% %time%] relay deferred: waiter owns publishing (OJ_DEFER_RELAY=1)
 :oj_relay_done
 if defined OJ_DROP powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" dropcheckouts "%OJ_OUT%" >> "%OJ_RELAY_LOG%" 2>&1
 rem Issue 1396: if the automatic relay fails, a hidden waiter (dropwait) asks
