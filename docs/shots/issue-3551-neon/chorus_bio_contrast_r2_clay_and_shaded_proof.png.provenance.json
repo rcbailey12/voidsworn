@@ -1,0 +1,262 @@
+{
+  "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "chorus_bio_contrast_r2_clay_and_shaded_proof.png",
+  "date": "2026-12-10T09:12:34Z",
+  "sources": [
+    {
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "b21_clay_c170.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:11:20Z",
+      "image_sha256": "eed4e8aaaa92dc7979f9f6947191e0764f3745dd46001123c8bbab3e89c32531",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b21_clay_c26.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:11:20Z",
+      "image_sha256": "4736890424440ce711df5d78815bcd3558eb98af1efa39acaf04b4601187e664",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b16_clay_c170.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:12:10Z",
+      "image_sha256": "21c4ec4b036d311dbc400efc940494c15ab321a48c536ddbb6fd18f492c15204",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b16_clay_c26.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:12:11Z",
+      "image_sha256": "7d6d45c35b42784315109f5a995f5b9f4a0f75cec41d3618e581403370a7e621",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b21_base_c170.png",
+      "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:10:32Z",
+      "image_sha256": "cb6841d19ce4ed8abe72d59d5e3147739ac2c48448846a6613c7f129720c2fc2",
+      "sources": [
+        {
+          "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b21_cand_c170.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:11:48Z",
+      "image_sha256": "08473188cfe069265907eb5f41c1cc23d145ef862ab30ded8dd02813c68d838b",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b21_base_c26.png",
+      "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:10:34Z",
+      "image_sha256": "9a4bae54d0f0c003c27d67f8e8ae0f452c9b4f1a7c9302f0c26c847fa1014512",
+      "sources": [
+        {
+          "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b21_cand_c26.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:11:50Z",
+      "image_sha256": "c3a851db6f9c63b620977bfa2055dec3727c8ea9d940f66e3fbe08fe8d6ba976",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b16_base_c170.png",
+      "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:10:54Z",
+      "image_sha256": "9fa55a01f4f28656b57a89cf852a3de19664588e3af3a4111452c688bade09b6",
+      "sources": [
+        {
+          "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b16_cand_c170.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:12:32Z",
+      "image_sha256": "3fea4344f8f7b0e2757e32e920e2c833fc6d9b33e20ba303492989864fe558bc",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b16_base_c26.png",
+      "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:10:55Z",
+      "image_sha256": "13712600ebb55d30efac30a11de48b0c8162bf23aadd51198d623ce8c10154d0",
+      "sources": [
+        {
+          "source_commit": "b256c073c1ea8e021e8dd4487d70a7370663c5f5",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "b16_cand_c26.png",
+      "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-10T09:12:33Z",
+      "image_sha256": "1a5f1eabb99ce626e8a40345be77f5bfdf0f84f3ba1dbc055839439b24e25427",
+      "sources": [
+        {
+          "source_commit": "ad89fbd0dc1d2dece72cfdb36b09b6a269a1e239",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    596,
+    600,
+    720
+  ],
+  "strip_size": [
+    600,
+    124
+  ],
+  "strip_sha256": [
+    "3fb0802685feaf623e16c6ab061a74b65f51ac07821c4da6759bf61cd1232e27"
+  ],
+  "stamp_template_sha256": "3fb0802685feaf623e16c6ab061a74b65f51ac07821c4da6759bf61cd1232e27",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAlgAAAB8CAYAAAC1xM7VAAACUUlEQVR4nO3YMREAIQADQXgFNLT4d/mYOLpdAalvMtc+/wAAIPN1UwAACCwAgAc8WAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAMYEFABATWAAAo3UBIHUCOvwHJ8YAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "5694cedddfe56009dc0135c1621a2d9e244211a03a477083fac83e420a0ddb4f"
+}

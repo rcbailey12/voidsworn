@@ -754,7 +754,7 @@ def _tendril(p, name, root, d0, length, r0, seed, curl=1.0, role='turn', rings=T
 
 
 def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, variant=0, seg=6, weapon='tendril', count=14,
-        spread=1.0, seed=0, mane_len=0.0, mane_drop=0.0, drape=None, patch=0.0):
+        spread=1.0, seed=0, mane_len=0.0, mane_drop=0.0, drape=None, patch=0.0, compact=False):
     """a Chorus weapon organ, built from what it is (WEAPONS). Origin on the hull at the mount centre, +Z the mount normal,
     +X the rest aim. tendril: a crown of `count` hooked tendrils `blen` long from a sphincter on a muscle mound (turns);
     with mane_len > 0 a mane: the tendrils rooted along a crest mane_len long (fixed, mount 'spinal' in the fit check).
@@ -789,10 +789,11 @@ def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, vari
             rad = [r0 * (1.0 - 0.28 * (j / (n_ - 1)) ** 1.4) * (1 + 0.06 * math.sin(j * 1.9 + i)) for j in range(n_)]
             p.add('stalk%02d' % i, 'body', 'flesh' if i % 2 else 'flesh2', tube(pts, rad, n=10, cap0=True, cap1=False))
             _add_tube_rings(p, 'ring%02d' % i, pts, rad, 3, r0 * 0.28, k=1.12, mat='flesh2', role='body', n=10)
-            # the blunt tip: a rounded swollen end with a recessed dark sense pore (no flat glowing end cap)
+            # the blunt tip: a rounded swollen end with a recessed dark sense pore seated on its outer tip
             tp = pts[-1]; tt = (pts[-1] - pts[-2]).normalized()
-            p.add('tip%02d' % i, 'body', 'flesh', blob(rad[-1] * 1.18, rad[-1] * 1.12, rad[-1] * 1.12, centre=tuple(tp + tt * rad[-1] * 0.35), nu=14, nv=9, seed=seed + i, amp=0.08))
-            p.add('pore%02d' % i, 'body', 'pore', pore(tp + tt * rad[-1] * 1.08, tt, rad[-1] * 0.22, n=6))
+            TV, TF = blob(rad[-1] * 1.18, rad[-1] * 1.12, rad[-1] * 1.12, centre=tuple(tp + tt * rad[-1] * 0.35), nu=14, nv=9, seed=seed + i, amp=0.08)
+            p.add('tip%02d' % i, 'body', 'flesh', (TV, TF))
+            p.add('pore%02d' % i, 'body', 'pore', pore(seat_on(TV, TF)(tp + tt * rad[-1] * 1.47, tt, rad[-1] * 0.65), tt, rad[-1] * 0.22, n=6))
             tips.append(tp); tops.append(pts[min(2, n_ - 1)])
         pivot = Vector((0, 0, R * 0.62))
         # the lash leaves from the knot's top, where every tendril rises from the mound
@@ -869,6 +870,56 @@ def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, vari
     # ---- spores: the spore gland
     p.type = 'spore'
     R = 0.45 * s
+    if compact:
+        # Issue 3551 r2: low-profile armored chitin spore-turret pod seated on a ribbed socket collar
+        # instead of a pendulous spherical bulb hanging on a thin stalk (clears curved belly across 360 deg).
+        p.add('root', 'mount', 'carapace', blob(R * 1.12, R * 1.02, R * 0.56, centre=(0, 0, 0.02 * R), nu=24, nv=10, seed=seed, amp=0.07))
+        # Ribbed chitin socket collar anchoring the turning pod to the hull belly.
+        for k in range(6):
+            a = 2 * math.pi * k / 6
+            pts = [Vector((R * 0.68 * math.cos(a), R * 0.64 * math.sin(a), R * 0.44)),
+                   Vector((R * 1.08 * math.cos(a), R * 0.98 * math.sin(a), R * 0.08))]
+            p.add('rootr%d' % k, 'mount', 'carapace', tube(pts, [R * 0.14, R * 0.17], n=6, flat=0.72))
+        neck = [Vector((0, 0, R * 0.48)), Vector((0.02 * s, 0, R * 0.76)), Vector((0.03 * s, 0, R * 1.02))]
+        p.add('rootn', 'turn', 'carapace', tube(neck, [R * 0.62, R * 0.58, R * 0.64], n=14))
+        cz = R * 1.10
+        # Elongated swept-aft armored carapace turret housing (flattened against belly, zero ball read).
+        p.add('sac', 'turn', 'carapace', blob(R * 1.18, R * 0.80, R * 0.46, centre=(-0.08 * R, 0, cz), nu=28, nv=14, seed=seed + 1, amp=0.05))
+        # Two overlapping shingled chitin armor cowl ridges over the turning turret housing.
+        for ci, (cx_, w_, h_) in enumerate(((0.16 * R, R * 0.66, R * 0.16), (-0.36 * R, R * 0.56, R * 0.15))):
+            pts = [Vector((cx_ - 0.10 * R * abs(j - 3) / 3.0, w_ * (j - 3) / 3.0, cz + R * 0.36 - 0.12 * R * ((j - 3) / 3.0) ** 2))
+                   for j in range(7)]
+            nrms = [Vector((0.20, 0.35 * (j - 3) / 3.0, 1.0)).normalized() for j in range(7)]
+            p.add('cowl%d' % ci, 'turn', 'carapace', welt(pts, nrms, R * 0.32, h_, n=6))
+        import random
+        rnd = random.Random(seed + 5)
+        for k in range(4):
+            a = 2 * math.pi * (k + 0.5) / 4
+            pts = [Vector((-0.08 * R + R * 1.12 * math.cos(th) * math.cos(a),
+                           R * 0.76 * math.cos(th) * math.sin(a),
+                           cz + R * 0.43 * math.sin(th)))
+                   for th in (-0.20 + 1.00 * j / 5.0 for j in range(6))]
+            p.add('vein%d' % k, 'turn', 'vein', tube(pts, [R * 0.036] * 6, n=5, flat=0.7))
+        # Sleek forward-curled armored spore spout ending in a pore rosette.
+        sp = [Vector((R * 0.42, 0, cz + R * 0.18)), Vector((R * 0.96, 0, cz + R * 0.36)),
+              Vector((R * 1.42, 0, cz + R * 0.40)), Vector((R * 1.72, 0, cz + R * 0.30))]
+        p.add('spout', 'turn', 'carapace', tube(sp, [R * 0.30, R * 0.25, R * 0.23, R * 0.26], n=12, cap1=False))
+        mz = sp[-1]
+        p.add('spoutlip', 'turn', 'tissue', moved(revolve([(-0.02, R * 0.18), (0.03, R * 0.29), (0.06, R * 0.26), (0.02, R * 0.15)], 14, closed=True),
+                                                  frame(mz, (sp[-1] - sp[-2]).normalized(), (0, 0, 1))))
+        dirv = (sp[-1] - sp[-2]).normalized()
+        u = dirv.orthogonal().normalized(); w = dirv.cross(u)
+        muzzles = []
+        for k in range(6):
+            a = 2 * math.pi * k / 6
+            c = mz + dirv * 0.03 + (u * math.cos(a) + w * math.sin(a)) * R * 0.15
+            p.add('pore%d' % k, 'turn', 'bilewet', pore(c, dirv, R * 0.05, n=6))
+            muzzles.append(c)
+        p.add('pore6', 'turn', 'bile', pore(mz + dirv * 0.04, dirv, R * 0.07, n=6))
+        pivot = Vector((0, 0, cz))
+        p.fit = dict(pivot=P(pivot), trunnion=P(pivot), muzzles=[P(m) for m in muzzles[:max(1, barrels)]],
+                     reach=(mz - pivot).length + 0.1, aim=D((1, 0, 0)), up=D((0, 0, 1)), mount=mount, radius=R * 1.20)
+        return p
     p.add('root', 'mount', 'flesh', blob(R * 0.85, R * 0.85, R * 0.55, centre=(0, 0, 0.0), nu=20, nv=10, seed=seed, amp=0.1))
     neck = [Vector((0, 0, 0.2 * s)), Vector((0.02 * s, 0, R * 0.6)), Vector((0.05 * s, 0, R * 1.0))]
     p.add('rootn', 'turn', 'flesh2', tube(neck, [R * 0.55, R * 0.45, R * 0.5], n=12))
@@ -1276,6 +1327,468 @@ def sac(r, h=None, seed=0, glow=3, creases=2, veins=5, kind='sac', slit=0.0, rim
         p.fit = dict(exit=P((0, 0, cz + r * 1.05)), axis=D((0, 0, 1)), radius=r)
     else:
         p.fit = dict(top=P((0, 0, cz + r)), radius=r)
+    return p
+
+
+def armoured_pod(r, length=None, height=None, width=None, seed=0, kind='brood', dorsal_sign=0,
+                 slit=0.55, glow=2, window='slit', mat_core='flesh', sleek=False):
+    """Streamlined, elongated, swept-aft, hull-hugging armored chitin brood/ventral pod (issue 3551 r2).
+
+    Replaces dangling spherical ornament sacs with a predatory hull-hugging organic launch cradle
+    or ventral reserve pod partially sheathed across its upper/forward face by overlapping sculpted
+    3D chitin armor shoulder-hoods and a ribbed chitin socket-collar.
+
+    Local frame: +X bow (forward), -X stern (aft), +Z outward along hull flank normal,
+    dorsal_sign * +Y toward dorsal back (-1 on port flank, +1 on starboard flank, 0 symmetric belly).
+    """
+    import random
+    rnd = random.Random(seed + 19)
+    p = Part(kind)
+    L = length or r * (2.35 if sleek else 2.65)
+    H = height or r * (0.76 if sleek else 0.86)
+    W = width or r * (0.76 if sleek else 0.86)
+    x_fore = 0.42 * L
+    x_aft = -0.58 * L
+    nf = _noise(seed + 7)
+
+    def pod_profile(s):
+        """Streamlined swept-aft longitudinal envelope (s=0 armored prow, s=1 sleek swept-aft fairing)."""
+        s_c = max(0.0, min(1.0, s))
+        # Predatory armored prow nose rising into mid-pod carapace, tapering cleanly into a long swept-aft tail rib.
+        rise = math.sin(math.pi * (s_c ** 0.80)) ** 0.78
+        taper = 1.0 - 0.48 * (s_c ** 1.38)
+        w_s = W * rise * taper
+        h_s = H * rise * (1.0 - 0.36 * (s_c ** 1.30))
+        return w_s, h_s
+
+    def pod_pt(s, a, lift=0.0):
+        """Point on the streamlined armored pod surface for s in [0,1], cross-section angle a."""
+        w_s, h_s = pod_profile(s)
+        ca, sa = math.cos(a), math.sin(a)
+        # Subtle faceted armor contour on exposed outer shell (sa > 0), deeply buried root (sa <= 0).
+        facet = 1.0 + (0.055 * math.cos(4.0 * a) - 0.03 * math.sin(2.0 * a) if sa > 0 else 0.0)
+        x0 = x_fore + (x_aft - x_fore) * s
+        # Swept-aft rake along outward height so pod leans predatorily back instead of drooping.
+        z_out = max(0.0, sa) * h_s * facet
+        z_in = min(0.0, sa) * (0.34 * H * max(0.25, math.sin(math.pi * s) ** 0.45))
+        z = z_out + z_in
+        y = ca * w_s * facet
+        # Slight upward/dorsal tuck near the hull root so flank pods hug the curved hull cleanly.
+        if dorsal_sign:
+            y += dorsal_sign * 0.08 * W * (1.0 - max(0.0, sa)) * math.sin(math.pi * s)
+        x = x0 - 0.24 * z_out
+        if lift != 0.0:
+            n_est = Vector((-0.14 * max(0.0, sa), ca / max(1e-5, W), max(-0.4, sa) / max(1e-5, H))).normalized()
+            v = Vector((x, y, z)) + n_est * lift
+            return v
+        n_amp = 0.022 * (1.0 - abs(2.0 * s - 1.0)) * max(0.0, sa)
+        nval = nf(Vector((s * 2.0 - 1.0, ca, sa)).normalized())
+        return Vector((x, y + ca * r * n_amp * nval, z + max(0.0, sa) * r * n_amp * nval))
+
+    # 1. Core hull-hugging swept-aft pod mesh (role='mount', mat=mat_core -> upgraded by grow_sac_chitin).
+    is_reserve = kind != 'brood'
+    if is_reserve:
+        # Place the reserve-pod vent at the proudest mid-pod crest region cleanly clear of both
+        # the hull belly and the cowls: on the exposed outer-lower flank for flank/keel-rim pods
+        # (dorsal_sign != 0), or centered between twin lateral cheek-shields on symmetric belly
+        # pods (dorsal_sign == 0).
+        if dorsal_sign < 0:
+            s_pore, a_pore = 0.45, 0.35 * math.pi
+        elif dorsal_sign > 0:
+            s_pore, a_pore = 0.45, 0.65 * math.pi
+        else:
+            s_pore, a_pore = 0.46, 0.50 * math.pi
+        c_pore = pod_pt(s_pore, a_pore)
+        t_s = pod_pt(min(0.98, s_pore + 0.02), a_pore) - pod_pt(max(0.02, s_pore - 0.02), a_pore)
+        t_a = pod_pt(s_pore, a_pore + 0.04) - pod_pt(s_pore, a_pore - 0.04)
+        n_pore = t_a.cross(t_s)
+        if n_pore.dot(Vector((0.0, math.cos(a_pore), max(0.2, math.sin(a_pore))))) < 0.0:
+            n_pore = -n_pore
+        n_pore.normalize()
+        u_pore = Vector((1.0, 0.0, 0.0)) - n_pore * n_pore.x
+        if u_pore.length < 1e-4:
+            u_pore = n_pore.orthogonal()
+        u_pore.normalize()
+        w_pore = n_pore.cross(u_pore).normalized()
+        r_bore = r * (0.088 if sleek else 0.105)
+        # Fit the shell aperture tightly under the collar crest (r_bore * 1.54 sits well clear of
+        # the inner throat r_bore * 1.02 and deeply inside the collar outer skirt r_bore * 2.18,
+        # even after grow_sac_chitin shifts pod vertices).
+        r_cut = r_bore * 1.54
+
+    nu, nv = (32, 36) if is_reserve else (24, 28)
+    s_vals = [i / nu for i in range(1, nu)]
+    a_vals = [2.0 * math.pi * j / nv for j in range(nv)]
+    if is_reserve:
+        # Locally refine (s, a) spacing around the vent so clipped boundary chords hug the circle cleanly.
+        s_extra = [0.5 * (s_vals[i] + s_vals[i + 1]) for i in range(len(s_vals) - 1)
+                   if abs(0.5 * (s_vals[i] + s_vals[i + 1]) - s_pore) < 0.14]
+        s_vals = sorted(s_vals + s_extra)
+        a_extra = []
+        for j in range(nv):
+            a0 = a_vals[j]
+            a1 = a_vals[(j + 1) % nv] + (2.0 * math.pi if j + 1 == nv else 0.0)
+            am = (0.5 * (a0 + a1)) % (2.0 * math.pi)
+            da = abs((am - a_pore + math.pi) % (2.0 * math.pi) - math.pi)
+            if da < 0.38:
+                a_extra.append(am)
+        a_vals = sorted(a_vals + a_extra)
+    n_s, n_a = len(s_vals), len(a_vals)
+    SV = [tuple(Vector((x_fore + 0.02 * L, 0.0, -0.06 * H)))]
+    for s in s_vals:
+        for a in a_vals:
+            SV.append(tuple(pod_pt(s, a)))
+    SV.append(tuple(Vector((x_aft - 0.04 * L, 0.0, -0.10 * H))))
+    SF = [(0, 1 + (j + 1) % n_a, 1 + j) for j in range(n_a)]
+    for i in range(n_s - 1):
+        for j in range(n_a):
+            a_ = 1 + i * n_a + j
+            b_ = 1 + i * n_a + (j + 1) % n_a
+            SF.append((a_, b_, b_ + n_a, a_ + n_a))
+    tip_i = len(SV) - 1
+    o_last = 1 + (n_s - 1) * n_a
+    SF += [(o_last + j, o_last + (j + 1) % n_a, tip_i) for j in range(n_a)]
+
+    if is_reserve:
+        # Cut a clean circular aperture at rho == r_cut on the vent hemisphere by clipping local
+        # triangles along exact edge-circle intersections (shared cut vertices, zero T-junctions,
+        # zero exterior gap beside the collar).
+        pts_s = [Vector(v) for v in SV]
+        z_min = -0.25 * r
+        r_near = max(r_cut * 3.5, 0.45 * r)
+
+        def _proj_pore(vi):
+            d = pts_s[vi] - c_pore
+            return d.dot(u_pore), d.dot(w_pore), d.dot(n_pore)
+
+        def _is_in_cut(vi):
+            px, py, pz = _proj_pore(vi)
+            return pz > z_min and (px * px + py * py) < (r_cut - 1e-6) ** 2
+
+        kept_faces = []
+        local_tris = []
+        for f in SF:
+            ps = [_proj_pore(vi) for vi in f]
+            near = (max(pz for _, _, pz in ps) > z_min
+                    and min(px * px + py * py for px, py, _ in ps) < r_near * r_near)
+            if not near:
+                kept_faces.append(f)
+            elif len(f) == 3:
+                local_tris.append(f)
+            else:
+                for k in range(1, len(f) - 1):
+                    local_tris.append((f[0], f[k], f[k + 1]))
+
+        chord_mid = {}
+
+        def _chord_split(vi_u, vi_v):
+            key = (vi_u, vi_v) if vi_u < vi_v else (vi_v, vi_u)
+            if key in chord_mid:
+                return chord_mid[key]
+            if _is_in_cut(vi_u) or _is_in_cut(vi_v):
+                chord_mid[key] = None
+                return None
+            x0, y0, z0 = _proj_pore(vi_u)
+            x1, y1, z1 = _proj_pore(vi_v)
+            if max(z0, z1) <= z_min:
+                chord_mid[key] = None
+                return None
+            dx, dy = x1 - x0, y1 - y0
+            seg2 = dx * dx + dy * dy
+            if seg2 <= 1e-12:
+                chord_mid[key] = None
+                return None
+            t = -(x0 * dx + y0 * dy) / seg2
+            if t <= 0.02 or t >= 0.98:
+                chord_mid[key] = None
+                return None
+            mx, my = x0 + t * dx, y0 + t * dy
+            if mx * mx + my * my >= (r_cut - 1e-6) ** 2:
+                chord_mid[key] = None
+                return None
+            idx = len(pts_s)
+            pts_s.append(pts_s[vi_u].lerp(pts_s[vi_v], t))
+            chord_mid[key] = idx
+            return idx
+
+        split_tris = []
+        for a, b, c in local_tris:
+            mab = _chord_split(a, b)
+            mbc = _chord_split(b, c)
+            mca = _chord_split(c, a)
+            if mab is None and mbc is None and mca is None:
+                split_tris.append((a, b, c))
+            elif mab is not None and mbc is None and mca is None:
+                split_tris.extend([(a, mab, c), (mab, b, c)])
+            elif mab is None and mbc is not None and mca is None:
+                split_tris.extend([(a, b, mbc), (a, mbc, c)])
+            elif mab is None and mbc is None and mca is not None:
+                split_tris.extend([(a, b, mca), (mca, b, c)])
+            elif mab is not None and mbc is not None and mca is None:
+                split_tris.extend([(a, mab, c), (mab, b, mbc), (mab, mbc, c)])
+            elif mab is not None and mbc is None and mca is not None:
+                split_tris.extend([(a, mab, mca), (mab, b, c), (mab, c, mca)])
+            elif mab is None and mbc is not None and mca is not None:
+                split_tris.extend([(a, b, mbc), (a, mbc, mca), (mca, mbc, c)])
+            else:
+                split_tris.extend([(a, mab, mca), (mab, b, mbc), (mca, mbc, c), (mab, mbc, mca)])
+
+        edge_cut = {}
+
+        def _clip_edge(vi_in, vi_out):
+            key = (vi_in, vi_out)
+            if key in edge_cut:
+                return edge_cut[key]
+            x0, y0, _ = _proj_pore(vi_in)
+            x1, y1, _ = _proj_pore(vi_out)
+            dx, dy = x1 - x0, y1 - y0
+            A = dx * dx + dy * dy
+            B = 2.0 * (x0 * dx + y0 * dy)
+            C = x0 * x0 + y0 * y0 - r_cut * r_cut
+            if A <= 1e-14:
+                edge_cut[key] = vi_out
+                return vi_out
+            disc = max(0.0, B * B - 4.0 * A * C)
+            t = max(0.0, min(1.0, (-B + math.sqrt(disc)) / (2.0 * A)))
+            if t >= 1.0 - 1e-4:
+                edge_cut[key] = vi_out
+                return vi_out
+            idx = len(pts_s)
+            pts_s.append(pts_s[vi_in].lerp(pts_s[vi_out], t))
+            edge_cut[key] = idx
+            return idx
+
+        for a, b, c in split_tris:
+            ins = [_is_in_cut(a), _is_in_cut(b), _is_in_cut(c)]
+            n_in = sum(ins)
+            if n_in == 0:
+                kept_faces.append((a, b, c))
+            elif n_in == 3:
+                continue
+            elif n_in == 2:
+                if not ins[0]:
+                    v0, v1, v2 = b, c, a
+                elif not ins[1]:
+                    v0, v1, v2 = c, a, b
+                else:
+                    v0, v1, v2 = a, b, c
+                p0 = _clip_edge(v0, v2)
+                p1 = _clip_edge(v1, v2)
+                if p0 != p1 and p0 != v2 and p1 != v2:
+                    kept_faces.append((p0, p1, v2))
+            else:
+                if ins[0]:
+                    v0, v1, v2 = a, b, c
+                elif ins[1]:
+                    v0, v1, v2 = b, c, a
+                else:
+                    v0, v1, v2 = c, a, b
+                p1 = _clip_edge(v0, v1)
+                p2 = _clip_edge(v0, v2)
+                if p1 != v1 and p1 != v2 and v1 != v2:
+                    kept_faces.append((p1, v1, v2))
+                if p2 != p1 and p2 != v2 and p1 != v2:
+                    kept_faces.append((p2, p1, v2))
+
+        remap = {}
+        new_sv, new_sf = [], []
+        for f in kept_faces:
+            nf_ = []
+            for vi in f:
+                nv_i = remap.get(vi)
+                if nv_i is None:
+                    nv_i = len(new_sv)
+                    remap[vi] = nv_i
+                    new_sv.append(tuple(pts_s[vi]))
+                nf_.append(nv_i)
+            new_sf.append(tuple(nf_))
+        SV, SF = new_sv, new_sf
+
+    p.add('sac', 'mount', mat_core, (SV, SF))
+
+    # 2. Ribbed sculpted chitin socket-collar gripping the hull-pod junction.
+    m_ring = 36
+    collar_pts = []
+    for j in range(m_ring + 1):
+        ang = 2.0 * math.pi * j / m_ring
+        s_r = 0.5 - 0.47 * math.cos(ang)
+        w_s, _ = pod_profile(s_r)
+        sgn = 1.0 if math.sin(ang) >= 0.0 else -1.0
+        xc = x_fore + (x_aft - x_fore) * s_r
+        yc = sgn * (w_s * 1.02 + 0.06 * r) * abs(math.sin(ang)) ** 0.72
+        zc = 0.04 * H + 0.03 * H * math.cos(4.0 * ang)
+        collar_pts.append(Vector((xc, yc, zc)))
+    # Ensure a mount_flesh root always exists when mat_core != 'flesh' (e.g. C14 K.mass lookup).
+    p.add('root0', 'mount', 'flesh' if mat_core != 'flesh' else 'carapace',
+          tube(collar_pts, [r * (0.11 if sleek else 0.13)] * (m_ring + 1), n=8, cap0=False, cap1=False))
+    # Radiating chitin socket rib-buttresses seated cleanly along the hull-root collar flange (zero poking tips).
+    n_ribs = 6 if sleek else 8
+    for k in range(n_ribs):
+        ang = 2.0 * math.pi * (k + 0.5) / n_ribs
+        s_r = 0.5 - 0.42 * math.cos(ang)
+        if dorsal_sign and ((dorsal_sign < 0 and math.sin(ang) > 0.35) or (dorsal_sign > 0 and math.sin(ang) < -0.35)):
+            rib_rad = r * 0.055
+        else:
+            rib_rad = r * (0.075 if sleek else 0.090)
+        a_base = 0.04 * math.pi if math.sin(ang) >= 0 else 0.96 * math.pi
+        a_mid = 0.14 * math.pi if math.sin(ang) >= 0 else 0.86 * math.pi
+        a_end = 0.24 * math.pi if math.sin(ang) >= 0 else 0.76 * math.pi
+        p_foot = pod_pt(s_r, a_base, lift=0.01 * r)
+        p_foot.z = -0.05 * H
+        p_mid = pod_pt(s_r, a_mid, lift=0.025 * r)
+        p_top = pod_pt(max(0.08, min(0.92, s_r - 0.03)), a_end, lift=-0.01 * r)
+        p.add('root_rib%d' % k, 'mount', 'carapace', tube([p_foot, p_mid, p_top], [rib_rad * 1.10, rib_rad * 0.90, rib_rad * 0.45], n=6, flat=0.70))
+
+    # 3. Overlapping sculpted 3D chitin armor shoulder-hoods (closed thick shingled cowl shields)
+    # wrapping solidly over the upper/dorsal, outer and forward face of the pod.
+    if dorsal_sign < 0:
+        # Port flank: dorsal is -Y (a=pi), outer crest is +Z (a=pi/2), launch slit sits proud at a~0.32*pi.
+        a_start, a_end = (0.48 if is_reserve else 0.39) * math.pi, 1.15 * math.pi
+    elif dorsal_sign > 0:
+        # Starboard flank: dorsal is +Y (a=0), outer crest is +Z (a=pi/2), launch slit sits proud at a~0.68*pi.
+        a_start, a_end = -0.15 * math.pi, (0.52 if is_reserve else 0.61) * math.pi
+    else:
+        # Symmetric belly keel pod: armored chitin carapace wrapping forward and lateral arches.
+        a_start, a_end = -0.06 * math.pi, 1.06 * math.pi
+
+    if is_reserve and dorsal_sign == 0:
+        # Four shingled armor courses: full prow hood, twin symmetrical lateral cheek-shields
+        # framing the open mid-ventral vent aperture at (s=0.46, a=0.50*pi), and a full aft hood.
+        cowl_specs = (
+            ('cowl0', 0.02, 0.28, 0.092, -0.06 * math.pi, 1.06 * math.pi),
+            ('cowl1p', 0.22, 0.52, 0.108, -0.06 * math.pi, 0.33 * math.pi),
+            ('cowl1s', 0.22, 0.52, 0.108, 0.67 * math.pi, 1.06 * math.pi),
+            ('cowl2p', 0.42, 0.72, 0.102, -0.06 * math.pi, 0.33 * math.pi),
+            ('cowl2s', 0.42, 0.72, 0.102, 0.67 * math.pi, 1.06 * math.pi),
+            ('cowl3', 0.66, 0.97, 0.082, -0.06 * math.pi, 1.06 * math.pi),
+        )
+    else:
+        cowl_specs = (
+            ('cowl0', 0.02, 0.34, 0.092, a_start, a_end),
+            ('cowl1', 0.24, 0.56, 0.108, a_start, a_end),
+            ('cowl2', 0.46, 0.78, 0.102, a_start, a_end),
+            ('cowl3', 0.68, 0.97, 0.082, a_start, a_end),
+        )
+    for cname, s0, s1, thick_k, ca0, ca1 in cowl_specs:
+        cu, cv = 8, 12
+        row = cv + 1
+        CV, CF = [], []
+        t_cowl = r * thick_k * (0.85 if sleek else 1.0)
+        for under in (False, True):
+            for i in range(cu + 1):
+                al = i / cu
+                s_cur = s0 + (s1 - s0) * al
+                # Crisp shingled ramp: tucked forward root (al=0) rises to thick overhanging beveled rear lip (al=1).
+                lip_rise = 0.22 + 1.08 * (al ** 1.30)
+                for j in range(row):
+                    v_frac = j / cv
+                    edge = 2.0 * v_frac - 1.0
+                    a_cur = ca0 + (ca1 - ca0) * v_frac
+                    # Sharp armored keel ridge + twin flanking bevel ribs along each cowl shield.
+                    keel = (1.0 - abs(edge)) ** 1.45 + 0.35 * math.exp(-((abs(edge) - 0.52) / 0.16) ** 2)
+                    edge_taper = 1.0 - 0.50 * (edge ** 4)
+                    # Swept scalloped trailing rim.
+                    s_eff = min(0.98, max(0.02, s_cur + 0.055 * al * (1.0 - edge * edge)))
+                    if under:
+                        off = -0.025 * r + 0.32 * t_cowl * (al ** 1.6) * edge_taper
+                    else:
+                        off = (0.32 * t_cowl * (al ** 1.6) + t_cowl * lip_rise * (0.68 + 0.52 * keel)) * edge_taper
+                    pt = pod_pt(s_eff, a_cur, lift=off)
+                    CV.append(tuple(pt))
+        sheet = row * (cu + 1)
+        for i in range(cu):
+            for j in range(cv):
+                v_i = i * row + j
+                top_f = (v_i, v_i + 1, v_i + row + 1, v_i + row)
+                CF.append(top_f)
+                CF.append(tuple(q + sheet for q in reversed(top_f)))
+        rim = (list(range(row)) + list(range(2 * row - 1, sheet, row)) +
+               list(range(sheet - 2, sheet - row - 1, -1)) + list(range(sheet - 2 * row, 0, -row)))
+        for qa, qb in zip(rim, rim[1:] + rim[:1]):
+            CF.append((qb, qa, qa + sheet, qb + sheet))
+        p.add(cname, 'mount', 'carapace', (CV, CF))
+
+    # 4. Recessed tension creases and subtle veins on the exposed outer muscular face (mount-bound so
+    # hull-hugging geometry never triggers false hull clashes on tight flanks).
+    seat_pod = seat_on(SV, SF)
+    a_exp = (0.28 * math.pi if dorsal_sign < 0 else 0.72 * math.pi if dorsal_sign > 0 else 0.50 * math.pi)
+    s_strip_lo, s_strip_hi = (0.62, 0.84) if (is_reserve and dorsal_sign != 0) else ((0.14, 0.30) if is_reserve else (0.26, 0.72))
+    for i in range(2):
+        pts, nrm = [], []
+        for j in range(7):
+            s_c = s_strip_lo + (s_strip_hi - s_strip_lo) * j / 6.0
+            a_c = a_exp + (0.08 if i == 0 else -0.06) * (1.0 if dorsal_sign >= 0 else -1.0)
+            q = pod_pt(s_c, a_c)
+            nn = Vector((-0.10, math.cos(a_c) / max(1e-5, W), max(0.15, math.sin(a_c)) / max(1e-5, H))).normalized()
+            pts.append(seat_pod(q, nn, r * 0.25))
+            nrm.append(nn)
+        p.add('crease%d' % i, 'mount', 'flesh2', welt(pts, nrm, r * 0.052, r * 0.014, n=4))
+    for i in range(3):
+        pts, nrm = [], []
+        a_v = a_exp + (i - 1) * 0.11
+        for j in range(7):
+            s_c = s_strip_lo + (s_strip_hi - s_strip_lo) * j / 6.0
+            q = pod_pt(s_c, a_v + 0.03 * math.sin(j * 1.1 + i))
+            nn = Vector((-0.10, math.cos(a_v) / max(1e-5, W), max(0.15, math.sin(a_v)) / max(1e-5, H))).normalized()
+            pts.append(seat_pod(q, nn, r * 0.25))
+            nrm.append(nn)
+        p.add('vein%d' % i, 'mount', 'vein', welt(pts, nrm, r * 0.020, r * 0.010, n=4))
+
+    # 5. Functional birth slit (kind='brood', hangar 3) or recessed open vent aperture (kind='sac').
+    if kind == 'brood':
+        # Predatory recessed launch-bay birth slit tucked cleanly beneath the overhanging armor cowl.
+        a_slit = 0.36 * math.pi if dorsal_sign < 0 else (0.64 * math.pi if dorsal_sign > 0 else 0.50 * math.pi)
+        n_slit = Vector((-0.12, math.cos(a_slit) * 0.62, math.sin(a_slit) * 0.96)).normalized()
+        s_lo, s_hi = 0.24, 0.60
+        slit_pts, slit_nrms = [], []
+        for j in range(9):
+            t = j / 8.0
+            s_j = s_lo + (s_hi - s_lo) * t
+            q = pod_pt(s_j, a_slit)
+            slit_pts.append(seat_pod(q, n_slit, r * 0.30))
+            slit_nrms.append(n_slit)
+        # Paired muscular launch-bay lips framing the dark recessed birth slit.
+        for sg in (1, -1):
+            lpts, lnrms = [], []
+            for j in range(9):
+                t = (j - 4) / 4.0
+                s_j = s_lo + (s_hi - s_lo) * (j / 8.0)
+                a_lip = a_slit + sg * (0.068 * (1.0 - 0.65 * t * t) + 0.024)
+                q = pod_pt(s_j, a_lip)
+                nn = Vector((-0.12, math.cos(a_lip) * 0.62, math.sin(a_lip) * 0.96)).normalized()
+                lpts.append(seat_pod(q, nn, r * 0.30))
+                lnrms.append(nn)
+            p.add('lip%d' % (sg > 0), 'body', 'tissue', welt(lpts, lnrms, r * 0.10, r * 0.056, n=5))
+        p.add('slit', 'body', 'maw', welt([q + n_slit * (0.016 * r) for q in slit_pts], slit_nrms, r * 0.082, r * 0.026, n=4))
+        p.add('slitg', 'body', 'bile', welt([q + n_slit * (0.023 * r) for q in slit_pts[2:7]], slit_nrms[2:7], r * 0.026, r * 0.024, n=3))
+        exit_c = slit_pts[4] + n_slit * (0.08 * r)
+        p.fit = dict(exit=P(exit_c), axis=D(n_slit), radius=r * 0.60)
+    else:
+        # Real open recessed vent aperture cut into the pod core, clear of all cowls, creases, and veins:
+        # closed thick rolled collar ring ('pore_lip') framing a closed watertight recessed throat cup ('glow0').
+        c_vent = c_pore + n_pore * (0.042 * r)
+        m_vent = frame(c_vent, u_pore, n_pore)
+        lip_prof = [
+            (-0.125 * r, r_bore * 2.18),
+            ( 0.000 * r, r_bore * 2.02),
+            ( 0.046 * r, r_bore * 1.48),
+            ( 0.024 * r, r_bore * 1.02),
+            (-0.085 * r, r_bore * 0.98),
+            (-0.135 * r, r_bore * 1.52),
+        ]
+        p.add('pore_lip', 'body', 'flesh2', moved(revolve(lip_prof, n=16, closed=True, axis='Z'), m_vent))
+        cup_prof = [
+            (-0.155 * r, r_bore * 0.88),
+            (-0.138 * r, r_bore * 1.18),
+            (-0.072 * r, r_bore * 1.18),
+            (-0.072 * r, r_bore * 0.96),
+            (-0.104 * r, r_bore * 0.86),
+            (-0.126 * r, r_bore * 0.46),
+        ]
+        pit_mat = 'bile' if (glow and window != 'slit') else 'pit'
+        p.add('glow0', 'body', pit_mat, moved(revolve(cup_prof, n=14, cap0=True, cap1=True, axis='Z'), m_vent))
+        p.fit = dict(top=P(pod_pt(0.45, 0.5 * math.pi)), radius=r * 0.85,
+                     vent=P(c_vent), vent_axis=D(n_pore), vent_radius=r_bore)
     return p
 
 

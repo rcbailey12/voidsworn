@@ -1,4 +1,5 @@
 @echo off
+rem PC_GPU_QUEUE=staged
 rem Issue 3374 run 1 pilot bench (PC seat, Board 14:24Z Dec 8), copied from job1423r8\bench1423r20.bat.tmpl (same steps). Leased warm GPU
 rem slot at the pin, Ryan's installed cache copied in (build\godot is only read), the new D21_23 and D9_23 exports and the E15 Gatehouse r20
 rem export (job3374\e15_r20\E15) put into the slot's copied ship manifest (cache3374.py merge), rebuilt into the slot cache and proved byte for
@@ -133,7 +134,7 @@ if errorlevel 1 goto failed
 rem 5. sheets
 call :restore_slot
 if errorlevel 1 (
-  call "%JW%" fail "slot restore or release (see checkout.txt)"
+  call "%JW%" fail "slot restore or release failed, see checkout.txt"
   call "%JW%" end
   exit /b 1
 )
@@ -181,17 +182,46 @@ exit /b 0
 
 :failed
 call :restore_slot
+if errorlevel 1 call "%JW%" fail "slot restore failed, warm slot quarantined, see checkout.txt"
 call "%JW%" fail "3374r1 look bench (see %OUT%)"
 call "%JW%" end
 exit /b 1
 
 :restore_slot
 set "RESTORE_RC=0"
-if defined C git -C "%C%" checkout -q HEAD -- godot/render/hull_table.gd >> "%OUT%\checkout.txt" 2>&1
-if defined OVERLAY powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" restore "%C%" "%OUT%" "%PIN%" >> "%OUT%\checkout.txt" 2>&1
-if errorlevel 1 if defined OVERLAY set "RESTORE_RC=1"
+set "RESTORE_WHY="
+set "HOLD_CLEAR_ERR="
+if not defined OVERLAY goto restore_finish
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" restore "%C%" "%OUT%" "%PIN%" >> "%OUT%\checkout.txt" 2>&1
+if "%ERRORLEVEL%"=="0" goto restore_overlay_done
+set "RESTORE_RC=1"
+set "RESTORE_WHY=overlay3374 restore failed"
+:restore_overlay_done
+if not "%RESTORE_RC%"=="0" goto restore_overlay_end
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" clear-hold "%C%" "%OUT%" "%PIN%" >> "%OUT%\checkout.txt" 2>&1
+if "%ERRORLEVEL%"=="0" goto restore_overlay_end
+set "RESTORE_RC=1"
+set "HOLD_CLEAR_ERR=1"
+set "RESTORE_WHY=restore-pending hold clear failed"
+:restore_overlay_end
 set "OVERLAY="
-if defined OWN_SLOT powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotrelease "%OUT%" >> "%OUT%\checkout.txt" 2>&1
-if errorlevel 1 if defined OWN_SLOT set "RESTORE_RC=1"
+:restore_finish
+if not defined OWN_SLOT exit /b %RESTORE_RC%
+if not "%RESTORE_RC%"=="0" goto restore_quarantine
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotrelease "%OUT%" >> "%OUT%\checkout.txt" 2>&1
+if not "%ERRORLEVEL%"=="0" set "RESTORE_RC=1"
 set "OWN_SLOT="
 exit /b %RESTORE_RC%
+:restore_quarantine
+if defined HOLD_CLEAR_ERR goto restore_hold_kept
+>> "%OUT%\checkout.txt" echo bench3374r1: restore failed: %RESTORE_WHY%; quarantining warm slot and skipping slotrelease
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" quarantine "%C%" "%OUT%" "%PIN%" "%RESTORE_WHY%" >> "%OUT%\checkout.txt" 2>&1
+if not "%ERRORLEVEL%"=="0" >> "%OUT%\checkout.txt" echo bench3374r1: ERROR: warm slot quarantine marker write failed; pre-mutation restore-pending hold remains
+set "OWN_SLOT="
+exit /b 1
+:restore_hold_kept
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PJ%\overlay3374.ps1" ensure-hold "%C%" "%OUT%" "%PIN%" "%RESTORE_WHY%" >> "%OUT%\checkout.txt" 2>&1
+if not "%ERRORLEVEL%"=="0" >> "%OUT%\checkout.txt" echo bench3374r1: ERROR: warm slot hold verification or re-arm failed after clear-hold refusal
+>> "%OUT%\checkout.txt" echo bench3374r1: restore-pending hold was not cleared; keeping slot held and skipping slotrelease
+set "OWN_SLOT="
+exit /b 1
