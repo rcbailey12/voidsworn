@@ -475,22 +475,50 @@ function Invoke-ExternalCmd {
     return [ordered]@{ ExitCode = 126; TimedOut = $false; Stdout = ''; Stderr = $msg; Combined = $msg }
   }
   try {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $totalMs = $deadlineSec * 1000
     $outTask = $proc.StandardOutput.ReadToEndAsync()
     $errTask = $proc.StandardError.ReadToEndAsync()
+    $stdinTimedOut = $false
     if ($null -ne $StdinText) {
       $inBytes = $script:Utf8NoBom.GetBytes($StdinText)
-      $proc.StandardInput.BaseStream.Write($inBytes, 0, $inBytes.Length)
-      $proc.StandardInput.BaseStream.Flush()
-      $proc.StandardInput.Close()
+      try {
+        $writeTask = $proc.StandardInput.BaseStream.WriteAsync($inBytes, 0, $inBytes.Length)
+        $remWriteMs = [Math]::Max(1, $totalMs - [int]$sw.ElapsedMilliseconds)
+        if (-not $writeTask.Wait($remWriteMs)) {
+          $stdinTimedOut = $true
+        } else {
+          $flushTask = $proc.StandardInput.BaseStream.FlushAsync()
+          $remFlushMs = [Math]::Max(1, $totalMs - [int]$sw.ElapsedMilliseconds)
+          if (-not $flushTask.Wait($remFlushMs)) {
+            $stdinTimedOut = $true
+          } else {
+            try { $proc.StandardInput.Close() } catch { }
+          }
+        }
+      } catch [System.AggregateException] {
+        # Child closed stdin or exited early; proceed to WaitForExit to capture exit status.
+        try { $proc.StandardInput.Close() } catch { }
+      } catch [System.IO.IOException] {
+        try { $proc.StandardInput.Close() } catch { }
+      }
     }
-    $exited = $proc.WaitForExit($deadlineSec * 1000)
-    if (-not $exited) {
+    $exited = $false
+    if (-not $stdinTimedOut) {
+      $remExitMs = [Math]::Max(0, $totalMs - [int]$sw.ElapsedMilliseconds)
+      $exited = if ($remExitMs -gt 0) { $proc.WaitForExit($remExitMs) } else { $proc.HasExited }
+    }
+    if ($stdinTimedOut -or -not $exited) {
       Stop-ExternalProcessTree $proc
+      if ($null -ne $StdinText) {
+        try { $proc.StandardInput.Close() } catch { }
+      }
       $null = $proc.WaitForExit(3000)
       try { $null = $outTask.Wait(1000) } catch { }
       try { $null = $errTask.Wait(1000) } catch { }
       $partialOut = if ($outTask.IsCompleted -and -not $outTask.IsFaulted) { $outTask.Result.TrimEnd("`r", "`n") } else { '' }
-      $timeoutMsg = "Command timed out after ${deadlineSec}s: $Exe"
+      $phaseNote = if ($stdinTimedOut) { ' (stdin write stalled)' } else { '' }
+      $timeoutMsg = "Command timed out after ${deadlineSec}s${phaseNote}: $Exe"
       $combined = if ([string]::IsNullOrWhiteSpace($partialOut)) { $timeoutMsg } else { "$partialOut`n$timeoutMsg" }
       return [ordered]@{
         ExitCode = 124
@@ -858,6 +886,7 @@ function Normalize-WaiterSpec {
       bat_target            = if ($qIn.Contains('bat_target')) { [string]$qIn['bat_target'] } else { '' }
       bat_args_expanded     = if ($qIn.Contains('bat_args_expanded')) { [string]$qIn['bat_args_expanded'] } else { '' }
       attempt_receipt_path  = if ($qIn.Contains('attempt_receipt_path')) { [string]$qIn['attempt_receipt_path'] } else { '' }
+      control_receipt_path  = if ($qIn.Contains('control_receipt_path')) { [string]$qIn['control_receipt_path'] } else { '' }
       allow_unbound_attempt = ($qIn.Contains('allow_unbound_attempt') -and [bool]$qIn['allow_unbound_attempt'])
     }
   }
@@ -1409,6 +1438,9 @@ function Invoke-QueueStep {
 
   $safeIdForReceipt = ($idVal -replace '[^A-Za-z0-9._-]', '_')
   $receiptPath = Join-Path $jobDirFull ".waiter_attempt_${safeIdForReceipt}.txt"
+  $ctrlReceiptPath = if (-not [string]::IsNullOrWhiteSpace($ctrlPin)) {
+    Join-Path $jobDirFull ".waiter_control_${safeIdForReceipt}.txt"
+  } else { '' }
   $expandedArgs = Expand-WaiterTokens -Template ([string]$q['bat_args']) -Tokens $tokens
   $callLine = if ([string]::IsNullOrWhiteSpace($expandedArgs)) {
     "call `"$targetBat`""
@@ -1425,10 +1457,13 @@ function Invoke-QueueStep {
     [string]$q['queue_header'],
     $commentLine,
     "set `"PC_WAITER_ID=$idVal`"",
-    "set `"PC_WAITER_ATTEMPT_RECEIPT=$receiptPath`"",
-    $callLine,
-    'exit /b %ERRORLEVEL%'
+    "set `"PC_WAITER_ATTEMPT_RECEIPT=$receiptPath`""
   )
+  if (-not [string]::IsNullOrWhiteSpace($ctrlReceiptPath)) {
+    $wrapperLines += "set `"PC_WAITER_CONTROL_RECEIPT=$ctrlReceiptPath`""
+  }
+  $wrapperLines += $callLine
+  $wrapperLines += 'exit /b %ERRORLEVEL%'
   $wrapperText = ($wrapperLines -join "`r`n") + "`r`n"
 
   if ($IsDryRun) {
@@ -1437,38 +1472,53 @@ function Invoke-QueueStep {
     return $false
   }
 
-  # Immutable per-waiter launcher rule (Artoo #2): refuse to overwrite an existing launcher with different content.
-  if ($null -ne $preparedBatText) {
-    if (-not (Test-Path -LiteralPath $jobDirFull -PathType Container)) {
-      $null = [IO.Directory]::CreateDirectory($jobDirFull)
+  if (-not (Test-Path -LiteralPath $queueRoot -PathType Container)) {
+    $null = [IO.Directory]::CreateDirectory($queueRoot)
+  }
+
+  # Stage the queue wrapper outside the lock as a non-.bat sibling, then recheck live cancellation under
+  # waiters.json.lock immediately before creating the launcher or moving the queue .bat into place (Artoo #2).
+  $tmpBat = Join-Path $queueRoot ($batName + ".tmp.$PID.$([guid]::NewGuid().ToString('N'))")
+  [IO.File]::WriteAllText($tmpBat, $wrapperText, $script:AsciiEnc)
+  $commitLock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
+  try {
+    $liveReg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
+    $liveEntry = $null
+    foreach ($cur in @($liveReg['waiters'])) {
+      if ([string]$cur['id'] -ceq $idVal) { $liveEntry = $cur; break }
     }
-    $newBytes = $script:AsciiEnc.GetBytes($preparedBatText)
-    if (Test-Path -LiteralPath $targetBat -PathType Leaf) {
-      $existingBytes = [IO.File]::ReadAllBytes($targetBat)
-      $same = ($existingBytes.Length -eq $newBytes.Length)
-      if ($same) {
-        for ($bi = 0; $bi -lt $newBytes.Length; $bi++) {
-          if ($existingBytes[$bi] -ne $newBytes[$bi]) { $same = $false; break }
-        }
+    if ($null -eq $liveEntry -or ([string]$liveEntry['state'] -in $script:TerminalStates)) {
+      $liveSt = if ($null -eq $liveEntry) { 'missing' } else { [string]$liveEntry['state'] }
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal queue launch aborted under lock: waiter is now $liveSt (zero files written)"
+      if ($null -ne $liveEntry) { $Waiter['state'] = $liveSt }
+      if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
+        try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
       }
-      if (-not $same) {
-        Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
-          -Reason "refusing to overwrite existing launcher with different content: $targetBat" `
-          -EventMessage "$labelVal not run ($idVal): immutable launcher collision at $targetBat" `
-          -Cfg $Cfg -IsDryRun:$IsDryRun
-        return $true
+      return $false
+    }
+
+    # SAFETY RULE (pc-harness #2): Never overwrite an already-queued or running .bat.
+    if (Test-BatAlreadyQueued -QueueRoot $queueRoot -BatName $batName) {
+      if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
+        try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
       }
-    } else {
-      try {
-        $fsOut = [IO.File]::Open($targetBat, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-        try {
-          $fsOut.Write($newBytes, 0, $newBytes.Length)
-        } finally {
-          $fsOut.Dispose()
-        }
-      } catch [IO.IOException] {
-        # Another writer created it concurrently; verify exact bytes or fail closed.
-        if (-not (Test-Path -LiteralPath $targetBat -PathType Leaf)) { throw }
+      $Waiter['state'] = 'queued'
+      $Waiter['updated_utc'] = $nowIso
+      $q['adopted_existing'] = $true
+      $q['queued_utc'] = $nowIso
+      $q['attempt_receipt_path'] = $receiptPath
+      $q['control_receipt_path'] = $ctrlReceiptPath
+      $null = Write-WaiterEvent -Cfg $Cfg -Message "$labelVal adopted already-queued bat ($idVal): $batName (left untouched)" -IsDryRun:$IsDryRun
+      return $true
+    }
+
+    # Immutable per-waiter launcher rule (Artoo #2): refuse to overwrite an existing launcher with different content.
+    if ($null -ne $preparedBatText) {
+      if (-not (Test-Path -LiteralPath $jobDirFull -PathType Container)) {
+        $null = [IO.Directory]::CreateDirectory($jobDirFull)
+      }
+      $newBytes = $script:AsciiEnc.GetBytes($preparedBatText)
+      if (Test-Path -LiteralPath $targetBat -PathType Leaf) {
         $existingBytes = [IO.File]::ReadAllBytes($targetBat)
         $same = ($existingBytes.Length -eq $newBytes.Length)
         if ($same) {
@@ -1477,62 +1527,94 @@ function Invoke-QueueStep {
           }
         }
         if (-not $same) {
+          if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
+            try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
+          }
           Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
             -Reason "refusing to overwrite existing launcher with different content: $targetBat" `
             -EventMessage "$labelVal not run ($idVal): immutable launcher collision at $targetBat" `
             -Cfg $Cfg -IsDryRun:$IsDryRun
           return $true
         }
+      } else {
+        try {
+          $fsOut = [IO.File]::Open($targetBat, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+          try {
+            $fsOut.Write($newBytes, 0, $newBytes.Length)
+          } finally {
+            $fsOut.Dispose()
+          }
+        } catch [IO.IOException] {
+          if (-not (Test-Path -LiteralPath $targetBat -PathType Leaf)) { throw }
+          $existingBytes = [IO.File]::ReadAllBytes($targetBat)
+          $same = ($existingBytes.Length -eq $newBytes.Length)
+          if ($same) {
+            for ($bi = 0; $bi -lt $newBytes.Length; $bi++) {
+              if ($existingBytes[$bi] -ne $newBytes[$bi]) { $same = $false; break }
+            }
+          }
+          if (-not $same) {
+            if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
+              try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
+            }
+            Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' `
+              -Reason "refusing to overwrite existing launcher with different content: $targetBat" `
+              -EventMessage "$labelVal not run ($idVal): immutable launcher collision at $targetBat" `
+              -Cfg $Cfg -IsDryRun:$IsDryRun
+            return $true
+          }
+        }
       }
     }
-  }
 
-  if (-not (Test-Path -LiteralPath $queueRoot -PathType Container)) {
-    $null = [IO.Directory]::CreateDirectory($queueRoot)
-  }
+    # Clear stale receipt files for this waiter id before queueing a fresh run (never touching queue/*.bat).
+    foreach ($staleRec in @($receiptPath, $ctrlReceiptPath)) {
+      if (-not [string]::IsNullOrWhiteSpace($staleRec) -and (Test-Path -LiteralPath $staleRec -PathType Leaf)) {
+        Remove-Item -LiteralPath $staleRec -Force -ErrorAction Stop
+      }
+    }
 
-  # Rename any stale previous completed copy in done/ or failed/ only (never queue/ or queue/running/).
-  $stamp = $now.ToUniversalTime().ToString('yyyyMMdd_HHmmss', [Globalization.CultureInfo]::InvariantCulture)
-  foreach ($sub in @('done', 'failed')) {
-    $oldCompleted = Join-Path (Join-Path $queueRoot $sub) $batName
-    if (Test-Path -LiteralPath $oldCompleted -PathType Leaf) {
-      $archName = $batName -ireplace '\.bat$', "_old_${stamp}.bat.txt"
-      $archiveDest = Join-Path (Join-Path $queueRoot $sub) $archName
-      if (Test-Path -LiteralPath $archiveDest -PathType Leaf) {
-        $archName = $batName -ireplace '\.bat$', "_old_${stamp}_$([guid]::NewGuid().ToString('N').Substring(0,6)).bat.txt"
+    # Rename any stale previous completed copy in done/ or failed/ only (never queue/ or queue/running/).
+    $stamp = $now.ToUniversalTime().ToString('yyyyMMdd_HHmmss', [Globalization.CultureInfo]::InvariantCulture)
+    foreach ($sub in @('done', 'failed')) {
+      $oldCompleted = Join-Path (Join-Path $queueRoot $sub) $batName
+      if (Test-Path -LiteralPath $oldCompleted -PathType Leaf) {
+        $archName = $batName -ireplace '\.bat$', "_old_${stamp}.bat.txt"
         $archiveDest = Join-Path (Join-Path $queueRoot $sub) $archName
+        if (Test-Path -LiteralPath $archiveDest -PathType Leaf) {
+          $archName = $batName -ireplace '\.bat$', "_old_${stamp}_$([guid]::NewGuid().ToString('N').Substring(0,6)).bat.txt"
+          $archiveDest = Join-Path (Join-Path $queueRoot $sub) $archName
+        }
+        Move-Item -LiteralPath $oldCompleted -Destination $archiveDest -ErrorAction Stop
       }
-      Move-Item -LiteralPath $oldCompleted -Destination $archiveDest -ErrorAction Stop
     }
-  }
 
-  # Write temp sibling with non-.bat extension, then Move-Item without -Force so an existing bat is never overwritten.
-  $tmpBat = Join-Path $queueRoot ($batName + ".tmp.$PID.$([guid]::NewGuid().ToString('N'))")
-  try {
-    [IO.File]::WriteAllText($tmpBat, $wrapperText, $script:AsciiEnc)
-    if (Test-BatAlreadyQueued -QueueRoot $queueRoot -BatName $batName) {
-      Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue
-      $Waiter['state'] = 'queued'
-      $Waiter['updated_utc'] = $nowIso
-      $q['adopted_existing'] = $true
-      $q['queued_utc'] = $nowIso
-      $null = Write-WaiterEvent -Cfg $Cfg -Message "$labelVal adopted already-queued bat ($idVal): $batName (left untouched)" -IsDryRun:$IsDryRun
-      return $true
-    }
     Move-Item -LiteralPath $tmpBat -Destination $queueBatPath -ErrorAction Stop
+
+    $Waiter['state'] = 'queued'
+    $Waiter['updated_utc'] = $nowIso
+    $q['queued_utc'] = $nowIso
+    $q['bat_target'] = $targetBat
+    $q['bat_args_expanded'] = $expandedArgs
+    $q['attempt_receipt_path'] = $receiptPath
+    $q['control_receipt_path'] = $ctrlReceiptPath
+
+    # Persist queued state atomically under the same lock before releasing.
+    $mergedList = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($cur in @($liveReg['waiters'])) {
+      if ([string]$cur['id'] -ceq $idVal) { $mergedList.Add($Waiter) } else { $mergedList.Add($cur) }
+    }
+    $liveReg['waiters'] = $mergedList.ToArray()
+    Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $liveReg -Cfg $Cfg
   } catch {
     if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
       try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
     }
     throw
+  } finally {
+    $commitLock.Dispose()
   }
 
-  $Waiter['state'] = 'queued'
-  $Waiter['updated_utc'] = $nowIso
-  $q['queued_utc'] = $nowIso
-  $q['bat_target'] = $targetBat
-  $q['bat_args_expanded'] = $expandedArgs
-  $q['attempt_receipt_path'] = $receiptPath
   $null = Write-WaiterEvent -Cfg $Cfg -Message "$labelVal queued ($idVal, $($q['queue_header'])): $batName" -IsDryRun:$IsDryRun
   return $true
 }
@@ -1729,7 +1811,13 @@ function Start-NeonLook {
       }
       $locRes = Invoke-ExternalCmd -Exe $gitExe -CmdArgs @('branch', '--list', $lookBranch)
       if (-not [string]::IsNullOrWhiteSpace($locRes['Stdout'].Trim())) {
-        return [ordered]@{ ExistsLocal = $true; StartOut = $null }
+        return [ordered]@{ ExistsLocal = $true; AbortedCancelled = $false; StartOut = $null }
+      }
+      # Artoo #2: Recheck live cancellation under waiters.json.lock immediately before launching t3 thread.
+      $stillLive = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
+      if (-not $stillLive['Ok']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal Neon look launch aborted under lock: $($stillLive['Reason'])"
+        return [ordered]@{ ExistsLocal = $false; AbortedCancelled = $true; StartOut = $null }
       }
       $cmdOut = Invoke-ExternalCmd -Exe $t3Cmd -CmdArgs @(
         'thread', 'start',
@@ -1740,7 +1828,7 @@ function Start-NeonLook {
         '--branch', $lookBranch,
         '--json', '.', '-'
       ) -StdinText $brief -TimeoutSeconds 120
-      return [ordered]@{ ExistsLocal = $false; StartOut = $cmdOut }
+      return [ordered]@{ ExistsLocal = $false; AbortedCancelled = $false; StartOut = $cmdOut }
     }
   } catch {
     Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "Neon look launch failed closed: $($_.Exception.Message)" `
@@ -1748,6 +1836,9 @@ function Start-NeonLook {
     return $true
   }
 
+  if ($startResult['AbortedCancelled']) {
+    return $false
+  }
   if ($startResult['ExistsLocal']) {
     Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "local look branch $lookBranch already exists" `
       -EventMessage "NEON LOOK not started ($idVal): branch $lookBranch already exists locally" -Cfg $Cfg -IsDryRun:$IsDryRun
@@ -1778,6 +1869,29 @@ function Start-NeonLook {
   return $true
 }
 
+function Test-WaiterStillRunnable {
+  param(
+    [Parameter(Mandatory)][string]$WaiterId,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg
+  )
+  $lock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
+  try {
+    $freshReg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
+    foreach ($cur in @($freshReg['waiters'])) {
+      if ([string]$cur['id'] -ceq $WaiterId) {
+        $curState = [string]$cur['state']
+        if ($curState -in $script:TerminalStates) {
+          return [ordered]@{ Ok = $false; LiveState = $curState; Reason = "waiter became terminal ($curState)" }
+        }
+        return [ordered]@{ Ok = $true; LiveState = $curState; Reason = '' }
+      }
+    }
+    return [ordered]@{ Ok = $false; LiveState = 'missing'; Reason = "waiter '$WaiterId' removed from registry" }
+  } finally {
+    $lock.Dispose()
+  }
+}
+
 function Resolve-BoundAttemptDir {
   param(
     [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
@@ -1785,121 +1899,139 @@ function Resolve-BoundAttemptDir {
     [Parameter(Mandatory)][string]$JobDirFull
   )
   $idVal = [string]$Waiter['id']
+  $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
   $q = $Waiter['queue']
   $pin = [string]$Waiter['pin']
   $ctrlPin = [string]$Waiter['control_pin']
   $batName = [string]$q['bat_name']
 
-  # Priority 1: Explicit per-waiter attempt receipt file (written via PC_WAITER_ATTEMPT_RECEIPT).
-  $receiptPath = if ($q.Contains('attempt_receipt_path')) { [string]$q['attempt_receipt_path'] } else { '' }
+  $boundPath = ''
+  $boundMethod = ''
+
+  # Priority 1: Explicit per-waiter attempt receipt file written by opus_job_head.bat via PC_WAITER_ATTEMPT_RECEIPT.
+  $receiptPath = if ($q.Contains('attempt_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['attempt_receipt_path'])) {
+    [string]$q['attempt_receipt_path']
+  } elseif (-not [string]::IsNullOrWhiteSpace($JobDirFull)) {
+    Join-Path $JobDirFull ".waiter_attempt_${safeId}.txt"
+  } else { '' }
+
   if (-not [string]::IsNullOrWhiteSpace($receiptPath) -and (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
     $rawRec = ([IO.File]::ReadAllText($receiptPath, $script:Utf8NoBom)).Trim()
-    if (-not [string]::IsNullOrWhiteSpace($rawRec)) {
-      $candPath = if ([IO.Path]::IsPathRooted($rawRec)) { $rawRec } else { Join-Path $JobDirFull $rawRec }
-      $resolvedCand = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $candPath -Label 'attempt_receipt_path'
-      if (Test-Path -LiteralPath $resolvedCand -PathType Container) {
-        return [ordered]@{ Found = $true; Path = $resolvedCand; Method = 'receipt_file'; Error = '' }
-      }
+    if ([string]::IsNullOrWhiteSpace($rawRec)) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'receipt_file'; Error = "attempt receipt is empty: $receiptPath" }
+    }
+    $candPath = if ([IO.Path]::IsPathRooted($rawRec)) { $rawRec } else { Join-Path $JobDirFull $rawRec }
+    $resolvedCand = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $candPath -Label 'attempt_receipt_path'
+    if (-not (Test-Path -LiteralPath $resolvedCand -PathType Container)) {
       return [ordered]@{ Found = $false; Path = ''; Method = 'receipt_file'; Error = "attempt receipt names missing folder: $resolvedCand" }
     }
+    $boundPath = $resolvedCand
+    $boundMethod = 'receipt_file'
   }
 
-  if ([string]::IsNullOrWhiteSpace($JobDirFull) -or -not (Test-Path -LiteralPath $JobDirFull -PathType Container)) {
-    return [ordered]@{ Found = $false; Path = ''; Method = 'none'; Error = "job directory does not exist: $JobDirFull" }
-  }
+  # Priority 2: Explicit per-waiter marker inside out_* (waiter_id.txt / .waiter_id / PC_WAITER_ID / queue bat name).
+  # Never falls back to a pin-only match (two runs of the exact same pin must never collide).
+  if ([string]::IsNullOrWhiteSpace($boundPath)) {
+    if ([string]::IsNullOrWhiteSpace($JobDirFull) -or -not (Test-Path -LiteralPath $JobDirFull -PathType Container)) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'none'; Error = "job directory does not exist: $JobDirFull" }
+    }
+    $queuedAt = if (-not [string]::IsNullOrWhiteSpace([string]$q['queued_utc'])) {
+      (Parse-IsoUtc ([string]$q['queued_utc']) "$idVal.queued_utc").AddMinutes(-1).UtcDateTime
+    } else {
+      [DateTime]::MinValue
+    }
+    $outs = @(Get-ChildItem -LiteralPath $JobDirFull -Directory -Filter 'out_*' -ErrorAction SilentlyContinue |
+      Where-Object { $_.LastWriteTimeUtc -ge $queuedAt } |
+      Sort-Object -Property LastWriteTimeUtc -Descending)
+    if ($outs.Count -eq 0) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'none'; Error = "no out_* attempt directory in $JobDirFull since $queuedAt" }
+    }
 
-  $queuedAt = if (-not [string]::IsNullOrWhiteSpace([string]$q['queued_utc'])) {
-    (Parse-IsoUtc ([string]$q['queued_utc']) "$idVal.queued_utc").AddMinutes(-1).UtcDateTime
-  } else {
-    [DateTime]::MinValue
-  }
+    $waiterMatched = New-Object 'System.Collections.Generic.List[string]'
+    $unboundClean = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($cand in $outs) {
+      $dirPath = $cand.FullName
+      $otherOwner = $false
+      foreach ($markerName in @('waiter_id.txt', '.waiter_id')) {
+        $mp = Join-Path $dirPath $markerName
+        if (Test-Path -LiteralPath $mp -PathType Leaf) {
+          $owner = ([IO.File]::ReadAllText($mp, $script:Utf8NoBom)).Trim()
+          if ($owner -ceq $idVal) {
+            $waiterMatched.Add($dirPath)
+            $otherOwner = $false
+            break
+          } elseif (-not [string]::IsNullOrWhiteSpace($owner)) {
+            $otherOwner = $true
+            break
+          }
+        }
+      }
+      if ($otherOwner -or $waiterMatched.Contains($dirPath)) { continue }
 
-  $outs = @(Get-ChildItem -LiteralPath $JobDirFull -Directory -Filter 'out_*' -ErrorAction SilentlyContinue |
-    Where-Object { $_.LastWriteTimeUtc -ge $queuedAt } |
-    Sort-Object -Property LastWriteTimeUtc -Descending)
-
-  if ($outs.Count -eq 0) {
-    return [ordered]@{ Found = $false; Path = ''; Method = 'none'; Error = "no out_* attempt directory in $JobDirFull since $queuedAt" }
-  }
-
-  # Priority 2: Explicit waiter_id.txt / .waiter_id marker inside an out_* folder.
-  $waiterMatched = New-Object 'System.Collections.Generic.List[string]'
-  $pinMatched = New-Object 'System.Collections.Generic.List[string]'
-  $unboundClean = New-Object 'System.Collections.Generic.List[string]'
-
-  foreach ($cand in $outs) {
-    $dirPath = $cand.FullName
-    $otherOwner = $false
-    foreach ($markerName in @('waiter_id.txt', '.waiter_id')) {
-      $mp = Join-Path $dirPath $markerName
-      if (Test-Path -LiteralPath $mp -PathType Leaf) {
-        $owner = ([IO.File]::ReadAllText($mp, $script:Utf8NoBom)).Trim()
-        if ($owner -ceq $idVal) {
+      $statusPath = Join-Path $dirPath 'status.txt'
+      if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
+        $sText = [IO.File]::ReadAllText($statusPath, $script:Utf8NoBom)
+        if ($sText -cmatch ("PC_WAITER_ID=$([regex]::Escape($idVal))(?:\r|\n|\s|$)") -or
+            (-not [string]::IsNullOrWhiteSpace($batName) -and $sText.Contains($batName))) {
           $waiterMatched.Add($dirPath)
-          $otherOwner = $false
-          break
-        } elseif (-not [string]::IsNullOrWhiteSpace($owner)) {
-          $otherOwner = $true
-          break
+          continue
+        }
+        if ($sText -cmatch 'PC_WAITER_ID=([A-Za-z0-9._-]+)' -and $Matches[1] -cne $idVal) {
+          continue
         }
       }
-    }
-    if ($otherOwner -or $waiterMatched.Contains($dirPath)) { continue }
-
-    # Priority 3: status.txt binding (PC_WAITER_ID, queue bat name, or exact head/bench checkout pin).
-    $statusPath = Join-Path $dirPath 'status.txt'
-    if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
-      $sText = [IO.File]::ReadAllText($statusPath, $script:Utf8NoBom)
-      if ($sText -cmatch ("PC_WAITER_ID=$([regex]::Escape($idVal))(?:\r|\n|\s|$)") -or
-          (-not [string]::IsNullOrWhiteSpace($batName) -and $sText.Contains($batName))) {
-        $waiterMatched.Add($dirPath)
-        continue
-      }
-      if ($sText -cmatch 'PC_WAITER_ID=([A-Za-z0-9._-]+)' -and $Matches[1] -cne $idVal) {
-        continue
-      }
-      $headPins = New-Object 'System.Collections.Generic.List[string]'
-      $ctrlPins = New-Object 'System.Collections.Generic.List[string]'
-      foreach ($sLine in @($sText -split '\r?\n')) {
-        if ($sLine -cmatch '(?:slot )?checkout (head|bench) ([0-9a-f]{40})') {
-          $headPins.Add($Matches[2])
-        } elseif ($sLine -cmatch '(?:slot )?checkout control ([0-9a-f]{40})') {
-          $ctrlPins.Add($Matches[1])
-        }
-      }
-      if ($headPins.Count -gt 0) {
-        if ([string]::IsNullOrWhiteSpace($pin)) { continue }
-        $allHeadMatch = ($headPins | Where-Object { $_ -cne $pin }).Count -eq 0
-        $allCtrlMatch = ([string]::IsNullOrWhiteSpace($ctrlPin) -or $ctrlPin -ceq 'origin/main' -or ($ctrlPins | Where-Object { $_ -cne $ctrlPin }).Count -eq 0)
-        if ($allHeadMatch -and $allCtrlMatch) {
-          $pinMatched.Add($dirPath)
-        }
-        continue
-      }
-      if (-not [string]::IsNullOrWhiteSpace($pin) -and $sText.Contains($pin)) {
-        $pinMatched.Add($dirPath)
-        continue
-      }
+      $unboundClean.Add($dirPath)
     }
 
-    $unboundClean.Add($dirPath)
+    if ($waiterMatched.Count -eq 1) {
+      $boundPath = $waiterMatched[0]
+      $boundMethod = 'waiter_marker'
+    } elseif ($waiterMatched.Count -gt 1) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'ambiguous'; Error = "multiple out_* directories matched waiter '$idVal' in $JobDirFull" }
+    } elseif ([bool]$q['allow_unbound_attempt'] -and $unboundClean.Count -eq 1) {
+      $boundPath = $unboundClean[0]
+      $boundMethod = 'unbound_explicit'
+    } else {
+      return [ordered]@{
+        Found  = $false
+        Path   = ''
+        Method = 'none'
+        Error  = "no out_* attempt bound by receipt or waiter marker for '$idVal' in $JobDirFull (candidates=$($outs.Count))"
+      }
+    }
   }
 
-  if ($waiterMatched.Count -gt 0) {
-    return [ordered]@{ Found = $true; Path = $waiterMatched[0]; Method = 'waiter_marker'; Error = '' }
+  # Verify the bound attempt's status.txt (if present) does not contradict pin or control_pin.
+  $boundStatus = Join-Path $boundPath 'status.txt'
+  if (Test-Path -LiteralPath $boundStatus -PathType Leaf) {
+    $stText = [IO.File]::ReadAllText($boundStatus, $script:Utf8NoBom)
+    foreach ($sLine in @($stText -split '\r?\n')) {
+      if (-not [string]::IsNullOrWhiteSpace($pin) -and $sLine -cmatch '(?:slot )?checkout (head|bench) ([0-9a-f]{40})' -and $Matches[2] -cne $pin) {
+        return [ordered]@{ Found = $false; Path = ''; Method = 'pin_mismatch'; Error = "bound attempt $boundPath checked out $($Matches[1]) $($Matches[2]), expected $pin" }
+      }
+      if (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $ctrlPin -cmatch '\A[0-9a-f]{40}\z' -and $sLine -cmatch '(?:slot )?checkout (?:control|old) ([0-9a-f]{40})' -and $Matches[1] -cne $ctrlPin) {
+        return [ordered]@{ Found = $false; Path = ''; Method = 'control_mismatch'; Error = "bound attempt $boundPath checked out control $($Matches[1]), expected $ctrlPin" }
+      }
+    }
   }
-  if ($pinMatched.Count -gt 0) {
-    return [ordered]@{ Found = $true; Path = $pinMatched[0]; Method = 'status_pin'; Error = '' }
+
+  # Paired runs (control_pin set to a 40-hex commit) MUST present a matching PC_WAITER_CONTROL_RECEIPT!
+  if (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $ctrlPin -cmatch '\A[0-9a-f]{40}\z') {
+    $ctrlRecPath = if ($q.Contains('control_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['control_receipt_path'])) {
+      [string]$q['control_receipt_path']
+    } elseif (-not [string]::IsNullOrWhiteSpace($JobDirFull)) {
+      Join-Path $JobDirFull ".waiter_control_${safeId}.txt"
+    } else { '' }
+    if ([string]::IsNullOrWhiteSpace($ctrlRecPath) -or -not (Test-Path -LiteralPath $ctrlRecPath -PathType Leaf)) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'control_receipt_missing'; Error = "paired job missing control receipt: $ctrlRecPath" }
+    }
+    $ctrlRecSha = ([IO.File]::ReadAllText($ctrlRecPath, $script:Utf8NoBom)).Trim()
+    if ($ctrlRecSha -cne $ctrlPin) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'control_receipt_mismatch'; Error = "paired job control receipt '$ctrlRecSha' does not match control_pin '$ctrlPin'" }
+    }
   }
-  if ([bool]$q['allow_unbound_attempt'] -and $unboundClean.Count -eq 1) {
-    return [ordered]@{ Found = $true; Path = $unboundClean[0]; Method = 'unbound_explicit'; Error = '' }
-  }
-  return [ordered]@{
-    Found  = $false
-    Path   = ''
-    Method = 'none'
-    Error  = "no out_* attempt bound to waiter '$idVal' / pin '$pin' in $JobDirFull (candidates=$($outs.Count), unbound=$($unboundClean.Count))"
-  }
+
+  return [ordered]@{ Found = $true; Path = $boundPath; Method = $boundMethod; Error = '' }
 }
 
 function Step-SingleWaiter {
@@ -2135,6 +2267,16 @@ function Step-SingleWaiter {
       $needFiles = if ($q -is [System.Collections.IDictionary]) { @($q['need_files']) } else { @() }
       $failOnGateOver = ($q -is [System.Collections.IDictionary] -and [bool]$q['fail_on_gate_over'])
 
+      if (-not $IsDryRun) {
+        # Artoo #2: Recheck live cancellation under waiters.json.lock before staging or relaying.
+        $stillLiveRelay = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
+        if (-not $stillLiveRelay['Ok']) {
+          Write-WaiterLog -Cfg $Cfg -Message "$idVal relay aborted under lock: $($stillLiveRelay['Reason'])"
+          $changed = $false
+          break
+        }
+      }
+
       # Optional staging folder copy
       $relaySrc = $attemptDir
       if ([bool]$relay['enabled'] -and -not [string]::IsNullOrWhiteSpace([string]$relay['stage_dir'])) {
@@ -2319,8 +2461,8 @@ function Save-WaiterUpdateAtomic {
     $merged = $false
     foreach ($cur in @($freshReg['waiters'])) {
       if ([string]$cur['id'] -ceq [string]$UpdatedWaiter['id']) {
-        # Preserve concurrent operator -Cancel while this waiter was stepping outside the lock.
-        if ([string]$cur['state'] -ceq 'cancelled' -and $ExpectedPrevState -cne 'cancelled') {
+        # Preserve any concurrent terminal transition (e.g. operator -Cancel) made while stepping outside the lock.
+        if ([string]$cur['state'] -in $script:TerminalStates -and $ExpectedPrevState -notin $script:TerminalStates) {
           $list.Add($cur)
           $merged = $true
           continue
@@ -2415,9 +2557,7 @@ function Invoke-WaiterLoop {
     [switch]$StopWhenEmpty
   )
   if ($null -eq $Cfg) { $Cfg = Get-WaiterConfig }
-  if ($RunOnce) {
-    return (Step-WaiterRegistry -Cfg $Cfg -IsDryRun:$IsDryRun)
-  }
+  # Artoo #2: Live -Once and daemon loop share the same dispatcher lock so a manual -Once cannot race the daemon.
   $daemonLock = $null
   if (-not $IsDryRun) {
     $daemonLock = Open-ExclusiveLock -LockPath (Join-Path $Cfg['BoardDir'] 'waiter_loop.daemon.lock') -TimeoutSeconds 2
@@ -2426,6 +2566,9 @@ function Invoke-WaiterLoop {
   $ticks = 0
   $lastSummary = $null
   try {
+    if ($RunOnce) {
+      return (Step-WaiterRegistry -Cfg $Cfg -IsDryRun:$IsDryRun)
+    }
     Write-WaiterLog -Cfg $Cfg -Message "daemon started (pid=$PID, poll=${SleepSeconds}s, dryRun=$IsDryRun)"
     while ($true) {
       if (Test-Path -LiteralPath $stopFile -PathType Leaf) {

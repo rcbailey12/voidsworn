@@ -130,7 +130,7 @@ process.stderr.write('unknown gh api endpoint: ' + endpoint + '\\n');
 process.exit(1);
 `, 'utf8');
 
-  // Fake git shim
+  // Fake git shim (supports optional fetch delay/marker for cancel-during-preflight tests)
   const gitJs = path.join(dir, 'fake_git.js');
   fs.writeFileSync(gitJs, `'use strict';
 const fs = require('fs');
@@ -156,6 +156,11 @@ if (cmd === 'ls-remote') {
   process.exit(0);
 }
 if (cmd === 'fetch') {
+  if (state.gitFetchDelayMs) {
+    if (state.gitFetchMarkerFile) fs.writeFileSync(state.gitFetchMarkerFile, String(process.pid), 'utf8');
+    setTimeout(() => process.exit(0), state.gitFetchDelayMs);
+    return;
+  }
   process.exit(0);
 }
 if (cmd === 'rev-parse') {
@@ -191,13 +196,18 @@ process.stderr.write('unexpected git args: ' + args.join(' ') + '\\n');
 process.exit(1);
 `, 'utf8');
 
-  // Fake t3 shim
+  // Fake t3 shim (supports optional stalled-stdin mode that never reads stdin)
   const t3Js = path.join(dir, 'fake_t3.js');
   fs.writeFileSync(t3Js, `'use strict';
 const fs = require('fs');
 const statePath = process.env.FAKE_SHIM_STATE;
 const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
 const args = process.argv.slice(2);
+if (state.t3StallStdinMs && args[0] === 'thread' && args[1] === 'start') {
+  if (state.t3StallMarkerFile) fs.writeFileSync(state.t3StallMarkerFile, String(process.pid), 'utf8');
+  setTimeout(() => process.exit(0), state.t3StallStdinMs);
+  return;
+}
 let stdin = '';
 try { stdin = fs.readFileSync(0, 'utf8'); } catch {}
 state.t3Calls.push({ cwd: process.cwd(), args, stdin });
@@ -441,6 +451,9 @@ try {
     assert.equal(fs.existsSync(qBatPath), true, 'queued bat must exist');
     const qRaw = fs.readFileSync(qBatPath, 'utf8');
     assert.deepEqual(jobBatLint.checkLineEndings(qRaw, 'q_gpu3517r1_test_11111111.bat'), [], 'queued bat must be pure CRLF without BOM');
+    assert.match(qRaw, /PC_WAITER_ID=job_3517_r1/, 'queue wrapper must export PC_WAITER_ID');
+    assert.match(qRaw, /PC_WAITER_ATTEMPT_RECEIPT=/, 'queue wrapper must export PC_WAITER_ATTEMPT_RECEIPT');
+    assert.match(qRaw, /PC_WAITER_CONTROL_RECEIPT=/, 'paired queue wrapper must export PC_WAITER_CONTROL_RECEIPT');
     const destBatPath = path.join(fx.vt, 'opus3517', 'TEST_JOB_11111111.bat');
     assert.deepEqual(jobBatLint.checkLineEndings(fs.readFileSync(destBatPath, 'utf8'), 'TEST_JOB_11111111.bat'), [], 'extracted bat must be normalized to CRLF');
 
@@ -449,10 +462,13 @@ try {
     assert.equal(r.status, 0, r.out);
     assert.equal(fx.readRegistry().waiters[0].state, 'queued');
 
-    // Simulate watcher completing the bat -> move to queue/done and create out_* with receipts
+    // Simulate watcher + opus_job_head.bat completing the bat -> move to queue/done and write receipts
     fs.renameSync(qBatPath, path.join(fx.queueDir, 'done', 'q_gpu3517r1_test_11111111.bat'));
     const outDir = path.join(fx.vt, 'opus3517', 'out_20261209_231800_1');
     fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(fx.vt, 'opus3517', '.waiter_attempt_job_3517_r1.txt'), outDir + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.vt, 'opus3517', '.waiter_control_job_3517_r1.txt'), ctrl + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(outDir, 'waiter_id.txt'), 'job_3517_r1\r\n', 'utf8');
     fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(outDir, 'status.txt'), `slot checkout head ${pin}\r\nslot checkout control ${ctrl}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outDir, 'summary.txt'), 'all rows <= 12.5 ms\r\n', 'utf8');
@@ -504,6 +520,7 @@ try {
     // Case A: empty SHA + empty ls-remote must NEVER pass as "" == ""
     const outA = path.join(fx.vt, 'opusA', 'out_20261209_230000_1');
     fs.mkdirSync(outA, { recursive: true });
+    fs.writeFileSync(path.join(outA, 'waiter_id.txt'), 'rel_empty\r\n', 'utf8');
     fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(outA, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
     fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_empty.bat'), '@echo off\r\n', 'ascii');
@@ -531,6 +548,7 @@ try {
     // Case B: relay_push prints mismatched SHA, fallback relay2_push_1207 prints verified SHA matching ls-remote
     const outB = path.join(fx.vt, 'opusB', 'out_20261209_230000_1');
     fs.mkdirSync(outB, { recursive: true });
+    fs.writeFileSync(path.join(outB, 'waiter_id.txt'), 'rel_fallback\r\n', 'utf8');
     fs.writeFileSync(path.join(outB, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(outB, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
     fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_fb.bat'), '@echo off\r\n', 'ascii');
@@ -799,6 +817,7 @@ try {
     fs.renameSync(path.join(fx.queueDir, 'q_multi_a.bat'), path.join(fx.queueDir, 'done', 'q_multi_a.bat'));
     const outA = path.join(fx.board, 'out_20261209_235000_1');
     fs.mkdirSync(outA, { recursive: true });
+    fs.writeFileSync(path.join(outA, 'waiter_id.txt'), 'multi_a\r\n', 'utf8');
     fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(outA, 'status.txt'), `slot checkout head ${pinA}\r\n`, 'utf8');
     assert.equal(fx.runWaiter(['-Cancel', 'multi_d']).status, 0);
@@ -991,8 +1010,10 @@ try {
     const outOther = path.join(sharedDir, 'out_20261209_235900_9');
     fs.mkdirSync(outMine, { recursive: true });
     fs.mkdirSync(outOther, { recursive: true });
+    fs.writeFileSync(path.join(outMine, 'waiter_id.txt'), 'w_mine\r\n', 'utf8');
     fs.writeFileSync(path.join(outMine, 'status.txt'), `slot checkout head ${pinGood}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outMine, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outOther, 'waiter_id.txt'), 'w_other\r\n', 'utf8');
     fs.writeFileSync(path.join(outOther, 'status.txt'), `slot checkout head ${pinOther}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outOther, 'done.txt'), 'done FAILED: wrong job\r\n', 'utf8');
     const olderTime = new Date(Date.now() - 60000);
@@ -1004,6 +1025,7 @@ try {
     // Case B: matched out_* has NO done.txt -> must FAIL (never pass via -notmatch 'FAILED') and NOT start Neon look!
     const noDoneDir = path.join(fx.vt, 'opus_nodone', 'out_20261209_231000_1');
     fs.mkdirSync(noDoneDir, { recursive: true });
+    fs.writeFileSync(path.join(noDoneDir, 'waiter_id.txt'), 'w_nodone\r\n', 'utf8');
     fs.writeFileSync(path.join(noDoneDir, 'status.txt'), `slot checkout head ${pinNoDone}\r\n`, 'utf8');
     fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_nodone.bat'), '@echo off\r\n', 'ascii');
 
@@ -1108,6 +1130,190 @@ try {
     assert.ok(byId.has('concurrent_added'), 'concurrently added waiter must be preserved in registry');
     const logText = fs.readFileSync(path.join(fx.board, 'waiter_loop.log'), 'utf8');
     assert.match(logText, /Command timed out after 2s/i, 'log must record bounded command timeout');
+  });
+
+  // ------------------------------------------------------------------ 13. Artoo R2 #1: same-pin collision + paired control receipt + opus_job_head.bat wiring
+  await check('Artoo R2-1: two runs of the exact same pin bind strictly by receipt, paired runs require control receipt, and opus_job_head.bat wires both', () => {
+    const headSrc = fs.readFileSync(path.join(ROOT, 'tools/pc/jobs/opus_job_head.bat'), 'utf8');
+    assert.match(headSrc, /if defined PC_WAITER_ATTEMPT_RECEIPT > "%PC_WAITER_ATTEMPT_RECEIPT%" echo %OJ_OUT%/);
+    assert.match(headSrc, /if defined PC_WAITER_ID > "%OJ_OUT%\\waiter_id\.txt" echo %PC_WAITER_ID%/);
+    assert.match(headSrc, /if defined PC_WAITER_CONTROL_RECEIPT if \/i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3/);
+    assert.match(headSrc, /if defined PC_WAITER_CONTROL_RECEIPT if \/i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3/);
+
+    const fx = createFixture(tmpRoot, 'artoo-r2-samepin');
+    const samePin = '6161616161616161616161616161616161616161';
+    const ctrlPin = '6262626262626262626262626262626262626262';
+    const wrongCtrl = '6363636363636363636363636363636363636363';
+
+    const sharedDir = path.join(fx.vt, 'opus_samepin');
+    const outRun1 = path.join(sharedDir, 'out_20261210_000100_1');
+    const outRun2 = path.join(sharedDir, 'out_20261210_000500_2');
+    fs.mkdirSync(outRun1, { recursive: true });
+    fs.mkdirSync(outRun2, { recursive: true });
+    // Both attempts checked out the EXACT SAME head pin!
+    fs.writeFileSync(path.join(outRun1, 'status.txt'), `slot checkout head ${samePin}\r\nslot checkout control ${ctrlPin}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outRun1, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(outRun2, 'status.txt'), `slot checkout head ${samePin}\r\nslot checkout control ${ctrlPin}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outRun2, 'done.txt'), 'done FAILED: second run of same pin\r\n', 'utf8');
+    const tOld = new Date(Date.now() - 60000);
+    const tNew = new Date(Date.now() + 5000);
+    fs.utimesSync(outRun1, tOld, tOld);
+    fs.utimesSync(outRun2, tNew, tNew);
+
+    // Per-waiter attempt + control receipts bind run 1 and run 2 unambiguously.
+    fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_r1.txt'), outRun1 + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_r1.txt'), ctrlPin + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_r2.txt'), outRun2 + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_r2.txt'), ctrlPin + '\r\n', 'utf8');
+    // Paired waiter missing control receipt + paired waiter with mismatched control receipt:
+    fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_noctrl.txt'), outRun1 + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_attempt_sp_badctrl.txt'), outRun1 + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(sharedDir, '.waiter_control_sp_badctrl.txt'), wrongCtrl + '\r\n', 'utf8');
+
+    for (const qn of ['q_sp_r1.bat', 'q_sp_r2.bat', 'q_sp_unbound.bat', 'q_sp_noctrl.bat', 'q_sp_badctrl.bat']) {
+      fs.writeFileSync(path.join(fx.queueDir, 'done', qn), '@echo off\r\n', 'ascii');
+    }
+
+    const specs = [
+      { id: 'sp_r1', label: 'SPR1', state: 'queued', pin: samePin, control_pin: ctrlPin, queue: { bat_name: 'q_sp_r1.bat', job_dir: 'opus_samepin', queued_utc: '2026-12-09T00:00:00Z' } },
+      { id: 'sp_r2', label: 'SPR2', state: 'queued', pin: samePin, control_pin: ctrlPin, queue: { bat_name: 'q_sp_r2.bat', job_dir: 'opus_samepin', queued_utc: '2026-12-09T00:00:00Z' } },
+      { id: 'sp_unbound', label: 'SPUNB', state: 'queued', pin: samePin, queue: { bat_name: 'q_sp_unbound.bat', job_dir: 'opus_samepin', queued_utc: '2026-12-09T00:00:00Z' } },
+      { id: 'sp_noctrl', label: 'SPNOCTRL', state: 'queued', pin: samePin, control_pin: ctrlPin, queue: { bat_name: 'q_sp_noctrl.bat', job_dir: 'opus_samepin', queued_utc: '2026-12-09T00:00:00Z' } },
+      { id: 'sp_badctrl', label: 'SPBADCTRL', state: 'queued', pin: samePin, control_pin: ctrlPin, queue: { bat_name: 'q_sp_badctrl.bat', job_dir: 'opus_samepin', queued_utc: '2026-12-09T00:00:00Z' } },
+    ];
+    for (const sp of specs) {
+      const p = path.join(fx.dir, sp.id + '.json');
+      fs.writeFileSync(p, JSON.stringify(sp), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', p]).status, 0);
+    }
+
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('sp_r1').state, 'done', 'run 1 must bind strictly to outRun1 despite newer same-pin outRun2');
+    assert.equal(path.basename(byId.get('sp_r1').result.attempt_dir), 'out_20261210_000100_1');
+    assert.equal(byId.get('sp_r2').state, 'failed', 'run 2 must bind strictly to outRun2 and report its failure');
+    assert.equal(path.basename(byId.get('sp_r2').result.attempt_dir), 'out_20261210_000500_2');
+    assert.equal(byId.get('sp_unbound').state, 'failed', 'pin-only fallback must not bind without receipt or waiter marker');
+    assert.equal(byId.get('sp_unbound').result.attempt_dir, '');
+    assert.equal(byId.get('sp_noctrl').state, 'failed', 'paired run without control receipt must fail closed');
+    assert.equal(byId.get('sp_noctrl').result.attempt_dir, '');
+    assert.equal(byId.get('sp_badctrl').state, 'failed', 'paired run with mismatched control receipt must fail closed');
+    assert.equal(byId.get('sp_badctrl').result.attempt_dir, '');
+  });
+
+  // ------------------------------------------------------------------ 14. Artoo R2 #2: cancel during preflight + live -Once daemon lock
+  await check('Artoo R2-2: cancel during preflight writes zero queue/launcher files and live -Once shares daemon lock', async () => {
+    const fx = createFixture(tmpRoot, 'artoo-r2-cancel-race');
+    const pin = '7171717171717171717171717171717171717171';
+    const fetchMarker = path.join(fx.dir, 'git_fetch_started.marker');
+
+    fx.updateState(s => {
+      s.branches['neon/cancel-race'] = pin;
+      s.repoCommits[pin] = true;
+      s.repoFiles[`${pin}:tools/pc/jobs/RACE_JOB.bat`] = '@echo off\nexit /b 0\n';
+      s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.gitFetchDelayMs = 3000;
+      s.gitFetchMarkerFile = fetchMarker;
+    });
+
+    const sp = path.join(fx.dir, 'race.json');
+    fs.writeFileSync(sp, JSON.stringify({
+      id: 'w_cancel_race', label: 'WRACE', branch: 'neon/cancel-race', pin,
+      queue: { bat_name: 'q_cancel_race.bat', job_dir: 'opus_race', bat_source: 'repo', bat_repo_path: 'tools/pc/jobs/RACE_JOB.bat' },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp]).status, 0);
+
+    const psArgs = ['-NoProfile', '-NonInteractive'];
+    if (IS_WIN) psArgs.push('-ExecutionPolicy', 'Bypass');
+    psArgs.push('-File', WAITER_PS1, '-PcRoot', fx.vt, '-Once');
+    const sep = IS_WIN ? ';' : ':';
+    const env = {
+      ...process.env,
+      PC_RUNNER_TEST: '1',
+      PC_GPU_MODE: 'none',
+      PC_WAITER_FAKE_FREE_GB: '100',
+      FAKE_SHIM_STATE: fx.statePath,
+      PATH: path.dirname(fx.ghShim) + sep + (process.env.PATH || ''),
+    };
+
+    const sleep = ms => new Promise(res => setTimeout(res, ms));
+    const child = spawn(PS_EXE, psArgs, { cwd: fx.dir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let childOut = '';
+    child.stdout.on('data', b => { childOut += b; });
+    child.stderr.on('data', b => { childOut += b; });
+    const closePromise = new Promise(resolve => {
+      child.on('close', code => resolve(code));
+      child.on('error', err => resolve('ERR:' + err.message));
+    });
+
+    const waitStart = Date.now();
+    while (!fs.existsSync(fetchMarker) && Date.now() - waitStart < 10000) {
+      await sleep(50);
+    }
+    assert.equal(fs.existsSync(fetchMarker), true, 'git fetch preflight must have started');
+
+    // While first live -Once is in preflight, a second live -Once must fail closed on waiter_loop.daemon.lock!
+    const racingOnce = fx.runWaiter(['-Once']);
+    assert.notEqual(racingOnce.status, 0, 'second live -Once must be refused while daemon lock is held');
+    assert.match(racingOnce.out, /Could not acquire lock/i);
+
+    // Operator -Cancel runs cleanly during preflight (waiters.json.lock is free during git fetch).
+    const cancelRes = fx.runWaiter(['-Cancel', 'w_cancel_race']);
+    assert.equal(cancelRes.status, 0, cancelRes.out);
+
+    const exitCode = await Promise.race([closePromise, sleep(15000).then(() => 'TIMEOUT')]);
+    if (exitCode === 'TIMEOUT') { child.kill('SIGKILL'); assert.fail('first -Once timed out'); }
+    assert.equal(exitCode, 0, childOut);
+
+    const w = fx.readRegistry().waiters.find(x => x.id === 'w_cancel_race');
+    assert.equal(w.state, 'cancelled', 'waiter must remain cancelled');
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_cancel_race.bat')), false, 'cancelled waiter must write ZERO queue bats');
+    assert.equal(fs.existsSync(path.join(fx.vt, 'opus_race')), false, 'cancelled waiter must write ZERO launcher bats');
+  });
+
+  // ------------------------------------------------------------------ 15. Artoo R2 #3: stalled stdin reader times out cleanly
+  await check('Artoo R2-3: stalled stdin reader with 256 KB payload times out under bounded deadline and cleans up child', () => {
+    const fx = createFixture(tmpRoot, 'artoo-r2-stalled-stdin');
+    const pin = '8181818181818181818181818181818181818181';
+    const relaySha = '8282828282828282828282828282828282828282';
+    const stallMarker = path.join(fx.dir, 't3_stall.marker');
+
+    const outDir = path.join(fx.vt, 'opus_stdin', 'out_20261210_001000_1');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'waiter_id.txt'), 'w_stdin_stall\r\n', 'utf8');
+    fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_stdin.bat'), '@echo off\r\n', 'ascii');
+
+    fx.updateState(s => {
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-stdin'] = relaySha;
+      s.t3StallStdinMs = 25000;
+      s.t3StallMarkerFile = stallMarker;
+    });
+
+    // 256 KB brief exceeds both Windows (~4 KB) and Linux (~64 KB) pipe buffers so blocking Write() would hang forever.
+    const hugeBrief = 'INSPECT ' + 'X'.repeat(262144);
+    const sp = path.join(fx.dir, 'stdin_stall.json');
+    fs.writeFileSync(sp, JSON.stringify({
+      id: 'w_stdin_stall',
+      label: 'WSTALL',
+      state: 'queued',
+      pin,
+      queue: { bat_name: 'q_stdin.bat', job_dir: 'opus_stdin', queued_utc: '2026-12-09T00:00:00Z' },
+      relay: { enabled: true, tag: 'pc-out-stdin', mode: 'results' },
+      look: { enabled: true, branch: 'neon/issue-3517-stall-look', brief: hugeBrief },
+    }), 'utf8');
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp]).status, 0);
+
+    const t0 = Date.now();
+    const res = fx.runWaiter(['-Once'], { PC_WAITER_CMD_TIMEOUT_SECONDS: '2' });
+    const elapsedMs = Date.now() - t0;
+    assert.equal(res.status, 0, res.out);
+    assert.equal(fs.existsSync(stallMarker), true, 'stalled t3 child must have started');
+    assert.ok(elapsedMs < 15000, `stalled stdin must time out near 2 s, not hang 25 s (took ${elapsedMs} ms)`);
+    const w = fx.readRegistry().waiters.find(x => x.id === 'w_stdin_stall');
+    assert.equal(w.state, 'failed', 'timed-out look launch must fail closed');
+    assert.match(w.result.reason, /Command timed out after 2s/i);
   });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });

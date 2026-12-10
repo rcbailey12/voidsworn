@@ -99,6 +99,9 @@ rem <attempt folder name>/ (git ls-remote, then the tree).
 for %%L in ("%OJ_OUT%") do set "OJ_LEAF=%%~nxL"
 rem Issue 1657: results go to the private relay repo (voidsworn-relay-2 since Dec 7 2026, branch pc-out-<job>) by tools\pc\relay_push.bat.
 > "%OJ_OUT%\relay_branch.txt" echo relay2/pc-out-%OJ_JOB% %OJ_LEAF%
+rem Issue 3517: bind this attempt to its waiter when launched by tools/pc/waiter_loop.ps1.
+if defined PC_WAITER_ATTEMPT_RECEIPT > "%PC_WAITER_ATTEMPT_RECEIPT%" echo %OJ_OUT%
+if defined PC_WAITER_ID > "%OJ_OUT%\waiter_id.txt" echo %PC_WAITER_ID%
 >> "%OJ_ST%" echo relay to: tools\pc\relay_push.bat %OJ_JOB% "%OJ_OUT%" (voidsworn-relay-2 branch pc-out-%OJ_JOB%, folder %OJ_LEAF%/), then dropcheckouts "%OJ_OUT%"
 >> "%OJ_ST%" echo head %~f0
 if "%OJ_PRE%"=="1" >> "%OJ_ST%" echo head: OPUS_JOB_HEAD_PREMERGE=1, running a pre-merge copy (smoke only); job_wrap from tools_live
@@ -130,6 +133,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" checkout "%OJ_OUT%
 if errorlevel 1 (call "%JW%" fail "checkout %~2 %~3" & exit /b 1)
 set "OJ_REPO=%OJ_OUT%\%~2"
 set "OJ_SIDE=%OJ_REPO%"
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
 exit /b 0
 rem Issue 1659: OJ_SLOTS=1 resets a warm slot (voidsworn_test\slots, OJ_SLOT_KIND gpu or cpu) to the pin instead. The
 rem ships step's side files go to the attempt as <name>_ships_*.txt, since the slot is shared between jobs.
@@ -139,6 +144,8 @@ if errorlevel 1 (call "%JW%" fail "slot checkout %~2 %~3" & exit /b 1)
 if not exist "%OJ_OUT%\slot_repo.txt" (call "%JW%" fail "slot checkout %~2 wrote no slot_repo.txt" & exit /b 1)
 set /p OJ_REPO=<"%OJ_OUT%\slot_repo.txt"
 set "OJ_SIDE=%OJ_OUT%\%~2"
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
 if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" tracked >> "%OJ_ST%" 2>&1
 if not "%OJ_SHARED_WORLD%"=="1" exit /b 0
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" open >> "%OJ_ST%" 2>&1
