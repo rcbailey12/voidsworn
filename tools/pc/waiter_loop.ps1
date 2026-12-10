@@ -1081,11 +1081,15 @@ function Cancel-Waiter {
     $relayEnabled = ($found.Contains('relay') -and ($found['relay'] -is [System.Collections.IDictionary]) -and [bool]$found['relay']['enabled'])
     $deferredFlag = ($hasQueue -and $found['queue'].Contains('deferred_tail_relay') -and [bool]$found['queue']['deferred_tail_relay'])
 
-    # Issue 3517 (Codex sol #1/#2): If a pre-dispatch waiter already exposed a bat on disk before a crash,
-    # detect it under lock so cancellation never abandons a live deferred-relay bat without its sole publisher.
+    # Issue 3517 (Codex sol #1/#2; Artoo PR #3547): If a pre-dispatch waiter already exposed its own bat
+    # on disk before a crash, detect it under lock so cancellation never abandons a live deferred-relay bat
+    # without its sole publisher. If a candidate bat is unreadable, fail closed and preserve intent/state.
     $preDispatchExposed = $null
     if ($prevState -in @('waiting_checks', 'waiting_deps') -and $hasQueue) {
       $preDispatchExposed = Find-ExposedDispatchedBat -Waiter $found -Cfg $Cfg
+      if ([bool]$preDispatchExposed['Unreadable']) {
+        throw "Waiter '$WaiterId' cannot be cancelled while candidate queue bat '$($preDispatchExposed['BatPath'])' ($($preDispatchExposed['Location'])) is unreadable ($($preDispatchExposed['Error'])); holding state '$prevState'"
+      }
       if (-not $preDispatchExposed['Found'] -and $found['queue'].Contains('dispatch_intended') -and [bool]$found['queue']['dispatch_intended']) {
         $found['queue']['dispatch_intended'] = $false
       }
@@ -1275,21 +1279,72 @@ function Set-WaiterTerminal {
 function Get-QueueBatPresence {
   param(
     [Parameter(Mandatory)][string]$QueueRoot,
-    [Parameter(Mandatory)][string]$BatName
+    [Parameter(Mandatory)][string]$BatName,
+    [string]$WaiterId = ''
   )
   $pendingPath = Join-Path $QueueRoot $BatName
   $runningPath = Join-Path (Join-Path $QueueRoot 'running') $BatName
   $donePath = Join-Path (Join-Path $QueueRoot 'done') $BatName
   $failedPath = Join-Path (Join-Path $QueueRoot 'failed') $BatName
+  $isPending = (Test-Path -LiteralPath $pendingPath -PathType Leaf)
+  $isRunning = (Test-Path -LiteralPath $runningPath -PathType Leaf)
+  $isDone = (Test-Path -LiteralPath $donePath -PathType Leaf)
+  $isFailed = (Test-Path -LiteralPath $failedPath -PathType Leaf)
+  $hasUnreadable = $false
+  $unreadablePath = ''
+  $unreadableError = ''
+
+  if (-not [string]::IsNullOrWhiteSpace($WaiterId)) {
+    $slots = @(
+      [ordered]@{ Key = 'Pending'; Path = $pendingPath; Present = $isPending },
+      [ordered]@{ Key = 'Running'; Path = $runningPath; Present = $isRunning },
+      [ordered]@{ Key = 'Done';    Path = $donePath;    Present = $isDone },
+      [ordered]@{ Key = 'Failed';  Path = $failedPath;  Present = $isFailed }
+    )
+    foreach ($sl in $slots) {
+      if (-not [bool]$sl['Present']) { continue }
+      $p = [string]$sl['Path']
+      $txt = ''
+      $readOk = $false
+      $readErr = ''
+      try {
+        $txt = [IO.File]::ReadAllText($p)
+        $readOk = $true
+      } catch {
+        $readOk = $false
+        $readErr = $_.Exception.Message
+      }
+      if (-not $readOk) {
+        $sl['Present'] = $false
+        if (-not $hasUnreadable) {
+          $hasUnreadable = $true
+          $unreadablePath = $p
+          $unreadableError = $readErr
+        }
+        continue
+      }
+      if ($txt -cmatch '(?m)^set "PC_WAITER_ID=([^"\r\n]+)"\r?$' -and ([string]$Matches[1] -cne $WaiterId)) {
+        $sl['Present'] = $false
+      }
+    }
+    $isPending = [bool]$slots[0]['Present']
+    $isRunning = [bool]$slots[1]['Present']
+    $isDone    = [bool]$slots[2]['Present']
+    $isFailed  = [bool]$slots[3]['Present']
+  }
+
   return [ordered]@{
-    PendingPath = $pendingPath
-    RunningPath = $runningPath
-    DonePath    = $donePath
-    FailedPath  = $failedPath
-    IsPending   = (Test-Path -LiteralPath $pendingPath -PathType Leaf)
-    IsRunning   = (Test-Path -LiteralPath $runningPath -PathType Leaf)
-    IsDone      = (Test-Path -LiteralPath $donePath -PathType Leaf)
-    IsFailed    = (Test-Path -LiteralPath $failedPath -PathType Leaf)
+    PendingPath     = $pendingPath
+    RunningPath     = $runningPath
+    DonePath        = $donePath
+    FailedPath      = $failedPath
+    IsPending       = $isPending
+    IsRunning       = $isRunning
+    IsDone          = $isDone
+    IsFailed        = $isFailed
+    HasUnreadable   = $hasUnreadable
+    UnreadablePath  = $unreadablePath
+    UnreadableError = $unreadableError
   }
 }
 
@@ -1300,7 +1355,7 @@ function Find-ExposedDispatchedBat {
   )
   $q = if ($Waiter.Contains('queue') -and ($Waiter['queue'] -is [System.Collections.IDictionary])) { $Waiter['queue'] } else { $null }
   if ($null -eq $q) {
-    return [ordered]@{ Found = $false; Location = ''; BatName = ''; BatPath = ''; DeferredByFile = $false }
+    return [ordered]@{ Found = $false; Unreadable = $false; Location = ''; BatName = ''; BatPath = ''; DeferredByFile = $false; Error = '' }
   }
   $batName = if ($q.Contains('dispatch_bat') -and -not [string]::IsNullOrWhiteSpace([string]$q['dispatch_bat'])) {
     [string]$q['dispatch_bat']
@@ -1308,7 +1363,7 @@ function Find-ExposedDispatchedBat {
     [string]$q['bat_name']
   } else { '' }
   if ([string]::IsNullOrWhiteSpace($batName)) {
-    return [ordered]@{ Found = $false; Location = ''; BatName = ''; BatPath = ''; DeferredByFile = $false }
+    return [ordered]@{ Found = $false; Unreadable = $false; Location = ''; BatName = ''; BatPath = ''; DeferredByFile = $false; Error = '' }
   }
   $queueRoot = Join-Path $Cfg['PcRoot'] ([string]$q['queue_dir'])
   $pres = Get-QueueBatPresence -QueueRoot $queueRoot -BatName $batName
@@ -1322,34 +1377,63 @@ function Find-ExposedDispatchedBat {
   if ($pres['IsRunning']) { $candidates.Add([ordered]@{ Loc = 'running'; Path = [string]$pres['RunningPath']; IsFinished = $false }) }
   if ($pres['IsPending']) { $candidates.Add([ordered]@{ Loc = 'pending'; Path = [string]$pres['PendingPath']; IsFinished = $false }) }
 
+  $firstUnreadable = $null
   foreach ($c in $candidates) {
+    # Without dispatch_intended, only inspect live (pending/running) bats so an older unrelated or
+    # replaced run's done/failed bat can never hijack or stall a fresh pre-dispatch waiter.
+    if (-not $dispatchIntended -and [bool]$c['IsFinished']) {
+      continue
+    }
     $cPath = [string]$c['Path']
     $batText = ''
-    try { $batText = [IO.File]::ReadAllText($cPath) } catch { $batText = '' }
-    $matchesThisId = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch $idPattern))
-    $deferredByFile = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$'))
-    if ($dispatchIntended) {
-      return [ordered]@{
-        Found          = $true
-        Location       = [string]$c['Loc']
-        BatName        = $batName
-        BatPath        = $cPath
-        DeferredByFile = $deferredByFile
-      }
+    $readOk = $false
+    $readErr = ''
+    try {
+      $batText = [IO.File]::ReadAllText($cPath)
+      $readOk = $true
+    } catch {
+      $readOk = $false
+      $readErr = $_.Exception.Message
     }
-    # Without dispatch_intended, only recover a live (pending/running) bat carrying this waiter's exact PC_WAITER_ID
-    # so an older unrelated or replaced run's done/failed bat can never hijack a fresh pre-dispatch waiter.
-    if (-not [bool]$c['IsFinished'] -and $matchesThisId) {
+    if (-not $readOk) {
+      if ($null -eq $firstUnreadable) {
+        $firstUnreadable = [ordered]@{
+          Loc   = [string]$c['Loc']
+          Path  = $cPath
+          Error = $readErr
+        }
+      }
+      continue
+    }
+    # Issue 3517 (Artoo PR #3547): Always require this waiter's exact PC_WAITER_ID, including during
+    # dispatch_intended recovery. The wrapper always writes PC_WAITER_ID before Move-Item, so a same-name
+    # bat with another waiter's ID (or no ID) cannot be claimed as this waiter's exposed dispatch.
+    $matchesThisId = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch $idPattern))
+    if ($matchesThisId) {
+      $deferredByFile = ($batText -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$')
       return [ordered]@{
         Found          = $true
+        Unreadable     = $false
         Location       = [string]$c['Loc']
         BatName        = $batName
         BatPath        = $cPath
         DeferredByFile = $deferredByFile
+        Error          = ''
       }
     }
   }
-  return [ordered]@{ Found = $false; Location = ''; BatName = $batName; BatPath = ''; DeferredByFile = $false }
+  if ($null -ne $firstUnreadable) {
+    return [ordered]@{
+      Found          = $false
+      Unreadable     = $true
+      Location       = [string]$firstUnreadable['Loc']
+      BatName        = $batName
+      BatPath        = [string]$firstUnreadable['Path']
+      DeferredByFile = $false
+      Error          = [string]$firstUnreadable['Error']
+    }
+  }
+  return [ordered]@{ Found = $false; Unreadable = $false; Location = ''; BatName = $batName; BatPath = ''; DeferredByFile = $false; Error = '' }
 }
 
 function Update-DispatchedWaiterStaleness {
@@ -1510,6 +1594,62 @@ function Test-BatAlreadyQueued {
   return ((Test-Path -LiteralPath $pendingPath -PathType Leaf) -or (Test-Path -LiteralPath $runningPath -PathType Leaf))
 }
 
+function Get-LiveQueueBatOwnership {
+  param(
+    [Parameter(Mandatory)][string]$QueueRoot,
+    [Parameter(Mandatory)][string]$BatName,
+    [Parameter(Mandatory)][string]$WaiterId
+  )
+  $pendingPath = Join-Path $QueueRoot $BatName
+  $runningPath = Join-Path (Join-Path $QueueRoot 'running') $BatName
+  $livePaths = New-Object 'System.Collections.Generic.List[object]'
+  if (Test-Path -LiteralPath $runningPath -PathType Leaf) { $livePaths.Add([ordered]@{ Loc = 'running'; Path = $runningPath }) }
+  if (Test-Path -LiteralPath $pendingPath -PathType Leaf) { $livePaths.Add([ordered]@{ Loc = 'pending'; Path = $pendingPath }) }
+  if ($livePaths.Count -eq 0) {
+    return [ordered]@{ Exists = $false; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $false; OwnerId = ''; Location = ''; Path = ''; DeferredByFile = $false; Error = '' }
+  }
+  $firstOther = $null
+  $firstUnreadable = $null
+  $firstUnowned = $null
+  foreach ($lp in $livePaths) {
+    $p = [string]$lp['Path']
+    $loc = [string]$lp['Loc']
+    $txt = ''
+    $ok = $false
+    $err = ''
+    try {
+      $txt = [IO.File]::ReadAllText($p)
+      $ok = $true
+    } catch {
+      $ok = $false
+      $err = $_.Exception.Message
+    }
+    if (-not $ok) {
+      if ($null -eq $firstUnreadable) { $firstUnreadable = [ordered]@{ Loc = $loc; Path = $p; Error = $err } }
+      continue
+    }
+    if ($txt -cmatch '(?m)^set "PC_WAITER_ID=([^"\r\n]+)"\r?$') {
+      $owner = [string]$Matches[1]
+      if ($owner -ceq $WaiterId) {
+        $defByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$')
+        return [ordered]@{ Exists = $true; OwnedBySelf = $true; OwnedByOther = $false; Unreadable = $false; OwnerId = $owner; Location = $loc; Path = $p; DeferredByFile = $defByFile; Error = '' }
+      }
+      if ($null -eq $firstOther) { $firstOther = [ordered]@{ Loc = $loc; Path = $p; OwnerId = $owner } }
+      continue
+    }
+    if ($null -eq $firstUnowned) {
+      $firstUnowned = [ordered]@{ Loc = $loc; Path = $p; DeferredByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$') }
+    }
+  }
+  if ($null -ne $firstOther) {
+    return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $true; Unreadable = $false; OwnerId = [string]$firstOther['OwnerId']; Location = [string]$firstOther['Loc']; Path = [string]$firstOther['Path']; DeferredByFile = $false; Error = '' }
+  }
+  if ($null -ne $firstUnreadable) {
+    return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $true; OwnerId = ''; Location = [string]$firstUnreadable['Loc']; Path = [string]$firstUnreadable['Path']; DeferredByFile = $false; Error = [string]$firstUnreadable['Error'] }
+  }
+  return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $false; OwnerId = ''; Location = [string]$firstUnowned['Loc']; Path = [string]$firstUnowned['Path']; DeferredByFile = [bool]$firstUnowned['DeferredByFile']; Error = '' }
+}
+
 function ConvertTo-Crlf([string]$Text) {
   $norm = $Text -replace "`r`n", "`n" -replace "`r", "`n"
   if (-not $norm.EndsWith("`n")) { $norm += "`n" }
@@ -1545,10 +1685,32 @@ function Invoke-QueueStep {
   $queueBatPath = Join-Path $queueRoot $batName
 
   # SAFETY RULE (pc-harness #2): Never pull, overwrite, or touch an already-queued or running .bat!
-  if (Test-BatAlreadyQueued -QueueRoot $queueRoot -BatName $batName) {
+  # Issue 3517 (Artoo PR #3547): Never adopt a live same-name .bat that belongs to another waiter, is
+  # unreadable, or lacks this waiter's PC_WAITER_ID after a prior dispatch attempt.
+  $liveBat = Get-LiveQueueBatOwnership -QueueRoot $queueRoot -BatName $batName -WaiterId $idVal
+  if ($liveBat['Exists']) {
+    if ($liveBat['OwnedByOther']) {
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $batName ($($liveBat['Location'])): live queue bat belongs to another waiter ($($liveBat['OwnerId'])); leaving untouched"
+      return $false
+    }
+    if ($liveBat['Unreadable']) {
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $batName ($($liveBat['Location'])): live queue bat is unreadable ($($liveBat['Error'])); leaving untouched"
+      return $false
+    }
+    $hadPriorDispatch = ($q.Contains('dispatch_intended_utc') -and -not [string]::IsNullOrWhiteSpace([string]$q['dispatch_intended_utc']))
+    if (-not $liveBat['OwnedBySelf'] -and $hadPriorDispatch) {
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $batName ($($liveBat['Location'])): live queue bat lacks PC_WAITER_ID=$idVal after prior dispatch intent; leaving untouched"
+      return $false
+    }
     $Waiter['state'] = 'queued'
     $Waiter['updated_utc'] = $nowIso
-    $q['adopted_existing'] = $true
+    $q['dispatch_intended'] = $false
+    if (-not $liveBat['OwnedBySelf']) {
+      $q['adopted_existing'] = $true
+    }
+    if ($liveBat['DeferredByFile']) {
+      $q['deferred_tail_relay'] = $true
+    }
     if ([string]::IsNullOrWhiteSpace([string]$q['queued_utc'])) {
       $q['queued_utc'] = $nowIso
     }
@@ -1770,13 +1932,34 @@ function Invoke-QueueStep {
     }
 
     # SAFETY RULE (pc-harness #2): Never overwrite an already-queued or running .bat.
-    if (Test-BatAlreadyQueued -QueueRoot $queueRoot -BatName $batName) {
+    # Issue 3517 (Artoo PR #3547): Hold if the live bat belongs to another waiter, is unreadable, or lacks
+    # this waiter's PC_WAITER_ID after a prior dispatch attempt.
+    $liveBatLock = Get-LiveQueueBatOwnership -QueueRoot $queueRoot -BatName $batName -WaiterId $idVal
+    if ($liveBatLock['Exists']) {
       if (Test-Path -LiteralPath $tmpBat -PathType Leaf) {
         try { Remove-Item -LiteralPath $tmpBat -Force -ErrorAction SilentlyContinue } catch { }
       }
+      if ($liveBatLock['OwnedByOther']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch under lock for $batName ($($liveBatLock['Location'])): live queue bat belongs to another waiter ($($liveBatLock['OwnerId'])); leaving untouched"
+        return $false
+      }
+      if ($liveBatLock['Unreadable']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch under lock for $batName ($($liveBatLock['Location'])): live queue bat is unreadable ($($liveBatLock['Error'])); leaving untouched"
+        return $false
+      }
+      $hadPriorDispatchLock = ($q.Contains('dispatch_intended_utc') -and -not [string]::IsNullOrWhiteSpace([string]$q['dispatch_intended_utc']))
+      if (-not $liveBatLock['OwnedBySelf'] -and $hadPriorDispatchLock) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch under lock for $batName ($($liveBatLock['Location'])): live queue bat lacks PC_WAITER_ID=$idVal after prior dispatch intent; leaving untouched"
+        return $false
+      }
       $Waiter['state'] = 'queued'
       $Waiter['updated_utc'] = $nowIso
-      $q['adopted_existing'] = $true
+      if (-not $liveBatLock['OwnedBySelf']) {
+        $q['adopted_existing'] = $true
+      }
+      if ($liveBatLock['DeferredByFile']) {
+        $q['deferred_tail_relay'] = $true
+      }
       $q['queued_utc'] = $nowIso
       $q['dispatch_intended'] = $false
       $q['attempt_receipt_path'] = $receiptPath
@@ -2603,8 +2786,9 @@ function Step-SingleWaiter {
     return $false
   }
 
-  # Issue 3517 (Codex sol #1): Before stale auto-retire or new dispatch, recover any pre-dispatch waiter whose
-  # queue bat or finished receipt was already exposed on disk (e.g. crash between Move-Item and queued save).
+  # Issue 3517 (Codex sol #1; Artoo PR #3547): Before stale auto-retire or new dispatch, recover any
+  # pre-dispatch waiter whose own queue bat or finished receipt (matching PC_WAITER_ID) was already exposed
+  # on disk (e.g. crash between Move-Item and queued save). Hold safely if a candidate bat is unreadable.
   if ([string]$Waiter['state'] -in @('waiting_checks', 'waiting_deps')) {
     $qRec = if ($Waiter.Contains('queue') -and ($Waiter['queue'] -is [System.Collections.IDictionary])) { $Waiter['queue'] } else { $null }
     if ($null -ne $qRec) {
@@ -2636,8 +2820,11 @@ function Step-SingleWaiter {
             return $false
           }
         }
+      } elseif ($exposed['Unreadable']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal holding in $($Waiter['state']): candidate queue bat $($exposed['BatPath']) ($($exposed['Location'])) is unreadable ($($exposed['Error'])); preserving dispatch_intended=$([bool]$qRec['dispatch_intended'])"
+        return $changed
       } elseif ($qRec.Contains('dispatch_intended') -and [bool]$qRec['dispatch_intended']) {
-        Write-WaiterLog -Cfg $Cfg -Message "$idVal clearing stale dispatch_intended for $($exposed['BatName']) (no exposed bat or receipt on disk)"
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal clearing stale dispatch_intended for $($exposed['BatName']) (no matching exposed bat or receipt on disk)"
         $qRec['dispatch_intended'] = $false
         $Waiter['updated_utc'] = $nowRecIso
         $changed = $true
@@ -2788,11 +2975,15 @@ function Step-SingleWaiter {
       $batName = [string]$q['bat_name']
 
       # Check finished/claimed queue receipts FIRST before applying stale-PR/TTL handling (Artoo PR #3547).
-      $batPres = Get-QueueBatPresence -QueueRoot $queueRoot -BatName $batName
+      $batPres = Get-QueueBatPresence -QueueRoot $queueRoot -BatName $batName -WaiterId $idVal
       $isDone = [bool]$batPres['IsDone']
       $isFailed = [bool]$batPres['IsFailed']
 
       if (-not $isDone -and -not $isFailed) {
+        if ([bool]$batPres['HasUnreadable']) {
+          Write-WaiterLog -Cfg $Cfg -Message "$idVal holding in ${state}: queue bat $($batPres['UnreadablePath']) is unreadable ($($batPres['UnreadableError']))"
+          break
+        }
         $lastStaleCheck = Update-DispatchedWaiterStaleness -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun
         $checkedDispatchedStalenessThisTick = $true
         if ($lastStaleCheck['NewlyStale']) { $changed = $true }
@@ -2932,8 +3123,12 @@ function Step-SingleWaiter {
       if ($null -ne $q -and -not [string]::IsNullOrWhiteSpace([string]$q['bat_name'])) {
         $qRootRelay = Join-Path $Cfg['PcRoot'] ([string]$q['queue_dir'])
         $batNameRelay = [string]$q['bat_name']
-        $batPresRelay = Get-QueueBatPresence -QueueRoot $qRootRelay -BatName $batNameRelay
+        $batPresRelay = Get-QueueBatPresence -QueueRoot $qRootRelay -BatName $batNameRelay -WaiterId $idVal
         if (-not [bool]$batPresRelay['IsDone'] -and -not [bool]$batPresRelay['IsFailed']) {
+          if ([bool]$batPresRelay['HasUnreadable']) {
+            Write-WaiterLog -Cfg $Cfg -Message "$idVal holding in relaying: queue bat $($batPresRelay['UnreadablePath']) is unreadable ($($batPresRelay['UnreadableError']))"
+            break
+          }
           if ([bool]$batPresRelay['IsRunning'] -or [bool]$batPresRelay['IsPending']) {
             $locLabelRelay = if ([bool]$batPresRelay['IsRunning']) { 'running' } else { 'queued' }
             $holdStateRelay = if ([bool]$Waiter['result_collect_only'] -or -not [string]::IsNullOrWhiteSpace([string]$Waiter['stale_reason'])) { 'collecting' } else { 'queued' }

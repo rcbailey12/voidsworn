@@ -3221,6 +3221,435 @@ try {
     assert.equal(fx.readRelayCalls().some(c => (c.job || c.branch) === 'r2-hold'), false, 'recovered verified-relay waiter must reuse prevRelSha with ZERO re-push calls');
     assert.equal(fx.readState().t3Calls.length, 1, 'only the recovered verified-relay waiter may launch a Neon look');
   });
+
+  // ------------------------------------------------------------------ 25. Artoo PR #3547 R3: dispatch_intended requires exact PC_WAITER_ID, holds on unreadable candidate, and never claims another waiter's live bat
+  await check('Artoo PR #3547 R3: dispatch_intended requires matching PC_WAITER_ID, holds on unreadable candidate, and protects same-name different-ID bats', async () => {
+    const fx = createFixture(tmpRoot, 'artoo-3547-r3-id-unreadable');
+    const pinA = '1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a';
+    const pinB = '2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b';
+    const movedPin = '9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f';
+    const relaySha = '5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c';
+    const t0Iso = '2026-12-09T00:00:00Z';
+
+    const localBat = path.join(fx.vt, 'opus_r3_jobs', 'worker.bat');
+    fs.mkdirSync(path.dirname(localBat), { recursive: true });
+    fs.writeFileSync(localBat, '@echo off\r\necho r3\r\nexit /b 0\r\n', 'ascii');
+
+    fx.updateState(s => {
+      s.branches['neon/r3-fresh'] = pinA;
+      s.branches['neon/r3-stale'] = movedPin;
+      s.checkRuns[pinA] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
+      s.pulls['9501'] = { state: 'open', merged: false, merged_at: null };
+      s.pulls['9502'] = { state: 'closed', merged: false, merged_at: null };
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-r3-unreadable-own'] = relaySha;
+      s.relayBranches['pc-out-r3-fresh-live'] = relaySha;
+    });
+
+    // ---- 1a: dispatch_intended saved before move + different-ID bat in queue/done/ (stale PR -> must NOT claim or fail attempt lookup; expires cleanly) ----
+    const otherDoneStale = path.join(fx.queueDir, 'done', 'q_r3_stale_done.bat');
+    fs.writeFileSync(otherDoneStale, '@echo off\r\nset "PC_WAITER_ID=w_other_finished"\r\nset "OJ_DEFER_RELAY=1"\r\nexit /b 0\r\n', 'ascii');
+    const spStaleDone = path.join(fx.dir, 'sp_r3_stale_done.json');
+    fs.writeFileSync(spStaleDone, JSON.stringify({
+      id: 'w_r3_stale_done',
+      label: 'WR3STALEDONE',
+      state: 'waiting_deps',
+      branch: 'neon/r3-stale',
+      pin: pinA,
+      pr_number: 9502,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r3_stale_done.bat',
+        job_dir: 'opus_r3_stale_done',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r3_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_stale_done.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-stale-done', mode: 'results' },
+    }), 'utf8');
+
+    // ---- 1b: dispatch_intended saved before move + different-ID bat in queue/done/ (fresh PR -> clears intent, archives old done bat, dispatches OWN bat) ----
+    const otherDoneFresh = path.join(fx.queueDir, 'done', 'q_r3_fresh_done.bat');
+    fs.writeFileSync(otherDoneFresh, '@echo off\r\nset "PC_WAITER_ID=w_other_done_fresh"\r\nset "OJ_DEFER_RELAY=1"\r\nexit /b 0\r\n', 'ascii');
+    const spFreshDone = path.join(fx.dir, 'sp_r3_fresh_done.json');
+    fs.writeFileSync(spFreshDone, JSON.stringify({
+      id: 'w_r3_fresh_done',
+      label: 'WR3FRESHDONE',
+      state: 'waiting_deps',
+      branch: 'neon/r3-fresh',
+      pin: pinA,
+      pr_number: 9501,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r3_fresh_done.bat',
+        job_dir: 'opus_r3_fresh_done',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r3_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_fresh_done.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-fresh-done', mode: 'results' },
+    }), 'utf8');
+
+    // ---- 1c: dispatch_intended saved before move + different-ID LIVE bat in queue/ then queue/running/ (fresh PR -> MUST NOT claim or adopt; holds until clear, then dispatches OWN bat) ----
+    const otherLiveSentinel = '@echo off\r\nrem PC_GPU_QUEUE=staged 6 8\r\nset "PC_WAITER_ID=w_other_live"\r\nset "OJ_DEFER_RELAY=1"\r\nrem OTHER_LIVE_SENTINEL\r\nexit /b 0\r\n';
+    const otherLivePending = path.join(fx.queueDir, 'q_r3_shared_live.bat');
+    fs.writeFileSync(otherLivePending, otherLiveSentinel, 'ascii');
+    const spFreshLive = path.join(fx.dir, 'sp_r3_fresh_live.json');
+    fs.writeFileSync(spFreshLive, JSON.stringify({
+      id: 'w_r3_fresh_live',
+      label: 'WR3FRESHLIVE',
+      state: 'waiting_deps',
+      branch: 'neon/r3-fresh',
+      pin: pinA,
+      pr_number: 9501,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r3_shared_live.bat',
+        job_dir: 'opus_r3_fresh_live',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r3_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_shared_live.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-fresh-live', mode: 'results' },
+    }), 'utf8');
+
+    // ---- 1d: dispatch_intended saved before move + no-ID bat in queue/done/ (stale PR -> must NOT claim; expires cleanly) ----
+    const noIdDone = path.join(fx.queueDir, 'done', 'q_r3_noid_done.bat');
+    fs.writeFileSync(noIdDone, '@echo off\r\nrem manual bat without PC_WAITER_ID\r\nexit /b 0\r\n', 'ascii');
+    const spNoIdDone = path.join(fx.dir, 'sp_r3_noid_done.json');
+    fs.writeFileSync(spNoIdDone, JSON.stringify({
+      id: 'w_r3_noid_done',
+      label: 'WR3NOIDDONE',
+      state: 'waiting_deps',
+      branch: 'neon/r3-stale',
+      pin: pinA,
+      pr_number: 9502,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r3_noid_done.bat',
+        job_dir: 'opus_r3_noid_done',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r3_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_noid_done.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-noid-done', mode: 'results' },
+    }), 'utf8');
+
+    // ---- 1e: mixed locations: queue/done/ has different-ID bat while queue/running/ has THIS waiter's own bat -> recovers own running bat ----
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_r3_mixed.bat'), '@echo off\r\nset "PC_WAITER_ID=w_other_old"\r\nexit /b 0\r\n', 'ascii');
+    fs.writeFileSync(path.join(fx.queueDir, 'running', 'q_r3_mixed.bat'), '@echo off\r\nset "PC_WAITER_ID=w_r3_mixed"\r\nset "OJ_DEFER_RELAY=1"\r\nexit /b 0\r\n', 'ascii');
+    const spMixed = path.join(fx.dir, 'sp_r3_mixed.json');
+    fs.writeFileSync(spMixed, JSON.stringify({
+      id: 'w_r3_mixed',
+      label: 'WR3MIXED',
+      state: 'waiting_deps',
+      branch: 'neon/r3-stale',
+      pin: pinA,
+      pr_number: 9502,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r3_mixed.bat',
+        job_dir: 'opus_r3_mixed',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r3_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_mixed.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-mixed', mode: 'results' },
+    }), 'utf8');
+
+    // ---- 1f: -Cancel when dispatch_intended=true and a different-ID deferred-relay bat sits in queue/ -> cancels straight to terminal cancelled ----
+    const cancelOtherBat = path.join(fx.queueDir, 'q_r3_cancel_other.bat');
+    const cancelOtherTxt = '@echo off\r\nset "PC_WAITER_ID=w_other_cancel"\r\nset "OJ_DEFER_RELAY=1"\r\nexit /b 0\r\n';
+    fs.writeFileSync(cancelOtherBat, cancelOtherTxt, 'ascii');
+    const spCancelOther = path.join(fx.dir, 'sp_r3_cancel_other.json');
+    fs.writeFileSync(spCancelOther, JSON.stringify({
+      id: 'w_r3_cancel_other',
+      label: 'WR3CANCELOTHER',
+      state: 'waiting_deps',
+      pin: pinA,
+      created_utc: t0Iso,
+      queue: {
+        bat_name: 'q_r3_cancel_other.bat',
+        job_dir: 'opus_r3_cancel_other',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_cancel_other.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+        deferred_tail_relay: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-cancel-other', mode: 'results' },
+    }), 'utf8');
+
+    for (const sp of [spStaleDone, spFreshDone, spFreshLive, spNoIdDone, spMixed, spCancelOther]) {
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp, '-NowUtc', t0Iso]).status, 0);
+    }
+
+    // Exercise 1f (-Cancel with different-ID bat in queue/)
+    const cancelOtherRes = fx.runWaiter(['-Cancel', 'w_r3_cancel_other', '-NowUtc', '2026-12-09T00:10:00Z']);
+    assert.equal(cancelOtherRes.status, 0, cancelOtherRes.out);
+    let byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+    assert.equal(byId.get('w_r3_cancel_other').state, 'cancelled', 'cancel with different-ID bat must retire straight to cancelled (NOT collecting)');
+    assert.equal(byId.get('w_r3_cancel_other').queue.dispatch_intended, false);
+    assert.equal(fs.readFileSync(cancelOtherBat, 'utf8'), cancelOtherTxt, 'different-ID bat must stay untouched on cancel');
+
+    // Tick 1 at T0 + 15m: evaluate 1a, 1b, 1c (pending), 1d, 1e
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:15:00Z']).status, 0);
+    byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    const wStaleDone = byId.get('w_r3_stale_done');
+    assert.equal(wStaleDone.state, 'expired', '1a: stale waiter with different-ID done bat must expire cleanly (NOT claim or fail attempt lookup)');
+    assert.equal(wStaleDone.queue.dispatch_intended, false);
+    assert.equal(fx.readEvents().some(l => l.includes('WR3STALEDONE RECOVERED')), false);
+
+    const wFreshDone = byId.get('w_r3_fresh_done');
+    assert.equal(wFreshDone.state, 'queued', '1b: fresh waiter with different-ID done bat must dispatch its OWN bat cleanly');
+    assert.equal(wFreshDone.queue.dispatch_intended, false);
+    assert.equal(fx.readEvents().some(l => l.includes('WR3FRESHDONE RECOVERED')), false);
+    const freshDoneQBat = path.join(fx.queueDir, 'q_r3_fresh_done.bat');
+    assert.equal(fs.existsSync(freshDoneQBat), true, '1b: own wrapper must be written into queue/');
+    assert.match(fs.readFileSync(freshDoneQBat, 'utf8'), /^set "PC_WAITER_ID=w_r3_fresh_done"\r?$/m);
+    assert.equal(fs.readdirSync(path.join(fx.queueDir, 'done')).some(f => f.startsWith('q_r3_fresh_done_old_') && f.endsWith('.bat.txt')), true, '1b: prior unrelated done bat must be archived');
+
+    let wFreshLive = byId.get('w_r3_fresh_live');
+    assert.equal(wFreshLive.state, 'waiting_deps', '1c: waiter must NOT claim or adopt a different-ID pending bat');
+    assert.equal(wFreshLive.queue.dispatch_intended, false);
+    assert.equal(wFreshLive.queue.adopted_existing, false);
+    assert.equal(fs.readFileSync(otherLivePending, 'utf8'), otherLiveSentinel, '1c: different-ID pending bat must stay untouched');
+
+    const wNoIdDone = byId.get('w_r3_noid_done');
+    assert.equal(wNoIdDone.state, 'expired', '1d: dispatch_intended must NOT claim a no-ID done bat');
+    assert.equal(wNoIdDone.queue.dispatch_intended, false);
+
+    const wMixed = byId.get('w_r3_mixed');
+    assert.equal(wMixed.state, 'collecting', '1e: mixed locations must skip wrong-ID done bat and recover own running bat into collecting');
+    assert.equal(wMixed.queue.dispatch_intended, false);
+    assert.ok(fx.readEvents().some(l => l.includes('WR3MIXED RECOVERED (w_r3_mixed)') && l.includes('(running)')), fx.readEvents().join('\n'));
+
+    // 1c Tick 2: move other waiter's live bat into queue/running/ -> w_r3_fresh_live must STILL hold in waiting_deps!
+    const otherLiveRunning = path.join(fx.queueDir, 'running', 'q_r3_shared_live.bat');
+    fs.renameSync(otherLivePending, otherLiveRunning);
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:20:00Z']).status, 0);
+    wFreshLive = fx.readRegistry().waiters.find(w => w.id === 'w_r3_fresh_live');
+    assert.equal(wFreshLive.state, 'waiting_deps', '1c: waiter must STILL hold while different-ID bat is in queue/running/');
+    assert.equal(wFreshLive.queue.adopted_existing, false);
+    assert.equal(fs.readFileSync(otherLiveRunning, 'utf8'), otherLiveSentinel, '1c: different-ID running bat must stay untouched');
+
+    // 1c Tick 3: other waiter's bat finishes into queue/done/ -> now w_r3_fresh_live dispatches its OWN bat cleanly!
+    fs.renameSync(otherLiveRunning, path.join(fx.queueDir, 'done', 'q_r3_shared_live.bat'));
+    assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-09T00:25:00Z']).status, 0);
+    wFreshLive = fx.readRegistry().waiters.find(w => w.id === 'w_r3_fresh_live');
+    assert.equal(wFreshLive.state, 'queued', '1c: once unrelated live bat finishes, original waiter dispatches its OWN bat');
+    assert.equal(wFreshLive.queue.adopted_existing, false);
+    const ownSharedQBat = path.join(fx.queueDir, 'q_r3_shared_live.bat');
+    assert.equal(fs.existsSync(ownSharedQBat), true);
+    assert.match(fs.readFileSync(ownSharedQBat, 'utf8'), /^set "PC_WAITER_ID=w_r3_fresh_live"\r?$/m);
+
+    // ---- 2: Unreadable candidate .bat during intent recovery -> holds safely without claiming or expiring ----
+    const dirUnrOwn = path.join(fx.vt, 'opus_r3_unreadable_own');
+    const outUnrOwn = path.join(dirUnrOwn, 'out_20261209_003000_1');
+    fs.mkdirSync(outUnrOwn, { recursive: true });
+    fs.writeFileSync(path.join(dirUnrOwn, '.waiter_attempt_w_r3_unreadable_own.txt'), outUnrOwn + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirUnrOwn, '.waiter_head_w_r3_unreadable_own.txt'), `${pinB} ${outUnrOwn}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outUnrOwn, 'done.txt'), 'done PASS\r\n', 'utf8');
+    const batUnrOwn = path.join(fx.queueDir, 'done', 'q_r3_unreadable_own.bat');
+    fs.writeFileSync(batUnrOwn, '@echo off\r\nset "PC_WAITER_ID=w_r3_unreadable_own"\r\nset "OJ_DEFER_RELAY=1"\r\nexit /b 0\r\n', 'ascii');
+
+    const batUnrOther = path.join(fx.queueDir, 'done', 'q_r3_unreadable_other.bat');
+    fs.writeFileSync(batUnrOther, '@echo off\r\nset "PC_WAITER_ID=w_completely_unrelated"\r\nset "OJ_DEFER_RELAY=1"\r\nexit /b 0\r\n', 'ascii');
+
+    const spUnrOwn = path.join(fx.dir, 'sp_r3_unreadable_own.json');
+    fs.writeFileSync(spUnrOwn, JSON.stringify({
+      id: 'w_r3_unreadable_own',
+      label: 'WR3UNROWN',
+      state: 'waiting_deps',
+      branch: 'neon/r3-stale',
+      pin: pinB,
+      pr_number: 9502,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r3_unreadable_own.bat',
+        job_dir: 'opus_r3_unreadable_own',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r3_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_unreadable_own.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+        deferred_tail_relay: true,
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-unreadable-own', mode: 'results' },
+      look: { enabled: true, branch: 'neon/r3-unreadable-own-look', brief: 'skip when stale after recovery' },
+    }), 'utf8');
+
+    const spUnrOther = path.join(fx.dir, 'sp_r3_unreadable_other.json');
+    fs.writeFileSync(spUnrOther, JSON.stringify({
+      id: 'w_r3_unreadable_other',
+      label: 'WR3UNROTHER',
+      state: 'waiting_deps',
+      branch: 'neon/r3-stale',
+      pin: pinB,
+      pr_number: 9502,
+      created_utc: t0Iso,
+      ttl_hours: 24,
+      deps: { min_free_gb: 0 },
+      queue: {
+        bat_name: 'q_r3_unreadable_other.bat',
+        job_dir: 'opus_r3_unreadable_other',
+        bat_source: 'direct',
+        bat_local_path: 'opus_r3_jobs/worker.bat',
+        dispatch_intended: true,
+        dispatch_bat: 'q_r3_unreadable_other.bat',
+        dispatch_intended_utc: '2026-12-09T00:05:00Z',
+      },
+      relay: { enabled: true, tag: 'pc-out-r3-unreadable-other', mode: 'results' },
+    }), 'utf8');
+
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spUnrOwn, '-NowUtc', t0Iso]).status, 0);
+    assert.equal(fx.runWaiter(['-Add', '-SpecFile', spUnrOther, '-NowUtc', t0Iso]).status, 0);
+
+    const isUnixRoot = (!IS_WIN && typeof process.getuid === 'function' && process.getuid() === 0);
+    if (!isUnixRoot) {
+      let lockerProc = null;
+      const readyFile = path.join(fx.dir, 'unreadable_lock.ready');
+      const releaseFile = path.join(fx.dir, 'unreadable_lock.release');
+      try {
+        if (IS_WIN) {
+          const lockScript = path.join(fx.dir, 'hold_bat_locks.ps1');
+          fs.writeFileSync(lockScript, [
+            'param([string]$P1, [string]$P2, [string]$Ready, [string]$Release)',
+            "$h1 = [IO.File]::Open($P1, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)",
+            "$h2 = [IO.File]::Open($P2, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)",
+            'try {',
+            "  [IO.File]::WriteAllText($Ready, 'LOCKED')",
+            '  $deadline = [DateTime]::UtcNow.AddSeconds(45)',
+            '  while (-not [IO.File]::Exists($Release) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }',
+            '} finally {',
+            '  $h2.Dispose()',
+            '  $h1.Dispose()',
+            '}',
+          ].join('\r\n') + '\r\n', 'utf8');
+          lockerProc = spawn(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', lockScript, batUnrOwn, batUnrOther, readyFile, releaseFile], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          const waitStart = Date.now();
+          while (!fs.existsSync(readyFile)) {
+            if (lockerProc.exitCode !== null) throw new Error(`locker exited prematurely with code ${lockerProc.exitCode}`);
+            if (Date.now() - waitStart > 15000) throw new Error('timed out waiting for Windows FileShare.None lock helper');
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+        } else {
+          fs.chmodSync(batUnrOwn, 0o000);
+          fs.chmodSync(batUnrOther, 0o000);
+        }
+
+        // Tick at T0 + 26h (past 24h TTL + closed PR + moved branch): BOTH waiters MUST HOLD safely!
+        const holdTick = fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T02:00:00Z']);
+        assert.equal(holdTick.status, 0, holdTick.out);
+        byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+        assert.equal(byId.get('w_r3_unreadable_own').state, 'waiting_deps', '2a: unreadable candidate must hold in waiting_deps (NOT claim or expire)');
+        assert.equal(byId.get('w_r3_unreadable_own').queue.dispatch_intended, true, '2a: unreadable candidate must preserve dispatch_intended=true');
+        assert.equal(byId.get('w_r3_unreadable_other').state, 'waiting_deps', '2b: unreadable candidate must hold in waiting_deps (NOT claim or expire)');
+        assert.equal(byId.get('w_r3_unreadable_other').queue.dispatch_intended, true, '2b: unreadable candidate must preserve dispatch_intended=true');
+        assert.equal(fx.readRelayCalls().length, 0, 'no relay may run while candidate bat is unreadable');
+
+        // -Cancel while candidate bat is unreadable must fail closed and preserve waiting_deps + dispatch_intended
+        const cancelUnr = fx.runWaiter(['-Cancel', 'w_r3_unreadable_own', '-NowUtc', '2026-12-10T02:01:00Z']);
+        assert.notEqual(cancelUnr.status, 0, '2a: -Cancel while candidate bat is unreadable must fail closed');
+        assert.match(cancelUnr.stderr, /^ERROR: .*cannot be cancelled while candidate queue bat .* is unreadable/im);
+        const stillHeld = fx.readRegistry().waiters.find(w => w.id === 'w_r3_unreadable_own');
+        assert.equal(stillHeld.state, 'waiting_deps');
+        assert.equal(stillHeld.queue.dispatch_intended, true);
+      } finally {
+        if (IS_WIN) {
+          try { fs.writeFileSync(releaseFile, 'RELEASE', 'utf8'); } catch {}
+          if (lockerProc && lockerProc.exitCode === null) {
+            await new Promise(resolve => {
+              const timer = setTimeout(() => { try { lockerProc.kill(); } catch {} resolve(); }, 5000);
+              lockerProc.once('exit', () => { clearTimeout(timer); resolve(); });
+            });
+          }
+        } else {
+          try { fs.chmodSync(batUnrOwn, 0o644); } catch {}
+          try { fs.chmodSync(batUnrOther, 0o644); } catch {}
+        }
+      }
+
+      // Now that both candidate bats are readable again, run -Once at T0 + 26h05m:
+      // 2a (own PC_WAITER_ID) recovers, relays exact-pin results, skips optional look, and finishes done!
+      // 2b (other PC_WAITER_ID) clears stale dispatch_intended and expires cleanly without claiming or failing!
+      assert.equal(fx.runWaiter(['-Once', '-NowUtc', '2026-12-10T02:05:00Z']).status, 0);
+      byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+      const recUnrOwn = byId.get('w_r3_unreadable_own');
+      assert.equal(recUnrOwn.state, 'done', '2a: once readable, own-ID candidate must recover, relay, and complete done despite TTL/PR close');
+      assert.equal(recUnrOwn.queue.dispatch_intended, false);
+      assert.equal(recUnrOwn.result.relay_sha, relaySha);
+      assert.equal(recUnrOwn.result.look_skipped, true);
+
+      const recUnrOther = byId.get('w_r3_unreadable_other');
+      assert.equal(recUnrOther.state, 'expired', '2b: once readable, different-ID candidate must clear intent and expire cleanly without claiming');
+      assert.equal(recUnrOther.queue.dispatch_intended, false);
+      assert.equal(fx.readEvents().some(l => l.includes('WR3UNROTHER RECOVERED')), false);
+    }
+
+    // ---- 3 (Windows): verify tools/pc/jobs/opus_job_head.bat receipt lines run cleanly under cmd.exe when receipt vars are undefined vs defined ----
+    if (IS_WIN) {
+      const headLines = fs.readFileSync(path.join(ROOT, 'tools/pc/jobs/opus_job_head.bat'), 'utf8')
+        .split(/\r?\n/)
+        .filter(l => /^if defined PC_WAITER_(?:ATTEMPT|HEAD|CONTROL)_RECEIPT\b/.test(l));
+      assert.equal(headLines.length, 13, 'expected 13 receipt guard lines in opus_job_head.bat');
+      const probeBat = path.join(fx.dir, 'probe_receipt_guards.bat');
+      fs.writeFileSync(probeBat, [
+        '@echo off',
+        'set "OJ_OUT=C:\\temp\\out_20261210_120000_98765"',
+        ...headLines,
+        'echo RECEIPT_GUARDS_OK=%ERRORLEVEL%',
+        'exit /b %ERRORLEVEL%',
+      ].join('\r\n') + '\r\n', 'ascii');
+      const cleanEnv = { ...process.env };
+      delete cleanEnv.PC_WAITER_ATTEMPT_RECEIPT;
+      delete cleanEnv.PC_WAITER_HEAD_RECEIPT;
+      delete cleanEnv.PC_WAITER_CONTROL_RECEIPT;
+      const runUndef = spawnSync('cmd.exe', ['/d', '/c', probeBat, 'checkout', 'head', pinA], { env: cleanEnv, encoding: 'utf8', windowsHide: true });
+      assert.equal(runUndef.status, 0, runUndef.stdout + runUndef.stderr);
+      assert.equal(runUndef.stderr, '', 'undefined receipt vars must produce zero cmd.exe redirection errors');
+      assert.match(runUndef.stdout, /RECEIPT_GUARDS_OK=0/);
+
+      const recAtt = path.join(fx.dir, 'probe_att.txt');
+      const recHead = path.join(fx.dir, 'probe_head.txt');
+      const runDef = spawnSync('cmd.exe', ['/d', '/c', probeBat, 'checkout', 'head', pinA], {
+        env: { ...cleanEnv, PC_WAITER_ATTEMPT_RECEIPT: recAtt, PC_WAITER_HEAD_RECEIPT: recHead },
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(runDef.status, 0, runDef.stdout + runDef.stderr);
+      assert.equal(runDef.stderr, '');
+      assert.equal(fs.readFileSync(recAtt, 'utf8'), 'C:\\temp\\out_20261210_120000_98765\r\n');
+      assert.equal(fs.readFileSync(recHead, 'utf8'), `${pinA} C:\\temp\\out_20261210_120000_98765\r\n`);
+    }
+  });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
