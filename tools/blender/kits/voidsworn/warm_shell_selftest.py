@@ -114,8 +114,54 @@ def _check_armored_viewports_and_sockets(kit, strakes, details):
             f'{kit.code}: {prefix}_bronze_trim visor does not stand proud of frame ({b_max:.4f} vs {f_max:.4f})')
         recessed_count += 1
 
-    # Verify Hearth continuous gallery track rails.
+    # Verify layered armored glass per-vertex ps_glow/ps_kind attributes and preview shader parity.
+    win_mat = bpy.data.materials.get('sun_window')
+    assert win_mat is not None and win_mat.use_nodes, f'{kit.code}: missing node-based sun_window material'
+    bsdf = win_mat.node_tree.nodes.get('Principled BSDF')
+    assert bsdf is not None, f'{kit.code}: sun_window missing Principled BSDF'
+    assert bsdf.inputs['Roughness'].default_value <= 0.20, (
+        f'{kit.code}: sun_window glass roughness too matte ({bsdf.inputs["Roughness"].default_value:.3f})')
+    assert bsdf.inputs['Emission Color'].is_linked, f'{kit.code}: sun_window Emission Color must be procedurally linked'
+    assert any(n.type == 'ATTRIBUTE' and n.attribute_name == 'ps_glow' for n in win_mat.node_tree.nodes), (
+        f'{kit.code}: sun_window preview material does not read ps_glow')
+
+    flight_seeds = []
+    for pane in pane_objs:
+        me = pane.data
+        assert pane.get('sun_window_uv') == 1, f'{kit.code}: {pane.name} missing sun_window_uv mark'
+        ca = me.color_attributes.get('ps_glow')
+        ka = me.attributes.get('ps_kind')
+        assert ca is not None and ka is not None, f'{kit.code}: {pane.name} missing ps_glow or ps_kind'
+        n_v = len(me.vertices)
+        assert len(ca.data) == n_v and len(ka.data) == n_v
+        vals = [tuple(ca.data[i].color) for i in range(n_v)]
+        kinds = [ka.data[i].value for i in range(n_v)]
+        assert all(abs(k - 3.0) < 1e-4 for k in kinds), f'{kit.code}: {pane.name} ps_kind must be 3.0'
+        vs = [c[0] for c in vals]
+        es = [round(c[1], 4) for c in vals]
+        us = [c[2] for c in vals]
+        as_ = [c[3] for c in vals]
+        assert min(vs) <= 0.05 and max(vs) >= 0.95, f'{kit.code}: {pane.name} degenerate v_local ({min(vs):.3f}..{max(vs):.3f})'
+        assert min(us) <= 0.05 and max(us) >= 0.95, f'{kit.code}: {pane.name} degenerate u_local ({min(us):.3f}..{max(us):.3f})'
+        if pane.name.startswith('sun_flight_'):
+            assert all(a_ > 0.5 for a_ in as_), f'{kit.code}: {pane.name} lamp mode alpha expected 1.0'
+            flight_seeds.append(es[0])
+        else:
+            assert all(a_ < 0.5 for a_ in as_), f'{kit.code}: {pane.name} flank viewport alpha expected 0.0'
+            uniq_e = sorted(set(es))
+            assert len(uniq_e) == 3, f'{kit.code}: {pane.name} expected 3 distinct per-pane seeds, got {uniq_e}'
+            assert uniq_e[-1] - uniq_e[0] >= 0.55, f'{kit.code}: {pane.name} per-pane seed contrast too narrow ({uniq_e})'
+        # Verify stack.glow_vertex preserves pre-authored ps_glow and keeps ps_kind=3.0.
+        stack.glow_vertex(pane)
+        vals_after = [tuple(me.color_attributes['ps_glow'].data[i].color) for i in range(n_v)]
+        assert all(abs(a_[j] - b_[j]) < 1e-5 for a_, b_ in zip(vals, vals_after) for j in range(4)), (
+            f'{kit.code}: glow_vertex mutated authored ps_glow on {pane.name}')
+        assert all(abs(me.attributes['ps_kind'].data[i].value - 3.0) < 1e-4 for i in range(n_v))
+
+    # Verify Hearth continuous gallery track rails and approach lamp row diversity.
     if kit.code == 'voidsworn_V18':
+        assert len(flight_seeds) == 22 and max(flight_seeds) - min(flight_seeds) >= 0.55, (
+            f'{kit.code}: Hearth approach lamp seeds lack diversity ({flight_seeds[:6]})')
         for side_ch in ('P', 'S'):
             rn = f'sun_flight_{side_ch}_gallery_rail'
             assert rn in objs, f'{kit.code}: missing {rn}'
@@ -317,7 +363,16 @@ def check(design):
 
 assert stack.ZONES['sun_bronze']['rough'] > stack.ZONES['sun_gold']['rough']
 assert all(stack.ZONES[z]['metal'] > .8 for z in ('sun_bronze', 'sun_gold'))
-assert 'sun_window' in stack.GLOW_HULL
+assert 'sun_window' in stack.GLOW and 'sun_window' in stack.GLOW_HULL
+assert 'sun_window' in stack.ENGINE_GLOW['extra_zones']
+assert stack.ENGINE_GLOW['hull_rough'] <= 0.20
+assert len(stack.SUN_WINDOW_RAMP) >= 5
+for pos, col in stack.SUN_WINDOW_RAMP:
+    assert 0.0 <= pos <= 1.0
+    assert stack.THRESHOLD > stack.SUN_WINDOW_PEAK + 1e-6
+    assert 0.0 <= col[2] < col[1] < col[0] <= 0.70, f'SUN_WINDOW_RAMP stop violates emissive laws: {pos} {col}'
+audit_flat = stack.emissive_audit('.', '_no_map')
+assert audit_flat['pass'], f'stack.emissive_audit failed on flat lights: {audit_flat}'
 for zone in ('sun_window', 'sun_tip'):
     col = stack.GLOW_FLAT[zone][1]()
     assert stack.THRESHOLD > col[0] > col[1] > col[2]
@@ -326,6 +381,7 @@ for code in ('V16_37', 'V17_37', 'V18_51'):
     assert ship_stack is not None
     assert 'sun_bronze' in ship_stack.ZONES and 'sun_gold' in ship_stack.ZONES
     assert 'sun_window' in ship_stack.GLOW_HULL and 'sun_tip' in ship_stack.GLOW
+    assert 'sun_window' in ship_stack.ENGINE_GLOW['extra_zones']
 total_portbezels = 0
 total_bay_lamps = 0
 total_fin_lights = 0

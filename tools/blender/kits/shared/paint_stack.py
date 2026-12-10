@@ -1167,6 +1167,25 @@ def _throat_glow(nt, E, r, e, d, a, tc, noise):
 
 
 # ------------------------------------------------------------------------------------------------------------ the whole stack
+def _apply_hull_glow_finish(mat, E):
+    """Apply optional base/roughness/glass sheen overrides on p3_glow_hull when requested by a faction's ENGINE_GLOW."""
+    if not mat or not mat.use_nodes:
+        return
+    b = mat.node_tree.nodes.get('Principled BSDF')
+    if b is None:
+        return
+    if 'hull_base' in E:
+        b.inputs['Base Color'].default_value = (*E['hull_base'], 1)
+    if 'hull_rough' in E:
+        b.inputs['Roughness'].default_value = E['hull_rough']
+    if 'hull_spec' in E and 'Specular IOR Level' in b.inputs:
+        b.inputs['Specular IOR Level'].default_value = E['hull_spec']
+    if 'hull_coat' in E and 'Coat Weight' in b.inputs:
+        b.inputs['Coat Weight'].default_value = E['hull_coat']
+    if 'hull_coat_rough' in E and 'Coat Roughness' in b.inputs:
+        b.inputs['Coat Roughness'].default_value = E['hull_coat_rough']
+
+
 def mark_glow(materials):
     """issue 2431: mark each glow material the stack hands out (ps_glow), so tools/recipe/surface_rule.py reads it as a glow"""
     for m in materials: m['ps_glow'] = 1
@@ -1293,6 +1312,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
             if trim:
                 glow['engine_hull'] = glow['engine'].copy(); glow['engine_hull'].name = 'p3_glow_hull'
                 glow['engine_hull']['hull_surface'] = 1
+                _apply_hull_glow_finish(glow['engine_hull'], S.ENGINE_GLOW)
         else:
             trim = []
         for o in eng:

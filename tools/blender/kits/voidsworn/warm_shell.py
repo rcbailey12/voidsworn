@@ -1,12 +1,29 @@
 """R548 (issue 2910): fit the Sunward warm identity crest, flank windows, and signature ship trim to the finished hull."""
 
 from math import cos, sin, tau
+import os
 import re
+import sys
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+
+
+def _load_voidsworn_stack():
+    """Load the sibling Sunward paint stack module regardless of caller sys.path."""
+    mod = sys.modules.get('voidsworn_stack_ref') or sys.modules.get('stack')
+    if mod is not None and getattr(mod, 'FACTION', None) == 'voidsworn':
+        return mod
+    from importlib.util import module_from_spec, spec_from_file_location
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stack.py')
+    spec = spec_from_file_location('voidsworn_stack_ref', path)
+    mod = module_from_spec(spec)
+    sys.modules['voidsworn_stack_ref'] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 _STRAKE_NAME_RE = re.compile(r'(?:_band\d+_|_collar_(?:bow|stern)_\d|_rail_\d|_trunkband_)')
@@ -166,6 +183,43 @@ def _apply_preview_pbr():
             if bsdf:
                 bsdf.inputs['Metallic'].default_value = metal
                 bsdf.inputs['Roughness'].default_value = rough
+    win_mat = bpy.data.materials.get('sun_window')
+    if win_mat is not None:
+        _load_voidsworn_stack().configure_sun_window_material(win_mat)
+
+
+def _author_sun_window_attributes(ob, fit, pane_bounds, v_lo, v_hi, tag, is_lamp):
+    """Write exact pane-local ps_glow (R=v_local, G=pane_seed, B=u_local, A=is_lamp) and ps_kind=3.0 onto glass panes."""
+    me = ob.data
+    # Blender 4.5 rule (issue 642): create every missing attribute first before looking up by name and writing.
+    if me.color_attributes.get('ps_glow') is None:
+        me.color_attributes.new('ps_glow', 'FLOAT_COLOR', 'POINT')
+    if me.attributes.get('ps_kind') is None:
+        me.attributes.new('ps_kind', 'FLOAT', 'POINT')
+    n = len(me.vertices)
+    col = np.zeros((n, 4), np.float32)
+    if n:
+        sun_stack = _load_voidsworn_stack()
+        p, u, v = fit['p'], fit['u'], fit['v']
+        mw = ob.matrix_world
+        v_span = max(v_hi - v_lo, 1e-6)
+        panes = len(pane_bounds)
+        seeds = [sun_stack.sun_window_pane_seed(tag, idx, panes, is_lamp=is_lamp) for idx in range(panes)]
+        mids = [0.5 * (u0 + u1) for u0, u1 in pane_bounds]
+        a_val = 1.0 if is_lamp else 0.0
+        for vi, vert in enumerate(me.vertices):
+            rel = (mw @ vert.co) - p
+            du = rel.dot(u)
+            dv = rel.dot(v)
+            pidx = min(range(panes), key=lambda k: abs(du - mids[k]))
+            u0, u1 = pane_bounds[pidx]
+            u_local = max(0.0, min(1.0, (du - u0) / max(u1 - u0, 1e-6)))
+            v_local = max(0.0, min(1.0, (dv - v_lo) / v_span))
+            col[vi] = (v_local, seeds[pidx], u_local, a_val)
+    me.color_attributes['ps_glow'].data.foreach_set('color', col.ravel())
+    me.attributes['ps_kind'].data.foreach_set('value', np.full(n, 3.0, np.float32))
+    ob['sun_window_uv'] = 1
+    ob['sun_window_lamp'] = 1 if is_lamp else 0
 
 
 def _crest(kit, solids, skin, height):
@@ -851,6 +905,9 @@ def _lens_row(kit, fit, panes, tag, *, tie_up_z=None):
 
     # 6. Deeply recessed warm-amber armored glass panes (strictly behind mullions, guard bars, and visor hood).
     pane_parts = []
+    pane_bounds = []
+    v_lo = -(b - rev_t - 0.0008)
+    v_hi = b - rev_t - 0.0008
     if panes > 1:
         pitch = 2.0 * a / panes
         mw = min(ru * 0.34, pitch * 0.13)
@@ -861,17 +918,22 @@ def _lens_row(kit, fit, panes, tag, *, tie_up_z=None):
             if u_hi <= u_lo + 1e-4:
                 mid = -a + (i + 0.5) * pitch
                 u_lo, u_hi = mid - pitch * 0.30, mid + pitch * 0.30
+            pane_bounds.append((u_lo, u_hi))
             pane_parts.append(_frame_box(
-                fit, u_lo, u_hi, -(b - rev_t - 0.0008), b - rev_t - 0.0008,
+                fit, u_lo, u_hi, v_lo, v_hi,
                 z0 + D * 0.21, z0 + D * 0.48,
             ))
     else:
+        u_lo = -(a - rev_t - 0.0008)
+        u_hi = a - rev_t - 0.0008
+        pane_bounds.append((u_lo, u_hi))
         pane_parts.append(_frame_box(
-            fit, -(a - rev_t - 0.0008), a - rev_t - 0.0008, -(b - rev_t - 0.0008), b - rev_t - 0.0008,
+            fit, u_lo, u_hi, v_lo, v_hi,
             z0 + D * 0.21, z0 + D * 0.48,
         ))
     ob = _make_hull_obj(kit, tag + '_amber_panes', *_join_meshes(pane_parts), 'sun_window')
     ob['emissive_zone'] = 'sun_window'
+    _author_sun_window_attributes(ob, fit, pane_bounds, v_lo, v_hi, tag, is_lamp)
     return dict(fit, tag=tag, panes=panes)
 
 
