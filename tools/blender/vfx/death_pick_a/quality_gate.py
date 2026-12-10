@@ -38,11 +38,21 @@ def measure_frame(rgba: np.ndarray, alpha_thresh: int = 16) -> dict:
         luma_p50 = float(np.percentile(luma, 50))
         luma_p95 = float(np.percentile(luma, 95))
         mean_rgb = [round(float(vis_rgb[:, c].mean()), 1) for c in range(3)]
+        vis_alpha = alpha[mask].astype(np.float32) / 255.0
+        vis_luma = luma * vis_alpha
+        vis_luma_p50 = float(np.percentile(vis_luma, 50))
+        vis_luma_p95 = float(np.percentile(vis_luma, 95))
+        mean_vis_alpha = float(vis_alpha.mean())
+        effective_area_fill = float(area_fill * mean_vis_alpha)
     else:
         bbox_fill = 0.0
         luma_p50 = 0.0
         luma_p95 = 0.0
         mean_rgb = [0.0, 0.0, 0.0]
+        vis_luma_p50 = 0.0
+        vis_luma_p95 = 0.0
+        mean_vis_alpha = 0.0
+        effective_area_fill = 0.0
 
     return {
         "max_alpha": max_alpha,
@@ -51,6 +61,10 @@ def measure_frame(rgba: np.ndarray, alpha_thresh: int = 16) -> dict:
         "border_max_alpha": border_max_alpha,
         "luma_p50": round(luma_p50, 2),
         "luma_p95": round(luma_p95, 2),
+        "vis_luma_p50": round(vis_luma_p50, 2),
+        "vis_luma_p95": round(vis_luma_p95, 2),
+        "mean_vis_alpha": round(mean_vis_alpha, 4),
+        "effective_area_fill": round(effective_area_fill, 4),
         "mean_rgb": mean_rgb,
     }
 
@@ -108,30 +122,48 @@ def validate_manifest_provenance(manifest: dict, *, allow_cpu_selftest: bool = F
 
 
 def select_hero_frame(metrics: list[dict]) -> tuple[int, float]:
-    """Select the peak visual-drama hero frame over active detonation frames f02..f11.
+    """Select the peak visual-drama hero frame over active detonation frames f00..f11.
 
-    Weights both median and p95 luminance strongly against sub-linear area coverage so a
-    blazing mid-detonation fireball/shatter peak reliably beats cold dark late smoke (f12..f15),
-    while keeping peak_frame / peak_bbox_fill / peak_area_fill anti-stub gate fields untouched.
+    Weights alpha-weighted (premultiplied) median and p95 luminance against alpha-weighted
+    area coverage so a solid luminous detonation frame reliably beats both cold dark late
+    smoke (f12..f15) and nearly transparent high-RGB haze (e.g. white alpha-24 frames),
+    while keeping peak_frame / peak_bbox_fill / peak_area_fill / max_luma_p95 untouched.
     """
     n = len(metrics)
     if n == 0:
         raise ValueError("Cannot select hero frame from an empty metrics list")
-    active = list(range(2, min(n - 4, 12))) if n >= 8 else (list(range(2, n - 1)) if n >= 4 else list(range(n)))
+    active = list(range(0, min(n - 4, 12))) if n >= 8 else (list(range(0, n - 1)) if n >= 4 else list(range(n)))
+
+    def _vis_stats(m: dict) -> tuple[float, float, float]:
+        alpha_scale = m["max_alpha"] / 255.0
+        vl50 = float(m.get("vis_luma_p50", m["luma_p50"] * alpha_scale))
+        vl95 = float(m.get("vis_luma_p95", m["luma_p95"] * alpha_scale))
+        eff_area = float(m.get("effective_area_fill", m["area_fill"] * alpha_scale))
+        return vl50, vl95, eff_area
 
     def _score(idx: int) -> float:
         m = metrics[idx]
         if m["max_alpha"] < 24 or m["area_fill"] < 0.01:
             return -1.0
-        bright = 0.55 * (m["luma_p50"] / 255.0) + 0.45 * (m["luma_p95"] / 255.0)
+        vl50, vl95, eff_area = _vis_stats(m)
+        if eff_area <= 0.0:
+            return -1.0
+        bright = 0.55 * (vl50 / 255.0) + 0.45 * (vl95 / 255.0)
         luma_weight = 0.08 + 0.92 * (bright ** 1.35)
         mid_bias = 1.0 - 0.18 * abs(idx - 6) / 6.0
-        return float((m["area_fill"] ** 0.65) * luma_weight * mid_bias)
+        return float((eff_area ** 0.65) * luma_weight * mid_bias)
 
-    best_idx = max(active, key=lambda idx: (_score(idx), metrics[idx]["luma_p50"], metrics[idx]["luma_p95"]))
+    def _rank(idx: int) -> tuple[float, float, float, float]:
+        vl50, vl95, eff_area = _vis_stats(metrics[idx])
+        return (_score(idx), vl50, vl95, eff_area)
+
+    best_idx = max(active, key=_rank)
     best_score = _score(best_idx)
-    if best_score < 0.0:
-        best_idx = max(range(n), key=lambda idx: (metrics[idx]["area_fill"], metrics[idx]["luma_p95"]))
+    if best_score < 0.0 or (
+        metrics[best_idx]["max_alpha"] < 64
+        and any(m["max_alpha"] >= 64 and _score(i) >= 0.0 for i, m in enumerate(metrics))
+    ):
+        best_idx = max(range(n), key=_rank)
         best_score = max(0.0, _score(best_idx))
     return best_idx, round(best_score, 4)
 

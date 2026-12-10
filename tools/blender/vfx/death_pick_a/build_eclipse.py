@@ -478,17 +478,20 @@ def _build_inward_grav_streaks(rng: random.Random):
         bm.faces.new((v0, a, b))
         bm.faces.new((v1, b, a))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    needle_me = bpy.data.meshes.new("eclipse_grav_needle_mesh")
-    bm.to_mesh(needle_me)
+    needle_me_w = bpy.data.meshes.new("eclipse_grav_needle_white_mesh")
+    bm.to_mesh(needle_me_w)
     bm.free()
+    needle_me_v = needle_me_w.copy()
+    needle_me_v.name = "eclipse_grav_needle_violet_mesh"
+    needle_me_w.materials.append(mat_w)
+    needle_me_v.materials.append(mat_v)
 
     streaks = []
     # Cluster inward streaks into asymmetric swirling gravitational accretion streams (not a uniform porcupine).
     infall_streams = (0.28, 1.65, 3.12, 4.78)
     for i in range(36):
-        ob = bpy.data.objects.new(f"eclipse_grav_streak_{i:02d}", needle_me)
+        ob = bpy.data.objects.new(f"eclipse_grav_streak_{i:02d}", needle_me_w if i % 3 == 0 else needle_me_v)
         bpy.context.scene.collection.objects.link(ob)
-        ob.data.materials.append(mat_w if i % 3 == 0 else mat_v)
         if i < 28:
             ang = infall_streams[i % len(infall_streams)] + rng.gauss(0.0, 0.42)
         else:

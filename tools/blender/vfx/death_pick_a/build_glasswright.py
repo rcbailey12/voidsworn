@@ -533,18 +533,25 @@ def _build_glittering_prism_dust(rng: random.Random):
         v.co.x *= 1.65
         v.co.y *= 0.72
         v.co.z *= 0.38
-    base_me = bpy.data.meshes.new("gw_micro_chip_mesh")
+    base_me = bpy.data.meshes.new("gw_micro_chip_mesh_0")
     bm.to_mesh(base_me)
     bm.free()
     for poly in base_me.polygons:
         poly.use_smooth = False
 
+    chip_meshes = [base_me]
+    for idx in range(1, len(mats)):
+        m_copy = base_me.copy()
+        m_copy.name = f"gw_micro_chip_mesh_{idx}"
+        chip_meshes.append(m_copy)
+    for idx, me in enumerate(chip_meshes):
+        me.materials.append(mats[idx][0])
+
     corridors = (0.48, 0.62, 2.24, 3.68, 3.92, 5.20)
     chips = []
     for i in range(200):
-        ob = bpy.data.objects.new(f"gw_dust_{i:03d}", base_me)
+        ob = bpy.data.objects.new(f"gw_dust_{i:03d}", chip_meshes[i % len(chip_meshes)])
         bpy.context.scene.collection.objects.link(ob)
-        ob.data.materials.append(mats[i % len(mats)][0])
         if i < 145:
             ang = corridors[i % len(corridors)] + rng.gauss(0.0, 0.42)
         else:

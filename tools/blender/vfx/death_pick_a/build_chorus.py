@@ -512,6 +512,7 @@ def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane, 
 
     # 3. 72 fine dark crimson arterial aerosol droplets spraying asymmetrically outward.
     shared_drop = _build_droplet_mesh("chorus_rupture_drop_base", random.Random(SEED_RUPTURE + 501), 1.5, 0.72, 0.65)
+    shared_drop.materials.append(mat_blood)
     for k in range(72):
         dr = random.Random(SEED_RUPTURE + 600 + k)
         if k < 54:
@@ -527,7 +528,6 @@ def _build_rupture_frame_geometry(t: float, mat_chitin, mat_bone, mat_membrane, 
         rr = min(1.52, (dr.uniform(0.12, 0.36) + dr.uniform(0.58, 1.24) * udrag) * r_mult)
         ob = bpy.data.objects.new(f"chorus_aerosol_drop_{k:02d}", shared_drop)
         bpy.context.scene.collection.objects.link(ob)
-        ob.data.materials.append(mat_blood)
         ob.location = (math.cos(ang) * rr, math.sin(ang) * rr, dr.uniform(-0.14, 0.22))
         ob.rotation_euler = (dr.uniform(-0.4, 0.4), dr.uniform(-0.4, 0.4), ang)
         rad = dr.uniform(0.016, 0.044) * (1.0 - 0.32 * u)
@@ -627,11 +627,14 @@ def _build_ichor_frame_geometry(t: float, mball_res: float, mat_ichor, mat_bile)
     rough_map[fluid_ob.name] = 0.055
 
     # 96 varied irregular biological droplets, flat splashing blobs, and fine arterial spray mist.
-    drop_templates = [
-        _build_droplet_mesh("chorus_drop_tear", random.Random(SEED_ICHOR + 701), 1.65, 0.72, 0.58, flat=False),
-        _build_droplet_mesh("chorus_drop_splat", random.Random(SEED_ICHOR + 702), 1.25, 0.98, 0.36, flat=True),
-        _build_droplet_mesh("chorus_drop_bead", random.Random(SEED_ICHOR + 703), 1.15, 0.85, 0.68, flat=False),
-    ]
+    # Each used (shape, material) pair gets its own 1-slot shared mesh datablock so faces never collapse to slot 0
+    # and no unused template mesh leaks across pose_frame() calls.
+    drop_specs = (
+        ("chorus_drop_tear", SEED_ICHOR + 701, 1.65, 0.72, 0.58, False),
+        ("chorus_drop_splat", SEED_ICHOR + 702, 1.25, 0.98, 0.36, True),
+        ("chorus_drop_bead", SEED_ICHOR + 703, 1.15, 0.85, 0.68, False),
+    )
+    drop_meshes: dict[tuple[int, str], bpy.types.Mesh] = {}
     spray_angles = [s[0] for s in arc_specs]
     for d_idx in range(96):
         dr = random.Random(SEED_ICHOR + 800 + d_idx)
@@ -651,10 +654,18 @@ def _build_ichor_frame_geometry(t: float, mball_res: float, mat_ichor, mat_bile)
         rr = min(1.50, start_r + (end_r - start_r) * udrag)
         cur_a = ang + swirl * udrag
 
-        tmpl = drop_templates[d_idx % len(drop_templates)]
+        shape_idx = d_idx % len(drop_specs)
+        is_bile = d_idx % 6 == 0
+        mat_tag = "bile" if is_bile else "ichor"
+        mesh_key = (shape_idx, mat_tag)
+        tmpl = drop_meshes.get(mesh_key)
+        if tmpl is None:
+            dname, dseed, rx, ry, rz, is_flat = drop_specs[shape_idx]
+            tmpl = _build_droplet_mesh(f"{dname}_{mat_tag}", random.Random(dseed), rx, ry, rz, flat=is_flat)
+            tmpl.materials.append(mat_bile if is_bile else mat_ichor)
+            drop_meshes[mesh_key] = tmpl
         ob = bpy.data.objects.new(f"chorus_ichor_drop_{d_idx:03d}", tmpl)
         bpy.context.scene.collection.objects.link(ob)
-        ob.data.materials.append(mat_bile if (d_idx % 6 == 0) else mat_ichor)
         ob.location = (math.cos(cur_a) * rr + 0.04, math.sin(cur_a) * rr + 0.02, dr.uniform(0.04, 0.24))
         ob.rotation_euler = (dr.uniform(-0.4, 0.4), dr.uniform(-0.4, 0.4), cur_a + dr.uniform(-0.35, 0.35))
         is_blob = d_idx < 34
