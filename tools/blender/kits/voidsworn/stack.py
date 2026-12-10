@@ -16,7 +16,7 @@
 #
 # Where each colour zone sits on a ship is the build sheet's decision (the kit's materials siron, siron2, sworn, dark; glow zones
 # glow, ember, embar, frost: tools/blender/kits/voidsworn/parts.py MATS); this file says what each is made of.
-import os, sys, json, math
+import os, sys, json, math, re, zlib
 from functools import partial
 import numpy as np
 import bpy
@@ -199,13 +199,13 @@ _Z = dict(
     sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
     sbronze=dict(rust=0, grime=.50, patchwork=1.0, rough=.34, metal=.86, wear=.95),
-    sun_bronze=dict(rust=0, grime=.25, wear=.33, patchwork=.70, rough=.41, metal=.88, rivets=0),
-    sun_gold=dict(rust=0, grime=.17, wear=.40, patchwork=.85, rough=.26, metal=.92, rivets=0),
+    sun_bronze=dict(rust=0, grime=.42, wear=.54, patchwork=1.0, rough=.41, metal=.88, rivets=0, handling_wear=.50),
+    sun_gold=dict(rust=0, grime=.30, wear=.58, patchwork=1.0, rough=.26, metal=.92, rivets=0, handling_wear=.50),
 )
 _BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot', sbronze='bronze')
 _FORGED_ACCENTS = {
-    'sun_bronze': ((116, 73, 39), (168, 111, 57)),
-    'sun_gold': ((140, 95, 49), (196, 143, 75)),
+    'sun_bronze': ((94, 58, 30), (174, 116, 60)),
+    'sun_gold': ((104, 68, 34), (186, 134, 68)),
 }
 # sunward.md 3 grime by place: gun decks .60, spire roots .20 (heat burns them cleaner), bells .30. A part kind's plates take
 # their own zone (ZONE_BY_KIND, read by the shared bake): the guns' ports and mantlets, the radiator spires' sockets and posts,
@@ -343,13 +343,13 @@ def for_ship(code):
     # a scale the 1024 detail check resolves; the finer 320 grain stays the relief), so a broad forged plate is never one
     # flat value. Real forging variation, no painted seams or rivets.
     layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
-                  parts_patchwork=1.0, colour_grain=.14, colour_grain_scale=70.)
+                  parts_patchwork=1.0, colour_grain=.24, colour_grain_scale=75.)
     panels = vigil_panel_nodes
     if code == 'V16_37':
         # the approved Vigil (2851 r22/r23, R547) keeps its recipe exactly: it passes the floor without the lift (0.246),
         # and the lift showed as a faint mottle in the no-drift crops (Artoo on b99ed299; board/1207/3155r2)
         layers = dict(layers, colour_grain=0.)
-        panels = partial(vigil_panel_nodes, span=.08, seat=.58)
+        panels = partial(vigil_panel_nodes, span=.08, seat=.58, lip_gain=.12)
     return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': panels,
                               'hull_bump_distance': lambda _: .0014,
                               'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
@@ -375,7 +375,7 @@ def vigil_decals():
     return [dict(r, **VIGIL_DECAL_AT.get(r['name'], {})) for r in DECALS]
 
 
-def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.16, seat=.75):
+def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.28, seat=.86, lip_gain=.22):
     """Keep the satin iron values and shade only modeled plates and recesses."""
     from paint_stack import node, math_, mixc, mulc, ramp
 
@@ -383,8 +383,8 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.16, seat=
     plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
                   attribute_name='ps_authored_panels').outputs['Fac']
     island = c.geo.outputs['Random Per Island']
-    # A small value change per real plate, not alternating blocks of paint (issue 3155 run 2: .08 to .16, so the light and
-    # dark plates interlock as clearly on the rolled-out hulls as on the Vigil's narrower courses)
+    # A small value change per real plate, not alternating blocks of paint (issue 3155 run 2: .08 to .16; issue 2910 r2:
+    # .24 with crisper bevel lip and deeper soot seat so Hearth's wide carrier flanks hold forged contrast above 0.245+)
     step = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', island, .5), span)
     col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
     # Darken occluded seats and expose a little bare iron on the actual cut
@@ -393,8 +393,8 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.16, seat=
     # separate plaques; a thinner lip and darker seats let the light and dark strakes interlock like the Hammer's.
     cavity = ramp(nt, c.ao, .97, .82)
     lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .30, .75), math_(nt, 'SUBTRACT', 1, cavity))
-    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .12 * amount))
-    cavity = math_(nt, 'MULTIPLY', cavity, seat * amount)   # issue 3155 run 2: .58 to .75, deeper seats under each lap
+    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, lip_gain * amount))
+    cavity = math_(nt, 'MULTIPLY', cavity, seat * amount)   # deeper carbon-soot seats under each lap and flute
     col = mixc(nt, col, GRIME, cavity)
     return col, None
 
@@ -447,9 +447,45 @@ GLOW_FLAT = dict(       # the flat lights (no map): name, colour, peak
     ember=('p3_vent', lambda: _peak(ember_rgb(), VENT_PEAK)),
     embar=('p3_bore', lambda: _peak(lin_raw(SPIRE_MID), BORE_PEAK)),
     frost=('p3_frost', lambda: _peak(frost_rgb(), FROST_PEAK)),
-    sun_window=('p3_sun_window', lambda: _peak((1., .37, .065), .70)),
+    sun_window=('p3_sun_window', lambda: _peak((1., .52, .15), .68)),
     sun_tip=('p3_sun_tip', lambda: _peak((1., .48, .11), .78)),
 )
+
+# Armored warship viewport glass finish (smoked obsidian-bronze base, controlled glazing specular/coat) and 5-stop incandescent
+# temperature ramp. Linear interpolation between stops guarantees B < G < R and peak <= 0.70 < THRESHOLD at every pixel.
+SUN_WINDOW_PEAK = .70
+SUN_WINDOW_GLASS = dict(
+    base=(.012, .007, .003),
+    rough=.15,
+    spec=.58,
+    coat=.26,
+    coat_rough=.06,
+)
+SUN_WINDOW_RAMP = (
+    (0.00, (.026, .008, .0015)),  # deep smoked obsidian-umber recessed glass shadow
+    (0.22, (.190, .056, .008)),   # smoldering dark copper-bronze sill and corners
+    (0.50, (.520, .210, .028)),   # rich molten honey-amber interior wash
+    (0.78, (.680, .435, .115)),   # radiant incandescent warm gold interior light
+    (1.00, (.700, .575, .285)),   # glowing pale champagne-ivory ceiling/filament core (<= 0.70, B < G < R)
+)
+_SUN_WINDOW_PERMS = ((2, 1, 0), (1, 2, 0), (0, 2, 1), (2, 0, 1), (1, 0, 2), (0, 1, 2))
+_SUN_WINDOW_TIERS = (0.04, 0.45, 0.85)
+_SUN_LAMP_SLOTS = (0.94, 0.44, 0.74, 0.38, 0.96, 0.58, 0.84, 0.40, 0.70, 0.92, 0.50)
+
+
+def sun_window_pane_seed(tag, pane_idx, panes, is_lamp=False):
+    """Deterministic per-pane lighting seed in [0, 1] so neighboring panes and approach lamps always vary in warmth and depth."""
+    h_tag = zlib.crc32(str(tag).encode('utf-8')) & 0xFFFFFFFF
+    h_pane = zlib.crc32(f'{tag}:{pane_idx}'.encode('utf-8')) & 0xFFFFFFFF
+    jitter = (h_pane % 1000) / 1000.0
+    if is_lamp or panes <= 1:
+        m = re.search(r'(\d+)$', str(tag))
+        idx = int(m.group(1)) if m else (h_tag % len(_SUN_LAMP_SLOTS))
+        slot = _SUN_LAMP_SLOTS[idx % len(_SUN_LAMP_SLOTS)]
+        return float(min(0.98, max(0.12, slot + (jitter - 0.5) * 0.08)))
+    perm = _SUN_WINDOW_PERMS[h_tag % len(_SUN_WINDOW_PERMS)]
+    tier = perm[pane_idx % len(perm)]
+    return float(_SUN_WINDOW_TIERS[tier] + jitter * 0.14)
 
 
 def glow_material(zone, hull=False):
@@ -458,8 +494,15 @@ def glow_material(zone, hull=False):
     name, f = GLOW_FLAT.get(zone, ('p3_' + zone, lambda: _peak(ember_rgb(), VENT_PEAK)))
     m = bpy.data.materials.new(name); m.use_nodes = True
     b = m.node_tree.nodes['Principled BSDF']; col = f()
-    base = (.03, .03, .03) if zone == 'frost' else (col[0] * .04, col[1] * .04, col[2] * .04)
-    b.inputs['Base Color'].default_value = (*base, 1); b.inputs['Roughness'].default_value = .6
+    if zone == 'sun_window':
+        b.inputs['Base Color'].default_value = (*SUN_WINDOW_GLASS['base'], 1)
+        b.inputs['Roughness'].default_value = SUN_WINDOW_GLASS['rough']
+        if 'Specular IOR Level' in b.inputs: b.inputs['Specular IOR Level'].default_value = SUN_WINDOW_GLASS['spec']
+        if 'Coat Weight' in b.inputs: b.inputs['Coat Weight'].default_value = SUN_WINDOW_GLASS['coat']
+        if 'Coat Roughness' in b.inputs: b.inputs['Coat Roughness'].default_value = SUN_WINDOW_GLASS['coat_rough']
+    else:
+        base = (.03, .03, .03) if zone == 'frost' else (col[0] * .04, col[1] * .04, col[2] * .04)
+        b.inputs['Base Color'].default_value = (*base, 1); b.inputs['Roughness'].default_value = .6
     b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = 1.0
     m['ps_glow'] = 1; m['rim_soft'] = 1; m['ps_peak'] = max(col)
     if hull:
@@ -468,18 +511,75 @@ def glow_material(zone, hull=False):
     return m
 
 
+def _fallback_sun_window_ps_glow(o):
+    """Compute per-island pane-local (v_local, seed, u_local, is_lamp) if a sun_window mesh lacks pre-authored ps_glow."""
+    me = o.data
+    n = len(me.vertices)
+    col = np.zeros((n, 4), np.float32)
+    if n == 0:
+        return col
+    W = np.array([tuple(o.matrix_world @ v.co) for v in me.vertices], np.float32)
+    is_lamp = bool(o.get('sun_window_lamp')) or o.name.startswith('sun_flight_')
+    # Partition vertices into connected mesh islands so multi-pane objects get per-pane local UVs and distinct seeds.
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for poly in me.polygons:
+        verts = poly.vertices
+        if not verts:
+            continue
+        r0 = find(verts[0])
+        for vi in verts[1:]:
+            rv = find(vi)
+            if rv != r0:
+                parent[rv] = r0
+    groups = {}
+    for vi in range(n):
+        groups.setdefault(find(vi), []).append(vi)
+    islands = sorted(groups.values(), key=lambda idxs: float(W[idxs, 0].mean()))
+    tag = o.name[:-len('_amber_panes')] if o.name.endswith('_amber_panes') else o.name
+    panes = len(islands)
+    for pane_idx, idxs in enumerate(islands):
+        pts = W[idxs]
+        span_x = float(pts[:, 0].max() - pts[:, 0].min())
+        span_y = float(pts[:, 1].max() - pts[:, 1].min())
+        u_axis = 0 if span_x >= span_y else 1
+        u_vals = (pts[:, u_axis] - pts[:, u_axis].min()) / max(float(pts[:, u_axis].max() - pts[:, u_axis].min()), 1e-6)
+        v_vals = (pts[:, 2] - pts[:, 2].min()) / max(float(pts[:, 2].max() - pts[:, 2].min()), 1e-6)
+        seed = sun_window_pane_seed(tag, pane_idx, panes, is_lamp=is_lamp)
+        for k, vi in enumerate(idxs):
+            col[vi] = (float(v_vals[k]), seed, float(u_vals[k]), 1.0 if is_lamp else 0.0)
+    return col
+
+
 def glow_vertex(o):
     """the per-vertex inputs of a light on the map that is not an engine bell (shared bake_engine_glow calls this): colour
     attribute ps_glow R the height up a spire (0 its root, 1 its tip), G the light's own random, B the place out along a fin (0
-    at the spire's column, 1 at the fin's edge); float attribute ps_kind 1 a
-    radiator spire's fins, 2 a gun bore, turret lens or turret radiator fin"""
+    at the spire's column, 1 at the fin's edge); for sun_window: R pane v_local (0 sill, 1 visor), G per-pane lighting seed,
+    B pane u_local (0..1 across each pane), A lamp mode (1 Hearth approach lamp, 0 flank viewport); float attribute ps_kind
+    1 a radiator spire's fins, 2 a gun bore, turret lens or turret radiator fin, 3 a Sunward armored window or lamp pane"""
     me = o.data
+    zone = o.get('emissive_zone') or (me.materials[0].name if me.materials and me.materials[0] is not None else '')
+    has_uv = bool(o.get('sun_window_uv')) and me.color_attributes.get('ps_glow') is not None
     # every attribute is made first and only then looked up again by name and written in one call each (adding an attribute
     # moves the mesh's attribute storage; a handle taken before it crashed Blender 4.5 on Ryan's PC, issue 642)
     if me.color_attributes.get('ps_glow') is None: me.color_attributes.new('ps_glow', 'FLOAT_COLOR', 'POINT')
     if me.attributes.get('ps_kind') is None: me.attributes.new('ps_kind', 'FLOAT', 'POINT')
+    n = len(me.vertices)
+    if zone == 'sun_window':
+        if o.get('ps_close') is None: o['ps_close'] = 'window'
+        if not has_uv or len(me.color_attributes['ps_glow'].data) != n:
+            col = _fallback_sun_window_ps_glow(o)
+            me.color_attributes['ps_glow'].data.foreach_set('color', col.ravel())
+        me.attributes['ps_kind'].data.foreach_set('value', np.full(n, 3.0, np.float32))
+        return
     rnd = (sum(ord(c) for c in o.name) * 0.61803) % 1.0
-    n = len(me.vertices); col = np.zeros((n, 4), np.float32); col[:, 1] = rnd
+    col = np.zeros((n, 4), np.float32); col[:, 1] = rnd
     spire = o.get('part_kind') == 'radiator'
     if spire:
         W = np.array([tuple(o.matrix_world @ v.co) for v in me.vertices], np.float32)
@@ -502,10 +602,13 @@ def _ramp_to(col, peak, stops):
 # the bell throat (factions.md: big bells, ember orange, deep-set): the shared throat drawing (shared/paint_stack._throat_glow,
 # the Hullbreakers' hot core on the axis, the plug hottest, hot spots, soot streaks, the lining dark toward the lip, each engine
 # its own), in the game's Sunward engine colour, its top held to BELL_PEAK
-ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=(), extra_zones=('embar',), res_frac=.5,
+ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=(), extra_zones=('embar', 'sun_window'), res_frac=.5,
                    core_reach=(.70, 1.6), lining_gain=.60, lining_falloff=2.0, hotspot_scale=700.0, hotspot=(.56, .70),
                    hotspot_gain=.30, streaks=14.0, soot=(.52, .70), soot_gain=.45, bright=(.70, 1.10), hue_shift=.20, strength=1.0,
-                   base=(.02, .012, .008))
+                   base=(.02, .012, .008),
+                   hull_base=SUN_WINDOW_GLASS['base'], hull_rough=SUN_WINDOW_GLASS['rough'],
+                   hull_spec=SUN_WINDOW_GLASS['spec'], hull_coat=SUN_WINDOW_GLASS['coat'],
+                   hull_coat_rough=SUN_WINDOW_GLASS['coat_rough'])
 # Ryan, Nov 20 2026 on the Warden ("fix ember glow"): the light is the spire's heat core, lit the full height under the iron ribs
 # (parts.radiator glow='slats'), so the root keeps .45 of the tip and the old fore-and-aft bar stripes are only a faint
 # unevenness, never dark gaps across the core.
@@ -522,8 +625,144 @@ def node_sep(nt, vec, H):
     n = H['node'](nt, 'ShaderNodeSeparateXYZ'); nt.links.new(vec, n.inputs[0]); return n.outputs[0]
 
 
+def sun_window_nodes(nt, r, e, d, a, tc, H):
+    """Layered recessed armored warship glass shader (ps_kind = 3.0), scale-independent in pane-local (r=v, e=seed, d=u, a=lamp).
+    Shared verbatim by Stage 5 bake_engine_glow and warm_shell preview PBR so close-up proofs match Godot bakes 1:1."""
+    node, math_, ramp = H['node'], H['math_'], H['ramp']
+
+    # Pane edge distances: 0 at center, 1 right against iron mullions / embrasure jambs / sill / visor.
+    edge_u = math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', d, 2.0), 1.0))
+    edge_v = math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', r, 2.0), 1.0))
+
+    # Scale-independent interior atmosphere & horizontal deck/console shadow variation in pane-local coordinates.
+    pvec = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', d, 2.8), math_(nt, 'MULTIPLY', e, 17.3)), pvec.inputs[0])
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', r, 2.2), math_(nt, 'MULTIPLY', e, 29.7)), pvec.inputs[1])
+    nt.links.new(math_(nt, 'MULTIPLY', e, 13.1), pvec.inputs[2])
+    n_soft = H['noise'](pvec.outputs[0], 2.6, 3, .55)
+
+    bvec = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', d, 1.4), math_(nt, 'MULTIPLY', e, 11.7)), bvec.inputs[0])
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', r, 4.6), math_(nt, 'MULTIPLY', e, 7.3)), bvec.inputs[1])
+    nt.links.new(math_(nt, 'MULTIPLY', e, 19.3), bvec.inputs[2])
+    n_bar = H['noise'](bvec.outputs[0], 2.2, 2, .45)
+
+    # --- Mode 1: Flank 3-pane armored viewports (a < 0.5) ---
+    # Vertical lighting: darkened top tucked under cantilevered bronze blast visor overhang (r > 0.74), glowing warm
+    # upper-mid interior light band peeking cleanly beneath the transom bar (r ~ 0.44..0.62), falling through honey-amber
+    # into smoldering copper-bronze and deep deck shadow along the lower sill (r -> 0).
+    rise = ramp(nt, r, .04, .56)
+    visor_shade = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', ramp(nt, r, .74, .99), .68))
+    v_env = math_(nt, 'MULTIPLY', math_(nt, 'ADD', .14, math_(nt, 'MULTIPLY', rise, .86)), visor_shade)
+
+    # Deterministic per-pane off-center interior overhead sconce / deck lamp pool.
+    e_u = math_(nt, 'FRACT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', e, 3.73), .19))
+    e_v = math_(nt, 'FRACT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', e, 5.17), .31))
+    u_hot = math_(nt, 'ADD', .28, math_(nt, 'MULTIPLY', e_u, .44))
+    r_hot = math_(nt, 'ADD', .46, math_(nt, 'MULTIPLY', e_v, .16))
+    du_h = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', d, u_hot), 1.45)
+    dv_h = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', r, r_hot), 1.85)
+    dist_h = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', du_h, du_h), math_(nt, 'MULTIPLY', dv_h, dv_h)))
+    hotspot = math_(nt, 'SUBTRACT', 1.0, ramp(nt, dist_h, .08, .88))
+
+    # Deep recess mullion/jamb vignette and tight 4-corner pocket shadow.
+    jamb_vig = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', ramp(nt, edge_u, .45, 1.0), .58))
+    eu2 = math_(nt, 'MULTIPLY', edge_u, edge_u)
+    ev2 = math_(nt, 'MULTIPLY', edge_v, edge_v)
+    corner_vig = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', eu2, ev2), .35))
+
+    # Subtle lower-deck console/bulkhead shadow bar and interior atmospheric depth so glass feels deeply inhabited.
+    low_band = math_(nt, 'SUBTRACT', 1.0, ramp(nt, r, .16, .38))
+    console_dip = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', low_band, ramp(nt, n_bar, .28, .72)), .36))
+    atmo_mod = math_(nt, 'ADD', .84, math_(nt, 'MULTIPLY', ramp(nt, n_soft, .22, .78), .28))
+    interior_mod = math_(nt, 'MULTIPLY', console_dip, atmo_mod)
+
+    raw_vp = math_(nt, 'ADD', math_(nt, 'MULTIPLY', v_env, .46),
+                   math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', hotspot, visor_shade), .62))
+    raw_vp = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', raw_vp, jamb_vig),
+                   math_(nt, 'MULTIPLY', corner_vig, interior_mod))
+    tier_gain = math_(nt, 'ADD', .24, math_(nt, 'MULTIPLY', e, .94))
+    heat_vp = math_(nt, 'MULTIPLY', raw_vp, tier_gain, clamp=True)
+
+    # --- Mode 2: Hearth caged approach lamps (a > 0.5) ---
+    # Focused incandescent warm-ivory/champagne-gold filament core inside the central reflector, grading smoothly through
+    # warm gold and honey-amber reflector spill into deep copper-umber cage corners, with distinct warmth along the row.
+    e_lu = math_(nt, 'FRACT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', e, 4.31), .11))
+    u_c = math_(nt, 'ADD', .47, math_(nt, 'MULTIPLY', e_lu, .06))
+    dx_l = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', d, u_c), 1.38)
+    dy_l = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', r, .54), 1.95)
+    rad_l = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', dx_l, dx_l), math_(nt, 'MULTIPLY', dy_l, dy_l)))
+    core_l = math_(nt, 'SUBTRACT', 1.0, ramp(nt, rad_l, .05, .52))
+    bowl_l = math_(nt, 'SUBTRACT', 1.0, ramp(nt, rad_l, .18, 1.24))
+    lamp_visor = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', ramp(nt, r, .76, 1.0), .54))
+    lamp_u_edge = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', ramp(nt, edge_u, .58, 1.0), .48))
+    lamp_sill = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', ramp(nt, math_(nt, 'SUBTRACT', 1.0, r), .72, 1.0), .42))
+    flute = math_(nt, 'ADD', .94, math_(nt, 'MULTIPLY', math_(nt, 'SINE', math_(nt, 'MULTIPLY', r, 18.85)), .06))
+    lamp_gain = math_(nt, 'ADD', .72, math_(nt, 'MULTIPLY', e, .38))
+    raw_lamp = math_(nt, 'ADD', math_(nt, 'MULTIPLY', core_l, .64), math_(nt, 'MULTIPLY', bowl_l, .48))
+    raw_lamp = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', raw_lamp, lamp_visor),
+                     math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', lamp_u_edge, lamp_sill), flute))
+    heat_lamp = math_(nt, 'MULTIPLY', raw_lamp, lamp_gain, clamp=True)
+
+    is_lamp = math_(nt, 'GREATER_THAN', a, .5)
+    heat = math_(nt, 'ADD', heat_vp, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', heat_lamp, heat_vp), is_lamp), clamp=True)
+
+    cr = node(nt, 'ShaderNodeValToRGB')
+    cr.color_ramp.interpolation = 'LINEAR'
+    for idx, (pos, col) in enumerate(SUN_WINDOW_RAMP):
+        el = cr.color_ramp.elements[idx] if idx < 2 else cr.color_ramp.elements.new(pos)
+        el.position = pos
+        el.color = (*col, 1.0)
+    nt.links.new(heat, cr.inputs['Fac'])
+    return cr.outputs['Color']
+
+
+def configure_sun_window_material(mat):
+    """Build the Cycles preview material for sun_window using the exact same sun_window_nodes graph and glass finish as Stage 5."""
+    if mat is None:
+        return None
+    r209 = os.path.normpath(os.path.join(HERE, '..', '..', 'r209'))
+    if r209 not in sys.path:
+        sys.path.insert(0, r209)
+    from paint3 import node, math_, mixc, mulc, ramp
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    outn = node(nt, 'ShaderNodeOutputMaterial')
+    bs = node(nt, 'ShaderNodeBsdfPrincipled')
+    nt.links.new(bs.outputs[0], outn.inputs[0])
+    bs.inputs['Base Color'].default_value = (*SUN_WINDOW_GLASS['base'], 1.0)
+    bs.inputs['Metallic'].default_value = 0.0
+    bs.inputs['Roughness'].default_value = SUN_WINDOW_GLASS['rough']
+    if 'Specular IOR Level' in bs.inputs:
+        bs.inputs['Specular IOR Level'].default_value = SUN_WINDOW_GLASS['spec']
+    if 'Coat Weight' in bs.inputs:
+        bs.inputs['Coat Weight'].default_value = SUN_WINDOW_GLASS['coat']
+    if 'Coat Roughness' in bs.inputs:
+        bs.inputs['Coat Roughness'].default_value = SUN_WINDOW_GLASS['coat_rough']
+    at = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_glow')
+    sp = node(nt, 'ShaderNodeSeparateColor')
+    nt.links.new(at.outputs['Color'], sp.inputs[0])
+    r, e, d, a = sp.outputs[0], sp.outputs[1], sp.outputs[2], at.outputs['Alpha']
+    tc = node(nt, 'ShaderNodeTexCoord')
+
+    def noise(vec, scale, detail=3, rough=.6):
+        n = node(nt, 'ShaderNodeTexNoise')
+        n.inputs['Scale'].default_value = scale
+        n.inputs['Detail'].default_value = detail
+        n.inputs['Roughness'].default_value = rough
+        nt.links.new(vec, n.inputs['Vector'])
+        return n.outputs['Fac']
+
+    H = dict(node=node, math_=math_, ramp=ramp, mixc=mixc, mulc=mulc, noise=noise)
+    col = sun_window_nodes(nt, r, e, d, a, tc, H)
+    nt.links.new(col, bs.inputs['Emission Color'])
+    bs.inputs['Emission Strength'].default_value = ENGINE_GLOW['strength']
+    return mat
+
+
 def engine_glow_nodes(nt, r, e, d, a, tc, H):
-    """the emission colour of every light on the map (kind 0 a bell throat and lining, 1 a spire's fins, 2 a bore or lens)"""
+    """the emission colour of every light on the map (kind 0 bell throat/lining, 1 spire fins, 2 bore/lens, 3 sun_window panes)"""
     import paint_stack as PS
     math_, ramp, mixc, mulc = H['math_'], H['ramp'], H['mixc'], H['mulc']
     E = dict(ENGINE_GLOW, ramp=_ramp_to(ember_rgb(), BELL_PEAK, [(0.0, .02), (.25, .25), (.50, .55), (.75, .82), (1.0, 1.0)]))
@@ -548,9 +787,11 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     spire = mulc(nt, scol, lvl)
     # the bores and lenses: the ember mid tone at its peak, a little uneven per gun
     bore = mulc(nt, mixc(nt, _peak(lin_raw(SPIRE_MID), BORE_PEAK), _peak(lin_raw(SPIRE_MID), BORE_PEAK * .8), e), 1.0)
+    win = sun_window_nodes(nt, r, e, d, a, tc, H)
     kd = H['kind']
     out = mixc(nt, throat, spire, math_(nt, 'GREATER_THAN', kd, .5))
-    return mixc(nt, out, bore, math_(nt, 'GREATER_THAN', kd, 1.5))
+    out = mixc(nt, out, bore, math_(nt, 'GREATER_THAN', kd, 1.5))
+    return mixc(nt, out, win, math_(nt, 'GREATER_THAN', kd, 2.5))
 
 
 def emissive_audit(job_dir, cell):

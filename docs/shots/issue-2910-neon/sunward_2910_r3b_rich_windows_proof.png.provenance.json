@@ -1,0 +1,38 @@
+{
+  "source_commit": "e0037944c95ef0138b5f4c8f59401d1db597f4a0",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "sunward_2910_r3b_rich_windows_proof.png",
+  "date": "2026-12-10T13:27:58Z",
+  "sources": [
+    {
+      "source_commit": "e0037944c95ef0138b5f4c8f59401d1db597f4a0",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    492,
+    720
+  ],
+  "strip_size": [
+    492,
+    98
+  ],
+  "strip_sha256": [
+    "fd21ad8c56e72a5d933e936fa4ba69dff4e6b5cd8efa5752036d083bf38f0f3d"
+  ],
+  "stamp_template_sha256": "fd21ad8c56e72a5d933e936fa4ba69dff4e6b5cd8efa5752036d083bf38f0f3d",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAewAAABiCAYAAACS5+B8AAABtElEQVR4nO3VMRGAMADAQIoCFlYMsKIB/45AAiPN3b+CbBnndT8LADC1se2HYQPA5Na/AwCAb4YNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQABhg0AAYYNAAGGDQDL/F4mDgOpkx8nowAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "9f962f29ec08671f0f68696c922c56066b5427398cddbb38762f1fd5e9eeda99"
+}
