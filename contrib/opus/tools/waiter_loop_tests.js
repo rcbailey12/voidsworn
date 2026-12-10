@@ -631,7 +631,16 @@ function createBatchAddWorkerPool(opts = {}) {
   let poolQueue = Promise.resolve();
   let nextReqId = 0;
   let nextWorkerId = 0;
+  let poolPoisonError = null;
   const retiringWorkers = new Set();
+
+  function isChildExited(state) {
+    return Boolean(
+      state.exited
+      || state.child.exitCode != null
+      || state.child.signalCode != null
+    );
+  }
 
   function detachListeners(state) {
     if (state.child.stdout && state.onStdout) {
@@ -696,39 +705,74 @@ function createBatchAddWorkerPool(opts = {}) {
     try { if (state.child.stdout) state.child.stdout.destroy(); } catch {}
     try { if (state.child.stderr) state.child.stderr.destroy(); } catch {}
 
-    const alreadyDead = state.exited || state.child.exitCode != null || state.child.signalCode != null;
-    if (!alreadyDead) {
-      try { state.child.kill('SIGKILL'); } catch {}
+    let killResult = null;
+    let killThrew = false;
+    let killErr = null;
+    if (!isChildExited(state)) {
+      try {
+        killResult = state.child.kill('SIGKILL');
+      } catch (kErr) {
+        killThrew = true;
+        killErr = kErr;
+      }
     }
 
-    const canWaitExit = !state.exited
-      && state.child.exitCode == null
-      && state.child.signalCode == null
-      && state.child.pid !== undefined;
-
-    const waitForTermination = canWaitExit
-      ? new Promise((resolve) => {
-          const grace = setTimeout(resolve, retireGraceMs);
-          state.exitPromise.then(() => {
+    const waitForTermination = isChildExited(state)
+      ? Promise.resolve({ confirmed: true, poisonErr: null })
+      : new Promise((resolve) => {
+          let settled = false;
+          const finish = (confirmed) => {
+            if (settled) return;
+            settled = true;
             clearTimeout(grace);
-            resolve();
+            if (confirmed) {
+              resolve({ confirmed: true, poisonErr: null });
+              return;
+            }
+            const killDetail = killThrew
+              ? `kill threw: ${killErr && killErr.message ? killErr.message : String(killErr)}`
+              : (killResult === false ? 'kill returned false' : 'child did not emit exit/close');
+            const poisonErr = new Error(
+              `batch_add_worker retirement failed: child exit not confirmed within ${retireGraceMs} ms (worker #${state.id}, pid=${state.child.pid}, ${killDetail})`
+            );
+            poisonErr.code = 'ERETIREFAIL';
+            resolve({ confirmed: false, poisonErr });
+          };
+          const grace = setTimeout(() => {
+            finish(isChildExited(state));
+          }, retireGraceMs);
+          state.exitPromise.then(() => {
+            finish(true);
           });
-        })
-      : Promise.resolve();
+        });
 
     const finalErr = err || new Error('batch_add_worker retired');
-    const p = waitForTermination.then(() => {
+    const p = waitForTermination.then((res) => {
+      if (!res.confirmed && !poolPoisonError) {
+        poolPoisonError = res.poisonErr;
+      }
       if (pendingRejectReady) pendingRejectReady(finalErr);
       if (pendingReq) pendingReq.reject(finalErr);
+      if (!res.confirmed) {
+        throw res.poisonErr;
+      }
     });
 
     state.retirePromise = p;
     retiringWorkers.add(p);
-    p.finally(() => { retiringWorkers.delete(p); });
+    // Keep p itself rejected for callers awaiting retirement, while preventing unhandledRejection
+    // when retireWorker is invoked from timer or event callbacks.
+    p.then(
+      () => { retiringWorkers.delete(p); },
+      () => { retiringWorkers.delete(p); }
+    );
     return p;
   }
 
   function ensureWorker() {
+    if (poolPoisonError) {
+      return Promise.reject(poolPoisonError);
+    }
     if (batchWorker && !batchWorker.retired && !batchWorker.closed) {
       return batchWorker.readyPromise;
     }
@@ -771,6 +815,9 @@ function createBatchAddWorkerPool(opts = {}) {
     };
     child.once('exit', (code, signal) => markExited(code, signal));
     child.once('close', (code, signal) => markExited(code, signal));
+    child.once('error', () => {
+      if (child.pid === undefined) markExited(null, null);
+    });
 
     state.readyPromise = new Promise((resolve, reject) => {
       state.resolveReady = resolve;
@@ -909,15 +956,43 @@ function createBatchAddWorkerPool(opts = {}) {
 
   function request(targetRoot, specPaths, nowUtc = '', reqOpts = {}) {
     const runOne = async () => {
+      if (poolPoisonError) {
+        throw poolPoisonError;
+      }
       if (retiringWorkers.size > 0) {
-        await Promise.allSettled(Array.from(retiringWorkers));
+        const settled = await Promise.allSettled(Array.from(retiringWorkers));
+        if (poolPoisonError) {
+          throw poolPoisonError;
+        }
+        const failedRetire = settled.find(r => r.status === 'rejected');
+        if (failedRetire) {
+          if (!poolPoisonError) poolPoisonError = failedRetire.reason;
+          throw poolPoisonError;
+        }
+      }
+      if (poolPoisonError) {
+        throw poolPoisonError;
       }
       let state = await ensureWorker();
       if (state.retired || state.closed) {
         if (retiringWorkers.size > 0) {
-          await Promise.allSettled(Array.from(retiringWorkers));
+          const settled = await Promise.allSettled(Array.from(retiringWorkers));
+          if (poolPoisonError) {
+            throw poolPoisonError;
+          }
+          const failedRetire = settled.find(r => r.status === 'rejected');
+          if (failedRetire) {
+            if (!poolPoisonError) poolPoisonError = failedRetire.reason;
+            throw poolPoisonError;
+          }
+        }
+        if (poolPoisonError) {
+          throw poolPoisonError;
         }
         state = await ensureWorker();
+      }
+      if (poolPoisonError) {
+        throw poolPoisonError;
       }
       return sendOnWorker(state, targetRoot, specPaths, nowUtc, reqOpts);
     };
@@ -4835,6 +4910,8 @@ try {
       s.pulls['9601'] = { _error: 'simulated transient gh 503 for relaying waiter A' };
       s.pulls['9620'] = { state: 'open', merged: false, merged_at: null };
       s.pulls['9621'] = { _error: 'simulated transient gh 503 for adopting waiter A1 optional look' };
+      s.t3Status = 'running';
+      s.t3ActiveRunId = 'run_active_1f';
       s.relayPushSha = relayShaA;
       s.relayBranches['pc-out-r3l-codex1-a'] = relayShaA;
       s.relayBranches['pc-out-r3l-codex1-b'] = relayShaB;
@@ -4842,10 +4919,14 @@ try {
       s.relayBranches['pc-out-inv-a1'] = relayShaA;
       s.relayBranches['pc-out-inv-a2'] = relayShaA;
       s.relayBranches['pc-out-inv-a3'] = relayShaA;
+      s.relayBranches['pc-out-inv-a5'] = relayShaA;
+      s.relayBranches['pc-out-inv-a6'] = relayShaA;
       s.relayBranches['pc-out-inv-b1'] = relayShaB;
       s.relayBranches['pc-out-inv-b2'] = relayShaB;
       s.relayBranches['pc-out-inv-b3'] = relayShaB;
       s.relayBranches['pc-out-inv-b4'] = relayShaB;
+      s.relayBranches['pc-out-inv-b5'] = relayShaB;
+      s.relayBranches['pc-out-inv-b6'] = relayShaB;
     });
 
     const pendLegacyPath = path.join(fx1.queueDir, 'q_leg_pend.bat');
@@ -4989,6 +5070,14 @@ try {
     const inv4Fail = path.join(fx1.queueDir, 'failed', 'q_inv_4.bat');
     fs.writeFileSync(inv4Run, '@echo off\r\nrem untagged running bat for A4 failed receipt\r\nexit /b 1\r\n', 'ascii');
 
+    const inv5Run = path.join(fx1.queueDir, 'running', 'q_inv_5.bat');
+    const inv5Done = path.join(fx1.queueDir, 'done', 'q_inv_5.bat');
+    fs.writeFileSync(inv5Run, '@echo off\r\nrem untagged running bat for A5 looking->expired\r\nexit /b 0\r\n', 'ascii');
+
+    const inv6Run = path.join(fx1.queueDir, 'running', 'q_inv_6.bat');
+    const inv6Done = path.join(fx1.queueDir, 'done', 'q_inv_6.bat');
+    fs.writeFileSync(inv6Run, '@echo off\r\nrem untagged running bat for A6 looking->cancelled\r\nexit /b 0\r\n', 'ascii');
+
     const mkInvAdoptSpec = (id, label, batName, jobDir, prNum, relayObj, lookObj) => {
       const sp = path.join(fx1.dir, `sp_${id}.json`);
       const body = {
@@ -5029,8 +5118,18 @@ try {
       { enabled: false },
       null
     );
+    const spInvA5 = mkInvAdoptSpec(
+      'w_inv_a5', 'WINVA5', 'q_inv_5.bat', 'opus_inv_a5', 9620,
+      { enabled: true, tag: 'pc-out-inv-a5', mode: 'results' },
+      { enabled: true, pass_only: true, branch: 'neon/inv-a5-look', brief: 'expires via look_ttl_hours', look_ttl_hours: 0.05 }
+    );
+    const spInvA6 = mkInvAdoptSpec(
+      'w_inv_a6', 'WINVA6', 'q_inv_6.bat', 'opus_inv_a6', 9620,
+      { enabled: true, tag: 'pc-out-inv-a6', mode: 'results' },
+      { enabled: true, pass_only: true, branch: 'neon/inv-a6-look', brief: 'cancelled by operator while looking', look_ttl_hours: 4 }
+    );
 
-    const addBatch26 = await fx1.addSpecsBatch([spPendA, spPendB, spRunA, spRunB, spCodexB, spCodexA, spConsB, spConsA, spInvA1, spInvA3, spInvA4], t0Iso);
+    const addBatch26 = await fx1.addSpecsBatch([spPendA, spPendB, spRunA, spRunB, spCodexB, spCodexA, spConsB, spConsA, spInvA1, spInvA3, spInvA4, spInvA5, spInvA6], t0Iso);
     assert.equal(addBatch26.status, 0, addBatch26.out);
 
     // Tick 1:
@@ -5066,14 +5165,14 @@ try {
     assert.equal(m1.get('w_cons_a').state, 'done', '1c Tick 1: relaying A finishes cleanly to terminal done');
     assert.equal(m1.get('w_cons_a').result.relay_sha, relayShaA);
 
-    for (const aid of ['w_inv_a1', 'w_inv_a3', 'w_inv_a4']) {
+    for (const aid of ['w_inv_a1', 'w_inv_a3', 'w_inv_a4', 'w_inv_a5', 'w_inv_a6']) {
       assert.equal(m1.get(aid).state, 'queued', `1e Tick 0: ${aid} must lock-adopt running bat into queued`);
       assert.equal(m1.get(aid).queue.adopted_existing, true, `1e Tick 0: ${aid} must persist adopted_existing=true`);
     }
 
-    // Prepare 1e Tick 1 on fx1: switch A1's PR to 9621 (transient 503), write bound attempts for A1..A4 and B1..B4,
-    // batch-register non-adopting B1/B3/B4 + reverse-order B2 (before collecting A2, even with crafted phase_claimed='relaying'!),
-    // and move A1/A3/A4 running bats into done/ and failed/ (all untagged!).
+    // Prepare 1e/1f Tick 1 on fx1: switch A1's PR to 9621 (transient 503), write bound attempts for A1..A6 and B1..B6,
+    // batch-register non-adopting B1/B3/B4/B5/B6 + reverse-order B2 (before collecting A2, even with crafted phase_claimed='relaying'!),
+    // and move A1/A3/A4/A5/A6 running bats into done/ and failed/ (all untagged!).
     const reg1Obj = fx1.readRegistry();
     reg1Obj.waiters.find(w => w.id === 'w_inv_a1').pr_number = 9621;
     fs.writeFileSync(path.join(fx1.board, 'waiters.json'), JSON.stringify(reg1Obj, null, 2) + '\r\n', 'utf8');
@@ -5082,11 +5181,15 @@ try {
     mkBoundAttempt1e('opus_inv_a2', 'w_inv_a2', pinA, 'done PASS');
     mkBoundAttempt1e('opus_inv_a3', 'w_inv_a3', pinA, 'done PASS');
     mkBoundAttempt1e('opus_inv_a4', 'w_inv_a4', pinA, 'done FAILED');
+    mkBoundAttempt1e('opus_inv_a5', 'w_inv_a5', pinA, 'done PASS');
+    mkBoundAttempt1e('opus_inv_a6', 'w_inv_a6', pinA, 'done PASS');
 
     const outInvB1 = mkBoundAttempt1e('opus_inv_b1', 'w_inv_b1', pinB, 'done PASS');
     const outInvB2 = mkBoundAttempt1e('opus_inv_b2', 'w_inv_b2', pinB, 'done PASS');
     const outInvB3 = mkBoundAttempt1e('opus_inv_b3', 'w_inv_b3', pinB, 'done PASS');
     const outInvB4 = mkBoundAttempt1e('opus_inv_b4', 'w_inv_b4', pinB, 'done PASS');
+    const outInvB5 = mkBoundAttempt1e('opus_inv_b5', 'w_inv_b5', pinB, 'done PASS');
+    const outInvB6 = mkBoundAttempt1e('opus_inv_b6', 'w_inv_b6', pinB, 'done PASS');
 
     const mkDirectRelayingSpec1e = (id, label, batName, jobDir, outDir, tag, extraFields) => {
       const sp = path.join(fx1.dir, `sp_${id}.json`);
@@ -5113,6 +5216,8 @@ try {
     const spInvB1 = mkDirectRelayingSpec1e('w_inv_b1', 'WINVB1', 'q_inv_1.bat', 'opus_inv_b1', outInvB1, 'pc-out-inv-b1');
     const spInvB3 = mkDirectRelayingSpec1e('w_inv_b3', 'WINVB3', 'q_inv_3.bat', 'opus_inv_b3', outInvB3, 'pc-out-inv-b3');
     const spInvB4 = mkDirectRelayingSpec1e('w_inv_b4', 'WINVB4', 'q_inv_4.bat', 'opus_inv_b4', outInvB4, 'pc-out-inv-b4');
+    const spInvB5 = mkDirectRelayingSpec1e('w_inv_b5', 'WINVB5', 'q_inv_5.bat', 'opus_inv_b5', outInvB5, 'pc-out-inv-b5');
+    const spInvB6 = mkDirectRelayingSpec1e('w_inv_b6', 'WINVB6', 'q_inv_6.bat', 'opus_inv_b6', outInvB6, 'pc-out-inv-b6');
 
     const inv2Done = path.join(fx1.queueDir, 'done', 'q_inv_2.bat');
     fs.writeFileSync(inv2Done, '@echo off\r\nrem untagged done receipt for collecting waiter A2\r\nexit /b 0\r\n', 'ascii');
@@ -5141,12 +5246,14 @@ try {
       look: { enabled: true, pass_only: true, branch: 'neon/inv-a2-look', brief: 'skipped in collecting' },
     }), 'utf8');
 
-    const addBatch1eRelay = await fx1.addSpecsBatch([spInvB1, spInvB3, spInvB4, spInvB2, spInvA2], t0Iso);
+    const addBatch1eRelay = await fx1.addSpecsBatch([spInvB1, spInvB3, spInvB4, spInvB5, spInvB6, spInvB2, spInvA2], t0Iso);
     assert.equal(addBatch1eRelay.status, 0, addBatch1eRelay.out);
 
     fs.renameSync(inv1Run, inv1Done);
     fs.renameSync(inv3Run, inv3Done);
     fs.renameSync(inv4Run, inv4Fail);
+    fs.renameSync(inv5Run, inv5Done);
+    fs.renameSync(inv6Run, inv6Done);
 
     // Tick 2:
     // - 1a/1b: close PR 9601 so w_codex1_a finishes terminal done; B waiters for 1a STILL hold while live bats remain.
@@ -5190,12 +5297,37 @@ try {
     assert.equal(m1.get('w_inv_b4').state, 'relaying', '1e-4 Tick 1: non-adopting B4 MUST hold and NOT consume A4 untagged failed/ receipt');
     assert.equal(m1.get('w_inv_b4').result.relay_sha, '');
 
+    // 1f Tick 1 (Codex sol R5): A5 and A6 relay untagged receipts and enter looking; competing B5 and B6 hold.
+    const a5Sig = m1.get('w_inv_a5').result.finished_queue_bat_sig;
+    const a6Sig = m1.get('w_inv_a6').result.finished_queue_bat_sig;
+    assert.equal(m1.get('w_inv_a5').state, 'looking', '1f-exp Tick 1: adopting A5 must relay and enter looking');
+    assert.equal(m1.get('w_inv_a5').result.relay_sha, relayShaA);
+    assert.ok(a5Sig, '1f-exp Tick 1: A5 must record consumed receipt fingerprint');
+    assert.equal(m1.get('w_inv_b5').state, 'relaying', '1f-exp Tick 1: competing B5 MUST hold while A5 is looking');
+    assert.equal(m1.get('w_inv_b5').result.relay_sha, '');
+    assert.equal(m1.get('w_inv_b5').result.finished_queue_bat, '');
+
+    assert.equal(m1.get('w_inv_a6').state, 'looking', '1f-can Tick 1: adopting A6 must relay and enter looking');
+    assert.equal(m1.get('w_inv_a6').result.relay_sha, relayShaA);
+    assert.ok(a6Sig, '1f-can Tick 1: A6 must record consumed receipt fingerprint');
+    assert.equal(m1.get('w_inv_b6').state, 'relaying', '1f-can Tick 1: competing B6 MUST hold while A6 is looking');
+    assert.equal(m1.get('w_inv_b6').result.relay_sha, '');
+    assert.equal(m1.get('w_inv_b6').result.finished_queue_bat, '');
+
     const invRelaysT1 = fx1.readRelayCalls().map(c => c.job || c.branch);
-    assert.equal(invRelaysT1.some(j => j.startsWith('inv-b')), false, '1e Tick 1: ZERO non-adopting B waiters may relay: ' + JSON.stringify(invRelaysT1));
+    assert.equal(invRelaysT1.some(j => j.startsWith('inv-b')), false, '1e/1f Tick 1: ZERO non-adopting B waiters may relay: ' + JSON.stringify(invRelaysT1));
+
+    // Cancel A6 while it is in looking (looking -> cancelled) before Tick 3.
+    const cancelA6 = await fx1.runWaiter(['-Cancel', 'w_inv_a6', '-NowUtc', '2026-12-10T01:17:00Z']);
+    assert.equal(cancelA6.status, 0, cancelA6.out);
+    const a6AfterCancel = fx1.readRegistry().waiters.find(w => w.id === 'w_inv_a6');
+    assert.equal(a6AfterCancel.state, 'cancelled', '1f-can: -Cancel must transition A6 from looking -> cancelled');
+    assert.equal(a6AfterCancel.result.finished_queue_bat_sig, a6Sig, '1f-can: cancelled A6 must retain finished_queue_bat_sig');
 
     // Tick 3:
     // - 1b: A is now terminal done -> B adopts the still-running untagged bat (queued, adopted_existing=true), even though the older untagged done/ receipt is still sitting in queue/done/.
-    // - 1e Tick 2: close PR 9621 so A1 finishes terminal done; verify all four B waiters STILL hold while A's consumed receipts remain untouched.
+    // - 1e Tick 2: close PR 9621 so A1 finishes terminal done; verify all B waiters STILL hold while A's consumed receipts remain untouched.
+    // - 1f Tick 2: A5 transitions looking -> expired (01:20:00Z >= 01:15:00Z + 0.05h) and A6 is already cancelled; B5 and B6 MUST still hold while fingerprints are unchanged.
     fx1.updateState(s => {
       s.pulls['9621'] = { state: 'closed', merged: false, merged_at: null };
     });
@@ -5209,25 +5341,37 @@ try {
     assert.equal(m1.get('w_inv_a1').state, 'done', '1e-1 Tick 2: adopting A1 reaches terminal done cleanly');
     assert.equal(m1.get('w_inv_a1').result.relay_sha, relayShaA);
     assert.equal(m1.get('w_inv_a1').result.look_skipped, true);
-    for (const bid of ['w_inv_b1', 'w_inv_b2', 'w_inv_b3', 'w_inv_b4']) {
-      assert.equal(m1.get(bid).state, 'relaying', `1e Tick 2: ${bid} must STILL hold on A's untouched consumed receipt after A reaches terminal state`);
-      assert.equal(m1.get(bid).result.relay_sha, '', `1e Tick 2: ${bid} must have empty relay_sha`);
+    assert.equal(m1.get('w_inv_a5').state, 'expired', '1f-exp Tick 2: A5 must transition looking -> expired when look_ttl_hours elapses');
+    assert.equal(m1.get('w_inv_a5').result.finished_queue_bat_sig, a5Sig, '1f-exp Tick 2: expired A5 must retain finished_queue_bat_sig');
+    assert.equal(m1.get('w_inv_a6').state, 'cancelled', '1f-can Tick 2: A6 stays cancelled');
+    assert.equal(m1.get('w_inv_a6').result.finished_queue_bat_sig, a6Sig, '1f-can Tick 2: cancelled A6 must retain finished_queue_bat_sig');
+    for (const bid of ['w_inv_b1', 'w_inv_b2', 'w_inv_b3', 'w_inv_b4', 'w_inv_b5', 'w_inv_b6']) {
+      assert.equal(m1.get(bid).state, 'relaying', `1e/1f Tick 2: ${bid} must STILL hold on A's untouched consumed receipt after A reaches terminal state`);
+      assert.equal(m1.get(bid).result.relay_sha, '', `1e/1f Tick 2: ${bid} must have empty relay_sha`);
     }
     const invRelaysT2 = fx1.readRelayCalls().map(c => c.job || c.branch);
-    assert.equal(invRelaysT2.some(j => j.startsWith('inv-b')), false, '1e Tick 2: ZERO B waiters may relay on A consumed receipts: ' + JSON.stringify(invRelaysT2));
+    assert.equal(invRelaysT2.some(j => j.startsWith('inv-b')), false, '1e/1f Tick 2: ZERO B waiters may relay on A consumed receipts: ' + JSON.stringify(invRelaysT2));
 
     // Tick 4: B is now in queued while BOTH running/q_codex1_shared.bat AND pre-existing done/q_codex1_shared.bat exist.
     // B MUST NOT consume the pre-existing done/ receipt while its adopted running bat is still in queue/running/!
+    // Also verify B5 (after A5 expired) and B6 (after A6 cancelled) STILL hold on a subsequent tick while their on-disk receipts remain unchanged.
     const t4 = await fx1.runWaiter(['-Once', '-NowUtc', '2026-12-10T01:25:00Z']);
     assert.equal(t4.status, 0, t4.out);
     assert.match(t4.stdout, /errors=0/);
     m1 = new Map(fx1.readRegistry().waiters.map(w => [w.id, w]));
     assert.equal(m1.get('w_codex1_b').state, 'queued', '1b Tick 4: adopted B must wait while live bat is still in queue/running/ and NEVER consume pre-existing done/ receipt');
     assert.equal(fs.existsSync(codexRunPath), true);
+    for (const bid of ['w_inv_b5', 'w_inv_b6']) {
+      assert.equal(m1.get(bid).state, 'relaying', `1f Tick 4: ${bid} must STILL hold on subsequent tick while unchanged receipt matches expired/cancelled owner`);
+      assert.equal(m1.get(bid).result.relay_sha, '', `1f Tick 4: ${bid} must still have empty relay_sha`);
+    }
+    const invRelaysT4 = fx1.readRelayCalls().map(c => c.job || c.branch);
+    assert.equal(invRelaysT4.some(j => j.startsWith('inv-b')), false, '1f Tick 4: ZERO B waiters may relay before receipt replacement: ' + JSON.stringify(invRelaysT4));
 
     // Tick 5:
     // - 1b: Running bat actually finishes (replaces done/ receipt) and writes B's bound attempt for pinB -> B completes done!
-    // - 1e Tick 3: once A1 is terminal done AND a fresh receipt replaces queue/done/q_inv_1.bat, B1 completes cleanly while B2/B3/B4 still hold on A2/A3/A4's untouched receipts!
+    // - 1e/1f Tick 3: once A1/A5/A6 are terminal (done/expired/cancelled) AND fresh receipts replace done/q_inv_{1,5,6}.bat,
+    //   B1, B5, and B6 complete cleanly while B2/B3/B4 still hold on A2/A3/A4's untouched receipts!
     const dirCodexB = path.join(fx1.vt, 'opus_codex1_b');
     const outCodexB = path.join(dirCodexB, 'out_20261210_012800_1');
     fs.mkdirSync(outCodexB, { recursive: true });
@@ -5237,6 +5381,8 @@ try {
     fs.unlinkSync(codexDonePath);
     fs.renameSync(codexRunPath, codexDonePath);
     fs.writeFileSync(inv1Done, '@echo off\r\nrem fresh receipt for B1 after A1 terminal\r\nexit /b 0\r\n', 'ascii');
+    fs.writeFileSync(inv5Done, '@echo off\r\nrem fresh receipt for B5 after A5 expired\r\nexit /b 0\r\n', 'ascii');
+    fs.writeFileSync(inv6Done, '@echo off\r\nrem fresh receipt for B6 after A6 cancelled\r\nexit /b 0\r\n', 'ascii');
     fx1.updateState(s => {
       s.relayPushSha = relayShaB;
     });
@@ -5249,6 +5395,10 @@ try {
 
     assert.equal(m1.get('w_inv_b1').state, 'done', '1e-1 Tick 3: once A1 is terminal and a fresh receipt replaces done/, B1 completes cleanly');
     assert.equal(m1.get('w_inv_b1').result.relay_sha, relayShaB);
+    assert.equal(m1.get('w_inv_b5').state, 'done', '1f-exp Tick 3: once done/q_inv_5.bat is replaced with a new fingerprint after A5 expired, B5 completes cleanly');
+    assert.equal(m1.get('w_inv_b5').result.relay_sha, relayShaB);
+    assert.equal(m1.get('w_inv_b6').state, 'done', '1f-can Tick 3: once done/q_inv_6.bat is replaced with a new fingerprint after A6 cancelled, B6 completes cleanly');
+    assert.equal(m1.get('w_inv_b6').result.relay_sha, relayShaB);
     for (const bid of ['w_inv_b2', 'w_inv_b3', 'w_inv_b4']) {
       assert.equal(m1.get(bid).state, 'relaying', `1e Tick 3: ${bid} must still hold on untouched consumed receipt`);
       assert.equal(m1.get(bid).result.relay_sha, '');
@@ -5903,6 +6053,85 @@ process.stdin.on('end', () => process.exit(0));
     assert.equal(psOk3.status, 0, psOk3.out);
     const psJson3 = JSON.parse(psOk3.stdout);
     assert.equal(psJson3.reqId > psJson2.reqId, true, '4: real PS worker must stay healthy after normal spec error');
+
+    // ---- 5. Deterministic in-memory child regression (Codex sol R5): unconfirmed retirement fails queued & later requests closed with zero replacement spawn ----
+    for (const tc of [
+      { name: 'kill_returns_false', killBehavior: 'false', expectDetail: /kill returned false/i },
+      { name: 'kill_throws', killBehavior: 'throw', expectDetail: /EPERM simulated/i },
+    ]) {
+      let spawnCount = 0;
+      let killCalls = 0;
+      const spawnedFakes = [];
+      const poolUnconf = createBatchAddWorkerPool({
+        readyTimeoutMs: 5000,
+        requestTimeoutMs: 5000,
+        retireGraceMs: 60,
+        spawnWorker: () => {
+          spawnCount++;
+          const fake = new EventEmitter();
+          fake.pid = 95000 + spawnCount;
+          fake.exitCode = null;
+          fake.signalCode = null;
+          fake.killed = false;
+          fake.stdin = new PassThrough();
+          fake.stdout = new PassThrough();
+          fake.stderr = new PassThrough();
+          fake.received = [];
+          fake.kill = () => {
+            killCalls++;
+            if (tc.killBehavior === 'throw') {
+              throw new Error('EPERM simulated');
+            }
+            return false;
+          };
+          let inBuf = '';
+          fake.stdin.setEncoding('utf8');
+          fake.stdin.on('data', (chunk) => {
+            inBuf += chunk;
+            let nl;
+            while ((nl = inBuf.indexOf('\n')) !== -1) {
+              const line = inBuf.slice(0, nl).replace(/\r$/, '');
+              inBuf = inBuf.slice(nl + 1);
+              if (!line.trim()) continue;
+              fake.received.push(JSON.parse(line));
+              // Deliberately never reply and never emit exit/close.
+            }
+          });
+          setImmediate(() => {
+            fake.stdout.write('__BATCH_ADD_READY__\n');
+          });
+          spawnedFakes.push(fake);
+          return fake;
+        },
+      });
+      try {
+        const pA5 = poolUnconf.request('unconfirmed_A', ['a.json'], '', { timeoutMs: 30 });
+        const pB5 = poolUnconf.request('queued_B', ['b.json'], '', { timeoutMs: 5000 });
+        const [resA5, resB5] = await Promise.allSettled([pA5, pB5]);
+
+        assert.equal(resA5.status, 'rejected', `5 (${tc.name}): timed-out request A must reject`);
+        assert.equal(resA5.reason && resA5.reason.code, 'ETIMEDOUT', `5 (${tc.name}): request A must reject with ETIMEDOUT`);
+        assert.match(String(resA5.reason && resA5.reason.message), /timed out/i);
+
+        assert.equal(resB5.status, 'rejected', `5 (${tc.name}): queued request B must reject fail-closed when retired worker exit is unconfirmed`);
+        assert.equal(resB5.reason && resB5.reason.code, 'ERETIREFAIL', `5 (${tc.name}): queued request B must reject with ERETIREFAIL`);
+        assert.match(String(resB5.reason && resB5.reason.message), /retirement failed: child exit not confirmed/i);
+        assert.match(String(resB5.reason && resB5.reason.message), tc.expectDetail);
+        assert.equal(spawnCount, 1, `5 (${tc.name}): ZERO replacement worker may spawn when retired worker termination is unconfirmed`);
+        assert.equal(killCalls, 1, `5 (${tc.name}): kill() must be attempted once on stalled worker`);
+        assert.equal(spawnedFakes[0].received.length, 1);
+        assert.equal(spawnedFakes[0].received[0].root, 'unconfirmed_A');
+
+        // Subsequent requests on the poisoned pool must also reject fail-closed with zero replacement spawn.
+        const [resC5] = await Promise.allSettled([poolUnconf.request('subsequent_C', ['c.json'], '', { timeoutMs: 5000 })]);
+        assert.equal(resC5.status, 'rejected', `5 (${tc.name}): subsequent request C on poisoned pool must reject fail-closed`);
+        assert.equal(resC5.reason && resC5.reason.code, 'ERETIREFAIL');
+        assert.match(String(resC5.reason && resC5.reason.message), /retirement failed: child exit not confirmed/i);
+        assert.equal(spawnCount, 1, `5 (${tc.name}): subsequent request C must still spawn ZERO replacement worker`);
+      } finally {
+        await poolUnconf.close();
+      }
+    }
   }, 1);
   ({ passed, failed } = await runRegisteredTests());
 } finally {
