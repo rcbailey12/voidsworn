@@ -21,7 +21,7 @@ const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC
 const JSM = preload("res://rules/jsm.gd")
 
 var TB: Dictionary = {}
-const ARC_USAGE_KEY := {"F": "Prow", "P": "Port broadside", "S": "Starboard broadside", "T": "Turret (all arcs)"}   # usage.fire keys, fixed per arc; ARC_NAME is display only (issue 1551)
+const ARC_USAGE_KEY := {"F": "Prow", "P": "Port broadside", "S": "Starboard broadside", "T": "Turret (all arcs)", "R": "Rear"}   # usage.fire keys, fixed per arc; ARC_NAME is display only (issue 1551)
 var WPN; var ARC_NAME; var FAC_WNAMES; var FAC_WTRAIT; var HULLS; var MOVE_RULES; var FACTIONS; var ABILITIES; var ORDERS; var MODULES; var PERKS
 var RANK_XP; var RELICS; var ADMIRALS; var SHIP_NAMES; var CAPTAINS; var MORE_SHIP_NAMES; var SECTOR_CONDS; var RARITY; var ASPECTS
 var DIRS; var PACE; var BLOCKING; var SHAPES; var BEVENTS; var ENC_ARENA; var FAC_MAP; var ENCOUNTERS; var CREW_MULT; var BOARD_MULT; var RAM_FAC

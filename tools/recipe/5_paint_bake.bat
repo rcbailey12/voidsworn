@@ -72,10 +72,29 @@ rem the outside skin's texels against the faction's floors. A FAIL fails the sta
 rem json passes a ship under its floor (tools/recipe/detail_check.py). Its one verdict line must be in log_detail.txt: the pick
 rem and publish sheets (offer_sheet.py) and the publish (publish_ship.py) refuse a job without a PASS or OPT-OUT line there.
 set "TMO_STEP=recipe 5 detail check"
-if /i not "%BAKE%"=="bake_sheet.py" (echo detail check NOT RUN: bake %BAKE% is not the paint stack, so this ship cannot be offered or published> "%JOB%\log_detail.txt" & type "%JOB%\log_detail.txt")
-if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 "%JOB%\%CELL%.blend" -P "%RC%\detail_check.py" -- "%JOB%" %CELL% "%R209_SHIP%" > "%JOB%\log_detail.txt" 2>&1
-if /i "%BAKE%"=="bake_sheet.py" if not "%ERRORLEVEL%"=="0" (findstr /c:"detail check" "%JOB%\log_detail.txt" & echo Stage 5 FAILED: the surface-detail check failed: a flat clay surface. See %JOB%\log_detail.txt & goto bad)
-if /i "%BAKE%"=="bake_sheet.py" (findstr /b /c:"PASS detail check" /c:"OPT-OUT detail check" "%JOB%\log_detail.txt" || (echo Stage 5 FAILED: the surface-detail check wrote no PASS line. See %JOB%\log_detail.txt & goto bad))
+if /i not "%BAKE%"=="bake_sheet.py" (
+  echo detail check NOT RUN: bake %BAKE% is not the paint stack, so this ship cannot be offered or published> "%JOB%\log_detail.txt"
+  type "%JOB%\log_detail.txt"
+  goto detail_done
+)
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 "%JOB%\%CELL%.blend" -P "%RC%\detail_check.py" -- "%JOB%" %CELL% "%R209_SHIP%" > "%JOB%\log_detail.txt" 2>&1
+set "DETAIL_ERR=%ERRORLEVEL%"
+if "%DETAIL_ERR%"=="0" goto detail_pass
+rem Pilot review only (R547, issue 3124). Keep the FAIL verdict so the offer and publish tools refuse the ship.
+rem A watchdog failure or a check that could not measure must still stop the stage.
+if not "%DETAIL_ERR%"=="1" goto detail_failed
+if not "%RECIPE_DETAIL_PILOT%"=="1" goto detail_failed
+findstr /b /l /c:"MEASURED FLOOR MISS:" "%JOB%\log_detail.txt" > nul || goto detail_failed
+findstr /b /l /c:"detail check FAIL: a flat clay surface" "%JOB%\log_detail.txt" || goto detail_failed
+echo Stage 5: measured floor miss kept for pilot review ^(RECIPE_DETAIL_PILOT=1^): this ship cannot be offered or published
+goto detail_done
+:detail_failed
+findstr /c:"detail check" "%JOB%\log_detail.txt"
+echo Stage 5 FAILED: the surface-detail check failed. See %JOB%\log_detail.txt
+goto bad
+:detail_pass
+findstr /b /c:"PASS detail check" /c:"OPT-OUT detail check" "%JOB%\log_detail.txt" || (echo Stage 5 FAILED: the surface-detail check wrote no PASS line. See %JOB%\log_detail.txt & goto bad)
+:detail_done
 if /i "%BAKE%"=="bake_sheet.py" if exist "%JOB%\density.json" "%BPY%" -c "import json,sys;d=json.load(open(sys.argv[1]))['summary'];print('Stage 5 R224 density (reported, not a pass bar): paint flags',len(d['paint_flags']),'mesh flags',len(d['mesh_flags']));[print('  ',f) for f in d['paint_flags']+d['mesh_flags']]" "%JOB%\density.json"
 :baked
 rem the ship's own fitted concept camera (stage 3), so the concept side still belongs to this ship and not to C15s_23

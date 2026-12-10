@@ -166,17 +166,30 @@ def build(K):
             K.mass('Bile dome %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh dome', note='a dome on the flank')
             caps.append(((fid + '_',), tuple(pos), tuple(nrm), r, 1.2, 0.5))   # the crown's bile window open
 
-    # ---------------- the hanging sacs (the regrow reserve, regen 3) ----------------
+    # ---------------- the reserve pods (the regrow reserve, regen 3) ----------------
+    # Issue 3551 r2: under C1+A3b, reshape the two hanging belly balls into streamlined,
+    # swept-aft, hull-hugging armored chitin ventral-flank reserve pods.
     for i, (x, side, r) in enumerate(SACS):
         sn = 'p' if side > 0 else 's'
-        pos, nrm = K.hpt(x, side_th(-1.2, side), out=-0.02)
-        hang = (Vector(nrm) * 0.45 + Vector((0, 0, -0.9))).normalized()
         fid = 'R%d%s' % (i + 1, sn)
-        K.organ(fid, HP.sac(r, h=r * 2.0, seed=90 + i, kind='sac', glow=1, hang=1.9), pos, hang, fwd=(1, 0, 0), inv='reserve_sacs',
-                what='regrowth sac, %.1f across, hanging' % (2 * r), note='the regrow reserve: flesh the body draws on to close its wounds (regen 3)')
-        K.mass('Reserve sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac', note='hanging below the hull')
         if grown:
-            caps.append(((fid + '_',), tuple(pos + hang * r), tuple(hang), r, 1.65, 0.45))
+            pos, nrm = K.hpt(x, side_th(-1.02, side), out=-0.03)
+            pod_ax = (Vector(nrm) * 0.88 + Vector((-0.14, 0, -0.28))).normalized()
+            part = HP.armoured_pod(r, length=r * 2.40, height=r * 0.82, width=r * 0.80,
+                                   seed=90 + i, kind='sac', dorsal_sign=-side, glow=1, window='slit')
+            K.organ(fid, part, pos, pod_ax, fwd=(1, 0, 0), inv='reserve_sacs',
+                    what='armored regrowth pod, %.1f long' % (2.40 * r),
+                    note='swept-aft hull-hugging armored chitin regrowth pod tucked under the lower flank (regen 3)')
+            K.mass('Reserve pod %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'),
+                   _bpy.data.objects['%s_mount_flesh' % fid], 'armored chitin pod',
+                   note='tucked against the lower flank-keel')
+            caps.append(((fid + '_',), tuple(pos), tuple(pod_ax), r, 1.55, 0.30))
+        else:
+            pos, nrm = K.hpt(x, side_th(-1.2, side), out=-0.02)
+            hang = (Vector(nrm) * 0.45 + Vector((0, 0, -0.9))).normalized()
+            K.organ(fid, HP.sac(r, h=r * 2.0, seed=90 + i, kind='sac', glow=1, hang=1.9), pos, hang, fwd=(1, 0, 0), inv='reserve_sacs',
+                    what='regrowth sac, %.1f across, hanging' % (2 * r), note='the regrow reserve: flesh the body draws on to close its wounds (regen 3)')
+            K.mass('Reserve sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac', note='hanging below the hull')
 
     # ---------------- siphons ----------------
     for side in (1, -1):

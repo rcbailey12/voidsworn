@@ -123,6 +123,8 @@ const WINDOWS_ONLY_SKIPS = new Map([
   ['contrib/opus/tools/runner_stall_tests.js', /^SKIP Windows process and file probes:/],
   ['contrib/opus/tools/codex_lane_setup_tests.js', /^SKIP Windows setup fixture on this host$/],
   ['contrib/opus/tools/pilotd2_tests.js', /^SKIP Windows PILOTD2 stub runs \(cmd\.exe only\)$/],
+  ['contrib/opus/tools/pilot3124_tests.js', /^SKIP PILOT3124 stand-ins require Windows cmd\.exe and PowerShell 5\.1$/],
+  ['contrib/opus/tools/bench3374_restore_3532_tests.js', /^SKIP Windows bench3374r1 restore fixtures \(Windows PowerShell 5\.1 and cmd\.exe only\)$/],
 ]);
 
 function windowsSkipAllowed(file, output, platform = process.platform) {
@@ -153,15 +155,15 @@ function buildChecks() {
   const FAST_AUTO = new Set([
     'authored_fx_lint_tests', 'auto_pr_body_tests', 'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'board_events_review_tests', 'build_manifest_tests',
     'campaign_saves_1556_tests', 'campaign_start_test', 'capstone_mastery_tests', 'checks_truth_tests',
-    'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
-    'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
+    'chorus_eat_core_tests', 'chorus_biomass_1484_tests', 'cinder_prizes_tests', 'combat_vfx_3563_tests', 'core_sync_tests', 'destruct_v2_tests', 'doc_check_tests',
+    'death_pick_a_3562_tests', 'death_table_tests', 'effect_caps_tests', 'env_reconcile_tests', 'fleet_list_tests', 'free_exit_tests', 'fx_death_spawn_tests',
     'fx_late_shader_tests', 'gpu_slots_tests',
     'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'job_bat_lint_tests',
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
     'look_template_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
     'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
     'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
-    'ui_spec_tests', 'weapon_match_tests', 'workflow_config_tests',
+    'ui_spec_tests', 'vfx_bake_quality_lint_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
   // Every *_tests.js here runs as a row, among them build_manifest_tests.js (#550, R214: each build sheet manifest's routes,
   // library entries and break-piece interiors held against its sheet; docs/ship_pipeline/build_sheets/manifest_schema.md)
@@ -229,6 +231,7 @@ function buildChecks() {
   add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
   add(OPUS + 'pc_ephemeral_lint.js', ['--self-test'], 'normal', 300, false, true); // #3399: self-test row; warning-only lint prints below the table and never fails
   add(OPUS + 'job_bat_lint.js', [], 'normal', 300, false, true); // #3513: pre-queue static and PS 5.1 lint over tracked PC job bats and sibling .ps1 helpers
+  add(OPUS + 'vfx_bake_quality_lint.js', [], 'normal', 300, true, true); // #3563: anti-stub VFX atlas and manifest lint with SHA-256 burn-down allowlist
   add(OPUS + 'fast_selection_test.js', [], 'normal', 300, false, true); // #946: --fast selects exactly the marked rows plus the gate; a plain run still runs every row
   // R466: the frozen browser sweeps, hunter enumeration and drift guard are not Godot gates.
   // Their coverage ledger is in docs/ci/checks_trust_2341.md. The hunter assertion moved to the Godot check list.
@@ -420,8 +423,10 @@ async function main() {
   const planRows = process.env.GITHUB_ACTIONS === 'true' ? process.env.SKIP_ROWS : undefined;
   let skips;
   try { skips = selectionSkips(checks, skipList, planRows); } catch (e) { console.error('FAIL: ' + e.message); process.exit(1); }
-  if (only && !checks.some(c => c.name === only || c.file === only)) { console.error('Unknown check: ' + only + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
-  const selected = checks.filter(c => !only || c.name === only || c.file === only);
+  const onlyList = only ? only.split(',').map(n => n.trim()).filter(Boolean) : [];
+  const unknownOnly = onlyList.filter(o => !checks.some(c => c.name === o || c.file === o));
+  if (only && (!onlyList.length || unknownOnly.length)) { console.error('Unknown check: ' + (unknownOnly.length ? unknownOnly.join(', ') : only) + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
+  const selected = onlyList.length ? checks.filter(c => onlyList.some(o => c.name === o || c.file === o)) : checks;
   const skipFor = c => skips.get(c.name) || (args.includes('--fast') && !c.fast && !c.gate ? 'SKIP: fast' : '');
   if (args.includes('--dry-run')) {
     for (const c of selected) {

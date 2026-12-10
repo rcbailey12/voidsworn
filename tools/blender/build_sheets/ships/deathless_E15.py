@@ -677,9 +677,9 @@ def build(K):
     # breaks lean across the band like the concept's facets, each a real recessed cut, and the plates step: dusk violet and deep
     # satin violet in turn, the odd ones a real step below. The individual flank pockets stop clear of the solid crown.
     hoop_seams = [(t_, .006, B) for t_ in HOOP_BREAKS]
-    band(K, 'Guard hoop', guard, hoop_seams, [(.07, CORONA_COURSE, B), (.93, CORONA_COURSE, B)],
-         .28, ('shade2', 'violet'), wrap_base=88, bevel=HOOP_BEVEL, shear=HOOP_SHEAR, step=HOOP_STEP,
-         pockets=HOOP_PORTS, fairings=BARBETTES)
+    hoop_ob = band(K, 'Guard hoop', guard, hoop_seams, [(.07, CORONA_COURSE, B), (.93, CORONA_COURSE, B)],
+                   .28, ('shade2', 'violet'), wrap_base=88, bevel=HOOP_BEVEL, shear=HOOP_SHEAR, step=HOOP_STEP,
+                   pockets=HOOP_PORTS, fairings=BARBETTES)
     # Run 12 (Neon look on pc-out-1423r11: white tape clipping through the guard, a white tab behind TS): each corona line is
     # seated on the floor of its recessed edge course, built on the hoop's own stations and its own (across, inset) frame,
     # so it can never cut a plate. A closed ring (no end caps to stack into a tab), narrow, its lit top below the plate face.
@@ -702,17 +702,79 @@ def build(K):
                     drive(-1.20 if side > 0 else -math.pi+1.20, 0, .13), w=.28,
                     r=.05, inv='drive_yoke')
 
-    # Fit the bearings onto the sloped belt while keeping the pivot upright for full traverse.
+    def _teardrop_fairing(name, p_root, p_top, rx_f, rx_a, ry_f, r_top, mat_name='violet',
+                          tail_taper=0.38, host_ob=None, n=44):
+        """Sculpted C1 concave-flared teardrop hull-blending barbette/blister molded out of the hoop or spine.
+        When host_ob is given, raycasts each perimeter station directly onto host_ob's top and underside skins so
+        the buried root sits cleanly inside the host wall (zero underside poke-through, zero uphill/downhill air gap)."""
+        from mathutils.bvhtree import BVHTree
+        bvh = None
+        if host_ob is not None:
+            me = host_ob.data
+            mw = host_ob.matrix_world
+            bvh = BVHTree.FromPolygons([mw @ v.co for v in me.vertices], [tuple(f.vertices) for f in me.polygons])
+        z0_def, z1 = p_root.z, p_top.z
+        # (s_blend from host surface to top lip, radius flare, buried_mid_wall flag)
+        prof = [
+            (0.00, 1.00, True),
+            (0.02, 1.00, False),
+            (0.16, 0.78, False),
+            (0.34, 0.52, False),
+            (0.56, 0.28, False),
+            (0.78, 0.10, False),
+            (1.00, 0.00, False),
+        ]
+        rings = []
+        for s_h, fl, buried in prof:
+            rxf = r_top + (rx_f - r_top) * fl
+            rxa = r_top + (rx_a - r_top) * fl
+            ryt = r_top + (ry_f - r_top) * fl
+            ring = []
+            for j in range(n):
+                ang = TAU * j / n
+                c, sn = math.cos(ang), math.sin(ang)
+                if c >= 0.0:
+                    px = p_top.x + rxf * c
+                    dy = ryt * sn
+                else:
+                    ac = -c
+                    ym = 1.0 - tail_taper * fl * (ac ** 1.32)
+                    px = p_top.x + rxa * c
+                    dy = ryt * ym * sn
+                py = p_top.y + dy
+                if bvh is not None:
+                    hit_top = bvh.ray_cast(Vector((px, py, z1 + 1.2)), Vector((0.0, 0.0, -1.0)), 4.0)
+                    hit_bot = bvh.ray_cast(Vector((px, py, z1 - 2.2)), Vector((0.0, 0.0, 1.0)), 4.0)
+                    z_surf = hit_top[0].z if hit_top[0] is not None else z0_def
+                    z_bot = hit_bot[0].z if hit_bot[0] is not None else (z_surf - 0.16)
+                    if buried:
+                        # Seat root safely inside the host wall (mid-thickness, guaranteed above underside skin)
+                        zt = max(z_bot + 0.045, min(z_surf - 0.045, 0.5 * (z_surf + z_bot)))
+                    else:
+                        # Blend smoothly from exact curved host surface up to level horizontal turret lip at z1
+                        z_start = min(z1 - 0.012, z_surf - 0.008)
+                        zt = z_start + (z1 - z_start) * (s_h ** 0.85)
+                else:
+                    zt = (z0_def - 0.12) if buried else (z0_def + (z1 - z0_def) * s_h)
+                ring.append((px, py, zt))
+            rings.append(ring)
+        ob = K.loft_rings(name, rings, mat_name)
+        disc_frame(ob, p_root, p_top)
+        crisp(ob)
+        return ob
+
+    # Fit the bearings onto the sloped belt as sculpted C1 teardrop barbettes while keeping the pivot upright for full traverse.
     for letter, theta, _ in TURRETS:
         p = Vector(guard(theta, -.29, .027))
-        # Run 11: no tall pedestals stacked into a spire. Both guns ride the hoop's crown a quarter turn apart: the starboard
-        # gun on a low saddle, the port gun on a short slim neck that just clears the rising hoop through its traverse.
-        base = p + Vector((0, 0, .32 if letter == 'P' else .16))
-        K.cyl('Faired bearing ' + letter, p - Vector((0, 0, .17)), base,
-              .27 if letter == 'P' else .32, 'shade2', r1=.29, n=36)
+        # EW-1 run 5: sculpted wide concave-flared violet teardrop hoop-blister fairing conforming directly to the canted
+        # guard hoop skin (mid-wall buried root: zero underside poke-through, zero gap) and sweeping generously aft.
+        base = p + Vector((0, 0, .215 if letter == 'P' else .09))
+        _teardrop_fairing('Faired bearing ' + letter, p - Vector((0, 0, .06)), base,
+                          rx_f=.56, rx_a=1.08, ry_f=.50, r_top=.33, mat_name='violet',
+                          tail_taper=0.42, host_ob=hoop_ob, n=44)
         K.gun('T' + letter, base, 0, barrels=1, cal=.087, blen=1.26, size=.72,
               slot='T', weapon='gauss', inv='null_cannons',
-              note='Fixed flared saddle, single tracking rail pair')
+              note='EW-1 hull-fused teardrop fairing and compact shrouded twin rail pair')
     for side, letter in ((1, 'P'), (-1, 'S')):
         K.spinal('A' + letter, (x(3.56), side*1.05, 0), 1.20,
                  r=.155, collar_r=.24, collar_len=.38, block_len=.27, block_r=.21,
@@ -720,13 +782,14 @@ def build(K):
                  note='Fixed lens behind open cheeks')
     K.seat('AP', 'P bow shade', 'The port breech flange is bedded in the upper cheek, clear of the lens.',
            ['breech0_plate_mauve'])
-    K.cyl('Spire footing', (x(7.50), 0, .83), (x(7.50), 0, 1.03),
-          .32, 'gunv', r1=.24, n=32)
-    # Run 17 (Neon #3162: a single plain cylinder on the spine): a stepped dusk violet blister under the spire's bearing
-    disc_frame(K.cyl('Spire blister', (x(7.50), 0, .70), (x(7.50), 0, .93), .66, 'violet', r1=.40, n=40),
-               (x(7.50), 0, .70), (x(7.50), 0, .93))
-    K.gun('G1', (x(7.50), 0, 1.03), 0, barrels=2, cal=.047, blen=.64, size=.57,
-          slot='T', weapon='gsentry', inv='null_spire')
+    # EW-1 run 5: one seamless wide low C1-faired teardrop dorsal spine blister (zero stacked footing stalk, zero shelf),
+    # conforming directly to the forward spine skin and seating G1's wide low dome-blister flush while clearing B-1 and Guard peels.
+    _teardrop_fairing('Spire blister', Vector((x(7.50), 0, .82)), Vector((x(7.50), 0, .88)),
+                      rx_f=.66, rx_a=1.00, ry_f=.60, r_top=.35, mat_name='violet',
+                      tail_taper=0.36, host_ob=spine, n=44)
+    K.gun('G1', (x(7.50), 0, .88), 0, barrels=2, cal=.047, blen=.64, size=.68,
+          slot='T', weapon='gsentry', inv='null_spire',
+          note='EW-1 wide low hull-fused dome-blister seated flush on the forward dorsal spine')
 
     for i, side in enumerate((1, -1)):
         K.engine('E%d' % i, (x(21), side*1.30, 0), .71, 2.85, bell=1,

@@ -1,0 +1,56 @@
+{
+  "source_commit": "5718a2984fb644dd6aa74a68324cb1ecf1417e76",
+  "source_dirty": true,
+  "source_diff_sha256": "b161a83ecc8bc423501c75d2a4d7fb08aa972816ca8b38d7aeef06ff36c05014",
+  "source_dirty_files": {
+    "docs/playbooks/ships.md": "8db9325a84b28032eeabb936b932dac67d6e38eb",
+    "docs/shots/issue-2964/README.md": "aa03658ef803798441332d50bd15cdb6e3a7723b",
+    "godot/fx/fx.gd": "29a3d7823a7347a81cde62de1774c23b98677925",
+    "godot/fx/fx_hull.gd": "b8fa05d8347d864df6733210b032dcd1c53a6884",
+    "godot/fx/fx_weapons.gd": "b49eca01773dc2f12018b063e39814139f6873cb",
+    "godot/fx/test/fixtures/C19_51_unbaked.sheet.txt": "9ba82ba9fbe674fc2c651f4663a681fa549b7abd",
+    "godot/fx/test/glasswright_weapon_check.gd": "3abd47433c778b5fffc3508180244df2f6b82ed1",
+    "tools/blender/kits/ithar/weapons.py": "1377b3b340be451839bede5cb9ffe8ccd27736ed"
+  },
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "I16_11_O1_R2B_r2.png",
+  "date": "2026-12-05T01:33:36Z",
+  "sources": [
+    {
+      "source_commit": "5718a2984fb644dd6aa74a68324cb1ecf1417e76",
+      "source_dirty": true,
+      "source_diff_sha256": "b161a83ecc8bc423501c75d2a4d7fb08aa972816ca8b38d7aeef06ff36c05014",
+      "source_dirty_files": {
+        "docs/playbooks/ships.md": "8db9325a84b28032eeabb936b932dac67d6e38eb",
+        "docs/shots/issue-2964/README.md": "aa03658ef803798441332d50bd15cdb6e3a7723b",
+        "godot/fx/fx.gd": "29a3d7823a7347a81cde62de1774c23b98677925",
+        "godot/fx/fx_hull.gd": "b8fa05d8347d864df6733210b032dcd1c53a6884",
+        "godot/fx/fx_weapons.gd": "b49eca01773dc2f12018b063e39814139f6873cb",
+        "godot/fx/test/fixtures/C19_51_unbaked.sheet.txt": "9ba82ba9fbe674fc2c651f4663a681fa549b7abd",
+        "godot/fx/test/glasswright_weapon_check.gd": "3abd47433c778b5fffc3508180244df2f6b82ed1",
+        "tools/blender/kits/ithar/weapons.py": "1377b3b340be451839bede5cb9ffe8ccd27736ed"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    647,
+    318,
+    696
+  ],
+  "strip_size": [
+    318,
+    49
+  ],
+  "strip_sha256": [
+    "14c6c06277f1439f5184eaec15b08b0a9085ba69ba55f83e4d95c81527e65a1d"
+  ],
+  "stamp_template_sha256": "14c6c06277f1439f5184eaec15b08b0a9085ba69ba55f83e4d95c81527e65a1d",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAT4AAAAxCAIAAADMe1IGAAAAsElEQVR4nO3TMQ0AIQDAQHgBDGz4N/oeWEiTOwVdOtc+A6j5XgcAN6wLSdaFJOtCknUhybqQZF1Isi4kWReSrAtJ1oUk60KSdSHJupBkXUiyLiRZF5KsC0nWhSTrQpJ1Icm6kGRdSLIuJFkXkqwLSdaFJOtCknUhybqQZF1Isi4kWReSrAtJ1oUk60KSdSHJupBkXUiyLiRZF5KsC0nWhSTrQpJ1Icm6kGRdSLIujKIfatAAm5jG5vUAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "aaaf7ab556c3eba295eaf7e7e48689cf5f2f9c8ef1a61b929cf1c4d775720dd4"
+}

@@ -205,6 +205,10 @@ ships catch, store and release light.
   seams and openings between pearl ribbons, never as a whole-hull mosaic; the kit review reports the bare-glass share from
   above and the battle camera (the old 0.42 cap was removed by R555, Ryan Dec 6 2026, for the blown-glass B pick, so the
   blown-glass hulls may show far more). Each seam carries its one colour per leaf, as above.
+  Cane finish on the drawn-cane hulls (R572, Ryan Dec 8 2026 16:41 UTC, issue 2964 r13e, "Smooth combed canes everywhere"):
+  every cane, bridge and crown takes the lance barrels' smooth combed glass, fine strands running along each cane as in the
+  Dir B concept. No etched pearl dashes, silver lines, ripple or prism etch on the canes (on this hull they read as pits).
+  The cove glass keeps only a light hammering (a quarter of the old strength), so it never glints as white specks.
 - **Guns sit:** on the optical axis. The prism lance is the hull's stored light let out through the bow optic: a white core
   with a rainbow fringe. Smaller lenses along the hull are the secondary guns.
 - **Engines:** no flame. A soft white bloom at the stern optic.

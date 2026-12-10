@@ -214,6 +214,78 @@ def strands(nt, across, along):
     return col, height, line
 
 
+# Issue 2964 run 11 (Neon look on pc-out-2964r10): with the dark margin fringe gone, the satin pearl read flat and chalky
+# on I16_11's wide ribbons and lance root (albedo contrast 0.018 against the 0.020 floor). Real nacre is layered: each strand
+# carries fine streaks along its length that take a slightly deeper or brighter tone, and the strands differ a little more
+# from their neighbours. NACRE sets those (colour only; the relief stays as issue 2440 left it).
+NACRE = dict(streaks=46.0, along=2.2, deep=lin((188, 172, 174), PEARL_LIFT), bright=lin((252, 242, 236), PEARL_LIFT),
+             streak_gain=1.0, strand_gain=0.40, silver=(0.80, 0.82, 0.86), silver_gain=0.55)
+
+
+def nacre(nt, col, across, along, line):
+    """satin pearl colour with nacre streaks along each strand and a cool silver edge line (NACRE)"""
+    from paint3 import node
+    N = NACRE
+    xyz = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(_m(nt, 'MULTIPLY', across, N['streaks']), xyz.inputs[0])
+    nt.links.new(_m(nt, 'MULTIPLY', along, N['along']), xyz.inputs[1])
+    fine = node(nt, 'ShaderNodeTexNoise'); fine.inputs['Scale'].default_value = 1.0; fine.inputs['Detail'].default_value = 3.0
+    fine.inputs['Roughness'].default_value = 0.55
+    nt.links.new(xyz.outputs[0], fine.inputs['Vector'])
+    st = _spread(nt, fine.outputs['Fac'])                                    # -0.5..0.5 streaks along the strand
+    strand = _m(nt, 'SUBTRACT', _m(nt, 'FRACT', _m(nt, 'MULTIPLY', _m(nt, 'SINE', _m(nt, 'MULTIPLY', _m(nt, 'FLOOR',
+                _m(nt, 'MULTIPLY', _m(nt, 'ADD', across, 1.0), LOOK['pearl']['strands'] * 0.5)), 78.233)), 43758.5453)), 0.5)
+    v = _m(nt, 'ADD', _m(nt, 'MULTIPLY', st, N['streak_gain']), _m(nt, 'MULTIPLY', strand, N['strand_gain']))
+    col = _mix(nt, col, N['deep'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, -2.0), 0.0))
+    col = _mix(nt, col, N['bright'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, 2.0), 0.0))
+    return _mix(nt, col, N['silver'], _m(nt, 'MULTIPLY', line, N['silver_gain']))
+
+
+# Issue 2964 run 11: the crowns of upward pearl ribbons are banked toward the ship's up in their shading normals
+# (hull.crown_normals), so the 7.5 degree battle key lights them from any heading. The detail normal's grain is held under
+# that margin there: on a crown it keeps CROWN_GRAIN of its strength, full again on the shoulders (paint_stack bump_strength).
+CROWN_GRAIN = 0.25
+
+
+# Issue 2964 run 12 (Neon look on pc-out-2964r11: black-and-white dalmatian speckle along every upper ribbon edge of I8_37).
+# The edges are the silver lines (gw_silver) and the pearl walls that hull.relax_ribbon_normals leans toward the crown. The
+# silver's twist noise swung its roughness from 0 to 0.45 at full metal, so under the battle key and the near-black sky it
+# read as mirror-black blots beside grey ones; on the leaned walls the full pearl grain flipped texels across the key.
+# The silver keeps one satin roughness with a faint twist (SILVER_SATIN, SILVER_ROUGH_SPREAD) and a SILVER_GRAIN share of its
+# detail normal; the pearl grain also fades to CROWN_GRAIN wherever the shading normal leans more than LEAN_FADE degrees off
+# the true face (the walls and rounded lips), whichever way the face points.
+SILVER_SATIN = 0.30
+SILVER_ROUGH_SPREAD = 0.06
+SILVER_GRAIN = 0.30
+LEAN_FADE = (12.0, 30.0)
+
+
+def bump_strength(c, zone, strength):
+    """the detail normal's strength socket for a zone: pearl and lance grain fades on upward crowns (CROWN_GRAIN) and on
+    leaned walls (LEAN_FADE); the silver lines keep SILVER_GRAIN of theirs"""
+    from paint3 import node
+    nt = c.nt
+    if zone in ('gw_silver', 'cd5_silver'):
+        k = node(nt, 'ShaderNodeMath', operation='MULTIPLY'); k.inputs[0].default_value = strength
+        k.inputs[1].default_value = SILVER_GRAIN
+        return k.outputs[0]
+    if zone not in ('gw_pearl', 'gw_lance'):
+        return None
+    geo = node(nt, 'ShaderNodeNewGeometry')
+    sep = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(geo.outputs['Normal'], sep.inputs[0])
+    up = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sep.outputs[2], up.inputs[0])
+    up.inputs[1].default_value = math.cos(math.radians(45.0)); up.inputs[2].default_value = math.cos(math.radians(15.0))
+    up.inputs[3].default_value = strength; up.inputs[4].default_value = strength * CROWN_GRAIN
+    lean = node(nt, 'ShaderNodeVectorMath', operation='DOT_PRODUCT')
+    nt.links.new(geo.outputs['Normal'], lean.inputs[0]); nt.links.new(geo.outputs['True Normal'], lean.inputs[1])
+    wall = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(lean.outputs['Value'], wall.inputs[0])
+    wall.inputs[1].default_value = math.cos(math.radians(LEAN_FADE[1])); wall.inputs[2].default_value = math.cos(math.radians(LEAN_FADE[0]))
+    wall.inputs[3].default_value = strength * CROWN_GRAIN; wall.inputs[4].default_value = strength
+    both = node(nt, 'ShaderNodeMath', operation='MINIMUM')
+    nt.links.new(up.outputs[0], both.inputs[0]); nt.links.new(wall.outputs[0], both.inputs[1])
+    return both.outputs[0]
+
+
 def pearl(name='gw_pearl', tint=None):
     """opaque reflective pearl ribbon made of fine strands with silver lines (attributes gw_along, gw_across from
     parts.Ribbon) and a facing colour shift (iridescence)"""
@@ -324,6 +396,11 @@ def mosaic(name='gw_mosaic'):
     lead = N.new('ShaderNodeMapRange'); lead.inputs['From Min'].default_value = L['lead'] * 0.5
     lead.inputs['From Max'].default_value = L['lead']
     Ln.new(edges.outputs['Distance'], lead.inputs['Value'])  # 0 on the leading, 1 inside a cell
+    # issue 2964 run 13: a blown gather's core (gw_blown 1) has no leading (molten marbled glass, not cells)
+    blown = N.new('ShaderNodeAttribute'); blown.attribute_name = 'gw_blown'
+    lead_open = N.new('ShaderNodeMath'); lead_open.operation = 'MAXIMUM'
+    Ln.new(lead.outputs['Result'], lead_open.inputs[0]); Ln.new(blown.outputs['Fac'], lead_open.inputs[1])
+    lead = type('L', (), {'outputs': {'Result': lead_open.outputs[0]}})()
     k = N.new('ShaderNodeMath'); k.operation = 'MULTIPLY'
     Ln.new(cr.outputs['Result'], k.inputs[0]); Ln.new(lead.outputs['Result'], k.inputs[1])
     k2 = N.new('ShaderNodeMath'); k2.operation = 'MULTIPLY'
@@ -488,6 +565,18 @@ def cells_per_length():
         length = 0.0
     return CRAFT_CELLS_PER_LENGTH if 0 < length <= 1.6 + 1e-6 else CELLS_PER_LENGTH
 LAYERS = dict(ao_short=.009, ao_long=.026, edge_radius=.0004, edge_gain=14, bump_distance=.0032, bump_strength=1.0)
+# Issue 2964 run 9 (Neon look on pc-out-2964r8): the ribbons' edges baked a black stipple that stayed black under the
+# unshadowed muzzle light. The islands sat about one texel apart at 4096 (margin .0003), so filtering and mipmaps pulled the
+# neighbouring pane's dark leading and the black fill onto the pearl edge, and texels starting inside a crossing baked AO 0.
+# Pad every island by UV_PAD_PX texels of the bake size on each side (tools/blender/kits/shared/paint_stack.py unwrap),
+# then dilate every albedo and ORM texel the bake left unwritten from the baked texels around it (fill_unbaked: the whole
+# gap, and the slivers too thin to own a texel), and floor the baked AO so no texel reaches 0 (checked by
+# tools/recipe/bake_margin_check.py). Cloud bake of the Ark at 4096: hull islands' share 0.23 to 0.17 (bake_margin_check.py).
+# Run 10 (Neon r9 look): at 8 the packer left I16_11's 3,808 hull islands 6 texels apart (wanted 8), and at 10 still 7.
+# Pack with 12 and keep checking for 8 (bake_margin_check.py --pad 8): the packer's ADD margin falls short of its
+# nominal texels on a crowded atlas, so the extra four keep every ship at a true 8 or more.
+UV_PAD_PX = 12
+AO_FLOOR = 0.4
 # Surface relief heights (issue 1517, Nov 21: the PC's 1415E atlases measured normal relief 0.2 deg against the 3.5 floor)
 # Issue 2440 (Nov 30): the pearl shell is smooth poured nacre. The raised strand ridges (pearl_strand, was a fixed 0.3) and
 # silver lines (silver_line, was 0.3) baked into lumps on the shell at camera 26, and the four-octave ripple (pearl_detail 4,
@@ -599,7 +688,14 @@ def surface_layers(c, zone, tiles):
         L = LOOK['pearl']
         across, along = _attr(nt, 'gw_across').outputs['Fac'], _attr(nt, 'gw_along').outputs['Fac']
         col, height, line = strands(nt, across, along)    # the same strands and silver lines as the review material
+        # issue 2964 run 13d (Neon r13c: pitted lance barrels): a blown gather's drawn lance (gw_smooth 1) is combed glass,
+        # so the silver lines, the poured ripple and the prism etching fade out along it (the canes fuse there, and their
+        # lines broke into dark dashes); a mesh without the attribute reads 0 and keeps all three
+        keep = _m(nt, 'SUBTRACT', 1.0, _attr(nt, 'gw_smooth').outputs['Fac'])
+        line = _m(nt, 'MULTIPLY', line, keep)
         col = _mix(nt, col, (0.97, 0.96, 0.95), line)
+        if satin:                   # issue 2964 run 11: nacre streaks on the satin shell and the lance roots alike
+            col = nacre(nt, col, across, along, line)
         if zone == 'gw_lance':      # pearl at the root shading to violet toward the tip (x, length one: 0.19 to 0.48)
             t = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(c.x, t.inputs[0])
             t.inputs[1].default_value = 0.19; t.inputs[2].default_value = 0.48
@@ -620,7 +716,8 @@ def surface_layers(c, zone, tiles):
         rip.inputs['Detail'].default_value = 0.0 if satin_shell else RELIEF['pearl_detail']; rip.inputs['Roughness'].default_value = 0.6
         nt.links.new(c.pos, rip.inputs['Vector'])
         h = _m(nt, 'SUBTRACT', height, _m(nt, 'MULTIPLY', line, 0.4))
-        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], .065 if satin_shell else RELIEF['pearl_ripple']))
+        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']),
+               _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', rip.outputs['Fac'], keep), .065 if satin_shell else RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), .075 if satin_shell else RELIEF['pearl_rough']))
         if contrast:
@@ -630,6 +727,7 @@ def surface_layers(c, zone, tiles):
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', 0.5, height), 0.06))
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
             eh, emask = etching(nt, c.x, across, etched=variant == 'G3')
+            eh, emask = _m(nt, 'MULTIPLY', eh, keep), _m(nt, 'MULTIPLY', emask, keep)
             if satin_shell and variant == 'G3':
                 eh = _m(nt, 'MULTIPLY', eh, .45)  # Keep cut prisms without the sharp specular grain.
             h = _m(nt, 'ADD', h, eh)
@@ -657,9 +755,10 @@ def surface_layers(c, zone, tiles):
         # relief (issue 1517): drawn silver wire, finely twisted, never a smooth tube
         tw = node(nt, 'ShaderNodeTexNoise'); tw.inputs['Scale'].default_value = cells_per_length() * RELIEF['silver_scale']
         tw.inputs['Detail'].default_value = 2.0; nt.links.new(c.pos, tw.inputs['Vector'])
-        s_rough = 0.12 if contrast else L['game_roughness']
+        s_rough = 0.12 if contrast else SILVER_SATIN
+        spread = RELIEF['silver_rough'] if contrast else SILVER_ROUGH_SPREAD    # run 12: no mirror-black blots
         return (mixc(nt, L['base'], L['base'], 0.0), math_(nt, 'MULTIPLY', tw.outputs['Fac'], RELIEF['silver_twist']),
-                math_(nt, 'ADD', s_rough, math_(nt, 'MULTIPLY', _spread(nt, tw.outputs['Fac']), RELIEF['silver_rough'])),
+                math_(nt, 'ADD', s_rough, math_(nt, 'MULTIPLY', _spread(nt, tw.outputs['Fac']), spread)),
                 L['metallic'])
     if zone == 'gw_smoke':      # R421 smoked inner lining: dark glass with a faint poured ripple, no glow, no metal
         L = LOOK['smoke']
@@ -688,11 +787,16 @@ def surface_layers(c, zone, tiles):
         lead = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(edges.outputs['Distance'], lead.inputs[0])
         lead_w = L['lead'] * (1.15 if contrast else 1.0)
         lead.inputs[1].default_value = lead_w * 0.5; lead.inputs[2].default_value = lead_w
-        inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], lead.outputs[0]), glow)
+        # Issue 2964 run 13 (Neon 3037: the Voronoi leading read as cracked gravel): a blown gather's core (gw_blown 1) is
+        # molten marbled glass in a cove, with no leading and a third of the per-cell tilt (run 12's jewel glints, Ryan Dec 7);
+        # its colour currents come from gw_tint.
+        blown = _attr(nt, 'gw_blown').outputs['Fac']
+        open_glass = math_(nt, 'MAXIMUM', lead.outputs[0], blown)
+        inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], open_glass), glow)
         if variant:
             # No per-cell emission noise or sparkle. Bounded smooth light through the leaf.
             transmit = {'G1': .85, 'G2': .31, 'G3': .90, 'G4': .045, 'G5': .43}[variant]
-            energy = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', glow, lead.outputs[0]), transmit / EMISSIVE_STRENGTH)
+            energy = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', glow, open_glass), transmit / EMISSIVE_STRENGTH)
             if satin and variant == 'G3' and _os.path.basename(_os.environ.get('R209_SHIP', '')) == 'ithar_GP1.json':
                 # ORM already carries geometry AO. Keep stored light from filling the same contact shadow.
                 # Only the low-AO joins dim; the tint, saturation and open glass stay on G3s.
@@ -712,20 +816,25 @@ def surface_layers(c, zone, tiles):
             # Dark reflective glass, with most colour in the reflected rim, not its emission.
             # A view-vector mask would bake the UV camera into the texture.
             body = mixc(nt, (.012, .013, .016), body, .68)
-        col = mixc(nt, L['lead_rgb'], body, lead.outputs[0])      # dark leading between the cells
-        metal = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
+        col = mixc(nt, L['lead_rgb'], body, open_glass)      # dark leading between the cells
+        metal = math_(nt, 'SUBTRACT', 1.0, open_glass)
         # Surface relief (issue 1517 floors, Nov 21): raised leading between the stones, each stone tilted its own way, and
         # hammered glass in every stone, so the panels catch the light like real stained glass, never a flat print
         ham = node(nt, 'ShaderNodeTexNoise'); ham.inputs['Scale'].default_value = cells_per_length() * RELIEF['hammer_scale']
         ham.inputs['Detail'].default_value = 3.0; ham.inputs['Roughness'].default_value = 0.55
         nt.links.new(c.pos, ham.inputs['Vector'])
-        came = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
+        came = math_(nt, 'SUBTRACT', 1.0, open_glass)
         relief_k = 1.28 if contrast else 1.0
         tilt = RELIEF['tilt'] * (.50 if variant in ('G1', 'G2', 'G4') else 1.0)
-        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', sep.outputs[1], tilt * relief_k),
+        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', sep.outputs[1], tilt * relief_k),
+                                   math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', blown, 0.65))),
                   math_(nt, 'MULTIPLY', came, RELIEF['came'] * (1.35 if contrast else 1.0)))
         hammer = RELIEF['hammer'] * (.48 if variant in ('G1', 'G2', 'G4') else 1.0)
-        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], lead.outputs[0]), hammer * relief_k))
+        # a blown gather's core (gw_blown 1) keeps a quarter of the hammering: the full grain glinted as white specks in
+        # the coves under a low key (Ryan Dec 8 16:41 UTC)
+        ham_k = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', blown, 0.75))
+        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], open_glass), ham_k),
+                                     hammer * relief_k))
         # the leading is matte; each stone keeps its own sheen, some glossier, some frosted (roughness spread, issue 1517)
         glass_base = 0.075 if contrast else L['roughness']
         if variant:
@@ -735,7 +844,7 @@ def surface_layers(c, zone, tiles):
         rough = math_(nt, 'ADD', glass_base, math_(nt, 'ADD', math_(nt, 'MULTIPLY', came, lead_r),
                                                    math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), glass_spread)))
         if variant == 'G4':
-            metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', lead.outputs[0], .52))
+            metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', open_glass, .52))
         return col, h, rough, metal, emission
     # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass (issue 2409: glass is not metal, was 0.2)
     return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0

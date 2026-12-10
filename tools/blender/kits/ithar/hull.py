@@ -1,8 +1,8 @@
 """The Glasswright (ithar) hull builders, shared by every fleet hull (issue 1415, R333: one kit, so every Glasswright gets the
 same look and a fix lands on all of them).
 
-CD5 (tools/blender/build_sheets/ships/ithar_CD5.py, r5c) is the reference of record and keeps its own copy of these steps, so
-its accepted model and hash do not move. The four fleet hulls (Sliver, Lancet, Prism, Aperture; Ryan's Nov 16 picks in
+CD5 (tools/blender/build_sheets/ships/ithar_CD5.py) is the reference of record and supplies its own ribbon paths to this
+kit's Ark shell builder. The four fleet hulls (Sliver, Lancet, Prism, Aperture; Ryan's Nov 16 picks in
 contrib/muse/design/glasswright_family_2026_11/) build through this file:
 
   RibbonField     long pearl ribbons evenly round a body, twisting and swaying so the gaps between them are leaf windows,
@@ -146,6 +146,18 @@ def thick_shell(ob, t, centre, back=None, roots=None):
         new.attributes[name].data.foreach_set('value' if kind == 'FLOAT' else 'color', vals + vals)
     for p in new.polygons:
         p.use_smooth = True
+    # Issue 2964 run 10: the walls meet both faces at a right angle. Shared smooth normals there bent every face's edge
+    # rows up to 45 degrees toward the wall, so under the low battle key each ribbon edge and its sawtooth of triangles
+    # turned black. A sharp edge on each wall keeps the face's own normals (and the wall's) apart.
+    open_edges = {e for e, c in count.items() if c == 1}
+    if open_edges:
+        sharp = [False] * len(new.edges)
+        for e in new.edges:
+            a2, b2 = sorted(e.vertices)
+            if (a2, b2) in open_edges or (a2 >= n and b2 >= n and (a2 - n, b2 - n) in open_edges):
+                sharp[e.index] = True
+        at = new.attributes.get('sharp_edge') or new.attributes.new('sharp_edge', 'BOOLEAN', 'EDGE')
+        at.data.foreach_set('value', sharp)
     if back is not None:      # R421 smoked lining: the back layer (and nothing else) takes its own material
         new.materials.append(back)
         nf = len(me.polygons)
@@ -153,6 +165,104 @@ def thick_shell(ob, t, centre, back=None, roots=None):
             p.material_index = len(new.materials) - 1
     ob.data = new
     new.update()
+
+
+
+def relax_ribbon_normals(ob, nu, nv, iters=8, limit=60.0):
+    """Issue 2964 run 10: shade each thick ribbon's face and back layers with relaxed grid normals. The ribbon surfaces are
+    sampled analytic shapes; where a lift, seat or clamp turns quickly the quads fold, and their per-corner normals jump
+    from one row to the next. Under the battle key (7.5 degrees up, almost no ambient) a jump across the terminator shows
+    as a black band or a sawtooth of triangles. The geometry stays as built; only the shading normals are averaged over a
+    few grid cells (held within `limit` degrees of the surface's own normal). The walls keep flat normals (sharp edges)."""
+    import numpy as np
+    me = ob.data
+    row = nv + 1
+    n = (nu + 1) * row
+    nf = nu * nv
+    if len(me.vertices) < 2 * n or len(me.polygons) < 2 * nf:
+        return
+    co = np.zeros(3 * len(me.vertices)); me.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
+    out = {}
+    for layer in (0, 1):
+        g = co[layer * n:(layer + 1) * n].reshape(nu + 1, row, 3)
+        a, b, c, d = g[:-1, :-1], g[:-1, 1:], g[1:, 1:], g[1:, :-1]
+        fnrm = np.cross(c - a, d - b)            # area-weighted quad normal, by its diagonals
+        # the kit may have turned a strip's faces over so they face out: follow the faces' own winding, layer by layer
+        own = np.array([me.polygons[layer * nf + k].normal[:] for k in range(0, nf, max(1, nf // 64))])
+        mine = fnrm.reshape(-1, 3)[::max(1, nf // 64)]
+        if np.sum(own * mine) < 0:
+            fnrm = -fnrm
+        vn = np.zeros((nu + 1, row, 3))
+        for di, dj in ((0, 0), (0, 1), (1, 1), (1, 0)):
+            vn[di:di + nu, dj:dj + nv] += fnrm
+        base = vn / np.maximum(np.linalg.norm(vn, axis=2, keepdims=True), 1e-12)
+        cur = base.copy()
+        for _ in range(iters):
+            p = np.pad(cur, ((1, 1), (1, 1), (0, 0)), mode='edge')
+            avg = 2 * cur + p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]
+            cur = avg / np.maximum(np.linalg.norm(avg, axis=2, keepdims=True), 1e-12)
+        cos_lim = math.cos(math.radians(limit))
+        dot = np.sum(cur * base, axis=2, keepdims=True)
+        far = (dot < cos_lim)[..., 0]
+        if far.any():   # pull a normal that drifted too far back toward the surface's own, on the limit cone
+            perp = cur - dot * base
+            perp /= np.maximum(np.linalg.norm(perp, axis=2, keepdims=True), 1e-12)
+            cone = cos_lim * base + math.sin(math.radians(limit)) * perp
+            cur[far] = cone[far]
+        # run 11: bank the crown toward the ship's up, then relax again so the bank fades over the grid, not per triangle
+        flat = crown_normals(cur.reshape(-1, 3), ob).reshape(cur.shape)
+        for _ in range(4):
+            p = np.pad(flat, ((1, 1), (1, 1), (0, 0)), mode='edge')
+            avg = 2 * flat + p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]
+            flat = avg / np.maximum(np.linalg.norm(avg, axis=2, keepdims=True), 1e-12)
+        out[layer] = crown_normals(flat.reshape(-1, 3), ob)
+    vnorm = np.concatenate([out[0], out[1]])
+    li = np.zeros(len(me.polygons), dtype=int); me.polygons.foreach_get('loop_start', li)
+    lt = np.zeros(len(me.polygons), dtype=int); me.polygons.foreach_get('loop_total', lt)
+    lv = np.zeros(len(me.loops), dtype=int); me.loops.foreach_get('vertex_index', lv)
+    fn = np.zeros(3 * len(me.polygons)); me.polygons.foreach_get('normal', fn); fn = fn.reshape(-1, 3)
+    face_of = np.repeat(np.arange(len(me.polygons)), lt)
+    loopn = fn[face_of].copy()
+    grid = face_of < 2 * nf
+    loopn[grid] = vnorm[lv[grid]]
+    # Issue 2964 run 11: each wall corner leans halfway to the face (or back) it closes, so a ribbon edge reads as a rounded
+    # lip, not a hard black line where the wall turns away from the grazing key.
+    wall = ~grid & (lv < 2 * n)
+    if wall.any():
+        lip = loopn[wall] + vnorm[lv[wall]]
+        loopn[wall] = lip / np.maximum(np.linalg.norm(lip, axis=1, keepdims=True), 1e-12)
+    me.normals_split_custom_set([tuple(v) for v in loopn])
+
+
+# Issue 2964 run 11 (Neon look on pc-out-2964r10): the battle key (render/look.gd V2_KEY_DIR) is 7.5 degrees over the
+# horizon with almost no ambient, so any pearl crown tilted more than 7.5 degrees away from it shades black, and an upward
+# ribbon whose crown rolls a few degrees either way sits right on that terminator: black bands and dashes along the spine,
+# whichever way the ship faces. The crown of every upward ribbon is banked toward the ship's up (+Z) in its shading normals:
+# tilts under CROWN_HOLD keep CROWN_KEEP of their angle (so the crown stays lit from every heading), and the bank fades back
+# to the surface's own normal by CROWN_FREE, where the shoulder turns over and the terminator belongs. The mesh is unchanged.
+CROWN_HOLD = 22.0
+CROWN_FREE = 72.0
+CROWN_KEEP = 0.15
+
+
+def crown_normals(nrm, ob=None):
+    """bank upward shading normals (rows of unit vectors, object space) toward the ship's up; see CROWN_HOLD"""
+    import numpy as np
+    up = np.array([0.0, 0.0, 1.0])
+    if ob is not None:      # the ship's up in the object's own space (sheets build at identity; stay right if not)
+        m = np.array(ob.matrix_world.to_3x3())
+        up = np.linalg.solve(m, up) if abs(np.linalg.det(m)) > 1e-12 else up
+        up = up / max(np.linalg.norm(up), 1e-12)
+    cz = np.clip(nrm @ up, -1.0, 1.0)
+    tilt = np.degrees(np.arccos(cz))
+    t = np.clip((tilt - CROWN_HOLD) / (CROWN_FREE - CROWN_HOLD), 0.0, 1.0)
+    keep = CROWN_KEEP + (1.0 - CROWN_KEEP) * t * t * (3 - 2 * t)
+    side = nrm - cz[:, None] * up
+    sl = np.linalg.norm(side, axis=1, keepdims=True)
+    side = np.where(sl > 1e-9, side / np.maximum(sl, 1e-12), 0.0)
+    a = np.radians(tilt * keep)[:, None]
+    out = np.cos(a) * up + np.sin(a) * side
+    return np.where((tilt < CROWN_FREE)[:, None], out, nrm)
 
 
 def smooth_group(K, fid):
@@ -454,7 +564,7 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
 
 
 def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise_=0.012, host=None,
-                trim_seat=None, land_silver=0.):
+                trim_seat=None, land_silver=0., root_seat=None, trim_tip=False, trim_inset=0., inlaid_edges=None):
     """pearl ribbons with real thickness and a silver line along each edge (raise_: the line's height over the edge; a strike
     craft passes its own, the 0.012 default would float the line off a body a few tenths across)"""
     obs = []
@@ -467,28 +577,157 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
             ob.data.attributes[an].data.foreach_set('value', vals)
         roots = ([r.root(skin, i / nu, -1 + 2 * j / nv, .055)
                   for i in range(nu + 1) for j in range(nv + 1)] if host else None)
+        if roots is not None and root_seat:
+            # Keep the existing thin shell wherever the side skin and its
+            # fitted breach frames have not been touched.
+            ob.data.update()
+            original = [v.co.copy() for v in ob.data.vertices]
+            half = [.5 * thick * n.vector for n in ob.data.vertex_normals]
+            for k, root in enumerate(roots):
+                seat = root_seat(r, (k // (nv + 1)) / nu)
+                ob.data.vertices[k].co = original[k] + half[k] * (1. - seat)
+                roots[k] = (original[k] - half[k]).lerp(root, seat)
         thick_shell(ob, thick, centre=True, roots=roots)
+        relax_ribbon_normals(ob, nu, nv)
         ob['zone'] = 'pearl ribbon'
-        if host:
+        if host and not root_seat:
             ob['contact_hosts'] = host
             ob['contact_stations'] = 16
         obs.append(ob)
+        inlay = inlaid_edges.get(r.name, ()) if inlaid_edges else ()
+        if inlay:
+            import bpy
+            ob.data.materials.append(bpy.data.materials['gw_silver'])
         for side in (-1, 1):
+            if side in inlay:
+                # The silver is a strip on the pearl surface, with no tube
+                # lying on it. Keep the original skin and breach triangles.
+                j = 0 if side < 0 else nv - 1
+                for i in range(nu):
+                    ob.data.polygons[i * nv + j].material_index = len(ob.data.materials) - 1
+                continue
             pts = r.edge(skin, side, nu, raise_)
             widths = [silver_r] * (nu + 1)
             if trim_seat:
-                land_pts = r.edge(skin, side, nu, 0.)
+                land_pts = r.edge(skin, side * (1. - trim_inset), nu, 0.)
                 for i in range(nu + 1):
                     w = trim_seat(r, r.x0 + (r.x1 - r.x0) * i / nu)
                     pts[i] = tuple(a * (1 - w) + b * w for a, b in zip(pts[i], land_pts[i]))
                     widths[i] = silver_r * (1 - w) + land_silver * w
             radii = [width * (0.35 + 0.65 * math.sin(math.pi * i / nu) ** 0.4) for i, width in enumerate(widths)]
+            if trim_tip:
+                # Close the silver inside the tapered pearl end, not on
+                # the same cap plane.
+                pts, radii = pts[:-1], radii[:-1]
             trim = K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6),
                           'gw_silver', smooth=True, grp=grp)
             if host:
                 trim['contact_hosts'] = r.name
                 trim['contact_stations'] = 16
     return obs
+
+
+def ark_ribbon_shell(K, skin, rails, leaves, host):
+    """Grow the Ark's leaf crests into its rails instead of overlaying a second shell."""
+    gw = gw_kit('parts')
+    accents = [[] for _ in rails]
+    for leaf in leaves:
+        mid = leaf.x0 + .46 * (leaf.x1 - leaf.x0)
+        if math.sin(leaf.centre(mid)) < .55:
+            continue
+        index = min(range(len(rails)), key=lambda j: (
+            len(accents[j]), abs(math.remainder(leaf.centre(mid) - rails[j].centre(mid), TAU))))
+        accents[index].append(leaf)
+
+    def at(r, x):
+        return max(0., min(1., (x - r.x0) / (r.x1 - r.x0)))
+
+    def dorsal(r, x):
+        return _smoothstep((math.sin(r.centre(x)) - .42) / .36)
+
+    def crest(j, x):
+        for leaf in accents[j]:
+            t = at(leaf, x)
+            if 0 < t < 1:
+                return math.sin(math.pi * t) ** 2
+        return 0.
+
+    def wanted(j, x):
+        r = rails[j]
+        return (1. + (.55 + .96 * crest(j, x)) * dorsal(r, x)) * r.half(at(r, x))
+
+    def edge(j, t, side):
+        r = rails[j]
+        x = r.x0 + (r.x1 - r.x0) * t
+        k = (j + side) % len(rails)
+        w = wanted(j, x)
+        gap = abs(math.remainder(rails[k].centre(x) - r.centre(x), TAU))
+        # Each rail owns its share of the gap. The seam stays a slot rather
+        # than two pearl skins crossing when the long lines converge.
+        stop = max(1e-5, gap - .018) * w / max(1e-5, w + wanted(k, x))
+        limit = max(1e-5, min(w, stop) - .15 * max(0., .012 - abs(w - stop)) ** 2 / .012)
+        blend = max(dorsal(r, x), dorsal(rails[k], x))
+        return r.half(t) * (1. - blend) + limit * blend
+
+    def lift(j, t, v):
+        r = rails[j]
+        x = r.x0 + (r.x1 - r.x0) * t
+        dome = (1. - v * v) ** 2
+        # The pane follows this same analytic surface but has a separate
+        # triangle grid. Keep the entire visible shoulder clear of that grid.
+        # Only the return goes below it, so the pane cannot cut the pearl edge
+        # into alternating visible and buried triangles.
+        mix = dorsal(r, x)
+        return r.lift(t, v) * (1. - mix) + (.020 + dome * (.035 + .035 * crest(j, x))) * mix
+
+    def crown_clearance(r):
+        def clamp(x, point, h):
+            h = r.clamp(x, point, h) if r.clamp else h
+            # The mirrored pane has one narrow crown. Bridge both sides of
+            # that ridge instead of spanning its peak with a flat chord.
+            if point[2] > 0.:
+                seat = _smoothstep(1. - abs(point[1]) / .40)
+                h += max(0., .075 - h) * seat
+            return h
+        return clamp
+
+    fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, crown_clearance(r),
+                        seat_width=lambda t, side, j=j: edge(j, t, side))
+              for j, r in enumerate(rails)]
+    # Tuck the silver into the narrower dorsal joins. Keep the side frames
+    # and the independent leaves below the ridge as the sheet built them.
+    down = [leaf for leaf in leaves if not any(leaf in group for group in accents)]
+    # Roll independent shoulder leaves under the rail field as they climb
+    # onto it. Their exposed low tails are still the original ribbons.
+    def shoulder_leaf(r):
+        def cap(t, v):
+            x = r.x0 + (r.x1 - r.x0) * t
+            a = r.angle(x, t, v)
+            amount = _smoothstep((math.sin(a) - .29) / .27)
+            return r.lift(t, v) * (1 - amount) - .040 * amount
+        return gw.Ribbon(r.x0, r.x1, r.centre, r.half, cap, r.name, r.clamp)
+
+    # Make the dorsal trim part of the visible pearl skin. An inset tube
+    # still crosses both the ribbon and its pane at the grazing shoulder.
+    inlaid = {f'long_ribbon_{j}': (-1, 1) for j in (2, 3, 4, 5)}
+    obs = lay_ribbons(K, fitted, skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
+                      trim_seat=dorsal, root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0) * t),
+                      trim_tip=True, trim_inset=.17, inlaid_edges=inlaid)
+    obs += lay_ribbons(K, [shoulder_leaf(r) for r in down], skin, .035, .024, nu=180, nv=8,
+                       trim_seat=dorsal, land_silver=.004)
+    # The forward starboard breach is fitted to the low tail of leaf 1,
+    # not to the core. Keep its original side stations (and their exact
+    # triangulation), but bury the new starting lip before the ridge.
+    leaf = leaves[1]
+    first = 91
+    span = (leaf.x1 - leaf.x0) / 180
+    old_t = lambda t: (first + t * (180 - first)) / 180
+    emerge = lambda t: _smoothstep(t / .16)
+    tail = gw.Ribbon(leaf.x0 + first * span, leaf.x1, leaf.centre,
+                     lambda t: leaf.half(old_t(t)) * (.04 + .96 * emerge(t)),
+                     lambda t, v: -.026 * (1. - emerge(t)) + leaf.lift(old_t(t), v) * emerge(t),
+                     name=leaf.name, clamp=leaf.clamp)
+    return obs + lay_ribbons(K, [tail], skin, .035, .024, nu=180 - first, nv=8)
 
 
 def optic_clamp(optics, flat=0.02):
@@ -503,8 +742,8 @@ def optic_clamp(optics, flat=0.02):
 
 
 # ------------------------------------------------------------------------------------------------------------ weapons
-def _prism_crossbar(bridge, forward):
-    """Grow bevelled ribs out of the solid pearl bridge, with no glass pockets."""
+def _prism_crossbar(bridge):
+    """One wide convex pearl ribbon, without raised rails over the crown."""
     import bpy
 
     old = bridge.data
@@ -516,20 +755,29 @@ def _prism_crossbar(bridge, forward):
     angles = [j * TAU / (m * 4) for j in range(2 * m)] + [j * TAU / m for j in range(m // 2, m)]
     row = len(angles)
     verts, across, along = [], [], []
+    aft = bridge.name.endswith('_bridge_aft')
     for i in range(n):
         rim, top, bottom = (old.vertices[i * m + j].co for j in (0, m // 4, 3 * m // 4))
         span = _smoothstep(min(i, n - 1 - i) / 9)
-        rib_span = span
-        if forward:
-            # Let the ribs flatten into the existing land under the optic collar.
-            rib_span *= _smoothstep((abs(rim.y) - .34) / .28)
         for j, angle in enumerate(angles):
             x, z = math.cos(angle), math.sin(angle)
-            lift = .086 * span * max(z, 0.) ** .55
-            if 0 < j < 2 * m:
-                shoulder = _smoothstep((.23 - abs(abs(x) - .49)) / .13)
-                lift += .15 * rib_span * shoulder
-            verts.append((top.x + (rim.x - top.x) * x, rim.y, rim.z + (top.z - bottom.z) * .5 * z + lift))
+            lift = .086 * span * max(z, 0.) ** 2
+            # Widen the upper land into a ribbon and tuck the return below
+            # it. This keeps the bridge and the lantern on its underside.
+            width = 1. + .19 * span * max(z, 0.) ** .5
+            height = rim.z + (top.z - bottom.z) * .5 * z + lift
+            if aft:
+                # Span-wise width only: widening the top by angle turned the
+                # profile back under itself before it reached the return.
+                # Keep the crown height for the knot and the closed lower
+                # bridge for the lantern, with one rounded join at each edge.
+                width = 1. + span * .15
+                if z >= 0.:
+                    lens = rim.z - .035 * x * x + .135 * z
+                else:
+                    lens = rim.z - .035 * x * x + (height - rim.z)
+                height = height * (1. - span) + lens * span
+            verts.append((top.x + (rim.x - top.x) * x * width, rim.y, height))
             across.append(x)
             along.append(i / (n - 1))
 
@@ -567,13 +815,14 @@ def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
     # R431 (Ryan Nov 23 on the Prism: "i also don't know what the random purple thing" is): the I8_37 optic again, a small
     # cut stone on the flush pearl seat, a glint among the ribbons; the Nov 21 tall dome, halo and silver ring are gone.
     prism = K.code == 'ithar_GP1'
-    if prism:
+    if prism and not getattr(K, 'gw_blown', False):     # issue 2964 run 13: the blown bridges are already the finished glass
         from room_skin_check import BridgeSkin
         for end in ('aft', 'fwd'):
             name = f'{K.code}_bridge_{end}'
             bridge = K.coll.objects[name]
-            _prism_crossbar(bridge, end == 'fwd')
+            _prism_crossbar(bridge)
             K.gw_bridges[name] = BridgeSkin(bridge, K.gw_bridges[name].centre)
+    if prism:
         mount = _prism_optic_collar(s)
     else:
         mount = ellipsoid((0, 0, -0.28 * s), (0.42 * s, 0.42 * s, 0.20 * s), 48, 16)

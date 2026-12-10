@@ -61,11 +61,29 @@ class Part:
         self.tree = BVHTree.FromPolygons(self.xyz.tolist(), self.faces.tolist(), all_triangles=True)
 
 
-def components(name, meta, xyz, faces):
-    """Recover connected islands lost to UV/material splits, never weld across source objects."""
+def components(name, meta, xyz, faces, liner=None):
+    """Recover connected islands lost to UV/material splits, never weld across source objects.
+
+    When per-face liner flags are passed on a closed shell, welding runs across all faces first
+    so closing rims assigned the *_inside_skin material stay in the exterior topology audit,
+    while completely detached *_inside_skin liner islands are emitted as contact-only liners.
+    """
     _, first, inverse = np.unique(np.rint(xyz / WELD).astype(np.int64), axis=0,
                                   return_index=True, return_inverse=True)
     xyz, faces = xyz[first], inverse[faces]
+    # Discard degenerate welded faces (collapsed vertices or zero-area slivers) before grouping
+    # so they cannot bridge a detached *_inside_skin liner island back into the exterior audit.
+    tri = xyz[faces]
+    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    good = (
+        (faces[:, 0] != faces[:, 1])
+        & (faces[:, 1] != faces[:, 2])
+        & (faces[:, 2] != faces[:, 0])
+        & (np.linalg.norm(normals, axis=1) > 1e-12)
+    )
+    faces = faces[good]
+    if liner is not None:
+        liner = np.asarray(liner, dtype=bool)[good]
     parent = list(range(len(xyz)))
 
     def root(i):
@@ -77,13 +95,26 @@ def components(name, meta, xyz, faces):
     for a, b, c in faces.tolist():
         parent[root(b)] = parent[root(c)] = root(a)
     by_root = {}
-    for face in faces.tolist():
-        by_root.setdefault(root(face[0]), []).append(face)
-    for i, rows in enumerate(by_root.values(), 1):
-        ids, local = np.unique(rows, return_inverse=True)
-        p = Part(name if len(by_root) == 1 else f'{name}#{i}', meta, xyz[ids], local.reshape(-1, 3))
-        if len(p.faces):
-            yield p
+    for fi, face in enumerate(faces.tolist()):
+        by_root.setdefault(root(face[0]), []).append((face, bool(liner[fi]) if liner is not None else False))
+    exterior_groups = []
+    liner_groups = []
+    for rows in by_root.values():
+        group_faces = [face for face, _ in rows]
+        if liner is not None and meta.get('closed') and all(is_lin for _, is_lin in rows):
+            liner_groups.append(group_faces)
+        else:
+            exterior_groups.append(group_faces)
+    for suffix, group_meta, groups in (
+        ('', meta, exterior_groups),
+        ('_liner', {**meta, 'closed': False, 'liner': True, 'hosts': []}, liner_groups),
+    ):
+        for i, rows in enumerate(groups, 1):
+            ids, local = np.unique(rows, return_inverse=True)
+            p = Part(name + suffix if len(groups) == 1 else f'{name}{suffix}#{i}',
+                     group_meta, xyz[ids], local.reshape(-1, 3))
+            if len(p.faces):
+                yield p
 
 
 def read_parts(path):
@@ -132,6 +163,7 @@ def read_parts_fit(path, yaw=0.):
     if len(lengths) != 1 or not np.isfinite(lengths[0]) or lengths[0] <= 0:
         raise ValueError('invalid export length_world')
     length = board_length(lengths[0])
+    mats = [m.get('name', '') for m in doc.get('materials', [])]
     xmin, xmax = float('inf'), -float('inf')
     chunks = [[] for _ in rows]
     for idx, node in enumerate(doc['nodes']):
@@ -141,6 +173,8 @@ def read_parts_fit(path, yaw=0.):
         for p in doc['meshes'][node['mesh']]['primitives']:
             if p.get('mode', 4) != 4 or '_CONTACT_PART' not in p['attributes']:
                 raise ValueError(f'{node["name"]}: mesh has no tagged triangles')
+            mi = p.get('material')
+            is_liner = (mi is not None and 0 <= mi < len(mats) and mats[mi].endswith('_inside_skin'))
             def attr(k):
                 return accessor(doc, blob, p['attributes'][k])
             verts = (skin_pose(doc, blob, idx, attr, world, parent, yaw) if 'skin' in node
@@ -154,25 +188,138 @@ def read_parts_fit(path, yaw=0.):
             for id_ in np.unique(tags[:, 0]).astype(int):
                 selected = faces[tags[:, 0] == id_]
                 used, local = np.unique(selected, return_inverse=True)
-                chunks[id_ - 1].append((verts[used], local.reshape(-1, 3)))
+                chunks[id_ - 1].append((verts[used], local.reshape(-1, 3), is_liner))
                 xmin, xmax = min(xmin, verts[used, 0].min()), max(xmax, verts[used, 0].max())
     if not np.isfinite(xmax - xmin) or xmax <= xmin:
         raise ValueError('no measurable mesh length')
-    scale = length / (xmax - xmin)   # ShipView._fit, not just length_world times raw vertices
+    fit = next((n['extras']['weapon_fit_bounds'] for n in doc['nodes']
+                if 'weapon_fit_bounds' in n.get('extras', {})), ())
+    drawn_span = fit[3] - fit[0] if len(fit) == 6 else xmax - xmin
+    scale = length / drawn_span   # ShipView._fit, not just length_world times raw vertices
     parts = []
     for row, blocks in zip(rows, chunks):
         if not blocks:
             raise ValueError(f'{row["name"]}: part vanished from export')
         if row['role'] == 'interior':
             continue
-        offsets = np.cumsum([0] + [len(verts) for verts, _ in blocks[:-1]])
-        xyz = np.vstack([verts for verts, _ in blocks]) * scale
-        tris = np.vstack([tris + shift for shift, (_, tris) in zip(offsets, blocks)])
-        islands = list(components(row['name'], row, xyz, tris))
-        if not islands:
+        # Weld all faces of a source part first so closing rims assigned *_inside_skin stay in
+        # the closed exterior topology audit, while completely detached *_inside_skin liner islands
+        # (such as clipped B21_11 inner skins, PR #3360) remain contact-only for shank checks.
+        offsets = np.cumsum([0] + [len(verts) for verts, _, _ in blocks[:-1]])
+        xyz = np.vstack([verts for verts, _, _ in blocks]) * scale
+        tris = np.vstack([tris + shift for shift, (_, tris, _) in zip(offsets, blocks)])
+        liner_flags = np.concatenate([np.full(len(t), is_lin, dtype=bool) for _, t, is_lin in blocks])
+        if row.get('closed') and liner_flags.all():
+            raise ValueError(f'{row["name"]}: closed skin has no exterior surface')
+        islands = list(components(row['name'], row, xyz, tris, liner=liner_flags if row.get('closed') else None))
+        if not any(not p.meta.get('liner') for p in islands):
             raise ValueError(f'{row["name"]}: only degenerate triangles')
         parts.extend(islands)
     return parts, length, scale
+
+
+def weapon_sweep(path, rest):
+    """Prove each fitted flexing weapon stays on the same static land."""
+    doc, blob = read_glb(path)
+    world, parent = world_matrices(doc)
+    skin_groups = set()
+    for idx, node in enumerate(doc['nodes']):
+        if 'skin' not in node:
+            continue
+        pv = parent[idx]
+        while pv in parent and 'skin_role' not in doc['nodes'][pv].get('extras', {}):
+            pv = parent[pv]
+        ex = doc['nodes'][pv].get('extras', {})
+        if ex.get('skin_role') != 'weapon':
+            continue
+        skin_groups.add(ex['socket'])
+        fixed = moving = False
+        for prim in doc['meshes'][node['mesh']]['primitives']:
+            def attr(k):
+                return accessor(doc, blob, prim['attributes'][k])
+            skin = doc['skins'][node['skin']]
+            joint = next((i for i, n in enumerate(skin['joints']) if doc['nodes'][n]['name'] == ex['skin_bone']), -1)
+            if joint < 0:
+                raise ValueError(f'{ex["socket"]}: no aim joint')
+            w = np.sum(np.where(attr('JOINTS_0') == joint, attr('WEIGHTS_0'), 0.), axis=1)
+            fixed |= bool(np.any(w == 0.))
+            moving |= bool(np.any(w == 1.))
+            base = skin_pose(doc, blob, idx, attr, world, parent, 0.)
+            for yaw in (-1., -.5, .5, 1.):
+                posed = skin_pose(doc, blob, idx, attr, world, parent, yaw)
+                if not np.allclose(posed[w == 0.], base[w == 0.], atol=WELD, rtol=0.):
+                    raise ValueError(f'{ex["socket"]}: outer root moved at yaw {yaw:g}')
+                if np.any(w == 1.) and np.linalg.norm(posed[w == 1.] - base[w == 1.], axis=1).max() <= WELD:
+                    raise ValueError(f'{ex["socket"]}: crown stayed fixed at yaw {yaw:g}')
+        if not fixed or not moving:
+            raise ValueError(f'{ex["socket"]}: skin needs both a stationary root and a fully weighted crown')
+    static = [p for p in rest if p.meta['group'] not in skin_groups]
+    mounts = [p for p in rest if p.meta['group'] in skin_groups]
+    hosts = {m.name: [h for h in static if bounds_gap(m, h) <= GAP and not contact(m, h)[1]] for m in mounts}
+    if not skin_groups or set(m.meta['group'] for m in mounts) != skin_groups:
+        raise ValueError('no fitted weapon skins in the contact map')
+    rows = []
+    for yaw in (-1., -.5, 0., .5, 1.):
+        parts, _, _ = read_parts_fit(path, yaw) if yaw else (rest, None, None)
+        active = {p.name: p for p in parts if p.meta['group'] in skin_groups}
+        static_at = {p.name: p for p in parts if p.meta['group'] not in skin_groups}
+        for m in mounts:
+            matches = [(host.name, contact(active[m.name], static_at[host.name])) for host in hosts[m.name]
+                       if m.name in active]
+            good = [(n, g) for n, (g, misses) in matches if not misses]
+            name, gap = min(good, key=lambda hit: hit[1]) if good else ('fixed hull', float('inf'))
+            rows.append(dict(part=m.name, host=name, gap=gap, pose=yaw, kind='weapon_root',
+                             missing_stations=[] if good else [0], fringe_area=0., failed=not good))
+    return rows
+
+
+def unchanged_joins(rows, parts, scale, baseline):
+    """Only identical stock geometry or already fringed faces can be inherited."""
+    original, _, old_scale = read_parts_fit(baseline)
+    old = {p.name: p for p in original}
+    new = {p.name: p for p in parts}
+    same = {}
+
+    def triangles(p, factor, ids=slice(None)):
+        pts = np.rint(p.xyz[p.faces[ids]] / (factor * 1e-7)).astype(np.int64)
+        return [tuple(sorted(map(tuple, tri))) for tri in pts]
+
+    def stock(name):
+        if name not in same:
+            a, b = old.get(name), new.get(name)
+            if a is None or b is None:
+                same[name] = False
+            else:
+                same[name] = sorted(triangles(a, old_scale)) == sorted(triangles(b, scale))
+        return same[name]
+
+    def local_faces(part, factor, lo, hi):
+        vertices = part.xyz[part.faces] / factor
+        ids = np.flatnonzero(np.all((vertices.max(axis=1) >= lo) & (vertices.min(axis=1) <= hi), axis=1))
+        return sorted(triangles(part, factor, ids))
+
+    for row in rows:
+        if not row['failed'] or row.get('kind') == 'weapon_root':
+            continue
+        a, b = row['part'], row['host']
+        if stock(a) and stock(b):
+            row['unchanged_stock'] = True
+        elif a in old and b in old and not row.get('kind') and row['missing_stations'] and stock(a):
+            # The host may span the entire ship. A change at the bow cannot
+            # affect a gap aft when even its closest land has not changed.
+            distance = row['gap'] / scale
+            margin = distance + GAP / scale
+            lo, hi = new[a].lo / scale - margin, new[a].hi / scale + margin
+            if (abs(nearest(old[a], old[b]) / old_scale - distance) <= WELD / scale and
+                    local_faces(old[b], old_scale, lo, hi) == local_faces(new[b], scale, lo, hi)):
+                row['unchanged_stock'] = True
+        elif a in old and b in old and not row.get('kind') and not row['missing_stations'] and row['fringe_area'] > GAP ** 2:
+            old_part, old_ids = fringe_faces(old[a], old[b])
+            new_part, new_ids = fringe_faces(new[a], new[b])
+            prior = set(triangles(old_part, old_scale, old_ids))
+            now = set(triangles(new_part, scale, new_ids))
+            if now and now <= prior and old_part.name == new_part.name:
+                row['unchanged_stock'] = True
 
 
 def bounds_gap(a, b):
@@ -217,6 +364,11 @@ def contact(a, b, limit=GAP, stations=1):
 
 def fringe(a, b):
     """Area of nearly coincident exterior faces. Steep crossings and buried roots are not fringe."""
+    part, faces = fringe_faces(a, b)
+    return float(part.area[faces].sum())
+
+
+def fringe_faces(a, b):
     # Measure the smaller face set once. A near-parallel plane must cover the
     # triangle centre AND an interior inset on either side of it. This filters
     # edge touches and ordinary intersections at a non-grazing angle.
@@ -224,7 +376,7 @@ def fringe(a, b):
         a, b = b, a
     lo, hi = b.lo - PLANE, b.hi + PLANE
     ids = np.flatnonzero(np.all((a.centres >= lo) & (a.centres <= hi), axis=1))
-    area = 0.
+    touching = []
     for i in ids:
         p, n = a.centres[i], a.normals[i]
         q, _, j, _ = b.tree.find_nearest(p, PLANE)
@@ -237,8 +389,8 @@ def fringe(a, b):
             continue
         samples = p + .4 * (a.xyz[a.faces[i]] - p)
         if all(b.tree.find_nearest(s, PLANE)[0] is not None for s in samples):
-            area += a.area[i]
-    return area
+            touching.append(i)
+    return a, touching
 
 
 def nearest(a, b):
@@ -298,12 +450,13 @@ def fixed_rim(a, b):
 
 
 def audit(parts):
-    if not parts or not any(p.meta['role'] == 'hull' for p in parts):
+    hulls = [i for i, p in enumerate(parts) if p.meta['role'] == 'hull' and not p.meta.get('liner')]
+    if not parts or not hulls:
         raise ValueError('no exterior hull')
     source = {}
     for i, p in enumerate(parts):
-        source.setdefault(p.meta['name'], []).append(i)
-    hulls = [i for i, p in enumerate(parts) if p.meta['role'] == 'hull']
+        if not p.meta.get('liner'):
+            source.setdefault(p.meta['name'], []).append(i)
     primary = max(hulls, key=lambda i: parts[i].area.sum())
     # A recessed solidify wall can have more area on the inner liner than
     # the exterior. Pick the outward-wound island when it shares the source.
@@ -396,12 +549,18 @@ def main():
     parser.add_argument('glb', type=Path, nargs='+')
     parser.add_argument('--json', type=Path, help='write every measured join to this report')
     parser.add_argument('--flank-sweep', action='store_true', help='check all six flanks at rest, mid-travel and both limits')
+    parser.add_argument('--weapon-sweep', action='store_true', help='check fitted flexing weapons against their fixed root lands')
+    parser.add_argument('--baseline', type=Path, help='report unchanged failing joins separately against the stock GLB')
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else None)
+    if args.baseline and len(args.glb) != 1:
+        parser.error('--baseline compares one export with one stock GLB')
     results = []
     for path in args.glb:
         try:
-            parts, length = read_parts(path)
+            parts, length, scale = read_parts_fit(path)
             primary, rows = audit(parts)
+            if args.weapon_sweep:
+                rows.extend(weapon_sweep(path, parts))
             if args.flank_sweep:
                 rest = {p.name: p for p in parts if p.meta.get('fixed_rim')}
                 if len(rest) != 6:
@@ -415,12 +574,17 @@ def main():
                         rows.append(dict(part=p.name, host=host.name, kind='fixed_rim', pose=yaw, gap=d,
                                          missing_stations=[], fringe_area=0., missing_edges=missing, crossings=crosses,
                                          movement=movement, failed=bool(d > WELD or missing or crosses or movement < GAP)))
-            bad = sorted((r for r in rows if r['failed']), key=lambda r: (
+            if args.baseline:
+                unchanged_joins(rows, parts, scale, args.baseline)
+            inherited = sum(bool(r.get('unchanged_stock')) for r in rows)
+            bad = sorted((r for r in rows if r['failed'] and not r.get('unchanged_stock')), key=lambda r: (
                 len(r['missing_stations']), r['gap'], r['fringe_area']), reverse=True)
             results.append(dict(file=str(path), length=length, primary=primary, parts=len(parts),
-                                failed=len(bad), joins=rows))
+                                failed=len(bad), unchanged_stock=inherited, joins=rows))
             print(f'{"FAIL" if bad else "PASS"} contact check: {path.stem}: {len(parts)} exterior pieces, '
                   f'{len(rows)} joins, {len(bad)} failed at {length:g} board units', flush=True)
+            if inherited:
+                print(f'  {inherited} failing joins have the same local contact as stock', flush=True)
             for r in bad[:10]:
                 if r.get('kind') == 'fixed_rim':
                     print(f'  {r["part"]} pose {r.get("pose", 0.):g}: rim gap {r["gap"]:.6f}, '
@@ -430,7 +594,7 @@ def main():
                     print(f'  {r["part"]}: {r["bad_edges"]} open or badly wound edges, '
                           f'{r["edge_length"]:.5f} board units, inside out: {r["inside_out"]}', flush=True)
                 else:
-                    print(f'  {r["part"]} -> {r["host"]}: gap {r["gap"]:.5f}, '
+                    print(f'  {r["part"]} -> {r["host"]} pose {r.get("pose", 0.):g}: gap {r["gap"]:.5f}, '
                           f'missed stations {r["missing_stations"]}, fringe area {r["fringe_area"]:.6f}', flush=True)
         except (OSError, TypeError, KeyError, ValueError) as exc:
             print(f'FAIL contact check: {path}: {exc}', flush=True)
