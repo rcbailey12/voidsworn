@@ -135,7 +135,7 @@ func _wreck_r8() -> void:
 	var slag := DEATH._slag_material({"faction": "voidsworn"})
 	var metal := DEATH._slag_material({"faction": "corsair"})
 	_check(slag.get_shader_parameter("plate_on") == true and metal.get_shader_parameter("plate_on") != true
-		and slag.get_shader_parameter("plate_albedo") == preload("res://fx/atlases/death/sunward_torn_iron.png")
+		and slag.get_shader_parameter("plate_albedo") == preload("res://fx/atlases/death/sunward_torn_iron_surface.png")
 		and slag.get_shader_parameter("plate_normal") == preload("res://fx/atlases/death/sunward_torn_iron_normal.png"),
 		"only the Sunward iron cut binds the Blender-baked plate maps")
 	_check(not DEATH.SLAG.contains("plate_forged") and DEATH.SLAG.contains("mix(0.78, 0.92, scorch)")

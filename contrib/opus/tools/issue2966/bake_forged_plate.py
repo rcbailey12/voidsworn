@@ -11,7 +11,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
 scene.cycles.device = 'CPU'
-scene.cycles.samples = 8
+scene.cycles.samples = 16
 bpy.ops.mesh.primitive_plane_add(size=1)
 plane = bpy.context.object
 material = bpy.data.materials.new('Sunward torn forged iron')
@@ -76,7 +76,7 @@ nodes.active = target
 
 
 def bake(name, kind, space):
-    image = bpy.data.images.new(name, width=128, height=128, alpha=False)
+    image = bpy.data.images.new(name, width=512, height=512, alpha=False)
     image.colorspace_settings.name = space
     target.image = image
     bpy.ops.object.bake(type=kind, margin=0)
@@ -85,7 +85,7 @@ def bake(name, kind, space):
     image.save()
 
 
-bake('sunward_torn_iron', 'EMIT', 'sRGB')
+bake('sunward_torn_iron_surface', 'EMIT', 'sRGB')
 bsdf = nodes.get('Principled BSDF')
 wire(bump.outputs[0], bsdf.inputs['Normal'])
 wire(bsdf.outputs[0], surface)

@@ -2839,7 +2839,7 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 		_bind_chorus_trim(mat, pc)
 	if kind == CAP_METAL and str(pc.get("faction", "")) == "voidsworn":
 		mat.set_shader_parameter("plate_on", true)
-		mat.set_shader_parameter("plate_albedo", preload("res://fx/atlases/death/sunward_torn_iron.png"))
+		mat.set_shader_parameter("plate_albedo", preload("res://fx/atlases/death/sunward_torn_iron_surface.png"))
 		mat.set_shader_parameter("plate_normal", preload("res://fx/atlases/death/sunward_torn_iron_normal.png"))
 	if kind != CAP_FLESH:
 		_bind_section_trim(mat, pc)
