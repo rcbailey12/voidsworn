@@ -93,6 +93,10 @@ func _run() -> void:
 	_check(int(summary.get("checked_nodes", 0)) > 0 and int(summary.get("checked_meshes", 0)) > 0 and int(summary.get("checked_vertices", 0)) > 0,
 		"finite audit scanned wreck nodes, meshes and vertices")
 
+	# Codex review regression probes: _live_wreck_skin_matches_pieces must reject a missing expected live piece
+	# and must reject + include in the wound-ray test any extra unexpected live WreckHull surface.
+	_verify_strict_live_wreck_guards(scene)
+
 	await scene.teardown_stage()
 	root.remove_child(scene)
 	scene.queue_free()
@@ -135,3 +139,57 @@ func _run() -> void:
 		])
 	print("damage_foundation_scene_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)
+
+
+func _verify_strict_live_wreck_guards(scene: Node) -> void:
+	var saved_failures: int = int(scene.failures)
+	var saved_msgs: Array = scene.failure_messages.duplicate()
+	var tri_arr := []
+	tri_arr.resize(Mesh.ARRAY_MAX)
+	tri_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-1.0, -1.0, 0.0), Vector3(1.0, -1.0, 0.0), Vector3(0.0, 1.0, 0.0),
+	])
+	tri_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var blocker_arr := []
+	blocker_arr.resize(Mesh.ARRAY_MAX)
+	blocker_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-0.5, -0.5, 0.0), Vector3(0.5, -0.5, 0.0), Vector3(0.0, 0.5, 0.0),
+	])
+	blocker_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var pieces := [
+		{"surfs": [{"skin": true, "arrays": tri_arr}]},
+		{"surfs": [{"skin": true, "arrays": tri_arr}]},
+	]
+
+	# Case 1: Missing expected live piece 1 MUST fail.
+	var n0 := Node3D.new()
+	n0.set_meta("piece_i", 0)
+	var mi0 := MeshInstance3D.new()
+	mi0.name = "WreckHull"
+	var m0 := ArrayMesh.new()
+	m0.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, tri_arr)
+	mi0.mesh = m0
+	n0.add_child(mi0)
+	scene.failures = 0
+	var _faces_missing: PackedVector3Array = scene._live_wreck_skin_matches_pieces({"nodes": [n0]}, pieces, "guard_missing_piece")
+	_check(int(scene.failures) > 0, "strict live wreck guard rejects missing expected live wreck piece")
+
+	# Case 2: Extra live surface blocking the wound ray MUST fail AND feed triangles to the ray check.
+	var n1 := Node3D.new()
+	n1.set_meta("piece_i", 1)
+	var mi1 := MeshInstance3D.new()
+	mi1.name = "WreckHull"
+	var m1 := ArrayMesh.new()
+	m1.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, tri_arr)
+	m1.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, blocker_arr)
+	mi1.mesh = m1
+	n1.add_child(mi1)
+	scene.failures = 0
+	var faces_extra: PackedVector3Array = scene._live_wreck_skin_matches_pieces({"nodes": [n0, n1]}, pieces, "guard_extra_surface")
+	_check(int(scene.failures) > 0, "strict live wreck guard rejects extra unexpected live WreckHull surface")
+	_check(faces_extra.size() == 9, "strict live wreck guard includes extra live surface triangles in ray-check faces (got %d verts)" % faces_extra.size())
+
+	n0.free()
+	n1.free()
+	scene.failures = saved_failures
+	scene.failure_messages = saved_msgs

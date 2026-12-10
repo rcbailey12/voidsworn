@@ -441,27 +441,43 @@ func _skin_faces_from_pieces(pieces: Array) -> PackedVector3Array:
 
 func _live_wreck_skin_matches_pieces(wreck: Dictionary, pieces: Array, label: String) -> PackedVector3Array:
 	var out := PackedVector3Array()
+	var expected_skin_surfs := 0
+	for pc in pieces:
+		for sd in pc.get("surfs", []):
+			if bool(sd.get("skin", false)):
+				expected_skin_surfs += 1
+	var seen_pieces := {}
 	var matched_surfs := 0
 	var max_vertex_err := 0.0
 	for nd in wreck.get("nodes", []):
 		if not is_instance_valid(nd):
+			_check(false, "%s: wreck node list contains invalid node" % label)
 			continue
 		var pi: int = int((nd as Node).get_meta("piece_i", -1))
 		if pi < 0 or pi >= pieces.size():
+			_check(false, "%s: wreck node carries out-of-range piece_i=%d (expected 0..%d)" % [label, pi, pieces.size() - 1])
 			continue
+		if seen_pieces.has(pi):
+			_check(false, "%s: duplicate live wreck node for piece %d" % [label, pi])
+			continue
+		seen_pieces[pi] = true
 		var pc: Dictionary = pieces[pi]
 		var surfs: Array = pc.get("surfs", [])
 		var wreck_mi := (nd as Node).get_node_or_null("WreckHull") as MeshInstance3D
 		if wreck_mi == null or wreck_mi.mesh == null:
+			_check(false, "%s: live wreck piece %d missing WreckHull mesh" % [label, pi])
 			continue
 		var am := wreck_mi.mesh
-		var count := mini(am.get_surface_count(), surfs.size())
+		var live_surf_count := am.get_surface_count()
+		_check(live_surf_count == surfs.size(),
+			"%s: live WreckHull piece %d surface count matches expected pieces (%d vs %d)" % [label, pi, live_surf_count, surfs.size()])
+		var count := mini(live_surf_count, surfs.size())
 		for si in count:
 			if not bool(surfs[si].get("skin", false)):
 				continue
 			var arr := am.surface_get_arrays(si)
 			if arr.is_empty() or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
-				_check(false, "%s: live WreckHull surf %d returned invalid vertex arrays" % [label, si])
+				_check(false, "%s: live WreckHull piece %d surf %d returned invalid vertex arrays" % [label, pi, si])
 				continue
 			var cpu_arr: Array = surfs[si]["arrays"]
 			var cpu_v: PackedVector3Array = cpu_arr[Mesh.ARRAY_VERTEX]
@@ -471,7 +487,7 @@ func _live_wreck_skin_matches_pieces(wreck: Dictionary, pieces: Array, label: St
 			var same_count := live_v.size() == cpu_v.size()
 			var same_idx := live_idx is PackedInt32Array and (live_idx as PackedInt32Array) == cpu_idx
 			_check(same_count and same_idx,
-				"%s: live WreckHull surf %d topology matches wounded piece (verts %d vs %d)" % [label, si, live_v.size(), cpu_v.size()])
+				"%s: live WreckHull piece %d surf %d topology matches wounded piece (verts %d vs %d)" % [label, pi, si, live_v.size(), cpu_v.size()])
 			if same_count:
 				for k in live_v.size():
 					max_vertex_err = maxf(max_vertex_err, live_v[k].distance_to(cpu_v[k]))
@@ -481,8 +497,21 @@ func _live_wreck_skin_matches_pieces(wreck: Dictionary, pieces: Array, label: St
 					out.append(live_v[k])
 			else:
 				out.append_array(live_v)
-	_check(matched_surfs > 0 and max_vertex_err <= 0.005,
-		"%s: live WreckHull uploaded skin matches wounded vertices within compression tolerance (surfs=%d max_err=%.5f)" % [label, matched_surfs, max_vertex_err])
+		for extra_si in range(surfs.size(), live_surf_count):
+			var extra_arr := am.surface_get_arrays(extra_si)
+			if extra_arr.is_empty() or not (extra_arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+				continue
+			var extra_v: PackedVector3Array = extra_arr[Mesh.ARRAY_VERTEX]
+			var extra_idx: Variant = extra_arr[Mesh.ARRAY_INDEX]
+			if extra_idx is PackedInt32Array and not (extra_idx as PackedInt32Array).is_empty():
+				for k in (extra_idx as PackedInt32Array):
+					out.append(extra_v[k])
+			else:
+				out.append_array(extra_v)
+	for pi in pieces.size():
+		_check(seen_pieces.has(pi), "%s: expected live wreck piece %d is present" % [label, pi])
+	_check(expected_skin_surfs > 0 and matched_surfs == expected_skin_surfs and max_vertex_err <= 0.005,
+		"%s: live WreckHull uploaded skin matches all expected wounded surfaces within compression tolerance (surfs=%d/%d max_err=%.5f)" % [label, matched_surfs, expected_skin_surfs, max_vertex_err])
 	return out
 
 
