@@ -420,7 +420,12 @@ func _world_bake_vram_bounds() -> void:
 	var raw_a := "planet|title_shared_3055|a"
 	var expected_a := WorldBake.cache_key(raw_a, "shader_3055_a", {}, Vector2i(4, 4))
 	var png_a := cache_dir.path_join(expected_a + ".png")
-	_check(eph.save_png(png_a) == OK, "wrote temporary 4x4 fixture PNG for request_bake regression")
+	var png_buf := eph.save_png_to_buffer()
+	var png_file := FileAccess.open(png_a, FileAccess.WRITE)
+	if png_file != null:
+		png_file.store_buffer(png_buf)
+		png_file.close()
+	_check(png_file != null and FileAccess.file_exists(png_a), "wrote temporary 4x4 fixture PNG for request_bake regression")
 	var req_title: String = svc.request_bake(raw_a, "shader_3055_a", {}, Vector2i(4, 4), 1, false, false, false, false)
 	var req_persist: String = svc.request_bake(raw_a, "shader_3055_a", {}, Vector2i(4, 4), 1, false, false, false, true)
 	_check(req_title == req_persist, "title and persistent callers share the same bake key")
