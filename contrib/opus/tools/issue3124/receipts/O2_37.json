@@ -7,7 +7,7 @@
  "pass_r540_default": true,
  "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
  "inputs": {
-  "tools/blender/build_sheets/ships/hegemony_O2.py": "4416da4e364ae0d3",
+  "tools/blender/build_sheets/ships/hegemony_O2.py": "f98fcd2ccfa1b80d",
   "tools/blender/kits/hegemony/parts.py": "f1266382b2c2e35e",
   "tools/blender/kits/hegemony/stack.py": "1cc6bf70c2924f40"
  },

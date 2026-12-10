@@ -19,12 +19,6 @@ if errorlevel 1 (
   echo PIN and BEFORE must be distinct full commit SHAs. BEFORE must be from origin/main.
   exit /b 2
 )
-rem The PC's repo mirror stores the synced origin/main as refs/heads/main.
-git --git-dir="%MIRROR%" merge-base --is-ancestor %BEFORE% refs/heads/main > nul 2>&1
-if errorlevel 1 (
-  echo PILOT3124: BEFORE is not on main in the PC mirror. Sync the mirror and use the pilot's main base SHA.
-  exit /b 2
-)
 set "J=%VT%\pilot3124"
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do set "STAMP=%%T"
@@ -53,6 +47,7 @@ if not defined TL (set "FAILED=preflight: tools_live has no current version" & g
 if not exist "%TL%\pc\jobs\ship_job.bat" (set "FAILED=preflight: no ship_job.bat in tools_live" & goto done)
 set "TMO=%TL%\pc\tmo.bat"
 if not exist "%TMO%" (set "FAILED=preflight: no tmo.bat in tools_live" & goto done)
+if not exist "%TL%\pc\runner_common.ps1" (set "FAILED=preflight: no runner_common.ps1 in tools_live" & goto done)
 rem the overlay pre-run runs from this job's own copy (a queued bat is never edited; the bench reads it later)
 copy /y "%~dp0PILOT3124_overlay.bat" "%J%\PILOT3124_overlay.bat" > nul || (set "FAILED=preflight: no PILOT3124_overlay.bat beside this file" & goto done)
 
@@ -62,6 +57,16 @@ if not exist "%BL%" (set "FAILED=preflight: Blender not found at %BL%" & goto do
 call "%TL%\pc\job_wrap.bat" init "%D%" "3124" "pil" > "%D%\log_preflight.txt" 2>&1
 if errorlevel 1 (set "FAILED=preflight: no Python with Pillow, log_preflight.txt" & goto done)
 if not defined JW_PIL (set "FAILED=preflight: job_wrap found no Python with Pillow" & goto done)
+rem Sync main and the pilot branch under the shared mirror writer lock before reading either pin.
+mkdir "%D%\pins" || (set "FAILED=preflight: could not create pins folder" & goto done)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\runner_common.ps1" ship-slot-pins "%D%\pins" "%BR%" "" "%PIN_ARG%" > "%D%\log_mirror.txt" 2>&1
+if errorlevel 1 (set "FAILED=preflight: could not sync and pin the pilot branch, log_mirror.txt" & goto done)
+git --git-dir="%MIRROR%" merge-base --is-ancestor %BEFORE% refs/heads/main > nul 2>&1
+if errorlevel 1 (set "FAILED=preflight: BEFORE is not on synced main" & goto done)
+rem Keep the bench tool revision fixed too, even if main moves between the two captures.
+set "LB_TOOL_REF="
+for /f %%H in ('git --git-dir^="%MIRROR%" rev-parse --verify refs/heads/main') do set "LB_TOOL_REF=%%H"
+if not defined LB_TOOL_REF (set "FAILED=preflight: could not pin the bench tools on synced main" & goto done)
 rem the receipt checkout: this job's own clone at the commit, from the PC mirror (never Ryan's game folder)
 if not exist "%J%\repo\.git" git -c core.autocrlf=false clone -q --no-checkout "%MIRROR%" "%J%\repo" > "%D%\log_receipt_clone.txt" 2>&1
 git -C "%J%\repo" cat-file -e %PIN_ARG% 2> nul || git -C "%J%\repo" fetch -q "%MIRROR%" %PIN_ARG% >> "%D%\log_receipt_clone.txt" 2>&1
@@ -86,26 +91,70 @@ if not exist "%LIST%" (set "FAILED=no hull passed its ship job and receipt" & go
 
 rem ---- 3. look bench: installed (before) and installed plus every passed pilot (after), cameras 170 and 26
 echo 3 look bench before %BEFORE% after %PIN_ARG% with the pilots laid over >> "%RES%"
-set "LB_HOME=%J%\bench_%STAMP%"
-set "LB_SHEETS=%D%\sheets"
+set "LB_PAIR_HOME=%J%\bench_%STAMP%"
+mkdir "%LB_PAIR_HOME%" || (set "FAILED=look bench: could not create pair folder" & goto done)
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $id=[guid]::NewGuid().ToString('N'); $dir=Join-Path $env:TEMP ('voidsworn-run-' + $id); $null=[IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir '.voidsworn-run-owner'),$id); $dir" > "%LB_PAIR_HOME%\scratch_path.txt"
+if errorlevel 1 (set "FAILED=look bench: could not create fleet scratch" & goto done)
+set "FLEET_SCRATCH="
+set /p FLEET_SCRATCH=<"%LB_PAIR_HOME%\scratch_path.txt"
+if not defined FLEET_SCRATCH (set "FAILED=look bench: no fleet scratch path" & goto done)
+call :bench_pair 8>"%FLEET_SCRATCH%\.voidsworn-run-active"
+set "PAIR_EXIT=%ERRORLEVEL%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\scratch_done.ps1" "%FLEET_SCRATCH%" %PAIR_EXIT% "%TEMP%" "PILOT3124 fleet" > "%D%\log_fleet_cleanup.txt" 2>&1
+if not "%PAIR_EXIT%"=="0" (
+  if not defined FAILED set "FAILED=look bench: fleet scratch lock or capture failed"
+  goto done
+)
+echo 3 bench sheets in pc-out\sheets, close stills in pc-out\cam_26 >> "%RES%"
+goto done
+
+:bench_pair
+rem Copy the installed fleet once. Both private benches read this same source, never each other's checkout.
+set "PILOT3124_FLEET=%FLEET_SCRATCH%\godot"
+set "LB_SHIPS=%PILOT3124_FLEET%"
+robocopy "%VT%\build\godot\gen" "%LB_SHIPS%\gen" /E /XJ /NFL /NDL /NJH /NJS /R:1 /W:1 > "%D%\log_fleet_snapshot.txt" 2>&1
+if errorlevel 8 (set "FAILED=look bench: could not freeze the installed cache" & exit /b 1)
+robocopy "%VT%\build\godot\assets\ships" "%LB_SHIPS%\assets\ships" /E /XJ /NFL /NDL /NJH /NJS /R:1 /W:1 >> "%D%\log_fleet_snapshot.txt" 2>&1
+if errorlevel 8 (set "FAILED=look bench: could not freeze the installed fleet" & exit /b 1)
+if not exist "%LB_SHIPS%\gen\manifest.json" (set "FAILED=look bench: frozen cache manifest missing" & exit /b 1)
+if not exist "%LB_SHIPS%\assets\ships\manifest.json" (set "FAILED=look bench: frozen ship manifest missing" & exit /b 1)
 set "LB_ARGS=--part fleet --fleet-cams 170,26 --fleet-codes H4_11,H8_23,O2_37,O3_11"
 set "LB_MOMENTS="
 set "LB_QUIET=1"
-set "LB_FRESH="
-set "LB_RUN_NAME=pilot3124_%PIN_ARG:~0,8%"
-set "LB_PRE_RUN=%J%\PILOT3124_overlay.bat"
+set "LB_FRESH=1"
+set "LB_SHEETS="
 set "PILOT3124_LIST=%LIST%"
 set "VS_SHIP_LOOK_V2=1"
 set "VS_WOUNDS_V2=1"
 set "PC_GPU_ISSUE=3124"
-call "%TL%\pc\jobs\look_bench.bat" %PIN_ARG% %BEFORE% > "%D%\log_bench.txt" 2>&1
-if errorlevel 1 (set "FAILED=look bench, log_bench.txt, %LB_HOME%\done.txt" & goto done)
-if exist "%LB_HOME%\runs\%LB_RUN_NAME%\pre_run.txt" copy /y "%LB_HOME%\runs\%LB_RUN_NAME%\pre_run.txt" "%D%\bench_pre_run.txt" > nul
-rem The sheet maker only includes cam 170. Keep the raw cam 26 stills for both pins.
-robocopy "%LB_HOME%\runs" "%D%\cam_26" *__c26.png *__c26.png.provenance.json /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
-if errorlevel 8 (set "FAILED=look bench: could not collect cam 26 stills" & goto done)
-dir /b /s "%D%\cam_26\*__c26.png" > nul 2>&1 || (set "FAILED=look bench: no cam 26 stills collected" & goto done)
-echo 3 bench sheets in pc-out\sheets, close stills in pc-out\cam_26 >> "%RES%"
+set "LB_HOME=%LB_PAIR_HOME%\after"
+set "LB_RUN_NAME=pilot3124_%PIN_ARG:~0,8%"
+set "LB_PRE_RUN=%J%\PILOT3124_overlay.bat"
+call "%TL%\pc\jobs\look_bench.bat" %PIN_ARG% none > "%D%\log_bench_after.txt" 2>&1
+if errorlevel 1 (set "FAILED=look bench AFTER exit %ERRORLEVEL%, log_bench_after.txt" & exit /b 1)
+set "RUN_AFTER=%LB_HOME%\runs\%LB_RUN_NAME%"
+copy /y "%RUN_AFTER%\pre_run.txt" "%D%\bench_pre_run.txt" > nul || (set "FAILED=look bench AFTER: missing overlay log" & exit /b 1)
+set "LB_HOME=%LB_PAIR_HOME%\before"
+set "LB_RUN_NAME=%BEFORE:~0,8%"
+set "LB_PRE_RUN="
+call "%TL%\pc\jobs\look_bench.bat" %BEFORE% none > "%D%\log_bench_before.txt" 2>&1
+if errorlevel 1 (set "FAILED=look bench BEFORE exit %ERRORLEVEL%, log_bench_before.txt" & exit /b 1)
+set "RUN_BEFORE=%LB_HOME%\runs\%LB_RUN_NAME%"
+rem Join the two isolated captures into the original paired output.
+set "PC_GPU_MODE=none"
+set "TMO_STEP=Meridian pilot paired sheets"
+set "PAIR_SHEETS=%D%\sheets\%BEFORE:~0,8%_vs_pilot3124_%PIN_ARG:~0,8%"
+call "%TMO%" 1800 "%JW_PIL%" "%TL%\pc\jobs\look_bench_sheets.py" --after "%RUN_AFTER%" --before "%RUN_BEFORE%" --out "%PAIR_SHEETS%" --label-after %PIN_ARG:~0,8% --label-before %BEFORE:~0,8% > "%D%\log_bench_sheets.txt" 2>&1
+if errorlevel 1 (set "FAILED=look bench paired sheets, log_bench_sheets.txt" & exit /b 1)
+if not exist "%PAIR_SHEETS%\summary.txt" (set "FAILED=look bench: missing paired sheet summary" & exit /b 1)
+> "%PAIR_SHEETS%\DONE.txt" echo PASS
+rem The sheet maker only includes cam 170. Keep the raw cam 26 stills and provenance from each arm.
+for %%R in ("%RUN_BEFORE%" "%RUN_AFTER%") do (
+  robocopy "%%~R" "%D%\cam_26\%%~nxR" *__c26.png *__c26.png.provenance.json /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
+  if errorlevel 8 (set "FAILED=look bench: could not collect cam 26 stills" & exit /b 1)
+  dir /b /s "%D%\cam_26\%%~nxR\*__c26.png" > nul 2>&1 || (set "FAILED=look bench: no cam 26 stills collected" & exit /b 1)
+)
+exit /b 0
 
 :done
 if defined DETAIL_FAILS echo detail floor FAIL (shown for Ryan, not publishable, R555):%DETAIL_FAILS% >> "%RES%"
@@ -201,7 +250,7 @@ exit /b 0
 rem PowerShell reads the bare LF in ship_job's commit line. Require one exact pin and a completed job for this hull.
 rem Stage 7's manifest records each checked file hash. Verify both the saved install and collected export against it.
 powershell -NoProfile -Command ^
-  "$ErrorActionPreference = 'Stop'; $lines = @(Get-Content -LiteralPath $env:SJ);" ^
+  "$ErrorActionPreference = 'Stop'; $lines = @(Get-Content -LiteralPath $env:SJ); $lines = @($lines | ForEach-Object { $_.Trim() });" ^
   "if ($lines[0] -cnotlike ('start ' + $env:H_SHIP + ' ' + $env:H_CODE + ' *')) { throw 'wrong hull in ship job result' };" ^
   "$commits = @($lines -clike 'commit=*'); if ($commits.Count -ne 1 -or $commits[0].TrimEnd() -cne ('commit=' + $env:PIN_ARG)) { throw 'wrong or missing ship job commit' };" ^
   "$end = [Array]::LastIndexOf($lines, 'all done'); if ($end -lt 1 -or $lines[$end - 1] -cnotmatch '^done PASS(\s|$)' -or ($lines -clike 'done FAILED*') -or ($lines -clike 'preview paint base *')) { throw 'ship job did not finish with PASS' };" ^
