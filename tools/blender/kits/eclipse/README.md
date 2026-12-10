@@ -4,32 +4,19 @@
 the invisible geometry plumbing in `tools/blender/kits/shared/geom.py` is shared). The faction sheet is
 docs/playbooks/factions.md (Eclipse); the lore is contrib/opus/compute/lore_bible_r8.md section 7.
 
-## Weapons (R221, RULEBOOK 4.11, ships.md 2c)
+## Weapons (EW-1 Faired Teardrop Hood, issue 3495; Ryan's Dec 9 2026 pick from issue 3373)
 
-Ryan, Nov 12 2026: "their turrets look the same as hullbreakers. We should have those be more unique per factions and fit the
-actual weapons they use per lore Bible and faction rules." So each Eclipse weapon is designed from what it is: the data.js
-weapon entry (W and FAC_WNAMES.deathless), its battle effect (godot/fx/fx_weapons.gd), the lore bible (7.5: "Null weapons
-ignore half of armour; the Corona arc lands one heavy blow every other turn"; 7.8: the crest, an eclipsed sun) and the
-faction sheet ("guns sit behind the shade's rim, firing through gaps between plates"). No Eclipse weapon is a
-breech-and-barrel cannon: no round barrel, no breech block, no muzzle brake, no bore. Every turret stands behind its own small
-shade (curved plates, the corona line on the rim) and fires through the gap in it.
+Every Eclipse weapon is molded in the hull's own R540 smooth machined band language (Gatehouse r20 finish, all violet, zero green, flush joins, no upright crescent sail, no flagpole mast, no thin wire rails or needles). Each turret turns cleanly 360 degrees on a hidden circular bearing ring with zero skin twist. One design line per weapon (the same text is `WEAPONS` in `parts.py`, which the sheet's weapon row prints):
 
-Second pass (Ryan, Nov 12 07:41: "The eclipse weapons look super blocky in comparison to the rest of the ship"; RULEBOOK 5.16,
-one detail level): every weapon is built in the hull's own language, curved, layered and banded like the crescent, the oval
-body and its collars: thin bevelled crescent plates with seams and plate courses, round rails and needles with banded collars,
-oval shells and round feet, no boxes, square frames or hex drums. Judged at the beauty camera beside the hull. One design line per weapon (the same text
-is `WEAPONS` in parts.py, which the sheet's weapon row prints):
-
-| data.js id | Name | What it fires and how | So its mount, housing and muzzle look like |
+| data.js id | Name | What it fires and how | EW-1 mount, housing and muzzle |
 |---|---|---|---|
-| `gauss` | Null cannon | 3 shots, 6 damage, range 5, ignores half of armour; the effect: capacitor coils light breech to muzzle in steps, a near invisible slug, a hard white flash and a pale shock ring, a punch-through | A magnetic rail gun, not a barrel: each gun is a pair of slim round rails (the slug rides between them) banded with round accelerator collars that step down toward the muzzle (the coils the effect lights in steps), reaching well past the shade and ending in a thin shock ring, no bore. They fire through the slot of a thin crescent shade in the hull's language: an arch of three bevelled plates with narrow seams, a second layer stepped in on its face, plate courses at the hull's scale, horns swept back and down, a corona line on the crest. Low layered crescent capacitor fins sit behind it on a small oval shell. Twin: two rail pairs. |
-| `flak` | Null shredder | 3 shots, 3 damage, range 2, point defence; the effect: instant thin streaks to a spread of airbursts | A fan of five thin round needle rails, each with two banded collars, splayed side to side so the slugs spread into a screen, out of the slot of a small layered crescent shade on a low oval shell; two crescent capacitor fins behind; it elevates high (to 60) for craft. |
-| `gsentry` | Null spire | 2 shots, 4 damage, range 3, point defence; the effect: instant thin streaks | A sentry post, not a gun box: a tall slim round spire with banded collars and green sight slits down its face, turning; at its head a small oval pod with two thin round needle rails through a layered crescent fin; it stands high to see craft over the hull. |
-| `doom` | Corona arc | a lance: 1 shot, 40 damage, range 5, every other turn; the effect: little arcs crawl on the emitter, then a re-striking arc of lightning | An arc emitter, not a barrel: the shaft is a capacitor column (stacked disc banks between its segments, feed conduits along it) that stores the charge for one blow every other turn; the mouth is the faction crest, a black shade disc in a thin corona ring with a small lens, under a crown of six electrode horns curving forward round it where the arcs crawl before the strike. |
+| `gauss` | Null cannon | 3 shots, 6 damage, range 5, ignores half of armour; capacitor coils light breech to muzzle in steps, hard white flash and pale shock ring | Low C1-faired teardrop carapace hood (~half the old height) on a hidden bearing ring, razor cold violet-white arched brow line over a recessed dark embrasure, flush curved cheek capacitor ribs, and short thick shrouded twin magnetic rail blocks with chamfered steel muzzle frames. |
+| `flak` | Null shredder | 3 shots, 3 damage, range 2, point defence; instant thin streaks to a spread of airbursts | Wide low teardrop dome-blister with a broad curved 5-slit recessed mouth divided by machined septa under a razor violet-white brow line, housing five short thick collared flak emitters in a tight defensive fan. |
+| `gsentry` | Null spire | 2 shots, 4 damage, range 3, point defence; instant thin streaks | Wide low teardrop dome-blister hugging the spine or stern roof (no flagpole mast), with a dark recessed optical visor slit, thin cold violet-white hairline, and short thick shrouded twin PD emitters in the upper forward bay. |
+| `doom` | Corona arc | a lance: 1 shot, 40 damage, range 5, every other turn; crawling arcs gather on the emitter, then a re-striking arc | Smooth beveled circular cowling and tapered housing with flush capacitor ribs (no wire horns), holding a recessed matte-black shade disc ringed by an 8-segment cold violet-white corona and central lens. Turreted Zenith (`eclipse_arc_turret` in `variant_parts.py`) carries the same recessed disc and segmented corona inside a low faired teardrop hood instead of a vertical post. |
+| `nlance` | Null lance | 3 shots, 15 damage, range 6, F arc only (E14 Flare) | Heavy smooth machined circular housing at the Flare ring heart with four flush shrouded capacitor ribs, stepped accelerator collars, and a recessed matte-black shade disc ringed by an 8-segment cold violet-white corona and central lens. |
 
-Sub-parts the inventory checks per weapon type (`SUBPARTS`): `nullcannon`, `shredder`, `spire`, `corona_arc`. Every turret is
-turret-ready (R219): an empty `<id>_turret` at the ring centre with turret, slot, weapon, arc_lo, arc_hi, arc_deg, rest_yaw
-and rest_pitch, the turning meshes its children; the hex foot stays on the hull. At rest every gun points forward (R222).
+Sub-parts the inventory checks per weapon type (`SUBPARTS`): `nullcannon`, `shredder`, `spire`, `corona_arc`. Every turret is turret-ready (R219): an empty `<id>_turret` at the ring centre with turret, slot, weapon, arc_lo, arc_hi, arc_deg, rest_yaw and rest_pitch, the turning meshes its children; the circular bearing foot stays on the hull. At rest every gun points forward (R222). `weapon_selftest.py` enforces the EW-1 max turret height, no-thin-post, barrel radius floor, and recessed segmented-corona invariants across every Eclipse builder and ship scale.
 
 ## Other parts
 

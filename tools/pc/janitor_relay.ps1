@@ -114,6 +114,85 @@ function Read-Relay1GitHubBlobs($relayMirror, $dryRun) {
     }
   }
 }
+function Read-Relay2GitHubCommitTimes($relay2Mirror, [string[]]$tips, $dryRun) {
+  # Issue 3397: plan relay-2 GitHub retention from origin even after relay2-mirror.git trims local branches.
+  # Cache only shallow blobless commit metadata in relay2-proof.git beside relay2-mirror.git; dry runs never write there.
+  $times = @{}
+  $unique = @($tips | Where-Object { $_ -cmatch '\A[0-9a-f]{40}\z' } | Sort-Object -Unique)
+  if (-not $unique.Count) { return $times }
+  $cache = Join-Path (Split-Path -Parent $relay2Mirror) 'relay2-proof.git'
+  $scratch = $null
+  $cacheLock = $null
+  try {
+    if ((Test-Path -LiteralPath $cache)) {
+      Assert-PlainDirectory (Get-Item -LiteralPath $cache -Force)
+      Assert-NoLinkedChildren $cache
+      if (-not (Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) { throw 'relay 2 tip cache is not a Git store' }
+    }
+    if ((Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) {
+      $present = @(Read-CleanupGit @('--git-dir',$cache,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/relay-tips/'))
+      if ($gitExit -ne 0) { throw 'could not read cached relay 2 tips' }
+      foreach ($line in $present) {
+        if ($line -cmatch '\A([0-9a-f]{40}) ([0-9]+) refs/relay-tips/\1\z') { $times[$Matches[1]] = [long]$Matches[2] }
+      }
+    }
+    $missing = @($unique | Where-Object { -not $times.ContainsKey($_) })
+    if ($missing.Count) {
+      $target = $cache
+      if ($dryRun) {
+        # A preview can read the live cache, but never writes to it.
+        $temp = Get-JanitorTemp
+        Assert-PlainDirectory (Get-Item -LiteralPath $temp -Force)
+        $scratch = [IO.Directory]::CreateDirectory((Join-Path $temp "relay2-proof-$([guid]::NewGuid().ToString('N'))"))
+        $target = $scratch.FullName
+      } else {
+        $cacheLock = Open-MirrorWriterLock $cache 'janitor' 'relay 2 tip cache' 0
+        if ((Test-Path -LiteralPath (Join-Path $cache 'HEAD') -PathType Leaf)) {
+          $present = @(Read-CleanupGit @('--git-dir',$cache,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/relay-tips/'))
+          if ($gitExit -ne 0) { throw 'could not read cached relay 2 tips' }
+          foreach ($line in $present) {
+            if ($line -cmatch '\A([0-9a-f]{40}) ([0-9]+) refs/relay-tips/\1\z') { $times[$Matches[1]] = [long]$Matches[2] }
+          }
+          $missing = @($unique | Where-Object { -not $times.ContainsKey($_) })
+        }
+      }
+      if ($missing.Count) {
+        if (-not (Test-Path -LiteralPath (Join-Path $target 'HEAD') -PathType Leaf)) {
+          $null = Read-CleanupGit @('init','--bare','--template=','--object-format=sha1',$target)
+          if ($gitExit -ne 0) { throw 'could not initialize the relay 2 tip cache' }
+        }
+        $url = Get-OriginRelayUrl -Second
+        # A local fixture or mirror path must go as a file:// URL: Git 2.43+ refuses a partial fetch whose promisor remote
+        # name is a bare path ("promisor remote name cannot begin with '/'"), and the fetch then fails closed.
+        if ($url -notmatch '://' -and (Test-Path -LiteralPath $url)) { $url = [Uri]::new((Resolve-Path -LiteralPath $url).ProviderPath).AbsoluteUri }
+        for ($i = 0; $i -lt $missing.Count; $i += 64) {
+          $specs = @($missing[$i..([Math]::Min($i + 63, $missing.Count - 1))] | ForEach-Object { "${_}:refs/relay-tips/$_" })
+          $fetch = Invoke-BoundedMirrorGit (@('--git-dir',$target,'-c','protocol.version=2','fetch','--atomic','--no-tags',
+            '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head','--depth=1','--filter=blob:none',$url) + $specs) 60 'relay 2 blobless tips' -NativeGit
+          if ($fetch.Code -ne 0 -or ($fetch.Lines -match 'filtering not recognized')) { throw ('could not fetch relay 2 blobless tips: ' + (($fetch.Lines -join ' ') -replace '\s+',' ').Trim()) }
+        }
+        $fetched = @(Read-CleanupGit @('--git-dir',$target,'for-each-ref','--format=%(objectname) %(committerdate:unix) %(refname)','refs/relay-tips/'))
+        if ($gitExit -ne 0) { throw 'could not read fetched relay 2 tip times' }
+        foreach ($line in $fetched) {
+          if ($line -cmatch '\A([0-9a-f]{40}) ([0-9]+) refs/relay-tips/\1\z') { $times[$Matches[1]] = [long]$Matches[2] }
+        }
+      }
+    }
+    foreach ($tip in $unique) {
+      if (-not $times.ContainsKey($tip)) { throw "relay 2 commit time missing for $tip" }
+    }
+    return $times
+  } finally {
+    if ($cacheLock) { $cacheLock.Dispose() }
+    if ($scratch) {
+      try {
+        Assert-NoLinkedChildren $scratch.FullName
+        Remove-CleanupDirectory $scratch
+      }
+      catch { Log "relay 2 preview scratch kept: $($scratch.FullName) ($($_.Exception.Message))" }
+    }
+  }
+}
 function Test-SecondRelayMirror($relayMirror) { (Split-Path -Leaf $relayMirror) -ceq 'relay2-mirror.git' }
 function Select-DirectRelayMirror($root, $branch, $leaf) {
   # Dec 7 2026: new relays go to voidsworn-relay-2 (relay2-mirror.git); older ones stay on voidsworn-relay
@@ -371,5 +450,476 @@ function Clear-DirectRelayResult($dir, $guard, $branch, $donePattern, $issue, $d
     if ($codeLock) { $codeLock.Dispose() }
     if ($lease) { $lease.Dispose() }
     if ($issueLock) { $issueLock.Dispose() }
+  }
+}
+
+# Issue 3507 (RULEBOOK 3.3 standing OK): prove and clear relay_stage_<job> folders once every file in a staged folder
+# is byte-identical (git blob SHA-1) to the same path on its live pc-out-* branch tip on voidsworn-relay-2.
+function Read-RelayStageGitBlobSha1([string]$FullPath) {
+  $stream = $null
+  $sha1 = $null
+  try {
+    # FileShare.Read fails closed if any writer currently holds the file open for writing.
+    $stream = [IO.File]::Open($FullPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $len = [long]$stream.Length
+    $sha1 = [Security.Cryptography.SHA1]::Create()
+    $header = [Text.Encoding]::ASCII.GetBytes("blob $len`0")
+    $null = $sha1.TransformBlock($header, 0, $header.Length, $null, 0)
+    $buf = New-Object byte[] 65536
+    $total = 0L
+    while (($read = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+      $null = $sha1.TransformBlock($buf, 0, $read, $null, 0)
+      $total += $read
+    }
+    if ($total -ne $len) { throw "file size changed while hashing: $FullPath" }
+    $empty = New-Object byte[] 0
+    $null = $sha1.TransformFinalBlock($empty, 0, 0)
+    return ([BitConverter]::ToString($sha1.Hash)).Replace('-', '').ToLowerInvariant()
+  } finally {
+    if ($sha1) { $sha1.Dispose() }
+    if ($stream) { $stream.Dispose() }
+  }
+}
+function Test-Relay2StoreHasCommit([string]$Store, [string]$Tip) {
+  if (-not $Store -or -not (Test-Path -LiteralPath (Join-Path $Store 'HEAD') -PathType Leaf)) { return $false }
+  $out = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$Store,'cat-file','-t',$Tip))
+  return ($gitExit -eq 0 -and $out.Count -eq 1 -and $out[0] -ceq 'commit')
+}
+function Ensure-Relay2ProofTips($proofState, [string[]]$Tips, [bool]$dryRun) {
+  $unique = @($Tips | Where-Object { $_ -cmatch '\A[0-9a-f]{40}\z' } | Sort-Object -Unique)
+  if (-not $unique.Count) { return }
+  $missing = [Collections.Generic.List[string]]::new()
+  foreach ($tip in $unique) {
+    if ($proofState.TipStore.ContainsKey($tip)) { continue }
+    if ($proofState.MirrorReady -and (Test-Relay2StoreHasCommit $proofState.Mirror $tip)) {
+      $proofState.TipStore[$tip] = $proofState.Mirror
+      continue
+    }
+    if ($proofState.ProofReady -and (Test-Relay2StoreHasCommit $proofState.ProofCache $tip)) {
+      $proofState.TipStore[$tip] = $proofState.ProofCache
+      continue
+    }
+    if ($proofState.DryScratch -and (Test-Relay2StoreHasCommit $proofState.DryScratch.FullName $tip)) {
+      $proofState.TipStore[$tip] = $proofState.DryScratch.FullName
+      continue
+    }
+    $missing.Add($tip)
+  }
+  if (-not $missing.Count) { return }
+  $cacheLock = $null
+  try {
+    $fetchTarget = $proofState.ProofCache
+    if ($dryRun) {
+      # A preview can read relay2-mirror.git and an existing relay2-proof.git, but never writes to relay2-proof.git.
+      if (-not $proofState.DryScratch) {
+        $tempDir = Get-JanitorTemp
+        Assert-PlainDirectory (Get-Item -LiteralPath $tempDir -Force)
+        $proofState.DryScratch = [IO.Directory]::CreateDirectory((Join-Path $tempDir "relay2-stage-proof-$([guid]::NewGuid().ToString('N'))"))
+      }
+      $fetchTarget = $proofState.DryScratch.FullName
+    } else {
+      $cacheLock = Open-MirrorWriterLock $proofState.ProofCache 'janitor' 'relay 2 stage proof' 0
+      if ((Test-Path -LiteralPath (Join-Path $proofState.ProofCache 'HEAD') -PathType Leaf)) {
+        $proofState.ProofReady = $true
+        $stillMissing = [Collections.Generic.List[string]]::new()
+        foreach ($tip in $missing) {
+          if ((Test-Relay2StoreHasCommit $proofState.ProofCache $tip)) {
+            $proofState.TipStore[$tip] = $proofState.ProofCache
+          } else { $stillMissing.Add($tip) }
+        }
+        $missing = $stillMissing
+      }
+    }
+    if (-not $missing.Count) { return }
+    if (-not (Test-Path -LiteralPath (Join-Path $fetchTarget 'HEAD') -PathType Leaf)) {
+      $null = Read-CleanupGit @('init','--bare','--template=','--object-format=sha1',$fetchTarget)
+      if ($gitExit -ne 0) { throw 'could not initialize relay 2 stage proof cache' }
+      if (-not $dryRun) { $proofState.ProofReady = $true }
+    }
+    $url = Get-OriginRelayUrl -Second
+    if ($url -notmatch '://' -and (Test-Path -LiteralPath $url)) {
+      $url = [Uri]::new((Resolve-Path -LiteralPath $url).ProviderPath).AbsoluteUri
+    }
+    for ($i = 0; $i -lt $missing.Count; $i += 64) {
+      $batch = @($missing[$i..([Math]::Min($i + 63, $missing.Count - 1))])
+      $specs = @($batch | ForEach-Object { "${_}:refs/relay-tips/$_" })
+      $fetch = Invoke-BoundedMirrorGit (@('--git-dir',$fetchTarget,'-c','protocol.version=2','fetch','--atomic','--no-tags',
+        '--no-auto-gc','--no-recurse-submodules','--no-write-fetch-head','--depth=1','--filter=blob:none',$url) + $specs) 60 'relay 2 stage proof tips' -NativeGit
+      if ($fetch.Code -ne 0 -or ($fetch.Lines -match 'filtering not recognized')) {
+        throw ('could not fetch relay 2 stage proof tips: ' + (($fetch.Lines -join ' ') -replace '\s+',' ').Trim())
+      }
+    }
+    foreach ($tip in $missing) {
+      if ((Test-Relay2StoreHasCommit $fetchTarget $tip)) {
+        $proofState.TipStore[$tip] = $fetchTarget
+      } else {
+        throw "relay 2 stage proof commit missing after fetch: $tip"
+      }
+    }
+  } finally {
+    if ($cacheLock) { $cacheLock.Dispose() }
+  }
+}
+function Test-Relay2TipHasLeaf([string]$Store, [string]$Tip, [string]$Leaf) {
+  $entries = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$Store,'-c','core.quotepath=false','ls-tree','--full-tree',$Tip,'--',$Leaf))
+  if ($gitExit -ne 0 -or -not $entries.Count) { return $false }
+  $pat = '\A040000 tree [0-9a-f]{40}\t' + [regex]::Escape($Leaf) + '\z'
+  foreach ($line in $entries) {
+    if ($line -cmatch $pat) { return $true }
+  }
+  return $false
+}
+function Get-Relay2LocalLeafIndex($proofState, $remoteRefs) {
+  if ($null -ne $proofState.LocalLeafIndex) { return $proofState.LocalLeafIndex }
+  $index = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  foreach ($ref in ($remoteRefs.Keys | Sort-Object)) {
+    $tip = $remoteRefs[$ref]
+    $store = $null
+    if ($proofState.TipStore.ContainsKey($tip)) { $store = $proofState.TipStore[$tip] }
+    elseif ($proofState.MirrorReady -and (Test-Relay2StoreHasCommit $proofState.Mirror $tip)) {
+      $store = $proofState.Mirror; $proofState.TipStore[$tip] = $store
+    } elseif ($proofState.ProofReady -and (Test-Relay2StoreHasCommit $proofState.ProofCache $tip)) {
+      $store = $proofState.ProofCache; $proofState.TipStore[$tip] = $store
+    }
+    if (-not $store) { continue }
+    $tops = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$store,'-c','core.quotepath=false','ls-tree','--full-tree',$tip))
+    if ($gitExit -ne 0) { continue }
+    foreach ($line in $tops) {
+      if ($line -cmatch '\A040000 tree [0-9a-f]{40}\t(.+)\z') {
+        $topName = $Matches[1]
+        if (-not $index.ContainsKey($topName)) { $index[$topName] = [Collections.Generic.List[object]]::new() }
+        $index[$topName].Add([pscustomobject]@{ Ref = $ref; Tip = $tip; Store = $store })
+      }
+    }
+  }
+  $proofState.LocalLeafIndex = $index
+  return $index
+}
+function Assert-RelayStageNotPaidTakes($dir) {
+  $walk = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+  $walk.Push($dir)
+  while ($walk.Count) {
+    $cur = $walk.Pop()
+    Assert-PlainDirectory $cur
+    Assert-NotPaidTakes $cur
+    foreach ($sub in $cur.EnumerateDirectories()) {
+      if ($sub.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked output: $($sub.FullName)" }
+      $walk.Push($sub)
+    }
+  }
+}
+function Assert-RelayStageIdle($stage, $targetDir, $stageRoot, $processes) {
+  if ($null -eq $processes) { throw 'running processes could not be checked' }
+  Assert-PlainDirectory (Get-Item -LiteralPath $stage.FullName -Force)
+  Assert-PlainDirectory (Get-Item -LiteralPath $targetDir.FullName -Force)
+  Assert-NoCleanupScriptReference $root @($targetDir) @($stage.FullName, $targetDir.FullName) $processes $stageRoot $now
+  Assert-NoProcessUses $targetDir $processes
+  if ($stageRoot) {
+    $stagePattern = [regex]::Escape($stageRoot.FullName.TrimEnd('\','/').Replace('\','/')) + '(?=$|[/]?[\s"''])'
+    foreach ($process in $processes) {
+      if ("$($process.Line) $($process.Image)".Replace('\','/') -match $stagePattern) {
+        throw 'a running process names the relay stage root'
+      }
+    }
+  }
+  if (Cleanup-Paused) { throw 'PC pause is active' }
+}
+function Get-RelayStageReceiptCandidate($targetDir) {
+  $receiptItem = Get-Item -LiteralPath (Join-Path $targetDir.FullName 'relay_receipt.txt') -Force -ErrorAction SilentlyContinue
+  if (-not $receiptItem) { return $null }
+  if ($receiptItem -isnot [IO.FileInfo] -or ($receiptItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $receiptItem.Length -gt 4096) {
+    throw 'invalid relay receipt'
+  }
+  $text = [IO.File]::ReadAllText($receiptItem.FullName).Trim()
+  if ($text -cnotmatch '\Arelay2/pc-out-([A-Za-z0-9._-]+) ([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)\z' -or
+      $Matches[1].Contains('..') -or -not (Test-RelayRelativePath $Matches[2])) {
+    throw 'relay receipt does not name a valid voidsworn-relay-2 pc-out branch'
+  }
+  return [pscustomobject]@{ Ref = "refs/heads/pc-out-$($Matches[1])"; Leaf = $Matches[2] }
+}
+function Test-RelayStageTreeMatch($targetDir, $files, [string[]]$localHashes, [string]$Store, [string]$Tip, [string]$Ref, [string]$Leaf) {
+  $entries = @(Read-CleanupGit @('--no-replace-objects','--git-dir',$Store,'-c','core.quotepath=false','ls-tree','-r',$Tip,'--',"$Leaf/"))
+  if ($gitExit -ne 0 -or -not $entries.Count) {
+    return [pscustomobject]@{ Ok = $false; Reason = "no tree at $Leaf/ on $Ref at $Tip" }
+  }
+  $tree = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($entry in $entries) {
+    if ($entry -cmatch '\A100(?:644|755) blob ([0-9a-f]{40})\t(.+)\z') {
+      $tree[$Matches[2]] = $Matches[1]
+    }
+  }
+  $prefixLen = $targetDir.FullName.TrimEnd('\','/').Length + 1
+  for ($i = 0; $i -lt $files.Count; $i++) {
+    $rel = $files[$i].FullName.Substring($prefixLen).Replace('\','/')
+    $key = "$Leaf/$rel"
+    if (-not $tree.ContainsKey($key)) {
+      return [pscustomobject]@{ Ok = $false; Reason = "file missing on $Ref at ${Tip}: $rel" }
+    }
+    if ($tree[$key] -cne $localHashes[$i]) {
+      return [pscustomobject]@{ Ok = $false; Reason = "file changed from $Ref at ${Tip}: $rel" }
+    }
+  }
+  return [pscustomobject]@{ Ok = $true; Reason = '' }
+}
+function Clear-RelayStageTarget($stage, $targetDir, [string]$stageJob, [string[]]$leaves, $stageRoot, $remoteRefs, $proofState, [bool]$dryRun) {
+  $size = 'not sized'
+  $stageLease = $null
+  $relay2Lock = $null
+  try {
+    if ((Get-BoardKeepReason $targetDir.FullName)) { throw 'on the Board keep list' }
+    $processes = Get-CommandLines
+    Assert-RelayStageIdle $stage $targetDir $stageRoot $processes
+    $leasePath = Join-Path $stage.FullName '.voidsworn-run-active'
+    if ((Test-Path -LiteralPath $leasePath -PathType Leaf)) {
+      try { $stageLease = Open-CleanupLock $leasePath $true }
+      catch { throw 'stage folder lease is held or could not be verified' }
+    }
+    Assert-RelayStageNotPaidTakes $targetDir
+    $files = @(Read-OutputInventory $targetDir)
+    if (-not $files.Count) { throw 'no files in relay stage folder to prove' }
+    $stats = Measure-CleanupDirectory $targetDir
+    $size = Format-CleanupSize $stats
+    $prefixLen = $targetDir.FullName.TrimEnd('\','/').Length + 1
+    foreach ($file in $files) {
+      if ($file.FullName -match '[\r\n]') { throw 'relay stage file path contains a newline' }
+      $rel = $file.FullName.Substring($prefixLen).Replace('\','/')
+      if ($file.Length -gt 100MB) { throw "file exceeds GitHub 100 MB blob limit: $rel" }
+    }
+    $candidates = [Collections.Generic.List[object]]::new()
+    $seenCand = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $receiptCand = Get-RelayStageReceiptCandidate $targetDir
+    if ($receiptCand) {
+      if (-not $remoteRefs.ContainsKey($receiptCand.Ref)) {
+        throw "branch $($receiptCand.Ref) not found on voidsworn-relay-2"
+      }
+      $tip = $remoteRefs[$receiptCand.Ref]
+      Ensure-Relay2ProofTips $proofState @($tip) $dryRun
+      $store = $proofState.TipStore[$tip]
+      if (-not (Test-Relay2TipHasLeaf $store $tip $receiptCand.Leaf)) {
+        throw "folder $($receiptCand.Leaf) not found on $($receiptCand.Ref) at $tip"
+      }
+      $candidates.Add([pscustomobject]@{ Ref = $receiptCand.Ref; Tip = $tip; Store = $store; Leaf = $receiptCand.Leaf })
+    } else {
+      $prefixPat = '(?i)\Arefs/heads/pc-out-(?:opus|job)?' + [regex]::Escape($stageJob) + '(?![0-9])'
+      $exactRef = "refs/heads/pc-out-$stageJob"
+      $matchedRefs = @($remoteRefs.Keys | Where-Object { $_ -match $prefixPat } | Sort-Object @{ Expression = { $_ -ine $exactRef } }, @{ Expression = { $_ } })
+      if ($matchedRefs.Count) {
+        $tipsToEnsure = @($matchedRefs | ForEach-Object { $remoteRefs[$_] })
+        Ensure-Relay2ProofTips $proofState $tipsToEnsure $dryRun
+        foreach ($ref in $matchedRefs) {
+          $tip = $remoteRefs[$ref]
+          $store = $proofState.TipStore[$tip]
+          foreach ($leaf in $leaves) {
+            if ((Test-Relay2TipHasLeaf $store $tip $leaf)) {
+              $ck = "$ref|$leaf"
+              if ($seenCand.Add($ck)) {
+                $candidates.Add([pscustomobject]@{ Ref = $ref; Tip = $tip; Store = $store; Leaf = $leaf })
+              }
+            }
+          }
+        }
+      }
+      if (-not $candidates.Count) {
+        $localIndex = Get-Relay2LocalLeafIndex $proofState $remoteRefs
+        foreach ($leaf in $leaves) {
+          if ($localIndex.ContainsKey($leaf)) {
+            foreach ($hit in $localIndex[$leaf]) {
+              $ck = "$($hit.Ref)|$leaf"
+              if ($seenCand.Add($ck)) {
+                $candidates.Add([pscustomobject]@{ Ref = $hit.Ref; Tip = $hit.Tip; Store = $hit.Store; Leaf = $leaf })
+              }
+            }
+          }
+        }
+      }
+      if (-not $candidates.Count) {
+        if (-not $matchedRefs.Count) {
+          throw "no matching pc-out branch on voidsworn-relay-2 for $stageJob"
+        }
+        throw "folder $($leaves[0]) not found on matching voidsworn-relay-2 pc-out branches"
+      }
+    }
+    $localHashes = [string[]]::new($files.Count)
+    for ($i = 0; $i -lt $files.Count; $i++) {
+      $localHashes[$i] = Read-RelayStageGitBlobSha1 $files[$i].FullName
+    }
+    $winner = $null
+    $lastReason = 'no confirmed voidsworn-relay-2 branch matched all files'
+    foreach ($cand in $candidates) {
+      $res = Test-RelayStageTreeMatch $targetDir $files $localHashes $cand.Store $cand.Tip $cand.Ref $cand.Leaf
+      if ($res.Ok) { $winner = $cand; break }
+      $lastReason = $res.Reason
+    }
+    if (-not $winner) { throw $lastReason }
+    Step-JanitorGpu
+    if (Cleanup-Paused) { throw 'PC pause is active' }
+    if (-not $dryRun) {
+      # Hold the relay-2 writer lock and reconfirm the exact remote tip right before removing proven files.
+      $relay2Lock = Open-CleanupLock (Join-Path $root 'relay2-mirror.git.lock') $false
+      $freshTips = Read-OriginRelayRefs $winner.Ref -Second
+      if (-not $freshTips.ContainsKey($winner.Ref) -or $freshTips[$winner.Ref] -cne $winner.Tip) {
+        throw "voidsworn-relay-2 moved or removed $($winner.Ref) during proof"
+      }
+      $script:boardKeep = Read-JanitorKeepList
+      if ((Get-BoardKeepReason $targetDir.FullName)) { throw 'on the Board keep list' }
+      $freshProcs = Get-CommandLines
+      Assert-RelayStageIdle $stage $targetDir $stageRoot $freshProcs
+      Remove-ProvenOutputFiles $targetDir $files
+      $size = $size.Replace('would be freed', 'freed')
+    }
+    $tallyStats = $stats
+    if ($dryRun -and $null -ne $script:dryRemovedOutputPaths -and $script:dryRemovedOutputPaths.Count) {
+      $tPrefix = $targetDir.FullName.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+      $covered = @($script:dryRemovedOutputPaths | Where-Object { $_.StartsWith($tPrefix, [StringComparison]::OrdinalIgnoreCase) })
+      if ($covered.Count) {
+        $tally = New-FreeTally
+        $remaining = @($files | Where-Object {
+          $fp = $_.FullName
+          -not (@($covered | Where-Object { $fp.StartsWith($_.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) }).Count)
+        })
+        Add-FreeTallyBatch $tally $remaining
+        $doneTally = Complete-FreeTally $tally
+        $tallyStats = [pscustomobject]@{ FreeBytes = $doneTally.Free; FreeTally = $tally }
+      }
+    }
+    Add-WouldFree $tallyStats
+    $verb = if ($dryRun) { 'would remove' } else { 'removed' }
+    Log "$verb $($targetDir.FullName) ($size; relay stage: $($files.Count) files match voidsworn-relay-2 $($winner.Ref) at $($winner.Tip) under $($winner.Leaf)/)"
+    return $true
+  } catch {
+    $verb = if ($dryRun) { 'would keep' } else { 'kept' }
+    Log "$verb $($targetDir.FullName) ($size; relay stage: $($_.Exception.Message))"
+    return $false
+  } finally {
+    if ($relay2Lock) { $relay2Lock.Dispose() }
+    if ($stageLease) { $stageLease.Dispose() }
+  }
+}
+function Invoke-RelayStageCleanup([bool]$dryRun, [int]$limit) {
+  $stages = @(Get-DeepChildren $root '\Arelay_stage_[A-Za-z0-9._-]+\z' | Where-Object { -not $_.Name.Contains('..') } | Sort-Object Name)
+  if (-not $stages.Count) { return }
+  $script:cleanupKind = 'finished relay stage'
+  $remoteRefs = $null
+  try {
+    $remoteRefs = Read-OriginRelayRefs 'refs/heads/pc-out-*' -Second
+  } catch {
+    $msg = $_.Exception.Message
+    $verb = if ($dryRun) { 'would keep' } else { 'kept' }
+    foreach ($stage in $stages) {
+      Log "$verb $($stage.FullName) (not sized; relay stage: voidsworn-relay-2 ls-remote unavailable: $msg)"
+    }
+    return
+  }
+  $relay2Mirror = Join-Path $root 'relay2-mirror.git'
+  $proofCache = Join-Path $root 'relay2-proof.git'
+  $mirrorReady = $false
+  $proofReady = $false
+  if ((Test-Path -LiteralPath (Join-Path $relay2Mirror 'HEAD') -PathType Leaf)) {
+    try {
+      Assert-PlainDirectory (Get-Item -LiteralPath $relay2Mirror -Force)
+      $mirrorReady = $true
+    } catch { Log "relay stage: ignoring relay2-mirror.git ($($_.Exception.Message))" }
+  }
+  if ((Test-Path -LiteralPath $proofCache)) {
+    try {
+      Assert-PlainDirectory (Get-Item -LiteralPath $proofCache -Force)
+      Assert-NoLinkedChildren $proofCache
+      if ((Test-Path -LiteralPath (Join-Path $proofCache 'HEAD') -PathType Leaf)) { $proofReady = $true }
+    } catch { Log "relay stage: ignoring relay2-proof.git ($($_.Exception.Message))" }
+  }
+  $proofState = [pscustomobject]@{
+    Mirror = $relay2Mirror
+    MirrorReady = $mirrorReady
+    ProofCache = $proofCache
+    ProofReady = $proofReady
+    DryScratch = $null
+    TipStore = @{}
+    LocalLeafIndex = $null
+  }
+  try {
+    foreach ($stage in $stages) {
+      if (Test-DeepTarget) { break }
+      if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: relay stage folders remain to be checked'; break }
+      Step-JanitorGpu
+      try {
+        Assert-PlainDirectory (Get-Item -LiteralPath $stage.FullName -Force)
+        Assert-NotPaidTakes $stage
+        $stageJob = $stage.Name.Substring('relay_stage_'.Length)
+        $entries = @($stage.EnumerateFileSystemInfos())
+        if (-not $entries.Count) {
+          Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($stage.FullName) (0 bytes; relay stage: empty stage folder, no files to prove)"
+          continue
+        }
+        $subDirs = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+        $topFiles = [Collections.Generic.List[IO.FileInfo]]::new()
+        $hasLink = $false
+        foreach ($entry in $entries) {
+          if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($entry.FullName) (not sized; relay stage: linked entry)"
+            $hasLink = $true
+          } elseif ($entry -is [IO.DirectoryInfo]) {
+            $subDirs.Add($entry)
+          } elseif ($entry -is [IO.FileInfo]) {
+            $topFiles.Add($entry)
+          }
+        }
+        if (-not $subDirs.Count -and -not $hasLink -and $topFiles.Count) {
+          $null = Clear-RelayStageTarget $stage $stage $stageJob @($stage.Name, $stageJob) $null $remoteRefs $proofState $dryRun
+          continue
+        }
+        $stageHasKept = $hasLink -or ($topFiles.Count -gt 0)
+        $removedAny = $false
+        $orderedPackets = @($subDirs | Sort-Object @{ Expression = { $_.LastWriteTimeUtc } }, @{ Expression = { $_.FullName } })
+        foreach ($packet in $orderedPackets) {
+          if (Test-DeepTarget) { $stageHasKept = $true; break }
+          if ($script:clock.Elapsed.TotalSeconds -ge $limit) {
+            Log 'time cap: relay stage folders remain to be checked'
+            $stageHasKept = $true
+            break
+          }
+          Step-JanitorGpu
+          if (-not (Test-RelayRelativePath $packet.Name) -or $packet.Name.Contains('/')) {
+            Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($packet.FullName) (not sized; relay stage: invalid packet folder name)"
+            $stageHasKept = $true
+            continue
+          }
+          try {
+            $cleared = Clear-RelayStageTarget $stage $packet $stageJob @($packet.Name) $stage $remoteRefs $proofState $dryRun
+            if ($cleared) { $removedAny = $true } else { $stageHasKept = $true }
+          } catch {
+            if (Skip-VanishedFolder $_ $packet) { $stageHasKept = $true; continue }
+            throw
+          }
+        }
+        if ($removedAny -and -not $stageHasKept) {
+          if ($dryRun) {
+            Log "would remove $($stage.FullName) (0 bytes; relay stage: empty stage shell after all packets proved relayed)"
+          } else {
+            try {
+              Assert-PlainDirectory (Get-Item -LiteralPath $stage.FullName -Force)
+              $script:boardKeep = Read-JanitorKeepList
+              if ((Get-BoardKeepReason $stage.FullName)) { throw 'on the Board keep list' }
+              $freshProcs = Get-CommandLines
+              Assert-RelayStageIdle $stage $stage $stage $freshProcs
+              if (@($stage.EnumerateFileSystemInfos()).Count -ne 0) { throw 'stage folder is no longer empty' }
+              [IO.Directory]::Delete($stage.FullName, $false)
+              Log "removed $($stage.FullName) (0 bytes; relay stage: empty stage shell after all packets proved relayed)"
+            } catch {
+              Log "kept $($stage.FullName) (0 bytes; relay stage: $($_.Exception.Message))"
+            }
+          }
+        }
+      } catch {
+        if (Skip-VanishedFolder $_ $stage) { continue }
+        Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($stage.FullName) (not sized; relay stage: $($_.Exception.Message))"
+      }
+    }
+  } finally {
+    if ($proofState.DryScratch) {
+      try {
+        Assert-NoLinkedChildren $proofState.DryScratch.FullName
+        Remove-CleanupDirectory $proofState.DryScratch
+      } catch { Log "relay 2 stage preview scratch kept: $($proofState.DryScratch.FullName) ($($_.Exception.Message))" }
+    }
   }
 }

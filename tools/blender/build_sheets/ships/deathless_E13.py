@@ -150,16 +150,16 @@ def build(K):
     panel_jobs.append(('E13_dart', rings_of(hd), list(range(8)), 'body_plates', ('shade2', 'violet')))
     K.mark('body', 'hull', ['bevel', 'step', 'overhang'])
     bd = dense(BLOCK, 0.2)
-    blk = K.loft('E13_block', bd, 'violet')
-    K.mass('Stern block', blk, 'violet plate', note='a chamfered block from the core\'s aft hub to the engine, the gun on its roof')
-    panel_jobs.append(('E13_block', rings_of(bd), [0, 2, 3, 4, 5, 6, 7], 'body_plates', ('violet', 'shade2')))
+    blk = K.loft('E13_block', bd, 'shade2')
+    K.mass('Stern block', blk, 'deep violet plate', note='a chamfered block from the core\'s aft hub to the engine, the gun on its roof')
+    panel_jobs.append(('E13_block', rings_of(bd), [0, 2, 3, 4, 5, 6, 7], 'body_plates', ('shade2', 'violet')))
     # the root collar: a stepped band round the block's front where the five plates gather
     col = K.loft('E13_rootcollar', [(-1.45, 0.33, 0.33, -0.29, 0.33, 0.11, 0.09), (-1.55, 0.45, 0.45, -0.37, 0.39, 0.14, 0.12),
-                                    (-1.98, 0.47, 0.47, -0.38, 0.4, 0.15, 0.12), (-2.06, 0.44, 0.44, -0.36, 0.37, 0.13, 0.11)], 'mauve')
-    K.mass('Root collar', col, 'mauve plate', note='the stepped band where the plates\' roots gather on the block')
+                                    (-1.98, 0.47, 0.47, -0.38, 0.4, 0.15, 0.12), (-2.06, 0.44, 0.44, -0.36, 0.37, 0.13, 0.11)], 'shade2')
+    K.mass('Root collar', col, 'deep violet plate', note='the stepped band where the plates\' roots gather on the block')
     K.mark('root_collar', 'pylon', ['web', 'plate'])
     K.loft('E13_roofstep', [(-1.72, 0.26, 0.26, 0.36, 0.44, 0.05, 0.0), (-1.8, 0.3, 0.3, 0.36, 0.47, 0.07, 0.0), (-2.2, 0.3, 0.3, 0.36, 0.47, 0.07, 0.0),
-                            (-2.28, 0.26, 0.26, 0.36, 0.44, 0.05, 0.0)], 'mauve')
+                            (-2.28, 0.26, 0.26, 0.36, 0.44, 0.05, 0.0)], 'shade2')
     K.mark('stern_block', 'tier', ['face', 'roof', 'opening'])
 
     # ---------------- the fan: five shade plates gathered at the stern, fanning forward ----------------
@@ -171,39 +171,72 @@ def build(K):
         for side in ((1,) if nm == 'crest' else (1, -1)):
             sn = '' if nm == 'crest' else ('_p' if side > 0 else '_s')
             rings, rims, irims = blade_rings(nm, side)
-            ob = K.loft_rings('E13_blade_%s%s' % (nm, sn), rings, 'shade')
-            K.mass('Shade plate, %s%s' % (nm, {'': '', '_p': ' port', '_s': ' starboard'}[sn]), ob, 'violet-black shade',
+            ob = K.loft_rings('E13_blade_%s%s' % (nm, sn), rings, 'shade2')
+            ob['eclipse_band_sweep'] = True
+            # Keep the underside heat-shield near-black while the upper blade matches E15's satin indigo-violet.
+            ob.data.materials.append(_k.mat('shade'))
+            n_sec = len(rings[0])
+            for fi, poly in enumerate(ob.data.polygons):
+                if fi < N_BLADE * n_sec and fi % n_sec == 0:
+                    poly.material_index = 1
+            if nm != 'crest':
+                # One mirrored smoked-glass inspection bezel in the broad forward half of each side blade.
+                ob['eclipse_band_bezel'] = (int(N_BLADE * 0.72) * n_sec + 2, .69 if side > 0 else .31)
+            K.mass('Shade plate, %s%s' % (nm, {'': '', '_p': ' port', '_s': ' starboard'}[sn]), ob, 'deep violet shade',
                    note='a layered slab gathered at the root collar, its tip forward')
-            # one panel row every `step` ring pairs, read off the plate's inner edge stations (the same numbers on both sides,
-            # issue 783: reading ring point 0 took the inner edge on port and the outer edge on starboard, so the inner twins got
-            # rows of 0.48 and 0.32; ceil, never round, so a pitch that lands on a half never flips with float noise)
             step = max(1, math.ceil(PANEL[1] / ((ie[-1][0] - ie[0][0]) / N_BLADE) - 1e-6))
             pr = rings[::step] + ([rings[-1]] if (len(rings) - 1) % step else [])
-            panel_jobs.append(('E13_blade_%s%s' % (nm, sn), pr, [2, 3, 4] if nm == 'crest' else [2], 'fan_plates', ('shade', 'shade2')))
-            # the stepped second layer on the root half: a narrower slab on the plate's top, set in from both edges
+            panel_jobs.append(('E13_blade_%s%s' % (nm, sn), pr, [2, 3, 4] if nm == 'crest' else [2], 'fan_plates', ('shade2', 'violet')))
+            # Tapered chamfered feather layer rooted at the collar and fairing flush into the blade (Rules B and C).
             lay = []
-            for r in rings[:int(N_BLADE * 0.55)]:
+            n_lay = int(N_BLADE * 0.68)
+            for k, r in enumerate(rings[:n_lay]):
+                u = k / max(1, n_lay - 1)
                 if nm == 'crest':
-                    lo, hi = Vector(r[5]), Vector(r[2])
+                    lo, hi = Vector(r[2]), Vector(r[5])
+                    z_base = 0.035
                 else:
                     lo, hi = (Vector(r[3]), Vector(r[2])) if side > 0 else (Vector(r[2]), Vector(r[3]))
-                mid = (lo + hi) / 2; half = (hi - lo) * 0.28
-                up = Vector((0, 0, 0.03 if nm == 'crest' else 0.0))
-                lay.append([tuple(mid - half + up), tuple(mid + half + up), tuple(mid + half + up + Vector((0, 0, 0.04))), tuple(mid - half + up + Vector((0, 0, 0.04)))])
-            K.tie(K.loft_rings('E13_layer_%s%s' % (nm, sn), lay, 'shade2'), 'E13_blade_%s%s' % (nm, sn))
-            # the layer's corona on its outer top edge (ring point 2: lo to hi runs inner to outer on both sides, so the same
-            # point on port and starboard; issue 783: starboard took point 1, the bottom edge, and its line sat low and outboard);
-            # the crest's layer, on the spine, carries the line on both top edges (points 2 and 3), as the crest carries both rims
-            for k, tag in ((2, ''), (3, '_b')) if nm == 'crest' else ((2, ''),):
-                K.strip('E13_corona_layer_%s%s%s' % (nm, sn, tag), [tuple(Vector(r[k]) + Vector((0, 0, 0.003))) for r in lay[1:]], w=0.016, t=0.012)
+                    z_base = 0.0
+                sw = max(0.0, (u - 0.45) / 0.55)
+                sh = max(0.0, (u - 0.50) / 0.50)
+                w_fac = 1.0 - 0.88 * (sw * sw * (3.0 - 2.0 * sw))
+                z_bot = z_base - 0.012
+                h_top = z_base + 0.034 - 0.031 * (sh * sh * (3.0 - 2.0 * sh))
+                mid = (lo + hi) / 2
+                half = (hi - lo) * (0.30 * w_fac)
+                top_half = half * 0.84
+                bot_a = mid - half + Vector((0, 0, z_bot))
+                bot_b = mid + half + Vector((0, 0, z_bot))
+                top_b = mid + top_half + Vector((0, 0, h_top))
+                top_a = mid - top_half + Vector((0, 0, h_top))
+                ring_lay = [tuple(bot_a), tuple(bot_b), tuple(top_b), tuple(top_a)]
+                if nm != 'crest' and side < 0:
+                    ring_lay = [tuple(bot_b), tuple(bot_a), tuple(top_a), tuple(top_b)]
+                lay.append(ring_lay)
+            lay_name = 'E13_layer_%s%s' % (nm, sn)
+            lay_ob = K.loft_rings(lay_name, lay, 'violet')
+            lay_ob['eclipse_band_sweep'] = True
+            K.tie(lay_ob, 'E13_blade_%s%s' % (nm, sn))
+            panel_jobs.append((lay_name, lay, [2], 'fan_plates', ('violet', 'shade2')))
+            # Dimmed thin violet corona strips matching E15's restrained rim glow.
+            layer_edges = ((2, ''), (3, '_b')) if nm == 'crest' else ((2 if side > 0 else 3, ''),)
+            for k, tag in layer_edges:
+                K.strip('E13_corona_layer_%s%s%s' % (nm, sn, tag),
+                        [tuple(Vector(r[k]) + Vector((0, 0, 0.002))) for r in lay[1:-1]], w=0.010, t=0.007)['corona_gain'] = 0.50
             # the corona line along the outer rim (on the crest, both rims)
-            K.strip('E13_corona_%s%s' % (nm, sn), rims[1:-1], w=0.02, t=0.014)
+            K.strip('E13_corona_%s%s' % (nm, sn), rims[1:-1], w=0.013, t=0.009)['corona_gain'] = 0.58
             if nm == 'crest':
-                K.strip('E13_corona_%s_b' % nm, irims[1:-1], w=0.02, t=0.014)
+                K.strip('E13_corona_%s_b' % nm, irims[1:-1], w=0.013, t=0.009)['corona_gain'] = 0.58
             K.built.append(dict(id='plate_%s%s' % (nm, sn), kind='shade', inv=['fan'], shaped=True, detailed=True, subs=['band', 'corona', 'layer', 'plate']))
 
-    # ---------------- the core, in the gap under the crest plate ----------------
-    K.core('C1', (XCORE, 0.0, ZCORE), RCORE, inv='core', note='the trapped light core between the dart and the stern block, under the crest plate, seen through the gaps beside it')
+    # ---------------- the core, armoured in the gap under the crest plate ----------------
+    K.core('C1', (XCORE, 0.0, ZCORE), RCORE, inv='core', part=_k.HP.reactor_core(RCORE),
+           note='faceted reactor behind ordered shade armour petals between the dart and stern block, under the crest plate')
+    if 'C1_reactor_ecore' in K.coll.objects:
+        K.coll.objects['C1_reactor_ecore']['core_gain'] = 0.55
+    if 'C1_body_corona' in K.coll.objects:
+        K.coll.objects['C1_body_corona']['corona_gain'] = 0.55
 
     # ---------------- the gun, by data.js slot ----------------
     K.gun('T1', (-1.98, 0.0, 0.47), 0, 4, barrels=2, cal=0.042, blen=0.74, size=0.4, slot='T', weapon='gauss', inv='main_gun',

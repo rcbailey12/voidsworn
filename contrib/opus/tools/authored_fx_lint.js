@@ -44,6 +44,8 @@ function excluded({ file, function: scope, shape, shader }) {
   }
   if (file === 'godot/ui/campaign/map3d_system.gd' && ['arc_mesh', 'orbit', 'orbit_arc', 'route_ribbon'].includes(scope)) return true;
   if (file === 'godot/ui/campaign/map3d.gd' && scope === '_torus' && shape === 'TorusMesh') return true;
+  // Offscreen 2D GPU lookup field for nebula wake displacement/thinning (issue 3063); never shown as a visible shape.
+  if (file === 'godot/world/nebula_wake.gd' && scope === '_field' && shape === 'ShaderMaterial') return true;
   // Campaign HUD primitives draw labels' plates, icons and meters. Keep
   // shader, mesh and particle findings even in these same scripts.
   return file.startsWith('godot/ui/campaign/') && HUD_PRIMITIVE.test(shape) &&

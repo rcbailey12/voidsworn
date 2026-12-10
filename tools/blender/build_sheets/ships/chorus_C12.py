@@ -78,6 +78,8 @@ def build(K):
     if _k._KITS not in sys.path:
         sys.path.append(_k._KITS)
     from chorus import plates, body
+    from chorus.armour_variants import active_variant
+    grown = active_variant() == 'C1+A3b'
     HP = _k.HP
     plates.register(_k)   # the armour shell's materials (R341)
 
@@ -89,7 +91,8 @@ def build(K):
     calm += [(x, -1.2 if side > 0 else math.pi + 1.2, r * 1.6) for (x, side, r) in SACS]
     K.wob_fn = body.field(1153, 2.3, -1.75, swell=18, folds=20, wrinkles=100, sweeps=28, depth=0.11, height=(0.1, 0.24),
                           size=(0.3, 0.6), keep=calm, shell=(2.15, -1.85, plates.WRAP))   # the armadillo shell below: no creases under it
-    hull = K.hull(HULL, 'flesh', shell=0.14, rounded=True, pexp=PEXP, n=110, smooth=True, wobble=WOBBLE)
+    hull_secs = dense([(2.35, 0.48, 0.48, -0.43, 0.43)] + KEY[1:], step=0.05) if grown else HULL
+    hull = K.hull(hull_secs, 'flesh', shell=0.14, rounded=True, pexp=PEXP, n=110, smooth=True, wobble=WOBBLE)
     K.mass('Hull: the compact knot of flesh', hull, 'dark olive flesh', note='narrow at the prow, widest a little aft of the middle, rounding into the stern')
     K.mark('body', 'hull', ['ridge', 'fold', 'pore'])
     K.mark('hide', 'plate', ['pad', 'pore'])
@@ -101,6 +104,11 @@ def build(K):
     K.spinal('M1', (2.15, 0.0, 0.0), 0.72, r=0.42, slot='F', weapon='bioplasma', inv='knoll', style='knoll', lip_r=0.74, teeth=8, seed=7,
              gland_at=0.12, crown=12,
              note='the knoll: the head ends in a round puckered mouth of raw flesh, a big deep dark bore (about half the head\'s width) with a fat lip ringed by short bone hooks; the bile gland lies deep down the bore')
+    if grown:
+        for suf in ('M1_mount_flesh', 'M1_mount_flesh2', 'M1_mount_tissue'):
+            ob_ = _bpy.data.objects.get(suf)
+            if ob_ is not None:
+                ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Prow knoll', _bpy.data.objects['M1_mount_tissue'], 'raw flesh, bone hooks', note='the gun and nothing else at the prow (Ryan\'s edits, issue 631)')
 
     # ---------------- the tendril knot (tendril T, fixed) ----------------
@@ -110,7 +118,7 @@ def build(K):
 
     def lay(xs, ths, side, hang=None):
         """a tendril's path laid on the hull (out by its radius and a gap), then hanging free at its end"""
-        pts = [Vector((MOUND_X + 0.12 * (xs[0] - MOUND_X), 0.0, zm + 0.3))]
+        pts = [Vector((MOUND_X + 0.12 * (xs[0] - MOUND_X), 0.0, zm + (0.14 if grown else 0.3)))]
         n_ = 14
         for j in range(n_ + 1):
             t = j / n_
@@ -138,6 +146,11 @@ def build(K):
     K.gun('T1', tuple(mpos), 0, 0, barrels=2, cal=2 * R_T, blen=1.5, size=1.45, slot='T', weapon='tendril', inv='tendril_knot', fixed=True,
           kw=dict(drape=drape, seed=5),
           note='boarding tendrils: a low mound of knotted muscle holding five heavy tendrils with blunt rounded tips and no claws, draped back over the hull and down its flanks at rest (fixed: they reach every way at once)')
+    if grown:
+        for suf in ('T1_mount_flesh', 'T1_mount_flesh2'):
+            ob_ = _bpy.data.objects.get(suf)
+            if ob_ is not None:
+                ob_.data.materials[0] = _k.mat('carapace')
     K.mass('Tendril knot', _bpy.data.objects['T1_mount_flesh'], 'flesh mound, tendrils', note='the knot with a crown on the back: the frigate\'s mark from above (R233)')
 
     # ---------------- the domes on the flanks (bile stores) ----------------
@@ -162,6 +175,8 @@ def build(K):
         K.organ(fid, HP.sac(r, h=r * 2.0, seed=90 + i, kind='sac', glow=1, hang=1.9), pos, hang, fwd=(1, 0, 0), inv='reserve_sacs',
                 what='regrowth sac, %.1f across, hanging' % (2 * r), note='the regrow reserve: flesh the body draws on to close its wounds (regen 3)')
         K.mass('Reserve sac %d (%s)' % (i + 1, 'port' if side > 0 else 'starboard'), _bpy.data.objects['%s_mount_flesh' % fid], 'flesh sac', note='hanging below the hull')
+        if grown:
+            caps.append(((fid + '_',), tuple(pos + hang * r), tuple(hang), r, 1.65, 0.45))
 
     # ---------------- siphons ----------------
     for side in (1, -1):
@@ -176,7 +191,7 @@ def build(K):
         a = 2 * math.pi * (k + 0.25) / VENTS
         y, z = 0.22 * math.cos(a), 0.01 + 0.2 * math.sin(a)
         K.engine('E%d' % (k + 1), (-1.93, y, z), 0.075, 0.42, bell=1.0, body_r=0.1, inv='vents', src='picture',
-                 kw=dict(trail='veil', trails=3, trail_len=1.55, veil=2.7, fan=0.52, splay=30.0, out_dir=(0, math.cos(a), math.sin(a)), seed=k),
+                 kw=dict(trail='veil', trails=3, trail_len=1.55, veil=2.7, fan=0.52, splay=30.0, out_dir=(0, math.cos(a), math.sin(a)), seed=k, clean_veil=grown),
                  note='pulse vent with three wide flowing veils that fan, cup and curl, splayed away from the ring\'s centre')
     K.mass('Vent ring', _bpy.data.objects['E1_mount_flesh'], 'flesh', note='four pulse vents round the stern\'s end, their veils streaming aft')
 

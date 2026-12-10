@@ -1440,6 +1440,130 @@ function resumeImport({ tmp, vt, attempt, slot, run, runScript }, { two }) {
   console.log('PASS 3394: an import checkpoint survives a changed tools manifest and rejects changed settings, engine or cache bytes');
 }
 
+function freshAttemptCheckpoint({ tmp, vt, attempt, run, runScript }, { two }) {
+  const exe = path.join(tmp, 'godot-fresh_console.exe');
+  const engine = path.join(tmp, 'godot-fresh.exe');
+  write(exe, 'fresh console wrapper bytes');
+  write(engine, 'fresh engine bytes');
+  const queueJob = 'q_gpu3065r6_trim_fixture.bat';
+  const queueToken1 = '00000000-0000-0000-0000-000000003394';
+  const queueToken2 = '00000000-0000-0000-0000-000000003395';
+  const env = { PC_GPU_QUEUE_JOB: queueJob, PC_GPU_QUEUE_BATCH_SHA: 'b'.repeat(64), PC_PREPARED_TOOLS_VERSION: 'old' };
+  const call = (opts, ...args) => {
+    const r = run({ ...env, ...opts }, ...args);
+    assert.equal(r.status, 0, r.out);
+    return r.out.trim();
+  };
+  const stageInputs = (repo, glbBytes = 'installed v16 glb bytes') => {
+    write(path.join(repo, 'godot/gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
+    write(path.join(repo, 'godot/assets/ships/V16_37/V16_37.glb'), glbBytes);
+  };
+  const phase = (att, repo, verb, opts = {}) => call(opts, 'attemptimport', att, verb, path.join(repo, 'godot'), exe);
+
+  // Attempt 1: fresh out_<stamp> checkout (OJ_SLOTS=0), runs import and writes checkpoint.
+  const a1 = attempt('opus3065', 1);
+  call({}, 'checkout', a1, 'head', two);
+  const r1 = path.join(a1, 'head');
+  stageInputs(r1);
+  assert.equal(phase(a1, r1, 'begin'), 'cold import, full');
+  const c1 = path.join(r1, 'godot/.godot/imported');
+  write(path.join(c1, 'V16_37.glb-abc.md5'), 'source_md5="0123456789abcdef0123456789abcdef"\n');
+  write(path.join(c1, 'V16_37.glb-abc.scn'), 'imported ship mesh bytes');
+  write(path.join(r1, 'godot/.godot/global_script_class_cache.cfg'), 'list=[]\n');
+  write(path.join(r1, 'godot/assets/ships/V16_37/V16_37.glb.import'), '[remap]\nvalid=true\n');
+  phase(a1, r1, 'checkpoint');
+  const proof1 = JSON.parse(read(path.join(r1, 'godot/.godot/slot_import.json')));
+  assert.equal(proof1.version, 2);
+  assert.equal(proof1.checkout, 'head');
+  assert.deepEqual(proof1.generated_sidecars, ['godot/assets/ships/V16_37/V16_37.glb.import']);
+  assert(!fs.existsSync(path.join(r1, 'godot/.godot/slot_import_inputs.json')), 'temporary inputs file is removed after checkpoint');
+
+  // Pilot swap mutates a1's ship GLB without touching .godot or the generated sidecar.
+  write(path.join(r1, 'godot/assets/ships/V16_37/V16_37.glb'), 'pilot swapped bytes that must stay private');
+
+  // While a1 has no done.txt (still running), a2 must not borrow from it.
+  const retry = { PC_GPU_QUEUE_RESUME: '1', PC_PREPARED_TOOLS_VERSION: 'current' };
+  const a2 = attempt('opus3065', 2);
+  call(retry, 'checkout', a2, 'head', two);
+  const r2 = path.join(a2, 'head');
+  stageInputs(r2);
+  assert.equal(phase(a2, r2, 'resume', retry), 'cold import, full', 'an unended sibling attempt is never used as a donor');
+
+  // Mark a1 requeued and ended with its attempt lease file present and unlocked.
+  write(path.join(a1, '.voidsworn-attempt-active'), 'released\n');
+  write(path.join(a1, 'done.txt'), 'REQUEUED: requeued on current tools\n');
+
+  // Attempt 3: fresh out_<stamp> folder after tools_live move reuses a1's verified import without leaking pilot bytes.
+  const a3 = attempt('opus3065', 3);
+  call(retry, 'checkout', a3, 'head', two);
+  const r3 = path.join(a3, 'head');
+  stageInputs(r3);
+  assert.equal(phase(a3, r3, 'resume', retry), 'verified import checkpoint',
+    'fresh out_<stamp> attempt reuses previous attempt import across a tools_live change');
+  assert.equal(read(path.join(r3, 'godot/.godot/imported/V16_37.glb-abc.scn')), 'imported ship mesh bytes');
+  assert.equal(read(path.join(r3, 'godot/assets/ships/V16_37/V16_37.glb.import')), '[remap]\nvalid=true\n');
+  assert.equal(read(path.join(r3, 'godot/assets/ships/V16_37/V16_37.glb')), 'installed v16 glb bytes',
+    'pilot copy in donor never leaks into the resumed attempt');
+  write(path.join(r3, 'godot/.godot/imported/V16_37.glb-abc.scn'), 'private edit in attempt 3');
+  assert.equal(read(path.join(c1, 'V16_37.glb-abc.scn')), 'imported ship mesh bytes',
+    'copied import cache is private to the new attempt');
+
+  // Attempt 4: Windows watchdog skips fake Godot via verified checkpoint and records CPU progress for the attempt.
+  if (windows) {
+    const a4 = attempt('opus3065', 4);
+    call(retry, 'checkout', a4, 'head', two);
+    const r4 = path.join(a4, 'head');
+    stageInputs(r4);
+    const result = runScript(path.join(jobs, '..', 'run_timeout.ps1'), {
+      ...env, ...retry, PC_RUNNER_TEST: '1', PC_TEST_GPU_ROOT: vt,
+      PC_TEST_TIMEOUT_LOG: path.join(tmp, 'fresh-checkpoint-tmo.txt'),
+      OJ_OUT: a4, PC_GPU_MODE: 'none', PC_GPU_QUEUE_TOKEN: queueToken1, TMO_STEP: 'head import',
+      TMO_ARGS: `120 "${exe}" --headless --path "${path.join(r4, 'godot')}" --import`,
+    });
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, /resumed from a verified import checkpoint/,
+      'the watchdog reused the previous attempt import without running the fake engine');
+    assert.equal(read(path.join(r4, 'godot/.godot/imported/V16_37.glb-abc.scn')), 'imported ship mesh bytes');
+    const prog = JSON.parse(read(path.join(vt, 'queue', 'logs', `${queueJob}.gpu-started.json`)));
+    assert.equal(prog.queueToken, queueToken1, 'verified checkpoint resume also records step progress');
+  }
+
+  // Attempt 5: fail closed when payload, engine, or donor cache changes, or when donor attempt lease is held.
+  const a5 = attempt('opus3065', 5);
+  call(retry, 'checkout', a5, 'head', two);
+  const r5 = path.join(a5, 'head');
+  stageInputs(r5, 'changed installed v16 glb bytes');
+  assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full', 'changed ship payload forces a fresh import');
+  stageInputs(r5, 'installed v16 glb bytes');
+  write(engine, 'different fresh engine bytes');
+  assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full', 'changed Godot engine forces a fresh import');
+  write(engine, 'fresh engine bytes');
+  write(path.join(c1, 'V16_37.glb-abc.scn'), 'tampered donor cache bytes');
+  assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full', 'tampered donor cache bytes are rejected');
+  write(path.join(c1, 'V16_37.glb-abc.scn'), 'imported ship mesh bytes');
+  // Hold a1's attempt lease exclusively in a short-lived PowerShell child to verify donor lock skipping.
+  const leasePath = path.join(a1, '.voidsworn-attempt-active');
+  const lockReady = path.join(tmp, 'donor-lease-ready.txt');
+  const lockStop = path.join(tmp, 'donor-lease-stop.txt');
+  const holder = spawn(shell, ['-NoProfile', '-Command',
+    `$f = [IO.File]::Open('${leasePath.replace(/'/g, "''")}', 'Open', 'ReadWrite', 'None'); ` +
+    `[IO.File]::WriteAllText('${lockReady.replace(/'/g, "''")}', 'locked'); ` +
+    `$end = [DateTime]::UtcNow.AddSeconds(30); while ([DateTime]::UtcNow -lt $end -and -not [IO.File]::Exists('${lockStop.replace(/'/g, "''")}')) { Start-Sleep -Milliseconds 50 }; ` +
+    `$f.Dispose()`], { stdio: 'ignore' });
+  try {
+    assert(waitFor(() => fs.existsSync(lockReady), 10000), 'donor lease holder started');
+    assert.equal(phase(a5, r5, 'resume', retry), 'cold import, full',
+      'a donor whose attempt lease is held is skipped instead of racing cleanup or a live attempt');
+  } finally {
+    write(lockStop, 'stop');
+    waitFor(() => holder.exitCode !== null, 5000);
+    if (holder.exitCode === null && holder.pid) killTestPid(holder.pid, 'SIGKILL');
+  }
+  assert.equal(phase(a5, r5, 'resume', { ...retry, PC_GPU_QUEUE_TOKEN: queueToken2 }), 'verified import checkpoint',
+    'once the donor lease is free again, the fresh attempt reuses the verified checkpoint');
+  console.log('PASS 3394 run 2: fresh out_<stamp> attempt reuses verified donor import across tools_live changes, keeps pilot copies private, and fails closed on payload/engine/cache changes or a held donor lease');
+}
+
 async function heldSlots({ tmp, env, attempts, run, runScript, startReset, sleeper }, { one, two }) {
   // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
   const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
@@ -2164,6 +2288,7 @@ const cases = {
   fleet: warmFleet,
   imports: importCache,
   checkpoint: resumeImport,
+  freshCheckpoint: freshAttemptCheckpoint,
   holds: heldSlots,
   heal: healSlotCopies,
   healFailed: healAgedFailedHold,
@@ -2200,11 +2325,11 @@ async function main() {
     return;
   }
   const order = process.argv.includes('--pull-head-only') ? ['pullHead'] : process.argv.includes('--holds-only') ? ['holds'] : process.argv.includes('--heal-only') ? ['heal', 'healFailed', 'overflow', 'cpuOverflow'] :
-    process.argv.includes('--imports-only') ? ['imports', 'checkpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
+    process.argv.includes('--imports-only') ? ['imports', 'checkpoint', 'freshCheckpoint'] : process.argv.includes('--bench-hook-only') ? ['benchHook', 'benchPinSwitch']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'pullHead', 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'pullHead', 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'heal', 'healFailed', 'overflow', 'cpuOverflow', 'imports', 'checkpoint', 'freshCheckpoint', 'benchHook', 'benchPinSwitch', ...(windows ? [] : ['cpu']), ...origins, 'pullHead', 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);
