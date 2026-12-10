@@ -105,7 +105,7 @@
           {
             "k": "hunger",
             "l": "Give full control to Hunger",
-            "s": "Every hull takes 10% damage, then regrows 40%. Memory goes silent.",
+            "s": "Every hull takes 10% damage, then regrows 40%. Memory goes silent for this run.",
             "out": "We swallow mines, plasma, and spawn. The makers' voices drown under appetite.",
             "r": {
               "dmgAll": 0.1,

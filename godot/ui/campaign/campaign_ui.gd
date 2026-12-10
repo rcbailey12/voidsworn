@@ -2751,7 +2751,10 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(_modal_rule(6.0, 2.0))
 			var choices := vbox(10); choices.set_meta("keep", true); choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			for i in range(ev["o"].size()):
-				var o = ev["o"][i]; var cost = o["r"].get("cost") if o["r"] is Dictionary else null; var ok = not C.jt(cost) or float(R["credits"]) >= float(cost)
+				var o = ev["o"][i]
+				var r_val = o.get("r")
+				var cost = r_val.get("cost") if r_val is Dictionary else null
+				var ok = not C.jt(cost) or float(R["credits"]) >= float(cost)
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
 				add(choices, choice(str(o.get("l", "")), str(o.get("s", "")) + C.relicTradeNote(o) + ("" if ok else " (not enough credits)"), "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE))
 			v.add_child(choices)
@@ -2992,11 +2995,11 @@ func _event_header(ev: Dictionary, screen: String, show_charge := true) -> Contr
 	var charge := str(ev.get("charge", "")).strip_edges() if show_charge else ""
 	if charge != "":
 		box.add_child(gap(2))
-		box.add_child(_event_callout(charge, screen, "body", BONE2, UiF2.EMBER_DEEP, "hint", 3.0))
+		box.add_child(_event_callout(charge, screen, "body", BONE2, UiF2.EMBER_DEEP, "hint", 3))
 	box.add_child(gap(2))
 	return box
 
-func _event_callout(text: String, screen: String, role: String, col: Color, bar_col: Color, style := "body", line_sp := 4.0) -> Control:
+func _event_callout(text: String, screen: String, role: String, col: Color, bar_col: Color, style := "body", line_sp: int = 4) -> Control:
 	var p := PanelContainer.new(); p.set_meta("keep", true)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3035,7 +3038,7 @@ func _event_story_well(body: String, screen: String) -> Control:
 		var para_txt := raw.strip_edges()
 		if para_txt.is_empty(): continue
 		if _is_comms_quote(para_txt):
-			inner.add_child(_event_callout(para_txt, screen, "story", UiF2.TEXT_BRIGHT, UiF2.STEEL_BORDER, "body", 5.0))
+			inner.add_child(_event_callout(para_txt, screen, "story", UiF2.TEXT_BRIGHT, UiF2.STEEL_BORDER, "body", 5))
 		else:
 			for block in Kit.text_blocks(para_txt, Kit.text_cap(screen, "story")[0]):
 				var l := _plain(block, screen, "story", BONE, null, "body")
