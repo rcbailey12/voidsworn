@@ -156,6 +156,17 @@ if (cmd === 'ls-remote') {
   process.exit(0);
 }
 if (cmd === 'fetch') {
+  if (state.gitFetchReleaseFile) {
+    if (state.gitFetchMarkerFile) fs.writeFileSync(state.gitFetchMarkerFile, String(process.pid), 'utf8');
+    const maxWaitMs = Number(state.gitFetchMaxWaitMs) || 20000;
+    const deadline = Date.now() + maxWaitMs;
+    const poll = () => {
+      if (fs.existsSync(state.gitFetchReleaseFile) || Date.now() >= deadline) process.exit(0);
+      setTimeout(poll, 50);
+    };
+    poll();
+    return;
+  }
   if (state.gitFetchDelayMs) {
     if (state.gitFetchMarkerFile) fs.writeFileSync(state.gitFetchMarkerFile, String(process.pid), 'utf8');
     setTimeout(() => process.exit(0), state.gitFetchDelayMs);
@@ -1206,14 +1217,16 @@ try {
     const fx = createFixture(tmpRoot, 'artoo-r2-cancel-race');
     const pin = '7171717171717171717171717171717171717171';
     const fetchMarker = path.join(fx.dir, 'git_fetch_started.marker');
+    const fetchRelease = path.join(fx.dir, 'git_fetch_release.signal');
 
     fx.updateState(s => {
       s.branches['neon/cancel-race'] = pin;
       s.repoCommits[pin] = true;
       s.repoFiles[`${pin}:tools/pc/jobs/RACE_JOB.bat`] = '@echo off\nexit /b 0\n';
       s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
-      s.gitFetchDelayMs = 3000;
       s.gitFetchMarkerFile = fetchMarker;
+      s.gitFetchReleaseFile = fetchRelease;
+      s.gitFetchMaxWaitMs = 20000;
     });
 
     const sp = path.join(fx.dir, 'race.json');
@@ -1246,22 +1259,28 @@ try {
       child.on('error', err => resolve('ERR:' + err.message));
     });
 
-    const waitStart = Date.now();
-    while (!fs.existsSync(fetchMarker) && Date.now() - waitStart < 10000) {
-      await sleep(50);
+    try {
+      const waitStart = Date.now();
+      while (!fs.existsSync(fetchMarker) && Date.now() - waitStart < 15000) {
+        await sleep(50);
+      }
+      assert.equal(fs.existsSync(fetchMarker), true, 'git fetch preflight must have started');
+
+      // While first live -Once is deterministically paused in git fetch, a second live -Once must fail closed on waiter_loop.daemon.lock!
+      const racingOnce = fx.runWaiter(['-Once']);
+      assert.notEqual(racingOnce.status, 0, 'second live -Once must be refused while daemon lock is held');
+      assert.match(racingOnce.out, /Could not acquire lock/i);
+
+      // Operator -Cancel saves cancelled state to waiters.json while git fetch is still gated.
+      const cancelRes = fx.runWaiter(['-Cancel', 'w_cancel_race']);
+      assert.equal(cancelRes.status, 0, cancelRes.out);
+      assert.equal(fx.readRegistry().waiters.find(x => x.id === 'w_cancel_race').state, 'cancelled');
+    } finally {
+      // Release fake git fetch so first -Once can proceed into its under-lock recheck and exit cleanly.
+      fs.writeFileSync(fetchRelease, 'release\n', 'utf8');
     }
-    assert.equal(fs.existsSync(fetchMarker), true, 'git fetch preflight must have started');
 
-    // While first live -Once is in preflight, a second live -Once must fail closed on waiter_loop.daemon.lock!
-    const racingOnce = fx.runWaiter(['-Once']);
-    assert.notEqual(racingOnce.status, 0, 'second live -Once must be refused while daemon lock is held');
-    assert.match(racingOnce.out, /Could not acquire lock/i);
-
-    // Operator -Cancel runs cleanly during preflight (waiters.json.lock is free during git fetch).
-    const cancelRes = fx.runWaiter(['-Cancel', 'w_cancel_race']);
-    assert.equal(cancelRes.status, 0, cancelRes.out);
-
-    const exitCode = await Promise.race([closePromise, sleep(15000).then(() => 'TIMEOUT')]);
+    const exitCode = await Promise.race([closePromise, sleep(20000).then(() => 'TIMEOUT')]);
     if (exitCode === 'TIMEOUT') { child.kill('SIGKILL'); assert.fail('first -Once timed out'); }
     assert.equal(exitCode, 0, childOut);
 
