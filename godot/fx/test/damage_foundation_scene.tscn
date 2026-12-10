@@ -1,0 +1,17 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://fx/test/damage_foundation_scene.gd" id="1_scene"]
+
+[node name="DamageFoundationScene" type="Node3D"]
+script = ExtResource("1_scene")
+
+[node name="StageCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.819152, 0.573576, 0, -0.573576, 0.819152, 0, 72, 118)
+fov = 45.0
+far = 1200.0
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 40, 40)
+light_energy = 1.6
+
+[node name="BattleStage" type="Node3D" parent="."]

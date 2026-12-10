@@ -1,0 +1,137 @@
+extends SceneTree
+# Issue 3550 (Phase 1 playtest gate; #2503 / #3448 follow-up):
+# Headless CI driver for res://fx/test/damage_foundation_scene.tscn.
+# Verifies:
+#   1. Wounded-then-killed v2 transitions keep open wounds intact on live wreck meshes.
+#   2. All four legal v2 multi-joint combinations ([], [0], [1], [0, 1]) across factions
+#      coexist cleanly in one battle with v1 authored-seam and plain legacy fallback hulls.
+#   3. Simultaneous 3-kill overlap in reduced-flashing / low-quality kinematic mode.
+#   4. Per-kill kill-frame ms reporting, finite transforms/meshes across all wrecks and
+#      debris, zero script/engine/shader errors, and clean teardown (0 orphan nodes,
+#      0 leftover nodes, 0 retired workers).
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const SCENE := preload("res://fx/test/damage_foundation_scene.tscn")
+const FX := preload("res://fx/fx.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
+
+
+class ErrorSink extends Logger:
+	var lock := Mutex.new()
+	var errors: Array[String] = []
+	var unimported_errors := 0
+	var imported_present := true
+
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_WARNING:
+			return
+		# In a raw worktree before `godot --import`, missing .godot/imported/*.ctex files emit
+		# resource_loader errors while CI always imports assets first (tools/ci/prepare_godot.sh).
+		# Never suppress script or shader errors, and never suppress anything when imported assets exist.
+		if not imported_present and error_type == ERROR_TYPE_ERROR and (
+				file.ends_with("resource_loader.cpp")
+				or file.ends_with("compressed_texture.cpp")
+				or file.ends_with("resource_format_binary.cpp")
+				or rationale.contains("res://.godot/imported/")
+				or code.contains("PILOT.draw: missing registry layer")):
+			lock.lock()
+			unimported_errors += 1
+			lock.unlock()
+			return
+		lock.lock()
+		errors.append("%s:%d %s: %s (%s)" % [file, line, function, rationale, code])
+		lock.unlock()
+
+	func snapshot() -> Dictionary:
+		lock.lock()
+		var out := {"errors": errors.duplicate(), "unimported": unimported_errors}
+		lock.unlock()
+		return out
+
+
+var failures := 0
+var sink := ErrorSink.new()
+
+
+func _init() -> void:
+	GUARD.arm(self, "damage_foundation_scene_check", 180.0)
+	sink.imported_present = DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://.godot/imported"))
+	OS.add_logger(sink)
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _check(ok: bool, msg: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("damage_foundation_scene_check FAIL: ", msg)
+
+
+func _run() -> void:
+	await process_frame
+	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var nodes_before := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+
+	var scene := SCENE.instantiate()
+	_check(scene != null, "damage_foundation_scene.tscn instantiated cleanly")
+	if scene == null:
+		quit(1)
+		return
+	root.add_child(scene)
+	await process_frame
+
+	var cli_opts: Dictionary = scene._parse_cli_args(OS.get_cmdline_user_args())
+	var summary: Dictionary = await scene.run_suite(cli_opts)
+	scene.print_summary(summary)
+
+	var scene_failures := int(summary.get("failures", 1))
+	_check(scene_failures == 0, "damage foundation scene reported %d failure(s)" % scene_failures)
+	_check(int(summary.get("v2_kills", 0)) >= 9,
+		"expected at least 9 timed v2 labelled kills (got %d)" % int(summary.get("v2_kills", 0)))
+	_check(int(summary.get("v1_kills", 0)) >= 2,
+		"expected at least 2 timed v1 fallback kills (got %d)" % int(summary.get("v1_kills", 0)))
+	_check(int(summary.get("checked_nodes", 0)) > 0 and int(summary.get("checked_meshes", 0)) > 0 and int(summary.get("checked_vertices", 0)) > 0,
+		"finite audit scanned wreck nodes, meshes and vertices")
+
+	await scene.teardown_stage()
+	root.remove_child(scene)
+	scene.queue_free()
+	scene = null
+	for _i in 4:
+		await process_frame
+	FX.clear_static()
+	STATIC_CACHES.clear_all()
+	for _i in 2:
+		await process_frame
+
+	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var nodes_after := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	var retired_after := FX.retired_count()
+	var sink_snap := sink.snapshot()
+	var engine_errors: Array = sink_snap["errors"]
+	var unimported_skipped := int(sink_snap["unimported"])
+
+	_check(orphans_after == 0 and orphans_after <= orphans_before,
+		"teardown left zero orphan nodes (before=%d after=%d)" % [orphans_before, orphans_after])
+	_check(nodes_after <= nodes_before,
+		"teardown left no leaked scene nodes (before=%d after=%d)" % [nodes_before, nodes_after])
+	_check(retired_after == 0,
+		"teardown drained all retired worker jobs (remaining=%d)" % retired_after)
+	_check(engine_errors.is_empty(),
+		"zero script/engine/shader errors during run (%d: %s)" % [
+			engine_errors.size(), "; ".join(engine_errors.slice(0, 5))])
+
+	print("damage_foundation_scene: teardown orphans_before=%d orphans_after=%d nodes_before=%d nodes_after=%d retired=%d engine_errors=%d imported_assets=%s unimported_skipped=%d" % [
+		orphans_before, orphans_after, nodes_before, nodes_after, retired_after, engine_errors.size(), str(sink.imported_present), unimported_skipped])
+	if failures == 0:
+		print("CI_CHECK_REPORT: kill_frame_ms=max:%.2f avg:%.2f overlap3:%.2f peak_step_ms=%.2f v2=%d v1=%d orphans=%d" % [
+			float(summary["max_kill_frame_ms"]),
+			float(summary["avg_kill_frame_ms"]),
+			float(summary["overlap3_kill_frame_ms"]),
+			float(summary["peak_step_ms"]),
+			int(summary["v2_kills"]),
+			int(summary["v1_kills"]),
+			orphans_after,
+		])
+	print("damage_foundation_scene_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
+	quit(1 if failures > 0 else 0)
