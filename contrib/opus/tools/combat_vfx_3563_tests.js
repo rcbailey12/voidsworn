@@ -14,6 +14,9 @@ const BAT_PATH = path.join(ROOT, 'tools', 'pc', 'jobs', 'NEON3563_COMBAT_FLIPBOO
 const SELFTEST_PY = path.join(VFX_DIR, 'selftest_3563.py');
 const jobBatLint = require('./job_bat_lint.js');
 const soloStepsLint = require(path.join(ROOT, 'tools', 'pc', 'solo_steps_lint.js'));
+const gpuQueue = require(path.join(ROOT, 'tools', 'pc', 'gpu_queue.js'));
+const gpuSlots = require(path.join(ROOT, 'tools', 'pc', 'gpu_slots.js'));
+const pcEphemeralLint = require('./pc_ephemeral_lint.js');
 
 const TEST_ENV = {
   ...process.env,
@@ -170,7 +173,7 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
 
   const lines = text.split('\r\n');
   assert.equal(lines[0], '@echo off', 'line 1 must be @echo off');
-  assert.equal(lines[1], 'rem PC_GPU_QUEUE=staged 1 4', 'line 2 must be rem PC_GPU_QUEUE=staged 1 4');
+  assert.equal(lines[1], 'rem PC_GPU_QUEUE=staged 2 8', 'line 2 must be rem PC_GPU_QUEUE=staged 2 8');
 
   const jbl = jobBatLint.lintFiles([BAT_PATH], { preQueue: true, runSoloSteps: true });
   assert.deepEqual(jbl.problems, [], 'job_bat_lint reported problems:\n' + jbl.problems.join('\n'));
@@ -178,11 +181,28 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
   const ssl = soloStepsLint.lintFiles([BAT_PATH]);
   assert.deepEqual(ssl, [], 'solo_steps_lint reported problems:\n' + ssl.join('\n'));
 
+  const eph = pcEphemeralLint.lintText(text, 'tools/pc/jobs/NEON3563_COMBAT_FLIPBOOKS.bat');
+  assert.deepEqual(eph, [], 'pc_ephemeral_lint reported warnings:\n' + eph.join('\n'));
+
+  // Verify GPU queue header matches Blender's default shared VRAM booking (2 GiB RAM / 8 GiB VRAM, no conflicting PC_GPU_WEIGHT override).
+  const qSpec = gpuQueue.queueSpec(text, 'NEON3563_COMBAT_FLIPBOOKS.bat');
+  assert.ok(qSpec, 'queueSpec must parse rem PC_GPU_QUEUE line');
+  assert.equal(qSpec.mode, 'staged', 'queueSpec mode must be staged');
+  assert.equal(qSpec.needs.ram, 2, 'queueSpec needs.ram must be 2');
+  assert.equal(qSpec.needs.vram, 8, 'queueSpec needs.vram must be 8');
+  const blenderNeeds = gpuSlots.needsFor('blender', 2);
+  assert.equal(qSpec.needs.vram, blenderNeeds.vram, 'staged queue VRAM must match Blender weight 2 default');
+
   assert.match(text, /opus_job_head\.bat/i, 'must use tools_live opus_job_head.bat');
   assert.match(text, /set "PC_GPU_MODE=none"/i, 'must set PC_GPU_MODE=none for CPU sim and pack steps');
   assert.match(text, /set "PC_GPU_MODE=shared"/i, 'must set PC_GPU_MODE=shared for GPU render step');
-  assert.match(text, /set "PC_GPU_WEIGHT=2"/i, 'must set PC_GPU_WEIGHT=2 for Cycles GPU render step');
+  assert.equal(/set "PC_GPU_WEIGHT=/i.test(text), false, 'must NOT set conflicting PC_GPU_WEIGHT override');
   assert.match(text, /set "PC_GPU_SHARED_WHY=.+"/i, 'must declare PC_GPU_SHARED_WHY');
+  assert.match(text, /import PIL, numpy/i, 'must preflight PIL and numpy before checkout/sim/render');
+  assert.match(text, /voidsworn-run-/i, 'must isolate Mantaflow/render bake scratch in owned TEMP voidsworn-run-* folder');
+  assert.match(text, /scratch_done\.ps1/i, 'must clean TEMP bake scratch via scratch_done.ps1');
+  assert.match(text, /set "B=%RUN_SCRATCH%\\bake"/i, 'must keep bake scratch under RUN_SCRATCH outside OJ_OUT');
+  assert.equal(/set "B=%OJ_OUT%\\bake"/i.test(text), false, 'must NOT place bake scratch under OJ_OUT');
   assert.match(
     text,
     /set "BOARD_ROOT=%VT%\\board\\combat_vfx_3563_stage1"/i,
@@ -248,14 +268,37 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       const rBad = runBat('wpn_impact_kinetic_core, bogus_asset');
       assert.equal(rBad.status, 2, 'invalid asset in spaced subset must exit 2:\n' + rBad.stdout + rBad.stderr);
 
-      // Codex launcher check: read-only latest_run.txt must fail closed via job_wrap fail without announcing publish.
+      // Unquoted CSV subset across multiple cmd args must also normalize cleanly.
+      const rUnquoted = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core,', 'heavy_hit_breach_plume'],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeHead },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      assert.equal(rUnquoted.status, 99, 'unquoted multi-arg subset should reach head init:\n' + rUnquoted.stdout + rUnquoted.stderr);
+      assert.match(
+        rUnquoted.stdout,
+        /CAPTURED NEED_SIM=1 ASSET_ARG=--assets wpn_impact_kinetic_core,heavy_hit_breach_plume/,
+        'unquoted multi-arg subset must collect all args:\n' + rUnquoted.stdout
+      );
+
+      // Full-head launcher checks: PIL+numpy preflight failure, TEMP scratch isolation + cleanup, and atomic latest_run.txt fail-closed.
       const fakeVt = path.join(tmpDir, 'fake_vt');
       const fakeRepo = path.join(tmpDir, 'fake_repo');
       const fakeOut = path.join(tmpDir, 'fake_out');
+      const fakeTemp = path.join(tmpDir, 'fake_temp');
       const boardRoot = path.join(fakeVt, 'board', 'combat_vfx_3563_stage1');
       fs.mkdirSync(path.join(fakeRepo, 'tools', 'blender', 'vfx', 'combat_vfx_3563'), { recursive: true });
       fs.writeFileSync(path.join(fakeRepo, 'tools', 'blender', 'vfx', 'combat_vfx_3563', 'bake_combat_vfx.py'), '# stub\n', 'utf8');
+      fs.mkdirSync(path.join(fakeRepo, 'tools', 'pc'), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, 'tools', 'pc', 'scratch_done.ps1'), path.join(fakeRepo, 'tools', 'pc', 'scratch_done.ps1'));
       fs.mkdirSync(path.join(fakeOut, 'pack'), { recursive: true });
+      fs.mkdirSync(fakeTemp, { recursive: true });
       fs.mkdirSync(path.join(boardRoot, 'runs'), { recursive: true });
       const ptrPath = path.join(boardRoot, 'latest_run.txt');
       fs.writeFileSync(ptrPath, 'C:\\old_run\\kept\r\n', 'utf8');
@@ -264,33 +307,62 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       const fakeJw = path.join(tmpDir, 'fake_jw.bat');
       fs.writeFileSync(
         fakeJw,
-        '@echo off\r\n>> "' + fakeJwLog + '" echo JW %1 %2 %3\r\nexit /b 0\r\n',
+        '@echo off\r\n>> "' + fakeJwLog + '" echo JW %1 %2 %3 B=%B%\r\nexit /b 0\r\n',
         'utf8'
       );
+      const writeFullHead = (headPath, leaf, pilExe) => {
+        fs.writeFileSync(
+          headPath,
+          [
+            '@echo off',
+            'if /i "%~1"=="init" (',
+            '  set "JW=' + fakeJw + '"',
+            '  set "JW_BLENDER=cmd"',
+            '  set "JW_PIL=' + pilExe + '"',
+            '  set "OJ_REPO=' + fakeRepo + '"',
+            '  set "OJ_OUT=' + fakeOut + '"',
+            '  set "OJ_LEAF=' + leaf + '"',
+            '  set "VT=' + fakeVt + '"',
+            '  exit /b 0',
+            ')',
+            'if /i "%~1"=="checkout" (',
+            '  >> "' + fakeJwLog + '" echo HEAD_CHECKOUT %2 %3',
+            '  exit /b 0',
+            ')',
+            'if /i "%~1"=="tail" (',
+            '  findstr /b /c:"JW fail " "' + fakeJwLog + '" >nul 2>&1 && exit /b 1',
+            '  exit /b 0',
+            ')',
+            'exit /b 0',
+          ].join('\r\n') + '\r\n',
+          'utf8'
+        );
+      };
+
+      const pauseFile = path.join(tmpDir, 'no_pause.txt');
+      // Negative preflight test: broken JW_PIL must fail closed BEFORE checkout or any sim/render step.
+      const fakeBadPilHead = path.join(tmpDir, 'fake_bad_pil_head.bat');
+      writeFullHead(fakeBadPilHead, 'run_leaf_bad_pil', process.execPath);
+      const rBadPil = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeBadPilHead },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogBadPil = fs.readFileSync(fakeJwLog, 'utf8');
+      assert.notEqual(rBadPil.status, 0, 'broken JW_PIL preflight must exit nonzero:\n' + jwLogBadPil);
+      assert.match(jwLogBadPil, /JW fail "preflight: JW_PIL missing PIL or numpy, see preflight_py\.txt"/, 'must fail via job_wrap preflight:\n' + jwLogBadPil);
+      assert.doesNotMatch(jwLogBadPil, /HEAD_CHECKOUT|JW run/, 'preflight failure must stop before checkout or sim/render:\n' + jwLogBadPil);
+      assert.ok(fs.existsSync(path.join(fakeOut, 'preflight_py.txt')), 'must write preflight_py.txt');
+      fs.unlinkSync(fakeJwLog);
+
       const fakeFullHead = path.join(tmpDir, 'fake_full_head.bat');
-      fs.writeFileSync(
-        fakeFullHead,
-        [
-          '@echo off',
-          'if /i "%~1"=="init" (',
-          '  set "JW=' + fakeJw + '"',
-          '  set "JW_BLENDER=cmd"',
-          '  set "JW_PIL=cmd"',
-          '  set "OJ_REPO=' + fakeRepo + '"',
-          '  set "OJ_OUT=' + fakeOut + '"',
-          '  set "OJ_LEAF=run_leaf_ro_test"',
-          '  set "VT=' + fakeVt + '"',
-          '  exit /b 0',
-          ')',
-          'if /i "%~1"=="checkout" exit /b 0',
-          'if /i "%~1"=="tail" (',
-          '  findstr /b /c:"JW fail " "' + fakeJwLog + '" >nul 2>&1 && exit /b 1',
-          '  exit /b 0',
-          ')',
-          'exit /b 0',
-        ].join('\r\n') + '\r\n',
-        'utf8'
-      );
+      writeFullHead(fakeFullHead, 'run_leaf_ro_test', pyExe);
       spawnSync('attrib', ['+R', ptrPath], { windowsHide: true });
       try {
         const rRo = spawnSync(
@@ -298,7 +370,7 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
           ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
           {
             cwd: tmpDir,
-            env: { ...TEST_ENV, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
+            env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
             encoding: 'utf8',
             windowsHide: true,
             timeout: 30000,
@@ -311,22 +383,26 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
         assert.equal(fs.readFileSync(ptrPath, 'utf8').trim(), 'C:\\old_run\\kept', 'old pointer must stay intact');
         const leftoverTmps = fs.readdirSync(boardRoot).filter(f => f.endsWith('.tmp'));
         assert.deepEqual(leftoverTmps, [], 'failed pointer update must clean up temp files');
+        assert.equal(fs.existsSync(path.join(fakeOut, 'bake')), false, 'bake scratch must stay outside OJ_OUT');
+        const failedScratches = fs.readdirSync(fakeTemp).filter(f => f.startsWith('voidsworn-run-'));
+        assert.equal(failedScratches.length, 1, 'failed run should keep newest voidsworn-run scratch under TEMP for a day');
+        assert.ok(
+          fs.existsSync(path.join(fakeTemp, failedScratches[0], '.voidsworn-run-failed')),
+          'failed scratch must be tagged with .voidsworn-run-failed'
+        );
       } finally {
         spawnSync('attrib', ['-R', ptrPath], { windowsHide: true });
       }
-      // Writable pointer succeeds and updates latest_run.txt atomically to the new immutable run folder.
+      // Writable pointer succeeds, runs with bake scratch under TEMP, removes PASS scratch via scratch_done.ps1, and updates latest_run.txt atomically.
       fs.unlinkSync(fakeJwLog);
-      fs.writeFileSync(
-        fakeFullHead,
-        fs.readFileSync(fakeFullHead, 'utf8').replace('run_leaf_ro_test', 'run_leaf_ok_test'),
-        'utf8'
-      );
+      for (const f of fs.readdirSync(fakeTemp)) fs.rmSync(path.join(fakeTemp, f), { recursive: true, force: true });
+      writeFullHead(fakeFullHead, 'run_leaf_ok_test', pyExe);
       const rOk = spawnSync(
         process.env.ComSpec || 'cmd.exe',
         ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
         {
           cwd: tmpDir,
-          env: { ...TEST_ENV, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
+          env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead },
           encoding: 'utf8',
           windowsHide: true,
           timeout: 30000,
@@ -335,6 +411,18 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       const jwLogOk = fs.readFileSync(fakeJwLog, 'utf8');
       assert.equal(rOk.status, 0, 'writable latest_run.txt should succeed:\n' + rOk.stdout + rOk.stderr + jwLogOk);
       assert.match(jwLogOk, /JW note "Stage 1 immutable run published/, 'must record publish note on success:\n' + jwLogOk);
+      assert.match(
+        jwLogOk,
+        new RegExp('B=' + fakeTemp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\\\voidsworn-run-[0-9a-f]{32}\\\\bake', 'i'),
+        'bake scratch B must be under TEMP\\voidsworn-run-<32hex>\\bake:\n' + jwLogOk
+      );
+      assert.equal(fs.existsSync(path.join(fakeOut, 'bake')), false, 'PASS run must never create bake scratch under OJ_OUT');
+      assert.deepEqual(
+        fs.readdirSync(fakeTemp).filter(f => f.startsWith('voidsworn-run-')),
+        [],
+        'scratch_done.ps1 must remove PASS voidsworn-run-* scratch folder under TEMP'
+      );
+      assert.match(fs.readFileSync(path.join(fakeOut, 'preflight_py.txt'), 'utf8'), /PIL_NUMPY_OK/, 'preflight_py.txt must record PIL_NUMPY_OK');
       assert.equal(
         fs.readFileSync(ptrPath, 'utf8').trim(),
         path.join(boardRoot, 'runs', 'run_leaf_ok_test'),

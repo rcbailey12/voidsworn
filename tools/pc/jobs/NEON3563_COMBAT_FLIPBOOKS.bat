@@ -1,5 +1,5 @@
 @echo off
-rem PC_GPU_QUEUE=staged 1 4
+rem PC_GPU_QUEUE=staged 2 8
 rem Issue 3563 Workstream 2 (Stage 1 raw flipbook sign-off before Godot wiring):
 rem Bakes all 7 combat VFX flipbooks (or a validated comma-separated subset) at 512px tiles
 rem (2048x2048 4x4 atlases) on the RTX 5080 via OPTIX/CUDA Cycles + CPU Mantaflow sims, packs
@@ -7,6 +7,12 @@ rem color/flow/thickness/normal atlases + <=720px contact strips + 1:1 512px key
 rem and publishes ONLY to an immutable run folder under board\combat_vfx_3563_stage1\runs\<leaf>
 rem with latest_run.txt pointing at that exact run folder (zero shared-latest overlay, zero edits
 rem to godot/fx/ until Ryan signs off Stage 1).
+rem GPU booking: staged 2 GiB RAM / 8 GiB VRAM matches Blender's default weight 2 (8 GiB VRAM)
+rem with no conflicting PC_GPU_WEIGHT override. Queueing via queue\ uses a parameterless staged
+rem outer .bat (also declaring rem PC_GPU_QUEUE=staged 2 8) passing the exact reviewed 40-char SHA.
+rem Bake scratch (Mantaflow caches + uncooked frames) stays in owned TEMP voidsworn-run-* scratch
+rem outside OJ_OUT under RULEBOOK 3.3 and is cleaned via scratch_done.ps1; only packed deliverables
+rem and receipts enter OJ_OUT\pack for relay and immutable board publication.
 rem
 rem Usage:
 rem   NEON3563_COMBAT_FLIPBOOKS.bat <40-character hex commit> [comma-separated asset subset]
@@ -15,7 +21,19 @@ set "JOB=neon3563combat"
 set "LABEL=3563"
 set "TOOLS=blender pil"
 set "PIN_NEW=%~1"
-set "ASSETS=%~2"
+shift
+set "ASSETS="
+set "HAS_ASSET_ARG=0"
+:collect_assets
+if "%~1"=="" (
+  if not [%1]==[] (echo FAILED: empty asset argument & exit /b 2)
+  goto assets_collected
+)
+set "HAS_ASSET_ARG=1"
+if defined ASSETS (set "ASSETS=%ASSETS%,%~1") else (set "ASSETS=%~1")
+shift
+goto collect_assets
+:assets_collected
 
 powershell.exe -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit /b 2)
@@ -23,7 +41,7 @@ if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit 
 set "NEED_SIM=1"
 set "ASSET_ARG="
 set "ASSETS_NORM="
-if not defined ASSETS goto assets_ok
+if not "%HAS_ASSET_ARG%"=="1" goto assets_ok
 for /f "usebackq tokens=1,2 delims=|" %%A in (`powershell.exe -NoProfile -Command "$valid = @('wpn_impact_kinetic_core','wpn_impact_energy_core','wpn_muzzle_flash_heavy','wpn_trail_exhaust_plume','heavy_hit_breach_plume','shield_impact_ripple','shield_break_shatter'); $sim = @('wpn_trail_exhaust_plume','heavy_hit_breach_plume'); $parts = @($env:ASSETS.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }); if ($parts.Count -eq 0) { exit 2 }; foreach ($p in $parts) { if ($valid -notcontains $p) { exit 2 } }; $norm = ($parts -join ','); $need = if (@($parts | Where-Object { $sim -contains $_ }).Count -gt 0) { '1' } else { '0' }; Write-Output ($norm + '|' + $need)"`) do (
   set "ASSETS_NORM=%%A"
   set "NEED_SIM=%%B"
@@ -56,10 +74,37 @@ call "%HEAD%" tail
 exit /b %ERRORLEVEL%
 
 :bake
+if not defined JW_PIL (call "%JW%" fail "preflight: JW_PIL not set" & exit /b 1)
+"%JW_PIL%" -B -c "import PIL, numpy; print('PIL_NUMPY_OK', getattr(PIL, '__version__', 'ok'), getattr(numpy, '__version__', 'ok'))" > "%OJ_OUT%\preflight_py.txt" 2>&1
+if errorlevel 1 (call "%JW%" fail "preflight: JW_PIL missing PIL or numpy, see preflight_py.txt" & exit /b 1)
+
 call "%HEAD%" checkout new %1
 if errorlevel 1 exit /b 1
 if not exist "%OJ_REPO%\tools\blender\vfx\combat_vfx_3563\bake_combat_vfx.py" (call "%JW%" fail "commit %1 has no combat_vfx_3563 builder" & exit /b 1)
-set "B=%OJ_OUT%\bake"
+
+set "BASE_TEMP=%TEMP%"
+set "RUN_SCRATCH="
+for /f "usebackq delims=" %%D in (`powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $id = [guid]::NewGuid().ToString('N'); $dir = Join-Path $env:TEMP ('voidsworn-run-' + $id); $null = [IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir '.voidsworn-run-owner'), $id, (New-Object Text.UTF8Encoding $false)); Write-Output $dir"`) do set "RUN_SCRATCH=%%D"
+if not defined RUN_SCRATCH (call "%JW%" fail "private TEMP scratch setup" & exit /b 1)
+
+call :run_steps %1 9>"%RUN_SCRATCH%\.voidsworn-run-active"
+set "RUN_RC=%ERRORLEVEL%"
+
+set "SCRATCH_DONE="
+if defined JW_TOOLS if exist "%JW_TOOLS%\scratch_done.ps1" set "SCRATCH_DONE=%JW_TOOLS%\scratch_done.ps1"
+if not defined SCRATCH_DONE if exist "%OJ_REPO%\tools\pc\scratch_done.ps1" set "SCRATCH_DONE=%OJ_REPO%\tools\pc\scratch_done.ps1"
+if not defined SCRATCH_DONE if exist "%~dp0..\scratch_done.ps1" set "SCRATCH_DONE=%~dp0..\scratch_done.ps1"
+if defined SCRATCH_DONE (
+  if defined OJ_ST (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %RUN_RC% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" >> "%OJ_ST%" 2>&1
+  ) else (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRATCH_DONE%" -Scratch "%RUN_SCRATCH%" -Code %RUN_RC% -BaseTemp "%BASE_TEMP%" -JobKey "%JOB%" > nul 2>&1
+  )
+)
+exit /b %RUN_RC%
+
+:run_steps
+set "B=%RUN_SCRATCH%\bake"
 set "P=%OJ_OUT%\pack"
 set "BOARD_ROOT=%VT%\board\combat_vfx_3563_stage1"
 set "BOARD_RUN=%BOARD_ROOT%\runs\%OJ_LEAF%"
@@ -70,16 +115,14 @@ pushd "%OJ_REPO%"
 if not "%NEED_SIM%"=="1" goto render_step
 set "PC_GPU_MODE=none"
 set "JW_STEP=combat vfx Mantaflow sim CPU" & set "JW_EXPECT=%B%\sim_receipt.json" & call "%JW%" run 3600 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase sim %ASSET_ARG% > "%OJ_OUT%\sim.txt" 2>&1
-if errorlevel 1 (popd & exit /b 1)
+if errorlevel 1 (set "PC_GPU_MODE=" & popd & exit /b 1)
 
 :render_step
 set "PC_GPU_SHARED_WHY=Stage 1 combat VFX 512px flipbook bake on RTX 5080 times nothing so it shares the GPU"
 set "PC_GPU_MODE=shared"
-set "PC_GPU_WEIGHT=2"
 set "JW_STEP=combat vfx Cycles render GPU" & set "JW_EXPECT=%B%\bake.json" & call "%JW%" run 7200 "%JW_BLENDER%" -b -t 6 --python-exit-code 1 -P tools/blender/vfx/combat_vfx_3563/bake_combat_vfx.py -- "%B%" --phase render --tile 512 --samples 32 %ASSET_ARG% > "%OJ_OUT%\render.txt" 2>&1
-if errorlevel 1 (set "PC_GPU_MODE=" & set "PC_GPU_WEIGHT=" & set "PC_GPU_SHARED_WHY=" & popd & exit /b 1)
+if errorlevel 1 (set "PC_GPU_MODE=" & set "PC_GPU_SHARED_WHY=" & popd & exit /b 1)
 set "PC_GPU_MODE="
-set "PC_GPU_WEIGHT="
 set "PC_GPU_SHARED_WHY="
 
 set "PC_GPU_MODE=none"
