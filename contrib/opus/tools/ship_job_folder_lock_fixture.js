@@ -57,6 +57,7 @@ async function fixture() {
     const finish = path.join(root, `${attempt}.finish`);
     const env = { ...process.env, USERPROFILE: root, TEMP: root, TMP: root, TMPDIR: root,
       JOB_DIR: job, J, SHIP: ship, CODE: 'FIXTURE', BRANCH: 'fixture', PIN: '', PAINT_BASE: '', CODEX_SLOT_ATTEMPT: '',
+      PC_PREPARED_TOOLS_VERSION: 'fixture', SHIP_PC_TOOLS: '',
       RECIPE: path.join(home, 'recipe', ship), RES: path.join(out, 'result.txt'), SHIP_LOCK_WAIT_SECONDS: '15',
       FIXTURE_READY: ready, FIXTURE_FINISH: finish };
     const [exe, args] = windows && !abandon ? ['cmd.exe', ['/d', '/c', 'call', shipJob]] :
@@ -90,6 +91,7 @@ async function fixture() {
       for (const file of ['ship_recipe_lock.js', 'gpu_slots.js', 'facts.json']) {
         fs.copyFileSync(path.join(path.dirname(helper), file), path.join(tools, file));
       }
+      fs.writeFileSync(path.join(tools, 'tmo.bat'), '@echo off\r\nexit /b 125\r\n');
       fs.writeFileSync(path.join(tools, 'run_timeout.ps1'), 'throw "unexpected watchdog call"');
       fs.writeFileSync(path.join(tools, 'jobs', 'opus_job_head.ps1'), 'throw "unexpected GPU checkout"');
       fs.writeFileSync(path.join(tools, 'runner_common.ps1'), `

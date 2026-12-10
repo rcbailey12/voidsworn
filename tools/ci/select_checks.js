@@ -276,7 +276,7 @@ function loadOpusTool(name) {
 const BOOKKEEPING = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']
   .map(row => [row, loadOpusTool(row).inputGlobs]);
 const ROW_GROUPS = [
-  { what: 'PC tool tests', inputs: PC_TOOL_INPUTS, rows: [...PC_TOOL_OPUS_ROWS, 'lane_tools_refresh_selftest'] },
+  { what: 'PC tool tests', inputs: PC_TOOL_INPUTS, rows: [...PC_TOOL_OPUS_ROWS, 'lane_tools_refresh_selftest', 'ship_job_callers_selftest'] },
   // r1_tests runs the old browser game files, reads the Nemesis scar list, and wants zero naming lint hard hits in the old
   // game files, godot/rules, godot/campaign and godot/ui/campaign (the lint judges each file on its own).
   { what: 'R1 rules fix tests',

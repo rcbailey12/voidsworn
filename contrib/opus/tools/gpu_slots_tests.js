@@ -954,9 +954,23 @@ async function soloStarvation3182() {
   assert.equal(lintText(bat('set "PC_GPU_SHARED_WHY=  "', 'set "PC_GPU_MODE=shared"', look)).length, 1);
   assert.equal(lintText(bat('rem set "PC_GPU_SHARED_WHY=not an assignment"', 'set "PC_GPU_MODE=shared"', look)).length, 1);
   assert.equal(lintText(bat('set "PC_GPU_SHARED_WHY=picture only" & set PC_GPU_MODE=shared', look)).length, 0);
+  const frozen = String.raw`call "%VT%\ship_job\ship_job.bat"`;
+  assert.match(lintText(bat(frozen), 'tools/pc/jobs/PILOTD2.bat')[0], /PILOTD2\.bat:3: use tools_live/);
+  assert.equal(lintText(bat(String.raw`call "%USERPROFILE%\Downloads\voidsworn_test\SHIP_JOB\ship_job.bat"`)).length, 1);
+  assert.equal(lintText(bat(String.raw`set "SHIP_BAT=%VT%\ship_job\ship_job.bat"`, 'call "%SHIP_BAT%"')).length, 1);
+  assert.equal(lintText(bat(String.raw`set "SHIP_DIR=%VT%\ship_job"`, String.raw`call "%SHIP_DIR%\ship_job.bat"`)).length, 1);
+  assert.equal(lintText(bat(String.raw`call "%TL%\pc\jobs\ship_job.bat"`, 'rem ' + frozen)).length, 0);
+  assert.equal(lintText(bat(frozen), 'tools/pc/jobs/OPUS1291_EXPORT_G.bat').length, 0);
+  assert.equal(lintText(bat(frozen), 'tools/pc/jobs/OPUS1291_NEW.bat').length, 1);
   const { lintFiles, defaultFiles } = require(path.join(pc, 'solo_steps_lint.js'));
-  assert.deepEqual(lintFiles(defaultFiles()), [], 'GPU steps lint found a problem in a live job bat');
-  pass('GPU steps lint checks unneeded solo claims and shared override reasons in live job bats');
+  const bothBad = path.join(root, 'frozen_and_wrong_booking.bat');
+  fs.writeFileSync(bothBad, bat('if defined PC_GPU_QUEUE_TOKEN exit /b 2', frozen));
+  assert.deepEqual(lintFiles([bothBad], { allSolo: false }).map(line => line.split(': ').at(-1)), [
+    'use tools_live pc/jobs/ship_job.bat, not the frozen ship_job folder',
+    'test PC_GPU_QUEUE_MODE for booking, not PC_GPU_QUEUE_TOKEN',
+  ]);
+  assert.deepEqual(lintFiles(defaultFiles()), [], 'PC job bat lint found a problem in a live job bat');
+  pass('PC job bat lint checks solo claims, shared override reasons and frozen ship job paths');
 }
 
 async function soloWarmQueue3280() {

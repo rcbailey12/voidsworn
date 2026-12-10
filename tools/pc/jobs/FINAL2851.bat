@@ -7,9 +7,9 @@ rem The optional second commit lets a rerun reuse that bake (final2851\out, abou
 rem differs between the two commits is this bat. The install then names the commit the bake was built at.
 rem What it does, in order (any failure stops it; final2851\pc-out\result.txt ends "all done PASS" or "all done FAILED: <step>"):
 rem   1. the shared ship job (ship_job.bat) for V16_37, all seven stages 1_concept_in to 7_export, PIN = that commit, so the
-rem      bake is stage 5's default 4096 and stage 7 keeps 4096 maps (R555: map bands are floors). It installs only into its
-rem      own clone and runs the readback, interiors and death seam checks and its own shots.
-rem   2. the export receipt from the job's own checkout with a clean environment (contrib/opus/tools/issue2851/default_receipt.py,
+rem      bake is stage 5's default 4096 and stage 7 keeps 4096 maps (R555: map bands are floors). It checks the install in
+rem      the leased slot and saves the checked install in out\installed.
+rem   2. the export receipt from the build pin in the mirror with a clean environment (contrib/opus/tools/issue2851/default_receipt.py,
 rem      Blender, no VS_* or variant variables): the default build's forged-scale counts. Run 22 (63233070) and run 23 both
 rem      read: clinker strakes 782, chevron lames 290, collar tiers 4, clean band tiers 18, no separate lip strips,
 rem      107994 exterior triangles at stage 4. A different count stops the job before the install.
@@ -23,7 +23,7 @@ rem      the run 22 bench frames (job2851r22\r2_20261206_164720\out\frames\after
 rem      both sides, checked in a preflight before any bake). Expected: pixel match except the moved
 rem      crest and the sharper 4096 maps. Neon judges the match from the sheets.
 rem   5. relays final2851\pc-out to voidsworn-relay-2 branch pc-out-2851final (relay_push.ps1).
-rem Writes only Downloads\voidsworn_test\final2851, publish\ and build\godot (through publish_ship).
+rem Writes to final2851, the warm slot, TEMP for receipt inputs, and publish\ and build\godot (through publish_ship).
 setlocal EnableExtensions
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "PIN_ARG=%~1"
@@ -57,12 +57,14 @@ mkdir "%D%" || exit /b 1
 set "RES=%D%\result.txt"
 echo start FINAL2851 %PIN_ARG% %DATE% %TIME% > "%RES%"
 
-rem tools_live first (the installed main tools), else this file's own folder
-set "TLV="
-set "TL="
-if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
-if defined TLV if exist "%VT%\tools_live\%TLV%\pc\jobs\publish_ship.bat" set "TL=%VT%\tools_live\%TLV%"
-if not defined TL set "TL=%~dp0.."
+rem Use the queue's selected tools_live version, or current.txt on a direct run.
+set "TLV=%PC_PREPARED_TOOLS_VERSION%"
+if not defined TLV if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
+set "TL=%VT%\tools_live\%TLV%"
+if not defined TLV goto no_ship_tools
+if not exist "%TL%\pc\jobs\ship_job.bat" goto no_ship_tools
+if not exist "%TL%\pc\jobs\ship_receipt_source.bat" goto no_ship_tools
+set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 set "FAILED="
 
 rem ---- 0. preflight before any bake: the run 22 stills and a Python with Pillow for the match must be here now, so a missing
@@ -77,14 +79,17 @@ echo 0 preflight PASS: run 22 stills at %R22%, Pillow at %PYP% >> "%RES%"
 
 rem ---- 1. the ship job (all seven stages, pinned). A passed run of this same pin is reused (Board Dec 6 20:19 UTC: the
 rem 16 minute bake passed and only a later check failed): its result has the line commit=PIN, a line starting "done PASS",
-rem the exported glb and the job's own checkout at PIN. Anything else runs the ship job fresh.
+rem the exported glb and either a saved warm-slot install or the legacy checkout at PIN.
 set "SJ=%J%\out\result.txt"
 set "REUSE="
 call :can_reuse
 if defined REUSE goto ship_reused
 echo 1 ship job V16_37 stages 1-7 at %PIN_ARG% >> "%RES%"
 set "SHIP=voidsworn_S10" & set "CODE=V16_37" & set "BRANCH=codex/issue-2851" & set "JOB_DIR=final2851" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=2851"
-call "%VT%\ship_job\ship_job.bat"
+call "%TL%\pc\jobs\ship_job.bat"
+set "SJX=%ERRORLEVEL%"
+if not "%SJX%"=="0" if exist "%SJ%" copy /y "%SJ%" "%D%\ship_job_result.txt" > nul
+if not "%SJX%"=="0" (set "FAILED=ship job returned failure, see final2851\out\result.txt" & goto done)
 goto ship_checked
 :ship_reused
 echo 1 ship job REUSED: final2851\out\result.txt is a passed run of %BUILT% for pin %PIN_ARG% >> "%RES%"
@@ -97,16 +102,20 @@ set "EXP=%J%\out\recipe\export\V16_37"
 if not exist "%EXP%\V16_37.glb" (set "FAILED=no exported V16_37.glb" & goto done)
 echo 1 ship job PASS >> "%RES%"
 
-rem ---- 2. the export receipt: the default build, clean environment, from the job's own checkout
+rem ---- 2. the export receipt: the default build, clean environment, from the recorded build pin
 echo 2 export receipt >> "%RES%"
 set "BL=%VT%\blender\blender-4.5.14-windows-x64\blender.exe"
 if not exist "%BL%" (set "FAILED=receipt: Blender not found at %BL%" & goto done)
+set "RECEIPT_PATH=contrib/opus/tools/issue2851/default_receipt.py"
+set "RECEIPT_ROOT=%TEMP%\voidsworn-final2851-receipt_%STAMP%_%RANDOM%"
+call "%TL%\pc\jobs\ship_receipt_source.bat" "%BUILT%" "contrib/opus/tools/issue2851" "%RECEIPT_ROOT%" > "%D%\log_receipt_source.txt" 2>&1
+if errorlevel 1 (set "FAILED=receipt: could not read inputs at %BUILT%, see log_receipt_source.txt" & goto done)
 setlocal
 for /f "delims==" %%V in ('set VS_ 2^>nul') do set "%%V="
 for /f "delims==" %%V in ('set R209_PAINT 2^>nul') do set "%%V="
 set "SHIP_FILE="
-set "R209_SHIP=%J%\repo\tools\recipe\ships\voidsworn_S10.json"
-"%BL%" -b --python-exit-code 1 -P "%J%\repo\contrib\opus\tools\issue2851\default_receipt.py" -- "%D%\V16_37_default_receipt.json" > "%D%\log_receipt.txt" 2>&1
+set "R209_SHIP=%RECEIPT_ROOT%\tools\recipe\ships\voidsworn_S10.json"
+"%BL%" -b --python-exit-code 1 -P "%RECEIPT_ROOT%\%RECEIPT_PATH%" -- "%D%\V16_37_default_receipt.json" > "%D%\log_receipt.txt" 2>&1
 endlocal & set "RX=%ERRORLEVEL%"
 if not "%RX%"=="0" (set "FAILED=receipt: the default build is not forged scale, log_receipt.txt" & goto done)
 findstr /c:"RECEIPT counts clinker_strakes=782 chevron_lames=290 " "%D%\log_receipt.txt" > nul
@@ -154,7 +163,7 @@ set "PC_GPU_ISSUE=2851"
 call "%TL%\pc\jobs\look_bench.bat" %PIN_ARG% none > "%D%\log_bench.txt" 2>&1
 if errorlevel 1 (set "FAILED=look bench, log_bench.txt, %LB_HOME%\status.txt" & goto done)
 if not exist "%R22%" (set "FAILED=run 22 bench frames missing at %R22%" & goto done)
-"%PYP%" "%J%\repo\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" %PIN_ARG% frontier > "%D%\log_match.txt" 2>&1
+"%PYP%" "%RECEIPT_ROOT%\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" %PIN_ARG% frontier > "%D%\log_match.txt" 2>&1
 if errorlevel 1 (set "FAILED=match sheets, log_match.txt" & goto done)
 echo 4 match sheets in pc-out\match >> "%RES%"
 
@@ -167,6 +176,11 @@ if defined FAILED (echo all done FAILED: %FAILED% >> "%RES%" & type "%RES%" & ex
 echo all done PASS >> "%RES%"
 type "%RES%"
 exit /b 0
+
+:no_ship_tools
+echo all done FAILED: selected tools_live version is missing ship job tools >> "%RES%"
+type "%RES%"
+exit /b 2
 
 rem ---- subroutine: REUSE=1 when final2851\out holds a passed ship job of this pin, or of REUSE_FROM when the only file that
 rem differs between REUSE_FROM and the pin is this bat; BUILT is then the commit that bake was built at
@@ -181,9 +195,14 @@ findstr /b /c:"commit=%PIN_ARG%" "%SJ%" > nul
 if not errorlevel 1 set "CAND=%PIN_ARG%"
 if not defined CAND if defined REUSE_FROM call :reuse_from_ok
 if not defined CAND exit /b 0
+if exist "%J%\out\slot_checkout.txt" goto reuse_slot
 set "HEADNOW="
 for /f "delims=" %%H in ('git -C "%J%\repo" rev-parse HEAD 2^>nul') do set "HEADNOW=%%H"
 if /i not "%HEADNOW%"=="%CAND%" exit /b 0
+goto reuse_ok
+:reuse_slot
+if not exist "%J%\out\installed\V16_37\V16_37.glb" exit /b 0
+:reuse_ok
 set "BUILT=%CAND%"
 set "REUSE=1"
 exit /b 0
@@ -191,8 +210,7 @@ exit /b 0
 :reuse_from_ok
 findstr /b /c:"commit=%REUSE_FROM%" "%SJ%" > nul
 if errorlevel 1 exit /b 0
-git -C "%J%\repo" cat-file -e %PIN_ARG% 2> nul || git -C "%J%\repo" fetch -q "%VT%\repo-mirror.git" %PIN_ARG% > "%D%\log_reuse_fetch.txt" 2>&1
-git -C "%J%\repo" diff --name-only %REUSE_FROM% %PIN_ARG% > "%D%\reuse_diff.txt" 2> nul
+git --git-dir="%VT%\repo-mirror.git" diff --name-only %REUSE_FROM% %PIN_ARG% > "%D%\reuse_diff.txt" 2> nul
 if errorlevel 1 exit /b 0
 findstr /b /c:"tools/pc/jobs/FINAL2851.bat" "%D%\reuse_diff.txt" > nul
 if errorlevel 1 exit /b 0
