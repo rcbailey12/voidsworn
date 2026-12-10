@@ -169,6 +169,7 @@ headless|portraits/test/campaign_face_check.gd|-|-|issue 737: the campaign scree
 headless|music/test/music_check.gd|-|-|music player and tracks walk title, map, battle and victory; Sunward and Chorus pairs wrap on the bar grid, Chorus boss and preview keep the legacy theme
 headless|audio/test/audio_check.gd|-|-|sound data, real player starts, variants and the separate mutes; issue 1448: campaign map, fleet, shipyard, reward and Career buttons play ui cues, ui_reward and ui_boss, one end sound, music shots and hex-distance close
 headless|audio/test/gate3_check.gd|-|-|issue 2039: every Wave F, F2 and F3 keeper and Wave A extra loads, round robin and live cue starts, terrain loops and front-end catalog
+headless|audio/test/wave_hi_mix_check.gd|-|-|issue 3549: Wave H Dec 2 and PR 2744 baseline, all 23 Wave I / J1 and 5 issue 3125 routes, take_gain_db variant coverage, 6-faction ship and craft engine loops, weapon body families, 2485 music stems, 3115 stings, and bus priority / ducking under heavy fire
 headless|audio/test/battle_sfx_cache_check.gd|-|-|issue 1995: a silent node leaves the catalog and buses alone, and the second battle uses the first battle's catalog with fresh playback state
 headless|audio/test/sfx_parse_once_2161_check.gd|-|-|issue 2161: cues.json and clips/index.json are parsed once at startup, prefetch() and the first catalog load share the read
 headless|audio/test/salvo_check.gd|-|-|salvo sounds: counts real player starts and keeps the caps
