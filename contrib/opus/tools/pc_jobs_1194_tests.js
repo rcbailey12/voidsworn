@@ -140,7 +140,14 @@ assert(tmoCode.includes('if not exist "%TMO_LIVE%\\%TMO_VER%\\pc\\run_timeout.ps
 assert(/:broken\n[^\n]*\nexit \/b 125/.test(tmoCode), 'a broken install exits 125 without running anything');
 const ship = read(path.join(PC, 'jobs/ship_job.bat'));
 assert(!ship.includes('call "%C%\\tools\\pc\\tmo.bat"') && (ship.match(/call "%TMO%"/g) || []).length === 6, 'ship_job runs every step (including the build heroes) through the tools_live watchdog');
-assert(ship.includes('if exist "%V%\\tools_live\\" if not defined TMO_OK set "FAILED='), 'ship_job fails closed on a broken install');
+assert(ship.includes('if not defined SHIP_PC_TOOLS if not exist "%V%\\tools_live\\" if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS='),
+  'ship_job never falls back to its own helpers when tools_live exists');
+assert.match(ship, /if not exist "%JOB_LOCK_TOOL%" \(\s+echo [^\r\n]+\s+exit \/b 1\s+\)/,
+  'ship_job stops if the selected bundle has no lock helper or the pointer did not select a bundle');
+assert(ship.includes('if defined SHIP_PC_TOOLS if exist "%SHIP_PC_TOOLS%\\run_timeout.ps1" if exist "%SHIP_PC_TOOLS%\\tmo.bat" set "TMO_OK=1"'),
+  'ship_job requires both watchdog files from the selected bundle');
+assert.match(ship, /if defined SHIP_PC_TOOLS if not defined TMO_OK set "FAILED=[^"\r\n]+"\r?\nif defined FAILED goto collect/,
+  'ship_job fails closed before running any recipe step if the selected watchdog is broken');
 assert(read(path.join(ROOT, 'contrib/opus/tools/run_all_checks.js')).includes("TMO_OWN_COPY: '1'"), 'the standing checks test this checkout');
 pass('every tmo.bat outside tools_live hands its step to the canonical watchdog');
 
