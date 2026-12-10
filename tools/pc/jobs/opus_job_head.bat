@@ -133,8 +133,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" checkout "%OJ_OUT%
 if errorlevel 1 (call "%JW%" fail "checkout %~2 %~3" & exit /b 1)
 set "OJ_REPO=%OJ_OUT%\%~2"
 set "OJ_SIDE=%OJ_REPO%"
-if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
-if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="head" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="candidate" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="new" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="bench" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
 exit /b 0
 rem Issue 1659: OJ_SLOTS=1 resets a warm slot (voidsworn_test\slots, OJ_SLOT_KIND gpu or cpu) to the pin instead. The
 rem ships step's side files go to the attempt as <name>_ships_*.txt, since the slot is shared between jobs.
@@ -144,8 +148,12 @@ if errorlevel 1 (call "%JW%" fail "slot checkout %~2 %~3" & exit /b 1)
 if not exist "%OJ_OUT%\slot_repo.txt" (call "%JW%" fail "slot checkout %~2 wrote no slot_repo.txt" & exit /b 1)
 set /p OJ_REPO=<"%OJ_OUT%\slot_repo.txt"
 set "OJ_SIDE=%OJ_OUT%\%~2"
-if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
-if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="head" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="candidate" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="new" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_HEAD_RECEIPT if /i "%~2"=="bench" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
+if defined PC_WAITER_CONTROL_RECEIPT if /i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%
 if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" tracked >> "%OJ_ST%" 2>&1
 if not "%OJ_SHARED_WORLD%"=="1" exit /b 0
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" open >> "%OJ_ST%" 2>&1

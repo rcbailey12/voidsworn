@@ -886,6 +886,7 @@ function Normalize-WaiterSpec {
       bat_target            = if ($qIn.Contains('bat_target')) { [string]$qIn['bat_target'] } else { '' }
       bat_args_expanded     = if ($qIn.Contains('bat_args_expanded')) { [string]$qIn['bat_args_expanded'] } else { '' }
       attempt_receipt_path  = if ($qIn.Contains('attempt_receipt_path')) { [string]$qIn['attempt_receipt_path'] } else { '' }
+      head_receipt_path     = if ($qIn.Contains('head_receipt_path')) { [string]$qIn['head_receipt_path'] } else { '' }
       control_receipt_path  = if ($qIn.Contains('control_receipt_path')) { [string]$qIn['control_receipt_path'] } else { '' }
       allow_unbound_attempt = ($qIn.Contains('allow_unbound_attempt') -and [bool]$qIn['allow_unbound_attempt'])
     }
@@ -951,14 +952,17 @@ function Normalize-WaiterSpec {
     done_line          = if ($resIn.Contains('done_line')) { [string]$resIn['done_line'] } else { '' }
     gate_over          = if ($resIn.Contains('gate_over')) { [string]$resIn['gate_over'] } else { '' }
     missing_files      = if ($resIn.Contains('missing_files') -and $null -ne $resIn['missing_files']) { @($resIn['missing_files'] | ForEach-Object { [string]$_ }) } else { @() }
-    relay_sha          = if ($resIn.Contains('relay_sha')) { [string]$resIn['relay_sha'] } else { '' }
-    finished_utc       = if ($resIn.Contains('finished_utc')) { [string]$resIn['finished_utc'] } else { '' }
+    relay_sha           = if ($resIn.Contains('relay_sha')) { [string]$resIn['relay_sha'] } else { '' }
+    cancel_during_phase = if ($resIn.Contains('cancel_during_phase')) { [string]$resIn['cancel_during_phase'] } else { '' }
+    finished_utc        = if ($resIn.Contains('finished_utc')) { [string]$resIn['finished_utc'] } else { '' }
   }
 
   return [ordered]@{
     id                = $idVal
     label             = $labelVal
     state             = $stateVal
+    phase_claimed     = if ($Raw.Contains('phase_claimed')) { [string]$Raw['phase_claimed'] } else { '' }
+    phase_claimed_utc = if ($Raw.Contains('phase_claimed_utc')) { [string]$Raw['phase_claimed_utc'] } else { '' }
     created_utc       = $createdVal
     updated_utc       = if ($Raw.Contains('updated_utc') -and -not [string]::IsNullOrWhiteSpace([string]$Raw['updated_utc'])) { [string]$Raw['updated_utc'] } else { $nowIso }
     ttl_hours         = $ttlVal
@@ -1051,22 +1055,28 @@ function Cancel-Waiter {
       return $found
     }
     $nowIso = Format-IsoUtc (Get-WaiterNowUtc $Cfg)
+    $claimedPhase = if ($found.Contains('phase_claimed')) { [string]$found['phase_claimed'] } else { '' }
     $found['state'] = 'cancelled'
     $found['updated_utc'] = $nowIso
     if (-not $found.Contains('result') -or -not ($found['result'] -is [System.Collections.IDictionary])) {
       $found['result'] = [ordered]@{}
     }
-    $batNote = ''
-    if ($prevState -eq 'queued' -and $found.Contains('queue') -and ($found['queue'] -is [System.Collections.IDictionary])) {
-      $batNote = "; queued bat $($found['queue']['bat_name']) left untouched (never pulled)"
+    $extraNote = ''
+    if (-not [string]::IsNullOrWhiteSpace($claimedPhase)) {
+      $found['result']['cancel_during_phase'] = $claimedPhase
+      $extraNote = "; phase '$claimedPhase' already committed to start (in-flight external action was not aborted)"
+    } elseif ($prevState -eq 'queued' -and $found.Contains('queue') -and ($found['queue'] -is [System.Collections.IDictionary])) {
+      $extraNote = "; queued bat $($found['queue']['bat_name']) left untouched (never pulled)"
+    } elseif ($prevState -eq 'looking' -and $found.Contains('look') -and ($found['look'] -is [System.Collections.IDictionary]) -and -not [string]::IsNullOrWhiteSpace([string]$found['look']['thread_id'])) {
+      $extraNote = "; look thread $($found['look']['thread_id']) already started (left running)"
     }
-    $found['result']['reason'] = "cancelled by operator (was $prevState)$batNote"
+    $found['result']['reason'] = "cancelled by operator (was $prevState)$extraNote"
     $found['result']['finished_utc'] = $nowIso
     if (-not $IsDryRun) {
       Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $reg -Cfg $Cfg
     }
     $lbl = if ($found.Contains('label') -and -not [string]::IsNullOrWhiteSpace([string]$found['label'])) { [string]$found['label'] } else { $WaiterId }
-    $null = Write-WaiterEvent -Cfg $Cfg -Message "$lbl CANCELLED ($WaiterId): cancelled by operator (was $prevState)$batNote" -IsDryRun:$IsDryRun
+    $null = Write-WaiterEvent -Cfg $Cfg -Message "$lbl CANCELLED ($WaiterId): cancelled by operator (was $prevState)$extraNote" -IsDryRun:$IsDryRun
     return $found
   } finally {
     $lock.Dispose()
@@ -1176,6 +1186,8 @@ function Set-WaiterTerminal {
   )
   $nowIso = Format-IsoUtc (Get-WaiterNowUtc $Cfg)
   $Waiter['state'] = $NewState
+  $Waiter['phase_claimed'] = ''
+  $Waiter['phase_claimed_utc'] = ''
   $Waiter['updated_utc'] = $nowIso
   $Waiter['result']['reason'] = $Reason
   $Waiter['result']['finished_utc'] = $nowIso
@@ -1438,6 +1450,9 @@ function Invoke-QueueStep {
 
   $safeIdForReceipt = ($idVal -replace '[^A-Za-z0-9._-]', '_')
   $receiptPath = Join-Path $jobDirFull ".waiter_attempt_${safeIdForReceipt}.txt"
+  $headReceiptPath = if (-not [string]::IsNullOrWhiteSpace($pin) -and $pin -cmatch '\A[0-9a-f]{40}\z') {
+    Join-Path $jobDirFull ".waiter_head_${safeIdForReceipt}.txt"
+  } else { '' }
   $ctrlReceiptPath = if (-not [string]::IsNullOrWhiteSpace($ctrlPin)) {
     Join-Path $jobDirFull ".waiter_control_${safeIdForReceipt}.txt"
   } else { '' }
@@ -1459,6 +1474,9 @@ function Invoke-QueueStep {
     "set `"PC_WAITER_ID=$idVal`"",
     "set `"PC_WAITER_ATTEMPT_RECEIPT=$receiptPath`""
   )
+  if (-not [string]::IsNullOrWhiteSpace($headReceiptPath)) {
+    $wrapperLines += "set `"PC_WAITER_HEAD_RECEIPT=$headReceiptPath`""
+  }
   if (-not [string]::IsNullOrWhiteSpace($ctrlReceiptPath)) {
     $wrapperLines += "set `"PC_WAITER_CONTROL_RECEIPT=$ctrlReceiptPath`""
   }
@@ -1507,6 +1525,7 @@ function Invoke-QueueStep {
       $q['adopted_existing'] = $true
       $q['queued_utc'] = $nowIso
       $q['attempt_receipt_path'] = $receiptPath
+      $q['head_receipt_path'] = $headReceiptPath
       $q['control_receipt_path'] = $ctrlReceiptPath
       $null = Write-WaiterEvent -Cfg $Cfg -Message "$labelVal adopted already-queued bat ($idVal): $batName (left untouched)" -IsDryRun:$IsDryRun
       return $true
@@ -1568,7 +1587,7 @@ function Invoke-QueueStep {
     }
 
     # Clear stale receipt files for this waiter id before queueing a fresh run (never touching queue/*.bat).
-    foreach ($staleRec in @($receiptPath, $ctrlReceiptPath)) {
+    foreach ($staleRec in @($receiptPath, $headReceiptPath, $ctrlReceiptPath)) {
       if (-not [string]::IsNullOrWhiteSpace($staleRec) -and (Test-Path -LiteralPath $staleRec -PathType Leaf)) {
         Remove-Item -LiteralPath $staleRec -Force -ErrorAction Stop
       }
@@ -1597,6 +1616,7 @@ function Invoke-QueueStep {
     $q['bat_target'] = $targetBat
     $q['bat_args_expanded'] = $expandedArgs
     $q['attempt_receipt_path'] = $receiptPath
+    $q['head_receipt_path'] = $headReceiptPath
     $q['control_receipt_path'] = $ctrlReceiptPath
 
     # Persist queued state atomically under the same lock before releasing.
@@ -1813,10 +1833,12 @@ function Start-NeonLook {
       if (-not [string]::IsNullOrWhiteSpace($locRes['Stdout'].Trim())) {
         return [ordered]@{ ExistsLocal = $true; AbortedCancelled = $false; StartOut = $null }
       }
-      # Artoo #2: Recheck live cancellation under waiters.json.lock immediately before launching t3 thread.
-      $stillLive = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
-      if (-not $stillLive['Ok']) {
-        Write-WaiterLog -Cfg $Cfg -Message "$idVal Neon look launch aborted under lock: $($stillLive['Reason'])"
+      # Artoo #2 (R3): Atomically claim 'looking' phase under waiters.json.lock immediately before launching t3,
+      # then release the lock before the external call so -Cancel sees committed launch.
+      $claimLook = Claim-WaiterPhaseAtomic -WaiterId $idVal -Phase 'looking' -Waiter $Waiter -Cfg $Cfg
+      if (-not $claimLook['Claimed']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal Neon look launch aborted under lock: $($claimLook['Reason'])"
+        $Waiter['state'] = [string]$claimLook['LiveState']
         return [ordered]@{ ExistsLocal = $false; AbortedCancelled = $true; StartOut = $null }
       }
       $cmdOut = Invoke-ExternalCmd -Exe $t3Cmd -CmdArgs @(
@@ -1864,9 +1886,81 @@ function Start-NeonLook {
   $look['thread_id'] = $tid
   $look['started_utc'] = $nowIso
   $Waiter['state'] = 'looking'
+  $Waiter['phase_claimed'] = ''
+  $Waiter['phase_claimed_utc'] = ''
   $Waiter['updated_utc'] = $nowIso
   $null = Write-WaiterEvent -Cfg $Cfg -Message "NEON LOOK started ($idVal): $labelVal ($lookBranch), thread $tid, relay $($Waiter['relay']['tag']) at $relaySha8" -IsDryRun:$IsDryRun
   return $true
+}
+
+function Claim-WaiterPhaseAtomic {
+  param(
+    [Parameter(Mandatory)][string]$WaiterId,
+    [Parameter(Mandatory)][string]$Phase,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg
+  )
+  $lock = Open-ExclusiveLock -LockPath ($Cfg['RegistryPath'] + '.lock')
+  try {
+    $freshReg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
+    $found = $null
+    $list = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($cur in @($freshReg['waiters'])) {
+      if ([string]$cur['id'] -ceq $WaiterId) {
+        $found = $cur
+        $curState = [string]$cur['state']
+        if ($curState -in $script:TerminalStates) {
+          return [ordered]@{ Claimed = $false; LiveState = $curState; Reason = "waiter became terminal ($curState)" }
+        }
+        $nowIso = Format-IsoUtc (Get-WaiterNowUtc $Cfg)
+        $Waiter['phase_claimed'] = $Phase
+        $Waiter['phase_claimed_utc'] = $nowIso
+        $Waiter['updated_utc'] = $nowIso
+        $list.Add($Waiter)
+      } else {
+        $list.Add($cur)
+      }
+    }
+    if ($null -eq $found) {
+      return [ordered]@{ Claimed = $false; LiveState = 'missing'; Reason = "waiter '$WaiterId' removed from registry" }
+    }
+    $freshReg['waiters'] = $list.ToArray()
+    Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $freshReg -Cfg $Cfg
+    return [ordered]@{ Claimed = $true; LiveState = [string]$Waiter['state']; Reason = '' }
+  } finally {
+    $lock.Dispose()
+  }
+}
+
+function Read-CommitReceipt {
+  param(
+    [Parameter(Mandatory)][string]$ReceiptPath,
+    [Parameter(Mandatory)][string]$ExpectedSha,
+    [Parameter(Mandatory)][string]$BoundAttemptPath,
+    [Parameter(Mandatory)][System.Collections.IDictionary]$Cfg,
+    [Parameter(Mandatory)][string]$Label
+  )
+  if ([string]::IsNullOrWhiteSpace($ReceiptPath) -or -not (Test-Path -LiteralPath $ReceiptPath -PathType Leaf)) {
+    return [ordered]@{ Exists = $false; Valid = $false; Sha = ''; Error = '' }
+  }
+  $raw = ([IO.File]::ReadAllText($ReceiptPath, $script:Utf8NoBom)).Trim()
+  if ($raw -cnotmatch '\A([0-9a-f]{40})(?:\s+(.+))?\z') {
+    return [ordered]@{ Exists = $true; Valid = $false; Sha = $raw; Error = "$Label receipt has invalid format '$raw': $ReceiptPath" }
+  }
+  $recSha = $Matches[1]
+  $recAttempt = if ($Matches.ContainsKey(2) -and -not [string]::IsNullOrWhiteSpace($Matches[2])) { $Matches[2].Trim() } else { '' }
+  if ($recSha -cne $ExpectedSha) {
+    return [ordered]@{ Exists = $true; Valid = $false; Sha = $recSha; Error = "$Label receipt SHA '$recSha' does not match expected '$ExpectedSha'" }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($recAttempt)) {
+    $resolvedRecAttempt = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $recAttempt -Label "${Label}_receipt_attempt"
+    $resolvedBound = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate $BoundAttemptPath -Label 'bound_attempt'
+    $cmp = if ($PSVersionTable.Platform -eq 'Unix') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    if (-not [string]::Equals($resolvedRecAttempt, $resolvedBound, $cmp)) {
+      return [ordered]@{ Exists = $true; Valid = $false; Sha = $recSha; Error = "$Label receipt attempt '$resolvedRecAttempt' does not match bound attempt '$resolvedBound'" }
+    }
+  }
+  return [ordered]@{ Exists = $true; Valid = $true; Sha = $recSha; Error = '' }
 }
 
 function Test-WaiterStillRunnable {
@@ -2001,16 +2095,42 @@ function Resolve-BoundAttemptDir {
     }
   }
 
-  # Verify the bound attempt's status.txt (if present) does not contradict pin or control_pin.
+  # Verify the bound attempt's status.txt (if present) and require positive candidate commit proof (Artoo R3 #1).
+  $statusProvesPin = $false
   $boundStatus = Join-Path $boundPath 'status.txt'
   if (Test-Path -LiteralPath $boundStatus -PathType Leaf) {
     $stText = [IO.File]::ReadAllText($boundStatus, $script:Utf8NoBom)
     foreach ($sLine in @($stText -split '\r?\n')) {
-      if (-not [string]::IsNullOrWhiteSpace($pin) -and $sLine -cmatch '(?:slot )?checkout (head|bench) ([0-9a-f]{40})' -and $Matches[2] -cne $pin) {
-        return [ordered]@{ Found = $false; Path = ''; Method = 'pin_mismatch'; Error = "bound attempt $boundPath checked out $($Matches[1]) $($Matches[2]), expected $pin" }
+      if (-not [string]::IsNullOrWhiteSpace($pin) -and $sLine -cmatch '(?:slot )?checkout (head|candidate|new|bench) ([0-9a-f]{40})') {
+        if ($Matches[2] -cne $pin) {
+          return [ordered]@{ Found = $false; Path = ''; Method = 'pin_mismatch'; Error = "bound attempt $boundPath checked out $($Matches[1]) $($Matches[2]), expected $pin" }
+        }
+        $statusProvesPin = $true
       }
       if (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $ctrlPin -cmatch '\A[0-9a-f]{40}\z' -and $sLine -cmatch '(?:slot )?checkout (?:control|old) ([0-9a-f]{40})' -and $Matches[1] -cne $ctrlPin) {
         return [ordered]@{ Found = $false; Path = ''; Method = 'control_mismatch'; Error = "bound attempt $boundPath checked out control $($Matches[1]), expected $ctrlPin" }
+      }
+    }
+  }
+
+  # Positive candidate commit proof (status.txt checkout line OR PC_WAITER_HEAD_RECEIPT for this same attempt).
+  if (-not [string]::IsNullOrWhiteSpace($pin) -and $pin -cmatch '\A[0-9a-f]{40}\z') {
+    $headRecPath = if ($q.Contains('head_receipt_path') -and -not [string]::IsNullOrWhiteSpace([string]$q['head_receipt_path'])) {
+      [string]$q['head_receipt_path']
+    } elseif (-not [string]::IsNullOrWhiteSpace($JobDirFull)) {
+      Join-Path $JobDirFull ".waiter_head_${safeId}.txt"
+    } else { '' }
+    $headRec = Read-CommitReceipt -ReceiptPath $headRecPath -ExpectedSha $pin -BoundAttemptPath $boundPath -Cfg $Cfg -Label 'candidate head'
+    if ($headRec['Exists'] -and -not $headRec['Valid']) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'head_receipt_mismatch'; Error = [string]$headRec['Error'] }
+    }
+    $headReceiptProvesPin = ($headRec['Exists'] -and $headRec['Valid'])
+    if (-not $statusProvesPin -and -not $headReceiptProvesPin) {
+      return [ordered]@{
+        Found  = $false
+        Path   = ''
+        Method = 'candidate_proof_missing'
+        Error  = "bound attempt $boundPath has no positive candidate checkout proof for pin $pin (missing matching status.txt checkout line and PC_WAITER_HEAD_RECEIPT)"
       }
     }
   }
@@ -2022,12 +2142,12 @@ function Resolve-BoundAttemptDir {
     } elseif (-not [string]::IsNullOrWhiteSpace($JobDirFull)) {
       Join-Path $JobDirFull ".waiter_control_${safeId}.txt"
     } else { '' }
-    if ([string]::IsNullOrWhiteSpace($ctrlRecPath) -or -not (Test-Path -LiteralPath $ctrlRecPath -PathType Leaf)) {
+    $ctrlRec = Read-CommitReceipt -ReceiptPath $ctrlRecPath -ExpectedSha $ctrlPin -BoundAttemptPath $boundPath -Cfg $Cfg -Label 'paired control'
+    if (-not $ctrlRec['Exists']) {
       return [ordered]@{ Found = $false; Path = ''; Method = 'control_receipt_missing'; Error = "paired job missing control receipt: $ctrlRecPath" }
     }
-    $ctrlRecSha = ([IO.File]::ReadAllText($ctrlRecPath, $script:Utf8NoBom)).Trim()
-    if ($ctrlRecSha -cne $ctrlPin) {
-      return [ordered]@{ Found = $false; Path = ''; Method = 'control_receipt_mismatch'; Error = "paired job control receipt '$ctrlRecSha' does not match control_pin '$ctrlPin'" }
+    if (-not $ctrlRec['Valid']) {
+      return [ordered]@{ Found = $false; Path = ''; Method = 'control_receipt_mismatch'; Error = [string]$ctrlRec['Error'] }
     }
   }
 
@@ -2199,7 +2319,12 @@ function Step-SingleWaiter {
       $attemptDir = if ($bound['Found']) { [string]$bound['Path'] } else { '' }
       $Waiter['result']['attempt_dir'] = $attemptDir
       if (-not $bound['Found']) {
-        $Waiter['result']['reason'] = [string]$bound['Error']
+        $bindErr = [string]$bound['Error']
+        Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "${bindErr}; NOT relayed" `
+          -EventMessage "$labelVal FAILED at $pin8 ($idVal): ${bindErr}; NOT relayed" `
+          -Cfg $Cfg -IsDryRun:$IsDryRun
+        $changed = $true
+        break
       }
 
       # Read done.txt and gate_over.txt
@@ -2230,16 +2355,16 @@ function Step-SingleWaiter {
         $statusPath = if (-not [string]::IsNullOrWhiteSpace($attemptDir)) { Join-Path $attemptDir 'status.txt' } else { '' }
         if (-not [string]::IsNullOrWhiteSpace($statusPath) -and (Test-Path -LiteralPath $statusPath -PathType Leaf)) {
           foreach ($sLine in @([IO.File]::ReadAllLines($statusPath, $script:Utf8NoBom))) {
-            if ($sLine -cmatch '(?:slot )?checkout (head|bench|control) ([0-9a-f]{40})') {
+            if ($sLine -cmatch '(?:slot )?checkout (head|candidate|new|bench|control|old) ([0-9a-f]{40})') {
               $rc8.Add("$($Matches[1])=$($Matches[2])")
             }
           }
         }
-        $hasHead = (@($rc8 | Where-Object { $_ -match '^(head|bench)=' }).Count -gt 0)
+        $hasHead = (@($rc8 | Where-Object { $_ -match '^(head|candidate|new|bench)=' }).Count -gt 0)
         $ctrlPin = [string]$Waiter['control_pin']
         $badHead = @($rc8 | Where-Object {
-          ($_ -match '^(head|bench)=' -and $_ -notmatch "=$([regex]::Escape($pin))$") -or
-          (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $_ -match '^control=' -and $_ -notmatch "=$([regex]::Escape($ctrlPin))$")
+          ($_ -match '^(head|candidate|new|bench)=' -and $_ -notmatch "=$([regex]::Escape($pin))$") -or
+          (-not [string]::IsNullOrWhiteSpace($ctrlPin) -and $_ -match '^(control|old)=' -and $_ -notmatch "=$([regex]::Escape($ctrlPin))$")
         }).Count
         if (-not ($argOk -and $hasHead -and $badHead -eq 0)) {
           $rcSummary = ($rc8.ToArray() -join ', ')
@@ -2268,12 +2393,24 @@ function Step-SingleWaiter {
       $failOnGateOver = ($q -is [System.Collections.IDictionary] -and [bool]$q['fail_on_gate_over'])
 
       if (-not $IsDryRun) {
-        # Artoo #2: Recheck live cancellation under waiters.json.lock before staging or relaying.
-        $stillLiveRelay = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
-        if (-not $stillLiveRelay['Ok']) {
-          Write-WaiterLog -Cfg $Cfg -Message "$idVal relay aborted under lock: $($stillLiveRelay['Reason'])"
-          $changed = $false
-          break
+        if ([bool]$relay['enabled']) {
+          # Artoo #2 (R3): Atomically claim 'relaying' phase under waiters.json.lock before staging or external relay push,
+          # then release the lock before the external call so -Cancel sees committed relay.
+          $claimRelay = Claim-WaiterPhaseAtomic -WaiterId $idVal -Phase 'relaying' -Waiter $Waiter -Cfg $Cfg
+          if (-not $claimRelay['Claimed']) {
+            Write-WaiterLog -Cfg $Cfg -Message "$idVal relay aborted under lock: $($claimRelay['Reason'])"
+            $Waiter['state'] = [string]$claimRelay['LiveState']
+            $changed = $false
+            break
+          }
+        } else {
+          $stillLiveRelay = Test-WaiterStillRunnable -WaiterId $idVal -Cfg $Cfg
+          if (-not $stillLiveRelay['Ok']) {
+            Write-WaiterLog -Cfg $Cfg -Message "$idVal completion aborted under lock: $($stillLiveRelay['Reason'])"
+            $Waiter['state'] = [string]$stillLiveRelay['LiveState']
+            $changed = $false
+            break
+          }
         }
       }
 
@@ -2368,10 +2505,23 @@ function Step-SingleWaiter {
         }
       }
 
+      # Clear relay phase claim now that staging/push has completed before either look preflight or terminal save.
+      $Waiter['phase_claimed'] = ''
+      $Waiter['phase_claimed_utc'] = ''
+
       # Optional Neon look follow-up
       $look = $Waiter['look']
       if ([bool]$look['enabled'] -and ($jobOk -or -not [bool]$look['pass_only'])) {
         $null = Write-WaiterEvent -Cfg $Cfg -Message $evMsg -IsDryRun:$IsDryRun
+        if (-not $IsDryRun -and [bool]$relay['enabled']) {
+          $relaySave = Save-WaiterUpdateAtomic -UpdatedWaiter $Waiter -ExpectedPrevState 'relaying' -Cfg $Cfg
+          if ($relaySave['PreservedTerminal']) {
+            Write-WaiterLog -Cfg $Cfg -Message "$idVal became $($relaySave['LiveState']) during committed relay; skipping Neon look launch"
+            $Waiter['state'] = [string]$relaySave['LiveState']
+            $changed = $false
+            break
+          }
+        }
         if (Start-NeonLook -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun) {
           $changed = $true
         }
@@ -2459,10 +2609,33 @@ function Save-WaiterUpdateAtomic {
     $freshReg = Read-WaiterRegistry -Path $Cfg['RegistryPath'] -Cfg $Cfg
     $list = New-Object 'System.Collections.Generic.List[object]'
     $merged = $false
+    $preservedTerminal = $false
+    $liveState = [string]$UpdatedWaiter['state']
     foreach ($cur in @($freshReg['waiters'])) {
       if ([string]$cur['id'] -ceq [string]$UpdatedWaiter['id']) {
-        # Preserve any concurrent terminal transition (e.g. operator -Cancel) made while stepping outside the lock.
+        # Preserve any concurrent terminal transition (e.g. operator -Cancel) made while stepping outside the lock,
+        # while retaining receipts from an already-committed external relay or look start for auditability.
         if ([string]$cur['state'] -in $script:TerminalStates -and $ExpectedPrevState -notin $script:TerminalStates) {
+          if (($UpdatedWaiter['result'] -is [System.Collections.IDictionary]) -and
+              ($cur['result'] -is [System.Collections.IDictionary]) -and
+              -not [string]::IsNullOrWhiteSpace([string]$UpdatedWaiter['result']['relay_sha']) -and
+              [string]::IsNullOrWhiteSpace([string]$cur['result']['relay_sha'])) {
+            $cur['result']['relay_sha'] = [string]$UpdatedWaiter['result']['relay_sha']
+            if ($cur['relay'] -is [System.Collections.IDictionary]) {
+              $cur['relay']['verified_sha'] = [string]$UpdatedWaiter['result']['relay_sha']
+            }
+          }
+          if (($UpdatedWaiter['look'] -is [System.Collections.IDictionary]) -and
+              ($cur['look'] -is [System.Collections.IDictionary]) -and
+              -not [string]::IsNullOrWhiteSpace([string]$UpdatedWaiter['look']['thread_id']) -and
+              [string]::IsNullOrWhiteSpace([string]$cur['look']['thread_id'])) {
+            $cur['look']['thread_id'] = [string]$UpdatedWaiter['look']['thread_id']
+            $cur['look']['started_utc'] = [string]$UpdatedWaiter['look']['started_utc']
+          }
+          $cur['phase_claimed'] = ''
+          $cur['phase_claimed_utc'] = ''
+          $preservedTerminal = $true
+          $liveState = [string]$cur['state']
           $list.Add($cur)
           $merged = $true
           continue
@@ -2477,6 +2650,7 @@ function Save-WaiterUpdateAtomic {
       $freshReg['waiters'] = $list.ToArray()
       Write-WaiterRegistryAtomic -Path $Cfg['RegistryPath'] -Registry $freshReg -Cfg $Cfg
     }
+    return [ordered]@{ Saved = $merged; PreservedTerminal = $preservedTerminal; LiveState = $liveState }
   } finally {
     $lock.Dispose()
   }
@@ -2509,12 +2683,17 @@ function Step-WaiterRegistry {
       $msg = "waiter '$($w['id'])' step error: $($_.Exception.Message)"
       $waiterErrors.Add($msg)
       Write-WaiterLog -Cfg $Cfg -Message "ERROR $msg"
+      if (-not $IsDryRun -and $w.Contains('phase_claimed') -and -not [string]::IsNullOrWhiteSpace([string]$w['phase_claimed'])) {
+        $w['phase_claimed'] = ''
+        $w['phase_claimed_utc'] = ''
+        try { $null = Save-WaiterUpdateAtomic -UpdatedWaiter $w -ExpectedPrevState $prevState -Cfg $Cfg } catch { }
+      }
     }
     if ($moved) {
       $anyChanged = $true
       if (-not $IsDryRun) {
         # Acquire lock briefly to merge and atomically persist this waiter's state transition.
-        Save-WaiterUpdateAtomic -UpdatedWaiter $w -ExpectedPrevState $prevState -Cfg $Cfg
+        $null = Save-WaiterUpdateAtomic -UpdatedWaiter $w -ExpectedPrevState $prevState -Cfg $Cfg
       }
     }
   }
@@ -2695,7 +2874,14 @@ if (-not $Library) {
     if ($Json) {
       Write-Output ($cancelled | ConvertTo-Json -Depth 12)
     } else {
-      Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state'])"
+      $committedPhase = if ($cancelled.Contains('result') -and ($cancelled['result'] -is [System.Collections.IDictionary]) -and $cancelled['result'].Contains('cancel_during_phase')) {
+        [string]$cancelled['result']['cancel_during_phase']
+      } else { '' }
+      if (-not [string]::IsNullOrWhiteSpace($committedPhase)) {
+        Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state']) phase_committed=$committedPhase (phase '$committedPhase' already committed to start; in-flight external action was not aborted)"
+      } else {
+        Write-Output "CANCELLED $($cancelled['id']) state=$($cancelled['state'])"
+      }
     }
     exit 0
   }

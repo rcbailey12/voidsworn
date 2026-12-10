@@ -207,7 +207,7 @@ process.stderr.write('unexpected git args: ' + args.join(' ') + '\\n');
 process.exit(1);
 `, 'utf8');
 
-  // Fake t3 shim (supports optional stalled-stdin mode that never reads stdin)
+  // Fake t3 shim (supports optional stalled-stdin mode and deterministic release gate for phase-claim tests)
   const t3Js = path.join(dir, 'fake_t3.js');
   fs.writeFileSync(t3Js, `'use strict';
 const fs = require('fs');
@@ -219,26 +219,50 @@ if (state.t3StallStdinMs && args[0] === 'thread' && args[1] === 'start') {
   setTimeout(() => process.exit(0), state.t3StallStdinMs);
   return;
 }
-let stdin = '';
-try { stdin = fs.readFileSync(0, 'utf8'); } catch {}
-state.t3Calls.push({ cwd: process.cwd(), args, stdin });
-fs.writeFileSync(statePath, JSON.stringify(state, null, 2), 'utf8');
-if (args[0] === 'thread' && args[1] === 'start') {
-  process.stdout.write(JSON.stringify({ threadId: state.t3StartThreadId }) + '\\n');
-  process.exit(0);
+function finishT3() {
+  const freshState = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  let stdin = '';
+  try { stdin = fs.readFileSync(0, 'utf8'); } catch {}
+  freshState.t3Calls.push({ cwd: process.cwd(), args, stdin });
+  fs.writeFileSync(statePath, JSON.stringify(freshState, null, 2), 'utf8');
+  if (args[0] === 'thread' && args[1] === 'start') {
+    process.stdout.write(JSON.stringify({ threadId: freshState.t3StartThreadId }) + '\\n');
+    process.exit(0);
+  }
+  if (args[0] === 'thread' && args[1] === 'show') {
+    process.stdout.write(JSON.stringify({ thread: { id: args[2], status: freshState.t3Status, activeRunId: freshState.t3ActiveRunId } }) + '\\n');
+    process.exit(0);
+  }
+  process.stderr.write('unexpected t3 args: ' + args.join(' ') + '\\n');
+  process.exit(1);
 }
-if (args[0] === 'thread' && args[1] === 'show') {
-  process.stdout.write(JSON.stringify({ thread: { id: args[2], status: state.t3Status, activeRunId: state.t3ActiveRunId } }) + '\\n');
-  process.exit(0);
+if (state.t3StartReleaseFile && args[0] === 'thread' && args[1] === 'start') {
+  if (state.t3StartMarkerFile) fs.writeFileSync(state.t3StartMarkerFile, String(process.pid), 'utf8');
+  const maxWaitMs = Number(state.t3StartMaxWaitMs) || 20000;
+  const deadline = Date.now() + maxWaitMs;
+  const poll = () => {
+    if (fs.existsSync(state.t3StartReleaseFile) || Date.now() >= deadline) { finishT3(); return; }
+    setTimeout(poll, 50);
+  };
+  poll();
+  return;
 }
-process.stderr.write('unexpected t3 args: ' + args.join(' ') + '\\n');
-process.exit(1);
+finishT3();
 `, 'utf8');
 
-  // Fake relay_push.ps1 and relay2_push_1207.ps1 helpers
+  // Fake relay_push.ps1 and relay2_push_1207.ps1 helpers (supports optional deterministic release gate)
   const relay1Ps1 = path.join(dir, 'fake_relay_push.ps1');
   fs.writeFileSync(relay1Ps1, `param([string]$Job, [string]$Attempt, [string]$Mode = 'results')
 $st = Get-Content -LiteralPath $env:FAKE_SHIM_STATE -Raw | ConvertFrom-Json
+if ($st.relayReleaseFile) {
+  if ($st.relayMarkerFile) { [IO.File]::WriteAllText([string]$st.relayMarkerFile, [string]$PID) }
+  $maxMs = if ($st.relayMaxWaitMs) { [int]$st.relayMaxWaitMs } else { 20000 }
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($maxMs)
+  while (-not (Test-Path -LiteralPath ([string]$st.relayReleaseFile) -PathType Leaf) -and [DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 50
+  }
+  $st = Get-Content -LiteralPath $env:FAKE_SHIM_STATE -Raw | ConvertFrom-Json
+}
 $tag = "pc-out-$Job"
 if ($st.relayPushMode -eq 'fail') {
   Write-Output "relay error: simulated failure"
@@ -464,6 +488,7 @@ try {
     assert.deepEqual(jobBatLint.checkLineEndings(qRaw, 'q_gpu3517r1_test_11111111.bat'), [], 'queued bat must be pure CRLF without BOM');
     assert.match(qRaw, /PC_WAITER_ID=job_3517_r1/, 'queue wrapper must export PC_WAITER_ID');
     assert.match(qRaw, /PC_WAITER_ATTEMPT_RECEIPT=/, 'queue wrapper must export PC_WAITER_ATTEMPT_RECEIPT');
+    assert.match(qRaw, /PC_WAITER_HEAD_RECEIPT=/, 'queue wrapper must export PC_WAITER_HEAD_RECEIPT');
     assert.match(qRaw, /PC_WAITER_CONTROL_RECEIPT=/, 'paired queue wrapper must export PC_WAITER_CONTROL_RECEIPT');
     const destBatPath = path.join(fx.vt, 'opus3517', 'TEST_JOB_11111111.bat');
     assert.deepEqual(jobBatLint.checkLineEndings(fs.readFileSync(destBatPath, 'utf8'), 'TEST_JOB_11111111.bat'), [], 'extracted bat must be normalized to CRLF');
@@ -1148,8 +1173,12 @@ try {
     const headSrc = fs.readFileSync(path.join(ROOT, 'tools/pc/jobs/opus_job_head.bat'), 'utf8');
     assert.match(headSrc, /if defined PC_WAITER_ATTEMPT_RECEIPT > "%PC_WAITER_ATTEMPT_RECEIPT%" echo %OJ_OUT%/);
     assert.match(headSrc, /if defined PC_WAITER_ID > "%OJ_OUT%\\waiter_id\.txt" echo %PC_WAITER_ID%/);
-    assert.match(headSrc, /if defined PC_WAITER_CONTROL_RECEIPT if \/i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3/);
-    assert.match(headSrc, /if defined PC_WAITER_CONTROL_RECEIPT if \/i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3/);
+    assert.match(headSrc, /if defined PC_WAITER_HEAD_RECEIPT if \/i "%~2"=="head" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%/);
+    assert.match(headSrc, /if defined PC_WAITER_HEAD_RECEIPT if \/i "%~2"=="candidate" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%/);
+    assert.match(headSrc, /if defined PC_WAITER_HEAD_RECEIPT if \/i "%~2"=="new" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%/);
+    assert.match(headSrc, /if defined PC_WAITER_HEAD_RECEIPT if \/i "%~2"=="bench" > "%PC_WAITER_HEAD_RECEIPT%" echo %~3 %OJ_OUT%/);
+    assert.match(headSrc, /if defined PC_WAITER_CONTROL_RECEIPT if \/i "%~2"=="control" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%/);
+    assert.match(headSrc, /if defined PC_WAITER_CONTROL_RECEIPT if \/i "%~2"=="old" > "%PC_WAITER_CONTROL_RECEIPT%" echo %~3 %OJ_OUT%/);
 
     const fx = createFixture(tmpRoot, 'artoo-r2-samepin');
     const samePin = '6161616161616161616161616161616161616161';
@@ -1300,6 +1329,7 @@ try {
     const outDir = path.join(fx.vt, 'opus_stdin', 'out_20261210_001000_1');
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, 'waiter_id.txt'), 'w_stdin_stall\r\n', 'utf8');
+    fs.writeFileSync(path.join(outDir, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
     fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
     fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_stdin.bat'), '@echo off\r\n', 'ascii');
 
@@ -1333,6 +1363,344 @@ try {
     const w = fx.readRegistry().waiters.find(x => x.id === 'w_stdin_stall');
     assert.equal(w.state, 'failed', 'timed-out look launch must fail closed');
     assert.match(w.result.reason, /Command timed out after 2s/i);
+  });
+
+  // ------------------------------------------------------------------ 16. Artoo R3 #1: require positive candidate checkout proof from same attempt
+  await check('Artoo R3-1: valid attempt receipt + done PASS without candidate checkout proof fails closed and never relays', () => {
+    const fx = createFixture(tmpRoot, 'artoo-r3-candidate-proof');
+    const pin = '9191919191919191919191919191919191919191';
+    const relaySha = '9292929292929292929292929292929292929292';
+
+    fx.updateState(s => {
+      s.relayPushSha = relaySha;
+      s.relayBranches['pc-out-noproof'] = relaySha;
+      s.relayBranches['pc-out-headrec'] = relaySha;
+      s.relayBranches['pc-out-wrongdir'] = relaySha;
+    });
+
+    // Case A: valid attempt receipt + done PASS + status.txt WITHOUT any candidate checkout line + NO PC_WAITER_HEAD_RECEIPT -> MUST fail closed and NEVER stage/relay!
+    const dirA = path.join(fx.vt, 'opus_noproof');
+    const outA = path.join(dirA, 'out_20261210_020000_1');
+    fs.mkdirSync(outA, { recursive: true });
+    fs.writeFileSync(path.join(dirA, '.waiter_attempt_w_noproof.txt'), outA + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'waiter_id.txt'), 'w_noproof\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'status.txt'), 'watchdog pinned for this job\r\nprofile: throwaway\r\n', 'utf8');
+    fs.writeFileSync(path.join(outA, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_noproof.bat'), '@echo off\r\n', 'ascii');
+
+    // Case B: valid attempt receipt + done PASS + NO status.txt, WITH matching PC_WAITER_HEAD_RECEIPT bound to THIS SAME attempt -> MUST pass & relay!
+    const dirB = path.join(fx.vt, 'opus_headrec');
+    const outB = path.join(dirB, 'out_20261210_020100_1');
+    fs.mkdirSync(outB, { recursive: true });
+    fs.writeFileSync(path.join(dirB, '.waiter_attempt_w_headrec.txt'), outB + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirB, '.waiter_head_w_headrec.txt'), `${pin} ${outB}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outB, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_headrec.bat'), '@echo off\r\n', 'ascii');
+
+    // Case C: valid attempt receipt + done PASS + PC_WAITER_HEAD_RECEIPT naming a DIFFERENT attempt folder -> MUST fail closed and NOT relay!
+    const dirC = path.join(fx.vt, 'opus_wrongdir');
+    const outC = path.join(dirC, 'out_20261210_020200_1');
+    const otherC = path.join(dirC, 'out_20261210_020200_9');
+    fs.mkdirSync(outC, { recursive: true });
+    fs.mkdirSync(otherC, { recursive: true });
+    fs.writeFileSync(path.join(dirC, '.waiter_attempt_w_wrongdir.txt'), outC + '\r\n', 'utf8');
+    fs.writeFileSync(path.join(dirC, '.waiter_head_w_wrongdir.txt'), `${pin} ${otherC}\r\n`, 'utf8');
+    fs.writeFileSync(path.join(outC, 'done.txt'), 'done PASS\r\n', 'utf8');
+    fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_wrongdir.bat'), '@echo off\r\n', 'ascii');
+
+    const specs = [
+      {
+        id: 'w_noproof', label: 'WNOPROOF', state: 'queued', pin,
+        queue: { bat_name: 'q_noproof.bat', job_dir: 'opus_noproof', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-noproof', mode: 'results', stage_dir: 'stage_noproof' },
+        look: { enabled: true, branch: 'neon/noproof-look', brief: 'must not run' },
+      },
+      {
+        id: 'w_headrec', label: 'WHEADREC', state: 'queued', pin,
+        queue: { bat_name: 'q_headrec.bat', job_dir: 'opus_headrec', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-headrec', mode: 'results' },
+      },
+      {
+        id: 'w_wrongdir', label: 'WWRONGDIR', state: 'queued', pin,
+        queue: { bat_name: 'q_wrongdir.bat', job_dir: 'opus_wrongdir', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-wrongdir', mode: 'results', stage_dir: 'stage_wrongdir' },
+      },
+    ];
+    for (const sp of specs) {
+      const p = path.join(fx.dir, sp.id + '.json');
+      fs.writeFileSync(p, JSON.stringify(sp), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', p]).status, 0);
+    }
+
+    assert.equal(fx.runWaiter(['-Once']).status, 0);
+    const byId = new Map(fx.readRegistry().waiters.map(w => [w.id, w]));
+
+    const wA = byId.get('w_noproof');
+    assert.equal(wA.state, 'failed', 'attempt with no candidate checkout proof must fail closed');
+    assert.equal(wA.result.attempt_dir, '');
+    assert.equal(wA.result.relay_sha, '', 'must NOT relay when candidate checkout proof is missing');
+    assert.match(wA.result.reason, /no positive candidate checkout proof/i);
+    assert.match(wA.result.reason, /NOT relayed/);
+    assert.equal(fs.existsSync(path.join(fx.vt, 'stage_noproof')), false, 'must NOT create stage_dir when candidate proof is missing');
+    assert.equal(fx.readState().t3Calls.length, 0, 'must NOT start Neon look when candidate proof is missing');
+
+    const wB = byId.get('w_headrec');
+    assert.equal(wB.state, 'done', 'matching PC_WAITER_HEAD_RECEIPT for same attempt must certify PASS and relay');
+    assert.equal(wB.result.relay_sha, relaySha);
+
+    const wC = byId.get('w_wrongdir');
+    assert.equal(wC.state, 'failed', 'head receipt naming a different attempt folder must fail closed');
+    assert.equal(wC.result.relay_sha, '', 'must NOT relay when head receipt points to a different attempt');
+    assert.match(wC.result.reason, /does not match bound attempt/i);
+    assert.equal(fs.existsSync(path.join(fx.vt, 'stage_wrongdir')), false);
+  });
+
+  // ------------------------------------------------------------------ 17. Artoo R3 #2: atomic phase-claim and -Cancel reporting at relay and look boundaries
+  await check('Artoo R3-2: atomic phase-claim at relay and look boundaries makes -Cancel report committed phase explicitly and stops unstarted follow-up phases', async () => {
+    const sleep = ms => new Promise(res => setTimeout(res, ms));
+    const sep = IS_WIN ? ';' : ':';
+
+    // Sub-case A: -Cancel while relay phase is already claimed -> reports phase_committed=relaying AND blocks subsequent Neon look!
+    {
+      const fx = createFixture(tmpRoot, 'artoo-r3-cancel-relay');
+      const pin = 'a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3';
+      const relaySha = 'b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3';
+      const relayMarker = path.join(fx.dir, 'relay_started.marker');
+      const relayRelease = path.join(fx.dir, 'relay_release.signal');
+
+      const outDir = path.join(fx.vt, 'opus_rel_claim', 'out_20261210_021000_1');
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(fx.vt, 'opus_rel_claim', '.waiter_attempt_w_rel_claim.txt'), outDir + '\r\n', 'utf8');
+      fs.writeFileSync(path.join(outDir, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
+      fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
+      fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_rel_claim.bat'), '@echo off\r\n', 'ascii');
+
+      fx.updateState(s => {
+        s.relayPushSha = relaySha;
+        s.relayBranches['pc-out-relclaim'] = relaySha;
+        s.relayMarkerFile = relayMarker;
+        s.relayReleaseFile = relayRelease;
+        s.relayMaxWaitMs = 20000;
+      });
+
+      const sp = path.join(fx.dir, 'rel_claim.json');
+      fs.writeFileSync(sp, JSON.stringify({
+        id: 'w_rel_claim', label: 'WRELCLAIM', state: 'queued', pin,
+        queue: { bat_name: 'q_rel_claim.bat', job_dir: 'opus_rel_claim', queued_utc: '2026-12-09T00:00:00Z' },
+        relay: { enabled: true, tag: 'pc-out-relclaim', mode: 'results' },
+        look: { enabled: true, branch: 'neon/rel-claim-look', brief: 'must NOT start after cancel during relay' },
+      }), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp]).status, 0);
+
+      const psArgs = ['-NoProfile', '-NonInteractive'];
+      if (IS_WIN) psArgs.push('-ExecutionPolicy', 'Bypass');
+      psArgs.push('-File', WAITER_PS1, '-PcRoot', fx.vt, '-Once');
+      const env = {
+        ...process.env,
+        PC_RUNNER_TEST: '1',
+        PC_GPU_MODE: 'none',
+        PC_WAITER_FAKE_FREE_GB: '100',
+        PC_WAITER_RELAY_PUSH: path.join(fx.dir, 'fake_relay_push.ps1'),
+        PC_WAITER_RELAY2_PUSH: path.join(fx.dir, 'fake_relay2_push.ps1'),
+        PC_WAITER_T3_CMD: fx.t3Shim,
+        FAKE_SHIM_STATE: fx.statePath,
+        PATH: path.dirname(fx.ghShim) + sep + (process.env.PATH || ''),
+      };
+
+      const child = spawn(PS_EXE, psArgs, { cwd: fx.dir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let childOut = '';
+      child.stdout.on('data', b => { childOut += b; });
+      child.stderr.on('data', b => { childOut += b; });
+      const closePromise = new Promise(resolve => {
+        child.on('close', code => resolve(code));
+        child.on('error', err => resolve('ERR:' + err.message));
+      });
+
+      try {
+        const t0 = Date.now();
+        while (!fs.existsSync(relayMarker) && Date.now() - t0 < 15000) await sleep(50);
+        assert.equal(fs.existsSync(relayMarker), true, 'relay helper must have started after claiming phase');
+
+        // Registry must already record phase_claimed='relaying' while external relay runs with registry lock free!
+        const liveBeforeCancel = fx.readRegistry().waiters.find(x => x.id === 'w_rel_claim');
+        assert.equal(liveBeforeCancel.phase_claimed, 'relaying', 'phase_claimed must be relaying while relay runs');
+
+        const cancelRes = fx.runWaiter(['-Cancel', 'w_rel_claim']);
+        assert.equal(cancelRes.status, 0, cancelRes.out);
+        assert.match(cancelRes.stdout, /phase_committed=relaying/, 'CLI -Cancel must explicitly report committed relay phase');
+        assert.match(cancelRes.stdout, /already committed to start/i);
+
+        const afterCancel = fx.readRegistry().waiters.find(x => x.id === 'w_rel_claim');
+        assert.equal(afterCancel.state, 'cancelled');
+        assert.equal(afterCancel.result.cancel_during_phase, 'relaying');
+        assert.ok(fx.readEvents().some(l => l.includes("phase 'relaying' already committed to start")), fx.readEvents().join('\n'));
+      } finally {
+        fs.writeFileSync(relayRelease, 'release\n', 'utf8');
+      }
+
+      const exitCode = await Promise.race([closePromise, sleep(20000).then(() => 'TIMEOUT')]);
+      if (exitCode === 'TIMEOUT') { child.kill('SIGKILL'); assert.fail('relay-cancel -Once timed out'); }
+      assert.equal(exitCode, 0, childOut);
+
+      const finalW = fx.readRegistry().waiters.find(x => x.id === 'w_rel_claim');
+      assert.equal(finalW.state, 'cancelled', 'cancelled state must be preserved after committed relay finishes');
+      assert.equal(finalW.phase_claimed, '', 'phase_claimed must be cleared when committed relay finishes');
+      assert.equal(finalW.result.relay_sha, relaySha, 'committed relay SHA should still be recorded for auditability');
+      assert.equal(fx.readState().t3Calls.length, 0, 'Neon look MUST NOT start after -Cancel during relay');
+    }
+
+    // Sub-case B: -Cancel while look launch phase is already claimed -> reports phase_committed=looking explicitly!
+    {
+      const fx = createFixture(tmpRoot, 'artoo-r3-cancel-look');
+      const pin = 'c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4';
+      const t3Marker = path.join(fx.dir, 't3_started.marker');
+      const t3Release = path.join(fx.dir, 't3_release.signal');
+
+      const outDir = path.join(fx.vt, 'opus_look_claim', 'out_20261210_021500_1');
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(fx.vt, 'opus_look_claim', '.waiter_attempt_w_look_claim.txt'), outDir + '\r\n', 'utf8');
+      fs.writeFileSync(path.join(outDir, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
+      fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
+      fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_look_claim.bat'), '@echo off\r\n', 'ascii');
+
+      fx.updateState(s => {
+        s.t3StartThreadId = 'thr_committed_look';
+        s.t3StartMarkerFile = t3Marker;
+        s.t3StartReleaseFile = t3Release;
+        s.t3StartMaxWaitMs = 20000;
+      });
+
+      const sp = path.join(fx.dir, 'look_claim.json');
+      fs.writeFileSync(sp, JSON.stringify({
+        id: 'w_look_claim', label: 'WLOOKCLAIM', state: 'queued', pin,
+        queue: { bat_name: 'q_look_claim.bat', job_dir: 'opus_look_claim', queued_utc: '2026-12-09T00:00:00Z' },
+        look: { enabled: true, branch: 'neon/look-claim-branch', brief: 'inspect committed look' },
+      }), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp]).status, 0);
+
+      const psArgs = ['-NoProfile', '-NonInteractive'];
+      if (IS_WIN) psArgs.push('-ExecutionPolicy', 'Bypass');
+      psArgs.push('-File', WAITER_PS1, '-PcRoot', fx.vt, '-Once');
+      const env = {
+        ...process.env,
+        PC_RUNNER_TEST: '1',
+        PC_GPU_MODE: 'none',
+        PC_WAITER_FAKE_FREE_GB: '100',
+        PC_WAITER_T3_CMD: fx.t3Shim,
+        FAKE_SHIM_STATE: fx.statePath,
+        PATH: path.dirname(fx.ghShim) + sep + (process.env.PATH || ''),
+      };
+
+      const child = spawn(PS_EXE, psArgs, { cwd: fx.dir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let childOut = '';
+      child.stdout.on('data', b => { childOut += b; });
+      child.stderr.on('data', b => { childOut += b; });
+      const closePromise = new Promise(resolve => {
+        child.on('close', code => resolve(code));
+        child.on('error', err => resolve('ERR:' + err.message));
+      });
+
+      try {
+        const t0 = Date.now();
+        while (!fs.existsSync(t3Marker) && Date.now() - t0 < 15000) await sleep(50);
+        assert.equal(fs.existsSync(t3Marker), true, 't3 start must have begun after claiming looking phase');
+
+        const liveBeforeCancel = fx.readRegistry().waiters.find(x => x.id === 'w_look_claim');
+        assert.equal(liveBeforeCancel.phase_claimed, 'looking', 'phase_claimed must be looking while t3 start runs');
+
+        const cancelRes = fx.runWaiter(['-Cancel', 'w_look_claim']);
+        assert.equal(cancelRes.status, 0, cancelRes.out);
+        assert.match(cancelRes.stdout, /phase_committed=looking/, 'CLI -Cancel must explicitly report committed looking phase');
+        assert.match(cancelRes.stdout, /already committed to start/i);
+
+        const afterCancel = fx.readRegistry().waiters.find(x => x.id === 'w_look_claim');
+        assert.equal(afterCancel.state, 'cancelled');
+        assert.equal(afterCancel.result.cancel_during_phase, 'looking');
+      } finally {
+        fs.writeFileSync(t3Release, 'release\n', 'utf8');
+      }
+
+      const exitCode = await Promise.race([closePromise, sleep(20000).then(() => 'TIMEOUT')]);
+      if (exitCode === 'TIMEOUT') { child.kill('SIGKILL'); assert.fail('look-cancel -Once timed out'); }
+      assert.equal(exitCode, 0, childOut);
+
+      const finalW = fx.readRegistry().waiters.find(x => x.id === 'w_look_claim');
+      assert.equal(finalW.state, 'cancelled', 'cancelled state must be preserved after committed look start finishes');
+      assert.equal(finalW.phase_claimed, '', 'phase_claimed must be cleared when committed look start finishes');
+      assert.equal(finalW.look.thread_id, 'thr_committed_look', 'committed look thread_id should be audited');
+    }
+
+    // Sub-case C: -Cancel during Start-NeonLook git fetch preflight (BEFORE 'looking' is claimed) -> clean cancel & ZERO t3 calls!
+    {
+      const fx = createFixture(tmpRoot, 'artoo-r3-cancel-prelook');
+      const pin = 'd5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5';
+      const fetchMarker = path.join(fx.dir, 'prelook_fetch.marker');
+      const fetchRelease = path.join(fx.dir, 'prelook_fetch.release');
+
+      const outDir = path.join(fx.vt, 'opus_prelook', 'out_20261210_022000_1');
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(fx.vt, 'opus_prelook', '.waiter_attempt_w_prelook.txt'), outDir + '\r\n', 'utf8');
+      fs.writeFileSync(path.join(outDir, 'status.txt'), `slot checkout head ${pin}\r\n`, 'utf8');
+      fs.writeFileSync(path.join(outDir, 'done.txt'), 'done PASS\r\n', 'utf8');
+      fs.writeFileSync(path.join(fx.queueDir, 'done', 'q_prelook.bat'), '@echo off\r\n', 'ascii');
+
+      fx.updateState(s => {
+        s.gitFetchMarkerFile = fetchMarker;
+        s.gitFetchReleaseFile = fetchRelease;
+        s.gitFetchMaxWaitMs = 20000;
+      });
+
+      const sp = path.join(fx.dir, 'prelook.json');
+      fs.writeFileSync(sp, JSON.stringify({
+        id: 'w_prelook', label: 'WPRELOOK', state: 'queued', pin,
+        queue: { bat_name: 'q_prelook.bat', job_dir: 'opus_prelook', queued_utc: '2026-12-09T00:00:00Z' },
+        look: { enabled: true, branch: 'neon/prelook-branch', brief: 'must NOT start' },
+      }), 'utf8');
+      assert.equal(fx.runWaiter(['-Add', '-SpecFile', sp]).status, 0);
+
+      const psArgs = ['-NoProfile', '-NonInteractive'];
+      if (IS_WIN) psArgs.push('-ExecutionPolicy', 'Bypass');
+      psArgs.push('-File', WAITER_PS1, '-PcRoot', fx.vt, '-Once');
+      const env = {
+        ...process.env,
+        PC_RUNNER_TEST: '1',
+        PC_GPU_MODE: 'none',
+        PC_WAITER_FAKE_FREE_GB: '100',
+        PC_WAITER_T3_CMD: fx.t3Shim,
+        FAKE_SHIM_STATE: fx.statePath,
+        PATH: path.dirname(fx.ghShim) + sep + (process.env.PATH || ''),
+      };
+
+      const child = spawn(PS_EXE, psArgs, { cwd: fx.dir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let childOut = '';
+      child.stdout.on('data', b => { childOut += b; });
+      child.stderr.on('data', b => { childOut += b; });
+      const closePromise = new Promise(resolve => {
+        child.on('close', code => resolve(code));
+        child.on('error', err => resolve('ERR:' + err.message));
+      });
+
+      try {
+        const t0 = Date.now();
+        while (!fs.existsSync(fetchMarker) && Date.now() - t0 < 15000) await sleep(50);
+        assert.equal(fs.existsSync(fetchMarker), true, 'Start-NeonLook git fetch preflight must have started');
+
+        const cancelRes = fx.runWaiter(['-Cancel', 'w_prelook']);
+        assert.equal(cancelRes.status, 0, cancelRes.out);
+        assert.doesNotMatch(cancelRes.stdout, /phase_committed=/, 'pre-claim cancel must not report a committed phase');
+        assert.equal(fx.readRegistry().waiters.find(x => x.id === 'w_prelook').result.cancel_during_phase, '');
+      } finally {
+        fs.writeFileSync(fetchRelease, 'release\n', 'utf8');
+      }
+
+      const exitCode = await Promise.race([closePromise, sleep(20000).then(() => 'TIMEOUT')]);
+      if (exitCode === 'TIMEOUT') { child.kill('SIGKILL'); assert.fail('prelook-cancel -Once timed out'); }
+      assert.equal(exitCode, 0, childOut);
+
+      const finalW = fx.readRegistry().waiters.find(x => x.id === 'w_prelook');
+      assert.equal(finalW.state, 'cancelled');
+      assert.equal(fx.readState().t3Calls.length, 0, 'pre-claim cancel MUST abort before t3 thread start');
+    }
   });
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
