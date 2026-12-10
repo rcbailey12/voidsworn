@@ -48,6 +48,21 @@ def _mat_name(obj):
     return obj.data.materials[0].name
 
 
+def is_port_bezel(obj):
+    """True for separately emitted weapon/port bezel meshes (for example Vigil S10_portbezel_*)."""
+    if obj.type != 'MESH' or not len(obj.data.polygons):
+        return False
+    name = obj.name.lower()
+    if name.startswith('sun_crest_'):
+        return False
+    return 'portbezel' in name or 'bezel' in name
+
+
+def is_fin_light(obj):
+    """True for warm amber radiator fin/crown light meshes (sun_tip)."""
+    return obj.type == 'MESH' and bool(len(obj.data.polygons)) and _mat_name(obj) == 'sun_tip'
+
+
 def is_strake_object(obj):
     """True for hull bronze/gold strake bands, rails, collars, and their dark transverse saddles."""
     if obj.type != 'MESH' or obj.get('role') != 'hull' or not len(obj.data.polygons):
@@ -55,7 +70,7 @@ def is_strake_object(obj):
     name = obj.name
     if name.startswith(('sun_crest_', 'sun_lintel_', 'sun_jamb_', 'sun_flank_', 'sun_flight_')):
         return False
-    if 'board_collar' in name or '_seat' in name or '_portbezel_' in name or '_spirecollar_' in name:
+    if 'board_collar' in name or '_seat' in name or '_spirecollar_' in name or is_port_bezel(obj):
         return False
     if '_rivets' in name:
         return False
@@ -465,7 +480,9 @@ def _fitting_bvhs(kit):
             continue
         pk = obj.get('part_kind', '')
         mat = _mat_name(obj)
-        if pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster') or mat in ('glow', 'frost'):
+        if (pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')
+                or mat in ('glow', 'frost', 'sun_tip')
+                or is_port_bezel(obj)):
             entry = _bvh_and_aabb(obj)
             if entry is not None:
                 out.append(entry)
@@ -994,7 +1011,7 @@ def _replace_object_mesh(obj, verts, faces):
 
 
 def _detail_obstacles(kit, clearance):
-    """Build BVH obstacle list for all windows, lights, ports, hatches, vents, turrets, and crest."""
+    """Build BVH obstacle list for all windows, lights, port bezels, fin lights, hatches, vents, turrets, and crest."""
     obstacles = []
     for obj in kit.coll.objects:
         if obj.type != 'MESH' or not len(obj.data.polygons):
@@ -1004,8 +1021,9 @@ def _detail_obstacles(kit, clearance):
         pk = obj.get('part_kind', '')
         is_crest = name.startswith('sun_crest_')
         is_window = name.startswith(('sun_flank_', 'sun_flight_')) or mat in ('sun_window', 'glow', 'frost')
-        is_fitting = pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')
-        if not (is_crest or is_window or is_fitting):
+        is_fin = is_fin_light(obj)
+        is_fitting = pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster') or is_port_bezel(obj)
+        if not (is_crest or is_window or is_fin or is_fitting):
             continue
         entry = _bvh_and_aabb(obj)
         if entry is None:

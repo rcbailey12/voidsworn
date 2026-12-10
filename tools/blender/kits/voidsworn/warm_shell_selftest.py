@@ -72,19 +72,34 @@ def _check_zero_strake_overlaps(kit):
     objs = list(kit.coll.objects)
     strakes = []
     details = []
+    portbezels = []
+    fin_lights = []
     for obj in objs:
         if obj.type != 'MESH' or not len(obj.data.polygons):
             continue
         name = obj.name
-        if warm_shell.is_strake_object(obj) or (
-                obj.get('role') == 'hull' and '_rivets' in name and not name.startswith('sun_crest_')):
-            strakes.append(obj)
+        name_lo = name.lower()
         mat = _mat_name(obj)
         pk = obj.get('part_kind', '')
-        if (name.startswith('sun_crest_') or name.startswith('sun_flank_') or name.startswith('sun_flight_')
-                or mat in ('sun_window', 'glow', 'frost')
-                or pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')):
+        is_crest = name.startswith('sun_crest_')
+        is_portbezel = ('portbezel' in name_lo) or ('bezel' in name_lo and not is_crest)
+        is_fin_light = (mat == 'sun_tip')
+        assert is_portbezel == warm_shell.is_port_bezel(obj), (
+            f'{kit.code}: portbezel predicate mismatch on {name}')
+        assert is_fin_light == warm_shell.is_fin_light(obj), (
+            f'{kit.code}: fin-light predicate mismatch on {name}')
+        if warm_shell.is_strake_object(obj) or (
+                obj.get('role') == 'hull' and '_rivets' in name and not is_crest):
+            strakes.append(obj)
+        if (is_crest or name.startswith('sun_flank_') or name.startswith('sun_flight_')
+                or mat in ('sun_window', 'glow', 'frost', 'sun_tip')
+                or pk in ('slit', 'lamp', 'hatch', 'hatchbox', 'vent', 'gun', 'thruster')
+                or is_portbezel):
             details.append(obj)
+            if is_portbezel:
+                portbezels.append(obj)
+            if is_fin_light:
+                fin_lights.append(obj)
 
     strake_bvhs = [(o, _bvh(o)) for o in strakes]
     detail_bvhs = [(o, _bvh(o)) for o in details]
@@ -121,7 +136,7 @@ def _check_zero_strake_overlaps(kit):
             if _aabb_hit(olo, ohi, hlo, hhi) and obvh.overlap(hbvh):
                 pane_hits.append((obj.name, hobj.name))
     assert not pane_hits, f'{kit.code}: amber window pane pierced by hull geometry: {pane_hits[:10]}'
-    return len(strakes), len(details)
+    return len(strakes), len(details), portbezels, fin_lights
 
 
 def check(design):
@@ -156,7 +171,7 @@ def check(design):
     assert any(uses(o, 'sun_gold') and '_plates_' in o.name for o in objs), f'{kit.code}: missing sun_gold plate trim'
     if design is voidsworn_S10:
         for kept_band in ('S10_band0_top', 'S10_band0_top_cap', 'S10_band1_top', 'S10_band1_top_cap',
-                          'S10_rail_1', 'S10_rail_12'):
+                          'S10_rail_1', 'S10_rail_12', 'S10_band_plates_sun_gold'):
             assert kept_band in objs and len(objs[kept_band].data.polygons) > 0, (
                 f'{kit.code}: strake {kept_band} missing after clearance cuts')
 
@@ -176,10 +191,19 @@ def check(design):
     assert len(lintels) == (4 if design is voidsworn_V18 else 0)
     assert len(jambs) == (4 if design is voidsworn_V18 else 0)
 
-    n_strakes, n_details = _check_zero_strake_overlaps(kit)
+    n_strakes, n_details, portbezels, fin_lights = _check_zero_strake_overlaps(kit)
+    if design is voidsworn_S10:
+        bezel_names = sorted(o.name for o in portbezels)
+        expected_bezels = sorted(f'S10_portbezel_{s}{i}' for s in ('p', 's') for i in range(1, 5))
+        assert bezel_names == expected_bezels, f'{kit.code}: checked portbezels mismatch: {bezel_names}'
+    if design is not voidsworn_SB4:
+        assert len(fin_lights) > 0 and len(fin_lights) == len(tips), (
+            f'{kit.code}: sun_tip fin lights checked ({len(fin_lights)}) != lit caps ({len(tips)})')
     print(f'PASS {kit.code}: forged crest (10 parts), {len(rows["P"])} window pairs, '
-          f'0 strake/window overlaps ({n_strakes} strakes x {n_details} details), '
-          f'{len(tips)} lit caps, {len(flight)} bay lamps, {len(lintels) + len(jambs)} lintel/jamb trim', flush=True)
+          f'0 strake/detail overlaps ({n_strakes} strakes x {n_details} details; '
+          f'{len(portbezels)} portbezels, {len(flight)} bay lamps, {len(fin_lights)} sun_tip fin lights), '
+          f'{len(tips)} lit caps, {len(lintels) + len(jambs)} lintel/jamb trim', flush=True)
+    return len(portbezels), len(flight), len(fin_lights)
 
 
 assert stack.ZONES['sun_bronze']['rough'] > stack.ZONES['sun_gold']['rough']
@@ -193,7 +217,18 @@ for code in ('V16_37', 'V17_37', 'V18_51'):
     assert ship_stack is not None
     assert 'sun_bronze' in ship_stack.ZONES and 'sun_gold' in ship_stack.ZONES
     assert 'sun_window' in ship_stack.GLOW_HULL and 'sun_tip' in ship_stack.GLOW
+total_portbezels = 0
+total_bay_lamps = 0
+total_fin_lights = 0
 for design in (voidsworn_S8, voidsworn_S9, voidsworn_S9O, voidsworn_S10, voidsworn_S11,
                voidsworn_SF3, voidsworn_SB4, voidsworn_V17, voidsworn_V18):
-    check(design)
-print('PASS warm_shell_selftest: all 9 Sunward hulls, forged crest, and zero-strake-overlap checks verified', flush=True)
+    n_pb, n_fl, n_ft = check(design)
+    total_portbezels += n_pb
+    total_bay_lamps += n_fl
+    total_fin_lights += n_ft
+assert total_portbezels == 8, f'expected 8 checked Vigil portbezels across fleet, got {total_portbezels}'
+assert total_bay_lamps == 22, f'expected 22 checked Hearth sun_flight_ bay lamps across fleet, got {total_bay_lamps}'
+assert total_fin_lights > 0, f'expected non-zero sun_tip fin lights checked across fleet, got {total_fin_lights}'
+print(f'PASS warm_shell_selftest: all 9 Sunward hulls, forged crest, and zero-strake-overlap checks verified '
+      f'(totals checked: {total_portbezels} portbezels, {total_bay_lamps} sun_flight_ bay lamps, '
+      f'{total_fin_lights} sun_tip fin lights)', flush=True)
