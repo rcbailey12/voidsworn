@@ -70,8 +70,11 @@ call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 call :bake %PIN_NEW%
+set "BAKE_RC=%ERRORLEVEL%"
 call "%HEAD%" tail
-exit /b %ERRORLEVEL%
+set "TAIL_RC=%ERRORLEVEL%"
+if not "%BAKE_RC%"=="0" exit /b %BAKE_RC%
+exit /b %TAIL_RC%
 
 :bake
 if not defined JW_PIL (call "%JW%" fail "preflight: JW_PIL not set" & exit /b 1)
@@ -79,7 +82,7 @@ set "PREFLIGHT_RAN="
 call :preflight_py > "%OJ_OUT%\preflight_py.txt" 2>&1
 set "PREFLIGHT_RC=%ERRORLEVEL%"
 if not defined PREFLIGHT_RAN (call "%JW%" fail "preflight: failed to open %OJ_OUT%\preflight_py.txt" & exit /b 1)
-if not "%PREFLIGHT_RC%"=="0" (call "%JW%" fail "preflight: JW_PIL missing PIL or numpy, see preflight_py.txt" & exit /b 1)
+if not "%PREFLIGHT_RC%"=="0" (call "%JW%" fail "preflight: JW_PIL missing PIL or numpy, see preflight_py.txt" & exit /b %PREFLIGHT_RC%)
 
 call "%HEAD%" checkout new %1
 if errorlevel 1 exit /b 1

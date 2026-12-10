@@ -314,6 +314,7 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
           'if /i "%~1"=="copy" goto :jw_copy',
           'exit /b 0',
           ':jw_run',
+          'if defined FAKE_JW_RENDER_EXIT if /i "%JW_STEP%"=="combat vfx Cycles render GPU" exit /b %FAKE_JW_RENDER_EXIT%',
           'if defined JW_EXPECT powershell.exe -NoProfile -Command "$ErrorActionPreference = \'Stop\'; foreach ($p in ($env:JW_EXPECT -split \';\')) { if (-not $p) { continue }; $d = Split-Path -Parent $p; if ($d) { $null = New-Item -ItemType Directory -Force -Path $d }; [IO.File]::WriteAllText($p, \'{\\"ok\\":true}\') }"',
           'exit /b %ERRORLEVEL%',
           ':jw_copy',
@@ -344,6 +345,8 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
             '  exit /b 0',
             ')',
             'if /i "%~1"=="tail" (',
+            '  >> "' + fakeJwLog + '" echo HEAD_TAIL',
+            '  if defined FAKE_TAIL_EXIT exit /b %FAKE_TAIL_EXIT%',
             '  findstr /b /c:"JW fail " "' + fakeJwLog + '" >nul 2>&1 && exit /b 1',
             '  exit /b 0',
             ')',
@@ -537,6 +540,59 @@ check('NEON3563_COMBAT_FLIPBOOKS.bat passes job_bat_lint, solo_steps_lint, CRLF/
       } finally {
         spawnSync('attrib', ['-R', packLogPath], { windowsHide: true });
       }
+
+      // Codex r4 fault probes: preserve non-1 preflight (node -B exit 9) and render watchdog (124) exit codes across tail, and surface tail failure when bake succeeds.
+      fs.unlinkSync(fakeJwLog);
+      const fakeExit9Head = path.join(tmpDir, 'fake_exit9_head.bat');
+      writeFullHead(fakeExit9Head, 'run_leaf_preflight_9', process.execPath);
+      const rPref9 = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeExit9Head },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogPref9 = fs.readFileSync(fakeJwLog, 'utf8');
+      assert.equal(rPref9.status, 9, 'preflight exit 9 must be preserved across tail (not collapsed to 1):\n' + rPref9.stdout + rPref9.stderr + jwLogPref9);
+      assert.match(jwLogPref9, /HEAD_TAIL/, 'preflight exit 9 must still run head tail:\n' + jwLogPref9);
+
+      fs.unlinkSync(fakeJwLog);
+      writeFullHead(fakeFullHead, 'run_leaf_render_124', pyExe);
+      const rRender124 = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead, FAKE_JW_RENDER_EXIT: '124', FAKE_TAIL_EXIT: '0' },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogR124 = fs.readFileSync(fakeJwLog, 'utf8');
+      assert.equal(rRender124.status, 124, 'render watchdog exit 124 must be preserved across tail:\n' + rRender124.stdout + rRender124.stderr + jwLogR124);
+      assert.match(jwLogR124, /HEAD_TAIL/, 'render watchdog exit 124 must still run head tail:\n' + jwLogR124);
+
+      fs.unlinkSync(fakeJwLog);
+      writeFullHead(fakeFullHead, 'run_leaf_tail_fail_7', pyExe);
+      const rTail7 = spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/c', BAT_PATH, pin, 'wpn_impact_kinetic_core'],
+        {
+          cwd: tmpDir,
+          env: { ...TEST_ENV, TEMP: fakeTemp, TMP: fakeTemp, PC_CLEANUP_PAUSE_FILE: pauseFile, OPUS_JOB_HEAD_PREMERGE: '1', OPUS_JOB_HEAD: fakeFullHead, FAKE_TAIL_EXIT: '7' },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 30000,
+        }
+      );
+      const jwLogTail7 = fs.readFileSync(fakeJwLog, 'utf8');
+      assert.equal(rTail7.status, 7, 'tail exit 7 must surface when bake succeeds:\n' + rTail7.stdout + rTail7.stderr + jwLogTail7);
+      assert.match(jwLogTail7, /HEAD_TAIL/, 'tail exit 7 probe must run head tail:\n' + jwLogTail7);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
