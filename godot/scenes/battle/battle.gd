@@ -4475,6 +4475,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 				# weapon layers size a killing blow at the KILL tier (R493); today's effects never read it
 				"fatal": _fatal_hit_stamps.has(h.get("hit_stamp"))})
 		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)), "pd_by_shot": e.get("pd_by_shot", {}),
+			"burst": bool(e.get("burst", false)),   # issue 3123: a Spread Pattern burst draws on the target, not past it
 			"break_k": int(land["break_k"]) if not (land["downs"] as Array).is_empty() else -1})
 		_live_cpu_end(live_us, "gfx.volley", a_id)
 		if target_dies:

@@ -48,36 +48,34 @@ static func warm_paths() -> Array:
 	return out
 
 
-static var _pending: Array = []   # not GPU: threaded atlas path strings
+static var _pending: Array = []   # threaded atlas loads requested, cleared in clear_static (static_caches.gd)
 
 
+# Start one threaded request per uncached atlas path. On Godot's headless dummy renderer (issue 3212,
+# non-thread-safe DummyTextureStorage RID_Owner), queue the paths in _pending without spawning worker
+# texture loads and resolve them synchronously on the main thread during warm_collect().
 static func warm_request(fx) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
 	var asked := 0
-	# Issue 3212: Godot's headless dummy renderer uses non-thread-safe TextureStorage RID_Owner tables
-	# (texture_2d_initialize: Parameter "t" is null). Load synchronously on the main thread headless
-	# while keeping threaded background prefetch on real windowed GPUs.
 	var headless := DisplayServer.get_name() == "headless"
 	for path in warm_paths():
 		if textures.get(path) is Texture2D or path in _pending:
 			continue
 		if headless:
-			var tex = ResourceLoader.load(path)
-			if tex is Texture2D:
-				textures[path] = tex
-				asked += 1
+			_pending.append(path)
+			asked += 1
 		elif ResourceLoader.load_threaded_request(path) == OK:
 			_pending.append(path)
 			asked += 1
-	if headless:
-		fx.dstate["weapon_atlases"] = textures
 	return asked
 
 
+# Blocking: under the load cover. Returns how many atlases this call took into fx's cache.
 static func warm_collect(fx) -> int:
 	return _take(fx, true)
 
 
+# Not blocking: the finished loads only (an fx leaving mid warm-up).
 static func warm_settle(fx) -> int:
 	return _take(fx, false)
 
@@ -85,10 +83,21 @@ static func warm_settle(fx) -> int:
 static func _take(fx, wait: bool) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {}) if fx != null else {}
 	var took := 0
+	var headless := DisplayServer.get_name() == "headless"
 	for path in _pending.duplicate():
+		if headless:
+			if not wait:
+				continue
+			_pending.erase(path)
+			if fx != null and not (textures.get(path) is Texture2D):
+				var htex = ResourceLoader.load(path)
+				if htex is Texture2D:
+					textures[path] = htex
+					took += 1
+			continue
 		if not wait and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			continue
-		var tex = ResourceLoader.load_threaded_get(path)
+		var tex = ResourceLoader.load_threaded_get(path)   # the one get for this request, also when it failed
 		_pending.erase(path)
 		if fx != null and tex is Texture2D and not (textures.get(path) is Texture2D):
 			textures[path] = tex
@@ -98,6 +107,7 @@ static func _take(fx, wait: bool) -> int:
 	return took
 
 
+# Quit: every request still out is taken back (blocking), so no texture stays pinned in the loader.
 static func clear_static() -> void:
 	_take(null, true)
 	_pending.clear()

@@ -1489,9 +1489,11 @@ vec3 beam_layers(int k, float s, float y, float age, float seed, out float cover
 #ifdef NULL_LANCE
 			float pinch = 3.0 + sin(s * 3.141593) * (4.0 + flow * 2.0);
 			float rails = beam_line(abs(y) - pinch - helix * 1.25, 1.1);
-			cover = sheath * (0.72 + flow * 0.18);
-			return eclipse_sheath * cover + eclipse_core * (rails * 0.85 + sheath * flow * 0.28)
-				+ mix(tint, hot, 0.4) * (core * channel * 0.86 + braid * 0.36);
+			float nl_flow = clamp(flow * 0.78 + wf.g * 0.36, 0.0, 1.0);
+			float nl_core = clamp(wf.r * 0.90 + flow * 0.45, 0.0, 1.25);
+			cover = sheath * nl_flow * 0.90;
+			return eclipse_sheath * cover + eclipse_core * (rails * 0.85 * nl_core + sheath * nl_flow * 0.32)
+				+ mix(tint, hot, 0.4) * (core * channel * 0.86 * nl_core + braid * 0.36);
 #endif
 		}
 		float sheath_flow = clamp(flow * 0.72 + wf.g * 0.36, 0.0, 1.0);
@@ -1502,13 +1504,14 @@ vec3 beam_layers(int k, float s, float y, float age, float seed, out float cover
 	if (k == 5) {
 		float arcs = 0.0;
 		float halo = 0.0;
+		float arc_mask = clamp(wf.a * 0.85 + wf.r * 0.45 + flow * 0.35, 0.0, 1.25);
 		for (int j = 0; j < 2; j++) {
 			float a = float(j);
 			float lane = along * 11.0 - t * 4.7 + a * 3.37;
-			float bind = pow(abs(sin(lane)), 0.7) * sin(3.141593 * s);
+			float bind = spow(abs(sin(lane)), 0.7) * sin(3.141593 * s);
 			float noise = vnoise(vec2(along * 68.0 - t * 10.0, seed * 7.0 + a * 5.0));
 			float pos = (1.0 - 2.0 * a) * bind * (9.0 + noise * 10.0);
-			float live = smoothstep(0.10, 0.60, noise);
+			float live = smoothstep(0.10, 0.60, noise) * arc_mask;
 			arcs += beam_line(y - pos, 1.12) * live;
 			halo += beam_line(y - pos, 2.8) * live;
 		}

@@ -214,8 +214,23 @@ func _check_shader_gating_and_safety() -> void:
 		and SH.W2_MUZZLE_PETALS.contains("ALPHA = clamp(body * fade"),
 		"W2_MUZZLE_PETALS gates petals and collar ALBEDO/ALPHA strictly by authored w2_flow")
 	var ribbon_beams: String = SH.RIBBON.get_slice("vec3 beam_layers(", 1).get_slice("void fragment()", 0)
-	var wf_floor_re := RegEx.create_from_string("0\\.\\d+\\s*\\+\\s*[\\d.]+\\s*\\*\\s*wf\\.[rgba]")
-	_check(wf_floor_re.search(ribbon_beams) == null, "SH.RIBBON beam_layers has zero ungated w2_flow additive floors")
+	var wf_floor_re := RegEx.create_from_string("0\\.\\d+\\s*\\+\\s*[\\d.]+\\s*\\*\\s*(?:wf\\.[rgba]|flow)")
+	var flow_floor_re := RegEx.create_from_string("\\(0\\.\\d+\\s*\\+\\s*flow\\s*\\*")
+	_check(wf_floor_re.search(ribbon_beams) == null and flow_floor_re.search(ribbon_beams) == null,
+		"SH.RIBBON beam_layers has zero ungated w2_flow/flow additive floors")
+	_check(raw_pow_re.search(ribbon_beams) == null, "SH.RIBBON beam_layers uses spow() with zero raw pow() calls")
+	var nl_branch: String = ribbon_beams.get_slice("#ifdef NULL_LANCE", 1).get_slice("#endif", 0)
+	_check(nl_branch.contains("nl_flow") and nl_branch.contains("nl_core")
+		and nl_branch.contains("cover = sheath * nl_flow")
+		and nl_branch.contains("rails * 0.85 * nl_core")
+		and nl_branch.contains("core * channel * 0.86 * nl_core")
+		and not nl_branch.contains("0.72 + flow"),
+		"SH.RIBBON Null Lance branch yields zero cover and zero emission when authored masks are zero")
+	var ion_branch: String = ribbon_beams.get_slice("if (k == 5) {", 1).get_slice("if (k == 7) {", 0)
+	_check(ion_branch.contains("arc_mask") and ion_branch.contains("smoothstep(0.10, 0.60, noise) * arc_mask")
+		and ion_branch.contains("cover = body_sh * ion_flow")
+		and not ion_branch.contains("smoothstep(0.10, 0.60, noise);"),
+		"SH.RIBBON Ion branch yields zero cover, arcs and halo when authored masks are zero")
 	_check(not SH.DISTORT.contains("normalize(p + 1e-5)") and SH.DISTORT.contains("plen > 1e-5 ? p / plen : vec2(0.0)")
 		and SH.DISTORT.contains("shimmer_gate"),
 		"SH.DISTORT uses explicit zero-length guard (no normalize(p + 1e-5)) and gates shimmer by w2_flow")
