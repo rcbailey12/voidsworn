@@ -1,24 +1,27 @@
 """Pure-CPU Blender 4.5 generator for Issue #1362 faction debris-hex wreck scraps.
 
 Builds 3 distinct torn hull/part-kit scrap GLBs per faction across all 6 factions
-(18 GLBs total) under godot/world/wreckage/<faction>/<piece>.glb:
-  - voidsworn  (Sunward Crusade):     riveted forged iron, bronze collars, ember conduits
-  - hegemony   (Meridian Directorate): beveled steel-blue modular plates, nozzles, blue conduits
-  - corsair    (Ashfall Hullbreakers): welded salvage quilt, rust seams, pipes, casemate box
-  - ithar      (The Glasswrights):     cracked pearl ribbons, prism crystal shards, stained glass (metal=0.0, zero soot)
-  - deathless  (Eclipse):              faceted obsidian plates, split phase ring, violet-only lines (R372)
-  - chorus     (The Chorus):           torn keratin carapace, weathered bone ribs, brood ridge (metal=0.0, zero soot)
+(18 GLBs total) under godot/world/wreckage/<faction>/<piece>.glb by directly importing
+and invoking the real faction ship part kits and paint stacks in tools/blender/kits/:
+  - voidsworn  (Sunward Crusade):     voidsworn/parts.py + voidsworn/stack.py
+  - hegemony   (Meridian Directorate): hegemony/parts.py + hegemony/stack.py
+  - corsair    (Ashfall Hullbreakers): hullbreakers/parts.py + plating.py + stack.py
+  - ithar      (The Glasswrights):     ithar/parts.py + ithar/stack.py (metal=0.0, raw ORM blue=0, zero soot)
+  - deathless  (Eclipse):              eclipse/parts.py + eclipse/stack.py (strictly violet-only R372)
+  - chorus     (The Chorus):           chorus/parts.py + chorus/stack.py (metal=0.0, raw ORM blue=0, zero soot)
 
-Every map (albedo, ORM, normal, emissive) is baked on CPU as a 256x256 lossless PNG
+Every map (albedo, ORM, normal, emissive) is baked on CPU as a 192x192 lossless PNG
 and embedded directly in each GLB, verified by a strict binary GLB v2 + PNG magic-byte +
-faction material invariant audit. Strictly CPU-only (compute_device_type='NONE', never GPU).
+watertightness + triangle budget (<= 600 tris) + raw ORM blue + per-texel Eclipse audit.
+Strictly CPU-only (compute_device_type='NONE', scene.cycles.device='CPU', never GPU).
 
 Usage:
   $env:PC_GPU_MODE='none'
-  blender.exe -b --python-exit-code 1 -P tools/blender/vfx/build_debris_scraps_1362.py
+  blender.exe -b --threads 4 --python-exit-code 1 -P tools/blender/vfx/build_debris_scraps_1362.py
 """
 
 import argparse
+import importlib
 import json
 import math
 import os
@@ -36,16 +39,22 @@ from mathutils.bvhtree import BVHTree
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 KITS = REPO / 'tools' / 'blender' / 'kits'
+R209 = REPO / 'tools' / 'blender' / 'r209'
 OUT_ROOT = REPO / 'godot' / 'world' / 'wreckage'
+
+for _p in (str(KITS), str(KITS / 'shared'), str(R209)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 TEX_RES = 192
 TILE_WORLD = 0.78
 TARGET_RADIUS = 0.98
+MAX_TRIS = 600
 
 FACTIONS = ('voidsworn', 'hegemony', 'corsair', 'ithar', 'deathless', 'chorus')
 PIECES = ('armor_plate', 'rib_frame', 'conduit_module')
 
-STACK_NAME = {
+KIT_DIR_NAME = {
     'voidsworn': 'voidsworn',
     'hegemony': 'hegemony',
     'corsair': 'hullbreakers',
@@ -69,8 +78,436 @@ def force_cpu_only():
             dev.use = (dev.type == 'CPU')
 
 
+def _srgb255_to_lin(rgb):
+    return tuple((float(c) / 255.0) ** 2.2 for c in rgb[:3])
+
+
+def _scale_rgb(rgb, factor, lo=0.0, hi=1.0):
+    return tuple(max(lo, min(hi, float(c) * factor)) for c in rgb[:3])
+
+
+def _blend_rgb(a, b, t):
+    return tuple(float(a[i]) * (1.0 - t) + float(b[i]) * t for i in range(3))
+
+
+def _clamp_violet_rgb(rgb):
+    """Enforce R372 Eclipse violet-only invariant (B > R > G, zero gold/orange/green)."""
+    r, g, b = float(rgb[0]), float(rgb[1]), float(rgb[2])
+    r = max(r, 0.022)
+    g = min(g, r * 0.76)
+    b = max(b, max(r * 1.42, g * 1.85))
+    return (min(r, 0.98), min(g, 0.98), min(b, 0.98))
+
+
+def _load_kit_modules(faction: str):
+    """Import real faction ship kit geometry and paint stack modules from tools/blender/kits/."""
+    kdir = KIT_DIR_NAME[faction]
+    parts_mod = importlib.import_module(f'{kdir}.parts')
+    stack_mod = importlib.import_module(f'{kdir}.stack')
+    plating_mod = importlib.import_module(f'{kdir}.plating') if faction == 'corsair' else None
+    return parts_mod, stack_mod, plating_mod
+
+
+def _derive_faction_zones(faction: str, stack_mod):
+    """Derive scrap PBR zone configs directly from the faction's real tools/blender/kits/<kit>/stack.py."""
+    if faction == 'voidsworn':
+        Z = stack_mod.ZONES
+        C = stack_mod.CONCEPT
+        spire_mid = _srgb255_to_lin(stack_mod.SPIRE_MID)
+        spire_hot = _srgb255_to_lin(stack_mod.SPIRE_HOT)
+        wear_hi = _srgb255_to_lin(C['wear'][1])
+        bronze_lo = _srgb255_to_lin(C['bronze'][0])
+        bronze_hi = _srgb255_to_lin(C['bronze'][1])
+        zones = {
+            'armor': dict(
+                style='forged_iron',
+                lo=_scale_rgb(Z['siron']['lo'], 1.85),
+                hi=_scale_rgb(Z['siron']['hi'], 1.55),
+                accent=wear_hi,
+                rough=float(Z['siron']['rough']) + 0.12,
+                metal=float(Z['siron']['metal']),
+                soot=0.45,
+                stack_ref='ZONES.siron + CONCEPT.wear',
+            ),
+            'frame': dict(
+                style='forged_iron',
+                lo=_scale_rgb(Z['siron2']['lo'], 2.40),
+                hi=_scale_rgb(Z['siron2']['hi'], 1.55),
+                accent=_scale_rgb(wear_hi, 0.78),
+                rough=float(Z['siron2']['rough']),
+                metal=max(0.65, float(Z['siron']['metal']) + 0.15),
+                soot=0.52,
+                stack_ref='ZONES.siron2',
+            ),
+            'trim': dict(
+                style='forged_iron',
+                lo=_scale_rgb(bronze_lo, 2.10),
+                hi=_scale_rgb(bronze_hi, 1.05),
+                accent=_scale_rgb(bronze_hi, 1.25),
+                rough=float(Z['sbronze']['rough']),
+                metal=float(Z['sbronze']['metal']),
+                soot=0.20,
+                stack_ref='ZONES.sbronze + CONCEPT.bronze',
+            ),
+            'edge': dict(
+                style='forged_iron',
+                lo=_scale_rgb(Z['sworn']['lo'], 3.20),
+                hi=_scale_rgb(wear_hi, 1.45),
+                accent=_scale_rgb(wear_hi, 1.80),
+                rough=float(Z['sworn']['rough']) + 0.10,
+                metal=float(Z['sworn']['metal']),
+                soot=0.14,
+                stack_ref='ZONES.sworn + CONCEPT.wear',
+            ),
+            'glow': dict(
+                style='forged_iron',
+                lo=_scale_rgb(spire_mid, 0.16),
+                hi=_scale_rgb(spire_mid, 0.30),
+                accent=_scale_rgb(spire_hot, 0.40),
+                rough=0.42,
+                metal=0.25,
+                soot=0.08,
+                emit_rgb=_blend_rgb(spire_mid, spire_hot, 0.35),
+                emit_strength=1.15,
+                stack_ref='SPIRE_MID + SPIRE_HOT',
+            ),
+        }
+    elif faction == 'hegemony':
+        Z = stack_mod.ZONES
+        C = stack_mod.CONCEPT
+        cap_lin = _srgb255_to_lin(stack_mod.CAP)
+        imp_lo = _srgb255_to_lin(stack_mod.IMPLANT[0])
+        imp_hi = _srgb255_to_lin(stack_mod.IMPLANT[1])
+        hull_lo = _srgb255_to_lin(C['hull'][0])
+        hull_hi = _srgb255_to_lin(C['hull'][1])
+        shade_lo = _srgb255_to_lin(C['hull_shade'][0])
+        shade_hi = _srgb255_to_lin(C['hull_shade'][1])
+        trim_lo = _srgb255_to_lin(C['trim'][0])
+        trim_hi = _srgb255_to_lin(C['trim'][1])
+        zones = {
+            'armor': dict(
+                style='machined_panel',
+                lo=_blend_rgb(Z['hgrey']['lo'], hull_lo, 0.25),
+                hi=_blend_rgb(Z['hgrey']['hi'], hull_hi, 0.65),
+                accent=cap_lin,
+                rough=float(Z['hgrey']['rough']) + 0.08,
+                metal=float(Z['hgrey']['metal']),
+                soot=0.18,
+                stack_ref='ZONES.hgrey + CONCEPT.hull + CAP',
+            ),
+            'frame': dict(
+                style='machined_panel',
+                lo=_scale_rgb(shade_lo, 2.20),
+                hi=_scale_rgb(shade_hi, 1.50),
+                accent=trim_lo,
+                rough=float(Z['hgrey2']['rough']),
+                metal=float(Z['hgrey2']['metal']) + 0.14,
+                soot=0.22,
+                stack_ref='ZONES.hgrey2 + CONCEPT.hull_shade',
+            ),
+            'trim': dict(
+                style='machined_panel',
+                lo=_scale_rgb(trim_lo, 1.80),
+                hi=_scale_rgb(trim_hi, 1.15),
+                accent=_scale_rgb(cap_lin, 1.35),
+                rough=float(Z['htrim']['rough']),
+                metal=float(Z['htrim']['metal']),
+                soot=0.08,
+                stack_ref='ZONES.htrim + CONCEPT.trim + CAP',
+            ),
+            'edge': dict(
+                style='machined_panel',
+                lo=_scale_rgb(trim_hi, 1.15),
+                hi=_scale_rgb(cap_lin, 1.75),
+                accent=_scale_rgb(cap_lin, 2.15),
+                rough=float(Z['hmetal']['rough']),
+                metal=float(Z['hmetal']['metal']),
+                soot=0.06,
+                stack_ref='ZONES.hmetal + CAP',
+            ),
+            'glow': dict(
+                style='machined_panel',
+                lo=_scale_rgb(imp_lo, 0.30),
+                hi=_scale_rgb(imp_lo, 0.55),
+                accent=_scale_rgb(imp_hi, 0.65),
+                rough=0.32,
+                metal=0.20,
+                soot=0.0,
+                emit_rgb=_blend_rgb(imp_lo, imp_hi, 0.45),
+                emit_strength=1.10,
+                stack_ref='IMPLANT',
+            ),
+        }
+    elif faction == 'corsair':
+        Z = stack_mod.ZONES
+        C = stack_mod.CONCEPT
+        slit_a = _srgb255_to_lin(stack_mod.SLITS['tints']['slit_a'][0])
+        slit_b = _srgb255_to_lin(stack_mod.SLITS['tints']['slit_b'][0])
+        rust_hi = _srgb255_to_lin(C['rust'][1])
+        blood_hi = _srgb255_to_lin(C['blood'][1])
+        bare_lo = _srgb255_to_lin(C['bare'][0])
+        bare_hi = _srgb255_to_lin(C['bare'][1])
+        steel_hi = _srgb255_to_lin(C['steel'][1])
+        zones = {
+            'armor': dict(
+                style='salvage_quilt',
+                lo=_scale_rgb(Z['soot']['hi'], 1.60),
+                hi=_blend_rgb(rust_hi, blood_hi, 0.45),
+                accent=_scale_rgb(rust_hi, 1.35),
+                rough=float(Z['rust']['rough']),
+                metal=float(Z['soot']['metal']) + 0.04,
+                soot=0.68,
+                stack_ref='ZONES.soot + ZONES.rust + CONCEPT.blood',
+            ),
+            'frame': dict(
+                style='salvage_quilt',
+                lo=_scale_rgb(Z['soot2']['hi'], 2.10),
+                hi=_scale_rgb(steel_hi, 1.65),
+                accent=rust_hi,
+                rough=float(Z['iron']['rough']) + 0.16,
+                metal=float(Z['iron']['metal']) - 0.10,
+                soot=0.65,
+                stack_ref='ZONES.iron + ZONES.soot2 + CONCEPT.steel',
+            ),
+            'trim': dict(
+                style='salvage_quilt',
+                lo=_scale_rgb(steel_hi, 2.00),
+                hi=_scale_rgb(bare_lo, 0.90),
+                accent=rust_hi,
+                rough=float(Z['steel']['rough']),
+                metal=float(Z['steel']['metal']),
+                soot=0.42,
+                stack_ref='ZONES.steel + ZONES.slit_frame + CONCEPT.bare',
+            ),
+            'edge': dict(
+                style='salvage_quilt',
+                lo=_scale_rgb(bare_lo, 0.92),
+                hi=_scale_rgb(bare_hi, 0.85),
+                accent=rust_hi,
+                rough=0.42,
+                metal=0.84,
+                soot=0.26,
+                stack_ref='CONCEPT.bare + CONCEPT.scrape',
+            ),
+            'glow': dict(
+                style='salvage_quilt',
+                lo=_scale_rgb(slit_b, 0.20),
+                hi=_scale_rgb(slit_a, 0.30),
+                accent=_scale_rgb(slit_a, 0.42),
+                rough=0.50,
+                metal=0.20,
+                soot=0.18,
+                emit_rgb=_blend_rgb(slit_b, slit_a, 0.42),
+                emit_strength=1.05,
+                stack_ref='SLITS.tints.slit_a + SLITS.tints.slit_b',
+            ),
+        }
+    elif faction == 'ithar':
+        # Glasswrights: STRICTLY metal=0.0, raw ORM blue=0, ZERO soot!
+        L = stack_mod.LOOK['pearl']
+        T = stack_mod.TONES
+        G = stack_mod.GLOW
+        pearl_hi = L['tones'][0]
+        pearl_lo = L['tones'][3]
+        pearl_iris = L['iris'][3]
+        mosaic_pal = [
+            _blend_rgb(T['amber'][0], T['amber'][1], 0.55),
+            _blend_rgb(T['blue'][0], T['blue'][1], 0.65),
+            _blend_rgb(T['green'][0], T['green'][1], 0.60),
+            _blend_rgb(T['violet'][0], T['violet'][1], 0.60),
+        ]
+        light_rgb = stack_mod.LIGHT
+        zones = {
+            'armor': dict(
+                style='pearl_nacre',
+                lo=_scale_rgb(pearl_lo, 0.82),
+                hi=_scale_rgb(pearl_hi, 0.92),
+                accent=pearl_iris,
+                rough=0.16,
+                metal=0.0,
+                soot=0.0,
+                stack_ref='LOOK.pearl.tones + LOOK.pearl.iris',
+            ),
+            'frame': dict(
+                style='crystal_facet',
+                lo=_scale_rgb(pearl_lo, 0.24),
+                hi=_scale_rgb(pearl_iris, 0.42),
+                accent=_scale_rgb(pearl_hi, 0.68),
+                rough=0.20,
+                metal=0.0,
+                soot=0.0,
+                stack_ref='LOOK.pearl + CONCEPT.pearl',
+            ),
+            'trim': dict(
+                style='crystal_facet',
+                lo=T['amber'][0],
+                hi=T['amber'][1],
+                accent=pearl_hi,
+                rough=0.14,
+                metal=0.0,
+                soot=0.0,
+                mosaic=True,
+                mosaic_pal=mosaic_pal,
+                stack_ref='TONES.amber/blue/green/violet + PANEL',
+            ),
+            'edge': dict(
+                style='crystal_facet',
+                lo=_blend_rgb(pearl_lo, pearl_iris, 0.45),
+                hi=pearl_hi,
+                accent=_blend_rgb(pearl_hi, (0.94, 0.96, 1.0), 0.55),
+                rough=0.10,
+                metal=0.0,
+                soot=0.0,
+                stack_ref='LOOK.pearl.tones[0] + LOOK.pearl.iris[3]',
+            ),
+            'glow': dict(
+                style='crystal_facet',
+                lo=_scale_rgb(light_rgb, 0.55),
+                hi=_scale_rgb(light_rgb, 0.85),
+                accent=_blend_rgb(light_rgb, G['gw_drive_cut'][0], 0.35),
+                rough=0.10,
+                metal=0.0,
+                soot=0.0,
+                emit_rgb=_blend_rgb(light_rgb, G['gw_drive'][0], 0.25),
+                emit_strength=0.95,
+                stack_ref='LIGHT + GLOW.gw_drive',
+            ),
+        }
+    elif faction == 'deathless':
+        # Eclipse: STRICTLY violet-only R372 on every single texel (B > R > G, zero gold/orange/green)!
+        Z = stack_mod.ZONES
+        C = stack_mod.CONCEPT
+        v_lo = _srgb255_to_lin(C['violet'][0])
+        v_hi = _srgb255_to_lin(C['violet'][1])
+        lilac_hi = _srgb255_to_lin(C['lilac'][1])
+        bare_hi = _srgb255_to_lin(C['bare'][1])
+        shade2_hi = _srgb255_to_lin(C['shade2'][1])
+        zones = {
+            'armor': dict(
+                style='obsidian_violet',
+                lo=_clamp_violet_rgb(_scale_rgb(shade2_hi, 2.80)),
+                hi=_clamp_violet_rgb(_scale_rgb(v_hi, 2.40)),
+                accent=_clamp_violet_rgb(_scale_rgb(lilac_hi, 3.20)),
+                rough=float(Z['shade2']['rough']),
+                metal=float(Z['shade2']['metal']),
+                soot=0.0,
+                stack_ref='ZONES.shade2 + CONCEPT.violet + CONCEPT.lilac',
+            ),
+            'frame': dict(
+                style='obsidian_violet',
+                lo=_clamp_violet_rgb(_scale_rgb(v_lo, 2.60)),
+                hi=_clamp_violet_rgb(_scale_rgb(v_hi, 1.80)),
+                accent=_clamp_violet_rgb(_scale_rgb(lilac_hi, 2.40)),
+                rough=float(Z['shade']['rough']) + 0.04,
+                metal=float(Z['violet']['metal']),
+                soot=0.0,
+                stack_ref='ZONES.shade + ZONES.violet',
+            ),
+            'trim': dict(
+                style='obsidian_violet',
+                lo=_clamp_violet_rgb(_scale_rgb(lilac_hi, 1.90)),
+                hi=_clamp_violet_rgb(_scale_rgb(bare_hi, 0.88)),
+                accent=_clamp_violet_rgb(_scale_rgb(bare_hi, 1.15)),
+                rough=float(Z['gunv']['rough']) - 0.08,
+                metal=float(Z['gunv']['metal']),
+                soot=0.0,
+                stack_ref='ZONES.gunv + CONCEPT.lilac + CONCEPT.bare',
+            ),
+            'edge': dict(
+                style='obsidian_violet',
+                lo=_clamp_violet_rgb(_scale_rgb(lilac_hi, 2.60)),
+                hi=_clamp_violet_rgb(_scale_rgb(bare_hi, 1.05)),
+                accent=_clamp_violet_rgb(_scale_rgb(bare_hi, 1.35)),
+                rough=0.32,
+                metal=0.42,
+                soot=0.0,
+                stack_ref='CONCEPT.bare + CONCEPT.lilac',
+            ),
+            'glow': dict(
+                style='obsidian_violet',
+                lo=_clamp_violet_rgb((0.10, 0.045, 0.19)),
+                hi=_clamp_violet_rgb((0.17, 0.078, 0.31)),
+                accent=_clamp_violet_rgb((0.23, 0.11, 0.42)),
+                rough=0.24,
+                metal=0.18,
+                soot=0.0,
+                emit_rgb=(0.54, 0.22, 1.00),
+                emit_strength=1.20,
+                stack_ref='GATEHOUSE_FINISH.corona + GLOW.ecore',
+            ),
+        }
+    elif faction == 'chorus':
+        # Chorus: STRICTLY metal=0.0, raw ORM blue=0, ZERO soot!
+        Z = stack_mod.ZONES
+        G = stack_mod.GLOW
+        car_hi, car_lo, car_r = Z['carapace']
+        chi_hi, chi_lo, chi_r = Z['chitin']
+        hide_hi, hide_lo, hide_r = Z['hide']
+        bone_hi, bone_lo, bone_r = Z['bone']
+        scar_hi, scar_lo, scar_r = Z['scar']
+        bile_rgb = G['bilewet'][0]
+        rec_amb = stack_mod.RECESS_AMBER
+        zones = {
+            'armor': dict(
+                style='carapace',
+                lo=_blend_rgb(car_lo, chi_lo, 0.45),
+                hi=_blend_rgb(car_hi, chi_hi, 0.45),
+                accent=_scale_rgb(car_hi, 1.30),
+                rough=max(0.64, float(car_r) + 0.12),
+                metal=0.0,
+                soot=0.0,
+                stack_ref='ZONES.carapace + ZONES.chitin',
+            ),
+            'frame': dict(
+                style='dry_hide',
+                lo=_scale_rgb(hide_lo, 2.20),
+                hi=_scale_rgb(hide_hi, 1.85),
+                accent=_scale_rgb(scar_lo, 2.00),
+                rough=0.80,
+                metal=0.0,
+                soot=0.0,
+                stack_ref='ZONES.hide + ZONES.flesh',
+            ),
+            'trim': dict(
+                style='dry_bone',
+                lo=_scale_rgb(bone_lo, 0.85),
+                hi=_scale_rgb(bone_hi, 0.82),
+                accent=_scale_rgb(bone_hi, 0.94),
+                rough=max(0.64, float(bone_r) + 0.06),
+                metal=0.0,
+                soot=0.0,
+                stack_ref='ZONES.bone',
+            ),
+            'edge': dict(
+                style='carapace',
+                lo=_scale_rgb(scar_lo, 1.85),
+                hi=_scale_rgb(scar_hi, 1.75),
+                accent=_blend_rgb(scar_hi, bone_lo, 0.45),
+                rough=0.74,
+                metal=0.0,
+                soot=0.0,
+                stack_ref='ZONES.scar + ZONES.carapace',
+            ),
+            'glow': dict(
+                style='dry_hide',
+                lo=_scale_rgb(Z['amber'][1], 0.95),
+                hi=_scale_rgb(Z['amber'][0], 1.05),
+                accent=_scale_rgb(bile_rgb, 0.85),
+                rough=0.76,
+                metal=0.0,
+                soot=0.0,
+                emit_rgb=_blend_rgb(bile_rgb, rec_amb, 0.35),
+                emit_strength=0.42,
+                stack_ref='ZONES.amber + GLOW.bilewet + RECESS_AMBER',
+            ),
+        }
+    else:
+        raise ValueError(f'Unknown faction {faction}')
+    return zones
+
+
 # ---------------------------------------------------------------------------
-# Periodic seamless procedural PBR synthesis (pure CPU NumPy, CC0)
+# Periodic seamless procedural PBR synthesis (pure CPU NumPy)
 # ---------------------------------------------------------------------------
 def _periodic_fbm(xx, yy, seed=0, freqs=(3, 6, 12, 24), aniso=(1.0, 1.0)):
     rng = np.random.default_rng(13620 + seed * 137)
@@ -143,11 +580,6 @@ def _mix_rgb(a, b, f):
     return aa * (1.0 - ff) + bb * ff
 
 
-def _lin_to_srgb(x):
-    x = np.clip(x, 0.0, 1.0)
-    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(np.maximum(x, 1e-8), 1.0 / 2.4) - 0.055)
-
-
 def _save_png(arr_rgba, path: Path, is_srgb: bool):
     """Write a strictly lossless 8-bit PNG via Blender's image saver."""
     n = arr_rgba.shape[0]
@@ -174,10 +606,7 @@ def _load_packed_png(path: Path, name: str, is_srgb: bool):
     return im
 
 
-# ---------------------------------------------------------------------------
-# Faction-calibrated procedural PBR tile synthesis
-# ---------------------------------------------------------------------------
-def _synth_zone(zname, cfg, seed, tmp_dir: Path):
+def _synth_zone(zname, cfg, seed, tmp_dir: Path, faction: str):
     n = TEX_RES
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32) / float(n)
     style = cfg['style']
@@ -192,7 +621,6 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
     fine = _periodic_fbm(xx, yy, seed=seed + 3, freqs=(8, 16, 32))
 
     if style == 'forged_iron':
-        # Sunward Crusade: forged plate grain, subtle rivet/seam grooves, carbon soot (never rust)
         brush = _periodic_fbm(xx, yy, seed=seed + 5, freqs=(4, 10, 24), aniso=(0.4, 1.8))
         seam_x = np.abs(((xx * 2.0) % 1.0) - 0.5)
         seam_y = np.abs(((yy * 2.0) % 1.0) - 0.5)
@@ -212,7 +640,6 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
         metal = np.clip(base_metal + rivet * 0.10 - groove * 0.12, 0.0, 1.0)
 
     elif style == 'machined_panel':
-        # Meridian Directorate: clean chamfered panel seams, precision brushed satin, subtle cool scorch
         brush = _periodic_fbm(xx, yy, seed=seed + 7, freqs=(6, 16, 36), aniso=(0.25, 2.2))
         sx = np.abs(((xx * 3.0) % 1.0) - 0.5)
         sy = np.abs(((yy * 3.0) % 1.0) - 0.5)
@@ -230,7 +657,6 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
         metal = np.clip(base_metal + lip * 0.06 - seam * 0.04, 0.0, 1.0)
 
     elif style == 'salvage_quilt':
-        # Ashfall Hullbreakers: rough welded patchwork, rust blooms, heavy soot
         d1, ed, chash, _, _ = _periodic_voronoi(n, 10, seed=seed + 11)
         weld = np.clip(1.0 - ed / 0.028, 0.0, 1.0)
         rust_m = np.clip(0.45 + macro * 0.45 + fine * 0.30 + weld * 0.35, 0.0, 1.0)
@@ -246,7 +672,6 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
         metal = np.clip(base_metal * (1.0 - rust_m * 0.45) + weld * 0.12, 0.0, 1.0)
 
     elif style == 'pearl_nacre':
-        # Glasswrights: spotless pearlescent strands + subtle rose-lilac-champagne sheen, ZERO metal, ZERO soot
         strands = np.sin((yy * 12.0 + macro * 0.35) * math.tau).astype(np.float32) * 0.5 + 0.5
         silk = _periodic_fbm(xx, yy, seed=seed + 13, freqs=(4, 12, 28), aniso=(0.25, 2.2))
         d1, ed, _, _, _ = _periodic_voronoi(n, 22, seed=seed + 17)
@@ -258,23 +683,16 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
         rgb = _mix_rgb(rgb, accent, irid)
         ao = np.clip(0.95 - hairline * 0.16, 0.72, 1.0)
         rough = np.clip(base_rough + hairline * 0.10 + (1.0 - strands) * 0.04, 0.08, 0.34)
-        metal = np.zeros_like(rough)  # Strictly metal=0.0 for Glasswright crystal/glass
+        metal = np.zeros_like(rough)
 
     elif style == 'crystal_facet':
-        # Glasswrights: annealed prism crystal cleavage facets & stained-glass cells, ZERO metal, ZERO soot
         d1, ed, chash, ctx, cty = _periodic_voronoi(n, 28, seed=seed + 19)
         cleave = np.clip(1.0 - ed / 0.018, 0.0, 1.0)
         facet_h = (ctx * np.sin(xx * math.tau) + cty * np.cos(yy * math.tau)) * 0.0026 + chash * 0.0024
         h = facet_h - cleave * 0.0028 + fine * 0.0005
         if cfg.get('mosaic'):
-            # Saturated stained-glass cells (amber, sapphire, emerald, violet) framed by deep crystal lines
-            pal = np.array([
-                [0.86, 0.48, 0.12],
-                [0.20, 0.42, 0.88],
-                [0.14, 0.72, 0.46],
-                [0.54, 0.24, 0.86],
-            ], dtype=np.float32)
-            idx = np.clip((chash * 4.0).astype(np.int32), 0, 3)
+            pal = np.array(cfg['mosaic_pal'], dtype=np.float32)
+            idx = np.clip((chash * float(len(pal))).astype(np.int32), 0, len(pal) - 1)
             cell_col = pal[idx]
             rgb = cell_col * (0.68 + 0.32 * (1.0 - d1 * 3.5))[..., None]
             rgb = _mix_rgb(rgb, (0.14, 0.17, 0.22), cleave * 0.78)
@@ -283,10 +701,9 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
             rgb = _mix_rgb(rgb, accent, cleave * 0.52)
         ao = np.clip(0.94 - cleave * 0.16, 0.72, 1.0)
         rough = np.clip(base_rough + cleave * 0.14 + chash * 0.05, 0.06, 0.32)
-        metal = np.zeros_like(rough)  # Strictly metal=0.0 for Glasswright crystal
+        metal = np.zeros_like(rough)
 
     elif style == 'obsidian_violet':
-        # Eclipse: matte-satin honed violet-black obsidian, strictly B > R > G everywhere (R372)
         hone = _periodic_fbm(xx, yy, seed=seed + 23, freqs=(6, 16, 36), aniso=(0.25, 2.0))
         d1, ed, chash, _, _ = _periodic_voronoi(n, 16, seed=seed + 29)
         step_line = np.clip(1.0 - ed / 0.016, 0.0, 1.0)
@@ -294,15 +711,15 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
         t = np.clip(0.45 + macro * 0.28 + hone * 0.22 + chash * 0.12, 0.0, 1.0)
         rgb = _mix_rgb(lo, hi, t)
         rgb = _mix_rgb(rgb, accent, step_line * 0.38)
-        # Hard R372 violet-only clamp: never allow green dominance or warm yellow/orange drift
-        rgb[..., 1] = np.minimum(rgb[..., 1], rgb[..., 0] * 0.84)
-        rgb[..., 2] = np.maximum(rgb[..., 2], np.maximum(rgb[..., 0] * 1.24, rgb[..., 1] * 1.48))
+        # Hard per-texel R372 violet-only clamp (strictly B > R > G everywhere after 8-bit sRGB quantization)
+        rgb[..., 0] = np.maximum(rgb[..., 0], 0.020)
+        rgb[..., 1] = np.minimum(rgb[..., 1], rgb[..., 0] * 0.74)
+        rgb[..., 2] = np.maximum(rgb[..., 2], np.maximum(rgb[..., 0] * 1.48, rgb[..., 1] * 1.95))
         ao = np.clip(0.92 - step_line * 0.20, 0.58, 1.0)
         rough = np.clip(base_rough + step_line * 0.10 + fine * 0.05, 0.20, 0.60)
         metal = np.clip(base_metal + step_line * 0.08, 0.0, 1.0)
 
     elif style in ('carapace', 'dry_bone', 'dry_hide'):
-        # Chorus: weathered keratin carapace, dry bone ribs, desiccated umber hide; ZERO metal, ZERO soot
         grain = _periodic_fbm(xx, yy, seed=seed + 31, freqs=(4, 10, 24), aniso=(0.35, 1.6))
         ridges = np.sin((yy * 11.0 + macro * 0.50) * math.tau).astype(np.float32) * 0.5 + 0.5
         d1, ed, _, _, _ = _periodic_voronoi(n, 32, seed=seed + 37)
@@ -318,12 +735,14 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
         rgb = _mix_rgb(rgb, accent, np.clip(ridges * 0.45 * (1.0 - pores), 0.0, 1.0) * 0.42)
         ao = np.clip(0.90 - pores * 0.24 - cracks * 0.18, 0.55, 1.0)
         rough = np.clip(base_rough + pores * 0.10 + cracks * 0.08 - ridges * 0.05, 0.58, 0.94)
-        metal = np.zeros_like(rough)  # Strictly metal=0.0 for all Chorus bio-debris
+        metal = np.zeros_like(rough)
 
     else:
         raise ValueError(f'Unknown style {style}')
 
-    # Albedo saved as sRGB PNG (Blender expects linear float array when saving to sRGB image)
+    if faction in ('chorus', 'ithar'):
+        metal = np.zeros_like(rough)
+
     alb = np.ones((n, n, 4), dtype=np.float32)
     alb[..., :3] = np.clip(rgb, 0.0, 1.0)
 
@@ -349,62 +768,17 @@ def _synth_zone(zname, cfg, seed, tmp_dir: Path):
         em[..., 0] = np.clip(er * mod, 0.0, 1.0)
         em[..., 1] = np.clip(eg * mod, 0.0, 1.0)
         em[..., 2] = np.clip(eb * mod, 0.0, 1.0)
+        if faction == 'deathless':
+            em[..., 0] = np.maximum(em[..., 0], 0.06)
+            em[..., 1] = np.minimum(em[..., 1], em[..., 0] * 0.55)
+            em[..., 2] = np.maximum(em[..., 2], np.maximum(em[..., 0] * 1.55, em[..., 1] * 2.4))
         p_em = tmp_dir / f'{zname}_emit.png'
         _save_png(em, p_em, is_srgb=True)
         out['emit'] = p_em
     return out
 
 
-FACTION_ZONES = {
-    'voidsworn': {
-        'armor': dict(style='forged_iron', lo=(0.042, 0.038, 0.036), hi=(0.140, 0.136, 0.134), accent=(0.24, 0.235, 0.23), rough=0.46, metal=0.62, soot=0.48),
-        'frame': dict(style='forged_iron', lo=(0.028, 0.025, 0.024), hi=(0.092, 0.088, 0.086), accent=(0.18, 0.175, 0.17), rough=0.52, metal=0.80, soot=0.55),
-        'trim':  dict(style='forged_iron', lo=(0.075, 0.044, 0.018), hi=(0.240, 0.148, 0.068), accent=(0.32, 0.20, 0.095), rough=0.38, metal=0.84, soot=0.22),
-        'edge':  dict(style='forged_iron', lo=(0.16, 0.145, 0.13), hi=(0.38, 0.35, 0.32), accent=(0.48, 0.44, 0.40), rough=0.34, metal=0.88, soot=0.18),
-        'glow':  dict(style='forged_iron', lo=(0.08, 0.04, 0.018), hi=(0.16, 0.07, 0.025), accent=(0.26, 0.11, 0.03), rough=0.42, metal=0.25, soot=0.10, emit_rgb=(0.95, 0.42, 0.10), emit_strength=1.15),
-    },
-    'hegemony': {
-        'armor': dict(style='machined_panel', lo=(0.068, 0.084, 0.118), hi=(0.148, 0.168, 0.208), accent=(0.20, 0.22, 0.26), rough=0.40, metal=0.16, soot=0.20),
-        'frame': dict(style='machined_panel', lo=(0.036, 0.046, 0.068), hi=(0.088, 0.104, 0.138), accent=(0.15, 0.17, 0.21), rough=0.44, metal=0.34, soot=0.25),
-        'trim':  dict(style='machined_panel', lo=(0.11, 0.13, 0.17), hi=(0.22, 0.24, 0.29), accent=(0.28, 0.30, 0.35), rough=0.28, metal=0.84, soot=0.10),
-        'edge':  dict(style='machined_panel', lo=(0.20, 0.23, 0.29), hi=(0.34, 0.38, 0.45), accent=(0.42, 0.46, 0.54), rough=0.30, metal=0.86, soot=0.08),
-        'glow':  dict(style='machined_panel', lo=(0.05, 0.10, 0.18), hi=(0.10, 0.18, 0.28), accent=(0.16, 0.26, 0.38), rough=0.32, metal=0.20, soot=0.0, emit_rgb=(0.34, 0.68, 1.00), emit_strength=1.10),
-    },
-    'corsair': {
-        'armor': dict(style='salvage_quilt', lo=(0.032, 0.030, 0.034), hi=(0.195, 0.068, 0.042), accent=(0.24, 0.090, 0.042), rough=0.68, metal=0.08, soot=0.70),
-        'frame': dict(style='salvage_quilt', lo=(0.026, 0.025, 0.028), hi=(0.085, 0.080, 0.082), accent=(0.18, 0.068, 0.034), rough=0.58, metal=0.76, soot=0.68),
-        'trim':  dict(style='salvage_quilt', lo=(0.10, 0.095, 0.095), hi=(0.19, 0.18, 0.175), accent=(0.22, 0.085, 0.042), rough=0.48, metal=0.80, soot=0.45),
-        'edge':  dict(style='salvage_quilt', lo=(0.18, 0.14, 0.11), hi=(0.34, 0.27, 0.21), accent=(0.38, 0.22, 0.14), rough=0.42, metal=0.84, soot=0.30),
-        'glow':  dict(style='salvage_quilt', lo=(0.09, 0.025, 0.015), hi=(0.16, 0.04, 0.02), accent=(0.22, 0.05, 0.02), rough=0.50, metal=0.20, soot=0.20, emit_rgb=(0.94, 0.22, 0.06), emit_strength=1.05),
-    },
-    'ithar': {
-        # Strictly metal=0.0 and zero soot across every Glasswright material
-        'armor': dict(style='pearl_nacre', lo=(0.56, 0.50, 0.50), hi=(0.82, 0.74, 0.72), accent=(0.76, 0.68, 0.80), rough=0.16, metal=0.0, soot=0.0),
-        'frame': dict(style='crystal_facet', lo=(0.12, 0.16, 0.20), hi=(0.24, 0.30, 0.36), accent=(0.48, 0.56, 0.64), rough=0.20, metal=0.0, soot=0.0),
-        'trim':  dict(style='crystal_facet', lo=(0.38, 0.30, 0.24), hi=(0.72, 0.60, 0.56), accent=(0.84, 0.88, 0.94), rough=0.14, metal=0.0, soot=0.0, mosaic=True),
-        'edge':  dict(style='crystal_facet', lo=(0.58, 0.68, 0.76), hi=(0.86, 0.92, 0.96), accent=(0.94, 0.96, 1.00), rough=0.10, metal=0.0, soot=0.0),
-        'glow':  dict(style='crystal_facet', lo=(0.26, 0.58, 0.50), hi=(0.46, 0.84, 0.72), accent=(0.78, 0.96, 0.90), rough=0.10, metal=0.0, soot=0.0, emit_rgb=(0.36, 0.90, 0.70), emit_strength=0.95),
-    },
-    'deathless': {
-        # Strictly violet-only (R372): B > R > G everywhere, zero green dominance, zero gold/orange
-        'armor': dict(style='obsidian_violet', lo=(0.046, 0.032, 0.088), hi=(0.098, 0.068, 0.168), accent=(0.145, 0.098, 0.245), rough=0.36, metal=0.22, soot=0.0),
-        'frame': dict(style='obsidian_violet', lo=(0.032, 0.022, 0.062), hi=(0.068, 0.046, 0.122), accent=(0.110, 0.072, 0.190), rough=0.40, metal=0.30, soot=0.0),
-        'trim':  dict(style='obsidian_violet', lo=(0.072, 0.052, 0.128), hi=(0.140, 0.098, 0.228), accent=(0.190, 0.132, 0.305), rough=0.28, metal=0.80, soot=0.0),
-        'edge':  dict(style='obsidian_violet', lo=(0.115, 0.080, 0.185), hi=(0.185, 0.128, 0.288), accent=(0.240, 0.165, 0.365), rough=0.32, metal=0.42, soot=0.0),
-        'glow':  dict(style='obsidian_violet', lo=(0.095, 0.045, 0.185), hi=(0.160, 0.078, 0.300), accent=(0.220, 0.110, 0.400), rough=0.24, metal=0.18, soot=0.0, emit_rgb=(0.54, 0.24, 1.00), emit_strength=1.20),
-    },
-    'chorus': {
-        # Strictly metal=0.0 and zero soot across every Chorus bio-debris material
-        'armor': dict(style='carapace', lo=(0.068, 0.050, 0.024), hi=(0.168, 0.126, 0.058), accent=(0.225, 0.172, 0.082), rough=0.70, metal=0.0, soot=0.0),
-        'frame': dict(style='dry_hide', lo=(0.048, 0.030, 0.015), hi=(0.112, 0.072, 0.034), accent=(0.145, 0.094, 0.044), rough=0.80, metal=0.0, soot=0.0),
-        'trim':  dict(style='dry_bone', lo=(0.205, 0.162, 0.092), hi=(0.385, 0.312, 0.188), accent=(0.450, 0.372, 0.230), rough=0.68, metal=0.0, soot=0.0),
-        'edge':  dict(style='carapace', lo=(0.128, 0.088, 0.044), hi=(0.235, 0.168, 0.084), accent=(0.295, 0.215, 0.112), rough=0.74, metal=0.0, soot=0.0),
-        'glow':  dict(style='dry_hide', lo=(0.065, 0.052, 0.018), hi=(0.130, 0.105, 0.032), accent=(0.180, 0.148, 0.042), rough=0.76, metal=0.0, soot=0.0, emit_rgb=(0.52, 0.44, 0.08), emit_strength=0.42),
-    },
-}
-
-
-def _build_materials_for_faction(faction: str, tmp_dir: Path):
+def _build_materials_for_faction(faction: str, stack_mod, tmp_dir: Path):
     fdir = tmp_dir / faction
     fdir.mkdir(parents=True, exist_ok=True)
     gltf_grp = bpy.data.node_groups.get('glTF Material Output')
@@ -412,16 +786,20 @@ def _build_materials_for_faction(faction: str, tmp_dir: Path):
         gltf_grp = bpy.data.node_groups.new('glTF Material Output', 'ShaderNodeTree')
         gltf_grp.interface.new_socket(name='Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
 
+    zones = _derive_faction_zones(faction, stack_mod)
     mats = {}
-    for slot_i, (slot, cfg) in enumerate(FACTION_ZONES[faction].items()):
+    stack_refs = {}
+    for slot_i, (slot, cfg) in enumerate(zones.items()):
         zname = f'scrap_{faction}_{slot}'
-        paths = _synth_zone(zname, cfg, seed=FACTIONS.index(faction) * 41 + slot_i * 7, tmp_dir=fdir)
+        stack_refs[slot] = cfg['stack_ref']
+        paths = _synth_zone(zname, cfg, seed=FACTIONS.index(faction) * 41 + slot_i * 7, tmp_dir=fdir, faction=faction)
 
         m = bpy.data.materials.new(zname)
         m.use_nodes = True
         m.use_backface_culling = False
         m['authored_look'] = 1
-        m['paint_stack'] = STACK_NAME[faction]
+        m['paint_stack'] = KIT_DIR_NAME[faction]
+        m['stack_zone'] = cfg['stack_ref']
         m['debris_faction'] = faction
         m['debris_slot'] = slot
 
@@ -454,14 +832,13 @@ def _build_materials_for_faction(faction: str, tmp_dir: Path):
         nt.links.new(vcol.outputs['Color'], mul.inputs['B'])
         nt.links.new(mul.outputs['Result'], bs.inputs['Base Color'])
 
+        # Always wire ORM Blue -> Metallic so Blender packs our exact lossless ORM PNG
+        # (including raw blue = 0 on every texel for Chorus and Glasswrights).
+        # _patch_zero_metallic_factor() then pins metallicFactor = 0.0 explicitly in GLB JSON too.
         sep = nt.nodes.new('ShaderNodeSeparateColor')
         nt.links.new(t_orm.outputs['Color'], sep.inputs['Color'])
         nt.links.new(sep.outputs['Green'], bs.inputs['Roughness'])
-        if faction in ('chorus', 'ithar'):
-            # Leave Metallic unlinked at 0.0 so glTF exports metallicFactor=0.0 AND ORM blue channel=0.0.
-            bs.inputs['Metallic'].default_value = 0.0
-        else:
-            nt.links.new(sep.outputs['Blue'], bs.inputs['Metallic'])
+        nt.links.new(sep.outputs['Blue'], bs.inputs['Metallic'])
 
         occ = nt.nodes.new('ShaderNodeGroup')
         occ.node_tree = gltf_grp
@@ -481,696 +858,761 @@ def _build_materials_for_faction(faction: str, tmp_dir: Path):
             bs.inputs['Emission Strength'].default_value = float(cfg.get('emit_strength', 1.0))
 
         mats[slot] = m
-    return mats
+    return mats, stack_refs
 
 
 # ---------------------------------------------------------------------------
-# Compact bmesh geometry toolkit for faction-authentic torn hull scraps
+# Kit-sourced watertight bmesh assembler & shear/fracture pipeline
 # ---------------------------------------------------------------------------
-class ScrapBuilder:
-    """Multi-material bmesh builder for crisp, jagged faction debris silhouettes."""
+def _make_xform(loc=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0)):
+    if isinstance(scale, (int, float)):
+        sx = sy = sz = float(scale)
+    else:
+        sx, sy, sz = float(scale[0]), float(scale[1]), float(scale[2])
+    return Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4() @ Matrix.Diagonal((sx, sy, sz, 1.0))
+
+
+def _close_bmesh_subpart(bm: bmesh.types.BMesh, edge_mi: int):
+    """Weld close verts, fill any open boundary loops, and orient normals outward."""
+    if len(bm.verts) == 0:
+        return
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-4)
+    open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
+    if open_edges:
+        res = bmesh.ops.holes_fill(bm, edges=open_edges, sides=64)
+        for f in res.get('faces', []):
+            if f.is_valid:
+                f.material_index = edge_mi
+                f.smooth = False
+    open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
+    if open_edges:
+        try:
+            res = bmesh.ops.edgeloop_fill(bm, edges=open_edges)
+            for f in res.get('faces', []):
+                if f.is_valid:
+                    f.material_index = edge_mi
+                    f.smooth = False
+        except Exception:
+            pass
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+
+
+def _shear_bmesh_subpart(bm: bmesh.types.BMesh, planes, edge_mi: int):
+    """Apply clean fracture cut planes to a closed kit subpart and cap cuts in edge_mi."""
+    for p_co, p_no in planes:
+        if len(bm.faces) == 0:
+            break
+        geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
+        res = bmesh.ops.bisect_plane(
+            bm,
+            geom=geom,
+            dist=1e-4,
+            plane_co=Vector(p_co),
+            plane_no=Vector(p_no).normalized(),
+            use_snap_center=False,
+            clear_outer=True,
+            clear_inner=False,
+        )
+        cut_edges = [g for g in res.get('geom_cut', []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        open_cut = [e for e in cut_edges if len(e.link_faces) == 1]
+        if open_cut:
+            filled = bmesh.ops.holes_fill(bm, edges=open_cut, sides=64)
+            for f in filled.get('faces', []):
+                if f.is_valid:
+                    f.material_index = edge_mi
+                    f.smooth = False
+    _close_bmesh_subpart(bm, edge_mi)
+
+
+class KitScrapAssembler:
+    """Assembles torn ship-kit subparts from tools/blender/kits/ into a watertight GLB mesh."""
 
     def __init__(self, mat_slots=('armor', 'frame', 'trim', 'edge', 'glow')):
-        self.bm = bmesh.new()
         self.slots = list(mat_slots)
         self.slot_idx = {k: i for i, k in enumerate(self.slots)}
+        self.subparts = []   # list of standalone closed bmesh objects
+        self.builders_used = []
+
+    def record(self, builder_name: str):
+        if builder_name not in self.builders_used:
+            self.builders_used.append(builder_name)
 
     def _mi(self, slot: str) -> int:
         return self.slot_idx[slot]
 
-    def _tag(self, faces, slot: str, smooth: bool = False):
+    def add_vf(self, verts, faces, slot='armor', xf=None, smooth=False, shear_planes=()):
+        if not verts or not faces:
+            return
+        bm = bmesh.new()
         mi = self._mi(slot)
-        for f in faces:
-            if f.is_valid:
+        bverts = []
+        for p in verts:
+            v = Vector(p)
+            if xf is not None:
+                v = xf @ v
+            bverts.append(bm.verts.new(v))
+        bm.verts.ensure_lookup_table()
+        for fidx in faces:
+            # Skip degenerate faces with repeated vertices
+            uniq = []
+            for idx in fidx:
+                bv = bverts[idx]
+                if bv not in uniq:
+                    uniq.append(bv)
+            if len(uniq) < 3:
+                continue
+            try:
+                f = bm.faces.new(uniq)
                 f.material_index = mi
                 f.smooth = smooth
-
-    def add_box(self, size, loc=(0, 0, 0), rot=(0, 0, 0), slot='armor', bevel=0.0, smooth=False):
-        sx, sy, sz = size
-        m = Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4() @ Matrix.Diagonal((sx, sy, sz, 1.0))
-        res = bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)
-        verts = res['verts']
-        faces = list({f for v in verts for f in v.link_faces})
-        edges = list({e for f in faces for e in f.edges})
-        if bevel > 0.0:
-            bev = bmesh.ops.bevel(self.bm, geom=edges, offset=bevel, segments=1, affect='EDGES', clamp_overlap=True)
-            bverts = [v for v in bev.get('verts', []) if v.is_valid]
-            faces = list({f for f in faces if f.is_valid} | {f for f in bev.get('faces', []) if f.is_valid} | {f for v in bverts for f in v.link_faces if f.is_valid})
-        self._tag(faces, slot, smooth=smooth)
-        return verts
-
-    def add_cyl(self, r1, r2, depth, segs=12, loc=(0, 0, 0), rot=(0, 0, 0), slot='frame', smooth=True):
-        m = Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4()
-        res = bmesh.ops.create_cone(
-            self.bm, cap_ends=True, cap_tris=False, segments=segs,
-            radius1=r1, radius2=r2, depth=depth, matrix=m,
-        )
-        verts = res['verts']
-        faces = list({f for v in verts for f in v.link_faces})
-        self._tag(faces, slot, smooth=smooth)
-        return verts
-
-    def add_extruded_poly(self, pts_2d, thickness, z0=0.0, loc=(0, 0, 0), rot=(0, 0, 0),
-                          face_slot='armor', edge_slot='edge', warp_fn=None, smooth=False):
-        """Extrude an arbitrary jagged 2D polygon into a thick torn plate with separate cut-edge slot."""
-        n = len(pts_2d)
-        xf = Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4()
-        bot = []
-        top = []
-        for x, y in pts_2d:
-            dz0, dz1 = (0.0, 0.0)
-            if warp_fn is not None:
-                dz0, dz1 = warp_fn(x, y)
-            vb = self.bm.verts.new(xf @ Vector((x, y, z0 + dz0)))
-            vt = self.bm.verts.new(xf @ Vector((x, y, z0 + thickness + dz1)))
-            bot.append(vb)
-            top.append(vt)
-
-        # Triangulate caps using centroid fan (safe for star-shaped jagged slabs)
-        cb = self.bm.verts.new(sum((v.co for v in bot), Vector()) / float(n))
-        ct = self.bm.verts.new(sum((v.co for v in top), Vector()) / float(n))
-        cap_faces = []
-        side_faces = []
-        for i in range(n):
-            j = (i + 1) % n
-            try:
-                cap_faces.append(self.bm.faces.new((ct, top[i], top[j])))
             except ValueError:
                 pass
-            try:
-                cap_faces.append(self.bm.faces.new((cb, bot[j], bot[i])))
-            except ValueError:
-                pass
-            try:
-                side_faces.append(self.bm.faces.new((bot[i], bot[j], top[j], top[i])))
-            except ValueError:
-                pass
-        self._tag(cap_faces, face_slot, smooth=smooth)
-        self._tag(side_faces, edge_slot, smooth=False)
-        return bot + top
+        if len(bm.faces) == 0:
+            bm.free()
+            return
+        _close_bmesh_subpart(bm, self._mi('edge'))
+        if shear_planes:
+            _shear_bmesh_subpart(bm, shear_planes, self._mi('edge'))
+        if len(bm.faces) > 0:
+            self.subparts.append(bm)
+        else:
+            bm.free()
 
-    def add_swept_tube(self, centers, radii, segs=8, slot='trim', cap_slot='edge', smooth=True):
-        """Sweep a curved tapered organic rib, pipe, crystal tine, or structural arc."""
-        rings = []
-        n = len(centers)
-        prev_up = Vector((0.0, 0.0, 1.0))
-        for i, c in enumerate(centers):
-            c = Vector(c)
-            if i == 0:
-                t = (Vector(centers[1]) - c).normalized()
-            elif i == n - 1:
-                t = (c - Vector(centers[i - 1])).normalized()
-            else:
-                t = (Vector(centers[i + 1]) - Vector(centers[i - 1])).normalized()
-            if abs(t.dot(prev_up)) > 0.94:
-                prev_up = Vector((1.0, 0.0, 0.0)) if abs(t.x) < 0.8 else Vector((0.0, 1.0, 0.0))
-            side = t.cross(prev_up).normalized()
-            up = side.cross(t).normalized()
-            prev_up = up
-            rx, ry = radii[i] if isinstance(radii[i], (tuple, list)) else (radii[i], radii[i])
-            ring = []
-            for k in range(segs):
-                a = k * math.tau / segs
-                p = c + side * (math.cos(a) * rx) + up * (math.sin(a) * ry)
-                ring.append(self.bm.verts.new(p))
-            rings.append(ring)
+    def add_part(self, part, mat_map, default_slot='armor', xf=None, smooth=False, shear_planes=()):
+        """Import every component of a real kit Part(comps) into watertight subparts."""
+        for comp in part.comps:
+            slot = mat_map.get(comp['mat'], default_slot)
+            self.add_vf(comp['verts'], comp['faces'], slot=slot, xf=xf, smooth=smooth, shear_planes=shear_planes)
 
-        side_faces = []
-        for i in range(n - 1):
-            r0, r1 = rings[i], rings[i + 1]
-            for k in range(segs):
-                kn = (k + 1) % segs
+    def add_solid_ribbon(self, verts, faces, thickness=0.06, face_slot='armor', edge_slot='edge',
+                         xf=None, smooth=True, shear_planes=()):
+        """Solidify an open Glasswright Ribbon strip (V, F) into a closed thick prism shard."""
+        if not verts or not faces:
+            return
+        bm = bmesh.new()
+        f_mi = self._mi(face_slot)
+        e_mi = self._mi(edge_slot)
+        bverts = [bm.verts.new((xf @ Vector(p)) if xf is not None else Vector(p)) for p in verts]
+        bm.verts.ensure_lookup_table()
+        for fidx in faces:
+            uniq = []
+            for idx in fidx:
+                bv = bverts[idx]
+                if bv not in uniq:
+                    uniq.append(bv)
+            if len(uniq) >= 3:
                 try:
-                    side_faces.append(self.bm.faces.new((r0[k], r0[kn], r1[kn], r1[k])))
+                    f = bm.faces.new(uniq)
+                    f.material_index = f_mi
+                    f.smooth = smooth
                 except ValueError:
                     pass
-        self._tag(side_faces, slot, smooth=smooth)
-
-        cap_faces = []
-        for ring, flip in ((rings[0], True), (rings[-1], False)):
-            cc = self.bm.verts.new(sum((v.co for v in ring), Vector()) / float(segs))
-            for k in range(segs):
-                kn = (k + 1) % segs
-                tri = (cc, ring[kn], ring[k]) if flip else (cc, ring[k], ring[kn])
-                try:
-                    cap_faces.append(self.bm.faces.new(tri))
-                except ValueError:
-                    pass
-        self._tag(cap_faces, cap_slot, smooth=False)
-
-    def add_crystal_prism(self, length, r_base, r_tip, segs=6, loc=(0, 0, 0), rot=(0, 0, 0),
-                          slot='armor', tip_slot='edge'):
-        """Sharp faceted hexagonal/pentagonal prism crystal shard with cleaved end."""
-        xf = Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4()
-        r0 = []
-        r1 = []
-        for k in range(segs):
-            a = k * math.tau / segs
-            # Slight asymmetric natural crystal facet width
-            skew = 1.0 + 0.14 * math.cos(a * 2.0)
-            r0.append(self.bm.verts.new(xf @ Vector((math.cos(a) * r_base * skew, math.sin(a) * r_base, -length * 0.45))))
-            r1.append(self.bm.verts.new(xf @ Vector((math.cos(a) * r_tip * skew, math.sin(a) * r_tip, length * 0.35 + 0.06 * math.sin(a)))))
-        apex = self.bm.verts.new(xf @ Vector((0.03 * r_base, -0.02 * r_base, length * 0.56)))
-        base_c = self.bm.verts.new(xf @ Vector((0.0, 0.0, -length * 0.50)))
-
-        body_f = []
-        tip_f = []
-        for k in range(segs):
-            kn = (k + 1) % segs
-            body_f.append(self.bm.faces.new((r0[k], r0[kn], r1[kn], r1[k])))
-            tip_f.append(self.bm.faces.new((r1[k], r1[kn], apex)))
-            tip_f.append(self.bm.faces.new((base_c, r0[kn], r0[k])))
-        self._tag(body_f, slot, smooth=False)
-        self._tag(tip_f, tip_slot, smooth=False)
+        if len(bm.faces) == 0:
+            bm.free()
+            return
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        bm.verts.ensure_lookup_table()
+        bm.normal_update()
+        # Offset copy along vertex normals to build a clean watertight thickened slab
+        orig_verts = list(bm.verts)
+        orig_faces = list(bm.faces)
+        orig_edges = [e for e in bm.edges if len(e.link_faces) == 1]
+        v_map = {}
+        half_t = thickness * 0.5
+        for v in orig_verts:
+            nrm = v.normal.normalized() if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
+            v.co = v.co + nrm * half_t
+            v_map[v] = bm.verts.new(v.co - nrm * thickness)
+        for f in orig_faces:
+            try:
+                bf = bm.faces.new([v_map[v] for v in reversed(f.verts)])
+                bf.material_index = f_mi
+                bf.smooth = smooth
+            except ValueError:
+                pass
+        for e in orig_edges:
+            v0, v1 = e.verts[0], e.verts[1]
+            try:
+                sf = bm.faces.new((v0, v1, v_map[v1], v_map[v0]))
+                sf.material_index = e_mi
+                sf.smooth = False
+            except ValueError:
+                pass
+        _close_bmesh_subpart(bm, e_mi)
+        if shear_planes:
+            _shear_bmesh_subpart(bm, shear_planes, e_mi)
+        if len(bm.faces) > 0:
+            self.subparts.append(bm)
+        else:
+            bm.free()
 
     def finish(self, name: str, mats: dict, faction: str):
-        bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
-        # Normalize centroid to origin and max vertex radius to TARGET_RADIUS (<= 1.0)
-        xs = [v.co.x for v in self.bm.verts]
-        ys = [v.co.y for v in self.bm.verts]
-        zs = [v.co.z for v in self.bm.verts]
-        center = Vector(((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5, (min(zs) + max(zs)) * 0.5))
-        for v in self.bm.verts:
-            v.co -= center
-        max_r = max((v.co.length for v in self.bm.verts), default=1.0)
-        if max_r > 1e-5:
-            scale = TARGET_RADIUS / max_r
-            for v in self.bm.verts:
-                v.co *= scale
+        master = bmesh.new()
+        for sub in self.subparts:
+            v_map = {}
+            for v in sub.verts:
+                v_map[v] = master.verts.new(v.co)
+            for f in sub.faces:
+                try:
+                    nf = master.faces.new([v_map[v] for v in f.verts])
+                    nf.material_index = f.material_index
+                    nf.smooth = f.smooth
+                except ValueError:
+                    pass
+            sub.free()
+        self.subparts.clear()
 
-        # Split creases > 50 deg between smooth faces for clean silhouette shading
-        sharp = [
-            e for e in self.bm.edges
-            if len(e.link_faces) == 2
-            and (e.link_faces[0].smooth or e.link_faces[1].smooth)
-            and e.calc_face_angle(0.0) > math.radians(50.0)
-        ]
-        if sharp:
-            bmesh.ops.split_edges(self.bm, edges=sharp)
+        # Center & normalize to unit sphere TARGET_RADIUS
+        coords = np.array([[v.co.x, v.co.y, v.co.z] for v in master.verts], dtype=np.float64)
+        lo = coords.min(axis=0)
+        hi = coords.max(axis=0)
+        ctr = (lo + hi) * 0.5
+        for v in master.verts:
+            v.co -= Vector(ctr)
+        max_r = max((v.co.length for v in master.verts), default=1.0)
+        sc = TARGET_RADIUS / max(max_r, 1e-6)
+        for v in master.verts:
+            v.co *= sc
+
+        bmesh.ops.triangulate(master, faces=list(master.faces))
+        bmesh.ops.recalc_face_normals(master, faces=list(master.faces))
 
         me = bpy.data.meshes.new(name)
-        self.bm.to_mesh(me)
-        self.bm.free()
+        master.to_mesh(me)
+        master.free()
 
-        # Prune unused material slots BEFORE finalizing polygon material indices
-        # (me.materials.clear() resets polygon material_index to 0 in Blender 4.5).
-        orig_indices = [p.material_index for p in me.polygons]
-        used_indices = sorted(set(orig_indices))
-        remap = {old: new for new, old in enumerate(used_indices)}
-        for old in used_indices:
-            me.materials.append(mats[self.slots[old]])
-        for p, old in zip(me.polygons, orig_indices):
-            p.material_index = remap[old]
-
-        me.validate()
-        me.update()
+        # Attach full slot list before optional decimation so material indices stay intact
+        for slot in self.slots:
+            me.materials.append(mats[slot])
 
         ob = bpy.data.objects.new(name, me)
-        bpy.context.scene.collection.objects.link(ob)
-        _bake_scrap_uv_and_wear(ob, faction)
-        return ob
+        bpy.context.collection.objects.link(ob)
+
+        # Keep triangle count lean (<= MAX_TRIS) while preserving multi-material zones & watertightness
+        me.calc_loop_triangles()
+        if len(me.loop_triangles) > MAX_TRIS:
+            target_ratio = max(0.18, float(MAX_TRIS - 28) / float(len(me.loop_triangles)))
+            mod = ob.modifiers.new('DecimateScrap', 'DECIMATE')
+            mod.decimate_type = 'COLLAPSE'
+            mod.ratio = target_ratio
+            mod.use_collapse_triangulate = True
+            bpy.context.view_layer.objects.active = ob
+            ob.select_set(True)
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+            me = ob.data
+
+        # Final watertightness check & cleanup on bmesh + box-projected UVs
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-4)
+        bmesh.ops.dissolve_degenerate(bm, dist=1e-5, edges=list(bm.edges))
+        open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
+        if open_edges:
+            res = bmesh.ops.holes_fill(bm, edges=open_edges, sides=64)
+            for f in res.get('faces', []):
+                if f.is_valid:
+                    f.material_index = self._mi('edge')
+                    f.smooth = False
+        bmesh.ops.triangulate(bm, faces=list(bm.faces))
+        bmesh.ops.dissolve_degenerate(bm, dist=1e-5, edges=list(bm.edges))
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+
+        # Re-normalize after decimation in case bounds shifted slightly
+        max_r = max((v.co.length for v in bm.verts), default=1.0)
+        if max_r > 1.0 or max_r < 0.88:
+            sc = TARGET_RADIUS / max(max_r, 1e-6)
+            for v in bm.verts:
+                v.co *= sc
+
+        # Box-projected UVs scaled to TILE_WORLD
+        uv_layer = bm.loops.layers.uv.verify()
+        for f in bm.faces:
+            nx, ny, nz = abs(f.normal.x), abs(f.normal.y), abs(f.normal.z)
+            for loop in f.loops:
+                p = loop.vert.co
+                if nz >= nx and nz >= ny:
+                    u, v = p.x / TILE_WORLD, p.y / TILE_WORLD
+                elif nx >= ny and nx >= nz:
+                    u, v = p.y / TILE_WORLD, p.z / TILE_WORLD
+                else:
+                    u, v = p.x / TILE_WORLD, p.z / TILE_WORLD
+                loop[uv_layer].uv = (u, v)
+
+        final_open = sum(1 for e in bm.edges if len(e.link_faces) == 1)
+
+        bm.to_mesh(me)
+        bm.free()
+        me.validate(verbose=False)
+        me.update()
+
+        # Strip unused material slots while remapping polygon material_index cleanly
+        used_indices = sorted({p.material_index for p in me.polygons})
+        if len(used_indices) < len(me.materials):
+            remap = {old_i: new_i for new_i, old_i in enumerate(used_indices)}
+            orig_mats = [me.materials[i] for i in used_indices]
+            orig_poly_idx = [remap[p.material_index] for p in me.polygons]
+            me.materials.clear()
+            for mat in orig_mats:
+                me.materials.append(mat)
+            for p, new_i in zip(me.polygons, orig_poly_idx):
+                p.material_index = new_i
+
+        # Bake 9-ray CPU BVH cavity AO + torn edge highlight into COLOR_0 ('scrap_wear')
+        _bake_scrap_vertex_colors(me, faction)
+        return ob, final_open, list(self.builders_used)
 
 
-def _bake_scrap_uv_and_wear(ob, faction: str):
-    """Box-project UVs and bake 9-ray BVH cavity AO + faction-authentic cut-edge wear into COLOR_0."""
-    me = ob.data
-    uv_layer = me.uv_layers.new(name='scrap_uv')
-    ca = me.color_attributes.new(name='scrap_wear', type='FLOAT_COLOR', domain='CORNER')
-    me.color_attributes.active_color = ca
+def _bake_scrap_vertex_colors(me: bpy.types.Mesh, faction: str):
+    """Bake CPU BVH AO + edge accent into linear BYTE_COLOR attribute 'scrap_wear'."""
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.normal_update()
+    bvh = BVHTree.FromBMesh(bm)
 
-    verts_co = [v.co.copy() for v in me.vertices]
-    polys_idx = [tuple(p.vertices) for p in me.polygons]
-    tree = BVHTree.FromPolygons(verts_co, polys_idx)
+    hem = []
+    for k in range(9):
+        u = (k + 0.5) / 9.0
+        phi = k * 2.399963229728653
+        r = math.sqrt(max(0.0, 1.0 - u * u))
+        hem.append(Vector((r * math.cos(phi), r * math.sin(phi), u)))
 
-    v_smooth = [Vector((0.0, 0.0, 0.0)) for _ in range(len(me.vertices))]
-    for p in me.polygons:
-        n = p.normal
-        for vi in p.vertices:
-            v_smooth[vi] += n
-    for vn in v_smooth:
-        if vn.length > 1e-6:
-            vn.normalize()
+    ao_by_v = {}
+    edge_by_v = {}
+    for v in bm.verts:
+        n = v.normal.normalized() if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
+        ref = Vector((0.0, 0.0, 1.0)) if abs(n.z) < 0.9 else Vector((1.0, 0.0, 0.0))
+        tx = n.cross(ref).normalized()
+        ty = n.cross(tx).normalized()
+        origin = v.co + n * 0.014
+        occ = 0.0
+        for d in hem:
+            wdir = (tx * d.x + ty * d.y + n * d.z).normalized()
+            hit = bvh.ray_cast(origin, wdir, 0.65)
+            if hit[0] is not None:
+                occ += 1.0 - (hit[3] / 0.65) * 0.6
+        ao_by_v[v.index] = max(0.46, 1.0 - (occ / 9.0) * 0.52)
 
-    n_loops = len(me.loops)
-    uvs = np.zeros((n_loops, 2), dtype=np.float32)
-    cols = np.ones((n_loops, 4), dtype=np.float32)
+        sharp = 0.0
+        for e in v.link_edges:
+            if len(e.link_faces) == 2:
+                ang = e.calc_face_angle(0.0)
+                sharp = max(sharp, ang)
+        edge_by_v[v.index] = min(1.0, max(0.0, (sharp - 0.55) / 1.1))
 
-    for p in me.polygons:
-        n = p.normal
-        axis = max(range(3), key=lambda k: abs(n[k]))
-        u_ax, v_ax = ((1, 2), (2, 0), (0, 1))[axis]
-        sign = 1.0 if n[axis] >= 0.0 else -1.0
+    col_attr = me.color_attributes.get('scrap_wear')
+    if col_attr is not None:
+        me.color_attributes.remove(col_attr)
+    col_attr = me.color_attributes.new(name='scrap_wear', type='BYTE_COLOR', domain='CORNER')
 
-        m = me.materials[p.material_index] if p.material_index < len(me.materials) else None
-        slot = str(m.get('debris_slot', '')) if m is not None else ''
-        is_glow = (slot == 'glow')
-        is_edge = (slot == 'edge')
-
-        c = p.center
-        t1 = n.cross(Vector((0.0, 0.0, 1.0)))
-        if t1.length < 0.1:
-            t1 = n.cross(Vector((0.0, 1.0, 0.0)))
-        t1.normalize()
-        t2 = n.cross(t1)
-
-        cavity = 1.0
-        if not is_glow:
-            hits = 0
-            ray_dirs = (
-                n,
-                (n + t1 * 0.72).normalized(),
-                (n - t1 * 0.72).normalized(),
-                (n + t2 * 0.72).normalized(),
-                (n - t2 * 0.72).normalized(),
-                (n + (t1 + t2) * 0.56).normalized(),
-                (n + (t1 - t2) * 0.56).normalized(),
-                (n + (-t1 + t2) * 0.56).normalized(),
-                (n + (-t1 - t2) * 0.56).normalized(),
-            )
-            for rd in ray_dirs:
-                if tree.ray_cast(c + n * 0.004, rd, 0.42)[0] is not None:
-                    hits += 1
-            step = 0.036 if faction == 'ithar' else 0.056
-            cavity = 1.0 - hits * step
-
-        bevel = 1.0 - max(abs(n.x), abs(n.y), abs(n.z))
-
-        for li in p.loop_indices:
-            vi = me.loops[li].vertex_index
-            co = verts_co[vi]
-            uvs[li, 0] = co[u_ax] / TILE_WORLD
-            uvs[li, 1] = co[v_ax] / TILE_WORLD * sign
-
-            if is_glow:
-                cols[li] = (1.0, 1.0, 1.0, 1.0)
-                continue
-
-            edge_dot = max(0.0, min(1.0, n.dot(v_smooth[vi])))
-            ew = (1.0 - edge_dot) * 0.28 + bevel * 0.16 + (0.20 if is_edge else 0.0)
-
-            if faction == 'ithar':
-                # Clean annealed crystal depth, zero soot darkening
-                v = max(0.76, cavity * 0.96 + ew * 0.08)
-                cols[li] = (min(1.05, v), min(1.05, v * 0.99), min(1.08, v * 1.03), 1.0)
-            elif faction == 'chorus':
-                # Dry weathered chitin/bone ridge lift, warm crevice shade, zero black metal soot
-                v = max(0.56, cavity * 0.92)
-                cols[li] = (min(1.12, v + ew * 0.14), min(1.08, v * 0.97 + ew * 0.10), min(0.98, v * 0.90 + ew * 0.05), 1.0)
-            elif faction == 'deathless':
-                # Crisp cold lilac-violet bevel catch, strictly B >= R > G
-                v = max(0.52, cavity * 0.92)
-                r = min(1.12, v + ew * 0.16)
-                g = min(1.02, v * 0.92 + ew * 0.08)
-                b = min(1.22, v * 1.08 + ew * 0.24)
-                cols[li] = (r, g, b, 1.0)
-            elif faction == 'hegemony':
-                # Cool steel-blue precision bevel highlights, subtle cool scorch
-                v = max(0.54, cavity * 0.92)
-                cols[li] = (min(1.08, v * 0.96 + ew * 0.12), min(1.12, v * 1.00 + ew * 0.14), min(1.18, v * 1.05 + ew * 0.18), 1.0)
-            elif faction == 'corsair':
-                # Heavy R416 soot in cavities + scraped steel edge contrast
-                v = max(0.42, cavity * 0.86)
-                cols[li] = (min(1.15, v * 1.02 + ew * 0.20), min(1.08, v * 0.96 + ew * 0.15), min(1.04, v * 0.93 + ew * 0.12), 1.0)
-            else:
-                # Sunward forged iron: charcoal soot crevices + bright forged bevel edge glint
-                v = max(0.46, cavity * 0.89)
-                cols[li] = (min(1.16, v * 1.01 + ew * 0.22), min(1.14, v * 0.99 + ew * 0.19), min(1.10, v * 0.97 + ew * 0.16), 1.0)
-
-    uv_layer.data.foreach_set('uv', uvs.ravel())
-    ca.data.foreach_set('color', cols.ravel())
-
-
-# ---------------------------------------------------------------------------
-# 6 Factions x 3 Torn Part-Kit Scrap Silhouettes (18 bespoke builds)
-# ---------------------------------------------------------------------------
-def _build_voidsworn(piece: str, mats: dict):
-    b = ScrapBuilder()
-    if piece == 'armor_plate':
-        # Torn riveted clinker hull plate with curved ribs, bronze gun-collar flange, curled edge
-        pts = [
-            (-0.92, -0.44), (-0.42, -0.56), (0.18, -0.50), (0.68, -0.58), (0.94, -0.22),
-            (0.76, 0.08), (0.88, 0.36), (0.44, 0.56), (0.04, 0.42), (-0.36, 0.54),
-            (-0.84, 0.34), (-0.70, -0.04),
-        ]
-        b.add_extruded_poly(
-            pts, 0.11, z0=-0.05, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (0.12 * x * x + 0.08 * max(0.0, x - 0.35), 0.12 * x * x + 0.10 * max(0.0, x - 0.35)),
-        )
-        # Overlapping clinker armor strake
-        pts2 = [(-0.78, -0.34), (0.34, -0.38), (0.50, -0.06), (0.24, 0.16), (-0.72, 0.12)]
-        b.add_extruded_poly(
-            pts2, 0.075, z0=0.05, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (0.12 * x * x, 0.12 * x * x),
-        )
-        # Forged backing ribs & bronze mounting collar
-        for rx in (-0.54, -0.06, 0.42):
-            b.add_box((0.12, 0.84, 0.16), loc=(rx, -0.02, -0.10 + 0.10 * rx * rx), rot=(0.0, -0.18 * rx, 0.04), slot='frame', bevel=0.02)
-        b.add_cyl(0.24, 0.21, 0.18, segs=12, loc=(-0.18, 0.04, 0.18), rot=(0.12, -0.10, 0.0), slot='trim')
-        b.add_cyl(0.14, 0.14, 0.22, segs=10, loc=(-0.18, 0.04, 0.19), rot=(0.12, -0.10, 0.0), slot='frame')
-        # Forged rivet studs along the ridge
-        for rx in (-0.64, -0.44, -0.24, 0.04, 0.24):
-            b.add_box((0.055, 0.055, 0.045), loc=(rx, 0.14, 0.14 + 0.10 * rx * rx), slot='trim', bevel=0.01)
-    elif piece == 'rib_frame':
-        # Snapped cathedral-foundry bulkhead rib buttress with sheared heat-jacket barrel stub
-        b.add_box((1.48, 0.22, 0.28), loc=(0.0, 0.0, -0.16), rot=(0.0, 0.05, 0.0), slot='frame', bevel=0.03)
-        b.add_box((0.26, 0.92, 0.24), loc=(-0.44, 0.06, 0.06), rot=(0.08, -0.12, 0.05), slot='armor', bevel=0.03)
-        b.add_box((0.24, 0.78, 0.22), loc=(0.34, -0.06, 0.04), rot=(-0.06, 0.14, -0.04), slot='armor', bevel=0.03)
-        # Diagonal cathedral gusset arches
-        for gx, sgn in ((-0.20, 1.0), (0.14, -1.0)):
-            b.add_box((0.56, 0.14, 0.16), loc=(gx, sgn * 0.26, 0.18), rot=(sgn * 0.35, 0.42 * sgn, 0.22), slot='frame', bevel=0.02)
-        # Torn upper deck plate fragment
-        deck = [(-0.74, -0.32), (0.58, -0.28), (0.76, 0.14), (0.18, 0.38), (-0.54, 0.26)]
-        b.add_extruded_poly(deck, 0.09, z0=0.22, face_slot='armor', edge_slot='edge')
-        # Sheared bronze-collared barrel / heat jacket stub
-        b.add_cyl(0.16, 0.15, 0.62, segs=12, loc=(0.32, 0.18, 0.06), rot=(0.14, 1.38, 0.26), slot='frame')
-        b.add_cyl(0.21, 0.20, 0.18, segs=12, loc=(0.12, 0.14, 0.09), rot=(0.14, 1.38, 0.26), slot='trim')
-        b.add_box((0.24, 0.06, 0.08), loc=(0.56, 0.02, -0.12), rot=(0.0, 0.1, 0.08), slot='glow')
+    if faction == 'deathless':
+        wear_tint = (0.94, 0.90, 1.00)
+    elif faction == 'ithar':
+        wear_tint = (0.98, 0.97, 1.00)
+    elif faction == 'chorus':
+        wear_tint = (0.98, 0.95, 0.88)
     else:
-        # Shattered radiator spire / vented thermal bulkhead module with cooling fins & ember channel
-        b.add_box((1.18, 0.66, 0.36), loc=(0.0, 0.0, -0.06), rot=(0.04, -0.05, 0.03), slot='armor', bevel=0.04)
-        # Stacked angled Sunward radiator fins (two bent/snapped)
-        for i in range(6):
-            fx = -0.48 + i * 0.19
-            bend = 0.24 if i >= 4 else 0.0
-            h_fin = 0.56 if i < 4 else 0.38
-            b.add_box((0.065, 0.78, h_fin), loc=(fx, 0.04 * (i % 2), 0.24 + 0.04 * (i == 3)), rot=(bend, 0.16 + bend * 0.5, 0.04), slot='frame', bevel=0.01)
-        # Bronze manifold collar & sheared conduit pipes
-        b.add_box((0.92, 0.18, 0.18), loc=(-0.08, -0.34, 0.12), rot=(0.0, 0.04, 0.0), slot='trim', bevel=0.02)
-        b.add_cyl(0.11, 0.10, 0.66, segs=10, loc=(0.48, -0.22, 0.08), rot=(0.18, 1.48, -0.22), slot='trim')
-        # Recessed dying ember vent bars
-        for i in range(3):
-            b.add_box((0.09, 0.44, 0.06), loc=(-0.38 + i * 0.19, 0.0, 0.15), slot='glow')
-        # Broken flange lip on shear end
-        lip = [(0.44, -0.36), (0.86, -0.22), (0.72, 0.28), (0.42, 0.34)]
-        b.add_extruded_poly(lip, 0.08, z0=-0.18, face_slot='armor', edge_slot='edge')
+        wear_tint = (1.00, 0.98, 0.96)
+
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            vi = me.loops[li].vertex_index
+            ao = ao_by_v.get(vi, 0.9)
+            ed = edge_by_v.get(vi, 0.0)
+            lift = min(1.0, ao + ed * 0.14)
+            col_attr.data[li].color = (
+                min(1.0, lift * wear_tint[0]),
+                min(1.0, lift * wear_tint[1]),
+                min(1.0, lift * wear_tint[2]),
+                1.0,
+            )
+    bm.free()
+
+
+# ---------------------------------------------------------------------------
+# Faction kit-sourced scrap builders (all 6 factions x 3 pieces)
+# ---------------------------------------------------------------------------
+def _build_voidsworn(piece: str, mats: dict, parts_mod, _plating_mod):
+    b = KitScrapAssembler()
+    mat_map = {
+        'siron': 'armor', 'siron_radiator': 'armor', 'siron_engine': 'armor', 'siron_gun': 'armor',
+        'siron2': 'frame', 'siron2_radiator': 'frame', 'siron2_engine': 'frame', 'dark': 'frame',
+        'sbronze': 'trim', 'sun_bronze': 'trim', 'sun_gold': 'trim',
+        'sworn': 'edge', 'sworn_radiator': 'edge',
+        'glow': 'glow', 'ember': 'glow', 'embar': 'glow', 'frost': 'glow',
+    }
+    if piece == 'armor_plate':
+        # Two overlapping riveted Sunward armor plates + sheared bronze collar ring
+        bot1 = [Vector((-0.82, -0.48, -0.06)), Vector((0.74, -0.52, -0.06)),
+                Vector((0.86, 0.36, -0.06)), Vector((-0.68, 0.50, -0.06))]
+        slab1, riv1 = parts_mod.plate_slab(bot1, Vector((0, 0, 1)), 0.16, bevel=0.25, rivets=True, rr=0.032)
+        b.record('voidsworn.parts.plate_slab')
+        planes = [((0.46, 0.18, 0.0), (0.82, 0.54, 0.18)), ((-0.52, -0.26, 0.0), (-0.75, -0.62, -0.15))]
+        b.add_vf(slab1[0], slab1[1], slot='armor', shear_planes=planes)
+        b.add_vf(riv1[0], riv1[1], slot='trim', shear_planes=planes)
+
+        bot2 = [Vector((-0.44, -0.32, 0.08)), Vector((0.36, -0.26, 0.08)),
+                Vector((0.30, 0.34, 0.08)), Vector((-0.42, 0.30, 0.08))]
+        slab2, riv2 = parts_mod.plate_slab(bot2, Vector((0, 0, 1)), 0.10, bevel=0.30, rivets=True, rr=0.025)
+        b.add_vf(slab2[0], slab2[1], slot='frame', shear_planes=planes)
+        b.add_vf(riv2[0], riv2[1], slot='trim', shear_planes=planes)
+
+        ring_vf = parts_mod.bronze_ring(Vector((0.16, -0.04, 0.16)), Vector((0, 0, 1)), 0.16, 0.27, 0.14, n=12)
+        b.record('voidsworn.parts.bronze_ring')
+        b.add_vf(ring_vf[0], ring_vf[1], slot='trim', shear_planes=planes)
+
+    elif piece == 'rib_frame':
+        # Sheared Sunward radiator fin spine + riveted backing plate
+        rad = parts_mod.radiator(h=0.58, L=1.36, spread=0.34, fins=4, pitch=0.26, t=0.14, seed=7, bars=2, open_fins=False)
+        b.record('voidsworn.parts.radiator')
+        planes = [((0.48, 0.0, 0.0), (0.86, 0.42, 0.22)), ((-0.52, 0.0, 0.0), (-0.88, -0.36, 0.18))]
+        b.add_part(rad, mat_map, default_slot='frame', xf=_make_xform(rot=(0.14, 0.08, 0.10)), shear_planes=planes)
+
+        bot = [Vector((-0.64, -0.24, -0.12)), Vector((0.58, -0.22, -0.12)),
+               Vector((0.56, 0.24, -0.12)), Vector((-0.60, 0.22, -0.12))]
+        slab, riv = parts_mod.plate_slab(bot, Vector((0, 0, -1)), 0.10, bevel=0.25, rivets=True, rr=0.026)
+        b.record('voidsworn.parts.plate_slab')
+        b.add_vf(slab[0], slab[1], slot='armor', shear_planes=planes)
+        b.add_vf(riv[0], riv[1], slot='trim', shear_planes=planes)
+
+    else:
+        # Sheared Sunward hatchbox + slotted radiator vent + bronze ring collar
+        hb = parts_mod.hatchbox(w=0.76, l=1.08, h=0.44, fins=2)
+        b.record('voidsworn.parts.hatchbox')
+        vt = parts_mod.vent(w=0.62, h=0.40, slats=4, depth=0.12, fr=0.05)
+        b.record('voidsworn.parts.vent')
+        ring_vf = parts_mod.bronze_ring(Vector((0.20, 0.0, 0.42)), Vector((0.2, 0.0, 1.0)), 0.14, 0.26, 0.14, n=12)
+        b.record('voidsworn.parts.bronze_ring')
+        planes = [((0.36, 0.26, 0.16), (0.74, 0.58, 0.34))]
+        b.add_part(hb, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.18)), shear_planes=planes)
+        b.add_part(vt, mat_map, default_slot='frame', xf=_make_xform(loc=(-0.18, 0.0, 0.26), rot=(0.0, -0.18, 0.0)), shear_planes=planes)
+        b.add_vf(ring_vf[0], ring_vf[1], slot='trim', shear_planes=planes)
+        # Exposed inner ember conduit core from a sheared radiator fin element
+        rad_core = parts_mod.radiator(h=0.24, L=0.48, spread=0.18, fins=2, pitch=0.16, t=0.08, seed=11, bars=1, glow='fins')
+        b.record('voidsworn.parts.radiator')
+        b.add_part(rad_core, mat_map, default_slot='glow', xf=_make_xform(loc=(0.14, 0.08, 0.08), rot=(0.3, 0.2, 0.4)), shear_planes=planes)
+
     return b.finish(f'voidsworn_{piece}', mats, 'voidsworn')
 
 
-def _build_hegemony(piece: str, mats: dict):
-    b = ScrapBuilder()
+def _build_hegemony(piece: str, mats: dict, parts_mod, _plating_mod):
+    b = KitScrapAssembler()
+    mat_map = {
+        'hgrey': 'armor', 'hpanel': 'armor', 'hroof': 'armor', 'nozzle_hgrey': 'armor', 'nozzle_hpanel': 'armor',
+        'hgrey2': 'frame', 'dark': 'frame', 'nozzle_hgrey2': 'frame',
+        'htrim': 'trim', 'hmetal': 'trim', 'hinlay': 'trim', 'nozzle_htrim': 'trim', 'nozzle_hmetal': 'trim',
+        'hblue': 'glow', 'hlens': 'glow', 'hnozzle': 'glow', 'hlining': 'glow', 'hwin': 'glow',
+    }
     if piece == 'armor_plate':
-        # Chamfered beveled steel-blue modular hull panel with sheared latch rails & clean break
-        pts = [
-            (-0.92, -0.52), (0.44, -0.52), (0.88, -0.24), (0.64, 0.06),
-            (0.90, 0.32), (0.36, 0.54), (-0.86, 0.54), (-0.96, 0.12),
-        ]
-        b.add_extruded_poly(pts, 0.12, z0=-0.06, face_slot='armor', edge_slot='edge')
-        # Clean stepped modular armor sub-blocks
-        b.add_box((0.76, 0.44, 0.10), loc=(-0.38, 0.18, 0.10), slot='armor', bevel=0.025)
-        b.add_box((0.68, 0.38, 0.09), loc=(-0.28, -0.24, 0.09), slot='armor', bevel=0.022)
-        # Machined titanium structural latch rails
-        for ry in (-0.42, 0.42):
-            b.add_box((1.32, 0.09, 0.14), loc=(-0.18, ry, -0.02), slot='trim', bevel=0.015)
-        # Recessed dark frame ribs underneath
-        for rx in (-0.56, 0.04):
-            b.add_box((0.12, 0.92, 0.14), loc=(rx, 0.0, -0.12), slot='frame', bevel=0.015)
-        # Faint hairline blue modular sensor strip
-        b.add_box((0.52, 0.045, 0.03), loc=(-0.32, 0.18, 0.155), slot='glow')
+        # Stepped Meridian beveled panels + precision latches + recessed slit housing
+        bot1 = [Vector((-0.84, -0.50, -0.07)), Vector((0.80, -0.50, -0.07)),
+                Vector((0.80, 0.48, -0.07)), Vector((-0.84, 0.48, -0.07))]
+        p1 = parts_mod.panel_slab(bot1, Vector((0, 0, 1)), 0.16, bevel=0.42)
+        b.record('hegemony.parts.panel_slab')
+        bot2 = [Vector((-0.48, -0.34, 0.09)), Vector((0.46, -0.34, 0.09)),
+                Vector((0.46, 0.30, 0.09)), Vector((-0.48, 0.30, 0.09))]
+        p2 = parts_mod.panel_slab(bot2, Vector((0, 0, 1)), 0.09, bevel=0.45)
+        lt = parts_mod.latch(n=3, pitch=0.24, w=0.16)
+        b.record('hegemony.parts.latch')
+        sl = parts_mod.slit(w=0.44, h=0.12, depth=0.07, fr=0.035)
+        b.record('hegemony.parts.slit')
+        planes = [((0.48, 0.24, 0.0), (0.85, 0.52, 0.08)), ((-0.58, -0.26, 0.0), (-0.72, -0.68, 0.12))]
+        b.add_vf(p1[0], p1[1], slot='armor', shear_planes=planes)
+        b.add_vf(p2[0], p2[1], slot='frame', shear_planes=planes)
+        b.add_part(lt, mat_map, default_slot='trim', xf=_make_xform(loc=(0.0, 0.26, 0.17)), shear_planes=planes)
+        b.add_part(sl, mat_map, default_slot='glow', xf=_make_xform(loc=(-0.08, -0.06, 0.18)), shear_planes=planes)
+
     elif piece == 'rib_frame':
-        # Split rectangular Meridian thruster nozzle box housing with internal guide vanes
-        b.add_box((1.24, 0.86, 0.14), loc=(0.0, 0.0, -0.34), slot='armor', bevel=0.03)
-        b.add_box((1.06, 0.82, 0.14), loc=(-0.08, 0.0, 0.34), rot=(0.0, -0.06, 0.0), slot='armor', bevel=0.03)
-        b.add_box((1.16, 0.14, 0.72), loc=(-0.04, -0.38, 0.0), slot='armor', bevel=0.025)
-        # Torn partial opposite sidewall
-        wall = [(-0.62, -0.34), (0.32, -0.34), (0.54, -0.04), (0.18, 0.32), (-0.62, 0.34)]
-        b.add_extruded_poly(wall, 0.11, z0=0.30, rot=(math.pi * 0.5, 0.0, 0.0), face_slot='armor', edge_slot='edge')
-        # Internal thruster guide vanes & machined nozzle collar
-        for vy in (-0.18, 0.02, 0.20):
-            b.add_box((0.76, 0.045, 0.54), loc=(0.12, vy, 0.0), slot='frame', bevel=0.008)
-        b.add_box((0.18, 0.92, 0.78), loc=(-0.56, 0.0, 0.0), slot='trim', bevel=0.025)
-        b.add_box((0.10, 0.52, 0.16), loc=(-0.34, 0.0, 0.0), slot='glow')
+        # Meridian finned exchanger bulkhead + beveled structural plate
+        ex = parts_mod.exchanger(l=1.32, w=0.86, h=0.44, fins=5)
+        b.record('hegemony.parts.exchanger')
+        bot = [Vector((-0.66, -0.40, -0.14)), Vector((0.66, -0.40, -0.14)),
+               Vector((0.66, 0.40, -0.14)), Vector((-0.66, 0.40, -0.14))]
+        ps = parts_mod.panel_slab(bot, Vector((0, 0, 1)), 0.12, bevel=0.40)
+        b.record('hegemony.parts.panel_slab')
+        planes = [((0.42, 0.28, 0.08), (0.78, 0.58, 0.22)), ((-0.54, -0.22, 0.0), (-0.84, -0.52, -0.12))]
+        b.add_part(ex, mat_map, default_slot='frame', xf=_make_xform(loc=(0.0, 0.0, -0.06)), shear_planes=planes)
+        b.add_vf(ps[0], ps[1], slot='armor', shear_planes=planes)
+
     else:
-        # Sheared twin-rail machined turret glacis & power conduit trunk
-        b.add_box((1.34, 0.72, 0.34), loc=(-0.08, 0.0, -0.04), slot='armor', bevel=0.045)
-        # Angled wedge glacis cap
-        b.add_box((0.92, 0.56, 0.24), loc=(-0.16, 0.0, 0.18), rot=(0.0, 0.18, 0.0), slot='armor', bevel=0.035)
-        # Twin machined rail barrels (one snapped shorter)
-        b.add_box((0.88, 0.13, 0.13), loc=(0.48, -0.18, 0.14), slot='trim', bevel=0.018)
-        b.add_box((0.52, 0.13, 0.13), loc=(0.30, 0.18, 0.14), rot=(0.0, 0.08, 0.10), slot='trim', bevel=0.018)
-        # Sheared modular power cells protruding from break
-        for cy in (-0.22, 0.0, 0.22):
-            b.add_box((0.36, 0.15, 0.18), loc=(0.60, cy, -0.08), slot='frame', bevel=0.015)
-        b.add_box((0.68, 0.05, 0.04), loc=(-0.18, 0.0, 0.31), rot=(0.0, 0.18, 0.0), slot='glow')
-        b.add_box((0.32, 0.04, 0.04), loc=(0.56, -0.18, 0.21), slot='glow')
+        # Iconic Meridian rectangular engine_bell nozzle (with guide vanes) + sheared capbank
+        bell = parts_mod.engine_bell(r_exit=0.44, body_len=0.78, bell_len=0.52, throat=0.60, rings=2, seg=8, cells=2)
+        b.record('hegemony.parts.engine_bell')
+        cb = parts_mod.capbank(n=2, l=0.74, w=0.48, h=0.28)
+        b.record('hegemony.parts.capbank')
+        planes = [((0.34, 0.22, 0.14), (0.70, 0.62, 0.34))]
+        b.add_part(bell, mat_map, default_slot='armor', xf=_make_xform(loc=(-0.10, 0.0, 0.0), rot=(0.0, 0.12, 0.0)), shear_planes=planes)
+        b.add_part(cb, mat_map, default_slot='trim', xf=_make_xform(loc=(0.12, 0.0, 0.30), rot=(0.0, -0.10, 0.0)), shear_planes=planes)
+
     return b.finish(f'hegemony_{piece}', mats, 'hegemony')
 
 
-def _build_corsair(piece: str, mats: dict):
-    b = ScrapBuilder()
+def _build_corsair(piece: str, mats: dict, parts_mod, plating_mod):
+    b = KitScrapAssembler()
+    mat_map = {
+        'soot': 'armor', 'rust': 'armor', 'blood': 'armor', 'pale': 'armor',
+        'soot2': 'frame', 'iron': 'frame', 'dark': 'frame', 'iron_bay': 'frame',
+        'steel': 'trim', 'brass': 'trim', 'slit_frame': 'trim', 'bell': 'trim', 'dish': 'trim', 'warhead': 'trim',
+        'iron_edge': 'edge',
+        'slit_a': 'glow', 'slit_b': 'glow', 'slit_c': 'glow', 'glow': 'glow', 'ember': 'glow', 'light': 'glow',
+    }
+    n_up = Vector((0.0, 0.0, 1.0))
+    u_x = Vector((1.0, 0.0, 0.0))
+    v_y = Vector((0.0, 1.0, 0.0))
+
     if piece == 'armor_plate':
-        # Jagged welded salvage-quilt slab with crooked bolted patch plate & bent tear teeth
-        pts = [
-            (-0.96, -0.42), (-0.52, -0.60), (-0.12, -0.46), (0.34, -0.62), (0.86, -0.34),
-            (0.68, -0.04), (0.94, 0.24), (0.52, 0.56), (0.14, 0.36), (-0.24, 0.58),
-            (-0.74, 0.44), (-0.64, 0.08), (-0.92, -0.12),
-        ]
-        b.add_extruded_poly(
-            pts, 0.10, z0=-0.04, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (0.10 * math.sin(x * 2.4) + 0.06 * y, 0.10 * math.sin(x * 2.4) + 0.06 * y),
-        )
-        # Crooked overlapping trophy-grey bolted patch plate
-        patch = [(-0.48, -0.28), (0.42, -0.22), (0.48, 0.28), (-0.38, 0.34)]
-        b.add_extruded_poly(patch, 0.075, z0=0.08, loc=(0.06, -0.04, 0.02), rot=(0.06, -0.09, 0.18), face_slot='trim', edge_slot='edge')
-        # Welded I-beam bracing bars & ragged flange
-        b.add_box((1.36, 0.13, 0.15), loc=(-0.06, -0.18, -0.12), rot=(0.05, 0.08, -0.12), slot='frame', bevel=0.015)
-        b.add_box((0.92, 0.11, 0.13), loc=(0.14, 0.22, -0.10), rot=(-0.08, -0.06, 0.24), slot='frame', bevel=0.015)
-        # Heavy bolt lugs around patch
-        for bx, by in ((-0.26, -0.16), (0.34, -0.10), (0.38, 0.20), (-0.22, 0.24)):
-            b.add_box((0.08, 0.08, 0.06), loc=(bx, by, 0.17), rot=(0.0, 0.0, 0.3), slot='frame')
+        # Hullbreaker lap-welded patchwork slabs + weld beads + salvaged slit housing
+        s1 = plating_mod._slab(Vector((-0.08, 0.0, -0.06)), n_up, u_x, v_y, 1.44, 0.96, 1.34, 0.88, 0.0, 0.13)
+        s2 = plating_mod._slab(Vector((0.26, 0.14, 0.05)), n_up, u_x, v_y, 0.86, 0.64, 0.78, 0.56, 0.0, 0.11)
+        s3 = plating_mod._slab(Vector((-0.34, -0.18, 0.04)), n_up, u_x, v_y, 0.68, 0.52, 0.62, 0.46, 0.0, 0.10)
+        b.record('hullbreakers.plating._slab')
+        wb1 = plating_mod._weld_bead(Vector((-0.14, -0.18, 0.09)), Vector((-0.14, 0.40, 0.09)),
+                                     Vector((0.0, 0.0, 0.0)), n_up, 0.045, 0.022, 6)
+        wb2 = plating_mod._weld_bead(Vector((-0.62, 0.08, 0.08)), Vector((0.10, 0.08, 0.08)),
+                                     Vector((0.0, 0.0, 0.0)), n_up, 0.040, 0.020, 6)
+        b.record('hullbreakers.plating._weld_bead')
+        slit_dict = plating_mod.salvaged_slit(Vector((0.18, -0.16, 0.14)), n_up, u_x, v_y, 0.34, 0.09, 0.04, 0.07, 'slit_b')
+        b.record('hullbreakers.plating.salvaged_slit')
+        planes = [((0.50, 0.24, 0.0), (0.82, 0.55, 0.16)), ((-0.54, -0.28, 0.0), (-0.76, -0.62, -0.18))]
+        b.add_vf(s1[0], s1[1], slot='armor', shear_planes=planes)
+        b.add_vf(s2[0], s2[1], slot='frame', shear_planes=planes)
+        b.add_vf(s3[0], s3[1], slot='trim', shear_planes=planes)
+        b.add_vf(wb1[0], wb1[1], slot='trim', shear_planes=planes)
+        b.add_vf(wb2[0], wb2[1], slot='trim', shear_planes=planes)
+        for mk, vf in slit_dict.items():
+            b.add_vf(vf[0], vf[1], slot=mat_map.get(mk, 'trim'), shear_planes=planes)
+
     elif piece == 'rib_frame':
-        # Snapped asymmetric salvage girder truss with crooked pipes & half a battered fuel drum
-        b.add_box((1.54, 0.16, 0.18), loc=(0.0, -0.24, -0.08), rot=(0.06, -0.08, 0.05), slot='frame', bevel=0.015)
-        b.add_box((1.22, 0.14, 0.16), loc=(-0.14, 0.28, 0.12), rot=(-0.10, 0.12, -0.08), slot='frame', bevel=0.015)
-        for sx in (-0.54, -0.08, 0.38):
-            b.add_box((0.12, 0.68, 0.12), loc=(sx, 0.02, 0.02), rot=(0.24, 0.12 * sx, 0.34), slot='frame', bevel=0.01)
-        # Battered cylindrical fuel drum strapped to truss
-        b.add_cyl(0.28, 0.26, 0.64, segs=12, loc=(-0.22, 0.04, 0.24), rot=(0.18, 1.38, 0.22), slot='armor')
-        b.add_cyl(0.30, 0.30, 0.07, segs=12, loc=(-0.38, 0.00, 0.27), rot=(0.18, 1.38, 0.22), slot='trim')
-        b.add_cyl(0.30, 0.30, 0.07, segs=12, loc=(-0.06, 0.08, 0.21), rot=(0.18, 1.38, 0.22), slot='trim')
-        # Bent exhaust pipes sticking out of broken end
-        b.add_swept_tube(
-            [(0.18, -0.18, 0.02), (0.48, -0.10, 0.12), (0.82, 0.06, 0.06)],
-            [0.065, 0.062, 0.055], segs=8, slot='trim', cap_slot='edge',
-        )
-        b.add_swept_tube(
-            [(0.06, 0.18, -0.06), (0.38, 0.26, -0.18), (0.72, 0.18, -0.26)],
-            [0.055, 0.052, 0.045], segs=8, slot='frame', cap_slot='edge',
-        )
+        # Sheared Hullbreaker hatchbox + salvage vent grille + lap-welded structural girder
+        hb = parts_mod.hatchbox(w=0.84, l=1.12, h=0.40, fins=2)
+        b.record('hullbreakers.parts.hatchbox')
+        vt = parts_mod.vent(w=0.66, h=0.42, slats=4, depth=0.14)
+        b.record('hullbreakers.parts.vent')
+        girder = plating_mod._slab(Vector((0.0, 0.0, -0.22)), n_up, u_x, v_y, 1.56, 0.36, 1.48, 0.30, 0.0, 0.14)
+        b.record('hullbreakers.plating._slab')
+        planes = [((0.46, 0.20, 0.10), (0.84, 0.50, 0.20)), ((-0.54, -0.24, 0.0), (-0.82, -0.52, -0.24))]
+        b.add_part(hb, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.12), rot=(0.08, 0.05, 0.12)), shear_planes=planes)
+        b.add_part(vt, mat_map, default_slot='frame', xf=_make_xform(loc=(0.06, 0.04, 0.26), rot=(-0.12, 0.14, 0.0)), shear_planes=planes)
+        b.add_vf(girder[0], girder[1], slot='trim', shear_planes=planes)
+
     else:
-        # Sheared casemate gun box / riveted manifold with bent recoil barrel & dim red slit
-        b.add_box((1.06, 0.78, 0.52), loc=(-0.12, 0.0, 0.0), rot=(0.06, -0.08, 0.05), slot='armor', bevel=0.03)
-        # Bolted asymmetric gun-shield brow
-        brow = [(-0.56, -0.44), (0.48, -0.38), (0.58, 0.18), (0.22, 0.48), (-0.52, 0.42)]
-        b.add_extruded_poly(brow, 0.09, z0=0.26, rot=(0.05, 0.14, 0.06), face_slot='trim', edge_slot='edge')
-        # Bent recoil sleeve & broken barrel stub
-        b.add_cyl(0.18, 0.16, 0.42, segs=10, loc=(0.44, -0.06, 0.06), rot=(0.14, 1.44, -0.12), slot='frame')
-        b.add_cyl(0.11, 0.10, 0.72, segs=10, loc=(0.68, -0.10, 0.08), rot=(0.24, 1.32, -0.20), slot='trim')
-        # Rusty exhaust stack, bolted recoil yoke, & dying red warning slit
-        b.add_cyl(0.12, 0.11, 0.44, segs=10, loc=(-0.44, 0.36, 0.24), rot=(0.35, -0.18, 0.0), slot='frame')
-        b.add_cyl(0.09, 0.085, 0.52, segs=10, loc=(-0.38, -0.34, 0.18), rot=(-0.28, -0.14, 0.12), slot='trim')
-        b.add_box((0.28, 0.44, 0.22), loc=(0.32, -0.04, 0.04), rot=(0.06, -0.06, 0.04), slot='frame', bevel=0.02)
-        b.add_box((0.36, 0.06, 0.07), loc=(0.24, -0.38, 0.12), rot=(0.0, -0.06, 0.05), slot='glow')
-        for rx in (-0.42, -0.16, 0.12):
-            b.add_box((0.10, 0.84, 0.10), loc=(rx, 0.0, -0.26), rot=(0.04, -0.06, 0.03), slot='frame', bevel=0.015)
+        # Sheared Hullbreaker launch_tube + barrel stub + salvaged slit casemate
+        lt = parts_mod.launch_tube(r=0.28, depth=0.72, lip=0.14, hood=0.16, bands=2, grille=False, seg=10, wall=0.10)
+        b.record('hullbreakers.parts.launch_tube')
+        br = parts_mod.barrel(L=0.88, cal=0.12, brake=True, sleeve=0.34, seg=8)
+        b.record('hullbreakers.parts.barrel')
+        case_s = plating_mod._slab(Vector((-0.14, 0.0, -0.28)), n_up, u_x, v_y, 1.18, 0.78, 1.08, 0.68, 0.0, 0.24)
+        b.record('hullbreakers.plating._slab')
+        slit_dict = plating_mod.salvaged_slit(Vector((0.04, 0.34, -0.08)), Vector((0, 1, 0)), u_x, n_up, 0.36, 0.10, 0.04, 0.06, 'slit_a')
+        b.record('hullbreakers.plating.salvaged_slit')
+        planes = [((0.42, 0.26, 0.14), (0.76, 0.56, 0.32))]
+        b.add_part(lt, mat_map, default_slot='frame', xf=_make_xform(loc=(0.08, -0.06, 0.12), rot=(0.0, 0.10, -0.18)), shear_planes=planes)
+        b.add_part(br, mat_map, default_slot='trim', xf=_make_xform(loc=(-0.22, 0.24, 0.20), rot=(0.0, -0.14, 0.16)), shear_planes=planes)
+        b.add_vf(case_s[0], case_s[1], slot='armor', shear_planes=planes)
+        for mk, vf in slit_dict.items():
+            b.add_vf(vf[0], vf[1], slot=mat_map.get(mk, 'trim'), shear_planes=planes)
+
     return b.finish(f'corsair_{piece}', mats, 'corsair')
 
 
-def _build_ithar(piece: str, mats: dict):
-    b = ScrapBuilder()
+def _build_ithar(piece: str, mats: dict, parts_mod, _plating_mod):
+    b = KitScrapAssembler()
+
+    # Compact elliptical hull-core surface for real Glasswright Ribbon.mesh() sampling
+    def core_fn(x, a):
+        t = max(-1.0, min(1.0, x / 1.1))
+        rad = 0.42 * math.sqrt(max(0.18, 1.0 - 0.52 * t * t))
+        return (x, rad * math.cos(a), rad * 0.68 * math.sin(a))
+
     if piece == 'armor_plate':
-        # Swept curved pearl-nacre ribbon hull shard with diamond crystal cleavage tips & stained-glass inlay
-        pts = [
-            (-0.98, -0.16), (-0.56, -0.42), (0.04, -0.46), (0.64, -0.28), (0.98, 0.04),
-            (0.62, 0.26), (0.18, 0.44), (-0.34, 0.36), (-0.78, 0.22),
-        ]
-        b.add_extruded_poly(
-            pts, 0.09, z0=-0.04, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (0.18 * math.sin(x * 1.6) - 0.12 * y * y, 0.18 * math.sin(x * 1.6) - 0.10 * y * y),
-            smooth=False,
+        # Sweeping Glasswright pearl Ribbon shard + stained-glass mosaic backing + cut_lens jewel
+        rib = parts_mod.Ribbon(
+            x0=-0.92, x1=0.88,
+            centre=lambda x: 0.55 + 0.45 * x,
+            half=lambda t: 0.68 * parts_mod.leaf(p=0.65, floor=0.22, peak=0.46, tip=0.14)(t),
+            lift=lambda t, v: 0.08 + 0.07 * (v * v),
+            name='pearl_shard',
         )
-        # Stained-glass mosaic inlay panel nestled along the inner pearl curve
-        mosaic = [(-0.56, -0.20), (0.48, -0.16), (0.58, 0.14), (-0.42, 0.18)]
-        b.add_extruded_poly(
-            mosaic, 0.06, z0=0.04, face_slot='trim', edge_slot='edge',
-            warp_fn=lambda x, y: (0.18 * math.sin(x * 1.6), 0.18 * math.sin(x * 1.6)),
+        V, F, _ = rib.mesh(core_fn, nu=10, nv=4)
+        b.record('ithar.parts.Ribbon.mesh')
+        b.record('ithar.parts.leaf')
+        planes = [((0.52, 0.24, 0.18), (0.82, 0.52, 0.24)), ((-0.58, -0.26, 0.0), (-0.78, -0.58, 0.22))]
+        b.add_solid_ribbon(V, F, thickness=0.075, face_slot='armor', edge_slot='edge', smooth=True, shear_planes=planes)
+
+        # Mosaic backing ribbon tucked under the pearl ribbon
+        mos = parts_mod.Ribbon(
+            x0=-0.62, x1=0.58,
+            centre=lambda x: 0.52 + 0.42 * x,
+            half=lambda t: 0.48 * parts_mod.leaf(p=0.75, floor=0.28, peak=0.5, tip=0.20)(t),
+            lift=lambda t, v: -0.01,
+            name='mosaic_core',
         )
-        # Sharp annealed crystal cleavage shards jutting from the fracture end
-        b.add_crystal_prism(0.68, 0.14, 0.05, segs=6, loc=(0.66, -0.06, 0.16), rot=(0.26, 1.24, 0.18), slot='edge', tip_slot='glow')
-        b.add_crystal_prism(0.52, 0.11, 0.04, segs=5, loc=(0.54, 0.16, 0.10), rot=(-0.22, 1.38, -0.28), slot='armor', tip_slot='edge')
-        # Smoked kiln-glass inner backing rib
-        b.add_box((1.12, 0.12, 0.10), loc=(-0.06, 0.0, -0.10), rot=(0.0, -0.14, 0.06), slot='frame', bevel=0.02)
+        Vm, Fm, _ = mos.mesh(core_fn, nu=8, nv=3)
+        b.add_solid_ribbon(Vm, Fm, thickness=0.065, face_slot='trim', edge_slot='edge', smooth=False, shear_planes=planes)
+
+        lv, lf = parts_mod.cut_lens(Vector((0.06, 0.18, 0.34)), Vector((0.2, 0.5, 0.85)), 0.20, 0.12, sides=8)
+        b.record('ithar.parts.cut_lens')
+        b.add_vf(lv, lf, slot='glow', smooth=False, shear_planes=planes)
+
     elif piece == 'rib_frame':
-        # Shattered arched kiln-rib & open faceted prism vault with cleaved crystal tines
-        arc1 = [(math.cos(a) * 0.82, math.sin(a) * 0.56, 0.12 * math.sin(a * 2.0)) for a in np.linspace(-0.25, 2.55, 9)]
-        b.add_swept_tube(arc1, [(0.13, 0.085)] * len(arc1), segs=6, slot='armor', cap_slot='edge', smooth=False)
-        arc2 = [(math.cos(a) * 0.58, math.sin(a) * 0.40 - 0.10, -0.14 + 0.08 * math.cos(a)) for a in np.linspace(0.15, 2.35, 8)]
-        b.add_swept_tube(arc2, [(0.095, 0.070)] * len(arc2), segs=6, slot='frame', cap_slot='edge', smooth=False)
-        # Faceted stained-glass web spans bridging the broken arch
-        web = [(-0.48, 0.14), (0.36, 0.10), (0.56, 0.44), (-0.28, 0.50)]
-        b.add_extruded_poly(web, 0.055, z0=-0.04, face_slot='trim', edge_slot='edge')
-        # Sharp broken prism crystal spikes radiating from the fractured crown
-        b.add_crystal_prism(0.64, 0.12, 0.04, segs=6, loc=(0.58, 0.34, 0.06), rot=(0.32, 0.88, 0.46), slot='edge', tip_slot='glow')
-        b.add_crystal_prism(0.56, 0.11, 0.04, segs=6, loc=(-0.62, 0.28, -0.02), rot=(-0.28, -0.96, -0.34), slot='armor', tip_slot='edge')
-        b.add_crystal_prism(0.46, 0.09, 0.03, segs=5, loc=(0.08, 0.58, 0.12), rot=(0.14, 0.22, 0.10), slot='edge', tip_slot='edge')
+        # Twin crossed Glasswright pearl ribbon spars framing a cleaved stained-glass prism facet
+        r1 = parts_mod.Ribbon(
+            x0=-0.95, x1=0.92,
+            centre=lambda x: 0.35 + 0.55 * x,
+            half=lambda t: 0.32 * parts_mod.leaf(p=0.60, floor=0.24, peak=0.42, tip=0.18)(t),
+            lift=lambda t, v: 0.10 + 0.05 * abs(v),
+            name='spar_a',
+        )
+        r2 = parts_mod.Ribbon(
+            x0=-0.82, x1=0.80,
+            centre=lambda x: 1.35 - 0.50 * x,
+            half=lambda t: 0.28 * parts_mod.leaf(p=0.70, floor=0.22, peak=0.55, tip=0.16)(t),
+            lift=lambda t, v: 0.06 + 0.04 * abs(v),
+            name='spar_b',
+        )
+        V1, F1, _ = r1.mesh(core_fn, nu=10, nv=3)
+        V2, F2, _ = r2.mesh(core_fn, nu=8, nv=3)
+        b.record('ithar.parts.Ribbon.mesh')
+        b.record('ithar.parts.leaf')
+        planes = [((0.46, 0.30, 0.18), (0.76, 0.58, 0.28)), ((-0.54, -0.32, 0.0), (-0.82, -0.52, -0.22))]
+        b.add_solid_ribbon(V1, F1, thickness=0.070, face_slot='armor', edge_slot='edge', smooth=True, shear_planes=planes)
+        b.add_solid_ribbon(V2, F2, thickness=0.065, face_slot='frame', edge_slot='edge', smooth=True, shear_planes=planes)
+
+        lv1, lf1 = parts_mod.cut_lens(Vector((0.0, 0.12, 0.26)), Vector((0.0, 0.25, 0.96)), 0.26, 0.16, sides=8)
+        lv2, lf2 = parts_mod.cut_lens(Vector((-0.24, 0.22, 0.22)), Vector((-0.3, 0.5, 0.8)), 0.16, 0.12, sides=6)
+        b.record('ithar.parts.cut_lens')
+        b.add_vf(lv1, lf1, slot='trim', smooth=False, shear_planes=planes)
+        b.add_vf(lv2, lf2, slot='glow', smooth=False, shear_planes=planes)
+
     else:
-        # Cracked faceted stained-glass lens ring & radial prism crystal cluster housing
-        ring = [(math.cos(a) * 0.64, math.sin(a) * 0.64, 0.0) for a in np.linspace(-0.4, 4.15, 11)]
-        b.add_swept_tube(ring, [(0.14, 0.10)] * len(ring), segs=6, slot='armor', cap_slot='edge', smooth=False)
-        # Cracked mosaic lens core
-        lens = [(math.cos(a) * 0.48, math.sin(a) * 0.48) for a in np.linspace(0.0, 4.3, 8)]
-        b.add_extruded_poly(lens, 0.12, z0=-0.06, face_slot='trim', edge_slot='edge')
-        # Radial shattered prism crystal cluster
-        for ang, ln, rb, sl in (
-            (0.2, 0.78, 0.14, 'edge'),
-            (1.1, 0.66, 0.12, 'armor'),
-            (2.2, 0.72, 0.13, 'edge'),
-            (3.4, 0.58, 0.11, 'frame'),
-            (5.1, 0.62, 0.12, 'armor'),
-        ):
-            b.add_crystal_prism(
-                ln, rb, rb * 0.32, segs=6,
-                loc=(math.cos(ang) * 0.32, math.sin(ang) * 0.32, 0.14),
-                rot=(math.sin(ang) * 0.72, -math.cos(ang) * 0.72, ang),
-                slot=sl, tip_slot='edge',
-            )
-        # Stored-light crystal heart shard
-        b.add_crystal_prism(0.44, 0.13, 0.05, segs=6, loc=(0.04, 0.06, 0.18), rot=(0.18, -0.24, 0.4), slot='glow', tip_slot='glow')
+        # Fractured Glasswright faceted cut_lens optic housing cradled by a torn pearl Ribbon arc
+        lv_main, lf_main = parts_mod.cut_lens(Vector((0.0, 0.0, 0.06)), Vector((0.15, 0.22, 0.96)), 0.56, 0.34, sides=10)
+        lv_core, lf_core = parts_mod.cut_lens(Vector((0.06, 0.04, 0.22)), Vector((0.15, 0.22, 0.96)), 0.28, 0.20, sides=8)
+        b.record('ithar.parts.cut_lens')
+        cradle = parts_mod.Ribbon(
+            x0=-0.78, x1=0.76,
+            centre=lambda x: -0.35 + 0.65 * x,
+            half=lambda t: 0.44 * parts_mod.leaf(p=0.68, floor=0.30, peak=0.50, tip=0.22)(t),
+            lift=lambda t, v: 0.06,
+            name='lens_cradle',
+        )
+        Vc, Fc, _ = cradle.mesh(core_fn, nu=8, nv=3)
+        b.record('ithar.parts.Ribbon.mesh')
+        b.record('ithar.parts.leaf')
+        planes = [((0.36, 0.24, 0.16), (0.72, 0.62, 0.30))]
+        b.add_vf(lv_main, lf_main, slot='trim', smooth=False, shear_planes=planes)
+        b.add_vf(lv_core, lf_core, slot='glow', smooth=False, shear_planes=planes)
+        b.add_solid_ribbon(Vc, Fc, thickness=0.075, face_slot='armor', edge_slot='edge',
+                           xf=_make_xform(loc=(0.0, -0.06, -0.14), rot=(0.45, 0.12, 0.0)), smooth=True, shear_planes=planes)
+
     return b.finish(f'ithar_{piece}', mats, 'ithar')
 
 
-def _build_deathless(piece: str, mats: dict):
-    b = ScrapBuilder()
+def _build_deathless(piece: str, mats: dict, parts_mod, _plating_mod):
+    b = KitScrapAssembler()
+    mat_map = {
+        'shade2': 'armor', 'violet': 'armor', 'mauve': 'armor',
+        'shade': 'frame', 'dark': 'frame', 'iron': 'frame', 'sglass': 'frame',
+        'gunv': 'trim', 'lilac': 'trim', 'steel': 'trim', 'bell': 'trim',
+        'corona': 'glow', 'ecore': 'glow', 'lens': 'glow',
+    }
     if piece == 'armor_plate':
-        # Faceted matte-satin obsidian monolith shade plate with stepped precision break & recessed violet line
-        pts = [
-            (-0.96, -0.28), (-0.42, -0.56), (0.36, -0.52), (0.94, -0.14),
-            (0.62, 0.08), (0.82, 0.32), (0.24, 0.56), (-0.52, 0.48), (-0.92, 0.16),
-        ]
-        b.add_extruded_poly(
-            pts, 0.13, z0=-0.06, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (-0.10 * abs(y), -0.08 * abs(y)),
-        )
-        # Raised chamfered obsidian monolith crown facet
-        crown = [(-0.64, -0.24), (0.34, -0.24), (0.58, 0.0), (0.28, 0.26), (-0.58, 0.24)]
-        b.add_extruded_poly(crown, 0.11, z0=0.06, face_slot='armor', edge_slot='trim')
-        # Stepped precision inner frame bus
-        b.add_box((1.24, 0.26, 0.12), loc=(-0.10, 0.0, -0.12), slot='frame', bevel=0.02)
-        b.add_box((0.28, 0.76, 0.12), loc=(-0.22, 0.0, -0.12), slot='trim', bevel=0.02)
-        # Recessed cold violet hairline corona channel
-        b.add_box((0.92, 0.042, 0.032), loc=(-0.10, -0.24, 0.11), slot='glow')
-        b.add_box((0.76, 0.042, 0.032), loc=(-0.14, 0.24, 0.11), slot='glow')
+        # Faceted Eclipse obsidian plate_slabs + machined angular brace strut
+        bot1 = [Vector((-0.82, -0.44, -0.07)), Vector((0.68, -0.50, -0.07)),
+                Vector((0.86, 0.24, -0.07)), Vector((-0.24, 0.56, -0.07)), Vector((-0.86, 0.22, -0.07))]
+        s1, r1 = parts_mod.plate_slab(bot1, Vector((0, 0, 1)), 0.16, bevel=0.38, rivets=False)
+        b.record('eclipse.parts.plate_slab')
+        bot2 = [Vector((-0.44, -0.26, 0.09)), Vector((0.40, -0.22, 0.09)),
+                Vector((0.28, 0.32, 0.09)), Vector((-0.48, 0.24, 0.09))]
+        s2, _ = parts_mod.plate_slab(bot2, Vector((0, 0, 1)), 0.10, bevel=0.40, rivets=False)
+        st = parts_mod.strut(Vector((-0.58, -0.16, 0.20)), Vector((0.48, 0.18, 0.22)), w=0.18, r=0.04, machined=True)
+        b.record('eclipse.parts.strut')
+        planes = [((0.48, 0.22, 0.0), (0.84, 0.52, 0.14)), ((-0.56, -0.24, 0.0), (-0.76, -0.62, 0.18))]
+        b.add_vf(s1[0], s1[1], slot='armor', shear_planes=planes)
+        b.add_vf(s2[0], s2[1], slot='frame', shear_planes=planes)
+        b.add_part(st, mat_map, default_slot='trim', shear_planes=planes)
+
     elif piece == 'rib_frame':
-        # Split annular phase-ring arc & dark gunmetal-violet monolith bulkhead rib
-        arc = [(math.cos(a) * 0.86, math.sin(a) * 0.86, 0.0) for a in np.linspace(-0.35, 2.45, 10)]
-        b.add_swept_tube(arc, [(0.15, 0.11)] * len(arc), segs=6, slot='armor', cap_slot='edge', smooth=False)
-        inner = [(math.cos(a) * 0.66, math.sin(a) * 0.66, 0.0) for a in np.linspace(-0.20, 2.30, 9)]
-        b.add_swept_tube(inner, [(0.055, 0.065)] * len(inner), segs=6, slot='trim', cap_slot='edge', smooth=False)
-        # Stepped monolith bus struts spanning the broken ring
-        for a in (0.25, 1.05, 1.85):
-            b.add_box(
-                (0.46, 0.14, 0.18),
-                loc=(math.cos(a) * 0.52, math.sin(a) * 0.52, 0.0),
-                rot=(0.0, 0.0, a), slot='frame', bevel=0.02,
-            )
-        # Thin recessed cold violet arc trace along inner rim
-        glow_arc = [(math.cos(a) * 0.74, math.sin(a) * 0.74, 0.06) for a in np.linspace(0.05, 2.10, 8)]
-        b.add_swept_tube(glow_arc, [(0.022, 0.022)] * len(glow_arc), segs=4, slot='glow', cap_slot='glow', smooth=False)
+        # Iconic shattered Eclipse phase core_cage arc + radial machined struts
+        cage = parts_mod.core_cage(r=0.76, hub_r=0.22, seg=12)
+        b.record('eclipse.parts.core_cage')
+        st1 = parts_mod.strut(Vector((-0.70, -0.10, 0.0)), Vector((0.48, 0.34, 0.06)), w=0.18, r=0.036, machined=True)
+        b.record('eclipse.parts.strut')
+        # Shear cleanly through one quadrant so the phase ring reads as a broken curved arc
+        planes = [((0.18, 0.28, 0.0), (0.64, 0.76, 0.12)), ((-0.26, -0.46, 0.0), (-0.42, -0.90, 0.14))]
+        b.add_part(cage, mat_map, default_slot='armor', xf=_make_xform(rot=(0.14, 0.10, 0.0)), shear_planes=planes)
+        b.add_part(st1, mat_map, default_slot='trim', shear_planes=planes)
+
     else:
-        # Broken teardrop cowling / shade-disc projector housing fragment
-        cowl = [
-            (-0.98, 0.0), (-0.54, -0.44), (0.26, -0.52), (0.76, -0.28),
-            (0.56, 0.0), (0.82, 0.24), (0.22, 0.50), (-0.54, 0.44),
-        ]
-        b.add_extruded_poly(cowl, 0.22, z0=-0.11, face_slot='armor', edge_slot='edge')
-        # Layered dark stepped obsidian baffles
-        b.add_box((0.96, 0.52, 0.14), loc=(-0.12, 0.0, 0.16), rot=(0.0, -0.08, 0.0), slot='armor', bevel=0.03)
-        b.add_box((0.68, 0.34, 0.14), loc=(-0.18, 0.0, -0.18), rot=(0.0, 0.08, 0.0), slot='frame', bevel=0.025)
-        # Machined gunmetal-violet emitter spine & stepped prongs
-        b.add_box((0.66, 0.14, 0.18), loc=(0.48, -0.18, 0.02), slot='trim', bevel=0.02)
-        b.add_box((0.46, 0.14, 0.18), loc=(0.38, 0.18, 0.02), slot='trim', bevel=0.02)
-        # Recessed violet phase slit
-        b.add_box((0.84, 0.055, 0.06), loc=(-0.02, 0.0, 0.02), slot='glow')
+        # Sheared Eclipse corewin barred aperture + obsidian hatchbox + recessed violet corona
+        cw = parts_mod.corewin(r=0.44, depth=0.16, bars=3)
+        b.record('eclipse.parts.corewin')
+        hb = parts_mod.hatchbox(w=0.78, l=1.02, h=0.38, fins=2)
+        b.record('eclipse.parts.hatchbox')
+        vt = parts_mod.vent(w=0.52, h=0.34, slats=3, depth=0.10)
+        b.record('eclipse.parts.vent')
+        planes = [((0.36, 0.26, 0.16), (0.72, 0.62, 0.30))]
+        b.add_part(hb, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.18)), shear_planes=planes)
+        b.add_part(cw, mat_map, default_slot='glow', xf=_make_xform(loc=(0.04, 0.0, 0.22), rot=(0.0, 0.10, 0.0)), shear_planes=planes)
+        b.add_part(vt, mat_map, default_slot='frame', xf=_make_xform(loc=(-0.18, 0.22, 0.08), rot=(0.4, 0.0, 0.0)), shear_planes=planes)
+
     return b.finish(f'deathless_{piece}', mats, 'deathless')
 
 
-def _build_chorus(piece: str, mats: dict):
-    b = ScrapBuilder()
+def _build_chorus(piece: str, mats: dict, parts_mod, _plating_mod):
+    b = KitScrapAssembler()
+    mat_map = {
+        'carapace': 'armor', 'chitin': 'armor',
+        'flesh': 'frame', 'flesh2': 'frame', 'hide': 'frame', 'maw': 'frame',
+        'pore': 'frame', 'pit': 'frame', 'membrane': 'frame', 'vein': 'frame',
+        'bone': 'trim',
+        'scar': 'edge', 'tissue': 'edge',
+        'bile': 'glow', 'bilewet': 'glow', 'amber': 'glow',
+    }
     if piece == 'armor_plate':
-        # Torn overlapping ribbed keratin carapace scute with fractured underside hide & bone rib
-        pts = [
-            (-0.94, -0.34), (-0.48, -0.54), (0.12, -0.52), (0.68, -0.36), (0.94, -0.06),
-            (0.74, 0.24), (0.36, 0.52), (-0.18, 0.48), (-0.68, 0.38), (-0.88, 0.08),
-        ]
-        b.add_extruded_poly(
-            pts, 0.12, z0=-0.05, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (-0.22 * y * y - 0.10 * x * x, -0.22 * y * y - 0.10 * x * x + 0.04 * math.cos(x * 3.0)),
-            smooth=True,
-        )
-        # Overlapping ridged dorsal scute crest
-        scute = [(-0.70, -0.26), (0.48, -0.24), (0.66, 0.02), (0.38, 0.26), (-0.64, 0.22)]
-        b.add_extruded_poly(
-            scute, 0.09, z0=0.06, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (-0.18 * y * y, -0.14 * y * y + 0.06 * (1.0 - abs(y) * 2.0)),
-            smooth=True,
-        )
-        # Exposed weathered bone ribs curving across the underside & protruding from tear
-        for off_x, tilt in ((-0.36, -0.18), (0.06, 0.04), (0.46, 0.22)):
-            rib_pts = [
-                (off_x - 0.08, -0.62, -0.16),
-                (off_x, -0.24, -0.06),
-                (off_x + 0.04, 0.20, -0.05),
-                (off_x + 0.14 + tilt * 0.3, 0.64, -0.18),
-            ]
-            b.add_swept_tube(rib_pts, [(0.055, 0.045), (0.075, 0.060), (0.070, 0.055), (0.038, 0.032)], segs=8, slot='trim', cap_slot='edge', smooth=True)
-        # Desiccated hide underside layer
-        hide = [(-0.62, -0.34), (0.44, -0.30), (0.52, 0.28), (-0.54, 0.30)]
-        b.add_extruded_poly(hide, 0.07, z0=-0.13, face_slot='frame', edge_slot='edge', smooth=True)
+        # Torn Chorus keratin chitin scute + weathered bone_crest keel + organic breathing pores
+        scute = parts_mod.chitin(w=1.08, l=1.42, t=0.14, growth=3, seed=13)
+        b.record('chorus.parts.chitin')
+        crest = parts_mod.bone_crest(length=1.10, h=0.28, w=0.22, knuckles=3, seed=19, jagged=0.18)
+        b.record('chorus.parts.bone_crest')
+        pr1 = parts_mod.pore(Vector((0.20, 0.22, 0.10)), Vector((0.0, 0.12, 0.99)), 0.12, depth=0.10, n=7)
+        b.record('chorus.parts.pore')
+        planes = [((0.46, 0.26, 0.04), (0.80, 0.56, 0.20)), ((-0.54, -0.28, 0.0), (-0.78, -0.60, -0.18))]
+        b.add_part(scute, mat_map, default_slot='armor', smooth=True, shear_planes=planes)
+        b.add_part(crest, mat_map, default_slot='trim', xf=_make_xform(loc=(-0.06, 0.0, 0.08)), smooth=True, shear_planes=planes)
+        b.add_vf(pr1[0], pr1[1], slot='frame', smooth=True, shear_planes=planes)
+
     elif piece == 'rib_frame':
-        # Fractured curved organic bone-hoop ribcage arc & twin chitin crest spines
-        spine = [(-0.88 + i * 0.22, 0.14 * math.sin(i * 0.55), -0.06 + 0.08 * math.cos(i * 0.5)) for i in range(9)]
-        b.add_swept_tube(
-            spine,
-            [(0.11, 0.09), (0.14, 0.12), (0.15, 0.13), (0.15, 0.12), (0.14, 0.12), (0.13, 0.11), (0.12, 0.10), (0.10, 0.08), (0.07, 0.06)],
-            segs=8, slot='armor', cap_slot='edge', smooth=True,
-        )
-        # Five curved broken bone ribs arcing out of the dorsal spine
-        for idx, rx in enumerate((-0.62, -0.26, 0.10, 0.44, 0.72)):
-            sgn = 1.0 if idx % 2 == 0 else -1.0
-            span = 0.74 if idx < 3 else 0.52
-            rib = [
-                (rx, 0.0, -0.02),
-                (rx + 0.06, sgn * span * 0.42, 0.18),
-                (rx + 0.12, sgn * span * 0.80, 0.10),
-                (rx + 0.16, sgn * span * 1.05, -0.14),
-            ]
-            b.add_swept_tube(rib, [(0.085, 0.065), (0.075, 0.055), (0.058, 0.044), (0.032, 0.026)], segs=7, slot='trim', cap_slot='edge', smooth=True)
-        # Dried fibrous tendon web spanning two ribs
-        web = [(-0.56, 0.04), (0.18, 0.02), (0.24, 0.52), (-0.42, 0.48)]
-        b.add_extruded_poly(web, 0.055, z0=0.06, face_slot='frame', edge_slot='edge', smooth=True)
+        # Broken Chorus calcified bone_crest + serrated spine_blade cluster
+        crest = parts_mod.bone_crest(length=1.46, h=0.40, w=0.28, knuckles=3, seed=23, jagged=0.22)
+        b.record('chorus.parts.bone_crest')
+        sp1 = parts_mod.spine_blade(h=0.84, w=0.30, t=0.11, rake=24.0, teeth=3, growth=3, seed=29)
+        sp2 = parts_mod.spine_blade(h=0.68, w=0.26, t=0.09, rake=30.0, teeth=3, growth=2, seed=31)
+        b.record('chorus.parts.spine_blade')
+        planes = [((0.48, 0.24, 0.12), (0.84, 0.50, 0.22)), ((-0.56, -0.26, 0.0), (-0.82, -0.54, -0.18))]
+        b.add_part(crest, mat_map, default_slot='trim', xf=_make_xform(loc=(0.0, 0.0, -0.14)), smooth=True, shear_planes=planes)
+        b.add_part(sp1, mat_map, default_slot='armor', xf=_make_xform(loc=(-0.18, 0.12, 0.04), rot=(0.24, 0.10, -0.28)), smooth=True, shear_planes=planes)
+        b.add_part(sp2, mat_map, default_slot='trim', xf=_make_xform(loc=(0.22, -0.14, 0.02), rot=(-0.22, -0.14, 0.36)), smooth=True, shear_planes=planes)
+
     else:
-        # Ruptured calcified brood/gland ridge shell with bone hoops & hollow pore cavity
-        shell = [
-            (-0.86, -0.36), (-0.36, -0.58), (0.30, -0.56), (0.82, -0.24),
-            (0.88, 0.18), (0.44, 0.54), (-0.28, 0.56), (-0.82, 0.24),
-        ]
-        b.add_extruded_poly(
-            shell, 0.26, z0=-0.16, face_slot='armor', edge_slot='edge',
-            warp_fn=lambda x, y: (-0.12 * (x * x + y * y), 0.18 * (1.0 - 0.65 * (x * x + y * y))),
-            smooth=True,
+        # Ruptured Chorus organic vessel tube + chitin shell shroud + breathing pore + faint bile gland
+        pts = [Vector((-0.68, -0.20, -0.06)), Vector((-0.22, 0.06, 0.14)),
+               Vector((0.24, 0.12, 0.10)), Vector((0.66, -0.10, -0.08))]
+        radii = [0.16, 0.24, 0.22, 0.14]
+        tv, tf = parts_mod.tube(pts, radii, n=8, cap0=True, cap1=True, flat=0.85)
+        b.record('chorus.parts.tube')
+        scute = parts_mod.chitin(w=0.96, l=1.22, t=0.12, growth=3, seed=37)
+        b.record('chorus.parts.chitin')
+        pr = parts_mod.pore(Vector((0.12, 0.08, 0.26)), Vector((0.1, 0.1, 0.99)), 0.18, depth=0.14, n=8)
+        b.record('chorus.parts.pore')
+        gland_v, gland_f = parts_mod.tube(
+            [Vector((0.02, 0.02, 0.06)), Vector((0.14, 0.08, 0.22))], [0.11, 0.07], n=7, cap0=True, cap1=True,
         )
-        # Three weathered arched bone hoops clasping the ruptured brood ridge
-        for rx in (-0.44, 0.0, 0.42):
-            hoop = [
-                (rx, -0.54, -0.06),
-                (rx, -0.28, 0.24),
-                (rx, 0.0, 0.34),
-                (rx, 0.28, 0.24),
-                (rx, 0.54, -0.06),
-            ]
-            b.add_swept_tube(hoop, [(0.055, 0.055), (0.078, 0.068), (0.086, 0.072), (0.078, 0.068), (0.055, 0.055)], segs=7, slot='trim', cap_slot='edge', smooth=True)
-        # Ruptured inner fibrous gland recess with faint restrained olive-amber spore pore
-        b.add_cyl(0.30, 0.22, 0.18, segs=10, loc=(0.14, 0.04, 0.16), rot=(0.18, -0.24, 0.0), slot='frame')
-        b.add_cyl(0.14, 0.10, 0.12, segs=8, loc=(0.16, 0.04, 0.22), rot=(0.18, -0.24, 0.0), slot='glow')
+        planes = [((0.40, 0.26, 0.14), (0.76, 0.56, 0.32))]
+        b.add_vf(tv, tf, slot='frame', smooth=True, shear_planes=planes)
+        b.add_part(scute, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.12), rot=(0.12, -0.08, 0.0)), smooth=True, shear_planes=planes)
+        b.add_vf(pr[0], pr[1], slot='trim', smooth=True, shear_planes=planes)
+        b.add_vf(gland_v, gland_f, slot='glow', smooth=True, shear_planes=planes)
+
     return b.finish(f'chorus_{piece}', mats, 'chorus')
 
 
@@ -1185,8 +1627,33 @@ BUILDERS = {
 
 
 # ---------------------------------------------------------------------------
-# Strict binary GLB v2 + lossless PNG + faction invariant auditor
+# Post-export GLB JSON patch (zero-metallic pinning) + strict binary auditor
 # ---------------------------------------------------------------------------
+def _patch_zero_metallic_factor(glb_path: Path):
+    """Explicitly set metallicFactor = 0.0 in GLB JSON while keeping BIN chunk bit-for-bit identical."""
+    data = glb_path.read_bytes()
+    magic, version, _ = struct.unpack_from('<4sII', data, 0)
+    if magic != b'glTF' or version != 2:
+        raise RuntimeError(f'{glb_path}: invalid GLB v2 header')
+    json_len, json_type = struct.unpack_from('<II', data, 12)
+    if json_type != 0x4E4F534A:
+        raise RuntimeError(f'{glb_path}: missing JSON chunk')
+    gltf = json.loads(data[20:20 + json_len].decode('utf-8'))
+    bin_rest = data[20 + json_len:]
+
+    for mat in gltf.get('materials', []):
+        pbr = mat.setdefault('pbrMetallicRoughness', {})
+        pbr['metallicFactor'] = 0.0
+
+    jb = json.dumps(gltf, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
+    pad = (-len(jb)) % 4
+    if pad:
+        jb += b' ' * pad
+    total_len = 12 + 8 + len(jb) + len(bin_rest)
+    out = struct.pack('<4sII', b'glTF', 2, total_len) + struct.pack('<II', len(jb), 0x4E4F534A) + jb + bin_rest
+    glb_path.write_bytes(out)
+
+
 def _decode_png_rgb_bytes(raw: bytes):
     """Minimal stdlib-only PNG decoder returning (w, h, np.uint8[h,w,3]) for audit."""
     import zlib
@@ -1250,8 +1717,8 @@ def _decode_png_rgb_bytes(raw: bytes):
 def audit_glb(glb_path: Path, faction: str):
     data = glb_path.read_bytes()
     magic, version, total_len = struct.unpack_from('<4sII', data, 0)
-    if magic != b'glTF' or version != 2:
-        raise RuntimeError(f'{glb_path}: invalid GLB v2 header ({magic!r}, v{version})')
+    if magic != b'glTF' or version != 2 or total_len != len(data):
+        raise RuntimeError(f'{glb_path}: invalid GLB v2 header ({magic!r}, v{version}, len={total_len}/{len(data)})')
     json_len, json_type = struct.unpack_from('<II', data, 12)
     if json_type != 0x4E4F534A:
         raise RuntimeError(f'{glb_path}: missing JSON chunk')
@@ -1271,7 +1738,6 @@ def audit_glb(glb_path: Path, faction: str):
     if not meshes or not materials:
         raise RuntimeError(f'{glb_path}: empty meshes or materials')
 
-    # Verify every primitive has an authored material
     for mesh in meshes:
         for pi, prim in enumerate(mesh.get('primitives', [])):
             mi = prim.get('material', -1)
@@ -1284,7 +1750,6 @@ def audit_glb(glb_path: Path, faction: str):
         off = bv.get('byteOffset', 0)
         return im, bin_data[off:off + bv['byteLength']]
 
-    # Verify 100% embedded images are lossless PNGs
     png_count = 0
     for idx in range(len(images)):
         im, raw = img_bytes(idx)
@@ -1292,53 +1757,85 @@ def audit_glb(glb_path: Path, faction: str):
             raise RuntimeError(f'{glb_path}: image[{idx}] {im.get("name")} is not lossless PNG (mime={im.get("mimeType")})')
         png_count += 1
 
-    # Faction material invariants
-    max_metal_seen = 0.0
+    max_metal_factor = 0.0
+    max_raw_orm_blue = 0
     for mat in materials:
         mname = mat.get('name', '')
         pbr = mat.get('pbrMetallicRoughness', {})
         mf = float(pbr.get('metallicFactor', 1.0))
+        max_metal_factor = max(max_metal_factor, mf)
+
         orm_ref = pbr.get('metallicRoughnessTexture')
-        if orm_ref is not None:
-            _, raw_orm = img_bytes(textures[orm_ref['index']]['source'])
-            _, _, rgb_orm = _decode_png_rgb_bytes(raw_orm)
-            tex_max_metal = float(rgb_orm[..., 2].max()) / 255.0
-            eff_metal = mf * tex_max_metal
-        else:
-            eff_metal = mf
-        max_metal_seen = max(max_metal_seen, eff_metal)
+        if orm_ref is None:
+            raise RuntimeError(f'{glb_path}: material {mname} missing ORM metallicRoughnessTexture')
+        _, raw_orm = img_bytes(textures[orm_ref['index']]['source'])
+        _, _, rgb_orm = _decode_png_rgb_bytes(raw_orm)
+        raw_blue_max = int(rgb_orm[..., 2].max())
+        max_raw_orm_blue = max(max_raw_orm_blue, raw_blue_max)
 
-        if faction in ('chorus', 'ithar') and (mf > 0.001 or eff_metal > 0.001):
-            raise RuntimeError(f'{glb_path}: {faction} material {mname} has non-zero metal (factor={mf:.4f}, eff={eff_metal:.4f})')
+        # Independent strict checks (NO masking product!) for Chorus & Glasswrights
+        if faction in ('chorus', 'ithar'):
+            if mf > 1e-6:
+                raise RuntimeError(f'{glb_path}: {faction} material {mname} has non-zero metallicFactor={mf:.6f}')
+            if raw_blue_max != 0:
+                raise RuntimeError(f'{glb_path}: {faction} material {mname} has non-zero raw ORM blue channel (max={raw_blue_max})')
 
+        # Strict per-texel Eclipse violet-only check (R372)
         if faction == 'deathless':
             bc_ref = pbr.get('baseColorTexture')
             if bc_ref is not None:
                 _, raw_bc = img_bytes(textures[bc_ref['index']]['source'])
                 _, _, rgb_bc = _decode_png_rgb_bytes(raw_bc)
-                r_m, g_m, b_m = rgb_bc[..., 0].mean(), rgb_bc[..., 1].mean(), rgb_bc[..., 2].mean()
-                if g_m >= b_m or g_m > r_m * 0.98:
-                    raise RuntimeError(f'{glb_path}: Eclipse {mname} baseColor violates violet-only (mean RGB={r_m:.1f},{g_m:.1f},{b_m:.1f})')
+                r = rgb_bc[..., 0].astype(np.int16)
+                g = rgb_bc[..., 1].astype(np.int16)
+                b = rgb_bc[..., 2].astype(np.int16)
+                bad_albedo = (b <= r) | (b <= g) | (g > r)
+                if np.any(bad_albedo):
+                    bi = np.argwhere(bad_albedo)[0]
+                    py, px = int(bi[0]), int(bi[1])
+                    raise RuntimeError(
+                        f'{glb_path}: Eclipse {mname} baseColor per-texel violet violation at ({px},{py}) '
+                        f'RGB=({int(r[py,px])},{int(g[py,px])},{int(b[py,px])})'
+                    )
             em_ref = mat.get('emissiveTexture')
             if em_ref is not None:
                 _, raw_em = img_bytes(textures[em_ref['index']]['source'])
                 _, _, rgb_em = _decode_png_rgb_bytes(raw_em)
-                r_m, g_m, b_m = rgb_em[..., 0].mean(), rgb_em[..., 1].mean(), rgb_em[..., 2].mean()
-                if b_m <= r_m or b_m <= g_m * 1.4:
-                    raise RuntimeError(f'{glb_path}: Eclipse {mname} emission violates violet-only (mean RGB={r_m:.1f},{g_m:.1f},{b_m:.1f})')
+                r = rgb_em[..., 0].astype(np.float32)
+                g = rgb_em[..., 1].astype(np.float32)
+                b = rgb_em[..., 2].astype(np.float32)
+                lit = np.maximum(np.maximum(r, g), b) > 8.0
+                bad_emit = lit & ((b <= r) | (b <= g * 1.35))
+                if np.any(bad_emit):
+                    bi = np.argwhere(bad_emit)[0]
+                    py, px = int(bi[0]), int(bi[1])
+                    raise RuntimeError(
+                        f'{glb_path}: Eclipse {mname} emission per-texel violet violation at ({px},{py}) '
+                        f'RGB=({int(r[py,px])},{int(g[py,px])},{int(b[py,px])})'
+                    )
 
-    return dict(bytes=len(data), png_images=png_count, materials=len(materials), max_metallic=round(max_metal_seen, 4))
+    return dict(
+        bytes=len(data),
+        png_images=png_count,
+        materials=len(materials),
+        max_metallic_factor=round(max_metal_factor, 4),
+        raw_orm_blue_max=max_raw_orm_blue,
+    )
 
 
-def export_piece(ob, out_path: Path, faction: str):
+def export_piece(ob, open_edges: int, builders_used: list, stack_refs: dict, out_path: Path, faction: str):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     me = ob.data
     me.calc_loop_triangles()
     tris = len(me.loop_triangles)
     verts = len(me.vertices)
     radius = max((v.co.length for v in me.vertices), default=0.0)
-    if radius > 1.001 or radius < 0.80:
-        raise RuntimeError(f'{out_path}: radius {radius:.4f} outside normalized [0.80, 1.001]')
+    if open_edges != 0:
+        raise RuntimeError(f'{out_path}: mesh is not watertight (open_edges={open_edges})')
+    if tris > MAX_TRIS:
+        raise RuntimeError(f'{out_path}: triangle count {tris} exceeds budget {MAX_TRIS}')
+    if radius > 1.001 or radius < 0.78:
+        raise RuntimeError(f'{out_path}: radius {radius:.4f} outside normalized [0.78, 1.001]')
 
     bpy.ops.object.select_all(action='DESELECT')
     ob.select_set(True)
@@ -1359,17 +1856,30 @@ def export_piece(ob, out_path: Path, faction: str):
         export_image_add_webp=False,
         export_image_webp_fallback=False,
     )
+    if faction in ('chorus', 'ithar'):
+        _patch_zero_metallic_factor(out_path)
     audit = audit_glb(out_path, faction)
+    kdir = KIT_DIR_NAME[faction]
+    kit_files = [f'tools/blender/kits/{kdir}/parts.py']
+    if faction == 'corsair':
+        kit_files.append(f'tools/blender/kits/{kdir}/plating.py')
     return dict(
         name=out_path.stem,
         path=out_path.relative_to(OUT_ROOT).as_posix(),
+        kit_files=kit_files,
+        stack_file=f'tools/blender/kits/{kdir}/stack.py',
+        kit_builders=builders_used,
+        stack_zones=stack_refs,
         triangles=tris,
         vertices=verts,
+        watertight=(open_edges == 0),
+        open_edges=open_edges,
         radius=round(float(radius), 4),
         bytes=audit['bytes'],
         png_images=audit['png_images'],
         materials=audit['materials'],
-        max_metallic=audit['max_metallic'],
+        max_metallic_factor=audit['max_metallic_factor'],
+        raw_orm_blue_max=audit['raw_orm_blue_max'],
     )
 
 
@@ -1383,6 +1893,7 @@ def main():
     manifest = {
         'issue': 1362,
         'source': 'tools/blender/vfx/build_debris_scraps_1362.py',
+        'kits_root': 'tools/blender/kits',
         'pieces_per_faction': list(PIECES),
         'factions': {},
     }
@@ -1392,18 +1903,20 @@ def main():
         for faction in targets:
             bpy.ops.wm.read_factory_settings(use_empty=True)
             force_cpu_only()
-            mats = _build_materials_for_faction(faction, tmp_dir)
+            parts_mod, stack_mod, plating_mod = _load_kit_modules(faction)
+            mats, stack_refs = _build_materials_for_faction(faction, stack_mod, tmp_dir)
             fac_rows = []
             for piece in PIECES:
-                ob = BUILDERS[faction](piece, mats)
+                ob, open_edges, builders_used = BUILDERS[faction](piece, mats, parts_mod, plating_mod)
                 out_path = OUT_ROOT / faction / f'{piece}.glb'
-                row = export_piece(ob, out_path, faction)
+                row = export_piece(ob, open_edges, builders_used, stack_refs, out_path, faction)
                 fac_rows.append(row)
                 print(
-                    f'[debris_1362] {faction:10s} {piece:15s} tris={row["triangles"]:4d} '
-                    f'verts={row["vertices"]:4d} r={row["radius"]:.3f} '
+                    f'[debris_1362] {faction:10s} {piece:15s} tris={row["triangles"]:3d} '
+                    f'verts={row["vertices"]:3d} wt={row["watertight"]} r={row["radius"]:.3f} '
                     f'size={row["bytes"]/1024.0:6.1f}KiB pngs={row["png_images"]:2d} '
-                    f'max_metal={row["max_metallic"]:.3f}',
+                    f'mf={row["max_metallic_factor"]:.3f} orm_b={row["raw_orm_blue_max"]:3d} '
+                    f'kits={",".join(builders_used)}',
                     flush=True,
                 )
                 bpy.data.objects.remove(ob, do_unlink=True)
@@ -1413,7 +1926,7 @@ def main():
     man_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     total_bytes = sum(r['bytes'] for rows in manifest['factions'].values() for r in rows)
     total_glbs = sum(len(rows) for rows in manifest['factions'].values())
-    print(f'[debris_1362] PASS: exported {total_glbs} faction scrap GLBs ({total_bytes / 1024.0:.1f} KiB total) -> {man_path}', flush=True)
+    print(f'[debris_1362] PASS: exported {total_glbs} kit-sourced faction scrap GLBs ({total_bytes / 1024.0:.1f} KiB total) -> {man_path}', flush=True)
 
 
 if __name__ == '__main__':

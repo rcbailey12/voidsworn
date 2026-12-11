@@ -3466,16 +3466,17 @@ func _lay_wreck(unit) -> void:
 	var id := str(unit)
 	var effects = gfx
 	var first: bool = not board.wrecks.has(id)
-	board.add_wreck(id, at.x, at.y)
+	# the dead ship's own faction from its live view (the board's build-time view misses reinforcements: Artoo on PR 1772)
+	var u = VU.get(unit)
+	var sv = views.get(unit)
+	var fac: String = str(u["fac"]) if u is Dictionary and u.get("fac") != null else (str(sv.fac) if sv != null and is_instance_valid(sv) else "")
+	board.add_wreck(id, at.x, at.y, false, fac)
 	if bow != at:
-		board.add_wreck(id + ":bow", bow.x, bow.y)
+		board.add_wreck(id + ":bow", bow.x, bow.y, false, fac)
 	if not is_instance_valid(effects) or not effects.has_method("wreck_settled"):
 		return   # no effects: the ship view keeps its own darkened hull in place (ShipView.die)
 	var built: int = board.built
 	var ship = effects.ship(id)
-	# the dead ship's own faction from its live view (the board's build-time view misses reinforcements: Artoo on PR 1772)
-	var sv = views.get(unit)
-	var fac: String = str(sv.fac) if sv != null and is_instance_valid(sv) else ""
 	# A recheck of an established wreck can run immediately if its death has already settled.
 	var check_at: float = float(effects.now) + (WRECK_CHECK_S if first or not effects.wreck_settled(id) else 0.0)
 	if not await _await_fx(check_at, effects.wreck_settled.bind(id)):

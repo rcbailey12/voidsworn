@@ -215,6 +215,7 @@ static func _collect_battle_factions(view: Dictionary, opts: Dictionary) -> Arra
 	var units = view.get("units", [])
 	if units is Array:
 		# Collect player-side factions first, then enemy/other sides, so both participating sides stay deterministic.
+		# Keep sky selection (opts["fac"]) strictly separate from participating battle ship factions.
 		for side_pass in [0, 1]:
 			for u in units:
 				if not (u is Dictionary) or u.get("fac") == null:
@@ -222,8 +223,6 @@ static func _collect_battle_factions(view: Dictionary, opts: Dictionary) -> Arra
 				var is_player := String(u.get("side", "")) == "player"
 				if (side_pass == 0 and is_player) or (side_pass == 1 and not is_player):
 					add_fac.call(u["fac"])
-	if opts.has("fac"):
-		add_fac.call(opts["fac"])
 	return out
 
 

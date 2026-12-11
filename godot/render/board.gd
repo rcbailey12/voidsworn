@@ -1227,11 +1227,12 @@ func _rocks(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float
 
 
 # Issue 2459 (RC6) + 1362: loose pieces round a hulk hex and on a debris hex draw faction-matched ship-kit scraps
-# when the battle has participating factions, falling back to wreck_pieces() when no battle factions are initialized,
-# with the same random draws as _rocks so the board's other props do not shift.
+# via the shared resolver (BV.LIVING.resolve_debris_factions) so populated and empty/unknown rosters use the same
+# authored scraps as world_living.gd and blocker_visuals.gd, with the same random draws as _rocks.
 func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "") -> void:
-	var facs: Array = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
-	var faction_entries: Array = BV.LIVING.faction_wreck_entries(facs) if not facs.is_empty() else []
+	var raw_facs: Variant = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
+	var facs := BV.LIVING.resolve_debris_factions(raw_facs)
+	var faction_entries: Array = BV.LIVING.faction_wreck_entries(facs)
 	var pieces: Array = BV.LIVING.wreck_pieces() if faction_entries.is_empty() else []
 	for i in n:
 		var mi := MeshInstance3D.new()
@@ -1347,8 +1348,9 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk
 func _unit_faction(id: String) -> String:
+	var base_id := id.trim_suffix(":bow")
 	for u in VW.get("units", []):
-		if u is Dictionary and str(u.get("id", "")) == id and u.get("fac") != null:
+		if u is Dictionary and str(u.get("id", "")) == base_id and u.get("fac") != null:
 			return str(u["fac"])
 	return ""
 

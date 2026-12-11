@@ -41,7 +41,6 @@ const CORONA_SUBDIV := 12
 var _chunk_task := -1
 var _chunk_job := {}
 var _wreck_slots: Array = []  # one replaceable kit slot per hex for issue 49's painted hull chunks
-var _wreck_tumble_batches: Array = []  # issue 1362: [{mmi, mm, items}] slow tumble for authored multi-material faction scraps
 var _hull_spin: Array = []
 var _legacy_debris_mats: Array[ShaderMaterial] = []
 var W = null                 # the world (world.gd)
@@ -2015,7 +2014,6 @@ func _process(dt: float) -> void:
 	clock += dt
 	for spin in _hull_spin:
 		(spin[0] as Node3D).rotate(spin[1], float(spin[2]) * dt)
-	_step_wreck_tumbles()
 	for g in gas_mats:
 		(g[0] as ShaderMaterial).set_shader_parameter("gas_time", clock)
 	for m in fog_mats:
@@ -2138,22 +2136,6 @@ func _clump_pose(p: Vector3, clump: Vector3, radius: float, raised: bool) -> Vec
 	return p + offset
 
 
-func _step_wreck_tumbles() -> void:
-	for batch in _wreck_tumble_batches:
-		var mm: MultiMesh = batch["mm"]
-		if mm == null:
-			continue
-		var items: Array = batch["items"]
-		var limit := mini(items.size(), mm.instance_count)
-		for i in limit:
-			var item: Dictionary = items[i]
-			var an := clock * float(item["rate"]) + float(item["phase"])
-			var rot := (item["base_rot"] as Basis) * Basis(item["axis"] as Vector3, an)
-			var xf := Transform3D(rot.scaled(Vector3.ONE * float(item["scale"])), item["origin"] as Vector3)
-			item["xf"] = xf
-			mm.set_instance_transform(i, xf)
-
-
 func _debris(ps: Array) -> void:
 	# world.gd also built the old scatter through add_debris_rocks. Its own material
 	# flag lets the two looks share meshes without leaving hidden rocks in the ship gaps.
@@ -2173,19 +2155,19 @@ func _debris(ps: Array) -> void:
 			faction_ready = false
 			break
 		by_faction[fac] = entries
+	var wreck_base := ShaderMaterial.new()
+	wreck_base.shader = SHADER_CACHE.for_code(WRECK_SHADER.replace("%NOISE%", WS.NOISE))
+	wreck_base.set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
 	var shard_meshes: Array = []
 	var metal: ShaderMaterial = null
 	var hot_materials := {}
 	if not faction_ready:
 		shard_meshes = _shard_meshes()
-		metal = ShaderMaterial.new()
-		metal.shader = SHADER_CACHE.for_code(WRECK_SHADER.replace("%NOISE%", WS.NOISE))
-		var hot := ShaderMaterial.new()
-		hot.shader = metal.shader
+		metal = wreck_base
+		var hot := wreck_base.duplicate() as ShaderMaterial
 		hot.set_shader_parameter("hot", 1.0)
 		var sun := LOOK.sky_sun_direction()
 		for wm in [metal, hot]:
-			(wm as ShaderMaterial).set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
 			(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)
 			(wm as ShaderMaterial).set_shader_parameter("detail_k", 0.0 if low else 1.0)
 		for mk in shard_meshes.size():
@@ -2193,8 +2175,8 @@ func _debris(ps: Array) -> void:
 			var points := _hot_points(shard_meshes[mk])
 			for i in 3: hm.set_shader_parameter("hot_p%d" % i, points[i])
 			hot_materials[mk] = hm
-	var shards := {}     # "fac|piece" (issue 1362) or "mesh|mat" (fallback) -> [{xf, cd, ...}]
-	var key_meta := {}   # key -> {mesh, faction, name, mat_mode}
+	var shards := {}     # "fac|piece" (issue 1362) or "mesh|mat" (fallback) -> [{xf, cd}]
+	var key_meta := {}   # key -> {mesh, faction, name, authored}
 	var slots: Array = []
 	var dust: Array = []
 	var raised := {}
@@ -2226,11 +2208,12 @@ func _debris(ps: Array) -> void:
 				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
 				var fac_entries: Array = by_faction[fac]
 				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
-				key = "%s|%s" % [fac, String(entry["name"])]
-				piece_mesh = entry["mesh"] as Mesh
-				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(String(entry["name"]))) * TAU / 3.0
+				var pname := String(entry["name"])
+				key = "%s|%s" % [fac, pname]
+				piece_mesh = _faction_tumble_mesh(fac, pname, entry["mesh"] as Mesh, wreck_base)
+				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(pname)) / float(FACTION_SCRAP_PIECES.size())
 				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": String(entry["name"]), "authored": true}
+					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
 			else:
 				var mk := rng.randi() % shard_meshes.size()
 				key = "%d|0" % mk
@@ -2247,12 +2230,8 @@ func _debris(ps: Array) -> void:
 			var radius := _piece_radius(piece_mesh) * sc
 			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, false))
 			var spin := wreck_tumble(sc, xf.origin)
-			var axis_unit := (basis.inverse() * Vector3.UP if orbiting else basis.x).normalized()
-			var axis := axis_unit * spin
-			shards[key].append({
-				"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase),
-				"base_rot": basis.orthonormalized(), "scale": sc, "origin": xf.origin, "axis": axis_unit, "rate": spin, "phase": piece_phase,
-			})
+			var axis := (basis.inverse() * Vector3.UP if orbiting else basis.x).normalized() * spin
+			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase)})
 		# step 2: mid-size and hero faction hull/part-kit scraps carrying the patch silhouette at c100 and c170
 		var last_slot := {}
 		for i in rng.randi_range(3, 5) + (1 if rng.randf() < 0.55 else 0):
@@ -2263,11 +2242,12 @@ func _debris(ps: Array) -> void:
 				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
 				var fac_entries: Array = by_faction[fac]
 				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
-				key = "%s|%s" % [fac, String(entry["name"])]
-				piece_mesh = entry["mesh"] as Mesh
-				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(String(entry["name"]))) * TAU / 3.0
+				var pname := String(entry["name"])
+				key = "%s|%s" % [fac, pname]
+				piece_mesh = _faction_tumble_mesh(fac, pname, entry["mesh"] as Mesh, wreck_base)
+				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(pname)) / float(FACTION_SCRAP_PIECES.size())
 				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": String(entry["name"]), "authored": true}
+					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
 			else:
 				var mk := rng.randi() % shard_meshes.size()
 				var mt := 1 if rng.randf() < 0.22 else 0
@@ -2290,13 +2270,10 @@ func _debris(ps: Array) -> void:
 			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, i == 0 and raised.has(p)))
 			# Derive the animation from the pose, without changing the seeded layout.
 			var spin := wreck_tumble(sc, xf.origin)
-			var axis_unit := (base_rot.orthonormalized().inverse() * Vector3.UP if orbiting else base_rot.x).normalized()
-			var axis := axis_unit * spin
-			last_slot = {"key": key, "index": shards[key].size(), "xf": xf, "scale": sc, "axis": axis, "rate": spin, "orbiting": orbiting}
-			shards[key].append({
-				"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase),
-				"base_rot": base_rot.orthonormalized(), "scale": sc, "origin": xf.origin, "axis": axis_unit, "rate": spin, "phase": piece_phase,
-			})
+			var axis := (base_rot.orthonormalized().inverse() * Vector3.UP if orbiting else base_rot.x).normalized() * spin
+			var cd := Color(axis.x, axis.y, axis.z, piece_phase)
+			last_slot = {"key": key, "index": shards[key].size(), "xf": xf, "scale": sc, "axis": axis, "rate": spin, "orbiting": orbiting, "cd": cd}
+			shards[key].append({"xf": xf, "cd": cd})
 		slots.append(last_slot)
 		for j in (16 if low else 48):
 			var clump: Vector3 = clumps[j % count]
@@ -2327,14 +2304,7 @@ func _debris(ps: Array) -> void:
 			mmi.set_meta("wreck_piece", "%s/%s" % [fac, pname])
 			mmi.set_meta("wreck_faction", fac)
 			mmi.multimesh = mm
-			mmi.material_override = null   # render authored faction PBR surfaces natively
-			var tumble_items: Array = []
-			for item in xs:
-				tumble_items.append({
-					"xf": item["xf"], "base_rot": item["base_rot"], "scale": item["scale"], "origin": item["origin"],
-					"axis": item["axis"], "rate": item["rate"], "phase": item["phase"],
-				})
-			_wreck_tumble_batches.append({"mmi": mmi, "mm": mm, "items": tumble_items})
+			mmi.material_override = null   # per-surface GPU PBR tumble materials live on mm.mesh
 		else:
 			var mk := int(km["mk"])
 			var mt := int(km["mt"])
@@ -2403,7 +2373,8 @@ static func _hot_points(mesh: Mesh) -> Array[Vector3]:
 	return points
 
 
-# Six Blender ship-kit pieces. RGB stores paint; alpha marks hot torn edges.
+# Six Blender ship-kit pieces and Issue #1362 multi-material PBR faction scraps.
+# GPU vertex tumble rotates VERTEX/NORMAL/TANGENT/BINORMAL continuously from t=0 with zero per-frame CPU updates.
 const WRECK_SHADER := """
 shader_type spatial;
 render_mode cull_disabled;
@@ -2412,6 +2383,24 @@ uniform float hot = 0.0;
 uniform bool use_faction_paint = false;
 uniform vec4 faction_paint : source_color = vec4(1.0);
 uniform float tumble_k = 0.10;   // TUMBLE_K, the #230 figure of record; the periods capture variant lifts it
+uniform float tumble_clock = -1.0;   // < 0 uses live TIME on GPU; >= 0 allows deterministic test queries
+uniform bool use_pbr_maps = false;
+uniform sampler2D pbr_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pbr_orm : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pbr_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pbr_emission : source_color, hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform vec4 pbr_albedo_col : source_color = vec4(1.0);
+uniform float pbr_roughness = 1.0;
+uniform float pbr_metallic = 0.0;
+uniform float pbr_normal_scale = 1.0;
+uniform vec3 pbr_emission_col : source_color = vec3(0.0);
+uniform float pbr_emission_energy = 0.0;
+uniform bool pbr_has_albedo = false;
+uniform bool pbr_has_orm = false;
+uniform bool pbr_has_normal = false;
+uniform bool pbr_has_emission = false;
+uniform bool pbr_emission_add = false;
+uniform bool pbr_use_vcol = true;
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform float detail_k = 1.0;
 uniform vec3 hot_p0 = vec3(100.0);
@@ -2420,12 +2409,12 @@ uniform vec3 hot_p2 = vec3(100.0);
 varying vec3 lp;
 
 void vertex() {
-	// a slow tumble, each piece its own axis and speed, about the piece's own middle
+	// a slow tumble, each piece its own axis and speed, about the piece's own middle (phase applied at t = 0)
 	float h = INSTANCE_CUSTOM.w;
 	float rate = length(INSTANCE_CUSTOM.xyz);
 	vec3 ax = INSTANCE_CUSTOM.xyz / max(rate, 0.000001);
 	float scale_v = length(MODEL_MATRIX[0].xyz);
-	float an = TIME * min(rate, tumble_k / max(1.0, scale_v)) + h * 6.2831;
+	float an = (tumble_clock >= 0.0 ? tumble_clock * min(rate, tumble_k / max(1.0, scale_v)) : TIME * min(rate, tumble_k / max(1.0, scale_v))) + h * 6.2831;
 	float c = cos(an);
 	float s = sin(an);
 	mat3 R = mat3(vec3(c + ax.x * ax.x * (1.0 - c), ax.y * ax.x * (1.0 - c) + ax.z * s, ax.z * ax.x * (1.0 - c) - ax.y * s),
@@ -2434,40 +2423,74 @@ void vertex() {
 	lp = VERTEX;
 	VERTEX = R * VERTEX;
 	NORMAL = R * NORMAL;
+	TANGENT = R * TANGENT;
+	BINORMAL = R * BINORMAL;
 }
 void fragment() {
 	if (!FRONT_FACING) { NORMAL = -NORMAL; }
-	float g = wfbm3(lp * 2.3);
-	float dirt = wfbm3(lp * 19.0 + 7.1);
-	float pits = detail_k > 0.5 ? wfbm3(lp * 83.0) : 0.5;
-	// panel seams on the plates, and grime and wear
-	vec3 q = abs(fract(lp * vec3(1.6, 1.25, 1.6)) - 0.5);
-	float seam = 1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.035, 0.5 - max(max(q.x, q.y), q.z)));
-	vec3 paint = use_faction_paint ? faction_paint.rgb : COLOR.rgb;
-	ALBEDO = paint * mix(0.38, 1.05, g) * mix(0.65, 1.15, dirt) * seam;
-	// Local pitting stays attached to the metal during tumble. Fade the finest
-	// layer below a pixel rather than letting it shimmer at battle distance.
-	float fine_k = 1.0 - smoothstep(0.3, 1.2, length(fwidth(lp * 83.0)));
-	float height = dirt * 0.006 + pits * 0.002 * fine_k;
-	vec3 dx = dFdx(VERTEX);
-	vec3 dy = dFdy(VERTEX);
-	vec3 rx = cross(dy, NORMAL);
-	vec3 ry = cross(NORMAL, dx);
-	float det = dot(dx, rx);
-	vec3 bumped = abs(det) * NORMAL - sign(det) * (dFdx(height) * rx + dFdy(height) * ry);
-	if (dot(bumped, bumped) > 0.000000000001) { NORMAL = normalize(bumped); }
-	METALLIC = 0.6;
-	float worn = smoothstep(0.52, 0.78, dirt);
-	ROUGHNESS = mix(0.68, 0.24, worn);
-	float hot_radius = min(0.12, min(distance(hot_p0, hot_p1), min(distance(hot_p1, hot_p2), distance(hot_p2, hot_p0))) * 0.3);
-	float near_hot = min(distance(lp, hot_p0), min(distance(lp, hot_p1), distance(lp, hot_p2)));
-	float points = 1.0 - smoothstep(hot_radius * 0.4, max(hot_radius, 0.0001), near_hot);
-	vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
-	float glint = pow(max(dot(NORMAL, normalize(sun + VIEW)), 0.0), 96.0) * max(dot(NORMAL, sun), 0.0);
-	// There is no victim ship on a map. Use the kit's authored vertex colour.
-	vec3 authored_heat = mix(COLOR.rgb, normalize(COLOR.rgb + vec3(0.001)), 0.62);
-	EMISSION = authored_heat * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
-	EMISSION += paint * glint * worn;
+	if (use_pbr_maps) {
+		vec3 base = pbr_albedo_col.rgb;
+		if (pbr_has_albedo) {
+			base *= texture(pbr_albedo, UV).rgb;
+		}
+		if (pbr_use_vcol) {
+			base *= COLOR.rgb;
+		}
+		ALBEDO = base;
+		if (pbr_has_orm) {
+			vec3 orm = texture(pbr_orm, UV).rgb;
+			AO = orm.r;
+			ROUGHNESS = clamp(orm.g * pbr_roughness, 0.04, 1.0);
+			METALLIC = clamp(orm.b * pbr_metallic, 0.0, 1.0);
+		} else {
+			AO = 1.0;
+			ROUGHNESS = clamp(pbr_roughness, 0.04, 1.0);
+			METALLIC = clamp(pbr_metallic, 0.0, 1.0);
+		}
+		if (pbr_has_normal) {
+			NORMAL_MAP = texture(pbr_normal, UV).rgb;
+			NORMAL_MAP_DEPTH = pbr_normal_scale;
+		}
+		if (pbr_has_emission) {
+			vec3 et = texture(pbr_emission, UV).rgb;
+			vec3 em = pbr_emission_add ? (pbr_emission_col + et) : (pbr_emission_col * et);
+			EMISSION = em * pbr_emission_energy;
+		} else if (pbr_emission_energy > 0.0) {
+			EMISSION = pbr_emission_col * pbr_emission_energy;
+		}
+	} else {
+		float g = wfbm3(lp * 2.3);
+		float dirt = wfbm3(lp * 19.0 + 7.1);
+		float pits = detail_k > 0.5 ? wfbm3(lp * 83.0) : 0.5;
+		// panel seams on the plates, and grime and wear
+		vec3 q = abs(fract(lp * vec3(1.6, 1.25, 1.6)) - 0.5);
+		float seam = 1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.035, 0.5 - max(max(q.x, q.y), q.z)));
+		vec3 paint = use_faction_paint ? faction_paint.rgb : COLOR.rgb;
+		ALBEDO = paint * mix(0.38, 1.05, g) * mix(0.65, 1.15, dirt) * seam;
+		// Local pitting stays attached to the metal during tumble. Fade the finest
+		// layer below a pixel rather than letting it shimmer at battle distance.
+		float fine_k = 1.0 - smoothstep(0.3, 1.2, length(fwidth(lp * 83.0)));
+		float height = dirt * 0.006 + pits * 0.002 * fine_k;
+		vec3 dx = dFdx(VERTEX);
+		vec3 dy = dFdy(VERTEX);
+		vec3 rx = cross(dy, NORMAL);
+		vec3 ry = cross(NORMAL, dx);
+		float det = dot(dx, rx);
+		vec3 bumped = abs(det) * NORMAL - sign(det) * (dFdx(height) * rx + dFdy(height) * ry);
+		if (dot(bumped, bumped) > 0.000000000001) { NORMAL = normalize(bumped); }
+		METALLIC = 0.6;
+		float worn = smoothstep(0.52, 0.78, dirt);
+		ROUGHNESS = mix(0.68, 0.24, worn);
+		float hot_radius = min(0.12, min(distance(hot_p0, hot_p1), min(distance(hot_p1, hot_p2), distance(hot_p2, hot_p0))) * 0.3);
+		float near_hot = min(distance(lp, hot_p0), min(distance(lp, hot_p1), distance(lp, hot_p2)));
+		float points = 1.0 - smoothstep(hot_radius * 0.4, max(hot_radius, 0.0001), near_hot);
+		vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
+		float glint = pow(max(dot(NORMAL, normalize(sun + VIEW)), 0.0), 96.0) * max(dot(NORMAL, sun), 0.0);
+		// There is no victim ship on a map. Use the kit's authored vertex colour.
+		vec3 authored_heat = mix(COLOR.rgb, normalize(COLOR.rgb + vec3(0.001)), 0.62);
+		EMISSION = authored_heat * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
+		EMISSION += paint * glint * worn;
+	}
 }
 """
 
@@ -2480,6 +2503,7 @@ const FACTION_SCRAP_FALLBACK := ["voidsworn", "corsair"]
 static var _wreck_mesh_cache: Array = []
 static var _wreck_kit_strict_cache: Array = []
 static var _faction_wreck_cache: Dictionary = {}
+static var _faction_tumble_cache: Dictionary = {}
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
@@ -2487,8 +2511,71 @@ static func clear_static() -> void:
 	_wreck_mesh_cache = []
 	_wreck_kit_strict_cache = []
 	_faction_wreck_cache.clear()
+	_faction_tumble_cache.clear()
 	_piece_radii.clear()   # keyed by those meshes' instance ids
 	_bolt_card = null   # issue 1360: the shared bolt card
+
+
+static func _faction_tumble_mesh(faction: String, piece_name: String, src_mesh: Mesh, base_mat: ShaderMaterial) -> Mesh:
+	var cache_key := "%s|%s|%s" % [faction, piece_name, tumble_mode]
+	if _faction_tumble_cache.has(cache_key):
+		return _faction_tumble_cache[cache_key] as Mesh
+	var copy := src_mesh.duplicate(false) as Mesh
+	if copy == null:
+		return src_mesh
+	var tk := TUMBLE_K if tumble_mode == "cap" else 1000.0
+	for si in copy.get_surface_count():
+		var src := src_mesh.surface_get_material(si) as BaseMaterial3D
+		if src == null:
+			continue
+		var sm := base_mat.duplicate() as ShaderMaterial
+		sm.set_shader_parameter("use_pbr_maps", true)
+		sm.set_shader_parameter("tumble_k", tk)
+		sm.set_shader_parameter("tumble_clock", -1.0)
+		sm.set_shader_parameter("pbr_albedo_col", src.albedo_color)
+		sm.set_shader_parameter("pbr_roughness", src.roughness)
+		sm.set_shader_parameter("pbr_metallic", src.metallic)
+		sm.set_shader_parameter("pbr_normal_scale", src.normal_scale if src.normal_enabled else 1.0)
+		sm.set_shader_parameter("pbr_use_vcol", src.vertex_color_use_as_albedo)
+		if src.albedo_texture != null:
+			sm.set_shader_parameter("pbr_albedo", src.albedo_texture)
+			sm.set_shader_parameter("pbr_has_albedo", true)
+		else:
+			sm.set_shader_parameter("pbr_has_albedo", false)
+		var orm_tex: Texture2D = src.roughness_texture if src.roughness_texture != null else (src.ao_texture if src.ao_texture != null else src.metallic_texture)
+		if orm_tex != null:
+			sm.set_shader_parameter("pbr_orm", orm_tex)
+			sm.set_shader_parameter("pbr_has_orm", true)
+		else:
+			sm.set_shader_parameter("pbr_has_orm", false)
+		if src.normal_enabled and src.normal_texture != null:
+			sm.set_shader_parameter("pbr_normal", src.normal_texture)
+			sm.set_shader_parameter("pbr_has_normal", true)
+		else:
+			sm.set_shader_parameter("pbr_has_normal", false)
+		if src.emission_enabled:
+			sm.set_shader_parameter("pbr_emission_col", Vector3(src.emission.r, src.emission.g, src.emission.b))
+			sm.set_shader_parameter("pbr_emission_energy", src.emission_energy_multiplier)
+			sm.set_shader_parameter("pbr_emission_add", src.emission_operator == BaseMaterial3D.EMISSION_OP_ADD)
+			if src.emission_texture != null:
+				sm.set_shader_parameter("pbr_emission", src.emission_texture)
+				sm.set_shader_parameter("pbr_has_emission", true)
+			else:
+				sm.set_shader_parameter("pbr_has_emission", false)
+		else:
+			sm.set_shader_parameter("pbr_emission_energy", 0.0)
+			sm.set_shader_parameter("pbr_has_emission", false)
+		copy.surface_set_material(si, sm)
+	_faction_tumble_cache[cache_key] = copy
+	return copy
+
+
+# Mirror of WRECK_SHADER vertex() tumble math for deterministic continuity and AS14 cap verification.
+static func wreck_tumble_angle(custom: Color, scale_v: float, time_s: float, cap_k := -1.0) -> float:
+	var tk := cap_k if cap_k >= 0.0 else (TUMBLE_K if tumble_mode == "cap" else 1000.0)
+	var rate := Vector3(custom.r, custom.g, custom.b).length()
+	var eff_rate := minf(rate, tk / maxf(1.0, scale_v))
+	return time_s * eff_rate + custom.a * 6.2831
 
 
 static func is_valid_scrap_faction(faction: String) -> bool:
@@ -2532,23 +2619,32 @@ static func faction_wreck_entries(factions: Array) -> Array:
 	return out
 
 
-# Issue 1362: pull participating factions (player + enemy) from the battle world, with deterministic fallback to
-# voidsworn/corsair when the world has no initialized faction list.
-static func resolve_debris_factions(world_node, _seed_v: int = 7) -> Array[String]:
+# Issue 1362: THE one shared faction resolver across world.gd, world_living.gd, blocker_visuals.gd, and board.gd.
+# Accepts an Array, a String, or an Object exposing battle_factions()/_battle_factions(). Never reads sky theme
+# opts["fac"]; empty or unknown rosters resolve deterministically to FACTION_SCRAP_FALLBACK (voidsworn + corsair).
+static func resolve_debris_factions(source, _seed_v: int = 7) -> Array[String]:
 	var out: Array[String] = []
 	var seen := {}
-	if world_node != null and world_node is Object and world_node.has_method("battle_factions"):
-		for raw in world_node.battle_factions():
-			var fac := String(raw).strip_edges().to_lower()
-			if is_valid_scrap_faction(fac) and not seen.has(fac):
-				seen[fac] = true
-				out.append(fac)
-	elif world_node != null and world_node is Object:
-		var setting_v = world_node.get("setting")
-		if setting_v is Dictionary and setting_v.has("fac"):
-			var fac := String(setting_v["fac"]).strip_edges().to_lower()
-			if is_valid_scrap_faction(fac):
-				out.append(fac)
+	var raw_list: Array = []
+	if source is Array:
+		raw_list = source
+	elif source is String:
+		if not source.is_empty():
+			raw_list = [source]
+	elif source != null and source is Object:
+		if source.has_method("battle_factions"):
+			var bf = source.call("battle_factions")
+			if bf is Array:
+				raw_list = bf
+		elif source.has_method("_battle_factions"):
+			var bf2 = source.call("_battle_factions")
+			if bf2 is Array:
+				raw_list = bf2
+	for raw in raw_list:
+		var fac := String(raw).strip_edges().to_lower()
+		if is_valid_scrap_faction(fac) and not seen.has(fac):
+			seen[fac] = true
+			out.append(fac)
 	if out.is_empty():
 		for fallback_fac in FACTION_SCRAP_FALLBACK:
 			out.append(String(fallback_fac))
@@ -2613,13 +2709,20 @@ static func add_debris_rocks(batch, pieces: Array, mat: Material) -> void:
 			rock_tumble(float(piece.rate), scale_v, float(piece.seed)), piece.seed)
 
 
-# Issue 2459 (RC6): THE one source of wreck pieces for debris terrain. Living wreck fields (_debris), void hole scatter and
-# solid derelict piles (world/blocker_visuals.gd) and the board's hulk-hex bits (render/board.gd _wreck_bits) all draw
-# from it. Today it is the wreck kit (tools/blender/wreck_kit.py, WRECK_DIR); issue 1362's scraps rebuilt from the ship
-# part kits replace its contents here, in one place.
+# Issue 2459 (RC6) + 1362: THE one source of default wreck pieces for debris terrain. Loads the 6 default
+# authored kit-sourced scraps (FACTION_SCRAP_FALLBACK: voidsworn + corsair, 6 meshes matching WRECK_NAMES.size())
+# so empty/unknown rosters across world_living.gd, blocker_visuals.gd, and board.gd all share one authored source,
+# falling back to _load_wreck_kit(WRECK_DIR) only when the faction kit GLBs are absent.
 static func wreck_pieces() -> Array:
 	if _wreck_mesh_cache.is_empty():
-		_wreck_mesh_cache = _load_wreck_kit(WRECK_DIR)
+		var authored := faction_wreck_entries(FACTION_SCRAP_FALLBACK)
+		if authored.size() == WRECK_NAMES.size():
+			var loaded: Array = []
+			for entry in authored:
+				loaded.append(entry["mesh"])
+			_wreck_mesh_cache = loaded
+		else:
+			_wreck_mesh_cache = _load_wreck_kit(WRECK_DIR)
 	return _wreck_mesh_cache
 
 
@@ -2876,21 +2979,10 @@ func _install_chunks() -> void:
 			mm.set_instance_custom_data(dst, old.get_instance_custom_data(src))
 			dst += 1
 		group.mmi.multimesh = mm
-		for batch in _wreck_tumble_batches:
-			if batch["mmi"] == group.mmi:
-				var kept_items: Array = []
-				var old_items: Array = batch["items"]
-				for src in old_items.size():
-					if not group.indices.has(src):
-						kept_items.append(old_items[src])
-				batch["mm"] = mm
-				batch["items"] = kept_items
-				break
 	_wreck_slots.clear()
 	W.notes.append("painted hull debris: %d cached chunks, %d instances" % [meshes.size(), index])
 
 func _exit_tree() -> void:
-	_wreck_tumble_batches.clear()
 	for mat in _legacy_debris_mats:
 		mat.set_shader_parameter("living_terrain", false)
 	if _chunk_task >= 0:

@@ -268,9 +268,11 @@ static func _bounds(node: Node3D) -> AABB:
 
 
 # issue 2459 + 1362: the loose wreck scatter round a hole's one station or hulk: five torn pieces matched to the
-# battle's participating factions when present (authored ship-kit scraps), falling back to wreck_pieces() otherwise.
+# battle's participating factions through the shared resolver (LIVING.resolve_debris_factions), using deterministic
+# authored kit scraps for both populated and empty/unknown rosters.
 static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, factions: Array = []) -> Node3D:
-	var faction_entries: Array = LIVING.faction_wreck_entries(factions) if not factions.is_empty() else []
+	var resolved := LIVING.resolve_debris_factions(factions)
+	var faction_entries: Array = LIVING.faction_wreck_entries(resolved)
 	var wreck_meshes := LIVING.wreck_pieces() if faction_entries.is_empty() else []
 	var n := Node3D.new()
 	n.name = "HoleDebris"
