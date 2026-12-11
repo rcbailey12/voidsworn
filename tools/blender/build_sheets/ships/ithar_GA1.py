@@ -140,6 +140,8 @@ def build(K):
     K.mass('Mosaic leaf core', core, 'opaque glowing stained-glass mosaic',
            note='The CD5 leaf at carrier size; two shallow hangar wells floored with stored light; never see-through.')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
+    # Close the narrow axial gap ahead of the upper deck.
+    hk('rooms').end_lining(K, skin, XB - 0.55, 0.025, 160, 'bow_inner_glass')
     # R431 round 3: the I8_37 shell from the kit; the leaves follow the field's gather, so they also slide off the hangar lens
     hl.i8_shell(K, skin, f, XS + 0.25, XB - 0.15, 'ga1', scale=S, leaves=10, seed=2, clamp=clamp, width=1.3)
     hl.lance(K, 'L1', (LANCE_X, 0.0, 0.0), 2.05, 0.48,

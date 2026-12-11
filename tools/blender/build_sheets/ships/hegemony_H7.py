@@ -93,7 +93,8 @@ def facet(x, side, frac=.5):
 
 def frame(K, name, x, width, inside):
     """A transverse frame with a clear passage all the way through."""
-    outer = [(y * .93, z * .89) for _, y, z in ring(x)]
+    # The two forward rings pass below the recessed intake.
+    outer = [(y * .93, z * (.60 if x >= SEAMS[1] and z > 0 else .89)) for _, y, z in ring(x)]
     inner = [(y * .83, z * .75) for y, z in outer]
     n = len(outer)
     verts = [(u, y, z) for u in (x-width/2, x+width/2)

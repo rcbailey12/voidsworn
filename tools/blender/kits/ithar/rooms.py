@@ -29,6 +29,24 @@ ENV = 1.12          # the rooms' envelope, of hull.insides()'s half beam and hei
 CLEAR = 0.003       # of ship length: gap from the inner glass for the box and everything inside it
 
 
+def end_lining(K, skin, x, inset, n, name, depth=0.14, zone='gw_smoke'):
+    """Seat a smoked-glass backing inside the open end of a mosaic sleeve.
+    This is fixed inner hull lining. It must still block the view down the
+    sleeve while the game hides all the room meshes on an intact ship.
+    """
+    rim = []
+    for i in range(n):
+        _, y, z = skin(x, math.tau * i / n)
+        k = 1 - inset / math.hypot(y, z)
+        rim.append((x, y*k, z*k))
+    backing = rim + [(x - depth, 0, 0), (x + depth * 9/14, 0, 0)]
+    facets = []
+    for i in range(n):
+        j = (i + 1) % n
+        facets.extend([(n, j, i), (n + 1, i, j)])
+    K._obj(name, backing, facets, zone, smooth=True)
+
+
 def register_skin(K, core, skin):
     """Share the sheet's skin and its modeled back layer with room placement and the build gate."""
     from room_skin_check import InnerSkin

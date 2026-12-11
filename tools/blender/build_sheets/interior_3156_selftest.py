@@ -1,0 +1,285 @@
+"""CPU regression for the four #3156 kits. Run from the repo root with Python 3:
+
+python tools/blender/build_sheets/interior_3156_selftest.py BLENDER --base origin/main
+
+The parent extracts just the reference build sources, then runs each recipe
+in its own background Blender process. No installed assets or GPU required.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+PILOTS = ('hegemony_H10', 'corsair_A16', 'deathless_E12', 'ithar_GP1')
+FACTIONS = ('hegemony', 'corsair', 'deathless', 'ithar')
+
+
+def snapshot(scene):
+    # Check every authored socket and mount, including the orientation and
+    # the ownership of machines which the runtime assigns whole at a cut.
+    points = {k: json.loads(scene[k]) for k in ('r209_hp', 'r209_guns', 'r209_points', 'r209_t_paths', 'r209_l_lines')}
+    points['stations'] = list(scene['r209_t_lines'])
+    machines = {}
+    for ob in scene.objects:
+        if ob.type == 'MESH' and ob.get('machine'):
+            group = str(ob.get('grp') or ob.name)
+            machines.setdefault(group, []).append((ob.name, [list(row) for row in ob.matrix_world],
+                                                    [list(p) for p in ob.bound_box]))
+    points['machines'] = {k: sorted(v) for k, v in machines.items()}
+    return hashlib.sha256(json.dumps(points, sort_keys=True).encode()).hexdigest()
+
+
+def export_check(path, ship, ratio):
+    """Read back the real GLB, keeping the test export out of the game."""
+    # The exporter deliberately strips interiors from strike craft.
+    if ship['game_ship'] in ('fighter', 'bomber'):
+        return False
+    with tempfile.TemporaryDirectory(prefix='bays3156-') as tmp:
+        sys.argv = ['export7.py', '--', str(path), tmp, 'maps=2048', 'unbaked=1']
+        runpy.run_path(str(path.parents[1] / 'export7.py'), run_name='__main__')
+        with (Path(tmp) / (ship['game_code'] + '.glb')).open('rb') as stream:
+            header = stream.read(20)
+            assert header[:4] == b'glTF' and header[16:20] == b'JSON'
+            doc = json.loads(stream.read(struct.unpack_from('<I', header, 12)[0]))
+        contract = next(node['extras']['voidsworn_destruct'] for node in doc['nodes']
+                        if 'voidsworn_destruct' in node.get('extras', {}))
+        assert contract['interior_kit'] == 3 and contract['interior_materials']
+        assert math.isclose(contract['wreck_skin_ratio'], ratio)
+        if ship.get('destruct_v2'):
+            assert contract['v2']['rooms']
+        return True
+
+
+def check_seams(scene, ribs):
+    """Use the exporter seam paths, including the horizontal span of a peel.
+    A rib crosses if an edge has endpoints on opposite sides of a seam.
+    """
+    import destruct_v2
+    import numpy as np
+
+    paths = json.loads(scene['r209_t_paths'])
+    seams = []
+    for x, path in zip(scene['r209_t_lines'], paths):
+        seam = dict(p=[x, 0, 0])
+        if path:
+            seam['path'] = [(px, -py) for px, py in path]
+        seams.append(seam)
+    for z, x0, x1 in json.loads(scene['r209_l_lines']):
+        seams.append(dict(p=[0, z, 0], span=[x0, x1]))
+
+    def glb(v):
+        return (v.x, v.z, -v.y)
+
+    edges = np.array([(glb(a), glb(b)) for a, b in ribs])
+    bits = destruct_v2.signature(edges.reshape(-1, 3), seams).reshape(len(edges), 2, -1)
+    crossed = bits[:, 0] != bits[:, 1]
+    for j, seam in enumerate(seams):
+        if 'span' in seam:
+            z = seam['p'][1]
+            crossed[:, j] &= (edges[:, 0, 1]-z)*(edges[:, 1, 1]-z) <= 0
+    missed = np.where(~crossed.any(axis=0))[0].tolist()
+
+    # Stage 7 gives all triangles in the same fixed machine box one owner.
+    # Overlapping boxes on opposite sides can reassign only part of a machine.
+    groups = {}
+    for ob in scene.objects:
+        if ob.type == 'MESH' and ob.get('machine') and not ob.parent:
+            groups.setdefault(ob.get('grp') or ob.name, []).append(ob)
+    boxes = []
+    triangles = []
+    for name, parts in sorted(groups.items()):
+        points = []
+        for ob in parts:
+            vertices = np.array([glb(ob.matrix_world @ v.co) for v in ob.data.vertices])
+            points.append(vertices)
+            if ob.data.loop_triangles:
+                triangles.append(vertices[[list(t.vertices) for t in ob.data.loop_triangles]])
+        coords = np.concatenate(points)
+        boxes.append((name, coords.min(0), coords.max(0)))
+    split = []
+    if triangles:
+        tri = np.concatenate(triangles)
+        owners = destruct_v2.signature([(a+b)/2 for _, a, b in boxes], seams)
+        labels = destruct_v2.tri_bits(tri, seams)
+        masks = []
+        for (_, a, b), owner in zip(boxes, owners):
+            eps = destruct_v2.MACHINE_EPS
+            mask = ((tri >= a-eps) & (tri <= b+eps)).all(axis=(1, 2))
+            labels[mask] = owner
+            masks.append(mask)
+        split = [name for (name, _, _), mask, owner in zip(boxes, masks, owners)
+                 if (labels[mask] != owner).any()]
+    return len(seams), missed, len(boxes), split
+
+
+def check(root, scene, ship):
+    import bmesh
+    import numpy as np
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    inside = [o for o in scene.objects if o.get('role') == 'interior']
+    assert inside and all(o.get('interior_kit') == 3 for o in inside)
+    ratio = inside[0]['wreck_skin_ratio']
+    assert ratio > 0 and all(o['wreck_skin_ratio'] == ratio for o in inside)
+    verts, faces = [], []
+    for ob in scene.objects:
+        if ob.type != 'MESH' or ob.get('role') == 'interior':
+            continue
+        offset = len(verts)
+        verts.extend(ob.matrix_world @ v.co for v in ob.data.vertices)
+        faces.extend(tuple(offset+i for i in f.vertices) for f in ob.data.polygons)
+    tree = BVHTree.FromPolygons(verts, faces)
+    axes = [Vector(v) for v in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))]
+    outside = degenerate = triangles = 0
+    volume = 0.0
+    zones, bays, ribs = {}, {}, []
+    for ob in inside:
+        mesh = ob.data
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        vol = bm.calc_volume(signed=True)
+        bm.free()
+        assert vol > 0, (ob.name, 'non-positive signed volume', vol)
+        volume += vol
+        points = [ob.matrix_world @ v.co for v in mesh.vertices]
+        hidden = [all(tree.ray_cast(p, axis)[0] is not None for axis in axes) for p in points]
+        before = outside, degenerate
+        for face in mesh.loop_triangles:
+            triangles += 1
+            a, b, c = face.vertices
+            degenerate += int(face.area <= 0.0)
+            centre = (points[a] + points[b] + points[c]) / 3
+            outside += int(not (hidden[a] and hidden[b] and hidden[c] and
+                               all(tree.ray_cast(centre, axis)[0] is not None for axis in axes)))
+        if before != (outside, degenerate):
+            print('MESH', ob.name, 'outside', outside-before[0], 'degenerate', degenerate-before[1], flush=True)
+        for mat in mesh.materials:
+            shader = mat.node_tree.nodes['Principled BSDF'].inputs
+            zones[mat.name] = tuple(round(c, 4) for c in shader['Base Color'].default_value[:3])
+            if ship['faction'] == 'ithar':
+                assert shader['Metallic'].default_value == 0.0, mat.name
+        if ob.get('bay_member') == 'frame':
+            bays[ob['dress_of']] = (np.array(points), BVHTree.FromPolygons(
+                points, [tuple(p.vertices) for p in mesh.polygons]))
+        if ob.get('bay_member') in ('frame', 'truss') or mesh.materials[0].name in ('frame', 'gw_in_frame', 'cd5_frame'):
+            ribs.extend((points[e.vertices[0]], points[e.vertices[1]]) for e in mesh.edges)
+    assert bays and ribs
+    # A frame has to occupy both sides of the opening and leave a clear
+    # central throat. The upper and lower courses must be distinct.
+    open_bays = 0
+    for pts, frame in bays.values():
+        size = np.ptp(pts, axis=0)
+        mid = (pts.max(0) + pts.min(0)) / 2
+        if min(size) <= 0:
+            continue
+        # A slab can have all its vertices on the perimeter. Cast through
+        # the opening itself and require upper and lower members on both sides.
+        yz = (pts[:, 1:] - mid[1:]) / size[1:]
+        if not all(np.any(np.all(yz * (y, z) > 0.20, axis=1)) for y in (-1, 1) for z in (-1, 1)):
+            continue
+        if any(frame.ray_cast(Vector(mid + size * (-1, y, z)), axes[0])[0] is not None
+               for y in (-0.08, 0, 0.08) for z in (-0.08, 0, 0.08)):
+            continue
+        open_bays += 1
+    seam_count, missed, machines, split = check_seams(scene, ribs)
+    expected = {'hegemony': 'hemerg', 'hullbreakers': 'core', 'eclipse': 'ecore', 'ithar': 'gw_in_violet'}
+    assert expected[ship['faction']] in zones, zones
+    looks = json.loads((root / 'godot/fx/faction_looks.json').read_bytes())
+    palette = {}
+    for faction in FACTIONS:
+        role = 'glass_strut' if faction == 'ithar' else 'frame'
+        palette[faction] = tuple(looks[faction]['interior']['roles'][role])
+    assert len(set(palette.values())) == len(FACTIONS)
+    frame_zone = 'gw_in_frame' if ship['faction'] == 'ithar' else 'frame'
+    assert np.allclose(zones[frame_zone], palette[ship['ship'].split('_')[0]], atol=0.00005), zones
+    assert not split, split
+    return dict(triangles=triangles, outside_hull=outside, degenerate=degenerate, volume=volume,
+                ratio=ratio, open_bays=open_bays, missed=missed, seams=seam_count,
+                palette=zones, machines=machines, machines_split=len(split))
+
+
+def worker(args):
+    import bpy
+    root, recipe, report, mode = args
+    root = Path(root)
+    path = root / 'tools/recipe/ships' / (recipe + '.json')
+    os.environ['R209_SHIP'] = str(path)
+    sys.path.insert(0, str(root / 'tools/blender/r209'))
+    import sheet_hull
+    sheet_hull.build_geometry()
+    scene = bpy.context.scene
+    data = dict(hardpoints=snapshot(scene))
+    if mode != 'base':
+        ship = json.loads(path.read_bytes())
+        data.update(check(root, scene, ship))
+        if mode == 'save':
+            bpy.ops.wm.save_as_mainfile(filepath=str(Path(report).with_suffix('.blend')))
+        data['glb'] = export_check(path, ship, data['ratio'])
+    Path(report).write_text(json.dumps(data, indent=2))
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('blender')
+    parser.add_argument('--base', default='origin/main')
+    parser.add_argument('--out', type=Path, help='keep metrics, logs and four pilot blends outside the repo')
+    parser.add_argument('--ships', nargs='+')
+    args = parser.parse_args()
+    sha = subprocess.check_output(['git', 'rev-parse', args.base], cwd=ROOT, text=True).strip()
+    recipes = sorted(p.stem for p in (ROOT / 'tools/recipe/ships').glob('*.json')
+                     if p.stem.split('_')[0] in FACTIONS and json.loads(p.read_bytes()).get('sheet'))
+    targets = args.ships or [*PILOTS, *(s for s in recipes if s not in PILOTS)]
+    failures = []
+    with tempfile.TemporaryDirectory(prefix='interior3156-') as tmp:
+        base = Path(tmp)
+        out = args.out.resolve() if args.out else base
+        out.mkdir(parents=True, exist_ok=True)
+        archive = base / 'source.tar'
+        subprocess.run(['git', 'archive', '-o', str(archive), sha, 'tools/blender', 'tools/recipe',
+                        'godot/fx/faction_looks.json', 'godot/rules/data', 'godot/render'],
+                       cwd=ROOT, check=True)
+        with tarfile.open(archive) as tar:
+            tar.extractall(base, filter='data')
+        print('Reference', sha, flush=True)
+        for name in targets:
+            results = []
+            for source, mode in ((base, 'base'), (ROOT, 'save' if args.out and name in PILOTS else 'test')):
+                path = out / (name + ('.base' if mode == 'base' else '') + '.json')
+                cmd = [args.blender, '-b', '--threads', '4', '--python-exit-code', '1', '-P', __file__,
+                       '--', str(source), name, str(path), mode]
+                with path.with_suffix('.log').open('w') as log:
+                    proc = subprocess.run(cmd, cwd=source, env=dict(os.environ, PC_GPU_MODE='none'),
+                                          stdout=log, stderr=subprocess.STDOUT)
+                if proc.returncode:
+                    print('BUILD FAILED', name, mode, path.with_suffix('.log').read_text(errors='replace')[-1200:], flush=True)
+                else:
+                    results.append(json.loads(path.read_bytes()))
+            if len(results) == 2:
+                ref, row = results
+                parity = ref['hardpoints'] == row['hardpoints']
+                ok = (parity and row['open_bays'] and row['volume'] > 0 and not row['outside_hull']
+                      and not row['degenerate'] and not row['missed'])
+                print('PASS' if ok else 'FAIL', name, 'parity', parity,
+                      {k: v for k, v in row.items() if k not in ('palette', 'hardpoints')}, flush=True)
+                if ok:
+                    continue
+            failures.append(name)
+        print('INTERIOR_3156', len(targets), 'failures', failures, flush=True)
+        return int(bool(failures))
+
+
+if __name__ == '__main__':
+    if '--' in sys.argv:
+        worker(sys.argv[sys.argv.index('--')+1:])
+    else:
+        sys.exit(run())

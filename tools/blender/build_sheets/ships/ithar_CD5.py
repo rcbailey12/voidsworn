@@ -308,6 +308,8 @@ def build(K):
     K.mass('Mosaic core', hull, 'opaque glowing stained-glass mosaic',
            note='Run 2 oval core, unchanged optic roots; leaf panels of amber, violet and green cells; never see-through.')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
+    # Close the sightline between the three stern lenses into the lower hall.
+    gw_kit('rooms').end_lining(K, skin, -11.82, 0.032, BODY_NV, 'stern_inner_glass')
     ribbons = []
     step = 2 * math.pi / RIB_A
     for k in range(RIB_A):

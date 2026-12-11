@@ -237,9 +237,9 @@ def build(K):
     for i, x in enumerate((3.55, 2.05, 0.2, -1.35, -2.65)):
         K.bulkhead('F%d' % i, x, inset=0.14, t=0.06)
     K.room('rocket_magazine', 'magazine', 3.15, 3.85, -0.5, 0.5, -0.2, 0.18, note='the casemates\' rockets, behind the bow face')
-    K.room('kennel_deck', 'crew', 2.45, 3.4, -0.55, 0.55, -0.42, -0.28, note='boarding gangs under the bow, behind the chin grabbers')
+    K.room('kennel_deck', 'crew', 2.45, 3.16, -0.55, 0.55, -0.40, -0.28, note='boarding gangs under the bow, behind the chin grabbers')
     K.room('gun_gallery', 'crew', -2.6, 1.55, -1.0, -0.74, -0.2, 0.12, note='the scatter crews\' gallery along the starboard casemates')
-    K.room('shell_magazine', 'magazine', -1.2, 0.0, -0.3, 0.3, 0.2, 0.46, note='scatter shells in the battery block')
+    K.room('shell_magazine', 'magazine', -0.90, 0.0, -0.3, 0.3, 0.2, 0.46, note='scatter shells in the battery block')
     K.room('crew_decks', 'crew', -2.6, -1.45, -0.3, 0.46, 0.2, 0.44, note='bunks and galley in the aft spine block')
     K.room('core', 'core', -1.25, 0.1, -0.35, 0.6, -0.42, -0.28, note='reactor core (hp_core)')
     K.room('loot_hold', 'hold', -2.65, -1.45, -0.6, 0.6, -0.42, -0.28, note='the loot hold aft (designs.md)')
