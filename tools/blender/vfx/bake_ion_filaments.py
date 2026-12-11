@@ -1,12 +1,12 @@
 """Issue 3129 (Direction S2): pure-CPU Blender braided ion plasma filament & flow map.
 
 Runs strictly on Cycles CPU (never GPU/OPTIX) to avoid colliding with GPU capture slots:
-  blender -b --factory-startup -t 8 -P tools/blender/vfx/bake_ion_filaments.py -- godot/world/gas
+  blender -b --factory-startup --threads 4 -P tools/blender/vfx/bake_ion_filaments.py -- godot/world/gas
 
-Produces one seamless tileable 512x512 lossless RGBA8 PNG:
-  - ion_filament_flow.png
+ion_filament_flow.png: one isolated 512px storm cell, sRGB scattered light and straight dust opacity.
+Use --arcs to rebuild the original seamless ion_arc_braids.png for lightning and motes separately.
 
-Linear channel layout (data map, no sRGB curve):
+Arc channel layout (linear data map, no sRGB curve):
   R: primary braided 3D magnetic plasma strands + short side-fork tendrils (from Blender 3D Curves)
   G: secondary fine counter-weaving razor micro-filaments + eddy spurs (from Blender 3D Curves)
   B: anisotropic magnetic current sheath + turbulent plasma flow envelope (from Cycles 4D noise)
@@ -507,9 +507,91 @@ def pack_ion_flow(braids_rgb: np.ndarray, sheath_rgb: np.ndarray) -> np.ndarray:
     return np.clip(np.rint(rgba * 255.0), 0, 255).astype(np.uint8)
 
 
+def render_dust(tmp_dir: pathlib.Path) -> np.ndarray:
+    """Integrate a stack of parallel Cycles slices through a turbulent, absorbing dust cell."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    force_cycles_cpu(scene, samples=4)
+    bpy.ops.object.camera_add(location=(0, 0, 2))
+    scene.camera = bpy.context.object
+    scene.camera.data.type = "ORTHO"
+    scene.camera.data.ortho_scale = 1.0
+    bpy.ops.mesh.primitive_plane_add(size=1.1)
+    plane = bpy.context.object
+    mat = bpy.data.materials.new("IonDust")
+    plane.data.materials.append(mat)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    node = nt.nodes.new
+    link = nt.links.new
+    position = node("ShaderNodeNewGeometry").outputs["Position"]
+
+    def turbulence(coord, scale, roughness):
+        tex = node("ShaderNodeTexNoise")
+        tex.noise_dimensions = "3D"
+        tex.inputs["Scale"].default_value = scale
+        tex.inputs["Detail"].default_value = 7.0
+        tex.inputs["Roughness"].default_value = roughness
+        link(coord, tex.inputs["Vector"])
+        return tex.outputs
+
+    # Warp all three axes equally. The large lobes and thin folds share the same flow.
+    warp = turbulence(position, 3.8, 0.56)
+    offset = node("ShaderNodeVectorMath")
+    offset.operation = "SCALE"
+    offset.inputs["Scale"].default_value = 0.36
+    link(warp["Color"], offset.inputs[0])
+    flow = node("ShaderNodeVectorMath")
+    flow.operation = "ADD"
+    link(position, flow.inputs[0])
+    link(offset.outputs[0], flow.inputs[1])
+    cloud = turbulence(flow.outputs[0], 4.6, 0.59)
+    folds = turbulence(flow.outputs[0], 12.0, 0.53)
+    channels = node("ShaderNodeCombineColor")
+    for i, signal in enumerate((cloud, folds, warp)):
+        link(signal["Fac"], channels.inputs[i])
+    emit = node("ShaderNodeEmission")
+    link(channels.outputs[0], emit.inputs["Color"])
+    link(emit.outputs[0], node("ShaderNodeOutputMaterial").inputs["Surface"])
+
+    def ramp(lo, hi, x):
+        t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    axis = (np.arange(SIZE, dtype=np.float32) + 0.5) * (2.0 / SIZE) - 1.0
+    radius = np.hypot(axis[:, None], axis[None, :])
+    fade = 1.0 - ramp(0.57, 0.97, radius)
+    trans = np.ones_like(radius)
+    scatter = np.zeros_like(radius)
+    scene.render.filepath = str(tmp_dir / "slice.exr")
+    for z in np.linspace(0.16, -0.16, 17):
+        plane.location.z = z
+        bpy.ops.render.render(write_still=True)
+        img = bpy.data.images.load(scene.render.filepath, check_existing=False)
+        pixels = np.empty(SIZE * SIZE * 4, dtype=np.float32)
+        img.pixels.foreach_get(pixels)
+        bpy.data.images.remove(img)
+        body, fine, eddy = pixels.reshape(SIZE, SIZE, 4)[::-1, :, :3].transpose(2, 0, 1)
+        depth = np.hypot(radius, z * 4.0)
+        edge = depth + (eddy - 0.5) * 1.3 + (body - 0.5) * 0.8
+        dust = (1.0 - ramp(0.36, 0.94, edge)) * ramp(0.39, 0.60, body)
+        # Bright, ragged folds form at density transitions. Foreground dust absorbs the far side.
+        strand = np.exp(-((fine - 0.53) / 0.023) ** 2)
+        rim = ramp(0.29, 0.75, edge) * ramp(0.43, 0.61, eddy)
+        scatter += trans * dust * rim * (0.18 + 1.5 * strand)
+        trans *= np.exp(-0.64 * dust)
+
+    opacity = (1.0 - trans) * fade
+    light = (1.0 - np.exp(-scatter * 2.8)) * ramp(0.10, 0.55, radius)
+    rgb = (np.array([8, 12, 21]) + light[:, :, None] * [61, 90, 114]) * fade[:, :, None]
+    return np.rint(np.dstack((rgb, opacity * 255.0))).astype(np.uint8)
+
+
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    ap = argparse.ArgumentParser(description="Bake seamless braided ion filament flow map on pure CPU Cycles.")
+    ap = argparse.ArgumentParser(description="Bake storm dust or lightning on CPU Cycles.")
+    ap.add_argument("--arcs", action="store_true", help="Bake the seamless arc data map instead of the dust cell")
     ap.add_argument("out_dir", nargs="?", default="godot/world/gas", help="Output folder for lossless PNG")
     return ap.parse_args(argv)
 
@@ -521,17 +603,19 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="vs_ion_bake_") as tmp:
         tmp_dir = pathlib.Path(tmp)
-        braids = render_braids_pass(tmp_dir)
-        sheath = render_sheath_pass(tmp_dir)
-    rgba = pack_ion_flow(braids, sheath)
-    out_path = out_dir / "ion_filament_flow.png"
+        if args.arcs:
+            rgba = pack_ion_flow(render_braids_pass(tmp_dir), render_sheath_pass(tmp_dir))
+            out_path = out_dir / "ion_arc_braids.png"
+        else:
+            rgba = render_dust(tmp_dir)
+            out_path = out_dir / "ion_filament_flow.png"
     write_png_rgba8(out_path, rgba)
 
     seam_lr = float(np.abs(rgba[:, 0, :].astype(np.float32) - rgba[:, -1, :].astype(np.float32)).mean()) / 255.0
     seam_tb = float(np.abs(rgba[0, :, :].astype(np.float32) - rgba[-1, :, :].astype(np.float32)).mean()) / 255.0
     kb = out_path.stat().st_size / 1024.0
     print(
-        f"[bake_ion_filaments] ion_filament_flow.png: {SIZE}x{SIZE} RGBA8 {kb:.1f} KB, "
+        f"[bake_ion_filaments] {out_path.name}: {SIZE}x{SIZE} RGBA8 {kb:.1f} KB, "
         f"seam LR={seam_lr:.4f} TB={seam_tb:.4f}, "
         f"R=[{rgba[:,:,0].min()}..{rgba[:,:,0].max()}] G=[{rgba[:,:,1].min()}..{rgba[:,:,1].max()}] "
         f"B=[{rgba[:,:,2].min()}..{rgba[:,:,2].max()}] A=[{rgba[:,:,3].min()}..{rgba[:,:,3].max()}], "

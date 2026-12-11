@@ -82,15 +82,20 @@ func _check_layers(living, quality: String) -> void:
 			var code := mat.shader.code
 			_check(not code.contains("%NOISE%") and not code.contains("%CARD_SUPPORT%") and not code.contains("%COMBAT_LIGHTS%"),
 				"%s/%s: all shader placeholders substituted" % [quality, node_name])
-			_check(code.contains("combat_scatter(") and code.contains("gas_layer_style(") and code.contains("gas_cloud3("),
-				"%s/%s: upgraded multi-layer smooth shader with combat scatter active" % [quality, node_name])
-			_check(code.contains("gas_rot0(") and code.contains("gas_oct_step("),
-				"%s/%s: rotated multi-octave noise active (no axis-aligned square tiles)" % [quality, node_name])
+			if is_storm:
+				_check(code.contains("combat_scatter_storm(world,") and code.contains("texture(flow_tex, cell_uv)")
+					and not code.contains("wvn3(") and not code.contains("gas_cloud3("),
+					"%s/Storm: combat scatter lights baked dust without procedural noise" % quality)
+			else:
+				_check(code.contains("combat_scatter(") and code.contains("gas_layer_style(") and code.contains("gas_cloud3("),
+					"%s/Nebula: upgraded multi-layer smooth shader with combat scatter active" % quality)
+				_check(code.contains("gas_rot0(") and code.contains("gas_oct_step("),
+					"%s/Nebula: rotated multi-octave noise active (no axis-aligned square tiles)" % quality)
 			_check(code.contains("span * 0.44") and code.contains("near_cam = smoothstep("),
 				"%s/%s: smooth vertical bell rolloff and near-camera lens fade active" % [quality, node_name])
-			_check(code.contains("if (close_k > 0.01)"),
-				"%s/%s: 4th octave gated behind close_k for 1080p battle budget" % [quality, node_name])
 			if not is_storm:
+				_check(code.contains("if (close_k > 0.01)"),
+					"%s/Nebula: 4th octave gated behind close_k for 1080p battle budget" % quality)
 				_check(not code.contains("flashes["), "%s/Nebula: calm gas has no storm lightning array" % quality)
 			if quality == "max":
 				_check(patch.fog_mat != null, "%s/%s: Max patch has FogVolume material" % [quality, node_name])

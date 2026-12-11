@@ -1,13 +1,13 @@
 extends SceneTree
 # Issue 3129: verifies sculpted volumetric nebula (Direction N2) and braided plasma ion storm (Direction S2):
-#   - All four authored lossless 512x512 PNG maps load with lossless mipmapped .import sidecars and seamless edges.
+#   - All five authored 512x512 PNGs load losslessly with mipmaps. Only the isolated dust card fades to zero.
 #   - Every updated nebula, storm, filament, mote, corona and fallback shader compiles with zero shader errors.
 #   - Nebula N2: Max multi-strata card counts (5/hex + veil + hero dust cores), live Hollow Sun / planet sun_v + sun_col
 #     plumbed into GAS_SHADER, FOG_SHADER and LookFogKey, Henyey-Greenstein + 3-step Beer-Lambert + powder self-shadowing,
 #     dark absorption dust cores + hydrogen rose (RULEBOOK 10.9, zero indigo/purple), zero full-screen fog density floor,
 #     tighter GAS_FEATHER_END, preserved WAKE_SHIFT/WAKE_THIN markers and VS_GAS_WISPS / R82b crisp-hull contract.
 #   - Ion Storm S2: zero vertical bolt_a/b/c clipart cards by default, batched curved 3D horizontal/oblique IonFilaments
-#     MultiMesh inside y = -1..+11 backed by ion_filament_flow.png, Max storm cards raised to 4/hex + veil, live sun rim
+#     MultiMesh inside y = -1..+11 backed by ion_arc_braids.png, Max storm cards raised to 4/hex + veil, live sun rim
 #     plumbed into ION.CARDS and ION.FOG, saturated electric-cyan LS_BOLT_CORE (no flat white clip), IonMotes MultiMesh,
 #     smooth 0.45-0.75 s travelling filament cascades under WCAG < 3 flashes/s, and decoupled storm_drained hull corona
 #     that activates cleanly, respects Reduced Flashing and R82b crisp hulls, and expires with zero leaks.
@@ -72,12 +72,51 @@ func _import_param(path: String, key: String) -> String:
 	return ""
 
 
+func _check_storm_dust(img: Image) -> void:
+	# The brightest possible idle card is the baked sRGB colour under a white sun at normal incidence.
+	# Alpha mixing several such cards cannot exceed that peak over a dark backdrop.
+	_check(ION.CARDS.contains("flow_tex : source_color, filter_linear_mipmap, repeat_disable")
+		and ION.CARDS.contains("dust.rgb * (0.82 + 0.34 * rim") and ION.CARDS.contains("blend_mix"),
+		"S2: the isolated dust card uses linear light, bounded sun gain and alpha blending")
+	var border := 0.0
+	var peak := 0.0
+	var core := 0.0
+	var opacity := 0.0
+	var rim := 0.0
+	var core_count := 0
+	var rim_count := 0
+	for y in img.get_height():
+		for x in img.get_width():
+			var pixel := img.get_pixel(x, y)
+			var radius := Vector2(x + 0.5, y + 0.5).distance_to(Vector2(256, 256)) / 256.0
+			if radius >= 0.98:
+				border = maxf(border, pixel.a)
+			var luminance := pixel.srgb_to_linear().get_luminance() * 1.16
+			peak = maxf(peak, luminance)
+			if radius < 0.20:
+				core += luminance
+				opacity += pixel.a
+				core_count += 1
+			elif radius > 0.45 and radius < 0.70:
+				rim += luminance * pixel.a
+				rim_count += 1
+	core /= core_count
+	opacity /= core_count
+	rim /= rim_count
+	_check(border == 0.0, "S2: entire outer dust border is transparent (max alpha %.4f)" % border)
+	_check(peak < 0.16 and core < 0.009 and opacity > 0.75,
+		"S2: idle card has a dark absorbing core (peak %.4f, core %.4f, opacity %.3f)" % [peak, core, opacity])
+	_check(rim > 2.0 * core and rim > 0.010,
+		"S2: fine ionized rim remains distinct from the dark core (rim %.4f)" % rim)
+
+
 func _check_authored_textures() -> void:
 	var paths := [
 		LIVING.NEBULA_BILLOW_A_PATH,
 		LIVING.NEBULA_BILLOW_B_PATH,
 		LIVING.NEBULA_BILLOW_C_PATH,
 		LIVING.ION_FILAMENT_FLOW_PATH,
+		LIVING.ION_ARC_PATH,
 	]
 	for p in paths:
 		_check(FileAccess.file_exists(p), "authored map exists on disk: %s" % p)
@@ -92,6 +131,9 @@ func _check_authored_textures() -> void:
 		var img := tex.get_image()
 		if img.is_compressed():
 			img.decompress()
+		if p == LIVING.ION_FILAMENT_FLOW_PATH:
+			_check_storm_dust(img)
+			continue
 		var min_a := 1.0
 		var max_a := 0.0
 		var max_r := 0.0
@@ -352,7 +394,7 @@ func _check_battle_states() -> void:
 				storm_cards += mmi.multimesh.instance_count
 				var sm := mmi.material_override as ShaderMaterial
 				_check(sm.get_shader_parameter("billow_a") is Texture2D
-					and sm.get_shader_parameter("flow_tex") is Texture2D,
+					and sm.get_shader_parameter("flow_tex") == load(LIVING.ION_FILAMENT_FLOW_PATH),
 					"S2: Storm MultiMesh binds billow_a and ion_filament_flow Texture2Ds")
 	_check(neb_cards == 18, "N2: 3-hex Max nebula has 5/hex + 1 veil + 2 hero dust cores = 18 cards (got %d)" % neb_cards)
 	_check(storm_cards == 13, "S2: 3-hex Max storm has 4/hex + 1 veil = 13 cards (got %d)" % storm_cards)
@@ -390,7 +432,8 @@ func _check_battle_states() -> void:
 		_check(all_in_band, "S2: every plasma filament lies inside the storm height band y = -1..+11")
 		_check(all_non_vertical, "S2: every plasma filament arches horizontally/obliquely (zero vertical sticks)")
 		var fmat: ShaderMaterial = fp.mat
-		_check(fmat.get_shader_parameter("flow_tex") is Texture2D, "S2: IonFilaments binds authored ion_filament_flow.png")
+		_check(fmat.get_shader_parameter("flow_tex") == load(LIVING.ION_ARC_PATH),
+			"S2: IonFilaments retains the separate lightning braid map")
 
 	# 3. Idle state: ambient shimmer active, zero storm flash spikes, hull corona hidden
 	var gfx = battle.gfx
@@ -465,8 +508,8 @@ func _check_battle_states() -> void:
 	var booked_intensity: float = float(living._corona_arcs[0].get("intensity", 0.0)) if not living._corona_arcs.is_empty() else 0.0
 	_check(is_equal_approx(booked_intensity, 1.0) and not bool(living._corona_arcs[0].get("soft", true)),
 		"S2 storm_drained: booked Standard tick renders full corona intensity (%.2f)" % booked_intensity)
-	_check(living._corona_mat.get_shader_parameter("flow_tex") is Texture2D,
-		"S2 storm_drained: StormHullCorona binds authored ion_filament_flow.png")
+	_check(living._corona_mat.get_shader_parameter("flow_tex") == load(LIVING.ION_ARC_PATH),
+		"S2 storm_drained: StormHullCorona retains the separate lightning braid map")
 	# Advance past STORM_CORONA_LIFE (0.35 s) and STORM_TICK_LIFE (0.45 s) -> must expire cleanly
 	for _k in 32:
 		gfx.now += STEP

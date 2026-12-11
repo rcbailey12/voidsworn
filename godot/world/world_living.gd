@@ -34,6 +34,7 @@ const NEBULA_BILLOW_A_PATH := "res://world/gas/nebula_billow_a.png"
 const NEBULA_BILLOW_B_PATH := "res://world/gas/nebula_billow_b.png"
 const NEBULA_BILLOW_C_PATH := "res://world/gas/nebula_billow_c.png"
 const ION_FILAMENT_FLOW_PATH := "res://world/gas/ion_filament_flow.png"
+const ION_ARC_PATH := "res://world/gas/ion_arc_braids.png"
 const STORM_CORONA_LIFE := 0.35
 const STORM_CORONA_POOL := 24
 const FILAMENT_SUBDIV := 24
@@ -273,6 +274,9 @@ float gas_layer(float band, float y) {
 	float edge = smoothstep(limits.x, limits.x + lo_f, y) * (1.0 - smoothstep(limits.y - hi_f, limits.y, y));
 	return edge * edge * (3.0 - 2.0 * edge);
 }
+"""
+
+const NEBULA_NOISE_SUPPORT := """
 // Issue 2035 (AAA item 9, run 4): orthonormal 3D-rotated billowing cloud noise so no octave
 // aligns with world X/Y/Z or screen axes (no rectangular lattice tiles). Lacunarity 1.65 keeps
 // all 3 battle-camera octaves inside the baked 96^3 gas_hash_lattice, and octave 4 only runs
@@ -334,6 +338,9 @@ void gas_layer_style(float band, out vec3 scale_v, out vec3 offset_v, out vec2 e
 		edge_shift = vec2(-0.9, -1.5);
 	}
 }
+"""
+
+const GAS_CARD_OFFSET := """
 vec2 gas_card_offset(inout vec2 vertex, vec4 card, vec4 centre, mat4 inv_view, float height_scale) {
 	float angle = card.y * 6.2831;
 	mat2 spin = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
@@ -928,10 +935,12 @@ static func wisps_on() -> bool:
 
 static func _gas_card_shader(storm: bool, high: bool, cached_noise: bool) -> String:
 	var code: String = ION.CARDS if storm else GAS_SHADER
-	var noise: String = WS.NOISE_LATTICE if cached_noise else WS.NOISE
+	var noise := ""
+	if not storm:
+		noise = (WS.NOISE_LATTICE if cached_noise else WS.NOISE) + NEBULA_NOISE_SUPPORT
 	if high:
 		noise = "#define HIGH_GAS_CARDS\n" + noise
-	return code.replace("%CARD_SUPPORT%", GAS_CARD_SUPPORT).replace("%COMBAT_LIGHTS%", COMBAT_LIGHT_SHADER).replace("%NOISE%", noise)
+	return code.replace("%CARD_SUPPORT%", GAS_CARD_SUPPORT + GAS_CARD_OFFSET).replace("%COMBAT_LIGHTS%", COMBAT_LIGHT_SHADER).replace("%NOISE%", noise)
 
 
 static func _fog_shader(storm: bool) -> String:
@@ -962,7 +971,12 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	var y_min := INF
 	var y_max := -INF
 	var size_k := GAS_CLOUD_SCALE if expanded else 1.0
-	var dens_k := (0.82 if storm else 0.78) if (expanded and volume) else 1.0
+	var dens_k := 0.78 if (expanded and volume) else 1.0
+	if storm:
+		# The new dust carries its own radial falloff. Fit the wispy rim inside
+		# the footprint and thin the overlapping cards without moving any arcs.
+		size_k *= 0.64 if expanded else 1.0
+		dens_k = 0.72 if low else (0.62 if volume else 0.55)
 	const NEBULA_STRATA := [0, 1, 1, 2, 2]
 	const STORM_STRATA := [0, 1, 1, 2]
 	for p in ps:
@@ -1019,11 +1033,11 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	# Issue 1262: Max uses the same bounded cards and baked lattice as High (1070's masking saved 2.2 ms on Max in its
 	# run 1); VS_1262_OLD=cards restores Max's unbounded cards for the before and after timing.
 	var high: bool = expanded and (W.quality == "high" or (W.quality == "max" and not LOOK.perf_old("cards")))
-	if high and _gas_lattice == null and ResourceLoader.exists(GAS_LATTICE_PATH):
+	if not storm and high and _gas_lattice == null and ResourceLoader.exists(GAS_LATTICE_PATH):
 		var source = load(GAS_LATTICE_PATH)
 		_gas_lattice = source.texture()
 		_gas_lattice_origin = source.origin
-	var cached_noise := high and _gas_lattice != null
+	var cached_noise := not storm and high and _gas_lattice != null
 	var code := _gas_card_shader(storm, high, cached_noise)
 	if _wake != null and not storm:
 		code = WAKE.into_cards(code, _wake.points)
@@ -1062,7 +1076,7 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		"bands": band_counts, "y_min": y_min, "y_max": y_max}
 	_gas_patches.append(patch_rec)
 	if storm:
-		# Issue 3129 S2: authored volumetric storm cloud + braided plasma current flow map.
+		# Issue 3129 S2: isolated dust cell and moving billow normals.
 		m.set_shader_parameter("billow_a", load(NEBULA_BILLOW_A_PATH))
 		m.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
 		storm_mats.append(m)
@@ -1482,7 +1496,7 @@ static func _instance_shader_ready(mi: MeshInstance3D) -> bool:
 
 
 # Issue 3129 (Direction S2): build 1 batched MultiMeshInstance3D of 6 to 10 curved horizontal/oblique braided
-# plasma ribbons embedded inside each storm patch's cloud strata (y = -1..+11), backed by authored ion_filament_flow.png.
+# plasma ribbons embedded inside each storm patch's cloud strata (y = -1..+11), backed by authored ion_arc_braids.png.
 func _build_ion_filaments(ps: Array) -> void:
 	var lit := 0
 	var now := _bolt_now()
@@ -1501,7 +1515,7 @@ func _build_ion_filaments(ps: Array) -> void:
 			count = clampi(count / 2 + 2, 4, 6)
 		var mat := ShaderMaterial.new()
 		mat.shader = HULL.shared_shader(ION.FILAMENT, "ion filament")
-		mat.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
+		mat.set_shader_parameter("flow_tex", load(ION_ARC_PATH))
 		mat.set_shader_parameter("gas_time", clock)
 		mat.set_shader_parameter("gain_a", _gas_k)
 		mat.set_shader_parameter("calm", 0.0)
@@ -1589,7 +1603,7 @@ func _build_ion_motes(ps: Array) -> void:
 			hi = hi.max(pt as Vector3)
 		var mat := ShaderMaterial.new()
 		mat.shader = HULL.shared_shader(ION.MOTES, "ion storm motes")
-		mat.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
+		mat.set_shader_parameter("flow_tex", load(ION_ARC_PATH))
 		mat.set_shader_parameter("gas_time", clock)
 		mat.set_shader_parameter("gain_a", _gas_k)
 		mat.set_shader_parameter("calm", 0.0)
@@ -1657,7 +1671,7 @@ func _ensure_storm_corona() -> void:
 		return
 	var mat := ShaderMaterial.new()
 	mat.shader = HULL.shared_shader(ION.CORONA, "ion hull corona")
-	mat.set_shader_parameter("flow_tex", load(ION_FILAMENT_FLOW_PATH))
+	mat.set_shader_parameter("flow_tex", load(ION_ARC_PATH))
 	mat.set_shader_parameter("gas_time", clock)
 	mat.set_shader_parameter("calm", 0.0)
 	mat.render_priority = 4
