@@ -21,6 +21,7 @@ Usage:
 """
 
 import argparse
+import collections
 import importlib
 import json
 import math
@@ -872,11 +873,48 @@ def _make_xform(loc=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
     return Matrix.Translation(loc) @ Euler(rot, 'XYZ').to_matrix().to_4x4() @ Matrix.Diagonal((sx, sy, sz, 1.0))
 
 
-def _close_bmesh_subpart(bm: bmesh.types.BMesh, edge_mi: int):
+def _bmesh_welded_topology(bm: bmesh.types.BMesh, scales=(1e6, 1e5, 1e4)):
+    """Check closed 2-manifoldness across multiple position-welding tolerances on triangulated bmesh."""
+    verts = list(bm.verts)
+    coords = {v: (float(v.co.x), float(v.co.y), float(v.co.z)) for v in verts}
+    tris = []
+    for f in bm.faces:
+        fv = list(f.verts)
+        if len(fv) < 3:
+            return (1, 0, 1)
+        for i in range(1, len(fv) - 1):
+            tris.append((fv[0], fv[i], fv[i + 1]))
+    if not tris:
+        return (1, 0, 0)
+    worst_open = 0
+    worst_nm = 0
+    worst_degen = 0
+    for sc in scales:
+        keys = {v: (int(round(c[0] * sc)), int(round(c[1] * sc)), int(round(c[2] * sc))) for v, c in coords.items()}
+        ec = collections.Counter()
+        degen = 0
+        for a, b, c in tris:
+            ka, kb, kc = keys[a], keys[b], keys[c]
+            if ka == kb or kb == kc or kc == ka:
+                degen += 1
+                continue
+            for u, v in ((ka, kb), (kb, kc), (kc, ka)):
+                e = (u, v) if u < v else (v, u)
+                ec[e] += 1
+        op = sum(1 for n in ec.values() if n == 1)
+        nm = sum(1 for n in ec.values() if n > 2)
+        worst_open = max(worst_open, op)
+        worst_nm = max(worst_nm, nm)
+        worst_degen = max(worst_degen, degen)
+    return (worst_open, worst_nm, worst_degen)
+
+
+def _close_bmesh_subpart(bm: bmesh.types.BMesh, edge_mi: int, weld_dist: float = 1e-4):
     """Weld close verts, fill any open boundary loops, and orient normals outward."""
     if len(bm.verts) == 0:
         return
-    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-4)
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=weld_dist)
+    bmesh.ops.dissolve_degenerate(bm, dist=weld_dist, edges=list(bm.edges))
     open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
     if open_edges:
         res = bmesh.ops.holes_fill(bm, edges=open_edges, sides=64)
@@ -895,6 +933,86 @@ def _close_bmesh_subpart(bm: bmesh.types.BMesh, edge_mi: int):
         except Exception:
             pass
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+
+
+def _try_decimate_subpart(sub: bmesh.types.BMesh, ratio: float, edge_mi: int):
+    """Safely decimate ONE closed 2-manifold subpart; return new bmesh only if strictly 2-manifold & valid."""
+    tmp_me = bpy.data.meshes.new('_sub_dec_tmp')
+    sub.to_mesh(tmp_me)
+    tmp_ob = bpy.data.objects.new('_sub_dec_tmp', tmp_me)
+    bpy.context.collection.objects.link(tmp_ob)
+    mod = tmp_ob.modifiers.new('DecSub', 'DECIMATE')
+    mod.decimate_type = 'COLLAPSE'
+    mod.ratio = float(ratio)
+    mod.use_collapse_triangulate = True
+    bpy.context.view_layer.objects.active = tmp_ob
+    bpy.ops.object.select_all(action='DESELECT')
+    tmp_ob.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    res_me = tmp_ob.data
+    had_invalid = res_me.validate(verbose=False)
+    cand = bmesh.new()
+    cand.from_mesh(res_me)
+    bpy.data.objects.remove(tmp_ob, do_unlink=True)
+    bpy.data.meshes.remove(res_me, do_unlink=True)
+    if had_invalid or len(cand.faces) < 4:
+        cand.free()
+        return None
+    bmesh.ops.triangulate(cand, faces=list(cand.faces))
+    _close_bmesh_subpart(cand, edge_mi, weld_dist=3e-4)
+    bmesh.ops.triangulate(cand, faces=list(cand.faces))
+    op, nm, deg = _bmesh_welded_topology(cand)
+    if op != 0 or nm != 0 or deg != 0 or len(cand.faces) < 4:
+        cand.free()
+        return None
+    return cand
+
+
+def _separate_subparts(subparts: list, min_gap: float = 6e-4):
+    """Ensure no two distinct closed subparts share a vertex within min_gap (prevents welded >2-face edges)."""
+    placed_pts = []
+    # Golden-direction micro-offsets (all invisible < 3.5 mm on a 2 m scrap, strictly > 1e-4 weld grid)
+    dirs = []
+    for k in range(1, 33):
+        phi = k * 2.399963229728653
+        z = 1.0 - (2.0 * k) / 33.0
+        r = math.sqrt(max(0.0, 1.0 - z * z))
+        dirs.append(Vector((r * math.cos(phi), r * math.sin(phi), z)).normalized())
+
+    for si, sub in enumerate(subparts):
+        pts = np.array([[v.co.x, v.co.y, v.co.z] for v in sub.verts], dtype=np.float64)
+        if not placed_pts:
+            placed_pts.append(pts)
+            continue
+        other = np.vstack(placed_pts)
+
+        def min_dist_sq(p_arr):
+            # Pairwise squared distance against previously placed subpart vertices
+            diff = p_arr[:, None, :] - other[None, :, :]
+            return float(np.min(np.sum(diff * diff, axis=2)))
+
+        gap_sq = min_gap * min_gap
+        if min_dist_sq(pts) < gap_sq:
+            best_shift = Vector((0.0, 0.0, 0.0))
+            found = False
+            for step in (0.0011, 0.0018, 0.0028, 0.0042):
+                for d_idx in range(len(dirs)):
+                    d = dirs[(si * 5 + d_idx) % len(dirs)]
+                    cand_shift = d * step
+                    cand_pts = pts + np.array([cand_shift.x, cand_shift.y, cand_shift.z], dtype=np.float64)
+                    if min_dist_sq(cand_pts) >= gap_sq:
+                        best_shift = cand_shift
+                        pts = cand_pts
+                        found = True
+                        break
+                if found:
+                    break
+            if not found:
+                best_shift = dirs[si % len(dirs)] * 0.0065
+                pts = pts + np.array([best_shift.x, best_shift.y, best_shift.z], dtype=np.float64)
+            for v in sub.verts:
+                v.co += best_shift
+        placed_pts.append(pts)
 
 
 def _shear_bmesh_subpart(bm: bmesh.types.BMesh, planes, edge_mi: int):
@@ -1047,86 +1165,112 @@ class KitScrapAssembler:
             bm.free()
 
     def finish(self, name: str, mats: dict, faction: str):
+        edge_mi = self._mi('edge')
+
+        # 1. Compute global normalization transform across all subparts before cleaning at final scale
+        all_coords = np.array(
+            [[v.co.x, v.co.y, v.co.z] for sub in self.subparts for v in sub.verts],
+            dtype=np.float64,
+        )
+        lo = all_coords.min(axis=0)
+        hi = all_coords.max(axis=0)
+        ctr = Vector((lo + hi) * 0.5)
+        max_r = max(((v.co - ctr).length for sub in self.subparts for v in sub.verts), default=1.0)
+        sc = TARGET_RADIUS / max(max_r, 1e-6)
+
+        clean_subs = []
+        for sub in self.subparts:
+            for v in sub.verts:
+                v.co = (v.co - ctr) * sc
+            bmesh.ops.triangulate(sub, faces=list(sub.faces))
+            _close_bmesh_subpart(sub, edge_mi, weld_dist=3e-4)
+            bmesh.ops.triangulate(sub, faces=list(sub.faces))
+            op, nm, deg = _bmesh_welded_topology(sub)
+            if op == 0 and nm == 0 and deg == 0 and len(sub.faces) >= 4:
+                clean_subs.append(sub)
+            else:
+                # Re-try slightly firmer weld on microscopic sheared sliver; drop only zero-thickness slivers
+                _close_bmesh_subpart(sub, edge_mi, weld_dist=8e-4)
+                bmesh.ops.triangulate(sub, faces=list(sub.faces))
+                op, nm, deg = _bmesh_welded_topology(sub)
+                if op == 0 and nm == 0 and deg == 0 and len(sub.faces) >= 4:
+                    clean_subs.append(sub)
+                else:
+                    sub.free()
+        self.subparts = clean_subs
+
+        # 2. If total triangles exceed MAX_TRIS, safely decimate ONLY large closed 2-manifold subparts individually
+        #    (reverting any ratio that causes invalid/open/non-manifold edges) so watertightness is never broken.
+        total_tris = sum(len(s.faces) for s in self.subparts)
+        if total_tris > MAX_TRIS:
+            # Order largest subparts first so organic shells (e.g. Chorus chitin/bone_crest) reduce cleanly
+            order = sorted(range(len(self.subparts)), key=lambda i: len(self.subparts[i].faces), reverse=True)
+            for si in order:
+                if total_tris <= MAX_TRIS - 12:
+                    break
+                sub = self.subparts[si]
+                n_f = len(sub.faces)
+                if n_f < 32:
+                    continue
+                excess = total_tris - (MAX_TRIS - 16)
+                want_f = max(24, n_f - excess)
+                base_ratio = max(0.22, float(want_f) / float(n_f))
+                for mult in (1.0, 1.25, 1.5, 1.75):
+                    r_try = min(0.92, base_ratio * mult)
+                    cand = _try_decimate_subpart(sub, r_try, edge_mi)
+                    if cand is not None and len(cand.faces) < n_f:
+                        total_tris -= (n_f - len(cand.faces))
+                        sub.free()
+                        self.subparts[si] = cand
+                        break
+
+        # If still slightly over MAX_TRIS (e.g. many tiny repeated detail subparts), drop smallest duplicate-slot slivers
+        if sum(len(s.faces) for s in self.subparts) > MAX_TRIS:
+            def sub_vol(bm_s):
+                try:
+                    return abs(bm_s.calc_volume(signed=True))
+                except Exception:
+                    return 0.0
+            def sub_slot(bm_s):
+                return bm_s.faces[0].material_index if len(bm_s.faces) else 0
+            while sum(len(s.faces) for s in self.subparts) > MAX_TRIS and len(self.subparts) > 2:
+                slot_counts = collections.Counter(sub_slot(s) for s in self.subparts)
+                removable = [i for i, s in enumerate(self.subparts) if slot_counts[sub_slot(s)] > 1]
+                if not removable:
+                    break
+                drop_i = min(removable, key=lambda i: (sub_vol(self.subparts[i]), len(self.subparts[i].faces)))
+                self.subparts[drop_i].free()
+                self.subparts.pop(drop_i)
+
+        # 3. Guarantee strict inter-subpart vertex separation (> 6e-4 >> 1e-4 weld tolerance)
+        _separate_subparts(self.subparts, min_gap=6e-4)
+
+        # Re-clamp radius gently if micro-separation nudged outer vertex slightly past TARGET_RADIUS
+        max_r = max((v.co.length for sub in self.subparts for v in sub.verts), default=1.0)
+        if max_r > 0.992:
+            sc2 = TARGET_RADIUS / max_r
+            for sub in self.subparts:
+                for v in sub.verts:
+                    v.co *= sc2
+
+        # 4. Merge disjoint closed 2-manifold subparts into master WITHOUT cross-subpart welding
         master = bmesh.new()
         for sub in self.subparts:
             v_map = {}
             for v in sub.verts:
                 v_map[v] = master.verts.new(v.co)
             for f in sub.faces:
-                try:
-                    nf = master.faces.new([v_map[v] for v in f.verts])
-                    nf.material_index = f.material_index
-                    nf.smooth = f.smooth
-                except ValueError:
-                    pass
+                nf = master.faces.new([v_map[v] for v in f.verts])
+                nf.material_index = f.material_index
+                nf.smooth = f.smooth
             sub.free()
         self.subparts.clear()
 
-        # Center & normalize to unit sphere TARGET_RADIUS
-        coords = np.array([[v.co.x, v.co.y, v.co.z] for v in master.verts], dtype=np.float64)
-        lo = coords.min(axis=0)
-        hi = coords.max(axis=0)
-        ctr = (lo + hi) * 0.5
-        for v in master.verts:
-            v.co -= Vector(ctr)
-        max_r = max((v.co.length for v in master.verts), default=1.0)
-        sc = TARGET_RADIUS / max(max_r, 1e-6)
-        for v in master.verts:
-            v.co *= sc
-
-        bmesh.ops.triangulate(master, faces=list(master.faces))
         bmesh.ops.recalc_face_normals(master, faces=list(master.faces))
 
-        me = bpy.data.meshes.new(name)
-        master.to_mesh(me)
-        master.free()
-
-        # Attach full slot list before optional decimation so material indices stay intact
-        for slot in self.slots:
-            me.materials.append(mats[slot])
-
-        ob = bpy.data.objects.new(name, me)
-        bpy.context.collection.objects.link(ob)
-
-        # Keep triangle count lean (<= MAX_TRIS) while preserving multi-material zones & watertightness
-        me.calc_loop_triangles()
-        if len(me.loop_triangles) > MAX_TRIS:
-            target_ratio = max(0.18, float(MAX_TRIS - 28) / float(len(me.loop_triangles)))
-            mod = ob.modifiers.new('DecimateScrap', 'DECIMATE')
-            mod.decimate_type = 'COLLAPSE'
-            mod.ratio = target_ratio
-            mod.use_collapse_triangulate = True
-            bpy.context.view_layer.objects.active = ob
-            ob.select_set(True)
-            bpy.ops.object.modifier_apply(modifier=mod.name)
-            me = ob.data
-
-        # Final watertightness check & cleanup on bmesh + box-projected UVs
-        bm = bmesh.new()
-        bm.from_mesh(me)
-        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-4)
-        bmesh.ops.dissolve_degenerate(bm, dist=1e-5, edges=list(bm.edges))
-        open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
-        if open_edges:
-            res = bmesh.ops.holes_fill(bm, edges=open_edges, sides=64)
-            for f in res.get('faces', []):
-                if f.is_valid:
-                    f.material_index = self._mi('edge')
-                    f.smooth = False
-        bmesh.ops.triangulate(bm, faces=list(bm.faces))
-        bmesh.ops.dissolve_degenerate(bm, dist=1e-5, edges=list(bm.edges))
-        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-
-        # Re-normalize after decimation in case bounds shifted slightly
-        max_r = max((v.co.length for v in bm.verts), default=1.0)
-        if max_r > 1.0 or max_r < 0.88:
-            sc = TARGET_RADIUS / max(max_r, 1e-6)
-            for v in bm.verts:
-                v.co *= sc
-
         # Box-projected UVs scaled to TILE_WORLD
-        uv_layer = bm.loops.layers.uv.verify()
-        for f in bm.faces:
+        uv_layer = master.loops.layers.uv.verify()
+        for f in master.faces:
             nx, ny, nz = abs(f.normal.x), abs(f.normal.y), abs(f.normal.z)
             for loop in f.loops:
                 p = loop.vert.co
@@ -1138,12 +1282,16 @@ class KitScrapAssembler:
                     u, v = p.x / TILE_WORLD, p.z / TILE_WORLD
                 loop[uv_layer].uv = (u, v)
 
-        final_open = sum(1 for e in bm.edges if len(e.link_faces) == 1)
-
-        bm.to_mesh(me)
-        bm.free()
-        me.validate(verbose=False)
+        me = bpy.data.meshes.new(name)
+        master.to_mesh(me)
+        master.free()
+        had_invalid = me.validate(verbose=False)
         me.update()
+        if had_invalid:
+            raise RuntimeError(f'{name}: Blender mesh validation modified/deleted invalid geometry')
+
+        for slot in self.slots:
+            me.materials.append(mats[slot])
 
         # Strip unused material slots while remapping polygon material_index cleanly
         used_indices = sorted({p.material_index for p in me.polygons})
@@ -1159,7 +1307,10 @@ class KitScrapAssembler:
 
         # Bake 9-ray CPU BVH cavity AO + torn edge highlight into COLOR_0 ('scrap_wear')
         _bake_scrap_vertex_colors(me, faction)
-        return ob, final_open, list(self.builders_used)
+
+        ob = bpy.data.objects.new(name, me)
+        bpy.context.collection.objects.link(ob)
+        return ob, list(self.builders_used)
 
 
 def _bake_scrap_vertex_colors(me: bpy.types.Mesh, faction: str):
@@ -1276,11 +1427,11 @@ def _build_voidsworn(piece: str, mats: dict, parts_mod, _plating_mod):
 
     else:
         # Sheared Sunward hatchbox + slotted radiator vent + bronze ring collar
-        hb = parts_mod.hatchbox(w=0.76, l=1.08, h=0.44, fins=2)
+        hb = parts_mod.hatchbox(w=0.76, l=1.08, h=0.44, fins=0)
         b.record('voidsworn.parts.hatchbox')
-        vt = parts_mod.vent(w=0.62, h=0.40, slats=4, depth=0.12, fr=0.05)
+        vt = parts_mod.vent(w=0.62, h=0.40, slats=3, depth=0.12, fr=0.05)
         b.record('voidsworn.parts.vent')
-        ring_vf = parts_mod.bronze_ring(Vector((0.20, 0.0, 0.42)), Vector((0.2, 0.0, 1.0)), 0.14, 0.26, 0.14, n=12)
+        ring_vf = parts_mod.bronze_ring(Vector((0.20, 0.0, 0.42)), Vector((0.2, 0.0, 1.0)), 0.14, 0.26, 0.14, n=10)
         b.record('voidsworn.parts.bronze_ring')
         planes = [((0.36, 0.26, 0.16), (0.74, 0.58, 0.34))]
         b.add_part(hb, mat_map, default_slot='armor', xf=_make_xform(loc=(0.0, 0.0, -0.18)), shear_planes=planes)
@@ -1335,7 +1486,7 @@ def _build_hegemony(piece: str, mats: dict, parts_mod, _plating_mod):
 
     else:
         # Iconic Meridian rectangular engine_bell nozzle (with guide vanes) + sheared capbank
-        bell = parts_mod.engine_bell(r_exit=0.44, body_len=0.78, bell_len=0.52, throat=0.60, rings=2, seg=8, cells=2)
+        bell = parts_mod.engine_bell(r_exit=0.44, body_len=0.78, bell_len=0.52, throat=0.60, rings=1, seg=6, cells=2)
         b.record('hegemony.parts.engine_bell')
         cb = parts_mod.capbank(n=2, l=0.74, w=0.48, h=0.28)
         b.record('hegemony.parts.capbank')
@@ -1396,9 +1547,9 @@ def _build_corsair(piece: str, mats: dict, parts_mod, plating_mod):
 
     else:
         # Sheared Hullbreaker launch_tube + barrel stub + salvaged slit casemate
-        lt = parts_mod.launch_tube(r=0.28, depth=0.72, lip=0.14, hood=0.16, bands=2, grille=False, seg=10, wall=0.10)
+        lt = parts_mod.launch_tube(r=0.28, depth=0.72, lip=0.14, hood=0.16, bands=1, grille=False, seg=8, wall=0.10)
         b.record('hullbreakers.parts.launch_tube')
-        br = parts_mod.barrel(L=0.88, cal=0.12, brake=True, sleeve=0.34, seg=8)
+        br = parts_mod.barrel(L=0.88, cal=0.12, brake=False, sleeve=0.34, seg=6)
         b.record('hullbreakers.parts.barrel')
         case_s = plating_mod._slab(Vector((-0.14, 0.0, -0.28)), n_up, u_x, v_y, 1.18, 0.78, 1.08, 0.68, 0.0, 0.24)
         b.record('hullbreakers.plating._slab')
@@ -1533,9 +1684,9 @@ def _build_deathless(piece: str, mats: dict, parts_mod, _plating_mod):
 
     elif piece == 'rib_frame':
         # Iconic shattered Eclipse phase core_cage arc + radial machined struts
-        cage = parts_mod.core_cage(r=0.76, hub_r=0.22, seg=12)
+        cage = parts_mod.core_cage(r=0.76, hub_r=0.22, seg=8)
         b.record('eclipse.parts.core_cage')
-        st1 = parts_mod.strut(Vector((-0.70, -0.10, 0.0)), Vector((0.48, 0.34, 0.06)), w=0.18, r=0.036, machined=True)
+        st1 = parts_mod.strut(Vector((-0.70, -0.10, 0.0)), Vector((0.48, 0.34, 0.06)), w=0.18, r=0.036, machined=False)
         b.record('eclipse.parts.strut')
         # Shear cleanly through one quadrant so the phase ring reads as a broken curved arc
         planes = [((0.18, 0.28, 0.0), (0.64, 0.76, 0.12)), ((-0.26, -0.46, 0.0), (-0.42, -0.90, 0.14))]
@@ -1714,6 +1865,74 @@ def _decode_png_rgb_bytes(raw: bytes):
     return w, h, img[..., :3]
 
 
+def _audit_glb_binary_topology(gltf: dict, bin_data: bytes, glb_path: Path):
+    """Reconstruct all indexed triangles across all meshes & primitives and verify 2-manifold watertightness."""
+    accessors = gltf.get('accessors', [])
+    bviews = gltf.get('bufferViews', [])
+    comp_fmt = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
+    type_n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
+
+    def read_acc(ai: int):
+        a = accessors[ai]
+        bv = bviews[a['bufferView']]
+        off = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
+        cnt = a['count']
+        k = type_n[a['type']]
+        f = comp_fmt[a['componentType']]
+        sz = struct.calcsize('<' + f)
+        stride = bv.get('byteStride', sz * k)
+        out = np.empty((cnt, k), dtype=np.float64 if f == 'f' else np.int64)
+        for i in range(cnt):
+            out[i] = struct.unpack_from('<' + f * k, bin_data, off + i * stride)
+        return out
+
+    all_pts = []
+    all_tris = []
+    voff = 0
+    for mesh in gltf.get('meshes', []):
+        for prim in mesh.get('primitives', []):
+            pos = read_acc(prim['attributes']['POSITION'])
+            idx = read_acc(prim['indices']).ravel()
+            all_pts.append(pos)
+            for t in range(0, len(idx), 3):
+                all_tris.append((int(idx[t]) + voff, int(idx[t + 1]) + voff, int(idx[t + 2]) + voff))
+            voff += len(pos)
+    if not all_pts or not all_tris:
+        raise RuntimeError(f'{glb_path}: empty binary mesh geometry')
+
+    pts = np.vstack(all_pts)
+    worst_open = 0
+    worst_nm = 0
+    worst_degen = 0
+    for label, scale in (('1e-6', 1e6), ('1e-5', 1e5), ('1e-4', 1e4)):
+        keys = [tuple(int(round(c * scale)) for c in p) for p in pts]
+        ec = collections.Counter()
+        degen = 0
+        for a, b, c in all_tris:
+            ka, kb, kc = keys[a], keys[b], keys[c]
+            if ka == kb or kb == kc or kc == ka:
+                degen += 1
+                continue
+            for u, v in ((ka, kb), (kb, kc), (kc, ka)):
+                e = (u, v) if u < v else (v, u)
+                ec[e] += 1
+        op = sum(1 for n in ec.values() if n == 1)
+        nm = sum(1 for n in ec.values() if n > 2)
+        if op != 0 or nm != 0 or deg_check(degen):
+            raise RuntimeError(
+                f'{glb_path}: failed binary welded topology at tol={label} '
+                f'(open_edges={op}, non_manifold_edges={nm}, degenerate_tris={degen})'
+            )
+        worst_open = max(worst_open, op)
+        worst_nm = max(worst_nm, nm)
+        worst_degen = max(worst_degen, degen)
+    return len(all_tris), worst_open, worst_nm
+
+
+def deg_check(degen: int) -> bool:
+    return degen != 0
+
+
 def audit_glb(glb_path: Path, faction: str):
     data = glb_path.read_bytes()
     magic, version, total_len = struct.unpack_from('<4sII', data, 0)
@@ -1743,6 +1962,10 @@ def audit_glb(glb_path: Path, faction: str):
             mi = prim.get('material', -1)
             if mi < 0 or mi >= len(materials):
                 raise RuntimeError(f'{glb_path}: primitive {pi} missing authored material')
+
+    bin_tris, bin_open, bin_nm = _audit_glb_binary_topology(gltf, bin_data, glb_path)
+    if bin_tris > MAX_TRIS:
+        raise RuntimeError(f'{glb_path}: binary triangle count {bin_tris} exceeds budget {MAX_TRIS}')
 
     def img_bytes(img_idx):
         im = images[img_idx]
@@ -1818,20 +2041,22 @@ def audit_glb(glb_path: Path, faction: str):
         bytes=len(data),
         png_images=png_count,
         materials=len(materials),
+        triangles=bin_tris,
+        open_edges=bin_open,
+        non_manifold_edges=bin_nm,
+        watertight=(bin_open == 0 and bin_nm == 0),
         max_metallic_factor=round(max_metal_factor, 4),
         raw_orm_blue_max=max_raw_orm_blue,
     )
 
 
-def export_piece(ob, open_edges: int, builders_used: list, stack_refs: dict, out_path: Path, faction: str):
+def export_piece(ob, builders_used: list, stack_refs: dict, out_path: Path, faction: str):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     me = ob.data
     me.calc_loop_triangles()
     tris = len(me.loop_triangles)
     verts = len(me.vertices)
     radius = max((v.co.length for v in me.vertices), default=0.0)
-    if open_edges != 0:
-        raise RuntimeError(f'{out_path}: mesh is not watertight (open_edges={open_edges})')
     if tris > MAX_TRIS:
         raise RuntimeError(f'{out_path}: triangle count {tris} exceeds budget {MAX_TRIS}')
     if radius > 1.001 or radius < 0.78:
@@ -1870,10 +2095,11 @@ def export_piece(ob, open_edges: int, builders_used: list, stack_refs: dict, out
         stack_file=f'tools/blender/kits/{kdir}/stack.py',
         kit_builders=builders_used,
         stack_zones=stack_refs,
-        triangles=tris,
+        triangles=audit['triangles'],
         vertices=verts,
-        watertight=(open_edges == 0),
-        open_edges=open_edges,
+        watertight=audit['watertight'],
+        open_edges=audit['open_edges'],
+        non_manifold_edges=audit['non_manifold_edges'],
         radius=round(float(radius), 4),
         bytes=audit['bytes'],
         png_images=audit['png_images'],
@@ -1907,14 +2133,14 @@ def main():
             mats, stack_refs = _build_materials_for_faction(faction, stack_mod, tmp_dir)
             fac_rows = []
             for piece in PIECES:
-                ob, open_edges, builders_used = BUILDERS[faction](piece, mats, parts_mod, plating_mod)
+                ob, builders_used = BUILDERS[faction](piece, mats, parts_mod, plating_mod)
                 out_path = OUT_ROOT / faction / f'{piece}.glb'
-                row = export_piece(ob, open_edges, builders_used, stack_refs, out_path, faction)
+                row = export_piece(ob, builders_used, stack_refs, out_path, faction)
                 fac_rows.append(row)
                 print(
                     f'[debris_1362] {faction:10s} {piece:15s} tris={row["triangles"]:3d} '
-                    f'verts={row["vertices"]:3d} wt={row["watertight"]} r={row["radius"]:.3f} '
-                    f'size={row["bytes"]/1024.0:6.1f}KiB pngs={row["png_images"]:2d} '
+                    f'verts={row["vertices"]:3d} open={row["open_edges"]} nm={row["non_manifold_edges"]} '
+                    f'r={row["radius"]:.3f} size={row["bytes"]/1024.0:6.1f}KiB pngs={row["png_images"]:2d} '
                     f'mf={row["max_metallic_factor"]:.3f} orm_b={row["raw_orm_blue_max"]:3d} '
                     f'kits={",".join(builders_used)}',
                     flush=True,
@@ -1923,7 +2149,7 @@ def main():
             manifest['factions'][faction] = fac_rows
 
     man_path = OUT_ROOT / 'faction_scraps.json'
-    man_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    man_path.write_bytes((json.dumps(manifest, indent=2) + '\n').encode('utf-8'))
     total_bytes = sum(r['bytes'] for rows in manifest['factions'].values() for r in rows)
     total_glbs = sum(len(rows) for rows in manifest['factions'].values())
     print(f'[debris_1362] PASS: exported {total_glbs} kit-sourced faction scrap GLBs ({total_bytes / 1024.0:.1f} KiB total) -> {man_path}', flush=True)

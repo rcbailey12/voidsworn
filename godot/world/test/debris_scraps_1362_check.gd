@@ -160,6 +160,77 @@ func _check_eclipse_per_texel_emission(img: Image) -> String:
 	return ""
 
 
+func _vec3i_lt(a: Vector3i, b: Vector3i) -> bool:
+	if a.x != b.x:
+		return a.x < b.x
+	if a.y != b.y:
+		return a.y < b.y
+	return a.z < b.z
+
+
+func _audit_mesh_welded_topology(mesh: Mesh) -> Dictionary:
+	var all_verts: PackedVector3Array = PackedVector3Array()
+	var all_indices: PackedInt32Array = PackedInt32Array()
+	var voff := 0
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var idx = arrays[Mesh.ARRAY_INDEX]
+		all_verts.append_array(verts)
+		if idx is PackedInt32Array and not (idx as PackedInt32Array).is_empty():
+			for v_i in (idx as PackedInt32Array):
+				all_indices.append(v_i + voff)
+		else:
+			for v_i in verts.size():
+				all_indices.append(v_i + voff)
+		voff += verts.size()
+	var tri_count := all_indices.size() / 3
+	if tri_count <= 0:
+		return {"ok": false, "open_edges": -1, "non_manifold_edges": -1, "degenerate_tris": -1, "tris": 0}
+	var worst_open := 0
+	var worst_nm := 0
+	var worst_degen := 0
+	for scale in [1000000.0, 100000.0, 10000.0]:
+		var qkeys: Array[Vector3i] = []
+		qkeys.resize(all_verts.size())
+		for i in all_verts.size():
+			var p := all_verts[i]
+			qkeys[i] = Vector3i(roundi(p.x * scale), roundi(p.y * scale), roundi(p.z * scale))
+		var edge_counts := {}
+		var degen := 0
+		for t in tri_count:
+			var ka := qkeys[all_indices[t * 3]]
+			var kb := qkeys[all_indices[t * 3 + 1]]
+			var kc := qkeys[all_indices[t * 3 + 2]]
+			if ka == kb or kb == kc or kc == ka:
+				degen += 1
+				continue
+			for pair in [[ka, kb], [kb, kc], [kc, ka]]:
+				var u: Vector3i = pair[0]
+				var v: Vector3i = pair[1]
+				var a: Vector3i = u if _vec3i_lt(u, v) else v
+				var b: Vector3i = v if _vec3i_lt(u, v) else u
+				var ekey := "%d,%d,%d|%d,%d,%d" % [a.x, a.y, a.z, b.x, b.y, b.z]
+				edge_counts[ekey] = int(edge_counts.get(ekey, 0)) + 1
+		var op := 0
+		var nm := 0
+		for cnt in edge_counts.values():
+			if int(cnt) == 1:
+				op += 1
+			elif int(cnt) > 2:
+				nm += 1
+		worst_open = maxi(worst_open, op)
+		worst_nm = maxi(worst_nm, nm)
+		worst_degen = maxi(worst_degen, degen)
+	return {
+		"ok": worst_open == 0 and worst_nm == 0 and worst_degen == 0,
+		"open_edges": worst_open,
+		"non_manifold_edges": worst_nm,
+		"degenerate_tris": worst_degen,
+		"tris": tri_count,
+	}
+
+
 func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if bytes.size() < 28:
@@ -256,6 +327,25 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 
 
 func _check_assets_and_materials() -> void:
+	# Self-test: prove welded cross-surface topology audit catches open + >2-face non-manifold edges.
+	var probe := ArrayMesh.new()
+	var s0 := []
+	s0.resize(Mesh.ARRAY_MAX)
+	s0[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0),
+		Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 0, 1),
+	])
+	probe.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s0)
+	var s1 := []
+	s1.resize(Mesh.ARRAY_MAX)
+	s1[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, -1, 0),
+	])
+	probe.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s1)
+	var probe_res := _audit_mesh_welded_topology(probe)
+	_check(not bool(probe_res.get("ok", true)) and int(probe_res.get("open_edges", 0)) == 6 and int(probe_res.get("non_manifold_edges", 0)) == 1,
+		"welded topology auditor catches cross-surface open + non-manifold edges (%s)" % str(probe_res))
+
 	var man_path := "res://world/wreckage/faction_scraps.json"
 	_check(FileAccess.file_exists(man_path), "faction_scraps.json manifest exists")
 	var manifest = JSON.parse_string(FileAccess.get_file_as_string(man_path)) if FileAccess.file_exists(man_path) else null
@@ -279,8 +369,8 @@ func _check_assets_and_materials() -> void:
 			kit_ok = kit_ok and sfile.begins_with("tools/blender/kits/") and sfile.ends_with("/stack.py")
 			kit_ok = kit_ok and not kbuilders.is_empty() and (szones is Dictionary) and not (szones as Dictionary).is_empty()
 			_check(kit_ok, "%s provenance cites real kit files, builders, and stack zones (%s)" % [rname, ",".join(kbuilders)])
-			_check(bool(row.get("watertight", false)) and int(row.get("open_edges", -1)) == 0,
-				"%s manifest records watertight geometry (open_edges=%d)" % [rname, int(row.get("open_edges", -1))])
+			_check(bool(row.get("watertight", false)) and int(row.get("open_edges", -1)) == 0 and int(row.get("non_manifold_edges", -1)) == 0,
+				"%s manifest records watertight 2-manifold geometry (open=%d, non_manifold=%d)" % [rname, int(row.get("open_edges", -1)), int(row.get("non_manifold_edges", -1))])
 			_check(int(row.get("triangles", 9999)) <= 600, "%s manifest triangle count <= 600 (%d)" % [rname, int(row.get("triangles", -1))])
 			if fac == "chorus" or fac == "ithar":
 				_check(float(row.get("max_metallic_factor", 1.0)) <= 0.0001 and int(row.get("raw_orm_blue_max", 255)) == 0,
@@ -291,6 +381,7 @@ func _check_assets_and_materials() -> void:
 			_check(FileAccess.file_exists(p + ".import"), "import sidecar exists: %s.import" % p)
 			_check(_import_param(p, "gltf/texture_map_mode") == "1", "%s has gltf/texture_map_mode=1" % p.get_file())
 			_check(_import_param(p, "gltf/embedded_image_handling") == "3", "%s has lossless uncompressed gltf/embedded_image_handling=3" % p.get_file())
+			_check(_import_param(p, "meshes/force_disable_compression") == "true", "%s preserves full float32 seams (meshes/force_disable_compression=true)" % p.get_file())
 			var bin_res := _audit_glb_binary(p, fac)
 			_check(bool(bin_res.get("ok", false)), "%s passes binary GLB v2 + lossless PNG + raw ORM/per-texel audit (%s)" % [p, str(bin_res)])
 
@@ -305,6 +396,9 @@ func _check_assets_and_materials() -> void:
 			_check(tris >= 80 and tris <= 600, "%s has lean kit-sourced triangle count <= 600 (%d)" % [label, tris])
 			_check(rad >= 0.78 and rad <= 1.01, "%s fits unit-sphere AS18 radius cap (%.3f)" % [label, rad])
 			_check(mesh.get_surface_count() >= 2, "%s has multi-surface authored PBR geometry (%d surfaces)" % [label, mesh.get_surface_count()])
+			var topo := _audit_mesh_welded_topology(mesh)
+			_check(bool(topo.get("ok", false)),
+				"%s passes welded-position 2-manifold watertight audit across all surfaces (%s)" % [label, str(topo)])
 			for si in mesh.get_surface_count():
 				var mat := mesh.surface_get_material(si) as StandardMaterial3D
 				_check(mat != null, "%s surface %d has StandardMaterial3D" % [label, si])
