@@ -1,5 +1,5 @@
 @echo off
-rem PC_GPU_QUEUE=solo
+rem PC_GPU_QUEUE=staged
 rem Issue 3123 run 5, TIMING ONLY. Replaces OPUS3123_FRAMETIME3.bat (never run): same timing rows on the head with the
 rem weapon layer atlas warm-up (3632d7b0 + 431bb5b5, the fix for R3's l_wgas hitches) and main 9a3a77d6 (effects director, PR 3508
 rem death-cut worker path; Artoo on PR 3153 at fb01bd14), plus the
@@ -10,7 +10,7 @@ rem run this file; it writes the summary to the console and starts no job (Artoo
 rem Steps 1, 3 and 4 below are skipped; step 2 and the
 rem summary timing rows run as in R3. Original header: frame-time and look evidence for switching the layered weapon effects on by default (R485, R486).
 rem Built from tools/pc/jobs/opus_job_template.bat, steps from contrib/opus/pc/2419/OPUS2419_STEP1b.bat (timing, flash)
-rem and contrib/opus/pc/2436/OPUS2436_CLIPS9.bat (clips). Board: run it SOLO on the GPU (frame times claim the GPU, R293).
+rem and contrib/opus/pc/2436/OPUS2436_CLIPS9.bat (clips). Each timing step claims the GPU solo (R293).
 rem
 rem Three arms on ONE pinned commit (PIN_NEW), the switch is the only difference (Artoo on issue 3123: never use an empty
 rem value as the control, because empty now means the new default):

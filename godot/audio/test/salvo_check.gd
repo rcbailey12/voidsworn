@@ -109,28 +109,31 @@ func _slab(parent: Node, length: float) -> MeshInstance3D:
 	parent.add_child(hull)
 	return hull
 
-func _check_beam_ends(fx: FX, sprites: POOLS.Pool, result: Dictionary, label: String, target: Node3D) -> void:
+func _check_beam_ends(fx: FX, sprites: POOLS.Pool, result: Dictionary, label: String, target: Node3D, hit: int) -> void:
 	var mixed: bool = result.hit_pts.size() == 1 and result.points.size() > 1
 	_ok(mixed, label + " includes a hit and a miss")
 	if not mixed:
 		return
-	# The hit follows the target at firing time. Miss flares stay at their fixed aim.
+	# The hit follows the target at firing time. A carried miss has no contact.
 	var booked_at: float = fx.now
 	var shift := Vector3(0, 2.0, 3.0)
 	target.position += shift
 	fx.now = booked_at + float(result.fires.max())
 	fx._run_later()
 	for shot in result.points.size():
-		var end: Vector3 = (result.points[shot] as Vector3) + (shift if shot == 0 else Vector3.ZERO)
+		var end: Vector3 = result.points[shot]
 		var fire_time: float = booked_at + result.fires[shot]
 		var flares := 0
 		for i in range(0, sprites.pending.size(), sprites.vpp * POOLS.STRIDE):
 			if int(sprites.pending[i + 18]) != 13:
 				continue
 			var p := Vector3(sprites.pending[i + 4], sprites.pending[i + 5], sprites.pending[i + 6])
-			if p.is_equal_approx(end) and is_equal_approx(sprites.pending[i + 7], fire_time):
+			# Muzzle flashes also use kind 13. Check both possible target poses.
+			if is_equal_approx(sprites.pending[i + 7], fire_time) and (p.is_equal_approx(end) or p.is_equal_approx(end + shift)):
 				flares += 1
-		_ok(flares == 1, "%s shot %d has one flare at the beam endpoint" % [label, shot + 1])
+				_ok(p.is_equal_approx(end + shift), "%s shot %d flare follows the hit" % [label, shot + 1])
+		var expected := 1 if shot == hit else 0
+		_ok(flares == expected, "%s shot %d has %d endpoint flares, expected %d" % [label, shot + 1, flares, expected])
 
 func _hull_volleys() -> void:
 	var rules := RULES.new()
@@ -180,25 +183,26 @@ func _hull_volleys() -> void:
 			var weapon: Dictionary = rules.WPN[wid]
 			var shots: Array = []
 			shots.resize(int(weapon.shots))
-			shots.fill(false)
 			var check_beam := wid == "pulsar" and shots.size() > 1
-			if check_beam:
-				shots[0] = true
 			var bearing: Vector3 = BEARING[mount[1]]
-			target.position = bearing.normalized() * 75.0
 			var sprites: POOLS.Pool = fx.pools["spr"]
-			if check_beam:
-				sprites.flush() # Isolate this volley's sprites from the preceding slots.
-			var result := fx.volley(id, weapon.k, "target", {"slot": slot, "weapon_id": wid, "shots": shots})
-			var lost := int(result.get("skipped", 0))
 			var label := "%s slot %d (%s)" % [id, slot, wid]
-			var fired: bool = lost == 0 and result.fires.size() == shots.size()
-			_ok(fired, "%s: %d skipped, %d/%d fired" % [label, lost, result.fires.size(), shots.size()])
-			if fired and check_beam:
-				_check_beam_ends(fx, sprites, result, label, target)
-				beam_volleys += 1
-			skipped_shots += lost
-			volleys += 1
+			# Give each pulsar shot a turn as the only hit in a mixed volley.
+			for hit in range(shots.size() if check_beam else 1):
+				target.position = bearing.normalized() * 75.0
+				shots.fill(false)
+				if check_beam:
+					shots[hit] = true
+					sprites.flush()
+				var result := fx.volley(id, weapon.k, "target", {"slot": slot, "weapon_id": wid, "shots": shots})
+				var lost := int(result.get("skipped", 0))
+				var fired: bool = lost == 0 and result.fires.size() == shots.size()
+				_ok(fired, "%s: %d skipped, %d/%d fired" % [label, lost, result.fires.size(), shots.size()])
+				if fired and check_beam:
+					_check_beam_ends(fx, sprites, result, label, target, hit)
+					beam_volleys += 1
+				skipped_shots += lost
+				volleys += 1
 		fx.release()
 		world.free()
 		VIEW.clear_look_cache()

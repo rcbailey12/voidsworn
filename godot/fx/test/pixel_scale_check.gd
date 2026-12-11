@@ -58,11 +58,16 @@ func _ribbon(height: float) -> void:
 	# Every new beam's layers receive the same signed coordinate in 1080-line pixels.
 	# Sample both sides, including a projected close-up width. A 4K framebuffer must
 	# double the physical pixels per detail, not the reference width the shader sees.
-	for width in [26.0, 60.0, 120.0]:
+	for width in [6.0, 26.0, 60.0, 120.0]:
+		var quad_width := maxf(width, 26.0) * ratio
+		var diameter: float = width * ratio
 		for side in [-0.6, 0.0, 0.35]:
-			var inputs := {"height": height, "vSide": side, "vPixels": width * ratio}
+			# Sample a position on the physical beam inside the padded quad.
+			var inputs := {"height": height, "vSide": side * diameter / quad_width,
+				"vPixels": quad_width, "vInfo2": Vector2(0.0, diameter)}
 			inputs["fr"] = _value(_rhs(code, "fr"), inputs)
-			_near(_value(_rhs(code, "beam_y"), inputs), side * width * 0.5,
+			inputs["across"] = _value(_rhs(code, "across"), inputs)
+			_near(_value(_rhs(code, "beam_y"), inputs), side * maxf(width, 12.0) * 0.5,
 				"beam detail at %dp, %.0f px base, side %.2f" % [height, width, side])
 	_check(code.contains("beam_layers(k, s, beam_y,"), "layered beams consume the scaled signed width")
 
