@@ -2089,28 +2089,43 @@ function Get-SlotLastUse($dir) {
   return $u
 }
 function Get-SlotResultRoot($use) {
-  if (-not $use.attempt -or $use.name -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z') { return }
-  if (Get-AttemptProblem $use.attempt) {
+  if (-not ($use -is [hashtable]) -or -not $use.ContainsKey('attempt') -or -not $use.ContainsKey('name')) { return }
+  if (-not $use['attempt'] -or $use['name'] -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z') { return }
+  if (Get-AttemptProblem $use['attempt']) {
     # Ship pilots may put each hull's attempt one level inside the job folder.
-    $hull = Split-Path -Parent $use.attempt
+    $hull = Split-Path -Parent $use['attempt']
     $job = Split-Path -Parent $hull
-    if ($use.name -cne 'ship' -or (Split-Path -Leaf $use.attempt) -cnotmatch '\Aout_slot_[A-Za-z0-9_-]+\z' -or
+    if ($use['name'] -cne 'ship' -or (Split-Path -Leaf $use['attempt']) -cnotmatch '\Aout_slot_[A-Za-z0-9_-]+\z' -or
         (Split-Path -Leaf $hull) -cnotmatch '\Aship_[A-Za-z0-9_-]+\z' -or
         (Split-Path -Leaf $job) -cnotmatch '\A[A-Za-z0-9_-]+\z' -or (Split-Path -Parent $job) -ine $vt -or
-        -not (Test-PlainDir (Get-Item -LiteralPath $use.attempt -Force -ErrorAction SilentlyContinue))) { return }
+        -not (Test-PlainDir (Get-Item -LiteralPath $use['attempt'] -Force -ErrorAction SilentlyContinue))) { return }
   }
-  Assert-NoLinks $use.attempt
-  return (Join-Path $use.attempt "out_$($use.name)")
+  Assert-NoLinks $use['attempt']
+  return (Join-Path $use['attempt'] "out_$($use['name'])")
+}
+function New-SlotRelayProbe($use) {
+  return @{
+    Use = $use
+    Looked = $false
+    Blobs = $null
+    Tip = $null
+    Ref = $null
+    Checked = $false
+    Confirmed = $false
+  }
 }
 function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
   # A relay receipt is only a place to look. Check exact bytes at the source attempt's saved path,
   # and consult origin only if the cached relay actually has a matching regular file.
-  if (-not $probe.Looked) {
-    $probe.Looked = $true
-    $use = $probe.Use
+  if (-not $probe -or -not ($probe -is [hashtable])) { return $false }
+  if (-not ($probe.ContainsKey('Looked') -and $probe['Looked'])) {
+    $probe['Looked'] = $true
+    $probe['Blobs'] = $null; $probe['Tip'] = $null; $probe['Ref'] = $null
+    $probe['Checked'] = $false; $probe['Confirmed'] = $false
+    $use = if ($probe.ContainsKey('Use')) { $probe['Use'] } else { $null }
     if (-not (Get-SlotResultRoot $use)) { return $false }
-    $job = Split-Path -Leaf (Split-Path -Parent $use.attempt)
-    $place = Get-RelayPlace $use.attempt $job (Split-Path -Leaf $use.attempt)
+    $job = Split-Path -Leaf (Split-Path -Parent $use['attempt'])
+    $place = Get-RelayPlace $use['attempt'] $job (Split-Path -Leaf $use['attempt'])
     if (-not $place) { return $false }
     $relay = Get-RelayRepo $place.Ref
     if (-not $relay.Source -or -not [IO.Directory]::Exists($relay.Mirror)) { return $false }
@@ -2118,7 +2133,7 @@ function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
     $ref = "refs/heads/$($relay.Ref)"
     $tip = Get-PCGitOutput $gitExe @('--no-replace-objects', '--git-dir', $relay.Mirror, 'rev-parse', '--verify', '-q', "$ref^{commit}")
     if ($tip.Code -ne 0 -or $tip.Stdout.Count -ne 1 -or $tip.Stdout[0] -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
-    $prefix = "$($place.Path)/out_$($use.name)/slot_leftovers/files/"
+    $prefix = "$($place.Path)/out_$($use['name'])/slot_leftovers/files/"
     $tree = Get-PCGitOutput $gitExe @('--no-replace-objects', '--git-dir', $relay.Mirror, '-c', 'core.quotepath=false',
       'ls-tree', '-r', $tip.Stdout[0], '--', ":(top,literal)$prefix")
     if ($tree.Code -ne 0) { return $false }
@@ -2128,17 +2143,21 @@ function Test-SlotRecoveryRelayCopy($file, $rel, $probe) {
         $blobs[$Matches[2].Substring($prefix.Length)] = $Matches[1]
       }
     }
-    $probe.Blobs = $blobs; $probe.Tip = $tip.Stdout[0]; $probe.Ref = $place.Ref
+    $probe['Blobs'] = $blobs; $probe['Tip'] = $tip.Stdout[0]; $probe['Ref'] = $place.Ref
   }
-  if (-not $probe.Blobs -or -not $probe.Blobs.ContainsKey($rel)) { return $false }
-  if ($probe.Blobs[$rel] -cne (Get-BlobSha $file.FullName)) { return $false }
-  if (-not $probe.Checked) {
-    $probe.Checked = $true
-    $probe.Confirmed = (Invoke-LsRemote $probe.Ref 15) -ceq $probe.Tip
+  if (-not $probe.ContainsKey('Blobs') -or -not ($probe['Blobs'] -is [Collections.IDictionary]) -or -not $probe['Blobs'].ContainsKey($rel)) { return $false }
+  if ($probe['Blobs'][$rel] -cne (Get-BlobSha $file.FullName)) { return $false }
+  if (-not ($probe.ContainsKey('Checked') -and $probe['Checked'])) {
+    $probe['Checked'] = $true
+    if (-not $probe.ContainsKey('Ref') -or -not $probe['Ref'] -or -not $probe.ContainsKey('Tip') -or -not $probe['Tip']) {
+      $probe['Confirmed'] = $false
+    } else {
+      $probe['Confirmed'] = (Invoke-LsRemote $probe['Ref'] 15) -ceq $probe['Tip']
+    }
   }
-  return [bool]$probe.Confirmed
+  return [bool]($probe.ContainsKey('Confirmed') -and $probe['Confirmed'])
 }
-function Test-SlotRecoveryCopy($file, $rel, $livePc, $relayProbe) {
+function Test-SlotRecoveryCopy($file, $rel, $livePc, $relayProbe = $null) {
   if ($rel -cnotmatch '\Agodot/(?:gen|assets/ships)/' -or (Test-Stage7RollbackPath $rel)) { return $false }
   $original = $rel -creplace '/manifest\.json\.bak_[^/]+\z', '/manifest.json' -creplace '/manifest\.bak_[^/]+/', '/'
   $hash = $null
@@ -2326,7 +2345,7 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
     $pointer = Join-Path $vt 'tools_live/current.txt'
     $v = Read-SlotNote $pointer
     if ($v -cmatch '\A[0-9a-f]{12}\z') { $livePc = Join-Path $vt "tools_live/$v" }
-    $relayProbe = @{ Use = Get-SlotLastUse $dir }
+    $relayProbe = New-SlotRelayProbe (Get-SlotLastUse $dir)
   }
   $ledger = Read-SlotLedger $dir
   $sameBenchCheckout = $BenchLeaseToken -and $ledger -and -not $ledger.pending -and
@@ -3105,7 +3124,7 @@ function Get-QuarantineWork($repo) {
       if ($rel -cmatch '\Agodot/(?:gen|assets/ships)/') {
         $path = Assert-SlotWritePath $repo $rel
         $file = Get-Item -LiteralPath $path -Force
-        if ($file -is [IO.FileInfo] -and (Test-SlotRecoveryCopy $file $rel '')) { continue }
+        if ($file -is [IO.FileInfo] -and (Test-SlotRecoveryCopy $file $rel '' $null)) { continue }
       }
       "new: $rel"
     } else {
