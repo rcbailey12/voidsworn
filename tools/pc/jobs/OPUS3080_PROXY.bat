@@ -21,7 +21,7 @@ rem Then control: the same canon dump, frames run and look rows, from the head's
 rem out folder (the scripts run from there, so the control checkout is never edited).
 rem summary.md: probe lines, geometry tables (stand-in on vs off must be identical; against main only the cut lips may
 rem differ, the shared-edge owner rule), the frame and per-hull 12.5 ms gate tables, both sides' look rows, every step's
-rem return code. Anything missing or any nonzero step is INCOMPLETE and the job fails.
+rem return code. ARTIFACTS COMPLETE vs INCOMPLETE and FRAME_GATE_12_5MS PASS vs FAIL are reported separately (exit 1 or 2).
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3080"
 set "LABEL=3080"
@@ -128,9 +128,9 @@ set "RCV=%ERRORLEVEL%"
 >> "%~1\rc.txt" echo %~2 %RCV%
 exit /b %RCV%
 
-rem ---- summary.md: probe, geometry, frames, look rows, return codes, the two sides' fleets. Exit 1 = INCOMPLETE.
+rem ---- summary.md: probe, geometry, frames, look rows, return codes, the two sides' fleets. Exit 1 = INCOMPLETE, 2 = gate FAIL.
 :report
 if not exist "%OJ_OUT%\proxy_3080_report.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no report script: the head side never got that far" & exit /b 1)
 set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_OUT%\proxy_3080_report.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% > "%OJ_OUT%\summary_console.txt" 2>&1
-if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: INCOMPLETE, see summary.md")
+if errorlevel 2 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: ARTIFACTS COMPLETE, FRAME_GATE_12_5MS FAIL, see summary.md") else if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: ARTIFACTS INCOMPLETE, see summary.md")
 exit /b 0

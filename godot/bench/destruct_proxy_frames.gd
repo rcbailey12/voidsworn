@@ -5,10 +5,12 @@ extends SceneTree
 ## Phases: cold (the session's first wound on each hull: stand-ins and grids built), then warm twice (another section
 ## each time), then a fresh death cut per hull. Per phase: each ship's time from the hit to its rebuilt wound on screen
 ## (the apply has run and no rebuild is pending); then, separately, the worst wall frame, worst main-thread work frame
-## (per-frame _process bracketed by priority -100000/+100000 plus the hit frame's sync/death call, with no 1-second
-## monitor lag), the hit frame itself (its clock starts before the sync/death calls), frames over 12.5 ms (RULEBOOK
-## section 0 frame gate), frames over 33.3 ms and the mean frame, from the trigger until finished plus 0.5 s. Prints
-## per-hull totals at the end.
+## (matching #3063's span: from the first _physics_process when physics runs, or pre-trigger/first _process when no
+## physics step runs, through the last _process at INT32_MAX, with no 1-second monitor lag), the hit frame itself (its
+## clock starts before the sync/death calls), frames over 12.5 ms (RULEBOOK section 0 frame gate), frames over 33.3 ms
+## and the mean frame, from the trigger until finished plus 0.5 s. Death cuts require a real completed cut (non-"none"
+## split route, no fallback stage, >= 2 wreck pieces), failing loudly on fallback breaks. Prints per-hull totals and
+## 12.5 ms gate verdicts at the end.
 ## Runs on a commit without the stand-in too (the PC job copies it onto the control side).
 ## Cloud smoke with two dense synthetic hulls: ... -- <out.json> synthetic 1024 640
 ##   godot --path godot --rendering-method forward_plus --windowed --resolution 1920x1080 --disable-vsync \
@@ -24,20 +26,48 @@ const FX := preload("res://fx/fx.gd")
 const WAIT_MAX := 180.0   # seconds a phase may wait before it is recorded as not shown
 const FRAME_GATE_MS := 12.5   # RULEBOOK section 0 / 3.9 frame gate
 const PHASES := [["cold", "mid"], ["warm", "prow"], ["warm2", "eng"]]
+const PRIORITY_FIRST := -2147483648   # INT32_MIN: runs before every other node (matches #3063 fx_director)
+const PRIORITY_LAST := 2147483647     # INT32_MAX: runs after every other node (matches #3063 fx_director)
 
 var fx
 var ships: Array = []   # [id, code, ship]
 var frames_out := {}
-var _proc_t0 := 0
-var _last_proc_ms := 0.0
+# Shared per-frame main-thread clock marks: [start_usec, last_main_usec, physics_frames_seen]
+var _frame_marks: Array = [-1, 0, 0]
 
 
-class _ProcHook extends Node:
-	var cb: Callable
+class _FrameStartHook extends Node:
+	var _m: Array
+
+	func _init(marks: Array) -> void:
+		name = "frames_3080_start_mark"
+		_m = marks
+		process_physics_priority = PRIORITY_FIRST
+		process_priority = PRIORITY_FIRST
+
+	func _physics_process(_delta: float) -> void:
+		if int(_m[0]) < 0:
+			_m[0] = Time.get_ticks_usec()
+		_m[2] = int(_m[2]) + 1
 
 	func _process(_delta: float) -> void:
-		if cb.is_valid():
-			cb.call()
+		if int(_m[0]) < 0:
+			_m[0] = Time.get_ticks_usec()
+
+
+class _FrameEndHook extends Node:
+	var _m: Array
+
+	func _init(marks: Array) -> void:
+		name = "frames_3080_end_mark"
+		_m = marks
+		process_priority = PRIORITY_LAST
+
+	func _process(_delta: float) -> void:
+		var start_usec := int(_m[0])
+		if start_usec >= 0:
+			_m[1] = maxi(Time.get_ticks_usec() - start_usec, 0)
+			_m[0] = -1
 
 
 func _init() -> void:
@@ -73,40 +103,48 @@ func _run() -> void:
 	for e in ships:
 		var dr := await _death_phase(e)
 		death_cuts.append(dr)
-		if not bool(dr["done"]):
+		if not bool(dr["done"]) or not bool(dr["real_cut"]):
 			ok = false
 	var per_hull := _summarize_hulls(phases, death_cuts)
+	var gate_pass := ok and not per_hull.is_empty()
+	for p: Dictionary in phases:
+		if int(p["main_frames_over_12_5ms"]) > 0 or float(p["worst_main_ms"]) > FRAME_GATE_MS:
+			gate_pass = false
+	for dc: Dictionary in death_cuts:
+		if int(dc["main_frames_over_12_5ms"]) > 0 or float(dc["worst_main_ms"]) > FRAME_GATE_MS:
+			gate_pass = false
 	for code in per_hull:
 		var h: Dictionary = per_hull[code]
-		print("FRAMES HULL %s total_rebuild_ms=%.0f cold_rebuild_ms=%.0f worst_main_rebuild_ms=%.1f worst_main_cut_ms=%.1f worst_main_ms=%.1f worst_frame_ms=%.1f frames_over_12_5ms=%d main_frames_over_12_5ms=%d cut_ms=%.0f" % [
+		if not bool(h["frame_gate_12_5ms_pass"]):
+			gate_pass = false
+		print("FRAMES HULL %s total_rebuild_ms=%.0f cold_rebuild_ms=%.0f worst_main_rebuild_ms=%.1f worst_main_cut_ms=%.1f worst_main_ms=%.1f worst_frame_ms=%.1f frames_over_12_5ms=%d main_frames_over_12_5ms=%d cut_ms=%.0f real_cut=%s pieces=%d gate_12_5ms=%s" % [
 			code, float(h["total_rebuild_ms"]), float(h["cold_rebuild_ms"]), float(h["worst_main_rebuild_ms"]),
 			float(h["worst_main_cut_ms"]), float(h["worst_main_ms"]), float(h["worst_frame_ms"]),
-			int(h["frames_over_12_5ms"]), int(h["main_frames_over_12_5ms"]), float(h["cut_ms"])])
+			int(h["frames_over_12_5ms"]), int(h["main_frames_over_12_5ms"]), float(h["cut_ms"]),
+			str(bool(h["real_cut"])), int(h["wreck_pieces"]), "PASS" if bool(h["frame_gate_12_5ms_pass"]) else "FAIL"])
 	var env := OS.get_environment("VS_DESTRUCT_PROXY")
 	var out := {"stand_in_env": env if env != "" else "default", "codes": codes, "renderer": RenderingServer.get_current_rendering_method(),
 		"display": DisplayServer.get_name(), "cores": OS.get_processor_count(), "frame_gate_ms": FRAME_GATE_MS,
+		"frame_gate_12_5ms_pass": gate_pass, "physics_frames_measured": int(_frame_marks[2]),
 		"baseline": base, "phases": phases, "death_cuts": death_cuts, "per_hull": per_hull}
 	var f := FileAccess.open(out_path, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(out, " ", true))
 		f.close()
-	print("FRAMES baseline worst=%.1f ms main_worst=%.1f ms mean=%.1f ms over12.5=%d" % [
-		float(base["worst_ms"]), float(base["worst_main_ms"]), float(base["mean_ms"]), int(base["frames_over_12_5ms"])])
+	print("FRAMES baseline worst=%.1f ms main_worst=%.1f ms mean=%.1f ms over12.5=%d physics_frames=%d" % [
+		float(base["worst_ms"]), float(base["worst_main_ms"]), float(base["mean_ms"]), int(base["frames_over_12_5ms"]), int(_frame_marks[2])])
+	print("FRAMES GATE_12_5MS: %s" % ("PASS" if gate_pass else "FAIL"))
 	print("FRAMES PASS" if ok and f != null else "FRAMES INCOMPLETE")
 	quit(0 if ok and f != null else 1)
 
 
 func _setup(gen: String, codes: Array) -> bool:
+	# Add _FrameStartHook before world (so it runs first even before fx_director._StartMark) and _FrameEndHook after
+	# world (so it runs last even after fx_director._EndMark), capturing [first _physics_process / _process .. last _process].
+	var hook_start := _FrameStartHook.new(_frame_marks)
+	root.add_child(hook_start)
 	var world := Node3D.new()
 	root.add_child(world)
-	var hook_start := _ProcHook.new()
-	hook_start.process_priority = -100000
-	hook_start.cb = func() -> void: _proc_t0 = Time.get_ticks_usec()
-	root.add_child(hook_start)
-	var hook_end := _ProcHook.new()
-	hook_end.process_priority = 100000
-	hook_end.cb = func() -> void: _last_proc_ms = (Time.get_ticks_usec() - _proc_t0) / 1000.0 if _proc_t0 > 0 else 0.0
-	root.add_child(hook_end)
 	var cam := Camera3D.new()
 	world.add_child(cam)
 	var sun := DirectionalLight3D.new()
@@ -161,6 +199,8 @@ func _setup(gen: String, codes: Array) -> bool:
 		fx.sync_ship(id, _state(100, 100, 100))
 	cam.position = Vector3(0, span * 0.9, span * 1.6)
 	cam.look_at(Vector3.ZERO)
+	var hook_end := _FrameEndHook.new(_frame_marks)
+	root.add_child(hook_end)
 	return true
 
 
@@ -187,11 +227,17 @@ func _phase(name: String, section: String) -> Dictionary:
 		h_worst_main[e[1]] = 0.0
 		h_over12[e[1]] = 0
 		h_main_over12[e[1]] = 0
-	# the hit lands at the start of a frame, and that frame's clock starts before the sync calls, so the hit's own
-	# main-thread cost is in the first frame sample (Artoo, PR 3093)
+	# The hit lands right after process_frame emits (after any physics ticks on this frame and before all nodes'
+	# _process()). If physics ran this frame, _frame_marks[0] already holds the first _physics_process timestamp; else
+	# we stamp it right before the sync calls, so the hit frame's wall and main-thread spans both cover physics +
+	# sync_ship calls + _process with zero double-counting (Artoo + Codex, PR 3093 / 3670).
 	await process_frame
 	var t0 := Time.get_ticks_usec()
-	var last := t0
+	var frame_t0 := int(_frame_marks[0])
+	if frame_t0 < 0:
+		frame_t0 = t0
+		_frame_marks[0] = t0
+	var last := frame_t0
 	for e in ships:
 		fx.sync_ship(e[0], _state(_hp["eng"], _hp["mid"], _hp["prow"]))
 	var hit_call_ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -211,8 +257,7 @@ func _phase(name: String, section: String) -> Dictionary:
 		var now := Time.get_ticks_usec()
 		var dt := (now - last) / 1000.0
 		last = now
-		var proc_ms := _last_proc_ms
-		var main_ms := proc_ms + hit_call_ms if hit_frame_ms < 0.0 else proc_ms
+		var main_ms := float(int(_frame_marks[1])) / 1000.0
 		worst = maxf(worst, dt)
 		worst_main = maxf(worst_main, main_ms)
 		if hit_frame_ms < 0.0:
@@ -272,7 +317,8 @@ func _phase(name: String, section: String) -> Dictionary:
 
 
 # Kill one wounded ship (discarding any stale pre-wound cover cut first), starting the frame clock before fx.death(),
-# and sample frames until the ship breaks into wreck pieces on screen plus 0.5 s.
+# and sample frames until the ship breaks into real cut wreck pieces on screen plus 0.5 s. Fails loudly if the death
+# took the no-cut fallback break instead of a real completed cut.
 func _death_phase(e: Array) -> Dictionary:
 	var id: String = e[0]
 	var code: String = e[1]
@@ -280,7 +326,11 @@ func _death_phase(e: Array) -> Dictionary:
 	fx.discard_ship_cut(s)
 	await process_frame
 	var t0 := Time.get_ticks_usec()
-	var last := t0
+	var frame_t0 := int(_frame_marks[0])
+	if frame_t0 < 0:
+		frame_t0 = t0
+		_frame_marks[0] = t0
+	var last := frame_t0
 	fx.death(id, "blast")
 	var cut_call_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	var worst := 0.0
@@ -294,13 +344,16 @@ func _death_phase(e: Array) -> Dictionary:
 	var sum := 0.0
 	var cut_ms := -1.0
 	var done_at := -1
+	var split_route := "none"
+	var fallback_stage := ""
+	var wreck_pieces := 0
+	var real_cut := false
 	while true:
 		await process_frame
 		var now := Time.get_ticks_usec()
 		var dt := (now - last) / 1000.0
 		last = now
-		var proc_ms := _last_proc_ms
-		var main_ms := proc_ms + cut_call_ms if hit_frame_ms < 0.0 else proc_ms
+		var main_ms := float(int(_frame_marks[1])) / 1000.0
 		worst = maxf(worst, dt)
 		worst_main = maxf(worst_main, main_ms)
 		if hit_frame_ms < 0.0:
@@ -314,6 +367,13 @@ func _death_phase(e: Array) -> Dictionary:
 		if done_at < 0 and s.has_meta("death_hidden"):
 			done_at = now
 			cut_ms = (now - t0) / 1000.0
+			split_route = str(s.get_meta("death_split_route", "none"))
+			fallback_stage = str(s.get_meta("death_cut_fallback_stage", ""))
+			wreck_pieces = int(fx.wreck_pieces(id))
+			real_cut = fallback_stage == "" and split_route != "" and split_route != "none" and wreck_pieces >= 2
+			if not real_cut:
+				printerr("FRAMES FAIL death %s did not complete a real cut (route=%s fallback=%s pieces=%d)" % [
+					code, split_route, fallback_stage, wreck_pieces])
 		if done_at >= 0 and now - done_at > 500000:
 			break
 		if (now - t0) / 1e6 > WAIT_MAX:
@@ -321,9 +381,11 @@ func _death_phase(e: Array) -> Dictionary:
 	var r := {"code": code, "cut_ms": cut_ms, "worst_ms": worst, "worst_main_ms": worst_main,
 		"hit_frame_ms": hit_frame_ms, "hit_main_ms": hit_main_ms, "cut_call_ms": cut_call_ms,
 		"frames_over_12_5ms": over_12, "main_frames_over_12_5ms": main_over_12, "frames_over_33ms": over_33,
-		"frames": n, "mean_ms": sum / maxf(n, 1), "done": done_at >= 0}
-	print("FRAMES death %s cut=%.0f ms worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
-		code, cut_ms, worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
+		"frames": n, "mean_ms": sum / maxf(n, 1), "done": done_at >= 0 and real_cut,
+		"real_cut": real_cut, "split_route": split_route, "fallback_stage": fallback_stage, "wreck_pieces": wreck_pieces}
+	print("FRAMES death %s cut=%.0f ms real_cut=%s route=%s pieces=%d fallback=%s worst=%.1f ms worst_main=%.1f ms hit_frame=%.1f ms (death call %.1f ms) over12.5=%d main_over12.5=%d over33=%d frames=%d mean=%.1f ms" % [
+		code, cut_ms, str(real_cut), split_route, wreck_pieces, fallback_stage if fallback_stage != "" else "none",
+		worst, worst_main, hit_frame_ms, cut_call_ms, over_12, main_over_12, over_33, n, r["mean_ms"]])
 	return r
 
 
@@ -353,6 +415,10 @@ func _summarize_hulls(phases: Array, death_cuts: Array) -> Dictionary:
 		var worst_main_c := 0.0
 		var over12_c := 0
 		var main_over12_c := 0
+		var real_cut := false
+		var wreck_pieces := 0
+		var split_route := "none"
+		var fallback_stage := ""
 		for dc: Dictionary in death_cuts:
 			if str(dc.get("code", "")) == code:
 				cut_ms = float(dc.get("cut_ms", -1.0))
@@ -360,22 +426,33 @@ func _summarize_hulls(phases: Array, death_cuts: Array) -> Dictionary:
 				worst_main_c = float(dc.get("worst_main_ms", 0.0))
 				over12_c = int(dc.get("frames_over_12_5ms", 0))
 				main_over12_c = int(dc.get("main_frames_over_12_5ms", 0))
+				real_cut = bool(dc.get("real_cut", false))
+				wreck_pieces = int(dc.get("wreck_pieces", 0))
+				split_route = str(dc.get("split_route", "none"))
+				fallback_stage = str(dc.get("fallback_stage", ""))
+		var worst_main_all := maxf(worst_main_r, worst_main_c)
+		var main_over12_all := main_over12_r + main_over12_c
 		out[code] = {
 			"total_rebuild_ms": total_rebuild,
 			"cold_rebuild_ms": cold_rebuild,
 			"cut_ms": cut_ms,
+			"real_cut": real_cut,
+			"wreck_pieces": wreck_pieces,
+			"split_route": split_route,
+			"fallback_stage": fallback_stage,
 			"worst_frame_rebuild_ms": worst_frame_r,
 			"worst_frame_cut_ms": worst_frame_c,
 			"worst_frame_ms": maxf(worst_frame_r, worst_frame_c),
 			"worst_main_rebuild_ms": worst_main_r,
 			"worst_main_cut_ms": worst_main_c,
-			"worst_main_ms": maxf(worst_main_r, worst_main_c),
+			"worst_main_ms": worst_main_all,
 			"frames_over_12_5ms_rebuild": over12_r,
 			"frames_over_12_5ms_cut": over12_c,
 			"frames_over_12_5ms": over12_r + over12_c,
 			"main_frames_over_12_5ms_rebuild": main_over12_r,
 			"main_frames_over_12_5ms_cut": main_over12_c,
-			"main_frames_over_12_5ms": main_over12_r + main_over12_c,
+			"main_frames_over_12_5ms": main_over12_all,
+			"frame_gate_12_5ms_pass": real_cut and main_over12_all == 0 and worst_main_all <= FRAME_GATE_MS,
 		}
 	return out
 
@@ -392,11 +469,11 @@ func _window(count: int) -> Dictionary:
 		var now := Time.get_ticks_usec()
 		var dt := (now - last) / 1000.0
 		last = now
-		var proc_ms := _last_proc_ms
+		var main_ms := float(int(_frame_marks[1])) / 1000.0
 		worst = maxf(worst, dt)
-		worst_main = maxf(worst_main, proc_ms)
+		worst_main = maxf(worst_main, main_ms)
 		over_12 += 1 if dt > FRAME_GATE_MS else 0
-		main_over_12 += 1 if proc_ms > FRAME_GATE_MS else 0
+		main_over_12 += 1 if main_ms > FRAME_GATE_MS else 0
 		sum += dt
 	return {"worst_ms": worst, "worst_main_ms": worst_main, "frames_over_12_5ms": over_12,
 		"main_frames_over_12_5ms": main_over_12, "mean_ms": sum / count}

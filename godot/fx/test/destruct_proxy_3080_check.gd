@@ -8,6 +8,8 @@ extends SceneTree
 ## and an evicted stand-in still returns valid overlay patches without storing or leaking overlay budget (Artoo, PR 3093).
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")
 const CANON := preload("res://bench/destruct_canon.gd")
 
@@ -36,6 +38,8 @@ func _run() -> void:
 	_two_ships()
 	_evicted()
 	_soup_bounded()
+	_parts_null_safety()
+	_concurrent_cold_rebuilds()
 	PROXY.enabled_override = -1
 	PROXY.serial = false
 	PROXY.lanes_override = -1
@@ -115,6 +119,235 @@ func _evicted() -> void:
 	_ok(PROXY._soup_verts == v0 and st.soup.is_empty() and st.soup_at.is_empty(),
 		"recomputing on an evicted stand-in leaks 0 overlay budget (budget %d, start %d)" % [PROXY._soup_verts, v0])
 	PROXY.clear_session()
+
+
+# Direct regression checks for Gemini Code Assist + Codex #3250 blockers (PR 3670):
+# 1) _still_overlays called on a fresh null-filled parts array must allocate Part slots cleanly without null deref.
+# 2) VS_DESTRUCT_LANES=1 multi-chunk _surface merge (nch > 1) on a fresh null-filled parts array must merge cleanly,
+#    match serial output, and prove real WorkerThreadPool helper work when cut lanes are available.
+func _parts_null_safety() -> void:
+	# Part A: _still_overlays on fresh null-filled parts array
+	PROXY.enabled_override = 1
+	PROXY.lanes_override = 0
+	PROXY.serial = false
+	PROXY.clear_session()
+	var made_a: Array = CANON.synthetic_ship(world, 192, true, true, "ithar", null, "PN_A")
+	var fx_a = made_a[0]
+	var s_a = made_a[1]
+	var L_a: float = s_a.hull.L
+	var ents_a: Array = CANON.ents(fx_a, s_a)
+	# Add a wide surface-only mark so still leaves (fl == 0 with overlay reach) are guaranteed present.
+	ents_a.append(BREACH.surface(Vector3(0.0, 2.5, 0.0), Vector3.UP, L_a * 0.45, 7.3, BREACH.S_ION))
+	var surfs_a: Array = BREACH.gather(s_a)
+	var sd_a: Dictionary = (surfs_a[0] as Dictionary).duplicate()
+	BREACH._prepare_surface(sd_a, L_a / 16.0)
+	var stand_a: PROXY.Stand = sd_a.get("stand") as PROXY.Stand
+	_ok(not is_same(stand_a, null), "parts_null_safety: dense surface built a stand-in")
+	var g_a: Dictionary = PROXY.gather(stand_a, ents_a, L_a * 1.6e-3, 0.0, BREACH._proxy_marks(ents_a))
+	var still_a: PackedInt32Array = g_a["still"]
+	_ok(not still_a.is_empty(), "parts_null_safety: stand-in produced still overlay leaves (%d pairs)" % [still_a.size() / 2])
+	var null_parts_a: Array = []
+	null_parts_a.resize(ents_a.size())
+	var arr_a: Array = sd_a["arrays"]
+	var xf_a: Transform3D = sd_a["xf"]
+	BREACH._still_overlays(stand_a, still_a, g_a["lists"], g_a["maps"], g_a["lin"], null_parts_a,
+		sd_a["P"], sd_a["idx"], arr_a[Mesh.ARRAY_NORMAL], xf_a.basis.inverse().transposed(), L_a * 0.0006, xf_a)
+	var still_verts := 0
+	for p in null_parts_a:
+		if not is_same(p, null):
+			still_verts += (p as BREACH.Part).opos.size()
+	_ok(still_verts > 0, "parts_null_safety: _still_overlays populated fresh null-filled parts (%d overlay verts)" % still_verts)
+	fx_a.queue_free()
+
+	# Part B: VS_DESTRUCT_LANES=1 multi-chunk _surface merge (nch > 1) on fresh null-filled parts array + helper work
+	PROXY.enabled_override = 1
+	PROXY.lanes_override = 1
+	PROXY.serial = false
+	PROXY.clear_session()
+	# 264 segments (~58k tris) with wide non-refining marks keeps cand >= 3 * SLICE (nch >= 3) without a 20k refine stall.
+	var made_b: Array = CANON.synthetic_ship(world, 264, false, true, "ithar", null, "PN_B")
+	var fx_b = made_b[0]
+	var s_b = made_b[1]
+	var L_b: float = s_b.hull.L
+	var h_b := BREACH.hole(s_b.hull, Vector3(0.0, 2.4, 0.0), Vector3.UP, L_b * 0.14, 0.7, 0.14, 11.1, BREACH.S_BREACH)
+	h_b.tess = 0.0
+	var c_b1 := BREACH.crater(Vector3(-4.0, 2.4, 0.0), Vector3.UP, L_b * 0.48, L_b * 0.04, 17.7, BREACH.S_PLASMA)
+	c_b1.tess = 0.0
+	c_b1.ov = 0.0
+	var c_b2 := BREACH.crater(Vector3(4.0, -2.4, 0.0), Vector3.DOWN, L_b * 0.48, L_b * 0.04, 23.3, BREACH.S_SHELL)
+	c_b2.tess = 0.0
+	c_b2.ov = 0.0
+	var ents_b: Array = [h_b, c_b1, c_b2]
+	var surfs_b: Array = BREACH.gather(s_b)
+	var sd_b: Dictionary = (surfs_b[0] as Dictionary).duplicate()
+	BREACH._prepare_surface(sd_b, L_b / 16.0)
+	var q_b := L_b * 2e-4
+	var cell_b := L_b / 16.0
+	var ovl_b := L_b * 0.0006
+	var null_parts_b: Array = []
+	null_parts_b.resize(ents_b.size())
+	var edges_b := {}
+	var sprof_b := {}
+	var box_b: Array = [null]
+	DEATH.take_cut_helper_work()
+	var tid_b := WorkerThreadPool.add_task(func() -> void:
+		box_b[0] = BREACH._surface(sd_b, ents_b, null_parts_b, edges_b, q_b, cell_b, ovl_b, q_b * 8.0, null, sprof_b, 0)
+	)
+	WorkerThreadPool.wait_for_task_completion(tid_b)
+	var hids_b = DEATH.take_cut_helper_ids()
+	if not is_same(hids_b, null):
+		for hid in (hids_b as Array):
+			WorkerThreadPool.wait_for_task_completion(int(hid))
+	var helper_work: Dictionary = DEATH.take_cut_helper_work()
+	var slices_used := int(sprof_b.get("slices", 0))
+	var merged_verts := 0
+	for p in null_parts_b:
+		if not is_same(p, null):
+			var pt := p as BREACH.Part
+			merged_verts += pt.pos.size() + pt.opos.size()
+	_ok(slices_used >= 2, "parts_null_safety: VS_DESTRUCT_LANES=1 ran multi-chunk merge (slices=%d)" % slices_used)
+	_ok(not is_same(box_b[0], null) and merged_verts > 0,
+		"parts_null_safety: multi-chunk _surface merged into fresh null-filled parts (%d verts)" % merged_verts)
+	var helper_items := int(helper_work.get("wound vertices", 0)) + int(helper_work.get("wound triangles", 0))
+	if DEATH.cut_lanes(2) > 0:
+		_ok(helper_items > 0, "parts_null_safety: VS_DESTRUCT_LANES=1 proved real helper work (%s)" % str(helper_work))
+	else:
+		_ok(true, "parts_null_safety: single-lane host (cut_lanes=0), helper work skipped cleanly")
+	# Compare multi-chunk output against serial single-chunk on the exact same prepared surface and null-filled parts.
+	PROXY.serial = true
+	var null_parts_ser: Array = []
+	null_parts_ser.resize(ents_b.size())
+	var edges_ser := {}
+	var sprof_ser := {}
+	var res_ser = BREACH._surface(sd_b, ents_b, null_parts_ser, edges_ser, q_b, cell_b, ovl_b, q_b * 8.0, null, sprof_ser, 0)
+	_ok(int(sprof_ser.get("slices", 0)) == 1 and not is_same(res_ser, null),
+		"parts_null_safety: serial baseline ran as 1 slice")
+	var c_lanes: Dictionary = CANON.wound_canon({"surfs": [box_b[0]], "inside_a": BREACH._merged(ents_b, _filled_parts(null_parts_b), false), "skin_a": BREACH._merged(ents_b, _filled_parts(null_parts_b), true)}, L_b)
+	var c_ser: Dictionary = CANON.wound_canon({"surfs": [res_ser], "inside_a": BREACH._merged(ents_b, _filled_parts(null_parts_ser), false), "skin_a": BREACH._merged(ents_b, _filled_parts(null_parts_ser), true)}, L_b)
+	var d_lanes: Dictionary = CANON.diff(c_ser, c_lanes)
+	_ok(d_lanes.is_empty(), "parts_null_safety: multi-chunk merge matches serial geometry exactly %s" % str(d_lanes))
+	PROXY.serial = false
+	PROXY.lanes_override = -1
+	fx_b.queue_free()
+
+
+static func _filled_parts(parts_in: Array) -> Array:
+	var out: Array = []
+	out.resize(parts_in.size())
+	for i in parts_in.size():
+		out[i] = BREACH.Part.new() if is_same(parts_in[i], null) else parts_in[i]
+	return out
+
+
+# Concurrent multi-hull cold-rebuild stress test on WorkerThreadPool (Codex blocker #1, issue 3250):
+# Round 1: two distinct dense hulls (ithar + voidsworn) collide on simultaneous cold stand-in builds.
+# Round 2: two ships sharing one dense mesh collide on simultaneous cold stand-in build (_building mutex contention).
+func _concurrent_cold_rebuilds() -> void:
+	# Round 1: two distinct dense hulls cold-rebuilding simultaneously on WorkerThreadPool (165 segs = ~22.8k tris >= MIN_TRIS)
+	var m1: Array = CANON.synthetic_ship(world, 165, false, true, "ithar", null, "C1")
+	var m2: Array = CANON.synthetic_ship(world, 165, false, true, "voidsworn", null, "C2")
+	var s1 = m1[1]
+	var s2 = m2[1]
+	var e1: Array = CANON.ents(m1[0], s1)
+	var e2: Array = CANON.ents(m2[0], s2)
+	PROXY.enabled_override = 0
+	PROXY.lanes_override = 0
+	PROXY.serial = false
+	PROXY.clear_session()
+	s1._orig = []
+	s2._orig = []
+	var off1: Dictionary = CANON.wound_canon(CANON.rebuild(s1, e1), s1.hull.L)
+	var off2: Dictionary = CANON.wound_canon(CANON.rebuild(s2, e2), s2.hull.L)
+
+	PROXY.enabled_override = 1
+	PROXY.lanes_override = 1
+	PROXY.serial = false
+	PROXY.clear_session()
+	var builds_r1 := PROXY.builds
+	s1._orig = BREACH.gather(s1)
+	s2._orig = BREACH.gather(s2)
+	var j1 := {"surfs": s1._orig, "ents": e1, "q": s1.hull.L * 2e-4, "cell": s1.hull.L / 16.0, "ovl": s1.hull.L * 0.0006,
+		"hull": s1.hull, "organic": false, "wound_kind": int(s1.fac.get("wound_kind", 0)), "mesh_on_worker": false}
+	var j2 := {"surfs": s2._orig, "ents": e2, "q": s2.hull.L * 2e-4, "cell": s2.hull.L / 16.0, "ovl": s2.hull.L * 0.0006,
+		"hull": s2.hull, "organic": false, "wound_kind": int(s2.fac.get("wound_kind", 0)), "mesh_on_worker": false}
+	var w1 := BREACH.RebuildWork.new()
+	var w2 := BREACH.RebuildWork.new()
+	var gate_lock := Mutex.new()
+	var arrived := [0]
+	var wait_gate := func() -> void:
+		gate_lock.lock()
+		arrived[0] = int(arrived[0]) + 1
+		gate_lock.unlock()
+		var t_end := Time.get_ticks_msec() + 50
+		while Time.get_ticks_msec() < t_end:
+			gate_lock.lock()
+			var n := int(arrived[0])
+			gate_lock.unlock()
+			if n >= 2:
+				break
+			OS.delay_usec(200)
+	var t1 := WorkerThreadPool.add_task(func() -> void:
+		wait_gate.call()
+		BREACH.rebuild(w1, j1)
+	)
+	var t2 := WorkerThreadPool.add_task(func() -> void:
+		wait_gate.call()
+		BREACH.rebuild(w2, j2)
+	)
+	WorkerThreadPool.wait_for_task_completion(t1)
+	WorkerThreadPool.wait_for_task_completion(t2)
+	var hids = DEATH.take_cut_helper_ids()
+	if not is_same(hids, null):
+		for hid in (hids as Array):
+			WorkerThreadPool.wait_for_task_completion(int(hid))
+	var on1: Dictionary = CANON.wound_canon(w1.out, s1.hull.L)
+	var on2: Dictionary = CANON.wound_canon(w2.out, s2.hull.L)
+	var d1: Dictionary = CANON.diff(off1, on1)
+	var d2: Dictionary = CANON.diff(off2, on2)
+	_ok(PROXY.builds - builds_r1 == 2, "concurrent_cold: two distinct dense hulls built two stand-ins concurrently (delta=%d)" % [PROXY.builds - builds_r1])
+	_ok(d1.is_empty() and d2.is_empty(), "concurrent_cold: both concurrent cold rebuilds match stand-in off (%s / %s)" % [str(d1), str(d2)])
+
+	# Round 2: two ships sharing one dense mesh collide on cold stand-in build (_building lock deduplicates build)
+	var shared_mesh: Mesh = (m1[2] as MeshInstance3D).mesh
+	var m3: Array = CANON.synthetic_ship(world, 165, false, true, "ithar", null, "C3", Vector3(240.0, 0.0, 120.0), shared_mesh, 1.3)
+	var s3 = m3[1]
+	var e3: Array = CANON.ents(m3[0], s3)
+	PROXY.enabled_override = 0
+	s3._orig = []
+	var off3: Dictionary = CANON.wound_canon(CANON.rebuild(s3, e3), s3.hull.L)
+	PROXY.enabled_override = 1
+	PROXY.clear_session()
+	var builds_r2 := PROXY.builds
+	s1._orig = BREACH.gather(s1)
+	s3._orig = BREACH.gather(s3)
+	j1["surfs"] = s1._orig
+	var j3 := {"surfs": s3._orig, "ents": e3, "q": s3.hull.L * 2e-4, "cell": s3.hull.L / 16.0, "ovl": s3.hull.L * 0.0006,
+		"hull": s3.hull, "organic": false, "wound_kind": int(s3.fac.get("wound_kind", 0)), "mesh_on_worker": false}
+	var w1b := BREACH.RebuildWork.new()
+	var w3b := BREACH.RebuildWork.new()
+	arrived[0] = 0
+	var t1b := WorkerThreadPool.add_task(func() -> void:
+		wait_gate.call()
+		BREACH.rebuild(w1b, j1)
+	)
+	var t3b := WorkerThreadPool.add_task(func() -> void:
+		wait_gate.call()
+		BREACH.rebuild(w3b, j3)
+	)
+	WorkerThreadPool.wait_for_task_completion(t1b)
+	WorkerThreadPool.wait_for_task_completion(t3b)
+	var hids2 = DEATH.take_cut_helper_ids()
+	if not is_same(hids2, null):
+		for hid in (hids2 as Array):
+			WorkerThreadPool.wait_for_task_completion(int(hid))
+	var d1b: Dictionary = CANON.diff(off1, CANON.wound_canon(w1b.out, s1.hull.L))
+	var d3b: Dictionary = CANON.diff(off3, CANON.wound_canon(w3b.out, s3.hull.L))
+	_ok(PROXY.builds - builds_r2 == 1, "concurrent_cold: shared mesh built stand-in once under contention (delta=%d)" % [PROXY.builds - builds_r2])
+	_ok(d1b.is_empty() and d3b.is_empty(), "concurrent_cold: both contended shared-mesh workers match off (%s / %s)" % [str(d1b), str(d3b)])
+	PROXY.lanes_override = -1
+	m1[0].queue_free()
+	m2[0].queue_free()
+	m3[0].queue_free()
 
 
 # Two ships of one hull: the mesh sits off-centre and turned in each ship, and the second ship is far away and turned,

@@ -506,7 +506,8 @@ static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0, pmarks
 		var gc := st.group_cen[g]
 		var gr := st.group_rad[g] + slack
 		for ei in ne:
-			var r: float = reach[ei][0] + gr
+			var rr0: PackedFloat32Array = reach[ei]
+			var r: float = rr0[0] + gr
 			if gc.distance_squared_to(cs[ei]) <= r * r:
 				gents.append(ei)
 		if gents.is_empty():

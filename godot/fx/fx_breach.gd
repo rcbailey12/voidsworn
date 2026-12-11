@@ -691,9 +691,9 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 	var attrs: Array = []
 	var A := arr.duplicate()
 	for k in Mesh.ARRAY_MAX:
-		if k == Mesh.ARRAY_INDEX or A[k] == null:
+		var v: Variant = A[k]
+		if k == Mesh.ARRAY_INDEX or is_same(v, null):
 			continue
-		var v = A[k]
 		if v is PackedVector3Array and v.size() == nv0:
 			attrs.append([k, 3, 0])
 		elif v is PackedVector2Array and v.size() == nv0:
@@ -713,12 +713,8 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 	var I2 := idx.duplicate()
 	var C2 := cand.duplicate()
 	var mids := {}
-	# issue 3080: visit candidate triangles in ascending index order so hitting REFINE_MAX_TRIS stops on the exact same
-	# triangles whether cand came from the cell grid or the Morton stand-in.
-	var q_init := cand.duplicate()
-	q_init.sort()
 	var queue: Array = []
-	for t: int in q_init:
+	for t: int in cand:
 		queue.append(t)
 	var added := 0
 	for pass_i in REFINE_PASSES:
@@ -1430,19 +1426,22 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		_quad(pt, a, b, b2, a2, -inw, col)
 	if not sw_edges.is_empty():
 		_emit_sunward_rim(sw_edges, ents, parts)
+	var hull: Variant = job.get("hull")
+	var authored := bool((hull as Object).get("authored")) if hull is Object else false
+	var organic := bool(job.get("organic", false))
+	var flat := bool(job.get("flat", false))
+	var wound_kind := int(job.get("wound_kind", 0))
 	for i in ents.size():
 		var E: Ent = ents[i]
-		var authored := bool(job.get("hull").get("authored")) if job.get("hull") is Object else false
-		if E.walls and E.style != S_BREACH and not E.through and not job.get("organic", false) and not authored:
+		if E.walls and E.style != S_BREACH and not E.through and not organic and not authored:
 			_walls(parts[i], E)
 		if E.kind == K_HOLE and not authored and not E.thin_shear and E.v2 != 4:
-			_throat(parts[i], E, int(job.get("wound_kind", 0)))
-		elif E.style == S_PATCH and not job.get("flat", false):
-			_patch(parts[i], E, job.get("hull"))
+			_throat(parts[i], E, wound_kind)
+		elif E.style == S_PATCH and not flat:
+			_patch(parts[i], E, hull)
 	# conduits and spines (they read the hull's triangle mesh only), then every mesh, all here on the worker: the main
 	# thread only swaps them in (r3 showed the 8K barge's rebuild costing a long frame when the meshes were built there)
 	var t_edges := Time.get_ticks_msec() - t_ms
-	var hull = job.get("hull")
 	var ends_by: Array = []
 	var r := RandomNumberGenerator.new()
 	for i in ents.size():
@@ -1453,7 +1452,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		var ends: Array = []
 		if E.v2 >= 0 and E.kind == K_HOLE:
 			ends = dress(hull, parts[i], E, r)   # R416 5.2: the faction's own mouth dressing replaces the pipes
-		elif E.kind == K_HOLE and E.style != S_BREACH and E.conduits and not job.get("organic", false):
+		elif E.kind == K_HOLE and E.style != S_BREACH and E.conduits and not organic:
 			ends = conduits(hull, parts[i], E, ents, r)
 		elif E.kind == K_CLUSTER and E.style == S_ACID and E.look != "thorn":
 			spines(hull, parts[i], E, E.dir, r)
@@ -1464,7 +1463,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	if _cancelled(cancel):
 		return {}
 	for k in surfs.size():
-		var key: int = int(surfs[k]["mid"])
+		var sd_k: Dictionary = surfs[k]
+		var key: int = int(sd_k["mid"])
 		if not groups.has(key):
 			groups[key] = []
 		(groups[key] as Array).append(k)
@@ -1473,13 +1473,14 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 			return {}
 		var ks: Array = groups[key]
 		var any := false
-		for k in ks:
-			if out_s[k] != null:
+		for k: int in ks:
+			if not is_same(out_s[k], null):
 				any = true
-		if not any or int(surfs[ks[0]]["n"]) != ks.size():
+		var sd0: Dictionary = surfs[int(ks[0])]
+		if not any or int(sd0["n"]) != ks.size():
 			continue
 		var src: Array = []
-		for k in ks:
+		for k: int in ks:
 			var sd: Dictionary = surfs[k]
 			var fmt := int(sd["fmt"])
 			# Rebuilt surfaces keep the custom channel formats as well as the bytes.
@@ -1487,7 +1488,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
 				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) \
 				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
-			src.append([out_s[k] if out_s[k] != null else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"]])
+			var out_k: Variant = out_s[k]
+			src.append([out_k if not is_same(out_k, null) else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"]])
 		mesh_src[key] = src
 	var inside_a = _merged(ents, parts, false)
 	var skin_a = _merged(ents, parts, true)
@@ -1514,7 +1516,8 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 		if _cancelled(cancel):
 			return
 		var am := ArrayMesh.new()
-		for e in mesh_src[key]:
+		var entries: Array = mesh_src[key]
+		for e: Array in entries:
 			if _cancelled(cancel):
 				return
 			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], {}, int(e[1]))
@@ -1528,7 +1531,7 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 
 
 static func _mesh_of(arr) -> ArrayMesh:
-	if arr == null:
+	if is_same(arr, null):
 		return null
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, custom_flags())
@@ -1611,6 +1614,78 @@ static func _proxy_marks(ents: Array) -> Array[PROXY.Mark]:
 		m.has_cut = E.has_cut()
 		out[ei] = m
 	return out
+
+
+# Issue 3080: order the stand-in's refinement subset in the exact same cell-grid visit order as the baseline grid
+# path (ascending t per cell, cells in ei -> cx -> cy -> cz order, then big plates), so cap-bound surfaces hitting
+# REFINE_MAX_TRIS split the exact same triangles as unchanged main without altering the proxy-off baseline order.
+static func _grid_order_subset(P: PackedVector3Array, idx: PackedInt32Array, rcand: PackedInt32Array,
+		ents: Array, cell: float) -> PackedInt32Array:
+	var sorted := rcand.duplicate()
+	sorted.sort()
+	var grid := {}
+	var big := PackedInt32Array()
+	var has_grid := false
+	var g_min := Vector3i.ZERO
+	var g_max := Vector3i.ZERO
+	for t: int in sorted:
+		var a0 := P[idx[t * 3]] / cell
+		var a1 := P[idx[t * 3 + 1]] / cell
+		var a2 := P[idx[t * 3 + 2]] / cell
+		var lo := Vector3i(floori(minf(a0.x, minf(a1.x, a2.x))), floori(minf(a0.y, minf(a1.y, a2.y))), floori(minf(a0.z, minf(a1.z, a2.z))))
+		var hi := Vector3i(floori(maxf(a0.x, maxf(a1.x, a2.x))), floori(maxf(a0.y, maxf(a1.y, a2.y))), floori(maxf(a0.z, maxf(a1.z, a2.z))))
+		var span := (hi - lo) + Vector3i.ONE
+		if span.x * span.y * span.z > 64:
+			big.append(t)
+			continue
+		if not has_grid:
+			g_min = lo
+			g_max = hi
+			has_grid = true
+		else:
+			g_min = Vector3i(mini(g_min.x, lo.x), mini(g_min.y, lo.y), mini(g_min.z, lo.z))
+			g_max = Vector3i(maxi(g_max.x, hi.x), maxi(g_max.y, hi.y), maxi(g_max.z, hi.z))
+		for gx in range(lo.x, hi.x + 1):
+			for gy in range(lo.y, hi.y + 1):
+				for gz in range(lo.z, hi.z + 1):
+					var key := Vector3i(gx, gy, gz)
+					if not grid.has(key):
+						grid[key] = []
+					(grid[key] as Array).append(t)
+	var seen := {}
+	var ordered := PackedInt32Array()
+	if has_grid:
+		var cell_seen := {}
+		for ei in ents.size():
+			var E: Ent = ents[ei]
+			var rr := maxf(sqrt(E.inf2), E.ov + E.hl) + cell
+			var lo := (E.c - Vector3.ONE * rr) / cell
+			var hi := (E.c + Vector3.ONE * rr) / cell
+			var x0 := maxi(floori(lo.x), g_min.x)
+			var x1 := mini(floori(hi.x), g_max.x)
+			var y0 := maxi(floori(lo.y), g_min.y)
+			var y1 := mini(floori(hi.y), g_max.y)
+			var z0 := maxi(floori(lo.z), g_min.z)
+			var z1 := mini(floori(hi.z), g_max.z)
+			if x0 > x1 or y0 > y1 or z0 > z1:
+				continue
+			for cx in range(x0, x1 + 1):
+				for cy in range(y0, y1 + 1):
+					for cz in range(z0, z1 + 1):
+						var key := Vector3i(cx, cy, cz)
+						if cell_seen.has(key) or not grid.has(key):
+							continue
+						cell_seen[key] = true
+						var bucket: Array = grid[key]
+						for t: int in bucket:
+							if not seen.has(t):
+								seen[t] = true
+								ordered.append(t)
+	for t: int in big:
+		if not seen.has(t):
+			seen[t] = true
+			ordered.append(t)
+	return ordered
 
 
 # Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
@@ -1703,7 +1778,10 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	if cand.is_empty():
 		return null
 	# split the big triangles near cutting and denting marks first, so a hole smaller than a plate can still be cut
-	var rf: Dictionary = _refine(arr, P, idx, rcand if not is_same(stand, null) else cand, ents, tess_min, cancel)
+	var rcand_in := cand
+	if not is_same(stand, null):
+		rcand_in = _grid_order_subset(P, idx, rcand, ents, cell) if not rcand.is_empty() else PackedInt32Array()
+	var rf: Dictionary = _refine(arr, P, idx, rcand_in, ents, tess_min, cancel) if not rcand_in.is_empty() else {}
 	if _cancelled(cancel):
 		return null
 	if not rf.is_empty():
@@ -1721,7 +1799,7 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		if not is_same(stand, null):
 			# issue 3080: a split triangle stays inside its patch, so it keeps the patch's marks; the new ones meet all
 			var rc: PackedInt32Array = rf["cand"]
-			cand.append_array(rc.slice(rcand.size()))
+			cand.append_array(rc.slice(rcand_in.size()))
 			tf.resize(nt)
 			for t in range(old_nt, nt):
 				tf[t] = PROXY.F_NEAR | PROXY.F_CUT
@@ -1847,7 +1925,7 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			if is_same(src_v, null):
 				continue
 			var src: Part = src_v as Part
-			var dst: Part = parts[ei] as Part
+			var dst: Part = _part_of(parts, ei)
 			dst.pos.append_array(src.pos)
 			dst.nrm.append_array(src.nrm)
 			dst.col.append_array(src.col)
@@ -2180,7 +2258,7 @@ static func _still_overlays(stand: PROXY.Stand, still: PackedInt32Array, lists: 
 			var Em: Ent = lents[lj]
 			if rel[lj] == PROXY.O_OUT or Em.ov <= 0.0:
 				continue
-			var pt: Part = parts[lmap[lj]] as Part
+			var pt: Part = _part_of(parts, lmap[lj])
 			var col := Color(float(Em.style) / 32.0, 0, 0, 1)
 			if rel[lj] == PROXY.O_IN:
 				var soup: Array = PROXY.lifted(stand, l, P, idx, N, nb, ovl, pose)
@@ -2296,12 +2374,12 @@ static func _patch(pt: Part, E: Ent, hull) -> void:
 	for j in 9:
 		var a := float(j % 8) * TAU / 8.0
 		var p := E.c + (E.t1 * cos(a) + E.t2 * sin(a)) * E.R
-		var h: Dictionary = hull.ray(p + E.n * E.R * 2.0, -E.n) if hull != null else {}
+		var h: Dictionary = hull.ray(p + E.n * E.R * 2.0, -E.n) if not is_same(hull, null) else {}
 		# A raised plate needs supporting skin across its whole outline. On a
 		# narrow tower or a steep curve the conforming patch overlay seals it.
-		if h.is_empty() or absf(((h.p as Vector3) - p).dot(E.n)) > E.R * 0.22:
+		if h.is_empty() or absf(((h["p"] as Vector3) - p).dot(E.n)) > E.R * 0.22:
 			return
-		points.append((h.get("p", p) as Vector3) + E.n * E.R * 0.045)
+		points.append((h["p"] as Vector3) + E.n * E.R * 0.045)
 	for j in 8:
 		_tri(pt, E.c + E.n * E.R * 0.045, points[j], points[j + 1], E.n, E.n, E.n, E.n, Color(PART_SKIN, 0.65, 0, 1))
 	_tube(pt, points, E.R * 0.024, E.R * 0.024, Color(PART_LIP, 0.5, 0, 1))
@@ -2395,7 +2473,7 @@ static func _tube(pt: Part, pts: PackedVector3Array, r0: float, r1: float, col: 
 # ends and cable tips, where the sparks go: [[pos, dir], ...].
 static func conduits(hull, pt: Part, E: Ent, ents: Array, r: RandomNumberGenerator) -> Array:
 	var ends: Array = []
-	if E.through or hull == null or not E.conduits:
+	if E.through or is_same(hull, null) or not E.conduits:
 		return ends
 	var u := (Vector3.RIGHT - E.n * E.n.x)
 	if u.length_squared() < 0.05:
@@ -2474,7 +2552,7 @@ static func conduits(hull, pt: Part, E: Ent, ents: Array, r: RandomNumberGenerat
 
 # Chorus spine shafts stuck in the hull at a cluster's pits, leaning back the way they came.
 static func spines(hull, pt: Part, E: Ent, back_dir: Vector3, r: RandomNumberGenerator) -> void:
-	if hull == null:
+	if is_same(hull, null):
 		return
 	var nsp := 0
 	for s in E.subs:
@@ -3330,7 +3408,7 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 		return _glass_mouth(pt, E, r)
 	# how open it is behind the rim: a deep gap gets a collar of ribs just inside the lip (R416 5.2, grazing views)
 	var deep := 1e9
-	if hull != null:
+	if not is_same(hull, null):
 		var h: Dictionary = hull.ray(E.c - n * (E.th * 2.0), -n)
 		if not h.is_empty():
 			deep = ((h["p"] as Vector3) - E.c).length()
