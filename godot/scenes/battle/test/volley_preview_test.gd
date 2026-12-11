@@ -20,9 +20,58 @@ func _initialize() -> void:
 		_case(api, guns, 8.0, false)
 	_case(api, 3, 36.0, true)
 	_routing_case(api)
+	_split_aim_case(api)
 	if failures == 0:
 		print("PASS: target preview matches seeded 1-, 2- and 3-gun volleys (bare, shielded and planned) and low-odds routing")
 	quit(0 if failures == 0 else 1)
+
+
+func _split_aim_case(api: API) -> void:
+	api.new_battle_scenario("s1")
+	var scene := Battle.new()
+	scene.api = api
+	var ship: Dictionary = api.R.alive("player")[1]
+	var a: Dictionary = api.R.alive("enemy")[0]
+	var b: Dictionary = api.R.alive("enemy")[1]
+	ship.merge({"q": 2, "r": 6, "facing": 0, "sureUsed": 0}, true)
+	a.merge({"q": 5, "r": 6, "ev": 0}, true)
+	b.merge({"q": 5, "r": 5, "ev": 0}, true)
+	api.R.B["terrain"].clear()
+	var gun: Dictionary = ship["weapons"][0].duplicate()
+	gun.merge({"k": "beam", "arc": "F", "acc": 48, "r": 5, "opt": 4}, true)
+	ship["weapons"] = [gun, gun.duplicate(), gun.duplicate()]
+	var sid: String = ship["id"]
+	scene.sel = sid
+	scene.V = api.view()
+	scene._index_view()
+	var normal: float = api.R.hitChance(ship, ship["weapons"][1], b)
+	api.R.runFx()["firstSure"] = 1
+	scene.aims = [{"tid": a["id"], "guns": [0]}, {"tid": b["id"], "guns": [1]}]
+	var before := API.JSM.canon([ship, a, b])
+	var rng: int = api.R.rng.rng_s
+	scene._plan_odds()
+	if normal >= 75 or scene.plate_odds.get(a["id"]) != 95 or scene.plate_odds.get(b["id"]) != int(normal):
+		_fail("Only the first split target gets Founders' rangefinder: %s, normal %s" % [scene.plate_odds, normal])
+	scene.target = b["id"]
+	if scene._target_info().get("hit") != int(normal) or scene._fire_preview(sid, 2, b["id"]).hit != normal:
+		_fail("Second target readout and remaining gun must use normal odds")
+	scene.aims.pop_back()
+	if scene._volley_preview(sid, [1, 2], b["id"])[1].hit != normal:
+		_fail("Candidate after the first pick must use normal odds")
+	if API.JSM.canon([ship, a, b]) != before or api.R.rng.rng_s != rng:
+		_fail("Split preview touched the live battle")
+	api.R.runFx().erase("firstSure")
+	ship["treeAimNext"] = 20
+	ship["weapons"][0]["k"] = "torp"
+	var torp_normal: float = api.R.hitChance(ship, ship["weapons"][0], a)
+	var torp := scene._volley_preview(sid, [0], a["id"])
+	var direct := scene._volley_preview(sid, [1, 2], b["id"])
+	if torp[0].hit != torp_normal or direct[1].hit != normal + 20 or direct[2].hit != normal:
+		_fail("Stillness Counted waits through torpedoes and applies to one direct attack")
+	ship["weapons"][0]["k"] = "beam"
+	if scene._fire_preview(sid, 1, b["id"]).hit != normal or ship["treeAimNext"] != 20:
+		_fail("Stillness Counted must be spent by an earlier direct pick only on the preview copy")
+	scene.free()
 
 
 func _case(api: API, guns: int, pool: float, planned: bool) -> void:

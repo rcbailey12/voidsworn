@@ -406,6 +406,14 @@ func moon(parent: Node3D, center: Vector3, orbit_r: float, radius: float) -> Nod
 # bank's spread, so a region bank of spread 10 spans up to 66 map units (2 * spread + the widest puff).
 const CLOUD_PUFF_MIN := 2.6
 const CLOUD_PUFF_MAX := 4.6
+var _cloud_materials: Array[ShaderMaterial] = []
+var _reduce_flashing := false
+
+# One system per map build. Cover regional banks, the landmark and individual stops.
+func set_cloud_accessibility(reduce_flashing: bool) -> void:
+	_reduce_flashing = reduce_flashing
+	for material in _cloud_materials:
+		material.set_shader_parameter("reduce_flashing", reduce_flashing)
 
 
 func clouds(parent: Node3D, a: Color, b: Color, n: int, spread: float, at: Vector3, gain: float = 0.6, storm: float = 0.0) -> Node3D:
@@ -414,6 +422,9 @@ func clouds(parent: Node3D, a: Color, b: Color, n: int, spread: float, at: Vecto
 		var s = rng.randf_range(CLOUD_PUFF_MIN, CLOUD_PUFF_MAX) * spread
 		var c = mi(quad(1, 1), mat("CLOUD", {"a": a, "b": b, "gain": gain * rng.randf_range(0.7, 1.1), "seed": rng.randf() * 30.0, "storm": storm, "oct": 4.0 if q > 0.5 else 3.0}),
 			Vector3(rng.randf_range(-1, 1) * spread, rng.randf_range(-0.3, 0.5) * spread, rng.randf_range(-1, 1) * spread), Vector3.ONE * s)
+		var material: ShaderMaterial = c.material_override
+		material.set_shader_parameter("reduce_flashing", _reduce_flashing)
+		_cloud_materials.append(material)
 		c.extra_cull_margin = s; w.add_child(c)
 	return w
 # rocks spread along the sun orbit through a stop (an asteroid field), plus a few big ones at the stop itself

@@ -613,6 +613,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	ce.ACT_eventChoice("0") # fight Eclipse vault guard
 	_check(ce.page["kind"] == "battle" and str(ce.page["data"]["cfg"].get("fightGrade", "")) == "boss",
 		"Vault follow-up on pure event node starts boss-grade Vault fight")
+	var vault_seed = ce.page["data"]["cfg"]["seed"]
 	ce.finishBattle("retreat")
 	_check(ce.findNode(ev_a["id"]).get("evId") == null and ce.findNode(ev_a["id"]).get("evFight") == null,
 		"Retreating from queued follow-up on pure event node ev_a clears evId and evFight from abandoned node")
@@ -630,6 +631,16 @@ func _test_retreat_followup_sibling_node() -> void:
 	_check(ce_rel.page["kind"] == "battle" and str(ce_rel.page["data"]["cfg"].get("fightGrade", "")) == "boss"
 		and str(ce_rel.page["data"]["cfg"].get("node", "")) == str(ev_b["id"]),
 		"Picking sibling event node ev_b after save/reload fires the unresolved Vault fight immediately")
+	_check(ce_rel.page["data"]["cfg"]["seed"] == vault_seed, "Sibling retry keeps the original Vault seed")
+	var retry_save := ce_rel.save_text()
+	ce_rel = CampaignScript.new()
+	ce_rel.load_tables()
+	ce_rel.persist_on = false
+	ce_rel.fixed_clock = true
+	ce_rel.load_save_text(retry_save)
+	ce_rel.ACT_continueRun()
+	_check(ce_rel.page["kind"] == "battle" and ce_rel.page["data"]["cfg"]["node"] == ev_b["id"]
+		and ce_rel.page["data"]["cfg"]["seed"] == vault_seed, "Continue on the fresh sibling keeps the exact Vault seed")
 	ce_rel.ACT_battle("win")
 	_finish_rewards(ce_rel)
 	_check(ce_rel.jt(ce_rel.findNode(ev_b["id"]).get("done")) and ce_rel.RUN["inventory"].size() >= inv_b + 1,
@@ -751,6 +762,20 @@ func _all_text(node: Node) -> String:
 	return "\n".join(parts)
 
 
+func _test_factor_deadline() -> void:
+	var c := _fresh_campaign()
+	var seen := []
+	for ev in c.EVENTS:
+		if ev["id"] != "chain_factor_1": seen.append(ev["id"])
+	for row in [[2, 4, true], [3, 3, true], [3, 4, false]]:
+		c.RUN["sector"] = row[0]
+		c.RUN["curNode"] = c.RUN["map"]["cols"][row[1]][0]["id"]
+		c.RUN["seenEvents"] = seen.duplicate()
+		var drawn := c.nextEvent()
+		_check(drawn["id"] == ("chain_factor_1" if row[2] else c.EVENT_FALLBACK),
+			"Factor deadline in sector %d column %d" % [row[0], row[1]])
+
+
 func _test_ui_modal_chips_and_prose() -> void:
 	root.size = Vector2i(1920, 1080)
 	UiScale.set_player(1.0)
@@ -770,7 +795,28 @@ func _test_ui_modal_chips_and_prose() -> void:
 		ui.teaching.disabled = true
 		ui.map3d.intel = preload("res://ui/campaign/map_intel.gd").new(c)
 
+		var broker := c._event_for_faction(c._event_by_id("broker"))
+		var buy: Dictionary = broker["o"][0]
+		var nem: Dictionary = c.ensureNemesis()
+		nem["revealed"] = []
+		var before := c.save_text()
+		_check(c.eventOptOk(buy) and c.nemUnrevealed() != null and c.save_text() == before,
+			fac + " can buy new intel without revealing it on preview")
+		nem["revealed"] = nem["weak"].duplicate()
+		var funds := c.hullFunds()
+		c.show_event(broker)
+		await process_frame
+		var broker_text := _all_text(ui.modal_box).to_lower()
+		c.ACT_eventChoice("0")
+		_check(not c.eventOptOk(buy) and c.hullFunds() == funds and broker_text.contains("already know")
+			and not broker_text.contains("hunter weakness"), fac + " exhausted broker explains the lock and charges nothing")
+		var mixed := {"r": {"cred": 40, "nemIntel": 1}}
+		var chips: Array = ui._event_outcome_chips(mixed)
+		_check(c.eventOptOk(mixed) and chips.size() == 1 and str(chips[0][0]).contains("40"),
+			fac + " exhausted mixed reward keeps only the payment")
+
 		for ev_id in ALL_CHAIN_IDS:
+			if ev_id == "chain_factor_2": c.RUN[c.hullKey()] = 75.0
 			var base: Dictionary = c._event_by_id(ev_id)
 			_check(base != null and not base.is_empty(), "Table contains event " + ev_id)
 			var ev := c._event_for_faction(base)
@@ -794,6 +840,8 @@ func _test_ui_modal_chips_and_prose() -> void:
 				_check(txt.contains("FOLLOW-UP: 2 STOPS"), "%s chain_tender_1 renders FOLLOW-UP: 2 STOPS chip" % fac)
 			elif ev_id == "chain_factor_2":
 				var want_cost := "-75 BIOMASS" if fac == "chorus" else "-75 CREDITS"
+				_check(c.eventOptOk(ev["o"][0]) and not txt.to_lower().contains("not enough"),
+					fac + " exactly 75 covers the smaller note without a warning")
 				_check(txt.contains(want_cost) and txt.contains("WIN FOLLOW-UP: 1 STOP"),
 					"%s chain_factor_2 renders dynamic %s and WIN FOLLOW-UP: 1 STOP chips" % [fac, want_cost])
 				c.RUN["flags"]["chain_factor_1"] = "large"
@@ -801,6 +849,9 @@ func _test_ui_modal_chips_and_prose() -> void:
 				await process_frame
 				await process_frame
 				var txt_lg := _all_text(ui.modal_box)
+				_check(not c.eventOptOk(ev["o"][0]) and txt_lg.to_lower().contains("not enough"),
+					fac + " 75 still warns for the large note")
+				c.RUN[c.hullKey()] = 300.0
 				var want_lg := "-150 BIOMASS" if fac == "chorus" else "-150 CREDITS"
 				_check(txt_lg.contains(want_lg) and not txt_lg.contains(want_cost) and txt_lg.contains("WIN FOLLOW-UP: 1 STOP"),
 					"%s chain_factor_2 large draw renders dynamic %s chip (not %s)" % [fac, want_lg, want_cost])
@@ -819,6 +870,7 @@ func _test_ui_modal_chips_and_prose() -> void:
 func _run() -> void:
 	_test_chain_1_tender_and_save_reload()
 	_test_chain_2_factor()
+	_test_factor_deadline()
 	_test_chain_3_chart()
 	_test_chain_4_vault()
 	_test_due_followup_on_non_event_stops()
