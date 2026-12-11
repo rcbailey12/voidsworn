@@ -185,13 +185,15 @@ class Pool:
 	# A beam can bind the just-emitted slot without changing the sprite and ring APIs.
 	var last_packet := PackedFloat32Array()
 
-	func bind_beam(beam: Dictionary, role: String) -> void:
+	func bind_beam(beam: Dictionary, role: String, fraction := -1.0, span_floor := 0.0, span_scale := 0.0) -> void:
 		if beam.is_empty():
 			return
 		var p := last_packet
 		var offset := (Vector3(p[4], p[5], p[6]) - Vector3(beam["from"])).dot(beam["dir"])
 		beam["particles"].append({"pool": self, "slot": posmod(head - 1, cap), "serial": emitted - 1,
 			"data": p, "role": role, "offset": offset})
+		if role == "lens":
+			beam["particles"].back().merge({"fraction": fraction, "floor": span_floor, "scale": span_scale})
 
 	func emit(p: PackedFloat32Array) -> void:
 		last_packet = p
@@ -211,8 +213,18 @@ class Pool:
 		if emitted - int(part["serial"]) > cap:
 			return
 		var p: PackedFloat32Array = part["data"]
-		var directed: bool = part["role"] in ["ribbon", "ring"]
-		if Vector3(p[4], p[5], p[6]) == origin and (not directed or Vector3(p[8], p[9], p[10]) == axis) \
+		var directed: bool = part["role"] in ["ribbon", "ring", "lens", "harmonic"]
+		var resized := false
+		if part["role"] == "harmonic":
+			var speed := length / p[11]
+			resized = not is_equal_approx(p[1], speed)
+			p[1] = speed
+		elif part["role"] == "lens" and part["scale"] > 0.0:
+			var span := maxf(part["floor"], length * float(part["scale"]))
+			resized = not is_equal_approx(p[16], span * 0.9)
+			p[16] = span * 0.9
+			p[17] = span * 1.15
+		if not resized and Vector3(p[4], p[5], p[6]) == origin and (not directed or Vector3(p[8], p[9], p[10]) == axis) \
 				and (part["role"] != "ribbon" or is_equal_approx(p[11], length)):
 			return
 		p[4] = origin.x

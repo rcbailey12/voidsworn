@@ -1380,7 +1380,8 @@ func hit_fragment(p: Vector3, t: float, life: float, vel: Vector3, size: float, 
 	(pools["plate"] as FRAGMENTS.Pool).emit(particle, finish)
 
 
-func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, strength: float, axis := Vector3.UP) -> void:
+func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, strength: float, axis := Vector3.UP,
+		beam := {}, fraction := -1.0, span_floor := 0.0, span_scale := 0.0) -> void:
 	if not pools.has("dst"):
 		return
 	if not director.lens_ok(p):   # issue 3063: no heat distortion away from the key shot once the background thins
@@ -1388,6 +1389,8 @@ func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, str
 	var ax := axis.normalized() if axis.length_squared() > 1e-6 else Vector3.UP
 	(pools["dst"] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(ax.x, ax.y, ax.z, life), Vector4(1, 1, 1, 1),
 		Vector4(s0 * unit, s1 * unit, kind, strength), Vector4.ZERO))
+	if not beam.is_empty():
+		pools["dst"].bind_beam(beam, "lens", fraction, span_floor * unit, span_scale * unit)
 
 
 func rdir() -> Vector3:
@@ -1714,7 +1717,7 @@ func pop(p: Vector3, T: float, col: Color, size: float, i: float, n := Vector3.U
 # Issue 3063 finish run 2: blast_shadow is explicit opt-in for large explosions (cruiser/capital death cores and novas),
 # never ordinary weapon or torpedo hits.
 func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false,
-		blast_shadow := false) -> void:
+		blast_shadow := false) -> Array:
 	if shape == 0 and not reduce_flashing and not booked:
 		var refused := false
 		for f in _refused:
@@ -1731,7 +1734,9 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 		peak *= 0.45
 		life *= 1.8
 		shape = 3
-	_lev.append([p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false])
+	var event := [p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false]
+	_lev.append(event)
+	return event
 
 
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.

@@ -180,18 +180,21 @@ func _check_layer_objects() -> void:
 
 
 func _check_moving_beam() -> void:
-	for hit in [true, false]:
+	for scenario in [[false, true], [false, false], [true, true], [true, false]]:
+		var lance: bool = scenario[0]
+		var hit: bool = scenario[1]
 		var st := _make_stage(false, "max", false)
 		var fx: FX = st["fx"]
-		var a = _add_armed_ship(st["world"], fx, "A", "ithar", Vector3(-30, 0, 0), [
-			{"name": "hp_w0_pulsar_F_0", "pos": Vector3(8, 0, -1), "rot_y": -PI * 0.5, "r": 0.036}])
+		var a = _add_armed_ship(st["world"], fx, "A", "voidsworn" if lance else "ithar", Vector3(-30, 0, 0), [
+			{"name": "hp_w2_lance_F_0" if lance else "hp_w0_pulsar_F_0", "pos": Vector3(8, 0, -1), "rot_y": -PI * 0.5, "r": 0.036}])
 		var b = _add_ship(st["world"], fx, "B", "hegemony", Vector3(30, 0, 0), false)
-		var res := fx.volley("A", "lance", "B", {"weapon_id": "pulsar", "shots": [hit],
+		var res := fx.volley("A", "lance", "B", {"weapon_id": "lance" if lance else "pulsar", "shots": [hit],
 			"hits": [{"shield": 0, "hull": 4, "section": "mid"}] if hit else []})
 		var fire := float(res["fires"][0])
 		var start_local: Vector3 = a.xf().affine_inverse() * res["muzzles"][0]["p"]
 		var end_local: Vector3 = b.xf().affine_inverse() * res["points"][0]
-		for moment in [fire * 0.5, fire + 0.025, fire + 0.16]:
+		var normal_local: Vector3 = a.xf().basis.inverse() * fx.dstate["beam_poses"].back()["normal"]
+		for moment in [fire * 0.5, fire + 0.025, fire + 0.16, fire + 0.23]:
 			a.root.position += Vector3(1.2, 0.4, -0.3)
 			a.root.rotate_y(0.045)
 			b.root.position += Vector3(-0.6, 0.8, 0.75)
@@ -202,15 +205,59 @@ func _check_moving_beam() -> void:
 			var q: Vector3 = b.to_world(end_local)
 			var axis := (q - p).normalized()
 			var pose: Dictionary = fx.dstate["beam_poses"].back()
+			var charging: bool = moment < fire
+			var muzzle_light := false
+			var impact_light := false
+			for light in pose["lights"]:
+				var event: Array = light["event"]
+				if not fx._lev.has(event):
+					continue
+				if light.has("site"):
+					impact_light = true
+					var normal: Vector3 = pose["contact"]["n"]
+					_check(event[0].distance_to(q + normal * light["lift"]) < 0.001, "impact light stays above moving plate")
+				elif light["charge"] == charging:
+					muzzle_light = true
+					var mn: Vector3 = a.xf().basis * normal_local
+					var offset := axis + mn * float(light["distance"]) if charging else (mn + axis * 0.4).normalized() * float(light["distance"])
+					_check(event[0].distance_to(p + offset) < 0.001, "light follows rotating barrel and live aim")
+			_check(muzzle_light, "live charge light" if charging else "live sustained light")
+			if hit and moment > fire + 0.1:
+				_check(impact_light, "moving hull has a sustained contact light")
+			if lance and not charging:
+				var lenses := 0
+				for part in pose["particles"]:
+					if part["role"] != "lens" or part["fraction"] < 0.0:
+						continue
+					var packet: PackedFloat32Array = part["data"]
+					var center := Vector3(packet[4], packet[5], packet[6])
+					var aim := Vector3(packet[8], packet[9], packet[10])
+					_check(center.distance_to(p.lerp(q, (lenses + 0.5) / 3.0)) < 0.001 and aim.distance_to(axis) < 0.001
+						and absf(packet[16] - p.distance_to(q) * 1.38 / 3.0 * 0.9 * fx.unit) < 0.001,
+						"distortion follows live beam center, axis and span")
+					lenses += 1
+				_check(lenses == 3, "all three lance distortion lenses follow the moving beam")
+			var heat := false
 			var found := false
 			for pic in pose["pictures"]:
 				var mi := pic["mi"] as MeshInstance3D
 				if pic["end"] > fx.now and mi.visible:
+					if pic["tip_lift"] >= 0.0:
+						var n: Vector3 = pose["contact"]["n"]
+						_check(mi.global_position.distance_to(q + n * pic["tip_lift"]) < 0.001,
+							"target effect keeps its surface lift as the hull turns")
+						if "lw_muzzle_heat" in str(mi.get_meta("pic_key")):
+							heat = true
+						continue
 					found = true
 					_check(mi.global_position.distance_to(p + axis * float(pic["offset"])) < 0.001,
 						"charging or sustained emitter tracks live muzzle")
 			_check(found, "moving beam has a live emitter at %.3f" % moment)
-			if moment < fire:
+			if hit and moment > fire + 0.1:
+				_check(heat, "live heat picture on moving target")
+			if charging:
+				if lance and not hit:
+					break
 				continue
 			var tube: MeshInstance3D = fx.dstate["w2_beams"].back()["mi"]
 			_check(tube.global_position.distance_to(p) < 0.001 and (tube.global_transform * Vector3.RIGHT).distance_to(q) < 0.001,
@@ -226,6 +273,8 @@ func _check_moving_beam() -> void:
 				_check(is_equal_approx(data[16], 0.036 * 2.35) and data[17] <= data[16]
 					and is_equal_approx(tube.global_basis.y.length(), data[16]),
 					"0.036 bore caps tube and ribbon diameter before quad padding")
+		fx.park_encounter()
+		_check(not fx.dstate.has("beam_poses"), "park clears beam poses immediately during %s" % ("charge" if fx.now < fire else "fire"))
 		await _free_stage(st)
 	_check(SH.RIBBON.contains("vInfo2 = vec2(L, diameter_px)") and SH.RIBBON.contains("vCol.a * aperture"),
 		"projected bore bounds both ribbon colour and alpha independently of quad padding")
@@ -261,7 +310,8 @@ func _check_glb_assets_and_constraints() -> void:
 				if colors != null:
 					for c in colors:
 						for mask in [0.0, 0.5, 1.0]:
-							if absf(c.r - mask) < 0.005:
+							var blue := 1.0 if f == WEAP.W2_MUZZLE_PETALS_FILE and mask == 0.0 else 0.0
+							if absf(c.r - mask) < 0.005 and absf(c.b - blue) < 0.005:
 								classes[mask] = true
 			var expected := [0.0, 0.5, 1.0] if f == WEAP.W2_BEAM_TUBE_FILE else [0.0, 1.0]
 			_check(classes.has_all(expected), "%s imported COLOR_0 has all linear mask classes %s" % [f, classes.keys()])

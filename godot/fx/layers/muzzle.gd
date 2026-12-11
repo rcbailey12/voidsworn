@@ -214,7 +214,7 @@ static func beam_fire(fx, from: Vector3, dir: Vector3, tf: float, dur: float, co
 		# Issue 3130: 3D muzzle flare petals and shock collar on heavy beams, plus hot-barrel heat shimmer on lances
 		W.spawn_w2_muzzle_petals(fx, from + dir * 0.04 * ka * u, dir, tf, col, sz * (0.85 if w >= 3 or lk in ["lance", "nlance", "doom"] else 0.65), minf(dur, 0.30), true, beam)
 		if lk in ["lance", "nlance", "doom"]:
-			fx.dst(from + dir * 0.35 * ka * u, tf + 0.02, minf(dur + 0.18, 0.65), 0.55 * ka, 1.55 * ka, 1, 0.16, dir)
+			fx.dst(from + dir * 0.35 * ka * u, tf + 0.02, minf(dur + 0.18, 0.65), 0.55 * ka, 1.55 * ka, 1, 0.16, dir, beam)
 	# the emitter core: a flickering white-hearted glow held for the whole beam, so the beam starts on the ship. The baked
 	# core plays its 16 cells at one brightness; a few overlap back to back to cover a long beam.
 	var n := maxi(1, ceili(dur / 0.18))
@@ -233,7 +233,7 @@ static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float,
 	var sz: float = ka * BOOK.size(fx)
 	BOOK.draw(fx, "lw_muzzle_gather_lance", _centred(from, dir, 4.6 * sz), dir, tf - charge, 4.6 * sz, charge,
 		col.lerp(Color.WHITE, 0.2), 3.2, Vector3.ZERO, 1.0, 1.0, 30.0, null, -1.0, beam)
-	fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
+	_w().beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
 	if fx.quality == "low":
 		return
 	BOOK.draw(fx, "lw_muzzle_core_lance", from, dir, tf - charge * 0.55, 1.4 * sz, charge * 0.55, col, 2.5 * _calm(fx),

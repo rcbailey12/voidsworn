@@ -611,7 +611,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 	var ti = T0
 	var tend = T0
 	var contact := not bool(tg.get("miss", false))
-	var beam := _beam_pose(A, from, dir, Tg, tg) if lk in ["needle", "nlance", "lance", "ion", "pulsar", "doom"] else {}
+	var beam := _beam_pose(A, from, dir, Tg, tg, mn) if lk in ["needle", "nlance", "lance", "ion", "pulsar", "doom"] else {}
 	var rupture_tip := (family_of(lk) == "lance" and contact and not bool(tg.get("shield", false))
 		and not DEATH.rupture_palette(Tg).is_empty())
 	# Battle still gets the shield-break beat first. Bodies and the hull mark share the later contact.
@@ -730,7 +730,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_beam_body(fx, tf, 0.35, col, 1.6, 0.28 * ka, 0.22 * ka, SH.RIB_NEEDLE, A, muzzle_r, beam)
 			_beam_sprite(fx, beam, from, tf, 0.15, col, 2.6, 0.55 * ka, 0.65 * ka, 16, 14.0)
 			_beam_ends(fx, from, Tg, tg, tf, 0.35, col, beam_end_col, ka, false, not rupture_tip, beam)
-			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.35, 5.2, col, 1, 20.0)
+			beam_light(fx, beam, from, dir, mn, 1.1 * ka, tf, 0.35, 5.2, col, 20.0)
 			ti = tf + 0.03
 			tend = tf + 0.35
 		"nlance":
@@ -743,8 +743,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				LYM_NL.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w, beam)
 			_beam_body(fx, tf, dur, col, 1.8, 1.05 * ka, 0.62 * ka, SH.RIB_NULL_LANCE, A, muzzle_r, beam)
 			_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, false, not rupture_tip, beam)
-			_beam_lenses(fx, from, dir, dist, tf, dur, ka, true)
-			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, dur + 0.10, 6.5, col, 1, 24.0)
+			_beam_lenses(fx, from, dir, dist, tf, dur, ka, true, beam)
+			beam_light(fx, beam, from, dir, mn, 1.2 * ka, tf, dur + 0.10, 6.5, col, 24.0)
 			ti = tf + 0.03
 			tend = tf + dur
 		"lance", "ion", "pulsar", "doom":
@@ -760,13 +760,13 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			elif lk == "doom":
 				# A visible charging corona stays rooted on the actual emitter.
 				_beam_sprite(fx, beam, from, tf - charge, charge, col.lerp(Color.WHITE, 0.2), 9.0, 0.6 * ka, 5.0 * ka, 12, 30.0)
-				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
+				beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
 				fx.ring(from, dir, tf - charge, charge, col, 1.8, 0.5 * ka, 1.8 * ka, 3, 0.0, 0.0, 32.0)
 				fx.pools["rng"].bind_beam(beam, "ring")
 				_beam_sprite(fx, beam, from, tf - charge * 0.55, charge * 0.55, col, 2.5, 0.6 * ka, 1.6 * ka, 12, 26.0)
 			elif not iris:
 				_beam_charge(fx, from, dir, tf, charge, col, ka, lk, beam)
-				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
+				beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
 			if iris:
 				# The aperture opens onto light. Skip the general flash flipbook,
@@ -781,16 +781,16 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, lk == "doom", not rupture_tip, beam)
 			elif not rupture_tip:
 				_beam_target_end(fx, Tg, tg, tf, dur, beam_end_col, ka, false, beam)
-			fx.light(from + (mn + dir * 0.4).normalized() * 1.3 * ka, tf, dur + 0.12, 6.8, col, 1, 24.0)
+			beam_light(fx, beam, from, dir, mn, 1.3 * ka, tf, dur + 0.12, 6.8, col, 24.0)
 			if lk == "doom":
-				_doom_shed(fx, from, to, tf, dur, faction, ka)
+				_doom_shed(fx, from, to, tf, dur, faction, ka, beam)
 			elif lk == "pulsar":
 				# Fixed Irises have their own physical muzzle cue. The large
 				# harmonic hexes read as a panel across the aperture.
 				if not iris:
-					_harmonics(fx, from, dir, dist, tf, dur, col, ka)
+					_harmonics(fx, from, dir, dist, tf, dur, col, ka, beam)
 			else:
-				_beam_lenses(fx, from, dir, dist, tf, dur, ka, false)
+				_beam_lenses(fx, from, dir, dist, tf, dur, ka, false, beam)
 			fx.shake(tf, 0.08, from)
 			ti = tf + 0.03
 			tend = tf + dur
@@ -890,7 +890,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		tend = ti
 	if not bool(hd.get("pd", false)):
 		if not bool(tg.get("miss", false)):
-			_impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp)
+			_impact(fx, lk, w, Tg, tg, ti - hull_delay, col, dir, hd, kt, tend - ti, hero_torp, beam)
 		else:
 			tend = maxf(tend, _miss_fade(fx, lk, Tg, tg, from, tf, ti, col, dir, kt))
 	return [ti - hull_delay, tend + 0.3, tf, ti]
@@ -931,21 +931,23 @@ static func _beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: f
 
 # Cost is bounded and fx.dst honors the existing distortion and comfort settings.
 # Issue 3130: pass beam axis `dir` so DISTORT_BEAM stretches into a beam-aligned heat-shimmer ribbon instead of tiny circles.
-static func _beam_lenses(fx, from: Vector3, dir: Vector3, length: float, fire: float, life: float, k: float, null_lance: bool) -> void:
+static func _beam_lenses(fx, from: Vector3, dir: Vector3, length: float, fire: float, life: float, k: float, null_lance: bool, beam: Dictionary) -> void:
 	var count := 5 if null_lance else 3
 	for j in count:
 		var u := (float(j) + 0.5) / float(count)
 		var lag := u * 0.03
 		var span := maxf(5.5 * k, length / float(count) * 1.38)
-		fx.dst(from + dir * length * u, fire + lag, life - lag, span * 0.9, span * 1.15, SH.DISTORT_BEAM, 0.34 if null_lance else 0.28, dir)
+		fx.dst(from + dir * length * u, fire + lag, life - lag, span * 0.9, span * 1.15, SH.DISTORT_BEAM, 0.34 if null_lance else 0.28, dir,
+			beam, u, 5.5 * k, 1.38 / float(count))
 
 
-static func _harmonics(fx, from: Vector3, dir: Vector3, length: float, fire: float, life: float, col: Color, k: float) -> void:
+static func _harmonics(fx, from: Vector3, dir: Vector3, length: float, fire: float, life: float, col: Color, k: float, beam: Dictionary) -> void:
 	var travel := life * 0.62
 	for j in 3:
 		# Three staggered wavefronts never travel past the beam's own contact.
 		fx.ring(from, dir, fire + life * 0.16 * float(j), travel, col, 1.25,
 			3.8 * k, 5.2 * k, SH.RING_HARMONIC, length / travel)
+		fx.pools["rng"].bind_beam(beam, "harmonic")
 
 
 # R271 replaces the two-frame/26 px null shot. One head moves at the original
@@ -963,12 +965,12 @@ static func _gauss_wake(fx, from: Vector3, to: Vector3, t: float, col: Color, k:
 
 # Small drifting motes and local heat lenses follow the discharge downstream.
 # The heavy contact flare and the actual hull scorch remain in _beam_burn.
-static func _doom_shed(fx, from: Vector3, to: Vector3, t: float, life: float, faction: String, k: float) -> void:
+static func _doom_shed(fx, from: Vector3, to: Vector3, t: float, life: float, faction: String, k: float, beam: Dictionary) -> void:
 	var dv := to - from
 	for j in 8:
 		var u := (float(j) + 0.5) / 8.0
 		var p: Vector3 = from + dv * u
-		fx.dst(p, t + u * 0.03, life, 8.0 * k, 10.0 * k, 1, 0.08)
+		fx.dst(p, t + u * 0.03, life, 8.0 * k, 10.0 * k, 1, 0.08, dv.normalized(), beam, u)
 		for beat in (3 if fx.quality == "max" else 1):
 			var at: float = t + u * 0.03 + beat * life / 3.0
 			var vel: Vector3 = dv.normalized() * 3.0 + fx.rdir() * 2.0
@@ -990,12 +992,26 @@ static func _beam_sprite(fx, beam: Dictionary, p: Vector3, t: float, life: float
 # One live pose drives both render paths, including the pre-fire charge and cooling glow.
 # A miss has no surface frame. Keep its carried endpoint in the target's frame without
 # turning the miss into a surface hit for the impact code.
-static func _beam_pose(shooter, from: Vector3, dir: Vector3, target, contact: Dictionary) -> Dictionary:
+static func _beam_pose(shooter, from: Vector3, dir: Vector3, target, contact: Dictionary, mn: Vector3) -> Dictionary:
 	var inv := _contact_frame(shooter).affine_inverse() if _surface_hull_present(shooter) else Transform3D.IDENTITY
 	var aim := contact.duplicate()
 	_capture_world_contact(target, aim)
 	return {"shooter": weakref(shooter), "local_from": inv * from, "local_dir": inv.basis * dir,
+		"local_normal": inv.basis * mn, "normal": mn, "lights": [],
 		"from": from, "dir": dir, "target": weakref(target), "contact": aim, "particles": [], "pictures": []}
+
+
+static func _light_offset(axis: Vector3, normal: Vector3, distance: float, charge: bool) -> Vector3:
+	return axis + normal * distance if charge else (normal + axis * 0.4).normalized() * distance
+
+
+static func beam_light(fx, beam: Dictionary, origin: Vector3, axis: Vector3, normal: Vector3, distance: float,
+		t: float, life: float, peak: float, col: Color, reach := 0.0) -> void:
+	var charge := reach == 0.0
+	var p := origin + _light_offset(axis, normal, distance, charge)
+	var event = fx.light(p, t, life, peak, col, 2 if charge else 1, reach)
+	if not beam.is_empty():
+		beam["lights"].append({"event": event, "distance": distance, "charge": charge})
 
 
 static func _refresh_beam(beam: Dictionary) -> void:
@@ -1003,6 +1019,7 @@ static func _refresh_beam(beam: Dictionary) -> void:
 	if _surface_hull_present(shooter):
 		var frame := _contact_frame(shooter)
 		beam["from"] = frame * Vector3(beam["local_from"])
+		beam["normal"] = frame.basis * Vector3(beam["local_normal"])
 		beam["dir"] = (frame.basis * Vector3(beam["local_dir"])).normalized()
 	var contact: Dictionary = beam["contact"]
 	_refresh_surface_contact(beam["target"].get_ref() if beam["target"] != null else null, contact)
@@ -1022,14 +1039,26 @@ static func _update_beam_poses(fx) -> void:
 		_refresh_beam(beam)
 		var origin: Vector3 = beam["from"]
 		var axis: Vector3 = beam["dir"]
+		for light in beam["lights"]:
+			if light.has("site"):
+				# Shield entry can be distinct from the final hull contact.
+				var site: Dictionary = light["site"]
+				_refresh_surface_contact(beam["target"].get_ref() if beam["target"] != null else null, site)
+				light["event"][0] = site["p"] + site["n"] * light["lift"]
+			else:
+				light["event"][0] = origin + _light_offset(axis, beam["normal"], light["distance"], light["charge"])
 		for part in beam["particles"]:
 			var p: Vector3 = beam["contact"]["p"] if part["role"] == "tip" else origin + axis * float(part["offset"])
+			if part["role"] == "lens" and part["fraction"] >= 0.0:
+				p = origin.lerp(beam["contact"]["p"], part["fraction"])
 			part["pool"].move_beam(part, p, axis, beam["length"])
 		for pic in beam["pictures"]:
 			var mi := pic["mi"] as MeshInstance3D
 			if fx.now < pic["end"] and is_instance_valid(mi) and mi.get_meta("pic_gen") == pic["gen"]:
-				mi.global_position = origin + axis * float(pic["offset"])
-				(mi.material_override as ShaderMaterial).set_shader_parameter("tear_normal", axis)
+				var tip: bool = pic["tip_lift"] >= 0.0
+				var normal: Vector3 = beam["contact"]["n"] if tip else axis
+				mi.global_position = beam["contact"]["p"] + normal * pic["tip_lift"] if tip else origin + axis * float(pic["offset"])
+				(mi.material_override as ShaderMaterial).set_shader_parameter("tear_normal", normal)
 
 
 static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: float, w1: float,
@@ -1088,9 +1117,9 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 			var lift_pop: float = (0.03 if on_shield else 0.14) * k * fx.unit
 			var lift_heat: float = (0.025 if on_shield else 0.10) * k * fx.unit
 			book.draw(fx, "lw_muzzle_pop", cp + cn * lift_pop, cn, t + lead, 1.15 * sz,
-				minf(life - lead, 0.30), col.lerp(Color.WHITE, 0.28), 2.0 * calm, Vector3.ZERO, 1.0, 0.0, 11.0, hit_src)
+				minf(life - lead, 0.30), col.lerp(Color.WHITE, 0.28), 2.0 * calm, Vector3.ZERO, 1.0, 0.0, 11.0, hit_src, -1.0, beam, lift_pop)
 			book.draw(fx, "lw_muzzle_heat", cp + cn * lift_heat, cn, t + lead + 0.04, 0.92 * sz,
-				maxf(life - lead, 0.25) + 0.16, col, 1.25 * calm, Vector3.ZERO, 1.0, 0.0, 8.0, hit_src)
+				maxf(life - lead, 0.25) + 0.16, col, 1.25 * calm, Vector3.ZERO, 1.0, 0.0, 8.0, hit_src, -1.0, beam, lift_heat)
 	var afterglow := func l_beam_tip_tail() -> void:
 		_refresh_surface_contact(target, contact)
 		_beam_sprite(fx, beam, contact["p"], tail, 0.45 if eclipse else 0.30, col, 1.5 if eclipse else 1.4, 2.0 * k if eclipse else 1.8 * k,
@@ -1259,7 +1288,7 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 # flash (issue 2436, Codex on PR 2461): -1 for plain gas; 0 or 1 for a booked flash piece, 1 drawing it with the slow
 # soft rise and fall. A flash piece also carries the calm power, so Reduce Flashing turned on before it starts softens it.
 static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
-		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0, beam := {}) -> void:
+		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0, beam := {}, tip_lift := -1.0) -> void:
 	var seed: float = fx.rng.randf()
 	# Issue 3063: plain gas flipbooks thin with the background (a booked flash piece always draws: it reads who fired).
 	# After the seed, so a thinned piece leaves fx.rng's sequence as it was.
@@ -1303,7 +1332,7 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
 		mi.global_position = p + axis * size * 0.42 * directional
 		if not beam.is_empty():
-			beam["pictures"].append({"mi": mi, "gen": mi.get_meta("pic_gen"), "offset": axial, "end": T + life})
+			beam["pictures"].append({"mi": mi, "gen": mi.get_meta("pic_gen"), "offset": axial, "tip_lift": tip_lift, "end": T + life})
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)
 
@@ -3609,7 +3638,7 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	return contact["lp"] if hull_damage else null
 
 
-static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false) -> void:
+static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false, pose := {}) -> void:
 	var booked := tg.has("surface_frame")
 	_capture_world_contact(Tg, tg)
 	var impact_layer = LAYERS.mod("impact")
@@ -3641,12 +3670,12 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		fx.later(at, func l_shield_entry() -> void:
 			_refresh_surface_contact(Tg, entry)
 			if lk == "ion":
-				_shield_impact(fx, lk, w, Tg, entry, at, dir, k, sustain, false, true, false, false, col, fraction)
+				_shield_impact(fx, lk, w, Tg, entry, at, dir, k, sustain, false, true, false, false, col, fraction, false, pose)
 			elif _surface_hull_present(Tg):
 				Tg.shield_hit(fx, entry["local"], at, 0.5, 8.0 * k, 0.4, fraction))
 	if arrival <= fx.now or not tg.has("surface_frame"):
 		_refresh_surface_contact(Tg, tg)
-		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer)
+		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer, pose)
 		return
 	fx.later(arrival, func l_surface_impact() -> void:
 		_refresh_surface_contact(Tg, tg)
@@ -3654,7 +3683,7 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		var previous: Dictionary = fx.dstate.get("lw_force", {})
 		var previous_impact: Dictionary = fx.dstate.get("impact_layer_ctx", {})
 		note_force(fx, force)
-		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer)
+		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer, pose)
 		fx.dstate["lw_force"] = previous
 		fx.dstate["impact_layer_ctx"] = previous_impact)
 
@@ -3714,7 +3743,7 @@ static func _contact_frame(target) -> Transform3D:
 
 
 static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary,
-		k: float, sustain: float, hero_torp: bool, LI0) -> void:
+		k: float, sustain: float, hero_torp: bool, LI0, pose := {}) -> void:
 	if LI0 != null:
 		LI0.begin(fx, lk, w, hd)
 	var p: Vector3 = tg["p"]
@@ -3783,7 +3812,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if shield_only:
 		if LAYERS.mod("shield") != null:   # issue 2436 (Astra on PR 2472): the shield layer sizes from the real hit result
 			tg["hd"] = hd
-		_shield_impact(fx, lk, w, Tg, tg, T, dir, k, sustain, torp, beam, bio, light, col, fraction, hero_torp)
+		_shield_impact(fx, lk, w, Tg, tg, T, dir, k, sustain, torp, beam, bio, light, col, fraction, hero_torp, pose)
 		return
 	if glance and organic.is_empty():
 		_ricochet(fx, Tg, p, n, dir, T, k, frame)
@@ -3821,7 +3850,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				fx.punch(T + CRIT_BEAT, 0.006, p)
 		return
 	if beam:
-		_beam_burn(fx, lk, Tg, tg, T, sustain, col, matter_k, w, dir)
+		_beam_burn(fx, lk, Tg, tg, T, sustain, col, matter_k, w, dir, pose)
 	elif bio:
 		_bio_splat(fx, Tg, tg, T, matter_k, lk == "tendril", w)
 	elif lk == "gauss":
@@ -4111,7 +4140,7 @@ static func _shield_contact_color(target) -> Color:
 	return SH.shield_contact_color(faction, FLOOK.shield(faction))
 
 
-static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Vector3, k: float, sustain: float, torp: bool, beam: bool, bio: bool, light: bool, col := Color.WHITE, fraction := -1.0, hero_torp := false) -> void:
+static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Vector3, k: float, sustain: float, torp: bool, beam: bool, bio: bool, light: bool, col := Color.WHITE, fraction := -1.0, hero_torp := false, beam_pose := {}) -> void:
 	var LY = LAYERS.mod("shield")
 	if LY != null and LY.owns(lk, torp, beam, light):
 		LY.impact(fx, lk, w, Tg, tg, T, dir, k, torp, light, fraction, hero_torp)
@@ -4207,7 +4236,10 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 	if torp and bool(tg.get("breaking", false)):
 		load("res://fx/layers/shield.gd").break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28, false, Tg)
 		fx.shake(T, 0.12, p)
-	fx.light(p+n*2.0*k,T,0.3 if not beam else sustain+0.2,HULL_LIGHT,core,0 if not beam else 1, TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+	var event = fx.light(p + n * 2.0 * k, T, sustain + 0.2 if beam else 0.3, HULL_LIGHT, core,
+		1 if beam else 0, TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+	if not beam_pose.is_empty():
+		beam_pose["lights"].append({"event": event, "site": tg, "lift": 2.0 * k})
 
 
 # Authored Blender branching shield arc replacing legacy sprite kind 13 and ribbon kind 6 (RULEBOOK 6.9a, issue 3323 r2).
@@ -4230,7 +4262,7 @@ static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col:
 # ladder's lance size), spraying molten metal off the plate; a third of a second of tail when it lifts; the line it
 # crawled glows for about three seconds, and the slot it cut (fx_breach) stays. The ion beam burns blue-white with
 # crawling arcs and throws no molten metal; the needle is a light beam with a short crawl.
-static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: float, col: Color, k: float, w := 3, dir := Vector3.ZERO) -> void:
+static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: float, col: Color, k: float, w := 3, dir := Vector3.ZERO, beam_pose := {}) -> void:
 	_capture_world_contact(Tg, tg)
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var dur := maxf(sustain,0.25)
@@ -4341,7 +4373,10 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 				_refresh_surface_contact(Tg, tg)
 				fx.rib(tg["p"], fx.rcone(tg["n"], 0.8), 2.5 * k, at, 0.1, contact, 1.0, 0.15 * k, 0.05 * k, 6))
 	# Doom lights only the struck plating. The existing mark cools into a scar.
-	fx.light(p+n*0.6*k if lk == "doom" else p+n*2.0*k,T,dur+0.15,6.5,contact,1,4.5*k if lk == "doom" else 0.0)
+	var lift := (0.6 if lk == "doom" else 2.0) * k
+	var event = fx.light(p + n * lift, T, dur + 0.15, 6.5, contact, 1, 4.5 * k if lk == "doom" else 0.0)
+	if not beam_pose.is_empty():
+		beam_pose["lights"].append({"event": event, "site": tg, "lift": lift})
 	fx.shake(T,0.1,p)
 
 
@@ -5231,6 +5266,7 @@ static func _update_w2_rounds(fx, _dt: float) -> void:
 
 
 static func _release_w2(fx) -> void:
+	fx.dstate.erase("beam_poses")
 	for pool_key in ["w2_beam_pool", "w2_petal_pool"]:
 		for n in fx.dstate.get(pool_key, []):
 			if is_instance_valid(n):
