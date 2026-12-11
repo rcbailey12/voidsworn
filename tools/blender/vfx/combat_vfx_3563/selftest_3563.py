@@ -17,6 +17,7 @@ Verifies:
 import argparse
 import json
 from pathlib import Path
+import random
 import sys
 import tempfile
 import time
@@ -31,6 +32,7 @@ if str(PACKAGE_PARENT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_PARENT))
 
 from combat_vfx_3563 import bake_combat_vfx
+from combat_vfx_3563 import build_shields
 from combat_vfx_3563 import pack_and_sheets
 from combat_vfx_3563 import quality_gate as QG
 from combat_vfx_3563.specs import ASSET_ORDER, ASSET_SPECS, FRAMES
@@ -92,6 +94,14 @@ def main():
             if vt not in ("AgX", "Filmic"):
                 raise AssertionError(f"{aid} unexpected view_transform after bake: {vt!r}")
         if "shield_break_shatter" in bake_manifest.get("records", {}):
+            # Verify intact f00 dome invariant: zero shard center displacement before rupture (PR #3621 catch)
+            sh_seed = ASSET_SPECS["shield_break_shatter"]["seed"]
+            sh_list, _ = build_shields._generate_voronoi_dome_shards(random.Random(sh_seed), sh_seed, dome_r=1.24)
+            max_f00_delta = max((build_shields._shard_pose_at(sh, 0.0)[0] - sh["pos0"]).length for sh in sh_list)
+            if max_f00_delta > 0.0:
+                raise AssertionError(
+                    f"shield_break_shatter f00 intact dome shifted shard center(s): max_delta={max_f00_delta}"
+                )
             shatter_dir = bake_dir / "shield_break_shatter"
             for fi in range(FRAMES):
                 np_path = shatter_dir / f"normal_{fi:02d}.png"

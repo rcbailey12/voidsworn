@@ -215,8 +215,9 @@ ASSET_SPECS = {
             "shields/shield_events_atlas",
         ],
         "summary": (
-            "3D faceted hexagonal/polygonal energy-barrier plates fracturing and spinning outward, "
-            "blinding cyan-white collapse flash, and jagged electrical discharge arcs."
+            "Curved 3D translucent hexagonal-lattice energy barrier catastrophically overloading "
+            "and shattering into varied curved Voronoi energy-field shards with glowing fractured "
+            "edges, expanding disruption shock-ring, and dissolving ionized plasma vapor."
         ),
     },
 }

@@ -319,6 +319,7 @@ func burn_stays() -> void:
 
 func coolant() -> void:
 	var c := fresh()
+	c.RUN["map"]["cond"] = null # Isolate cracked coolant from random Sector 1 conditions like Ion storm.
 	c.RUN["relics"].append("coolant")
 	var api := API.new()
 	check(api.load_rules() == "", "load rules for coolant burn")

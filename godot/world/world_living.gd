@@ -1867,11 +1867,13 @@ void fragment() {
 const WRECK_NAMES := ["hull_fragment", "broken_frame", "truss", "hull_section", "engine_bell", "weapon_sponson"]
 const WRECK_DIR := "res://world/wreckage/"
 static var _wreck_mesh_cache: Array = []
+static var _wreck_kit_strict_cache: Array = []
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
 static func clear_static() -> void:
 	_wreck_mesh_cache = []
+	_wreck_kit_strict_cache = []
 	_piece_radii.clear()   # keyed by those meshes' instance ids
 	_bolt_card = null   # issue 1360: the shared bolt card
 
@@ -1948,28 +1950,54 @@ static func _shard_meshes() -> Array:
 	return wreck_pieces()
 
 
+static func _load_wreck_glb_mesh(path: String) -> Mesh:
+	var node: Node = null
+	if ResourceLoader.exists(path, "PackedScene"):
+		var scene := ResourceLoader.load(path, "PackedScene") as PackedScene
+		if scene != null:
+			node = scene.instantiate()
+	if node == null and FileAccess.file_exists(path):
+		# Also work in the runner's fresh checkout before editor import.
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_buffer(FileAccess.get_file_as_bytes(path), "", state) == OK:
+			node = doc.generate_scene(state)
+	var mi := WR._find_mesh(node) if node != null else null
+	var mesh: Mesh = mi.mesh if mi != null else null
+	if node != null:
+		node.free()
+	if mesh == null or mesh is PrimitiveMesh or mesh.get_faces().size() < 3 or not mesh.get_aabb().has_surface():
+		return null
+	return mesh
+
+
+# Issue 3614: strictly authored Blender wreckage kit meshes only, with zero rock or BoxMesh fallback.
+# Returns [] when no intact kit GLBs exist in directory so callers can skip decorative dressing cleanly.
+static func wreck_pieces_strict(directory: String = WRECK_DIR) -> Array:
+	if directory == WRECK_DIR:
+		if _wreck_kit_strict_cache.is_empty():
+			var loaded: Array = []
+			for piece in WRECK_NAMES:
+				var mesh := _load_wreck_glb_mesh(directory.path_join(piece + ".glb"))
+				if mesh != null:
+					loaded.append(mesh)
+			_wreck_kit_strict_cache = loaded
+		return _wreck_kit_strict_cache
+	var out: Array = []
+	for piece in WRECK_NAMES:
+		var mesh := _load_wreck_glb_mesh(directory.path_join(piece + ".glb"))
+		if mesh != null:
+			out.append(mesh)
+	return out
+
+
 static func _load_wreck_kit(directory: String) -> Array:
 	var meshes: Array = []
 	for piece in WRECK_NAMES:
 		var path := directory.path_join(piece + ".glb")
-		var node: Node = null
-		if ResourceLoader.exists(path, "PackedScene"):
-			var scene := ResourceLoader.load(path, "PackedScene") as PackedScene
-			if scene != null:
-				node = scene.instantiate()
-		if node == null and FileAccess.file_exists(path):
-			# Also work in the runner's fresh checkout before editor import.
-			var doc := GLTFDocument.new()
-			var state := GLTFState.new()
-			if doc.append_from_buffer(FileAccess.get_file_as_bytes(path), "", state) == OK:
-				node = doc.generate_scene(state)
-		var mi := WR._find_mesh(node) if node != null else null
-		var mesh: Mesh = mi.mesh if mi != null else null
-		if node != null:
-			node.free()
-		if mesh == null or mesh.get_faces().size() < 3 or not mesh.get_aabb().has_surface():
+		var mesh := _load_wreck_glb_mesh(path)
+		if mesh == null:
 			push_warning("Wreck kit is missing or empty at %s. Standing in an authored piece." % path)
-			mesh = null
 		meshes.append(mesh)
 	# Astra on PR 2462 (R492: no code-drawn shapes the player sees): a gap keeps the kit's own intact pieces in the gap's
 	# slots (so piece indices stay aligned with WRECK_NAMES); a kit with no intact piece stands in the rock library's
