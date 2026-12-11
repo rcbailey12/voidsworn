@@ -297,20 +297,32 @@ static func sky_sun_direction() -> Vector3:
 	return -KEY_DIR.normalized()
 
 
-# Fog ignores light cull masks. Keep the accepted sky scattering at its original angle and energy,
-# independently of the grazing hull key. This source neither lights meshes nor spends a shadow map.
-static func apply_fog_key(parent: Node, enabled: bool) -> void:
+# Fog ignores light cull masks. Keep the fog-only light aligned to the board's live landmark
+# direction and colour (issue 3129 N2), independently of the grazing hull key. This source neither
+# lights meshes nor spends a shadow map.
+static func align_fog_key(parent: Node, sun_dir := Vector3.ZERO, sun_col := KEY_COL) -> void:
+	if parent == null:
+		return
+	var fog_key := parent.get_node_or_null("LookFogKey") as DirectionalLight3D
+	if fog_key == null:
+		return
+	var ray := sun_dir.normalized() if sun_dir.length() > 0.001 else sky_sun_direction()
+	var up := Vector3.RIGHT if absf(ray.y) > 0.999 else Vector3.UP
+	fog_key.basis = Basis.looking_at(-ray, up)
+	fog_key.light_color = sun_col
+
+
+static func apply_fog_key(parent: Node, enabled: bool, sun_dir := Vector3.ZERO, sun_col := KEY_COL) -> void:
 	var fog_key := parent.get_node_or_null("LookFogKey") as DirectionalLight3D
 	if enabled and ship_look_v2_enabled() and RenderingServer.get_current_rendering_method() == "forward_plus":
 		if fog_key == null:
 			fog_key = DirectionalLight3D.new()
 			fog_key.name = "LookFogKey"
-			fog_key.transform.basis = Basis.looking_at(-sky_sun_direction(), Vector3.UP)
-			fog_key.light_color = KEY_COL
 			fog_key.light_energy = KEY_ENERGY
 			fog_key.light_cull_mask = 0
 			fog_key.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 			parent.add_child(fog_key)
+		align_fog_key(parent, sun_dir, sun_col)
 		fog_key.show()
 	elif fog_key != null:
 		fog_key.hide()
@@ -573,6 +585,14 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 	if rim != null:
 		out["rim_col"] = (rim as Light3D).light_color
 		out["rim_turn"] = float(L.get("rim_turn", 0.0))
+	var sun_col: Color = KEY_COL
+	if kind == "deadstar":
+		sun_col = L.get("col", KEY_COL)
+	elif kind == "planet":
+		sun_col = KEY_COL.lerp(ctx.get("planet_col", out.get("fill_col", FILL_COL)), 0.35)
+	out["sun_col"] = sun_col
+	if key != null and key.get_parent() != null:
+		align_fog_key(key.get_parent(), out.get("key_dir", sky_sun_direction()), sun_col)
 	return out
 
 

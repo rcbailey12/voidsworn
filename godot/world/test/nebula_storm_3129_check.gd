@@ -1,0 +1,428 @@
+extends SceneTree
+# Issue 3129: verifies sculpted volumetric nebula (Direction N2) and braided plasma ion storm (Direction S2):
+#   - All four authored lossless 512x512 PNG maps load with lossless mipmapped .import sidecars and seamless edges.
+#   - Every updated nebula, storm, filament, mote, corona and fallback shader compiles with zero shader errors.
+#   - Nebula N2: Max multi-strata card counts (5/hex + veil + hero dust cores), live Hollow Sun / planet sun_v + sun_col
+#     plumbed into GAS_SHADER, FOG_SHADER and LookFogKey, Henyey-Greenstein + 3-step Beer-Lambert + powder self-shadowing,
+#     dark absorption dust cores + hydrogen rose (RULEBOOK 10.9, zero indigo/purple), zero full-screen fog density floor,
+#     tighter GAS_FEATHER_END, preserved WAKE_SHIFT/WAKE_THIN markers and VS_GAS_WISPS / R82b crisp-hull contract.
+#   - Ion Storm S2: zero vertical bolt_a/b/c clipart cards by default, batched curved 3D horizontal/oblique IonFilaments
+#     MultiMesh inside y = -1..+11 backed by ion_filament_flow.png, Max storm cards raised to 4/hex + veil, live sun rim
+#     plumbed into ION.CARDS and ION.FOG, saturated electric-cyan LS_BOLT_CORE (no flat white clip), IonMotes MultiMesh,
+#     smooth 0.45-0.75 s travelling filament cascades under WCAG < 3 flashes/s, and decoupled storm_drained hull corona
+#     that activates cleanly, respects Reduced Flashing and R82b crisp hulls, and expires with zero leaks.
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const WORLD := preload("res://world/world.gd")
+const LIVING := preload("res://world/world_living.gd")
+const ION := preload("res://world/ion_storm.gd")
+const LOOK := preload("res://render/look.gd")
+const LS := preload("res://render/line_style.gd")
+const BL := preload("res://world/board_look.gd")
+const WS := preload("res://world/world_shaders.gd")
+const WAKE := preload("res://world/nebula_wake.gd")
+const API := preload("res://rules/battle_api.gd")
+const BATTLE := preload("res://scenes/battle/battle.gd")
+
+const STEP := 1.0 / 60.0
+const SEED := 4129
+
+class _ShaderErrorLogger extends Logger:
+	var count := 0
+	var lines: Array[String] = []
+	func _log_error(_fn: String, _file: String, _line: int, code: String, why: String, _notify: bool,
+			kind: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		if kind == ERROR_TYPE_SHADER or (code + why).contains("Shader compilation failed"):
+			count += 1
+			lines.append(code + " " + why)
+
+var failures := 0
+var _shader_log := _ShaderErrorLogger.new()
+
+
+func _init() -> void:
+	GUARD.arm(self, "nebula_storm_3129_check", 120.0)
+	OS.set_environment("VS_WORLD_PREVIEW", "1")
+	_run.call_deferred()
+
+
+func _check(ok: bool, msg: String) -> void:
+	if ok:
+		print("  ok: ", msg)
+	else:
+		failures += 1
+		printerr("  FAIL: ", msg)
+
+
+func _compiles(label: String, code: String) -> void:
+	var before := _shader_log.count
+	var sh := Shader.new()
+	sh.code = code
+	sh.get_shader_uniform_list()
+	_check(_shader_log.count == before, "%s shader compiles cleanly" % label)
+
+
+func _import_param(path: String, key: String) -> String:
+	var f := FileAccess.open(path + ".import", FileAccess.READ)
+	if f == null:
+		return ""
+	for line in f.get_as_text().split("\n"):
+		if line.begins_with(key + "="):
+			return line.substr(key.length() + 1).strip_edges()
+	return ""
+
+
+func _check_authored_textures() -> void:
+	var paths := [
+		LIVING.NEBULA_BILLOW_A_PATH,
+		LIVING.NEBULA_BILLOW_B_PATH,
+		LIVING.NEBULA_BILLOW_C_PATH,
+		LIVING.ION_FILAMENT_FLOW_PATH,
+	]
+	for p in paths:
+		_check(FileAccess.file_exists(p), "authored map exists on disk: %s" % p)
+		_check(FileAccess.file_exists(p + ".import"), "import sidecar exists: %s.import" % p)
+		_check(_import_param(p, "compress/mode") == "0", "%s imports lossless (compress/mode=0)" % p.get_file())
+		_check(_import_param(p, "mipmaps/generate") == "true", "%s generates mipmaps" % p.get_file())
+		_check(_import_param(p, "process/fix_alpha_border") == "false", "%s preserves linear alpha data (fix_alpha_border=false)" % p.get_file())
+		var tex := load(p) as Texture2D
+		_check(tex != null and tex.get_width() == 512 and tex.get_height() == 512, "%s loads as 512x512 Texture2D" % p.get_file())
+		if tex == null:
+			continue
+		var img := tex.get_image()
+		if img.is_compressed():
+			img.decompress()
+		var min_a := 1.0
+		var max_a := 0.0
+		var max_r := 0.0
+		var seam_lr := 0.0
+		var seam_tb := 0.0
+		for y in range(0, 512, 4):
+			var c_l := img.get_pixel(0, y)
+			var c_r := img.get_pixel(511, y)
+			seam_lr += absf(c_l.r - c_r.r) + absf(c_l.g - c_r.g) + absf(c_l.b - c_r.b) + absf(c_l.a - c_r.a)
+			for x in range(0, 512, 8):
+				var c := img.get_pixel(x, y)
+				min_a = minf(min_a, c.a)
+				max_a = maxf(max_a, c.a)
+				max_r = maxf(max_r, c.r)
+		for x in range(0, 512, 4):
+			var c_t := img.get_pixel(x, 0)
+			var c_b := img.get_pixel(x, 511)
+			seam_tb += absf(c_t.r - c_b.r) + absf(c_t.g - c_b.g) + absf(c_t.b - c_b.b) + absf(c_t.a - c_b.a)
+		seam_lr /= 512.0
+		seam_tb /= 512.0
+		_check(max_a > 0.75 and min_a < 0.15 and max_r > 0.65,
+			"%s has full sculptural dynamic range (A=%.2f..%.2f Rmax=%.2f)" % [p.get_file(), min_a, max_a, max_r])
+		_check(seam_lr < 0.08 and seam_tb < 0.08,
+			"%s tiles seamlessly (seam LR=%.4f TB=%.4f)" % [p.get_file(), seam_lr, seam_tb])
+
+
+func _check_shaders_and_palette() -> void:
+	_compiles("GAS_SHADER (high lattice)", LIVING._gas_card_shader(false, true, true))
+	_compiles("GAS_SHADER (wake injected)", WAKE.into_cards(LIVING._gas_card_shader(false, true, true), WAKE.HIGH_POINTS))
+	_compiles("FOG_SHADER (nebula)", LIVING._fog_shader(false))
+	_compiles("FOG_SHADER (wake injected)", WAKE.into_fog(LIVING._fog_shader(false), WAKE.HIGH_POINTS))
+	_compiles("ION.CARDS", LIVING._gas_card_shader(true, true, true))
+	_compiles("ION.FOG", LIVING._fog_shader(true))
+	_compiles("ION.FILAMENT", ION.FILAMENT)
+	_compiles("ION.MOTES", ION.MOTES)
+	_compiles("ION.CORONA", ION.CORONA)
+	_compiles("WORLD.CLOUD_SHADER", WORLD.CLOUD_SHADER.replace("%NOISE%", WS.NOISE))
+
+	# N2 contracts: HG phase, 3-step Beer-Lambert + powder, dark dust cores, rose palette, wake markers, R82b wisps
+	_check(LIVING.GAS_SHADER.contains("hg_phase(") and LIVING.GAS_SHADER.contains("tau_sun")
+		and LIVING.GAS_SHADER.contains("exp(-tau_sun") and LIVING.GAS_SHADER.contains("powder"),
+		"N2: GAS_SHADER runs dual-lobe Henyey-Greenstein phase and 3-step Beer-Lambert + powder self-shadowing")
+	_check(LIVING.GAS_SHADER.contains("c_dust") and LIVING.GAS_SHADER.contains("dust_pocket")
+		and LIVING.GAS_SHADER.contains("billow_a") and LIVING.GAS_SHADER.contains("billow_b") and LIVING.GAS_SHADER.contains("billow_c"),
+		"N2: GAS_SHADER samples all three authored billow maps and separates dark dust cores")
+	_check(LIVING.GAS_SHADER.count("// WAKE_SHIFT") == 1 and LIVING.GAS_SHADER.count("// WAKE_THIN") == 1
+		and LIVING.FOG_SHADER.count("// WAKE_SHIFT") == 1 and LIVING.FOG_SHADER.count("// WAKE_THIN") == 1,
+		"N2: WAKE_SHIFT and WAKE_THIN markers stay intact in card and fog shaders")
+	_check(LIVING.NEBULA_LIT.x > LIVING.NEBULA_LIT.z * 2.0 and LIVING.NEBULA_LIT.z > LIVING.NEBULA_LIT.y
+		and LIVING.NEBULA_DUST.x > LIVING.NEBULA_DUST.y,
+		"N2: RULEBOOK 10.9 hydrogen-rose nebula and rose-charcoal dust cores (zero indigo-purple)")
+	_check(not WORLD.CLOUD_SHADER.contains("0.43, 0.20, 0.80"),
+		"N2: legacy world.gd CLOUD_SHADER no longer carries violet-blue fallback")
+	_check(is_equal_approx(LIVING.GAS_FEATHER_END, 1.35),
+		"N2: GAS_FEATHER_END tightened to 1.35 for cleaner cover hex footprints")
+
+	# S2 palette: LS_BOLT_CORE tuned down from 2.2 flat white clip to saturated electric ice-cyan
+	var core: Color = LS.col("bolt_core")
+	var skirt: Color = LS.col("bolt_skirt")
+	_check(core.b <= 1.6 and core.b > core.g and core.g > core.r and core.r < 1.0,
+		"S2: LS_BOLT_CORE is saturated electric ice-cyan without flat-white AgX clip (%s)" % str(core))
+	_check(skirt.b > skirt.g and skirt.g > skirt.r,
+		"S2: LS_BOLT_SKIRT is deep saturated electric cyan-sapphire (%s)" % str(skirt))
+	_check(ION.CARDS.contains("uniform vec3 sun_v") and ION.CARDS.contains("uniform vec3 sun_col")
+		and not ION.CARDS.contains("vec3(0.24, 0.38, 0.28)"),
+		"S2: ION.CARDS uses live sun_v and sun_col instead of hardcoded static sun")
+	_check(ION.FILAMENT.contains("LS_BOLT_CORE") and ION.FILAMENT.contains("LS_BOLT_SKIRT")
+		and ION.FILAMENT.contains("flow_tex") and ION.FILAMENT.contains("depth_tex"),
+		"S2: ION.FILAMENT uses shared line_style colors, authored flow_tex, and R82b depth guard")
+
+
+func _check_landmark_and_fog_alignment() -> void:
+	var parent := Node3D.new()
+	root.add_child(parent)
+	var env := Environment.new()
+	var key := DirectionalLight3D.new()
+	var fill := DirectionalLight3D.new()
+	parent.add_child(key)
+	parent.add_child(fill)
+	LOOK.apply(env, key, fill, {"quality": "max"})
+	LIVING.apply_fog(parent, env, 170.0, "max", true)
+	_check(env.volumetric_fog_enabled and is_equal_approx(env.volumetric_fog_density, 0.0),
+		"N2: volumetric fog ambient floor is strictly 0.0 (RULEBOOK 10.4 zero full-screen fog)")
+	# Reuse the LookFogKey created by LIVING.apply_fog (or create one if running on a non-Forward+ renderer).
+	var fog_key := parent.get_node_or_null("LookFogKey") as DirectionalLight3D
+	if fog_key == null:
+		fog_key = DirectionalLight3D.new()
+		fog_key.name = "LookFogKey"
+		parent.add_child(fog_key)
+
+	var hw := func(q: int, r: int) -> Vector3:
+		return Vector3(q * 17.320508 + r * 8.660254, 0.0, r * 15.0)
+	var api := API.new()
+	_check(api.load_rules() == "", "rules load for deadstar landmark check")
+	api.new_battle_scenario({"seed": SEED, "sector": 2, "admiral": "vex", "fleet": ["warden"], "fac": "voidsworn",
+		"kind": "fight", "obj": "rout", "shape": "deadstar", "map": "open", "dep": "line"}, SEED)
+	var terrain: Dictionary = api.R.B["terrain"]
+	terrain.clear()
+	for q in range(-5, -2):
+		terrain["%d,0" % q] = "neb"
+	for q in range(3, 6):
+		terrain["%d,0" % q] = "storm"
+	var w = WORLD.new()
+	parent.add_child(w)
+	BL.set_look("cine", false)
+	await w.build(api.view(), {"hex_world": hw, "quality": "max", "seed": SEED, "environment": env, "key_light": key, "fac": "voidsworn"})
+	var lm: Dictionary = w.landmark_info()
+	var kd: Vector3 = lm.get("key_dir", Vector3.ZERO)
+	var sc: Color = lm.get("sun_col", Color.WHITE)
+	_check(lm.get("kind") == "deadstar" and sc.r > sc.g and sc.g > sc.b,
+		"N2: deadstar board landmark carries warm Hollow Sun amber color (%s)" % str(sc))
+	var fk_toward := fog_key.global_transform.basis.z.normalized()
+	_check(fk_toward.dot(kd.normalized()) > 0.999 and fog_key.light_color.is_equal_approx(sc),
+		"N2: LookFogKey aligns direction and color to live Hollow Sun landmark (fk=%s kd=%s col=%s vs %s)" % [str(fk_toward), str(kd), str(fog_key.light_color), str(sc)])
+	var liv = w._living
+	_check(liv != null, "living terrain built on deadstar board")
+	if liv != null:
+		for patch in liv._gas_patches:
+			var label := "storm" if patch.storm else "nebula"
+			var sv: Vector3 = (patch.mat as ShaderMaterial).get_shader_parameter("sun_v")
+			var scol: Vector3 = (patch.mat as ShaderMaterial).get_shader_parameter("sun_col")
+			_check(sv.normalized().dot(kd.normalized()) > 0.999
+				and Vector3(sc.r, sc.g, sc.b).distance_to(scol) < 0.01,
+				"N2/S2: %s card shader receives live landmark sun_v and sun_col" % label)
+			if patch.fog_mat != null:
+				var fsv: Vector3 = (patch.fog_mat as ShaderMaterial).get_shader_parameter("sun_v")
+				var fcol: Vector3 = (patch.fog_mat as ShaderMaterial).get_shader_parameter("sun_col")
+				_check(fsv.normalized().dot(kd.normalized()) > 0.999
+					and Vector3(sc.r, sc.g, sc.b).distance_to(fcol) < 0.01,
+					"N2/S2: %s fog shader receives live landmark sun_v and sun_col" % label)
+		# Verify legacy cloud_hexes fallback is rose (never violet)
+		var neb_cloud_ok := true
+		for oc in w._old_clouds:
+			var m := (oc as MultiMeshInstance3D).material_override as ShaderMaterial
+			var is_storm_cloud := m != null and m.get_shader_parameter("storm") != null and float(m.get_shader_parameter("storm")) > 0.5
+			if m != null and not is_storm_cloud:
+				var clit: Vector3 = m.get_shader_parameter("c_lit")
+				if clit.x <= clit.z * 2.0:
+					neb_cloud_ok = false
+		_check(neb_cloud_ok, "N2: legacy world.gd cloud_hexes nebula fallback is hydrogen rose, never violet-blue")
+	parent.free()
+
+
+func _check_battle_states() -> void:
+	OS.unset_environment("VS_STORM_BOLTS")
+	OS.set_environment("VS_NEBULA_ROUTE", "fog")
+	var api := API.new()
+	_check(api.load_rules() == "", "rules load for battle state check")
+	var scenarios: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))
+	var scenario: Dictionary = scenarios["s1"].duplicate(true)
+	scenario["alt"] = false
+	scenario["enemies"] = ["h_interdictor"]
+	api.new_battle_scenario(scenario, SEED)
+	var terrain: Dictionary = api.R.B["terrain"]
+	terrain.clear()
+	for q in range(-5, -2):
+		terrain["%d,0" % q] = "neb"
+	for q in range(1, 4):
+		terrain["%d,0" % q] = "storm"
+	var enemies: Array = api.R.alive("enemy")
+	enemies[0]["q"] = 2
+	enemies[0]["r"] = 0
+
+	var battle = BATTLE.new()
+	battle.external = true
+	battle.showcase = true
+	battle.args["quality"] = "max"
+	root.add_child(battle)
+	await battle._begin(api)
+	battle.cam.t = Vector3.ZERO
+	battle.cam.r = 170.0
+	battle.cam.snap()
+	var living = battle.world._living
+	_check(living != null, "live battle built world_living")
+	if living == null:
+		battle.free()
+		return
+
+	# 1. N2 & S2 card counts and authored map bindings
+	var neb_cards := 0
+	var storm_cards := 0
+	for child in living.get_children():
+		if child is MultiMeshInstance3D:
+			var mmi := child as MultiMeshInstance3D
+			if mmi.name == "Nebula":
+				neb_cards += mmi.multimesh.instance_count
+				var nm := mmi.material_override as ShaderMaterial
+				_check(nm.get_shader_parameter("billow_a") is Texture2D
+					and nm.get_shader_parameter("billow_b") is Texture2D
+					and nm.get_shader_parameter("billow_c") is Texture2D,
+					"N2: Nebula MultiMesh binds billow_a, billow_b, billow_c Texture2Ds")
+			elif mmi.name == "Storm":
+				storm_cards += mmi.multimesh.instance_count
+				var sm := mmi.material_override as ShaderMaterial
+				_check(sm.get_shader_parameter("billow_a") is Texture2D
+					and sm.get_shader_parameter("flow_tex") is Texture2D,
+					"S2: Storm MultiMesh binds billow_a and ion_filament_flow Texture2Ds")
+	_check(neb_cards == 18, "N2: 3-hex Max nebula has 5/hex + 1 veil + 2 hero dust cores = 18 cards (got %d)" % neb_cards)
+	_check(storm_cards == 13, "S2: 3-hex Max storm has 4/hex + 1 veil = 13 cards (got %d)" % storm_cards)
+
+	# 2. S2 zero vertical bolt_a/b/c clipart cards; batched IonFilaments + IonMotes present
+	_check(living.bolt_style == "filament" and living.bolts.is_empty(),
+		"S2: default bolt_style is 'filament' with 0 legacy bolt cards")
+	var clipart_nodes := 0
+	for child in living.get_children():
+		if child is MeshInstance3D:
+			var m := (child as MeshInstance3D).material_override as ShaderMaterial
+			if m != null and (m.shader.code == LIVING.BOLT_FLIP_SHADER or m.shader.code == LIVING.BOLT_SHADER):
+				clipart_nodes += 1
+	_check(clipart_nodes == 0, "S2: zero vertical bolt_a/b/c clipart MeshInstance3Ds in scene")
+
+	var fil_nodes: Array = living.find_children("IonFilaments", "MultiMeshInstance3D", false, false)
+	var mote_nodes: Array = living.find_children("IonMotes", "MultiMeshInstance3D", false, false)
+	_check(fil_nodes.size() == 1 and mote_nodes.size() == 1,
+		"S2: 1 batched IonFilaments and 1 batched IonMotes MultiMeshInstance3D per storm patch")
+	_check(living._filament_patches.size() == 1, "S2: filament patch state tracked")
+	if not living._filament_patches.is_empty():
+		var fp: Dictionary = living._filament_patches[0]
+		var slots: Array = fp.slots
+		_check(slots.size() >= 6 and slots.size() <= 10,
+			"S2: storm patch carries 6 to 10 curved plasma filaments (got %d)" % slots.size())
+		var all_in_band := true
+		var all_non_vertical := true
+		for s in slots:
+			if float(s.min_y) < -1.1 or float(s.max_y) > 11.1:
+				all_in_band = false
+			var d: Vector3 = (s.b as Vector3) - (s.a as Vector3)
+			var horiz := Vector2(d.x, d.z).length()
+			if horiz <= absf(d.y) * 1.5:
+				all_non_vertical = false
+		_check(all_in_band, "S2: every plasma filament lies inside the storm height band y = -1..+11")
+		_check(all_non_vertical, "S2: every plasma filament arches horizontally/obliquely (zero vertical sticks)")
+		var fmat: ShaderMaterial = fp.mat
+		_check(fmat.get_shader_parameter("flow_tex") is Texture2D, "S2: IonFilaments binds authored ion_filament_flow.png")
+
+	# 3. Idle state: ambient shimmer active, zero storm flash spikes, hull corona hidden
+	var gfx = battle.gfx
+	for fp in living._filament_patches:
+		fp.next = INF
+	gfx.now += STEP
+	living._process(STEP)
+	var idle_amp := float((living._filament_patches[0].slots[0] as Dictionary).amp)
+	_check(idle_amp > 0.05 and idle_amp < 0.20,
+		"S2 idle: filaments keep subtle ambient magnetic shimmer (%.3f)" % idle_amp)
+	_check(living._corona_mmi == null or not living._corona_mmi.visible,
+		"S2 idle: StormHullCorona hidden until storm_drained fires")
+
+	# 4. Mid-discharge cascade (Standard and Reduced Flashing) + WCAG < 3 flashes/s budget
+	for reduced in [false, true]:
+		battle.reduce_flashing = reduced
+		gfx.reduce_flashing = reduced
+		gfx._flashes.clear()
+		gfx.flash_cands.clear()
+		gfx.flash_area_logging = true
+		gfx.flash_area_log.clear()
+		for fp in living._filament_patches:
+			fp.next = gfx.now
+		var peak_amp := 0.0
+		var saw_dur_ok := true
+		var lit_storm_gas := false
+		var saw_cyan_light := false
+		for _f in 90:
+			gfx.now += STEP
+			living._process(STEP)
+			for fp in living._filament_patches:
+				fp.next = INF
+				for s in fp.slots:
+					peak_amp = maxf(peak_amp, float(s.amp))
+					if float(s.start) > -1e8:
+						var dur := float(s.dur)
+						if dur < 0.44 or dur > 0.76:
+							saw_dur_ok = false
+				for l in fp.lights:
+					var ol := l as OmniLight3D
+					if ol.light_energy > 0.01 and ol.light_color.b > ol.light_color.r:
+						saw_cyan_light = true
+			for sm in living.storm_mats:
+				var fl = sm.get_shader_parameter("flashes")
+				if fl is Array and not fl.is_empty() and (fl[0] as Vector4).w > 0.0:
+					lit_storm_gas = true
+		var tag := "Reduced Flashing" if reduced else "Standard"
+		_check(saw_dur_ok, "S2 %s: travelling filament surges run 0.45 to 0.75 s" % tag)
+		_check(peak_amp <= 0.22 + 1e-4 if reduced else peak_amp > 0.65,
+			"S2 %s: cascade peak amplitude obeys comfort cap (%.3f)" % [tag, peak_amp])
+		_check(lit_storm_gas and saw_cyan_light,
+			"S2 %s: filament cascade lights storm clouds and electric-cyan hull bounce OmniLight3D" % tag)
+		_check(gfx.flash_area_log.size() <= 3,
+			"S2 %s: WCAG flash bookings stay strictly <= 3/s (%d booked)" % [tag, gfx.flash_area_log.size()])
+
+	# 5. storm_drained hull corona: activates, respects Reduced Flashing, expires cleanly after 0.35 s
+	var drain_pos: Vector3 = battle._pos(enemies[0]["id"])
+	battle.reduce_flashing = false
+	gfx.reduce_flashing = false
+	gfx.flash_area_log.clear()
+	battle.storm_drained.emit(drain_pos)
+	gfx.now += STEP
+	living._process(STEP)
+	_check(living._corona_mmi != null and living._corona_mmi.visible and living._corona_mm.visible_instance_count == 3,
+		"S2 storm_drained: spawns 3 surface/hull-anchored St. Elmo's fire corona arcs")
+	_check(living._corona_mat.get_shader_parameter("flow_tex") is Texture2D,
+		"S2 storm_drained: StormHullCorona binds authored ion_filament_flow.png")
+	# Advance past STORM_CORONA_LIFE (0.35 s) -> must expire cleanly to 0 instances and hidden
+	for _k in 28:
+		gfx.now += STEP
+		living._process(STEP)
+	_check(living._corona_arcs.is_empty() and living._corona_mm.visible_instance_count == 0 and not living._corona_mmi.visible,
+		"S2 storm_drained: hull corona arcs expire cleanly after 0.35 s with zero leaks")
+	# Reduced Flashing softens corona via calm uniform
+	battle.reduce_flashing = true
+	gfx.reduce_flashing = true
+	battle.storm_drained.emit(drain_pos)
+	gfx.now += STEP
+	living._process(STEP)
+	_check(is_equal_approx(float(living._corona_mat.get_shader_parameter("calm")), 1.0),
+		"S2 storm_drained: Reduced Flashing sets calm=1.0 on hull corona")
+	for _k in 28:
+		gfx.now += STEP
+		living._process(STEP)
+	_check(living._corona_arcs.is_empty() and not living._corona_mmi.visible,
+		"S2 storm_drained: Reduced Flashing corona expires cleanly")
+
+	battle.free()
+
+
+func _run() -> void:
+	OS.add_logger(_shader_log)
+	_check_authored_textures()
+	_check_shaders_and_palette()
+	await _check_landmark_and_fog_alignment()
+	await _check_battle_states()
+	OS.remove_logger(_shader_log)
+	_check(_shader_log.count == 0, "zero shader compilation errors (%d)" % _shader_log.count)
+	print("nebula_storm_3129_check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
+	quit(0 if failures == 0 else 1)

@@ -161,10 +161,10 @@ func _in_battle() -> void:
 	var count: int = old_living.bolts.size()
 	ribbon.free()
 
-	var battle = await _battle("")
+	var battle = await _battle("baked")
 	if battle == null: return
 	var living = battle.world._living
-	_check(living != null and living.bolt_style == "baked", "storms use the baked bolts by default")
+	_check(living != null and living.bolt_style == "baked", "VS_STORM_BOLTS=baked keeps the legacy baked bolts for comparison")
 	if living == null:
 		battle.free()
 		return
@@ -223,6 +223,16 @@ func _in_battle() -> void:
 			if float(b.gain) > 0.0: done = false
 		_check(done, "%s: every strike has ended 1.5 s later" % tag)
 	battle.free()
+
+	# Issue 3129 S2: default storms retire vertical bolt_a/b/c clipart cards and use batched 3D braided plasma filaments.
+	var def_battle = await _battle("")
+	if def_battle == null: return
+	var def_living = def_battle.world._living
+	_check(def_living != null and def_living.bolt_style == "filament" and def_living.bolts.is_empty(),
+		"default storms use batched braided plasma filaments with zero vertical bolt_a/b/c clipart cards")
+	_check(def_living != null and not def_living._filament_patches.is_empty(),
+		"default storms build IonFilaments MultiMesh patches")
+	def_battle.free()
 
 
 func _run() -> void:
