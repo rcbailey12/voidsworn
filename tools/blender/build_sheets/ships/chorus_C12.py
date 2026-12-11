@@ -220,18 +220,8 @@ def build(K):
     K.mass('Vent ring', _bpy.data.objects['E1_mount_flesh'], 'flesh', note='four pulse vents round the stern\'s end, their veils streaming aft')
 
     # ---------------- dorsal carapace-rhythm spine row (issue 3551, Ryan Dec 10 Option B on frigate) ----------------
-    if grown:
-        xs_c12 = [row[0] for row in hull_secs]
-        spine_layout = list(plates.carapace_spine_layout(
-            min(xs_c12), max(xs_c12), x_fore=1.60, x_aft=-1.30, peak_height=0.46, mode='fleet',
-            bow_ratio=0.42, aft_ratio=0.40, peak_at=0.52, sweep_range=(0.90, 1.25), width_ratio=0.24, frac=0.48,
-        ))
-        bone, sockets = plates.dorsal_spines(K.hpt, layout=spine_layout)
-        spine_row = K.hull_detail('blade_row_bone', bone, 'bone', inv='blade_row',
-                                  kind='spine', subs=['collar', 'blade', 'growth', 'edge'])
-        K.hull_detail('blade_row_sockets', sockets, 'carapace_joint')
-        K.mass('Dorsal carapace spines', spine_row, 'weathered dark horn',
-               note='Carapace-aligned backswept dorsal blades seated in recessed dark chitin sockets.')
+    # Under C1+A3b (grown), armour_variants.fuse_spines extrudes continuous shell-welded dorsal blades
+    # directly out of chorus_C12_hull clear of B-1 (R550: zero detached collar rings).
 
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin wrapping the body down to the keel (plates.WRAP), broken round the
@@ -295,8 +285,8 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
-    K.change('Issue 3551 (Ryan Dec 10, Option B on frigate): replaced the dorsal knotted tendril mound and 5 draped lashes with a compact armored ventral grappling socket at x=-0.15 and a carapace-plate-aligned row of backswept armored dorsal spikes',
-             'Ryan, Dec 10 2026: requested the exact same Option B lash fix on the frigate for cohesive fleet silhouette.')
+    K.change('Issue 3551 (Ryan Dec 10, Option B on frigate): replaced the dorsal knotted tendril mound and 5 draped lashes with a compact armored ventral grappling socket at x=-0.15 and continuous shell-welded carapace-plate-aligned dorsal blades clear of B-1',
+             'Ryan, Dec 10 2026: requested the exact same Option B lash fix on the frigate for cohesive fleet silhouette (R550 continuous shell growth).')
     K.change('The C13 round G look on the shared kit: lumpy swellings and folds grown into the skin (body.field), armadillo bands of grown '
              'chitin down to the keel, flat chitin caps over the domes, the belly banded too (Ryan, Nov 20: armour almost everywhere); the R341 scute shell removed',
              'Ryan, Nov 20 (R349; C13 round G accepted in game, PR 1308): armour across the entire body, grown not tiled, "caps, but flatter"; '

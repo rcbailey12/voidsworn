@@ -14,6 +14,7 @@ Usage:
   blender -b --python-exit-code 1 -P tools/blender/kits/chorus/satin_rollout_selftest.py
 """
 
+import json
 import math
 import os
 import sys
@@ -467,6 +468,80 @@ def check_reserve_pod_vents(ship_name, fids):
           f'{ship_name}: all {len(fids)} reserve-pod collars zero-leak ({perim_rays} perimeter rays across {len(perim_radii)} rings, max_depth={max_perim_depth:.2f}*r_bore; leaks={leaked[:3]})')
 
 
+def _seam_x_at_y(path, y):
+    pts = sorted(path, key=lambda p: p[1])
+    if y <= pts[0][1]:
+        return pts[0][0]
+    if y >= pts[-1][1]:
+        return pts[-1][0]
+    for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+        if ya <= y <= yb and yb > ya:
+            return xa + (xb - xa) * (y - ya) / (yb - ya)
+    return pts[0][0]
+
+
+def check_welded_dorsal_spines(ship_name, body, min_blades):
+    """Verify continuous shell-welded dorsal blades (R550), zero detached collars, and 0 break-seam crossings."""
+    check(bpy.data.objects.get('blade_row_sockets') is None and bpy.data.objects.get('blade_row_bone') is None,
+          f'{ship_name}: zero detached blade_row_sockets or blade_row_bone objects (continuous shell-welded roots, R550)')
+    me = body.data
+    sid_attr = me.attributes.get('dorsal_spine_id')
+    check(sid_attr is not None, f'{ship_name}: hull carries dorsal_spine_id welded blade markers')
+    if sid_attr is None:
+        return
+    sids = np.empty(len(me.vertices), dtype=np.int32)
+    sid_attr.data.foreach_get('value', sids)
+    bids = sorted(int(b) for b in set(sids) if b > 0)
+    check(len(bids) >= min_blades,
+          f'{ship_name}: {len(bids)} continuous welded dorsal blades on hull (>= {min_blades})')
+
+    # Verify manifold topology across every welded blade edge.
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    spine_nm = sum(1 for e in bm.edges
+                   if not e.is_manifold and (sids[e.verts[0].index] > 0 or sids[e.verts[1].index] > 0))
+    bm.free()
+    check(spine_nm == 0, f'{ship_name}: welded dorsal blades manifold on hull (non_man={spine_nm})')
+
+    # Verify 0 vertices and 0 triangles of any dorsal blade cross any transverse break seam (plane or path).
+    sc = bpy.context.scene
+    t_lines = list(sc.get('r209_t_lines', ()))
+    t_paths = json.loads(sc.get('r209_t_paths', 'null')) or [None] * len(t_lines)
+    check(len(t_lines) > 0, f'{ship_name}: scene carries authored transverse break seams ({len(t_lines)})')
+    wpts = np.array([tuple(body.matrix_world @ v.co) for v in me.vertices], dtype=np.float64)
+    cross_blades = []
+    for bid in bids:
+        idx = np.where(sids == bid)[0]
+        bp = wpts[idx]
+        xmin, xmax = float(bp[:, 0].min()), float(bp[:, 0].max())
+        for si, (tl, tp) in enumerate(zip(t_lines, t_paths)):
+            if xmin <= tl <= xmax:
+                cross_blades.append((bid, f'B-{si + 1} plane'))
+            if tp:
+                signs = {1 if p[0] > _seam_x_at_y(tp, p[1]) else (-1 if p[0] < _seam_x_at_y(tp, p[1]) else 0)
+                         for p in bp}
+                if len(signs) > 1 or 0 in signs:
+                    cross_blades.append((bid, f'B-{si + 1} path'))
+    cross_tris = 0
+    for poly in me.polygons:
+        vs = [int(v) for v in poly.vertices]
+        if not any(sids[v] > 0 for v in vs):
+            continue
+        ps = [wpts[v] for v in vs]
+        xs_p = [p[0] for p in ps]
+        for tl, tp in zip(t_lines, t_paths):
+            if min(xs_p) <= tl <= max(xs_p):
+                cross_tris += 1
+            if tp:
+                ss = {1 if p[0] > _seam_x_at_y(tp, p[1]) else (-1 if p[0] < _seam_x_at_y(tp, p[1]) else 0)
+                      for p in ps}
+                if len(ss) > 1 or 0 in ss:
+                    cross_tris += 1
+    check(not cross_blades and cross_tris == 0,
+          f'{ship_name}: 0 dorsal blade vertices/triangles cross any break seam (blades={cross_blades}, tris={cross_tris})')
+
+
 def check_ship(ship_name):
     ship_path = str(RECIPE / 'ships' / f'{ship_name}.json')
     os.environ['R209_SHIP'] = ship_path
@@ -536,6 +611,7 @@ def check_ship(ship_name):
 
     if ship_name == 'chorus_C11':
         # B21_11 keeps its flank-sac rig regions, carapace-aligned crest-welded blades, and tamed stern mane.
+        check_welded_dorsal_spines('chorus_C11', body, min_blades=5)
         check(me.attributes.get('flank_sac_region') is not None,
               'chorus_C11: preserves flank_sac_region attribute for #2958 sac tracking')
         markers = [o for o in bpy.data.objects if o.get('flank_sac')]
@@ -556,15 +632,24 @@ def check_ship(ship_name):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C10: {nm} joined into carapace zone')
-        # Issue 3551 (Option B): upright dorsal plant-tuft removed; T1 tucked on ventral keel; dorsal carapace spikes added.
+        # Issue 3551 (Option B): upright dorsal plant-tuft removed; T1 tucked on ventral keel;
+        # continuous shell-welded carapace-plate-aligned dorsal blades clear of all break seams.
         t1_obs = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('grp') == 'T1']
         t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
         check(bpy.data.objects.get('T1_mount_flesh') is None and t1_max_z < 0.0,
               f'chorus_C10: T1 relocated to compact ventral grappling socket (max_z={t1_max_z:.3f} < 0)')
-        sp_b = bpy.data.objects.get('blade_row_bone')
-        sp_s = bpy.data.objects.get('blade_row_sockets')
-        check(sp_b is not None and 'bone' in _mat_names(sp_b) and sp_s is not None and 'carapace_joint' in _mat_names(sp_s),
-              'chorus_C10: dorsal carapace-rhythm spine row (bone + carapace_joint sockets) present')
+        check_welded_dorsal_spines('chorus_C10', body, min_blades=8)
+        # Preserve origin/main C10 mouth lip scute_plate (~0.59), never accidentally boosted by armour mask.
+        for nm in ('M1_body_carapace', 'M2_body_carapace'):
+            mob = bpy.data.objects.get(nm)
+            pa = mob.data.attributes.get('scute_plate') if mob is not None else None
+            m_mean = -1.0
+            if pa is not None:
+                arr = np.empty(len(pa.data), dtype=np.float32)
+                pa.data.foreach_get('value', arr)
+                m_mean = float(arr.mean())
+            check(0.50 <= m_mean <= 0.68,
+                  f'chorus_C10: {nm} preserves origin/main scute_plate band (mean={m_mean:.4f} in [0.50, 0.68])')
         # Issue 3551 r2: brood pods are streamlined elongated hull-hugging flank pods (dx > dz), never dangling globes.
         for fid in ('B1p', 'B1s', 'B2p', 'B2s', 'B3p', 'B3s'):
             pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
@@ -589,10 +674,7 @@ def check_ship(ship_name):
         t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
         check(bpy.data.objects.get('T1_mount_flesh') is None and t1_max_z < 0.0,
               f'chorus_C12: T1 relocated to compact ventral grappling socket (max_z={t1_max_z:.3f} < 0)')
-        sp_b = bpy.data.objects.get('blade_row_bone')
-        sp_s = bpy.data.objects.get('blade_row_sockets')
-        check(sp_b is not None and 'bone' in _mat_names(sp_b) and sp_s is not None and 'carapace_joint' in _mat_names(sp_s),
-              'chorus_C12: dorsal carapace-rhythm spine row (bone + carapace_joint sockets) present')
+        check_welded_dorsal_spines('chorus_C12', body, min_blades=7)
         for fid in ('R1p', 'R2s'):
             pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
             if pod_ob is not None:

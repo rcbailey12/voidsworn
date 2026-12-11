@@ -11,13 +11,25 @@ import os
 from pathlib import Path
 from struct import pack, unpack
 
-from chorus.plates import _attributes, body_keepouts, carapace_spine_layout, dorsal_spine_layout
+from chorus.plates import _attributes, _seam_bands, body_keepouts, carapace_spine_layout, dorsal_spine_layout
 
 DEFAULT = 'C1+A3b'
 FUSED_SPINE = ('A3b', 'C1+A3b')
 ARMOUR = ('A1', 'A2', 'A3', *FUSED_SPINE)
 PAINT_ONLY = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5')
 OLD_SPINE = ('wound_channel', 'wound_lip_0', 'wound_lip_1', 'blade_row_bone', 'blade_row_sockets')
+FUSED_SPINE_SPECS = dict(
+    chorus_C10=dict(x_fore=9.0, x_aft=-7.6, peak_height=1.45, mode='fleet',
+                    bow_ratio=0.58, aft_ratio=0.30, peak_at=0.28,
+                    sweep_range=(0.95, 1.30), width_ratio=0.21, frac=0.48),
+    chorus_C11=dict(x_fore=4.9, x_aft=-2.1, peak_height=1.24, mode='dorsal',
+                    bow_ratio=0.72, aft_ratio=0.54, peak_at=0.32,
+                    sweep_range=(0.74, 0.98), width_ratio=0.20, frac=0.48,
+                    min_sweep_ratio=0.42),
+    chorus_C12=dict(x_fore=1.60, x_aft=-1.30, peak_height=0.46, mode='fleet',
+                    bow_ratio=0.42, aft_ratio=0.40, peak_at=0.52,
+                    sweep_range=(0.90, 1.25), width_ratio=0.24, frac=0.48),
+)
 REGIONS = ('bow', 'mid', 'stern', 'belly')
 # The shell's sizes below were tuned on B21_11 (chorus_C11). Other hulls scale
 # them by their body length over this one, so the plates keep their proportions.
@@ -476,12 +488,16 @@ def replace_after_finish(K, kit, shell, skirt, variant, skip=(), keep=(), span=N
         for obj in ((skirt,) if keep_collar else (shell, skirt)):
             if obj is not None:
                 bpy.data.objects.remove(obj, do_unlink=True)
-        if c11 and variant in FUSED_SPINE:
+        fused = variant in FUSED_SPINE and K.code in FUSED_SPINE_SPECS
+        if fused:
             for name in OLD_SPINE:
-                bpy.data.objects.remove(K.coll.objects[name], do_unlink=True)
+                old_ob = K.coll.objects.get(name)
+                if old_ob is not None:
+                    bpy.data.objects.remove(old_ob, do_unlink=True)
         body, _ = grow(K, kit, variant, skip=skip, keep=keep, span=span)
         if c11 and variant in FUSED_SPINE:
             seat_collar(shell, body)
+        if fused:
             fuse_spines(K, body, variant)
         if c11 and variant == 'C1+A3b':
             from chorus.grown_body import finish_body
@@ -811,7 +827,6 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
         finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked)
     elif variant == 'C1+A3b' and not locked:
         _seat_surface_pores(K, body)
-        _seat_dorsal_spines(K, body)
 
     coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items() if total}
     if min(coverage.values()) < 80:
@@ -863,70 +878,6 @@ def _seat_surface_pores(K, body):
             hit, nrm, _, gap = skin.find_nearest(cen)
             if hit is not None and gap > .012 and (cen - hit).dot(nrm) > 0.:
                 delta = (hit - cen) - nrm * .006
-                for u in comp:
-                    mesh.vertices[u].co = inv @ (mw @ mesh.vertices[u].co + delta)
-                moved = True
-        if moved:
-            mesh.update()
-
-
-def _seat_dorsal_spines(K, body):
-    """Seat dorsal carapace spines and recessed sockets flush onto sculpted C1+A3b skin (issue 3551)."""
-    from mathutils import Vector
-    from mathutils.bvhtree import BVHTree
-
-    skin = BVHTree.FromPolygons([body.matrix_world @ v.co for v in body.data.vertices],
-                                [f.vertices[:] for f in body.data.polygons])
-    for name in ('blade_row_bone', 'blade_row_sockets'):
-        ob = K.coll.objects.get(name)
-        if ob is None or ob.type != 'MESH' or not ob.data.vertices:
-            continue
-        is_bone = (name == 'blade_row_bone')
-        mesh = ob.data
-        links = [[] for _ in mesh.vertices]
-        for e in mesh.edges:
-            a, b = e.vertices
-            links[a].append(b)
-            links[b].append(a)
-        seen = [False] * len(mesh.vertices)
-        mw = ob.matrix_world
-        inv = mw.inverted()
-        moved = False
-        for i in range(len(mesh.vertices)):
-            if seen[i]:
-                continue
-            comp = []
-            stack = [i]
-            seen[i] = True
-            while stack:
-                u = stack.pop()
-                comp.append(u)
-                for w in links[u]:
-                    if not seen[w]:
-                        seen[w] = True
-                        stack.append(w)
-            pts = [mw @ mesh.vertices[u].co for u in comp]
-            z_min = min(p.z for p in pts)
-            z_max = max(p.z for p in pts)
-            span_z = max(1e-4, z_max - z_min)
-            # Sample the root center (lowest quarter of the island) so backswept tips do not skew x.
-            z_cut = z_min + 0.25 * span_z
-            root_pts = [p for p in pts if p.z <= z_cut] or pts
-            cx = sum(p.x for p in root_pts) / len(root_pts)
-            cy = sum(p.y for p in root_pts) / len(root_pts)
-            hit, _nrm, _, _gap = skin.ray_cast(Vector((cx, cy, z_max + 2.0)), Vector((0.0, 0.0, -1.0)), 8.0)
-            if hit is None:
-                continue
-            if is_bone:
-                # Embed the blade base cleanly below the sculpted skin surface (zero gap or float).
-                target_z_min = hit.z - max(0.05, 0.12 * span_z)
-                dz = target_z_min - z_min
-            else:
-                # Socket profile spans [-0.22r, +0.24r] around skin datum, so its midpoint sits at skin.
-                # Seat slightly deeper (-0.06 * span_z) so the outer skirt stays buried across curved ribs.
-                dz = (hit.z - 0.06 * span_z) - 0.5 * (z_min + z_max)
-            if abs(dz) > 1e-4:
-                delta = Vector((0.0, 0.0, dz))
                 for u in comp:
                     mesh.vertices[u].co = inv @ (mw @ mesh.vertices[u].co + delta)
                 moved = True
@@ -1101,7 +1052,8 @@ def author_carapace_parts(K, kit, craft=False):
         mesh = ob.data
         if mesh.attributes.get('scute_plate') is not None:
             continue
-        is_armour_part = (ob.name.endswith(('_mount_carapace', '_turn_carapace', '_body_carapace'))
+        is_armour_part = (ob.name.endswith(('_mount_carapace', '_turn_carapace'))
+                          or ob.name == 'T1_body_carapace'
                           or ob.name.startswith(('flank_fold', 'prow_and_crown_collars', 'head_folds')))
         tones, progs, ridges, damps, plates, seams, pores, bios = [], [], [], [], [], [], [], []
         for v in mesh.vertices:
@@ -1286,18 +1238,27 @@ def grow_sac_chitin(K, kit, domes):
 
 
 def fuse_spines(K, body, variant):
-    """Replace crest patches with flared blades that share the shell's edges."""
+    """Replace crest patches with flared blades that share the shell's edges (R550 continuous growth)."""
     import bmesh
     from mathutils import Vector
 
-    # Issue 3551 (Ryan Dec 10): align dorsal blades 1-to-1 to the sculpted DORSAL_PLATES
-    # carapace rhythm with smooth bow-to-stern height and rake graduation, zero zigzag lean.
-    xs = [row[0] for row in K.hull_sections]
-    aft, bow = min(xs), max(xs)
+    spec = FUSED_SPINE_SPECS[K.code]
+    xs = sorted(row[0] for row in K.hull_sections)
+    aft_x, bow_x = xs[0], xs[-1]
+    span_x = max(1e-6, bow_x - aft_x)
+    dxs = sorted(b - a for a, b in zip(xs, xs[1:]) if b - a > 1e-5)
+    dx_step = dxs[len(dxs) // 2] if dxs else 0.14
+    s = 1.0 if K.code == 'chorus_C11' else span_x / C11_BODY
+    # Read real transverse break seams directly from K.inside so zero welded blade or root rim
+    # triangle crosses any break seam plane or ragged plan path (R186 / issue 3551).
+    seams = [(r['x'], r.get('path')) for r in K.inside
+             if r.get('kind') == 'break' and r.get('orient', 'trans') == 'trans']
+    seam_margin = max(0.012 * span_x, 1.10 * dx_step)
     layout = list(carapace_spine_layout(
-        aft, bow, x_fore=4.9, x_aft=-2.1, peak_height=1.24, mode='dorsal',
-        bow_ratio=0.72, aft_ratio=0.54, peak_at=0.32, sweep_range=(0.78, 1.08), width_ratio=0.20, frac=0.48,
+        aft_x, bow_x, seams=seams, seam_margin=seam_margin, **spec,
     ))
+    if not layout:
+        raise ValueError(f'{K.code} {variant}: carapace_spine_layout yielded 0 blades')
     bm = bmesh.new()
     bm.from_mesh(body.data)
     tone, progress, ridge = (bm.verts.layers.float[k] for k in ('scute_tone', 'scute_progress', 'scute_ridge'))
@@ -1306,64 +1267,113 @@ def fuse_spines(K, body, variant):
     seam_l = bm.verts.layers.float.get('scute_seam')
     pore_l = bm.verts.layers.float.get('scute_pore')
     bio_l = bm.verts.layers.float.get('scute_bio')
-    shell = body.modifiers['shell']
-    lining = body.vertex_groups.new(name='spine_liner_thickness')
-    shell.vertex_group = lining.name
-    shell.thickness_vertex_group = .005
-    weights = bm.verts.layers.deform.verify()
+    spine_id_l = bm.verts.layers.int.get('dorsal_spine_id') or bm.verts.layers.int.new('dorsal_spine_id')
     for v in bm.verts:
-        v[weights][lining.index] = 1.
-    mouth = bm.verts.layers.float.get('scute_sac_mouth')
-    if mouth is not None:
-        # Issue 3018: the inward liner is thicker than a sac mouth is wide.
-        # In the pucker it crossed back out through the skin as dark
-        # jagged teeth. Thin it in each mouth and over its lip.
-        thin = {v: ease(v[mouth] / .2) for v in bm.verts}
-        region = bm.verts.layers.int.get('flank_sac_region')
-        if region is not None:
-            # The export recesses the hull under each moving sac skin. That
-            # hidden wall needs no liner, and a full one there folds out
-            # through the recess into the sac's own mouth.
-            inner = {v for v in bm.verts if v[region] and all(e.other_vert(v)[region] == v[region]
-                                                                for e in v.link_edges)}
-            for v in inner:
-                thin[v] = 1.
-        for _ in range(7):
-            thin = {v: max(t, .86 * max((thin[e.other_vert(v)] for e in v.link_edges), default=0.))
-                    for v, t in thin.items()}
-        for v, t in thin.items():
-            v[weights][lining.index] = 1. - .92 * t
+        v[spine_id_l] = 0
+    carapace_idx = next((i for i, m in enumerate(body.data.materials) if m and m.name == 'carapace'), 1)
+    shell = body.modifiers.get('shell')
+    lining = None
+    weights = None
+    if shell is not None:
+        lining = body.vertex_groups.get('spine_liner_thickness') or body.vertex_groups.new(name='spine_liner_thickness')
+        shell.vertex_group = lining.name
+        shell.thickness_vertex_group = .005
+        weights = bm.verts.layers.deform.verify()
+        for v in bm.verts:
+            v[weights][lining.index] = 1.
+        mouth = bm.verts.layers.float.get('scute_sac_mouth')
+        if mouth is not None and K.code == 'chorus_C11':
+            # Issue 3018: the inward liner is thicker than a sac mouth is wide.
+            # In the pucker it crossed back out through the skin as dark
+            # jagged teeth. Thin it in each mouth and over its lip.
+            thin = {v: ease(v[mouth] / .2) for v in bm.verts}
+            region = bm.verts.layers.int.get('flank_sac_region')
+            if region is not None:
+                # The export recesses the hull under each moving sac skin. That
+                # hidden wall needs no liner, and a full one there folds out
+                # through the recess into the sac's own mouth.
+                inner = {v for v in bm.verts if v[region] and all(e.other_vert(v)[region] == v[region]
+                                                                    for e in v.link_edges)}
+                for v in inner:
+                    thin[v] = 1.
+            for _ in range(7):
+                thin = {v: max(t, .86 * max((thin[e.other_vert(v)] for e in v.link_edges), default=0.))
+                        for v, t in thin.items()}
+            for v, t in thin.items():
+                v[weights][lining.index] = 1. - .92 * t
     crown = [(face, face.calc_center_median()) for face in bm.faces
-             if face.material_index == 1 and len(face.verts) == 4]
-    aft = Vector((-1., 0., 0.))
+             if face.material_index == carapace_idx and len(face.verts) == 4]
+    aft_dir = Vector((-1., 0., 0.))
+    seam_eps = max(0.003 * span_x, 0.015)
     for i, (x, angle, height, sweep, width, lean) in enumerate(layout):
-        root, normal = K.hpt(x, angle)
-        across = normal.cross(aft).normalized()
-        tip = root + normal * (height - .06) + aft * sweep + across * lean
-        fore = x + 1.92 * width
-        rear = x - 1.92 * width
+        bands = _seam_bands(seams, max(1.55 * width, 0.025 * span_x), seam_eps)
+        comp_lo = max((b[1] for b in bands if b[1] <= x), default=aft_x - 10.0)
+        comp_hi = min((b[0] for b in bands if b[0] >= x), default=bow_x + 10.0)
+        fore = min(x + 1.92 * width, comp_hi)
+        rear = max(x - 1.92 * width, comp_lo)
         if i:
             fore = min(fore, (x + layout[i - 1][0]) / 2)
         if i + 1 < len(layout):
             rear = max(rear, (x + layout[i + 1][0]) / 2)
+        h_root, h_nrm = K.hpt(x, angle)
+        z_floor = h_root.z - max(.34 * s, .85 * width)
+        y_lim = max(1.38 * width, 0.015 * span_x)
         patch = {face for face, p in crown if face.is_valid and rear <= p.x < fore
-                 and abs(p.y - root.y) < 1.38 * width and p.z > root.z - .34}
+                 and abs(p.y - h_root.y) < y_lim and p.z > z_floor
+                 and all(comp_lo <= v.co.x <= comp_hi for v in face.verts)}
+        # Keep only the single face component nearest the dorsal crown center so rim is always one loop.
+        if patch:
+            seed_face = min(patch, key=lambda f: (f.calc_center_median().x - x) ** 2 + f.calc_center_median().y ** 2 - 0.1 * f.calc_center_median().z)
+            comp = {seed_face}
+            stack = [seed_face]
+            while stack:
+                cur = stack.pop()
+                for e in cur.edges:
+                    for nb in e.link_faces:
+                        if nb in patch and nb not in comp:
+                            comp.add(nb)
+                            stack.append(nb)
+            patch = comp
         if not patch:
-            raise ValueError(f'{variant}: blade {i + 1} misses its shell crest')
-        links = {loop.vert: loop.link_loop_next.vert for face in patch for loop in face.loops
-                 if any(other not in patch for other in loop.edge.link_faces)}
-        boundary = [min(links, key=lambda v: v.index)]
-        while links[boundary[-1]] != boundary[0] and len(boundary) < len(links):
-            boundary.append(links[boundary[-1]])
-        if len(set(boundary)) != len(links) or links[boundary[-1]] != boundary[0]:
-            raise ValueError(f'{variant}: blade {i + 1} has no single shell rim')
-        interior = {v for face in patch for v in face.verts} - set(boundary)
-        bmesh.ops.delete(bm, geom=list(patch), context='FACES_ONLY')
-        bmesh.ops.delete(bm, geom=list(interior), context='VERTS')
+            raise ValueError(f'{K.code} {variant}: blade {i + 1} misses its shell crest')
+        # Ensure no interior hole or pinch vertex exists in patch (add any single-face islands or trim ears if needed).
+        links = {}
+        bad_rim = False
+        for face in patch:
+            for loop in face.loops:
+                if any(other not in patch for other in loop.edge.link_faces):
+                    if loop.vert in links:
+                        bad_rim = True
+                    links[loop.vert] = loop.link_loop_next.vert
+        boundary = [min(links, key=lambda v: v.index)] if links else []
+        while boundary and links.get(boundary[-1]) != boundary[0] and len(boundary) < len(links):
+            nxt = links.get(boundary[-1])
+            if nxt is None:
+                break
+            boundary.append(nxt)
+        if bad_rim or not boundary or len(set(boundary)) != len(links) or links.get(boundary[-1]) != boundary[0]:
+            raise ValueError(f'{K.code} {variant}: blade {i + 1} has no single shell rim')
+        # Anchor root onto the actual sculpted boundary ring centroid so C10/C12 blades rise
+        # flush out of the displaced carapace with zero vertical dip or step.
+        b_cen = sum((v.co for v in boundary), Vector()) / len(boundary)
+        if K.code == 'chorus_C11':
+            root, normal = h_root, h_nrm
+        else:
+            p_nrm = sum((f.normal for f in patch), Vector())
+            p_nrm = p_nrm.normalized() if p_nrm.length > 1e-6 else Vector((0., 0., 1.))
+            root = Vector((b_cen.x, 0.0, b_cen.z))
+            normal = (Vector((0., 0., 1.)) * 0.78 + p_nrm * 0.22).normalized()
+        across = normal.cross(aft_dir).normalized()
+        # Clamp sweep strictly inside the blade's own compartment so tip never reaches across a break seam.
+        eff_sweep = min(sweep, max(0.05 * height, root.x - (comp_lo + seam_eps)))
+        tip = root + normal * (height - .06 * s) + aft_dir * eff_sweep + across * lean
+        # context='FACES' removes the patch faces, interior vertices, and any interior chord edges
+        # between boundary verts while preserving every boundary vertex and outer hull edge.
+        bmesh.ops.delete(bm, geom=list(patch), context='FACES')
 
         def plate(verts):
             face = bm.faces.new(verts)
-            face.material_index = 1  # Same atlas zone as the continuous shell.
+            face.material_index = carapace_idx  # Same atlas zone as the continuous shell.
             face.smooth = True
             return face
 
@@ -1372,6 +1382,7 @@ def fuse_spines(K, body, variant):
         # crimson-umber vascular root sockets at the collar, transitioning to dark smoked-ochre tips.
         blade_tone = .40 + .09 * math.sin(1.2 * i)
         for v in boundary:
+            v[spine_id_l] = i + 1
             if seam_l is not None:
                 v[seam_l] = max(v[seam_l], .85)
             if damp_l is not None:
@@ -1380,18 +1391,25 @@ def fuse_spines(K, body, variant):
                 v[plate_l] = .30
         # Ease out wide and low at the plate, then narrow into the swept faceted tip.
         for t, radius in ((.06, .74), (.18, .54), (.36, .36), (.58, .24), (.78, .145), (.93, .052)):
-            centre = root.lerp(tip, t) + aft * (sweep * (t ** 1.55 - t))
+            centre = root.lerp(tip, t) + aft_dir * (eff_sweep * (t ** 1.55 - t))
             inner = []
             # Sculpted flared chitin socket-collar bolster at t <= 0.18 with crisp radial ribs
             # and sharper fore/aft dorsal-keel faceting along the swept blade.
             collar_flare = 1.0 + (.135 if t <= .07 else .060 if t <= .20 else 0.)
             for v in boundary:
                 delta = v.co - root
-                a = math.atan2(delta.dot(across) / 1.38, delta.dot(aft) / 1.92)
+                a = math.atan2(delta.dot(across) / 1.38, delta.dot(aft_dir) / 1.92)
                 rib_mod = 1.0 + (.10 * math.sin(6. * a + i * 1.1) if t <= .22 else .08 * (abs(math.cos(a)) - .45))
-                flare = width * (aft * (1.92 * math.cos(a)) + across * (1.38 * math.sin(a)))
+                flare = width * (aft_dir * (1.92 * math.cos(a)) + across * (1.38 * math.sin(a)))
                 offset = delta.lerp(flare, ease(t / .36)) * (radius * collar_flare * rib_mod)
-                u = bm.verts.new(centre + offset)
+                pos = centre + offset
+                # Keep every ring vertex strictly inside this blade's compartment.
+                if pos.x < comp_lo + 0.5 * seam_eps:
+                    pos.x = comp_lo + 0.5 * seam_eps
+                elif pos.x > comp_hi - 0.5 * seam_eps:
+                    pos.x = comp_hi - 0.5 * seam_eps
+                u = bm.verts.new(pos)
+                u[spine_id_l] = i + 1
                 u[tone] = blade_tone
                 u[progress] = min(1., .35 + .65 * t)
                 u[ridge] = .35 + .65 * ease((t - .12) / .55)
@@ -1407,13 +1425,15 @@ def fuse_spines(K, body, variant):
                     u[bio_l] = 0.
                 # Keep the inner offset inside the narrow blade instead of
                 # pushing a full hull-width liner through its opposite face.
-                u[weights][lining.index] = min(1., .65 * width * radius / shell.thickness)
+                if shell is not None:
+                    u[weights][lining.index] = min(1., .65 * width * radius / shell.thickness)
                 inner.append(u)
             for j, a in enumerate(ring):
                 k = (j + 1) % len(ring)
                 plate((a, ring[k], inner[k], inner[j]))
             ring = inner
         point = bm.verts.new(tip)
+        point[spine_id_l] = i + 1
         point[tone] = blade_tone
         point[progress] = 1.
         point[ridge] = 1.
@@ -1427,12 +1447,14 @@ def fuse_spines(K, body, variant):
             point[pore_l] = 0.
         if bio_l is not None:
             point[bio_l] = 0.
-        point[weights][lining.index] = 0.
+        if shell is not None:
+            point[weights][lining.index] = 0.
         for j, a in enumerate(ring):
             plate((a, ring[(j + 1) % len(ring)], point))
         if any(not e.is_manifold for v in (*boundary, point) for e in v.link_edges):
-            raise ValueError(f'{variant}: blade {i + 1} is not welded into its plate')
+            raise ValueError(f'{K.code} {variant}: blade {i + 1} is not welded into its plate')
     bm.to_mesh(body.data)
     bm.free()
     body.data.update()
-    print(f'[2878] B21_11 {variant}: {len(layout)} crest-welded blades', flush=True)
+    K.mark('blade_row', 'spine', ('collar', 'blade', 'growth', 'edge'))
+    print(f'[3551] {K.code} {variant}: {len(layout)} crest-welded blades', flush=True)

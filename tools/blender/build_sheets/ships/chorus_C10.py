@@ -541,18 +541,8 @@ def build(K):
     K.hull_detail('tail_folds', (V, F), 'carapace' if grown else 'flesh2', inv='tail_folds', kind='welt', subs=['welt'])
 
     # ---------------- dorsal carapace-rhythm spine row (issue 3551, Ryan Dec 10 Option B) ----------------
-    if grown:
-        xs_c10 = [row[0] for row in HULL]
-        spine_layout = list(plates.carapace_spine_layout(
-            min(xs_c10), max(xs_c10), x_fore=9.0, x_aft=-7.6, peak_height=1.45, mode='fleet',
-            bow_ratio=0.58, aft_ratio=0.30, peak_at=0.28, sweep_range=(0.95, 1.30), width_ratio=0.21, frac=0.48,
-        ))
-        bone, sockets = plates.dorsal_spines(K.hpt, layout=spine_layout)
-        spine_row = K.hull_detail('blade_row_bone', bone, 'bone', inv='blade_row',
-                                  kind='spine', subs=['collar', 'blade', 'growth', 'edge'])
-        K.hull_detail('blade_row_sockets', sockets, 'carapace_joint')
-        K.mass('Dorsal carapace spines', spine_row, 'weathered dark horn',
-               note='Carapace-aligned backswept dorsal blades seated in recessed dark chitin sockets.')
+    # Under C1+A3b (grown), armour_variants.fuse_spines extrudes continuous shell-welded dorsal blades
+    # directly out of chorus_C10_hull clear of B-1, B-2, and B-3 (R550: zero detached collar rings).
 
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin from behind the head to the tail, wrapping down both flanks to the keel (the kit's
@@ -641,8 +631,8 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
-    K.change('Issue 3551 (Ryan Dec 10, Option B): removed the upright 13-tendril dorsal plant-tuft and dorsal crown socket collar, relocated T1 (boarding tendrils) to a compact armored ventral grappling socket at x=2.55, and added a carapace-plate-aligned row of backswept armored dorsal spikes along the back',
-             'Ryan, Dec 10 2026: the upright dorsal plant-tuft read as odd in space; Option B moves T1 into a compact armored ventral socket and gives the flagship a clean, predatory carapace-rhythm dorsal spine row.')
+    K.change('Issue 3551 (Ryan Dec 10, Option B): removed the upright 13-tendril dorsal plant-tuft and dorsal crown socket collar, relocated T1 (boarding tendrils) to a compact armored ventral grappling socket at x=2.55, and added continuous shell-welded carapace-plate-aligned dorsal blades clear of B-1, B-2, and B-3',
+             'Ryan, Dec 10 2026: the upright dorsal plant-tuft read as odd in space; Option B moves T1 into a compact armored ventral socket and grows a clean, predatory carapace-rhythm dorsal spine row directly out of the shell (R550).')
     K.change('Armour almost everywhere: the armadillo bands run from behind the head (x 9.6) to the tail (x -8.6) and down both flanks to the keel (the kit default plates.WRAP); the fused belly clusters removed (the belly is banded); the head folds shortened to the head, the head pores, the scar and the tail folds moved clear of the bands',
              'Ryan, Nov 20 4:18 PM CT, on run C: "c10 needs the armor all around, it randomly stops near the top of the spine? run it down low too. we should cover the chorus ships in armor almost everywhere"')
     K.change('The C13 round G look on the shared kit: lumpy swellings grown into the skin behind the head (body.field), armadillo bands of grown '

@@ -16,8 +16,8 @@ INVENTORY = [
          count=4, cells=['bow/side', 'stern/side'], reads='a muscle collar, a puckered lip, a dark bore', src='designed', note='the picture shows none'),
     # ---------------- the back ----------------
     dict(id='blade_row', job='ram blades: the bladeback closes fast and cuts into a hull with them (Razormaw, blood frenzy)', type='spine',
-         what='carapace-plate-aligned row of backswept armored horn blades down the centre of the back, smoothly graduated from bow to stern (issue 3551)', count=1, cells=['bow/top', 'bow/side', 'mid/top', 'mid/side'],
-         reads='recessed chitin root collars, raked blades aligned to each dorsal carapace segment', src='picture'),
+         what='carapace-plate-aligned row of continuous shell-welded backswept horn blades down the centre of the back, smoothly graduated from bow to stern clear of break seams (issue 3551)', count=1, cells=['bow/top', 'bow/side', 'mid/top', 'mid/side'],
+         reads='continuous flared chitin root transitions, raked blades aligned to each intact dorsal carapace segment', src='picture'),
     dict(id='side_blades', job='guard the bile sacs and the upper flanks; they cut as the body rolls into a target', type='spine',
          what='smaller bone blades along each shoulder (the plan\'s separate pale plates)', count=2, cells=['bow/top', 'mid/top', 'mid/side'],
          reads='collars, raked blades with growth lines and serrated edges', src='picture'),

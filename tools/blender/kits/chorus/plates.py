@@ -162,8 +162,44 @@ def _socket(section, x, angle, radius):
     return vertices, faces
 
 
-def carapace_plate_stations(aft, bow, x_fore, x_aft, mode='fleet', frac=0.48):
-    """Return bow-to-stern (x_crown, plate_pitch) stations aligned 1-to-1 to C1+A3b dorsal carapace plates.
+def _seam_path_x(path, y0, y1):
+    """Return (min_x, max_x) a transverse break-seam plan path covers across y in [y0, y1]."""
+    pts = sorted(path, key=lambda p: p[1])
+    xs = []
+    for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+        for y in (y0, y1):
+            if ya <= y <= yb and yb > ya:
+                xs.append(xa + (xb - xa) * (y - ya) / (yb - ya))
+    xs += [x for x, y in pts if y0 <= y <= y1]
+    if y0 < pts[0][1]:
+        xs.append(pts[0][0])
+    if y1 > pts[-1][1]:
+        xs.append(pts[-1][0])
+    return min(xs), max(xs)
+
+
+def _seam_bands(seams, y_half, margin):
+    """Return sorted forbidden (lo, hi) X intervals covering both nominal t_line and ragged plan path."""
+    bands = []
+    for item in seams or ():
+        if isinstance(item, (tuple, list)):
+            tx, spath = item[0], (item[1] if len(item) > 1 else None)
+        else:
+            tx, spath = float(item), None
+        if spath:
+            sx0, sx1 = _seam_path_x(spath, -y_half, y_half)
+            lo = min(tx, sx0) - margin
+            hi = max(tx, sx1) + margin
+        else:
+            lo = tx - margin
+            hi = tx + margin
+        bands.append((lo, hi))
+    bands.sort()
+    return bands
+
+
+def carapace_plate_intervals(aft, bow, mode='fleet'):
+    """Return bow-to-stern (x_aft, x_fore) intervals of C1+A3b dorsal carapace plates.
 
     mode='dorsal' reads armour_variants.DORSAL_PLATES (B21_11 / chorus_C11).
     mode='fleet' reads armour_variants.FLEET_SCUTES (B16_23 / chorus_C10, B19_11 / chorus_C12).
@@ -182,8 +218,15 @@ def carapace_plate_stations(aft, bow, x_fore, x_aft, mode='fleet', frac=0.48):
             root = station + 0.16 * math.sin(math.pi + 0.79 * i) + 0.09 * math.cos(1.5 * math.pi - 0.46 * i)
             seams_u.append(root - along_off)
     seams_x = sorted(aft + (u + 5.45) / 13.35 * span_x for u in seams_u)
+    intervals = [(x0, x1) for x0, x1 in zip(seams_x, seams_x[1:])]
+    intervals.sort(key=lambda row: -row[1])
+    return intervals
+
+
+def carapace_plate_stations(aft, bow, x_fore, x_aft, mode='fleet', frac=0.48):
+    """Return bow-to-stern (x_crown, plate_pitch) stations aligned 1-to-1 to C1+A3b dorsal carapace plates."""
     stations = []
-    for x0, x1 in zip(seams_x, seams_x[1:]):
+    for x0, x1 in carapace_plate_intervals(aft, bow, mode=mode):
         xc = x0 + frac * (x1 - x0)
         if x_aft <= xc <= x_fore:
             stations.append((xc, x1 - x0))
@@ -193,16 +236,34 @@ def carapace_plate_stations(aft, bow, x_fore, x_aft, mode='fleet', frac=0.48):
 
 def carapace_spine_layout(aft, bow, x_fore, x_aft, peak_height, mode='fleet',
                           bow_ratio=0.62, aft_ratio=0.38, peak_at=0.30,
-                          sweep_range=(0.88, 1.22), width_ratio=0.22, frac=0.48):
+                          sweep_range=(0.88, 1.22), width_ratio=0.22, frac=0.48,
+                          seams=(), seam_margin=0.0, min_sweep_ratio=0.58):
     """Carapace-plate-aligned dorsal spine stations with smooth bow-to-stern height and rake graduation.
 
+    When `seams` is provided (iterable of `(t_line_x, path_xy)` break seams), every yielded blade's
+    full root patch and backswept tip stays strictly clear of all transverse break seams (both nominal
+    plane and ragged path across the blade width) with `seam_margin` buffer. Plates straddling a tear
+    seam are either shifted cleanly inside their intact side or omitted so no blade is sliced at a seam.
     Yields (x, angle, height, sweep, width, lean) with zero sideways zigzag or random jitter.
     """
-    stations = carapace_plate_stations(aft, bow, x_fore, x_aft, mode=mode, frac=frac)
-    n = len(stations)
+    candidates = []
+    for p_aft, p_fore in carapace_plate_intervals(aft, bow, mode=mode):
+        xc = p_aft + frac * (p_fore - p_aft)
+        if x_aft <= xc <= x_fore:
+            candidates.append((xc, p_fore - p_aft, p_aft, p_fore))
+    n = len(candidates)
     if n == 0:
         return
-    for i, (x, pitch) in enumerate(stations):
+    span_x = max(1e-6, bow - aft)
+    margin = seam_margin if seam_margin > 0.0 else 0.015 * span_x
+
+    def _clear_of(x_c, w_c, sw_c, bands):
+        r_half = 1.92 * w_c
+        lo = min(x_c - r_half, x_c - sw_c)
+        hi = x_c + r_half
+        return all(hi <= s_lo or lo >= s_hi for s_lo, s_hi in bands)
+
+    for i, (xc, pitch, p_aft, p_fore) in enumerate(candidates):
         t = i / max(1, n - 1)
         if t <= peak_at:
             s = t / max(1e-6, peak_at)
@@ -214,7 +275,51 @@ def carapace_spine_layout(aft, bow, x_fore, x_aft, peak_height, mode='fleet',
         sweep_k = sweep_range[0] + (sweep_range[1] - sweep_range[0]) * t
         sweep = height * sweep_k
         width = pitch * width_ratio * (0.76 + 0.24 * env)
-        yield x, math.pi / 2, height, sweep, width, 0.0
+        if not seams:
+            yield xc, math.pi / 2, height, sweep, width, 0.0
+            continue
+        bands = _seam_bands(seams, max(1.50 * width, 0.025 * span_x), margin)
+        if _clear_of(xc, width, sweep, bands):
+            yield xc, math.pi / 2, height, sweep, width, 0.0
+            continue
+        # Try placing cleanly on the intact side of any intersecting seam while staying within this plate.
+        r_half = 1.92 * width
+        chosen = None
+        hit_bands = [b for b in bands if (xc + r_half) > b[0] and min(xc - r_half, xc - sweep) < b[1]]
+        if len(hit_bands) == 1:
+            s_lo, s_hi = hit_bands[0]
+            # 1. Root already clear ahead of the seam, only backswept tip reached across: trim sweep gently.
+            if xc - r_half >= s_hi:
+                sw_trim = xc - s_hi
+                if sw_trim >= min_sweep_ratio * height and _clear_of(xc, width, sw_trim, bands):
+                    chosen = (xc, height, sw_trim, width)
+            # 2. Try aft side of the seam within this carapace plate.
+            if chosen is None:
+                for w_mul in (1.0, 0.86, 0.76):
+                    w_try = width * w_mul
+                    x_try = min(xc, s_lo - 1.92 * w_try)
+                    if x_try >= p_aft + 0.14 * pitch and _clear_of(x_try, w_try, sweep, bands):
+                        chosen = (x_try, height, sweep, w_try)
+                        break
+                    # Also allow gentle aft-tip clamp if a second seam lies further aft.
+                    aft_seams = [b[1] for b in bands if b[1] <= x_try]
+                    if aft_seams and x_try >= p_aft + 0.14 * pitch:
+                        sw_trim = min(sweep, x_try - max(aft_seams))
+                        if sw_trim >= min_sweep_ratio * height and _clear_of(x_try, w_try, sw_trim, bands):
+                            chosen = (x_try, height, sw_trim, w_try)
+                            break
+            # 3. Try fore side of the seam within this carapace plate.
+            if chosen is None:
+                for w_mul in (1.0, 0.86, 0.72, 0.62):
+                    w_try = width * w_mul
+                    x_try = max(xc, s_hi + 1.92 * w_try)
+                    sw_trim = min(sweep, x_try - s_hi)
+                    if x_try <= p_fore - 0.06 * pitch and sw_trim >= min_sweep_ratio * height and _clear_of(x_try, w_try, sw_trim, bands):
+                        chosen = (x_try, height, sw_trim, w_try)
+                        break
+        if chosen is not None:
+            x_ok, h_ok, sw_ok, w_ok = chosen
+            yield x_ok, math.pi / 2, h_ok, sw_ok, w_ok, 0.0
 
 
 def dorsal_spine_layout(coverage, count_range, seed):
