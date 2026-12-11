@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from struct import pack, unpack
 
-from chorus.plates import _attributes, body_keepouts, dorsal_spine_layout
+from chorus.plates import _attributes, body_keepouts, carapace_spine_layout, dorsal_spine_layout
 
 DEFAULT = 'C1+A3b'
 FUSED_SPINE = ('A3b', 'C1+A3b')
@@ -718,8 +718,8 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
                             pore *= blend * clear
                             bio *= blend * clear
                     # A continuous, rounded crest under the blade roots. Fade
-                    # before the head and the mane, without crossing the beam.
-                    band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
+                    # before the head and the tamed aft grappling crest, without crossing the beam.
+                    band = ease((x + 2.15) / .62) * ease((5.03 - x) / .65)
                     crest = .11 * band * ease((f - .94) / .06) * clear if c11 else 0.
                     # Issue 3551 r2: radial flank armor relief active across all Chorus hulls.
                     shift = (shift[0], shift[1], shift[2] + crest)
@@ -811,6 +811,7 @@ def grow(K, kit, variant, skip=(), keep=(), span=None):
         finish_craft_surfaces(K, kit, body, sections, aft, bow, s, fade, blocked)
     elif variant == 'C1+A3b' and not locked:
         _seat_surface_pores(K, body)
+        _seat_dorsal_spines(K, body)
 
     coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items() if total}
     if min(coverage.values()) < 80:
@@ -862,6 +863,70 @@ def _seat_surface_pores(K, body):
             hit, nrm, _, gap = skin.find_nearest(cen)
             if hit is not None and gap > .012 and (cen - hit).dot(nrm) > 0.:
                 delta = (hit - cen) - nrm * .006
+                for u in comp:
+                    mesh.vertices[u].co = inv @ (mw @ mesh.vertices[u].co + delta)
+                moved = True
+        if moved:
+            mesh.update()
+
+
+def _seat_dorsal_spines(K, body):
+    """Seat dorsal carapace spines and recessed sockets flush onto sculpted C1+A3b skin (issue 3551)."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    skin = BVHTree.FromPolygons([body.matrix_world @ v.co for v in body.data.vertices],
+                                [f.vertices[:] for f in body.data.polygons])
+    for name in ('blade_row_bone', 'blade_row_sockets'):
+        ob = K.coll.objects.get(name)
+        if ob is None or ob.type != 'MESH' or not ob.data.vertices:
+            continue
+        is_bone = (name == 'blade_row_bone')
+        mesh = ob.data
+        links = [[] for _ in mesh.vertices]
+        for e in mesh.edges:
+            a, b = e.vertices
+            links[a].append(b)
+            links[b].append(a)
+        seen = [False] * len(mesh.vertices)
+        mw = ob.matrix_world
+        inv = mw.inverted()
+        moved = False
+        for i in range(len(mesh.vertices)):
+            if seen[i]:
+                continue
+            comp = []
+            stack = [i]
+            seen[i] = True
+            while stack:
+                u = stack.pop()
+                comp.append(u)
+                for w in links[u]:
+                    if not seen[w]:
+                        seen[w] = True
+                        stack.append(w)
+            pts = [mw @ mesh.vertices[u].co for u in comp]
+            z_min = min(p.z for p in pts)
+            z_max = max(p.z for p in pts)
+            span_z = max(1e-4, z_max - z_min)
+            # Sample the root center (lowest quarter of the island) so backswept tips do not skew x.
+            z_cut = z_min + 0.25 * span_z
+            root_pts = [p for p in pts if p.z <= z_cut] or pts
+            cx = sum(p.x for p in root_pts) / len(root_pts)
+            cy = sum(p.y for p in root_pts) / len(root_pts)
+            hit, _nrm, _, _gap = skin.ray_cast(Vector((cx, cy, z_max + 2.0)), Vector((0.0, 0.0, -1.0)), 8.0)
+            if hit is None:
+                continue
+            if is_bone:
+                # Embed the blade base cleanly below the sculpted skin surface (zero gap or float).
+                target_z_min = hit.z - max(0.05, 0.12 * span_z)
+                dz = target_z_min - z_min
+            else:
+                # Socket profile spans [-0.22r, +0.24r] around skin datum, so its midpoint sits at skin.
+                # Seat slightly deeper (-0.06 * span_z) so the outer skirt stays buried across curved ribs.
+                dz = (hit.z - 0.06 * span_z) - 0.5 * (z_min + z_max)
+            if abs(dz) > 1e-4:
+                delta = Vector((0.0, 0.0, dz))
                 for u in comp:
                     mesh.vertices[u].co = inv @ (mw @ mesh.vertices[u].co + delta)
                 moved = True
@@ -1036,7 +1101,7 @@ def author_carapace_parts(K, kit, craft=False):
         mesh = ob.data
         if mesh.attributes.get('scute_plate') is not None:
             continue
-        is_armour_part = (ob.name.endswith(('_mount_carapace', '_turn_carapace'))
+        is_armour_part = (ob.name.endswith(('_mount_carapace', '_turn_carapace', '_body_carapace'))
                           or ob.name.startswith(('flank_fold', 'prow_and_crown_collars', 'head_folds')))
         tones, progs, ridges, damps, plates, seams, pores, bios = [], [], [], [], [], [], [], []
         for v in mesh.vertices:
@@ -1225,9 +1290,14 @@ def fuse_spines(K, body, variant):
     import bmesh
     from mathutils import Vector
 
-    # Same row inputs as the B21_11 sheet. Copy the exact stock tips, not the
-    # buried bone roots. The new bases are the plated hull itself.
-    layout = list(dorsal_spine_layout((4.6, -.05, (.75, 1.23)), (7, 8), seed=611))
+    # Issue 3551 (Ryan Dec 10): align dorsal blades 1-to-1 to the sculpted DORSAL_PLATES
+    # carapace rhythm with smooth bow-to-stern height and rake graduation, zero zigzag lean.
+    xs = [row[0] for row in K.hull_sections]
+    aft, bow = min(xs), max(xs)
+    layout = list(carapace_spine_layout(
+        aft, bow, x_fore=4.9, x_aft=-2.1, peak_height=1.24, mode='dorsal',
+        bow_ratio=0.72, aft_ratio=0.54, peak_at=0.32, sweep_range=(0.78, 1.08), width_ratio=0.20, frac=0.48,
+    ))
     bm = bmesh.new()
     bm.from_mesh(body.data)
     tone, progress, ridge = (bm.verts.layers.float[k] for k in ('scute_tone', 'scute_progress', 'scute_ridge'))
@@ -1298,9 +1368,9 @@ def fuse_spines(K, body, variant):
             return face
 
         ring = boundary
-        # Issue 3551: subtly varied spine-quill bases (per-blade calcified tone + dark
-        # crimson-umber vascular root socket at the collar, transitioning to dark horn tip).
-        blade_tone = .28 + .52 * ((i * 37 + 11) % 7) / 6.0
+        # Issue 3551: consistent calcified horn tone along the plate-aligned crest with dark
+        # crimson-umber vascular root sockets at the collar, transitioning to dark smoked-ochre tips.
+        blade_tone = .40 + .09 * math.sin(1.2 * i)
         for v in boundary:
             if seam_l is not None:
                 v[seam_l] = max(v[seam_l], .85)

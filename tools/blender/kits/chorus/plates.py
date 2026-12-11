@@ -101,20 +101,27 @@ def overlapping_plates(section, coverage, plate_count_range, seed):
 
 
 def _spine(root, normal, height, sweep, width, lean):
-    """A tapered bone blade with a forward keel and a backswept tip."""
+    """A faceted, backswept armored carapace blade with a sharp forward keel and tapered tip."""
     aft = Vector((-1.0, 0.0, 0.0))
     across = normal.cross(aft).normalized()
     vertices, faces = [], []
-    rings = ((0.0, 1.0), (0.15, 0.93), (0.36, 0.71),
-             (0.60, 0.49), (0.81, 0.27), (0.94, 0.095))
-    sides = 8
+    # Flared deep root (t=0) tapering cleanly through sculpted armored blade stations to a sharp tip.
+    rings = ((0.0, 1.16), (0.14, 0.96), (0.34, 0.74),
+             (0.56, 0.50), (0.77, 0.28), (0.92, 0.105))
+    sides = 10
     for t, size in rings:
-        centre = root + normal * (height * t) + aft * (sweep * t ** 1.55)
+        centre = root + normal * (height * t) + aft * (sweep * t ** 1.48)
         centre += across * (lean * t ** 1.5)
+        # Blade narrows laterally toward the tip while keeping a crisp fore-aft keel chord.
+        fore_k = 1.45 - 0.15 * t
+        lat_k = 0.68 - 0.16 * t
         for i in range(sides):
             a = math.tau * i / sides
-            vertices.append(centre + aft * (math.cos(a) * width * size * 1.25)
-                            + across * (math.sin(a) * width * size * 0.76))
+            ca, sa = math.cos(a), math.sin(a)
+            # Pinch leading (ca < 0) and trailing (ca > 0) edges into sharp faceted blade keels.
+            keel = 1.0 + (0.16 if t > 0.12 else 0.06) * (abs(ca) ** 2.2 - 0.35)
+            vertices.append(centre + aft * (ca * width * size * fore_k * keel)
+                            + across * (sa * width * size * lat_k))
     faces.append(tuple(reversed(range(sides))))
     tip = len(vertices)
     vertices.append(root + normal * height + aft * sweep + across * lean)
@@ -126,42 +133,116 @@ def _spine(root, normal, height, sweep, width, lean):
 
 
 def _socket(section, x, angle, radius):
-    """A wet lip seated in the hull, raised just around the spine's root."""
+    """A dark recessed chitin socket collar cradling a dorsal spine root, scaled to local hull girth."""
     vertices, faces = [], []
-    sides = 14
-    for scale, rise in ((1.29, -0.035), (1.11, 0.097), (0.82, 0.135), (0.58, 0.015)):
+    sides = 16
+    p_ref = section(x, angle, out=0.0)[0]
+    p_step = section(x, angle + 0.05, out=0.0)[0]
+    ds_dth = max(0.22, (p_step - p_ref).length / 0.05)
+    # Outer skirt buried cleanly inside the skin, rising into a ribbed chitin bolster lip, then dipping
+    # into a recessed collar groove tight against the blade root.
+    profile = (
+        (1.42, -0.22 * radius),
+        (1.22, 0.14 * radius),
+        (0.94, 0.24 * radius),
+        (0.68, -0.02 * radius),
+        (0.52, -0.18 * radius),
+    )
+    for scale, rise in profile:
         for i in range(sides):
             a = math.tau * i / sides
-            ripple = 1.0 + 0.07 * math.sin(3 * a)
-            dx = 1.35 * radius * math.cos(a) * scale * ripple
-            da = 0.48 * radius * math.sin(a) * scale * ripple
+            ripple = 1.0 + 0.08 * math.sin(6 * a)
+            dx = 1.62 * radius * math.cos(a) * scale * ripple
+            da = (0.94 * radius * math.sin(a) * scale * ripple) / ds_dth
             vertices.append(section(x + dx, angle + da, out=rise)[0])
-    for row in range(3):
+    for row in range(len(profile) - 1):
         for i in range(sides):
             a, b = row * sides + i, row * sides + (i + 1) % sides
             faces.append((b, a, a + sides, b + sides))
     return vertices, faces
 
 
+def carapace_plate_stations(aft, bow, x_fore, x_aft, mode='fleet', frac=0.48):
+    """Return bow-to-stern (x_crown, plate_pitch) stations aligned 1-to-1 to C1+A3b dorsal carapace plates.
+
+    mode='dorsal' reads armour_variants.DORSAL_PLATES (B21_11 / chorus_C11).
+    mode='fleet' reads armour_variants.FLEET_SCUTES (B16_23 / chorus_C10, B19_11 / chorus_C12).
+    """
+    from chorus import armour_variants as AV
+    span_x = max(1e-6, bow - aft)
+    seams_u = []
+    if mode == 'dorsal':
+        along_off = 0.11 * math.sin(math.pi + 0.35)
+        for i, (station, _w, _d) in enumerate(AV.DORSAL_PLATES):
+            root = station + 0.13 * math.sin(math.pi + 0.71 * i)
+            seams_u.append(root - along_off)
+    else:
+        along_off = 0.13 * math.sin(math.pi + 0.45)
+        for i, (station, _w, _d) in enumerate(AV.FLEET_SCUTES):
+            root = station + 0.16 * math.sin(math.pi + 0.79 * i) + 0.09 * math.cos(1.5 * math.pi - 0.46 * i)
+            seams_u.append(root - along_off)
+    seams_x = sorted(aft + (u + 5.45) / 13.35 * span_x for u in seams_u)
+    stations = []
+    for x0, x1 in zip(seams_x, seams_x[1:]):
+        xc = x0 + frac * (x1 - x0)
+        if x_aft <= xc <= x_fore:
+            stations.append((xc, x1 - x0))
+    stations.sort(key=lambda row: -row[0])
+    return stations
+
+
+def carapace_spine_layout(aft, bow, x_fore, x_aft, peak_height, mode='fleet',
+                          bow_ratio=0.62, aft_ratio=0.38, peak_at=0.30,
+                          sweep_range=(0.88, 1.22), width_ratio=0.22, frac=0.48):
+    """Carapace-plate-aligned dorsal spine stations with smooth bow-to-stern height and rake graduation.
+
+    Yields (x, angle, height, sweep, width, lean) with zero sideways zigzag or random jitter.
+    """
+    stations = carapace_plate_stations(aft, bow, x_fore, x_aft, mode=mode, frac=frac)
+    n = len(stations)
+    if n == 0:
+        return
+    for i, (x, pitch) in enumerate(stations):
+        t = i / max(1, n - 1)
+        if t <= peak_at:
+            s = t / max(1e-6, peak_at)
+            env = bow_ratio + (1.0 - bow_ratio) * (math.sin(0.5 * math.pi * s) ** 0.85)
+        else:
+            s = (t - peak_at) / max(1e-6, 1.0 - peak_at)
+            env = aft_ratio + (1.0 - aft_ratio) * ((0.5 + 0.5 * math.cos(math.pi * s)) ** 0.85)
+        height = peak_height * env
+        sweep_k = sweep_range[0] + (sweep_range[1] - sweep_range[0]) * t
+        sweep = height * sweep_k
+        width = pitch * width_ratio * (0.76 + 0.24 * env)
+        yield x, math.pi / 2, height, sweep, width, 0.0
+
+
 def dorsal_spine_layout(coverage, count_range, seed):
-    """The authored root stations, angles and blade sizes, from bow to stern."""
+    """Consistent dorsal spine stations, angles and blade sizes, from bow to stern."""
     bow, aft, heights = coverage
-    rng = random.Random(seed)
-    count = rng.randint(*count_range)
-    pitch = (bow - aft) / count
+    lo_h, hi_h = heights
+    count = count_range[1] if isinstance(count_range, (tuple, list)) else int(count_range)
+    pitch = (bow - aft) / max(1, count)
     for i in range(count):
-        x = bow - pitch * (i + rng.uniform(0.28, 0.73))
-        angle = math.pi / 2 + rng.uniform(-0.082, 0.082)
-        height = rng.uniform(*heights) * (1.0 - 0.23 * i / count)
-        width = pitch * rng.uniform(0.19, 0.26)
-        yield x, angle, height, height * rng.uniform(0.64, 0.91), width, rng.uniform(-0.18, 0.18)
+        t = i / max(1, count - 1)
+        x = bow - pitch * (i + 0.5)
+        if t <= 0.30:
+            env = 0.72 + 0.28 * (math.sin(0.5 * math.pi * t / 0.30) ** 0.85)
+        else:
+            u = (t - 0.30) / 0.70
+            env = 0.54 + 0.46 * ((0.5 + 0.5 * math.cos(math.pi * u)) ** 0.85)
+        height = lo_h + (hi_h - lo_h) * env
+        sweep = height * (0.80 + 0.28 * t)
+        width = pitch * 0.22 * (0.78 + 0.22 * env)
+        yield x, math.pi / 2, height, sweep, width, 0.0
 
 
-def dorsal_spines(section, coverage, count_range, seed):
-    """Build a row of bone blades and sockets. Coverage is (bow x, aft x, height range)."""
+def dorsal_spines(section, coverage=None, count_range=None, seed=0, layout=None):
+    """Build a row of armored dorsal blades and recessed chitin sockets."""
     bone, sockets = ([], []), ([], [])
-    for x, angle, height, sweep, width, lean in dorsal_spine_layout(coverage, count_range, seed):
-        root, normal = section(x, angle, out=-0.06)
+    rows = list(layout) if layout is not None else list(dorsal_spine_layout(coverage, count_range, seed))
+    for x, angle, height, sweep, width, lean in rows:
+        root, normal = section(x, angle, out=-max(0.06, 0.24 * width))
         _append(bone, *_spine(root, normal, height, sweep, width, lean))
         _append(sockets, *_socket(section, x, angle, width))
     return bone, sockets

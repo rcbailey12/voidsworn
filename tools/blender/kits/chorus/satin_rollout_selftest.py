@@ -38,6 +38,7 @@ import sheet_hull as SH  # noqa: E402
 import surface_rule  # noqa: E402
 from chorus import armour_variants as AV  # noqa: E402
 from chorus import parts as HP  # noqa: E402
+from chorus import plates as PL  # noqa: E402
 from chorus import stack as S  # noqa: E402
 
 fails = 0
@@ -159,6 +160,23 @@ def check_scute_math():
     d_d, d_r, d_dm, _ = AV.dorsal_crown_scutes(1.35, math.pi * 0.5)
     check(d_d > 0.04 and d_dm > 0.50,
           f'dorsal_crown_scutes active on sunlit B21_11/B22_11 dorsal crown (depth={d_d:.4f}, damp={d_dm:.2f})')
+
+    # Issue 3551 (Ryan Dec 10): carapace-plate-rhythm dorsal spine layout yields consistent centered
+    # stations (zero sideways lean, smooth bow-to-peak-to-stern height graduation) for C10, C11 and C12.
+    for tag, aft_x, bow_x, xf, xa, pk_h, md in (
+        ('C10', -10.15, 11.75, 9.0, -7.6, 1.45, 'fleet'),
+        ('C11', -5.25, 5.70, 4.9, -2.1, 1.24, 'dorsal'),
+        ('C12', -1.80, 2.35, 1.60, -1.30, 0.46, 'fleet'),
+    ):
+        rows = list(PL.carapace_spine_layout(aft_x, bow_x, xf, xa, pk_h, mode=md))
+        xs_s = [r[0] for r in rows]
+        hs_s = [r[2] for r in rows]
+        leans_s = [abs(r[5]) for r in rows]
+        angs_s = [abs(r[1] - math.pi / 2) for r in rows]
+        mono_x = all(a > b for a, b in zip(xs_s, xs_s[1:]))
+        check(len(rows) >= 5 and mono_x and max(leans_s) == 0.0 and max(angs_s) < 1e-6
+              and max(hs_s) <= pk_h + 1e-6 and min(hs_s) >= pk_h * 0.25,
+              f'carapace_spine_layout {tag}: {len(rows)} centered plate-aligned spikes (h={min(hs_s):.2f}..{max(hs_s):.2f}, zero lean)')
 
 
 def _ancestors(socket):
@@ -517,22 +535,36 @@ def check_ship(ship_name):
               f'{ship_name}: membrane meshes routed into baked parts atlas ({len(mem_in_parts)} objects)')
 
     if ship_name == 'chorus_C11':
-        # B21_11 keeps its flank-sac rig regions and crest-welded blades with varied quill bases.
+        # B21_11 keeps its flank-sac rig regions, carapace-aligned crest-welded blades, and tamed stern mane.
         check(me.attributes.get('flank_sac_region') is not None,
               'chorus_C11: preserves flank_sac_region attribute for #2958 sac tracking')
         markers = [o for o in bpy.data.objects if o.get('flank_sac')]
         check(len(markers) == 6, f'chorus_C11: preserves 6 flank sac tracking markers (got {len(markers)})')
+        t1_obs = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('grp') == 'T1']
+        hull_max_z = float(pts[:, 2].max())
+        t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
+        check(t1_obs and t1_max_z < hull_max_z - 0.03,
+              f'chorus_C11: tamed stern grappling crest stays cleanly below dorsal blade peak (t1_max_z={t1_max_z:.3f} < hull_max_z={hull_max_z:.3f})')
 
     if ship_name == 'chorus_C10':
         for nm in ('head_folds_p', 'head_folds_s', 'tail_folds', 'flank_fold_p', 'flank_fold_s',
                    'flank_fold_edge_p', 'flank_fold_edge_s', 'prow_and_crown_collars',
-                   'T1_mount_flesh', 'T1_mount_flesh2',
+                   'T1_mount_carapace', 'T1_turn_carapace',
                    'G1_mount_carapace', 'G2_mount_carapace', 'G3_mount_carapace',
                    'B1p_mount_carapace', 'B1s_mount_carapace', 'B2p_mount_carapace', 'B2s_mount_carapace',
                    'B3p_mount_carapace', 'B3s_mount_carapace'):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C10: {nm} joined into carapace zone')
+        # Issue 3551 (Option B): upright dorsal plant-tuft removed; T1 tucked on ventral keel; dorsal carapace spikes added.
+        t1_obs = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('grp') == 'T1']
+        t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
+        check(bpy.data.objects.get('T1_mount_flesh') is None and t1_max_z < 0.0,
+              f'chorus_C10: T1 relocated to compact ventral grappling socket (max_z={t1_max_z:.3f} < 0)')
+        sp_b = bpy.data.objects.get('blade_row_bone')
+        sp_s = bpy.data.objects.get('blade_row_sockets')
+        check(sp_b is not None and 'bone' in _mat_names(sp_b) and sp_s is not None and 'carapace_joint' in _mat_names(sp_s),
+              'chorus_C10: dorsal carapace-rhythm spine row (bone + carapace_joint sockets) present')
         # Issue 3551 r2: brood pods are streamlined elongated hull-hugging flank pods (dx > dz), never dangling globes.
         for fid in ('B1p', 'B1s', 'B2p', 'B2s', 'B3p', 'B3s'):
             pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
@@ -549,10 +581,18 @@ def check_ship(ship_name):
               'chorus_C10: M1/M2 keep recessed bilewet throat cores')
 
     elif ship_name == 'chorus_C12':
-        for nm in ('M1_mount_tissue', 'T1_mount_flesh', 'T1_mount_flesh2', 'R1p_mount_carapace', 'R2s_mount_carapace'):
+        for nm in ('M1_mount_tissue', 'T1_mount_carapace', 'T1_turn_carapace', 'R1p_mount_carapace', 'R2s_mount_carapace'):
             ob = bpy.data.objects.get(nm)
             check(ob is not None and 'carapace' in _mat_names(ob),
                   f'chorus_C12: {nm} joined into carapace zone')
+        t1_obs = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('grp') == 'T1']
+        t1_max_z = max(float((o.matrix_world @ v.co).z) for o in t1_obs for v in o.data.vertices)
+        check(bpy.data.objects.get('T1_mount_flesh') is None and t1_max_z < 0.0,
+              f'chorus_C12: T1 relocated to compact ventral grappling socket (max_z={t1_max_z:.3f} < 0)')
+        sp_b = bpy.data.objects.get('blade_row_bone')
+        sp_s = bpy.data.objects.get('blade_row_sockets')
+        check(sp_b is not None and 'bone' in _mat_names(sp_b) and sp_s is not None and 'carapace_joint' in _mat_names(sp_s),
+              'chorus_C12: dorsal carapace-rhythm spine row (bone + carapace_joint sockets) present')
         for fid in ('R1p', 'R2s'):
             pod_ob = bpy.data.objects.get(f'{fid}_mount_flesh')
             if pod_ob is not None:
@@ -561,8 +601,8 @@ def check_ship(ship_name):
                 dz = float(wpts[:, 2].max() - wpts[:, 2].min())
                 check(dx > dz * 1.15,
                       f'chorus_C12: {fid} reshaped into streamlined hull-hugging pod (dx={dx:.2f} > 1.15*dz={1.15*dz:.2f})')
-        check(bpy.data.objects.get('T1_body_bilewet') is None and bpy.data.objects.get('T1_body_pore') is not None,
-              'chorus_C12: T1 tendril tips use matte pore instead of bilewet caps')
+        check(bpy.data.objects.get('T1_body_bilewet') is None and bpy.data.objects.get('T1_turn_pore') is not None,
+              'chorus_C12: T1 grappling prongs use matte pore instead of bilewet caps')
         for k in range(1, 5):
             ob = bpy.data.objects.get(f'E{k}_body_membrane')
             bm = bmesh.new(); bm.from_mesh(ob.data)

@@ -73,6 +73,8 @@ def build(K):
     if _k._KITS not in sys.path:
         sys.path.append(_k._KITS)
     from chorus import plates, body
+    from chorus.armour_variants import active_variant
+    grown = active_variant() == 'C1+A3b'
 
     HP = _k.HP
     _k.MATS.update(plates.MATERIALS)
@@ -147,13 +149,26 @@ def build(K):
                 if slot.material and slot.material.name in amber:
                     slot.material = _k.mat(amber[slot.material.name])
 
-    # ---------------- the mane (tendril T, fixed) ----------------
-    x0m, Lm = -0.95, 2.7
-    z0 = K.deck_z(x0m, 0.0); z1 = K.deck_z(x0m - Lm, 0.0)
-    K.gun('T1', (x0m, 0.0, z0 + 0.15), 0, 0, barrels=3, cal=0.07, blen=4.2, size=1.0, slot='T', weapon='tendril', inv='mane', fixed=True,
-          kw=dict(count=30, seed=9, mane_len=Lm, mane_drop=z0 - z1),
-          note='boarding tendrils: a mane of twenty-six hooked tendrils on a muscle crest behind the blade row, streaming up and aft (fixed: a mane reaches every way at once)')
-    K.mass('Mane', _bpy.data.objects['T1_mount_flesh'], 'flesh crest, tendrils', note='the plume rising from the back behind the blades')
+    # ---------------- the stern grappling crest / mane (tendril T, fixed) ----------------
+    # Issue 3551 (Ryan Dec 10): tame the tall wild rear hair-mane into a low, sleek, tightly aft-swept
+    # armored grappling crest hugging the stern carapace smoothly behind the 6 carapace-aligned dorsal blades.
+    if grown:
+        x0m, Lm = -2.75, 1.70
+        z0 = K.deck_z(x0m, 0.0)
+        # Actual sculpted stern dorsal ridge drops only ~0.14u from x=-2.75 (z=1.55) to x=-4.35 (z=1.39).
+        K.gun('T1', (x0m, 0.0, z0 + 0.14), 0, 0, barrels=3, cal=0.095, blen=1.20, size=0.80, slot='T', weapon='tendril', inv='mane', fixed=True,
+              band=(-10, 0, 10, 20, 30, 45, 60),
+              kw=dict(count=8, seed=9, mane_len=Lm, mane_drop=0.14, compact=True),
+              note='boarding tendrils: low-slung armored aft-swept grappling crest hugging the stern carapace behind the dorsal blade row (fixed)')
+        K.mass('Aft grappling crest', _bpy.data.objects['T1_mount_flesh'], 'armored crest, swept grappling barbs',
+               note='sleek low aft-swept grappling crest continuing the dorsal spine taper')
+    else:
+        x0m, Lm = -0.95, 2.7
+        z0 = K.deck_z(x0m, 0.0); z1 = K.deck_z(x0m - Lm, 0.0)
+        K.gun('T1', (x0m, 0.0, z0 + 0.15), 0, 0, barrels=3, cal=0.07, blen=4.2, size=1.0, slot='T', weapon='tendril', inv='mane', fixed=True,
+              kw=dict(count=30, seed=9, mane_len=Lm, mane_drop=z0 - z1),
+              note='boarding tendrils: a mane of twenty-six hooked tendrils on a muscle crest behind the blade row, streaming up and aft (fixed: a mane reaches every way at once)')
+        K.mass('Mane', _bpy.data.objects['T1_mount_flesh'], 'flesh crest, tendrils', note='the plume rising from the back behind the blades')
 
     # ---------------- the bile sacs (domes on the flanks) ----------------
     caps = []   # issue 1291 round G (Ryan: "caps, but flatter"): flat chitin caps over the sacs' tops, the crowns open
@@ -192,11 +207,16 @@ def build(K):
     for sg in (1, -1):
         lip = [K.hpt(x, math.pi / 2 - sg * 0.12, out=-0.02) for x in [4.8 - 0.3 * k for k in range(20)]]
         K.hull_detail('wound_lip_%d' % (sg > 0), HP.welt([p_ for p_, n_ in lip], [n_ for p_, n_ in lip], 0.18, 0.1, n=6), 'flesh2')
-    bone, sockets = plates.dorsal_spines(K.hpt, (4.6, -0.05, (0.75, 1.23)), (7, 8), seed=611)
+    xs_c11 = [row[0] for row in HULL]
+    spine_layout = list(plates.carapace_spine_layout(
+        min(xs_c11), max(xs_c11), x_fore=4.9, x_aft=-2.1, peak_height=1.24, mode='dorsal',
+        bow_ratio=0.72, aft_ratio=0.54, peak_at=0.32, sweep_range=(0.78, 1.08), width_ratio=0.20, frac=0.48,
+    ))
+    bone, sockets = plates.dorsal_spines(K.hpt, layout=spine_layout)
     spine_row = K.hull_detail('blade_row_bone', bone, 'bone', inv='blade_row',
                               kind='spine', subs=['collar', 'blade', 'growth', 'edge'])
     K.hull_detail('blade_row_sockets', sockets, 'carapace_joint')
-    K.mass('Dorsal spines', spine_row, 'pale bone', note='Uneven backswept blades with wet root sockets.')
+    K.mass('Dorsal spines', spine_row, 'weathered dark horn', note='Carapace-plate-aligned backswept blades with recessed chitin root sockets.')
     # ---------------- the armour (issue 1291, R349, the C13 round G look on the shared kit) ----------------
     # armadillo bands of grown chitin wrapping the body down to the keel (plates.WRAP), broken round the
     # face, the wound and blade row, the mane, the sacs, the siphons and the vents; flat caps over the sacs; the belly
@@ -262,6 +282,8 @@ def build(K):
         K.point('board', 'hp_board_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd')
 
     # ---------- changed from the picture (designer's decisions, R207) ----------
+    K.change('Issue 3551 (Ryan Dec 10, Option 1): aligned dorsal carapace blades 1-to-1 with the DORSAL_PLATES carapace rhythm with smooth bow-to-stern height and rake graduation, and tamed the tall rear hair-mane (T1) into a low sleek aft-swept grappling crest hugging the stern slope',
+             'Ryan, Dec 10 2026: requested consistent carapace-plate rhythm for the bladeback spikes and a much lower, tighter stern profile behind them.')
     K.change('The C13 round G look on the shared kit: lumpy swellings and folds grown into the skin (body.field), armadillo bands of grown '
              'chitin down to the keel, flat chitin caps over the sacs, the belly banded too (Ryan, Nov 20: armour almost everywhere); the R341 scute shell removed',
              'Ryan, Nov 20 (R349; C13 round G accepted in game, PR 1308): armour across the entire body, grown not tiled, "caps, but flatter"; '
