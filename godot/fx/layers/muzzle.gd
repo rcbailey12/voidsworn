@@ -184,15 +184,19 @@ static func doom_charge(fx, from: Vector3, dir: Vector3, mn: Vector3, tf: float,
 # --------------------------------------------------------------------------------------------------- ordnance
 
 # Replaces the hatch of fx_weapons._launch (the new launch, not the old comparison arm).
-static func hatch(fx, _lk: String, from: Vector3, mn: Vector3, _ed: Vector3, tl: float, k: float, _faction: String, src) -> void:
+static func hatch(fx, lk: String, from: Vector3, mn: Vector3, ed: Vector3, tl: float, k: float, faction: String, src) -> void:
 	var W = _w()
 	var cold := Color(0.85, 0.9, 1.0)
 	var sz: float = k * BOOK.size(fx)
-	# today's faint hatch flash at the mount
-	W._burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, cold, 1.4, 6.0)
-	# Stage 2 (Issue 3563): skip legacy lw_muzzle_puff_torp alias (byte-identical to wpn_trail_exhaust_plume);
-	# canonical trail_exhaust owns ignition and spaced flight wake without hatch alias duplication.
-	fx.record_spawn(src, from, true)
+	var fac_spill: Color = W._torp_hatch_fx(fx, from, mn, ed, tl, k, faction, src) if lk == "torp" else Color.TRANSPARENT
+	if fac_spill.a > 0.0:
+		cold = fac_spill
+	else:
+		# today's faint hatch flash at the mount
+		W._burst(fx, from, mn, tl, 0.6 * k, "flash", 0.08, cold, 1.4, 6.0)
+		# Stage 2 (Issue 3563): skip legacy lw_muzzle_puff_torp alias (byte-identical to wpn_trail_exhaust_plume);
+		# canonical trail_exhaust owns ignition and spaced flight wake without hatch alias duplication.
+		fx.record_spawn(src, from, true)
 	if fx.quality == "low":
 		return
 	# the hatch light spill on the hull round the tube mouth
@@ -227,8 +231,9 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	# a white-hearted pop on the nozzle itself (under the flash line: no booking)
 	BOOK.draw(fx, "lw_muzzle_pop", nozzle, -d, t0, 0.8 * sz, 0.11 if lk == "rockets" else 0.16, hot, 3.0 * c,
 		Vector3.ZERO, 1.0, 0.0, 12.0)
-	if dry:
-		# no flame on the dry factions: an aperture hoop opens across the nozzle instead
+	var handled_torp: bool = lk == "torp" and W._torp_ignite_fx(fx, nozzle, d, t0, k, faction)
+	if dry or handled_torp:
+		# no combustion flame on dry factions or non-combustion destroyer torpedoes: an aperture hoop opens across the nozzle
 		BOOK.draw(fx, "lw_muzzle_ring", _centred(nozzle, -d, 1.3 * sz), -d, t0, 1.3 * sz, 0.16, hot, 3.0 * c,
 			-d * 0.5 * u, 1.0, 1.0, 14.0)
 	else:

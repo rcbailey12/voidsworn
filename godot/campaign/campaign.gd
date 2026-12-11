@@ -387,6 +387,12 @@ func repairRunIds(r) -> Variant:
 			clean_item["state"] = (item["state"] as Dictionary).duplicate(true)
 		if item.get("lastNode") is String and str(item["lastNode"]) != "":
 			clean_item["lastNode"] = str(item["lastNode"])
+		if item.get("evFight") != null:
+			clean_item["evFight"] = item["evFight"]
+		if item.get("seed") is int or item.get("seed") is float:
+			clean_item["seed"] = float(item["seed"])
+		if jt(item.get("retry")):
+			clean_item["retry"] = true
 		q_clean.append(clean_item)
 	r["eventQueue"] = q_clean
 	if r.get("map") is Dictionary and r["map"].get("cols") is Array:
@@ -2382,8 +2388,49 @@ func retreatBack() -> void:
 			var p = findNode(e[0])
 			if e[1] == n["id"] and p != null and jt(p.get("done")):
 				from = p["id"]; break
+		_requeue_abandoned_followup(n, from)
 	RUN["pos"] = from; RUN["curNode"] = null; RUN.erase("inYard")
 	saveRun()
+
+# Issue 1652: retreating from a queued follow-up fight must not leave the unresolved follow-up stranded on the abandoned node
+# if the player chooses a sibling outgoing stop. Re-queue it at the front of RUN.eventQueue with afterStops=0.
+func _requeue_abandoned_followup(n: Dictionary, from) -> void:
+	var qid := ""
+	var qstate: Dictionary = {}
+	var qfight = null
+	var qseed = null
+	if n.get("queuedEv") is Dictionary and jt(n["queuedEv"].get("evId")):
+		var q: Dictionary = n["queuedEv"]
+		qid = str(q["evId"])
+		if q.get("state") is Dictionary: qstate = (q["state"] as Dictionary).duplicate(true)
+		qfight = q.get("evFight")
+		qseed = q.get("seed")
+		if qseed == null and n.get("seed") != null:
+			qseed = float((int(n["seed"]) ^ 0x27d4eb2f) & 0xFFFFFFFF)
+		n.erase("queuedEv")
+	elif n.get("evFight") != null and jt(n.get("evId")):
+		var ev = _event_by_id(str(n["evId"]))
+		if ev is Dictionary and jt(ev.get("queuedOnly")):
+			qid = str(n["evId"])
+			if n.get("evState") is Dictionary: qstate = (n["evState"] as Dictionary).duplicate(true)
+			qfight = n.get("evFight")
+			if n.get("evSeed") != null:
+				qseed = float(n["evSeed"])
+			elif n.get("seed") != null:
+				qseed = float((int(n["seed"]) ^ 0x27d4eb2f) & 0xFFFFFFFF)
+			n.erase("evId"); n.erase("evState"); n.erase("evFight"); n.erase("evSeed")
+	if qid == "": return
+	RUN["eventQueue"] = or_(RUN.get("eventQueue"), [])
+	if RUN.get("seenEvents") is Array: RUN["seenEvents"].erase(qid)
+	for i in range(RUN["eventQueue"].size() - 1, -1, -1):
+		if RUN["eventQueue"][i] is Dictionary and str(RUN["eventQueue"][i].get("evId", "")) == qid:
+			RUN["eventQueue"].remove_at(i)
+	var requeue := {"evId": qid, "afterStops": 0, "retry": true}
+	if not qstate.is_empty(): requeue["state"] = qstate
+	if qfight != null: requeue["evFight"] = qfight
+	if qseed != null: requeue["seed"] = float(qseed)
+	if from != null: requeue["lastNode"] = "%d:%s" % [int(or_(RUN.get("sector"), 1)), str(from)]
+	RUN["eventQueue"].push_front(requeue)
 func _nodes() -> Array:
 	var out = []
 	for c in RUN["map"]["cols"]:
@@ -2436,13 +2483,14 @@ func _try_open_due_queued_event(n: Dictionary) -> bool:
 	if due.is_empty(): return false
 	var qev: Dictionary = due["ev"]
 	RUN["seenEvents"] = or_(RUN.get("seenEvents"), [])
-	RUN["seenEvents"].append(qev["id"])
+	if not RUN["seenEvents"].has(qev["id"]): RUN["seenEvents"].append(qev["id"])
 	var qrec := {"evId": qev["id"], "state": (due.get("state") as Dictionary).duplicate(true) if due.get("state") is Dictionary else {}}
-	if n.get("seed") == null: qrec["seed"] = floor(rnd() * 4294967296.0)
+	if due.has("evFight"): qrec["evFight"] = due["evFight"]
+	if due.has("seed"): qrec["seed"] = float(due["seed"])
+	elif n.get("seed") == null: qrec["seed"] = floor(rnd() * 4294967296.0)
 	n["queuedEv"] = qrec
 	saveRun()
-	show_event(_event_for_faction(qev))
-	return true
+	return _resume_queued_event(n)
 
 func _resume_queued_event(n: Dictionary) -> bool:
 	var q = n.get("queuedEv")
@@ -3027,12 +3075,15 @@ func _pop_due_queued_event() -> Dictionary:
 		if int(z0(entry.get("afterStops"))) > 0: continue
 		var ev_id := str(entry.get("evId", ""))
 		var ev = _event_by_id(ev_id)
-		if ev == null or RUN["seenEvents"].has(ev_id):
+		if ev == null or (not jt(entry.get("retry")) and RUN["seenEvents"].has(ev_id)):
 			q.remove_at(i); return _pop_due_queued_event()
 		if jt(ev.get("not")) and ev["not"].has(RUN["fac"]):
 			q.remove_at(i); return _pop_due_queued_event()
 		q.remove_at(i)
-		return {"ev": ev, "state": (entry.get("state") as Dictionary).duplicate(true) if entry.get("state") is Dictionary else {}}
+		var out := {"ev": ev, "state": (entry.get("state") as Dictionary).duplicate(true) if entry.get("state") is Dictionary else {}}
+		if entry.get("evFight") != null: out["evFight"] = entry["evFight"]
+		if entry.get("seed") is int or entry.get("seed") is float: out["seed"] = float(entry["seed"])
+		return out
 	return {}
 func _cur_event_state() -> Dictionary:
 	if RUN == null or RUN.get("curNode") == null: return {}
@@ -3115,15 +3166,21 @@ func needText(nd) -> String:
 	if jt(nd.get("intel")): p.append(numstr(nd["intel"]) + " Nemesis weakness" + ("es" if float(nd["intel"]) > 1 else "") + " known")
 	return "Needs " + ", ".join(PackedStringArray(p))
 var _last_queued_state: Dictionary = {}
+var _last_queued_fight = null
+var _last_queued_seed = null
 # the next event at an event node: due queued follow-ups first (issue 1652), else a base event never seen this run (B4) and not barred for your faction; a quiet stretch once all are seen
 func nextEvent() -> Dictionary:
 	RUN["seenEvents"] = or_(RUN.get("seenEvents"), [])
 	_last_queued_state = {}
+	_last_queued_fight = null
+	_last_queued_seed = null
 	var due := _pop_due_queued_event()
 	if not due.is_empty():
 		var qev: Dictionary = due["ev"]
 		_last_queued_state = due.get("state", {})
-		RUN["seenEvents"].append(qev["id"])
+		_last_queued_fight = due.get("evFight")
+		_last_queued_seed = due.get("seed")
+		if not RUN["seenEvents"].has(qev["id"]): RUN["seenEvents"].append(qev["id"])
 		return qev
 	var pool = EVENTS.filter(func(e): return _ev_fits(e) and not RUN["seenEvents"].has(e["id"]))
 	var ev = null
@@ -3152,6 +3209,8 @@ func eventScreen(n) -> void:
 		if n != null:
 			n["evId"] = event["id"]
 			if not _last_queued_state.is_empty(): n["evState"] = _last_queued_state.duplicate(true)
+			if _last_queued_fight != null: n["evFight"] = _last_queued_fight
+			if _last_queued_seed != null: n["evSeed"] = float(_last_queued_seed)
 	if n != null and jt(n.get("nemCleared")): n["nemEvent"] = event["id"]
 	if n != null: saveRun()
 	if n != null and (jt(n.get("nemCleared")) or n.get("evFight") != null):   # issue 1628: a stop whose fight choice was made (then retreated from) goes straight back to that fight (twin: campaign_run.js)
@@ -3159,7 +3218,9 @@ func eventScreen(n) -> void:
 		for i in range(evf["o"].size()):
 			var o = evf["o"][i]; var r = o.get("r")
 			if want_k == or_(o.get("k"), str(i)) and r is Dictionary and jt(r.get("fight")):
-				battleScreen(_event_battle_cfg(n, r)); return
+				var ecfg := _event_battle_cfg(n, r)
+				if n.get("evSeed") != null: ecfg["seed"] = float(n["evSeed"])
+				battleScreen(ecfg); return
 	show_event(_event_for_faction(event))
 func show_event(ev: Dictionary) -> void:
 	cur_event = ev
@@ -3948,7 +4009,7 @@ func applyOutcome(r) -> Array:
 			var s = newShip(tp, r.get("vet")); RUN["fleet"].append(s)
 			out.append(ship_with_article(s["name"], true) + " joins the fleet under " + rankName(s["cap"]) + " " + str(s["cap"]["full_name"]) + ".")
 		else:
-			_add_currency(float(z0(r.get("cost")))); out.append("You don’t have the command points to add this ship." + ((" Your biomass is returned." if _is_chorus() else " Your credits are returned.") if float(z0(r.get("cost"))) > 0 else ""))
+			_add_currency(eff_cost); out.append("You don’t have the command points to add this ship." + ((" Your biomass is returned." if _is_chorus() else " Your credits are returned.") if eff_cost > 0.0 else ""))
 	var upgraded_uid = null   # R1 (TXT-2, Codex PR #1): the shipwright's repair goes to the next most damaged ship, not back to the one he upgraded
 	if jt(r.get("upgradeOne")):
 		var s = ssort(RUN["fleet"].duplicate(), func(a, b): return float(a["hp"]) / float(derive(a)["maxHp"]) - float(b["hp"]) / float(derive(b)["maxHp"]))[0]
@@ -4828,7 +4889,7 @@ func battleScreen(cfg: Dictionary) -> void:
 			var sd = float((int(sn["seed"]) ^ 0x27d4eb2f) & 0xFFFFFFFF) if jt(cfg.get("eventRelic")) else float(sn["seed"])
 			cfg = cfg.duplicate(); cfg["seed"] = sd
 			rng.rnd_seed((int(sd) ^ 0x5bd1e995) & 0xFFFFFFFF)
-		elif cfg.get("seed") != null and jt(cfg.get("queuedFollowup")):
+		elif cfg.get("seed") != null and (jt(cfg.get("queuedFollowup")) or jt(cfg.get("eventRelic"))):
 			rng.rnd_seed((int(cfg["seed"]) ^ 0x5bd1e995) & 0xFFFFFFFF)
 	if RUN["fleet"].size() <= 1 and float(z0(RUN.get("reinf"))) < float(RUN["sector"]):
 		RUN["reinf"] = RUN["sector"]; var sh = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh)

@@ -211,7 +211,9 @@ func _test_chain_2_factor() -> void:
 		and cl.page["data"]["cfg"]["eventRelic"] == true,
 		"Factor 2 blockade starts elite hegemony battle")
 	cl.finishBattle("retreat")
-	_check(cl.RUN["eventQueue"].is_empty(), "Retreating from Factor 2 blockade does not enqueue chain_factor_3")
+	_check(not cl.RUN["eventQueue"].any(func(q): return q is Dictionary and str(q.get("evId", "")) == "chain_factor_3")
+		and cl.RUN["eventQueue"].size() == 1 and str(cl.RUN["eventQueue"][0].get("evId", "")) == "chain_factor_2",
+		"Retreating from Factor 2 blockade does not enqueue chain_factor_3 and re-queues chain_factor_2")
 	# Re-enter node (issue 1628 resume) and win
 	cl.RUN["pos"] = ln2["id"]; cl.RUN["curNode"] = ln2["id"]
 	cl.eventScreen(ln2)
@@ -506,6 +508,134 @@ func _test_due_followup_on_non_event_stops() -> void:
 		"Closing pre-boss follow-up launches the sector boss battle cleanly")
 
 
+func _test_retreat_followup_sibling_node() -> void:
+	# Codex Run 2 blocker regression: retreating from a queued follow-up fight, saving/reloading,
+	# and picking a SIBLING outgoing node must fire the unresolved follow-up immediately on the sibling
+	# (never stranding it on the abandoned node or letting the player dodge mandatory encounters).
+	var c := _fresh_campaign("voidsworn", "vex", 16590)
+	var col0_nodes: Array = c.RUN["map"]["cols"][0]
+	var col1_nodes: Array = c.RUN["map"]["cols"][1]
+	# Ensure col 0 node 0 is done and connects to at least 2 distinct sibling nodes in col 1.
+	var from_n: Dictionary = col0_nodes[0]
+	from_n["done"] = true
+	c.RUN["pos"] = from_n["id"]
+	c.RUN["curNode"] = null
+	var sib_a: Dictionary = col1_nodes[0]
+	var sib_b: Dictionary = col1_nodes[1] if col1_nodes.size() > 1 else {}
+	_check(not sib_b.is_empty() and str(sib_a["id"]) != str(sib_b["id"]),
+		"Test map has 2 distinct sibling nodes in col 1")
+	if sib_b.is_empty():
+		return
+	var has_edge_a := false
+	var has_edge_b := false
+	for e in c.RUN["map"]["edges"]:
+		if e[0] == from_n["id"] and e[1] == sib_a["id"]: has_edge_a = true
+		if e[0] == from_n["id"] and e[1] == sib_b["id"]: has_edge_b = true
+	if not has_edge_a: c.RUN["map"]["edges"].append([from_n["id"], sib_a["id"]])
+	if not has_edge_b: c.RUN["map"]["edges"].append([from_n["id"], sib_b["id"]])
+	sib_a["type"] = "battle"
+	sib_b["type"] = "shipyard"
+
+	# A. Mandatory Factor collection fight on non-event stop sib_a -> retreat -> save/reload -> pick sibling sib_b.
+	c.RUN["flags"]["chain_factor_1"] = "small"
+	c.RUN["credits"] = 0.0
+	c._queue_event({"evId": "chain_factor_2", "afterStops": 1, "state": {"tier": "small"}})
+	c.ACT_enterNode(sib_a["id"])
+	_check(c.cur_event != null and c.cur_event["id"] == "chain_factor_2",
+		"Factor collection follow-up fires on non-event node sib_a")
+	c.ACT_eventChoice("2") # refuse payment (run blockade) -> mandatory Directorate collection fight
+	_check(c.page["kind"] == "battle" and c.jt(c.page["data"]["cfg"].get("queuedFollowup"))
+		and str(c.page["data"]["cfg"].get("fac", "")) == "hegemony",
+		"Refusing Factor collection launches mandatory Directorate fight on sib_a")
+	c.finishBattle("retreat")
+	_check(str(c.RUN.get("pos", "")) == str(from_n["id"]) and c.RUN.get("curNode") == null,
+		"Retreating from Factor follow-up returns fleet to from_n")
+	_check(c.findNode(sib_a["id"]).get("queuedEv") == null and not c.jt(c.findNode(sib_a["id"]).get("done")),
+		"Abandoned node sib_a has queuedEv cleared and stays undone")
+	var q_after: Array = c.RUN.get("eventQueue", [])
+	_check(q_after.size() >= 1 and str(q_after[0].get("evId", "")) == "chain_factor_2"
+		and int(q_after[0].get("afterStops", -1)) == 0 and str(q_after[0].get("evFight", "")) != "",
+		"Unresolved mandatory Factor fight is re-queued at front of RUN.eventQueue with afterStops=0 and evFight")
+
+	# Save & reload before picking sibling node sib_b
+	var save_retreat := c.save_text()
+	var c_rel := CampaignScript.new()
+	c_rel.load_tables()
+	c_rel.persist_on = false
+	c_rel.fixed_clock = true
+	c_rel.load_save_text(save_retreat)
+	c_rel.ACT_continueRun()
+	_check(c_rel.findNode(sib_a["id"]).get("queuedEv") == null
+		and c_rel.RUN["eventQueue"].size() >= 1 and str(c_rel.RUN["eventQueue"][0].get("evId", "")) == "chain_factor_2"
+		and str(c_rel.RUN["eventQueue"][0].get("evFight", "")) != "",
+		"Save/reload preserves re-queued mandatory Factor fight at front of RUN.eventQueue")
+
+	# Enter SIBLING node sib_b (NOT sib_a!)
+	c_rel.ACT_enterNode(sib_b["id"])
+	_check(c_rel.page["kind"] == "battle" and c_rel.jt(c_rel.page["data"]["cfg"].get("queuedFollowup"))
+		and str(c_rel.page["data"]["cfg"].get("fac", "")) == "hegemony"
+		and str(c_rel.page["data"]["cfg"].get("node", "")) == str(sib_b["id"]),
+		"Picking sibling stop sib_b fires the unresolved mandatory Factor fight immediately")
+	c_rel.ACT_battle("win")
+	_finish_rewards(c_rel)
+	var has_factor_3 := false
+	for qe in c_rel.RUN.get("eventQueue", []):
+		if qe is Dictionary and str(qe.get("evId", "")) == "chain_factor_3":
+			has_factor_3 = true
+	_check(has_factor_3, "Winning re-queued Factor fight on sibling stop queues chain_factor_3")
+	_check(c_rel.page["kind"] == "shipyard" and not c_rel.jt(c_rel.findNode(sib_b["id"]).get("done")),
+		"After winning re-queued Factor fight, sibling stop sib_b opens its underlying shipyard")
+	c_rel.act("leaveYard")
+	_check(c_rel.jt(c_rel.findNode(sib_b["id"]).get("done")), "Leaving sibling shipyard marks sib_b done")
+
+	# B. Queued follow-up fight on a pure EVENT node -> retreat -> save/reload -> pick SIBLING EVENT node.
+	var ce := _fresh_campaign("voidsworn", "vex", 16591)
+	var e_from: Dictionary = ce.RUN["map"]["cols"][0][0]
+	var ev_a: Dictionary = ce.RUN["map"]["cols"][1][0]
+	var ev_b: Dictionary = ce.RUN["map"]["cols"][1][1]
+	e_from["done"] = true
+	ce.RUN["pos"] = e_from["id"]
+	ce.RUN["curNode"] = null
+	var ea_ok := false
+	var eb_ok := false
+	for e in ce.RUN["map"]["edges"]:
+		if e[0] == e_from["id"] and e[1] == ev_a["id"]: ea_ok = true
+		if e[0] == e_from["id"] and e[1] == ev_b["id"]: eb_ok = true
+	if not ea_ok: ce.RUN["map"]["edges"].append([e_from["id"], ev_a["id"]])
+	if not eb_ok: ce.RUN["map"]["edges"].append([e_from["id"], ev_b["id"]])
+	ev_a["type"] = "event"
+	ev_b["type"] = "event"
+	ce.RUN["flags"]["chain_vault_2"] = "silence"
+	ce._queue_event({"evId": "chain_vault_3", "afterStops": 1, "state": {"silenced": true}})
+	ce.ACT_enterNode(ev_a["id"])
+	_check(ce.cur_event != null and ce.cur_event["id"] == "chain_vault_3",
+		"Vault follow-up fires on pure event node ev_a")
+	ce.ACT_eventChoice("0") # fight Eclipse vault guard
+	_check(ce.page["kind"] == "battle" and str(ce.page["data"]["cfg"].get("fightGrade", "")) == "boss",
+		"Vault follow-up on pure event node starts boss-grade Vault fight")
+	ce.finishBattle("retreat")
+	_check(ce.findNode(ev_a["id"]).get("evId") == null and ce.findNode(ev_a["id"]).get("evFight") == null,
+		"Retreating from queued follow-up on pure event node ev_a clears evId and evFight from abandoned node")
+	_check(ce.RUN["eventQueue"].size() >= 1 and str(ce.RUN["eventQueue"][0].get("evId", "")) == "chain_vault_3",
+		"Retreating from queued follow-up on pure event node re-queues chain_vault_3 at front of RUN.eventQueue")
+	var save_ev_retreat := ce.save_text()
+	var ce_rel := CampaignScript.new()
+	ce_rel.load_tables()
+	ce_rel.persist_on = false
+	ce_rel.fixed_clock = true
+	ce_rel.load_save_text(save_ev_retreat)
+	ce_rel.ACT_continueRun()
+	var inv_b: int = ce_rel.RUN["inventory"].size()
+	ce_rel.ACT_enterNode(ev_b["id"])
+	_check(ce_rel.page["kind"] == "battle" and str(ce_rel.page["data"]["cfg"].get("fightGrade", "")) == "boss"
+		and str(ce_rel.page["data"]["cfg"].get("node", "")) == str(ev_b["id"]),
+		"Picking sibling event node ev_b after save/reload fires the unresolved Vault fight immediately")
+	ce_rel.ACT_battle("win")
+	_finish_rewards(ce_rel)
+	_check(ce_rel.jt(ce_rel.findNode(ev_b["id"]).get("done")) and ce_rel.RUN["inventory"].size() >= inv_b + 1,
+		"Winning re-queued Vault fight on sibling event node ev_b grants refit and completes ev_b")
+
+
 func _test_legacy_save_compat() -> void:
 	var c := _fresh_campaign("voidsworn", "vex", 16560)
 	c.saveRun()
@@ -597,6 +727,7 @@ func _run() -> void:
 	_test_chain_3_chart()
 	_test_chain_4_vault()
 	_test_due_followup_on_non_event_stops()
+	_test_retreat_followup_sibling_node()
 	_test_legacy_save_compat()
 	await _test_ui_modal_chips_and_prose()
 	print("EVENT_CHAINS_1652 %s: %d checks, %d failures" % [

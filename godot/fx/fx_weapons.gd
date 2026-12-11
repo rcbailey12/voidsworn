@@ -1398,16 +1398,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		elif LAYERS.mod("muzzle") != null:
 			LAYERS.mod("muzzle").hatch(fx, lk, p, n, d, tl, k, faction, src)
 		else:
-			if faction == "chorus" and lk == "torp":
-				fx.spr(p + n * 0.3 * k, tl, 0.45, Color(0.62, 0.84, 0.18), 0.70, 0.75 * k, 1.9 * k, 20, d * 2.0 * k, 0.45)
-				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.70, 0.86, 0.20), 1.4, 6.0)
-			elif faction == "deathless" and lk == "torp":
-				_vent(fx, p + n * 0.3 * k, n, tl, 1.8 * k, 0.42, Color(0.32, 0.16, 0.56), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
-				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.72, 0.50, 1.0), 1.4, 6.0)
-			elif faction == "hegemony" and lk == "torp":
-				_vent(fx, p + n * 0.3 * k, n, tl, 1.9 * k, 0.45, Color(0.55, 0.78, 1.0), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
-				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.78, 0.92, 1.0), 1.4, 6.0)
-			else:
+			if lk != "torp" or _torp_hatch_fx(fx, p, n, d, tl, k, faction, src).a <= 0.0:
 				_vent(fx, p + n * 0.3 * k, n, tl, 2.0 * k, 0.5, Color(0.55, 0.56, 0.58), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src)
 				_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.85, 0.9, 1.0), 1.4, 6.0))
 	var n: int = 4 if lk == "rockets" else 1
@@ -1419,7 +1410,9 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		last += float(burst.back()["phase"]) * 0.03
 	var dist := from.distance_to(to)
 	var trail_layer = LAYERS.mod("trail") if not old else null
-	var wake: String = trail_layer.kind_for(lk) if trail_layer != null else ""
+	# Issue 1988: non-combustion faction torpedoes keep their faction kit trail ribbon and spaced faction wake
+	# instead of the combustion wpn_trail_exhaust_plume baked wake.
+	var wake: String = trail_layer.kind_for(lk) if trail_layer != null and not (lk == "torp" and faction in ["chorus", "deathless", "hegemony"]) else ""
 	for j in n:
 		var shot: Dictionary = burst[j]
 		var t0 = tf + float(shot["phase"]) * 0.07
@@ -1616,6 +1609,40 @@ static func _launch_step(fx, p: Dictionary, now: float) -> void:
 	p["pos"] = pos
 
 
+# Issue 1988: shared faction torpedo hatch puff/flash used by both stock and layered muzzle paths.
+# Returns the faction tint for hull hatch spill (Color.TRANSPARENT for combustion or non-matching factions).
+static func _torp_hatch_fx(fx, p: Vector3, n: Vector3, d: Vector3, tl: float, k: float, faction: String, src) -> Color:
+	if faction == "chorus":
+		fx.record_spawn(src, p, true)
+		fx.spr(p + n * 0.3 * k, tl, 0.45, Color(0.62, 0.84, 0.18), 0.70, 0.75 * k, 1.9 * k, 20, d * 2.0 * k, 0.45)
+		_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.70, 0.86, 0.20), 1.4, 6.0)
+		return Color(0.66, 0.88, 0.18)
+	if faction == "deathless":
+		_vent(fx, p + n * 0.3 * k, n, tl, 1.8 * k, 0.42, Color(0.32, 0.16, 0.56), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
+		_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.72, 0.50, 1.0), 1.4, 6.0)
+		return Color(0.68, 0.44, 1.0)
+	if faction == "hegemony":
+		_vent(fx, p + n * 0.3 * k, n, tl, 1.9 * k, 0.45, Color(0.55, 0.78, 1.0), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
+		_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.78, 0.92, 1.0), 1.4, 6.0)
+		return Color(0.68, 0.88, 1.0)
+	return Color.TRANSPARENT
+
+
+# Issue 1988: shared faction torpedo ignition cloud used by both stock and layered muzzle paths.
+# Returns true when a non-combustion faction torpedo handled its own ignition (zero wpn_trail_exhaust_plume).
+static func _torp_ignite_fx(fx, nozzle: Vector3, d: Vector3, t0: float, k: float, faction: String) -> bool:
+	if faction == "chorus":
+		fx.spr(nozzle - d * 0.4 * k, t0 + 0.02, 0.42, Color(0.66, 0.92, 0.16), 0.72, 0.7 * k, 1.8 * k, 20, -d * 3.0 * k, 0.45)
+		return true
+	if faction == "deathless":
+		_burst(fx, nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.3 * k, "cool", 0.38, Color(0.38, 0.18, 0.68), 0.55, 0.0, -d * 3.0 * k, 0.35)
+		return true
+	if faction == "hegemony":
+		_burst(fx, nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.3 * k, "cool", 0.38, Color(0.48, 0.76, 1.0), 0.55, 0.0, -d * 3.0 * k, 0.35)
+		return true
+	return false
+
+
 # Ignition (launch step 3): a short hot flash at the nozzle, then the drive and the wake take over.
 static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	_kit_nozzle_dark(p["mesh"], false)
@@ -1630,13 +1657,7 @@ static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	_burst(fx, nozzle, -d, float(p["t0"]), 1.1 * k, "flash", 0.10, fac_engine, 2.4, 8.0)
 	var lk_ig := String(p["lk"])
 	var pfac := String(p.get("faction", ""))
-	if lk_ig == "torp" and pfac == "chorus":
-		fx.spr(nozzle - d * 0.4 * k, float(p["t0"]) + 0.02, 0.42, Color(0.66, 0.92, 0.16), 0.72, 0.7 * k, 1.8 * k, 20, -d * 3.0 * k, 0.45)
-	elif lk_ig == "torp" and pfac == "deathless":
-		_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.3 * k, "cool", 0.38, Color(0.38, 0.18, 0.68), 0.55, 0.0, -d * 3.0 * k, 0.35)
-	elif lk_ig == "torp" and pfac == "hegemony":
-		_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.3 * k, "cool", 0.38, Color(0.48, 0.76, 1.0), 0.55, 0.0, -d * 3.0 * k, 0.35)
-	else:
+	if lk_ig != "torp" or not _torp_ignite_fx(fx, nozzle, d, float(p["t0"]), k, pfac):
 		_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.4 * k, "cool", 0.45, Color(0.4, 0.4, 0.42), 0.5, 0.0, -d * 3.0 * k, 0.35)
 		if lk_ig in ["torp", "rockets"]:
 			COMBAT_VFX.trail_exhaust(fx, nozzle, -d, float(p["t0"]) + 0.01, k, fac_engine, lk_ig, true)
@@ -2563,7 +2584,12 @@ static func _shot_down_step(fx, p: Dictionary, now: float, dt: float) -> bool:
 	n3.basis = n3.basis.orthonormalized().scaled(Vector3.ONE * float(p["down_scale"]) * maxf(fade, 0.01))
 	if now - float(p.get("down_smoke", -1.0)) > 0.08:
 		p["down_smoke"] = now
-		_burst(fx, n3.global_position, Vector3.UP, now, 0.7 * float(p["k"]), "cool", 0.8, Color(0.22, 0.21, 0.2), 0.5, 0.0, Vector3(0, 0.4 * fx.unit, 0), 0.45 * fade)
+		var pfac := String(p.get("faction", ""))
+		if pfac == "chorus":
+			fx.spr(n3.global_position, now, 0.55, Color(0.55, 0.72, 0.16), 0.55 * fade, 0.45 * float(p["k"]), 1.2 * float(p["k"]), 20, Vector3(0, 0.4 * fx.unit, 0), 0.45)
+		else:
+			var tcol := Color(0.24, 0.12, 0.42) if pfac == "deathless" else (Color(0.32, 0.48, 0.68) if pfac == "hegemony" else Color(0.22, 0.21, 0.2))
+			_burst(fx, n3.global_position, Vector3.UP, now, 0.7 * float(p["k"]), "cool", 0.8, tcol, 0.5, 0.0, Vector3(0, 0.4 * fx.unit, 0), 0.45 * fade)
 	return true
 
 
