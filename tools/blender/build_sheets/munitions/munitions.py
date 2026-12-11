@@ -57,7 +57,7 @@ MATS = dict(BASE_MATS)
 MATS.update(VS.MATS)
 MATS.update(HG.MATS)
 MATS['oath'] = ((0.62, 0.65, 0.68), 0)   # the frost-white oath band as paint (Sunward markings), not a light
-METAL = ('steel', 'iron', 'brass', 'sworn', 'hmetal', 'htrim', 'hinlay', 'gunv')
+METAL = ('steel', 'iron', 'brass', 'sworn', 'sbronze', 'sun_bronze', 'sun_gold', 'hmetal', 'htrim', 'hinlay', 'gunv')
 # the Chorus rows (tools/blender/build_sheets/kit.py MATS); strictly non-metal everywhere (metal = 0.0)
 CHORUS_MATS = {
     'scar': ((0.17, 0.125, 0.07), 0), 'chitin': ((0.25, 0.15, 0.045), 0), 'bone': ((0.55, 0.45, 0.27), 0),
@@ -89,6 +89,62 @@ def _scaled(part, k):
     for c in part.comps:
         c['verts'] = [Vector(q) * k for q in c['verts']]
     return part
+
+
+def _radial_M(x, a, rad, pitch=0.0):
+    """right-handed placement (det = +1) at station x, angle a round X (0 = +Y, pi/2 = +Z), optional local Y pitch"""
+    nv = Vector((0.0, math.cos(a), math.sin(a)))
+    M = Matrix.Translation(Vector((x, 0.0, 0.0)) + nv * rad) @ Matrix(((1.0, 0.0, 0.0), (0.0, nv.z, nv.y), (0.0, -nv.y, nv.z))).to_4x4()
+    if pitch:
+        M = M @ Matrix.Rotation(pitch, 4, 'Y')
+    return M
+
+
+def _closed_frame_z(z0, z1, outer_xy, inner_xy):
+    """watertight hollow rectangular/chamfered nozzle lip from z0 to z1 between outer and inner (x, y) loops"""
+    m = len(outer_xy)
+    loops = [(z0, outer_xy), (z1, outer_xy), (z1, inner_xy), (z0, inner_xy)]
+    V = [(x, y, z) for z, lp in loops for (x, y) in lp]
+    F = []
+    for r in range(4):
+        r2 = (r + 1) % 4
+        o0, o1 = r * m, r2 * m
+        for i in range(m):
+            j = (i + 1) % m
+            F.append((o0 + i, o0 + j, o1 + j, o1 + i))
+    return V, F
+
+
+def _rect_xy(hx, hy, ch=0.0):
+    """8-point chamfered rectangle in (x, y) for _closed_frame_z"""
+    ch = min(ch, hx * 0.9, hy * 0.9)
+    return [(hx, hy - ch), (hx - ch, hy), (-hx + ch, hy), (-hx, hy - ch),
+            (-hx, -hy + ch), (-hx + ch, -hy), (hx - ch, -hy), (hx, -hy + ch)]
+
+
+def _round_vernier_nozzle(r_base, r_outer, r_bore, h_lip, depth_bore, seg=12):
+    """watertight rolled-lip round RCS attitude vernier bell + recessed dark throat plug, local +Z out"""
+    r_throat = max(r_bore * 1.12, min(r_base, r_outer) * 0.88)
+    prof = [
+        (0.0, r_base),
+        (h_lip * 0.65, r_throat),
+        (h_lip, r_outer),
+        (h_lip, r_bore),
+        (depth_bore, r_bore * 0.72),
+        (depth_bore, r_bore * 0.52),
+        (0.0, r_bore * 0.52),
+    ]
+    bell = revolve(prof, seg, closed=True, axis='Z')
+    bore = revolve([(0.0, r_bore * 0.78), (depth_bore + 0.0015, r_bore * 0.78)], seg, cap0=True, cap1=True, axis='Z')
+    return bell, bore
+
+
+def _rivet_stud(c, nrm, r):
+    """watertight forged dome stud at c on face normal nrm"""
+    c = Vector(c); n = Vector(nrm).normalized()
+    u = n.orthogonal().normalized() * r; w = n.cross(u).normalized() * r
+    V = [c - u, c - w, c + u, c + w, c + n * r * 0.85]
+    return [tuple(v) for v in V], [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]
 
 
 def _fin(x0, x1, a, r0, h, t, sweep=0.6):
@@ -146,16 +202,74 @@ def sunward_torpedo(variant='A'):
             p.add('vent_top_%s' % c['name'], 'body', c['mat'], ([Mt @ Vector(q) for q in c['verts']], c['faces']))
         p.add('nosestuds', 'body', 'sworn', VS._x_studs(xb1 + 0.035, r * 1.09, 12, 0.014, phase=0.1))
         # fine detail to the ships' density (Ryan, Nov 20, after the PC run: "a bit more fine detail to match the ships"):
-        # seam rings worked into the warhead, a frost-white tip band, four forged stabiliser blades at the stern with worked
-        # edges, a conduit with clamps down each flank, ember sight slits and frost running points forward, a second oath band
+        # seam rings worked into the warhead, a frost-white tip band, vacuum-authentic flush stern bronze/steel vernier
+        # thruster pods and riveted launch-tube guide lugs (issue 1943 finless pass: zero atmospheric tail fins),
+        # a conduit with clamps down each flank, ember sight slits and frost running points forward, a second oath band
         p.add('noseseam1', 'body', 'sworn', ring_band(0.88, r * 0.84, 0.025, 0.012, 16))
         p.add('noseseam2', 'body', 'sworn', ring_band(1.00, r * 0.63, 0.022, 0.010, 16))
         p.add('nosefrost', 'body', 'oath', ring_band(0.62, r * 0.955, 0.035, 0.008, 16))
         p.add('oath2', 'body', 'oath', ring_band(-0.66, r * 1.03, 0.035, 0.008, n))
+        # heavy forged stern attitude-control collar tying the aft body to the drive cowl
+        p.add('stern_band', 'body', 'sworn', revolve([
+            (-0.815, 0.252), (-0.805, 0.278), (-0.740, 0.278), (-0.730, 0.264),
+        ], n, closed=True, phase=ph))
+        p.add('stern_bronze', 'body', 'sun_bronze', revolve([
+            (-0.790, 0.274), (-0.790, 0.285), (-0.755, 0.285), (-0.755, 0.274),
+        ], n, closed=True, phase=ph))
+        p.add('stern_rivets', 'body', 'sworn', VS._join([
+            _rivet_stud((-0.772, 0.285 * math.cos(2.0 * math.pi * (i + 0.5) / 8.0 + ph),
+                         0.285 * math.sin(2.0 * math.pi * (i + 0.5) / 8.0 + ph)),
+                        (0.0, math.cos(2.0 * math.pi * (i + 0.5) / 8.0 + ph),
+                         math.sin(2.0 * math.pi * (i + 0.5) / 8.0 + ph)), 0.013)
+            for i in range(8)]))
+        # four flush Sunward stern attitude-control vernier thruster pods on the 4 diagonal flats (45, 135, 225, 315 deg)
+        ap_cowl = 0.25 * math.cos(math.pi / n)
         for k in range(4):
-            a = 2 * math.pi * k / 4 + math.pi / 4 + ph
-            p.add('fin%d' % k, 'body', 'siron2', _fin(-0.86, -0.56, a, r * 0.95, 0.15, 0.012))
-            p.add('finedge%d' % k, 'body', 'sworn', _fin(-0.88, -0.84, a, r * 0.95 + 0.15 * 0.9, 0.025, 0.016, sweep=0))
+            a = math.pi / 4.0 + k * math.pi / 2.0
+            M_vp = _radial_M(-0.885, a, ap_cowl)
+            p.add('vernier_pod%d' % k, 'body', 'siron2',
+                  moved(prism([
+                      (-0.095, octa(0.034, 0.016, 0.006, zo=0.004)),
+                      (-0.075, octa(0.044, 0.022, 0.008, zo=0.007)),
+                      (0.075, octa(0.044, 0.022, 0.008, zo=0.007)),
+                      (0.095, octa(0.034, 0.016, 0.006, zo=0.004)),
+                  ]), M_vp))
+            p.add('vernier_bronze%d' % k, 'body', 'sun_bronze',
+                  moved(block(-0.074, 0.074, 0.036, 0.005, 0.002, zo=0.029), M_vp))
+            for ni, nx in enumerate((-0.038, 0.038)):
+                bell_vf, bore_vf = _round_vernier_nozzle(0.020, 0.021, 0.0135, 0.016, 0.005, seg=10)
+                M_n = M_vp @ Matrix.Translation((nx, 0.0, 0.030))
+                p.add('vernier_noz%d_%d' % (k, ni), 'body', 'sworn', moved(bell_vf, M_n))
+                p.add('vernier_bore%d_%d' % (k, ni), 'body', 'dark', moved(bore_vf, M_n))
+            # compact aft-facing roll-control vernier nozzle tucked into the stern shoulder of each pod
+            ab_vf, abo_vf = _round_vernier_nozzle(0.015, 0.016, 0.010, 0.014, 0.004, seg=10)
+            M_aft = M_vp @ Matrix.Translation((-0.092, 0.0, 0.011)) @ Matrix.Rotation(-math.pi / 2.0, 4, 'Y')
+            p.add('vernier_aft%d' % k, 'body', 'sworn', moved(ab_vf, M_aft))
+            p.add('vernier_aft_bore%d' % k, 'body', 'dark', moved(abo_vf, M_aft))
+            rv_p = [_rivet_stud(M_vp @ Vector((rx, ry, 0.034)), (M_vp.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized(), 0.0065)
+                    for rx in (-0.064, 0.064) for ry in (-0.025, 0.025)]
+            p.add('vernier_rivets%d' % k, 'body', 'sworn', VS._join(rv_p))
+        # four compact riveted launch-tube guide lugs on the 4 cardinal flats (0, 90, 180, 270 deg) hugging the stern cowl
+        for k in range(4):
+            a = k * math.pi / 2.0
+            M_lg = _radial_M(-0.915, a, ap_cowl)
+            p.add('lug_base%d' % k, 'body', 'sworn',
+                  moved(prism([
+                      (-0.098, octa(0.020, 0.012, 0.005, zo=0.004)),
+                      (-0.078, octa(0.026, 0.021, 0.006, zo=0.008)),
+                      (0.078, octa(0.026, 0.021, 0.006, zo=0.008)),
+                      (0.098, octa(0.020, 0.012, 0.005, zo=0.004)),
+                  ]), M_lg))
+            p.add('lug_shoe%d' % k, 'body', 'sun_bronze',
+                  moved(prism([
+                      (-0.076, octa(0.014, 0.005, 0.002, zo=0.028)),
+                      (-0.062, octa(0.017, 0.007, 0.003, zo=0.031)),
+                      (0.062, octa(0.017, 0.007, 0.003, zo=0.031)),
+                      (0.076, octa(0.014, 0.005, 0.002, zo=0.028)),
+                  ]), M_lg))
+            rv_l = [_rivet_stud(M_lg @ Vector((rx, ry, 0.029)), (M_lg.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized(), 0.007)
+                    for rx in (-0.050, 0.0, 0.050) for ry in (-0.020, 0.020)]
+            p.add('lug_rivets%d' % k, 'body', 'sworn', VS._join(rv_l))
         for sgn in (1, -1):
             a = math.pi / 2 - sgn * math.pi / 2      # the two side flats (+Y, -Y)
             nv = Vector((0, math.cos(a), math.sin(a)))
@@ -248,16 +362,60 @@ def hullbreaker_rocket(variant='A'):
         if RV:
             p.add('patchrivets', 'body', 'steel', (RV, RF))
         # fine detail to the ships' density (Ryan, Nov 20, after the PC run): a feed pipe with collars along the top of the tube,
-        # three mismatched welded fins (one cut from other plate), a long weld seam with a rivet line along the belly, a bolted
-        # access plate, a small vent and two bands on the booster, a scorched bracket where the booster meets the tube
+        # scrap-bolted flush stern attitude nozzles and launcher guide rails (issue 1943 finless pass: zero atmospheric tail fins),
+        # a long weld seam with a rivet line along the belly, a bolted access plate, a small vent and two bands on the booster,
+        # a scorched bracket where the booster meets the tube
         pa, pb = Vector((-0.50, r * 1.08 * math.cos(2.55), r * 1.08 * math.sin(2.55))), Vector((0.36, r * 1.08 * math.cos(2.55), r * 1.08 * math.sin(2.55)))
         p.add('pipe', 'body', 'steel', HB.rod(pa, pb, 0.018, 8))
         p.add('pipecollars', 'body', 'iron', VS._join([HB.rod(pa.lerp(pb, t) - Vector((0.012, 0, 0)), pa.lerp(pb, t) + Vector((0.012, 0, 0)), 0.028, 8) for t in (0.05, 0.4, 0.75, 0.97)]))
-        for k, (a, h, mat) in enumerate(((1.1, 0.16, 'iron'), (2.9, 0.12, 'rust'), (3.9, 0.14, 'steel'))):
-            p.add('fin%d' % k, 'body', mat, _fin(-0.58, -0.30, a, r * 0.95, h, 0.011, sweep=0.4 + 0.1 * k))
-        bolts = [HB.rod((x, r * 1.0 * math.cos(a), r * 1.0 * math.sin(a)), (x, r * 1.05 * math.cos(a), r * 1.05 * math.sin(a)), 0.012, 6)
-                 for a in (1.1, 2.9, 3.9) for x in (-0.54, -0.44, -0.34)]
-        p.add('finbolts', 'body', 'steel', VS._join(bolts))
+        # heavy bolted stern clamp ring tying the soot tube to the salvaged main drive
+        p.add('rcs_ring', 'body', 'iron', ring_band(-0.565, r * 0.99, 0.055, 0.022, seg))
+        # three mismatched scrap-bolted flush stern attitude-control thruster pods (clear of booster, patch, feed pipe, and belly seam)
+        rcs_specs = (
+            (0.62, -0.49, 'iron', 'steel', (0.021, 0.021)),
+            (2.15, -0.51, 'rust', 'iron', (0.023, 0.018)),
+            (4.45, -0.47, 'steel', 'iron', (0.020, 0.022)),
+        )
+        rcs_bolts = []
+        for k, (ang, xm, pad_mat, bell_mat, brads) in enumerate(rcs_specs):
+            M_hp = _radial_M(xm, ang, r * 0.96)
+            p.add('rcs_pad%d' % k, 'body', pad_mat,
+                  moved(prism([
+                      (-0.088, octa(0.040, 0.016, 0.005, zo=0.004)),
+                      (-0.070, octa(0.048, 0.022, 0.007, zo=0.008)),
+                      (0.070, octa(0.048, 0.022, 0.007, zo=0.008)),
+                      (0.088, octa(0.040, 0.016, 0.005, zo=0.004)),
+                  ]), M_hp))
+            for ni, (nx, rr) in enumerate(zip((-0.036, 0.036), brads)):
+                b_vf, bo_vf = _round_vernier_nozzle(rr * 0.95, rr, rr * 0.65, 0.022, 0.007, seg=10)
+                M_b = M_hp @ Matrix.Translation((nx, 0.0, 0.026))
+                p.add('rcs_bell%d_%d' % (k, ni), 'body', bell_mat, moved(b_vf, M_b))
+                p.add('rcs_bore%d_%d' % (k, ni), 'body', 'dark', moved(bo_vf, M_b))
+            for bx in (-0.068, 0.068):
+                for by in (-0.032, 0.032):
+                    q0 = M_hp @ Vector((bx, by, 0.022))
+                    q1 = M_hp @ Vector((bx, by, 0.040))
+                    rcs_bolts.append(HB.rod(q0, q1, 0.0085, 6))
+        p.add('rcs_bolts', 'body', 'steel', VS._join(rcs_bolts))
+        # two heavy scrap-bolted launcher guide rails hugging the main tube for top-deck rack ejection
+        rail_bolts = []
+        for k, (ang, r_mat, c_mat) in enumerate(((-0.15, 'iron', 'rust'), (-1.35, 'steel', 'iron'))):
+            M_rl = _radial_M(-0.43, ang, r * 0.97)
+            p.add('rail_bar%d' % k, 'body', r_mat,
+                  moved(prism([
+                      (-0.145, octa(0.018, 0.012, 0.004, zo=0.004)),
+                      (-0.125, octa(0.022, 0.020, 0.005, zo=0.008)),
+                      (0.125, octa(0.022, 0.020, 0.005, zo=0.008)),
+                      (0.145, octa(0.018, 0.012, 0.004, zo=0.004)),
+                  ]), M_rl))
+            p.add('rail_shoe%d' % k, 'body', 'steel' if r_mat == 'iron' else 'rust',
+                  moved(block(-0.115, 0.115, 0.013, 0.006, 0.002, zo=0.030), M_rl))
+            for ci, cx in enumerate((-0.095, 0.0, 0.095)):
+                p.add('rail_clamp%d_%d' % (k, ci), 'body', c_mat,
+                      moved(block(cx - 0.016, cx + 0.016, 0.034, 0.012, 0.003, zo=0.014), M_rl))
+                for by in (-0.025, 0.025):
+                    rail_bolts.append(HB.rod(M_rl @ Vector((cx, by, 0.018)), M_rl @ Vector((cx, by, 0.034)), 0.0075, 6))
+        p.add('rail_bolts', 'body', 'steel', VS._join(rail_bolts))
         p.add('seam', 'body', 'steel', HB.rod((-0.54, r * 1.0 * math.cos(3.4), r * 1.0 * math.sin(3.4)), (0.38, r * 1.0 * math.cos(3.4), r * 1.0 * math.sin(3.4)), 0.009, 5))
         rv = [VS._stud((x, r * 1.01 * math.cos(3.25), r * 1.01 * math.sin(3.25)), (0, math.cos(3.25), math.sin(3.25)), 0.011) for x in [-0.5 + 0.09 * i for i in range(10)]]
         p.add('seamrivets', 'body', 'steel', VS._join(rv))
@@ -529,10 +687,11 @@ def _heg_drive(w, h, body_len, depth=None, cells=2):
 
 
 # ------------------------------------------------------------------------------------------------- Meridian Directorate torpedo (HT-C)
-# Issue 1943 run 2 (Ryan's pick: HT-C module stack): three crisp square chamfered naval warhead modules joined by beveled
-# module bands and lock latches, flush chamfered hull panels with fine blue-steel inlays, recessed cool blue-white guidance
-# and sensor strips, four-sided pyramidal nose seeker with a recessed light-blue lens, four straight cruciform stern vanes,
-# and one square two-cell rectangular blue-white drive. No rust, no warm light, no asymmetry.
+# Issue 1943 run 2 + finless vacuum pass (Ryan's pick: HT-C module stack): three crisp square chamfered naval warhead modules
+# joined by beveled module bands and lock latches, flush chamfered hull panels with fine blue-steel inlays, recessed cool
+# blue-white guidance and sensor strips, four-sided pyramidal nose seeker with a recessed light-blue lens, compact flush stern
+# attitude-control vernier thruster pods and recessed launch-tube guide-rail blocks around one square two-cell rectangular
+# blue-white drive (zero atmospheric tail fins). No rust, no warm light, no asymmetry.
 def hegemony_torpedo(variant='C'):
     p = Part('munition')
     hw, hh, ch = 0.205, 0.205, 0.052
@@ -577,9 +736,10 @@ def hegemony_torpedo(variant='C'):
         p.add('panels_y%d' % k, 'body', 'hpanel', block(x0, x1, hw + 0.008, hh * 0.66, 0.014))
         # recessed dark panel pocket frame on the aft and fore modules + polished blue-steel seam inlay along spine/belly
         if k != 1:
+            in_x0 = -0.86 if k == 0 else x0 + 0.03
             for s in (1, -1):
                 p.add('panels_inlay_z%d%d' % (k, s > 0), 'body', 'hinlay',
-                      block(x0 + 0.03, x1 - 0.03, 0.014, 0.004, 0.001, zo=s * (hh + 0.010)))
+                      block(in_x0, x1 - 0.03, 0.014, 0.004, 0.001, zo=s * (hh + 0.010)))
     # diagonal chamfer edge strakes along the middle and fore modules for crisp highlight separation at cam 26
     for k, (x0, x1) in enumerate(((-0.34, 0.09), (0.29, 0.50))):
         for sy in (1, -1):
@@ -636,12 +796,69 @@ def hegemony_torpedo(variant='C'):
         (1.135, octa(0.032, 0.032, 0.008)),
         (1.150, octa(0.018, 0.018, 0.005)),
     ]))
-    # four straight cruciform machined stern vanes with root fairings and leading/outer metal edges
+    # vacuum-authentic stern collar framing the 2-cell drive + 4 compact flush diagonal RCS vernier thruster pods +
+    # 4 recessed cardinal launch-tube guide-rail blocks (issue 1943 finless pass: zero aerodynamic tail fins)
+    p.add('stern_collar', 'body', 'htrim', prism([
+        (-1.044, octa(hw * 0.92, hh * 0.92, ch * 0.90)),
+        (-1.028, octa(hw + 0.012, hh + 0.012, ch + 0.004)),
+        (-0.985, octa(hw + 0.012, hh + 0.012, ch + 0.004)),
+        (-0.972, octa(hw + 0.002, hh + 0.002, ch + 0.001)),
+    ]))
+    p.add('stern_collar_seam', 'body', 'hgrey2',
+          block(-1.015, -0.998, hw + 0.016, hh + 0.016, ch + 0.005))
+    d_flat = (hw + hh - ch) * 0.7071
+    for a_i in range(4):
+        ang = a_i * math.pi / 2.0 + math.pi / 4.0
+        M_pod = _radial_M(-0.942, ang, d_flat - 0.004)
+        # compact chamfered RCS vernier pod housing hugging the diagonal chamfer well inside the module square envelope
+        p.add('vernier_pod%d' % a_i, 'body', 'htrim',
+              moved(prism([
+                  (-0.090, octa(0.026, 0.014, 0.005, zo=0.002)),
+                  (-0.072, octa(0.032, 0.020, 0.006, zo=0.006)),
+                  (0.068, octa(0.032, 0.020, 0.006, zo=0.006)),
+                  (0.088, octa(0.024, 0.013, 0.004, zo=0.002)),
+              ]), M_pod))
+        p.add('vernier_well%d' % a_i, 'body', 'hgrey2',
+              moved(block(-0.068, 0.056, 0.024, 0.006, 0.002, zo=0.022), M_pod))
+        p.add('vernier_inlay%d' % a_i, 'body', 'hinlay',
+              moved(block(-0.056, 0.048, 0.005, 0.0025, 0.001, zo=0.0285), M_pod))
+        # twin machined rectangular outward RCS thruster lips + deeply recessed dark bores
+        for ni, nx in enumerate((-0.036, 0.022)):
+            M_nz = M_pod @ Matrix.Translation((nx, 0.0, 0.023))
+            p.add('vernier_lip%d_%d' % (a_i, ni), 'body', 'hmetal',
+                  moved(_closed_frame_z(0.0, 0.012, _rect_xy(0.021, 0.018, 0.004), _rect_xy(0.014, 0.011, 0.002)), M_nz))
+            p.add('vernier_bore%d_%d' % (a_i, ni), 'body', 'dark',
+                  moved(block(-0.0145, 0.0145, 0.0115, 0.003, 0.001, zo=0.003), M_nz))
+        # flush aft-facing roll-stabilizer vernier lip nested at the pod's stern face around the 2-cell drive
+        M_af = M_pod @ Matrix.Translation((-0.088, 0.0, 0.008)) @ Matrix.Rotation(-math.pi / 2.0, 4, 'Y')
+        p.add('vernier_aft%d' % a_i, 'body', 'hmetal',
+              moved(_closed_frame_z(0.0, 0.011, _rect_xy(0.012, 0.016, 0.003), _rect_xy(0.007, 0.010, 0.0015)), M_af))
+        p.add('vernier_aft_bore%d' % a_i, 'body', 'dark',
+              moved(block(-0.0075, 0.0075, 0.0105, 0.0025, 0.001, zo=0.0025), M_af))
+    # four recessed launch-tube guide-rail blocks on the cardinal flats (strictly aft of side louvres and spine inlays)
     for a_i in range(4):
         ang = a_i * math.pi / 2.0
-        p.add('vane_root%d' % a_i, 'body', 'hgrey2', _fin(-1.02, -0.66, ang, 0.188, 0.026, 0.020, sweep=0.0))
-        p.add('vane%d' % a_i, 'body', 'htrim', _fin(-1.04, -0.68, ang, 0.196, 0.148, 0.012, sweep=0.0))
-        p.add('vane_cap%d' % a_i, 'body', 'hmetal', _fin(-1.05, -0.71, ang, 0.328, 0.018, 0.015, sweep=0.0))
+        M_rl = _radial_M(-0.958, ang, hw)
+        p.add('rail_well%d' % a_i, 'body', 'hgrey2',
+              moved(prism([
+                  (-0.068, octa(0.032, 0.008, 0.003, zo=0.002)),
+                  (-0.058, octa(0.036, 0.011, 0.004, zo=0.004)),
+                  (0.058, octa(0.036, 0.011, 0.004, zo=0.004)),
+                  (0.068, octa(0.032, 0.008, 0.003, zo=0.002)),
+              ]), M_rl))
+        p.add('rail_slot%d' % a_i, 'body', 'dark',
+              moved(block(-0.056, 0.056, 0.012, 0.004, 0.001, zo=0.012), M_rl))
+        for sy in (1, -1):
+            p.add('rail_bar%d_%d' % (a_i, sy > 0), 'body', 'hmetal',
+                  moved(prism([
+                      (-0.062, octa(0.007, 0.005, 0.002, yo=sy * 0.022, zo=0.012)),
+                      (-0.050, octa(0.009, 0.009, 0.003, yo=sy * 0.022, zo=0.016)),
+                      (0.050, octa(0.009, 0.009, 0.003, yo=sy * 0.022, zo=0.016)),
+                      (0.062, octa(0.007, 0.005, 0.002, yo=sy * 0.022, zo=0.012)),
+                  ]), M_rl))
+        for lx in (-0.044, 0.044):
+            p.add('rail_stop%d_%d' % (a_i, lx > 0), 'body', 'htrim',
+                  moved(block(lx - 0.009, lx + 0.009, 0.016, 0.006, 0.002, zo=0.015), M_rl))
     # watertight two-cell rectangular blue-white drive seated cleanly at the stern
     _put_part(p, _heg_drive(0.24, 0.24, 0.34, depth=0.22, cells=2), 'drive_', Matrix.Translation((X0 + 0.022, 0.0, 0.0)))
     return p
@@ -855,10 +1072,10 @@ def chorus_torpedo(variant='A'):
 
 
 # ------------------------------------------------------------------------------------------------- Eclipse torpedo (ET-A shade dart)
-# Issue 1943 run 2 (Ryan's pick: ET-A shade dart): sleek dark obsidian monolithic 8-sided dart with layered beveled shade
-# armour plates, four recessed faceted fin channels carrying swept obsidian fins and razor-thin violet channel accents, a
-# matte-black eclipse nose disc ringed by a thin cold-violet corona line, and a ringed eclipse bell. Strictly violet accents
-# ONLY (R372: never orange, gold, or green).
+# Issue 1943 run 2 + finless vacuum pass (Ryan's pick: ET-A shade dart): sleek dark obsidian monolithic 8-sided dart with
+# layered beveled shade armour plates, flush faceted obsidian stern attitude-vent collars and recessed violet vernier slits
+# hugging the body tightly (zero atmospheric tail fins), a matte-black eclipse nose disc ringed by a thin cold-violet corona
+# line, and a ringed eclipse bell. Strictly violet accents ONLY (R372: never orange, gold, or green).
 def _eclipse_drive(r_exit=0.185, body_len=0.28, seg=16):
     """watertight Eclipse ringed engine bell (gunv fluted bell, recessed matte-black shade disc, thin violet corona ring)"""
     p = Part('engine')
@@ -910,10 +1127,10 @@ def _eclipse_drive(r_exit=0.185, body_len=0.28, seg=16):
         r0, r1 = br * 0.97, rt + (r_exit - rt) * 0.65 ** 1.3 + t * 0.8
         V = [(x0, r0 * c - 0.012 * s, r0 * s + 0.012 * c), (x0, r0 * c + 0.012 * s, r0 * s - 0.012 * c),
              (x1, r1 * c + 0.012 * s, r1 * s - 0.012 * c), (x1, r1 * c - 0.012 * s, r1 * s + 0.012 * c),
-             (x0, (r0 + t * 1.3) * c - 0.012 * s, (r0 + t * 1.3) * s + 0.012 * c),
-             (x0, (r0 + t * 1.3) * c + 0.012 * s, (r0 + t * 1.3) * s - 0.012 * c),
-             (x1, (r1 + t * 0.85) * c + 0.012 * s, (r1 + t * 0.85) * s - 0.012 * c),
-             (x1, (r1 + t * 0.85) * c - 0.012 * s, (r1 + t * 0.85) * s + 0.012 * c)]
+             (x0, (r0 + t * 0.85) * c - 0.012 * s, (r0 + t * 0.85) * s + 0.012 * c),
+             (x0, (r0 + t * 0.85) * c + 0.012 * s, (r0 + t * 0.85) * s - 0.012 * c),
+             (x1, (r1 + t * 0.55) * c + 0.012 * s, (r1 + t * 0.55) * s - 0.012 * c),
+             (x1, (r1 + t * 0.55) * c - 0.012 * s, (r1 + t * 0.55) * s + 0.012 * c)]
         F = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
         p.add('vane%d' % i, 'mount', 'gunv', (V, F))
     return p
@@ -935,8 +1152,8 @@ def deathless_torpedo(variant='A'):
     courses = ((-0.74, -0.34, 'shade2'), (-0.30, 0.10, 'violet'), (0.14, 0.48, 'shade2'))
     for ci, (x0, x1, mat_c) in enumerate(courses):
         for k in range(8):
-            # aft course leaves the 4 diagonal flats (k = 1, 3, 5, 7) clean for the faceted fin channels
-            if ci == 0 and k % 2 == 1:
+            # aft course leaves the 4 diagonal flats (k = 0, 2, 4, 6 -> 45, 135, 225, 315 deg) clean for the flush recessed vernier slit channels
+            if ci == 0 and k % 2 == 0:
                 continue
             a = 2.0 * math.pi * (k + 0.5) / 8.0 + ph
             nv = Vector((0.0, math.cos(a), math.sin(a)))
@@ -965,24 +1182,63 @@ def deathless_torpedo(variant='A'):
         p.add('port_frame%d' % (s > 0), 'body', 'gunv', block(0.20, 0.42, 0.044, 0.010, 0.004, zo=s * (ap + 0.018)))
         p.add('port_glass%d' % (s > 0), 'body', 'esmoke', block(0.22, 0.40, 0.032, 0.007, 0.002, zo=s * (ap + 0.024)))
 
-    # 3. Four recessed faceted fin channels along the aft diagonals (45, 135, 225, 315 deg) with swept obsidian fins & violet hairlines
+    # 3. Flush faceted obsidian stern attitude-vent collar + 4 recessed violet vernier slit channels hugging the body tightly
+    # (issue 1943 finless pass: zero swept delta tail fins, zero overhang past the stern taper, strictly violet per R372)
+    p.add('collar_aft', 'body', 'mauve', revolve([
+        (-0.92, 0.214), (-0.895, 0.236), (-0.815, 0.258), (-0.775, 0.258),
+        (-0.760, 0.244), (-0.820, 0.240), (-0.920, 0.210),
+    ], 8, closed=True, phase=ph))
+    p.add('collar_aft_ring', 'body', 'gunv', revolve([
+        (-0.840, 0.240), (-0.835, 0.264), (-0.790, 0.264), (-0.785, 0.244),
+    ], 8, closed=True, phase=ph))
+    taper_slope = math.atan2(r_main - 0.190, (-0.82) - (X0 + 0.08))
+    r_taper_mid = 0.190 + (r_main - 0.190) * ((-0.935 - (X0 + 0.08)) / ((-0.82) - (X0 + 0.08)))
+    ap_taper_mid = r_taper_mid * math.cos(math.pi / 8.0)
     for k in range(4):
         ang = math.pi / 4.0 + k * math.pi / 2.0
-        nv = Vector((0.0, math.cos(ang), math.sin(ang)))
-        M_ch = Matrix.Translation(Vector((-0.64, 0.0, 0.0)) + nv * (ap + 0.004)) @ Matrix(((1.0, 0.0, 0.0), (0.0, nv.z, nv.y), (0.0, -nv.y, nv.z))).to_4x4()
-        # dark recessed channel floor
-        p.add('channel_floor%d' % k, 'body', 'dark', moved(block(-0.34, 0.34, 0.040, 0.008, 0.002, zo=0.002), M_ch))
-        # twin beveled obsidian shroud cheeks framing each faceted channel
+        # full-radius aft diagonal vernier louver channel (-0.77 to -0.35, strictly inside the full-diameter aft section)
+        M_ch = _radial_M(-0.56, ang, ap)
+        p.add('vernier_floor%d' % k, 'body', 'dark',
+              moved(block(-0.205, 0.205, 0.042, 0.007, 0.002, zo=0.001), M_ch))
         for sy in (1, -1):
-            p.add('channel_cheek%d_%d' % (k, sy > 0), 'body', 'gunv',
-                  moved(block(-0.34, 0.33, 0.017, 0.020, 0.006, yo=sy * 0.048, zo=0.012, taper=0.88), M_ch))
-        # razor-thin cold-violet hairline accent seated deep inside each faceted fin channel (pure violet, R372)
-        for sy in (1, -1):
-            p.add('channel_corona%d_%d' % (k, sy > 0), 'body', 'corona',
-                  moved(block(-0.28, 0.26, 0.0045, 0.006, 0.001, yo=sy * 0.024, zo=0.009), M_ch))
-        # sleek swept faceted obsidian dart fin rising cleanly out of the channel center
-        p.add('fin%d' % k, 'body', 'shade2', _fin(-0.94, -0.44, ang, ap + 0.004, 0.145, 0.011, sweep=0.68))
-        p.add('fin_edge%d' % k, 'body', 'violet', _fin(-0.95, -0.46, ang, ap + 0.142, 0.018, 0.014, sweep=0.68))
+            p.add('vernier_cheek%d_%d' % (k, sy > 0), 'body', 'gunv',
+                  moved(prism([
+                      (-0.215, octa(0.012, 0.008, 0.003, yo=sy * 0.044, zo=0.004)),
+                      (-0.190, octa(0.016, 0.014, 0.005, yo=sy * 0.046, zo=0.008)),
+                      (0.190, octa(0.016, 0.014, 0.005, yo=sy * 0.046, zo=0.008)),
+                      (0.215, octa(0.012, 0.008, 0.003, yo=sy * 0.044, zo=0.004)),
+                  ]), M_ch))
+        # three machined obsidian cross-baffle septa forming a 4-slit vacuum attitude-vent louver array
+        for si, sx in enumerate((-0.105, 0.0, 0.105)):
+            p.add('vernier_septa%d_%d' % (k, si), 'body', 'shade2',
+                  moved(block(sx - 0.012, sx + 0.012, 0.038, 0.007, 0.002, zo=0.012), M_ch))
+        # razor-thin cold-violet vernier slit seated deep inside the recessed channel (strictly violet, R372)
+        p.add('vernier_corona%d' % k, 'body', 'corona',
+              moved(block(-0.185, 0.185, 0.0085, 0.0035, 0.001, zo=0.0075), M_ch))
+        # flush faceted obsidian stern attitude-vent cowl hugging the tapered stern neck at exact slope angle
+        M_tv = _radial_M(-0.935, ang, ap_taper_mid - 0.002, pitch=-taper_slope)
+        p.add('stern_vent_hood%d' % k, 'body', 'gunv',
+              moved(prism([
+                  (-0.072, octa(0.032, 0.009, 0.004, zo=0.002)),
+                  (-0.056, octa(0.038, 0.014, 0.005, zo=0.005)),
+                  (0.058, octa(0.038, 0.014, 0.005, zo=0.005)),
+                  (0.074, octa(0.030, 0.008, 0.003, zo=0.002)),
+              ]), M_tv))
+        p.add('stern_vent_bore%d' % k, 'body', 'dark',
+              moved(block(-0.064, 0.034, 0.022, 0.006, 0.002, zo=0.012), M_tv))
+        p.add('stern_vent_slit%d' % k, 'body', 'corona',
+              moved(block(-0.054, 0.024, 0.0055, 0.0025, 0.001, zo=0.0165), M_tv))
+    # four subtle flush obsidian taper ribs on the cardinal flats anchoring the stern collar to the eclipse bell
+    for k in range(4):
+        ang = k * math.pi / 2.0
+        M_tr = _radial_M(-0.945, ang, ap_taper_mid - 0.003, pitch=-taper_slope)
+        p.add('stern_rib%d' % k, 'body', 'shade2',
+              moved(prism([
+                  (-0.075, octa(0.014, 0.005, 0.002, zo=0.001)),
+                  (-0.058, octa(0.018, 0.009, 0.003, zo=0.004)),
+                  (0.058, octa(0.018, 0.009, 0.003, zo=0.004)),
+                  (0.075, octa(0.014, 0.005, 0.002, zo=0.001)),
+              ]), M_tr))
 
     # 4. Signature eclipsed-sun nose: sleek monolithic dart cowl, radial ribs, recessed matte-black disc, razor-thin violet corona
     p.add('nose_cowl', 'body', 'mauve', revolve([
@@ -1185,8 +1441,9 @@ STACKS = {
 }
 # Ryan, Nov 20 (PC run 1379c): the Sunward torpedo read near black in game ("Brighten"). A torpedo is a few pixels on the board,
 # so dark hull finishes can take a gentle lift on the baked albedo (the ships keep theirs). 1.0 = the ship finish as baked.
-# The three Dec 2026 stacks (hegemony, chorus, eclipse) all carry AUTHORED_LOOK = True calibrated for battle light.
-LIFT = {'voidsworn': 2.3, 'corsair': 1.15, 'chorus': 1.0, 'hegemony': 1.0, 'deathless': 1.12}
+# All five faction stacks now carry AUTHORED_LOOK = True calibrated for battle light; dark finishes keep a modest torpedo
+# scale lift so small rounds read clearly on the board without washing out forged iron or obsidian.
+LIFT = {'voidsworn': 1.25, 'corsair': 1.15, 'chorus': 1.0, 'hegemony': 1.0, 'deathless': 1.12}
 KEEP = ('oath',)      # painted marks the stack has no zone for: kept as their own flat material (the frost-white oath band)
 SMOOTH = ('chorus_bolt', 'chorus_torp')
 RES = {'chorus_bolt': 1024, 'hegemony_torp': 512, 'chorus_torp': 512, 'deathless_torp': 512}
@@ -1596,8 +1853,23 @@ def main():
         json.dump([[nm, lab] for nm, _, lab in rows], open(os.path.join(out, 'rows.json'), 'w'))
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, 'munitions_review.blend'))
     else:
-        targets = only if only else list(MUNITIONS.keys())
-        new_bodies = {'hegemony_torp', 'chorus_torp', 'deathless_torp'}
+        if only:
+            targets = []
+            for tok in only:
+                if tok in MUNITIONS:
+                    if tok not in targets:
+                        targets.append(tok)
+                else:
+                    matched = [k for k, (fac_k, _, _) in MUNITIONS.items() if fac_k == tok]
+                    if not matched:
+                        raise KeyError('unknown --only munition or faction: %s' % tok)
+                    for m_k in matched:
+                        if m_k not in targets:
+                            targets.append(m_k)
+        else:
+            targets = list(MUNITIONS.keys())
+        watertight_bodies = {'hegemony_torp', 'chorus_torp', 'deathless_torp'}
+        lossless_bodies = {'voidsworn_torp', 'corsair_rockets', 'hegemony_torp', 'chorus_torp', 'deathless_torp'}
         tmp_paint = None
         if paint_root is None and os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(OUT_GAME)):
             tmp_paint = tempfile.mkdtemp(prefix='voidsworn_munitions_paint_')
@@ -1608,14 +1880,14 @@ def main():
                 bpy.ops.wm.read_factory_settings(use_empty=True)
                 v = PICK[code]
                 root = to_blender(bpy, fn(v), code)
-                if code in new_bodies:
+                if code in watertight_bodies:
                     audit_scene(bpy, root, code)
                 if mode != 'flat':
                     pdir = os.path.join(paint_root if paint_root else os.path.join(out, '_paint'), code)
                     paint(bpy, root, fac, code, pdir, res=RES.get(code, 512), cpu_only=cpu_only)
                 glb_path = os.path.join(out, code + '.glb')
-                _export_glb(bpy, root, glb_path, lossless=(code in new_bodies), fac=fac)
-                if code in new_bodies and mode != 'flat':
+                _export_glb(bpy, root, glb_path, lossless=(code in lossless_bodies), fac=fac)
+                if code in lossless_bodies and mode != 'flat':
                     audit_glb(glb_path, fac)
                 print('[munitions] wrote', code, v, flush=True)
         finally:
