@@ -38,7 +38,8 @@ CHORUS_ORGANS = ('organ', 'gut', 'gland', 'brood', 'vat', 'ganglion')
 THIN_KINDS = ('hemerg',)   # light strips the sheet builds as rooms: nothing to furnish
 # Open bays are opt-in by ship. Future machine or optical kits supply their
 # own layout; an unlisted faction never inherits Sunward crew spaces.
-OPEN_BAYS = {('voidsworn', 'voidsworn_S10'): 'VIGIL'}
+OPEN_BAYS = {('voidsworn', 'voidsworn_S10'): 'VIGIL',
+             ('voidsworn', 'voidsworn_V17'): 'BASTION'}
 
 
 class Mesh:
@@ -242,13 +243,14 @@ class Dresser:
         # plate joins against the frames, and leave the room mouths open.
         bays = max(1, math.ceil(d.x / (self.seg * 1.6)))
         dx = d.x / bays
+        open_top = ob.name in profile.get('open_top', ())
         for i in range(bays):
             x = lo.x + (i + 0.5) * dx
             reach = dx * 0.5 - min(t * 0.2, dx * 0.05)
             has_frame = i in (0, bays - 1) or i % 3 == 1
             head = lo.z + d.z * profile['hatch_height']
             if habitable:
-                for z in (lo.z + t, hi.z - t):
+                for z in ((lo.z + t,) if open_top else (lo.z + t, hi.z - t)):
                     member(panels, (x, c.y, z), (reach, d.y * 0.5 - t, t), self.seg)
                 for side in (-1, 1):
                     y = c.y + side * (d.y * 0.5 - 2 * t)
@@ -259,7 +261,14 @@ class Dresser:
                     else:
                         for z in (lo.z + 3 * t, hi.z - 3 * t):
                             member(panels, (x, y, z), (reach * 0.97, t * 0.92, 1.2 * t), self.seg)
-                if i % 2 == 0:
+                if open_top:
+                    # Recess a work light in the inboard sill facing up
+                    # through the peeled roof. Leave the hatch throat clear.
+                    side = -1 if c.y > 0 else 1
+                    y = c.y + side * (d.y * 0.5 - 2 * t)
+                    self.fixture(frames, lamps, (x, y, hi.z - 1.8 * t), (1, 0, 0), (0, 0, 1),
+                                 dx * 0.32, 2.0 * t, 1.25 * t)
+                elif i % 2 == 0:
                     z = head + 0.3 * t if has_frame else hi.z - 1.72 * t
                     self.fixture(frames, lamps, (x, c.y, z), (1, 0, 0), (0, 0, -1),
                                  min(dx * 0.37, 4.5 * t), 1.65 * t, 1.05 * t)

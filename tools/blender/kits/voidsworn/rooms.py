@@ -1,4 +1,4 @@
-"""INT-SUN, Vigil V16_37 only. Dimensions are fractions of each authored bay."""
+"""INT-SUN. Dimensions are fractions of each authored bay."""
 
 # The hull uses forged strakes and iron. Keep the same material family in
 # the rooms, with shadow between actual plates and warmth only at fixtures.
@@ -12,3 +12,8 @@ VIGIL = dict(
     open_kinds=frozenset(('bridge', 'crew', 'gallery', 'hold')),
     clear_passages=frozenset(('in_gun_deck_passage',)),
 )
+
+# The gun roof is the ceiling of Bastion's fire-control galleries. Its
+# removal exposes the galleries and the hoist well between them.
+BASTION = dict(VIGIL, clear_passages=frozenset(),
+               open_top=frozenset(('in_fire_control_port', 'in_fire_control_stbd')))

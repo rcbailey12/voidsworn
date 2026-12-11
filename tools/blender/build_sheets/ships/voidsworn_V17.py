@@ -1,5 +1,6 @@
 """Bastion V17_37-B Hammer, the Sunward battleship with ten flank guns."""
 
+import kit
 from voidsworn_capital import Capital
 
 CODE = 'voidsworn_V17'
@@ -8,7 +9,7 @@ KIT = 'voidsworn'
 FACTION = 'Sunward Crusade (voidsworn)'
 CLASS = 'Battleship'
 LENGTH = 21.0
-WRECK_SKIN_RATIO = 0.18 / LENGTH
+SKIN = 0.18
 BEAUTY = 'docs/ship_pipeline/build_sheets/voidsworn_V17/concept_beauty.png'
 GAME = 'data.js cathedral (Godot tables.json, Battleship)'
 
@@ -34,7 +35,10 @@ STATIONS = (
 
 
 def build(K):
-    ship = Capital(K, STATIONS, 0.18)
+    ship = Capital(K, STATIONS, SKIN)
+    # Stage 5 maps the Sunward diffuser and reactor emission onto these lenses.
+    for lens in ('vigil_lamp', 'vigil_core'):
+        kit.MATS[lens] = ((0.05, 0.044, 0.035), 0)
     ship.hull()
     armour = []
     for side, suffix in ((1, 'P'), (-1, 'S')):
@@ -109,22 +113,35 @@ def build(K):
     ship.inside_rooms(
         [
             ('lance_charge_racks', 'magazine', 13, 25, -0.39, 0.39, -0.25, 0.21),
-            ('fire_control', 'bridge', 31, 64, -0.53, 0.53, 0.38, 0.74),
+            # Two open galleries flank the hoists. Their floors replace
+            # the continuous upper slab and their lights stay below B3.
+            ('fire_control_port', 'bridge', 33, 64, 0.72, 1.56, 0.27, 0.61),
+            ('fire_control_stbd', 'bridge', 33, 64, -1.56, -0.72, 0.27, 0.61),
             ('gun_deck_hoist_fwd', 'machinery', 33, 48, -0.66, 0.66, -0.44, 0.32),
             ('gun_deck_hoist_aft', 'machinery', 49, 64, -0.66, 0.66, -0.44, 0.32),
-            ('magazine_port', 'magazine', 33, 64, 0.75, 1.58, -0.45, 0.32),
-            ('magazine_stbd', 'magazine', 33, 64, -1.58, -0.75, -0.45, 0.32),
+            ('magazine_port', 'magazine', 33, 64, 0.75, 1.58, -0.42, 0.19),
+            ('magazine_stbd', 'magazine', 33, 64, -1.58, -0.75, -0.42, 0.19),
             ('drive_feed', 'machinery', 70, 87, -0.58, 0.58, 0.31, 0.73),
             ('reactor', 'core', 70, 81, -0.96, 0.96, -0.77, 0.27),
             ('couplings', 'engroom', 82, 92, -1.41, 1.41, -0.48, 0.39),
         ],
-        [(f'frame_{s}', s, 0.24) for s in (17, 27, 30, 35.5, 41, 47, 53, 59, 65.6, 68.8, 80, 92)],
-        [('bow', 12, 27, -0.30, 0.42), ('fire_control', 30, 66, 0.37, 1.20),
-         ('gun_deck', 30, 66, -0.48, 1.32), ('drive_deck', 69, 93, -0.61, 1.11)],
+        [(f'frame_{s}', s, 0.24) for s in (17, 27, 30, 65.6, 68.8, 80, 92)],
+        [('bow', 12, 27, -0.30, 0.42), ('gun_deck', 30, 66, -0.48, 1.60),
+         ('drive_deck', 69, 93, -0.61, 1.11)],
     )
-    for ob in K.cin.objects:
-        if ob.type == 'MESH':
-            ob['wreck_skin_ratio'] = WRECK_SKIN_RATIO
+    # Open portal frames carry the galleries without dividing the machinery
+    # into solid slices. The cross ties sit above the hoists, below the roof.
+    for s in (33, 39.2, 45.4, 51.6, 57.8, 64):
+        x = ship.x(s)
+        for side in (-1, 1):
+            y = side * 0.69
+            K.box(f'in_bh_pier_{s}_{side}', x - 0.065, x + 0.065, y - 0.03, y + 0.03,
+                  -0.43, 0.45, 'frame', inside=True, ch=0.012)
+        K.box(f'in_bh_tie_{s}', x - 0.06, x + 0.06, -0.73, 0.73,
+              0.45, 0.54, 'frame', inside=True, ch=0.017)
+        K.inside.append(dict(kind='bulkhead', name=f'hoist_frame_{s}', x=x))
+    K.change('Twin fire-control galleries and an open hoist well below B3.',
+             'The gun roof lifts clear of the work lights, portal frames and lower machinery deck.')
     ship.transverse('B1', 28, 0.23, 'Stepped joint behind the lance buttress.')
     ship.transverse('B2', 67, 0.11, 'Curved aft magazine bulkhead.')
     ship.peel('B3', 31, 65, 0.67, 'Gun roof peels above the fixed casemates.')

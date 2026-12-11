@@ -1472,8 +1472,10 @@ func _authored(root: Node3D) -> void:
 				bb = AABB(xf * p, Vector3.ZERO) if k == 0 else bb.expand(xf * p)
 			machines.append({"name": str(m.get("name", "")), "kind": str(m.get("kind", "")), "box": bb})
 		authored = not seams.is_empty()
-		if authored and int(contract.get("interior_kit", 0)) == 3:
-			wreck_skin_ratio = clampf(float(contract.get("wreck_skin_ratio", 0.0)), 0.0, 0.03)
+		if authored and int(contract.get("interior_kit", 0)) >= 2:
+			var ratio = contract.get("wreck_skin_ratio")
+			if (ratio is float or ratio is int) and is_finite(ratio) and ratio > 0.0:
+				wreck_skin_ratio = clampf(ratio, 0.0, 0.03)
 		var labels := preload("res://fx/fx_destruct_labels.gd")
 		destruct_v2 = labels.read(contract, seams.size())
 		if not destruct_v2.is_empty():
