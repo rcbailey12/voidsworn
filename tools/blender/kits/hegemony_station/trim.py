@@ -446,7 +446,7 @@ class _StationGuard:
 # ---------------------------------------------------------------------------
 # Architectural sub-assembly builders (reusable across T2 and outpost)
 # ---------------------------------------------------------------------------
-def _make_recessed_gallery(center, u, v, n, width, height, depth=0.13, mullions=4, lit_zone='gallery_lit'):
+def _make_recessed_gallery(center, u, v, n, width, height, depth=0.13, mullions=4, split_panes=False):
     """Build a true 3D recessed illuminated observation gallery bay.
 
     Never a flat pasted strip:
@@ -455,7 +455,7 @@ def _make_recessed_gallery(center, u, v, n, width, height, depth=0.13, mullions=
       - Recessed dark shadow liner backing + inset warm-white lit pane set
         deep behind the frame lip.
       - Cantilevered brushed titanium-steel top brow canopy & beveled sill.
-      - Fine 3D vertical brushed-steel mullions standing proud of the inset pane.
+      - Dark vertical mullions and horizontal transoms ahead of the inset pane.
     """
     p = Vector(center)
     u = Vector(u).normalized()
@@ -479,12 +479,17 @@ def _make_recessed_gallery(center, u, v, n, width, height, depth=0.13, mullions=
     )))
 
     # 2. Recessed illuminated gallery pane (z: 0.021 .. 0.044, well behind frame lip).
-    pieces.append((lit_zone, _chamfer_box_bm(
-        p, u, v, n,
-        -hw + fr_w + 0.012, hw - fr_w - 0.012,
-        -hh + fr_h + 0.012, hh - fr_h - 0.012,
-        0.021, 0.044,
-    )))
+    inner_w = width - 2 * fr_w - 0.024
+    mw = min(0.028, inner_w / max(1, (mullions + 1) * 4.2))
+    pitch = inner_w / (mullions + 1)
+    # Emergency bays retain one closed lens per marker in the GLB contract.
+    for k in range(mullions + 1 if split_panes else 1):
+        left = -inner_w / 2 + k * pitch
+        right = left + pitch if split_panes else inner_w / 2
+        pieces.append(('blue' if split_panes else 'gallery_lit', _chamfer_box_bm(
+            p, u, v, n, left, right - CLEAR_SUB if split_panes else right,
+            -hh + fr_h + 0.012, hh - fr_h - 0.012, 0.021, 0.044,
+        )))
 
     # 3. Four chamfered gunmetal perimeter embrasure walls (z: 0 .. depth).
     # Top & bottom horizontal rails span full width; side jambs fit cleanly between.
@@ -515,31 +520,88 @@ def _make_recessed_gallery(center, u, v, n, width, height, depth=0.13, mullions=
         0.008, depth + 0.028, bev_u=0.018, bev_v=0.012, bev_frac=0.62,
     )))
 
-    # 5. Fine 3D vertical brushed-steel mullions + optional horizontal mid-transom.
-    inner_w = width - 2 * fr_w - 0.024
-    mw = min(0.028, inner_w / max(1, (mullions + 1) * 4.2))
+    # Dark mullions stand proud of the glazing, beneath the steel brow.
     for k in range(1, mullions + 1):
         mu = -inner_w * 0.5 + inner_w * (k / (mullions + 1))
-        pieces.append(('steel_trim', _chamfer_box_bm(
+        pieces.append(('gunmetal', _chamfer_box_bm(
             p, u, v, n,
             mu - mw * 0.5, mu + mw * 0.5,
             -hh + fr_h + CLEAR_SUB, hh - fr_h - CLEAR_SUB,
             0.048, depth * 0.90, bev_u=mw * 0.24, bev_v=0.004,
         )))
-    if height >= 0.40 and mullions >= 3:
+    if mullions:
         # Slender horizontal transom segments fitted cleanly between the vertical mullions.
         ty = hh * 0.14
-        th = 0.015
+        th = min(0.015, height * 0.045)
         edges_u = [-inner_w * 0.5] + [-inner_w * 0.5 + inner_w * (k / (mullions + 1)) for k in range(1, mullions + 1)] + [inner_w * 0.5]
         for k in range(len(edges_u) - 1):
             ua = edges_u[k] + (mw * 0.5 + CLEAR_SUB if k > 0 else CLEAR_SUB)
             ub = edges_u[k + 1] - (mw * 0.5 + CLEAR_SUB if k < len(edges_u) - 2 else CLEAR_SUB)
             if ub > ua + 0.02:
                 pieces.append(('gunmetal', _chamfer_box_bm(
-                    p, u, v, n, ua, ub, ty - th, ty + th, 0.048, depth * 0.72,
+                    p, u, v, n, ua, ub, ty - th, ty + th, 0.048, max(0.056, depth * 0.72),
                     bev_u=0.003, bev_v=0.003,
                 )))
     return pieces
+
+
+def _add_marker_bays(guard, drums, clusters, ring=None):
+    """Seat emergency panes on the nearest free wall bays, as complete assemblies."""
+    up = Vector((0, 0, 1))
+    for cluster in clusters:
+        count = cluster['count']
+        inner = cluster.get('kind') == 'equipment'
+        target = math.radians(cluster.get('angle', 155))
+        if 'deck' in cluster:
+            drum = drums[cluster['deck']]
+            radius = drum['radius'] + .081
+            z = drum['bottom'] + drum['height'] * .745
+            # Every pressure drum has 80 facade panels. Center on alternate seams.
+            angles = [TAU * i / 40 for i in range(40)]
+            columns = 5 if ring else 3
+            groups = [columns] * (count // columns)
+            height = .42
+        else:
+            radius = ring['inner'] - .135 if inner else ring['outer'] + .061
+            z = ring['bottom'] + 1.93
+            angles = []
+            for slot in range(ring['slots']):
+                a0, span = _ring_sector(ring, slot)
+                angles.extend(a0 + span * f for f in (.23, .5, .77))
+            groups = [5] * 4 if inner else [count - 8, 4, 4]
+            height = .49
+        if sum(groups) != count:
+            raise ValueError(f'Incomplete emergency bay grouping: {cluster}')
+        angles.sort(key=lambda a: _angle_diff(a, target))
+        for columns in groups:
+            width = columns * .21 + .19
+            for a in angles:
+                radial = Vector((math.cos(a), math.sin(a), 0))
+                n = -radial if inner else radial
+                center = radial * radius + up * z
+                parts = _make_recessed_gallery(center, up.cross(n), up, n, width, height,
+                                               depth=.115, mullions=columns - 1, split_panes=True)
+                if guard.try_add('emergency_lights', 'marker_bay', parts):
+                    angles.remove(a)
+                    break
+            else:
+                raise RuntimeError(f'No clear wall bay for {cluster}')
+
+    # Keep other trim out of the viewing cone. The frame and its own mullions
+    # are already checked for intersections by the atomic placement above.
+    for _, pane in guard.buckets['emergency_lights', 'blue']:
+        c = sum((v.co for v in pane.verts), Vector()) / len(pane.verts)
+        r = max((v.co - c).length for v in pane.verts)
+        n = Vector((c.x, c.y, 0)).normalized()
+        if ring and ring['inner'] - 1 < c.xy.length < ring['inner']:
+            n.negate()
+        guard.light_rays.append((c, r, _cone_dirs(n)))
+
+
+def _ring_sector(ring, slot):
+    start = ring['service_angle'] + ring['seized_offset'] + ring['gap_degrees'] * .5
+    step = (360 - ring['gap_degrees']) / ring['slots']
+    return math.radians(start + slot * step) + .018, math.radians(step) - .036
 
 
 def _make_louver_bank(center, u, v, n, width, height, depth=0.095, slats=6):
@@ -952,13 +1014,11 @@ def _add_primary_ring_trim(guard, D):
     r_in, r_out = r['inner'], r['outer']
     z_bot = r['bottom']
     z_top = z_bot + r['height']
-    start_deg = r['service_angle'] + r['seized_offset'] + r['gap_degrees'] * 0.5
 
     for i in range(r['slots']):
         mod = f'habitat_{i // 2 + 1}_slot_{i:02d}'
-        a0 = math.radians(start_deg + i * 320.0 / 11.0) + 0.018
-        a1 = math.radians(start_deg + (i + 1) * 320.0 / 11.0) - 0.018
-        span_a = a1 - a0
+        a0, span_a = _ring_sector(r, i)
+        a1 = a0 + span_a
 
         # A. Four raised flanged structural C-ribs per sector (outer, inner, underside keel).
         rib_fracs = (0.11, 0.35, 0.65, 0.89)
@@ -1522,7 +1582,7 @@ def _add_spire_towers_and_bridges_trim(guard, D):
 # ---------------------------------------------------------------------------
 # Public entry points for station_T2 and station_outpost
 # ---------------------------------------------------------------------------
-def apply_t2(root, move, baseline_objs, materials, D):
+def apply_t2(root, move, baseline_objs, materials, D, sculpt_trim=True):
     """Apply neutral 3D sculptural trim to station_T2 with zero-clash BVH verification."""
     bpy.context.view_layer.update()
     pts = [ob.matrix_world @ Vector(v) for ob in baseline_objs for v in ob.bound_box]
@@ -1541,6 +1601,9 @@ def apply_t2(root, move, baseline_objs, materials, D):
         breach_rays.append((orig, direction, 1.1))
 
     guard = _StationGuard(baseline_objs, move, lo, hi, breach_rays=breach_rays)
+    _add_marker_bays(guard, D.DRUMS, D.LIGHT_CLUSTERS, D.RING)
+    if not sculpt_trim:
+        return guard.emit(root, materials), guard.stats
     _add_core_observation_gallery(guard, D)
     _add_core_hub_trim(guard, D)
     _add_primary_ring_trim(guard, D)
@@ -1551,7 +1614,7 @@ def apply_t2(root, move, baseline_objs, materials, D):
     return trim_objs, guard.stats
 
 
-def apply_outpost(root, move, baseline_objs, materials, drums, arms, tower, breach):
+def apply_outpost(root, move, baseline_objs, materials, drums, arms, tower, breach, lights, sculpt_trim=True):
     """Apply matching neutral 3D sculptural trim to station_outpost."""
     bpy.context.view_layer.update()
     pts = [ob.matrix_world @ Vector(v) for ob in baseline_objs for v in ob.bound_box]
@@ -1570,6 +1633,10 @@ def apply_outpost(root, move, baseline_objs, materials, drums, arms, tower, brea
 
     guard = _StationGuard(baseline_objs, move, lo, hi, breach_rays=breach_rays)
     up = Vector((0.0, 0.0, 1.0))
+
+    _add_marker_bays(guard, drums, lights)
+    if not sculpt_trim:
+        return guard.emit(root, materials), guard.stats
 
     # Core drums: shoulder coamings, gussets, recessed observation galleries & conduit trenches.
     for i in range(len(drums) - 1):

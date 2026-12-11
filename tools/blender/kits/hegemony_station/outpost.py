@@ -7,7 +7,7 @@ teaching spot and the 1-hex station hole get a smaller outpost built from the sa
 Same Parts builders, stack materials and kit units as station_T2 (review.build), so the modules, joints, airlocks,
 pipes, towers and radiators match T2 piece for piece at the same detail size. Only the layout is its own: a short
 drum stack, two docking arms, one sensor tower on its bridge and two cold radiators, no bearing ring. Abandoned like
-T2: one breach, dead caps, a few blue emergency markers.
+T2: one breach, dead caps, a few framed emergency lights.
 
 CPU only:  python outpost.py -- --out DIR [--no-render]   (the pip bpy wheel, or blender -b -P outpost.py -- ...)
 Writes station_outpost_shape.json (bounds, footprint, triangles) and, unless --no-render, shape review renders.
@@ -15,7 +15,6 @@ Writes station_outpost_shape.json (bounds, footprint, triangles) and, unless --n
 import argparse
 import json
 import math
-import random
 import sys
 from pathlib import Path
 
@@ -158,22 +157,14 @@ def build(sculpt_trim=True, neutral_palette=True):
             @ Matrix.Rotation(a, 4, 'Z') @ Matrix.Rotation(math.pi / 2, 4, 'Y')
         p.thruster_quad()
         p.matrix = Matrix.Identity(4)
-    p.record('emergency_lights', 'lights', 'blue emergency markers in two clusters; dull battery strips', inside='module-local batteries')
-    rng = random.Random(1791)
-    for cl in LIGHTS:
-        d = DRUMS[cl['deck']]
-        for _ in range(cl['count']):
-            a = math.radians(cl['angle'] + rng.uniform(-9, 9))
-            z = d['bottom'] + d['height'] * (.69 + rng.uniform(0, .10))
-            rr = d['radius'] + .11
-            p.box((rr * math.cos(a), rr * math.sin(a), z), (.11, .17, .17), 'blue', rotation=a)
+    p.record('emergency_lights', 'lights', 'framed emergency bays and battery strips', inside='module-local batteries')
     for pos in BATTERIES:
         p.box(pos, (.55, .12, .10), 'battery')
     objs = p.finish(root, move)
-    if sculpt_trim:
-        trim_objs, trim_stats = station_trim.apply_outpost(root, move, objs, mats, DRUMS, ARMS, TOWER, BREACH)
-        objs.extend(trim_objs)
-        root['trim_stats_json'] = json.dumps(trim_stats)
+    trim_objs, trim_stats = station_trim.apply_outpost(
+        root, move, objs, mats, DRUMS, ARMS, TOWER, BREACH, LIGHTS, sculpt_trim)
+    objs.extend(trim_objs)
+    root['trim_stats_json'] = json.dumps(trim_stats)
     return root, move, objs, p.rows, p.details
 
 

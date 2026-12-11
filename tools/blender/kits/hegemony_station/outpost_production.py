@@ -85,7 +85,7 @@ def main():
         if zone in P.ZONE:
             ob.data.materials.clear()
             ob.data.materials.append(materials[P.ZONE[zone]])
-        elif zone in ('glazing', 'viewport'):
+        elif zone in ('glazing', 'viewport', 'gallery_lit'):
             window_counts.append(dict(module=ob['module'], zone=zone, **P.finish.assign_glazing(ob, glass)))
         elif zone == 'blue':
             ob.data.materials.clear()

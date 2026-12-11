@@ -17,7 +17,9 @@ Hard assertions verified in pure CPU Blender 4.5.14 (--threads 4):
      kit bounds, R247 uniform scale & span (69.28), 5 open core breach apertures,
      5 upright tower axes, 1 continuous T2_viewport glazing shell in exported GLB,
      exact 90*12 blue and 5*12 battery light triangles, and hardpoints/joints.
-  7. station_outpost trim watertightness, positive volume, zero BVH clash, and
+  7. Evaluated light islands have dark backing, projecting frame and mullions.
+     The base slate values and actual docking joint positions are pinned.
+  8. station_outpost trim watertightness, positive volume, zero BVH clash, and
      zero light occlusion with unchanged plan_reach and bounds.
 
 Run with:
@@ -134,6 +136,16 @@ def _audit_neutral_palette():
         'plate', 'plate2', 'trim', 'edge', 'frame', 'deck', 'liner',
         'rack', 'recess', 'steel_trim', 'steel_rib', 'gunmetal', 'trim_recess',
     )
+    slate = {
+        'plate': (.145, .150, .155), 'plate2': (.235, .240, .246),
+        'trim': (.072, .076, .080), 'edge': (.112, .116, .122),
+        'deck': (.068, .071, .075), 'frame': (.096, .100, .105),
+        'gunmetal': (.042, .045, .049), 'liner': (.016, .017, .019),
+        'rack': (.046, .048, .052), 'recess': (.013, .014, .016),
+        'trim_recess': (.011, .012, .014),
+    }
+    for z, rgb in slate.items():
+        assert stack.ZONES[z] == rgb, f'Dark hull value drifted: {z}'
     for z in neutral_metals:
         rgb = stack.ZONES[z]
         chroma = max(rgb) - min(rgb)
@@ -141,10 +153,112 @@ def _audit_neutral_palette():
     for z in ('blue', 'viewport', 'gallery_lit'):
         rgb = stack.ZONES[z]
         assert rgb[0] >= rgb[1] >= rgb[2] and rgb[2] >= 0.60, f'Expected warm-white neutral light {z}: {rgb}'
+        assert 0 < stack.NEUTRAL_EMIT[z][1] <= .72, f'Overbright window: {z}'
     for z in ('battery', 'dock_lamp'):
         rgb = stack.ZONES[z]
         assert rgb[0] > rgb[1] > rgb[2], f'Expected soft amber-neutral light {z}: {rgb}'
     print('PASS neutral palette audit (zero Sunward gold/brass, zero faction cyan bias)', flush=True)
+
+
+def _audit_windows(label, objs, deps):
+    """Inspect evaluated geometry in the pane's own axes, including inward-facing bays."""
+    frames = {}
+    counts = dict(blue=0, gallery_lit=0, viewport=0)
+    up = Vector((0, 0, 1))
+    for ob in objs:
+        module, zone = ob['module'], ob['zone']
+        shader = ob.active_material.node_tree.nodes.get('Principled BSDF')
+        if not shader or shader.inputs['Emission Strength'].default_value <= 0:
+            assert zone not in counts, f'{label}: unlit {ob.name}'
+            continue
+        assert zone in stack.NEUTRAL_EMIT, f'{label}: unexpected emissive mesh {ob.name}'
+        ev = ob.evaluated_get(deps)
+        bm = bmesh.new()
+        bm.from_mesh(ev.data)
+        bm.transform(ob.matrix_world)
+        for island in _split_islands(bm):
+            points = [v.co.copy() for v in island.verts]
+            center = sum(points, Vector()) / len(points)
+            where = f'{label} {ob.name} at {center}'
+            if zone == 'battery':
+                size = sorted(max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
+                assert size[2] > 3 * size[1], f'Expected a thin battery strip: {where}'
+            elif zone == 'dock_lamp':
+                # Amber beacons must sit on a metal bracket.
+                assert _frame_bvh(frames, objs, deps, module, ('gunmetal', 'steel_trim')).find_nearest(
+                    center, .035)[0] is not None, f'Bare beacon: {where}'
+            elif zone == 'viewport':
+                _audit_command_window(points, objs, deps)
+                counts[zone] += 1
+            else:
+                assert zone in ('blue', 'gallery_lit'), f'Unframed emitter: {where}'
+                frame = _frame_bvh(frames, objs, deps, module, ('gunmetal',))
+                island.normal_update()
+                face = max(island.faces, key=lambda f: f.calc_area())
+                n = face.normal.copy()
+                assert abs(n.z) < .001, f'Nonvertical glass: {where}'
+                # The thinnest axis must be behind the structural lip. Resolve its
+                # sign from the shadow liner behind each pane, even on arm flanks.
+                liner = _frame_bvh(frames, objs, deps, module, ('trim_recess',))
+                if liner.ray_cast(center, n, .02)[0] is not None:
+                    n.negate()
+                assert liner.ray_cast(center, -n, .02)[0] is not None, f'No backing: {where}'
+                u = up.cross(n).normalized()
+                w, h, d = (max((p - center).dot(axis) for p in points) for axis in (u, up, n))
+                assert d < min(w, h) * .25, f'Bare block: {where}'
+                front = center + n * (d + .008)
+
+                def bar(x, y, axis, reach):
+                    hit = frame.ray_cast(front + u * x + up * y, axis, reach)[0]
+                    assert hit is not None, f'Missing or shallow frame at ({x}, {y}): {where}'
+
+                # Both jambs (or adjacent mullions), head and sill extend past
+                # the glass. Trace just inside the pane to catch its two dividers.
+                for sign in (-1, 1):
+                    bar(sign * (w - .02), -.5 * h, sign * u, .045)
+                    bar(-w + .03, sign * h, sign * up, .03)
+                bar(-w + .03, -.5 * h, up, 1.35 * h)
+                if zone == 'gallery_lit':
+                    bar(-w + .03, -.5 * h, u, 2 * w - .06)
+                counts[zone] += 1
+            island.free()
+        bm.free()
+    assert counts['blue'] == (90 if label == 'station_T2' else 15), counts
+    assert counts['viewport'] == int(label == 'station_T2'), counts
+    assert counts['gallery_lit'] > 0, counts
+    return counts
+
+
+def _frame_bvh(cache, objs, deps, module, zones):
+    key = (module, zones)
+    if key not in cache:
+        parts = [o for o in objs if o['module'] == module and o['zone'] in zones]
+        assert parts, f'Missing {zones} on {module}'
+        cache[key] = _eval_bvh(parts, deps)[0]
+    return cache[key]
+
+
+def _audit_command_window(points, objs, deps):
+    """The single curved command pane has radial depth and a continuous outer reveal."""
+    parts = [o for o in objs if o['module'] == 'observation_window' and o['zone'] != 'viewport']
+    frame, _ = _eval_bvh(parts, deps)
+    radius = max(p.xy.length for p in points)
+    lo, hi = min(p.z for p in points), max(p.z for p in points)
+    start, end = min(math.atan2(p.y, p.x) for p in points), max(math.atan2(p.y, p.x) for p in points)
+
+    def check(angle, z):
+        n = Vector((math.cos(angle), math.sin(angle), 0))
+        origin = n * (radius + .5) + Vector((0, 0, z))
+        assert frame.ray_cast(origin, -n, .49)[0] is not None, 'Exposed curved command glazing'
+
+    for a in (start - .025, end + .025):
+        check(a, (lo + hi) / 2)
+    for k in range(10):
+        a = start + (end - start) * (k + .5) / 10
+        for z in (lo - .1, hi + .1, lo + .68 * (hi - lo)):
+            check(a, z)
+        if k:
+            check(start + (end - start) * k / 10, (lo + hi) / 2)
 
 
 def _audit_trim_geometry(label, base_objs, trim_objs, move_obj=None):
@@ -197,18 +311,22 @@ def _audit_trim_geometry(label, base_objs, trim_objs, move_obj=None):
 
     assert inter_overlaps == 0, f'{label}: {inter_overlaps} inter-island trim BVH overlaps'
 
-    # 3. Outward light visibility audit across every light island in base_objs.
+    windows = _audit_windows(label, base_objs + trim_objs, deps)
+    # Check all other trim against the blue panes. Their own housings are
+    # intentionally close and checked separately above. Batteries see all trim.
+    outside_bays, _ = _eval_bvh([o for o in trim_objs if o['module'] != 'emergency_lights'], deps)
     light_islands = []
-    for ob in base_objs:
+    for ob in base_objs + trim_objs:
         if ob.get('zone') in ('blue', 'battery'):
-            light_islands.extend(station_trim._extract_mesh_islands(ob, deps))
+            obstacles = outside_bays if ob['zone'] == 'blue' else trim_bvh
+            light_islands.extend((obstacles, *light) for light in station_trim._extract_mesh_islands(ob, deps))
     blocked_rays = 0
     near_hits = 0
-    for lc, lrad, ldir in light_islands:
-        if trim_bvh.find_nearest(lc, lrad + 0.14)[0] is not None:
+    for obstacles, lc, lrad, ldir in light_islands:
+        if obstacles.find_nearest(lc, lrad + 0.14)[0] is not None:
             near_hits += 1
         for rdir in station_trim._cone_dirs(ldir, 35.0):
-            if trim_bvh.ray_cast(lc + rdir * (lrad + 0.01), rdir, 6.0)[0] is not None:
+            if obstacles.ray_cast(lc + rdir * (lrad + 0.01), rdir, 6.0)[0] is not None:
                 blocked_rays += 1
     assert near_hits == 0 and blocked_rays == 0, (
         f'{label}: light obstruction detected (near={near_hits}, blocked_rays={blocked_rays})'
@@ -241,10 +359,28 @@ def _audit_trim_geometry(label, base_objs, trim_objs, move_obj=None):
         base_overlaps=len(base_overlaps),
         inter_trim_overlaps=inter_overlaps,
         motion_overlaps=motion_overlaps,
+        recessed_windows=windows,
         lights_checked=len(light_islands),
         light_near_violations=near_hits,
         light_blocked_rays=blocked_rays,
     )
+
+
+def _audit_docking(root, arms, details, collars):
+    joints = {o.name: o.location for o in root.children if o.name.startswith('joint_arm_')}
+    assert len(joints) == sum(a['modules'] for a in arms), 'Docking joint count drifted'
+    for i, arm in enumerate(arms, 1):
+        angle = math.radians(arm['angle'])
+        for j in range(arm['modules']):
+            r = arm['root'] + (arm['tip'] - arm['root']) * j / arm['modules']
+            expected = Vector((r * math.cos(angle), r * math.sin(angle), arm['z']))
+            key = f'joint_arm_{i}_{j}'
+            assert (joints[key] - expected).length < 1e-5, f'Moved docking joint {key}'
+    ports = [d for d in details if d['kind'] == 'docking_port']
+    for i in range(1, collars + 1):
+        assert sum(d['module'] == f'arm_{i}' for d in ports) == 12, f'Clamp loss on arm {i}'
+    assert len(ports) == 12 * collars, 'Unexpected docking clamp count'
+    return dict(joints=len(joints), clamps=len(ports))
 
 
 def _audit_t2_contract(baseline_path):
@@ -296,6 +432,8 @@ def _audit_t2_contract(baseline_path):
     # Full geometry, island volume, BVH overlap, motion sweep & light visibility audit.
     geo = _audit_trim_geometry('station_T2', base_objs, trim_objs, move_obj=move)
 
+    geo['docking'] = _audit_docking(root, baseline['arms'], details, 3)
+
     # Verify all 5 core damage breach apertures stay 100% open through combined shell + trim.
     deps = bpy.context.evaluated_depsgraph_get()
     trim_bvh, _ = _eval_bvh(trim_objs, deps)
@@ -319,6 +457,9 @@ def _audit_t2_contract(baseline_path):
         review.export(root, move, objs, out)
         glb_path = out / 'station_T2_review.glb'
         glb = station_check.glb_json(glb_path)
+
+        exported_root = next(n for n in glb['nodes'] if n.get('name') == D.CODE)
+        assert json.loads(exported_root['extras']['joints_json']) == joints, 'Exported joints changed'
 
         # Single unbroken T2_viewport glazing shell.
         comps = station_check.pane_components(glb_path, glb)
@@ -371,7 +512,7 @@ def _audit_outpost():
     base_bb = review.bounds(b_objs)
     base_reach = outpost.plan_extent(b_objs)
 
-    root, move, objs, _, _ = outpost.build(sculpt_trim=True, neutral_palette=True)
+    root, move, objs, _, details = outpost.build(sculpt_trim=True, neutral_palette=True)
     bpy.context.view_layer.update()
     after_bb = review.bounds(objs)
     after_reach = outpost.plan_extent(objs)
@@ -385,6 +526,7 @@ def _audit_outpost():
     trim_objs = [o for o in objs if o.get('is_sculpt_trim')]
     assert len(trim_objs) >= 12, f'Expected >=12 outpost trim objects, got {len(trim_objs)}'
     geo = _audit_trim_geometry('station_outpost', base_objs, trim_objs, move_obj=None)
+    geo['docking'] = _audit_docking(root, outpost.ARMS, details, 2)
     geo['plan_reach'] = round(after_reach, 4)
     print('PASS station_outpost trim selftest:', json.dumps(geo, indent=2), flush=True)
     return geo

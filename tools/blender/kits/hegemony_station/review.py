@@ -7,7 +7,6 @@ import argparse
 import json
 import math
 import os
-import random
 from pathlib import Path
 import sys
 import hashlib
@@ -362,24 +361,7 @@ def build(repair_loose=False, sculpt_trim=True, neutral_palette=True):
         old=p.matrix.copy(); p.matrix=Matrix.Translation(Vector((-12.4,-2.6,3.65))) @ Matrix.Rotation(-.95,4,'X')
         p.box((0,-.8,-.12),(2.7,1.8,.16),'edge')
         p.matrix=old
-    p.record('emergency_lights','lights','90 implant-blue markers in six scattered clusters; five dull battery strips',inside='module-local batteries')
-    rng=random.Random(373)
-    for cl in D.LIGHT_CLUSTERS:
-        for j in range(cl['count']):
-            # Jittered two-dimensional clusters, never a dotted running row.
-            if cl['kind']=='core':
-                a=math.radians(cl['angle']+rng.uniform(-8,8))
-                drum=D.DRUMS[cl['deck']]
-                z=drum['bottom']+drum['height']*(.69+rng.uniform(0,.10))
-                rr=drum['radius']+.11
-                p.box((rr*math.cos(a),rr*math.sin(a),z),(.11,.17,.17),'blue',rotation=a)
-            elif cl['kind']=='ring':
-                a=math.radians(cl['angle']+rng.uniform(-7,7))
-                rr=r['outer']+.10; z=r['bottom']+rng.uniform(.35,2.4)
-                p.box((rr*math.cos(a),rr*math.sin(a),z),(.11,.17,.17),'blue',rotation=a)
-            else:
-                a=math.radians(155+rng.uniform(-4,4)); rr=r['inner']-.10
-                p.box((rr*math.cos(a),rr*math.sin(a),r['bottom']+rng.uniform(.3,1.5)),(.12,.18,.14),'blue',rotation=a)
+    p.record('emergency_lights','lights','90 inset panes in framed emergency bays and five battery strips',inside='module-local batteries')
     for pos in D.BATTERIES: p.box(pos,(.65,.12,.10),'battery')
     objs=p.finish(root,move)
     # Passive animation only, with a separate transform preserved in the export.
@@ -395,10 +377,9 @@ def build(repair_loose=False, sculpt_trim=True, neutral_palette=True):
         for curve in move.animation_data.action.fcurves:
             for key in curve.keyframe_points: key.interpolation='LINEAR'
     bpy.context.scene.frame_set(1)
-    if sculpt_trim:
-        trim_objs, trim_stats = station_trim.apply_t2(root, move, objs, mats, D)
-        objs.extend(trim_objs)
-        root['trim_stats_json'] = json.dumps(trim_stats)
+    trim_objs, trim_stats = station_trim.apply_t2(root, move, objs, mats, D, sculpt_trim)
+    objs.extend(trim_objs)
+    root['trim_stats_json'] = json.dumps(trim_stats)
     return root,move,objs,p.rows,p.details
 
 

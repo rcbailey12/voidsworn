@@ -12,7 +12,7 @@ production.py / neutral_bake.py.
 """
 import bpy
 
-# Legacy preview palette kept for exact BEFORE comparisons (neutral=False).
+# Legacy preview palette for the original hull materials (neutral=False).
 LEGACY_ZONES = {
     'plate': (.30, .33, .35),
     'plate2': (.40, .43, .44),
@@ -80,7 +80,7 @@ NEUTRAL_PBR = {
 }
 
 NEUTRAL_EMIT = {
-    'blue': ((1.0, .90, .74), 1.35),
+    'blue': ((.96, .85, .66), .64),
     'battery': ((.96, .60, .22), 1.05),
     'viewport': ((.96, .85, .66), 0.68),
     'gallery_lit': ((.96, .85, .66), 0.72),
@@ -89,7 +89,7 @@ NEUTRAL_EMIT = {
 
 
 def materials(neutral=True):
-    palette = ZONES if neutral else LEGACY_ZONES
+    palette = ZONES if neutral else {**ZONES, **LEGACY_ZONES}
     mats = {}
     for zone, rgb in palette.items():
         m = bpy.data.materials.new('T2_' + zone)
