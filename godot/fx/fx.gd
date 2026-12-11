@@ -867,6 +867,15 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 		m.set_shader_parameter("plume_atlas", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_color.png"))
 	if code.contains("uniform sampler2D plume_thick"):
 		m.set_shader_parameter("plume_thick", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_thickness.png"))
+	# Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for faction running lights (SH.IDLE_MOTION).
+	if code.contains("uniform sampler2D lamp_atlas"):
+		m.set_shader_parameter("lamp_atlas", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_color.png"))
+	if code.contains("uniform sampler2D lamp_thick"):
+		m.set_shader_parameter("lamp_thick", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_thickness.png"))
+	if code.contains("uniform sampler2D heat_atlas"):
+		m.set_shader_parameter("heat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+	if code.contains("uniform sampler2D ring_atlas"):
+		m.set_shader_parameter("ring_atlas", load("res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_color.png"))
 	return m
 
 

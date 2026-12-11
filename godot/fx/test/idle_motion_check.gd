@@ -21,6 +21,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #    the kits export (read from cloud bakes of H10_23, V17_37, I16_11, D22_23), so every capital gets lamps > 0 but the
 #    Eclipse, which carry none by their kit rule (R233)
 const FX := preload("res://fx/fx.gd")
+const SH := preload("res://fx/fx_shaders.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const SV := preload("res://render/ship_view.gd")
 const FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
@@ -182,6 +183,7 @@ func _sway_checks() -> void:
 func _run() -> void:
 	_worst_window_checks()
 	_sway_checks()
+	_authored_lamp_shader_checks()
 	_lamp_material_checks()
 	_trim_nozzle_checks()
 	_sunward_3140_interaction_checks()
@@ -241,6 +243,12 @@ func _run() -> void:
 			var mi := (s._idle["node"] as Node3D).get_child(0) as MeshInstance3D
 			check(mi != null and mi.mesh.get_surface_count() == 1 and mi.get_parent().get_parent() == s._dmg_root,
 				"%s: one mesh in one draw call, under the damage root" % faction)
+			var imat := s._idle["mat"] as ShaderMaterial
+			var atlases_ok := imat != null
+			for uname in ["lamp_atlas", "lamp_thick", "heat_atlas", "ring_atlas"]:
+				var tex = imat.get_shader_parameter(uname) if imat != null else null
+				atlases_ok = atlases_ok and (tex is Texture2D) and String((tex as Texture2D).resource_path).begins_with("res://fx/atlases/")
+			check(atlases_ok, "%s: IDLE_MOTION material binds authored Cycles Texture2D atlases (RULEBOOK 6.9a)" % faction)
 			var colours := true
 			var on_ship := true
 			var kinds := true
@@ -390,6 +398,18 @@ func _run() -> void:
 	print("idle_motion_check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	OS.unset_environment("VS_IDLE_MOTION")
 	quit(1 if failures > 0 else 0)
+
+
+func _authored_lamp_shader_checks() -> void:
+	var code: String = SH.IDLE_MOTION
+	var frag_idx := code.find("void fragment()")
+	var frag := code.substr(frag_idx) if frag_idx >= 0 else code
+	var has_uniforms := true
+	for uname in ["lamp_atlas", "lamp_thick", "heat_atlas", "ring_atlas"]:
+		has_uniforms = has_uniforms and code.contains("uniform sampler2D " + uname) and frag.contains("idle_tile(" + uname + ",")
+	check(has_uniforms, "6.9a: SH.IDLE_MOTION declares and samples authored lamp_atlas, lamp_thick, heat_atlas and ring_atlas")
+	check(frag_idx > 0 and not frag.contains("exp(") and not frag.contains("fbm("),
+		"6.9a: SH.IDLE_MOTION fragment() has zero analytic exp() or procedural fbm() shape formulas")
 
 
 # 7. Issue 3157 run 6: each faction capital's lamp surfaces as its export names and marks them (tools/recipe/export7.py keeps

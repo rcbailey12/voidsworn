@@ -51,6 +51,13 @@ func _run() -> void:
 	_check(code.contains("vec3 v_deep =") and code.contains("float veins ="), "IDLE_MOTION implements the Eclipse violet null lamp and Chorus veined glow")
 	_check(not code.contains("pow((r -"), "IDLE_MOTION squares signed ring distances without undefined negative-base pow()")
 	_check(not code.contains("smoothstep(0.82, 0.35"), "IDLE_MOTION uses ascending smoothstep edges")
+	var frag_idx := code.find("void fragment()")
+	var frag := code.substr(frag_idx) if frag_idx >= 0 else code
+	for uname in ["lamp_atlas", "lamp_thick", "heat_atlas", "ring_atlas"]:
+		_check(code.contains("uniform sampler2D " + uname) and frag.contains("idle_tile(" + uname + ","),
+			"IDLE_MOTION samples authored atlas %s (RULEBOOK 6.9a)" % uname)
+	_check(frag_idx > 0 and not frag.contains("exp(") and not frag.contains("fbm("),
+		"IDLE_MOTION fragment() has zero analytic exp() or procedural fbm() shape formulas (RULEBOOK 6.9a)")
 
 	# 2. Explicit off override.
 	OS.set_environment("VS_IDLE_MOTION", "0")
@@ -90,6 +97,11 @@ func _run() -> void:
 		_check(particles == rows.size() * 2, "%s: batch packs %d layered quads for %d spots" % [fac, particles, rows.size()])
 		_check(mi != null and mi.mesh.get_surface_count() == 1, "%s: layered pieces draw in one draw call" % fac)
 		_check(mat != null and mat.shader.code == SH.IDLE_MOTION, "%s: uses shared SH.IDLE_MOTION shader" % fac)
+		var bound_ok := mat != null
+		for uname in ["lamp_atlas", "lamp_thick", "heat_atlas", "ring_atlas"]:
+			var tex = mat.get_shader_parameter(uname) if mat != null else null
+			bound_ok = bound_ok and (tex is Texture2D) and String((tex as Texture2D).resource_path).begins_with("res://fx/atlases/")
+		_check(bound_ok, "%s: binds authored Cycles Texture2D atlases on IDLE_MOTION material (RULEBOOK 6.9a)" % fac)
 		styles_seen[int(rows[0]["style"])] = true
 		var st := IDLE.stats(rows)
 		_check(st["max_i"] < FX.FLASH_I and st["min_life"] >= IDLE.MIN_LIFE and st["starts_per_s"] <= IDLE.MAX_STARTS_PER_S,

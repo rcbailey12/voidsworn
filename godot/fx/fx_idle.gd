@@ -20,6 +20,12 @@ extends RefCounted
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 
+# Issue 3157 (RULEBOOK 6.9a): signed-off RTX 5080 Cycles OPTIX atlases bound to SH.IDLE_MOTION.
+const LAMP_ATLAS_PATH := "res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_color.png"
+const LAMP_THICK_PATH := "res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_thickness.png"
+const HEAT_ATLAS_PATH := "res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"
+const RING_ATLAS_PATH := "res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_color.png"
+
 const KIND := 18                 # comfort class: soft lift, sin(pi t) envelope, never a peak
 const LAYERS_PER_SPOT := 2       # lamp core (layer 0) + its soft halo (layer 1), one pulse window
 const FLASH_I_LINE := 4.0        # fx.gd FLASH_I: the intensity a short sprite would have to reach to count as a flash
@@ -223,7 +229,7 @@ static func lamp_points(root: Node3D, meshes: Array, length: float, faction := "
 			out.append({"p": inv * pos, "n": Vector3.ZERO})
 	var cell := maxf(length * LAMP_CELL, 0.01)
 	for mi in meshes:
-		if not (mi is MeshInstance3D) or not is_instance_valid(mi) or not ((mi as MeshInstance3D).mesh is ArrayMesh):
+		if not is_instance_valid(mi) or not (mi is MeshInstance3D) or not ((mi as MeshInstance3D).mesh is ArrayMesh):
 			continue
 		var mesh := (mi as MeshInstance3D).mesh as ArrayMesh
 		var xf: Transform3D = inv * (mi as MeshInstance3D).global_transform
@@ -451,6 +457,10 @@ static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_
 	holder.name = "fx_idle"
 	parent.add_child(holder)
 	var material: ShaderMaterial = fx.mat(SH.IDLE_MOTION, 1)
+	material.set_shader_parameter("lamp_atlas", load(LAMP_ATLAS_PATH))
+	material.set_shader_parameter("lamp_thick", load(LAMP_THICK_PATH))
+	material.set_shader_parameter("heat_atlas", load(HEAT_ATLAS_PATH))
+	material.set_shader_parameter("ring_atlas", load(RING_ATLAS_PATH))
 	b.build(material, holder, "fx_idle_sprites")
 	return {"node": holder, "mat": material, "rows": r, "motion": String(motion_of(faction)["name"]),
 		"layers": LAYERS_PER_SPOT, "particles": b.particle_count}

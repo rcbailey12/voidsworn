@@ -773,7 +773,8 @@ void fragment() {
 
 # Issue 3157 (was 2048): faction running lights for ship idle motion (fx/fx_idle.gd), on by default (Ryan Dec 7 2026).
 # One draw call per ship: each lamp packs Layer 0 (hot core) and Layer 1 (soft halo),
-# aligned to the hull normal in view space, using a smooth sin(PI * t) comfort envelope (zero hard peak).
+# aligned to the hull normal in view space, sampled from authored RTX 5080 Cycles atlases (RULEBOOK 6.9a),
+# using a smooth sin(PI * t) comfort envelope (zero hard peak).
 # style: 0 Directorate strobe, 1 Sunward furnace beacon, 2 Hullbreaker work lamp,
 #        3 Glasswright prism glint, 4 Eclipse null lamp, 5 Chorus flank glow.
 const IDLE_MOTION := """
@@ -781,10 +782,25 @@ shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform float gate = 1.0;
+// Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for running-light cores, halos, beacons and rings.
+uniform sampler2D lamp_atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D lamp_thick : filter_linear, repeat_disable;
+uniform sampler2D heat_atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D ring_atlas : source_color, filter_linear, repeat_disable;
 varying vec2 vUv;
 varying vec4 vCol;
 varying vec4 vInfo;
 varying vec4 vStyle;
+vec4 idle_tile(sampler2D tex, vec2 tile, vec2 local_uv) {
+	if (local_uv.x < 0.0 || local_uv.x > 1.0 || local_uv.y < 0.0 || local_uv.y > 1.0) {
+		return vec4(0.0);
+	}
+	vec2 pad = clamp(local_uv, vec2(0.015), vec2(0.985));
+	return texture(tex, (tile + pad) * 0.25);
+}
+float idle_luma(vec4 c) {
+	return max(max(c.r, c.g), c.b) * c.a;
+}
 void vertex() {
 	vec4 a0 = CUSTOM0; vec4 a1 = CUSTOM1; vec4 a2 = CUSTOM2; vec4 a3 = CUSTOM3; vec4 a4 = vec4(UV, UV2);
 	float a = scene_t - a0.w;
@@ -838,44 +854,74 @@ void fragment() {
 	float env = sin(3.14159265 * t) * I;
 	float ang = atan(p.y, p.x);
 	vec3 add = vec3(0.0);
-	// Issue 3157: running lights. Layer 0 is the lamp's hot core, layer 1 its soft halo; each faction's lamp has its own
-	// shape so the lights read as that fleet's fittings, never as a glow cloud.
-	float core = exp(-r * r * 30.0);
-	float halo = exp(-r * r * 3.5);
+	// Issue 3157 (RULEBOOK 6.9a): running lights sampled from authored Cycles optical atlases. Layer 0 is the lamp's
+	// hot core, layer 1 its soft halo; each faction samples its own optical profile so the lights read as that fleet's
+	// fittings, never as an untextured analytic blob.
+	vec2 uv_core = p * 0.44 + 0.5;
+	vec4 core_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), uv_core);
+	vec4 core_t = idle_tile(lamp_thick, vec2(0.0, 0.0), uv_core);
+	float core = clamp(idle_luma(core_c) * 0.72 + core_t.r * core_c.a * 0.48, 0.0, 1.0);
+	vec2 uv_halo = p * 0.18 + 0.5;
+	vec4 halo_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), uv_halo);
+	vec4 halo_t = idle_tile(lamp_thick, vec2(1.0, 0.0), p * 0.24 + 0.5);
+	float halo = clamp(idle_luma(halo_c) * 0.70 + halo_t.b * halo_t.a * 0.30, 0.0, 1.0);
 	vec3 hot = mix(vCol.rgb, vec3(1.0), 0.55);
 	if (st == 0) {
-		// Meridian Directorate navigation strobe: a crisp white-blue point with a thin level glint.
-		float glint = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 2.2);
-		add = layer < 0.5 ? (hot * core * 1.3) * env : (vCol.rgb * (halo * 0.35 + glint * 0.6)) * env;
+		// Meridian Directorate navigation strobe: a crisp white-blue optical point with a thin level lens glint.
+		vec4 gl_c = idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 0.14, 0.5 + p.y * 1.45));
+		float glint = idle_luma(gl_c);
+		add = layer < 0.5 ? (hot * core * 1.3) * env : (vCol.rgb * (halo * 0.35 + glint * 0.65)) * env;
 	} else if (st == 1) {
-		// Sunward furnace beacon: a warm round lamp, the halo a little wider and amber.
+		// Sunward furnace beacon: warm round Cycles ember lamp from heat_atlas, amber optical halo.
+		vec2 uv_f = p * 0.32 + 0.5;
+		vec4 f0 = idle_tile(heat_atlas, vec2(0.0, 0.0), uv_f);
+		vec4 f1 = idle_tile(heat_atlas, vec2(1.0, 0.0), uv_f);
+		float fb = 0.5 + 0.5 * sin(scene_t * 1.4 + seed * 6.2831853);
+		vec4 fc = mix(f0, f1, fb);
+		float f_core = clamp(idle_luma(fc) * 0.85 + core * 0.35, 0.0, 1.0);
 		vec3 warm = mix(vCol.rgb, vec3(1.0, 0.86, 0.62), 0.5);
-		add = layer < 0.5 ? (warm * core * 1.25) * env : (vCol.rgb * halo * 0.45) * env;
+		add = layer < 0.5 ? (warm * f_core * 1.25) * env : (vCol.rgb * (halo * 0.40 + fc.a * 0.18)) * env;
 	} else if (st == 2) {
-		// Hullbreaker work lamp: rough, it sputters (a slow noise on its strength, never a hard flick).
-		float n = fbm(vec2(scene_t * 2.2 + seed * 17.0, seed * 3.0));
-		float sp = 0.55 + 0.6 * n;
-		add = layer < 0.5 ? (hot * core * 1.2 * sp) * env : (vCol.rgb * halo * 0.4 * sp) * env;
+		// Hullbreaker work lamp: rough sputtering lamp cycling across irregular baked heat_atlas frames.
+		vec2 uv_w = p * 0.30 + 0.5;
+		float sp_ph = fract(scene_t * 0.42 + seed * 3.17) * 4.0;
+		float fi0 = floor(sp_ph);
+		float fi1 = mod(fi0 + 1.0, 4.0);
+		vec4 w0 = idle_tile(heat_atlas, vec2(fi0, 1.0), uv_w);
+		vec4 w1 = idle_tile(heat_atlas, vec2(fi1, 1.0), uv_w);
+		vec4 wc = mix(w0, w1, fract(sp_ph));
+		float sp = 0.62 + 0.52 * idle_luma(idle_tile(heat_atlas, vec2(fi0, 2.0), vec2(0.5 + 0.12 * sin(scene_t * 1.9 + seed * 9.0), 0.5)));
+		float w_core = clamp(idle_luma(wc) * 0.78 + core * 0.40, 0.0, 1.0);
+		add = layer < 0.5 ? (hot * w_core * 1.2 * sp) * env : (vCol.rgb * (halo * 0.36 + wc.a * 0.14) * sp) * env;
 	} else if (st == 3) {
-		// Glasswright prism glint: a small four-point star, pale rainbow halo.
-		float s4 = exp(-abs(p.x) * 20.0) * exp(-abs(p.y) * 3.2) + exp(-abs(p.y) * 20.0) * exp(-abs(p.x) * 3.2);
+		// Glasswright prism glint: four-point crossed optical diffraction star from lamp_atlas, pale rainbow halo.
+		float sx = idle_luma(idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 0.18, 0.5 + p.y * 1.25)));
+		float sy = idle_luma(idle_tile(lamp_atlas, vec2(0.0, 0.0), vec2(0.5 + p.x * 1.25, 0.5 + p.y * 0.18)));
+		float s4 = clamp(sx + sy, 0.0, 1.2);
 		float hue = fract(ang / 6.2831853 + r * 0.6 + seed);
 		vec3 prism = clamp(abs(fract(hue + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
 		vec3 pale = mix(vCol.rgb, mix(vec3(0.95), prism, 0.42), 0.5);
-		add = layer < 0.5 ? (hot * (core * 1.1 + s4 * 0.8)) * env : (pale * halo * 0.4) * env;
+		add = layer < 0.5 ? (hot * (core * 1.1 + s4 * 0.75)) * env : (pale * halo * 0.42) * env;
 	} else if (st == 4) {
-		// Eclipse null lamp (R372 all violet): a dim violet point inside a thin dark-violet ring.
+		// Eclipse null lamp (R372 all violet): a dim violet optical point inside a thin dark-violet baked ring.
 		vec3 v_deep = vec3(vCol.r * 0.72, vCol.g * 0.45, max(vCol.b, vCol.r * 1.15));
 		vec3 v_pale = mix(vCol.rgb, vec3(0.86, 0.74, 1.0), 0.45);
-		float rde = (r - 0.42) / 0.12;
-		float ring = exp(-rde * rde);
-		add = layer < 0.5 ? (v_pale * core * 1.1) * env : (v_deep * (ring * 0.55 + halo * 0.15)) * env;
+		vec2 uv_ring = p * 0.36 + 0.5;
+		vec4 r0 = idle_tile(ring_atlas, vec2(1.0, 1.0), uv_ring);
+		vec4 r1 = idle_tile(ring_atlas, vec2(2.0, 1.0), uv_ring);
+		float ring = idle_luma(mix(r0, r1, t * 0.65));
+		add = layer < 0.5 ? (v_pale * core * 1.1) * env : (v_deep * (ring * 0.62 + halo * 0.15)) * env;
 	} else {
-		// Chorus flank glow: a soft living lamp, no white-hot core, the halo veined (no metal glint).
-		float vein_n = 1.0 - abs(fbm(p * 4.2 + vec2(seed * 13.0, -t * 0.6)) * 2.0 - 1.0);
-		float veins = pow(clamp(vein_n, 0.0, 1.0), 5.0) * (1.0 - smoothstep(0.35, 0.95, r));
-		float soft = exp(-r * r * 12.0);
-		add = layer < 0.5 ? (vCol.rgb * soft * 1.1) * env : (vCol.rgb * (halo * 0.3 + veins * 0.5)) * env;
+		// Chorus flank glow: a soft living lamp (no white-hot core), the halo veined from baked organic filaments.
+		float ca = cos(seed * 6.2831853 + t * 0.35);
+		float sa = sin(seed * 6.2831853 + t * 0.35);
+		vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+		vec2 uv_v = rp * 0.34 + 0.5;
+		vec4 v0 = idle_tile(lamp_atlas, vec2(0.0, 2.0), uv_v);
+		vec4 v1 = idle_tile(lamp_atlas, vec2(1.0, 2.0), uv_v);
+		float veins = clamp(idle_luma(mix(v0, v1, t)), 0.0, 1.0);
+		float soft = idle_luma(idle_tile(lamp_atlas, vec2(1.0, 0.0), p * 0.26 + 0.5));
+		add = layer < 0.5 ? (vCol.rgb * soft * 1.1) * env : (vCol.rgb * (halo * 0.28 + veins * 0.58)) * env;
 	}
 	float win = 1.0 - r * r;
 	add *= win * win;

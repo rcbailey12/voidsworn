@@ -9,6 +9,7 @@ extends SceneTree
 #   faction's display name on it), saved with a .provenance.json sidecar. Each frame is 640x360, so a sheet is 1280x720.
 # The flag is read when a ship is added, so this script flips VS_IDLE_MOTION between rounds. Output stays outside the checkout.
 const FX := preload("res://fx/fx.gd")
+const POOLS := preload("res://fx/fx_pool.gd")
 const SV := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
 const PG := preload("res://render/placeholder_guard.gd")
@@ -17,6 +18,10 @@ const PP := preload("res://tools/picture_provenance.gd")
 const FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
 const SHOW := {"hegemony": "Meridian Directorate (Navy)", "voidsworn": "Sunward Crusade", "corsair": "Ashfall Hullbreakers",
 	"ithar": "Glasswrights", "deathless": "Eclipse", "chorus": "Chorus"}
+const STEP := 1.0 / 60.0
+const WARMUP_FRAMES := 90
+const TIMED_FRAMES := 240
+const ROUND_SEED := 1685
 var vp: SubViewport
 var world: Node3D
 var cam: Camera3D
@@ -40,6 +45,40 @@ static func _has_a4_hull(fac: String, cls: String) -> bool:
 	return not code.is_empty() and SV.manifest().get("ships", {}).has(code)
 
 
+# Reset RNG, FX clock, and any emitted ring-pool slots identically before each round so off1/off2 and on1/on2
+# simulate the exact same deterministic interval without dropping warm GPU shaders.
+func _reset_round() -> void:
+	seed(ROUND_SEED)
+	fx.reset_encounter()
+	fx.now = 0.0
+	fx.dt = 0.0
+	fx.step_count = 0
+	fx.rng.seed = ROUND_SEED
+	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
+	var dead_slot := POOLS.pack(Vector4(0.0, 0.0, 0.0, 1e9), Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO)
+	for k in fx.pools:
+		if k == "plate":
+			continue
+		var p = fx.pools[k]
+		if p.emitted > 0 or p.n_pending > 0:
+			var count: int = mini(p.emitted, p.cap)
+			var clear_buf: PackedFloat32Array = POOLS.repeat_f(dead_slot, count * p.vpp)
+			RenderingServer.mesh_surface_update_attribute_region(p.rid, 0, 0, clear_buf.to_byte_array())
+			p.head = 0
+			p.start = 0
+			p.n_pending = 0
+			p.pending = PackedFloat32Array()
+			p.emitted = 0
+
+
+# Advance FX and every ShipView on the exact same fixed manual clock step (zero wall-clock delta drift).
+func _step_sim(ships: Array, dt: float) -> void:
+	fx.step(dt)
+	for s in ships:
+		if is_instance_valid(s.root):
+			s.root._process(dt)
+
+
 func _run() -> void:
 	out = OS.get_environment("IDLE_OUT")
 	if out == "":
@@ -51,7 +90,7 @@ func _run() -> void:
 		SV.manifest_path = custom_manifest
 		SV._manifest = null
 	DirAccess.make_dir_recursive_absolute(out)
-	seed(1685)
+	seed(ROUND_SEED)
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	vp = SubViewport.new()
@@ -82,7 +121,7 @@ func _run() -> void:
 	fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
-	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 1685})
+	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": ROUND_SEED})
 	var ok: bool = (await _sheets()) if sheets else (await _fleet())
 	OS.set_environment("VS_IDLE_MOTION", "")
 	fx.release()
@@ -100,6 +139,7 @@ func _run() -> void:
 func _ship(sid: String, fac: String, cls: String, size: float, pos: Vector3, strict := true):
 	var sv := SV.new()
 	world.add_child(sv)
+	sv.set_process(false)
 	sv.setup({"id": sid, "fac": fac, "cls": cls, "facing": 0}, pos)
 	if not sv.a4:
 		world.remove_child(sv)
@@ -107,6 +147,13 @@ func _ship(sid: String, fac: String, cls: String, size: float, pos: Vector3, str
 		if strict:
 			push_error("Real A4 hull missing: " + sid)
 		return null
+	# Keep ShipView motion strictly on the manual fx clock so sway, trims and lamps advance in lockstep.
+	sv.set_process(false)
+	sv.fx_clock = fx
+	sv.bob_seed = float(posmod(hash("bob|" + sid), 10000)) / 1000.0
+	sv._bob_time = float(fx.now)
+	sv._idle_time = 0.0
+	sv._motion_fx_step = fx.step_count
 	sv.fx_engines = true
 	sv.set_fallback_drive(0.0)
 	fx.add_ship(sid, sv, {"faction": fac, "cls": cls, "size": size, "meshes": sv.meshes, "shielded": false})
@@ -122,12 +169,14 @@ func _clear(ships: Array) -> void:
 
 func _round(on: bool, tag: String) -> Dictionary:
 	OS.set_environment("VS_IDLE_MOTION", "1" if on else "0")
+	_reset_round()
 	var ships: Array = []
 	var stand_ins: Array = []   # FRAMES3157 Dec 8: some factions have no Carrier (e.g. hegemony/deathless); pick their next real class
 	for i in 20:
 		var fac: String = FACS[i % FACS.size()]
 		var cls := "Frigate" if i < 10 else ("Cruiser" if i < 16 else "Carrier")
-		var sid := "%s_%d" % [tag, i]
+		# Round-independent deterministic ID so ID-seeded lamp phases, sway seeds and jet RNG repeat across rounds.
+		var sid := "fleet_%d" % i
 		var pos := Vector3((i % 5 - 2) * 29, 0, (i / 5 - 1.5) * 24)
 		var cands := [cls, "Battleship", "Tomb-ark", "Cruiser", "Frigate"] if cls == "Carrier" else [cls, "Cruiser", "Frigate"]
 		var s = null
@@ -149,17 +198,40 @@ func _round(on: bool, tag: String) -> Dictionary:
 	if not stand_ins.is_empty():
 		print("IDLE_FLEET %s stand-ins: %s" % [tag, ", ".join(PackedStringArray(stand_ins))])
 	cam.look_at_from_position(Vector3(0, 115, 125), Vector3.ZERO)
-	for i in 90:
-		fx.step(1.0 / 60.0)
+	for i in WARMUP_FRAMES:
+		_step_sim(ships, STEP)
 		await _next_frame()
 	fx.prof_take()
+	var rest_bases: Array[Basis] = []
+	var trims_before := 0
+	var ship_sway_dist: PackedFloat32Array = PackedFloat32Array()
+	var ship_sway_rot: PackedFloat32Array = PackedFloat32Array()
+	ship_sway_dist.resize(ships.size())
+	ship_sway_rot.resize(ships.size())
+	for idx in ships.size():
+		var sv = ships[idx].root
+		rest_bases.append((sv.hull_pivot.global_transform.basis * sv._rest_xf().basis * sv.hull_basis).orthonormalized())
+		trims_before += int(sv.trim_jets)
 	var times: Array = []
 	var cpu: Array = []
 	var prev := Time.get_ticks_usec()
-	for i in 240:
+	for i in TIMED_FRAMES:
 		var t := Time.get_ticks_usec()
-		fx.step(1.0 / 60.0)
+		_step_sim(ships, STEP)
 		cpu.append((Time.get_ticks_usec() - t) / 1000.0)
+		for idx in ships.size():
+			var sv = ships[idx].root
+			var tt: float = float(sv._bob_time)
+			var base_bob := Vector3(sin(tt * 0.21 + sv.bob_seed * 1.7) * 0.14, sin(tt * 0.6 + sv.bob_seed) * 0.25,
+				sin(tt * 0.17 + sv.bob_seed * 2.3) * 0.12)
+			var base_origin: Vector3 = sv.hull_pivot.to_global(sv._rest_xf() * (sv.hull_base + base_bob + sv._guard_local_offset))
+			var sd: float = sv.hull.global_transform.origin.distance_to(base_origin)
+			var rel: Basis = rest_bases[idx].inverse() * sv.hull.global_transform.basis.orthonormalized()
+			var rd: float = rad_to_deg(rel.get_rotation_quaternion().get_angle())
+			if sd > ship_sway_dist[idx]:
+				ship_sway_dist[idx] = sd
+			if rd > ship_sway_rot[idx]:
+				ship_sway_rot[idx] = rd
 		await _next_frame()
 		var stamp := Time.get_ticks_usec()
 		times.append((stamp - prev) / 1000.0)
@@ -171,15 +243,34 @@ func _round(on: bool, tag: String) -> Dictionary:
 	cpu.sort()
 	var built := 0
 	var swaying := 0
+	var sway_moved_ships := 0
+	var max_sway_dist := 0.0
+	var max_sway_rot_deg := 0.0
+	var trim_jets_fired := 0
+	var trim_jets_asked := 0
 	var sprites := 0
-	for s in ships:
-		if is_instance_valid(s.root) and s.root.get("idle_sway") == true:
-			swaying += 1
+	for idx in ships.size():
+		var s = ships[idx]
+		if is_instance_valid(s.root):
+			if s.root.get("idle_sway") == true:
+				swaying += 1
+			trim_jets_fired += int(s.root.trim_jets)
+			trim_jets_asked += int(s.root.trim_asked)
+			var sd := ship_sway_dist[idx]
+			var rd := ship_sway_rot[idx]
+			if sd > 0.01 and rd > 0.01:
+				sway_moved_ships += 1
+			max_sway_dist = maxf(max_sway_dist, sd)
+			max_sway_rot_deg = maxf(max_sway_rot_deg, rd)
 		if not s._idle.is_empty():
 			built += 1
 			sprites += (s._idle["rows"] as Array).size()
 	var row := {"idle": on, "avg_ms": total / times.size(), "p99_ms": times[237], "fx_cpu_p99_ms": cpu[237],
-		"ships_with_motion": built, "ships_with_sway": swaying, "sprites": sprites, "stand_ins": stand_ins, "prof": fx.prof_take()}
+		"ships_with_motion": built, "ships_with_sway": swaying, "sway_moved_ships": sway_moved_ships,
+		"max_sway_dist": snappedf(max_sway_dist, 0.0001), "max_sway_rot_deg": snappedf(max_sway_rot_deg, 0.0001),
+		"trim_jets_fired": trim_jets_fired, "timed_trim_jets_fired": trim_jets_fired - trims_before,
+		"trim_jets_asked": trim_jets_asked, "sprites": sprites, "stand_ins": stand_ins,
+		"sim_dt": STEP, "warmup_frames": WARMUP_FRAMES, "timed_frames": TIMED_FRAMES, "prof": fx.prof_take()}
 	print("IDLE_FLEET %s %s" % [tag, JSON.stringify(row)])
 	if PG.stop_if_any():
 		_clear(ships)
@@ -215,6 +306,7 @@ func _sheets() -> bool:
 	for fac in FACS:
 		if only != "" and not fac in only.split(","):
 			continue
+		_reset_round()
 		var s = _ship("sheet_" + fac, fac, "Cruiser", 0.8, Vector3.ZERO)
 		if s == null:
 			return false
@@ -228,7 +320,8 @@ func _sheets() -> bool:
 		var center: Vector3 = s.to_world(s.hull.c)
 		var dist: float = s.hull.L * 1.3
 		cam.look_at_from_position(center + Vector3(0.25, 0.8, 0.6).normalized() * dist, center)
-		fx.step(0.5)
+		for _st in 30:
+			_step_sim([s], STEP)
 		for k in 4:
 			# four frames a second apart: the first at the start of the motion, so the sheet shows it swelling and fading
 			label.text = "%s: %s (%s)  t = %d s" % [SHOW[fac], m["label"], m["name"], k]
@@ -238,7 +331,8 @@ func _sheets() -> bool:
 				var img: Image = vp.get_texture().get_image()
 				img.convert(Image.FORMAT_RGBA8)
 				sheet.blit_rect(img, Rect2i(0, 0, 640, 360), Vector2i((k % 2) * 640, (k / 2) * 360))
-			fx.step(1.0)
+			for _st in 60:
+				_step_sim([s], STEP)
 		if PG.stop_if_any():
 			label.queue_free()
 			fx.remove_ship("sheet_" + fac)
