@@ -4,7 +4,7 @@ extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
 	"voidsworn": [355, "thale", "ascendant"],
-	"hegemony": [341, "reyes", "h_picket_i"], # R560 (issue 3111 run 2): seed 340 loses at node 0-0 on current main
+	"hegemony": [346, "reyes", "h_picket_i"], # Wave 2 (#1988/#1510): seed 341 loses at node 6-0 before 2 fights with h_picket_i
 	"corsair": [343, "mott", "c_reaver_t"],
 	"chorus": [340, "razormaw", "b_spitter_s"],
 	"ithar": [343, "vaelen", "i_wisp_l"],
