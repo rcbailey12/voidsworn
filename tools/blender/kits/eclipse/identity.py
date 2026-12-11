@@ -54,8 +54,32 @@ TRIM_SPECS = {
 }
 
 
+def _glow_preview_specs():
+    """R372 violet-only unbaked preview emitter specs sourced from eclipse/stack.py faction_look().
+
+    Overrides build_sheets/kit.py's legacy green preview MATS in bpy.data.materials while keeping exact
+    material names ('corona', 'lens', 'ecore') so Stage 5 paint-stack routing stays 100% identical.
+    """
+    rim = (0.60, 0.30, 1.00)
+    dmg = (0.72, 0.50, 1.00)
+    try:
+        from eclipse import stack as _estack
+        fl = _estack.faction_look() or {}
+        if fl.get('death', {}).get('rim'):
+            rim = tuple(float(c) for c in fl['death']['rim'][:3])
+        if fl.get('damage_glow'):
+            dmg = tuple(float(c) for c in fl['damage_glow'][:3])
+    except Exception:
+        pass
+    return {
+        'corona': dict(rgb=rim, em=0.7, rough=0.25),
+        'lens':   dict(rgb=(0.58, 0.22, 1.00), em=1.2, rough=0.14),
+        'ecore':  dict(rgb=dmg, em=1.4, rough=0.20),
+    }
+
+
 def ensure_materials():
-    """Ensure Eclipse trim review materials (esmoke, etrim, eobs) exist in bpy.data.materials without touching kit.py."""
+    """Ensure Eclipse trim and R372 violet emitter preview materials exist in bpy.data.materials without touching kit.py."""
     mats = {}
     for name, spec in TRIM_SPECS.items():
         m = bpy.data.materials.get(name)
@@ -67,6 +91,21 @@ def ensure_materials():
             b.inputs['Base Color'].default_value = (*spec['rgb'], 1.0)
             b.inputs['Roughness'].default_value = spec['rough']
             b.inputs['Metallic'].default_value = spec['metal']
+            b.inputs['Emission Strength'].default_value = 0.0
+        m.diffuse_color = (*spec['rgb'], 1.0)
+        mats[name] = m
+    for name, spec in _glow_preview_specs().items():
+        m = bpy.data.materials.get(name)
+        if m is None:
+            m = bpy.data.materials.new(name)
+            m.use_nodes = True
+        b = m.node_tree.nodes.get('Principled BSDF') if m.use_nodes else None
+        if b is not None:
+            b.inputs['Base Color'].default_value = (*spec['rgb'], 1.0)
+            b.inputs['Roughness'].default_value = spec['rough']
+            b.inputs['Metallic'].default_value = 0.0
+            b.inputs['Emission Color'].default_value = (*spec['rgb'], 1.0)
+            b.inputs['Emission Strength'].default_value = spec['em']
         m.diffuse_color = (*spec['rgb'], 1.0)
         mats[name] = m
     return mats
@@ -438,6 +477,7 @@ def glass_band(K, name, pts, nrms, ups, *, inset_ends=0.0, scale=1.0):
 
 def edge_light(K, name, pts, nrms, ups, *, inset_ends=0.0, scale=1.0, corona_gain=0.74):
     """Restrained hairline violet corona tucked cleanly along the viewband's cantilevered brow visor lip."""
+    ensure_materials()
     s = float(scale)
     P, N, U = _trim_endpoints(pts, nrms, ups, inset_ends + 0.045 * s)
     if len(P) < 2:

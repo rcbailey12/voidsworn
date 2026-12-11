@@ -991,18 +991,18 @@ def build(K):
     FS.ring_step_collar(K, 'E15_trim_collar_fore', x(9.40), 0.160, _spine_ring, proud=0.145, sink=0.020, clasps=8)
     FS.ring_step_collar(K, 'E15_trim_collar_aft', x(16.40), 0.130, _spine_ring, proud=0.064, sink=0.046, clasps=8)
 
-    # Dual burnished satin metallic rim bevel collars crowning Drive collar's fore & aft edges (clear of YokeP/S at across=0)
-    for tag, ac0, ac1 in (('fore', -0.94, -0.58), ('aft', 0.58, 0.94)):
+    # Dual burnished satin metallic rim bevel collars crowning Drive collar's fore & aft edges (clear of YokeP/S mounts)
+    for tag, ac0, ac1 in (('fore', -0.96, -0.72), ('aft', 0.72, 0.96)):
         acm = 0.5 * (ac0 + ac1)
         d_rings = []
         for k in range(48):
             th = TAU * k / 48.0
             d_rings.append([
-                Vector(drive(th, ac0, 0.045)),
+                Vector(drive(th, ac0, 0.014)),
                 Vector(drive(th, ac0, -0.024)),
                 Vector(drive(th, acm, -0.056)),
                 Vector(drive(th, ac1, -0.024)),
-                Vector(drive(th, ac1, 0.045)),
+                Vector(drive(th, ac1, 0.014)),
             ])
         FS._make_trim_obj(K, 'E15_trim_drive_' + tag, *FS._torus_closed(d_rings), 'etrim')
 

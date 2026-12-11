@@ -451,7 +451,7 @@ def build(K):
         return [(x_, y_, z_) for (y_, z_) in _k._round_sec(hw, hw, zb_, zt_, 0.0, 48, *PEXP)]
 
     FS.ring_step_collar(K, 'E11_trim_collar_bandf', -7.02, 0.115, _band_ring, proud=0.102, sink=0.065, clasps=8)
-    FS.ring_step_collar(K, 'E11_trim_collar_banda', -7.88, 0.115, _band_ring, proud=0.102, sink=0.065, clasps=8)
+    FS.ring_step_collar(K, 'E11_trim_collar_banda', -7.94, 0.088, _band_ring, proud=0.102, sink=0.065, clasps=8)
 
     # 4) Flagship-scale beveled smoked-glass flank galleries (with angled mullions, hairline violet corona, and breach-cleared
     # recessed violet ports) mounted along E11_belt (z=0.175, cleanly below L0..L3, Q1, V1, and hp_board), plus seam bevel rails.
@@ -499,8 +499,8 @@ def build(K):
         FS.seam_bevel_rail(K, 'E11_trim_bevel_skirt_%s' % sn, sk_pts, sk_nrm,
                            [(0.0, 0.0, 1.0)] * len(sk_xs), w=0.062, t=0.042, sink=0.045, taper=0.12)
 
-    # Machined satin metallic base collar bands wrapping E11_barb1 and E11_barb2 drums (strictly below turret bases)
-    for b_tag, bx, b_rad, bz in (('barb1', 2.40, 0.70, 1.96), ('barb2', -2.20, 0.72, 2.66)):
+    # Machined satin metallic base collar bands wrapping E11_barb1 and E11_barb2 drums (strictly below turret mounts)
+    for b_tag, bx, b_rad, bz in (('barb1', 2.40, 0.70, 1.81), ('barb2', -2.20, 0.72, 2.50)):
         def _barb_ring(z_, out, _bx=bx, _br=b_rad):
             rr = _br + out
             return [(_bx + rr * math.cos(2.0 * math.pi * k / 24), rr * math.sin(2.0 * math.pi * k / 24), z_) for k in range(24)]
